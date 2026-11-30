@@ -366,6 +366,13 @@ async function getDispatcher(proxyUrl, insecure = false, forceFreshSocket = fals
       uri: normalized,
       connect: EYEBALLS_CONNECT,
       requestTls: { ecdhCurve: TLS_ECDH_CURVE, ...(insecure ? { rejectUnauthorized: false } : {}) },
+      // YurRouter local patch (user-approved 22 Nov 2026; re-applied in rebuild
+      // Fase 3 — the original lived only in the deleted ~/workspace/9router
+      // working tree): never reuse a pooled socket through the egress proxy.
+      // Stale pooled sockets hang ~30s (undici headersTimeout) before failing;
+      // 1ms keep-alive forces a fresh TCP/TLS connection per request.
+      keepAliveTimeout: FRESH_RETRY_KEEPALIVE_TIMEOUT_MS,
+      keepAliveMaxTimeout: FRESH_RETRY_KEEPALIVE_TIMEOUT_MS,
     });
     proxyDispatchers.set(key, dispatcher);
   }

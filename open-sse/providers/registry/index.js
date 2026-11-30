@@ -152,6 +152,167 @@ import p155 from "./synthetic.js";
 import p156 from "./opendesign-go.js";
 import p157 from "./deeprelay.js";
 import p158 from "./qwencloud.js";
+import p200 from "./agentrouter.js";
+import p201 from "./agnes-cn.js";
+import p202 from "./ai21.js";
+import p203 from "./aihorde.js";
+import p204 from "./aimlapi.js";
+import p205 from "./ainative.js";
+import p206 from "./ainetcafe.js";
+import p207 from "./aion.js";
+import p208 from "./alibaba.js";
+import p209 from "./alibaba-cn.js";
+import p210 from "./ant-ling.js";
+import p211 from "./anyapi.js";
+import p212 from "./apmix.js";
+import p213 from "./arcee-ai.js";
+import p214 from "./auriko.js";
+import p215 from "./baichuan.js";
+import p216 from "./bailian-coding-plan.js";
+import p217 from "./baseten.js";
+import p218 from "./beatapi.js";
+import p219 from "./bigmodel.js";
+import p220 from "./bytez.js";
+import p221 from "./charm-hyper.js";
+import p222 from "./chat-oripe.js";
+import p223 from "./chatanywhere.js";
+import p224 from "./chatgpt-web-codex.js";
+import p225 from "./cheaperinference.js";
+import p226 from "./chenzk.js";
+import p227 from "./cloudcode-one.js";
+import p228 from "./codestral.js";
+import p229 from "./coze.js";
+import p230 from "./crof.js";
+import p231 from "./daoxe.js";
+import p232 from "./deepinfra.js";
+import p233 from "./demonroute.js";
+import p234 from "./dgrid.js";
+import p235 from "./digitalocean.js";
+import p236 from "./dit.js";
+import p237 from "./doubao.js";
+import p238 from "./dxnt.js";
+import p239 from "./electronhub.js";
+import p240 from "./empiriolabs.js";
+import p241 from "./eurouter.js";
+import p242 from "./factory.js";
+import p243 from "./fastrouter.js";
+import p244 from "./featherless-ai.js";
+import p245 from "./freeaiapikey.js";
+import p246 from "./freebuff.js";
+import p247 from "./freeinference.js";
+import p248 from "./freemodel-dev.js";
+import p249 from "./freetheai.js";
+import p250 from "./friendliai.js";
+import p251 from "./g4f-gemini.js";
+import p252 from "./g4f-groq.js";
+import p253 from "./g4f-nvidia.js";
+import p254 from "./g4f-ollama.js";
+import p255 from "./g4f-pollinations.js";
+import p256 from "./galadriel.js";
+import p257 from "./gigachat.js";
+import p258 from "./gisoo.js";
+import p259 from "./gitlawb.js";
+import p260 from "./greenpt.js";
+import p261 from "./grokified.js";
+import p262 from "./haiper.js";
+import p263 from "./helyxai.js";
+import p264 from "./heroku.js";
+import p265 from "./hetzner.js";
+import p266 from "./iflytek.js";
+import p267 from "./inception.js";
+import p268 from "./inference-net.js";
+import p269 from "./internlm.js";
+import p270 from "./kenari.js";
+import p271 from "./kie.js";
+import p272 from "./lambda-ai.js";
+import p273 from "./leonardo.js";
+import p274 from "./liquid.js";
+import p275 from "./literouter.js";
+import p276 from "./llamagate.js";
+import p277 from "./llm-kiwi.js";
+import p278 from "./llmgateway.js";
+import p279 from "./logfare.js";
+import p280 from "./longcat.js";
+import p281 from "./lyceum.js";
+import p282 from "./meganova-ai.js";
+import p283 from "./meta-llama.js";
+import p284 from "./mixlayer.js";
+import p285 from "./mnn-ai.js";
+import p286 from "./modal.js";
+import p287 from "./modelscope.js";
+import p288 from "./monsterapi.js";
+import p289 from "./moonshot.js";
+import p290 from "./naga-ac.js";
+import p291 from "./naga-ai.js";
+import p292 from "./nan.js";
+import p293 from "./nanogpt.js";
+import p294 from "./nara.js";
+import p295 from "./navy.js";
+import p296 from "./nous-research.js";
+import p297 from "./novita.js";
+import p298 from "./nscale.js";
+import p299 from "./nube.js";
+import p300 from "./ofoxai.js";
+import p301 from "./ollama-cloud.js";
+import p302 from "./onomeo.js";
+import p303 from "./openadapter.js";
+import p304 from "./openference-api.js";
+import p305 from "./openvecta.js";
+import p306 from "./opper.js";
+import p307 from "./orcarouter.js";
+import p308 from "./ovhcloud.js";
+import p309 from "./paraloncloud.js";
+import p310 from "./pioneer.js";
+import p311 from "./plamo.js";
+import p312 from "./poixe-ai.js";
+import p313 from "./pollinations.js";
+import p314 from "./predibase.js";
+import p315 from "./publicai.js";
+import p317 from "./qiniu.js";
+import p318 from "./qwen-cloud.js";
+import p319 from "./qwen-cloud-token-plan.js";
+import p320 from "./regolo.js";
+import p321 from "./reka.js";
+import p322 from "./replicate.js";
+import p323 from "./requesty.js";
+import p324 from "./routeway.js";
+import p325 from "./sarvam.js";
+import p326 from "./scaleway.js";
+import p327 from "./sealion.js";
+import p328 from "./seekai.js";
+import p329 from "./sparkdesk.js";
+import p330 from "./speka.js";
+import p331 from "./stepfun.js";
+import p332 from "./sumopod.js";
+import p333 from "./syntx.js";
+import p334 from "./tabitoken.js";
+import p335 from "./token-kiosk.js";
+import p336 from "./tokenmarket.js";
+import p337 from "./tokenreply.js";
+import p338 from "./typhoon.js";
+import p339 from "./uc-direct.js";
+import p340 from "./uncloseai.js";
+import p341 from "./unifically.js";
+import p342 from "./unorouter.js";
+import p343 from "./upstage.js";
+import p344 from "./v0-vercel.js";
+import p345 from "./void-ai.js";
+import p346 from "./volcengine.js";
+import p347 from "./volcengine-agent-plan.js";
+import p348 from "./volcengine-coding-plan.js";
+import p349 from "./wafer.js";
+import p350 from "./wandb.js";
+import p351 from "./writer.js";
+import p352 from "./x5lab.js";
+import p353 from "./xiaomi-mimo-token-plan.js";
+import p354 from "./xkiro.js";
+import p355 from "./y-api.js";
+import p356 from "./yi.js";
+import p357 from "./yolo-auto.js";
+import p358 from "./zai.js";
+import p359 from "./zenmux.js";
+import p360 from "./zerolimitai.js";
+import p361 from "./zylo-api.js";
 export default [
   p0,
   p1,
@@ -304,4 +465,166 @@ export default [
   p156,
   p157,
   p158,
+  p200,
+  p201,
+  p202,
+  p203,
+  p204,
+  p205,
+  p206,
+  p207,
+  p208,
+  p209,
+  p210,
+  p211,
+  p212,
+  p213,
+  p214,
+  p215,
+  p216,
+  p217,
+  p218,
+  p219,
+  p220,
+  p221,
+  p222,
+  p223,
+  p224,
+  p225,
+  p226,
+  p227,
+  p228,
+  p229,
+  p230,
+  p231,
+  p232,
+  p233,
+  p234,
+  p235,
+  p236,
+  p237,
+  p238,
+  p239,
+  p240,
+  p241,
+  p242,
+  p243,
+  p244,
+  p245,
+  p246,
+  p247,
+  p248,
+  p249,
+  p250,
+  p251,
+  p252,
+  p253,
+  p254,
+  p255,
+  p256,
+  p257,
+  p258,
+  p259,
+  p260,
+  p261,
+  p262,
+  p263,
+  p264,
+  p265,
+  p266,
+  p267,
+  p268,
+  p269,
+  p270,
+  p271,
+  p272,
+  p273,
+  p274,
+  p275,
+  p276,
+  p277,
+  p278,
+  p279,
+  p280,
+  p281,
+  p282,
+  p283,
+  p284,
+  p285,
+  p286,
+  p287,
+  p288,
+  p289,
+  p290,
+  p291,
+  p292,
+  p293,
+  p294,
+  p295,
+  p296,
+  p297,
+  p298,
+  p299,
+  p300,
+  p301,
+  p302,
+  p303,
+  p304,
+  p305,
+  p306,
+  p307,
+  p308,
+  p309,
+  p310,
+  p311,
+  p312,
+  p313,
+  p314,
+  p315,
+  p317,
+  p318,
+  p319,
+  p320,
+  p321,
+  p322,
+  p323,
+  p324,
+  p325,
+  p326,
+  p327,
+  p328,
+  p329,
+  p330,
+  p331,
+  p332,
+  p333,
+  p334,
+  p335,
+  p336,
+  p337,
+  p338,
+  p339,
+  p340,
+  p341,
+  p342,
+  p343,
+  p344,
+  p345,
+  p346,
+  p347,
+  p348,
+  p349,
+  p350,
+  p351,
+  p352,
+  p353,
+  p354,
+  p355,
+  p356,
+  p357,
+  p358,
+  p359,
+  p360,
+  p361,
+
 ];

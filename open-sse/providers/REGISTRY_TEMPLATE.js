@@ -91,6 +91,20 @@ export default {
     // { id: "example-emb", name: "Example Embed", type: "embedding" },
   ],
 
+  // ── YurRouter labels (optional; Fase 3) ──────────────────────────────────
+  // Per-model `yur` labels are read by open-sse/providers/yurLabels.js and
+  // published on /v1/models as `yur: { capabilities, power, powerSource }`
+  // for smart + colorful routing (Fase 7). Capabilities use the plan
+  // vocabulary: chat, thinking, vision, image, video, tts, coding. Power is
+  // 1-10 (price-derived when a price is known, else a documented heuristic —
+  // see scripts/omniroute-convert.mjs). Labels are provisional until the
+  // Fase 6 capability scan verifies them live; never guess them from the
+  // model name when adding a model by hand — omit `yur` instead.
+  //   models: [
+  //     { id: "example-large", name: "Example Large",
+  //       yur: { capabilities: ["chat", "thinking"], power: 8, powerSource: "price", priceIn: 3, priceOut: 15 } },
+  //   ],
+
   // ── optional flags ───────────────────────────────────────────────────────
   // features: { usage: true },
   // thinkingConfig: { options: ["auto", "none", "low", "high"], defaultMode: "auto" },

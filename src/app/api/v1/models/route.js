@@ -22,6 +22,7 @@ import { resolveCommandCodeModels } from "open-sse/services/commandcodeModels.js
 import { updateProviderCredentials } from "@/sse/services/tokenRefresh";
 import { resolveConnectionProxyConfig } from "@/lib/network/connectionProxy";
 import { capabilitiesFromServiceKind, getCapabilitiesForModel, aggregateComboCapabilities } from "open-sse/providers/capabilities.js";
+import { getYurLabels } from "open-sse/providers/yurLabels.js";
 import { getThinkingLevels } from "open-sse/providers/thinkingLevels.js";
 
 // Qoder shares one live resolver across intl (qoder) and CN (qoder-cn); the
@@ -463,11 +464,13 @@ export async function buildModelsList(kindFilter, options = {}) {
       for (const model of providerModels) {
         if (!kindFilter.includes(modelKind(model))) continue;
         if (isDisabled(alias, model.id) || isDisabled(providerId, model.id)) continue;
+        const yur = getYurLabels(alias, model.id);
         models.push({
           id: `${alias}/${model.id}`,
           object: "model",
           owned_by: alias,
           capabilities: getCapabilitiesForModel(alias, model.id),
+          ...(yur ? { yur } : {}),
         });
       }
     }
@@ -632,6 +635,13 @@ export async function buildModelsList(kindFilter, options = {}) {
         const serviceCaps = capabilitiesFromServiceKind(customKind || liveKind);
         const caps = liveCaps || serviceCaps || (kind === LLM_KIND ? getCapabilitiesForModel(providerId, modelId) : null);
         if (caps) model.capabilities = caps;
+        // YurRouter labels (capability + power) from the registry `yur` field.
+        // Present only for labeled models; unlabeled models carry no `yur`
+        // key so routing never treats a missing label as a weak label.
+        const yur = getYurLabels(staticAlias, modelId)
+          || getYurLabels(outputAlias, modelId)
+          || getYurLabels(providerId, modelId);
+        if (yur) model.yur = yur;
         // Token limits under the snake_case names the OpenAI/OpenRouter
         // convention uses. `capabilities.contextWindow` is camelCase and nested,
         // so clients matching context_length find nothing, fall back to guessing

@@ -7,6 +7,15 @@ const KNOWN_FREE_OPENCODE_MODELS = ["big-pickle"];
 const DEAD_FREE_OPENCODE_MODELS = new Set(["deepseek-v4-flash-free"]);
 
 export const FILTERS = {
+  // Generic OpenAI-shape /v1/models catalog: every id is selectable. Used by
+  // modelsFetcher { type: "openai" } (OmniRoute-ported providers with a public
+  // modelsUrl). Authenticated catalogs return [] here (401 → route returns
+  // data: []) — the dashboard's static list stays the fallback.
+  "openai": (models) =>
+    (Array.isArray(models) ? models : [])
+      .filter((m) => typeof m?.id === "string" && m.id.trim() !== "")
+      .map((m) => ({ id: m.id, name: m.name || m.id })),
+
   "openrouter-free": (models) =>
     models
       .filter(

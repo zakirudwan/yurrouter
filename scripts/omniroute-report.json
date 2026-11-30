@@ -1,0 +1,3006 @@
+{
+  "source": {
+    "repo": "https://github.com/cheaper-inference/OmniRoute",
+    "commit": "cc595e50e1186e5024cd33fe43d7a7ef8b4375dd",
+    "snapshotDate": "2026-12-01"
+  },
+  "counts": {
+    "omniRegistryFiles": 304,
+    "addedProviders": 161,
+    "newProviders": 0,
+    "regeneratedProviders": 161,
+    "addedModels": 829,
+    "newModels": 0,
+    "regeneratedModels": 829,
+    "skippedProviders": 143,
+    "collisionProviders": 0,
+    "skipReasons": {
+      "web-session-provider": 17,
+      "already-in-9router": 74,
+      "format-needs-custom-executor": 5,
+      "no-http-base-url": 10,
+      "openai-base-url-not-chat-completions": 23,
+      "oauth-flow-not-ported": 10,
+      "no-models-and-no-live-catalog": 1,
+      "claude-base-url-not-messages": 2,
+      "alias-collision-already-present": 1
+    },
+    "registryIndexNewImports": 0
+  },
+  "added": [
+    {
+      "id": "agentrouter",
+      "alias": "agentrouter",
+      "file": "agentrouter/index.ts",
+      "baseUrl": "https://agentrouter.org/v1/messages",
+      "format": "claude",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 3,
+      "passthroughModels": true,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "agnes-cn",
+      "alias": "agnescn",
+      "file": "agnes/cn/index.ts",
+      "baseUrl": "https://api.agnes-ai.cn/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 3,
+      "passthroughModels": true,
+      "modelsUrl": "https://api.agnes-ai.cn/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "ai21",
+      "alias": "ai21",
+      "file": "ai21/index.ts",
+      "baseUrl": "https://api.ai21.com/studio/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 2,
+      "passthroughModels": false,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "aihorde",
+      "alias": "aihorde",
+      "file": "aihorde/index.ts",
+      "baseUrl": "https://oai.aihorde.net/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 3,
+      "passthroughModels": true,
+      "modelsUrl": "https://oai.aihorde.net/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "aimlapi",
+      "alias": "aiml",
+      "file": "aimlapi/index.ts",
+      "baseUrl": "https://api.aimlapi.com/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 6,
+      "passthroughModels": true,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "ainative",
+      "alias": "ainative",
+      "file": "ainative/index.ts",
+      "baseUrl": "https://api.ainative.studio/api/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 9,
+      "passthroughModels": true,
+      "modelsUrl": "https://api.ainative.studio/api/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "ainetcafe",
+      "alias": "ainetcafe",
+      "file": "ainetcafe/index.ts",
+      "baseUrl": "https://microquickjs.com/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 0,
+      "passthroughModels": true,
+      "modelsUrl": "https://microquickjs.com/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "aion",
+      "alias": "aion",
+      "file": "aion/index.ts",
+      "baseUrl": "https://api.aionlabs.ai/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 5,
+      "passthroughModels": true,
+      "modelsUrl": "https://api.aionlabs.ai/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "alibaba-cn",
+      "alias": "ali-cn",
+      "file": "alibaba/cn/index.ts",
+      "baseUrl": "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 14,
+      "passthroughModels": true,
+      "modelsUrl": "https://dashscope.aliyuncs.com/compatible-mode/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "alibaba",
+      "alias": "ali",
+      "file": "alibaba/index.ts",
+      "baseUrl": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 14,
+      "passthroughModels": true,
+      "modelsUrl": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "ant-ling",
+      "alias": "ling",
+      "file": "ant-ling/index.ts",
+      "baseUrl": "https://api.ant-ling.com/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 3,
+      "passthroughModels": false,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "anyapi",
+      "alias": "anyapi",
+      "file": "anyapi/index.ts",
+      "baseUrl": "https://api.anyapi.ai/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 0,
+      "passthroughModels": true,
+      "modelsUrl": "https://api.anyapi.ai/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "apmix",
+      "alias": "apmix",
+      "file": "apmix/index.ts",
+      "baseUrl": "https://api.apmix.ai/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 41,
+      "passthroughModels": false,
+      "modelsUrl": "https://api.apmix.ai/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "arcee-ai",
+      "alias": "arcee",
+      "file": "arcee-ai/index.ts",
+      "baseUrl": "https://api.arcee.ai/api/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 0,
+      "passthroughModels": true,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "auriko",
+      "alias": "auriko",
+      "file": "auriko/index.ts",
+      "baseUrl": "https://api.auriko.ai/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 0,
+      "passthroughModels": true,
+      "modelsUrl": "https://api.auriko.ai/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "baichuan",
+      "alias": "baichuan",
+      "file": "baichuan/index.ts",
+      "baseUrl": "https://api.baichuan-ai.com/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 5,
+      "passthroughModels": false,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "bailian-coding-plan",
+      "alias": "bcp",
+      "file": "bailian-coding-plan/index.ts",
+      "baseUrl": "https://token-plan.ap-southeast-1.maas.aliyuncs.com/apps/anthropic/v1/messages",
+      "format": "claude",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 6,
+      "passthroughModels": false,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "baseten",
+      "alias": "baseten",
+      "file": "baseten/index.ts",
+      "baseUrl": "https://inference.baseten.co/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 16,
+      "passthroughModels": false,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "beatapi",
+      "alias": "beatapi",
+      "file": "beatapi/index.ts",
+      "baseUrl": "https://api.beatapi.io/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 0,
+      "passthroughModels": true,
+      "modelsUrl": "https://api.beatapi.io/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "bigmodel",
+      "alias": "bigmodel",
+      "file": "bigmodel/index.ts",
+      "baseUrl": "https://open.bigmodel.cn/api/paas/v4/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 15,
+      "passthroughModels": true,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "bytez",
+      "alias": "bytez",
+      "file": "bytez/index.ts",
+      "baseUrl": "https://api.bytez.com/models/v2/openai/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 3,
+      "passthroughModels": false,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "charm-hyper",
+      "alias": "charm-hyper",
+      "file": "charm-hyper/index.ts",
+      "baseUrl": "https://hyper.charm.land/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 1,
+      "passthroughModels": true,
+      "modelsUrl": "https://hyper.charm.land/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "chat-oripe",
+      "alias": "chat-oripe",
+      "file": "chat-oripe/index.ts",
+      "baseUrl": "https://api.oriper.com/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 0,
+      "passthroughModels": true,
+      "modelsUrl": "https://api.oriper.com/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "chatanywhere",
+      "alias": "chatanywhere",
+      "file": "chatanywhere/index.ts",
+      "baseUrl": "https://api.chatanywhere.org/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 0,
+      "passthroughModels": true,
+      "modelsUrl": "https://api.chatanywhere.org/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "chatgpt-web-codex",
+      "alias": "cgpt-codex",
+      "file": "chatgpt-web-codex/index.ts",
+      "baseUrl": "https://chatgpt.com",
+      "format": "openai-responses",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 7,
+      "passthroughModels": false,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "cheaperinference",
+      "alias": "cinf",
+      "file": "cheaperinference/index.ts",
+      "baseUrl": "https://api.cheaperinference.com/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 39,
+      "passthroughModels": false,
+      "modelsUrl": "https://api.cheaperinference.com/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "chenzk",
+      "alias": "chenzk",
+      "file": "chenzk/index.ts",
+      "baseUrl": "https://chenzk.top/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 0,
+      "passthroughModels": true,
+      "modelsUrl": "https://chenzk.top/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "cloudcode-one",
+      "alias": "cloudcode-one",
+      "file": "cloudcode-one/index.ts",
+      "baseUrl": "https://api.cloudcode.one/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 2,
+      "passthroughModels": true,
+      "modelsUrl": "https://api.cloudcode.one/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "codestral",
+      "alias": "codestral",
+      "file": "codestral/index.ts",
+      "baseUrl": "https://codestral.mistral.ai/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 2,
+      "passthroughModels": false,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "coze",
+      "alias": "coze",
+      "file": "coze/index.ts",
+      "baseUrl": "https://api.coze.com/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 1,
+      "passthroughModels": false,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "crof",
+      "alias": "crof",
+      "file": "crof/index.ts",
+      "baseUrl": "https://crof.ai/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 15,
+      "passthroughModels": false,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "daoxe",
+      "alias": "daoxe",
+      "file": "daoxe/index.ts",
+      "baseUrl": "https://api.daoxe.com/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 9,
+      "passthroughModels": true,
+      "modelsUrl": "https://api.daoxe.com/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "deepinfra",
+      "alias": "deepinfra",
+      "file": "deepinfra/index.ts",
+      "baseUrl": "https://api.deepinfra.com/v1/openai/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 22,
+      "passthroughModels": false,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "demonroute",
+      "alias": "demonroute",
+      "file": "demonroute/index.ts",
+      "baseUrl": "https://api.demonroute.com/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 7,
+      "passthroughModels": true,
+      "modelsUrl": "https://api.demonroute.com/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "dgrid",
+      "alias": "dgrid",
+      "file": "dgrid/index.ts",
+      "baseUrl": "https://api.dgrid.ai/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 1,
+      "passthroughModels": true,
+      "modelsUrl": "https://api.dgrid.ai/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "digitalocean",
+      "alias": "digitalocean",
+      "file": "digitalocean/index.ts",
+      "baseUrl": "https://inference.do-ai.run/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 0,
+      "passthroughModels": true,
+      "modelsUrl": "https://inference.do-ai.run/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "dit",
+      "alias": "dai",
+      "file": "dit/index.ts",
+      "baseUrl": "https://api.dit.ai/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 2,
+      "passthroughModels": false,
+      "modelsUrl": "https://api.dit.ai/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "doubao",
+      "alias": "doubao",
+      "file": "doubao/index.ts",
+      "baseUrl": "https://ark.cn-beijing.volces.com/api/v3/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 9,
+      "passthroughModels": false,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "dxnt",
+      "alias": "dxnt",
+      "file": "dxnt/index.ts",
+      "baseUrl": "https://www.dxnt.com/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 0,
+      "passthroughModels": true,
+      "modelsUrl": "https://www.dxnt.com/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "electronhub",
+      "alias": "electronhub",
+      "file": "electronhub/index.ts",
+      "baseUrl": "https://api.electronhub.ai/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 0,
+      "passthroughModels": true,
+      "modelsUrl": "https://api.electronhub.ai/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "empiriolabs",
+      "alias": "empiriolabs",
+      "file": "empiriolabs/index.ts",
+      "baseUrl": "https://api.empiriolabs.ai/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 7,
+      "passthroughModels": true,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "eurouter",
+      "alias": "eurouter",
+      "file": "eurouter/index.ts",
+      "baseUrl": "https://api.eurouter.ai/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 0,
+      "passthroughModels": true,
+      "modelsUrl": "https://api.eurouter.ai/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "factory",
+      "alias": "factory",
+      "file": "factory/index.ts",
+      "baseUrl": "https://api.factory.ai/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 1,
+      "passthroughModels": false,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "fastrouter",
+      "alias": "fastrouter",
+      "file": "fastrouter/index.ts",
+      "baseUrl": "https://api.fastrouter.ai/api/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 0,
+      "passthroughModels": true,
+      "modelsUrl": "https://api.fastrouter.ai/api/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "featherless-ai",
+      "alias": "featherless-ai",
+      "file": "featherless-ai/index.ts",
+      "baseUrl": "https://api.featherless.ai/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 2,
+      "passthroughModels": false,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "freeaiapikey",
+      "alias": "faik",
+      "file": "freeaiapikey/index.ts",
+      "baseUrl": "https://api.freeaiapikey.com/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 10,
+      "passthroughModels": false,
+      "modelsUrl": "https://api.freeaiapikey.com/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "freebuff",
+      "alias": "fb",
+      "file": "freebuff/index.ts",
+      "baseUrl": "https://www.codebuff.com/api/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 9,
+      "passthroughModels": false,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "freeinference",
+      "alias": "freeinference",
+      "file": "freeinference/index.ts",
+      "baseUrl": "https://freeinference.org/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 0,
+      "passthroughModels": true,
+      "modelsUrl": "https://freeinference.org/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "freemodel-dev",
+      "alias": "fmd",
+      "file": "freemodel-dev/index.ts",
+      "baseUrl": "https://api.freemodel.dev/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 4,
+      "passthroughModels": false,
+      "modelsUrl": "https://api.freemodel.dev/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "freetheai",
+      "alias": "fta",
+      "file": "freetheai/index.ts",
+      "baseUrl": "https://api.freetheai.org/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 2,
+      "passthroughModels": true,
+      "modelsUrl": "https://api.freetheai.org/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "friendliai",
+      "alias": "friendli",
+      "file": "friendliai/index.ts",
+      "baseUrl": "https://api.friendli.ai/serverless/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 2,
+      "passthroughModels": false,
+      "modelsUrl": "https://api.friendli.ai/serverless/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "g4f-gemini",
+      "alias": "g4fgem",
+      "file": "g4f-gemini/index.ts",
+      "baseUrl": "https://g4f.space/api/gemini/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 2,
+      "passthroughModels": true,
+      "modelsUrl": "https://g4f.space/api/gemini/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "g4f-groq",
+      "alias": "g4fgroq",
+      "file": "g4f-groq/index.ts",
+      "baseUrl": "https://g4f.space/api/groq/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 2,
+      "passthroughModels": true,
+      "modelsUrl": "https://g4f.space/api/groq/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "g4f-nvidia",
+      "alias": "g4fnv",
+      "file": "g4f-nvidia/index.ts",
+      "baseUrl": "https://g4f.space/api/nvidia/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 3,
+      "passthroughModels": true,
+      "modelsUrl": "https://g4f.space/api/nvidia/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "g4f-ollama",
+      "alias": "g4foll",
+      "file": "g4f-ollama/index.ts",
+      "baseUrl": "https://g4f.space/api/ollama/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 1,
+      "passthroughModels": true,
+      "modelsUrl": "https://g4f.space/api/ollama/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "g4f-pollinations",
+      "alias": "g4fpol",
+      "file": "g4f-pollinations/index.ts",
+      "baseUrl": "https://g4f.space/api/pollinations/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 2,
+      "passthroughModels": true,
+      "modelsUrl": "https://g4f.space/api/pollinations/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "galadriel",
+      "alias": "galadriel",
+      "file": "galadriel/index.ts",
+      "baseUrl": "https://api.galadriel.ai/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 1,
+      "passthroughModels": false,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "gigachat",
+      "alias": "gigachat",
+      "file": "gigachat/index.ts",
+      "baseUrl": "https://gigachat.devices.sberbank.ru/api/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 3,
+      "passthroughModels": false,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "gisoo",
+      "alias": "gisoo",
+      "file": "gisoo/index.ts",
+      "baseUrl": "https://gisoo.pro/api/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 9,
+      "passthroughModels": true,
+      "modelsUrl": "https://gisoo.pro/api/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "gitlawb",
+      "alias": "glb",
+      "file": "gitlawb/index.ts",
+      "baseUrl": "https://api.twigpine.com/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 5,
+      "passthroughModels": false,
+      "modelsUrl": "https://api.twigpine.com/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "greenpt",
+      "alias": "greenpt",
+      "file": "greenpt/index.ts",
+      "baseUrl": "https://api.greenpt.ai/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 0,
+      "passthroughModels": true,
+      "modelsUrl": "https://api.greenpt.ai/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "grokified",
+      "alias": "grokified",
+      "file": "grokified/index.ts",
+      "baseUrl": "https://api.grokified.com/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 3,
+      "passthroughModels": false,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "haiper",
+      "alias": "hp",
+      "file": "haiper/index.ts",
+      "baseUrl": "https://api.haiper.ai/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 2,
+      "passthroughModels": false,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "helyxai",
+      "alias": "helyxai",
+      "file": "helyxai/index.ts",
+      "baseUrl": "https://helyxai.space/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 0,
+      "passthroughModels": true,
+      "modelsUrl": "https://helyxai.space/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "heroku",
+      "alias": "heroku",
+      "file": "heroku/index.ts",
+      "baseUrl": "https://us.inference.heroku.com/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 12,
+      "passthroughModels": false,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "hetzner",
+      "alias": "hetzner",
+      "file": "hetzner/index.ts",
+      "baseUrl": "https://inference.hetzner.com/api/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 1,
+      "passthroughModels": false,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "iflytek",
+      "alias": "iflytek",
+      "file": "iflytek/index.ts",
+      "baseUrl": "https://spark-api-open.xf-yun.com/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 6,
+      "passthroughModels": false,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "inception",
+      "alias": "inception",
+      "file": "inception/index.ts",
+      "baseUrl": "https://api.inceptionlabs.ai/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 2,
+      "passthroughModels": false,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "inference-net",
+      "alias": "inet",
+      "file": "inference-net/index.ts",
+      "baseUrl": "https://api.inference.net/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 3,
+      "passthroughModels": false,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "internlm",
+      "alias": "internlm",
+      "file": "internlm/index.ts",
+      "baseUrl": "https://chat.intern-ai.org.cn/api/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 5,
+      "passthroughModels": false,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "kenari",
+      "alias": "kenari",
+      "file": "kenari/index.ts",
+      "baseUrl": "https://kenari.id/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 0,
+      "passthroughModels": true,
+      "modelsUrl": "https://kenari.id/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "kie",
+      "alias": "kie",
+      "file": "kie/index.ts",
+      "baseUrl": "https://api.kie.ai/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 10,
+      "passthroughModels": false,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "lambda-ai",
+      "alias": "lambda",
+      "file": "lambda-ai/index.ts",
+      "baseUrl": "https://api.lambda.ai/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 3,
+      "passthroughModels": false,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "leonardo",
+      "alias": "leo",
+      "file": "leonardo/index.ts",
+      "baseUrl": "https://cloud.leonardo.ai/api/rest/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 2,
+      "passthroughModels": false,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "liquid",
+      "alias": "liquid",
+      "file": "liquid/index.ts",
+      "baseUrl": "https://inference.liquid.ai/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 1,
+      "passthroughModels": false,
+      "modelsUrl": "https://inference.liquid.ai/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "literouter",
+      "alias": "literouter",
+      "file": "literouter/index.ts",
+      "baseUrl": "https://api.literouter.com/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 0,
+      "passthroughModels": true,
+      "modelsUrl": "https://api.literouter.com/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "llamagate",
+      "alias": "llamagate",
+      "file": "llamagate/index.ts",
+      "baseUrl": "https://llamagate.ai/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 3,
+      "passthroughModels": false,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "llm-kiwi",
+      "alias": "llmkiwi",
+      "file": "llm-kiwi/index.ts",
+      "baseUrl": "https://api.llm.kiwi/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 2,
+      "passthroughModels": true,
+      "modelsUrl": "https://api.llm.kiwi/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "llmgateway",
+      "alias": "llmgateway",
+      "file": "llmgateway/index.ts",
+      "baseUrl": "https://api.llmgateway.io/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 0,
+      "passthroughModels": true,
+      "modelsUrl": "https://api.llmgateway.io/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "logfare",
+      "alias": "logfare",
+      "file": "logfare/index.ts",
+      "baseUrl": "https://logfare.ai/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 0,
+      "passthroughModels": true,
+      "modelsUrl": "https://logfare.ai/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "longcat",
+      "alias": "lc",
+      "file": "longcat/index.ts",
+      "baseUrl": "https://api.longcat.chat/openai/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 1,
+      "passthroughModels": false,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "lyceum",
+      "alias": "lyceum",
+      "file": "lyceum/index.ts",
+      "baseUrl": "https://api.lyceum.technology/openai/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 0,
+      "passthroughModels": true,
+      "modelsUrl": "https://api.lyceum.technology/openai/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "meganova-ai",
+      "alias": "meganova-ai",
+      "file": "meganova-ai/index.ts",
+      "baseUrl": "https://api.meganova.ai/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 0,
+      "passthroughModels": true,
+      "modelsUrl": "https://api.meganova.ai/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "meta-llama",
+      "alias": "meta",
+      "file": "meta-llama/index.ts",
+      "baseUrl": "https://api.llama.com/compat/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 4,
+      "passthroughModels": false,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "mixlayer",
+      "alias": "mixlayer",
+      "file": "mixlayer/index.ts",
+      "baseUrl": "https://models.mixlayer.ai/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 1,
+      "passthroughModels": true,
+      "modelsUrl": "https://models.mixlayer.ai/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "mnn-ai",
+      "alias": "mnn-ai",
+      "file": "mnn-ai/index.ts",
+      "baseUrl": "https://api.mnnai.ru/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 0,
+      "passthroughModels": true,
+      "modelsUrl": "https://api.mnnai.ru/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "modal",
+      "alias": "modal",
+      "file": "modal/index.ts",
+      "baseUrl": "https://api.modal.ai/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 1,
+      "passthroughModels": false,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "modelscope",
+      "alias": "ms",
+      "file": "modelscope/index.ts",
+      "baseUrl": "https://api-inference.modelscope.cn/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 0,
+      "passthroughModels": true,
+      "modelsUrl": "https://api-inference.modelscope.cn/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "monsterapi",
+      "alias": "monster",
+      "file": "monsterapi/index.ts",
+      "baseUrl": "https://api.monsterapi.ai/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 2,
+      "passthroughModels": false,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "moonshot",
+      "alias": "moonshot",
+      "file": "moonshot/index.ts",
+      "baseUrl": "https://api.moonshot.ai/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 5,
+      "passthroughModels": false,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "naga-ac",
+      "alias": "naga",
+      "file": "naga-ac/index.ts",
+      "baseUrl": "https://api.naga.ac/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 0,
+      "passthroughModels": true,
+      "modelsUrl": "https://api.naga.ac/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "naga-ai",
+      "alias": "naga-ai",
+      "file": "naga-ai/index.ts",
+      "baseUrl": "https://api.naga.ac/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 0,
+      "passthroughModels": true,
+      "modelsUrl": "https://api.naga.ac/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "nan",
+      "alias": "nan",
+      "file": "nan/index.ts",
+      "baseUrl": "https://api.nan.builders/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 8,
+      "passthroughModels": false,
+      "modelsUrl": "https://api.nan.builders/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "nanogpt",
+      "alias": "nanogpt",
+      "file": "nanogpt/index.ts",
+      "baseUrl": "https://nano-gpt.com/api/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 3,
+      "passthroughModels": false,
+      "modelsUrl": "https://nano-gpt.com/api/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "nara",
+      "alias": "nara",
+      "file": "nara/index.ts",
+      "baseUrl": "https://router.bynara.id/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 8,
+      "passthroughModels": false,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "navy",
+      "alias": "navy",
+      "file": "navy/index.ts",
+      "baseUrl": "https://api.navy/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 6,
+      "passthroughModels": true,
+      "modelsUrl": "https://api.navy/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "nous-research",
+      "alias": "nous-research",
+      "file": "nous-research/index.ts",
+      "baseUrl": "https://inference-api.nousresearch.com/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 2,
+      "passthroughModels": false,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "novita",
+      "alias": "novita",
+      "file": "novita/index.ts",
+      "baseUrl": "https://api.novita.ai/openai/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 19,
+      "passthroughModels": false,
+      "modelsUrl": "https://api.novita.ai/openai/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "nscale",
+      "alias": "nscale",
+      "file": "nscale/index.ts",
+      "baseUrl": "https://inference.api.nscale.com/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 6,
+      "passthroughModels": false,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "nube",
+      "alias": "nube",
+      "file": "nube/index.ts",
+      "baseUrl": "https://ai.nube.sh/api/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 0,
+      "passthroughModels": true,
+      "modelsUrl": "https://ai.nube.sh/api/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "ofoxai",
+      "alias": "ofoxai",
+      "file": "ofoxai/index.ts",
+      "baseUrl": "https://api.ofox.ai/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 0,
+      "passthroughModels": true,
+      "modelsUrl": "https://api.ofox.ai/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "ollama-cloud",
+      "alias": "ollamacloud",
+      "file": "ollama-cloud/index.ts",
+      "baseUrl": "https://ollama.com/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 12,
+      "passthroughModels": true,
+      "modelsUrl": "https://ollama.com/api/tags",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "onomeo",
+      "alias": "onomeo",
+      "file": "onomeo/index.ts",
+      "baseUrl": "https://onomeo.com/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 0,
+      "passthroughModels": true,
+      "modelsUrl": "https://onomeo.com/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "openadapter",
+      "alias": "oad",
+      "file": "openadapter/index.ts",
+      "baseUrl": "https://api.openadapter.in/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 1,
+      "passthroughModels": false,
+      "modelsUrl": "https://api.openadapter.in/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "openference-api",
+      "alias": "ofa",
+      "file": "openference-api/index.ts",
+      "baseUrl": "https://api.openference.com/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 3,
+      "passthroughModels": true,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "openvecta",
+      "alias": "openvecta",
+      "file": "openvecta/index.ts",
+      "baseUrl": "https://api.openvecta.com/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 9,
+      "passthroughModels": false,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "opper",
+      "alias": "opper",
+      "file": "opper/index.ts",
+      "baseUrl": "https://api.opper.ai/v3/compat/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 0,
+      "passthroughModels": true,
+      "modelsUrl": "https://api.opper.ai/v3/compat/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "orcarouter",
+      "alias": "orcarouter",
+      "file": "orcarouter/index.ts",
+      "baseUrl": "https://api.orcarouter.ai/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 8,
+      "passthroughModels": false,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "ovhcloud",
+      "alias": "ovh",
+      "file": "ovhcloud/index.ts",
+      "baseUrl": "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 3,
+      "passthroughModels": false,
+      "modelsUrl": "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "paraloncloud",
+      "alias": "paralon",
+      "file": "paraloncloud/index.ts",
+      "baseUrl": "https://paraloncloud.com/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 2,
+      "passthroughModels": true,
+      "modelsUrl": "https://paraloncloud.com/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "pioneer",
+      "alias": "pn",
+      "file": "pioneer/index.ts",
+      "baseUrl": "https://api.pioneer.ai/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 10,
+      "passthroughModels": false,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "plamo",
+      "alias": "plamo",
+      "file": "plamo/index.ts",
+      "baseUrl": "https://api.platform.preferredai.jp/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 1,
+      "passthroughModels": false,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "poixe-ai",
+      "alias": "poixe-ai",
+      "file": "poixe-ai/index.ts",
+      "baseUrl": "https://api.poixe.com/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 0,
+      "passthroughModels": true,
+      "modelsUrl": "https://api.poixe.com/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "pollinations",
+      "alias": "pol",
+      "file": "pollinations/index.ts",
+      "baseUrl": "https://gen.pollinations.ai/v1/chat/completions",
+      "format": "openai",
+      "category": "free",
+      "noAuth": true,
+      "models": 31,
+      "passthroughModels": false,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "predibase",
+      "alias": "predibase",
+      "file": "predibase/index.ts",
+      "baseUrl": "https://serving.app.predibase.com/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 1,
+      "passthroughModels": false,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "publicai",
+      "alias": "publicai",
+      "file": "publicai/index.ts",
+      "baseUrl": "https://api.publicai.co/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 7,
+      "passthroughModels": false,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "qiniu",
+      "alias": "qiniu",
+      "file": "qiniu/index.ts",
+      "baseUrl": "https://api.qnaigc.com/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 0,
+      "passthroughModels": true,
+      "modelsUrl": "https://api.qnaigc.com/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "qwen-cloud-token-plan",
+      "alias": "qct",
+      "file": "qwen-cloud-token-plan/index.ts",
+      "baseUrl": "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 9,
+      "passthroughModels": false,
+      "modelsUrl": "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "qwen-cloud",
+      "alias": "qwc",
+      "file": "qwen-cloud/index.ts",
+      "baseUrl": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 14,
+      "passthroughModels": true,
+      "modelsUrl": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "regolo",
+      "alias": "regolo",
+      "file": "regolo/index.ts",
+      "baseUrl": "https://api.regolo.ai/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 0,
+      "passthroughModels": true,
+      "modelsUrl": "https://api.regolo.ai/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "reka",
+      "alias": "reka",
+      "file": "reka/index.ts",
+      "baseUrl": "https://api.reka.ai/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 3,
+      "passthroughModels": false,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "replicate",
+      "alias": "replicate",
+      "file": "replicate/index.ts",
+      "baseUrl": "https://api.replicate.com/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 2,
+      "passthroughModels": false,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "requesty",
+      "alias": "requesty",
+      "file": "requesty/index.ts",
+      "baseUrl": "https://router.requesty.ai/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 0,
+      "passthroughModels": true,
+      "modelsUrl": "https://router.requesty.ai/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "routeway",
+      "alias": "routeway",
+      "file": "routeway/index.ts",
+      "baseUrl": "https://api.routeway.ai/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 8,
+      "passthroughModels": true,
+      "modelsUrl": "https://api.routeway.ai/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "sarvam",
+      "alias": "sarvam",
+      "file": "sarvam/index.ts",
+      "baseUrl": "https://api.sarvam.ai/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 2,
+      "passthroughModels": false,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "scaleway",
+      "alias": "scw",
+      "file": "scaleway/index.ts",
+      "baseUrl": "https://api.scaleway.ai/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 6,
+      "passthroughModels": false,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "sealion",
+      "alias": "sealion",
+      "file": "sealion/index.ts",
+      "baseUrl": "https://api.sea-lion.ai/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 5,
+      "passthroughModels": false,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "seekai",
+      "alias": "ska",
+      "file": "seekai/index.ts",
+      "baseUrl": "https://seekai.cc/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 0,
+      "passthroughModels": true,
+      "modelsUrl": "https://seekai.cc/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "sparkdesk",
+      "alias": "sparkdesk",
+      "file": "sparkdesk/index.ts",
+      "baseUrl": "https://spark-api-open.xf-yun.com/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 4,
+      "passthroughModels": false,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "speka",
+      "alias": "speka",
+      "file": "speka/index.ts",
+      "baseUrl": "https://speka.me/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 0,
+      "passthroughModels": true,
+      "modelsUrl": "https://speka.me/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "stepfun",
+      "alias": "stepfun",
+      "file": "stepfun/index.ts",
+      "baseUrl": "https://api.stepfun.com/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 6,
+      "passthroughModels": false,
+      "modelsUrl": "https://api.stepfun.com/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "sumopod",
+      "alias": "sumopod",
+      "file": "sumopod/index.ts",
+      "baseUrl": "https://ai.sumopod.com/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 0,
+      "passthroughModels": true,
+      "modelsUrl": "https://ai.sumopod.com/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "syntx",
+      "alias": "stx",
+      "file": "syntx/index.ts",
+      "baseUrl": "https://api.syntx.ai/api/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 34,
+      "passthroughModels": true,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "tabitoken",
+      "alias": "tabitoken",
+      "file": "tabitoken/index.ts",
+      "baseUrl": "https://tabitoken.com/v1/messages",
+      "format": "claude",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 4,
+      "passthroughModels": true,
+      "modelsUrl": "https://tabitoken.com/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "token-kiosk",
+      "alias": "tk",
+      "file": "token-kiosk/index.ts",
+      "baseUrl": "https://agent-router.gaib.ai/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 5,
+      "passthroughModels": false,
+      "modelsUrl": "https://agent-router.gaib.ai/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "tokenmarket",
+      "alias": "tokenmarket",
+      "file": "tokenmarket/index.ts",
+      "baseUrl": "https://api.tokensmarket.ai/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 0,
+      "passthroughModels": true,
+      "modelsUrl": "https://api.tokensmarket.ai/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "tokenreply",
+      "alias": "tokenreply",
+      "file": "tokenreply/index.ts",
+      "baseUrl": "https://api.tokenreply.com/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 0,
+      "passthroughModels": true,
+      "modelsUrl": "https://api.tokenreply.com/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "typhoon",
+      "alias": "typhoon",
+      "file": "typhoon/index.ts",
+      "baseUrl": "https://api.opentyphoon.ai/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 1,
+      "passthroughModels": false,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "uc-direct",
+      "alias": "ucd",
+      "file": "uc-direct/index.ts",
+      "baseUrl": "https://api.uncensored.com/api/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 82,
+      "passthroughModels": false,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "uncloseai",
+      "alias": "unc",
+      "file": "uncloseai/index.ts",
+      "baseUrl": "https://hermes.ai.unturf.com/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 1,
+      "passthroughModels": false,
+      "modelsUrl": "https://hermes.ai.unturf.com/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "unifically",
+      "alias": "unifically",
+      "file": "unifically/index.ts",
+      "baseUrl": "https://api.unifically.com/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 0,
+      "passthroughModels": true,
+      "modelsUrl": "https://api.unifically.com/v1/models?category=llm",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "unorouter",
+      "alias": "unorouter",
+      "file": "unorouter/index.ts",
+      "baseUrl": "https://api.unorouter.com/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 0,
+      "passthroughModels": true,
+      "modelsUrl": "https://api.unorouter.com/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "upstage",
+      "alias": "upstage",
+      "file": "upstage/index.ts",
+      "baseUrl": "https://api.upstage.ai/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 2,
+      "passthroughModels": false,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "v0-vercel",
+      "alias": "v0",
+      "file": "v0-vercel/index.ts",
+      "baseUrl": "https://api.v0.dev/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 3,
+      "passthroughModels": false,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "void-ai",
+      "alias": "void-ai",
+      "file": "void-ai/index.ts",
+      "baseUrl": "https://api.voidai.app/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 0,
+      "passthroughModels": true,
+      "modelsUrl": "https://api.voidai.app/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "volcengine-agent-plan",
+      "alias": "veap",
+      "file": "volcengine/agent-plan/index.ts",
+      "baseUrl": "https://ark.cn-beijing.volces.com/api/plan/v3/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 12,
+      "passthroughModels": false,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "volcengine-coding-plan",
+      "alias": "vecp",
+      "file": "volcengine/coding-plan/index.ts",
+      "baseUrl": "https://ark.cn-beijing.volces.com/api/coding/v3/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 9,
+      "passthroughModels": false,
+      "modelsUrl": "/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "volcengine",
+      "alias": "volcengine",
+      "file": "volcengine/index.ts",
+      "baseUrl": "https://ark.cn-beijing.volces.com/api/v3/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 7,
+      "passthroughModels": false,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "wafer",
+      "alias": "wafer",
+      "file": "wafer/index.ts",
+      "baseUrl": "https://pass.wafer.ai/v1/messages",
+      "format": "claude",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 4,
+      "passthroughModels": false,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "wandb",
+      "alias": "wandb",
+      "file": "wandb/index.ts",
+      "baseUrl": "https://api.inference.wandb.ai/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 3,
+      "passthroughModels": false,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "writer",
+      "alias": "writer",
+      "file": "writer/index.ts",
+      "baseUrl": "https://api.writer.com/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 2,
+      "passthroughModels": false,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "x5lab",
+      "alias": "x5lab",
+      "file": "x5lab/index.ts",
+      "baseUrl": "https://api.x5lab.dev/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 0,
+      "passthroughModels": true,
+      "modelsUrl": "https://api.x5lab.dev/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "xiaomi-mimo-token-plan",
+      "alias": "mimotp",
+      "file": "xiaomi-mimo-token-plan/index.ts",
+      "baseUrl": "https://token-plan-sgp.xiaomimimo.com/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 4,
+      "passthroughModels": false,
+      "modelsUrl": "https://token-plan-sgp.xiaomimimo.com/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "xkiro",
+      "alias": "xkiro",
+      "file": "xkiro/index.ts",
+      "baseUrl": "https://api.xkiro.com/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 39,
+      "passthroughModels": false,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "y-api",
+      "alias": "y-api",
+      "file": "y-api/index.ts",
+      "baseUrl": "https://api.y-api.bestvirtualgoods.com/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 0,
+      "passthroughModels": true,
+      "modelsUrl": "https://api.y-api.bestvirtualgoods.com/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "yi",
+      "alias": "yi",
+      "file": "yi/index.ts",
+      "baseUrl": "https://api.lingyiwanwu.com/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 1,
+      "passthroughModels": false,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "yolo-auto",
+      "alias": "yolo-auto",
+      "file": "yolo-auto/index.ts",
+      "baseUrl": "https://yolo-auto.com/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 1,
+      "passthroughModels": true,
+      "modelsUrl": "https://yolo-auto.com/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "zai",
+      "alias": "zai",
+      "file": "zai/index.ts",
+      "baseUrl": "https://api.z.ai/api/anthropic/v1/messages",
+      "format": "claude",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 8,
+      "passthroughModels": false,
+      "modelsUrl": null,
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "zenmux",
+      "alias": "zm",
+      "file": "zenmux/index.ts",
+      "baseUrl": "https://zenmux.ai/api/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 9,
+      "passthroughModels": false,
+      "modelsUrl": "https://zenmux.ai/api/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "zerolimitai",
+      "alias": "zerolimitai",
+      "file": "zerolimitai/index.ts",
+      "baseUrl": "https://www.zerolimitai.com/api/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 0,
+      "passthroughModels": true,
+      "modelsUrl": "https://www.zerolimitai.com/api/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    },
+    {
+      "id": "zylo-api",
+      "alias": "zylo",
+      "file": "zylo-api/index.ts",
+      "baseUrl": "https://api.zyloai.net/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 0,
+      "passthroughModels": true,
+      "modelsUrl": "https://api.zyloai.net/v1/models",
+      "displaySource": "omniroute",
+      "regenerated": true
+    }
+  ],
+  "skipped": [
+    {
+      "id": "adapta-web",
+      "file": "adapta-web/index.ts",
+      "reason": "web-session-provider"
+    },
+    {
+      "id": "agnes",
+      "file": "agnes/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "agy",
+      "file": "agy/index.ts",
+      "reason": "format-needs-custom-executor:antigravity"
+    },
+    {
+      "id": "anthropic",
+      "file": "anthropic/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "antigravity",
+      "file": "antigravity/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "api-airforce",
+      "file": "api-airforce/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "atlascloud",
+      "file": "atlascloud/index.ts",
+      "reason": "no-http-base-url"
+    },
+    {
+      "id": "auggie",
+      "file": "auggie/index.ts",
+      "reason": "no-http-base-url"
+    },
+    {
+      "id": "bai",
+      "file": "bai/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "baidu",
+      "file": "baidu/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "bazaarlink",
+      "file": "bazaarlink/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "bedrock",
+      "file": "bedrock/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "blackbox",
+      "file": "blackbox/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "blackbox-web",
+      "file": "blackbox/web/index.ts",
+      "reason": "web-session-provider"
+    },
+    {
+      "id": "bluesminds",
+      "file": "bluesminds/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "byteplus",
+      "file": "byteplus/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "cerebras",
+      "file": "cerebras/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "cerebrium",
+      "file": "cerebrium/index.ts",
+      "reason": "openai-base-url-not-chat-completions:https://api.cerebrium.ai/v4"
+    },
+    {
+      "id": "chatgpt-web",
+      "file": "chatgpt-web/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "chatgpt",
+      "file": "chatgpt/index.ts",
+      "reason": "oauth-flow-not-ported"
+    },
+    {
+      "id": "chatplayground",
+      "file": "chatplayground/index.ts",
+      "reason": "openai-base-url-not-chat-completions:https://app.chatplayground.ai/api/chat"
+    },
+    {
+      "id": "chutes",
+      "file": "chutes/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "claude",
+      "file": "claude/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "claude-web",
+      "file": "claude/web/index.ts",
+      "reason": "web-session-provider"
+    },
+    {
+      "id": "cline",
+      "file": "cline/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "clinepass",
+      "file": "clinepass/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "cloudflare-ai",
+      "file": "cloudflare-ai/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "cloudflare-playground",
+      "file": "cloudflare-playground/index.ts",
+      "reason": "openai-base-url-not-chat-completions:https://playground.ai.cloudflare.com"
+    },
+    {
+      "id": "clova-studio",
+      "file": "clova-studio/index.ts",
+      "reason": "format-needs-custom-executor:clova"
+    },
+    {
+      "id": "codebuddy-cn",
+      "file": "codebuddy-cn/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "codebuddy-intl",
+      "file": "codebuddy-intl/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "codex-app-server",
+      "file": "codex-app-server/index.ts",
+      "reason": "no-http-base-url"
+    },
+    {
+      "id": "codex",
+      "file": "codex/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "cohere",
+      "file": "cohere/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "command-code",
+      "file": "command-code/index.ts",
+      "reason": "openai-base-url-not-chat-completions:https://api.commandcode.ai"
+    },
+    {
+      "id": "conol-web",
+      "file": "conol-web/index.ts",
+      "reason": "web-session-provider"
+    },
+    {
+      "id": "copilot-m365-web",
+      "file": "copilot-m365-web/index.ts",
+      "reason": "web-session-provider"
+    },
+    {
+      "id": "copilot-web",
+      "file": "copilot-web/index.ts",
+      "reason": "web-session-provider"
+    },
+    {
+      "id": "cursor",
+      "file": "cursor/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "dahl",
+      "file": "dahl/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "databricks",
+      "file": "databricks/index.ts",
+      "reason": "openai-base-url-not-chat-completions:https://adb-0000000000000000.0.azuredatabricks.net/serving-endpoints"
+    },
+    {
+      "id": "deepai",
+      "file": "deepai/index.ts",
+      "reason": "format-needs-custom-executor:custom"
+    },
+    {
+      "id": "deepseek",
+      "file": "deepseek/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "deepseek-web",
+      "file": "deepseek/web/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "devin-cli-agentic",
+      "file": "devin-cli-agentic/index.ts",
+      "reason": "no-http-base-url"
+    },
+    {
+      "id": "devin-cli",
+      "file": "devin-cli/index.ts",
+      "reason": "oauth-flow-not-ported"
+    },
+    {
+      "id": "devin-desktop",
+      "file": "devin-desktop/index.ts",
+      "reason": "oauth-flow-not-ported"
+    },
+    {
+      "id": "dify",
+      "file": "dify/index.ts",
+      "reason": "openai-base-url-not-chat-completions:https://api.dify.ai"
+    },
+    {
+      "id": "doubao-web",
+      "file": "doubao/web/index.ts",
+      "reason": "web-session-provider"
+    },
+    {
+      "id": "duckduckgo-web",
+      "file": "duckduckgo-web/index.ts",
+      "reason": "web-session-provider"
+    },
+    {
+      "id": "fireworks",
+      "file": "fireworks/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "free-ai",
+      "file": "free-ai/index.ts",
+      "reason": "openai-base-url-not-chat-completions:https://api.free.ai/v1/chat/"
+    },
+    {
+      "id": "gemini",
+      "file": "gemini/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "gemini-web",
+      "file": "gemini/web/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "ghe-copilot",
+      "file": "ghe-copilot/index.ts",
+      "reason": "oauth-flow-not-ported"
+    },
+    {
+      "id": "github",
+      "file": "github/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "gitlab-duo",
+      "file": "gitlab-duo/index.ts",
+      "reason": "oauth-flow-not-ported"
+    },
+    {
+      "id": "gitlawb-gmi",
+      "file": "gitlawb/gmi/index.ts",
+      "reason": "openai-base-url-not-chat-completions:https://opengateway.gitlawb.com/v1/gmi-cloud"
+    },
+    {
+      "id": "glm-cn",
+      "file": "glm/cn/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "glm",
+      "file": "glm/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "glmt",
+      "file": "glm/t/index.ts",
+      "reason": "no-models-and-no-live-catalog"
+    },
+    {
+      "id": "grok-cli",
+      "file": "grok-cli/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "grok-web",
+      "file": "grok-web/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "groq",
+      "file": "groq/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "hcnsec",
+      "file": "hcnsec/index.ts",
+      "reason": "claude-base-url-not-messages:https://api.hcnsec.cn/v1/chat/completions"
+    },
+    {
+      "id": "helixmind",
+      "file": "helixmind/index.ts",
+      "reason": "claude-base-url-not-messages:https://helixmind.online/v1/chat/completions"
+    },
+    {
+      "id": "huggingchat",
+      "file": "huggingchat/index.ts",
+      "reason": "openai-base-url-not-chat-completions:https://huggingface.co/chat/conversation"
+    },
+    {
+      "id": "huggingface",
+      "file": "huggingface/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "hyperagent",
+      "file": "hyperagent/index.ts",
+      "reason": "openai-base-url-not-chat-completions:https://hyperagent.com/api/threads"
+    },
+    {
+      "id": "hyperbolic",
+      "file": "hyperbolic/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "ideogram",
+      "file": "ideogram/index.ts",
+      "reason": "openai-base-url-not-chat-completions:https://api.ideogram.ai"
+    },
+    {
+      "id": "inner-ai",
+      "file": "inner-ai/index.ts",
+      "reason": "openai-base-url-not-chat-completions:https://chatapi.innerai.com/chat"
+    },
+    {
+      "id": "kilo-gateway",
+      "file": "kilo-gateway/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "kilocode",
+      "file": "kilocode/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "kimi-coding-apikey",
+      "file": "kimi/coding-apikey/index.ts",
+      "reason": "no-http-base-url"
+    },
+    {
+      "id": "kimi-coding",
+      "file": "kimi/coding/index.ts",
+      "reason": "format-needs-custom-executor:unknown"
+    },
+    {
+      "id": "kimi",
+      "file": "kimi/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "kimi-web",
+      "file": "kimi/web/index.ts",
+      "reason": "web-session-provider"
+    },
+    {
+      "id": "kiro",
+      "file": "kiro/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "llm7",
+      "file": "llm7/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "lmarena",
+      "file": "lmarena/index.ts",
+      "reason": "openai-base-url-not-chat-completions:https://arena.ai/nextjs-api/stream/create-evaluation"
+    },
+    {
+      "id": "magnific",
+      "file": "magnific/index.ts",
+      "reason": "format-needs-custom-executor:magnific-image"
+    },
+    {
+      "id": "maritalk",
+      "file": "maritalk/index.ts",
+      "reason": "no-http-base-url"
+    },
+    {
+      "id": "maxai",
+      "file": "maxai/index.ts",
+      "reason": "openai-base-url-not-chat-completions:https://api.maxai.me"
+    },
+    {
+      "id": "megabrain",
+      "file": "megabrain/index.ts",
+      "reason": "oauth-flow-not-ported"
+    },
+    {
+      "id": "minimax-code",
+      "file": "minimax-code/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "minimax-cn",
+      "file": "minimax/cn/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "minimax",
+      "file": "minimax/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "mistral",
+      "file": "mistral/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "mlx-gemma",
+      "file": "mlx/index.ts",
+      "reason": "no-http-base-url"
+    },
+    {
+      "id": "morph",
+      "file": "morph/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "muse-code",
+      "file": "muse-code/index.ts",
+      "reason": "no-http-base-url"
+    },
+    {
+      "id": "muse-spark-web",
+      "file": "muse-spark-web/index.ts",
+      "reason": "web-session-provider"
+    },
+    {
+      "id": "nebius",
+      "file": "nebius/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "nlpcloud",
+      "file": "nlpcloud/index.ts",
+      "reason": "openai-base-url-not-chat-completions:https://api.nlpcloud.io/v1/gpu"
+    },
+    {
+      "id": "notion-web",
+      "file": "notion-web/index.ts",
+      "reason": "web-session-provider"
+    },
+    {
+      "id": "notrack-web",
+      "file": "notrack-web/index.ts",
+      "reason": "web-session-provider"
+    },
+    {
+      "id": "nvidia",
+      "file": "nvidia/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "oneminai",
+      "file": "oneminai/index.ts",
+      "reason": "openai-base-url-not-chat-completions:https://api.1min.ai/api/chat-with-ai"
+    },
+    {
+      "id": "openai",
+      "file": "openai/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "opencode-server",
+      "file": "opencode-server/index.ts",
+      "reason": "openai-base-url-not-chat-completions:http://127.0.0.1:4096"
+    },
+    {
+      "id": "opencode-go",
+      "file": "opencode/go/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "opencode-zen",
+      "file": "opencode/zen/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "openference",
+      "file": "openference/index.ts",
+      "reason": "oauth-flow-not-ported"
+    },
+    {
+      "id": "openrouter",
+      "file": "openrouter/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "perplexity-agent",
+      "file": "perplexity/agent/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "perplexity",
+      "file": "perplexity/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "perplexity-web",
+      "file": "perplexity/web/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "poe",
+      "file": "poe/index.ts",
+      "reason": "no-http-base-url"
+    },
+    {
+      "id": "poolside",
+      "file": "poolside/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "promptql",
+      "file": "promptql/index.ts",
+      "reason": "openai-base-url-not-chat-completions:https://data.prompt.ql.app/promptql/playground-v2-hge/v1/graphql"
+    },
+    {
+      "id": "qianfan",
+      "file": "qianfan/index.ts",
+      "reason": "alias-collision-already-present"
+    },
+    {
+      "id": "qoder",
+      "file": "qoder/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "runcrate",
+      "file": "runcrate/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "sambanova",
+      "file": "sambanova/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "sensenova",
+      "file": "sensenova/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "siliconflow",
+      "file": "siliconflow/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "snowflake",
+      "file": "snowflake/index.ts",
+      "reason": "openai-base-url-not-chat-completions:https://{account}.snowflakecomputing.com/api/v2"
+    },
+    {
+      "id": "synthetic",
+      "file": "synthetic/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "t3-web",
+      "file": "t3-web/index.ts",
+      "reason": "web-session-provider"
+    },
+    {
+      "id": "tencent-aistudio-web",
+      "file": "tencent-aistudio-web/index.ts",
+      "reason": "web-session-provider"
+    },
+    {
+      "id": "tencent",
+      "file": "tencent/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "tinycms-web",
+      "file": "tinycms/index.ts",
+      "reason": "web-session-provider"
+    },
+    {
+      "id": "together",
+      "file": "together/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "tokenharbor",
+      "file": "tokenharbor/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "tokenrouter",
+      "file": "tokenrouter/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "trae",
+      "file": "trae/index.ts",
+      "reason": "oauth-flow-not-ported"
+    },
+    {
+      "id": "twinmind",
+      "file": "twinmind/index.ts",
+      "reason": "openai-base-url-not-chat-completions:https://api2.twinmind.com/api/v3"
+    },
+    {
+      "id": "uc",
+      "file": "uc/index.ts",
+      "reason": "openai-base-url-not-chat-completions:https://internal-6.pubyar.com"
+    },
+    {
+      "id": "udio",
+      "file": "udio/index.ts",
+      "reason": "openai-base-url-not-chat-completions:https://www.udio.com/api/generate-proxy"
+    },
+    {
+      "id": "venice",
+      "file": "venice/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "veoaifree-web",
+      "file": "veoaifree-web/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "vercel-ai-gateway",
+      "file": "vercel-ai-gateway/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "vertex",
+      "file": "vertex/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "vertex-partner",
+      "file": "vertex/partner/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "workbuddy",
+      "file": "workbuddy/index.ts",
+      "reason": "oauth-flow-not-ported"
+    },
+    {
+      "id": "xai",
+      "file": "xai/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "xiaomi-mimo",
+      "file": "xiaomi-mimo/index.ts",
+      "reason": "already-in-9router"
+    },
+    {
+      "id": "yuanbao-web",
+      "file": "yuanbao-web/index.ts",
+      "reason": "web-session-provider"
+    },
+    {
+      "id": "zai-web",
+      "file": "zai-web/index.ts",
+      "reason": "web-session-provider"
+    },
+    {
+      "id": "zcode",
+      "file": "zcode/index.ts",
+      "reason": "no-http-base-url"
+    },
+    {
+      "id": "zed-hosted",
+      "file": "zed-hosted/index.ts",
+      "reason": "oauth-flow-not-ported"
+    },
+    {
+      "id": "zenmux-free",
+      "file": "zenmux-free/index.ts",
+      "reason": "openai-base-url-not-chat-completions:https://zenmux.ai/api/anthropic/v1/messages"
+    }
+  ],
+  "collisions": [],
+  "powerFormula": "price: getPricingForModel $/1M (input+output) bands <=0.6→3, <=1.5→4, <=4→5, <=8→6, <=15→7, <=30→8, <=60→9, else 10; +1 if thinking (cap 10). price-free: tier heuristic, priceIn/Out 0. heuristic/unknown: tier keywords 9 opus/fable/max/ultra, 8 sonnet/gpt-5/gemini-3-pro/deepseek-v4-pro/glm-5/kimi-k3/120b+, 7 gemini-2.5-pro/deepseek-v4/glm-4/70b/pro, 6 flash/air/plus, 4 mini/lite/nano/small/7-14b, 3 tiny/micro/1-4b, else 5.",
+  "capabilityRules": "chat always; thinking from supportsReasoning/alwaysReasons or reasoner/reasoning/thinking/-r1/o1-o4 names; vision from supportsVision or vision/-vl/multimodal names; image from gpt-image/imagen/dall-e/flux names; video from supportsVideo or veo/sora/seedance names; tts from supportsAudio + audio/tts/voice/speech names; coding from code/coder/coding/codex/devstral/codestral names. Labels are PROVISIONAL until the Fase 6 capability scan verifies them live."
+}
