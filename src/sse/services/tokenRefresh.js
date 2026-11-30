@@ -1,6 +1,7 @@
 // Re-export from open-sse with local logger
 import * as log from "../utils/logger.js";
 import { getProviderConnectionById, updateProviderConnection } from "../../lib/localDb.js";
+import { singleFlight } from "open-sse/services/accountRotation.js";
 import {
   getProjectIdForConnection,
   invalidateProjectId,
@@ -217,8 +218,30 @@ export async function updateProviderCredentials(connectionId, newCredentials) {
 // ─── Local-specific: proactive token refresh ─────────────────────────────────
 
 /**
+ * Single-flight key for a refresh: the connection id when known, otherwise
+ * provider + refresh token (in-memory map key only, never logged).
+ * @param {string} provider
+ * @param {object} credentials
+ * @returns {string}
+ */
+function refreshFlightKey(provider, credentials) {
+  const connectionId = credentials?.connectionId || credentials?.id;
+  if (connectionId) return `conn:${connectionId}`;
+  return `token:${provider}:${credentials?.refreshToken || ""}`;
+}
+
+/**
  * Check whether the provider token (and, for GitHub, the Copilot token) is
  * about to expire and refresh it proactively.
+ *
+ * Single-flight (Fase 2): concurrent callers refreshing the same
+ * connection share one in-flight refresh. Without this, two simultaneous
+ * refreshes with a rotating refresh token (OpenAI/Codex-style: every
+ * refresh issues a new RT) invalidate each other — the second reuses the
+ * already-consumed RT and the session is revoked (invalid_grant).
+ * Each waiter receives its own shallow copy of the refreshed credentials,
+ * so per-request mutation (e.g. stamping projectId) cannot leak across
+ * concurrent callers sharing the flight.
  *
  * @param {string} provider
  * @param {object} credentials
@@ -227,6 +250,22 @@ export async function updateProviderCredentials(connectionId, newCredentials) {
  * @returns {Promise<object>} updated credentials object
  */
 export async function checkAndRefreshToken(provider, credentials, options = {}) {
+  const key = refreshFlightKey(provider, credentials);
+  const shared = await singleFlight(key, () =>
+    checkAndRefreshTokenUnshared(provider, credentials, options)
+  );
+  if (!shared || typeof shared !== "object") return shared;
+  return {
+    ...shared,
+    providerSpecificData: shared.providerSpecificData
+      ? { ...shared.providerSpecificData }
+      : shared.providerSpecificData,
+  };
+}
+
+// ─── Internal: the actual refresh (one flight at a time per connection) ─────
+
+async function checkAndRefreshTokenUnshared(provider, credentials, options = {}) {
   let creds = { ...credentials };
   if (!creds.connectionId && creds.id) {
     creds.connectionId = creds.id;

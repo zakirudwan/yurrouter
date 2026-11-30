@@ -265,7 +265,10 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
 
   const { provider, model } = modelInfo;
 
-  // Routing shown in the unified "▶" line (client model → provider/model)
+  // Session identity for account stickiness (Fase 2): the same CLI session
+  // keeps the account it already used while that account stays healthy.
+  const chatSession = resolveSessionIdentity({ headers: clientRawRequest?.headers, body });
+  const chatSessionId = chatSession?.sessionId || null;
 
   // Extract userAgent from request
   const userAgent = request?.headers?.get("user-agent") || "";
@@ -277,7 +280,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
   let lastHeaders = null;
 
   while (true) {
-    const credentials = await getProviderCredentials(provider, excludeConnectionIds, model, { requestedModel: requestedModel || model });
+    const credentials = await getProviderCredentials(provider, excludeConnectionIds, model, { requestedModel: requestedModel || model, sessionId: chatSessionId });
 
     // All accounts unavailable
     if (!credentials || credentials.allRateLimited) {

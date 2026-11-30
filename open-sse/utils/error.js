@@ -1,4 +1,5 @@
 import { ERROR_TYPES, DEFAULT_ERROR_MESSAGES } from "../config/errorConfig.js";
+import { resolveRetryAfterMs } from "../services/accountRotation.js";
 
 /**
  * Build OpenAI-compatible error response body
@@ -64,13 +65,21 @@ export async function parseUpstreamError(response, executor = null) {
     bodyText = "";
   }
 
+  // A 429/503 that carries Retry-After is an explicit instruction from the
+  // provider: the cooldown must follow it (Fase 2), not the backoff guess.
+  // Executor-specific resetsAtMs (e.g. codex) still wins when present.
+  const retryAfterMs = (response.status === 429 || response.status === 503)
+    ? resolveRetryAfterMs({ headers: response.headers, bodyText })
+    : null;
+  const retryResetsAtMs = retryAfterMs !== null ? Date.now() + retryAfterMs : undefined;
+
   // Let executor-specific parser extract provider-specific fields (e.g. codex resetsAtMs)
   if (executor && typeof executor.parseError === "function") {
     try {
       const parsed = executor.parseError(response, bodyText);
       if (parsed && typeof parsed === "object") {
         const msg = parsed.message || DEFAULT_ERROR_MESSAGES[response.status] || `Upstream error: ${response.status}`;
-        return { statusCode: parsed.status || response.status, message: msg, resetsAtMs: parsed.resetsAtMs };
+        return { statusCode: parsed.status || response.status, message: msg, resetsAtMs: parsed.resetsAtMs ?? retryResetsAtMs, retryAfterMs: parsed.resetsAtMs != null ? parsed.resetsAtMs - Date.now() : retryAfterMs };
       }
     } catch { /* fall through to default parsing */ }
   }
@@ -86,7 +95,7 @@ export async function parseUpstreamError(response, executor = null) {
   const messageStr = typeof message === "string" ? message : JSON.stringify(message);
   const finalMessage = messageStr || DEFAULT_ERROR_MESSAGES[response.status] || `Upstream error: ${response.status}`;
 
-  return { statusCode: response.status, message: finalMessage };
+  return { statusCode: response.status, message: finalMessage, resetsAtMs: retryResetsAtMs, retryAfterMs };
 }
 
 /**
