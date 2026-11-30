@@ -299,7 +299,7 @@ describe("Kiro CreateResponse (/v1/responses) adapter", () => {
       expect(res).toBe(mockCrResult);
     });
 
-    it("skips fallback when NINEROUTER_KIRO_CREATE_RESPONSE is off", async () => {
+    it("skips fallback when YURROUTER_KIRO_CREATE_RESPONSE is off", async () => {
       const executor = new KiroExecutor();
       const crSpy = vi.spyOn(executor, "executeCreateResponse");
 
@@ -314,8 +314,8 @@ describe("Kiro CreateResponse (/v1/responses) adapter", () => {
         transformedBody: {}
       });
 
-      const oldEnv = process.env.NINEROUTER_KIRO_CREATE_RESPONSE;
-      process.env.NINEROUTER_KIRO_CREATE_RESPONSE = "off";
+      const oldEnv = process.env.YURROUTER_KIRO_CREATE_RESPONSE;
+      process.env.YURROUTER_KIRO_CREATE_RESPONSE = "off";
 
       try {
         const args = {
@@ -332,7 +332,7 @@ describe("Kiro CreateResponse (/v1/responses) adapter", () => {
         expect(crSpy).not.toHaveBeenCalled();
         expect(res.response.status).toBe(429);
       } finally {
-        process.env.NINEROUTER_KIRO_CREATE_RESPONSE = oldEnv;
+        process.env.YURROUTER_KIRO_CREATE_RESPONSE = oldEnv;
       }
     });
 

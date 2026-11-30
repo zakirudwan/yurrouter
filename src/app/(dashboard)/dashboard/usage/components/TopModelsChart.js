@@ -15,7 +15,7 @@ import {
 import Card from "@/shared/components/Card";
 import { fmtCompactTokens } from "./tokenDisplay";
 
-const COLORS = ["#6366f1", "#14b8a6", "#f59e0b", "#ef4444", "#8b5cf6"];
+const COLORS = ["#2F6BFF", "#FFA8C5", "#7ED3A6", "#FFD166", "#C4B5FD"];
 
 const truncate = (s, max = 22) => (s && s.length > max ? s.slice(0, max) + "…" : s || "");
 

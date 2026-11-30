@@ -1,14 +1,24 @@
-// Claude-inspired color palette for Endpoint Proxy
+// YurRouter color palette (solid blue #2F6BFF + sweet pastels per area)
 // Light theme: Warm beige/cream tones
 // Dark theme: Deep charcoal/brown tones
 
 export const COLORS = {
-  // Primary - Warm Coral/Terracotta (Claude-like)
+  // Primary - Solid YurRouter blue #2F6BFF (no gradient)
+  // light = lighter blue for text/links on dark surfaces (4.5:1+)
   primary: {
-    DEFAULT: "#D97757",
-    hover: "#C56243",
-    light: "#E8A58C",
-    dark: "#B0664D",
+    DEFAULT: "#2F6BFF",
+    hover: "#2457D6",
+    light: "#93B4FD",
+    dark: "#1D46AD",
+  },
+
+  // Sweet pastels, one per dashboard area (plan v3.7)
+  sweet: {
+    pink: "#FFA8C5", // savings / Compare
+    lavender: "#C4B5FD", // Scan Masking
+    mint: "#7ED3A6", // Providers
+    peach: "#FFB59E", // Usage
+    butter: "#FFD166", // Settings
   },
 
   // Light theme backgrounds

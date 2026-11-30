@@ -10,7 +10,7 @@
 // reverse.
 //
 // Official Antigravity Hub Desktop fingerprint captured from macOS arm64.
-// Keep this static even when 9router runs on Linux: the provider profile is
+// Keep this static even when yurrouter runs on Linux: the provider profile is
 // intentionally matching the Hub client, not the server host.
 const ANTIGRAVITY_IDE_VERSION = "2.33.0";
 const ANTIGRAVITY_IDE_VERSION_OVERRIDE_ENABLED = true;

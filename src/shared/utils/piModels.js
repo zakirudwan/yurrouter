@@ -1,4 +1,4 @@
-// Pi model entries for the `9router` provider in ~/.pi/agent/models.json.
+// Pi model entries for the `yurrouter` provider in ~/.pi/agent/models.json.
 //
 // The CLI tools card and the settings route must agree on which fields a model
 // entry carries and how they are validated, so both read this module instead of
@@ -7,7 +7,7 @@
 // `thinkingLevelMap` maps a Pi thinking level to the provider value to send —
 // `null` marks that level unsupported.
 
-export const PI_PROVIDER_KEY = "9router";
+export const PI_PROVIDER_KEY = "yurrouter";
 
 export const PI_CONTEXT_WINDOWS = [200000, 400000, 600000, 1000000];
 export const PI_MAX_TOKENS = [16000, 32000, 64000, 128000];
@@ -15,7 +15,7 @@ export const PI_MAX_TOKENS = [16000, 32000, 64000, 128000];
 // Levels an OpenAI-compatible backend can express through Pi's default
 // level -> provider-value mapping. `xhigh` and `max` are supported by Pi only
 // when an explicit provider value is mapped for them, which is what
-// thinkingLevelMapFromLevels writes from 9Router's per-model level set.
+// thinkingLevelMapFromLevels writes from YurRouter's per-model level set.
 export const PI_THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 export const PI_ALL_THINKING_LEVELS = PI_THINKING_LEVELS;
 
@@ -23,10 +23,10 @@ export const PI_ALL_THINKING_LEVELS = PI_THINKING_LEVELS;
 // to high, because xhigh and max require an explicit mapping.
 export const PI_DEFAULT_THINKING_LEVELS = ["off", "minimal", "low", "medium", "high"];
 
-// 9Router spells "off" as "none"; every other level shares Pi's name.
+// YurRouter spells "off" as "none"; every other level shares Pi's name.
 export const PI_LEVEL_VALUES = { off: "none" };
 
-/** The provider value 9Router expects for a Pi thinking level. */
+/** The provider value YurRouter expects for a Pi thinking level. */
 export const piLevelValue = (level) => PI_LEVEL_VALUES[level] ?? level;
 
 export const PI_INPUT_VALUES = ["text", "image"];
@@ -80,7 +80,7 @@ export const readThinkingLevels = (map) => {
 };
 
 /**
- * 9Router's level set for a model, in Pi's vocabulary.
+ * YurRouter's level set for a model, in Pi's vocabulary.
  *
  * Returns null when the list is missing or holds a level Pi cannot express (zai's
  * binary `thinking`, codex's `ultra`), so an unfamiliar model keeps Pi's defaults
@@ -110,7 +110,7 @@ export const thinkingLevelMapFromLevels = (levels) =>
  * Capabilities a model starts with when it is added to the card.
  *
  * `info` is one entry's `caps` from /api/models ({ vision, reasoning,
- * contextWindow, maxOutput }) plus `thinking_levels`, the set 9Router resolves for
+ * contextWindow, maxOutput }) plus `thinking_levels`, the set YurRouter resolves for
  * the model, so a vision or reasoning model arrives configured instead of
  * defaulting to text-only, 200k, 64k, no thinking.
  */

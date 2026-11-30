@@ -1,21 +1,18 @@
 import { NextResponse } from "next/server";
-import { killAppProcesses, spawnUpdaterAndExit } from "@/lib/appUpdater";
 
+// YurRouter: self-update via npm is DISABLED on purpose.
+// The upstream flow ran `npm i -g 9router@latest`, which would replace this
+// fork with upstream 9Router. YurRouter is not published on npm; updates
+// come from the YurRouter git repo (github.com/zakirudwan/yurrouter):
+// git pull + npm run build. Refuse here so the updater can never be
+// triggered through the API, even by an old client.
 export async function POST() {
-  if (process.env.NODE_ENV !== "production") {
-    return NextResponse.json(
-      { success: false, message: "Update is only available in production build (9router CLI)" },
-      { status: 403 }
-    );
-  }
-
-  try {
-    // Kill sibling processes (cloudflared, MITM, stray next-server) to release file locks on Windows
-    await killAppProcesses();
-  } catch { /* best effort */ }
-
-  // Schedule detached updater then exit current server process
-  spawnUpdaterAndExit();
-
-  return NextResponse.json({ success: true, message: "Updater started. This app will exit shortly." });
+  return NextResponse.json(
+    {
+      success: false,
+      message:
+        "Self-update is disabled in YurRouter. Update from the YurRouter git repo instead: git pull && npm run build (github.com/zakirudwan/yurrouter).",
+    },
+    { status: 403 }
+  );
 }

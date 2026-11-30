@@ -4,7 +4,7 @@ export function buildCloudflareWorkerUploadRequest({
   bindings = [],
   metadata = {},
 }) {
-  const boundary = `----9routerBoundary${Date.now()}${Math.random().toString(16).slice(2)}`;
+  const boundary = `----yurrouterBoundary${Date.now()}${Math.random().toString(16).slice(2)}`;
   const CRLF = "\r\n";
 
   const metaValue = JSON.stringify({

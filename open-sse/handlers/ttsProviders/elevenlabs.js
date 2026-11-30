@@ -25,7 +25,7 @@ const MODELS_TTL = 24 * 60 * 60 * 1000;
 const _modelsCache = new Map(); // by API key
 
 // Live TTS model list for this account (GET /v1/models needs a key). New ElevenLabs
-// models appear here without a 9Router release; callers fall back to the static list.
+// models appear here without a YurRouter release; callers fall back to the static list.
 export async function fetchElevenLabsModels(apiKey) {
   if (!apiKey) throw new Error("ElevenLabs API key required");
   const now = Date.now();

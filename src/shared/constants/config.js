@@ -2,22 +2,27 @@ import pkg from "../../../package.json" with { type: "json" };
 
 // App configuration
 export const APP_CONFIG = {
-  name: "9Router Proxy",
+  name: "YurRouter",
   description: "AI Infrastructure Management",
   version: pkg.version,
 };
 
 // GitHub configuration
 export const GITHUB_CONFIG = {
-  changelogUrl: "https://raw.githubusercontent.com/decolua/9router/refs/heads/master/CHANGELOG.md",
-  donateUrl: "https://9router.com/api/donate",
+  changelogUrl: "https://raw.githubusercontent.com/zakirudwan/yurrouter/refs/heads/master/CHANGELOG.md",
 };
 
 // Updater configuration
+// YurRouter is NOT published on npm: there is no "yurrouter" package to
+// install, so the self-update flow (npm i -g ...) is disabled — see
+// src/app/api/version/route.js and src/app/api/version/update/route.js.
+// Updates come from the YurRouter git repo (github.com/zakirudwan/yurrouter):
+// git pull + npm run build. The install commands below are only ever shown
+// if an update is detected, which the disabled version check never reports.
 export const UPDATER_CONFIG = {
-  npmPackageName: "9router",
-  installCmd: "npm i -g 9router",
-  installCmdLatest: "npm i -g 9router@latest --prefer-online",
+  npmPackageName: "yurrouter",
+  installCmd: "git pull && npm run build",
+  installCmdLatest: "git pull && npm run build",
   shutdownCountdownSec: 3,
   exitDelayMs: 500,
   statusPort: 20129,

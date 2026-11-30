@@ -1,5 +1,5 @@
 /**
- * `9router show [tools…]` — print the 9router settings currently written in
+ * `yurrouter show [tools…]` — print the yurrouter settings currently written in
  * each CLI tool's LOCAL config: base URL, (masked) API key and models.
  *
  * Read-only and offline: never contacts a server and never prints a full key.
@@ -9,14 +9,14 @@ const { TOOLS, TOOL_IDS, resolveTools } = require("./connectTools");
 const { __test__: { maskKey } } = require("./connect");
 
 const HELP = `
-Usage: 9router show [tool…] [options]
+Usage: yurrouter show [tool…] [options]
 
-Show the 9router settings each CLI tool on THIS machine is currently using.
+Show the yurrouter settings each CLI tool on THIS machine is currently using.
 Read-only: reads local config files, contacts no server.
 
-  9router show                 # every supported tool
-  9router show claude          # one tool
-  9router show claude codex    # several (or: --tools claude,codex)
+  yurrouter show                 # every supported tool
+  yurrouter show claude          # one tool
+  yurrouter show claude codex    # several (or: --tools claude,codex)
 
 Tools: ${TOOL_IDS.join(", ")}, all
 
@@ -51,7 +51,7 @@ async function inspect(tool) {
     record.baseUrl = s.baseUrl || null;
     record.apiKey = s.apiKey ? maskKey(s.apiKey) : null;
     record.models = s.models || {};
-    // `active` is only reported by tools where 9router can be present but not selected.
+    // `active` is only reported by tools where yurrouter can be present but not selected.
     if (typeof s.active === "boolean") record.active = s.active;
   } catch (err) {
     record.error = err.message;
@@ -65,10 +65,10 @@ function printRecord(r) {
     return;
   }
   if (!r.configured) {
-    console.log(`• ${r.name}: not configured for 9router (${r.files[0]})`);
+    console.log(`• ${r.name}: not configured for yurrouter (${r.files[0]})`);
     return;
   }
-  const inactive = r.active === false ? "  \x1b[33m(9router present but not the active provider)\x1b[0m" : "";
+  const inactive = r.active === false ? "  \x1b[33m(yurrouter present but not the active provider)\x1b[0m" : "";
   console.log(`✅ ${r.name}${inactive}`);
   console.log(`   File:     ${r.files.join(", ")}`);
   console.log(`   Base URL: ${r.baseUrl || "(none)"}`);

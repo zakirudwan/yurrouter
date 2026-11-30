@@ -8,21 +8,40 @@
 .fonts-loaded .material-symbols-outlined { opacity: 1; transition: opacity .12s ease-out; }
 
 /* ============================================================
-   9Router palette — adopted from 9remote_private/web
-   Brand orange (dark) / soft coral (light), neutral warm bases
+   YurRouter palette — solid blue #2F6BFF, sweet pastels per area
+   Brand blue, neutral warm bases (light) / charcoal (dark)
    ============================================================ */
 :root {
-  /* Brand scale (light) - centered on #E56A4A */
-  --color-brand-50: #fdf1ed;
-  --color-brand-100: #fadccf;
-  --color-brand-200: #f4b59c;
-  --color-brand-300: #ee8d6a;
-  --color-brand-400: #ea7855;
-  --color-brand-500: #E56A4A;
-  --color-brand-600: #cc5236;
-  --color-brand-700: #a64027;
-  --color-brand-800: #7a2f1d;
-  --color-brand-900: #4d1e12;
+  /* Brand scale (light) - centered on #2F6BFF (solid blue, no gradient) */
+  --color-brand-50: #eef4ff;
+  --color-brand-100: #dbe8ff;
+  --color-brand-200: #bfd4ff;
+  --color-brand-300: #93b4fd;
+  --color-brand-400: #608afa;
+  --color-brand-500: #2F6BFF;
+  --color-brand-600: #2457d6;
+  --color-brand-700: #1d46ad;
+  --color-brand-800: #1b3a89;
+  --color-brand-900: #16294f;
+
+  /* Text/link blue: same as brand in light mode; a lighter blue in dark
+     mode so text on dark surfaces keeps 4.5:1 contrast (see .dark rules
+     below). Solid button backgrounds keep using --color-brand-500. */
+  --color-primary-text: #2F6BFF;
+
+  /* Sweet pastels, one per dashboard area (plan v3.7):
+     pink = savings / Compare, lavender = Scan Masking, mint = Providers,
+     peach = Usage, butter = Settings. Soft variants are translucent fills. */
+  --color-sweet-pink: #FFA8C5;
+  --color-sweet-pink-soft: rgba(255, 168, 197, 0.16);
+  --color-sweet-lavender: #C4B5FD;
+  --color-sweet-lavender-soft: rgba(196, 181, 253, 0.16);
+  --color-sweet-mint: #7ED3A6;
+  --color-sweet-mint-soft: rgba(126, 211, 166, 0.16);
+  --color-sweet-peach: #FFB59E;
+  --color-sweet-peach-soft: rgba(255, 181, 158, 0.16);
+  --color-sweet-butter: #FFD166;
+  --color-sweet-butter-soft: rgba(255, 209, 102, 0.16);
 
   /* Primary (legacy alias for backward compat with existing components) */
   --color-primary: var(--color-brand-500);
@@ -58,32 +77,48 @@
 
   /* Shadows */
   --shadow-soft: 0 1px 2px 0 rgba(0,0,0,0.04);
-  --shadow-warm: 0 2px 12px -2px rgba(229, 106, 74, 0.18);
+  --shadow-warm: 0 2px 12px -2px rgba(47, 107, 255, 0.18);
   --shadow-elevated: 0 12px 28px -4px rgba(60, 50, 45, 0.06);
   --shadow-elev:
     inset 0 1px 0 0 rgba(255,255,255,0.8),
     0 1px 2px rgba(15,23,42,0.04),
     0 12px 36px -8px rgba(15,23,42,0.10);
-  --shadow-focus: 0 0 0 3px rgba(229,106,74,0.18);
+  --shadow-focus: 0 0 0 3px rgba(47,107,255,0.25);
 
   color-scheme: light;
 }
 
 .dark {
-  /* Brand scale (dark) - centered on #E56A4A, same as light for consistency */
-  --color-brand-50: #fdf1ed;
-  --color-brand-100: #fadccf;
-  --color-brand-200: #f4b59c;
-  --color-brand-300: #ee8d6a;
-  --color-brand-400: #ea7855;
-  --color-brand-500: #E56A4A;
-  --color-brand-600: #cc5236;
-  --color-brand-700: #a64027;
-  --color-brand-800: #7a2f1d;
-  --color-brand-900: #4d1e12;
+  /* Brand scale (dark) - same solid blue as light, for consistency.
+     --color-primary stays #2F6BFF so solid buttons keep white text at
+     4.5:1; text/links use the lighter --color-primary-text (#93B4FD,
+     8.4:1 on the dark background) via the override rules below. */
+  --color-brand-50: #eef4ff;
+  --color-brand-100: #dbe8ff;
+  --color-brand-200: #bfd4ff;
+  --color-brand-300: #93b4fd;
+  --color-brand-400: #608afa;
+  --color-brand-500: #2F6BFF;
+  --color-brand-600: #2457d6;
+  --color-brand-700: #1d46ad;
+  --color-brand-800: #1b3a89;
+  --color-brand-900: #16294f;
 
-  --color-primary: #E56A4A;
-  --color-primary-hover: #cc5236;
+  --color-primary: #2F6BFF;
+  --color-primary-hover: #2457d6;
+  --color-primary-text: #93b4fd;
+
+  /* Sweet pastels (same values as light; soft fills read well on dark too) */
+  --color-sweet-pink: #FFA8C5;
+  --color-sweet-pink-soft: rgba(255, 168, 197, 0.18);
+  --color-sweet-lavender: #C4B5FD;
+  --color-sweet-lavender-soft: rgba(196, 181, 253, 0.18);
+  --color-sweet-mint: #7ED3A6;
+  --color-sweet-mint-soft: rgba(126, 211, 166, 0.18);
+  --color-sweet-peach: #FFB59E;
+  --color-sweet-peach-soft: rgba(255, 181, 158, 0.18);
+  --color-sweet-butter: #FFD166;
+  --color-sweet-butter-soft: rgba(255, 209, 102, 0.18);
 
   /* Surfaces (dark - Claude-like neutral warm) */
   --color-bg: #1a1a1a;
@@ -107,13 +142,13 @@
   --color-info: #60a5fa;
 
   --shadow-soft: 0 1px 2px 0 rgba(0,0,0,0.3);
-  --shadow-warm: 0 2px 12px -2px rgba(229, 106, 74, 0.25);
+  --shadow-warm: 0 2px 12px -2px rgba(47, 107, 255, 0.25);
   --shadow-elevated: 0 12px 28px -4px rgba(0, 0, 0, 0.45);
   --shadow-elev:
     inset 0 1px 0 0 rgba(255,255,255,0.06),
     0 1px 2px rgba(0,0,0,0.4),
     0 16px 48px -8px rgba(0,0,0,0.55);
-  --shadow-focus: 0 0 0 3px rgba(229, 106, 74, 0.18);
+  --shadow-focus: 0 0 0 3px rgba(47, 107, 255, 0.25);
 
   color-scheme: dark;
 }
@@ -150,6 +185,19 @@ select {
   /* Primary aliases */
   --color-primary: var(--color-primary);
   --color-primary-hover: var(--color-primary-hover);
+  --color-primary-text: var(--color-primary-text);
+
+  /* Sweet pastels (per-area accents) */
+  --color-sweet-pink: var(--color-sweet-pink);
+  --color-sweet-pink-soft: var(--color-sweet-pink-soft);
+  --color-sweet-lavender: var(--color-sweet-lavender);
+  --color-sweet-lavender-soft: var(--color-sweet-lavender-soft);
+  --color-sweet-mint: var(--color-sweet-mint);
+  --color-sweet-mint-soft: var(--color-sweet-mint-soft);
+  --color-sweet-peach: var(--color-sweet-peach);
+  --color-sweet-peach-soft: var(--color-sweet-peach-soft);
+  --color-sweet-butter: var(--color-sweet-butter);
+  --color-sweet-butter-soft: var(--color-sweet-butter-soft);
 
   /* Semantic */
   --color-bg: var(--color-bg);
@@ -210,13 +258,31 @@ body {
 
 /* Selection - brand-tinted */
 ::selection {
-  background-color: rgba(229, 106, 74, 0.25);
+  background-color: rgba(47, 107, 255, 0.25);
   color: var(--color-primary);
 }
 .dark ::selection {
-  background-color: rgba(229, 106, 74, 0.3);
+  background-color: rgba(47, 107, 255, 0.3);
   color: var(--color-brand-300);
 }
+
+/* Dark mode: text/links use the lighter blue token for 4.5:1 contrast.
+   Solid backgrounds (bg-primary) intentionally keep #2F6BFF so white
+   button text stays at 4.5:1 — one token cannot serve both roles. */
+.dark .text-primary { color: var(--color-primary-text); }
+.dark .hover\:text-primary:hover { color: var(--color-primary-text); }
+.dark .group:hover .group-hover\:text-primary { color: var(--color-primary-text); }
+
+/* Per-area accent (plan v3.7): the dashboard header carries its section's
+   sweet color as a soft tint + solid bottom border, so each section reads
+   in its own color. area-scan is defined for the Scan Masking screen
+   (Fase 2); it has no page yet. */
+.area-providers { --area-accent: var(--color-sweet-mint); --area-accent-soft: var(--color-sweet-mint-soft); }
+.area-usage { --area-accent: var(--color-sweet-peach); --area-accent-soft: var(--color-sweet-peach-soft); }
+.area-settings { --area-accent: var(--color-sweet-butter); --area-accent-soft: var(--color-sweet-butter-soft); }
+.area-saver { --area-accent: var(--color-sweet-pink); --area-accent-soft: var(--color-sweet-pink-soft); }
+.area-scan { --area-accent: var(--color-sweet-lavender); --area-accent-soft: var(--color-sweet-lavender-soft); }
+header[class*="area-"] { background: var(--area-accent-soft); border-bottom: 2px solid var(--area-accent); }
 
 /* iOS keyboard accent */
 input, textarea {
@@ -241,19 +307,19 @@ input, textarea {
 /* Thin horizontal scrollbar - brand colored */
 .scroll-thin-x {
   scrollbar-width: thin;
-  scrollbar-color: rgba(229, 106, 74, 0.55) transparent;
+  scrollbar-color: rgba(47, 107, 255, 0.55) transparent;
 }
 .dark .scroll-thin-x {
-  scrollbar-color: rgba(229, 106, 74, 0.55) transparent;
+  scrollbar-color: rgba(47, 107, 255, 0.55) transparent;
 }
 .scroll-thin-x::-webkit-scrollbar { height: 3px; }
 .scroll-thin-x::-webkit-scrollbar-track { background: transparent; }
 .scroll-thin-x::-webkit-scrollbar-thumb {
-  background: rgba(229, 106, 74, 0.55);
+  background: rgba(47, 107, 255, 0.55);
   border-radius: 3px;
 }
 .dark .scroll-thin-x::-webkit-scrollbar-thumb {
-  background: rgba(229, 106, 74, 0.55);
+  background: rgba(47, 107, 255, 0.55);
 }
 
 /* Global thin mac-like scrollbars (overrides clunky Windows/Linux default) */
@@ -387,12 +453,12 @@ button:disabled,
 
 @keyframes border-glow {
   0%, 100% {
-    box-shadow: 0 0 5px rgba(229, 106, 74, 0.3), 0 0 10px rgba(229, 106, 74, 0.2);
-    border-color: rgba(229, 106, 74, 0.5);
+    box-shadow: 0 0 5px rgba(47, 107, 255, 0.3), 0 0 10px rgba(47, 107, 255, 0.2);
+    border-color: rgba(47, 107, 255, 0.5);
   }
   50% {
-    box-shadow: 0 0 10px rgba(229, 106, 74, 0.5), 0 0 20px rgba(229, 106, 74, 0.3);
-    border-color: rgba(229, 106, 74, 0.8);
+    box-shadow: 0 0 10px rgba(47, 107, 255, 0.5), 0 0 20px rgba(47, 107, 255, 0.3);
+    border-color: rgba(47, 107, 255, 0.8);
   }
 }
 .animate-border-glow { animation: border-glow 2s ease-in-out infinite; }
@@ -425,8 +491,8 @@ button:disabled,
   100% { transform: translateX(220%) skewX(-20deg); }
 }
 @keyframes ctaGlowPulse {
-  0%, 100% { box-shadow: 0 8px 24px -8px rgba(229, 106, 74, 0.45), 0 0 0 0 rgba(229, 106, 74, 0.5); }
-  50% { box-shadow: 0 12px 32px -8px rgba(229, 106, 74, 0.6), 0 0 0 8px rgba(229, 106, 74, 0); }
+  0%, 100% { box-shadow: 0 8px 24px -8px rgba(47, 107, 255, 0.45), 0 0 0 0 rgba(47, 107, 255, 0.5); }
+  50% { box-shadow: 0 12px 32px -8px rgba(47, 107, 255, 0.6), 0 0 0 8px rgba(47, 107, 255, 0); }
 }
 .btn-cta {
   position: relative;
@@ -452,13 +518,13 @@ button:disabled,
 .dot-grid-bg {
   background-color: var(--color-bg);
   background-image:
-    radial-gradient(circle at 15% 20%, rgba(229, 106, 74, 0.10) 0%, transparent 40%),
-    radial-gradient(circle at 85% 80%, rgba(229, 106, 74, 0.06) 0%, transparent 40%);
+    radial-gradient(circle at 15% 20%, rgba(47, 107, 255, 0.10) 0%, transparent 40%),
+    radial-gradient(circle at 85% 80%, rgba(47, 107, 255, 0.06) 0%, transparent 40%);
 }
 .dark .dot-grid-bg {
   background-image:
-    radial-gradient(circle at 15% 20%, rgba(229, 106, 74, 0.18) 0%, transparent 40%),
-    radial-gradient(circle at 85% 80%, rgba(229, 106, 74, 0.10) 0%, transparent 40%);
+    radial-gradient(circle at 15% 20%, rgba(47, 107, 255, 0.18) 0%, transparent 40%),
+    radial-gradient(circle at 85% 80%, rgba(47, 107, 255, 0.10) 0%, transparent 40%);
 }
 
 /* Landing-style faint grid overlay (use absolute pos inside relative parent) */

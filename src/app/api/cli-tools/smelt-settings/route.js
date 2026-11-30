@@ -29,10 +29,10 @@ const checkSmeltInstalled = async () => {
   }
 };
 
-const has9RouterConfig = (settings) => {
+const hasYurRouterConfig = (settings) => {
   if (!settings) return false;
   return (
-    settings._managedBy === "9router" ||
+    settings._managedBy === "yurrouter" ||
     (typeof settings.baseUrl === "string" && settings.baseUrl.length > 0 && settings.baseUrl.includes("20128"))
   );
 };
@@ -62,7 +62,7 @@ export async function GET() {
     return NextResponse.json({
       installed: true,
       config,
-      has9Router: has9RouterConfig(config),
+      hasYurRouter: hasYurRouterConfig(config),
       configPath: getSmeltConfigPath(),
     });
   } catch (err) {
@@ -99,7 +99,7 @@ export async function POST(request) {
       baseUrl: normalizedBaseUrl,
       apiKey: await resolveCliApiKey(apiKey),
       model: model || existing.model || "provider/model-id",
-      _managedBy: "9router",
+      _managedBy: "yurrouter",
     };
 
     await fs.writeFile(configPath, JSON.stringify(updated, null, 2), "utf-8");
@@ -136,7 +136,7 @@ export async function DELETE() {
       await fs.writeFile(configPath, JSON.stringify(existing, null, 2), "utf-8");
     }
 
-    return NextResponse.json({ success: true, message: "Smelt 9Router settings removed" });
+    return NextResponse.json({ success: true, message: "Smelt YurRouter settings removed" });
   } catch (err) {
     return NextResponse.json({ error: { message: err.message } }, { status: 500 });
   }

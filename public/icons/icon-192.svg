@@ -1,4 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="192" height="192" viewBox="0 0 192 192">
-  <rect width="192" height="192" rx="24" fill="#0a0a0a"/>
-  <text x="96" y="120" font-family="Arial, sans-serif" font-size="80" font-weight="bold" fill="#ffffff" text-anchor="middle">9R</text>
+  <rect width="192" height="192" rx="40" fill="#2F6BFF"/>
+  <g transform="translate(48,48) scale(1.5)">
+    <path d="M15 15 L32 33" stroke="#FFFFFF" stroke-width="7" stroke-linecap="round" fill="none"/>
+    <path d="M49 15 L32 33" stroke="#FFFFFF" stroke-width="7" stroke-linecap="round" fill="none"/>
+    <path d="M32 33 L32 49" stroke="#FFFFFF" stroke-width="7" stroke-linecap="round" fill="none"/>
+    <circle cx="15" cy="15" r="6" fill="#FFFFFF"/>
+    <circle cx="49" cy="15" r="6" fill="#FFFFFF"/>
+    <circle cx="32" cy="49" r="6" fill="#FFFFFF"/>
+    <circle cx="32" cy="33" r="4.6" fill="#FFFFFF"/>
+  </g>
 </svg>

@@ -41,7 +41,7 @@ const ANTIGRAVITY_TRANSIENT_ERROR_PATTERNS = [
 // so it is request-scoped: retrying, refreshing quota, or locking the account cannot help.
 const ANTIGRAVITY_BARE_EXHAUSTED_MESSAGE = /^Resource has been exhausted \(e\.g\. check quota\)\.?$/;
 export const ANTIGRAVITY_PROMPT_REJECTED_MESSAGE = "Antigravity rejected this request (upstream 429 RESOURCE_EXHAUSTED with no quota details, so this is not your quota). "
-  + "Antigravity refuses system prompts that carry certain third-party agent text. 9router rewrites the known strings "
+  + "Antigravity refuses system prompts that carry certain third-party agent text. yurrouter rewrites the known strings "
   + "(ANTIGRAVITY_PROMPT_REWRITES) and retries a refused prompt once with the system text moved into the first user turn, "
   + "but this request was still refused.";
 

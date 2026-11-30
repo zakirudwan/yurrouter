@@ -1,7 +1,8 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { Card, Button, Input } from "@/shared/components";
+import { Card, Button, Input, Ribbon5 } from "@/shared/components";
+import { APP_CONFIG } from "@/shared/constants/config";
 
 export default function LoginPage() {
   const [password, setPassword] = useState("");
@@ -151,11 +152,24 @@ export default function LoginPage() {
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-bg p-4 relative overflow-hidden">
+      {/* Five-color ribbon at the top edge */}
+      <div className="absolute top-0 inset-x-0 z-20">
+        <Ribbon5 />
+      </div>
       {/* Faint grid background */}
       <div className="landing-grid absolute inset-0 pointer-events-none" aria-hidden="true" />
       <div className="relative z-10 w-full max-w-md">
-        <div className="text-center mb-8">
-          <h1 className="text-3xl font-bold text-primary mb-2">9Router</h1>
+        <div className="text-center mb-8 flex flex-col items-center gap-3">
+          <img
+            src="/mascot.png"
+            alt="Maskot YurRouter"
+            className="size-24 rounded-full object-cover ring-4 ring-[#FFA8C5]"
+          />
+          <div className="flex items-center gap-2">
+            <img src="/logo-y.svg" alt="" className="size-9" />
+            <h1 className="text-3xl font-bold text-primary">YurRouter</h1>
+          </div>
+          <p className="text-xs text-text-muted">v{APP_CONFIG.version}</p>
           <p className="text-text-muted">
             {samlAvailable
               ? "Sign in with SAML 2.0 Single Sign-On"
@@ -235,7 +249,7 @@ export default function LoginPage() {
                   )}
                   {resetHint && (
                     <p className="text-xs text-text-muted">
-                      Forgot password? Open <code className="bg-sidebar px-1 rounded">9router</code> CLI on the host → <b>Settings</b> → <b>Reset Password to Default</b>.
+                      Forgot password? Open <code className="bg-sidebar px-1 rounded">yurrouter</code> CLI on the host → <b>Settings</b> → <b>Reset Password to Default</b>.
                     </p>
                   )}
                 </div>
