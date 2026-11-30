@@ -164,6 +164,13 @@ export function translateNonStreamingResponse(responseBody, targetFormat, source
         result.usage.completion_tokens_details = { reasoning_tokens: usage.thoughtsTokenCount };
       }
     }
+    // This branch builds an OpenAI-shaped body. Convert it to the client's
+    // format when the client speaks Claude or Responses — otherwise a
+    // non-streaming /v1/messages call gets a chat.completion body it cannot
+    // parse (the streaming path and the forced-SSE-to-JSON path already do
+    // this conversion; only this branch missed it).
+    if (sourceFormat === FORMATS.CLAUDE) return openAICompletionToClaudeMessage(result);
+    if (sourceFormat === FORMATS.OPENAI_RESPONSES) return openAICompletionToResponses(result, customToolNames);
     return result;
   }
 
