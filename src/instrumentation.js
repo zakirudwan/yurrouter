@@ -10,5 +10,13 @@ export async function register() {
 
     const { startModelCatalogSync } = await import("@/lib/modelCatalog/sync.js");
     startModelCatalogSync();
+
+    // Free pool (YurRouter Fase 4): seed the catalog + create the
+    // `auto/free` combo on boot, then keep the snapshot and the live
+    // /v1/models lists fresh on a timer. Fail-open — a pool failure must
+    // never block the server from serving requests.
+    const { ensureFreePool, startFreePoolSync } = await import("open-sse/services/freePool/service.js");
+    ensureFreePool().catch((err) => console.log("[free-pool] boot ensure failed:", err?.message || err));
+    startFreePoolSync();
   }
 }

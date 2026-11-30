@@ -17,5 +17,9 @@ export {
   getCustomModels, addCustomModel, deleteCustomModel,
   getMitmAlias, setMitmAliasAll,
   getPricing, getPricingForModel, updatePricing, resetPricing, resetAllPricing,
+  getFreeCatalogEntry, listFreeCatalogEntries, upsertFreeCatalogEntry,
+  deleteFreeCatalogEntry, isFreeCatalogTombstoned, countFreeCatalogEntries,
+  getFreeQuotaState, listFreeQuotaStates, saveFreeQuotaState,
+  getFreePoolFeedState, setFreePoolFeedState, freePoolStoreSync,
   exportDb, importDb,
 } from "@/lib/db/index.js";

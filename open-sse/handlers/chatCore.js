@@ -498,6 +498,14 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
   if (!providerResponse.ok) {
     trackPendingRequest(model, provider, connectionId, false, true);
     const { statusCode, message, resetsAtMs } = await parseUpstreamError(providerResponse, executor);
+    // Free pool (Fase 4): teach the quota engine from this failure — a 429
+    // parks the key until reset, a 404 counts toward the model's death.
+    // Fire-and-forget; a pool bookkeeping failure must never break the
+    // error response itself. Dynamic import keeps this core module free
+    // of the DB layer at import time.
+    import("open-sse/services/freePool/service.js")
+      .then((m) => m.recordFreePoolUpstreamError({ provider, model, connectionId, status: statusCode, headers: providerResponse.headers, bodyText: message || "" }))
+      .catch(() => {});
     appendRequestLog({ model, provider, connectionId, status: `FAILED ${statusCode}` }).catch(() => { });
     saveRequestDetail(buildRequestDetail({
       provider, model, connectionId,

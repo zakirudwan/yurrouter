@@ -313,9 +313,10 @@ function providerMatchesKinds(providerId, kindFilter) {
 }
 
 // Combo matches kindFilter when its `kind` field is in the list.
-// Combos with no kind are treated as LLM.
+// Combos with no kind are treated as LLM. The free-pool combo (kind
+// "freepool", members resolve dynamically) is an LLM combo too.
 function comboMatchesKinds(combo, kindFilter) {
-  const kind = combo?.kind || LLM_KIND;
+  const kind = combo?.kind === "freepool" ? LLM_KIND : (combo?.kind || LLM_KIND);
   return kindFilter.includes(kind);
 }
 

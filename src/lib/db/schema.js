@@ -3,7 +3,7 @@
 // pre-change safety backup in migrate.js: when the stored version is lower,
 // one lightweight DB backup is taken before applying schema changes. Forgetting
 // to bump only skips that backup — it does NOT break the additive auto-sync.
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 export const PRAGMA_SQL = `
 PRAGMA journal_mode = WAL;
@@ -154,6 +154,86 @@ export const TABLES = {
       "CREATE INDEX IF NOT EXISTS idx_rd_provider ON requestDetails(provider)",
       "CREATE INDEX IF NOT EXISTS idx_rd_model ON requestDetails(model)",
       "CREATE INDEX IF NOT EXISTS idx_rd_conn ON requestDetails(connectionId)",
+    ],
+  },
+  // ─── Free pool (YurRouter Fase 4) ─────────────────────────────────────────
+  // Catalog = DATA. Provider endpoints (base URL / auth host) are trusted
+  // configuration and live nowhere in these tables — a feed update can
+  // never carry one in (plan v3.4). Unknown values are NULL, never 0.
+  freeCatalog: {
+    columns: {
+      provider: "TEXT NOT NULL",
+      modelId: "TEXT NOT NULL",
+      displayName: "TEXT",
+      source: "TEXT NOT NULL",
+      status: "TEXT NOT NULL DEFAULT 'active'",
+      sizeLabel: "TEXT",
+      intelligenceRank: "INTEGER",
+      speedRank: "INTEGER",
+      rpmLimit: "INTEGER",
+      rpdLimit: "INTEGER",
+      tpmLimit: "INTEGER",
+      tpdLimit: "INTEGER",
+      monthlyTokenBudget: "TEXT",
+      contextWindow: "INTEGER",
+      capabilities: "TEXT",
+      power: "INTEGER",
+      powerSource: "TEXT",
+      routable: "INTEGER DEFAULT 0",
+      fetchedAt: "TEXT",
+      verifiedAt: "TEXT",
+      observedModelId: "TEXT",
+      observedAt: "TEXT",
+      consecutiveFailures: "INTEGER DEFAULT 0",
+      lastError: "TEXT",
+      lastSeenAt: "TEXT",
+      overrideJson: "TEXT",
+      createdAt: "TEXT NOT NULL",
+      updatedAt: "TEXT NOT NULL",
+    },
+    primaryKey: "PRIMARY KEY (provider, modelId)",
+    indexes: [
+      "CREATE INDEX IF NOT EXISTS idx_fc_status ON freeCatalog(status)",
+      "CREATE INDEX IF NOT EXISTS idx_fc_provider ON freeCatalog(provider)",
+      "CREATE INDEX IF NOT EXISTS idx_fc_source ON freeCatalog(source)",
+    ],
+  },
+  // Owner-deleted catalog entries stay deleted across feed updates.
+  freeCatalogTombstones: {
+    columns: {
+      provider: "TEXT NOT NULL",
+      modelId: "TEXT NOT NULL",
+      deletedAt: "TEXT NOT NULL",
+    },
+    primaryKey: "PRIMARY KEY (provider, modelId)",
+  },
+  // Per-KEY quota state: one row per (connection, provider, model).
+  // A key that exhausts its free tier never parks another key.
+  freeQuota: {
+    columns: {
+      connectionId: "TEXT NOT NULL",
+      provider: "TEXT NOT NULL",
+      modelId: "TEXT NOT NULL",
+      rpmUsed: "INTEGER DEFAULT 0",
+      rpmWindowStart: "INTEGER DEFAULT 0",
+      rpdUsed: "INTEGER DEFAULT 0",
+      rpdWindowStart: "INTEGER DEFAULT 0",
+      tpmUsed: "INTEGER DEFAULT 0",
+      tpmWindowStart: "INTEGER DEFAULT 0",
+      tpdUsed: "INTEGER DEFAULT 0",
+      tpdWindowStart: "INTEGER DEFAULT 0",
+      learnedRpm: "INTEGER",
+      learnedRpd: "INTEGER",
+      learnedTpm: "INTEGER",
+      learnedTpd: "INTEGER",
+      exhaustedUntil: "INTEGER",
+      last429At: "INTEGER",
+      updatedAt: "TEXT NOT NULL",
+    },
+    primaryKey: "PRIMARY KEY (connectionId, provider, modelId)",
+    indexes: [
+      "CREATE INDEX IF NOT EXISTS idx_fq_provider ON freeQuota(provider, modelId)",
+      "CREATE INDEX IF NOT EXISTS idx_fq_exhausted ON freeQuota(exhaustedUntil)",
     ],
   },
 };

@@ -115,11 +115,21 @@ export function formatDoneLine({ usage, latency }) {
   return `DONE ${latency?.total ?? 0}ms${ttftStr} · ${inStr} · OUT ${outTok}`;
 }
 
-export function saveUsageStats({ provider, model, tokens, connectionId, apiKey, endpoint, label = "USAGE", silent = false }) {
+export function saveUsageStats({ provider, model, tokens, connectionId, apiKey, endpoint, label = "USAGE", silent = false, responseModel = null }) {
   if (!tokens || typeof tokens !== "object") return;
 
   const inTokens = tokens.input_tokens ?? tokens.prompt_tokens ?? 0;
   const outTokens = tokens.output_tokens ?? tokens.completion_tokens ?? 0;
+
+  // Free pool (Fase 4): record served tokens against the pool key that
+  // served them, and pin the model id the provider actually returned
+  // (alias drift guard). Fire-and-forget; no-op for non-pool models.
+  // A request with no usage block still counts as 1 request toward
+  // RPM/RPD, so this runs even when both token counts are 0.
+  // Dynamic import keeps this module free of the DB layer at import time.
+  import("open-sse/services/freePool/service.js")
+    .then((m) => m.recordFreePoolUsage({ provider, model, connectionId, promptTokens: inTokens, completionTokens: outTokens, responseModel }))
+    .catch(() => {});
 
   if (inTokens === 0 && outTokens === 0) return;
 

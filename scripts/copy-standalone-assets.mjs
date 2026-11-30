@@ -37,6 +37,16 @@ export function copyStandaloneAssets({ projectRoot = process.cwd(), distDir = pr
     cpSync(serverWrapperSource, serverWrapperDestination, { force: true });
     console.log(`[standalone-assets] Copied custom-server.js to ${serverWrapperDestination}`);
   }
+
+  // Free-pool seed catalog (YurRouter Fase 4): the router applies it on
+  // first boot when the catalog is empty. Without this copy the standalone
+  // server has no seed file (scripts/ is not part of the Next trace).
+  const seedSource = resolve(projectRoot, "scripts", "freellmapi-seed.json");
+  const seedDestination = resolve(standaloneDir, "scripts", "freellmapi-seed.json");
+  if (existsSync(seedSource)) {
+    cpSync(seedSource, seedDestination, { force: true });
+    console.log(`[standalone-assets] Copied freellmapi-seed.json to ${seedDestination}`);
+  }
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === resolve(dirname(fileURLToPath(import.meta.url)), "copy-standalone-assets.mjs")) {

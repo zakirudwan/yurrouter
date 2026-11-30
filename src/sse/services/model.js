@@ -1,6 +1,7 @@
 // Re-export from open-sse with localDb integration
 import { getModelAliases, getComboByName, getProviderNodes, getProviderConnections } from "@/lib/localDb";
 import { parseModel as parseModelCore, resolveModelAliasFromMap, getModelInfoCore } from "open-sse/services/model.js";
+import { FREE_POOL_COMBO } from "open-sse/services/freePool/service.js";
 import REGISTRY from "open-sse/providers/registry/index.js";
 
 // Local provider alias overrides (HMR-friendly, applied on top of open-sse map)
@@ -36,6 +37,11 @@ export async function resolveModelAlias(alias) {
  * Get full model info (parse or resolve)
  */
 export async function getModelInfo(modelStr) {
+  // Free-pool combo: reserved name, always a combo (see getComboModels).
+  if (modelStr === FREE_POOL_COMBO) {
+    return { provider: null, model: modelStr };
+  }
+
   const parsed = parseModel(modelStr);
 
   if (!parsed.isAlias) {
@@ -83,6 +89,16 @@ export async function getModelInfo(modelStr) {
  * @returns {Promise<string[]|null>} Array of models or null if not a combo
  */
 export async function getComboModels(modelStr) {
+  // Free-pool combo: its name carries a slash ("auto/free"), so it must be
+  // checked BEFORE the provider/model format check below — otherwise it
+  // reads as provider "auto", model "free". Members resolve dynamically
+  // from the free-pool catalog (live connection + quota filtered).
+  if (modelStr === FREE_POOL_COMBO) {
+    const { getFreePoolModels } = await import("open-sse/services/freePool/service.js");
+    const members = await getFreePoolModels();
+    return members.length ? members : null;
+  }
+
   // Only check if it's not in provider/model format
   if (modelStr.includes("/")) return null;
 

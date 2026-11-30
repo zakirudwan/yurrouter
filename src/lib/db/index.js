@@ -57,6 +57,14 @@ export {
   getDisabledModels, getDisabledByProvider, disableModels, enableModels,
 } from "./repos/disabledModelsRepo.js";
 
+// Free pool (YurRouter Fase 4)
+export {
+  getFreeCatalogEntry, listFreeCatalogEntries, upsertFreeCatalogEntry,
+  deleteFreeCatalogEntry, isFreeCatalogTombstoned, countFreeCatalogEntries,
+  getFreeQuotaState, listFreeQuotaStates, saveFreeQuotaState,
+  getFreePoolFeedState, setFreePoolFeedState, freePoolStoreSync,
+} from "./repos/freePoolRepo.js";
+
 // Usage
 export {
   statsEmitter, trackPendingRequest, getActiveRequests,
