@@ -82,6 +82,26 @@ export const DEFAULT_CONFIG = {
   ladderExtra: [],
   // Override power per "provider/model" (menang atas katalog).
   powerOverrides: {},
+  // ── YurRouter Fase C (item 21) — auto-promote pemenang combo ─────────
+  // Pemenang combo (sukses terbanyak 24 jam, margin + cooldown — lihat
+  // autoPromote.js) naik ke posisi #1: power-nya didongkrak ke puncak
+  // tingkatnya di namespace TERPISAH `powerOverridesAuto` supaya tidak
+  // bentrok dengan powerOverrides manual pemilik (manual selalu menang).
+  // Nilai: { power, source: "auto-promote", combo, promotedAt, wins,
+  //   reason }. Boost kedaluwarsa setelah autoPromoteTtlMs.
+  // Default MATI (flag) — pemilik menyalakan dari dashboard Routing.
+  autoPromoteEnabled: false,
+  // Margin sukses minimal pemenang atas #1 saat ini (hysteresis anti-flapping).
+  autoPromoteMinWins: 3,
+  // Sampel minimal pemenang dalam 24 jam + rasio sukses minimal.
+  autoPromoteMinRequests: 5,
+  autoPromoteMinSuccessRate: 0.9,
+  // Jeda minimal antar promosi untuk combo yang sama.
+  autoPromoteCooldownMs: 3600_000,
+  // Umur maksimal satu boost sebelum kedaluwarsa (lalu dievaluasi ulang).
+  autoPromoteTtlMs: 24 * 3600_000,
+  // Namespace promosi otomatis (dipisah dari powerOverrides manual).
+  powerOverridesAuto: {},
   // ── YurRouter Fase 8 ───────────────────────────────────────────────────
   // Penilai zona abu-abu: panggil model kecil termurah bila skor aturan
   // dalam ±judgeGrayHalfWidth dari ambang. Hasil di-cache per hash fitur

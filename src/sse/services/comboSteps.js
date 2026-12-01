@@ -61,6 +61,7 @@ function canonicalProviderId(provider) {
   if (!provider) return provider;
   return ALIAS_TO_ID.get(provider) || provider;
 }
+export { canonicalProviderId };
 
 /**
  * Normalisasi satu entri `models` menjadi langkah.

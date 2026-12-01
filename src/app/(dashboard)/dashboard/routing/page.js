@@ -47,35 +47,58 @@ export default function RoutingPage() {
   // Fase 8: auto-tune.
   const [autoTune, setAutoTune] = useState(null);
   const [autoTuneLoading, setAutoTuneLoading] = useState(false);
+  // Fase C (item 21): auto-promote pemenang combo.
+  const [autoPromote, setAutoPromote] = useState(null);
+  const [autoPromoteLoading, setAutoPromoteLoading] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const [cfgRes, ladRes, decRes, jobsRes, atRes] = await Promise.all([
+      const [cfgRes, ladRes, decRes, jobsRes, atRes, apRes] = await Promise.all([
         fetch("/api/yur/routing/config"),
         fetch("/api/yur/routing/ladder"),
         fetch(`/api/yur/routing/decisions?mode=${decMode}&limit=50`),
         fetch("/api/yur/routing/jobs"),
         fetch("/api/yur/routing/autotune"),
+        fetch("/api/yur/routing/autopromote"),
       ]);
       const cfg = await cfgRes.json();
       const lad = await ladRes.json();
       const dec = await decRes.json();
       const jb = await jobsRes.json();
       const at = await atRes.json().catch(() => null);
+      const ap = await apRes.json().catch(() => null);
       if (!cfgRes.ok) throw new Error(cfg?.error || "gagal memuat konfigurasi");
       setConfig(cfg.config);
       setLadder(Array.isArray(lad.ladder) ? lad.ladder : []);
       setDecisions(Array.isArray(dec.decisions) ? dec.decisions : []);
       setJobs(Array.isArray(jb.jobs) ? jb.jobs : []);
       if (at && !at.error) setAutoTune(at);
+      if (ap && !ap.error) setAutoPromote(ap);
     } catch (e) {
       setError(e?.message || String(e));
     } finally {
       setLoading(false);
     }
   }, [decMode]);
+
+  async function runAutoPromote() {
+    setAutoPromoteLoading(true);
+    setNotice(null);
+    try {
+      const res = await fetch("/api/yur/routing/autopromote", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({}) });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || "gagal menjalankan auto-promote");
+      const done = (data.evaluated || []).filter((e) => e.action === "promoted").length;
+      setNotice(data.enabled ? `Auto-promote: ${done} promosi dari ${(data.evaluated || []).length} combo dievaluasi.` : "Auto-promote masih mati — nyalakan dulu di konfigurasi.");
+      load();
+    } catch (e) {
+      setError(e?.message || String(e));
+    } finally {
+      setAutoPromoteLoading(false);
+    }
+  }
 
   async function applyAutoTune() {
     setAutoTuneLoading(true);
@@ -347,6 +370,45 @@ export default function RoutingPage() {
                 Auto-tune membaca log keputusan lalu mengusulkan — atau menerapkan sendiri bila mode Apply — perubahan ambang. Hanya jalan bila sampelnya cukup
                 (sampel minimum) dan perubahannya kecil (langkah maks), jadi ambang tidak lompat-lompat.
               </p>
+            </div>
+            <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12 }}>
+              <b style={{ fontSize: 14 }}>Auto-promote pemenang combo (Fase C item 21)</b>
+              <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginTop: 8, alignItems: "center" }}>
+                <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                  <input type="checkbox" checked={!!config.autoPromoteEnabled} onChange={(e) => setConfig({ ...config, autoPromoteEnabled: e.target.checked })} />
+                  Auto-promote aktif (pemenang combo naik ke posisi #1)
+                </label>
+                <label>Margin sukses min.
+                  <Input type="number" value={config.autoPromoteMinWins ?? 3} onChange={(e) => setConfig({ ...config, autoPromoteMinWins: Number(e.target.value) })} style={{ width: 70 }} />
+                </label>
+                <label>Sampel min. (24 jam)
+                  <Input type="number" value={config.autoPromoteMinRequests ?? 5} onChange={(e) => setConfig({ ...config, autoPromoteMinRequests: Number(e.target.value) })} style={{ width: 70 }} />
+                </label>
+                <label>Rasio sukses min.
+                  <Input type="number" step="0.05" min={0} max={1} value={config.autoPromoteMinSuccessRate ?? 0.9} onChange={(e) => setConfig({ ...config, autoPromoteMinSuccessRate: Number(e.target.value) })} style={{ width: 70 }} />
+                </label>
+                <label>Cooldown (jam)
+                  <Input type="number" step="0.5" value={((config.autoPromoteCooldownMs ?? 3600000) / 3600000)} onChange={(e) => setConfig({ ...config, autoPromoteCooldownMs: Number(e.target.value) * 3600000 })} style={{ width: 70 }} />
+                </label>
+                <label>Umur boost (jam)
+                  <Input type="number" step="1" value={((config.autoPromoteTtlMs ?? 86400000) / 3600000)} onChange={(e) => setConfig({ ...config, autoPromoteTtlMs: Number(e.target.value) * 3600000 })} style={{ width: 70 }} />
+                </label>
+              </div>
+              <p style={{ margin: "8px 0 0", fontSize: 13, color: "var(--text-secondary)" }}>
+                Pemenang = anggota combo dengan sukses terbanyak 24 jam (health matrix). Promosi butuh margin sukses atas #1 saat ini + rasio sukses
+                cukup + jeda cooldown — jadi urutan tidak flapping. Efeknya dua: power pemenang naik ke puncak tingkatnya (namespace terpisah, override
+                manual tetap menang) dan langkahnya dipindah ke posisi #1 di definisi combo. Boost kedaluwarsa setelah umur boost.
+              </p>
+              <div style={{ display: "flex", gap: 8, marginTop: 8, alignItems: "center", flexWrap: "wrap" }}>
+                <Button disabled={autoPromoteLoading} onClick={runAutoPromote}>{autoPromoteLoading ? "Menjalankan…" : "Jalankan evaluasi sekarang"}</Button>
+                {autoPromote && Object.keys(autoPromote.promotions || {}).length > 0 ? (
+                  <span style={{ fontSize: 13 }}>
+                    Promosi aktif: {Object.entries(autoPromote.promotions).map(([m, v]) => `${m} (power ${v.power}, ${v.combo}, ${fmtDate(v.promotedAt)})`).join(" · ")}
+                  </span>
+                ) : (
+                  <span style={{ fontSize: 13, color: "var(--text-secondary)" }}>Belum ada promosi aktif.</span>
+                )}
+              </div>
             </div>
           </div>
         )}

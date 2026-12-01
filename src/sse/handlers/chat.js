@@ -30,6 +30,7 @@ import { getKeyAccessContext, enforceKeyAccess, filterAdapterModels, comboAllowe
 import { resolveSmartChoice } from "../services/systemoneRouter.js";
 import { enforceV1RateLimit, estimateChatTokens } from "@/lib/yur/rateLimit.js";
 import { maskRequestBody, setMaskContext, getMaskContext } from "@/lib/yur/piiMasking.js";
+import { triggerAutoPromote } from "@/lib/yur/autoPromote.js";
 
 /**
  * Handle chat completion request
@@ -261,6 +262,9 @@ export async function handleChat(request, clientRawRequest = null) {
             log,
           })
         : null,
+      // Fase C (item 21): pemenang combo memicu evaluasi auto-promote
+      // (fire-and-forget, di-throttle di autoPromote.js).
+      onWin: (win) => triggerAutoPromote(win.comboName),
     });
   }
 
@@ -373,6 +377,8 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
               log,
             })
           : null,
+        // Fase C (item 21): pemenang combo (nested) juga memicu evaluasi.
+        onWin: (win) => triggerAutoPromote(win.comboName),
       });
     }
     log.warn("CHAT", "Invalid model format", { model: modelStr });

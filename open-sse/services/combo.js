@@ -349,6 +349,7 @@ export function isZeroContentResponse(data) {
  * @param {boolean} [options.sessionSticky=true] - Keep chosen model across session requests to retain prompt cache
  * @param {number} [options.confidenceThreshold=0.8] - Minimum confidence required for model switch (0-1)
  * @param {Function|null} [options.resolveSmartChoice=null] - Smart router resolver callback: (body, models) => Promise<{ choice, probabilities, confidence } | null>
+ * @param {Function|null} [options.onWin=null] - Combo-winner hook (YurRouter Fase C item 21): called fire-and-forget when one model succeeds — ({ comboName, model, attempts }) => void|Promise<void>. Never awaited; must not throw into the response path.
  * @returns {Promise<Response>}
  */
 export async function handleComboChat({
@@ -365,7 +366,17 @@ export async function handleComboChat({
   sessionSticky = true,
   confidenceThreshold = 0.8,
   resolveSmartChoice = null,
+  onWin = null,
 }) {
+  // YurRouter Fase C (item 21): beri tahu pemanggil siapa pemenang combo.
+  // Fire-and-forget — evaluasi auto-promote tidak boleh memperlambat respons.
+  const notifyWin = (modelStr, attempts) => {
+    if (typeof onWin !== "function") return;
+    try {
+      const r = onWin({ comboName, model: modelStr, attempts });
+      if (r?.catch) r.catch(() => {});
+    } catch { /* hook gagal = non-fatal */ }
+  };
   let rotatedModels = models;
   let activeStickyModel = null;
 
@@ -520,11 +531,13 @@ export async function handleComboChat({
           }
 
           log.info("COMBO", `Model ${modelStr} succeeded`);
+          notifyWin(modelStr, i + 1);
           return result;
         }
 
         if (peeked.outcome === "content") {
           log.info("COMBO", `Model ${modelStr} succeeded${peeked.timedOut ? " (peek deadline; committed)" : ""}`);
+          notifyWin(modelStr, i + 1);
           return peeked.response;
         }
 

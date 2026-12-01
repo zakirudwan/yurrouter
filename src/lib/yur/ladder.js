@@ -84,6 +84,19 @@ export async function loadLadderEntries(config = null) {
   // provider ini yang bisa benar-benar dipanggil.
   const liveProviders = new Set(connections.map((c) => c.provider));
   const overrides = cfg.powerOverrides || {};
+  // Fase C (item 21): namespace promosi otomatis — TERPISAH dari override
+  // manual pemilik. Manual selalu menang; entri auto yang kedaluwarsa
+  // (promotedAt lebih tua dari autoPromoteTtlMs) diabaikan di sini
+  // (dibersihkan saat evaluasi auto-promote berikutnya).
+  const autoOverrides = cfg.powerOverridesAuto || {};
+  const autoTtlMs = cfg.autoPromoteTtlMs ?? 24 * 3600_000;
+  const autoPowerOf = (modelStr) => {
+    const entry = autoOverrides[modelStr];
+    if (!entry || typeof entry !== "object") return null;
+    const at = Date.parse(entry.promotedAt || "");
+    if (!Number.isFinite(at) || Date.now() - at > autoTtlMs) return null;
+    return typeof entry.power === "number" ? entry : null;
+  };
   const entries = [];
 
   for (const e of catalog || []) {
@@ -92,7 +105,8 @@ export async function loadLadderEntries(config = null) {
     if (!liveProviders.has(canonicalProviderId(provider, nodePrefixMap))) continue;
     const modelStr = `${provider}/${e.modelId}`;
     const price = priceOf(allPricing, provider, e.modelId);
-    const power = overrides[modelStr] ?? e.power ?? 5;
+    const auto = autoPowerOf(modelStr);
+    const power = overrides[modelStr] ?? auto?.power ?? e.power ?? 5;
     entries.push({
       provider, model: e.modelId, modelStr,
       // Kunci kanonik untuk kesehatan/harga (Fase 6: alias "ag" -> "antigravity";
@@ -102,7 +116,8 @@ export async function loadLadderEntries(config = null) {
       capabilities: Array.isArray(e.capabilities) ? e.capabilities : ["chat"],
       contextWindow: e.contextWindow ?? null,
       costIn: price.input, costOut: price.output, priceKnown: price.known,
-      source: overrides[modelStr] !== undefined ? "override" : "catalog",
+      source: overrides[modelStr] !== undefined ? "override" : (auto ? "auto-promote" : "catalog"),
+      autoPromote: auto ? { combo: auto.combo, promotedAt: auto.promotedAt } : null,
     });
   }
 
@@ -112,7 +127,8 @@ export async function loadLadderEntries(config = null) {
     const modelStr = `${extra.provider}/${extra.model}`;
     if (entries.some((x) => x.modelStr === modelStr)) continue;
     const price = priceOf(allPricing, extra.provider, extra.model);
-    const power = overrides[modelStr] ?? extra.power ?? 5;
+    const auto = autoPowerOf(modelStr);
+    const power = overrides[modelStr] ?? auto?.power ?? extra.power ?? 5;
     entries.push({
       provider: extra.provider, model: extra.model, modelStr,
       providerCanon: canonicalProviderId(extra.provider, nodePrefixMap),
@@ -121,7 +137,8 @@ export async function loadLadderEntries(config = null) {
       contextWindow: extra.contextWindow ?? null,
       costIn: extra.costIn ?? price.input, costOut: extra.costOut ?? price.output,
       priceKnown: extra.costIn !== undefined || price.known,
-      source: "extra",
+      source: overrides[modelStr] !== undefined ? "override" : (auto ? "auto-promote" : "extra"),
+      autoPromote: auto ? { combo: auto.combo, promotedAt: auto.promotedAt } : null,
     });
   }
 
@@ -148,7 +165,8 @@ export async function loadLadderEntries(config = null) {
     const addSeed = (provider, model, source) => {
       const modelStr = `${provider}/${model}`;
       if (seed.has(modelStr)) return;
-      const power = overrides[modelStr] ?? powerFromModelId(model);
+      const auto = autoPowerOf(modelStr);
+      const power = overrides[modelStr] ?? auto?.power ?? powerFromModelId(model);
       seed.set(modelStr, {
         provider, model, modelStr,
         providerCanon: canonicalProviderId(provider, nodePrefixMap),
@@ -156,7 +174,8 @@ export async function loadLadderEntries(config = null) {
         capabilities: ["chat"],
         contextWindow: null,
         costIn: null, costOut: null, priceKnown: false,
-        source,
+        source: overrides[modelStr] !== undefined ? "override" : (auto ? "auto-promote" : source),
+        autoPromote: auto ? { combo: auto.combo, promotedAt: auto.promotedAt } : null,
       });
     };
     for (const entry of REGISTRY || []) {
