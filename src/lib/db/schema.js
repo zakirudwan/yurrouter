@@ -3,7 +3,7 @@
 // pre-change safety backup in migrate.js: when the stored version is lower,
 // one lightweight DB backup is taken before applying schema changes. Forgetting
 // to bump only skips that backup — it does NOT break the additive auto-sync.
-export const SCHEMA_VERSION = 7;
+export const SCHEMA_VERSION = 8;
 
 export const PRAGMA_SQL = `
 PRAGMA journal_mode = WAL;
@@ -301,6 +301,40 @@ export const TABLES = {
     },
     primaryKey: "PRIMARY KEY (provider, model)",
     indexes: ["CREATE INDEX IF NOT EXISTS idx_ymh_status ON yurModelHealth(status)"],
+  },
+  // Fase 0 (item 19) — rollup kesehatan per model per jam. Satu baris per
+  // (provider, model, connectionId, bucketHour, source); latensi disimpan
+  // sebagai histogram bucket supaya p95 bisa diestimasi tanpa menyimpan
+  // tiap sampel. Sumber data health matrix, peringkat gratis (item 14),
+  // auto-promote (21), route-explain (23), strategi routing (24/25).
+  // source: 'traffic' (request nyata) | 'probe' (liveness/scan).
+  yurHealthRollup: {
+    columns: {
+      provider: "TEXT NOT NULL",
+      model: "TEXT NOT NULL",
+      connectionId: "TEXT NOT NULL DEFAULT ''",
+      bucketHour: "INTEGER NOT NULL",
+      source: "TEXT NOT NULL DEFAULT 'traffic'",
+      requests: "INTEGER NOT NULL DEFAULT 0",
+      successes: "INTEGER NOT NULL DEFAULT 0",
+      failures: "INTEGER NOT NULL DEFAULT 0",
+      latencySumMs: "INTEGER NOT NULL DEFAULT 0",
+      latencyCount: "INTEGER NOT NULL DEFAULT 0",
+      latLt500: "INTEGER NOT NULL DEFAULT 0",
+      latLt1000: "INTEGER NOT NULL DEFAULT 0",
+      latLt2000: "INTEGER NOT NULL DEFAULT 0",
+      latLt5000: "INTEGER NOT NULL DEFAULT 0",
+      latLt15000: "INTEGER NOT NULL DEFAULT 0",
+      latGte15000: "INTEGER NOT NULL DEFAULT 0",
+      lastError: "TEXT",
+      lastStatus: "TEXT",
+      updatedAt: "TEXT NOT NULL",
+    },
+    primaryKey: "PRIMARY KEY (provider, model, connectionId, bucketHour, source)",
+    indexes: [
+      "CREATE INDEX IF NOT EXISTS idx_yhr_model ON yurHealthRollup(provider, model, bucketHour)",
+      "CREATE INDEX IF NOT EXISTS idx_yhr_bucket ON yurHealthRollup(bucketHour)",
+    ],
   },
   // Pemberitahuan dashboard (dedup + hysteresis di lapisan service).
   // Payload TIDAK PERNAH berisi token atau potongan prompt.

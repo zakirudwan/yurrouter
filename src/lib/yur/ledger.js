@@ -17,7 +17,7 @@ import { getFxRateSync, rateToMicro } from "./fxRate.js";
 
 export function sourceFromEndpoint(endpoint) {
   if (endpoint === "yur-compare") return "compare";
-  if (endpoint === "yur-scan") return "scan";
+  if (endpoint === "yur-scan" || endpoint === "yur-scan-liveness") return "scan";
   if (endpoint === "yur-chat") return "chat";
   return "api";
 }

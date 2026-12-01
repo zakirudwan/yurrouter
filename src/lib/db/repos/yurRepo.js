@@ -159,6 +159,85 @@ export async function upsertModelHealth({ provider, model, status, consecutiveFa
   return getModelHealth(provider, model);
 }
 
+// ─── Health rollup (Fase 0, item 19) ─────────────────────────────────────
+// Satu baris per (provider, model, connectionId, bucketHour, source).
+// Latensi disimpan sebagai histogram bucket (lihat LATENCY_BUCKETS di
+// healthCollector.js) supaya p95 bisa diestimasi tanpa tiap sampel.
+
+/** Nama kolom histogram untuk satu nilai latensi (null bila tidak diketahui). */
+export function latencyBucketColumn(latencyMs) {
+  if (!Number.isFinite(latencyMs) || latencyMs < 0) return null;
+  if (latencyMs < 500) return "latLt500";
+  if (latencyMs < 1000) return "latLt1000";
+  if (latencyMs < 2000) return "latLt2000";
+  if (latencyMs < 5000) return "latLt5000";
+  if (latencyMs < 15000) return "latLt15000";
+  return "latGte15000";
+}
+
+const ROLLUP_BUCKET_COLUMNS = ["latLt500", "latLt1000", "latLt2000", "latLt5000", "latLt15000", "latGte15000"];
+
+/**
+ * Bangun statement UPSERT satu sampel rollup (murni — tanpa DB — supaya
+ * bisa dites tanpa membuka SQLite).
+ * @returns {{ sql: string, params: unknown[] }}
+ */
+export function buildRollupUpsertSql({ provider, model, connectionId = "", bucketHour, source = "traffic", ok, latencyMs = null, errorKind = null, status = null }) {
+  const bucketCol = latencyBucketColumn(latencyMs);
+  const bucketValues = Object.fromEntries(ROLLUP_BUCKET_COLUMNS.map((c) => [c, c === bucketCol ? 1 : 0]));
+  const hasLatency = Number.isFinite(latencyMs) && latencyMs >= 0;
+  const sql = `INSERT INTO yurHealthRollup(provider, model, connectionId, bucketHour, source, requests, successes, failures, latencySumMs, latencyCount, latLt500, latLt1000, latLt2000, latLt5000, latLt15000, latGte15000, lastError, lastStatus, updatedAt)
+    VALUES(?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(provider, model, connectionId, bucketHour, source) DO UPDATE SET
+      requests = requests + 1,
+      successes = successes + excluded.successes,
+      failures = failures + excluded.failures,
+      latencySumMs = latencySumMs + excluded.latencySumMs,
+      latencyCount = latencyCount + excluded.latencyCount,
+      latLt500 = latLt500 + excluded.latLt500,
+      latLt1000 = latLt1000 + excluded.latLt1000,
+      latLt2000 = latLt2000 + excluded.latLt2000,
+      latLt5000 = latLt5000 + excluded.latLt5000,
+      latLt15000 = latLt15000 + excluded.latLt15000,
+      latGte15000 = latGte15000 + excluded.latGte15000,
+      lastError = COALESCE(excluded.lastError, lastError),
+      lastStatus = excluded.lastStatus,
+      updatedAt = excluded.updatedAt`;
+  const params = [
+    provider, model, connectionId || "", bucketHour, source,
+    ok ? 1 : 0, ok ? 0 : 1,
+    hasLatency ? Math.round(latencyMs) : 0, hasLatency ? 1 : 0,
+    bucketValues.latLt500, bucketValues.latLt1000, bucketValues.latLt2000,
+    bucketValues.latLt5000, bucketValues.latLt15000, bucketValues.latGte15000,
+    ok ? null : (errorKind || "error"), ok ? "ok" : "error",
+    new Date().toISOString(),
+  ];
+  return { sql, params };
+}
+
+/** Catat satu sampel (sukses/gagal + latensi) ke rollup jam berjalan. */
+export async function upsertHealthRollup(sample) {
+  const db = await getAdapter();
+  const { sql, params } = buildRollupUpsertSql(sample);
+  db.run(sql, params);
+}
+
+/** Baca baris rollup (untuk agregasi rentang waktu di healthCollector). */
+export async function listHealthRollup({ provider = null, model = null, connectionId = null, sinceBucketHour = null, source = null } = {}) {
+  const db = await getAdapter();
+  const where = [];
+  const params = [];
+  if (provider) { where.push("provider = ?"); params.push(provider); }
+  if (model) { where.push("model = ?"); params.push(model); }
+  if (connectionId) { where.push("connectionId = ?"); params.push(connectionId); }
+  if (sinceBucketHour !== null && sinceBucketHour !== undefined) { where.push("bucketHour >= ?"); params.push(sinceBucketHour); }
+  if (source) { where.push("source = ?"); params.push(source); }
+  return db.all(
+    `SELECT * FROM yurHealthRollup${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY bucketHour ASC`,
+    params
+  );
+}
+
 // ─── Notifications ────────────────────────────────────────────────────────
 
 export async function listNotifications({ status = null, limit = 100 } = {}) {

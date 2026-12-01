@@ -26,6 +26,18 @@ import { getModelInfo } from "@/sse/services/model.js";
 export const HEALTH_FAILURE_THRESHOLD = 3;
 export const TRANSIENT_SKIP_MS = 30 * 60 * 1000;
 
+/**
+ * Fase 0 (item 19) — kirim satu sampel ke collector health matrix.
+ * Fire-and-forget + fail-open: dynamic import supaya modul ini tidak
+ * menarik lapisan DB baru saat dimuat statis, dan error di sini tidak
+ * pernah merusak pencatatan kesehatan utama.
+ */
+function recordHealthSampleFireAndForget(sample) {
+  import("@/lib/yur/healthCollector.js")
+    .then((m) => m.recordHealthSample(sample))
+    .catch(() => {});
+}
+
 const KIND_LABEL = {
   dead: "mati",
   rate_limited: "kena rate limit",
@@ -116,7 +128,7 @@ async function notify(kind, provider, model, errorCls) {
  * Catat satu kegagalan traffic/scan untuk satu model.
  * @returns {Promise<object|null>} baris health terbaru
  */
-export async function recordModelFailure({ provider, model, kind, error, quotaRemaining = null } = {}) {
+export async function recordModelFailure({ provider, model, kind, error, quotaRemaining = null, latencyMs = null, connectionId = null, source = "traffic" } = {}) {
   if (!provider || !model) return null;
   try {
     ({ provider, model } = await canonicalProviderModel(provider, model));
@@ -131,6 +143,8 @@ export async function recordModelFailure({ provider, model, kind, error, quotaRe
       lastError: errorCls,
       quotaRemaining,
     });
+    // Fase 0 (item 19): sampel rollup kesehatan (sumber traffic/probe).
+    recordHealthSampleFireAndForget({ provider, model, connectionId, ok: false, latencyMs, errorKind: resolvedKind, source });
     if (failures >= HEALTH_FAILURE_THRESHOLD) {
       await notify(resolvedKind, provider, model, errorCls);
     }
@@ -144,18 +158,22 @@ export async function recordModelFailure({ provider, model, kind, error, quotaRe
  * Catat satu keberhasilan untuk satu model: reset kegagalan beruntun;
  * bila sebelumnya bermasalah, tutup notifikasi aktif + catat "pulih".
  */
-export async function recordModelSuccess({ provider, model, quotaRemaining = null } = {}) {
+export async function recordModelSuccess({ provider, model, quotaRemaining = null, latencyMs = null, connectionId = null, source = "traffic" } = {}) {
   if (!provider || !model) return null;
   try {
     ({ provider, model } = await canonicalProviderModel(provider, model));
     const current = await getModelHealth(provider, model);
     if (!current) {
+      // Fase 0 (item 19): sampel rollup kesehatan (sumber traffic/probe).
+      recordHealthSampleFireAndForget({ provider, model, connectionId, ok: true, latencyMs, source });
       return await upsertModelHealth({ provider, model, status: "healthy", consecutiveFailures: 0, lastError: null, quotaRemaining });
     }
     const wasUnhealthy = current.status !== "healthy" || (current.consecutiveFailures || 0) > 0;
     const row = await upsertModelHealth({
       provider, model, status: "healthy", consecutiveFailures: 0, lastError: null, quotaRemaining,
     });
+    // Fase 0 (item 19): sampel rollup kesehatan (sumber traffic/probe).
+    recordHealthSampleFireAndForget({ provider, model, connectionId, ok: true, latencyMs, source });
     if (wasUnhealthy && current.status !== "healthy") {
       await resolveNotifications({ provider, model });
       try {

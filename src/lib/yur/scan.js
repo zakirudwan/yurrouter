@@ -332,6 +332,11 @@ export async function runLiveness({ provider, model }) {
     messages: [{ role: "user", content: "Hi" }],
     // maxTokens 16: AI Horde menolak limit di bawah 16 (lihat testTokenizer).
     temperature: 0, maxTokens: 16, timeoutMs: 30000,
+    // Endpoint sendiri ('yur-scan-liveness') supaya collector health
+    // (item 19) tidak mencatat ganda: probe liveness dicatat SEKALI di
+    // sini (langsung, termasuk gagal pra-dispatch seperti auth), dan
+    // jalur traffic melewatinya. Lihat requestDetail.js + chatCore.js.
+    endpoint: "yur-scan-liveness",
   });
   const latencyMs = Date.now() - started;
   let status;
@@ -339,12 +344,12 @@ export async function runLiveness({ provider, model }) {
   const canon = await canonicalProviderModel(provider, model);
   if (r.ok) {
     status = "healthy";
-    await recordModelSuccess({ provider: canon.provider, model: canon.model });
+    await recordModelSuccess({ provider: canon.provider, model: canon.model, latencyMs, source: "probe" });
   } else {
     const kind = classifyUpstreamError({ status: r.errorStatus, message: r.error });
     status = kind;
     error = r.errorStatus ? `HTTP ${r.errorStatus}` : (r.error || "error");
-    await recordModelFailure({ provider: canon.provider, model: canon.model, kind, error: { status: r.errorStatus, message: r.error } });
+    await recordModelFailure({ provider: canon.provider, model: canon.model, kind, error: { status: r.errorStatus, message: r.error }, latencyMs, source: "probe" });
   }
   // Cerminkan ke katalog free-pool bila entri ada (kematian 404 butuh 3x).
   try {

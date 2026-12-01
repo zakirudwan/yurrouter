@@ -115,7 +115,7 @@ export function formatDoneLine({ usage, latency }) {
   return `DONE ${latency?.total ?? 0}ms${ttftStr} · ${inStr} · OUT ${outTok}`;
 }
 
-export function saveUsageStats({ provider, model, tokens, connectionId, apiKey, endpoint, label = "USAGE", silent = false, responseModel = null }) {
+export function saveUsageStats({ provider, model, tokens, connectionId, apiKey, endpoint, label = "USAGE", silent = false, responseModel = null, latencyMs = null }) {
   if (!tokens || typeof tokens !== "object") return;
 
   const inTokens = tokens.input_tokens ?? tokens.prompt_tokens ?? 0;
@@ -134,9 +134,16 @@ export function saveUsageStats({ provider, model, tokens, connectionId, apiKey, 
   // YurRouter Fase 6: sukses traffic = sinyal sehat — reset kegagalan
   // beruntun, tutup notifikasi aktif + catat "pulih" bila sebelumnya
   // bermasalah. Fire-and-forget; tidak boleh merusak pencatatan usage.
-  import("@/lib/yur/modelHealth.js")
-    .then((m) => m.recordModelSuccess({ provider, model }))
-    .catch(() => {});
+  // Fase 0 (item 19): teruskan latensi + sumber ke collector health
+  // matrix — endpoint 'yur-scan' = probe, sisanya traffic. Endpoint
+  // 'yur-scan-liveness' DILEWATI: probe liveness dicatat sekali oleh
+  // runLiveness() di scan.js (termasuk gagal pra-dispatch) — mencatat
+  // di sini juga = sampel ganda.
+  if (endpoint !== "yur-scan-liveness") {
+    import("@/lib/yur/modelHealth.js")
+      .then((m) => m.recordModelSuccess({ provider, model, latencyMs, connectionId, source: endpoint === "yur-scan" ? "probe" : "traffic" }))
+      .catch(() => {});
+  }
 
   if (inTokens === 0 && outTokens === 0) return;
 

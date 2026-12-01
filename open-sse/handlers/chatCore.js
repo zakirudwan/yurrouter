@@ -509,9 +509,13 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
     // YurRouter Fase 6: kegagalan traffic = sinyal kesehatan — hitung
     // kegagalan beruntun (notifikasi setelah 3x) + tandai model untuk
     // dilewati routing. Fire-and-forget; tidak boleh merusak error response.
-    import("@/lib/yur/modelHealth.js")
-      .then((m) => m.recordModelFailure({ provider, model, error: { status: statusCode, message: message || "" } }))
-      .catch(() => {});
+    // Fase 0 (item 19): endpoint 'yur-scan-liveness' DILEWATI — probe
+    // liveness dicatat sekali oleh runLiveness() di scan.js.
+    if (clientRawRequest?.endpoint !== "yur-scan-liveness") {
+      import("@/lib/yur/modelHealth.js")
+        .then((m) => m.recordModelFailure({ provider, model, error: { status: statusCode, message: message || "" }, latencyMs: Date.now() - requestStartTime, connectionId, source: clientRawRequest?.endpoint === "yur-scan" ? "probe" : "traffic" }))
+        .catch(() => {});
+    }
     appendRequestLog({ model, provider, connectionId, status: `FAILED ${statusCode}` }).catch(() => { });
     saveRequestDetail(buildRequestDetail({
       provider, model, connectionId,
