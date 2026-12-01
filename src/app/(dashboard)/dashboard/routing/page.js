@@ -225,6 +225,11 @@ export default function RoutingPage() {
         Colorful routing memilih model per capability — satu model bila cukup, kolaborasi via resep bila tidak.
         Router tidak me-render video.
       </p>
+      <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>
+        Cara kerjanya sederhana: tiap prompt dinilai 0–100 dari isinya (panjang, kata kunci, lampiran). Skor rendah → model ringan (paling murah),
+        skor sedang → model menengah, skor tinggi → model berat. Bila model yang dipilih gagal atau kuotanya habis, router naik satu tingkat di tangga.
+        Semua pengaturan di bawah ini hanya mengubah cara penilaian itu — bukan logika tangganya.
+      </p>
       {error && <Card><p style={{ color: "red", margin: 0 }}>{error}</p></Card>}
       {notice && <Card><p style={{ margin: 0 }}>{notice}</p></Card>}
 
@@ -243,12 +248,19 @@ export default function RoutingPage() {
                 Shadow mode (rekam pilihan smart vs yang jalan)
               </label>
             </div>
+            <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>
+              Skor di bawah ambang ringan → tingkat ringan; di antara keduanya → menengah; di atas ambang berat → berat. Default 40 dan 70.
+              Shadow mode: router tetap menjawab seperti biasa, tapi mencatat model apa yang <i>akan</i> dipilih smart routing — untuk membandingkan sebelum beralih.
+            </p>
             <label>Keyword berat (pisah koma)
               <Input value={(config.heavyKeywords || []).join(", ")} onChange={(e) => setConfig({ ...config, heavyKeywords: e.target.value.split(",").map((s) => s.trim()).filter(Boolean) })} />
             </label>
             <label>Keyword ringan (pisah koma)
               <Input value={(config.lightKeywords || []).join(", ")} onChange={(e) => setConfig({ ...config, lightKeywords: e.target.value.split(",").map((s) => s.trim()).filter(Boolean) })} />
             </label>
+            <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>
+              Kata-kata ini menaikkan (berat) atau menurunkan (ringan) skor prompt. Mis. &quot;analisis mendalam&quot; di keyword berat membuat prompt seperti itu naik tingkat.
+            </p>
             <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
               <label>Budget per request (USD)
                 <Input type="number" step="0.01" value={(config.perRequestBudgetMicroUsd / 1_000_000).toFixed(2)} onChange={(e) => setConfig({ ...config, perRequestBudgetMicroUsd: Math.round(Number(e.target.value) * 1_000_000) })} style={{ width: 110 }} />
@@ -260,6 +272,10 @@ export default function RoutingPage() {
                 <Input type="number" value={config.capabilityMinLevel} onChange={(e) => setConfig({ ...config, capabilityMinLevel: Number(e.target.value) })} style={{ width: 80 }} />
               </label>
             </div>
+            <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>
+              Budget per request: request ditolak bila biayanya melewati angka ini. Budget bulanan per key: key berhenti dipakai bila total bulan ini melewatinya.
+              Level capability minimum (1–10): model yang levelnya di bawah ini tidak dipakai untuk tugas itu.
+            </p>
             <div>
               <Button disabled={saving} onClick={() => saveConfig(config)}>Simpan konfigurasi</Button>
             </div>
@@ -284,8 +300,9 @@ export default function RoutingPage() {
                 </label>
               </div>
               <p style={{ margin: "8px 0 0", fontSize: 13, color: "var(--text-secondary)" }}>
-                Cache judge per hash fitur prompt + TTL (bukan per sesi — kesulitan berubah tiap giliran).
-                Judge tidak menerima prompt mentah penuh, hanya ringkasan fitur + potongan ≤300 karakter.
+                Bila skor jatuh di zona abu-abu (dekat ambang), router meminta model kecil menilai ulang sebelum memutuskan tingkat — jadi prompt yang
+                hampir naik/turun tingkat tidak salah arah. Model judge (kosong = model termurah tingkat ringan) hanya menerima ringkasan fitur +
+                potongan prompt ≤300 karakter, bukan prompt penuh. Hasil penilaian di-cache per hash fitur prompt + TTL (bukan per sesi).
               </p>
             </div>
             <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12 }}>
@@ -305,6 +322,10 @@ export default function RoutingPage() {
                   <Input type="number" value={config.midSessionMediumChars ?? 30000} onChange={(e) => setConfig({ ...config, midSessionMediumChars: Number(e.target.value) })} style={{ width: 110 }} />
                 </label>
               </div>
+              <p style={{ margin: "8px 0 0", fontSize: 13, color: "var(--text-secondary)" }}>
+                Sampling mengambil sebagian kecil traffic nyata (rate 0,01 = 1 dari 100 request) sebagai bahan auto-tune — matikan lewat kill-switch bila tidak mau ada sampling.
+                Ambang konteks: percakapan yang makin panjang naik tingkat otomatis saat total karakternya melewati ambang, supaya model ringan tidak dipaksa menangani konteks besar.
+              </p>
             </div>
             <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12 }}>
               <b style={{ fontSize: 14 }}>Auto-tune ambang</b>
@@ -322,12 +343,16 @@ export default function RoutingPage() {
                   <Input type="number" value={config.autoTuneMaxStep ?? 5} onChange={(e) => setConfig({ ...config, autoTuneMaxStep: Number(e.target.value) })} style={{ width: 70 }} />
                 </label>
               </div>
+              <p style={{ margin: "8px 0 0", fontSize: 13, color: "var(--text-secondary)" }}>
+                Auto-tune membaca log keputusan lalu mengusulkan — atau menerapkan sendiri bila mode Apply — perubahan ambang. Hanya jalan bila sampelnya cukup
+                (sampel minimum) dan perubahannya kecil (langkah maks), jadi ambang tidak lompat-lompat.
+              </p>
             </div>
           </div>
         )}
       </Card>
 
-      <Card title="Auto-tune — usulan dari log keputusan">
+      <Card title="Auto-tune — usulan dari log keputusan" subtitle="Usulan perubahan ambang berdasarkan pola di log keputusan — bukan tebakan.">
         {!autoTune && <p style={{ margin: 0 }}>Memuat analisis…</p>}
         {autoTune && (
           <div style={{ fontSize: 14 }}>
@@ -354,7 +379,7 @@ export default function RoutingPage() {
         )}
       </Card>
 
-      <Card title={`Tangga model (${ladder.length} model)`}>
+      <Card title={`Tangga model (${ladder.length} model)`} subtitle="Urutan model dari ringan ke berat. Router memakai model termurah yang sehat di tingkatnya, lalu naik bila gagal atau kuota habis. Power 1–10: 1–4 ringan, 5–7 menengah, 8–10 berat.">
         <div style={{ overflowX: "auto" }}>
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 14 }}>
             <thead>
@@ -388,7 +413,7 @@ export default function RoutingPage() {
         </form>
       </Card>
 
-      <Card title="Kenapa model ini dipilih — log keputusan">
+      <Card title="Kenapa model ini dipilih — log keputusan" subtitle="Tiap baris = satu keputusan routing: skor, tingkat, model yang dipilih, dan alasannya. Buka barisnya untuk melihat detail.">
         <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
           <Select value={decMode} onChange={(e) => setDecMode(e.target.value)}>
             <option value="live">Live (yang benar-benar jalan)</option>
@@ -426,7 +451,7 @@ export default function RoutingPage() {
         ))}
       </Card>
 
-      <Card title="Label capability — bertingkat 1-10 + detail media">
+      <Card title="Label capability — bertingkat 1-10 + detail media" subtitle="Seberapa bagus tiap model untuk tiap kemampuan (chat, coding, gambar, dsb.). Dipakai router untuk memilih model yang cocok dengan tugasnya.">
         <form onSubmit={loadLabels} style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
           <Input placeholder="provider" value={labelQuery.provider} onChange={(e) => setLabelQuery({ ...labelQuery, provider: e.target.value })} style={{ width: 130 }} />
           <Input placeholder="model" value={labelQuery.model} onChange={(e) => setLabelQuery({ ...labelQuery, model: e.target.value })} style={{ width: 220 }} />
@@ -453,7 +478,7 @@ export default function RoutingPage() {
         </p>
       </Card>
 
-      <Card title="Resep job — Remotion + TTS">
+      <Card title="Resep job — Remotion + TTS" subtitle="Resep siap pakai untuk job video: urutan model yang dipakai tiap langkah.">
         <form onSubmit={runJob} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
           <label>Resep
             <Select value={jobForm.recipeId} onChange={(e) => setJobForm({ ...jobForm, recipeId: e.target.value })}>
