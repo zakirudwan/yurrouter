@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, useRef, useMemo } from "react";
+import { useState, useEffect, useCallback, useRef, useMemo, Fragment } from "react";
 import { useSearchParams, useRouter, usePathname } from "next/navigation";
 import ProviderIcon from "@/shared/components/ProviderIcon";
 import QuotaTable from "./QuotaTable";
@@ -14,6 +14,7 @@ import {
   getQuotaVisibilityKey,
   getConnectionLabel,
   getConnectionQuotaRemaining,
+  groupConnectionsByProvider,
   sortVisibleConnections,
   buildLoadingState,
   filterQuotaStateByConnections,
@@ -791,6 +792,30 @@ export default function ProviderLimits() {
     [connections, quotaData, expiringFirst, providerFilter, quotaSortMode],
   );
 
+  // Fase A (item 5) — folder lipat per provider. Urutan folder =
+  // kemunculan pertama provider di daftar terurut; kartu di dalam folder
+  // tetap dalam urutan terurut. displayConnections = daftar yang
+  // dirender (sama dengan sortedConnections di mode default; di mode
+  // expiring-first kartu dikumpulkan kembali per provider supaya satu
+  // provider tidak terpecah jadi dua folder).
+  const groupedConnections = useMemo(
+    () => groupConnectionsByProvider(sortedConnections),
+    [sortedConnections],
+  );
+  const displayConnections = useMemo(
+    () => groupedConnections.flatMap((g) => g.connections),
+    [groupedConnections],
+  );
+  const groupByProviderId = useMemo(
+    () => new Map(groupedConnections.map((g) => [g.providerId, g])),
+    [groupedConnections],
+  );
+  // Folder yang dilipat (state sesi saja — default semua terbuka).
+  const [collapsedProviders, setCollapsedProviders] = useState({});
+  const toggleProviderFolder = useCallback((providerId) => {
+    setCollapsedProviders((prev) => ({ ...prev, [providerId]: !prev[providerId] }));
+  }, []);
+
   // Connection is depleted when any quota entry hit the threshold
   const isConnectionDepleted = (conn) => {
     const quotas = quotaData[conn.id]?.quotas;
@@ -1110,14 +1135,20 @@ export default function ProviderLimits() {
       {/* Provider cards: 2 columns, compact */}
       {expiringFirst && (
         <div className="rounded-xl border border-amber-500/20 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
-          Expiring-first currently reorders accounts inside the current page.
+          Expiring-first currently reorders accounts inside each provider folder.
           Cross-page ordering still follows backend pagination.
         </div>
       )}
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-        {sortedConnections.map((conn) => {
+        {displayConnections.map((conn, index) => {
           const quota = quotaData[conn.id];
+          // Folder header: sekali per provider (awal grup di daftar tampil).
+          const isGroupStart = index === 0 || displayConnections[index - 1].provider !== conn.provider;
+          const group = groupByProviderId.get(conn.provider || "");
+          const groupCount = group?.connections.length || 0;
+          const groupDepleted = (group?.connections || []).some((c) => isConnectionDepleted(c));
+          const groupCollapsed = !!collapsedProviders[conn.provider || ""];
           const isLoading = loading[conn.id];
           const error = errors[conn.id];
 
@@ -1134,11 +1165,45 @@ export default function ProviderLimits() {
           const hiddenQuotaRows = getHiddenQuotaRows(conn.provider, rawQuotas, quotaVisibility);
 
           return (
-            <Card
-              key={conn.id}
-              padding="none"
-              className={`min-w-0 ${isInactive ? "opacity-60" : ""}`}
-            >
+            <Fragment key={conn.id}>
+              {isGroupStart && (
+                <button
+                  type="button"
+                  onClick={() => toggleProviderFolder(conn.provider || "")}
+                  aria-expanded={!groupCollapsed}
+                  className="col-span-full flex items-center gap-2 rounded-xl border border-border-subtle bg-surface-2/60 px-3 py-2 text-left transition-colors hover:bg-surface-2 cursor-pointer"
+                >
+                  <span className="flex size-7 shrink-0 items-center justify-center overflow-hidden rounded-md">
+                    <ProviderIcon
+                      src={`/providers/${conn.provider}.png`}
+                      alt={conn.provider}
+                      size={28}
+                      className="object-contain"
+                      fallbackText={conn.provider?.slice(0, 2).toUpperCase() || "PR"}
+                    />
+                  </span>
+                  <span className="min-w-0 flex-1 truncate text-sm font-semibold text-text-primary">
+                    {providerLabel(conn.provider)}
+                  </span>
+                  {groupDepleted && (
+                    <span className="size-2 shrink-0 rounded-full bg-red-500" title="Ada akun yang kuotanya hampir habis" />
+                  )}
+                  <span className="shrink-0 rounded-full bg-surface-2 px-2 py-0.5 text-[11px] font-medium text-text-muted">
+                    {groupCount} akun
+                  </span>
+                  <span
+                    className="material-symbols-outlined text-[18px] text-text-muted transition-transform"
+                    style={{ transform: groupCollapsed ? "rotate(-90deg)" : "rotate(0deg)" }}
+                  >
+                    expand_more
+                  </span>
+                </button>
+              )}
+              {!groupCollapsed && (
+              <Card
+                padding="none"
+                className={`min-w-0 ${isInactive ? "opacity-60" : ""}`}
+              >
               <div className="px-3 py-2 border-b border-black/10 dark:border-white/10">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
@@ -1411,7 +1476,9 @@ export default function ProviderLimits() {
                   </div>
                 )}
               </div>
-            </Card>
+              </Card>
+              )}
+            </Fragment>
           );
         })}
       </div>

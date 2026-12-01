@@ -47,6 +47,20 @@ function groupByProviderStable(connections) {
   return Array.from(seen.values()).flat();
 }
 
+// Folder lipat (Fase A item 5): kelompok koneksi per provider.
+// Urutan folder = kemunculan pertama provider; urutan kartu di dalam
+// folder = urutan terurut saat ini. Satu provider tidak pernah jadi dua
+// folder (walau mode expiring-first menyebar kartunya di daftar).
+export function groupConnectionsByProvider(connections) {
+  const groups = new Map();
+  for (const conn of connections || []) {
+    const key = conn?.provider || "";
+    if (!groups.has(key)) groups.set(key, { providerId: key, connections: [] });
+    groups.get(key).connections.push(conn);
+  }
+  return [...groups.values()];
+}
+
 export function sortVisibleConnections(
   connections,
   quotaData,
