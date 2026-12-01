@@ -19,8 +19,20 @@ import dynamic from "next/dynamic";
 // Lazy-load: keeps @xyflow/react and recharts out of the initial bundle
 const ProviderTopology = dynamic(() => import("@/app/(dashboard)/dashboard/usage/components/ProviderTopology"), { ssr: false });
 const UsageChart = dynamic(() => import("@/app/(dashboard)/dashboard/usage/components/UsageChart"), { ssr: false });
+const HourlyTrafficChart = dynamic(() => import("@/app/(dashboard)/dashboard/usage/components/HourlyTrafficChart"), { ssr: false });
 const ProviderBarChart = dynamic(() => import("@/app/(dashboard)/dashboard/usage/components/ProviderBarChart"), { ssr: false });
 const TopModelsChart = dynamic(() => import("@/app/(dashboard)/dashboard/usage/components/TopModelsChart"), { ssr: false });
+
+// Fase A (item 8) — pilihan tampilan Usage, tersimpan di localStorage.
+const USAGE_LAYOUT_KEY = "yur-usage-layout";
+function readLayoutMode() {
+  if (typeof window === "undefined") return "default";
+  try {
+    return globalThis.localStorage.getItem(USAGE_LAYOUT_KEY) === "grid" ? "grid" : "default";
+  } catch {
+    return "default";
+  }
+}
 
 function timeAgo(timestamp) {
   const diff = Math.floor((Date.now() - new Date(timestamp)) / 1000);
@@ -216,6 +228,14 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
   const [fetching, setFetching] = useState(false);
   const [tableView, setTableView] = useState("model");
   const [viewMode, setViewMode] = useState("costs");
+  // Item 8: Default (tumpuk) vs Grid 2x2 (gaya KeiRouter) untuk grafik.
+  const [layoutMode, setLayoutModeState] = useState(readLayoutMode);
+  const setLayoutMode = useCallback((mode) => {
+    setLayoutModeState(mode);
+    try {
+      globalThis.localStorage.setItem(USAGE_LAYOUT_KEY, mode);
+    } catch { /* penyimpanan gagal = non-fatal */ }
+  }, []);
   const [providers, setProviders] = useState([]);
   const [periodLocal, setPeriodLocal] = useState("today");
   const isInitialLoad = useRef(true);
@@ -506,15 +526,51 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
         </div>
       )}
 
-      {/* Token / Cost chart - sync period */}
-      {loading ? spinner : <UsageChart period={period} />}
-
-      {/* Provider and model breakdown charts */}
-      {!loading && (stats.byProvider || stats.byModel) && (
-        <div className="grid min-w-0 grid-cols-1 gap-2 lg:grid-cols-2">
-          <ProviderBarChart byProvider={stats.byProvider} />
-          <TopModelsChart byModel={stats.byModel} />
+      {/* Tampilan grafik (Fase A item 8): Default vs Grid 2x2 */}
+      <div className="flex items-center gap-2">
+        <span className="text-sm text-text-muted">Tampilan</span>
+        <div className="grid grid-cols-2 items-center gap-1 rounded-lg border border-border bg-bg-subtle p-1 sm:flex">
+          <button
+            type="button"
+            onClick={() => setLayoutMode("default")}
+            className={`px-3 py-1 rounded-md text-sm font-medium transition-colors ${layoutMode === "default" ? "bg-primary text-white shadow-sm" : "text-text-muted hover:text-text hover:bg-bg-hover"}`}
+          >
+            Default
+          </button>
+          <button
+            type="button"
+            onClick={() => setLayoutMode("grid")}
+            className={`px-3 py-1 rounded-md text-sm font-medium transition-colors ${layoutMode === "grid" ? "bg-primary text-white shadow-sm" : "text-text-muted hover:text-text hover:bg-bg-hover"}`}
+          >
+            Grid 2x2
+          </button>
         </div>
+      </div>
+
+      {layoutMode === "grid" ? (
+        /* Grid 2x2 (gaya KeiRouter): 4 grafik dalam 2 kolom */
+        <div className="grid min-w-0 grid-cols-1 gap-2 lg:grid-cols-2">
+          {loading ? spinner : <UsageChart period={period} />}
+          {loading ? spinner : <HourlyTrafficChart />}
+          {!loading && stats.byProvider && <ProviderBarChart byProvider={stats.byProvider} />}
+          {!loading && stats.byModel && <TopModelsChart byModel={stats.byModel} />}
+        </div>
+      ) : (
+        <>
+          {/* Token / Cost chart - sync period */}
+          {loading ? spinner : <UsageChart period={period} />}
+
+          {/* Trafik per jam (item 8) */}
+          {loading ? spinner : <HourlyTrafficChart />}
+
+          {/* Provider and model breakdown charts */}
+          {!loading && (stats.byProvider || stats.byModel) && (
+            <div className="grid min-w-0 grid-cols-1 gap-2 lg:grid-cols-2">
+              <ProviderBarChart byProvider={stats.byProvider} />
+              <TopModelsChart byModel={stats.byModel} />
+            </div>
+          )}
+        </>
       )}
 
       {/* Table with dropdown selector */}
