@@ -120,7 +120,7 @@ const APP_NAME = pkg.name; // Use from package.json
 // always resolves to null and this command is never offered.
 const INSTALL_CMD_LATEST = `git pull && npm run build`;
 
-const DEFAULT_PORT = 20128;
+const DEFAULT_PORT = 20129;
 const DEFAULT_HOST = "0.0.0.0";
 
 // First non-internal IPv4 — the address remote peers actually reach when bound to 0.0.0.0.
@@ -187,7 +187,7 @@ Options:
 
 Commands:
   connect <server-url> Configure Claude Code for a remote yurrouter server
-                      (npx yurrouter connect http://host:20128 — no install needed)
+                      (npx yurrouter connect http://host:20129 — no install needed)
   show [tool…]        Show each CLI tool's current yurrouter config and models
                       (e.g. yurrouter show claude)
   xai video --prompt "..." --output video.mp4

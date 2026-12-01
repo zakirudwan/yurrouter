@@ -40,7 +40,7 @@ export default function GetStarted() {
                 <div className="flex-none w-8 h-8 rounded-full bg-[#2F6BFF]/20 text-[#2F6BFF] flex items-center justify-center font-bold">3</div>
                 <div>
                   <h4 className="font-bold text-lg">Route Requests</h4>
-                  <p className="text-sm text-gray-500 mt-1">Point your CLI tools to http://localhost:20128</p>
+                  <p className="text-sm text-gray-500 mt-1">Point your CLI tools to http://localhost:20129</p>
                 </div>
               </div>
             </div>
@@ -72,8 +72,8 @@ export default function GetStarted() {
                 
                 <div className="text-gray-400 mb-6">
                   <span className="text-[#2F6BFF]">&gt;</span> Starting YurRouter...<br/>
-                  <span className="text-[#2F6BFF]">&gt;</span> Server running on <span className="text-blue-400">http://localhost:20128</span><br/>
-                  <span className="text-[#2F6BFF]">&gt;</span> Dashboard: <span className="text-blue-400">http://localhost:20128/dashboard</span><br/>
+                  <span className="text-[#2F6BFF]">&gt;</span> Server running on <span className="text-blue-400">http://localhost:20129</span><br/>
+                  <span className="text-[#2F6BFF]">&gt;</span> Dashboard: <span className="text-blue-400">http://localhost:20129/dashboard</span><br/>
                   <span className="text-green-400">&gt;</span> Ready to route! ✓
                 </div>
                 

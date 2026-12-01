@@ -46,7 +46,7 @@ const readModelsYml = async () => {
 
 const hasYurRouterInYml = (content) => {
   if (!content) return false;
-  return content.includes("yurrouter:") || content.includes("localhost:20128");
+  return content.includes("yurrouter:") || content.includes("localhost:20129");
 };
 
 // Build standard YurRouter provider block for models.yml
