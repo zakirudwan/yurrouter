@@ -132,7 +132,7 @@ const QUOTA_WINDOW_MS = { rpm: 60_000, rpd: 86_400_000, tpm: 60_000, tpd: 86_400
 /** Sisa kuota pool: gabungan SEMUA koneksi (provider, model) + limit
  * katalog, dikurangi reservasi aktif (item 20).
  * @returns {{remainingFrac, remainingAbs, reserved, resetAtMs, resetSoonestMs, exhausted}|null} */
-function quotaSummary(states, limits, reservedTokens = 0) {
+export function quotaSummary(states, limits, reservedTokens = 0) {
   if (!states?.length) return null;
   const fracs = [];
   let abs = 0;

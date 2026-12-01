@@ -1,0 +1,220 @@
+// YurRouter Fase D (item 14) — layanan peringkat penyedia gratis.
+//
+// TAMPILAN di atas health matrix (item 19): modul ini TIDAK punya collector
+// sendiri — semua angka kesehatan dibaca dari yurHealthRollup lewat
+// listHealthRollup + aggregateDecayedRollupRows (freeScore.js), lalu
+// diskorkan scoreFreeModel(). Dipakai API GET /api/yur/free-rankings dan
+// halaman /dashboard/free-rankings.
+//
+// Sumber data (sudah dipetakan dari kode, bukan asumsi review Claude):
+// - Kesehatan (S, L, A): yurHealthRollup, satu baris per
+//   (provider, model, connectionId, bucketHour, source). A (probe liveness)
+//   diturunkan dari baris source='probe' — TIDAK ADA kolom
+//   probesOk/probesTotal tersimpan.
+// - Keaslian (Q): yurMaskingStatus.verdict (asli/lolos-ringan/curiga/
+//   belum-terverifikasi/palsu) — pemetaan di mapAuthenticityVerdict();
+//   tanpa baris status = belum pernah discan = 0.5. 'palsu' → gerbang
+//   keluar (masuk daftar `excluded`, bukan `rankings`).
+// - Kapasitas (C): quotaSummary() (strategies.js) dari freeQuota states +
+//   limit freeCatalog + reservasi aktif. Tanpa state/limit → null →
+//   komponen dibuang, bobot dinormalisasi ulang.
+// - Cakupan (hanya model gratis): gabungan (a) entri freeCatalog berstatus
+//   'active' dan (b) model yang punya baris rollup dalam rentang dan
+//   providernya gratis menurut isFreeProvider (registry).
+//
+// Batasan yang didokumentasikan (bukan bug):
+// - p95 adalah ESTIMASI batas-atas bucket, bukan p95 eksak; bucket terbuka
+//   >=15000 dilaporkan sebagai 15000.
+// - n (sampel efektif) tertimbang peluruhan 0.5^(umur/12 jam): model yang
+//   datanya sudah lama bisa turun di bawah ambang 20 walau total mentahnya
+//   besar — itu perilaku yang diinginkan (data lama tidak boleh meranking).
+// - Bobot/konstanta skor BELUM dikalibrasi — tuning setelah ada data nyata.
+
+import {
+  listHealthRollup,
+  listMaskingStatus,
+  listFreeCatalogEntries,
+  listFreeQuotaStates,
+} from "@/lib/db/index.js";
+import { HEALTH_RANGES, sinceBucketHourOf } from "./healthCollector.js";
+import {
+  aggregateDecayedRollupRows,
+  scoreFreeModel,
+  INSUFFICIENT_LABEL,
+} from "./freeScore.js";
+import { quotaSummary } from "./strategies.js";
+import { getPoolReservedMap } from "./quotaPool.js";
+import { getProviderCatalog } from "@/shared/constants/providers.js";
+
+function round(v, digits = 1) {
+  if (v === null || v === undefined || !Number.isFinite(v)) return null;
+  const f = Math.pow(10, digits);
+  return Math.round(v * f) / f;
+}
+
+/**
+ * Peringkat model gratis dalam satu rentang.
+ * @param {{ range?: "1h"|"24h"|"7d"|"30d" }} opts
+ * @returns {Promise<{ checkedAt, range, summary, rankings, excluded }>}
+ *   rankings terurut: yang cukup data dulu (skor desc), lalu yang
+ *   "data belum cukup" (n desc, lalu skor desc). `rank` hanya diisi untuk
+ *   yang ranked; yang lain rank null.
+ */
+export async function getFreeRankings({ range = "24h" } = {}) {
+  const r = HEALTH_RANGES[range] ? range : "24h";
+  const sinceBucketHour = sinceBucketHourOf(r);
+  const nowMs = Date.now();
+
+  const [rows, catalog, maskingRows, quotaStates, reservedMap] = await Promise.all([
+    listHealthRollup({ sinceBucketHour }).catch(() => []),
+    listFreeCatalogEntries().catch(() => []),
+    listMaskingStatus().catch(() => []),
+    listFreeQuotaStates().catch(() => []),
+    getPoolReservedMap().catch(() => new Map()),
+  ]);
+
+  // Provider gratis menurut registry (id + alias, karena rollup menyimpan
+  // id kanonis sementara katalog kadang memakai alias).
+  const freeProviders = new Set();
+  try {
+    for (const p of getProviderCatalog()) {
+      if (p?.isFree) {
+        if (p.id) freeProviders.add(String(p.id));
+        if (p.alias) freeProviders.add(String(p.alias));
+      }
+    }
+  } catch {
+    // Registry gagal dibaca: universe tinggal entri freeCatalog.
+  }
+
+  const catalogByKey = new Map();
+  for (const e of catalog || []) {
+    if (e?.status === "active") catalogByKey.set(`${e.provider}/${e.modelId}`, e);
+  }
+
+  const maskingByKey = new Map();
+  for (const m of maskingRows || []) maskingByKey.set(`${m.provider}/${m.model}`, m);
+
+  const quotaStatesByKey = new Map();
+  for (const s of quotaStates || []) {
+    const key = `${s.provider}/${s.modelId}`;
+    if (!quotaStatesByKey.has(key)) quotaStatesByKey.set(key, []);
+    quotaStatesByKey.get(key).push(s);
+  }
+
+  // Kelompokkan baris rollup per model.
+  const rowsByKey = new Map();
+  for (const row of rows || []) {
+    const key = `${row.provider}/${row.model}`;
+    if (!rowsByKey.has(key)) rowsByKey.set(key, []);
+    rowsByKey.get(key).push(row);
+  }
+
+  // Universe: entri katalog aktif ∪ model berdata yang providernya gratis.
+  const keys = new Set(catalogByKey.keys());
+  for (const [key, modelRows] of rowsByKey) {
+    const provider = String(key).split("/")[0];
+    if (freeProviders.has(provider)) keys.add(key);
+  }
+
+  const rankings = [];
+  const excluded = [];
+
+  for (const key of keys) {
+    const [provider, ...rest] = String(key).split("/");
+    const model = rest.join("/");
+    const modelRows = rowsByKey.get(key) || [];
+    const probeRows = modelRows.filter((row) => row.source === "probe");
+
+    const agg = aggregateDecayedRollupRows(modelRows, nowMs);
+    const probeAgg = aggregateDecayedRollupRows(probeRows, nowMs);
+
+    const entry = catalogByKey.get(key) || null;
+    const states = quotaStatesByKey.get(key) || [];
+    const quota = states.length
+      ? quotaSummary(states, entry || null, reservedMap.get(key) ?? 0)
+      : null;
+    const quotaHeadroom = quota?.remainingFrac ?? null;
+
+    const verdict = maskingByKey.get(key)?.verdict ?? null;
+    const scored = scoreFreeModel({
+      successes: agg.successes,
+      failures: agg.failures,
+      p95LatencyMs: agg.p95LatencyMs,
+      probesOk: probeAgg.successes,
+      probesTotal: probeAgg.requests,
+      authenticityVerdict: verdict,
+      quotaHeadroom,
+    });
+
+    const item = {
+      provider,
+      model,
+      displayName: entry?.displayName || null,
+      inCatalog: !!entry,
+      catalogStatus: entry?.status || null,
+      score: round(scored.score, 1),
+      confidence: round(scored.confidence, 3),
+      ranked: scored.ranked,
+      rank: null, // diisi setelah pengurutan
+      label: scored.ranked ? null : INSUFFICIENT_LABEL,
+      n: round(scored.n, 1),
+      requests: round(agg.requests, 1),
+      successes: round(agg.successes, 1),
+      failures: round(agg.failures, 1),
+      successRate: round(agg.successRate, 3),
+      p95LatencyMs: agg.p95LatencyMs,
+      probesOk: round(probeAgg.successes, 1),
+      probesTotal: round(probeAgg.requests, 1),
+      authenticityVerdict: verdict,
+      quotaHeadroom: round(quotaHeadroom, 3),
+      quotaExhausted: quota?.exhausted ?? null,
+      breakdown: {
+        s: round(scored.breakdown.s, 3),
+        l: round(scored.breakdown.l, 3),
+        a: round(scored.breakdown.a, 3),
+        q: round(scored.breakdown.q, 3),
+        c: round(scored.breakdown.c, 3),
+      },
+      weights: {
+        s: round(scored.weights.s, 3),
+        l: round(scored.weights.l, 3),
+        a: round(scored.weights.a, 3),
+        q: round(scored.weights.q, 3),
+        c: round(scored.weights.c, 3),
+      },
+    };
+
+    if (scored.gated) {
+      excluded.push({ ...item, gateReason: scored.gateReason });
+    } else {
+      rankings.push(item);
+    }
+  }
+
+  // Urutan: cukup data dulu (skor desc); lalu belum cukup data (n desc,
+  // lalu skor desc). Deterministik: tie-break provider/model.
+  rankings.sort((x, y) => {
+    if (x.ranked !== y.ranked) return x.ranked ? -1 : 1;
+    if (x.ranked) return (y.score ?? -1) - (x.score ?? -1) || `${x.provider}/${x.model}`.localeCompare(`${y.provider}/${y.model}`);
+    return (y.n ?? 0) - (x.n ?? 0) || (y.score ?? -1) - (x.score ?? -1) || `${x.provider}/${x.model}`.localeCompare(`${y.provider}/${y.model}`);
+  });
+  let rank = 0;
+  for (const item of rankings) {
+    if (item.ranked) item.rank = ++rank;
+  }
+  excluded.sort((x, y) => `${x.provider}/${x.model}`.localeCompare(`${y.provider}/${y.model}`));
+
+  return {
+    checkedAt: new Date(nowMs).toISOString(),
+    range: r,
+    summary: {
+      total: rankings.length + excluded.length,
+      rankedCount: rank,
+      insufficientCount: rankings.length - rank,
+      excludedCount: excluded.length,
+    },
+    rankings,
+    excluded,
+  };
+}
