@@ -1,5 +1,6 @@
 import DocsLayout from "@/components/DocsLayout";
 import DocsContent from "@/components/DocsContent";
+import DocsHero from "@/components/DocsHero";
 import { extractHeadings } from "@/utils/markdown";
 import { loadContent } from "@/lib/content";
 import { LANG_CODES, isValidLang } from "@/constants/languages";
@@ -20,7 +21,7 @@ export default async function LangHomePage({ params }) {
 
   return (
     <DocsLayout headings={headings} lang={lang}>
-      <DocsContent content={content} />
+      <DocsContent content={content} hero={<DocsHero lang={lang} />} />
     </DocsLayout>
   );
 }

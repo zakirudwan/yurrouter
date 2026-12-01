@@ -1,10 +1,3 @@
-# Welcome to YurRouter
-
-**Use Claude, Codex, Gemini for FREE • Ultra-cheap alternatives from $0.20/1M tokens**
-
-YurRouter is an AI model router that maximizes your subscription value and minimizes costs through intelligent routing and automatic fallback.
-
----
 
 ## What is YurRouter?
 

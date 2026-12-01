@@ -1,10 +1,3 @@
-# Selamat Datang di YurRouter
-
-**Pakai Claude, Codex, Gemini GRATIS • Alternatif super murah mulai $0.20/1M token**
-
-YurRouter adalah router model AI yang memaksimalkan nilai langganan Anda dan meminimalkan biaya lewat routing cerdas dan fallback otomatis.
-
----
 
 ## Apa itu YurRouter?
 

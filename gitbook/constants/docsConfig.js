@@ -86,6 +86,10 @@ const TRANSLATIONS = {
     goToApp: "Go to App",
     selectLanguage: "Select Language",
     onThisPage: "On this page",
+    heroTitle: "Welcome to YurRouter",
+    heroTagline: "Use Claude, Codex, Gemini for FREE • Ultra-cheap alternatives from $0.20/1M tokens",
+    heroIntro: "YurRouter is an AI model router that maximizes your subscription value and minimizes costs through intelligent routing and automatic fallback.",
+    heroCtaStart: "Quick Start"
   },
   id: {
     gettingStarted: "Memulai",
@@ -117,6 +121,10 @@ const TRANSLATIONS = {
     goToApp: "Buka Aplikasi",
     selectLanguage: "Pilih Bahasa",
     onThisPage: "Di halaman ini",
+    heroTitle: "Selamat Datang di YurRouter",
+    heroTagline: "Pakai Claude, Codex, Gemini GRATIS • Alternatif super murah mulai $0.20/1M token",
+    heroIntro: "YurRouter adalah router model AI yang memaksimalkan nilai langganan Anda dan meminimalkan biaya lewat routing cerdas dan fallback otomatis.",
+    heroCtaStart: "Mulai Cepat"
   },
 };
 
