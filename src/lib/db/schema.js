@@ -445,6 +445,10 @@ export const TABLES = {
       // snapshot alasan mengisi route-explain di item 23.)
       strategy: "TEXT",
       reasons: "TEXT",
+      // Fase C (item 23): langkah-langkah keputusan (JSON array):
+      // ekspansi combo-ref, tiap percobaan model + hasilnya, pilihan
+      // akhir. Alasan eskalasi tingkat tetap di kolom escalations.
+      steps: "TEXT",
       chosenModel: "TEXT",
       actualModel: "TEXT",
       candidates: "TEXT",

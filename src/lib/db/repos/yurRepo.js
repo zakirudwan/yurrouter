@@ -302,13 +302,14 @@ export async function saveRoutingDecision(d) {
   const db = await getAdapter();
   const now = new Date().toISOString();
   const info = db.run(
-    `INSERT INTO yurRoutingLog(createdAt, mode, sessionId, apiKeyHash, promptChars, score, tier, strategy, reasons, chosenModel, actualModel, candidates, escalations, outcome, latencyMs, costMicroUsd, shadowDiffers, judge)
-     VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO yurRoutingLog(createdAt, mode, sessionId, apiKeyHash, promptChars, score, tier, strategy, reasons, steps, chosenModel, actualModel, candidates, escalations, outcome, latencyMs, costMicroUsd, shadowDiffers, judge)
+     VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       now, d.mode || "live", d.sessionId || null, d.apiKeyHash || null,
       d.promptChars ?? null, d.score ?? null, d.tier || null,
       d.strategy || null,
       d.reasons ? stringifyJson(d.reasons) : null,
+      d.steps ? stringifyJson(d.steps) : null,
       d.chosenModel || null, d.actualModel || null,
       d.candidates ? stringifyJson(d.candidates) : null,
       d.escalations ? stringifyJson(d.escalations) : null,
@@ -340,6 +341,7 @@ export async function listRoutingDecisions({ mode = null, limit = 100, since = n
   return rows.map((r) => ({
     ...r,
     reasons: parseJson(r.reasons, []),
+    steps: parseJson(r.steps, []),
     candidates: parseJson(r.candidates, []),
     escalations: parseJson(r.escalations, []),
     judge: parseJson(r.judge, null),
@@ -353,6 +355,7 @@ export async function getRoutingDecision(id) {
   return {
     ...r,
     reasons: parseJson(r.reasons, []),
+    steps: parseJson(r.steps, []),
     candidates: parseJson(r.candidates, []),
     escalations: parseJson(r.escalations, []),
     judge: parseJson(r.judge, null),

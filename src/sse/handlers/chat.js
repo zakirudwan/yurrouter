@@ -86,6 +86,7 @@ async function filterModelsByKeyRules(models, rules) {
  * Format detection and translation handled by translator
  */
 export async function handleChat(request, clientRawRequest = null) {
+  const chatStarted = Date.now();
   let body;
   try {
     body = await request.json();
@@ -262,18 +263,22 @@ export async function handleChat(request, clientRawRequest = null) {
     // (mati / kuota habis / auth gagal / rate limit segar — lihat
     // modelHealth.isRoutable). Fail-open: bila semua tersaring, coba semua.
     let routableModels = augmentedModels;
+    let healthSkipped = [];
     try {
       const { filterUnhealthyModels } = await import("@/lib/yur/modelHealth.js");
       routableModels = await filterUnhealthyModels(augmentedModels);
-      if (routableModels.length < augmentedModels.length) {
-        log.info("CHAT", `Combo "${modelStr}": lewati model bermasalah [${augmentedModels.filter((m) => !routableModels.includes(m)).join(", ")}]`);
+      healthSkipped = augmentedModels.filter((m) => !routableModels.includes(m));
+      if (healthSkipped.length) {
+        log.info("CHAT", `Combo "${modelStr}": lewati model bermasalah [${healthSkipped.join(", ")}]`);
       }
     } catch { /* health gagal dibaca = coba semua */ }
     // Fase C (item 28+30): aturan routing key (maxPower/allowTiers) —
     // buang anggota yang key ini tidak boleh pakai. Bila semua terbuang,
     // tolak 403 (bukan fail-open ke model terlarang).
+    let keyRuleDropped = [];
     if (keyAccess?.rules && (keyAccess.rules.maxPower !== undefined || keyAccess.rules.allowTiers?.length)) {
       const { kept, dropped } = await filterModelsByKeyRules(routableModels, keyAccess.rules);
+      keyRuleDropped = dropped;
       if (dropped.length) {
         log.info("CHAT", `Combo "${modelStr}": aturan key "${keyAccess.keyName}" membuang [${dropped.map((d) => `${d.model} (${d.reason})`).join(", ")}]`);
       }
@@ -283,9 +288,82 @@ export async function handleChat(request, clientRawRequest = null) {
       routableModels = kept;
     }
 
+    // Fase C (item 23): SEMUA combo menulis satu baris log (mode "combo")
+    // — bukan cuma strategi baru. Satu request = satu baris (cabang
+    // nested tidak mencatat sendiri). Perekam percobaan anggota untuk
+    // steps + whyNot di route-explain.
+    const comboStarted = Date.now();
+    const comboAttempts = [];
+    const recordAttempt = (res, model) => {
+      comboAttempts.push({ model, ok: !!res?.ok, status: res?.status ?? null });
+      return res;
+    };
+    let strategyPick = null;
+    let effectiveComboStrategy = comboStrategy;
+    let comboWinner = null;
+    const recordComboDecision = async (comboRes) => {
+      try {
+        const { saveRoutingDecision } = await import("@/lib/db/index.js");
+        const { hashApiKey } = await import("@/lib/yur/smartRouting.js");
+        const promptText = JSON.stringify(body?.messages || body?.input || "");
+        const isFreePool = modelStr === "auto/free";
+        const strategy = isFreePool ? "free-pool" : (strategyPick ? comboStrategy : effectiveComboStrategy);
+        const winner = comboWinner;
+        // Alasan: strategi baru membawa reasons-nya; strategi lama
+        // dirangkai dari urutan + apa yang dilewati (kesehatan / aturan
+        // key / peringatan ekspansi).
+        let reasons;
+        if (strategyPick?.reasons?.length) reasons = [...strategyPick.reasons];
+        else {
+          reasons = [`${strategy}: urutan [${routableModels.join(", ")}]`];
+          if (healthSkipped.length) reasons.push(`lewati model bermasalah: ${healthSkipped.join(", ")}`);
+          if (keyRuleDropped.length) reasons.push(`aturan key membuang: ${keyRuleDropped.map((d) => `${d.model} (${d.reason})`).join(", ")}`);
+          if (isFreePool) reasons.push("free-pool: anggota dinamis dari katalog free (provider berkoneksi aktif)");
+          if (strategy === "fusion") reasons.push("fusion: panel paralel + judge — jawaban digabung");
+        }
+        if (comboExpansion?.warnings?.length) reasons.push(`peringatan ekspansi: ${comboExpansion.warnings.join("; ")}`);
+        // Langkah: jalur ekspansi combo-ref + tiap percobaan anggota.
+        const steps = [
+          ...(comboExpansion?.expansion || []).map((e) => ({ type: "expand", combo: e.combo, via: e.via || null })),
+          ...comboAttempts.map((a) => ({ type: "attempt", model: a.model, outcome: a.ok ? "success" : "failed", status: a.status })),
+        ];
+        // Alternatif + whyNot: strategi baru membawa whyNot-nya; sisanya
+        // diturunkan dari percobaan (gagal / tidak dicoba).
+        const attempted = new Map(comboAttempts.map((a) => [a.model, a]));
+        let alternatives;
+        if (strategyPick?.alternatives?.length) {
+          alternatives = strategyPick.alternatives.map((a) => ({ tier: null, model: a.model, reason: a.whyNot }));
+        } else {
+          alternatives = routableModels
+            .filter((m) => m !== winner)
+            .map((m) => {
+              const att = attempted.get(m);
+              let reason;
+              if (strategy === "fusion") reason = att && !att.ok ? `gagal di panel (HTTP ${att.status ?? "?"})` : "panel paralel — jawaban digabung judge";
+              else if (att && !att.ok) reason = `dicoba dan gagal (HTTP ${att.status ?? "?"})`;
+              else if (att?.ok) reason = "dicoba dan berhasil, tapi bukan pemenang";
+              else reason = winner ? `tidak dicoba — ${winner} sudah menjawab` : "tidak dicoba";
+              return { tier: null, model: m, reason };
+            });
+        }
+        await saveRoutingDecision({
+          mode: "combo", sessionId,
+          apiKeyHash: apiKey ? hashApiKey(apiKey) : "local",
+          promptChars: promptText.length, score: null, tier: null,
+          strategy, reasons, steps,
+          chosenModel: strategyPick?.ordered?.[0] || routableModels[0] || null,
+          actualModel: winner || null,
+          candidates: alternatives,
+          escalations: null,
+          outcome: winner ? "success" : (comboRes?.ok ? "success" : "failed"),
+          latencyMs: Date.now() - comboStarted, costMicroUsd: null, judge: null,
+        });
+      } catch { /* log gagal = non-fatal */ }
+    };
+
     if (comboStrategy === "fusion") {
       log.info("CHAT", `Combo "${modelStr}" with ${routableModels.length} models (strategy: fusion)`);
-      return handleFusionChat({
+      const fusionRes = await handleFusionChat({
         body,
         models: routableModels,
         handleSingleModel: (b, m, isPanel) => {
@@ -294,13 +372,15 @@ export async function handleChat(request, clientRawRequest = null) {
             const { tools, tool_choice, ...cleanBody } = clientRawRequest.body || {};
             cleanRawReq = { ...clientRawRequest, body: cleanBody };
           }
-          return handleSingleModelChat(b, m, cleanRawReq, request, apiKey);
+          return handleSingleModelChat(b, m, cleanRawReq, request, apiKey).then((res) => recordAttempt(res, m));
         },
         log,
         comboName: modelStr,
         judgeModel: comboStrategies[modelStr]?.judgeModel,
         tuning: comboStrategies[modelStr]?.fusionTuning,
       });
+      await recordComboDecision(fusionRes).catch(() => {});
+      return fusionRes;
     }
 
     const comboStickyLimit = settings.comboStickyRoundRobinLimit;
@@ -309,9 +389,7 @@ export async function handleChat(request, clientRawRequest = null) {
     // ulang anggota combo (pick + alasan) SEBELUM handleComboChat; yang
     // lalu jalan dengan "fallback" mengikuti urutan itu. Strategi lama
     // tidak berubah. Alasan pick dicatat ke yurRoutingLog (mode "combo")
-    // setelah eksekusi (item 23 melengkapi penjelasan route-explain).
-    let strategyPick = null;
-    let effectiveComboStrategy = comboStrategy;
+    // setelah eksekusi (item 23: SEMUA combo dicatat, bukan cuma baru).
     if (!["fallback", "round-robin", "smart", "fusion"].includes(comboStrategy)) {
       try {
         const { resolveComboStrategy } = await import("@/lib/yur/strategies.js");
@@ -326,8 +404,6 @@ export async function handleChat(request, clientRawRequest = null) {
         log.warn("CHAT", `Combo "${modelStr}" strategi ${comboStrategy} gagal di-resolusi (${e?.message || e}) — pakai urutan apa adanya`);
       }
     }
-    let comboWinner = null;
-    const comboStarted = Date.now();
     // Fase C (item 20): strategi quota-share — tiap percobaan model
     // mereservasi token pool secara atomik (fail-open bila gagal).
     let singleHandler = (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey);
@@ -337,31 +413,14 @@ export async function handleChat(request, clientRawRequest = null) {
         singleHandler = withQuotaReservation(singleHandler, { body, comboName: modelStr, log });
       } catch { /* pembungkus gagal dimuat = lanjut tanpa reservasi */ }
     }
-    const recordComboDecision = async (comboRes) => {
-      if (!strategyPick) return; // hanya strategi baru yang dicatat di item 24 (item 23: semua combo)
-      try {
-        const { saveRoutingDecision } = await import("@/lib/db/index.js");
-        const { hashApiKey } = await import("@/lib/yur/smartRouting.js");
-        const promptText = JSON.stringify(body?.messages || body?.input || "");
-        await saveRoutingDecision({
-          mode: "combo", sessionId,
-          apiKeyHash: apiKey ? hashApiKey(apiKey) : "local",
-          promptChars: promptText.length, score: null, tier: null,
-          strategy: comboStrategy, reasons: strategyPick.reasons,
-          chosenModel: strategyPick.ordered[0] || null, actualModel: comboWinner || null,
-          candidates: strategyPick.alternatives.map((a) => ({ tier: null, model: a.model, reason: a.whyNot })),
-          escalations: null,
-          outcome: comboWinner ? "success" : (comboRes?.ok ? "success" : "failed"),
-          latencyMs: Date.now() - comboStarted, costMicroUsd: null, judge: null,
-        });
-      } catch { /* log gagal = non-fatal */ }
-    };
+    // Fase C (item 23): rekam tiap percobaan anggota (untuk steps/whyNot).
+    const recordingHandler = (b, m) => singleHandler(b, m).then((res) => recordAttempt(res, m));
     log.info("CHAT", `Combo "${modelStr}" with ${routableModels.length} models (strategy: ${effectiveComboStrategy}${strategyPick ? `, pick: ${comboStrategy}` : ""}, sticky: ${comboStickyLimit})`);
     const comboRes = await handleComboChat({
       body,
       models: routableModels,
       handleSingleModel: withCapacityAdapterStripping(
-        singleHandler,
+        recordingHandler,
         adapterAdded
       ),
       log,
@@ -384,9 +443,46 @@ export async function handleChat(request, clientRawRequest = null) {
       // (fire-and-forget, di-throttle di autoPromote.js).
       onWin: (win) => { comboWinner = win.model || win.modelStr || comboWinner; triggerAutoPromote(win.comboName); },
     });
-    recordComboDecision(comboRes).catch(() => {});
+    await recordComboDecision(comboRes).catch(() => {});
     return comboRes;
   }
+
+  // Fase C (item 23): model langsung juga menulis satu baris log
+  // (strategi "direct") supaya route-explain jalan untuk semua jalur.
+  // Satu request = satu baris: jalur combo di atas sudah mencatat, jadi
+  // pencatatan di sini hanya untuk jalur model tunggal (termasuk
+  // capacity-adapter, yang dicatat sebagai direct + catatan adapter).
+  const recordDirectDecision = async ({ res, attempts = [], members = null, note = null }) => {
+    try {
+      const { saveRoutingDecision } = await import("@/lib/db/index.js");
+      const { hashApiKey } = await import("@/lib/yur/smartRouting.js");
+      const promptText = JSON.stringify(body?.messages || body?.input || "");
+      const reasons = ["model diminta langsung oleh client — tanpa pemilihan router"];
+      if (note) reasons.push(note);
+      const steps = [
+        { type: "direct", model: modelStr },
+        ...attempts.map((a) => ({ type: "attempt", model: a.model, outcome: a.ok ? "success" : "failed", status: a.status })),
+      ];
+      const attempted = new Map(attempts.map((a) => [a.model, a]));
+      const candidates = (members || [])
+        .filter((m) => m !== modelStr)
+        .map((m) => {
+          const att = attempted.get(m);
+          const reason = att && !att.ok ? `dicoba dan gagal (HTTP ${att.status ?? "?"})` : att?.ok ? "dicoba dan berhasil, tapi bukan pemenang" : "tidak dicoba — model sebelumnya sudah menjawab";
+          return { tier: null, model: m, reason };
+        });
+      await saveRoutingDecision({
+        mode: "live", sessionId, apiKeyHash: apiKey ? hashApiKey(apiKey) : "local",
+        promptChars: promptText.length, score: null, tier: null,
+        strategy: "direct", reasons, steps,
+        chosenModel: modelStr, actualModel: modelStr,
+        candidates,
+        escalations: null,
+        outcome: res?.ok ? "success" : "failed",
+        latencyMs: Date.now() - chatStarted, costMicroUsd: null, judge: null,
+      });
+    } catch { /* log gagal = non-fatal */ }
+  };
 
   // Single model request — may still switch to a capacity-adapter model if the
   // target lacks a capability the request needs (e.g. no vision, request has an image).
@@ -402,20 +498,31 @@ export async function handleChat(request, clientRawRequest = null) {
   if (soloAugmented.length > 1) {
     const adapterAdded = soloAugmented.filter((m) => m !== modelStr);
     log.info("CHAT", `Capacity adapter for [${[...requiredCapabilities].join(",")}] on "${modelStr}" → trying ${soloAugmented.join(", ")}`);
-    return handleComboChat({
+    const adapterAttempts = [];
+    const adapterRes = await handleComboChat({
       body,
       models: soloAugmented,
       handleSingleModel: withCapacityAdapterStripping(
-        (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey),
+        (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey).then((res) => {
+          adapterAttempts.push({ model: m, ok: !!res?.ok, status: res?.status ?? null });
+          return res;
+        }),
         adapterAdded
       ),
       log,
       comboName: modelStr,
       comboStrategy: getActiveAdapterStrategy(requiredCapabilities, settings)
     });
+    await recordDirectDecision({
+      res: adapterRes, attempts: adapterAttempts, members: soloAugmented,
+      note: `capacity adapter (${[...requiredCapabilities].join(",")}): ${modelStr} → [${soloAugmented.join(", ")}]`,
+    }).catch(() => {});
+    return adapterRes;
   }
 
-  return handleSingleModelChat(body, modelStr, clientRawRequest, request, apiKey, contextMarker ? `${modelStr.slice(modelStr.indexOf("/") + 1)}[${contextMarker}]` : null);
+  const directRes = await handleSingleModelChat(body, modelStr, clientRawRequest, request, apiKey, contextMarker ? `${modelStr.slice(modelStr.indexOf("/") + 1)}[${contextMarker}]` : null);
+  await recordDirectDecision({ res: directRes }).catch(() => {});
+  return directRes;
 }
 
 /**

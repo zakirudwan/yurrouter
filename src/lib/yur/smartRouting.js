@@ -66,6 +66,30 @@ function tierRank(tier) {
   return tier === "heavy" ? 2 : tier === "medium" ? 1 : 0;
 }
 
+/**
+ * Fase C (item 23) — whyNot tiap alternatif smart: kenapa kandidat lain
+ * tidak dipilih. Dipakai recordDecision (live) + evaluateShadow (shadow).
+ * @returns {Array<{tier, model, reason}>} — `reason` = whyNot.
+ */
+export function smartCandidatesWithWhyNot(groups, { chosenModel = null, finalTier = null, strategy = "smart-ladder", outcome = null, score = null } = {}) {
+  const list = (groups || []).flatMap((g) => (g.models || []).map((m) => ({ tier: g.tier, model: m })));
+  return list.map((c) => {
+    let reason;
+    if (!chosenModel) {
+      reason = `tidak dicoba — keputusan dibatalkan sebelum percobaan (${outcome || "dibatalkan"})`;
+    } else if (c.model === chosenModel) {
+      reason = null; // pemenang — bukan alternatif (difilter di route-explain)
+    } else if (finalTier && tierRank(c.tier) > tierRank(finalTier)) {
+      reason = `tingkat ${c.tier} di atas kebutuhan (${finalTier}) — skor ${score ?? "—"} cukup di ${finalTier}`;
+    } else if (finalTier && tierRank(c.tier) < tierRank(finalTier)) {
+      reason = `tingkat ${c.tier} di bawah kebutuhan (${finalTier}) — tidak memenuhi skor ${score ?? "—"}`;
+    } else {
+      reason = `bukan urutan pertama strategi ${strategy} di tingkat ${c.tier}`;
+    }
+    return { ...c, reason };
+  });
+}
+
 function getSessionPin(sessionId) {
   if (!sessionId) return null;
   const pin = sessionPins.get(sessionId);
@@ -442,14 +466,26 @@ export async function handleSmartChat({
       const attemptNotes = (extra.attempts || []).map(
         (a) => `percobaan ${a.model} (${a.tier}): ${a.ok ? "sukses" : `gagal ${a.status ?? ""} — ${a.reason}`}`
       );
+      // Fase C (item 23): langkah percobaan + strategi eksplisit + whyNot
+      // alternatif — supaya route-explain complete=true.
+      const smartStrategy = cfg.smartStrategy || "smart-ladder";
+      const attemptSteps = (extra.attempts || []).map((a) => ({
+        type: "attempt",
+        model: a.model,
+        tier: a.tier ?? null,
+        outcome: a.ok ? "success" : "failed",
+        reason: a.ok ? null : `${a.status ?? ""} — ${a.reason || ""}`.trim(),
+      }));
       // Fase 8: biaya judge ikut tercatat (bukan gratis) supaya budget jujur.
       const judgeCost = plan.judge?.costMicroUsd ?? 0;
       const decisionCost = (totalCostMicroUsd ?? 0) + judgeCost || null;
       const row = await saveRoutingDecision({
         mode: "live", sessionId, apiKeyHash,
         promptChars: plan.signals.promptChars, score: plan.score, tier: finalTier,
-        reasons: [...plan.reasons, ...attemptNotes], chosenModel, actualModel: chosenModel,
-        candidates: plan.groups.flatMap((g) => g.models.map((m) => ({ tier: g.tier, model: m }))),
+        strategy: smartStrategy,
+        reasons: [...plan.reasons, ...attemptNotes], steps: attemptSteps,
+        chosenModel, actualModel: chosenModel,
+        candidates: smartCandidatesWithWhyNot(plan.groups, { chosenModel, finalTier, strategy: smartStrategy, outcome, score: plan.score }),
         escalations, outcome, latencyMs: Date.now() - started,
         costMicroUsd: decisionCost, judge: plan.judge || null, ...extra,
       });
@@ -713,8 +749,9 @@ export async function evaluateShadow({ body, actualModel, sessionId = null, apiK
     const row = await saveRoutingDecision({
       mode: "shadow", sessionId, apiKeyHash,
       promptChars: plan.signals.promptChars, score: plan.score, tier: plan.effectiveTier,
+      strategy: "shadow",
       reasons: plan.reasons, chosenModel: pick, actualModel,
-      candidates: plan.groups.flatMap((g) => g.models.map((m) => ({ tier: g.tier, model: m }))),
+      candidates: smartCandidatesWithWhyNot(plan.groups, { chosenModel: pick, finalTier: plan.effectiveTier, strategy: cfg.smartStrategy || "smart-ladder", outcome: differs ? "would_differ" : "would_same", score: plan.score }),
       escalations: [], outcome: differs ? "would_differ" : "would_same",
       latencyMs: null, costMicroUsd: savingMicroUsd, shadowDiffers: differs,
     });

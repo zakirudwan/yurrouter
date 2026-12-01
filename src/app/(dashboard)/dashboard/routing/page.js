@@ -74,6 +74,19 @@ export default function RoutingPage() {
   // Fase C (item 21): auto-promote pemenang combo.
   const [autoPromote, setAutoPromote] = useState(null);
   const [autoPromoteLoading, setAutoPromoteLoading] = useState(false);
+  // Fase C (item 23): penjelasan lengkap route-explain per baris log
+  // (dimuat saat baris dibuka; berisi complete + health model terpilih).
+  const [explainById, setExplainById] = useState({});
+  const loadExplain = useCallback(async (id) => {
+    if (explainById[id]) return;
+    try {
+      const res = await fetch(`/api/yur/route-explain?id=${id}`);
+      if (res.ok) {
+        const data = await res.json();
+        setExplainById((prev) => ({ ...prev, [id]: data }));
+      }
+    } catch { /* gagal = detail baris tetap tampil tanpa penjelasan lengkap */ }
+  }, [explainById]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -614,7 +627,7 @@ export default function RoutingPage() {
         </div>
         {decisions.length === 0 && <p style={{ margin: 0 }}>Belum ada keputusan {decMode === "shadow" ? "shadow" : decMode === "combo" ? "combo" : "live"}.</p>}
         {decisions.map((d) => (
-          <details key={d.id} style={{ borderTop: "1px solid var(--border)", padding: "8px 0" }}>
+          <details key={d.id} style={{ borderTop: "1px solid var(--border)", padding: "8px 0" }} onToggle={(e) => { if (e.currentTarget.open) loadExplain(d.id); }}>
             <summary style={{ cursor: "pointer" }}>
               #{d.id} · {fmtDate(d.createdAt)} · skor {d.score ?? "—"} · {TIER_META[d.tier]?.label || d.tier || "—"} · {d.chosenModel || "—"}
               {d.strategy ? ` · strategi ${d.strategy}` : ""}
@@ -622,9 +635,43 @@ export default function RoutingPage() {
               {d.mode === "combo" && d.actualModel ? ` (menang: ${d.actualModel})` : ""}
               {" · "}{d.outcome || ""}
             </summary>
+            {explainById[d.id] && (
+              <p style={{ fontSize: 13, margin: "8px 0 0" }}>
+                Penjelasan lengkap: {explainById[d.id].complete ? "lengkap ✓" : "rekonstruksi (belum lengkap)"}
+                {explainById[d.id].health ? ` · health model terpilih: ${explainById[d.id].health.status} (${explainById[d.id].health.successRate ?? "—"}% sukses, p95 ${explainById[d.id].health.p95LatencyMs ?? "—"} ms, ${explainById[d.id].health.requests ?? 0} req 24 jam)` : ""}
+                {explainById[d.id].note ? ` — ${explainById[d.id].note}` : ""}
+              </p>
+            )}
             <ul style={{ margin: "8px 0 0", paddingLeft: 20, fontSize: 13 }}>
               {(d.reasons || []).map((r, i) => <li key={i}>{r}</li>)}
             </ul>
+            {(d.steps || []).length > 0 && (
+              <div style={{ fontSize: 13, margin: "8px 0 0" }}>
+                <b>Langkah:</b>
+                <ul style={{ margin: "4px 0 0", paddingLeft: 20 }}>
+                  {d.steps.map((s, i) => (
+                    <li key={i}>
+                      {s.type === "expand" ? `ekspansi: ${s.via ? `${s.via} → ` : ""}${s.combo}`
+                        : s.type === "attempt" ? `percobaan ${s.model}: ${s.outcome === "success" ? "berhasil" : `gagal${s.status ? ` (HTTP ${s.status})` : ""}`}${s.reason ? ` — ${s.reason}` : ""}`
+                        : s.type === "direct" ? `model langsung: ${s.model}`
+                        : s.type === "escalation" ? `eskalasi: ${s.from} → ${s.to} (${s.reason})`
+                        : s.type === "chosen" ? `dipilih: ${s.model || "—"} (${s.outcome || ""})`
+                        : JSON.stringify(s)}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {(d.candidates || []).length > 0 && (
+              <div style={{ fontSize: 13, margin: "8px 0 0" }}>
+                <b>Alternatif (kenapa tidak dipilih):</b>
+                <ul style={{ margin: "4px 0 0", paddingLeft: 20 }}>
+                  {d.candidates.filter((c) => c.model !== d.chosenModel).map((c, i) => (
+                    <li key={i}>{c.model}{c.tier ? ` (${c.tier})` : ""} — {c.reason || c.whyNot || "tanpa alasan tercatat"}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
             {(d.escalations || []).length > 0 && (
               <p style={{ fontSize: 13, margin: "8px 0 0" }}>Eskalasi: {(d.escalations || []).map((e) => `${e.from} → ${e.to} (${e.reason})`).join("; ")}</p>
             )}
