@@ -716,7 +716,7 @@ for (const file of files.sort()) {
     `// License: MIT (OmniRoute). Per-model \`yur\` labels (capabilities/power) are\n` +
     `// YurRouter additions: provisional, owner-correctable from the dashboard.\n` +
     (e.anonymousApiKey
-      ? `// NOTE: OmniRoute documents anonymous key "${e.anonymousApiKey}" for this provider;\n// 9Router has no anonymous-key field — paste it as the API key when connecting.\n`
+      ? `// NOTE: OmniRoute documents anonymous key "${e.anonymousApiKey}" for this provider;\n// YurRouter has no anonymous-key field — paste it as the API key when connecting.\n`
       : "") +
     (isPollinations
       ? `// NOTE: keyless free models verified live by OmniRoute 2026-07-20; premium\n// models need a key from https://enter.pollinations.ai — ported as noAuth.\n`

@@ -140,7 +140,7 @@ export const CLI_TOOLS = {
     name: "GitHub Copilot",
     image: "/providers/copilot.png",
     color: "#1F6FEB",
-    description: "GitHub Copilot in VS Code via 9Router extension",
+    description: "GitHub Copilot in VS Code via the upstream 9Router extension (compatible with YurRouter — it connects to any OpenAI-compatible endpoint)",
     configType: "guide",
     docsUrl: "https://marketplace.visualstudio.com/items?itemName=hotrungnhan.9router-for-github-copilot",
     guideSteps: [
@@ -151,8 +151,8 @@ export const CLI_TOOLS = {
       },
       {
         step: 2,
-        title: "Configure Server",
-        desc: "Press Cmd+Shift+P (or Ctrl+Shift+P), run 'YurRouter: Configure Server', then enter your Server URL and API Key:",
+        title: "Add Provider Profile",
+        desc: "Press Cmd+Shift+P (or Ctrl+Shift+P), run '9Router: Manage Providers' (a command from the upstream 9Router extension — there is no YurRouter extension), then add a provider profile with your YurRouter server URL and API key:",
         value: "{{baseUrl}}",
         copyable: true,
       },

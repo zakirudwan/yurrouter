@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
 
 // YurRouter: self-update via npm is DISABLED on purpose.
-// The upstream flow ran `npm i -g 9router@latest`, which would replace this
-// fork with upstream 9Router. YurRouter is not published on npm; updates
-// come from the YurRouter git repo (github.com/zakirudwan/yurrouter):
+// Installing a package from npm would replace this fork with a published
+// package. YurRouter is not published on npm; updates come from the
+// YurRouter git repo (github.com/zakirudwan/yurrouter):
 // git pull + npm run build. Refuse here so the updater can never be
 // triggered through the API, even by an old client.
 export async function POST() {

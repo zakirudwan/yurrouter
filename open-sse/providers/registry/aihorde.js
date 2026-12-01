@@ -3,7 +3,7 @@
 // License: MIT (OmniRoute). Per-model `yur` labels (capabilities/power) are
 // YurRouter additions: provisional, owner-correctable from the dashboard.
 // NOTE: OmniRoute documents anonymous key "0000000000" for this provider;
-// 9Router has no anonymous-key field — paste it as the API key when connecting.
+// YurRouter has no anonymous-key field — paste it as the API key when connecting.
 export default {
   id: "aihorde",
   alias: "aihorde",

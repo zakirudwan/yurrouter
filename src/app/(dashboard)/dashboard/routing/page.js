@@ -1,6 +1,6 @@
 // Dashboard Routing (YurRouter Fase 7 — Smart + Colorful Routing).
 //
-// Satu halaman, pola 9Router: daftar tangga dengan angka power + threshold
+// Satu halaman, pola YurRouter: daftar tangga dengan angka power + threshold
 // yang bisa diubah user — bukan form berlapis. Seksi: konfigurasi (ambang,
 // keyword, shadow mode, budget), tangga model, log keputusan ("kenapa model
 // ini dipilih"), label capability, resep job + riwayat job.
