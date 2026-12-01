@@ -8,43 +8,21 @@ import { cn } from "@/shared/utils/cn";
 import { APP_CONFIG, UPDATER_CONFIG } from "@/shared/constants/config";
 import { MEDIA_PROVIDER_KINDS } from "@/shared/constants/providerMeta";
 import { navColor, withAlpha } from "@/shared/constants/sweetTheme";
+import {
+  NAV_ITEMS as navItems,
+  SYSTEM_ITEMS as systemItems,
+  DEBUG_ITEMS as debugItems,
+  COMBINED_WEB_ITEM,
+  VISIBLE_MEDIA_KINDS,
+} from "@/shared/constants/navigation";
+import { useSidebarStore } from "@/store/sidebarStore";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
 import useSettingsStore from "@/store/settingsStore";
 import Button from "./Button";
 import { ConfirmModal } from "./Modal";
 
-// const VISIBLE_MEDIA_KINDS = ["embedding", "image", "imageToText", "tts", "stt", "webSearch", "webFetch", "video", "music"];
-const VISIBLE_MEDIA_KINDS = ["embedding", "image", "video", "tts", "stt", "systemone"];
-// Combined entry: webSearch + webFetch share one page at /dashboard/media-providers/web
-const COMBINED_WEB_ITEM = { id: "web", label: "Web Fetch & Search", icon: "travel_explore", href: "/dashboard/media-providers/web" };
-
-const navItems = [
-  { href: "/dashboard/endpoint", label: "Endpoint & Key", icon: "api" },
-  { href: "/dashboard/providers", label: "Providers", icon: "dns" },
-  // { href: "/dashboard/basic-chat", label: "Basic Chat", icon: "chat" }, // Hidden
-  { href: "/dashboard/combos", label: "Combo & Vision Adapter", icon: "layers" },
-  { href: "/dashboard/usage", label: "Usage", icon: "bar_chart" },
-  { href: "/dashboard/quota", label: "Quota Tracker", icon: "data_usage" },
-  { href: "/dashboard/free-pool", label: "Free Pool", icon: "group" },
-  // YurRouter Fase 6: Chat per model (+Compare) dan Scan (liveness + masking).
-  { href: "/dashboard/chat", label: "Chat", icon: "chat" },
-  { href: "/dashboard/scan", label: "Scan", icon: "radar" },
-  // YurRouter Fase 7: Smart + Colorful Routing (tangga, ambang, log keputusan, resep job).
-  { href: "/dashboard/routing", label: "Routing", icon: "route" },
-  { href: "/dashboard/token-saver", label: "Token Saver", icon: "savings" },
-  // { href: "/dashboard/pxpipe", label: "PXPIPE", icon: "image" },
-  { href: "/dashboard/cli-tools", label: "CLI Tools", icon: "terminal" },
-];
-
-const debugItems = [
-  { href: "/dashboard/console-log", label: "Console Log", icon: "terminal" },
-  { href: "/dashboard/translator", label: "Translator", icon: "translate" },
-];
-
-const systemItems = [
-  { href: "/dashboard/proxy-pools", label: "Proxy Pools", icon: "lan" },
-  { href: "/dashboard/skills", label: "Skills", icon: "extension" },
-];
+// Daftar menu dipindah ke src/shared/constants/navigation.js (Fase A
+// item 26) — dipakai Sidebar + Command Palette dari satu sumber.
 
 // Fase A (item 2) — chip ikon berwarna per item (palet manis).
 // Aktif: chip warna solid + ikon putih, baris tint warna item.
@@ -81,6 +59,54 @@ function navRowClass(active) {
 function navRowStyle(href, active) {
   return active ? { backgroundColor: withAlpha(navColor(href), 0.1) } : undefined;
 }
+
+// Baris nav + tombol semat (item 26). Pin di LUAR Link (tombol di dalam
+// <a> tidak valid). Tombol pin muncul saat hover; item yang disematkan
+// selalu menampilkan pin terisi supaya bisa dilepas.
+function NavRow({ item, active, onClose, pinned, onTogglePin, labelClass, showPin }) {
+  return (
+    <div className="group relative flex items-center">
+      <Link
+        href={item.href}
+        onClick={onClose}
+        title={item.label}
+        className={cn(navRowClass(active), "min-w-0 flex-1")}
+        style={navRowStyle(item.href, active)}
+      >
+        <SidebarIcon icon={item.icon} href={item.href} active={active} />
+        <span className={cn("text-[13px] font-medium truncate", labelClass)}>{item.label}</span>
+      </Link>
+      {showPin && (
+        <button
+          type="button"
+          onClick={() => onTogglePin(item.href)}
+          title={pinned ? "Lepas sematan" : "Sematkan di atas"}
+          aria-label={pinned ? `Lepas sematan ${item.label}` : `Sematkan ${item.label}`}
+          className={cn(
+            "absolute right-1.5 shrink-0 rounded-md p-1 text-text-muted transition-opacity hover:text-text-main cursor-pointer",
+            pinned ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus:opacity-100"
+          )}
+        >
+          <span className={cn("material-symbols-outlined text-[16px]", pinned && "fill-1")}>push_pin</span>
+        </button>
+      )}
+    </div>
+  );
+}
+
+NavRow.propTypes = {
+  item: PropTypes.shape({
+    href: PropTypes.string.isRequired,
+    label: PropTypes.string.isRequired,
+    icon: PropTypes.string.isRequired,
+  }).isRequired,
+  active: PropTypes.bool,
+  onClose: PropTypes.func,
+  pinned: PropTypes.bool,
+  onTogglePin: PropTypes.func,
+  labelClass: PropTypes.string,
+  showPin: PropTypes.bool,
+};
 
 export default function Sidebar({ onClose }) {
   const pathname = usePathname();
@@ -119,6 +145,31 @@ export default function Sidebar({ onClose }) {
     return pathname.startsWith(href);
   };
 
+  // Fase A (item 26): cari + semat + lipat + mode rapat.
+  const pinned = useSidebarStore((s) => s.pinned);
+  const compact = useSidebarStore((s) => s.compact);
+  const togglePin = useSidebarStore((s) => s.togglePin);
+  const toggleCompact = useSidebarStore((s) => s.toggleCompact);
+  const setPaletteOpen = useSidebarStore((s) => s.setPaletteOpen);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [systemOpen, setSystemOpen] = useState(true);
+  const q = searchQuery.trim().toLowerCase();
+  const searching = q.length > 0;
+  const match = (label) => !searching || String(label || "").toLowerCase().includes(q);
+  const visibleNavItems = navItems.filter((it) => match(it.label));
+  const visibleSystemItems = systemItems.filter((it) => match(it.label));
+  const visibleDebugItems = debugItems.filter((it) => it.href !== "/dashboard/translator" || enableTranslator).filter((it) => match(it.label));
+  const visibleMediaKinds = MEDIA_PROVIDER_KINDS.filter((k) => VISIBLE_MEDIA_KINDS.includes(k.id) && match(k.label));
+  const visibleWebItem = match(COMBINED_WEB_ITEM.label);
+  const pinnedItems = navItems.filter((it) => pinned.includes(it.href));
+  // Item yang disematkan pindah ke seksi "Disematkan" (tidak digandakan di
+  // daftar utama); saat mencari, semua yang cocok tetap tampil.
+  const mainNavItems = searching ? visibleNavItems : visibleNavItems.filter((it) => !pinned.includes(it.href));
+  const hasSearchResults = visibleNavItems.length > 0 || visibleSystemItems.length > 0 || visibleDebugItems.length > 0 || visibleMediaKinds.length > 0 || visibleWebItem;
+  // Label disembunyikan HANYA di desktop saat mode rapat (lg:hidden) —
+  // drawer mobile tetap menampilkan label.
+  const labelClass = compact ? "lg:hidden" : "";
+
   // Open manual update panel (no countdown yet — user must click Copy to trigger shutdown)
   const handleUpdate = () => {
     setShowUpdateModal(false);
@@ -153,7 +204,7 @@ export default function Sidebar({ onClose }) {
 
   return (
     <>
-      <aside className="flex w-72 flex-col border-r border-border-subtle bg-vibrancy backdrop-blur-xl transition-colors duration-300 min-h-full">
+      <aside className={cn("flex w-72 flex-col border-r border-border-subtle bg-vibrancy backdrop-blur-xl transition-all duration-300 min-h-full", compact && "lg:w-[4.5rem]")}>
         {/* Traffic lights */}
         <div className="flex items-center gap-2 px-6 pt-5 pb-2">
           <div className="w-3 h-3 rounded-full bg-[#FF5F56]" />
@@ -167,7 +218,7 @@ export default function Sidebar({ onClose }) {
             <div className="flex items-center justify-center size-9 rounded-[10px] bg-brand-500 shadow-[var(--shadow-warm)]">
               <img src="/logo-y-white.svg" alt="YurRouter" className="size-6" />
             </div>
-            <div className="flex flex-col">
+            <div className={cn("flex flex-col", labelClass)}>
               <h1 className="text-lg font-semibold tracking-tight text-text-main">
                 {APP_CONFIG.name}
               </h1>
@@ -202,25 +253,74 @@ export default function Sidebar({ onClose }) {
 
         {/* Navigation */}
         <nav className="flex-1 px-4 py-2 space-y-0.5 overflow-y-auto custom-scrollbar">
-          {navItems.map((item) => (
-            <Link
-              key={item.href}
-              href={item.href}
-              onClick={onClose}
-              className={navRowClass(isActive(item.href))}
-              style={navRowStyle(item.href, isActive(item.href))}
+          {/* Cari menu (item 26) — di mode rapat desktop jadi tombol kaca pembesar */}
+          <div className={cn("pb-2", compact && "lg:hidden")}>
+            <div className="relative">
+              <span className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-[18px] text-text-muted pointer-events-none">search</span>
+              <input
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Cari menu…"
+                aria-label="Cari menu"
+                className="w-full rounded-[10px] border border-transparent bg-surface-2 py-2.5 pl-9 pr-9 text-sm text-text-main outline-none placeholder:text-text-muted focus:ring-2 focus:ring-brand-500/30"
+              />
+              <button
+                type="button"
+                onClick={() => setPaletteOpen(true)}
+                title="Buka Command Palette (Ctrl+K)"
+                className="absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer rounded border border-border bg-surface px-1.5 py-0.5 font-mono text-[10px] text-text-muted"
+              >
+                ⌘K
+              </button>
+            </div>
+          </div>
+          <div className={cn("pb-2", compact ? "hidden lg:block" : "hidden")}>
+            <button
+              type="button"
+              onClick={() => setPaletteOpen(true)}
+              title="Cari menu (Ctrl+K)"
+              aria-label="Cari menu"
+              className="mx-auto flex size-9 cursor-pointer items-center justify-center rounded-[10px] bg-surface-2 text-text-muted hover:text-text-main"
             >
-              <SidebarIcon icon={item.icon} href={item.href} active={isActive(item.href)} />
-              <span className="text-[13px] font-medium">{item.label}</span>
-            </Link>
+              <span className="material-symbols-outlined text-[20px]">search</span>
+            </button>
+          </div>
+
+          {searching && !hasSearchResults && (
+            <p className="px-3 py-4 text-center text-sm text-text-muted">Tidak ada menu yang cocok dengan &quot;{searchQuery}&quot;.</p>
+          )}
+
+          {/* Disematkan (item 26) */}
+          {!searching && pinnedItems.length > 0 && (
+            <div className="space-y-0.5 pb-2">
+              <p className={cn("mb-1 px-4 text-xs font-semibold uppercase tracking-wider text-text-muted/60", labelClass)}>Disematkan</p>
+              {pinnedItems.map((item) => (
+                <NavRow key={item.href} item={item} active={isActive(item.href)} onClose={onClose} pinned onTogglePin={togglePin} labelClass={labelClass} showPin={!compact} />
+              ))}
+            </div>
+          )}
+
+          {mainNavItems.map((item) => (
+            <NavRow key={item.href} item={item} active={isActive(item.href)} onClose={onClose} pinned={pinned.includes(item.href)} onTogglePin={togglePin} labelClass={labelClass} showPin={!compact} />
           ))}
 
-          {/* System section */}
+          {/* System section — bisa dilipat (item 26); saat mencari, isinya
+              selalu tampil dan hanya yang cocok */}
           <div className="pt-3 mt-2 space-y-0.5">
-            <p className="px-4 text-xs font-semibold text-text-muted/60 uppercase tracking-wider mb-2">
-              System
-            </p>
+            <button
+              type="button"
+              onClick={() => setSystemOpen((v) => !v)}
+              aria-expanded={systemOpen}
+              className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-4 py-1.5 text-left text-xs font-semibold uppercase tracking-wider text-text-muted/60 hover:text-text-muted"
+            >
+              <span className={cn("flex-1", labelClass)}>System</span>
+              <span className="material-symbols-outlined text-[14px] transition-transform" style={{ transform: systemOpen ? "rotate(180deg)" : "rotate(0deg)" }}>
+                expand_more
+              </span>
+            </button>
 
+            {(systemOpen || searching) && (
+              <>
             {/* Media Providers accordion */}
             <button
               onClick={() => setMediaOpen((v) => !v)}
@@ -228,18 +328,19 @@ export default function Sidebar({ onClose }) {
               style={navRowStyle("/dashboard/media-providers", pathname.startsWith("/dashboard/media-providers"))}
             >
               <SidebarIcon icon="perm_media" href="/dashboard/media-providers" active={pathname.startsWith("/dashboard/media-providers")} />
-              <span className="text-[13px] font-medium flex-1 text-left">Media Providers</span>
+              <span className={cn("text-[13px] font-medium flex-1 text-left truncate", labelClass)}>Media Providers</span>
               <span className="material-symbols-outlined text-[14px] transition-transform" style={{ transform: mediaOpen ? "rotate(180deg)" : "rotate(0deg)" }}>
                 expand_more
               </span>
             </button>
-            {mediaOpen && (
+            {(mediaOpen || searching) && (
               <div className="pl-4">
-                {MEDIA_PROVIDER_KINDS.filter((k) => VISIBLE_MEDIA_KINDS.includes(k.id)).map((kind) => (
+                {visibleMediaKinds.map((kind) => (
                   <Link
                     key={kind.id}
                     href={`/dashboard/media-providers/${kind.id}`}
                     onClick={onClose}
+                    title={kind.label}
                     className={cn(
                       "flex items-center gap-3 px-4 py-1 rounded-lg transition-all group",
                       pathname.startsWith(`/dashboard/media-providers/${kind.id}`)
@@ -248,13 +349,15 @@ export default function Sidebar({ onClose }) {
                     )}
                   >
                     <span className="material-symbols-outlined text-[16px]">{kind.icon}</span>
-                    <span className="text-sm">{kind.label}</span>
+                    <span className={cn("text-sm truncate", labelClass)}>{kind.label}</span>
                   </Link>
                 ))}
+                {visibleWebItem && (
                 <Link
                   key={COMBINED_WEB_ITEM.id}
                   href={COMBINED_WEB_ITEM.href}
                   onClick={onClose}
+                  title={COMBINED_WEB_ITEM.label}
                   className={cn(
                     "flex items-center gap-3 px-4 py-1 rounded-lg transition-all group",
                     pathname.startsWith(COMBINED_WEB_ITEM.href)
@@ -263,56 +366,47 @@ export default function Sidebar({ onClose }) {
                   )}
                 >
                   <span className="material-symbols-outlined text-[16px]">{COMBINED_WEB_ITEM.icon}</span>
-                  <span className="text-sm">{COMBINED_WEB_ITEM.label}</span>
+                  <span className={cn("text-sm truncate", labelClass)}>{COMBINED_WEB_ITEM.label}</span>
                 </Link>
+                )}
               </div>
             )}
 
-            {systemItems.map((item) => (
-              <Link
-                key={item.href}
-                href={item.href}
-                onClick={onClose}
-                className={navRowClass(isActive(item.href))}
-                style={navRowStyle(item.href, isActive(item.href))}
-              >
-                <SidebarIcon icon={item.icon} href={item.href} active={isActive(item.href)} />
-                <span className="text-[13px] font-medium">{item.label}</span>
-              </Link>
+            {visibleSystemItems.map((item) => (
+              <NavRow key={item.href} item={item} active={isActive(item.href)} onClose={onClose} pinned={pinned.includes(item.href)} onTogglePin={togglePin} labelClass={labelClass} showPin={!compact} />
             ))}
 
             {/* Debug items (inside System section, before Settings) */}
-            {debugItems.map((item) => {
-              const show = item.href !== "/dashboard/translator" || enableTranslator;
-              return show ? (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  onClick={onClose}
-                  className={navRowClass(isActive(item.href))}
-                  style={navRowStyle(item.href, isActive(item.href))}
-                >
-                  <SidebarIcon icon={item.icon} href={item.href} active={isActive(item.href)} />
-                  <span className="text-[13px] font-medium">{item.label}</span>
-                </Link>
-              ) : null;
-            })}
+            {visibleDebugItems.map((item) => (
+              <NavRow key={item.href} item={item} active={isActive(item.href)} onClose={onClose} pinned={pinned.includes(item.href)} onTogglePin={togglePin} labelClass={labelClass} showPin={!compact} />
+            ))}
 
             {/* Settings */}
-            <Link
-              href="/dashboard/profile"
-              onClick={onClose}
-              className={navRowClass(isActive("/dashboard/profile"))}
-              style={navRowStyle("/dashboard/profile", isActive("/dashboard/profile"))}
-            >
-              <SidebarIcon icon="settings" href="/dashboard/profile" active={isActive("/dashboard/profile")} />
-              <span className="text-[13px] font-medium">Settings</span>
-            </Link>
+            {match("Settings") && (
+              <NavRow item={{ href: "/dashboard/profile", label: "Settings", icon: "settings" }} active={isActive("/dashboard/profile")} onClose={onClose} pinned={pinned.includes("/dashboard/profile")} onTogglePin={togglePin} labelClass={labelClass} showPin={!compact} />
+            )}
+              </>
+            )}
           </div>
         </nav>
 
-        {/* Mascot */}
-        <div className="px-4 pb-4">
+        {/* Mode rapat (item 26) */}
+        <div className="px-4 pb-2">
+          <button
+            type="button"
+            onClick={toggleCompact}
+            title={compact ? "Kembali ke sidebar lebar" : "Mode rapat (ikon saja)"}
+            aria-label={compact ? "Kembali ke sidebar lebar" : "Mode rapat"}
+            aria-pressed={compact}
+            className="flex w-full cursor-pointer items-center gap-3 rounded-[10px] px-3 py-2 text-text-muted transition-colors hover:bg-surface-2 hover:text-text-main"
+          >
+            <span className="material-symbols-outlined text-[20px]">{compact ? "left_panel_open" : "left_panel_close"}</span>
+            <span className={cn("text-[13px] font-medium flex-1 text-left", labelClass)}>{compact ? "Mode lebar" : "Mode rapat"}</span>
+          </button>
+        </div>
+
+        {/* Mascot — disembunyikan di desktop saat mode rapat */}
+        <div className={cn("px-4 pb-4", compact && "lg:hidden")}>
           <div className="flex items-center gap-3 rounded-xl border border-border-subtle bg-surface-2/60 p-3">
             <img
               src="/mascot.png"

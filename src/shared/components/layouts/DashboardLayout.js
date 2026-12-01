@@ -1,11 +1,17 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import dynamic from "next/dynamic";
 import { usePathname } from "next/navigation";
 import { useNotificationStore } from "@/store/notificationStore";
+import { useSidebarStore } from "@/store/sidebarStore";
 import Sidebar from "../Sidebar";
 import Header from "../Header";
 import Ribbon5 from "../Ribbon5";
+
+// Fase A (item 26): Command Palette di-load malas + baru di-render saat
+// dibuka — tidak ada di bundle awal.
+const CommandPalette = dynamic(() => import("../CommandPalette"), { ssr: false });
 
 function getToastStyle(type) {
   if (type === "success") {
@@ -37,6 +43,23 @@ export default function DashboardLayout({ children }) {
   const pathname = usePathname();
   const notifications = useNotificationStore((state) => state.notifications);
   const removeNotification = useNotificationStore((state) => state.removeNotification);
+  const paletteOpen = useSidebarStore((s) => s.paletteOpen);
+  const togglePalette = useSidebarStore((s) => s.togglePalette);
+  const setPaletteOpen = useSidebarStore((s) => s.setPaletteOpen);
+
+  // Fase A (item 26): Ctrl+K / Cmd+K membuka palette; Esc menutup.
+  useEffect(() => {
+    const onKey = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        togglePalette();
+      } else if (e.key === "Escape") {
+        setPaletteOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [togglePalette, setPaletteOpen]);
 
   // NOTE (perf, 1 Des 2026): dulu layout ini mem-preload UsageStats +
   // 3 chart berat (UsageChart, ProviderBarChart, TopModelsChart) saat
@@ -76,6 +99,9 @@ export default function DashboardLayout({ children }) {
           );
         })}
       </div>
+      {/* Command Palette (item 26) — hanya di-render saat dibuka */}
+      {paletteOpen && <CommandPalette />}
+
       {/* Mobile sidebar overlay */}
       {sidebarOpen && (
         <div
