@@ -5,6 +5,7 @@ import { Card, Button, Toggle, Input } from "@/shared/components";
 import Modal, { ConfirmModal } from "@/shared/components/Modal";
 import LanguageSwitcher from "@/shared/components/LanguageSwitcher";
 import YurBackupCard from "./YurBackupCard";
+import YurSecurityCard from "./YurSecurityCard";
 import { useTheme } from "@/shared/hooks/useTheme";
 import { cn } from "@/shared/utils/cn";
 import { APP_CONFIG } from "@/shared/constants/config";
@@ -844,6 +845,9 @@ export default function ProfilePage() {
 
         {/* YurRouter Fase 6 (7.4): backup terenkripsi */}
         <YurBackupCard />
+
+        {/* YurRouter Fase 9: keamanan (enkripsi, password, rate limit) */}
+        <YurSecurityCard />
 
         {/* Language */}
         <Card>

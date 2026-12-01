@@ -29,5 +29,15 @@ export async function register() {
     // request.
     const { startScanScheduler } = await import("@/lib/yur/scanSchedule.js");
     try { startScanScheduler(); } catch (err) { console.log("[yur-scan-schedule] boot start failed:", err?.message || err); }
+
+    // Enkripsi kredensial (YurRouter Fase 9): migrasi malas — enkripsi ulang
+    // koneksi yang masih plaintext di bawah master secret data dir.
+    // Fail-open + fire-and-forget: migrasi tidak pernah memblokir request.
+    const { migrateConnectionSecrets } = await import("@/lib/db/repos/connectionsRepo.js");
+    migrateConnectionSecrets()
+      .then((r) => {
+        if (r.migrated > 0 || r.errors > 0) console.log(`[yur-security] boot migration: ${r.migrated} dienkripsi, ${r.alreadyEncrypted} sudah terenkripsi, ${r.errors} gagal`);
+      })
+      .catch((err) => console.log("[yur-security] boot migration failed:", err?.message || err));
   }
 }

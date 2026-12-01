@@ -267,23 +267,38 @@ export function getTailscaleFunnelUrl(port) {
  * Install tailscale.
  * - macOS + brew: brew install tailscale (no sudo needed)
  * - macOS no brew: download .pkg then sudo installer -pkg
- * - Linux: fetch install.sh, pipe to sudo -S sh via stdin
+ * - Linux: TIDAK ADA auto-install (Fase 9, O2 — lihat installTailscaleLinux)
  * - Windows: download MSI via UAC-elevated PowerShell
+ *
+ * Bila binary sudah ada (mis. pemilik menginstal manual), instalasi
+ * dilewati dan langsung lanjut ke daemon + login.
  */
 export async function installTailscale(sudoPassword, hostname, onProgress) {
   const log = onProgress || (() => {});
   if (IS_WINDOWS) {
     await installTailscaleWindows(log);
-    return { success: true };
+  } else if (getTailscaleBin()) {
+    log("Tailscale sudah terinstal — melewati instalasi.");
+  } else if (IS_MAC) {
+    await installTailscaleMac(sudoPassword, log);
+  } else {
+    await installTailscaleLinux(sudoPassword, log);
   }
-  if (IS_MAC) await installTailscaleMac(sudoPassword, log);
-  else await installTailscaleLinux(sudoPassword, log);
 
   log("Starting daemon...");
   await startDaemonWithPassword(sudoPassword);
   log("Logging in...");
   return startLogin(hostname);
 }
+
+// Langkah instalasi manual Tailscale di Linux (ditampilkan ke pemilik
+// mesin; perintah resmi dari tailscale.com — dijalankan pemilik sendiri
+// di terminal, bukan oleh router).
+export const TAILSCALE_LINUX_MANUAL_STEPS = [
+  "curl -fsSL https://tailscale.com/install.sh | sh",
+  "sudo tailscale up",
+  "Lalu tekan tombol Install lagi di dashboard ini — binary yang sudah ada langsung dipakai.",
+];
 
 const EXTENDED_PATH = `/usr/local/bin:/opt/homebrew/bin:/usr/sbin:/usr/bin:/bin:/snap/bin:${process.env.PATH || ""}`;
 
@@ -366,55 +381,31 @@ async function installTailscaleMac(sudoPassword, log) {
   });
 }
 
-async function installTailscaleLinux(sudoPassword, log) {
-  // Reject password containing newline → prevents stdin command injection
-  if (typeof sudoPassword !== "string" || sudoPassword.includes("\n")) {
-    throw new Error("Invalid sudo password");
-  }
-  log("Downloading install script...");
-  return new Promise((resolve, reject) => {
-    const curlChild = spawn("curl", ["-fsSL", "https://tailscale.com/install.sh"], {
-      stdio: ["ignore", "pipe", "pipe"],
-      windowsHide: true
-    });
-    let scriptContent = "";
-    let curlErr = "";
-    curlChild.stdout.on("data", (d) => { scriptContent += d.toString(); });
-    curlChild.stderr.on("data", (d) => { curlErr += d.toString(); });
-    curlChild.on("exit", (code) => {
-      if (code !== 0) return reject(new Error(`Failed to download install script: ${curlErr}`));
-      log("Running install script...");
-      // Persist script to temp file → exec by path (NOT via stdin) → sh never reads attacker-controlled stdin
-      const tmpScript = path.join(os.tmpdir(), `tailscale-install-${crypto.randomBytes(8).toString("hex")}.sh`);
-      try {
-        fs.writeFileSync(tmpScript, scriptContent, { mode: 0o700 });
-      } catch (e) {
-        return reject(new Error(`Failed to write install script: ${e.message}`));
-      }
-      const cleanup = () => { try { fs.unlinkSync(tmpScript); } catch {} };
-      const child = spawn("sudo", ["-S", "sh", tmpScript], { stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
-      let stderr = "";
-      child.stdout.on("data", (d) => {
-        const line = d.toString().trim();
-        if (line) log(line);
-      });
-      child.stderr.on("data", (d) => { stderr += d.toString(); });
-      child.on("close", (c) => {
-        cleanup();
-        if (c === 0) resolve();
-        else {
-          const msg = (stderr.includes("incorrect password") || stderr.includes("Sorry"))
-            ? "Wrong sudo password"
-            : stderr || `Exit code ${c}`;
-          reject(new Error(msg));
-        }
-      });
-      child.on("error", (e) => { cleanup(); reject(e); });
-      child.stdin.write(`${sudoPassword}\n`);
-      child.stdin.end();
-    });
-    curlChild.on("error", reject);
-  });
+export async function installTailscaleLinux(sudoPassword, log) {
+  // ─── YurRouter Fase 9 (O2): auto-download install.sh DIHAPUS ────────────
+  // Sebelumnya: curl https://tailscale.com/install.sh lalu `sudo sh` tanpa
+  // checksum apa pun — satu respons berbahaya (MITM / kompromi CDN) langsung
+  // jadi eksekusi root. Tailscale TIDAK menerbitkan checksum/signature untuk
+  // install.sh (rolling script; yang punya .sha256 hanya tarball statis per
+  // rilis di pkgs.tailscale.com, bukan install.sh) — diverifikasi 1 Des 2026.
+  // Hash yang di-pin di repo akan basi tiap upstream mengubah script dan
+  // tidak bisa di-refresh tanpa memercayai kanal yang sama persis, jadi
+  // verifikasi hash bukan perbaikan yang jujur di sini. Yang dipakai:
+  // hapus auto-download, ganti instruksi manual yang jelas. Pemilik mesin
+  // menjalankan perintah resmi di terminalnya sendiri, lalu menekan Install
+  // lagi — binary yang sudah ada langsung dipakai (lihat installTailscale).
+  // Bukti: tidak ada lagi `curl ... install.sh` / `spawn("sh", ...)` di
+  // jalur ini; tes yur-fase9 menegaskan error + langkah manualnya.
+  void sudoPassword;
+  void log;
+  const err = new Error(
+    "Instalasi otomatis Tailscale di Linux dinonaktifkan (install.sh tanpa checksum). " +
+    "Instal manual di terminal mesin ini, lalu tekan Install lagi."
+  );
+  err.code = "TAILSCALE_MANUAL_INSTALL_REQUIRED";
+  err.manualInstall = true;
+  err.manualSteps = [...TAILSCALE_LINUX_MANUAL_STEPS];
+  throw err;
 }
 
 async function installTailscaleWindows(log) {

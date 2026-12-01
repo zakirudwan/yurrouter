@@ -55,7 +55,13 @@ export async function POST(request) {
         const msg = error.message?.includes("incorrect password") || error.message?.includes("Sorry")
           ? "Wrong sudo password"
           : error.message;
-        send("error", { error: msg });
+        // Fase 9 (O2): instalasi manual Linux — teruskan langkahnya ke UI
+        // supaya pemilik mesin bisa instal sendiri di terminal.
+        send("error", {
+          error: msg,
+          manualInstall: error.manualInstall === true,
+          manualSteps: Array.isArray(error.manualSteps) ? error.manualSteps : undefined,
+        });
       } finally {
         if (!closed) { try { controller.close(); } catch {} }
       }

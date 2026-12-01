@@ -1,6 +1,8 @@
 // Public API barrel — all DB functions
 import { getAdapter } from "./driver.js";
 import { stringifyJson, parseJson } from "./helpers/jsonCol.js";
+import { encryptConnectionData } from "@/lib/yur/connCrypto.js";
+import { getProviderConnections } from "./repos/connectionsRepo.js";
 import { keyAccessFromColumns, keyAccessToColumns, validateKeyAccessInput } from "@/shared/utils/keyAccess.js";
 import { KEY_ACCESS_UNRESTRICTED } from "@/shared/constants/keyAccess.js";
 
@@ -15,6 +17,7 @@ export {
   createProviderConnection, updateProviderConnection,
   deleteProviderConnection, deleteProviderConnectionsByProvider,
   reorderProviderConnections, cleanupProviderConnections,
+  getConnectionEncryptionStatus, migrateConnectionSecrets,
 } from "./repos/connectionsRepo.js";
 
 // Provider nodes
@@ -83,6 +86,11 @@ export {
   getRoutingBudget, addRoutingSpend,
 } from "./repos/yurRepo.js";
 
+// YurRouter Fase 9 — hit rate limit per API key (audit 429)
+export {
+  recordRateLimitHit, listRateLimitHits,
+} from "./repos/yurRepo.js";
+
 // YurRouter Fase 8 — status masking, jadwal scan, profil latensi, referensi
 export {
   upsertMaskingStatus, getMaskingStatus, listMaskingStatus, getMaskingStatusMapSync,
@@ -109,12 +117,23 @@ export async function exportDb() {
   const db = await getAdapter();
   const { exportSettings } = await import("./repos/settingsRepo.js");
 
+  // Fase 9: koneksi diekspor dalam bentuk TERDEKRIPSI (seperti sebelum
+  // enkripsi at-rest) — backup Fase 6 mengenkripsi SELURUH payload dengan
+  // passphrase, jadi rahasia tetap tidak pernah keluar sebagai teks polos
+  // dari jalur backup. Import mengenkripsi ulang di bawah master secret
+  // instance tujuan (lihat importDb). `encryptionState`/`encryptionError`
+  // adalah metadata baca — bukan bagian data koneksi.
+  const providerConnections = (await getProviderConnections()).map((c) => {
+    const { encryptionState, encryptionError, ...rest } = c;
+    return rest;
+  });
+
   const out = {
     settings: await exportSettings(),
-    providerConnections: db.all(`SELECT * FROM providerConnections`).map((r) => ({ ...parseJson(r.data, {}), id: r.id, provider: r.provider, authType: r.authType, name: r.name, email: r.email, priority: r.priority, isActive: r.isActive === 1, createdAt: r.createdAt, updatedAt: r.updatedAt })),
+    providerConnections,
     providerNodes: db.all(`SELECT * FROM providerNodes`).map((r) => ({ ...parseJson(r.data, {}), id: r.id, type: r.type, name: r.name, createdAt: r.createdAt, updatedAt: r.updatedAt })),
     proxyPools: db.all(`SELECT * FROM proxyPools`).map((r) => ({ ...parseJson(r.data, {}), id: r.id, isActive: r.isActive === 1, testStatus: r.testStatus, createdAt: r.createdAt, updatedAt: r.updatedAt })),
-    apiKeys: db.all(`SELECT * FROM apiKeys`).map((r) => ({ id: r.id, key: r.key, name: r.name, machineId: r.machineId, isActive: r.isActive === 1, createdAt: r.createdAt, access: keyAccessFromColumns(r.accessRestricted, r.accessAllow) })),
+    apiKeys: db.all(`SELECT * FROM apiKeys`).map((r) => ({ id: r.id, key: r.key, name: r.name, machineId: r.machineId, isActive: r.isActive === 1, createdAt: r.createdAt, access: keyAccessFromColumns(r.accessRestricted, r.accessAllow), rpmLimit: r.rpmLimit ?? null, tpmLimit: r.tpmLimit ?? null })),
     combos: db.all(`SELECT * FROM combos`).map((r) => ({ id: r.id, name: r.name, kind: r.kind, models: parseJson(r.models, []), createdAt: r.createdAt, updatedAt: r.updatedAt })),
     modelAliases: {},
     customModels: [],
@@ -152,10 +171,15 @@ export async function importDb(payload) {
     }
 
     for (const c of payload.providerConnections || []) {
-      const { id, provider, authType, name, email, priority, isActive, createdAt, updatedAt, ...rest } = c;
+      const { id, provider, authType, name, email, priority, isActive, createdAt, updatedAt, encryptionState, encryptionError, ...rest } = c;
+      // Fase 9: rahasia plaintext dari backup diekripsi ulang di bawah master
+      // secret instance ini; envelope lama (backup dari instance yang sama)
+      // dipertahankan apa adanya oleh encryptConnectionData.
+      const { data: cleaned, envelope } = encryptConnectionData(rest, id);
+      if (envelope) cleaned._yurEnc = envelope;
       db.run(
         `INSERT OR REPLACE INTO providerConnections(id, provider, authType, name, email, priority, isActive, data, createdAt, updatedAt) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [id, provider, authType || "oauth", name || null, email || null, priority || null, isActive === false ? 0 : 1, stringifyJson(rest), createdAt || new Date().toISOString(), updatedAt || new Date().toISOString()]
+        [id, provider, authType || "oauth", name || null, email || null, priority || null, isActive === false ? 0 : 1, stringifyJson(cleaned), createdAt || new Date().toISOString(), updatedAt || new Date().toISOString()]
       );
     }
     for (const n of payload.providerNodes || []) {
@@ -183,8 +207,8 @@ export async function importDb(payload) {
       }
       const cols = keyAccessToColumns(access);
       db.run(
-        `INSERT OR REPLACE INTO apiKeys(id, key, name, machineId, isActive, createdAt, accessRestricted, accessAllow) VALUES(?, ?, ?, ?, ?, ?, ?, ?)`,
-        [k.id, k.key, k.name || null, k.machineId || null, k.isActive === false ? 0 : 1, k.createdAt || new Date().toISOString(), cols.accessRestricted, cols.accessAllow]
+        `INSERT OR REPLACE INTO apiKeys(id, key, name, machineId, isActive, createdAt, accessRestricted, accessAllow, rpmLimit, tpmLimit) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [k.id, k.key, k.name || null, k.machineId || null, k.isActive === false ? 0 : 1, k.createdAt || new Date().toISOString(), cols.accessRestricted, cols.accessAllow, k.rpmLimit ?? null, k.tpmLimit ?? null]
       );
     }
     for (const c of payload.combos || []) {

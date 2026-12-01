@@ -56,6 +56,7 @@ export default function APIPageClient({ machineId }) {
   const [tsInstalled, setTsInstalled] = useState(null); // null=checking, true/false
   const [tsInstalling, setTsInstalling] = useState(false);
   const [tsInstallLog, setTsInstallLog] = useState([]);
+  const [tsManualSteps, setTsManualSteps] = useState(null); // Fase 9 (O2): instalasi manual Linux
   const [tsSudoPassword, setTsSudoPassword] = useState("");
   const [tsConnecting, setTsConnecting] = useState(false);
   const [showTsModal, setShowTsModal] = useState(false);
@@ -409,6 +410,7 @@ export default function APIPageClient({ machineId }) {
   const handleInstallTailscale = async () => {
     setTsInstalling(true);
     setTsStatus(null);
+    setTsManualSteps(null);
     setTsInstallLog([]);
     try {
       const res = await fetch("/api/tunnel/tailscale-install", {
@@ -449,6 +451,8 @@ export default function APIPageClient({ machineId }) {
             return;
           } else if (event === "error") {
             setTsStatus({ type: "error", message: data.error || "Install failed" });
+            // Fase 9 (O2): Linux butuh instalasi manual (tanpa auto-download install.sh).
+            if (data.manualInstall && Array.isArray(data.manualSteps)) setTsManualSteps(data.manualSteps);
           }
         }
       }
@@ -1297,6 +1301,24 @@ export default function APIPageClient({ machineId }) {
           )}
 
           {tsStatus && <StatusAlert status={tsStatus} />}
+
+          {/* Fase 9 (O2): langkah instalasi manual Tailscale di Linux */}
+          {tsManualSteps && (
+            <div className="rounded-lg border border-border bg-bg p-3 flex flex-col gap-2">
+              <p className="text-sm font-semibold">Instalasi manual (Linux)</p>
+              <p className="text-xs text-text-muted">
+                Router tidak lagi mengunduh + menjalankan install.sh otomatis (tanpa checksum).
+                Jalankan perintah berikut di terminal mesin ini, lalu tekan Install lagi:
+              </p>
+              <ol className="flex flex-col gap-1.5 list-decimal list-inside">
+                {tsManualSteps.map((step, i) => (
+                  <li key={i} className="text-xs">
+                    <code className="bg-black/5 dark:bg-white/5 px-1.5 py-0.5 rounded font-mono break-all">{step}</code>
+                  </li>
+                ))}
+              </ol>
+            </div>
+          )}
         </div>
       </Modal>
 

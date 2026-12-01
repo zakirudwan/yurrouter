@@ -38,6 +38,7 @@ export {
   startLogin,
   startDaemonWithPassword,
   TAILSCALE_SOCKET,
+  TAILSCALE_LINUX_MANUAL_STEPS,
 } from "./tailscale/tailscale.js";
 export { probeUrlAlive as probeTailscaleAlive } from "./tailscale/healthCheck.js";
 

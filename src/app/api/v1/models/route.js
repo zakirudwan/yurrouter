@@ -10,6 +10,7 @@ import {
 import { getProviderConnections, getCombos, getCustomModels, getModelAliases } from "@/lib/localDb";
 import { getDisabledModels } from "@/lib/disabledModelsDb";
 import { getKeyAccessContext, filterModelsListForKey } from "@/sse/services/keyAccess.js";
+import { enforceV1RateLimit } from "@/lib/yur/rateLimit.js";
 import { resolveKiroModels } from "open-sse/services/kiroModels.js";
 import { resolveKimchiModels } from "open-sse/services/kimchiModels.js";
 import { resolveQoderModels, routableQoderModels } from "open-sse/services/qoderModels.js";
@@ -723,6 +724,9 @@ export async function OPTIONS() {
  */
 export async function GET(request) {
   try {
+    // YurRouter Fase 9 — rate limit /v1 per API key (tanpa key = mode lokal).
+    const rateLimited = await enforceV1RateLimit(request, { endpoint: "models" });
+    if (rateLimited) return rateLimited;
     // Detect cross-instance recursive /models fetch (another yurrouter fetching our /models)
     const skipDynamicFetch = request?.headers?.get(INTERNAL_MODELS_FETCH_HEADER) === "1";
     const data = await filterModelsListForKey(

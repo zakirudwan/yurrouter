@@ -3,7 +3,7 @@
 // pre-change safety backup in migrate.js: when the stored version is lower,
 // one lightweight DB backup is taken before applying schema changes. Forgetting
 // to bump only skips that backup — it does NOT break the additive auto-sync.
-export const SCHEMA_VERSION = 6;
+export const SCHEMA_VERSION = 7;
 
 export const PRAGMA_SQL = `
 PRAGMA journal_mode = WAL;
@@ -87,6 +87,10 @@ export const TABLES = {
       // syncSchemaFromTables() on boot; existing rows read as unrestricted (0).
       accessRestricted: "INTEGER DEFAULT 0",
       accessAllow: "TEXT",
+      // Fase 9 — batas rate per key (NULL = pakai default global di kv yur
+      // `rateLimit:defaults`). rpm = request/menit, tpm = token/menit (estimasi).
+      rpmLimit: "INTEGER",
+      tpmLimit: "INTEGER",
     },
     indexes: ["CREATE INDEX IF NOT EXISTS idx_ak_key ON apiKeys(key)"],
   },
@@ -406,6 +410,26 @@ export const TABLES = {
       updatedAt: "TEXT NOT NULL",
     },
     primaryKey: "PRIMARY KEY (apiKeyHash, month)",
+  },
+  // ─── YurRouter Fase 9 — Hardening: hit rate limit per API key ────────────
+  // Satu baris per request yang DITOLAK 429 (bukan per request lolos — tabel
+  // ini untuk audit, bukan penghitung). apiKeyHash = sha256(key) — TIDAK
+  // PERNAH menyimpan key aslinya. apiKeyName sekadar label tampilan.
+  yurRateLimitHits: {
+    columns: {
+      id: "INTEGER PRIMARY KEY AUTOINCREMENT",
+      createdAt: "TEXT NOT NULL",
+      apiKeyHash: "TEXT NOT NULL",
+      apiKeyName: "TEXT",
+      endpoint: "TEXT NOT NULL",
+      kind: "TEXT NOT NULL",
+      limitValue: "INTEGER",
+      retryAfterSec: "INTEGER",
+    },
+    indexes: [
+      "CREATE INDEX IF NOT EXISTS idx_yrlh_created ON yurRateLimitHits(createdAt DESC)",
+      "CREATE INDEX IF NOT EXISTS idx_yrlh_key ON yurRateLimitHits(apiKeyHash)",
+    ],
   },
   // ─── YurRouter Fase 8 — Penyempurnaan Scan & Routing ───────────────────
   // Status masking terakhir per model (satu baris per model, ditulis tiap

@@ -5,6 +5,7 @@ import {
   extractApiKey,
   isValidApiKey,
 } from "../services/auth.js";
+import { enforceV1RateLimit } from "@/lib/yur/rateLimit.js";
 import { getSettings } from "@/lib/localDb";
 import { getModelInfo } from "../services/model.js";
 import { getKeyAccessContext, enforceKeyAccessResolved } from "../services/keyAccess.js";
@@ -65,6 +66,9 @@ export async function handleEmbeddings(request) {
       return errorResponse(HTTP_STATUS.UNAUTHORIZED, "Invalid API key");
     }
   }
+  // YurRouter Fase 9 — rate limit /v1 per API key (hanya key valid; tanpa key = mode lokal).
+  const rateLimited = await enforceV1RateLimit(request, { endpoint: "embeddings" });
+  if (rateLimited) return rateLimited;
 
   if (!modelStr) {
     log.warn("EMBEDDINGS", "Missing model");

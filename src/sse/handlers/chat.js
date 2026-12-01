@@ -28,6 +28,7 @@ import { getProjectIdForConnection } from "open-sse/services/projectId.js";
 import { stripModelContextMarker } from "open-sse/utils/modelMarkers.js";
 import { getKeyAccessContext, enforceKeyAccess, filterAdapterModels } from "../services/keyAccess.js";
 import { resolveSmartChoice } from "../services/systemoneRouter.js";
+import { enforceV1RateLimit, estimateChatTokens } from "@/lib/yur/rateLimit.js";
 
 /**
  * Handle chat completion request
@@ -86,6 +87,16 @@ export async function handleChat(request, clientRawRequest = null) {
       return errorResponse(HTTP_STATUS.UNAUTHORIZED, "Invalid API key");
     }
   }
+
+  // YurRouter Fase 9 — rate limit /v1 per API key (rpm + tpm estimasi).
+  // Dijalankan SETELAH auth (hanya key valid yang di-limit; tanpa key =
+  // mode lokal, tidak di-limit) dan SEBELUM bypass/combo agar semua trafik
+  // /v1 terhitung. Dashboard/login tidak lewat sini.
+  const rateLimited = await enforceV1RateLimit(request, {
+    endpoint: "chat",
+    estimatedTokens: estimateChatTokens(body),
+  });
+  if (rateLimited) return rateLimited;
 
   if (!modelStr) {
     log.warn("CHAT", "Missing model");

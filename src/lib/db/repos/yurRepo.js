@@ -347,6 +347,28 @@ export async function addRoutingSpend({ apiKeyHash, month, microUsd = 0 }) {
   return getRoutingBudget(apiKeyHash, month);
 }
 
+// ─── Hit rate limit per key (Fase 9) ──────────────────────────────────────
+// Hanya request yang DITOLAK 429 yang dicatat (audit, bukan penghitung).
+// apiKeyHash = sha256(key) — TIDAK PERNAH menyimpan key aslinya.
+
+export async function recordRateLimitHit({ apiKeyHash, apiKeyName, endpoint, kind, limitValue, retryAfterSec }) {
+  try {
+    const db = await getAdapter();
+    db.run(
+      `INSERT INTO yurRateLimitHits(createdAt, apiKeyHash, apiKeyName, endpoint, kind, limitValue, retryAfterSec)
+       VALUES(?, ?, ?, ?, ?, ?, ?)`,
+      [new Date().toISOString(), apiKeyHash || "", apiKeyName || null, endpoint || "v1", kind || "rpm", limitValue ?? null, retryAfterSec ?? null]
+    );
+  } catch {
+    // Fail-open: pencatatan audit tidak boleh menggagalkan request.
+  }
+}
+
+export async function listRateLimitHits(limit = 20) {
+  const db = await getAdapter();
+  return db.all(`SELECT * FROM yurRateLimitHits ORDER BY id DESC LIMIT ?`, [Math.max(1, Math.min(100, limit || 20))]);
+}
+
 export async function recordCostLedger({ timestamp, provider, model, source, promptTokens, completionTokens, costMicroUsd, fxRateMicro, fxDate, includeInSavings }) {
   const db = await getAdapter();
   const info = db.run(

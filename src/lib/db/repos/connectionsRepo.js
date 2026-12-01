@@ -1,6 +1,11 @@
 import { v4 as uuidv4 } from "uuid";
 import { getAdapter } from "../driver.js";
 import { parseJson, stringifyJson } from "../helpers/jsonCol.js";
+import {
+  encryptConnectionData,
+  decryptConnectionData,
+  getConnectionSecretsState,
+} from "@/lib/yur/connCrypto.js";
 
 const OPTIONAL_FIELDS = [
   "displayName", "email", "globalPriority", "defaultModel",
@@ -34,8 +39,13 @@ function resetHealthStateOnActivation(existing, patch) {
 
 function rowToConn(row) {
   if (!row) return null;
-  const extra = parseJson(row.data, {});
-  return {
+  // Fase 9: dekripsi transparan. Baris lama (plaintext) tetap terbaca
+  // (state "plaintext", dimigrasi saat boot / tombol dashboard); envelope
+  // yang gagal dibuka mengembalikan koneksi TANPA rahasia + penanda error
+  // (fail-closed per koneksi, koneksi lain tetap jalan).
+  const raw = parseJson(row.data, {});
+  const { data: extra, state, error } = decryptConnectionData(raw, row.id);
+  const conn = {
     ...extra,
     id: row.id,
     provider: row.provider,
@@ -46,11 +56,17 @@ function rowToConn(row) {
     isActive: row.isActive === 1 || row.isActive === true,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
+    encryptionState: state,
   };
+  if (state === "error") conn.encryptionError = error || "Gagal dekripsi";
+  return conn;
 }
 
 function connToRow(c) {
-  const { id, provider, authType, name, email, priority, isActive, createdAt, updatedAt, ...rest } = c;
+  const { id, provider, authType, name, email, priority, isActive, createdAt, updatedAt, encryptionState, encryptionError, ...rest } = c;
+  // Fase 9: rahasia dienkripsi per koneksi sebelum masuk kolom `data`.
+  const { data: cleaned, envelope } = encryptConnectionData(rest, id);
+  if (envelope) cleaned._yurEnc = envelope;
   return {
     id,
     provider,
@@ -59,7 +75,7 @@ function connToRow(c) {
     email: email ?? null,
     priority: priority ?? null,
     isActive: isActive === false ? 0 : 1,
-    data: stringifyJson(rest),
+    data: stringifyJson(cleaned),
     createdAt,
     updatedAt,
   };
@@ -330,4 +346,65 @@ export async function cleanupProviderConnections() {
     }
   });
   return cleaned;
+}
+
+// ─── YurRouter Fase 9 — status + migrasi enkripsi per koneksi ─────────────
+// Status dibaca dari baris MENTAH (tanpa mendekripsi isi rahasia kecuali
+// untuk mendeteksi envelope rusak): counts saja, tanpa nilai kredensial.
+
+export async function getConnectionEncryptionStatus() {
+  const db = await getAdapter();
+  const rows = db.all(`SELECT id, provider, data FROM providerConnections`);
+  const out = { total: rows.length, encrypted: 0, plaintext: 0, none: 0, error: 0, plaintextIds: [] };
+  for (const row of rows) {
+    const raw = parseJson(row.data, {});
+    const state = getConnectionSecretsState(raw);
+    if (state === "encrypted") {
+      // Bedakan envelope sehat vs rusak (master secret hilang/beda).
+      const { state: decState } = decryptConnectionData(raw, row.id);
+      if (decState === "error") out.error += 1;
+      else out.encrypted += 1;
+    } else if (state === "plaintext") {
+      out.plaintext += 1;
+      out.plaintextIds.push(row.id);
+    } else {
+      out.none += 1;
+    }
+  }
+  return out;
+}
+
+// Enkripsi ulang semua baris yang masih plaintext (migrasi malas, sekali
+// jalan, idempotent — baris terenkripsi / tanpa rahasia dilewati). Dipanggil
+// saat boot server + tombol "Migrasikan sekarang" di dashboard. Mengembalikan
+// ringkasan; baris yang gagal dibiarkan plaintext dan dihitung di `errors`
+// (tidak pernah menghapus rahasia yang gagal dienkripsi).
+export async function migrateConnectionSecrets() {
+  const db = await getAdapter();
+  const rows = db.all(`SELECT * FROM providerConnections`);
+  const out = { migrated: 0, alreadyEncrypted: 0, noSecrets: 0, errors: 0, errorIds: [] };
+  for (const row of rows) {
+    const raw = parseJson(row.data, {});
+    const state = getConnectionSecretsState(raw);
+    if (state === "encrypted") {
+      const { state: decState } = decryptConnectionData(raw, row.id);
+      if (decState === "error") { out.errors += 1; out.errorIds.push(row.id); }
+      else out.alreadyEncrypted += 1;
+      continue;
+    }
+    if (state === "none") { out.noSecrets += 1; continue; }
+    try {
+      const conn = rowToConn(row);
+      // rowToConn sudah mendekripsi/membaca plaintext; upsert menulis ulang
+      // dengan envelope (connToRow mengenkripsi).
+      delete conn.encryptionState;
+      delete conn.encryptionError;
+      upsert(db, conn);
+      out.migrated += 1;
+    } catch (e) {
+      out.errors += 1;
+      out.errorIds.push(row.id);
+    }
+  }
+  return out;
 }
