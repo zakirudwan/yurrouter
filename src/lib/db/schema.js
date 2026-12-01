@@ -3,7 +3,7 @@
 // pre-change safety backup in migrate.js: when the stored version is lower,
 // one lightweight DB backup is taken before applying schema changes. Forgetting
 // to bump only skips that backup — it does NOT break the additive auto-sync.
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 export const PRAGMA_SQL = `
 PRAGMA journal_mode = WAL;
@@ -234,6 +234,111 @@ export const TABLES = {
     indexes: [
       "CREATE INDEX IF NOT EXISTS idx_fq_provider ON freeQuota(provider, modelId)",
       "CREATE INDEX IF NOT EXISTS idx_fq_exhausted ON freeQuota(exhaustedUntil)",
+    ],
+  },
+  // ─── YurRouter Fase 6 — Chat, Scan, health/notifikasi, ledger biaya ────
+  // Riwayat chat dashboard (per sesi, lokal saja).
+  yurChatSessions: {
+    columns: {
+      id: "TEXT PRIMARY KEY",
+      title: "TEXT",
+      provider: "TEXT",
+      model: "TEXT",
+      createdAt: "TEXT NOT NULL",
+      updatedAt: "TEXT NOT NULL",
+    },
+    indexes: ["CREATE INDEX IF NOT EXISTS idx_ycs_updated ON yurChatSessions(updatedAt DESC)"],
+  },
+  yurChatMessages: {
+    columns: {
+      id: "INTEGER PRIMARY KEY AUTOINCREMENT",
+      sessionId: "TEXT NOT NULL",
+      role: "TEXT NOT NULL",
+      content: "TEXT NOT NULL",
+      model: "TEXT",
+      latencyMs: "INTEGER",
+      promptTokens: "INTEGER",
+      completionTokens: "INTEGER",
+      createdAt: "TEXT NOT NULL",
+    },
+    indexes: ["CREATE INDEX IF NOT EXISTS idx_ycm_session ON yurChatMessages(sessionId, id)"],
+  },
+  // Hasil scan liveness + masking (satu baris per kali scan).
+  yurScanResults: {
+    columns: {
+      id: "INTEGER PRIMARY KEY AUTOINCREMENT",
+      provider: "TEXT NOT NULL",
+      model: "TEXT NOT NULL",
+      claimedModel: "TEXT",
+      kind: "TEXT NOT NULL",
+      verdict: "TEXT NOT NULL",
+      score: "INTEGER",
+      tests: "TEXT",
+      latencyMs: "INTEGER",
+      error: "TEXT",
+      createdAt: "TEXT NOT NULL",
+    },
+    indexes: [
+      "CREATE INDEX IF NOT EXISTS idx_ysr_model ON yurScanResults(provider, model)",
+      "CREATE INDEX IF NOT EXISTS idx_ysr_created ON yurScanResults(createdAt DESC)",
+    ],
+  },
+  // Status kesehatan per model (diisi scan + traffic nyata). Satu-satunya
+  // sumber yang dipakai routing untuk melewati model bermasalah.
+  yurModelHealth: {
+    columns: {
+      provider: "TEXT NOT NULL",
+      model: "TEXT NOT NULL",
+      status: "TEXT NOT NULL DEFAULT 'healthy'",
+      consecutiveFailures: "INTEGER DEFAULT 0",
+      lastError: "TEXT",
+      lastCheckedAt: "TEXT",
+      quotaRemaining: "TEXT",
+    },
+    primaryKey: "PRIMARY KEY (provider, model)",
+    indexes: ["CREATE INDEX IF NOT EXISTS idx_ymh_status ON yurModelHealth(status)"],
+  },
+  // Pemberitahuan dashboard (dedup + hysteresis di lapisan service).
+  // Payload TIDAK PERNAH berisi token atau potongan prompt.
+  yurNotifications: {
+    columns: {
+      id: "INTEGER PRIMARY KEY AUTOINCREMENT",
+      kind: "TEXT NOT NULL",
+      provider: "TEXT",
+      model: "TEXT",
+      title: "TEXT NOT NULL",
+      message: "TEXT NOT NULL",
+      status: "TEXT NOT NULL DEFAULT 'active'",
+      dedupKey: "TEXT",
+      createdAt: "TEXT NOT NULL",
+      resolvedAt: "TEXT",
+    },
+    indexes: [
+      "CREATE INDEX IF NOT EXISTS idx_yn_status ON yurNotifications(status)",
+      "CREATE INDEX IF NOT EXISTS idx_yn_dedup ON yurNotifications(dedupKey)",
+    ],
+  },
+  // Ledger biaya per transaksi (cermin usageHistory, ditulis bersamaan).
+  // costMicroUsd = integer micro-USD; NULL = harga model tidak diketahui
+  // (bukan Rp 0). fxRateMicro = micro-IDR per USD saat transaksi + tanggalnya.
+  // Compare (source='compare') TIDAK dihitung ke penghematan.
+  yurCostLedger: {
+    columns: {
+      id: "INTEGER PRIMARY KEY AUTOINCREMENT",
+      timestamp: "TEXT NOT NULL",
+      provider: "TEXT",
+      model: "TEXT",
+      source: "TEXT NOT NULL DEFAULT 'api'",
+      promptTokens: "INTEGER DEFAULT 0",
+      completionTokens: "INTEGER DEFAULT 0",
+      costMicroUsd: "INTEGER",
+      fxRateMicro: "INTEGER",
+      fxDate: "TEXT",
+      includeInSavings: "INTEGER DEFAULT 1",
+    },
+    indexes: [
+      "CREATE INDEX IF NOT EXISTS idx_ycl_ts ON yurCostLedger(timestamp DESC)",
+      "CREATE INDEX IF NOT EXISTS idx_ycl_model ON yurCostLedger(provider, model)",
     ],
   },
 };

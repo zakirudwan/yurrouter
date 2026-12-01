@@ -506,6 +506,12 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
     import("open-sse/services/freePool/service.js")
       .then((m) => m.recordFreePoolUpstreamError({ provider, model, connectionId, status: statusCode, headers: providerResponse.headers, bodyText: message || "" }))
       .catch(() => {});
+    // YurRouter Fase 6: kegagalan traffic = sinyal kesehatan — hitung
+    // kegagalan beruntun (notifikasi setelah 3x) + tandai model untuk
+    // dilewati routing. Fire-and-forget; tidak boleh merusak error response.
+    import("@/lib/yur/modelHealth.js")
+      .then((m) => m.recordModelFailure({ provider, model, error: { status: statusCode, message: message || "" } }))
+      .catch(() => {});
     appendRequestLog({ model, provider, connectionId, status: `FAILED ${statusCode}` }).catch(() => { });
     saveRequestDetail(buildRequestDetail({
       provider, model, connectionId,

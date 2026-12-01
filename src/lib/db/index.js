@@ -65,6 +65,17 @@ export {
   getFreePoolFeedState, setFreePoolFeedState, freePoolStoreSync,
 } from "./repos/freePoolRepo.js";
 
+// YurRouter Fase 6 — chat, scan, health, notifikasi, ledger biaya
+export {
+  yurKv,
+  listChatSessions, getChatSession, upsertChatSession, addChatMessage, deleteChatSession,
+  saveScanResult, listScanResults, getLatestScanResult,
+  getModelHealth, listModelHealth, getModelHealthMapSync, upsertModelHealth,
+  listNotifications, countActiveNotifications, findActiveNotification,
+  createNotification, resolveNotifications, dismissNotification, dismissAllNotifications,
+  recordCostLedger, listCostLedger,
+} from "./repos/yurRepo.js";
+
 // Usage
 export {
   statsEmitter, trackPendingRequest, getActiveRequests,

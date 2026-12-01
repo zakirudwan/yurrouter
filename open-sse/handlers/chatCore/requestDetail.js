@@ -131,6 +131,13 @@ export function saveUsageStats({ provider, model, tokens, connectionId, apiKey, 
     .then((m) => m.recordFreePoolUsage({ provider, model, connectionId, promptTokens: inTokens, completionTokens: outTokens, responseModel }))
     .catch(() => {});
 
+  // YurRouter Fase 6: sukses traffic = sinyal sehat — reset kegagalan
+  // beruntun, tutup notifikasi aktif + catat "pulih" bila sebelumnya
+  // bermasalah. Fire-and-forget; tidak boleh merusak pencatatan usage.
+  import("@/lib/yur/modelHealth.js")
+    .then((m) => m.recordModelSuccess({ provider, model }))
+    .catch(() => {});
+
   if (inTokens === 0 && outTokens === 0) return;
 
   if (!silent) {

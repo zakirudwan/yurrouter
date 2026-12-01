@@ -5,6 +5,7 @@ import { useSearchParams, useRouter } from "next/navigation";
 import { RequestLogger, CardSkeleton, SegmentedControl } from "@/shared/components";
 import UsageStats from "@/shared/components/UsageStats";
 import RequestDetailsTab from "./components/RequestDetailsTab";
+import YurSavingsSection from "./components/YurSavingsSection";
 
 const PERIODS = [
   { value: "today", label: "Today" },
@@ -66,9 +67,14 @@ function UsageContent() {
       </div>
 
       {activeTab === "overview" && (
-        <Suspense fallback={<CardSkeleton />}>
-          <UsageStats period={period} setPeriod={setPeriod} hidePeriodSelector />
-        </Suspense>
+        <>
+          <Suspense fallback={<CardSkeleton />}>
+            <UsageStats period={period} setPeriod={setPeriod} hidePeriodSelector />
+          </Suspense>
+          {/* YurRouter Fase 6 (7.1): penghematan + rupiah — di halaman Usage
+              yang sama, bukan dashboard baru. */}
+          <YurSavingsSection period={period} />
+        </>
       )}
       {activeTab === "logs" && <RequestLogger />}
       {activeTab === "details" && <RequestDetailsTab />}

@@ -115,6 +115,17 @@ export async function handleChat(request, clientRawRequest = null) {
     const comboStrategy = comboSpecificStrategy || settings.comboStrategy || "fallback";
     const augmentedModels = await filterAdapterModels(keyAccess, augmentModelsWithCapacityAdapter(comboModels, requiredCapabilities, settings), comboModels);
     const adapterAdded = augmentedModels.filter((m) => !comboModels.includes(m));
+    // YurRouter Fase 6: lewati anggota combo yang sedang bermasalah
+    // (mati / kuota habis / auth gagal / rate limit segar — lihat
+    // modelHealth.isRoutable). Fail-open: bila semua tersaring, coba semua.
+    let routableModels = augmentedModels;
+    try {
+      const { filterUnhealthyModels } = await import("@/lib/yur/modelHealth.js");
+      routableModels = await filterUnhealthyModels(augmentedModels);
+      if (routableModels.length < augmentedModels.length) {
+        log.info("CHAT", `Combo "${modelStr}": lewati model bermasalah [${augmentedModels.filter((m) => !routableModels.includes(m)).join(", ")}]`);
+      }
+    } catch { /* health gagal dibaca = coba semua */ }
 
     if (comboStrategy === "fusion") {
       log.info("CHAT", `Combo "${modelStr}" with ${comboModels.length} models (strategy: fusion)`);
@@ -138,10 +149,10 @@ export async function handleChat(request, clientRawRequest = null) {
 
     const comboStickyLimit = settings.comboStickyRoundRobinLimit;
     const comboCfg = comboStrategies[modelStr] || {};
-    log.info("CHAT", `Combo "${modelStr}" with ${augmentedModels.length} models (strategy: ${comboStrategy}, sticky: ${comboStickyLimit})`);
+    log.info("CHAT", `Combo "${modelStr}" with ${routableModels.length} models (strategy: ${comboStrategy}, sticky: ${comboStickyLimit})`);
     return handleComboChat({
       body,
-      models: augmentedModels,
+      models: routableModels,
       handleSingleModel: withCapacityAdapterStripping(
         (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey),
         adapterAdded

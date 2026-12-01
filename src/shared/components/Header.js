@@ -22,6 +22,8 @@ const AREA_BY_PATH = [
   ["/dashboard/usage", "area-usage"],
   ["/dashboard/profile", "area-settings"],
   ["/dashboard/token-saver", "area-saver"],
+  ["/dashboard/chat", "area-saver"],
+  ["/dashboard/scan", "area-scan"],
 ];
 
 function getAreaClass(pathname) {
@@ -96,6 +98,20 @@ const getPageInfo = (pathname) => {
       title: "Combos",
       description: "Model combos with fallback",
       icon: "layers",
+      breadcrumbs: [],
+    };
+  if (pathname.includes("/chat"))
+    return {
+      title: "Chat",
+      description: "Chat langsung ke satu model, atau bandingkan 2-3 model",
+      icon: "chat",
+      breadcrumbs: [],
+    };
+  if (pathname.includes("/scan"))
+    return {
+      title: "Scan",
+      description: "Liveness, deteksi masking, kesehatan model, dan notifikasi",
+      icon: "radar",
       breadcrumbs: [],
     };
   if (pathname.includes("/usage"))
@@ -331,11 +347,49 @@ export default function Header({ onMenuClick, showMenuButton = true }) {
           </div>
         )}
         <HeaderSearch />
+        <NotificationBell />
         <ThemeToggle />
         <HeaderLanguage />
         <HeaderMenu onLogout={handleLogout} />
       </div>
     </header>
+  );
+}
+
+// YurRouter Fase 6 — lencana notifikasi kesehatan model (7.2). Poll ringan
+// tiap 60 dtk; klik -> halaman Scan (daftar notifikasi).
+function NotificationBell() {
+  const [unread, setUnread] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function load() {
+      try {
+        const res = await fetch("/api/yur/notifications", { cache: "no-store" });
+        if (!res.ok) return;
+        const data = await res.json().catch(() => ({}));
+        if (!cancelled && typeof data.unreadCount === "number") setUnread(data.unreadCount);
+      } catch { /* lencana gagal = non-fatal */ }
+    }
+    load();
+    const timer = setInterval(load, 60000);
+    return () => { cancelled = true; clearInterval(timer); };
+  }, []);
+
+  return (
+    <Link
+      href="/dashboard/scan"
+      title={unread > 0 ? `${unread} notifikasi aktif` : "Notifikasi"}
+      aria-label={unread > 0 ? `${unread} notifikasi aktif` : "Notifikasi"}
+      className="relative flex min-h-11 min-w-11 items-center justify-center rounded-lg text-text-muted transition-colors hover:bg-surface-2 hover:text-text-main"
+    >
+      <span className="material-symbols-outlined text-[20px]">notifications</span>
+      {unread > 0 ? (
+        <span className="absolute right-0.5 top-0.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold text-white">
+          {unread > 99 ? "99+" : unread}
+        </span>
+      ) : null}
+    </Link>
   );
 }
 

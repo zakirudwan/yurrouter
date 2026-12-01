@@ -1,0 +1,215 @@
+// YurRouter Fase 6 — kesehatan model + notifikasi (Fitur 7.2).
+//
+// Sumber sinyal: scan liveness (eksplisit) + traffic nyata (hook di
+// chatCore: sukses di saveUsageStats, gagal di cabang error).
+//
+// Aturan (plan v3.4 + review Claude ronde 2):
+// - Bedakan mati / rate limit sementara / kuota habis / auth gagal / error.
+// - Hysteresis: notifikasi baru muncul setelah 3 gagal berturut-turut.
+// - Dedup: satu notifikasi aktif per (provider, model, kind).
+// - Pulih: sukses pertama setelah bermasalah menutup notifikasi aktif dan
+//   mencatat satu entri "pulih".
+// - Sisa kuota HANYA bila provider mengeksposnya; selain itu "tidak diketahui".
+// - Payload notifikasi TIDAK PERNAH berisi token atau potongan prompt —
+//   lastError hanya kelas error (status HTTP / timeout), bukan body.
+// - Routing melewati model bermasalah (lihat isRoutable): mati / kuota habis /
+//   auth gagal selalu dilewati; rate limit / error dilewati selama 30 menit
+//   setelah kegagalan terakhir (sementara, bisa pulih sendiri).
+// - Semua fungsi fail-open: kegagalan bookkeeping tidak boleh merusak request.
+
+import {
+  getModelHealth, upsertModelHealth, getModelHealthMapSync,
+  findActiveNotification, createNotification, resolveNotifications,
+} from "@/lib/db/index.js";
+import { getModelInfo } from "@/sse/services/model.js";
+
+export const HEALTH_FAILURE_THRESHOLD = 3;
+export const TRANSIENT_SKIP_MS = 30 * 60 * 1000;
+
+const KIND_LABEL = {
+  dead: "mati",
+  rate_limited: "kena rate limit",
+  quota_exhausted: "kuota habis",
+  auth_failed: "auth gagal",
+  error: "error",
+};
+
+/**
+ * Klasifikasi error upstream jadi kind kesehatan.
+ * @param {{status?: number|null, message?: string}} err
+ * @returns {"dead"|"rate_limited"|"quota_exhausted"|"auth_failed"|"error"}
+ */
+export function classifyUpstreamError(err = {}) {
+  const status = typeof err.status === "number" ? err.status : null;
+  const msg = String(err.message || "").toLowerCase();
+  const quotaWords = /quota|insufficient_quota|billing|payment required|exhausted|out of credit|balance/;
+  if (status === 402 || (status === 400 && quotaWords.test(msg))) return "quota_exhausted";
+  if (status === 401 || status === 403) return "auth_failed";
+  if (status === 429) return quotaWords.test(msg) ? "quota_exhausted" : "rate_limited";
+  if (status === 404 || /model not found|not_found|no such model|unknown model/.test(msg)) return "dead";
+  return "error";
+}
+
+/** Kelas error yang aman disimpan/ditampilkan (tanpa body, tanpa token). */
+export function errorClass(err = {}) {
+  const status = typeof err.status === "number" ? err.status : null;
+  if (status) return `HTTP ${status}`;
+  const msg = String(err.message || "");
+  if (/timeout|timed out|abort/i.test(msg)) return "timeout";
+  if (/econnrefused|enotfound|eai_again|network/i.test(msg)) return "network error";
+  return "error";
+}
+
+/** Pisah "provider/model" -> { provider, model }. */
+export function splitModelId(modelStr) {
+  const s = String(modelStr || "");
+  const i = s.indexOf("/");
+  if (i <= 0) return { provider: s || "unknown", model: s };
+  return { provider: s.slice(0, i), model: s.slice(i + 1) };
+}
+
+/**
+ * Kanonikalisasi provider+model ke kunci yang dipakai traffic hook
+ * (getModelInfo: alias "ag" -> "antigravity", prefix provider-node "stub"
+ * -> id node). WAJIB dipakai di semua jalur baca/tulis kesehatan: tanpa ini
+ * filter routing mencari "ag/..." di map yang kuncinya "antigravity/..."
+ * dan model mati lolos (terbukti live 2026-12-01, combo tes-fase6-skip-mati2).
+ * Fail-open: bila resolusi gagal, kembalikan apa adanya.
+ */
+export async function canonicalProviderModel(provider, model) {
+  try {
+    const full = model && String(model).includes("/") ? model : `${provider}/${model}`;
+    const info = await getModelInfo(full);
+    if (info?.provider && info?.model) return { provider: info.provider, model: info.model };
+  } catch { /* fall through */ }
+  return { provider, model };
+}
+
+async function notify(kind, provider, model, errorCls) {
+  const dedupKey = `${provider}|${model}|${kind}`;
+  try {
+    const existing = await findActiveNotification(dedupKey);
+    if (existing) return existing;
+    return await createNotification({
+      kind,
+      provider,
+      model,
+      title: `Model ${KIND_LABEL[kind] || kind}: ${provider}/${model}`,
+      message:
+        kind === "dead"
+          ? `Model ${provider}/${model} tidak ditemukan (404) 3x berturut-turut. Model ini dilewati routing sampai sehat lagi.`
+          : kind === "quota_exhausted"
+            ? `Kuota ${provider}/${model} habis. Model ini dilewati routing sampai kuota pulih.`
+            : kind === "auth_failed"
+              ? `Auth ${provider}/${model} gagal (${errorCls}). Periksa key/token akun ini. Model dilewati routing.`
+              : kind === "rate_limited"
+                ? `Model ${provider}/${model} kena rate limit (${errorCls}) 3x berturut-turut. Dilewati routing sementara.`
+                : `Model ${provider}/${model} error (${errorCls}) 3x berturut-turut. Dilewati routing sementara.`,
+      dedupKey,
+    });
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Catat satu kegagalan traffic/scan untuk satu model.
+ * @returns {Promise<object|null>} baris health terbaru
+ */
+export async function recordModelFailure({ provider, model, kind, error, quotaRemaining = null } = {}) {
+  if (!provider || !model) return null;
+  try {
+    ({ provider, model } = await canonicalProviderModel(provider, model));
+    const resolvedKind = kind || classifyUpstreamError(error || {});
+    const errorCls = errorClass(error || {});
+    const current = (await getModelHealth(provider, model)) || { consecutiveFailures: 0, status: "healthy" };
+    const failures = (current.consecutiveFailures || 0) + 1;
+    const row = await upsertModelHealth({
+      provider, model,
+      status: resolvedKind,
+      consecutiveFailures: failures,
+      lastError: errorCls,
+      quotaRemaining,
+    });
+    if (failures >= HEALTH_FAILURE_THRESHOLD) {
+      await notify(resolvedKind, provider, model, errorCls);
+    }
+    return row;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Catat satu keberhasilan untuk satu model: reset kegagalan beruntun;
+ * bila sebelumnya bermasalah, tutup notifikasi aktif + catat "pulih".
+ */
+export async function recordModelSuccess({ provider, model, quotaRemaining = null } = {}) {
+  if (!provider || !model) return null;
+  try {
+    ({ provider, model } = await canonicalProviderModel(provider, model));
+    const current = await getModelHealth(provider, model);
+    if (!current) {
+      return await upsertModelHealth({ provider, model, status: "healthy", consecutiveFailures: 0, lastError: null, quotaRemaining });
+    }
+    const wasUnhealthy = current.status !== "healthy" || (current.consecutiveFailures || 0) > 0;
+    const row = await upsertModelHealth({
+      provider, model, status: "healthy", consecutiveFailures: 0, lastError: null, quotaRemaining,
+    });
+    if (wasUnhealthy && current.status !== "healthy") {
+      await resolveNotifications({ provider, model });
+      try {
+        await createNotification({
+          kind: "recovered",
+          provider,
+          model,
+          title: `Model pulih: ${provider}/${model}`,
+          message: `Model ${provider}/${model} sudah merespons lagi dan kembali dipakai routing.`,
+          dedupKey: `${provider}|${model}|recovered|${Date.now()}`,
+        });
+      } catch { /* notifikasi pulih boleh gagal diam-diam */ }
+    }
+    return row;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Apakah model ini boleh dipakai routing sekarang?
+ * - mati / kuota habis / auth gagal: TIDAK, sampai ada sukses yang memulihkan.
+ * - rate limit / error: TIDAK selama 30 menit sejak cek terakhir.
+ * - sehat / tidak ada data: YA.
+ */
+export function isRoutable(provider, model, healthMap = null) {
+  const row = healthMap ? healthMap.get(`${provider}/${model}`) : null;
+  if (!row) return true;
+  if (row.status === "healthy") return true;
+  if (row.status === "dead" || row.status === "quota_exhausted" || row.status === "auth_failed") return false;
+  // rate_limited / error: sementara — lewati hanya bila kegagalannya segar.
+  const last = row.lastCheckedAt ? Date.parse(row.lastCheckedAt) : 0;
+  if (Number.isFinite(last) && Date.now() - last < TRANSIENT_SKIP_MS) return false;
+  return true;
+}
+
+/**
+ * Saring daftar model "provider/model" ke yang routable.
+ * Fail-open: bila health tidak bisa dibaca, kembalikan daftar apa adanya.
+ * Bila SEMUA tersaring, kembalikan daftar apa adanya (lebih baik mencoba
+ * daripada menolak mentah-mentah) — pemanggil mencatatnya di log.
+ */
+export async function filterUnhealthyModels(models) {
+  if (!Array.isArray(models) || models.length === 0) return models;
+  try {
+    const map = getModelHealthMapSync();
+    const kept = [];
+    for (const m of models) {
+      const { provider, model } = splitModelId(m);
+      const canon = await canonicalProviderModel(provider, model);
+      if (isRoutable(canon.provider, canon.model, map)) kept.push(m);
+    }
+    return kept.length > 0 ? kept : models;
+  } catch {
+    return models;
+  }
+}

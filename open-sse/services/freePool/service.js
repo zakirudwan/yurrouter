@@ -139,10 +139,19 @@ export async function getFreePoolModels() {
     const byProvider = await activeConnectionsByProvider();
     const quotaRows = await listFreeQuotaStates();
     const quotaByKey = new Map(quotaRows.map((r) => [`${r.connectionId}|${r.provider}|${r.modelId}`, r]));
+    // YurRouter Fase 6: model yang ditandai bermasalah (mati / kuota habis /
+    // auth gagal / rate limit segar) dilewati pool sampai sehat lagi.
+    let healthMap = null;
+    try {
+      const { getModelHealthMapSync } = await import("@/lib/db/index.js");
+      const { isRoutable } = await import("@/lib/yur/modelHealth.js");
+      healthMap = { map: getModelHealthMapSync(), isRoutable };
+    } catch { healthMap = null; }
     return resolvePoolMembers(store, {
       providersWithConnection: new Set(byProvider.keys()),
       connectionIdFor: (provider) => byProvider.get(provider)?.id || null,
       isExhausted: (entry, connectionId) => {
+        if (healthMap && !healthMap.isRoutable(entry.provider, entry.modelId, healthMap.map)) return true;
         if (!connectionId) return false;
         const row = quotaByKey.get(`${connectionId}|${entry.provider}|${entry.modelId}`);
         if (!row) return false;

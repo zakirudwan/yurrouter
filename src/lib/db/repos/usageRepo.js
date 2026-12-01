@@ -309,6 +309,11 @@ export async function saveRequestUsage(entry) {
     if (inserted) {
       pushToRing(entry);
       scheduleStatsEvent("update", 250);
+      // YurRouter Fase 6: cermin ke ledger biaya (1:1 dengan usageHistory).
+      // Fire-and-forget; kegagalan ledger tidak boleh merusak usage.
+      import("@/lib/yur/ledger.js")
+        .then((m) => m.recordLedgerFromUsage(entry))
+        .catch(() => {});
     }
   } catch (e) {
     console.error("Failed to save usage stats:", e);

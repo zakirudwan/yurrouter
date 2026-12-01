@@ -20,6 +20,11 @@ export const COLORS = {
 // Buffer tokens to prevent context errors
 const BUFFER_TOKENS = 2000;
 
+// Diekspor supaya pemanggil internal (probe YurRouter) bisa mengembalikan
+// usage ke angka provider yang sebenarnya: buffer ini HANYA untuk klien
+// (keselamatan context window), bukan biaya yang ditagih upstream.
+export const ROUTER_USAGE_BUFFER_TOKENS = BUFFER_TOKENS;
+
 // Get HH:MM:SS timestamp
 function getTimeString() {
   return new Date().toLocaleTimeString("en-US", { hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" });
