@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="360" viewBox="0 0 1200 360">
+  <defs>
+    <clipPath id="card">
+      <rect x="24" y="24" width="1152" height="312" rx="24" />
+    </clipPath>
+  </defs>
+  <rect width="1200" height="360" fill="#EFF4FF" />
+  <rect x="24" y="24" width="1152" height="312" rx="24" fill="#FFFFFF" />
+  <g clip-path="url(#card)">
+    <rect x="24" y="324" width="230.4" height="12" fill="#FFA8C5" />
+    <rect x="254.4" y="324" width="230.4" height="12" fill="#C4B5FD" />
+    <rect x="484.8" y="324" width="230.4" height="12" fill="#7ED3A6" />
+    <rect x="715.2" y="324" width="230.4" height="12" fill="#FFB59E" />
+    <rect x="945.6" y="324" width="230.4" height="12" fill="#FFD166" />
+  </g>
+  <g transform="translate(90,100) scale(2.5)">
+    <path d="M15 15 L32 33" stroke="#2F6BFF" stroke-width="7" stroke-linecap="round" />
+    <path d="M49 15 L32 33" stroke="#2F6BFF" stroke-width="7" stroke-linecap="round" />
+    <path d="M32 33 L32 49" stroke="#2F6BFF" stroke-width="7" stroke-linecap="round" />
+    <circle cx="15" cy="15" r="6" fill="#2F6BFF" />
+    <circle cx="49" cy="15" r="6" fill="#2F6BFF" />
+    <circle cx="32" cy="49" r="6" fill="#2F6BFF" />
+    <circle cx="32" cy="33" r="4.6" fill="#2F6BFF" />
+  </g>
+  <text x="300" y="185" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="88" font-weight="800" fill="#111827">YurRouter</text>
+  <text x="300" y="245" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="32" font-weight="600" fill="#2F6BFF">Free AI router &amp; token saver — self-hosted.</text>
+</svg>
