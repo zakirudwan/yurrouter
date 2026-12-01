@@ -76,6 +76,16 @@ const STRATEGY_OPTIONS = [
   { value: "round-robin", label: "Round Robin — rotate" },
   { value: "smart", label: "Smart Router — System One" },
   { value: "fusion", label: "Fusion — panel + judge" },
+  // Fase C (item 24): strategi registry — flag default-off, diaktifkan
+  // dari halaman Routing. `flag` = kunci di routing:config
+  // strategiesEnabled; opsi yang flag-nya mati di-disable di UI.
+  { value: "p2c", label: "P2C — power of two choices", flag: "p2c" },
+  { value: "least-used", label: "Least-used — paling jarang dipakai", flag: "least-used" },
+  { value: "cost-optimized", label: "Cost-optimized — paling murah", flag: "cost-optimized" },
+  { value: "reset-aware", label: "Reset-aware — sisa kuota terbanyak", flag: "reset-aware" },
+  { value: "expiry-first", label: "Expiry-first — jendela segera habis", flag: "expiry-first" },
+  { value: "headroom", label: "Headroom — p95 latensi terendah", flag: "headroom" },
+  { value: "quota-weighted", label: "Quota-weighted — sisa token terbanyak", flag: "quota-weighted" },
 ];
 
 function getPolicyBadgeLabel(strategy = {}) {
@@ -97,6 +107,9 @@ export default function CombosPage() {
   const [editingCombo, setEditingCombo] = useState(null);
   const [activeProviders, setActiveProviders] = useState([]);
   const [comboStrategies, setComboStrategies] = useState({});
+  // Fase C (item 24): flag strategi baru (routing:config) — opsi yang
+  // flag-nya mati di-disable di pemilih strategi tiap combo.
+  const [strategiesEnabled, setStrategiesEnabled] = useState({});
   const [capacityAdapter, setCapacityAdapter] = useState(EMPTY_CAPACITY_ADAPTER);
   const { getCaps } = useModelCaps();
   const [confirmState, setConfirmState] = useState(null);
@@ -118,6 +131,14 @@ export default function CombosPage() {
 
   const selectedCombos = combos.filter((c) => selectedIds.includes(c.id));
   const someSelected = selectedIds.length > 0;
+
+  // Fase C (item 24): opsi strategi dengan flag mati di-disable
+  // (+ label penanda supaya pemilik tahu harus mengaktifkan di Routing).
+  const strategyOptions = STRATEGY_OPTIONS.map((o) => {
+    if (!o.flag) return o;
+    const enabled = !!strategiesEnabled[o.flag];
+    return enabled ? o : { ...o, disabled: true, label: `${o.label} — nonaktif di Routing` };
+  });
 
   // Case-insensitive search over the combo name and its model ids, so both
   // "deepseek" and "deepseek-v4.1-flash" find the right rows.
@@ -207,14 +228,17 @@ export default function CombosPage() {
 
   const fetchData = async () => {
     try {
-      const [combosRes, providersRes, settingsRes] = await Promise.all([
+      const [combosRes, providersRes, settingsRes, routingCfgRes] = await Promise.all([
         fetch("/api/combos"),
         fetch("/api/providers"),
         fetch("/api/settings"),
+        fetch("/api/yur/routing/config"),
       ]);
       const combosData = await combosRes.json();
       const providersData = await providersRes.json();
       const settingsData = settingsRes.ok ? await settingsRes.json() : {};
+      const routingCfgData = routingCfgRes.ok ? await routingCfgRes.json().catch(() => ({})) : {};
+      if (routingCfgData?.config?.strategiesEnabled) setStrategiesEnabled(routingCfgData.config.strategiesEnabled);
 
       // Only LLM combos here - webSearch/webFetch combos belong to media-providers/web
       if (combosRes.ok) setCombos((combosData.combos || []).filter(c => !c.kind || c.kind === "llm"));
@@ -593,6 +617,7 @@ export default function CombosPage() {
                   onEdit={() => setEditingCombo(combo)}
                   onDelete={() => handleDelete(combo.id)}
                   strategy={comboStrategies[combo.name] || {}}
+                  strategyOptions={strategyOptions}
                   onSetStrategy={(patch) => handleSetComboStrategy(combo.name, patch)}
                   selected={selectedIds.includes(combo.id)}
                   onToggleSelect={() => toggleSelect(combo.id)}
@@ -681,7 +706,7 @@ function getRouterModelStatus(routerModel, activeProviders) {
   return { ready: false, label: "Not configured", providerId };
 }
 
-function ComboCard({ combo, getCaps, comboByName = {}, activeProviders = [], copied, onCopy, onEdit, onDelete, strategy = {}, onSetStrategy, selected = false, onToggleSelect }) {
+function ComboCard({ combo, getCaps, comboByName = {}, activeProviders = [], copied, onCopy, onEdit, onDelete, strategy = {}, strategyOptions = STRATEGY_OPTIONS, onSetStrategy, selected = false, onToggleSelect }) {
   const [showJudgeSelect, setShowJudgeSelect] = useState(false);
   const [showRouterSelect, setShowRouterSelect] = useState(false);
   const [showPolicyModal, setShowPolicyModal] = useState(false);
@@ -825,7 +850,7 @@ function ComboCard({ combo, getCaps, comboByName = {}, activeProviders = [], cop
           {/* Strategy selector — always visible */}
           <div className="w-full sm:w-[200px]">
             <Select
-              options={STRATEGY_OPTIONS}
+              options={strategyOptions}
               value={current}
               onChange={(e) => onSetStrategy({ fallbackStrategy: e.target.value })}
               selectClassName="py-1.5 text-xs"

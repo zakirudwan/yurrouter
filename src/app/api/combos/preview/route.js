@@ -1,13 +1,18 @@
 // YurRouter Fase C (item 22) — pratinjau ekspansi combo sebelum disimpan.
-// POST /api/combos/preview { name?, models: [...] } ->
-//   { members, expansion, warnings, blocked }
+// POST /api/combos/preview { name?, models: [...], strategy? } ->
+//   { members, expansion, warnings, blocked, strategyPick? }
 // Dipakai modal combo (pratinjau kecocokan wildcard + jejak combo-ref)
 // dan alat uji. Auth: sama seperti route /api/combos lain — dijaga
 // dashboardGuard (middleware), tidak ada cek auth di route ini.
+// Fase C (item 24): bila `strategy` diisi strategi baru dari registry,
+// kembalikan juga strategyPick {strategy, ordered, reasons, alternatives}
+// (urutan yang akan dicoba + alasannya) — dipakai pratinjau strategi di
+// modal combo dan verifikasi tanpa membakar traffic live.
 
 import { NextResponse } from "next/server";
 import { getCombos } from "@/lib/localDb";
 import { expandComboSteps, validateComboGraph } from "@/sse/services/comboSteps.js";
+import { pickRoutingStrategy, isNewRoutingStrategy } from "@/lib/yur/strategies.js";
 
 export const dynamic = "force-dynamic";
 
@@ -23,8 +28,18 @@ export async function POST(request) {
       ? validateComboGraph({ name, models, allCombos })
       : { errors: [] };
     const result = await expandComboSteps(models, { combos: allCombos, ownerName: name });
+    let strategyPick = undefined;
+    const strategy = typeof body?.strategy === "string" ? body.strategy : null;
+    if (strategy && isNewRoutingStrategy(strategy) && (result.members || []).length) {
+      try {
+        strategyPick = await pickRoutingStrategy(strategy, result.members, { source: "combo" });
+      } catch (e) {
+        strategyPick = { strategy, ordered: result.members, reasons: [`pratinjau strategi gagal: ${e?.message || e}`], alternatives: [] };
+      }
+    }
     return NextResponse.json({
       ...result,
+      strategyPick,
       errors: errors.length ? errors : undefined,
     });
   } catch (e) {

@@ -238,8 +238,50 @@ export async function handleChat(request, clientRawRequest = null) {
 
     const comboStickyLimit = settings.comboStickyRoundRobinLimit;
     const comboCfg = comboStrategies[modelStr] || {};
-    log.info("CHAT", `Combo "${modelStr}" with ${routableModels.length} models (strategy: ${comboStrategy}, sticky: ${comboStickyLimit})`);
-    return handleComboChat({
+    // Fase C (item 24): strategi registry — strategi baru mengurutkan
+    // ulang anggota combo (pick + alasan) SEBELUM handleComboChat; yang
+    // lalu jalan dengan "fallback" mengikuti urutan itu. Strategi lama
+    // tidak berubah. Alasan pick dicatat ke yurRoutingLog (mode "combo")
+    // setelah eksekusi (item 23 melengkapi penjelasan route-explain).
+    let strategyPick = null;
+    let effectiveComboStrategy = comboStrategy;
+    if (!["fallback", "round-robin", "smart", "fusion"].includes(comboStrategy)) {
+      try {
+        const { resolveComboStrategy } = await import("@/lib/yur/strategies.js");
+        const resolved = await resolveComboStrategy(comboStrategy, routableModels, { source: "combo" });
+        strategyPick = resolved.pick;
+        effectiveComboStrategy = resolved.effectiveStrategy;
+        if (strategyPick) {
+          routableModels = resolved.ordered;
+          log.info("CHAT", `Combo "${modelStr}" strategi ${comboStrategy}: urutan [${routableModels.join(", ")}] — ${strategyPick.reasons.join("; ")}`);
+        }
+      } catch (e) {
+        log.warn("CHAT", `Combo "${modelStr}" strategi ${comboStrategy} gagal di-resolusi (${e?.message || e}) — pakai urutan apa adanya`);
+      }
+    }
+    let comboWinner = null;
+    const comboStarted = Date.now();
+    const recordComboDecision = async (comboRes) => {
+      if (!strategyPick) return; // hanya strategi baru yang dicatat di item 24 (item 23: semua combo)
+      try {
+        const { saveRoutingDecision } = await import("@/lib/db/index.js");
+        const { hashApiKey } = await import("@/lib/yur/smartRouting.js");
+        const promptText = JSON.stringify(body?.messages || body?.input || "");
+        await saveRoutingDecision({
+          mode: "combo", sessionId,
+          apiKeyHash: apiKey ? hashApiKey(apiKey) : "local",
+          promptChars: promptText.length, score: null, tier: null,
+          strategy: comboStrategy, reasons: strategyPick.reasons,
+          chosenModel: strategyPick.ordered[0] || null, actualModel: comboWinner || null,
+          candidates: strategyPick.alternatives.map((a) => ({ tier: null, model: a.model, reason: a.whyNot })),
+          escalations: null,
+          outcome: comboWinner ? "success" : (comboRes?.ok ? "success" : "failed"),
+          latencyMs: Date.now() - comboStarted, costMicroUsd: null, judge: null,
+        });
+      } catch { /* log gagal = non-fatal */ }
+    };
+    log.info("CHAT", `Combo "${modelStr}" with ${routableModels.length} models (strategy: ${effectiveComboStrategy}${strategyPick ? `, pick: ${comboStrategy}` : ""}, sticky: ${comboStickyLimit})`);
+    const comboRes = await handleComboChat({
       body,
       models: routableModels,
       handleSingleModel: withCapacityAdapterStripping(
@@ -248,13 +290,13 @@ export async function handleChat(request, clientRawRequest = null) {
       ),
       log,
       comboName: modelStr,
-      comboStrategy,
+      comboStrategy: effectiveComboStrategy,
       comboStickyLimit,
       sessionId,
       smartPolicy: comboCfg.smartPolicy || "smart",
       sessionSticky: comboCfg.sessionSticky !== false,
       confidenceThreshold: typeof comboCfg.confidenceThreshold === "number" ? comboCfg.confidenceThreshold : 0.8,
-      resolveSmartChoice: comboStrategy === "smart"
+      resolveSmartChoice: effectiveComboStrategy === "smart"
         ? (b, m) => resolveSmartChoice({
             body: b,
             models: m,
@@ -264,8 +306,10 @@ export async function handleChat(request, clientRawRequest = null) {
         : null,
       // Fase C (item 21): pemenang combo memicu evaluasi auto-promote
       // (fire-and-forget, di-throttle di autoPromote.js).
-      onWin: (win) => triggerAutoPromote(win.comboName),
+      onWin: (win) => { comboWinner = win.model || win.modelStr || comboWinner; triggerAutoPromote(win.comboName); },
     });
+    recordComboDecision(comboRes).catch(() => {});
+    return comboRes;
   }
 
   // Single model request — may still switch to a capacity-adapter model if the
@@ -353,23 +397,36 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       const comboCfg = comboStrategies[modelStr] || {};
       const nestedSession = resolveSessionIdentity({ headers: clientRawRequest?.headers, body });
       const nestedSessionId = nestedSession?.sessionId || null;
-      log.info("CHAT", `Combo "${modelStr}" with ${augmentedModels.length} models (strategy: ${comboStrategy}, sticky: ${comboStickyLimit})`);
+      // Fase C (item 24): strategi baru juga mengurutkan di jalur nested
+      // (tanpa pencatatan keputusan — log dimiliki cabang combo utama).
+      let nestedEffectiveStrategy = comboStrategy;
+      let nestedModels = augmentedModels;
+      if (!["fallback", "round-robin", "smart", "fusion"].includes(comboStrategy)) {
+        try {
+          const { resolveComboStrategy } = await import("@/lib/yur/strategies.js");
+          const resolved = await resolveComboStrategy(comboStrategy, augmentedModels, { source: "combo" });
+          nestedModels = resolved.ordered;
+          nestedEffectiveStrategy = resolved.effectiveStrategy;
+          if (resolved.pick) log.info("CHAT", `Combo "${modelStr}" (nested) strategi ${comboStrategy}: urutan [${nestedModels.join(", ")}]`);
+        } catch { /* gagal resolusi = urutan apa adanya */ }
+      }
+      log.info("CHAT", `Combo "${modelStr}" with ${nestedModels.length} models (strategy: ${nestedEffectiveStrategy}, sticky: ${comboStickyLimit})`);
       return handleComboChat({
         body,
-        models: augmentedModels,
+        models: nestedModels,
         handleSingleModel: withCapacityAdapterStripping(
           (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey),
           adapterAdded
         ),
         log,
         comboName: modelStr,
-        comboStrategy,
+        comboStrategy: nestedEffectiveStrategy,
         comboStickyLimit,
         sessionId: nestedSessionId,
         smartPolicy: comboCfg.smartPolicy || "smart",
         sessionSticky: comboCfg.sessionSticky !== false,
         confidenceThreshold: typeof comboCfg.confidenceThreshold === "number" ? comboCfg.confidenceThreshold : 0.8,
-        resolveSmartChoice: comboStrategy === "smart"
+        resolveSmartChoice: nestedEffectiveStrategy === "smart"
           ? (b, m) => resolveSmartChoice({
               body: b,
               models: m,

@@ -102,6 +102,29 @@ export const DEFAULT_CONFIG = {
   autoPromoteTtlMs: 24 * 3600_000,
   // Namespace promosi otomatis (dipisah dari powerOverrides manual).
   powerOverridesAuto: {},
+  // ── YurRouter Fase C (item 24) — registry strategi routing ──────────
+  // Tiap strategi baru default MATI (flag per strategi) — pemilik
+  // menyalakan dari dashboard Routing. Strategi lama (fallback,
+  // round-robin, smart, fusion, smart-ladder) selalu aktif.
+  strategiesEnabled: {
+    p2c: false,
+    "least-used": false,
+    "cost-optimized": false,
+    "reset-aware": false,
+    "expiry-first": false,
+    headroom: false,
+    "quota-weighted": false,
+  },
+  // Strategi yang dipakai jalur auto/smart di DALAM tiap tingkat tangga
+  // (buildTierGroups). Hanya smart-ladder (default), cost-optimized,
+  // least-used, headroom yang berlaku di jalur smart; strategi kuota +
+  // p2c hanya untuk combo. smartStrategy yang menunjuk strategi baru
+  // yang flag-nya mati → fallback ke smart-ladder (fail-open).
+  smartStrategy: "smart-ladder",
+  // Opt-in pemilik: bila true, pemilihan OTOMATIS boleh memakai provider
+  // excludedFromAuto (mis. Antigravity — satu-satunya koneksi yang jalan
+  // di preview ini). Anggota combo TIDAK terpengaruh (pemilik memilih).
+  allowExcludedFromAuto: false,
   // ── YurRouter Fase 8 ───────────────────────────────────────────────────
   // Penilai zona abu-abu: panggil model kecil termurah bila skor aturan
   // dalam ±judgeGrayHalfWidth dari ambang. Hasil di-cache per hash fitur

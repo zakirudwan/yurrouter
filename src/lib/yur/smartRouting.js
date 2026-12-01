@@ -209,7 +209,7 @@ export async function classifySmartRequest({ body, sessionId = null, headers = {
     const caps = await resolveCapabilities(provider, model);
     return new Set([...caps.keys()]);
   };
-  const { groups, skippedUnhealthy, skippedMasking, total } = await buildTierGroups({
+  const { groups, skippedUnhealthy, skippedMasking, skippedExcluded, excludedFailOpen, total } = await buildTierGroups({
     startTier: tier,
     requiredCaps: requiredCaps.filter((c) => c !== "chat"),
     req: constraints,
@@ -219,6 +219,15 @@ export async function classifySmartRequest({ body, sessionId = null, headers = {
   });
   if (skippedUnhealthy.length) {
     reasons.push(`lewati model bermasalah: ${skippedUnhealthy.slice(0, 5).join(", ")}${skippedUnhealthy.length > 5 ? ` (+${skippedUnhealthy.length - 5})` : ""}`);
+  }
+  // Fase C (item 24): penegakan excludedFromAuto di tangga smart.
+  // Kedua catatan independen: ada model yang dilewati DI TINGKAT LAIN,
+  // dan ada tingkat yang fail-open karena semua kandidatnya terlarang.
+  if (skippedExcluded?.length) {
+    reasons.push(`lewati provider excludedFromAuto: ${skippedExcluded.slice(0, 5).join(", ")}${skippedExcluded.length > 5 ? ` (+${skippedExcluded.length - 5})` : ""}`);
+  }
+  if (excludedFailOpen) {
+    reasons.push("excludedFromAuto: satu tingkat semua kandidatnya terlarang — fail-open, pakai semua");
   }
   // Fase 8: model PALSU (masking) dilewati otomatis; CURIGA tetap boleh
   // dipakai bila tidak ada alternatif (sudah ditangani fail-open di ladder).

@@ -253,7 +253,7 @@ export function sortCheapestFirst(entries) {
 /**
  * Bangun kelompok kandidat per tingkat, dari tingkat awal ke atas.
  * @param {object} opts
- * @returns {Promise<{groups: Array<{tier, models: string[]}>, skippedUnhealthy: string[], skippedMasking: string[], total: number}>}
+ * @returns {Promise<{groups: Array<{tier, models: string[]}>, skippedUnhealthy: string[], skippedMasking: string[], skippedExcluded: string[], excludedFailOpen: boolean, total: number}>}
  */
 export async function buildTierGroups({
   startTier = "light",
@@ -275,6 +275,8 @@ export async function buildTierGroups({
   const groups = [];
   const skippedUnhealthy = [];
   const skippedMasking = [];
+  const skippedExcluded = [];
+  let excludedFailOpenAll = false;
   const needCaps = (requiredCaps || []).map((c) => String(c).toLowerCase());
 
   for (let ti = startIdx; ti < order.length; ti++) {
@@ -321,11 +323,49 @@ export async function buildTierGroups({
     }
     // Bila SEMUA tersaring di tingkat ini, fail-open: coba semua (lebih baik
     // mencoba daripada menolak mentah-mentah — dicatat di log keputusan).
-    const usable = unmasked.length ? unmasked : healthy.length ? healthy : pool;
-    const ordered = sortCheapestFirst(usable).map((e) => e.modelStr);
+    let usable = unmasked.length ? unmasked : healthy.length ? healthy : pool;
+    // Fase C (item 24): tegakkan excludedFromAuto di pemilihan otomatis —
+    // provider bertanda (tosAvoid / excludedFromAuto, Fase B) tidak ikut
+    // tangga smart kecuali pemilik opt-in (allowExcludedFromAuto).
+    // Fail-open: bila penyaringan menghabiskan tingkat ini, pakai semua
+    // (di preview ini Antigravity satu-satunya koneksi yang jalan).
+    if (!cfg.allowExcludedFromAuto) {
+      try {
+        const { filterExcludedFromAuto } = await import("./strategies.js");
+        const { kept, dropped } = filterExcludedFromAuto(usable.map((e) => e.modelStr));
+        if (dropped.length && kept.length) {
+          const keptSet = new Set(kept);
+          usable = usable.filter((e) => keptSet.has(e.modelStr));
+          skippedExcluded.push(...dropped);
+        } else if (dropped.length) {
+          excludedFailOpenAll = true; // semua terlarang → fail-open, tetap pakai
+        }
+      } catch { /* penegakan gagal = pakai semua */ }
+    }
+    // Fase C (item 24): smartStrategy (routing:config) mengurutkan ulang
+    // DALAM tiap tingkat — cost-optimized / least-used / headroom dari
+    // registry strategi. smart-ladder (default) = termurah dulu. Strategi
+    // baru yang flag-nya mati → fallback ke smart-ladder (fail-open).
+    // Dynamic import supaya tidak ada siklus statis strategies ↔ ladder.
+    let orderedEntries = sortCheapestFirst(usable);
+    const smartStrategy = cfg.smartStrategy || "smart-ladder";
+    if (["cost-optimized", "least-used", "headroom"].includes(smartStrategy)) {
+      const stratEnabled = cfg.strategiesEnabled?.[smartStrategy] === true;
+      if (stratEnabled) {
+        try {
+          const { sortTierModelsByStrategy } = await import("./strategies.js");
+          const costs = new Map(usable.map((e) => [e.modelStr, { total: (e.costIn ?? 0) + (e.costOut ?? 0), known: !!e.priceKnown }]));
+          const sorted = await sortTierModelsByStrategy(smartStrategy, usable.map((e) => e.modelStr), { costs });
+          const byStr = new Map(usable.map((e) => [e.modelStr, e]));
+          const reordered = sorted.map((s) => byStr.get(s)).filter(Boolean);
+          if (reordered.length === usable.length) orderedEntries = reordered;
+        } catch { /* gagal urut ulang = pakai termurah */ }
+      }
+    }
+    const ordered = orderedEntries.map((e) => e.modelStr);
     if (ordered.length) groups.push({ tier, models: ordered });
   }
-  return { groups, skippedUnhealthy, skippedMasking, total: groups.reduce((n, g) => n + g.models.length, 0) };
+  return { groups, skippedUnhealthy, skippedMasking, skippedExcluded, excludedFailOpen: excludedFailOpenAll, total: groups.reduce((n, g) => n + g.models.length, 0) };
 }
 
 /** Daftar tangga untuk dashboard: entri + status kesehatan + harga. */

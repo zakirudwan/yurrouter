@@ -302,11 +302,12 @@ export async function saveRoutingDecision(d) {
   const db = await getAdapter();
   const now = new Date().toISOString();
   const info = db.run(
-    `INSERT INTO yurRoutingLog(createdAt, mode, sessionId, apiKeyHash, promptChars, score, tier, reasons, chosenModel, actualModel, candidates, escalations, outcome, latencyMs, costMicroUsd, shadowDiffers, judge)
-     VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO yurRoutingLog(createdAt, mode, sessionId, apiKeyHash, promptChars, score, tier, strategy, reasons, chosenModel, actualModel, candidates, escalations, outcome, latencyMs, costMicroUsd, shadowDiffers, judge)
+     VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       now, d.mode || "live", d.sessionId || null, d.apiKeyHash || null,
       d.promptChars ?? null, d.score ?? null, d.tier || null,
+      d.strategy || null,
       d.reasons ? stringifyJson(d.reasons) : null,
       d.chosenModel || null, d.actualModel || null,
       d.candidates ? stringifyJson(d.candidates) : null,

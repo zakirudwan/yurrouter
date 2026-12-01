@@ -384,7 +384,9 @@ export const TABLES = {
   // lewat auto/smart ATAU yang dievaluasi shadow. TIDAK menyimpan isi prompt
   // — hanya panjang prompt, skor, dan alasan (supaya log aman diaudit).
   // mode: 'live' (keputusan yang benar-benar jalan) / 'shadow' (yang AKAN
-  // dipilih smart routing vs yang benar-benar jalan).
+  // dipilih smart routing vs yang benar-benar jalan) / 'combo' (Fase C
+  // item 24: keputusan strategi combo — strategi + alasan di kolom
+  // strategy/reasons, satu baris per request combo).
   yurRoutingLog: {
     columns: {
       id: "INTEGER PRIMARY KEY AUTOINCREMENT",
@@ -395,6 +397,10 @@ export const TABLES = {
       promptChars: "INTEGER",
       score: "INTEGER",
       tier: "TEXT",
+      // Fase C (item 24): strategi yang mengambil keputusan — diisi
+      // smart-ladder/combo-strategi/direct/dll. (Penjelasan lengkap +
+      // snapshot alasan mengisi route-explain di item 23.)
+      strategy: "TEXT",
       reasons: "TEXT",
       chosenModel: "TEXT",
       actualModel: "TEXT",

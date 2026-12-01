@@ -16,6 +16,18 @@ const TIER_META = {
   heavy: { label: "Berat", variant: "error" },
 };
 
+// Cerminan metadata registry strategi (src/lib/yur/strategies.js) untuk
+// client component — label/deskripsi saja, logika tetap di server.
+const STRATEGY_META = [
+  { flag: "p2c", label: "P2C — power of two choices", description: "Ambil 2 kandidat acak, pakai yang lebih sehat.", appliesTo: "combo" },
+  { flag: "least-used", label: "Least-used", description: "Yang paling jarang dipakai 24 jam dicoba dulu.", appliesTo: "combo + smart" },
+  { flag: "cost-optimized", label: "Cost-optimized", description: "Yang paling murah dicoba dulu.", appliesTo: "combo + smart" },
+  { flag: "reset-aware", label: "Reset-aware", description: "Kuota free-pool: sisa fraksi terbanyak dulu.", appliesTo: "combo" },
+  { flag: "expiry-first", label: "Expiry-first", description: "Kuota free-pool: jendela segera berakhir dipakai dulu.", appliesTo: "combo" },
+  { flag: "headroom", label: "Headroom", description: "p95 latensi terendah dulu.", appliesTo: "combo + smart" },
+  { flag: "quota-weighted", label: "Quota-weighted", description: "Kuota free-pool: sisa token absolut terbanyak dulu.", appliesTo: "combo" },
+];
+
 function fmtUsd(micro) {
   if (micro === null || micro === undefined) return "—";
   return `$${(micro / 1_000_000).toFixed(4)}`;
@@ -410,6 +422,43 @@ export default function RoutingPage() {
                 )}
               </div>
             </div>
+            <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12 }}>
+              <b style={{ fontSize: 14 }}>Strategi routing (Fase C item 24)</b>
+              <p style={{ margin: "8px 0", fontSize: 13, color: "var(--text-secondary)" }}>
+                Strategi baru default MATI — nyalakan dulu di sini, baru bisa dipilih di halaman Combo (per combo) atau sebagai strategi smart di bawah.
+                Strategi lama (Fallback, Round Robin, Smart, Fusion, Smart ladder) selalu aktif. Tiap strategi yang dipakai mencatat alasan ke log keputusan.
+              </p>
+              <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                {STRATEGY_META.map((s) => (
+                  <label key={s.flag} style={{ display: "flex", alignItems: "flex-start", gap: 6, fontSize: 13 }}>
+                    <input type="checkbox" checked={!!(config.strategiesEnabled || {})[s.flag]} onChange={(e) => setConfig({ ...config, strategiesEnabled: { ...(config.strategiesEnabled || {}), [s.flag]: e.target.checked } })} style={{ marginTop: 2 }} />
+                    <span><b>{s.label}</b> — {s.description} <span style={{ color: "var(--text-secondary)" }}>({s.appliesTo})</span></span>
+                  </label>
+                ))}
+              </div>
+              <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginTop: 10, alignItems: "center" }}>
+                <label>Strategi jalur auto/smart (dalam tiap tingkat)
+                  <Select value={config.smartStrategy || "smart-ladder"} onChange={(e) => setConfig({ ...config, smartStrategy: e.target.value })}>
+                    <option value="smart-ladder">Smart ladder — termurah dulu (default)</option>
+                    <option value="cost-optimized">Cost-optimized — paling murah (harga tak diketahui terakhir)</option>
+                    <option value="least-used">Least-used — paling jarang dipakai 24 jam</option>
+                    <option value="headroom">Headroom — p95 latensi terendah</option>
+                  </Select>
+                </label>
+                <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                  <input type="checkbox" checked={!!config.allowExcludedFromAuto} onChange={(e) => setConfig({ ...config, allowExcludedFromAuto: e.target.checked })} />
+                  Izinkan pemilihan otomatis memakai provider excludedFromAuto (mis. Antigravity)
+                </label>
+              </div>
+              <p style={{ margin: "8px 0 0", fontSize: 13, color: "var(--text-secondary)" }}>
+                Provider bertanda excludedFromAuto (ToS berisiko) tidak pernah dipilih otomatis kecuali kotak di atas dicentang — anggota combo yang
+                pemilik pilih sendiri tidak terpengaruh. Strategi kuota (reset-aware, expiry-first, quota-weighted) + p2c hanya berlaku untuk combo;
+                di jalur smart hanya cost-optimized, least-used, dan headroom yang dipakai.
+              </p>
+              <div style={{ marginTop: 8 }}>
+                <Button disabled={saving} onClick={() => saveConfig(config)}>Simpan konfigurasi</Button>
+              </div>
+            </div>
           </div>
         )}
       </Card>
@@ -480,15 +529,18 @@ export default function RoutingPage() {
           <Select value={decMode} onChange={(e) => setDecMode(e.target.value)}>
             <option value="live">Live (yang benar-benar jalan)</option>
             <option value="shadow">Shadow (yang AKAN dipilih smart routing)</option>
+            <option value="combo">Combo (keputusan strategi combo)</option>
           </Select>
           <Button onClick={load}>Muat ulang</Button>
         </div>
-        {decisions.length === 0 && <p style={{ margin: 0 }}>Belum ada keputusan {decMode === "shadow" ? "shadow" : "live"}.</p>}
+        {decisions.length === 0 && <p style={{ margin: 0 }}>Belum ada keputusan {decMode === "shadow" ? "shadow" : decMode === "combo" ? "combo" : "live"}.</p>}
         {decisions.map((d) => (
           <details key={d.id} style={{ borderTop: "1px solid var(--border)", padding: "8px 0" }}>
             <summary style={{ cursor: "pointer" }}>
               #{d.id} · {fmtDate(d.createdAt)} · skor {d.score ?? "—"} · {TIER_META[d.tier]?.label || d.tier || "—"} · {d.chosenModel || "—"}
+              {d.strategy ? ` · strategi ${d.strategy}` : ""}
               {d.mode === "shadow" && d.actualModel ? ` (jalan: ${d.actualModel}${d.shadowDiffers ? " — BERBEDA" : " — sama"})` : ""}
+              {d.mode === "combo" && d.actualModel ? ` (menang: ${d.actualModel})` : ""}
               {" · "}{d.outcome || ""}
             </summary>
             <ul style={{ margin: "8px 0 0", paddingLeft: 20, fontSize: 13 }}>
