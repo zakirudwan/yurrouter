@@ -5,6 +5,8 @@ import {
   humanize,
   parseModelValue,
   resolveProviderFromCatalog,
+  resolveProviderDisplayName,
+  filterModelsByConnection,
 } from "../../src/shared/utils/modelValue.js";
 
 describe("parseModelValue", () => {
@@ -64,5 +66,46 @@ describe("humanize", () => {
   it("title-cases dashed ids", () => {
     expect(humanize("gemini-cli")).toBe("Gemini Cli");
     expect(humanize("")).toBe("Unknown");
+  });
+});
+
+describe("resolveProviderDisplayName", () => {
+  const catalog = [
+    { id: "antigravity", alias: "ag", name: "Antigravity" },
+    { id: "anthropic", alias: "anthropic", name: "Anthropic" },
+  ];
+
+  it("prefers the registry name over the connection name", () => {
+    expect(resolveProviderDisplayName(catalog, "antigravity", "user@example.com")).toBe("Antigravity");
+    expect(resolveProviderDisplayName(catalog, "ag", "user@example.com")).toBe("Antigravity");
+  });
+
+  it("never shows an email when the provider is not in the catalog", () => {
+    expect(resolveProviderDisplayName([], "some-node", "user@example.com")).toBe("Some Node");
+    expect(resolveProviderDisplayName([], "some-node", "")).toBe("Some Node");
+  });
+
+  it("keeps a non-email custom connection label", () => {
+    expect(resolveProviderDisplayName([], "my-ollama", "Ollama Rumah")).toBe("Ollama Rumah");
+  });
+});
+
+describe("filterModelsByConnection", () => {
+  const models = [
+    { id: "a/m1", connectionIds: null },
+    { id: "a/m2", connectionIds: ["c1"] },
+    { id: "a/m3", connectionIds: ["c1", "c2"] },
+    { id: "a/m4", connectionIds: ["c2"] },
+  ];
+
+  it("keeps static models and the account's live models", () => {
+    expect(filterModelsByConnection(models, "c1").map((m) => m.id)).toEqual(["a/m1", "a/m2", "a/m3"]);
+    expect(filterModelsByConnection(models, "c2").map((m) => m.id)).toEqual(["a/m1", "a/m3", "a/m4"]);
+  });
+
+  it("returns everything without a connection", () => {
+    expect(filterModelsByConnection(models, "")).toHaveLength(4);
+    expect(filterModelsByConnection(models, null)).toHaveLength(4);
+    expect(filterModelsByConnection([], "c1")).toEqual([]);
   });
 });

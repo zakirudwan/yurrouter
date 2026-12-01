@@ -325,7 +325,7 @@ export function aggregateVerdict(tests, { light = false } = {}) {
 
 // ─── Liveness ─────────────────────────────────────────────────────────────
 
-export async function runLiveness({ provider, model }) {
+export async function runLiveness({ provider, model, preferredConnectionId = null }) {
   const started = Date.now();
   const r = await probeChat({
     model: `${provider}/${model}`,
@@ -337,6 +337,8 @@ export async function runLiveness({ provider, model }) {
     // sini (langsung, termasuk gagal pra-dispatch seperti auth), dan
     // jalur traffic melewatinya. Lihat requestDetail.js + chatCore.js.
     endpoint: "yur-scan-liveness",
+    // Item 3: akun yang dipilih di pemilih (bila ada) dicoba dulu.
+    preferredConnectionId,
   });
   const latencyMs = Date.now() - started;
   let status;
@@ -344,12 +346,12 @@ export async function runLiveness({ provider, model }) {
   const canon = await canonicalProviderModel(provider, model);
   if (r.ok) {
     status = "healthy";
-    await recordModelSuccess({ provider: canon.provider, model: canon.model, latencyMs, source: "probe" });
+    await recordModelSuccess({ provider: canon.provider, model: canon.model, latencyMs, source: "probe", connectionId: preferredConnectionId || undefined });
   } else {
     const kind = classifyUpstreamError({ status: r.errorStatus, message: r.error });
     status = kind;
     error = r.errorStatus ? `HTTP ${r.errorStatus}` : (r.error || "error");
-    await recordModelFailure({ provider: canon.provider, model: canon.model, kind, error: { status: r.errorStatus, message: r.error }, latencyMs, source: "probe" });
+    await recordModelFailure({ provider: canon.provider, model: canon.model, kind, error: { status: r.errorStatus, message: r.error }, latencyMs, source: "probe", connectionId: preferredConnectionId || undefined });
   }
   // Cerminkan ke katalog free-pool bila entri ada (kematian 404 butuh 3x).
   try {

@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Badge, Button } from "@/shared/components";
 import { getModelsByProviderId } from "@/shared/constants/models";
 import { isAnthropicCompatibleProvider, isOpenAICompatibleProvider } from "@/shared/constants/providers";
+import { resolveProviderDisplayName } from "@/shared/utils/modelValue";
 
 const STORAGE_KEYS = {
   sessions: "basic-chat.sessions",
@@ -109,23 +110,28 @@ function cloneSession(session) {
   };
 }
 
-function getProviderLabel(connection) {
-  return connection?.name || humanize(connection?.provider || connection?.id || "provider");
+// Fase A (item 3): nama provider dari KATALOG registry, bukan nama
+// koneksi (nama koneksi akun OAuth adalah email). Fallback: nama koneksi
+// non-email (label node kustom), lalu humanize(providerId).
+function getProviderLabel(connection, catalog = []) {
+  return resolveProviderDisplayName(catalog, connection?.provider || connection?.id, connection?.name);
 }
 
-function normalizeStaticModel(model, connection) {
+function normalizeStaticModel(model, connection, catalog = []) {
   if (!model?.id) return null;
   return {
     id: `${connection.provider}/${model.id}`,
     requestModel: `${connection.provider}/${model.id}`,
     name: model.name || model.id,
     providerId: connection.provider,
-    providerName: getProviderLabel(connection),
+    providerName: getProviderLabel(connection, catalog),
     source: "static",
+    // Model statis berlaku untuk semua akun provider ini.
+    connectionIds: null,
   };
 }
 
-function normalizeLiveModel(model, connection) {
+function normalizeLiveModel(model, connection, catalog = []) {
   const rawId = typeof model === "string" ? model : model?.id || model?.name || model?.model || "";
   if (!rawId) return null;
 
@@ -144,8 +150,10 @@ function normalizeLiveModel(model, connection) {
     requestModel,
     name: displayName,
     providerId: connection.provider,
-    providerName: getProviderLabel(connection),
+    providerName: getProviderLabel(connection, catalog),
     source: "live",
+    // Model live hanya berlaku untuk akun sumbernya.
+    connectionIds: [connection.id],
   };
 }
 
@@ -161,7 +169,15 @@ function dedupeModels(models) {
   const map = new Map();
   for (const model of models) {
     if (!model?.id) continue;
-    if (!map.has(model.id)) map.set(model.id, model);
+    if (!map.has(model.id)) { map.set(model.id, model); continue; }
+    // Model yang sama dari 2 akun: gabung connectionIds-nya.
+    // null (statis, semua akun) menang atas daftar akun.
+    const prev = map.get(model.id);
+    if (prev.connectionIds === null || model.connectionIds === null) {
+      prev.connectionIds = null;
+    } else {
+      prev.connectionIds = [...new Set([...prev.connectionIds, ...model.connectionIds])];
+    }
   }
   return Array.from(map.values());
 }
@@ -218,8 +234,11 @@ export default function BasicChatPageClient() {
       setLoadError("");
 
       try {
-        const providersRes = await fetch("/api/providers", { cache: "no-store" });
+        // ?catalog=1: satu request membawa katalog nama provider (item 3)
+        // supaya label grup bukan email akun.
+        const providersRes = await fetch("/api/providers?catalog=1", { cache: "no-store" });
         const providersData = await providersRes.json().catch(() => ({}));
+        const catalog = Array.isArray(providersData.catalog) ? providersData.catalog : [];
         const connections = Array.isArray(providersData.connections)
           ? providersData.connections.filter((connection) => connection?.isActive !== false)
           : [];
@@ -236,7 +255,7 @@ export default function BasicChatPageClient() {
 
         for (const connection of connections) {
           const providerId = connection.provider || connection.id;
-          const providerName = getProviderLabel(connection);
+          const providerName = getProviderLabel(connection, catalog);
           const providerType = isOpenAICompatibleProvider(providerId)
             ? "openai-compatible"
             : isAnthropicCompatibleProvider(providerId)
@@ -259,7 +278,7 @@ export default function BasicChatPageClient() {
           group.connections.push(connection);
 
           const staticModels = getModelsByProviderId(providerId)
-            .map((model) => normalizeStaticModel(model, connection))
+            .map((model) => normalizeStaticModel(model, connection, catalog))
             .filter(Boolean);
           group.models.push(...staticModels);
         }
@@ -271,7 +290,7 @@ export default function BasicChatPageClient() {
               const data = await response.json().catch(() => ({}));
               if (!response.ok) return { connection, models: [] };
               const models = parseProviderModelsPayload(data)
-                .map((model) => normalizeLiveModel(model, connection))
+                .map((model) => normalizeLiveModel(model, connection, catalog))
                 .filter(Boolean);
               return { connection, models };
             } catch {

@@ -75,7 +75,8 @@ export async function POST(request) {
       return NextResponse.json({ error: "provider dan model wajib diisi" }, { status: 400 });
     }
     if (action === "liveness") {
-      const result = await runLiveness({ provider, model });
+      // Item 3: connectionId (akun terpilih) diteruskan sebagai pin akun.
+      const result = await runLiveness({ provider, model, preferredConnectionId: typeof body.connectionId === "string" && body.connectionId ? body.connectionId : null });
       return NextResponse.json({ result });
     }
     if (action === "light" || action === "full" || action === "masking") {

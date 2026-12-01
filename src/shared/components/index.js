@@ -34,6 +34,7 @@ export { default as Tooltip } from "./Tooltip";
 export { default as ProviderInfoCard } from "./ProviderInfoCard";
 export { default as CapacityBadges } from "./CapacityBadges";
 export { default as ModelPicker } from "./ModelPicker";
+export { default as AccountPicker } from "./AccountPicker";
 
 // Heavy modals — lazy-loaded on first open, never in the initial bundle.
 export const OAuthModal = dynamic(() => import("./OAuthModal"));

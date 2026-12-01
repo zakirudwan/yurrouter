@@ -7,11 +7,11 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Badge, Button, Card, Input, ModelPicker, Select } from "@/shared/components";
+import { Badge, Button, Card, Input, ModelPicker, AccountPicker, Select } from "@/shared/components";
 import { useProviderModels } from "@/shared/hooks/useProviderModels";
 import useProviderStore from "@/store/providerStore";
 import { ALIAS_TO_ID } from "@/shared/constants/providers";
-import { parseModelValue, resolveProviderFromCatalog } from "@/shared/utils/modelValue";
+import { filterModelsByConnection, parseModelValue, resolveProviderFromCatalog } from "@/shared/utils/modelValue";
 
 const VERDICT_STYLE = {
   asli: { variant: "success", label: "ASLI" },
@@ -44,6 +44,8 @@ export default function ScanPageClient() {
   const { groups, loading, error: loadError } = useProviderModels();
   const [providerId, setProviderId] = useState("");
   const [modelId, setModelId] = useState("");
+  // Item 3: akun terpilih (langkah ke-2). Kosong = belum dipilih / 1 akun.
+  const [connectionId, setConnectionId] = useState("");
   const [claimedModel, setClaimedModel] = useState("");
   const [manualModel, setManualModel] = useState("");
   const [running, setRunning] = useState("");
@@ -95,7 +97,19 @@ export default function ScanPageClient() {
     () => groups.find((g) => g.providerId === providerId) || groups[0] || null,
     [groups, providerId]
   );
-  const modelOptions = useMemo(() => providerGroup?.models || [], [providerGroup]);
+  // Item 3: daftar model disaring ke akun terpilih (model live hanya
+  // berlaku untuk akun sumbernya; model statis berlaku untuk semua akun).
+  const modelOptions = useMemo(
+    () => filterModelsByConnection(providerGroup?.models || [], connectionId),
+    [providerGroup, connectionId]
+  );
+  // Akun default = koneksi pertama provider aktif; ikut berubah saat
+  // provider berganti (bila akun lama tak ada di provider baru).
+  useEffect(() => {
+    const conns = providerGroup?.connections || [];
+    if (conns.length === 0) { if (connectionId) setConnectionId(""); return; }
+    if (!conns.some((c) => c.id === connectionId)) setConnectionId(conns[0].id);
+  }, [providerGroup, connectionId]);
   // Fase A (item 4): ModelPicker mengembalikan nilai "alias/model".
   // Bila nilai itu tidak ada di opsi provider aktif (alias ≠ id, atau
   // model live per akun), jangan jatuh ke model pertama — hormati
@@ -148,7 +162,7 @@ export default function ScanPageClient() {
       const res = await fetch("/api/yur/scan", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action, provider: target.provider, model: target.model, claimedModel: claimedModel.trim() || undefined }),
+        body: JSON.stringify({ action, provider: target.provider, model: target.model, claimedModel: claimedModel.trim() || undefined, connectionId: connectionId || undefined }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || `Scan gagal (${res.status})`);
@@ -242,10 +256,17 @@ export default function ScanPageClient() {
           <Select
             label="Provider"
             value={providerGroup?.providerId || ""}
-            onChange={(e) => { setProviderId(e.target.value); setModelId(""); setManualModel(""); }}
+            onChange={(e) => { setProviderId(e.target.value); setModelId(""); setManualModel(""); setConnectionId(""); }}
             options={groups.map((g) => ({ value: g.providerId, label: `${g.providerName} (${g.models.length})` }))}
             placeholder={loading ? "Memuat…" : "Pilih provider"}
             disabled={loading || groups.length === 0}
+          />
+          <AccountPicker
+            label="Akun"
+            connections={providerGroup?.connections || []}
+            value={connectionId}
+            onChange={setConnectionId}
+            disabled={loading}
           />
           <ModelPicker
             label="Model"
@@ -253,6 +274,7 @@ export default function ScanPageClient() {
             onChange={handleModelPick}
             placeholder={loading ? "Memuat…" : "Pilih model"}
             disabled={loading || modelOptions.length === 0}
+            className="sm:col-span-2"
           />
         </div>
         <div className="mt-3 grid gap-3 sm:grid-cols-2">

@@ -36,7 +36,7 @@ export async function GET(request) {
 export async function POST(request) {
   try {
     const body = await request.json().catch(() => ({}));
-    const { sessionId, provider, model, messages, temperature, max_tokens } = body;
+    const { sessionId, provider, model, messages, temperature, max_tokens, connectionId } = body;
     if (!model || typeof model !== "string") {
       return NextResponse.json({ error: "Pilih model dulu" }, { status: 400 });
     }
@@ -61,6 +61,8 @@ export async function POST(request) {
       maxTokens: typeof max_tokens === "number" && max_tokens > 0 ? Math.min(max_tokens, 8192) : 1024,
       endpoint: "yur-chat",
       timeoutMs: 120000,
+      // Item 3: akun yang dipilih di pemilih (bila ada) dicoba dulu.
+      preferredConnectionId: typeof connectionId === "string" && connectionId ? connectionId : null,
     });
 
     if (!result.ok) {

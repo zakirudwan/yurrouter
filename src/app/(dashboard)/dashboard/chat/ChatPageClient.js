@@ -6,8 +6,11 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Badge, Button, Card, Input, Select } from "@/shared/components";
+import { Badge, Button, Card, Input, ModelPicker, AccountPicker, Select } from "@/shared/components";
 import { useProviderModels } from "@/shared/hooks/useProviderModels";
+import useProviderStore from "@/store/providerStore";
+import { ALIAS_TO_ID } from "@/shared/constants/providers";
+import { filterModelsByConnection, parseModelValue, resolveProviderFromCatalog } from "@/shared/utils/modelValue";
 
 function createId() {
   if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
@@ -32,6 +35,8 @@ export default function ChatPageClient() {
   const [messages, setMessages] = useState([]);
   const [providerId, setProviderId] = useState("");
   const [modelId, setModelId] = useState("");
+  // Item 3: akun terpilih (langkah ke-2). Kosong = belum dipilih / 1 akun.
+  const [connectionId, setConnectionId] = useState("");
   const [compareOn, setCompareOn] = useState(false);
   const [compareModels, setCompareModels] = useState(["", ""]);
   const [compareResults, setCompareResults] = useState(null);
@@ -60,11 +65,41 @@ export default function ChatPageClient() {
     () => groups.find((g) => g.providerId === providerId) || groups[0] || null,
     [groups, providerId]
   );
-  const modelOptions = useMemo(() => providerGroup?.models || [], [providerGroup]);
-  const activeModel = useMemo(
-    () => modelOptions.find((m) => m.id === modelId) || modelOptions[0] || null,
-    [modelOptions, modelId]
+  // Item 3: daftar model disaring ke akun terpilih (model live hanya
+  // berlaku untuk akun sumbernya; model statis berlaku untuk semua akun).
+  const modelOptions = useMemo(
+    () => filterModelsByConnection(providerGroup?.models || [], connectionId),
+    [providerGroup, connectionId]
   );
+  // Akun default = koneksi pertama provider aktif; ikut berubah saat
+  // provider berganti (bila akun lama tak ada di provider baru).
+  useEffect(() => {
+    const conns = providerGroup?.connections || [];
+    if (conns.length === 0) { if (connectionId) setConnectionId(""); return; }
+    if (!conns.some((c) => c.id === connectionId)) setConnectionId(conns[0].id);
+  }, [providerGroup, connectionId]);
+  // Fase A (item 4): ModelPicker mengembalikan nilai "alias/model" —
+  // hormati pilihan pemetik bila tak ada di opsi (entri sintetis).
+  const activeModel = useMemo(() => {
+    const found = modelOptions.find((m) => m.id === modelId);
+    if (found || !modelId) return found || modelOptions[0] || null;
+    const parsed = parseModelValue(modelId);
+    return { id: modelId, requestModel: modelId, name: parsed.label || modelId, providerId: providerId || parsed.provider };
+  }, [modelOptions, modelId, providerId]);
+
+  // Katalog (id + alias) untuk memetakan alias pilihan pemetik ke id
+  // provider pada Select provider di atas.
+  const catalog = useProviderStore((s) => s.catalog);
+  const handleModelPick = useCallback((nextValue) => {
+    setModelId(nextValue);
+    const parsed = parseModelValue(nextValue);
+    if (parsed.provider) {
+      const resolved = resolveProviderFromCatalog(catalog, parsed.provider)?.id
+        || ALIAS_TO_ID[parsed.provider]
+        || parsed.provider;
+      setProviderId(resolved);
+    }
+  }, [catalog]);
 
   useEffect(() => {
     if (!providerId && groups.length > 0) setProviderId(groups[0].providerId);
@@ -143,6 +178,8 @@ export default function ChatPageClient() {
           sessionId: activeSessionId || undefined,
           provider: providerId,
           model: activeModel.requestModel || activeModel.id,
+          // Item 3: akun terpilih dicoba dulu (pin; fail-open ke rotasi).
+          connectionId: connectionId || undefined,
           messages: history.map((m) => ({ role: m.role, content: m.content })),
           temperature, max_tokens: maxTokens,
         }),
@@ -160,13 +197,11 @@ export default function ChatPageClient() {
     }
   };
 
-  const allModels = useMemo(() => groups.flatMap((g) => g.models), [groups]);
-
   return (
     <div className="flex min-w-0 flex-col gap-4 px-1 sm:px-0">
       <div>
         <h1 className="text-xl font-semibold text-text-main">Chat</h1>
-        <p className="text-sm text-text-muted">Langkah 1 pilih provider · 2 pilih model · 3 ketik dan kirim. Jawaban lewat jalur proxy YurRouter yang sama dengan API publik.</p>
+        <p className="text-sm text-text-muted">Langkah 1 pilih provider · 2 pilih akun (bila provider punya lebih dari satu akun) · 3 pilih model · 4 ketik dan kirim. Jawaban lewat jalur proxy YurRouter yang sama dengan API publik.</p>
       </div>
 
       {loadError ? (
@@ -178,16 +213,22 @@ export default function ChatPageClient() {
           <Select
             label="1 · Provider"
             value={providerGroup?.providerId || ""}
-            onChange={(e) => { setProviderId(e.target.value); setModelId(""); }}
+            onChange={(e) => { setProviderId(e.target.value); setModelId(""); setConnectionId(""); }}
             options={groups.map((g) => ({ value: g.providerId, label: `${g.providerName} (${g.models.length})` }))}
             placeholder={loading ? "Memuat…" : "Pilih provider"}
             disabled={loading || groups.length === 0}
           />
-          <Select
-            label="2 · Model"
-            value={activeModel?.id || ""}
-            onChange={(e) => setModelId(e.target.value)}
-            options={modelOptions.map((m) => ({ value: m.id, label: m.name }))}
+          <AccountPicker
+            label="2 · Akun"
+            connections={providerGroup?.connections || []}
+            value={connectionId}
+            onChange={setConnectionId}
+            disabled={loading}
+          />
+          <ModelPicker
+            label="3 · Model"
+            value={modelId}
+            onChange={handleModelPick}
             placeholder={loading ? "Memuat…" : "Pilih model"}
             disabled={loading || modelOptions.length === 0}
           />
@@ -215,12 +256,11 @@ export default function ChatPageClient() {
         {compareOn ? (
           <div className="mt-2 grid gap-3 sm:grid-cols-2">
             {[0, 1].map((i) => (
-              <Select
+              <ModelPicker
                 key={i}
                 label={`Model pembanding ${i + 1}`}
                 value={compareModels[i] || ""}
-                onChange={(e) => setCompareModels((prev) => prev.map((v, j) => (j === i ? e.target.value : v)))}
-                options={allModels.map((m) => ({ value: m.id, label: `${m.providerId} / ${m.name}` }))}
+                onChange={(v) => setCompareModels((prev) => prev.map((x, j) => (j === i ? v : x)))}
                 placeholder="Pilih model pembanding"
               />
             ))}

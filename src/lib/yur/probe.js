@@ -82,13 +82,18 @@ function extractUsage(body) {
 
 /**
  * Satu panggilan chat non-streaming lewat handleChat.
+ * preferredConnectionId (opsional, item 3): akun yang dicoba DULU —
+ * getProviderCredentials sudah mendukungnya dan fail-open ke rotasi
+ * normal bila id tak dikenal / akun tak tersedia; fallback antar-akun
+ * tetap jalan bila akun pilihan gagal.
  * @returns {Promise<{ok, status, text, usage, latencyMs, model, error, errorStatus}>}
  */
-export async function probeChat({ model, messages, temperature = 0, maxTokens = 64, endpoint = "yur-scan", timeoutMs = 60000 } = {}) {
+export async function probeChat({ model, messages, temperature = 0, maxTokens = 64, endpoint = "yur-scan", timeoutMs = 60000, preferredConnectionId = null } = {}) {
   await ensureTranslators();
   const started = Date.now();
   const apiKey = await getInternalApiKey();
   const body = { model, messages, temperature, max_tokens: maxTokens, stream: false };
+  if (preferredConnectionId) body.preferredConnectionId = preferredConnectionId;
   const headers = { "Content-Type": "application/json" };
   if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
   const ctrl = new AbortController();
