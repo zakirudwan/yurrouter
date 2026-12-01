@@ -17,8 +17,9 @@ const PROTECTED_SETTING_KEYS = ["password", "mitmSudoEncrypted"];
 export async function GET() {
   try {
     const settings = await getSettings();
-    const { password, oidcClientSecret, ...safeSettings } = settings;
+    const { password, oidcClientSecret, webhookSecret, ...safeSettings } = settings;
     safeSettings.oidcConfigured = !!(safeSettings.oidcIssuerUrl && safeSettings.oidcClientId && oidcClientSecret);
+    safeSettings.webhookSecretConfigured = !!webhookSecret;
     
     const enableRequestLogs = process.env.ENABLE_REQUEST_LOGS === "true";
     const enableTranslator = process.env.ENABLE_TRANSLATOR === "true";
@@ -76,6 +77,30 @@ export async function PATCH(request) {
       }
     }
 
+    // Fase D (item 36): validasi config webhook sebelum disimpan.
+    // URL harus http(s) — SSRF guard penuh (resolve + cek IP) jalan saat
+    // pengiriman/test, bukan di sini, supaya perubahan DNS tetap ketahuan.
+    if (Object.prototype.hasOwnProperty.call(body, "webhookUrl")) {
+      const url = String(body.webhookUrl || "").trim();
+      if (url) {
+        let parsed;
+        try { parsed = new URL(url); } catch { parsed = null; }
+        if (!parsed || (parsed.protocol !== "http:" && parsed.protocol !== "https:")) {
+          return NextResponse.json({ error: "webhookUrl harus http:// atau https://" }, { status: 400 });
+        }
+      }
+      body.webhookUrl = url;
+    }
+    if (Object.prototype.hasOwnProperty.call(body, "webhookEvents")) {
+      const { WEBHOOK_EVENTS } = await import("@/lib/yur/webhookBus.js");
+      body.webhookEvents = Array.isArray(body.webhookEvents)
+        ? [...new Set(body.webhookEvents.filter((e) => WEBHOOK_EVENTS.includes(e)))]
+        : [];
+    }
+    if (Object.prototype.hasOwnProperty.call(body, "webhookSecret")) {
+      body.webhookSecret = String(body.webhookSecret || "");
+    }
+
     const settings = await updateSettings(body);
 
     // Apply outbound proxy settings immediately (no restart required)
@@ -108,8 +133,9 @@ export async function PATCH(request) {
         .catch((error) => console.warn("[AutoPing] settings update failed:", error.message));
     }
 
-    const { password, oidcClientSecret, ...safeSettings } = settings;
+    const { password, oidcClientSecret, webhookSecret, ...safeSettings } = settings;
     safeSettings.oidcConfigured = !!(safeSettings.oidcIssuerUrl && safeSettings.oidcClientId && oidcClientSecret);
+    safeSettings.webhookSecretConfigured = !!webhookSecret;
     return NextResponse.json(safeSettings, { headers: SETTINGS_RESPONSE_HEADERS });
   } catch (error) {
     console.log("Error updating settings:", error);

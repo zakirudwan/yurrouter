@@ -270,6 +270,20 @@ export async function handleChat(request, clientRawRequest = null) {
       healthSkipped = augmentedModels.filter((m) => !routableModels.includes(m));
       if (healthSkipped.length) {
         log.info("CHAT", `Combo "${modelStr}": lewati model bermasalah [${healthSkipped.join(", ")}]`);
+        // Fase D (item 36): SEMUA anggota combo tidak sehat -> combo
+        // bermasalah (routing fail-open ke semua anggota). Satu event.
+        if (healthSkipped.length >= augmentedModels.length && augmentedModels.length > 0) {
+          import("@/lib/yur/webhookBus.js").then((m) => m.emitYurEvent({
+            event: "combo.troubled",
+            kind: "combo_troubled",
+            provider: "combo",
+            model: modelStr,
+            title: `Combo bermasalah: ${modelStr}`,
+            message: `Semua anggota combo ${modelStr} sedang tidak sehat (${healthSkipped.join(", ")}). Routing tetap mencoba semua anggota (fail-open).`,
+            status: "active",
+            dedupKey: `combo|${modelStr}|troubled`,
+          })).catch(() => {});
+        }
       }
     } catch { /* health gagal dibaca = coba semua */ }
     // Fase C (item 28+30): aturan routing key (maxPower/allowTiers) —

@@ -22,6 +22,7 @@ import {
   findActiveNotification, createNotification, resolveNotifications,
 } from "@/lib/db/index.js";
 import { getModelInfo } from "@/sse/services/model.js";
+import { emitYurEvent } from "./webhookBus.js";
 
 export const HEALTH_FAILURE_THRESHOLD = 3;
 export const TRANSIENT_SKIP_MS = 30 * 60 * 1000;
@@ -102,23 +103,22 @@ async function notify(kind, provider, model, errorCls) {
   try {
     const existing = await findActiveNotification(dedupKey);
     if (existing) return existing;
-    return await createNotification({
-      kind,
-      provider,
-      model,
-      title: `Model ${KIND_LABEL[kind] || kind}: ${provider}/${model}`,
-      message:
-        kind === "dead"
-          ? `Model ${provider}/${model} tidak ditemukan (404) 3x berturut-turut. Model ini dilewati routing sampai sehat lagi.`
-          : kind === "quota_exhausted"
-            ? `Kuota ${provider}/${model} habis. Model ini dilewati routing sampai kuota pulih.`
-            : kind === "auth_failed"
-              ? `Auth ${provider}/${model} gagal (${errorCls}). Periksa key/token akun ini. Model dilewati routing.`
-              : kind === "rate_limited"
-                ? `Model ${provider}/${model} kena rate limit (${errorCls}) 3x berturut-turut. Dilewati routing sementara.`
-                : `Model ${provider}/${model} error (${errorCls}) 3x berturut-turut. Dilewati routing sementara.`,
-      dedupKey,
-    });
+    const title = `Model ${KIND_LABEL[kind] || kind}: ${provider}/${model}`;
+    const message =
+      kind === "dead"
+        ? `Model ${provider}/${model} tidak ditemukan (404) 3x berturut-turut. Model ini dilewati routing sampai sehat lagi.`
+        : kind === "quota_exhausted"
+          ? `Kuota ${provider}/${model} habis. Model ini dilewati routing sampai kuota pulih.`
+          : kind === "auth_failed"
+            ? `Auth ${provider}/${model} gagal (${errorCls}). Periksa key/token akun ini. Model dilewati routing.`
+            : kind === "rate_limited"
+              ? `Model ${provider}/${model} kena rate limit (${errorCls}) 3x berturut-turut. Dilewati routing sementara.`
+              : `Model ${provider}/${model} error (${errorCls}) 3x berturut-turut. Dilewati routing sementara.`;
+    const row = await createNotification({ kind, provider, model, title, message, dedupKey });
+    // Fase D (item 36): SATU event bus — notifikasi baru mengalir ke webhook.
+    // Fire-and-forget: jangan pernah menunda / menggagalkan pencatatan health.
+    void emitYurEvent({ event: `model.${kind}`, kind, provider, model, title, message, status: "active", dedupKey });
+    return row;
   } catch {
     return null;
   }
@@ -177,14 +177,12 @@ export async function recordModelSuccess({ provider, model, quotaRemaining = nul
     if (wasUnhealthy && current.status !== "healthy") {
       await resolveNotifications({ provider, model });
       try {
-        await createNotification({
-          kind: "recovered",
-          provider,
-          model,
-          title: `Model pulih: ${provider}/${model}`,
-          message: `Model ${provider}/${model} sudah merespons lagi dan kembali dipakai routing.`,
-          dedupKey: `${provider}|${model}|recovered|${Date.now()}`,
-        });
+        const title = `Model pulih: ${provider}/${model}`;
+        const message = `Model ${provider}/${model} sudah merespons lagi dan kembali dipakai routing.`;
+        const dedupKey = `${provider}|${model}|recovered|${Date.now()}`;
+        await createNotification({ kind: "recovered", provider, model, title, message, dedupKey });
+        // Fase D (item 36): event pulih ke webhook (fire-and-forget).
+        void emitYurEvent({ event: "model.recovered", kind: "recovered", provider, model, title, message, status: "recovered", dedupKey });
       } catch { /* notifikasi pulih boleh gagal diam-diam */ }
     }
     return row;

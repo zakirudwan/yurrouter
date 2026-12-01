@@ -375,6 +375,101 @@ export default function ProfilePage() {
     }
   };
 
+  // Fase D (item 36): webhook notifikasi — toggle + URL/secret + pilihan
+  // event + tombol uji. Pola sama seperti PII masking di atas.
+  const webhookUrlRef = useRef(null);
+  const webhookSecretRef = useRef(null);
+  const [webhookTestStatus, setWebhookTestStatus] = useState({ type: "", message: "" });
+  const [webhookTestLoading, setWebhookTestLoading] = useState(false);
+  const [webhookSaving, setWebhookSaving] = useState(false);
+  const WEBHOOK_EVENT_OPTIONS = [
+    { value: "model.dead", label: "Model mati (404)" },
+    { value: "model.quota_exhausted", label: "Kuota habis" },
+    { value: "model.rate_limited", label: "Kena rate limit" },
+    { value: "model.auth_failed", label: "Auth gagal" },
+    { value: "model.error", label: "Error model" },
+    { value: "model.recovered", label: "Model pulih" },
+    { value: "model.masking", label: "Masking terdeteksi (sampling)" },
+    { value: "combo.troubled", label: "Combo bermasalah" },
+    { value: "webhook.test", label: "Uji webhook" },
+  ];
+  const isWebhookEventOn = (ev) => {
+    const sel = settings.webhookEvents;
+    if (!Array.isArray(sel) || sel.length === 0) return true; // kosong = semua
+    return sel.includes(ev);
+  };
+  const toggleWebhookEvent = async (ev) => {
+    const all = WEBHOOK_EVENT_OPTIONS.map((o) => o.value);
+    const current = Array.isArray(settings.webhookEvents) && settings.webhookEvents.length > 0
+      ? settings.webhookEvents
+      : all;
+    let next = current.includes(ev) ? current.filter((e) => e !== ev) : [...current, ev];
+    if (next.length === all.length) next = []; // semua = kosong
+    try {
+      const res = await fetch("/api/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ webhookEvents: next }),
+      });
+      if (res.ok) setSettings((prev) => ({ ...prev, webhookEvents: next }));
+    } catch (err) {
+      console.error("Failed to update webhook events:", err);
+    }
+  };
+  const updateWebhookEnabled = async (webhookEnabled) => {
+    try {
+      const res = await fetch("/api/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ webhookEnabled }),
+      });
+      if (res.ok) setSettings((prev) => ({ ...prev, webhookEnabled }));
+    } catch (err) {
+      console.error("Failed to update webhook:", err);
+    }
+  };
+  const saveWebhookConfig = async () => {
+    setWebhookSaving(true);
+    try {
+      const payload = { webhookUrl: (webhookUrlRef.current?.value || "").trim() };
+      const secret = webhookSecretRef.current?.value || "";
+      if (secret) payload.webhookSecret = secret; // kosong = biarkan secret lama
+      const res = await fetch("/api/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setSettings((prev) => ({ ...prev, ...data }));
+        setWebhookTestStatus({ type: "success", message: "Config webhook tersimpan." });
+      } else {
+        setWebhookTestStatus({ type: "error", message: data.error || "Gagal menyimpan config webhook." });
+      }
+    } catch (err) {
+      setWebhookTestStatus({ type: "error", message: "Gagal menyimpan config webhook." });
+    } finally {
+      setWebhookSaving(false);
+    }
+  };
+  const testWebhook = async () => {
+    setWebhookTestLoading(true);
+    setWebhookTestStatus({ type: "", message: "" });
+    try {
+      const res = await fetch("/api/yur/webhooks/test", { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.ok) {
+        setWebhookTestStatus({ type: "success", message: `Terkirim (HTTP ${data.status}). Cek receiver Anda.` });
+      } else {
+        setWebhookTestStatus({ type: "error", message: data.error || "Gagal mengirim webhook uji." });
+      }
+    } catch (err) {
+      setWebhookTestStatus({ type: "error", message: "Gagal mengirim webhook uji." });
+    } finally {
+      setWebhookTestLoading(false);
+    }
+  };
+
   const updateOidcForm = (field, value) => {
     setOidcForm((prev) => ({ ...prev, [field]: value }));
   };
@@ -1011,6 +1106,88 @@ export default function ProfilePage() {
                   </Button>
                 </div>
               </form>
+            )}
+          </div>
+        </Card>
+
+        {/* Fase D (item 36): Webhook notifikasi */}
+        <Card>
+          <div className="flex items-center gap-3 mb-4">
+            <div className="p-2 rounded-lg bg-primary/10 text-primary shrink-0">
+              <span className="material-symbols-outlined text-[20px]">webhook</span>
+            </div>
+            <h3 className="text-base sm:text-lg font-semibold">Webhook</h3>
+          </div>
+          <div className="flex flex-col gap-4">
+            <div className="flex items-start sm:items-center justify-between gap-4">
+              <div className="flex-1 min-w-0">
+                <p className="font-medium text-sm sm:text-base">Kirim notifikasi ke URL</p>
+                <p className="text-xs sm:text-sm text-text-muted">
+                  Saat model mati, kuota habis, kena rate limit, auth gagal, pulih, masking terdeteksi, atau combo bermasalah — YurRouter POST JSON ke URL Anda (HMAC-SHA256, maks 3x percobaan). Pengiriman tidak pernah memblokir request.
+                </p>
+              </div>
+              <Toggle
+                checked={settings.webhookEnabled === true}
+                onChange={() => updateWebhookEnabled(!settings.webhookEnabled)}
+                disabled={loading}
+              />
+            </div>
+            {settings.webhookEnabled === true && (
+              <>
+                <div className="flex flex-col gap-2">
+                  <label className="text-xs sm:text-sm font-medium">URL webhook (http/https)</label>
+                  <Input
+                    ref={webhookUrlRef}
+                    type="url"
+                    placeholder="https://example.com/yurrouter-hook"
+                    defaultValue={settings.webhookUrl || ""}
+                  />
+                  <p className="text-xs text-text-muted">URL ke IP privat/loopback (127.0.0.1, 192.168.x, 169.254.x, …) ditolak — perlindungan SSRF.</p>
+                </div>
+                <div className="flex flex-col gap-2">
+                  <label className="text-xs sm:text-sm font-medium">Secret HMAC (opsional — kosongkan untuk memakai yang lama{settings.webhookSecretConfigured ? " — sudah tersimpan" : ""})</label>
+                  <Input
+                    ref={webhookSecretRef}
+                    type="password"
+                    placeholder="secret acak, min. 16 karakter"
+                    defaultValue=""
+                  />
+                  <p className="text-xs text-text-muted">Bila diisi, tiap POST ditandatangani header X-YurRouter-Signature (HMAC-SHA256 atas timestamp + body) + X-YurRouter-Timestamp.</p>
+                </div>
+                <div className="flex flex-col gap-2">
+                  <label className="text-xs sm:text-sm font-medium">Event yang dikirim (semua dicentang = semua event)</label>
+                  <div className="flex flex-wrap gap-2">
+                    {WEBHOOK_EVENT_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => toggleWebhookEvent(opt.value)}
+                        className={cn(
+                          "px-3 py-1.5 rounded-full border text-xs sm:text-sm transition-colors",
+                          isWebhookEventOn(opt.value)
+                            ? "border-primary bg-primary/10 text-text-main"
+                            : "border-border bg-bg text-text-muted"
+                        )}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <Button variant="secondary" onClick={saveWebhookConfig} disabled={loading || webhookSaving}>
+                    Simpan webhook
+                  </Button>
+                  <Button variant="secondary" onClick={testWebhook} disabled={loading || webhookTestLoading}>
+                    Kirim uji
+                  </Button>
+                </div>
+                {webhookTestStatus.message && (
+                  <p className={`text-xs sm:text-sm ${webhookTestStatus.type === "error" ? "text-red-500" : "text-green-500"}`}>
+                    {webhookTestStatus.message}
+                  </p>
+                )}
+              </>
             )}
           </div>
         </Card>

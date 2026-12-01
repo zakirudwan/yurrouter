@@ -1,0 +1,190 @@
+// Fase D (item 36) — unit test webhook: SSRF guard, HMAC, retry, payload.
+import { describe, it, expect, vi } from "vitest";
+import {
+  isPrivateIp,
+  assertWebhookUrlSafe,
+  signWebhookPayload,
+  verifyWebhookSignature,
+  deliverWebhookOnce,
+  deliverWebhookWithRetry,
+  enqueueWebhookDelivery,
+  getWebhookQueueStats,
+  WEBHOOK_MAX_ATTEMPTS,
+} from "../../src/lib/yur/webhookDispatch.js";
+import { buildWebhookEvent, isEventSubscribed, WEBHOOK_EVENTS } from "../../src/lib/yur/webhookBus.js";
+
+// dns.lookup tiruan: example.com -> publik, internal.lan -> privat, dll.
+function fakeLookup(map) {
+  return (hostname, _opts, cb) => {
+    const ips = map[hostname];
+    if (!ips) return cb(Object.assign(new Error("ENOTFOUND"), { code: "ENOTFOUND" }));
+    cb(null, ips.map((address) => ({ address, family: address.includes(":") ? 6 : 4 })));
+  };
+}
+
+describe("isPrivateIp", () => {
+  it("menolak RFC1918 / loopback / link-local / CGNAT / multicast", () => {
+    for (const ip of ["10.0.0.5", "172.16.0.1", "172.31.255.255", "192.168.1.1", "127.0.0.1", "169.254.169.254", "0.0.0.0", "100.64.0.1", "224.0.0.1", "::1", "::", "fe80::1", "fc00::1", "fd00::5", "ff02::1", "::ffff:10.1.2.3"]) {
+      expect(isPrivateIp(ip), ip).toBe(true);
+    }
+  });
+  it("menerima IP publik", () => {
+    for (const ip of ["8.8.8.8", "93.184.216.34", "1.1.1.1", "2001:4860:4860::8888", "::ffff:8.8.8.8"]) {
+      expect(isPrivateIp(ip), ip).toBe(false);
+    }
+  });
+});
+
+describe("assertWebhookUrlSafe (SSRF guard)", () => {
+  const lookup = fakeLookup({
+    "example.com": ["93.184.216.34"],
+    "internal.lan": ["10.0.0.9"],
+    "mixed.example": ["93.184.216.34", "192.168.0.5"],
+    "v6.example": ["2001:4860:4860::8888"],
+  });
+
+  it("menolak URL literal privat", async () => {
+    for (const u of ["http://127.0.0.1:8080/hook", "http://10.1.2.3/hook", "https://192.168.0.1/x", "http://169.254.169.254/latest/meta-data/", "http://[::1]/hook", "http://[fe80::1]/hook"]) {
+      await expect(assertWebhookUrlSafe(u, { lookup })).rejects.toThrow();
+    }
+  });
+  it("menolak hostname yang resolve ke privat (termasuk campuran)", async () => {
+    await expect(assertWebhookUrlSafe("https://internal.lan/hook", { lookup })).rejects.toThrow(/privat/);
+    await expect(assertWebhookUrlSafe("https://mixed.example/hook", { lookup })).rejects.toThrow(/privat/);
+  });
+  it("menolak hostname yang tidak bisa di-resolve (fail-closed)", async () => {
+    await expect(assertWebhookUrlSafe("https://tidak-ada.example/hook", { lookup })).rejects.toThrow(/resolve/);
+  });
+  it("menolak skema non-http(s)", async () => {
+    await expect(assertWebhookUrlSafe("file:///etc/passwd", { lookup })).rejects.toThrow(/http/);
+    await expect(assertWebhookUrlSafe("gopher://example.com/x", { lookup })).rejects.toThrow(/http/);
+  });
+  it("menerima URL publik (literal + hostname)", async () => {
+    await expect(assertWebhookUrlSafe("https://93.184.216.34/hook", { lookup })).resolves.toBeInstanceOf(URL);
+    await expect(assertWebhookUrlSafe("https://example.com/hook", { lookup })).resolves.toBeInstanceOf(URL);
+    await expect(assertWebhookUrlSafe("https://v6.example/hook", { lookup })).resolves.toBeInstanceOf(URL);
+  });
+});
+
+describe("HMAC", () => {
+  const secret = "rahasia-uji-123";
+  const ts = "1700000000";
+  const body = JSON.stringify({ event: "webhook.test" });
+
+  it("tanda tangan benar lolos", () => {
+    const sig = `sha256=${signWebhookPayload(secret, ts, body)}`;
+    expect(verifyWebhookSignature(secret, ts, body, sig, { now: 1700000000 * 1000 })).toBe(true);
+  });
+  it("secret salah ditolak", () => {
+    const sig = `sha256=${signWebhookPayload("salah", ts, body)}`;
+    expect(verifyWebhookSignature(secret, ts, body, sig, { now: 1700000000 * 1000 })).toBe(false);
+  });
+  it("body diubah ditolak", () => {
+    const sig = `sha256=${signWebhookPayload(secret, ts, body)}`;
+    expect(verifyWebhookSignature(secret, ts, body + "x", sig, { now: 1700000000 * 1000 })).toBe(false);
+  });
+  it("timestamp basi (>5 menit) ditolak", () => {
+    const sig = `sha256=${signWebhookPayload(secret, ts, body)}`;
+    expect(verifyWebhookSignature(secret, ts, body, sig, { now: (1700000000 + 301) * 1000 })).toBe(false);
+    expect(verifyWebhookSignature(secret, ts, body, sig, { now: (1700000000 - 301) * 1000 })).toBe(false);
+  });
+});
+
+describe("deliverWebhookOnce / retry", () => {
+  const lookup = fakeLookup({ "example.com": ["93.184.216.34"] });
+  const payload = { event: "webhook.test" };
+
+  it("sukses 2xx tanpa retry; header HMAC + timestamp terkirim", async () => {
+    const fetchImpl = vi.fn(async () => ({ status: 200 }));
+    const res = await deliverWebhookOnce("https://example.com/hook", payload, { secret: "s", fetchImpl, lookup });
+    expect(res.ok).toBe(true);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    const headers = fetchImpl.mock.calls[0][1].headers;
+    expect(headers["X-YurRouter-Signature"]).toMatch(/^sha256=[0-9a-f]{64}$/);
+    expect(headers["X-YurRouter-Timestamp"]).toMatch(/^\d+$/);
+    // secret TIDAK PERNAH muncul di header/body
+    expect(JSON.stringify(fetchImpl.mock.calls[0][1])).not.toContain("rahasia");
+  });
+  it("URL privat ditolak TANPA fetch keluar", async () => {
+    const fetchImpl = vi.fn(async () => ({ status: 200 }));
+    const res = await deliverWebhookOnce("http://127.0.0.1/hook", payload, { fetchImpl, lookup });
+    expect(res.ok).toBe(false);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+  it("retry berbatas: gagal 3x lalu berhenti (tepat 3 percobaan)", async () => {
+    const fetchImpl = vi.fn(async () => ({ status: 500 }));
+    const res = await deliverWebhookWithRetry("https://example.com/hook", payload, {
+      fetchImpl, lookup, delays: [0, 0], sleepFn: async () => {},
+    });
+    expect(res.ok).toBe(false);
+    expect(res.attempts).toBe(WEBHOOK_MAX_ATTEMPTS);
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+  });
+  it("sukses di percobaan ke-2 -> berhenti (2 percobaan)", async () => {
+    let n = 0;
+    const fetchImpl = vi.fn(async () => ({ status: ++n === 2 ? 200 : 500 }));
+    const res = await deliverWebhookWithRetry("https://example.com/hook", payload, {
+      fetchImpl, lookup, delays: [0, 0], sleepFn: async () => {},
+    });
+    expect(res.ok).toBe(true);
+    expect(res.attempts).toBe(2);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+  it("payload >64 KiB ditolak tanpa fetch", async () => {
+    const fetchImpl = vi.fn(async () => ({ status: 200 }));
+    const big = { event: "x", pad: "a".repeat(70 * 1024) };
+    const res = await deliverWebhookOnce("https://example.com/hook", big, { fetchImpl, lookup });
+    expect(res.ok).toBe(false);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+});
+
+describe("enqueueWebhookDelivery (fire-and-forget)", () => {
+  it("enqueue kembali langsung tanpa menunggu fetch", async () => {
+    const lookup = fakeLookup({ "example.com": ["93.184.216.34"] });
+    let resolveFetch;
+    const fetchImpl = vi.fn(() => new Promise((r) => { resolveFetch = () => r({ status: 200 }); }));
+    const before = getWebhookQueueStats();
+    const ret = enqueueWebhookDelivery("https://example.com/hook", { event: "webhook.test" }, { fetchImpl, lookup, delays: [0, 0] });
+    expect(ret.queued).toBe(true);
+    await new Promise((r) => setTimeout(r, 10)); // worker jalan async (DNS lookup dulu)
+    expect(fetchImpl).toHaveBeenCalledTimes(1); // worker mulai tanpa await dari pemanggil
+    resolveFetch();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(getWebhookQueueStats().delivered).toBeGreaterThan(before.delivered);
+  });
+});
+
+describe("buildWebhookEvent (payload)", () => {
+  it("payload event terbentuk benar dari notify()", () => {
+    const p = buildWebhookEvent({
+      event: "model.quota_exhausted",
+      kind: "quota_exhausted",
+      provider: "ag",
+      model: "gemini-3",
+      title: "Model kuota habis: ag/gemini-3",
+      message: "Kuota ag/gemini-3 habis.",
+      status: "active",
+      dedupKey: "ag|gemini-3|quota_exhausted",
+    });
+    expect(p).toMatchObject({
+      event: "model.quota_exhausted",
+      kind: "quota_exhausted",
+      provider: "ag",
+      model: "gemini-3",
+      status: "active",
+      dedupKey: "ag|gemini-3|quota_exhausted",
+    });
+    expect(typeof p.timestamp).toBe("string");
+    expect(p).toHaveProperty("title");
+    expect(p).toHaveProperty("message");
+  });
+  it("semua event di WEBHOOK_EVENTS punya label & filter langganan jalan", () => {
+    expect(WEBHOOK_EVENTS).toContain("model.dead");
+    expect(WEBHOOK_EVENTS).toContain("combo.troubled");
+    expect(WEBHOOK_EVENTS).toContain("webhook.test");
+    expect(isEventSubscribed("model.dead", [])).toBe(true); // kosong = semua
+    expect(isEventSubscribed("model.dead", ["model.recovered"])).toBe(false);
+    expect(isEventSubscribed("model.recovered", ["model.recovered"])).toBe(true);
+  });
+});

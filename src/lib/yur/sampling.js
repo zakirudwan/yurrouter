@@ -52,13 +52,14 @@ export async function runSamplingProbe({ provider, model, claimedModel } = {}) {
     });
     if (verdict === "palsu") {
       await upsertMaskingStatus({ provider, model, verdict: "palsu", score }).catch(() => {});
-      await createNotification({
-        kind: "masking",
-        provider, model,
-        title: `Sampling menemukan model PALSU: ${provider}/${model}`,
-        message: `Probe acak di traffic nyata menemukan indikasi masking pada ${provider}/${model} (skor ${score ?? "—"}). Model ini dikarantina dari routing sampai pemilik meninjau.`,
-        dedupKey: `sampling|${provider}|${model}|palsu`,
-      }).catch(() => {});
+      const title = `Sampling menemukan model PALSU: ${provider}/${model}`;
+      const message = `Probe acak di traffic nyata menemukan indikasi masking pada ${provider}/${model} (skor ${score ?? "—"}). Model ini dikarantina dari routing sampai pemilik meninjau.`;
+      const dedupKey = `sampling|${provider}|${model}|palsu`;
+      await createNotification({ kind: "masking", provider, model, title, message, dedupKey }).catch(() => {});
+      // Fase D (item 36): event masking ke webhook (fire-and-forget).
+      import("./webhookBus.js").then((m) => m.emitYurEvent({
+        event: "model.masking", kind: "masking", provider, model, title, message, status: "active", dedupKey,
+      })).catch(() => {});
     } else if (verdict === "lolos-ringan") {
       await upsertMaskingStatus({ provider, model, verdict: "lolos-ringan", score }).catch(() => {});
     }

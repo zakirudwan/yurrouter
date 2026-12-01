@@ -66,6 +66,14 @@ const DEFAULT_SETTINGS = {
   // BUKAN NER; tiap pola maks 500 karakter.
   piiMaskingEnabled: false,
   piiMaskingCustomPatterns: [],
+  // Fase D (item 36): webhook notifikasi — opt-in, default MATI.
+  // webhookEvents kosong = semua event (lihat WEBHOOK_EVENTS di
+  // src/lib/yur/webhookBus.js). webhookSecret TIDAK PERNAH dikembalikan
+  // oleh GET /api/settings (hanya flag webhookSecretConfigured).
+  webhookEnabled: false,
+  webhookUrl: "",
+  webhookSecret: "",
+  webhookEvents: [],
   // REA allow: replace built-in security-policy paragraphs with REA guidance.
   reaAllowEnabled: false,
   pxpipeEnabled: false,
