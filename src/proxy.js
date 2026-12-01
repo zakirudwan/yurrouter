@@ -1,4 +1,4 @@
-import { proxy as dashboardProxy, isAuthenticated } from "./dashboardGuard";
+import { proxy as dashboardProxy, isAuthenticated, isPublicModeRequest, isPublicModeAllowedPath } from "./dashboardGuard";
 import {
   sessionFromRequest,
   isAccountProxyPath,
@@ -22,6 +22,16 @@ export default async function proxy(request) {
   const cookies = request.headers.get("cookie") || "";
   const hasSessionCookie = cookies.includes("9r_mimo_login=");
   const { pathname } = request.nextUrl;
+  // Fase 10 — mode publik: sebelum cabang apa pun (termasuk mimo login),
+  // request dari reverse proxy publik yang bukan jalur API publik → 404.
+  // Penegakan utama ada di dashboardGuard.proxy; ini lapis kedua supaya
+  // cabang mimo tidak pernah bisa jadi jalan pintas.
+  if (isPublicModeRequest(request) && !isPublicModeAllowedPath(pathname)) {
+    return new Response(JSON.stringify({ error: "Not found" }), {
+      status: 404,
+      headers: { "content-type": "application/json" },
+    });
+  }
   if (hasSessionCookie && !(await isAuthenticated(request))) {
     // Forged or stale session cookie without dashboard auth — drop it early.
     const res = await dashboardProxy(request);

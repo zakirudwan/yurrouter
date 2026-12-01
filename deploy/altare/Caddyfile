@@ -1,0 +1,57 @@
+# YurRouter di VPS Altare (muse-vps) — Caddy, jalur PUBLIK :26085.
+#
+# Satu-satunya port publik ekstra di Altare adalah 26085, dan TIDAK ADA
+# port 80/443. Jadi TLS harus berhenti di 26085 itu sendiri, dan sertifikat
+# harus didapat TANPA challenge HTTP — pakai DNS-01 lewat Cloudflare untuk
+# domain router.yurxz.my.id (token di /etc/caddy/cloudflare.env, dibuat
+# pemilik di dashboard Cloudflare: API Token "Edit zone DNS").
+#
+# PEMISAHAN DASHBOARD vs API (Fase 10) — dua lapis:
+#   1. Caddy (lapis ini): hanya jalur API publik yang diteruskan ke aplikasi
+#      (127.0.0.1:20129). Dashboard, /login, /api/* admin, dan aset statis
+#      TIDAK PERNAH diteruskan — dijawab 404 langsung di edge.
+#   2. Aplikasi (YUR_PUBLIC_MODE=1, lihat src/dashboardGuard.js): tiap
+#      request yang diteruskan Caddy ditandai header `x-yur-public: 1`
+#      (nilai kiriman klien dihapus dulu di bawah, jadi header ini hanya
+#      bisa berasal dari proxy lokal). Request bertanda itu hanya boleh ke
+#      jalur API publik; yang lain 404 di middleware juga.
+# Admin mengakses dashboard lewat SSH tunnel ke 127.0.0.1:20129 (tanpa
+# tanda header) + auth JWT biasa — lihat docs/deploy-altare.md.
+#
+# DNS: router.yurxz.my.id HARUS berupa record A DNS-only (grey cloud, BUKAN
+# proxied) ke 172.31.29.148 — edge Cloudflare tidak bisa menjangkau IP privat
+# Altare, jadi mode proxied (orange cloud) akan membuat domain tidak bisa
+# diakses sama sekali.
+#
+# File ini dipakai bila /etc/caddy/cloudflare.env berisi token. Bila belum
+# ada token, install.sh memakai Caddyfile.selfsigned sebagai gantinya
+# (self-signed — JUJUR bukan TLS valid, lihat file itu).
+
+{$YUR_DOMAIN:router.yurxz.my.id}:26085 {
+	tls {
+		dns cloudflare {env.CLOUDFLARE_API_TOKEN}
+	}
+
+	# Jalur API publik — satu-satunya yang diteruskan ke aplikasi.
+	@public path /v1 /v1/* /v1beta /v1beta/* /api/v1 /api/v1/* /api/v1beta /api/v1beta/* /codex /codex/* /responses /responses/* /api/health /api/version
+	handle @public {
+		reverse_proxy 127.0.0.1:20129 {
+			# Hapus nilai kiriman klien, lalu stempel asal proxy publik.
+			# (header_up tanpa awalan = ganti nilai; baris hapus di bawah
+			# ini lapis pengaman eksplisit. Bila `caddy validate` menolak
+			# sintaks hapus, hapus baris itu saja — baris set sudah
+			# mengganti nilai kiriman klien.)
+			header_up -X-Yur-Public
+			header_up X-Yur-Public 1
+			# Healthcheck aktif: Caddy menandai upstream down bila
+			# /api/health tidak 200 selama 30 dtk.
+			health_uri /api/health
+			health_interval 30s
+		}
+	}
+
+	# Selain itu: dashboard, /login, /api/* admin, aset statis — 404 di edge.
+	handle {
+		respond "Not found" 404
+	}
+}

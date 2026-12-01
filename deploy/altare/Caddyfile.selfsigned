@@ -1,0 +1,35 @@
+# FALLBACK self-signed — HANYA bila token Cloudflare belum tersedia.
+#
+# File ini SAMA dengan Caddyfile, kecuali TLS-nya `tls internal`: Caddy
+# menerbitkan sertifikat dari CA lokalnya sendiri. Itu berarti:
+#   - Koneksi TETAP terenkripsi (bukan plaintext), TAPI
+#   - Sertifikat TIDAK dipercaya browser/klien mana pun secara default.
+#     Klien akan melihat peringatan "sertifikat tidak valid" dan harus
+#     --insecure / mengimpor CA Caddy secara manual.
+#   - JANGAN pernah menyebut endpoint ini "TLS valid" atau "HTTPS aman"
+#     ke pengguna lain — labeli apa adanya: self-signed.
+# Segera ganti ke Caddyfile (DNS-01 Cloudflare) begitu token tersedia:
+#   cp /opt/yurrouter/current/deploy/altare/Caddyfile /etc/caddy/Caddyfile
+#   systemctl reload caddy
+# (Lihat docs/deploy-altare.md §TLS.)
+
+{$YUR_DOMAIN:router.yurxz.my.id}:26085 {
+	# Self-signed dari CA lokal Caddy — BUKAN sertifikat publik.
+	tls internal
+
+	# Jalur API publik — satu-satunya yang diteruskan ke aplikasi.
+	@public path /v1 /v1/* /v1beta /v1beta/* /api/v1 /api/v1/* /api/v1beta /api/v1beta/* /codex /codex/* /responses /responses/* /api/health /api/version
+	handle @public {
+		reverse_proxy 127.0.0.1:20129 {
+			header_up -X-Yur-Public
+			header_up X-Yur-Public 1
+			health_uri /api/health
+			health_interval 30s
+		}
+	}
+
+	# Selain itu: dashboard, /login, /api/* admin, aset statis — 404 di edge.
+	handle {
+		respond "Not found" 404
+	}
+}

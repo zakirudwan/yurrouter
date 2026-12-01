@@ -37,6 +37,48 @@ const PUBLIC_API_PATHS = [
 // Keep root-level rewrites here too: middleware runs before Next.js rewrites.
 const PUBLIC_PREFIXES = ["/v1", "/v1beta", "/api/v1", "/api/v1beta", "/codex", "/responses"];
 
+// YurRouter Fase 10 — mode publik (deploy Altare).
+//
+// YUR_PUBLIC_MODE=1 berarti instance ini duduk di belakang reverse proxy
+// publik (Caddy, :26085) dan HANYA melayani API LLM. Caddy menandai tiap
+// request yang ia teruskan dengan header `x-yur-public: 1` (nilai kiriman
+// klien dihapus dulu di Caddyfile, jadi header ini hanya bisa berasal dari
+// proxy lokal). Request bertanda itu hanya boleh ke jalur publik di bawah;
+// yang lain dijawab 404 (bukan 401/redirect — jangan beri tahu penyerang
+// bahwa dashboard itu ada).
+//
+// Request TANPA tanda itu = akses langsung ke loopback (admin lewat SSH
+// tunnel ke 127.0.0.1:20129) → perilaku normal: dashboard tetap butuh auth
+// JWT seperti biasa. Inilah pemisahan dashboard vs API publik: satu proses,
+// dua jalur masuk, yang publik tidak pernah melihat dashboard.
+//
+// CATATAN: mode ini HANYA aman bila aplikasi di-bind ke loopback
+// (HOSTNAME=127.0.0.1) dan semua trafik publik lewat Caddy. Bila port
+// aplikasi diekspos langsung tanpa Caddy, semua request datang tanpa tanda
+// dan dashboard terbuka seperti biasa — jadi jangan pernah lakukan itu.
+// Jalur `/_next/static`, `/_next/image`, `favicon.ico` tidak melewati
+// middleware sama sekali (matcher di proxy.js); Caddy-lah yang memblokirnya
+// di jalur publik.
+const PUBLIC_MODE_HEADER = "x-yur-public";
+// Di jalur publik, selain prefix LLM di atas, hanya health + version yang
+// boleh lewat (health untuk healthcheck systemd/Caddy, version untuk
+// verifikasi update). /api/auth/*, /api/settings, /api/keys, /login dan
+// semua halaman dashboard TIDAK PERNAH lewat jalur publik.
+const PUBLIC_MODE_PATHS = ["/api/health", "/api/version"];
+
+export function isPublicMode() {
+  return process.env.YUR_PUBLIC_MODE === "1";
+}
+
+export function isPublicModeRequest(request) {
+  return isPublicMode() && request.headers.get(PUBLIC_MODE_HEADER) === "1";
+}
+
+export function isPublicModeAllowedPath(pathname) {
+  if (isPublicLlmApi(pathname)) return true;
+  return PUBLIC_MODE_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`));
+}
+
 // Always require JWT token regardless of requireLogin setting
 const ALWAYS_PROTECTED = [
   "/api/shutdown",
@@ -206,10 +248,19 @@ export const __test__ = {
   extractApiKey,
   canAccessPublicLlmApi,
   canAccessLocalOnlyRoute,
+  isPublicMode,
+  isPublicModeRequest,
+  isPublicModeAllowedPath,
 };
 
 export async function proxy(request) {
   const { pathname } = request.nextUrl;
+
+  // Fase 10 — mode publik: request dari reverse proxy publik yang bukan
+  // jalur API publik → 404 (dashboard tidak ada di jalur ini).
+  if (isPublicModeRequest(request) && !isPublicModeAllowedPath(pathname)) {
+    return NextResponse.json({ error: "Not found" }, { status: 404 });
+  }
 
   // Local-only gate for spawn-capable / host-secret routes.
   if (LOCAL_ONLY_PATHS.some((p) => pathname.startsWith(p))) {
