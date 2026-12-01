@@ -1,15 +1,17 @@
 import { DEFAULT_LANG } from "@/constants/languages";
 
 // Static-friendly redirect to default language (meta refresh + client script)
+const basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
+
 export const metadata = {
   title: "Redirecting...",
   other: {
-    "http-equiv:refresh": `0; url=/${DEFAULT_LANG}/`
+    "http-equiv:refresh": `0; url=${basePath}/${DEFAULT_LANG}/`
   }
 };
 
 export default function HomePage() {
-  const target = `/${DEFAULT_LANG}/`;
+  const target = `${basePath}/${DEFAULT_LANG}/`;
   return (
     <>
       <script
