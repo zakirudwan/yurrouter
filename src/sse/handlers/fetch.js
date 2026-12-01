@@ -14,7 +14,8 @@ import { HTTP_STATUS } from "open-sse/config/runtimeConfig.js";
 import * as log from "../utils/logger.js";
 import { updateProviderCredentials, checkAndRefreshToken } from "../services/tokenRefresh.js";
 import { handleComboChat, getComboModelsFromData } from "open-sse/services/combo.js";
-import { getKeyAccessContext, enforceKeyAccessProvider } from "../services/keyAccess.js";
+import { expandComboByName } from "../services/comboSteps.js";
+import { getKeyAccessContext, enforceKeyAccessProvider, comboAllowedPredicate } from "../services/keyAccess.js";
 import { assertPublicUrlResolved } from "@/shared/utils/ssrfGuard.js";
 
 /**
@@ -93,13 +94,25 @@ export async function handleFetch(request) {
     return errorResponse(HTTP_STATUS.BAD_REQUEST, err.message);
   }
 
-  // Combo expansion: providerInput may be a combo name → run fallback/round-robin across providers
+  // Combo expansion: providerInput may be a combo name → run fallback/round-robin across providers.
+  // Fase C (item 22): ekspansi combo-ref lewat resolver yang sama dengan
+  // chat (getComboModelsFromData hanya lookup datar legacy); wildcard
+  // dimatikan di sini karena anggotanya provider, bukan model chat.
   const combos = await getCombos();
-  const comboModels = getComboModelsFromData(providerInput, combos);
+  const rawComboModels = getComboModelsFromData(providerInput, combos);
+  const keyAccessCtx = await getKeyAccessContext(request);
+  const fetchAllowed = await comboAllowedPredicate(keyAccessCtx);
+  const fetchExpansion = rawComboModels
+    ? await expandComboByName(providerInput, { combos, isComboAllowed: fetchAllowed || undefined, allowWildcard: false })
+    : null;
+  const comboModels = fetchExpansion?.members?.length ? fetchExpansion.members : null;
+  if (fetchExpansion?.warnings?.length) {
+    log.info("FETCH", `Combo "${providerInput}" peringatan ekspansi: ${fetchExpansion.warnings.join("; ")}`);
+  }
 
   // Per-key access control: the provider IS the model here, so a
   // restricted key needs the provider id (or the combo) on its list.
-  const keyAccessDenied = await enforceKeyAccessProvider(await getKeyAccessContext(request), providerInput, comboModels);
+  const keyAccessDenied = await enforceKeyAccessProvider(keyAccessCtx, providerInput, comboModels, fetchExpansion?.blocked || []);
   if (keyAccessDenied) return keyAccessDenied;
   if (comboModels) {
     const comboStrategies = settings.comboStrategies || {};

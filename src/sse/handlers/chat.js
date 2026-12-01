@@ -9,7 +9,7 @@ import {
 } from "../services/auth.js";
 import { handleAntigravityQuotaError, clearAntigravityStrikes } from "../services/antigravityQuota.js";
 import { getSettings } from "@/lib/localDb";
-import { getModelInfo, getComboModels } from "../services/model.js";
+import { getModelInfo, getComboModels, getComboExpansion } from "../services/model.js";
 import { handleChatCore } from "open-sse/handlers/chatCore.js";
 import { DEFAULT_HEADROOM_URL } from "@/lib/headroom/detect";
 import { getTransform as getPxpipeTransform } from "@/lib/pxpipe/loader.js";
@@ -26,7 +26,7 @@ import * as log from "../utils/logger.js";
 import { updateProviderCredentials, checkAndRefreshToken } from "../services/tokenRefresh.js";
 import { getProjectIdForConnection } from "open-sse/services/projectId.js";
 import { stripModelContextMarker } from "open-sse/utils/modelMarkers.js";
-import { getKeyAccessContext, enforceKeyAccess, filterAdapterModels } from "../services/keyAccess.js";
+import { getKeyAccessContext, enforceKeyAccess, filterAdapterModels, comboAllowedPredicate } from "../services/keyAccess.js";
 import { resolveSmartChoice } from "../services/systemoneRouter.js";
 import { enforceV1RateLimit, estimateChatTokens } from "@/lib/yur/rateLimit.js";
 import { maskRequestBody, setMaskContext, getMaskContext } from "@/lib/yur/piiMasking.js";
@@ -170,8 +170,32 @@ export async function handleChat(request, clientRawRequest = null) {
     }
   } catch { /* shadow gagal = non-fatal */ }
 
-  // Check if model is a combo (has multiple models with fallback)
-  const comboModels = await getComboModels(modelStr);
+  // Check if model is a combo (has multiple models with fallback).
+  // Fase C (item 22): nama combo polos (tanpa "/") di-ekspansi lewat
+  // getComboExpansion — combo-ref diratakan, wildcard diresolusi; jejak
+  // ekspansi dicatat ke log (item 23 mempersistensinya ke yurRoutingLog).
+  // Nama berslash (auto/free, auto/image, auto/tts) tetap lewat
+  // getComboModels (resolusi dinamis masing-masing).
+  const comboAllowed = await comboAllowedPredicate(keyAccess);
+  let comboModels = null;
+  let comboExpansion = null;
+  if (!modelStr.includes("/")) {
+    comboExpansion = await getComboExpansion(modelStr, { isComboAllowed: comboAllowed || undefined });
+    comboModels = comboExpansion?.members?.length ? comboExpansion.members : null;
+    if (comboExpansion && !comboModels) {
+      const why = (comboExpansion.warnings || []).join("; ") || "tidak ada anggota yang bisa dipakai";
+      log.warn("CHAT", `Combo "${modelStr}" kosong setelah ekspansi: ${why}`);
+      return errorResponse(HTTP_STATUS.BAD_REQUEST, `Combo "${modelStr}" tidak punya anggota yang bisa dipakai: ${why}`);
+    }
+    if (comboExpansion?.expansion?.length) {
+      log.info("CHAT", `Combo "${modelStr}" ekspansi: ${comboExpansion.expansion.map((e) => `${e.via ? `${e.via} → ` : ""}${e.combo}`).join(", ")}`);
+    }
+    if (comboExpansion?.warnings?.length) {
+      log.info("CHAT", `Combo "${modelStr}" peringatan ekspansi: ${comboExpansion.warnings.join("; ")}`);
+    }
+  } else {
+    comboModels = await getComboModels(modelStr, { isComboAllowed: comboAllowed || undefined });
+  }
   if (comboModels) {
     // Check for combo-specific strategy first, fallback to global
     const comboStrategies = settings.comboStrategies || {};
@@ -270,7 +294,24 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
 
   // If provider is null, this might be a combo name - check and handle
   if (!modelInfo.provider) {
-    const comboModels = await getComboModels(modelStr);
+    // Fase C (item 22): cabang combo NESTED memakai resolver yang sama
+    // (getComboExpansion) — siklus/kedalaman dijaga di resolver, bukan
+    // di dua tempat. Keputusan akses dibuat pada target luar; di sini
+    // ekspansi tetap memakai predikat key supaya ref ke combo yang
+    // tidak diizinkan tidak lolos lewat jalur nested.
+    const nestedKeyAccess = await getKeyAccessContext(request);
+    const nestedAllowed = await comboAllowedPredicate(nestedKeyAccess);
+    const nestedExpansion = modelStr.includes("/")
+      ? null
+      : await getComboExpansion(modelStr, { isComboAllowed: nestedAllowed || undefined });
+    const comboModels = nestedExpansion
+      ? (nestedExpansion.members.length ? nestedExpansion.members : null)
+      : await getComboModels(modelStr, { isComboAllowed: nestedAllowed || undefined });
+    if (nestedExpansion && !comboModels) {
+      const why = (nestedExpansion.warnings || []).join("; ") || "tidak ada anggota yang bisa dipakai";
+      log.warn("CHAT", `Combo "${modelStr}" kosong setelah ekspansi: ${why}`);
+      return errorResponse(HTTP_STATUS.BAD_REQUEST, `Combo "${modelStr}" tidak punya anggota yang bisa dipakai: ${why}`);
+    }
     if (comboModels) {
       const chatSettings = await getSettings();
       // Check for combo-specific strategy first, fallback to global
@@ -280,7 +321,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       const requiredCapabilities = detectRequiredCapabilities(body);
       // Nested combo (a combo member that is itself a combo): the access decision
       // was made on the outer target; only drop adapter models the key may not call.
-      const keyAccess = await getKeyAccessContext(request);
+      const keyAccess = nestedKeyAccess;
       const augmentedModels = await filterAdapterModels(keyAccess, augmentModelsWithCapacityAdapter(comboModels, requiredCapabilities, chatSettings), comboModels);
       const adapterAdded = augmentedModels.filter((m) => !comboModels.includes(m));
 

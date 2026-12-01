@@ -24,7 +24,8 @@
 // touches a provider account.
 import { getApiKeyByKey } from "@/lib/db/repos/apiKeysRepo.js";
 import { getCombos } from "@/lib/db/repos/combosRepo.js";
-import { getModelInfo, getComboModels } from "./model.js";
+import { getModelInfo, getComboModels, getComboExpansion } from "./model.js";
+import { expandComboSteps } from "./comboSteps.js";
 import { resolveProviderId } from "@/shared/constants/providers.js";
 import {
   KEY_ACCESS_COMBO_OWNER,
@@ -110,6 +111,63 @@ async function isModelStringAllowed(ctx, requested) {
   return sets.models.has(canonicalModel(info.provider, info.model));
 }
 
+/**
+ * Fase C (item 22 + 28/30) — predikat combo-ref untuk satu key terbatas:
+ * null = key tidak terbatas (semua ref boleh); bila terbatas, ref hanya
+ * boleh ke combo yang namanya ada di allow list. Dipakai resolver
+ * combo-ref (comboSteps.js) supaya anggota hasil ref TIDAK lolos bila
+ * combo perantaranya tidak diizinkan — cek allow di TIAP level, bukan
+ * hanya nama combo luar.
+ */export async function comboAllowedPredicate(ctx) {
+  if (!ctx) return null;
+  const sets = await getAllowSets(ctx);
+  return (name) => sets.combos.has(lower(name));
+}
+
+/**
+ * Closure transitif anggota yang boleh dipakai key ini LEWAT combo yang
+ * diizinkan (item 22 + 28/30). Ekspansi tiap combo yang diizinkan memakai
+ * predikat per-level: ref ke combo yang TIDAK diizinkan tidak diikuti,
+ * jadi anggotanya tidak masuk closure. Cache per request (ctx._closure).
+ * Dipakai filterAdapterModels: model yang ditambahkan gateway (bukan
+ * dipilih klien) boleh dipakai bila tercapai lewat combo yang diizinkan.
+ * TIDAK dipakai untuk request model langsung — anggota combo tidak
+ * memberi hak memanggil anggota itu langsung by name.
+ */
+export async function getAllowedComboClosure(ctx) {
+  if (!ctx) return new Set();
+  if (ctx._closure) return ctx._closure;
+  const sets = await getAllowSets(ctx);
+  const combos = await getCombos();
+  const allowed = new Set();
+  const visited = new Set();
+  const predicate = (name) => sets.combos.has(lower(name));
+  for (const name of sets.combos) {
+    const key = lower(name);
+    if (visited.has(key)) continue;
+    visited.add(key);
+    const { members } = await expandComboSteps(
+      (combos.find((c) => lower(c?.name) === key)?.models) || [],
+      { combos, isComboAllowed: predicate }
+    );
+    for (const m of members) {
+      const info = await getModelInfo(m);
+      if (info?.provider && info.model) allowed.add(canonicalModel(info.provider, info.model));
+    }
+  }
+  ctx._closure = allowed;
+  return allowed;
+}
+
+/** Model boleh dipakai key ini karena tercapai lewat combo yang diizinkan. */
+export async function isModelAllowedViaCombo(ctx, modelStr) {
+  if (!ctx) return false;
+  const info = await getModelInfo(modelStr);
+  if (!info?.provider || !info.model) return false;
+  const closure = await getAllowedComboClosure(ctx);
+  return closure.has(canonicalModel(info.provider, info.model));
+}
+
 export function keyAccessDeniedResponse(ctx, requested) {
   log.warn("AUTH", `key-access: key "${ctx.keyName}" denied "${requested}"`);
   return errorResponse(HTTP_STATUS.FORBIDDEN, keyAccessDeniedMessage(requested));
@@ -124,7 +182,20 @@ export async function enforceKeyAccess(ctx, requested) {
   if (!ctx) return null;
   if (typeof requested !== "string" || !requested) return keyAccessDeniedResponse(ctx, String(requested ?? ""));
   const sets = await getAllowSets(ctx);
-  const comboModels = await getComboModels(requested);
+  // Fase C (item 22): ekspansi combo-ref dengan predikat per-level — ref ke
+  // combo yang tidak diizinkan TIDAK diikuti; bila ekspansi melewati combo
+  // terlarang, tolak request (sebutkan combo perantaranya) daripada
+  // diam-diam memberi anggotanya.
+  const predicate = await comboAllowedPredicate(ctx);
+  const expansion = await getComboExpansion(requested, { isComboAllowed: predicate || undefined });
+  const comboModels = expansion?.members?.length ? expansion.members : null;
+  // Hanya penolakan allow-list yang menggagalkan request; siklus combo-ref
+  // (definisi combo rusak) cukup dilewati ekspansi + peringatan, bukan 403.
+  const disallowed = (expansion?.blocked || []).find((b) => b.reason === "not-allowed");
+  if (disallowed) {
+    log.warn("AUTH", `key-access: key "${ctx.keyName}" denied "${requested}" (combo-ref ke "${disallowed.combo}" tidak diizinkan)`);
+    return errorResponse(HTTP_STATUS.FORBIDDEN, keyAccessDeniedMessage(`${requested} (combo-ref ke "${disallowed.combo}" tidak diizinkan untuk key ini)`));
+  }
   const allowed = comboModels
     ? sets.combos.has(lower(requested))
     : await isModelStringAllowed(ctx, requested);
@@ -148,10 +219,17 @@ export async function enforceKeyAccessResolved(ctx, requested, provider, model) 
 /**
  * Gate for search/fetch, where the provider IS the model.
  * @param {string[]|null} comboModels - routing's own combo resolution for `requested`
+ * @param {Array} [blockedCombos] - combo-ref yang diblokir ekspansi karena
+ *   tidak diizinkan key ini (Fase C item 22) — bila ada, tolak.
  */
-export async function enforceKeyAccessProvider(ctx, requested, comboModels) {
+export async function enforceKeyAccessProvider(ctx, requested, comboModels, blockedCombos = []) {
   if (!ctx) return null;
   if (typeof requested !== "string" || !requested) return keyAccessDeniedResponse(ctx, String(requested ?? ""));
+  const disallowed = (blockedCombos || []).find((b) => b?.reason === "not-allowed");
+  if (disallowed) {
+    log.warn("AUTH", `key-access: key "${ctx.keyName}" denied "${requested}" (combo-ref ke "${disallowed.combo}" tidak diizinkan)`);
+    return errorResponse(HTTP_STATUS.FORBIDDEN, keyAccessDeniedMessage(`${requested} (combo-ref ke "${disallowed.combo}" tidak diizinkan untuk key ini)`));
+  }
   const sets = await getAllowSets(ctx);
   const allowed = comboModels
     ? sets.combos.has(lower(requested))
@@ -162,15 +240,17 @@ export async function enforceKeyAccessProvider(ctx, requested, comboModels) {
 /**
  * Capacity-adapter models are appended by the gateway, not chosen by the
  * client. For a restricted key keep only the adapter models the key may call
- * directly; the original targets (already gated) are always kept. Dropping a
- * model just shortens the fallback list, so combo failover is unaffected.
+ * directly, or reach through an allowed combo (closure transitif, Fase C
+ * item 22 — ref ke combo yang tidak diizinkan tidak masuk closure); the
+ * original targets (already gated) are always kept. Dropping a model just
+ * shortens the fallback list, so combo failover is unaffected.
  */
 export async function filterAdapterModels(ctx, augmented, original) {
   if (!ctx || !Array.isArray(augmented)) return augmented;
   const keep = new Set(original || []);
   const out = [];
   for (const m of augmented) {
-    if (keep.has(m) || await isModelStringAllowed(ctx, m)) out.push(m);
+    if (keep.has(m) || await isModelStringAllowed(ctx, m) || await isModelAllowedViaCombo(ctx, m)) out.push(m);
     else log.info("AUTH", `key-access: key "${ctx.keyName}" skips adapter model "${m}" (not allowed)`);
   }
   return out;

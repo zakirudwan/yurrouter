@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
-import { getComboById, updateCombo, deleteCombo, getComboByName } from "@/lib/localDb";
+import { getComboById, updateCombo, deleteCombo, getComboByName, getCombos } from "@/lib/localDb";
 import { resetComboRotation } from "open-sse/services/combo.js";
+import { validateComboGraph, findComboReferrers, invalidateWildcardCache } from "@/sse/services/comboSteps.js";
 
 // Validate combo name: only a-z, A-Z, 0-9, -, _
 const VALID_NAME_REGEX = /^[a-zA-Z0-9_.\-]+$/;
@@ -43,6 +44,37 @@ export async function PUT(request, { params }) {
     
     // Capture previous name to invalidate rotation state on rename
     const prev = await getComboById(id);
+    if (!prev) {
+      return NextResponse.json({ error: "Combo not found" }, { status: 404 });
+    }
+
+    // Fase C (item 22): ganti nama combo yang masih dirujuk combo lain
+    // diblokir — ref menyimpan nama, rename diam-diam akan memutuskannya.
+    if (body.name && body.name !== prev.name) {
+      const referrers = findComboReferrers(prev.name, await getCombos());
+      if (referrers.length) {
+        return NextResponse.json(
+          { error: `Combo "${prev.name}" masih dirujuk oleh: ${referrers.join(", ")}. Hapus dulu ref-nya dari combo tersebut sebelum ganti nama.` },
+          { status: 409 }
+        );
+      }
+    }
+
+    // Fase C (item 22): validasi langkah baru (ref/siklus) sebelum simpan.
+    let saveWarnings = [];
+    if (body.models !== undefined || body.name) {
+      const mergedModels = body.models !== undefined ? body.models : prev.models;
+      const { errors, warnings } = validateComboGraph({
+        name: body.name || prev.name,
+        models: mergedModels,
+        allCombos: await getCombos(),
+      });
+      if (errors.length) {
+        return NextResponse.json({ error: errors.join("; ") }, { status: 400 });
+      }
+      saveWarnings = warnings;
+    }
+
     const combo = await updateCombo(id, body);
     
     if (!combo) {
@@ -52,8 +84,9 @@ export async function PUT(request, { params }) {
     // Invalidate rotation state (models/strategy/name may have changed)
     if (prev?.name) resetComboRotation(prev.name);
     if (combo.name && combo.name !== prev?.name) resetComboRotation(combo.name);
+    invalidateWildcardCache();
 
-    return NextResponse.json(combo);
+    return NextResponse.json(saveWarnings.length ? { ...combo, warnings: saveWarnings } : combo);
   } catch (error) {
     console.log("Error updating combo:", error);
     return NextResponse.json({ error: "Failed to update combo" }, { status: 500 });
@@ -65,6 +98,20 @@ export async function DELETE(request, { params }) {
   try {
     const { id } = await params;
     const prev = await getComboById(id);
+    if (!prev) {
+      return NextResponse.json({ error: "Combo not found" }, { status: 404 });
+    }
+
+    // Fase C (item 22): hapus combo yang masih dirujuk diblokir — ref
+    // menyimpan nama, hapus diam-diam akan membuat combo perujuk rusak.
+    const referrers = findComboReferrers(prev.name, await getCombos());
+    if (referrers.length) {
+      return NextResponse.json(
+        { error: `Combo "${prev.name}" masih dirujuk oleh: ${referrers.join(", ")}. Hapus dulu ref-nya dari combo tersebut sebelum menghapus combo ini.` },
+        { status: 409 }
+      );
+    }
+
     const success = await deleteCombo(id);
     
     if (!success) {
@@ -72,6 +119,7 @@ export async function DELETE(request, { params }) {
     }
 
     if (prev?.name) resetComboRotation(prev.name);
+    invalidateWildcardCache();
     
     return NextResponse.json({ success: true });
   } catch (error) {

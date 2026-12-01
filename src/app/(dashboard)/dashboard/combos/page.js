@@ -14,6 +14,30 @@ import { resolveProviderId, AI_PROVIDERS } from "@/shared/constants/providers";
 // Validate combo name: only a-z, A-Z, 0-9, -, _
 const VALID_NAME_REGEX = /^[a-zA-Z0-9_.\-]+$/;
 
+// Fase C (item 22) — langkah combo bisa berupa string model atau objek
+// {type:"combo-ref",combo} / {type:"wildcard",pattern}. Helper UI lokal
+// (modul server comboSteps.js tidak bisa diimpor komponen klien).
+function stepType(entry) {
+  if (typeof entry === "string") return "model";
+  if (entry?.type === "combo-ref") return "combo-ref";
+  if (entry?.type === "wildcard") return "wildcard";
+  return "model";
+}
+function stepLabel(entry) {
+  if (typeof entry === "string") return entry;
+  if (entry?.type === "combo-ref") return `↪ ${entry.combo || ""}`;
+  if (entry?.type === "wildcard") return `✳ ${entry.pattern || ""}`;
+  if (entry?.type === "model") return entry.model || "";
+  return String(entry ?? "");
+}
+function stepInner(entry) {
+  if (typeof entry === "string") return entry;
+  if (entry?.type === "combo-ref") return entry.combo || "";
+  if (entry?.type === "wildcard") return entry.pattern || "";
+  if (entry?.type === "model") return entry.model || "";
+  return "";
+}
+
 // Capacity adapter: global fallback pools of models per input-modality capability.
 // A request needing a capability the target model/combo lacks switches straight
 // to the first enabled model here instead of erroring or dropping the data.
@@ -101,7 +125,7 @@ export default function CombosPage() {
   const filteredCombos = normalizedQuery
     ? combos.filter((c) => {
         if (String(c.name || "").toLowerCase().includes(normalizedQuery)) return true;
-        return (c.models || []).some((m) => String(m).toLowerCase().includes(normalizedQuery));
+        return (c.models || []).some((m) => stepLabel(m).toLowerCase().includes(normalizedQuery));
       })
     : combos;
 
@@ -595,6 +619,7 @@ export default function CombosPage() {
           onClose={() => setShowCreateModal(false)}
           onSave={handleCreate}
           activeProviders={activeProviders}
+          combos={combos}
         />
       )}
 
@@ -606,6 +631,7 @@ export default function CombosPage() {
           onClose={() => setEditingCombo(null)}
           onSave={(data) => handleUpdate(editingCombo.id, data)}
           activeProviders={activeProviders}
+          combos={combos}
         />
       )}
 
@@ -692,16 +718,21 @@ function ComboCard({ combo, getCaps, comboByName = {}, activeProviders = [], cop
               {combo.models.length === 0 ? (
                 <span className="text-xs text-text-muted italic">No models</span>
               ) : (
-                combo.models.slice(0, 3).map((model, index) => (
+                combo.models.slice(0, 3).map((model, index) => {
+                  const badgeCaps = typeof model === "string"
+                    ? (comboByName[model]
+                      ? aggregateComboCapabilities(comboByName[model], comboByName, getCaps)
+                      : getCaps?.(model))
+                    : (model?.type === "combo-ref" && comboByName[model.combo]
+                      ? aggregateComboCapabilities(comboByName[model.combo], comboByName, getCaps)
+                      : null);
+                  return (
                   <code key={index} className="inline-flex items-center gap-1 rounded bg-black/5 px-1.5 py-0.5 font-mono text-xs text-text-muted dark:bg-white/5">
-                    <span>{model}</span>
-                    <CapacityBadges caps={
-                      comboByName[model]
-                        ? aggregateComboCapabilities(comboByName[model], comboByName, getCaps)
-                        : getCaps?.(model)
-                    } />
+                    <span>{stepLabel(model)}</span>
+                    <CapacityBadges caps={badgeCaps} />
                   </code>
-                ))
+                  );
+                })
               )}
               {combo.models.length > 3 && (
                 <span className="text-[10px] text-text-muted">+{combo.models.length - 3} more</span>
@@ -724,7 +755,7 @@ function ComboCard({ combo, getCaps, comboByName = {}, activeProviders = [], cop
                   title="Pick the model that fuses panel answers"
                 >
                   <span className="material-symbols-outlined text-[13px]">gavel</span>
-                  <span className="truncate">{judge || `Auto — ${combo.models[0] || "first model"}`}</span>
+                  <span className="truncate">{judge || `Auto — ${stepLabel(combo.models[0]) || "first model"}`}</span>
                 </button>
                 {judge && (
                   <button
@@ -1079,7 +1110,7 @@ function CapacityAdapterCap({ cap, entry, onChange, activeProviders, getCaps }) 
   );
 }
 
-function ModelItem({ id, index, model, isFirst, isLast, onEdit, onMoveUp, onMoveDown, onRemove }) {
+function ModelItem({ id, index, model, display, kind = "model", isFirst, isLast, onEdit, onMoveUp, onMoveDown, onRemove }) {
   const { attributes, listeners, setNodeRef, transform, isDragging } = useSortable({ id });
   const style = {
     transform: CSS.Transform.toString(transform),
@@ -1141,7 +1172,12 @@ function ModelItem({ id, index, model, isFirst, isLast, onEdit, onMoveUp, onMove
           onClick={() => setEditing(true)}
           title="Click to edit"
         >
-          {model}
+          {kind !== "model" && (
+            <span className={`mr-1 rounded px-1 py-px text-[9px] font-semibold uppercase ${kind === "combo-ref" ? "bg-sky-500/15 text-sky-600 dark:text-sky-400" : "bg-amber-500/15 text-amber-600 dark:text-amber-400"}`}>
+              {kind === "combo-ref" ? "ref" : "wildcard"}
+            </span>
+          )}
+          {display ?? model}
         </div>
       )}
 
@@ -1177,7 +1213,7 @@ function ModelItem({ id, index, model, isFirst, isLast, onEdit, onMoveUp, onMove
   );
 }
 
-function ComboFormModal({ isOpen, combo, onClose, onSave, activeProviders, kindFilter = null }) {
+function ComboFormModal({ isOpen, combo, onClose, onSave, activeProviders, kindFilter = null, combos = [] }) {
   // Initialize state with combo values - key prop on parent handles reset on remount
   const [name, setName] = useState(combo?.name || "");
   const [models, setModels] = useState(combo?.models || []);
@@ -1185,6 +1221,33 @@ function ComboFormModal({ isOpen, combo, onClose, onSave, activeProviders, kindF
   const [saving, setSaving] = useState(false);
   const [nameError, setNameError] = useState("");
   const [modelAliases, setModelAliases] = useState({});
+  // Fase C (item 22): langkah combo-ref + wildcard + pratinjau ekspansi.
+  const [refTarget, setRefTarget] = useState("");
+  const [wildcardPattern, setWildcardPattern] = useState("");
+  const [preview, setPreview] = useState(null);
+  const [previewBusy, setPreviewBusy] = useState(false);
+
+  // Pratinjau ekspansi live (debounce): anggota hasil ref/wildcard +
+  // peringatan + error validasi (siklus/ref tak dikenal).
+  useEffect(() => {
+    if (!isOpen) return;
+    setPreviewBusy(true);
+    const t = setTimeout(async () => {
+      try {
+        const res = await fetch("/api/combos/preview", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name: name.trim() || undefined, models }),
+        });
+        const data = await res.json();
+        setPreview(res.ok ? data : { members: [], warnings: [], errors: [data.error || "Gagal mempratinjau"] });
+      } catch {
+        setPreview({ members: [], warnings: [], errors: ["Gagal mempratinjau ekspansi"] });
+      }
+      setPreviewBusy(false);
+    }, 400);
+    return () => clearTimeout(t);
+  }, [models, name, isOpen]);
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
@@ -1244,6 +1307,25 @@ function ComboFormModal({ isOpen, combo, onClose, onSave, activeProviders, kindF
     if (!models.includes(model.value)) {
       setModels([...models, model.value]);
     }
+  };
+
+  // Fase C (item 22): tambah langkah combo-ref (pilih combo model biasa,
+  // bukan diri sendiri / bukan virtual) dan wildcard (pola glob * ?).
+  const refOptions = (combos || []).filter(
+    (c) => c.name !== name.trim() && (!c.kind || c.kind === "llm")
+  );
+  const handleAddRef = () => {
+    if (!refTarget) return;
+    if (models.some((m) => m?.type === "combo-ref" && m.combo === refTarget)) return;
+    setModels([...models, { type: "combo-ref", combo: refTarget }]);
+    setRefTarget("");
+  };
+  const handleAddWildcard = () => {
+    const pattern = wildcardPattern.trim();
+    if (!pattern) return;
+    if (models.some((m) => m?.type === "wildcard" && m.pattern === pattern)) return;
+    setModels([...models, { type: "wildcard", pattern }]);
+    setWildcardPattern("");
   };
 
   const handleDeselectModel = (model) => {
@@ -1317,12 +1399,17 @@ function ComboFormModal({ isOpen, combo, onClose, onSave, activeProviders, kindF
                       key={uid}
                       id={uid}
                       index={index}
-                      model={model}
+                      model={stepInner(model)}
+                      display={stepLabel(model)}
+                      kind={stepType(model)}
                       isFirst={index === 0}
                       isLast={index === modelItems.length - 1}
                       onEdit={(newVal) => {
                         const updated = [...models];
-                        updated[index] = newVal;
+                        const t = stepType(updated[index]);
+                        if (t === "combo-ref") updated[index] = { type: "combo-ref", combo: newVal };
+                        else if (t === "wildcard") updated[index] = { type: "wildcard", pattern: newVal };
+                        else updated[index] = newVal;
                         setModels(updated);
                       }}
                       onMoveUp={() => handleMoveUp(index)}
@@ -1343,6 +1430,67 @@ function ComboFormModal({ isOpen, combo, onClose, onSave, activeProviders, kindF
               <span className="material-symbols-outlined text-[16px]">add</span>
               Add Model
             </button>
+
+            {/* Fase C (item 22): tambah langkah combo-ref / wildcard */}
+            <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <div className="flex items-center gap-1">
+                <Select
+                  value={refTarget}
+                  onChange={(e) => setRefTarget(e.target.value)}
+                  className="min-w-0 flex-1"
+                  placeholder="↪ Combo ref…"
+                  options={refOptions.map((c) => ({ value: c.name, label: c.name }))}
+                  selectClassName="py-2 text-xs"
+                  title="Rujuk combo lain (anggotanya disisipkan)"
+                />
+                <Button size="sm" variant="secondary" onClick={handleAddRef} disabled={!refTarget}>
+                  Add
+                </Button>
+              </div>
+              <div className="flex items-center gap-1">
+                <Input
+                  value={wildcardPattern}
+                  onChange={(e) => setWildcardPattern(e.target.value)}
+                  placeholder="✳ Wildcard, mis. ag/gemini-*-flash"
+                  className="min-w-0 flex-1"
+                  title="Pola glob (* dan ?) atas model provider terhubung"
+                />
+                <Button size="sm" variant="secondary" onClick={handleAddWildcard} disabled={!wildcardPattern.trim()}>
+                  Add
+                </Button>
+              </div>
+            </div>
+            <p className="text-[10px] text-text-muted mt-1">
+              Ref menyisipkan anggota combo lain (diratakan; strategi combo ini yang berlaku).
+              Wildcard hanya * dan ? — cocok ke seluruh &ldquo;provider/model&rdquo; dari koneksi aktif, maks 20 hasil.
+            </p>
+
+            {/* Pratinjau ekspansi live */}
+            <div className="mt-2 rounded-lg border border-black/10 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.02] px-2.5 py-2">
+              {previewBusy && !preview ? (
+                <p className="text-xs text-text-muted">Mempratinjau ekspansi…</p>
+              ) : preview ? (
+                <div className="flex flex-col gap-1">
+                  <p className="text-xs text-text-main">
+                    <span className="font-medium">Ekspansi:</span> {preview.members?.length ?? 0} model
+                    {preview.members?.length > 0 && (
+                      <span className="text-text-muted"> — {preview.members.slice(0, 5).join(", ")}{preview.members.length > 5 ? ` +${preview.members.length - 5} lagi` : ""}</span>
+                    )}
+                  </p>
+                  {(preview.expansion?.length > 0) && (
+                    <p className="text-[11px] text-text-muted">
+                      Jalur: {preview.expansion.map((e) => `${e.via ? `${e.via} → ` : ""}${e.combo}`).join(", ")}
+                    </p>
+                  )}
+                  {(preview.warnings?.length > 0) && (
+                    <p className="text-[11px] text-amber-600 dark:text-amber-400">{preview.warnings.join("; ")}</p>
+                  )}
+                  {(preview.errors?.length > 0) && (
+                    <p className="text-[11px] font-medium text-red-600 dark:text-red-400">{preview.errors.join("; ")}</p>
+                  )}
+                </div>
+              ) : null}
+            </div>
           </div>
 
           {/* Actions */}
@@ -1354,7 +1502,7 @@ function ComboFormModal({ isOpen, combo, onClose, onSave, activeProviders, kindF
               onClick={handleSave}
               fullWidth
               size="sm"
-              disabled={!name.trim() || !!nameError || saving}
+              disabled={!name.trim() || !!nameError || saving || (preview?.errors?.length > 0)}
             >
               {saving ? "Saving..." : isEdit ? "Save" : "Create"}
             </Button>

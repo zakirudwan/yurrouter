@@ -92,10 +92,13 @@ export async function getModelInfo(modelStr) {
 }
 
 /**
- * Check if model is a combo and get models list
+ * Check if model is a combo and get models list (langkah di-EXPAND:
+ * combo-ref diratakan, wildcard diresolusi — lihat comboSteps.js).
+ * @param {string} modelStr
+ * @param {object} [opts] diteruskan ke expander ({ isComboAllowed, combos })
  * @returns {Promise<string[]|null>} Array of models or null if not a combo
  */
-export async function getComboModels(modelStr) {
+export async function getComboModels(modelStr, opts = {}) {
   // Free-pool combo: its name carries a slash ("auto/free"), so it must be
   // checked BEFORE the provider/model format check below — otherwise it
   // reads as provider "auto", model "free". Members resolve dynamically
@@ -117,11 +120,26 @@ export async function getComboModels(modelStr) {
   // Only check if it's not in provider/model format
   if (modelStr.includes("/")) return null;
 
-  const combo = await getComboByName(modelStr);
-  if (combo && combo.models && combo.models.length > 0) {
-    return combo.models;
-  }
-  return null;
+  const expansion = await getComboExpansion(modelStr, opts);
+  if (!expansion) return null;
+  return expansion.members.length ? expansion.members : null;
+}
+
+/**
+ * Fase C (item 22) — ekspansi lengkap satu combo: anggota datar + jejak
+ * ekspansi combo-ref + peringatan + ref yang diblokir (siklus / tidak
+ * diizinkan key). Null bila bukan combo / combo tidak ditemukan.
+ * Pemanggil (chat.js) memakai ini supaya route-explain (item 23) bisa
+ * menampilkan jalur ekspansi; getComboModels di atas hanya mengambil
+ * `members`-nya.
+ */
+export async function getComboExpansion(modelStr, opts = {}) {
+  if (typeof modelStr !== "string" || !modelStr) return null;
+  if (modelStr.includes("/")) return null;
+  const { expandComboByName } = await import("./comboSteps.js");
+  const result = await expandComboByName(modelStr, opts);
+  if (!result) return null;
+  return result;
 }
 
 // A bare `claude-*` id infers provider "anthropic" (API key). When no anthropic

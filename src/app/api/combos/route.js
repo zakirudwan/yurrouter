@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getCombos, createCombo, getComboByName } from "@/lib/localDb";
+import { validateComboGraph, invalidateWildcardCache } from "@/sse/services/comboSteps.js";
 
 export const dynamic = "force-dynamic";
 
@@ -38,9 +39,18 @@ export async function POST(request) {
       return NextResponse.json({ error: "Combo name already exists" }, { status: 400 });
     }
 
-    const combo = await createCombo({ name, models: models || [], kind: kind || null });
+    // Fase C (item 22): validasi langkah — combo-ref harus ke combo yang
+    // ada (bukan virtual), siklus ditolak saat simpan.
+    const allCombos = await getCombos();
+    const { errors, warnings } = validateComboGraph({ name, models: models || [], allCombos });
+    if (errors.length) {
+      return NextResponse.json({ error: errors.join("; ") }, { status: 400 });
+    }
 
-    return NextResponse.json(combo, { status: 201 });
+    const combo = await createCombo({ name, models: models || [], kind: kind || null });
+    invalidateWildcardCache();
+
+    return NextResponse.json({ ...combo, warnings: warnings.length ? warnings : undefined }, { status: 201 });
   } catch (error) {
     console.log("Error creating combo:", error);
     return NextResponse.json({ error: "Failed to create combo" }, { status: 500 });

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import fs from "node:fs";
 import { getSyncState, syncModelCatalog } from "@/lib/modelCatalog/sync.js";
 import { CATALOG_FILE } from "open-sse/providers/catalogOverride.js";
+import { invalidateWildcardCache } from "@/sse/services/comboSteps.js";
 
 // GET /api/models/catalog-sync - Sync status and what the catalog currently holds
 export async function GET() {
@@ -27,5 +28,7 @@ export async function POST() {
   if (!result) {
     return NextResponse.json({ error: getSyncState().lastError || "sync in progress" }, { status: 503 });
   }
+  // Fase C (item 22): katalog berubah -> cache wildcard tidak valid lagi.
+  invalidateWildcardCache();
   return NextResponse.json({ success: true, result });
 }

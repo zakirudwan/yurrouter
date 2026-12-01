@@ -752,7 +752,18 @@ export const PATTERN_CAPABILITIES = [
  */
 export function aggregateComboCapabilities(comboModels, comboLookup = null, resolveCaps = null, _depth = 0) {
   if (!comboModels?.length || _depth > 6) return null;
-  const allCaps = comboModels.map((fullId) => {
+  const allCaps = comboModels.map((entry) => {
+    // Fase C (item 22): langkah objek — combo-ref direkursi ke combo yang
+    // dirujuk; wildcard dilewati (caps tak diketahui sampai diresolusi).
+    if (entry && typeof entry === "object") {
+      if (entry.type === "combo-ref" && typeof entry.combo === "string" && comboLookup?.[entry.combo]) {
+        return aggregateComboCapabilities(comboLookup[entry.combo], comboLookup, resolveCaps, _depth + 1)
+          ?? getCapabilitiesForModel(null, entry.combo);
+      }
+      return null;
+    }
+    const fullId = entry;
+    if (typeof fullId !== "string" || !fullId) return null;
     // Nested combo: bare name (no slash) that exists in the lookup — recurse
     if (!fullId.includes("/") && comboLookup?.[fullId]) {
       return aggregateComboCapabilities(comboLookup[fullId], comboLookup, resolveCaps, _depth + 1)
@@ -765,7 +776,8 @@ export function aggregateComboCapabilities(comboModels, comboLookup = null, reso
     const local = getCapabilitiesForModel(provider, model);
     const override = resolveCaps?.(fullId);
     return override ? { ...local, ...override } : local;
-  });
+  }).filter(Boolean);
+  if (!allCaps.length) return null;
   const first = allCaps[0];
   return {
     vision:      allCaps.some((c) => c.vision),
