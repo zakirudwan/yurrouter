@@ -34,6 +34,21 @@ function numOrNull(v) {
 export async function GET(request) {
   try {
     const { searchParams } = new URL(request.url);
+    // ?summary=1 — lightweight distinct-provider rollup for the Providers
+    // page FreeLLMAPI chip/section (Fase B item 10). The full catalog is
+    // ~220KB; the chip only needs provider names + model counts.
+    if (searchParams.get("summary") === "1") {
+      const entries = await listFreeCatalogEntries({});
+      const byProvider = {};
+      for (const e of entries) {
+        const p = byProvider[e.provider] || (byProvider[e.provider] = { provider: e.provider, total: 0, active: 0, routable: 0 });
+        p.total += 1;
+        if (e.status === "active") p.active += 1;
+        if (e.routable === 1 && e.status === "active") p.routable += 1;
+      }
+      const providers = Object.values(byProvider).sort((a, b) => b.active - a.active || a.provider.localeCompare(b.provider));
+      return NextResponse.json({ providers, totalProviders: providers.length, totalEntries: entries.length });
+    }
     const filter = {};
     if (searchParams.get("provider")) filter.provider = searchParams.get("provider");
     if (searchParams.get("status")) filter.status = searchParams.get("status");

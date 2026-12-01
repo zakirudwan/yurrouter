@@ -13,6 +13,7 @@ import useProviderStore from "@/store/providerStore";
 import {
   OPENAI_COMPATIBLE_PREFIX,
   ANTHROPIC_COMPATIBLE_PREFIX,
+  MEDIA_PROVIDER_KINDS,
 } from "@/shared/constants/providerMeta";
 import Link from "next/link";
 import { getErrorCode, getRelativeTime } from "@/shared/utils";
@@ -91,6 +92,37 @@ function getConnectionErrorTag(connection) {
 
 const APIKEY_INITIAL_VISIBLE = 20;
 
+// Media kind order for the Media section (Fase B item 10): task order
+// Image, Video, Music, TTS, STT, Embedding, then the rest.
+const MEDIA_SECTION_KIND_ORDER = [
+  "image", "video", "music", "tts", "stt", "embedding",
+  "webSearch", "webFetch", "imageToText", "systemone",
+];
+
+const MEDIA_KIND_LABELS = Object.fromEntries(
+  MEDIA_PROVIDER_KINDS.map((k) => [k.id, k.label]),
+);
+
+// Category chips (Fase B item 10): one source of truth for the filter bar.
+// Each chip is a predicate over the slim catalog entry (+ connections).
+// Counts are computed client-side from catalog + connections — no API change.
+const CATEGORY_CHIP_DEFS = [
+  { id: "all", label: "Semua" },
+  { id: "oauth", label: "OAuth" },
+  { id: "apikey", label: "Kunci API" },
+  { id: "freeTier", label: "Tingkat Gratis" },
+  { id: "free", label: "Gratis" },
+  { id: "webCookie", label: "Kue Web" },
+  { id: "noAuth", label: "Tanpa Autentikasi" },
+  { id: "compatible", label: "Proxy Upstream" },
+  { id: "local", label: "Lokal" },
+  { id: "audio", label: "Audio" },
+  { id: "media", label: "Media" },
+  { id: "freeLLMAPI", label: "FreeLLMAPI" },
+];
+
+const AUDIO_KINDS = new Set(["tts", "stt", "music"]);
+
 export default function ProvidersPage() {
   const [connections, setConnections] = useState([]);
   const [providerNodes, setProviderNodes] = useState([]);
@@ -102,6 +134,12 @@ export default function ProvidersPage() {
   const [testingMode, setTestingMode] = useState(null);
   const [testResults, setTestResults] = useState(null);
   const [statusFilter, setStatusFilter] = useState("all");
+  // Fase B item 10: active category chip ("all" = grouped sections view).
+  const [categoryFilter, setCategoryFilter] = useState("all");
+  // Fase B item 10: FreeLLMAPI provider rollup (distinct providers +
+  // model counts) from GET /api/free-pool/catalog?summary=1 — the full
+  // catalog (~220KB) is too heavy for a chip count.
+  const [freePoolSummary, setFreePoolSummary] = useState(null);
   const notify = useNotificationStore();
   const searchQuery = useHeaderSearchStore((s) => s.query);
   const registerSearch = useHeaderSearchStore((s) => s.register);
@@ -133,6 +171,143 @@ export default function ProvidersPage() {
     registerSearch("Search providers...");
     return () => unregisterSearch();
   }, [registerSearch, unregisterSearch]);
+
+  // Fase B item 10 — category chips with configured/total counts.
+  // "Configured" = provider has >= 1 stored connection (any authType).
+  // Media-only providers live in their own section (grouped view) and are
+  // matched by capability in the flat filtered view.
+  const configuredProviderIds = useMemo(() => {
+    const set = new Set();
+    for (const c of connections) if (c.provider) set.add(c.provider);
+    return set;
+  }, [connections]);
+
+  const visibleCatalog = useMemo(
+    () => catalog.filter((p) => !p.hidden),
+    [catalog],
+  );
+
+  const categoryChips = useMemo(() => {
+    const countSet = (pred) => {
+      let total = 0;
+      let configured = 0;
+      for (const p of visibleCatalog) {
+        if (!pred(p)) continue;
+        total += 1;
+        if (configuredProviderIds.has(p.id)) configured += 1;
+      }
+      return { total, configured };
+    };
+    const compatibleConfigured = providerNodes.filter((n) =>
+      configuredProviderIds.has(n.id),
+    ).length;
+    const freePoolConfigured = (freePoolSummary || []).filter(
+      (p) => p.active > 0,
+    ).length;
+    return CATEGORY_CHIP_DEFS.map((def) => {
+      switch (def.id) {
+        case "all":
+          return {
+            ...def,
+            total: visibleCatalog.length + providerNodes.length,
+            configured:
+              [...configuredProviderIds].filter((id) =>
+                visibleCatalog.some((p) => p.id === id),
+              ).length + compatibleConfigured,
+          };
+        case "oauth":
+        case "apikey":
+        case "freeTier":
+        case "free":
+        case "webCookie":
+          return { ...def, ...countSet((p) => p.category === def.id) };
+        case "noAuth":
+          return { ...def, ...countSet((p) => p.noAuth === true) };
+        case "local":
+          return { ...def, ...countSet((p) => p.isLocal === true) };
+        case "audio":
+          return {
+            ...def,
+            ...countSet((p) =>
+              (p.serviceKinds || []).some((k) => AUDIO_KINDS.has(k)),
+            ),
+          };
+        case "media":
+          return {
+            ...def,
+            ...countSet((p) =>
+              (p.serviceKinds || []).some((k) => k !== "llm"),
+            ),
+          };
+        case "compatible":
+          return {
+            ...def,
+            total: providerNodes.length,
+            configured: compatibleConfigured,
+          };
+        case "freeLLMAPI":
+          return {
+            ...def,
+            total: (freePoolSummary || []).length,
+            configured: freePoolConfigured,
+          };
+        default:
+          return { ...def, total: 0, configured: 0 };
+      }
+    });
+  }, [visibleCatalog, configuredProviderIds, providerNodes, freePoolSummary]);
+
+  // Does a catalog entry belong to the active category chip?
+  const matchesCategory = (info, kind = "registry") => {
+    if (categoryFilter === "all") return true;
+    if (kind === "compatible") return categoryFilter === "compatible";
+    if (kind === "freellmapi") return categoryFilter === "freeLLMAPI";
+    const kinds = info.serviceKinds || ["llm"];
+    switch (categoryFilter) {
+      case "oauth":
+      case "apikey":
+      case "freeTier":
+      case "free":
+      case "webCookie":
+        return info.category === categoryFilter;
+      case "noAuth":
+        return info.noAuth === true;
+      case "local":
+        return info.isLocal === true;
+      case "audio":
+        return kinds.some((k) => AUDIO_KINDS.has(k));
+      case "media":
+        return kinds.some((k) => k !== "llm");
+      default:
+        return true;
+    }
+  };
+
+  // Media-only providers (no llm kind) for the Media section, grouped by
+  // primary kind. LLM providers with a media kind stay in their LLM
+  // section — they are reachable via the Media/Audio chips in flat view.
+  const mediaGroups = useMemo(() => {
+    const groups = new Map();
+    for (const p of visibleCatalog) {
+      const kinds = (p.serviceKinds || []).filter((k) => k !== "llm");
+      if (kinds.length === 0) continue;
+      if ((p.serviceKinds || []).includes("llm")) continue;
+      const primary =
+        MEDIA_SECTION_KIND_ORDER.find((k) => kinds.includes(k)) || kinds[0];
+      if (!groups.has(primary)) groups.set(primary, []);
+      groups.get(primary).push({ ...p, mediaKinds: kinds });
+    }
+    return MEDIA_SECTION_KIND_ORDER.filter((k) => groups.has(k)).map(
+      (kind) => ({ kind, label: MEDIA_KIND_LABELS[kind] || kind, providers: groups.get(kind) }),
+    );
+  }, [visibleCatalog]);
+
+  // FreeLLMAPI providers (from the free-pool snapshot feed, NOT registry
+  // providers) for the FreeLLMAPI section / chip.
+  const freeLLMAPIEntries = useMemo(
+    () => freePoolSummary || [],
+    [freePoolSummary],
+  );
 
   const matchSearch = (name) => {
     if (!searchQuery.trim()) return true;
@@ -169,9 +344,10 @@ export default function ProvidersPage() {
   useEffect(() => {
     const fetchData = async () => {
       try {
-        const [connectionsRes, nodesRes] = await Promise.all([
+        const [connectionsRes, nodesRes, freePoolRes] = await Promise.all([
           fetch("/api/providers"),
           fetch("/api/provider-nodes"),
+          fetch("/api/free-pool/catalog?summary=1"),
           fetchCatalog(),
         ]);
         const connectionsData = await connectionsRes.json();
@@ -179,6 +355,10 @@ export default function ProvidersPage() {
         if (connectionsRes.ok)
           setConnections(connectionsData.connections || []);
         if (nodesRes.ok) setProviderNodes(nodesData.nodes || []);
+        if (freePoolRes.ok) {
+          const fp = await freePoolRes.json();
+          if (Array.isArray(fp.providers)) setFreePoolSummary(fp.providers);
+        }
       } catch (error) {
         console.log("Error fetching data:", error);
       } finally {
@@ -291,7 +471,7 @@ export default function ProvidersPage() {
       apiType: node.apiType,
     }))
     .filter(
-      (p) => matchSearch(p.name) && matchStatus(getProviderStats(p.id, "apikey")),
+      (p) => matchesCategory(null, "compatible") && matchSearch(p.name) && matchStatus(getProviderStats(p.id, "apikey")),
     );
 
   const anthropicCompatibleProviders = providerNodes
@@ -303,7 +483,7 @@ export default function ProvidersPage() {
       textIcon: "AC",
     }))
     .filter(
-      (p) => matchSearch(p.name) && matchStatus(getProviderStats(p.id, "apikey")),
+      (p) => matchesCategory(null, "compatible") && matchSearch(p.name) && matchStatus(getProviderStats(p.id, "apikey")),
     );
 
   // Dual-auth providers (oauth + apikey) store API keys as authType "apikey"
@@ -328,6 +508,7 @@ export default function ProvidersPage() {
     Object.entries(OAUTH_PROVIDERS).filter(
       ([key, info]) =>
         !info.hidden &&
+        matchesCategory(info) &&
         matchSearch(info.name) &&
         matchStatus(getProviderStats(key, dualAuthTypes(info, key)), info.noAuth),
     ),
@@ -337,6 +518,7 @@ export default function ProvidersPage() {
     .filter(
       ([key, info]) =>
         !info.hidden &&
+        matchesCategory(info) &&
         matchSearch(info.name) &&
         matchStatus(getProviderStats(key, dualAuthTypes(info, key)), info.noAuth),
     )
@@ -348,6 +530,7 @@ export default function ProvidersPage() {
     .filter(
       ([key, info]) =>
         !info.hidden &&
+        matchesCategory(info) &&
         matchSearch(info.name) &&
         (info.serviceKinds ?? ["llm"]).includes("llm") &&
         matchStatus(getProviderStats(key, dualAuthTypes(info, key)), info.noAuth),
@@ -368,6 +551,7 @@ export default function ProvidersPage() {
     .filter(
       ([key, info]) =>
         !info.hidden &&
+        matchesCategory(info) &&
         (info.serviceKinds ?? ["llm"]).includes("llm") &&
         matchSearch(info.name) &&
         matchStatus(getProviderStats(key, "apikey"), info.noAuth),
@@ -391,6 +575,7 @@ export default function ProvidersPage() {
     .filter(
       ([key, info]) =>
         !info.hidden &&
+        matchesCategory(info) &&
         (info.serviceKinds ?? ["llm"]).includes("llm") &&
         matchSearch(info.name) &&
         matchStatus(getProviderStats(key, "cookie"), info.noAuth),
@@ -401,6 +586,37 @@ export default function ProvidersPage() {
       if (ca !== cb) return ca - cb;
       return (a.name || "").localeCompare(b.name || "");
     });
+
+  // Flat-view media entries: every catalog entry with a non-llm kind
+  // (incl. LLM providers with a media kind, e.g. gemini image/tts).
+  // Media connections may use any authType, so count across all of them.
+  const mediaFlatEntries = sortItemsByPriority(
+    visibleCatalog
+      .filter(
+        (p) =>
+          matchesCategory(p) &&
+          (p.serviceKinds || []).some((k) => k !== "llm") &&
+          matchSearch(p.name) &&
+          matchStatus(
+            getProviderStats(p.id, ["oauth", "apikey", "api_key", "cookie"]),
+            p.noAuth,
+          ),
+      )
+      .map((p) => ({ ...p, mediaKinds: (p.serviceKinds || []).filter((k) => k !== "llm") })),
+    "apikey",
+  );
+
+  // Flat-view FreeLLMAPI entries: snapshot-feed providers, matched by name.
+  // They have no stored connections — they count as "active" while the
+  // feed reports active models, so the status filter only hides them on
+  // "inactive" / "no connection".
+  const freeLLMAPIEntriesFiltered = matchesCategory(null, "freellmapi")
+    ? freeLLMAPIEntries.filter(
+        (p) =>
+          matchSearch(p.provider) &&
+          (statusFilter === "all" || statusFilter === "active"),
+      )
+    : [];
 
   if (loading) {
     return (
@@ -418,7 +634,24 @@ export default function ProvidersPage() {
     apikeyEntries.length > 0 ||
     webCookieEntries.length > 0 ||
     compatibleProviders.length > 0 ||
-    anthropicCompatibleProviders.length > 0;
+    anthropicCompatibleProviders.length > 0 ||
+    mediaFlatEntries.length > 0 ||
+    freeLLMAPIEntriesFiltered.length > 0;
+
+  // Grouped sections only when no chip filter and no search text; otherwise
+  // a single flat filtered grid (chips + search work together).
+  const isFiltering = categoryFilter !== "all" || !!searchQuery.trim();
+  const activeChip = categoryChips.find((c) => c.id === categoryFilter);
+  const flatTotal =
+    oauthEntries.length +
+    freeEntries.length +
+    freeTierEntries.length +
+    apikeyEntries.length +
+    webCookieEntries.length +
+    compatibleProviders.length +
+    anthropicCompatibleProviders.length +
+    mediaFlatEntries.length +
+    freeLLMAPIEntriesFiltered.length;
 
   return (
     <div className="flex min-w-0 flex-col gap-6 px-1 sm:px-0">
@@ -437,6 +670,36 @@ export default function ProvidersPage() {
         </select>
       </div>
 
+      {/* Fase B item 10 — category chips with configured/total counts.
+          Tap a chip to filter the list; search text narrows it further. */}
+      <div
+        className="flex gap-2 overflow-x-auto pb-1 -mx-1 px-1"
+        role="tablist"
+        aria-label="Filter providers by category"
+      >
+        {categoryChips.map((chip) => {
+          const active = categoryFilter === chip.id;
+          return (
+            <button
+              key={chip.id}
+              role="tab"
+              aria-selected={active}
+              onClick={() => setCategoryFilter(chip.id)}
+              className={`shrink-0 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
+                active
+                  ? "border-primary bg-primary text-white"
+                  : "border-border bg-black/[0.02] text-text-main hover:border-primary/40 hover:bg-primary/5 dark:bg-white/[0.03]"
+              }`}
+            >
+              {chip.label}{" "}
+              <span className={active ? "text-white/80" : "text-text-muted"}>
+                {chip.configured}/{chip.total}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
       {!hasAnyResult && (
         <div className="text-center py-8 border border-dashed border-border rounded-xl">
           <span className="material-symbols-outlined text-[32px] text-text-muted mb-2">
@@ -448,12 +711,134 @@ export default function ProvidersPage() {
         </div>
       )}
 
+      {/* Flat filtered view (chip and/or search active) */}
+      {isFiltering && hasAnyResult && (
+        <div className="flex flex-col gap-4">
+          <div className="flex items-baseline gap-2">
+            <h2 className="text-lg sm:text-xl font-semibold leading-tight">
+              {searchQuery.trim()
+                ? `Hasil pencarian "${searchQuery.trim()}"`
+                : `${activeChip?.label || "Filter"}`}
+            </h2>
+            <span className="text-xs text-text-muted">
+              {flatTotal} provider
+            </span>
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4">
+            {[...compatibleProviders, ...anthropicCompatibleProviders].map(
+              (info) => (
+                <ApiKeyProviderCard
+                  key={info.id}
+                  providerId={info.id}
+                  provider={info}
+                  stats={getProviderStats(info.id, "apikey")}
+                  authType="compatible"
+                  onToggle={(active) =>
+                    handleToggleProvider(info.id, "apikey", active)
+                  }
+                />
+              ),
+            )}
+            {oauthEntries.map(([key, info]) => {
+              const authTypes = dualAuthTypes(info, key);
+              return (
+                <ProviderCard
+                  key={key}
+                  providerId={key}
+                  provider={info}
+                  stats={getProviderStats(key, authTypes)}
+                  authType="oauth"
+                  onToggle={(active) => handleToggleProvider(key, authTypes, active)}
+                />
+              );
+            })}
+            {freeEntries.map(([key, info]) => {
+              const freeAuthTypes = dualAuthTypes(info, key);
+              return (
+                <ProviderCard
+                  key={key}
+                  providerId={key}
+                  provider={info}
+                  stats={getProviderStats(key, freeAuthTypes)}
+                  authType="free"
+                  onToggle={(active) =>
+                    handleToggleProvider(key, freeAuthTypes, active)
+                  }
+                />
+              );
+            })}
+            {freeTierEntries.map(([key, info]) => {
+              const freeAuthTypes = dualAuthTypes(info, key);
+              return (
+                <ApiKeyProviderCard
+                  key={key}
+                  providerId={key}
+                  provider={info}
+                  stats={getProviderStats(key, freeAuthTypes)}
+                  authType={Array.isArray(freeAuthTypes) ? (freeAuthTypes[0] ?? "apikey") : freeAuthTypes}
+                  onToggle={(active) => handleToggleProvider(key, freeAuthTypes, active)}
+                />
+              );
+            })}
+            {apikeyEntries.map(([key, info]) => (
+              <ApiKeyProviderCard
+                key={key}
+                providerId={key}
+                provider={info}
+                stats={getProviderStats(key, "apikey")}
+                authType="apikey"
+                onToggle={(active) => handleToggleProvider(key, "apikey", active)}
+              />
+            ))}
+            {webCookieEntries.map(([key, info]) => (
+              <ApiKeyProviderCard
+                key={key}
+                providerId={key}
+                provider={info}
+                stats={getProviderStats(key, "cookie")}
+                authType="cookie"
+                onToggle={(active) => handleToggleProvider(key, "cookie", active)}
+              />
+            ))}
+            {mediaFlatEntries.map((info) => (
+              <MediaProviderCard
+                key={`media-${info.id}`}
+                provider={info}
+                stats={getProviderStats(info.id, ["oauth", "apikey", "api_key", "cookie"])}
+              />
+            ))}
+          </div>
+          {freeLLMAPIEntriesFiltered.length > 0 && (
+            <div className="flex flex-col gap-2">
+              <h3 className="text-sm font-semibold text-text-muted">
+                FreeLLMAPI — {freeLLMAPIEntriesFiltered.length} provider
+              </h3>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4">
+                {freeLLMAPIEntriesFiltered.map((p) => (
+                  <FreeLLMAPIProviderCard key={`fp-${p.provider}`} entry={p} />
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Grouped sections (no chip filter, no search) */}
+      {!isFiltering && (
+      <>
       {/* Custom Providers (OpenAI/Anthropic Compatible) — dynamic */}
       <div className="flex flex-col gap-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <h2 className="text-lg sm:text-xl font-semibold flex items-center gap-2 leading-tight">
-            Custom Providers (OpenAI/Anthropic Compatible){" "}
-          </h2>
+          <div className="min-w-0">
+            <h2 className="text-lg sm:text-xl font-semibold flex items-center gap-2 leading-tight">
+              Custom Providers (OpenAI/Anthropic Compatible){" "}
+              <span className="text-xs font-normal text-text-muted">
+                {categoryChips.find((c) => c.id === "compatible")?.configured ?? 0}/
+                {categoryChips.find((c) => c.id === "compatible")?.total ?? 0} terkonfigurasi
+              </span>
+            </h2>
+            <p className="text-xs text-text-muted mt-0.5">Endpoint upstream sendiri (OpenAI/Anthropic Compatible) — proxy upstream yang Anda tambahkan manual.</p>
+          </div>
           <div className="grid grid-cols-1 gap-2 sm:flex sm:w-auto">
             <Button
               size="sm"
@@ -504,9 +889,16 @@ export default function ProvidersPage() {
       {oauthEntries.length > 0 && (
       <div className="flex flex-col gap-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <h2 className="text-lg sm:text-xl font-semibold flex items-center gap-2 leading-tight">
-            OAuth Providers
-          </h2>
+          <div className="min-w-0">
+            <h2 className="text-lg sm:text-xl font-semibold flex items-center gap-2 leading-tight">
+              OAuth Providers{" "}
+              <span className="text-xs font-normal text-text-muted">
+                {categoryChips.find((c) => c.id === "oauth")?.configured ?? 0}/
+                {categoryChips.find((c) => c.id === "oauth")?.total ?? 0} terkonfigurasi
+              </span>
+            </h2>
+            <p className="text-xs text-text-muted mt-0.5">Masuk dengan akun penyedia (Google, GitHub, dsb.) — tanpa kunci API manual.</p>
+          </div>
           <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
             <ModelAvailabilityBadge />
             <button
@@ -551,9 +943,18 @@ export default function ProvidersPage() {
       {(freeEntries.length > 0 || freeTierEntries.length > 0) && (
       <div className="flex flex-col gap-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <h2 className="text-lg sm:text-xl font-semibold flex items-center gap-2 leading-tight">
-            Free Tier Providers
-          </h2>
+          <div className="min-w-0">
+            <h2 className="text-lg sm:text-xl font-semibold flex items-center gap-2 leading-tight">
+              Free Tier Providers{" "}
+              <span className="text-xs font-normal text-text-muted">
+                {(categoryChips.find((c) => c.id === "freeTier")?.configured ?? 0) +
+                  (categoryChips.find((c) => c.id === "free")?.configured ?? 0)}/
+                {(categoryChips.find((c) => c.id === "freeTier")?.total ?? 0) +
+                  (categoryChips.find((c) => c.id === "free")?.total ?? 0)} terkonfigurasi
+              </span>
+            </h2>
+            <p className="text-xs text-text-muted mt-0.5">Penyedia dengan paket gratis (kuota bulanan/harian) — termasuk yang bisa dipakai tanpa kunci maupun login.</p>
+          </div>
           <button
             onClick={() => handleBatchTest("free")}
             disabled={!!testingMode}
@@ -612,9 +1013,16 @@ export default function ProvidersPage() {
       {apikeyEntries.length > 0 && (
       <div className="flex flex-col gap-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <h2 className="text-lg sm:text-xl font-semibold flex items-center gap-2 leading-tight">
-            API Key Providers{" "}
-          </h2>
+          <div className="min-w-0">
+            <h2 className="text-lg sm:text-xl font-semibold flex items-center gap-2 leading-tight">
+              API Key Providers{" "}
+              <span className="text-xs font-normal text-text-muted">
+                {categoryChips.find((c) => c.id === "apikey")?.configured ?? 0}/
+                {categoryChips.find((c) => c.id === "apikey")?.total ?? 0} terkonfigurasi
+              </span>
+            </h2>
+            <p className="text-xs text-text-muted mt-0.5">Tambah kunci API sekali; router merutekan, mencoba ulang, dan membatasi laju atas nama Anda.</p>
+          </div>
           <button
             onClick={() => handleBatchTest("apikey")}
             disabled={!!testingMode}
@@ -666,6 +1074,65 @@ export default function ProvidersPage() {
           </button>
         )}
       </div>
+      )}
+
+      {/* Media — providers without an LLM kind (image/video/audio/...).
+          They live on their own media pages; cards link there. LLM
+          providers with a media kind are reachable via the Media/Audio
+          chips in the filtered view. */}
+      {mediaGroups.length > 0 && (
+      <div className="flex flex-col gap-4">
+        <div className="min-w-0">
+          <h2 className="text-lg sm:text-xl font-semibold flex items-center gap-2 leading-tight">
+            Media{" "}
+            <span className="text-xs font-normal text-text-muted">
+              {categoryChips.find((c) => c.id === "media")?.configured ?? 0}/
+              {categoryChips.find((c) => c.id === "media")?.total ?? 0} terkonfigurasi
+            </span>
+          </h2>
+          <p className="text-xs text-text-muted mt-0.5">Provider gambar, video, audio, dan pencarian — tanpa model chat. Ketuk kartu untuk membuka halaman medianya.</p>
+        </div>
+        {mediaGroups.map((group) => (
+          <div key={group.kind} className="flex flex-col gap-2">
+            <h3 className="text-sm font-semibold text-text-muted">
+              {group.label} ({group.providers.length})
+            </h3>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4">
+              {group.providers.map((info) => (
+                <MediaProviderCard
+                  key={`${group.kind}-${info.id}`}
+                  provider={info}
+                  stats={getProviderStats(info.id, ["oauth", "apikey", "api_key", "cookie"])}
+                />
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+      )}
+
+      {/* FreeLLMAPI — snapshot-feed providers from the Free Pool (NOT
+          registry providers). Rows link to the Free Pool page. */}
+      {freeLLMAPIEntries.length > 0 && (
+      <div className="flex flex-col gap-4">
+        <div className="min-w-0">
+          <h2 className="text-lg sm:text-xl font-semibold flex items-center gap-2 leading-tight">
+            FreeLLMAPI{" "}
+            <span className="text-xs font-normal text-text-muted">
+              {categoryChips.find((c) => c.id === "freeLLMAPI")?.configured ?? 0}/
+              {categoryChips.find((c) => c.id === "freeLLMAPI")?.total ?? 0} provider aktif
+            </span>
+          </h2>
+          <p className="text-xs text-text-muted mt-0.5">Model gratis dari feed snapshot FreeLLMAPI — dipakai sebagai satu pool (combo auto/free). Bukan provider registry; kelola di halaman Free Pool.</p>
+        </div>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4">
+          {freeLLMAPIEntries.map((p) => (
+            <FreeLLMAPIProviderCard key={`fp-${p.provider}`} entry={p} />
+          ))}
+        </div>
+      </div>
+      )}
+      </>
       )}
 
       <AddCompatibleModal
@@ -965,6 +1432,124 @@ ApiKeyProviderCard.propTypes = {
   }).isRequired,
   authType: PropTypes.string,
   onToggle: PropTypes.func,
+};
+
+// Fase B item 10 — media provider card. Links to the provider's media
+// page (/dashboard/media-providers/{kind}/{id}) instead of the LLM detail
+// page. Shows every non-llm kind as a badge.
+function MediaProviderCard({ provider, stats }) {
+  const { connected, error, errorCode, errorTime, allDisabled } = stats;
+  const kinds = provider.mediaKinds || (provider.serviceKinds || []).filter((k) => k !== "llm");
+  const primaryKind = kinds[0] || "image";
+  return (
+    <Link href={`/dashboard/media-providers/${primaryKind}/${provider.id}`} className="group min-w-0">
+      <Card
+        padding="xs"
+        className={`h-full hover:bg-black/[0.01] dark:hover:bg-white/[0.01] transition-colors cursor-pointer ${allDisabled ? "opacity-50" : ""}`}
+      >
+        <div className="flex min-w-0 items-center justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-3">
+            <div
+              className="size-8 shrink-0 rounded-lg flex items-center justify-center"
+              style={{
+                backgroundColor: `${provider.color?.length > 7 ? provider.color : provider.color + "15"}`,
+              }}
+            >
+              <ProviderIcon
+                src={`/providers/${provider.id}.png`}
+                alt={provider.name}
+                size={30}
+                className="object-contain rounded-lg max-w-[32px] max-h-[32px]"
+                fallbackText={
+                  provider.textIcon || provider.id.slice(0, 2).toUpperCase()
+                }
+                fallbackColor={provider.color}
+              />
+            </div>
+            <div className="min-w-0">
+              <h3 className="truncate font-semibold">{provider.name}</h3>
+              <div className="flex min-w-0 items-center gap-1.5 text-xs flex-wrap">
+                {allDisabled ? (
+                  <Badge variant="default" size="sm">Disabled</Badge>
+                ) : (
+                  <>
+                    {getStatusDisplay(connected, error, errorCode)}
+                    {errorTime && (
+                      <span className="text-text-muted">{errorTime}</span>
+                    )}
+                  </>
+                )}
+                {kinds.map((k) => (
+                  <Badge key={k} variant="default" size="sm">
+                    {MEDIA_KIND_LABELS[k] || k}
+                  </Badge>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      </Card>
+    </Link>
+  );
+}
+
+MediaProviderCard.propTypes = {
+  provider: PropTypes.shape({
+    id: PropTypes.string.isRequired,
+    name: PropTypes.string.isRequired,
+    color: PropTypes.string,
+    textIcon: PropTypes.string,
+    serviceKinds: PropTypes.arrayOf(PropTypes.string),
+    mediaKinds: PropTypes.arrayOf(PropTypes.string),
+  }).isRequired,
+  stats: PropTypes.shape({
+    connected: PropTypes.number,
+    error: PropTypes.number,
+    errorCode: PropTypes.string,
+    errorTime: PropTypes.string,
+  }).isRequired,
+};
+
+// Fase B item 10 — FreeLLMAPI provider row. NOT a registry provider:
+// no detail page, no stored connection — it is a snapshot-feed source
+// for the Free Pool (combo auto/free). Links to the Free Pool page.
+function FreeLLMAPIProviderCard({ entry }) {
+  return (
+    <Link href="/dashboard/free-pool" className="group min-w-0">
+      <Card
+        padding="xs"
+        className="h-full hover:bg-black/[0.01] dark:hover:bg-white/[0.01] transition-colors cursor-pointer"
+      >
+        <div className="flex min-w-0 items-center gap-3">
+          <div className="size-8 shrink-0 rounded-lg flex items-center justify-center bg-[#FFD166]/15">
+            <span className="text-xs font-bold text-[#B7791F] dark:text-[#FFD166]">
+              {entry.provider.slice(0, 2).toUpperCase()}
+            </span>
+          </div>
+          <div className="min-w-0">
+            <h3 className="truncate font-semibold">{entry.provider}</h3>
+            <div className="flex min-w-0 items-center gap-1.5 text-xs flex-wrap">
+              <Badge variant="success" size="sm" dot>
+                {entry.active} model aktif
+              </Badge>
+              <span className="text-text-muted">
+                {entry.routable} routable / {entry.total} total
+              </span>
+            </div>
+          </div>
+        </div>
+      </Card>
+    </Link>
+  );
+}
+
+FreeLLMAPIProviderCard.propTypes = {
+  entry: PropTypes.shape({
+    provider: PropTypes.string.isRequired,
+    total: PropTypes.number,
+    active: PropTypes.number,
+    routable: PropTypes.number,
+  }).isRequired,
 };
 
 function ProviderTestResultsView({ results }) {
