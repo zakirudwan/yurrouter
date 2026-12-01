@@ -37,7 +37,7 @@ const PUBLIC_API_PATHS = [
 // Keep root-level rewrites here too: middleware runs before Next.js rewrites.
 const PUBLIC_PREFIXES = ["/v1", "/v1beta", "/api/v1", "/api/v1beta", "/codex", "/responses"];
 
-// YurRouter Fase 10 — mode publik (deploy Altare).
+// YurRouter Fase 10 — mode publik.
 //
 // YUR_PUBLIC_MODE=1 berarti instance ini duduk di belakang reverse proxy
 // publik (Caddy, :26085) dan HANYA melayani API LLM. Caddy menandai tiap

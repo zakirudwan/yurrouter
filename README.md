@@ -111,7 +111,7 @@ Untuk Claude Code, OpenCode, Codex, Gemini CLI, dan tool lainnya, atur base URL 
 
 ### Deploy ke publik
 
-Lihat [docs/deploy-altare.md](docs/deploy-altare.md) untuk panduan deploy publik lengkap: Caddy dengan TLS, systemd, mode publik, dan cara memastikan dashboard tidak terekspos.
+Jalankan di server mana pun dengan perintah install di atas — dashboard jalan di `http://localhost:20129`. Untuk akses dari luar, pakai SSH tunnel, atau aktifkan mode publik (dashboard tidak terekspos ke publik tanpa header khusus).
 
 ### Catatan keamanan
 
@@ -210,7 +210,7 @@ For Claude Code, OpenCode, Codex, Gemini CLI and other tools, set the base URL t
 
 ### Deploy it publicly
 
-See [docs/deploy-altare.md](docs/deploy-altare.md) for a full public deployment: Caddy with TLS, systemd, public mode, and how to verify the dashboard is not exposed.
+Run it on any server with the install command above — the dashboard runs on `http://localhost:20129`. For outside access, use an SSH tunnel, or enable public mode (the dashboard is not exposed to the public without a special header).
 
 ### Security notes
 
