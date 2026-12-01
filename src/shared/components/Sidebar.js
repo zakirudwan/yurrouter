@@ -7,6 +7,7 @@ import { usePathname } from "next/navigation";
 import { cn } from "@/shared/utils/cn";
 import { APP_CONFIG, UPDATER_CONFIG } from "@/shared/constants/config";
 import { MEDIA_PROVIDER_KINDS } from "@/shared/constants/providerMeta";
+import { navColor, withAlpha } from "@/shared/constants/sweetTheme";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
 import useSettingsStore from "@/store/settingsStore";
 import Button from "./Button";
@@ -44,6 +45,42 @@ const systemItems = [
   { href: "/dashboard/proxy-pools", label: "Proxy Pools", icon: "lan" },
   { href: "/dashboard/skills", label: "Skills", icon: "extension" },
 ];
+
+// Fase A (item 2) — chip ikon berwarna per item (palet manis).
+// Aktif: chip warna solid + ikon putih, baris tint warna item.
+// Non-aktif: chip tint 14% + ikon berwarna, label redup.
+function SidebarIcon({ icon, href, active, size = 18 }) {
+  const color = navColor(href);
+  return (
+    <span
+      className="flex size-7 shrink-0 items-center justify-center rounded-lg transition-colors"
+      style={active ? { backgroundColor: color, color: "#fff" } : { backgroundColor: withAlpha(color, 0.14), color }}
+    >
+      <span className={cn("material-symbols-outlined", active && "fill-1")} style={{ fontSize: size }}>
+        {icon}
+      </span>
+    </span>
+  );
+}
+
+SidebarIcon.propTypes = {
+  icon: PropTypes.string.isRequired,
+  href: PropTypes.string.isRequired,
+  active: PropTypes.bool,
+  size: PropTypes.number,
+};
+
+// Baris nav: aktif = tint warna item + label tegas; non-aktif = redup.
+function navRowClass(active) {
+  return cn(
+    "flex items-center gap-3 px-3 py-1 rounded-lg transition-all group",
+    active ? "text-text-main" : "text-text-muted hover:bg-surface-2 hover:text-text-main"
+  );
+}
+
+function navRowStyle(href, active) {
+  return active ? { backgroundColor: withAlpha(navColor(href), 0.1) } : undefined;
+}
 
 export default function Sidebar({ onClose }) {
   const pathname = usePathname();
@@ -170,21 +207,10 @@ export default function Sidebar({ onClose }) {
               key={item.href}
               href={item.href}
               onClick={onClose}
-              className={cn(
-                "flex items-center gap-3 px-3 py-1 rounded-lg transition-all group",
-                isActive(item.href)
-                  ? "bg-primary/10 text-primary"
-                  : "text-text-muted hover:bg-surface-2 hover:text-text-main"
-              )}
+              className={navRowClass(isActive(item.href))}
+              style={navRowStyle(item.href, isActive(item.href))}
             >
-              <span
-                className={cn(
-                  "material-symbols-outlined text-[18px]",
-                  isActive(item.href) ? "fill-1" : "group-hover:text-primary transition-colors"
-                )}
-              >
-                {item.icon}
-              </span>
+              <SidebarIcon icon={item.icon} href={item.href} active={isActive(item.href)} />
               <span className="text-[13px] font-medium">{item.label}</span>
             </Link>
           ))}
@@ -198,14 +224,10 @@ export default function Sidebar({ onClose }) {
             {/* Media Providers accordion */}
             <button
               onClick={() => setMediaOpen((v) => !v)}
-              className={cn(
-                "w-full flex items-center gap-3 px-3 py-1 rounded-lg transition-all group",
-                pathname.startsWith("/dashboard/media-providers")
-                  ? "bg-primary/10 text-primary"
-                  : "text-text-muted hover:bg-surface-2 hover:text-text-main"
-              )}
+              className={cn(navRowClass(pathname.startsWith("/dashboard/media-providers")), "w-full")}
+              style={navRowStyle("/dashboard/media-providers", pathname.startsWith("/dashboard/media-providers"))}
             >
-              <span className="material-symbols-outlined text-[18px]">perm_media</span>
+              <SidebarIcon icon="perm_media" href="/dashboard/media-providers" active={pathname.startsWith("/dashboard/media-providers")} />
               <span className="text-[13px] font-medium flex-1 text-left">Media Providers</span>
               <span className="material-symbols-outlined text-[14px] transition-transform" style={{ transform: mediaOpen ? "rotate(180deg)" : "rotate(0deg)" }}>
                 expand_more
@@ -251,21 +273,10 @@ export default function Sidebar({ onClose }) {
                 key={item.href}
                 href={item.href}
                 onClick={onClose}
-                className={cn(
-                  "flex items-center gap-3 px-3 py-1 rounded-lg transition-all group",
-                  isActive(item.href)
-                    ? "bg-primary/10 text-primary"
-                    : "text-text-muted hover:bg-surface-2 hover:text-text-main"
-                )}
+                className={navRowClass(isActive(item.href))}
+                style={navRowStyle(item.href, isActive(item.href))}
               >
-                <span
-                  className={cn(
-                    "material-symbols-outlined text-[18px]",
-                    isActive(item.href) ? "fill-1" : "group-hover:text-primary transition-colors"
-                  )}
-                >
-                  {item.icon}
-                </span>
+                <SidebarIcon icon={item.icon} href={item.href} active={isActive(item.href)} />
                 <span className="text-[13px] font-medium">{item.label}</span>
               </Link>
             ))}
@@ -278,21 +289,10 @@ export default function Sidebar({ onClose }) {
                   key={item.href}
                   href={item.href}
                   onClick={onClose}
-                  className={cn(
-                    "flex items-center gap-3 px-3 py-1 rounded-lg transition-all group",
-                    isActive(item.href)
-                      ? "bg-primary/10 text-primary"
-                      : "text-text-muted hover:bg-surface-2 hover:text-text-main"
-                  )}
+                  className={navRowClass(isActive(item.href))}
+                  style={navRowStyle(item.href, isActive(item.href))}
                 >
-                  <span
-                    className={cn(
-                      "material-symbols-outlined text-[18px]",
-                      isActive(item.href) ? "fill-1" : "group-hover:text-primary transition-colors"
-                    )}
-                  >
-                    {item.icon}
-                  </span>
+                  <SidebarIcon icon={item.icon} href={item.href} active={isActive(item.href)} />
                   <span className="text-[13px] font-medium">{item.label}</span>
                 </Link>
               ) : null;
@@ -302,21 +302,10 @@ export default function Sidebar({ onClose }) {
             <Link
               href="/dashboard/profile"
               onClick={onClose}
-              className={cn(
-                "flex items-center gap-3 px-3 py-1 rounded-lg transition-all group",
-                isActive("/dashboard/profile")
-                  ? "bg-primary/10 text-primary"
-                  : "text-text-muted hover:bg-surface-2 hover:text-text-main"
-              )}
+              className={navRowClass(isActive("/dashboard/profile"))}
+              style={navRowStyle("/dashboard/profile", isActive("/dashboard/profile"))}
             >
-              <span
-                className={cn(
-                  "material-symbols-outlined text-[18px]",
-                  isActive("/dashboard/profile") ? "fill-1" : "group-hover:text-primary transition-colors"
-                )}
-              >
-                settings
-              </span>
+              <SidebarIcon icon="settings" href="/dashboard/profile" active={isActive("/dashboard/profile")} />
               <span className="text-[13px] font-medium">Settings</span>
             </Link>
           </div>
