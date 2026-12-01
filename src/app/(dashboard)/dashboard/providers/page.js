@@ -140,6 +140,10 @@ export default function ProvidersPage() {
   // model counts) from GET /api/free-pool/catalog?summary=1 — the full
   // catalog (~220KB) is too heavy for a chip count.
   const [freePoolSummary, setFreePoolSummary] = useState(null);
+  // Fase B item 13: provider ids whose MODEL list matches the search
+  // query (server-side, GET /api/providers/search-by-model). null = no
+  // model search in effect (query too short / cleared).
+  const [modelMatchIds, setModelMatchIds] = useState(null);
   const notify = useNotificationStore();
   const searchQuery = useHeaderSearchStore((s) => s.query);
   const registerSearch = useHeaderSearchStore((s) => s.register);
@@ -309,11 +313,40 @@ export default function ProvidersPage() {
     [freePoolSummary],
   );
 
-  const matchSearch = (name) => {
+  const matchSearch = (name, providerId) => {
     if (!searchQuery.trim()) return true;
-    if (!name) return false;
-    return name.toLowerCase().includes(searchQuery.trim().toLowerCase());
+    const q = searchQuery.trim().toLowerCase();
+    if (name && name.toLowerCase().includes(q)) return true;
+    // Fase B item 13: also match when the query hits a model name.
+    if (providerId && modelMatchIds && modelMatchIds.has(providerId)) return true;
+    return false;
   };
+
+  // Fase B item 13 — debounced server-side model search. The static
+  // model lists live server-side only (never bundled to the client).
+  useEffect(() => {
+    const q = searchQuery.trim();
+    if (q.length < 2) {
+      setModelMatchIds(null);
+      return undefined;
+    }
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      try {
+        const res = await fetch(`/api/providers/search-by-model?q=${encodeURIComponent(q)}`);
+        const data = await res.json();
+        if (cancelled || !res.ok) return;
+        const ids = new Set((data.providers || []).map((p) => p.id));
+        setModelMatchIds(ids);
+      } catch {
+        if (!cancelled) setModelMatchIds(new Set());
+      }
+    }, 300);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [searchQuery]);
 
   const sortByPriority = (entries, authType) =>
     [...entries].sort(([ka, a], [kb, b]) => {
@@ -471,7 +504,7 @@ export default function ProvidersPage() {
       apiType: node.apiType,
     }))
     .filter(
-      (p) => matchesCategory(null, "compatible") && matchSearch(p.name) && matchStatus(getProviderStats(p.id, "apikey")),
+      (p) => matchesCategory(null, "compatible") && matchSearch(p.name, p.id) && matchStatus(getProviderStats(p.id, "apikey")),
     );
 
   const anthropicCompatibleProviders = providerNodes
@@ -483,7 +516,7 @@ export default function ProvidersPage() {
       textIcon: "AC",
     }))
     .filter(
-      (p) => matchesCategory(null, "compatible") && matchSearch(p.name) && matchStatus(getProviderStats(p.id, "apikey")),
+      (p) => matchesCategory(null, "compatible") && matchSearch(p.name, p.id) && matchStatus(getProviderStats(p.id, "apikey")),
     );
 
   // Dual-auth providers (oauth + apikey) store API keys as authType "apikey"
@@ -509,7 +542,7 @@ export default function ProvidersPage() {
       ([key, info]) =>
         !info.hidden &&
         matchesCategory(info) &&
-        matchSearch(info.name) &&
+        matchSearch(info.name, key) &&
         matchStatus(getProviderStats(key, dualAuthTypes(info, key)), info.noAuth),
     ),
     "oauth",
@@ -519,7 +552,7 @@ export default function ProvidersPage() {
       ([key, info]) =>
         !info.hidden &&
         matchesCategory(info) &&
-        matchSearch(info.name) &&
+        matchSearch(info.name, key) &&
         matchStatus(getProviderStats(key, dualAuthTypes(info, key)), info.noAuth),
     )
     .sort(([, a], [, b]) => (b.noAuth ? 1 : 0) - (a.noAuth ? 1 : 0));
@@ -531,7 +564,7 @@ export default function ProvidersPage() {
       ([key, info]) =>
         !info.hidden &&
         matchesCategory(info) &&
-        matchSearch(info.name) &&
+        matchSearch(info.name, key) &&
         (info.serviceKinds ?? ["llm"]).includes("llm") &&
         matchStatus(getProviderStats(key, dualAuthTypes(info, key)), info.noAuth),
     )
@@ -553,7 +586,7 @@ export default function ProvidersPage() {
         !info.hidden &&
         matchesCategory(info) &&
         (info.serviceKinds ?? ["llm"]).includes("llm") &&
-        matchSearch(info.name) &&
+        matchSearch(info.name, key) &&
         matchStatus(getProviderStats(key, "apikey"), info.noAuth),
     )
     .sort(([ka, a], [kb, b]) => {
@@ -577,7 +610,7 @@ export default function ProvidersPage() {
         !info.hidden &&
         matchesCategory(info) &&
         (info.serviceKinds ?? ["llm"]).includes("llm") &&
-        matchSearch(info.name) &&
+        matchSearch(info.name, key) &&
         matchStatus(getProviderStats(key, "cookie"), info.noAuth),
     )
     .sort(([ka, a], [kb, b]) => {
@@ -596,7 +629,7 @@ export default function ProvidersPage() {
         (p) =>
           matchesCategory(p) &&
           (p.serviceKinds || []).some((k) => k !== "llm") &&
-          matchSearch(p.name) &&
+          matchSearch(p.name, p.id) &&
           matchStatus(
             getProviderStats(p.id, ["oauth", "apikey", "api_key", "cookie"]),
             p.noAuth,
@@ -613,7 +646,7 @@ export default function ProvidersPage() {
   const freeLLMAPIEntriesFiltered = matchesCategory(null, "freellmapi")
     ? freeLLMAPIEntries.filter(
         (p) =>
-          matchSearch(p.provider) &&
+          matchSearch(p.provider, p.provider) &&
           (statusFilter === "all" || statusFilter === "active"),
       )
     : [];
@@ -724,6 +757,11 @@ export default function ProvidersPage() {
               {flatTotal} provider
             </span>
           </div>
+          {searchQuery.trim() && modelMatchIds && modelMatchIds.size > 0 && (
+            <p className="text-xs text-text-muted -mt-2">
+              Termasuk {modelMatchIds.size} provider yang cocok lewat nama model (pencarian server-side).
+            </p>
+          )}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4">
             {[...compatibleProviders, ...anthropicCompatibleProviders].map(
               (info) => (
