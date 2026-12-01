@@ -25,8 +25,19 @@ import StatusAlert from "./components/StatusAlert";
 import Tooltip from "./components/Tooltip";
 import SecurityWarning from "./components/SecurityWarning";
 import KeyAccessControls from "./components/KeyAccessControls";
+import KeyRoutingRules from "./components/KeyRoutingRules";
 export default function APIPageClient({ machineId }) {
   const [keys, setKeys] = useState([]);
+  // Fase C (item 28+30): templat aturan key (dipakai KeyRoutingRules).
+  const [keyTemplates, setKeyTemplates] = useState([]);
+  const loadKeyTemplates = useCallback(async () => {
+    try {
+      const res = await fetch("/api/key-templates");
+      if (res.ok) setKeyTemplates((await res.json()).templates || []);
+    } catch (error) {
+      console.log("Error loading key templates:", error);
+    }
+  }, []);
   const [loading, setLoading] = useState(true);
   const [showAddModal, setShowAddModal] = useState(false);
   const [newKeyName, setNewKeyName] = useState("");
@@ -94,6 +105,9 @@ export default function APIPageClient({ machineId }) {
   }, []);
 
   const { copied, copy } = useCopyToClipboard();
+
+  // Fase C (item 28+30): muat templat aturan key saat halaman dibuka.
+  useEffect(() => { loadKeyTemplates(); }, [loadKeyTemplates]);
 
   // Security gate: block remote exposure while dashboard uses default password or login is off.
   const isLoginUnsafe = !requireLogin || !hasPassword;
@@ -704,6 +718,13 @@ export default function APIPageClient({ machineId }) {
     }
   };
 
+  // Fase C (item 28+30): terapkan perubahan aturan key (grup/templat/rules)
+  // yang dikembalikan server ke state lokal.
+  const handleUpdateKeyRules = (updatedKey) => {
+    if (!updatedKey) return;
+    setKeys(prev => prev.map(k => k.id === updatedKey.id ? { ...k, keyGroup: updatedKey.keyGroup, keyTemplate: updatedKey.keyTemplate, routingRules: updatedKey.routingRules } : k));
+  };
+
   const maskKey = (fullKey) => {
     if (!fullKey || fullKey.length <= 10) return fullKey || "";
     return fullKey.slice(0, 6) + "•".repeat(fullKey.length - 10) + fullKey.slice(-4);
@@ -1080,6 +1101,12 @@ export default function APIPageClient({ machineId }) {
                         handleUpdateKeyAccess(key.id, { restricted: true, allow: key.access?.allow || [] });
                       }
                     })}
+                  />
+                  <KeyRoutingRules
+                    apiKey={key}
+                    templates={keyTemplates}
+                    onTemplatesChange={loadKeyTemplates}
+                    onUpdate={handleUpdateKeyRules}
                   />
                 </div>
                 <div className="flex items-center gap-2 shrink-0 pt-0.5">

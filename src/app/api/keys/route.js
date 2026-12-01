@@ -19,7 +19,7 @@ export async function GET() {
 export async function POST(request) {
   try {
     const body = await request.json();
-    const { name } = body;
+    const { name, keyGroup, keyTemplate, routingRules } = body;
 
     if (!name) {
       return NextResponse.json({ error: "Name is required" }, { status: 400 });
@@ -28,6 +28,32 @@ export async function POST(request) {
     // Always get machineId from server
     const machineId = await getConsistentMachineId();
     const apiKey = await createApiKey(name, machineId);
+
+    // Fase C (item 28+30): grup / templat / aturan opsional saat membuat key.
+    const patch = {};
+    if (keyGroup !== undefined && keyGroup !== null) {
+      if (typeof keyGroup !== "string" || !keyGroup.trim()) {
+        return NextResponse.json({ error: "keyGroup harus berupa string" }, { status: 400 });
+      }
+      patch.keyGroup = keyGroup.trim();
+    }
+    if (keyTemplate !== undefined && keyTemplate !== null && keyTemplate !== "") {
+      const { getKeyTemplateByName } = await import("@/lib/db/repos/keyTemplatesRepo.js");
+      if (!(await getKeyTemplateByName(keyTemplate))) {
+        return NextResponse.json({ error: `templat "${keyTemplate}" tidak ada` }, { status: 404 });
+      }
+      patch.keyTemplate = keyTemplate;
+    }
+    if (routingRules !== undefined && routingRules !== null) {
+      const { validateRoutingRules } = await import("@/lib/yur/keyRules.js");
+      const checked = validateRoutingRules(routingRules);
+      if (!checked.ok) return NextResponse.json({ error: checked.error }, { status: 400 });
+      patch.routingRules = checked.value;
+    }
+    if (Object.keys(patch).length) {
+      const { updateApiKey } = await import("@/lib/localDb");
+      await updateApiKey(apiKey.id, patch);
+    }
 
     return NextResponse.json({
       key: apiKey.key,

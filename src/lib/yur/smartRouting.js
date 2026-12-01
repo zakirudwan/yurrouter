@@ -154,12 +154,23 @@ export async function classifySmartRequest({ body, sessionId = null, headers = {
     manualOverride = true;
     reasons.push(`override header X-YurRouter-Power: ${headerPower} → ${TIER_LABEL[tier]}`);
   }
-  // Default per API key (dashboard).
-  const keyTier = cfg.keyDefaultTier?.[apiKeyHash];
+  // Fase C (item 28+30): aturan routing key (templat + routingRules,
+  // flag keyRoutingRulesEnabled). Dibaca SEBELUM default legacy supaya
+  // defaultTier aturan menang atas config lama.
+  let keyRules = null;
+  if (cfg.keyRoutingRulesEnabled === true) {
+    try {
+      const { getKeyRulesByHash } = await import("./keyRules.js");
+      const eff = await getKeyRulesByHash(apiKeyHash);
+      keyRules = eff.rules;
+    } catch { /* aturan gagal dibaca = pakai config lama */ }
+  }
+  // Default per API key (dashboard). Aturan menang atas config lama.
+  const keyTier = keyRules?.defaultTier || cfg.keyDefaultTier?.[apiKeyHash];
   if (["light", "medium", "heavy"].includes(keyTier) && !headerTier && !Number.isFinite(headerPower)) {
     tier = keyTier;
     manualOverride = true;
-    reasons.push(`default tingkat key ini: ${TIER_LABEL[tier]}`);
+    reasons.push(`default tingkat key ini: ${TIER_LABEL[tier]}${keyRules?.defaultTier ? " (aturan key)" : ""}`);
   }
   // Stickiness sesi: naik gampang, turun susah (hysteresis).
   const pin = getSessionPin(sessionId);
@@ -201,6 +212,20 @@ export async function classifySmartRequest({ body, sessionId = null, headers = {
     }
   }
 
+  // Fase C (item 28+30): allowTiers aturan key membatasi tingkat AKHIR —
+  // setelah judge (aturan key tidak boleh diakali judge), sebelum tangga
+  // dibangun. Turun ke tingkat terdekat yang diizinkan; bila semua
+  // tingkat yang diizinkan LEBIH TINGGI dari yang dipilih, naik ke
+  // terendah yang diizinkan.
+  if (keyRules?.allowTiers?.length && !keyRules.allowTiers.includes(tier)) {
+    const order = ["light", "medium", "heavy"];
+    const below = order.filter((t) => keyRules.allowTiers.includes(t) && order.indexOf(t) < order.indexOf(tier));
+    const above = order.filter((t) => keyRules.allowTiers.includes(t) && order.indexOf(t) > order.indexOf(tier));
+    const next = below.length ? below[below.length - 1] : above[0];
+    reasons.push(`aturan key membatasi tingkat ke [${keyRules.allowTiers.join(", ")}] — ${TIER_LABEL[tier]} → ${TIER_LABEL[next]}`);
+    tier = next;
+  }
+
   // Kebutuhan capability: endpoint + header + keyword/intent.
   const media = detectMediaNeeds({ endpoint, body, headers });
   const requiredCaps = ["chat"];
@@ -225,8 +250,14 @@ export async function classifySmartRequest({ body, sessionId = null, headers = {
   if (constraints.needsJson) reasons.push("constraint keras: butuh JSON mode");
   if (constraints.estPromptTokens > 0) reasons.push(`constraint keras: konteks ~${constraints.estPromptTokens} token prompt`);
 
-  const keyMaxPower = cfg.keyMaxPower?.[apiKeyHash] ?? null;
-  if (keyMaxPower !== null) reasons.push(`batas power key ini: maks ${keyMaxPower}`);
+  // Batas power per key: config lama + aturan key (flag menyala) —
+  // yang paling ketat yang menang.
+  const cfgMaxPower = cfg.keyMaxPower?.[apiKeyHash] ?? null;
+  const ruleMaxPower = keyRules?.maxPower ?? null;
+  const keyMaxPower = [cfgMaxPower, ruleMaxPower].filter((p) => p !== null).length
+    ? Math.min(...[cfgMaxPower, ruleMaxPower].filter((p) => p !== null))
+    : null;
+  if (keyMaxPower !== null) reasons.push(`batas power key ini: maks ${keyMaxPower}${ruleMaxPower !== null ? " (aturan key)" : ""}`);
 
   const capResolver = async (provider, model) => {
     const caps = await resolveCapabilities(provider, model);

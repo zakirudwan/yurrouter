@@ -35,7 +35,14 @@ export {
 // API keys
 export {
   getApiKeys, getApiKeyById, getApiKeyByKey, createApiKey, updateApiKey, deleteApiKey, validateApiKey,
+  findApiKeyByHash,
 } from "./repos/apiKeysRepo.js";
+
+// Key templates (Fase C item 28+30)
+export {
+  listKeyTemplates, getKeyTemplateByName, getKeyTemplateById,
+  createKeyTemplate, updateKeyTemplate, deleteKeyTemplate,
+} from "./repos/keyTemplatesRepo.js";
 
 // Combos
 export {

@@ -22,7 +22,7 @@ export async function PUT(request, { params }) {
   try {
     const { id } = await params;
     const body = await request.json();
-    const { isActive, access } = body;
+    const { isActive, access, keyGroup, keyTemplate, routingRules } = body;
 
     const existing = await getApiKeyById(id);
     if (!existing) {
@@ -35,6 +35,34 @@ export async function PUT(request, { params }) {
       const checked = validateKeyAccessInput(access);
       if (!checked.ok) return NextResponse.json({ error: checked.error }, { status: 400 });
       updateData.access = checked.value;
+    }
+    // Fase C (item 28+30): grup / templat / aturan routing per key.
+    // routingRules === null = hapus aturan key. keyTemplate "" = lepas templat.
+    // Templat harus sudah ada (validasi 404) — jangan buat diam-diam.
+    if (keyGroup !== undefined) {
+      if (keyGroup !== null && (typeof keyGroup !== "string" || !keyGroup.trim())) {
+        return NextResponse.json({ error: "keyGroup harus berupa string atau null" }, { status: 400 });
+      }
+      updateData.keyGroup = keyGroup === null ? null : keyGroup.trim();
+    }
+    if (keyTemplate !== undefined) {
+      if (keyTemplate !== null && keyTemplate !== "" && typeof keyTemplate !== "string") {
+        return NextResponse.json({ error: "keyTemplate harus berupa string atau null" }, { status: 400 });
+      }
+      const name = keyTemplate === "" ? null : keyTemplate;
+      if (name) {
+        const { getKeyTemplateByName } = await import("@/lib/db/repos/keyTemplatesRepo.js");
+        if (!(await getKeyTemplateByName(name))) {
+          return NextResponse.json({ error: `templat "${name}" tidak ada` }, { status: 404 });
+        }
+      }
+      updateData.keyTemplate = name;
+    }
+    if (routingRules !== undefined) {
+      const { validateRoutingRules } = await import("@/lib/yur/keyRules.js");
+      const checked = validateRoutingRules(routingRules);
+      if (!checked.ok) return NextResponse.json({ error: checked.error }, { status: 400 });
+      updateData.routingRules = checked.value;
     }
 
     const updated = await updateApiKey(id, updateData);

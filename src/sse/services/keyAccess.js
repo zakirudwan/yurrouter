@@ -67,29 +67,66 @@ export function extractClientApiKey(request) {
  * unrestricted (no key, unknown key, or a key whose access is unrestricted).
  * Keys are only authenticated elsewhere (middleware / requireApiKey); this only
  * decides what an identified key may call.
+ *
+ * Fase C (item 28+30): ctx membawa `rules` (aturan routing efektif) dan
+ * `allow` yang sudah digabung:
+ * - Flag keyRoutingRulesEnabled MATI (default) → perilaku lama persis:
+ *   hanya allow-list lama (accessRestricted/accessAllow) yang berlaku,
+ *   rules null.
+ * - Flag MENYALA → aturan baru (templat + routingRules key, fallback
+ *   config lama untuk maxPower/defaultTier) yang berlaku; bila aturan
+ *   baru membatasi target, allow = gabungan allowCombos+allowModels
+ *   (menggantikan allow-list lama); bila tidak, allow-list lama tetap
+ *   dipakai bila key restricted. `allow === null` = target tidak
+ *   dibatasi (tapi rules — mis. maxPower — tetap ditegakkan).
  */
 export async function getKeyAccessContext(request) {
   const apiKey = extractClientApiKey(request);
   if (!apiKey) return null;
   const record = await getApiKeyByKey(apiKey);
-  if (!record?.access?.restricted) return null;
+  if (!record) return null;
+  const legacyRestricted = !!record?.access?.restricted;
+  const legacyAllow = record?.access?.allow || [];
+  let rules = null;
+  let rulesSource = "none";
+  let allow = legacyRestricted ? [...legacyAllow] : null;
+  try {
+    const [{ getRoutingConfig }, { getEffectiveKeyRules }] = await Promise.all([
+      import("@/lib/yur/routingConfig.js"),
+      import("@/lib/yur/keyRules.js"),
+    ]);
+    const cfg = await getRoutingConfig().catch(() => null);
+    if (cfg?.keyRoutingRulesEnabled === true) {
+      const eff = await getEffectiveKeyRules(record, { config: cfg });
+      rules = eff.rules;
+      rulesSource = eff.source;
+      if (eff.hasTargetRestriction) {
+        allow = [...(eff.rules.allowCombos || []), ...(eff.rules.allowModels || [])];
+      }
+    }
+  } catch { /* aturan gagal dibaca = pakai allow-list lama */ }
+  if (allow === null && !rules) return null;
   return {
     keyId: record.id,
     keyName: record.name || record.id,
-    allow: record.access.allow || [],
+    allow,
+    rules,
+    rulesSource,
     _sets: null,
   };
 }
 
 // Resolve the allow list once per request: combo names, resolved model ids,
 // and resolved provider ids (for provider-as-model kinds).
+// allow === null (Fase C item 28+30) = target tidak dibatasi — sets kosong,
+// tapi gate pemanggil harus sudah mengembalikan null sebelumnya.
 async function getAllowSets(ctx) {
   if (ctx._sets) return ctx._sets;
   const comboNames = new Set((await getCombos()).map((c) => lower(c.name)));
   const combos = new Set();
   const models = new Set();
   const providers = new Set();
-  for (const entry of ctx.allow) {
+  for (const entry of ctx.allow || []) {
     const key = lower(entry);
     if (comboNames.has(key)) {
       combos.add(key);
@@ -119,7 +156,7 @@ async function isModelStringAllowed(ctx, requested) {
  * combo perantaranya tidak diizinkan — cek allow di TIAP level, bukan
  * hanya nama combo luar.
  */export async function comboAllowedPredicate(ctx) {
-  if (!ctx) return null;
+  if (!ctx || ctx.allow === null) return null;
   const sets = await getAllowSets(ctx);
   return (name) => sets.combos.has(lower(name));
 }
@@ -179,7 +216,7 @@ export function keyAccessDeniedResponse(ctx, requested) {
  * @returns {Promise<Response|null>} a 403 Response, or null when allowed.
  */
 export async function enforceKeyAccess(ctx, requested) {
-  if (!ctx) return null;
+  if (!ctx || ctx.allow === null) return null;
   if (typeof requested !== "string" || !requested) return keyAccessDeniedResponse(ctx, String(requested ?? ""));
   const sets = await getAllowSets(ctx);
   // Fase C (item 22): ekspansi combo-ref dengan predikat per-level — ref ke
@@ -209,7 +246,7 @@ export async function enforceKeyAccess(ctx, requested) {
  * an unverifiable target is not an allowed one.
  */
 export async function enforceKeyAccessResolved(ctx, requested, provider, model) {
-  if (!ctx) return null;
+  if (!ctx || ctx.allow === null) return null;
   const label = requested || (provider ? `${provider}/${model ?? ""}` : "");
   if (!provider || !model) return keyAccessDeniedResponse(ctx, label);
   const sets = await getAllowSets(ctx);
@@ -223,7 +260,7 @@ export async function enforceKeyAccessResolved(ctx, requested, provider, model) 
  *   tidak diizinkan key ini (Fase C item 22) — bila ada, tolak.
  */
 export async function enforceKeyAccessProvider(ctx, requested, comboModels, blockedCombos = []) {
-  if (!ctx) return null;
+  if (!ctx || ctx.allow === null) return null;
   if (typeof requested !== "string" || !requested) return keyAccessDeniedResponse(ctx, String(requested ?? ""));
   const disallowed = (blockedCombos || []).find((b) => b?.reason === "not-allowed");
   if (disallowed) {
@@ -246,7 +283,7 @@ export async function enforceKeyAccessProvider(ctx, requested, comboModels, bloc
  * shortens the fallback list, so combo failover is unaffected.
  */
 export async function filterAdapterModels(ctx, augmented, original) {
-  if (!ctx || !Array.isArray(augmented)) return augmented;
+  if (!ctx || ctx.allow === null || !Array.isArray(augmented)) return augmented;
   const keep = new Set(original || []);
   const out = [];
   for (const m of augmented) {
@@ -258,7 +295,7 @@ export async function filterAdapterModels(ctx, augmented, original) {
 
 /** /v1/models: a restricted key sees only the combos and models it may call. */
 export async function filterModelsListForKey(ctx, list) {
-  if (!ctx || !Array.isArray(list)) return list;
+  if (!ctx || ctx.allow === null || !Array.isArray(list)) return list;
   const sets = await getAllowSets(ctx);
   const out = [];
   for (const entry of list) {

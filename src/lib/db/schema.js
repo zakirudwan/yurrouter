@@ -91,8 +91,31 @@ export const TABLES = {
       // `rateLimit:defaults`). rpm = request/menit, tpm = token/menit (estimasi).
       rpmLimit: "INTEGER",
       tpmLimit: "INTEGER",
+      // Fase C (item 28+30) — grup + templat + aturan routing per key.
+      // routingRules = JSON skema v1 (lihat keyRules.js): allowCombos,
+      // allowModels, allowTiers, maxPower, defaultTier. keyTemplate =
+      // nama templat (keyTemplates.name); aturan efektif = gabungan
+      // templat + routingRules key ini (irisan untuk allow-list).
+      // Kolom aditif (syncSchemaFromTables) — baris lama: null/"".
+      keyGroup: "TEXT",
+      keyTemplate: "TEXT",
+      routingRules: "TEXT",
     },
     indexes: ["CREATE INDEX IF NOT EXISTS idx_ak_key ON apiKeys(key)"],
+  },
+  // Fase C (item 28+30) — templat kunci API: SATU skema aturan (sama
+  // dengan routingRules key) yang diterapkan ke banyak key. Key yang
+  // keyTemplate-nya menunjuk nama ini memakai aturan templat sebagai
+  // dasar, lalu routingRules-nya sendiri mempersempit (irisan).
+  keyTemplates: {
+    columns: {
+      id: "TEXT PRIMARY KEY",
+      name: "TEXT UNIQUE NOT NULL",
+      rules: "TEXT",
+      createdAt: "TEXT NOT NULL",
+      updatedAt: "TEXT NOT NULL",
+    },
+    indexes: ["CREATE INDEX IF NOT EXISTS idx_kt_name ON keyTemplates(name)"],
   },
   combos: {
     columns: {

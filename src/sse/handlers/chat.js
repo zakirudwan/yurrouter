@@ -33,6 +33,54 @@ import { maskRequestBody, setMaskContext, getMaskContext } from "@/lib/yur/piiMa
 import { triggerAutoPromote } from "@/lib/yur/autoPromote.js";
 
 /**
+ * Fase C (item 28+30) — saring model menurut aturan routing key
+ * (maxPower / allowTiers). Power dibaca dari tangga (loadLadderEntries);
+ * model yang tidak ada di tangga = fail-open (boleh — jangan blokir
+ * model yang tak dikenal). Identitas dikanonikalisasi (alias ag/… →
+ * antigravity/…) supaya cocok dengan kunci tangga.
+ * @returns {Promise<{kept: string[], dropped: {model, reason}[]}>}
+ */
+async function filterModelsByKeyRules(models, rules) {
+  if (!rules || (rules.maxPower === undefined && !rules.allowTiers?.length)) {
+    return { kept: [...models], dropped: [] };
+  }
+  let powerByModel = new Map();
+  try {
+    const { loadLadderEntries } = await import("@/lib/yur/ladder.js");
+    const { canonicalProviderId } = await import("@/sse/services/comboSteps.js");
+    const entries = await loadLadderEntries().catch(() => []);
+    for (const e of entries || []) {
+      powerByModel.set(e.modelStr, e.power);
+      const [p, ...rest] = String(e.modelStr).split("/");
+      powerByModel.set(`${canonicalProviderId(p)}/${rest.join("/")}`, e.power);
+    }
+  } catch { /* tangga gagal dibaca = fail-open semua */ }
+  const { tierOfPower } = await import("@/lib/yur/scorer.js");
+  const kept = [];
+  const dropped = [];
+  for (const m of models) {
+    let power = powerByModel.get(m);
+    if (power === undefined) {
+      try {
+        const info = await getModelInfo(m);
+        if (info?.provider && info.model) power = powerByModel.get(`${info.provider}/${info.model}`);
+      } catch { /* abaikan */ }
+    }
+    if (power === undefined) { kept.push(m); continue; }
+    if (rules.maxPower !== undefined && power > rules.maxPower) {
+      dropped.push({ model: m, reason: `power ${power} > maxPower ${rules.maxPower}` });
+      continue;
+    }
+    if (rules.allowTiers?.length && !rules.allowTiers.includes(tierOfPower(power))) {
+      dropped.push({ model: m, reason: `tingkat ${tierOfPower(power)} tidak diizinkan key ini` });
+      continue;
+    }
+    kept.push(m);
+  }
+  return { kept, dropped };
+}
+
+/**
  * Handle chat completion request
  * Supports: OpenAI, Claude, Gemini, OpenAI Responses API formats
  * Format detection and translation handled by translator
@@ -221,12 +269,25 @@ export async function handleChat(request, clientRawRequest = null) {
         log.info("CHAT", `Combo "${modelStr}": lewati model bermasalah [${augmentedModels.filter((m) => !routableModels.includes(m)).join(", ")}]`);
       }
     } catch { /* health gagal dibaca = coba semua */ }
+    // Fase C (item 28+30): aturan routing key (maxPower/allowTiers) —
+    // buang anggota yang key ini tidak boleh pakai. Bila semua terbuang,
+    // tolak 403 (bukan fail-open ke model terlarang).
+    if (keyAccess?.rules && (keyAccess.rules.maxPower !== undefined || keyAccess.rules.allowTiers?.length)) {
+      const { kept, dropped } = await filterModelsByKeyRules(routableModels, keyAccess.rules);
+      if (dropped.length) {
+        log.info("CHAT", `Combo "${modelStr}": aturan key "${keyAccess.keyName}" membuang [${dropped.map((d) => `${d.model} (${d.reason})`).join(", ")}]`);
+      }
+      if (!kept.length) {
+        return errorResponse(HTTP_STATUS.FORBIDDEN, `Key "${keyAccess.keyName}" tidak boleh memakai anggota combo "${modelStr}" (${dropped.map((d) => d.reason).join("; ")})`);
+      }
+      routableModels = kept;
+    }
 
     if (comboStrategy === "fusion") {
-      log.info("CHAT", `Combo "${modelStr}" with ${comboModels.length} models (strategy: fusion)`);
+      log.info("CHAT", `Combo "${modelStr}" with ${routableModels.length} models (strategy: fusion)`);
       return handleFusionChat({
         body,
-        models: comboModels,
+        models: routableModels,
         handleSingleModel: (b, m, isPanel) => {
           let cleanRawReq = clientRawRequest;
           if (isPanel && clientRawRequest) {
@@ -329,6 +390,14 @@ export async function handleChat(request, clientRawRequest = null) {
 
   // Single model request — may still switch to a capacity-adapter model if the
   // target lacks a capability the request needs (e.g. no vision, request has an image).
+  // Fase C (item 28+30): aturan routing key (maxPower/allowTiers) untuk
+  // model langsung — tolak 403 bila target melanggar (bukan fail-open).
+  if (keyAccess?.rules && (keyAccess.rules.maxPower !== undefined || keyAccess.rules.allowTiers?.length)) {
+    const { kept, dropped } = await filterModelsByKeyRules([modelStr], keyAccess.rules);
+    if (!kept.length) {
+      return errorResponse(HTTP_STATUS.FORBIDDEN, `Key "${keyAccess.keyName}" tidak boleh memakai model "${modelStr}" (${dropped.map((d) => d.reason).join("; ")})`);
+    }
+  }
   const soloAugmented = await filterAdapterModels(keyAccess, augmentModelsWithCapacityAdapter([modelStr], requiredCapabilities, settings), [modelStr]);
   if (soloAugmented.length > 1) {
     const adapterAdded = soloAugmented.filter((m) => m !== modelStr);
@@ -390,12 +459,24 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       const keyAccess = nestedKeyAccess;
       const augmentedModels = await filterAdapterModels(keyAccess, augmentModelsWithCapacityAdapter(comboModels, requiredCapabilities, chatSettings), comboModels);
       const adapterAdded = augmentedModels.filter((m) => !comboModels.includes(m));
+      // Fase C (item 28+30): aturan routing key juga di jalur nested.
+      let nestedRoutable = augmentedModels;
+      if (keyAccess?.rules && (keyAccess.rules.maxPower !== undefined || keyAccess.rules.allowTiers?.length)) {
+        const { kept, dropped } = await filterModelsByKeyRules(augmentedModels, keyAccess.rules);
+        if (dropped.length) {
+          log.info("CHAT", `Combo "${modelStr}" (nested): aturan key "${keyAccess.keyName}" membuang [${dropped.map((d) => `${d.model} (${d.reason})`).join(", ")}]`);
+        }
+        if (!kept.length) {
+          return errorResponse(HTTP_STATUS.FORBIDDEN, `Key "${keyAccess.keyName}" tidak boleh memakai anggota combo "${modelStr}" (${dropped.map((d) => d.reason).join("; ")})`);
+        }
+        nestedRoutable = kept;
+      }
 
       if (comboStrategy === "fusion") {
-        log.info("CHAT", `Combo "${modelStr}" with ${comboModels.length} models (strategy: fusion)`);
+        log.info("CHAT", `Combo "${modelStr}" with ${nestedRoutable.length} models (strategy: fusion)`);
         return handleFusionChat({
           body,
-          models: comboModels,
+          models: nestedRoutable,
           handleSingleModel: (b, m, isPanel) => {
             let cleanRawReq = clientRawRequest;
             if (isPanel && clientRawRequest) {
@@ -418,12 +499,12 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       // Fase C (item 24): strategi baru juga mengurutkan di jalur nested
       // (tanpa pencatatan keputusan — log dimiliki cabang combo utama).
       let nestedEffectiveStrategy = comboStrategy;
-      let nestedModels = augmentedModels;
+      let nestedModels = nestedRoutable;
       let nestedPick = null;
       if (!["fallback", "round-robin", "smart", "fusion"].includes(comboStrategy)) {
         try {
           const { resolveComboStrategy } = await import("@/lib/yur/strategies.js");
-          const resolved = await resolveComboStrategy(comboStrategy, augmentedModels, { source: "combo" });
+          const resolved = await resolveComboStrategy(comboStrategy, nestedRoutable, { source: "combo" });
           nestedModels = resolved.ordered;
           nestedEffectiveStrategy = resolved.effectiveStrategy;
           nestedPick = resolved.pick;

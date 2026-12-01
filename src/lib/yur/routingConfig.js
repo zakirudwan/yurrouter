@@ -138,6 +138,12 @@ export const DEFAULT_CONFIG = {
   // provider lokal yang terhubung, auto/smart mengembalikan 503 (tanpa
   // fail-open ke cloud — itu gunanya offline).
   offlineOnly: false,
+  // ── YurRouter Fase C (item 28+30) — aturan routing per key ──────────
+  // Bila MATI (default): hanya allow-list lama + keyMaxPower/
+  // keyDefaultTier config yang berlaku (perilaku lama persis). Bila
+  // MENYALA: aturan baru (templat + routingRules key) ditegakkan —
+  // allow combo/model, batas tier/power, default tier.
+  keyRoutingRulesEnabled: false,
   // ── YurRouter Fase 8 ───────────────────────────────────────────────────
   // Penilai zona abu-abu: panggil model kecil termurah bila skor aturan
   // dalam ±judgeGrayHalfWidth dari ambang. Hasil di-cache per hash fitur

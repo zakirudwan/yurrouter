@@ -1,7 +1,9 @@
 import { v4 as uuidv4 } from "uuid";
+import { createHash } from "node:crypto";
 import { getAdapter } from "../driver.js";
 import { keyAccessFromColumns, keyAccessToColumns } from "@/shared/utils/keyAccess.js";
 import { KEY_ACCESS_UNRESTRICTED } from "@/shared/constants/keyAccess.js";
+import { parseJson, stringifyJson } from "../helpers/jsonCol.js";
 
 function rowToKey(row) {
   if (!row) return null;
@@ -16,6 +18,10 @@ function rowToKey(row) {
     // Fase 9 — batas rate per key (null = default global).
     rpmLimit: row.rpmLimit ?? null,
     tpmLimit: row.tpmLimit ?? null,
+    // Fase C (item 28+30) — grup + templat + aturan routing per key.
+    keyGroup: row.keyGroup || null,
+    keyTemplate: row.keyTemplate || null,
+    routingRules: parseJson(row.routingRules, null),
   };
 }
 
@@ -72,12 +78,29 @@ export async function updateApiKey(id, data) {
     const merged = { ...rowToKey(row), ...data };
     const cols = keyAccessToColumns(merged.access);
     db.run(
-      `UPDATE apiKeys SET key = ?, name = ?, machineId = ?, isActive = ?, accessRestricted = ?, accessAllow = ?, rpmLimit = ?, tpmLimit = ? WHERE id = ?`,
-      [merged.key, merged.name, merged.machineId, merged.isActive ? 1 : 0, cols.accessRestricted, cols.accessAllow, merged.rpmLimit ?? null, merged.tpmLimit ?? null, id]
+      `UPDATE apiKeys SET key = ?, name = ?, machineId = ?, isActive = ?, accessRestricted = ?, accessAllow = ?, rpmLimit = ?, tpmLimit = ?, keyGroup = ?, keyTemplate = ?, routingRules = ? WHERE id = ?`,
+      [merged.key, merged.name, merged.machineId, merged.isActive ? 1 : 0, cols.accessRestricted, cols.accessAllow, merged.rpmLimit ?? null, merged.tpmLimit ?? null, merged.keyGroup || null, merged.keyTemplate || null, merged.routingRules ? stringifyJson(merged.routingRules) : null, id]
     );
     result = rowToKey(db.get(`SELECT * FROM apiKeys WHERE id = ?`, [id]));
   });
   return result;
+}
+
+/**
+ * Cari key dari hash 16-karakter (sha256, sama dengan hashApiKey di
+ * smartRouting.js). Dipakai jalur smart yang hanya membawa hash, bukan
+ * key mentah. Key sedikit (<100) — pemindaian linear cukup.
+ */
+export async function findApiKeyByHash(hash) {
+  if (!hash || hash === "local") return null;
+  const db = await getAdapter();
+  const rows = db.all(`SELECT * FROM apiKeys`);
+  for (const row of rows) {
+    if (!row.key) continue;
+    const h = createHash("sha256").update(String(row.key)).digest("hex").slice(0, 16);
+    if (h === hash) return rowToKey(row);
+  }
+  return null;
 }
 
 export async function deleteApiKey(id) {

@@ -488,6 +488,21 @@ export default function RoutingPage() {
               </div>
             </div>
             <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12 }}>
+              <b style={{ fontSize: 14 }}>Aturan routing per kunci API (Fase C item 28+30)</b>
+              <p style={{ margin: "8px 0", fontSize: 13, color: "var(--text-secondary)" }}>
+                Mati secara default — bila menyala, aturan per key (templat + aturan key sendiri, diatur di halaman Endpoint) ditegakkan: batas
+                combo/model/tier/power + default tier. Templat membatasi banyak key sekaligus; aturan key MEMPERSempit templat (irisan). Bila
+                mati, hanya allow-list lama + keyMaxPower/keyDefaultTier yang berlaku.
+              </p>
+              <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13 }}>
+                <input type="checkbox" checked={!!config.keyRoutingRulesEnabled} onChange={(e) => setConfig({ ...config, keyRoutingRulesEnabled: e.target.checked })} />
+                Tegakkan aturan routing per key (grup/templat/aturan)
+              </label>
+              <div style={{ marginTop: 8 }}>
+                <Button disabled={saving} onClick={() => saveConfig(config)}>Simpan konfigurasi</Button>
+              </div>
+            </div>
+            <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12 }}>
               <b style={{ fontSize: 14 }}>Preset auto-routing (Fase C item 25)</b>
               <p style={{ margin: "8px 0", fontSize: 13, color: "var(--text-secondary)" }}>
                 Satu preset = satu bundel nilai konfigurasi yang sama (ambang, strategi smart, judge, budget) — bukan sistem kedua. Menerapkan
