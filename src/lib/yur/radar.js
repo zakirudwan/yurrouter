@@ -1,0 +1,296 @@
+// YurRouter Fase F (item 31) — Radar: katalog penemuan dari DATA LOKAL SAJA.
+//
+// Agregator read-only tipis di atas repo yang sudah ada — TIDAK ada tabel
+// baru, TIDAK ada fetch eksternal, TIDAK ada cron/scheduler. Empat seksi:
+//
+//   combos  — combo yang ada (+ preset + status kesehatan per combo)
+//   intel   — model gratis peringkat teratas, provider terhubung, model
+//             yang baru lolos scan/liveness
+//   offers  — entri freeCatalog yang routable + limit/budget-nya
+//   setup   — checklist penyiapan (dihitung dari data koneksi yang ada)
+//
+// `buildRadarData` murni (tanpa I/O) supaya unit-testable; `getRadarData`
+// mengompos repo yang sudah ada, tiap sumber dibungkus .catch() supaya satu
+// sumber gagal tidak meruntuhkan tiga seksi lainnya (seksi itu kosong,
+// bukan error).
+
+import { getCombos } from "@/lib/db/index.js";
+import { getProviderConnections } from "@/lib/db/index.js";
+import { listFreeCatalogEntries } from "@/lib/db/index.js";
+import { listScanResults } from "@/lib/db/index.js";
+import { getHealthMatrix } from "./healthCollector.js";
+import { getFreeRankings } from "./freeRankings.js";
+import { getRoutingConfig } from "./routingConfig.js";
+import { loadLadderEntries } from "./ladder.js";
+import { buildPresetItems } from "@/lib/comboPresets";
+import { getComboExpansion } from "@/sse/services/model.js";
+import { canonicalProviderId } from "@/sse/services/comboSteps.js";
+
+const TOP_FREE_LIMIT = 5;
+const RECENT_SCAN_LIMIT = 5;
+const OFFER_LIMIT = 12;
+
+function asArray(v) {
+  if (Array.isArray(v)) return v;
+  if (typeof v === "string") {
+    try {
+      const parsed = JSON.parse(v);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
+function comboStatus(members) {
+  const withData = (members || []).filter((m) => m.status && m.status !== "idle");
+  if (!withData.length) return "idle";
+  const errors = withData.filter((m) => m.status === "error");
+  const bad = withData.filter((m) => m.status === "error" || m.status === "degraded");
+  if (errors.length === withData.length) return "down";
+  if (bad.length) return "degraded";
+  return "healthy";
+}
+
+/** Status kesehatan per combo dari health matrix (24 jam), tanpa collector baru. */
+async function comboHealthByName(combos, matrix) {
+  const healthByKey = new Map();
+  for (const p of matrix?.providers || []) {
+    for (const m of p.models || []) {
+      healthByKey.set(`${m.provider}/${m.model}`, {
+        status: m.status || "idle",
+        requests: m.requests ?? 0,
+        successes: m.successes ?? 0,
+        successRate: typeof m.successRate === "number" ? m.successRate : null,
+      });
+    }
+  }
+  const out = new Map();
+  for (const combo of combos || []) {
+    let members = [];
+    try {
+      const expansion = await getComboExpansion(combo.name, {});
+      members = (expansion?.members || []).map((modelStr) => {
+        const [provider, ...rest] = String(modelStr).split("/");
+        const canonical = `${canonicalProviderId(provider)}/${rest.join("/")}`;
+        const h = healthByKey.get(canonical) || healthByKey.get(modelStr);
+        return {
+          model: modelStr,
+          status: h?.status || "idle",
+          requests: h?.requests ?? 0,
+          successes: h?.successes ?? 0,
+          successRate: h?.successRate ?? null,
+        };
+      });
+    } catch {
+      members = [];
+    }
+    const requests24h = members.reduce((n, m) => n + (m.requests || 0), 0);
+    const successes24h = members.reduce((n, m) => n + (m.successes || 0), 0);
+    out.set(combo.name, {
+      status: comboStatus(members),
+      members: members.length,
+      requests24h,
+      successes24h,
+      successRate: requests24h > 0 ? successes24h / requests24h : null,
+    });
+  }
+  return out;
+}
+
+/**
+ * Bangun payload Radar dari potongan data lokal (semua opsional/null-tolerant).
+ * @param {object} input
+ */
+export function buildRadarData(input = {}) {
+  const combosRaw = Array.isArray(input.combos) ? input.combos : [];
+  const presetsRaw = Array.isArray(input.presets) ? input.presets : [];
+  const comboHealth = input.comboHealth instanceof Map ? input.comboHealth : new Map();
+  const rankingsRaw = Array.isArray(input.rankings) ? input.rankings : [];
+  const connectionsRaw = Array.isArray(input.connections) ? input.connections : [];
+  const scanRaw = Array.isArray(input.scanResults) ? input.scanResults : [];
+  const catalogRaw = Array.isArray(input.catalog) ? input.catalog : [];
+  const ladderCount = Number.isFinite(input.ladderCount) ? input.ladderCount : 0;
+
+  // --- Combos ---
+  const comboItems = combosRaw.map((c) => {
+    const health = comboHealth.get(c?.name) || {};
+    return {
+      name: c?.name || "",
+      kind: c?.kind || "llm",
+      models: asArray(c?.models),
+      status: health.status || "idle",
+      members: health.members ?? asArray(c?.models).length,
+      requests24h: health.requests24h ?? 0,
+      successRate: health.successRate ?? null,
+    };
+  });
+  const troubledCount = comboItems.filter((c) => c.status === "degraded" || c.status === "down").length;
+
+  // --- Intel ---
+  // Peringkat teratas apa adanya: yang cukup data dulu (sudah terurut dari
+  // getFreeRankings), lalu yang "data belum cukup" tetap tampil dengan badge.
+  const topFree = rankingsRaw
+    .slice(0, TOP_FREE_LIMIT)
+    .map((e) => ({
+      provider: e.provider,
+      model: e.model,
+      displayName: e.displayName || null,
+      score: e.score ?? null,
+      successRate: e.successRate ?? null,
+      ranked: e.ranked ?? false,
+    }));
+  const activeConnections = connectionsRaw.filter((c) => c && c.isActive !== false);
+  const connectedProviders = [...new Set(activeConnections.map((c) => c.provider).filter(Boolean))].sort();
+  // Model yang baru lolos scan: dedup per provider/model, ambil yang terbaru.
+  const seenScan = new Set();
+  const recentlyScanned = [];
+  for (const r of scanRaw) {
+    if (!r?.provider || !r?.model) continue;
+    const key = `${r.provider}/${r.model}`;
+    if (seenScan.has(key)) continue;
+    seenScan.add(key);
+    recentlyScanned.push({
+      provider: r.provider,
+      model: r.model,
+      verdict: r.verdict || null,
+      kind: r.kind || null,
+      scannedAt: r.createdAt || r.scannedAt || r.updatedAt || null,
+    });
+    if (recentlyScanned.length >= RECENT_SCAN_LIMIT) break;
+  }
+
+  // --- Offers ---
+  const routable = catalogRaw.filter(
+    (e) => e && e.status === "active" && (e.routable === 1 || e.routable === true)
+  );
+  const offers = routable.slice(0, OFFER_LIMIT).map((e) => ({
+    provider: e.provider,
+    modelId: e.modelId,
+    displayName: e.displayName || null,
+    rpmLimit: e.rpmLimit ?? null,
+    rpdLimit: e.rpdLimit ?? null,
+    tpmLimit: e.tpmLimit ?? null,
+    tpdLimit: e.tpdLimit ?? null,
+    monthlyTokenBudget: e.monthlyTokenBudget ?? null,
+    contextWindow: e.contextWindow ?? null,
+    power: e.power ?? null,
+    sizeLabel: e.sizeLabel || null,
+    source: e.source || null,
+  }));
+
+  // --- Setup (checklist dinamis dari data yang sudah ada) ---
+  const hasProvider = connectedProviders.length > 0;
+  const hasCombo = comboItems.length > 0;
+  const hasRoutableOffer = routable.length > 0;
+  const hasScan = scanRaw.length > 0;
+  const setupSteps = [
+    {
+      id: "provider",
+      label: "Hubungkan provider",
+      detail: hasProvider
+        ? `${connectedProviders.length} provider terhubung (${connectedProviders.slice(0, 3).join(", ")}${connectedProviders.length > 3 ? ", …" : ""})`
+        : "Belum ada provider yang terhubung",
+      done: hasProvider,
+      href: "/dashboard/providers",
+    },
+    {
+      id: "combo",
+      label: "Buat combo",
+      detail: hasCombo ? `${comboItems.length} combo terdaftar` : "Belum ada combo — buat dari preset atau manual",
+      done: hasCombo,
+      href: "/dashboard/combos",
+    },
+    {
+      id: "routing",
+      label: "Aktifkan auto-routing",
+      detail: ladderCount > 0
+        ? `Tangga routing terisi (${ladderCount} entri)`
+        : "Tangga routing masih kosong — atur di halaman Routing",
+      done: ladderCount > 0,
+      href: "/dashboard/routing",
+    },
+    {
+      id: "scan",
+      label: "Cek kesehatan model",
+      detail: hasScan ? `${scanRaw.length} hasil scan tercatat` : "Belum ada hasil scan — jalankan scan liveness",
+      done: hasScan,
+      href: "/dashboard/scan",
+    },
+    {
+      id: "free-pool",
+      label: "Manfaatkan model gratis",
+      detail: hasRoutableOffer ? `${routable.length} model gratis siap di-routing` : "Belum ada model gratis yang routable",
+      done: hasRoutableOffer,
+      href: "/dashboard/free-pool",
+    },
+  ];
+  const setupDone = setupSteps.filter((s) => s.done).length;
+
+  return {
+    checkedAt: new Date().toISOString(),
+    combos: {
+      items: comboItems,
+      total: comboItems.length,
+      troubledCount,
+      presets: presetsRaw.map((p) => ({
+        name: p?.name || "",
+        source: p?.source || "",
+        models: asArray(p?.models),
+        exists: p?.exists === true,
+      })),
+    },
+    intel: {
+      topFree,
+      connectedProviders,
+      connectedCount: connectedProviders.length,
+      recentlyScanned,
+      totalRankedFree: rankingsRaw.length,
+    },
+    offers: {
+      items: offers,
+      total: routable.length,
+      catalogTotal: catalogRaw.length,
+    },
+    setup: {
+      steps: setupSteps,
+      doneCount: setupDone,
+      totalCount: setupSteps.length,
+    },
+  };
+}
+
+/** Komposisi repo lokal → payload Radar. Satu sumber gagal = seksi kosong, bukan 500. */
+export async function getRadarData() {
+  const [combos, connections, catalog, scanResults, rankings, routingConfig, ladder, matrix] =
+    await Promise.all([
+      getCombos().catch(() => []),
+      getProviderConnections().catch(() => []),
+      listFreeCatalogEntries({}).catch(() => []),
+      listScanResults({ limit: 50 }).catch(() => []),
+      getFreeRankings({ range: "24h" }).catch(() => null),
+      getRoutingConfig().catch(() => null),
+      loadLadderEntries().catch(() => []),
+      getHealthMatrix({ range: "24h" }).catch(() => null),
+    ]);
+
+  const existingNames = (combos || []).map((c) => c.name);
+  const presets = [
+    ...buildPresetItems("cursor", { existingNames }).map((p) => ({ ...p, source: "cursor" })),
+    ...buildPresetItems("claude", { existingNames }).map((p) => ({ ...p, source: "claude" })),
+  ];
+  const comboHealth = await comboHealthByName(combos, matrix).catch(() => new Map());
+
+  return buildRadarData({
+    combos,
+    presets,
+    comboHealth,
+    rankings: rankings?.rankings || [],
+    connections,
+    scanResults,
+    catalog,
+    ladderCount: Array.isArray(ladder) ? ladder.length : 0,
+    routingConfig,
+  });
+}
