@@ -7,8 +7,11 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Badge, Button, Card, Input, Select } from "@/shared/components";
+import { Badge, Button, Card, Input, ModelPicker, Select } from "@/shared/components";
 import { useProviderModels } from "@/shared/hooks/useProviderModels";
+import useProviderStore from "@/store/providerStore";
+import { ALIAS_TO_ID } from "@/shared/constants/providers";
+import { parseModelValue, resolveProviderFromCatalog } from "@/shared/utils/modelValue";
 
 const VERDICT_STYLE = {
   asli: { variant: "success", label: "ASLI" },
@@ -93,10 +96,32 @@ export default function ScanPageClient() {
     [groups, providerId]
   );
   const modelOptions = useMemo(() => providerGroup?.models || [], [providerGroup]);
-  const activeModel = useMemo(
-    () => modelOptions.find((m) => m.id === modelId) || modelOptions[0] || null,
-    [modelOptions, modelId]
-  );
+  // Fase A (item 4): ModelPicker mengembalikan nilai "alias/model".
+  // Bila nilai itu tidak ada di opsi provider aktif (alias ≠ id, atau
+  // model live per akun), jangan jatuh ke model pertama — hormati
+  // pilihan pemetik sebagai entri sintetis; target di bawah memakai
+  // requestModel-nya dan API scan mengkanonikalkan alias -> id.
+  const activeModel = useMemo(() => {
+    const found = modelOptions.find((m) => m.id === modelId);
+    if (found || !modelId) return found || modelOptions[0] || null;
+    const parsed = parseModelValue(modelId);
+    return { id: modelId, requestModel: modelId, name: parsed.label || modelId, providerId: providerId || parsed.provider };
+  }, [modelOptions, modelId, providerId]);
+
+  // Katalog (id + alias) untuk memetakan alias pilihan pemetik ke id
+  // provider pada Select provider di atas.
+  const catalog = useProviderStore((s) => s.catalog);
+  const handleModelPick = useCallback((nextValue) => {
+    setModelId(nextValue);
+    setManualModel("");
+    const parsed = parseModelValue(nextValue);
+    if (parsed.provider) {
+      const resolved = resolveProviderFromCatalog(catalog, parsed.provider)?.id
+        || ALIAS_TO_ID[parsed.provider]
+        || parsed.provider;
+      setProviderId(resolved);
+    }
+  }, [catalog]);
 
   useEffect(() => { if (!providerId && groups.length > 0) setProviderId(groups[0].providerId); }, [groups, providerId]);
   useEffect(() => { if (activeModel && !modelId) setModelId(activeModel.id); }, [activeModel, modelId]);
@@ -222,11 +247,10 @@ export default function ScanPageClient() {
             placeholder={loading ? "Memuat…" : "Pilih provider"}
             disabled={loading || groups.length === 0}
           />
-          <Select
+          <ModelPicker
             label="Model"
-            value={activeModel?.id || ""}
-            onChange={(e) => { setModelId(e.target.value); setManualModel(""); }}
-            options={modelOptions.map((m) => ({ value: m.id, label: m.name }))}
+            value={modelId}
+            onChange={handleModelPick}
             placeholder={loading ? "Memuat…" : "Pilih model"}
             disabled={loading || modelOptions.length === 0}
           />
