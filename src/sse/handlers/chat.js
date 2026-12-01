@@ -29,6 +29,7 @@ import { stripModelContextMarker } from "open-sse/utils/modelMarkers.js";
 import { getKeyAccessContext, enforceKeyAccess, filterAdapterModels } from "../services/keyAccess.js";
 import { resolveSmartChoice } from "../services/systemoneRouter.js";
 import { enforceV1RateLimit, estimateChatTokens } from "@/lib/yur/rateLimit.js";
+import { maskRequestBody, setMaskContext, getMaskContext } from "@/lib/yur/piiMasking.js";
 
 /**
  * Handle chat completion request
@@ -109,6 +110,19 @@ export async function handleChat(request, clientRawRequest = null) {
   const keyAccess = await getKeyAccessContext(request);
   const keyAccessDenied = await enforceKeyAccess(keyAccess, modelStr);
   if (keyAccessDenied) return keyAccessDenied;
+
+  // Fase S (item 18) — masking PII (opt-in, default mati). Mutasi body
+  // IN-PLACE supaya clientRawRequest.body (referensi sama) ikut termask:
+  // log, judge, cache, dan upstream hanya melihat teks bermask. Peta
+  // placeholder hidup di WeakMap per objek body (aman untuk request
+  // bersamaan) dan diambil lagi di handleSingleModelChat untuk unmask
+  // respons. Fail-open: masking gagal = lanjut tanpa mask.
+  try {
+    if (settings.piiMaskingEnabled) {
+      const piiCtx = maskRequestBody(body, settings.piiMaskingCustomPatterns);
+      if (piiCtx) setMaskContext(body, piiCtx);
+    }
+  } catch { /* masking gagal = lanjut tanpa mask */ }
 
   // Bypass naming/warmup requests before combo rotation to avoid wasting rotation slots
   const userAgent = request?.headers?.get("user-agent") || "";
@@ -396,6 +410,9 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       ponytailLevel: chatSettings.ponytailLevel || "full",
       customPromptEnabled: !!chatSettings.customPromptEnabled,
       customPrompt: chatSettings.customPrompt || "",
+      // Fase S (item 18): konteks unmask respons (null bila masking mati
+      // / tidak ada PII) — diambil dari WeakMap per objek body.
+      piiUnmask: getMaskContext(body) || null,
       reaAllowEnabled: !!chatSettings.reaAllowEnabled,
       pxpipeEnabled: !!chatSettings.pxpipeEnabled,
       pxpipeMinChars: chatSettings.pxpipeMinChars,

@@ -61,6 +61,11 @@ const DEFAULT_SETTINGS = {
   // User-authored system prompt, injected independently of the built-in savers.
   customPromptEnabled: false,
   customPrompt: "",
+  // Fase S (item 18): masking PII di proxy — opt-in, default MATI.
+  // piiMaskingCustomPatterns: daftar literal (nama/alamat, maks 20) —
+  // BUKAN NER; tiap pola maks 500 karakter.
+  piiMaskingEnabled: false,
+  piiMaskingCustomPatterns: [],
   // REA allow: replace built-in security-policy paragraphs with REA guidance.
   reaAllowEnabled: false,
   pxpipeEnabled: false,

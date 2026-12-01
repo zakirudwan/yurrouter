@@ -346,6 +346,35 @@ export default function ProfilePage() {
     }
   };
 
+  // Fase S (item 18): masking PII — toggle + daftar pola kustom (nama/alamat).
+  const piiPatternsRef = useRef(null);
+  const updatePiiMasking = async (piiMaskingEnabled) => {
+    try {
+      const res = await fetch("/api/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ piiMaskingEnabled }),
+      });
+      if (res.ok) setSettings(prev => ({ ...prev, piiMaskingEnabled }));
+    } catch (err) {
+      console.error("Failed to update PII masking:", err);
+    }
+  };
+  const savePiiCustomPatterns = async () => {
+    const lines = (piiPatternsRef.current?.value || "")
+      .split("\n").map((s) => s.trim()).filter(Boolean).slice(0, 20);
+    try {
+      const res = await fetch("/api/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ piiMaskingCustomPatterns: lines }),
+      });
+      if (res.ok) setSettings(prev => ({ ...prev, piiMaskingCustomPatterns: lines }));
+    } catch (err) {
+      console.error("Failed to save PII custom patterns:", err);
+    }
+  };
+
   const updateOidcForm = (field, value) => {
     setOidcForm((prev) => ({ ...prev, [field]: value }));
   };
@@ -893,6 +922,39 @@ export default function ProfilePage() {
                 disabled={loading}
               />
             </div>
+            {/* Fase S (item 18): masking PII — opt-in, default mati */}
+            <div className="flex items-start sm:items-center justify-between gap-4 pt-4 border-t border-border/50">
+              <div className="flex-1 min-w-0">
+                <p className="font-medium text-sm sm:text-base">Masking PII</p>
+                <p className="text-xs sm:text-sm text-text-muted">
+                  When ON, email, telepon, NIK, nomor kartu, dan NPWP di pesan diganti placeholder sebelum sampai ke model; jawaban dikembalikan ke nilai asli. Log tetap berisi placeholder.
+                </p>
+              </div>
+              <Toggle
+                checked={settings.piiMaskingEnabled === true}
+                onChange={() => updatePiiMasking(!settings.piiMaskingEnabled)}
+                disabled={loading}
+              />
+            </div>
+            {settings.piiMaskingEnabled === true && (
+              <div className="flex flex-col gap-2">
+                <label className="text-xs sm:text-sm font-medium">Pola kustom (nama/alamat — satu per baris, maks 20)</label>
+                <textarea
+                  ref={piiPatternsRef}
+                  key={(settings.piiMaskingCustomPatterns || []).join("|")}
+                  defaultValue={(settings.piiMaskingCustomPatterns || []).join("\n")}
+                  rows={3}
+                  placeholder={"Budi Santoso\nJl. Merdeka No. 12"}
+                  className="rounded-lg border border-border bg-bg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-brand-500/30"
+                />
+                <div>
+                  <Button variant="secondary" onClick={savePiiCustomPatterns} disabled={loading}>
+                    Simpan pola kustom
+                  </Button>
+                </div>
+                <p className="text-xs text-text-muted">Pola dicocokkan literal (bukan regex/NER) — nama/alamat tahap 1.</p>
+              </div>
+            )}
             {settings.requireLogin === true && (
               <form onSubmit={handlePasswordChange} className="flex flex-col gap-4 pt-4 border-t border-border/50">
                 {settings.hasPassword && (
