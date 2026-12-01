@@ -351,6 +351,62 @@ export async function getUsageHistory(filter = {}) {
   }));
 }
 
+// YurRouter Fase D (item 35 — Traffic Inspector): halaman terbaru dulu.
+// getUsageHistory lama mengurutkan ASC + tanpa total (dipakai grafik/export);
+// inspector butuh DESC + total untuk paginasi tabel. Read-only, tidak
+// menyentuh jalur tulis (saveRequestUsage) sama sekali.
+export async function getUsageHistoryPage(filter = {}) {
+  const db = await getAdapter();
+  const conds = [];
+  const params = [];
+
+  if (filter.provider) { conds.push("provider = ?"); params.push(filter.provider); }
+  if (filter.model) { conds.push("model = ?"); params.push(filter.model); }
+  if (filter.connectionId) { conds.push("connectionId = ?"); params.push(filter.connectionId); }
+  if (filter.status) { conds.push("status = ?"); params.push(filter.status); }
+  if (filter.startDate) { conds.push("timestamp >= ?"); params.push(new Date(filter.startDate).toISOString()); }
+  if (filter.endDate) { conds.push("timestamp <= ?"); params.push(new Date(filter.endDate).toISOString()); }
+
+  const where = conds.length ? `WHERE ${conds.join(" AND ")}` : "";
+  const page = Math.max(1, filter.page || 1);
+  const pageSize = Math.max(1, Math.min(100, filter.pageSize || 20));
+  const offset = (page - 1) * pageSize;
+
+  const totalRow = db.get(`SELECT COUNT(*) AS c FROM usageHistory ${where}`, params);
+  const rows = db.all(
+    `SELECT id, timestamp, provider, model, connectionId, apiKey, endpoint, cost, status, tokens FROM usageHistory ${where} ORDER BY id DESC LIMIT ? OFFSET ?`,
+    [...params, pageSize, offset]
+  );
+
+  return {
+    rows: rows.map((r) => ({
+      id: r.id,
+      timestamp: r.timestamp, provider: r.provider, model: r.model,
+      connectionId: r.connectionId, apiKeyMasked: maskApiKey(r.apiKey), endpoint: r.endpoint,
+      cost: r.cost, status: r.status, tokens: parseJson(r.tokens, {}),
+    })),
+    total: totalRow?.c ?? 0,
+    page,
+    pageSize,
+  };
+}
+
+// YurRouter Fase D (item 35 — Traffic Inspector): satu baris usageHistory by id.
+export async function getUsageHistoryById(id) {
+  const db = await getAdapter();
+  const r = db.get(
+    `SELECT id, timestamp, provider, model, connectionId, apiKey, endpoint, cost, status, tokens FROM usageHistory WHERE id = ?`,
+    [id]
+  );
+  if (!r) return null;
+  return {
+    id: r.id,
+    timestamp: r.timestamp, provider: r.provider, model: r.model,
+    connectionId: r.connectionId, apiKeyMasked: maskApiKey(r.apiKey), endpoint: r.endpoint,
+    cost: r.cost, status: r.status, tokens: parseJson(r.tokens, {}),
+  };
+}
+
 function loadDaysInRange(adapter, maxDays) {
   if (maxDays == null) {
     return adapter.all(`SELECT dateKey, data FROM usageDaily ORDER BY dateKey ASC`);

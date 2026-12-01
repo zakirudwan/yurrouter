@@ -15,6 +15,7 @@ export const NAV_ITEMS = [
   { href: "/dashboard/providers", label: "Providers", icon: "dns" },
   { href: "/dashboard/combos", label: "Combo & Vision Adapter", icon: "layers" },
   { href: "/dashboard/usage", label: "Usage", icon: "bar_chart" },
+  { href: "/dashboard/traffic", label: "Traffic Inspector", icon: "visibility" },
   { href: "/dashboard/quota", label: "Quota Tracker", icon: "data_usage" },
   { href: "/dashboard/free-pool", label: "Free Pool", icon: "group" },
   { href: "/dashboard/free-rankings", label: "Peringkat Gratis", icon: "leaderboard" },
