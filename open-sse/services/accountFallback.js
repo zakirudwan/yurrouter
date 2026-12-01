@@ -4,11 +4,14 @@ import { ERROR_RULES, BACKOFF_CONFIG, TRANSIENT_COOLDOWN_MS } from "../config/er
  * Calculate exponential backoff cooldown for rate limits (429)
  * Level 1: 1s, Level 2: 2s, Level 3: 4s... → max 4 min
  * @param {number} backoffLevel - Current backoff level
+ * @param {number} [baseMs] - Base delay in ms (Fase B item 17: per-provider
+ *   "jeda percobaan setelah rate limit" override; default BACKOFF_CONFIG.base)
  * @returns {number} Cooldown in milliseconds
  */
-export function getQuotaCooldown(backoffLevel = 0) {
+export function getQuotaCooldown(backoffLevel = 0, baseMs = BACKOFF_CONFIG.base) {
   const level = Math.max(0, backoffLevel - 1);
-  const cooldown = BACKOFF_CONFIG.base * Math.pow(2, level);
+  const base = Number.isFinite(baseMs) && baseMs > 0 ? baseMs : BACKOFF_CONFIG.base;
+  const cooldown = base * Math.pow(2, level);
   return Math.min(cooldown, BACKOFF_CONFIG.max);
 }
 
@@ -26,7 +29,7 @@ export function getQuotaCooldown(backoffLevel = 0) {
  * validation 400 means the credential is healthy but this member cannot serve
  * this request, so combo rotation must still try the next member.
  */
-export function checkFallbackError(status, errorText, backoffLevel = 0, provider = null) {
+export function checkFallbackError(status, errorText, backoffLevel = 0, provider = null, baseMs = BACKOFF_CONFIG.base) {
   const lowerError = errorText
     ? (typeof errorText === "string" ? errorText : JSON.stringify(errorText)).toLowerCase()
     : "";
@@ -37,7 +40,7 @@ export function checkFallbackError(status, errorText, backoffLevel = 0, provider
     if (rule.text && lowerError && lowerError.includes(rule.text)) {
       if (rule.backoff) {
         const newLevel = Math.min(backoffLevel + 1, BACKOFF_CONFIG.maxLevel);
-        return { shouldFallback: true, cooldownMs: getQuotaCooldown(newLevel), newBackoffLevel: newLevel };
+        return { shouldFallback: true, cooldownMs: getQuotaCooldown(newLevel, baseMs), newBackoffLevel: newLevel };
       }
       return {
         shouldFallback: true,
@@ -50,7 +53,7 @@ export function checkFallbackError(status, errorText, backoffLevel = 0, provider
     if (rule.status && rule.status === status) {
       if (rule.backoff) {
         const newLevel = Math.min(backoffLevel + 1, BACKOFF_CONFIG.maxLevel);
-        return { shouldFallback: true, cooldownMs: getQuotaCooldown(newLevel), newBackoffLevel: newLevel };
+        return { shouldFallback: true, cooldownMs: getQuotaCooldown(newLevel, baseMs), newBackoffLevel: newLevel };
       }
       return { shouldFallback: true, cooldownMs: rule.cooldownMs };
     }

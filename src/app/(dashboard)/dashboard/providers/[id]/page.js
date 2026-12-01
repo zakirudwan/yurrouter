@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
@@ -14,7 +14,7 @@ import { useModelCaps } from "@/shared/hooks/useModelCaps";
 import { translate } from "@/i18n/runtime";
 import { fetchSuggestedModels } from "@/shared/utils/providerModelsFetcher";
 import { applyQoderModelNames, getProviderCustomModelRows } from "@/shared/utils/providerCustomModels";
-import ModelRow from "./ModelRow";
+import ModelGridCard from "./ModelGridCard";
 import PassthroughModelsSection from "./PassthroughModelsSection";
 import CompatibleModelsSection from "./CompatibleModelsSection";
 import ConnectionRow from "./ConnectionRow";
@@ -28,8 +28,61 @@ import AutoPingScheduleModal from "./AutoPingScheduleModal";
 import WebLoginButton, { WEB_LOGIN_PROVIDERS } from "../components/WebLoginButton.js";
 import MinimaxLeaseButton from "../components/MinimaxLeaseButton.js";
 import { getScheduleSlotLabels } from "@/shared/services/quotaPingSchedule";
+import { RISK_NOTICE } from "@/shared/constants/providersDisplay";
 
 const ONE_BY_ONE_DELAY_MS = 1000;
+
+// Fase B item 17 — sinyal "kredit habis" dari data koneksi tersimpan
+// (bukan kuota live): status 402 atau galat terakhir yang menyebut
+// kehabisan kuota/kredit. Dipakai filter Koneksi "Kredit habis" —
+// tanpa panggilan upstream per koneksi (mahal) dan tanpa mengarang
+// angka kuota. Kuota live per akun tersedia lewat tombol "Kuota"
+// (GET /api/usage/[id], on-demand).
+const QUOTA_EXHAUSTED_PATTERNS = [
+  "quota exceeded",
+  "insufficient_quota",
+  "insufficient credit",
+  "credit balance is too low",
+  "credits exhausted",
+  "out of credit",
+  "you've reached your",
+  "additional usage limit",
+  "payment required",
+  "exceeded your current quota",
+];
+
+function isQuotaExhaustedConnection(conn) {
+  if (!conn) return false;
+  if (Number(conn.errorCode) === 402) return true;
+  const msg = String(conn.lastError || "").toLowerCase();
+  if (!msg) return false;
+  return QUOTA_EXHAUSTED_PATTERNS.some((p) => msg.includes(p));
+}
+
+// Ringkasan satu baris dari GET /api/usage/[id] (bentuk berbeda-beda per
+// provider — yang umum: quotas: { label: { remainingPercentage, resetAt } }).
+function summarizeQuotaUsage(data) {
+  if (!data || typeof data !== "object") return null;
+  if (typeof data.error === "string" && data.error) return { text: data.error, kind: "error" };
+  if (typeof data.message === "string" && data.message) return { text: data.message, kind: "info" };
+  const quotas = data.quotas && typeof data.quotas === "object" ? data.quotas : null;
+  if (quotas) {
+    const parts = [];
+    for (const [label, q] of Object.entries(quotas)) {
+      if (!q || typeof q !== "object") continue;
+      if (typeof q.remainingPercentage === "number") {
+        parts.push(`${label}: sisa ${Math.round(q.remainingPercentage)}%`);
+      } else if (typeof q.used === "number") {
+        parts.push(`${label}: terpakai ${Math.round(q.used)}%`);
+      }
+    }
+    if (parts.length > 0) return { text: parts.join(" · "), kind: "ok" };
+  }
+  if (typeof data.remainingPercentage === "number") {
+    return { text: `Sisa ${Math.round(data.remainingPercentage)}%`, kind: "ok" };
+  }
+  return { text: "Data kuota dimuat — lihat halaman Kuota untuk detail.", kind: "info" };
+}
 
 const MCODE_LEASE_PROVIDERS = new Set(["minimax-code", "minimax-code-global"]);
 
@@ -98,6 +151,19 @@ export default function ProviderDetailPage() {
   const stopOneByOneRef = useRef(false);
   const [importingQoderModels, setImportingQoderModels] = useState(false);
   const [importingClineModels, setImportingClineModels] = useState(false);
+  // Fase B item 17 — filter Koneksi: all | active | error | blocked | quota.
+  const [connectionFilter, setConnectionFilter] = useState("all");
+  // Fase B item 17 — hasil uji/sinkronisasi/kuota per akun (on-demand).
+  const [connectionTestResults, setConnectionTestResults] = useState({});
+  const [connectionSyncResults, setConnectionSyncResults] = useState({});
+  const [quotaById, setQuotaById] = useState({});
+  // Fase B item 17 — jeda percobaan setelah rate limit (detik), disimpan
+  // di providerStrategies[providerId].retryDelayMs. Default 2 (mengikuti
+  // BACKOFF_CONFIG.base server-side).
+  const [retryDelaySec, setRetryDelaySec] = useState("2");
+  // Fase B item 17 — filter grid model (teks + visibilitas).
+  const [modelQuery, setModelQuery] = useState("");
+  const [modelVisibility, setModelVisibility] = useState("all");
   const { copied, copy } = useCopyToClipboard();
 
   const AG_RISK_STORAGE_KEY = "ag_risk_confirmed";
@@ -218,6 +284,12 @@ export default function ProviderDetailPage() {
     ? (providerNode?.prefix || providerId)
     : providerAlias;
 
+  // Fase B item 17 — status ToS avoid + pengecualian dari auto (metadata
+  // dari registry; banner risiko generik sudah tampil di atas via
+  // providerInfo.deprecated, kartu ini menambah status auto-nya).
+  const isTosAvoid = providerInfo?.tosAvoid === true || providerInfo?.deprecationNotice === RISK_NOTICE;
+  const isExcludedFromAuto = providerInfo?.excludedFromAuto === true || isTosAvoid;
+
   const fetchDisabledModels = useCallback(async () => {
     try {
       const res = await fetch(`/api/models/disabled?providerAlias=${encodeURIComponent(providerStorageAlias)}`, { cache: "no-store" });
@@ -337,6 +409,8 @@ export default function ProviderDetailPage() {
       const override = (settingsData.providerStrategies || {})[providerId] || {};
       setProviderStrategy(override.fallbackStrategy || null);
       setProviderStickyLimit(override.stickyRoundRobinLimit != null ? String(override.stickyRoundRobinLimit) : "1");
+      // Fase B item 17 — retry delay (ms → detik; default 2).
+      setRetryDelaySec(override.retryDelayMs != null ? String(Math.round(Number(override.retryDelayMs) / 1000) || 2) : "2");
       // Load per-provider thinking config
       const thinkingCfg = (settingsData.providerThinking || {})[providerId] || {};
       setThinkingMode(thinkingCfg.mode || "auto");
@@ -386,11 +460,12 @@ export default function ProviderDetailPage() {
     }
   };
 
-  const saveProviderStrategy = async (strategy, stickyLimit) => {
+  const saveProviderStrategy = async (strategy, stickyLimit, retryDelayMs) => {
     try {
       const settingsRes = await fetch("/api/settings", { cache: "no-store" });
       const settingsData = settingsRes.ok ? await settingsRes.json() : {};
       const current = settingsData.providerStrategies || {};
+      const existing = current[providerId] || {};
 
       // Build override: null strategy means remove override, use global
       const override = {};
@@ -398,6 +473,10 @@ export default function ProviderDetailPage() {
       if (strategy === "round-robin" && stickyLimit !== "") {
         override.stickyRoundRobinLimit = Number(stickyLimit) || 3;
       }
+      // Fase B item 17 — retry delay (ms). Preserved across strategy
+      // saves when the caller doesn't pass a new value.
+      const delay = retryDelayMs !== undefined ? retryDelayMs : existing.retryDelayMs;
+      if (delay != null) override.retryDelayMs = delay;
 
       const updated = { ...current };
       if (Object.keys(override).length === 0) {
@@ -414,6 +493,16 @@ export default function ProviderDetailPage() {
     } catch (error) {
       console.log("Error saving provider strategy:", error);
     }
+  };
+
+  // Fase B item 17 — jeda percobaan setelah rate limit (detik, 1–300).
+  // Disimpan sebagai ms di providerStrategies; dipakai server sebagai base
+  // exponential backoff di markAccountUnavailable (src/sse/services/auth.js).
+  const handleRetryDelayChange = (value) => {
+    setRetryDelaySec(value);
+    const sec = Number(value);
+    if (!Number.isFinite(sec) || sec < 1 || sec > 300) return;
+    saveProviderStrategy(providerStrategy, providerStickyLimit, Math.round(sec) * 1000);
   };
 
   const handleRoundRobinToggle = (enabled) => {
@@ -817,6 +906,121 @@ export default function ProviderDetailPage() {
     setOneByOneStopping(true);
   };
 
+  // Fase B item 17 — klasifikasi koneksi untuk filter Semua / Aktif /
+  // Kesalahan / Diblokir / Kredit habis (dari data tersimpan saja).
+  const getConnectionEffectiveStatus = (conn) => {
+    const isCooldown = Object.entries(conn).some(
+      ([k, v]) => k.startsWith("modelLock_") && v && new Date(v).getTime() > Date.now(),
+    );
+    return conn.testStatus === "unavailable" && !isCooldown ? "active" : conn.testStatus;
+  };
+
+  const getConnectionFilterBucket = (conn) => {
+    if (conn.isActive === false) return "blocked";
+    if (isQuotaExhaustedConnection(conn)) return "quota";
+    const status = getConnectionEffectiveStatus(conn);
+    if (status === "error" || status === "expired" || status === "unavailable") return "error";
+    return "active";
+  };
+
+  const connectionFilterCounts = useMemo(() => {
+    const counts = { all: connections.length, active: 0, error: 0, blocked: 0, quota: 0 };
+    for (const c of connections) counts[getConnectionFilterBucket(c)] += 1;
+    return counts;
+  }, [connections]);
+
+  const filteredConnections = connections
+    .map((conn, index) => ({ conn, index }))
+    .filter(({ conn }) => connectionFilter === "all" || getConnectionFilterBucket(conn) === connectionFilter);
+
+  // Fase B item 17 — Pesan uji per akun (POST /api/providers/[id]/test,
+  // mekanisme yang sama dengan uji satu-per-satu).
+  const handleTestConnection = async (connectionId) => {
+    setConnectionTestResults((prev) => ({ ...prev, [connectionId]: { state: "testing" } }));
+    try {
+      const res = await fetch(`/api/providers/${connectionId}/test`, { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.valid) {
+        setConnectionTestResults((prev) => ({
+          ...prev,
+          [connectionId]: { state: "ok", label: "Lolos" },
+        }));
+      } else if (String(data.error || "").toLowerCase().includes("not supported")) {
+        // Provider ini memang tidak punya mekanisme uji — bukan "blokir".
+        setConnectionTestResults((prev) => ({
+          ...prev,
+          [connectionId]: { state: "unsupported", label: "Tidak didukung", error: data.error },
+        }));
+      } else {
+        setConnectionTestResults((prev) => ({
+          ...prev,
+          [connectionId]: { state: "error", label: "Blokir", error: data.error || "Test gagal" },
+        }));
+      }
+      await fetchConnections();
+    } catch (error) {
+      setConnectionTestResults((prev) => ({
+        ...prev,
+        [connectionId]: { state: "error", label: "Blokir", error: error.message || "Test gagal" },
+      }));
+    }
+  };
+
+  // Fase B item 17 — Sinkronkan per akun: tarik ulang daftar model live
+  // dari koneksi itu (GET /api/providers/[id]/models, endpoint yang sama
+  // dengan impor model Qoder/Cline) lalu muat ulang koneksi. Provider
+  // tanpa katalog live memakai daftar statis registry — sync tetap
+  // memuat ulang data koneksi dan melaporkan jumlah model statis.
+  const handleSyncConnection = async (connectionId) => {
+    setConnectionSyncResults((prev) => ({ ...prev, [connectionId]: { state: "syncing" } }));
+    try {
+      const res = await fetch(`/api/providers/${connectionId}/models`, { cache: "no-store" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        if (/does not support models listing/i.test(String(data.error || ""))) {
+          setConnectionSyncResults((prev) => ({
+            ...prev,
+            [connectionId]: { state: "ok", label: `Daftar statis · ${staticModels.length} model` },
+          }));
+          await fetchConnections();
+          return;
+        }
+        throw new Error(data.error || "Sync gagal");
+      }
+      const count = Array.isArray(data.models) ? data.models.length : 0;
+      setConnectionSyncResults((prev) => ({
+        ...prev,
+        [connectionId]: { state: "ok", label: `Tersinkron · ${count} model` },
+      }));
+      await fetchConnections();
+    } catch (error) {
+      setConnectionSyncResults((prev) => ({
+        ...prev,
+        [connectionId]: { state: "error", label: "Sync gagal", error: error.message || "Sync gagal" },
+      }));
+    }
+  };
+
+  // Fase B item 17 — Kuota per akun, on-demand (GET /api/usage/[id]).
+  // Tidak dipanggil saat halaman dimuat: tiap panggilan menembak upstream.
+  const handleCheckQuota = async (connectionId) => {
+    setQuotaById((prev) => ({ ...prev, [connectionId]: { state: "loading" } }));
+    try {
+      const res = await fetch(`/api/usage/${connectionId}`, { cache: "no-store" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Kuota tidak tersedia");
+      setQuotaById((prev) => ({
+        ...prev,
+        [connectionId]: { state: "ok", summary: summarizeQuotaUsage(data) },
+      }));
+    } catch (error) {
+      setQuotaById((prev) => ({
+        ...prev,
+        [connectionId]: { state: "error", error: error.message || "Kuota tidak tersedia" },
+      }));
+    }
+  };
+
   const handleDelete = async (id) => {
     setConfirmState({
       title: "Delete Connection",
@@ -1056,8 +1260,13 @@ export default function ProviderDetailPage() {
 
   const connectionsList = (
     <div className="flex min-w-0 flex-col divide-y divide-black/[0.03] dark:divide-white/[0.03] max-h-[500px] overflow-y-auto pr-1">
-      {connections
-        .map((conn, index) => (
+      {filteredConnections.length === 0 && connections.length > 0 && (
+        <p className="py-6 text-center text-sm text-text-muted">
+          Tidak ada akun dalam filter ini.
+        </p>
+      )}
+      {filteredConnections
+        .map(({ conn, index }) => (
           <div key={conn.id} className="flex min-w-0 items-stretch">
             <div className="flex shrink-0 items-center pl-1 sm:pl-2">
               <input
@@ -1077,6 +1286,12 @@ export default function ProviderDetailPage() {
                 onMoveUp={() => handleSwapPriority(index, index - 1)}
                 onMoveDown={() => handleSwapPriority(index, index + 1)}
                 onToggleActive={(isActive) => handleUpdateConnectionStatus(conn.id, isActive)}
+                onTest={() => handleTestConnection(conn.id)}
+                onSync={() => handleSyncConnection(conn.id)}
+                onCheckQuota={() => handleCheckQuota(conn.id)}
+                testResult={connectionTestResults[conn.id] || null}
+                syncResult={connectionSyncResults[conn.id] || null}
+                quota={quotaById[conn.id] || null}
                 autoPing={AUTO_PING_SETTINGS_KEYS[providerId] && conn.authType === "oauth" ? {
                   isActive: autoPing.connections[conn.id] === true || autoPing.schedules?.[conn.id]?.enabled === true,
                   reactiveOn: autoPing.connections[conn.id] === true,
@@ -1222,99 +1437,166 @@ export default function ProviderDetailPage() {
       builtInModels: models,
       type: "llm",
     });
+    // Fase B item 17 — grid model: filter teks + chip Semua/terlihat/
+    // tersembunyi. Model statis registry = Diasumsikan; katalog live
+    // (cursor/zed/claude/commandcode/antigravity) = Live.
+    const isLiveCatalog = LIVE_MODEL_CATALOG_PROVIDERS.has(providerId) && liveModels.length > 0;
+    const modelQueryText = modelQuery.trim().toLowerCase();
+    const matchModelQuery = (m) =>
+      !modelQueryText ||
+      String(m.id || "").toLowerCase().includes(modelQueryText) ||
+      String(m.name || "").toLowerCase().includes(modelQueryText);
+    const shownCustomRows = modelVisibility === "hidden" ? [] : customModelRows.filter(matchModelQuery);
+    const shownModels = modelVisibility === "hidden" ? [] : displayModels.filter(matchModelQuery);
+    const shownDisabled = disabledDisplayModels.filter(matchModelQuery);
 
     return (
-      <div className="flex flex-wrap gap-3">
-        {/* Custom models first */}
-        {customModelRows.map((model) => (
-          <ModelRow
-            key={`${model.source}-${model.fullModel}`}
-            model={{ id: model.id, name: model.name }}
-            fullModel={`${providerDisplayAlias}/${model.id}`}
-            alias={model.alias}
-            copied={copied}
-            onCopy={copy}
-            onSetAlias={() => {}}
-            onDeleteAlias={() => {
-              if (model.source === "custom") {
-                handleDeleteCustomModel(model.id, "llm", providerStorageAlias);
-              } else {
-                handleDeleteAlias(model.alias);
-              }
-            }}
-            testStatus={modelTestResults[model.id]}
-            onTest={connections.length > 0 || isFreeNoAuth ? () => handleTestModel(model.id) : undefined}
-            isTesting={testingModelIds.has(model.id)}
-            isCustom
-            isFree={false}
-            caps={getCaps(`${providerId}/${model.id}`)}
-            thinkingSuffix={resolveThinkingSuffix(model.id)}
+      <div className="flex flex-col gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            value={modelQuery}
+            onChange={(e) => setModelQuery(e.target.value)}
+            placeholder="Cari model..."
+            aria-label="Cari model"
+            className="h-8 min-w-[160px] flex-1 rounded-lg border border-border bg-background px-2.5 text-xs focus:border-primary focus:outline-none sm:flex-none sm:w-56"
           />
-        ))}
+          {[
+            { id: "all", label: "Semua" },
+            { id: "visible", label: "Terlihat" },
+            { id: "hidden", label: "Tersembunyi" },
+          ].map((v) => (
+            <button
+              key={v.id}
+              onClick={() => setModelVisibility(v.id)}
+              aria-pressed={modelVisibility === v.id}
+              className={`rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
+                modelVisibility === v.id
+                  ? "border-primary bg-primary text-white"
+                  : "border-border bg-black/[0.02] text-text-main hover:border-primary/40 dark:bg-white/[0.03]"
+              }`}
+            >
+              {v.label}
+            </button>
+          ))}
+          <span className="text-xs text-text-muted sm:ml-auto">
+            {shownCustomRows.length + shownModels.length} aktif · {disabledDisplayModels.length} tersembunyi
+          </span>
+        </div>
 
-        {displayModels.map((model) => {
-          const fullModel = `${providerStorageAlias}/${model.id}`;
-          const oldFormatModel = `${providerId}/${model.id}`;
-          const existingAlias = Object.entries(modelAliases).find(
-            ([, m]) => m === fullModel || m === oldFormatModel
-          )?.[0];
-          return (
-            <ModelRow
-              key={model.id}
-              model={model}
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {/* Custom models first */}
+          {shownCustomRows.map((model) => (
+            <ModelGridCard
+              key={`${model.source}-${model.fullModel}`}
+              model={{ id: model.id, name: model.name }}
               fullModel={`${providerDisplayAlias}/${model.id}`}
-              alias={existingAlias}
+              alias={model.alias}
               copied={copied}
               onCopy={copy}
               onSetAlias={(alias) => handleSetAlias(model.id, alias, providerStorageAlias)}
-              onDeleteAlias={() => handleDeleteAlias(existingAlias)}
+              onDeleteAlias={() => {
+                if (model.source === "custom") {
+                  handleDeleteCustomModel(model.id, "llm", providerStorageAlias);
+                } else {
+                  handleDeleteAlias(model.alias);
+                }
+              }}
+              testStatus={modelTestResults[model.id]}
+              onTest={connections.length > 0 || isFreeNoAuth ? () => handleTestModel(model.id) : undefined}
+              isTesting={testingModelIds.has(model.id)}
+              isCustom
+              isFree={false}
+              caps={getCaps(`${providerId}/${model.id}`)}
+              thinkingSuffix={resolveThinkingSuffix(model.id)}
+            />
+          ))}
+
+          {shownModels.map((model) => {
+            const fullModel = `${providerStorageAlias}/${model.id}`;
+            const oldFormatModel = `${providerId}/${model.id}`;
+            const existingAlias = Object.entries(modelAliases).find(
+              ([, m]) => m === fullModel || m === oldFormatModel
+            )?.[0];
+            return (
+              <ModelGridCard
+                key={model.id}
+                model={model}
+                fullModel={`${providerDisplayAlias}/${model.id}`}
+                alias={existingAlias}
+                copied={copied}
+                onCopy={copy}
+                onSetAlias={(alias) => handleSetAlias(model.id, alias, providerStorageAlias)}
+                onDeleteAlias={() => handleDeleteAlias(existingAlias)}
+                testStatus={modelTestResults[model.id]}
+                onTest={connections.length > 0 || isFreeNoAuth ? () => handleTestModel(model.id) : undefined}
+                isTesting={testingModelIds.has(model.id)}
+                isFree={model.isFree}
+                isLive={isLiveCatalog}
+                onDisable={() => handleDisableModel(model.id)}
+                caps={getCaps(`${providerId}/${model.id}`)}
+                thinkingSuffix={resolveThinkingSuffix(model.id)}
+              />
+            );
+          })}
+
+          {/* Hidden models — restorable, shown in-grid on the hidden tab */}
+          {modelVisibility === "hidden" && shownDisabled.map((model) => (
+            <ModelGridCard
+              key={`disabled-${model.id}`}
+              model={model}
+              fullModel={`${providerDisplayAlias}/${model.id}`}
+              copied={copied}
+              onCopy={copy}
               testStatus={modelTestResults[model.id]}
               onTest={connections.length > 0 || isFreeNoAuth ? () => handleTestModel(model.id) : undefined}
               isTesting={testingModelIds.has(model.id)}
               isFree={model.isFree}
-              onDisable={() => handleDisableModel(model.id)}
+              isLive={isLiveCatalog}
+              onRestore={() => handleEnableModel(model.id)}
               caps={getCaps(`${providerId}/${model.id}`)}
               thinkingSuffix={resolveThinkingSuffix(model.id)}
             />
-          );
-        })}
+          ))}
+        </div>
 
-        {/* Add model button — inline, same style as model chips */}
-        <button
-          onClick={() => setShowAddCustomModel(true)}
-          className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-primary/40 px-3 py-2 text-xs text-primary transition-colors hover:border-primary hover:bg-primary/5 sm:w-auto"
-        >
-          <span className="material-symbols-outlined text-sm">add</span>
-          Add Model
-        </button>
-
-        {/* Import Qoder models button — only show for qoder/qoder-cn provider */}
-        {(providerId === "qoder" || providerId === "qoder-cn") && connections.some((conn) => conn.isActive !== false) && (
+        <div className="flex flex-wrap gap-2">
+          {/* Add model button */}
           <button
-            onClick={handleImportQoderModels}
-            disabled={importingQoderModels}
-            className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-blue-500/40 px-3 py-2 text-xs text-blue-600 dark:text-blue-400 transition-colors hover:border-blue-500 hover:bg-blue-500/5 sm:w-auto disabled:opacity-50 disabled:cursor-not-allowed"
+            onClick={() => setShowAddCustomModel(true)}
+            className="flex items-center justify-center gap-1.5 rounded-lg border border-dashed border-primary/40 px-3 py-2 text-xs text-primary transition-colors hover:border-primary hover:bg-primary/5"
           >
-            <span className="material-symbols-outlined text-sm" style={importingQoderModels ? { animation: "spin 1s linear infinite" } : undefined}>
-              {importingQoderModels ? "progress_activity" : "download"}
-            </span>
-            {importingQoderModels ? translate("Fetching...") : translate("Fetch Qoder Models")}
+            <span className="material-symbols-outlined text-sm">add</span>
+            Add Model
           </button>
-        )}
 
-        {/* Import Cline /models catalog button — only show for cline and clinepass providers */}
-        {(providerId === "cline" || providerId === "clinepass") && connections.some((conn) => conn.isActive !== false) && (
-          <button
-            onClick={handleImportClineModels}
-            disabled={importingClineModels}
-            className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-blue-500/40 px-3 py-2 text-xs text-blue-600 dark:text-blue-400 transition-colors hover:border-blue-500 hover:bg-blue-500/5 sm:w-auto disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            <span className="material-symbols-outlined text-sm" style={importingClineModels ? { animation: "spin 1s linear infinite" } : undefined}>
-              {importingClineModels ? "progress_activity" : "download"}
-            </span>
-            {importingClineModels ? translate("Fetching...") : translate("Import from /models")}
-          </button>
-        )}
+          {/* Import Qoder models button — only show for qoder/qoder-cn provider */}
+          {(providerId === "qoder" || providerId === "qoder-cn") && connections.some((conn) => conn.isActive !== false) && (
+            <button
+              onClick={handleImportQoderModels}
+              disabled={importingQoderModels}
+              className="flex items-center justify-center gap-1.5 rounded-lg border border-dashed border-blue-500/40 px-3 py-2 text-xs text-blue-600 dark:text-blue-400 transition-colors hover:border-blue-500 hover:bg-blue-500/5 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              <span className="material-symbols-outlined text-sm" style={importingQoderModels ? { animation: "spin 1s linear infinite" } : undefined}>
+                {importingQoderModels ? "progress_activity" : "download"}
+              </span>
+              {importingQoderModels ? translate("Fetching...") : translate("Fetch Qoder Models")}
+            </button>
+          )}
+
+          {/* Import Cline /models catalog button — only show for cline and clinepass providers */}
+          {(providerId === "cline" || providerId === "clinepass") && connections.some((conn) => conn.isActive !== false) && (
+            <button
+              onClick={handleImportClineModels}
+              disabled={importingClineModels}
+              className="flex items-center justify-center gap-1.5 rounded-lg border border-dashed border-blue-500/40 px-3 py-2 text-xs text-blue-600 dark:text-blue-400 transition-colors hover:border-blue-500 hover:bg-blue-500/5 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              <span className="material-symbols-outlined text-sm" style={importingClineModels ? { animation: "spin 1s linear infinite" } : undefined}>
+                {importingClineModels ? "progress_activity" : "download"}
+              </span>
+              {importingClineModels ? translate("Fetching...") : translate("Import from /models")}
+            </button>
+          )}
+        </div>
 
         {/* Suggested models from provider API — show only models not yet added */}
         {suggestedModels.length > 0 && (() => {
@@ -1349,8 +1631,8 @@ export default function ProviderDetailPage() {
           );
         })()}
 
-        {/* Disabled models — restorable */}
-        {disabledDisplayModels.length > 0 && (
+        {/* Disabled models — restorable (list form on the Semua/Terlihat tabs) */}
+        {modelVisibility !== "hidden" && disabledDisplayModels.length > 0 && (
           <div className="w-full mt-2">
             <p className="text-xs text-text-muted mb-2">Disabled models ({disabledDisplayModels.length}):</p>
             <div className="flex flex-wrap gap-2">
@@ -1466,6 +1748,28 @@ export default function ProviderDetailPage() {
         <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
           <span className="material-symbols-outlined text-[16px] text-yellow-500 mt-0.5 shrink-0">warning</span>
           <p className="text-xs text-red-600 dark:text-yellow-400 leading-relaxed">{providerInfo.deprecationNotice}</p>
+        </div>
+      )}
+
+      {/* Fase B item 17 — peringatan ToS avoid + status auto. */}
+      {isTosAvoid && isExcludedFromAuto && (
+        <div className="flex items-start gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2">
+          <span className="material-symbols-outlined text-[16px] text-red-500 mt-0.5 shrink-0">gavel</span>
+          <div className="min-w-0 flex-1">
+            <p className="text-xs leading-relaxed text-red-600 dark:text-red-400">
+              <strong>ToS avoid — dikecualikan dari auto secara bawaan.</strong>{" "}
+              Provider ini memakai sesi subscription/OAuth yang tidak dilisensikan resmi untuk
+              pemakaian proxy/router; akun bisa dibatasi atau diblokir.
+            </p>
+            <p className="text-xs leading-relaxed text-red-600 dark:text-red-400 mt-1">
+              Penegakan pengecualian ini di pemilihan otomatis (combo auto / smart routing) masih
+              dalam pengerjaan —{" "}
+              <Link href="/dashboard/combos" className="underline hover:no-underline">
+                tinjau kebijakan auto
+              </Link>
+              .
+            </p>
+          </div>
         </div>
       )}
 
@@ -1620,8 +1924,64 @@ export default function ProviderDetailPage() {
                   </div>
                 )}
               </div>
+              {/* Fase B item 17 — jeda percobaan setelah rate limit */}
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  className="text-xs text-text-muted font-medium"
+                  title="Jeda (detik) sebelum akun ini dicoba lagi setelah rate limit — base exponential backoff server. Default 2 detik."
+                >
+                  Jeda rate limit:
+                </span>
+                <input
+                  type="number"
+                  min={1}
+                  max={300}
+                  value={retryDelaySec}
+                  onChange={(e) => handleRetryDelayChange(e.target.value)}
+                  placeholder="2"
+                  className="w-14 px-2 py-1 text-xs border border-border rounded-md bg-background focus:outline-none focus:border-primary"
+                />
+                <span className="text-xs text-text-muted">detik</span>
+              </div>
             </div>
           </div>
+
+          {/* Fase B item 17 — filter Koneksi */}
+          {connections.length > 0 && (
+            <div className="mb-3 flex flex-wrap gap-2" role="tablist" aria-label="Filter connections">
+              {[
+                { id: "all", label: "Semua" },
+                { id: "active", label: "Aktif" },
+                { id: "error", label: "Kesalahan" },
+                { id: "blocked", label: "Diblokir" },
+                { id: "quota", label: "Kredit habis" },
+              ].map((f) => (
+                <button
+                  key={f.id}
+                  role="tab"
+                  aria-selected={connectionFilter === f.id}
+                  onClick={() => setConnectionFilter(f.id)}
+                  title={
+                    f.id === "quota"
+                      ? "Akun yang galat terakhirnya menandakan kuota/kredit habis (status 402 atau pesan kuota). Bukan angka kuota live — pakai tombol Kuota per akun."
+                      : f.id === "blocked"
+                        ? "Akun yang dimatikan (toggle nonaktif)."
+                        : undefined
+                  }
+                  className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+                    connectionFilter === f.id
+                      ? "border-primary bg-primary text-white"
+                      : "border-border bg-black/[0.02] text-text-main hover:border-primary/40 hover:bg-primary/5 dark:bg-white/[0.03]"
+                  }`}
+                >
+                  {f.label}{" "}
+                  <span className={connectionFilter === f.id ? "text-white/80" : "text-text-muted"}>
+                    {connectionFilterCounts[f.id]}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
 
           {connections.length === 0 ? (
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">

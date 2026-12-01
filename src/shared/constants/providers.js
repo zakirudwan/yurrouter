@@ -1,7 +1,7 @@
 // Provider definitions
 import REGISTRY from "open-sse/providers/registry/index.js";
 import { RISK_NOTICE } from "@/shared/constants/providersDisplay.js";
-import { getProviderMetadata, resolveProviderServiceKinds } from "@/lib/yur/providerMetadata.js";
+import { getProviderMetadata, resolveProviderServiceKinds, isTosAvoidProvider, isExcludedFromAuto } from "@/lib/yur/providerMetadata.js";
 
 // Lightweight statics live in providerMeta.js (no registry import) so the
 // sidebar/header can use them without dragging the 1.4MB registry into the
@@ -55,6 +55,9 @@ function buildProviderEntry(r) {
     // Fase 0: serviceKinds hasil resolusi (deklarasi ∪ turunan config
     // media) — jangan pakai r.serviceKinds mentah di sini.
     serviceKinds: resolveProviderServiceKinds(r),
+    // Fase B item 17: status ToS avoid + pengecualian dari auto.
+    tosAvoid: isTosAvoidProvider(r),
+    excludedFromAuto: isExcludedFromAuto(r),
   };
 }
 

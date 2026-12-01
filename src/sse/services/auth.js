@@ -252,7 +252,18 @@ export async function markAccountUnavailable(connectionId, status, errorText, pr
       : Math.min(resetsAtMs - Date.now(), MAX_RATE_LIMIT_COOLDOWN_MS);
     newBackoffLevel = 0;
   } else {
-    ({ shouldFallback, cooldownMs, newBackoffLevel } = checkFallbackError(status, errorText, backoffLevel, resolveProviderId(provider)));
+    // Fase B item 17 — per-provider "jeda percobaan setelah rate limit"
+    // (providerStrategies[providerId].retryDelayMs, detik→ms di UI detail
+    // provider). Dipakai sebagai base exponential backoff; tanpa setelan
+    // tetap BACKOFF_CONFIG.base (2 dtk). Dibatasi 1–300 dtk.
+    let retryDelayMs;
+    try {
+      const settings = await getSettings();
+      const override = (settings.providerStrategies || {})[resolveProviderId(provider)] || {};
+      const raw = Number(override.retryDelayMs);
+      if (Number.isFinite(raw) && raw >= 1000 && raw <= 300000) retryDelayMs = raw;
+    } catch { /* settings read is best-effort on the error path */ }
+    ({ shouldFallback, cooldownMs, newBackoffLevel } = checkFallbackError(status, errorText, backoffLevel, resolveProviderId(provider), retryDelayMs));
   }
   if (!shouldFallback) return { shouldFallback: false, cooldownMs: 0 };
 

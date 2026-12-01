@@ -75,9 +75,33 @@ export function isFreeProvider(entry = {}) {
 }
 
 /**
+ * Provider yang pemakaiannya melanggar ToS upstream (sesi subscription /
+ * OAuth yang tidak dilisensikan resmi untuk proxy/router). Sumber:
+ * display.deprecationNotice === "RISK_NOTICE" (6 provider: antigravity,
+ * claude, codex, gemini-cli, github, kiro) atau flag eksplisit
+ * entry.tosAvoid. Dipakai kartu peringatan di halaman detail (Fase B
+ * item 17); penegakan di logika auto masih blocker (lihat laporan).
+ */
+export function isTosAvoidProvider(entry = {}) {
+  if (entry.tosAvoid === true) return true;
+  const notice = entry.display?.deprecationNotice ?? entry.deprecationNotice;
+  return notice === "RISK_NOTICE";
+}
+
+/**
+ * Provider yang dikecualikan dari pemilihan otomatis (auto) secara
+ * bawaan. Default = tosAvoid (provider berisiko ToS tidak ikut auto);
+ * bisa di-override eksplisit via entry.excludedFromAuto.
+ */
+export function isExcludedFromAuto(entry = {}) {
+  if (typeof entry.excludedFromAuto === "boolean") return entry.excludedFromAuto;
+  return isTosAvoidProvider(entry);
+}
+
+/**
  * Metadata lengkap satu entri registry (bentuk yang dikirim katalog API).
  * @param {object} entry entri registry mentah
- * @returns {{ id, alias, name, icon, color, textIcon, category, categoryLabel, priority, hidden, noAuth, serviceKinds, authModes, authType, hasFree, hasOAuth, isLocal, isFree }}
+ * @returns {{ id, alias, name, icon, color, textIcon, category, categoryLabel, priority, hidden, noAuth, serviceKinds, authModes, authType, hasFree, hasOAuth, isLocal, isFree, tosAvoid, excludedFromAuto }}
  */
 export function getProviderMetadata(entry = {}) {
   const display = entry.display || {};
@@ -100,5 +124,8 @@ export function getProviderMetadata(entry = {}) {
     hasOAuth: !!entry.hasOAuth,
     isLocal: isLocalProvider(entry),
     isFree: isFreeProvider(entry),
+    // Fase B item 17: status ToS avoid + pengecualian dari auto.
+    tosAvoid: isTosAvoidProvider(entry),
+    excludedFromAuto: isExcludedFromAuto(entry),
   };
 }

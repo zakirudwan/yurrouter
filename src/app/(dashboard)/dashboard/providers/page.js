@@ -1402,6 +1402,12 @@ function ProviderCard({ providerId, provider, stats, authType, onToggle, compact
                     )}
                   </>
                 )}
+                {/* Fase B item 17 — lencana ToS avoid (dari metadata katalog). */}
+                {provider.tosAvoid && (
+                  <Badge variant="error" size="sm" title="ToS avoid — dikecualikan dari auto secara bawaan">
+                    ToS
+                  </Badge>
+                )}
               </div>
             </div>
           </div>
@@ -1576,6 +1582,12 @@ function ApiKeyProviderCard({
                       <span className="text-text-muted">{errorTime}</span>
                     )}
                   </>
+                )}
+                {/* Fase B item 17 — lencana ToS avoid (dari metadata katalog). */}
+                {provider.tosAvoid && (
+                  <Badge variant="error" size="sm" title="ToS avoid — dikecualikan dari auto secara bawaan">
+                    ToS
+                  </Badge>
                 )}
               </div>
             </div>

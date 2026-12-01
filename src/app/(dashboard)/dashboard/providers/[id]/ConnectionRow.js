@@ -2,12 +2,13 @@
 
 import { useState, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
+import Link from "next/link";
 import { getStatusVariant as getConnectionStatusVariant } from "@/shared/utils/connectionStatus";
 import PropTypes from "prop-types";
 import { Badge, Toggle, Tooltip } from "@/shared/components";
 import CooldownTimer from "./CooldownTimer";
 
-export default function ConnectionRow({ connection, proxyPools, isOAuth, isFirst, isLast, onMoveUp, onMoveDown, onToggleActive, onUpdateProxy, onEdit, onDelete, oneByOneStatus = null, autoPing = null }) {
+export default function ConnectionRow({ connection, proxyPools, isOAuth, isFirst, isLast, onMoveUp, onMoveDown, onToggleActive, onUpdateProxy, onEdit, onDelete, oneByOneStatus = null, autoPing = null, onTest = null, onSync = null, onCheckQuota = null, testResult = null, syncResult = null, quota = null }) {
   const [showProxyDropdown, setShowProxyDropdown] = useState(false);
   const [updatingProxy, setUpdatingProxy] = useState(false);
   const proxyDropdownRef = useRef(null);
@@ -237,7 +238,43 @@ export default function ConnectionRow({ connection, proxyPools, isOAuth, isFirst
                 {getOneByOneLabel()}
               </Badge>
             )}
+            {/* Fase B item 17 — hasil Pesan uji / Sinkronkan per akun. */}
+            {testResult && (
+              <Badge
+                variant={testResult.state === "ok" ? "success" : testResult.state === "error" ? "error" : "primary"}
+                size="sm"
+                title={testResult.error || undefined}
+              >
+                {testResult.state === "testing" ? "Menguji..." : `Uji: ${testResult.label}`}
+              </Badge>
+            )}
+            {syncResult && (
+              <Badge
+                variant={syncResult.state === "ok" ? "success" : syncResult.state === "error" ? "error" : "primary"}
+                size="sm"
+                title={syncResult.error || undefined}
+              >
+                {syncResult.state === "syncing" ? "Menyinkron..." : syncResult.label}
+              </Badge>
+            )}
           </div>
+          {/* Fase B item 17 — kuota per akun (on-demand via /api/usage/[id]). */}
+          {quota && (
+            <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs">
+              {quota.state === "loading" ? (
+                <span className="text-text-muted">Memuat kuota...</span>
+              ) : quota.state === "error" ? (
+                <span className="text-red-500">Kuota: {quota.error}</span>
+              ) : quota.summary ? (
+                <span className={quota.summary.kind === "error" ? "text-red-500" : "text-text-muted"}>
+                  Kuota: {quota.summary.text}
+                </span>
+              ) : null}
+              <Link href="/dashboard/quota" className="text-primary hover:underline">
+                Lihat Kuota
+              </Link>
+            </div>
+          )}
           {hasAnyProxy && (
             <div className="mt-1 flex items-center gap-2 flex-wrap">
               <span className="max-w-full truncate text-[11px] text-text-muted sm:max-w-[420px]" title={proxyDisplayText}>
@@ -258,7 +295,47 @@ export default function ConnectionRow({ connection, proxyPools, isOAuth, isFirst
         </div>
       </div>
       <div className="flex w-full items-center justify-between gap-2 sm:w-auto sm:justify-end">
-        <div className="grid flex-1 grid-cols-3 gap-1 sm:flex sm:flex-none">
+        <div className="grid flex-1 grid-cols-4 gap-1 sm:flex sm:flex-none">
+          {/* Fase B item 17 — Sinkronkan / Pesan uji / Kuota per akun. */}
+          {onSync && (
+            <button
+              onClick={onSync}
+              disabled={syncResult?.state === "syncing"}
+              className="flex flex-col items-center rounded px-2 py-1 text-text-muted hover:bg-black/5 hover:text-primary dark:hover:bg-white/5 disabled:opacity-50"
+              title="Sinkronkan daftar model dari akun ini"
+            >
+              <span className="material-symbols-outlined text-[18px]" style={syncResult?.state === "syncing" ? { animation: "spin 1s linear infinite" } : undefined}>
+                {syncResult?.state === "syncing" ? "progress_activity" : "sync"}
+              </span>
+              <span className="text-[10px] leading-tight">Sync</span>
+            </button>
+          )}
+          {onTest && (
+            <button
+              onClick={onTest}
+              disabled={testResult?.state === "testing"}
+              className="flex flex-col items-center rounded px-2 py-1 text-text-muted hover:bg-black/5 hover:text-primary dark:hover:bg-white/5 disabled:opacity-50"
+              title="Pesan uji untuk akun ini"
+            >
+              <span className="material-symbols-outlined text-[18px]" style={testResult?.state === "testing" ? { animation: "spin 1s linear infinite" } : undefined}>
+                {testResult?.state === "testing" ? "progress_activity" : "science"}
+              </span>
+              <span className="text-[10px] leading-tight">Test</span>
+            </button>
+          )}
+          {onCheckQuota && (
+            <button
+              onClick={onCheckQuota}
+              disabled={quota?.state === "loading"}
+              className="flex flex-col items-center rounded px-2 py-1 text-text-muted hover:bg-black/5 hover:text-primary dark:hover:bg-white/5 disabled:opacity-50"
+              title="Cek kuota akun ini (panggilan upstream on-demand)"
+            >
+              <span className="material-symbols-outlined text-[18px]" style={quota?.state === "loading" ? { animation: "spin 1s linear infinite" } : undefined}>
+                {quota?.state === "loading" ? "progress_activity" : "data_usage"}
+              </span>
+              <span className="text-[10px] leading-tight">Kuota</span>
+            </button>
+          )}
           {/* Proxy button with inline dropdown */}
           {(proxyPools || []).length > 0 && (
             <div>
@@ -370,5 +447,26 @@ ConnectionRow.propTypes = {
     scheduleOn: PropTypes.bool,
     scheduleSummary: PropTypes.string,
     onConfigure: PropTypes.func,
+  }),
+  onTest: PropTypes.func,
+  onSync: PropTypes.func,
+  onCheckQuota: PropTypes.func,
+  testResult: PropTypes.shape({
+    state: PropTypes.string,
+    label: PropTypes.string,
+    error: PropTypes.string,
+  }),
+  syncResult: PropTypes.shape({
+    state: PropTypes.string,
+    label: PropTypes.string,
+    error: PropTypes.string,
+  }),
+  quota: PropTypes.shape({
+    state: PropTypes.string,
+    error: PropTypes.string,
+    summary: PropTypes.shape({
+      text: PropTypes.string,
+      kind: PropTypes.string,
+    }),
   }),
 };
