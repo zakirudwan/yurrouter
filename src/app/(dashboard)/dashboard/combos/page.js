@@ -110,6 +110,9 @@ export default function CombosPage() {
   // Fase C (item 24): flag strategi baru (routing:config) — opsi yang
   // flag-nya mati di-disable di pemilih strategi tiap combo.
   const [strategiesEnabled, setStrategiesEnabled] = useState({});
+  // Fase C (item 9): kesehatan combo (GET /api/combos/health, agregasi
+  // server — tanpa N+1 dari klien).
+  const [comboHealth, setComboHealth] = useState(null);
   const [capacityAdapter, setCapacityAdapter] = useState(EMPTY_CAPACITY_ADAPTER);
   const { getCaps } = useModelCaps();
   const [confirmState, setConfirmState] = useState(null);
@@ -131,6 +134,10 @@ export default function CombosPage() {
 
   const selectedCombos = combos.filter((c) => selectedIds.includes(c.id));
   const someSelected = selectedIds.length > 0;
+
+  // Fase C (item 9): peta kesehatan per nama combo (dari /api/combos/health).
+  const healthByName = Object.fromEntries((comboHealth?.combos || []).map((c) => [c.name, c]));
+  const troubledCombos = (comboHealth?.combos || []).filter((c) => c.status === "degraded" || c.status === "down");
 
   // Fase C (item 24): opsi strategi dengan flag mati di-disable
   // (+ label penanda supaya pemilik tahu harus mengaktifkan di Routing).
@@ -228,17 +235,20 @@ export default function CombosPage() {
 
   const fetchData = async () => {
     try {
-      const [combosRes, providersRes, settingsRes, routingCfgRes] = await Promise.all([
+      const [combosRes, providersRes, settingsRes, routingCfgRes, healthRes] = await Promise.all([
         fetch("/api/combos"),
         fetch("/api/providers"),
         fetch("/api/settings"),
         fetch("/api/yur/routing/config"),
+        fetch("/api/combos/health"),
       ]);
       const combosData = await combosRes.json();
       const providersData = await providersRes.json();
       const settingsData = settingsRes.ok ? await settingsRes.json() : {};
       const routingCfgData = routingCfgRes.ok ? await routingCfgRes.json().catch(() => ({})) : {};
+      const healthData = healthRes.ok ? await healthRes.json().catch(() => null) : null;
       if (routingCfgData?.config?.strategiesEnabled) setStrategiesEnabled(routingCfgData.config.strategiesEnabled);
+      if (healthData && !healthData.error) setComboHealth(healthData);
 
       // Only LLM combos here - webSearch/webFetch combos belong to media-providers/web
       if (combosRes.ok) setCombos((combosData.combos || []).filter(c => !c.kind || c.kind === "llm"));
@@ -509,6 +519,44 @@ export default function CombosPage() {
         </div>
       </div>
 
+      {/* Fase C (item 9): ringkasan kesehatan combo ala KeiRouter */}
+      {comboHealth && (
+        <Card>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div>
+              <p className="text-xs text-text-muted">Request hari ini</p>
+              <p className="text-lg font-semibold text-text-main">{comboHealth.today?.requests ?? 0}</p>
+            </div>
+            <div>
+              <p className="text-xs text-text-muted">Token hari ini</p>
+              <p className="text-lg font-semibold text-text-main">{(comboHealth.today?.tokens ?? 0).toLocaleString("id-ID")}</p>
+            </div>
+            <div>
+              <p className="text-xs text-text-muted">Estimasi biaya upstream</p>
+              <p className="text-lg font-semibold text-text-main">${(comboHealth.today?.cost ?? 0).toFixed(4)}</p>
+            </div>
+            <div>
+              <p className="text-xs text-text-muted">Key aktif / combo terdaftar</p>
+              <p className="text-lg font-semibold text-text-main">{comboHealth.activeKeys ?? 0} / {comboHealth.totalCombos ?? 0}</p>
+            </div>
+          </div>
+          {troubledCombos.length > 0 && (
+            <div className="mt-4 flex items-center gap-3 rounded-[10px] border border-pink-500/40 bg-pink-500/10 px-3 py-2">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src="/mascot.png" alt="" className="h-14 w-14 shrink-0 rounded-full object-cover" />
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-pink-600 dark:text-pink-300">
+                  Ada {troubledCombos.length} combo bermasalah — {troubledCombos.map((c) => c.name).join(", ")}
+                </p>
+                <p className="text-xs text-text-muted">
+                  {troubledCombos.map((c) => `${c.name}: ${c.status === "down" ? "semua anggota error" : `anggota bermasalah ${c.worstMember || ""}`} (${c.requests24h} request 24 jam)`).join(" · ")}
+                </p>
+              </div>
+            </div>
+          )}
+        </Card>
+      )}
+
       {/* Combos List */}
       {combos.length === 0 ? (
         <Card>
@@ -618,6 +666,7 @@ export default function CombosPage() {
                   onDelete={() => handleDelete(combo.id)}
                   strategy={comboStrategies[combo.name] || {}}
                   strategyOptions={strategyOptions}
+                  health={healthByName[combo.name] || null}
                   onSetStrategy={(patch) => handleSetComboStrategy(combo.name, patch)}
                   selected={selectedIds.includes(combo.id)}
                   onToggleSelect={() => toggleSelect(combo.id)}
@@ -706,7 +755,7 @@ function getRouterModelStatus(routerModel, activeProviders) {
   return { ready: false, label: "Not configured", providerId };
 }
 
-function ComboCard({ combo, getCaps, comboByName = {}, activeProviders = [], copied, onCopy, onEdit, onDelete, strategy = {}, strategyOptions = STRATEGY_OPTIONS, onSetStrategy, selected = false, onToggleSelect }) {
+function ComboCard({ combo, getCaps, comboByName = {}, activeProviders = [], copied, onCopy, onEdit, onDelete, strategy = {}, strategyOptions = STRATEGY_OPTIONS, health = null, onSetStrategy, selected = false, onToggleSelect }) {
   const [showJudgeSelect, setShowJudgeSelect] = useState(false);
   const [showRouterSelect, setShowRouterSelect] = useState(false);
   const [showPolicyModal, setShowPolicyModal] = useState(false);
@@ -768,6 +817,34 @@ function ComboCard({ combo, getCaps, comboByName = {}, activeProviders = [], cop
                 <span>ctx {fmtK(comboCaps.contextWindow)}</span>
                 <span className="opacity-40">·</span>
                 <span>max {fmtK(comboCaps.maxOutput)}</span>
+              </div>
+            )}
+            {/* Fase C (item 9): kesehatan combo dari health matrix 24 jam
+                (anggota tanpa data = idle, bukan error). */}
+            {health && (
+              <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px]">
+                <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-medium ${
+                  health.status === "healthy" ? "bg-green-500/10 text-green-600 dark:text-green-400"
+                  : health.status === "down" ? "bg-pink-500/15 text-pink-600 dark:text-pink-300"
+                  : health.status === "degraded" ? "bg-amber-500/15 text-amber-600 dark:text-amber-400"
+                  : "bg-black/5 text-text-muted dark:bg-white/5"
+                }`}>
+                  <span className={`size-1.5 rounded-full ${
+                    health.status === "healthy" ? "bg-green-500"
+                    : health.status === "down" ? "bg-pink-500"
+                    : health.status === "degraded" ? "bg-amber-500"
+                    : "bg-gray-400"
+                  }`} />
+                  {health.status === "healthy" ? "Sehat"
+                    : health.status === "down" ? "Mati — semua anggota error"
+                    : health.status === "degraded" ? "Terganggu"
+                    : "Idle — belum ada traffic"}
+                </span>
+                <span className="text-text-muted">
+                  {health.requests24h} request 24 jam
+                  {health.successRate !== null && health.successRate !== undefined ? ` · ${Math.round(health.successRate * 100)}% sukses` : ""}
+                  {health.worstMember ? ` · bermasalah: ${health.worstMember}` : ""}
+                </span>
               </div>
             )}
             {/* Fusion: judge picker (Auto = first model) */}
