@@ -14,11 +14,15 @@
 //   importDb() (satu transaksi) lalu ekstra dalam satu transaksi.
 // - Opsi "konfigurasi saja": rahasia dicopot (apiKey/accessToken/
 //   refreshToken di koneksi + daftar apiKeys) sebelum enkripsi.
+// - Scope "oauth" (item 12): hanya akun OAuth — ekspor berisi koneksi
+//   OAuth saja, impornya MERGE (upsert, tanpa wipe); pindah perangkat
+//   tanpa login ulang satu-satu. Envelope membawa `scope` ("full" default;
+//   berkas lama tanpa scope = full).
 // - UI WAJIB menandai: refresh token OAuth di backup bisa sudah tidak valid
 //   saat dipulihkan (pesan itu dikembalikan di hasil import + di UI).
 
 import crypto from "node:crypto";
-import { exportDb, importDb } from "@/lib/db/index.js";
+import { exportDb, importDb, upsertProviderConnections } from "@/lib/db/index.js";
 import { getAdapter } from "@/lib/db/driver.js";
 import { parseJson, stringifyJson } from "@/lib/db/helpers/jsonCol.js";
 
@@ -51,8 +55,16 @@ function stripSecrets(payload) {
   return out;
 }
 
-async function buildPayload(includeSecrets) {
+async function buildPayload(includeSecrets, scope = "full") {
   const core = await exportDb();
+  if (scope === "oauth") {
+    // Item 12: hanya akun OAuth — tanpa settings/apiKeys/combo/katalog,
+    // supaya impornya bisa merge (tidak menghapus data lain).
+    const payload = {
+      providerConnections: (core.providerConnections || []).filter((c) => c.authType === "oauth"),
+    };
+    return includeSecrets ? payload : stripSecrets(payload);
+  }
   const db = await getAdapter();
   const yur = {
     freeCatalog: db.all(`SELECT * FROM freeCatalog`),
@@ -68,13 +80,14 @@ async function buildPayload(includeSecrets) {
   return includeSecrets ? payload : stripSecrets(payload);
 }
 
-export async function createBackup({ passphrase, includeSecrets = true } = {}) {
-  const payload = await buildPayload(includeSecrets);
-  return encryptPayload(payload, { passphrase, includeSecrets });
+export async function createBackup({ passphrase, includeSecrets = true, scope = "full" } = {}) {
+  if (scope !== "full" && scope !== "oauth") throw new Error("Scope backup tidak dikenal (full/oauth)");
+  const payload = await buildPayload(includeSecrets, scope);
+  return encryptPayload(payload, { passphrase, includeSecrets, scope });
 }
 
 /** Enkripsi satu payload (murni — tanpa DB; dipakai createBackup + tes). */
-export function encryptPayload(payload, { passphrase, includeSecrets = true } = {}) {
+export function encryptPayload(payload, { passphrase, includeSecrets = true, scope = "full" } = {}) {
   const plaintext = Buffer.from(JSON.stringify(payload), "utf8");
   const salt = crypto.randomBytes(SALT_LEN);
   const iv = crypto.randomBytes(IV_LEN);
@@ -91,6 +104,7 @@ export function encryptPayload(payload, { passphrase, includeSecrets = true } = 
     iv: iv.toString("base64"),
     tag: tag.toString("base64"),
     includeSecrets: includeSecrets === true,
+    scope: scope === "oauth" ? "oauth" : "full",
     createdAt: new Date().toISOString(),
     data: Buffer.concat([ciphertext]).toString("base64"),
   };
@@ -173,16 +187,21 @@ export function decryptBackup(input, passphrase) {
   } catch {
     throw new Error("Isi backup bukan JSON valid");
   }
-  return { payload: validatePayload(payload), includeSecrets: env.includeSecrets === true, createdAt: env.createdAt };
+  return { payload: validatePayload(payload), includeSecrets: env.includeSecrets === true, createdAt: env.createdAt, scope: env.scope === "oauth" ? "oauth" : "full" };
 }
 
 /**
  * Restore penuh. Validasi total dulu, lalu importDb (atomik) + ekstra Yur
  * (satu transaksi). Mengembalikan ringkasan + peringatan OAuth.
+ * Scope "oauth" (item 12): MERGE — hanya upsert koneksi OAuth dari berkas,
+ * data lain (API key, combo, pengaturan, koneksi non-OAuth) tidak disentuh.
  */
 export async function restoreBackup(input, passphrase) {
-  const { payload, includeSecrets, createdAt } = decryptBackup(input, passphrase);
+  const { payload, includeSecrets, createdAt, scope } = decryptBackup(input, passphrase);
+  if (scope === "oauth") return restoreOAuthBackup(payload, includeSecrets, createdAt);
   const summary = {
+    scope: "full",
+    merged: false,
     includeSecrets,
     createdAt,
     providerConnections: (payload.providerConnections || []).length,
@@ -240,4 +259,37 @@ export async function restoreBackup(input, passphrase) {
     });
   }
   return summary;
+}
+
+/**
+ * Item 12 — restore OAuth-only: gabungkan (upsert) koneksi OAuth dari
+ * berkas ke DB yang ada. Validasi dulu: berkas OAuth tidak boleh berisi
+ * koneksi non-OAuth; bila ada, batal SEBELUM satu baris pun ditulis.
+ */
+async function restoreOAuthBackup(payload, includeSecrets, createdAt) {
+  const connections = payload.providerConnections || [];
+  for (const c of connections) {
+    if (c.authType !== undefined && c.authType !== "oauth") {
+      throw new Error("Berkas OAuth berisi koneksi non-OAuth — batal, tidak ada yang diubah");
+    }
+    if (typeof c.id !== "string" || !c.id || typeof c.provider !== "string" || !c.provider) {
+      throw new Error("Berkas OAuth berisi koneksi tanpa id/provider");
+    }
+  }
+  const db = await getAdapter();
+  db.transaction(() => upsertProviderConnections(db, connections));
+  return {
+    scope: "oauth",
+    merged: true,
+    includeSecrets,
+    createdAt,
+    providerConnections: connections.length,
+    apiKeys: 0,
+    combos: 0,
+    freeCatalog: 0,
+    oauthNote: "Refresh token OAuth di backup ini bisa sudah tidak valid saat dipulihkan — bila login OAuth gagal, sambungkan ulang akunnya dari menu Providers.",
+    secretsWarning: includeSecrets
+      ? null
+      : "Backup OAuth ini TANPA rahasia: akun dipulihkan tanpa token — sambungkan ulang tiap akun dari menu Providers.",
+  };
 }

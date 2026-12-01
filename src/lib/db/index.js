@@ -150,6 +150,27 @@ export async function exportDb() {
   return out;
 }
 
+/**
+ * Upsert koneksi provider (tanpa transaksi sendiri — pemanggil yang
+ * membungkus). Dipakai importDb (full restore, di dalam transaksi wipe)
+ * dan restore OAuth (merge tanpa wipe, item 12). Satu jalur penulisan
+ * supaya enkripsi-ulang rahasia tidak bercabang dua.
+ */
+export function upsertProviderConnections(db, connections) {
+  for (const c of connections || []) {
+    const { id, provider, authType, name, email, priority, isActive, createdAt, updatedAt, encryptionState, encryptionError, ...rest } = c;
+    // Fase 9: rahasia plaintext dari backup diekripsi ulang di bawah master
+    // secret instance ini; envelope lama (backup dari instance yang sama)
+    // dipertahankan apa adanya oleh encryptConnectionData.
+    const { data: cleaned, envelope } = encryptConnectionData(rest, id);
+    if (envelope) cleaned._yurEnc = envelope;
+    db.run(
+      `INSERT OR REPLACE INTO providerConnections(id, provider, authType, name, email, priority, isActive, data, createdAt, updatedAt) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [id, provider, authType || "oauth", name || null, email || null, priority || null, isActive === false ? 0 : 1, stringifyJson(cleaned), createdAt || new Date().toISOString(), updatedAt || new Date().toISOString()]
+    );
+  }
+}
+
 export async function importDb(payload) {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
     throw new Error("Invalid database payload");
@@ -171,18 +192,7 @@ export async function importDb(payload) {
       db.run(`INSERT INTO settings(id, data) VALUES(1, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data`, [stringifyJson(payload.settings)]);
     }
 
-    for (const c of payload.providerConnections || []) {
-      const { id, provider, authType, name, email, priority, isActive, createdAt, updatedAt, encryptionState, encryptionError, ...rest } = c;
-      // Fase 9: rahasia plaintext dari backup diekripsi ulang di bawah master
-      // secret instance ini; envelope lama (backup dari instance yang sama)
-      // dipertahankan apa adanya oleh encryptConnectionData.
-      const { data: cleaned, envelope } = encryptConnectionData(rest, id);
-      if (envelope) cleaned._yurEnc = envelope;
-      db.run(
-        `INSERT OR REPLACE INTO providerConnections(id, provider, authType, name, email, priority, isActive, data, createdAt, updatedAt) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [id, provider, authType || "oauth", name || null, email || null, priority || null, isActive === false ? 0 : 1, stringifyJson(cleaned), createdAt || new Date().toISOString(), updatedAt || new Date().toISOString()]
-      );
-    }
+    upsertProviderConnections(db, payload.providerConnections);
     for (const n of payload.providerNodes || []) {
       const { id, type, name, createdAt, updatedAt, ...rest } = n;
       db.run(

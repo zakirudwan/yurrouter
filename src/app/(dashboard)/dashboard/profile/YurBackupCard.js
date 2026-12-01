@@ -11,6 +11,7 @@ import { Button, Card, Input, Toggle } from "@/shared/components";
 export default function YurBackupCard() {
   const [passphrase, setPassphrase] = useState("");
   const [includeSecrets, setIncludeSecrets] = useState(true);
+  const [oauthOnly, setOauthOnly] = useState(false);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState({ type: "", message: "" });
   const [importSummary, setImportSummary] = useState(null);
@@ -28,7 +29,7 @@ export default function YurBackupCard() {
       const res = await fetch("/api/yur/backup/export", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ passphrase, includeSecrets }),
+        body: JSON.stringify({ passphrase, includeSecrets, scope: oauthOnly ? "oauth" : "full" }),
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
@@ -39,12 +40,14 @@ export default function YurBackupCard() {
       const anchor = document.createElement("a");
       const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, "");
       anchor.href = url;
-      anchor.download = `yurrouter-backup-${stamp}.json`;
+      anchor.download = oauthOnly ? `yurrouter-backup-oauth-${stamp}.json` : `yurrouter-backup-${stamp}.json`;
       document.body.appendChild(anchor);
       anchor.click();
       document.body.removeChild(anchor);
       URL.revokeObjectURL(url);
-      setStatus({ type: "success", message: `Backup terenkripsi terunduh (${includeSecrets ? "konfigurasi + rahasia" : "konfigurasi saja"}). Simpan passphrase-nya — tanpa itu berkas tidak bisa dibuka.` });
+      setStatus({ type: "success", message: oauthOnly
+        ? "Backup OAuth terenkripsi terunduh (hanya akun OAuth — impornya digabung, data lain tidak diubah). Simpan passphrase-nya — tanpa itu berkas tidak bisa dibuka."
+        : `Backup terenkripsi terunduh (${includeSecrets ? "konfigurasi + rahasia" : "konfigurasi saja"}). Simpan passphrase-nya — tanpa itu berkas tidak bisa dibuka.` });
     } catch (e) {
       setStatus({ type: "error", message: e?.message || "Gagal membuat backup" });
     } finally {
@@ -115,6 +118,13 @@ export default function YurBackupCard() {
           </div>
           <Toggle checked={includeSecrets} onChange={setIncludeSecrets} />
         </div>
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-bg p-3">
+          <div>
+            <p className="text-sm font-medium text-text-main">Hanya akun OAuth</p>
+            <p className="text-xs text-text-muted">Ekspor hanya akun OAuth (login Google/dll) — buat pindah perangkat tanpa login ulang satu-satu. API key, combo, dan pengaturan tidak ikut; impornya digabung, bukan menimpa.</p>
+          </div>
+          <Toggle checked={oauthOnly} onChange={setOauthOnly} />
+        </div>
         <div className="flex flex-col gap-2 sm:flex-row">
           <Button variant="primary" icon="download" onClick={download} loading={busy} className="min-h-11 w-full sm:w-auto">
             Unduh Backup Terenkripsi
@@ -129,7 +139,11 @@ export default function YurBackupCard() {
         ) : null}
         {importSummary ? (
           <div className="rounded-lg border border-border bg-bg p-3 text-sm text-text-muted">
-            <p>Dipulihkan dari backup {importSummary.createdAt ? new Date(importSummary.createdAt).toLocaleString("id-ID") : ""} ({importSummary.includeSecrets ? "dengan rahasia" : "konfigurasi saja"}): {importSummary.providerConnections} provider, {importSummary.apiKeys} API key, {importSummary.combos} combo, {importSummary.freeCatalog} entri katalog.</p>
+            {importSummary.scope === "oauth" ? (
+              <p>Digabungkan {importSummary.providerConnections} akun OAuth dari backup {importSummary.createdAt ? new Date(importSummary.createdAt).toLocaleString("id-ID") : ""} ({importSummary.includeSecrets ? "dengan token" : "tanpa token"}). Data lain tidak diubah.</p>
+            ) : (
+              <p>Dipulihkan dari backup {importSummary.createdAt ? new Date(importSummary.createdAt).toLocaleString("id-ID") : ""} ({importSummary.includeSecrets ? "dengan rahasia" : "konfigurasi saja"}): {importSummary.providerConnections} provider, {importSummary.apiKeys} API key, {importSummary.combos} combo, {importSummary.freeCatalog} entri katalog.</p>
+            )}
             <p className="mt-1">{importSummary.oauthNote}</p>
             {importSummary.secretsWarning ? <p className="mt-1 font-medium text-amber-600 dark:text-amber-400">{importSummary.secretsWarning}</p> : null}
           </div>
