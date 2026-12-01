@@ -17,7 +17,11 @@ export default {
       voice = model;
     }
 
-    const baseUrl = (credentials.baseUrl || "https://api.openai.com").replace(/\/+$/, "");
+    // baseUrl node openai-compatible sudah mengandung "/v1" (konvensi yang
+    // sama dipakai executor chat) — buang sufiks itu sebelum menambah
+    // "/v1/audio/speech" supaya tidak jadi /v1/v1/...
+    const rawBase = credentials.providerSpecificData?.baseUrl || credentials.baseUrl || "https://api.openai.com";
+    const baseUrl = rawBase.replace(/\/+$/, "").replace(/\/v1$/, "");
     const res = await fetch(`${baseUrl}/v1/audio/speech`, {
       method: "POST",
       headers: { "Content-Type": "application/json", "Authorization": `Bearer ${credentials.apiKey}` },

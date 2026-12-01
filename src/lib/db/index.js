@@ -76,6 +76,13 @@ export {
   recordCostLedger, listCostLedger,
 } from "./repos/yurRepo.js";
 
+// YurRouter Fase 7 — log keputusan routing, label capability, budget
+export {
+  saveRoutingDecision, listRoutingDecisions, getRoutingDecision, countRoutingDecisions,
+  listCapabilityLabels, getCapabilityLabels, setCapabilityLabel, deleteCapabilityLabel,
+  getRoutingBudget, addRoutingSpend,
+} from "./repos/yurRepo.js";
+
 // Usage
 export {
   statsEmitter, trackPendingRequest, getActiveRequests,

@@ -106,6 +106,45 @@ export async function handleChat(request, clientRawRequest = null) {
 
   const requiredCapabilities = detectRequiredCapabilities(body);
 
+  // YurRouter Fase 7 — Smart Routing (combo virtual auto/smart): klasifikasi
+  // aturan + tangga power + eskalasi. Disuntik callModel agar tidak ada
+  // import siklik ke handleChat dari modul routing.
+  if (modelStr === "auto/smart") {
+    const { handleSmartChat } = await import("@/lib/yur/smartRouting.js");
+    return handleSmartChat({
+      body,
+      request,
+      clientRawRequest,
+      apiKey,
+      sessionId,
+      log,
+      callModel: (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey),
+    });
+  }
+
+  // YurRouter Fase 7 — Shadow Mode: untuk request BUKAN auto/smart, rekam
+  // apa yang AKAN dipilih smart routing vs yang benar-benar jalan.
+  // Fire-and-forget (fail-open): tidak boleh memperlambat request.
+  try {
+    const { evaluateShadow, hashApiKey, SMART_COMBO } = await import("@/lib/yur/smartRouting.js");
+    if (modelStr !== SMART_COMBO) {
+      const shadowHeaders = {};
+      try {
+        if (typeof request?.headers?.entries === "function") {
+          for (const [k, v] of request.headers.entries()) shadowHeaders[k.toLowerCase()] = v;
+        }
+      } catch { /* abaikan */ }
+      evaluateShadow({
+        body,
+        actualModel: modelStr,
+        sessionId,
+        apiKeyHash: hashApiKey(apiKey),
+        endpoint: clientRawRequest?.endpoint || "",
+        headers: shadowHeaders,
+      }).catch(() => {});
+    }
+  } catch { /* shadow gagal = non-fatal */ }
+
   // Check if model is a combo (has multiple models with fallback)
   const comboModels = await getComboModels(modelStr);
   if (comboModels) {

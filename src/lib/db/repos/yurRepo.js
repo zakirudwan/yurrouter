@@ -215,7 +215,128 @@ export async function dismissAllNotifications() {
   return true;
 }
 
-// ─── Cost ledger ──────────────────────────────────────────────────────────
+// ─── Routing log (Fase 7: live + shadow) ──────────────────────────────────
+
+const ROUTING_LOG_KEEP = 5000;
+
+export async function saveRoutingDecision(d) {
+  const db = await getAdapter();
+  const now = new Date().toISOString();
+  const info = db.run(
+    `INSERT INTO yurRoutingLog(createdAt, mode, sessionId, apiKeyHash, promptChars, score, tier, reasons, chosenModel, actualModel, candidates, escalations, outcome, latencyMs, costMicroUsd, shadowDiffers)
+     VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      now, d.mode || "live", d.sessionId || null, d.apiKeyHash || null,
+      d.promptChars ?? null, d.score ?? null, d.tier || null,
+      d.reasons ? stringifyJson(d.reasons) : null,
+      d.chosenModel || null, d.actualModel || null,
+      d.candidates ? stringifyJson(d.candidates) : null,
+      d.escalations ? stringifyJson(d.escalations) : null,
+      d.outcome || null, d.latencyMs ?? null, d.costMicroUsd ?? null,
+      d.shadowDiffers ? 1 : 0,
+    ]
+  );
+  // Retensi: buang baris di luar 5000 terbaru (murah, satu DELETE sesekali).
+  try {
+    if (info.lastInsertRowid % 50 === 0) {
+      db.run(`DELETE FROM yurRoutingLog WHERE id <= (SELECT MAX(id) - ? FROM yurRoutingLog)`, [ROUTING_LOG_KEEP]);
+    }
+  } catch { /* retensi gagal = non-fatal */ }
+  return db.get(`SELECT * FROM yurRoutingLog WHERE id = ?`, [info.lastInsertRowid]);
+}
+
+export async function listRoutingDecisions({ mode = null, limit = 100 } = {}) {
+  const db = await getAdapter();
+  const rows = mode
+    ? db.all(`SELECT * FROM yurRoutingLog WHERE mode = ? ORDER BY id DESC LIMIT ?`, [mode, limit])
+    : db.all(`SELECT * FROM yurRoutingLog ORDER BY id DESC LIMIT ?`, [limit]);
+  return rows.map((r) => ({
+    ...r,
+    reasons: parseJson(r.reasons, []),
+    candidates: parseJson(r.candidates, []),
+    escalations: parseJson(r.escalations, []),
+  }));
+}
+
+export async function getRoutingDecision(id) {
+  const db = await getAdapter();
+  const r = db.get(`SELECT * FROM yurRoutingLog WHERE id = ?`, [id]);
+  if (!r) return null;
+  return {
+    ...r,
+    reasons: parseJson(r.reasons, []),
+    candidates: parseJson(r.candidates, []),
+    escalations: parseJson(r.escalations, []),
+  };
+}
+
+export async function countRoutingDecisions({ mode = null } = {}) {
+  const db = await getAdapter();
+  const row = mode
+    ? db.get(`SELECT COUNT(*) AS c FROM yurRoutingLog WHERE mode = ?`, [mode])
+    : db.get(`SELECT COUNT(*) AS c FROM yurRoutingLog`);
+  return row?.c ?? 0;
+}
+
+// ─── Capability labels (Fase 7: bertingkat 1-10 + detail media) ──────────
+
+export async function listCapabilityLabels({ provider = null, model = null, capability = null } = {}) {
+  const db = await getAdapter();
+  const where = [];
+  const params = [];
+  if (provider) { where.push("provider = ?"); params.push(provider); }
+  if (model) { where.push("model = ?"); params.push(model); }
+  if (capability) { where.push("capability = ?"); params.push(capability); }
+  const rows = db.all(
+    `SELECT * FROM yurCapabilityLabels${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY provider, model, capability`,
+    params
+  );
+  return rows.map((r) => ({ ...r, details: parseJson(r.details, {}) }));
+}
+
+export async function getCapabilityLabels(provider, model) {
+  return listCapabilityLabels({ provider, model });
+}
+
+export async function setCapabilityLabel({ provider, model, capability, level, details = {}, source = "owner" }) {
+  const db = await getAdapter();
+  const now = new Date().toISOString();
+  const lvl = Math.max(1, Math.min(10, Math.round(Number(level) || 5)));
+  db.run(
+    `INSERT INTO yurCapabilityLabels(provider, model, capability, level, details, source, updatedAt)
+     VALUES(?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(provider, model, capability) DO UPDATE SET level = excluded.level, details = excluded.details, source = excluded.source, updatedAt = excluded.updatedAt`,
+    [provider, model, capability, lvl, stringifyJson(details || {}), source, now]
+  );
+  return db.get(`SELECT * FROM yurCapabilityLabels WHERE provider = ? AND model = ? AND capability = ?`, [provider, model, capability]);
+}
+
+export async function deleteCapabilityLabel({ provider, model, capability }) {
+  const db = await getAdapter();
+  db.run(`DELETE FROM yurCapabilityLabels WHERE provider = ? AND model = ? AND capability = ?`, [provider, model, capability]);
+  return true;
+}
+
+// ─── Budget routing per key per bulan (Fase 7) ────────────────────────────
+
+export async function getRoutingBudget(apiKeyHash, month) {
+  const db = await getAdapter();
+  return db.get(`SELECT * FROM yurRoutingBudget WHERE apiKeyHash = ? AND month = ?`, [apiKeyHash, month]) || null;
+}
+
+export async function addRoutingSpend({ apiKeyHash, month, microUsd = 0 }) {
+  const db = await getAdapter();
+  const now = new Date().toISOString();
+  db.run(
+    `INSERT INTO yurRoutingBudget(apiKeyHash, month, spentMicroUsd, requests, updatedAt)
+     VALUES(?, ?, ?, 1, ?)
+     ON CONFLICT(apiKeyHash, month) DO UPDATE SET
+       spentMicroUsd = spentMicroUsd + excluded.spentMicroUsd,
+       requests = requests + 1, updatedAt = excluded.updatedAt`,
+    [apiKeyHash, month, Math.max(0, Math.round(microUsd || 0)), now]
+  );
+  return getRoutingBudget(apiKeyHash, month);
+}
 
 export async function recordCostLedger({ timestamp, provider, model, source, promptTokens, completionTokens, costMicroUsd, fxRateMicro, fxDate, includeInSavings }) {
   const db = await getAdapter();

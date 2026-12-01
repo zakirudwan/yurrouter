@@ -7,7 +7,16 @@ const imageUrl = (id) => imageCfg(id).baseUrl;
 export default function createOpenAIAdapter(providerId) {
   const cfg = imageCfg(providerId);
   return {
-    buildUrl: () => imageUrl(providerId),
+    // Node openai-compatible membawa baseUrl-nya sendiri di kredensial
+    // (providerSpecificData.baseUrl, mis. stub lokal) — dipakai di sini;
+    // tanpa itu, URL statis provider dari PROVIDER_MEDIA seperti sebelumnya.
+    buildUrl: (model, credentials) => {
+      const nodeBase = credentials?.providerSpecificData?.baseUrl;
+      if (typeof nodeBase === "string" && nodeBase.trim()) {
+        return `${nodeBase.replace(/\/+$/, "")}/images/generations`;
+      }
+      return imageUrl(providerId);
+    },
     buildHeaders: (creds) => {
       const headers = { "Content-Type": "application/json", ...(cfg.headers || {}) };
       const key = creds?.apiKey || creds?.accessToken;

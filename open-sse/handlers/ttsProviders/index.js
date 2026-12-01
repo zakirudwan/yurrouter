@@ -27,7 +27,13 @@ const SPECIAL_ADAPTERS = {
 };
 
 export function getTtsAdapter(provider) {
-  return SPECIAL_ADAPTERS[provider] || null;
+  if (SPECIAL_ADAPTERS[provider]) return SPECIAL_ADAPTERS[provider];
+  // YurRouter Fase 7 (colorful routing): node openai-compatible memakai
+  // adapter OpenAI — baseUrl node dibaca dari kredensial di synthesize.
+  if (typeof provider === "string" && provider.startsWith("openai-compatible-")) {
+    return SPECIAL_ADAPTERS.openai;
+  }
+  return null;
 }
 
 // Generic config-driven dispatcher (uses ttsConfig.format)

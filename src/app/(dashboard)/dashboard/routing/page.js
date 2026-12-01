@@ -1,0 +1,381 @@
+// Dashboard Routing (YurRouter Fase 7 — Smart + Colorful Routing).
+//
+// Satu halaman, pola 9Router: daftar tangga dengan angka power + threshold
+// yang bisa diubah user — bukan form berlapis. Seksi: konfigurasi (ambang,
+// keyword, shadow mode, budget), tangga model, log keputusan ("kenapa model
+// ini dipilih"), label capability, resep job + riwayat job.
+
+"use client";
+
+import { useState, useEffect, useCallback } from "react";
+import { Card, Button, Input, Select, Badge } from "@/shared/components";
+
+const TIER_META = {
+  light: { label: "Ringan", variant: "success" },
+  medium: { label: "Menengah", variant: "warning" },
+  heavy: { label: "Berat", variant: "error" },
+};
+
+function fmtUsd(micro) {
+  if (micro === null || micro === undefined) return "—";
+  return `$${(micro / 1_000_000).toFixed(4)}`;
+}
+
+function fmtDate(iso) {
+  if (!iso) return "—";
+  return new Date(iso).toLocaleString("id-ID", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+}
+
+export default function RoutingPage() {
+  const [config, setConfig] = useState(null);
+  const [ladder, setLadder] = useState([]);
+  const [decisions, setDecisions] = useState([]);
+  const [decMode, setDecMode] = useState("live");
+  const [jobs, setJobs] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+  const [notice, setNotice] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const [powerEdit, setPowerEdit] = useState({});
+  const [extraForm, setExtraForm] = useState({ provider: "", model: "", power: "3", capabilities: "chat,coding", contextWindow: "", costIn: "", costOut: "" });
+  const [labelQuery, setLabelQuery] = useState({ provider: "", model: "" });
+  const [labels, setLabels] = useState([]);
+  const [labelEdit, setLabelEdit] = useState({});
+  const [jobForm, setJobForm] = useState({ recipeId: "remotion-tts", prompt: "", durationSec: "30" });
+  const [jobRunning, setJobRunning] = useState(false);
+  const [jobResult, setJobResult] = useState(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [cfgRes, ladRes, decRes, jobsRes] = await Promise.all([
+        fetch("/api/yur/routing/config"),
+        fetch("/api/yur/routing/ladder"),
+        fetch(`/api/yur/routing/decisions?mode=${decMode}&limit=50`),
+        fetch("/api/yur/routing/jobs"),
+      ]);
+      const cfg = await cfgRes.json();
+      const lad = await ladRes.json();
+      const dec = await decRes.json();
+      const jb = await jobsRes.json();
+      if (!cfgRes.ok) throw new Error(cfg?.error || "gagal memuat konfigurasi");
+      setConfig(cfg.config);
+      setLadder(Array.isArray(lad.ladder) ? lad.ladder : []);
+      setDecisions(Array.isArray(dec.decisions) ? dec.decisions : []);
+      setJobs(Array.isArray(jb.jobs) ? jb.jobs : []);
+    } catch (e) {
+      setError(e?.message || String(e));
+    } finally {
+      setLoading(false);
+    }
+  }, [decMode]);
+
+  useEffect(() => { load(); }, [load]);
+
+  async function saveConfig(patch) {
+    setSaving(true);
+    setNotice(null);
+    try {
+      const res = await fetch("/api/yur/routing/config", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch) });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || "gagal menyimpan");
+      setConfig(data.config);
+      setNotice("Konfigurasi routing tersimpan.");
+    } catch (e) {
+      setError(e?.message || String(e));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function setPower(modelStr) {
+    const power = Number(powerEdit[modelStr]);
+    if (!Number.isFinite(power) || power < 1 || power > 10) { setError("Power harus 1-10."); return; }
+    setSaving(true);
+    try {
+      const res = await fetch("/api/yur/routing/ladder", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "set-power", model: modelStr, power }) });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || "gagal menyimpan power");
+      setNotice(`Power ${modelStr} → ${power}.`);
+      load();
+    } catch (e) {
+      setError(e?.message || String(e));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function addExtra(e) {
+    e.preventDefault();
+    setSaving(true);
+    try {
+      const res = await fetch("/api/yur/routing/ladder", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "add-extra",
+          provider: extraForm.provider.trim(),
+          model: extraForm.model.trim(),
+          power: Number(extraForm.power),
+          capabilities: extraForm.capabilities.split(",").map((s) => s.trim()).filter(Boolean),
+          contextWindow: extraForm.contextWindow ? Number(extraForm.contextWindow) : null,
+          costIn: extraForm.costIn !== "" ? Number(extraForm.costIn) : undefined,
+          costOut: extraForm.costOut !== "" ? Number(extraForm.costOut) : undefined,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || "gagal menambah model");
+      setNotice("Model ditambahkan ke tangga.");
+      setExtraForm({ provider: "", model: "", power: "3", capabilities: "chat,coding", contextWindow: "", costIn: "", costOut: "" });
+      load();
+    } catch (err) {
+      setError(err?.message || String(err));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function loadLabels(e) {
+    e?.preventDefault();
+    if (!labelQuery.provider.trim() || !labelQuery.model.trim()) return;
+    try {
+      const res = await fetch(`/api/yur/routing/labels?provider=${encodeURIComponent(labelQuery.provider.trim())}&model=${encodeURIComponent(labelQuery.model.trim())}`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || "gagal memuat label");
+      setLabels(Array.isArray(data.labels) ? data.labels : []);
+    } catch (err) {
+      setError(err?.message || String(err));
+    }
+  }
+
+  async function saveLabel(label) {
+    const level = Number(labelEdit[`${label.provider}/${label.model}/${label.capability}`] ?? label.level);
+    if (!Number.isFinite(level) || level < 1 || level > 10) { setError("Level harus 1-10."); return; }
+    try {
+      const res = await fetch("/api/yur/routing/labels", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ provider: label.provider, model: label.model, capability: label.capability, level }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || "gagal menyimpan label");
+      setNotice(`Label ${label.capability} ${label.provider}/${label.model} → level ${level}.`);
+      loadLabels();
+    } catch (err) {
+      setError(err?.message || String(err));
+    }
+  }
+
+  async function runJob(e) {
+    e.preventDefault();
+    setJobRunning(true);
+    setJobResult(null);
+    setError(null);
+    try {
+      const res = await fetch("/api/yur/routing/jobs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          recipeId: jobForm.recipeId,
+          prompt: jobForm.prompt,
+          durationSec: jobForm.durationSec ? Number(jobForm.durationSec) : null,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok && !data?.job) throw new Error(data?.error || "job gagal");
+      setJobResult(data.job);
+      load();
+    } catch (err) {
+      setError(err?.message || String(err));
+    } finally {
+      setJobRunning(false);
+    }
+  }
+
+  if (loading && !config) return <div style={{ padding: 16 }}>Memuat routing…</div>;
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 16, paddingBottom: 32 }}>
+      <h1 style={{ fontSize: 20, fontWeight: 700, margin: 0 }}>Routing</h1>
+      <p style={{ margin: 0, color: "var(--text-secondary)" }}>
+        Smart routing menimbang tugas lalu memilih model termurah yang sehat di tingkatnya.
+        Colorful routing memilih model per capability — satu model bila cukup, kolaborasi via resep bila tidak.
+        Router tidak me-render video.
+      </p>
+      {error && <Card><p style={{ color: "red", margin: 0 }}>{error}</p></Card>}
+      {notice && <Card><p style={{ margin: 0 }}>{notice}</p></Card>}
+
+      <Card title="Konfigurasi — ambang, keyword, shadow mode, budget">
+        {config && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+            <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
+              <label>Ambang ringan &lt;
+                <Input type="number" value={config.lightMax} onChange={(e) => setConfig({ ...config, lightMax: Number(e.target.value) })} style={{ width: 80 }} />
+              </label>
+              <label>Ambang berat ≥
+                <Input type="number" value={config.heavyMin} onChange={(e) => setConfig({ ...config, heavyMin: Number(e.target.value) })} style={{ width: 80 }} />
+              </label>
+              <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                <input type="checkbox" checked={!!config.shadowMode} onChange={(e) => setConfig({ ...config, shadowMode: e.target.checked })} />
+                Shadow mode (rekam pilihan smart vs yang jalan)
+              </label>
+            </div>
+            <label>Keyword berat (pisah koma)
+              <Input value={(config.heavyKeywords || []).join(", ")} onChange={(e) => setConfig({ ...config, heavyKeywords: e.target.value.split(",").map((s) => s.trim()).filter(Boolean) })} />
+            </label>
+            <label>Keyword ringan (pisah koma)
+              <Input value={(config.lightKeywords || []).join(", ")} onChange={(e) => setConfig({ ...config, lightKeywords: e.target.value.split(",").map((s) => s.trim()).filter(Boolean) })} />
+            </label>
+            <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
+              <label>Budget per request (USD)
+                <Input type="number" step="0.01" value={(config.perRequestBudgetMicroUsd / 1_000_000).toFixed(2)} onChange={(e) => setConfig({ ...config, perRequestBudgetMicroUsd: Math.round(Number(e.target.value) * 1_000_000) })} style={{ width: 110 }} />
+              </label>
+              <label>Budget bulanan per key (USD)
+                <Input type="number" step="0.5" value={(config.monthlyBudgetMicroUsd / 1_000_000).toFixed(2)} onChange={(e) => setConfig({ ...config, monthlyBudgetMicroUsd: Math.round(Number(e.target.value) * 1_000_000) })} style={{ width: 110 }} />
+              </label>
+              <label>Level capability minimum
+                <Input type="number" value={config.capabilityMinLevel} onChange={(e) => setConfig({ ...config, capabilityMinLevel: Number(e.target.value) })} style={{ width: 80 }} />
+              </label>
+            </div>
+            <div>
+              <Button disabled={saving} onClick={() => saveConfig(config)}>Simpan konfigurasi</Button>
+            </div>
+            <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>
+              Ambang adalah cold start — lihat log keputusan + shadow di bawah sebelum menyetelnya.
+              Penilai zona abu-abu (±7) belum ada di fase ini (Fase 8).
+            </p>
+          </div>
+        )}
+      </Card>
+
+      <Card title={`Tangga model (${ladder.length} model)`}>
+        <div style={{ overflowX: "auto" }}>
+          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 14 }}>
+            <thead>
+              <tr><th style={{ textAlign: "left" }}>Model</th><th style={{ textAlign: "left" }}>Power</th><th style={{ textAlign: "left" }}>Tingkat</th><th style={{ textAlign: "left" }}>Capability</th><th style={{ textAlign: "left" }}>Harga/1jt</th><th style={{ textAlign: "left" }}>Sehat</th><th /></tr>
+            </thead>
+            <tbody>
+              {ladder.map((e) => (
+                <tr key={e.modelStr} style={{ borderTop: "1px solid var(--border)" }}>
+                  <td>{e.modelStr}<div style={{ fontSize: 12, color: "var(--text-secondary)" }}>{e.source}</div></td>
+                  <td>
+                    <Input type="number" min={1} max={10} value={powerEdit[e.modelStr] ?? e.power} onChange={(ev) => setPowerEdit({ ...powerEdit, [e.modelStr]: ev.target.value })} style={{ width: 64 }} />
+                  </td>
+                  <td><Badge variant={TIER_META[e.tier]?.variant || "default"}>{TIER_META[e.tier]?.label || e.tier}</Badge></td>
+                  <td>{(e.capabilities || []).join(", ")}</td>
+                  <td>{e.priceKnown ? `$${e.costIn ?? "?"}/$${e.costOut ?? "?"}` : "—"}</td>
+                  <td>{e.health === "healthy" ? "Sehat" : e.health === "unknown" ? "—" : e.health}</td>
+                  <td><Button disabled={saving} onClick={() => setPower(e.modelStr)}>Simpan</Button></td>
+                </tr>
+              ))}
+              {ladder.length === 0 && <tr><td colSpan={7}>Belum ada model di tangga — sambungkan provider dulu, atau tambahkan model di bawah.</td></tr>}
+            </tbody>
+          </table>
+        </div>
+        <form onSubmit={addExtra} style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 12 }}>
+          <Input placeholder="provider (mis. ag)" value={extraForm.provider} onChange={(e) => setExtraForm({ ...extraForm, provider: e.target.value })} style={{ width: 130 }} />
+          <Input placeholder="model (mis. gemini-2.5-flash)" value={extraForm.model} onChange={(e) => setExtraForm({ ...extraForm, model: e.target.value })} style={{ width: 220 }} />
+          <Input type="number" min={1} max={10} placeholder="power" value={extraForm.power} onChange={(e) => setExtraForm({ ...extraForm, power: e.target.value })} style={{ width: 80 }} />
+          <Input placeholder="capability (chat,coding)" value={extraForm.capabilities} onChange={(e) => setExtraForm({ ...extraForm, capabilities: e.target.value })} style={{ width: 170 }} />
+          <Input placeholder="context window" value={extraForm.contextWindow} onChange={(e) => setExtraForm({ ...extraForm, contextWindow: e.target.value })} style={{ width: 130 }} />
+          <Button type="submit" disabled={saving}>Tambah model</Button>
+        </form>
+      </Card>
+
+      <Card title="Kenapa model ini dipilih — log keputusan">
+        <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
+          <Select value={decMode} onChange={(e) => setDecMode(e.target.value)}>
+            <option value="live">Live (yang benar-benar jalan)</option>
+            <option value="shadow">Shadow (yang AKAN dipilih smart routing)</option>
+          </Select>
+          <Button onClick={load}>Muat ulang</Button>
+        </div>
+        {decisions.length === 0 && <p style={{ margin: 0 }}>Belum ada keputusan {decMode === "shadow" ? "shadow" : "live"}.</p>}
+        {decisions.map((d) => (
+          <details key={d.id} style={{ borderTop: "1px solid var(--border)", padding: "8px 0" }}>
+            <summary style={{ cursor: "pointer" }}>
+              #{d.id} · {fmtDate(d.createdAt)} · skor {d.score ?? "—"} · {TIER_META[d.tier]?.label || d.tier || "—"} · {d.chosenModel || "—"}
+              {d.mode === "shadow" && d.actualModel ? ` (jalan: ${d.actualModel}${d.shadowDiffers ? " — BERBEDA" : " — sama"})` : ""}
+              {" · "}{d.outcome || ""}
+            </summary>
+            <ul style={{ margin: "8px 0 0", paddingLeft: 20, fontSize: 13 }}>
+              {(d.reasons || []).map((r, i) => <li key={i}>{r}</li>)}
+            </ul>
+            {(d.escalations || []).length > 0 && (
+              <p style={{ fontSize: 13, margin: "8px 0 0" }}>Eskalasi: {(d.escalations || []).map((e) => `${e.from} → ${e.to} (${e.reason})`).join("; ")}</p>
+            )}
+            {d.costMicroUsd !== null && d.costMicroUsd !== undefined && (
+              <p style={{ fontSize: 13, margin: "4px 0 0" }}>
+                {d.mode === "shadow" ? "Perkiraan selisih biaya (smart vs jalan): " : "Biaya (estimasi): "}{fmtUsd(d.costMicroUsd)}
+              </p>
+            )}
+          </details>
+        ))}
+      </Card>
+
+      <Card title="Label capability — bertingkat 1-10 + detail media">
+        <form onSubmit={loadLabels} style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
+          <Input placeholder="provider" value={labelQuery.provider} onChange={(e) => setLabelQuery({ ...labelQuery, provider: e.target.value })} style={{ width: 130 }} />
+          <Input placeholder="model" value={labelQuery.model} onChange={(e) => setLabelQuery({ ...labelQuery, model: e.target.value })} style={{ width: 220 }} />
+          <Button type="submit">Lihat label</Button>
+        </form>
+        {labels.length > 0 && (
+          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 14 }}>
+            <thead><tr><th style={{ textAlign: "left" }}>Capability</th><th style={{ textAlign: "left" }}>Level</th><th style={{ textAlign: "left" }}>Sumber</th><th style={{ textAlign: "left" }}>Detail</th><th /></tr></thead>
+            <tbody>
+              {labels.map((l) => (
+                <tr key={l.capability} style={{ borderTop: "1px solid var(--border)" }}>
+                  <td>{l.capability}</td>
+                  <td><Input type="number" min={1} max={10} value={labelEdit[`${l.provider}/${l.model}/${l.capability}`] ?? l.level} onChange={(e) => setLabelEdit({ ...labelEdit, [`${l.provider}/${l.model}/${l.capability}`]: e.target.value })} style={{ width: 64 }} /></td>
+                  <td>{l.source === "catalog" ? "katalog (provisional)" : l.source === "scan" ? "tes onboarding" : "pemilik"}</td>
+                  <td style={{ fontSize: 12 }}>{l.details ? JSON.stringify(l.details) : "—"}</td>
+                  <td><Button onClick={() => saveLabel(l)}>Simpan</Button></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        <p style={{ fontSize: 13, color: "var(--text-secondary)", margin: "8px 0 0" }}>
+          Level dari katalog bersifat provisional sampai dikoreksi pemilik atau dikonfirmasi tes onboarding.
+        </p>
+      </Card>
+
+      <Card title="Resep job — Remotion + TTS">
+        <form onSubmit={runJob} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+          <label>Resep
+            <Select value={jobForm.recipeId} onChange={(e) => setJobForm({ ...jobForm, recipeId: e.target.value })}>
+              {config && Object.entries(config.recipes || {}).map(([id, r]) => <option key={id} value={id}>{r.label || id}</option>)}
+            </Select>
+          </label>
+          <label>Narasi / prompt
+            <Input value={jobForm.prompt} onChange={(e) => setJobForm({ ...jobForm, prompt: e.target.value })} placeholder="Tulis narasi videonya di sini…" />
+          </label>
+          <label>Durasi target (detik)
+            <Input type="number" value={jobForm.durationSec} onChange={(e) => setJobForm({ ...jobForm, durationSec: e.target.value })} style={{ width: 110 }} />
+          </label>
+          <div><Button type="submit" disabled={jobRunning || !jobForm.prompt.trim()}>{jobRunning ? "Menjalankan…" : "Jalankan job"}</Button></div>
+        </form>
+        {jobResult && (
+          <div style={{ marginTop: 12, fontSize: 14 }}>
+            <p style={{ margin: "4px 0" }}><b>Job {jobResult.jobId}</b> — {jobResult.ok ? "selesai" : `gagal: ${jobResult.error}`}</p>
+            <p style={{ margin: "4px 0" }}>Model tunggal: {jobResult.singleModel || "tidak — kolaborasi 2 model"} · Durasi audio: {jobResult.audioDurationSec !== null && jobResult.audioDurationSec !== undefined ? `${Number(jobResult.audioDurationSec).toFixed(1)} dtk` : "—"}</p>
+            {(jobResult.steps || []).map((s, i) => (
+              <p key={i} style={{ margin: "4px 0" }}>{s.id} ({s.capability}) → {s.model || "—"} · {s.status} · {s.attempts} percobaan{s.error ? ` · ${s.error}` : ""}</p>
+            ))}
+            {jobResult.code && <details><summary>Kode Remotion</summary><pre style={{ whiteSpace: "pre-wrap", fontSize: 12, maxHeight: 300, overflow: "auto" }}>{jobResult.code.slice(0, 4000)}</pre></details>}
+            <p style={{ fontSize: 13, color: "var(--text-secondary)" }}>Router tidak me-render video — render kode + audio ini di pipeline video yang sudah ada.</p>
+          </div>
+        )}
+        {jobs.length > 0 && (
+          <div style={{ marginTop: 12 }}>
+            <b>Job sebelumnya</b>
+            {jobs.slice(0, 10).map((j) => (
+              <p key={j.jobId} style={{ margin: "4px 0", fontSize: 13 }}>{j.jobId} · {fmtDate(j.createdAt)} · {j.ok ? "selesai" : "gagal"} · {j.singleModel ? `satu model (${j.singleModel})` : "kolaborasi"}</p>
+            ))}
+          </div>
+        )}
+      </Card>
+    </div>
+  );
+}

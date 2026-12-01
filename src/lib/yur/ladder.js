@@ -1,0 +1,242 @@
+// YurRouter Fase 7 — tangga model (Fitur 5 + 6).
+//
+// Tangga = semua model yang bisa di-routing, masing-masing dengan power
+// 1-10 + capability + harga + status kesehatan. Sumber:
+//   - katalog free (freeCatalog Fase 4): power + capability + contextWindow,
+//     hanya yang routable=1 + status active;
+//   - ladderExtra (config pemilik): model berbayar / OAuth / node kustom
+//     yang tidak ada di katalog free;
+//   - powerOverrides (config pemilik): menang atas katalog.
+//
+// Aturan pemilihan (plan v3.8 + review Claude):
+//   1. Constraint KERAS dulu (context window, modalitas, tool calling,
+//      JSON mode) — baru skor/power. Model kuat tapi context-nya kurang
+//      tidak boleh terpilih.
+//   2. Model termurah yang SEHAT di tingkat itu dan punya capability yang
+//      dibutuhkan; bila tidak ada yang sehat, naik satu tingkat.
+//   3. Model mati/CURIGA/PALSU (kesehatan Fase 6) dilewati — kecuali semua
+//      tersaring, maka fail-open (coba semua, pemanggil mencatatnya).
+
+import { listFreeCatalogEntries } from "@/lib/db/index.js";
+import { getModelHealthMapSync, getProviderConnections, getProviderNodes } from "@/lib/db/index.js";
+import { getPricing } from "@/lib/db/repos/pricingRepo.js";
+import { getCapabilitiesForModel } from "open-sse/providers/capabilities.js";
+import { isRoutable } from "./modelHealth.js";
+import { getRoutingConfig } from "./routingConfig.js";
+import { tierOfPower } from "./scorer.js";
+import REGISTRY from "open-sse/providers/registry/index.js";
+
+// Alias provider -> id kanonik (registry): "ag" -> "antigravity", dst.
+const ALIAS_TO_ID = new Map();
+for (const entry of REGISTRY || []) {
+  if (entry.alias) ALIAS_TO_ID.set(entry.alias, entry.id);
+  for (const a of entry.aliases || []) ALIAS_TO_ID.set(a, entry.id);
+  ALIAS_TO_ID.set(entry.id, entry.id);
+}
+
+function canonicalProviderId(provider, nodePrefixMap) {
+  if (!provider) return provider;
+  if (nodePrefixMap?.has(provider)) return nodePrefixMap.get(provider);
+  return ALIAS_TO_ID.get(provider) || provider;
+}
+
+/** Harga per 1jt token dari tabel pricing; null bila tak diketahui. */
+function priceOf(allPricing, provider, model) {
+  const byProvider = allPricing?.[provider];
+  const p = byProvider?.[model];
+  if (p && typeof p.input === "number" && typeof p.output === "number") {
+    return { input: p.input, output: p.output, known: true };
+  }
+  return { input: null, output: null, known: false };
+}
+
+/**
+ * Muat semua entri tangga (belum difilter kesehatan / constraint).
+ * @returns {Promise<Array>} entri {provider, model, modelStr, power, tier,
+ *   capabilities[], contextWindow, costIn, costOut, priceKnown, source}
+ */
+export async function loadLadderEntries(config = null) {
+  const cfg = config || (await getRoutingConfig());
+  const [catalog, allPricing, connections, nodes] = await Promise.all([
+    listFreeCatalogEntries().catch(() => []),
+    getPricing().catch(() => ({})),
+    getProviderConnections({ isActive: true }).catch(() => []),
+    getProviderNodes({ type: "openai-compatible" }).catch(() => []),
+  ]);
+  const nodePrefixMap = new Map(nodes.map((n) => [n.prefix, n.id]));
+  // Provider yang punya koneksi hidup (id kanonik) — hanya model dari
+  // provider ini yang bisa benar-benar dipanggil.
+  const liveProviders = new Set(connections.map((c) => c.provider));
+  const overrides = cfg.powerOverrides || {};
+  const entries = [];
+
+  for (const e of catalog || []) {
+    if (e.status !== "active" || e.routable !== 1) continue;
+    const provider = e.provider;
+    if (!liveProviders.has(canonicalProviderId(provider, nodePrefixMap))) continue;
+    const modelStr = `${provider}/${e.modelId}`;
+    const price = priceOf(allPricing, provider, e.modelId);
+    const power = overrides[modelStr] ?? e.power ?? 5;
+    entries.push({
+      provider, model: e.modelId, modelStr,
+      // Kunci kanonik untuk kesehatan/harga (Fase 6: alias "ag" -> "antigravity";
+      // tanpa ini model mati lolos filter karena kuncinya tidak cocok).
+      providerCanon: canonicalProviderId(provider, nodePrefixMap),
+      power, tier: tierOfPower(power),
+      capabilities: Array.isArray(e.capabilities) ? e.capabilities : ["chat"],
+      contextWindow: e.contextWindow ?? null,
+      costIn: price.input, costOut: price.output, priceKnown: price.known,
+      source: overrides[modelStr] !== undefined ? "override" : "catalog",
+    });
+  }
+
+  for (const extra of cfg.ladderExtra || []) {
+    if (!extra?.provider || !extra?.model) continue;
+    if (!liveProviders.has(canonicalProviderId(extra.provider, nodePrefixMap))) continue;
+    const modelStr = `${extra.provider}/${extra.model}`;
+    if (entries.some((x) => x.modelStr === modelStr)) continue;
+    const price = priceOf(allPricing, extra.provider, extra.model);
+    const power = overrides[modelStr] ?? extra.power ?? 5;
+    entries.push({
+      provider: extra.provider, model: extra.model, modelStr,
+      providerCanon: canonicalProviderId(extra.provider, nodePrefixMap),
+      power, tier: tierOfPower(power),
+      capabilities: Array.isArray(extra.capabilities) && extra.capabilities.length ? extra.capabilities : ["chat"],
+      contextWindow: extra.contextWindow ?? null,
+      costIn: extra.costIn ?? price.input, costOut: extra.costOut ?? price.output,
+      priceKnown: extra.costIn !== undefined || price.known,
+      source: "extra",
+    });
+  }
+  return entries;
+}
+
+/** Apakah entri ini lolos constraint keras untuk request ini? */
+export function passesHardConstraints(entry, req = {}) {
+  const caps = new Set((entry.capabilities || []).map((c) => String(c).toLowerCase()));
+  // Model media-only (tanpa chat/coding) tidak bisa melayani chat.
+  if (req.forChat !== false) {
+    const mediaOnly = [...caps].length > 0 && [...caps].every((c) => ["image", "tts", "video", "embedding", "audiooutput", "imageoutput"].includes(c));
+    if (mediaOnly) return false;
+  }
+  // Context window: butuh prompt + jawaban muat (sisa 10% untuk headroom).
+  if (req.estPromptTokens && entry.contextWindow) {
+    const need = req.estPromptTokens + (req.estCompletionTokens || 1024);
+    if (need > entry.contextWindow * 0.9) return false;
+  }
+  // Tool calling: hanya gugur bila registry menyatakan tools=false.
+  if (req.needsTools) {
+    try {
+      const reg = getCapabilitiesForModel(entry.provider, entry.model);
+      if (reg && reg.tools === false) return false;
+    } catch { /* registry gagal = fail-open */ }
+  }
+  // Vision: butuh capability vision di label ATAU registry.
+  if (req.needsVision) {
+    if (caps.has("vision")) return true;
+    try {
+      const reg = getCapabilitiesForModel(entry.provider, entry.model);
+      if (!reg?.vision) return false;
+    } catch { return false; }
+  }
+  // Input audio / output media: cek label registry.
+  if (req.needsAudioInput || req.needsImageOutput || req.needsAudioOutput) {
+    try {
+      const reg = getCapabilitiesForModel(entry.provider, entry.model);
+      if (req.needsAudioInput && !reg?.audioInput) return false;
+      if (req.needsImageOutput && !reg?.imageOutput && !caps.has("image")) return false;
+      if (req.needsAudioOutput && !reg?.audioOutput && !caps.has("tts")) return false;
+    } catch { return false; }
+  }
+  return true;
+}
+
+/** Urutan termurah dulu (harga tak diketahui = dianggap gratis, dicatat). */
+export function sortCheapestFirst(entries) {
+  const cost = (e) => (e.costIn ?? 0) + (e.costOut ?? 0);
+  return [...entries].sort((a, b) => cost(a) - cost(b) || b.power - a.power || String(a.modelStr).localeCompare(String(b.modelStr)));
+}
+
+/**
+ * Bangun kelompok kandidat per tingkat, dari tingkat awal ke atas.
+ * @param {object} opts
+ * @returns {Promise<{groups: Array<{tier, models: string[]}>, skippedUnhealthy: string[], total: number}>}
+ */
+export async function buildTierGroups({
+  startTier = "light",
+  requiredCaps = [],
+  req = {},
+  keyMaxPower = null,
+  config = null,
+  entries = null,
+  healthMap = null,
+  capResolver = null,
+} = {}) {
+  const cfg = config || (await getRoutingConfig());
+  const all = entries || (await loadLadderEntries(cfg));
+  const health = healthMap || (() => { try { return getModelHealthMapSync(); } catch { return new Map(); } })();
+  const order = ["light", "medium", "heavy"];
+  const startIdx = Math.max(0, order.indexOf(startTier));
+  const groups = [];
+  const skippedUnhealthy = [];
+  const needCaps = (requiredCaps || []).map((c) => String(c).toLowerCase());
+
+  for (let ti = startIdx; ti < order.length; ti++) {
+    const tier = order[ti];
+    let pool = all.filter((e) => e.tier === tier);
+    if (keyMaxPower !== null && keyMaxPower !== undefined) {
+      pool = pool.filter((e) => e.power <= keyMaxPower);
+    }
+    // Constraint keras dulu, baru capability + kesehatan.
+    pool = pool.filter((e) => passesHardConstraints(e, req));
+    if (needCaps.length) {
+      const kept = [];
+      for (const e of pool) {
+        let caps;
+        if (capResolver) {
+          try {
+            const resolved = await capResolver(e.provider, e.model);
+            caps = new Set([...resolved].map((c) => String(c).toLowerCase()));
+          } catch { caps = new Set((e.capabilities || []).map((c) => String(c).toLowerCase())); }
+        } else {
+          caps = new Set((e.capabilities || []).map((c) => String(c).toLowerCase()));
+        }
+        // 'chat' selalu dianggap ada untuk model chat; 'coding' dipenuhi
+        // model chat umum bila tidak ada label eksplisit (fail-open).
+        const ok = needCaps.every((c) => caps.has(c) || (c === "chat" && !caps.has("image") && !caps.has("tts")) || (c === "coding" && caps.has("chat")));
+        if (ok) kept.push(e);
+      }
+      pool = kept;
+    }
+    const healthy = [];
+    for (const e of pool) {
+      // Kesehatan dicocokkan di kunci kanonik provider/model (Fase 6):
+      // entri "ag/..." memakai providerCanon "antigravity/...".
+      if (isRoutable(e.providerCanon || e.provider, e.model, health)) healthy.push(e);
+      else skippedUnhealthy.push(e.modelStr);
+    }
+    // Bila SEMUA tersaring di tingkat ini, fail-open: coba semua (lebih baik
+    // mencoba daripada menolak mentah-mentah — dicatat di log keputusan).
+    const usable = healthy.length ? healthy : pool;
+    const ordered = sortCheapestFirst(usable).map((e) => e.modelStr);
+    if (ordered.length) groups.push({ tier, models: ordered });
+  }
+  return { groups, skippedUnhealthy, total: groups.reduce((n, g) => n + g.models.length, 0) };
+}
+
+/** Daftar tangga untuk dashboard: entri + status kesehatan + harga. */
+export async function getLadderView(config = null) {
+  const cfg = config || (await getRoutingConfig());
+  const [entries, health] = await Promise.all([
+    loadLadderEntries(cfg),
+    (async () => { try { return getModelHealthMapSync(); } catch { return new Map(); } })(),
+  ]);
+  return entries.map((e) => {
+    const row = health.get(`${e.providerCanon || e.provider}/${e.model}`);
+    return {
+      ...e,
+      health: row?.status || "unknown",
+      lastError: row?.lastError || null,
+    };
+  }).sort((a, b) => a.power - b.power || String(a.modelStr).localeCompare(String(b.modelStr)));
+}

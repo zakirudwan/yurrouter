@@ -77,8 +77,11 @@ async function handleSingleModelTts(body, modelStr, responseFormat, language, st
   const { provider, model } = modelInfo;
   log.info("ROUTING", `Provider: ${provider}, Voice: ${model}`);
 
-  // noAuth providers — no credential needed
-  if (!CREDENTIALED_PROVIDERS.has(provider)) {
+  // noAuth providers — no credential needed. Node openai-compatible
+  // (YurRouter Fase 7: stub / endpoint OpenAI-format) punya API key +
+  // baseUrl tersimpan, jadi diperlakukan sebagai credentialed seperti
+  // jalur image (yang default-nya credentialed).
+  if (!CREDENTIALED_PROVIDERS.has(provider) && !provider.startsWith("openai-compatible-")) {
     const result = await handleTtsCore({ provider, model, input: body.input, responseFormat, language, style });
     if (result.success) return result.response;
     return errorResponse(result.status || HTTP_STATUS.BAD_GATEWAY, result.error || "TTS failed");

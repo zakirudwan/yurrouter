@@ -18,5 +18,10 @@ export async function register() {
     const { ensureFreePool, startFreePoolSync } = await import("open-sse/services/freePool/service.js");
     ensureFreePool().catch((err) => console.log("[free-pool] boot ensure failed:", err?.message || err));
     startFreePoolSync();
+
+    // Smart + Colorful Routing (YurRouter Fase 7): buat combo virtual
+    // auto/smart, auto/image, auto/tts bila belum ada. Fail-open.
+    const { ensureRoutingCombos } = await import("@/lib/yur/smartRouting.js");
+    ensureRoutingCombos().catch((err) => console.log("[yur-routing] boot ensure failed:", err?.message || err));
   }
 }

@@ -28,6 +28,8 @@ const navItems = [
   // YurRouter Fase 6: Chat per model (+Compare) dan Scan (liveness + masking).
   { href: "/dashboard/chat", label: "Chat", icon: "chat" },
   { href: "/dashboard/scan", label: "Scan", icon: "radar" },
+  // YurRouter Fase 7: Smart + Colorful Routing (tangga, ambang, log keputusan, resep job).
+  { href: "/dashboard/routing", label: "Routing", icon: "route" },
   { href: "/dashboard/token-saver", label: "Token Saver", icon: "savings" },
   // { href: "/dashboard/pxpipe", label: "PXPIPE", icon: "image" },
   { href: "/dashboard/cli-tools", label: "CLI Tools", icon: "terminal" },

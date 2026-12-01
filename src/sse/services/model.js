@@ -42,6 +42,13 @@ export async function getModelInfo(modelStr) {
     return { provider: null, model: modelStr };
   }
 
+  // YurRouter Fase 7 — combo virtual routing: auto/smart ditangani di
+  // handleChat (bukan single model); auto/image & auto/tts di-resolve
+  // getComboModels ke model media termurah yang sehat.
+  if (modelStr === "auto/smart" || modelStr === "auto/image" || modelStr === "auto/tts") {
+    return { provider: null, model: modelStr };
+  }
+
   const parsed = parseModel(modelStr);
 
   if (!parsed.isAlias) {
@@ -96,6 +103,14 @@ export async function getComboModels(modelStr) {
   if (modelStr === FREE_POOL_COMBO) {
     const { getFreePoolModels } = await import("open-sse/services/freePool/service.js");
     const members = await getFreePoolModels();
+    return members.length ? members : null;
+  }
+
+  // YurRouter Fase 7 — colorful routing: auto/image & auto/tts resolve ke
+  // model termurah yang sehat dengan capability itu (label bertingkat Fase 7).
+  if (modelStr === "auto/image" || modelStr === "auto/tts") {
+    const { getColorfulModels } = await import("@/lib/yur/smartRouting.js");
+    const members = await getColorfulModels(modelStr === "auto/image" ? "image" : "tts");
     return members.length ? members : null;
   }
 

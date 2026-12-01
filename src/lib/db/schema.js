@@ -3,7 +3,7 @@
 // pre-change safety backup in migrate.js: when the stored version is lower,
 // one lightweight DB backup is taken before applying schema changes. Forgetting
 // to bump only skips that backup — it does NOT break the additive auto-sync.
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 
 export const PRAGMA_SQL = `
 PRAGMA journal_mode = WAL;
@@ -340,6 +340,68 @@ export const TABLES = {
       "CREATE INDEX IF NOT EXISTS idx_ycl_ts ON yurCostLedger(timestamp DESC)",
       "CREATE INDEX IF NOT EXISTS idx_ycl_model ON yurCostLedger(provider, model)",
     ],
+  },
+  // ─── YurRouter Fase 7 — Smart + Colorful Routing ───────────────────────
+  // Log keputusan routing (live + shadow). Satu baris per request yang
+  // lewat auto/smart ATAU yang dievaluasi shadow. TIDAK menyimpan isi prompt
+  // — hanya panjang prompt, skor, dan alasan (supaya log aman diaudit).
+  // mode: 'live' (keputusan yang benar-benar jalan) / 'shadow' (yang AKAN
+  // dipilih smart routing vs yang benar-benar jalan).
+  yurRoutingLog: {
+    columns: {
+      id: "INTEGER PRIMARY KEY AUTOINCREMENT",
+      createdAt: "TEXT NOT NULL",
+      mode: "TEXT NOT NULL DEFAULT 'live'",
+      sessionId: "TEXT",
+      apiKeyHash: "TEXT",
+      promptChars: "INTEGER",
+      score: "INTEGER",
+      tier: "TEXT",
+      reasons: "TEXT",
+      chosenModel: "TEXT",
+      actualModel: "TEXT",
+      candidates: "TEXT",
+      escalations: "TEXT",
+      outcome: "TEXT",
+      latencyMs: "INTEGER",
+      costMicroUsd: "INTEGER",
+      shadowDiffers: "INTEGER DEFAULT 0",
+    },
+    indexes: [
+      "CREATE INDEX IF NOT EXISTS idx_yrl_created ON yurRoutingLog(createdAt DESC)",
+      "CREATE INDEX IF NOT EXISTS idx_yrl_mode ON yurRoutingLog(mode)",
+    ],
+  },
+  // Label capability BERTINGKAT per model (bukan boolean): level 1-10 +
+  // detail media (durasi maks, resolusi, bahasa/suara TTS). Sumber label
+  // dicatat jujur: 'catalog' (provisional dari katalog/registry), 'scan'
+  // (dikonfirmasi tes onboarding), 'owner' (dikoreksi pemilik dari dashboard).
+  yurCapabilityLabels: {
+    columns: {
+      provider: "TEXT NOT NULL",
+      model: "TEXT NOT NULL",
+      capability: "TEXT NOT NULL",
+      level: "INTEGER NOT NULL DEFAULT 5",
+      details: "TEXT",
+      source: "TEXT NOT NULL DEFAULT 'catalog'",
+      updatedAt: "TEXT NOT NULL",
+    },
+    primaryKey: "PRIMARY KEY (provider, model, capability)",
+    indexes: [
+      "CREATE INDEX IF NOT EXISTS idx_ycl2_cap ON yurCapabilityLabels(capability, level)",
+    ],
+  },
+  // Anggaran routing per API key per bulan (key di-hash, bukan key aslinya).
+  // spentMicroUsd = estimasi biaya (harga katalog; NULL = tak diketahui).
+  yurRoutingBudget: {
+    columns: {
+      apiKeyHash: "TEXT NOT NULL",
+      month: "TEXT NOT NULL",
+      spentMicroUsd: "INTEGER DEFAULT 0",
+      requests: "INTEGER DEFAULT 0",
+      updatedAt: "TEXT NOT NULL",
+    },
+    primaryKey: "PRIMARY KEY (apiKeyHash, month)",
   },
 };
 

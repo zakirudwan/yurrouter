@@ -49,9 +49,16 @@ const ADAPTERS = {
 };
 
 export function getImageAdapter(provider) {
-  return ADAPTERS[provider] || null;
+  if (ADAPTERS[provider]) return ADAPTERS[provider];
+  // YurRouter Fase 7 (colorful routing): node openai-compatible (mis. stub
+  // lokal / endpoint OpenAI-format lain) memakai adapter OpenAI — baseUrl
+  // node dibaca dari kredensial di buildUrl. Provider lama tidak berubah.
+  if (typeof provider === "string" && provider.startsWith("openai-compatible-")) {
+    return ADAPTERS.openai;
+  }
+  return null;
 }
 
 export function isImageProvider(provider) {
-  return provider in ADAPTERS;
+  return provider in ADAPTERS || (typeof provider === "string" && provider.startsWith("openai-compatible-"));
 }

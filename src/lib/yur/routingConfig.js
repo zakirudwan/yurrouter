@@ -1,0 +1,104 @@
+// YurRouter Fase 7 — konfigurasi Smart + Colorful Routing.
+//
+// Semua setelan hidup di kv scope "yur" (kunci `routing:config`) supaya
+// pemilik bisa mengubahnya dari dashboard tanpa deploy ulang. Nilai default
+// di bawah ini adalah cold start (review Claude: aturan = cold start, lalu
+// dikalibrasi dari log + shadow mode) — bukan angka yang diklaim akurat.
+
+import { yurKv } from "@/lib/db/index.js";
+
+export const ROUTING_CONFIG_KEY = "routing:config";
+
+export const DEFAULT_HEAVY_KEYWORDS = [
+  "full stack", "full-stack", "aplikasi", "arsitektur", "refactor",
+  "dari nol", "ui/ux", "database", "deploy", "sistem", "microservice",
+  "arsitektur sistem", "desain sistem",
+];
+
+export const DEFAULT_LIGHT_KEYWORDS = [
+  "betulin", "perbaiki", "typo", "rapihin", "jelasin", "tambahin dikit",
+  "format", "rangkum", "terjemah", "eja", "apa itu", "siapa",
+];
+
+export const DEFAULT_CONFIG = {
+  // Ambang skor 0-100 -> tingkat (bisa diubah pemilik dari dashboard).
+  lightMax: 40,
+  heavyMin: 70,
+  // Keyword (bisa diedit pemilik). Cocok substring, case-insensitive.
+  heavyKeywords: DEFAULT_HEAVY_KEYWORDS,
+  lightKeywords: DEFAULT_LIGHT_KEYWORDS,
+  // Shadow mode: rekam apa yang AKAN dipilih smart routing vs yang
+  // benar-benar jalan — SEBELUM ambang disetel (saran penutup Claude).
+  // Default ON: logging dulu, kalibrasi belakangan.
+  shadowMode: true,
+  // Eskalasi: maks naik tingkat setelah pilihan awal (maks 2x, plan v3.8).
+  maxEscalations: 2,
+  // Pagu percobaan per request (termasuk geser menyamping).
+  maxAttempts: 6,
+  // Geser menyamping: maks model setingkat yang dicoba sebelum naik tingkat.
+  maxSidewaysPerTier: 2,
+  // Budget: cap per request + per API key per bulan (micro-USD).
+  // $0.50/request (sama dengan default Compare Fase 6), $10/key/bulan.
+  perRequestBudgetMicroUsd: 500_000,
+  monthlyBudgetMicroUsd: 10_000_000,
+  monthlyWarnRatio: 0.8,
+  // Batas power maksimum per API key (hash sha256 key -> power 1-10).
+  // Key yang tidak ada di sini tidak dibatasi.
+  keyMaxPower: {},
+  // Tingkat default per API key (hash -> 'light' | 'medium' | 'heavy').
+  keyDefaultTier: {},
+  // Level capability minimum agar model dianggap menutup kebutuhan (1-10).
+  capabilityMinLevel: 5,
+  // Resep job (colorful routing) — bisa diedit pemilik dari dashboard.
+  recipes: {
+    "remotion-tts": {
+      label: "Remotion + TTS",
+      description: "Narasi TTS dulu (durasi audio menentukan timing kode), lalu kode Remotion.",
+      steps: [
+        {
+          id: "tts",
+          capability: "tts",
+          role: "narasi",
+          promptTemplate: "Bacakan narasi berikut dengan suara natural, kecepatan sedang:\n\n{{prompt}}",
+          outputType: "audio",
+          validate: "duration",
+          maxRetries: 2,
+        },
+        {
+          id: "code",
+          capability: "coding",
+          role: "kode remotion",
+          dependsOn: ["tts"],
+          promptTemplate: "Buatkan kode Remotion (React + TypeScript, Composition 720x1280, 30fps) untuk video berdurasi {{audioDurationSec}} detik dengan narasi berikut. Narasi sudah direkam sebagai audio {{audioDurationSec}} detik — timing scene HARUS mengikuti durasi itu. Kembalikan HANYA kode, tanpa penjelasan.\n\nNarasi:\n{{prompt}}",
+          outputType: "code",
+          validate: "remotion",
+          maxRetries: 2,
+        },
+      ],
+    },
+  },
+  // Model tambahan di luar katalog free (mis. model berbayar/Antigravity)
+  // yang ikut tangga: { provider, model, power, capabilities[], contextWindow, costIn, costOut }.
+  ladderExtra: [],
+  // Override power per "provider/model" (menang atas katalog).
+  powerOverrides: {},
+};
+
+export async function getRoutingConfig() {
+  try {
+    const stored = await yurKv.get(ROUTING_CONFIG_KEY, null);
+    if (!stored || typeof stored !== "object") return structuredClone(DEFAULT_CONFIG);
+    // Merge dangkal per kunci supaya kunci baru di default tetap muncul
+    // walau config lama sudah tersimpan.
+    return { ...structuredClone(DEFAULT_CONFIG), ...stored };
+  } catch {
+    return structuredClone(DEFAULT_CONFIG);
+  }
+}
+
+export async function saveRoutingConfig(patch) {
+  const current = await getRoutingConfig();
+  const next = { ...current, ...(patch || {}) };
+  await yurKv.set(ROUTING_CONFIG_KEY, next);
+  return next;
+}
