@@ -21,6 +21,7 @@ export const NAV_ITEMS = [
   { href: "/dashboard/free-rankings", label: "Peringkat Gratis", icon: "leaderboard" },
   { href: "/dashboard/chat", label: "Chat", icon: "chat" },
   { href: "/dashboard/scan", label: "Scan", icon: "radar" },
+  { href: "/dashboard/evals", label: "Evals", icon: "assessment" },
   { href: "/dashboard/routing", label: "Routing", icon: "route" },
   { href: "/dashboard/token-saver", label: "Token Saver", icon: "savings" },
   { href: "/dashboard/cli-tools", label: "CLI Tools", icon: "terminal" },

@@ -157,6 +157,15 @@ export const DEFAULT_CONFIG = {
   // ringan. Kill-switch: samplingEnabled=false (atau samplingRate=0).
   samplingEnabled: true,
   samplingRate: 0.01,
+  // ── YurRouter Fase D (item 29) — eval kualitas model berkala ───────
+  // HANYA manual (tombol "Jalankan eval" di halaman Evals) — TIDAK
+  // disambungkan ke scanSchedule auto-tick. Default MATI supaya tidak
+  // ada pembakaran kuota tanpa keputusan pemilik.
+  evalEnabled: false,
+  // Batas token per run eval (estimasi 120 token/soal; 6 soal ≈ 720).
+  evalBudgetTokens: 2000,
+  // Jumlah soal per eval (rotasi dari pool 18 soal benchmark).
+  evalMaxQuestions: 6,
   // Auto-tune ambang: "suggest" (hanya usulkan) atau "apply" (terapkan
   // otomatis, maks 1 aturan per run, langkah maks 5, butuh N sampel).
   autoTuneMode: "suggest",

@@ -80,6 +80,7 @@ export {
   yurKv,
   listChatSessions, getChatSession, upsertChatSession, addChatMessage, deleteChatSession,
   saveScanResult, listScanResults, getLatestScanResult,
+  listEvalResults, getLatestEvalResult,
   getModelHealth, listModelHealth, getModelHealthMapSync, upsertModelHealth,
   latencyBucketColumn, buildRollupUpsertSql, upsertHealthRollup, listHealthRollup,
   listNotifications, countActiveNotifications, findActiveNotification,

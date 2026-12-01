@@ -113,6 +113,28 @@ export async function getLatestScanResult(provider, model, kind = null) {
   return row;
 }
 
+// ─── Eval (Fase D, item 29) ─────────────────────────────────────────────
+// Eval memakai ulang tabel yurScanResults dengan kind='eval' (lihat
+// evals.js untuk alasan desain) — reader ini hanya menyaring kind itu,
+// supaya halaman Evals tidak tercampur hasil scan liveness/masking.
+export async function listEvalResults({ provider, model, limit = 50 } = {}) {
+  const db = await getAdapter();
+  const where = ["kind = 'eval'"];
+  const params = [];
+  if (provider) { where.push("provider = ?"); params.push(provider); }
+  if (model) { where.push("model = ?"); params.push(model); }
+  params.push(limit);
+  const rows = db.all(
+    `SELECT * FROM yurScanResults WHERE ${where.join(" AND ")} ORDER BY id DESC LIMIT ?`,
+    params
+  );
+  return rows.map((r) => ({ ...r, tests: parseJson(r.tests, null) }));
+}
+
+export async function getLatestEvalResult(provider, model) {
+  return getLatestScanResult(provider, model, "eval");
+}
+
 // ─── Model health ─────────────────────────────────────────────────────────
 
 export const HEALTH_STATUSES = ["healthy", "dead", "rate_limited", "quota_exhausted", "auth_failed", "error"];
