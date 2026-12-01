@@ -94,17 +94,17 @@ Cadangan darurat saat semua yang lain dibatasi kuota:
 
 ## Mulai Cepat
 
-Mulai dalam 2 menit:
+Mulai dalam beberapa menit:
 
 ```bash
-# Install globally
-npm install -g yurrouter
-
-# Start (dashboard opens automatically)
-yurrouter
+git clone https://github.com/zakirudwan/yurrouter.git
+cd yurrouter
+npm ci --ignore-scripts
+npm run build
+PORT=20129 npm run start
 ```
 
-🎉 **Dashboard terbuka** → Hubungkan provider → Mulai coding!
+🎉 **Buka http://localhost:20129** → Hubungkan provider → Mulai coding!
 
 **Gunakan di tool CLI Anda:**
 

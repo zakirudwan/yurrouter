@@ -94,17 +94,17 @@ Emergency backup when everything else is quota-limited:
 
 ## Quick Start
 
-Get started in 2 minutes:
+Get started in a few minutes:
 
 ```bash
-# Install globally
-npm install -g yurrouter
-
-# Start (dashboard opens automatically)
-yurrouter
+git clone https://github.com/zakirudwan/yurrouter.git
+cd yurrouter
+npm ci --ignore-scripts
+npm run build
+PORT=20129 npm run start
 ```
 
-🎉 **Dashboard opens** → Connect providers → Start coding!
+🎉 **Open http://localhost:20129** → Connect providers → Start coding!
 
 **Use in your CLI tool:**
 
