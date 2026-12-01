@@ -31,7 +31,19 @@ const PAGE_ICONS = {
   "Cloud (VPS/Docker)": Server,
   "Troubleshooting": HelpCircle,
   "FAQ": MessageCircle,
-  "Frequently Asked Questions": MessageCircle
+  "Frequently Asked Questions": MessageCircle,
+  // Indonesian H1 titles (content/id)
+  "Selamat Datang di YurRouter": BookOpen,
+  "Mulai Cepat": Rocket,
+  "Instalasi": Terminal,
+  "Langganan (Maksimalkan)": Sparkles,
+  "Murah (Cadangan)": Wallet,
+  "Gratis (Fallback)": Gift,
+  "Routing Pintar": GitBranch,
+  "Kombinasi & Fallback": Layers,
+  "Pelacakan Kuota": BarChart3,
+  "Tool Lainnya": Plug,
+  "Pemecahan Masalah": HelpCircle
 };
 
 const ICON_MAP = {
