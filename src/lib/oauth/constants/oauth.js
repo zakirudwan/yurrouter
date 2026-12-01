@@ -105,6 +105,15 @@ export const KIMI_CODING_CONFIG = KIMI_CONFIG;
 // KiloCode OAuth Configuration (Custom Device Auth Flow)
 export const KILOCODE_CONFIG = { ...PROVIDER_OAUTH["kilocode"] };
 
+// MegaBrain OAuth Configuration (Kilo device-auth flow, own host)
+export const MEGABRAIN_CONFIG = { ...PROVIDER_OAUTH["megabrain"] };
+
+// WorkBuddy OAuth Configuration (Tencent plugin-auth flow, own host)
+export const WORKBUDDY_CONFIG = { ...PROVIDER_OAUTH["workbuddy"] };
+
+// Openference OAuth Configuration (OIDC authorization_code_pkce)
+export const OPENFERENCE_CONFIG = { ...PROVIDER_OAUTH["openference"] };
+
 // Cline OAuth Configuration (Local Callback Flow via app.cline.bot)
 export const CLINE_CONFIG = { ...PROVIDER_OAUTH["cline"] };
 

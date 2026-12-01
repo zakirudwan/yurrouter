@@ -1,36 +1,32 @@
 {
-  "snapshotVersion": "2026.11.29.292522",
-  "snapshotGeneratedAt": "2026-11-29T20:18:53.714Z",
-  "snapshotModels": 475,
-  "seedEntries": 318,
-  "routableEntries": 238,
-  "nonRoutableEntries": 80,
-  "skipped": 157,
+  "snapshotVersion": "2026.11.30",
+  "snapshotGeneratedAt": "2026-11-30T23:00:46.213Z",
+  "snapshotModels": 478,
+  "seedEntries": 426,
+  "routableEntries": 337,
+  "nonRoutableEntries": 89,
+  "skipped": 52,
   "skippedByReason": {
-    "no-yurrouter-provider": 157
+    "no-yurrouter-provider": 52
   },
   "skippedByPlatform": {
-    "ovh": 11,
     "radeon": 2,
     "septor": 5,
     "clod": 4,
     "speechify": 3,
-    "router9": 4,
-    "dreamprompting": 13,
-    "waterfall": 11,
-    "aclide": 29,
+    "router9": 6,
     "moondream": 2,
     "llmtr": 4,
     "gizmo": 6,
     "blockrun": 4,
     "blaze": 3,
     "plugsky": 2,
-    "inferbase": 44,
     "simplellm": 2,
     "freeai": 1,
     "kiosapi": 3,
-    "jamai": 4
+    "jamai": 4,
+    "nabh": 1
   },
-  "seedSha256": "c108e3815ce9bda7f58b9918ca2baa86ad6fafc155149cadeebe92d243265d29",
-  "generatedAt": "2026-11-30T22:19:00.594Z"
+  "seedSha256": "012f808ed5de53b6bbecb91b611d6abfff9bfb0d03bc43b24611c999346ddf0a",
+  "generatedAt": "2026-12-01T19:47:08.508Z"
 }

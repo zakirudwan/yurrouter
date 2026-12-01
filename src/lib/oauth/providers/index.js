@@ -24,6 +24,9 @@ import clinepass from "./clinepass.js";
 import gitlab from "./gitlab.js";
 import codebuddyCn from "./codebuddy-cn.js";
 import codebuddyIntl from "./codebuddy-intl.js";
+import megabrain from "./megabrain.js";
+import workbuddy from "./workbuddy.js";
+import openference from "./openference.js";
 import kimchi from "./kimchi.js";
 import trae from "./trae.js";
 import windsurf from "./windsurf.js";
@@ -55,6 +58,10 @@ const PROVIDERS = {
   gitlab,
   "codebuddy-cn": codebuddyCn,
   "codebuddy-intl": codebuddyIntl,
+  megabrain,
+  workbuddy,
+  openference,
+  agy: antigravity,
   kimchi,
   trae,
   windsurf,

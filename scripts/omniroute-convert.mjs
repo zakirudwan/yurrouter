@@ -155,6 +155,66 @@ const strField = (src, key) => {
   const m = src.match(new RegExp(`\\b${key}:\\s*"([^"]*)"`));
   return m ? m[1] : null;
 };
+// Top-level-only string field: the FIRST `key: "..."` at brace depth 0.
+// (strField above matches inside nested blocks too — e.g. `format: "claude"`
+// inside `alternateFormats: [{...}]` shadows a builder file's default openai
+// format. Only `format` needs this; other fields are top-level in practice.)
+function topLevelStrField(src, key) {
+  const re = new RegExp(`\\b${key}:\\s*"([^"]*)"`, "g");
+  let m;
+  while ((m = re.exec(src)) !== null) {
+    let depth = 0, quote = null, esc = false;
+    for (let i = 0; i < m.index; i++) {
+      const c = src[i];
+      if (quote) {
+        if (esc) esc = false;
+        else if (c === "\\") esc = true;
+        else if (c === quote) quote = null;
+        continue;
+      }
+      if (c === '"' || c === "'" || c === "`") { quote = c; continue; }
+      if (c === "{") depth++;
+      else if (c === "}") depth--;
+    }
+    if (depth === 0) return m[1];
+  }
+  return null;
+}
+// Resolve a string const by name: plain "..." / '...' / `...` literal, or a
+// template literal `${OTHER}/suffix` whose refs resolve recursively (same file
+// first, then one import hop). Cycle-safe, depth-capped. Returns null when the
+// value cannot be reduced to a static string (e.g. function calls).
+function resolveConstString(name, srcText, file, seen = new Set(), depth = 0) {
+  // Cycle guard is keyed by file+name: the same const name legitimately
+  // recurs across an import chain (shared.ts re-exports MARITALK_DEFAULT_BASE_URL).
+  if (!name || seen.has(`${file}::${name}`) || depth > 3) return null;
+  seen.add(`${file}::${name}`);
+  const defM = srcText.match(
+    new RegExp(`const\\s+${name}\\s*(?::[^=]+)?=\\s*(?:"([^"]*)"|'([^']*)'|\`([^\`]*)\`)`)
+  );
+  if (defM) {
+    const raw = defM[1] ?? defM[2] ?? defM[3] ?? "";
+    if (!raw.includes("${")) return raw;
+    let out = raw, ok = true;
+    for (const rm of raw.matchAll(/\$\{([A-Za-z0-9_]+)\}/g)) {
+      const sub = resolveConstString(rm[1], srcText, file, seen, depth + 1);
+      if (sub === null) { ok = false; break; }
+      out = out.replace(rm[0], sub);
+    }
+    return ok && !out.includes("${") ? out : null;
+  }
+  // Imported const: follow the import one level and resolve in that file.
+  const imp = srcText.match(
+    new RegExp(`import\\s*\\{[^}]*\\b${name}\\b[^}]*\\}\\s*from\\s*"([^"]+)"`)
+  );
+  if (imp && file) {
+    const target = resolve(dirname(file), imp[1] + (imp[1].endsWith(".ts") ? "" : ".ts"));
+    if (existsSync(target)) {
+      return resolveConstString(name, stripComments(readFileSync(target, "utf8")), target, seen, depth + 1);
+    }
+  }
+  return null;
+}
 const boolField = (src, key) => new RegExp(`\\b${key}:\\s*true\\b`).test(src);
 const numField = (src, key) => {
   const m = src.match(new RegExp(`\\b${key}:\\s*([0-9][0-9_]*)`));
@@ -373,7 +433,11 @@ function parseEntryFields(inner, srcText, file) {
   const entry = {
     id: strField(inner, "id"),
     alias: strField(inner, "alias"),
-    format: strField(inner, "format"),
+    // Top-level only: a `format:` inside `alternateFormats: [{...}]` must not
+    // shadow the entry's default format (hcnsec/helixmind: default openai,
+    // alternate claude — the old strField read "claude" and the entry was
+    // skipped as claude-base-url-not-messages).
+    format: topLevelStrField(inner, "format"),
     baseUrl: strField(inner, "baseUrl"),
     modelsUrl: strField(inner, "modelsUrl"),
     authType: strField(inner, "authType"),
@@ -385,14 +449,28 @@ function parseEntryFields(inner, srcText, file) {
     modelsUnresolved: false,
     inner,
   };
-  // baseUrl/modelsUrl may be a const reference (baseUrl: SOME_URL) — resolve
-  // plain string consts defined in the same file.
+  // baseUrl/modelsUrl may be a template literal (`${API_ROOT}/chat/completions`)
+  // or a const reference (baseUrl: SOME_URL) — resolve through same-file and
+  // imported string consts (atlascloud, poe, maritalk, kimi-coding-apikey).
   for (const key of ["baseUrl", "modelsUrl"]) {
     if (!entry[key]) {
-      const refM = inner.match(new RegExp(`\\b${key}:\\s*([A-Za-z0-9_]+)`));
-      if (refM) {
-        const cm = srcText.match(new RegExp(`const\\s+${refM[1]}\\s*(?::[^=]+)?=\\s*"([^"]+)"`));
-        if (cm) entry[key] = cm[1];
+      const tmplM = inner.match(new RegExp(`\\b${key}:\\s*\`([^\`]*)\``));
+      if (tmplM) {
+        const raw = tmplM[1];
+        let out = raw, ok = true;
+        for (const rm of raw.matchAll(/\$\{([A-Za-z0-9_]+)\}/g)) {
+          const sub = resolveConstString(rm[1], srcText, file);
+          if (sub === null) { ok = false; break; }
+          out = out.replace(rm[0], sub);
+        }
+        if (ok && !out.includes("${")) entry[key] = out;
+      }
+      if (!entry[key]) {
+        const refM = inner.match(new RegExp(`\\b${key}:\\s*([A-Za-z0-9_]+)`));
+        if (refM) {
+          const resolved = resolveConstString(refM[1], srcText, file);
+          if (resolved !== null) entry[key] = resolved;
+        }
       }
     }
   }
@@ -436,10 +514,17 @@ function parseEntryFields(inner, srcText, file) {
   }
   return entry;
 }
-// Resolve a top-level `...SHARED` spread: follow the import to its file and
-// parse the named const's object (one level; the shared object is a partial
-// RegistryEntry whose fields the entry's own fields override).
+// Resolve a top-level `...SHARED` spread: first a const object defined in the
+// SAME file (kimi-coding's ...KIMI_CODING_SHARED), else follow the import to
+// its file and parse the named const's object (one level; the shared object is
+// a partial RegistryEntry whose fields the entry's own fields override).
 function resolveSpread(name, cleanSrc, file) {
+  const same = cleanSrc.match(new RegExp(`(?:export\\s+)?const\\s+${name}\\s*(?::[^=]+)?=\\s*\\{`));
+  if (same) {
+    const bi = cleanSrc.indexOf("{", same.index);
+    const block = braceBlock(cleanSrc, bi);
+    if (block) return parseEntryFields(block.slice(1, -1), cleanSrc, file);
+  }
   const imp = cleanSrc.match(new RegExp(`import\\s*\\{[^}]*\\b${name}\\b[^}]*\\}\\s*from\\s*"([^"]+)"`));
   if (!imp) return null;
   const target = resolve(dirname(file), imp[1] + (imp[1].endsWith(".ts") ? "" : ".ts"));

@@ -9,6 +9,11 @@
 //   node scripts/freellmapi-seed.mjs [snapshot.json]
 //   (defaults to /tmp/freellmapi-latest.json; download it first with curl)
 //
+// NOTE: snapshot.js dynamically imports the bare specifier "open-sse/...",
+// which only resolves under Next.js/jsconfig paths. Under plain node, create
+// a temporary symlink first and remove it after the run:
+//   ln -s ../open-sse node_modules/open-sse && node scripts/freellmapi-seed.mjs ...; rm node_modules/open-sse
+//
 // The conversion itself (allow-list mapping, platform mapping, power
 // derivation) lives in open-sse/services/freePool/snapshot.js — the runtime
 // snapshot refresh uses the exact same code, so the seed and the live

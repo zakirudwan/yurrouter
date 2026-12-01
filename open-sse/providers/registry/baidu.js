@@ -29,5 +29,12 @@ export default {
     { id: "kimi-k2.6", name: "Kimi K2.6", contextLength: 262144 },
     { id: "qwen3.5-397b-a17b", name: "Qwen 3.5 397B A17B", contextLength: 262144 },
     { id: "qwen3.5-27b", name: "Qwen 3.5 27B", contextLength: 262144 },
+    // ERNIE models merged from OmniRoute's `qianfan` entry (Fase B item 16).
+    // YurRouter's `baidu` IS the same upstream (alias "qianfan", same baseUrl),
+    // so a separate `qianfan` provider would be a duplicate — its models live
+    // here instead. Status: BELUM DIVERIFIKASI (quarantine) sampai lolos probe.
+    { id: "ernie-5.1", name: "ERNIE 5.1", contextLength: 128000 },
+    { id: "ernie-5.0-thinking-latest", name: "ERNIE 5.0 Thinking", contextLength: 128000 },
+    { id: "ernie-x1.1", name: "ERNIE X1.1", contextLength: 64000 },
   ],
 };

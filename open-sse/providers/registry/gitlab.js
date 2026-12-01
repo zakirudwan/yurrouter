@@ -1,6 +1,5 @@
 export default {
   id: "gitlab",
-  hidden: true,
   priority: 100,
   display: {
     name: "GitLab Duo",

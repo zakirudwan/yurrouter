@@ -6,26 +6,26 @@
   },
   "counts": {
     "omniRegistryFiles": 304,
-    "addedProviders": 161,
-    "newProviders": 0,
+    "addedProviders": 165,
+    "newProviders": 4,
     "regeneratedProviders": 161,
-    "addedModels": 829,
-    "newModels": 0,
+    "addedModels": 841,
+    "newModels": 12,
     "regeneratedModels": 829,
-    "skippedProviders": 143,
+    "skippedProviders": 139,
     "collisionProviders": 0,
     "skipReasons": {
       "web-session-provider": 17,
       "already-in-9router": 74,
-      "format-needs-custom-executor": 5,
-      "no-http-base-url": 10,
-      "openai-base-url-not-chat-completions": 23,
-      "oauth-flow-not-ported": 10,
+      "format-needs-custom-executor": 4,
+      "no-http-base-url": 5,
+      "openai-base-url-not-chat-completions": 25,
+      "oauth-flow-not-ported": 11,
       "no-models-and-no-live-catalog": 1,
-      "claude-base-url-not-messages": 2,
+      "claude-base-url-not-messages": 1,
       "alias-collision-already-present": 1
     },
-    "registryIndexNewImports": 0
+    "registryIndexNewImports": 4
   },
   "added": [
     {
@@ -223,6 +223,19 @@
       "modelsUrl": null,
       "displaySource": "omniroute",
       "regenerated": true
+    },
+    {
+      "id": "atlascloud",
+      "alias": "ac",
+      "file": "atlascloud/index.ts",
+      "baseUrl": "https://api.atlascloud.ai/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 9,
+      "passthroughModels": true,
+      "modelsUrl": "https://api.atlascloud.ai/v1/models",
+      "displaySource": "omniroute"
     },
     {
       "id": "auriko",
@@ -911,6 +924,32 @@
       "regenerated": true
     },
     {
+      "id": "hcnsec",
+      "alias": "hcnsec",
+      "file": "hcnsec/index.ts",
+      "baseUrl": "https://api.hcnsec.cn/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 0,
+      "passthroughModels": true,
+      "modelsUrl": "https://api.hcnsec.cn/v1/models",
+      "displaySource": "omniroute"
+    },
+    {
+      "id": "helixmind",
+      "alias": "helixmind",
+      "file": "helixmind/index.ts",
+      "baseUrl": "https://helixmind.online/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 0,
+      "passthroughModels": true,
+      "modelsUrl": "https://helixmind.online/v1/models",
+      "displaySource": "omniroute"
+    },
+    {
       "id": "helyxai",
       "alias": "helyxai",
       "file": "helyxai/index.ts",
@@ -1595,6 +1634,19 @@
       "modelsUrl": null,
       "displaySource": "omniroute",
       "regenerated": true
+    },
+    {
+      "id": "poe",
+      "alias": "poe",
+      "file": "poe/index.ts",
+      "baseUrl": "https://api.poe.com/v1/chat/completions",
+      "format": "openai",
+      "category": "apikey",
+      "noAuth": false,
+      "models": 3,
+      "passthroughModels": false,
+      "modelsUrl": null,
+      "displaySource": "omniroute"
     },
     {
       "id": "poixe-ai",
@@ -2315,11 +2367,6 @@
       "reason": "already-in-9router"
     },
     {
-      "id": "atlascloud",
-      "file": "atlascloud/index.ts",
-      "reason": "no-http-base-url"
-    },
-    {
       "id": "auggie",
       "file": "auggie/index.ts",
       "reason": "no-http-base-url"
@@ -2605,16 +2652,6 @@
       "reason": "already-in-9router"
     },
     {
-      "id": "hcnsec",
-      "file": "hcnsec/index.ts",
-      "reason": "claude-base-url-not-messages:https://api.hcnsec.cn/v1/chat/completions"
-    },
-    {
-      "id": "helixmind",
-      "file": "helixmind/index.ts",
-      "reason": "claude-base-url-not-messages:https://helixmind.online/v1/chat/completions"
-    },
-    {
       "id": "huggingchat",
       "file": "huggingchat/index.ts",
       "reason": "openai-base-url-not-chat-completions:https://huggingface.co/chat/conversation"
@@ -2657,12 +2694,12 @@
     {
       "id": "kimi-coding-apikey",
       "file": "kimi/coding-apikey/index.ts",
-      "reason": "no-http-base-url"
+      "reason": "claude-base-url-not-messages:https://api.kimi.com/coding/v1/messages?beta=true"
     },
     {
       "id": "kimi-coding",
       "file": "kimi/coding/index.ts",
-      "reason": "format-needs-custom-executor:unknown"
+      "reason": "oauth-flow-not-ported"
     },
     {
       "id": "kimi",
@@ -2697,7 +2734,7 @@
     {
       "id": "maritalk",
       "file": "maritalk/index.ts",
-      "reason": "no-http-base-url"
+      "reason": "openai-base-url-not-chat-completions:https://chat.maritaca.ai/api"
     },
     {
       "id": "maxai",
@@ -2742,7 +2779,7 @@
     {
       "id": "muse-code",
       "file": "muse-code/index.ts",
-      "reason": "no-http-base-url"
+      "reason": "openai-base-url-not-chat-completions:https://api.meta.ai/v1/responses"
     },
     {
       "id": "muse-spark-web",
@@ -2823,11 +2860,6 @@
       "id": "perplexity-web",
       "file": "perplexity/web/index.ts",
       "reason": "already-in-9router"
-    },
-    {
-      "id": "poe",
-      "file": "poe/index.ts",
-      "reason": "no-http-base-url"
     },
     {
       "id": "poolside",

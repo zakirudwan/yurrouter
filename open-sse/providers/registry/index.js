@@ -103,9 +103,8 @@ import p97 from "./xiaomi-tokenplan.js";
 import p98 from "./youcom.js";
 import p99 from "./alims-intl.js";
 import p100 from "./codebuddy-intl.js";
-// Temporarily hidden — no tool calling support (trae SOLO agent / windsurf gRPC skip ToolCallChunk).
-// Re-enable by uncommenting both the import and the array entry below.
-// import p102 from "./trae.js";
+// trae / windsurf / devin-cli re-enabled Fase B item 16 (see array entries).
+import p102 from "./trae.js";
 import p103 from "./zed.js";
 import p105 from "./api-airforce.js";
 import p106 from "./baidu.js";
@@ -116,8 +115,8 @@ import p110 from "./llm7.js";
 import p111 from "./sambanova.js";
 import p112 from "./tencent.js";
 import p113 from "./morph.js";
-// import p114 from "./devin-cli.js";
-// import p104 from "./windsurf.js";
+import p114 from "./devin-cli.js";
+import p104 from "./windsurf.js";
 import p115 from "./poolside.js";
 import p116 from "./tokenrouter.js";
 import p117 from "./selfhosted-stt.js";
@@ -313,6 +312,24 @@ import p358 from "./zai.js";
 import p359 from "./zenmux.js";
 import p360 from "./zerolimitai.js";
 import p361 from "./zylo-api.js";
+import p362 from "./atlascloud.js";
+import p363 from "./hcnsec.js";
+import p364 from "./helixmind.js";
+import p365 from "./poe.js";
+import p366 from "./aclide.js";
+import p367 from "./agy.js";
+import p368 from "./dreamprompting.js";
+import p369 from "./free-ai.js";
+import p370 from "./gitlawb-gmi.js";
+import p371 from "./inferbase.js";
+import p372 from "./maritalk.js";
+import p373 from "./megabrain.js";
+import p374 from "./muse-code.js";
+import p375 from "./nlpcloud.js";
+import p376 from "./oneminai.js";
+import p377 from "./openference.js";
+import p378 from "./waterfall.js";
+import p379 from "./workbuddy.js";
 export default [
   p0,
   p1,
@@ -418,7 +435,7 @@ export default [
   p98,
   p99,
   p100,
-  // p102, // trae — hidden, no tool calling
+  p102, // trae — re-enabled Fase B item 16; still no tool calling (SOLO agent)
   p103,
   p105,
   p106,
@@ -429,8 +446,8 @@ export default [
   p111,
   p112,
   p113,
-  // p114, // devin-cli — hidden, spawns local agent with shell/fs access
-  // p104, // windsurf — hidden, no tool calling
+  p114, // devin-cli — re-enabled Fase B item 16 (hidden flag removed); spawns local agent with shell/fs access
+  p104, // windsurf — re-enabled Fase B item 16; still no tool calling (gRPC skip ToolCallChunk)
   p115,
   p116,
   p117,
@@ -626,5 +643,22 @@ export default [
   p359,
   p360,
   p361,
-
+  p362,
+  p363,
+  p364,
+  p365,
+  p366,
+  p367,
+  p368,
+  p369,
+  p370,
+  p371,
+  p372,
+  p373,
+  p374,
+  p375,
+  p376,
+  p377,
+  p378,
+  p379,
 ];

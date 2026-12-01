@@ -117,6 +117,7 @@ export const PLATFORM_TO_PROVIDER = {
   kilo: "kilo-gateway",
   airforce: "api-airforce",
   zhipu: "zai",
+  ovh: "ovhcloud",
 };
 
 // Power 1-10 derived from FreeLLMAPI's cross-provider size tier. Provisional
