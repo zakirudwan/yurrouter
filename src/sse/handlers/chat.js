@@ -201,7 +201,13 @@ export async function handleChat(request, clientRawRequest = null) {
     // Check for combo-specific strategy first, fallback to global
     const comboStrategies = settings.comboStrategies || {};
     const comboSpecificStrategy = comboStrategies[modelStr]?.fallbackStrategy;
-    const comboStrategy = comboSpecificStrategy || settings.comboStrategy || "fallback";
+    // Fase C (item 20): combo virtual quotaShared-* SELALU memakai
+    // strategi quota-share (tidak ada setelan per-combo untuk combo
+    // virtual; flag default-off tetap dijaga di pick — bila mati,
+    // fallback ke urutan katalog + peringatan).
+    const comboStrategy = modelStr.startsWith("quotaShared-")
+      ? "quota-share"
+      : (comboSpecificStrategy || settings.comboStrategy || "fallback");
     const augmentedModels = await filterAdapterModels(keyAccess, augmentModelsWithCapacityAdapter(comboModels, requiredCapabilities, settings), comboModels);
     const adapterAdded = augmentedModels.filter((m) => !comboModels.includes(m));
     // YurRouter Fase 6: lewati anggota combo yang sedang bermasalah
@@ -261,6 +267,15 @@ export async function handleChat(request, clientRawRequest = null) {
     }
     let comboWinner = null;
     const comboStarted = Date.now();
+    // Fase C (item 20): strategi quota-share — tiap percobaan model
+    // mereservasi token pool secara atomik (fail-open bila gagal).
+    let singleHandler = (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey);
+    if (strategyPick?.strategy === "quota-share" && !strategyPick.disabled) {
+      try {
+        const { withQuotaReservation } = await import("@/lib/yur/quotaPool.js");
+        singleHandler = withQuotaReservation(singleHandler, { body, comboName: modelStr, log });
+      } catch { /* pembungkus gagal dimuat = lanjut tanpa reservasi */ }
+    }
     const recordComboDecision = async (comboRes) => {
       if (!strategyPick) return; // hanya strategi baru yang dicatat di item 24 (item 23: semua combo)
       try {
@@ -285,7 +300,7 @@ export async function handleChat(request, clientRawRequest = null) {
       body,
       models: routableModels,
       handleSingleModel: withCapacityAdapterStripping(
-        (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey),
+        singleHandler,
         adapterAdded
       ),
       log,
@@ -365,7 +380,10 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       // Check for combo-specific strategy first, fallback to global
       const comboStrategies = chatSettings.comboStrategies || {};
       const comboSpecificStrategy = comboStrategies[modelStr]?.fallbackStrategy;
-      const comboStrategy = comboSpecificStrategy || chatSettings.comboStrategy || "fallback";
+      // Fase C (item 20): quotaShared-* selalu quota-share (lihat cabang utama).
+      const comboStrategy = modelStr.startsWith("quotaShared-")
+        ? "quota-share"
+        : (comboSpecificStrategy || chatSettings.comboStrategy || "fallback");
       const requiredCapabilities = detectRequiredCapabilities(body);
       // Nested combo (a combo member that is itself a combo): the access decision
       // was made on the outer target; only drop adapter models the key may not call.
@@ -401,21 +419,31 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       // (tanpa pencatatan keputusan — log dimiliki cabang combo utama).
       let nestedEffectiveStrategy = comboStrategy;
       let nestedModels = augmentedModels;
+      let nestedPick = null;
       if (!["fallback", "round-robin", "smart", "fusion"].includes(comboStrategy)) {
         try {
           const { resolveComboStrategy } = await import("@/lib/yur/strategies.js");
           const resolved = await resolveComboStrategy(comboStrategy, augmentedModels, { source: "combo" });
           nestedModels = resolved.ordered;
           nestedEffectiveStrategy = resolved.effectiveStrategy;
+          nestedPick = resolved.pick;
           if (resolved.pick) log.info("CHAT", `Combo "${modelStr}" (nested) strategi ${comboStrategy}: urutan [${nestedModels.join(", ")}]`);
         } catch { /* gagal resolusi = urutan apa adanya */ }
+      }
+      // Fase C (item 20): reservasi kuota juga di jalur nested.
+      let nestedHandler = (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey);
+      if (nestedPick?.strategy === "quota-share" && !nestedPick.disabled) {
+        try {
+          const { withQuotaReservation } = await import("@/lib/yur/quotaPool.js");
+          nestedHandler = withQuotaReservation(nestedHandler, { body, comboName: modelStr, log });
+        } catch { /* lanjut tanpa reservasi */ }
       }
       log.info("CHAT", `Combo "${modelStr}" with ${nestedModels.length} models (strategy: ${nestedEffectiveStrategy}, sticky: ${comboStickyLimit})`);
       return handleComboChat({
         body,
         models: nestedModels,
         handleSingleModel: withCapacityAdapterStripping(
-          (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey),
+          nestedHandler,
           adapterAdded
         ),
         log,

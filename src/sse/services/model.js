@@ -99,6 +99,16 @@ export async function getModelInfo(modelStr) {
  * @returns {Promise<string[]|null>} Array of models or null if not a combo
  */
 export async function getComboModels(modelStr, opts = {}) {
+  // Fase C (item 20): combo virtual quotaShared-* — anggota resolve
+  // dinamis dari freeCatalog (pool kuota bersama per provider/model).
+  // Bentuk: "quotaShared-<provider>" atau "quotaShared-<provider>/<model>".
+  // Dicek SEBELUM pemeriksaan slash (bentuk kedua mengandung "/").
+  if (typeof modelStr === "string" && modelStr.startsWith("quotaShared-")) {
+    const { resolveQuotaSharedMembers } = await import("@/lib/yur/quotaPool.js");
+    const members = await resolveQuotaSharedMembers(modelStr.slice("quotaShared-".length));
+    return members.length ? members : null;
+  }
+
   // Free-pool combo: its name carries a slash ("auto/free"), so it must be
   // checked BEFORE the provider/model format check below — otherwise it
   // reads as provider "auto", model "free". Members resolve dynamically
@@ -135,6 +145,16 @@ export async function getComboModels(modelStr, opts = {}) {
  */
 export async function getComboExpansion(modelStr, opts = {}) {
   if (typeof modelStr !== "string" || !modelStr) return null;
+  // Fase C (item 20): quotaShared-* tanpa slash resolve dinamis di sini
+  // (chat.js memakai getComboExpansion untuk nama tanpa slash). Bentuk
+  // berslash ditangani getComboModels di atas. Diutamakan atas combo DB
+  // bernama sama — nama ini dicadangkan untuk pool kuota virtual.
+  if (modelStr.startsWith("quotaShared-") && !modelStr.includes("/")) {
+    const { resolveQuotaSharedMembers } = await import("@/lib/yur/quotaPool.js");
+    const members = await resolveQuotaSharedMembers(modelStr.slice("quotaShared-".length));
+    if (!members.length) return null;
+    return { members, expansion: [{ combo: modelStr, via: "quota-shared" }], warnings: [], blocked: [] };
+  }
   if (modelStr.includes("/")) return null;
   const { expandComboByName } = await import("./comboSteps.js");
   const result = await expandComboByName(modelStr, opts);

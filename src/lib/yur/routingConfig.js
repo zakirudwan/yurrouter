@@ -114,6 +114,7 @@ export const DEFAULT_CONFIG = {
     "expiry-first": false,
     headroom: false,
     "quota-weighted": false,
+    "quota-share": false,
   },
   // Strategi yang dipakai jalur auto/smart di DALAM tiap tingkat tangga
   // (buildTierGroups). Hanya smart-ladder (default), cost-optimized,

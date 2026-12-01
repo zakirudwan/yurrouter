@@ -37,6 +37,7 @@ const STRATEGY_META = [
   { flag: "expiry-first", label: "Expiry-first", description: "Kuota free-pool: jendela segera berakhir dipakai dulu.", appliesTo: "combo" },
   { flag: "headroom", label: "Headroom", description: "p95 latensi terendah dulu.", appliesTo: "combo + smart" },
   { flag: "quota-weighted", label: "Quota-weighted", description: "Kuota free-pool: sisa token absolut terbanyak dulu.", appliesTo: "combo" },
+  { flag: "quota-share", label: "Quota-share", description: "Kuota bersama: sisa terbanyak dulu + reservasi atomik per percobaan (combo quotaShared-*).", appliesTo: "combo" },
 ];
 
 function fmtUsd(micro) {

@@ -48,6 +48,7 @@ import { listFreeQuotaStates, listFreeCatalogEntries } from "@/lib/db/repos/free
 import { loadLadderEntries } from "./ladder.js";
 import { canonicalProviderId } from "@/sse/services/comboSteps.js";
 import { getRoutingConfig } from "./routingConfig.js";
+import { getPoolReservedMap } from "./quotaPool.js";
 
 // ─── Definisi ───────────────────────────────────────────────────────────
 
@@ -67,6 +68,11 @@ export const NEW_ROUTING_STRATEGIES = [
   { id: "expiry-first", flag: "expiry-first", label: "Expiry-first — jendela segera habis", appliesTo: ["combo"], needs: ["quota"], description: "Kuota free-pool: jendela kuota yang paling segera berakhir dipakai dulu." },
   { id: "headroom", flag: "headroom", label: "Headroom — p95 latensi terendah", appliesTo: ["combo", "smart"], needs: ["health"], description: "p95 latensi terendah dulu; tanpa data latensi diurutkan terakhir." },
   { id: "quota-weighted", flag: "quota-weighted", label: "Quota-weighted — sisa token terbanyak", appliesTo: ["combo"], needs: ["quota"], description: "Kuota free-pool: sisa token absolut terbanyak dulu (pool besar didahulukan)." },
+  // Fase C (item 20): quota pool SEBAGAI strategi — sama seperti
+  // reset-aware (sisa fraksi terbanyak dulu) DITAMBAH reservasi atomik
+  // per percobaan (quotaPool.js): request paralel tidak over-commit
+  // pool yang sama. Combo virtualnya: quotaShared-<provider>.
+  { id: "quota-share", flag: "quota-share", label: "Quota-share — kuota bersama + reservasi", appliesTo: ["combo"], needs: ["quota"], description: "Kuota free-pool bersama: sisa terbanyak dulu (dikurangi reservasi aktif); tiap percobaan mereservasi token secara atomik." },
 ];
 
 export const ROUTING_STRATEGY_DEFS = [...LEGACY_STRATEGIES, ...NEW_ROUTING_STRATEGIES];
@@ -123,36 +129,42 @@ function splitModel(modelStr) {
 
 const QUOTA_WINDOW_MS = { rpm: 60_000, rpd: 86_400_000, tpm: 60_000, tpd: 86_400_000 };
 
-/** Sisa kuota satu state + limit katalog: {remainingFrac, remainingAbs, resetAtMs, resetSoonestMs, exhausted}.
- * resetAtMs = ujung jendela TERJAUH (runway — untuk reset-aware);
- * resetSoonestMs = ujung jendela TERDEKAT (untuk expiry-first). */
-function quotaSummary(state, limits) {
-  if (!state) return null;
+/** Sisa kuota pool: gabungan SEMUA koneksi (provider, model) + limit
+ * katalog, dikurangi reservasi aktif (item 20).
+ * @returns {{remainingFrac, remainingAbs, reserved, resetAtMs, resetSoonestMs, exhausted}|null} */
+function quotaSummary(states, limits, reservedTokens = 0) {
+  if (!states?.length) return null;
   const fracs = [];
   let abs = 0;
   let absKnown = false;
+  // Pemakaian dijumlahkan lintas koneksi; batas dari katalog (satu
+  // baris per provider+model — itu anggaran pool-nya).
   for (const metric of ["rpm", "rpd", "tpm", "tpd"]) {
     const limit = limits?.[`${metric}Limit`];
-    const used = state[`${metric}Used`] ?? 0;
+    const used = states.reduce((n, s) => n + (s[`${metric}Used`] ?? 0), 0);
     if (typeof limit === "number" && limit > 0) {
-      fracs.push(Math.max(0, (limit - used) / limit));
-      if (metric === "tpm" || metric === "tpd") { abs += Math.max(0, limit - used); absKnown = true; }
+      fracs.push(Math.max(0, (limit - used - (metric === "tpm" || metric === "tpd" ? reservedTokens : 0)) / limit));
+      if (metric === "tpm" || metric === "tpd") { abs += Math.max(0, limit - used - reservedTokens); absKnown = true; }
     }
   }
   const now = Date.now();
   let resetAtMs = null;
   let resetSoonestMs = null;
-  if (state.exhaustedUntil && state.exhaustedUntil > now) {
-    resetAtMs = state.exhaustedUntil;
-    resetSoonestMs = state.exhaustedUntil;
-  } else {
-    for (const metric of ["rpm", "rpd", "tpm", "tpd"]) {
-      const start = state[`${metric}WindowStart`];
-      if (start) {
-        const end = start + QUOTA_WINDOW_MS[metric];
-        if (end > now) {
-          resetAtMs = resetAtMs === null ? end : Math.max(resetAtMs, end);
-          resetSoonestMs = resetSoonestMs === null ? end : Math.min(resetSoonestMs, end);
+  let exhausted = false;
+  for (const state of states) {
+    if (state.exhaustedUntil && state.exhaustedUntil > now) {
+      exhausted = true;
+      resetAtMs = resetAtMs === null ? state.exhaustedUntil : Math.max(resetAtMs, state.exhaustedUntil);
+      resetSoonestMs = resetSoonestMs === null ? state.exhaustedUntil : Math.min(resetSoonestMs, state.exhaustedUntil);
+    } else {
+      for (const metric of ["rpm", "rpd", "tpm", "tpd"]) {
+        const start = state[`${metric}WindowStart`];
+        if (start) {
+          const end = start + QUOTA_WINDOW_MS[metric];
+          if (end > now) {
+            resetAtMs = resetAtMs === null ? end : Math.max(resetAtMs, end);
+            resetSoonestMs = resetSoonestMs === null ? end : Math.min(resetSoonestMs, end);
+          }
         }
       }
     }
@@ -160,18 +172,20 @@ function quotaSummary(state, limits) {
   return {
     remainingFrac: fracs.length ? Math.min(...fracs) : null,
     remainingAbs: absKnown ? abs : null,
+    reserved: reservedTokens,
     resetAtMs,
     resetSoonestMs,
-    exhausted: !!(state.exhaustedUntil && state.exhaustedUntil > now),
+    exhausted,
   };
 }
 
 async function loadStrategyContext(models) {
-  const [healthMatrix, quotaStates, catalog, ladder] = await Promise.all([
+  const [healthMatrix, quotaStates, catalog, ladder, reservedMap] = await Promise.all([
     getHealthMatrix({ range: "24h" }).catch(() => null),
     listFreeQuotaStates().catch(() => []),
     listFreeCatalogEntries().catch(() => []),
     loadLadderEntries().catch(() => []),
+    getPoolReservedMap().catch(() => new Map()),
   ]);
   const health = new Map();
   for (const p of healthMatrix?.providers || []) {
@@ -187,10 +201,16 @@ async function loadStrategyContext(models) {
   }
   const limitsByKey = new Map();
   for (const e of catalog || []) limitsByKey.set(`${e.provider}/${e.modelId}`, e);
-  const quota = new Map();
+  // Agregasi lintas koneksi: satu pool = satu (provider, model).
+  const statesByKey = new Map();
   for (const s of quotaStates || []) {
     const key = `${s.provider}/${s.modelId}`;
-    quota.set(key, quotaSummary(s, limitsByKey.get(key)));
+    if (!statesByKey.has(key)) statesByKey.set(key, []);
+    statesByKey.get(key).push(s);
+  }
+  const quota = new Map();
+  for (const [key, states] of statesByKey) {
+    quota.set(key, quotaSummary(states, limitsByKey.get(key), reservedMap.get(key) ?? 0));
   }
   const costs = new Map();
   for (const e of ladder || []) {
@@ -225,6 +245,18 @@ function fmtHours(ms) {
 }
 
 
+const resetAwareCmp = (ctx) => (a, b) => {
+  const qa = quotaOf(ctx, a); const qb = quotaOf(ctx, b);
+  if ((qa === null) !== (qb === null)) return qa === null ? 1 : -1;
+  if (qa) {
+    const fa = qa.remainingFrac ?? -1; const fb = qb.remainingFrac ?? -1;
+    if (fa !== fb) return fb - fa;
+    const ra = qa.resetAtMs ?? -1; const rb = qb.resetAtMs ?? -1;
+    if (ra !== rb) return rb - ra; // reset terjauh dulu
+  }
+  return 0;
+};
+
 const COMPARATORS = {
   "least-used": (ctx) => (a, b) => {
     const ha = healthOf(ctx, a); const hb = healthOf(ctx, b);
@@ -245,17 +277,11 @@ const COMPARATORS = {
     if (pa !== null) return (pa - pb) || ((hb.successRate ?? 0) - (ha.successRate ?? 0)) || 0;
     return ((hb.successRate ?? 0) - (ha.successRate ?? 0)) || 0;
   },
-  "reset-aware": (ctx) => (a, b) => {
-    const qa = quotaOf(ctx, a); const qb = quotaOf(ctx, b);
-    if ((qa === null) !== (qb === null)) return qa === null ? 1 : -1;
-    if (qa) {
-      const fa = qa.remainingFrac ?? -1; const fb = qb.remainingFrac ?? -1;
-      if (fa !== fb) return fb - fa;
-      const ra = qa.resetAtMs ?? -1; const rb = qb.resetAtMs ?? -1;
-      if (ra !== rb) return rb - ra; // reset terjauh dulu
-    }
-    return 0;
-  },
+  // Item 20: quota-share memakai urutan yang sama dengan reset-aware
+  // (sisa fraksi terbanyak dulu); bedanya ada di reservasi atomik per
+  // percobaan (quotaPool.js), bukan di urutan.
+  "reset-aware": resetAwareCmp,
+  "quota-share": resetAwareCmp,
   "expiry-first": (ctx) => (a, b) => {
     const qa = quotaOf(ctx, a); const qb = quotaOf(ctx, b);
     if ((qa === null) !== (qb === null)) return qa === null ? 1 : -1;
@@ -293,6 +319,10 @@ function whyNotFor(strategyId, model, first, ctx) {
     case "reset-aware": {
       const q = quotaOf(ctx, model); const qf = quotaOf(ctx, first);
       return q ? `reset-aware: sisa ${(Math.round((q.remainingFrac ?? 0) * 100))}% (pemenang ${Math.round((qf?.remainingFrac ?? 0) * 100)}%), reset ${fmtHours(q.resetAtMs)}` : "reset-aware: tanpa data kuota";
+    }
+    case "quota-share": {
+      const q = quotaOf(ctx, model); const qf = quotaOf(ctx, first);
+      return q ? `quota-share: sisa ${(Math.round((q.remainingFrac ?? 0) * 100))}% (pemenang ${Math.round((qf?.remainingFrac ?? 0) * 100)}%)${q.reserved ? `, ${q.reserved} token direservasi` : ""}` : "quota-share: tanpa data kuota";
     }
     case "expiry-first": {
       const q = quotaOf(ctx, model);
@@ -387,6 +417,9 @@ export async function pickRoutingStrategy(strategyId, models, { source = "combo"
   } else if (strategyId === "reset-aware") {
     const q = quotaOf(ctx, first);
     reasons.push(q ? `reset-aware: ${first} sisa kuota terbanyak (${Math.round((q.remainingFrac ?? 0) * 100)}%, reset ${fmtHours(q.resetAtMs)})` : `reset-aware: tanpa data kuota free-pool — urutan stabil`);
+  } else if (strategyId === "quota-share") {
+    const q = quotaOf(ctx, first);
+    reasons.push(q ? `quota-share: ${first} sisa kuota pool terbanyak (${Math.round((q.remainingFrac ?? 0) * 100)}%${q.reserved ? `, ${q.reserved} token sedang direservasi` : ""}) — tiap percobaan mereservasi token secara atomik` : `quota-share: tanpa data kuota free-pool — urutan stabil (tanpa reservasi)`);
   } else if (strategyId === "expiry-first") {
     const q = quotaOf(ctx, first);
     reasons.push(q ? `expiry-first: ${first} jendela kuota paling segera berakhir (${fmtHours(q.resetSoonestMs)})` : `expiry-first: tanpa data kuota free-pool — urutan stabil`);

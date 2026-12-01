@@ -379,6 +379,26 @@ export const TABLES = {
       "CREATE INDEX IF NOT EXISTS idx_ycl_model ON yurCostLedger(provider, model)",
     ],
   },
+  // ─── YurRouter Fase C (item 20) — reservasi kuota pool ───────────────
+  // Satu baris per reservasi token pool kuota bersama (strategi
+  // quota-share). status: active (menahan kuota) / confirmed (dipakai —
+  // pemakaian nyata dicatat terpisah oleh free-pool) / released
+  // (percobaan gagal — kuota dikembalikan) / expired (TTL habis).
+  // Reservasi dibuat dalam SATU transaksi (cek sisa + insert) supaya
+  // request paralel tidak over-commit pool yang sama.
+  yurQuotaReservations: {
+    columns: {
+      id: "INTEGER PRIMARY KEY AUTOINCREMENT",
+      poolKey: "TEXT NOT NULL",
+      tokens: "INTEGER NOT NULL",
+      status: "TEXT NOT NULL DEFAULT 'active'",
+      createdAt: "TEXT NOT NULL",
+      expiresAt: "TEXT NOT NULL",
+    },
+    indexes: [
+      "CREATE INDEX IF NOT EXISTS idx_qr_pool ON yurQuotaReservations(poolKey, status)",
+    ],
+  },
   // ─── YurRouter Fase 7 — Smart + Colorful Routing ───────────────────────
   // Log keputusan routing (live + shadow). Satu baris per request yang
   // lewat auto/smart ATAU yang dievaluasi shadow. TIDAK menyimpan isi prompt

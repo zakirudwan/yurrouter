@@ -86,6 +86,7 @@ const STRATEGY_OPTIONS = [
   { value: "expiry-first", label: "Expiry-first — jendela segera habis", flag: "expiry-first" },
   { value: "headroom", label: "Headroom — p95 latensi terendah", flag: "headroom" },
   { value: "quota-weighted", label: "Quota-weighted — sisa token terbanyak", flag: "quota-weighted" },
+  { value: "quota-share", label: "Quota-share — kuota bersama + reservasi", flag: "quota-share" },
 ];
 
 function getPolicyBadgeLabel(strategy = {}) {
