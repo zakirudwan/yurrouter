@@ -18,10 +18,10 @@
 //      tersaring, maka fail-open (coba semua, pemanggil mencatatnya).
 
 import { listFreeCatalogEntries } from "@/lib/db/index.js";
-import { getModelHealthMapSync, getProviderConnections, getProviderNodes } from "@/lib/db/index.js";
+import { getModelHealthMapSync, getMaskingStatusMapSync, getProviderConnections, getProviderNodes } from "@/lib/db/index.js";
 import { getPricing } from "@/lib/db/repos/pricingRepo.js";
 import { getCapabilitiesForModel } from "open-sse/providers/capabilities.js";
-import { isRoutable } from "./modelHealth.js";
+import { isRoutable, isMaskingBlocked } from "./modelHealth.js";
 import { getRoutingConfig } from "./routingConfig.js";
 import { tierOfPower } from "./scorer.js";
 import REGISTRY from "open-sse/providers/registry/index.js";
@@ -160,7 +160,7 @@ export function sortCheapestFirst(entries) {
 /**
  * Bangun kelompok kandidat per tingkat, dari tingkat awal ke atas.
  * @param {object} opts
- * @returns {Promise<{groups: Array<{tier, models: string[]}>, skippedUnhealthy: string[], total: number}>}
+ * @returns {Promise<{groups: Array<{tier, models: string[]}>, skippedUnhealthy: string[], skippedMasking: string[], total: number}>}
  */
 export async function buildTierGroups({
   startTier = "light",
@@ -170,15 +170,18 @@ export async function buildTierGroups({
   config = null,
   entries = null,
   healthMap = null,
+  maskingMap = null,
   capResolver = null,
 } = {}) {
   const cfg = config || (await getRoutingConfig());
   const all = entries || (await loadLadderEntries(cfg));
   const health = healthMap || (() => { try { return getModelHealthMapSync(); } catch { return new Map(); } })();
+  const masking = maskingMap || (() => { try { return getMaskingStatusMapSync(); } catch { return new Map(); } })();
   const order = ["light", "medium", "heavy"];
   const startIdx = Math.max(0, order.indexOf(startTier));
   const groups = [];
   const skippedUnhealthy = [];
+  const skippedMasking = [];
   const needCaps = (requiredCaps || []).map((c) => String(c).toLowerCase());
 
   for (let ti = startIdx; ti < order.length; ti++) {
@@ -215,13 +218,21 @@ export async function buildTierGroups({
       if (isRoutable(e.providerCanon || e.provider, e.model, health)) healthy.push(e);
       else skippedUnhealthy.push(e.modelStr);
     }
+    // Fase 8 — Masking: model PALSU dilewati otomatis (karantina). CURIGA
+    // tetap boleh dipakai bila tidak ada alternatif (dicatat sebagai
+    // peringatan oleh pemanggil, bukan diblokir keras).
+    const unmasked = [];
+    for (const e of healthy) {
+      if (isMaskingBlocked(e.providerCanon || e.provider, e.model, masking)) skippedMasking.push(e.modelStr);
+      else unmasked.push(e);
+    }
     // Bila SEMUA tersaring di tingkat ini, fail-open: coba semua (lebih baik
     // mencoba daripada menolak mentah-mentah — dicatat di log keputusan).
-    const usable = healthy.length ? healthy : pool;
+    const usable = unmasked.length ? unmasked : healthy.length ? healthy : pool;
     const ordered = sortCheapestFirst(usable).map((e) => e.modelStr);
     if (ordered.length) groups.push({ tier, models: ordered });
   }
-  return { groups, skippedUnhealthy, total: groups.reduce((n, g) => n + g.models.length, 0) };
+  return { groups, skippedUnhealthy, skippedMasking, total: groups.reduce((n, g) => n + g.models.length, 0) };
 }
 
 /** Daftar tangga untuk dashboard: entri + status kesehatan + harga. */

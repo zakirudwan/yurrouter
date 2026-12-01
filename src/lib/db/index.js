@@ -83,6 +83,15 @@ export {
   getRoutingBudget, addRoutingSpend,
 } from "./repos/yurRepo.js";
 
+// YurRouter Fase 8 — status masking, jadwal scan, profil latensi, referensi
+export {
+  upsertMaskingStatus, getMaskingStatus, listMaskingStatus, getMaskingStatusMapSync,
+  listScanSchedules, upsertScanSchedule, getDueScanSchedules, updateScanScheduleAfterRun,
+  getLatencyProfile, listLatencyProfiles, upsertLatencyProfile,
+  saveReferenceFingerprint, listReferenceFingerprints, getReferenceFingerprint,
+  deleteReferenceFingerprint, countSamplingProbes,
+} from "./repos/yurRepo.js";
+
 // Usage
 export {
   statsEmitter, trackPendingRequest, getActiveRequests,

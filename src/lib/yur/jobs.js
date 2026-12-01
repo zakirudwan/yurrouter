@@ -188,12 +188,15 @@ export async function runJobRecipe({
   const entries = await loadLadderEntries(cfg);
   let healthMap = null;
   try { healthMap = getModelHealthMapSync(); } catch { healthMap = new Map(); }
+  // Fase 8: model PALSU tidak boleh dipilih untuk job (lihat capabilities.js).
+  let maskingMap = null;
+  try { const { getMaskingStatusMapSync } = await import("@/lib/db/index.js"); maskingMap = getMaskingStatusMapSync(); } catch { maskingMap = new Map(); }
   const minLevel = cfg.capabilityMinLevel ?? 5;
   const keyMaxPower = cfg.keyMaxPower?.[apiKeyHash] ?? null;
 
   // Jalan pintas single-model: satu model menutup SEMUA capability resep.
   const allCaps = [...new Set(steps.map((s) => s.capability))];
-  const single = await findSingleModelCover({ requiredCaps: allCaps, entries, healthMap, minLevel, keyMaxPower });
+  const single = await findSingleModelCover({ requiredCaps: allCaps, entries, healthMap, maskingMap, minLevel, keyMaxPower });
   const stepResults = {};
   const stepReports = [];
   let audioDurationSec = null;
@@ -211,7 +214,7 @@ export async function runJobRecipe({
     let stepModel = single?.modelStr || null;
     let stepLevel = null;
     if (!stepModel) {
-      const best = await findBestForCapability({ capability: step.capability, entries, healthMap, minLevel, keyMaxPower });
+      const best = await findBestForCapability({ capability: step.capability, entries, healthMap, maskingMap, minLevel, keyMaxPower });
       stepModel = best?.entry?.modelStr || null;
       stepLevel = best?.level ?? null;
     }

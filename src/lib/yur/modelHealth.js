@@ -193,6 +193,24 @@ export function isRoutable(provider, model, healthMap = null) {
 }
 
 /**
+ * Fase 8 — Apakah model ini diblokir karena MASKING (bukan kesehatan)?
+ * Hanya verdict "palsu" (atau quarantined=1) yang memblokir keras.
+ * "Curiga" TIDAK memblokir — routing tetap boleh memakai bila tidak ada
+ * alternatif, tapi dicatat sebagai peringatan di log keputusan.
+ * Tanpa data masking = boleh (fail-open).
+ */
+export function isMaskingBlocked(provider, model, maskingMap = null) {
+  const row = maskingMap ? maskingMap.get(`${provider}/${model}`) : null;
+  if (!row) return false;
+  return row.verdict === "palsu" || row.quarantined === 1;
+}
+
+export function isMaskingSuspect(provider, model, maskingMap = null) {
+  const row = maskingMap ? maskingMap.get(`${provider}/${model}`) : null;
+  return !!row && row.verdict === "curiga";
+}
+
+/**
  * Saring daftar model "provider/model" ke yang routable.
  * Fail-open: bila health tidak bisa dibaca, kembalikan daftar apa adanya.
  * Bila SEMUA tersaring, kembalikan daftar apa adanya (lebih baik mencoba

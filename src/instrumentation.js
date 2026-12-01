@@ -23,5 +23,11 @@ export async function register() {
     // auto/smart, auto/image, auto/tts bila belum ada. Fail-open.
     const { ensureRoutingCombos } = await import("@/lib/yur/smartRouting.js");
     ensureRoutingCombos().catch((err) => console.log("[yur-routing] boot ensure failed:", err?.message || err));
+
+    // Scan berkala (YurRouter Fase 8): ringan tiap 7 hari, penuh tiap 30
+    // hari per model aktif. Fail-open — scheduler tidak pernah memblokir
+    // request.
+    const { startScanScheduler } = await import("@/lib/yur/scanSchedule.js");
+    try { startScanScheduler(); } catch (err) { console.log("[yur-scan-schedule] boot start failed:", err?.message || err); }
   }
 }

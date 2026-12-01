@@ -44,32 +44,54 @@ export default function RoutingPage() {
   const [jobForm, setJobForm] = useState({ recipeId: "remotion-tts", prompt: "", durationSec: "30" });
   const [jobRunning, setJobRunning] = useState(false);
   const [jobResult, setJobResult] = useState(null);
+  // Fase 8: auto-tune.
+  const [autoTune, setAutoTune] = useState(null);
+  const [autoTuneLoading, setAutoTuneLoading] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const [cfgRes, ladRes, decRes, jobsRes] = await Promise.all([
+      const [cfgRes, ladRes, decRes, jobsRes, atRes] = await Promise.all([
         fetch("/api/yur/routing/config"),
         fetch("/api/yur/routing/ladder"),
         fetch(`/api/yur/routing/decisions?mode=${decMode}&limit=50`),
         fetch("/api/yur/routing/jobs"),
+        fetch("/api/yur/routing/autotune"),
       ]);
       const cfg = await cfgRes.json();
       const lad = await ladRes.json();
       const dec = await decRes.json();
       const jb = await jobsRes.json();
+      const at = await atRes.json().catch(() => null);
       if (!cfgRes.ok) throw new Error(cfg?.error || "gagal memuat konfigurasi");
       setConfig(cfg.config);
       setLadder(Array.isArray(lad.ladder) ? lad.ladder : []);
       setDecisions(Array.isArray(dec.decisions) ? dec.decisions : []);
       setJobs(Array.isArray(jb.jobs) ? jb.jobs : []);
+      if (at && !at.error) setAutoTune(at);
     } catch (e) {
       setError(e?.message || String(e));
     } finally {
       setLoading(false);
     }
   }, [decMode]);
+
+  async function applyAutoTune() {
+    setAutoTuneLoading(true);
+    setNotice(null);
+    try {
+      const res = await fetch("/api/yur/routing/autotune", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ apply: true }) });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || "gagal menerapkan auto-tune");
+      setNotice(data.note || "Auto-tune diterapkan.");
+      load();
+    } catch (e) {
+      setError(e?.message || String(e));
+    } finally {
+      setAutoTuneLoading(false);
+    }
+  }
 
   useEffect(() => { load(); }, [load]);
 
@@ -243,8 +265,91 @@ export default function RoutingPage() {
             </div>
             <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>
               Ambang adalah cold start — lihat log keputusan + shadow di bawah sebelum menyetelnya.
-              Penilai zona abu-abu (±7) belum ada di fase ini (Fase 8).
             </p>
+            <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12 }}>
+              <b style={{ fontSize: 14 }}>Penilai zona abu-abu (Fase 8)</b>
+              <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginTop: 8 }}>
+                <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                  <input type="checkbox" checked={config.judgeEnabled !== false} onChange={(e) => setConfig({ ...config, judgeEnabled: e.target.checked })} />
+                  Judge aktif (1 panggilan model kecil bila skor ± lebar zona dari ambang)
+                </label>
+                <label>Lebar zona ±
+                  <Input type="number" value={config.judgeGrayHalfWidth ?? 7} onChange={(e) => setConfig({ ...config, judgeGrayHalfWidth: Number(e.target.value) })} style={{ width: 70 }} />
+                </label>
+                <label>TTL cache judge (menit)
+                  <Input type="number" value={Math.round((config.judgeCacheTtlMs ?? 1800000) / 60000)} onChange={(e) => setConfig({ ...config, judgeCacheTtlMs: Number(e.target.value) * 60000 })} style={{ width: 80 }} />
+                </label>
+                <label>Model judge (kosong = termurah tingkat ringan)
+                  <Input value={config.judgeModel || ""} onChange={(e) => setConfig({ ...config, judgeModel: e.target.value.trim() || null })} placeholder="mis. stub/light-a" style={{ width: 200 }} />
+                </label>
+              </div>
+              <p style={{ margin: "8px 0 0", fontSize: 13, color: "var(--text-secondary)" }}>
+                Cache judge per hash fitur prompt + TTL (bukan per sesi — kesulitan berubah tiap giliran).
+                Judge tidak menerima prompt mentah penuh, hanya ringkasan fitur + potongan ≤300 karakter.
+              </p>
+            </div>
+            <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12 }}>
+              <b style={{ fontSize: 14 }}>Sampling + eskalasi tengah sesi (Fase 8)</b>
+              <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginTop: 8 }}>
+                <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                  <input type="checkbox" checked={config.samplingEnabled !== false} onChange={(e) => setConfig({ ...config, samplingEnabled: e.target.checked })} />
+                  Sampling acak traffic nyata (kill-switch)
+                </label>
+                <label>Rate sampling (0-1)
+                  <Input type="number" step="0.01" min={0} max={1} value={config.samplingRate ?? 0.01} onChange={(e) => setConfig({ ...config, samplingRate: Number(e.target.value) })} style={{ width: 80 }} />
+                </label>
+                <label>Ambang konteks ringan → menengah (karakter)
+                  <Input type="number" value={config.midSessionLightChars ?? 12000} onChange={(e) => setConfig({ ...config, midSessionLightChars: Number(e.target.value) })} style={{ width: 110 }} />
+                </label>
+                <label>Ambang konteks menengah → berat (karakter)
+                  <Input type="number" value={config.midSessionMediumChars ?? 30000} onChange={(e) => setConfig({ ...config, midSessionMediumChars: Number(e.target.value) })} style={{ width: 110 }} />
+                </label>
+              </div>
+            </div>
+            <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12 }}>
+              <b style={{ fontSize: 14 }}>Auto-tune ambang</b>
+              <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginTop: 8, alignItems: "center" }}>
+                <label>Mode
+                  <Select value={config.autoTuneMode || "suggest"} onChange={(e) => setConfig({ ...config, autoTuneMode: e.target.value })}>
+                    <option value="suggest">Suggest (hanya usulkan)</option>
+                    <option value="apply">Apply (terapkan otomatis, maks 1 aturan/run)</option>
+                  </Select>
+                </label>
+                <label>Sampel minimum
+                  <Input type="number" value={config.autoTuneMinSamples ?? 50} onChange={(e) => setConfig({ ...config, autoTuneMinSamples: Number(e.target.value) })} style={{ width: 80 }} />
+                </label>
+                <label>Langkah maks
+                  <Input type="number" value={config.autoTuneMaxStep ?? 5} onChange={(e) => setConfig({ ...config, autoTuneMaxStep: Number(e.target.value) })} style={{ width: 70 }} />
+                </label>
+              </div>
+            </div>
+          </div>
+        )}
+      </Card>
+
+      <Card title="Auto-tune — usulan dari log keputusan">
+        {!autoTune && <p style={{ margin: 0 }}>Memuat analisis…</p>}
+        {autoTune && (
+          <div style={{ fontSize: 14 }}>
+            <p style={{ margin: "4px 0" }}>Sampel: {autoTune.samples} keputusan live ({autoTune.days} hari) · mode: {autoTune.mode} · ambang sekarang: ringan &lt;{autoTune.current?.lightMax}, berat ≥{autoTune.current?.heavyMin}</p>
+            {Object.entries(autoTune.perTier || {}).map(([t, s]) => (
+              <p key={t} style={{ margin: "4px 0" }}>{TIER_META[t]?.label || t}: {s.n} request · naik tingkat {s.escalationRate === null ? "—" : `${Math.round(s.escalationRate * 100)}%`} · gagal {s.failureRate === null ? "—" : `${Math.round(s.failureRate * 100)}%`}</p>
+            ))}
+            <p style={{ margin: "4px 0", color: "var(--text-secondary)" }}>{autoTune.note}</p>
+            {(autoTune.proposals || []).map((p, i) => (
+              <p key={i} style={{ margin: "4px 0" }}><b>Usulan:</b> {p.field} {p.from} → {p.to} — {p.reason}</p>
+            ))}
+            {(autoTune.proposals || []).length > 0 && (
+              <Button disabled={autoTuneLoading} onClick={applyAutoTune}>{autoTuneLoading ? "Menerapkan…" : "Terapkan usulan teratas"}</Button>
+            )}
+            {(autoTune.history || []).length > 0 && (
+              <div style={{ marginTop: 8 }}>
+                <b>Riwayat penerapan</b>
+                {autoTune.history.slice(0, 5).map((h, i) => (
+                  <p key={i} style={{ margin: "4px 0", fontSize: 13 }}>{fmtDate(h.at)} · {h.field} {h.from} → {h.to} · {h.reason}</p>
+                ))}
+              </div>
+            )}
           </div>
         )}
       </Card>
@@ -304,6 +409,13 @@ export default function RoutingPage() {
             </ul>
             {(d.escalations || []).length > 0 && (
               <p style={{ fontSize: 13, margin: "8px 0 0" }}>Eskalasi: {(d.escalations || []).map((e) => `${e.from} → ${e.to} (${e.reason})`).join("; ")}</p>
+            )}
+            {d.judge && (
+              <p style={{ fontSize: 13, margin: "8px 0 0" }}>
+                Penilai zona abu-abu: {d.judge.model || "—"} → {TIER_META[d.judge.tier]?.label || d.judge.tier}
+                {d.judge.cached ? " (dari cache — tidak ada panggilan baru)" : " (panggilan baru)"}
+                {d.judge.costMicroUsd ? ` · biaya ${fmtUsd(d.judge.costMicroUsd)}` : ""}
+              </p>
             )}
             {d.costMicroUsd !== null && d.costMicroUsd !== undefined && (
               <p style={{ fontSize: 13, margin: "4px 0 0" }}>

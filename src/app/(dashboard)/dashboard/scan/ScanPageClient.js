@@ -52,6 +52,14 @@ export default function ScanPageClient() {
   const [notifications, setNotifications] = useState([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [onboardingNote, setOnboardingNote] = useState("");
+  // Fase 8: jadwal berkala, profil latensi, sampling, referensi, masking.
+  const [schedules, setSchedules] = useState([]);
+  const [latency, setLatency] = useState([]);
+  const [references, setReferences] = useState([]);
+  const [sampling, setSampling] = useState(null);
+  const [masking, setMasking] = useState([]);
+  const [referenceModel, setReferenceModel] = useState("");
+  const [crossResult, setCrossResult] = useState(null);
 
   const refresh = useCallback(async () => {
     try {
@@ -64,6 +72,11 @@ export default function ScanPageClient() {
         setResults(scanData.results || []);
         setHealth(scanData.health || []);
         setQuarantine(scanData.quarantine || []);
+        setSchedules(scanData.schedules || []);
+        setLatency(scanData.latency || []);
+        setReferences(scanData.references || []);
+        setMasking(scanData.masking || []);
+        setSampling(scanData.sampling || null);
       }
       const notifData = await notifRes.json().catch(() => ({}));
       if (notifRes.ok) {
@@ -155,6 +168,33 @@ export default function ScanPageClient() {
     refresh();
   };
 
+  // Fase 8: aksi jadwal / referensi / lintas provider.
+  const postScanAction = async (payload, label) => {
+    setRunning(label);
+    setError("");
+    try {
+      const res = await fetch("/api/yur/scan", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `Aksi gagal (${res.status})`);
+      setOnboardingNote(data.note || data.message || "");
+      if (data.test) setLastResult({ ...data.test, provider: target?.provider, model: target?.model, kind: "latensi", verdict: data.test.result === "pass" ? "hidup" : "belum-terverifikasi" });
+      if (data.verdict || data.similarity !== undefined) setCrossResult(data);
+      refresh();
+      return data;
+    } catch (e) {
+      setError(e?.message || "Aksi gagal.");
+      return null;
+    } finally {
+      setRunning("");
+    }
+  };
+
+  const runCrossProvider = async () => {
+    if (!target || !referenceModel.trim()) { setError("Isi model referensi (format provider/model)."); return; }
+    setCrossResult(null);
+    await postScanAction({ action: "cross-provider", provider: target.provider, model: target.model, claimedModel: claimedModel.trim() || undefined, referenceModel: referenceModel.trim() }, "cross-provider");
+  };
+
   const scanQuarantine = async (entry) => {
     setProviderId(entry.provider);
     setManualModel(`${entry.provider}/${entry.modelId}`);
@@ -211,6 +251,27 @@ export default function ScanPageClient() {
           <Button variant="secondary" icon="fact_check" onClick={() => runScan("masking")} disabled={!!running || !target} loading={running === "masking"} className="min-h-11">Tes Masking (ringan → komplek bila curiga)</Button>
           <Button variant="outline" icon="shield" onClick={() => runScan("onboarding")} disabled={!!running || !target} loading={running === "onboarding"} className="min-h-11">Scan Onboarding</Button>
         </div>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          <Input
+            label="Model referensi terpercaya (untuk banding lintas provider)"
+            value={referenceModel}
+            onChange={(e) => setReferenceModel(e.target.value)}
+            placeholder="mis. ag/gemini-2.5-flash"
+            hint="Prompt yang sama dikirim ke model ini dan ke model yang diuji, lalu jawabannya dibandingkan."
+          />
+          <div className="flex items-end">
+            <Button variant="outline" onClick={runCrossProvider} disabled={!!running || !target || !referenceModel.trim()} loading={running === "cross-provider"} className="min-h-11">Bandingkan lintas provider</Button>
+          </div>
+        </div>
+        {crossResult ? (
+          <div className="mt-3 rounded-lg border border-border bg-bg p-3 text-sm">
+            <p className="text-text-main"><b>Perbandingan lintas provider:</b> {verdictBadge(crossResult.verdict)} kemiripan {crossResult.similarity ?? "—"}</p>
+            {(crossResult.details || []).map((d, i) => (
+              <p key={i} className="mt-1 text-text-muted">Soal: {String(d.question || "").slice(0, 60)}… — kemiripan {d.similarity ?? "—"}</p>
+            ))}
+            <p className="mt-1 text-xs text-text-muted">Selisih besar = sinyal curiga, bukan bukti palsu. {crossResult.note || ""}</p>
+          </div>
+        ) : null}
         {onboardingNote ? <p className="mt-3 text-sm text-text-muted">{onboardingNote}</p> : null}
       </Card>
 
@@ -243,6 +304,109 @@ export default function ScanPageClient() {
           <p className="mt-3 text-xs text-text-muted">Tes Ringan tidak pernah berlabel ASLI — hanya “lolos ringan, belum terverifikasi”. Verdict PALSU mensyaratkan minimal 2 tes kuat gagal.</p>
         </Card>
       ) : null}
+
+      {/* Fase 8 — jadwal scan berkala */}
+      <Card>
+        <h2 className="text-base font-semibold text-text-main">Jadwal scan berkala</h2>
+        <p className="mt-1 text-sm text-text-muted">Scan ringan tiap 7 hari, scan penuh tiap 30 hari per model aktif. Scheduler server mengecek tiap jam (maks 5 scan per tick).</p>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <Button variant="secondary" size="sm" onClick={() => postScanAction({ action: "schedule-run" }, "schedule-run")} disabled={!!running} loading={running === "schedule-run"} className="min-h-11">Jalankan yang jatuh tempo</Button>
+          <Button variant="outline" size="sm" onClick={() => postScanAction({ action: "schedule-seed" }, "schedule-seed")} disabled={!!running} loading={running === "schedule-seed"} className="min-h-11">Seed jadwal model aktif</Button>
+        </div>
+        {schedules.length === 0 ? (
+          <p className="mt-2 text-sm text-text-muted">Belum ada jadwal — tekan “Seed jadwal model aktif”.</p>
+        ) : (
+          <div className="mt-3 overflow-x-auto">
+            <table className="w-full min-w-96 text-left text-sm">
+              <thead><tr className="text-text-muted"><th className="py-2 pr-3">Model</th><th className="py-2 pr-3">Jenis</th><th className="py-2 pr-3">Terakhir</th><th className="py-2 pr-3">Berikutnya</th><th className="py-2 pr-3">Hasil</th><th className="py-2">Aksi</th></tr></thead>
+              <tbody>
+                {schedules.slice(0, 30).map((s) => (
+                  <tr key={`${s.provider}/${s.model}/${s.kind}`} className="border-t border-border">
+                    <td className="py-2 pr-3 font-mono text-xs text-text-main">{s.provider}/{s.model}</td>
+                    <td className="py-2 pr-3 text-text-main">{s.kind === "full" ? "Penuh (30 hari)" : "Ringan (7 hari)"}</td>
+                    <td className="py-2 pr-3 text-text-muted">{fmtTime(s.lastRunAt)}</td>
+                    <td className="py-2 pr-3 text-text-muted">{fmtTime(s.nextRunAt)}</td>
+                    <td className="py-2 pr-3">{s.lastVerdict ? verdictBadge(s.lastVerdict) : "—"}</td>
+                    <td className="py-2">
+                      <Button variant="outline" size="sm" onClick={() => postScanAction({ action: "schedule-run-now", provider: s.provider, model: s.model, claimedModel: s.claimedModel, kind: s.kind }, `run-now-${s.provider}/${s.model}/${s.kind}`)} disabled={!!running} className="min-h-11">Scan sekarang</Button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+
+      {/* Fase 8 — profil latensi + sampling */}
+      <Card>
+        <h2 className="text-base font-semibold text-text-main">Profil latensi + sampling traffic nyata</h2>
+        {sampling ? (
+          <p className="mt-2 text-sm text-text-muted">
+            Sampling {sampling.enabled ? "NYALA" : "MATI"} — {Math.round((sampling.rate || 0) * 100)} dari 100 request chat nyata diprobe ringan diam-diam.
+            {` ${sampling.total} probe tercatat 30 hari terakhir`}
+            {Object.entries(sampling.byVerdict || {}).map(([v, c]) => ` · ${v}: ${c}`).join("")}.
+            Matikan dari konfigurasi routing (samplingEnabled) bila tidak diinginkan.
+          </p>
+        ) : null}
+        {latency.length === 0 ? (
+          <p className="mt-2 text-sm text-text-muted">Belum ada profil latensi — profil dibuat otomatis saat Tes Komplek jalan.</p>
+        ) : (
+          <div className="mt-3 overflow-x-auto">
+            <table className="w-full min-w-96 text-left text-sm">
+              <thead><tr className="text-text-muted"><th className="py-2 pr-3">Model</th><th className="py-2 pr-3">TTFT</th><th className="py-2 pr-3">Token/detik</th><th className="py-2 pr-3">Sampel</th><th className="py-2 pr-3">Drift</th><th className="py-2">Diukur</th></tr></thead>
+              <tbody>
+                {latency.slice(0, 20).map((l) => (
+                  <tr key={`${l.provider}/${l.model}`} className="border-t border-border">
+                    <td className="py-2 pr-3 font-mono text-xs text-text-main">{l.provider}/{l.model}</td>
+                    <td className="py-2 pr-3 text-text-main">{l.ttftMs ?? "—"} mdtk</td>
+                    <td className="py-2 pr-3 text-text-main">{l.tokensPerSec ?? "—"}</td>
+                    <td className="py-2 pr-3 text-text-main">{l.samples || 0}</td>
+                    <td className="py-2 pr-3">{l.driftFlag ? <Badge variant="warning">DRIFT — sinyal curiga</Badge> : <Badge variant="success">Stabil</Badge>}</td>
+                    <td className="py-2 text-text-muted">{fmtTime(l.lastMeasuredAt)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        <p className="mt-2 text-xs text-text-muted">Drift latensi = sinyal curiga, bukan bukti palsu (region/beban ikut memengaruhi).</p>
+      </Card>
+
+      {/* Fase 8 — sidik jari referensi */}
+      <Card>
+        <h2 className="text-base font-semibold text-text-main">Sidik jari referensi (model terverifikasi ASLI)</h2>
+        {lastResult?.verdict === "asli" ? (
+          <div className="mt-3">
+            <Button variant="secondary" size="sm" onClick={() => postScanAction({ action: "save-reference", provider: lastResult.provider, model: lastResult.model }, "save-reference")} disabled={!!running} loading={running === "save-reference"} className="min-h-11">Simpan hasil ASLI ini sebagai referensi</Button>
+          </div>
+        ) : null}
+        {references.length === 0 ? (
+          <p className="mt-2 text-sm text-text-muted">Belum ada referensi. Referensi hanya dibuat dari scan ASLI — dipakai untuk perbandingan cepat model baru yang mengklaim identitas sama.</p>
+        ) : (
+          <div className="mt-3 flex flex-col gap-2">
+            {references.slice(0, 20).map((r) => (
+              <div key={`${r.provider}/${r.model}`} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-bg p-3">
+                <div className="min-w-0">
+                  <p className="font-mono text-xs text-text-main">{r.provider}/{r.model} <span className="text-text-muted">({r.claimedModel || "—"})</span></p>
+                  <p className="text-xs text-text-muted">keluarga {r.family || "—"} · tokenizer Δ {r.tokenizerDelta ?? "—"} · benchmark {r.benchmarkScore ?? "—"}/100 · diverifikasi {fmtTime(r.verifiedAt)}</p>
+                </div>
+                <Button variant="outline" size="sm" onClick={() => postScanAction({ action: "compare-reference", provider: r.provider, model: r.model, claimedModel: r.claimedModel }, `compare-ref-${r.provider}/${r.model}`)} disabled={!!running} className="min-h-11">Bandingkan cepat</Button>
+              </div>
+            ))}
+          </div>
+        )}
+        {masking.length > 0 ? (
+          <div className="mt-3">
+            <b className="text-sm text-text-main">Status masking (dipakai routing — PALSU dilewati otomatis)</b>
+            {masking.slice(0, 20).map((m) => (
+              <p key={`${m.provider}/${m.model}`} className="mt-1 text-sm text-text-muted">
+                <span className="font-mono text-xs text-text-main">{m.provider}/{m.model}</span> — {verdictBadge(m.verdict)}{m.quarantined ? " · dikarantina" : ""} · {fmtTime(m.lastScanAt)}
+              </p>
+            ))}
+          </div>
+        ) : null}
+      </Card>
 
       <Card>
         <div className="flex items-center gap-2">

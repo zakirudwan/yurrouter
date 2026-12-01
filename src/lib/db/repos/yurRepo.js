@@ -223,8 +223,8 @@ export async function saveRoutingDecision(d) {
   const db = await getAdapter();
   const now = new Date().toISOString();
   const info = db.run(
-    `INSERT INTO yurRoutingLog(createdAt, mode, sessionId, apiKeyHash, promptChars, score, tier, reasons, chosenModel, actualModel, candidates, escalations, outcome, latencyMs, costMicroUsd, shadowDiffers)
-     VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO yurRoutingLog(createdAt, mode, sessionId, apiKeyHash, promptChars, score, tier, reasons, chosenModel, actualModel, candidates, escalations, outcome, latencyMs, costMicroUsd, shadowDiffers, judge)
+     VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       now, d.mode || "live", d.sessionId || null, d.apiKeyHash || null,
       d.promptChars ?? null, d.score ?? null, d.tier || null,
@@ -234,6 +234,7 @@ export async function saveRoutingDecision(d) {
       d.escalations ? stringifyJson(d.escalations) : null,
       d.outcome || null, d.latencyMs ?? null, d.costMicroUsd ?? null,
       d.shadowDiffers ? 1 : 0,
+      d.judge ? stringifyJson(d.judge) : null,
     ]
   );
   // Retensi: buang baris di luar 5000 terbaru (murah, satu DELETE sesekali).
@@ -245,16 +246,23 @@ export async function saveRoutingDecision(d) {
   return db.get(`SELECT * FROM yurRoutingLog WHERE id = ?`, [info.lastInsertRowid]);
 }
 
-export async function listRoutingDecisions({ mode = null, limit = 100 } = {}) {
+export async function listRoutingDecisions({ mode = null, limit = 100, since = null } = {}) {
   const db = await getAdapter();
-  const rows = mode
-    ? db.all(`SELECT * FROM yurRoutingLog WHERE mode = ? ORDER BY id DESC LIMIT ?`, [mode, limit])
-    : db.all(`SELECT * FROM yurRoutingLog ORDER BY id DESC LIMIT ?`, [limit]);
+  const where = [];
+  const params = [];
+  if (mode) { where.push("mode = ?"); params.push(mode); }
+  if (since) { where.push("createdAt >= ?"); params.push(since); }
+  params.push(limit);
+  const rows = db.all(
+    `SELECT * FROM yurRoutingLog${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY id DESC LIMIT ?`,
+    params
+  );
   return rows.map((r) => ({
     ...r,
     reasons: parseJson(r.reasons, []),
     candidates: parseJson(r.candidates, []),
     escalations: parseJson(r.escalations, []),
+    judge: parseJson(r.judge, null),
   }));
 }
 
@@ -267,6 +275,7 @@ export async function getRoutingDecision(id) {
     reasons: parseJson(r.reasons, []),
     candidates: parseJson(r.candidates, []),
     escalations: parseJson(r.escalations, []),
+    judge: parseJson(r.judge, null),
   };
 }
 
@@ -361,4 +370,138 @@ export async function listCostLedger({ startIso, endIso, includeInSavings = null
   if (includeInSavings !== null) { where.push("includeInSavings = ?"); params.push(includeInSavings ? 1 : 0); }
   const sql = `SELECT * FROM yurCostLedger${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY id ASC`;
   return db.all(sql, params);
+}
+
+// ─── Fase 8 — status masking, jadwal scan, profil latensi, referensi ─────
+
+export async function upsertMaskingStatus({ provider, model, verdict, score }) {
+  const db = await getAdapter();
+  const now = new Date().toISOString();
+  db.run(
+    `INSERT INTO yurMaskingStatus(provider, model, verdict, score, lastScanAt, quarantined)
+     VALUES(?, ?, ?, ?, ?, ?)
+     ON CONFLICT(provider, model) DO UPDATE SET verdict = excluded.verdict, score = excluded.score, lastScanAt = excluded.lastScanAt, quarantined = excluded.quarantined`,
+    [provider, model, verdict, score ?? null, now, verdict === "palsu" ? 1 : 0]
+  );
+  return db.get(`SELECT * FROM yurMaskingStatus WHERE provider = ? AND model = ?`, [provider, model]);
+}
+
+export async function getMaskingStatus(provider, model) {
+  const db = await getAdapter();
+  return db.get(`SELECT * FROM yurMaskingStatus WHERE provider = ? AND model = ?`, [provider, model]) || null;
+}
+
+export async function listMaskingStatus() {
+  const db = await getAdapter();
+  return db.all(`SELECT * FROM yurMaskingStatus ORDER BY lastScanAt DESC`);
+}
+
+/** Map sinkron provider/model -> baris masking (dipakai jalur routing). */
+export function getMaskingStatusMapSync() {
+  const db = getAdapterSync();
+  const rows = db.all(`SELECT * FROM yurMaskingStatus`);
+  const map = new Map();
+  for (const r of rows) map.set(`${r.provider}/${r.model}`, r);
+  return map;
+}
+
+export async function listScanSchedules() {
+  const db = await getAdapter();
+  return db.all(`SELECT * FROM yurScanSchedule ORDER BY nextRunAt ASC`);
+}
+
+export async function upsertScanSchedule({ provider, model, kind, claimedModel, intervalDays, nextRunAt, enabled = 1 }) {
+  const db = await getAdapter();
+  const now = new Date().toISOString();
+  db.run(
+    `INSERT INTO yurScanSchedule(provider, model, kind, claimedModel, intervalDays, lastRunAt, nextRunAt, lastVerdict, lastScore, lastError, enabled, createdAt, updatedAt)
+     VALUES(?, ?, ?, ?, ?, NULL, ?, NULL, NULL, NULL, ?, ?, ?)
+     ON CONFLICT(provider, model, kind) DO UPDATE SET claimedModel = COALESCE(excluded.claimedModel, claimedModel), intervalDays = excluded.intervalDays, enabled = excluded.enabled, updatedAt = excluded.updatedAt`,
+    [provider, model, kind, claimedModel || null, intervalDays, nextRunAt, enabled ? 1 : 0, now, now]
+  );
+  return db.get(`SELECT * FROM yurScanSchedule WHERE provider = ? AND model = ? AND kind = ?`, [provider, model, kind]);
+}
+
+export async function getDueScanSchedules(nowIso, limit = 5) {
+  const db = await getAdapter();
+  return db.all(
+    `SELECT * FROM yurScanSchedule WHERE enabled = 1 AND nextRunAt <= ? ORDER BY nextRunAt ASC LIMIT ?`,
+    [nowIso, limit]
+  );
+}
+
+export async function updateScanScheduleAfterRun({ provider, model, kind, verdict, score, nextRunAt, error }) {
+  const db = await getAdapter();
+  const now = new Date().toISOString();
+  db.run(
+    `UPDATE yurScanSchedule SET lastRunAt = ?, nextRunAt = ?, lastVerdict = ?, lastScore = ?, lastError = ?, updatedAt = ? WHERE provider = ? AND model = ? AND kind = ?`,
+    [now, nextRunAt, verdict || null, score ?? null, error || null, now, provider, model, kind]
+  );
+  return db.get(`SELECT * FROM yurScanSchedule WHERE provider = ? AND model = ? AND kind = ?`, [provider, model, kind]);
+}
+
+export async function getLatencyProfile(provider, model) {
+  const db = await getAdapter();
+  return db.get(`SELECT * FROM yurLatencyProfile WHERE provider = ? AND model = ?`, [provider, model]) || null;
+}
+
+export async function listLatencyProfiles() {
+  const db = await getAdapter();
+  return db.all(`SELECT * FROM yurLatencyProfile ORDER BY lastMeasuredAt DESC`);
+}
+
+export async function upsertLatencyProfile({ provider, model, ttftMs, tokensPerSec, samples, driftFlag = 0, driftRatio = null }) {
+  const db = await getAdapter();
+  const now = new Date().toISOString();
+  db.run(
+    `INSERT INTO yurLatencyProfile(provider, model, ttftMs, tokensPerSec, samples, lastMeasuredAt, driftFlag, driftRatio)
+     VALUES(?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(provider, model) DO UPDATE SET ttftMs = excluded.ttftMs, tokensPerSec = excluded.tokensPerSec, samples = excluded.samples, lastMeasuredAt = excluded.lastMeasuredAt, driftFlag = excluded.driftFlag, driftRatio = excluded.driftRatio`,
+    [provider, model, ttftMs ?? null, tokensPerSec ?? null, samples ?? 0, now, driftFlag ? 1 : 0, driftRatio ?? null]
+  );
+  return db.get(`SELECT * FROM yurLatencyProfile WHERE provider = ? AND model = ?`, [provider, model]);
+}
+
+export async function saveReferenceFingerprint({ provider, model, claimedModel, family, tokenizerDelta, identityAnswers, benchmarkScore, latencyProfile, source = "scan-asli" }) {
+  const db = await getAdapter();
+  const now = new Date().toISOString();
+  db.run(
+    `INSERT INTO yurReferenceFingerprints(provider, model, claimedModel, family, tokenizerDelta, identityAnswers, benchmarkScore, latencyProfile, verifiedAt, source, createdAt)
+     VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(provider, model) DO UPDATE SET claimedModel = excluded.claimedModel, family = excluded.family, tokenizerDelta = excluded.tokenizerDelta, identityAnswers = excluded.identityAnswers, benchmarkScore = excluded.benchmarkScore, latencyProfile = excluded.latencyProfile, verifiedAt = excluded.verifiedAt, source = excluded.source`,
+    [
+      provider, model, claimedModel || null, family || null,
+      tokenizerDelta ?? null, identityAnswers || null, benchmarkScore ?? null,
+      latencyProfile ? stringifyJson(latencyProfile) : null, now, source, now,
+    ]
+  );
+  return db.get(`SELECT * FROM yurReferenceFingerprints WHERE provider = ? AND model = ?`, [provider, model]);
+}
+
+export async function listReferenceFingerprints() {
+  const db = await getAdapter();
+  const rows = db.all(`SELECT * FROM yurReferenceFingerprints ORDER BY verifiedAt DESC`);
+  return rows.map((r) => ({ ...r, latencyProfile: parseJson(r.latencyProfile, null) }));
+}
+
+export async function getReferenceFingerprint(provider, model) {
+  const db = await getAdapter();
+  const r = db.get(`SELECT * FROM yurReferenceFingerprints WHERE provider = ? AND model = ?`, [provider, model]);
+  if (!r) return null;
+  return { ...r, latencyProfile: parseJson(r.latencyProfile, null) };
+}
+
+export async function deleteReferenceFingerprint(provider, model) {
+  const db = await getAdapter();
+  db.run(`DELETE FROM yurReferenceFingerprints WHERE provider = ? AND model = ?`, [provider, model]);
+  return true;
+}
+
+/** Hitung probe sampling per verdict sejak tanggal tertentu. */
+export async function countSamplingProbes(sinceIso) {
+  const db = await getAdapter();
+  return db.all(
+    `SELECT verdict, COUNT(*) AS c FROM yurScanResults WHERE kind = 'sampling-probe' AND createdAt >= ? GROUP BY verdict`,
+    [sinceIso]
+  );
 }

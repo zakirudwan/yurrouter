@@ -3,7 +3,7 @@
 // pre-change safety backup in migrate.js: when the stored version is lower,
 // one lightweight DB backup is taken before applying schema changes. Forgetting
 // to bump only skips that backup — it does NOT break the additive auto-sync.
-export const SCHEMA_VERSION = 5;
+export const SCHEMA_VERSION = 6;
 
 export const PRAGMA_SQL = `
 PRAGMA journal_mode = WAL;
@@ -366,6 +366,10 @@ export const TABLES = {
       latencyMs: "INTEGER",
       costMicroUsd: "INTEGER",
       shadowDiffers: "INTEGER DEFAULT 0",
+      // Fase 8: hasil penilai zona abu-abu (JSON: {model, tier, cached,
+      // costMicroUsd, raw}) — null bila request tidak masuk zona abu-abu
+      // atau judge tidak jalan (fail-open ke skor aturan).
+      judge: "TEXT",
     },
     indexes: [
       "CREATE INDEX IF NOT EXISTS idx_yrl_created ON yurRoutingLog(createdAt DESC)",
@@ -402,6 +406,78 @@ export const TABLES = {
       updatedAt: "TEXT NOT NULL",
     },
     primaryKey: "PRIMARY KEY (apiKeyHash, month)",
+  },
+  // ─── YurRouter Fase 8 — Penyempurnaan Scan & Routing ───────────────────
+  // Status masking terakhir per model (satu baris per model, ditulis tiap
+  // scan masking/sampling). Routing membaca ini secara sinkron untuk
+  // melewati model PALSU — terpisah dari yurModelHealth (kesehatan teknis)
+  // karena alasan pemblokirannya berbeda (masking vs mati/kuota).
+  // quarantined=1 HANYA bila verdict terakhir "palsu".
+  yurMaskingStatus: {
+    columns: {
+      provider: "TEXT NOT NULL",
+      model: "TEXT NOT NULL",
+      verdict: "TEXT NOT NULL",
+      score: "INTEGER",
+      lastScanAt: "TEXT NOT NULL",
+      quarantined: "INTEGER DEFAULT 0",
+    },
+    primaryKey: "PRIMARY KEY (provider, model)",
+    indexes: ["CREATE INDEX IF NOT EXISTS idx_yms_quarantine ON yurMaskingStatus(quarantined)"],
+  },
+  // Jadwal scan berkala: ringan tiap 7 hari, penuh tiap 30 hari (default,
+  // bisa diubah di config). Satu baris per (provider, model, kind).
+  yurScanSchedule: {
+    columns: {
+      provider: "TEXT NOT NULL",
+      model: "TEXT NOT NULL",
+      kind: "TEXT NOT NULL",
+      claimedModel: "TEXT",
+      intervalDays: "INTEGER NOT NULL DEFAULT 7",
+      lastRunAt: "TEXT",
+      nextRunAt: "TEXT NOT NULL",
+      lastVerdict: "TEXT",
+      lastScore: "INTEGER",
+      lastError: "TEXT",
+      enabled: "INTEGER DEFAULT 1",
+      createdAt: "TEXT NOT NULL",
+      updatedAt: "TEXT NOT NULL",
+    },
+    primaryKey: "PRIMARY KEY (provider, model, kind)",
+    indexes: ["CREATE INDEX IF NOT EXISTS idx_yss_next ON yurScanSchedule(nextRunAt)"],
+  },
+  // Profil latensi per model (baseline TTFT + tokens/detik, rata-rata jalan).
+  // Drift = sinyal curiga, bukan bukti palsu (lihat latency.js).
+  yurLatencyProfile: {
+    columns: {
+      provider: "TEXT NOT NULL",
+      model: "TEXT NOT NULL",
+      ttftMs: "INTEGER",
+      tokensPerSec: "REAL",
+      samples: "INTEGER DEFAULT 0",
+      lastMeasuredAt: "TEXT",
+      driftFlag: "INTEGER DEFAULT 0",
+      driftRatio: "REAL",
+    },
+    primaryKey: "PRIMARY KEY (provider, model)",
+  },
+  // Sidik jari referensi dari scan ASLI (satu per model). Hanya dibuat dari
+  // verdict ASLI — bukan dari klaim vendor/katalog.
+  yurReferenceFingerprints: {
+    columns: {
+      provider: "TEXT NOT NULL",
+      model: "TEXT NOT NULL",
+      claimedModel: "TEXT",
+      family: "TEXT",
+      tokenizerDelta: "INTEGER",
+      identityAnswers: "TEXT",
+      benchmarkScore: "INTEGER",
+      latencyProfile: "TEXT",
+      verifiedAt: "TEXT NOT NULL",
+      source: "TEXT NOT NULL DEFAULT 'scan-asli'",
+      createdAt: "TEXT NOT NULL",
+    },
+    primaryKey: "PRIMARY KEY (provider, model)",
   },
 };
 

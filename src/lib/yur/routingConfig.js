@@ -82,6 +82,31 @@ export const DEFAULT_CONFIG = {
   ladderExtra: [],
   // Override power per "provider/model" (menang atas katalog).
   powerOverrides: {},
+  // ── YurRouter Fase 8 ───────────────────────────────────────────────────
+  // Penilai zona abu-abu: panggil model kecil termurah bila skor aturan
+  // dalam ±judgeGrayHalfWidth dari ambang. Hasil di-cache per hash fitur
+  // prompt + TTL (BUKAN per sesi — lihat judge.js untuk alasannya).
+  judgeEnabled: true,
+  judgeGrayHalfWidth: 7,
+  judgeCacheTtlMs: 30 * 60 * 1000,
+  // Model judge eksplisit ("provider/model"); null = termurah di tingkat ringan.
+  judgeModel: null,
+  // Sampling acak di traffic nyata: ~1 dari 100 request sukses diprobe
+  // ringan. Kill-switch: samplingEnabled=false (atau samplingRate=0).
+  samplingEnabled: true,
+  samplingRate: 0.01,
+  // Auto-tune ambang: "suggest" (hanya usulkan) atau "apply" (terapkan
+  // otomatis, maks 1 aturan per run, langkah maks 5, butuh N sampel).
+  autoTuneMode: "suggest",
+  autoTuneMinSamples: 50,
+  autoTuneMaxStep: 5,
+  // Eskalasi dinamis di tengah sesi: konteks (total karakter) melewati
+  // ambang ini → sesi naik satu tingkat (naik gampang, turun susah).
+  midSessionLightChars: 12000,
+  midSessionMediumChars: 30000,
+  // Scan berkala: ringan tiap 7 hari, penuh tiap 30 hari (per model aktif).
+  scanLightIntervalDays: 7,
+  scanFullIntervalDays: 30,
 };
 
 export async function getRoutingConfig() {

@@ -116,13 +116,15 @@ export async function modelCovers(provider, model, requiredCaps, minLevel = 5) {
  * Jalan pintas single-model: model termurah yang SEHAT dan menutup SEMUA
  * kebutuhan. Mengembalikan modelStr atau null.
  */
-export async function findSingleModelCover({ requiredCaps, entries, healthMap, minLevel = 5, keyMaxPower = null }) {
-  const { isRoutable } = await import("./modelHealth.js");
+export async function findSingleModelCover({ requiredCaps, entries, healthMap, maskingMap = null, minLevel = 5, keyMaxPower = null }) {
+  const { isRoutable, isMaskingBlocked } = await import("./modelHealth.js");
   const need = (requiredCaps || []).map(normalizeCapability);
   const covering = [];
   for (const e of entries || []) {
     if (keyMaxPower !== null && keyMaxPower !== undefined && e.power > keyMaxPower) continue;
     if (!isRoutable(e.providerCanon || e.provider, e.model, healthMap)) continue;
+    // Fase 8: model PALSU tidak boleh jadi jalan pintas single-model.
+    if (maskingMap && isMaskingBlocked(e.providerCanon || e.provider, e.model, maskingMap)) continue;
     if (await modelCovers(e.provider, e.model, need, minLevel)) covering.push(e);
   }
   if (!covering.length) return null;
@@ -131,13 +133,15 @@ export async function findSingleModelCover({ requiredCaps, entries, healthMap, m
 }
 
 /** Model terbaik per SATU capability (level tertinggi, lalu termurah). */
-export async function findBestForCapability({ capability, entries, healthMap, minLevel = 1, keyMaxPower = null }) {
-  const { isRoutable } = await import("./modelHealth.js");
+export async function findBestForCapability({ capability, entries, healthMap, maskingMap = null, minLevel = 1, keyMaxPower = null }) {
+  const { isRoutable, isMaskingBlocked } = await import("./modelHealth.js");
   const cap = normalizeCapability(capability);
   let best = null;
   for (const e of entries || []) {
     if (keyMaxPower !== null && keyMaxPower !== undefined && e.power > keyMaxPower) continue;
     if (!isRoutable(e.providerCanon || e.provider, e.model, healthMap)) continue;
+    // Fase 8: model PALSU tidak boleh dipilih untuk satu capability.
+    if (maskingMap && isMaskingBlocked(e.providerCanon || e.provider, e.model, maskingMap)) continue;
     const caps = await resolveCapabilities(e.provider, e.model);
     const v = caps.get(cap);
     if (!v || v.level < minLevel) continue;

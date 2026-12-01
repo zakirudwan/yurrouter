@@ -21,7 +21,10 @@
 //      shadow merekam apa yang AKAN dipilih smart routing vs yang
 //      benar-benar jalan — sebelum ambang disetel.
 //
-// Penilai zona abu-abu (±7) adalah Routing Fase 3 = FASE 8, bukan fase ini.
+// Penilai zona abu-abu (±7) = Routing Fase 3, dibangun di FASE 8
+// (judge.js: SATU panggilan model kecil termurah, cache per hash fitur +
+// TTL, tercatat di decision log). Eskalasi dinamis tengah sesi +
+// auto-tune ambang + integrasi masking juga Fase 8.
 
 import crypto from "node:crypto";
 import { getRoutingConfig } from "./routingConfig.js";
@@ -33,6 +36,9 @@ import { getModelPricing, priceTokensMicroUsd } from "./savings.js";
 import { saveRoutingDecision, getRoutingBudget, addRoutingSpend } from "@/lib/db/index.js";
 import { getModelHealthMapSync } from "@/lib/db/index.js";
 import { detectRequiredCapabilities } from "open-sse/services/combo.js";
+import { isGrayZone, classifyWithJudge } from "./judge.js";
+import { checkMidSessionEscalation } from "./sessionGrowth.js";
+import { maybeSampleTraffic } from "./sampling.js";
 
 export const SMART_COMBO = "auto/smart";
 export const IMAGE_COMBO = "auto/image";
@@ -106,26 +112,30 @@ async function estimateCostMicroUsd(modelStr, promptTokens, completionTokens, pr
  * Klasifikasi + rencana kandidat untuk satu request chat.
  * @returns {Promise<{score, tier, effectiveTier, reasons, groups, skippedUnhealthy, signals, mediaCaps, constraints}>}
  */
-export async function classifySmartRequest({ body, sessionId = null, headers = {}, config = null, apiKeyHash = "local", endpoint = "" } = {}) {
+export async function classifySmartRequest({ body, sessionId = null, headers = {}, config = null, apiKeyHash = "local", endpoint = "", allowJudge = true } = {}) {
   const cfg = config || (await getRoutingConfig());
   const scored = scoreRequest(body, cfg);
   let tier = scored.tier;
   const reasons = [...scored.reasons];
+  let manualOverride = false;
 
   // Override manual: header per request menang atas skor.
   const headerTier = String(headers["x-yurrouter-tier"] || headers["X-YurRouter-Tier"] || "").toLowerCase();
   const headerPower = Number(headers["x-yurrouter-power"] || headers["X-YurRouter-Power"]);
   if (["light", "medium", "heavy"].includes(headerTier)) {
     tier = headerTier;
+    manualOverride = true;
     reasons.push(`override header X-YurRouter-Tier: ${TIER_LABEL[tier]}`);
   } else if (Number.isFinite(headerPower) && headerPower >= 1 && headerPower <= 10) {
     tier = tierOfPower(headerPower);
+    manualOverride = true;
     reasons.push(`override header X-YurRouter-Power: ${headerPower} → ${TIER_LABEL[tier]}`);
   }
   // Default per API key (dashboard).
   const keyTier = cfg.keyDefaultTier?.[apiKeyHash];
   if (["light", "medium", "heavy"].includes(keyTier) && !headerTier && !Number.isFinite(headerPower)) {
     tier = keyTier;
+    manualOverride = true;
     reasons.push(`default tingkat key ini: ${TIER_LABEL[tier]}`);
   }
   // Stickiness sesi: naik gampang, turun susah (hysteresis).
@@ -133,6 +143,39 @@ export async function classifySmartRequest({ body, sessionId = null, headers = {
   if (pin && tierRank(pin.tier) > tierRank(tier)) {
     tier = pin.tier;
     reasons.push(`sesi sudah naik ke ${TIER_LABEL[tier]} — tetap di tingkat itu (stickiness)`);
+  }
+  // Fase 8 — Eskalasi dinamis di tengah sesi: konteks membesar melewati
+  // ambang → naik satu tingkat (naik gampang, turun susah).
+  let midSessionEscalation = null;
+  try {
+    const esc = checkMidSessionEscalation({ sessionId, totalChars: scored.signals.totalChars, tier, config: cfg });
+    if (esc) {
+      midSessionEscalation = { ...esc, at: new Date().toISOString() };
+      tier = esc.to;
+      reasons.push(`eskalasi tengah sesi: ${esc.reason} → naik ke ${TIER_LABEL[tier]}`);
+    }
+  } catch { /* eskalasi gagal = lanjut tanpa eskalasi */ }
+  // Fase 8 — Penilai zona abu-abu: skor di ±7 dari ambang + tidak ada
+  // override manual → SATU panggilan model kecil termurah (cache per hash
+  // fitur + TTL, lihat judge.js). Gagal / tidak ada model judge = fail-open
+  // ke skor aturan.
+  let judge = null;
+  if (allowJudge && !manualOverride && isGrayZone(scored.score, cfg)) {
+    try {
+      judge = await classifyWithJudge({ body, signals: scored.signals, score: scored.score, heavyHits: scored.heavyHits, lightHits: scored.lightHits, config: cfg });
+      if (judge) {
+        if (judge.tier !== tier) {
+          reasons.push(`penilai zona abu-abu (${judge.model}${judge.cached ? ", dari cache" : ""}): ${TIER_LABEL[tier]} → ${TIER_LABEL[judge.tier]}`);
+          tier = judge.tier;
+        } else {
+          reasons.push(`penilai zona abu-abu (${judge.model}${judge.cached ? ", dari cache" : ""}): setuju ${TIER_LABEL[tier]}`);
+        }
+      } else {
+        reasons.push("penilai zona abu-abu tidak jalan (tidak ada model judge / gagal) — pakai skor aturan");
+      }
+    } catch {
+      reasons.push("penilai zona abu-abu gagal — pakai skor aturan");
+    }
   }
 
   // Kebutuhan capability: endpoint + header + keyword/intent.
@@ -166,7 +209,7 @@ export async function classifySmartRequest({ body, sessionId = null, headers = {
     const caps = await resolveCapabilities(provider, model);
     return new Set([...caps.keys()]);
   };
-  const { groups, skippedUnhealthy, total } = await buildTierGroups({
+  const { groups, skippedUnhealthy, skippedMasking, total } = await buildTierGroups({
     startTier: tier,
     requiredCaps: requiredCaps.filter((c) => c !== "chat"),
     req: constraints,
@@ -177,10 +220,16 @@ export async function classifySmartRequest({ body, sessionId = null, headers = {
   if (skippedUnhealthy.length) {
     reasons.push(`lewati model bermasalah: ${skippedUnhealthy.slice(0, 5).join(", ")}${skippedUnhealthy.length > 5 ? ` (+${skippedUnhealthy.length - 5})` : ""}`);
   }
+  // Fase 8: model PALSU (masking) dilewati otomatis; CURIGA tetap boleh
+  // dipakai bila tidak ada alternatif (sudah ditangani fail-open di ladder).
+  if (skippedMasking?.length) {
+    reasons.push(`lewati model PALSU (masking): ${skippedMasking.slice(0, 5).join(", ")}${skippedMasking.length > 5 ? ` (+${skippedMasking.length - 5})` : ""}`);
+  }
   if (!total) reasons.push("tidak ada kandidat di tangga — fallback ke model yang diminta gagal, kembalikan 503");
   return {
     score: scored.score, tier, effectiveTier: tier, reasons, groups,
-    skippedUnhealthy, signals, mediaCaps: media.caps, constraints, keyMaxPower,
+    skippedUnhealthy, skippedMasking: skippedMasking || [], signals, mediaCaps: media.caps, constraints, keyMaxPower,
+    judge, midSessionEscalation,
   };
 }
 
@@ -304,6 +353,8 @@ export async function handleSmartChat({
   const plan = await classifySmartRequest({ body, sessionId, headers, config: cfg, apiKeyHash, endpoint });
   const attempts = [];
   const escalations = [];
+  // Fase 8: eskalasi tengah sesi (konteks membesar) tercatat seperti eskalasi biasa.
+  if (plan.midSessionEscalation) escalations.push(plan.midSessionEscalation);
   let decisionId = null;
   let outcome = "error";
   let chosenModel = null;
@@ -321,13 +372,16 @@ export async function handleSmartChat({
       const attemptNotes = (extra.attempts || []).map(
         (a) => `percobaan ${a.model} (${a.tier}): ${a.ok ? "sukses" : `gagal ${a.status ?? ""} — ${a.reason}`}`
       );
+      // Fase 8: biaya judge ikut tercatat (bukan gratis) supaya budget jujur.
+      const judgeCost = plan.judge?.costMicroUsd ?? 0;
+      const decisionCost = (totalCostMicroUsd ?? 0) + judgeCost || null;
       const row = await saveRoutingDecision({
         mode: "live", sessionId, apiKeyHash,
         promptChars: plan.signals.promptChars, score: plan.score, tier: finalTier,
         reasons: [...plan.reasons, ...attemptNotes], chosenModel, actualModel: chosenModel,
         candidates: plan.groups.flatMap((g) => g.models.map((m) => ({ tier: g.tier, model: m }))),
         escalations, outcome, latencyMs: Date.now() - started,
-        costMicroUsd: totalCostMicroUsd, ...extra,
+        costMicroUsd: decisionCost, judge: plan.judge || null, ...extra,
       });
       decisionId = row?.id ?? null;
     } catch { /* log gagal = non-fatal */ }
@@ -457,6 +511,8 @@ export async function handleSmartChat({
       await recordSpendSafe(apiKeyHash, totalCostMicroUsd);
       pinSessionIfEscalated(sessionId, plan.effectiveTier, group.tier);
       await recordDecision({ attempts });
+      // Fase 8: sampling acak traffic nyata (fire-and-forget, ~1/100).
+      maybeSampleTraffic({ modelStr: candidate, config: cfg }).catch(() => {});
       const out = tagResponse(res, decisionId);
       cacheIdempotent(idemKey, apiKeyHash, isStreaming, res);
       return out;
@@ -482,6 +538,8 @@ export async function handleSmartChat({
     await recordSpendSafe(apiKeyHash, totalCostMicroUsd);
     pinSessionIfEscalated(sessionId, plan.effectiveTier, group.tier);
     await recordDecision({ attempts });
+    // Fase 8: sampling acak traffic nyata (fire-and-forget, ~1/100).
+    maybeSampleTraffic({ modelStr: candidate, config: cfg }).catch(() => {});
     return tagResponse(peeked.response, decisionId);
   }
 
@@ -567,7 +625,8 @@ export async function evaluateShadow({ body, actualModel, sessionId = null, apiK
   try {
     const cfg = await getRoutingConfig();
     if (!cfg.shadowMode) return null;
-    const plan = await classifySmartRequest({ body, sessionId, headers, config: cfg, apiKeyHash, endpoint });
+    // Shadow TIDAK memanggil judge (harus gratis — hanya logging).
+    const plan = await classifySmartRequest({ body, sessionId, headers, config: cfg, apiKeyHash, endpoint, allowJudge: false });
     const pick = plan.groups[0]?.models?.[0] || null;
     const differs = !!pick && pick !== actualModel;
     let savingMicroUsd = null;
@@ -620,11 +679,15 @@ export async function getColorfulModels(capability, { keyMaxPower = null } = {})
     const entries = await loadLadderEntries(cfg);
     let healthMap = null;
     try { healthMap = getModelHealthMapSync(); } catch { healthMap = new Map(); }
-    const { isRoutable } = await import("./modelHealth.js");
+    // Fase 8: model PALSU (masking) tidak boleh jadi kandidat colorful.
+    let maskingMap = null;
+    try { const { getMaskingStatusMapSync } = await import("@/lib/db/index.js"); maskingMap = getMaskingStatusMapSync(); } catch { maskingMap = new Map(); }
+    const { isRoutable, isMaskingBlocked } = await import("./modelHealth.js");
     const covering = [];
     for (const e of entries) {
       if (keyMaxPower !== null && e.power > keyMaxPower) continue;
       if (!isRoutable(e.providerCanon || e.provider, e.model, healthMap)) continue;
+      if (maskingMap && isMaskingBlocked(e.providerCanon || e.provider, e.model, maskingMap)) continue;
       if (await modelCovers(e.provider, e.model, [capability], cfg.capabilityMinLevel ?? 5)) covering.push(e);
     }
     if (!covering.length) return [];
