@@ -624,6 +624,9 @@ export default function RoutingPage() {
             <option value="combo">Combo (keputusan strategi combo)</option>
           </Select>
           <Button onClick={load}>Muat ulang</Button>
+          {/* YurRouter Fase D (item 37): export log routing (maks 10.000 baris). */}
+          <Button onClick={() => { window.location.href = `/api/usage/export?source=routing&format=csv&mode=${decMode}`; }} title="Unduh log keputusan routing (mode aktif) sebagai CSV — maks 10.000 baris">Unduh log (CSV)</Button>
+          <Button onClick={() => { window.location.href = `/api/usage/export?source=routing&format=json&mode=${decMode}`; }} title="Unduh log keputusan routing (mode aktif) sebagai JSON — maks 10.000 baris">JSON</Button>
         </div>
         {decisions.length === 0 && <p style={{ margin: 0 }}>Belum ada keputusan {decMode === "shadow" ? "shadow" : decMode === "combo" ? "combo" : "live"}.</p>}
         {decisions.map((d) => (

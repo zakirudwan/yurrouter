@@ -327,15 +327,19 @@ export async function saveRoutingDecision(d) {
   return db.get(`SELECT * FROM yurRoutingLog WHERE id = ?`, [info.lastInsertRowid]);
 }
 
-export async function listRoutingDecisions({ mode = null, limit = 100, since = null } = {}) {
+export async function listRoutingDecisions({ mode = null, limit = 100, offset = 0, since = null, until = null } = {}) {
   const db = await getAdapter();
   const where = [];
   const params = [];
   if (mode) { where.push("mode = ?"); params.push(mode); }
   if (since) { where.push("createdAt >= ?"); params.push(since); }
+  if (until) { where.push("createdAt <= ?"); params.push(until); }
   params.push(limit);
+  // YurRouter Fase D (item 37): offset/until opsional untuk export log.
+  const offsetClause = offset ? ` OFFSET ?` : "";
+  if (offset) params.push(offset);
   const rows = db.all(
-    `SELECT * FROM yurRoutingLog${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY id DESC LIMIT ?`,
+    `SELECT * FROM yurRoutingLog${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY id DESC LIMIT ?${offsetClause}`,
     params
   );
   return rows.map((r) => ({

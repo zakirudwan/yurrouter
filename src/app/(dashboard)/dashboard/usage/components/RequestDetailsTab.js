@@ -163,9 +163,28 @@ export default function RequestDetailsTab() {
     setFilters({ provider: "", startDate: "", endDate: "" });
   };
 
+  // YurRouter Fase D (item 37): export request-details dengan filter aktif.
+  const buildExportUrl = (format) => {
+    const params = new URLSearchParams({ source: "request-details", format });
+    if (filters.provider) params.append("provider", filters.provider);
+    if (filters.startDate) params.append("startDate", filters.startDate);
+    if (filters.endDate) params.append("endDate", filters.endDate);
+    return `/api/usage/export?${params.toString()}`;
+  };
+
   return (
     <div className="flex min-w-0 flex-col gap-6">
       <Card padding="md">
+        <div className="flex flex-wrap items-center gap-2 pb-4">
+          <span className="text-sm font-medium text-text-main">Unduh log:</span>
+          <Button variant="ghost" size="sm" onClick={() => { window.location.href = buildExportUrl("csv"); }} title="Unduh request-details (filter aktif) sebagai CSV — payload teredaksi, maks 10.000 baris">
+            Unduh log (CSV)
+          </Button>
+          <Button variant="ghost" size="sm" onClick={() => { window.location.href = buildExportUrl("json"); }} title="Unduh request-details (filter aktif) sebagai JSON — payload teredaksi, maks 10.000 baris">
+            JSON
+          </Button>
+          <span className="text-xs text-text-muted">Payload request/response teredaksi; maks 10.000 baris per export.</span>
+        </div>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <div className="flex min-w-0 flex-col gap-2">
             <label htmlFor="provider-filter" className="text-sm font-medium text-text-main">Provider</label>

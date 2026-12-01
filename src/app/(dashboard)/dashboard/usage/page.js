@@ -2,7 +2,7 @@
 
 import { Suspense, useState } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
-import { RequestLogger, CardSkeleton, SegmentedControl } from "@/shared/components";
+import { RequestLogger, CardSkeleton, SegmentedControl, Button } from "@/shared/components";
 import UsageStats from "@/shared/components/UsageStats";
 import RequestDetailsTab from "./components/RequestDetailsTab";
 import YurSavingsSection from "./components/YurSavingsSection";
@@ -56,13 +56,32 @@ function UsageContent() {
           className="w-full sm:w-auto"
         />
         {activeTab === "overview" && (
-          <SegmentedControl
-            options={PERIODS}
-            value={period}
-            onChange={setPeriod}
-            size="sm"
-            className="w-full sm:w-auto"
-          />
+          <div className="flex items-center gap-2">
+            <SegmentedControl
+              options={PERIODS}
+              value={period}
+              onChange={setPeriod}
+              size="sm"
+              className="w-full sm:w-auto"
+            />
+            {/* YurRouter Fase D (item 37): export log usage (maks 10.000 baris). */}
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => { window.location.href = "/api/usage/export?source=usage&format=csv"; }}
+              title="Unduh log usage sebagai CSV (maks 10.000 baris)"
+            >
+              Unduh log (CSV)
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => { window.location.href = "/api/usage/export?source=usage&format=json"; }}
+              title="Unduh log usage sebagai JSON (maks 10.000 baris)"
+            >
+              JSON
+            </Button>
+          </div>
         )}
       </div>
 
