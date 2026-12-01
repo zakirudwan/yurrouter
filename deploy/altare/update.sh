@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# YurRouter — update ke HEAD branch rebuild terbaru (deploy atomik).
+# YurRouter — update ke HEAD branch master terbaru (deploy atomik).
 #
 # CARA PAKAI: jalankan sebagai root DI DALAM VPS (konsol web Altare).
 #   bash /opt/yurrouter/current/deploy/altare/update.sh
@@ -13,7 +13,7 @@
 set -euo pipefail
 
 REPO_URL="https://github.com/zakirudwan/yurrouter.git"
-BRANCH="rebuild"
+BRANCH="master"
 APP_USER="yurrouter"
 INSTALL_ROOT="/opt/yurrouter"
 DATA_DIR="/var/lib/yurrouter"

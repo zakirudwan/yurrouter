@@ -2,7 +2,7 @@
 
 Panduan deploy Fase 10. Target: VPS Altare **muse-vps** — Stockholm
 (se-sto07), Ubuntu 26.04, 1,25 vCPU / 4 GiB RAM / 40 GiB disk, Always Free.
-Repo: `zakirudwan/yurrouter`, branch **`rebuild`**.
+Repo: `zakirudwan/yurrouter`, branch **`master`**.
 
 > **Status jujur (1 Des 2026):** paket deploy di repo ini (Caddyfile,
 > systemd unit, `install.sh`, `update.sh`, gate mode publik) sudah ditulis
@@ -78,7 +78,7 @@ YurRouter 127.0.0.1:20129 (YUR_PUBLIC_MODE=1, loopback saja)
 
 ```bash
 apt-get update && apt-get install -y curl git ca-certificates
-git clone --branch rebuild --depth 1 \
+git clone --branch master --depth 1 \
   https://github.com/zakirudwan/yurrouter.git /tmp/yurrouter-install
 bash /tmp/yurrouter-install/deploy/altare/install.sh
 ```
@@ -91,7 +91,7 @@ Yang dilakukan `install.sh` (idempotent, aman dijalankan ulang):
    Unit `caddy.service` + user `caddy`.
 3. User sistem `yurrouter`, `DATA_DIR=/var/lib/yurrouter` (mode 700),
    `/etc/yurrouter/env` (mode 600, opsional).
-4. Clone branch `rebuild` ke rilis baru, `npm ci --ignore-scripts`
+4. Clone branch `master` ke rilis baru, `npm ci --ignore-scripts`
    (hindari postinstall tak terverifikasi, mitigasi O5 Fase 1),
    `npm run build`, `node scripts/copy-standalone-assets.mjs`
    (`postbuild` tidak jalan otomatis — catatan Fase 0-9).
@@ -206,7 +206,7 @@ menjangkau VPS):
 bash /opt/yurrouter/current/deploy/altare/update.sh
 ```
 
-Alur: clone HEAD `rebuild` terbaru ke rilis baru → `npm ci
+Alur: clone HEAD `master` terbaru ke rilis baru → `npm ci
 --ignore-scripts` → build → copy-standalone-assets → flip symlink
 `/opt/yurrouter/current` → `systemctl restart yurrouter` → verifikasi
 `/api/health` 200 + service active. Build gagal = rilis aktif tidak

@@ -9,7 +9,7 @@
 #
 #   1. Di konsol VPS (sebagai root), unduh file ini + repo:
 #        apt-get update && apt-get install -y curl git ca-certificates
-#        git clone --branch rebuild --depth 1 \
+#        git clone --branch master --depth 1 \
 #          https://github.com/zakirudwan/yurrouter.git /tmp/yurrouter-install
 #        bash /tmp/yurrouter-install/deploy/altare/install.sh
 #   2. Skrip ini: pasang Node 24 + Caddy (dengan plugin DNS Cloudflare),
@@ -35,7 +35,7 @@
 set -euo pipefail
 
 REPO_URL="https://github.com/zakirudwan/yurrouter.git"
-BRANCH="rebuild"
+BRANCH="master"
 APP_USER="yurrouter"
 INSTALL_ROOT="/opt/yurrouter"
 DATA_DIR="/var/lib/yurrouter"
@@ -127,7 +127,7 @@ chmod 700 "$DATA_DIR"
 chown -R "$APP_USER:$APP_USER" "$INSTALL_ROOT"
 [ -f /etc/yurrouter/env ] || { touch /etc/yurrouter/env; chmod 600 /etc/yurrouter/env; }
 
-# ── 4. Rilis: clone branch rebuild → build ───────────────────────────────
+# ── 4. Rilis: clone branch master → build ───────────────────────────────
 HEAD_SHA="$(git ls-remote "$REPO_URL" "refs/heads/$BRANCH" | awk '{print $1}')"
 [ -n "$HEAD_SHA" ] || die "tidak bisa membaca HEAD branch $BRANCH dari $REPO_URL"
 STAMP="$(date -u +%Y%m%d-%H%M%S)"
