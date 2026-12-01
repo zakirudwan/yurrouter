@@ -178,6 +178,12 @@ export const DEFAULT_CONFIG = {
   // Scan berkala: ringan tiap 7 hari, penuh tiap 30 hari (per model aktif).
   scanLightIntervalDays: 7,
   scanFullIntervalDays: 30,
+  // ── YurRouter Fase F (item 34) — kompresi konteks minimal ──────────
+  // Default MATI. Lossless/eksplisit saja (lite/dedup/trim — lihat
+  // contextCompression.js): system prompt + 4 pesan terakhir tidak pernah
+  // disentuh, supaya prefix cache provider untuk konteks terbaru aman.
+  contextCompressionEnabled: false,
+  contextCompressionMode: "lite",
 };
 
 export async function getRoutingConfig() {

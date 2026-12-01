@@ -516,6 +516,30 @@ export default function RoutingPage() {
               </div>
             </div>
             <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12 }}>
+              <b style={{ fontSize: 14 }}>Kompresi konteks minimal (Fase F item 34)</b>
+              <p style={{ margin: "8px 0", fontSize: 13, color: "var(--text-secondary)" }}>
+                Default MATI. Hanya merapikan konteks LAMA (Lite: whitespace; Dedup: blok identik besar diganti referensi; Trim: tengah hasil tool
+                panjang dipotong dengan penanda). System prompt + 4 pesan terakhir, blok kode, dan argumen tool call tidak pernah disentuh — jadi
+                prefix cache provider untuk konteks terbaru aman. Per combo bisa di-override di halaman Combo; per key lewat aturan key.
+              </p>
+              <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center" }}>
+                <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                  <input type="checkbox" checked={!!config.contextCompressionEnabled} onChange={(e) => setConfig({ ...config, contextCompressionEnabled: e.target.checked })} />
+                  Kompresi konteks aktif
+                </label>
+                <label>Mode
+                  <Select value={config.contextCompressionMode || "lite"} onChange={(e) => setConfig({ ...config, contextCompressionMode: e.target.value })}>
+                    <option value="lite">Lite — rapikan whitespace</option>
+                    <option value="dedup">Dedup — Lite + ganti blok identik berulang</option>
+                    <option value="trim">Trim — Dedup + potong tengah hasil tool panjang</option>
+                  </Select>
+                </label>
+              </div>
+              <div style={{ marginTop: 8 }}>
+                <Button disabled={saving} onClick={() => saveConfig(config)}>Simpan konfigurasi</Button>
+              </div>
+            </div>
+            <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12 }}>
               <b style={{ fontSize: 14 }}>Preset auto-routing (Fase C item 25)</b>
               <p style={{ margin: "8px 0", fontSize: 13, color: "var(--text-secondary)" }}>
                 Satu preset = satu bundel nilai konfigurasi yang sama (ambang, strategi smart, judge, budget) — bukan sistem kedua. Menerapkan

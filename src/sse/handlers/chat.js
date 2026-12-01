@@ -174,6 +174,32 @@ export async function handleChat(request, clientRawRequest = null) {
     }
   } catch { /* masking gagal = lanjut tanpa mask */ }
 
+  // YurRouter Fase F (item 34) — kompresi konteks minimal (opt-in,
+  // default MATI). SATU titik hook: tepat setelah masking PII, sebelum
+  // dispatch (smart/combo/direct) — body dimutasi in-place seperti
+  // masking, jadi clientRawRequest.body (referensi sama) ikut
+  // terkompres dan semua jalur downstream melihat body yang sama.
+  // Precedence: per-combo > per-key > global (lihat
+  // resolveContextCompression). Fail-open: config/modul gagal dibaca
+  // atau kompresi gagal = lanjut tanpa kompresi, request tidak mati.
+  try {
+    const { getRoutingConfig } = await import("@/lib/yur/routingConfig.js");
+    const { resolveContextCompression, compressChatBody } = await import("@/lib/yur/contextCompression.js");
+    const routingCfg = await getRoutingConfig().catch(() => null);
+    const compression = resolveContextCompression({
+      config: routingCfg,
+      comboName: modelStr,
+      comboStrategies: settings.comboStrategies,
+      keyRules: keyAccess?.rules,
+    });
+    if (compression.enabled) {
+      const res = compressChatBody(body, compression);
+      if (res.changed) {
+        log.info("CHAT", `Kompresi konteks (${compression.source}/${compression.mode}): ${res.stats.charsBefore} → ${res.stats.charsAfter} karakter (~${res.stats.estTokensBefore} → ~${res.stats.estTokensAfter} token estimasi, ${res.stats.savedChars} dihemat)`);
+      }
+    }
+  } catch { /* kompresi gagal = lanjut tanpa kompresi */ }
+
   // Bypass naming/warmup requests before combo rotation to avoid wasting rotation slots
   const userAgent = request?.headers?.get("user-agent") || "";
   const bypassResponse = handleBypassRequest(body, modelStr, userAgent, !!settings.ccFilterNaming);

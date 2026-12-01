@@ -7,6 +7,9 @@
 //     allowTiers: ["light","medium","heavy"],
 //     maxPower: 1-10,                     // null = tanpa batas
 //     defaultTier: "light"|"medium"|"heavy"|null,
+//     contextCompression: "off"|"lite"|"dedup"|"trim"|null, // Fase F
+//       item 34: mode kompresi konteks untuk key ini (null = ikut global);
+//       "off" mematikan kompresi walau global menyala.
 //   }
 //
 // Semantik (sama seperti allow-list lama di keyAccess.js): HANYA allow,
@@ -68,6 +71,14 @@ export function validateRoutingRules(input) {
     }
     out.defaultTier = input.defaultTier;
   }
+  // Fase F (item 34): mode kompresi konteks per key ("off" = mati walau
+  // global menyala; null/absen = ikut global).
+  if (input.contextCompression !== undefined && input.contextCompression !== null) {
+    if (!["off", "lite", "dedup", "trim"].includes(input.contextCompression)) {
+      return { ok: false, error: "contextCompression harus off/lite/dedup/trim" };
+    }
+    out.contextCompression = input.contextCompression;
+  }
   return { ok: true, value: Object.keys(out).length ? out : null };
 }
 
@@ -97,6 +108,10 @@ export function mergeKeyRules(templateRules, keyRules) {
   if (powers.length) out.maxPower = Math.min(...powers);
   out.defaultTier = k?.defaultTier ?? t?.defaultTier ?? undefined;
   if (out.defaultTier === undefined) delete out.defaultTier;
+  // Fase F (item 34): kompresi bukan irisan — key menang bila disetel,
+  // bila tidak templat yang berlaku.
+  out.contextCompression = k?.contextCompression ?? t?.contextCompression ?? undefined;
+  if (out.contextCompression === undefined) delete out.contextCompression;
   return Object.keys(out).length ? out : null;
 }
 

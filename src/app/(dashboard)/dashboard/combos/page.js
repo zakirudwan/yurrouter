@@ -89,6 +89,16 @@ const STRATEGY_OPTIONS = [
   { value: "quota-share", label: "Quota-share — kuota bersama + reservasi", flag: "quota-share" },
 ];
 
+// Fase F (item 34): kompresi konteks per combo — "" = ikut global
+// (atau aturan key); "off" mematikan walau global menyala.
+const COMPRESSION_OPTIONS = [
+  { value: "", label: "Kompresi: ikut global" },
+  { value: "off", label: "Kompresi: mati" },
+  { value: "lite", label: "Kompresi: Lite" },
+  { value: "dedup", label: "Kompresi: Dedup" },
+  { value: "trim", label: "Kompresi: Trim" },
+];
+
 function getPolicyBadgeLabel(strategy = {}) {
   const policy = strategy.smartPolicy || (strategy.sessionSticky === false ? "per-turn" : "smart");
   if (policy === "strict") return "Strict Lock";
@@ -401,8 +411,17 @@ export default function CombosPage() {
     try {
       const updated = { ...comboStrategies };
       const next = { ...(updated[comboName] || {}), ...patch };
-      // Prune to keep settings clean: default fallback with no extras = no entry.
-      if (!next.fallbackStrategy || next.fallbackStrategy === "fallback") {
+      // Prune to keep settings clean: drop the entry only when NOTHING
+      // meaningful remains (fallback default + no extras). Fase F (item 34):
+      // entri yang hanya berisi contextCompression (atau judgeModel /
+      // routerModel) harus dipertahankan — dulu entri terhapus begitu
+      // fallbackStrategy kembali ke "fallback".
+      const hasMeaningful = Object.entries(next).some(([k, v]) => {
+        if (v === undefined || v === null || v === "") return false;
+        if (k === "fallbackStrategy" && v === "fallback") return false;
+        return true;
+      });
+      if (!hasMeaningful) {
         delete updated[comboName];
       } else {
         updated[comboName] = next;
@@ -931,6 +950,16 @@ function ComboCard({ combo, getCaps, comboByName = {}, activeProviders = [], cop
               options={strategyOptions}
               value={current}
               onChange={(e) => onSetStrategy({ fallbackStrategy: e.target.value })}
+              selectClassName="py-1.5 text-xs"
+            />
+          </div>
+
+          {/* Fase F (item 34): kompresi konteks per combo — "" = ikut global */}
+          <div className="w-full sm:w-[200px]">
+            <Select
+              options={COMPRESSION_OPTIONS}
+              value={strategy.contextCompression || ""}
+              onChange={(e) => onSetStrategy({ contextCompression: e.target.value })}
               selectClassName="py-1.5 text-xs"
             />
           </div>

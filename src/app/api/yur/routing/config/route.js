@@ -36,6 +36,13 @@ export async function PUT(request) {
     if (patch.monthlyBudgetMicroUsd !== undefined && !(patch.monthlyBudgetMicroUsd > 0)) {
       return NextResponse.json({ error: "monthlyBudgetMicroUsd harus > 0" }, { status: 400 });
     }
+    // Fase F (item 34): validasi flag + mode kompresi konteks.
+    if (patch.contextCompressionEnabled !== undefined && typeof patch.contextCompressionEnabled !== "boolean") {
+      return NextResponse.json({ error: "contextCompressionEnabled harus boolean" }, { status: 400 });
+    }
+    if (patch.contextCompressionMode !== undefined && !["lite", "dedup", "trim"].includes(patch.contextCompressionMode)) {
+      return NextResponse.json({ error: "contextCompressionMode harus lite/dedup/trim" }, { status: 400 });
+    }
     const config = await saveRoutingConfig(patch);
     return NextResponse.json({ config });
   } catch (e) {
