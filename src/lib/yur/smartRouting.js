@@ -119,6 +119,29 @@ export async function classifySmartRequest({ body, sessionId = null, headers = {
   const reasons = [...scored.reasons];
   let manualOverride = false;
 
+  // Fase C (item 25): intent classifier berbasis aturan — jalan SEBELUM
+  // pemilihan tingkat, menyesuaikan skor/tingkat dari MAKSUD request
+  // (bukan dari skor — tidak menduplikasi scorer). Hanya bila master
+  // flag varian + flag classifier menyala (keduanya default mati).
+  let intent = null;
+  if (cfg.routingVariantsEnabled && cfg.intentClassifierEnabled) {
+    try {
+      const { classifyIntent } = await import("./intentClassifier.js");
+      intent = classifyIntent(scored.signals.text);
+      if (intent && intent.intent !== "general") {
+        const lightMax = Number(cfg.lightMax ?? 40);
+        const heavyMin = Number(cfg.heavyMin ?? 70);
+        scored.score = Math.max(0, Math.min(100, Math.round(scored.score + (intent.scoreDelta || 0))));
+        let newTier = scored.score < lightMax ? "light" : scored.score < heavyMin ? "medium" : "heavy";
+        if (intent.tierFloor && tierRank(intent.tierFloor) > tierRank(newTier)) newTier = intent.tierFloor;
+        if (intent.tierCap && tierRank(intent.tierCap) < tierRank(newTier)) newTier = intent.tierCap;
+        scored.tier = newTier;
+        tier = newTier;
+        reasons.push(...intent.reasons);
+      }
+    } catch { /* classifier gagal = pakai skor aturan apa adanya */ }
+  }
+
   // Override manual: header per request menang atas skor.
   const headerTier = String(headers["x-yurrouter-tier"] || headers["X-YurRouter-Tier"] || "").toLowerCase();
   const headerPower = Number(headers["x-yurrouter-power"] || headers["X-YurRouter-Power"]);
@@ -209,7 +232,7 @@ export async function classifySmartRequest({ body, sessionId = null, headers = {
     const caps = await resolveCapabilities(provider, model);
     return new Set([...caps.keys()]);
   };
-  const { groups, skippedUnhealthy, skippedMasking, skippedExcluded, excludedFailOpen, total } = await buildTierGroups({
+  const { groups, skippedUnhealthy, skippedMasking, skippedExcluded, excludedFailOpen, offlineOnly, subscriptionFirstApplied, total } = await buildTierGroups({
     startTier: tier,
     requiredCaps: requiredCaps.filter((c) => c !== "chat"),
     req: constraints,
@@ -233,6 +256,13 @@ export async function classifySmartRequest({ body, sessionId = null, headers = {
   // dipakai bila tidak ada alternatif (sudah ditangani fail-open di ladder).
   if (skippedMasking?.length) {
     reasons.push(`lewati model PALSU (masking): ${skippedMasking.slice(0, 5).join(", ")}${skippedMasking.length > 5 ? ` (+${skippedMasking.length - 5})` : ""}`);
+  }
+  // Fase C (item 25): preset offline + subscription-first.
+  if (offlineOnly) {
+    reasons.push("offline: hanya model lokal (preset offline)");
+  }
+  if (subscriptionFirstApplied) {
+    reasons.push("subscription-first: model dari provider langganan (OAuth aktif) didahulukan");
   }
   if (!total) reasons.push("tidak ada kandidat di tangga — fallback ke model yang diminta gagal, kembalikan 503");
   return {

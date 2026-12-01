@@ -25,6 +25,7 @@ import { isRoutable, isMaskingBlocked } from "./modelHealth.js";
 import { getRoutingConfig } from "./routingConfig.js";
 import { tierOfPower } from "./scorer.js";
 import REGISTRY from "open-sse/providers/registry/index.js";
+import { isLocalProvider } from "./providerMetadata.js";
 
 // Alias provider -> id kanonik (registry): "ag" -> "antigravity", dst.
 const ALIAS_TO_ID = new Map();
@@ -33,6 +34,12 @@ for (const entry of REGISTRY || []) {
   for (const a of entry.aliases || []) ALIAS_TO_ID.set(a, entry.id);
   ALIAS_TO_ID.set(entry.id, entry.id);
 }
+
+// Provider lokal (self-hosted, baseUrl loopback — Fase C item 25):
+// ollama-local, dsb. Dipakai filter offlineOnly di buildTierGroups.
+const LOCAL_PROVIDERS = new Set(
+  (REGISTRY || []).filter((e) => { try { return isLocalProvider(e); } catch { return false; } }).map((e) => e.id)
+);
 
 function canonicalProviderId(provider, nodePrefixMap) {
   if (!provider) return provider;
@@ -277,11 +284,35 @@ export async function buildTierGroups({
   const skippedMasking = [];
   const skippedExcluded = [];
   let excludedFailOpenAll = false;
+  let subscriptionFirstApplied = false;
+  // Fase C (item 25): subscription-first — provider langganan = yang
+  // punya koneksi OAuth AKTIF (pemilik login — umumnya langganan
+  // berbayar, mis. Antigravity/Claude/Gemini CLI). Hanya dimuat bila
+  // flag menyala.
+  let subscriptionProviders = null;
+  if (cfg.subscriptionFirstEnabled) {
+    try {
+      const { getProviderConnections } = await import("@/lib/db/index.js");
+      const conns = await getProviderConnections({ isActive: true });
+      subscriptionProviders = new Set(
+        (conns || []).filter((c) => c.authType === "oauth").map((c) => canonicalProviderId(c.provider))
+      );
+    } catch { subscriptionProviders = new Set(); }
+  }
   const needCaps = (requiredCaps || []).map((c) => String(c).toLowerCase());
 
   for (let ti = startIdx; ti < order.length; ti++) {
     const tier = order[ti];
     let pool = all.filter((e) => e.tier === tier);
+    // Fase C (item 25): preset offline — hanya model lokal/node. Filter
+    // di sini (SEBELUM fail-open) supaya fail-open tidak membangkitkan
+    // model cloud. Tingkat yang kosong dilewati; bila semua kosong,
+    // total 0 → classifySmartRequest mengembalikan 503 "tidak ada model
+    // lokal" (bukan fail-open ke cloud).
+    if (cfg.offlineOnly) {
+      pool = pool.filter((e) => LOCAL_PROVIDERS.has(canonicalProviderId(e.providerCanon || e.provider)));
+      if (!pool.length) continue;
+    }
     if (keyMaxPower !== null && keyMaxPower !== undefined) {
       pool = pool.filter((e) => e.power <= keyMaxPower);
     }
@@ -362,10 +393,23 @@ export async function buildTierGroups({
         } catch { /* gagal urut ulang = pakai termurah */ }
       }
     }
+    // Fase C (item 25): subscription-first — dalam tiap tingkat, model
+    // dari provider langganan (OAuth aktif) didahulukan, urutan relatif
+    // di dalam masing-masing kelompok dipertahankan (partisi stabil).
+    if (subscriptionProviders && subscriptionProviders.size) {
+      const isSub = (e) => subscriptionProviders.has(canonicalProviderId(e.providerCanon || e.provider));
+      const subs = orderedEntries.filter(isSub);
+      if (subs.length && subs.length < orderedEntries.length) {
+        const before = orderedEntries.map((e) => e.modelStr).join(",");
+        const rest = orderedEntries.filter((e) => !isSub(e));
+        orderedEntries = [...subs, ...rest];
+        if (orderedEntries.map((e) => e.modelStr).join(",") !== before) subscriptionFirstApplied = true;
+      }
+    }
     const ordered = orderedEntries.map((e) => e.modelStr);
     if (ordered.length) groups.push({ tier, models: ordered });
   }
-  return { groups, skippedUnhealthy, skippedMasking, skippedExcluded, excludedFailOpen: excludedFailOpenAll, total: groups.reduce((n, g) => n + g.models.length, 0) };
+  return { groups, skippedUnhealthy, skippedMasking, skippedExcluded, excludedFailOpen: excludedFailOpenAll, offlineOnly: !!cfg.offlineOnly, subscriptionFirstApplied, total: groups.reduce((n, g) => n + g.models.length, 0) };
 }
 
 /** Daftar tangga untuk dashboard: entri + status kesehatan + harga. */

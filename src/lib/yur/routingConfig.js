@@ -125,6 +125,18 @@ export const DEFAULT_CONFIG = {
   // excludedFromAuto (mis. Antigravity — satu-satunya koneksi yang jalan
   // di preview ini). Anggota combo TIDAK terpengaruh (pemilik memilih).
   allowExcludedFromAuto: false,
+  // ── YurRouter Fase C (item 25) — varian auto-routing + intent ──────
+  // Preset menulis routing:config YANG SAMA (lihat routingPresets.js) —
+  // bukan sistem config kedua. Master flag default MATI: sebelum
+  // pemilik menyalakan, preset/intent/subscription-first tidak jalan.
+  routingPreset: "smart",
+  routingVariantsEnabled: false,
+  intentClassifierEnabled: false,
+  subscriptionFirstEnabled: false,
+  // Offline (preset offline): hanya model lokal/node di tangga. Tanpa
+  // provider lokal yang terhubung, auto/smart mengembalikan 503 (tanpa
+  // fail-open ke cloud — itu gunanya offline).
+  offlineOnly: false,
   // ── YurRouter Fase 8 ───────────────────────────────────────────────────
   // Penilai zona abu-abu: panggil model kecil termurah bila skor aturan
   // dalam ±judgeGrayHalfWidth dari ambang. Hasil di-cache per hash fitur

@@ -16,6 +16,17 @@ const TIER_META = {
   heavy: { label: "Berat", variant: "error" },
 };
 
+// Cerminan metadata preset (src/lib/yur/routingPresets.js) untuk
+// client component — label/deskripsi saja, logika tetap di server.
+const PRESET_META = [
+  { id: "smart", label: "Smart — seimbang", description: "Ambang bawaan, tangga smart-ladder, judge aktif." },
+  { id: "lkgp", label: "LKGP — riwayat & performa", description: "Model dipilih dari rekam jejak (successRate + p95), langganan didahulukan." },
+  { id: "coding", label: "Coding — tugas kode", description: "Ambang diturunkan, keyword kode ditambahkan, capability min. 7." },
+  { id: "fast", label: "Fast — kecepatan", description: "Bertahan di ringan, p95 terendah dulu, tanpa judge." },
+  { id: "cheap", label: "Cheap — hemat", description: "Termurah dulu, budget per request $0,10." },
+  { id: "offline", label: "Offline — hanya model lokal", description: "Hanya model lokal/node; tanpa provider lokal → auto/smart 503." },
+];
+
 // Cerminan metadata registry strategi (src/lib/yur/strategies.js) untuk
 // client component — label/deskripsi saja, logika tetap di server.
 const STRATEGY_META = [
@@ -112,8 +123,24 @@ export default function RoutingPage() {
     }
   }
 
-  async function applyAutoTune() {
-    setAutoTuneLoading(true);
+  // Fase C (item 25): terapkan preset auto-routing.
+  async function applyPreset(name) {
+    setSaving(true);
+    setNotice(null);
+    try {
+      const res = await fetch("/api/yur/routing/preset", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ preset: name }) });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || "gagal menerapkan preset");
+      setConfig(data.config);
+      setNotice(`Preset ${name} diterapkan — ambang, strategi, judge, dan budget ikut berubah.`);
+    } catch (e) {
+      setError(e?.message || String(e));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function applyAutoTune() {    setAutoTuneLoading(true);
     setNotice(null);
     try {
       const res = await fetch("/api/yur/routing/autotune", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ apply: true }) });
@@ -454,6 +481,42 @@ export default function RoutingPage() {
                 Provider bertanda excludedFromAuto (ToS berisiko) tidak pernah dipilih otomatis kecuali kotak di atas dicentang — anggota combo yang
                 pemilik pilih sendiri tidak terpengaruh. Strategi kuota (reset-aware, expiry-first, quota-weighted) + p2c hanya berlaku untuk combo;
                 di jalur smart hanya cost-optimized, least-used, dan headroom yang dipakai.
+              </p>
+              <div style={{ marginTop: 8 }}>
+                <Button disabled={saving} onClick={() => saveConfig(config)}>Simpan konfigurasi</Button>
+              </div>
+            </div>
+            <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12 }}>
+              <b style={{ fontSize: 14 }}>Preset auto-routing (Fase C item 25)</b>
+              <p style={{ margin: "8px 0", fontSize: 13, color: "var(--text-secondary)" }}>
+                Satu preset = satu bundel nilai konfigurasi yang sama (ambang, strategi smart, judge, budget) — bukan sistem kedua. Menerapkan
+                preset menimpa nilai-nilai itu; pemilik tetap bisa mengubah tiap nilai manual sesudahnya. Preset aktif: <b>{config.routingPreset || "smart"}</b>.
+              </p>
+              <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center" }}>
+                <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                  <input type="checkbox" checked={!!config.routingVariantsEnabled} onChange={(e) => setConfig({ ...config, routingVariantsEnabled: e.target.checked })} />
+                  Varian auto-routing aktif (master — mati = preset, intent, dan subscription-first tidak jalan)
+                </label>
+                <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                  <input type="checkbox" checked={!!config.intentClassifierEnabled} onChange={(e) => setConfig({ ...config, intentClassifierEnabled: e.target.checked })} />
+                  Intent classifier (tebak maksud request sebelum memilih tingkat)
+                </label>
+                <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                  <input type="checkbox" checked={!!config.subscriptionFirstEnabled} onChange={(e) => setConfig({ ...config, subscriptionFirstEnabled: e.target.checked })} />
+                  Subscription-first (model langganan/OAuth didahulukan di tiap tingkat)
+                </label>
+              </div>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10 }}>
+                {PRESET_META.map((p) => (
+                  <Button key={p.id} disabled={saving || !config.routingVariantsEnabled} onClick={() => applyPreset(p.id)}>
+                    {p.label}{config.routingPreset === p.id ? " ✓" : ""}
+                  </Button>
+                ))}
+              </div>
+              <p style={{ margin: "8px 0 0", fontSize: 13, color: "var(--text-secondary)" }}>
+                {PRESET_META.find((p) => p.id === (config.routingPreset || "smart"))?.description || ""}
+                {config.offlineOnly ? " Perhatian: mode offline aktif — hanya model lokal/node yang dipakai; tanpa provider lokal yang terhubung, auto/smart mengembalikan 503." : ""}
+                {" "}Nyalakan dulu master di atas sebelum memilih preset; perubahan toggle di atas disimpan lewat tombol di bawah.
               </p>
               <div style={{ marginTop: 8 }}>
                 <Button disabled={saving} onClick={() => saveConfig(config)}>Simpan konfigurasi</Button>
