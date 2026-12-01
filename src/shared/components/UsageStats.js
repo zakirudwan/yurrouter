@@ -2,11 +2,12 @@
 
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
-import { FREE_PROVIDERS, AI_PROVIDERS } from "@/shared/constants/providers";
+import useProviderStore from "@/store/providerStore";
 
-// Keep providers without serviceKinds (default LLM) or with "llm" in serviceKinds
-function isLLMProvider(id) {
-  const p = AI_PROVIDERS[id];
+// Keep providers without serviceKinds (default LLM) or with "llm" in serviceKinds.
+// byId is the slim catalog map (fetched, not bundled) — see providerStore.
+function isLLMProvider(byId, id) {
+  const p = byId[id];
   if (!p?.serviceKinds) return true;
   return p.serviceKinds.includes("llm");
 }
@@ -224,36 +225,57 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
 
   // Fetch connected providers once, deduplicate by provider type
   // Always include noAuth free providers (e.g. opencode) regardless of connections
+  const fetchCatalog = useProviderStore((state) => state.fetchCatalog);
   useEffect(() => {
-    Promise.all([
-      fetch("/api/providers").then((r) => r.ok ? r.json() : null),
-      fetch("/api/provider-nodes").then((r) => r.ok ? r.json() : null),
-    ])
-      .then(([d, nodesData]) => {
-        // Build node name lookup for custom providers
-        const nodeNameMap = {};
-        for (const node of (nodesData?.nodes || [])) {
-          nodeNameMap[node.id] = node.name;
-        }
-        const seen = new Set();
-        const unique = (d?.connections || []).filter((c) => {
+    let cancelled = false;
+    (async () => {
+      // Slim catalog first (shared store cache): provider names/flags for
+      // the filter below. Perf: replaces the bundled AI_PROVIDERS registry.
+      await fetchCatalog();
+      if (cancelled) return;
+      const byId = {};
+      for (const p of useProviderStore.getState().catalog) byId[p.id] = p;
+      const [d, nodesData] = await Promise.all([
+        fetch("/api/providers").then((r) => (r.ok ? r.json() : null)),
+        fetch("/api/provider-nodes").then((r) => (r.ok ? r.json() : null)),
+      ]);
+      if (cancelled) return;
+      // Build node name lookup for custom providers
+      const nodeNameMap = {};
+      for (const node of nodesData?.nodes || []) {
+        nodeNameMap[node.id] = node.name;
+      }
+      const seen = new Set();
+      const unique = (d?.connections || [])
+        .filter((c) => {
           if (c.isActive === false) return false;
-          if (!isLLMProvider(c.provider)) return false;
-          if (AI_PROVIDERS[c.provider]?.hidden) return false;
+          if (!isLLMProvider(byId, c.provider)) return false;
+          if (byId[c.provider]?.hidden) return false;
           if (seen.has(c.provider)) return false;
           seen.add(c.provider);
           return true;
-        }).map((c) => ({
+        })
+        .map((c) => ({
           ...c,
           nodeName: nodeNameMap[c.provider] || null,
         }));
-        const noAuthProviders = Object.values(FREE_PROVIDERS)
-          .filter((p) => p.noAuth && !p.hidden && !seen.has(p.id) && isLLMProvider(p.id))
-          .map((p) => ({ provider: p.id, name: p.name }));
-        setProviders([...unique, ...noAuthProviders]);
-      })
-      .catch(() => {});
-  }, []);
+      const noAuthProviders = useProviderStore
+        .getState()
+        .catalog.filter(
+          (p) =>
+            p.category === "free" &&
+            p.noAuth &&
+            !p.hidden &&
+            !seen.has(p.id) &&
+            isLLMProvider(byId, p.id),
+        )
+        .map((p) => ({ provider: p.id, name: p.name }));
+      setProviders([...unique, ...noAuthProviders]);
+    })().catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [fetchCatalog]);
 
   // Fetch filtered stats via REST when period changes
   useEffect(() => {

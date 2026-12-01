@@ -6,8 +6,7 @@ import {
   getProviderNodes,
   getProxyPoolById,
 } from "@/models";
-import { APIKEY_PROVIDERS } from "@/shared/constants/config";
-import { AI_PROVIDERS, FREE_TIER_PROVIDERS, WEB_COOKIE_PROVIDERS, isOpenAICompatibleProvider, isAnthropicCompatibleProvider, isCustomEmbeddingProvider } from "@/shared/constants/providers";
+import { APIKEY_PROVIDERS, AI_PROVIDERS, FREE_TIER_PROVIDERS, WEB_COOKIE_PROVIDERS, getProviderCatalog, isOpenAICompatibleProvider, isAnthropicCompatibleProvider, isCustomEmbeddingProvider } from "@/shared/constants/providers";
 import { normalizeProviderId, normalizeProviderSpecificData } from "@/lib/providerNormalization";
 import { toProviderConnectionResponse } from "@/lib/providerConnectionResponse";
 
@@ -48,8 +47,12 @@ async function normalizeProxyPoolId(proxyPoolId) {
 }
 
 // GET /api/providers - List all connections
-export async function GET() {
+// ?catalog=1 also includes the slim provider catalog (display metadata +
+// flags, ~70KB) so dashboard pages can render the provider list without
+// bundling the 1.4MB open-sse registry into client JS (perf, 1 Des 2026).
+export async function GET(request) {
   try {
+    const withCatalog = new URL(request.url).searchParams.get("catalog") === "1";
     const connections = await getProviderConnections();
 
     // Build nodeNameMap for compatible providers (id → name)
@@ -73,7 +76,10 @@ export async function GET() {
       };
     });
 
-    return NextResponse.json({ connections: safeConnections });
+    return NextResponse.json({
+      connections: safeConnections,
+      ...(withCatalog ? { catalog: getProviderCatalog() } : {}),
+    });
   } catch (error) {
     console.log("Error fetching providers:", error);
     return NextResponse.json({ error: "Failed to fetch providers" }, { status: 500 });

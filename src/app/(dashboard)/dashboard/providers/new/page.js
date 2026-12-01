@@ -1,15 +1,15 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { Card, Button, Input, Select, Toggle } from "@/shared/components";
-import { AI_PROVIDERS, AUTH_METHODS } from "@/shared/constants/config";
-
-const providerOptions = Object.values(AI_PROVIDERS).map((p) => ({
-  value: p.id,
-  label: p.name,
-}));
+import Card from "@/shared/components/Card";
+import Button from "@/shared/components/Button";
+import Input from "@/shared/components/Input";
+import Select from "@/shared/components/Select";
+import Toggle from "@/shared/components/Toggle";
+import useProviderStore from "@/store/providerStore";
+import { AUTH_METHODS } from "@/shared/constants/providerMeta";
 
 const authMethodOptions = Object.values(AUTH_METHODS).map((m) => ({
   value: m.id,
@@ -18,6 +18,23 @@ const authMethodOptions = Object.values(AUTH_METHODS).map((m) => ({
 
 export default function NewProviderPage() {
   const router = useRouter();
+  // Provider options come from the slim catalog (fetched, not bundled) —
+  // perf (1 Des 2026): this page used to import the whole registry.
+  const catalog = useProviderStore((state) => state.catalog);
+  const fetchCatalog = useProviderStore((state) => state.fetchCatalog);
+  const providerOptions = useMemo(
+    () => catalog.map((p) => ({ value: p.id, label: p.name })),
+    [catalog],
+  );
+  const catalogById = useMemo(() => {
+    const map = {};
+    for (const p of catalog) map[p.id] = p;
+    return map;
+  }, [catalog]);
+
+  useEffect(() => {
+    fetchCatalog();
+  }, [fetchCatalog]);
   const [loading, setLoading] = useState(false);
   const [formData, setFormData] = useState({
     provider: "",
@@ -70,7 +87,7 @@ export default function NewProviderPage() {
     }
   };
 
-  const selectedProvider = AI_PROVIDERS[formData.provider];
+  const selectedProvider = catalogById[formData.provider];
 
   return (
     <div className="max-w-2xl mx-auto">

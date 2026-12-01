@@ -1,6 +1,6 @@
 "use client";
 
-import { CAPACITY_META } from "@/shared/constants/models";
+import { CAPACITY_META } from "@/shared/constants/providerMeta";
 import Tooltip from "./Tooltip";
 
 // Render small icon badges for a model's capabilities (only those set true).

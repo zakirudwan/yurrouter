@@ -39,12 +39,10 @@ export const AI_MODELS = Object.entries(MODELS).flatMap(([alias, models]) =>
 
 export const getModelKind = (m, fallback = null) => m?.kind || m?.type || fallback;
 
-// Capacity metadata for UI badges — icon + label + color per capability.
-export const CAPACITY_META = {
-  vision: { icon: "visibility", label: "Vision", desc: "Supports image input", color: "text-blue-500" },
-  // search: temporarily hidden (feature not wired yet)
-  reasoning: { icon: "neurology", label: "Reasoning", desc: "Supports reasoning / thinking", color: "text-amber-500" },
-};
+// CAPACITY_META lives in providerMeta.js now (registry-free): CapacityBadges
+// used to import it from here, which dragged the whole model catalog +
+// registry into every page that touched the components barrel.
+export { CAPACITY_META } from "./providerMeta.js";
 
 // Realtime STT transport markers accepted on custom models — single source of
 // truth across layers: the API whitelist (src/app/api/models/custom/route.js

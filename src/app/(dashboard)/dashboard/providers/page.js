@@ -1,24 +1,19 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import PropTypes from "prop-types";
-import {
-  Card,
-  CardSkeleton,
-  Badge,
-  Button,
-  Toggle,
-} from "@/shared/components";
+import Card from "@/shared/components/Card";
+import { CardSkeleton } from "@/shared/components/Loading";
+import Badge from "@/shared/components/Badge";
+import Button from "@/shared/components/Button";
+import Toggle from "@/shared/components/Toggle";
 import ProviderIcon from "@/shared/components/ProviderIcon";
 import { getProviderIconSrc } from "@/shared/utils/providerIcon";
-import { OAUTH_PROVIDERS, APIKEY_PROVIDERS } from "@/shared/constants/config";
+import useProviderStore from "@/store/providerStore";
 import {
-  FREE_PROVIDERS,
-  FREE_TIER_PROVIDERS,
-  WEB_COOKIE_PROVIDERS,
   OPENAI_COMPATIBLE_PREFIX,
   ANTHROPIC_COMPATIBLE_PREFIX,
-} from "@/shared/constants/providers";
+} from "@/shared/constants/providerMeta";
 import Link from "next/link";
 import { getErrorCode, getRelativeTime } from "@/shared/utils";
 import { useNotificationStore } from "@/store/notificationStore";
@@ -111,6 +106,28 @@ export default function ProvidersPage() {
   const searchQuery = useHeaderSearchStore((s) => s.query);
   const registerSearch = useHeaderSearchStore((s) => s.register);
   const unregisterSearch = useHeaderSearchStore((s) => s.unregister);
+  const catalog = useProviderStore((state) => state.catalog);
+  const fetchCatalog = useProviderStore((state) => state.fetchCatalog);
+
+  // Category maps built from the fetched slim catalog (GET
+  // /api/providers?catalog=1). Perf (1 Des 2026): these used to come from
+  // the bundled registry constants (FREE_PROVIDERS, OAUTH_PROVIDERS, ...),
+  // which dragged the whole 1.4MB open-sse registry into the client
+  // bundle. Same shape ({ [id]: entry }) so the derivations below are
+  // unchanged; empty until the catalog loads (covered by `loading`).
+  const { OAUTH_PROVIDERS, FREE_PROVIDERS, FREE_TIER_PROVIDERS, APIKEY_PROVIDERS, WEB_COOKIE_PROVIDERS } = useMemo(() => {
+    const maps = { oauth: {}, free: {}, freeTier: {}, apikey: {}, webCookie: {} };
+    for (const p of catalog) {
+      if (maps[p.category]) maps[p.category][p.id] = p;
+    }
+    return {
+      OAUTH_PROVIDERS: maps.oauth,
+      FREE_PROVIDERS: maps.free,
+      FREE_TIER_PROVIDERS: maps.freeTier,
+      APIKEY_PROVIDERS: maps.apikey,
+      WEB_COOKIE_PROVIDERS: maps.webCookie,
+    };
+  }, [catalog]);
 
   useEffect(() => {
     registerSearch("Search providers...");
@@ -155,6 +172,7 @@ export default function ProvidersPage() {
         const [connectionsRes, nodesRes] = await Promise.all([
           fetch("/api/providers"),
           fetch("/api/provider-nodes"),
+          fetchCatalog(),
         ]);
         const connectionsData = await connectionsRes.json();
         const nodesData = await nodesRes.json();
@@ -168,7 +186,7 @@ export default function ProvidersPage() {
       }
     };
     fetchData();
-  }, []);
+  }, [fetchCatalog]);
 
   const getProviderStats = (providerId, authType) => {
     const authTypes = Array.isArray(authType) ? authType : [authType];

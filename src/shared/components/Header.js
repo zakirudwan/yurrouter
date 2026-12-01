@@ -9,8 +9,8 @@ import HeaderMenu from "@/shared/components/HeaderMenu";
 import HeaderLanguage from "@/shared/components/HeaderLanguage";
 import ThemeToggle from "@/shared/components/ThemeToggle";
 import { useHeaderSearchStore } from "@/store/headerSearchStore";
-import { OAUTH_PROVIDERS, APIKEY_PROVIDERS } from "@/shared/constants/config";
-import { MEDIA_PROVIDER_KINDS, AI_PROVIDERS } from "@/shared/constants/providers";
+import useProviderStore from "@/store/providerStore";
+import { MEDIA_PROVIDER_KINDS } from "@/shared/constants/providerMeta";
 import { getProviderIconSrc } from "@/shared/utils/providerIcon";
 import { translate } from "@/i18n/runtime";
 
@@ -31,7 +31,7 @@ function getAreaClass(pathname) {
   return hit ? hit[1] : "";
 }
 
-const getPageInfo = (pathname) => {
+const getPageInfo = (pathname, byId = {}) => {
   if (!pathname) return { title: "", description: "", breadcrumbs: [] };
 
   // Media provider detail: /dashboard/media-providers/[kind]/[id]
@@ -40,7 +40,7 @@ const getPageInfo = (pathname) => {
     const kindId = mediaDetailMatch[1];
     const providerId = mediaDetailMatch[2];
     const kindConfig = MEDIA_PROVIDER_KINDS.find((k) => k.id === kindId);
-    const provider = AI_PROVIDERS[providerId];
+    const provider = byId[providerId];
     return {
       title: provider?.name || providerId,
       description: "",
@@ -69,8 +69,13 @@ const getPageInfo = (pathname) => {
   const providerMatch = pathname.match(/\/providers\/([^/]+)$/);
   if (providerMatch) {
     const providerId = providerMatch[1];
+    // Same as before: only oauth/apikey providers get a named title here
+    // (byId covers every category, so keep the category guard).
+    const candidate = byId[providerId];
     const providerInfo =
-      OAUTH_PROVIDERS[providerId] || APIKEY_PROVIDERS[providerId];
+      candidate && (candidate.category === "oauth" || candidate.category === "apikey")
+        ? candidate
+        : null;
     if (providerInfo) {
       return {
         title: providerInfo.name,
@@ -214,8 +219,27 @@ export default function Header({ onMenuClick, showMenuButton = true }) {
   const [displayName, setDisplayName] = useState("");
   const [loginMethod, setLoginMethod] = useState("");
 
+  // Slim provider catalog (fetched once, shared via providerStore) for the
+  // page title/breadcrumb. Perf: Header used to import the whole registry
+  // (AI_PROVIDERS) just for a name lookup. Until it loads, titles fall
+  // back to the provider id (same fallback as before).
+  const catalog = useProviderStore((state) => state.catalog);
+  const fetchCatalog = useProviderStore((state) => state.fetchCatalog);
+  const catalogById = useMemo(() => {
+    const map = {};
+    for (const p of catalog) map[p.id] = p;
+    return map;
+  }, [catalog]);
+
+  useEffect(() => {
+    fetchCatalog();
+  }, [fetchCatalog]);
+
   // Memoize page info to prevent unnecessary recalculations
-  const pageInfo = useMemo(() => getPageInfo(pathname), [pathname]);
+  const pageInfo = useMemo(
+    () => getPageInfo(pathname, catalogById),
+    [pathname, catalogById],
+  );
   const { title, description, icon, breadcrumbs } = pageInfo;
 
   useEffect(() => {

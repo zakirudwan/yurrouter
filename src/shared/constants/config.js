@@ -97,18 +97,9 @@ export const QUOTA_AUTOPING_CONFIG = {
   },
 };
 
-// Re-export from providers.js for backward compatibility
-export {
-  FREE_PROVIDERS,
-  OAUTH_PROVIDERS,
-  APIKEY_PROVIDERS,
-  WEB_COOKIE_PROVIDERS,
-  AI_PROVIDERS,
-  AUTH_METHODS,
-} from "./providers.js";
-
-// Re-export from models.js for backward compatibility
-export {
-  PROVIDER_MODELS,
-  AI_MODELS,
-} from "./models.js";
+// NOTE (perf, 1 Des 2026): this file used to re-export the provider/model
+// registries from providers.js/models.js "for backward compatibility".
+// That made EVERY importer of config.js (even just APP_CONFIG on the login
+// page) bundle the whole 1.4MB open-sse registry. Removed — import the
+// registries from their own modules (server routes) or use the slim
+// catalog via GET /api/providers?catalog=1 (dashboard pages).
