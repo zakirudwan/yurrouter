@@ -7,7 +7,19 @@ import { getCapabilitiesForModel } from "open-sse/providers/capabilities.js";
 import { getThinkingLevels } from "open-sse/providers/thinkingLevels.js";
 
 // GET /api/models - Get models with aliases
+// Perf: building the 1,808-model list (capability lookup per model) costs
+// ~1.8s on every request. The catalog only changes when aliases, disabled
+// models or custom models change, so cache the assembled list briefly (30s)
+// and invalidate on PUT below. Client useModelCaps caches it indefinitely
+// anyway, so a 30s server staleness window is invisible in practice.
+let cachedModels = null;
+let cachedAt = 0;
+const CACHE_TTL_MS = 30_000;
+
 export async function GET() {
+  if (cachedModels && Date.now() - cachedAt < CACHE_TTL_MS) {
+    return NextResponse.json({ models: cachedModels });
+  }
   try {
     const modelAliases = await getModelAliases();
     const disabled = await getDisabledModels();
@@ -82,6 +94,8 @@ export async function GET() {
       });
     }
 
+    cachedModels = models;
+    cachedAt = Date.now();
     return NextResponse.json({ models });
   } catch (error) {
     console.log("Error fetching models:", error);
@@ -112,6 +126,7 @@ export async function PUT(request) {
 
     // Update alias
     await setModelAlias(model, alias);
+    cachedModels = null;
 
     return NextResponse.json({ success: true, model, alias });
   } catch (error) {

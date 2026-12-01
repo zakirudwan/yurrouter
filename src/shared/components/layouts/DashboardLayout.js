@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { usePathname } from "next/navigation";
 import { useNotificationStore } from "@/store/notificationStore";
 import Sidebar from "../Sidebar";
@@ -38,23 +38,12 @@ export default function DashboardLayout({ children }) {
   const notifications = useNotificationStore((state) => state.notifications);
   const removeNotification = useNotificationStore((state) => state.removeNotification);
 
-  // Preload heavy usage charts in background when browser is idle
-  useEffect(() => {
-    const preload = () => {
-      import("@/shared/components/UsageStats").catch(() => {});
-      import("@/app/(dashboard)/dashboard/usage/components/UsageChart").catch(() => {});
-      import("@/app/(dashboard)/dashboard/usage/components/ProviderBarChart").catch(() => {});
-      import("@/app/(dashboard)/dashboard/usage/components/TopModelsChart").catch(() => {});
-    };
-    if (typeof window !== "undefined") {
-      if ("requestIdleCallback" in window) {
-        const id = window.requestIdleCallback(preload, { timeout: 4000 });
-        return () => window.cancelIdleCallback(id);
-      }
-      const timer = setTimeout(preload, 2500);
-      return () => clearTimeout(timer);
-    }
-  }, []);
+  // NOTE (perf, 1 Des 2026): dulu layout ini mem-preload UsageStats +
+  // 3 chart berat (UsageChart, ProviderBarChart, TopModelsChart) saat
+  // browser idle / 2,5 dtk setelah tiap halaman dibuka. Di HP itu malah
+  // bikin semua halaman terasa ngeleg — CPU HP dipakai download + parse
+  // chart padahal user belum tentu buka halaman Usage. Chart dimuat
+  // on-demand saat halaman Usage dibuka (sekali, ~1 dtk) — jauh lebih ringan.
 
   return (
     <div className="flex h-screen w-full overflow-hidden bg-bg">
