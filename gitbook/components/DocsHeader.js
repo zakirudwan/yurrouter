@@ -8,12 +8,35 @@ import { ExternalLink, Menu, X } from "lucide-react";
 import DocsSidebar from "./DocsSidebar";
 import LanguageSwitcher from "./LanguageSwitcher";
 
+// YurRouter Y mark (blue #2F6BFF) — same shape as the app logo.
+function YLogo({ className = "h-7 w-7" }) {
+  return (
+    <svg viewBox="0 0 64 64" fill="none" className={className} aria-hidden="true">
+      <path d="M15 15 L32 33" stroke="#2F6BFF" strokeWidth="7" strokeLinecap="round" />
+      <path d="M49 15 L32 33" stroke="#2F6BFF" strokeWidth="7" strokeLinecap="round" />
+      <path d="M32 33 L32 49" stroke="#2F6BFF" strokeWidth="7" strokeLinecap="round" />
+      <circle cx="15" cy="15" r="6" fill="#2F6BFF" />
+      <circle cx="49" cy="15" r="6" fill="#2F6BFF" />
+      <circle cx="32" cy="49" r="6" fill="#2F6BFF" />
+      <circle cx="32" cy="33" r="4.6" fill="#2F6BFF" />
+    </svg>
+  );
+}
+
 export default function DocsHeader({ lang = DEFAULT_LANG }) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   return (
     <>
       <header className="sticky top-0 z-50 w-full border-b bg-white/80 backdrop-blur-sm border-gray-200">
+        {/* YurRouter 5-color brand strip */}
+        <div className="flex h-1 w-full" aria-hidden="true">
+          <div className="flex-1 bg-[#FFA8C5]" />
+          <div className="flex-1 bg-[#C4B5FD]" />
+          <div className="flex-1 bg-[#7ED3A6]" />
+          <div className="flex-1 bg-[#FFB59E]" />
+          <div className="flex-1 bg-[#FFD166]" />
+        </div>
         <div className=" mx-auto px-4 h-16 flex items-center justify-between">
           {/* Mobile menu button */}
           <button
@@ -26,8 +49,8 @@ export default function DocsHeader({ lang = DEFAULT_LANG }) {
 
           {/* Logo */}
           <Link href={`/${lang}`} className="flex items-center gap-2 font-bold text-2xl text-black hover:opacity-80 transition-opacity">
-            <span>Y</span>
-            <span className="text-[#E68A6E]">{DOCS_CONFIG.logo} Docs</span>
+            <YLogo className="h-7 w-7 shrink-0" />
+            <span>{DOCS_CONFIG.logo} <span className="text-[#2F6BFF]">Docs</span></span>
           </Link>
 
           {/* Right side */}
@@ -39,7 +62,7 @@ export default function DocsHeader({ lang = DEFAULT_LANG }) {
               href={DOCS_CONFIG.appUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="flex items-center gap-2 px-3 sm:px-4 py-2 bg-[#E68A6E] text-white rounded-lg font-medium hover:bg-[#d67a5e] transition-colors text-sm"
+              className="flex items-center gap-2 px-3 sm:px-4 py-2 bg-[#2F6BFF] text-white rounded-lg font-medium hover:bg-[#2456D6] transition-colors text-sm"
             >
               <span className="hidden sm:inline">{t(lang, "goToApp")}</span>
               <ExternalLink className="w-4 h-4" />
@@ -58,8 +81,9 @@ export default function DocsHeader({ lang = DEFAULT_LANG }) {
           
           <div className="mobile-menu-drawer lg:hidden">
             <div className="flex items-center justify-between p-4 border-b border-gray-200">
-              <span className="font-bold text-lg text-black">
-                <span className="text-[#E68A6E]">Y</span>{DOCS_CONFIG.logo} Docs
+              <span className="font-bold text-lg text-black flex items-center gap-2">
+                <YLogo className="h-5 w-5 shrink-0" />
+                <span>{DOCS_CONFIG.logo} <span className="text-[#2F6BFF]">Docs</span></span>
               </span>
               <button
                 onClick={() => setMobileMenuOpen(false)}

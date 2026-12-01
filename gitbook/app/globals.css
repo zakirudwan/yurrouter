@@ -30,7 +30,7 @@ body {
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #E68A6E;
+  background: #2F6BFF;
 }
 
 /* Code highlighting */
@@ -50,7 +50,7 @@ code {
 /* Inline code */
 :not(pre) > code {
   background: #F1F5F9;
-  color: #E68A6E;
+  color: #2F6BFF;
   padding: 0.125rem 0.375rem;
   border-radius: 4px;
   font-size: 0.875em;
@@ -60,7 +60,7 @@ code {
 .markdown-content h1 {
   font-size: 2.5rem;
   font-weight: 800;
-  color: #E68A6E;
+  color: #2F6BFF;
   /* margin-top: 2rem; */
   margin-bottom: 1rem;
   line-height: 1.2;
@@ -115,7 +115,7 @@ code {
 }
 
 .markdown-content a {
-  color: #E68A6E;
+  color: #2F6BFF;
   text-decoration: underline;
   transition: opacity 0.2s;
 }
@@ -125,7 +125,7 @@ code {
 }
 
 .markdown-content blockquote {
-  border-left: 4px solid #E68A6E;
+  border-left: 4px solid #2F6BFF;
   padding-left: 1rem;
   margin: 1rem 0;
   font-style: italic;

@@ -79,7 +79,7 @@ export default function DocsSidebar({ isMobile = false, onClose, lang = DEFAULT_
             <div key={section.key}>
               <button
                 onClick={() => toggleSection(sectionIndex)}
-                className="flex items-center justify-between w-full text-sm font-semibold text-gray-900 mb-2 hover:text-[#E68A6E] transition-colors"
+                className="flex items-center justify-between w-full text-sm font-semibold text-gray-900 mb-2 hover:text-[#2F6BFF] transition-colors"
               >
                 <span className="flex items-center gap-2">
                   <SectionIcon className="w-4 h-4" />
@@ -104,7 +104,7 @@ export default function DocsSidebar({ isMobile = false, onClose, lang = DEFAULT_
                           onClick={handleLinkClick}
                           className={`flex items-center gap-2 px-3 py-2 text-sm rounded-lg transition-colors ${
                             isActive(item.slug)
-                              ? "bg-[#E68A6E]/10 text-[#E68A6E] font-medium"
+                              ? "bg-[#2F6BFF]/10 text-[#2F6BFF] font-medium"
                               : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"
                           }`}
                         >
