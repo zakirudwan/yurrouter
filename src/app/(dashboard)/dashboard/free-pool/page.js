@@ -9,6 +9,7 @@
 "use client";
 
 import { useState, useEffect, useCallback, useMemo } from "react";
+import Link from "next/link";
 import { Card, Button, Modal, Input, Select, ConfirmModal, Badge } from "@/shared/components";
 import FreePoolQuotaSection from "./FreePoolQuotaSection";
 
@@ -174,6 +175,50 @@ export default function FreePoolPage() {
           diperbarui dari <code>/v1/models</code> tiap provider. Entri baru masuk karantina sampai lolos scan onboarding.
         </p>
       </div>
+
+      {/* Apa itu Free Pool & cara pakai (Fase A item 7) */}
+      <Card title="Apa itu Free Pool & cara pakai" subtitle="Model gratis dari banyak provider, dipakai sebagai satu combo">
+        <div className="space-y-3 text-sm text-text-main">
+          <p>
+            Free Pool mengumpulkan model-model gratis dari banyak provider dan menyajikannya sebagai <strong>satu combo</strong>{" "}
+            <code className="rounded bg-surface-2 px-1 py-0.5 font-mono text-[13px]">auto/free</code>. Saat dipakai, router memilih model gratis yang
+            sehat dan kuotanya masih ada — terbaik dulu, dan otomatis pindah ke model lain bila satu model mati atau limitnya habis.
+          </p>
+          <ol className="list-decimal space-y-1.5 pl-5">
+            <li>
+              <strong>Lewat API:</strong> kirim request ke <code className="rounded bg-surface-2 px-1 py-0.5 font-mono text-[13px]">/v1/chat/completions</code> dengan{" "}
+              <code className="rounded bg-surface-2 px-1 py-0.5 font-mono text-[13px]">&quot;model&quot;: &quot;auto/free&quot;</code> — tidak perlu menyebut nama model gratis satu per satu.
+            </li>
+            <li>
+              <strong>Lewat dashboard Chat:</strong> pilih model <code className="rounded bg-surface-2 px-1 py-0.5 font-mono text-[13px]">auto/free</code> di pemilih model (ada di bagian Combos).
+            </li>
+            <li>
+              <strong>Tambah model sendiri:</strong> tombol &quot;Tambah model&quot; di tabel bawah. Entri baru masuk <strong>Karantina</strong> dan baru dipakai
+              router setelah lolos scan onboarding (halaman Scan).
+            </li>
+          </ol>
+          <p className="text-[var(--text-secondary)]">
+            Tiap model punya batas gratisnya sendiri (kolom RPM/RPD/TPM/TPD di tabel) dan kuota dihitung per akun provider — lihat bagian{" "}
+            &quot;Free Pool — Kuota per Key&quot; di bawah. Katalog diperbarui dari snapshot FreeLLMAPI (harian) + cek live tiap provider (6 jam sekali,
+            tombol di kartu Feed katalog).
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <Link href="/dashboard/chat" className="inline-flex min-h-11 items-center gap-2 rounded-[10px] bg-primary px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-primary-hover">
+              Coba auto/free di Chat
+            </Link>
+            <Link href="/dashboard/scan" className="inline-flex min-h-11 items-center gap-2 rounded-[10px] border border-border bg-surface-2 px-4 py-2 text-sm font-medium text-text-main transition-colors hover:bg-surface">
+              Buka halaman Scan
+            </Link>
+          </div>
+          <pre className="overflow-x-auto rounded-xl bg-black/85 p-3 font-mono text-xs leading-relaxed text-green-200 dark:bg-white/5 dark:text-green-300">
+{`POST /v1/chat/completions
+{
+  "model": "auto/free",
+  "messages": [{ "role": "user", "content": "Halo" }]
+}`}
+          </pre>
+        </div>
+      </Card>
 
       {error && <Card className="border-red-500/40"><p className="text-sm text-red-500">{error}</p></Card>}
       {notice && <Card className="border-green-500/40"><p className="text-sm text-green-600 dark:text-green-400">{notice}</p></Card>}
