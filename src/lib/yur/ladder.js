@@ -51,6 +51,22 @@ function priceOf(allPricing, provider, model) {
 }
 
 /**
+ * Heuristik power 1-10 dari id model (Fase C: seed fail-open tangga kosong).
+ * BUKAN harga/klaim akurat — hanya supaya model registry yang tidak punya
+ * entri katalog/ladderExtra bisa masuk tingkat yang masuk akal:
+ * opus/max/xhigh/ultra/120b -> berat (8); pro -> menengah-atas (7);
+ * flash/lite/mini/low/haiku/nano -> ringan (4); medium/turbo/sonnet -> 6.
+ */
+function powerFromModelId(modelId) {
+  const s = String(modelId || "").toLowerCase();
+  if (/(opus|max|xhigh|ultra|thinking|120b)/.test(s)) return 8;
+  if (/pro/.test(s)) return 7;
+  if (/(flash|lite|mini|low|haiku|nano)/.test(s)) return 4;
+  if (/(medium|turbo|sonnet)/.test(s)) return 6;
+  return 5;
+}
+
+/**
  * Muat semua entri tangga (belum difilter kesehatan / constraint).
  * @returns {Promise<Array>} entri {provider, model, modelStr, power, tier,
  *   capabilities[], contextWindow, costIn, costOut, priceKnown, source}
@@ -107,6 +123,64 @@ export async function loadLadderEntries(config = null) {
       priceKnown: extra.costIn !== undefined || price.known,
       source: "extra",
     });
+  }
+
+  // Fase C (smoke test proxy) — seed fail-open bila tangga KOSONG.
+  // Instalasi yang hanya punya koneksi OAuth/langganan (mis. Antigravity)
+  // tidak punya satu pun entri katalog free dan ladderExtra masih kosong,
+  // sehingga auto/smart selalu no_candidate (503) walau ada koneksi yang
+  // sehat. Seed HANYA bila entries kosong — tangga yang sudah
+  // dikonfigurasi pemilik tidak berubah:
+  //   (a) model LLM registry dari provider yang terhubung (kind image/tts/
+  //       embedding dilewati; power dari heuristik nama, bukan harga);
+  //   (b) model berstatus healthy di health map untuk provider yang
+  //       terhubung (menutup model yang upstream layani tapi registry
+  //       tidak mendaftarkan — mis. antigravity/gemini-2.5-flash).
+  // Filter kesehatan tetap berjalan di buildTierGroups (isRoutable):
+  // seed yang mati/kuota-habis/auth-gagal tetap dilewati di sana.
+  // CATATAN ToS: seed ini sengaja TIDAK menerapkan excludedFromAuto.
+  // Provider tosAvoid (mis. Antigravity) adalah satu-satunya koneksi
+  // yang bekerja di instalasi ini; penegakan excludedFromAuto menjadi
+  // aturan strategi item 24/25 (default lewati, dengan opt-in pemilik),
+  // bukan pemutus total auto-routing.
+  if (entries.length === 0) {
+    const seed = new Map();
+    const addSeed = (provider, model, source) => {
+      const modelStr = `${provider}/${model}`;
+      if (seed.has(modelStr)) return;
+      const power = overrides[modelStr] ?? powerFromModelId(model);
+      seed.set(modelStr, {
+        provider, model, modelStr,
+        providerCanon: canonicalProviderId(provider, nodePrefixMap),
+        power, tier: tierOfPower(power),
+        capabilities: ["chat"],
+        contextWindow: null,
+        costIn: null, costOut: null, priceKnown: false,
+        source,
+      });
+    };
+    for (const entry of REGISTRY || []) {
+      if (!entry?.id || !liveProviders.has(entry.id)) continue;
+      for (const m of entry.models || []) {
+        if (!m?.id) continue;
+        if (m.kind && m.kind !== "llm") continue;
+        if (m.imageGen) continue;
+        addSeed(entry.id, m.id, "registry");
+      }
+    }
+    try {
+      const healthMap = getModelHealthMapSync();
+      for (const [key, row] of healthMap) {
+        if (row?.status !== "healthy") continue;
+        const slash = key.indexOf("/");
+        if (slash <= 0) continue;
+        const provider = key.slice(0, slash);
+        const model = key.slice(slash + 1);
+        if (!liveProviders.has(canonicalProviderId(provider, nodePrefixMap))) continue;
+        addSeed(provider, model, "health");
+      }
+    } catch { /* health tak terbaca = seed registry saja */ }
+    entries.push(...seed.values());
   }
   return entries;
 }
