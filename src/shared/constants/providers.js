@@ -1,6 +1,7 @@
 // Provider definitions
 import REGISTRY from "open-sse/providers/registry/index.js";
 import { RISK_NOTICE } from "@/shared/constants/providersDisplay.js";
+import { getProviderMetadata, resolveProviderServiceKinds } from "@/lib/yur/providerMetadata.js";
 
 // Lightweight statics live in providerMeta.js (no registry import) so the
 // sidebar/header can use them without dragging the 1.4MB registry into the
@@ -51,6 +52,9 @@ function buildProviderEntry(r) {
     ...(r.authHint ? { authHint: r.authHint } : {}),
     ...(r.apiKeyOptionalWith ? { apiKeyOptionalWith: r.apiKeyOptionalWith } : {}),
     ...(r.credentialForm ? { credentialForm: r.credentialForm } : {}),
+    // Fase 0: serviceKinds hasil resolusi (deklarasi ∪ turunan config
+    // media) — jangan pakai r.serviceKinds mentah di sini.
+    serviceKinds: resolveProviderServiceKinds(r),
   };
 }
 
@@ -149,25 +153,8 @@ export const USAGE_APIKEY_PROVIDERS = REGISTRY
 // must NOT ship to the browser — dashboard pages only need display
 // metadata + flags (~70KB JSON). Served via GET /api/providers?catalog=1
 // and cached client-side in providerStore; the registry stays server-side.
+// Fase 0: bentuk tiap entri dari getProviderMetadata() (serviceKinds
+// hasil resolusi + isLocal/isFree + categoryLabel).
 export function getProviderCatalog() {
-  return REGISTRY.map((r) => {
-    const display = r.display || {};
-    return {
-      id: r.id,
-      alias: r.uiAlias || r.alias,
-      name: display.name || r.id,
-      icon: display.icon || null,
-      color: display.color || null,
-      textIcon: display.textIcon || null,
-      category: r.category,
-      priority: r.priority ?? 999,
-      hidden: !!r.hidden,
-      noAuth: !!r.noAuth,
-      serviceKinds: r.serviceKinds ?? r.media?.serviceKinds ?? ["llm"],
-      authModes: r.authModes || null,
-      authType: r.authType || null,
-      hasFree: !!r.hasFree,
-      hasOAuth: !!r.hasOAuth,
-    };
-  });
+  return REGISTRY.map((r) => getProviderMetadata(r));
 }

@@ -50,6 +50,35 @@ export const AUTH_METHODS = {
   cookie: { id: "cookie" },
 };
 
+// Kategori provider (sesuai field `category` di registry).
+// Satu-satunya definisi label/warna kategori — dipakai halaman Providers
+// (Fase B) + skema metadata (src/lib/yur/providerMetadata.js).
+export const PROVIDER_CATEGORIES = [
+  { id: "apikey", label: "Kunci API", color: "#2F6BFF", description: "Tambah kunci API sekali; router merutekan, mencoba ulang, dan membatasi laju atas nama Anda." },
+  { id: "oauth", label: "OAuth", color: "#7ED3A6", description: "Masuk dengan akun penyedia (Google, GitHub, dsb.) — tanpa kunci API manual." },
+  { id: "freeTier", label: "Tingkat Gratis", color: "#FFA8C5", description: "Penyedia dengan paket gratis (kuota bulanan/harian)." },
+  { id: "free", label: "Gratis / Tanpa Auth", color: "#FFD166", description: "Bisa dipakai tanpa kunci maupun login." },
+  { id: "webCookie", label: "Kue Web", color: "#C4B5FD", description: "Memakai sesi browser (cookie) penyedia web." },
+];
+
+// Media kind yang diturunkan dari blok config registry (bukan deklarasi
+// serviceKinds). Dipakai resolveProviderServiceKinds() — pola OmniRoute:
+// registry adalah sumber kebenaran, jadi provider yang masuk registry
+// media otomatis muncul di filter UI (dulu ~48 provider hilang karena
+// serviceKinds ditulis manual).
+export const MEDIA_KIND_FROM_CONFIG = {
+  ttsConfig: "tts",
+  sttConfig: "stt",
+  embeddingConfig: "embedding",
+  imageConfig: "image",
+  imageToTextConfig: "imageToText",
+  videoConfig: "video",
+  musicConfig: "music",
+  searchViaChat: "webSearch",
+  fetchConfig: "webFetch",
+  systemoneConfig: "systemone",
+};
+
 // Capacity metadata for UI badges — icon + label + color per capability.
 // (Moved from models.js: it is a 2-entry static literal, but living in
 // models.js meant every CapacityBadges import pulled the whole model
