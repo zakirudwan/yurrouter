@@ -41,8 +41,37 @@ export async function createDashboardAuthToken(claims = {}) {
 export async function verifyDashboardAuthToken(token) {
   if (!token) return false;
   try {
-    await jwtVerify(token, SECRET);
-    return true;
+    const { payload } = await jwtVerify(token, SECRET);
+    // WAJIB klaim authenticated — token pending MFA (27a) tidak membawanya
+    // dan tidak boleh lolos sebagai sesi dashboard di mana pun.
+    return payload?.authenticated === true;
+  } catch {
+    return false;
+  }
+}
+
+// --- TOTP (Fase S item 27a): token "menunggu MFA" ---
+// JWT 5 menit TANPA klaim sesi (tanpa `authenticated`). Ditukar dengan
+// auth_token penuh di POST /api/auth/mfa/verify. Audience berbeda supaya
+// tidak tertukar dengan token sesi.
+
+const MFA_PENDING_AUDIENCE = "yurrouter:mfa-pending";
+const MFA_PENDING_MAX_AGE = "5m";
+
+export async function createMfaPendingToken() {
+  return new SignJWT({ mfaPending: true, jti: crypto.randomUUID() })
+    .setProtectedHeader({ alg: "HS256" })
+    .setIssuedAt()
+    .setAudience(MFA_PENDING_AUDIENCE)
+    .setExpirationTime(MFA_PENDING_MAX_AGE)
+    .sign(SECRET);
+}
+
+export async function verifyMfaPendingToken(token) {
+  if (!token) return false;
+  try {
+    const { payload } = await jwtVerify(token, SECRET, { audience: MFA_PENDING_AUDIENCE });
+    return payload?.mfaPending === true && !payload?.authenticated;
   } catch {
     return false;
   }

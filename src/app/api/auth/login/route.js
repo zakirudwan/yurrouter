@@ -2,7 +2,9 @@ import { NextResponse } from "next/server";
 import { getSettings } from "@/lib/localDb";
 import bcrypt from "bcryptjs";
 import { cookies } from "next/headers";
-import { setDashboardAuthCookie } from "@/lib/auth/dashboardSession";
+import { setDashboardAuthCookie, createMfaPendingToken } from "@/lib/auth/dashboardSession";
+import { setMfaPendingCookie } from "@/lib/auth/mfaSession";
+import { isMfaEnabled } from "@/lib/auth/mfaState";
 import { isOidcConfigured } from "@/lib/auth/oidc";
 import { isSamlConfigured } from "@/lib/auth/saml.js";
 import { checkLock, recordFail, recordSuccess, getClientIp } from "@/lib/auth/loginLimiter";
@@ -88,6 +90,15 @@ export async function POST(request) {
       }
 
       const cookieStore = await cookies();
+      // Fase S (item 27a): TOTP aktif → jangan terbitkan sesi penuh dulu.
+      // Cookie pending 5 menit + sinyal mfaRequired; langkah kedua di
+      // POST /api/auth/mfa/verify. Counter brute-force password sengaja
+      // tidak direset — login belum selesai.
+      if (await isMfaEnabled()) {
+        const pendingToken = await createMfaPendingToken();
+        setMfaPendingCookie(cookieStore, request, pendingToken);
+        return NextResponse.json({ success: false, mfaRequired: true }, { headers: NO_STORE_HEADERS });
+      }
       await setDashboardAuthCookie(cookieStore, request);
 
       return NextResponse.json({ success: true, mustChangePassword: false }, { headers: NO_STORE_HEADERS });

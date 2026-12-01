@@ -22,6 +22,9 @@ export default function LoginPage() {
   const [samlLoginLabel, setSamlLoginLabel] = useState("Sign in with SAML SSO");
   const [mustChange, setMustChange] = useState(false);
   const [newPassword, setNewPassword] = useState("");
+  // Fase S (item 27a): langkah kedua login — kode TOTP / pemulihan.
+  const [mfaRequired, setMfaRequired] = useState(false);
+  const [mfaCode, setMfaCode] = useState("");
 
   // Countdown for rate-limit
   useEffect(() => {
@@ -86,11 +89,42 @@ export default function LoginPage() {
           setMustChange(true);
           return;
         }
+        // Fase S (item 27a): password benar, TOTP aktif — lanjut ke kode.
+        if (data.mfaRequired) {
+          setMfaRequired(true);
+          return;
+        }
         window.location.assign("/dashboard");
       } else {
         const data = await res.json();
         setError(data.error || "Invalid password");
         if (data.resetHint) setResetHint(data.resetHint);
+        if (data.retryAfter) setRetryAfter(Number(data.retryAfter));
+      }
+    } catch (err) {
+      setError("An error occurred. Please try again.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Fase S (item 27a): verifikasi kode TOTP / pemulihan (cookie pending
+  // sudah di-set server saat login password berhasil).
+  const handleMfaVerify = async (e) => {
+    e.preventDefault();
+    setLoading(true);
+    setError("");
+    try {
+      const res = await fetch("/api/auth/mfa/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code: mfaCode }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        window.location.assign("/dashboard");
+      } else {
+        setError(data.error || "Kode salah");
         if (data.retryAfter) setRetryAfter(Number(data.retryAfter));
       }
     } catch (err) {
@@ -203,6 +237,41 @@ export default function LoginPage() {
               <Button type="submit" variant="primary" className="w-full" loading={loading} disabled={!newPassword}>
                 Set password
               </Button>
+            </form>
+          ) : mfaRequired ? (
+            <form onSubmit={handleMfaVerify} className="flex flex-col gap-4">
+              <p className="text-sm text-text-muted text-center">
+                Password benar. Masukkan kode 6 digit dari aplikasi authenticator.
+              </p>
+              <div className="flex flex-col gap-2">
+                <label className="text-sm font-medium">Kode authenticator</label>
+                <Input
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  placeholder="123456"
+                  value={mfaCode}
+                  onChange={(e) => setMfaCode(e.target.value)}
+                  required
+                  autoFocus
+                  maxLength={11}
+                />
+                {error && <p className="text-xs text-red-500">{error}</p>}
+                {retryAfter > 0 && (
+                  <p className="text-xs text-amber-600 dark:text-amber-400">
+                    Locked. Retry in <span className="font-mono">{retryAfter}s</span>.
+                  </p>
+                )}
+              </div>
+              <Button type="submit" variant="primary" className="w-full" loading={loading} disabled={!mfaCode || retryAfter > 0}>
+                {retryAfter > 0 ? `Wait ${retryAfter}s` : "Verifikasi"}
+              </Button>
+              <p className="text-xs text-center text-text-muted">
+                Kehilangan authenticator? Masukkan salah satu kode pemulihan (XXXXX-XXXXX) di kolom yang sama.
+              </p>
+              <button type="button" onClick={() => { setMfaRequired(false); setMfaCode(""); setError(""); }} className="text-xs text-center text-text-muted underline cursor-pointer">
+                Kembali ke login password
+              </button>
             </form>
           ) : (
           <div className="flex flex-col gap-4">

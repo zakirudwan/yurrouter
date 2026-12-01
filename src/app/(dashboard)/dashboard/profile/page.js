@@ -6,6 +6,7 @@ import Modal, { ConfirmModal } from "@/shared/components/Modal";
 import LanguageSwitcher from "@/shared/components/LanguageSwitcher";
 import YurBackupCard from "./YurBackupCard";
 import YurSecurityCard from "./YurSecurityCard";
+import YurTotpCard from "./YurTotpCard";
 import { useTheme } from "@/shared/hooks/useTheme";
 import { cn } from "@/shared/utils/cn";
 import { APP_CONFIG } from "@/shared/constants/config";
@@ -848,6 +849,9 @@ export default function ProfilePage() {
 
         {/* YurRouter Fase 9: keamanan (enkripsi, password, rate limit) */}
         <YurSecurityCard />
+
+        {/* YurRouter Fase S (item 27a): autentikasi dua faktor TOTP */}
+        <YurTotpCard />
 
         {/* Language */}
         <Card>

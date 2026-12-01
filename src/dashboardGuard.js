@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getSettings, validateApiKey } from "@/lib/localDb";
 import { getConsistentMachineId } from "@/shared/utils/machineId";
-import { verifyDashboardAuthToken } from "@/lib/auth/dashboardSession";
+import { isFullDashboardSession } from "@/lib/auth/mfaSession";
 import { hasTrustedPeerHeaders } from "@/lib/auth/trustedPeer";
 
 const CLI_TOKEN_HEADER = "x-9r-cli-token";
@@ -27,6 +27,7 @@ const PUBLIC_API_PATHS = [
   "/api/auth/login",
   "/api/auth/logout",
   "/api/auth/status",
+  "/api/auth/mfa/verify", // langkah kedua login — auth-nya cookie pending, bukan sesi penuh
   "/api/auth/oidc",
   "/api/auth/saml",
   "/api/version",
@@ -215,7 +216,9 @@ async function canAccessLocalOnlyRoute(request) {
 
 async function hasValidToken(request) {
   const token = request.cookies.get("auth_token")?.value;
-  return await verifyDashboardAuthToken(token);
+  // Fase S (item 27a): sesi penuh = token valid + (bila TOTP aktif dan
+  // login password) klaim totpVerified. Token OIDC/SAML lolos apa adanya.
+  return await isFullDashboardSession(token);
 }
 
 // Read settings directly from DB to avoid self-fetch deadlock in proxy
@@ -317,10 +320,10 @@ export async function proxy(request) {
     // If login not required, allow through
     if (!requireLogin) return NextResponse.next();
 
-    // Verify JWT token
+    // Verify JWT token (Fase S item 27a: sesi penuh, termasuk klaim TOTP)
     const token = request.cookies.get("auth_token")?.value;
     if (token) {
-      if (await verifyDashboardAuthToken(token)) {
+      if (await isFullDashboardSession(token)) {
         return NextResponse.next();
       } else {
         return NextResponse.redirect(new URL("/login", request.url));
