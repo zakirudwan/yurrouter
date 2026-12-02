@@ -47,6 +47,25 @@ import {
 import { quotaSummary } from "./strategies.js";
 import { getPoolReservedMap } from "./quotaPool.js";
 import { getProviderCatalog } from "@/shared/constants/providers.js";
+import { canonicalProviderId } from "@/sse/services/comboSteps.js";
+
+/**
+ * Kunci join ternormalisasi "provider/model": provider di-kanonikkan
+ * (alias registry -> id, mis. "ag" -> "antigravity") supaya baris dari
+ * sumber berbeda (katalog kadang alias, rollup/masking/kuota id kanonis)
+ * bertemu di kunci yang sama. Model tidak diubah (id model case-sensitive).
+ */
+export function normalizeFreeRankingKey(provider, model) {
+  const p = canonicalProviderId(String(provider ?? "").trim()) || "";
+  return `${p}/${String(model ?? "").trim()}`;
+}
+
+function normalizePoolKey(poolKey) {
+  const s = String(poolKey ?? "");
+  const slash = s.indexOf("/");
+  if (slash === -1) return s.trim();
+  return normalizeFreeRankingKey(s.slice(0, slash), s.slice(slash + 1));
+}
 
 function round(v, digits = 1) {
   if (v === null || v === undefined || !Number.isFinite(v)) return null;
@@ -75,31 +94,48 @@ export async function getFreeRankings({ range = "24h" } = {}) {
     getPoolReservedMap().catch(() => new Map()),
   ]);
 
-  // Provider gratis menurut registry (id + alias, karena rollup menyimpan
-  // id kanonis sementara katalog kadang memakai alias).
+  // Provider gratis menurut registry, di-kanonikkan (alias -> id) supaya
+  // cocok dengan kunci join ternormalisasi di buildFreeRankings.
   const freeProviders = new Set();
   try {
     for (const p of getProviderCatalog()) {
       if (p?.isFree) {
-        if (p.id) freeProviders.add(String(p.id));
-        if (p.alias) freeProviders.add(String(p.alias));
+        if (p.id) freeProviders.add(canonicalProviderId(String(p.id)));
+        if (p.alias) freeProviders.add(canonicalProviderId(String(p.alias)));
       }
     }
   } catch {
     // Registry gagal dibaca: universe tinggal entri freeCatalog.
   }
 
+  return buildFreeRankings({ rows, catalog, maskingRows, quotaStates, reservedMap, freeProviders, nowMs, range: r });
+}
+
+/**
+ * Gabungan murni (tanpa I/O) peringkat gratis dari potongan data yang
+ * sudah diambil. SEMUA join memakai normalizeFreeRankingKey: katalog,
+ * rollup, masking, state kuota, dan reservasi pool bisa menyimpan
+ * provider sebagai alias atau id kanonis — tanpa normalisasi model yang
+ * sama pecah jadi dua entri dan data kesehatannya tidak bertemu katalog.
+ */
+export function buildFreeRankings({ rows, catalog, maskingRows, quotaStates, reservedMap, freeProviders, nowMs, range: r }) {
+  const reservedByKey = new Map();
+  for (const [poolKey, reserved] of reservedMap || []) {
+    const key = normalizePoolKey(poolKey);
+    reservedByKey.set(key, (reservedByKey.get(key) ?? 0) + (reserved ?? 0));
+  }
+
   const catalogByKey = new Map();
   for (const e of catalog || []) {
-    if (e?.status === "active") catalogByKey.set(`${e.provider}/${e.modelId}`, e);
+    if (e?.status === "active") catalogByKey.set(normalizeFreeRankingKey(e.provider, e.modelId), e);
   }
 
   const maskingByKey = new Map();
-  for (const m of maskingRows || []) maskingByKey.set(`${m.provider}/${m.model}`, m);
+  for (const m of maskingRows || []) maskingByKey.set(normalizeFreeRankingKey(m.provider, m.model), m);
 
   const quotaStatesByKey = new Map();
   for (const s of quotaStates || []) {
-    const key = `${s.provider}/${s.modelId}`;
+    const key = normalizeFreeRankingKey(s.provider, s.modelId);
     if (!quotaStatesByKey.has(key)) quotaStatesByKey.set(key, []);
     quotaStatesByKey.get(key).push(s);
   }
@@ -110,7 +146,7 @@ export async function getFreeRankings({ range = "24h" } = {}) {
   const rowsByKey = new Map();
   for (const row of rows || []) {
     if (row?.source === "chaos") continue;
-    const key = `${row.provider}/${row.model}`;
+    const key = normalizeFreeRankingKey(row.provider, row.model);
     if (!rowsByKey.has(key)) rowsByKey.set(key, []);
     rowsByKey.get(key).push(row);
   }
@@ -146,7 +182,7 @@ export async function getFreeRankings({ range = "24h" } = {}) {
     const entry = catalogByKey.get(key) || null;
     const states = quotaStatesByKey.get(key) || [];
     const quota = states.length
-      ? quotaSummary(states, entry || null, reservedMap.get(key) ?? 0)
+      ? quotaSummary(states, entry || null, reservedByKey.get(key) ?? 0)
       : null;
     const quotaHeadroom = quota?.remainingFrac ?? null;
 

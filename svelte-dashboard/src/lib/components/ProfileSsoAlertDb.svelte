@@ -1,7 +1,8 @@
 <script>
-  // SSO (SAML/OIDC) + alert multi-target + ekspor DB untuk Profile v2.
-  // Diport dari legacy src/app/(dashboard)/dashboard/profile/page.js
-  // (panel SSO + modal ekspor DB) dan YurAlertTargetsCard.js (target
+  // SSO (SAML/OIDC) + alert multi-target + ekspor/impor DB plaintext
+  // untuk Profile v2. Diport dari legacy
+  // src/app/(dashboard)/dashboard/profile/page.js (panel SSO + modal
+  // kata sandi ekspor/impor DB) dan YurAlertTargetsCard.js (target
   // alert + scanner); payload, validasi, dan pesan mengikuti legacy.
   //
   // Secret: /api/settings tidak pernah mengembalikan oidcClientSecret,
@@ -77,11 +78,14 @@
     settings.featureFlagsEffective?.telegramAlerts !== false
   );
 
-  // --- Ekspor DB ---
+  // --- Ekspor/impor DB plaintext (legacy dbAuth + pendingImportRef) ---
   let dbModalOpen = $state(false);
+  let dbMode = $state(""); // "export" | "import"
   let dbPassword = $state("");
   let dbBusy = $state(false);
   let dbMessage = $state(null);
+  let dbImportInput = $state(null);
+  let pendingImportFile = $state.raw(null); // File — jangan di-proxy
 
   async function req(path, init = {}) {
     const res = await fetch(path, {
@@ -463,11 +467,9 @@
     }
   }
 
-  // --- Ekspor DB (legacy handleExportDatabase; impor di luar scope) ---
-  async function exportDatabase() {
-    const password = dbPassword;
-    dbModalOpen = false;
-    dbPassword = "";
+  // --- Ekspor/impor DB plaintext (legacy handleExportDatabase /
+  // handleImportDatabase / runImportDatabase / handleDbAuthConfirm) ---
+  async function exportDatabase(password) {
     dbBusy = true;
     dbMessage = null;
     try {
@@ -482,7 +484,9 @@
       const a = document.createElement("a");
       a.href = url;
       a.download = `yurrouter-backup-${new Date().toISOString().replace(/[.:]/g, "-")}.json`;
+      document.body.appendChild(a);
       a.click();
+      a.remove();
       URL.revokeObjectURL(url);
       dbMessage = { ok: true, text: "Database backup downloaded" };
     } catch (e) {
@@ -490,6 +494,63 @@
     } finally {
       dbBusy = false;
     }
+  }
+
+  function handleImportDatabase(event) {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = "";
+    if (!file) return;
+    pendingImportFile = file;
+    dbMessage = null;
+    dbPassword = "";
+    dbMode = "import";
+    dbModalOpen = true;
+  }
+
+  async function runImportDatabase(password) {
+    const file = pendingImportFile;
+    if (!file) return;
+    dbBusy = true;
+    dbMessage = null;
+    try {
+      const raw = await file.text();
+      const payload = JSON.parse(raw);
+      const res = await fetch("/api/settings/database", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...payload, password }),
+        cache: "no-store",
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Failed to import database");
+      // Legacy reloadSettings() setelah impor sukses.
+      const settingsRes = await fetch("/api/settings", { cache: "no-store" }).catch(() => null);
+      if (settingsRes?.ok) applySettings(await settingsRes.json().catch(() => null));
+      dbMessage = { ok: true, text: "Database imported successfully" };
+    } catch (e) {
+      dbMessage = { ok: false, text: e.message || "Invalid backup file" };
+    } finally {
+      pendingImportFile = null;
+      dbBusy = false;
+    }
+  }
+
+  // Confirm password modal, then run export or import (legacy).
+  async function confirmDbAuth() {
+    const mode = dbMode;
+    const password = dbPassword;
+    dbModalOpen = false;
+    dbMode = "";
+    dbPassword = "";
+    if (mode === "export") await exportDatabase(password);
+    else if (mode === "import") await runImportDatabase(password);
+  }
+
+  function cancelDbAuth() {
+    dbModalOpen = false;
+    dbMode = "";
+    dbPassword = "";
+    pendingImportFile = null;
   }
 
   onMount(() => {
@@ -851,24 +912,36 @@
   {/if}
 </section>
 
-<section class="yr-panel" aria-label="Ekspor database">
+<section class="yr-panel" aria-label="Database">
   <div class="yr-panel-head">
     <span class="yr-chip" style="background:var(--yr-menu-settings-soft);color:var(--yr-menu-settings)">
       <Icon name="download" size={16} />
     </span>
-    <h2>Ekspor database</h2>
+    <h2>Database</h2>
   </div>
   <p class="yr-small">
-    Unduh backup JSON database (<code>~/.yurrouter/db/data.sqlite</code>).
-    Ekspor meminta kata sandi saat ini. Impor database masih lewat dashboard lama.
+    Lokasi database: <code>~/.yurrouter/db/data.sqlite</code>. Backup JSON plaintext
+    (tidak terenkripsi — perlakukan seperti kredensial; untuk berkas terenkripsi pakai
+    Backup Terenkripsi di atas). Ekspor dan impor meminta kata sandi saat ini; impor
+    menimpa database dengan isi berkas backup.
   </p>
   <div class="yr-form-actions">
     <button
       type="button" class="yr-btn primary yr-transition" disabled={dbBusy}
-      onclick={() => { dbPassword = ""; dbModalOpen = true; }}
+      onclick={() => { dbPassword = ""; dbMode = "export"; dbModalOpen = true; }}
     >
-      <Icon name="download" size={14} /> {dbBusy ? "Mengekspor…" : "Download Backup"}
+      <Icon name="download" size={14} /> {dbBusy ? "Memproses…" : "Download Backup"}
     </button>
+    <button
+      type="button" class="yr-btn ghost yr-transition" disabled={dbBusy}
+      onclick={() => dbImportInput?.click()}
+    >
+      <Icon name="upload_file" size={14} /> Import Backup
+    </button>
+    <input
+      bind:this={dbImportInput} type="file" accept="application/json,.json"
+      class="sr-only" onchange={handleImportDatabase}
+    />
   </div>
   {#if dbMessage}
     <p class="form-note" class:bad={!dbMessage.ok} role="status">{dbMessage.text}</p>
@@ -876,27 +949,32 @@
 </section>
 
 {#if dbModalOpen}
-  <div class="yr-modal-backdrop" role="presentation" onclick={(e) => { if (e.target === e.currentTarget) { dbModalOpen = false; dbPassword = ""; } }}>
-    <div class="yr-modal" role="dialog" aria-modal="true" aria-labelledby="db-export-title">
-      <h2 id="db-export-title">Ekspor database</h2>
-      <p>Masukkan kata sandi saat ini untuk mengekspor database.</p>
+  <div class="yr-modal-backdrop" role="presentation" onclick={(e) => { if (e.target === e.currentTarget) cancelDbAuth(); }}>
+    <div class="yr-modal" role="dialog" aria-modal="true" aria-labelledby="db-auth-title">
+      <h2 id="db-auth-title">Konfirmasi kata sandi</h2>
+      <p>
+        Masukkan kata sandi saat ini untuk {dbMode === "export" ? "mengekspor" : "mengimpor"}
+        database.{#if dbMode === "import" && pendingImportFile}
+          Berkas: <code>{pendingImportFile.name}</code> — isinya menimpa database sekarang.{/if}
+      </p>
       <div class="yr-field">
-        <label for="db-export-password">Kata sandi</label>
+        <label for="db-auth-password">Kata sandi</label>
         <input
-          id="db-export-password" class="yr-input" type="password" autocomplete="current-password"
+          id="db-auth-password" class="yr-input" type="password" autocomplete="current-password"
+          placeholder="Kata sandi saat ini"
           bind:value={dbPassword}
-          onkeydown={(e) => { if (e.key === "Enter" && dbPassword) exportDatabase(); }}
+          onkeydown={(e) => { if (e.key === "Enter" && dbPassword) confirmDbAuth(); }}
         />
       </div>
       <div class="yr-modal-actions">
         <button
-          type="button" class="yr-btn ghost yr-transition"
-          onclick={() => { dbModalOpen = false; dbPassword = ""; }}
+          type="button" class="yr-btn ghost yr-transition" disabled={dbBusy}
+          onclick={cancelDbAuth}
         >
           Batal
         </button>
-        <button type="button" class="yr-btn primary yr-transition" disabled={!dbPassword} onclick={exportDatabase}>
-          Download Backup
+        <button type="button" class="yr-btn primary yr-transition" disabled={!dbPassword || dbBusy} onclick={confirmDbAuth}>
+          {dbMode === "export" ? "Download Backup" : "Import Backup"}
         </button>
       </div>
     </div>

@@ -107,6 +107,19 @@ export function translateNonStreamingResponse(responseBody, targetFormat, source
   }
   if (targetFormat === FORMATS.OPENAI) return responseBody;
 
+  // Kiro / Cursor: both executors decode their binary upstream into an
+  // OpenAI-shaped body (Kiro EventStream → chat.completion chunks, Cursor
+  // protobuf → OpenAI; the non-streaming path arrives here via
+  // parseSSEToOpenAIResponse). Cursor declares responseFormat OPENAI so it
+  // is handled above, but Kiro keeps targetFormat "kiro" (its streaming
+  // path uses the direct kiro→claude translator), so without this branch a
+  // Claude/Responses client got a raw chat.completion body it cannot parse.
+  if ((targetFormat === FORMATS.KIRO || targetFormat === FORMATS.CURSOR) && responseBody?.choices) {
+    if (sourceFormat === FORMATS.CLAUDE) return openAICompletionToClaudeMessage(responseBody);
+    if (sourceFormat === FORMATS.OPENAI_RESPONSES) return openAICompletionToResponses(responseBody, customToolNames);
+    return responseBody;
+  }
+
   // Gemini / Antigravity
   if (targetFormat === FORMATS.GEMINI || targetFormat === FORMATS.ANTIGRAVITY || targetFormat === FORMATS.GEMINI_CLI || targetFormat === FORMATS.VERTEX) {
     const response = responseBody.response || responseBody;

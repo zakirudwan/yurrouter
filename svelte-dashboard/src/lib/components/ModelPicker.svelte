@@ -80,20 +80,29 @@
     try {
       data = await loadModelPickerData({ force });
     } catch (e) {
-      loadError = e?.message || "Gagal memuat daftar model.";
+      // Daftar yang sudah tampil tidak dibuang gara-gara muat ulang
+      // gagal; error hanya untuk keadaan belum ada data sama sekali.
+      if (!data) loadError = e?.message || "Gagal memuat daftar model.";
     } finally {
       loading = false;
     }
   }
 
+  // Transisi buka saja (bukan tiap perubahan loading/data, supaya
+  // efek tidak memicu muat ulang berputar). Tiap bukaan memuat lagi:
+  // cache modul di-revalidate terhadap model custom, jadi perubahan
+  // dari halaman lain/tab lain ikut terbaca tanpa reload halaman.
+  // Daftar lama tetap tampil selama probe/muat ulang berjalan.
+  let wasOpen = false;
   $effect(() => {
-    if (modalOpen) {
+    if (modalOpen && !wasOpen) {
       query = "";
       manual = "";
-      if (!data && !loading) load();
+      load();
       // Fokus pencarian setelah modal ter-render.
       queueMicrotask(() => searchInput?.focus());
     }
+    wasOpen = modalOpen;
   });
 
   function close() {

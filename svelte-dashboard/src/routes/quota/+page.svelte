@@ -5,10 +5,10 @@
   // PUT/DELETE /api/providers/:id, POST /api/usage/:id/claude-reset,
   // GET/POST /api/usage/:id/codex-reset-credits, PATCH /api/settings
   // (quotaVisibility, claudeAutoPing/codexAutoPing), GET /api/free-pool/quota.
-  // Parser antigravity + visibilitas baris + jadwal auto-ping di-port
-  // dari legacy ke lib/quota.js (utils.js legacy tidak bisa diimpor:
-  // bare specifier open-sse tanpa alias di build Svelte); provider lain
-  // memakai parser generik data.quotas.
+  // Parser semua provider (parseQuotaData) + visibilitas baris + jadwal
+  // auto-ping di-port verbatim dari legacy ke lib/quota.js (utils.js
+  // legacy tidak bisa diimpor: bare specifier open-sse tanpa alias di
+  // build Svelte).
   import { onDestroy, onMount } from "svelte";
   import "../../lib/page.css";
   import Icon from "../../lib/components/Icon.svelte";
@@ -19,7 +19,8 @@
     filterQuotasByVisibility,
     getHiddenQuotaRows,
     getQuotaVisibilityKey,
-    parseAntigravityQuotas,
+    getRemainingPercentage,
+    parseQuotaData,
   } from "../../lib/quota.js";
   import {
     deleteProviderConnection,
@@ -100,33 +101,17 @@
   let destroyed = false;
 
   // ─── Parser + format kuota ─────────────────────────────────────────
+  // parseQuotaData legacy verbatim (lib/quota.js): cabang per provider
+  // (codex 5h/Weekly, qoder bucket 0/0 dibuang, claude urutan sesi/
+  // mingguan, kredit mata uang, dll.) + fallback generik.
   function parseQuotas(provider, data) {
-    if (!data || typeof data !== "object") return [];
-    // Antigravity: ringkasan keluarga legacy (dedup session/weekly,
-    // Argon terpisah, GPT-OSS ikut pool Claude&GPT) — lib/quota.js.
-    if (provider?.toLowerCase() === "antigravity") return parseAntigravityQuotas(data);
-    if (data.message && !data.quotas)
-      return [{ name: "error", used: 0, total: 0, resetAt: null, message: data.message }];
-    if (!data.quotas || typeof data.quotas !== "object") return [];
-    return Object.entries(data.quotas)
-      .filter(([, q]) => q && typeof q === "object")
-      .map(([key, q]) => ({
-        name: q.displayName || key,
-        modelKey: key,
-        used: q.used || 0,
-        total: q.total || 0,
-        resetAt: q.resetAt || null,
-        remainingPercentage: q.remainingPercentage,
-        message: q.message || null,
-      }));
+    return parseQuotaData(provider, data);
   }
   function remainingPct(q) {
-    if (q.remainingPercentage !== undefined && q.remainingPercentage !== null)
-      return Math.max(0, Math.min(100, Math.round(q.remainingPercentage)));
-    if (!q.total) return 0;
-    if (!q.used || q.used < 0) return 100;
-    if (q.used >= q.total) return 0;
-    return Math.round(((q.total - q.used) / q.total) * 100);
+    // getRemainingPercentage legacy (percentage/percentageIsUsed/
+    // remaining/remainingPercentage/used-total), dijepit 0–100 untuk bar.
+    const pct = getRemainingPercentage(q);
+    return Number.isFinite(pct) ? Math.max(0, Math.min(100, pct)) : 0;
   }
   function pctTone(pct) {
     return pct > 70 ? "ok" : pct >= 30 ? "warn" : "bad";
@@ -789,8 +774,24 @@
                     <div class="quota-top">
                       <span class="quota-name">{q.name}</span>
                       <span class="yr-small">
-                        {fmtNum(q.used)} / {fmtNum(q.total)} · sisa {pct}%
-                        {#if q.resetAt}· reset {fmtReset(q.resetAt)}{/if}
+                        {#if q.unlimited === true}
+                          {fmtNum(q.used)} terpakai · Unlimited
+                        {:else if q.isCreditBalance === true}
+                          Kredit: {(q.total || 0).toFixed(2)} {q.currency || ""}
+                        {:else}
+                          {fmtNum(q.used)} / {q.total > 0 ? fmtNum(q.total) : "∞"}{q.unit
+                            ? ` ${q.unit}`
+                            : ""} · sisa {pct}%
+                        {/if}
+                        {#if q.emptyMessage}
+                          · {q.emptyMessage}
+                        {:else if q.neverExpires}
+                          · tidak kedaluwarsa
+                        {:else if q.resetAt}
+                          · {q.recurring === false ? "kedaluwarsa" : "reset"} {fmtReset(q.resetAt)}
+                        {:else if q.detailUrl}
+                          · <a href={q.detailUrl} target="_blank" rel="noopener noreferrer">lihat detail</a>
+                        {/if}
                       </span>
                       <button
                         type="button"
@@ -801,9 +802,11 @@
                         <Icon name="visibility_off" size={14} />
                       </button>
                     </div>
-                    <div class="bar" role="img" aria-label={`Sisa ${pct}%`}>
-                      <div class="bar-fill {pctTone(pct)}" style="width:{pct}%"></div>
-                    </div>
+                    {#if q.unlimited !== true && q.isCreditBalance !== true}
+                      <div class="bar" role="img" aria-label={`Sisa ${pct}%`}>
+                        <div class="bar-fill {pctTone(pct)}" style="width:{pct}%"></div>
+                      </div>
+                    {/if}
                     {#if q.message}<p class="yr-small">{q.message}</p>{/if}
                   </li>
                 {/each}

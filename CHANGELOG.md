@@ -1,3 +1,10 @@
+# v1.4.2 (2026-12-02)
+
+- Cli-tools Svelte: konfigurasi manual + panduan per-tool + combo Cowork setara legacy.
+- Profile Svelte: impor DB plaintext + bahasa; quota parser semua provider port verbatim legacy.
+- ModelPicker: urutan provider = registry, cache reload saat model custom berubah.
+- Fix audit D1/D3/D4/D5/D6: non-streaming Kiro/Cursor ke Claude/Responses, [DONE] translate, normalisasi alias free-rankings, SSRF IPv6, checklist Radar.
+
 # v1.4.1 (2026-12-02)
 
 - Svelte /v2: pemilih model proper (modal bersama port ModelSelectModal legacy) di combos/evals/mitm; menu MITM/PXPIPE/Pricing.

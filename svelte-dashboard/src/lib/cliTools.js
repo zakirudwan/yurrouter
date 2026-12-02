@@ -8,8 +8,11 @@
 // atas; UI-nya ditulis ulang untuk Svelte.
 //
 // Catatan secret: nilai API key hanya hidup di state form (sama seperti
-// legacy) dan tidak pernah dirender sebagai teks — label pilihan key
-// memakai nama/mask, input custom bertipe password.
+// legacy) dan tidak dirender sebagai teks — label pilihan key memakai
+// nama/mask, input custom bertipe password. Satu pengecualian persis
+// legacy: modal Konfigurasi Manual yang dibuka eksplisit oleh user
+// menampilkan isi berkas config termasuk key terpilih, karena memang
+// itu yang harus disalin user ke mesin lain.
 
 import { buildPiModelEntry, readPiModels } from "../../../src/shared/utils/piModels.js";
 
@@ -620,4 +623,587 @@ export function maskKeyLabel(key) {
   const value = String(key || "");
   if (value.length <= 8) return "API key ••••";
   return `API key ••••${value.slice(-4)}`;
+}
+
+// ─── Konfigurasi manual per-tool (port getManualConfigs legacy) ───────
+// Sumber: getManualConfigs/getManualConfigContent di tiap *ToolCard.js
+// legacy + ManualConfigModal.js (daftar {filename, content} + salin per
+// berkas). Isi berkas disalin apa adanya dari legacy, termasuk fallback
+// key-nya: kartu non-generic memakai key terpilih, lalu "sk_yurrouter"
+// bila cloud mati, lalu placeholder "<API_KEY_FROM_DASHBOARD>" bila
+// cloud nyala; kartu generic (pi/omp/crush/forge/smelt/codewhale)
+// memakai key terpilih atau "sk_yurrouter" tanpa memandang cloud.
+// baseUrl = getEffectiveBaseUrl kartu legacy (di Svelte: effectiveBaseUrl
+// yang sama dengan yang dipakai Apply).
+
+const MANUAL_TITLES = {
+  claude: "Claude CLI",
+  cline: "Cline",
+  codex: "Codex CLI",
+  cowork: "Claude Cowork",
+  "deepseek-tui": "DeepSeek TUI",
+  droid: "Factory Droid",
+  "grok-build": "Grok Build",
+  hermes: "Hermes Agent",
+  jcode: "jcode",
+  kilo: "Kilo Code",
+  openclaw: "Open Claw",
+  opencode: "OpenCode",
+};
+
+export function manualConfigTitle(toolId, tool) {
+  const name = MANUAL_TITLES[toolId] || tool?.name || toolId;
+  return `${name} — Konfigurasi Manual`;
+}
+
+export function buildManualConfigs(
+  toolId,
+  tool,
+  form,
+  {
+    baseUrl = "",
+    selectedApiKey = "",
+    cloudEnabled = false,
+    activeProfile = "default",
+    hermesCommand = "hermes",
+    contextWindowFor = () => null,
+    isWindows = false,
+  } = {}
+) {
+  const keyToUse = GENERIC_TOOLS.includes(toolId)
+    ? selectedApiKey || "sk_yurrouter"
+    : selectedApiKey && selectedApiKey.trim()
+      ? selectedApiKey
+      : !cloudEnabled
+        ? "sk_yurrouter"
+        : "<API_KEY_FROM_DASHBOARD>";
+  const model = form?.model || "";
+  const models = form?.models || [];
+
+  switch (toolId) {
+    case "claude": {
+      const env = { ANTHROPIC_BASE_URL: baseUrl, ANTHROPIC_AUTH_TOKEN: keyToUse };
+      for (const m of tool?.defaultModels || []) {
+        const target = form.claudeMappings?.[m.alias];
+        if (target && m.envKey) env[m.envKey] = target;
+      }
+      if (form.autoCompactWindow) env.CLAUDE_CODE_AUTO_COMPACT_WINDOW = form.autoCompactWindow;
+      return [
+        {
+          filename: "~/.claude/settings.json",
+          content: JSON.stringify({ hasCompletedOnboarding: true, env }, null, 2),
+        },
+      ];
+    }
+    case "cline": {
+      const baseWithoutV1 = baseUrl.endsWith("/v1") ? baseUrl.slice(0, -3) : baseUrl;
+      return [
+        {
+          filename: "~/.cline/data/globalState.json",
+          content: JSON.stringify(
+            {
+              actModeApiProvider: "openai",
+              planModeApiProvider: "openai",
+              openAiBaseUrl: baseWithoutV1,
+              openAiModelId: model || "provider/model-id",
+              planModeOpenAiModelId: model || "provider/model-id",
+            },
+            null,
+            2
+          ),
+        },
+        {
+          filename: "~/.cline/data/secrets.json",
+          content: JSON.stringify({ openAiApiKey: keyToUse }, null, 2),
+        },
+      ];
+    }
+    case "codex": {
+      const effectiveSubagentModel = form.subagentModel || model;
+      const content = `# YurRouter Configuration for Codex CLI
+model = "${model}"
+model_provider = "yurrouter"
+
+[model_providers.yurrouter]
+name = "YurRouter"
+base_url = "${baseUrl}"
+wire_api = "responses"
+
+[model_providers.yurrouter.http_headers]
+Authorization = "Bearer ${keyToUse}"
+
+[agents]
+default_subagent_model = "${effectiveSubagentModel}"
+`;
+      return [{ filename: "~/.codex/config.toml", content }];
+    }
+    case "cowork": {
+      const modelsToShow = models.length > 0 ? models : ["provider/model-id"];
+      const cfg = {
+        inferenceProvider: "gateway",
+        inferenceGatewayBaseUrl: baseUrl || "https://your-public-host/v1",
+        inferenceGatewayApiKey: keyToUse,
+        inferenceModels: modelsToShow.map((name) => ({ name })),
+      };
+      return [
+        {
+          filename: "~/Library/Application Support/Claude-3p/configLibrary/<appliedId>.json",
+          content: JSON.stringify(cfg, null, 2),
+        },
+      ];
+    }
+    case "deepseek-tui": {
+      const content = `[providers.openai]
+base_url = "${baseUrl}"
+api_key = "${keyToUse}"
+model = "${model || "provider/model-id"}"
+`;
+      return [{ filename: "~/.deepseek/config.toml", content }];
+    }
+    case "droid": {
+      const settingsContent = {
+        customModels: models.map((m, i) => ({
+          model: m,
+          id: `custom:YurRouter-${i}`,
+          index: i,
+          baseUrl,
+          apiKey: keyToUse,
+          displayName: m,
+          maxOutputTokens: 131072,
+          noImageSupport: false,
+          provider: "openai",
+        })),
+      };
+      return [
+        {
+          filename: isWindows ? "%USERPROFILE%\\.factory\\settings.json" : "~/.factory/settings.json",
+          content: JSON.stringify(settingsContent, null, 2),
+        },
+      ];
+    }
+    case "grok-build": {
+      const MODEL_SLOT = "yurrouter";
+      const mainModel = model || "provider/model-id";
+      const blocks = [
+        `[models]\ndefault = "${MODEL_SLOT}"`,
+        `[model.${MODEL_SLOT}]\nmodel = "${mainModel}"\nbase_url = "${baseUrl}"\nname = "YurRouter"\ndescription = "Routed via YurRouter gateway"\napi_backend = "chat_completions"\napi_key = "${keyToUse}"\ncontext_window = ${contextWindowFor(mainModel) || 200000}`,
+      ];
+      const mappings = [];
+      for (const type of GROK_SUBAGENT_TYPES) {
+        const subModel = form.grokSubagents?.[type.id]?.trim();
+        if (!subModel) continue;
+        const slot = `${MODEL_SLOT}-${type.id}`;
+        mappings.push(`${type.id} = "${slot}"`);
+        blocks.push(
+          `[model.${slot}]\nmodel = "${subModel}"\nbase_url = "${baseUrl}"\nname = "YurRouter ${type.id}"\ndescription = "Routed via YurRouter gateway"\napi_backend = "chat_completions"\napi_key = "${keyToUse}"\ncontext_window = ${contextWindowFor(subModel) || 200000}`
+        );
+      }
+      if (mappings.length) blocks.splice(1, 0, `[subagents.models]\n${mappings.join("\n")}`);
+      return [{ filename: "~/.grok/config.toml", content: `${blocks.join("\n\n")}\n` }];
+    }
+    case "hermes": {
+      const homeDir =
+        activeProfile === "default" ? "~/.hermes" : `~/.hermes/profiles/${activeProfile}`;
+      let yamlContent = `# Run this profile: ${hermesCommand}\nmodel:\n  default: "${model || "provider/model-id"}"\n  provider: "custom"\n  base_url: "${baseUrl}"\n  api_key: \${OPENAI_API_KEY}\n`;
+      if (form.roleModels?.delegation?.trim()) {
+        yamlContent += `delegation:\n  model: "${form.roleModels.delegation.trim()}"\n  provider: "custom"\n  base_url: "${baseUrl}"\n  api_key: \${OPENAI_API_KEY}\n`;
+      }
+      const auxRoles = Object.entries(form.roleModels || {}).filter(
+        ([role, m]) => role !== "delegation" && m?.trim()
+      );
+      if (auxRoles.length > 0) {
+        yamlContent += `auxiliary:\n${auxRoles
+          .map(
+            ([role, m]) =>
+              `  ${role}:\n    provider: "custom"\n    model: "${m.trim()}"\n    base_url: "${baseUrl}"\n    api_key: \${OPENAI_API_KEY}\n`
+          )
+          .join("")}`;
+      }
+      if (form.audioEnabled && form.sttModel?.trim()) {
+        yamlContent += `stt:\n  enabled: true\n  provider: "openai"\n  openai:\n    model: "${form.sttModel.trim()}"\n    base_url: "${baseUrl}"\n    api_key: \${OPENAI_API_KEY}\n`;
+      }
+      return [
+        { filename: `${homeDir}/config.yaml`, content: yamlContent },
+        { filename: `${homeDir}/.env`, content: `OPENAI_API_KEY=${keyToUse}\n` },
+      ];
+    }
+    case "jcode": {
+      const content = `[providers.yurrouter]
+type = "openai-compatible"
+base_url = "${baseUrl}"
+auth = "bearer"
+api_key_env = "JCODE_YURROUTER_API_KEY"
+env_file = "provider-yurrouter.env"
+default_model = "${model || "cc/claude-opus-4-7"}"
+requires_api_key = true
+
+[[providers.yurrouter.models]]
+id = "${model || "cc/claude-opus-4-7"}"`;
+      return [
+        { filename: "~/.jcode/config.toml", content },
+        {
+          filename: "~/.config/jcode/provider-yurrouter.env",
+          content: `JCODE_YURROUTER_API_KEY="${keyToUse}"`,
+        },
+      ];
+    }
+    case "kilo":
+      return [
+        {
+          filename: "~/.local/share/kilo/auth.json",
+          content: JSON.stringify(
+            {
+              "openai-compatible": {
+                type: "api-key",
+                apiKey: keyToUse,
+                baseUrl,
+                model: model || "provider/model-id",
+              },
+            },
+            null,
+            2
+          ),
+        },
+      ];
+    case "openclaw": {
+      const settingsContent = {
+        agents: {
+          defaults: { model: { primary: `yurrouter/${model || "provider/model-id"}` } },
+        },
+        models: {
+          providers: {
+            yurrouter: {
+              baseUrl,
+              apiKey: keyToUse,
+              api: "openai-completions",
+              models: [
+                {
+                  id: model || "provider/model-id",
+                  name: (model || "provider/model-id").split("/").pop(),
+                },
+              ],
+            },
+          },
+        },
+      };
+      return [
+        {
+          filename: "~/.openclaw/openclaw.json",
+          content: JSON.stringify(settingsContent, null, 2),
+        },
+      ];
+    }
+    case "opencode": {
+      const modelsToShow = models.length > 0 ? models : ["provider/model-id"];
+      const activeModelToShow = form.activeModel || models[0] || modelsToShow[0];
+      const effectiveSubagentModel = form.subagentModel || activeModelToShow;
+      const modelsObj = {};
+      for (const m of modelsToShow) {
+        modelsObj[m] = { name: m, modalities: { input: ["text", "image"], output: ["text"] } };
+      }
+      return [
+        {
+          filename: "~/.config/opencode/opencode.json",
+          content: JSON.stringify(
+            {
+              provider: {
+                yurrouter: {
+                  npm: "@ai-sdk/openai-compatible",
+                  options: { baseURL: baseUrl, apiKey: keyToUse },
+                  models: modelsObj,
+                },
+              },
+              model: `yurrouter/${activeModelToShow}`,
+              agent: {
+                explorer: {
+                  description: "Fast explorer subagent for codebase exploration",
+                  mode: "subagent",
+                  model: `yurrouter/${effectiveSubagentModel}`,
+                },
+              },
+            },
+            null,
+            2
+          ),
+        },
+      ];
+    }
+    case "pi": {
+      const modelsList = models.length > 0 ? models : [model || "provider/model-id"];
+      return [
+        {
+          filename: "~/.pi/agent/models.json",
+          content: JSON.stringify(
+            {
+              providers: {
+                yurrouter: {
+                  baseUrl,
+                  apiKey: keyToUse,
+                  api: "openai-completions",
+                  models: modelsList.map((id) => buildPiModelEntry(id, form.modelCaps?.[id])),
+                },
+              },
+            },
+            null,
+            2
+          ),
+        },
+      ];
+    }
+    case "omp":
+      return [
+        {
+          filename: "~/.omp/agent/models.yml",
+          content: `providers:\n  yurrouter:\n    baseUrl: ${baseUrl}\n    apiKey: ${keyToUse}\n    api: openai-completions\n    authHeader: true\n    disableStrictTools: true\n    discovery:\n      type: proxy`,
+        },
+      ];
+    case "crush":
+      return [
+        {
+          filename: "~/.config/crush/crush.json",
+          content: JSON.stringify(
+            {
+              providers: {
+                yurrouter: {
+                  type: "openai-compat",
+                  base_url: baseUrl,
+                  api_key: keyToUse,
+                  models: [
+                    { id: model || "provider/model-id", name: model || "provider/model-id", context_window: 128000 },
+                  ],
+                },
+              },
+            },
+            null,
+            2
+          ),
+        },
+      ];
+    case "forge":
+      return [
+        {
+          filename: "~/.forge/config.toml",
+          content: `# Forge config — managed by YurRouter\n\n[openai]\napi_key = "${keyToUse}"\nbase_url = "${baseUrl}"\nmodel = "${model || "provider/model-id"}"`,
+        },
+      ];
+    case "smelt":
+      return [
+        {
+          filename: "~/.smelt/config.json",
+          content: JSON.stringify(
+            { baseUrl, apiKey: keyToUse, model: model || "provider/model-id", _managedBy: "yurrouter" },
+            null,
+            2
+          ),
+        },
+      ];
+    case "codewhale":
+      return [
+        {
+          filename: "~/.codewhale/config.toml",
+          content: `# CodeWhale config — managed by YurRouter\n\n[openai]\nbase_url = "${baseUrl}"\napi_key = "${keyToUse}"\nmodel = "${model || "provider/model-id"}"`,
+        },
+      ];
+    default:
+      return [];
+  }
+}
+
+// ─── Panduan instalasi per-tool (blok "not detected" legacy) ──────────
+// Sumber: blok !installed tiap *ToolCard.js legacy. Sebagian kartu
+// menyembunyikan panduan di balik tombol "How to Install" (toggle),
+// sebagian menampilkan perintah instalasi langsung di kotak peringatan
+// (inline), Cowork/OpenClaw tidak punya panduan instalasi. Perintah dan
+// URL disalin apa adanya dari legacy; teks UI diterjemahkan.
+// Blok: {kind:"code", label?, code} | {kind:"text", text, href?,
+// linkText?} | {kind:"verify", command}.
+export function installGuideFor(toolId, tool = {}) {
+  const manualNote = true;
+  switch (toolId) {
+    case "claude":
+      return {
+        heading: "Claude CLI tidak terdeteksi lokal",
+        manualNote,
+        inline: [],
+        toggle: [
+          { kind: "code", label: "macOS / Linux / Windows:", code: "npm install -g @anthropic-ai/claude-code" },
+          { kind: "verify", command: "claude" },
+        ],
+      };
+    case "cline":
+      return {
+        heading: "Cline tidak terdeteksi lokal",
+        manualNote,
+        inline: [],
+        toggle: [
+          {
+            kind: "text",
+            text: "Pasang ekstensi VS Code Cline atau CLI-nya dari",
+            href: "https://docs.cline.bot/",
+            linkText: "docs.cline.bot",
+          },
+        ],
+      };
+    case "codex":
+      return {
+        heading: "Codex CLI tidak terdeteksi lokal",
+        manualNote,
+        inline: [],
+        toggle: [
+          { kind: "code", label: "macOS / Linux / Windows:", code: "npm install -g @openai/codex" },
+          { kind: "verify", command: "codex" },
+          {
+            kind: "text",
+            text: "Codex membaca provider kustom dari ~/.codex/config.toml. Klik \"Apply\" untuk konfigurasi otomatis.",
+          },
+        ],
+      };
+    case "cowork":
+      return {
+        heading: "Claude Desktop (mode Cowork) tidak terdeteksi",
+        manualNote: false,
+        inline: [
+          {
+            kind: "text",
+            text: "Buka Claude Desktop → Help → Troubleshooting → Enable Developer mode → Configure third-party inference, lalu kembali ke sini.",
+          },
+        ],
+        toggle: null,
+      };
+    case "deepseek-tui":
+      return {
+        heading: "DeepSeek TUI tidak terdeteksi lokal",
+        manualNote,
+        inline: [{ kind: "code", label: "Pasang via npm:", code: "npm install -g deepseek-tui" }],
+        toggle: null,
+      };
+    case "droid":
+      return {
+        heading: "Factory Droid CLI tidak terdeteksi lokal",
+        manualNote,
+        inline: [],
+        toggle: [
+          { kind: "code", label: "macOS / Linux / Windows:", code: "curl -fsSL https://app.factory.ai/cli | sh" },
+          { kind: "verify", command: "droid" },
+        ],
+      };
+    case "grok-build":
+      return {
+        heading: "Grok Build tidak terdeteksi lokal",
+        manualNote: false,
+        inline: [{ kind: "code", code: "curl -fsSL https://x.ai/cli/install.sh | bash" }],
+        toggle: null,
+      };
+    case "hermes":
+      return {
+        heading: "Hermes Agent tidak terdeteksi lokal",
+        manualNote: false,
+        inline: [
+          {
+            kind: "text",
+            text: "Pasang: curl -fsSL https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.sh | bash",
+          },
+        ],
+        toggle: null,
+      };
+    case "jcode":
+      return {
+        heading: "jcode CLI tidak terdeteksi lokal",
+        manualNote,
+        inline: [
+          {
+            kind: "code",
+            label: "Pasang jcode untuk mengaktifkan konfigurasi otomatis:",
+            code: "curl -fsSL https://raw.githubusercontent.com/1jehuang/jcode/master/scripts/install.sh | bash",
+          },
+        ],
+        toggle: null,
+      };
+    case "kilo":
+      return {
+        heading: "Kilo Code tidak terdeteksi lokal",
+        manualNote,
+        inline: [],
+        toggle: [
+          {
+            kind: "text",
+            text: "Pasang Kilo Code dari",
+            href: "https://kilocode.ai",
+            linkText: "kilocode.ai",
+            suffix: "atau marketplace ekstensi VS Code.",
+          },
+        ],
+      };
+    case "openclaw":
+      return {
+        heading: "Open Claw CLI tidak terdeteksi lokal",
+        manualNote,
+        inline: [],
+        toggle: null,
+      };
+    case "opencode":
+      return {
+        heading: "OpenCode CLI tidak terdeteksi lokal",
+        manualNote,
+        inline: [],
+        toggle: [
+          { kind: "code", label: "macOS / Linux:", code: "npm install -g opencode-ai" },
+          { kind: "verify", command: "opencode" },
+        ],
+      };
+    default: {
+      if (!GENERIC_TOOLS.includes(toolId)) return null;
+      // getInstallCommand GenericCliToolCard legacy.
+      const commands = {
+        pi: "curl -fsSL https://pi.dev/install.sh | sh  # or: npm install -g --ignore-scripts @earendil-works/pi-coding-agent",
+        omp: "npm install -g oh-my-pi",
+        crush: "brew install charmbracelet/tap/crush  # or go install github.com/charmbracelet/crush@latest",
+        forge: "cargo install forgecode",
+        smelt: "cargo install smelt",
+        codewhale: "cargo install codewhale",
+      };
+      const toggle = [
+        { kind: "code", label: "Perintah instalasi:", code: commands[toolId] || `npm install -g ${toolId}` },
+      ];
+      if (tool.docsUrl) {
+        toggle.push({ kind: "text", text: "Dokumentasi:", href: tool.docsUrl, linkText: tool.docsUrl });
+      }
+      return {
+        heading: `${tool.name || toolId} tidak terdeteksi lokal`,
+        manualNote,
+        inline: [],
+        toggle,
+      };
+    }
+  }
+}
+
+// ─── Combo dari kartu Cowork (port ComboFormModal + handleCreateCombo) ─
+// Sumber: src/shared/components/ComboFormModal.js (forcePrefix "claude-"
+// dari CoworkToolCard.js) — nama wajib, hanya huruf/angka/-/_/. pada
+// nama penuh, prefix yang diketik user dibuang, model bisa diedit
+// inline + digeser urutannya. POST /api/combos {name, models} ada di
+// komponen; di sini hanya aturan murninya.
+export const COWORK_COMBO_PREFIX = "claude-";
+const COMBO_NAME_REGEX = /^[a-zA-Z0-9_.\-]+$/;
+
+export function stripCoworkComboPrefix(value) {
+  const text = String(value ?? "");
+  return text.startsWith(COWORK_COMBO_PREFIX) ? text.slice(COWORK_COMBO_PREFIX.length) : text;
+}
+
+export function validateCoworkComboName(suffix) {
+  if (!String(suffix ?? "").trim()) return "Nama wajib diisi.";
+  if (!COMBO_NAME_REGEX.test(COWORK_COMBO_PREFIX + suffix))
+    return "Nama hanya boleh huruf, angka, -, _ dan .";
+  return "";
+}
+
+export function moveComboModel(models, index, delta) {
+  const target = index + delta;
+  if (index < 0 || index >= models.length || target < 0 || target >= models.length)
+    return [...models];
+  const next = [...models];
+  [next[index], next[target]] = [next[target], next[index]];
+  return next;
 }

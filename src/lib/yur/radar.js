@@ -144,6 +144,7 @@ export function buildRadarData(input = {}) {
   const scanRaw = Array.isArray(input.scanResults) ? input.scanResults : [];
   const catalogRaw = Array.isArray(input.catalog) ? input.catalog : [];
   const ladderCount = Number.isFinite(input.ladderCount) ? input.ladderCount : 0;
+  const routingConfig = input.routingConfig && typeof input.routingConfig === "object" ? input.routingConfig : null;
 
   // --- Combos ---
   const comboItems = combosRaw.map((c) => {
@@ -231,6 +232,24 @@ export function buildRadarData(input = {}) {
   const hasCombo = comboItems.length > 0;
   const hasRoutableOffer = routable.length > 0;
   const hasScan = scanRaw.length > 0;
+  // Kill-switch strategi/varian: tangga terisi saja tidak berarti
+  // auto-routing jalan seperti yang dikonfigurasi. Strategi smart yang
+  // di-kill-switch (strategiesEnabled[smartStrategy] === false) jatuh ke
+  // smart-ladder, dan preset non-default tidak jalan selama master flag
+  // varian mati — checklist harus bilang belum beres, bukan "done".
+  // Tanpa routingConfig (input lama/test) perilaku lama dipertahankan.
+  const smartStrategy = routingConfig?.smartStrategy || "smart-ladder";
+  const strategyKilled = routingConfig?.strategiesEnabled?.[smartStrategy] === false;
+  const routingPreset = routingConfig?.routingPreset || "smart";
+  const variantKilled = routingConfig != null
+    && routingPreset !== "smart"
+    && routingConfig.routingVariantsEnabled !== true;
+  const routingBlockedReason = strategyKilled
+    ? `strategi smart "${smartStrategy}" dimatikan kill-switch (jatuh ke smart-ladder)`
+    : variantKilled
+      ? `preset "${routingPreset}" tidak jalan — varian routing dimatikan`
+      : null;
+  const routingDone = ladderCount > 0 && !routingBlockedReason;
   const setupSteps = [
     {
       id: "provider",
@@ -251,10 +270,12 @@ export function buildRadarData(input = {}) {
     {
       id: "routing",
       label: "Aktifkan auto-routing",
-      detail: ladderCount > 0
-        ? `Tangga routing terisi (${ladderCount} entri)`
-        : "Tangga routing masih kosong — atur di halaman Routing",
-      done: ladderCount > 0,
+      detail: ladderCount === 0
+        ? "Tangga routing masih kosong — atur di halaman Routing"
+        : routingBlockedReason
+          ? `Tangga routing terisi (${ladderCount} entri), tapi ${routingBlockedReason}`
+          : `Tangga routing terisi (${ladderCount} entri)`,
+      done: routingDone,
       href: "/dashboard/routing",
     },
     {

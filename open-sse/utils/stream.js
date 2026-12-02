@@ -354,7 +354,11 @@ export function createSSEStream(options = {}) {
             sseEmittedCount++;
           }
 
-          if (keepsOpenAIResponsesFormat && !streamDoneSent) {
+          // OpenAI chat clients wait for the [DONE] sentinel; the upstream
+          // one is consumed here, so re-emit it (exactly once) instead of
+          // leaving the client to hang until EOF/timeout. Claude/Gemini
+          // clients terminate on their own events and reject [DONE].
+          if ((keepsOpenAIResponsesFormat || sourceFormat === FORMATS.OPENAI) && !streamDoneSent) {
             const doneOutput = "data: [DONE]\n\n";
             reqLogger?.appendConvertedChunk?.(doneOutput);
             controller.enqueue(sharedEncoder.encode(doneOutput));
@@ -578,6 +582,16 @@ export function createSSEStream(options = {}) {
           reqLogger?.appendConvertedChunk?.(doneOutput);
           controller.enqueue(sharedEncoder.encode(doneOutput));
           openAIResponsesDoneSent = true;
+          streamDoneSent = true;
+        }
+
+        // Clean EOF without an upstream sentinel: an OpenAI chat client
+        // still needs its [DONE] terminator (passthrough mode already
+        // appends one; translate mode only did for Responses passthrough).
+        if (sourceFormat === FORMATS.OPENAI && !streamDoneSent) {
+          const doneOutput = "data: [DONE]\n\n";
+          reqLogger?.appendConvertedChunk?.(doneOutput);
+          controller.enqueue(sharedEncoder.encode(doneOutput));
           streamDoneSent = true;
         }
 

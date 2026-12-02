@@ -1,15 +1,21 @@
 <script>
   // Panel konfigurasi CLI tool v2 — apply/reset per-tool setara kartu
   // legacy (src/app/(dashboard)/dashboard/cli-tools/components/
-  // *ToolCard.js + BaseUrlSelect/ApiKeySelect + McpMarketplaceModal).
-  // Payload/status/hidrasi ada di lib/cliTools.js (port sistem legacy,
-  // atribusi di sana). Pemilih model modal legacy diganti input teks +
-  // datalist saran (pola yang sama dengan halaman MITM v2); konfigurasi
-  // manual + panduan instalasi legacy belum diport.
+  // *ToolCard.js + BaseUrlSelect/ApiKeySelect + McpMarketplaceModal),
+  // termasuk Konfigurasi Manual (ManualConfigModal legacy), panduan
+  // instalasi di blok tidak-terdeteksi, dan buat combo dari kartu
+  // Cowork (ComboFormModal legacy, prefix claude-). Payload/status/
+  // hidrasi/isi manual/panduan ada di lib/cliTools.js (port sistem
+  // legacy, atribusi di sana). Pemilih model modal legacy diganti input
+  // teks + datalist saran (pola yang sama dengan halaman MITM v2),
+  // kecuali pemilih model combo yang memakai ModelPicker bersama.
   import { onMount } from "svelte";
   import Icon from "./Icon.svelte";
+  import ModelPicker from "./ModelPicker.svelte";
+  import { invalidateModelPickerData } from "../modelPicker.js";
   import {
     CLAUDE_CONTEXT_OPTIONS,
+    COWORK_COMBO_PREFIX,
     GENERIC_TOOLS,
     GROK_SUBAGENT_TYPES,
     TOOL_ENDPOINTS,
@@ -17,6 +23,7 @@
     applySuccessMessage,
     buildApplyPayload,
     buildEndpointOptions,
+    buildManualConfigs,
     currentBaseUrlOf,
     deleteKeyPreset,
     deletePreset,
@@ -24,8 +31,11 @@
     emptyCliForm,
     ensureV1,
     hydrateCliForm,
+    installGuideFor,
     keyToUseFor,
+    manualConfigTitle,
     maskKeyLabel,
+    moveComboModel,
     matchKnownEndpoint,
     normalizeLocalhost,
     readKeyPresets,
@@ -33,12 +43,14 @@
     rememberEndpoint,
     resetDisabled,
     resetSuccessMessage,
+    stripCoworkComboPrefix,
     stripSlash,
     stripV1,
     subscribeKeyPresets,
     subscribePresets,
     upsertKeyPreset,
     upsertPreset,
+    validateCoworkComboName,
     withContextMarker,
   } from "../cliTools.js";
   import {
@@ -123,6 +135,25 @@
   let addMcpOpen = $state(false);
   let addMcpForm = $state({ name: "", url: "" });
 
+  // Konfigurasi manual + panduan instalasi (legacy: ManualConfigModal
+  // + blok not-detected tiap kartu).
+  let manualOpen = $state(false);
+  let copiedManualIndex = $state(null);
+  let showInstallGuide = $state(false);
+  let manualCloseBtn = $state(null);
+
+  // Combo Cowork (legacy: ComboFormModal forcePrefix "claude-").
+  let comboOpen = $state(false);
+  let comboName = $state("");
+  let comboModels = $state([]);
+  let comboNameError = $state("");
+  let comboError = $state("");
+  let comboSaving = $state(false);
+  let comboPickerOpen = $state(false);
+  let comboEditIndex = $state(null);
+  let comboEditDraft = $state("");
+  let comboNameInput = $state(null);
+
   const currentBaseUrl = $derived(currentBaseUrlOf(toolId, status));
   const exaDef = $derived((status?.defaultPlugins || []).find((d) => d.name === "exa"));
   const browserDef = $derived((status?.localStdioPlugins || []).find((p) => p.name === "browsermcp"));
@@ -163,6 +194,25 @@
     !applyDisabled(toolId, form, { hasActiveProviders, cloudEnabled, apiKeys })
   );
   const canReset = $derived(!resetDisabled(toolId, status));
+  const installGuide = $derived(installGuideFor(toolId, tool));
+  // Isi manual hanya dirender saat modal dibuka eksplisit (legacy sama);
+  // diturunkan dari form saat ini supaya selalu mengikuti pilihan user.
+  const manualConfigs = $derived(
+    manualOpen
+      ? buildManualConfigs(toolId, tool, form, {
+          baseUrl: manualBaseUrl(),
+          selectedApiKey: form.apiKey,
+          cloudEnabled,
+          activeProfile,
+          hermesCommand:
+            hermesProfiles.find((p) => p.name === activeProfile)?.command || "hermes",
+          contextWindowFor,
+          isWindows:
+            typeof navigator !== "undefined" &&
+            (navigator.platform || "").toLowerCase().includes("win"),
+        })
+      : []
+  );
   const mcpFiltered = $derived.by(() => {
     const q = mcpSearch.trim().toLowerCase();
     return mcpServers.filter((s) => {
@@ -792,6 +842,84 @@
     addMcpOpen = false;
   }
 
+  // ─── Konfigurasi manual ─────────────────────────────────────────────
+  // Saat tool tidak terdeteksi, BaseUrlSelect legacy tidak dirender
+  // sehingga customBaseUrl tetap kosong (kecuali Cowork/Codex yang
+  // mengisinya dari config yang ada) dan manual memakai fallback
+  // getEffectiveBaseUrl tiap kartu. Saat terpasang, sama dengan Apply.
+  function manualBaseUrl() {
+    if (!status || status.installed) return effectiveBaseUrl();
+    if (toolId === "cowork") return ensureV1(stripV1(currentBaseUrl));
+    if (toolId === "codex" && currentBaseUrl) return ensureV1(currentBaseUrl);
+    const localFallback = ["deepseek-tui", "jcode", "openclaw", "hermes", "grok-build"].includes(toolId);
+    return ensureV1(localFallback ? localOrigin() : baseUrl || localOrigin());
+  }
+  function openManual() {
+    copiedManualIndex = null;
+    manualOpen = true;
+    queueMicrotask(() => manualCloseBtn?.focus());
+  }
+  async function copyManual(content, index) {
+    try {
+      await navigator.clipboard.writeText(content);
+      copiedManualIndex = index;
+      setTimeout(() => (copiedManualIndex = null), 2000);
+    } catch {
+      /* salin gagal = abaikan */
+    }
+  }
+
+  // ─── Combo Cowork ───────────────────────────────────────────────────
+  function openCombo() {
+    comboName = "";
+    comboModels = [];
+    comboNameError = "";
+    comboError = "";
+    comboEditIndex = null;
+    comboOpen = true;
+    queueMicrotask(() => comboNameInput?.focus());
+  }
+  function onComboNameInput(event) {
+    // Prefix yang diketik manual dibuang; selalu ditempel saat simpan
+    // (ComboFormModal legacy).
+    comboName = stripCoworkComboPrefix(event.currentTarget.value);
+    comboNameError = comboName ? validateCoworkComboName(comboName) : "";
+  }
+  function addComboModel(value) {
+    if (value && !comboModels.includes(value)) comboModels = [...comboModels, value];
+  }
+  function commitComboEdit() {
+    const trimmed = comboEditDraft.trim();
+    if (trimmed && comboEditIndex !== null && trimmed !== comboModels[comboEditIndex]) {
+      const next = [...comboModels];
+      next[comboEditIndex] = trimmed;
+      comboModels = next;
+    }
+    comboEditIndex = null;
+  }
+  async function createCombo() {
+    comboNameError = validateCoworkComboName(comboName);
+    if (comboNameError) return;
+    const name = COWORK_COMBO_PREFIX + comboName.trim();
+    comboSaving = true;
+    comboError = "";
+    try {
+      // handleCreateCombo CoworkToolCard legacy: POST /api/combos,
+      // sukses = combo ditambahkan ke daftar model terpilih + pesan.
+      await req("/api/combos", json("POST", { name, models: comboModels }));
+      if (!form.models.includes(name)) form = { ...form, models: [...form.models, name] };
+      comboOpen = false;
+      invalidateModelPickerData();
+      message = { ok: true, text: `Combo "${name}" dibuat dan ditambahkan.` };
+    } catch (e) {
+      // Legacy: modal tetap terbuka, error tampil (di sini di dalam
+      // modal supaya terlihat, bukan di belakangnya).
+      comboError = e.message || "Gagal membuat combo.";
+    } finally {
+      comboSaving = false;
+    }
+  }
+
   onMount(() => {
     form = { ...form, ccFilterNaming: ccFilterNamingInitial };
     const syncPresets = () => {
@@ -827,6 +955,34 @@
   {#each modelSuggestions as m (m)}<option value={m}></option>{/each}
 </datalist>
 
+{#snippet guideBlocks(blocks)}
+  {#each blocks as block, i (i)}
+    {#if block.kind === "code"}
+      {#if block.label}<p class="yr-small guide-label">{block.label}</p>{/if}
+      <div class="guide-code-row">
+        <code class="guide-code">{block.code}</code>
+        <button
+          type="button" class="yr-btn ghost small yr-transition"
+          aria-label="Salin perintah instalasi" onclick={() => copyText(block.code)}
+        >
+          <Icon name={copied === block.code ? "check" : "content_copy"} size={13} />
+        </button>
+      </div>
+    {:else if block.kind === "verify"}
+      <p class="yr-small">
+        Setelah instalasi, jalankan <code>{block.command}</code> untuk verifikasi.
+      </p>
+    {:else}
+      <p class="yr-small">
+        {block.text}
+        {#if block.href}
+          <a href={block.href} target="_blank" rel="noreferrer">{block.linkText || block.href}</a>{block.suffix ? ` ${block.suffix}` : "."}
+        {/if}
+      </p>
+    {/if}
+  {/each}
+{/snippet}
+
 {#if checking && !status}
   <div class="yr-skeleton" aria-label="Memeriksa {tool.name}">
     <div class="yr-skeleton-line wide"></div>
@@ -835,12 +991,47 @@
 {:else if status && !status.installed}
   <div class="yr-notice warn" role="alert">
     <Icon name="warning" size={16} />
-    <p>
-      {tool.name} tidak terdeteksi di server ini{status.error ? ` (${status.error})` : ""}.
-      Apply/reset menulis berkas config di server, jadi hanya tersedia bila tool terpasang di
-      mesin yang sama dengan YurRouter.
-    </p>
+    <div class="notice-main">
+      <p class="notice-heading">
+        {installGuide?.heading || `${tool.name} tidak terdeteksi lokal`}{status.error ? ` (${status.error})` : ""}
+      </p>
+      {#if installGuide?.inline?.length}
+        {@render guideBlocks(installGuide.inline)}
+      {/if}
+      {#if installGuide?.manualNote}
+        <p>
+          Konfigurasi manual tetap tersedia bila YurRouter dipasang di server jarak jauh.
+          Apply/reset menulis berkas config di server, jadi hanya tersedia bila tool terpasang
+          di mesin yang sama dengan YurRouter.
+        </p>
+      {:else}
+        <p>
+          Apply/reset menulis berkas config di server, jadi hanya tersedia bila tool terpasang
+          di mesin yang sama dengan YurRouter.
+        </p>
+      {/if}
+      <div class="notice-actions">
+        <button type="button" class="yr-btn ghost yr-transition" onclick={openManual}>
+          <Icon name="content_copy" size={14} /> Konfigurasi Manual
+        </button>
+        {#if installGuide?.toggle?.length}
+          <button
+            type="button" class="yr-btn ghost yr-transition"
+            aria-expanded={showInstallGuide}
+            onclick={() => (showInstallGuide = !showInstallGuide)}
+          >
+            {showInstallGuide ? "Sembunyikan" : "Cara Install"}
+          </button>
+        {/if}
+      </div>
+    </div>
   </div>
+  {#if showInstallGuide && installGuide?.toggle?.length}
+    <div class="sub-box guide-box">
+      <p class="sub-title">Panduan Instalasi</p>
+      {@render guideBlocks(installGuide.toggle)}
+    </div>
+  {/if}
   {#if tool.notes?.length}
     <ul class="notes">
       {#each tool.notes as note (note.text)}<li>{note.text}</li>{/each}
@@ -1159,6 +1350,14 @@
         <button type="button" class="yr-btn ghost yr-transition" disabled={!modelInput.trim()} onclick={addModel}>
           <Icon name="add" size={14} /> Tambah model
         </button>
+        {#if toolId === "cowork"}
+          <button
+            type="button" class="yr-btn ghost yr-transition"
+            disabled={!hasActiveProviders} onclick={openCombo}
+          >
+            + Combo
+          </button>
+        {/if}
         {#if toolId === "pi"}
           <button type="button" class="yr-btn ghost yr-transition" disabled={busy !== ""} onclick={addAllPiModels}>
             {busy === "add-all" ? "Menambah…" : "+ Tambah semua model aktif"}
@@ -1449,6 +1648,9 @@
     >
       {busy === "reset" ? "Mereset…" : "Reset"}
     </button>
+    <button type="button" class="yr-btn ghost yr-transition" onclick={openManual}>
+      <Icon name="content_copy" size={14} /> Konfigurasi Manual
+    </button>
   </div>
   {#if toolId === "claude" && !hasActiveProviders}
     <p class="yr-small">Apply butuh provider aktif — sambungkan provider dulu di menu Providers.</p>
@@ -1503,6 +1705,163 @@
       {/if}
     </div>
   {/if}
+{/if}
+
+{#if manualOpen}
+  <div
+    class="modal-backdrop" role="presentation"
+    onclick={(e) => e.target === e.currentTarget && (manualOpen = false)}
+    onkeydown={(e) => e.key === "Escape" && (manualOpen = false)}
+  >
+    <div class="modal-dialog wide" role="dialog" aria-modal="true" aria-label={manualConfigTitle(toolId, tool)}>
+      <div class="modal-head">
+        <h3>{manualConfigTitle(toolId, tool)}</h3>
+        <button
+          type="button" class="yr-btn ghost small yr-transition" aria-label="Tutup konfigurasi manual"
+          bind:this={manualCloseBtn} onclick={() => (manualOpen = false)}
+        >
+          <Icon name="close" size={15} />
+        </button>
+      </div>
+      <div class="modal-body">
+        {#each manualConfigs as config, i (config.filename)}
+          <div class="manual-config">
+            <div class="manual-config-head">
+              <span class="manual-filename">{config.filename}</span>
+              <button
+                type="button" class="yr-btn ghost small yr-transition"
+                onclick={() => copyManual(config.content, i)}
+              >
+                <Icon name={copiedManualIndex === i ? "check" : "content_copy"} size={13} />
+                {copiedManualIndex === i ? "Tersalin!" : "Salin"}
+              </button>
+            </div>
+            <pre class="manual-pre">{config.content}</pre>
+          </div>
+        {/each}
+      </div>
+    </div>
+  </div>
+{/if}
+
+{#if comboOpen}
+  <div
+    class="modal-backdrop" role="presentation"
+    onclick={(e) => e.target === e.currentTarget && !comboSaving && (comboOpen = false)}
+    onkeydown={(e) => e.key === "Escape" && !comboSaving && !comboPickerOpen && (comboOpen = false)}
+  >
+    <div class="modal-dialog" role="dialog" aria-modal="true" aria-label="Buat Combo Cowork">
+      <div class="modal-head">
+        <h3>Buat Combo Cowork</h3>
+        <button
+          type="button" class="yr-btn ghost small yr-transition" aria-label="Tutup buat combo"
+          disabled={comboSaving} onclick={() => (comboOpen = false)}
+        >
+          <Icon name="close" size={15} />
+        </button>
+      </div>
+      <div class="modal-body">
+        <div class="yr-field">
+          <label for="cli-combo-name">Nama Combo</label>
+          <div class="combo-name-row">
+            <span class="combo-prefix">{COWORK_COMBO_PREFIX}</span>
+            <input
+              id="cli-combo-name" class="yr-input combo-name-input" type="text" placeholder="my-combo"
+              value={comboName} oninput={onComboNameInput} bind:this={comboNameInput}
+              aria-invalid={!!comboNameError}
+            />
+          </div>
+          {#if comboNameError}<span class="yr-hint bad">{comboNameError}</span>{/if}
+          <span class="yr-hint">
+            Otomatis diberi awalan "{COWORK_COMBO_PREFIX}". Hanya huruf, angka, -, _ dan . yang diizinkan.
+          </span>
+        </div>
+        <div class="yr-field">
+          <span class="yr-label">Model</span>
+          {#if comboModels.length === 0}
+            <p class="yr-small combo-empty">Belum ada model ditambahkan.</p>
+          {:else}
+            <div class="combo-models">
+              {#each comboModels as model, i (i)}
+                <div class="combo-model-row">
+                  <span class="combo-model-num">{i + 1}</span>
+                  {#if comboEditIndex === i}
+                    <input
+                      class="yr-input combo-edit-input" type="text" bind:value={comboEditDraft}
+                      aria-label="Edit model {i + 1}"
+                      onblur={commitComboEdit}
+                      onkeydown={(e) => {
+                        if (e.key === "Enter") commitComboEdit();
+                        if (e.key === "Escape") comboEditIndex = null;
+                      }}
+                    />
+                  {:else}
+                    <button
+                      type="button" class="combo-model-name" title="Klik untuk edit"
+                      onclick={() => { comboEditIndex = i; comboEditDraft = model; }}
+                    >
+                      {model}
+                    </button>
+                  {/if}
+                  <button
+                    type="button" class="yr-btn ghost small yr-transition" aria-label="Geser {model} ke atas"
+                    disabled={i === 0} onclick={() => (comboModels = moveComboModel(comboModels, i, -1))}
+                  >
+                    <Icon name="arrow_upward" size={13} />
+                  </button>
+                  <button
+                    type="button" class="yr-btn ghost small yr-transition" aria-label="Geser {model} ke bawah"
+                    disabled={i === comboModels.length - 1}
+                    onclick={() => (comboModels = moveComboModel(comboModels, i, 1))}
+                  >
+                    <Icon name="arrow_downward" size={13} />
+                  </button>
+                  <button
+                    type="button" class="yr-btn ghost small yr-transition" aria-label="Hapus {model}"
+                    onclick={() => (comboModels = comboModels.filter((_, idx) => idx !== i))}
+                  >
+                    <Icon name="close" size={13} />
+                  </button>
+                </div>
+              {/each}
+            </div>
+          {/if}
+          <button
+            type="button" class="yr-btn ghost yr-transition combo-add"
+            onclick={() => (comboPickerOpen = true)}
+          >
+            <Icon name="add" size={14} /> Tambah Model
+          </button>
+        </div>
+        {#if comboError}<p class="form-note bad" role="alert">{comboError}</p>{/if}
+        <div class="yr-form-actions">
+          <button
+            type="button" class="yr-btn ghost yr-transition" disabled={comboSaving}
+            onclick={() => (comboOpen = false)}
+          >
+            Batal
+          </button>
+          <button
+            type="button" class="yr-btn primary yr-transition"
+            disabled={!comboName.trim() || !!comboNameError || comboSaving} onclick={createCombo}
+          >
+            {comboSaving ? "Menyimpan…" : "Buat"}
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <ModelPicker
+    open={comboPickerOpen}
+    onClose={() => (comboPickerOpen = false)}
+    title="Tambah Model ke Combo"
+    selectedValues={comboModels}
+    closeOnSelect={false}
+    onSelect={(value) => addComboModel(value)}
+    onDeselect={(value) => (comboModels = comboModels.filter((m) => m !== value))}
+    onSelectBatch={(values) => values.forEach(addComboModel)}
+    onDeselectBatch={(values) => (comboModels = comboModels.filter((m) => !values.includes(m)))}
+  />
 {/if}
 
 <style>
@@ -1725,5 +2084,188 @@
   code {
     font-size: 12px;
     overflow-wrap: anywhere;
+  }
+  .notice-main {
+    flex: 1;
+    min-width: 0;
+  }
+  .notice-heading {
+    font-weight: 650;
+    margin: 0 0 4px;
+  }
+  .notice-main p {
+    margin: 4px 0;
+  }
+  .notice-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 10px;
+  }
+  .guide-box {
+    margin-top: 0;
+    margin-bottom: 14px;
+  }
+  .guide-label {
+    margin: 8px 0 4px;
+  }
+  .guide-code-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 4px 0 8px;
+    min-width: 0;
+  }
+  .guide-code {
+    flex: 1;
+    min-width: 0;
+    padding: 8px 11px;
+    border: 1px solid var(--color-border-subtle);
+    border-radius: var(--yr-radius-md);
+    background: var(--color-bg);
+    overflow-wrap: anywhere;
+  }
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    background: rgba(10, 10, 10, 0.45);
+  }
+  .modal-dialog {
+    width: min(560px, 100%);
+    max-height: calc(100dvh - 40px);
+    overflow-y: auto;
+    padding: 18px;
+    border: 1px solid var(--color-border-subtle);
+    border-radius: var(--yr-radius-lg);
+    background: var(--color-surface);
+    color: var(--color-text-main);
+    box-shadow: var(--shadow-soft);
+  }
+  .modal-dialog.wide {
+    width: min(860px, 100%);
+  }
+  .modal-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 14px;
+  }
+  .modal-head h3 {
+    margin: 0;
+    font-size: 15px;
+    overflow-wrap: anywhere;
+  }
+  .modal-body {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    min-width: 0;
+  }
+  .manual-config-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 7px;
+  }
+  .manual-filename {
+    font-size: 13px;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+    min-width: 0;
+  }
+  .manual-pre {
+    margin: 0;
+    padding: 10px 12px;
+    border: 1px solid var(--color-border-subtle);
+    border-radius: var(--yr-radius-md);
+    background: var(--color-bg);
+    font-size: 12px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    max-height: 320px;
+    overflow-y: auto;
+  }
+  .combo-name-row {
+    display: flex;
+    align-items: stretch;
+    min-width: 0;
+  }
+  .combo-prefix {
+    display: inline-flex;
+    align-items: center;
+    padding: 0 9px;
+    border: 1px solid var(--color-border);
+    border-right: none;
+    border-radius: var(--yr-radius-md) 0 0 var(--yr-radius-md);
+    background: var(--color-bg);
+    color: var(--color-text-muted);
+    font-family: monospace;
+    font-size: 13px;
+  }
+  .combo-name-input {
+    flex: 1;
+    min-width: 0;
+    border-radius: 0 var(--yr-radius-md) var(--yr-radius-md) 0;
+    font-family: monospace;
+  }
+  .yr-hint.bad {
+    color: var(--color-danger);
+  }
+  .combo-empty {
+    padding: 14px;
+    border: 1px dashed var(--color-border);
+    border-radius: var(--yr-radius-md);
+    text-align: center;
+  }
+  .combo-models {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-height: 350px;
+    overflow-y: auto;
+  }
+  .combo-model-row {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 7px;
+    border-radius: var(--yr-radius-md);
+    background: var(--color-bg);
+    min-width: 0;
+  }
+  .combo-model-num {
+    width: 16px;
+    text-align: center;
+    font-size: 10.5px;
+    color: var(--color-text-muted);
+    flex-shrink: 0;
+  }
+  .combo-model-name {
+    flex: 1;
+    min-width: 0;
+    text-align: left;
+    font-family: monospace;
+    font-size: 12px;
+    color: inherit;
+    overflow-wrap: anywhere;
+    padding: 4px 6px;
+  }
+  .combo-edit-input {
+    flex: 1;
+    min-width: 0;
+    font-family: monospace;
+    font-size: 12px;
+  }
+  .combo-add {
+    width: 100%;
+    justify-content: center;
+    margin-top: 8px;
   }
 </style>

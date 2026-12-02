@@ -110,3 +110,63 @@ describe("navigasi Radar", () => {
     expect(buildCommandItems().some((i) => i.href === "/dashboard/radar")).toBe(true);
   });
 });
+
+describe("buildRadarData checklist kill-switch strategi/varian (audit D6)", () => {
+  const routingStep = (input) => buildRadarData({ ladderCount: 3, ...input }).setup.steps.find((s) => s.id === "routing");
+
+  it("tangga terisi + config default: routing done", () => {
+    const step = routingStep({
+      routingConfig: {
+        smartStrategy: "smart-ladder",
+        strategiesEnabled: { p2c: true },
+        routingPreset: "smart",
+        routingVariantsEnabled: false,
+      },
+    });
+    expect(step.done).toBe(true);
+  });
+
+  it("strategi smart di-kill-switch: routing belum done walau tangga terisi", () => {
+    const step = routingStep({
+      routingConfig: {
+        smartStrategy: "cost-optimized",
+        strategiesEnabled: { "cost-optimized": false },
+        routingPreset: "smart",
+        routingVariantsEnabled: false,
+      },
+    });
+    expect(step.done).toBe(false);
+    expect(step.detail).toContain("kill-switch");
+    expect(step.detail).toContain("cost-optimized");
+  });
+
+  it("preset non-default tapi varian mati: routing belum done", () => {
+    const step = routingStep({
+      routingConfig: {
+        smartStrategy: "smart-ladder",
+        strategiesEnabled: {},
+        routingPreset: "offline",
+        routingVariantsEnabled: false,
+      },
+    });
+    expect(step.done).toBe(false);
+    expect(step.detail).toContain("offline");
+  });
+
+  it("preset non-default + varian menyala: routing done", () => {
+    const step = routingStep({
+      routingConfig: {
+        smartStrategy: "smart-ladder",
+        strategiesEnabled: {},
+        routingPreset: "offline",
+        routingVariantsEnabled: true,
+      },
+    });
+    expect(step.done).toBe(true);
+  });
+
+  it("tanpa routingConfig: perilaku lama (tangga saja)", () => {
+    expect(routingStep({}).done).toBe(true);
+    expect(buildRadarData({ ladderCount: 0 }).setup.steps.find((s) => s.id === "routing").done).toBe(false);
+  });
+});

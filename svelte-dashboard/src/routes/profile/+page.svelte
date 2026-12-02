@@ -6,9 +6,10 @@
   // API sama persis: GET/PATCH /api/settings, POST /api/yur/webhooks/test,
   // GET/POST /api/yur/security, /api/auth/mfa/*, /api/yur/backup/*,
   // POST /api/auth/logout, POST /api/version/shutdown.
-  // SSO OIDC/SAML, target alert multi-target + scanner, dan ekspor
-  // database ada di ProfileSsoAlertDb (port legacy). Belum dimigrasi
-  // (tetap dashboard lama): impor database plaintext, bahasa.
+  // SSO OIDC/SAML, target alert multi-target + scanner, dan
+  // ekspor/impor database plaintext ada di ProfileSsoAlertDb (port
+  // legacy); bahasa (cookie locale + POST /api/locale, sistem yang
+  // sama dengan LanguageSwitcher legacy) ada di halaman ini.
   // Pengaturan dasar (fallback/proxy/API key) ada di /v2/settings/.
   import { onMount } from "svelte";
   import "../../lib/page.css";
@@ -75,6 +76,57 @@
   let confirmShutdown = $state(false);
   let shuttingDown = $state(false);
 
+  // ─── Bahasa (port LanguageSwitcher + i18n/config legacy) ───────────
+  // Sistem yang sama: cookie "locale" (en/id), POST /api/locale
+  // menyimpan cookie 1 tahun; dashboard lama membaca cookie itu dan
+  // menerjemahkan teksnya (runtime i18n + literals/id.json). Teks
+  // dashboard v2 sendiri tetap Bahasa Indonesia (belum ada runtime
+  // i18n di v2) — pilihan ini mengatur bahasa dashboard lama.
+  const LOCALES = ["en", "id"];
+  const LOCALE_COOKIE = "locale";
+  const LOCALE_INFO = {
+    en: { name: "English", flag: "🇺🇸" },
+    id: { name: "Indonesia", flag: "🇮🇩" },
+  };
+  function normalizeLocale(value) {
+    return value === "id" ? "id" : "en";
+  }
+  function getLocaleFromCookie() {
+    if (typeof document === "undefined") return "en";
+    const cookie = document.cookie
+      .split(";")
+      .find((c) => c.trim().startsWith(`${LOCALE_COOKIE}=`));
+    const value = cookie ? decodeURIComponent(cookie.split("=")[1]) : "en";
+    return normalizeLocale(value);
+  }
+  let locale = $state("en");
+  let langOpen = $state(false);
+  let langPending = $state(false);
+  let langMessage = $state(null);
+
+  async function handleSetLocale(nextLocale) {
+    if (nextLocale === locale || langPending) return;
+    langPending = true;
+    langMessage = null;
+    try {
+      const res = await fetch("/api/locale", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ locale: nextLocale }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => null);
+        throw new Error(data?.error || "Failed to set locale");
+      }
+      locale = nextLocale;
+      langOpen = false;
+    } catch (e) {
+      langMessage = { ok: false, message: e.message || "Failed to set locale" };
+    } finally {
+      langPending = false;
+    }
+  }
+
   const flagOnCount = $derived(
     FEATURE_FLAGS.filter((n) => settings?.featureFlagsEffective?.[n]).length
   );
@@ -118,6 +170,7 @@
     securityError = "";
     mfaError = "";
     isRemoteHost = !["localhost", "127.0.0.1", "::1"].includes(location.hostname);
+    locale = getLocaleFromCookie();
     const [s, v, sec, m] = await Promise.allSettled([
       fetchSettings(),
       fetchVersion(),
@@ -439,7 +492,7 @@
     <h1 class="yr-title">Profil</h1>
     <p class="yr-lede">
       Keamanan akun dan pengaturan lanjutan YurRouter, termasuk SSO, target alert, dan
-      ekspor database. Pengaturan dasar ada di Settings v2.
+      ekspor/impor database, dan bahasa. Pengaturan dasar ada di Settings v2.
     </p>
   </div>
   <div class="yr-head-actions">
@@ -1077,6 +1130,30 @@
 
   <ProfileSsoAlertDb {settings} onSettings={(data) => (settings = data)} />
 
+  <section class="yr-panel" aria-label="Bahasa">
+    <div class="yr-panel-head">
+      <span class="yr-chip" style="background:var(--yr-menu-settings-soft);color:var(--yr-menu-settings)">
+        <Icon name="translate" size={16} />
+      </span>
+      <h2>Language</h2>
+    </div>
+    <button
+      type="button" class="lang-row yr-transition" data-i18n-skip="true"
+      onclick={() => { langMessage = null; langOpen = true; }}
+    >
+      <span class="yr-muted">Display language</span>
+      <span class="lang-current">
+        <span class="yr-small">{LOCALE_INFO[locale]?.name || locale}</span>
+        <span class="lang-flag">{LOCALE_INFO[locale]?.flag || "🌐"}</span>
+      </span>
+    </button>
+    <p class="yr-small" style="margin-top:10px">
+      Pilihan disimpan di cookie <code>locale</code> yang sama dengan dashboard lama
+      (English/Indonesia) dan mengatur bahasa dashboard lama. Teks dashboard v2 tetap
+      Bahasa Indonesia.
+    </p>
+  </section>
+
   <section class="yr-panel" aria-label="Sesi dan server">
     <div class="yr-panel-head">
       <span class="yr-chip" style="background:var(--yr-menu-settings-soft);color:var(--yr-menu-settings)">
@@ -1100,9 +1177,6 @@
           )}
       ></button>
     </div>
-    <p class="yr-panel-desc">
-      Impor database plaintext dan bahasa masih diatur dari dashboard lama.
-    </p>
     <div class="yr-form-actions">
       <a class="yr-btn ghost yr-transition" href="/dashboard/profile">Buka pengaturan lanjutan</a>
       <button
@@ -1143,7 +1217,125 @@
   onCancel={() => (confirmShutdown = false)}
 />
 
+{#if langOpen}
+  <div
+    class="lang-backdrop" role="presentation" data-i18n-skip="true"
+    onclick={(e) => { if (e.target === e.currentTarget && !langPending) langOpen = false; }}
+  >
+    <div class="lang-modal" role="dialog" aria-modal="true" aria-labelledby="lang-title">
+      <div class="lang-modal-head">
+        <h2 id="lang-title">Select Language</h2>
+        <button
+          type="button" class="yr-btn ghost small yr-transition" aria-label="Close"
+          disabled={langPending} onclick={() => (langOpen = false)}
+        >
+          <Icon name="close" size={16} />
+        </button>
+      </div>
+      <div class="lang-grid">
+        {#each LOCALES as item (item)}
+          {@const info = LOCALE_INFO[item] || { name: item, flag: "🌐" }}
+          <button
+            type="button" class="lang-option yr-transition" class:on={locale === item}
+            title={info.name} disabled={langPending}
+            onclick={() => handleSetLocale(item)}
+          >
+            <span class="lang-flag big">{info.flag}</span>
+            <span>{info.name}</span>
+            {#if locale === item}<Icon name="check" size={14} />{/if}
+          </button>
+        {/each}
+      </div>
+      {#if langMessage}
+        <p class="form-note" class:bad={!langMessage.ok} role="status">{langMessage.message}</p>
+      {/if}
+    </div>
+  </div>
+{/if}
+
 <style>
+  .lang-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    width: 100%;
+    padding: 12px 14px;
+    border: 1px solid var(--color-border);
+    border-radius: var(--yr-radius-md);
+    background: var(--color-bg);
+    color: var(--color-text-main);
+    text-align: left;
+  }
+  .lang-current {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .lang-flag {
+    font-size: 22px;
+    line-height: 1;
+  }
+  .lang-flag.big {
+    font-size: 26px;
+  }
+  .lang-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 18px;
+    background: rgba(0, 0, 0, 0.45);
+  }
+  .lang-modal {
+    width: min(560px, 100%);
+    max-height: 80vh;
+    overflow-y: auto;
+    padding: 18px;
+    border-radius: var(--yr-radius-lg, 16px);
+    background: var(--color-surface);
+    color: var(--color-text-main);
+    box-shadow: 0 18px 50px rgba(0, 0, 0, 0.28);
+  }
+  .lang-modal-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 14px;
+  }
+  .lang-modal-head h2 {
+    margin: 0;
+    font-size: 17px;
+  }
+  .lang-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(110px, 100%), 1fr));
+    gap: 8px;
+  }
+  .lang-option {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 5px;
+    padding: 12px 8px;
+    border: 1px solid var(--color-border);
+    border-radius: var(--yr-radius-md);
+    background: var(--color-bg);
+    color: var(--color-text-main);
+    font-size: 12.5px;
+    font-weight: 550;
+  }
+  .lang-option.on {
+    border-color: var(--color-brand-500);
+    background: var(--yr-menu-settings-soft);
+  }
+  .lang-option:disabled {
+    opacity: 0.65;
+  }
   code {
     font-size: 12px;
     overflow-wrap: anywhere;

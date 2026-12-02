@@ -11,8 +11,9 @@
   // DefaultToolCard legacy). Untuk tool custom/env, panel
   // CliToolConfig menjalankan apply/reset per-tool setara kartu legacy
   // (POST/DELETE /api/cli-tools/<tool>-settings, payload per tool di
-  // lib/cliTools.js). Konfigurasi manual + panduan instalasi legacy
-  // belum diport. Data pendukung sama dengan ToolDetailClient legacy:
+  // lib/cliTools.js), termasuk Konfigurasi Manual + panduan instalasi
+  // per-tool dan buat combo dari kartu Cowork. Data pendukung sama
+  // dengan ToolDetailClient legacy:
   // /api/providers, /api/settings, /api/tunnel/status, /api/keys,
   // ditambah /api/models + /api/models/alias untuk saran/caps model.
   import { onMount, tick } from "svelte";
@@ -80,17 +81,41 @@
     return { label: "Belum dikonfigurasi", tone: "warn" };
   }
 
-  function baseUrlWithV1() {
-    const origin = typeof location !== "undefined" ? location.origin : "http://localhost:20129";
-    return origin.endsWith("/v1") ? origin : `${origin}/v1`;
-  }
-
+  // replaceVars DefaultToolCard legacy: baseUrl dari getBaseUrl
+  // (tunnel > cloud > origin) + /v1; key kosong jatuh ke sk_yurrouter
+  // bila cloud mati, "your-api-key" bila cloud nyala.
   function replaceVars(text) {
-    const keyToUse = selectedApiKey?.trim() ? selectedApiKey : "sk_yurrouter";
+    const keyToUse = selectedApiKey?.trim()
+      ? selectedApiKey
+      : !cloudEnabled
+        ? "sk_yurrouter"
+        : "your-api-key";
+    const base = detailBaseUrl || "http://localhost:20129";
+    const baseUrlWithV1 = base.endsWith("/v1") ? base : `${base}/v1`;
     return String(text)
-      .replace(/\{\{baseUrl\}\}/g, baseUrlWithV1())
+      .replace(/\{\{baseUrl\}\}/g, baseUrlWithV1)
       .replace(/\{\{apiKey\}\}/g, keyToUse)
       .replace(/\{\{model\}\}/g, modelValue || "provider/model-id");
+  }
+
+  // canShowGuide + renderNotes DefaultToolCard legacy.
+  function canShowGuide(tool) {
+    if (tool.requiresExternalUrl && !cloudEnabled && !tunnelEnabled) return false;
+    if (tool.requiresCloud && !cloudEnabled) return false;
+    return true;
+  }
+  function visibleNotes(tool) {
+    return (tool.notes || []).filter(
+      (note) => !(note.type === "cloudCheck" && (cloudEnabled || tunnelEnabled))
+    );
+  }
+  function noteTone(note) {
+    // Persis legacy: warning = kuning, cloudCheck yang lolos filter
+    // (tanpa cloud/tunnel) = merah, sisanya (termasuk type "error")
+    // biru info.
+    if (note.type === "warning") return "warn";
+    if (note.type === "cloudCheck") return "error";
+    return "info";
   }
 
   async function copyValue(text, field) {
@@ -281,6 +306,17 @@
       </div>
 
       {#if tool.configType === "guide" && tool.guideSteps?.length}
+        {#if visibleNotes(tool).length}
+          <div class="guide-notes">
+            {#each visibleNotes(tool) as note, i (i)}
+              <div class="yr-notice {noteTone(note)}">
+                <Icon name={note.type === "warning" ? "warning" : "info"} size={16} />
+                <p>{note.text}</p>
+              </div>
+            {/each}
+          </div>
+        {/if}
+        {#if canShowGuide(tool)}
         <ol class="guide-steps">
           {#each tool.guideSteps as item (item.step)}
             <li class="guide-step">
@@ -331,6 +367,23 @@
             </li>
           {/each}
         </ol>
+        {#if tool.codeBlock}
+          <div class="guide-codeblock">
+            <div class="guide-codeblock-head">
+              <span class="guide-codeblock-lang">{tool.codeBlock.language}</span>
+              <button
+                type="button"
+                class="yr-btn ghost small yr-transition"
+                onclick={() => copyValue(tool.codeBlock.code, "codeblock")}
+              >
+                <Icon name={copiedField === "codeblock" ? "check" : "content_copy"} size={13} />
+                {copiedField === "codeblock" ? "Tersalin!" : "Salin"}
+              </button>
+            </div>
+            <pre class="guide-codeblock-pre">{replaceVars(tool.codeBlock.code)}</pre>
+          </div>
+        {/if}
+        {/if}
       {:else if isConfigurableTool(toolId) && !contextLoaded}
         <div class="yr-skeleton" aria-label="Memuat konfigurasi {tool.name}">
           <div class="yr-skeleton-line wide"></div>
@@ -547,6 +600,44 @@
     background: var(--color-bg);
     font-size: 13px;
     overflow-wrap: anywhere;
+  }
+  .guide-notes {
+    margin-top: 16px;
+  }
+  .guide-notes .yr-notice {
+    margin-bottom: 9px;
+  }
+  .guide-notes .yr-notice.info {
+    border: 1px solid var(--color-border-subtle);
+    background: var(--color-bg);
+    color: var(--color-text-muted);
+  }
+  .guide-codeblock {
+    margin-top: 18px;
+  }
+  .guide-codeblock-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 7px;
+  }
+  .guide-codeblock-lang {
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--color-text-muted);
+  }
+  .guide-codeblock-pre {
+    margin: 0;
+    padding: 13px 15px;
+    border: 1px solid var(--color-border-subtle);
+    border-radius: var(--yr-radius-md);
+    background: var(--color-bg);
+    font-size: 12.5px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    overflow-x: auto;
   }
   .mitm-head {
     display: flex;

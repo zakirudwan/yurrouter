@@ -24,6 +24,9 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { lookup as dnsLookup } from "node:dns";
 import { isIP } from "node:net";
+import { isPrivateIp } from "open-sse/utils/privateIp.js";
+
+export { isPrivateIp };
 
 export const WEBHOOK_MAX_ATTEMPTS = 3;
 export const WEBHOOK_TIMEOUT_MS = 10_000;
@@ -32,42 +35,6 @@ export const WEBHOOK_MAX_QUEUE = 100;
 export const WEBHOOK_MAX_REDIRECTS = 5; // redirect manual maks yang diikuti per percobaan
 export const WEBHOOK_SIGNATURE_WINDOW_S = 300; // 5 menit
 export const WEBHOOK_BACKOFF_MS = [1000, 2000]; // jeda sebelum percobaan 2 dan 3
-
-/**
- * Apakah sebuah alamat IP termasuk privat / loopback / link-local /
- * tidak bisa dirutekan ke internet publik (RFC 1918, RFC 3927, RFC 4291,
- * RFC 6598, RFC 6890)? Menerima IPv4, IPv6, dan IPv4-mapped IPv6.
- */
-export function isPrivateIp(ip) {
-  if (typeof ip !== "string" || !ip) return true; // fail-closed
-  let v = ip.trim().toLowerCase();
-  // IPv4-mapped IPv6 (::ffff:10.0.0.1) -> nilai IPv4-nya.
-  const mapped = v.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
-  if (mapped) v = mapped[1];
-  const family = isIP(v);
-  if (family === 4) {
-    const parts = v.split(".").map(Number);
-    if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
-    const [a, b] = parts;
-    if (a === 10) return true; // 10/8
-    if (a === 172 && b >= 16 && b <= 31) return true; // 172.16/12
-    if (a === 192 && b === 168) return true; // 192.168/16
-    if (a === 127) return true; // 127/8 loopback
-    if (a === 169 && b === 254) return true; // 169.254/16 link-local (metadata!)
-    if (a === 0) return true; // 0/8 ("this network")
-    if (a === 100 && b >= 64 && b <= 127) return true; // 100.64/10 CGNAT
-    if (a >= 224) return true; // multicast + reserved (>= 224/4)
-    return false;
-  }
-  if (family === 6) {
-    if (v === "::1" || v === "::") return true;
-    if (v.startsWith("fe8") || v.startsWith("fe9") || v.startsWith("fea") || v.startsWith("feb")) return true; // fe80::/10
-    if (v.startsWith("fc") || v.startsWith("fd")) return true; // fc00::/7 ULA
-    if (v.startsWith("ff")) return true; // multicast
-    return false;
-  }
-  return true; // bukan IP yang dikenali -> fail-closed
-}
 
 function lookupAll(hostname, dnsLookupFn) {
   return new Promise((resolve, reject) => {
@@ -94,7 +61,10 @@ export async function assertWebhookUrlSafe(urlStr, opts = {}) {
   if (url.protocol !== "http:" && url.protocol !== "https:") {
     throw new Error("URL webhook harus http:// atau https://");
   }
-  const host = url.hostname;
+  // url.hostname IPv6 literal membawa kurung siku ("[2606:4700::1111]"):
+  // strip dulu, kalau tidak isIP() gagal dan literal publik jatuh ke jalur
+  // DNS lalu ditolak fail-closed.
+  const host = url.hostname.replace(/^\[(.*)\]$/, "$1");
   if (!host) throw new Error("URL webhook tanpa hostname");
   if (isIP(host)) {
     if (isPrivateIp(host)) throw new Error("URL webhook mengarah ke alamat IP privat/loopback");

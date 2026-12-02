@@ -16,10 +16,15 @@
 // Perbedaan yang disengaja dari modal legacy:
 // - kind/caps dibaca dari /api/models (field aditif), bukan
 //   getModelsByProviderId + useModelCaps lokal.
-// - Urutan provider: kategori (oauth, free, freeTier, apikey,
-//   webCookie) lalu priority katalog — legacy memakai urutan registry.
 // - Placeholder node compatible tidak langsung dipilih; ia mengisi
 //   kolom manual di modal supaya id-nya diedit dulu.
+//
+// Urutan provider = urutan registry persis: array katalog dari
+// /api/providers?catalog=1 adalah REGISTRY.map(...) di server
+// (getProviderCatalog), jadi indeks katalog = posisi registry.
+// Bukan kategori/priority/nama. Provider di luar registry (node
+// compatible, koneksi provider tak dikenal) sesudahnya, urutan
+// kemunculan pertamanya dipertahankan (sort stabil).
 
 import {
   parseSearchQuery,
@@ -47,7 +52,6 @@ export const LIVE_CATALOG_PROVIDERS = [
   "commandcode",
 ];
 
-const CATEGORY_ORDER = ["oauth", "free", "freeTier", "apikey", "webCookie"];
 const TYPED_KINDS = new Set([
   "image",
   "tts",
@@ -96,6 +100,12 @@ export function buildModelGroups(data, { kindFilter = null, capFilter = null } =
   const liveByProvider = data?.liveModelsByProvider || {};
 
   const catalogById = new Map(catalog.filter((p) => p?.id).map((p) => [p.id, p]));
+  // Posisi registry = indeks katalog (lihat kepala berkas). Id
+  // duplikat (seharusnya tidak ada) memakai kemunculan pertama.
+  const registryIndex = new Map();
+  catalog.forEach((p, i) => {
+    if (p?.id && !registryIndex.has(p.id)) registryIndex.set(p.id, i);
+  });
 
   // Katalog statis dikunci field provider /api/models (= alias registry
   // r.alias, yang selalu id atau uiAlias). Satu entri katalog membaca
@@ -346,15 +356,13 @@ export function buildModelGroups(data, { kindFilter = null, capFilter = null } =
     if (group.models.length) groups.push(group);
   }
 
-  groups.sort((a, b) => {
-    const ca = CATEGORY_ORDER.indexOf(a.category);
-    const cb = CATEGORY_ORDER.indexOf(b.category);
-    return (
-      (ca === -1 ? 99 : ca) - (cb === -1 ? 99 : cb) ||
-      a.priority - b.priority ||
-      a.name.localeCompare(b.name)
-    );
-  });
+  // Urutan registry persis; di luar registry di belakang dengan
+  // urutan kemunculan pertama (Array.prototype.sort stabil).
+  groups.sort(
+    (a, b) =>
+      (registryIndex.get(a.providerId) ?? Infinity) -
+      (registryIndex.get(b.providerId) ?? Infinity)
+  );
 
   return {
     // Combo disembunyikan pada pemilih kind/cap (combo itu LLM saja).
@@ -412,6 +420,13 @@ export function filterModelGroups({ combos, groups }, query, selectedValues = []
 
 let cache = null;
 let inflight = null;
+let revalidating = null;
+// Nomor urut muatan penuh terakhir yang dimulai; hasil muatan lama
+// yang selesai belakangan (atau sesudah invalidate) tidak boleh
+// menimpa cache yang lebih baru.
+let loadSeq = 0;
+
+const customFingerprint = (models) => JSON.stringify(models ?? []);
 
 async function fetchJson(path) {
   const res = await fetch(path, { cache: "no-store" });
@@ -425,72 +440,126 @@ async function fetchJson(path) {
 }
 const fetchOr = (path, fallback) => fetchJson(path).catch(() => fallback);
 
+async function fetchAllModelPickerData() {
+  const [providers, staticData, combosData, nodesData, customData, disabledData, aliasData] =
+    await Promise.all([
+      fetchJson("/api/providers?catalog=1"),
+      fetchJson("/api/models"),
+      fetchOr("/api/combos", { combos: [] }),
+      fetchOr("/api/provider-nodes", { nodes: [] }),
+      fetchOr("/api/models/custom", { models: [] }),
+      fetchOr("/api/models/disabled", { disabled: {} }),
+      fetchOr("/api/models/alias", { aliases: {} }),
+    ]);
+  const connections = Array.isArray(providers?.connections)
+    ? providers.connections
+    : [];
+  // Katalog live per akun untuk provider katalog-live saja; hasil
+  // digabung per provider dan didedupe per id (nilai pemilih sama
+  // untuk semua akun provider itu).
+  const liveEntries = await Promise.all(
+    LIVE_CATALOG_PROVIDERS.map(async (providerId) => {
+      const ids = connections
+        .filter((c) => c?.provider === providerId && c.isActive !== false && c.id)
+        .map((c) => c.id);
+      if (!ids.length) return [providerId, []];
+      const lists = await Promise.all(
+        ids.map((id) =>
+          fetchOr(`/api/providers/${encodeURIComponent(id)}/models`, { models: [] })
+            .then((d) => (Array.isArray(d?.models) ? d.models : []))
+        )
+      );
+      const seen = new Set();
+      const models = lists.flat().filter((m) => {
+        if (!m?.id || seen.has(m.id)) return false;
+        seen.add(m.id);
+        return true;
+      });
+      return [providerId, models];
+    })
+  );
+  return {
+    connections,
+    catalog: Array.isArray(providers?.catalog) ? providers.catalog : [],
+    combos: Array.isArray(combosData?.combos) ? combosData.combos : [],
+    providerNodes: Array.isArray(nodesData?.nodes) ? nodesData.nodes : [],
+    customModels: Array.isArray(customData?.models) ? customData.models : [],
+    disabledModels: disabledData?.disabled || {},
+    modelAliases: aliasData?.aliases || {},
+    staticModels: Array.isArray(staticData?.models) ? staticData.models : [],
+    liveModelsByProvider: Object.fromEntries(liveEntries),
+  };
+}
+
+function startLoad() {
+  const seq = ++loadSeq;
+  const promise = fetchAllModelPickerData()
+    .then((data) => {
+      if (seq === loadSeq) cache = data;
+      return data;
+    })
+    .finally(() => {
+      if (inflight === promise) inflight = null;
+    });
+  inflight = promise;
+  return promise;
+}
+
 /**
  * Muat semua sumber pemilih sekali, lalu pakai cache. Kegagalan
  * sumber pendukung (combo/custom/disabled/alias/node) tidak fatal —
  * sama seperti modal legacy yang menelan error fetch-nya; kegagalan
  * /api/providers atau /api/models diteruskan ke pemanggil.
+ *
+ * Cache tidak buta terhadap perubahan model custom dari halaman
+ * lain (mis. halaman provider legacy / tab lain): tiap panggilan
+ * dengan cache terisi mem-probe GET /api/models/custom saja, dan
+ * hanya memuat ulang penuh bila daftarnya berubah dari cache
+ * (tambah/hapus/ubah). Probe gagal -> cache lama tetap dipakai,
+ * pemilih tidak rusak karenanya. revalidateCustom:false untuk
+ * pemanggil yang memang mau cache apa adanya.
  */
-export function loadModelPickerData({ force = false } = {}) {
-  if (cache && !force) return Promise.resolve(cache);
-  if (inflight && !force) return inflight;
-  inflight = (async () => {
-    const [providers, staticData, combosData, nodesData, customData, disabledData, aliasData] =
-      await Promise.all([
-        fetchJson("/api/providers?catalog=1"),
-        fetchJson("/api/models"),
-        fetchOr("/api/combos", { combos: [] }),
-        fetchOr("/api/provider-nodes", { nodes: [] }),
-        fetchOr("/api/models/custom", { models: [] }),
-        fetchOr("/api/models/disabled", { disabled: {} }),
-        fetchOr("/api/models/alias", { aliases: {} }),
-      ]);
-    const connections = Array.isArray(providers?.connections)
-      ? providers.connections
-      : [];
-    // Katalog live per akun untuk provider katalog-live saja; hasil
-    // digabung per provider dan didedupe per id (nilai pemilih sama
-    // untuk semua akun provider itu).
-    const liveEntries = await Promise.all(
-      LIVE_CATALOG_PROVIDERS.map(async (providerId) => {
-        const ids = connections
-          .filter((c) => c?.provider === providerId && c.isActive !== false && c.id)
-          .map((c) => c.id);
-        if (!ids.length) return [providerId, []];
-        const lists = await Promise.all(
-          ids.map((id) =>
-            fetchOr(`/api/providers/${encodeURIComponent(id)}/models`, { models: [] })
-              .then((d) => (Array.isArray(d?.models) ? d.models : []))
-          )
-        );
-        const seen = new Set();
-        const models = lists.flat().filter((m) => {
-          if (!m?.id || seen.has(m.id)) return false;
-          seen.add(m.id);
-          return true;
-        });
-        return [providerId, models];
-      })
-    );
-    cache = {
-      connections,
-      catalog: Array.isArray(providers?.catalog) ? providers.catalog : [],
-      combos: Array.isArray(combosData?.combos) ? combosData.combos : [],
-      providerNodes: Array.isArray(nodesData?.nodes) ? nodesData.nodes : [],
-      customModels: Array.isArray(customData?.models) ? customData.models : [],
-      disabledModels: disabledData?.disabled || {},
-      modelAliases: aliasData?.aliases || {},
-      staticModels: Array.isArray(staticData?.models) ? staticData.models : [],
-      liveModelsByProvider: Object.fromEntries(liveEntries),
-    };
-    return cache;
+export function loadModelPickerData({ force = false, revalidateCustom = true } = {}) {
+  if (force) return startLoad();
+  if (inflight) return inflight;
+  if (!cache) return startLoad();
+  if (!revalidateCustom) return Promise.resolve(cache);
+  if (revalidating) return revalidating;
+  const snapshot = cache;
+  const promise = (async () => {
+    let fresh;
+    try {
+      fresh = await fetchJson("/api/models/custom");
+    } catch {
+      return cache ?? snapshot;
+    }
+    // Di-invalidate/diganti selama probe: hormati keadaan terbaru.
+    if (!cache) return startLoad();
+    if (cache !== snapshot) return cache;
+    const models = Array.isArray(fresh?.models) ? fresh.models : [];
+    if (customFingerprint(models) === customFingerprint(snapshot.customModels)) {
+      return snapshot;
+    }
+    try {
+      return await startLoad();
+    } catch {
+      // Muat ulang gagal: daftar lama lebih berguna daripada error;
+      // cache tidak tertimpa, bukaan berikutnya mem-probe lagi.
+      return snapshot;
+    }
   })().finally(() => {
-    inflight = null;
+    if (revalidating === promise) revalidating = null;
   });
-  return inflight;
+  revalidating = promise;
+  return promise;
 }
 
 /** Buang cache (mis. setelah combo/model custom berubah). */
 export function invalidateModelPickerData() {
   cache = null;
+  // Muatan yang sedang jalan tidak boleh mengisi ulang cache dengan
+  // data dari sebelum invalidate, dan pemanggil berikutnya tidak
+  // boleh menerima hasil muatan lama itu.
+  loadSeq++;
+  inflight = null;
 }

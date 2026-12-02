@@ -225,3 +225,31 @@ describe("buildWebhookEvent (payload)", () => {
     expect(isEventSubscribed("model.recovered", ["model.recovered"])).toBe(true);
   });
 });
+
+describe("isPrivateIp IPv6 16-byte + kurung siku (audit D5)", () => {
+  it("menolak bentuk expanded / mapped-hex / zone id yang lolos cek prefix lama", () => {
+    for (const ip of [
+      "0:0:0:0:0:0:0:1", // ::1 expanded
+      "0:0:0:0:0:0:0:0", // :: expanded
+      "::ffff:7f00:1", // 127.0.0.1 mapped hex
+      "::ffff:a9fe:a9fe", // 169.254.169.254 mapped hex
+      "0:0:0:0:0:ffff:0a00:0005", // 10.0.0.5 mapped expanded
+      "fe90::1", "febf::1", // fe80::/10 di luar fe80 persis
+      "fe80::1%eth0", // zone id
+      "[::1]", "[fd00::5]", // kurung siku hostname URL
+    ]) {
+      expect(isPrivateIp(ip), ip).toBe(true);
+    }
+  });
+  it("menerima IPv6 publik termasuk kurung siku dan mapped publik", () => {
+    for (const ip of ["2606:4700:4700::1111", "[2606:4700:4700::1111]", "::ffff:808:808", "2001:4860:4860:0:0:0:0:8888"]) {
+      expect(isPrivateIp(ip), ip).toBe(false);
+    }
+  });
+  it("literal IPv6 publik di URL webhook tidak ditolak", async () => {
+    const lookup = () => { throw new Error("DNS tidak boleh dipanggil untuk literal IP"); };
+    await expect(assertWebhookUrlSafe("https://[2606:4700:4700::1111]/hook", { lookup })).resolves.toBeInstanceOf(URL);
+    await expect(assertWebhookUrlSafe("https://[::1]/hook", { lookup })).rejects.toThrow(/privat/);
+    await expect(assertWebhookUrlSafe("https://[::ffff:7f00:1]/hook", { lookup })).rejects.toThrow(/privat/);
+  });
+});
