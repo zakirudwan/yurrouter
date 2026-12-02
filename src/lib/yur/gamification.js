@@ -28,8 +28,9 @@ import {
   getCombos,
   getProviderConnections,
   listFreeCatalogEntries,
-  listScanResults,
-  listRoutingDecisions,
+  getLatestLivenessVerdicts,
+  countSmartRoutingDecisions,
+  countRoutingDecisionsByModel,
   countRoutingDecisions,
   getUsageStats,
   yurKv,
@@ -41,6 +42,10 @@ export const POINTS_PER_PROVIDER = 5;
 export const POINTS_FULL_SCAN_BONUS = 20;
 
 export const TOP_LIMIT = 5;
+// Batas lama pemotongan di JS — TIDAK LAGI dipakai getGamificationData
+// (agregat kini dihitung di DB: getLatestLivenessVerdicts /
+// countSmartRoutingDecisions / countRoutingDecisionsByModel). Dipertahankan
+// sebagai ekspor supaya impor lama tidak pecah.
 export const ROUTING_LOG_SCAN_LIMIT = 5000;
 export const SCAN_HISTORY_LIMIT = 200;
 export const FREE_EXPLORER_MIN_MODELS = 3;
@@ -204,6 +209,37 @@ export function buildComboLeaderboard(combos, decisions) {
 }
 
 /**
+ * Peringkat combo dari agregat COUNT per model di DB (murni).
+ * Sama dengan buildComboLeaderboard, tapi inputnya [{chosenModel, requests}]
+ * hasil countRoutingDecisionsByModel — tidak butuh ribuan baris log di JS.
+ * Satu baris agregat dihitung untuk combo bila chosenModel-nya sama dengan
+ * nama combo ATAU sama dengan salah satu model anggota combo.
+ */
+export function buildComboLeaderboardFromCounts(combos, modelCounts) {
+  const counts = new Map();
+  for (const m of asArray(modelCounts)) {
+    const model = m?.chosenModel || m?.model;
+    const n = toInt(m?.requests);
+    if (!model || n <= 0) continue;
+    counts.set(String(model), (counts.get(String(model)) || 0) + n);
+  }
+  const rows = [];
+  for (const combo of asArray(combos)) {
+    const name = combo?.name;
+    if (!name) continue;
+    const members = new Set(asArray(combo.models).map((m) => String(m)));
+    let n = 0;
+    for (const [model, c] of counts) {
+      if (model === name || members.has(model)) n += c;
+    }
+    if (n > 0) rows.push({ name, requests: n });
+  }
+  return rows
+    .sort((a, b) => b.requests - a.requests || a.name.localeCompare(b.name))
+    .slice(0, TOP_LIMIT);
+}
+
+/**
  * Peringkat model dari agregat usage (murni).
  * @param {Array<{model:string,provider:string,requests:number}>} modelStats
  */
@@ -224,7 +260,10 @@ export function buildModelLeaderboard(modelStats) {
  * @param {object} input
  * @param {object} input.stats - lihat evaluateBadges/calculatePoints
  * @param {Array} input.combos
- * @param {Array} input.routingDecisions
+ * @param {Array} input.routingDecisions - baris log mentah (jalur lama;
+ *   dipakai hanya bila input.modelCounts tidak diisi)
+ * @param {Array} input.modelCounts - agregat [{chosenModel, requests}]
+ *   dari countRoutingDecisionsByModel (jalur baru, diutamakan)
  * @param {Array} input.modelStats
  * @param {object} input.earnedAt - { [badgeId]: tanggalDidapatISO }
  */
@@ -239,7 +278,9 @@ export function buildGamificationData(input = {}) {
     badges,
     poin: calculatePoints(stats),
     leaderboard: {
-      combos: buildComboLeaderboard(input.combos, input.routingDecisions),
+      combos: input.modelCounts
+        ? buildComboLeaderboardFromCounts(input.combos, input.modelCounts)
+        : buildComboLeaderboard(input.combos, input.routingDecisions),
       models: buildModelLeaderboard(input.modelStats),
     },
     stats: {
@@ -282,6 +323,9 @@ export function countFreeModelsUsed(catalogEntries, modelStats) {
 
 /**
  * Ringkas hasil scan liveness: scan terakhir per provider.
+ * Dipakai bersama getLatestLivenessVerdicts (sudah 1 baris per provider)
+ * maupun listScanResults lama (urut id DESC — kemunculan pertama per
+ * provider adalah yang terbaru).
  * @returns {{scannedProviders:number, healthyProviders:number}}
  */
 export function summarizeLivenessScans(scanResults) {
@@ -299,7 +343,9 @@ export function summarizeLivenessScans(scanResults) {
   return { scannedProviders: latestByProvider.size, healthyProviders: healthy };
 }
 
-/** Request smart/auto-routing: mode live + strategy terisi, bukan shadow/chaos. */
+/** Request smart/auto-routing: mode live + strategy terisi, bukan shadow/chaos.
+ * Cermin SQL-nya ada di countSmartRoutingDecisions (yurRepo.js) — bila
+ * definisi ini berubah, ubah keduanya. */
 export function isSmartRoutingDecision(d) {
   if (!d || d.mode !== "live") return false;
   const s = d.strategy;
@@ -319,18 +365,23 @@ export async function getGamificationData() {
     connections,
     combos,
     catalogEntries,
-    scanResults,
-    routingDecisions,
+    latestLiveness,
+    smartRequests,
+    modelCounts,
     routedRequests,
     usageStats,
   ] = await Promise.all([
     getProviderConnections().catch(() => []),
     getCombos().catch(() => []),
     listFreeCatalogEntries().catch(() => []),
-    listScanResults({ limit: SCAN_HISTORY_LIMIT }).catch(() => []),
-    // Hanya mode live yang dihitung sebagai request ter-routing;
-    // baris shadow/chaos bukan request nyata ke upstream.
-    listRoutingDecisions({ mode: "live", limit: ROUTING_LOG_SCAN_LIMIT }).catch(() => []),
+    // Badge "Semua Sehat": scan TERAKHIR per provider, agregat di DB
+    // (getLatestLivenessVerdicts) — bukan listScanResults({limit: 200})
+    // yang memotong provider di luar jendela.
+    getLatestLivenessVerdicts().catch(() => []),
+    // Badge "Rute Cerdas" + leaderboard combo: COUNT/GROUP BY di DB —
+    // bukan listRoutingDecisions({limit: 5000}) yang memotong log.
+    countSmartRoutingDecisions().catch(() => 0),
+    countRoutingDecisionsByModel({ mode: "live" }).catch(() => []),
     countRoutingDecisions({ mode: "live" }).catch(() => 0),
     getUsageStats("all").catch(() => null),
   ]);
@@ -350,15 +401,14 @@ export async function getGamificationData() {
   });
 
   const freeModelsUsed = countFreeModelsUsed(catalogEntries, modelStats);
-  const smartRequests = asArray(routingDecisions).filter(isSmartRoutingDecision).length;
-  const { scannedProviders, healthyProviders } = summarizeLivenessScans(scanResults);
+  const { scannedProviders, healthyProviders } = summarizeLivenessScans(latestLiveness);
 
   const stats = {
     providerCount,
     comboCount,
     freeModelsUsed,
     routedRequests: toInt(routedRequests),
-    smartRequests,
+    smartRequests: toInt(smartRequests),
     scannedProviders,
     healthyProviders,
   };
@@ -384,7 +434,7 @@ export async function getGamificationData() {
   return buildGamificationData({
     stats,
     combos,
-    routingDecisions,
+    modelCounts,
     modelStats,
     earnedAt,
   });

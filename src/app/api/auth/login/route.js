@@ -31,7 +31,14 @@ export async function POST(request) {
       );
     }
 
-    const { password } = await request.json();
+    const body = await request.json().catch(() => ({}));
+    const password = body?.password;
+    // Body bukan JSON / password bukan string → 400, bukan 500:
+    // bcrypt.compare(undefined) melempar dan catch-all lama membocorkan
+    // pesan error internal.
+    if (typeof password !== "string") {
+      return NextResponse.json({ error: "Password wajib diisi" }, { status: 400 });
+    }
     const settings = await getSettings();
 
     // Block login via tunnel/tailscale if dashboard access is disabled
@@ -117,6 +124,8 @@ export async function POST(request) {
       { status: 401 }
     );
   } catch (error) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    // Jangan kembalikan pesan error internal mentah (bocor ke klien).
+    console.error("[API] Login failed:", error);
+    return NextResponse.json({ error: "Login gagal" }, { status: 500 });
   }
 }

@@ -29,9 +29,13 @@
 //
 // DETERMINISME + CACHE PREFIX: semua fungsi di sini murni dan
 // deterministik (input sama → output sama, selalu; tanpa waktu/acakan).
-// Karena system prompt + giliran terakhir tidak pernah berubah, prefix
-// cache provider untuk konteks terbaru tidak rusak — kompresi hanya
-// mengubah bagian LAMA yang sudah lewat dari jendela cache segar.
+// TAPI klaim lama bahwa prefix cache "tidak rusak" itu SALAH: mengubah
+// pesan lama mana pun membatalkan cache prefix provider untuk SEMUA
+// pesan sesudahnya — cache hanya bertahan sampai pesan pertama yang
+// berubah. System prompt + N giliran terakhir memang tidak pernah
+// disentuh, tapi itu tidak menyelamatkan cache di belakang pesan lama
+// yang dikompres. Kompresi = hemat token dengan harga cache miss dari
+// titik perubahan pertama; itu trade-off yang sadar, bukan gratis.
 //
 // Estimasi token memakai rumus yang sama dengan smartRouting.js
 // (chars/4) dan SELALU dilabeli "estimasi" di log — bukan hitungan
@@ -124,7 +128,18 @@ function hasFence(text) {
 function liteSegment(text) {
   return text
     .split("\n")
-    .map((line) => line.replace(/[ \t]+$/g, "").replace(/[ \t]{2,}/g, " "))
+    .map((line) => {
+      // Leading whitespace (indentasi) TIDAK PERNAH disentuh — merapikannya
+      // merusak indentasi kode/teks terstruktur di luar fence. Hanya spasi
+      // ganda di tengah baris yang dirapikan + trailing whitespace dibuang.
+      const m = /^[ \t]*/.exec(line);
+      const leading = m ? m[0] : "";
+      const rest = line
+        .slice(leading.length)
+        .replace(/[ \t]+$/g, "")
+        .replace(/[ \t]{2,}/g, " ");
+      return leading + rest;
+    })
     .join("\n")
     .replace(/\n{3,}/g, "\n\n");
 }

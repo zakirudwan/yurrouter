@@ -91,9 +91,22 @@ export function parseTrafficParams(searchParams) {
     return { error: `PageSize must be between 1 and ${TRAFFIC_MAX_PAGE_SIZE}`, status: 400 };
   }
   const filters = { page, pageSize };
-  for (const key of ["provider", "model", "connectionId", "status", "startDate", "endDate"]) {
+  for (const key of ["provider", "model", "connectionId", "status"]) {
     const v = searchParams.get(key);
     if (v) filters[key] = v;
+  }
+  // Tanggal invalid → 400, bukan 500 (cermin parseExportParams di
+  // logExport.js): new Date(...).toISOString() di route melempar
+  // RangeError untuk tanggal invalid.
+  for (const key of ["startDate", "endDate"]) {
+    const v = searchParams.get(key);
+    if (v) {
+      const d = new Date(v);
+      if (Number.isNaN(d.getTime())) {
+        return { error: `${key} bukan tanggal valid`, status: 400 };
+      }
+      filters[key] = v;
+    }
   }
   return { filters };
 }

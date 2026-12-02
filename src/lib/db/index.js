@@ -72,6 +72,7 @@ export {
   getFreeCatalogEntry, listFreeCatalogEntries, upsertFreeCatalogEntry,
   deleteFreeCatalogEntry, isFreeCatalogTombstoned, countFreeCatalogEntries,
   getFreeQuotaState, listFreeQuotaStates, saveFreeQuotaState,
+  recordFreePoolUsageAtomic, recordFreePoolRateLimitAtomic,
   getFreePoolFeedState, setFreePoolFeedState, freePoolStoreSync,
 } from "./repos/freePoolRepo.js";
 
@@ -79,7 +80,7 @@ export {
 export {
   yurKv,
   listChatSessions, getChatSession, upsertChatSession, addChatMessage, deleteChatSession,
-  saveScanResult, listScanResults, getLatestScanResult,
+  saveScanResult, listScanResults, getLatestScanResult, getLatestLivenessVerdicts,
   listEvalResults, getLatestEvalResult,
   getModelHealth, listModelHealth, getModelHealthMapSync, upsertModelHealth,
   latencyBucketColumn, buildRollupUpsertSql, upsertHealthRollup, listHealthRollup,
@@ -91,6 +92,7 @@ export {
 // YurRouter Fase 7 — log keputusan routing, label capability, budget
 export {
   saveRoutingDecision, listRoutingDecisions, getRoutingDecision, countRoutingDecisions,
+  countSmartRoutingDecisions, countRoutingDecisionsByModel,
   listCapabilityLabels, getCapabilityLabels, setCapabilityLabel, deleteCapabilityLabel,
   getRoutingBudget, addRoutingSpend,
 } from "./repos/yurRepo.js";

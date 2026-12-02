@@ -163,6 +163,95 @@ export async function saveFreeQuotaState(connectionId, provider, modelId, state)
   return getFreeQuotaState(connectionId, provider, modelId);
 }
 
+// ─── Pencatatan kuota atomik (M2) ────────────────────────────────────────────
+//
+// Pola lama di service.js (get → deserialize → mutate → save) adalah
+// lost-update race: dua request bersamaan membaca state yang sama,
+// masing-masing +1, lalu yang terakhir menimpa — satu pemakaian hilang.
+// Di bawah beban, kuota free-pool terhitung LEBIH RENDAH dari aslinya
+// dan model yang seharusnya parkir tetap dipakai.
+//
+// Kedua fungsi di bawah ini SATU statement UPSERT (seperti pola
+// addRoutingSpend di yurRepo.js): increment + pergantian window + parkir
+// dieksekusi atomik oleh SQLite, tanpa baca-dulu. Pergantian window
+// meniru persis rollWindows() di open-sse/services/freePool/quota.js:
+// menit (rpm+tpm, 60 dtk sejak window start) dan hari UTC (rpd+tpd).
+
+function utcDayStartMs(nowMs) {
+  const d = new Date(nowMs);
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+}
+
+/**
+ * Catat satu request 2xx secara atomik: rpm/rpd +1, tpm/tpd +token.
+ * @returns {Promise<object|null>} baris kuota terbaru
+ */
+export async function recordFreePoolUsageAtomic({ connectionId, provider, modelId, promptTokens = 0, completionTokens = 0, nowMs = Date.now() } = {}) {
+  const db = await getAdapter();
+  const now = new Date().toISOString();
+  const tokens = Math.max(0, Math.floor((Number(promptTokens) || 0) + (Number(completionTokens) || 0)));
+  const dayStart = utcDayStartMs(nowMs);
+  db.run(
+    `INSERT INTO freeQuota(connectionId, provider, modelId,
+       rpmUsed, rpmWindowStart, rpdUsed, rpdWindowStart,
+       tpmUsed, tpmWindowStart, tpdUsed, tpdWindowStart,
+       learnedRpm, learnedRpd, learnedTpm, learnedTpd, exhaustedUntil, last429At, updatedAt)
+     VALUES(?, ?, ?, 1, ?, 1, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, NULL, NULL, ?)
+     ON CONFLICT(connectionId, provider, modelId) DO UPDATE SET
+       rpmUsed = CASE WHEN freeQuota.rpmWindowStart IS NULL OR freeQuota.rpmWindowStart = 0 OR ? - freeQuota.rpmWindowStart >= 60000 THEN 1 ELSE freeQuota.rpmUsed + 1 END,
+       rpmWindowStart = CASE WHEN freeQuota.rpmWindowStart IS NULL OR freeQuota.rpmWindowStart = 0 OR ? - freeQuota.rpmWindowStart >= 60000 THEN ? ELSE freeQuota.rpmWindowStart END,
+       rpdUsed = CASE WHEN freeQuota.rpdWindowStart IS NULL OR freeQuota.rpdWindowStart = 0 OR freeQuota.rpdWindowStart < ? THEN 1 ELSE freeQuota.rpdUsed + 1 END,
+       rpdWindowStart = CASE WHEN freeQuota.rpdWindowStart IS NULL OR freeQuota.rpdWindowStart = 0 OR freeQuota.rpdWindowStart < ? THEN ? ELSE freeQuota.rpdWindowStart END,
+       tpmUsed = CASE WHEN freeQuota.tpmWindowStart IS NULL OR freeQuota.tpmWindowStart = 0 OR ? - freeQuota.tpmWindowStart >= 60000 THEN ? ELSE freeQuota.tpmUsed + ? END,
+       tpmWindowStart = CASE WHEN freeQuota.tpmWindowStart IS NULL OR freeQuota.tpmWindowStart = 0 OR ? - freeQuota.tpmWindowStart >= 60000 THEN ? ELSE freeQuota.tpmWindowStart END,
+       tpdUsed = CASE WHEN freeQuota.tpdWindowStart IS NULL OR freeQuota.tpdWindowStart = 0 OR freeQuota.tpdWindowStart < ? THEN ? ELSE freeQuota.tpdUsed + ? END,
+       tpdWindowStart = CASE WHEN freeQuota.tpdWindowStart IS NULL OR freeQuota.tpdWindowStart = 0 OR freeQuota.tpdWindowStart < ? THEN ? ELSE freeQuota.tpdWindowStart END,
+       updatedAt = excluded.updatedAt`,
+    [
+      connectionId, provider, modelId, nowMs, dayStart, tokens, nowMs, tokens, dayStart, now,
+      // UPDATE (16 placeholder, sesuai urutan CASE di atas):
+      // rpmUsed-cond, rpmWindowStart-cond, rpmWindowStart-THEN,
+      // rpdUsed-cond, rpdWindowStart-cond, rpdWindowStart-THEN,
+      // tpmUsed-cond, tpmUsed-THEN(reset), tpmUsed-ELSE(+),
+      // tpmWindowStart-cond, tpmWindowStart-THEN,
+      // tpdUsed-cond, tpdUsed-THEN(reset), tpdUsed-ELSE(+),
+      // tpdWindowStart-cond, tpdWindowStart-THEN
+      nowMs, nowMs, nowMs, dayStart, dayStart, dayStart, nowMs, tokens, tokens, nowMs, nowMs, dayStart, tokens, tokens, dayStart, dayStart,
+    ]
+  );
+  return getFreeQuotaState(connectionId, provider, modelId);
+}
+
+/**
+ * Catat satu 429/503 secara atomik: pelajari limit dari header (bila ada)
+ * dan parkir key sampai `exhaustedUntil` — SELALU yang paling jauh
+ * (MAX), jadi parkir yang sudah ada tidak pernah diperpendek oleh 429
+ * baru. Counter tidak disentuh. `exhaustedUntil` null = jangan ubah
+ * parkir yang ada (MAX terhadap NULL mempertahankan nilai lama).
+ * @returns {Promise<object|null>} baris kuota terbaru
+ */
+export async function recordFreePoolRateLimitAtomic({ connectionId, provider, modelId, learnedRpm = null, learnedRpd = null, learnedTpm = null, learnedTpd = null, exhaustedUntil = null, last429At = null } = {}) {
+  const db = await getAdapter();
+  const now = new Date().toISOString();
+  db.run(
+    `INSERT INTO freeQuota(connectionId, provider, modelId,
+       rpmUsed, rpmWindowStart, rpdUsed, rpdWindowStart,
+       tpmUsed, tpmWindowStart, tpdUsed, tpdWindowStart,
+       learnedRpm, learnedRpd, learnedTpm, learnedTpd, exhaustedUntil, last429At, updatedAt)
+     VALUES(?, ?, ?, 0, 0, 0, 0, 0, 0, 0, 0, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(connectionId, provider, modelId) DO UPDATE SET
+       learnedRpm = COALESCE(excluded.learnedRpm, freeQuota.learnedRpm),
+       learnedRpd = COALESCE(excluded.learnedRpd, freeQuota.learnedRpd),
+       learnedTpm = COALESCE(excluded.learnedTpm, freeQuota.learnedTpm),
+       learnedTpd = COALESCE(excluded.learnedTpd, freeQuota.learnedTpd),
+       exhaustedUntil = MAX(freeQuota.exhaustedUntil, excluded.exhaustedUntil),
+       last429At = excluded.last429At,
+       updatedAt = excluded.updatedAt`,
+    [connectionId, provider, modelId, learnedRpm, learnedRpd, learnedTpm, learnedTpd, exhaustedUntil, last429At, now]
+  );
+  return getFreeQuotaState(connectionId, provider, modelId);
+}
+
 // ─── Feed state (kv scope "freePool") ───────────────────────────────────────
 
 export async function getFreePoolFeedState(key) {

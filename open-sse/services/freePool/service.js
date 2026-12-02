@@ -19,13 +19,13 @@ import { fileURLToPath } from "node:url";
 import { getAdapter } from "@/lib/db/driver.js";
 import {
   getFreeCatalogEntry, listFreeCatalogEntries, freePoolStoreSync,
-  getFreeQuotaState, listFreeQuotaStates, saveFreeQuotaState,
+  listFreeQuotaStates, recordFreePoolUsageAtomic, recordFreePoolRateLimitAtomic,
   getFreePoolFeedState, setFreePoolFeedState, countFreeCatalogEntries,
 } from "@/lib/db/index.js";
 import { getProviderConnections, getComboByName, createCombo } from "@/lib/localDb.js";
 import {
-  createQuotaState, deserializeState, serializeState,
-  isExhausted, recordRequest, recordRateLimit, parseRateLimitHeaders,
+  createQuotaState, deserializeState,
+  isExhausted, parseRateLimitHeaders, MAX_COOLDOWN_MS,
 } from "./quota.js";
 import { fetchVerifiedSnapshot, convertSnapshot, buildProviderIndex } from "./snapshot.js";
 import { applyEntries, applySeed, markLiveness, recordObservedModelId, resolvePoolMembers } from "./catalog.js";
@@ -181,10 +181,9 @@ export async function recordFreePoolUsage({ provider, model, connectionId, promp
     const store = freePoolStoreSync();
     markLiveness(store, provider, model, "ok");
     if (responseModel) recordObservedModelId(store, provider, model, responseModel);
-    const row = await getFreeQuotaState(connectionId, provider, model);
-    const state = deserializeState(row);
-    recordRequest(state, promptTokens, completionTokens);
-    await saveFreeQuotaState(connectionId, provider, model, serializeState(state));
+    // M2: increment atomik (satu UPSERT) — bukan lagi get → mutate → save,
+    // supaya dua request bersamaan tidak saling menimpa pemakaian.
+    await recordFreePoolUsageAtomic({ connectionId, provider, modelId: model, promptTokens, completionTokens });
   } catch (err) {
     log(`usage record failed: ${err?.message || err}`);
   }
@@ -205,11 +204,24 @@ export async function recordFreePoolRateLimit({ provider, model, connectionId, s
     const store = freePoolStoreSync();
     markLiveness(store, provider, model, "rate_limited");
     const signals = parseRateLimitHeaders(headers, bodyText);
-    const row = await getFreeQuotaState(connectionId, provider, model);
-    const state = deserializeState(row);
-    recordRateLimit(state, signals);
-    await saveFreeQuotaState(connectionId, provider, model, serializeState(state));
-    log(`rate-limited ${provider}/${model} (conn ${String(connectionId).slice(0, 8)}…): parked until ${state.exhaustedUntil ? new Date(state.exhaustedUntil).toISOString() : "?"}`);
+    // M2: parkir atomik (satu UPSERT, MAX(exhaustedUntil, ?)) — bukan lagi
+    // get → mutate → save. Hitung `until` seperti recordRateLimit() di
+    // quota.js: reset instant provider > Retry-After > parkir singkat 60 dtk
+    // untuk 429 tanpa info waktu; cap 24 jam. MAX() di repo menjaga parkir
+    // yang sudah ada tidak pernah diperpendek.
+    const nowMs = Date.now();
+    let until = null;
+    if (typeof signals.resetAtMs === "number" && signals.resetAtMs > nowMs) until = signals.resetAtMs;
+    else if (typeof signals.retryAfterMs === "number" && signals.retryAfterMs > 0) until = nowMs + signals.retryAfterMs;
+    if (until !== null) until = Math.min(until, nowMs + MAX_COOLDOWN_MS);
+    else until = nowMs + 60_000;
+    const row = await recordFreePoolRateLimitAtomic({
+      connectionId, provider, modelId: model,
+      learnedRpm: signals.rpmLimit, learnedRpd: signals.rpdLimit,
+      learnedTpm: signals.tpmLimit, learnedTpd: signals.tpdLimit,
+      exhaustedUntil: until, last429At: nowMs,
+    });
+    log(`rate-limited ${provider}/${model} (conn ${String(connectionId).slice(0, 8)}…): parked until ${row?.exhaustedUntil ? new Date(row.exhaustedUntil).toISOString() : "?"}`);
   } catch (err) {
     log(`rate-limit record failed: ${err?.message || err}`);
   }

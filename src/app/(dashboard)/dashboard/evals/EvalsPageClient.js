@@ -111,7 +111,7 @@ export default function EvalsPageClient() {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || "Gagal menjalankan eval");
-      setNotice(`Eval selesai: ${provider}/${model} — skor ${data.result?.score ?? "—"} (benar ${data.result?.correct ?? "?"}/${data.result?.answered ?? "?"}), ${data.result?.tokensUsed ?? "?"} token dipakai.`);
+      setNotice(`Eval selesai: ${provider}/${model} — skor ${data.result?.score ?? "—"} (benar ${data.result?.correct ?? "?"}/${data.result?.total ?? "?"} soal, terjawab ${data.result?.answered ?? "?"}/${data.result?.total ?? "?"}), ${data.result?.tokensUsed ?? "?"} token dipakai.`);
       await refresh();
     } catch (e) {
       setError(e?.message || "Gagal menjalankan eval");
@@ -228,7 +228,7 @@ export default function EvalsPageClient() {
                   <tr key={r.id} className="border-t border-border align-top">
                     <td className="py-2">{r.provider}/{r.model}</td>
                     <td className="py-2">{r.score ?? "—"} <Badge variant={v.variant}>{v.label}</Badge></td>
-                    <td className="py-2">{ct ? `${ct.correct}/${ct.answered} (dari ${ct.total} soal)` : "—"}</td>
+                    <td className="py-2">{ct ? `${ct.correct}/${ct.total} soal (terjawab ${ct.answered}/${ct.total})` : "—"}</td>
                     <td className="py-2">{r.latencyMs != null ? `${(r.latencyMs / 1000).toFixed(1)} dtk` : "—"}</td>
                     <td className="py-2">{fmtTime(r.createdAt)}</td>
                     <td className="py-2">

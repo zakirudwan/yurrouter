@@ -46,6 +46,8 @@ export const TTS_COMBO = "auto/tts";
 
 const SESSION_PIN_TTL_MS = 2 * 60 * 60 * 1000; // seperti Fase 2 (MEMORY_CONFIG.sessionTtlMs)
 const IDEMPOTENCY_TTL_MS = 10 * 60 * 1000;
+// L15: batas KERAS jumlah entri cache idempotency (lihat cacheIdempotent).
+const IDEMPOTENCY_MAX_ENTRIES = 200;
 const PEEK_TIMEOUT_MS = 30 * 1000;
 
 // sessionId -> { tier, power, expiresAt } (in-memory, seperti pin Fase 2).
@@ -136,7 +138,7 @@ async function estimateCostMicroUsd(modelStr, promptTokens, completionTokens, pr
  * Klasifikasi + rencana kandidat untuk satu request chat.
  * @returns {Promise<{score, tier, effectiveTier, reasons, groups, skippedUnhealthy, signals, mediaCaps, constraints}>}
  */
-export async function classifySmartRequest({ body, sessionId = null, headers = {}, config = null, apiKeyHash = "local", endpoint = "", allowJudge = true } = {}) {
+export async function classifySmartRequest({ body, sessionId = null, headers = {}, config = null, apiKeyHash = "local", endpoint = "", allowJudge = true, keyRules: keyRulesOverride = null } = {}) {
   const cfg = config || (await getRoutingConfig());
   const scored = scoreRequest(body, cfg);
   let tier = scored.tier;
@@ -180,9 +182,11 @@ export async function classifySmartRequest({ body, sessionId = null, headers = {
   }
   // Fase C (item 28+30): aturan routing key (templat + routingRules,
   // flag keyRoutingRulesEnabled). Dibaca SEBELUM default legacy supaya
-  // defaultTier aturan menang atas config lama.
-  let keyRules = null;
-  if (cfg.keyRoutingRulesEnabled === true) {
+  // defaultTier aturan menang atas config lama. Pemanggil (chat.js) boleh
+  // meneruskan aturan yang sudah dimuat (keyAccess.rules) supaya tidak
+  // dibaca ulang dari DB.
+  let keyRules = keyRulesOverride || null;
+  if (!keyRules && cfg.keyRoutingRulesEnabled === true) {
     try {
       const { getKeyRulesByHash } = await import("./keyRules.js");
       const eff = await getKeyRulesByHash(apiKeyHash);
@@ -220,7 +224,9 @@ export async function classifySmartRequest({ body, sessionId = null, headers = {
   let judge = null;
   if (allowJudge && !manualOverride && isGrayZone(scored.score, cfg)) {
     try {
-      judge = await classifyWithJudge({ body, signals: scored.signals, score: scored.score, heavyHits: scored.heavyHits, lightHits: scored.lightHits, config: cfg });
+      // M3: teruskan konteks key — judge hanya boleh memakai model yang
+      // diizinkan key ini (atau nonaktif bila tidak ada yang diizinkan).
+      judge = await classifyWithJudge({ body, signals: scored.signals, score: scored.score, heavyHits: scored.heavyHits, lightHits: scored.lightHits, config: cfg, keyRules, apiKeyHash });
       if (judge) {
         if (judge.tier !== tier) {
           reasons.push(`penilai zona abu-abu (${judge.model}${judge.cached ? ", dari cache" : ""}): ${TIER_LABEL[tier]} → ${TIER_LABEL[judge.tier]}`);
@@ -416,7 +422,7 @@ function withTimeout(promise, ms, label) {
  *   disuntik dari chat.js (hindari import siklik ke handleChat).
  */
 export async function handleSmartChat({
-  body, request, clientRawRequest, apiKey, sessionId = null, callModel, log,
+  body, request, clientRawRequest, apiKey, sessionId = null, callModel, log, keyRules = null,
 } = {}) {
   const started = Date.now();
   const cfg = await getRoutingConfig();
@@ -444,7 +450,7 @@ export async function handleSmartChat({
     }
   }
 
-  const plan = await classifySmartRequest({ body, sessionId, headers, config: cfg, apiKeyHash, endpoint });
+  const plan = await classifySmartRequest({ body, sessionId, headers, config: cfg, apiKeyHash, endpoint, keyRules });
   const attempts = [];
   const escalations = [];
   // Fase 8: eskalasi tengah sesi (konteks membesar) tercatat seperti eskalasi biasa.
@@ -494,6 +500,13 @@ export async function handleSmartChat({
   };
 
   // Budget bulanan per key (peringatan di 80%, tolak di 100%).
+  // TRADE-OFF TERDOKUMENTASI (TOCTOU — check-then-spend): cek di sini,
+  // spend baru dicatat belakangan (recordSpendSafe, setelah upstream
+  // menjawab). Dua request bersamaan bisa sama-sama lolos cek lalu
+  // dua-duanya tercatat, sehingga pemakaian bulanan bisa melewati batas
+  // sedikit. DITERIMA dengan sadar: menutupnya butuh reservasi atomik
+  // per request di jalur panas, dan konsekuensi kelebihan kecil (overrun,
+  // bukan kebocoran keamanan) tidak sebanding dengan kompleksitasnya.
   try {
     const spent = await getRoutingBudget(apiKeyHash, monthKey());
     const used = spent?.spentMicroUsd || 0;
@@ -579,11 +592,17 @@ export async function handleSmartChat({
       const moved = advanceAfterFailure({ direction: f.direction, group, escalations, plan });
       if (moved === "stop") {
         // Tidak ada kandidat tersisa (auth/request error atau semua tingkat
-        // habis): kembalikan error apa adanya TAPI tetap catat keputusannya
-        // supaya kegagalan bisa diaudit dari dashboard.
+        // habis): kembalikan error yang SUDAH DISANITASI — bukan body
+        // upstream verbatim (lihat sanitizeUpstreamErrorMessage) — TAPI
+        // tetap catat keputusannya supaya kegagalan bisa diaudit dari
+        // dashboard.
         outcome = "all_failed";
         await recordDecision({ attempts });
-        return tagResponse(res, decisionId);
+        const sanitized = new Response(
+          JSON.stringify({ error: { message: sanitizeUpstreamErrorMessage(lastError.message, res.status), code: "yurrouter_upstream_error" } }),
+          { status: res.status, headers: { "Content-Type": "application/json" } }
+        );
+        return tagResponse(sanitized, decisionId);
       }
       ({ tierIdx, idxInTier, sidewaysUsed, escalationCount } = moved);
       finalTier = plan.groups[tierIdx]?.tier || finalTier;
@@ -707,9 +726,18 @@ async function cacheIdempotent(idemKey, apiKeyHash, isStreaming, res) {
   try {
     const clone = res.clone();
     const bodyText = await clone.text();
-    if (idempotencyCache.size > 200) {
+    // L15: BATAS KERAS jumlah entri — bersih-bersih kedaluwarsa saja tidak
+    // cukup: bila semua entri masih dalam TTL, cache tumbuh tanpa batas.
+    // Map menjaga urutan sisip, jadi entri terlama = yang pertama keluar.
+    if (idempotencyCache.size >= IDEMPOTENCY_MAX_ENTRIES) {
+      const now = Date.now();
       for (const [k, v] of idempotencyCache) {
-        if (Date.now() > v.expiresAt) idempotencyCache.delete(k);
+        if (now > v.expiresAt) idempotencyCache.delete(k);
+      }
+      while (idempotencyCache.size >= IDEMPOTENCY_MAX_ENTRIES) {
+        const oldest = idempotencyCache.keys().next().value;
+        if (oldest === undefined) break;
+        idempotencyCache.delete(oldest);
       }
     }
     idempotencyCache.set(`${apiKeyHash}|${idemKey}`, {
@@ -719,6 +747,25 @@ async function cacheIdempotent(idemKey, apiKeyHash, isStreaming, res) {
       expiresAt: Date.now() + IDEMPOTENCY_TTL_MS,
     });
   } catch { /* cache gagal = non-fatal */ }
+}
+
+/**
+ * L15 — sanitasi pesan error upstream sebelum diteruskan ke klien.
+ * Body error upstream TIDAK PERNAH diteruskan verbatim: bisa berisi
+ * potongan key/token, URL internal, atau detail akun provider. Yang
+ * diteruskan hanya pesan singkat yang sudah dibersihkan dari pola
+ * rahasia umum + dipotong 300 karakter.
+ */
+export function sanitizeUpstreamErrorMessage(message, status) {
+  const fallback = `Upstream error (HTTP ${status ?? "?"})`;
+  let text = String(message || "").replace(/[\x00-\x1f\x7f]/g, " ").trim();
+  if (!text) return fallback;
+  text = text
+    .replace(/\b(sk-[A-Za-z0-9_-]{8,})\b/g, "[redacted]")
+    .replace(/\b(Bearer\s+)\S+/gi, "$1[redacted]")
+    .replace(/\b(api[_-]?key\s*[:=]\s*)\S+/gi, "$1[redacted]")
+    .replace(/\b(xox[baprs]-[A-Za-z0-9-]{8,})\b/g, "[redacted]");
+  return text.slice(0, 300).trim() || fallback;
 }
 
 // ─── Shadow mode ────────────────────────────────────────────────────────────

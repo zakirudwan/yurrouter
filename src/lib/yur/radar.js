@@ -43,6 +43,38 @@ function asArray(v) {
   return [];
 }
 
+/** Ambil angka dari nilai limit/budget; string deskriptif (mis. "$0.25/week
+ *  shared...") BUKAN angka -> null (diurutkan ke belakang, bukan ditebak). */
+function numericOrNull(v) {
+  if (typeof v === "number") return Number.isFinite(v) ? v : null;
+  if (typeof v === "string" && /^\d+(\.\d+)?$/.test(v.trim())) {
+    const n = Number(v.trim());
+    return Number.isFinite(n) ? n : null;
+  }
+  return null;
+}
+
+/**
+ * Urutan offers (perbaikan M10 — sebelumnya urutan katalog apa adanya):
+ * kapasitas terbesar dulu — anggaran token bulanan (numerik) desc, lalu
+ * TPM desc, lalu context window desc; tanpa angka diurutkan ke belakang.
+ * Tie-break deterministik provider/modelId. Kriteria ini dipilih karena
+ * Radar menjawab "penawaran gratis mana yang paling longgar dipakai",
+ * bukan "mana yang paling cepat" (itu tugas peringkat / halaman Free Pool).
+ */
+function compareOffers(a, b) {
+  const budgetA = numericOrNull(a?.monthlyTokenBudget);
+  const budgetB = numericOrNull(b?.monthlyTokenBudget);
+  if (budgetA !== budgetB) return (budgetB ?? -1) - (budgetA ?? -1);
+  const tpmA = numericOrNull(a?.tpmLimit);
+  const tpmB = numericOrNull(b?.tpmLimit);
+  if (tpmA !== tpmB) return (tpmB ?? -1) - (tpmA ?? -1);
+  const ctxA = numericOrNull(a?.contextWindow);
+  const ctxB = numericOrNull(b?.contextWindow);
+  if (ctxA !== ctxB) return (ctxB ?? -1) - (ctxA ?? -1);
+  return `${a?.provider || ""}/${a?.modelId || ""}`.localeCompare(`${b?.provider || ""}/${b?.modelId || ""}`);
+}
+
 function comboStatus(members) {
   const withData = (members || []).filter((m) => m.status && m.status !== "idle");
   if (!withData.length) return "idle";
@@ -131,7 +163,20 @@ export function buildRadarData(input = {}) {
   // --- Intel ---
   // Peringkat teratas apa adanya: yang cukup data dulu (sudah terurut dari
   // getFreeRankings), lalu yang "data belum cukup" tetap tampil dengan badge.
+  // Diurutkan defensif di sini juga (ranked dulu, lalu skor desc) supaya
+  // buildRadarData tidak bergantung pada urutan input. Entri yang belum
+  // ranked membawa label eksplisit "data belum cukup" (perbaikan M10 —
+  // sebelumnya model skor 50.0 prior tampil tanpa penanda bahwa skornya
+  // belum berbasis data).
   const topFree = rankingsRaw
+    .slice()
+    .sort((x, y) => {
+      const rx = x?.ranked === true;
+      const ry = y?.ranked === true;
+      if (rx !== ry) return rx ? -1 : 1;
+      return (y?.score ?? -1) - (x?.score ?? -1)
+        || `${x?.provider || ""}/${x?.model || ""}`.localeCompare(`${y?.provider || ""}/${y?.model || ""}`);
+    })
     .slice(0, TOP_FREE_LIMIT)
     .map((e) => ({
       provider: e.provider,
@@ -140,6 +185,7 @@ export function buildRadarData(input = {}) {
       score: e.score ?? null,
       successRate: e.successRate ?? null,
       ranked: e.ranked ?? false,
+      label: e.ranked ? null : "data belum cukup",
     }));
   const activeConnections = connectionsRaw.filter((c) => c && c.isActive !== false);
   const connectedProviders = [...new Set(activeConnections.map((c) => c.provider).filter(Boolean))].sort();
@@ -165,7 +211,7 @@ export function buildRadarData(input = {}) {
   const routable = catalogRaw.filter(
     (e) => e && e.status === "active" && (e.routable === 1 || e.routable === true)
   );
-  const offers = routable.slice(0, OFFER_LIMIT).map((e) => ({
+  const offers = routable.slice().sort(compareOffers).slice(0, OFFER_LIMIT).map((e) => ({
     provider: e.provider,
     modelId: e.modelId,
     displayName: e.displayName || null,

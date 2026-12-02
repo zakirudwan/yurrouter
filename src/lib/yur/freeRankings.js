@@ -8,7 +8,9 @@
 //
 // Sumber data (sudah dipetakan dari kode, bukan asumsi review Claude):
 // - Kesehatan (S, L, A): yurHealthRollup, satu baris per
-//   (provider, model, connectionId, bucketHour, source). A (probe liveness)
+//   (provider, model, connectionId, bucketHour, source). S memakai baris
+//   source='traffic' SAJA (perbaikan L8 — baris probe hanya untuk A).
+//   A (probe liveness)
 //   diturunkan dari baris source='probe' — TIDAK ADA kolom
 //   probesOk/probesTotal tersimpan.
 // - Keaslian (Q): yurMaskingStatus.verdict (asli/lolos-ringan/curiga/
@@ -131,6 +133,15 @@ export async function getFreeRankings({ range = "24h" } = {}) {
 
     const agg = aggregateDecayedRollupRows(modelRows, nowMs);
     const probeAgg = aggregateDecayedRollupRows(probeRows, nowMs);
+    // Perbaikan L8: komponen S (sukses) dihitung HANYA dari baris
+    // source='traffic'. Sebelumnya agg mencakup semua source termasuk
+    // 'probe', sehingga baris probe yang sama dihitung ganda — sekali di S
+    // (lewat agg) dan sekali di A (lewat probeAgg). Latensi (L) dan angka
+    // tampilan (requests/successes/successRate) tetap memakai agg semua
+    // source; hanya masukan S (successes/failures → sekaligus n/confidence
+    // di scoreFreeModel) yang memakai traffic saja.
+    const trafficRows = modelRows.filter((row) => row.source === "traffic");
+    const trafficAgg = aggregateDecayedRollupRows(trafficRows, nowMs);
 
     const entry = catalogByKey.get(key) || null;
     const states = quotaStatesByKey.get(key) || [];
@@ -141,8 +152,8 @@ export async function getFreeRankings({ range = "24h" } = {}) {
 
     const verdict = maskingByKey.get(key)?.verdict ?? null;
     const scored = scoreFreeModel({
-      successes: agg.successes,
-      failures: agg.failures,
+      successes: trafficAgg.successes,
+      failures: trafficAgg.failures,
       p95LatencyMs: agg.p95LatencyMs,
       probesOk: probeAgg.successes,
       probesTotal: probeAgg.requests,

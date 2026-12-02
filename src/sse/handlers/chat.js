@@ -92,6 +92,41 @@ async function filterModelsByKeyRules(models, rules) {
  * dilewati routing.
  * @returns {Promise<Response|null>} respons sintetis, atau null bila chaos tidak aktif
  */
+/**
+ * M4 — notifikasi combo bermasalah dengan dedup seperti notify() di
+ * modelHealth.js: SATU notifikasi aktif + SATU event webhook per combo
+ * sampai pulih (lihat resolveComboTroubled). Tanpa ini setiap request
+ * ke combo yang semua anggotanya tidak sehat mengirim webhook baru.
+ * Fire-and-forget, fail-open.
+ */
+async function notifyComboTroubled({ comboName, members }) {
+  const dedupKey = `combo|${comboName}|troubled`;
+  try {
+    const { findActiveNotification, createNotification } = await import("@/lib/db/index.js");
+    const existing = await findActiveNotification(dedupKey);
+    if (existing) return existing;
+    const title = `Combo bermasalah: ${comboName}`;
+    const message = `Semua anggota combo ${comboName} sedang tidak sehat (${members.join(", ")}). Routing tetap mencoba semua anggota (fail-open).`;
+    const row = await createNotification({ kind: "combo_troubled", provider: "combo", model: comboName, title, message, dedupKey });
+    const { emitYurEvent } = await import("@/lib/yur/webhookBus.js");
+    emitYurEvent({
+      event: "combo.troubled", kind: "combo_troubled", provider: "combo", model: comboName,
+      title, message, status: "active", dedupKey,
+    }).catch(() => {});
+    return row;
+  } catch {
+    return null;
+  }
+}
+
+/** Tutup notifikasi combo.troubled yang masih aktif (combo sudah pulih). */
+async function resolveComboTroubled(comboName) {
+  try {
+    const { resolveNotifications } = await import("@/lib/db/index.js");
+    await resolveNotifications({ provider: "combo", model: comboName, kind: "combo_troubled" });
+  } catch { /* abaikan */ }
+}
+
 function chaosTargetOf(modelStr) {
   const [p, ...rest] = String(modelStr).split("/");
   return rest.length ? { provider: p, model: rest.join("/") } : { provider: "combo", model: String(modelStr) };
@@ -105,7 +140,13 @@ async function maybeRunChaos({ comboName, targets, comboStrategies, keyRules, se
     const resolved = chaos.resolveChaos({ config: routingCfg, comboName, comboStrategies, keyRules });
     if (!resolved.active) return null;
     const { scenario } = resolved;
-    const targetList = (targets?.length ? targets : [chaosTargetOf(comboName)]);
+    // M4: skenario `slow` menunda DULU — pencatatan di bawah mengukur
+    // latensi SETELAH tunda, supaya latensi tidak underreported 3 detik.
+    if (scenario === "slow") await chaos.sleep(chaos.CHAOS_SLOW_DELAY_MS);
+    // M4: bila tidak ada target, jangan tulis sampel rollup
+    // `provider="combo"` (bukan model nyata) — chaos tetap mengembalikan
+    // respons sintetis seperti biasa.
+    const targetList = targets?.length ? targets : [];
     // Satu sampel per target, source='chaos' (dikeluarkan dari agregasi
     // kesehatan item 19 + peringkat gratis item 14).
     try {
@@ -133,7 +174,6 @@ async function maybeRunChaos({ comboName, targets, comboStrategies, keyRules, se
       });
     } catch { /* log gagal = non-fatal */ }
     log.info("CHAT", `Chaos mode (${resolved.source}): "${comboName}" → skenario ${scenario} — upstream tidak dipanggil`);
-    if (scenario === "slow") await chaos.sleep(chaos.CHAOS_SLOW_DELAY_MS);
     return chaos.buildChaosResponse(scenario);
   } catch {
     return null;
@@ -288,6 +328,9 @@ export async function handleChat(request, clientRawRequest = null) {
       apiKey,
       sessionId,
       log,
+      // M3: teruskan aturan key yang sudah dimuat (keyAccess.rules) supaya
+      // judge + klasifikasi smart memakai konteks key yang benar.
+      keyRules: keyAccess?.rules || null,
       callModel: (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey),
     });
   }
@@ -368,17 +411,15 @@ export async function handleChat(request, clientRawRequest = null) {
         // Fase D (item 36): SEMUA anggota combo tidak sehat -> combo
         // bermasalah (routing fail-open ke semua anggota). Satu event.
         if (healthSkipped.length >= augmentedModels.length && augmentedModels.length > 0) {
-          import("@/lib/yur/webhookBus.js").then((m) => m.emitYurEvent({
-            event: "combo.troubled",
-            kind: "combo_troubled",
-            provider: "combo",
-            model: modelStr,
-            title: `Combo bermasalah: ${modelStr}`,
-            message: `Semua anggota combo ${modelStr} sedang tidak sehat (${healthSkipped.join(", ")}). Routing tetap mencoba semua anggota (fail-open).`,
-            status: "active",
-            dedupKey: `combo|${modelStr}|troubled`,
-          })).catch(() => {});
+          // M4: dedup seperti notify() di modelHealth.js.
+          notifyComboTroubled({ comboName: modelStr, members: healthSkipped }).catch(() => {});
+        } else {
+          // Sebagian anggota pulih -> tutup notifikasi troubled yang aktif.
+          resolveComboTroubled(modelStr).catch(() => {});
         }
+      } else {
+        // Semua anggota sehat -> tutup notifikasi troubled yang aktif.
+        resolveComboTroubled(modelStr).catch(() => {});
       }
     } catch { /* health gagal dibaca = coba semua */ }
     // Fase C (item 28+30): aturan routing key (maxPower/allowTiers) —

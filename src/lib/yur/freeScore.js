@@ -6,7 +6,10 @@
 // diverifikasi terhadap field NYATA YurRouter (bukan asumsi review):
 //
 //   S (sukses)       = batas bawah Wilson 95% dari successes/(successes+failures)
-//                      — dari baris yurHealthRollup (traffic + probe).
+//                      — dari baris yurHealthRollup source='traffic' SAJA
+//                      (perbaikan L8: baris source='probe' HANYA masuk
+//                      komponen A — sebelumnya probe terhitung ganda di S
+//                      dan A karena agg mencakup semua source).
 //   L (latensi)      = clamp(1 − ln(p95/500)/ln(20000/500), 0, 1)
 //                      — p95 = ESTIMASI batas-atas bucket (bukan p95 eksak),
 //                        bucket terbuka >=15000 dilaporkan sebagai 15000.

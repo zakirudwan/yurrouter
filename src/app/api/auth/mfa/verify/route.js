@@ -109,6 +109,8 @@ export async function POST(request) {
     mfaLimiter.recordFail(ip);
     return NextResponse.json({ error: "Kode salah atau kedaluwarsa" }, { status: 401, headers: NO_STORE_HEADERS });
   } catch (error) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    // Jangan kembalikan pesan error internal mentah (bocor ke klien).
+    console.error("[API] MFA verify failed:", error);
+    return NextResponse.json({ error: "Verifikasi MFA gagal" }, { status: 500, headers: NO_STORE_HEADERS });
   }
 }

@@ -14,7 +14,11 @@
 // reader dengan scan (listScanResults); tidak ada skema/migrasi baru;
 // halaman Scan dan Evals bisa membaca riwayat yang sama bila perlu.
 // Verdict eval: "baik" (skor ≥80) | "cukup" (50–79) | "kurang" (<50) |
-// "gagal" (tidak ada soal terjawab / probe semua gagal).
+// "gagal" (kurang dari separuh soal terjawab — termasuk tidak ada soal
+// terjawab sama sekali / probe semua gagal). Skor = benar/total soal
+// (tak terjawab dihitung salah, bukan dikeluarkan dari penyebut —
+// perbaikan H4: penyebut lama hanya soal terjawab sehingga skor bisa
+// 100 walau 5 dari 6 probe gagal).
 //
 // Anggaran + jadwal: config di routing config (ikuti pola sampling):
 // `evalEnabled` (default false — eval HANYA manual, tidak disambungkan
@@ -76,19 +80,23 @@ export function checkEvalBudget({ config, maxQuestions }) {
 /**
  * Agregasi deterministik hasil per soal (murni — tanpa network).
  * details: [{ id, correct, answered, answer, expected }].
+ * Skor = benar / TOTAL soal (tak terjawab dihitung salah); verdict
+ * "gagal" bila kurang dari separuh soal terjawab. Skor null hanya bila
+ * tidak ada soal sama sekali (total 0).
  * @returns {{ correct, answered, total, score, verdict }}
  */
 export function aggregateEvalResults(details) {
   const list = Array.isArray(details) ? details : [];
+  const total = list.length;
   const answered = list.filter((d) => d.answered).length;
   const correct = list.filter((d) => d.answered && d.correct).length;
-  const score = answered > 0 ? Math.round((correct / answered) * 100) : null;
+  const score = total > 0 ? Math.round((correct / total) * 100) : null;
   let verdict;
-  if (answered === 0) verdict = "gagal";
+  if (total === 0 || answered < total / 2) verdict = "gagal";
   else if (score >= EVAL_GOOD_MIN) verdict = "baik";
   else if (score >= EVAL_FAIR_MIN) verdict = "cukup";
   else verdict = "kurang";
-  return { correct, answered, total: list.length, score, verdict };
+  return { correct, answered, total, score, verdict };
 }
 
 /**
@@ -106,8 +114,10 @@ export function mapEvalToScanRow({ provider, model, agg, details, latencyMs, tok
       tokensUsed: tokensUsed ?? null,
       result: agg.verdict === "gagal" ? "fail" : agg.verdict === "baik" ? "pass" : "inconclusive",
       score: agg.score,
-      evidence: agg.answered > 0
-        ? `Benar ${agg.correct}/${agg.answered} soal terjawab dari ${agg.total} soal (rotasi pool benchmark).`
+      answered: agg.answered,
+      total: agg.total,
+      evidence: agg.total > 0
+        ? `Benar ${agg.correct}/${agg.total} soal (terjawab ${agg.answered}/${agg.total}) dari ${agg.total} soal (rotasi pool benchmark).`
         : "Tidak ada soal terjawab (semua probe gagal) — tidak cukup bukti.",
       details: (details || []).map((d) => ({ id: d.id, correct: !!d.correct, answer: d.answer || "", expected: d.expected || "" })),
       budgetExceeded: !!budgetExceeded,
@@ -118,7 +128,7 @@ export function mapEvalToScanRow({ provider, model, agg, details, latencyMs, tok
     verdict: agg.verdict, score: agg.score, tests,
     latencyMs: latencyMs ?? null,
     error: budgetExceeded
-      ? `Anggaran token eval terlampaui di tengah jalan (dipakai ${tokensUsed ?? "?"} token) — hasil parsial ${agg.correct}/${agg.answered} soal.`
+      ? `Anggaran token eval terlampaui di tengah jalan (dipakai ${tokensUsed ?? "?"} token) — hasil parsial ${agg.correct}/${agg.total} soal (terjawab ${agg.answered}/${agg.total}).`
       : error,
   };
 }
@@ -159,7 +169,12 @@ export async function runEval({ provider, model, maxQuestions, date = new Date()
       messages: [{ role: "user", content: q.q }],
       temperature: 0, maxTokens: 60, endpoint: "yur-eval",
     });
+    // Bila provider tidak mengembalikan usage, pakai estimasi per soal
+    // (EVAL_TOKENS_PER_QUESTION) supaya cek anggaran tengah jalan tetap
+    // bisa terpicu — tanpa ini pemakaian tercatat 0 dan eval jalan terus
+    // sampai habis walau kuota nyata sudah terlampaui (perbaikan L9).
     if (r?.usage) tokensUsed += (r.usage.prompt_tokens || 0) + (r.usage.completion_tokens || 0);
+    else tokensUsed += EVAL_TOKENS_PER_QUESTION;
     if (r?.ok) {
       const ok = gradeAnswer(q, r.text);
       details.push({ id: q.id, correct: ok, answered: true, answer: (r.text || "").slice(0, 80), expected: q.expect });

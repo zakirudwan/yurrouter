@@ -113,6 +113,26 @@ export async function getLatestScanResult(provider, model, kind = null) {
   return row;
 }
 
+/**
+ * Scan liveness TERAKHIR per provider — agregat di DB (GROUP BY provider
+ * + MAX(id)), bukan potong LIMIT di JS. Dipakai badge "Semua Sehat"
+ * (gamification.js): listScanResults({ limit: 200 }) bisa memotong
+ * provider yang scan terakhirnya sudah lewat dari jendela, lalu badge
+ * salah dihitung (provider terpotong = tidak terhitung = badge lolos
+ * padahal ada provider yang gagal).
+ */
+export async function getLatestLivenessVerdicts() {
+  const db = await getAdapter();
+  const rows = db.all(
+    `SELECT * FROM yurScanResults
+      WHERE kind = 'liveness'
+        AND id IN (SELECT MAX(id) FROM yurScanResults WHERE kind = 'liveness' GROUP BY provider)
+      ORDER BY provider`,
+    []
+  );
+  return rows.map((r) => ({ ...r, tests: parseJson(r.tests, null) }));
+}
+
 // ─── Eval (Fase D, item 29) ─────────────────────────────────────────────
 // Eval memakai ulang tabel yurScanResults dengan kind='eval' (lihat
 // evals.js untuk alasan desain) — reader ini hanya menyaring kind itu,
@@ -349,13 +369,22 @@ export async function saveRoutingDecision(d) {
   return db.get(`SELECT * FROM yurRoutingLog WHERE id = ?`, [info.lastInsertRowid]);
 }
 
-export async function listRoutingDecisions({ mode = null, limit = 100, offset = 0, since = null, until = null } = {}) {
+export async function listRoutingDecisions({ mode = null, limit = 100, offset = 0, since = null, until = null, provider = null, model = null, status = null } = {}) {
   const db = await getAdapter();
   const where = [];
   const params = [];
   if (mode) { where.push("mode = ?"); params.push(mode); }
   if (since) { where.push("createdAt >= ?"); params.push(since); }
   if (until) { where.push("createdAt <= ?"); params.push(until); }
+  // H5 (audit 2026-12-02): filter provider/model/status untuk export log.
+  // yurRoutingLog tidak punya kolom provider — provider adalah prefix dari
+  // chosenModel/actualModel ("provider/model"). Model dicocokkan persis ke
+  // chosenModel/actualModel, status persis ke outcome (semantik sama dengan
+  // filter JS di GET /api/yur/traffic). connectionId tidak diterapkan di sini:
+  // baris routing tidak punya konsep connection.
+  if (provider) { where.push("(chosenModel LIKE ? OR actualModel LIKE ?)"); params.push(`${provider}/%`, `${provider}/%`); }
+  if (model) { where.push("(chosenModel = ? OR actualModel = ?)"); params.push(model, model); }
+  if (status) { where.push("outcome = ?"); params.push(status); }
   params.push(limit);
   // YurRouter Fase D (item 37): offset/until opsional untuk export log.
   const offsetClause = offset ? ` OFFSET ?` : "";
@@ -394,6 +423,40 @@ export async function countRoutingDecisions({ mode = null } = {}) {
     ? db.get(`SELECT COUNT(*) AS c FROM yurRoutingLog WHERE mode = ?`, [mode])
     : db.get(`SELECT COUNT(*) AS c FROM yurRoutingLog`);
   return row?.c ?? 0;
+}
+
+/**
+ * Jumlah request smart/auto-routing — agregat COUNT di DB, cermin
+ * isSmartRoutingDecision di gamification.js (mode live, strategy terisi,
+ * bukan shadow/chaos). Dipakai badge "Rute Cerdas" + poin tanpa memuat
+ * ribuan baris log ke JS.
+ */
+export async function countSmartRoutingDecisions() {
+  const db = await getAdapter();
+  const row = db.get(
+    `SELECT COUNT(*) AS c FROM yurRoutingLog
+      WHERE mode = 'live'
+        AND strategy IS NOT NULL AND strategy <> ''
+        AND strategy <> 'shadow'
+        AND strategy NOT LIKE 'chaos:%'`
+  );
+  return row?.c ?? 0;
+}
+
+/**
+ * Jumlah keputusan routing live per chosenModel — agregat GROUP BY di DB.
+ * Dipakai leaderboard combo (gamification.js) tanpa memuat ribuan baris
+ * log ke JS. Baris tanpa chosenModel tidak dihitung.
+ */
+export async function countRoutingDecisionsByModel({ mode = "live" } = {}) {
+  const db = await getAdapter();
+  const rows = db.all(
+    `SELECT chosenModel, COUNT(*) AS c FROM yurRoutingLog
+      WHERE mode = ? AND chosenModel IS NOT NULL AND chosenModel <> ''
+      GROUP BY chosenModel`,
+    [mode]
+  );
+  return rows.map((r) => ({ chosenModel: r.chosenModel, requests: r.c ?? 0 }));
 }
 
 // ─── Capability labels (Fase 7: bertingkat 1-10 + detail media) ──────────

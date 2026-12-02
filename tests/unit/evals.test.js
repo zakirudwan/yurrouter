@@ -31,19 +31,19 @@ describe("aggregateEvalResults (deterministik, tanpa network)", () => {
     expect(out.verdict).toBe("kurang");
   });
 
-  it("tidak ada soal terjawab (semua probe gagal) -> skor null, verdict gagal", () => {
+  it("tidak ada soal terjawab (semua probe gagal) -> skor 0, verdict gagal", () => {
     const details = Array.from({ length: 6 }, (_, i) => ({ id: `q${i}`, correct: false, answered: false }));
-    expect(aggregateEvalResults(details)).toEqual({ correct: 0, answered: 0, total: 6, score: null, verdict: "gagal" });
+    expect(aggregateEvalResults(details)).toEqual({ correct: 0, answered: 0, total: 6, score: 0, verdict: "gagal" });
   });
 
-  it("probe gagal dikeluarkan dari penyebut (2 benar / 3 terjawab = 67)", () => {
+  it("probe gagal dihitung salah (2 benar / 4 soal = 50)", () => {
     const details = [
       { id: "a", correct: true, answered: true },
       { id: "b", correct: true, answered: true },
       { id: "c", correct: false, answered: true },
       { id: "d", correct: false, answered: false },
     ];
-    expect(aggregateEvalResults(details)).toEqual({ correct: 2, answered: 3, total: 4, score: 67, verdict: "cukup" });
+    expect(aggregateEvalResults(details)).toEqual({ correct: 2, answered: 3, total: 4, score: 50, verdict: "cukup" });
   });
 });
 
@@ -171,14 +171,14 @@ describe("runEval (dengan probe + simpan stub — tanpa network/DB)", () => {
     expect(saveFn.mock.calls[0][0].error).toMatch(/Anggaran token eval terlampaui/);
   });
 
-  it("probe gagal semua -> verdict gagal, skor null, tetap tersimpan", async () => {
+  it("probe gagal semua -> verdict gagal, skor 0, tetap tersimpan", async () => {
     const probeFn = vi.fn(async () => ({ ok: false, error: "timeout", usage: null }));
     const saveFn = vi.fn(async (row) => ({ id: 1, ...row }));
     const out = await runEval({
       provider: "p", model: "m", probeFn, saveFn, configOverride: enabledConfig,
     });
     expect(out.verdict).toBe("gagal");
-    expect(out.score).toBeNull();
+    expect(out.score).toBe(0);
     expect(out.answered).toBe(0);
     expect(saveFn.mock.calls[0][0].verdict).toBe("gagal");
   });

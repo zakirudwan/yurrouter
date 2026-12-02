@@ -10,15 +10,11 @@
 import { useState, useEffect, useCallback } from "react";
 import Card from "@/shared/components/Card";
 import Badge from "@/shared/components/Badge";
-
-function fmtLimit(v) {
-  return v === null || v === undefined ? "—" : Number(v).toLocaleString("id-ID");
-}
-
-function fmtUsed(used, limit) {
-  if (limit === null || limit === undefined) return `${Number(used || 0).toLocaleString("id-ID")} / —`;
-  return `${Number(used || 0).toLocaleString("id-ID")} / ${Number(limit).toLocaleString("id-ID")}`;
-}
+// fmtLimit/fmtUsed lokal dulu memakai Number() mentah — string deskriptif
+// jadi NaN (pola yang sama dengan bug Radar "NaN token/bulan"). Pakai
+// fmtNum dari radarFormat.js: angka diformat id-ID, string deskriptif
+// tampil apa adanya, null/undefined → "—".
+import { fmtNum } from "@/lib/yur/radarFormat.js";
 
 function fmtReset(resetAtMs) {
   if (!resetAtMs) return "—";
@@ -104,10 +100,10 @@ export default function FreePoolQuotaSection({ compact = false }) {
                           <div className="text-xs text-[var(--text-secondary)]">teramati sebagai {r.observedModelId}</div>
                         )}
                       </td>
-                      <td className="py-2 pr-3 whitespace-nowrap">{fmtUsed(r.used.rpm, r.limits.rpm)}</td>
-                      <td className="py-2 pr-3 whitespace-nowrap">{fmtUsed(r.used.rpd, r.limits.rpd)}</td>
-                      <td className="py-2 pr-3 whitespace-nowrap">{fmtUsed(r.used.tpm, r.limits.tpm)}</td>
-                      <td className="py-2 pr-3 whitespace-nowrap">{fmtUsed(r.used.tpd, r.limits.tpd)}</td>
+                      <td className="py-2 pr-3 whitespace-nowrap">{fmtNum(r.used.rpm)} / {fmtNum(r.limits.rpm)}</td>
+                      <td className="py-2 pr-3 whitespace-nowrap">{fmtNum(r.used.rpd)} / {fmtNum(r.limits.rpd)}</td>
+                      <td className="py-2 pr-3 whitespace-nowrap">{fmtNum(r.used.tpm)} / {fmtNum(r.limits.tpm)}</td>
+                      <td className="py-2 pr-3 whitespace-nowrap">{fmtNum(r.used.tpd)} / {fmtNum(r.limits.tpd)}</td>
                       <td className="py-2 pr-3 whitespace-nowrap">{r.exhausted ? fmtReset(r.resetAtMs) : "—"}</td>
                       <td className="py-2">
                         {r.exhausted ? (

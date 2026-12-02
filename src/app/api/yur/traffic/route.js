@@ -43,12 +43,17 @@ export async function GET(request) {
     const { rows, total, page, pageSize } = await getUsageHistoryPage(filters);
 
     // Routing: ambil terbaru, lalu saring di JS bila ada filter model/provider.
-    // (yurRoutingLog tidak punya kolom provider; model = chosen/actual.)
+    // (yurRoutingLog tidak punya kolom provider; model = chosen/actual,
+    // provider = prefix "provider/" dari chosen/actual.)
     let decisions = await listRoutingDecisions({
       limit: ROUTING_FETCH_LIMIT,
       since: filters.startDate ? new Date(filters.startDate).toISOString() : null,
       until: filters.endDate ? new Date(filters.endDate).toISOString() : null,
     });
+    if (filters.provider) {
+      const prefix = `${filters.provider}/`;
+      decisions = decisions.filter((d) => d.chosenModel?.startsWith(prefix) || d.actualModel?.startsWith(prefix));
+    }
     if (filters.model) {
       decisions = decisions.filter((d) => d.chosenModel === filters.model || d.actualModel === filters.model);
     }

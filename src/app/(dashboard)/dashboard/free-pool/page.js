@@ -12,10 +12,11 @@ import { useState, useEffect, useCallback, useMemo } from "react";
 import Link from "next/link";
 import { Card, Button, Modal, Input, Select, ConfirmModal, Badge } from "@/shared/components";
 import FreePoolQuotaSection from "./FreePoolQuotaSection";
-
-function fmtLimit(v) {
-  return v === null || v === undefined ? "—" : Number(v).toLocaleString("id-ID");
-}
+// fmtLimit/fmtUsed lokal dulu memakai Number() mentah — string deskriptif
+// jadi NaN (pola yang sama dengan bug Radar "NaN token/bulan"). Pakai
+// fmtNum dari radarFormat.js: angka diformat id-ID, string deskriptif
+// tampil apa adanya, null/undefined → "—".
+import { fmtNum } from "@/lib/yur/radarFormat.js";
 
 function fmtDate(iso) {
   if (!iso) return "—";
@@ -301,9 +302,9 @@ export default function FreePoolPage() {
                         <div className="text-xs text-[var(--text-secondary)]">{e.displayName}{e.observedModelId && e.observedModelId !== e.modelId ? ` · teramati: ${e.observedModelId}` : ""}</div>
                       </td>
                       <td className="py-2 pr-3"><Badge variant={meta.variant}>{meta.label}</Badge></td>
-                      <td className="py-2 pr-3 whitespace-nowrap">{fmtLimit(e.rpmLimit)} / {fmtLimit(e.rpdLimit)}</td>
-                      <td className="py-2 pr-3 whitespace-nowrap">{fmtLimit(e.tpmLimit)} / {fmtLimit(e.tpdLimit)}</td>
-                      <td className="py-2 pr-3 whitespace-nowrap">{fmtLimit(e.contextWindow)}</td>
+                      <td className="py-2 pr-3 whitespace-nowrap">{fmtNum(e.rpmLimit)} / {fmtNum(e.rpdLimit)}</td>
+                      <td className="py-2 pr-3 whitespace-nowrap">{fmtNum(e.tpmLimit)} / {fmtNum(e.tpdLimit)}</td>
+                      <td className="py-2 pr-3 whitespace-nowrap">{fmtNum(e.contextWindow)}</td>
                       <td className="py-2 pr-3 whitespace-nowrap text-xs">{e.source}<br /><span className="text-[var(--text-secondary)]">{fmtDate(e.fetchedAt)}</span></td>
                       <td className="py-2 whitespace-nowrap">
                         <button className="text-brand-600 dark:text-brand-300 underline mr-3" onClick={() => openEdit(e)}>Ubah</button>

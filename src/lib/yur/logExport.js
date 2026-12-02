@@ -35,9 +35,14 @@ export function redactRequestDetail(detail) {
 
 // RFC 4180: field yang mengandung koma, kutip ganda, \r atau \n dibungkus
 // kutip ganda dan kutip di dalamnya digandakan. null/undefined -> "".
+// Anti formula injection (perbaikan L1): sel yang diawali `=`, `+`, `-`,
+// atau `@` diberi prefix `'` (penanda teks spreadsheet) supaya spreadsheet
+// tidak mengeksekusinya sebagai formula saat CSV dibuka — nilai yang
+// diekspor berasal dari log/model yang bisa berisi teks arbitrer.
 export function csvEscape(value) {
   if (value === null || value === undefined) return "";
-  const s = typeof value === "string" ? value : String(value);
+  let s = typeof value === "string" ? value : String(value);
+  if (/^[=+\-@]/.test(s)) s = `'${s}`;
   if (/[",\r\n]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
   return s;
 }
