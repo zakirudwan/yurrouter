@@ -247,10 +247,10 @@ describe("isFullDashboardSession — token OIDC vs MFA", () => {
     expect(await isFullDashboardSession(token)).toBe(false);
   });
 
-  it("token SAML tanpa totpVerified + MFA aktif → tetap sesi penuh (SAML di luar cakupan 27b)", async () => {
+  it("token SAML tanpa totpVerified + MFA aktif → BUKAN sesi penuh (celah SAML ditutup — cermin 27b)", async () => {
     mocks.isMfaEnabled.mockResolvedValue(true);
     const token = await createDashboardAuthToken({ saml: true });
-    expect(await isFullDashboardSession(token)).toBe(true);
+    expect(await isFullDashboardSession(token)).toBe(false);
   });
 
   it("token tidak valid / kosong → bukan sesi penuh", async () => {

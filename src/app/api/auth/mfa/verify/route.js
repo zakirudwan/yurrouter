@@ -29,17 +29,26 @@ import { createLoginLimiter, getClientIp } from "@/lib/auth/loginLimiter";
 const NO_STORE_HEADERS = { "Cache-Control": "no-store" };
 const mfaLimiter = createLoginLimiter();
 
-// Item 27b: klaim identitas dari token pending (login OIDC yang menunggu
-// TOTP) diteruskan ke sesi penuh — tanpa ini sesi pasca-MFA kehilangan
-// jejak bahwa login berasal dari OIDC (nama/email/sub). Token pending
-// ditandatangani server, jadi klaimnya tepercaya.
+// Item 27b + perbaikan SAML: klaim identitas dari token pending (login
+// OIDC/SAML yang menunggu TOTP) diteruskan ke sesi penuh — tanpa ini sesi
+// pasca-MFA kehilangan jejak bahwa login berasal dari OIDC/SAML
+// (nama/email/sub). Token pending ditandatangani server, jadi klaimnya
+// tepercaya.
 async function buildFullSessionClaims(pendingToken) {
   const pending = await getMfaPendingTokenPayload(pendingToken);
-  if (!pending?.oidc) return { totpVerified: true };
-  const claims = { totpVerified: true, oidc: true };
-  if (pending.oidcSub) claims.oidcSub = pending.oidcSub;
-  if (pending.oidcEmail) claims.oidcEmail = pending.oidcEmail;
-  if (pending.oidcName) claims.oidcName = pending.oidcName;
+  if (!pending?.oidc && !pending?.saml) return { totpVerified: true };
+  const claims = { totpVerified: true };
+  if (pending.oidc) {
+    claims.oidc = true;
+    if (pending.oidcSub) claims.oidcSub = pending.oidcSub;
+    if (pending.oidcEmail) claims.oidcEmail = pending.oidcEmail;
+    if (pending.oidcName) claims.oidcName = pending.oidcName;
+  }
+  if (pending.saml) {
+    claims.saml = true;
+    if (pending.samlEmail) claims.samlEmail = pending.samlEmail;
+    if (pending.samlName) claims.samlName = pending.samlName;
+  }
   return claims;
 }
 

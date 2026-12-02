@@ -10,12 +10,12 @@
 // tidak pernah lolos sebagai sesi dashboard, di mana pun.
 // Cek sesi penuh (isFullDashboardSession):
 // - token pasca-TOTP (klaim totpVerified) lolos apa adanya;
-// - token SAML lolos apa adanya (MFA menjadi urusan IdP — di luar cakupan
-//   27b; SAML TIDAK disentuh item ini);
-// - token OIDC/password TANPA klaim totpVerified lolos HANYA bila TOTP
-//   sedang mati. Item 27b menutup celah lama di mana token OIDC lolos apa
-//   adanya walau TOTP aktif — login OIDC kini juga melewati langkah MFA
-//   (callback menerbitkan token pending, bukan sesi penuh).
+// - token password/OIDC/SAML TANPA klaim totpVerified lolos HANYA bila
+//   TOTP sedang mati. Item 27b menutup celah ini untuk OIDC (login OIDC
+//   kini melewati langkah MFA: callback menerbitkan token pending, bukan
+//   sesi penuh); perbaikan SAML menutup celah yang sama untuk SAML —
+//   dulu token SAML lolos apa adanya dengan alasan "MFA urusan IdP",
+//   padahal dashboard tidak bisa memastikan IdP itu memang memakai MFA.
 // Pembacaan state MFA hanya terjadi untuk token tanpa klaim — token
 // pasca-TOTP tidak menambah baca DB.
 
@@ -29,9 +29,8 @@ export async function isFullDashboardSession(token) {
   const payload = await getDashboardAuthSession(token);
   if (!payload || payload.authenticated !== true) return false;
   if (payload.totpVerified === true) return true;
-  // Login SAML: MFA urusan IdP (di luar cakupan 27b).
-  if (payload.saml) return true;
-  // Token OIDC/password tanpa klaim: lolos hanya bila TOTP sedang mati.
+  // Token tanpa klaim (password/OIDC/SAML): lolos hanya bila TOTP sedang
+  // mati. SAML tidak lagi dikecualikan — IdP mungkin tidak memakai MFA.
   return !(await isMfaEnabled());
 }
 

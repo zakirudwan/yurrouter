@@ -53,14 +53,19 @@ describe("classifyTrafficSession (gate MFA)", () => {
   it("totpVerified → 200 walau MFA aktif", () => {
     expect(classifyTrafficSession({ authenticated: true, totpVerified: true }, true).status).toBe(200);
   });
-  it("token OIDC tanpa totpVerified saat MFA aktif → 403 (item 27b); token SAML tetap lolos (MFA urusan IdP)", () => {
+  it("token OIDC tanpa totpVerified saat MFA aktif → 403 (item 27b); token SAML juga 403 (celah SAML ditutup)", () => {
     expect(classifyTrafficSession({ authenticated: true, oidc: true }, true)).toEqual({
       status: 403,
       error: expect.stringContaining("MFA"),
     });
     expect(classifyTrafficSession({ authenticated: true, oidc: true }, false).status).toBe(200);
     expect(classifyTrafficSession({ authenticated: true, oidc: true, totpVerified: true }, true).status).toBe(200);
-    expect(classifyTrafficSession({ authenticated: true, saml: true }, true).status).toBe(200);
+    expect(classifyTrafficSession({ authenticated: true, saml: true }, true)).toEqual({
+      status: 403,
+      error: expect.stringContaining("MFA"),
+    });
+    expect(classifyTrafficSession({ authenticated: true, saml: true }, false).status).toBe(200);
+    expect(classifyTrafficSession({ authenticated: true, saml: true, totpVerified: true }, true).status).toBe(200);
   });
 });
 

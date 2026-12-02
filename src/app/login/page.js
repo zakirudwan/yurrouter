@@ -48,6 +48,9 @@ export default function LoginPage() {
   // Item 27b: true bila langkah MFA ini berasal dari login OIDC (redirect
   // callback ?mfaRequired=1), bukan dari login password.
   const [mfaViaOidc, setMfaViaOidc] = useState(false);
+  // Perbaikan SAML: true bila langkah MFA ini berasal dari login SAML
+  // (redirect ACS ?mfaRequired=1&mfaVia=saml) — teks form menyesuaikan.
+  const [mfaViaSaml, setMfaViaSaml] = useState(false);
 
   // Countdown for rate-limit
   useEffect(() => {
@@ -62,14 +65,19 @@ export default function LoginPage() {
       const timeoutId = setTimeout(() => controller.abort(), 5000);
       const baseUrl = typeof window !== "undefined" ? window.location.origin : "";
 
-      // Item 27b: callback OIDC mengarahkan ke sini dengan ?mfaRequired=1
-      // (TOTP aktif) atau ?error=... (login SSO gagal) — tampilkan langkah
-      // / pesan yang sesuai, jangan diam-diam kembali ke form password.
+      // Item 27b + perbaikan SAML: callback OIDC / ACS SAML mengarahkan ke
+      // sini dengan ?mfaRequired=1 (TOTP aktif) atau ?error=... (login SSO
+      // gagal) — tampilkan langkah / pesan yang sesuai, jangan diam-diam
+      // kembali ke form password.
       if (typeof window !== "undefined") {
         const params = new URLSearchParams(window.location.search);
         if (params.get("mfaRequired") === "1") {
           setMfaRequired(true);
-          setMfaViaOidc(true);
+          if (params.get("mfaVia") === "saml") {
+            setMfaViaSaml(true);
+          } else {
+            setMfaViaOidc(true);
+          }
         }
         const errorParam = params.get("error");
         if (errorParam) setError(ssoErrorMessage(errorParam));
@@ -277,9 +285,11 @@ export default function LoginPage() {
           ) : mfaRequired ? (
             <form onSubmit={handleMfaVerify} className="flex flex-col gap-4">
               <p className="text-sm text-text-muted text-center">
-                {mfaViaOidc
-                  ? "Login OIDC berhasil. Masukkan kode 6 digit dari aplikasi authenticator."
-                  : "Password benar. Masukkan kode 6 digit dari aplikasi authenticator."}
+                {mfaViaSaml
+                  ? "Login SAML berhasil. Masukkan kode 6 digit dari aplikasi authenticator."
+                  : mfaViaOidc
+                    ? "Login OIDC berhasil. Masukkan kode 6 digit dari aplikasi authenticator."
+                    : "Password benar. Masukkan kode 6 digit dari aplikasi authenticator."}
               </p>
               <div className="flex flex-col gap-2">
                 <label className="text-sm font-medium">Kode authenticator</label>

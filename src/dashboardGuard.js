@@ -216,8 +216,9 @@ async function canAccessLocalOnlyRoute(request) {
 
 async function hasValidToken(request) {
   const token = request.cookies.get("auth_token")?.value;
-  // Fase S (item 27a): sesi penuh = token valid + (bila TOTP aktif dan
-  // login password) klaim totpVerified. Token OIDC/SAML lolos apa adanya.
+  // Fase S (item 27a, diperketat 27b + perbaikan SAML): sesi penuh = token
+  // valid + klaim totpVerified bila TOTP aktif — berlaku untuk password,
+  // OIDC, DAN SAML (SAML dulu lolos apa adanya; celah itu kini ditutup).
   return await isFullDashboardSession(token);
 }
 
