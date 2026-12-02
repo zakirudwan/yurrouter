@@ -12,7 +12,7 @@
 "use client";
 
 import PropTypes from "prop-types";
-import { Select } from "./Select";
+import Select from "./Select";
 
 export function accountLabel(connection) {
   if (!connection) return "";
