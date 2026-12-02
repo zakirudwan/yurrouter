@@ -3,7 +3,8 @@
 // Badge + poin + leaderboard dari DATA LOKAL SAJA. Tidak ada tabel baru
 // (badge yang didapat disimpan di KV store `yurKv`, tanpa migrasi skema),
 // tidak ada cron/scheduler (evaluasi jalan saat halaman/API dibuka),
-// tidak ada level/XP bertingkat, misi, streak, atau fitur antar-pengguna.
+// Level/XP memakai engine asli OmniRoute (gamificationXp.js, MIT);
+// tidak ada misi, streak, atau fitur antar-pengguna.
 //
 // Dashboard ini satu pengguna, jadi "leaderboard"-nya BUKAN peringkat
 // antar-pengguna: peringkat KOMBO dan MODEL berdasarkan aktivitas lokal
@@ -35,6 +36,12 @@ import {
   getUsageStats,
   yurKv,
 } from "@/lib/db/index.js";
+import {
+  calculateLevel,
+  getLevelTitle,
+  getLevelTier,
+  xpToNextLevel,
+} from "./gamificationXp.js";
 
 export const POINTS_PER_ROUTED_REQUEST = 1;
 export const POINTS_PER_COMBO = 10;
@@ -274,9 +281,19 @@ export function buildGamificationData(input = {}) {
     ...b,
     tanggalDidapat: b.didapat ? earnedAt[b.id] || null : null,
   }));
+  const poin = calculatePoints(stats);
+  const level = calculateLevel(poin);
   return {
     badges,
-    poin: calculatePoints(stats),
+    poin,
+    // Level dari engine XP asli OmniRoute (gamificationXp.js).
+    level: {
+      level,
+      title: getLevelTitle(level),
+      tier: getLevelTier(level),
+      xp: poin,
+      xpToNextLevel: xpToNextLevel(poin),
+    },
     leaderboard: {
       combos: input.modelCounts
         ? buildComboLeaderboardFromCounts(input.combos, input.modelCounts)

@@ -1,3 +1,8 @@
+# v1.3.1 (2026-12-02)
+
+## Fixes
+- **OmniRoute provenance (original systems, MIT)**: replaced re-implemented copies with OmniRoute cc595e50 originals — the backup-code generator (30-char alphabet without 0/O/1/I/L/U, unbiased byte sampling, bcrypt-only storage), the gamification XP/level engine (`floor(100 * n^1.5)` curve, titles/tiers/rewards; level now shown on the Gamifikasi page), the test-all-models tally (`{ok} of {total} models working`, skipped outcomes with first skip reason), and provider health classification (locked > idle > error > degraded below 95% success > healthy). Attribution recorded in `NOTICE` and file headers; covered by `tests/unit/provenance-omni.test.js`.
+
 # v1.3.0 (2026-12-02)
 
 ## Features

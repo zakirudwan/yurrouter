@@ -85,7 +85,7 @@ describe("backupCodes", () => {
     expect(new Set(codes).size).toBe(10);
     expect(hashes).toHaveLength(10);
     for (const c of codes) {
-      expect(c).toMatch(/^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{5}-[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{5}$/);
+      expect(c).toMatch(/^[ABCDEFGHJKMNPQRSTVWXYZ23456789]{5}-[ABCDEFGHJKMNPQRSTVWXYZ23456789]{5}$/);
     }
     expect(generateBackupCode()).toMatch(/^[A-Z2-9]{5}-[A-Z2-9]{5}$/);
   });

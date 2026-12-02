@@ -120,15 +120,35 @@ export function aggregateRollupRows(rows) {
 }
 
 /**
- * Klasifikasi status model dari statistik (aturan OmniRoute, disederhanakan):
- * idle = tanpa request; error = sampel terakhir gagal; degraded = rasio
- * sukses < 95%; selain itu healthy. "locked" (karantina masking) ditentukan
- * di getHealthMatrix dari yurMaskingStatus, bukan di sini.
+ * Klasifikasi status model — sistem asli OmniRoute cc595e50
+ * (src/lib/monitoring/providerHealthMatrix.ts: classifyModel +
+ * hasFailureStatus + computeSuccessRate), MIT License, Copyright (c) 2026
+ * Cheaper Inference - Diego Souza; see LICENSE-OMNIROUTE.
+ * Adaptasi YurRouter: lastStatus bisa string "error"/"ok" (rollup) selain
+ * kode HTTP numerik OmniRoute, dan successRate YurRouter berupa fraksi
+ * 0..1 (OmniRoute persen 0..100) — dikonversi di sini. "locked"
+ * (karantina masking) diteruskan pemanggil dari yurMaskingStatus.
  */
-export function classifyModelHealth(stats) {
+function hasFailureStatus(status) {
+  if (status === "error") return true;
+  return typeof status === "number" && (status < 200 || status >= 400);
+}
+
+function computeSuccessRate(requests, successes) {
+  return requests > 0 ? Math.round((successes / requests) * 100) : null;
+}
+
+export function classifyModelHealth(stats, locked = false) {
+  if (locked) return "locked";
   if (!stats || stats.requests === 0) return "idle";
-  if (stats.lastStatus === "error") return "error";
-  if (stats.successRate !== null && stats.successRate < 0.95) return "degraded";
+  if (hasFailureStatus(stats.lastStatus)) return "error";
+  const successRate =
+    typeof stats.successes === "number"
+      ? computeSuccessRate(stats.requests, stats.successes)
+      : stats.successRate !== null && stats.successRate !== undefined
+        ? stats.successRate * 100
+        : null;
+  if (successRate !== null && successRate < 95) return "degraded";
   return "healthy";
 }
 

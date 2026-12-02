@@ -1,14 +1,66 @@
-// Ringkasan hasil "Uji semua model" (Fase A) — tally ala OmniRoute
-// testAllSummaryMessages / testAllResultsText ("{ok} of {total} models
-// working") di providerPageHelpers.ts, diadaptasi ke Bahasa Indonesia
-// dengan hitungan berhasil/gagal yang eksplisit + varian parsial bila
-// batch berhenti sebelum semua model teruji.
-// (MIT License, Copyright (c) 2026 Cheaper Inference - Diego Souza;
-// see LICENSE-OMNIROUTE.)
+// Ringkasan hasil "Uji semua model" (Fase A).
+//
+// Tally system taken from OmniRoute cc595e50
+// (src/app/(dashboard)/dashboard/providers/[id]/providerPageHelpers.ts:
+// testAllResultsText / recordTestAllOutcome / testAllSummaryMessages),
+// MIT License, Copyright (c) 2026 Cheaper Inference - Diego Souza;
+// see LICENSE-OMNIROUTE. Type annotations stripped; the translator `t`
+// is optional in YurRouter (no next-intl) — without it the OmniRoute
+// fallback template "{ok} of {total} models working" is interpolated.
+// testAllSummary below is the YurRouter Indonesian presentation layer
+// (explicit berhasil/gagal + partial variant) on top of that tally.
 
 function count(value) {
   const n = Math.floor(Number(value));
   return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+/**
+ * OmniRoute providerText fallback behaviour: with a translator, delegate
+ * (key, fallback, vars); without one, interpolate {var} in the fallback.
+ */
+function providerText(t, key, fallback, vars) {
+  if (typeof t === "function") return t(key, fallback, vars);
+  return fallback.replace(/\{(\w+)\}/g, (_, name) => String(vars?.[name] ?? ""));
+}
+
+/**
+ * "Test all models" result toast. Centralises the i18n variable contract so the
+ * call sites cannot drift from the `testAllResults` template again — the template
+ * is `"{ok} of {total} models working"`, so it MUST receive `ok` and `total`.
+ */
+export function testAllResultsText(t, ok, total) {
+  return providerText(t, "testAllResults", "{ok} of {total} models working", { ok, total });
+}
+
+/** Fresh running counts for a "Test all models" batch (OmniRoute TestAllTally). */
+export function createTestAllTally() {
+  return { ok: 0, error: 0, skipped: 0, skipReason: undefined };
+}
+
+/** Count one model's Test All outcome; `reason` is the entry's error message. */
+export function recordTestAllOutcome(tally, outcome, reason) {
+  if (outcome.skipped) {
+    tally.skipped++;
+    tally.skipReason ??= reason;
+  } else if (outcome.status === "ok") {
+    tally.ok++;
+  } else {
+    tally.error++;
+  }
+}
+
+/**
+ * The toast lines for a finished "Test all models" batch: the count covers only
+ * the models that were tested, then the runner's skip reason is shown, as the
+ * single-model test does.
+ */
+export function testAllSummaryMessages(t, tally) {
+  const { ok, error, skipped, skipReason } = tally;
+  const tested = ok + error;
+  const messages = tested > 0 || skipped === 0 ? [testAllResultsText(t, ok, tested)] : [];
+  if (skipped > 0 && skipReason) messages.push(skipReason);
+  return messages.length > 0 ? messages : [testAllResultsText(t, ok, tested)];
 }
 
 /**

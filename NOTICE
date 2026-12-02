@@ -13,7 +13,9 @@ those licenses require.
 
 2. OmniRoute (adopted/adapted features, provider catalog, and
    dashboard layout/system, e.g. the Providers page and provider
-   detail page)
+   detail page; code taken from OmniRoute cc595e50 includes the
+   backup-code generator, gamification XP/level engine, test-all
+   tally, and provider health classification)
    Copyright (c) 2026 Cheaper Inference - Created by Diego Souza
    https://github.com/diegosouzapw
    License: MIT — see LICENSE-OMNIROUTE in this repository.

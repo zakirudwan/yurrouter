@@ -75,6 +75,11 @@ export default function GamifikasiClient() {
           <div className="rounded-[10px] bg-bg p-3">
             <div className="text-2xl font-semibold">{fmtNum(data?.poin)}</div>
             <div className="text-xs text-text-muted">total poin</div>
+            {data?.level && (
+              <div className="text-xs text-text-muted">
+                Level {data.level.level} · {data.level.title} ({data.level.tier}) · {fmtNum(data.level.xpToNextLevel)} XP ke level berikutnya
+              </div>
+            )}
           </div>
           <div className="rounded-[10px] bg-bg p-3">
             <div className="text-2xl font-semibold">{earned.length}/{badges.length}</div>
