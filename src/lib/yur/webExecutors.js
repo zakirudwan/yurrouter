@@ -7,8 +7,10 @@
 // provider setelah validasi gagal, rate limit per akun, health-check
 // lewat validateFn suntikan, snapshot status. Executor provider-nya
 // sendiri (yang benar-benar memanggil situs web) ada di webCookie.js
-// sebagai executor generik; modul ini tidak membawa executor per-situs
-// dan tidak di-wire ke jalur chat.
+// sebagai executor generik; modul ini tidak membawa executor per-situs.
+// WIRING (2 Des 2026): pool ter-wire ke chatPipeline.js (flag
+// `webExecutors` + opt-in combo pipeline.webExecutors): slot diambil
+// sebelum dispatch, dilepas sesudahnya, pool penuh = target 503.
 
 import { isEnabled } from "./featureFlags.js";
 

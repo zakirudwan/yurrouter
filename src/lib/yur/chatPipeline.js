@@ -15,8 +15,9 @@
 //
 // Gerbang berlapis, semua default OFF:
 //   - Flag env (featureFlags.js): circuitBreaker, guardrails,
-//     responseCache, fairshare, rtk, persona. Flag OFF = fitur mati
-//     total; keenamnya OFF = beginChatPipeline mengembalikan null dan
+//     responseCache, fairshare, rtk, persona, gcf, webExecutors.
+//     Flag OFF = fitur mati total; semuanya OFF = beginChatPipeline
+//     mengembalikan null dan
 //     chat.js menjalankan perilaku lama persis (tanpa clone body,
 //     tanpa baca respons).
 //   - Guardrails/cache/RTK/Persona JUGA butuh opt-in per combo di
@@ -30,7 +31,12 @@
 //         cache: true | { enabled, maxTemperature },
 //         rtk: true | { enabled, style, maxLines, filters, categories },
 //         persona: { enabled, presets, bindings, globalExcludes },
+//         gcf: true | { enabled },          // padatkan tool-output JSON tabular
+//         webExecutors: true | { enabled, accountId }, // slot pool sesi web
 //       }
+//     GCF/WebExecutors di-wire 2 Des 2026 (Persona sudah sejak Fase 4).
+//     Pool web default (defaultWebExecutorPool) digerbang flag env yang
+//     sama; acquire "flag-off" dari pool = fail-open tanpa slot.
 //     Untuk model langsung / auto/smart, <namaCombo> = model yang
 //     diminta client, jadi config bisa dipasang di nama itu juga.
 //   - Fairshare per API key: flag + settings.fairshare
@@ -66,6 +72,8 @@ import {
 import { defaultFairShare } from "./fairshare.js";
 import { compressToolMessages, injectStyleDirective } from "./rtk.js";
 import { applyPersona } from "./persona.js";
+import { compactTabular } from "./gcf.js";
+import { defaultWebExecutorPool } from "./webExecutors.js";
 
 export const PIPELINE_FLAGS = Object.freeze([
   "circuitBreaker",
@@ -74,6 +82,8 @@ export const PIPELINE_FLAGS = Object.freeze([
   "fairshare",
   "rtk",
   "persona",
+  "gcf",
+  "webExecutors",
 ]);
 
 /** Ada flag pipeline yang menyala? (cek murah sebelum import berat) */
@@ -162,6 +172,25 @@ export function resolvePipelineConfig({
     globalExcludes: personaCfg?.globalExcludes || [],
   };
 
+  // GCF: flag + opt-in combo pipeline.gcf. Hanya memadatkan konten
+  // tool-role yang JSON tabular (compactTabular fail-safe: bukan JSON /
+  // tidak lebih kecil = teks asli). Headroom eksternal TIDAK di-wire di
+  // sini (spawn proses per request bukan urusan pipeline).
+  const gcfCfg = asConfigObject(raw.gcf);
+  const gcf = {
+    active: Boolean(flagOn("gcf", flagOpts) && gcfCfg && gcfCfg.enabled !== false),
+  };
+
+  // Web Executors: flag + opt-in combo pipeline.webExecutors
+  // { enabled, accountId }. Pool sesi (webExecutors.js) diambil sebelum
+  // dispatch, dilepas sesudahnya; pool penuh/cooldown/rate-limit =
+  // target dilewati 503 seperti breaker (combo lanjut ke anggota lain).
+  const webCfg = asConfigObject(raw.webExecutors);
+  const webExecutors = {
+    active: Boolean(flagOn("webExecutors", flagOpts) && webCfg && webCfg.enabled !== false),
+    accountId: typeof webCfg?.accountId === "string" && webCfg.accountId ? webCfg.accountId : null,
+  };
+
   const fsSettings = asConfigObject(settings?.fairshare) || {};
   const envMode = env?.YUR_FAIRSHARE_MODE ?? process.env.YUR_FAIRSHARE_MODE;
   const envLimit = Number(env?.YUR_FAIRSHARE_LIMIT_TOKENS ?? process.env.YUR_FAIRSHARE_LIMIT_TOKENS);
@@ -184,8 +213,11 @@ export function resolvePipelineConfig({
     persona,
     fairshare,
     circuitBreaker,
+    gcf,
+    webExecutors,
     anyActive: guardrails.active || cache.active || rtk.active || persona.active
-      || fairshare.active || circuitBreaker.active,
+      || fairshare.active || circuitBreaker.active
+      || gcf.active || webExecutors.active,
   };
 }
 
@@ -228,6 +260,7 @@ export function createChatPipeline(opts = {}) {
   const fairshare = opts.fairshare || defaultFairShare;
   const breakerForFn = opts.breakerForFn
     || ((key) => breakerFor(key, opts.breakerOpts || {}));
+  const webExecutorPool = opts.webExecutorPool || defaultWebExecutorPool;
   const log = opts.log || null;
   const onMetric = typeof opts.onMetric === "function" ? opts.onMetric : null;
 
@@ -407,7 +440,7 @@ export function createChatPipeline(opts = {}) {
     // bisa beda dari body awal (mis. smart routing / panel fusion).
     const attemptBody = body || ctx.body;
     let bodyForTarget = attemptBody;
-    if (config.rtk.active || config.persona.active) {
+    if (config.rtk.active || config.persona.active || config.gcf.active) {
       try {
         let next = cloneBody(attemptBody);
         if (config.rtk.active) {
@@ -431,6 +464,24 @@ export function createChatPipeline(opts = {}) {
             }
           }
         }
+        if (config.gcf.active && Array.isArray(next.messages)) {
+          // Sesudah RTK: JSON yang sudah terpotong RTK akan gagal parse
+          // dan compactTabular mengembalikan teks asli (fail-safe).
+          let gcfChanged = 0;
+          let gcfSaved = 0;
+          const messages = next.messages.map((msg) => {
+            if (msg?.role !== "tool" || typeof msg.content !== "string") return msg;
+            const r = compactTabular(msg.content, { enabled: true });
+            if (!r.applied) return msg;
+            gcfChanged += 1;
+            gcfSaved += r.savedChars || 0;
+            return { ...msg, content: r.text };
+          });
+          if (gcfChanged > 0) {
+            next = { ...next, messages };
+            emit({ type: "gcf.applied", targetKey, changedCount: gcfChanged, savedChars: gcfSaved });
+          }
+        }
         if (config.persona.active) {
           const applied = applyPersona(next, {
             enabled: true,
@@ -448,6 +499,33 @@ export function createChatPipeline(opts = {}) {
       } catch { bodyForTarget = attemptBody; /* fail-open: body asli */ }
     }
 
+    // Web Executors: ambil slot sesi pool sebelum dispatch. Gagal ambil
+    // (pool-full/cooldown/rate-limited) = target dilewati 503, dispatch
+    // TIDAK dipanggil — sama seperti breaker OPEN. Error internal pool
+    // = fail-open (dispatch tetap jalan tanpa slot).
+    let webSlot = null;
+    if (config.webExecutors.active) {
+      try {
+        const provider = String(targetKey || "").split("/")[0] || "unknown";
+        const accountId = config.webExecutors.accountId || ctx.apiKeyId || "default";
+        const acquired = webExecutorPool.acquire(provider, accountId);
+        if (!acquired.ok && acquired.code !== "flag-off") {
+          emit({ type: "webexec.blocked", targetKey, code: acquired.code });
+          return {
+            success: false,
+            status: 503,
+            error: `Web executor tidak tersedia untuk ${provider} (${acquired.code}) — target dilewati sementara`,
+            response: null,
+            webExecutorBlocked: true,
+          };
+        }
+        if (acquired.ok) {
+          webSlot = acquired.slot;
+          emit({ type: "webexec.acquired", targetKey, provider, accountId });
+        }
+      } catch { webSlot = null; /* fail-open */ }
+    }
+
     let result;
     try {
       result = await dispatch(bodyForTarget);
@@ -458,6 +536,11 @@ export function createChatPipeline(opts = {}) {
         emit({ type: "breaker.failure", targetKey, kind: "transport" });
       }
       throw err;
+    } finally {
+      if (webSlot) {
+        try { webExecutorPool.release(webSlot); } catch { /* abaikan */ }
+        emit({ type: "webexec.released", targetKey });
+      }
     }
 
     if (breaker) {

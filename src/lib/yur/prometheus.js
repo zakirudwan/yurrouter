@@ -14,6 +14,7 @@
 
 import { createHash } from "node:crypto";
 import { isEnabled } from "./featureFlags.js";
+import { percentile as nativePercentile } from "./native.js";
 
 export const PROMETHEUS_FLAG = "prometheus";
 
@@ -78,12 +79,10 @@ function formatNumber(n) {
 
 // ─── Persentil latensi (tracing) ─────────────────────────────────────────
 
-/** Persentil p (0..100) dari daftar durasi; metode nearest-rank. */
+/** Persentil p (0..100) dari daftar durasi; metode nearest-rank.
+ *  Unit Rust R2 (native.js); fallback JS identik. */
 export function percentile(values, p) {
-  const arr = (values || []).filter((v) => Number.isFinite(v)).sort((a, b) => a - b);
-  if (!arr.length) return 0;
-  const idx = Math.min(arr.length - 1, Math.max(0, Math.ceil((p / 100) * arr.length) - 1));
-  return arr[idx];
+  return nativePercentile(values, p);
 }
 
 export const LATENCY_BUCKETS = Object.freeze([0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120]);

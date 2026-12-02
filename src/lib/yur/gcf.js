@@ -16,39 +16,23 @@
 //    pencarian PATH, tidak ada install apa pun. Kontrak proses: teks via
 //    stdin, teks hasil via stdout; gagal/timeout/hasil tidak lebih kecil
 //    = fallback teks asli. Catatan: jalur headroom HTTP yang sudah hidup
-//    ada di open-sse/rtk/headroom.js — modul ini tidak menggantikannya
-//    dan tidak di-wire ke jalur chat.
+//    ada di open-sse/rtk/headroom.js — modul ini tidak menggantikannya.
+// WIRING (2 Des 2026): compactTabular ter-wire ke chatPipeline.js
+// (flag `gcf` + opt-in combo pipeline.gcf, konten tool-role saja).
+// Headroom eksternal tetap hook saja, tidak di-wire.
+// Encode GCF unit Rust R2 (native.js, fallback JS identik di sana);
+// decode tetap di modul ini.
 
 import { spawn } from "node:child_process";
 import { accessSync, constants } from "node:fs";
 import { isEnabled } from "./featureFlags.js";
+import { encodeGcf, GCF_PROFILE_LINE } from "./native.js";
+
+export { encodeGcf, GCF_PROFILE_LINE };
 
 export function gcfEnabled(opts = {}) {
   if (typeof opts.enabled === "boolean") return opts.enabled;
   return isEnabled("gcf", opts);
-}
-
-export const GCF_PROFILE_LINE = "GCF profile=generic";
-const UNSAFE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
-const isScalar = (v) => v === null || ["string", "number", "boolean"].includes(typeof v);
-
-function needsQuote(s) {
-  if (s === "") return true;
-  if (/[|,"']/.test(s) || s !== s.trim()) return true;
-  if (/[\x00-\x1f]/.test(s)) return true;
-  if (/^[~\-^=]/.test(s) || s.startsWith(".[")) return true;
-  if (s === "true" || s === "false") return true;
-  return !Number.isNaN(Number(s)) && s.trim() !== "";
-}
-
-function formatScalar(v) {
-  if (v === null) return "-";
-  if (typeof v === "boolean") return v ? "true" : "false";
-  if (typeof v === "number") {
-    const s = String(v);
-    return /[.eE]/.test(s) ? s : `${s}.0`;
-  }
-  return needsQuote(v) ? JSON.stringify(v) : v;
 }
 
 function parseScalar(s) {
@@ -59,59 +43,6 @@ function parseScalar(s) {
   if (/^-?\d+$/.test(s)) return Number(s);
   if (/^-?(\d+\.\d*|\.\d+|\d+)([eE][+-]?\d+)?$/.test(s) && /[.eE]/.test(s)) return Number(s);
   return s;
-}
-
-function flattenValue(path, v, allowDescend, flat) {
-  if (v && typeof v === "object" && !Array.isArray(v)) {
-    const keys = Object.keys(v).sort();
-    if (!allowDescend || keys.length === 0) {
-      flat.set(path, { kind: "attach", val: v });
-      return;
-    }
-    for (const k of keys) {
-      flattenValue(`${path}>${k}`, v[k], !UNSAFE_KEYS.has(k), flat);
-    }
-    return;
-  }
-  if (Array.isArray(v)) {
-    flat.set(path, v.every(isScalar)
-      ? { kind: "array", val: v }
-      : { kind: "attach", val: v });
-    return;
-  }
-  flat.set(path, isScalar(v) ? { kind: "scalar", val: v } : { kind: "attach", val: v });
-}
-
-function renderCell(cell) {
-  if (cell.kind === "scalar") return formatScalar(cell.val);
-  if (cell.kind === "array") {
-    return `.[${cell.val.length}]:${cell.val.map(formatScalar).join(",")}`;
-  }
-  return `^${JSON.stringify(cell.val)}`;
-}
-
-/** Encode rows (array of objects) -> blok GCF. Murni, tanpa flag. */
-export function encodeGcf(rows) {
-  if (!Array.isArray(rows) || rows.some((r) => !r || typeof r !== "object" || Array.isArray(r))) {
-    throw new TypeError("gcf: rows must be an array of objects");
-  }
-  const flats = rows.map((row) => {
-    const flat = new Map();
-    for (const k of Object.keys(row).sort()) {
-      flattenValue(k, row[k], !UNSAFE_KEYS.has(k), flat);
-    }
-    return flat;
-  });
-  const cols = [];
-  for (const flat of flats) {
-    for (const col of flat.keys()) if (!cols.includes(col)) cols.push(col);
-  }
-  const lines = [
-    GCF_PROFILE_LINE,
-    `## [${rows.length}]{${cols.map((c) => formatScalar(c)).join(",")}}`,
-    ...flats.map((flat) => cols.map((c) => (flat.has(c) ? renderCell(flat.get(c)) : "~")).join("|")),
-  ];
-  return lines.join("\n");
 }
 
 /** Pisah sel per delimiter, menghormati string JSON ber-quote + attachment. */

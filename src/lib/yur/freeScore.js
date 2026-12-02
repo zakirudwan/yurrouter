@@ -1,7 +1,9 @@
 // YurRouter Fase D (item 14) — skor peringkat penyedia gratis.
 //
 // Fungsi MURNI di atas data health matrix (item 19): tanpa impor DB,
-// tanpa impor registry — bisa di-unit-test tanpa database. Rumus dari
+// tanpa impor registry — bisa di-unit-test tanpa database. Satu
+// impor: native.js (unit Rust R2 estimateP95FromBuckets, fallback
+// JS identik; addon tidak pernah wajib). Rumus dari
 // review Claude 1 Des 2026 (claude-review-35-fitur-2026-12-01.md, Item 14),
 // diverifikasi terhadap field NYATA YurRouter (bukan asumsi review):
 //
@@ -36,6 +38,8 @@
 //   JANGAN ELO dulu (butuh data adu pasangan — tahap dua bisa diturunkan
 //   dari fallback combo).
 //   Bobot/konstanta BELUM dikalibrasi — tuning setelah ada data nyata.
+
+import { estimateP95FromBuckets as nativeEstimateP95 } from "./native.js";
 
 /** Bobot komponen (sebelum normalisasi ulang atas komponen yang ada). */
 export const WEIGHTS = { s: 0.35, l: 0.2, a: 0.2, q: 0.15, c: 0.1 };
@@ -139,14 +143,8 @@ export function mapAuthenticityVerdict(verdict) {
  *  estimateP95FromBuckets() di healthCollector.js, tapi menerima hitungan
  *  pecahan (hasil peluruhan). Bucket terbuka >=15000 dilaporkan 15000. */
 export function estimateP95FromBuckets(buckets, latencyCount) {
-  if (!latencyCount || latencyCount <= 0) return null;
-  const target = Math.ceil(0.95 * latencyCount);
-  let cumulative = 0;
-  for (const { max, col } of LATENCY_BUCKETS) {
-    cumulative += Number(buckets?.[col] || 0);
-    if (cumulative >= target) return max === Infinity ? 15000 : max;
-  }
-  return null;
+  // Unit Rust R2 (native.js); fallback JS identik.
+  return nativeEstimateP95(buckets, latencyCount);
 }
 
 /**

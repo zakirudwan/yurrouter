@@ -32,6 +32,7 @@
 // modelHealth.js).
 
 import { upsertHealthRollup, listHealthRollup } from "@/lib/db/index.js";
+import { estimateP95FromBuckets as nativeEstimateP95 } from "./native.js";
 
 /** Rentang agregasi yang didukung (id -> ms). */
 export const HEALTH_RANGES = {
@@ -69,14 +70,8 @@ export function sinceBucketHourOf(range, now = Date.now()) {
  * latensi.
  */
 export function estimateP95FromBuckets(buckets, latencyCount) {
-  if (!latencyCount || latencyCount <= 0) return null;
-  const target = Math.ceil(0.95 * latencyCount);
-  let cumulative = 0;
-  for (const { max, col } of LATENCY_BUCKETS) {
-    cumulative += Number(buckets?.[col] || 0);
-    if (cumulative >= target) return max === Infinity ? 15000 : max;
-  }
-  return null;
+  // Unit Rust R2 (native.js); fallback JS identik.
+  return nativeEstimateP95(buckets, latencyCount);
 }
 
 /**

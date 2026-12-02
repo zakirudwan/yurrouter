@@ -17,8 +17,16 @@
   // Rollback: /v2/...?ui=legacy selalu kembali ke dashboard lama.
   const LEGACY_FOR = {
     "/v2/api-keys/": "/dashboard/endpoint",
+    "/v2/endpoint/": "/dashboard/endpoint",
+    "/v2/providers/": "/dashboard/providers",
+    "/v2/providers/detail/": "/dashboard/providers",
     "/v2/usage/": "/dashboard/usage",
+    "/v2/free-rankings/": "/dashboard/free-rankings",
+    "/v2/scan/": "/dashboard/scan",
+    "/v2/radar/": "/dashboard/radar",
     "/v2/routing/": "/dashboard/routing",
+    "/v2/security-log/": "/dashboard/security-log",
+    "/v2/settings/": "/dashboard/profile",
   };
 
   onMount(() => {

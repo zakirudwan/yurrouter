@@ -1,5 +1,6 @@
 // YurRouter — loader addon Rust (R0 hello + R1 hitung token & sidik
-// tokenizer, Fase 4, 2 Des 2026).
+// tokenizer + R2 hash cache/persentil/GCF-RTK/katalog, Fase 4,
+// 2 Des 2026).
 //
 // End state: bindings. Caller mengimpor dari sini untuk selamanya;
 // di belakangnya bisa addon napi-rs (rust/yur-native) atau fallback JS
@@ -25,6 +26,7 @@
 // kegagalan muat addon tidak pernah mengubah hasil.
 
 import { createRequire } from "module";
+import { createHash } from "node:crypto";
 
 const HELLO = "hello from yur-native";
 
@@ -222,4 +224,377 @@ export function tokenizerFingerprint(delta, claimedModel) {
     }
   }
   return tokenizerFingerprintFallback(d, s);
+}
+
+// ─── R2: hash kunci cache exact-match ────────────────────────────────────
+//
+// Inti SHA-256 buildResponseCacheKey (responseCache.js);
+// stableStringify tetap di sana (semantik JSON JS), yang menyeberang
+// hanya string akhirnya. Fallback = node:crypto persis kode asli.
+
+/** SHA-256 hex dari teks UTF-8 (createHash("sha256") persis). */
+export function sha256Hex(text) {
+  const fn = nativeFn("sha256Hex");
+  if (fn && typeof text === "string") {
+    try {
+      return fn(text);
+    } catch {
+      // Surrogate tunggal: node:crypto menggantinya U+FFFD; napi menolak.
+    }
+  }
+  return createHash("sha256").update(text).digest("hex");
+}
+
+/**
+ * Kunci cache: baris tenant (bila tenant tidak kosong) + baris model
+ * + JSON stabil field terpilih, di-hash SHA-256 hex. Persis urutan
+ * update() buildResponseCacheKey asli.
+ */
+export function responseCacheKey(tenant, model, stableJson) {
+  const fn = nativeFn("responseCacheKey");
+  if (
+    fn &&
+    typeof tenant === "string" &&
+    typeof model === "string" &&
+    typeof stableJson === "string"
+  ) {
+    try {
+      return fn(tenant, model, stableJson);
+    } catch {
+      // Surrogate tunggal di salah satu bagian: fallback di bawah.
+    }
+  }
+  const hash = createHash("sha256");
+  if (tenant) hash.update(`tenant:${tenant}\n`);
+  hash.update(`model:${model}\n`);
+  hash.update(stableJson);
+  return hash.digest("hex");
+}
+
+// ─── R2: persentil latensi ───────────────────────────────────────────────
+
+function percentileFallback(values, p) {
+  const arr = (values || []).filter((v) => Number.isFinite(v)).sort((a, b) => a - b);
+  if (!arr.length) return 0;
+  const idx = Math.min(arr.length - 1, Math.max(0, Math.ceil((p / 100) * arr.length) - 1));
+  return arr[idx];
+}
+
+/**
+ * Persentil p (0..100) nearest-rank (prometheus.js). Delegasi hanya
+ * untuk array + p number; koersi lain (p string, values bukan array)
+ * tetap jalur fallback persis aslinya. p NaN pada daftar tidak
+ * kosong -> undefined, seperti arr[NaN] aslinya.
+ */
+export function percentile(values, p) {
+  const fn = nativeFn("percentile");
+  if (fn && Array.isArray(values) && typeof p === "number") {
+    const finite = values.filter((v) => Number.isFinite(v));
+    const result = fn(finite, p);
+    return result === null || result === undefined ? undefined : result;
+  }
+  return percentileFallback(values, p);
+}
+
+// Kolom bucket latensi, urutan LATENCY_BUCKETS healthCollector.js.
+const P95_BUCKET_COLS = ["latLt500", "latLt1000", "latLt2000", "latLt5000", "latLt15000", "latGte15000"];
+const P95_BUCKET_MAX = [500, 1000, 2000, 5000, 15000, Infinity];
+
+function estimateP95Fallback(buckets, latencyCount) {
+  if (!latencyCount || latencyCount <= 0) return null;
+  const target = Math.ceil(0.95 * latencyCount);
+  let cumulative = 0;
+  for (let i = 0; i < P95_BUCKET_COLS.length; i++) {
+    cumulative += Number(buckets?.[P95_BUCKET_COLS[i]] || 0);
+    if (cumulative >= target) {
+      return P95_BUCKET_MAX[i] === Infinity ? 15000 : P95_BUCKET_MAX[i];
+    }
+  }
+  return null;
+}
+
+/**
+ * Estimasi p95 dari histogram bucket (healthCollector.js /
+ * freeScore.js — dua salinan identik, sekarang satu unit di sini).
+ * Gerbang dan koersi Number(...) persis aslinya di wrapper ini;
+ * Rust menerima hitungan bersih.
+ */
+export function estimateP95FromBuckets(buckets, latencyCount) {
+  const fn = nativeFn("estimateP95FromBuckets");
+  if (fn) {
+    if (!latencyCount || latencyCount <= 0) return null;
+    const counts = P95_BUCKET_COLS.map((col) => Number(buckets?.[col] || 0));
+    return fn(counts, Number(latencyCount)) ?? null;
+  }
+  return estimateP95Fallback(buckets, latencyCount);
+}
+
+// ─── R2: encode GCF ──────────────────────────────────────────────────────
+//
+// Fallback di bawah adalah encodeGcf gcf.js apa adanya. Jalur native
+// menerima JSON.stringify(rows) dan meng-encode di Rust; hanya untuk
+// baris yang setia JSON (lihat isJsonFaithful) — selain itu fallback,
+// supaya undefined/NaN/BigInt/toJSON/surrogate tunggal berperilaku
+// persis aslinya.
+
+export const GCF_PROFILE_LINE = "GCF profile=generic";
+const GCF_UNSAFE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const gcfIsScalar = (v) => v === null || ["string", "number", "boolean"].includes(typeof v);
+
+function gcfNeedsQuote(s) {
+  if (s === "") return true;
+  if (/[|,"']/.test(s) || s !== s.trim()) return true;
+  if (/[\x00-\x1f]/.test(s)) return true;
+  if (/^[~\-\^=]/.test(s) || s.startsWith(".[")) return true;
+  if (s === "true" || s === "false") return true;
+  return !Number.isNaN(Number(s)) && s.trim() !== "";
+}
+
+function gcfFormatScalar(v) {
+  if (v === null) return "-";
+  if (typeof v === "boolean") return v ? "true" : "false";
+  if (typeof v === "number") {
+    const s = String(v);
+    return /[.eE]/.test(s) ? s : `${s}.0`;
+  }
+  return gcfNeedsQuote(v) ? JSON.stringify(v) : v;
+}
+
+function gcfFlattenValue(path, v, allowDescend, flat) {
+  if (v && typeof v === "object" && !Array.isArray(v)) {
+    const keys = Object.keys(v).sort();
+    if (!allowDescend || keys.length === 0) {
+      flat.set(path, { kind: "attach", val: v });
+      return;
+    }
+    for (const k of keys) {
+      gcfFlattenValue(`${path}>${k}`, v[k], !GCF_UNSAFE_KEYS.has(k), flat);
+    }
+    return;
+  }
+  if (Array.isArray(v)) {
+    flat.set(path, v.every(gcfIsScalar)
+      ? { kind: "array", val: v }
+      : { kind: "attach", val: v });
+    return;
+  }
+  flat.set(path, gcfIsScalar(v) ? { kind: "scalar", val: v } : { kind: "attach", val: v });
+}
+
+function gcfRenderCell(cell) {
+  if (cell.kind === "scalar") return gcfFormatScalar(cell.val);
+  if (cell.kind === "array") {
+    return `.[${cell.val.length}]:${cell.val.map(gcfFormatScalar).join(",")}`;
+  }
+  return `^${JSON.stringify(cell.val)}`;
+}
+
+function encodeGcfFallback(rows) {
+  if (!Array.isArray(rows) || rows.some((r) => !r || typeof r !== "object" || Array.isArray(r))) {
+    throw new TypeError("gcf: rows must be an array of objects");
+  }
+  const flats = rows.map((row) => {
+    const flat = new Map();
+    for (const k of Object.keys(row).sort()) {
+      gcfFlattenValue(k, row[k], !GCF_UNSAFE_KEYS.has(k), flat);
+    }
+    return flat;
+  });
+  const cols = [];
+  for (const flat of flats) {
+    for (const col of flat.keys()) if (!cols.includes(col)) cols.push(col);
+  }
+  const lines = [
+    GCF_PROFILE_LINE,
+    `## [${rows.length}]{${cols.map((c) => gcfFormatScalar(c)).join(",")}}`,
+    ...flats.map((flat) => cols.map((c) => (flat.has(c) ? gcfRenderCell(flat.get(c)) : "~")).join("|")),
+  ];
+  return lines.join("\n");
+}
+
+function hasLoneSurrogate(s) {
+  for (let i = 0; i < s.length; i++) {
+    const code = s.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = s.charCodeAt(i + 1);
+      if (!(next >= 0xdc00 && next <= 0xdfff)) return true;
+      i++;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Setia JSON = JSON.parse(JSON.stringify(rows)) meng-encode sama
+// dengan rows aslinya. Yang tidak setia jatuh ke fallback.
+function isJsonFaithful(value, depth, seen) {
+  if (depth > 400) return false;
+  if (value === null || typeof value === "boolean") return true;
+  if (typeof value === "number") return Number.isFinite(value);
+  if (typeof value === "string") return !hasLoneSurrogate(value);
+  if (typeof value !== "object") return false; // undefined/function/symbol/bigint
+  if (typeof value.toJSON === "function") return false;
+  if (seen.has(value)) return false; // siklus: stringify melempar, fallback juga
+  seen.add(value);
+  let ok = true;
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length && ok; i++) {
+      // Lubang array jadi null di JSON, tapi sel array GCF asli
+      // melewatkannya — tidak setia.
+      if (!(i in value) || !isJsonFaithful(value[i], depth + 1, seen)) ok = false;
+    }
+  } else {
+    for (const k of Object.keys(value)) {
+      if (hasLoneSurrogate(k) || !isJsonFaithful(value[k], depth + 1, seen)) {
+        ok = false;
+        break;
+      }
+    }
+  }
+  seen.delete(value);
+  return ok;
+}
+
+/** Encode rows (array of objects) -> blok GCF. Murni, tanpa flag. */
+export function encodeGcf(rows) {
+  const fn = nativeFn("encodeGcfJson");
+  if (
+    fn &&
+    Array.isArray(rows) &&
+    rows.every((r) => r && typeof r === "object" && !Array.isArray(r)) &&
+    isJsonFaithful(rows, 0, new Set())
+  ) {
+    try {
+      return fn(JSON.stringify(rows));
+    } catch {
+      // Parser Rust menolak (kedalaman dsb.): fallback memberi hasil asli.
+    }
+  }
+  return encodeGcfFallback(rows);
+}
+
+// ─── R2: inti RTK ────────────────────────────────────────────────────────
+
+function deduplicateLinesFallback(s) {
+  const lines = String(s).split("\n");
+  if (lines.length < 2) return { text: s, changed: false };
+  const out = [];
+  let changed = false;
+  let i = 0;
+  while (i < lines.length) {
+    const cur = lines[i];
+    const trimmed = cur.trim();
+    let j = i + 1;
+    while (j < lines.length && (lines[j] === cur || (trimmed !== "" && lines[j].trim() === trimmed))) j++;
+    const count = j - i;
+    out.push(cur);
+    if (count >= 3) { out.push(`... (repeated ${count - 1} times)`); changed = true; }
+    else if (count === 2) out.push(lines[i + 1]);
+    i = j;
+  }
+  return { text: out.join("\n"), changed };
+}
+
+/** Ringkas baris berurutan yang berulang (rtk.js deduplicateLines). */
+export function deduplicateLines(s) {
+  const fn = nativeFn("deduplicateLines");
+  if (fn && typeof s === "string") {
+    try {
+      const r = fn(s);
+      return { text: r.text, changed: r.changed };
+    } catch {
+      // Surrogate tunggal: fallback.
+    }
+  }
+  return deduplicateLinesFallback(s);
+}
+
+function normalizeCommandFallback(cmd) {
+  const c = String(cmd || "").trim();
+  if (!c.startsWith("git ")) return c;
+  const fields = c.split(/\s+/);
+  let i = 1;
+  while (i < fields.length && fields[i].startsWith("-")) {
+    if (["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--super-prefix"].includes(fields[i])) i += 2;
+    else i += 1;
+  }
+  if (i >= fields.length) return c;
+  return "git " + fields.slice(i).join(" ");
+}
+
+/** "git -C /repo diff" -> "git diff" (rtk.js normalizeCommand). */
+export function normalizeCommand(cmd) {
+  const fn = nativeFn("normalizeCommand");
+  if (fn) {
+    try {
+      return fn(String(cmd || ""));
+    } catch {
+      // Surrogate tunggal: fallback.
+    }
+  }
+  return normalizeCommandFallback(cmd);
+}
+
+// ─── R2: urutan katalog free-pool ────────────────────────────────────────
+//
+// comparePoolOrder (open-sse/services/freePool/catalog.js) sebagai
+// sort batch: satu penyeberangan untuk seluruh daftar, hasil indeks
+// terurut. Normalisasi sizeOrder/speedRank persis ekspresi aslinya
+// di wrapper ini (termasuk NaN dari sizeLabel "constructor" dsb.);
+// perbandingan string UTF-16 dan komparator-NaN-dianggap-sama ada
+// di Rust. Cermin SIZE_ORDER catalog.js — korpus diff menjaga
+// keduanya tidak bergeser.
+
+const POOL_SIZE_ORDER = { Frontier: 0, Large: 1, Medium: 2, Small: 3 };
+
+function poolSizeOrder(entry) {
+  return entry.sizeLabel && POOL_SIZE_ORDER[entry.sizeLabel] !== undefined
+    ? POOL_SIZE_ORDER[entry.sizeLabel]
+    : 4;
+}
+
+function poolSpeedRank(entry) {
+  return typeof entry.speedRank === "number" ? entry.speedRank : 9999;
+}
+
+function comparePoolOrderFallback(a, b) {
+  const sizeA = poolSizeOrder(a);
+  const sizeB = poolSizeOrder(b);
+  if (sizeA !== sizeB) return sizeA - sizeB;
+  const speedA = poolSpeedRank(a);
+  const speedB = poolSpeedRank(b);
+  if (speedA !== speedB) return speedA - speedB;
+  if (a.provider !== b.provider) return a.provider < b.provider ? -1 : 1;
+  return a.modelId < b.modelId ? -1 : a.modelId > b.modelId ? 1 : 0;
+}
+
+/**
+ * Indeks entries terurut menurut comparePoolOrder katalog.
+ * Delegasi hanya bila provider/modelId semua string (bentuk nyata
+ * entri katalog); selain itu sort fallback dengan komparator asli.
+ */
+export function sortPoolOrderIndices(entries) {
+  const fn = nativeFn("sortPoolOrder");
+  if (
+    fn &&
+    Array.isArray(entries) &&
+    entries.every(
+      (e) => e && typeof e.provider === "string" && typeof e.modelId === "string",
+    )
+  ) {
+    try {
+      return fn(
+        entries.map(poolSizeOrder),
+        entries.map(poolSpeedRank),
+        entries.map((e) => e.provider),
+        entries.map((e) => e.modelId),
+      );
+    } catch {
+      // Surrogate tunggal di provider/modelId: fallback.
+    }
+  }
+  return entries
+    .map((_, i) => i)
+    .sort((ia, ib) => comparePoolOrderFallback(entries[ia], entries[ib]));
 }

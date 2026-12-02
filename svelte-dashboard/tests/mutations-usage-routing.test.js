@@ -104,7 +104,7 @@ test("routing: baris konfigurasi, hitungan tangga, urutan power, ringkasan keput
   assert.match(summary, /berbeda/);
 });
 
-test("nav: Usage + Routing pindah ke v2, Providers tetap legacy", () => {
+test("nav: Usage + Routing + Providers pindah ke v2", () => {
   const all = NAV.flatMap((g) => g.items);
   const usage = all.find((i) => i.label === "Usage");
   const routing = all.find((i) => i.label === "Routing");
@@ -113,7 +113,8 @@ test("nav: Usage + Routing pindah ke v2, Providers tetap legacy", () => {
   assert.equal(usage.badge, "v2");
   assert.equal(routing.href, "/v2/routing/");
   assert.equal(routing.badge, "v2");
-  assert.equal(providers.href, "/dashboard/providers");
+  assert.equal(providers.href, "/v2/providers/");
+  assert.equal(providers.badge, "v2");
   assert.equal(isActive(usage, "/v2/usage/"), true);
   assert.equal(isActive(routing, "/v2/routing/"), true);
   assert.equal(isActive(usage, "/v2/routing/"), false);

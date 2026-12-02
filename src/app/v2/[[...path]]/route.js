@@ -64,9 +64,22 @@ function relativeRedirect(location) {
 export async function GET(request, { params }) {
   const { pathname, searchParams } = new URL(request.url);
 
-  // Rollback eksplisit: /v2?ui=legacy (dan sub-rutenya) ke dashboard lama.
+  // Rollback eksplisit: /v2?ui=legacy (dan sub-rutenya) ke dashboard lama,
+  // per halaman bila padanannya dikenal.
   if (searchParams.get("ui") === "legacy") {
-    const target = pathname.startsWith("/v2/api-keys") ? "/dashboard/endpoint" : "/dashboard";
+    const LEGACY_FOR = [
+      ["/v2/api-keys", "/dashboard/endpoint"],
+      ["/v2/endpoint", "/dashboard/endpoint"],
+      ["/v2/providers", "/dashboard/providers"],
+      ["/v2/usage", "/dashboard/usage"],
+      ["/v2/free-rankings", "/dashboard/free-rankings"],
+      ["/v2/scan", "/dashboard/scan"],
+      ["/v2/radar", "/dashboard/radar"],
+      ["/v2/routing", "/dashboard/routing"],
+      ["/v2/security-log", "/dashboard/security-log"],
+      ["/v2/settings", "/dashboard/profile"],
+    ];
+    const target = LEGACY_FOR.find(([prefix]) => pathname.startsWith(prefix))?.[1] || "/dashboard";
     return relativeRedirect(target);
   }
 

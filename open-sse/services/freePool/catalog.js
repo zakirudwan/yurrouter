@@ -23,6 +23,7 @@
 // 404-class signals count toward death.
 
 import { verifySeedChecksum } from "./snapshot.js";
+import { sortPoolOrderIndices } from "../../../src/lib/yur/native.js";
 
 export const DEAD_AFTER_CONSECUTIVE_FAILURES = 3;
 
@@ -249,7 +250,11 @@ export function resolvePoolMembers(store, opts = {}) {
   const { providersWithConnection = new Set(), isExhausted = null, connectionIdFor = null } = opts;
   const entries = store.listEntries({ status: "active" })
     .filter((e) => e.routable === 1 && providersWithConnection.has(e.provider));
-  entries.sort(comparePoolOrder);
+  // Sort batch unit Rust R2 (native.js, fallback JS identik dengan
+  // comparePoolOrder di atas); satu penyeberangan untuk seluruh daftar.
+  const sorted = sortPoolOrderIndices(entries).map((i) => entries[i]);
+  entries.length = 0;
+  entries.push(...sorted);
   const out = [];
   for (const e of entries) {
     if (typeof isExhausted === "function") {

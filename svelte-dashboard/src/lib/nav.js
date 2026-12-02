@@ -9,9 +9,15 @@ export { menuColorVar };
 // Halaman yang sudah pindah ke v2: href legacy -> rute v2.
 // Sisanya tetap menaut ke dashboard lama sampai halamannya dimigrasi.
 const V2_ROUTES = {
-  "/dashboard/endpoint": "/v2/api-keys/",
+  "/dashboard/endpoint": "/v2/endpoint/",
+  "/dashboard/providers": "/v2/providers/",
   "/dashboard/usage": "/v2/usage/",
+  "/dashboard/free-rankings": "/v2/free-rankings/",
+  "/dashboard/scan": "/v2/scan/",
+  "/dashboard/radar": "/v2/radar/",
   "/dashboard/routing": "/v2/routing/",
+  "/dashboard/security-log": "/v2/security-log/",
+  "/dashboard/profile": "/v2/settings/",
 };
 
 export function v2Href(item) {
@@ -38,5 +44,7 @@ export const NAV = NAV_GROUPS.map((group) => ({
 /** Item aktif untuk pathname saat ini (rute v2 maupun legacy). */
 export function isActive(item, pathname) {
   const path = pathname.endsWith("/") ? pathname : `${pathname}/`;
+  // API Keys adalah sub-halaman Endpoint & Key di v2.
+  if (item.legacyHref === "/dashboard/endpoint" && path.startsWith("/v2/api-keys/")) return true;
   return path === item.href || path.startsWith(item.href.endsWith("/") ? item.href : `${item.href}/`);
 }

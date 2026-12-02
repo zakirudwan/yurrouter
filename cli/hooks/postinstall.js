@@ -9,6 +9,7 @@ if (process.env.npm_command === "exec") process.exit(0);
 
 const { ensureSqliteRuntime } = require("./sqliteRuntime");
 const { ensureTrayRuntime } = require("./trayRuntime");
+const { trayRuntimeWanted } = require("./trayGate");
 
 try {
   ensureSqliteRuntime({ silent: false });
@@ -18,7 +19,10 @@ try {
 }
 
 try {
-  ensureTrayRuntime({ silent: false });
+  // Skip where no tray icon can ever appear (Windows PowerShell tray,
+  // Android/Termux, headless Linux). cli.js self-heals on the first
+  // graphical start, so installing from SSH/headless loses nothing.
+  if (trayRuntimeWanted()) ensureTrayRuntime({ silent: false });
 } catch (e) {
   console.warn(`[yurrouter] tray runtime skipped: ${e.message}`);
 }

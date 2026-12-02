@@ -29,8 +29,8 @@ npm --prefix svelte-dashboard run dev     # dev di :5174/v2 (API butuh proxy man
 ## Status
 
 Shell (sidebar grup Utilitas di atas System, chip soft, badge, mode
-rapat, drawer HP, tema gelap sinkron dengan dashboard lama) + tiga
-halaman v2:
+rapat, drawer HP, tema gelap sinkron dengan dashboard lama) + halaman
+v2 berikut:
 
 - **API Keys** (`/v2/api-keys/`): baca + mutasi penuh lewat API yang
   sama dengan legacy — buat key (POST /api/keys), jeda/lanjutkan dan
@@ -45,6 +45,28 @@ halaman v2:
 - **Routing** (`/v2/routing/`, ringkasan baca): konfigurasi aktif,
   tangga model, log keputusan. Mengubah konfigurasi masih di
   dashboard lama.
+- **Providers** (`/v2/providers/` + detail `?id=`): daftar per
+  kategori dari katalog yang sama, cari + filter terhubung; detail
+  dasar berisi koneksi tersimpan, tambah kunci API/cookie (validasi
+  dulu seperti legacy), aktif/nonaktif, uji koneksi, hapus dengan
+  konfirmasi, dan daftar model live per koneksi (on-demand). OAuth,
+  impor, node compatible baru, model kustom/alias, dan proxy pool
+  masih di dashboard lama.
+- **Endpoint** (`/v2/endpoint/`): alamat API lokal, Cloudflare Tunnel
+  dan Tailscale (aktif/matikan), gerbang keamanan, toggle wajib API
+  key; API Keys tetap di `/v2/api-keys/`. Instalasi Tailscale dan
+  polling reachable masih di dashboard lama.
+- **Settings** (`/v2/settings/`, dasar): wajib login, wajib API key,
+  strategi fallback/combo + sticky, ganti kata sandi, proxy keluar
+  (+uji), keluar. SSO/OIDC/SAML, TOTP, masking PII, webhook, backup,
+  dan database masih di dashboard lama.
+- **Scan** (`/v2/scan/`): liveness, masking, onboarding, banding
+  lintas provider, notifikasi, kesehatan model, karantina, jadwal
+  berkala, profil latensi/sampling, referensi, riwayat. Model diisi
+  manual (pemilih model legacy belum pindah).
+- **Radar** (`/v2/radar/`), **Peringkat Gratis**
+  (`/v2/free-rankings/`), **Log Keamanan** (`/v2/security-log/`,
+  termasuk kosongkan log): setara halaman legacy-nya.
 
 Halaman lain tetap di dashboard lama sampai fase migrasi berikutnya.
 Rollback per halaman: `?ui=legacy`.

@@ -16,10 +16,20 @@
 // selalu false supaya UI/log tidak mengklaim yang tidak terjadi.
 // Hook transport: createStealthAgent() mengembalikan https.Agent dengan
 // opsi di atas untuk dipakai fetch/undici dispatcher oleh pemanggil yang
-// memilihnya secara eksplisit; tidak ada jalur request yang otomatis
-// memakainya.
+// memilihnya secara eksplisit.
+//
+// WIRING wreq-js (2 Des 2026): stealthFetch() di bawah menyambungkan
+// wreq-js (BoringSSL, profil browser asli — dependensi yang SUDAH ada di
+// repo untuk opencode/grok) ke transport upstream lewat
+// open-sse/utils/proxyFetch.js, di balik flag `tlsStealth` default OFF.
+// Flag OFF = modul ini tidak di-import jalur request sama sekali.
+// Flag ON tapi wreq-js absen/gagal = fallback fetch biasa pemanggil
+// (proxy tetap dihormati karena fallback-nya fetchWithTlsFallback).
+// `status().ja3Spoofed` tetap false: status sinkron tidak bisa membuktikan
+// sesi wreq benar-benar termuat; klaim JA3 hanya dari pengukuran echo TLS.
 
 import https from "node:https";
+import { createHash } from "node:crypto";
 import { isEnabled } from "./featureFlags.js";
 
 export function tlsStealthEnabled(opts = {}) {
@@ -97,9 +107,14 @@ export function tlsStealthStatus(opts = {}) {
   return {
     enabled: tlsStealthEnabled(opts),
     profile: profile ? profile.name : null,
-    ja3Spoofed: false, // Node tidak bisa — lihat kepala file
+    // Transport yang dicoba saat flag ON: wreq-js (BoringSSL) dengan
+    // fallback fetch biasa. ja3Spoofed tetap false di status sinkron —
+    // hanya pengukuran echo TLS yang boleh mengklaim fingerprint berubah.
+    transport: "wreq-js (fallback: native fetch)",
+    wreqProfile: profile ? wreqProfileFor(profile.name) : null,
+    ja3Spoofed: false, // lihat kepala file
     extensionShuffle: false,
-    limits: "Node tls: cipher/curve/sigalgs/ALPN/headers only; JA3/JA4 remains Node/OpenSSL",
+    limits: "Node tls agent: cipher/curve/sigalgs/ALPN/headers only; wreq-js path sends a real browser ClientHello when the module loads, otherwise falls back to native fetch",
   };
 }
 
@@ -121,4 +136,176 @@ export function shouldAlertTlsStealth({ enabled, lastAlertAt, now = Date.now() }
   if (!enabled) return false;
   if (!lastAlertAt) return true;
   return now - lastAlertAt >= TLS_STEALTH_ALERT_INTERVAL_MS;
+}
+
+// ── Transport wreq-js (BoringSSL) ─────────────────────────────────────
+// Profil katalog YurRouter -> profil browser wreq-js. Nama clientHello
+// katalog memang nama profil wreq (chrome_146, firefox_148, ...), kecuali
+// firefox_151 yang di wreq-js 3.3 tersedia sebagai profil sendiri.
+export function wreqProfileFor(name = DEFAULT_TLS_PROFILE) {
+  const p = getTlsProfile(name);
+  if (!p) return null;
+  const browser = p.name.startsWith("firefox_151") ? "firefox_151" : p.clientHello;
+  return { browser, os: p.os };
+}
+
+export function resolveTlsProfileName(opts = {}) {
+  const wanted = opts.profile || process.env.YUR_TLS_STEALTH_PROFILE || DEFAULT_TLS_PROFILE;
+  return getTlsProfile(wanted) ? wanted : DEFAULT_TLS_PROFILE;
+}
+
+// Sesi wreq mem-pin proxy saat dibuat, jadi cache dikunci profil+proxy.
+// Kunci proxy di-hash: kredensial proxy tidak pernah jadi kunci/log.
+const stealthSessions = new Map();
+const STEALTH_SESSIONS_MAX = 8;
+
+export function resetStealthSessionsForTests() {
+  const pending = [...stealthSessions.values()];
+  stealthSessions.clear();
+  for (const promise of pending) {
+    promise?.then?.((session) => session?.close?.()).catch(() => {});
+  }
+}
+
+async function defaultLoadWreq() {
+  // Import langsung, BUKAN lazyRuntime: modul absen harus berarti
+  // fallback fetch biasa, bukan unduh+install diam-diam di jalur request.
+  return import(/* webpackIgnore: true */ /* @vite-ignore */ "wreq-js");
+}
+
+function loadStealthSession(profileName, proxyUrl, loadWreq) {
+  const proxyKey = proxyUrl
+    ? createHash("sha256").update(String(proxyUrl)).digest("hex").slice(0, 16)
+    : "";
+  const key = `${profileName}|${proxyKey}`;
+  if (!stealthSessions.has(key)) {
+    if (stealthSessions.size >= STEALTH_SESSIONS_MAX) {
+      const oldestKey = stealthSessions.keys().next().value;
+      const oldest = stealthSessions.get(oldestKey);
+      stealthSessions.delete(oldestKey);
+      oldest?.then?.((session) => session?.close?.()).catch(() => {});
+    }
+    const promise = (async () => {
+      const wreq = await loadWreq();
+      if (typeof wreq?.createSession !== "function") {
+        throw new Error("wreq-js runtime is missing createSession");
+      }
+      const { browser, os } = wreqProfileFor(profileName);
+      return wreq.createSession({
+        browser,
+        os,
+        ...(proxyUrl ? { proxy: proxyUrl } : {}),
+      });
+    })().catch((error) => {
+      stealthSessions.delete(key);
+      throw error;
+    });
+    stealthSessions.set(key, promise);
+  }
+  return stealthSessions.get(key);
+}
+
+function isReplaySafeBody(body) {
+  return body == null
+    || typeof body === "string"
+    || body instanceof URLSearchParams
+    || body instanceof ArrayBuffer
+    || ArrayBuffer.isView(body);
+}
+
+function headersToObject(headers) {
+  if (!headers) return {};
+  if (headers instanceof Headers) return Object.fromEntries(headers.entries());
+  if (Array.isArray(headers)) return Object.fromEntries(headers);
+  return { ...headers };
+}
+
+/**
+ * Fetch upstream lewat wreq-js bila flag `tlsStealth` menyala.
+ * opts: { enabled/env/storage, profile, proxyUrl, fallbackFetch,
+ *         loadWreq (test), timeoutMs, onTransport }
+ * Jaminan:
+ *  - Flag OFF / URL bukan https / body tidak replay-safe (stream,
+ *    FormData, Blob) -> fallbackFetch(url, init) apa adanya.
+ *  - wreq-js absen / sesi gagal / request gagal -> fallback SEKALI
+ *    (body replay-safe saja; abort client tidak pernah di-fallback).
+ *  - Header browser profil ditambah hanya bila pemanggil belum
+ *    memasang header itu (UA upstream pemanggil tidak ditimpa).
+ *  - Respons dikembalikan sebagai Response native, body streaming
+ *    diteruskan hidup (tidak di-buffer).
+ */
+export async function stealthFetch(url, init = {}, opts = {}) {
+  const fallback = typeof opts.fallbackFetch === "function"
+    ? opts.fallbackFetch
+    : (u, i) => fetch(u, i);
+  const notify = (transport, reason) => {
+    try { opts.onTransport?.(transport, reason); } catch { /* abaikan */ }
+  };
+
+  if (!tlsStealthEnabled(opts)) {
+    notify("fallback", "flag-off");
+    return fallback(url, init);
+  }
+  let parsed;
+  try { parsed = new URL(typeof url === "string" ? url : url.toString()); } catch { parsed = null; }
+  if (!parsed || parsed.protocol !== "https:") {
+    notify("fallback", "non-https");
+    return fallback(url, init);
+  }
+  if (!isReplaySafeBody(init?.body)) {
+    notify("fallback", "body-not-replay-safe");
+    return fallback(url, init);
+  }
+  if (init?.signal?.aborted) {
+    throw init.signal.reason ?? new DOMException("The operation was aborted", "AbortError");
+  }
+
+  const profileName = resolveTlsProfileName(opts);
+  let session;
+  try {
+    session = await loadStealthSession(
+      profileName,
+      opts.proxyUrl || "",
+      typeof opts.loadWreq === "function" ? opts.loadWreq : defaultLoadWreq,
+    );
+  } catch (error) {
+    notify("fallback", `wreq-unavailable: ${error instanceof Error ? error.message : "unknown"}`);
+    return fallback(url, init);
+  }
+
+  const headers = headersToObject(init.headers);
+  const present = new Set(Object.keys(headers).map((k) => k.toLowerCase()));
+  for (const [k, v] of Object.entries(browserHeadersForProfile(profileName))) {
+    if (!present.has(k.toLowerCase())) headers[k] = v;
+  }
+
+  const options = {
+    method: (init.method || "GET").toUpperCase(),
+    headers,
+    redirect: init.redirect || "follow",
+  };
+  if (init.body !== undefined && init.body !== null) options.body = init.body;
+  if (init.signal) options.signal = init.signal;
+  if (Number.isFinite(opts.timeoutMs) && opts.timeoutMs > 0) options.timeout = opts.timeoutMs;
+
+  let res;
+  try {
+    res = await session.fetch(parsed.toString(), options);
+  } catch (error) {
+    if (init?.signal?.aborted || error?.name === "AbortError") throw error;
+    notify("fallback", `wreq-request-failed: ${error instanceof Error ? error.message : "unknown"}`);
+    return fallback(url, init);
+  }
+
+  const responseHeaders = {};
+  try {
+    res.headers?.forEach?.((value, key) => { responseHeaders[key] = value; });
+  } catch { /* header kosong lebih baik daripada request gagal */ }
+  notify("wreq-js", profileName);
+  const noBody = res.status === 204 || res.status === 304;
+  return new Response(noBody ? null : (res.body ?? null), {
+    status: res.status,
+    statusText: res.statusText || "",
+    headers: responseHeaders,
+  });
 }

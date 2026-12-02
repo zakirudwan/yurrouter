@@ -57,12 +57,28 @@ test("ringkasan akses + baris routing", () => {
 test("nav dari sumber tunggal: Utilitas di atas System, endpoint ke v2", () => {
   assert.deepEqual(NAV.map((g) => g.id), ["core", "utilitas", "system"]);
   const endpoint = NAV[0].items.find((i) => i.label === "Endpoint & Key");
-  assert.equal(endpoint.href, "/v2/api-keys/");
+  assert.equal(endpoint.href, "/v2/endpoint/");
   assert.equal(endpoint.badge, "v2");
   const providers = NAV[0].items.find((i) => i.label === "Providers");
-  assert.equal(providers.href, "/dashboard/providers");
+  assert.equal(providers.href, "/v2/providers/");
+  assert.equal(providers.badge, "v2");
+  assert.equal(isActive(endpoint, "/v2/endpoint/"), true);
+  // API Keys sub-halaman Endpoint & Key tetap menyalakan menu itu.
   assert.equal(isActive(endpoint, "/v2/api-keys/"), true);
+  assert.equal(isActive(providers, "/v2/providers/detail/"), true);
   assert.equal(isActive(endpoint, "/v2/"), false);
+  const all = NAV.flatMap((g) => g.items);
+  for (const [label, href] of [
+    ["Scan", "/v2/scan/"],
+    ["Radar", "/v2/radar/"],
+    ["Peringkat Gratis", "/v2/free-rankings/"],
+    ["Log Keamanan", "/v2/security-log/"],
+    ["Settings", "/v2/settings/"],
+  ]) {
+    const item = all.find((i) => i.label === label);
+    assert.equal(item?.href, href, label);
+    assert.equal(item?.badge, "v2", label);
+  }
 });
 
 test("resolveV2File memetakan rute + menolak traversal", () => {

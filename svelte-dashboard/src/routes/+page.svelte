@@ -41,6 +41,76 @@
     </span>
   </a>
 
+  <a class="card yr-transition" href="/v2/providers/">
+    <span class="chip" style="background:var(--yr-menu-providers-soft);color:var(--yr-menu-providers)">
+      <Icon name="dns" size={20} />
+    </span>
+    <span class="card-text">
+      <span class="card-title">Providers <span class="badge">v2</span></span>
+      <span class="card-desc">Daftar provider, koneksi tersimpan, dan tambah kunci API.</span>
+    </span>
+  </a>
+
+  <a class="card yr-transition" href="/v2/endpoint/">
+    <span class="chip" style="background:var(--yr-menu-endpoint-soft);color:var(--yr-menu-endpoint)">
+      <Icon name="api" size={20} />
+    </span>
+    <span class="card-text">
+      <span class="card-title">Endpoint <span class="badge">v2</span></span>
+      <span class="card-desc">Alamat API lokal, tunnel, dan Tailscale.</span>
+    </span>
+  </a>
+
+  <a class="card yr-transition" href="/v2/scan/">
+    <span class="chip" style="background:var(--yr-menu-scan-soft);color:var(--yr-menu-scan)">
+      <Icon name="document_scanner" size={20} />
+    </span>
+    <span class="card-text">
+      <span class="card-title">Scan <span class="badge">v2</span></span>
+      <span class="card-desc">Cek liveness dan masking model, karantina, dan riwayat scan.</span>
+    </span>
+  </a>
+
+  <a class="card yr-transition" href="/v2/radar/">
+    <span class="chip" style="background:var(--yr-menu-scan-soft);color:var(--yr-menu-scan)">
+      <Icon name="radar" size={20} />
+    </span>
+    <span class="card-text">
+      <span class="card-title">Radar <span class="badge">v2</span></span>
+      <span class="card-desc">Combo, model gratis terbaik, dan penawaran free pool.</span>
+    </span>
+  </a>
+
+  <a class="card yr-transition" href="/v2/free-rankings/">
+    <span class="chip" style="background:var(--yr-menu-quota-soft);color:var(--yr-menu-quota)">
+      <Icon name="leaderboard" size={20} />
+    </span>
+    <span class="card-text">
+      <span class="card-title">Peringkat Gratis <span class="badge">v2</span></span>
+      <span class="card-desc">Skor kesehatan model gratis per rentang waktu.</span>
+    </span>
+  </a>
+
+  <a class="card yr-transition" href="/v2/security-log/">
+    <span class="chip" style="background:var(--yr-menu-console-soft);color:var(--yr-menu-console)">
+      <Icon name="shield_lock" size={20} />
+    </span>
+    <span class="card-text">
+      <span class="card-title">Log Keamanan <span class="badge">v2</span></span>
+      <span class="card-desc">Event keamanan dan audit dari server.</span>
+    </span>
+  </a>
+
+  <a class="card yr-transition" href="/v2/settings/">
+    <span class="chip" style="background:var(--yr-menu-settings-soft);color:var(--yr-menu-settings)">
+      <Icon name="settings" size={20} />
+    </span>
+    <span class="card-text">
+      <span class="card-title">Settings <span class="badge">v2</span></span>
+      <span class="card-desc">Login, kata sandi, strategi akun, dan proxy keluar.</span>
+    </span>
+  </a>
+
   <a class="card yr-transition" href="/dashboard">
     <span class="chip" style="background:var(--yr-menu-settings-soft);color:var(--yr-menu-settings)">
       <Icon name="arrow_back" size={20} />

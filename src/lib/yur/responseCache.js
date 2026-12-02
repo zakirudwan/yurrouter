@@ -13,8 +13,8 @@
 // lewat chatPipeline.js (cache key memuat id API key).
 // Modul server-only (node:crypto).
 
-import { createHash } from "node:crypto";
 import { isEnabled } from "./featureFlags.js";
+import { responseCacheKey } from "./native.js";
 
 export const RESPONSE_CACHE_FLAG = "responseCache";
 
@@ -74,12 +74,12 @@ export function buildResponseCacheKey({ tenantId = "", sessionId = "", model = "
   for (const field of KEY_FIELDS) {
     if (req[field] !== undefined) picked[field] = req[field];
   }
-  const hash = createHash("sha256");
-  const tenant = String(tenantId || sessionId || "");
-  if (tenant) hash.update(`tenant:${tenant}\n`);
-  hash.update(`model:${String(model || req.model || "")}\n`);
-  hash.update(stableStringify(picked));
-  return hash.digest("hex");
+  // Hash-nya unit Rust R2 (native.js); fallback JS identik.
+  return responseCacheKey(
+    String(tenantId || sessionId || ""),
+    String(model || req.model || ""),
+    stableStringify(picked),
+  );
 }
 
 /**

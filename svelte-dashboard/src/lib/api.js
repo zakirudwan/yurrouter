@@ -131,3 +131,131 @@ export async function fetchRoutingDecisions(mode = "live", limit = 20) {
     shadowCount: data?.shadowCount ?? null,
   };
 }
+
+// ─── Providers ────────────────────────────────────────────────────────
+// API yang sama dengan halaman Providers legacy: katalog ramping +
+// koneksi dari GET /api/providers?catalog=1, node compatible dari
+// GET /api/provider-nodes, tambah kunci POST /api/providers (validasi
+// dulu POST /api/providers/validate seperti AddApiKeyModal), ubah/
+// hapus/uji per koneksi PUT/DELETE/POST /api/providers/:id[/test].
+
+export async function fetchProvidersCatalog() {
+  const data = await requestJson("/api/providers?catalog=1");
+  return {
+    connections: Array.isArray(data?.connections) ? data.connections : [],
+    catalog: Array.isArray(data?.catalog) ? data.catalog : [],
+  };
+}
+
+export async function fetchProviderNodes() {
+  const data = await requestJson("/api/provider-nodes");
+  return Array.isArray(data?.nodes) ? data.nodes : [];
+}
+
+/** Validasi kunci tanpa menyimpan. Balikan: { valid, error? }. */
+export function validateProviderKey(payload) {
+  return requestJson("/api/providers/validate", jsonOptions("POST", payload));
+}
+
+/** Tambah koneksi kunci API/cookie. Balikan: { connection } (201). */
+export function createProviderConnection(payload) {
+  return requestJson("/api/providers", jsonOptions("POST", payload));
+}
+
+/** Ubah koneksi: { isActive } / { name } / { priority } / { apiKey }. */
+export function updateProviderConnection(id, patch) {
+  return requestJson(`/api/providers/${encodeURIComponent(id)}`, jsonOptions("PUT", patch));
+}
+
+export function deleteProviderConnection(id) {
+  return requestJson(`/api/providers/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+/** Uji koneksi tersimpan. Balikan: { valid, error? }. */
+export function testProviderConnection(id) {
+  return requestJson(`/api/providers/${encodeURIComponent(id)}/test`, { method: "POST" });
+}
+
+/** Daftar model live satu koneksi (menembak upstream — on-demand saja). */
+export async function fetchConnectionModels(id) {
+  const data = await requestJson(`/api/providers/${encodeURIComponent(id)}/models`);
+  return Array.isArray(data?.models) ? data.models : [];
+}
+
+// ─── Endpoint (tunnel / Tailscale) ────────────────────────────────────
+// Sama dengan EndpointPageClient legacy. Instalasi Tailscale dan
+// polling reachable klien tetap di dashboard lama.
+
+export function fetchTunnelStatus() {
+  return requestJson("/api/tunnel/status");
+}
+
+export function enableTunnel() {
+  return requestJson("/api/tunnel/enable", { method: "POST" });
+}
+
+export function disableTunnel() {
+  return requestJson("/api/tunnel/disable", { method: "POST" });
+}
+
+export function checkTailscale() {
+  return requestJson("/api/tunnel/tailscale-check");
+}
+
+export function enableTailscale() {
+  return requestJson("/api/tunnel/tailscale-enable", { method: "POST" });
+}
+
+export function disableTailscale() {
+  return requestJson("/api/tunnel/tailscale-disable", { method: "POST" });
+}
+
+// ─── Settings ─────────────────────────────────────────────────────────
+// PATCH /api/settings yang sama dengan profile/page.js legacy.
+// SSO/OIDC/SAML, TOTP, backup, dan database tetap di dashboard lama.
+
+export function patchSettings(patch) {
+  return requestJson("/api/settings", jsonOptions("PATCH", patch));
+}
+
+export function testOutboundProxy(proxyUrl) {
+  return requestJson("/api/settings/proxy-test", jsonOptions("POST", { proxyUrl }));
+}
+
+export function logout() {
+  return requestJson("/api/auth/logout", { method: "POST" });
+}
+
+// ─── Scan / Radar / Peringkat / Log Keamanan ──────────────────────────
+
+export function fetchScan() {
+  return requestJson("/api/yur/scan");
+}
+
+export function postScanAction(payload) {
+  return requestJson("/api/yur/scan", jsonOptions("POST", payload));
+}
+
+export function fetchNotifications() {
+  return requestJson("/api/yur/notifications");
+}
+
+export function dismissNotification(id) {
+  return requestJson("/api/yur/notifications", jsonOptions("POST", { action: "dismiss", id }));
+}
+
+export function fetchRadar() {
+  return requestJson("/api/yur/radar");
+}
+
+export function fetchFreeRankings(range) {
+  return requestJson(`/api/yur/free-rankings?range=${encodeURIComponent(range)}`);
+}
+
+export function fetchSecurityLog(kind, limit = 100) {
+  return requestJson(`/api/yur/security-log?kind=${encodeURIComponent(kind)}&limit=${limit}`);
+}
+
+export function clearSecurityLog() {
+  return requestJson("/api/yur/security-log", { method: "DELETE" });
+}

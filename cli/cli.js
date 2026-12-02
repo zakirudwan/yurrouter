@@ -75,6 +75,7 @@ const {
 } = require("./src/cli/utils/launcherProcess");
 const { ensureSqliteRuntime, buildEnvWithRuntime } = require("./hooks/sqliteRuntime");
 const { ensureTrayRuntime } = require("./hooks/trayRuntime");
+const { trayRuntimeWanted } = require("./hooks/trayGate");
 const args = process.argv.slice(2);
 
 // Subcommands (`yurrouter xai video …`) run against an already-running gateway
@@ -109,8 +110,11 @@ if (args[0] === "connect" || args[0] === "show") {
 // better-sqlite3 is optional. Logs to stderr only on failure.
 try { ensureSqliteRuntime({ silent: true }); } catch {}
 
-// Self-heal tray runtime (systray for macOS/Linux only). Windows skipped.
-try { ensureTrayRuntime({ silent: true }); } catch {}
+// Self-heal tray runtime (systray2 for macOS/graphical Linux only).
+// Gated: Windows uses PowerShell, Android/Termux and headless Linux can
+// never show a tray icon — don't install (or retry a failed install
+// synchronously) there. See hooks/trayGate.js.
+try { if (trayRuntimeWanted()) ensureTrayRuntime({ silent: true }); } catch {}
 
 // Configuration constants
 const APP_NAME = pkg.name; // Use from package.json

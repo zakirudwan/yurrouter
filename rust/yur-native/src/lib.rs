@@ -5,6 +5,12 @@
 //! `src/lib/yur/native.js`, yang memutuskan addon dipakai atau
 //! fallback JS identik — crate ini tidak pernah wajib ada.
 //!
+//! R2 (2 Des 2026) menambah, urutan prioritas yang sama:
+//! hash kunci cache exact-match (cache.rs), persentil + p95 bucket
+//! (stats.rs), encode GCF + inti RTK (gcf.rs, rtk.rs), dan sort
+//! batch katalog free-pool (catalog.rs). Korpus diff-nya di
+//! tests/unit/native-r2.test.js.
+//!
 //! R1 mem-port unit murni pertama mengikuti rust-anything
 //! (record perilaku asli → port → diff korpus JS vs Rust → bench):
 //! - `estimateTokens(chars)` — heuristik ~4 karakter/token yang sama
@@ -22,6 +28,13 @@
 //! Rust yang membulatkan -2.5 ke -3).
 
 use napi_derive::napi;
+
+pub mod cache;
+pub mod catalog;
+pub mod gcf;
+pub mod js;
+pub mod rtk;
+pub mod stats;
 
 /// String yang sama persis dengan fallback JS di `src/lib/yur/native.js`.
 /// Loader memvalidasi nilai ini saat memuat addon; kalau beda, addon
@@ -160,6 +173,72 @@ pub fn tokenizer_fingerprint_value(delta: f64, claimed: &str) -> TokenizerFinger
 #[napi]
 pub fn tokenizer_fingerprint(delta: f64, claimed: String) -> TokenizerFingerprint {
     tokenizer_fingerprint_value(delta, &claimed)
+}
+
+
+// ─── R2: hash cache, persentil, GCF/RTK, katalog ─────────────────────────
+// Wrapper napi tipis; logika murni di modulnya masing-masing supaya
+// `cargo test` mengujinya tanpa Node. Normalisasi koersi JS ada di
+// wrapper `src/lib/yur/native.js`, sama pola R1.
+
+#[napi]
+pub fn sha256_hex(text: String) -> String {
+    cache::sha256_hex(&text)
+}
+
+#[napi]
+pub fn response_cache_key(tenant: String, model: String, stable_json: String) -> String {
+    cache::response_cache_key(&tenant, &model, &stable_json)
+}
+
+/// None = undefined di JS (p NaN pada daftar tidak kosong).
+#[napi]
+pub fn percentile(values: Vec<f64>, p: f64) -> Option<f64> {
+    stats::percentile(&values, p)
+}
+
+#[napi]
+pub fn estimate_p95_from_buckets(counts: Vec<f64>, latency_count: f64) -> Option<f64> {
+    let mut arr = [0.0f64; 6];
+    for (slot, value) in arr.iter_mut().zip(counts.iter()) {
+        *slot = *value;
+    }
+    stats::estimate_p95_from_buckets(&arr, latency_count)
+}
+
+/// Err menyeberang sebagai throw; wrapper JS jatuh ke fallback
+/// (yang melempar TypeError persis gcf.js asli bila bentuknya salah).
+#[napi]
+pub fn encode_gcf_json(json: String) -> napi::Result<String> {
+    gcf::encode_gcf_json(&json).map_err(|e| napi::Error::from_reason(e))
+}
+
+#[napi(object)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct DeduplicatedLines {
+    pub text: String,
+    pub changed: bool,
+}
+
+#[napi]
+pub fn deduplicate_lines(s: String) -> DeduplicatedLines {
+    let (text, changed) = rtk::deduplicate_lines(&s);
+    DeduplicatedLines { text, changed }
+}
+
+#[napi]
+pub fn normalize_command(cmd: String) -> String {
+    rtk::normalize_command(&cmd)
+}
+
+#[napi]
+pub fn sort_pool_order(
+    size_orders: Vec<f64>,
+    speed_ranks: Vec<f64>,
+    providers: Vec<String>,
+    model_ids: Vec<String>,
+) -> Vec<u32> {
+    catalog::sort_pool_order(&size_orders, &speed_ranks, &providers, &model_ids)
 }
 
 #[cfg(test)]

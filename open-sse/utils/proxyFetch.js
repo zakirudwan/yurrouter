@@ -480,6 +480,14 @@ async function createBypassRequest(parsedUrl, realIP, options) {
   });
 }
 
+// TLS stealth (flag `tlsStealth`, default OFF): env dibaca langsung di
+// sini supaya jalur OFF tidak meng-import modul YurRouter sama sekali —
+// perilaku lama persis. Nilai sama dengan featureFlags.js.
+export function isTlsStealthEnvEnabled(env = process.env) {
+  const raw = env.NEXT_PUBLIC_YUR_FEATURE_TLS_STEALTH ?? env.YUR_FEATURE_TLS_STEALTH;
+  return ["1", "true", "on", "yes"].includes(String(raw ?? "").trim().toLowerCase());
+}
+
 export async function proxyAwareFetch(url, options = {}, proxyOptions = null) {
   // Keep the spoofed Claude Code version current (new models require a minimum CLI version).
   // Refresh in the background: the request uses the version already known, so an
@@ -527,6 +535,58 @@ export async function proxyAwareFetch(url, options = {}, proxyOptions = null) {
         throw new Error(`[ProxyFetch] Proxy required but failed (strictProxy=true): ${err.message}`);
       }
       throw err;
+    }
+  }
+
+  // TLS stealth via wreq-js (flag `tlsStealth`, default OFF — env mati =
+  // blok ini tidak jalan dan modulnya tidak di-import). Adapter yang
+  // memiliki transport sendiri (directFetch), dispatcher eksplisit, dan
+  // host MITM-bypass (butuh DNS bypass) tidak disentuh. Fallback-nya
+  // fetchWithTlsFallback dengan proxyUrl yang sama, jadi proxy/strictProxy
+  // tetap dihormati bila wreq-js absen atau gagal.
+  if (
+    isTlsStealthEnvEnabled()
+    && options?.tlsStealth !== false
+    && !options?.directFetch
+    && !options?.dispatcher
+    && targetUrl.startsWith("https://")
+    && !shouldBypassMitmDns(targetUrl)
+    // strictProxy + proxy dimaksud tapi tak ter-resolve harus menolak di
+    // bawah, bukan lolos direct lewat wreq.
+    && !(proxyOptions?.strictProxy === true && !proxyUrl && (
+      proxyOptions?.proxyPoolId
+      || proxyOptions?.enabled === true
+      || proxyOptions?.connectionProxyEnabled === true
+      || !!normalizeString(proxyOptions?.url ?? proxyOptions?.connectionProxyUrl)
+    ))
+  ) {
+    let stealthFetchFn = null;
+    try {
+      ({ stealthFetch: stealthFetchFn } = await import("@/lib/yur/tlsStealth.js"));
+    } catch { stealthFetchFn = null; /* modul tak termuat = jalur biasa */ }
+    if (typeof stealthFetchFn === "function") {
+      return stealthFetchFn(url, options, {
+        enabled: true,
+        proxyUrl: proxyUrl || "",
+        // Fallback meniru jalur biasa persis: proxy dulu, gagal +
+        // strictProxy = throw, gagal tanpa strict = direct.
+        fallbackFetch: async (u, o) => {
+          if (!proxyUrl) return fetchWithTlsFallback(u, o, null, forceFreshSocket);
+          try {
+            return await fetchWithTlsFallback(u, o, proxyUrl, forceFreshSocket);
+          } catch (proxyError) {
+            if (proxyOptions?.strictProxy === true) {
+              throw new Error(`[ProxyFetch] Proxy required but failed (strictProxy=true): ${proxyError.message}`);
+            }
+            console.warn(`[ProxyFetch] Proxy failed, falling back to direct: ${proxyError.message}`);
+            return fetchWithTlsFallback(u, o, null, forceFreshSocket);
+          }
+        },
+        onTransport: (transport, reason) => dbg(
+          "TLS",
+          `tlsStealth ${transport} | ${safeTargetHost(targetUrl)} | ${reason}`,
+        ),
+      });
     }
   }
 

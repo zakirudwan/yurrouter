@@ -4,18 +4,33 @@ Addon napi-rs YurRouter. End state: **bindings** — caller JS selalu
 mengimpor lewat `src/lib/yur/native.js`, yang memakai addon ini bila
 ada dan fallback JS identik bila tidak. Addon tidak pernah wajib.
 
-Status: **R1** (Fase 4, 2 Des 2026) — `hello()` (R0) +
-`estimateTokens(chars)`, `familyOfClaim(claimed)`, dan
-`tokenizerFingerprint(delta, claimed)` (inti sidik tokenizer Scan;
-di-wire ke `scan.js` `scoreTokenizer`, evidence tetap di JS).
-Korpus JS-vs-Rust identik dibuktikan di
-`tests/unit/native-tokenizer.test.js`. Benchmark VM: `familyOfClaim`
-native lebih cepat, `estimateTokens`/`tokenizerFingerprint` lebih
-lambat dari fallback JS (biaya menyeberang napi + objek) — unit ini
-bukti bindings + kebenaran, bukan kemenangan kecepatan; sidik hanya
-dipanggil sekali per scan. `rust-anything gate` tidak bisa jalan di
-crate ini (dibangun manual sejak R0, tidak ada `rust-anything.json`
-hasil `bridge`).
+Status: **R2** (Fase 4, 2 Des 2026) — `hello()` (R0),
+`estimateTokens`/`familyOfClaim`/`tokenizerFingerprint` (R1, inti
+sidik tokenizer Scan; di-wire ke `scan.js`), plus R2:
+`sha256Hex`/`responseCacheKey` (hash kunci cache exact-match,
+di-wire ke `responseCache.js`; `stableStringify` tetap JS),
+`percentile`/`estimateP95FromBuckets` (di-wire ke `prometheus.js`,
+`healthCollector.js`, `freeScore.js`), `encodeGcf` (teks JSON
+menyeberang, di-wire ke `gcf.js`; decode tetap JS),
+`deduplicateLines`/`normalizeCommand` (inti RTK, di-wire ke
+`rtk.js`; filter regex tetap JS), dan `sortPoolOrderIndices`
+(sort batch katalog free-pool, di-wire ke
+`open-sse/services/freePool/catalog.js`; `comparePoolOrder`
+tunggal tetap JS). Korpus JS-vs-Rust identik dibuktikan di
+`tests/unit/native-tokenizer.test.js` (R1) dan
+`tests/unit/native-r2.test.js` (R2); `cargo test` 21/21.
+Benchmark VM (`bench.mjs`, dua proses native vs fallback; VM
+bersama sangat berisik, baca orde besaran): native konsisten
+lebih cepat untuk `deduplicateLines` (~2-3,5x), `normalizeCommand`
+(~1,9-2,8x), `encodeGcf` 100 baris (~1,2-2,5x), kunci cache kecil
+(~1,5x), sort katalog 5000 (~1,2-1,3x); konsisten lebih lambat
+untuk `estimateP95FromBuckets` (~0,1-0,2x — fungsi sangat kecil,
+biaya napi mendominasi, absolutnya ~3-5 µs); sisanya campur/seri
+dalam noise. Seperti R1: bukti bindings + kebenaran dulu,
+kecepatan per unit dilaporkan apa adanya. `rust-anything gate`
+tidak bisa jalan di crate ini (dibangun manual sejak R0, tidak
+ada `rust-anything.json` hasil `bridge`); rustfmt/clippy tidak
+terinstall di toolchain VM ini.
 
 ## Build lokal (tanpa @napi-rs/cli)
 

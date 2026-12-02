@@ -318,7 +318,7 @@ export async function handleChat(request, clientRawRequest = null) {
   // fairshare → pilih target → breaker → RTK/Persona → dispatch →
   // guardrails outbound → cache store → metrics (ctx.finish).
   let pipelineCtx = null;
-  if (["circuitBreaker", "guardrails", "responseCache", "fairshare", "rtk", "persona"]
+  if (["circuitBreaker", "guardrails", "responseCache", "fairshare", "rtk", "persona", "gcf", "webExecutors"]
     .some((name) => isYurFeatureEnabled(name))) {
     try {
       const { beginChatPipeline } = await import("@/lib/yur/chatPipeline.js");

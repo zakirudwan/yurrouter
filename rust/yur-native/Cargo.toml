@@ -2,7 +2,7 @@
 name = "yur-native"
 version = "0.1.0"
 edition = "2021"
-description = "YurRouter native addon (napi-rs). R1: hello + hitung token + sidik tokenizer, fallback JS identik."
+description = "YurRouter native addon (napi-rs). R1 tokenizer + R2 hash cache/persentil/GCF-RTK/katalog, fallback JS identik."
 license = "MIT"
 publish = false
 
@@ -14,6 +14,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 napi = { version = "2", features = ["napi4"] }
 napi-derive = "2"
+sha2 = "0.10"
 
 [build-dependencies]
 napi-build = "2"

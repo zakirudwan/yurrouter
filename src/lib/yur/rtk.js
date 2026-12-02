@@ -23,6 +23,11 @@
 
 import { isEnabled } from "./featureFlags.js";
 import RAW_FILTERS from "./rtkFilters.json" with { type: "json" };
+import { deduplicateLines, normalizeCommand } from "./native.js";
+
+// deduplicateLines + normalizeCommand: unit Rust R2 (native.js,
+// fallback JS identik di sana); filter regex tetap di modul ini.
+export { deduplicateLines, normalizeCommand };
 
 export function rtkEnabled(opts = {}) {
   if (typeof opts.enabled === "boolean") return opts.enabled;
@@ -105,20 +110,6 @@ export function isStructuredJson(text) {
   try { JSON.parse(t); return true; } catch { return false; }
 }
 
-/** "git -C /repo diff" -> "git diff" (flag global git dibuang). */
-export function normalizeCommand(cmd) {
-  const c = String(cmd || "").trim();
-  if (!c.startsWith("git ")) return c;
-  const fields = c.split(/\s+/);
-  let i = 1;
-  while (i < fields.length && fields[i].startsWith("-")) {
-    if (["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--super-prefix"].includes(fields[i])) i += 2;
-    else i += 1;
-  }
-  if (i >= fields.length) return c;
-  return "git " + fields.slice(i).join(" ");
-}
-
 export function matchRtkFilter(text, command, opts = {}) {
   if (isStructuredJson(text)) return null;
   const filters = loadRtkFilters();
@@ -136,26 +127,6 @@ export function matchRtkFilter(text, command, opts = {}) {
   }
   const generic = filters.find((f) => f.id === "generic-output");
   return generic && isFilterEnabled(generic, opts) ? generic : null;
-}
-
-export function deduplicateLines(s) {
-  const lines = String(s).split("\n");
-  if (lines.length < 2) return { text: s, changed: false };
-  const out = [];
-  let changed = false;
-  let i = 0;
-  while (i < lines.length) {
-    const cur = lines[i];
-    const trimmed = cur.trim();
-    let j = i + 1;
-    while (j < lines.length && (lines[j] === cur || (trimmed !== "" && lines[j].trim() === trimmed))) j++;
-    const count = j - i;
-    out.push(cur);
-    if (count >= 3) { out.push(`... (repeated ${count - 1} times)`); changed = true; }
-    else if (count === 2) out.push(lines[i + 1]);
-    i = j;
-  }
-  return { text: out.join("\n"), changed };
 }
 
 function preservedDiagnosticLines(middle, kept, f) {
