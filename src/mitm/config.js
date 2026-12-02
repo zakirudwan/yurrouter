@@ -23,9 +23,27 @@ const TARGET_HOSTS = [
   "api2.cursor.sh",
 ];
 
+// Fase 3 (kandidat 10): host ekstra ala 9RouterX internal/mitm — Codex +
+// alias Copilot/Cursor. HANYA dirutekan bila flag `mitm` menyala lewat env
+// server (YUR_FEATURE_MITM / NEXT_PUBLIC_YUR_FEATURE_MITM = 1/true/on/yes);
+// default OFF = perilaku lama persis. Host ini sengaja tidak masuk
+// TARGET_HOSTS/TOOL_HOSTS, jadi DNS/hosts-file tidak ikut berubah.
+const EXTRA_TOOL_HOSTS = {
+  codex: ["chatgpt.com", "api.chatgpt.com"],
+  copilot: ["api.githubcopilot.com"],
+  cursor: ["api.cursor.com", "api2.cursor.com"],
+  kiro: [],
+};
+
+function mitmExtraEnabled(env = process.env) {
+  const raw = env.NEXT_PUBLIC_YUR_FEATURE_MITM ?? env.YUR_FEATURE_MITM;
+  return ["1", "true", "on", "yes"].includes(String(raw || "").trim().toLowerCase());
+}
+
 const URL_PATTERNS = {
   antigravity: [":generateContent", ":streamGenerateContent"],
   copilot: ["/chat/completions", "/v1/messages", "/responses"],
+  codex: ["/responses", "/chat/completions"],
   // Legacy path form. Kiro IDE 1.0.228+ posts to `/` with x-amz-target instead —
   // see isChatRequest() for the header-based match.
   kiro: ["/generateAssistantResponse"],
@@ -145,12 +163,18 @@ const LOG_BLACKLIST_URL_PARTS = [
   "fetchUserInfo",
 ];
 
-function getToolForHost(host) {
-  const h = (host || "").split(":")[0];
+function getToolForHost(host, env = process.env) {
+  const h = (host || "").split(":")[0].toLowerCase();
   if (h === "api.individual.githubcopilot.com") return "copilot";
   if (h === "daily-cloudcode-pa.googleapis.com" || h === "cloudcode-pa.googleapis.com") return "antigravity";
   if (h === "q.us-east-1.amazonaws.com" || h === "codewhisperer.us-east-1.amazonaws.com" || h === "runtime.us-east-1.kiro.dev") return "kiro";
   if (h === "api2.cursor.sh") return "cursor";
+  // Host ekstra Fase 3 — mati total kecuali flag mitm dinyalakan via env.
+  if (mitmExtraEnabled(env)) {
+    for (const [tool, hosts] of Object.entries(EXTRA_TOOL_HOSTS)) {
+      if (hosts.includes(h)) return tool;
+    }
+  }
   return null;
 }
 
@@ -197,4 +221,4 @@ function extractModel(url, body) {
   }
 }
 
-module.exports = { IS_DEV, LSOF_BIN, TARGET_HOSTS, URL_PATTERNS, MODEL_SYNONYMS, MODEL_PATTERNS, MODEL_NO_MAP, LOG_BLACKLIST_URL_PARTS, getToolForHost, isChatRequest, extractModel };
+module.exports = { IS_DEV, LSOF_BIN, TARGET_HOSTS, EXTRA_TOOL_HOSTS, mitmExtraEnabled, URL_PATTERNS, MODEL_SYNONYMS, MODEL_PATTERNS, MODEL_NO_MAP, LOG_BLACKLIST_URL_PARTS, getToolForHost, isChatRequest, extractModel };

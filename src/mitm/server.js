@@ -31,6 +31,9 @@ const handlers = {
   copilot: require("./handlers/copilot"),
   kiro: require("./handlers/kiro"),
   cursor: require("./handlers/cursor"),
+  // Fase 3: hanya tercapai bila flag mitm menyala (lihat config.js
+  // EXTRA_TOOL_HOSTS); default OFF = host Codex tidak pernah dirutekan ke sini.
+  codex: require("./handlers/codex"),
 };
 
 // ── SSL / SNI ─────────────────────────────────────────────────
