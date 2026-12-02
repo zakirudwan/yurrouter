@@ -58,8 +58,11 @@ export async function verifyDashboardAuthToken(token) {
 const MFA_PENDING_AUDIENCE = "yurrouter:mfa-pending";
 const MFA_PENDING_MAX_AGE = "5m";
 
-export async function createMfaPendingToken() {
-  return new SignJWT({ mfaPending: true, jti: crypto.randomUUID() })
+export async function createMfaPendingToken(claims = {}) {
+  // Item 27b: klaim opsional (mis. identitas OIDC) ikut dibawa di token
+  // pending — token ini ditandatangani server, jadi klaimnya tepercaya dan
+  // bisa diteruskan ke sesi penuh di POST /api/auth/mfa/verify.
+  return new SignJWT({ mfaPending: true, jti: crypto.randomUUID(), ...claims })
     .setProtectedHeader({ alg: "HS256" })
     .setIssuedAt()
     .setAudience(MFA_PENDING_AUDIENCE)
@@ -67,14 +70,19 @@ export async function createMfaPendingToken() {
     .sign(SECRET);
 }
 
-export async function verifyMfaPendingToken(token) {
-  if (!token) return false;
+export async function getMfaPendingTokenPayload(token) {
+  if (!token) return null;
   try {
     const { payload } = await jwtVerify(token, SECRET, { audience: MFA_PENDING_AUDIENCE });
-    return payload?.mfaPending === true && !payload?.authenticated;
+    if (payload?.mfaPending !== true || payload?.authenticated) return null;
+    return payload;
   } catch {
-    return false;
+    return null;
   }
+}
+
+export async function verifyMfaPendingToken(token) {
+  return (await getMfaPendingTokenPayload(token)) !== null;
 }
 
 export async function getDashboardAuthSession(token) {

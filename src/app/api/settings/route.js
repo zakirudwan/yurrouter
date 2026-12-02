@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getSettings, updateSettings } from "@/lib/localDb";
 import { applyOutboundProxyEnv } from "@/lib/network/outboundProxy";
 import { resetComboRotation } from "open-sse/services/combo.js";
+import { validateOidcSettingsPatch } from "@/lib/auth/oidc";
 import bcrypt from "bcryptjs";
 
 export const dynamic = "force-dynamic";
@@ -74,6 +75,19 @@ export async function PATCH(request) {
     if (Object.prototype.hasOwnProperty.call(body, "oidcClientSecret")) {
       if (!body.oidcClientSecret || !String(body.oidcClientSecret).trim()) {
         delete body.oidcClientSecret;
+      }
+    }
+
+    // Item 27b: validasi config OIDC sebelum disimpan — URL issuer yang
+    // salah format dan aktivasi mode OIDC saja dengan config belum lengkap
+    // ditolak dengan pesan yang jelas, bukan diam-diam tersimpan lalu gagal
+    // misterius saat login (guard client-side di halaman profil bisa
+    // dilewati lewat API langsung).
+    {
+      const storedSettings = await getSettings();
+      const oidcError = validateOidcSettingsPatch(body, storedSettings);
+      if (oidcError) {
+        return NextResponse.json({ error: oidcError }, { status: 400 });
       }
     }
 

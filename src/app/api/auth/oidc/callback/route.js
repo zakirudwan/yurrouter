@@ -9,7 +9,9 @@ import {
   pickOidcEmail,
   verifyOidcIdToken,
 } from "@/lib/auth/oidc";
-import { setDashboardAuthCookie } from "@/lib/auth/dashboardSession";
+import { setDashboardAuthCookie, createMfaPendingToken } from "@/lib/auth/dashboardSession";
+import { setMfaPendingCookie } from "@/lib/auth/mfaSession";
+import { isMfaEnabled } from "@/lib/auth/mfaState";
 
 function clearOidcCookies(cookieStore) {
   cookieStore.delete("oidc_state");
@@ -72,12 +74,26 @@ export async function GET(request) {
     });
 
     clearOidcCookies(cookieStore);
-    await setDashboardAuthCookie(cookieStore, request, {
+
+    const oidcClaims = {
       oidc: true,
       oidcSub: payload.sub || null,
       oidcEmail: pickOidcEmail(payload) || null,
       oidcName: pickOidcDisplayName(payload),
-    });
+    };
+
+    // Item 27b: TOTP aktif → JANGAN terbitkan sesi penuh dulu. Terbitkan
+    // token pending (identitas OIDC ikut di dalam token, ditandatangani
+    // server) lalu arahkan ke halaman login untuk langkah TOTP — sama
+    // seperti login password. Sesi penuh (dengan klaim OIDC + totpVerified)
+    // diterbitkan POST /api/auth/mfa/verify.
+    if (await isMfaEnabled()) {
+      const pendingToken = await createMfaPendingToken(oidcClaims);
+      setMfaPendingCookie(cookieStore, request, pendingToken);
+      return NextResponse.redirect(new URL("/login?mfaRequired=1", getPublicOrigin(request)));
+    }
+
+    await setDashboardAuthCookie(cookieStore, request, oidcClaims);
 
     return NextResponse.redirect(new URL("/dashboard", getPublicOrigin(request)));
   } catch (error) {

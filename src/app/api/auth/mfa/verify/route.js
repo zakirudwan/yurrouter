@@ -10,6 +10,7 @@ import { cookies } from "next/headers";
 import {
   setDashboardAuthCookie,
   verifyMfaPendingToken,
+  getMfaPendingTokenPayload,
 } from "@/lib/auth/dashboardSession";
 import {
   MFA_PENDING_COOKIE,
@@ -28,13 +29,27 @@ import { createLoginLimiter, getClientIp } from "@/lib/auth/loginLimiter";
 const NO_STORE_HEADERS = { "Cache-Control": "no-store" };
 const mfaLimiter = createLoginLimiter();
 
+// Item 27b: klaim identitas dari token pending (login OIDC yang menunggu
+// TOTP) diteruskan ke sesi penuh — tanpa ini sesi pasca-MFA kehilangan
+// jejak bahwa login berasal dari OIDC (nama/email/sub). Token pending
+// ditandatangani server, jadi klaimnya tepercaya.
+async function buildFullSessionClaims(pendingToken) {
+  const pending = await getMfaPendingTokenPayload(pendingToken);
+  if (!pending?.oidc) return { totpVerified: true };
+  const claims = { totpVerified: true, oidc: true };
+  if (pending.oidcSub) claims.oidcSub = pending.oidcSub;
+  if (pending.oidcEmail) claims.oidcEmail = pending.oidcEmail;
+  if (pending.oidcName) claims.oidcName = pending.oidcName;
+  return claims;
+}
+
 export async function POST(request) {
   try {
     const cookieStore = await cookies();
     const pending = cookieStore.get(MFA_PENDING_COOKIE)?.value;
     if (!(await verifyMfaPendingToken(pending))) {
       return NextResponse.json(
-        { error: "Sesi MFA kedaluwarsa — login ulang dengan password" },
+        { error: "Sesi MFA kedaluwarsa — login ulang" },
         { status: 401, headers: NO_STORE_HEADERS }
       );
     }
@@ -62,7 +77,7 @@ export async function POST(request) {
         if (await claimTotpCounter(counter)) {
           mfaLimiter.recordSuccess(ip);
           clearMfaPendingCookie(cookieStore);
-          await setDashboardAuthCookie(cookieStore, request, { totpVerified: true });
+          await setDashboardAuthCookie(cookieStore, request, await buildFullSessionClaims(pending));
           return NextResponse.json({ success: true }, { headers: NO_STORE_HEADERS });
         }
         // Kode benar tapi counter sudah dipakai (replay).
@@ -77,7 +92,7 @@ export async function POST(request) {
       if (remaining >= 0) {
         mfaLimiter.recordSuccess(ip);
         clearMfaPendingCookie(cookieStore);
-        await setDashboardAuthCookie(cookieStore, request, { totpVerified: true });
+        await setDashboardAuthCookie(cookieStore, request, await buildFullSessionClaims(pending));
         return NextResponse.json({ success: true, backupCodesRemaining: remaining }, { headers: NO_STORE_HEADERS });
       }
     }

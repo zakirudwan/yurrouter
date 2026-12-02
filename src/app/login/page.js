@@ -7,6 +7,26 @@ import Input from "@/shared/components/Input";
 import Ribbon5 from "@/shared/components/Ribbon5";
 import { APP_CONFIG } from "@/shared/constants/config";
 
+// Item 27b: kode error dari redirect callback OIDC/SAML (?error=...) selama
+// ini tidak pernah ditampilkan — user mendarat di halaman login tanpa tahu
+// kenapa. Petakan ke pesan yang bisa dibaca manusia.
+const SSO_ERROR_MESSAGES = {
+  oidc_not_configured: "OIDC belum terkonfigurasi — lengkapi issuer URL, client ID, dan client secret di pengaturan.",
+  oidc_invalid_state: "Sesi login OIDC tidak valid atau kedaluwarsa — coba login lagi.",
+  oidc_missing_code: "Login OIDC tidak mengembalikan kode — mungkin dibatalkan di provider.",
+  oidc_start_failed: "Login OIDC gagal dimulai — periksa konfigurasi OIDC.",
+  oidc_callback_failed: "Login OIDC gagal — periksa konfigurasi OIDC.",
+  saml_not_configured: "SAML belum terkonfigurasi — lengkapi pengaturan SAML di pengaturan.",
+  saml_missing_response: "Login SAML tidak mengembalikan respons — mungkin dibatalkan di provider.",
+  saml_acs_failed: "Login SAML gagal — periksa konfigurasi SAML.",
+  access_denied: "Login SSO dibatalkan di provider.",
+};
+
+function ssoErrorMessage(code) {
+  if (!code) return "";
+  return SSO_ERROR_MESSAGES[code] || `Login SSO gagal: ${code}`;
+}
+
 export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -25,6 +45,9 @@ export default function LoginPage() {
   // Fase S (item 27a): langkah kedua login — kode TOTP / pemulihan.
   const [mfaRequired, setMfaRequired] = useState(false);
   const [mfaCode, setMfaCode] = useState("");
+  // Item 27b: true bila langkah MFA ini berasal dari login OIDC (redirect
+  // callback ?mfaRequired=1), bukan dari login password.
+  const [mfaViaOidc, setMfaViaOidc] = useState(false);
 
   // Countdown for rate-limit
   useEffect(() => {
@@ -38,6 +61,19 @@ export default function LoginPage() {
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 5000);
       const baseUrl = typeof window !== "undefined" ? window.location.origin : "";
+
+      // Item 27b: callback OIDC mengarahkan ke sini dengan ?mfaRequired=1
+      // (TOTP aktif) atau ?error=... (login SSO gagal) — tampilkan langkah
+      // / pesan yang sesuai, jangan diam-diam kembali ke form password.
+      if (typeof window !== "undefined") {
+        const params = new URLSearchParams(window.location.search);
+        if (params.get("mfaRequired") === "1") {
+          setMfaRequired(true);
+          setMfaViaOidc(true);
+        }
+        const errorParam = params.get("error");
+        if (errorParam) setError(ssoErrorMessage(errorParam));
+      }
 
       try {
         const res = await fetch(`${baseUrl}/api/auth/status`, {
@@ -241,7 +277,9 @@ export default function LoginPage() {
           ) : mfaRequired ? (
             <form onSubmit={handleMfaVerify} className="flex flex-col gap-4">
               <p className="text-sm text-text-muted text-center">
-                Password benar. Masukkan kode 6 digit dari aplikasi authenticator.
+                {mfaViaOidc
+                  ? "Login OIDC berhasil. Masukkan kode 6 digit dari aplikasi authenticator."
+                  : "Password benar. Masukkan kode 6 digit dari aplikasi authenticator."}
               </p>
               <div className="flex flex-col gap-2">
                 <label className="text-sm font-medium">Kode authenticator</label>
@@ -269,9 +307,11 @@ export default function LoginPage() {
               <p className="text-xs text-center text-text-muted">
                 Kehilangan authenticator? Masukkan salah satu kode pemulihan (XXXXX-XXXXX) di kolom yang sama.
               </p>
-              <button type="button" onClick={() => { setMfaRequired(false); setMfaCode(""); setError(""); }} className="text-xs text-center text-text-muted underline cursor-pointer">
-                Kembali ke login password
-              </button>
+              {passwordAvailable && (
+                <button type="button" onClick={() => { setMfaRequired(false); setMfaViaOidc(false); setMfaCode(""); setError(""); }} className="text-xs text-center text-text-muted underline cursor-pointer">
+                  Kembali ke login password
+                </button>
+              )}
             </form>
           ) : (
           <div className="flex flex-col gap-4">

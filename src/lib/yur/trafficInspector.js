@@ -20,11 +20,12 @@
 //
 // Keamanan (aturan persis, diterapkan di authorizeTrafficInspector):
 // - Tanpa cookie auth_token yang valid (klaim authenticated !== true) → 401.
-// - Token valid tapi BUKAN sesi penuh — yaitu login password tanpa klaim
+// - Token valid tapi BUKAN sesi penuh — yaitu login password/OIDC tanpa klaim
 //   totpVerified padahal MFA (TOTP) sedang aktif → 403. Aturan "sesi penuh"
-//   memakai ulang isFullDashboardSession (item 27a): token OIDC/SAML lolos
-//   apa adanya (MFA urusan IdP); token password dengan totpVerified lolos;
-//   token password tanpa klaim lolos HANYA bila MFA sedang mati.
+//   memakai ulang isFullDashboardSession (item 27a, diperketat item 27b
+//   untuk OIDC): token SAML lolos apa adanya (MFA urusan IdP); token
+//   password/OIDC dengan totpVerified lolos; token password/OIDC tanpa
+//   klaim lolos HANYA bila MFA sedang mati.
 // - Gate ini diterapkan DI ROUTE, bukan hanya di dashboardGuard: guard
 //   mengizinkan lewat bila settings.requireLogin === false, sedangkan
 //   inspector menuntut sesi penuh dalam kondisi apa pun.
@@ -57,9 +58,11 @@ export { redactRequestDetail };
 // - 403: sesi valid tapi belum MFA padahal MFA aktif.
 export function classifyTrafficSession(payload, mfaEnabled) {
   if (!payload || payload.authenticated !== true) return { status: 401, error: "Unauthorized" };
-  // Login IdP (OIDC/SAML): MFA urusan IdP — sama seperti isFullDashboardSession.
-  if (payload.oidc || payload.saml) return { status: 200 };
+  // Login SAML: MFA urusan IdP — sama seperti isFullDashboardSession.
+  if (payload.saml) return { status: 200 };
   if (payload.totpVerified === true) return { status: 200 };
+  // Item 27b: token OIDC tanpa totpVerified tidak lagi lolos begitu saja
+  // saat MFA aktif — sama seperti token password.
   if (mfaEnabled) return { status: 403, error: "MFA diperlukan: selesaikan verifikasi TOTP dulu" };
   return { status: 200 };
 }

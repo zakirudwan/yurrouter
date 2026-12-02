@@ -64,11 +64,89 @@ export async function getOidcRuntimeConfig() {
 
 export async function fetchOidcDiscovery(issuerUrl) {
   const discoveryUrl = `${trimTrailingSlashes(issuerUrl)}/.well-known/openid-configuration`;
-  const res = await fetch(discoveryUrl, { cache: "no-store" });
-  if (!res.ok) {
-    throw new Error(`Failed to load OIDC discovery document from ${discoveryUrl}`);
+  let res;
+  try {
+    res = await fetch(discoveryUrl, { cache: "no-store" });
+  } catch (error) {
+    // Jaringan/DNS/timeout — bungkus dengan konteks supaya pesan error di
+    // route test/callback jelas tanpa membocorkan stack trace.
+    throw new Error(`Failed to reach OIDC discovery document at ${discoveryUrl}: ${error.message || "network error"}`);
   }
-  return await res.json();
+  if (!res.ok) {
+    throw new Error(`Failed to load OIDC discovery document from ${discoveryUrl} (HTTP ${res.status})`);
+  }
+  try {
+    return await res.json();
+  } catch {
+    throw new Error(`OIDC discovery document from ${discoveryUrl} is not valid JSON`);
+  }
+}
+
+// Item 27b: discovery yang lolos HTTP tapi tidak membawa endpoint yang
+// dibutuhkan tidak boleh lolos diam-diam (probe token endpoint akan gagal
+// misterius). Kembalikan nama field yang hilang, atau null bila lengkap.
+export function validateOidcDiscovery(discovery) {
+  const required = ["authorization_endpoint", "token_endpoint", "jwks_uri"];
+  const missing = required.filter((field) => !(discovery && typeof discovery[field] === "string" && discovery[field].trim()));
+  return missing.length > 0 ? missing : null;
+}
+
+export function isValidOidcIssuerUrl(value) {
+  const url = (value || "").trim();
+  if (!url) return false;
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+// Item 27b: validasi server-side untuk PATCH /api/settings (murni —
+// unit-testable). `body` = field yang dikirim, `stored` = settings yang
+// tersimpan; yang divalidasi adalah hasil gabungannya. Kembalikan pesan
+// error (string) bila ditolak, atau null bila boleh disimpan.
+//
+// Aturan:
+// - issuer URL yang diisi harus URL http(s) yang valid;
+// - mengaktifkan mode OIDC saja (authMode "oidc", atau "sso" + ssoType
+//   "oidc") wajib dengan config lengkap — kalau tidak, login password
+//   ikut dimatikan padahal SSO tidak bisa jalan;
+// - menyimpan config OIDC sebagian saat authMode "password"/"both" tetap
+//   diizinkan (drafting — tombol SSO memang disembunyikan sampai lengkap,
+//   dan password tetap jalan), supaya mengisi form bertahap tidak macet.
+export function validateOidcSettingsPatch(body = {}, stored = {}) {
+  const pick = (key) => (Object.prototype.hasOwnProperty.call(body, key) ? body[key] : stored[key]);
+  const issuerUrl = String(pick("oidcIssuerUrl") || "").trim();
+  const clientId = String(pick("oidcClientId") || "").trim();
+  const secretRaw = Object.prototype.hasOwnProperty.call(body, "oidcClientSecret")
+    ? body.oidcClientSecret
+    : stored.oidcClientSecret;
+  const clientSecret = String(secretRaw || "").trim();
+
+  const newAuthMode = body.authMode ?? stored.authMode ?? "password";
+  const newSsoType = body.ssoType ?? stored.ssoType ?? (newAuthMode === "saml" ? "saml" : "oidc");
+  const oidcOnlyMode = newAuthMode === "oidc" || (newAuthMode === "sso" && newSsoType === "oidc");
+
+  // Format issuer hanya divalidasi bila PATCH ini menyentuh issuer atau
+  // mengaktifkan mode OIDC saja — PATCH lain tidak boleh gagal karena data
+  // lama yang sudah tersimpan sebelum validasi ini ada.
+  const touchesIssuer = Object.prototype.hasOwnProperty.call(body, "oidcIssuerUrl");
+  if ((touchesIssuer || oidcOnlyMode) && issuerUrl && !isValidOidcIssuerUrl(issuerUrl)) {
+    return "oidcIssuerUrl harus URL http:// atau https:// yang valid";
+  }
+
+  if (oidcOnlyMode) {
+    const missing = [];
+    if (!issuerUrl) missing.push("oidcIssuerUrl");
+    if (!clientId) missing.push("oidcClientId");
+    if (!clientSecret) missing.push("oidcClientSecret");
+    if (missing.length > 0) {
+      return `OIDC belum lengkap (${missing.join(", ")} masih kosong) — lengkapi dulu sebelum mengaktifkan mode OIDC saja, karena login password akan dimatikan`;
+    }
+  }
+
+  return null;
 }
 
 export function createPkcePair() {

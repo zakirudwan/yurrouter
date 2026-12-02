@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   validateApiKey: vi.fn(),
   getConsistentMachineId: vi.fn(),
   verifyDashboardAuthToken: vi.fn(),
+  getDashboardAuthSession: vi.fn(),
 }));
 
 vi.mock("next/server", () => ({
@@ -31,6 +32,10 @@ vi.mock("@/shared/utils/machineId", () => ({
 
 vi.mock("@/lib/auth/dashboardSession", () => ({
   verifyDashboardAuthToken: mocks.verifyDashboardAuthToken,
+  // Dipakai mfaSession.isFullDashboardSession (diimpor dashboardGuard):
+  // tanpa ini dua tes local-only meledak "No getDashboardAuthSession
+  // export is defined on the mock" (gagal sejak sebelum item 27b).
+  getDashboardAuthSession: mocks.getDashboardAuthSession,
 }));
 
 const { proxy, __test__ } = await import("../../src/dashboardGuard.js");
@@ -61,6 +66,7 @@ describe("dashboard guard public LLM API access", () => {
     mocks.validateApiKey.mockResolvedValue(false);
     mocks.getConsistentMachineId.mockResolvedValue("cli-token");
     mocks.verifyDashboardAuthToken.mockResolvedValue(false);
+    mocks.getDashboardAuthSession.mockResolvedValue(null);
   });
 
   it("allows loopback public LLM API without API key", async () => {
@@ -224,6 +230,7 @@ describe("dashboard guard local-only access", () => {
     mocks.validateApiKey.mockResolvedValue(false);
     mocks.getConsistentMachineId.mockResolvedValue("cli-token");
     mocks.verifyDashboardAuthToken.mockResolvedValue(false);
+    mocks.getDashboardAuthSession.mockResolvedValue(null);
   });
 
   it("rejects local-only route from non-loopback host without CLI token", async () => {

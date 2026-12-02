@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { getSettings } from "@/lib/localDb";
-import { fetchOidcDiscovery, getPublicOrigin, probeOidcClientSecret } from "@/lib/auth/oidc";
+import { fetchOidcDiscovery, getPublicOrigin, isValidOidcIssuerUrl, probeOidcClientSecret, validateOidcDiscovery } from "@/lib/auth/oidc";
 import { verifyDashboardAuthToken } from "@/lib/auth/dashboardSession";
 
 async function canAccessTestRoute() {
@@ -34,11 +34,29 @@ export async function POST(request) {
     if (!issuerUrl) {
       return NextResponse.json({ error: "Issuer URL is required" }, { status: 400 });
     }
+    if (!isValidOidcIssuerUrl(issuerUrl)) {
+      return NextResponse.json({ error: "Issuer URL harus URL http:// atau https:// yang valid" }, { status: 400 });
+    }
     if (!clientId) {
       return NextResponse.json({ error: "Client ID is required" }, { status: 400 });
     }
+    // Item 27b: secret kosong sebelumnya lolos sebagai ok:true ("validasi
+    // dilewati") padahal OIDC tidak akan pernah terkonfigurasi tanpa secret
+    // — login lalu gagal misterius. Tolak di sini dengan pesan yang jelas.
+    if (!clientSecret) {
+      return NextResponse.json({ error: "Client secret is required" }, { status: 400 });
+    }
 
     const discovery = await fetchOidcDiscovery(issuerUrl);
+    // Discovery yang tidak membawa endpoint yang dibutuhkan → tolak dengan
+    // pesan jelas, jangan lanjut ke probe yang akan gagal misterius.
+    const missingEndpoints = validateOidcDiscovery(discovery);
+    if (missingEndpoints) {
+      return NextResponse.json(
+        { error: `Discovery document dari ${issuerUrl} tidak lengkap: ${missingEndpoints.join(", ")} tidak ada` },
+        { status: 502 }
+      );
+    }
     const redirectUri = `${getPublicOrigin(request)}/api/auth/oidc/callback`;
     const secretProbe = await probeOidcClientSecret({
       tokenEndpoint: discovery.token_endpoint,
