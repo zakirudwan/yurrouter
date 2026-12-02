@@ -16,7 +16,7 @@
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { isAuthenticated } from "@/dashboardGuard";
-import { resolveV2File, v2CanonicalPath } from "../resolve.js";
+import { resolveV2File } from "../resolve.js";
 
 export const dynamic = "force-dynamic";
 
@@ -62,7 +62,7 @@ function relativeRedirect(location) {
 }
 
 export async function GET(request, { params }) {
-  const { pathname, search, searchParams } = new URL(request.url);
+  const { pathname, searchParams } = new URL(request.url);
 
   // Rollback eksplisit: /v2?ui=legacy (dan sub-rutenya) ke dashboard lama.
   if (searchParams.get("ui") === "legacy") {
@@ -70,13 +70,11 @@ export async function GET(request, { params }) {
     return relativeRedirect(target);
   }
 
-  // Kanonis trailing slash: /v2 → /v2/, /v2/api-keys → /v2/api-keys/
-  // (prerender trailingSlash=always; tanpa ini URL halaman tidak cocok
-  // dengan rute klien SvelteKit).
-  const canonical = v2CanonicalPath(pathname);
-  if (canonical) {
-    return relativeRedirect(canonical + search);
-  }
+  // TANPA redirect kanonis trailing slash: Next (trailingSlash=false)
+  // menjawab /v2/ dengan 308 ke /v2, jadi handler yang mengarahkan
+  // /v2 → /v2/ membuat loop ERR_TOO_MANY_REDIRECTS. Aset build sudah
+  // absolut /v2/_app/... (paths.relative=false), jadi /v2 dan
+  // /v2/api-keys aman disajikan langsung tanpa slash.
 
   // Gerbang yang sama dengan /dashboard: sesi penuh, atau requireLogin mati.
   if (!(await isAuthenticated(request))) {

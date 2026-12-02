@@ -1,26 +1,26 @@
 // Bug /v2 blank: aset relatif ./_app/... dari URL tanpa trailing slash
 // ter-resolve ke /_app/... (404). Fix: paths.relative=false di
-// svelte-dashboard (aset absolut /v2/_app/...) + redirect kanonis
-// trailing slash di route handler.
+// svelte-dashboard (aset absolut /v2/_app/...). Redirect kanonis
+// trailing slash DICABUT: Next 308 /v2/ -> /v2, handler 307 balik
+// = loop. /v2 dan /v2/api-keys disajikan langsung.
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { fileURLToPath } from "node:url";
-import { resolveV2File, v2CanonicalPath } from "@/app/v2/resolve";
+import { resolveV2File } from "@/app/v2/resolve";
 
 const REPO = fileURLToPath(new URL("../..", import.meta.url));
 
-describe("v2CanonicalPath", () => {
-  it("rute halaman tanpa trailing slash diarahkan kanonis", () => {
-    expect(v2CanonicalPath("/v2")).toBe("/v2/");
-    expect(v2CanonicalPath("/v2/api-keys")).toBe("/v2/api-keys/");
-  });
-
-  it("sudah kanonis / aset / bukan v2 tidak disentuh", () => {
-    expect(v2CanonicalPath("/v2/")).toBeNull();
-    expect(v2CanonicalPath("/v2/api-keys/")).toBeNull();
-    expect(v2CanonicalPath("/v2/_app/immutable/entry/start.js")).toBeNull();
-    expect(v2CanonicalPath("/dashboard")).toBeNull();
+describe("tanpa redirect kanonis trailing slash (anti loop)", () => {
+  it("route handler tidak mengarahkan /v2 ke /v2/", () => {
+    const src = readFileSync(
+      path.join(REPO, "src/app/v2/[[...path]]/route.js"),
+      "utf8"
+    );
+    // Next trailingSlash=false: /v2/ -> 308 /v2. Handler yang
+    // mengarahkan balik ke /v2/ = ERR_TOO_MANY_REDIRECTS.
+    expect(src).not.toContain("v2CanonicalPath");
+    expect(src).not.toMatch(/relativeRedirect\(`?\$\{?pathname\}?\//);
   });
 });
 
