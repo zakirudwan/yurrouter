@@ -1,1 +1,393 @@
-{"classes":{"b_oauth_skipped_or_duplicate":{"providers":[{"detail":"needs custom executor chatgpt; Y codex IS the ChatGPT-account OAuth provider (different endpoint https://chatgpt.com/backend-api/codex/responses); O entry has no static models","id":"chatgpt"},{"detail":"custom executor ghe-copilot; Y github.js already covers personal Copilot at the same baseUrl https://api.githubcopilot.com/chat/completions (GHE is the enterprise variant)","id":"ghe-copilot"},{"detail":"custom executor devin-desktop, baseUrl https://server.codeium.com","id":"devin-desktop"},{"detail":"DUPLICATE of Y xai (same baseUrl + tokenUrl + full Y oauth module); O keeps the id distinct only for refresh/quota keying","id":"xai-oauth"},{"detail":"DUPLICATE of Y zed (same baseUrl https://cloud.zed.dev/completions; Y oauth zed module uses ZED_HOSTED_CONFIG); O has no plain zed provider","id":"zed-hosted"},{"detail":"OAuth + local CLI server websocket (codex-app-server://cli/websocket) — heaviest per brief, skipped","id":"codex-app-server"},{"detail":"DUPLICATE of Y baidu (alias qianfan, same baseUrl); resolved by merging its 3 ERNIE models into baidu.js instead","id":"qianfan"},{"detail":"DUPLICATE of Y kimi (authModes oauth+apikey, transports incl. claude ?beta=true, all 5 KIMI_CODING_MODELS already listed); separate entry would undo a deliberate merge","id":"kimi-coding-apikey"},{"detail":"DUPLICATE of Y kimi (Y oauth module has legacy alias kimi-coding -> kimi)","id":"kimi-coding"}],"reason":"Skipped because the OAuth flow needs a custom executor, or the provider is already covered under another id in YurRouter."},"c_local_or_per_connection_baseurl_deferred":{"providers":[{"detail":"workspace URL placeholder https://adb-0000000000000000.0.azuredatabricks.net/serving-endpoints","id":"databricks"},{"detail":"template https://{account}.snowflakecomputing.com/api/v2","id":"snowflake"},{"detail":"localhost:11435","id":"mlx-gemma"},{"detail":"localhost:11436","id":"mlx-qwen"},{"detail":"http://127.0.0.1:4096 + custom executor opencode-server","id":"opencode-server"}],"reason":"baseUrl is per-connection or localhost — no fixed upstream URL to register. Needs a custom-baseUrl connection UI first (out of Fase B scope)."},"d_non_chat_media_app_api_skipped":{"providers":[{"detail":"app-API /v1/chat-messages, not /chat/completions","id":"dify"},{"detail":"image API https://api.deepai.org, needs image-service adapter","id":"deepai"},{"detail":"image API https://api.ideogram.ai, needs image adapter","id":"ideogram"},{"detail":"music API https://www.udio.com/api/generate-proxy, cookie auth; YurRouter has NO music providers at all","id":"udio"},{"detail":"custom executor promptql, GraphQL playground endpoint","id":"promptql"}],"reason":"Format is not OpenAI/Claude chat completions and no media/app-API route exists in YurRouter for it."},"e_web_only_cookie_skipped":{"providers":["blackbox-web","claude-web","conol-web","copilot-web","copilot-m365-web","doubao-web","huggingchat","kimi-web","lmarena","hyperagent","muse-spark-web","notion-web","notrack-web","tencent-aistudio-web","t3-web","yuanbao-web","zai-web","uc","duckduckgo-web","adapta-web"],"reason":"Web-only / cookie session provider — no API key or OAuth flow to port."},"freellmapi_remaining_platforms":{"platforms":{"blaze":3,"blockrun":4,"clod":4,"freeai":1,"gizmo":6,"jamai":4,"kiosapi":3,"llmtr":4,"moondream":2,"nabh":1,"plugsky":2,"radeon":2,"router9":6,"septor":5,"simplellm":2,"speechify":3},"reason":"No YurRouter provider exists for these FreeLLMAPI platforms (skip reason no-yurrouter-provider). Snapshot 2026.11.30: 52 models across 16 platforms. Each needs a new provider (verify baseUrl in the FreeLLMAPI adapter first) or a PLATFORM_TO_PROVIDER rename if the platform is an alias of an existing provider."},"m_custom_executor_or_cli_skipped":{"providers":[{"detail":"custom executor only uses per-connection deployment URL ending /run; registry baseUrl https://api.cerebrium.ai/v4 is a placeholder; no static models","id":"cerebrium"},{"detail":"custom executor, CLI-mimic headers, session ids, responses projection","id":"command-code"},{"detail":"1188-line custom executor, non-OpenAI app chat, Firebase ID token auth","id":"twinmind"},{"detail":"283-line custom executor, cookie ctoken auth, flattens messages to a single user text, Anthropic endpoint inside an openai-format entry","id":"zenmux-free"},{"detail":"executor cursor-api custom; exchanges API key for a session token (cursorApiKeyAuth.ts). Y has only CursorExecutor for cursor/cu","id":"cursor-api"},{"detail":"executor glm custom (721 lines, translateRequest); baseUrl already full https://api.z.ai/api/coding/paas/v4/chat/completions","id":"glmt"},{"detail":"executor tinycms-web custom (134 lines); baseUrl IS full /chat/completions, authHeader uuid","id":"tinycms-web"},{"detail":"384-line custom executor, Clerk JWT auth, cookie","id":"chatplayground"},{"detail":"763-line custom executor","id":"inner-ai"},{"detail":"620-line custom executor, signed web-app requests","id":"maxai"},{"detail":"format clova + executor appends /{model} to baseUrl; YurRouter has no model-in-path support","id":"clova-studio"},{"detail":"718-line custom executor, WebSocket cf_agent RPC, auth none, endpoint unclear","id":"cloudflare-playground"},{"detail":"baseUrl auggie://cli/stdio, local CLI stdio","id":"auggie"},{"detail":"baseUrl zcode://app-server/stdio, local CLI stdio","id":"zcode"},{"detail":"baseUrl devin://acp/stdio, local agent ACP stdio","id":"devin-cli-agentic"},{"detail":"format-needs-custom-executor:magnific-image (image-only)","id":"magnific"}],"reason":"Needs a custom executor port (or a local CLI/server transport) — out of Fase B scope. Do not force through DefaultExecutor: the wire protocol differs (session tokens, signed web-app requests, message flattening, model-in-path, stdio)."}},"generated":"2026-12-02","note":"Providers/models that Fase B item 16 did NOT port, with the reason each time. Re-check before any future port attempt: the upstream entry may have changed (e.g. a web-only provider may gain an API key mode). All new providers that WERE ported are BELUM DIVERIFIKASI (quarantine) until they pass a liveness probe — see open-sse/services/freePool/catalog.js (status quarantine, routable 0).","ported_this_item":{"converter_bulk":["atlascloud","hcnsec","helixmind","poe"],"freellmapi_new_providers":["inferbase","dreamprompting","waterfall","aclide"],"freellmapi_rename":{"ovh":"ovhcloud"},"hand_ported_default_executor":["gitlawb-gmi","maritalk","nlpcloud","oneminai","free-ai"],"hand_ported_oauth":["agy","megabrain","workbuddy","openference"],"hand_ported_responses_format":["muse-code"],"merged_models":{"baidu":["ernie-5.1","ernie-5.0-thinking-latest","ernie-x1.1"]},"re_enabled":["trae","windsurf","devin-cli","gitlab"]},"source":"OmniRoute cc595e50 (registry 306 keys) vs YurRouter registry"}
+{
+  "classes": {
+    "b_oauth_skipped_or_duplicate": {
+      "providers": [
+        {
+          "detail": "needs custom executor chatgpt; Y codex IS the ChatGPT-account OAuth provider (different endpoint https://chatgpt.com/backend-api/codex/responses); O entry has no static models",
+          "id": "chatgpt"
+        },
+        {
+          "detail": "custom executor ghe-copilot; Y github.js already covers personal Copilot at the same baseUrl https://api.githubcopilot.com/chat/completions (GHE is the enterprise variant)",
+          "id": "ghe-copilot"
+        },
+        {
+          "detail": "custom executor devin-desktop, baseUrl https://server.codeium.com",
+          "id": "devin-desktop"
+        },
+        {
+          "detail": "DUPLICATE of Y xai (same baseUrl + tokenUrl + full Y oauth module); O keeps the id distinct only for refresh/quota keying",
+          "id": "xai-oauth"
+        },
+        {
+          "detail": "DUPLICATE of Y zed (same baseUrl https://cloud.zed.dev/completions; Y oauth zed module uses ZED_HOSTED_CONFIG); O has no plain zed provider",
+          "id": "zed-hosted"
+        },
+        {
+          "detail": "OAuth + local CLI server websocket (codex-app-server://cli/websocket) — heaviest per brief, skipped",
+          "id": "codex-app-server"
+        },
+        {
+          "detail": "DUPLICATE of Y baidu (alias qianfan, same baseUrl); resolved by merging its 3 ERNIE models into baidu.js instead",
+          "id": "qianfan"
+        },
+        {
+          "detail": "DUPLICATE of Y kimi (authModes oauth+apikey, transports incl. claude ?beta=true, all 5 KIMI_CODING_MODELS already listed); separate entry would undo a deliberate merge",
+          "id": "kimi-coding-apikey"
+        },
+        {
+          "detail": "DUPLICATE of Y kimi (Y oauth module has legacy alias kimi-coding -> kimi)",
+          "id": "kimi-coding"
+        }
+      ],
+      "reason": "Skipped because the OAuth flow needs a custom executor, or the provider is already covered under another id in YurRouter."
+    },
+    "c_local_or_per_connection_baseurl_deferred": {
+      "providers": [
+        {
+          "detail": "workspace URL placeholder https://adb-0000000000000000.0.azuredatabricks.net/serving-endpoints",
+          "id": "databricks"
+        },
+        {
+          "detail": "template https://{account}.snowflakecomputing.com/api/v2",
+          "id": "snowflake"
+        },
+        {
+          "detail": "http://127.0.0.1:4096 + custom executor opencode-server",
+          "id": "opencode-server"
+        }
+      ],
+      "reason": "Per-connection/workspace baseUrl placeholder — UI generik tidak menyediakan override baseUrl per-koneksi. Local fixed-port (mlx-gemma/mlx-qwen + 7 runtime lokal lain) DIPORT Fase 2 item 18 sebagai localhost port default + noAuth + authHint jujur (preseden ollama-local/sdwebui/coqui); opencode-server tetap pending karena protokol session/event custom, bukan OpenAI chat polos."
+    },
+    "d_non_chat_media_app_api_skipped": {
+      "providers": [
+        {
+          "detail": "app-API /v1/chat-messages, not /chat/completions",
+          "id": "dify"
+        },
+        {
+          "detail": "image API https://api.deepai.org, needs image-service adapter",
+          "id": "deepai"
+        },
+        {
+          "detail": "image API https://api.ideogram.ai, needs image adapter",
+          "id": "ideogram"
+        },
+        {
+          "detail": "music API https://www.udio.com/api/generate-proxy, cookie auth; YurRouter has NO music providers at all",
+          "id": "udio"
+        },
+        {
+          "detail": "custom executor promptql, GraphQL playground endpoint",
+          "id": "promptql"
+        }
+      ],
+      "reason": "Format is not OpenAI/Claude chat completions and no media/app-API route exists in YurRouter for it."
+    },
+    "e_web_only_cookie_skipped": {
+      "providers": [
+        "blackbox-web",
+        "claude-web",
+        "conol-web",
+        "copilot-web",
+        "copilot-m365-web",
+        "doubao-web",
+        "huggingchat",
+        "kimi-web",
+        "lmarena",
+        "hyperagent",
+        "muse-spark-web",
+        "notion-web",
+        "notrack-web",
+        "tencent-aistudio-web",
+        "t3-web",
+        "yuanbao-web",
+        "zai-web",
+        "duckduckgo-web",
+        "adapta-web"
+      ],
+      "reason": "Web-only / cookie session provider — executor khusus per provider belum diport (grok-web/perplexity-web punya executor sendiri; registry saja tidak cukup). Termasuk yang bentuknya chat/completions (copilot-web, yuanbao-web, notion-web, zai-web): wire custom upstream belum diport, jangan daftarkan seolah jalan. uc SUDAH ter-cover uc-web (alias uc) — dikeluarkan dari pending Fase 2 item 18."
+    },
+    "freellmapi_remaining_platforms": {
+      "platforms": {
+        "freeai": 1,
+        "jamai": 4,
+        "router9": 6,
+        "speechify": 3
+      },
+      "reason": "Sisa setelah Fase 2 item 18. 12 platform DIPORT sebagai provider registry (blaze, blockrun, clod, gizmo, kiosapi, llmtr, moondream, nabh, plugsky, radeon, septor, simplellm; data endpoint/model dari 9RouterX MIT). freeai sudah ter-cover free-ai (baseUrl https://api.free.ai/v1/chat/) — jangan duplikat. jamai: credential project:token split, butuh executor khusus. speechify: TTS-only, tidak ada TTS format handler YurRouter yang terbukti. router9: baseUrl/model tidak ada di snapshot/seed lokal — jangan karang endpoint."
+    },
+    "m_custom_executor_or_cli_skipped": {
+      "providers": [
+        {
+          "detail": "custom executor only uses per-connection deployment URL ending /run; registry baseUrl https://api.cerebrium.ai/v4 is a placeholder; no static models",
+          "id": "cerebrium"
+        },
+        {
+          "detail": "1188-line custom executor, non-OpenAI app chat, Firebase ID token auth",
+          "id": "twinmind"
+        },
+        {
+          "detail": "283-line custom executor, cookie ctoken auth, flattens messages to a single user text, Anthropic endpoint inside an openai-format entry",
+          "id": "zenmux-free"
+        },
+        {
+          "detail": "executor cursor-api custom; exchanges API key for a session token (cursorApiKeyAuth.ts). Y has only CursorExecutor for cursor/cu",
+          "id": "cursor-api"
+        },
+        {
+          "detail": "executor glm custom (721 lines, translateRequest); baseUrl already full https://api.z.ai/api/coding/paas/v4/chat/completions",
+          "id": "glmt"
+        },
+        {
+          "detail": "executor tinycms-web custom (134 lines); baseUrl IS full /chat/completions, authHeader uuid",
+          "id": "tinycms-web"
+        },
+        {
+          "detail": "384-line custom executor, Clerk JWT auth, cookie",
+          "id": "chatplayground"
+        },
+        {
+          "detail": "763-line custom executor",
+          "id": "inner-ai"
+        },
+        {
+          "detail": "620-line custom executor, signed web-app requests",
+          "id": "maxai"
+        },
+        {
+          "detail": "format clova + executor appends /{model} to baseUrl; YurRouter has no model-in-path support",
+          "id": "clova-studio"
+        },
+        {
+          "detail": "718-line custom executor, WebSocket cf_agent RPC, auth none, endpoint unclear",
+          "id": "cloudflare-playground"
+        },
+        {
+          "detail": "baseUrl auggie://cli/stdio, local CLI stdio",
+          "id": "auggie"
+        },
+        {
+          "detail": "baseUrl zcode://app-server/stdio, local CLI stdio",
+          "id": "zcode"
+        },
+        {
+          "detail": "baseUrl devin://acp/stdio, local agent ACP stdio",
+          "id": "devin-cli-agentic"
+        },
+        {
+          "detail": "format-needs-custom-executor:magnific-image (image-only)",
+          "id": "magnific"
+        }
+      ],
+      "reason": "Needs a custom executor port (or a local CLI/server transport) — out of Fase B scope. Do not force through DefaultExecutor: the wire protocol differs (session tokens, signed web-app requests, message flattening, model-in-path, stdio). command-code dikeluarkan Fase 2 item 18: sudah ter-cover commandcode lama dan Provider API-nya diport sebagai commandcode-goat."
+    },
+    "fase2_item18_rejected": {
+      "providers": [
+        {
+          "id": "keenable",
+          "detail": "search/fetch API; normalizer search YurRouter tidak mengenal id ini (hasil kosong) + auth X-API-Key"
+        },
+        {
+          "id": "serpsearch",
+          "detail": "search API; normalizer search belum ada untuk id ini"
+        },
+        {
+          "id": "outcrawl",
+          "detail": "search/fetch API; normalizer search belum ada untuk id ini"
+        },
+        {
+          "id": "zai-search",
+          "detail": "MCP web_search envelope; normalizer MCP hanya untuk glm"
+        },
+        {
+          "id": "rime",
+          "detail": "TTS/STT native (STT websocket); tidak ada format handler YurRouter"
+        },
+        {
+          "id": "speechflow",
+          "detail": "STT native; tidak ada format handler"
+        },
+        {
+          "id": "typecast",
+          "detail": "TTS native X-API-KEY; tidak ada format handler"
+        },
+        {
+          "id": "freetts",
+          "detail": "TTS; tidak ada format handler yang terbukti"
+        },
+        {
+          "id": "roboflow",
+          "detail": "CLIP embedding format khusus"
+        },
+        {
+          "id": "varosity",
+          "detail": "media/image only, endpoint tidak cukup spesifik"
+        },
+        {
+          "id": "apify",
+          "detail": "video/actors API, bukan chat, tidak ada adapter"
+        },
+        {
+          "id": "puter",
+          "detail": "native /drivers/call, menunggu executor khusus"
+        },
+        {
+          "id": "arena-ai",
+          "detail": "cookie + evaluation endpoint custom"
+        },
+        {
+          "id": "amazon-q",
+          "detail": "OAuth + AWS eventstream/SigV4-like custom flow"
+        },
+        {
+          "id": "zcode",
+          "detail": "OAuth device-code belum ada; jangan daftarkan sebagai apikey palsu (endpoint Anthropic messages)"
+        },
+        {
+          "id": "llamafile",
+          "detail": "baseUrl persis sama dengan llama-cpp (http://127.0.0.1:8080/v1/chat/completions) — duplikat kanonis"
+        },
+        {
+          "id": "infomaniak",
+          "detail": "baseUrl mengandung {PRODUCT_ID} per akun; UI generik tidak mendukung"
+        },
+        {
+          "id": "maxai",
+          "detail": "tetap di m_custom_executor_or_cli_skipped: token browser-minted/signed web-app"
+        }
+      ],
+      "reason": "Diaudit Fase 2 item 18 dari katalog 9RouterX (394 provider, MIT, dibaca sebagai teks) + provider publik; ditolak karena format/executor/UI belum mendukung atau duplikat kanonis. Jangan paksa demi angka katalog."
+    }
+  },
+  "generated": "2026-12-02",
+  "note": "Providers/models that Fase B item 16 did NOT port, with the reason each time. Re-check before any future port attempt: the upstream entry may have changed (e.g. a web-only provider may gain an API key mode). All new providers that WERE ported are BELUM DIVERIFIKASI (quarantine) until they pass a liveness probe — see open-sse/services/freePool/catalog.js (status quarantine, routable 0). Update Fase 2 item 18 (2026-12-02): katalog 330 -> 401 provider; sisa pending di classes + fase2_item18_rejected.",
+  "ported_this_item": {
+    "converter_bulk": [
+      "atlascloud",
+      "hcnsec",
+      "helixmind",
+      "poe"
+    ],
+    "freellmapi_new_providers": [
+      "inferbase",
+      "dreamprompting",
+      "waterfall",
+      "aclide"
+    ],
+    "freellmapi_rename": {
+      "ovh": "ovhcloud"
+    },
+    "hand_ported_default_executor": [
+      "gitlawb-gmi",
+      "maritalk",
+      "nlpcloud",
+      "oneminai",
+      "free-ai"
+    ],
+    "hand_ported_oauth": [
+      "agy",
+      "megabrain",
+      "workbuddy",
+      "openference"
+    ],
+    "hand_ported_responses_format": [
+      "muse-code"
+    ],
+    "merged_models": {
+      "baidu": [
+        "ernie-5.1",
+        "ernie-5.0-thinking-latest",
+        "ernie-x1.1"
+      ]
+    },
+    "re_enabled": [
+      "trae",
+      "windsurf",
+      "devin-cli",
+      "gitlab"
+    ]
+  },
+  "source": "OmniRoute cc595e50 (registry 306 keys) vs YurRouter registry",
+  "ported_fase2_item18": {
+    "registry_before": 330,
+    "registry_after": 401,
+    "from_9routerx_apikey": [
+      "martllm",
+      "river",
+      "commandcode-goat",
+      "freepi",
+      "gizmo",
+      "nabh",
+      "nutrient",
+      "experiential",
+      "septor",
+      "apinex",
+      "blaze",
+      "plugsky",
+      "sail",
+      "blockrun",
+      "kiosapi",
+      "llmtr",
+      "lucidity",
+      "meldport",
+      "novai",
+      "silvr",
+      "iteracompute",
+      "simplellm",
+      "zro",
+      "clod",
+      "cheapllm",
+      "powertokens",
+      "radeon",
+      "moondream",
+      "atmorouter"
+    ],
+    "from_9routerx_local_fixed_port": [
+      "docker-model-runner",
+      "lemonade",
+      "llama-cpp",
+      "lm-studio",
+      "mlx-gemma",
+      "mlx-qwen",
+      "oobabooga",
+      "triton",
+      "xinference"
+    ],
+    "from_public_docs": [
+      "ionos",
+      "stackit",
+      "edenai",
+      "portkey",
+      "helicone",
+      "clarifai",
+      "crusoe",
+      "gitee-ai",
+      "martian",
+      "mittwald",
+      "sakana",
+      "augure",
+      "vultr",
+      "berget",
+      "302ai",
+      "aihubmix",
+      "lowrouter",
+      "gmi-cloud",
+      "parasail",
+      "textcortex",
+      "cortecs",
+      "langdock",
+      "truefoundry",
+      "melious",
+      "akashml",
+      "io-net",
+      "ppq",
+      "krutrim",
+      "crun",
+      "korouter",
+      "lyrouter",
+      "gptproto",
+      "openpaths"
+    ],
+    "note": "Semua BELUM DIVERIFIKASI (quarantine) di komentar file + origin sumber; belum probe liveness. freepi/sail: OAuth/polling upstream tidak diport. Local: port default saja, tanpa override host per-koneksi."
+  }
+}

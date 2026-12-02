@@ -13,7 +13,7 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
   const isOllamaLocal = provider === "ollama-local";
   const isCookie = authType === "cookie";
   const isXaiApiKey = provider === "xai" && !isCookie;
-  const credentialLabel = isCookie ? "Cookie Value" : provider === "qoder" || provider === "qoder-cn" ? "Personal Access Token (PAT)" : "API Key";
+  const credentialLabel = isCookie ? "Nilai Cookie" : provider === "qoder" || provider === "qoder-cn" ? "Personal Access Token (PAT)" : "Kunci API";
   const credentialPlaceholder = isCookie
     ? (provider === "grok-web" ? "sso=xxxxx... or just the raw value" : "eyJhbGciOi...")
     : (isXaiApiKey ? "xai-..." : provider === "qoder" || provider === "qoder-cn" ? "pt-..." : "");
@@ -34,10 +34,19 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
     name: "",
     apiKey: "",
     defaultModel: "",
+    // Item 17 — model opsional untuk memverifikasi kunci (dikirim ke
+    // /api/providers/validate sebagai validationModel; tidak disimpan).
+    validationModel: "",
     priority: 1,
     proxyPoolId: NONE_PROXY_POOL_VALUE,
     ollamaHostUrl: "",
   });
+  // Item 17 — Pengaturan Lanjutan bisa dilipat. Provider dengan field
+  // khusus yang wajib diisi (Azure, Cloudflare, compatible, AWS) mulai
+  // dalam keadaan terbuka supaya field wajibnya tidak tersembunyi.
+  const [showAdvanced, setShowAdvanced] = useState(
+    () => isAzure || isCloudflareAi || isCompatible || usesAwsCredentialForm
+  );
   const [azureData, setAzureData] = useState({
     azureEndpoint: "",
     apiVersion: "2024-10-01-preview",
@@ -71,10 +80,10 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
           apiKey: data.apiKey,
         }));
       } else {
-        setCliDetectError(data.error || "Could not find Command Code credentials");
+        setCliDetectError(data.error || "Kredensial Command Code tidak ditemukan");
       }
     } catch {
-      setCliDetectError("Failed to auto-import from Command Code CLI");
+      setCliDetectError("Gagal mengimpor otomatis dari Command Code CLI");
     } finally {
       setCliDetecting(false);
     }
@@ -88,6 +97,10 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
   const [mode, setMode] = useState("single"); // "single" | "bulk"
   const [bulkText, setBulkText] = useState("");
   const [bulkResult, setBulkResult] = useState(null); // { success, failed }
+  // Item 17 — prioritas massal dipakai semua entri; validasi tiap kunci
+  // opsional dan mati secara bawaan (lebih lambat bila dinyalakan).
+  const [bulkPriority, setBulkPriority] = useState(1);
+  const [bulkValidate, setBulkValidate] = useState(false);
 
   const buildProviderSpecificData = () => {
     if (isOllamaLocal && formData.ollamaHostUrl.trim()) {
@@ -131,13 +144,24 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
     return !!formData.apiKey;
   };
 
+  // Payload validasi tunggal; validationModel hanya dikirim bila diisi.
+  const buildValidatePayload = () => {
+    const validationModel = formData.validationModel.trim();
+    return {
+      provider,
+      apiKey: formData.apiKey,
+      providerSpecificData: buildProviderSpecificData(),
+      ...(validationModel ? { validationModel } : {}),
+    };
+  };
+
   const handleValidate = async () => {
     setValidating(true);
     try {
       const res = await fetch("/api/providers/validate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ provider, apiKey: formData.apiKey, providerSpecificData: buildProviderSpecificData() }),
+        body: JSON.stringify(buildValidatePayload()),
       });
       const data = await res.json();
       setValidationResult(data.valid ? "success" : "failed");
@@ -166,7 +190,7 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
         const res = await fetch("/api/providers/validate", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ provider, apiKey: formData.apiKey, providerSpecificData: buildProviderSpecificData() }),
+          body: JSON.stringify(buildValidatePayload()),
         });
         const data = await res.json();
         isValid = !!data.valid;
@@ -205,20 +229,28 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
     let failed = 0;
     for (const entry of plan) {
       try {
-        // Validate each key before saving so bulk-added connections get a
-        // real status (active/unknown) like single adds, instead of a
-        // hardcoded "unknown" that never flips until a manual test.
+        // Item 17 — validasi tiap kunci hanya bila checkbox dinyalakan.
+        // Bila mati: jangan panggil validate sama sekali, status koneksi
+        // "unknown" sampai diuji manual.
         let isValid = false;
-        try {
-          const vres = await fetch("/api/providers/validate", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ provider, apiKey: entry.apiKey }),
-          });
-          const vdata = await vres.json().catch(() => ({}));
-          isValid = !!vdata.valid;
-        } catch {
-          isValid = false;
+        if (bulkValidate) {
+          try {
+            const vres = await fetch("/api/providers/validate", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                provider,
+                apiKey: entry.apiKey,
+                ...(entry.providerSpecificData
+                  ? { providerSpecificData: entry.providerSpecificData }
+                  : {}),
+              }),
+            });
+            const vdata = await vres.json().catch(() => ({}));
+            isValid = !!vdata.valid;
+          } catch {
+            isValid = false;
+          }
         }
         const res = await fetch("/api/providers", {
           method: "POST",
@@ -227,7 +259,7 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
             provider,
             apiKey: entry.apiKey,
             name: entry.name,
-            priority: 1,
+            priority: bulkPriority,
             testStatus: isValid ? "active" : "unknown",
             ...(entry.providerSpecificData ? { providerSpecificData: entry.providerSpecificData } : {}),
           }),
@@ -246,14 +278,39 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
   if (!provider) return null;
 
   return (
-    <Modal isOpen={isOpen} title={`Add ${providerName || provider} ${credentialLabel}`} onClose={onClose}>
+    <Modal isOpen={isOpen} title={`Tambahkan ${credentialLabel} ${providerName || provider}`} onClose={onClose}>
       <div className="flex flex-col gap-4">
-        {/* Mode switcher. Hidden for AWS credentials: bulk lines carry only a key, so a
-            Bedrock entry would be saved with no access key id or profile and never work. */}
+        {/* Tab Tunggal / Tambah Massal. Disembunyikan untuk kredensial AWS:
+            baris massal hanya membawa kunci, jadi entri Bedrock akan tersimpan
+            tanpa access key id / profil dan tidak akan pernah berfungsi. */}
         {!usesAwsCredentialForm && (
-          <div className="flex gap-2">
-            <Button size="sm" variant={mode === "single" ? "primary" : "ghost"} onClick={() => { setMode("single"); setBulkResult(null); }}>Single</Button>
-            <Button size="sm" variant={mode === "bulk" ? "primary" : "ghost"} onClick={() => { setMode("bulk"); setBulkResult(null); }}>Bulk Add</Button>
+          <div className="flex rounded-full border border-border p-1" role="tablist" aria-label="Mode tambah kunci">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === "single"}
+              onClick={() => { setMode("single"); setBulkResult(null); }}
+              className={`h-9 flex-1 rounded-full text-sm font-medium transition-colors ${
+                mode === "single"
+                  ? "bg-[#FFB59E] text-black"
+                  : "text-text-muted hover:text-text-main"
+              }`}
+            >
+              Tunggal
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === "bulk"}
+              onClick={() => { setMode("bulk"); setBulkResult(null); }}
+              className={`h-9 flex-1 rounded-full text-sm font-medium transition-colors ${
+                mode === "bulk"
+                  ? "bg-[#FFB59E] text-black"
+                  : "text-text-muted hover:text-text-main"
+              }`}
+            >
+              Tambah Massal
+            </button>
           </div>
         )}
 
@@ -261,10 +318,10 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
           <div className="flex flex-col gap-3">
             <p className="text-xs text-text-muted">
               {isCloudflareAi
-                ? <>One key per line. Format: <code>name|apiKey|accountId</code> or just <code>apiKey</code> (auto-named by index).</>
+                ? <>Satu kunci per baris. Format: <code>nama|apiKey|accountId</code> atau hanya <code>apiKey</code> (dinamai otomatis berdasarkan indeks).</>
                 : provider === "qoder" || provider === "qoder-cn"
-                  ? <>One PAT per line. Format: <code>name|pt-...</code> or just <code>pt-...</code> (auto-named by index).</>
-                  : <>One key per line. Format: <code>name|apiKey</code> or just <code>apiKey</code> (auto-named by index).</>
+                  ? <>Satu PAT per baris. Format: <code>nama|pt-...</code> atau hanya <code>pt-...</code> (dinamai otomatis berdasarkan indeks).</>
+                  : <>Satu kunci per baris. Format: <code>nama|apiKey</code> atau hanya <code>apiKey</code> (dinamai otomatis berdasarkan indeks).</>
               }
             </p>
             <textarea
@@ -272,32 +329,50 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
               placeholder={bulkPlaceholder}
               value={bulkText}
               onChange={(e) => setBulkText(e.target.value)}
+              aria-label="Daftar kunci API, satu per baris"
             />
+            <Input
+              label="Prioritas"
+              type="number"
+              min={1}
+              value={bulkPriority}
+              onChange={(e) => setBulkPriority(Math.max(1, Number.parseInt(e.target.value) || 1))}
+              className="max-w-[160px]"
+            />
+            <label className="flex cursor-pointer items-start gap-2 text-sm text-text-main">
+              <input
+                type="checkbox"
+                checked={bulkValidate}
+                onChange={(e) => setBulkValidate(e.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded border-gray-300 text-primary focus:ring-primary"
+              />
+              <span>Validasi setiap kunci sebelum menyimpan (lebih lambat)</span>
+            </label>
             {bulkResult && (
               <div className={`text-sm font-medium ${bulkResult.failed > 0 ? "text-yellow-400" : "text-green-400"}`}>
-                ✓ {bulkResult.success} added{bulkResult.failed > 0 ? `, ✗ ${bulkResult.failed} failed` : ""}
+                ✓ {bulkResult.success} ditambahkan{bulkResult.failed > 0 ? `, ✗ ${bulkResult.failed} gagal` : ""}
               </div>
             )}
             <div className="flex gap-2">
               <Button onClick={handleBulkSubmit} fullWidth disabled={saving || !bulkText.trim()}>
-                {saving ? "Adding..." : "Add All Keys"}
+                {saving ? "Menambahkan..." : "Tambahkan Semua Kunci"}
               </Button>
-              <Button onClick={onClose} variant="ghost" fullWidth>Cancel</Button>
+              <Button onClick={onClose} variant="ghost" fullWidth>Batalkan</Button>
             </div>
           </div>
         )}
 
         {mode === "single" && (<>
         <Input
-          label="Name"
+          label="Nama"
           value={formData.name}
           onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-          placeholder={isOllamaLocal ? "Ollama Local" : "Production Key"}
+          placeholder={isOllamaLocal ? "Ollama Local" : "Kunci Produksi"}
         />
         {isOllamaLocal && (
           <div className="flex gap-2">
             <Input
-              label="Ollama Host URL"
+              label="URL Host Ollama"
               value={formData.ollamaHostUrl}
               onChange={(e) => setFormData({ ...formData, ollamaHostUrl: e.target.value })}
               placeholder="http://localhost:11434"
@@ -305,7 +380,7 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
             />
             <div className="pt-6">
               <Button onClick={handleValidate} disabled={validating || saving} variant="secondary">
-                {validating ? "Checking..." : "Check"}
+                {validating ? "Memeriksa..." : "Periksa"}
               </Button>
             </div>
           </div>
@@ -313,8 +388,8 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
         {provider === "commandcode" && (
           <div className="flex items-center justify-between p-3 rounded bg-accent/10 border border-accent/20">
             <div>
-              <div className="text-xs font-medium text-text">Command Code CLI detected?</div>
-              <div className="text-xs text-text-muted">Import API key directly from ~/.commandcode/auth.json</div>
+              <div className="text-xs font-medium text-text">Command Code CLI terdeteksi?</div>
+              <div className="text-xs text-text-muted">Impor kunci API langsung dari ~/.commandcode/auth.json</div>
               {cliDetectError && <div className="text-xs text-red-400 mt-1">{cliDetectError}</div>}
             </div>
             <Button
@@ -323,7 +398,7 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
               onClick={handleCommandCodeAutoImport}
               disabled={cliDetecting || saving}
             >
-              {cliDetecting ? "Importing..." : "Import from CLI"}
+              {cliDetecting ? "Mengimpor..." : "Impor dari CLI"}
             </Button>
           </div>
         )}
@@ -339,14 +414,14 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
             />
             <div className="pt-6">
               <Button onClick={handleValidate} disabled={!apiKeySatisfied() || validating || saving} variant="secondary">
-                {validating ? "Checking..." : "Check"}
+                {validating ? "Memeriksa..." : "Periksa"}
               </Button>
             </div>
           </div>
         )}
         {isXaiApiKey && (
           <p className="text-xs text-text-muted">
-            Use a direct xAI API key from console.x.ai. This is separate from Grok Build OAuth.
+            Gunakan kunci API xAI langsung dari console.x.ai. Ini terpisah dari Grok Build OAuth.
           </p>
         )}
         {isCookie && authHint && (
@@ -356,169 +431,199 @@ export default function AddApiKeyModal({ isOpen, provider, providerName, isCompa
               <>
                 {" "}
                 <a href={website} target="_blank" rel="noopener noreferrer" className="text-primary underline">
-                  Open {website.replace(/^https?:\/\//, "")}
+                  Buka {website.replace(/^https?:\/\//, "")}
                 </a>
               </>
             )}
           </p>
         )}
-        {providerRegions && (
-          <Select
-            label="Region"
-            value={region}
-            onChange={(e) => setRegion(e.target.value)}
-            options={providerRegions.map((r) => ({ value: r.id, label: r.label }))}
-          />
-        )}
-        {isCompatible && (
-          <Input
-            label="Default Model"
-            value={formData.defaultModel}
-            onChange={(e) => setFormData({ ...formData, defaultModel: e.target.value })}
-            placeholder={isAnthropic ? "claude-3-5-sonnet-latest" : "gpt-4o-mini"}
-          />
-        )}
-        {isOllamaLocal && (
-          <p className="text-xs text-text-muted">
-            Leave blank to use <code>http://localhost:11434</code>. For remote Ollama, enter the full host URL (e.g. <code>http://192.168.1.10:11434</code>).
-          </p>
-        )}
         {validationResult && (
           <Badge variant={validationResult === "success" ? "success" : "error"}>
-            {validationResult === "success" ? "Valid" : "Invalid"}
+            {validationResult === "success" ? "Valid" : "Tidak valid"}
           </Badge>
         )}
         {error && (
           <p className="text-xs text-red-500 break-words">{error}</p>
         )}
-        {isCompatible && (
-          <p className="text-xs text-text-muted">
-            Enter the model ID exactly as your compatible endpoint expects it. This model will be saved as the connection default.
-          </p>
-        )}
-        {isCloudflareAi && (
-          <div className="bg-sidebar/50 p-4 rounded-lg border border-accent/20">
-            <h3 className="font-semibold mb-3 text-sm">Cloudflare Workers AI</h3>
-            <Input
-              label="Account ID"
-              value={cloudflareData.accountId}
-              onChange={(e) => setCloudflareData({ ...cloudflareData, accountId: e.target.value })}
-              placeholder="abc123def456..."
-            />
-            <p className="text-xs text-text-muted mt-2">
-              Find your Account ID in the right sidebar of <a href="https://dash.cloudflare.com" target="_blank" rel="noopener noreferrer" className="text-primary underline">dash.cloudflare.com</a>
-            </p>
-          </div>
-        )}
-        {usesAwsCredentialForm && (
-          <div className="bg-sidebar/50 p-4 rounded-lg border border-accent/20">
-            <h3 className="font-semibold mb-3 text-sm">AWS Bedrock Credentials</h3>
-            <div className="flex flex-col gap-3">
-              <Input
-                label="AWS Profile (SSO — recommended)"
-                value={bedrockData.profile}
-                onChange={(e) => setBedrockData({ ...bedrockData, profile: e.target.value })}
-                placeholder="my-sso-profile"
+
+        {/* Pengaturan Lanjutan: pool proxy + field khusus provider. */}
+        <div className="flex flex-col gap-3">
+          <button
+            type="button"
+            onClick={() => setShowAdvanced((v) => !v)}
+            aria-expanded={showAdvanced}
+            className="flex items-center gap-1 self-start text-sm font-medium text-text-main"
+          >
+            <span
+              className="material-symbols-outlined text-[20px] transition-transform"
+              style={{ transform: showAdvanced ? "rotate(90deg)" : undefined }}
+            >
+              chevron_right
+            </span>
+            Pengaturan Lanjutan
+          </button>
+          {showAdvanced && (
+            <div className="flex flex-col gap-4">
+              {providerRegions && (
+                <Select
+                  label="Region"
+                  value={region}
+                  onChange={(e) => setRegion(e.target.value)}
+                  options={providerRegions.map((r) => ({ value: r.id, label: r.label }))}
+                />
+              )}
+              {isCompatible && (
+                <>
+                  <Input
+                    label="Model Bawaan"
+                    value={formData.defaultModel}
+                    onChange={(e) => setFormData({ ...formData, defaultModel: e.target.value })}
+                    placeholder={isAnthropic ? "claude-3-5-sonnet-latest" : "gpt-4o-mini"}
+                  />
+                  <p className="text-xs text-text-muted">
+                    Masukkan ID model persis seperti yang diharapkan endpoint compatible Anda. Model ini akan disimpan sebagai bawaan koneksi.
+                  </p>
+                </>
+              )}
+              {isOllamaLocal && (
+                <p className="text-xs text-text-muted">
+                  Kosongkan untuk memakai <code>http://localhost:11434</code>. Untuk Ollama jarak jauh, masukkan URL host lengkap (mis. <code>http://192.168.1.10:11434</code>).
+                </p>
+              )}
+              {isCloudflareAi && (
+                <div className="bg-sidebar/50 p-4 rounded-lg border border-accent/20">
+                  <h3 className="font-semibold mb-3 text-sm">Cloudflare Workers AI</h3>
+                  <Input
+                    label="ID Akun"
+                    value={cloudflareData.accountId}
+                    onChange={(e) => setCloudflareData({ ...cloudflareData, accountId: e.target.value })}
+                    placeholder="abc123def456..."
+                  />
+                  <p className="text-xs text-text-muted mt-2">
+                    ID Akun ada di sidebar kanan <a href="https://dash.cloudflare.com" target="_blank" rel="noopener noreferrer" className="text-primary underline">dash.cloudflare.com</a>
+                  </p>
+                </div>
+              )}
+              {usesAwsCredentialForm && (
+                <div className="bg-sidebar/50 p-4 rounded-lg border border-accent/20">
+                  <h3 className="font-semibold mb-3 text-sm">Kredensial AWS Bedrock</h3>
+                  <div className="flex flex-col gap-3">
+                    <Input
+                      label="Profil AWS (SSO — direkomendasikan)"
+                      value={bedrockData.profile}
+                      onChange={(e) => setBedrockData({ ...bedrockData, profile: e.target.value })}
+                      placeholder="my-sso-profile"
+                    />
+                    <Input
+                      label="Region"
+                      value={bedrockData.region}
+                      onChange={(e) => setBedrockData({ ...bedrockData, region: e.target.value })}
+                      placeholder="us-east-1"
+                    />
+                  </div>
+                  <p className="text-xs text-text-muted mt-2">
+                    Atur profil dari <code>~/.aws/config</code> dan kosongkan kunci API, lalu jalankan
+                    {" "}<code>aws sso login --profile {bedrockData.profile || "my-sso-profile"}</code>.
+                    Kredensial diperbarui otomatis.
+                  </p>
+                  <div className="flex flex-col gap-3 mt-4">
+                    <Input
+                      label="Access Key ID (hanya untuk kunci statis)"
+                      value={bedrockData.accessKeyId}
+                      onChange={(e) => setBedrockData({ ...bedrockData, accessKeyId: e.target.value })}
+                      placeholder="AKIA..."
+                    />
+                    <Input
+                      label="Session Token (hanya untuk kunci sementara ASIA…)"
+                      type="password"
+                      value={bedrockData.sessionToken}
+                      onChange={(e) => setBedrockData({ ...bedrockData, sessionToken: e.target.value })}
+                      placeholder="FwoGZXIvYXdz..."
+                    />
+                  </div>
+                  <p className="text-xs text-text-muted mt-2">
+                    Untuk kunci statis: masukkan <strong>secret</strong> access key AWS di field Kunci API
+                    di atas dan access key id di sini. Profil, bila diatur, lebih diutamakan.
+                  </p>
+                </div>
+              )}
+              {isAzure && (
+                <div className="bg-sidebar/50 p-4 rounded-lg border border-accent/20">
+                  <h3 className="font-semibold mb-3 text-sm">Konfigurasi Azure OpenAI</h3>
+                  <div className="flex flex-col gap-3">
+                    <Input
+                      label="Endpoint Azure"
+                      value={azureData.azureEndpoint}
+                      onChange={(e) => setAzureData({ ...azureData, azureEndpoint: e.target.value })}
+                      placeholder="https://your-resource.openai.azure.com"
+                    />
+                    <Input
+                      label="Nama Deployment"
+                      value={azureData.deployment}
+                      onChange={(e) => setAzureData({ ...azureData, deployment: e.target.value })}
+                      placeholder="gpt-4"
+                    />
+                    <Input
+                      label="Versi API"
+                      value={azureData.apiVersion}
+                      onChange={(e) => setAzureData({ ...azureData, apiVersion: e.target.value })}
+                      placeholder="2024-10-01-preview"
+                    />
+                    <Input
+                      label="Organisasi"
+                      value={azureData.organization}
+                      onChange={(e) => setAzureData({ ...azureData, organization: e.target.value })}
+                      placeholder="ID Organisasi"
+                    />
+                  </div>
+                </div>
+              )}
+              <Select
+                label="Pool Proxy"
+                value={formData.proxyPoolId}
+                onChange={(e) => setFormData({ ...formData, proxyPoolId: e.target.value })}
+                options={[
+                  { value: NONE_PROXY_POOL_VALUE, label: "Tidak ada" },
+                  ...(proxyPools || []).map((pool) => ({ value: pool.id, label: pool.name })),
+                ]}
+                placeholder="Tidak ada"
               />
-              <Input
-                label="Region"
-                value={bedrockData.region}
-                onChange={(e) => setBedrockData({ ...bedrockData, region: e.target.value })}
-                placeholder="us-east-1"
-              />
+              {(proxyPools || []).length === 0 && (
+                <p className="text-xs text-text-muted">
+                  Belum ada pool proxy aktif. Buat dulu di halaman Proxy Pools.
+                </p>
+              )}
+              <p className="text-xs text-text-muted">
+                Field proxy manual lama tetap diterima API untuk kompatibilitas.
+              </p>
             </div>
-            <p className="text-xs text-text-muted mt-2">
-              Set a profile from <code>~/.aws/config</code> and leave the API key empty, then run
-              {" "}<code>aws sso login --profile {bedrockData.profile || "my-sso-profile"}</code>.
-              Credentials refresh automatically.
-            </p>
-            <div className="flex flex-col gap-3 mt-4">
-              <Input
-                label="Access Key ID (only for static keys)"
-                value={bedrockData.accessKeyId}
-                onChange={(e) => setBedrockData({ ...bedrockData, accessKeyId: e.target.value })}
-                placeholder="AKIA..."
-              />
-              <Input
-                label="Session Token (only for temporary ASIA… keys)"
-                type="password"
-                value={bedrockData.sessionToken}
-                onChange={(e) => setBedrockData({ ...bedrockData, sessionToken: e.target.value })}
-                placeholder="FwoGZXIvYXdz..."
-              />
-            </div>
-            <p className="text-xs text-text-muted mt-2">
-              For static keys instead: put the AWS <strong>secret</strong> access key in the API Key
-              field above and the access key id here. A profile, if set, takes precedence.
-            </p>
-          </div>
-        )}
-        {isAzure && (
-          <div className="bg-sidebar/50 p-4 rounded-lg border border-accent/20">
-            <h3 className="font-semibold mb-3 text-sm">Azure OpenAI Configuration</h3>
-            <div className="flex flex-col gap-3">
-              <Input
-                label="Azure Endpoint"
-                value={azureData.azureEndpoint}
-                onChange={(e) => setAzureData({ ...azureData, azureEndpoint: e.target.value })}
-                placeholder="https://your-resource.openai.azure.com"
-              />
-              <Input
-                label="Deployment Name"
-                value={azureData.deployment}
-                onChange={(e) => setAzureData({ ...azureData, deployment: e.target.value })}
-                placeholder="gpt-4"
-              />
-              <Input
-                label="API Version"
-                value={azureData.apiVersion}
-                onChange={(e) => setAzureData({ ...azureData, apiVersion: e.target.value })}
-                placeholder="2024-10-01-preview"
-              />
-              <Input
-                label="Organization"
-                value={azureData.organization}
-                onChange={(e) => setAzureData({ ...azureData, organization: e.target.value })}
-                placeholder="Organization ID"
-              />
-            </div>
-          </div>
+          )}
+        </div>
+
+        {!isOllamaLocal && (
+          <Input
+            label="Model validasi"
+            value={formData.validationModel}
+            onChange={(e) => setFormData({ ...formData, validationModel: e.target.value })}
+            placeholder="mis. meta-llama/llama-3.1-8b-instruct"
+            hint="Model yang digunakan untuk memverifikasi kunci API. Biarkan kosong untuk menggunakan model pertama yang tersedia dari penyedia."
+          />
         )}
 
         <Input
-          label="Priority"
+          label="Prioritas"
           type="number"
+          min={1}
           value={formData.priority}
           onChange={(e) => setFormData({ ...formData, priority: Number.parseInt(e.target.value) || 1 })}
         />
 
-        <Select
-          label="Proxy Pool"
-          value={formData.proxyPoolId}
-          onChange={(e) => setFormData({ ...formData, proxyPoolId: e.target.value })}
-          options={[
-            { value: NONE_PROXY_POOL_VALUE, label: "None" },
-            ...(proxyPools || []).map((pool) => ({ value: pool.id, label: pool.name })),
-          ]}
-          placeholder="None"
-        />
-
-        {(proxyPools || []).length === 0 && (
-          <p className="text-xs text-text-muted">
-            No active proxy pools available. Create one in Proxy Pools page first.
-          </p>
-        )}
-
-        <p className="text-xs text-text-muted">
-          Legacy manual proxy fields are still accepted by API for backward compatibility.
-        </p>
-
         <div className="flex gap-2">
           <Button onClick={handleSubmit} fullWidth disabled={saving || (!isOllamaLocal && (!formData.name || !apiKeySatisfied())) || (isCompatible && !formData.defaultModel.trim()) || (isAzure && (!azureData.azureEndpoint || !azureData.deployment || !azureData.organization)) || (isCloudflareAi && !cloudflareData.accountId)}>
-            {saving ? "Saving..." : "Save"}
+            {saving ? "Menyimpan..." : "Simpan"}
           </Button>
           <Button onClick={onClose} variant="ghost" fullWidth>
-            Cancel
+            Batalkan
           </Button>
         </div>
         </>)}

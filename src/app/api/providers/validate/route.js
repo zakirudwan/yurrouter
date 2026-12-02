@@ -52,7 +52,7 @@ async function probeWebProvider(provider, apiKey) {
 
 // Probe a media provider (tts/embedding/stt/image/video) using *Config.
 // Returns true if API key is accepted; null to skip (let default handler decide).
-async function probeMediaProvider(provider, apiKey) {
+async function probeMediaProvider(provider, apiKey, validationModel = "") {
   const p = AI_PROVIDERS[provider];
   if (!p) return null;
   const MEDIA_KINDS = new Set(["tts", "embedding", "stt", "image", "video", "music", "imageToText"]);
@@ -83,7 +83,7 @@ async function probeMediaProvider(provider, apiKey) {
   const res = await fetch(cfg.baseUrl, {
     method,
     headers,
-    body: method === "GET" ? undefined : JSON.stringify({ input: "ping", text: "ping", prompt: "ping", model: getDefaultModel(provider) || "test" }),
+    body: method === "GET" ? undefined : JSON.stringify({ input: "ping", text: "ping", prompt: "ping", model: validationModel || getDefaultModel(provider) || "test" }),
     signal: AbortSignal.timeout(8000),
   });
   return res.status !== 401 && res.status !== 403;
@@ -95,6 +95,15 @@ export async function POST(request) {
     const body = await request.json();
     const provider = normalizeProviderId(body.provider);
     const { apiKey, providerSpecificData } = body;
+    // Item 17 — model validasi opsional dari modal Tambah Kunci API.
+    // Hanya dipakai sebagai field `model` pada probe chat ke upstream
+    // provider itu sendiri (URL tetap dari konfigurasi server, tidak
+    // pernah disisipkan ke URL), jadi aman diterima dari klien.
+    const validationModel =
+      typeof body.validationModel === "string"
+        ? body.validationModel.trim().slice(0, 200)
+        : "";
+    const probeModel = (fallback) => validationModel || fallback;
 
     const isNoAuth = AI_PROVIDERS[provider]?.noAuth === true;
     // Same exemption as the create route: a provider can name a providerSpecificData field
@@ -147,7 +156,7 @@ export async function POST(request) {
         const embedRes = await fetch(`${baseUrl}/embeddings`, {
           method: "POST",
           headers: { "Authorization": `Bearer ${apiKey}`, "Content-Type": "application/json" },
-          body: JSON.stringify({ model: "test", input: "ping" }),
+          body: JSON.stringify({ model: probeModel("test"), input: "ping" }),
         });
         // 401/403 = bad key; anything else (including 400 "model not found") means key works
         isValid = embedRes.status !== 401 && embedRes.status !== 403;
@@ -169,7 +178,7 @@ export async function POST(request) {
         }
 
         const messagesUrl = `${normalizedBase}/v1/messages`;
-        const model = node.defaultModel || "claude-3-haiku-20240307";
+        const model = probeModel(node.defaultModel || "claude-3-haiku-20240307");
 
         const res = await fetch(messagesUrl, {
           method: "POST",
@@ -205,7 +214,7 @@ export async function POST(request) {
           method: "POST",
           headers: { "Authorization": `Bearer ${apiKey}`, "Content-Type": "application/json" },
           body: JSON.stringify({
-            model: getDefaultModel("cloudflare-ai"),
+            model: probeModel(getDefaultModel("cloudflare-ai")),
             messages: [{ role: "user", content: "test" }],
             max_tokens: 1,
           }),
@@ -262,7 +271,7 @@ export async function POST(request) {
       }
 
       // Generic probe for tts/embedding providers (config-driven)
-      const mediaResult = await probeMediaProvider(provider, apiKey);
+      const mediaResult = await probeMediaProvider(provider, apiKey, validationModel);
       if (mediaResult !== null) {
         return NextResponse.json({
           valid: mediaResult,
@@ -309,7 +318,7 @@ export async function POST(request) {
               "content-type": "application/json",
             },
             body: JSON.stringify({
-              model: "claude-3-haiku-20240307",
+              model: probeModel("claude-3-haiku-20240307"),
               max_tokens: 1,
               messages: [{ role: "user", content: "test" }],
             }),
@@ -356,7 +365,7 @@ export async function POST(request) {
           const isOpenAiFormat = provider === "glm-cn" || provider === "alicode" || provider === "alicode-intl" || provider === "alims-intl";
 
           if (isOpenAiFormat) {
-            const testModel = getDefaultModel(provider);
+            const testModel = probeModel(getDefaultModel(provider));
             const res = await fetch(cfg.baseUrl, {
               method: "POST",
               headers: { "Authorization": `Bearer ${apiKey}`, "content-type": "application/json" },
@@ -364,7 +373,7 @@ export async function POST(request) {
             });
             isValid = res.status !== 401 && res.status !== 403;
           } else {
-            const testModel = getDefaultModel(provider) || "claude-sonnet-4-20250514";
+            const testModel = probeModel(getDefaultModel(provider) || "claude-sonnet-4-20250514");
             const res = await fetch(cfg.baseUrl, {
               method: "POST",
               headers: {
@@ -389,7 +398,7 @@ export async function POST(request) {
               "content-type": "application/json",
             },
             body: JSON.stringify({
-              model: getDefaultModel(provider),
+              model: probeModel(getDefaultModel(provider)),
               max_tokens: 1,
               messages: [{ role: "user", content: "test" }],
             }),
@@ -450,7 +459,7 @@ export async function POST(request) {
             method: "POST",
             headers: { "Content-Type": "application/json", "Authorization": `Bearer ${apiKey}`, "x-opencode-session": sessionId },
             body: JSON.stringify({
-              model: getDefaultModel("opencode-go"),
+              model: probeModel(getDefaultModel("opencode-go")),
               messages: [{ role: "user", content: "ping" }],
               max_tokens: 1,
               stream: false,
@@ -462,7 +471,7 @@ export async function POST(request) {
 
         case "commandcode": {
           const cfg = PROVIDERS.commandcode;
-          const model = getDefaultModel("commandcode");
+          const model = probeModel(getDefaultModel("commandcode"));
           const payload = openaiToCommandCodeRequest(model, {
             messages: [{ role: "user", content: "ping" }],
             max_tokens: 1,
@@ -493,7 +502,7 @@ export async function POST(request) {
               "Content-Type": "application/json",
             },
             body: JSON.stringify({
-              model: "gpt-4o",
+              model: probeModel("gpt-4o"),
               messages: [{ role: "user", content: "test" }],
               max_tokens: 10,
             }),
@@ -669,7 +678,7 @@ export async function POST(request) {
             break;
           }
           // Fallback: minimal chat probe
-          const defaultModel = getDefaultModel(provider) || "test";
+          const defaultModel = probeModel(getDefaultModel(provider) || "test");
           const chatRes = await fetch(cfg.baseUrl, {
             method: "POST",
             headers,

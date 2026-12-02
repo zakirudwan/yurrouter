@@ -1,0 +1,53 @@
+// FreePI — ditambah Fase 2 item 18 (katalog 400+).
+// Source: 9RouterX registry (MIT, ~/workspace/9routerx-ref) — data dibaca sebagai teks,
+// tidak ada kode 9RouterX yang dijalankan/disalin; entry ditulis ulang ke format YurRouter.
+// Catatan: Upstream juga punya OAuth device flow — TIDAK diport; entry ini API-key saja (preseden muse-code).
+// Status: BELUM DIVERIFIKASI (quarantine) sampai lolos probe liveness.
+export default {
+  id: "freepi",
+  alias: "fp",
+  display: {
+    name: "FreePI",
+    icon: "auto_awesome",
+    color: "#3B82F6",
+    textIcon: "FR",
+    website: "https://freepi.ai",
+  },
+  category: "apikey",
+  transport: {
+    baseUrl: "https://api.freepi.ai/v1/chat/completions",
+  },
+  passthroughModels: true,
+  models: [
+    { id: "particle", name: "particle" },
+    { id: "deepseek-v4.1-flash", name: "deepseek-v4.1-flash" },
+    { id: "glm-5.3-flash", name: "glm-5.3-flash" },
+    { id: "deepseek-v4-flash", name: "deepseek-v4-flash" },
+    { id: "deepseek-v4-pro", name: "deepseek-v4-pro" },
+    { id: "deepseek-v4.1-flash-1017-ultrafast", name: "deepseek-v4.1-flash-1017-ultrafast" },
+    { id: "gemini-4-carbon", name: "gemini-4-carbon" },
+    { id: "gemini-4-hydrogen", name: "gemini-4-hydrogen" },
+    { id: "gemini-4-neon", name: "gemini-4-neon" },
+    { id: "gpt-6.2-astra", name: "gpt-6.2-astra" },
+    { id: "gpt-oss-20b", name: "gpt-oss-20b" },
+    { id: "hy4-flash", name: "hy4-flash" },
+    { id: "kimi-k3.1-pro", name: "kimi-k3.1-pro" },
+    { id: "ling-3.0-flash", name: "ling-3.0-flash" },
+    { id: "ling-3.1-flash", name: "ling-3.1-flash" },
+    { id: "mimo-v2.6-flash", name: "mimo-v2.6-flash" },
+    { id: "qwen3.5-35b-darkbloom", name: "qwen3.5-35b-darkbloom" },
+    { id: "qwen3.6-plus-uncensored", name: "qwen3.6-plus-uncensored" },
+    { id: "qwen3.7-flash", name: "qwen3.7-flash" },
+    { id: "solar-mini-4", name: "solar-mini-4" },
+    { id: "solar-pro-4", name: "solar-pro-4" },
+    { id: "abliterated-large-flash", name: "abliterated-large-flash" },
+    { id: "abliterated-large-v2", name: "abliterated-large-v2" },
+    { id: "gemma-4-uncensored", name: "gemma-4-uncensored" },
+    { id: "glm-4.7-flash-heretic", name: "glm-4.7-flash-heretic" },
+    { id: "uncensored-1.2", name: "uncensored-1.2" },
+    { id: "deepseek-v4.1-flash-abliterated", name: "deepseek-v4.1-flash-abliterated" },
+    { id: "inkling-2-mini", name: "inkling-2-mini" },
+    { id: "ultra-ultra-fast-credits", name: "ultra-ultra-fast-credits" },
+  ],
+  origin: "9routerx",
+};

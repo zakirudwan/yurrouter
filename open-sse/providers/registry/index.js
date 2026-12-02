@@ -330,6 +330,77 @@ import p376 from "./oneminai.js";
 import p377 from "./openference.js";
 import p378 from "./waterfall.js";
 import p379 from "./workbuddy.js";
+import p380 from "./martllm.js";
+import p381 from "./river.js";
+import p382 from "./commandcode-goat.js";
+import p383 from "./freepi.js";
+import p384 from "./gizmo.js";
+import p385 from "./nabh.js";
+import p386 from "./nutrient.js";
+import p387 from "./experiential.js";
+import p388 from "./septor.js";
+import p389 from "./apinex.js";
+import p390 from "./blaze.js";
+import p391 from "./plugsky.js";
+import p392 from "./sail.js";
+import p393 from "./blockrun.js";
+import p394 from "./kiosapi.js";
+import p395 from "./llmtr.js";
+import p396 from "./lucidity.js";
+import p397 from "./meldport.js";
+import p398 from "./novai.js";
+import p399 from "./silvr.js";
+import p400 from "./iteracompute.js";
+import p401 from "./simplellm.js";
+import p402 from "./zro.js";
+import p403 from "./clod.js";
+import p404 from "./cheapllm.js";
+import p405 from "./powertokens.js";
+import p406 from "./radeon.js";
+import p407 from "./moondream.js";
+import p408 from "./atmorouter.js";
+import p409 from "./docker-model-runner.js";
+import p410 from "./lemonade.js";
+import p411 from "./llama-cpp.js";
+import p412 from "./lm-studio.js";
+import p413 from "./mlx-gemma.js";
+import p414 from "./mlx-qwen.js";
+import p415 from "./oobabooga.js";
+import p416 from "./triton.js";
+import p417 from "./xinference.js";
+import p418 from "./ionos.js";
+import p419 from "./stackit.js";
+import p420 from "./edenai.js";
+import p421 from "./portkey.js";
+import p422 from "./helicone.js";
+import p423 from "./clarifai.js";
+import p424 from "./crusoe.js";
+import p425 from "./gitee-ai.js";
+import p426 from "./martian.js";
+import p427 from "./mittwald.js";
+import p428 from "./sakana.js";
+import p429 from "./augure.js";
+import p430 from "./vultr.js";
+import p431 from "./berget.js";
+import p432 from "./302ai.js";
+import p433 from "./aihubmix.js";
+import p434 from "./lowrouter.js";
+import p435 from "./gmi-cloud.js";
+import p436 from "./parasail.js";
+import p437 from "./textcortex.js";
+import p438 from "./cortecs.js";
+import p439 from "./langdock.js";
+import p440 from "./truefoundry.js";
+import p441 from "./melious.js";
+import p442 from "./akashml.js";
+import p443 from "./io-net.js";
+import p444 from "./ppq.js";
+import p445 from "./krutrim.js";
+import p446 from "./crun.js";
+import p447 from "./korouter.js";
+import p448 from "./lyrouter.js";
+import p449 from "./gptproto.js";
+import p450 from "./openpaths.js";
 export default [
   p0,
   p1,
@@ -661,4 +732,75 @@ export default [
   p377,
   p378,
   p379,
+  p380,
+  p381,
+  p382,
+  p383,
+  p384,
+  p385,
+  p386,
+  p387,
+  p388,
+  p389,
+  p390,
+  p391,
+  p392,
+  p393,
+  p394,
+  p395,
+  p396,
+  p397,
+  p398,
+  p399,
+  p400,
+  p401,
+  p402,
+  p403,
+  p404,
+  p405,
+  p406,
+  p407,
+  p408,
+  p409,
+  p410,
+  p411,
+  p412,
+  p413,
+  p414,
+  p415,
+  p416,
+  p417,
+  p418,
+  p419,
+  p420,
+  p421,
+  p422,
+  p423,
+  p424,
+  p425,
+  p426,
+  p427,
+  p428,
+  p429,
+  p430,
+  p431,
+  p432,
+  p433,
+  p434,
+  p435,
+  p436,
+  p437,
+  p438,
+  p439,
+  p440,
+  p441,
+  p442,
+  p443,
+  p444,
+  p445,
+  p446,
+  p447,
+  p448,
+  p449,
+  p450,
 ];

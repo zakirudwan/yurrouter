@@ -33,6 +33,7 @@ import WebLoginButton, { WEB_LOGIN_PROVIDERS } from "../components/WebLoginButto
 import MinimaxLeaseButton from "../components/MinimaxLeaseButton.js";
 import { getScheduleSlotLabels } from "@/shared/services/quotaPingSchedule";
 import { RISK_NOTICE } from "@/shared/constants/providersDisplay";
+import { useInboxNotificationStore } from "@/store/notificationStore";
 
 const ONE_BY_ONE_DELAY_MS = 1000;
 
@@ -1689,12 +1690,16 @@ export default function ProviderDetailPage() {
   };
 
   const handleTestAllModels = async (targets) => {
-    if (testingAllModels || targets.length === 0) return;
+    if (testingAllModels || !targets?.length) return;
     setTestingAllModels(true);
     setTestAllProgress({ done: 0, total: targets.length });
     const transientStatuses = new Set([408, 409, 425, 429, 500, 502, 503, 504]);
     let done = 0;
     let index = 0;
+    // Item 16 — hitung hasil untuk notifikasi ringkasan. Error jaringan
+    // (fetch melempar) ikut terhitung gagal, sama seperti data.ok=false.
+    let succeeded = 0;
+    let failed = 0;
     const worker = async () => {
       while (index < targets.length) {
         const modelId = targets[index];
@@ -1710,6 +1715,8 @@ export default function ProviderDetailPage() {
             }),
           });
           const data = await res.json().catch(() => ({}));
+          if (data.ok === true) succeeded += 1;
+          else failed += 1;
           setModelTestResults((prev) => ({ ...prev, [modelId]: data.ok ? "ok" : "error" }));
           setPersistedModelTests((prev) => ({
             ...prev,
@@ -1726,9 +1733,13 @@ export default function ProviderDetailPage() {
             !data.ok &&
             !transientStatuses.has(Number(data.status))
           ) {
-            await handleDisableModel(modelId);
+            // Gagal menyembunyikan model tidak mengubah hasil ujinya.
+            try {
+              await handleDisableModel(modelId);
+            } catch { /* abaikan: hasil uji sudah tercatat */ }
           }
         } catch {
+          failed += 1;
           setModelTestResults((prev) => ({ ...prev, [modelId]: "error" }));
         } finally {
           done += 1;
@@ -1738,6 +1749,15 @@ export default function ProviderDetailPage() {
     };
     try {
       await Promise.all(Array.from({ length: Math.min(3, targets.length) }, () => worker()));
+      // Item 16 — ringkasan hasil ke kotak masuk notifikasi (lonceng).
+      if (targets.length > 0) {
+        useInboxNotificationStore.getState().push({
+          title: `Uji semua model ${providerInfo?.name || providerId}`,
+          message: `${succeeded} dari ${targets.length} model berfungsi`,
+          kind: failed === 0 ? "success" : succeeded === 0 ? "error" : "warning",
+          href: `/dashboard/providers/${encodeURIComponent(providerId)}`,
+        });
+      }
     } finally {
       setTestingAllModels(false);
     }
@@ -2640,16 +2660,47 @@ export default function ProviderDetailPage() {
             </div>
           </div>
           {connections.length === 0 ? (
-            <div className="rounded-b-lg border border-t-0 border-border px-3 py-8 text-center">
-              <span className="material-symbols-outlined text-[28px] text-text-muted">
-                {isOAuth ? "lock" : "key"}
-              </span>
-              <p className="mt-1 text-sm text-text-muted">No connections yet</p>
-              {hasDualAuthModes && (
-                <p className="text-xs text-text-muted">
-                  Choose {oauthConnectionLabel} or {apiKeyConnectionLabel}.
+            // Item 17 — keadaan kosong: kartu ajakan koneksi pertama.
+            // "Hubungkan" mengikuti alur connect bawaan sesuai jenis
+            // provider (OAuth bila tersedia, selain itu tambah koneksi
+            // biasa); "Kunci API manual" membuka AddApiKeyModal.
+            <div className="rounded-b-lg border border-t-0 border-border px-3 py-4">
+              <div className="flex flex-col items-center rounded-xl border border-border bg-black/[0.02] px-4 py-8 text-center dark:bg-white/[0.03]">
+                <span className="flex h-12 w-12 items-center justify-center rounded-xl border border-border bg-background">
+                  <span className="material-symbols-outlined text-[24px] text-text-muted">
+                    lock
+                  </span>
+                </span>
+                <p className="mt-4 text-xl font-semibold text-text-main">
+                  Belum ada koneksi
                 </p>
-              )}
+                <p className="mt-1 text-sm text-text-muted">
+                  Tambahkan koneksi pertama Anda untuk memulai
+                </p>
+                <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={isOAuth ? triggerOAuthConnection : triggerAddConnection}
+                    className="inline-flex h-11 items-center justify-center gap-2 rounded-full bg-[#FFB59E] px-5 text-sm font-semibold text-black transition-opacity hover:opacity-90"
+                  >
+                    <span className="material-symbols-outlined text-[18px]">open_in_new</span>
+                    Hubungkan
+                  </button>
+                  <button
+                    type="button"
+                    onClick={triggerApiKeyConnection}
+                    className="inline-flex h-11 items-center justify-center gap-2 rounded-full border border-border px-5 text-sm font-medium text-text-main transition-colors hover:bg-black/[0.04] dark:hover:bg-white/[0.05]"
+                  >
+                    <span className="material-symbols-outlined text-[18px]">add</span>
+                    Kunci API manual
+                  </button>
+                </div>
+                {hasDualAuthModes && (
+                  <p className="mt-3 text-xs text-text-muted">
+                    Hubungkan lewat {oauthConnectionLabel}, atau masukkan {apiKeyConnectionLabel} secara manual.
+                  </p>
+                )}
+              </div>
             </div>
           ) : (
             connectionsList
