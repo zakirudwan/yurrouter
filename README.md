@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.2.0-2F6BFF" alt="version 1.2.0">
+  <img src="https://img.shields.io/badge/version-1.2.1-2F6BFF" alt="version 1.2.1">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="license MIT"></a>
   <a href="https://zakirudwan.github.io/yurrouter/"><img src="https://img.shields.io/badge/docs-yurrouter.github.io-2F6BFF" alt="docs"></a>
   <img src="https://img.shields.io/badge/providers-330-EC4899" alt="330 providers">

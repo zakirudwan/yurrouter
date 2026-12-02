@@ -1,3 +1,8 @@
+# v1.2.1 (2026-12-02)
+
+## Fixes
+- **`yurrouter update`**: new command checks the latest version from the GitHub repo, downloads the release tarball to a temp file, and installs it with `npm install -g <local file>` (works on Termux, whose npm blocks remote tarball URLs). The startup update check now also reads GitHub instead of the npm registry, where YurRouter is not published.
+
 # v1.2.0 (2026-12-02)
 
 ## Features

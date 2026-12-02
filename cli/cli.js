@@ -94,6 +94,14 @@ if (args[0] === "xai" && args[1] === "video") {
 // `yurrouter connect <url>` configures local CLI tools against a remote server, and
 // `yurrouter show` prints what they're currently set to — no local server, no
 // runtime deps. Usable via `npx yurrouter …`.
+if (args[0] === "update") {
+  const { run } = require("./src/cli/commands/update");
+  run(pkg.version)
+    .then((code) => process.exit(code))
+    .catch((err) => { console.error(`❌ ${err?.message || err}`); process.exit(1); });
+  return;
+}
+
 if (args[0] === "connect" || args[0] === "show") {
   const { run } = require(args[0] === "show" ? "./src/cli/commands/show" : "./src/cli/commands/connect");
   run(args.slice(1))
@@ -118,11 +126,9 @@ try { if (trayRuntimeWanted()) ensureTrayRuntime({ silent: true }); } catch {}
 
 // Configuration constants
 const APP_NAME = pkg.name; // Use from package.json
-// YurRouter is not published on npm: updates come from the YurRouter git
-// repo (github.com/zakirudwan/yurrouter), never `npm i -g`. The npm update
-// check below queries the "yurrouter" package, which does not exist, so it
-// always resolves to null and this command is never offered.
-const INSTALL_CMD_LATEST = `git pull && npm run build`;
+// YurRouter is not published on npm: updates come from tarballs in the
+// GitHub repo (github.com/zakirudwan/yurrouter) via `yurrouter update`.
+const INSTALL_CMD_LATEST = `yurrouter update`;
 
 const DEFAULT_PORT = 20129;
 const DEFAULT_HOST = "0.0.0.0";
@@ -190,6 +196,7 @@ Options:
   -v, --version       Show version
 
 Commands:
+  update              Update YurRouter ke versi terbaru dari GitHub
   connect <server-url> Configure Claude Code for a remote yurrouter server
                       (npx yurrouter connect http://host:20129 — no install needed)
   show [tool…]        Show each CLI tool's current yurrouter config and models
@@ -515,25 +522,9 @@ function checkForUpdate() {
       resolve(version);
     };
 
-    const req = https.get(`https://registry.npmjs.org/${pkg.name}/latest`, { timeout: 3000 }, (res) => {
-      let data = "";
-      res.on("data", chunk => data += chunk);
-      res.on("end", () => {
-        try {
-          const latest = JSON.parse(data);
-          if (latest.version && compareVersions(latest.version, pkg.version) > 0) {
-            done(latest.version);
-          } else {
-            done(null);
-          }
-        } catch (e) {
-          done(null);
-        }
-      });
-    });
-
-    req.on("error", () => done(null));
-    req.on("timeout", () => { req.destroy(); done(null); });
+    require("./src/cli/commands/update").fetchLatestVersion()
+      .then((version) => done(compareVersions(version, pkg.version) > 0 ? version : null))
+      .catch(() => done(null));
   });
 }
 
