@@ -18,7 +18,10 @@ import {
   COMBINED_WEB_ITEM,
   VISIBLE_MEDIA_KINDS,
   menuColorVar,
+  SIDEBAR_PRESETS,
+  filterNavByHidden,
 } from "@/shared/navigation";
+import { isEnabled } from "@/lib/yur/featureFlags";
 import { useSidebarStore } from "@/store/sidebarStore";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
 import useSettingsStore from "@/store/settingsStore";
@@ -216,21 +219,29 @@ export default function Sidebar({ onClose }) {
   const toggleUtilitas = useSidebarStore((s) => s.toggleUtilitas);
   const systemOpen = useSidebarStore((s) => s.systemOpen);
   const toggleSystem = useSidebarStore((s) => s.toggleSystem);
+  const preset = useSidebarStore((s) => s.preset);
+  const setPreset = useSidebarStore((s) => s.setPreset);
+  const hiddenHrefs = useSidebarStore((s) => s.hiddenHrefs);
+  // Fase 3: preset hanya berlaku saat flag sidebarPresets nyala; mati =
+  // perilaku lama persis (semua menu tampil).
+  const presetsOn = isEnabled("sidebarPresets");
+  const applyHidden = (items) => (presetsOn ? filterNavByHidden(items, hiddenHrefs) : items);
+  const mediaHidden = presetsOn && hiddenHrefs.includes(MEDIA_PROVIDER_ITEM.href);
   const [searchQuery, setSearchQuery] = useState("");
   const q = searchQuery.trim().toLowerCase();
   const searching = q.length > 0;
   const match = (label) => !searching || String(label || "").toLowerCase().includes(q);
   const visibleNavItems = navItems.filter((it) => match(it.label));
-  const visibleSystemItems = systemItems.filter((it) => match(it.label));
-  const visibleDebugItems = debugItems.filter((it) => it.href !== "/dashboard/translator" || enableTranslator).filter((it) => match(it.label));
+  const visibleSystemItems = applyHidden(systemItems).filter((it) => match(it.label));
+  const visibleDebugItems = applyHidden(debugItems).filter((it) => it.href !== "/dashboard/translator" || enableTranslator).filter((it) => match(it.label));
   const visibleMediaKinds = MEDIA_PROVIDER_KINDS.filter((k) => VISIBLE_MEDIA_KINDS.includes(k.id) && match(k.label));
   const visibleWebItem = match(COMBINED_WEB_ITEM.label);
   const pinnedItems = navItems.filter((it) => pinned.includes(it.href));
   // Item yang disematkan pindah ke seksi "Disematkan" (tidak digandakan di
   // daftar utama); saat mencari, semua yang cocok tetap tampil di grupnya.
   const unpinned = (items) => (searching ? items : items.filter((it) => !pinned.includes(it.href)));
-  const mainNavItems = unpinned(coreNavItems.filter((it) => match(it.label)));
-  const utilitasItems = unpinned(utilitasNavItems.filter((it) => match(it.label)));
+  const mainNavItems = unpinned(applyHidden(coreNavItems).filter((it) => match(it.label)));
+  const utilitasItems = unpinned(applyHidden(utilitasNavItems).filter((it) => match(it.label)));
   const hasSearchResults = visibleNavItems.length > 0 || visibleSystemItems.length > 0 || visibleDebugItems.length > 0 || visibleMediaKinds.length > 0 || visibleWebItem;
   // Item 15: mode rapat berlaku juga di HP — label sembunyi di semua
   // ukuran, drawer menyempit jadi kolom ikon saja.
@@ -390,6 +401,7 @@ export default function Sidebar({ onClose }) {
 
             <Collapsible open={systemOpen || searching}>
             {/* Media Providers accordion */}
+            {!mediaHidden && (<>
             <button
               onClick={() => setMediaOpen((v) => !v)}
               title={MEDIA_PROVIDER_ITEM.label}
@@ -442,6 +454,7 @@ export default function Sidebar({ onClose }) {
                 )}
               </div>
             )}
+            </>)}
 
             {visibleSystemItems.map((item) => (
               <NavRow key={item.href} item={item} active={isActive(item.href)} onClose={onClose} pinned={pinned.includes(item.href)} onTogglePin={togglePin} labelClass={labelClass} showPin={!compact} compact={compact} />
@@ -459,6 +472,25 @@ export default function Sidebar({ onClose }) {
             </Collapsible>
           </div>
         </nav>
+
+        {/* Fase 3: preset visibilitas sidebar (flag sidebarPresets) */}
+        {presetsOn && !compact && (
+          <div className="shrink-0 px-4 pb-2">
+            <label className="mb-1 block text-[11px] font-medium text-text-muted" htmlFor="yur-sidebar-preset">
+              Tampilan menu
+            </label>
+            <select
+              id="yur-sidebar-preset"
+              value={preset}
+              onChange={(e) => setPreset(e.target.value)}
+              className="w-full cursor-pointer rounded-[10px] border border-border bg-surface-2 px-2 py-1.5 text-[13px] text-text-main outline-none"
+            >
+              {SIDEBAR_PRESETS.map((p) => (
+                <option key={p.id} value={p.id} title={p.hint}>{p.label}</option>
+              ))}
+            </select>
+          </div>
+        )}
 
         {/* Mode rapat (item 26) */}
         <div className={cn("shrink-0 px-4 pb-2", compact && "px-2")}>

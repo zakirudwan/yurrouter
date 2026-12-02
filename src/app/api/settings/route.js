@@ -18,7 +18,11 @@ const PROTECTED_SETTING_KEYS = ["password", "mitmSudoEncrypted"];
 export async function GET() {
   try {
     const settings = await getSettings();
-    const { password, oidcClientSecret, webhookSecret, ...safeSettings } = settings;
+    const { password, oidcClientSecret, webhookSecret, alertTargets, ...safeSettings } = settings;
+    // Fase 3: token bot/secret target alert tidak pernah keluar API.
+    safeSettings.alertTargets = Array.isArray(alertTargets)
+      ? alertTargets.map((t) => { const { botToken, secret, ...rest } = t || {}; return { ...rest, botTokenConfigured: !!botToken, secretConfigured: !!secret }; })
+      : [];
     safeSettings.oidcConfigured = !!(safeSettings.oidcIssuerUrl && safeSettings.oidcClientId && oidcClientSecret);
     safeSettings.webhookSecretConfigured = !!webhookSecret;
     
@@ -111,6 +115,12 @@ export async function PATCH(request) {
         ? [...new Set(body.webhookEvents.filter((e) => WEBHOOK_EVENTS.includes(e)))]
         : [];
     }
+    if (Object.prototype.hasOwnProperty.call(body, "alertTargets")) {
+      const { normalizeAlertTarget } = await import("@/lib/yur/alerts.js");
+      body.alertTargets = Array.isArray(body.alertTargets)
+        ? body.alertTargets.map((t) => normalizeAlertTarget(t)).filter(Boolean).slice(0, 20)
+        : [];
+    }
     if (Object.prototype.hasOwnProperty.call(body, "webhookSecret")) {
       body.webhookSecret = String(body.webhookSecret || "");
     }
@@ -177,7 +187,11 @@ export async function PATCH(request) {
         .catch((error) => console.warn("[AutoPing] settings update failed:", error.message));
     }
 
-    const { password, oidcClientSecret, webhookSecret, ...safeSettings } = settings;
+    const { password, oidcClientSecret, webhookSecret, alertTargets, ...safeSettings } = settings;
+    // Fase 3: token bot/secret target alert tidak pernah keluar API.
+    safeSettings.alertTargets = Array.isArray(alertTargets)
+      ? alertTargets.map((t) => { const { botToken, secret, ...rest } = t || {}; return { ...rest, botTokenConfigured: !!botToken, secretConfigured: !!secret }; })
+      : [];
     safeSettings.oidcConfigured = !!(safeSettings.oidcIssuerUrl && safeSettings.oidcClientId && oidcClientSecret);
     safeSettings.webhookSecretConfigured = !!webhookSecret;
     return NextResponse.json(safeSettings, { headers: SETTINGS_RESPONSE_HEADERS });

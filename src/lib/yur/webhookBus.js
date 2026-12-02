@@ -14,6 +14,7 @@
 
 import { getSettings } from "@/lib/db/index.js";
 import { enqueueWebhookDelivery } from "./webhookDispatch.js";
+import { alertTargetsFromSettings, dispatchAlerts } from "./alerts.js";
 
 /** Semua event yang bisa dikirim webhook. */
 export const WEBHOOK_EVENTS = [
@@ -77,7 +78,19 @@ export async function emitYurEvent(eventInput, opts = {}) {
   try {
     const payload = buildWebhookEvent(eventInput);
     const settings = opts.settings ?? (await getSettings().catch(() => null));
-    if (!settings || settings.webhookEnabled !== true) return { sent: false, reason: "disabled" };
+    if (!settings) return { sent: false, reason: "disabled" };
+    // Fase 3: alert multi-target (flag telegramAlerts) jalan independen
+    // dari webhook generik lama. Target legacy TIDAK diikutkan di sini
+    // supaya tidak dobel kirim — jalur lama di bawah yang mengurusnya.
+    const alertTargets = alertTargetsFromSettings({ ...settings, webhookEnabled: false });
+    if (alertTargets.length) {
+      dispatchAlerts(payload, alertTargets).catch(() => {});
+    }
+    if (settings.webhookEnabled !== true) {
+      return alertTargets.length
+        ? { sent: true, reason: "alerts-only" }
+        : { sent: false, reason: "disabled" };
+    }
     const url = String(settings.webhookUrl || "").trim();
     if (!url) return { sent: false, reason: "no-url" };
     if (!isEventSubscribed(payload.event, settings.webhookEvents)) return { sent: false, reason: "unsubscribed" };

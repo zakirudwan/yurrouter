@@ -57,6 +57,7 @@ export const SYSTEM_ITEMS = [
 ];
 
 export const DEBUG_ITEMS = [
+  { href: "/dashboard/security-log", label: "Log Keamanan", icon: "shield_lock", colorToken: "console", group: "system" },
   { href: "/dashboard/console-log", label: "Console Log", icon: "terminal", colorToken: "console", group: "system" },
   { href: "/dashboard/translator", label: "Translator", icon: "translate", colorToken: "console", group: "system" },
 ];
@@ -168,4 +169,76 @@ export function filterCommandItems(query, items) {
 export function togglePin(pins, href) {
   const list = Array.isArray(pins) ? pins : [];
   return list.includes(href) ? list.filter((h) => h !== href) : [...list, href];
+}
+
+// ─── Fase 3 (kandidat 14): preset visibilitas sidebar ────────────────────
+// Port perilaku 9RouterX web/src/lib/nav.ts NAV_PRESETS (MIT), dipetakan
+// ke href YurRouter. Preset hanya mengisi daftar sembunyi; Settings tidak
+// pernah disembunyikan (panel preset hidup di sidebar dekat Settings).
+// Digate flag sidebarPresets di UI; logika di sini murni.
+
+export const ALWAYS_VISIBLE_HREFS = ["/dashboard/profile"];
+
+// Menu yang disembunyikan bawaan preset Default (permukaan lanjutan).
+export const DEFAULT_HIDDEN_HREFS = ["/dashboard/security-log", "/dashboard/translator"];
+
+const ALL_NAV_HREFS = [
+  ...NAV_ITEMS.map((i) => i.href),
+  MEDIA_PROVIDER_ITEM.href,
+  ...SYSTEM_ITEMS.map((i) => i.href),
+  ...DEBUG_ITEMS.map((i) => i.href),
+  SETTINGS_ITEM.href,
+];
+
+export const SIDEBAR_PRESETS = [
+  {
+    id: "default",
+    label: "Default",
+    hint: "Log Keamanan & Translator tersembunyi, sisanya tampil",
+    visible: ALL_NAV_HREFS.filter((h) => !DEFAULT_HIDDEN_HREFS.includes(h)),
+  },
+  {
+    id: "advanced",
+    label: "Advanced",
+    hint: "Semua menu tampil",
+    visible: [...ALL_NAV_HREFS],
+  },
+  {
+    id: "simple",
+    label: "Simple",
+    hint: "Tanpa media, CLI, Skills, dan alat debug",
+    visible: ALL_NAV_HREFS.filter(
+      (h) => !["/dashboard/media-providers", "/dashboard/cli-tools", "/dashboard/skills",
+        "/dashboard/console-log", "/dashboard/translator", "/dashboard/security-log"].includes(h)
+    ),
+  },
+  {
+    id: "super-lite",
+    label: "Super Lite",
+    hint: "Endpoint & Key, Providers, Combo, Usage, Settings",
+    visible: ["/dashboard/endpoint", "/dashboard/providers", "/dashboard/combos",
+      "/dashboard/usage", "/dashboard/profile"],
+  },
+];
+
+/** Daftar href tersembunyi untuk satu preset (urutan render). */
+export function sidebarPresetHidden(presetId) {
+  const preset = SIDEBAR_PRESETS.find((p) => p.id === presetId) || SIDEBAR_PRESETS[0];
+  return ALL_NAV_HREFS.filter((h) => !preset.visible.includes(h) && !ALWAYS_VISIBLE_HREFS.includes(h));
+}
+
+/** Preset yang cocok dengan daftar sembunyi, atau "custom". */
+export function activeSidebarPreset(hidden) {
+  const ids = Array.isArray(hidden) ? hidden.filter((h) => ALL_NAV_HREFS.includes(h)) : [];
+  for (const preset of SIDEBAR_PRESETS) {
+    const want = sidebarPresetHidden(preset.id);
+    if (ids.length === want.length && want.every((h) => ids.includes(h))) return preset.id;
+  }
+  return "custom";
+}
+
+/** Saring item nav menurut daftar sembunyi (Settings selalu lolos). */
+export function filterNavByHidden(items, hidden) {
+  const set = new Set(Array.isArray(hidden) ? hidden : []);
+  return (items || []).filter((i) => ALWAYS_VISIBLE_HREFS.includes(i.href) || !set.has(i.href));
 }

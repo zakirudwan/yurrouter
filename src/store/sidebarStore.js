@@ -8,12 +8,14 @@
 "use client";
 
 import { create } from "zustand";
-import { togglePin } from "@/shared/navigation";
+import { togglePin, sidebarPresetHidden } from "@/shared/navigation";
 
 const PINS_KEY = "yur-sidebar-pins";
 const COMPACT_KEY = "yur-sidebar-compact";
 const UTILITAS_KEY = "yur-sidebar-utilitas-open";
 const SYSTEM_KEY = "yur-sidebar-system-open";
+const PRESET_KEY = "yur-sidebar-preset";
+const HIDDEN_KEY = "yur-sidebar-hidden";
 
 function readPins() {
   try {
@@ -49,12 +51,31 @@ function writeFlag(key, value) {
   } catch { /* penyimpanan gagal = non-fatal */ }
 }
 
+function readPreset() {
+  try {
+    const v = globalThis.localStorage.getItem(PRESET_KEY);
+    return ["default", "advanced", "simple", "super-lite"].includes(v) ? v : "default";
+  } catch { return "default"; }
+}
+
+function readHidden() {
+  try {
+    const raw = globalThis.localStorage.getItem(HIDDEN_KEY);
+    if (raw == null) return sidebarPresetHidden(readPreset());
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((h) => typeof h === "string") : sidebarPresetHidden("default");
+  } catch { return sidebarPresetHidden("default"); }
+}
+
 export const useSidebarStore = create((set, get) => ({
   pinned: typeof window === "undefined" ? [] : readPins(),
   compact: typeof window === "undefined" ? false : readCompact(),
   utilitasOpen: typeof window === "undefined" ? true : readGroupOpen(UTILITAS_KEY),
   systemOpen: typeof window === "undefined" ? true : readGroupOpen(SYSTEM_KEY),
   paletteOpen: false,
+  // Fase 3: preset visibilitas (flag sidebarPresets di UI).
+  preset: typeof window === "undefined" ? "default" : readPreset(),
+  hiddenHrefs: typeof window === "undefined" ? sidebarPresetHidden("default") : readHidden(),
 
   togglePin: (href) => {
     const next = togglePin(get().pinned, href);
@@ -84,6 +105,15 @@ export const useSidebarStore = create((set, get) => ({
     set({ systemOpen: !!open });
   },
   toggleSystem: () => get().setSystemOpen(!get().systemOpen),
+
+  setPreset: (preset) => {
+    const hiddenHrefs = sidebarPresetHidden(preset);
+    try {
+      globalThis.localStorage.setItem(PRESET_KEY, preset);
+      globalThis.localStorage.setItem(HIDDEN_KEY, JSON.stringify(hiddenHrefs));
+    } catch { /* non-fatal */ }
+    set({ preset, hiddenHrefs });
+  },
 
   setPaletteOpen: (open) => set({ paletteOpen: !!open }),
   togglePalette: () => set((s) => ({ paletteOpen: !s.paletteOpen })),
