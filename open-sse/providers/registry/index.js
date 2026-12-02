@@ -401,6 +401,16 @@ import p447 from "./korouter.js";
 import p448 from "./lyrouter.js";
 import p449 from "./gptproto.js";
 import p450 from "./openpaths.js";
+import p451 from "./blackbox-web.js";
+import p452 from "./claude-web.js";
+import p453 from "./copilot-web.js";
+import p454 from "./huggingchat.js";
+import p455 from "./kimi-web.js";
+import p456 from "./lmarena.js";
+import p457 from "./muse-spark-web.js";
+import p458 from "./notion-web.js";
+import p459 from "./t3-web.js";
+import p460 from "./zai-web.js";
 export default [
   p0,
   p1,
@@ -803,4 +813,14 @@ export default [
   p448,
   p449,
   p450,
+  p451,
+  p452,
+  p453,
+  p454,
+  p455,
+  p456,
+  p457,
+  p458,
+  p459,
+  p460,
 ];

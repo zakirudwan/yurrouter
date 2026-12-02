@@ -85,27 +85,17 @@
     },
     "e_web_only_cookie_skipped": {
       "providers": [
-        "blackbox-web",
-        "claude-web",
         "conol-web",
-        "copilot-web",
         "copilot-m365-web",
         "doubao-web",
-        "huggingchat",
-        "kimi-web",
-        "lmarena",
         "hyperagent",
-        "muse-spark-web",
-        "notion-web",
         "notrack-web",
         "tencent-aistudio-web",
-        "t3-web",
         "yuanbao-web",
-        "zai-web",
         "duckduckgo-web",
         "adapta-web"
       ],
-      "reason": "Web-only / cookie session provider — executor khusus per provider belum diport (grok-web/perplexity-web punya executor sendiri; registry saja tidak cukup). Termasuk yang bentuknya chat/completions (copilot-web, yuanbao-web, notion-web, zai-web): wire custom upstream belum diport, jangan daftarkan seolah jalan. uc SUDAH ter-cover uc-web (alias uc) — dikeluarkan dari pending Fase 2 item 18."
+      "reason": "Sisa web-only / cookie session provider yang belum diport sama sekali. Fase 3: 10 provider (blackbox-web, claude-web, copilot-web, huggingchat, kimi-web, lmarena, muse-spark-web, notion-web, t3-web, zai-web) DIPORT sebagai registry entry saja (category webCookie, karantina BELUM DIVERIFIKASI, tosAvoid, authHint menyatakan executor belum ada; flag webCookie default OFF) — executor khusus per provider tetap jalur lain, lane belum bisa dipakai. Sisanya tetap pending karena executor khusus belum diport. uc SUDAH ter-cover uc-web (alias uc)."
     },
     "freellmapi_remaining_platforms": {
       "platforms": {
@@ -389,5 +379,17 @@
       "openpaths"
     ],
     "note": "Semua BELUM DIVERIFIKASI (quarantine) di komentar file + origin sumber; belum probe liveness. freepi/sail: OAuth/polling upstream tidak diport. Local: port default saja, tanpa override host per-koneksi."
-  }
+  },
+  "ported_fase3_provider": [
+    "blackbox-web",
+    "claude-web",
+    "copilot-web",
+    "huggingchat",
+    "kimi-web",
+    "lmarena",
+    "muse-spark-web",
+    "notion-web",
+    "t3-web",
+    "zai-web"
+  ]
 }
