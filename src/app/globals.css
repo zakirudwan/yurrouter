@@ -668,3 +668,104 @@ button:disabled,
   border-top: 1px solid var(--color-border);
   margin: 1.5rem 0;
 }
+
+/* ============================================================
+   Design token Fase 0 (2 Des 2026) — token saja, belum dipakai
+   komponen mana pun, jadi tampilan tidak berubah. Fase polish
+   visual per halaman memakai token ini: warna soft per menu
+   (ikon + fill -soft), spacing, radius, durasi animasi smooth.
+   ============================================================ */
+:root {
+  /* Warna soft per menu — satu rona per area, selaras palet sweet
+     yang sudah ada (mint=providers, peach=usage, lavender=scan,
+     pink=tokensaver/savings, butter=settings). */
+  --yr-menu-endpoint: #7FA8FF;
+  --yr-menu-endpoint-soft: rgba(127, 168, 255, 0.16);
+  --yr-menu-providers: #7ED3A6;
+  --yr-menu-providers-soft: rgba(126, 211, 166, 0.16);
+  --yr-menu-combo: #B79CED;
+  --yr-menu-combo-soft: rgba(183, 156, 237, 0.16);
+  --yr-menu-usage: #FFB59E;
+  --yr-menu-usage-soft: rgba(255, 181, 158, 0.16);
+  --yr-menu-quota: #F2C14E;
+  --yr-menu-quota-soft: rgba(242, 193, 78, 0.16);
+  --yr-menu-freepool: #6FD3C9;
+  --yr-menu-freepool-soft: rgba(111, 211, 201, 0.16);
+  --yr-menu-chat: #8ECDF0;
+  --yr-menu-chat-soft: rgba(142, 205, 240, 0.16);
+  --yr-menu-scan: #C4B5FD;
+  --yr-menu-scan-soft: rgba(196, 181, 253, 0.16);
+  --yr-menu-routing: #F49AC1;
+  --yr-menu-routing-soft: rgba(244, 154, 193, 0.16);
+  --yr-menu-tokensaver: #FFA8C5;
+  --yr-menu-tokensaver-soft: rgba(255, 168, 197, 0.16);
+  --yr-menu-cli: #A8C686;
+  --yr-menu-cli-soft: rgba(168, 198, 134, 0.16);
+  --yr-menu-media: #E8A2D8;
+  --yr-menu-media-soft: rgba(232, 162, 216, 0.16);
+  --yr-menu-proxy: #94B8D8;
+  --yr-menu-proxy-soft: rgba(148, 184, 216, 0.16);
+  --yr-menu-skills: #D9B380;
+  --yr-menu-skills-soft: rgba(217, 179, 128, 0.16);
+  --yr-menu-console: #9AA5B1;
+  --yr-menu-console-soft: rgba(154, 165, 177, 0.16);
+  --yr-menu-settings: #FFD166;
+  --yr-menu-settings-soft: rgba(255, 209, 102, 0.16);
+  --yr-menu-utilitas: #B8A9E8;
+  --yr-menu-utilitas-soft: rgba(184, 169, 232, 0.16);
+
+  /* Spacing */
+  --yr-space-1: 0.25rem;
+  --yr-space-2: 0.5rem;
+  --yr-space-3: 0.75rem;
+  --yr-space-4: 1rem;
+  --yr-space-5: 1.25rem;
+  --yr-space-6: 1.5rem;
+  --yr-space-8: 2rem;
+
+  /* Radius (md/lg selaras --radius-brand / --radius-brand-lg) */
+  --yr-radius-sm: 6px;
+  --yr-radius-md: 10px;
+  --yr-radius-lg: 14px;
+  --yr-radius-xl: 18px;
+  --yr-radius-pill: 999px;
+
+  /* Animasi smooth: transisi/pergeseran UI memakai durasi + easing
+     ini, bukan nilai acak per komponen. */
+  --yr-anim-fast: 120ms;
+  --yr-anim-base: 200ms;
+  --yr-anim-slow: 320ms;
+  --yr-ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --yr-ease-out: cubic-bezier(0, 0, 0.2, 1);
+  --yr-ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* Fill -soft sedikit lebih pekat di dark, sama seperti sweet palette. */
+.dark {
+  --yr-menu-endpoint-soft: rgba(127, 168, 255, 0.18);
+  --yr-menu-providers-soft: rgba(126, 211, 166, 0.18);
+  --yr-menu-combo-soft: rgba(183, 156, 237, 0.18);
+  --yr-menu-usage-soft: rgba(255, 181, 158, 0.18);
+  --yr-menu-quota-soft: rgba(242, 193, 78, 0.18);
+  --yr-menu-freepool-soft: rgba(111, 211, 201, 0.18);
+  --yr-menu-chat-soft: rgba(142, 205, 240, 0.18);
+  --yr-menu-scan-soft: rgba(196, 181, 253, 0.18);
+  --yr-menu-routing-soft: rgba(244, 154, 193, 0.18);
+  --yr-menu-tokensaver-soft: rgba(255, 168, 197, 0.18);
+  --yr-menu-cli-soft: rgba(168, 198, 134, 0.18);
+  --yr-menu-media-soft: rgba(232, 162, 216, 0.18);
+  --yr-menu-proxy-soft: rgba(148, 184, 216, 0.18);
+  --yr-menu-skills-soft: rgba(217, 179, 128, 0.18);
+  --yr-menu-console-soft: rgba(154, 165, 177, 0.18);
+  --yr-menu-settings-soft: rgba(255, 209, 102, 0.18);
+  --yr-menu-utilitas-soft: rgba(184, 169, 232, 0.18);
+}
+
+/* Hormati preferensi gerak: animasi berbasis token jadi instan. */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --yr-anim-fast: 0ms;
+    --yr-anim-base: 0ms;
+    --yr-anim-slow: 0ms;
+  }
+}

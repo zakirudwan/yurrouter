@@ -1,0 +1,33 @@
+YurRouter
+=========
+
+YurRouter is a fork of 9Router, extended with features and provider
+catalog entries adopted and adapted from OmniRoute and 9RouterX.
+All upstream projects below are MIT licensed; their copyright and
+permission notices are retained in the license files named here, as
+those licenses require.
+
+1. 9Router (upstream foundation)
+   Copyright (c) 2024-2026 decolua and contributors
+   License: MIT — see LICENSE in this repository.
+
+2. OmniRoute (adopted/adapted features, provider catalog, and
+   dashboard layout/system, e.g. the Providers page and provider
+   detail page)
+   Copyright (c) 2026 Cheaper Inference - Created by Diego Souza
+   https://github.com/diegosouzapw
+   License: MIT — see LICENSE-OMNIROUTE in this repository.
+
+3. 9RouterX (features and provider catalog entries ported from
+   9RouterX, itself a fork of 9router-go with additional features
+   ported from serenhope/9router and OmniRoute)
+   Copyright (c) 2024-2026 decolua and contributors
+   Copyright (c) 2026 Luqmanul Hakim
+   Copyright (c) 2026 diegosouzapw — OmniRoute (cheaper-inference)
+   Copyright (c) 2026 Muhammad Dian (yanstd888) — 9RouterX and all modifications
+   License: MIT — see LICENSE-9ROUTERX in this repository.
+
+YurRouter's own additions (smart/colorful routing, Token Rotate,
+masking scan, free pool, and other YurRouter-specific features) are
+distributed under the same MIT terms as the upstream foundation in
+LICENSE, unless a file states otherwise.
