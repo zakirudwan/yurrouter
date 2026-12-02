@@ -1,5 +1,9 @@
 "use client";
 
+// Provider detail page adapted from OmniRoute's provider-detail
+// composition (MIT License, Copyright (c) 2026 Cheaper Inference -
+// Diego Souza; see LICENSE-OMNIROUTE), wired to YurRouter systems.
+
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
@@ -15,7 +19,6 @@ import { translate } from "@/i18n/runtime";
 import { fetchSuggestedModels } from "@/shared/utils/providerModelsFetcher";
 import { applyQoderModelNames, getProviderCustomModelRows } from "@/shared/utils/providerCustomModels";
 import ModelGridCard from "./ModelGridCard";
-import PassthroughModelsSection from "./PassthroughModelsSection";
 import CompatibleModelsSection from "./CompatibleModelsSection";
 import ConnectionRow from "./ConnectionRow";
 import AddApiKeyModal from "./AddApiKeyModal";
@@ -160,10 +163,27 @@ export default function ProviderDetailPage() {
   // Fase B item 17 — jeda percobaan setelah rate limit (detik), disimpan
   // di providerStrategies[providerId].retryDelayMs. Default 2 (mengikuti
   // BACKOFF_CONFIG.base server-side).
-  const [retryDelaySec, setRetryDelaySec] = useState("2");
+  const [retryDelaySec, setRetryDelaySec] = useState("auto");
   // Fase B item 17 — filter grid model (teks + visibilitas).
   const [modelQuery, setModelQuery] = useState("");
   const [modelVisibility, setModelVisibility] = useState("all");
+  const [accountSearch, setAccountSearch] = useState("");
+  const [providerProxyPoolId, setProviderProxyPoolId] = useState("__none__");
+  const [providerProxyRotate, setProviderProxyRotate] = useState("none");
+  const [showProviderProxyModal, setShowProviderProxyModal] = useState(false);
+  const [proxyAssignmentsBusy, setProxyAssignmentsBusy] = useState(false);
+  const [modelSyncSettings, setModelSyncSettings] = useState({});
+  const [modelSyncBusy, setModelSyncBusy] = useState(false);
+  const [modelSyncMessage, setModelSyncMessage] = useState("");
+  const [modelPriceFilter, setModelPriceFilter] = useState("all");
+  const [modelFreeFirst, setModelFreeFirst] = useState(false);
+  const [pricingByModelId, setPricingByModelId] = useState({});
+  const [persistedModelTests, setPersistedModelTests] = useState({});
+  const [modelAvailability, setModelAvailability] = useState([]);
+  const [testingAllModels, setTestingAllModels] = useState(false);
+  const [testAllProgress, setTestAllProgress] = useState(null);
+  const [modelSettingsTarget, setModelSettingsTarget] = useState(null);
+  const autoFetchDoneRef = useRef(false);
   const { copied, copy } = useCopyToClipboard();
 
   const AG_RISK_STORAGE_KEY = "ag_risk_confirmed";
@@ -325,8 +345,8 @@ export default function ProviderDetailPage() {
   const handleDisableAll = async (ids) => {
     if (!ids.length) return;
     setConfirmState({
-      title: "Disable All Models",
-      message: `Disable all ${ids.length} model(s)?`,
+      title: "Hide all",
+      message: `Hide all ${ids.length} model(s)?`,
       onConfirm: async () => {
         setConfirmState(null);
         try {
@@ -391,7 +411,7 @@ export default function ProviderDetailPage() {
       const [connectionsRes, nodesRes, proxyPoolsRes, settingsRes] = await Promise.all([
         fetch("/api/providers", { cache: "no-store" }),
         fetch("/api/provider-nodes", { cache: "no-store" }),
-        fetch("/api/proxy-pools?isActive=true", { cache: "no-store" }),
+        fetch("/api/proxy-pools", { cache: "no-store" }),
         fetch("/api/settings", { cache: "no-store" }),
       ]);
       const connectionsData = await connectionsRes.json();
@@ -410,7 +430,10 @@ export default function ProviderDetailPage() {
       setProviderStrategy(override.fallbackStrategy || null);
       setProviderStickyLimit(override.stickyRoundRobinLimit != null ? String(override.stickyRoundRobinLimit) : "1");
       // Fase B item 17 — retry delay (ms → detik; default 2).
-      setRetryDelaySec(override.retryDelayMs != null ? String(Math.round(Number(override.retryDelayMs) / 1000) || 2) : "2");
+      setRetryDelaySec(override.retryDelayMs != null ? String(Math.round(Number(override.retryDelayMs) / 1000) || 2) : "auto");
+      setProviderProxyPoolId(override.proxyPoolId || "__none__");
+      setProviderProxyRotate(override.rotateStrategy || "none");
+      setModelSyncSettings((settingsData.providerModelSync || {})[providerId] || {});
       // Load per-provider thinking config
       const thinkingCfg = (settingsData.providerThinking || {})[providerId] || {};
       setThinkingMode(thinkingCfg.mode || "auto");
@@ -467,16 +490,21 @@ export default function ProviderDetailPage() {
       const current = settingsData.providerStrategies || {};
       const existing = current[providerId] || {};
 
-      // Build override: null strategy means remove override, use global
-      const override = {};
+      // Preserve sibling keys (proxyPoolId, rotateStrategy, ...) that
+      // other cards own. Null strategy means use the global strategy.
+      const override = { ...existing };
       if (strategy) override.fallbackStrategy = strategy;
+      else delete override.fallbackStrategy;
       if (strategy === "round-robin" && stickyLimit !== "") {
         override.stickyRoundRobinLimit = Number(stickyLimit) || 3;
+      } else if (strategy !== "round-robin") {
+        delete override.stickyRoundRobinLimit;
       }
-      // Fase B item 17 — retry delay (ms). Preserved across strategy
-      // saves when the caller doesn't pass a new value.
+      // Retry pause: undefined preserves, null means Automatic
+      // (server default backoff; provider reset times still win).
       const delay = retryDelayMs !== undefined ? retryDelayMs : existing.retryDelayMs;
       if (delay != null) override.retryDelayMs = delay;
+      else delete override.retryDelayMs;
 
       const updated = { ...current };
       if (Object.keys(override).length === 0) {
@@ -495,13 +523,17 @@ export default function ProviderDetailPage() {
     }
   };
 
-  // Fase B item 17 — jeda percobaan setelah rate limit (detik, 1–300).
+  // Fase B item 17 — jeda percobaan setelah rate limit (detik, 1–3600).
   // Disimpan sebagai ms di providerStrategies; dipakai server sebagai base
   // exponential backoff di markAccountUnavailable (src/sse/services/auth.js).
   const handleRetryDelayChange = (value) => {
     setRetryDelaySec(value);
+    if (value === "auto") {
+      saveProviderStrategy(providerStrategy, providerStickyLimit, null);
+      return;
+    }
     const sec = Number(value);
-    if (!Number.isFinite(sec) || sec < 1 || sec > 300) return;
+    if (!Number.isFinite(sec) || sec < 1 || sec > 3600) return;
     saveProviderStrategy(providerStrategy, providerStickyLimit, Math.round(sec) * 1000);
   };
 
@@ -618,6 +650,60 @@ export default function ProviderDetailPage() {
 
     return () => { cancelled = true; };
   }, [providerId, connections]);
+
+
+  useEffect(() => {
+    if (autoFetchDoneRef.current) return;
+    if (modelSyncSettings.autoFetch !== true) return;
+    if (!connections.some((conn) => conn.isActive !== false)) return;
+    autoFetchDoneRef.current = true;
+    runModelSync({ silent: true });
+  }, [modelSyncSettings.autoFetch, connections, runModelSync]);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch(`/api/models/test?providerAlias=${encodeURIComponent(providerStorageAlias)}`, { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : { results: {} }))
+      .then((data) => {
+        if (!cancelled) setPersistedModelTests(data.results || {});
+      })
+      .catch(() => {});
+    fetch("/api/models/availability", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : {}))
+      .then((data) => {
+        if (cancelled) return;
+        const list = Array.isArray(data)
+          ? data
+          : data.availability || data.models || data.cooldowns || [];
+        setModelAvailability(Array.isArray(list) ? list : []);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [providerStorageAlias]);
+
+
+  const pricingModelIdsKey = [
+    ...models.map((m) => m.id),
+    ...customModels
+      .filter((entry) => entry.providerAlias === providerStorageAlias)
+      .map((entry) => entry.id),
+  ].join("\u0001");
+  useEffect(() => {
+    const ids = pricingModelIdsKey ? pricingModelIdsKey.split("\u0001").filter(Boolean) : [];
+    if (ids.length === 0) return;
+    let cancelled = false;
+    fetch("/api/models/pricing-summary", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ providerId, providerAlias: providerStorageAlias, models: ids }),
+    })
+      .then((res) => (res.ok ? res.json() : { pricing: {} }))
+      .then((data) => {
+        if (!cancelled) setPricingByModelId(data.pricing || {});
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [pricingModelIdsKey, providerId, providerStorageAlias]);
 
   // Fetch suggested models from provider's public API (if configured)
   useEffect(() => {
@@ -929,9 +1015,16 @@ export default function ProviderDetailPage() {
     return counts;
   }, [connections]);
 
+  const accountSearchText = accountSearch.trim().toLowerCase();
   const filteredConnections = connections
     .map((conn, index) => ({ conn, index }))
-    .filter(({ conn }) => connectionFilter === "all" || getConnectionFilterBucket(conn) === connectionFilter);
+    .filter(({ conn }) => connectionFilter === "all" || getConnectionFilterBucket(conn) === connectionFilter)
+    .filter(({ conn }) =>
+      !accountSearchText ||
+      [conn.name, conn.email, conn.displayName, conn.id]
+        .filter(Boolean)
+        .some((value) => String(value).toLowerCase().includes(accountSearchText))
+    );
 
   // Fase B item 17 — Pesan uji per akun (POST /api/providers/[id]/test,
   // mekanisme yang sama dengan uji satu-per-satu).
@@ -974,29 +1067,48 @@ export default function ProviderDetailPage() {
   const handleSyncConnection = async (connectionId) => {
     setConnectionSyncResults((prev) => ({ ...prev, [connectionId]: { state: "syncing" } }));
     try {
-      const res = await fetch(`/api/providers/${connectionId}/models`, { cache: "no-store" });
+      const res = await fetch("/api/providers/model-sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ providerId, connectionId, action: "sync" }),
+      });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        if (/does not support models listing/i.test(String(data.error || ""))) {
+        if (/does not support models listing|No models returned/i.test(String(data.error || ""))) {
+          const at = new Date().toISOString();
+          await fetch(`/api/providers/${connectionId}`, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ providerSpecificData: { syncedModelsAt: at } }),
+          }).catch(() => {});
           setConnectionSyncResults((prev) => ({
             ...prev,
-            [connectionId]: { state: "ok", label: `Daftar statis · ${staticModels.length} model` },
+            [connectionId]: { state: "ok", label: `Static list · ${staticModels.length} models`, at },
           }));
           await fetchConnections();
           return;
         }
-        throw new Error(data.error || "Sync gagal");
+        throw new Error(data.error || "Sync failed");
       }
-      const count = Array.isArray(data.models) ? data.models.length : 0;
+      const at = data.syncedAt || new Date().toISOString();
+      await fetch(`/api/providers/${connectionId}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ providerSpecificData: { syncedModelsAt: at } }),
+      }).catch(() => {});
       setConnectionSyncResults((prev) => ({
         ...prev,
-        [connectionId]: { state: "ok", label: `Tersinkron · ${count} model` },
+        [connectionId]: {
+          state: "ok",
+          label: `Synced · ${(data.imported || 0) + (data.updated || 0)} models`,
+          at,
+        },
       }));
-      await fetchConnections();
+      await Promise.all([fetchConnections(), fetchCustomModels()]);
     } catch (error) {
       setConnectionSyncResults((prev) => ({
         ...prev,
-        [connectionId]: { state: "error", label: "Sync gagal", error: error.message || "Sync gagal" },
+        [connectionId]: { state: "error", label: "Sync failed", error: error.message || "Sync failed" },
       }));
     }
   };
@@ -1011,7 +1123,12 @@ export default function ProviderDetailPage() {
       if (!res.ok) throw new Error(data.error || "Kuota tidak tersedia");
       setQuotaById((prev) => ({
         ...prev,
-        [connectionId]: { state: "ok", summary: summarizeQuotaUsage(data) },
+        [connectionId]: {
+          state: "ok",
+          summary: summarizeQuotaUsage(data),
+          data,
+          fetchedAt: new Date().toISOString(),
+        },
       }));
     } catch (error) {
       setQuotaById((prev) => ({
@@ -1019,6 +1136,153 @@ export default function ProviderDetailPage() {
         [connectionId]: { state: "error", error: error.message || "Kuota tidak tersedia" },
       }));
     }
+  };
+
+  const handleProxyAssignments = async (mode) => {
+    if (proxyAssignmentsBusy || connections.length === 0) return;
+    const targets = selectedConnectionIds.length > 0 ? selectedConnectionIds : connections.map((c) => c.id);
+    if (mode === "distribute" && proxyPools.filter((pool) => pool.isActive === true).length === 0) {
+      alert(translate("No active proxy pools available."));
+      return;
+    }
+    setProxyAssignmentsBusy(true);
+    try {
+      const res = await fetch("/api/providers/proxy-assignments", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ providerId, connectionIds: targets, mode }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Proxy update failed");
+      await fetchConnections();
+      alert(
+        mode === "distribute"
+          ? `${translate("Proxies distributed to")} ${data.success} ${translate("account(s)")}`
+          : `${translate("Account proxies removed from")} ${data.success} ${translate("account(s)")}`
+      );
+    } catch (error) {
+      alert(error.message || "Proxy update failed");
+    } finally {
+      setProxyAssignmentsBusy(false);
+    }
+  };
+
+  const handleSaveProviderProxy = async () => {
+    try {
+      const settingsRes = await fetch("/api/settings", { cache: "no-store" });
+      const settingsData = settingsRes.ok ? await settingsRes.json() : {};
+      const current = settingsData.providerStrategies || {};
+      const override = { ...(current[providerId] || {}) };
+      if (providerProxyPoolId === "__none__") delete override.proxyPoolId;
+      else override.proxyPoolId = providerProxyPoolId;
+      if (providerProxyRotate === "none") delete override.rotateStrategy;
+      else override.rotateStrategy = providerProxyRotate;
+      const updated = { ...current };
+      if (Object.keys(override).length === 0) delete updated[providerId];
+      else updated[providerId] = override;
+      const res = await fetch("/api/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ providerStrategies: updated }),
+      });
+      if (!res.ok) throw new Error("Failed to save provider proxy");
+      setShowProviderProxyModal(false);
+    } catch (error) {
+      alert(error.message || "Failed to save provider proxy");
+    }
+  };
+
+  const handleToggleProtection = async (connection, enabled) => {
+    try {
+      const res = await fetch(`/api/providers/${connection.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ providerSpecificData: { rateLimitProtection: enabled } }),
+      });
+      if (res.ok) {
+        setConnections((prev) =>
+          prev.map((c) =>
+            c.id === connection.id
+              ? { ...c, providerSpecificData: { ...c.providerSpecificData, rateLimitProtection: enabled } }
+              : c
+          )
+        );
+      }
+    } catch (error) {
+      console.log("Error toggling rate-limit protection:", error);
+    }
+  };
+
+  const runModelSync = useCallback(async ({ silent = false } = {}) => {
+    setModelSyncBusy(true);
+    try {
+      const res = await fetch("/api/providers/model-sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ providerId, action: "import" }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Model import failed");
+      await fetchCustomModels();
+      const message = `${translate("Models imported")} ${data.imported || 0} · ${translate("Updated")} ${data.updated || 0} · ${translate("Skipped")} ${data.skipped || 0}`;
+      setModelSyncMessage(message);
+      if (!silent) alert(message);
+      return data;
+    } catch (error) {
+      setModelSyncMessage(error.message || "Model import failed");
+      if (!silent) alert(error.message || "Model import failed");
+      return null;
+    } finally {
+      setModelSyncBusy(false);
+    }
+  }, [providerId, fetchCustomModels]);
+
+  const updateModelSyncSetting = async (patch) => {
+    const previous = modelSyncSettings;
+    setModelSyncSettings((prev) => ({ ...prev, ...patch }));
+    try {
+      const res = await fetch("/api/providers/model-sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ providerId, action: "settings", ...patch }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Failed to save model sync settings");
+      setModelSyncSettings(data.settings || {});
+      if (patch.autoFetch === true || patch.autoSync === true) {
+        await runModelSync({ silent: true });
+      }
+    } catch (error) {
+      setModelSyncSettings(previous);
+      alert(error.message || "Failed to save model sync settings");
+    }
+  };
+
+  const handleDeleteAllModels = () => {
+    setConfirmState({
+      title: "Delete All Models",
+      message:
+        "Delete all imported/custom models and aliases for this provider? Registry models remain.",
+      onConfirm: async () => {
+        setConfirmState(null);
+        try {
+          const params = new URLSearchParams({
+            providerAlias: providerStorageAlias,
+            providerId,
+            all: "1",
+            type: "llm",
+          });
+          const res = await fetch(`/api/models/custom?${params}`, { method: "DELETE" });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || "Failed to delete models");
+          await Promise.all([fetchCustomModels(), fetchAliases(), fetchDisabledModels()]);
+          if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("customModelChanged"));
+          alert(`${translate("Models deleted")} ${data.deleted || 0} ${translate("model(s)")}`);
+        } catch (error) {
+          alert(error.message || "Failed to delete models");
+        }
+      },
+    });
   };
 
   const handleDelete = async (id) => {
@@ -1259,10 +1523,10 @@ export default function ProviderDetailPage() {
   const isSelected = (connectionId) => selectedConnectionIds.includes(connectionId);
 
   const connectionsList = (
-    <div className="flex min-w-0 flex-col divide-y divide-black/[0.03] dark:divide-white/[0.03] max-h-[500px] overflow-y-auto pr-1">
+    <div className="flex min-w-0 flex-col divide-y divide-border overflow-hidden rounded-b-lg border border-t-0 border-border">
       {filteredConnections.length === 0 && connections.length > 0 && (
         <p className="py-6 text-center text-sm text-text-muted">
-          Tidak ada akun dalam filter ini.
+          No connections match the current filter.
         </p>
       )}
       {filteredConnections
@@ -1289,6 +1553,9 @@ export default function ProviderDetailPage() {
                 onTest={() => handleTestConnection(conn.id)}
                 onSync={() => handleSyncConnection(conn.id)}
                 onCheckQuota={() => handleCheckQuota(conn.id)}
+                onToggleProtection={(enabled) => handleToggleProtection(conn, enabled)}
+                copied={copied}
+                onCopy={copy}
                 testResult={connectionTestResults[conn.id] || null}
                 syncResult={connectionSyncResults[conn.id] || null}
                 quota={quotaById[conn.id] || null}
@@ -1386,19 +1653,88 @@ export default function ProviderDetailPage() {
     if (testingModelIds.has(modelId)) return;
     setTestingModelIds((prev) => new Set(prev).add(modelId));
     try {
+      const activeConnection = connections.find((conn) => conn.isActive !== false);
       const res = await fetch("/api/models/test", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ model: `${providerStorageAlias}/${modelId}` }),
+        body: JSON.stringify({
+          model: `${providerStorageAlias}/${modelId}`,
+          ...(activeConnection ? { connectionId: activeConnection.id } : {}),
+        }),
       });
       const data = await res.json();
       setModelTestResults((prev) => ({ ...prev, [modelId]: data.ok ? "ok" : "error" }));
+      setPersistedModelTests((prev) => ({
+        ...prev,
+        [`${providerStorageAlias}/${modelId}`]: {
+          ok: data.ok === true,
+          status: data.status ?? null,
+          latencyMs: data.latencyMs ?? null,
+          error: data.error || null,
+          testedAt: data.testedAt || new Date().toISOString(),
+        },
+      }));
       setModelsTestError(data.ok ? "" : (data.error || "Model not reachable"));
     } catch {
       setModelTestResults((prev) => ({ ...prev, [modelId]: "error" }));
       setModelsTestError("Network error");
     } finally {
       setTestingModelIds((prev) => { const n = new Set(prev); n.delete(modelId); return n; });
+    }
+  };
+
+  const handleTestAllModels = async (targets) => {
+    if (testingAllModels || targets.length === 0) return;
+    setTestingAllModels(true);
+    setTestAllProgress({ done: 0, total: targets.length });
+    const transientStatuses = new Set([408, 409, 425, 429, 500, 502, 503, 504]);
+    let done = 0;
+    let index = 0;
+    const worker = async () => {
+      while (index < targets.length) {
+        const modelId = targets[index];
+        index += 1;
+        const activeConnection = connections.find((conn) => conn.isActive !== false);
+        try {
+          const res = await fetch("/api/models/test", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              model: `${providerStorageAlias}/${modelId}`,
+              ...(activeConnection ? { connectionId: activeConnection.id } : {}),
+            }),
+          });
+          const data = await res.json().catch(() => ({}));
+          setModelTestResults((prev) => ({ ...prev, [modelId]: data.ok ? "ok" : "error" }));
+          setPersistedModelTests((prev) => ({
+            ...prev,
+            [`${providerStorageAlias}/${modelId}`]: {
+              ok: data.ok === true,
+              status: data.status ?? null,
+              latencyMs: data.latencyMs ?? null,
+              error: data.error || null,
+              testedAt: data.testedAt || new Date().toISOString(),
+            },
+          }));
+          if (
+            modelSyncSettings.autoHideFailed === true &&
+            !data.ok &&
+            !transientStatuses.has(Number(data.status))
+          ) {
+            await handleDisableModel(modelId);
+          }
+        } catch {
+          setModelTestResults((prev) => ({ ...prev, [modelId]: "error" }));
+        } finally {
+          done += 1;
+          setTestAllProgress({ done, total: targets.length });
+        }
+      }
+    };
+    try {
+      await Promise.all(Array.from({ length: Math.min(3, targets.length) }, () => worker()));
+    } finally {
+      setTestingAllModels(false);
     }
   };
 
@@ -1418,18 +1754,17 @@ export default function ProviderDetailPage() {
           onDeleteCustomModel={(modelId) => handleDeleteCustomModel(modelId, "llm", providerStorageAlias)}
           connections={connections}
           isAnthropic={isAnthropicCompatible}
+          onDeleteAllModels={handleDeleteAllModels}
         />
       );
     }
-    // Combine hardcoded models with Kilo free models (deduplicated)
-    // Exclude non-llm models (embedding, tts, etc.) — they have dedicated pages under media-providers
+    // Combine hardcoded models with Kilo free models (deduplicated).
+    // Exclude non-llm models (embedding, tts, etc.) — dedicated media pages.
     const allModels = [
       ...models,
       ...kiloFreeModels.filter((fm) => !models.some((m) => m.id === fm.id)),
     ].filter((m) => { const k = getModelKind(m); return !k || k === "llm"; });
     const disabledSet = new Set(disabledModelIds);
-    const displayModels = allModels.filter((m) => !disabledSet.has(m.id));
-    const disabledDisplayModels = allModels.filter((m) => disabledSet.has(m.id));
     const customModelRows = getProviderCustomModelRows({
       customModels,
       modelAliases,
@@ -1437,160 +1772,332 @@ export default function ProviderDetailPage() {
       builtInModels: models,
       type: "llm",
     });
-    // Fase B item 17 — grid model: filter teks + chip Semua/terlihat/
-    // tersembunyi. Model statis registry = Diasumsikan; katalog live
-    // (cursor/zed/claude/commandcode/antigravity) = Live.
+    const customById = new Map(
+      customModels
+        .filter((entry) => entry.providerAlias === providerStorageAlias && (entry.kind || entry.type || "llm") === "llm")
+        .map((entry) => [entry.id, entry])
+    );
     const isLiveCatalog = LIVE_MODEL_CATALOG_PROVIDERS.has(providerId) && liveModels.length > 0;
     const modelQueryText = modelQuery.trim().toLowerCase();
     const matchModelQuery = (m) =>
       !modelQueryText ||
       String(m.id || "").toLowerCase().includes(modelQueryText) ||
       String(m.name || "").toLowerCase().includes(modelQueryText);
-    const shownCustomRows = modelVisibility === "hidden" ? [] : customModelRows.filter(matchModelQuery);
-    const shownModels = modelVisibility === "hidden" ? [] : displayModels.filter(matchModelQuery);
-    const shownDisabled = disabledDisplayModels.filter(matchModelQuery);
+    const isModelFree = (m) =>
+      m.isFree === true || pricingByModelId[m.id]?.isFree === true;
+    const matchPrice = (m) =>
+      modelPriceFilter === "all" ? true : modelPriceFilter === "free" ? isModelFree(m) : !isModelFree(m);
+    const matchVisibility = (m) =>
+      modelVisibility === "all"
+        ? true
+        : modelVisibility === "visible"
+          ? !disabledSet.has(m.id)
+          : disabledSet.has(m.id);
+    const sortFree = (list) =>
+      modelFreeFirst
+        ? [...list].sort((a, b) => Number(isModelFree(b)) - Number(isModelFree(a)))
+        : list;
+
+    const unified = [
+      ...customModelRows.map((row) => ({
+        id: row.id,
+        name: row.name,
+        alias: row.alias,
+        source: row.source,
+        isCustom: true,
+        isFree: isModelFree(row),
+      })),
+      ...allModels
+        .filter((m) => !customModelRows.some((row) => row.id === m.id))
+        .map((m) => ({
+          ...m,
+          alias: Object.entries(modelAliases).find(
+            ([, full]) => full === `${providerStorageAlias}/${m.id}` || full === `${providerId}/${m.id}`
+          )?.[0],
+          isCustom: false,
+          isFree: isModelFree(m),
+        })),
+    ];
+    const filteredUnified = sortFree(
+      unified.filter((m) => matchModelQuery(m) && matchVisibility(m) && matchPrice(m))
+    );
+    const activeCount = unified.filter((m) => !disabledSet.has(m.id)).length;
+    const testTargets = filteredUnified.filter((m) => !disabledSet.has(m.id)).map((m) => m.id);
+    const cooldownModelIds = new Set(
+      modelAvailability
+        .map((entry) => entry?.model || entry?.modelId || entry?.id)
+        .filter(Boolean)
+        .map((value) => String(value).split("/").slice(1).join("/") || String(value))
+    );
+    const canImport = connections.some((conn) => conn.isActive !== false);
+    const pillClass = (active) =>
+      `rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
+        active
+          ? "border-[#FFB59E] bg-[#FFB59E] text-black"
+          : "border-border bg-black/[0.02] text-text-main hover:border-primary/40 dark:bg-white/[0.03]"
+      }`;
 
     return (
       <div className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={() => runModelSync()}
+          disabled={!canImport || modelSyncBusy}
+          className="flex h-10 w-full items-center justify-center gap-2 rounded-full border border-border bg-black/[0.02] px-4 text-sm font-medium text-text-main transition-colors hover:bg-black/[0.05] disabled:cursor-not-allowed disabled:opacity-50 dark:bg-white/[0.03] dark:hover:bg-white/[0.06]"
+        >
+          <span
+            className="material-symbols-outlined text-[18px]"
+            style={modelSyncBusy ? { animation: "spin 1s linear infinite" } : undefined}
+          >
+            {modelSyncBusy ? "progress_activity" : "download"}
+          </span>
+          {modelSyncBusy ? "Importing..." : "Import from /models"}
+        </button>
+        {!canImport && (
+          <p className="text-xs text-text-muted">Add an active connection to import models.</p>
+        )}
+        <button
+          type="button"
+          onClick={() => updateModelSyncSetting({ autoFetch: modelSyncSettings.autoFetch !== true })}
+          disabled={!canImport}
+          aria-pressed={modelSyncSettings.autoFetch === true}
+          title="Fetch and import upstream models when this page opens"
+          className="flex h-10 w-full items-center justify-center gap-2 rounded-full border border-border bg-black/[0.02] px-4 text-sm font-medium text-text-main transition-colors hover:bg-black/[0.05] disabled:cursor-not-allowed disabled:opacity-50 dark:bg-white/[0.03] dark:hover:bg-white/[0.06]"
+        >
+          <span className={`material-symbols-outlined text-[20px] ${modelSyncSettings.autoFetch === true ? "text-emerald-500" : "text-text-muted"}`}>
+            {modelSyncSettings.autoFetch === true ? "toggle_on" : "toggle_off"}
+          </span>
+          Auto-fetch upstream models
+        </button>
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={() => updateModelSyncSetting({ autoSync: modelSyncSettings.autoSync !== true })}
+            disabled={!canImport}
+            aria-pressed={modelSyncSettings.autoSync === true}
+            title="Automatically refresh the model list periodically"
+            className="flex h-10 items-center justify-center gap-2 rounded-full border border-border bg-black/[0.02] px-3 text-sm font-medium text-text-main transition-colors hover:bg-black/[0.05] disabled:cursor-not-allowed disabled:opacity-50 dark:bg-white/[0.03] dark:hover:bg-white/[0.06]"
+          >
+            <span className={`material-symbols-outlined text-[20px] ${modelSyncSettings.autoSync === true ? "text-emerald-500" : "text-text-muted"}`}>
+              {modelSyncSettings.autoSync === true ? "toggle_on" : "toggle_off"}
+            </span>
+            Auto Sync
+          </button>
+          <button
+            type="button"
+            onClick={handleDeleteAllModels}
+            disabled={customModelRows.length === 0}
+            className="flex h-10 items-center justify-center gap-2 rounded-full bg-[#F49AC1] px-3 text-sm font-medium text-black transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <span className="material-symbols-outlined text-[18px]">delete_sweep</span>
+            Delete All Models
+          </button>
+        </div>
+        {modelSyncMessage && <p className="text-xs text-text-muted">{modelSyncMessage}</p>}
+
+        <div className="relative">
+          <span className="material-symbols-outlined pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[18px] text-text-muted">
+            search
+          </span>
           <input
             value={modelQuery}
             onChange={(e) => setModelQuery(e.target.value)}
-            placeholder="Cari model..."
-            aria-label="Cari model"
-            className="h-8 min-w-[160px] flex-1 rounded-lg border border-border bg-background px-2.5 text-xs focus:border-primary focus:outline-none sm:flex-none sm:w-56"
+            placeholder={translate("Filter models...")}
+            aria-label={translate("Filter models...")}
+            className="h-10 w-full rounded-full border border-border bg-background pl-10 pr-3 text-sm focus:border-primary focus:outline-none"
           />
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
           {[
-            { id: "all", label: "Semua" },
-            { id: "visible", label: "Terlihat" },
-            { id: "hidden", label: "Tersembunyi" },
-          ].map((v) => (
+            { id: "all", label: "All" },
+            { id: "visible", label: "Visible only" },
+            { id: "hidden", label: "Hidden only" },
+          ].map((option) => (
             <button
-              key={v.id}
-              onClick={() => setModelVisibility(v.id)}
-              aria-pressed={modelVisibility === v.id}
-              className={`rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
-                modelVisibility === v.id
-                  ? "border-primary bg-primary text-white"
-                  : "border-border bg-black/[0.02] text-text-main hover:border-primary/40 dark:bg-white/[0.03]"
-              }`}
+              key={option.id}
+              type="button"
+              onClick={() => setModelVisibility(option.id)}
+              aria-pressed={modelVisibility === option.id}
+              className={pillClass(modelVisibility === option.id)}
             >
-              {v.label}
+              {option.label}
             </button>
           ))}
-          <span className="text-xs text-text-muted sm:ml-auto">
-            {shownCustomRows.length + shownModels.length} aktif · {disabledDisplayModels.length} tersembunyi
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {[
+            { id: "all", label: "All" },
+            { id: "free", label: "Free only" },
+            { id: "paid", label: "Paid only" },
+          ].map((option) => (
+            <button
+              key={option.id}
+              type="button"
+              onClick={() => setModelPriceFilter(option.id)}
+              aria-pressed={modelPriceFilter === option.id}
+              className={pillClass(modelPriceFilter === option.id)}
+            >
+              {option.label}
+            </button>
+          ))}
+          <button
+            type="button"
+            onClick={() => setModelFreeFirst((value) => !value)}
+            aria-pressed={modelFreeFirst}
+            className={pillClass(modelFreeFirst)}
+          >
+            <span className="material-symbols-outlined mr-1 align-[-3px] text-[15px]">sort</span>
+            Free first
+          </button>
+        </div>
+
+        <label
+          className="flex cursor-pointer items-center gap-2 text-xs text-text-muted"
+          title="When enabled, Test all hides non-transient failures from public catalogs such as /v1/models. Single-model tests never auto-hide."
+        >
+          <input
+            type="checkbox"
+            checked={modelSyncSettings.autoHideFailed === true}
+            onChange={(e) => updateModelSyncSetting({ autoHideFailed: e.target.checked })}
+            className="h-4 w-4 rounded border-gray-300 text-primary focus:ring-primary"
+          />
+          Auto-hide failed models
+        </label>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => handleTestAllModels(testTargets)}
+            disabled={testingAllModels || testTargets.length === 0 || (connections.length === 0 && !isFreeNoAuth)}
+            className="inline-flex h-9 items-center gap-1.5 rounded-full border border-border px-3 text-xs font-medium text-text-main transition-colors hover:bg-black/[0.04] disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-white/[0.05]"
+          >
+            <span
+              className="material-symbols-outlined text-[16px]"
+              style={testingAllModels ? { animation: "spin 1s linear infinite" } : undefined}
+            >
+              {testingAllModels ? "progress_activity" : "science"}
+            </span>
+            {testingAllModels && testAllProgress
+              ? `Testing ${testAllProgress.done}/${testAllProgress.total}`
+              : "Test all models"}
+          </button>
+          <button
+            type="button"
+            onClick={() => handleEnableAll()}
+            disabled={disabledModelIds.length === 0}
+            className="inline-flex h-9 items-center gap-1.5 rounded-full border border-border px-3 text-xs font-medium text-text-main transition-colors hover:bg-black/[0.04] disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-white/[0.05]"
+          >
+            <span className="material-symbols-outlined text-[16px]">visibility</span>
+            Show all
+          </button>
+          <button
+            type="button"
+            onClick={() => handleDisableAll(filteredUnified.filter((m) => !disabledSet.has(m.id)).map((m) => m.id))}
+            disabled={filteredUnified.every((m) => disabledSet.has(m.id))}
+            className="inline-flex h-9 items-center gap-1.5 rounded-full border border-border px-3 text-xs font-medium text-text-main transition-colors hover:bg-black/[0.04] disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-white/[0.05]"
+          >
+            <span className="material-symbols-outlined text-[16px]">visibility_off</span>
+            Hide all
+          </button>
+          <span className="ml-auto whitespace-nowrap text-xs text-text-muted">
+            {activeCount}/{unified.length} active
           </span>
         </div>
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {/* Custom models first */}
-          {shownCustomRows.map((model) => (
-            <ModelGridCard
-              key={`${model.source}-${model.fullModel}`}
-              model={{ id: model.id, name: model.name }}
-              fullModel={`${providerDisplayAlias}/${model.id}`}
-              alias={model.alias}
-              copied={copied}
-              onCopy={copy}
-              onSetAlias={(alias) => handleSetAlias(model.id, alias, providerStorageAlias)}
-              onDeleteAlias={() => {
-                if (model.source === "custom") {
-                  handleDeleteCustomModel(model.id, "llm", providerStorageAlias);
-                } else {
-                  handleDeleteAlias(model.alias);
-                }
-              }}
-              testStatus={modelTestResults[model.id]}
-              onTest={connections.length > 0 || isFreeNoAuth ? () => handleTestModel(model.id) : undefined}
-              isTesting={testingModelIds.has(model.id)}
-              isCustom
-              isFree={false}
-              caps={getCaps(`${providerId}/${model.id}`)}
-              thinkingSuffix={resolveThinkingSuffix(model.id)}
-            />
-          ))}
-
-          {shownModels.map((model) => {
-            const fullModel = `${providerStorageAlias}/${model.id}`;
-            const oldFormatModel = `${providerId}/${model.id}`;
-            const existingAlias = Object.entries(modelAliases).find(
-              ([, m]) => m === fullModel || m === oldFormatModel
-            )?.[0];
+        <div className="flex flex-col gap-2">
+          {filteredUnified.map((model) => {
+            const record =
+              persistedModelTests[`${providerStorageAlias}/${model.id}`] ||
+              persistedModelTests[`${providerId}/${model.id}`] ||
+              null;
+            const status =
+              modelTestResults[model.id] || (record ? (record.ok ? "ok" : "error") : undefined);
+            const customEntry = customById.get(model.id);
             return (
               <ModelGridCard
-                key={model.id}
+                key={`${model.isCustom ? "custom" : "catalog"}-${model.id}`}
                 model={model}
                 fullModel={`${providerDisplayAlias}/${model.id}`}
-                alias={existingAlias}
+                alias={model.alias}
                 copied={copied}
                 onCopy={copy}
                 onSetAlias={(alias) => handleSetAlias(model.id, alias, providerStorageAlias)}
-                onDeleteAlias={() => handleDeleteAlias(existingAlias)}
-                testStatus={modelTestResults[model.id]}
+                onDeleteAlias={() => {
+                  if (model.isCustom) handleDeleteCustomModel(model.id, "llm", providerStorageAlias);
+                  else if (model.alias) handleDeleteAlias(model.alias);
+                }}
+                testStatus={status}
+                testRecord={record}
                 onTest={connections.length > 0 || isFreeNoAuth ? () => handleTestModel(model.id) : undefined}
                 isTesting={testingModelIds.has(model.id)}
+                isCustom={model.isCustom}
                 isFree={model.isFree}
-                isLive={isLiveCatalog}
-                onDisable={() => handleDisableModel(model.id)}
+                isLive={isLiveCatalog || customEntry?.source === "upstream"}
+                isHidden={disabledSet.has(model.id)}
+                isCooldown={cooldownModelIds.has(model.id)}
+                onToggleHidden={(hidden) =>
+                  hidden ? handleDisableModel(model.id) : handleEnableModel(model.id)
+                }
+                onSettings={() =>
+                  setModelSettingsTarget({
+                    id: model.id,
+                    name: model.name || model.id,
+                    alias: model.alias || "",
+                    isCustom: model.isCustom,
+                    isFree: model.isFree,
+                    source: customEntry?.source || (model.isCustom ? "manual" : "catalog"),
+                    lastSeenAt: customEntry?.lastSeenAt || null,
+                    pricing: pricingByModelId[model.id]?.pricing || null,
+                    testRecord: record,
+                  })
+                }
                 caps={getCaps(`${providerId}/${model.id}`)}
                 thinkingSuffix={resolveThinkingSuffix(model.id)}
               />
             );
           })}
-
-          {/* Hidden models — restorable, shown in-grid on the hidden tab */}
-          {modelVisibility === "hidden" && shownDisabled.map((model) => (
-            <ModelGridCard
-              key={`disabled-${model.id}`}
-              model={model}
-              fullModel={`${providerDisplayAlias}/${model.id}`}
-              copied={copied}
-              onCopy={copy}
-              testStatus={modelTestResults[model.id]}
-              onTest={connections.length > 0 || isFreeNoAuth ? () => handleTestModel(model.id) : undefined}
-              isTesting={testingModelIds.has(model.id)}
-              isFree={model.isFree}
-              isLive={isLiveCatalog}
-              onRestore={() => handleEnableModel(model.id)}
-              caps={getCaps(`${providerId}/${model.id}`)}
-              thinkingSuffix={resolveThinkingSuffix(model.id)}
-            />
-          ))}
+          {filteredUnified.length === 0 && (
+            <p className="py-6 text-center text-sm text-text-muted">No models match the current filter.</p>
+          )}
         </div>
 
         <div className="flex flex-wrap gap-2">
-          {/* Add model button */}
           <button
+            type="button"
             onClick={() => setShowAddCustomModel(true)}
             className="flex items-center justify-center gap-1.5 rounded-lg border border-dashed border-primary/40 px-3 py-2 text-xs text-primary transition-colors hover:border-primary hover:bg-primary/5"
           >
             <span className="material-symbols-outlined text-sm">add</span>
             Add Model
           </button>
-
-          {/* Import Qoder models button — only show for qoder/qoder-cn provider */}
           {(providerId === "qoder" || providerId === "qoder-cn") && connections.some((conn) => conn.isActive !== false) && (
             <button
+              type="button"
               onClick={handleImportQoderModels}
               disabled={importingQoderModels}
-              className="flex items-center justify-center gap-1.5 rounded-lg border border-dashed border-blue-500/40 px-3 py-2 text-xs text-blue-600 dark:text-blue-400 transition-colors hover:border-blue-500 hover:bg-blue-500/5 disabled:opacity-50 disabled:cursor-not-allowed"
+              className="flex items-center justify-center gap-1.5 rounded-lg border border-dashed border-blue-500/40 px-3 py-2 text-xs text-blue-600 transition-colors hover:border-blue-500 hover:bg-blue-500/5 disabled:cursor-not-allowed disabled:opacity-50 dark:text-blue-400"
             >
-              <span className="material-symbols-outlined text-sm" style={importingQoderModels ? { animation: "spin 1s linear infinite" } : undefined}>
+              <span
+                className="material-symbols-outlined text-sm"
+                style={importingQoderModels ? { animation: "spin 1s linear infinite" } : undefined}
+              >
                 {importingQoderModels ? "progress_activity" : "download"}
               </span>
               {importingQoderModels ? translate("Fetching...") : translate("Fetch Qoder Models")}
             </button>
           )}
-
-          {/* Import Cline /models catalog button — only show for cline and clinepass providers */}
           {(providerId === "cline" || providerId === "clinepass") && connections.some((conn) => conn.isActive !== false) && (
             <button
+              type="button"
               onClick={handleImportClineModels}
               disabled={importingClineModels}
-              className="flex items-center justify-center gap-1.5 rounded-lg border border-dashed border-blue-500/40 px-3 py-2 text-xs text-blue-600 dark:text-blue-400 transition-colors hover:border-blue-500 hover:bg-blue-500/5 disabled:opacity-50 disabled:cursor-not-allowed"
+              className="flex items-center justify-center gap-1.5 rounded-lg border border-dashed border-blue-500/40 px-3 py-2 text-xs text-blue-600 transition-colors hover:border-blue-500 hover:bg-blue-500/5 disabled:cursor-not-allowed disabled:opacity-50 dark:text-blue-400"
             >
-              <span className="material-symbols-outlined text-sm" style={importingClineModels ? { animation: "spin 1s linear infinite" } : undefined}>
+              <span
+                className="material-symbols-outlined text-sm"
+                style={importingClineModels ? { animation: "spin 1s linear infinite" } : undefined}
+              >
                 {importingClineModels ? "progress_activity" : "download"}
               </span>
               {importingClineModels ? translate("Fetching...") : translate("Import from /models")}
@@ -1598,7 +2105,6 @@ export default function ProviderDetailPage() {
           )}
         </div>
 
-        {/* Suggested models from provider API — show only models not yet added */}
         {suggestedModels.length > 0 && (() => {
           const addedFullModels = new Set([
             ...Object.values(modelAliases),
@@ -1610,16 +2116,15 @@ export default function ProviderDetailPage() {
           );
           if (notAdded.length === 0) return null;
           return (
-            <div className="w-full mt-2">
-              <p className="text-xs text-text-muted mb-2">Suggested free models (≥200k context):</p>
+            <div className="mt-2 w-full">
+              <p className="mb-2 text-xs text-text-muted">Suggested free models (≥200k context):</p>
               <div className="flex flex-wrap gap-2">
                 {notAdded.map((m) => (
                   <button
                     key={m.id}
-                    onClick={async () => {
-                      await handleAddCustomModel(m.id, "llm", providerStorageAlias);
-                    }}
-                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-black/10 dark:border-white/10 text-xs text-text-muted hover:text-primary hover:border-primary/40 hover:bg-primary/5 transition-colors"
+                    type="button"
+                    onClick={() => handleAddCustomModel(m.id, "llm", providerStorageAlias)}
+                    className="flex items-center gap-1 rounded-lg border border-black/10 px-2.5 py-1.5 text-xs text-text-muted transition-colors hover:border-primary/40 hover:bg-primary/5 hover:text-primary dark:border-white/10"
                     title={`${m.name} · ${(m.contextLength / 1000).toFixed(0)}k ctx`}
                   >
                     <span className="material-symbols-outlined text-[13px]">add</span>
@@ -1630,26 +2135,6 @@ export default function ProviderDetailPage() {
             </div>
           );
         })()}
-
-        {/* Disabled models — restorable (list form on the Semua/Terlihat tabs) */}
-        {modelVisibility !== "hidden" && disabledDisplayModels.length > 0 && (
-          <div className="w-full mt-2">
-            <p className="text-xs text-text-muted mb-2">Disabled models ({disabledDisplayModels.length}):</p>
-            <div className="flex flex-wrap gap-2">
-              {disabledDisplayModels.map((m) => (
-                <button
-                  key={m.id}
-                  onClick={() => handleEnableModel(m.id)}
-                  className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-dashed border-black/10 dark:border-white/10 text-xs text-text-muted hover:text-primary hover:border-primary/40 hover:bg-primary/5 transition-colors"
-                  title="Restore model"
-                >
-                  <span className="material-symbols-outlined text-[13px]">add</span>
-                  {m.id}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
       </div>
     );
   };
@@ -1686,12 +2171,19 @@ export default function ProviderDetailPage() {
   };
 
   return (
-    <div className="flex min-w-0 flex-col gap-6 px-1 sm:gap-8 sm:px-0">
+    <div className="flex min-w-0 flex-col gap-4 px-1 sm:px-0">
       {/* Header */}
       <div className="min-w-0">
+        <nav aria-label="Breadcrumb" className="mb-2 flex flex-wrap items-center gap-1 text-xs text-text-muted">
+          <Link href="/dashboard" className="hover:text-primary">Dashboard</Link>
+          <span className="material-symbols-outlined text-[14px]">chevron_right</span>
+          <Link href="/dashboard/providers" className="hover:text-primary">Providers</Link>
+          <span className="material-symbols-outlined text-[14px]">chevron_right</span>
+          <span className="text-text-main">{providerInfo.name}</span>
+        </nav>
         <Link
           href="/dashboard/providers"
-          className="inline-flex items-center gap-1 text-sm text-text-muted hover:text-primary transition-colors mb-4"
+          className="mb-4 inline-flex items-center gap-1 text-sm text-text-muted transition-colors hover:text-primary"
         >
           <span className="material-symbols-outlined text-lg">arrow_back</span>
           Back to Providers
@@ -1738,40 +2230,80 @@ export default function ProviderDetailPage() {
               )}
             </div>
             <p className="text-text-muted">
-              {connections.length} connection{connections.length === 1 ? "" : "s"}
+              {connections.length} {connections.length === 1 ? "connection" : "connections"}
             </p>
           </div>
         </div>
       </div>
 
-      {providerInfo.deprecated && (
-        <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-yellow-500/10 border border-yellow-500/30">
-          <span className="material-symbols-outlined text-[16px] text-yellow-500 mt-0.5 shrink-0">warning</span>
-          <p className="text-xs text-red-600 dark:text-yellow-400 leading-relaxed">{providerInfo.deprecationNotice}</p>
+      {providerInfo.deprecated && !isTosAvoid && (
+        <div className="flex items-start gap-2 rounded-lg border border-amber-700/40 bg-amber-950/40 px-3 py-2.5 dark:bg-[#2b1d0e]">
+          <span className="material-symbols-outlined mt-0.5 shrink-0 text-[16px] text-amber-500">warning</span>
+          <p className="text-xs leading-relaxed text-amber-800 dark:text-amber-200">{providerInfo.deprecationNotice}</p>
         </div>
       )}
 
-      {/* Fase B item 17 — peringatan ToS avoid + status auto. */}
       {isTosAvoid && isExcludedFromAuto && (
-        <div className="flex items-start gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2">
-          <span className="material-symbols-outlined text-[16px] text-red-500 mt-0.5 shrink-0">gavel</span>
-          <div className="min-w-0 flex-1">
-            <p className="text-xs leading-relaxed text-red-600 dark:text-red-400">
-              <strong>ToS avoid — dikecualikan dari auto secara bawaan.</strong>{" "}
-              Provider ini memakai sesi subscription/OAuth yang tidak dilisensikan resmi untuk
-              pemakaian proxy/router; akun bisa dibatasi atau diblokir.
-            </p>
-            <p className="text-xs leading-relaxed text-red-600 dark:text-red-400 mt-1">
-              Penegakan pengecualian ini di pemilihan otomatis (combo auto / smart routing) masih
-              dalam pengerjaan —{" "}
-              <Link href="/dashboard/combos" className="underline hover:no-underline">
-                tinjau kebijakan auto
+        <div className="rounded-lg border border-amber-700/40 bg-amber-50 px-4 py-3 dark:bg-[#2b1d0e]">
+          <div className="flex items-start gap-2">
+            <span className="material-symbols-outlined mt-0.5 shrink-0 text-[18px] text-amber-500">gavel</span>
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-medium text-amber-900 dark:text-amber-100">
+                This provider is excluded from auto by default
+              </p>
+              <p className="mt-1 text-xs leading-relaxed text-amber-800 dark:text-amber-200/90">
+                Its ToS status is avoid. Connecting an account does not change that policy.
+                Review the provider terms before enabling global approval for auto combos.
+              </p>
+              {providerInfo.deprecationNotice && providerInfo.deprecationNotice !== RISK_NOTICE && (
+                <p className="mt-1 text-xs leading-relaxed text-amber-800 dark:text-amber-200/90">
+                  {providerInfo.deprecationNotice}
+                </p>
+              )}
+              <Link
+                href="/dashboard/combos"
+                className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-amber-700 underline hover:no-underline dark:text-amber-300"
+              >
+                Review auto policy
+                <span className="material-symbols-outlined text-[14px]">open_in_new</span>
               </Link>
-              .
-            </p>
+            </div>
           </div>
         </div>
       )}
+
+      {/* Retry pause */}
+      <Card padding="sm">
+        <div className="flex items-center gap-3">
+          <div className="flex size-10 shrink-0 items-center justify-center rounded-full bg-amber-500/15 text-amber-500">
+            <span className="material-symbols-outlined text-[20px]">timer</span>
+          </div>
+          <div className="min-w-0 flex-1">
+            <h2 className="text-sm font-medium">Retry delay</h2>
+            <p className="text-sm text-text-muted">
+              How long a connection rests after a rate-limit error when the provider does not say
+              when to retry. Automatic uses the built-in backoff; a reset time sent by the
+              provider always wins.
+            </p>
+          </div>
+          <select
+            aria-label="Retry delay"
+            value={retryDelaySec}
+            onChange={(e) => handleRetryDelayChange(e.target.value)}
+            className="shrink-0 rounded-lg border border-border bg-background px-2 py-2 text-sm focus:border-primary focus:outline-none"
+          >
+            <option value="auto">Automatic</option>
+            {[...new Set([15, 30, 60, 120, 300, 600, 1800, 3600, ...(retryDelaySec !== "auto" ? [Number(retryDelaySec)] : [])])]
+              .filter((value) => Number.isFinite(value) && value > 0)
+              .sort((a, b) => a - b)
+              .map((seconds) => (
+                <option key={seconds} value={String(seconds)}>
+                  {seconds % 3600 === 0 ? `${seconds / 3600}h` : seconds % 60 === 0 ? `${seconds / 60}m` : `${seconds}s`}
+                </option>
+              ))}
+          </select>
+        </div>
+      </Card>
 
       {providerInfo.notice?.text && !providerInfo.deprecated && (
         <div className="flex flex-col gap-2 rounded-lg border border-blue-500/30 bg-blue-500/10 px-3 py-2 sm:flex-row sm:items-center">
@@ -1856,301 +2388,266 @@ export default function ProviderDetailPage() {
         <NoAuthProxyCard providerId={providerId} />
       ) : (
         <Card>
-          <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <h2 className="text-lg font-semibold">Connections</h2>
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-4">
+          <div className="mb-4 flex flex-col gap-3">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <h2 className="text-lg font-semibold">Connections</h2>
+              <button
+                type="button"
+                onClick={() => setShowProviderProxyModal(true)}
+                title="Configure the provider-level proxy pool"
+                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium transition-colors ${
+                  providerProxyPoolId !== "__none__" || providerProxyRotate !== "none"
+                    ? "bg-amber-500/15 text-amber-600 hover:bg-amber-500/25 dark:text-amber-400"
+                    : "bg-black/[0.04] text-text-muted hover:text-text-main dark:bg-white/[0.05]"
+                }`}
+              >
+                <span className="material-symbols-outlined text-[14px]">vpn_lock</span>
+                {providerProxyRotate !== "none"
+                  ? `Provider Proxy · ${providerProxyRotate}`
+                  : providerProxyPoolId !== "__none__"
+                    ? proxyPools.find((pool) => pool.id === providerProxyPoolId)?.name || "Provider Proxy"
+                    : "Provider Proxy"}
+              </button>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => handleProxyAssignments("distribute")}
+                disabled={connections.length === 0 || proxyAssignmentsBusy}
+                className="inline-flex h-9 items-center gap-1.5 rounded-full border border-border px-3 text-xs font-medium text-text-main transition-colors hover:bg-black/[0.04] disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-white/[0.05]"
+              >
+                <span className="material-symbols-outlined text-[16px]">lan</span>
+                Distribute Proxies
+              </button>
+              <button
+                type="button"
+                onClick={() => handleProxyAssignments("remove")}
+                disabled={connections.length === 0 || proxyAssignmentsBusy}
+                className="inline-flex h-9 items-center gap-1.5 rounded-full border border-border px-3 text-xs font-medium text-text-main transition-colors hover:bg-black/[0.04] disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-white/[0.05]"
+              >
+                <span className="material-symbols-outlined text-[16px]">link_off</span>
+                Remove account proxies
+              </button>
               {connections.length > 0 && proxyPools.length > 0 && (
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  icon="lan"
+                <button
+                  type="button"
                   onClick={() => setShowBulkProxyModal(true)}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-full border border-border px-3 text-xs font-medium text-text-main transition-colors hover:bg-black/[0.04] dark:hover:bg-white/[0.05]"
                 >
+                  <span className="material-symbols-outlined text-[16px]">sync_alt</span>
                   Apply Proxy
-                </Button>
+                </button>
               )}
               {connections.length > 0 && (
-                <>
-                  {selectedConnectionIds.length > 0 && (
-                    <Button
-                      size="sm"
-                      variant="danger"
-                      icon="delete"
-                      onClick={handleBulkDelete}
-                    >
-                      Delete Selected ({selectedConnectionIds.length})
-                    </Button>
-                  )}
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    icon="sync"
-                    onClick={handleRunOneByOneTest}
-                    disabled={oneByOneRunning}
-                  >
-                    {oneByOneRunning ? "Testing Connection One-by-One..." : "Test Connection One-by-One"}
-                  </Button>
-                  {oneByOneRunning && (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      icon="stop"
-                      onClick={handleStopOneByOneTest}
-                      disabled={oneByOneStopping}
-                    >
-                      {oneByOneStopping ? "Stopping..." : "Stop"}
-                    </Button>
-                  )}
-                </>
+                <button
+                  type="button"
+                  onClick={handleRunOneByOneTest}
+                  disabled={oneByOneRunning}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-full border border-border px-3 text-xs font-medium text-text-main transition-colors hover:bg-black/[0.04] disabled:opacity-50 dark:hover:bg-white/[0.05]"
+                >
+                  <span className="material-symbols-outlined text-[16px]">science</span>
+                  {oneByOneRunning ? "Testing Connection One-by-One..." : "Test Connection One-by-One"}
+                </button>
               )}
-              {/* Round Robin toggle */}
+              {oneByOneRunning && (
+                <button
+                  type="button"
+                  onClick={handleStopOneByOneTest}
+                  disabled={oneByOneStopping}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-full border border-border px-3 text-xs font-medium text-text-main disabled:opacity-50"
+                >
+                  <span className="material-symbols-outlined text-[16px]">stop</span>
+                  {oneByOneStopping ? "Stopping..." : "Stop"}
+                </button>
+              )}
+              {selectedConnectionIds.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleBulkDelete}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-full bg-red-500/15 px-3 text-xs font-medium text-red-600 transition-colors hover:bg-red-500/25 dark:text-red-400"
+                >
+                  <span className="material-symbols-outlined text-[16px]">delete</span>
+                  Delete Selected ({selectedConnectionIds.length})
+                </button>
+              )}
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-xs text-text-muted font-medium">Round Robin</span>
-                <Toggle
-                  checked={providerStrategy === "round-robin"}
-                  onChange={handleRoundRobinToggle}
-                />
+                <span className="text-xs font-medium text-text-muted">Round Robin</span>
+                <Toggle checked={providerStrategy === "round-robin"} onChange={handleRoundRobinToggle} />
                 {providerStrategy === "round-robin" && (
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-xs text-text-muted">Sticky:</span>
+                  <label className="flex items-center gap-1.5 text-xs text-text-muted">
+                    Sticky:
                     <input
                       type="number"
                       min={1}
                       value={providerStickyLimit}
                       onChange={(e) => handleStickyLimitChange(e.target.value)}
                       placeholder="1"
-                      className="w-14 px-2 py-1 text-xs border border-border rounded-md bg-background focus:outline-none focus:border-primary"
+                      className="w-14 rounded-md border border-border bg-background px-2 py-1 text-xs focus:border-primary focus:outline-none"
                     />
-                  </div>
+                  </label>
                 )}
               </div>
-              {/* Fase B item 17 — jeda percobaan setelah rate limit */}
-              <div className="flex flex-wrap items-center gap-2">
-                <span
-                  className="text-xs text-text-muted font-medium"
-                  title="Jeda (detik) sebelum akun ini dicoba lagi setelah rate limit — base exponential backoff server. Default 2 detik."
-                >
-                  Jeda rate limit:
-                </span>
-                <input
-                  type="number"
-                  min={1}
-                  max={300}
-                  value={retryDelaySec}
-                  onChange={(e) => handleRetryDelayChange(e.target.value)}
-                  placeholder="2"
-                  className="w-14 px-2 py-1 text-xs border border-border rounded-md bg-background focus:outline-none focus:border-primary"
-                />
-                <span className="text-xs text-text-muted">detik</span>
-              </div>
             </div>
-          </div>
 
-          {/* Fase B item 17 — filter Koneksi */}
-          {connections.length > 0 && (
-            <div className="mb-3 flex flex-wrap gap-2" role="tablist" aria-label="Filter connections">
-              {[
-                { id: "all", label: "Semua" },
-                { id: "active", label: "Aktif" },
-                { id: "error", label: "Kesalahan" },
-                { id: "blocked", label: "Diblokir" },
-                { id: "quota", label: "Kredit habis" },
-              ].map((f) => (
-                <button
-                  key={f.id}
-                  role="tab"
-                  aria-selected={connectionFilter === f.id}
-                  onClick={() => setConnectionFilter(f.id)}
-                  title={
-                    f.id === "quota"
-                      ? "Akun yang galat terakhirnya menandakan kuota/kredit habis (status 402 atau pesan kuota). Bukan angka kuota live — pakai tombol Kuota per akun."
-                      : f.id === "blocked"
-                        ? "Akun yang dimatikan (toggle nonaktif)."
-                        : undefined
-                  }
-                  className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
-                    connectionFilter === f.id
-                      ? "border-primary bg-primary text-white"
-                      : "border-border bg-black/[0.02] text-text-main hover:border-primary/40 hover:bg-primary/5 dark:bg-white/[0.03]"
-                  }`}
-                >
-                  {f.label}{" "}
-                  <span className={connectionFilter === f.id ? "text-white/80" : "text-text-muted"}>
-                    {connectionFilterCounts[f.id]}
-                  </span>
-                </button>
-              ))}
-            </div>
-          )}
+            <button
+              type="button"
+              onClick={triggerAddConnection}
+              className="flex h-11 w-full items-center justify-center gap-2 rounded-full bg-[#FFB59E] px-4 text-sm font-semibold text-black transition-opacity hover:opacity-90"
+            >
+              <span className="material-symbols-outlined text-[20px]">add</span>
+              Add
+            </button>
 
-          {connections.length === 0 ? (
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex items-center gap-3">
-                <div className="inline-flex items-center justify-center w-9 h-9 rounded-full bg-primary/10 text-primary shrink-0">
-                  <span className="material-symbols-outlined text-[18px]">{isOAuth ? "lock" : "key"}</span>
-                </div>
-                <div className="min-w-0">
-                  <p className="text-sm text-text-muted">No connections yet</p>
-                  {hasDualAuthModes && (
-                    <p className="text-xs text-text-muted">
-                      Choose {oauthConnectionLabel} or {apiKeyConnectionLabel}.
-                    </p>
-                  )}
-                </div>
-              </div>
-              <div className="flex gap-2">
-                {hasDualAuthModes ? (
+            {!isCompatible && (
+              <div className="flex flex-wrap gap-2">
+                {hasDualAuthModes && (
                   <>
                     <Button size="sm" icon="lock" variant="secondary" onClick={triggerOAuthConnection}>
                       {oauthConnectionLabel}
                     </Button>
-                    <Button size="sm" icon="key" onClick={triggerApiKeyConnection}>
+                    <Button size="sm" icon="key" variant="secondary" onClick={triggerApiKeyConnection}>
                       {apiKeyConnectionLabel}
                     </Button>
                   </>
-                ) : (
-                  <>
-                    {!isCompatible && WEB_LOGIN_PROVIDERS.has(providerId) && (
-                      <WebLoginButton providerId={providerId} onConnected={fetchConnections} />
-                    )}
-                    {!isCompatible && MCODE_LEASE_PROVIDERS.has(providerId) && (
-                      <MinimaxLeaseButton providerId={providerId} onConnected={fetchConnections} />
-                    )}
-                    {!isCompatible && providerId === "iflow" && (
-                      <Button size="sm" icon="cookie" variant="secondary" onClick={() => setShowIFlowCookieModal(true)}>
-                        Cookie
-                      </Button>
-                    )}
-                    {providerId === "codex" && (
-                      <Button size="sm" icon="playlist_add" variant="secondary" onClick={() => setShowBulkImportCodex(true)}>
-                        {translate("Bulk Add")}
-                      </Button>
-                    )}
-                    {providerId === "grok-cli" && (
-                      <Button size="sm" icon="playlist_add" variant="secondary" onClick={() => setShowBulkImportGrokCli(true)}>
-                        {translate("Bulk Add")}
-                      </Button>
-                    )}
-                    <Button
-                      size="sm"
-                      icon="add"
-                      onClick={triggerAddConnection}
-                    >
-                      {isCompatible ? "Add API Key" : (providerId === "iflow" ? "OAuth" : "Add Connection")}
-                    </Button>
-                  </>
+                )}
+                {WEB_LOGIN_PROVIDERS.has(providerId) && (
+                  <WebLoginButton providerId={providerId} onConnected={fetchConnections} />
+                )}
+                {MCODE_LEASE_PROVIDERS.has(providerId) && (
+                  <MinimaxLeaseButton providerId={providerId} onConnected={fetchConnections} />
+                )}
+                {providerId === "iflow" && (
+                  <Button
+                    size="sm"
+                    icon="cookie"
+                    variant="secondary"
+                    onClick={() => setShowIFlowCookieModal(true)}
+                    title="Add connection using browser cookie"
+                  >
+                    Cookie
+                  </Button>
+                )}
+                {providerId === "codex" && (
+                  <Button size="sm" icon="playlist_add" variant="secondary" onClick={() => setShowBulkImportCodex(true)}>
+                    {translate("Bulk Add")}
+                  </Button>
+                )}
+                {providerId === "grok-cli" && (
+                  <Button size="sm" icon="playlist_add" variant="secondary" onClick={() => setShowBulkImportGrokCli(true)}>
+                    {translate("Bulk Add")}
+                  </Button>
+                )}
+              </div>
+            )}
+
+            <p className="rounded-lg bg-black/[0.03] px-3 py-2 text-xs leading-relaxed text-text-muted dark:bg-white/[0.04]">
+              Tip: pin an account by sending its connection ID in the{" "}
+              <code className="rounded bg-black/10 px-1 py-0.5 font-mono text-[11px] text-text-main dark:bg-white/10">
+                x-yurrouter-connection
+              </code>{" "}
+              request header. Click a connection ID chip to copy it. The pinned account is used
+              exclusively while it is available; on cooldown or quota exhaustion the request
+              falls back to another account.
+            </p>
+          </div>
+
+          {oneByOneSummary && (
+            <div className="mb-4 rounded-lg border border-black/10 bg-black/[0.02] px-3 py-2 text-xs text-text-muted dark:border-white/10 dark:bg-white/[0.03]">
+              <div className="flex flex-wrap items-center gap-3">
+                <span>Total: {oneByOneSummary.total}</span>
+                <span>Completed: {oneByOneSummary.completed}</span>
+                <span>Passed: {oneByOneSummary.passed}</span>
+                <span>Failed: {oneByOneSummary.failed}</span>
+                {oneByOneSummary.stopped && (
+                  <span className="text-amber-600 dark:text-amber-400">Stopped</span>
+                )}
+                {oneByOneRunning && oneByOneCurrentConnectionId && (
+                  <span>
+                    Running:{" "}
+                    {connections.find((conn) => conn.id === oneByOneCurrentConnectionId)?.name ||
+                      oneByOneCurrentConnectionId}
+                  </span>
                 )}
               </div>
             </div>
+          )}
+
+          <div className="flex flex-col gap-2 rounded-t-lg border border-b-0 border-border bg-black/[0.02] px-3 py-2 dark:bg-white/[0.03]">
+            <div className="flex w-full flex-wrap items-center gap-2">
+              <label className="flex cursor-pointer items-center gap-2 text-sm font-medium text-text-muted">
+                <input
+                  type="checkbox"
+                  checked={allSelected}
+                  onChange={toggleSelectAllConnections}
+                  className="h-4 w-4 rounded border-gray-300 text-primary focus:ring-primary"
+                />
+                {selectedConnectionIds.length > 0
+                  ? `${selectedConnectionIds.length} selected`
+                  : `${filteredConnections.length} ${filteredConnections.length === 1 ? "account" : "accounts"}`}
+              </label>
+              <div className="relative min-w-[160px] flex-1 sm:max-w-[220px]">
+                <span className="material-symbols-outlined pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[16px] text-text-muted">
+                  search
+                </span>
+                <input
+                  type="text"
+                  value={accountSearch}
+                  onChange={(e) => setAccountSearch(e.target.value)}
+                  placeholder={translate("Search accounts...")}
+                  aria-label={translate("Search accounts...")}
+                  className="h-9 w-full rounded-full border border-border bg-background pl-9 pr-3 text-xs focus:border-primary focus:outline-none"
+                />
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-2" role="tablist" aria-label="Filter connections">
+              {[
+                { id: "all", label: "All" },
+                { id: "active", label: "Active" },
+                { id: "error", label: "Error" },
+                { id: "blocked", label: "Blocked" },
+                { id: "quota", label: "Credits Exhausted" },
+              ].map((filter) => (
+                <button
+                  key={filter.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={connectionFilter === filter.id}
+                  onClick={() => setConnectionFilter(filter.id)}
+                  title={
+                    filter.id === "quota"
+                      ? "Accounts whose last error indicates exhausted quota/credit (402 or quota message). Not live quota — use the Quota button per account."
+                      : filter.id === "blocked"
+                        ? "Disabled accounts."
+                        : undefined
+                  }
+                  className={`rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
+                    connectionFilter === filter.id
+                      ? "border-[#FFB59E] bg-[#FFB59E] text-black"
+                      : "border-border bg-black/[0.02] text-text-main hover:border-primary/40 dark:bg-white/[0.03]"
+                  }`}
+                >
+                  {filter.label}{" "}
+                  <span className={connectionFilter === filter.id ? "text-black/70" : "text-text-muted"}>
+                    {connectionFilterCounts[filter.id]}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+          {connections.length === 0 ? (
+            <div className="rounded-b-lg border border-t-0 border-border px-3 py-8 text-center">
+              <span className="material-symbols-outlined text-[28px] text-text-muted">
+                {isOAuth ? "lock" : "key"}
+              </span>
+              <p className="mt-1 text-sm text-text-muted">No connections yet</p>
+              {hasDualAuthModes && (
+                <p className="text-xs text-text-muted">
+                  Choose {oauthConnectionLabel} or {apiKeyConnectionLabel}.
+                </p>
+              )}
+            </div>
           ) : (
-            <>
-              {oneByOneSummary && (
-                <div className="mb-4 rounded-lg border border-black/10 bg-black/[0.02] px-3 py-2 text-xs text-text-muted dark:border-white/10 dark:bg-white/[0.03]">
-                  <div className="flex flex-wrap items-center gap-3">
-                    <span>Total: {oneByOneSummary.total}</span>
-                    <span>Completed: {oneByOneSummary.completed}</span>
-                    <span>Passed: {oneByOneSummary.passed}</span>
-                    <span>Failed: {oneByOneSummary.failed}</span>
-                    {oneByOneSummary.stopped && (
-                      <span className="text-amber-600 dark:text-amber-400">Stopped</span>
-                    )}
-                    {oneByOneRunning && oneByOneCurrentConnectionId && (
-                      <span>Running: {connections.find((conn) => conn.id === oneByOneCurrentConnectionId)?.name || oneByOneCurrentConnectionId}</span>
-                    )}
-                  </div>
-                </div>
-              )}
-              {connections.length > 0 && (
-                <div className="mb-3 flex items-center gap-2 border-b border-black/[0.03] pb-2 dark:border-white/[0.03]">
-                  <label className="flex cursor-pointer items-center gap-1.5 text-xs text-text-muted hover:text-primary">
-                    <input
-                      type="checkbox"
-                      checked={allSelected}
-                      onChange={toggleSelectAllConnections}
-                      className="h-3.5 w-3.5 rounded border-gray-300 text-primary focus:ring-primary"
-                    />
-                    Select All
-                  </label>
-                </div>
-              )}
-              {connectionsList}
-              {!isCompatible && (
-                <div className="mt-4 grid grid-cols-1 gap-2 sm:flex">
-                  {WEB_LOGIN_PROVIDERS.has(providerId) && (
-                    <WebLoginButton providerId={providerId} onConnected={fetchConnections} />
-                  )}
-                  {MCODE_LEASE_PROVIDERS.has(providerId) && (
-                    <MinimaxLeaseButton providerId={providerId} onConnected={fetchConnections} />
-                  )}
-                  {providerId === "iflow" && (
-                    <Button
-                      size="sm"
-                      icon="cookie"
-                      variant="secondary"
-                      onClick={() => setShowIFlowCookieModal(true)}
-                      title="Add connection using browser cookie"
-                      className="w-full sm:w-auto"
-                    >
-                      Cookie
-                    </Button>
-                  )}
-                  {providerId === "codex" && (
-                    <Button
-                      size="sm"
-                      icon="playlist_add"
-                      variant="secondary"
-                      onClick={() => setShowBulkImportCodex(true)}
-                      title={translate("Bulk import codex accounts from JSON")}
-                      className="w-full sm:w-auto"
-                    >
-                      {translate("Bulk Add")}
-                    </Button>
-                  )}
-                  {providerId === "grok-cli" && (
-                    <Button
-                      size="sm"
-                      icon="playlist_add"
-                      variant="secondary"
-                      onClick={() => setShowBulkImportGrokCli(true)}
-                      title={translate("Bulk import Grok CLI accounts from JSON")}
-                      className="w-full sm:w-auto"
-                    >
-                      {translate("Bulk Add")}
-                    </Button>
-                  )}
-                  {hasDualAuthModes ? (
-                    <>
-                      <Button
-                        size="sm"
-                        icon="lock"
-                        variant="secondary"
-                        onClick={triggerOAuthConnection}
-                        className="w-full sm:w-auto"
-                      >
-                        {oauthConnectionLabel}
-                      </Button>
-                      <Button
-                        size="sm"
-                        icon="key"
-                        onClick={triggerApiKeyConnection}
-                        className="w-full sm:w-auto"
-                      >
-                        {apiKeyConnectionLabel}
-                      </Button>
-                    </>
-                  ) : (
-                    <Button
-                      size="sm"
-                      icon="add"
-                      onClick={triggerAddConnection}
-                      className="w-full sm:w-auto"
-                    >
-                      Add
-                    </Button>
-                  )}
-                </div>
-              )}
-            </>
+            connectionsList
           )}
         </Card>
       )}
@@ -2178,27 +2675,6 @@ export default function ProviderDetailPage() {
               </select>
             )}
           </div>
-          {!isCompatible && (() => {
-            const allIds = [
-              ...models,
-              ...kiloFreeModels.filter((fm) => !models.some((m) => m.id === fm.id)),
-            ].filter((m) => { const k = getModelKind(m); return !k || k === "llm"; }).map((m) => m.id);
-            const activeIds = allIds.filter((id) => !disabledModelIds.includes(id));
-            return (
-              <div className="flex gap-2">
-                {disabledModelIds.length > 0 && (
-                  <Button size="sm" variant="secondary" icon="restart_alt" onClick={handleEnableAll}>
-                    Active All
-                  </Button>
-                )}
-                {activeIds.length > 0 && (
-                  <Button size="sm" variant="secondary" icon="block" onClick={() => handleDisableAll(activeIds)}>
-                    Disable All
-                  </Button>
-                )}
-              </div>
-            );
-          })()}
         </div>
         {!!modelsTestError && (
           <div className="mb-3">
@@ -2234,6 +2710,155 @@ export default function ProviderDetailPage() {
         )}
         {renderModelsSection()}
       </Card>
+
+      <Modal
+        isOpen={showProviderProxyModal}
+        onClose={() => setShowProviderProxyModal(false)}
+        title="Provider Proxy"
+      >
+        <div className="flex flex-col gap-4">
+          <p className="text-sm text-text-muted">
+            Applies to accounts without their own proxy pool. An account set to None (direct)
+            always stays direct.
+          </p>
+          <Select
+            label="Proxy Pool"
+            value={providerProxyPoolId}
+            onChange={(e) => setProviderProxyPoolId(e.target.value)}
+            disabled={providerProxyRotate !== "none"}
+            options={[
+              { value: "__none__", label: "None (direct)" },
+              ...proxyPools.map((pool) => ({
+                value: pool.id,
+                label: `${pool.name}${pool.isActive === false ? " (inactive)" : ""}`,
+              })),
+            ]}
+            hint={
+              providerProxyRotate !== "none"
+                ? "Pool selector is ignored while rotation is active — all active pools are used."
+                : undefined
+            }
+          />
+          <Select
+            label="Rotation Strategy"
+            value={providerProxyRotate}
+            onChange={(e) => setProviderProxyRotate(e.target.value)}
+            options={[
+              { value: "none", label: "None (single pool)" },
+              { value: "round-robin", label: "Round-robin" },
+              { value: "random", label: "Random" },
+            ]}
+          />
+          <div className="flex gap-2">
+            <Button onClick={handleSaveProviderProxy} fullWidth>
+              Save
+            </Button>
+            <Button variant="ghost" onClick={() => setShowProviderProxyModal(false)} fullWidth>
+              Cancel
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
+      <Modal
+        isOpen={!!modelSettingsTarget}
+        onClose={() => setModelSettingsTarget(null)}
+        title="Model settings"
+      >
+        {modelSettingsTarget && (
+          <div className="flex flex-col gap-3 text-sm">
+            <code className="break-all rounded-lg bg-black/[0.04] px-3 py-2 font-mono text-xs dark:bg-white/[0.05]">
+              {providerDisplayAlias}/{modelSettingsTarget.id}
+            </code>
+            <div className="grid grid-cols-[110px_1fr] gap-x-3 gap-y-2 text-xs">
+              <span className="text-text-muted">Name</span>
+              <span>{modelSettingsTarget.name}</span>
+              <span className="text-text-muted">Endpoint</span>
+              <span>chat · Assumed</span>
+              <span className="text-text-muted">Source</span>
+              <span>{modelSettingsTarget.source}</span>
+              <span className="text-text-muted">Price</span>
+              <span>
+                {modelSettingsTarget.isFree
+                  ? "Free"
+                  : modelSettingsTarget.pricing
+                    ? `input $${modelSettingsTarget.pricing.input ?? 0} / output $${modelSettingsTarget.pricing.output ?? 0} per 1M`
+                    : "Unknown"}
+              </span>
+              {modelSettingsTarget.lastSeenAt && (
+                <>
+                  <span className="text-text-muted">Last seen</span>
+                  <span>{new Date(modelSettingsTarget.lastSeenAt).toLocaleString()}</span>
+                </>
+              )}
+              {modelSettingsTarget.testRecord && (
+                <>
+                  <span className="text-text-muted">Last test</span>
+                  <span>
+                    {modelSettingsTarget.testRecord.ok ? "OK" : modelSettingsTarget.testRecord.error || "Error"}
+                    {typeof modelSettingsTarget.testRecord.latencyMs === "number"
+                      ? ` · ${modelSettingsTarget.testRecord.latencyMs}ms`
+                      : ""}
+                  </span>
+                </>
+              )}
+            </div>
+            <label className="flex flex-col gap-1 text-xs font-medium text-text-muted">
+              Alias
+              <input
+                value={modelSettingsTarget.alias}
+                onChange={(e) =>
+                  setModelSettingsTarget((prev) => ({ ...prev, alias: e.target.value }))
+                }
+                placeholder="alias name"
+                className="rounded-lg border border-border bg-background px-3 py-2 text-sm text-text-main focus:border-primary focus:outline-none"
+              />
+            </label>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                size="sm"
+                onClick={async () => {
+                  const alias = modelSettingsTarget.alias.trim();
+                  if (alias) await handleSetAlias(modelSettingsTarget.id, alias, providerStorageAlias);
+                  else if (!modelSettingsTarget.isCustom) {
+                    const existing = Object.entries(modelAliases).find(
+                      ([, full]) => full === `${providerStorageAlias}/${modelSettingsTarget.id}`
+                    )?.[0];
+                    if (existing) await handleDeleteAlias(existing);
+                  }
+                  setModelSettingsTarget(null);
+                }}
+              >
+                Save alias
+              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => {
+                  const hidden = disabledModelIds.includes(modelSettingsTarget.id);
+                  if (hidden) handleEnableModel(modelSettingsTarget.id);
+                  else handleDisableModel(modelSettingsTarget.id);
+                  setModelSettingsTarget(null);
+                }}
+              >
+                {disabledModelIds.includes(modelSettingsTarget.id) ? "Show model" : "Hide model"}
+              </Button>
+              {modelSettingsTarget.isCustom && (
+                <Button
+                  size="sm"
+                  variant="danger"
+                  onClick={() => {
+                    handleDeleteCustomModel(modelSettingsTarget.id, "llm", providerStorageAlias);
+                    setModelSettingsTarget(null);
+                  }}
+                >
+                  Delete imported model
+                </Button>
+              )}
+            </div>
+          </div>
+        )}
+      </Modal>
 
       {bulkActionModal}
 

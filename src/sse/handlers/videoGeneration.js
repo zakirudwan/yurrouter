@@ -6,6 +6,7 @@ import {
   isValidApiKey,
 } from "../services/auth.js";
 import { getSettings, getProviderConnectionById } from "@/lib/localDb";
+import { resolvePinnedConnectionId } from "@/lib/yur/connectionPin.js";
 import { getModelInfo } from "../services/model.js";
 import { getKeyAccessContext, enforceKeyAccessResolved } from "../services/keyAccess.js";
 import { handleVideoProxyCore, getVideoConfig, sanitizeSecrets } from "open-sse/handlers/videoCore.js";
@@ -136,7 +137,7 @@ export async function handleVideoCreate(request, action) {
     forwardBody = JSON.stringify({ ...bodyInfo.parsed, model });
   }
 
-  const preferredConnectionId = request.headers.get("x-connection-id") || null;
+  const preferredConnectionId = resolvePinnedConnectionId(request.headers);
   const idempotencyKey = request.headers.get("idempotency-key") || null;
 
   // noAuth providers — executor-driven generation, no credential needed
@@ -230,7 +231,7 @@ export async function handleVideoGet(request, requestId) {
 
   if (!requestId) return errorResponse(HTTP_STATUS.BAD_REQUEST, "Missing video request id");
 
-  const preferredConnectionId = request.headers.get("x-connection-id") || null;
+  const preferredConnectionId = resolvePinnedConnectionId(request.headers);
   const provider = await resolveGetProvider(request, preferredConnectionId);
 
   const credentials = await getProviderCredentials(provider, null, null, { preferredConnectionId });

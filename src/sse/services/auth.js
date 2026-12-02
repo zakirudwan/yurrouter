@@ -179,7 +179,24 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
       }
     }
 
-    const resolvedProxy = await resolveConnectionProxyConfig(connection.providerSpecificData || {});
+    // Provider-level proxy (Omni-style Provider Proxy chip): applies
+    // only when the account itself has no pool/legacy proxy. An
+    // explicit "__none__" on the account always wins (direct).
+    let proxySpecificData = connection.providerSpecificData || {};
+    const hasOwnProxy =
+      proxySpecificData.proxyPoolId ||
+      (proxySpecificData.connectionProxyEnabled === true && proxySpecificData.connectionProxyUrl);
+    if (!hasOwnProxy && (providerOverride.proxyPoolId || providerOverride.rotateStrategy)) {
+      let pickedId = providerOverride.proxyPoolId || null;
+      const rotateStrategy = providerOverride.rotateStrategy || "none";
+      if (rotateStrategy !== "none") {
+        const allPools = await getProxyPools({ isActive: true });
+        const poolIds = allPools.filter((pool) => pool.proxyUrl).map((pool) => pool.id);
+        pickedId = pickProxyPoolId(poolIds, rotateStrategy, providerId);
+      }
+      if (pickedId) proxySpecificData = { ...proxySpecificData, proxyPoolId: pickedId };
+    }
+    const resolvedProxy = await resolveConnectionProxyConfig(proxySpecificData);
 
     return {
       authType: connection.authType,
@@ -255,17 +272,29 @@ export async function markAccountUnavailable(connectionId, status, errorText, pr
     // Fase B item 17 — per-provider "jeda percobaan setelah rate limit"
     // (providerStrategies[providerId].retryDelayMs, detik→ms di UI detail
     // provider). Dipakai sebagai base exponential backoff; tanpa setelan
-    // tetap BACKOFF_CONFIG.base (2 dtk). Dibatasi 1–300 dtk.
+    // tetap BACKOFF_CONFIG.base (2 dtk). Dibatasi 1–3600 dtk.
     let retryDelayMs;
     try {
       const settings = await getSettings();
       const override = (settings.providerStrategies || {})[resolveProviderId(provider)] || {};
       const raw = Number(override.retryDelayMs);
-      if (Number.isFinite(raw) && raw >= 1000 && raw <= 300000) retryDelayMs = raw;
+      if (Number.isFinite(raw) && raw >= 1000 && raw <= 3600000) retryDelayMs = raw;
     } catch { /* settings read is best-effort on the error path */ }
     ({ shouldFallback, cooldownMs, newBackoffLevel } = checkFallbackError(status, errorText, backoffLevel, resolveProviderId(provider), retryDelayMs));
   }
   if (!shouldFallback) return { shouldFallback: false, cooldownMs: 0 };
+
+  // Omni-style rate-limit protection toggle (Tidak terlindungi /
+  // Terlindungi on the provider detail row): a protected account rests
+  // at least 60s after a 429 without a provider reset time, instead of
+  // being retried on the short default backoff.
+  if (
+    status === 429 &&
+    !(resetsAtMs && resetsAtMs > Date.now()) &&
+    conn?.providerSpecificData?.rateLimitProtection === true
+  ) {
+    cooldownMs = Math.max(cooldownMs, 60000);
+  }
 
   const reason = typeof errorText === "string" ? errorText.slice(0, 200) : "Provider error";
   const lockUpdate = buildModelLockUpdate(githubResetAtMs ? null : model, cooldownMs);

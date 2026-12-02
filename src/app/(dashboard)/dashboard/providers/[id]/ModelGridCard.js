@@ -1,12 +1,8 @@
-// Fase B item 17 — kartu model bentuk kotak (grid) ala OmniRoute.
-//
-// Menggantikan chip flex-wrap ModelRow: tiap model jadi kotak berisi nama
-// model, nama tampilan, label IMPORTED (model impor/kustom), tag Chat,
-// status Diasumsikan (daftar statis registry — belum terverifikasi live)
-// atau Live (katalog live dari koneksi), ikon edit alias / uji /
-// sembunyikan / salin, dan status hasil uji Lolos / Blokir.
-
 "use client";
+
+// Model card adapted from OmniRoute's provider-detail ModelRow
+// (MIT License, Copyright (c) 2026 Cheaper Inference - Diego Souza;
+// see LICENSE-OMNIROUTE).
 
 import { useState } from "react";
 import PropTypes from "prop-types";
@@ -19,179 +15,250 @@ export default function ModelGridCard({
   copied,
   onCopy,
   testStatus,
+  testRecord = null,
   isCustom,
   isFree,
   isLive,
+  isHidden = false,
+  isCooldown = false,
   onDeleteAlias,
   onSetAlias,
   onTest,
   isTesting,
   onDisable,
   onRestore,
+  onToggleHidden = null,
+  onSettings = null,
   caps,
   thinkingSuffix,
 }) {
   const [editingAlias, setEditingAlias] = useState(false);
   const [aliasInput, setAliasInput] = useState(alias || "");
   const displayModel = thinkingSuffix ? `${fullModel}(${thinkingSuffix})` : fullModel;
-  const borderColor =
-    testStatus === "ok"
-      ? "border-green-500/40"
-      : testStatus === "error"
-        ? "border-red-500/40"
-        : "border-border";
-  const iconColor =
-    testStatus === "ok" ? "#22c55e" : testStatus === "error" ? "#ef4444" : undefined;
+  const toggleHidden =
+    onToggleHidden ||
+    (isHidden ? (onRestore ? () => onRestore() : null) : onDisable ? () => onDisable() : null);
 
   const saveAlias = () => {
     const value = aliasInput.trim();
     if (value && value !== alias && onSetAlias) onSetAlias(value);
+    if (!value && alias && onDeleteAlias && !isCustom) onDeleteAlias();
     setEditingAlias(false);
   };
 
+  const iconButtonClass =
+    "inline-flex size-7 items-center justify-center rounded-full text-text-muted transition-colors hover:bg-black/5 hover:text-primary dark:hover:bg-white/5 disabled:opacity-50";
+
   return (
-    <div className={`group min-w-0 rounded-lg border px-3 py-2.5 ${borderColor} hover:bg-sidebar/50 flex flex-col gap-1.5`}>
-      <div className="flex min-w-0 items-start gap-2">
-        <span
-          className="material-symbols-outlined shrink-0 text-base mt-0.5"
-          style={iconColor ? { color: iconColor } : undefined}
-        >
-          {testStatus === "ok" ? "check_circle" : testStatus === "error" ? "cancel" : "smart_toy"}
+    <div
+      className={`relative flex h-full w-full min-w-0 flex-col gap-1.5 rounded-lg border border-border px-3 py-2 transition-opacity hover:bg-sidebar/50 ${
+        isHidden ? "opacity-50" : ""
+      }`}
+    >
+      <div className="flex min-w-0 items-start gap-2 pr-7">
+        <span className="material-symbols-outlined mt-0.5 shrink-0 text-base text-text-main">
+          smart_toy
         </span>
-        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <code className="w-fit max-w-full break-all rounded bg-sidebar px-1.5 py-0.5 font-mono text-xs text-text-muted">{displayModel}</code>
-          {model.name && model.name !== model.id && (
-            <span className="break-all text-[11px] italic text-text-muted/70">{model.name}</span>
-          )}
-          {alias && (
-            <span className="break-all text-[11px] text-primary/80">alias: {alias}</span>
-          )}
-        </div>
-        <div className="flex shrink-0 items-center gap-0.5">
-          {onTest && (
+        <code className="min-w-0 break-all pt-px font-mono text-xs leading-5 text-text-main">
+          {displayModel}
+        </code>
+      </div>
+      <button
+        type="button"
+        onClick={() => onCopy(displayModel, `model-${model.id}`)}
+        className="absolute right-2 top-2 inline-flex size-7 items-center justify-center rounded-full text-text-muted hover:bg-black/5 hover:text-primary dark:hover:bg-white/5"
+        title={copied === `model-${model.id}` ? "Copied!" : "Copy model"}
+        aria-label="Copy model"
+      >
+        <span className="material-symbols-outlined text-sm">
+          {copied === `model-${model.id}` ? "check" : "content_copy"}
+        </span>
+      </button>
+
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 pl-6">
+        {isCustom && (
+          <span className="shrink-0 rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-bold uppercase text-sky-600 dark:text-sky-400">
+            Imported
+          </span>
+        )}
+        <span className="min-w-0 flex-1 basis-16 truncate text-[11px] italic text-text-muted/80" title={alias ? `Alias: ${alias}` : model.name || model.id}>
+          {alias || model.name || model.id}
+        </span>
+        <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1">
+          {testStatus === "error" && toggleHidden && !isHidden && (
             <button
-              onClick={onTest}
-              disabled={isTesting}
-              className="rounded p-0.5 text-text-muted transition-colors hover:bg-sidebar hover:text-primary disabled:opacity-50"
-              title={isTesting ? "Testing..." : "Uji model"}
+              type="button"
+              onClick={() => toggleHidden(true)}
+              className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium text-red-500 hover:bg-red-500/10"
+              title={testRecord?.error || "Blacklist this model — hide it from the catalog"}
             >
-              <span className="material-symbols-outlined text-sm" style={isTesting ? { animation: "spin 1s linear infinite" } : undefined}>
-                {isTesting ? "progress_activity" : "science"}
-              </span>
+              <span className="material-symbols-outlined text-[13px]">block</span>
+              Blocked
             </button>
           )}
           {onSetAlias && (
             <button
+              type="button"
               onClick={() => {
                 setAliasInput(alias || "");
-                setEditingAlias((v) => !v);
+                setEditingAlias((value) => !value);
               }}
-              className="rounded p-0.5 text-text-muted transition-colors hover:bg-sidebar hover:text-primary"
-              title="Edit alias / pengaturan model"
+              className={iconButtonClass}
+              title="Edit alias"
+              aria-label="Edit alias"
             >
               <span className="material-symbols-outlined text-sm">edit</span>
             </button>
           )}
-          {isCustom ? (
+          {onTest && (
             <button
+              type="button"
+              onClick={onTest}
+              disabled={isTesting}
+              className={`${iconButtonClass} ${
+                testStatus === "ok"
+                  ? "!text-emerald-500"
+                  : testStatus === "error"
+                    ? "!text-red-500"
+                    : isCooldown
+                      ? "!text-amber-500"
+                      : ""
+              }`}
+              title={
+                isTesting
+                  ? "Testing..."
+                  : testRecord?.error || (testStatus === "ok" ? "OK" : "Test model")
+              }
+              aria-label="Test model"
+            >
+              <span
+                className="material-symbols-outlined text-sm"
+                style={isTesting ? { animation: "spin 1s linear infinite" } : undefined}
+              >
+                {isTesting
+                  ? "progress_activity"
+                  : testStatus === "ok"
+                    ? "check_circle"
+                    : testStatus === "error"
+                      ? "error"
+                      : isCooldown
+                        ? "warning"
+                        : "play_circle"}
+              </span>
+            </button>
+          )}
+          {toggleHidden && (
+            <button
+              type="button"
+              onClick={() => toggleHidden(!isHidden)}
+              className={iconButtonClass}
+              title={isHidden ? "Show model" : "Hide model"}
+              aria-label={isHidden ? "Show model" : "Hide model"}
+            >
+              <span className="material-symbols-outlined text-sm">
+                {isHidden ? "visibility_off" : "visibility"}
+              </span>
+            </button>
+          )}
+          {onSettings && (
+            <button
+              type="button"
+              onClick={onSettings}
+              className={iconButtonClass}
+              title="Model settings"
+              aria-label="Model settings"
+            >
+              <span className="material-symbols-outlined text-sm">settings</span>
+            </button>
+          )}
+          {isCustom && onDeleteAlias && (
+            <button
+              type="button"
               onClick={onDeleteAlias}
-              className="rounded p-0.5 text-text-muted transition-colors hover:bg-red-500/10 hover:text-red-500"
-              title="Hapus model impor ini"
+              className="inline-flex size-7 items-center justify-center rounded-full text-text-muted transition-colors hover:bg-red-500/10 hover:text-red-500"
+              title="Delete imported model"
+              aria-label="Delete imported model"
             >
               <span className="material-symbols-outlined text-sm">close</span>
             </button>
-          ) : onRestore ? (
-            <button
-              onClick={onRestore}
-              className="rounded p-0.5 text-text-muted transition-colors hover:bg-sidebar hover:text-primary"
-              title="Tampilkan lagi model ini"
-            >
-              <span className="material-symbols-outlined text-sm">visibility</span>
-            </button>
-          ) : onDisable ? (
-            <button
-              onClick={onDisable}
-              className="rounded p-0.5 text-text-muted transition-colors hover:bg-red-500/10 hover:text-red-500"
-              title="Sembunyikan model ini"
-            >
-              <span className="material-symbols-outlined text-sm">visibility_off</span>
-            </button>
-          ) : null}
-          <button
-            onClick={() => onCopy(displayModel, `model-${model.id}`)}
-            className="rounded p-0.5 text-text-muted hover:bg-sidebar hover:text-primary"
-            title={copied === `model-${model.id}` ? "Copied!" : "Salin nama model"}
-          >
-            <span className="material-symbols-outlined text-sm">
-              {copied === `model-${model.id}` ? "check" : "content_copy"}
-            </span>
-          </button>
+          )}
         </div>
       </div>
-      <div className="flex flex-wrap items-center gap-1 pl-1">
-        {isCustom && (
-          <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold uppercase text-amber-600 dark:text-amber-400">
-            Imported
-          </span>
-        )}
+
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5 pl-6">
         <span className="rounded bg-black/[0.04] px-1.5 py-0.5 text-[10px] font-medium text-text-muted dark:bg-white/[0.06]">
-          Chat
+          chat
         </span>
-        {isLive ? (
-          <span className="rounded bg-blue-500/15 px-1.5 py-0.5 text-[10px] font-medium text-blue-600 dark:text-blue-400">
-            Live
-          </span>
-        ) : !isCustom ? (
-          <span className="rounded bg-black/[0.04] px-1.5 py-0.5 text-[10px] font-medium text-text-muted dark:bg-white/[0.06]" title="Dari daftar statis registry — belum terverifikasi terhadap upstream.">
-            Diasumsikan
-          </span>
-        ) : null}
+        <span className="text-[11px] text-text-muted">{isLive ? "Live" : "Assumed"}</span>
+        {onSettings && (
+          <button
+            type="button"
+            onClick={onSettings}
+            className="inline-flex items-center text-text-muted hover:text-primary"
+            title="Edit endpoint capability"
+            aria-label="Edit endpoint capability"
+          >
+            <span className="material-symbols-outlined text-[13px]">edit</span>
+          </button>
+        )}
         {isFree && (
           <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
-            Gratis
+            Free
           </span>
         )}
         {testStatus === "ok" && (
-          <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
-            Lolos
+          <span className="inline-flex items-center gap-0.5 text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+            <span className="material-symbols-outlined text-[13px]">check_circle</span>
+            OK
+            {typeof testRecord?.latencyMs === "number" ? ` · ${testRecord.latencyMs}ms` : ""}
           </span>
         )}
-        {testStatus === "error" && (
-          <span className="rounded bg-red-500/15 px-1.5 py-0.5 text-[10px] font-bold text-red-600 dark:text-red-400">
-            Blokir
+        {testStatus === "error" && isHidden && (
+          <span className="inline-flex items-center gap-0.5 text-[11px] font-medium text-red-500" title={testRecord?.error || undefined}>
+            <span className="material-symbols-outlined text-[13px]">block</span>
+            Blocked
+          </span>
+        )}
+        {isCooldown && testStatus !== "error" && (
+          <span className="inline-flex items-center gap-0.5 text-[11px] font-medium text-amber-600 dark:text-amber-400">
+            <span className="material-symbols-outlined text-[13px]">warning</span>
+            Cooldown
           </span>
         )}
         <CapacityBadges caps={caps} colorOverride="text-text-muted/70" size={12} />
       </div>
+
       {editingAlias && (
-        <div className="flex items-center gap-1.5 pl-1 pt-0.5">
+        <div className="flex items-center gap-1.5 pl-6 pt-0.5">
           <input
             value={aliasInput}
-            onChange={(e) => setAliasInput(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") saveAlias();
-              if (e.key === "Escape") setEditingAlias(false);
+            onChange={(event) => setAliasInput(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") saveAlias();
+              if (event.key === "Escape") setEditingAlias(false);
             }}
-            placeholder="alias model (mis. sonnet)"
+            placeholder="alias name"
+            aria-label="alias name"
             className="min-w-0 flex-1 rounded-md border border-border bg-background px-2 py-1 text-xs focus:border-primary focus:outline-none"
             autoFocus
           />
           <button
+            type="button"
             onClick={saveAlias}
             className="shrink-0 rounded-md bg-primary px-2 py-1 text-xs font-medium text-white"
           >
-            Simpan
+            Save
           </button>
-          {alias && (
+          {alias && !isCustom && (
             <button
+              type="button"
               onClick={() => {
                 onDeleteAlias?.();
                 setEditingAlias(false);
               }}
               className="shrink-0 rounded-md border border-border px-2 py-1 text-xs text-red-500"
-              title="Hapus alias"
             >
-              Hapus alias
+              Delete alias
             </button>
           )}
         </div>
@@ -210,15 +277,20 @@ ModelGridCard.propTypes = {
   copied: PropTypes.string,
   onCopy: PropTypes.func.isRequired,
   testStatus: PropTypes.oneOf(["ok", "error"]),
+  testRecord: PropTypes.object,
   isCustom: PropTypes.bool,
   isFree: PropTypes.bool,
   isLive: PropTypes.bool,
+  isHidden: PropTypes.bool,
+  isCooldown: PropTypes.bool,
   onDeleteAlias: PropTypes.func,
   onSetAlias: PropTypes.func,
   onTest: PropTypes.func,
   isTesting: PropTypes.bool,
   onDisable: PropTypes.func,
   onRestore: PropTypes.func,
+  onToggleHidden: PropTypes.func,
+  onSettings: PropTypes.func,
   caps: PropTypes.object,
   thinkingSuffix: PropTypes.string,
 };

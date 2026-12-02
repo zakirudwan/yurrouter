@@ -115,6 +115,36 @@ export async function PATCH(request) {
       body.webhookSecret = String(body.webhookSecret || "");
     }
 
+    if (Object.prototype.hasOwnProperty.call(body, "providerStrategies")) {
+      const strategies = body.providerStrategies;
+      if (!strategies || typeof strategies !== "object" || Array.isArray(strategies)) {
+        return NextResponse.json({ error: "providerStrategies must be an object" }, { status: 400 });
+      }
+      for (const override of Object.values(strategies)) {
+        if (!override || typeof override !== "object" || Array.isArray(override)) continue;
+        if (override.retryDelayMs !== undefined) {
+          const raw = Number(override.retryDelayMs);
+          if (!Number.isFinite(raw) || raw < 1000 || raw > 3600000) {
+            delete override.retryDelayMs;
+          } else {
+            override.retryDelayMs = Math.round(raw);
+          }
+        }
+      }
+    }
+    if (Object.prototype.hasOwnProperty.call(body, "providerModelSync")) {
+      const sync = body.providerModelSync;
+      if (!sync || typeof sync !== "object" || Array.isArray(sync)) {
+        return NextResponse.json({ error: "providerModelSync must be an object" }, { status: 400 });
+      }
+      for (const config of Object.values(sync)) {
+        if (!config || typeof config !== "object" || Array.isArray(config)) continue;
+        for (const key of ["autoFetch", "autoSync", "autoHideFailed"]) {
+          if (config[key] !== undefined) config[key] = config[key] === true;
+        }
+      }
+    }
+
     const settings = await updateSettings(body);
 
     // Apply outbound proxy settings immediately (no restart required)

@@ -6,6 +6,7 @@ import {
   isValidApiKey,
 } from "../services/auth.js";
 import { enforceV1RateLimit } from "@/lib/yur/rateLimit.js";
+import { resolvePinnedConnectionId } from "@/lib/yur/connectionPin.js";
 import { getSettings } from "@/lib/localDb";
 import { getModelInfo } from "../services/model.js";
 import { getKeyAccessContext, enforceKeyAccessResolved } from "../services/keyAccess.js";
@@ -104,7 +105,7 @@ export async function handleEmbeddings(request) {
   let lastStatus = null;
 
   while (true) {
-    const credentials = await getProviderCredentials(provider, excludeConnectionIds, model);
+    const credentials = await getProviderCredentials(provider, excludeConnectionIds, model, { preferredConnectionId: resolvePinnedConnectionId(request.headers, body) });
 
     // All accounts unavailable
     if (!credentials || credentials.allRateLimited) {

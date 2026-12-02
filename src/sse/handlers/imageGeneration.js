@@ -6,6 +6,7 @@ import {
   isValidApiKey,
 } from "../services/auth.js";
 import { enforceV1RateLimit } from "@/lib/yur/rateLimit.js";
+import { resolvePinnedConnectionId } from "@/lib/yur/connectionPin.js";
 import { getSettings } from "@/lib/localDb";
 import { getModelInfo, getComboModels } from "../services/model.js";
 import { getKeyAccessContext, enforceKeyAccess } from "../services/keyAccess.js";
@@ -54,7 +55,7 @@ export async function handleImageGeneration(request) {
   }
 
   const url = new URL(request.url);
-  const preferredConnectionId = request.headers.get("x-connection-id") || null;
+  const preferredConnectionId = resolvePinnedConnectionId(request.headers, body);
   const wantsStream = (request.headers.get("accept") || "").includes("text/event-stream");
   const binaryOutput = url.searchParams.get("response_format") === "binary";
   const modelStr = body.model;

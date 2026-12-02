@@ -11,6 +11,9 @@ export async function register() {
     const { startModelCatalogSync } = await import("@/lib/modelCatalog/sync.js");
     startModelCatalogSync();
 
+    const { startProviderModelSyncScheduler } = await import("@/lib/yur/providerModelSync.js");
+    startProviderModelSyncScheduler();
+
     // Free pool (YurRouter Fase 4): seed the catalog + create the
     // `auto/free` combo on boot, then keep the snapshot and the live
     // /v1/models lists fresh on a timer. Fail-open — a pool failure must

@@ -31,7 +31,7 @@ export async function getCustomModels() {
 
 // Atomic upsert inside transaction to prevent duplicate races.
 // Re-adding an existing model updates caps/name/transport without resetting omitted fields.
-export async function addCustomModel({ providerAlias, id, type = "llm", name, caps, transport, upstreamModelId }) {
+export async function addCustomModel({ providerAlias, id, type = "llm", name, caps, transport, upstreamModelId, source, lastSeenAt }) {
   const k = customKey(providerAlias, id, type);
   const db = await getAdapter();
   const cleanUpstream = typeof upstreamModelId === "string" && upstreamModelId.trim()
@@ -48,6 +48,8 @@ export async function addCustomModel({ providerAlias, id, type = "llm", name, ca
         ...(caps ? { caps } : {}),
         ...(transport ? { transport } : {}),
         ...(cleanUpstream ? { upstreamModelId: cleanUpstream } : {}),
+        ...(source ? { source } : {}),
+        ...(lastSeenAt ? { lastSeenAt } : {}),
       };
       db.run(`UPDATE kv SET value = ? WHERE scope = 'customModels' AND key = ?`, [stringifyJson(next), k]);
       return;
@@ -60,6 +62,8 @@ export async function addCustomModel({ providerAlias, id, type = "llm", name, ca
       ...(caps ? { caps } : {}),
       ...(transport ? { transport } : {}),
       ...(cleanUpstream ? { upstreamModelId: cleanUpstream } : {}),
+      ...(source ? { source } : {}),
+      ...(lastSeenAt ? { lastSeenAt } : {}),
     });
     db.run(`INSERT INTO kv(scope, key, value) VALUES('customModels', ?, ?)`, [k, value]);
     added = true;
@@ -82,4 +86,23 @@ export async function getMitmAlias(toolName) {
 
 export async function setMitmAliasAll(toolName, mappings) {
   await mitmKv.set(toolName, mappings || {});
+}
+
+export async function deleteCustomModelsByProvider({ providerAlias, type = "llm" } = {}) {
+  if (!providerAlias) return 0;
+  const db = await getAdapter();
+  let deleted = 0;
+  db.transaction(() => {
+    const rows = db.all(
+      `SELECT key, value FROM kv WHERE scope = 'customModels'`,
+    );
+    for (const row of rows) {
+      const model = parseJson(row.value) || {};
+      if (model.providerAlias !== providerAlias) continue;
+      if (type && (model.type || model.kind || "llm") !== type) continue;
+      db.run(`DELETE FROM kv WHERE scope = 'customModels' AND key = ?`, [row.key]);
+      deleted += 1;
+    }
+  });
+  return deleted;
 }

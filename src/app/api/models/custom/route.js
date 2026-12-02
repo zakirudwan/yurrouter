@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getCustomModels, addCustomModel, deleteCustomModel } from "@/models";
+import { getCustomModels, addCustomModel, deleteCustomModel, deleteCustomModelsByProvider, getModelAliases, deleteModelAlias } from "@/models";
 import { CAPACITY_META, isSttTransport } from "@/shared/constants/models";
 
 export const dynamic = "force-dynamic";
@@ -45,7 +45,7 @@ export async function GET() {
 // POST /api/models/custom - Add custom model
 export async function POST(request) {
   try {
-    const { providerAlias, id, type, name, caps, transport, upstreamModelId } = await request.json();
+    const { providerAlias, id, type, name, caps, transport, upstreamModelId, source } = await request.json();
     if (!providerAlias || !id) {
       return NextResponse.json({ error: "providerAlias and id required" }, { status: 400 });
     }
@@ -60,6 +60,8 @@ export async function POST(request) {
       ...(cleanCaps ? { caps: cleanCaps } : {}),
       ...(cleanTransport ? { transport: cleanTransport } : {}),
       ...(cleanUpstreamModelId ? { upstreamModelId: cleanUpstreamModelId } : {}),
+      ...(source === "upstream" || source === "manual" ? { source } : {}),
+      ...(source === "upstream" ? { lastSeenAt: new Date().toISOString() } : {}),
     });
     return NextResponse.json({ success: true, added });
   } catch (error) {
@@ -69,17 +71,37 @@ export async function POST(request) {
 }
 
 // DELETE /api/models/custom?providerAlias=xxx&id=yyy&type=zzz
+// DELETE /api/models/custom?providerAlias=xxx&all=1&type=llm (imported/custom only)
 export async function DELETE(request) {
   try {
     const { searchParams } = new URL(request.url);
     const providerAlias = searchParams.get("providerAlias");
     const id = searchParams.get("id");
     const type = searchParams.get("type") || "llm";
-    if (!providerAlias || !id) {
+    const all = searchParams.get("all") === "1" || searchParams.get("all") === "true";
+    if (!providerAlias || (!id && !all)) {
       return NextResponse.json({ error: "providerAlias and id required" }, { status: 400 });
     }
+    if (all) {
+      const deleted = await deleteCustomModelsByProvider({ providerAlias, type });
+      // Omni clear-all also removes this provider's aliases so no
+      // dangling alias keeps pointing at a deleted imported model.
+      const providerId = searchParams.get("providerId") || "";
+      const aliases = await getModelAliases().catch(() => ({}));
+      let aliasesDeleted = 0;
+      for (const [alias, fullModel] of Object.entries(aliases || {})) {
+        if (
+          String(fullModel).startsWith(`${providerAlias}/`) ||
+          (providerId && String(fullModel).startsWith(`${providerId}/`))
+        ) {
+          await deleteModelAlias(alias).catch(() => {});
+          aliasesDeleted += 1;
+        }
+      }
+      return NextResponse.json({ success: true, deleted, aliasesDeleted });
+    }
     await deleteCustomModel({ providerAlias, id, type });
-    return NextResponse.json({ success: true });
+    return NextResponse.json({ success: true, deleted: 1 });
   } catch (error) {
     console.log("Error deleting custom model:", error);
     return NextResponse.json({ error: "Failed to delete custom model" }, { status: 500 });
