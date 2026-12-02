@@ -233,7 +233,15 @@ export function translateNonStreamingResponse(responseBody, targetFormat, source
 
   // Ollama
   if (targetFormat === FORMATS.OLLAMA) {
-    return ollamaBodyToOpenAI(responseBody);
+    const result = ollamaBodyToOpenAI(responseBody);
+    // Same as the Gemini branch (Fase 5, 26acd1fb): this branch builds an
+    // OpenAI-shaped body. Convert it to the client's format when the client
+    // speaks Claude or Responses — otherwise a non-streaming /v1/messages
+    // call gets a chat.completion body it cannot parse (the streaming path
+    // already converts; only this branch missed it).
+    if (sourceFormat === FORMATS.CLAUDE) return openAICompletionToClaudeMessage(result);
+    if (sourceFormat === FORMATS.OPENAI_RESPONSES) return openAICompletionToResponses(result, customToolNames);
+    return result;
   }
 
   return responseBody;

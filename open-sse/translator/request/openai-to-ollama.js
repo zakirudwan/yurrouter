@@ -11,7 +11,11 @@ import { ROLE, OPENAI_BLOCK } from "../schema/index.js";
  * - model: string
  * - messages: Array<{role: string, content: string, images?: string[] }>
  * - stream: boolean
- * - options?: {temperature?: number, num_predict?: number}
+ * - options?: {temperature?: number, top_p?: number, top_k?: number,
+ *   seed?: number, stop?: string[], num_predict?: number}
+ *   (Ollama /api/chat options — every sampling param the client sends must
+ *   reach `options`; dropping one silently leaves the model running on its
+ *   own defaults while the client believes it set the value.)
  *
  * Key differences from OpenAI:
  * - Content must be string, not array
@@ -35,12 +39,39 @@ export function openaiToOllamaRequest(model, body, stream) {
   if (body.max_tokens !== undefined) {
     result.options = result.options || {};
     result.options.num_predict = body.max_tokens;
+  } else if (body.max_completion_tokens !== undefined) {
+    // Newer OpenAI clients send max_completion_tokens instead of max_tokens;
+    // without this the model runs unbounded (the value was silently dropped).
+    result.options = result.options || {};
+    result.options.num_predict = body.max_completion_tokens;
   }
 
   // Top_p
   if (body.top_p !== undefined) {
     result.options = result.options || {};
     result.options.top_p = body.top_p;
+  }
+
+  // Top_k (Ollama options.top_k — was silently dropped, so a client that
+  // set top_k got the model default instead)
+  if (body.top_k !== undefined) {
+    result.options = result.options || {};
+    result.options.top_k = body.top_k;
+  }
+
+  // Seed (Ollama options.seed — was silently dropped, so deterministic
+  // requests were not reproducible)
+  if (body.seed !== undefined) {
+    result.options = result.options || {};
+    result.options.seed = body.seed;
+  }
+
+  // Stop sequences (Ollama options.stop is an array of strings; OpenAI
+  // accepts a string or an array — was silently dropped, so the model never
+  // stopped where the client asked)
+  if (body.stop !== undefined) {
+    result.options = result.options || {};
+    result.options.stop = Array.isArray(body.stop) ? body.stop : [body.stop];
   }
 
   // Tools (Ollama supports tools in OpenAI format)
