@@ -145,6 +145,14 @@ export function saveUsageStats({ provider, model, tokens, connectionId, apiKey, 
       .catch(() => {});
   }
 
+  // Fase 3: Prometheus + circuit breaker (flag default OFF, no-op bila mati).
+  import("@/lib/yur/prometheus.js")
+    .then((m) => m.recordUsage({ provider, model, endpoint, status: 200, promptTokens: inTokens, completionTokens: outTokens, durationMs: latencyMs }))
+    .catch(() => {});
+  import("@/lib/yur/circuitBreaker.js")
+    .then((m) => m.breakerFor(`${provider}/${model}`).recordSuccess())
+    .catch(() => {});
+
   if (inTokens === 0 && outTokens === 0) return;
 
   if (!silent) {

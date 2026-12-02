@@ -35,6 +35,12 @@ export const FEATURE_FLAGS = Object.freeze([
   "webExecutors", // Web Executors (ToS-adjacent)
   "gcf", // kompresi GCF + headroom
   "tray", // tray app desktop
+  "promptCache", // prompt-cache passthrough + cache-optimized routing
+  "fairshare", // fairshare per client-key
+  "guardrails", // JSON-schema guardrails
+  "rtk", // RTK token-saver per-tool + style directives
+  "securityLog", // halaman Security Log + Audit Log
+  "sidebarPresets", // preset visibilitas sidebar + onboarding wizard
   "rustSidecar", // Rust sidecar (jalur proxy/cache/tokenizer)
   "svelteDashboard", // dashboard Svelte
 ]);
@@ -60,6 +66,12 @@ function publicEnvValue(name) {
     case "webExecutors": return process.env.NEXT_PUBLIC_YUR_FEATURE_WEB_EXECUTORS;
     case "gcf": return process.env.NEXT_PUBLIC_YUR_FEATURE_GCF;
     case "tray": return process.env.NEXT_PUBLIC_YUR_FEATURE_TRAY;
+    case "promptCache": return process.env.NEXT_PUBLIC_YUR_FEATURE_PROMPT_CACHE;
+    case "fairshare": return process.env.NEXT_PUBLIC_YUR_FEATURE_FAIRSHARE;
+    case "guardrails": return process.env.NEXT_PUBLIC_YUR_FEATURE_GUARDRAILS;
+    case "rtk": return process.env.NEXT_PUBLIC_YUR_FEATURE_RTK;
+    case "securityLog": return process.env.NEXT_PUBLIC_YUR_FEATURE_SECURITY_LOG;
+    case "sidebarPresets": return process.env.NEXT_PUBLIC_YUR_FEATURE_SIDEBAR_PRESETS;
     case "rustSidecar": return process.env.NEXT_PUBLIC_YUR_FEATURE_RUST_SIDECAR;
     case "svelteDashboard": return process.env.NEXT_PUBLIC_YUR_FEATURE_SVELTE_DASHBOARD;
     default: return undefined;

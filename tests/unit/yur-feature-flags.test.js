@@ -25,11 +25,13 @@ function fakeStorage(initial = {}) {
 }
 
 describe("featureFlags — default & daftar", () => {
-  it("memuat 15 flag fase berikutnya", () => {
+  it("memuat 21 flag fase berikutnya", () => {
     expect(FEATURE_FLAGS).toEqual([
       "telegramAlerts", "responseCache", "circuitBreaker", "prometheus",
       "mcp14", "a2a", "mitm", "tlsStealth", "webCookie", "persona",
-      "webExecutors", "gcf", "tray", "rustSidecar", "svelteDashboard",
+      "webExecutors", "gcf", "tray", "promptCache", "fairshare",
+      "guardrails", "rtk", "securityLog", "sidebarPresets",
+      "rustSidecar", "svelteDashboard",
     ]);
   });
 
