@@ -1,0 +1,24 @@
+[package]
+name = "yur-native"
+version = "0.1.0"
+edition = "2021"
+description = "YurRouter native addon (napi-rs). R0: gerbang hello + fallback JS; unit panas menyusul satu per satu."
+license = "MIT"
+publish = false
+
+[lib]
+# cdylib = addon .node yang dimuat Node; rlib supaya `cargo test`
+# bisa menguji logika murninya tanpa Node.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+napi = { version = "2", features = ["napi4"] }
+napi-derive = "2"
+
+[build-dependencies]
+napi-build = "2"
+
+[profile.release]
+strip = true
+lto = "thin"
+codegen-units = 1

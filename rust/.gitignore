@@ -1,0 +1,8 @@
+# Artefak build Rust tidak pernah ikut commit — binary addon dirilis
+# sebagai paket optionalDependencies per platform (lihat
+# docs/baseline-2026-12-02.md), bukan disimpan di repo.
+**/target/
+*.node
+*.so
+*.dll
+*.dylib
