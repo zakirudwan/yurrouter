@@ -5,13 +5,22 @@
   // PUT/DELETE /api/providers/:id, POST /api/usage/:id/claude-reset,
   // GET/POST /api/usage/:id/codex-reset-credits, PATCH /api/settings
   // (quotaVisibility, claudeAutoPing/codexAutoPing), GET /api/free-pool/quota.
-  // Parser kuota generik dari data.quotas (utils.js legacy tidak bisa
-  // diimpor: bare specifier open-sse tanpa alias di build Svelte) —
-  // ringkasan khusus antigravity legacy tidak dibawa.
+  // Parser antigravity + visibilitas baris + jadwal auto-ping di-port
+  // dari legacy ke lib/quota.js (utils.js legacy tidak bisa diimpor:
+  // bare specifier open-sse tanpa alias di build Svelte); provider lain
+  // memakai parser generik data.quotas.
   import { onDestroy, onMount } from "svelte";
   import "../../lib/page.css";
   import Icon from "../../lib/components/Icon.svelte";
   import ConfirmDialog from "../../lib/components/ConfirmDialog.svelte";
+  import AutoPingScheduleModal from "../../lib/components/AutoPingScheduleModal.svelte";
+  import {
+    autoPingState,
+    filterQuotasByVisibility,
+    getHiddenQuotaRows,
+    getQuotaVisibilityKey,
+    parseAntigravityQuotas,
+  } from "../../lib/quota.js";
   import {
     deleteProviderConnection,
     fetchSettings,
@@ -76,6 +85,7 @@
   let editId = $state("");
   let editName = $state("");
   let creditsView = $state(null); // { connection, loading, error, data }
+  let scheduleConn = $state(null); // koneksi yang modal auto-ping-nya terbuka
 
   let confirm = $state(null);
   let confirmBusy = $state(false);
@@ -90,8 +100,11 @@
   let destroyed = false;
 
   // ─── Parser + format kuota ─────────────────────────────────────────
-  function parseQuotas(data) {
+  function parseQuotas(provider, data) {
     if (!data || typeof data !== "object") return [];
+    // Antigravity: ringkasan keluarga legacy (dedup session/weekly,
+    // Argon terpisah, GPT-OSS ikut pool Claude&GPT) — lib/quota.js.
+    if (provider?.toLowerCase() === "antigravity") return parseAntigravityQuotas(data);
     if (data.message && !data.quotas)
       return [{ name: "error", used: 0, total: 0, resetAt: null, message: data.message }];
     if (!data.quotas || typeof data.quotas !== "object") return [];
@@ -148,14 +161,10 @@
     return times.length ? Math.min(...times) : Infinity;
   }
   function visibleQuotas(conn) {
-    const quotas = quotaData[conn.id]?.quotas || [];
-    const hidden = new Set(quotaVisibility?.[conn.provider]?.hidden || []);
-    return quotas.filter((q) => !hidden.has(q.modelKey || q.name));
+    return filterQuotasByVisibility(conn.provider, quotaData[conn.id]?.quotas || [], quotaVisibility);
   }
   function hiddenQuotas(conn) {
-    const quotas = quotaData[conn.id]?.quotas || [];
-    const hidden = new Set(quotaVisibility?.[conn.provider]?.hidden || []);
-    return quotas.filter((q) => hidden.has(q.modelKey || q.name));
+    return getHiddenQuotaRows(conn.provider, quotaData[conn.id]?.quotas || [], quotaVisibility);
   }
   function resetCreditCount(conn) {
     const value = quotaData[conn.id]?.raw?.resetCredits?.availableCount;
@@ -220,7 +229,7 @@
       if (destroyed) return;
       quotaData = {
         ...quotaData,
-        [conn.id]: { quotas: parseQuotas(data), raw: data },
+        [conn.id]: { quotas: parseQuotas(conn.provider, data), raw: data },
       };
     } catch (e) {
       if (!destroyed) quotaErrors = { ...quotaErrors, [conn.id]: e.message || "Gagal memuat kuota" };
@@ -447,13 +456,26 @@
 
   // ─── Visibilitas baris + auto-ping ─────────────────────────────────
   async function setQuotaHidden(conn, quota, hidden) {
-    const key = quota.modelKey || quota.name;
+    const key = getQuotaVisibilityKey(quota);
     if (!key) return;
     const previous = quotaVisibility;
     const providerVis = previous[conn.provider] || {};
     const set = new Set(providerVis.hidden || []);
     if (hidden) set.add(key);
     else set.delete(key);
+    // Legacy: baris keluarga antigravity (gemini/claude) membersihkan
+    // kunci per-model basi supaya tidak menyembunyikan baris ringkasan.
+    if (conn.provider === "antigravity") {
+      if (key === "gemini") {
+        for (const k of set) {
+          if (k.startsWith("gemini-") && !k.includes("image")) set.delete(k);
+        }
+      } else if (key === "claude") {
+        for (const k of set) {
+          if (k.startsWith("claude-")) set.delete(k);
+        }
+      }
+    }
     const next = { ...previous, [conn.provider]: { ...providerVis, hidden: [...set] } };
     quotaVisibility = next;
     try {
@@ -463,18 +485,18 @@
       error = e.message || "Gagal menyimpan visibilitas kuota.";
     }
   }
-  function autoPingOn(conn) {
-    return autoPingConfigs[conn.provider]?.connections?.[conn.id] === true;
-  }
-  async function toggleAutoPing(conn) {
+  // Simpan mode auto-ping dari modal — padanan handleSaveAutoPing
+  // legacy: optimistis, PATCH settings yang sama (connections +
+  // schedules), rollback + error tampil bila gagal.
+  async function saveAutoPing(conn, { reactive, schedule }) {
     const settingsKey = AUTO_PING_KEYS[conn.provider];
     if (!settingsKey) return;
     const previous = autoPingConfigs;
     const prevCfg = autoPingConfigs[conn.provider] || {};
     const nextCfg = {
       ...prevCfg,
-      connections: { ...(prevCfg.connections || {}), [conn.id]: !autoPingOn(conn) },
-      schedules: { ...(prevCfg.schedules || {}) },
+      connections: { ...(prevCfg.connections || {}), [conn.id]: reactive },
+      schedules: { ...(prevCfg.schedules || {}), [conn.id]: schedule },
     };
     autoPingConfigs = { ...autoPingConfigs, [conn.provider]: nextCfg };
     try {
@@ -486,10 +508,23 @@
           schedules: nextCfg.schedules,
         },
       });
+      notice = "Auto-ping disimpan.";
     } catch (e) {
       autoPingConfigs = previous;
       error = e.message || "Gagal menyimpan auto-ping.";
     }
+  }
+  function autoPingLabel(conn) {
+    const state = autoPingState(autoPingConfigs[conn.provider], conn.id);
+    return state.active ? `Auto-ping: ${state.modes.join(" + ")}` : "Auto-ping mati";
+  }
+  function autoPingTitle(conn) {
+    const state = autoPingState(autoPingConfigs[conn.provider], conn.id);
+    if (state.active)
+      return `Auto-ping aktif: ${state.modes.join(" + ")}. Klik untuk mengatur.`;
+    return conn.provider === "codex"
+      ? "Mulai jendela Codex 5 jam berikutnya setelah reset atau terjadwal. Klik untuk mengatur."
+      : "Mulai jendela baru saat kuota reset atau jadwal tetap. Klik untuk mengatur.";
   }
 
   async function runConfirm() {
@@ -669,16 +704,16 @@
                 {#if isDepleted(conn)}<span class="yr-tag bad">Kuota habis</span>{/if}
               </div>
               <div class="conn-actions">
-                {#if AUTO_PING_KEYS[conn.provider]}
+                {#if AUTO_PING_KEYS[conn.provider] && conn.authType === "oauth"}
                   <button
                     type="button"
                     class="yr-btn ghost small yr-transition"
-                    class:active-btn={autoPingOn(conn)}
-                    aria-pressed={autoPingOn(conn)}
-                    title="Auto-ping: mulai jendela kuota berikutnya begitu reset"
-                    onclick={() => toggleAutoPing(conn)}
+                    class:active-btn={autoPingState(autoPingConfigs[conn.provider], conn.id).active}
+                    aria-label="Atur auto-ping"
+                    title={autoPingTitle(conn)}
+                    onclick={() => (scheduleConn = conn)}
                   >
-                    Auto-ping {autoPingOn(conn) ? "nyala" : "mati"}
+                    <Icon name="bolt" size={14} /> {autoPingLabel(conn)}
                   </button>
                 {/if}
                 {#if (conn.provider === "claude" || conn.provider === "codex") && resetCreditCount(conn) > 0}
@@ -928,6 +963,16 @@
       {/if}
     </div>
   </div>
+{/if}
+
+{#if scheduleConn}
+  <AutoPingScheduleModal
+    connection={scheduleConn}
+    reactive={autoPingConfigs[scheduleConn.provider]?.connections?.[scheduleConn.id] === true}
+    schedule={autoPingConfigs[scheduleConn.provider]?.schedules?.[scheduleConn.id] || null}
+    onSave={(result) => saveAutoPing(scheduleConn, result)}
+    onClose={() => (scheduleConn = null)}
+  />
 {/if}
 
 <ConfirmDialog

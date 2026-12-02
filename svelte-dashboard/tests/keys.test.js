@@ -73,7 +73,8 @@ test("nav dari sumber tunggal: Utilitas di atas System, endpoint ke v2", () => {
     ["Radar", "/v2/radar/"],
     ["Peringkat Gratis", "/v2/free-rankings/"],
     ["Log Keamanan", "/v2/security-log/"],
-    ["Settings", "/v2/settings/"],
+    // Settings legacy = /dashboard/profile, jadi v2-nya halaman profile.
+    ["Settings", "/v2/profile/"],
   ]) {
     const item = all.find((i) => i.label === label);
     assert.equal(item?.href, href, label);

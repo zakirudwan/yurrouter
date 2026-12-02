@@ -6,13 +6,15 @@
   // API sama persis: GET/PATCH /api/settings, POST /api/yur/webhooks/test,
   // GET/POST /api/yur/security, /api/auth/mfa/*, /api/yur/backup/*,
   // POST /api/auth/logout, POST /api/version/shutdown.
-  // Belum dimigrasi (tetap dashboard lama): SSO OIDC/SAML, target alert
-  // multi-target + scanner, ekspor/impor database plaintext, bahasa.
+  // SSO OIDC/SAML, target alert multi-target + scanner, dan ekspor
+  // database ada di ProfileSsoAlertDb (port legacy). Belum dimigrasi
+  // (tetap dashboard lama): impor database plaintext, bahasa.
   // Pengaturan dasar (fallback/proxy/API key) ada di /v2/settings/.
   import { onMount } from "svelte";
   import "../../lib/page.css";
   import Icon from "../../lib/components/Icon.svelte";
   import ConfirmDialog from "../../lib/components/ConfirmDialog.svelte";
+  import ProfileSsoAlertDb from "../../lib/components/ProfileSsoAlertDb.svelte";
   import { fetchSettings, fetchVersion, logout, patchSettings } from "../../lib/api.js";
   import { fmtNum, fmtTime } from "../../lib/format.js";
   import {
@@ -436,8 +438,8 @@
   <div>
     <h1 class="yr-title">Profil</h1>
     <p class="yr-lede">
-      Keamanan akun dan pengaturan lanjutan YurRouter. Pengaturan dasar ada di Settings v2;
-      SSO, target alert, dan database masih di dashboard lama.
+      Keamanan akun dan pengaturan lanjutan YurRouter, termasuk SSO, target alert, dan
+      ekspor database. Pengaturan dasar ada di Settings v2.
     </p>
   </div>
   <div class="yr-head-actions">
@@ -1073,6 +1075,8 @@
     </p>
   </section>
 
+  <ProfileSsoAlertDb {settings} onSettings={(data) => (settings = data)} />
+
   <section class="yr-panel" aria-label="Sesi dan server">
     <div class="yr-panel-head">
       <span class="yr-chip" style="background:var(--yr-menu-settings-soft);color:var(--yr-menu-settings)">
@@ -1097,8 +1101,7 @@
       ></button>
     </div>
     <p class="yr-panel-desc">
-      SSO (OIDC/SAML), target alert multi-target + scanner, ekspor/impor database, dan bahasa
-      masih diatur dari dashboard lama.
+      Impor database plaintext dan bahasa masih diatur dari dashboard lama.
     </p>
     <div class="yr-form-actions">
       <a class="yr-btn ghost yr-transition" href="/dashboard/profile">Buka pengaturan lanjutan</a>

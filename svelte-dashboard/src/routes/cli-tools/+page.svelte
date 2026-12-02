@@ -8,15 +8,19 @@
   // Klik kartu membuka panel detail di halaman ini: untuk tool
   // "guide" panduan langkahnya dirender penuh (substitusi
   // {{baseUrl}}/{{apiKey}}/{{model}} + salin, sama seperti
-  // DefaultToolCard legacy). Untuk tool custom/env, panel menampilkan
-  // status terpasang/terhubung; aksi terapkan/reset konfigurasi
-  // per-tool (POST/DELETE /api/cli-tools/<tool>-settings dengan
-  // payload berbeda tiap tool, ±9.000 baris kartu legacy) belum
-  // diport — tombolnya menaut ke halaman detail dashboard lama.
+  // DefaultToolCard legacy). Untuk tool custom/env, panel
+  // CliToolConfig menjalankan apply/reset per-tool setara kartu legacy
+  // (POST/DELETE /api/cli-tools/<tool>-settings, payload per tool di
+  // lib/cliTools.js). Konfigurasi manual + panduan instalasi legacy
+  // belum diport. Data pendukung sama dengan ToolDetailClient legacy:
+  // /api/providers, /api/settings, /api/tunnel/status, /api/keys,
+  // ditambah /api/models + /api/models/alias untuk saran/caps model.
   import { onMount, tick } from "svelte";
   import "../../lib/page.css";
   import Icon from "../../lib/components/Icon.svelte";
+  import CliToolConfig from "../../lib/components/CliToolConfig.svelte";
   import { fetchKeys } from "../../lib/api.js";
+  import { isConfigurableTool, maskKeyLabel } from "../../lib/cliTools.js";
   import {
     CLI_TOOLS,
     MITM_TOOLS,
@@ -32,6 +36,18 @@
   let modelValue = $state("");
   let copiedField = $state("");
   let detailEl = $state(null);
+  let cloudEnabled = $state(false);
+  let cloudUrl = $state("");
+  let ccFilterNaming = $state(false);
+  let tunnelEnabled = $state(false);
+  let tunnelPublicUrl = $state("");
+  let tailscaleEnabled = $state(false);
+  let tailscaleUrl = $state("");
+  let activeProviderIds = $state([]);
+  let modelSuggestions = $state([]);
+  let modelCatalog = $state([]);
+  let modelInfo = $state({});
+  let contextLoaded = $state(false);
 
   const tools = Object.entries(CLI_TOOLS).map(([toolId, tool]) => ({ toolId, tool }));
   const mitmTools = Object.entries(MITM_TOOLS).map(([toolId, tool]) => ({ toolId, tool }));
@@ -47,6 +63,13 @@
     );
   });
   const selected = $derived(tools.find((t) => t.toolId === selectedId) || null);
+  const hasActiveProviders = $derived(activeProviderIds.length > 0);
+  // getBaseUrl ToolDetailClient legacy.
+  const detailBaseUrl = $derived.by(() => {
+    if (tunnelEnabled && tunnelPublicUrl) return tunnelPublicUrl;
+    if (cloudEnabled && cloudUrl) return cloudUrl;
+    return typeof location !== "undefined" ? location.origin : "http://localhost:20129";
+  });
 
   function statusOf(toolId, tool) {
     if (tool?.configType === "guide") return { label: "Panduan", tone: "info" };
@@ -92,6 +115,12 @@
     event.currentTarget.style.display = "none";
   }
 
+  async function fetchJson(path) {
+    const res = await fetch(path, { cache: "no-store" });
+    if (!res.ok) throw new Error(`${path} (${res.status})`);
+    return res.json();
+  }
+
   onMount(async () => {
     try {
       const res = await fetch("/api/cli-tools/all-statuses", { cache: "no-store" });
@@ -102,12 +131,61 @@
     } finally {
       loading = false;
     }
-    try {
-      apiKeys = await fetchKeys();
+    const [keys, settings, tunnel, providers, models, aliases] = await Promise.allSettled([
+      fetchKeys(),
+      fetchJson("/api/settings"),
+      fetchJson("/api/tunnel/status"),
+      fetchJson("/api/providers"),
+      fetchJson("/api/models"),
+      fetchJson("/api/models/alias"),
+    ]);
+    if (keys.status === "fulfilled") {
+      apiKeys = keys.value;
       if (apiKeys.length > 0) selectedApiKey = apiKeys[0].key || "";
-    } catch {
-      apiKeys = [];
     }
+    if (settings.status === "fulfilled") {
+      cloudEnabled = settings.value.cloudEnabled || false;
+      cloudUrl = settings.value.cloudUrl || "";
+      ccFilterNaming = !!settings.value.ccFilterNaming;
+    }
+    if (tunnel.status === "fulfilled") {
+      tunnelEnabled = !!(tunnel.value.tunnel?.enabled || tunnel.value.tunnel?.settingsEnabled);
+      tunnelPublicUrl = tunnel.value.tunnel?.publicUrl || "";
+      tailscaleEnabled = !!(tunnel.value.tailscale?.enabled || tunnel.value.tailscale?.settingsEnabled);
+      tailscaleUrl = tunnel.value.tailscale?.tunnelUrl || "";
+    }
+    if (providers.status === "fulfilled") {
+      activeProviderIds = [
+        ...new Set(
+          (providers.value.connections || [])
+            .filter((c) => c.isActive !== false)
+            .map((c) => c.provider)
+            .filter(Boolean)
+        ),
+      ];
+    }
+    const suggestions = new Set();
+    if (models.status === "fulfilled") {
+      const info = {};
+      const catalog = [];
+      for (const m of models.value.models || []) {
+        const value = m.routedModel || m.fullModel;
+        if (!value) continue;
+        const entry = { ...(m.caps || {}), thinking_levels: m.thinking_levels };
+        info[value] = entry;
+        if (m.fullModel) info[m.fullModel] = entry;
+        if (m.model && !info[m.model]) info[m.model] = entry;
+        catalog.push({ value, provider: m.provider });
+        if (activeProviderIds.includes(m.provider)) suggestions.add(value);
+      }
+      modelInfo = info;
+      modelCatalog = catalog;
+    }
+    if (aliases.status === "fulfilled") {
+      for (const v of Object.values(aliases.value.aliases || {})) if (v) suggestions.add(v);
+    }
+    modelSuggestions = [...suggestions].sort();
+    contextLoaded = true;
   });
 </script>
 
@@ -117,7 +195,7 @@
   <div>
     <h1 class="yr-title">CLI Tools</h1>
     <p class="yr-lede">
-      Hubungkan tool CLI/AI kamu ke YurRouter. Klik kartu untuk panduan atau statusnya.
+      Hubungkan tool CLI/AI kamu ke YurRouter. Klik kartu untuk panduan atau konfigurasi apply/reset-nya.
     </p>
   </div>
   <div class="yr-head-actions">
@@ -216,11 +294,11 @@
                     {#if apiKeys.length > 0}
                       <select id="cli-apikey" class="yr-select" bind:value={selectedApiKey}>
                         {#each apiKeys as k (k.id)}
-                          <option value={k.key}>{k.name || k.key}</option>
+                          <option value={k.key}>{k.name || maskKeyLabel(k.key)}</option>
                         {/each}
                       </select>
                     {:else}
-                      <input id="cli-apikey" class="yr-input" type="text" placeholder="sk_yurrouter" bind:value={selectedApiKey} />
+                      <input id="cli-apikey" class="yr-input" type="password" placeholder="sk_yurrouter" autocomplete="off" bind:value={selectedApiKey} />
                       <span class="yr-hint">Belum ada API key — buat di menu Endpoint &amp; Key, atau pakai nilai bawaan bila key tidak diwajibkan.</span>
                     {/if}
                   </div>
@@ -228,7 +306,10 @@
                 {#if item.type === "modelSelector"}
                   <div class="yr-field guide-field">
                     <label for="cli-model">Model</label>
-                    <input id="cli-model" class="yr-input" type="text" placeholder="provider/model-id" bind:value={modelValue} />
+                    <input id="cli-model" class="yr-input" type="text" placeholder="provider/model-id" list="cli-guide-models" bind:value={modelValue} />
+                    <datalist id="cli-guide-models">
+                      {#each modelSuggestions as m (m)}<option value={m}></option>{/each}
+                    </datalist>
                   </div>
                 {/if}
                 {#if item.value}
@@ -250,37 +331,33 @@
             </li>
           {/each}
         </ol>
-      {:else}
-        <dl class="yr-rows">
-          <div class="yr-row">
-            <dt>Terpasang di server</dt>
-            <dd>{status ? (status.installed ? "Ya" : "Tidak") : "Tidak diketahui"}</dd>
-          </div>
-          <div class="yr-row">
-            <dt>Terhubung ke YurRouter</dt>
-            <dd>{status?.hasYurRouter ? "Ya" : "Belum"}</dd>
-          </div>
-          {#if status?.message}
-            <div class="yr-row"><dt>Pesan</dt><dd>{status.message}</dd></div>
-          {/if}
-          <div class="yr-row">
-            <dt>Base URL</dt>
-            <dd><code>{baseUrlWithV1()}</code></dd>
-          </div>
-        </dl>
-        <p class="yr-panel-desc">
-          Terapkan/reset konfigurasi {tool.name} (tulis berkas config di server) masih lewat
-          halaman detail dashboard lama.
-        </p>
-        <div class="yr-form-actions">
-          <a class="yr-btn primary yr-transition" href="/dashboard/cli-tools/{toolId}">
-            Konfigurasi lengkap <Icon name="arrow_forward" size={15} />
-          </a>
-          <button type="button" class="yr-btn ghost yr-transition" onclick={() => copyValue("{{baseUrl}}", "baseUrl")}>
-            <Icon name={copiedField === "baseUrl" ? "check" : "content_copy"} size={14} />
-            Salin base URL
-          </button>
+      {:else if isConfigurableTool(toolId) && !contextLoaded}
+        <div class="yr-skeleton" aria-label="Memuat konfigurasi {tool.name}">
+          <div class="yr-skeleton-line wide"></div>
+          <div class="yr-skeleton-line"></div>
         </div>
+      {:else if isConfigurableTool(toolId)}
+        {#key toolId}
+          <CliToolConfig
+            {toolId}
+            {tool}
+            {apiKeys}
+            {cloudEnabled}
+            {cloudUrl}
+            {tunnelEnabled}
+            {tunnelPublicUrl}
+            {tailscaleEnabled}
+            {tailscaleUrl}
+            baseUrl={detailBaseUrl}
+            {hasActiveProviders}
+            {activeProviderIds}
+            {modelSuggestions}
+            {modelCatalog}
+            {modelInfo}
+            ccFilterNamingInitial={ccFilterNaming}
+            onStatus={(data) => (statuses = { ...statuses, [toolId]: data })}
+          />
+        {/key}
       {/if}
     </section>
   {/if}

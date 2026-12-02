@@ -34,7 +34,15 @@ export function isValidModel(aliasOrId, modelId) {
 
 // Legacy AI_MODELS for backward compatibility
 export const AI_MODELS = Object.entries(MODELS).flatMap(([alias, models]) =>
-  models.map(m => ({ provider: alias, model: m.id, name: m.name }))
+  // kind ikut dibawa (aditif): pemilih model Svelte menyaring
+  // llm/systemone dari GET /api/models tanpa mengimpor katalog
+  // statis ke bundle; konsumen lama mengabaikan field ini.
+  models.map(m => ({
+    provider: alias,
+    model: m.id,
+    name: m.name,
+    ...((m.kind || m.type) ? { kind: m.kind || m.type } : {}),
+  }))
 );
 
 export const getModelKind = (m, fallback = null) => m?.kind || m?.type || fallback;

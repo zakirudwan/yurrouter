@@ -1,17 +1,22 @@
 <script>
   // Evals v2 — API yang sama dengan dashboard/evals/EvalsPageClient.js
   // legacy: GET /api/yur/evals, POST /api/yur/evals/run, config lewat
-  // PUT /api/yur/routing/config. Saran model dari koneksi aktif +
-  // model live per koneksi (sumber sama dengan pemilih legacy);
-  // isian manual tetap bisa. Eval hanya manual, tanpa jadwal otomatis.
+  // PUT /api/yur/routing/config. Pemilih model bersama
+  // (ModelPicker, port ModelSelectModal legacy; grup Combo
+  // disembunyikan karena eval butuh provider/model). Preselect
+  // meniru legacy: model eval terakhir bila masih tersedia, kalau
+  // tidak model pertama; pilihan manual tidak pernah ditimpa.
+  // Eval hanya manual, tanpa jadwal otomatis.
   import { onMount } from "svelte";
   import "../../lib/page.css";
   import Icon from "../../lib/components/Icon.svelte";
+  import { updateRoutingConfig } from "../../lib/api.js";
+  import ModelPicker from "../../lib/components/ModelPicker.svelte";
+  import { loadModelPickerData } from "../../lib/modelPicker.js";
   import {
-    fetchConnectionModels,
-    fetchProvidersCatalog,
-    updateRoutingConfig,
-  } from "../../lib/api.js";
+    mergeModelValues,
+    nextEvalPreselect,
+  } from "../../../../src/lib/yur/evalDefaultModel.js";
   import { fmtTime } from "../../lib/format.js";
 
   const VERDICT = {
@@ -32,6 +37,7 @@
   let error = $state("");
   let notice = $state("");
   let expandedId = $state(null);
+  let aliasToId = $state({});
 
   const parsed = $derived.by(() => {
     const raw = modelValue.trim();
@@ -90,45 +96,82 @@
     } finally {
       loading = false;
     }
-    preselect();
   }
 
-  // Preselect: model eval terakhir bila masih tersedia, kalau tidak
-  // model pertama. Pilihan manual tidak pernah ditimpa.
-  function preselect() {
-    if (modelValue && modelValue !== autoApplied) return;
-    if (!availableModels.length) return;
-    const last = results[0] ? `${results[0].provider}/${results[0].model}` : null;
-    const next = last && availableModels.includes(last) ? last : availableModels[0];
-    if (next && next !== modelValue) {
+  // Daftar untuk preselect, urutan legacy: model statis per koneksi
+  // aktif (urutan koneksi), lalu katalog live digabung. Sumbernya
+  // data pemilih bersama (cache yang sama dengan modal), jadi tidak
+  // ada fetch live ke semua koneksi seperti versi datalist lama —
+  // live hanya provider katalog-live legacy.
+  async function loadAvailableModels() {
+    try {
+      const data = await loadModelPickerData();
+      const catalogById = new Map(
+        (data.catalog || []).filter((p) => p?.id).map((p) => [p.id, p])
+      );
+      aliasToId = Object.fromEntries(
+        (data.catalog || [])
+          .filter((p) => p?.id)
+          .flatMap((p) => [[p.id, p.id], ...(p.alias ? [[p.alias, p.id]] : [])])
+      );
+      const staticByKey = new Map();
+      for (const row of data.staticModels || []) {
+        if (!row?.provider || !row?.model) continue;
+        if (row.kind && row.kind !== "llm") continue;
+        if (!staticByKey.has(row.provider)) staticByKey.set(row.provider, []);
+        staticByKey.get(row.provider).push(row.model);
+      }
+      const connections = (data.connections || []).filter(
+        (c) => c?.isActive !== false
+      );
+      const staticValues = [];
+      const seen = new Set();
+      const push = (v) => {
+        if (v && !seen.has(v)) {
+          seen.add(v);
+          staticValues.push(v);
+        }
+      };
+      for (const conn of connections) {
+        const providerId = conn.provider || conn.id;
+        const entry = catalogById.get(providerId);
+        const alias = entry?.alias || providerId;
+        const ids = new Set([
+          ...(staticByKey.get(providerId) || []),
+          ...(staticByKey.get(alias) || []),
+        ]);
+        for (const id of ids) push(`${alias}/${id}`);
+      }
+      const liveLists = Object.entries(data.liveModelsByProvider || {}).map(
+        ([providerId, models]) => {
+          const alias = catalogById.get(providerId)?.alias || providerId;
+          return (models || []).map((m) => (m?.id ? `${alias}/${m.id}` : null));
+        }
+      );
+      availableModels = mergeModelValues(staticValues, liveLists);
+    } catch {
+      /* gagal = non-fatal, pemilih tetap bisa isi manual */
+    }
+  }
+
+  // Preselect saat daftar + riwayat siap; nilai otomatis boleh
+  // ditingkatkan, pilihan manual tidak pernah ditimpa (helper legacy).
+  $effect(() => {
+    const last = results[0]
+      ? { provider: results[0].provider, model: results[0].model }
+      : null;
+    const next = nextEvalPreselect({
+      modelValue,
+      autoAppliedValue: autoApplied,
+      availableModels,
+      lastEval: last,
+      resolveProviderId: (p) => aliasToId[p] || p,
+    });
+    if (next) {
       autoApplied = next;
       modelValue = next;
     }
-  }
-
-  async function loadAvailableModels() {
-    try {
-      const { connections, catalog } = await fetchProvidersCatalog();
-      const active = connections.filter((c) => c?.isActive !== false);
-      const aliasOf = (providerId) =>
-        catalog.find((p) => p?.id === providerId)?.alias || providerId;
-      const lists = await Promise.all(
-        active.map(async (conn) => {
-          try {
-            const models = await fetchConnectionModels(conn.id);
-            const alias = aliasOf(conn.provider || conn.id);
-            return models.map((m) => (m?.id ? `${alias}/${m.id}` : null)).filter(Boolean);
-          } catch {
-            return [];
-          }
-        })
-      );
-      availableModels = [...new Set(lists.flat())];
-      preselect();
-    } catch {
-      /* gagal = non-fatal, isian manual tetap jalan */
-    }
-  }
+  });
 
   async function saveConfig(patch) {
     saving = true;
@@ -212,21 +255,16 @@
   </div>
   <div class="yr-form-grid">
     <div class="yr-field">
-      <label for="eval-model">Model yang dievaluasi</label>
-      <input
-        id="eval-model"
-        class="yr-input"
-        type="text"
-        placeholder="provider/model"
-        autocomplete="off"
-        list="eval-model-suggestions"
-        bind:value={modelValue}
+      <ModelPicker
+        field
+        label="Model yang dievaluasi"
+        title="Pilih Model Eval"
+        value={modelValue}
+        showCombos={false}
+        onChange={(v) => (modelValue = v)}
       />
-      <datalist id="eval-model-suggestions">
-        {#each availableModels as m (m)}<option value={m}></option>{/each}
-      </datalist>
       {#if availableModels.length}
-        <span class="yr-hint">{availableModels.length} model dari koneksi aktif tersedia sebagai saran.</span>
+        <span class="yr-hint">{availableModels.length} model dari koneksi aktif tersedia.</span>
       {/if}
     </div>
     <div class="yr-field">

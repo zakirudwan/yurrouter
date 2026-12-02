@@ -20,12 +20,16 @@ describe("Gemini request tool results (#2393)", () => {
     ]);
   });
 
+  // Co-located text-only parts collapse to a plain string, matching every
+  // other text-only turn (see "keeps ordinary text-only content" below) and
+  // the Claude/Antigravity converters: collapseTextParts exists because some
+  // OpenAI-compatible providers reject array content. The original version of
+  // this test expected the pre-collapse part array; the code is right and
+  // the expectation was stale, so the expectation is what changed.
   it.each(["user", "model"])("keeps co-located text with its original %s role", (role) => {
     expect(convert([{ text: "before" }, response("read", "done"), { text: "after" }], role)).toEqual([
       { role: "tool", tool_call_id: "call_read", content: '"done"' },
-      { role: role === "model" ? "assistant" : "user", content: [
-        { type: "text", text: "before" }, { type: "text", text: "after" },
-      ] },
+      { role: role === "model" ? "assistant" : "user", content: "before\nafter" },
     ]);
   });
 

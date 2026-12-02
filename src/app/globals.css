@@ -713,6 +713,12 @@ button:disabled,
   --yr-menu-settings-soft: rgba(255, 209, 102, 0.16);
   --yr-menu-utilitas: #B8A9E8;
   --yr-menu-utilitas-soft: rgba(184, 169, 232, 0.16);
+  --yr-menu-mitm: #E88CA0;
+  --yr-menu-mitm-soft: rgba(232, 140, 160, 0.16);
+  --yr-menu-pxpipe: #7FC8BC;
+  --yr-menu-pxpipe-soft: rgba(127, 200, 188, 0.16);
+  --yr-menu-pricing: #E5B567;
+  --yr-menu-pricing-soft: rgba(229, 181, 103, 0.16);
 
   /* Spacing */
   --yr-space-1: 0.25rem;
@@ -759,6 +765,9 @@ button:disabled,
   --yr-menu-console-soft: rgba(154, 165, 177, 0.18);
   --yr-menu-settings-soft: rgba(255, 209, 102, 0.18);
   --yr-menu-utilitas-soft: rgba(184, 169, 232, 0.18);
+  --yr-menu-mitm-soft: rgba(232, 140, 160, 0.18);
+  --yr-menu-pxpipe-soft: rgba(127, 200, 188, 0.18);
+  --yr-menu-pricing-soft: rgba(229, 181, 103, 0.18);
 }
 
 /* Hormati preferensi gerak: animasi berbasis token jadi instan. */

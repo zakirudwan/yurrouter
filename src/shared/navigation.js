@@ -54,6 +54,14 @@ export const MEDIA_PROVIDER_ITEM = {
 export const SYSTEM_ITEMS = [
   { href: "/dashboard/proxy-pools", label: "Proxy Pools", icon: "lan", colorToken: "proxy", group: "system" },
   { href: "/dashboard/skills", label: "Skills", icon: "extension", colorToken: "skills", group: "system" },
+  // MITM/PXPIPE/Pricing: halaman legacy-nya ada (pricing di
+  // settings/pricing) tapi dulu tidak punya item menu — hanya bisa
+  // dicapai lewat kartu CLI Tools / Token Saver / Settings. Halaman
+  // v2-nya sudah ada, jadi itemnya masuk sumber tunggal ini dan
+  // dashboard Svelte memetakannya ke /v2 (lihat svelte nav.js).
+  { href: "/dashboard/mitm", label: "MITM", icon: "swap_horiz", colorToken: "mitm", group: "system" },
+  { href: "/dashboard/pxpipe", label: "PXPIPE", icon: "compress", colorToken: "pxpipe", group: "system" },
+  { href: "/dashboard/settings/pricing", label: "Pricing", icon: "payments", colorToken: "pricing", group: "system" },
 ];
 
 export const DEBUG_ITEMS = [
@@ -209,6 +217,7 @@ export const SIDEBAR_PRESETS = [
     hint: "Tanpa media, CLI, Skills, dan alat debug",
     visible: ALL_NAV_HREFS.filter(
       (h) => !["/dashboard/media-providers", "/dashboard/cli-tools", "/dashboard/skills",
+        "/dashboard/mitm", "/dashboard/pxpipe", "/dashboard/settings/pricing",
         "/dashboard/console-log", "/dashboard/translator", "/dashboard/security-log"].includes(h)
     ),
   },

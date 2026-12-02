@@ -3,13 +3,16 @@
   // GET/POST /api/combos, PUT/DELETE /api/combos/:id,
   // GET /api/combos/health, POST /api/combos/preview, dan
   // PATCH /api/settings untuk comboStrategies + capacityAdapter.
-  // Model diisi manual (pemilih model legacy belum pindah, pola sama
-  // dengan halaman Scan); saran dari anggota combo yang sudah ada.
+  // Pemilih model bersama (lib/components/ModelPicker.svelte, port
+  // ModelSelectModal legacy): form + capacity multi-pilih, juri dan
+  // router System One satu nilai. Isian manual ada di dalam modal.
   // Preset Cursor/Claude legacy tersembunyi (class hidden) — tidak dibawa.
   import { onMount } from "svelte";
   import "../../lib/page.css";
   import Icon from "../../lib/components/Icon.svelte";
   import ConfirmDialog from "../../lib/components/ConfirmDialog.svelte";
+  import ModelPicker from "../../lib/components/ModelPicker.svelte";
+  import { invalidateModelPickerData } from "../../lib/modelPicker.js";
   import { fetchSettings, patchSettings } from "../../lib/api.js";
   import { fmtNum } from "../../lib/format.js";
 
@@ -88,7 +91,8 @@
   let formName = $state("");
   let formModels = $state([]);
   let nameError = $state("");
-  let newModel = $state("");
+  let formPickerOpen = $state(false);
+  let capPickerKey = $state(null);
   let refTarget = $state("");
   let wildcardPattern = $state("");
   let preview = $state(null);
@@ -117,12 +121,6 @@
   const allSelected = $derived(
     filtered.length > 0 && filtered.every((c) => selectedIds.includes(c.id))
   );
-  const modelSuggestions = $derived.by(() => {
-    const seen = new Set();
-    for (const c of combos)
-      for (const m of c.models || []) if (typeof m === "string") seen.add(m);
-    return [...seen].sort();
-  });
   const refOptions = $derived(
     combos.filter((c) => c.name !== formName.trim() && (!c.kind || c.kind === "llm"))
   );
@@ -232,6 +230,7 @@
           await persistStrategies(updated);
         }
         combos = combos.filter((c) => c.id !== combo.id);
+        invalidateModelPickerData();
         selectedIds = selectedIds.filter((id) => id !== combo.id);
         notice = `Combo "${combo.name}" dihapus.`;
       },
@@ -256,6 +255,7 @@
         await persistStrategies(updated);
         const ids = new Set(targets.map((c) => c.id));
         combos = combos.filter((c) => !ids.has(c.id));
+        invalidateModelPickerData();
         selectedIds = [];
         notice = failed
           ? `Terhapus dengan ${failed} kegagalan.`
@@ -331,11 +331,24 @@
       preview = null;
     }
   }
-  function addModel() {
-    const value = newModel.trim();
+  function addModel(value) {
     if (!value || formModels.includes(value)) return;
     formModels = [...formModels, value];
-    newModel = "";
+    refreshPreview();
+  }
+  function removeModelValue(value) {
+    formModels = formModels.filter((m) => m !== value);
+    refreshPreview();
+  }
+  function addModelsBatch(values) {
+    const fresh = values.filter((v) => !formModels.includes(v));
+    if (!fresh.length) return;
+    formModels = [...formModels, ...fresh];
+    refreshPreview();
+  }
+  function removeModelsBatch(values) {
+    const drop = new Set(values);
+    formModels = formModels.filter((m) => !drop.has(m));
     refreshPreview();
   }
   function addRef() {
@@ -381,6 +394,7 @@
         await persistStrategies(updated);
       }
       formOpen = false;
+      invalidateModelPickerData();
       notice = editingId ? `Combo "${payload.name}" diperbarui.` : `Combo "${payload.name}" dibuat.`;
       await load();
     } catch (e) {
@@ -403,7 +417,6 @@
       };
     return { enabled: true, roundRobin: false, models: [] };
   }
-  let capInputs = $state({ vision: "", audioInput: "" });
   async function saveCap(key, entry) {
     const next = { ...capacityRaw, [key]: entry };
     capacityRaw = next;
@@ -413,12 +426,27 @@
       error = e.message || "Gagal menyimpan capacity adapter.";
     }
   }
-  function capAdd(key) {
-    const value = capInputs[key].trim();
+  function capAdd(key, value) {
     const entry = capEntry(key);
     if (!value || entry.models.includes(value)) return;
-    capInputs = { ...capInputs, [key]: "" };
     saveCap(key, { ...entry, models: [...entry.models, value] });
+  }
+  function capRemoveValue(key, value) {
+    const entry = capEntry(key);
+    const models = entry.models.filter((m) => m !== value);
+    saveCap(key, { ...entry, models: models.length ? models : [DEFAULT_FALLBACK] });
+  }
+  function capAddBatch(key, values) {
+    const entry = capEntry(key);
+    const fresh = values.filter((v) => !entry.models.includes(v));
+    if (!fresh.length) return;
+    saveCap(key, { ...entry, models: [...entry.models, ...fresh] });
+  }
+  function capRemoveBatch(key, values) {
+    const entry = capEntry(key);
+    const drop = new Set(values);
+    const models = entry.models.filter((m) => !drop.has(m));
+    saveCap(key, { ...entry, models: models.length ? models : [DEFAULT_FALLBACK] });
   }
   function capRemove(key, index) {
     const entry = capEntry(key);
@@ -489,23 +517,14 @@
         {#if nameError}<span class="yr-hint danger-text">{nameError}</span>{/if}
       </div>
       <div class="yr-field">
-        <label for="combo-model">Tambah model</label>
-        <div class="inline-add">
-          <input
-            id="combo-model"
-            class="yr-input"
-            type="text"
-            placeholder="mis. provider/model"
-            autocomplete="off"
-            list="combo-model-suggestions"
-            bind:value={newModel}
-            onkeydown={(e) => e.key === "Enter" && (e.preventDefault(), addModel())}
-          />
-          <datalist id="combo-model-suggestions">
-            {#each modelSuggestions as m (m)}<option value={m}></option>{/each}
-          </datalist>
-          <button type="button" class="yr-btn ghost yr-transition" onclick={addModel}>Tambah</button>
-        </div>
+        <span class="yr-label">Tambah model</span>
+        <button
+          type="button"
+          class="yr-btn ghost yr-transition"
+          onclick={() => (formPickerOpen = true)}
+        >
+          <Icon name="add" size={15} /> Pilih model
+        </button>
         <span class="yr-hint">Urutan = urutan coba pada strategi fallback.</span>
       </div>
       <div class="yr-field">
@@ -757,30 +776,31 @@
           </p>
         {/if}
         {#if (strat.fallbackStrategy || "fallback") === "fusion"}
-          <div class="yr-field" style="margin-top:10px">
-            <label for={`judge-${combo.id}`}>Model juri (kosong = model pertama)</label>
-            <input
-              id={`judge-${combo.id}`}
-              class="yr-input"
-              type="text"
-              placeholder={`Auto — ${stepLabel(combo.models?.[0]) || "model pertama"}`}
-              autocomplete="off"
+          <div style="margin-top:10px">
+            <ModelPicker
+              field
+              label="Model juri (kosong = model pertama)"
+              title="Pilih Model Juri"
               value={strat.judgeModel || ""}
-              onchange={(e) => setStrategy(combo.name, { judgeModel: e.currentTarget.value.trim() })}
+              placeholder={`Auto — ${stepLabel(combo.models?.[0]) || "model pertama"}`}
+              allowClear
+              clearLabel="Reset juri ke Auto"
+              onChange={(v) => setStrategy(combo.name, { judgeModel: v })}
             />
           </div>
         {/if}
         {#if (strat.fallbackStrategy || "fallback") === "smart"}
-          <div class="yr-field" style="margin-top:10px">
-            <label for={`router-${combo.id}`}>Model router System One (kosong = bawaan)</label>
-            <input
-              id={`router-${combo.id}`}
-              class="yr-input"
-              type="text"
-              placeholder="oc/jev-1.13-free"
-              autocomplete="off"
+          <div style="margin-top:10px">
+            <ModelPicker
+              field
+              label="Model router System One (kosong = bawaan)"
+              title="Pilih Model Router System One"
+              kindFilter="systemone"
               value={strat.routerModel || ""}
-              onchange={(e) => setStrategy(combo.name, { routerModel: e.currentTarget.value.trim() })}
+              placeholder="Auto — oc/jev-1.13-free"
+              allowClear
+              clearLabel="Reset router ke Auto"
+              onChange={(v) => setStrategy(combo.name, { routerModel: v })}
             />
           </div>
         {/if}
@@ -843,25 +863,47 @@
         {:else}
           <p class="yr-muted">Pool kosong (fallback ke {DEFAULT_FALLBACK}).</p>
         {/if}
-        <div class="inline-add" style="margin-top:10px">
-          <input
-            class="yr-input"
-            type="text"
-            placeholder="provider/model"
-            aria-label={`Tambah model ${cap.label}`}
-            autocomplete="off"
-            list="cap-model-suggestions"
-            bind:value={capInputs[cap.key]}
-            onkeydown={(e) => e.key === "Enter" && (e.preventDefault(), capAdd(cap.key))}
-          />
-          <button type="button" class="yr-btn ghost yr-transition" onclick={() => capAdd(cap.key)}>Tambah</button>
+        <div style="margin-top:10px">
+          <button
+            type="button"
+            class="yr-btn ghost small yr-transition"
+            disabled={!entry.enabled}
+            onclick={() => (capPickerKey = cap.key)}
+          >
+            <Icon name="add" size={14} /> Tambah model {cap.label}
+          </button>
         </div>
       </div>
     {/each}
-    <datalist id="cap-model-suggestions">
-      {#each modelSuggestions as m (m)}<option value={m}></option>{/each}
-    </datalist>
   </section>
+{/if}
+
+<ModelPicker
+  open={formPickerOpen}
+  title="Tambah Model ke Combo"
+  selectedValues={formModels.filter((m) => typeof m === "string")}
+  closeOnSelect={false}
+  onSelect={addModel}
+  onDeselect={removeModelValue}
+  onSelectBatch={addModelsBatch}
+  onDeselectBatch={removeModelsBatch}
+  onClose={() => (formPickerOpen = false)}
+/>
+
+{#if capPickerKey}
+  {@const capKey = capPickerKey}
+  <ModelPicker
+    open
+    title={`Tambah Model ${CAPS.find((c) => c.key === capKey)?.label || ""}`}
+    capFilter={capKey}
+    selectedValues={capEntry(capKey).models}
+    closeOnSelect={false}
+    onSelect={(v) => capAdd(capKey, v)}
+    onDeselect={(v) => capRemoveValue(capKey, v)}
+    onSelectBatch={(values) => capAddBatch(capKey, values)}
+    onDeselectBatch={(values) => capRemoveBatch(capKey, values)}
+    onClose={() => (capPickerKey = null)}
+  />
 {/if}
 
 <ConfirmDialog

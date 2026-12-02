@@ -517,7 +517,14 @@ export async function proxyAwareFetch(url, options = {}, proxyOptions = null) {
       "x-relay-target": `${parsed.protocol}//${parsed.host}`,
       "x-relay-path": `${parsed.pathname}${parsed.search}`,
     };
-    return await rawFetch(vercelRelayUrl, { ...options, headers: relayHeaders });
+    // Explicit dispatcher like every other branch: rawFetch without one
+    // inherits the ambient global dispatcher, which under NODE_USE_ENV_PROXY=1
+    // is an EnvHttpProxyAgent captured at process start — relay traffic then
+    // detours through the env proxy (or hangs, for a loopback relay with no
+    // NO_PROXY entry) instead of following this module's own resolution.
+    const dispatcher = options.dispatcher
+      ?? await getDispatcher(normalizeProxyUrl(getEnvProxyUrl(vercelRelayUrl)));
+    return await rawFetch(vercelRelayUrl, { ...options, headers: relayHeaders, dispatcher });
   }
 
   const connectionProxyUrl = resolveConnectionProxyUrl(targetUrl, proxyOptions);

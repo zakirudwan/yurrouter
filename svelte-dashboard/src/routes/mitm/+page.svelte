@@ -3,14 +3,15 @@
   // MitmToolCard legacy: GET/POST/PATCH/DELETE
   // /api/cli-tools/antigravity-mitm, GET/PUT
   // /api/cli-tools/antigravity-mitm/alias, GET /api/keys,
-  // GET /api/settings, GET /api/models/alias.
-  // Pemilih model modal legacy diganti input teks + saran datalist dari
-  // alias model yang ada. TOOL_HOSTS disalin manual karena sumbernya
+  // GET /api/settings. Pemetaan model: input manual + tombol Pilih
+  // membuka pemilih model bersama (port ModelSelectModal legacy),
+  // sama seperti kartu MITM legacy. TOOL_HOSTS disalin manual karena sumbernya
   // CommonJS (src/shared/constants/mitmToolHosts.js) — sinkronkan bila
   // berubah. Kata sandi sudo hanya di memori sesaat, tidak disimpan.
   import { onMount } from "svelte";
   import "../../lib/page.css";
   import Icon from "../../lib/components/Icon.svelte";
+  import ModelPicker from "../../lib/components/ModelPicker.svelte";
   import { MITM_TOOLS } from "../../../../src/shared/constants/cliTools.js";
 
   async function req(path, options = {}) {
@@ -58,7 +59,7 @@
   let notice = $state("");
   let apiKeys = $state([]);
   let cloudEnabled = $state(false);
-  let modelSuggestions = $state([]);
+  let pickerTarget = $state(null); // { toolId, alias, name }
   let expandedTool = $state(null);
   let mappings = $state({});
   let toolWarnings = $state({});
@@ -104,11 +105,6 @@
       .catch(() => {});
     req("/api/settings")
       .then((data) => (cloudEnabled = data.cloudEnabled || false))
-      .catch(() => {});
-    req("/api/models/alias")
-      .then((data) => {
-        modelSuggestions = [...new Set(Object.values(data.aliases || {}).filter(Boolean))].sort();
-      })
       .catch(() => {});
   }
 
@@ -489,7 +485,6 @@
                       id="map-{toolId}-{model.alias}"
                       class="yr-input mapping-input"
                       type="text"
-                      list="mitm-model-suggestions"
                       placeholder="provider/model-id"
                       disabled={!dnsActive}
                       value={mappingValue(toolId, model.alias)}
@@ -508,14 +503,18 @@
                       </button>
                     {/if}
                   </span>
+                  <button
+                    type="button"
+                    class="yr-btn ghost small yr-transition mapping-pick"
+                    disabled={!dnsActive}
+                    onclick={() =>
+                      (pickerTarget = { toolId, alias: model.alias, name: model.name })}
+                  >
+                    Pilih
+                  </button>
                 </div>
               {/each}
             </div>
-            <datalist id="mitm-model-suggestions">
-              {#each modelSuggestions as suggestion (suggestion)}
-                <option value={suggestion}></option>
-              {/each}
-            </datalist>
           {:else}
             <p class="yr-panel-desc">Pemetaan model segera tersedia.</p>
           {/if}
@@ -550,6 +549,20 @@
       {/if}
     </section>
   {/each}
+{/if}
+
+{#if pickerTarget}
+  <ModelPicker
+    open
+    title={`Pilih model untuk ${pickerTarget.name}`}
+    selectedValues={
+      mappingValue(pickerTarget.toolId, pickerTarget.alias)
+        ? [mappingValue(pickerTarget.toolId, pickerTarget.alias)]
+        : []
+    }
+    onSelect={(v) => commitMapping(pickerTarget.toolId, pickerTarget.alias, v)}
+    onClose={() => (pickerTarget = null)}
+  />
 {/if}
 
 {#if pendingSudo}
@@ -780,7 +793,7 @@
   }
   @media (min-width: 640px) {
     .mapping-row {
-      grid-template-columns: 11rem auto minmax(0, 1fr);
+      grid-template-columns: 11rem auto minmax(0, 1fr) auto;
       gap: 8px;
     }
     .mapping-label {

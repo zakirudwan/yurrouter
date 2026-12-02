@@ -66,6 +66,15 @@ import pause from "@material-symbols/svg-400/outlined/pause.svg?raw";
 import playArrow from "@material-symbols/svg-400/outlined/play_arrow.svg?raw";
 import bolt from "@material-symbols/svg-400/outlined/bolt.svg?raw";
 import payments from "@material-symbols/svg-400/outlined/payments.svg?raw";
+import paymentsFill from "@material-symbols/svg-400/outlined/payments-fill.svg?raw";
+import swapHoriz from "@material-symbols/svg-400/outlined/swap_horiz.svg?raw";
+import swapHorizFill from "@material-symbols/svg-400/outlined/swap_horiz-fill.svg?raw";
+import compress from "@material-symbols/svg-400/outlined/compress.svg?raw";
+import compressFill from "@material-symbols/svg-400/outlined/compress-fill.svg?raw";
+import neurology from "@material-symbols/svg-400/outlined/neurology.svg?raw";
+import searchOff from "@material-symbols/svg-400/outlined/search_off.svg?raw";
+import info from "@material-symbols/svg-400/outlined/info.svg?raw";
+import edit from "@material-symbols/svg-400/outlined/edit.svg?raw";
 import arrowDownward from "@material-symbols/svg-400/outlined/arrow_downward.svg?raw";
 import arrowUpward from "@material-symbols/svg-400/outlined/arrow_upward.svg?raw";
 import download from "@material-symbols/svg-400/outlined/download.svg?raw";
@@ -94,7 +103,8 @@ export const ICONS = {
   notifications, notifications_off: notificationsOff, done_all: doneAll,
   delete_sweep: deleteSweep, check_circle: checkCircle, error: errorIcon,
   open_in_new: openInNew, upload_file: uploadFile, playlist_add: playlistAdd,
-  arrow_forward: arrowForward,
+  arrow_forward: arrowForward, swap_horiz: swapHoriz, compress,
+  neurology, search_off: searchOff, info, edit,
 };
 
 // emoji_events/expand_more berganti nama di Material Symbols baru
@@ -108,4 +118,5 @@ export const ICONS_FILL = {
   route: routeFill, savings: savingsFill, terminal: terminalFill,
   perm_media: permMediaFill, lan: lanFill, extension: extensionFill,
   shield_lock: shieldLockFill, translate: translateFill, settings: settingsFill,
+  payments: paymentsFill, swap_horiz: swapHorizFill, compress: compressFill,
 };

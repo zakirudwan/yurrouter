@@ -84,6 +84,12 @@
   --yr-menu-settings-soft: rgba(255, 209, 102, 0.16);
   --yr-menu-utilitas: #B8A9E8;
   --yr-menu-utilitas-soft: rgba(184, 169, 232, 0.16);
+  --yr-menu-mitm: #E88CA0;
+  --yr-menu-mitm-soft: rgba(232, 140, 160, 0.16);
+  --yr-menu-pxpipe: #7FC8BC;
+  --yr-menu-pxpipe-soft: rgba(127, 200, 188, 0.16);
+  --yr-menu-pricing: #E5B567;
+  --yr-menu-pricing-soft: rgba(229, 181, 103, 0.16);
   --yr-space-1: 0.25rem;
   --yr-space-2: 0.5rem;
   --yr-space-3: 0.75rem;
@@ -169,6 +175,9 @@
   --yr-menu-console-soft: rgba(154, 165, 177, 0.18);
   --yr-menu-settings-soft: rgba(255, 209, 102, 0.18);
   --yr-menu-utilitas-soft: rgba(184, 169, 232, 0.18);
+  --yr-menu-mitm-soft: rgba(232, 140, 160, 0.18);
+  --yr-menu-pxpipe-soft: rgba(127, 200, 188, 0.18);
+  --yr-menu-pricing-soft: rgba(229, 181, 103, 0.18);
 }
 
 @media (prefers-reduced-motion: reduce) {

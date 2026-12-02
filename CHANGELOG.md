@@ -1,3 +1,10 @@
+# v1.4.1 (2026-12-02)
+
+- Svelte /v2: pemilih model proper (modal bersama port ModelSelectModal legacy) di combos/evals/mitm; menu MITM/PXPIPE/Pricing.
+- Svelte /v2: cli-tools apply/reset 18 tool; profile SSO SAML/OIDC + alert multi-target + ekspor DB.
+- Svelte /v2: quota parser Antigravity + modal jadwal auto-ping; translator editor Monaco lazy-load CDN sama seperti legacy.
+- Test: 8 gagal tersisa beres (gemini tool-results ekspektasi basi; NO_PROXY loopback di setup + dispatcher eksplisit relay proxyFetch).
+
 # v1.4.0 (2026-12-02)
 
 - Svelte /v2 parity: 17 halaman baru (combos, quota, traffic, evals, chat+basic-chat, translator, console-log, cli-tools, free-pool, gamifikasi, profile, skills, mitm, proxy-pools, pxpipe, token-saver, pricing) + nav terhubung.

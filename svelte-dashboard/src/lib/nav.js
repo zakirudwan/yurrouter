@@ -33,6 +33,7 @@ const V2_ROUTES = {
   "/dashboard/proxy-pools": "/v2/proxy-pools/",
   "/dashboard/pxpipe": "/v2/pxpipe/",
   "/dashboard/token-saver": "/v2/token-saver/",
+  "/dashboard/settings/pricing": "/v2/pricing/",
 };
 
 export function v2Href(item) {

@@ -4,19 +4,21 @@
   // GET /api/translator/load?file=, POST /api/translator/translate
   // (step 1 deteksi meta, 2 -> OpenAI, 3 -> target),
   // POST /api/translator/send (streaming), POST /api/translator/save.
-  // Bedanya hanya editor: textarea monospace menggantikan Monaco
-  // (Monaco tidak dibawa ke bundle v2) — fungsi inti 7 langkah sama.
+  // Editor Monaco setara legacy (vs-dark, json/plaintext, 400px),
+  // di-lazy-load dari CDN pin yang sama saat langkah dibuka supaya
+  // bundle v2 tidak membengkak; fallback textarea bila CDN offline.
   import "../../lib/page.css";
   import Icon from "../../lib/components/Icon.svelte";
+  import MonacoEditor from "../../lib/components/MonacoEditor.svelte";
 
   const STEPS = [
-    { id: 1, label: "Client Request", file: "1_req_client.json", desc: "Request mentah dari klien" },
-    { id: 2, label: "Source Body", file: "2_req_source.json", desc: "Setelah konversi awal" },
-    { id: 3, label: "OpenAI Intermediate", file: "3_req_openai.json", desc: "source → openai" },
-    { id: 4, label: "Target Request", file: "4_req_target.json", desc: "openai → target + URL + header" },
-    { id: 5, label: "Provider Response", file: "5_res_provider.txt", desc: "SSE mentah dari provider" },
-    { id: 6, label: "OpenAI Response", file: "6_res_openai.txt", desc: "target → openai (respons)" },
-    { id: 7, label: "Client Response", file: "7_res_client.txt", desc: "Respons akhir ke klien" },
+    { id: 1, label: "Client Request", file: "1_req_client.json", lang: "json", desc: "Request mentah dari klien" },
+    { id: 2, label: "Source Body", file: "2_req_source.json", lang: "json", desc: "Setelah konversi awal" },
+    { id: 3, label: "OpenAI Intermediate", file: "3_req_openai.json", lang: "json", desc: "source → openai" },
+    { id: 4, label: "Target Request", file: "4_req_target.json", lang: "json", desc: "openai → target + URL + header" },
+    { id: 5, label: "Provider Response", file: "5_res_provider.txt", lang: "text", desc: "SSE mentah dari provider" },
+    { id: 6, label: "OpenAI Response", file: "6_res_openai.txt", lang: "text", desc: "target → openai (respons)" },
+    { id: 7, label: "Client Response", file: "7_res_client.txt", lang: "text", desc: "Respons akhir ke klien" },
   ];
 
   let contents = $state({});
@@ -275,17 +277,15 @@
     <p class="yr-small step-desc">{step.desc}</p>
 
     {#if isExpanded}
-      <textarea
-        class="yr-textarea code-area"
-        rows="14"
-        spellcheck="false"
-        aria-label="Isi langkah {step.id}: {step.label}"
+      <MonacoEditor
         value={content}
-        oninput={(e) => {
-          setContent(step.id, e.currentTarget.value);
-          if (step.id === 1) detectMeta(e.currentTarget.value);
+        language={step.lang === "text" ? "plaintext" : "json"}
+        ariaLabel="Isi langkah {step.id}: {step.label}"
+        onChange={(v) => {
+          setContent(step.id, v);
+          if (step.id === 1) detectMeta(v);
         }}
-      ></textarea>
+      />
       <div class="step-actions">
         <button
           type="button"
@@ -388,15 +388,5 @@
   }
   .step-actions {
     margin-top: 10px;
-  }
-  .code-area {
-    margin-top: 12px;
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    font-size: 12px;
-    line-height: 1.55;
-    min-height: 280px;
-    background: var(--color-bg);
-    white-space: pre;
-    overflow-x: auto;
   }
 </style>
