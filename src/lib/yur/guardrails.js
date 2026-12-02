@@ -12,8 +12,8 @@
 // PII masking + SSRF guard sudah ada di YurRouter (piiMasking.js,
 // webhook) dan tidak diduplikasi di sini. Gerbang: flag "guardrails"
 // (default OFF) — checkInbound/checkOutbound lolos-skip selama flag
-// mati. Belum
-// terpasang ke jalur proxy.
+// mati. Ter-wire Fase 4 lewat chatPipeline.js (per combo,
+// mode shadow/enforce).
 
 import { isEnabled } from "./featureFlags.js";
 

@@ -3,14 +3,15 @@
 // LICENSE-9ROUTERX). Data 55 filter ada di rtkFilters.json (field `tests`
 // dari sumber dibuang; sisanya apa adanya).
 //
-// STATUS JUJUR: mesin ini NYATA dan teruji (tests/unit/fase3-rest-rtk.test.js),
-// tapi BELUM di-wire ke jalur chat. Jalur chat yang hidup sekarang memakai
+// STATUS: mesin ini NYATA dan teruji (tests/unit/fase3-rest-rtk.test.js),
+// ter-wire Fase 4 lewat chatPipeline.js (flag `rtk` + opt-in per combo;
+// saat aktif untuk combo itu, RTK lama open-sse dimatikan per-request
+// supaya tidak kompresi ganda). Jalur chat lama memakai
 // open-sse/rtk (11 filter JS + caveman, digerbang setting rtkEnabled yang
 // default-nya true di settingsRepo). Modul ini digerbang flag `rtk`
-// (default OFF) dan tidak mengubah perilaku apa pun sampai ada wiring
-// eksplisit yang menggantikan/menambah open-sse/rtk — wiring itu keputusan
-// terpisah karena dua mesin kompresi bertumpuk = output tool terpotong dua
-// kali. Jangan nyalakan keduanya sekaligus tanpa melepas yang lama.
+// (default OFF) + opt-in per combo; wiring Fase 4 mematikan RTK lama
+// per-request saat mesin ini aktif, karena dua mesin kompresi bertumpuk
+// = output tool terpotong dua kali.
 //
 // Guard (sama seperti sumbernya):
 //   - Dokumen JSON utuh TIDAK PERNAH di-rewrite filter baris-per-baris.

@@ -8,9 +8,9 @@
 // system terdepan untuk body OpenAI maupun Anthropic.
 // Yang SENGAJA TIDAK disertakan: pustaka prompt jailbreak bawaan. Preset
 // hanya datang dari operator (opts.presets / binding pemanggil); modul ini
-// tidak membawa satu pun teks persona siap pakai, dan tidak di-wire ke
-// jalur chat — menyalakan flag saja belum mengubah request apa pun sampai
-// ada wiring + preset yang diisi operator. Gemini-safety-off ala 9RouterX
+// tidak membawa satu pun teks persona siap pakai. Ter-wire Fase 4
+// lewat chatPipeline.js — flag saja belum mengubah apa pun sampai
+// combo mengaktifkan persona + preset diisi operator. Gemini-safety-off ala 9RouterX
 // (doc.GeminiSafety) TIDAK diport: mematikan safety filter provider bukan
 // bagian dari modul ini.
 

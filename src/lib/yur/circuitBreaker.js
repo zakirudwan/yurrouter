@@ -3,9 +3,9 @@
 // (internal/resilience/{circuitbreaker,autoprune,burnin}.go, MIT —
 // atribusi di NOTICE). Implementasi ulang murni di JS, bukan salinan kode.
 //
-// Semua state in-memory per proses. Modul ini TIDAK terpasang ke jalur
-// proxy: koordinator yang memasang hook-nya (titik integrasi dicatat di
-// laporan Fase 3). Gerbang: flag "circuitBreaker" (default OFF).
+// Semua state in-memory per proses. Ter-wire Fase 4 lewat
+// chatPipeline.js (tryTarget di handleSingleModelChat, per target
+// provider/model). Gerbang: flag "circuitBreaker" (default OFF).
 // Factory menerima { enabled } eksplisit untuk test / konstruksi sadar;
 // tanpa itu, enabled dibaca dinamis dari isEnabled("circuitBreaker").
 

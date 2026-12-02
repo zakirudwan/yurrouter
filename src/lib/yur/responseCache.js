@@ -9,7 +9,8 @@
 //
 // Hanya untuk request non-streaming yang deterministik (temperature
 // rendah, tanpa tools) — selain itu jawaban basi. Gerbang: flag
-// "responseCache" (default OFF). Belum terpasang ke jalur proxy.
+// "responseCache" (default OFF) + opt-in per combo. Ter-wire Fase 4
+// lewat chatPipeline.js (cache key memuat id API key).
 // Modul server-only (node:crypto).
 
 import { createHash } from "node:crypto";

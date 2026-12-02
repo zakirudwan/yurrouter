@@ -32,6 +32,7 @@ import { resolveSmartChoice } from "../services/systemoneRouter.js";
 import { enforceV1RateLimit, estimateChatTokens } from "@/lib/yur/rateLimit.js";
 import { maskRequestBody, setMaskContext, getMaskContext } from "@/lib/yur/piiMasking.js";
 import { triggerAutoPromote } from "@/lib/yur/autoPromote.js";
+import { isEnabled as isYurFeatureEnabled } from "@/lib/yur/featureFlags.js";
 
 /**
  * Fase C (item 28+30) — saring model menurut aturan routing key
@@ -306,6 +307,41 @@ export async function handleChat(request, clientRawRequest = null) {
   const bypassResponse = handleBypassRequest(body, modelStr, userAgent, !!settings.ccFilterNaming);
   if (bypassResponse) return bypassResponse.response || bypassResponse;
 
+  // YurRouter Fase 4 (worker A) — wiring pipeline: circuit breaker,
+  // guardrails, response cache, fairshare, RTK, Persona. Semua flag
+  // default OFF: bila tidak ada flag pipeline yang menyala, modul
+  // pipeline tidak di-import sama sekali dan perilaku lama persis.
+  // Guardrails/cache/RTK/Persona juga butuh opt-in per combo di
+  // settings.comboStrategies[modelStr].pipeline; fairshare per API
+  // key (settings.fairshare, default shadow); breaker per target.
+  // Urutan: auth (di atas) → guardrails inbound → cache lookup →
+  // fairshare → pilih target → breaker → RTK/Persona → dispatch →
+  // guardrails outbound → cache store → metrics (ctx.finish).
+  let pipelineCtx = null;
+  if (["circuitBreaker", "guardrails", "responseCache", "fairshare", "rtk", "persona"]
+    .some((name) => isYurFeatureEnabled(name))) {
+    try {
+      const { beginChatPipeline } = await import("@/lib/yur/chatPipeline.js");
+      pipelineCtx = beginChatPipeline({
+        body,
+        comboName: modelStr,
+        comboStrategies: settings.comboStrategies,
+        settings,
+        apiKey,
+        keyId: keyAccess?.keyId || null,
+        stream: body.stream === true,
+      });
+    } catch { pipelineCtx = null; /* pipeline gagal dimuat = perilaku lama */ }
+  }
+  if (pipelineCtx?.blocked) {
+    return errorResponse(pipelineCtx.blocked.status, pipelineCtx.blocked.error);
+  }
+  if (pipelineCtx?.cacheHit) {
+    log.info("CHAT", `Response cache hit untuk "${modelStr}" — upstream tidak dipanggil`);
+    return pipelineCtx.cachedResponse();
+  }
+  const finishPipeline = async (res) => (pipelineCtx ? pipelineCtx.finish(res) : res);
+
   const requiredCapabilities = detectRequiredCapabilities(body);
 
   // YurRouter Fase 7 — Smart Routing (combo virtual auto/smart): klasifikasi
@@ -322,7 +358,7 @@ export async function handleChat(request, clientRawRequest = null) {
     });
     if (chaosResSmart) return chaosResSmart;
     const { handleSmartChat } = await import("@/lib/yur/smartRouting.js");
-    return handleSmartChat({
+    return finishPipeline(await handleSmartChat({
       body,
       request,
       clientRawRequest,
@@ -332,8 +368,8 @@ export async function handleChat(request, clientRawRequest = null) {
       // M3: teruskan aturan key yang sudah dimuat (keyAccess.rules) supaya
       // judge + klasifikasi smart memakai konteks key yang benar.
       keyRules: keyAccess?.rules || null,
-      callModel: (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey),
-    });
+      callModel: (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, null, pipelineCtx),
+    }));
   }
 
   // YurRouter Fase 7 — Shadow Mode: untuk request BUKAN auto/smart, rekam
@@ -532,15 +568,16 @@ export async function handleChat(request, clientRawRequest = null) {
             const { tools, tool_choice, ...cleanBody } = clientRawRequest.body || {};
             cleanRawReq = { ...clientRawRequest, body: cleanBody };
           }
-          return handleSingleModelChat(b, m, cleanRawReq, request, apiKey).then((res) => recordAttempt(res, m));
+          return handleSingleModelChat(b, m, cleanRawReq, request, apiKey, null, pipelineCtx).then((res) => recordAttempt(res, m));
         },
         log,
         comboName: modelStr,
         judgeModel: comboStrategies[modelStr]?.judgeModel,
         tuning: comboStrategies[modelStr]?.fusionTuning,
       });
-      await recordComboDecision(fusionRes).catch(() => {});
-      return fusionRes;
+      const fusionFinal = await finishPipeline(fusionRes);
+      await recordComboDecision(fusionFinal).catch(() => {});
+      return fusionFinal;
     }
 
     const comboStickyLimit = settings.comboStickyRoundRobinLimit;
@@ -566,7 +603,7 @@ export async function handleChat(request, clientRawRequest = null) {
     }
     // Fase C (item 20): strategi quota-share — tiap percobaan model
     // mereservasi token pool secara atomik (fail-open bila gagal).
-    let singleHandler = (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey);
+    let singleHandler = (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, null, pipelineCtx);
     if (strategyPick?.strategy === "quota-share" && !strategyPick.disabled) {
       try {
         const { withQuotaReservation } = await import("@/lib/yur/quotaPool.js");
@@ -603,8 +640,9 @@ export async function handleChat(request, clientRawRequest = null) {
       // (fire-and-forget, di-throttle di autoPromote.js).
       onWin: (win) => { comboWinner = win.model || win.modelStr || comboWinner; triggerAutoPromote(win.comboName); },
     });
-    await recordComboDecision(comboRes).catch(() => {});
-    return comboRes;
+    const comboFinal = await finishPipeline(comboRes);
+    await recordComboDecision(comboFinal).catch(() => {});
+    return comboFinal;
   }
 
   // Fase C (item 23): model langsung juga menulis satu baris log
@@ -672,7 +710,7 @@ export async function handleChat(request, clientRawRequest = null) {
       body,
       models: soloAugmented,
       handleSingleModel: withCapacityAdapterStripping(
-        (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey).then((res) => {
+        (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, null, pipelineCtx).then((res) => {
           adapterAttempts.push({ model: m, ok: !!res?.ok, status: res?.status ?? null });
           return res;
         }),
@@ -682,22 +720,24 @@ export async function handleChat(request, clientRawRequest = null) {
       comboName: modelStr,
       comboStrategy: getActiveAdapterStrategy(requiredCapabilities, settings)
     });
+    const adapterFinal = await finishPipeline(adapterRes);
     await recordDirectDecision({
-      res: adapterRes, attempts: adapterAttempts, members: soloAugmented,
+      res: adapterFinal, attempts: adapterAttempts, members: soloAugmented,
       note: `capacity adapter (${[...requiredCapabilities].join(",")}): ${modelStr} → [${soloAugmented.join(", ")}]`,
     }).catch(() => {});
-    return adapterRes;
+    return adapterFinal;
   }
 
-  const directRes = await handleSingleModelChat(body, modelStr, clientRawRequest, request, apiKey, contextMarker ? `${modelStr.slice(modelStr.indexOf("/") + 1)}[${contextMarker}]` : null);
-  await recordDirectDecision({ res: directRes }).catch(() => {});
-  return directRes;
+  const directRes = await handleSingleModelChat(body, modelStr, clientRawRequest, request, apiKey, contextMarker ? `${modelStr.slice(modelStr.indexOf("/") + 1)}[${contextMarker}]` : null, pipelineCtx);
+  const directFinal = await finishPipeline(directRes);
+  await recordDirectDecision({ res: directFinal }).catch(() => {});
+  return directFinal;
 }
 
 /**
  * Handle single model chat request
  */
-async function handleSingleModelChat(body, modelStr, clientRawRequest = null, request = null, apiKey = null, requestedModel = null) {
+async function handleSingleModelChat(body, modelStr, clientRawRequest = null, request = null, apiKey = null, requestedModel = null, pipelineCtx = null) {
   const modelInfo = await getModelInfo(modelStr);
 
   // If provider is null, this might be a combo name - check and handle
@@ -759,7 +799,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
               const { tools, tool_choice, ...cleanBody } = clientRawRequest.body || {};
               cleanRawReq = { ...clientRawRequest, body: cleanBody };
             }
-            return handleSingleModelChat(b, m, cleanRawReq, request, apiKey);
+            return handleSingleModelChat(b, m, cleanRawReq, request, apiKey, null, pipelineCtx);
           },
           log,
           comboName: modelStr,
@@ -788,7 +828,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
         } catch { /* gagal resolusi = urutan apa adanya */ }
       }
       // Fase C (item 20): reservasi kuota juga di jalur nested.
-      let nestedHandler = (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey);
+      let nestedHandler = (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, null, pipelineCtx);
       if (nestedPick?.strategy === "quota-share" && !nestedPick.disabled) {
         try {
           const { withQuotaReservation } = await import("@/lib/yur/quotaPool.js");
@@ -878,8 +918,13 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
     // Use shared chatCore
     const chatSettings = await getSettings();
     const providerThinking = (chatSettings.providerThinking || {})[provider] || null;
-    const result = await handleChatCore({
-      body: { ...body, preferredConnectionId: undefined, model: `${provider}/${model}` },
+    // Fase 4: SATU fungsi coba-satu-target (pipelineCtx.tryTarget) —
+    // circuit breaker allow/record + RTK lalu Persona membungkus
+    // dispatch ini; jalur single DAN combo sama-sama lewat sini
+    // karena keduanya memanggil handleSingleModelChat. Tanpa
+    // pipelineCtx (semua flag OFF) dispatch jalan persis seperti lama.
+    const dispatchOnce = async (bodyForTarget) => handleChatCore({
+      body: { ...bodyForTarget, preferredConnectionId: undefined, model: `${provider}/${model}` },
       modelInfo: { provider, model },
       credentials: refreshedCredentials,
       log,
@@ -888,7 +933,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       userAgent,
       apiKey,
       ccFilterNaming: !!chatSettings.ccFilterNaming,
-      rtkEnabled: !!chatSettings.rtkEnabled,
+      rtkEnabled: pipelineCtx?.rtkActive ? false : !!chatSettings.rtkEnabled,
       headroomEnabled: !!chatSettings.headroomEnabled,
       headroomUrl: chatSettings.headroomUrl || DEFAULT_HEADROOM_URL,
       headroomCompressUserMessages: !!chatSettings.headroomCompressUserMessages,
@@ -927,6 +972,25 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
         clearAntigravityStrikes(credentials.connectionId, model);
       }
     });
+    const result = pipelineCtx
+      ? await pipelineCtx.tryTarget(
+        { targetKey: `${provider}/${model}`, modelIds: [modelStr], body },
+        dispatchOnce,
+      )
+      : await dispatchOnce(body);
+
+    // Breaker terbuka: akun TIDAK salah — jangan markAccountUnavailable,
+    // langsung 503 supaya combo lanjut ke anggota berikutnya.
+    if (result.breakerBlocked) {
+      log.warn("CHAT", `[${provider}/${model}] circuit breaker terbuka — target dilewati`);
+      return errorResponse(
+        HTTP_STATUS.SERVICE_UNAVAILABLE,
+        result.error,
+        result.retryAfterMs > 0
+          ? { "Retry-After": String(Math.ceil(result.retryAfterMs / 1000)) }
+          : null,
+      );
+    }
 
     if (result.success) return result.response;
 

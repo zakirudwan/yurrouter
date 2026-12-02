@@ -10,8 +10,8 @@
 //
 // Identitas kunci di-hash SHA-256 sebelum disimpan: modul ini tidak
 // pernah memegang client-key mentah (pemanggil tetap sebaiknya mengirim
-// hash/mask). Gerbang: flag "fairshare" (default OFF).
-// Belum terpasang ke jalur proxy.
+// hash/mask). Gerbang: flag "fairshare" (default OFF). Ter-wire
+// Fase 4 lewat chatPipeline.js (per API key, default shadow).
 // Modul server-only (node:crypto).
 
 import { createHash } from "node:crypto";
