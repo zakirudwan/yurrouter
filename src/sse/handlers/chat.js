@@ -81,6 +81,66 @@ async function filterModelsByKeyRules(models, rules) {
 }
 
 /**
+ * YurRouter Fase F (item 32) — hook chaos mode. SATU titik logis
+ * (dipanggil dari tiap cabang dispatch di handleChat, sesudah auth +
+ * resolusi combo/key, sebelum model mana pun dipanggil): bila chaos
+ * aktif untuk combo/key request ini, kembalikan respons sintetis
+ * TANPA memanggil upstream sama sekali. Fail-open: hook gagal = null
+ * (request jalan normal). Pencatatan memakai source='chaos' langsung
+ * ke rollup — BUKAN via recordModelFailure — supaya chaos tidak
+ * menambah consecutiveFailures, memicu notifikasi, atau membuat model
+ * dilewati routing.
+ * @returns {Promise<Response|null>} respons sintetis, atau null bila chaos tidak aktif
+ */
+function chaosTargetOf(modelStr) {
+  const [p, ...rest] = String(modelStr).split("/");
+  return rest.length ? { provider: p, model: rest.join("/") } : { provider: "combo", model: String(modelStr) };
+}
+
+async function maybeRunChaos({ comboName, targets, comboStrategies, keyRules, sessionId, apiKey, startedAt, promptChars = null }) {
+  try {
+    const { getRoutingConfig } = await import("@/lib/yur/routingConfig.js");
+    const chaos = await import("@/lib/yur/chaos.js");
+    const routingCfg = await getRoutingConfig().catch(() => null);
+    const resolved = chaos.resolveChaos({ config: routingCfg, comboName, comboStrategies, keyRules });
+    if (!resolved.active) return null;
+    const { scenario } = resolved;
+    const targetList = (targets?.length ? targets : [chaosTargetOf(comboName)]);
+    // Satu sampel per target, source='chaos' (dikeluarkan dari agregasi
+    // kesehatan item 19 + peringkat gratis item 14).
+    try {
+      const { recordHealthSample } = await import("@/lib/yur/healthCollector.js");
+      const latencyMs = chaos.chaosDelayMs(scenario);
+      for (const t of targetList) {
+        await recordHealthSample({ provider: t.provider, model: t.model, ok: false, latencyMs: latencyMs || null, errorKind: `chaos:${scenario}`, source: "chaos" });
+      }
+    } catch { /* pencatatan chaos gagal = tetap kembalikan respons chaos */ }
+    // Satu baris log routing (mode "chaos", strategi chaos:<skenario>).
+    try {
+      const { saveRoutingDecision } = await import("@/lib/db/index.js");
+      const { hashApiKey } = await import("@/lib/yur/smartRouting.js");
+      await saveRoutingDecision({
+        mode: "chaos", sessionId,
+        apiKeyHash: apiKey ? hashApiKey(apiKey) : "local",
+        promptChars, score: null, tier: null,
+        strategy: `chaos:${scenario}`,
+        reasons: [`${resolved.reason} — respons sintetis, upstream tidak dipanggil`],
+        steps: [{ type: "chaos", scenario, source: resolved.source }],
+        chosenModel: comboName, actualModel: null,
+        candidates: targetList.map((t) => ({ tier: null, model: `${t.provider}/${t.model}`, reason: "tidak dipanggil — chaos" })),
+        escalations: null, outcome: "failed",
+        latencyMs: Date.now() - (startedAt || Date.now()), costMicroUsd: null, judge: null,
+      });
+    } catch { /* log gagal = non-fatal */ }
+    log.info("CHAT", `Chaos mode (${resolved.source}): "${comboName}" → skenario ${scenario} — upstream tidak dipanggil`);
+    if (scenario === "slow") await chaos.sleep(chaos.CHAOS_SLOW_DELAY_MS);
+    return chaos.buildChaosResponse(scenario);
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Handle chat completion request
  * Supports: OpenAI, Claude, Gemini, OpenAI Responses API formats
  * Format detection and translation handled by translator
@@ -211,6 +271,15 @@ export async function handleChat(request, clientRawRequest = null) {
   // aturan + tangga power + eskalasi. Disuntik callModel agar tidak ada
   // import siklik ke handleChat dari modul routing.
   if (modelStr === "auto/smart") {
+    // Fase F (item 32): chaos hook — sesudah auth/resolusi key,
+    // sebelum smart routing memanggil model mana pun.
+    const chaosResSmart = await maybeRunChaos({
+      comboName: modelStr, targets: [chaosTargetOf(modelStr)],
+      comboStrategies: settings.comboStrategies, keyRules: keyAccess?.rules,
+      sessionId, apiKey, startedAt: chatStarted,
+      promptChars: JSON.stringify(body?.messages || body?.input || "").length,
+    });
+    if (chaosResSmart) return chaosResSmart;
     const { handleSmartChat } = await import("@/lib/yur/smartRouting.js");
     return handleSmartChat({
       body,
@@ -327,6 +396,16 @@ export async function handleChat(request, clientRawRequest = null) {
       }
       routableModels = kept;
     }
+
+    // Fase F (item 32): chaos hook — sesudah ekspansi combo + aturan
+    // key, sebelum strategi/fusion/dispatch memanggil anggota mana pun.
+    const chaosResCombo = await maybeRunChaos({
+      comboName: modelStr, targets: routableModels.map(chaosTargetOf),
+      comboStrategies: settings.comboStrategies, keyRules: keyAccess?.rules,
+      sessionId, apiKey, startedAt: chatStarted,
+      promptChars: JSON.stringify(body?.messages || body?.input || "").length,
+    });
+    if (chaosResCombo) return chaosResCombo;
 
     // Fase C (item 23): SEMUA combo menulis satu baris log (mode "combo")
     // — bukan cuma strategi baru. Satu request = satu baris (cabang
@@ -534,6 +613,15 @@ export async function handleChat(request, clientRawRequest = null) {
       return errorResponse(HTTP_STATUS.FORBIDDEN, `Key "${keyAccess.keyName}" tidak boleh memakai model "${modelStr}" (${dropped.map((d) => d.reason).join("; ")})`);
     }
   }
+  // Fase F (item 32): chaos hook — sesudah aturan key, sebelum model
+  // langsung (atau capacity-adapter) dipanggil.
+  const chaosResDirect = await maybeRunChaos({
+    comboName: modelStr, targets: [chaosTargetOf(modelStr)],
+    comboStrategies: settings.comboStrategies, keyRules: keyAccess?.rules,
+    sessionId, apiKey, startedAt: chatStarted,
+    promptChars: JSON.stringify(body?.messages || body?.input || "").length,
+  });
+  if (chaosResDirect) return chaosResDirect;
   const soloAugmented = await filterAdapterModels(keyAccess, augmentModelsWithCapacityAdapter([modelStr], requiredCapabilities, settings), [modelStr]);
   if (soloAugmented.length > 1) {
     const adapterAdded = soloAugmented.filter((m) => m !== modelStr);

@@ -99,6 +99,18 @@ const COMPRESSION_OPTIONS = [
   { value: "trim", label: "Kompresi: Trim" },
 ];
 
+// Fase F (item 32): chaos mode per combo — "" = tidak aktif; skenario
+// HANYA jalan bila chaosEnabled global menyala (halaman Routing).
+// PERINGATAN: ini mode tes yang sengaja MERUSAK respons (tanpa
+// memanggil upstream) — jangan nyalakan di combo produksi.
+const CHAOS_OPTIONS = [
+  { value: "", label: "Chaos: mati" },
+  { value: "timeout", label: "Chaos: Timeout (504)" },
+  { value: "error-500", label: "Chaos: Error 500" },
+  { value: "slow", label: "Chaos: Lambat lalu gagal" },
+  { value: "garbage", label: "Chaos: Respons rusak" },
+];
+
 function getPolicyBadgeLabel(strategy = {}) {
   const policy = strategy.smartPolicy || (strategy.sessionSticky === false ? "per-turn" : "smart");
   if (policy === "strict") return "Strict Lock";
@@ -962,6 +974,21 @@ function ComboCard({ combo, getCaps, comboByName = {}, activeProviders = [], cop
               onChange={(e) => onSetStrategy({ contextCompression: e.target.value })}
               selectClassName="py-1.5 text-xs"
             />
+          </div>
+
+          {/* Fase F (item 32): chaos mode per combo — mode tes yang sengaja
+              merusak respons (tanpa memanggil upstream). Hanya jalan bila
+              chaosEnabled global menyala (halaman Routing). */}
+          <div className="w-full sm:w-[200px]" title="PERINGATAN: mode tes — respons combo ini sengaja dirusak (error sintetis, upstream tidak dipanggil). Jangan nyalakan di combo produksi.">
+            <Select
+              options={CHAOS_OPTIONS}
+              value={strategy.chaosMode || ""}
+              onChange={(e) => onSetStrategy({ chaosMode: e.target.value })}
+              selectClassName="py-1.5 text-xs"
+            />
+            {strategy.chaosMode ? (
+              <span className="mt-0.5 block text-[10px] font-semibold leading-tight text-red-500">⚠ Chaos aktif: respons sengaja dirusak (tes saja)</span>
+            ) : null}
           </div>
 
           <div className="grid grid-cols-3 gap-1 sm:flex">

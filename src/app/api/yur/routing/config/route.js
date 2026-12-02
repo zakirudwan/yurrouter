@@ -36,6 +36,10 @@ export async function PUT(request) {
     if (patch.monthlyBudgetMicroUsd !== undefined && !(patch.monthlyBudgetMicroUsd > 0)) {
       return NextResponse.json({ error: "monthlyBudgetMicroUsd harus > 0" }, { status: 400 });
     }
+    // Fase F (item 32): validasi master switch chaos mode.
+    if (patch.chaosEnabled !== undefined && typeof patch.chaosEnabled !== "boolean") {
+      return NextResponse.json({ error: "chaosEnabled harus boolean" }, { status: 400 });
+    }
     // Fase F (item 34): validasi flag + mode kompresi konteks.
     if (patch.contextCompressionEnabled !== undefined && typeof patch.contextCompressionEnabled !== "boolean") {
       return NextResponse.json({ error: "contextCompressionEnabled harus boolean" }, { status: 400 });

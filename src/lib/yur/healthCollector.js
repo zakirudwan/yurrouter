@@ -15,7 +15,10 @@
 //   fail-open); modul ini tidak dipanggil langsung dari jalur panas.
 // - Baca: agregasi baris rollup dalam rentang (1h/24h/7d/30d) → statistik
 //   + status per model + skor per provider.
-// - source: 'traffic' (request nyata) | 'probe' (liveness/scan). Probe
+// - source: 'traffic' (request nyata) | 'probe' (liveness/scan) |
+//   'chaos' (Fase F item 32: tes rusak sengaja — TERSIMPAN tapi
+//   DIKELUARKAN dari semua agregasi kesehatan, lihat
+//   aggregateRollupRows + getHealthMatrix di bawah).
 //   dibedakan karena endpoint-nya 'yur-scan' (light/full scan) atau
 //   'yur-scan-liveness' (liveness saja); 'yur-chat'/'yur-compare'
 //   tetap dihitung sebagai traffic. Aturan anti-ganda: probe liveness
@@ -97,6 +100,11 @@ export function aggregateRollupRows(rows) {
   let latencySum = 0;
   const buckets = { latLt500: 0, latLt1000: 0, latLt2000: 0, latLt5000: 0, latLt15000: 0, latGte15000: 0 };
   for (const r of rows || []) {
+    // Fase F (item 32): baris chaos (tes rusak sengaja) TIDAK PERNAH
+    // masuk agregasi kesehatan — skor/status tidak boleh bergerak
+    // karena tes. Barisnya tetap tersimpan (source='chaos') supaya
+    // bisa diaudit, tapi di sini dilewati.
+    if (r?.source === "chaos") continue;
     out.requests += Number(r.requests || 0);
     out.successes += Number(r.successes || 0);
     out.failures += Number(r.failures || 0);
@@ -147,7 +155,9 @@ export async function recordHealthSample({ provider, model, connectionId = "", o
       model,
       connectionId: connectionId || "",
       bucketHour: hourBucketOf(),
-      source: source === "probe" ? "probe" : "traffic",
+      // Fase F (item 32): 'chaos' disimpan apa adanya (bukan traffic)
+      // supaya bisa diaudit + difilter dari agregasi.
+      source: source === "probe" ? "probe" : source === "chaos" ? "chaos" : "traffic",
       ok: ok === true,
       latencyMs,
       errorKind,
@@ -158,7 +168,7 @@ export async function recordHealthSample({ provider, model, connectionId = "", o
   }
 }
 
-/** Statistik satu model dalam satu rentang (sumber traffic + probe digabung). */
+/** Statistik satu model dalam satu rentang (sumber traffic + probe digabung; chaos dikeluarkan). */
 export async function getHealthStats({ provider, model, range = "24h" } = {}) {
   if (!provider || !model) return null;
   const rows = await listHealthRollup({
@@ -166,7 +176,9 @@ export async function getHealthStats({ provider, model, range = "24h" } = {}) {
     model,
     sinceBucketHour: sinceBucketHourOf(range),
   });
-  const stats = aggregateRollupRows(rows);
+  // Pertahanan lapis kedua (aggregateRollupRows sudah melewati chaos):
+  // model yang HANYA punya baris chaos tetap berstatus idle (0 request).
+  const stats = aggregateRollupRows(rows.filter((r) => r?.source !== "chaos"));
   return { provider, model, range, status: classifyModelHealth(stats), ...stats };
 }
 
@@ -180,7 +192,9 @@ export async function getHealthStats({ provider, model, range = "24h" } = {}) {
 export async function getHealthMatrix({ range = "24h" } = {}) {
   const rows = await listHealthRollup({ sinceBucketHour: sinceBucketHourOf(range) });
   const byProvider = new Map();
-  for (const r of rows) {
+  // Fase F (item 32): baris chaos tidak masuk matrix sama sekali —
+  // provider/model yang hanya muncul lewat tes chaos tidak tampil.
+  for (const r of rows.filter((r) => r?.source !== "chaos")) {
     if (!byProvider.has(r.provider)) byProvider.set(r.provider, new Map());
     const models = byProvider.get(r.provider);
     const key = `${r.provider}/${r.model}`;

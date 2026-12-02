@@ -10,6 +10,12 @@
 //     contextCompression: "off"|"lite"|"dedup"|"trim"|null, // Fase F
 //       item 34: mode kompresi konteks untuk key ini (null = ikut global);
 //       "off" mematikan kompresi walau global menyala.
+//     chaosMode: "off"|"timeout"|"error-500"|"slow"|"garbage"|null,
+//       // Fase F item 32: skenario chaos untuk key ini (null = tidak
+//       // aktif). HANYA jalan bila chaosEnabled global menyala; global
+//       saja tanpa combo/key TIDAK mengaktifkan apa pun. Precedence:
+//       per-combo menang atas per-key (combo "off" mematikan chaos
+//       walau key menyala, dan sebaliknya — lihat resolveChaos).
 //   }
 //
 // Semantik (sama seperti allow-list lama di keyAccess.js): HANYA allow,
@@ -79,6 +85,15 @@ export function validateRoutingRules(input) {
     }
     out.contextCompression = input.contextCompression;
   }
+  // Fase F (item 32): skenario chaos per key (null/absen = tidak aktif;
+  // "off" = mati). Validasi nilai saja — penegakan (master switch
+  // global + precedence combo>key) ada di resolveChaos (chaos.js).
+  if (input.chaosMode !== undefined && input.chaosMode !== null) {
+    if (!["off", "timeout", "error-500", "slow", "garbage"].includes(input.chaosMode)) {
+      return { ok: false, error: "chaosMode harus off/timeout/error-500/slow/garbage" };
+    }
+    out.chaosMode = input.chaosMode;
+  }
   return { ok: true, value: Object.keys(out).length ? out : null };
 }
 
@@ -112,6 +127,11 @@ export function mergeKeyRules(templateRules, keyRules) {
   // bila tidak templat yang berlaku.
   out.contextCompression = k?.contextCompression ?? t?.contextCompression ?? undefined;
   if (out.contextCompression === undefined) delete out.contextCompression;
+  // Fase F (item 32): chaosMode juga bukan irisan — key menang bila
+  // disetel, bila tidak templat yang berlaku (precedence combo>key
+  // baru diputuskan di resolveChaos, di atas level ini).
+  out.chaosMode = k?.chaosMode ?? t?.chaosMode ?? undefined;
+  if (out.chaosMode === undefined) delete out.chaosMode;
   return Object.keys(out).length ? out : null;
 }
 

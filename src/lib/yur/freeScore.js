@@ -172,6 +172,9 @@ export function aggregateDecayedRollupRows(rows, nowMs = Date.now()) {
   let latencySum = 0;
   const buckets = { latLt500: 0, latLt1000: 0, latLt2000: 0, latLt5000: 0, latLt15000: 0, latGte15000: 0 };
   for (const r of rows || []) {
+    // Fase F (item 32): baris chaos (tes rusak sengaja) TIDAK PERNAH
+    // masuk agregasi peringkat — sama seperti healthCollector.
+    if (r?.source === "chaos") continue;
     const bucketHour = Number(r.bucketHour);
     const ageMs = Number.isFinite(bucketHour) ? nowMs - bucketHour * 3600000 : 0;
     const w = timeDecayWeight(ageMs);

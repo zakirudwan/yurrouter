@@ -540,6 +540,23 @@ export default function RoutingPage() {
               </div>
             </div>
             <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12 }}>
+              <b style={{ fontSize: 14 }}>Chaos mode — tes rusak sengaja (Fase F item 32)</b>
+              <p style={{ margin: "8px 0", fontSize: 13, color: "var(--text-secondary)" }}>
+                ⚠ Mode tes: request ke combo/key yang mengaktifkan chaos mendapat respons RUSAK sintetis (timeout 504, error 500, lambat
+                lalu gagal, atau JSON malformed) TANPA memanggil upstream — kuota tidak terbakar. Chaos TIDAK PERNAH mengubah skor kesehatan
+                atau peringkat gratis (dicatat terpisah dengan source=&apos;chaos&apos;). Master switch ini default MATI; menyala saja TIDAK
+                mengaktifkan apa pun — skenario harus dipilih per combo (halaman Combo) dan/atau per key (aturan key). Jangan nyalakan di
+                traffic produksi.
+              </p>
+              <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13 }}>
+                <input type="checkbox" checked={!!config.chaosEnabled} onChange={(e) => setConfig({ ...config, chaosEnabled: e.target.checked })} />
+                Chaos mode aktif (master switch — skenario tetap dipilih per combo/key)
+              </label>
+              <div style={{ marginTop: 8 }}>
+                <Button disabled={saving} onClick={() => saveConfig(config)}>Simpan konfigurasi</Button>
+              </div>
+            </div>
+            <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12 }}>
               <b style={{ fontSize: 14 }}>Preset auto-routing (Fase C item 25)</b>
               <p style={{ margin: "8px 0", fontSize: 13, color: "var(--text-secondary)" }}>
                 Satu preset = satu bundel nilai konfigurasi yang sama (ambang, strategi smart, judge, budget) — bukan sistem kedua. Menerapkan

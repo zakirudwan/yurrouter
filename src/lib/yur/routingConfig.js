@@ -178,6 +178,12 @@ export const DEFAULT_CONFIG = {
   // Scan berkala: ringan tiap 7 hari, penuh tiap 30 hari (per model aktif).
   scanLightIntervalDays: 7,
   scanFullIntervalDays: 30,
+  // ── YurRouter Fase F (item 32) — chaos mode (tes rusak sengaja) ────
+  // Master switch, default MATI. Menyala saja TIDAK mengaktifkan chaos
+  // untuk traffic apa pun — aktivasi harus spesifik per combo
+  // (settings.comboStrategies[nama].chaosMode) dan/atau per key
+  // (routingRules.chaosMode). Lihat src/lib/yur/chaos.js.
+  chaosEnabled: false,
   // ── YurRouter Fase F (item 34) — kompresi konteks minimal ──────────
   // Default MATI. Lossless/eksplisit saja (lite/dedup/trim — lihat
   // contextCompression.js): system prompt + 4 pesan terakhir tidak pernah

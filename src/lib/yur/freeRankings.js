@@ -102,9 +102,12 @@ export async function getFreeRankings({ range = "24h" } = {}) {
     quotaStatesByKey.get(key).push(s);
   }
 
-  // Kelompokkan baris rollup per model.
+  // Kelompokkan baris rollup per model (Fase F item 32: baris chaos
+  // dibuang di sini supaya model yang HANYA muncul lewat tes chaos
+  // tidak masuk universe peringkat sama sekali).
   const rowsByKey = new Map();
   for (const row of rows || []) {
+    if (row?.source === "chaos") continue;
     const key = `${row.provider}/${row.model}`;
     if (!rowsByKey.has(key)) rowsByKey.set(key, []);
     rowsByKey.get(key).push(row);
