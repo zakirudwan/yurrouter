@@ -1,20 +1,32 @@
 <script>
-  // API Keys v2 (S1: paritas baca). Data dari API yang sama dengan
-  // halaman Next Endpoint & Key; tidak ada perubahan yang disimpan
-  // dari halaman ini — buat/jeda/hapus key masih di dashboard lama.
-  // Ide daftar + cari dari ApiKeysTable 9RouterX (MIT), ditulis ulang
-  // untuk bentuk data YurRouter.
+  // API Keys v2: baca + mutasi lewat API yang sama dengan halaman
+  // Next Endpoint & Key (POST/PUT/DELETE /api/keys, PATCH
+  // /api/settings). Konfirmasi jeda/hapus/batasi meniru dashboard
+  // lama. Nama key tidak bisa diubah server — sama seperti legacy.
+  // Aturan routing/templat per key masih di dashboard lama.
   import { onMount } from "svelte";
   import Icon from "../../lib/components/Icon.svelte";
-  import { fetchKeys, fetchSettings } from "../../lib/api.js";
+  import ConfirmDialog from "../../lib/components/ConfirmDialog.svelte";
+  import {
+    createKey,
+    deleteKey,
+    fetchComboNames,
+    fetchKeys,
+    fetchSettings,
+    setRequireApiKey,
+    updateKey,
+  } from "../../lib/api.js";
   import {
     accessSummary,
     formatCreatedAt,
     isKeyBlocked,
     isKeyPaused,
     maskKey,
+    nextAccess,
     pageWarnings,
+    replaceKey,
     routingRows,
+    validateKeyName,
   } from "../../lib/keys.js";
 
   let loading = $state(true);
@@ -26,6 +38,18 @@
   let visibleIds = $state(new Set());
   let copiedId = $state(null);
   let openRouting = $state(new Set());
+  let comboNames = $state([]);
+  // Mutasi: satu aksi berjalan dalam satu waktu (busyKey = id key,
+  // "create"/"require" untuk aksi tingkat halaman).
+  let busyKey = $state(null);
+  let notice = $state(null); // { kind: "ok"|"error", text, status }
+  let confirm = $state(null); // { title, message, confirmLabel, danger, run }
+  let confirmError = $state("");
+  let showCreate = $state(false);
+  let newKeyName = $state("");
+  let createError = $state("");
+  let createdKey = $state(null); // { key, name }
+  let allowDraft = $state({}); // id key -> teks entri izin baru
 
   const isRemoteHost = $derived(
     typeof location !== "undefined" &&
@@ -46,6 +70,8 @@
       const [keyList, settings] = await Promise.all([fetchKeys(), fetchSettings()]);
       keys = keyList;
       requireApiKey = settings?.requireApiKey === true;
+      // Saran nama combo untuk daftar izin; gagal = tanpa saran, bukan error halaman.
+      fetchComboNames().then((names) => (comboNames = names)).catch(() => {});
     } catch (e) {
       error = e.message || "Gagal memuat API key.";
       errorStatus = e.status || 0;
@@ -70,6 +96,208 @@
     openRouting = next;
   }
 
+  function showNotice(kind, text, status = 0) {
+    notice = { kind, text, status };
+  }
+
+  // Jalankan satu mutasi: kunci tombol, tampilkan error server apa
+  // adanya, dan hanya ubah state lokal setelah server berhasil.
+  async function runMutation(busyId, action, successText) {
+    if (busyKey) return false;
+    busyKey = busyId;
+    notice = null;
+    try {
+      await action();
+      if (successText) showNotice("ok", successText);
+      return true;
+    } catch (e) {
+      showNotice("error", e.message || "Perubahan gagal disimpan.", e.status || 0);
+      return false;
+    } finally {
+      busyKey = null;
+    }
+  }
+
+  function askConfirm({ title, message, confirmLabel, danger = false, run }) {
+    confirmError = "";
+    confirm = { title, message, confirmLabel, danger, run };
+  }
+
+  async function runConfirm() {
+    if (!confirm || busyKey) return;
+    busyKey = "confirm";
+    confirmError = "";
+    try {
+      await confirm.run();
+      confirm = null;
+    } catch (e) {
+      // Dialog tetap terbuka dengan error server supaya bisa dicoba lagi.
+      confirmError = e.message || "Perubahan gagal disimpan.";
+    } finally {
+      busyKey = null;
+    }
+  }
+
+  async function submitCreate(event) {
+    event.preventDefault();
+    const checked = validateKeyName(newKeyName);
+    if (!checked.ok) {
+      createError = checked.error;
+      return;
+    }
+    createError = "";
+    await runMutation("create", async () => {
+      const data = await createKey(checked.name);
+      createdKey = { key: data.key, name: data.name || checked.name };
+      showCreate = false;
+      newKeyName = "";
+      keys = await fetchKeys();
+    });
+    if (notice?.kind === "error") { createError = notice.text; notice = null; }
+  }
+
+  function askDelete(key) {
+    askConfirm({
+      title: "Hapus API Key",
+      message: `Hapus API key "${key.name}"? Key yang sudah terlanjur dipakai akan langsung berhenti bekerja. Ini tidak bisa dibatalkan.`,
+      confirmLabel: "Hapus key",
+      danger: true,
+      run: async () => {
+        await deleteKey(key.id);
+        keys = keys.filter((k) => k.id !== key.id);
+        showNotice("ok", `Key "${key.name}" dihapus.`);
+      },
+    });
+  }
+
+  async function setKeyActive(key, isActive) {
+    await runMutation(
+      key.id,
+      async () => {
+        const updated = await updateKey(key.id, { isActive });
+        keys = updated ? replaceKey(keys, updated) : keys.map((k) => (k.id === key.id ? { ...k, isActive } : k));
+      },
+      isActive ? `Key "${key.name}" dilanjutkan.` : `Key "${key.name}" dijeda.`
+    );
+  }
+
+  function toggleKeyActive(key) {
+    if (!isKeyPaused(key)) {
+      askConfirm({
+        title: "Jeda API Key",
+        message: `Jeda API key "${key.name}"?\n\nKey ini akan langsung berhenti bekerja, tapi bisa dilanjutkan lagi nanti.`,
+        confirmLabel: "Jeda key",
+        run: async () => {
+          const updated = await updateKey(key.id, { isActive: false });
+          keys = updated ? replaceKey(keys, updated) : keys.map((k) => (k.id === key.id ? { ...k, isActive: false } : k));
+          showNotice("ok", `Key "${key.name}" dijeda.`);
+        },
+      });
+    } else {
+      setKeyActive(key, true);
+    }
+  }
+
+  async function saveAccess(key, access, successText) {
+    return runMutation(
+      key.id,
+      async () => {
+        const updated = await updateKey(key.id, { access });
+        keys = updated ? replaceKey(keys, updated) : keys.map((k) => (k.id === key.id ? { ...k, access } : k));
+      },
+      successText
+    );
+  }
+
+  function toggleRestrict(key) {
+    const access = key.access || { restricted: false, allow: [] };
+    if (!access.restricted) {
+      askConfirm({
+        title: "Batasi API Key",
+        message: `Batasi API key "${key.name}"?\n\nKey ini hanya boleh memanggil combo dan model yang kamu tambahkan. Selama belum ada yang ditambahkan, key ini tidak bisa memanggil apa pun.`,
+        confirmLabel: "Batasi akses",
+        run: async () => {
+          const next = nextAccess(key, { type: "restrict" });
+          const updated = await updateKey(key.id, { access: next.access });
+          keys = updated ? replaceKey(keys, updated) : keys.map((k) => (k.id === key.id ? { ...k, access: next.access } : k));
+          showNotice("ok", `Batas akses key "${key.name}" menyala.`);
+        },
+      });
+    } else {
+      const next = nextAccess(key, { type: "unrestrict" });
+      saveAccess(key, next.access, `Batas akses key "${key.name}" dimatikan.`);
+    }
+  }
+
+  async function addAllowEntry(key) {
+    const next = nextAccess(key, { type: "add", entry: allowDraft[key.id] });
+    if (!next.ok) {
+      showNotice("error", next.error);
+      return;
+    }
+    const entry = next.access.allow[next.access.allow.length - 1];
+    if (await saveAccess(key, next.access, `"${entry}" diizinkan untuk key "${key.name}".`)) {
+      allowDraft = { ...allowDraft, [key.id]: "" };
+    }
+  }
+
+  function removeAllowEntry(key, entry) {
+    const next = nextAccess(key, { type: "remove", entry });
+    if (next.access.allow.length === 0) {
+      askConfirm({
+        title: "Hapus izin terakhir",
+        message: `"${entry}" adalah izin terakhir key "${key.name}". Kalau dihapus, batas akses tetap menyala tapi daftar izin kosong — key ini tidak bisa memanggil apa pun.`,
+        confirmLabel: "Tetap hapus",
+        danger: true,
+        run: async () => {
+          const updated = await updateKey(key.id, { access: next.access });
+          keys = updated ? replaceKey(keys, updated) : keys.map((k) => (k.id === key.id ? { ...k, access: next.access } : k));
+          showNotice("ok", `"${entry}" dihapus dari daftar izin key "${key.name}".`);
+        },
+      });
+      return;
+    }
+    saveAccess(key, next.access, `"${entry}" dihapus dari daftar izin key "${key.name}".`);
+  }
+
+  async function applyRequireApiKey(value) {
+    await runMutation(
+      "require",
+      async () => {
+        await setRequireApiKey(value);
+        requireApiKey = value;
+      },
+      value ? "API key sekarang wajib dipakai." : "API key tidak lagi wajib dipakai."
+    );
+  }
+
+  function toggleRequireApiKey() {
+    if (requireApiKey) {
+      askConfirm({
+        title: "Matikan kewajiban API key",
+        message:
+          "Permintaan tanpa API key akan diterima. Siapa pun yang bisa menjangkau alamat ini dapat memakai endpoint-nya.",
+        confirmLabel: "Matikan",
+        danger: true,
+        run: async () => {
+          await setRequireApiKey(false);
+          requireApiKey = false;
+          showNotice("ok", "API key tidak lagi wajib dipakai.");
+        },
+      });
+    } else {
+      applyRequireApiKey(true);
+    }
+  }
+
+  async function copyText(text, id) {
+    try {
+      await navigator.clipboard.writeText(text);
+      copiedId = id;
+      setTimeout(() => (copiedId = null), 1600);
+    } catch {}
+  }
+
   async function copyKey(key) {
     try {
       await navigator.clipboard.writeText(key.key);
@@ -89,10 +317,24 @@
       {#if !loading && !error}{keys.length} key, {activeCount} aktif.{/if}
     </p>
   </div>
-  <a class="primary-btn yr-transition" href="/dashboard/endpoint">
-    Kelola di dashboard lama
-  </a>
+  <div class="head-actions">
+    <a class="ghost-btn yr-transition" href="/dashboard/endpoint">Dashboard lama</a>
+    <button type="button" class="primary-btn yr-transition" onclick={() => { createError = ""; showCreate = true; }}>
+      <Icon name="add" size={16} /> Buat key
+    </button>
+  </div>
 </header>
+
+{#if notice}
+  <div class="notice" class:error={notice.kind === "error"} role={notice.kind === "error" ? "alert" : "status"}>
+    <Icon name={notice.kind === "error" ? "warning" : "check"} size={16} />
+    <p>{notice.text}</p>
+    {#if notice.status === 401}<a class="notice-link" href="/login">Masuk lagi</a>{/if}
+    <button type="button" class="icon-btn yr-transition" aria-label="Tutup pesan" onclick={() => (notice = null)}>
+      <Icon name="close" size={15} />
+    </button>
+  </div>
+{/if}
 
 {#if warnings.length}
   <div class="warnings">
@@ -111,7 +353,16 @@
       <p class="panel-title">Wajib pakai API key</p>
       <p class="panel-desc">Permintaan tanpa key yang valid akan ditolak.</p>
     </div>
-    <span class="state-pill" class:on={requireApiKey}>{requireApiKey ? "Menyala" : "Mati"}</span>
+    <button
+      type="button"
+      class="switch yr-transition"
+      class:on={requireApiKey}
+      role="switch"
+      aria-checked={requireApiKey}
+      aria-label="Wajib pakai API key"
+      disabled={busyKey !== null || loading}
+      onclick={toggleRequireApiKey}
+    ><span class="switch-knob"></span></button>
   </div>
 </section>
 
@@ -141,8 +392,10 @@
   <div class="empty">
     <span class="empty-chip"><Icon name="vpn_key" size={28} /></span>
     <p class="empty-title">Belum ada API key</p>
-    <p class="empty-desc">Buat API key pertamamu di dashboard lama untuk mulai.</p>
-    <a class="primary-btn yr-transition" href="/dashboard/endpoint">Buat key</a>
+    <p class="empty-desc">Buat API key pertamamu untuk mulai.</p>
+    <button type="button" class="primary-btn yr-transition" onclick={() => { createError = ""; showCreate = true; }}>
+      <Icon name="add" size={16} /> Buat key
+    </button>
   </div>
 {:else if visibleKeys.length === 0}
   <p class="no-result">Tidak ada key bernama “{search}”.</p>
@@ -161,6 +414,26 @@
             {#if isKeyPaused(key)}<span class="tag amber">Dijeda</span>{/if}
             {#if blocked}<span class="tag red">Tidak bisa dipakai</span>{/if}
             {#if key.keyGroup}<span class="tag neutral">{key.keyGroup}</span>{/if}
+            <span class="head-spacer"></span>
+            <button
+              type="button"
+              class="small-btn yr-transition"
+              disabled={busyKey !== null}
+              onclick={() => toggleKeyActive(key)}
+            >
+              <Icon name={isKeyPaused(key) ? "play_arrow" : "pause"} size={15} />
+              {busyKey === key.id ? "Memproses…" : isKeyPaused(key) ? "Lanjutkan" : "Jeda"}
+            </button>
+            <button
+              type="button"
+              class="icon-btn danger yr-transition"
+              title="Hapus key"
+              aria-label={`Hapus key ${key.name}`}
+              disabled={busyKey !== null}
+              onclick={() => askDelete(key)}
+            >
+              <Icon name="delete" size={16} />
+            </button>
           </div>
           <p class="key-name">{key.name}</p>
           <div class="key-value">
@@ -198,24 +471,72 @@
               <span class="tag neutral">{access.allow.length} diizinkan</span>
             {/if}
           </div>
+          <div class="access-toggle-row">
+            <div>
+              <p class="access-toggle-label">Batasi akses</p>
+              <p class="access-toggle-desc">Hanya combo/model di daftar izin yang boleh dipanggil.</p>
+            </div>
+            <button
+              type="button"
+              class="switch yr-transition"
+              class:on={access.restricted}
+              role="switch"
+              aria-checked={access.restricted}
+              aria-label={`Batasi akses key ${key.name}`}
+              disabled={busyKey !== null}
+              onclick={() => toggleRestrict(key)}
+            ><span class="switch-knob"></span></button>
+          </div>
           {#if blocked}
             <div class="warning inline" role="alert">
               <Icon name="warning" size={17} />
               <p>
                 <strong>Key ini tidak bisa dipakai.</strong>
                 Batas akses menyala, tapi daftar izinnya kosong — semua permintaan
-                dengan key ini akan ditolak.
+                dengan key ini akan ditolak. Tambahkan izin di bawah atau matikan batas akses.
               </p>
             </div>
           {:else}
             <p class="section-desc">{access.label}</p>
-            {#if access.allow.length}
-              <ul class="allow-list">
-                {#each access.allow as entry (entry)}
-                  <li><code>{entry}</code></li>
-                {/each}
-              </ul>
-            {/if}
+          {/if}
+          {#if access.allow.length}
+            <ul class="allow-list">
+              {#each access.allow as entry (entry)}
+                <li>
+                  <code>{entry}</code>
+                  <button
+                    type="button"
+                    class="allow-remove yr-transition"
+                    title={`Hapus ${entry} dari daftar izin`}
+                    aria-label={`Hapus ${entry} dari daftar izin`}
+                    disabled={busyKey !== null}
+                    onclick={() => removeAllowEntry(key, entry)}
+                  >
+                    <Icon name="close" size={13} />
+                  </button>
+                </li>
+              {/each}
+            </ul>
+          {/if}
+          <form
+            class="allow-form"
+            onsubmit={(e) => { e.preventDefault(); addAllowEntry(key); }}
+          >
+            <input
+              type="text"
+              list="combo-names"
+              placeholder="Nama combo atau provider/model"
+              aria-label={`Tambah izin untuk key ${key.name}`}
+              value={allowDraft[key.id] || ""}
+              oninput={(e) => (allowDraft = { ...allowDraft, [key.id]: e.currentTarget.value })}
+              disabled={busyKey !== null}
+            />
+            <button type="submit" class="small-btn yr-transition" disabled={busyKey !== null || !(allowDraft[key.id] || "").trim()}>
+              <Icon name="add" size={15} /> Tambah izin
+            </button>
+          </form>
+          {#if !access.restricted}
+            <p class="access-hint">Menambah izin langsung menyalakan batas akses untuk key ini.</p>
           {/if}
         </section>
 
@@ -248,11 +569,83 @@
               {:else}
                 <p class="section-desc">Belum ada grup, templat, atau aturan routing untuk key ini.</p>
               {/if}
+              <p class="access-hint">
+                Ubah grup, templat, dan aturan routing masih di
+                <a class="notice-link" href="/dashboard/endpoint">dashboard lama</a>.
+              </p>
             </div>
           </div>
         </section>
       </article>
     {/each}
+  </div>
+{/if}
+
+<datalist id="combo-names">
+  {#each comboNames as name (name)}<option value={name}></option>{/each}
+</datalist>
+
+<ConfirmDialog
+  open={confirm !== null}
+  title={confirm?.title || ""}
+  message={confirm?.message || ""}
+  confirmLabel={confirm?.confirmLabel || "Ya, lanjutkan"}
+  danger={confirm?.danger || false}
+  busy={busyKey === "confirm"}
+  error={confirmError}
+  onConfirm={runConfirm}
+  onCancel={() => (confirm = null)}
+/>
+
+{#if showCreate}
+  <div class="backdrop" role="presentation" onclick={(e) => e.target === e.currentTarget && busyKey !== "create" && (showCreate = false)}>
+    <form
+      class="dialog"
+      aria-label="Buat API Key"
+      onsubmit={submitCreate}
+    >
+      <h2>Buat API Key</h2>
+      <label class="field-label" for="new-key-name">Nama key</label>
+      <input
+        id="new-key-name"
+        class="field-input"
+        type="text"
+        placeholder="mis. Key Produksi"
+        bind:value={newKeyName}
+        disabled={busyKey === "create"}
+      />
+      {#if createError}<p class="dialog-error" role="alert">{createError}</p>{/if}
+      <div class="dialog-actions">
+        <button type="button" class="ghost-btn yr-transition" disabled={busyKey === "create"} onclick={() => (showCreate = false)}>
+          Batal
+        </button>
+        <button type="submit" class="primary-btn yr-transition" disabled={busyKey === "create" || !newKeyName.trim()}>
+          {busyKey === "create" ? "Membuat…" : "Buat key"}
+        </button>
+      </div>
+    </form>
+  </div>
+{/if}
+
+{#if createdKey}
+  <div class="backdrop" role="presentation" onclick={(e) => e.target === e.currentTarget && (createdKey = null)}>
+    <div class="dialog" role="dialog" aria-modal="true" tabindex="-1" aria-label="API Key Dibuat">
+      <h2>API Key Dibuat</h2>
+      <p class="dialog-desc">
+        Key "{createdKey.name}" sudah aktif. Simpan di tempat aman — kamu bisa
+        melihat atau menyalinnya lagi nanti dari daftar API Keys.
+      </p>
+      <div class="created-row">
+        <code>{createdKey.key}</code>
+        <button type="button" class="small-btn yr-transition" onclick={() => copyText(createdKey.key, "created")}>
+          <Icon name={copiedId === "created" ? "check" : "content_copy"} size={15} />
+          {copiedId === "created" ? "Tersalin" : "Salin"}
+        </button>
+      </div>
+      <div class="dialog-actions">
+        <button type="button" class="primary-btn yr-transition" onclick={() => (createdKey = null)}>Selesai</button>
+      </div>
+    </div>
   </div>
 {/if}
 
@@ -344,22 +737,6 @@
     margin: 2px 0 0;
     font-size: 13px;
     color: var(--color-text-muted);
-  }
-  .state-pill {
-    flex-shrink: 0;
-    font-size: 12px;
-    font-weight: 650;
-    padding: 3px 11px;
-    border-radius: var(--yr-radius-pill);
-    background: var(--color-surface-2);
-    color: var(--color-text-muted);
-  }
-  .state-pill.on {
-    background: var(--yr-menu-providers-soft);
-    color: #15803d;
-  }
-  :global(.dark) .state-pill.on {
-    color: #4ade80;
   }
 
   .search {
@@ -632,5 +1009,259 @@
     50% {
       opacity: 0.45;
     }
+  }
+
+  .head-actions {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  .primary-btn {
+    gap: 6px;
+  }
+  .primary-btn:disabled {
+    opacity: 0.6;
+  }
+  .ghost-btn {
+    display: inline-flex;
+    align-items: center;
+    padding: 9px 14px;
+    border-radius: var(--yr-radius-md);
+    background: var(--color-surface-2);
+    color: var(--color-text-main);
+    font-size: 13.5px;
+    font-weight: 550;
+    white-space: nowrap;
+  }
+  .ghost-btn:hover:not(:disabled) {
+    background: var(--color-surface-3);
+  }
+  .ghost-btn:disabled {
+    opacity: 0.6;
+  }
+  .notice {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 11px 14px;
+    margin-bottom: 16px;
+    border-radius: var(--yr-radius-md);
+    border: 1px solid rgba(21, 128, 61, 0.3);
+    background: rgba(21, 128, 61, 0.09);
+    color: #15803d;
+    font-size: 13.5px;
+  }
+  .notice.error {
+    border-color: rgba(207, 34, 46, 0.35);
+    background: rgba(207, 34, 46, 0.08);
+    color: var(--color-danger);
+  }
+  :global(.dark) .notice:not(.error) {
+    color: #4ade80;
+  }
+  .notice p {
+    margin: 0;
+    flex: 1;
+    min-width: 0;
+  }
+  .notice-link {
+    font-weight: 650;
+    text-decoration: underline;
+    white-space: nowrap;
+  }
+  .switch {
+    flex-shrink: 0;
+    width: 46px;
+    height: 26px;
+    padding: 3px;
+    border-radius: var(--yr-radius-pill);
+    background: var(--color-surface-3);
+    display: inline-flex;
+    align-items: center;
+  }
+  .switch.on {
+    background: var(--color-brand-500);
+  }
+  .switch:disabled {
+    opacity: 0.55;
+  }
+  .switch-knob {
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: #fff;
+    box-shadow: var(--shadow-soft);
+    transition: transform var(--yr-anim-base) var(--yr-ease-standard);
+  }
+  .switch.on .switch-knob {
+    transform: translateX(20px);
+  }
+  .head-spacer {
+    flex: 1;
+  }
+  .small-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 6px 11px;
+    border-radius: var(--yr-radius-md);
+    background: var(--color-surface-2);
+    color: var(--color-text-main);
+    font-size: 12.5px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .small-btn:hover:not(:disabled) {
+    background: var(--color-surface-3);
+  }
+  .small-btn:disabled {
+    opacity: 0.55;
+  }
+  .icon-btn.danger:hover:not(:disabled) {
+    background: rgba(207, 34, 46, 0.1);
+    color: var(--color-danger);
+  }
+  .icon-btn:disabled {
+    opacity: 0.5;
+  }
+  .access-toggle-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    margin-top: 12px;
+  }
+  .access-toggle-label {
+    margin: 0;
+    font-size: 13.5px;
+    font-weight: 600;
+  }
+  .access-toggle-desc {
+    margin: 1px 0 0;
+    font-size: 12.5px;
+    color: var(--color-text-muted);
+  }
+  .allow-list li {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    background: var(--color-surface-2);
+    border-radius: 7px;
+    padding: 2px 4px 2px 8px;
+  }
+  .allow-list li code {
+    background: none;
+    padding: 0;
+  }
+  .allow-remove {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    border-radius: 5px;
+    color: var(--color-text-muted);
+  }
+  .allow-remove:hover:not(:disabled) {
+    color: var(--color-danger);
+    background: rgba(207, 34, 46, 0.1);
+  }
+  .allow-form {
+    display: flex;
+    gap: 8px;
+    margin-top: 12px;
+    flex-wrap: wrap;
+  }
+  .allow-form input {
+    flex: 1;
+    min-width: 200px;
+    padding: 8px 11px;
+    border: 1px solid var(--color-border);
+    border-radius: var(--yr-radius-md);
+    background: var(--color-surface);
+    color: var(--color-text-main);
+    font: inherit;
+    font-size: 13px;
+  }
+  .access-hint {
+    margin: 7px 0 0;
+    font-size: 12px;
+    color: var(--color-text-subtle);
+  }
+  .backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    background: rgba(10, 10, 10, 0.45);
+  }
+  .dialog {
+    width: 100%;
+    max-width: 440px;
+    border: 1px solid var(--color-border-subtle);
+    border-radius: var(--yr-radius-lg);
+    background: var(--color-surface);
+    box-shadow: var(--shadow-elevated);
+    padding: 20px;
+  }
+  .dialog h2 {
+    margin: 0 0 12px;
+    font-size: 16px;
+    font-weight: 700;
+  }
+  .dialog-desc {
+    margin: 0 0 14px;
+    font-size: 13.5px;
+    color: var(--color-text-muted);
+  }
+  .field-label {
+    display: block;
+    margin-bottom: 6px;
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .field-input {
+    width: 100%;
+    padding: 10px 12px;
+    border: 1px solid var(--color-border);
+    border-radius: var(--yr-radius-md);
+    background: var(--color-surface);
+    color: var(--color-text-main);
+    font: inherit;
+    font-size: 14px;
+  }
+  .dialog-error {
+    margin: 12px 0 0;
+    padding: 9px 12px;
+    border-radius: var(--yr-radius-md);
+    background: rgba(207, 34, 46, 0.09);
+    color: var(--color-danger);
+    font-size: 13px;
+  }
+  .dialog-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 18px;
+    flex-wrap: wrap;
+  }
+  .created-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding: 11px 13px;
+    border-radius: var(--yr-radius-md);
+    background: var(--color-surface-2);
+  }
+  .created-row code {
+    flex: 1;
+    min-width: 0;
+    font-size: 12.5px;
+    overflow-wrap: anywhere;
   }
 </style>

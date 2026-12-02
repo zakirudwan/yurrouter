@@ -10,6 +10,8 @@ export { menuColorVar };
 // Sisanya tetap menaut ke dashboard lama sampai halamannya dimigrasi.
 const V2_ROUTES = {
   "/dashboard/endpoint": "/v2/api-keys/",
+  "/dashboard/usage": "/v2/usage/",
+  "/dashboard/routing": "/v2/routing/",
 };
 
 export function v2Href(item) {

@@ -26,9 +26,25 @@ npm --prefix svelte-dashboard run dev     # dev di :5174/v2 (API butuh proxy man
   nama sama dengan ligature Sidebar React.
 - Logo/maskot: `/logo-y.svg` dan `/mascot.png` dari `public/` lama.
 
-## Status S1
+## Status
 
 Shell (sidebar grup Utilitas di atas System, chip soft, badge, mode
-rapat, drawer HP, tema gelap sinkron dengan dashboard lama) + halaman
-API Keys paritas baca. Buat/jeda/hapus key dan halaman lain masih di
-dashboard lama sampai fase migrasi berikutnya.
+rapat, drawer HP, tema gelap sinkron dengan dashboard lama) + tiga
+halaman v2:
+
+- **API Keys** (`/v2/api-keys/`): baca + mutasi penuh lewat API yang
+  sama dengan legacy — buat key (POST /api/keys), jeda/lanjutkan dan
+  batas akses (PUT /api/keys/:id), hapus dengan konfirmasi
+  (DELETE /api/keys/:id), toggle wajib API key (PATCH /api/settings).
+  Nama key tidak bisa diubah server (sama seperti legacy); grup/
+  templat/aturan routing per key masih di dashboard lama.
+- **Usage** (`/v2/usage/`, ringkasan): periode, kartu ringkasan,
+  grafik token, model/provider teratas, request terakhir, unduh
+  CSV/JSON. Detail per request, batas provider, dan penghematan
+  rupiah masih di dashboard lama.
+- **Routing** (`/v2/routing/`, ringkasan baca): konfigurasi aktif,
+  tangga model, log keputusan. Mengubah konfigurasi masih di
+  dashboard lama.
+
+Halaman lain tetap di dashboard lama sampai fase migrasi berikutnya.
+Rollback per halaman: `?ui=legacy`.

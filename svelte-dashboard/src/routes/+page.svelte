@@ -17,7 +17,27 @@
     </span>
     <span class="card-text">
       <span class="card-title">API Keys <span class="badge">v2</span></span>
-      <span class="card-desc">Daftar key, batas akses, dan aturan routing — sudah di tampilan baru.</span>
+      <span class="card-desc">Buat, jeda, hapus key dan atur batas aksesnya.</span>
+    </span>
+  </a>
+
+  <a class="card yr-transition" href="/v2/usage/">
+    <span class="chip" style="background:var(--yr-menu-usage-soft);color:var(--yr-menu-usage)">
+      <Icon name="bar_chart" size={20} />
+    </span>
+    <span class="card-text">
+      <span class="card-title">Usage <span class="badge">v2</span></span>
+      <span class="card-desc">Request, token, dan estimasi biaya per periode.</span>
+    </span>
+  </a>
+
+  <a class="card yr-transition" href="/v2/routing/">
+    <span class="chip" style="background:var(--yr-menu-routing-soft);color:var(--yr-menu-routing)">
+      <Icon name="route" size={20} />
+    </span>
+    <span class="card-text">
+      <span class="card-title">Routing <span class="badge">v2</span></span>
+      <span class="card-desc">Konfigurasi aktif, tangga model, dan log keputusan.</span>
     </span>
   </a>
 

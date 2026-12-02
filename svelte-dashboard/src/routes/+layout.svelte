@@ -15,7 +15,11 @@
   let dark = $state(false);
 
   // Rollback: /v2/...?ui=legacy selalu kembali ke dashboard lama.
-  const LEGACY_FOR = { "/v2/api-keys/": "/dashboard/endpoint" };
+  const LEGACY_FOR = {
+    "/v2/api-keys/": "/dashboard/endpoint",
+    "/v2/usage/": "/dashboard/usage",
+    "/v2/routing/": "/dashboard/routing",
+  };
 
   onMount(() => {
     const params = new URLSearchParams(location.search);

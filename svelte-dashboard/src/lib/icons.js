@@ -60,6 +60,16 @@ import darkMode from "@material-symbols/svg-400/outlined/dark_mode.svg?raw";
 import lightMode from "@material-symbols/svg-400/outlined/light_mode.svg?raw";
 import lock from "@material-symbols/svg-400/outlined/lock.svg?raw";
 import search from "@material-symbols/svg-400/outlined/search.svg?raw";
+import add from "@material-symbols/svg-400/outlined/add.svg?raw";
+import deleteIcon from "@material-symbols/svg-400/outlined/delete.svg?raw";
+import pause from "@material-symbols/svg-400/outlined/pause.svg?raw";
+import playArrow from "@material-symbols/svg-400/outlined/play_arrow.svg?raw";
+import bolt from "@material-symbols/svg-400/outlined/bolt.svg?raw";
+import payments from "@material-symbols/svg-400/outlined/payments.svg?raw";
+import arrowDownward from "@material-symbols/svg-400/outlined/arrow_downward.svg?raw";
+import arrowUpward from "@material-symbols/svg-400/outlined/arrow_upward.svg?raw";
+import download from "@material-symbols/svg-400/outlined/download.svg?raw";
+import refresh from "@material-symbols/svg-400/outlined/refresh.svg?raw";
 
 export const ICONS = {
   api, dns, layers, bar_chart: barChart, visibility, visibility_off: visibilityOff,
@@ -69,6 +79,8 @@ export const ICONS = {
   vpn_key: vpnKey, warning, content_copy: contentCopy, check, expand_more: expandMore,
   arrow_back: arrowBack, menu, close, left_panel_close: leftPanelClose,
   left_panel_open: leftPanelOpen, dark_mode: darkMode, light_mode: lightMode, lock, search,
+  add, delete: deleteIcon, pause, play_arrow: playArrow, bolt, payments,
+  arrow_downward: arrowDownward, arrow_upward: arrowUpward, download, refresh,
 };
 
 // emoji_events/expand_more berganti nama di Material Symbols baru

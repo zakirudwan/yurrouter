@@ -1,4 +1,4 @@
-// Helper murni halaman API Keys v2 — logika baca yang sama dengan
+// Helper murni halaman API Keys v2 — logika yang sama dengan
 // EndpointPageClient.js + KeyAccessControls.js, tanpa efek samping.
 
 /** Samarkan key: 6 awal + • + 4 akhir (algoritma sama dengan halaman lama). */
@@ -76,4 +76,48 @@ export function formatCreatedAt(iso) {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";
   return date.toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" });
+}
+
+/** Nama key wajib terisi (server menolak kosong dengan 400). */
+export function validateKeyName(name) {
+  const trimmed = String(name || "").trim();
+  if (!trimmed) return { ok: false, error: "Nama key wajib diisi." };
+  return { ok: true, name: trimmed };
+}
+
+/**
+ * Access berikutnya setelah satu aksi batas akses — cerminan
+ * KeyAccessControls.js: menambah entri menyalakan batas, menghapus
+ * entri membiarkan batas menyala (bisa jadi kosong = terblokir,
+ * persis perilaku legacy), mematikan batas mempertahankan daftar.
+ * Duplikat ditolak tanpa memandang huruf besar/kecil.
+ * Mengembalikan { ok, access } atau { ok:false, error }.
+ */
+export function nextAccess(key, action) {
+  const access = key?.access || { restricted: false, allow: [] };
+  const allow = [...(access.allow || [])];
+  if (action.type === "restrict") {
+    return { ok: true, access: { restricted: true, allow } };
+  }
+  if (action.type === "unrestrict") {
+    return { ok: true, access: { restricted: false, allow } };
+  }
+  if (action.type === "add") {
+    const entry = String(action.entry || "").trim();
+    if (!entry) return { ok: false, error: "Isi nama combo atau model dulu." };
+    if (allow.some((e) => e.toLowerCase() === entry.toLowerCase())) {
+      return { ok: false, error: `"${entry}" sudah ada di daftar izin.` };
+    }
+    return { ok: true, access: { restricted: true, allow: [...allow, entry] } };
+  }
+  if (action.type === "remove") {
+    return { ok: true, access: { restricted: true, allow: allow.filter((e) => e !== action.entry) } };
+  }
+  return { ok: false, error: "Aksi tidak dikenal." };
+}
+
+/** Terapkan key balikan server ke daftar lokal (tanpa mengubah urutan). */
+export function replaceKey(keys, updated) {
+  if (!updated?.id) return keys;
+  return keys.map((k) => (k.id === updated.id ? { ...k, ...updated } : k));
 }
