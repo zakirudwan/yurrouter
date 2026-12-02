@@ -229,7 +229,8 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
   const [fetching, setFetching] = useState(false);
   const [tableView, setTableView] = useState("model");
   const [viewMode, setViewMode] = useState("costs");
-  // Item 8: Default (tumpuk) vs Grid 2x2 (gaya KeiRouter) untuk grafik.
+  // Item 11: Default (seperti semula) vs Grid 2x2 (gaya KeiRouter:
+  // 4 kartu ringkasan 2 kolom di HP + Trafik per jam).
   const [layoutMode, setLayoutModeState] = useState(readLayoutMode);
   const setLayoutMode = useCallback((mode) => {
     setLayoutModeState(mode);
@@ -511,8 +512,44 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
         </div>
       )}
 
-      {/* Overview cards */}
-      {loading ? spinner : <OverviewCards stats={stats} />}
+      {/* Tampilan (item 11): Default vs Grid 2x2. Tombol di atas kartu
+          supaya bedanya langsung kelihatan saat diganti di HP. */}
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-sm text-text-muted">Tampilan</span>
+        <div className="grid grid-cols-2 items-center gap-1 rounded-lg border border-border bg-bg-subtle p-1 sm:flex">
+          <button
+            type="button"
+            aria-pressed={layoutMode === "default"}
+            onClick={() => setLayoutMode("default")}
+            className={`px-3 py-1 rounded-md text-sm font-medium transition-all duration-300 ${layoutMode === "default" ? "bg-primary text-white shadow-sm" : "text-text-muted hover:text-text hover:bg-bg-hover"}`}
+          >
+            Default
+          </button>
+          <button
+            type="button"
+            aria-pressed={layoutMode === "grid"}
+            onClick={() => setLayoutMode("grid")}
+            className={`px-3 py-1 rounded-md text-sm font-medium transition-all duration-300 ${layoutMode === "grid" ? "bg-primary text-white shadow-sm" : "text-text-muted hover:text-text hover:bg-bg-hover"}`}
+          >
+            Grid 2x2
+          </button>
+        </div>
+        {layoutMode === "grid" && (
+          <span className="text-xs text-text-muted">Ringkasan 2 kolom + trafik per jam</span>
+        )}
+      </div>
+
+      {/* Overview cards — Grid 2x2 (item 11, gaya KeiRouter): 4 kartu
+          benar-benar 2 kolom di HP + grafik batang Trafik per jam tepat
+          di bawahnya. Default: kartu lama, urutan lama. */}
+      {loading ? spinner : layoutMode === "grid" ? (
+        <div key="grid" className="fade-in flex min-w-0 flex-col gap-3">
+          <OverviewCards stats={stats} variant="grid" />
+          <HourlyTrafficChart />
+        </div>
+      ) : (
+        <OverviewCards stats={stats} />
+      )}
 
       {/* Provider topology + Recent Requests */}
       {loading ? spinner : (
@@ -527,51 +564,19 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
         </div>
       )}
 
-      {/* Tampilan grafik (Fase A item 8): Default vs Grid 2x2 */}
-      <div className="flex items-center gap-2">
-        <span className="text-sm text-text-muted">Tampilan</span>
-        <div className="grid grid-cols-2 items-center gap-1 rounded-lg border border-border bg-bg-subtle p-1 sm:flex">
-          <button
-            type="button"
-            onClick={() => setLayoutMode("default")}
-            className={`px-3 py-1 rounded-md text-sm font-medium transition-colors ${layoutMode === "default" ? "bg-primary text-white shadow-sm" : "text-text-muted hover:text-text hover:bg-bg-hover"}`}
-          >
-            Default
-          </button>
-          <button
-            type="button"
-            onClick={() => setLayoutMode("grid")}
-            className={`px-3 py-1 rounded-md text-sm font-medium transition-colors ${layoutMode === "grid" ? "bg-primary text-white shadow-sm" : "text-text-muted hover:text-text hover:bg-bg-hover"}`}
-          >
-            Grid 2x2
-          </button>
-        </div>
-      </div>
+      {/* Token / Cost chart - sync period */}
+      {loading ? spinner : <UsageChart period={period} />}
 
-      {layoutMode === "grid" ? (
-        /* Grid 2x2 (gaya KeiRouter): 4 grafik dalam 2 kolom */
+      {/* Trafik per jam — di mode Grid sudah tampil di bawah kartu 2x2,
+          jadi di sini hanya untuk Default (tidak dobel). */}
+      {layoutMode !== "grid" && (loading ? spinner : <HourlyTrafficChart />)}
+
+      {/* Provider and model breakdown charts */}
+      {!loading && (stats.byProvider || stats.byModel) && (
         <div className="grid min-w-0 grid-cols-1 gap-2 lg:grid-cols-2">
-          {loading ? spinner : <UsageChart period={period} />}
-          {loading ? spinner : <HourlyTrafficChart />}
-          {!loading && stats.byProvider && <ProviderBarChart byProvider={stats.byProvider} />}
-          {!loading && stats.byModel && <TopModelsChart byModel={stats.byModel} />}
+          <ProviderBarChart byProvider={stats.byProvider} />
+          <TopModelsChart byModel={stats.byModel} />
         </div>
-      ) : (
-        <>
-          {/* Token / Cost chart - sync period */}
-          {loading ? spinner : <UsageChart period={period} />}
-
-          {/* Trafik per jam (item 8) */}
-          {loading ? spinner : <HourlyTrafficChart />}
-
-          {/* Provider and model breakdown charts */}
-          {!loading && (stats.byProvider || stats.byModel) && (
-            <div className="grid min-w-0 grid-cols-1 gap-2 lg:grid-cols-2">
-              <ProviderBarChart byProvider={stats.byProvider} />
-              <TopModelsChart byModel={stats.byModel} />
-            </div>
-          )}
-        </>
       )}
 
       {/* Table with dropdown selector */}

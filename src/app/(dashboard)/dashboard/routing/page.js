@@ -50,6 +50,48 @@ function fmtDate(iso) {
   return new Date(iso).toLocaleString("id-ID", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 }
 
+// Item 13 — lipatan pengaturan lanjutan: tertutup secara default,
+// animasi buka/tutup smooth (grid-template-rows), isi tetap terpasang
+// supaya nilai form tidak hilang saat dilipat.
+function Fold({ title, hint, children }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div style={{ borderTop: "1px solid var(--color-border)", paddingTop: 12 }}>
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        style={{ display: "flex", width: "100%", alignItems: "flex-start", gap: 8, background: "none", border: "none", padding: 0, cursor: "pointer", textAlign: "left", color: "inherit", font: "inherit" }}
+      >
+        <span style={{ flex: 1, minWidth: 0 }}>
+          <span style={{ display: "block", fontSize: 14, fontWeight: 700 }}>{title}</span>
+          {hint && <span style={{ display: "block", fontSize: 13, color: "var(--color-text-muted)", marginTop: 2 }}>{hint}</span>}
+        </span>
+        <span
+          className="material-symbols-outlined"
+          style={{ fontSize: 20, color: "var(--color-text-muted)", transform: open ? "rotate(180deg)" : "none", transition: "transform 0.3s ease" }}
+        >
+          expand_more
+        </span>
+      </button>
+      <div style={{ display: "grid", gridTemplateRows: open ? "1fr" : "0fr", transition: "grid-template-rows 0.3s ease" }}>
+        <div style={{ overflow: "hidden", minHeight: 0 }} inert={!open}>
+          <div style={{ paddingTop: 12 }}>{children}</div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function SectionHeading({ title, hint }) {
+  return (
+    <div style={{ marginTop: 8 }}>
+      <h2 style={{ fontSize: 16, fontWeight: 700, margin: 0 }}>{title}</h2>
+      {hint && <p style={{ margin: "2px 0 0", fontSize: 13, color: "var(--color-text-muted)" }}>{hint}</p>}
+    </div>
+  );
+}
+
 export default function RoutingPage() {
   const [config, setConfig] = useState(null);
   const [ladder, setLadder] = useState([]);
@@ -296,22 +338,43 @@ export default function RoutingPage() {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16, paddingBottom: 32 }}>
       <h1 style={{ fontSize: 20, fontWeight: 700, margin: 0 }}>Routing</h1>
-      <p style={{ margin: 0, color: "var(--text-secondary)" }}>
-        Smart routing menimbang tugas lalu memilih model termurah yang sehat di tingkatnya.
-        Colorful routing memilih model per capability — satu model bila cukup, kolaborasi via resep bila tidak.
-        Router tidak me-render video.
-      </p>
-      <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>
-        Cara kerjanya sederhana: tiap prompt dinilai 0–100 dari isinya (panjang, kata kunci, lampiran). Skor rendah → model ringan (paling murah),
-        skor sedang → model menengah, skor tinggi → model berat. Bila model yang dipilih gagal atau kuotanya habis, router naik satu tingkat di tangga.
-        Semua pengaturan di bawah ini hanya mengubah cara penilaian itu — bukan logika tangganya.
-      </p>
+      {/* Item 13: ringkasan bahasa gampang — apa yang terjadi + rekomendasi bawaan. */}
+      <Card style={{ background: "var(--color-sweet-peach-soft)" }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          <b>Ringkasnya</b>
+          <p style={{ margin: 0, fontSize: 14 }}>
+            Setiap prompt dinilai skornya, lalu dikirim ke model termurah yang sehat di tingkatnya:
+            ringan, menengah, atau berat. Kalau model itu gagal atau kuotanya habis, router naik satu tingkat.
+          </p>
+          <p style={{ margin: 0, fontSize: 14 }}>
+            <b>Rekomendasi bawaan:</b> biarkan apa adanya (ambang 40/70, preset Smart).
+            Ubah hanya bila log keputusan di bawah sering menunjukkan salah tingkat.
+          </p>
+          {config && (
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+              {[
+                `Ambang ringan <${config.lightMax} · berat ≥${config.heavyMin}`,
+                `Preset ${config.routingPreset || "smart"}`,
+                `Shadow mode ${config.shadowMode ? "nyala" : "mati"}`,
+                `Budget/request $${((config.perRequestBudgetMicroUsd ?? 0) / 1_000_000).toFixed(2)}`,
+              ].map((chip) => (
+                <span key={chip} style={{ padding: "2px 10px", borderRadius: 999, background: "var(--color-surface)", border: "1px solid var(--color-border)", fontSize: 12 }}>
+                  {chip}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      </Card>
       {error && <Card><p style={{ color: "red", margin: 0 }}>{error}</p></Card>}
       {notice && <Card><p style={{ margin: 0 }}>{notice}</p></Card>}
 
-      <Card title="Konfigurasi — ambang, keyword, shadow mode, budget">
+      <SectionHeading title="Pengaturan" hint="Bawaan sudah cukup untuk kebanyakan kasus — sisanya dilipat." />
+
+      <Card title="Konfigurasi routing" subtitle="Pengaturan lanjutan dilipat; buka hanya yang mau diubah.">
         {config && (
           <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+            <Fold title="Pengaturan lanjutan — ambang, keyword, shadow mode, budget" hint="Cara prompt dinilai dan batas biayanya. Bawaan: ambang 40/70.">
             <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
               <label>Ambang ringan &lt;
                 <Input type="number" value={config.lightMax} onChange={(e) => setConfig({ ...config, lightMax: Number(e.target.value) })} style={{ width: 80 }} />
@@ -321,12 +384,11 @@ export default function RoutingPage() {
               </label>
               <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
                 <input type="checkbox" checked={!!config.shadowMode} onChange={(e) => setConfig({ ...config, shadowMode: e.target.checked })} />
-                Shadow mode (rekam pilihan smart vs yang jalan)
+                Shadow mode
               </label>
             </div>
             <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>
-              Skor di bawah ambang ringan → tingkat ringan; di antara keduanya → menengah; di atas ambang berat → berat. Default 40 dan 70.
-              Shadow mode: router tetap menjawab seperti biasa, tapi mencatat model apa yang <i>akan</i> dipilih smart routing — untuk membandingkan sebelum beralih.
+              Di bawah ambang ringan = ringan, di atas ambang berat = berat (bawaan 40/70). Shadow mode hanya mencatat pilihan smart, jawaban tidak berubah.
             </p>
             <label>Keyword berat (pisah koma)
               <Input value={(config.heavyKeywords || []).join(", ")} onChange={(e) => setConfig({ ...config, heavyKeywords: e.target.value.split(",").map((s) => s.trim()).filter(Boolean) })} />
@@ -335,7 +397,7 @@ export default function RoutingPage() {
               <Input value={(config.lightKeywords || []).join(", ")} onChange={(e) => setConfig({ ...config, lightKeywords: e.target.value.split(",").map((s) => s.trim()).filter(Boolean) })} />
             </label>
             <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>
-              Kata-kata ini menaikkan (berat) atau menurunkan (ringan) skor prompt. Mis. &quot;analisis mendalam&quot; di keyword berat membuat prompt seperti itu naik tingkat.
+              Keyword berat menaikkan skor, keyword ringan menurunkan. Contoh: &quot;analisis mendalam&quot;.
             </p>
             <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
               <label>Budget per request (USD)
@@ -349,8 +411,7 @@ export default function RoutingPage() {
               </label>
             </div>
             <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>
-              Budget per request: request ditolak bila biayanya melewati angka ini. Budget bulanan per key: key berhenti dipakai bila total bulan ini melewatinya.
-              Level capability minimum (1–10): model yang levelnya di bawah ini tidak dipakai untuk tugas itu.
+              Lewat budget = request/key ditolak. Capability minimum (1–10) = level terendah model yang boleh dipakai.
             </p>
             <div>
               <Button disabled={saving} onClick={() => saveConfig(config)}>Simpan konfigurasi</Button>
@@ -358,12 +419,12 @@ export default function RoutingPage() {
             <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>
               Ambang adalah cold start — lihat log keputusan + shadow di bawah sebelum menyetelnya.
             </p>
-            <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12 }}>
-              <b style={{ fontSize: 14 }}>Penilai zona abu-abu (Fase 8)</b>
+            </Fold>
+            <Fold title="Penilai zona abu-abu" hint="Skor dekat ambang dinilai ulang model kecil.">
               <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginTop: 8 }}>
                 <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
                   <input type="checkbox" checked={config.judgeEnabled !== false} onChange={(e) => setConfig({ ...config, judgeEnabled: e.target.checked })} />
-                  Judge aktif (1 panggilan model kecil bila skor ± lebar zona dari ambang)
+                  Judge aktif
                 </label>
                 <label>Lebar zona ±
                   <Input type="number" value={config.judgeGrayHalfWidth ?? 7} onChange={(e) => setConfig({ ...config, judgeGrayHalfWidth: Number(e.target.value) })} style={{ width: 70 }} />
@@ -371,22 +432,19 @@ export default function RoutingPage() {
                 <label>TTL cache judge (menit)
                   <Input type="number" value={Math.round((config.judgeCacheTtlMs ?? 1800000) / 60000)} onChange={(e) => setConfig({ ...config, judgeCacheTtlMs: Number(e.target.value) * 60000 })} style={{ width: 80 }} />
                 </label>
-                <label>Model judge (kosong = termurah tingkat ringan)
+                <label>Model judge (kosong = termurah ringan)
                   <Input value={config.judgeModel || ""} onChange={(e) => setConfig({ ...config, judgeModel: e.target.value.trim() || null })} placeholder="mis. stub/light-a" style={{ width: 200 }} />
                 </label>
               </div>
               <p style={{ margin: "8px 0 0", fontSize: 13, color: "var(--text-secondary)" }}>
-                Bila skor jatuh di zona abu-abu (dekat ambang), router meminta model kecil menilai ulang sebelum memutuskan tingkat — jadi prompt yang
-                hampir naik/turun tingkat tidak salah arah. Model judge (kosong = model termurah tingkat ringan) hanya menerima ringkasan fitur +
-                potongan prompt ≤300 karakter, bukan prompt penuh. Hasil penilaian di-cache per hash fitur prompt + TTL (bukan per sesi).
+                Judge hanya menerima ringkasan fitur + potongan prompt ≤300 karakter. Hasilnya di-cache per hash fitur + TTL.
               </p>
-            </div>
-            <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12 }}>
-              <b style={{ fontSize: 14 }}>Sampling + eskalasi tengah sesi (Fase 8)</b>
+            </Fold>
+            <Fold title="Sampling + eskalasi tengah sesi" hint="Contoh traffic untuk auto-tune; konteks panjang naik tingkat.">
               <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginTop: 8 }}>
                 <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
                   <input type="checkbox" checked={config.samplingEnabled !== false} onChange={(e) => setConfig({ ...config, samplingEnabled: e.target.checked })} />
-                  Sampling acak traffic nyata (kill-switch)
+                  Sampling traffic nyata
                 </label>
                 <label>Rate sampling (0-1)
                   <Input type="number" step="0.01" min={0} max={1} value={config.samplingRate ?? 0.01} onChange={(e) => setConfig({ ...config, samplingRate: Number(e.target.value) })} style={{ width: 80 }} />
@@ -399,12 +457,10 @@ export default function RoutingPage() {
                 </label>
               </div>
               <p style={{ margin: "8px 0 0", fontSize: 13, color: "var(--text-secondary)" }}>
-                Sampling mengambil sebagian kecil traffic nyata (rate 0,01 = 1 dari 100 request) sebagai bahan auto-tune — matikan lewat kill-switch bila tidak mau ada sampling.
-                Ambang konteks: percakapan yang makin panjang naik tingkat otomatis saat total karakternya melewati ambang, supaya model ringan tidak dipaksa menangani konteks besar.
+                Rate 0,01 = 1 dari 100 request jadi bahan auto-tune. Konteks melewati ambang = naik tingkat otomatis.
               </p>
-            </div>
-            <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12 }}>
-              <b style={{ fontSize: 14 }}>Auto-tune ambang</b>
+            </Fold>
+            <Fold title="Auto-tune ambang" hint="Usulkan/terapkan perubahan ambang dari log.">
               <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginTop: 8, alignItems: "center" }}>
                 <label>Mode
                   <Select value={config.autoTuneMode || "suggest"} onChange={(e) => setConfig({ ...config, autoTuneMode: e.target.value })}>
@@ -420,16 +476,14 @@ export default function RoutingPage() {
                 </label>
               </div>
               <p style={{ margin: "8px 0 0", fontSize: 13, color: "var(--text-secondary)" }}>
-                Auto-tune membaca log keputusan lalu mengusulkan — atau menerapkan sendiri bila mode Apply — perubahan ambang. Hanya jalan bila sampelnya cukup
-                (sampel minimum) dan perubahannya kecil (langkah maks), jadi ambang tidak lompat-lompat.
+                Hanya jalan bila sampel cukup; perubahan dibatasi langkah maks.
               </p>
-            </div>
-            <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12 }}>
-              <b style={{ fontSize: 14 }}>Auto-promote pemenang combo (Fase C item 21)</b>
+            </Fold>
+            <Fold title="Auto-promote pemenang combo" hint="Pemenang combo naik ke posisi #1 otomatis.">
               <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginTop: 8, alignItems: "center" }}>
                 <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
                   <input type="checkbox" checked={!!config.autoPromoteEnabled} onChange={(e) => setConfig({ ...config, autoPromoteEnabled: e.target.checked })} />
-                  Auto-promote aktif (pemenang combo naik ke posisi #1)
+                  Auto-promote aktif
                 </label>
                 <label>Margin sukses min.
                   <Input type="number" value={config.autoPromoteMinWins ?? 3} onChange={(e) => setConfig({ ...config, autoPromoteMinWins: Number(e.target.value) })} style={{ width: 70 }} />
@@ -448,9 +502,7 @@ export default function RoutingPage() {
                 </label>
               </div>
               <p style={{ margin: "8px 0 0", fontSize: 13, color: "var(--text-secondary)" }}>
-                Pemenang = anggota combo dengan sukses terbanyak 24 jam (health matrix). Promosi butuh margin sukses atas #1 saat ini + rasio sukses
-                cukup + jeda cooldown — jadi urutan tidak flapping. Efeknya dua: power pemenang naik ke puncak tingkatnya (namespace terpisah, override
-                manual tetap menang) dan langkahnya dipindah ke posisi #1 di definisi combo. Boost kedaluwarsa setelah umur boost.
+                Pemenang 24 jam naik ke #1 bila margin + rasio sukses cukup dan cooldown lewat. Override manual tetap menang; boost kedaluwarsa sendiri.
               </p>
               <div style={{ display: "flex", gap: 8, marginTop: 8, alignItems: "center", flexWrap: "wrap" }}>
                 <Button disabled={autoPromoteLoading} onClick={runAutoPromote}>{autoPromoteLoading ? "Menjalankan…" : "Jalankan evaluasi sekarang"}</Button>
@@ -462,12 +514,10 @@ export default function RoutingPage() {
                   <span style={{ fontSize: 13, color: "var(--text-secondary)" }}>Belum ada promosi aktif.</span>
                 )}
               </div>
-            </div>
-            <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12 }}>
-              <b style={{ fontSize: 14 }}>Strategi routing (Fase C item 24)</b>
+            </Fold>
+            <Fold title="Strategi routing" hint="Cara memilih di antara kandidat; strategi combo dipilih di halaman Combo.">
               <p style={{ margin: "8px 0", fontSize: 13, color: "var(--text-secondary)" }}>
-                Strategi combo aktif secara bawaan dan bisa langsung dipilih di halaman Combo. Sakelar di sini hanya kill-switch jalur auto/smart.
-                Strategi lama (Fallback, Round Robin, Smart, Fusion, Smart ladder) selalu aktif. Tiap strategi yang dipakai mencatat alasan ke log keputusan.
+                Strategi combo dipilih di halaman Combo; sakelar di sini kill-switch jalur auto/smart. Alasan tercatat di log.
               </p>
               <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                 {STRATEGY_META.map((s) => (
@@ -488,24 +538,19 @@ export default function RoutingPage() {
                 </label>
                 <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
                   <input type="checkbox" checked={!!config.allowExcludedFromAuto} onChange={(e) => setConfig({ ...config, allowExcludedFromAuto: e.target.checked })} />
-                  Izinkan pemilihan otomatis memakai provider excludedFromAuto (mis. Antigravity)
+                  Izinkan excludedFromAuto dipilih otomatis
                 </label>
               </div>
               <p style={{ margin: "8px 0 0", fontSize: 13, color: "var(--text-secondary)" }}>
-                Provider bertanda excludedFromAuto (ToS berisiko) tidak pernah dipilih otomatis kecuali kotak di atas dicentang — anggota combo yang
-                pemilik pilih sendiri tidak terpengaruh. Strategi kuota (reset-aware, expiry-first, quota-weighted) + p2c hanya berlaku untuk combo;
-                di jalur smart hanya cost-optimized, least-used, dan headroom yang dipakai.
+                excludedFromAuto tidak dipilih otomatis kecuali dicentang. Strategi kuota + p2c khusus combo.
               </p>
               <div style={{ marginTop: 8 }}>
                 <Button disabled={saving} onClick={() => saveConfig(config)}>Simpan konfigurasi</Button>
               </div>
-            </div>
-            <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12 }}>
-              <b style={{ fontSize: 14 }}>Aturan routing per kunci API (Fase C item 28+30)</b>
+            </Fold>
+            <Fold title="Aturan routing per kunci API" hint="Batasi combo/model/tingkat per kunci API.">
               <p style={{ margin: "8px 0", fontSize: 13, color: "var(--text-secondary)" }}>
-                Mati secara default — bila menyala, aturan per key (templat + aturan key sendiri, diatur di halaman Endpoint) ditegakkan: batas
-                combo/model/tier/power + default tier. Templat membatasi banyak key sekaligus; aturan key MEMPERSempit templat (irisan). Bila
-                mati, hanya allow-list lama + keyMaxPower/keyDefaultTier yang berlaku.
+                Default mati. Bila nyala, templat + aturan per key (halaman Endpoint) ditegakkan; aturan key mempersempit templat.
               </p>
               <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13 }}>
                 <input type="checkbox" checked={!!config.keyRoutingRulesEnabled} onChange={(e) => setConfig({ ...config, keyRoutingRulesEnabled: e.target.checked })} />
@@ -514,13 +559,10 @@ export default function RoutingPage() {
               <div style={{ marginTop: 8 }}>
                 <Button disabled={saving} onClick={() => saveConfig(config)}>Simpan konfigurasi</Button>
               </div>
-            </div>
-            <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12 }}>
-              <b style={{ fontSize: 14 }}>Kompresi konteks minimal (Fase F item 34)</b>
+            </Fold>
+            <Fold title="Kompresi konteks minimal" hint="Rapikan konteks lama; default mati.">
               <p style={{ margin: "8px 0", fontSize: 13, color: "var(--text-secondary)" }}>
-                Default MATI. Hanya merapikan konteks LAMA (Lite: whitespace; Dedup: blok identik besar diganti referensi; Trim: tengah hasil tool
-                panjang dipotong dengan penanda). System prompt + 4 pesan terakhir, blok kode, dan argumen tool call tidak pernah disentuh — jadi
-                prefix cache provider untuk konteks terbaru aman. Per combo bisa di-override di halaman Combo; per key lewat aturan key.
+                Default mati. Hanya konteks lama dirapikan; system prompt, 4 pesan terakhir, blok kode, dan argumen tool tidak disentuh. Override per combo/key bisa.
               </p>
               <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center" }}>
                 <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
@@ -538,42 +580,35 @@ export default function RoutingPage() {
               <div style={{ marginTop: 8 }}>
                 <Button disabled={saving} onClick={() => saveConfig(config)}>Simpan konfigurasi</Button>
               </div>
-            </div>
-            <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12 }}>
-              <b style={{ fontSize: 14 }}>Chaos mode — tes rusak sengaja (Fase F item 32)</b>
+            </Fold>
+            <Fold title="Chaos mode — tes rusak sengaja" hint="Default mati; jangan di traffic produksi.">
               <p style={{ margin: "8px 0", fontSize: 13, color: "var(--text-secondary)" }}>
-                ⚠ Mode tes: request ke combo/key yang mengaktifkan chaos mendapat respons RUSAK sintetis (timeout 504, error 500, lambat
-                lalu gagal, atau JSON malformed) TANPA memanggil upstream — kuota tidak terbakar. Chaos TIDAK PERNAH mengubah skor kesehatan
-                atau peringkat gratis (dicatat terpisah dengan source=&apos;chaos&apos;). Master switch ini default MATI; menyala saja TIDAK
-                mengaktifkan apa pun — skenario harus dipilih per combo (halaman Combo) dan/atau per key (aturan key). Jangan nyalakan di
-                traffic produksi.
+                ⚠ Respons rusak sintetis tanpa memanggil upstream; skor kesehatan tidak berubah. Default mati, skenario tetap dipilih per combo/key. Jangan di produksi.
               </p>
               <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13 }}>
                 <input type="checkbox" checked={!!config.chaosEnabled} onChange={(e) => setConfig({ ...config, chaosEnabled: e.target.checked })} />
-                Chaos mode aktif (master switch — skenario tetap dipilih per combo/key)
+                Chaos mode aktif (master switch)
               </label>
               <div style={{ marginTop: 8 }}>
                 <Button disabled={saving} onClick={() => saveConfig(config)}>Simpan konfigurasi</Button>
               </div>
-            </div>
-            <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12 }}>
-              <b style={{ fontSize: 14 }}>Preset auto-routing (Fase C item 25)</b>
+            </Fold>
+            <Fold title="Preset auto-routing" hint="Bundel pengaturan siap pakai: Smart, Coding, Fast, dll.">
               <p style={{ margin: "8px 0", fontSize: 13, color: "var(--text-secondary)" }}>
-                Satu preset = satu bundel nilai konfigurasi yang sama (ambang, strategi smart, judge, budget) — bukan sistem kedua. Menerapkan
-                preset menimpa nilai-nilai itu; pemilik tetap bisa mengubah tiap nilai manual sesudahnya. Preset aktif: <b>{config.routingPreset || "smart"}</b>.
+                Preset menimpa ambang/strategi/judge/budget; sesudahnya tetap bisa diubah manual. Aktif: <b>{config.routingPreset || "smart"}</b>.
               </p>
               <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center" }}>
                 <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
                   <input type="checkbox" checked={!!config.routingVariantsEnabled} onChange={(e) => setConfig({ ...config, routingVariantsEnabled: e.target.checked })} />
-                  Varian auto-routing aktif (master — mati = preset, intent, dan subscription-first tidak jalan)
+                  Varian auto-routing aktif (master)
                 </label>
                 <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
                   <input type="checkbox" checked={!!config.intentClassifierEnabled} onChange={(e) => setConfig({ ...config, intentClassifierEnabled: e.target.checked })} />
-                  Intent classifier (tebak maksud request sebelum memilih tingkat)
+                  Intent classifier
                 </label>
                 <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
                   <input type="checkbox" checked={!!config.subscriptionFirstEnabled} onChange={(e) => setConfig({ ...config, subscriptionFirstEnabled: e.target.checked })} />
-                  Subscription-first (model langganan/OAuth didahulukan di tiap tingkat)
+                  Subscription-first
                 </label>
               </div>
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10 }}>
@@ -585,16 +620,22 @@ export default function RoutingPage() {
               </div>
               <p style={{ margin: "8px 0 0", fontSize: 13, color: "var(--text-secondary)" }}>
                 {PRESET_META.find((p) => p.id === (config.routingPreset || "smart"))?.description || ""}
-                {config.offlineOnly ? " Perhatian: mode offline aktif — hanya model lokal/node yang dipakai; tanpa provider lokal yang terhubung, auto/smart mengembalikan 503." : ""}
-                {" "}Nyalakan dulu master di atas sebelum memilih preset; perubahan toggle di atas disimpan lewat tombol di bawah.
+                {config.offlineOnly ? " Mode offline aktif: hanya model lokal; tanpa provider lokal, auto/smart 503." : ""}
+                {" "}Nyalakan master dulu sebelum memilih preset.
               </p>
               <div style={{ marginTop: 8 }}>
                 <Button disabled={saving} onClick={() => saveConfig(config)}>Simpan konfigurasi</Button>
               </div>
+            </Fold>
+            <div style={{ borderTop: "1px solid var(--color-border)", paddingTop: 12, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+              <Button disabled={saving} onClick={() => saveConfig(config)}>Simpan konfigurasi</Button>
+              <span style={{ fontSize: 13, color: "var(--color-text-muted)" }}>Berlaku untuk semua lipatan di atas.</span>
             </div>
           </div>
         )}
       </Card>
+
+      <SectionHeading title="Pantau hasil" hint="Lihat keputusan router sebelum mengubah pengaturan." />
 
       <Card title="Auto-tune — usulan dari log keputusan" subtitle="Usulan perubahan ambang berdasarkan pola di log keputusan — bukan tebakan.">
         {!autoTune && <p style={{ margin: 0 }}>Memuat analisis…</p>}
@@ -623,7 +664,9 @@ export default function RoutingPage() {
         )}
       </Card>
 
-      <Card title={`Tangga model (${ladder.length} model)`} subtitle="Urutan model dari ringan ke berat. Router memakai model termurah yang sehat di tingkatnya, lalu naik bila gagal atau kuota habis. Power 1–10: 1–4 ringan, 5–7 menengah, 8–10 berat.">
+      <SectionHeading title="Model & kemampuan" hint="Tangga model, label capability, dan resep job." />
+
+      <Card title={`Tangga model (${ladder.length} model)`} subtitle="Termurah yang sehat dulu, naik bila gagal/kuota habis. Power 1–4 ringan, 5–7 menengah, 8–10 berat.">
         <div style={{ overflowX: "auto" }}>
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 14 }}>
             <thead>
@@ -657,7 +700,7 @@ export default function RoutingPage() {
         </form>
       </Card>
 
-      <Card title="Kenapa model ini dipilih — log keputusan" subtitle="Tiap baris = satu keputusan routing: skor, tingkat, model yang dipilih, dan alasannya. Buka barisnya untuk melihat detail.">
+      <Card title="Kenapa model ini dipilih — log keputusan" subtitle="Skor, tingkat, model terpilih, dan alasannya. Buka baris untuk detail.">
         <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
           <Select value={decMode} onChange={(e) => setDecMode(e.target.value)}>
             <option value="live">Live (yang benar-benar jalan)</option>
@@ -735,7 +778,7 @@ export default function RoutingPage() {
         ))}
       </Card>
 
-      <Card title="Label capability — bertingkat 1-10 + detail media" subtitle="Seberapa bagus tiap model untuk tiap kemampuan (chat, coding, gambar, dsb.). Dipakai router untuk memilih model yang cocok dengan tugasnya.">
+      <Card title="Label capability — bertingkat 1-10 + detail media" subtitle="Level kemampuan tiap model (1–10), dipakai memilih model yang cocok.">
         <form onSubmit={loadLabels} style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
           <Input placeholder="provider" value={labelQuery.provider} onChange={(e) => setLabelQuery({ ...labelQuery, provider: e.target.value })} style={{ width: 130 }} />
           <Input placeholder="model" value={labelQuery.model} onChange={(e) => setLabelQuery({ ...labelQuery, model: e.target.value })} style={{ width: 220 }} />

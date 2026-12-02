@@ -7,43 +7,50 @@ import { usePathname } from "next/navigation";
 import { cn } from "@/shared/utils/cn";
 import { APP_CONFIG, UPDATER_CONFIG } from "@/shared/constants/config";
 import { MEDIA_PROVIDER_KINDS } from "@/shared/constants/providerMeta";
-import { navColor, withAlpha } from "@/shared/constants/sweetTheme";
 import {
   NAV_ITEMS as navItems,
+  CORE_NAV_ITEMS as coreNavItems,
+  UTILITAS_NAV_ITEMS as utilitasNavItems,
   SYSTEM_ITEMS as systemItems,
   DEBUG_ITEMS as debugItems,
+  MEDIA_PROVIDER_ITEM,
+  SETTINGS_ITEM,
   COMBINED_WEB_ITEM,
   VISIBLE_MEDIA_KINDS,
-} from "@/shared/constants/navigation";
+  menuColorVar,
+} from "@/shared/navigation";
 import { useSidebarStore } from "@/store/sidebarStore";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
 import useSettingsStore from "@/store/settingsStore";
 import Button from "./Button";
 import { ConfirmModal } from "./Modal";
 
-// Daftar menu dipindah ke src/shared/constants/navigation.js (Fase A
-// item 26) — dipakai Sidebar + Command Palette dari satu sumber.
+// Daftar menu berasal dari src/shared/navigation.js — sumber tunggal
+// plain JS untuk Sidebar React sekarang dan Svelte nanti. Komponen ini
+// hanya me-render data itu; jangan definisikan menu/grup/warna di sini.
 
-// Fase A (item 2) — chip ikon berwarna per item (palet manis).
-// Aktif: chip warna solid + ikon putih, baris tint warna item.
-// Non-aktif: chip tint 14% + ikon berwarna, label redup.
-function SidebarIcon({ icon, href, active, size = 18 }) {
-  const color = navColor(href);
+// Chip ikon memakai design token Fase 0 dari colorToken item.
+// Aktif: chip warna token + ikon putih; non-aktif: fill -soft + ikon token.
+// Overflow dikunci supaya ligature ikon rusak tidak keluar kolom (item 7).
+function SidebarIcon({ item, active, size = 18 }) {
+  const color = menuColorVar(item);
   return (
     <span
-      className="flex size-7 shrink-0 items-center justify-center rounded-lg transition-colors"
-      style={active ? { backgroundColor: color, color: "#fff" } : { backgroundColor: withAlpha(color, 0.14), color }}
+      className="flex size-7 shrink-0 items-center justify-center overflow-hidden rounded-lg transition-colors"
+      style={active ? { backgroundColor: color, color: "#fff" } : { backgroundColor: menuColorVar(item, true), color }}
     >
-      <span className={cn("material-symbols-outlined", active && "fill-1")} style={{ fontSize: size }}>
-        {icon}
+      <span className={cn("material-symbols-outlined max-w-full overflow-hidden", active && "fill-1")} style={{ fontSize: size }}>
+        {item.icon}
       </span>
     </span>
   );
 }
 
 SidebarIcon.propTypes = {
-  icon: PropTypes.string.isRequired,
-  href: PropTypes.string.isRequired,
+  item: PropTypes.shape({
+    icon: PropTypes.string.isRequired,
+    colorToken: PropTypes.string,
+  }).isRequired,
   active: PropTypes.bool,
   size: PropTypes.number,
 };
@@ -56,24 +63,24 @@ function navRowClass(active) {
   );
 }
 
-function navRowStyle(href, active) {
-  return active ? { backgroundColor: withAlpha(navColor(href), 0.1) } : undefined;
+function navRowStyle(item, active) {
+  return active ? { backgroundColor: menuColorVar(item, true) } : undefined;
 }
 
 // Baris nav + tombol semat (item 26). Pin di LUAR Link (tombol di dalam
 // <a> tidak valid). Tombol pin muncul saat hover; item yang disematkan
 // selalu menampilkan pin terisi supaya bisa dilepas.
-function NavRow({ item, active, onClose, pinned, onTogglePin, labelClass, showPin }) {
+function NavRow({ item, active, onClose, pinned, onTogglePin, labelClass, showPin, compact }) {
   return (
     <div className="group relative flex items-center">
       <Link
         href={item.href}
         onClick={onClose}
         title={item.label}
-        className={cn(navRowClass(active), "min-w-0 flex-1")}
-        style={navRowStyle(item.href, active)}
+        className={cn(navRowClass(active), "min-w-0 flex-1", compact && "justify-center px-0")}
+        style={navRowStyle(item, active)}
       >
-        <SidebarIcon icon={item.icon} href={item.href} active={active} />
+        <SidebarIcon item={item} active={active} />
         <span className={cn("text-[13px] font-medium truncate", labelClass)}>{item.label}</span>
       </Link>
       {showPin && (
@@ -99,6 +106,8 @@ NavRow.propTypes = {
     href: PropTypes.string.isRequired,
     label: PropTypes.string.isRequired,
     icon: PropTypes.string.isRequired,
+    colorToken: PropTypes.string,
+    group: PropTypes.string,
   }).isRequired,
   active: PropTypes.bool,
   onClose: PropTypes.func,
@@ -106,6 +115,58 @@ NavRow.propTypes = {
   onTogglePin: PropTypes.func,
   labelClass: PropTypes.string,
   showPin: PropTypes.bool,
+  compact: PropTypes.bool,
+};
+
+// Kepala grup collapsible (Utilitas item 14 / System) + isi yang melipat
+// smooth (grid-template-rows 0fr<->1fr; hormati prefers-reduced-motion).
+function GroupHeader({ label, open, onToggle, labelClass, compact }) {
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      aria-expanded={open}
+      title={label}
+      className={cn(
+        "flex w-full cursor-pointer items-center gap-2 rounded-lg px-4 py-1.5 text-left text-xs font-semibold uppercase tracking-wider text-text-muted/60 transition-colors hover:text-text-muted",
+        compact && "justify-center px-0"
+      )}
+    >
+      <span className={cn("flex-1", labelClass)}>{label}</span>
+      <span
+        className="material-symbols-outlined text-[14px] transition-transform duration-300 motion-reduce:transition-none"
+        style={{ transform: open ? "rotate(180deg)" : "rotate(0deg)" }}
+      >
+        expand_more
+      </span>
+    </button>
+  );
+}
+
+GroupHeader.propTypes = {
+  label: PropTypes.string.isRequired,
+  open: PropTypes.bool,
+  onToggle: PropTypes.func.isRequired,
+  labelClass: PropTypes.string,
+  compact: PropTypes.bool,
+};
+
+function Collapsible({ open, children }) {
+  return (
+    <div
+      className={cn(
+        "grid transition-[grid-template-rows] duration-300 ease-in-out motion-reduce:transition-none",
+        open ? "[grid-template-rows:1fr]" : "[grid-template-rows:0fr]"
+      )}
+    >
+      <div className="min-h-0 space-y-0.5 overflow-hidden" inert={!open} aria-hidden={!open}>{children}</div>
+    </div>
+  );
+}
+
+Collapsible.propTypes = {
+  open: PropTypes.bool,
+  children: PropTypes.node,
 };
 
 export default function Sidebar({ onClose }) {
@@ -151,8 +212,11 @@ export default function Sidebar({ onClose }) {
   const togglePin = useSidebarStore((s) => s.togglePin);
   const toggleCompact = useSidebarStore((s) => s.toggleCompact);
   const setPaletteOpen = useSidebarStore((s) => s.setPaletteOpen);
+  const utilitasOpen = useSidebarStore((s) => s.utilitasOpen);
+  const toggleUtilitas = useSidebarStore((s) => s.toggleUtilitas);
+  const systemOpen = useSidebarStore((s) => s.systemOpen);
+  const toggleSystem = useSidebarStore((s) => s.toggleSystem);
   const [searchQuery, setSearchQuery] = useState("");
-  const [systemOpen, setSystemOpen] = useState(true);
   const q = searchQuery.trim().toLowerCase();
   const searching = q.length > 0;
   const match = (label) => !searching || String(label || "").toLowerCase().includes(q);
@@ -163,12 +227,14 @@ export default function Sidebar({ onClose }) {
   const visibleWebItem = match(COMBINED_WEB_ITEM.label);
   const pinnedItems = navItems.filter((it) => pinned.includes(it.href));
   // Item yang disematkan pindah ke seksi "Disematkan" (tidak digandakan di
-  // daftar utama); saat mencari, semua yang cocok tetap tampil.
-  const mainNavItems = searching ? visibleNavItems : visibleNavItems.filter((it) => !pinned.includes(it.href));
+  // daftar utama); saat mencari, semua yang cocok tetap tampil di grupnya.
+  const unpinned = (items) => (searching ? items : items.filter((it) => !pinned.includes(it.href)));
+  const mainNavItems = unpinned(coreNavItems.filter((it) => match(it.label)));
+  const utilitasItems = unpinned(utilitasNavItems.filter((it) => match(it.label)));
   const hasSearchResults = visibleNavItems.length > 0 || visibleSystemItems.length > 0 || visibleDebugItems.length > 0 || visibleMediaKinds.length > 0 || visibleWebItem;
-  // Label disembunyikan HANYA di desktop saat mode rapat (lg:hidden) —
-  // drawer mobile tetap menampilkan label.
-  const labelClass = compact ? "lg:hidden" : "";
+  // Item 15: mode rapat berlaku juga di HP — label sembunyi di semua
+  // ukuran, drawer menyempit jadi kolom ikon saja.
+  const labelClass = compact ? "hidden" : "";
 
   // Open manual update panel (no countdown yet — user must click Copy to trigger shutdown)
   const handleUpdate = () => {
@@ -204,17 +270,17 @@ export default function Sidebar({ onClose }) {
 
   return (
     <>
-      <aside className={cn("flex w-72 flex-col border-r border-border-subtle bg-vibrancy backdrop-blur-xl transition-all duration-300 min-h-full", compact && "lg:w-[4.5rem]")}>
+      <aside className={cn("flex h-full max-h-full min-h-0 flex-col border-r border-border-subtle bg-vibrancy backdrop-blur-xl transition-[width] duration-300 ease-in-out motion-reduce:transition-none", compact ? "w-[4.5rem]" : "w-72")}>
         {/* Traffic lights */}
-        <div className="flex items-center gap-2 px-6 pt-5 pb-2">
+        <div className={cn("flex shrink-0 items-center gap-2 px-6 pt-5 pb-2", compact && "justify-center px-2")}>
           <div className="w-3 h-3 rounded-full bg-[#FF5F56]" />
           <div className="w-3 h-3 rounded-full bg-[#FFBD2E]" />
           <div className="w-3 h-3 rounded-full bg-[#27C93F]" />
         </div>
 
         {/* Logo */}
-        <div className="px-6 py-4 flex flex-col gap-2">
-          <Link href="/dashboard" className="flex items-center gap-3">
+        <div className={cn("flex shrink-0 flex-col gap-2 px-6 py-4", compact && "px-3")}>
+          <Link href="/dashboard" title={APP_CONFIG.name} className={cn("flex items-center gap-3", compact && "justify-center")}>
             <div className="flex items-center justify-center size-9 rounded-[10px] bg-brand-500 shadow-[var(--shadow-warm)]">
               <img src="/logo-y-white.svg" alt="YurRouter" className="size-6" />
             </div>
@@ -225,7 +291,7 @@ export default function Sidebar({ onClose }) {
               <span className="text-xs text-text-muted">v{APP_CONFIG.version}</span>
             </div>
           </Link>
-          {updateInfo && (
+          {updateInfo && !compact && (
             <div className="flex flex-col gap-1.5 rounded p-1 -m-1">
               <span className="text-xs font-semibold text-green-600 dark:text-amber-500">
                 ↑ New version available: v{updateInfo.latestVersion}
@@ -252,9 +318,9 @@ export default function Sidebar({ onClose }) {
         </div>
 
         {/* Navigation */}
-        <nav className="flex-1 px-4 py-2 space-y-0.5 overflow-y-auto custom-scrollbar">
+        <nav className={cn("min-h-0 flex-1 space-y-0.5 overflow-y-auto overscroll-contain px-4 py-2 custom-scrollbar", compact && "px-2")}>
           {/* Cari menu (item 26) — di mode rapat desktop jadi tombol kaca pembesar */}
-          <div className={cn("pb-2", compact && "lg:hidden")}>
+          <div className={cn("pb-2", compact && "hidden")}>
             <div className="relative">
               <span className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-[18px] text-text-muted pointer-events-none">search</span>
               <input
@@ -274,7 +340,7 @@ export default function Sidebar({ onClose }) {
               </button>
             </div>
           </div>
-          <div className={cn("pb-2", compact ? "hidden lg:block" : "hidden")}>
+          <div className={cn("pb-2", compact ? "block" : "hidden")}>
             <button
               type="button"
               onClick={() => setPaletteOpen(true)}
@@ -295,46 +361,49 @@ export default function Sidebar({ onClose }) {
             <div className="space-y-0.5 pb-2">
               <p className={cn("mb-1 px-4 text-xs font-semibold uppercase tracking-wider text-text-muted/60", labelClass)}>Disematkan</p>
               {pinnedItems.map((item) => (
-                <NavRow key={item.href} item={item} active={isActive(item.href)} onClose={onClose} pinned onTogglePin={togglePin} labelClass={labelClass} showPin={!compact} />
+                <NavRow key={item.href} item={item} active={isActive(item.href)} onClose={onClose} pinned onTogglePin={togglePin} labelClass={labelClass} showPin={!compact} compact={compact} />
               ))}
             </div>
           )}
 
           {mainNavItems.map((item) => (
-            <NavRow key={item.href} item={item} active={isActive(item.href)} onClose={onClose} pinned={pinned.includes(item.href)} onTogglePin={togglePin} labelClass={labelClass} showPin={!compact} />
+            <NavRow key={item.href} item={item} active={isActive(item.href)} onClose={onClose} pinned={pinned.includes(item.href)} onTogglePin={togglePin} labelClass={labelClass} showPin={!compact} compact={compact} />
           ))}
+
+          {/* Utilitas (item 14) — fitur bikinan sendiri, collapsible,
+              DI ATAS System; saat mencari isinya selalu tampil */}
+          {utilitasItems.length > 0 && (
+            <div className="mt-2 space-y-0.5 pt-3">
+              <GroupHeader label="Utilitas" open={utilitasOpen || searching} onToggle={toggleUtilitas} labelClass={labelClass} compact={compact} />
+              <Collapsible open={utilitasOpen || searching}>
+                {utilitasItems.map((item) => (
+                  <NavRow key={item.href} item={item} active={isActive(item.href)} onClose={onClose} pinned={pinned.includes(item.href)} onTogglePin={togglePin} labelClass={labelClass} showPin={!compact} compact={compact} />
+                ))}
+              </Collapsible>
+            </div>
+          )}
 
           {/* System section — bisa dilipat (item 26); saat mencari, isinya
               selalu tampil dan hanya yang cocok */}
           <div className="pt-3 mt-2 space-y-0.5">
-            <button
-              type="button"
-              onClick={() => setSystemOpen((v) => !v)}
-              aria-expanded={systemOpen}
-              className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-4 py-1.5 text-left text-xs font-semibold uppercase tracking-wider text-text-muted/60 hover:text-text-muted"
-            >
-              <span className={cn("flex-1", labelClass)}>System</span>
-              <span className="material-symbols-outlined text-[14px] transition-transform" style={{ transform: systemOpen ? "rotate(180deg)" : "rotate(0deg)" }}>
-                expand_more
-              </span>
-            </button>
+            <GroupHeader label="System" open={systemOpen || searching} onToggle={toggleSystem} labelClass={labelClass} compact={compact} />
 
-            {(systemOpen || searching) && (
-              <>
+            <Collapsible open={systemOpen || searching}>
             {/* Media Providers accordion */}
             <button
               onClick={() => setMediaOpen((v) => !v)}
-              className={cn(navRowClass(pathname.startsWith("/dashboard/media-providers")), "w-full")}
-              style={navRowStyle("/dashboard/media-providers", pathname.startsWith("/dashboard/media-providers"))}
+              title={MEDIA_PROVIDER_ITEM.label}
+              className={cn(navRowClass(pathname.startsWith(MEDIA_PROVIDER_ITEM.href)), "w-full", compact && "justify-center px-0")}
+              style={navRowStyle(MEDIA_PROVIDER_ITEM, pathname.startsWith(MEDIA_PROVIDER_ITEM.href))}
             >
-              <SidebarIcon icon="perm_media" href="/dashboard/media-providers" active={pathname.startsWith("/dashboard/media-providers")} />
-              <span className={cn("text-[13px] font-medium flex-1 text-left truncate", labelClass)}>Media Providers</span>
+              <SidebarIcon item={MEDIA_PROVIDER_ITEM} active={pathname.startsWith(MEDIA_PROVIDER_ITEM.href)} />
+              <span className={cn("text-[13px] font-medium flex-1 text-left truncate", labelClass)}>{MEDIA_PROVIDER_ITEM.label}</span>
               <span className="material-symbols-outlined text-[14px] transition-transform" style={{ transform: mediaOpen ? "rotate(180deg)" : "rotate(0deg)" }}>
                 expand_more
               </span>
             </button>
             {(mediaOpen || searching) && (
-              <div className="pl-4">
+              <div className={cn("pl-4", compact && "pl-0")}>
                 {visibleMediaKinds.map((kind) => (
                   <Link
                     key={kind.id}
@@ -343,12 +412,13 @@ export default function Sidebar({ onClose }) {
                     title={kind.label}
                     className={cn(
                       "flex items-center gap-3 px-4 py-1 rounded-lg transition-all group",
+                      compact && "justify-center px-0",
                       pathname.startsWith(`/dashboard/media-providers/${kind.id}`)
                         ? "bg-primary/10 text-primary"
                         : "text-text-muted hover:bg-surface-2 hover:text-text-main"
                     )}
                   >
-                    <span className="material-symbols-outlined text-[16px]">{kind.icon}</span>
+                    <span className="material-symbols-outlined max-w-full overflow-hidden text-[16px]">{kind.icon}</span>
                     <span className={cn("text-sm truncate", labelClass)}>{kind.label}</span>
                   </Link>
                 ))}
@@ -360,12 +430,13 @@ export default function Sidebar({ onClose }) {
                   title={COMBINED_WEB_ITEM.label}
                   className={cn(
                     "flex items-center gap-3 px-4 py-1 rounded-lg transition-all group",
+                      compact && "justify-center px-0",
                     pathname.startsWith(COMBINED_WEB_ITEM.href)
                       ? "bg-primary/10 text-primary"
                       : "text-text-muted hover:bg-surface-2 hover:text-text-main"
                   )}
                 >
-                  <span className="material-symbols-outlined text-[16px]">{COMBINED_WEB_ITEM.icon}</span>
+                  <span className="material-symbols-outlined max-w-full overflow-hidden text-[16px]">{COMBINED_WEB_ITEM.icon}</span>
                   <span className={cn("text-sm truncate", labelClass)}>{COMBINED_WEB_ITEM.label}</span>
                 </Link>
                 )}
@@ -373,40 +444,39 @@ export default function Sidebar({ onClose }) {
             )}
 
             {visibleSystemItems.map((item) => (
-              <NavRow key={item.href} item={item} active={isActive(item.href)} onClose={onClose} pinned={pinned.includes(item.href)} onTogglePin={togglePin} labelClass={labelClass} showPin={!compact} />
+              <NavRow key={item.href} item={item} active={isActive(item.href)} onClose={onClose} pinned={pinned.includes(item.href)} onTogglePin={togglePin} labelClass={labelClass} showPin={!compact} compact={compact} />
             ))}
 
             {/* Debug items (inside System section, before Settings) */}
             {visibleDebugItems.map((item) => (
-              <NavRow key={item.href} item={item} active={isActive(item.href)} onClose={onClose} pinned={pinned.includes(item.href)} onTogglePin={togglePin} labelClass={labelClass} showPin={!compact} />
+              <NavRow key={item.href} item={item} active={isActive(item.href)} onClose={onClose} pinned={pinned.includes(item.href)} onTogglePin={togglePin} labelClass={labelClass} showPin={!compact} compact={compact} />
             ))}
 
             {/* Settings */}
-            {match("Settings") && (
-              <NavRow item={{ href: "/dashboard/profile", label: "Settings", icon: "settings" }} active={isActive("/dashboard/profile")} onClose={onClose} pinned={pinned.includes("/dashboard/profile")} onTogglePin={togglePin} labelClass={labelClass} showPin={!compact} />
+            {match(SETTINGS_ITEM.label) && (
+              <NavRow item={SETTINGS_ITEM} active={isActive(SETTINGS_ITEM.href)} onClose={onClose} pinned={pinned.includes(SETTINGS_ITEM.href)} onTogglePin={togglePin} labelClass={labelClass} showPin={!compact} compact={compact} />
             )}
-              </>
-            )}
+            </Collapsible>
           </div>
         </nav>
 
         {/* Mode rapat (item 26) */}
-        <div className="px-4 pb-2">
+        <div className={cn("shrink-0 px-4 pb-2", compact && "px-2")}>
           <button
             type="button"
             onClick={toggleCompact}
             title={compact ? "Kembali ke sidebar lebar" : "Mode rapat (ikon saja)"}
             aria-label={compact ? "Kembali ke sidebar lebar" : "Mode rapat"}
             aria-pressed={compact}
-            className="flex w-full cursor-pointer items-center gap-3 rounded-[10px] px-3 py-2 text-text-muted transition-colors hover:bg-surface-2 hover:text-text-main"
+            className={cn("flex w-full cursor-pointer items-center gap-3 rounded-[10px] px-3 py-2 text-text-muted transition-colors hover:bg-surface-2 hover:text-text-main", compact && "justify-center px-0")}
           >
             <span className="material-symbols-outlined text-[20px]">{compact ? "left_panel_open" : "left_panel_close"}</span>
             <span className={cn("text-[13px] font-medium flex-1 text-left", labelClass)}>{compact ? "Mode lebar" : "Mode rapat"}</span>
           </button>
         </div>
 
-        {/* Mascot — disembunyikan di desktop saat mode rapat */}
-        <div className={cn("px-4 pb-4", compact && "lg:hidden")}>
+        {/* Mascot — disembunyikan saat mode rapat (semua ukuran) */}
+        <div className={cn("shrink-0 px-4 pb-4", compact && "hidden")}>
           <div className="flex items-center gap-3 rounded-xl border border-border-subtle bg-surface-2/60 p-3">
             <img
               src="/mascot.png"

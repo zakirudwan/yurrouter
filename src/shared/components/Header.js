@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import Link from "next/link";
 import PropTypes from "prop-types";
@@ -9,6 +9,8 @@ import HeaderMenu from "@/shared/components/HeaderMenu";
 import HeaderLanguage from "@/shared/components/HeaderLanguage";
 import ThemeToggle from "@/shared/components/ThemeToggle";
 import { useHeaderSearchStore } from "@/store/headerSearchStore";
+import { useInboxNotificationStore } from "@/store/notificationStore";
+import NotificationPanel from "@/shared/components/NotificationPanel";
 import useProviderStore from "@/store/providerStore";
 import { MEDIA_PROVIDER_KINDS } from "@/shared/constants/providerMeta";
 import { getProviderIconSrc } from "@/shared/utils/providerIcon";
@@ -380,40 +382,63 @@ export default function Header({ onMenuClick, showMenuButton = true }) {
   );
 }
 
-// YurRouter Fase 6 — lencana notifikasi kesehatan model (7.2). Poll ringan
-// tiap 60 dtk; klik -> halaman Scan (daftar notifikasi).
+// Item 10 — lonceng membuka panel notifikasi (bukan lagi Link ke atas
+// halaman Scan). Data + badge dari useInboxNotificationStore: notifikasi
+// server Scan di-poll 60 dtk, push lokal (item 16/alert) langsung masuk.
 function NotificationBell() {
-  const [unread, setUnread] = useState(0);
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef(null);
+  const unread = useInboxNotificationStore((s) => s.unreadCount);
+  const fetchFromServer = useInboxNotificationStore((s) => s.fetchFromServer);
 
   useEffect(() => {
-    let cancelled = false;
-    async function load() {
-      try {
-        const res = await fetch("/api/yur/notifications", { cache: "no-store" });
-        if (!res.ok) return;
-        const data = await res.json().catch(() => ({}));
-        if (!cancelled && typeof data.unreadCount === "number") setUnread(data.unreadCount);
-      } catch { /* lencana gagal = non-fatal */ }
-    }
-    load();
-    const timer = setInterval(load, 60000);
-    return () => { cancelled = true; clearInterval(timer); };
-  }, []);
+    fetchFromServer();
+    const timer = setInterval(fetchFromServer, 60000);
+    return () => clearInterval(timer);
+  }, [fetchFromServer]);
+
+  // Tutup panel saat klik di luar / tekan Escape.
+  useEffect(() => {
+    if (!open) return undefined;
+    const onPointerDown = (e) => {
+      if (rootRef.current && !rootRef.current.contains(e.target)) setOpen(false);
+    };
+    const onKey = (e) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  const toggle = () => {
+    setOpen((v) => !v);
+    if (!open) fetchFromServer();
+  };
 
   return (
-    <Link
-      href="/dashboard/scan"
-      title={unread > 0 ? `${unread} notifikasi aktif` : "Notifikasi"}
-      aria-label={unread > 0 ? `${unread} notifikasi aktif` : "Notifikasi"}
-      className="relative flex min-h-11 min-w-11 items-center justify-center rounded-lg text-text-muted transition-colors hover:bg-surface-2 hover:text-text-main"
-    >
-      <span className="material-symbols-outlined text-[20px]">notifications</span>
-      {unread > 0 ? (
-        <span className="absolute right-0.5 top-0.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold text-white">
-          {unread > 99 ? "99+" : unread}
-        </span>
-      ) : null}
-    </Link>
+    <div ref={rootRef} className="relative">
+      <button
+        type="button"
+        onClick={toggle}
+        title={unread > 0 ? `${unread} notifikasi aktif` : "Notifikasi"}
+        aria-label={unread > 0 ? `${unread} notifikasi aktif` : "Notifikasi"}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        className="relative flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-lg text-text-muted transition-colors hover:bg-surface-2 hover:text-text-main"
+      >
+        <span className="material-symbols-outlined text-[20px]">notifications</span>
+        {unread > 0 ? (
+          <span className="absolute right-0.5 top-0.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold text-white">
+            {unread > 99 ? "99+" : unread}
+          </span>
+        ) : null}
+      </button>
+      {open && <NotificationPanel onClose={() => setOpen(false)} />}
+    </div>
   );
 }
 
