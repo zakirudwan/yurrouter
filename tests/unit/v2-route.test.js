@@ -54,3 +54,21 @@ describe("aset build v2 absolut", () => {
     }
   });
 });
+
+describe("redirect v2 relatif (anti bocor localhost)", () => {
+  it("route v2 memakai Location path saja, bukan URL dari request.url", () => {
+    const src = readFileSync(
+      path.join(REPO, "src/app/v2/[[...path]]/route.js"),
+      "utf8"
+    );
+    expect(src).toContain("headers: { location }");
+    expect(src).not.toContain("Response.redirect");
+    expect(src).not.toMatch(/new URL\("\/[^"]*", request\.url\)/);
+  });
+
+  it("dashboardGuard redirect memakai origin publik, bukan request.url", () => {
+    const src = readFileSync(path.join(REPO, "src/dashboardGuard.js"), "utf8");
+    expect(src).toContain("x-forwarded-host");
+    expect(src).not.toMatch(/NextResponse\.redirect\(new URL\("[^"]+", request\.url\)\)/);
+  });
+});

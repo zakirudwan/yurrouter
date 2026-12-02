@@ -54,13 +54,20 @@ async function resolveBuildDir() {
   return null;
 }
 
+// Redirect HARUS Location relatif (path saja): di belakang tunnel/proxy
+// request.url memakai host internal (localhost:20129), jadi URL absolut
+// dari request.url membocorkan host itu ke browser publik.
+function relativeRedirect(location) {
+  return new Response(null, { status: 307, headers: { location } });
+}
+
 export async function GET(request, { params }) {
-  const { pathname, searchParams } = new URL(request.url);
+  const { pathname, search, searchParams } = new URL(request.url);
 
   // Rollback eksplisit: /v2?ui=legacy (dan sub-rutenya) ke dashboard lama.
   if (searchParams.get("ui") === "legacy") {
     const target = pathname.startsWith("/v2/api-keys") ? "/dashboard/endpoint" : "/dashboard";
-    return Response.redirect(new URL(target, request.url), 307);
+    return relativeRedirect(target);
   }
 
   // Kanonis trailing slash: /v2 → /v2/, /v2/api-keys → /v2/api-keys/
@@ -68,14 +75,12 @@ export async function GET(request, { params }) {
   // dengan rute klien SvelteKit).
   const canonical = v2CanonicalPath(pathname);
   if (canonical) {
-    const url = new URL(request.url);
-    url.pathname = canonical;
-    return Response.redirect(url, 307);
+    return relativeRedirect(canonical + search);
   }
 
   // Gerbang yang sama dengan /dashboard: sesi penuh, atau requireLogin mati.
   if (!(await isAuthenticated(request))) {
-    return Response.redirect(new URL("/login", request.url), 307);
+    return relativeRedirect("/login");
   }
 
   const buildDir = await resolveBuildDir();
