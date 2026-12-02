@@ -43,9 +43,13 @@ beforeEach(() => {
 });
 
 describe("/api/models — custom-model shadow dedupe", () => {
-  it("drops the ocg/claude-haiku-5-5 shadow and keeps the 1M registry entry", async () => {
+  // One GET for both rows: the route caches the assembled list for 30s, so a
+  // second test's mock would never be read.
+  it("drops the ocg/claude-haiku-5-5 shadow, keeps the 1M registry entry and non-colliding rows", async () => {
     vi.mocked(getCustomModels).mockResolvedValueOnce([
       { providerAlias: "ocg", id: "claude-haiku-5-5", type: "llm", name: "claude-haiku-5-5", caps: { vision: true, reasoning: true } },
+      // does not collide: registry has no such id under a routed alias
+      { providerAlias: "cmc", id: "some-totally-custom-model", type: "llm", name: "x", caps: {} },
     ]);
 
     const models = await fetchModels();
@@ -55,15 +59,7 @@ describe("/api/models — custom-model shadow dedupe", () => {
     expect(routed[0].fullModel).toBe("opencode-go/claude-haiku-5-5");
     expect(routed[0].caps.contextWindow).toBe(1000000);
     expect(routed[0].caps.maxOutput).toBe(128000);
-  });
 
-  it("keeps non-colliding custom rows and resolves their caps by provider id", async () => {
-    vi.mocked(getCustomModels).mockResolvedValueOnce([
-      // does not collide: registry has no such id under a routed alias
-      { providerAlias: "cmc", id: "some-totally-custom-model", type: "llm", name: "x", caps: {} },
-    ]);
-
-    const models = await fetchModels();
     const kept = models.find((m) => m.fullModel === "cmc/some-totally-custom-model");
     expect(kept).toBeDefined();
     // `cmc` maps to commandcode; the commandcode branch (1M/384k for unlisted

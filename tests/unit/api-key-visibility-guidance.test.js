@@ -2,7 +2,8 @@ import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 
 const oldGuidance = "This is the only time you will see this key. Store it securely.";
-const guidance = "Store this key securely. You can view or copy it later from the API Keys list.";
+const enGuidance = "Store this key securely. You can view or copy it later from the API Keys list.";
+const guidance = "Simpan key ini di tempat aman. Kamu bisa melihat atau menyalinnya lagi nanti dari daftar API Keys.";
 const source = readFileSync(
   new URL("../../src/app/(dashboard)/dashboard/endpoint/EndpointPageClient.js", import.meta.url),
   "utf-8"
@@ -10,7 +11,7 @@ const source = readFileSync(
 
 describe("API key visibility guidance source verification", () => {
   it("explains that created keys remain available in the API Keys list", () => {
-    const modal = source.match(/title="API Key Created"[\s\S]*?<\/Modal>/)?.[0];
+    const modal = source.match(/title="API Key Dibuat"[\s\S]*?<\/Modal>/)?.[0];
     expect(modal).toBeDefined();
     expect(modal).toContain(guidance);
     expect(modal).not.toContain(oldGuidance);
@@ -34,9 +35,9 @@ describe("API key visibility guidance source verification", () => {
         "utf-8"
       ));
       expect(translations).not.toHaveProperty(oldGuidance);
-      expect(translations[guidance]).toEqual(expect.any(String));
-      expect(translations[guidance].trim()).not.toBe("");
-      expect(translations[guidance]).not.toBe(guidance);
+      expect(translations[enGuidance]).toEqual(expect.any(String));
+      expect(translations[enGuidance].trim()).not.toBe("");
+      expect(translations[enGuidance]).not.toBe(enGuidance);
     }
   );
 });

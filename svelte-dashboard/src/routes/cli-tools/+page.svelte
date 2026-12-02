@@ -1,0 +1,482 @@
+<script>
+  // CLI Tools v2 — paritas halaman indeks legacy
+  // (CLIToolsPageClient): grid tool + status dari
+  // GET /api/cli-tools/all-statuses, bagian MITM Tools.
+  // Katalog tool diimpor dari sumber tunggal yang sama
+  // (src/shared/constants/cliTools.js, modul murni tanpa React).
+  //
+  // Klik kartu membuka panel detail di halaman ini: untuk tool
+  // "guide" panduan langkahnya dirender penuh (substitusi
+  // {{baseUrl}}/{{apiKey}}/{{model}} + salin, sama seperti
+  // DefaultToolCard legacy). Untuk tool custom/env, panel menampilkan
+  // status terpasang/terhubung; aksi terapkan/reset konfigurasi
+  // per-tool (POST/DELETE /api/cli-tools/<tool>-settings dengan
+  // payload berbeda tiap tool, ±9.000 baris kartu legacy) belum
+  // diport — tombolnya menaut ke halaman detail dashboard lama.
+  import { onMount, tick } from "svelte";
+  import "../../lib/page.css";
+  import Icon from "../../lib/components/Icon.svelte";
+  import { fetchKeys } from "../../lib/api.js";
+  import {
+    CLI_TOOLS,
+    MITM_TOOLS,
+  } from "../../../../src/shared/constants/cliTools.js";
+
+  let loading = $state(true);
+  let statuses = $state({});
+  let statusError = $state("");
+  let search = $state("");
+  let selectedId = $state("");
+  let apiKeys = $state([]);
+  let selectedApiKey = $state("");
+  let modelValue = $state("");
+  let copiedField = $state("");
+  let detailEl = $state(null);
+
+  const tools = Object.entries(CLI_TOOLS).map(([toolId, tool]) => ({ toolId, tool }));
+  const mitmTools = Object.entries(MITM_TOOLS).map(([toolId, tool]) => ({ toolId, tool }));
+
+  const visibleTools = $derived.by(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return tools;
+    return tools.filter(
+      ({ toolId, tool }) =>
+        tool.name.toLowerCase().includes(q) ||
+        toolId.toLowerCase().includes(q) ||
+        (tool.description || "").toLowerCase().includes(q)
+    );
+  });
+  const selected = $derived(tools.find((t) => t.toolId === selectedId) || null);
+
+  function statusOf(toolId, tool) {
+    if (tool?.configType === "guide") return { label: "Panduan", tone: "info" };
+    const status = statuses[toolId];
+    if (!status) return { label: "Tidak diketahui", tone: "" };
+    if (!status.installed) return { label: "Belum terpasang", tone: "" };
+    if (status.hasYurRouter) return { label: "Terhubung", tone: "ok" };
+    return { label: "Belum dikonfigurasi", tone: "warn" };
+  }
+
+  function baseUrlWithV1() {
+    const origin = typeof location !== "undefined" ? location.origin : "http://localhost:20129";
+    return origin.endsWith("/v1") ? origin : `${origin}/v1`;
+  }
+
+  function replaceVars(text) {
+    const keyToUse = selectedApiKey?.trim() ? selectedApiKey : "sk_yurrouter";
+    return String(text)
+      .replace(/\{\{baseUrl\}\}/g, baseUrlWithV1())
+      .replace(/\{\{apiKey\}\}/g, keyToUse)
+      .replace(/\{\{model\}\}/g, modelValue || "provider/model-id");
+  }
+
+  async function copyValue(text, field) {
+    try {
+      await navigator.clipboard.writeText(replaceVars(text));
+      copiedField = field;
+      setTimeout(() => (copiedField = ""), 2000);
+    } catch {
+      /* salin gagal = abaikan */
+    }
+  }
+
+  async function selectTool(toolId) {
+    selectedId = selectedId === toolId ? "" : toolId;
+    if (selectedId) {
+      await tick();
+      detailEl?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }
+
+  function hideBrokenImage(event) {
+    event.currentTarget.style.display = "none";
+  }
+
+  onMount(async () => {
+    try {
+      const res = await fetch("/api/cli-tools/all-statuses", { cache: "no-store" });
+      if (!res.ok) throw new Error(`Status tool gagal dimuat (${res.status})`);
+      statuses = await res.json();
+    } catch (e) {
+      statusError = e.message || "Status tool gagal dimuat.";
+    } finally {
+      loading = false;
+    }
+    try {
+      apiKeys = await fetchKeys();
+      if (apiKeys.length > 0) selectedApiKey = apiKeys[0].key || "";
+    } catch {
+      apiKeys = [];
+    }
+  });
+</script>
+
+<svelte:head><title>CLI Tools — YurRouter</title></svelte:head>
+
+<header class="yr-page-head">
+  <div>
+    <h1 class="yr-title">CLI Tools</h1>
+    <p class="yr-lede">
+      Hubungkan tool CLI/AI kamu ke YurRouter. Klik kartu untuk panduan atau statusnya.
+    </p>
+  </div>
+  <div class="yr-head-actions">
+    <label class="yr-search">
+      <Icon name="search" size={15} />
+      <input type="search" placeholder="Cari tool…" bind:value={search} aria-label="Cari tool" />
+    </label>
+  </div>
+</header>
+
+{#if statusError}
+  <div class="yr-notice warn" role="alert">
+    <Icon name="warning" size={16} />
+    <p>{statusError} Daftar tool tetap ditampilkan tanpa status.</p>
+  </div>
+{/if}
+
+{#if loading}
+  <div class="yr-skeleton" aria-label="Memuat CLI tools">
+    <div class="yr-skeleton-line wide"></div>
+    <div class="yr-skeleton-line"></div>
+    <div class="yr-skeleton-line narrow"></div>
+  </div>
+{:else}
+  {#if visibleTools.length === 0}
+    <div class="yr-empty">
+      <p class="yr-empty-title">Tidak ada tool yang cocok</p>
+      <p>Coba kata kunci lain.</p>
+    </div>
+  {:else}
+    <div class="tool-grid">
+      {#each visibleTools as { toolId, tool } (toolId)}
+        {@const s = statusOf(toolId, tool)}
+        <button
+          type="button"
+          class="tool-card"
+          class:selected={selectedId === toolId}
+          aria-expanded={selectedId === toolId}
+          onclick={() => selectTool(toolId)}
+        >
+          <span class="tool-icon">
+            {#if tool.image}
+              <img src={tool.image} alt="" width="32" height="32" loading="lazy" onerror={hideBrokenImage} />
+            {:else}
+              <Icon name="terminal" size={26} />
+            {/if}
+          </span>
+          <span class="tool-main">
+            <span class="tool-name">{tool.name}</span>
+            <span class="yr-tag {s.tone}">{s.label}</span>
+          </span>
+          <span class="tool-chevron" class:open={selectedId === toolId}>
+            <Icon name="expand_more" size={18} />
+          </span>
+        </button>
+      {/each}
+    </div>
+  {/if}
+
+  {#if selected}
+    {@const { toolId, tool } = selected}
+    {@const s = statusOf(toolId, tool)}
+    {@const status = statuses[toolId]}
+    <section class="yr-panel detail-panel" bind:this={detailEl} aria-label="Detail {tool.name}">
+      <div class="yr-panel-head">
+        {#if tool.image}
+          <img class="detail-icon" src={tool.image} alt="" width="36" height="36" onerror={hideBrokenImage} />
+        {/if}
+        <div class="detail-title">
+          <h2>{tool.name}</h2>
+          <p class="yr-small">{tool.description}</p>
+        </div>
+        <span class="yr-spacer"></span>
+        <span class="yr-tag {s.tone}">{s.label}</span>
+        {#if tool.docsUrl}
+          <a class="yr-btn ghost small yr-transition" href={tool.docsUrl} target="_blank" rel="noreferrer">
+            Dokumentasi <Icon name="open_in_new" size={14} />
+          </a>
+        {/if}
+        <button type="button" class="yr-btn ghost small yr-transition" aria-label="Tutup detail" onclick={() => (selectedId = "")}>
+          <Icon name="close" size={15} />
+        </button>
+      </div>
+
+      {#if tool.configType === "guide" && tool.guideSteps?.length}
+        <ol class="guide-steps">
+          {#each tool.guideSteps as item (item.step)}
+            <li class="guide-step">
+              <span class="guide-num" style="background:{tool.color || 'var(--color-brand-500)'}">{item.step}</span>
+              <div class="guide-main">
+                <p class="guide-title">{item.title}</p>
+                {#if item.desc}<p class="yr-small">{item.desc}</p>{/if}
+                {#if item.type === "apiKeySelector"}
+                  <div class="yr-field guide-field">
+                    <label for="cli-apikey">API key</label>
+                    {#if apiKeys.length > 0}
+                      <select id="cli-apikey" class="yr-select" bind:value={selectedApiKey}>
+                        {#each apiKeys as k (k.id)}
+                          <option value={k.key}>{k.name || k.key}</option>
+                        {/each}
+                      </select>
+                    {:else}
+                      <input id="cli-apikey" class="yr-input" type="text" placeholder="sk_yurrouter" bind:value={selectedApiKey} />
+                      <span class="yr-hint">Belum ada API key — buat di menu Endpoint &amp; Key, atau pakai nilai bawaan bila key tidak diwajibkan.</span>
+                    {/if}
+                  </div>
+                {/if}
+                {#if item.type === "modelSelector"}
+                  <div class="yr-field guide-field">
+                    <label for="cli-model">Model</label>
+                    <input id="cli-model" class="yr-input" type="text" placeholder="provider/model-id" bind:value={modelValue} />
+                  </div>
+                {/if}
+                {#if item.value}
+                  <div class="guide-value-row">
+                    <code class="guide-value">{replaceVars(item.value)}</code>
+                    {#if item.copyable}
+                      <button
+                        type="button"
+                        class="yr-btn ghost small yr-transition"
+                        aria-label="Salin nilai langkah {item.step}"
+                        onclick={() => copyValue(item.value, `${item.step}-${item.title}`)}
+                      >
+                        <Icon name={copiedField === `${item.step}-${item.title}` ? "check" : "content_copy"} size={14} />
+                      </button>
+                    {/if}
+                  </div>
+                {/if}
+              </div>
+            </li>
+          {/each}
+        </ol>
+      {:else}
+        <dl class="yr-rows">
+          <div class="yr-row">
+            <dt>Terpasang di server</dt>
+            <dd>{status ? (status.installed ? "Ya" : "Tidak") : "Tidak diketahui"}</dd>
+          </div>
+          <div class="yr-row">
+            <dt>Terhubung ke YurRouter</dt>
+            <dd>{status?.hasYurRouter ? "Ya" : "Belum"}</dd>
+          </div>
+          {#if status?.message}
+            <div class="yr-row"><dt>Pesan</dt><dd>{status.message}</dd></div>
+          {/if}
+          <div class="yr-row">
+            <dt>Base URL</dt>
+            <dd><code>{baseUrlWithV1()}</code></dd>
+          </div>
+        </dl>
+        <p class="yr-panel-desc">
+          Terapkan/reset konfigurasi {tool.name} (tulis berkas config di server) masih lewat
+          halaman detail dashboard lama.
+        </p>
+        <div class="yr-form-actions">
+          <a class="yr-btn primary yr-transition" href="/dashboard/cli-tools/{toolId}">
+            Konfigurasi lengkap <Icon name="arrow_forward" size={15} />
+          </a>
+          <button type="button" class="yr-btn ghost yr-transition" onclick={() => copyValue("{{baseUrl}}", "baseUrl")}>
+            <Icon name={copiedField === "baseUrl" ? "check" : "content_copy"} size={14} />
+            Salin base URL
+          </button>
+        </div>
+      {/if}
+    </section>
+  {/if}
+
+  <h2 class="mitm-head"><Icon name="shield_lock" size={17} /> MITM Tools</h2>
+  <div class="tool-grid">
+    {#each mitmTools as { toolId, tool } (toolId)}
+      <a class="tool-card" href="/dashboard/mitm">
+        <span class="tool-icon">
+          {#if tool.image}
+            <img src={tool.image} alt="" width="32" height="32" loading="lazy" onerror={hideBrokenImage} />
+          {:else}
+            <Icon name="terminal" size={26} />
+          {/if}
+        </span>
+        <span class="tool-main">
+          <span class="tool-name-row">
+            <span class="tool-name">{tool.name}</span>
+            <span class="yr-tag info">MITM</span>
+          </span>
+          <span class="tool-desc">{tool.description}</span>
+        </span>
+        <span class="tool-chevron side"><Icon name="expand_more" size={18} /></span>
+      </a>
+    {/each}
+  </div>
+{/if}
+
+<style>
+  .tool-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr));
+    gap: 12px;
+    margin-bottom: 20px;
+  }
+  .tool-card {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    text-align: left;
+    padding: 14px;
+    border: 1px solid var(--color-border-subtle);
+    border-radius: var(--yr-radius-lg);
+    background: var(--color-surface);
+    box-shadow: var(--shadow-soft);
+    color: var(--color-text-main);
+    min-width: 0;
+    text-decoration: none;
+  }
+  .tool-card:hover {
+    border-color: var(--color-brand-400);
+  }
+  .tool-card.selected {
+    border-color: var(--color-brand-500);
+  }
+  .tool-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    flex-shrink: 0;
+    color: var(--color-text-muted);
+  }
+  .tool-icon img {
+    width: 32px;
+    height: 32px;
+    object-fit: contain;
+    border-radius: 8px;
+  }
+  .tool-main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 5px;
+  }
+  .tool-name-row {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+  }
+  .tool-name {
+    font-weight: 600;
+    font-size: 14px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 100%;
+  }
+  .tool-desc {
+    font-size: 12px;
+    color: var(--color-text-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 100%;
+  }
+  .tool-chevron {
+    display: inline-flex;
+    color: var(--color-text-muted);
+    flex-shrink: 0;
+    transition: transform var(--yr-anim-fast, 150ms) ease;
+  }
+  .tool-chevron.open {
+    transform: rotate(180deg);
+  }
+  .tool-chevron.side {
+    transform: rotate(-90deg);
+  }
+  .detail-panel {
+    scroll-margin-top: 12px;
+  }
+  .detail-icon {
+    width: 36px;
+    height: 36px;
+    object-fit: contain;
+    border-radius: 8px;
+  }
+  .detail-title {
+    min-width: 0;
+  }
+  .detail-title h2 {
+    overflow-wrap: anywhere;
+  }
+  .detail-title p {
+    margin: 2px 0 0;
+    overflow-wrap: anywhere;
+  }
+  .guide-steps {
+    list-style: none;
+    margin: 18px 0 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .guide-step {
+    display: flex;
+    gap: 14px;
+    align-items: flex-start;
+  }
+  .guide-num {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    color: #fff;
+    font-size: 13px;
+    font-weight: 700;
+    flex-shrink: 0;
+  }
+  .guide-main {
+    flex: 1;
+    min-width: 0;
+  }
+  .guide-title {
+    margin: 4px 0 2px;
+    font-weight: 600;
+    font-size: 14px;
+  }
+  .guide-main .yr-small {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+  .guide-field {
+    margin-top: 10px;
+    max-width: 420px;
+  }
+  .guide-value-row {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    margin-top: 10px;
+    flex-wrap: wrap;
+  }
+  .guide-value {
+    flex: 1;
+    min-width: min(220px, 100%);
+    padding: 9px 12px;
+    border: 1px solid var(--color-border-subtle);
+    border-radius: var(--yr-radius-md);
+    background: var(--color-bg);
+    font-size: 13px;
+    overflow-wrap: anywhere;
+  }
+  .mitm-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 15px;
+    font-weight: 650;
+    margin: 4px 0 12px;
+  }
+</style>

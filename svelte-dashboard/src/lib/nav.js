@@ -17,7 +17,22 @@ const V2_ROUTES = {
   "/dashboard/radar": "/v2/radar/",
   "/dashboard/routing": "/v2/routing/",
   "/dashboard/security-log": "/v2/security-log/",
-  "/dashboard/profile": "/v2/settings/",
+  "/dashboard/profile": "/v2/profile/",
+  "/dashboard/combos": "/v2/combos/",
+  "/dashboard/quota": "/v2/quota/",
+  "/dashboard/traffic": "/v2/traffic/",
+  "/dashboard/evals": "/v2/evals/",
+  "/dashboard/chat": "/v2/chat/",
+  "/dashboard/translator": "/v2/translator/",
+  "/dashboard/console-log": "/v2/console-log/",
+  "/dashboard/cli-tools": "/v2/cli-tools/",
+  "/dashboard/free-pool": "/v2/free-pool/",
+  "/dashboard/gamifikasi": "/v2/gamifikasi/",
+  "/dashboard/skills": "/v2/skills/",
+  "/dashboard/mitm": "/v2/mitm/",
+  "/dashboard/proxy-pools": "/v2/proxy-pools/",
+  "/dashboard/pxpipe": "/v2/pxpipe/",
+  "/dashboard/token-saver": "/v2/token-saver/",
 };
 
 export function v2Href(item) {

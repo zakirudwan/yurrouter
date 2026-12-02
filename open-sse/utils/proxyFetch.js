@@ -39,7 +39,14 @@ export function isStaleSocketError(error) {
 // Agents below come from the same copy — dispatcher options are only guaranteed
 // to match within one undici version.
 let undiciFetch = null;
+let rawFetchOverride = null;
+// Test seam: rawFetch bypasses globalThis.fetch (undici directly), so tests
+// cannot stub the transport via global fetch. Pass null to restore.
+export function setRawFetchForTests(fn) {
+  rawFetchOverride = fn;
+}
 async function rawFetch(url, options) {
+  if (rawFetchOverride) return rawFetchOverride(url, options);
   undiciFetch ??= (await import("undici")).fetch;
   return undiciFetch(url, options);
 }

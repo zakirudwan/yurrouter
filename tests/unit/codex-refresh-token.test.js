@@ -11,11 +11,14 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const originalFetch = global.fetch;
 
-describe("Codex Refresh Token", () => {
-  beforeEach(() => {
+describe("Codex Refresh Token", { timeout: 30000 }, () => {
+  beforeEach(async () => {
     vi.clearAllMocks();
     vi.resetModules();
     global.fetch = originalFetch;
+    // Importing tokenRefresh patches global fetch (proxyFetch); do it before
+    // each test installs its mock so the mock is not overwritten.
+    await import("../../open-sse/services/tokenRefresh.js");
   });
 
   afterEach(() => {

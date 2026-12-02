@@ -53,7 +53,14 @@ export function filterToOpenAIFormat(body, opts = {}) {
       if (filteredContent.length === 0) {
         filteredContent.push({ type: OPENAI_BLOCK.TEXT, text: "" });
       }
-      
+
+      // Text-only arrays flatten to a plain string (string-safe for
+      // providers that reject array content); cache-marked blocks stay.
+      const textOnly = filteredContent.every((b) => b.type === OPENAI_BLOCK.TEXT);
+      if (textOnly && !(keepCache && filteredContent.some((b) => b.cache_control))) {
+        return { ...msg, content: filteredContent.map((b) => b.text).join("\n") };
+      }
+
       return { ...msg, content: filteredContent };
     }
     

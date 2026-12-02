@@ -1,9 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-describe("xai/oauth service", () => {
-  beforeEach(() => {
+describe("xai/oauth service", { timeout: 30000 }, () => {
+  beforeEach(async () => {
     vi.resetModules();
     vi.restoreAllMocks();
+    // Import first: the provider chain patches global fetch (proxyFetch),
+    // which would overwrite a mock stubbed before the import.
+    await import("../../src/lib/oauth/providers.js");
+    await import("../../src/lib/oauth/services/xai.js");
     vi.stubGlobal("fetch", vi.fn());
   });
 

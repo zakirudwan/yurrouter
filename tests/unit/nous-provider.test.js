@@ -88,9 +88,11 @@ describe("Nous Research provider", () => {
   });
 
   it("resolves the provider's public names without alias collisions", () => {
-    for (const alias of ["nous", "nous-portal", "nous-research", "ns"]) {
+    for (const alias of ["nous", "nous-portal", "ns"]) {
       expect(resolveProviderAlias(alias)).toBe("nous");
     }
+    // nous-research is its own provider id (OmniRoute port), not a nous alias.
+    expect(resolveProviderAlias("nous-research")).toBe("nous-research");
     expect(resolveProviderAlias("nousresearch")).toBe("nousresearch");
     expect(parseModel("nous/poolside/laguna-s-2.1:free")).toMatchObject({
       provider: "nous",

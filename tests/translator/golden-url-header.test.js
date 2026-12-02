@@ -45,6 +45,10 @@ function sanitize(headers) {
       ? v.replace(/Bearer .+/, "Bearer <TOK>")
           .replace(/sk-test-APIKEY|tok-test-ACCESS/g, "<CRED>")
           .replace(/kimi-\d{10,}/g, "kimi-<TS>")
+          // App/node versions change every release — mask so the golden
+          // only breaks on real header changes, not version bumps.
+          .replace(/YurRouter\/\d+\.\d+\.\d+/g, "YurRouter/<VER>")
+          .replace(/^v?\d+\.\d+\.\d+$/, "<VER>")
       : v;
   }
   return out;

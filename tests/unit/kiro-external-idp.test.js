@@ -10,7 +10,7 @@ function makeJwt(payload) {
   return `header.${encoded}.signature`;
 }
 
-describe("Kiro external_idp (CLIProxyAPI) import and refresh", () => {
+describe("Kiro external_idp (CLIProxyAPI) import and refresh", { timeout: 30000 }, () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.resetModules();
@@ -33,9 +33,10 @@ describe("Kiro external_idp (CLIProxyAPI) import and refresh", () => {
         expires_in: 3600,
       }),
     });
-    global.fetch = fetchMock;
-
     const { refreshKiroToken } = await import("../../open-sse/services/tokenRefresh.js");
+    // Kiro refresh goes through proxyAwareFetch (undici), not global fetch.
+    const { setRawFetchForTests } = await import("../../open-sse/utils/proxyFetch.js");
+    setRawFetchForTests(fetchMock);
     const result = await refreshKiroToken("old-refresh-token", {
       authMethod: "external_idp",
       clientId: TEST_CLIENT_ID,

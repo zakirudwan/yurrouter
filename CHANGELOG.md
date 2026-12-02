@@ -1,3 +1,8 @@
+# v1.4.0 (2026-12-02)
+
+- Svelte /v2 parity: 17 halaman baru (combos, quota, traffic, evals, chat+basic-chat, translator, console-log, cli-tools, free-pool, gamifikasi, profile, skills, mitm, proxy-pools, pxpipe, token-saver, pricing) + nav terhubung.
+- Test drift: 58 gagal -> 8 gagal (6.473 lolos); fix bug usageRepo hash kunci API, alias nous, translator collapse, cursor dynamic import, proxyFetch seam.
+
 # v1.3.1 (2026-12-02)
 
 ## Fixes

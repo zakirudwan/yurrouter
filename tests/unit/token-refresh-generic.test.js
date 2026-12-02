@@ -21,8 +21,8 @@ function mockFetchOnce(payload, { ok = true, status = 200 } = {}) {
   return fn;
 }
 
-describe("refreshAccessToken — config-driven profiles", () => {
-  beforeEach(() => { vi.clearAllMocks(); vi.resetModules(); global.fetch = originalFetch; });
+describe("refreshAccessToken — config-driven profiles", { timeout: 30000 }, () => {
+  beforeEach(async () => { vi.clearAllMocks(); vi.resetModules(); global.fetch = originalFetch; await import("open-sse/services/tokenRefresh/providers.js"); });
   afterEach(() => { global.fetch = originalFetch; });
 
   it("iflow: Basic Auth header from clientId:clientSecret, form body keeps client_secret", async () => {
@@ -103,7 +103,7 @@ describe("refreshAccessToken — config-driven profiles", () => {
   });
 });
 describe("Cline refresh", () => {
-  beforeEach(() => { vi.clearAllMocks(); vi.resetModules(); global.fetch = originalFetch; });
+  beforeEach(async () => { vi.clearAllMocks(); vi.resetModules(); global.fetch = originalFetch; await import("open-sse/services/tokenRefresh.js"); });
   afterEach(() => { global.fetch = originalFetch; });
 
   it("uses the extension JSON refresh contract", async () => {

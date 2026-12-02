@@ -14,7 +14,7 @@ const nous = {
   priority: 65,
   hasFree: true,
   alias: "nous",
-  aliases: ["nous-portal", "nous-research", "ns"],
+  aliases: ["nous-portal", "ns"],
   uiAlias: "nous",
   display: {
     name: "Nous Research",

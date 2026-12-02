@@ -28,6 +28,23 @@
     "/v2/routing/": "/dashboard/routing",
     "/v2/security-log/": "/dashboard/security-log",
     "/v2/settings/": "/dashboard/profile",
+    "/v2/combos/": "/dashboard/combos",
+    "/v2/quota/": "/dashboard/quota",
+    "/v2/traffic/": "/dashboard/traffic",
+    "/v2/evals/": "/dashboard/evals",
+    "/v2/chat/": "/dashboard/chat",
+    "/v2/translator/": "/dashboard/translator",
+    "/v2/console-log/": "/dashboard/console-log",
+    "/v2/cli-tools/": "/dashboard/cli-tools",
+    "/v2/free-pool/": "/dashboard/free-pool",
+    "/v2/gamifikasi/": "/dashboard/gamifikasi",
+    "/v2/skills/": "/dashboard/skills",
+    "/v2/mitm/": "/dashboard/mitm",
+    "/v2/proxy-pools/": "/dashboard/proxy-pools",
+    "/v2/pxpipe/": "/dashboard/pxpipe",
+    "/v2/token-saver/": "/dashboard/token-saver",
+    "/v2/profile/": "/dashboard/profile",
+    "/v2/pricing/": "/dashboard/pricing",
   };
 
   onMount(() => {

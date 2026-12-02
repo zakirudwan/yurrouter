@@ -6,9 +6,12 @@ export function stripAnthropicBillingHeader(text) {
   return text.replace(/^x-anthropic-billing-header:[^\n]*(?:\r?\n)?/i, "");
 }
 
-// Collapse an OpenAI content-part array: a lone text part becomes a plain string,
-// otherwise the array is returned as-is. Cache-aware targets retain marked blocks.
+// Collapse an OpenAI content-part array: text-only parts become a plain string
+// (some OpenAI-compatible providers reject array content), otherwise the array
+// is returned as-is. Cache-aware targets retain marked blocks.
 export function collapseTextParts(parts, opts = {}) {
-  return parts.length === 1 && parts[0].type === OPENAI_BLOCK.TEXT
-    && !(opts.preserveCacheControl && parts[0].cache_control) ? parts[0].text : parts;
+  const textOnly = parts.length > 0 && parts.every((p) => p.type === OPENAI_BLOCK.TEXT);
+  if (!textOnly) return parts;
+  if (opts.preserveCacheControl && parts.some((p) => p.cache_control)) return parts;
+  return parts.map((p) => p.text).join("\n");
 }

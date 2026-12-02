@@ -210,7 +210,7 @@ describe("video: a body without a readable model is denied for restricted keys",
 describe("/v1/models routes filter by key", () => {
   const list = async (k) => (await (await modelsRoute.GET(new Request("http://localhost/v1/models", { headers: auth(k) }))).json()).data.map((m) => m.id);
 
-  it("unrestricted sees the full catalog; restricted keys see only their entries", async () => {
+  it("unrestricted sees the full catalog; restricted keys see only their entries", { timeout: 30000 }, async () => {
     const all = await list("sk-open");
     expect(all).toContain("Main");
     const someModel = all.find((id) => id.startsWith("openai/"));

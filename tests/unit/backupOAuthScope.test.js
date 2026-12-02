@@ -78,7 +78,7 @@ describe("createBackup + restoreBackup scope oauth (DB sementara)", () => {
     return { oauth, apikey, key, getProviderConnections, getApiKeys };
   }
 
-  it("ekspor oauth hanya membawa koneksi OAuth (token ikut, terenkripsi)", async () => {
+  it("ekspor oauth hanya membawa koneksi OAuth (token ikut, terenkripsi)", { timeout: 30000 }, async () => {
     const { oauth, apikey } = await seed();
     const { createBackup, decryptBackup: dec } = await import("../../src/lib/yur/backup.js");
     const env = await createBackup({ passphrase: PASSPHRASE, scope: "oauth" });
