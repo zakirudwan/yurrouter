@@ -1,5 +1,6 @@
 "use client";
 
+import CompactSelect from "@/shared/components/CompactSelect";
 import { useState, useEffect, useCallback } from "react";
 import Card from "@/shared/components/Card";
 import Button from "@/shared/components/Button";
@@ -188,7 +189,7 @@ export default function RequestDetailsTab() {
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <div className="flex min-w-0 flex-col gap-2">
             <label htmlFor="provider-filter" className="text-sm font-medium text-text-main">Provider</label>
-            <select
+            <CompactSelect
               id="provider-filter"
               value={filters.provider}
               onChange={(e) => setFilters({ ...filters, provider: e.target.value })}
@@ -205,7 +206,7 @@ export default function RequestDetailsTab() {
                   {provider.name}
                 </option>
               ))}
-            </select>
+            </CompactSelect>
           </div>
           
           <div className="flex min-w-0 flex-col gap-2">

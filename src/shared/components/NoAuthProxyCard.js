@@ -1,5 +1,6 @@
 "use client";
 
+import CompactSelect from "@/shared/components/CompactSelect";
 import { useCallback, useEffect, useState } from "react";
 import PropTypes from "prop-types";
 import Card from "./Card";
@@ -103,7 +104,7 @@ export default function NoAuthProxyCard({ providerId }) {
 
       <div className="flex flex-col gap-2 mt-4">
         <label className="text-sm font-medium text-text-main">Rotation Strategy</label>
-        <select
+        <CompactSelect
           value={rotateStrategy}
           onChange={(e) => handleStrategyChange(e.target.value)}
           disabled={saving}
@@ -114,7 +115,7 @@ export default function NoAuthProxyCard({ providerId }) {
               {s.label}
             </option>
           ))}
-        </select>
+        </CompactSelect>
         <p className="text-xs text-text-muted">
           {!canRotate
             ? `Need at least 2 active proxy pools for rotation.`

@@ -1,5 +1,6 @@
 "use client";
 
+import CompactSelect from "@/shared/components/CompactSelect";
 import { useState, useEffect, useRef } from "react";
 import { Card, Button, Toggle, Input } from "@/shared/components";
 import Modal, { ConfirmModal } from "@/shared/components/Modal";
@@ -1702,7 +1703,7 @@ export default function ProfilePage() {
                   How requests are spread across accounts of the same provider
                 </p>
               </div>
-              <select
+              <CompactSelect
                 value={settings.fallbackStrategy || "fill-first"}
                 onChange={(e) => updateFallbackStrategy(e.target.value)}
                 disabled={loading}
@@ -1711,7 +1712,7 @@ export default function ProfilePage() {
                 <option value="fill-first">Fill first (priority order)</option>
                 <option value="round-robin">Round robin</option>
                 <option value="least-used">Least used</option>
-              </select>
+              </CompactSelect>
             </div>
 
             {/* Sticky Round Robin Limit */}

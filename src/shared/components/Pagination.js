@@ -1,5 +1,6 @@
 "use client";
 
+import CompactSelect from "@/shared/components/CompactSelect";
 import { cn } from "@/shared/utils/cn";
 import Button from "./Button";
 
@@ -55,7 +56,7 @@ export default function Pagination({
         {onPageSizeChange && (
           <div className="flex items-center gap-2">
             <span className="text-sm text-text-muted">Rows:</span>
-            <select
+            <CompactSelect
               value={pageSize}
               onChange={(e) => onPageSizeChange(Number(e.target.value))}
               className={cn(
@@ -70,7 +71,7 @@ export default function Pagination({
                   {size}
                 </option>
               ))}
-            </select>
+            </CompactSelect>
           </div>
         )}
 

@@ -381,7 +381,7 @@ export async function buildTierGroups({
     let orderedEntries = sortCheapestFirst(usable);
     const smartStrategy = cfg.smartStrategy || "smart-ladder";
     if (["cost-optimized", "least-used", "headroom"].includes(smartStrategy)) {
-      const stratEnabled = cfg.strategiesEnabled?.[smartStrategy] === true;
+      const stratEnabled = cfg.strategiesEnabled?.[smartStrategy] !== false;
       if (stratEnabled) {
         try {
           const { sortTierModelsByStrategy } = await import("./strategies.js");

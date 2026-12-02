@@ -1,5 +1,6 @@
 "use client";
 
+import CompactSelect from "@/shared/components/CompactSelect";
 import { useState, useEffect, useMemo, useCallback } from "react";
 import PropTypes from "prop-types";
 import Card from "@/shared/components/Card";
@@ -741,7 +742,7 @@ export default function ProvidersPage() {
       />
 
       <div className="flex items-center justify-end">
-        <select
+        <CompactSelect
           value={statusFilter}
           onChange={(e) => setStatusFilter(e.target.value)}
           className="h-8 rounded-lg border border-black/10 bg-black/[0.02] px-2 text-xs text-text-primary outline-none transition-colors hover:bg-black/5 dark:border-white/10 dark:bg-white/[0.03] dark:hover:bg-white/10"
@@ -752,7 +753,7 @@ export default function ProvidersPage() {
               {option.label}
             </option>
           ))}
-        </select>
+        </CompactSelect>
       </div>
 
       {!hasAnyResult && (

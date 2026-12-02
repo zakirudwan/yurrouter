@@ -5,6 +5,7 @@
 // pilih 2-3 model, satu prompt dijawab berdampingan.
 "use client";
 
+import CompactSelect from "@/shared/components/CompactSelect";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Badge, Button, Card, Input, ModelPicker, AccountPicker, Select } from "@/shared/components";
 import { useProviderModels } from "@/shared/hooks/useProviderModels";
@@ -270,7 +271,7 @@ export default function ChatPageClient() {
 
       <div className="flex flex-wrap items-center gap-2">
         <Button variant="secondary" size="sm" icon="add" onClick={newChat} className="min-h-11">Chat baru</Button>
-        <select
+        <CompactSelect
           value={activeSessionId}
           onChange={(e) => (e.target.value ? openSession(e.target.value) : newChat())}
           className="min-h-11 rounded-[10px] border border-transparent bg-surface-2 px-3 text-sm text-text-main"
@@ -280,7 +281,7 @@ export default function ChatPageClient() {
           {sessions.map((s) => (
             <option key={s.id} value={s.id}>{s.title || "Percakapan"} ({s.messageCount || 0} pesan)</option>
           ))}
-        </select>
+        </CompactSelect>
         {activeModel ? <Badge variant="primary">{activeModel.providerId} / {activeModel.name}</Badge> : null}
       </div>
 

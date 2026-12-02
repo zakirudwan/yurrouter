@@ -1,5 +1,6 @@
 "use client";
 
+import CompactSelect from "@/shared/components/CompactSelect";
 import { useState, useEffect } from "react";
 import { Card } from "@/shared/components";
 import { getProviderAlias } from "@/shared/constants/providers";
@@ -129,7 +130,7 @@ export function SttExampleCard({ providerId }) {
         {/* Model */}
         {sttModels.length > 0 ? (
           <Row label="Model">
-            <select
+            <CompactSelect
               value={selectedModel}
               onChange={(e) => setSelectedModel(e.target.value)}
               className="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary"
@@ -137,7 +138,7 @@ export function SttExampleCard({ providerId }) {
               {sttModels.map((m) => (
                 <option key={m.id} value={m.id}>{m.name || m.id}</option>
               ))}
-            </select>
+            </CompactSelect>
           </Row>
         ) : (
           <Row label="Model">
@@ -238,20 +239,20 @@ export function SttExampleCard({ providerId }) {
         {/* Response format (if model supports) */}
         {allowedParams.includes("response_format") && (
           <Row label="Response Format">
-            <select
+            <CompactSelect
               value={responseFormat}
               onChange={(e) => setResponseFormat(e.target.value)}
               className="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary"
             >
               {responseFormats.map((format) => <option key={format} value={format}>{format}</option>)}
-            </select>
+            </CompactSelect>
           </Row>
         )}
 
         {/* Scribe-style extras — shown only when the model declares the param */}
         {allowedParams.includes("timestamps_granularity") && (
           <Row label="Timestamps">
-            <select
+            <CompactSelect
               value={granularity}
               onChange={(e) => setGranularity(e.target.value)}
               className="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary"
@@ -260,7 +261,7 @@ export function SttExampleCard({ providerId }) {
               <option value="word">word</option>
               <option value="character">character</option>
               <option value="none">none</option>
-            </select>
+            </CompactSelect>
           </Row>
         )}
 

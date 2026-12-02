@@ -1,5 +1,6 @@
 "use client";
 
+import CompactSelect from "@/shared/components/CompactSelect";
 import { useState, useEffect } from "react";
 import { Card } from "@/shared/components";
 import { AI_PROVIDERS, getProviderAlias } from "@/shared/constants/providers";
@@ -389,7 +390,7 @@ export function TtsExampleCard({ providerId }) {
           )}
           {providerId !== "selfhosted-tts" && config.hasModelSelector && (config.modelKey || getModelsByProviderId(providerId).some(m => getModelKind(m) === "tts")) && (
             <Row label="Model">
-              <select
+              <CompactSelect
                 value={selectedModel}
                 onChange={(e) => setSelectedModel(e.target.value)}
                 className="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary"
@@ -401,14 +402,14 @@ export function TtsExampleCard({ providerId }) {
                     <option key={m.id} value={m.id}>{m.name || m.id}</option>
                   ));
                 })()}
-              </select>
+              </CompactSelect>
             </Row>
           )}
 
           {/* Language hint dropdown (Gemini, Xiaomi MiMo) — sends body.language to guide pronunciation */}
           {config.hasLanguageHint && (
             <Row label="Language">
-              <select
+              <CompactSelect
                 value={languageHint}
                 onChange={(e) => setLanguageHint(e.target.value)}
                 className="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary"
@@ -419,7 +420,7 @@ export function TtsExampleCard({ providerId }) {
                     ? <option key={l} value={l}>{l}</option>
                     : <option key={l.id} value={l.name}>{l.name}</option>
                 )}
-              </select>
+              </CompactSelect>
             </Row>
           )}
 
@@ -510,7 +511,7 @@ export function TtsExampleCard({ providerId }) {
           {/* Google TTS: Language dropdown */}
           {config.hasLanguageDropdown && (
             <Row label="Language">
-              <select
+              <CompactSelect
                 value={selectedVoice}
                 onChange={(e) => {
                   const m = getModelsByProviderId(providerId).filter((m) => getModelKind(m) === "tts").find((m) => m.id === e.target.value);
@@ -522,7 +523,7 @@ export function TtsExampleCard({ providerId }) {
                 {getModelsByProviderId(providerId).filter((m) => getModelKind(m) === "tts").map((m) => (
                   <option key={m.id} value={m.id}>{m.name || m.id}</option>
                 ))}
-              </select>
+              </CompactSelect>
             </Row>
           )}
 
@@ -572,7 +573,7 @@ export function TtsExampleCard({ providerId }) {
 
           {/* Output Format */}
           <Row label="Output Format">
-            <select
+            <CompactSelect
               value={responseFormat}
               onChange={(e) => setResponseFormat(e.target.value)}
               className="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary"
@@ -580,7 +581,7 @@ export function TtsExampleCard({ providerId }) {
               {formatOptions.map((opt) => (
                 <option key={opt.value} value={opt.value}>{opt.label}</option>
               ))}
-            </select>
+            </CompactSelect>
           </Row>
 
           {/* Curl + Run */}

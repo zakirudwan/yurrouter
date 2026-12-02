@@ -1,5 +1,6 @@
 "use client";
 
+import CompactSelect from "@/shared/components/CompactSelect";
 import { useState, useEffect } from "react";
 import { Card } from "@/shared/components";
 import { AI_PROVIDERS, MEDIA_PROVIDER_KINDS, getProviderAlias, resolveProviderId } from "@/shared/constants/providers";
@@ -274,7 +275,7 @@ export function GenericExampleCard({ providerId, kind }) {
         {/* Model selector — dropdown if presets exist, else manual input for media kinds */}
         {kindModels.length > 0 ? (
           <Row label="Model">
-            <select
+            <CompactSelect
               value={selectedModel}
               onChange={(e) => setSelectedModel(e.target.value)}
               className="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary"
@@ -282,7 +283,7 @@ export function GenericExampleCard({ providerId, kind }) {
               {kindModels.map((m) => (
                 <option key={m.id} value={m.id}>{m.name || m.id}</option>
               ))}
-            </select>
+            </CompactSelect>
           </Row>
         ) : allowManualModel ? (
           <Row label="Model">
@@ -326,7 +327,7 @@ export function GenericExampleCard({ providerId, kind }) {
         {/* Connection picker - only show when 2+ connections (or any with email) */}
         {connections.length > 0 && (
           <Row label="Connection">
-            <select
+            <CompactSelect
               value={pinnedConnectionId}
               onChange={(e) => setPinnedConnectionId(e.target.value)}
               className="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary"
@@ -341,7 +342,7 @@ export function GenericExampleCard({ providerId, kind }) {
                   </option>
                 );
               })}
-            </select>
+            </CompactSelect>
           </Row>
         )}
 
@@ -466,7 +467,7 @@ export function GenericExampleCard({ providerId, kind }) {
           .map((f) => (
           <Row key={f.key} label={f.label}>
             {f.type === "select" ? (
-              <select
+              <CompactSelect
                 value={effectiveExtraValues[f.key] ?? ""}
                 onChange={(e) => setExtraValues((s) => ({ ...s, [f.key]: e.target.value }))}
                 className="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary"
@@ -474,7 +475,7 @@ export function GenericExampleCard({ providerId, kind }) {
                 {(f.options || []).map((opt) => (
                   <option key={opt} value={opt}>{opt === "" ? "(default)" : opt}</option>
                 ))}
-              </select>
+              </CompactSelect>
             ) : f.type === "text" ? (
               <input
                 type="text"
@@ -535,14 +536,14 @@ export function GenericExampleCard({ providerId, kind }) {
         {/* Output Format toggle (image only) — last */}
         {kind === "image" && (
           <Row label="Output Format">
-            <select
+            <CompactSelect
               value={imageOutputFormat}
               onChange={(e) => setImageOutputFormat(e.target.value)}
               className="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary"
             >
               <option value="json">JSON (Base64)</option>
               <option value="binary">Binary File</option>
-            </select>
+            </CompactSelect>
           </Row>
         )}
 

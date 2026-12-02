@@ -1,5 +1,6 @@
 "use client";
 
+import CompactSelect from "@/shared/components/CompactSelect";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { getStatusVariant as getConnectionStatusVariant } from "@/shared/utils/connectionStatus";
 import PropTypes from "prop-types";
@@ -406,7 +407,7 @@ export default function ConnectionsCard({ providerId, isOAuth, loginProviderId =
           <h2 className="text-lg font-semibold">Connections</h2>
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs text-text-muted font-medium">Rotation</span>
-            <select
+            <CompactSelect
               value={providerStrategy || ""}
               onChange={(e) => {
                 const strategy = e.target.value || null;
@@ -419,7 +420,7 @@ export default function ConnectionsCard({ providerId, isOAuth, loginProviderId =
               <option value="">Use global</option>
               <option value="round-robin">Round robin</option>
               <option value="least-used">Least used</option>
-            </select>
+            </CompactSelect>
             {providerStrategy === "round-robin" && (
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="text-xs text-text-muted">Sticky:</span>

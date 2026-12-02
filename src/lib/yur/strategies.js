@@ -3,8 +3,9 @@
 // Dulu strategi adalah string lepas di 3 tempat (combo settings, smart
 // hardcode, colorful). Registry ini satu-satunya sumber kebenaran:
 // tiap strategi punya id, label, deskripsi, di mana ia berlaku
-// (combo / smart), data apa yang ia butuhkan, dan flag default-off-nya
-// (routing:config → strategiesEnabled). Strategi lama (fallback,
+// (combo / smart), data apa yang ia butuhkan, dan flag kill-switch-nya
+// (routing:config → strategiesEnabled, aktif secara bawaan; pilihan
+// eksplisit per combo tidak digerbang flag). Strategi lama (fallback,
 // round-robin, smart, fusion, smart-ladder) tetap jalan seperti dulu
 // dan TIDAK masuk flag.
 //
@@ -89,7 +90,10 @@ export function isStrategyEnabled(id, config) {
   const def = getStrategyDef(id);
   if (!def) return false;
   if (!NEW_STRATEGY_IDS.has(id)) return true; // strategi lama selalu aktif
-  return config?.strategiesEnabled?.[def.flag] === true;
+  // Aktif secara bawaan: hanya penonaktifan eksplisit (false) yang
+  // mematikan jalur auto/smart. Pilihan eksplisit per combo tidak
+  // digerbang flag sama sekali (pickRoutingStrategy source "combo").
+  return config?.strategiesEnabled?.[def.flag] !== false;
 }
 
 // ─── excludedFromAuto ───────────────────────────────────────────────────
@@ -358,7 +362,10 @@ export async function pickRoutingStrategy(strategyId, models, { source = "combo"
   const def = getStrategyDef(strategyId);
   if (!def || !NEW_STRATEGY_IDS.has(strategyId)) return null;
   const cfg = config || (await getRoutingConfig());
-  if (!isStrategyEnabled(strategyId, cfg)) {
+  // Combo = pilihan eksplisit pemilik (sistem OmniRoute): strategi yang
+  // dipilih di combo langsung jalan. Flag Routing hanya kill-switch
+  // untuk pemilihan otomatis (source "auto").
+  if (source !== "combo" && !isStrategyEnabled(strategyId, cfg)) {
     return { strategy: strategyId, ordered: [...models], reasons: [`strategi ${strategyId} nonaktif — pakai urutan combo apa adanya`], alternatives: [], disabled: true };
   }
   const ctx = await loadStrategyContext(models);

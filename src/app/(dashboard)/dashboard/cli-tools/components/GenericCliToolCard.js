@@ -1,5 +1,6 @@
 "use client";
 
+import CompactSelect from "@/shared/components/CompactSelect";
 import { useState, useEffect } from "react";
 import { Card, Button, ModelSelectModal, ManualConfigModal } from "@/shared/components";
 import Image from "next/image";
@@ -630,7 +631,7 @@ export default function GenericCliToolCard({
                                 className="flex w-full flex-wrap items-center gap-1.5 rounded border border-border bg-bg-secondary px-2 py-1 text-xs text-text-main"
                               >
                                 <span className="min-w-0 flex-1 basis-40 truncate">{modelId}</span>
-                                <select
+                                <CompactSelect
                                   value={caps.contextWindow}
                                   onChange={(e) => setModelCap(modelId, "contextWindow", e.target.value)}
                                   title="Context window"
@@ -639,8 +640,8 @@ export default function GenericCliToolCard({
                                   {capOptions(PI_CONTEXT_WINDOWS, caps.contextWindow).map((n) => (
                                     <option key={n} value={n}>{formatTokens(n)} ctx</option>
                                   ))}
-                                </select>
-                                <select
+                                </CompactSelect>
+                                <CompactSelect
                                   value={caps.maxTokens}
                                   onChange={(e) => setModelCap(modelId, "maxTokens", e.target.value)}
                                   title="Max output tokens"
@@ -649,8 +650,8 @@ export default function GenericCliToolCard({
                                   {capOptions(PI_MAX_TOKENS, caps.maxTokens).map((n) => (
                                     <option key={n} value={n}>{formatTokens(n)} out</option>
                                   ))}
-                                </select>
-                                <select
+                                </CompactSelect>
+                                <CompactSelect
                                   value={piInputHasImage(caps) ? "text+image" : "text"}
                                   onChange={(e) => setModelInput(modelId, e.target.value)}
                                   title="Model input"
@@ -658,8 +659,8 @@ export default function GenericCliToolCard({
                                 >
                                   <option value="text">Text</option>
                                   <option value="text+image">Text+Vision</option>
-                                </select>
-                                <select
+                                </CompactSelect>
+                                <CompactSelect
                                   value={caps.reasoning ? "on" : "off"}
                                   onChange={(e) => setModelReasoning(modelId, e.target.value === "on")}
                                   title="Thinking support"
@@ -667,7 +668,7 @@ export default function GenericCliToolCard({
                                 >
                                   <option value="off">No thinking</option>
                                   <option value="on">Thinking</option>
-                                </select>
+                                </CompactSelect>
                                 <button
                                   type="button"
                                   onClick={() => handleRemoveModel(modelId)}

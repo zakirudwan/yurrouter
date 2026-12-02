@@ -1,5 +1,6 @@
 "use client";
 
+import CompactSelect from "@/shared/components/CompactSelect";
 // Fase C (item 28+30) — aturan routing per kunci API: grup, templat, dan
 // aturan key sendiri. Templat = kumpulan aturan yang dipakai banyak key;
 // aturan key MEMPERSempit templat (irisan untuk allow-list, min untuk
@@ -122,7 +123,7 @@ export default function KeyRoutingRules({ apiKey, templates, onTemplatesChange, 
         </label>
         <label className="text-xs text-text-muted">
           Templat
-          <select
+          <CompactSelect
             value={apiKey.keyTemplate || ""}
             onChange={(e) => save({ keyTemplate: e.target.value || null })}
             className="ml-1 rounded border border-black/10 dark:border-white/10 bg-transparent px-1.5 py-0.5 text-xs text-text-main"
@@ -131,7 +132,7 @@ export default function KeyRoutingRules({ apiKey, templates, onTemplatesChange, 
             {(templates || []).map((t) => (
               <option key={t.id} value={t.name}>{t.name}</option>
             ))}
-          </select>
+          </CompactSelect>
         </label>
         {hasRules && (
           <button onClick={clearRules} disabled={busy} className="rounded-xl border border-dashed border-black/10 px-2 py-0.5 text-xs font-medium text-red-500 hover:border-red-400 dark:border-white/10">
@@ -194,14 +195,14 @@ export default function KeyRoutingRules({ apiKey, templates, onTemplatesChange, 
         </label>
         <label className="text-xs text-text-muted">
           Default tingkat
-          <select
+          <CompactSelect
             value={rules.defaultTier || ""}
             onChange={(e) => saveRules({ defaultTier: e.target.value || null })}
             className="ml-1 rounded border border-black/10 dark:border-white/10 bg-transparent px-1.5 py-0.5 text-xs text-text-main"
           >
             <option value="">— tidak ada —</option>
             {TIERS.map((t) => (<option key={t} value={t}>{t}</option>))}
-          </select>
+          </CompactSelect>
         </label>
       </div>
       <p className="mt-1 text-[11px] text-text-muted">

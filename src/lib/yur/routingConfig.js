@@ -103,18 +103,19 @@ export const DEFAULT_CONFIG = {
   // Namespace promosi otomatis (dipisah dari powerOverrides manual).
   powerOverridesAuto: {},
   // ── YurRouter Fase C (item 24) — registry strategi routing ──────────
-  // Tiap strategi baru default MATI (flag per strategi) — pemilik
-  // menyalakan dari dashboard Routing. Strategi lama (fallback,
-  // round-robin, smart, fusion, smart-ladder) selalu aktif.
+  // Strategi combo aktif secara bawaan (seperti OmniRoute: memilih
+  // strategi di combo langsung memakainya, tanpa flag di tempat lain).
+  // Flag di Routing hanya kill-switch jalur auto/smart; pilihan
+  // eksplisit per combo selalu jalan (lihat strategies.js).
   strategiesEnabled: {
-    p2c: false,
-    "least-used": false,
-    "cost-optimized": false,
-    "reset-aware": false,
-    "expiry-first": false,
-    headroom: false,
-    "quota-weighted": false,
-    "quota-share": false,
+    p2c: true,
+    "least-used": true,
+    "cost-optimized": true,
+    "reset-aware": true,
+    "expiry-first": true,
+    headroom: true,
+    "quota-weighted": true,
+    "quota-share": true,
   },
   // Strategi yang dipakai jalur auto/smart di DALAM tiap tingkat tangga
   // (buildTierGroups). Hanya smart-ladder (default), cost-optimized,

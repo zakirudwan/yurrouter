@@ -1,5 +1,6 @@
 "use client";
 
+import CompactSelect from "@/shared/components/CompactSelect";
 import { useCallback, useEffect, useMemo, useState, useRef } from "react";
 import { Badge, Button, Card, CardSkeleton, Input, Modal, Toggle, ConfirmModal } from "@/shared/components";
 import { useNotificationStore } from "@/store/notificationStore";
@@ -706,7 +707,7 @@ export default function ProxyPoolsPage() {
         <div className="mb-4 flex flex-wrap items-center gap-2">
           <label className="flex items-center gap-2 text-xs text-text-muted">
             Status
-            <select
+            <CompactSelect
               id="proxy-pool-status-filter"
               value={statusFilter}
               disabled={bulkBusy || healthChecking}
@@ -716,7 +717,7 @@ export default function ProxyPoolsPage() {
               <option value="all">All</option>
               <option value="enabled">Enabled</option>
               <option value="disabled">Disabled</option>
-            </select>
+            </CompactSelect>
           </label>
           {visiblePools.length > 0 && (
             <label className="flex items-center gap-1.5 text-xs text-text-muted cursor-pointer">

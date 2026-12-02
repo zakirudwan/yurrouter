@@ -1,5 +1,6 @@
 "use client";
 
+import CompactSelect from "@/shared/components/CompactSelect";
 import { useState, useEffect, useCallback, useRef, useMemo, Fragment } from "react";
 import { useSearchParams, useRouter, usePathname } from "next/navigation";
 import ProviderIcon from "@/shared/components/ProviderIcon";
@@ -1018,7 +1019,7 @@ export default function ProviderLimits() {
               </>
             )}
           </div>
-          <select
+          <CompactSelect
             value={accountFilter}
             onChange={(event) => {
               const nextValue = event.target.value;
@@ -1035,10 +1036,10 @@ export default function ProviderLimits() {
                 {option.label}
               </option>
             ))}
-          </select>
+          </CompactSelect>
 
           {providerFilter === "codex" && (
-            <select
+            <CompactSelect
               value={quotaSortMode}
               onChange={(event) => setQuotaSortMode(event.target.value)}
               className="h-8 rounded-lg border border-black/10 bg-black/[0.02] px-2 text-xs text-text-primary outline-none transition-colors hover:bg-black/5 dark:border-white/10 dark:bg-white/[0.03] dark:hover:bg-white/10"
@@ -1049,7 +1050,7 @@ export default function ProviderLimits() {
                   {option.label}
                 </option>
               ))}
-            </select>
+            </CompactSelect>
           )}
 
           <button
@@ -1487,7 +1488,7 @@ export default function ProviderLimits() {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs text-text-muted">{connectionsPageSummary}</span>
             <div className="flex flex-wrap items-center gap-2">
-              <select
+              <CompactSelect
                 value={isCustomPageSize ? "custom" : String(pageSize)}
                 onChange={(event) => {
                   const nextValue = event.target.value;
@@ -1508,7 +1509,7 @@ export default function ProviderLimits() {
                   </option>
                 ))}
                 <option value="custom">Custom</option>
-              </select>
+              </CompactSelect>
               <input
                 type="number"
                 min="1"

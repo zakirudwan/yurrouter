@@ -466,13 +466,13 @@ export default function RoutingPage() {
             <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12 }}>
               <b style={{ fontSize: 14 }}>Strategi routing (Fase C item 24)</b>
               <p style={{ margin: "8px 0", fontSize: 13, color: "var(--text-secondary)" }}>
-                Strategi baru default MATI — nyalakan dulu di sini, baru bisa dipilih di halaman Combo (per combo) atau sebagai strategi smart di bawah.
+                Strategi combo aktif secara bawaan dan bisa langsung dipilih di halaman Combo. Sakelar di sini hanya kill-switch jalur auto/smart.
                 Strategi lama (Fallback, Round Robin, Smart, Fusion, Smart ladder) selalu aktif. Tiap strategi yang dipakai mencatat alasan ke log keputusan.
               </p>
               <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                 {STRATEGY_META.map((s) => (
                   <label key={s.flag} style={{ display: "flex", alignItems: "flex-start", gap: 6, fontSize: 13 }}>
-                    <input type="checkbox" checked={!!(config.strategiesEnabled || {})[s.flag]} onChange={(e) => setConfig({ ...config, strategiesEnabled: { ...(config.strategiesEnabled || {}), [s.flag]: e.target.checked } })} style={{ marginTop: 2 }} />
+                    <input type="checkbox" checked={(config.strategiesEnabled || {})[s.flag] !== false} onChange={(e) => setConfig({ ...config, strategiesEnabled: { ...(config.strategiesEnabled || {}), [s.flag]: e.target.checked } })} style={{ marginTop: 2 }} />
                     <span><b>{s.label}</b> — {s.description} <span style={{ color: "var(--text-secondary)" }}>({s.appliesTo})</span></span>
                   </label>
                 ))}

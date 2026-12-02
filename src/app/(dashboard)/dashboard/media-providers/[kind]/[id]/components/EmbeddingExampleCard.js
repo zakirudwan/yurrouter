@@ -1,5 +1,6 @@
 "use client";
 
+import CompactSelect from "@/shared/components/CompactSelect";
 import { useState, useEffect } from "react";
 import { Card } from "@/shared/components";
 import { getProviderAlias, isCustomEmbeddingProvider } from "@/shared/constants/providers";
@@ -125,7 +126,7 @@ export function EmbeddingExampleCard({ providerId, customAlias }) {
               className="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary font-mono"
             />
           ) : (
-            <select
+            <CompactSelect
               value={selectedModel}
               onChange={(e) => setSelectedModel(e.target.value)}
               className="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary"
@@ -133,7 +134,7 @@ export function EmbeddingExampleCard({ providerId, customAlias }) {
               {embeddingModels.map((m) => (
                 <option key={m.id} value={m.id}>{m.name || m.id}</option>
               ))}
-            </select>
+            </CompactSelect>
           )}
         </Row>
 
@@ -196,7 +197,7 @@ export function EmbeddingExampleCard({ providerId, customAlias }) {
         {/* Input type — only for models that declare it (asymmetric embedding models) */}
         {allowedParams.includes("input_type") && (
           <Row label="Input Type">
-            <select
+            <CompactSelect
               value={inputType}
               onChange={(e) => setInputType(e.target.value)}
               className="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary"
@@ -204,7 +205,7 @@ export function EmbeddingExampleCard({ providerId, customAlias }) {
               {INPUT_TYPE_VALUES.map((v) => (
                 <option key={v} value={v}>{v}</option>
               ))}
-            </select>
+            </CompactSelect>
           </Row>
         )}
 

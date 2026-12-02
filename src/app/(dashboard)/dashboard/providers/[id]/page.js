@@ -1,5 +1,6 @@
 "use client";
 
+import CompactSelect from "@/shared/components/CompactSelect";
 // Provider detail page adapted from OmniRoute's provider-detail
 // composition (MIT License, Copyright (c) 2026 Cheaper Inference -
 // Diego Souza; see LICENSE-OMNIROUTE), wired to YurRouter systems.
@@ -2286,7 +2287,7 @@ export default function ProviderDetailPage() {
               provider always wins.
             </p>
           </div>
-          <select
+          <CompactSelect
             aria-label="Retry delay"
             value={retryDelaySec}
             onChange={(e) => handleRetryDelayChange(e.target.value)}
@@ -2301,7 +2302,7 @@ export default function ProviderDetailPage() {
                   {seconds % 3600 === 0 ? `${seconds / 3600}h` : seconds % 60 === 0 ? `${seconds / 60}m` : `${seconds}s`}
                 </option>
               ))}
-          </select>
+          </CompactSelect>
         </div>
       </Card>
 
@@ -2663,7 +2664,7 @@ export default function ProviderDetailPage() {
               {"Available Models"}
             </h2>
             {providerThinkingLevels && (
-              <select
+              <CompactSelect
                 value={thinkingMode}
                 onChange={(e) => handleThinkingModeChange(e.target.value)}
                 title="Appends (level) suffix to copied model names"
@@ -2672,7 +2673,7 @@ export default function ProviderDetailPage() {
                 {providerThinkingLevels.map((opt) => (
                   <option key={opt} value={opt}>{`Thinking: ${opt.charAt(0).toUpperCase() + opt.slice(1)}`}</option>
                 ))}
-              </select>
+              </CompactSelect>
             )}
           </div>
         </div>

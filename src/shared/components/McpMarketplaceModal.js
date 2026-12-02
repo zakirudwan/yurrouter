@@ -1,5 +1,6 @@
 "use client";
 
+import CompactSelect from "@/shared/components/CompactSelect";
 import { useEffect, useMemo, useState } from "react";
 import Modal from "./Modal";
 
@@ -114,7 +115,7 @@ export default function McpMarketplaceModal({ isOpen, onClose, onAdd, addedNames
             placeholder="Search by name or description..."
             className="flex-1 px-2 py-1.5 bg-surface rounded text-xs border border-border focus:outline-none focus:ring-1 focus:ring-primary/50"
           />
-          <select
+          <CompactSelect
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
             className="px-2 py-1.5 bg-surface rounded text-xs border border-border focus:outline-none focus:ring-1 focus:ring-primary/50"
@@ -122,7 +123,7 @@ export default function McpMarketplaceModal({ isOpen, onClose, onAdd, addedNames
             <option value="all">All</option>
             <option value="authless">Authless</option>
             <option value="oauth">OAuth</option>
-          </select>
+          </CompactSelect>
         </div>
 
         {error && (

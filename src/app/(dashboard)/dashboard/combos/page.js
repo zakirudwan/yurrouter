@@ -72,21 +72,20 @@ function normalizeCapEntry(entry) {
 }
 
 const STRATEGY_OPTIONS = [
-  { value: "fallback", label: "Fallback — try in order" },
-  { value: "round-robin", label: "Round Robin — rotate" },
-  { value: "smart", label: "Smart Router — System One" },
-  { value: "fusion", label: "Fusion — panel + judge" },
-  // Fase C (item 24): strategi registry — flag default-off, diaktifkan
-  // dari halaman Routing. `flag` = kunci di routing:config
-  // strategiesEnabled; opsi yang flag-nya mati di-disable di UI.
-  { value: "p2c", label: "P2C — power of two choices", flag: "p2c" },
-  { value: "least-used", label: "Least-used — paling jarang dipakai", flag: "least-used" },
-  { value: "cost-optimized", label: "Cost-optimized — paling murah", flag: "cost-optimized" },
-  { value: "reset-aware", label: "Reset-aware — sisa kuota terbanyak", flag: "reset-aware" },
-  { value: "expiry-first", label: "Expiry-first — jendela segera habis", flag: "expiry-first" },
-  { value: "headroom", label: "Headroom — p95 latensi terendah", flag: "headroom" },
-  { value: "quota-weighted", label: "Quota-weighted — sisa token terbanyak", flag: "quota-weighted" },
-  { value: "quota-share", label: "Quota-share — kuota bersama + reservasi", flag: "quota-share" },
+  { value: "fallback", label: "Fallback", description: "Coba anggota secara berurutan" },
+  { value: "round-robin", label: "Putaran Bulat", description: "Rotasi anggota tiap request" },
+  { value: "smart", label: "Smart Router", description: "System One memilih per sesi" },
+  { value: "fusion", label: "Fusi", description: "Panel paralel + juri" },
+  // Strategi registry: memilih di combo langsung mengaktifkannya
+  // (sistem OmniRoute) — tidak ada gerbang flag Routing.
+  { value: "p2c", label: "P2C", description: "Power of two choices — dua kandidat acak, yang lebih sehat menang" },
+  { value: "least-used", label: "Least-used", description: "Paling jarang dipakai 24 jam dicoba dulu" },
+  { value: "cost-optimized", label: "Cost-optimized", description: "Paling murah dicoba dulu" },
+  { value: "reset-aware", label: "Reset-aware", description: "Sisa kuota terbanyak dicoba dulu" },
+  { value: "expiry-first", label: "Expiry-first", description: "Jendela kuota yang segera habis dipakai dulu" },
+  { value: "headroom", label: "Headroom", description: "p95 latensi terendah dicoba dulu" },
+  { value: "quota-weighted", label: "Quota-weighted", description: "Sisa token terbanyak dicoba dulu" },
+  { value: "quota-share", label: "Quota-share", description: "Kuota bersama + reservasi atomik" },
 ];
 
 // Fase F (item 34): kompresi konteks per combo — "" = ikut global
@@ -130,9 +129,6 @@ export default function CombosPage() {
   const [editingCombo, setEditingCombo] = useState(null);
   const [activeProviders, setActiveProviders] = useState([]);
   const [comboStrategies, setComboStrategies] = useState({});
-  // Fase C (item 24): flag strategi baru (routing:config) — opsi yang
-  // flag-nya mati di-disable di pemilih strategi tiap combo.
-  const [strategiesEnabled, setStrategiesEnabled] = useState({});
   // Fase C (item 9): kesehatan combo (GET /api/combos/health, agregasi
   // server — tanpa N+1 dari klien).
   const [comboHealth, setComboHealth] = useState(null);
@@ -162,13 +158,7 @@ export default function CombosPage() {
   const healthByName = Object.fromEntries((comboHealth?.combos || []).map((c) => [c.name, c]));
   const troubledCombos = (comboHealth?.combos || []).filter((c) => c.status === "degraded" || c.status === "down");
 
-  // Fase C (item 24): opsi strategi dengan flag mati di-disable
-  // (+ label penanda supaya pemilik tahu harus mengaktifkan di Routing).
-  const strategyOptions = STRATEGY_OPTIONS.map((o) => {
-    if (!o.flag) return o;
-    const enabled = !!strategiesEnabled[o.flag];
-    return enabled ? o : { ...o, disabled: true, label: `${o.label} — nonaktif di Routing` };
-  });
+  const strategyOptions = STRATEGY_OPTIONS;
 
   // Case-insensitive search over the combo name and its model ids, so both
   // "deepseek" and "deepseek-v4.1-flash" find the right rows.
@@ -270,7 +260,6 @@ export default function CombosPage() {
       const settingsData = settingsRes.ok ? await settingsRes.json() : {};
       const routingCfgData = routingCfgRes.ok ? await routingCfgRes.json().catch(() => ({})) : {};
       const healthData = healthRes.ok ? await healthRes.json().catch(() => null) : null;
-      if (routingCfgData?.config?.strategiesEnabled) setStrategiesEnabled(routingCfgData.config.strategiesEnabled);
       if (healthData && !healthData.error) setComboHealth(healthData);
 
       // Only LLM combos here - webSearch/webFetch combos belong to media-providers/web

@@ -391,8 +391,7 @@ export async function handleChat(request, clientRawRequest = null) {
     const comboSpecificStrategy = comboStrategies[modelStr]?.fallbackStrategy;
     // Fase C (item 20): combo virtual quotaShared-* SELALU memakai
     // strategi quota-share (tidak ada setelan per-combo untuk combo
-    // virtual; flag default-off tetap dijaga di pick — bila mati,
-    // fallback ke urutan katalog + peringatan).
+    // virtual; pilihan combo eksplisit tidak digerbang flag Routing).
     const comboStrategy = modelStr.startsWith("quotaShared-")
       ? "quota-share"
       : (comboSpecificStrategy || settings.comboStrategy || "fallback");
