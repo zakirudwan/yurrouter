@@ -10,6 +10,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { Badge, Button, Card } from "@/shared/components";
+import { fmtNum, fmtLimit } from "@/lib/yur/radarFormat.js";
 
 const STATUS_META = {
   healthy: { variant: "success", label: "SEHAT" },
@@ -20,16 +21,6 @@ const STATUS_META = {
 
 function fmtPct(v) {
   return v === null || v === undefined ? "—" : `${Math.round(Number(v) * 100)}%`;
-}
-
-function fmtNum(v) {
-  if (v === null || v === undefined) return "—";
-  return Number(v).toLocaleString("id-ID");
-}
-
-function fmtLimit(v, unit) {
-  if (v === null || v === undefined) return null;
-  return `${fmtNum(v)} ${unit}`;
 }
 
 function EmptyState({ text, href, cta }) {
