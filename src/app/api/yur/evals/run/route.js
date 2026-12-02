@@ -7,10 +7,18 @@
 
 import { NextResponse } from "next/server";
 import { runEval } from "@/lib/yur/evals.js";
+import { authorizeTrafficInspector } from "@/lib/yur/trafficInspector";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(request) {
+  // H3: gate sesi penuh (MFA-aware) DI ROUTE — jangan hanya mengandalkan
+  // middleware, yang mengizinkan lewat bila requireLogin=false. Eval
+  // memicu pemakaian provider berbayar, jadi tidak boleh anonim.
+  const auth = await authorizeTrafficInspector(request);
+  if (auth.status !== 200) {
+    return NextResponse.json({ error: auth.error }, { status: auth.status });
+  }
   try {
     const body = await request.json().catch(() => ({}));
     let { provider, model } = body;

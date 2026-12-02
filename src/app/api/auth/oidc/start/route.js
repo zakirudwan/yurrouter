@@ -8,6 +8,7 @@ import {
   fetchOidcDiscovery,
   getOidcRuntimeConfig,
   getPublicOrigin,
+  validateOidcDiscovery,
 } from "@/lib/auth/oidc";
 import { shouldUseSecureCookie } from "@/lib/auth/dashboardSession";
 
@@ -19,6 +20,12 @@ export async function GET(request) {
     }
 
     const discovery = await fetchOidcDiscovery(config.issuerUrl);
+    // H2/L13: jangan bangun authorization URL dari discovery yang tidak
+    // lengkap — endpoint yang hilang akan gagal misterius di langkah berikut.
+    const missingEndpoints = validateOidcDiscovery(discovery);
+    if (missingEndpoints) {
+      throw new Error(`OIDC discovery tidak lengkap: ${missingEndpoints.join(", ")} tidak ada`);
+    }
     const state = createOidcState();
     const nonce = createOidcNonce();
     const { verifier, challenge } = createPkcePair();

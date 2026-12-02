@@ -17,9 +17,9 @@
 
 import { NextResponse } from "next/server";
 import { getUsageHistory, getRequestDetails, listRoutingDecisions } from "@/lib/db/index.js";
+import { authorizeTrafficInspector } from "@/lib/yur/trafficInspector";
 import {
   LOG_EXPORT_COLUMNS,
-  LOG_EXPORT_MAX_ROWS,
   LOG_EXPORT_PAGE_SIZE,
   exportFilename,
   exportRowToObject,
@@ -42,6 +42,11 @@ async function fetchPage(source, filters, pageSize, offset) {
       offset,
       since: filters.startDate || null,
       until: filters.endDate || null,
+      // H5 (audit 2026-12-02): filter provider/model/status sebelumnya hilang
+      // diam-diam di cabang ini — kini diteruskan ke listRoutingDecisions.
+      provider: filters.provider || null,
+      model: filters.model || null,
+      status: filters.status || null,
     });
   }
   const page = Math.floor(offset / pageSize) + 1;
@@ -50,6 +55,12 @@ async function fetchPage(source, filters, pageSize, offset) {
 }
 
 export async function GET(request) {
+  // H3: gate sesi penuh (MFA-aware) DI ROUTE — jangan hanya mengandalkan
+  // middleware, yang mengizinkan lewat bila requireLogin=false.
+  const auth = await authorizeTrafficInspector(request);
+  if (auth.status !== 200) {
+    return NextResponse.json({ error: auth.error }, { status: auth.status });
+  }
   try {
     const { searchParams } = new URL(request.url);
     const parsed = parseExportParams(searchParams);
@@ -112,7 +123,10 @@ export async function GET(request) {
         "Content-Type": format === "csv" ? "text/csv; charset=utf-8" : "application/json; charset=utf-8",
         "Content-Disposition": `attachment; filename="${exportFilename(source, format)}"`,
         "Cache-Control": "no-store",
-        "X-Export-Limit": String(LOG_EXPORT_MAX_ROWS),
+        // L2: header berisi limit AKTUAL yang dipakai export ini (dari
+        // parseExportParams — sudah dijepit ke LOG_EXPORT_MAX_ROWS), bukan
+        // selalu 10000.
+        "X-Export-Limit": String(limit),
       },
     });
   } catch (error) {

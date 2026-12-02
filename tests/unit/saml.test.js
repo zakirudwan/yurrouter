@@ -87,6 +87,17 @@ describe("SAML 2.0 Auth Engine Utilities", () => {
       ).rejects.toThrow(/InResponseTo mismatch/);
     });
 
+    it("throws error when saml_state cookie is missing (M1: never skip the check silently)", async () => {
+      const settings = { samlCert: "dummy-cert" };
+      const rawXml = Buffer.from('<Response InResponseTo="req-123"></Response>').toString("base64");
+      await expect(
+        validateSamlResponse(null, { SAMLResponse: rawXml }, "", settings)
+      ).rejects.toThrow(/saml_state/);
+      await expect(
+        validateSamlResponse(null, { SAMLResponse: rawXml }, null, settings)
+      ).rejects.toThrow(/saml_state/);
+    });
+
     it("throws error if samlCert is not configured", async () => {
       const rawXml = Buffer.from('<Response ID="123"></Response>').toString("base64");
       await expect(

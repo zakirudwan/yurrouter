@@ -11,8 +11,18 @@ export const OIDC_COOKIE_NAMES = {
 const DEFAULT_SCOPES = "openid profile email";
 const DEFAULT_LOGIN_LABEL = "Sign in with OIDC";
 
+// H2/L13: semua fetch OIDC dibatasi ±10 dtk (tanpa ini request ke IdP
+// lambat/mati menggantung handler sampai timeout platform).
+export const OIDC_FETCH_TIMEOUT_MS = 10_000;
+
 function trimTrailingSlashes(value) {
   return (value || "").trim().replace(/\/+$/, "");
+}
+
+// Samakan dua URL issuer dengan toleransi slash akhir saja — host/path
+// yang berbeda tetap dianggap berbeda (dipakai aturan secret route test).
+export function sameOidcIssuerUrl(a, b) {
+  return trimTrailingSlashes(a) === trimTrailingSlashes(b);
 }
 
 function normalizeScopes(value) {
@@ -66,7 +76,7 @@ export async function fetchOidcDiscovery(issuerUrl) {
   const discoveryUrl = `${trimTrailingSlashes(issuerUrl)}/.well-known/openid-configuration`;
   let res;
   try {
-    res = await fetch(discoveryUrl, { cache: "no-store" });
+    res = await fetch(discoveryUrl, { cache: "no-store", signal: AbortSignal.timeout(OIDC_FETCH_TIMEOUT_MS) });
   } catch (error) {
     // Jaringan/DNS/timeout — bungkus dengan konteks supaya pesan error di
     // route test/callback jelas tanpa membocorkan stack trace.
@@ -75,11 +85,21 @@ export async function fetchOidcDiscovery(issuerUrl) {
   if (!res.ok) {
     throw new Error(`Failed to load OIDC discovery document from ${discoveryUrl} (HTTP ${res.status})`);
   }
+  let discovery;
   try {
-    return await res.json();
+    discovery = await res.json();
   } catch {
     throw new Error(`OIDC discovery document from ${discoveryUrl} is not valid JSON`);
   }
+  // L13: discovery yang mengaku issuer lain = dokumen dari IdP yang salah
+  // (salah ketik issuer, atau IdP jahat yang discovery-nya menunjuk ke
+  // endpoint penyerang) — tolak sebelum endpoint apa pun dipakai.
+  if (!sameOidcIssuerUrl(discovery?.issuer, issuerUrl)) {
+    throw new Error(
+      `OIDC discovery issuer mismatch: dokumen dari ${discoveryUrl} mengaku issuer "${discovery?.issuer || "(kosong)"}", bukan "${trimTrailingSlashes(issuerUrl)}"`
+    );
+  }
+  return discovery;
 }
 
 // Item 27b: discovery yang lolos HTTP tapi tidak membawa endpoint yang
@@ -208,6 +228,7 @@ export async function exchangeOidcCode({
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body,
+    signal: AbortSignal.timeout(OIDC_FETCH_TIMEOUT_MS),
   });
 
   const data = await res.json().catch(() => ({}));
@@ -246,6 +267,7 @@ export async function probeOidcClientSecret({
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body,
+    signal: AbortSignal.timeout(OIDC_FETCH_TIMEOUT_MS),
   });
 
   const data = await res.json().catch(() => ({}));
@@ -294,7 +316,9 @@ export async function verifyOidcIdToken({
   jwksUri,
   nonce,
 }) {
-  const jwks = createRemoteJWKSet(new URL(jwksUri));
+  // JWKS diambil jose lewat fetch internal — batasi juga (±10 dtk) supaya
+  // IdP lambat tidak menggantung verifikasi token.
+  const jwks = createRemoteJWKSet(new URL(jwksUri), { timeoutDuration: OIDC_FETCH_TIMEOUT_MS });
   const { payload } = await jwtVerify(idToken, jwks, {
     issuer,
     audience,

@@ -2,15 +2,16 @@ import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { getSettings } from "@/lib/localDb";
 import { formatX509Certificate } from "@/lib/auth/saml.js";
-import { verifyDashboardAuthToken } from "@/lib/auth/dashboardSession";
+import { isFullDashboardSession } from "@/lib/auth/mfaSession";
 
+// H2: gate = sesi penuh (isFullDashboardSession), SAMA seperti dashboard
+// dan authorizeTrafficInspector. Route ini dulu hanya memakai
+// verifyDashboardAuthToken (tanpa cek totpVerified) + lolos begitu saja
+// bila requireLogin=false. Sesi tanpa MFA saat MFA aktif kini 401 di sini.
 async function canAccessTestRoute() {
-  const settings = await getSettings();
-  if (settings.requireLogin === false) return true;
-
   const cookieStore = await cookies();
   const token = cookieStore.get("auth_token")?.value;
-  return await verifyDashboardAuthToken(token);
+  return await isFullDashboardSession(token);
 }
 
 export async function POST(request) {

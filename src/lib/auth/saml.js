@@ -1,5 +1,25 @@
-import { SAML } from "@node-saml/node-saml";
+import { SAML, InMemoryCacheProvider } from "@node-saml/node-saml";
 import { getSettings } from "../db/repos/settingsRepo.js";
+import { yurKv } from "../db/index.js";
+
+/** Prefix kv untuk assertion SAML yang sudah dipakai (anti-replay). */
+export const SAML_ASSERTION_REPLAY_PREFIX = "saml-assertion:";
+
+/**
+ * SATU cache provider bersama untuk SEMUA instance SAML di proses ini.
+ * `generateAuthorizeRequestAsync` (saat login dimulai) menyimpan request
+ * ID ke provider ini, dan `validatePostResponseAsync` (saat ACS)
+ * mengonsumsinya — karena itu `validateInResponseTo: "always"` hanya
+ * benar bila provider-nya dibagi. Instance baru per request dengan
+ * cache default per instance = ID tidak pernah ketemu dan "always"
+ * akan menolak SEMUA login yang sah. (Satu proses saja; penyebaran
+ * multi-proses butuh cache eksternal — sampai saat itu pemeriksaan
+ * manual InResponseTo terhadap cookie `saml_state` tetap menjadi
+ * pengaman kedua.)
+ */
+const samlCacheProvider = new InMemoryCacheProvider({
+  keyExpirationPeriodMs: 28800000, // 8 jam, sama seperti requestIdExpirationMs
+});
 
 /**
  * Formats a raw Base64 string or unformatted X.509 certificate into standard PEM format.
@@ -98,7 +118,17 @@ export function createSamlInstance(settings, origin) {
     callbackUrl: callbackUrl,
     acceptedClockSkewMs: 60000,
     wantAssertionsSigned: true,
-    validateInResponseTo: "never",
+    // M1: "always" = respons tanpa InResponseTo yang cocok dengan request
+    // yang pernah dikeluarkan SP DITOLAK pustaka (bukan cuma dicek manual
+    // bila cookie ada). Didukung pustaka (@node-saml/node-saml,
+    // ValidateInResponseTo.always) + cache provider bersama di atas.
+    validateInResponseTo: "always",
+    // M1: tolak assertion yang ID-nya sudah pernah diterima (replay),
+    // dicatat pustaka di cache provider yang sama. Lapisan kedua ada di
+    // kv (checkAndRecordSamlAssertion) supaya replay tetap tertolak
+    // walau proses restart dan cache in-memory hilang.
+    rejectReplayedAssertions: true,
+    cacheProvider: samlCacheProvider,
     requestIdExpirationMs: 28800000, // 8 hours
   });
 }
@@ -145,8 +175,15 @@ export async function validateSamlResponse(request, body, expectedRequestId, set
     throw new Error("Missing SAMLResponse parameter in assertion POST body");
   }
 
+  // M1: tanpa cookie `saml_state`, respons TIDAK BISA diikat ke request
+  // login yang pernah dikeluarkan SP — tolak, jangan lewati cek diam-diam
+  // seperti sebelumnya (cek manual lama hanya jalan `if (expectedRequestId)`).
+  if (!expectedRequestId) {
+    throw new Error("Missing saml_state cookie: SAML response cannot be tied to a login request (InResponseTo unverifiable)");
+  }
+
   // Parse response XML to inspect InResponseTo for replay protection
-  if (expectedRequestId) {
+  {
     const xml = Buffer.from(rawSamlResponse, "base64").toString("utf8");
     const match = xml.match(/InResponseTo=["']([^"']+)["']/i);
     const inResponseTo = match ? match[1] : null;
@@ -157,9 +194,71 @@ export async function validateSamlResponse(request, body, expectedRequestId, set
   }
 
   const result = await samlInstance.validatePostResponseAsync({ SAMLResponse: rawSamlResponse });
+
+  // M1 (lapisan kedua, persisten di kv): tolak pemakaian ulang assertion
+  // yang sama, walau proses sudah restart sejak penerimaan pertama
+  // (cache in-memory pustaka tidak selamat dari restart).
+  await checkAndRecordSamlAssertion(rawSamlResponse);
+
   const profile = result?.profile || result;
 
   return profile;
+}
+
+/**
+ * Ambil ID assertion + Issuer + NotOnOrAfter dari XML respons mentah.
+ * @returns {{assertionId: string|null, issuer: string, notOnOrAfterMs: number|null}}
+ */
+export function parseSamlAssertionInfo(rawSamlResponse) {
+  let xml = "";
+  try {
+    xml = Buffer.from(rawSamlResponse, "base64").toString("utf8");
+  } catch {
+    return { assertionId: null, issuer: "", notOnOrAfterMs: null };
+  }
+  const idMatch = xml.match(/<[^>]*Assertion\b[^>]*\sID=["']([^"']+)["']/i);
+  const issuerMatch = xml.match(/<[^>]*Issuer[^>]*>([^<]+)<\/[^>]*Issuer>/i);
+  const nooaMatch = xml.match(/NotOnOrAfter=["']([^"']+)["']/i);
+  const parsed = nooaMatch ? Date.parse(nooaMatch[1]) : NaN;
+  return {
+    assertionId: idMatch ? idMatch[1] : null,
+    issuer: issuerMatch ? issuerMatch[1].trim() : "",
+    notOnOrAfterMs: Number.isFinite(parsed) ? parsed : null,
+  };
+}
+
+/**
+ * Anti-replay assertion SAML di kv (persisten lintas restart).
+ * Sekali assertion lolos validasi tanda tangan, ID-nya dicatat dengan
+ * masa berlaku = NotOnOrAfter assertion itu sendiri (singkat — biasanya
+ * hitungan menit); pemakaian ulang sebelum masa itu berakhir ditolak.
+ * Tanpa ID assertion yang terbaca (assertion terenkripsi) = dilewati —
+ * pustaka tetap memeriksanya di dalam proses (lihat atas).
+ * Tanpa NotOnOrAfter yang terbaca = pakai default singkat 5 menit.
+ */
+export async function checkAndRecordSamlAssertion(rawSamlResponse, nowMs = Date.now()) {
+  const { assertionId, issuer, notOnOrAfterMs } = parseSamlAssertionInfo(rawSamlResponse);
+  if (!assertionId) {
+    // ID tidak terbaca dari XML mentah — terjadi bila assertion TERENKRIPSI
+    // (ID hanya terlihat setelah dekripsi di dalam pustaka). Jangan gagalkan
+    // login yang sah karena ini: rejectReplayedAssertions pustaka tetap
+    // memeriksa assertion terdekripsi di dalam proses. Lapisan kv hanya
+    // berlaku untuk assertion biasa (kasus umum).
+    return null;
+  }
+  const key = `${SAML_ASSERTION_REPLAY_PREFIX}${issuer}:${assertionId}`;
+  const prev = await yurKv.get(key, null);
+  if (prev && (!prev.expiresAt || nowMs < prev.expiresAt)) {
+    throw new Error(`SAML assertion ${assertionId} has already been used (replay)`);
+  }
+  const expiresAt = notOnOrAfterMs && Number.isFinite(notOnOrAfterMs)
+    ? notOnOrAfterMs
+    : nowMs + 5 * 60 * 1000;
+  await yurKv.set(key, {
+    seenAt: new Date(nowMs).toISOString(),
+    expiresAt,
+    notOnOrAfterMs: notOnOrAfterMs ?? null,
+  });
 }
 
 /**

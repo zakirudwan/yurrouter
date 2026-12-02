@@ -111,6 +111,43 @@ describe("deliverWebhookOnce / retry", () => {
     expect(res.ok).toBe(false);
     expect(fetchImpl).not.toHaveBeenCalled();
   });
+  it("fetch memakai redirect manual, bukan follow buta (H1)", async () => {
+    const fetchImpl = vi.fn(async () => ({ status: 200 }));
+    await deliverWebhookOnce("https://example.com/hook", payload, { fetchImpl, lookup });
+    expect(fetchImpl.mock.calls[0][1].redirect).toBe("manual");
+  });
+  it("redirect ke URL privat ditolak TANPA fetch ke target privat (H1)", async () => {
+    const fetchImpl = vi.fn(async (u) => {
+      if (u === "https://example.com/hook") {
+        return { status: 302, headers: new Headers({ location: "http://127.0.0.1/hook" }) };
+      }
+      return { status: 200 };
+    });
+    const res = await deliverWebhookOnce("https://example.com/hook", payload, { fetchImpl, lookup });
+    expect(res.ok).toBe(false);
+    expect(res.error).toMatch(/privat/);
+    expect(fetchImpl).toHaveBeenCalledTimes(1); // hanya URL awal yang di-fetch
+  });
+  it("redirect ke URL publik (relatif) diikuti, lalu sukses (H1)", async () => {
+    const fetchImpl = vi.fn(async (u) => {
+      if (u === "https://example.com/hook") {
+        return { status: 301, headers: new Headers({ location: "/final" }) };
+      }
+      return { status: 200 };
+    });
+    const res = await deliverWebhookOnce("https://example.com/hook", payload, { fetchImpl, lookup });
+    expect(res.ok).toBe(true);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(fetchImpl.mock.calls[1][0]).toBe("https://example.com/final");
+    expect(fetchImpl.mock.calls[1][1].redirect).toBe("manual");
+  });
+  it("redirect berantai tanpa henti berhenti di batas maks (H1)", async () => {
+    const fetchImpl = vi.fn(async () => ({ status: 302, headers: new Headers({ location: "https://example.com/hook" }) }));
+    const res = await deliverWebhookOnce("https://example.com/hook", payload, { fetchImpl, lookup, maxRedirects: 2 });
+    expect(res.ok).toBe(false);
+    expect(res.error).toMatch(/terlalu banyak redirect/);
+    expect(fetchImpl).toHaveBeenCalledTimes(3); // 1 awal + 2 redirect
+  });
   it("retry berbatas: gagal 3x lalu berhenti (tepat 3 percobaan)", async () => {
     const fetchImpl = vi.fn(async () => ({ status: 500 }));
     const res = await deliverWebhookWithRetry("https://example.com/hook", payload, {

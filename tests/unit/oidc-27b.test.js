@@ -69,6 +69,11 @@ beforeEach(async () => {
   // Implementasi fetch per-tes jangan bocor ke tes berikutnya.
   mocks.fetch.mockReset();
   mocks.getSettings.mockResolvedValue({});
+  // Gate baru route test = sesi penuh: default MFA MATI supaya token
+  // tanpa totpVerified tetap sesi penuh; tes MFA-aktif mengeset true
+  // sendiri. (clearAllMocks tidak menghapus mockResolvedValue dari tes
+  // sebelumnya, jadi default ini harus ditegaskan tiap tes.)
+  mocks.isMfaEnabled.mockResolvedValue(false);
   // Cookie auth_token berisi JWT SESUNGGUHNYA supaya route test yang
   // memakai verifyDashboardAuthToken asli lolos tanpa mock.
   const validToken = await createDashboardAuthToken({});
@@ -170,8 +175,19 @@ describe("fetchOidcDiscovery (fetch di-mock — tanpa IdP asli)", () => {
     expect(out).toEqual(doc);
     expect(mocks.fetch).toHaveBeenCalledWith(
       "https://idp.example.com/.well-known/openid-configuration",
-      { cache: "no-store" }
+      // H2/L13: fetch OIDC kini membawa timeout ±10 dtk (signal) — cek
+      // via objectContaining karena nilai signal tidak bisa disamakan.
+      expect.objectContaining({ cache: "no-store", signal: expect.anything() })
     );
+  });
+  it("discovery issuer beda dari issuer yang diminta → error issuer mismatch (L13)", async () => {
+    mocks.fetch.mockResolvedValue({ ok: true, status: 200, json: async () => ({ ...doc, issuer: "https://evil.example.com" }) });
+    await expect(fetchOidcDiscovery("https://idp.example.com")).rejects.toThrow(/issuer mismatch/);
+  });
+  it("discovery tanpa issuer → error issuer mismatch (L13)", async () => {
+    const { issuer, ...noIssuer } = doc;
+    mocks.fetch.mockResolvedValue({ ok: true, status: 200, json: async () => noIssuer });
+    await expect(fetchOidcDiscovery("https://idp.example.com")).rejects.toThrow(/issuer mismatch/);
   });
   it("HTTP 404 → error jelas bawa status, tanpa stack", async () => {
     mocks.fetch.mockResolvedValue({ ok: false, status: 404, json: async () => ({}) });
@@ -395,5 +411,48 @@ describe("POST /api/auth/oidc/test", () => {
     expect(res.status).toBe(500);
     expect(res.body.error).toMatch(/Failed to reach OIDC discovery document/);
     expect(JSON.stringify(res.body)).not.toMatch(/at\s+\w+\s+\(/);
+  });
+
+  // ─── H2: gate sesi penuh + secret tidak boleh ke host penyerang ────────
+  it("MFA aktif + token tanpa totpVerified → 401 (gate sesi penuh H2)", async () => {
+    mocks.getSettings.mockResolvedValue(FULL_SETTINGS);
+    mocks.isMfaEnabled.mockResolvedValue(true);
+    const res = await POST(fakeRequest({}));
+    expect(res.status).toBe(401);
+  });
+
+  it("issuer beda host dari yang terkonfigurasi → 400, tanpa fetch keluar", async () => {
+    mocks.getSettings.mockResolvedValue(FULL_SETTINGS);
+    mockFetchFor({});
+    const res = await POST(fakeRequest({ issuerUrl: "https://evil.example.com", clientId: "c", clientSecret: "s" }));
+    expect(res.status).toBe(400);
+    expect(res.body.error).toMatch(/sama host/);
+    expect(mocks.fetch).not.toHaveBeenCalled();
+  });
+
+  it("issuer sama host tapi beda path → secret tersimpan TIDAK dipakai (400 bila body tanpa secret)", async () => {
+    mocks.getSettings.mockResolvedValue(FULL_SETTINGS);
+    mockFetchFor({});
+    const res = await POST(fakeRequest({ issuerUrl: "https://idp.example.com/realms/lain" }));
+    expect(res.status).toBe(400);
+    expect(res.body.error).toMatch(/Client secret is required/);
+    expect(mocks.fetch).not.toHaveBeenCalled();
+  });
+
+  it("token_endpoint discovery beda host → 502, probe secret tidak jalan", async () => {
+    mocks.getSettings.mockResolvedValue(FULL_SETTINGS);
+    mockFetchFor({ discovery: { ...discoveryDoc, token_endpoint: "https://evil.example.com/token" } });
+    const res = await POST(fakeRequest({}));
+    expect(res.status).toBe(502);
+    expect(res.body.error).toMatch(/token_endpoint/);
+    expect(mocks.fetch.mock.calls.every(([u]) => String(u).includes(".well-known"))).toBe(true);
+  });
+
+  it("discovery issuer beda dari issuer yang diminta → 500 issuer mismatch (L13)", async () => {
+    mocks.getSettings.mockResolvedValue(FULL_SETTINGS);
+    mockFetchFor({ discovery: { ...discoveryDoc, issuer: "https://evil.example.com" } });
+    const res = await POST(fakeRequest({}));
+    expect(res.status).toBe(500);
+    expect(res.body.error).toMatch(/issuer mismatch/);
   });
 });

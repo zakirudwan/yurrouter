@@ -365,7 +365,11 @@ export async function expandComboSteps(models, opts = {}) {
  */
 export async function expandComboByName(name, opts = {}) {
   const combos = opts.combos || (await getCombos().catch(() => []));
-  const combo = (combos || []).find((c) => lower(c?.name) === lower(name))
+  // Lookup NAMA combo itu EXACT (case-sensitive) — sama seperti getComboByName
+  // di bawah dan getModelInfo: "MAIN" tidak boleh me-resolve ke combo "Main"
+  // (key-access: "MAIN" me-route ke openai/MAIN, bukan ke combo; pencocokan
+  // allow-list yang case-insensitive terjadi di keyAccess.js, bukan di sini).
+  const combo = (combos || []).find((c) => c?.name === name)
     || (await getComboByName(name).catch(() => null));
   if (!combo) return null;
   const result = await expandComboSteps(combo.models || [], { ...opts, combos, ownerName: combo.name });

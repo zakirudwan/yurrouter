@@ -29,6 +29,7 @@ export const WEBHOOK_MAX_ATTEMPTS = 3;
 export const WEBHOOK_TIMEOUT_MS = 10_000;
 export const WEBHOOK_MAX_PAYLOAD_BYTES = 64 * 1024;
 export const WEBHOOK_MAX_QUEUE = 100;
+export const WEBHOOK_MAX_REDIRECTS = 5; // redirect manual maks yang diikuti per percobaan
 export const WEBHOOK_SIGNATURE_WINDOW_S = 300; // 5 menit
 export const WEBHOOK_BACKOFF_MS = [1000, 2000]; // jeda sebelum percobaan 2 dan 3
 
@@ -148,6 +149,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /**
  * Satu percobaan kirim (sudah termasuk SSRF guard + HMAC + timeout).
+ * H1: fetch memakai `redirect: "manual"` — redirect TIDAK PERNAH diikuti
+ * buta oleh fetch. Redirect 301/302/307/308 hanya diikuti secara manual,
+ * maks WEBHOOK_MAX_REDIRECTS hop, dan SETIAP URL `Location` divalidasi
+ * ulang dengan assertWebhookUrlSafe (SSRF lewat redirect ke 127.0.0.1 /
+ * 169.254.169.254 / hostname yang resolve ke privat ditolak sebelum ada
+ * koneksi keluar). 303 tidak diikuti (semantiknya pindah ke GET).
  * @returns {Promise<{ok: boolean, status?: number, error?: string}>}
  *   ok=true hanya bila HTTP 2xx.
  */
@@ -158,11 +165,6 @@ export async function deliverWebhookOnce(url, payload, opts = {}) {
   if (Buffer.byteLength(body, "utf8") > WEBHOOK_MAX_PAYLOAD_BYTES) {
     return { ok: false, error: "payload melebihi batas 64 KiB" };
   }
-  try {
-    await assertWebhookUrlSafe(url, { lookup: opts.lookup });
-  } catch (e) {
-    return { ok: false, error: e?.message || "URL webhook tidak aman" };
-  }
   const timestamp = String(Math.floor(Date.now() / 1000));
   const headers = {
     "Content-Type": "application/json",
@@ -170,19 +172,42 @@ export async function deliverWebhookOnce(url, payload, opts = {}) {
     "User-Agent": "YurRouter-Webhook/1.0",
   };
   if (secret) headers["X-YurRouter-Signature"] = `sha256=${signWebhookPayload(secret, timestamp, body)}`;
-  let res;
-  try {
-    res = await fetchImpl(url, {
-      method: "POST",
-      headers,
-      body,
-      signal: AbortSignal.timeout(opts.timeoutMs ?? WEBHOOK_TIMEOUT_MS),
-    });
-  } catch (e) {
-    return { ok: false, error: e?.name === "TimeoutError" ? "timeout 10 dtk" : String(e?.message || e) };
+  let currentUrl = url;
+  const maxRedirects = opts.maxRedirects ?? WEBHOOK_MAX_REDIRECTS;
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    try {
+      await assertWebhookUrlSafe(currentUrl, { lookup: opts.lookup });
+    } catch (e) {
+      return { ok: false, error: e?.message || "URL webhook tidak aman" };
+    }
+    let res;
+    try {
+      res = await fetchImpl(currentUrl, {
+        method: "POST",
+        headers,
+        body,
+        redirect: "manual",
+        signal: AbortSignal.timeout(opts.timeoutMs ?? WEBHOOK_TIMEOUT_MS),
+      });
+    } catch (e) {
+      return { ok: false, error: e?.name === "TimeoutError" ? "timeout 10 dtk" : String(e?.message || e) };
+    }
+    const status = res?.status ?? null;
+    if (status >= 300 && status < 400 && [301, 302, 307, 308].includes(status)) {
+      const location = res?.headers?.get?.("location") || res?.headers?.["location"];
+      if (!location) return { ok: false, status, error: `HTTP ${status} tanpa Location` };
+      if (hop >= maxRedirects) return { ok: false, status, error: `terlalu banyak redirect (maks ${maxRedirects})` };
+      try {
+        currentUrl = new URL(String(location), currentUrl).toString();
+      } catch {
+        return { ok: false, status, error: "URL redirect tidak valid" };
+      }
+      continue; // hop berikutnya: URL baru divalidasi ulang di atas
+    }
+    if (res && res.status >= 200 && res.status < 300) return { ok: true, status: res.status };
+    return { ok: false, status, error: `HTTP ${status ?? "?"}` };
   }
-  if (res && res.status >= 200 && res.status < 300) return { ok: true, status: res.status };
-  return { ok: false, status: res?.status ?? null, error: `HTTP ${res?.status ?? "?"}` };
+  return { ok: false, error: `terlalu banyak redirect (maks ${maxRedirects})` };
 }
 
 /**
@@ -242,8 +267,13 @@ export function enqueueWebhookDelivery(url, payload, opts = {}) {
   try {
     if (!url) return { queued: false };
     if (queue.length >= WEBHOOK_MAX_QUEUE) {
-      queue.shift();
+      const droppedJob = queue.shift();
       droppedCount += 1;
+      // L3: pembuangan drop-oldest dicatat — tanpa URL/secret/payload,
+      // supaya antrean yang kepenuhan tidak hilang diam-diam.
+      console.warn(`[webhook] antrean penuh (${WEBHOOK_MAX_QUEUE}) — job terlama dibuang (drop-oldest, total dibuang: ${droppedCount})`, {
+        droppedUrlHost: (() => { try { return new URL(String(droppedJob?.url || "")).hostname; } catch { return null; } })(),
+      });
     }
     queue.push({ url, payload, secret: opts.secret || "" });
     // Worker jalan di background; jangan await — pemanggil tidak boleh blokir.
