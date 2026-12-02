@@ -1,3 +1,9 @@
+# v1.4.3 (2026-12-03)
+
+- Fix menu Harga/Pricing keluar dari sidebar: halaman dipindah ke grup rute (dashboard) supaya dapat layout dashboard; rollback legacy /v2/pricing menunjuk /dashboard/settings/pricing.
+- Fix klik menu Combo tidak pindah: drawer mobile tertutup kini inert+visibility hidden (link tersembunyi tidak lagi menangkap klik), tombol pin sidebar tidak menelan klik baris nav.
+- Fix MITM trust cert di Termux ("env: exec -S"): deteksi Termux, sudo wrapper rusak tidak dianggap tersedia, cert ditulis langsung ke $PREFIX/etc/ca-certificates tanpa sudo, update-ca-certificates dijalankan lewat interpreter eksplisit, shell NSS tidak lagi /bin/bash. Status MITM kini probe endpoint health (server dari instance sebelumnya terdeteksi jalan).
+
 # v1.4.2 (2026-12-02)
 
 - Cli-tools Svelte: konfigurasi manual + panduan per-tool + combo Cowork setara legacy.

@@ -44,7 +44,7 @@
     "/v2/pxpipe/": "/dashboard/pxpipe",
     "/v2/token-saver/": "/dashboard/token-saver",
     "/v2/profile/": "/dashboard/profile",
-    "/v2/pricing/": "/dashboard/pricing",
+    "/v2/pricing/": "/dashboard/settings/pricing",
   };
 
   onMount(() => {
@@ -88,7 +88,7 @@
   {#if drawerOpen}
     <button class="scrim" aria-label="Tutup menu" onclick={() => (drawerOpen = false)}></button>
   {/if}
-  <div class="sidebar-mobile" class:open={drawerOpen}>
+  <div class="sidebar-mobile" class:open={drawerOpen} inert={!drawerOpen} aria-hidden={!drawerOpen}>
     <!-- Compact mode ikut drawer HP: toggle di drawer mengubah state
          yang sama (persisten yr-v2-compact) seperti sidebar desktop. -->
     <Sidebar
@@ -231,11 +231,14 @@
       inset: 0 auto 0 0;
       z-index: 40;
       transform: translateX(-100%);
-      transition: transform var(--yr-anim-slow) var(--yr-ease-standard);
+      visibility: hidden;
+      transition: transform var(--yr-anim-slow) var(--yr-ease-standard), visibility 0s linear var(--yr-anim-slow);
       box-shadow: var(--shadow-elevated);
     }
     .sidebar-mobile.open {
       transform: translateX(0);
+      visibility: visible;
+      transition: transform var(--yr-anim-slow) var(--yr-ease-standard);
     }
     .scrim {
       display: block;

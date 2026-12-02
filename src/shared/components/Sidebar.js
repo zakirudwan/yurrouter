@@ -94,7 +94,7 @@ function NavRow({ item, active, onClose, pinned, onTogglePin, labelClass, showPi
           aria-label={pinned ? `Lepas sematan ${item.label}` : `Sematkan ${item.label}`}
           className={cn(
             "absolute right-1.5 shrink-0 rounded-md p-1 text-text-muted transition-opacity hover:text-text-main cursor-pointer",
-            pinned ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus:opacity-100"
+            pinned ? "opacity-100" : "opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus:opacity-100 focus:pointer-events-auto"
           )}
         >
           <span className={cn("material-symbols-outlined text-[16px]", pinned && "fill-1")}>push_pin</span>

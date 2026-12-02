@@ -1,4 +1,4 @@
-const { exec, spawn, execSync } = require("child_process");
+const { exec, spawn, execSync, execFileSync } = require("child_process");
 const fs = require("fs");
 const path = require("path");
 const os = require("os");
@@ -37,15 +37,44 @@ const HOSTS_FILE = IS_WIN
   ? path.join(process.env.SystemRoot || "C:\\Windows", "System32", "drivers", "etc", "hosts")
   : "/etc/hosts";
 
+/** Termux (Android): PREFIX menunjuk ke com.termux, /usr/bin/env tidak ada. */
+function isTermux() {
+  return Boolean(
+    process.env.TERMUX_VERSION ||
+    (process.env.PREFIX || "").includes("com.termux") ||
+    process.platform === "android"
+  );
+}
+
+let _sudoAvailableCache = null;
+
 /** True when `sudo` exists (e.g. missing on minimal Docker images like Alpine). */
 function isSudoAvailable() {
   if (IS_WIN) return false;
+  if (_sudoAvailableCache !== null) return _sudoAvailableCache;
   try {
     execSync("command -v sudo", { stdio: "ignore", windowsHide: true });
-    return true;
   } catch {
+    _sudoAvailableCache = false;
     return false;
   }
+  if (isTermux()) {
+    // Di Termux `sudo` biasanya script wrapper (tsu) yang shebang-nya bisa
+    // rusak: `#!/usr/bin/env -S ...` gagal di toybox env Android dengan
+    // "env: exec -S: No such file or directory". Keberadaan file saja tidak
+    // cukup — buktikan sudo benar-benar bisa jalan tanpa password.
+    try {
+      // Tanpa shell: sh menelan shebang rusak (fallback menjalankan script),
+      // padahal spawn langsung di execWithPassword gagal env -S.
+      execFileSync("sudo", ["-n", "true"], { stdio: "ignore", windowsHide: true, timeout: 5000 });
+      _sudoAvailableCache = true;
+    } catch {
+      _sudoAvailableCache = false;
+    }
+    return _sudoAvailableCache;
+  }
+  _sudoAvailableCache = true;
+  return true;
 }
 
 function canRunSudoWithoutPassword() {
@@ -78,6 +107,7 @@ function execWithPassword(command, password) {
     child.stdout.on("data", (d) => { stdout += d; });
     child.stderr.on("data", (d) => { stderr += d; });
 
+    child.on("error", (e) => reject(e));
     child.on("close", (code) => {
       if (code === 0) resolve(stdout);
       else reject(new Error(stderr || `Exit code ${code}`));
@@ -258,6 +288,7 @@ module.exports = {
   removeAllDNSEntries,
   removeAllDNSEntriesSync,
   execWithPassword,
+  isTermux,
   isSudoAvailable,
   canRunSudoWithoutPassword,
   isSudoPasswordRequired,

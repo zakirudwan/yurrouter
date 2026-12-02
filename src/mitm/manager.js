@@ -5,7 +5,7 @@ const os = require("os");
 const net = require("net");
 const https = require("https");
 const crypto = require("crypto");
-const { addDNSEntry, removeDNSEntry, removeAllDNSEntries, removeAllDNSEntriesSync, checkAllDNSStatus, TOOL_HOSTS, isSudoAvailable, isSudoPasswordRequired } = require("./dns/dnsConfig");
+const { addDNSEntry, removeDNSEntry, removeAllDNSEntries, removeAllDNSEntriesSync, checkAllDNSStatus, TOOL_HOSTS, isSudoAvailable, isSudoPasswordRequired, isTermux } = require("./dns/dnsConfig");
 const { isAdmin } = require("./winElevated.js");
 
 const IS_WIN = process.platform === "win32";
@@ -390,6 +390,16 @@ async function getMitmStatus() {
     } catch { /* ignore */ }
   }
 
+  if (!running) {
+    // Server bisa hidup dari instance YurRouter sebelumnya (PID file hilang
+    // / DATA_DIR beda): buktikan lewat endpoint health, jangan cuma PID.
+    const health = await pollMitmHealth(1200, MITM_PORT);
+    if (health) {
+      running = true;
+      pid = health.pid || pid;
+    }
+  }
+
   const dnsStatus = checkAllDNSStatus();
   const rootCACertPath = path.join(MITM_DIR, "rootCA.crt");
   const certExists = fs.existsSync(rootCACertPath);
@@ -550,22 +560,20 @@ async function startServer(apiKey, sudoPassword, forceKillPort443 = false) {
   // Step 1.5: Auto-install Root CA if not trusted yet
   const { checkCertInstalled } = require("./cert/install");
   const rootCATrusted = await checkCertInstalled(rootCACertPath);
-  const linuxNoSystemTrust = !IS_WIN && !IS_MAC && !isSudoAvailable();
   if (!rootCATrusted) {
     log("🔐 Cert: not trusted → installing...");
     const password = sudoPassword || getCachedPassword() || await loadEncryptedPassword();
-    if (linuxNoSystemTrust) {
-      log(`🔐 Cert: skipping system trust (no sudo). Install ${rootCACertPath} as a trusted CA on machines that use this proxy.`);
-    } else {
-      if (!password && isSudoPasswordRequired()) {
-        throw new Error("Sudo password required to install Root CA certificate");
-      }
-      try {
-        await installCert(password, rootCACertPath);
-        log("🔐 Cert: ✅ trusted");
-      } catch (e) {
-        throw new Error(`Failed to trust certificate: ${e.message}`);
-      }
+    if (!password && isSudoPasswordRequired()) {
+      throw new Error("Sudo password required to install Root CA certificate");
+    }
+    try {
+      // installCert memutuskan sendiri: dir writable (Termux $PREFIX)
+      // ditulis langsung tanpa sudo; tanpa sudo & tidak writable hanya
+      // log + NSS, tidak menggagalkan start server.
+      await installCert(password, rootCACertPath);
+      log("🔐 Cert: ✅ trusted");
+    } catch (e) {
+      throw new Error(`Failed to trust certificate: ${e.message}`);
     }
   } else {
     log("🔐 Cert: already trusted ✅");
@@ -712,7 +720,10 @@ async function startServer(apiKey, sudoPassword, forceKillPort443 = false) {
     if (serverProcess && !serverProcess.killed) { try { serverProcess.kill(); } catch { /* ignore */ } serverProcess = null; }
     const processUsing443 = getProcessUsingPort443();
     const portInfo = processUsing443 ? ` Port 443 already in use by ${processUsing443}.` : "";
-    const reason = startError || `Check sudo password or port 443 access.${portInfo}`;
+    const termuxHint = isTermux()
+      ? " Di Termux/Android port 443 + hosts file butuh root; tanpa root MITM tidak bisa jalan."
+      : "";
+    const reason = (startError || `Check sudo password or port 443 access.${portInfo}`) + termuxHint;
     throw new Error(`MITM server failed to start. ${reason}`);
   }
 
@@ -847,10 +858,6 @@ async function trustCert(sudoPassword) {
   const rootCACertPath = path.join(MITM_DIR, "rootCA.crt");
   if (!fs.existsSync(rootCACertPath)) throw new Error("Root CA not found. Start server first to generate it.");
   const { installCert } = require("./cert/install");
-  if (!IS_WIN && !IS_MAC && !isSudoAvailable()) {
-    log(`🔐 Cert: system trust unavailable (no sudo). Use file: ${rootCACertPath}`);
-    return;
-  }
   const password = sudoPassword || getCachedPassword() || await loadEncryptedPassword();
   if (!password && isSudoPasswordRequired()) throw new Error("Sudo password required to trust certificate");
   await installCert(password, rootCACertPath);

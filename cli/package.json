@@ -1,6 +1,6 @@
 {
   "name": "yurrouter",
-  "version": "1.4.2",
+  "version": "1.4.3",
   "description": "YurRouter CLI - Start and manage YurRouter server",
   "bin": {
     "yurrouter": "./cli.js",

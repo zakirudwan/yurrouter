@@ -118,8 +118,10 @@ export default function DashboardLayout({ children }) {
 
       {/* Sidebar - Mobile */}
       <div
-        className={`fixed inset-y-0 left-0 z-50 transform lg:hidden transition-transform duration-300 ease-in-out ${
-          sidebarOpen ? "translate-x-0" : "-translate-x-full"
+        inert={!sidebarOpen}
+        aria-hidden={!sidebarOpen}
+        className={`fixed inset-y-0 left-0 z-50 transform lg:hidden transition-[transform,visibility] duration-300 ease-in-out ${
+          sidebarOpen ? "translate-x-0 visible" : "-translate-x-full invisible"
         }`}
       >
         <Sidebar onClose={() => setSidebarOpen(false)} />

@@ -1,7 +1,7 @@
 const fs = require("fs");
 const crypto = require("crypto");
 const { exec } = require("child_process");
-const { execWithPassword, isSudoAvailable } = require("../dns/dnsConfig.js");
+const { execWithPassword, isSudoAvailable, isTermux } = require("../dns/dnsConfig.js");
 const { runElevatedPowerShell, quotePs } = require("../winElevated.js");
 const { log, err } = require("../logger");
 
@@ -19,6 +19,12 @@ const LINUX_CERT_PATHS = [
 ];
 
 function getLinuxCertConfig() {
+  if (isTermux() && process.env.PREFIX) {
+    // Trust store Termux: $PREFIX/etc/ca-certificates/*.crt digabung
+    // update-ca-certificates menjadi $PREFIX/etc/tls/cert.pem.
+    // Dir ini milik user Termux — bisa ditulis tanpa sudo/root.
+    return { dir: `${process.env.PREFIX}/etc/ca-certificates`, cmd: "update-ca-certificates" };
+  }
   for (const config of LINUX_CERT_PATHS) {
     if (fs.existsSync(config.dir)) {
       return config;
@@ -179,6 +185,28 @@ function checkCertInstalledLinux() {
   return Promise.resolve(fs.existsSync(certFile));
 }
 
+// Perintah update trust store bisa berupa script dengan shebang rusak di
+// Termux (`#!/usr/bin/env -S ...` → "env: exec -S: No such file or
+// directory" di toybox env). Jalankan lewat interpreter eksplisit sebagai
+// fallback supaya shebang tidak pernah dieksekusi kernel.
+function updateTrustCmd(cmd) {
+  return `(${cmd} 2>/dev/null || bash "$(command -v ${cmd})" 2>/dev/null || sh "$(command -v ${cmd})" 2>/dev/null || true)`;
+}
+
+// Shell yang benar-benar ada: Termux tidak punya /bin/bash.
+function resolveShell() {
+  const candidates = [
+    process.env.PREFIX ? `${process.env.PREFIX}/bin/bash` : null,
+    "/bin/bash",
+    process.env.SHELL,
+    "/bin/sh",
+  ].filter(Boolean);
+  for (const c of candidates) {
+    try { if (fs.existsSync(c)) return c; } catch { /* lanjut */ }
+  }
+  return "sh";
+}
+
 async function updateNssDatabases(certPath, action = 'add') {
   const certName = "YurRouter MITM Root CA";
   
@@ -219,24 +247,47 @@ async function updateNssDatabases(certPath, action = 'add') {
   `;
   
   return new Promise((resolve) => {
-    exec(script, { shell: "/bin/bash" }, () => resolve());
+    exec(script, { shell: resolveShell() }, () => resolve());
   });
 }
 
 async function installCertLinux(sudoPassword, certPath) {
+  const config = getLinuxCertConfig();
+  const destFile = `${config.dir}/yurrouter-root-ca.crt`;
+
+  // Dir trust store bisa ditulis user sendiri (Termux $PREFIX, container
+  // root): salin langsung tanpa sudo — sudo Termux sering script rusak.
+  let writable = false;
+  try {
+    fs.mkdirSync(config.dir, { recursive: true });
+    fs.accessSync(config.dir, fs.constants.W_OK);
+    writable = true;
+  } catch { /* tidak bisa ditulis */ }
+
+  if (writable) {
+    try {
+      fs.copyFileSync(certPath, destFile);
+      await new Promise((resolve) => {
+        exec(updateTrustCmd(config.cmd), { shell: resolveShell() }, () => resolve());
+      });
+      await updateNssDatabases(certPath, 'add');
+      log(`🔐 Cert: ✅ installed to trust store (${config.dir}) without sudo`);
+      return;
+    } catch (error) {
+      throw new Error(`Certificate install failed: ${error.message}`);
+    }
+  }
+
   if (!isSudoAvailable()) {
     log(`🔐 Cert: cannot install to system store without sudo — trust this file on clients: ${certPath}`);
     // Still try to update user NSS DBs even if no sudo!
     await updateNssDatabases(certPath, 'add');
     return;
   }
-  
-  const config = getLinuxCertConfig();
-  const destFile = `${config.dir}/yurrouter-root-ca.crt`;
-  
+
   // Copy to the discovered directory and execute the specific update command
-  const cmd = `cp "${certPath}" "${destFile}" && (${config.cmd} 2>/dev/null || true)`;
-  
+  const cmd = `cp "${certPath}" "${destFile}" && ${updateTrustCmd(config.cmd)}`;
+
   try {
     await execWithPassword(cmd, sudoPassword);
     await updateNssDatabases(certPath, 'add');
@@ -256,7 +307,17 @@ async function uninstallCertLinux(sudoPassword) {
   
   const config = getLinuxCertConfig();
   const destFile = `${config.dir}/yurrouter-root-ca.crt`;
-  const cmd = `rm -f "${destFile}" && (${config.cmd} 2>/dev/null || true)`;
+  // Dir writable (Termux): hapus langsung tanpa sudo.
+  try {
+    fs.accessSync(config.dir, fs.constants.W_OK);
+    fs.rmSync(destFile, { force: true });
+    await new Promise((resolve) => {
+      exec(updateTrustCmd(config.cmd), { shell: resolveShell() }, () => resolve());
+    });
+    log("🔐 Cert: ✅ uninstalled from trust store and user browser databases");
+    return;
+  } catch { /* lanjut jalur sudo di bawah */ }
+  const cmd = `rm -f "${destFile}" && ${updateTrustCmd(config.cmd)}`;
   
   try {
     await execWithPassword(cmd, sudoPassword);
