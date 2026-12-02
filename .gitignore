@@ -102,3 +102,6 @@ yurrouter-*
 start-dev-silent.cjs
 debug.log
 .scratch/
+
+# Log server preview lokal (jangan ikut ter-commit)
+preview-*.log
