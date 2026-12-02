@@ -50,7 +50,12 @@ export default function NotificationPanel({ onClose }) {
     <div
       role="dialog"
       aria-label="Notifikasi"
-      className="absolute right-0 top-full z-50 mt-2 flex max-h-[min(70dvh,520px)] w-[min(92vw,360px)] origin-top-right flex-col overflow-hidden rounded-2xl border border-border bg-surface shadow-xl motion-safe:animate-[yr-panel-in_160ms_ease-out]"
+      // HP: panel fixed selebar viewport dikurangi margin (inset-x-3) —
+      // dulu absolute right-0 menempel ke lonceng yang TIDAK di tepi kanan
+      // (masih ada ThemeToggle/bahasa/menu sesudahnya), jadi panel
+      // 92vw menjorok keluar layar kiri dan kepotong. sm ke atas cukup
+      // lebar untuk absolute menempel lonceng seperti semula.
+      className="fixed inset-x-3 top-[4.5rem] z-50 flex max-h-[min(70dvh,520px)] max-w-[calc(100vw-1.5rem)] origin-top-right flex-col overflow-hidden rounded-2xl border border-border bg-surface shadow-xl motion-safe:animate-[yr-panel-in_160ms_ease-out] sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-2 sm:w-[min(92vw,360px)]"
     >
       <style>{`@keyframes yr-panel-in{from{opacity:0;transform:translateY(-4px) scale(.98)}to{opacity:1;transform:none}}`}</style>
 

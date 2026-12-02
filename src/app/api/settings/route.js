@@ -3,6 +3,7 @@ import { getSettings, updateSettings } from "@/lib/localDb";
 import { applyOutboundProxyEnv } from "@/lib/network/outboundProxy";
 import { resetComboRotation } from "open-sse/services/combo.js";
 import { validateOidcSettingsPatch } from "@/lib/auth/oidc";
+import { normalizeComboStrategies, normalizeFairshare } from "@/lib/yur/pipelineSettings";
 import bcrypt from "bcryptjs";
 
 export const dynamic = "force-dynamic";
@@ -153,6 +154,21 @@ export async function PATCH(request) {
           if (config[key] !== undefined) config[key] = config[key] === true;
         }
       }
+    }
+
+    // Pipeline per combo + fairshare: normalisasi whitelist sebelum
+    // disimpan (schema guardrails rusak ditolak di sini, bukan diam-diam
+    // gagal saat request). Flag env tetap gerbang utama, default OFF —
+    // menyimpan config ini tidak menyalakan fitur apa pun.
+    if (Object.prototype.hasOwnProperty.call(body, "comboStrategies")) {
+      const { value, error } = normalizeComboStrategies(body.comboStrategies);
+      if (error) return NextResponse.json({ error }, { status: 400 });
+      body.comboStrategies = value;
+    }
+    if (Object.prototype.hasOwnProperty.call(body, "fairshare")) {
+      const { value, error } = normalizeFairshare(body.fairshare);
+      if (error) return NextResponse.json({ error }, { status: 400 });
+      body.fairshare = value;
     }
 
     const settings = await updateSettings(body);

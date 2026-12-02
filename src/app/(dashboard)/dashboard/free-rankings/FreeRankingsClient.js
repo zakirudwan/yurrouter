@@ -113,8 +113,10 @@ export default function FreeRankingsClient() {
   const summary = data?.summary || { total: 0, rankedCount: 0, insufficientCount: 0, excludedCount: 0 };
 
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 max-w-full space-y-6">
       <Card
+        padding="sm"
+        className="min-w-0 overflow-hidden"
         title="Peringkat Gratis"
         subtitle="Model gratis terbaik menurut skor kesehatan — biar gampang milih yang paling bisa diandalkan"
         icon="leaderboard"
@@ -126,14 +128,14 @@ export default function FreeRankingsClient() {
             options={RANGE_OPTIONS}
             value={range}
             onChange={(e) => setRange(e.target.value)}
-            className="w-44"
+            className="w-44 max-w-full"
           />
           <Input
             label="Cari model"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="mis. antigravity/gemini…"
-            className="max-w-xs"
+            className="w-full min-w-0 max-w-xs"
           />
         </div>
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-5">
@@ -162,7 +164,7 @@ export default function FreeRankingsClient() {
         </Card>
       )}
 
-      <Card title="Peringkat" subtitle={data ? `Diperbarui ${new Date(data.checkedAt).toLocaleString("id-ID")} · rentang ${data.range}` : "Memuat…"}>
+      <Card padding="sm" className="min-w-0 overflow-hidden" title="Peringkat" subtitle={data ? `Diperbarui ${new Date(data.checkedAt).toLocaleString("id-ID")} · rentang ${data.range}` : "Memuat…"}>
         {loading && !data ? (
           <p className="text-sm text-text-muted">Memuat peringkat…</p>
         ) : filtered.length === 0 ? (
@@ -170,19 +172,21 @@ export default function FreeRankingsClient() {
             {query ? "Tidak ada model yang cocok dengan pencarian." : "Belum ada model gratis — tambah lewat halaman Free Pool atau pakai model gratis sampai tercatat di health matrix."}
           </p>
         ) : (
-          <div className="overflow-x-auto -mx-1 px-1">
-            <table className="w-full text-sm min-w-[720px]">
+          <>
+          <p className="mb-2 text-xs text-text-muted sm:hidden">Geser tabel ke samping untuk melihat kolom Breakdown dan seterusnya.</p>
+          <div className="-mx-4 max-w-[calc(100%+2rem)] overflow-x-auto overscroll-x-contain px-4 pb-1">
+            <table className="w-full min-w-[640px] text-sm">
               <thead>
                 <tr className="text-left text-text-muted border-b border-border-subtle">
-                  <th className="py-2 pr-3 font-medium">#</th>
-                  <th className="py-2 pr-3 font-medium">Model</th>
-                  <th className="py-2 pr-3 font-medium">Skor</th>
-                  <th className="py-2 pr-3 font-medium">Breakdown</th>
-                  <th className="py-2 pr-3 font-medium">n</th>
-                  <th className="py-2 pr-3 font-medium">Sukses</th>
-                  <th className="py-2 pr-3 font-medium">p95</th>
-                  <th className="py-2 pr-3 font-medium">Keaslian</th>
-                  <th className="py-2 font-medium">Kuota</th>
+                  <th className="whitespace-nowrap py-2 pr-3 font-medium">#</th>
+                  <th className="whitespace-nowrap py-2 pr-3 font-medium">Model</th>
+                  <th className="whitespace-nowrap py-2 pr-3 font-medium">Skor</th>
+                  <th className="whitespace-nowrap py-2 pr-3 font-medium">Breakdown</th>
+                  <th className="whitespace-nowrap py-2 pr-3 font-medium">n</th>
+                  <th className="whitespace-nowrap py-2 pr-3 font-medium">Sukses</th>
+                  <th className="whitespace-nowrap py-2 pr-3 font-medium">p95</th>
+                  <th className="whitespace-nowrap py-2 pr-3 font-medium">Keaslian</th>
+                  <th className="whitespace-nowrap py-2 font-medium">Kuota</th>
                 </tr>
               </thead>
               <tbody>
@@ -191,7 +195,7 @@ export default function FreeRankingsClient() {
                   return (
                     <tr key={`${e.provider}/${e.model}`} className="border-b border-border-subtle last:border-0 align-top">
                       <td className="py-3 pr-3 font-semibold">{e.rank ?? "—"}</td>
-                      <td className="py-3 pr-3">
+                      <td className="max-w-[200px] py-3 pr-3">
                         <div className="font-medium break-all">{e.provider}/{e.model}</div>
                         {e.displayName && <div className="text-xs text-text-muted">{e.displayName}</div>}
                         {!e.ranked && <div className="mt-1"><Badge variant="warning">data belum cukup</Badge></div>}
@@ -204,14 +208,15 @@ export default function FreeRankingsClient() {
                       <td className="py-3 pr-3">{e.n ?? "—"}</td>
                       <td className="py-3 pr-3">{fmtPct(e.successRate)}</td>
                       <td className="py-3 pr-3">{fmtLatency(e.p95LatencyMs)}</td>
-                      <td className="py-3 pr-3"><Badge variant={vMeta.variant}>{vMeta.label}</Badge></td>
-                      <td className="py-3">{fmtQuota(e.quotaHeadroom)}{e.quotaExhausted ? " (habis)" : ""}</td>
+                      <td className="whitespace-nowrap py-3 pr-3"><Badge variant={vMeta.variant}>{vMeta.label}</Badge></td>
+                      <td className="whitespace-nowrap py-3">{fmtQuota(e.quotaHeadroom)}{e.quotaExhausted ? " (habis)" : ""}</td>
                     </tr>
                   );
                 })}
               </tbody>
             </table>
           </div>
+          </>
         )}
         <p className="text-xs text-text-muted mt-4">
           Skor = 100 × (confidence × mentah + (1 − confidence) × 0,5); confidence = n/(n+10); mentah = rata-rata

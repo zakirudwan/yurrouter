@@ -9,6 +9,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { Card, Button, Input, Select, Badge } from "@/shared/components";
+import PipelineConfigCard from "./PipelineConfigCard";
 
 const TIER_META = {
   light: { label: "Ringan", variant: "success" },
@@ -634,6 +635,8 @@ export default function RoutingPage() {
           </div>
         )}
       </Card>
+
+      <PipelineConfigCard />
 
       <SectionHeading title="Pantau hasil" hint="Lihat keputusan router sebelum mengubah pengaturan." />
 

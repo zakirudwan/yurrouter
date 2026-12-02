@@ -26,6 +26,7 @@ import Tooltip from "./components/Tooltip";
 import SecurityWarning from "./components/SecurityWarning";
 import KeyAccessControls from "./components/KeyAccessControls";
 import KeyRoutingRules from "./components/KeyRoutingRules";
+import FairshareSettingsSection from "@/shared/components/FairshareSettingsCard";
 export default function APIPageClient({ machineId }) {
   const [keys, setKeys] = useState([]);
   // Fase C (item 28+30): templat aturan key (dipakai KeyRoutingRules).
@@ -1037,6 +1038,12 @@ export default function APIPageClient({ machineId }) {
             checked={requireApiKey}
             onChange={() => handleRequireApiKey(!requireApiKey)}
           />
+        </div>
+
+        {/* Fairshare: batas token per API key (mode/batas global,
+            settings.fairshare) — sama dengan kartu pipeline di Routing. */}
+        <div className="mb-4 border-b border-border pb-4">
+          <FairshareSettingsSection />
         </div>
 
         {isRemoteHost && !requireApiKey && (
