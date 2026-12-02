@@ -9,9 +9,12 @@
 // dari waktu ke waktu (tanpa library chart baru).
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Badge, Button, Card, Input, ModelPicker } from "@/shared/components";
 import { parseModelValue } from "@/shared/utils/modelValue";
+import { ALIAS_TO_ID, getProviderAlias } from "@/shared/constants/providers";
+import { getModelKind, getModelsByProviderId } from "@/shared/constants/models";
+import { resolveEvalDefaultModel } from "@/lib/yur/evalDefaultModel";
 
 const VERDICT_STYLE = {
   baik: { variant: "success", label: "BAIK" },
@@ -40,6 +43,8 @@ function correctOf(row) {
 export default function EvalsPageClient() {
   const [modelValue, setModelValue] = useState("");
   const [results, setResults] = useState([]);
+  const [availableModels, setAvailableModels] = useState([]);
+  const defaultAppliedRef = useRef(false);
   const [config, setConfig] = useState({ evalEnabled: false, evalBudgetTokens: 2000, evalMaxQuestions: 6 });
   const [running, setRunning] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -59,6 +64,64 @@ export default function EvalsPageClient() {
   }, []);
 
   useEffect(() => { refresh(); }, [refresh]);
+
+  // Daftar model yang ditawarkan pemilih (statis + live per koneksi
+  // aktif — sumber yang sama dengan ModelSelectModal). Dipakai HANYA
+  // untuk preselect default; pemilih manual tetap bekerja bila fetch
+  // ini gagal (daftar kosong -> tidak ada preselect).
+  const loadAvailableModels = useCallback(async () => {
+    try {
+      const res = await fetch("/api/providers", { cache: "no-store" });
+      const data = await res.json().catch(() => ({}));
+      const connections = (Array.isArray(data.connections) ? data.connections : [])
+        .filter((c) => c?.isActive !== false);
+      const values = [];
+      const seen = new Set();
+      const push = (v) => {
+        if (v && !seen.has(v)) { seen.add(v); values.push(v); }
+      };
+      for (const conn of connections) {
+        const providerId = conn.provider || conn.id;
+        const alias = getProviderAlias(providerId);
+        for (const m of getModelsByProviderId(providerId)) {
+          if (!m?.id) continue;
+          const kind = getModelKind(m);
+          if (kind && kind !== "llm") continue;
+          push(`${alias}/${m.id}`);
+        }
+      }
+      const liveLists = await Promise.all(connections.map(async (conn) => {
+        try {
+          const r = await fetch(`/api/providers/${conn.id}/models`, { cache: "no-store" });
+          const d = await r.json().catch(() => ({}));
+          if (!r.ok || !Array.isArray(d.models)) return [];
+          const alias = getProviderAlias(conn.provider || conn.id);
+          return d.models.map((m) => (m?.id ? `${alias}/${m.id}` : null)).filter(Boolean);
+        } catch { return []; }
+      }));
+      for (const list of liveLists) for (const v of list) push(v);
+      setAvailableModels(values);
+    } catch { /* gagal = non-fatal, tanpa preselect */ }
+  }, []);
+
+  useEffect(() => { loadAvailableModels(); }, [loadAvailableModels]);
+
+  // Preselect sekali, saat daftar model + riwayat sudah dimuat dan
+  // pengguna belum memilih manual: model eval terakhir bila masih
+  // ada di daftar, kalau tidak model pertama yang tersedia.
+  useEffect(() => {
+    if (defaultAppliedRef.current || modelValue || availableModels.length === 0) return;
+    const last = results[0] ? { provider: results[0].provider, model: results[0].model } : null;
+    const next = resolveEvalDefaultModel(
+      last,
+      availableModels,
+      (p) => ALIAS_TO_ID[p] || p
+    );
+    if (next) {
+      defaultAppliedRef.current = true;
+      setModelValue(next);
+    }
+  }, [availableModels, results, modelValue]);
 
   const { provider, model } = useMemo(() => parseModelValue(modelValue), [modelValue]);
   const estimatedTokens = (config.evalMaxQuestions || 6) * 120;

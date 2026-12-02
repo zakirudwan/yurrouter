@@ -5,6 +5,7 @@ import { Badge, Button } from "@/shared/components";
 import { getModelsByProviderId } from "@/shared/constants/models";
 import { isAnthropicCompatibleProvider, isOpenAICompatibleProvider } from "@/shared/constants/providers";
 import { resolveProviderDisplayName } from "@/shared/utils/modelValue";
+import { pickDefaultModel } from "@/lib/yur/chatDefaultModel";
 
 const STORAGE_KEYS = {
   sessions: "basic-chat.sessions",
@@ -374,7 +375,7 @@ export default function BasicChatPageClient() {
       const session = sessions.find((item) => item.id === activeSessionId);
       if (session?.modelId && modelIndex.has(session.modelId)) return modelIndex.get(session.modelId);
     }
-    return activeProviderGroup?.models?.[0] || null;
+    return pickDefaultModel(activeProviderGroup?.providerId, activeProviderGroup?.models);
   }, [activeModelId, modelIndex, activeProviderGroup, sessions, activeSessionId]);
 
   const currentSession = useMemo(() => sessions.find((session) => session.id === activeSessionId) || null, [sessions, activeSessionId]);
@@ -401,7 +402,7 @@ export default function BasicChatPageClient() {
     const savedProvider = providerGroups.find((group) => group.providerId === activeProviderId) || providerGroups[0];
     const savedModel = activeModelId && modelIndex.has(activeModelId)
       ? modelIndex.get(activeModelId)
-      : savedProvider.models[0];
+      : pickDefaultModel(savedProvider.providerId, savedProvider.models);
 
     if (sessions.length > 0) {
       const session = sessions.find((item) => item.id === activeSessionId) || sessions[0];
@@ -495,7 +496,8 @@ export default function BasicChatPageClient() {
   const handleSelectProvider = (providerId) => {
     const group = providerGroups.find((item) => item.providerId === providerId);
     if (!group || group.models.length === 0) return;
-    const nextModel = group.models[0];
+    const nextModel = pickDefaultModel(group.providerId, group.models);
+    if (!nextModel) return;
 
     const current = sessions.find((session) => session.id === activeSessionId);
     if (current && current.messages.length > 0) {
