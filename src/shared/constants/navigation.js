@@ -23,6 +23,7 @@ export const NAV_ITEMS = [
   { href: "/dashboard/scan", label: "Scan", icon: "scan_search" },
   { href: "/dashboard/radar", label: "Radar", icon: "radar" },
   { href: "/dashboard/evals", label: "Evals", icon: "assessment" },
+  { href: "/dashboard/gamifikasi", label: "Gamifikasi", icon: "emoji_events" },
   { href: "/dashboard/routing", label: "Routing", icon: "route" },
   { href: "/dashboard/token-saver", label: "Token Saver", icon: "savings" },
   { href: "/dashboard/cli-tools", label: "CLI Tools", icon: "terminal" },
