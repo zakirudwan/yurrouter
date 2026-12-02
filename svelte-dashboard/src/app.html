@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#2F6BFF" />
+    <link rel="icon" href="/favicon.svg" />
+    <title>YurRouter</title>
+    <script>
+      // Tema sama dengan dashboard lama: localStorage "theme" (zustand
+      // persist {state:{theme}}) supaya pilihan pengguna tidak ter-reset
+      // saat bolak-balik v2 <-> legacy.
+      (function () {
+        try {
+          var s = localStorage.getItem("theme");
+          var t = s ? (JSON.parse(s).state || {}).theme : "system";
+          t = t || "system";
+          var m = window.matchMedia("(prefers-color-scheme: dark)").matches;
+          if (t === "dark" || (t === "system" && m)) document.documentElement.classList.add("dark");
+        } catch (e) {}
+      })();
+    </script>
+    %sveltekit.head%
+  </head>
+  <body data-sveltekit-preload-data="hover">
+    <div style="display: contents">%sveltekit.body%</div>
+  </body>
+</html>

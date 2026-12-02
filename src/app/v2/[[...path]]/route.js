@@ -1,0 +1,102 @@
+// Penyaji dashboard Svelte v2 di /v2 (Fase 4+5, S1).
+//
+// Hasil build statis svelte-dashboard/ (adapter-static, ssr=false,
+// paths.base=/v2) disajikan dari sini supaya:
+// - satu origin dengan dashboard lama: cookie sesi auth_token dan
+//   fetch /api/... bekerja tanpa CORS/proxy tambahan;
+// - gerbang auth sama dengan /dashboard. File statis di public/
+//   TIDAK melewati dashboardGuard (guard hanya melindungi /dashboard
+//   dan /api), jadi menaruh build di public/v2 akan membuka shell
+//   tanpa login. Route handler ini memeriksa sesi lebih dulu.
+//
+// Direktori build dicari berurutan: $YURROUTER_V2_DIR,
+// <cwd>/svelte-dashboard/build (repo/dev), <cwd>/../svelte-dashboard/build,
+// dan <cwd>/v2 (standalone: koordinator menyalin build ke sebelah
+// server.js — lihat laporan S1).
+import { readFile, stat } from "node:fs/promises";
+import path from "node:path";
+import { isAuthenticated } from "@/dashboardGuard";
+import { resolveV2File } from "../resolve.js";
+
+export const dynamic = "force-dynamic";
+
+const MIME = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".ico": "image/x-icon",
+  ".woff2": "font/woff2",
+  ".txt": "text/plain; charset=utf-8",
+  ".map": "application/json; charset=utf-8",
+};
+
+function buildDirCandidates() {
+  const cwd = process.cwd();
+  return [
+    process.env.YURROUTER_V2_DIR,
+    path.join(cwd, "svelte-dashboard", "build"),
+    path.join(cwd, "..", "svelte-dashboard", "build"),
+    path.join(cwd, "v2"),
+  ].filter(Boolean);
+}
+
+async function resolveBuildDir() {
+  for (const dir of buildDirCandidates()) {
+    try {
+      if ((await stat(path.join(dir, "index.html"))).isFile()) return dir;
+    } catch {
+      // kandidat berikutnya
+    }
+  }
+  return null;
+}
+
+export async function GET(request, { params }) {
+  const { pathname, searchParams } = new URL(request.url);
+
+  // Rollback eksplisit: /v2?ui=legacy (dan sub-rutenya) ke dashboard lama.
+  if (searchParams.get("ui") === "legacy") {
+    const target = pathname.startsWith("/v2/api-keys") ? "/dashboard/endpoint" : "/dashboard";
+    return Response.redirect(new URL(target, request.url), 307);
+  }
+
+  // Gerbang yang sama dengan /dashboard: sesi penuh, atau requireLogin mati.
+  if (!(await isAuthenticated(request))) {
+    return Response.redirect(new URL("/login", request.url), 307);
+  }
+
+  const buildDir = await resolveBuildDir();
+  if (!buildDir) {
+    return Response.json(
+      { error: "Dashboard v2 belum dibangun. Jalankan: npm --prefix svelte-dashboard run build" },
+      { status: 503 }
+    );
+  }
+
+  const { path: segments } = await params;
+  const file = resolveV2File(buildDir, segments);
+  if (!file) return Response.json({ error: "Not found" }, { status: 404 });
+
+  let body;
+  try {
+    body = await readFile(file);
+  } catch {
+    return Response.json({ error: "Not found" }, { status: 404 });
+  }
+
+  const ext = path.extname(file).toLowerCase();
+  const isHashedAsset = file.includes(`${path.sep}_app${path.sep}immutable${path.sep}`);
+  return new Response(body, {
+    headers: {
+      "content-type": MIME[ext] || "application/octet-stream",
+      // Aset ber-hash boleh di-cache lama; HTML selalu segar supaya
+      // build baru langsung terpakai setelah restart.
+      "cache-control": isHashedAsset
+        ? "public, max-age=31536000, immutable"
+        : "no-cache",
+    },
+  });
+}

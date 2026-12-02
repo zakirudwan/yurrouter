@@ -1,0 +1,180 @@
+/* Dihasilkan scripts/sync-tokens.mjs dari src/app/globals.css — jangan edit manual. */
+
+:root {
+  --color-brand-50: #eef4ff;
+  --color-brand-100: #dbe8ff;
+  --color-brand-200: #bfd4ff;
+  --color-brand-300: #93b4fd;
+  --color-brand-400: #608afa;
+  --color-brand-500: #2F6BFF;
+  --color-brand-600: #2457d6;
+  --color-brand-700: #1d46ad;
+  --color-brand-800: #1b3a89;
+  --color-brand-900: #16294f;
+  --color-primary-text: #2F6BFF;
+  --color-sweet-pink: #FFA8C5;
+  --color-sweet-pink-soft: rgba(255, 168, 197, 0.16);
+  --color-sweet-lavender: #C4B5FD;
+  --color-sweet-lavender-soft: rgba(196, 181, 253, 0.16);
+  --color-sweet-mint: #7ED3A6;
+  --color-sweet-mint-soft: rgba(126, 211, 166, 0.16);
+  --color-sweet-peach: #FFB59E;
+  --color-sweet-peach-soft: rgba(255, 181, 158, 0.16);
+  --color-sweet-butter: #FFD166;
+  --color-sweet-butter-soft: rgba(255, 209, 102, 0.16);
+  --color-primary: var(--color-brand-500);
+  --color-primary-hover: var(--color-brand-600);
+  --color-bg: #FDFAF6;
+  --color-bg-alt: #F7F3EE;
+  --color-surface: #ffffff;
+  --color-surface-2: #f4f4f5;
+  --color-surface-3: #e7e7e9;
+  --color-sidebar: rgba(244, 241, 236, 0.85);
+  --color-border: #e5e7eb;
+  --color-border-subtle: #f1f1f3;
+  --color-text: #0a0a0a;
+  --color-text-main: #0a0a0a;
+  --color-text-muted: #6B7280;
+  --color-text-subtle: #9CA3AF;
+  --color-danger: #cf222e;
+  --color-success: #10B981;
+  --color-warning: #F59E0B;
+  --color-info: #3B82F6;
+  --radius-brand: 10px;
+  --radius-brand-lg: 14px;
+  --shadow-soft: 0 1px 2px 0 rgba(0,0,0,0.04);
+  --shadow-warm: 0 2px 12px -2px rgba(47, 107, 255, 0.18);
+  --shadow-elevated: 0 12px 28px -4px rgba(60, 50, 45, 0.06);
+  --shadow-elev:
+    inset 0 1px 0 0 rgba(255,255,255,0.8),
+    0 1px 2px rgba(15,23,42,0.04),
+    0 12px 36px -8px rgba(15,23,42,0.10);
+  --shadow-focus: 0 0 0 3px rgba(47,107,255,0.25);
+  --yr-menu-endpoint: #7FA8FF;
+  --yr-menu-endpoint-soft: rgba(127, 168, 255, 0.16);
+  --yr-menu-providers: #7ED3A6;
+  --yr-menu-providers-soft: rgba(126, 211, 166, 0.16);
+  --yr-menu-combo: #B79CED;
+  --yr-menu-combo-soft: rgba(183, 156, 237, 0.16);
+  --yr-menu-usage: #FFB59E;
+  --yr-menu-usage-soft: rgba(255, 181, 158, 0.16);
+  --yr-menu-quota: #F2C14E;
+  --yr-menu-quota-soft: rgba(242, 193, 78, 0.16);
+  --yr-menu-freepool: #6FD3C9;
+  --yr-menu-freepool-soft: rgba(111, 211, 201, 0.16);
+  --yr-menu-chat: #8ECDF0;
+  --yr-menu-chat-soft: rgba(142, 205, 240, 0.16);
+  --yr-menu-scan: #C4B5FD;
+  --yr-menu-scan-soft: rgba(196, 181, 253, 0.16);
+  --yr-menu-routing: #F49AC1;
+  --yr-menu-routing-soft: rgba(244, 154, 193, 0.16);
+  --yr-menu-tokensaver: #FFA8C5;
+  --yr-menu-tokensaver-soft: rgba(255, 168, 197, 0.16);
+  --yr-menu-cli: #A8C686;
+  --yr-menu-cli-soft: rgba(168, 198, 134, 0.16);
+  --yr-menu-media: #E8A2D8;
+  --yr-menu-media-soft: rgba(232, 162, 216, 0.16);
+  --yr-menu-proxy: #94B8D8;
+  --yr-menu-proxy-soft: rgba(148, 184, 216, 0.16);
+  --yr-menu-skills: #D9B380;
+  --yr-menu-skills-soft: rgba(217, 179, 128, 0.16);
+  --yr-menu-console: #9AA5B1;
+  --yr-menu-console-soft: rgba(154, 165, 177, 0.16);
+  --yr-menu-settings: #FFD166;
+  --yr-menu-settings-soft: rgba(255, 209, 102, 0.16);
+  --yr-menu-utilitas: #B8A9E8;
+  --yr-menu-utilitas-soft: rgba(184, 169, 232, 0.16);
+  --yr-space-1: 0.25rem;
+  --yr-space-2: 0.5rem;
+  --yr-space-3: 0.75rem;
+  --yr-space-4: 1rem;
+  --yr-space-5: 1.25rem;
+  --yr-space-6: 1.5rem;
+  --yr-space-8: 2rem;
+  --yr-radius-sm: 6px;
+  --yr-radius-md: 10px;
+  --yr-radius-lg: 14px;
+  --yr-radius-xl: 18px;
+  --yr-radius-pill: 999px;
+  --yr-anim-fast: 120ms;
+  --yr-anim-base: 200ms;
+  --yr-anim-slow: 320ms;
+  --yr-ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --yr-ease-out: cubic-bezier(0, 0, 0.2, 1);
+  --yr-ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.dark {
+  --color-brand-50: #eef4ff;
+  --color-brand-100: #dbe8ff;
+  --color-brand-200: #bfd4ff;
+  --color-brand-300: #93b4fd;
+  --color-brand-400: #608afa;
+  --color-brand-500: #2F6BFF;
+  --color-brand-600: #2457d6;
+  --color-brand-700: #1d46ad;
+  --color-brand-800: #1b3a89;
+  --color-brand-900: #16294f;
+  --color-primary: #2F6BFF;
+  --color-primary-hover: #2457d6;
+  --color-primary-text: #93b4fd;
+  --color-sweet-pink: #FFA8C5;
+  --color-sweet-pink-soft: rgba(255, 168, 197, 0.18);
+  --color-sweet-lavender: #C4B5FD;
+  --color-sweet-lavender-soft: rgba(196, 181, 253, 0.18);
+  --color-sweet-mint: #7ED3A6;
+  --color-sweet-mint-soft: rgba(126, 211, 166, 0.18);
+  --color-sweet-peach: #FFB59E;
+  --color-sweet-peach-soft: rgba(255, 181, 158, 0.18);
+  --color-sweet-butter: #FFD166;
+  --color-sweet-butter-soft: rgba(255, 209, 102, 0.18);
+  --color-bg: #1a1a1a;
+  --color-bg-alt: #1F1F1E;
+  --color-surface: #262626;
+  --color-surface-2: #303030;
+  --color-surface-3: #3a3a3a;
+  --color-sidebar: rgba(30, 30, 30, 0.85);
+  --color-border: #333333;
+  --color-border-subtle: #2a2a2a;
+  --color-text: #ededed;
+  --color-text-main: #ededed;
+  --color-text-muted: #9ca3af;
+  --color-text-subtle: #6b7280;
+  --color-danger: #ef4444;
+  --color-success: #22c55e;
+  --color-warning: #fbbf24;
+  --color-info: #60a5fa;
+  --shadow-soft: 0 1px 2px 0 rgba(0,0,0,0.3);
+  --shadow-warm: 0 2px 12px -2px rgba(47, 107, 255, 0.25);
+  --shadow-elevated: 0 12px 28px -4px rgba(0, 0, 0, 0.45);
+  --shadow-elev:
+    inset 0 1px 0 0 rgba(255,255,255,0.06),
+    0 1px 2px rgba(0,0,0,0.4),
+    0 16px 48px -8px rgba(0,0,0,0.55);
+  --shadow-focus: 0 0 0 3px rgba(47, 107, 255, 0.25);
+  --yr-menu-endpoint-soft: rgba(127, 168, 255, 0.18);
+  --yr-menu-providers-soft: rgba(126, 211, 166, 0.18);
+  --yr-menu-combo-soft: rgba(183, 156, 237, 0.18);
+  --yr-menu-usage-soft: rgba(255, 181, 158, 0.18);
+  --yr-menu-quota-soft: rgba(242, 193, 78, 0.18);
+  --yr-menu-freepool-soft: rgba(111, 211, 201, 0.18);
+  --yr-menu-chat-soft: rgba(142, 205, 240, 0.18);
+  --yr-menu-scan-soft: rgba(196, 181, 253, 0.18);
+  --yr-menu-routing-soft: rgba(244, 154, 193, 0.18);
+  --yr-menu-tokensaver-soft: rgba(255, 168, 197, 0.18);
+  --yr-menu-cli-soft: rgba(168, 198, 134, 0.18);
+  --yr-menu-media-soft: rgba(232, 162, 216, 0.18);
+  --yr-menu-proxy-soft: rgba(148, 184, 216, 0.18);
+  --yr-menu-skills-soft: rgba(217, 179, 128, 0.18);
+  --yr-menu-console-soft: rgba(154, 165, 177, 0.18);
+  --yr-menu-settings-soft: rgba(255, 209, 102, 0.18);
+  --yr-menu-utilitas-soft: rgba(184, 169, 232, 0.18);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --yr-anim-fast: 0ms;
+    --yr-anim-base: 0ms;
+    --yr-anim-slow: 0ms;
+  }
+}

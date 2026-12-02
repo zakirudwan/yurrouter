@@ -41,6 +41,15 @@ export function copyStandaloneAssets({ projectRoot = process.cwd(), distDir = pr
   // Free-pool seed catalog (YurRouter Fase 4): the router applies it on
   // first boot when the catalog is empty. Without this copy the standalone
   // server has no seed file (scripts/ is not part of the Next trace).
+  // Svelte dashboard v2 (Fase 4 S1): route handler src/app/v2 serves the
+  // static build from <cwd>/v2 beside server.js in standalone.
+  const v2Source = resolve(projectRoot, "svelte-dashboard", "build");
+  const v2Destination = resolve(standaloneDir, "v2");
+  if (existsSync(v2Source)) {
+    cpSync(v2Source, v2Destination, { recursive: true, force: true });
+    console.log(`[standalone-assets] Copied svelte v2 build to ${v2Destination}`);
+  }
+
   const seedSource = resolve(projectRoot, "scripts", "freellmapi-seed.json");
   const seedDestination = resolve(standaloneDir, "scripts", "freellmapi-seed.json");
   if (existsSync(seedSource)) {

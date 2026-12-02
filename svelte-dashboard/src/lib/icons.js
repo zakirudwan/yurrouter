@@ -1,0 +1,85 @@
+// Ikon Material Symbols sebagai SVG per-ikon (Apache-2.0,
+// @material-symbols/svg-400) — bukan font 3,9 MB. Nama ikon sama persis
+// dengan ligature yang dipakai Sidebar React, jadi data nav tidak berubah.
+import api from "@material-symbols/svg-400/outlined/api.svg?raw";
+import apiFill from "@material-symbols/svg-400/outlined/api-fill.svg?raw";
+import dns from "@material-symbols/svg-400/outlined/dns.svg?raw";
+import dnsFill from "@material-symbols/svg-400/outlined/dns-fill.svg?raw";
+import layers from "@material-symbols/svg-400/outlined/layers.svg?raw";
+import layersFill from "@material-symbols/svg-400/outlined/layers-fill.svg?raw";
+import barChart from "@material-symbols/svg-400/outlined/bar_chart.svg?raw";
+import barChartFill from "@material-symbols/svg-400/outlined/bar_chart-fill.svg?raw";
+import visibility from "@material-symbols/svg-400/outlined/visibility.svg?raw";
+import visibilityFill from "@material-symbols/svg-400/outlined/visibility-fill.svg?raw";
+import visibilityOff from "@material-symbols/svg-400/outlined/visibility_off.svg?raw";
+import dataUsage from "@material-symbols/svg-400/outlined/data_usage.svg?raw";
+import dataUsageFill from "@material-symbols/svg-400/outlined/data_usage-fill.svg?raw";
+import group from "@material-symbols/svg-400/outlined/group.svg?raw";
+import groupFill from "@material-symbols/svg-400/outlined/group-fill.svg?raw";
+import leaderboard from "@material-symbols/svg-400/outlined/leaderboard.svg?raw";
+import leaderboardFill from "@material-symbols/svg-400/outlined/leaderboard-fill.svg?raw";
+import chat from "@material-symbols/svg-400/outlined/chat.svg?raw";
+import chatFill from "@material-symbols/svg-400/outlined/chat-fill.svg?raw";
+import documentScanner from "@material-symbols/svg-400/outlined/document_scanner.svg?raw";
+import documentScannerFill from "@material-symbols/svg-400/outlined/document_scanner-fill.svg?raw";
+import radar from "@material-symbols/svg-400/outlined/radar.svg?raw";
+import radarFill from "@material-symbols/svg-400/outlined/radar-fill.svg?raw";
+import assessment from "@material-symbols/svg-400/outlined/analytics.svg?raw";
+import assessmentFill from "@material-symbols/svg-400/outlined/analytics-fill.svg?raw";
+import emojiEvents from "@material-symbols/svg-400/outlined/trophy.svg?raw";
+import emojiEventsFill from "@material-symbols/svg-400/outlined/trophy-fill.svg?raw";
+import route from "@material-symbols/svg-400/outlined/route.svg?raw";
+import routeFill from "@material-symbols/svg-400/outlined/route-fill.svg?raw";
+import savings from "@material-symbols/svg-400/outlined/savings.svg?raw";
+import savingsFill from "@material-symbols/svg-400/outlined/savings-fill.svg?raw";
+import terminal from "@material-symbols/svg-400/outlined/terminal.svg?raw";
+import terminalFill from "@material-symbols/svg-400/outlined/terminal-fill.svg?raw";
+import permMedia from "@material-symbols/svg-400/outlined/perm_media.svg?raw";
+import permMediaFill from "@material-symbols/svg-400/outlined/perm_media-fill.svg?raw";
+import lan from "@material-symbols/svg-400/outlined/lan.svg?raw";
+import lanFill from "@material-symbols/svg-400/outlined/lan-fill.svg?raw";
+import extension from "@material-symbols/svg-400/outlined/extension.svg?raw";
+import extensionFill from "@material-symbols/svg-400/outlined/extension-fill.svg?raw";
+import shieldLock from "@material-symbols/svg-400/outlined/shield_lock.svg?raw";
+import shieldLockFill from "@material-symbols/svg-400/outlined/shield_lock-fill.svg?raw";
+import translate from "@material-symbols/svg-400/outlined/translate.svg?raw";
+import translateFill from "@material-symbols/svg-400/outlined/translate-fill.svg?raw";
+import settings from "@material-symbols/svg-400/outlined/settings.svg?raw";
+import settingsFill from "@material-symbols/svg-400/outlined/settings-fill.svg?raw";
+import vpnKey from "@material-symbols/svg-400/outlined/vpn_key.svg?raw";
+import warning from "@material-symbols/svg-400/outlined/warning.svg?raw";
+import contentCopy from "@material-symbols/svg-400/outlined/content_copy.svg?raw";
+import check from "@material-symbols/svg-400/outlined/check.svg?raw";
+import expandMore from "@material-symbols/svg-400/outlined/keyboard_arrow_down.svg?raw";
+import arrowBack from "@material-symbols/svg-400/outlined/arrow_back.svg?raw";
+import menu from "@material-symbols/svg-400/outlined/menu.svg?raw";
+import close from "@material-symbols/svg-400/outlined/close.svg?raw";
+import leftPanelClose from "@material-symbols/svg-400/outlined/left_panel_close.svg?raw";
+import leftPanelOpen from "@material-symbols/svg-400/outlined/left_panel_open.svg?raw";
+import darkMode from "@material-symbols/svg-400/outlined/dark_mode.svg?raw";
+import lightMode from "@material-symbols/svg-400/outlined/light_mode.svg?raw";
+import lock from "@material-symbols/svg-400/outlined/lock.svg?raw";
+import search from "@material-symbols/svg-400/outlined/search.svg?raw";
+
+export const ICONS = {
+  api, dns, layers, bar_chart: barChart, visibility, visibility_off: visibilityOff,
+  data_usage: dataUsage, group, leaderboard, chat, document_scanner: documentScanner,
+  radar, assessment, emoji_events: emojiEvents, route, savings, terminal,
+  perm_media: permMedia, lan, extension, shield_lock: shieldLock, translate, settings,
+  vpn_key: vpnKey, warning, content_copy: contentCopy, check, expand_more: expandMore,
+  arrow_back: arrowBack, menu, close, left_panel_close: leftPanelClose,
+  left_panel_open: leftPanelOpen, dark_mode: darkMode, light_mode: lightMode, lock, search,
+};
+
+// emoji_events/expand_more berganti nama di Material Symbols baru
+// (trophy/keyboard_arrow_down) — nama ligature lama dipertahankan di peta.
+// Varian terisi untuk menu aktif (padanan fill-1 di Sidebar React).
+export const ICONS_FILL = {
+  api: apiFill, dns: dnsFill, layers: layersFill, bar_chart: barChartFill,
+  visibility: visibilityFill, data_usage: dataUsageFill, group: groupFill,
+  leaderboard: leaderboardFill, chat: chatFill, document_scanner: documentScannerFill,
+  radar: radarFill, assessment: assessmentFill, emoji_events: emojiEventsFill,
+  route: routeFill, savings: savingsFill, terminal: terminalFill,
+  perm_media: permMediaFill, lan: lanFill, extension: extensionFill,
+  shield_lock: shieldLockFill, translate: translateFill, settings: settingsFill,
+};
