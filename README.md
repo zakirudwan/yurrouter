@@ -6,7 +6,7 @@
   <img src="https://img.shields.io/badge/version-1.1.1-2F6BFF" alt="version 1.1.1">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="license MIT"></a>
   <a href="https://zakirudwan.github.io/yurrouter/"><img src="https://img.shields.io/badge/docs-yurrouter.github.io-2F6BFF" alt="docs"></a>
-  <img src="https://img.shields.io/badge/providers-309-EC4899" alt="309 providers">
+  <img src="https://img.shields.io/badge/providers-330-EC4899" alt="330 providers">
   <img src="https://img.shields.io/badge/models-1800%2B-8B5CF6" alt="1800+ models">
   <img src="https://img.shields.io/badge/bahasa-Indonesia%20%26%20English-2F6BFF" alt="Bahasa Indonesia and English">
 </p>
@@ -63,7 +63,7 @@ Satu endpoint yang kompatibel dengan OpenAI untuk 300+ provider dan 1.800+ model
 | **Routing media** | Gambar dan TTS di-routing berdasarkan kemampuan, dengan jalan pintas satu model kalau satu model sudah mencakup semua yang dibutuhkan. |
 | **Mode publik** | Di jalur publik, dashboard menjawab 404; panel admin hanya bisa dijangkau dari loopback atau SSH tunnel. API tetap butuh key. |
 | **Keamanan** | Enkripsi per key (AES-256-GCM, satu key per koneksi), secret acak, rate limit di `/v1`, backup dan ekspor terenkripsi. |
-| **309 provider, 1.800+ model** | Semua tersedia di `/v1/models`. |
+| **330 provider, 1.800+ model** | Semua tersedia di `/v1/models`. |
 
 ### Mulai cepat
 
@@ -162,7 +162,7 @@ One OpenAI-compatible endpoint for 300+ providers and 1,800+ models — with sma
 | **Media routing** | Image and TTS routed by capability, with a single-model shortcut when one model covers everything the task needs. |
 | **Public mode** | On the public path the dashboard answers 404; the admin panel is only reachable from loopback or an SSH tunnel. The API still needs a key. |
 | **Security** | Per-key encryption (AES-256-GCM, one key per connection), random secrets, rate limits on `/v1`, encrypted backup and export. |
-| **309 providers, 1,800+ models** | All available on `/v1/models`. |
+| **330 providers, 1,800+ models** | All available on `/v1/models`. |
 
 ### Quick start
 

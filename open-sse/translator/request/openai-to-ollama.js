@@ -29,50 +29,42 @@ export function openaiToOllamaRequest(model, body, stream) {
     stream: stream
   };
 
-  // Temperature
-  if (body.temperature !== undefined) {
+  // Sampling params — validated, never forwarded raw: Ollama answers 400
+  // for a string seed, a float/negative top_k, a 0/negative num_predict,
+  // or a non-string stop entry. Invalid values are dropped (model default
+  // applies) rather than passed through.
+  setOption(result, "temperature", toFiniteNumber(body.temperature));
+  setOption(result, "top_p", toFiniteNumber(body.top_p));
+  setOption(result, "top_k", toNonNegativeInt(body.top_k));
+  setOption(result, "seed", toSeedInt(body.seed));
+
+  // Max tokens (Ollama uses num_predict; must be a positive integer).
+  const maxTokens = body.max_tokens !== undefined
+    ? toPositiveInt(body.max_tokens)
+    : toPositiveInt(body.max_completion_tokens);
+  setOption(result, "num_predict", maxTokens);
+
+  // Stop sequences (Ollama options.stop is an array of non-empty strings;
+  // OpenAI accepts a string or an array).
+  const stop = normalizeStop(body.stop);
+  if (stop !== undefined) {
     result.options = result.options || {};
-    result.options.temperature = body.temperature;
+    result.options.stop = stop;
   }
 
-  // Max tokens (Ollama uses num_predict)
-  if (body.max_tokens !== undefined) {
-    result.options = result.options || {};
-    result.options.num_predict = body.max_tokens;
-  } else if (body.max_completion_tokens !== undefined) {
-    // Newer OpenAI clients send max_completion_tokens instead of max_tokens;
-    // without this the model runs unbounded (the value was silently dropped).
-    result.options = result.options || {};
-    result.options.num_predict = body.max_completion_tokens;
+  // Penalties — Ollama options support both (llama.cpp penalty params),
+  // so they are forwarded when finite instead of silently dropped.
+  setOption(result, "presence_penalty", toFiniteNumber(body.presence_penalty));
+  setOption(result, "frequency_penalty", toFiniteNumber(body.frequency_penalty));
+
+  // logit_bias has no Ollama equivalent — log the rejection, don't drop silently.
+  if (body.logit_bias !== undefined) {
+    console.warn("[ollama] logit_bias is not supported by Ollama and was dropped");
   }
 
-  // Top_p
-  if (body.top_p !== undefined) {
-    result.options = result.options || {};
-    result.options.top_p = body.top_p;
-  }
-
-  // Top_k (Ollama options.top_k — was silently dropped, so a client that
-  // set top_k got the model default instead)
-  if (body.top_k !== undefined) {
-    result.options = result.options || {};
-    result.options.top_k = body.top_k;
-  }
-
-  // Seed (Ollama options.seed — was silently dropped, so deterministic
-  // requests were not reproducible)
-  if (body.seed !== undefined) {
-    result.options = result.options || {};
-    result.options.seed = body.seed;
-  }
-
-  // Stop sequences (Ollama options.stop is an array of strings; OpenAI
-  // accepts a string or an array — was silently dropped, so the model never
-  // stopped where the client asked)
-  if (body.stop !== undefined) {
-    result.options = result.options || {};
-    result.options.stop = Array.isArray(body.stop) ? body.stop : [body.stop];
-  }
+  // response_format → Ollama top-level `format` ("json" or a JSON schema).
+  const format = mapResponseFormat(body.response_format);
+  if (format !== undefined) result.format = format;
 
   // Tools (Ollama supports tools in OpenAI format)
   if (body.tools && Array.isArray(body.tools)) {
@@ -85,6 +77,76 @@ export function openaiToOllamaRequest(model, body, stream) {
   }
 
   return result;
+}
+
+/**
+ * Sampling-param validation helpers. OpenAI clients occasionally send
+ * these as strings, floats, or out-of-range values; Ollama rejects those
+ * with 400. Numeric strings are coerced ("42" -> 42); anything that is
+ * not a finite number after coercion yields undefined (dropped).
+ */
+function toFiniteNumber(v) {
+  if (typeof v === "number") return Number.isFinite(v) ? v : undefined;
+  if (typeof v === "string" && v.trim() !== "") {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : undefined;
+  }
+  return undefined;
+}
+
+function toPositiveInt(v) {
+  const n = toFiniteNumber(v);
+  if (n === undefined) return undefined;
+  const i = Math.trunc(n);
+  return i >= 1 ? i : undefined;
+}
+
+function toNonNegativeInt(v) {
+  const n = toFiniteNumber(v);
+  if (n === undefined) return undefined;
+  const i = Math.trunc(n);
+  return i >= 0 ? i : undefined;
+}
+
+function toSeedInt(v) {
+  const n = toFiniteNumber(v);
+  return n === undefined ? undefined : Math.trunc(n);
+}
+
+function setOption(result, key, value) {
+  if (value === undefined) return;
+  result.options = result.options || {};
+  result.options[key] = value;
+}
+
+// Stop: keep only non-empty strings; undefined when nothing usable remains.
+function normalizeStop(stop) {
+  if (stop === undefined) return undefined;
+  const list = Array.isArray(stop) ? stop : [stop];
+  const kept = list.filter((s) => typeof s === "string" && s.length > 0);
+  return kept.length > 0 ? kept : undefined;
+}
+
+// OpenAI response_format -> Ollama top-level `format`.
+// - { type: "json_object" } -> "json"
+// - { type: "json_schema", json_schema: { schema } } -> the schema object
+// - { type: "text" } -> default, nothing to send
+// - anything else -> warn + drop (no Ollama equivalent).
+function mapResponseFormat(rf) {
+  if (rf === undefined || rf === null) return undefined;
+  const type = typeof rf === "string" ? rf : rf.type;
+  if (type === "text") return undefined;
+  if (type === "json_object") return "json";
+  if (type === "json_schema") {
+    const js = rf.json_schema;
+    if (!js) {
+      console.warn("[ollama] response_format json_schema without a schema was dropped");
+      return undefined;
+    }
+    return js.schema || js;
+  }
+  console.warn(`[ollama] response_format type "${type}" is not supported by Ollama and was dropped`);
+  return undefined;
 }
 
 /**

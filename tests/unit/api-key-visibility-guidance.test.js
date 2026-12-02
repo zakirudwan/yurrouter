@@ -22,7 +22,11 @@ describe("API key visibility guidance source verification", () => {
     expect(source).toContain("onClick={() => copy(key.key, key.id)}");
   });
 
-  it.each(["fa", "id", "km", "pt-BR", "th", "zh-CN"])(
+  // Dashboard hanya mendukung en + id (src/i18n/config.js LOCALES; commit
+  // f2b36205 menghapus 33 file literal lain dengan sengaja). "en" tidak
+  // punya file — runtime mengembalikan map kosong untuk en — jadi hanya "id"
+  // yang diperiksa di sini.
+  it.each(["id"])(
     "updates the existing %s translation without retaining the one-time claim",
     (locale) => {
       const translations = JSON.parse(readFileSync(

@@ -10,7 +10,12 @@ vi.mock("@/lib/localDb", () => ({
   validateApiKey: async (key) => key === "valid-router-key",
 }));
 vi.mock("@/shared/utils/machineId", () => ({ getConsistentMachineId: async () => "internal-cli-key" }));
-vi.mock("@/lib/auth/dashboardSession", () => ({ verifyDashboardAuthToken: async () => false }));
+vi.mock("@/lib/auth/dashboardSession", () => ({
+  verifyDashboardAuthToken: async () => false,
+  // Real impl (src/lib/auth/dashboardSession.js) mengembalikan null untuk
+  // token kosong/tidak valid; skenario tes ini tidak punya sesi dashboard.
+  getDashboardAuthSession: async () => null,
+}));
 
 import { proxy } from "@/dashboardGuard.js";
 import { GET as publicVoices } from "@/app/api/v1/audio/voices/route.js";

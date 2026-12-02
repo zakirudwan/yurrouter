@@ -15,6 +15,7 @@ const fx = vi.hoisted(() => ({
 
 vi.mock("@/lib/localDb", () => ({
   getModelAliases: async () => fx.aliases,
+  getCombos: async () => fx.combos,
   getComboByName: async (name) => fx.combos.find((c) => c.name === name) || null,
   getProviderNodes: async (filter = {}) => fx.nodes.filter((n) => !filter.type || n.type === filter.type),
 }));
