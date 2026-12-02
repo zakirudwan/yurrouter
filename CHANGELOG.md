@@ -1,3 +1,17 @@
+# v1.2.0 (2026-12-02)
+
+## Features
+- **Dashboard v2 (Svelte)**: new `/v2` dashboard served from the same origin with the same session gate and per-page `?ui=legacy` rollback — API Keys (with mutations), Usage, Routing, Providers + provider detail (add API key/cookie, enable/disable/test/delete, live models), Endpoint, Settings, Scan, Radar, Free Rankings, and Security Log. Remaining legacy-only flows: provider OAuth/import/bulk-add and SSO/TOTP/webhook/backup settings.
+- **Provider catalog**: 402 providers shown (401 registry entries plus web-cookie providers), empty-provider cards with connect/manual-key actions, single + bulk (`nama|apiKey`) add-key modal, and a test-all-models summary notification.
+- **Chat pipeline (flag-gated, default OFF)**: per-combo response cache (exact-match), guardrails, RTK compression, Persona rules, GCF encoding, Web Executors, per-API-key fairshare, circuit breaker, Prometheus metrics (`GET /api/metrics`), Telegram/Discord/Slack/generic alerts, MCP tools (`POST /api/mcp`, fail-closed), A2A read-only, and TLS stealth via wreq-js (JA3 fingerprint verified locally; falls back to plain fetch when wreq-js is absent). Flags default OFF and guardrails/fairshare default to shadow mode.
+- **Rust native (optional)**: napi-rs crate with tokenizer fingerprint + token estimate, cache hash, percentiles, GCF/RTK cores, and catalog sort, each with an identical JS fallback; not yet proven on Termux/Android arm64.
+- **Mobile UI**: notification panel fits the viewport, Free Rankings table scrolls horizontally, Usage grid is a real 2-column layout on phones, compact sidebar mode works on mobile.
+
+## Fixes
+- **Packaging**: `jwt-secret`, `machine-id`, and SQLite databases can no longer leak into the release tarball (allowlist negation + pack-time assertion).
+- **Tray**: self-heal/postinstall tray no longer runs on Termux/headless hosts.
+- **API Keys**: unusable keys show a clear warning with a one-tap fix that previews the allow-list diff before applying.
+
 # v0.5.123 (2026-11-22)
 
 ## Features
