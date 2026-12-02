@@ -2,7 +2,7 @@
 name = "yur-native"
 version = "0.1.0"
 edition = "2021"
-description = "YurRouter native addon (napi-rs). R0: gerbang hello + fallback JS; unit panas menyusul satu per satu."
+description = "YurRouter native addon (napi-rs). R1: hello + hitung token + sidik tokenizer, fallback JS identik."
 license = "MIT"
 publish = false
 

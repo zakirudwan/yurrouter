@@ -1,14 +1,25 @@
-//! YurRouter native addon — R0 (Fase 4, 2 Des 2026).
+//! YurRouter native addon — R0 hello (Fase 4) + R1 hitung token &
+//! sidik tokenizer Scan (2 Des 2026).
 //!
 //! End state: **bindings**. Caller JS tetap mengimpor lewat
-//! `src/lib/yur/native.js` untuk selamanya; permukaan binding ini API
-//! publik, bukan scaffold sementara. Loader itu yang memutuskan addon
-//! dipakai atau fallback JS identik — crate ini tidak pernah wajib ada.
+//! `src/lib/yur/native.js`, yang memutuskan addon dipakai atau
+//! fallback JS identik — crate ini tidak pernah wajib ada.
 //!
-//! R0 sengaja hanya `hello()`: membuktikan rantai build napi-rs →
-//! `.node` → dimuat Node → fallback saat binary tidak ada, sebelum
-//! unit panas pertama (tokenizer/masking) di-port satu per satu
-//! mengikuti rust-anything (record → port → diff → bench → gate).
+//! R1 mem-port unit murni pertama mengikuti rust-anything
+//! (record perilaku asli → port → diff korpus JS vs Rust → bench):
+//! - `estimateTokens(chars)` — heuristik ~4 karakter/token yang sama
+//!   dengan `smartRouting.estimateTokens` /
+//!   `contextCompression.estimateTokens`.
+//! - `familyOfClaim(claimed)` + `tokenizerFingerprint(delta, claimed)`
+//!   — inti murni sidik tokenizer `scan.js` (`scoreTokenizer`):
+//!   keluarga dari kata kunci, tabel referensi delta terukur, dan
+//!   toleransi. String evidence tetap dibangun di JS; yang di-port
+//!   hanya keputusannya, supaya hasil identik kata per kata.
+//!
+//! Perilaku asli dipertahankan apa adanya, termasuk tepinya:
+//! urutan pemeriksaan keluarga (claude sebelum gpt, dst.), delta
+//! NaN yang jatuh ke "fail", dan `Math.round` JS (bukan `round`
+//! Rust yang membulatkan -2.5 ke -3).
 
 use napi_derive::napi;
 
@@ -29,6 +40,128 @@ pub fn hello() -> String {
     hello_string()
 }
 
+// ─── R1: hitung token ────────────────────────────────────────────────────
+
+/// `Math.max(1, Math.ceil(chars / 4))` persis seperti JS.
+///
+/// Normalisasi `(chars || 0)` ada di wrapper JS (`native.js`), sama
+/// seperti pemanggil aslinya; di sini `chars` sudah angka. NaN tetap
+/// NaN seperti `Math.max(1, NaN)` — `f64::max` Rust akan membuang
+/// NaN dan mengembalikan 1, jadi NaN diteruskan eksplisit.
+pub fn estimate_tokens_value(chars: f64) -> f64 {
+    let ceil = (chars / 4.0).ceil();
+    if ceil.is_nan() {
+        ceil
+    } else {
+        ceil.max(1.0)
+    }
+}
+
+#[napi]
+pub fn estimate_tokens(chars: f64) -> f64 {
+    estimate_tokens_value(chars)
+}
+
+// ─── R1: sidik tokenizer ─────────────────────────────────────────────────
+
+/// Keluarga model -> kata kunci identitas, urutan pemeriksaan sama
+/// persis dengan `FAMILY_KEYWORDS` di `native.js` (asalnya `FAMILIES`
+/// di `scan.js`). Urutan menentukan hasil bila klaim menyebut dua
+/// keluarga: yang lebih dulu di daftar yang menang.
+pub const FAMILIES: &[(&str, &[&str])] = &[
+    ("claude", &["claude", "anthropic"]),
+    ("gpt", &["gpt", "openai", "chatgpt"]),
+    ("gemini", &["gemini", "google"]),
+    ("deepseek", &["deepseek"]),
+    ("llama", &["llama", "meta ai"]),
+    ("qwen", &["qwen", "alibaba"]),
+    ("kimi", &["kimi", "moonshot"]),
+    ("mistral", &["mistral"]),
+    ("grok", &["grok", "xai"]),
+];
+
+/// Keluarga yang diklaim dari id/nama model (None bila tak dikenali).
+/// `claimed` sudah dinormalisasi wrapper JS (`String(claimed || "")`);
+/// lowercase Unicode di sini meniru `toLowerCase()` JS untuk kata
+/// kunci ASCII di atas (termasuk tanda Kelvin U+212A -> "k").
+pub fn family_of_claim_str(claimed: &str) -> Option<&'static str> {
+    let s = claimed.to_lowercase();
+    for (family, keywords) in FAMILIES {
+        if keywords.iter().any(|k| s.contains(k)) {
+            return Some(family);
+        }
+    }
+    None
+}
+
+#[napi]
+pub fn family_of_claim(claimed: String) -> Option<String> {
+    family_of_claim_str(&claimed).map(str::to_owned)
+}
+
+/// Referensi delta prompt_tokens (probe B - A) per keluarga, diukur
+/// langsung (lihat provenance di `TOKENIZER_REFERENCE`, native.js).
+/// Keluarga yang belum terukur = None: tes jadi "inconclusive",
+/// bukan gagal.
+pub fn tokenizer_reference(family: &str) -> Option<f64> {
+    match family {
+        "gemini" => Some(19.0),
+        "llama" => Some(38.0),
+        _ => None,
+    }
+}
+
+/// `Math.round` JS: setengah selalu ke atas (-2.5 -> -2), beda dari
+/// `f64::round` Rust (-2.5 -> -3).
+fn js_math_round(x: f64) -> f64 {
+    (x + 0.5).floor()
+}
+
+/// Keputusan sidik tokenizer — bentuk yang sama persis dengan objek
+/// fallback JS di `native.js` (urutan field ikut dipertahankan).
+#[napi(object)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct TokenizerFingerprint {
+    pub family: Option<String>,
+    pub reference: Option<f64>,
+    pub tolerance: Option<f64>,
+    pub diff: Option<f64>,
+    pub result: String,
+}
+
+/// Inti murni `scoreTokenizer` di `scan.js`: delta terukur vs
+/// referensi keluarga yang diklaim. `delta` sudah dikoersi angka
+/// oleh wrapper JS (`Number(delta)`, sama dengan koersi pengurangan
+/// di kode asli); delta NaN menghasilkan diff NaN dan "fail",
+/// persis seperti aslinya.
+pub fn tokenizer_fingerprint_value(delta: f64, claimed: &str) -> TokenizerFingerprint {
+    let family = family_of_claim_str(claimed);
+    let reference = family.and_then(tokenizer_reference);
+    let Some(reference) = reference else {
+        return TokenizerFingerprint {
+            family: family.map(str::to_owned),
+            reference: None,
+            tolerance: None,
+            diff: None,
+            result: "inconclusive".to_owned(),
+        };
+    };
+    let tolerance = js_math_round(reference.abs() * 0.2).max(3.0);
+    let diff = (delta - reference).abs();
+    TokenizerFingerprint {
+        family: family.map(str::to_owned),
+        reference: Some(reference),
+        tolerance: Some(tolerance),
+        diff: Some(diff),
+        result: if diff <= tolerance { "pass" } else { "fail" }.to_owned(),
+    }
+}
+
+#[napi]
+pub fn tokenizer_fingerprint(delta: f64, claimed: String) -> TokenizerFingerprint {
+    tokenizer_fingerprint_value(delta, &claimed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -36,5 +169,77 @@ mod tests {
     #[test]
     fn hello_matches_js_fallback() {
         assert_eq!(hello_string(), "hello from yur-native");
+    }
+
+    #[test]
+    fn estimate_tokens_matches_js_formula() {
+        // Math.max(1, Math.ceil(chars / 4))
+        assert_eq!(estimate_tokens_value(0.0), 1.0);
+        assert_eq!(estimate_tokens_value(1.0), 1.0);
+        assert_eq!(estimate_tokens_value(4.0), 1.0);
+        assert_eq!(estimate_tokens_value(5.0), 2.0);
+        assert_eq!(estimate_tokens_value(100.0), 25.0);
+        assert_eq!(estimate_tokens_value(101.0), 26.0);
+        assert_eq!(estimate_tokens_value(-100.0), 1.0);
+        assert_eq!(estimate_tokens_value(f64::INFINITY), f64::INFINITY);
+        assert!(estimate_tokens_value(f64::NAN).is_nan());
+    }
+
+    #[test]
+    fn family_of_claim_order_and_case() {
+        assert_eq!(family_of_claim_str("claude-opus-4"), Some("claude"));
+        assert_eq!(family_of_claim_str("GPT-5"), Some("gpt"));
+        assert_eq!(family_of_claim_str("gemini-2.5-flash"), Some("gemini"));
+        assert_eq!(family_of_claim_str("meta ai llama"), Some("llama"));
+        assert_eq!(family_of_claim_str("chatgpt-4o"), Some("gpt"));
+        // Dua keluarga disebut: urutan daftar yang menang (claude dulu).
+        assert_eq!(family_of_claim_str("openai/gpt-4o claude"), Some("claude"));
+        // "L3" bukan kata kunci keluarga (kasus nyata di scan.js).
+        assert_eq!(family_of_claim_str("koboldcpp/L3-8B-Stheno"), None);
+        assert_eq!(family_of_claim_str(""), None);
+        assert_eq!(family_of_claim_str("model-tak-dikenal-xyz"), None);
+        // Tanda Kelvin U+212A di-lowercase jadi "k" di JS maupun Rust.
+        assert_eq!(family_of_claim_str("\u{212A}imi-k3"), Some("kimi"));
+    }
+
+    #[test]
+    fn fingerprint_boundaries_match_scan_js() {
+        // gemini ref 19, toleransi max(3, round(3.8)) = 4.
+        let fp = tokenizer_fingerprint_value(19.0, "gemini-2.5-flash");
+        assert_eq!(fp.family.as_deref(), Some("gemini"));
+        assert_eq!(fp.reference, Some(19.0));
+        assert_eq!(fp.tolerance, Some(4.0));
+        assert_eq!(fp.diff, Some(0.0));
+        assert_eq!(fp.result, "pass");
+        assert_eq!(tokenizer_fingerprint_value(15.0, "gemini").result, "pass");
+        assert_eq!(tokenizer_fingerprint_value(23.0, "gemini").result, "pass");
+        assert_eq!(tokenizer_fingerprint_value(14.0, "gemini").result, "fail");
+        assert_eq!(tokenizer_fingerprint_value(24.0, "gemini").result, "fail");
+        // llama ref 38, toleransi max(3, round(7.6)) = 8.
+        assert_eq!(tokenizer_fingerprint_value(38.0, "llama-3-8b").tolerance, Some(8.0));
+        assert_eq!(tokenizer_fingerprint_value(30.0, "llama").result, "pass");
+        assert_eq!(tokenizer_fingerprint_value(46.0, "llama").result, "pass");
+        assert_eq!(tokenizer_fingerprint_value(29.0, "llama").result, "fail");
+        assert_eq!(tokenizer_fingerprint_value(47.0, "llama").result, "fail");
+        // Keluarga dikenal tapi belum terukur / tak dikenal: inconclusive.
+        let fp = tokenizer_fingerprint_value(19.0, "claude-opus-4");
+        assert_eq!(fp.family.as_deref(), Some("claude"));
+        assert_eq!(fp.reference, None);
+        assert_eq!(fp.result, "inconclusive");
+        let fp = tokenizer_fingerprint_value(19.0, "unknown-xyz");
+        assert_eq!(fp.family, None);
+        assert_eq!(fp.result, "inconclusive");
+        // Delta NaN jatuh ke fail, persis kode asli (diff NaN > toleransi).
+        let fp = tokenizer_fingerprint_value(f64::NAN, "gemini");
+        assert_eq!(fp.result, "fail");
+        assert!(fp.diff.is_some_and(f64::is_nan));
+    }
+
+    #[test]
+    fn js_math_round_half_up() {
+        assert_eq!(js_math_round(2.5), 3.0);
+        assert_eq!(js_math_round(-2.5), -2.0);
+        assert_eq!(js_math_round(3.8), 4.0);
+        assert_eq!(js_math_round(7.6), 8.0);
     }
 }

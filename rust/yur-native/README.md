@@ -4,10 +4,18 @@ Addon napi-rs YurRouter. End state: **bindings** — caller JS selalu
 mengimpor lewat `src/lib/yur/native.js`, yang memakai addon ini bila
 ada dan fallback JS identik bila tidak. Addon tidak pernah wajib.
 
-Status: **R0** (Fase 4, 2 Des 2026) — hanya `hello() -> string`,
-gerbang pembuktian rantai build/muat/fallback sebelum unit panas
-pertama di-port (rust-anything: profile → plan → bridge satu unit →
-record → port → diff → bench → shadow → gate).
+Status: **R1** (Fase 4, 2 Des 2026) — `hello()` (R0) +
+`estimateTokens(chars)`, `familyOfClaim(claimed)`, dan
+`tokenizerFingerprint(delta, claimed)` (inti sidik tokenizer Scan;
+di-wire ke `scan.js` `scoreTokenizer`, evidence tetap di JS).
+Korpus JS-vs-Rust identik dibuktikan di
+`tests/unit/native-tokenizer.test.js`. Benchmark VM: `familyOfClaim`
+native lebih cepat, `estimateTokens`/`tokenizerFingerprint` lebih
+lambat dari fallback JS (biaya menyeberang napi + objek) — unit ini
+bukti bindings + kebenaran, bukan kemenangan kecepatan; sidik hanya
+dipanggil sekali per scan. `rust-anything gate` tidak bisa jalan di
+crate ini (dibangun manual sejak R0, tidak ada `rust-anything.json`
+hasil `bridge`).
 
 ## Build lokal (tanpa @napi-rs/cli)
 

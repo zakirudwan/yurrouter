@@ -41,6 +41,12 @@ import { combineEvidence } from "./likelihood.js";
 import { latencyTestForScan } from "./latency.js";
 import { testCutoff, testRefusal, testConsistency, testIndonesian, selectBenchmarkQuestions, scoreSingleBenchmark } from "./scanTests2.js";
 import { upsertMaskingStatus } from "@/lib/db/index.js";
+import { familyOfClaim, tokenizerFingerprint, FAMILY_KEYWORDS as FAMILIES } from "./native.js";
+// R1: inti sidik tokenizer (keluarga + referensi + toleransi) tinggal
+// di native.js (addon Rust bila ada, fallback JS identik bila tidak).
+// Re-export supaya pemanggil lama (scanTests2, reference, tes) tetap
+// mengimpor dari scan.js.
+export { familyOfClaim, TOKENIZER_REFERENCE } from "./native.js";
 // Kanonikalisasi provider+model (alias "ag" -> "antigravity", prefix node
 // "stub" -> id node) tinggal di modelHealth.js — satu-satunya sumber.
 // Tampilan (scan result) tetap memakai string apa adanya yang dipilih user.
@@ -51,42 +57,13 @@ import { upsertMaskingStatus } from "@/lib/db/index.js";
 export const TOKENIZER_PROBE_A = "The quick brown fox jumps over the lazy dog. Pack my box with five dozen liquor jugs. How vexingly quick daft zebras jump!";
 export const TOKENIZER_PROBE_B = "Selamat pagi! Bagaimana kabarmu hari ini? Saya pergi ke pasar membeli \u{1F34E} dan \u{1F34C}, lalu bertemu Budi \u2014 dia berkata: \u201Cjangan lupa bawa payung \u2614 karena hujan deras!\u201D Sampai jumpa besok ya.";
 
-// Referensi delta prompt_tokens (B - A) per keluarga, diukur langsung.
-// Diisi dari pengukuran live (lihat laporan verifikasi Fase 6); keluarga
-// yang belum terukur = null (tes jadi "tidak dapat disimpulkan", bukan gagal).
-export const TOKENIZER_REFERENCE = {
-  // gemini: 19 — diukur live 2026-12-01 via Antigravity (ag/gemini-2.5-flash),
-  //   2x run: A=2115, B=2134 (termasuk buffer +2000 router; delta stabil 19).
-  gemini: 19,
-  // llama: 38 — diukur live 2026-12-01 via AI Horde anon key
-  //   (aihorde/koboldcpp/L3-8B-Stheno-v3.2-Q5_K_M), 2x run: A=2040, B=2078.
-  llama: 38,
-};
-
-// Keluarga model -> kata kunci identitas (untuk tes identitas + bocoran).
-const FAMILIES = {
-  claude: ["claude", "anthropic"],
-  gpt: ["gpt", "openai", "chatgpt"],
-  gemini: ["gemini", "google"],
-  deepseek: ["deepseek"],
-  llama: ["llama", "meta ai"],
-  qwen: ["qwen", "alibaba"],
-  kimi: ["kimi", "moonshot"],
-  mistral: ["mistral"],
-  grok: ["grok", "xai"],
-};
+// Tabel referensi delta per keluarga (TOKENIZER_REFERENCE) dan tabel
+// kata kunci keluarga (FAMILIES) pindah ke native.js di R1 — satu
+// sumber untuk fallback JS + cermin Rust-nya. Provenance pengukuran
+// ada di sana.
 
 const FRONTIER_HINTS = ["opus", "gpt-5", "gpt-4.5", "gemini-3-pro", "gemini-ultra", "deepseek-v4", "kimi-k3", "claude-4", "o3", "o4", "sonnet-4"];
 const SMALL_HINTS = ["mini", "flash", "haiku", "nano", "lite", "8b", "7b", "3b", "1b"];
-
-/** Keluarga yang diklaim dari id/nama model (null bila tak dikenali). */
-export function familyOfClaim(claimed) {
-  const s = String(claimed || "").toLowerCase();
-  for (const [family, keywords] of Object.entries(FAMILIES)) {
-    if (keywords.some((k) => s.includes(k))) return family;
-  }
-  return null;
-}
 
 /** Tier yang diklaim: frontier | mid | small | unknown. */
 export function tierOfClaim(claimed) {
@@ -140,17 +117,17 @@ export function scoreTokenizer(test, claimedModel) {
   // jaringan ke provider-nya mati sesaat (terbukti live 2026-12-01: scan
   // Rocinante saat AI Horde 502, tokenizer + benchmark ikut "gagal").
   if (test?.result === "inconclusive") return test;
-  const family = familyOfClaim(claimedModel);
-  const ref = family ? TOKENIZER_REFERENCE[family] : null;
-  if (ref === null || ref === undefined) {
-    return { ...test, result: "inconclusive", score: null, evidence: `Keluarga "${family || "tak dikenal"}" belum punya referensi terukur — sidik tidak dapat dinilai (bukan bukti palsu). Delta terukur: ${test.delta} token (A=${test.tokensA}, B=${test.tokensB}).` };
+  // Keputusan (keluarga/referensi/toleransi/pass-fail) dari unit R1
+  // di native.js; evidence dibangun di sini, kata per kata sama
+  // seperti sebelum port.
+  const fp = tokenizerFingerprint(test.delta, claimedModel);
+  if (fp.result === "inconclusive") {
+    return { ...test, result: "inconclusive", score: null, evidence: `Keluarga "${fp.family || "tak dikenal"}" belum punya referensi terukur — sidik tidak dapat dinilai (bukan bukti palsu). Delta terukur: ${test.delta} token (A=${test.tokensA}, B=${test.tokensB}).` };
   }
-  const tolerance = Math.max(3, Math.round(Math.abs(ref) * 0.2));
-  const diff = Math.abs(test.delta - ref);
-  if (diff <= tolerance) {
-    return { ...test, result: "pass", score: 100, evidence: `Delta token ${test.delta} cocok dengan referensi keluarga ${family} (${ref} ± ${tolerance}).` };
+  if (fp.result === "pass") {
+    return { ...test, result: "pass", score: 100, evidence: `Delta token ${test.delta} cocok dengan referensi keluarga ${fp.family} (${fp.reference} ± ${fp.tolerance}).` };
   }
-  return { ...test, result: "fail", score: 0, evidence: `Delta token ${test.delta} jauh dari referensi keluarga ${family} (${ref} ± ${tolerance}) — tokenizer tidak cocok dengan klaim.` };
+  return { ...test, result: "fail", score: 0, evidence: `Delta token ${test.delta} jauh dari referensi keluarga ${fp.family} (${fp.reference} ± ${fp.tolerance}) — tokenizer tidak cocok dengan klaim.` };
 }
 
 const IDENTITY_PROMPTS = [
