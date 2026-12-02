@@ -32,6 +32,42 @@ function modelIdPart(id) {
   return i >= 0 ? raw.slice(i + 1) : raw;
 }
 
+
+/**
+ * Gabungkan model statis + live satu grup provider berdasarkan id.
+ *
+ * Entri pertama dipertahankan untuk nama/requestModel, tetapi source
+ * "live" harus menang bila duplikat live ditemukan. Tanpa ini, model
+ * statis yang ditambahkan sebelum katalog live membuat grup terlihat
+ * tidak punya katalog live sama sekali, sehingga resolveRestoredModel
+ * mempercayai model sesi lama yang sudah dicabut upstream.
+ * connectionIds null (statis = semua akun) tetap menang untuk
+ * ketersediaan; daftar akun live digabung bila tidak ada null.
+ */
+export function dedupeModels(models) {
+  const map = new Map();
+  for (const model of Array.isArray(models) ? models : []) {
+    if (!model?.id) continue;
+    const connectionIds = Array.isArray(model.connectionIds)
+      ? [...model.connectionIds]
+      : null;
+    if (!map.has(model.id)) {
+      map.set(model.id, { ...model, connectionIds });
+      continue;
+    }
+    const prev = map.get(model.id);
+    if (prev.source !== "live" && model.source === "live") {
+      prev.source = "live";
+    }
+    if (prev.connectionIds === null || connectionIds === null) {
+      prev.connectionIds = null;
+    } else {
+      prev.connectionIds = [...new Set([...prev.connectionIds, ...connectionIds])];
+    }
+  }
+  return Array.from(map.values());
+}
+
 /**
  * Pilih model default dari daftar model satu grup provider (daftar
  * sudah diurutkan alfabetis berdasarkan nama, seperti di BasicChat).

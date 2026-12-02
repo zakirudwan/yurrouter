@@ -5,7 +5,7 @@ import { Badge, Button } from "@/shared/components";
 import { getModelsByProviderId } from "@/shared/constants/models";
 import { isAnthropicCompatibleProvider, isOpenAICompatibleProvider } from "@/shared/constants/providers";
 import { resolveProviderDisplayName } from "@/shared/utils/modelValue";
-import { pickDefaultModel, resolveRestoredModel } from "@/lib/yur/chatDefaultModel";
+import { dedupeModels, pickDefaultModel, resolveRestoredModel } from "@/lib/yur/chatDefaultModel";
 
 const STORAGE_KEYS = {
   sessions: "basic-chat.sessions",
@@ -164,23 +164,6 @@ function parseProviderModelsPayload(data) {
   if (Array.isArray(data?.results)) return data.results;
   if (Array.isArray(data)) return data;
   return [];
-}
-
-function dedupeModels(models) {
-  const map = new Map();
-  for (const model of models) {
-    if (!model?.id) continue;
-    if (!map.has(model.id)) { map.set(model.id, model); continue; }
-    // Model yang sama dari 2 akun: gabung connectionIds-nya.
-    // null (statis, semua akun) menang atas daftar akun.
-    const prev = map.get(model.id);
-    if (prev.connectionIds === null || model.connectionIds === null) {
-      prev.connectionIds = null;
-    } else {
-      prev.connectionIds = [...new Set([...prev.connectionIds, ...model.connectionIds])];
-    }
-  }
-  return Array.from(map.values());
 }
 
 export default function BasicChatPageClient() {

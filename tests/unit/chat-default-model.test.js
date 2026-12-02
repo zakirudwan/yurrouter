@@ -2,10 +2,10 @@
 // Run: cd tests && npx vitest run chat-default-model.test.js
 
 import { describe, it, expect } from "vitest";
-import { pickDefaultModel, PREFERRED_DEFAULT_MODELS, resolveRestoredModel } from "@/lib/yur/chatDefaultModel.js";
+import { dedupeModels, pickDefaultModel, PREFERRED_DEFAULT_MODELS, resolveRestoredModel } from "@/lib/yur/chatDefaultModel.js";
 
-const live = (id) => ({ id, name: id, source: "live" });
-const stat = (id) => ({ id, name: id, source: "static" });
+const live = (id) => ({ id, name: id, source: "live", connectionIds: ["conn-ag"] });
+const stat = (id) => ({ id, name: id, source: "static", connectionIds: null });
 
 // Katalog live Antigravity ASLI (GET /api/providers/<koneksi-ag>/models,
 // server tes 20130, 2 Des 2026): 15 model, semuanya Gemini, NOL Claude.
@@ -17,21 +17,49 @@ const AG_LIVE_IDS = [
   "gemini-2.5-flash-thinking", "gemini-4-hydrogen-tiered-high", "gemini-2.5-flash",
 ];
 
-// Grup + indeks seperti yang dibangun BasicChatPageClient (statis dulu,
-// lalu live digabung; id live telanjang, id statis berprefix provider).
+// Grup + indeks melalui jalur asli BasicChatPageClient: model statis
+// ditambahkan dulu, model live sesudahnya, lalu dedupeModels() menggabung
+// duplikat ber-id sama. Jalur inilah yang sebelumnya menghilangkan semua
+// source "live" karena entri statis menang.
 function buildAgGroup() {
-  const models = [
+  const models = dedupeModels([
     stat("antigravity/claude-opus-4-6-thinking"),
     stat("antigravity/claude-sonnet-4-6"),
     stat("antigravity/gemini-4-hydrogen-low"),
     stat("antigravity/gemini-4-hydrogen-high"),
-    ...AG_LIVE_IDS.map((id) => live(id)),
-  ];
+    ...AG_LIVE_IDS.map((id) => live(`antigravity/${id}`)),
+  ]);
   const group = { providerId: "antigravity", providerName: "Antigravity", models };
   const modelIndex = new Map();
   for (const m of models) modelIndex.set(m.id, { ...m, providerId: "antigravity" });
   return { group, modelIndex, providerGroups: [group] };
 }
+
+describe("dedupeModels (jalur asli statis -> live)", () => {
+  it("duplikat statis dulu lalu live ber-id sama menghasilkan source live", () => {
+    const models = dedupeModels([
+      stat("antigravity/gemini-4-hydrogen-low"),
+      live("antigravity/gemini-4-hydrogen-low"),
+    ]);
+    expect(models).toHaveLength(1);
+    expect(models[0].source).toBe("live");
+    // null statis tetap menang: model tersedia untuk semua akun.
+    expect(models[0].connectionIds).toBeNull();
+  });
+
+  it("grup hasil dedupe menolak sesi Claude basi dan memilih Gemini low", () => {
+    const { group, modelIndex, providerGroups } = buildAgGroup();
+    const hydrogenLow = group.models.find((m) => m.id === "antigravity/gemini-4-hydrogen-low");
+    expect(hydrogenLow?.source).toBe("live");
+    expect(resolveRestoredModel(
+      "antigravity/claude-opus-4-6-thinking",
+      modelIndex,
+      providerGroups,
+    )).toBeNull();
+    expect(pickDefaultModel(group.providerId, group.models)?.id)
+      .toBe("antigravity/gemini-4-hydrogen-low");
+  });
+});
 
 describe("pickDefaultModel", () => {
   it("Antigravity: pilih gemini-4-hydrogen-low bila ada (bentuk id statis)", () => {
@@ -82,8 +110,10 @@ describe("resolveRestoredModel (sesi tersimpan vs katalog live)", () => {
   });
 
   it("sesi model live telanjang -> dikembalikan", () => {
-    const { modelIndex, providerGroups } = buildAgGroup();
-    const out = resolveRestoredModel("gemini-4-hydrogen-high", modelIndex, providerGroups);
+    const models = [live("gemini-4-hydrogen-high")];
+    const group = { providerId: "antigravity", providerName: "Antigravity", models };
+    const modelIndex = new Map(models.map((m) => [m.id, { ...m, providerId: "antigravity" }]));
+    const out = resolveRestoredModel("gemini-4-hydrogen-high", modelIndex, [group]);
     expect(out?.id).toBe("gemini-4-hydrogen-high");
   });
 
