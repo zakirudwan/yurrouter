@@ -1,3 +1,8 @@
+# v1.2.2 (2026-12-02)
+
+## Features
+- **CLI alias**: `yur` now works as a short alias for the `yurrouter` command.
+
 # v1.2.1 (2026-12-02)
 
 ## Fixes
