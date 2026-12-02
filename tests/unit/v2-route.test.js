@@ -1,0 +1,56 @@
+// Bug /v2 blank: aset relatif ./_app/... dari URL tanpa trailing slash
+// ter-resolve ke /_app/... (404). Fix: paths.relative=false di
+// svelte-dashboard (aset absolut /v2/_app/...) + redirect kanonis
+// trailing slash di route handler.
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import { fileURLToPath } from "node:url";
+import { resolveV2File, v2CanonicalPath } from "@/app/v2/resolve";
+
+const REPO = fileURLToPath(new URL("../..", import.meta.url));
+
+describe("v2CanonicalPath", () => {
+  it("rute halaman tanpa trailing slash diarahkan kanonis", () => {
+    expect(v2CanonicalPath("/v2")).toBe("/v2/");
+    expect(v2CanonicalPath("/v2/api-keys")).toBe("/v2/api-keys/");
+  });
+
+  it("sudah kanonis / aset / bukan v2 tidak disentuh", () => {
+    expect(v2CanonicalPath("/v2/")).toBeNull();
+    expect(v2CanonicalPath("/v2/api-keys/")).toBeNull();
+    expect(v2CanonicalPath("/v2/_app/immutable/entry/start.js")).toBeNull();
+    expect(v2CanonicalPath("/dashboard")).toBeNull();
+  });
+});
+
+describe("resolveV2File", () => {
+  const buildDir = path.join(REPO, "svelte-dashboard", "build");
+
+  it("memetakan rute dan aset ke file build", () => {
+    expect(resolveV2File(buildDir, undefined)).toBe(path.join(buildDir, "index.html"));
+    expect(resolveV2File(buildDir, ["api-keys"])).toBe(
+      path.join(buildDir, "api-keys", "index.html")
+    );
+    expect(resolveV2File(buildDir, ["_app", "immutable", "entry", "start.js"])).toBe(
+      path.join(buildDir, "_app", "immutable", "entry", "start.js")
+    );
+  });
+
+  it("menolak path keluar build dir", () => {
+    expect(resolveV2File(buildDir, ["..", "secret"])).toBeNull();
+  });
+});
+
+describe("aset build v2 absolut", () => {
+  it("index + sub-rute memakai /v2/_app/... bukan relatif", () => {
+    for (const rel of ["index.html", path.join("api-keys", "index.html")]) {
+      const html = readFileSync(
+        path.join(REPO, "svelte-dashboard", "build", rel),
+        "utf8"
+      );
+      expect(html).toContain('"/v2/_app/');
+      expect(html).not.toMatch(/"(?:\.\/|\.\.\/)_app\//);
+    }
+  });
+});

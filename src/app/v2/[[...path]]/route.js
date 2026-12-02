@@ -16,7 +16,7 @@
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { isAuthenticated } from "@/dashboardGuard";
-import { resolveV2File } from "../resolve.js";
+import { resolveV2File, v2CanonicalPath } from "../resolve.js";
 
 export const dynamic = "force-dynamic";
 
@@ -61,6 +61,16 @@ export async function GET(request, { params }) {
   if (searchParams.get("ui") === "legacy") {
     const target = pathname.startsWith("/v2/api-keys") ? "/dashboard/endpoint" : "/dashboard";
     return Response.redirect(new URL(target, request.url), 307);
+  }
+
+  // Kanonis trailing slash: /v2 → /v2/, /v2/api-keys → /v2/api-keys/
+  // (prerender trailingSlash=always; tanpa ini URL halaman tidak cocok
+  // dengan rute klien SvelteKit).
+  const canonical = v2CanonicalPath(pathname);
+  if (canonical) {
+    const url = new URL(request.url);
+    url.pathname = canonical;
+    return Response.redirect(url, 307);
   }
 
   // Gerbang yang sama dengan /dashboard: sesi penuh, atau requireLogin mati.

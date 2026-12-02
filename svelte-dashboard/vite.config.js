@@ -17,7 +17,11 @@ export default defineConfig({
         precompress: false,
         strict: true,
       }),
-      paths: { base: "/v2" },
+      // relative:false WAJIB: default SvelteKit menulis aset relatif
+      // (./_app/... di index, ../_app/... di sub-rute) yang dari URL
+      // tanpa trailing slash (/v2, /v2/api-keys) ter-resolve ke /_app/...
+      // → 404 → halaman putih kosong. Absolut /v2/_app/... selalu benar.
+      paths: { base: "/v2", relative: false },
       prerender: {
         // Tautan ke dashboard lama (/dashboard/...) dan aset publik lama
         // (/logo-y.svg, /mascot.png, /favicon.svg) memang di luar base
