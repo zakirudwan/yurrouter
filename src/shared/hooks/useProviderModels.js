@@ -14,6 +14,7 @@ import { getModelsByProviderId } from "@/shared/constants/models";
 import { isAnthropicCompatibleProvider, isOpenAICompatibleProvider } from "@/shared/constants/providers";
 import useProviderStore from "@/store/providerStore";
 import { humanize, resolveProviderDisplayName } from "@/shared/utils/modelValue";
+import { dedupeModels } from "@/lib/yur/chatDefaultModel";
 
 function parseModelsPayload(data) {
   if (Array.isArray(data?.models)) return data.models;
@@ -80,7 +81,7 @@ export function useProviderModels() {
           for (const m of getModelsByProviderId(providerId)) {
             if (!m?.id) continue;
             // Model statis berlaku untuk semua akun provider ini.
-            g.models.push({ id: `${providerId}/${m.id}`, requestModel: `${providerId}/${m.id}`, name: m.name || m.id, providerId, connectionIds: null });
+            g.models.push({ id: `${providerId}/${m.id}`, requestModel: `${providerId}/${m.id}`, name: m.name || m.id, providerId, source: "static", connectionIds: null });
           }
         }
         const live = await Promise.all(connections.map(async (conn) => {
@@ -101,6 +102,7 @@ export function useProviderModels() {
                   requestModel,
                   name: typeof m === "string" ? m : m?.name || m?.displayName || rawId,
                   providerId,
+                  source: "live",
                   // Model live hanya berlaku untuk akun sumbernya.
                   connectionIds: [conn.id],
                 };
@@ -114,21 +116,12 @@ export function useProviderModels() {
           const g = map.get(conn.provider || conn.id);
           if (g) g.models.push(...models);
         }
-        const normalized = Array.from(map.values()).map((g) => {
-          const seen = new Map();
-          for (const m of g.models) {
-            if (!seen.has(m.id)) { seen.set(m.id, m); continue; }
-            // Model yang sama dari 2 akun: gabung connectionIds-nya.
-            // null (statis, semua akun) menang atas daftar akun.
-            const prev = seen.get(m.id);
-            if (prev.connectionIds === null || m.connectionIds === null) {
-              prev.connectionIds = null;
-            } else {
-              prev.connectionIds = [...new Set([...prev.connectionIds, ...m.connectionIds])];
-            }
-          }
-          return { ...g, models: Array.from(seen.values()).sort((a, b) => a.name.localeCompare(b.name)) };
-        }).filter((g) => g.models.length > 0);
+        const normalized = Array.from(map.values()).map((g) => ({
+          ...g,
+          // dedupe bersama: source "live" menang atas duplikat statis,
+          // connectionIds digabung (null statis = semua akun).
+          models: dedupeModels(g.models).sort((a, b) => a.name.localeCompare(b.name)),
+        })).filter((g) => g.models.length > 0);
         if (!cancelled) {
           setGroups(normalized);
           if (normalized.length === 0) setError("Provider terhubung, tapi tidak ada model yang bisa dipakai.");

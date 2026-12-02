@@ -2,7 +2,7 @@
 // Run: cd tests && npx vitest run chat-default-model.test.js
 
 import { describe, it, expect } from "vitest";
-import { dedupeModels, pickDefaultModel, PREFERRED_DEFAULT_MODELS, resolveRestoredModel } from "@/lib/yur/chatDefaultModel.js";
+import { dedupeModels, pickDefaultModel, PREFERRED_DEFAULT_MODELS, resolveRestoredModel, resolveStoredChatModel } from "@/lib/yur/chatDefaultModel.js";
 
 const live = (id) => ({ id, name: id, source: "live", connectionIds: ["conn-ag"] });
 const stat = (id) => ({ id, name: id, source: "static", connectionIds: null });
@@ -17,17 +17,18 @@ const AG_LIVE_IDS = [
   "gemini-2.5-flash-thinking", "gemini-4-hydrogen-tiered-high", "gemini-2.5-flash",
 ];
 
-// Grup + indeks melalui jalur asli BasicChatPageClient: model statis
-// ditambahkan dulu, model live sesudahnya, lalu dedupeModels() menggabung
-// duplikat ber-id sama. Jalur inilah yang sebelumnya menghilangkan semua
-// source "live" karena entri statis menang.
+// Grup + indeks melalui jalur asli BasicChat/Chat: model statis berprefix
+// provider ditambahkan dulu, model live sesudahnya dengan id TELANJANG
+// (bentuk asli /api/providers/[id]/models Antigravity — tanpa prefix),
+// lalu dedupeModels(). Duplikat beda-bentuk tidak menyatu, tetapi entri
+// live harus tetap tersisa supaya validasi katalog live bekerja.
 function buildAgGroup() {
   const models = dedupeModels([
     stat("antigravity/claude-opus-4-6-thinking"),
     stat("antigravity/claude-sonnet-4-6"),
     stat("antigravity/gemini-4-hydrogen-low"),
     stat("antigravity/gemini-4-hydrogen-high"),
-    ...AG_LIVE_IDS.map((id) => live(`antigravity/${id}`)),
+    ...AG_LIVE_IDS.map((id) => live(id)),
   ]);
   const group = { providerId: "antigravity", providerName: "Antigravity", models };
   const modelIndex = new Map();
@@ -49,8 +50,8 @@ describe("dedupeModels (jalur asli statis -> live)", () => {
 
   it("grup hasil dedupe menolak sesi Claude basi dan memilih Gemini low", () => {
     const { group, modelIndex, providerGroups } = buildAgGroup();
-    const hydrogenLow = group.models.find((m) => m.id === "antigravity/gemini-4-hydrogen-low");
-    expect(hydrogenLow?.source).toBe("live");
+    // Id live telanjang: 15 entri live tersisa di samping entri statis.
+    expect(group.models.filter((m) => m.source === "live")).toHaveLength(15);
     expect(resolveRestoredModel(
       "antigravity/claude-opus-4-6-thinking",
       modelIndex,
@@ -136,5 +137,47 @@ describe("resolveRestoredModel (sesi tersimpan vs katalog live)", () => {
     const restored = resolveRestoredModel("antigravity/claude-opus-4-6-thinking", modelIndex, providerGroups);
     const fallback = restored || pickDefaultModel(group.providerId, group.models);
     expect(fallback?.id).toBe("antigravity/gemini-4-hydrogen-low");
+  });
+});
+
+describe("resolveStoredChatModel (sesi Chat /dashboard/chat)", () => {
+  const aliasToId = { ag: "antigravity" };
+
+  it("sesi lama claude-opus-4-6-thinking dialihkan ke gemini-4-hydrogen-low", () => {
+    const { providerGroups } = buildAgGroup();
+    const out = resolveStoredChatModel(
+      "antigravity/claude-opus-4-6-thinking",
+      providerGroups,
+      aliasToId,
+    );
+    expect(out?.id).toContain("gemini-4-hydrogen-low");
+    expect(out?.providerId).toBe("antigravity");
+  });
+
+  it("sesi valid bentuk alias ag/gemini-4-hydrogen-low dipertahankan", () => {
+    const { providerGroups } = buildAgGroup();
+    const out = resolveStoredChatModel("ag/gemini-4-hydrogen-low", providerGroups, aliasToId);
+    expect(out?.id).toContain("gemini-4-hydrogen-low");
+  });
+
+  it("pilihan manual model live lain tidak ditimpa default", () => {
+    const { providerGroups } = buildAgGroup();
+    const out = resolveStoredChatModel("antigravity/gemini-3-flash", providerGroups, aliasToId);
+    expect(out?.id).toContain("gemini-3-flash");
+  });
+
+  it("provider tidak dikenal / grup belum termuat -> null (nilai sesi dipertahankan)", () => {
+    const { providerGroups } = buildAgGroup();
+    expect(resolveStoredChatModel("unknown/model-x", providerGroups, aliasToId)).toBeNull();
+    expect(resolveStoredChatModel("antigravity/gemini-3-flash", [], aliasToId)).toBeNull();
+    expect(resolveStoredChatModel("", providerGroups, aliasToId)).toBeNull();
+  });
+
+  it("default Chat tanpa pilihan = hydrogen-low, bukan modelOptions[0] alfabetis", () => {
+    const { group } = buildAgGroup();
+    const sorted = [...group.models].sort((a, b) => a.name.localeCompare(b.name));
+    expect(sorted[0].id).toBe("antigravity/claude-opus-4-6-thinking");
+    expect(pickDefaultModel(group.providerId, sorted)?.id)
+      .toContain("gemini-4-hydrogen-low");
   });
 });

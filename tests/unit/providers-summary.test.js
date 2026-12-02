@@ -71,6 +71,11 @@ describe("provider summary taxonomy", () => {
       "local",
       "cloudagent",
     ]);
+    // Chip free = facet hasFree lintas kategori; labelnya dibedakan dari
+    // seksi "Free Tier Providers" (kategori primer) supaya angka 111 vs
+    // 23 tidak terlihat bertentangan.
+    expect(PROVIDER_SUMMARY_CATEGORIES.find((c) => c.id === "free")?.label)
+      .toBe("Has Free Tier");
     expect(PROVIDER_MEDIA_FILTERS.map((filter) => filter.id)).toEqual([
       "image",
       "video",

@@ -29,7 +29,11 @@ export const PROVIDER_SUMMARY_CATEGORIES = [
   { id: "all", label: "Total" },
   { id: "oauth", label: "OAuth", marker: { color: "#7ED3A6", shape: "circle" } },
   { id: "ide", label: "IDE", marker: { color: "#FFB59E", shape: "circle" } },
-  { id: "free", label: "Free Tier", marker: { color: "#A8C7E8", shape: "circle" } },
+  // "Has Free Tier" (bukan "Free Tier"): chip ini facet isFree/hasFree
+  // lintas kategori (111), sedangkan seksi "Free Tier Providers" hanya
+  // kategori primer free/freeTier (23) — label sama bikin angka terlihat
+  // bertentangan.
+  { id: "free", label: "Has Free Tier", marker: { color: "#A8C7E8", shape: "circle" } },
   { id: "no-auth", label: "No Auth", marker: { color: "#8EA2F2", shape: "square" } },
   {
     id: "upstream-proxy",

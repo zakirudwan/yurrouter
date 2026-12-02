@@ -475,9 +475,13 @@ export default function BasicChatPageClient() {
     const fallback = nextSessions[0] || null;
     setSessions(nextSessions);
     if (fallback) {
+      // Sama seperti ganti sesi: model sesi berikutnya divalidasi dulu,
+      // jangan munculkan lagi model yang sudah dicabut upstream.
+      const restored = resolveRestoredModel(fallback.modelId, modelIndex, providerGroups)
+        || pickDefaultModel(fallback.providerId, providerGroups.find((g) => g.providerId === fallback.providerId)?.models);
       setActiveSessionId(fallback.id);
-      setActiveProviderId(fallback.providerId);
-      setActiveModelId(fallback.modelId);
+      setActiveProviderId(restored?.providerId || fallback.providerId);
+      setActiveModelId(restored?.id || fallback.modelId);
     } else {
       setActiveSessionId("");
       setActiveProviderId("");

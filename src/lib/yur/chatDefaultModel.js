@@ -132,3 +132,51 @@ export function resolveRestoredModel(modelId, modelIndex, providerGroups) {
   if (hasLive && !isModelLive(entry, models)) return null;
   return entry;
 }
+
+/**
+ * Validasi model sesi tersimpan halaman Chat (/dashboard/chat).
+ *
+ * Bentuk id sesi bisa alias ("ag/gemini-4-hydrogen-low"), id provider
+ * penuh ("antigravity/claude-opus-4-6-thinking"), atau id live telanjang.
+ * Bila grup providernya punya katalog live dan model sesi tidak ada di
+ * katalog live itu, model dianggap basi -> kembalikan default grup
+ * (pickDefaultModel). Model yang masih valid dikembalikan apa adanya
+ * (entri katalognya), pilihan manual yang valid tidak ditimpa. Bila
+ * grup tidak dikenal / belum termuat, kembalikan null supaya pemanggil
+ * mempertahankan nilai sesi apa adanya.
+ *
+ * @param {string} modelId model sesi tersimpan
+ * @param {Array<{providerId: string, models: Array}>} providerGroups
+ * @param {Record<string,string>} aliasToId peta alias provider -> id
+ * @returns {object|null} entri model valid / default, atau null
+ */
+export function resolveStoredChatModel(modelId, providerGroups, aliasToId = {}) {
+  const raw = String(modelId || "");
+  if (!raw) return null;
+  const groups = Array.isArray(providerGroups) ? providerGroups : [];
+  if (groups.length === 0) return null;
+
+  const slash = raw.indexOf("/");
+  const prefix = slash >= 0 ? raw.slice(0, slash) : "";
+  const part = slash >= 0 ? raw.slice(slash + 1) : raw;
+  const providerId = (prefix && aliasToId?.[prefix]) || prefix;
+  const group = groups.find((g) => g.providerId === providerId)
+    || groups.find((g) => (g.models || []).some((m) => m.id === raw));
+  if (!group) return null;
+
+  const models = group.models || [];
+  const hasLive = models.some((m) => m?.source === "live");
+  const liveEntry = models.find(
+    (m) => m?.source === "live" && modelIdPart(m.id) === part
+  );
+  if (hasLive && !liveEntry) {
+    const fallback = pickDefaultModel(group.providerId, models);
+    return fallback ? { ...fallback, providerId: group.providerId } : null;
+  }
+  const entry = models.find((m) => m.id === raw)
+    || liveEntry
+    || models.find((m) => modelIdPart(m.id) === part);
+  return entry
+    ? { ...entry, providerId: entry.providerId || group.providerId }
+    : { id: raw, requestModel: raw, name: part, providerId: group.providerId };
+}

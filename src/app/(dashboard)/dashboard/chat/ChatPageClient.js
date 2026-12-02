@@ -12,6 +12,7 @@ import { useProviderModels } from "@/shared/hooks/useProviderModels";
 import useProviderStore from "@/store/providerStore";
 import { ALIAS_TO_ID } from "@/shared/constants/providers";
 import { filterModelsByConnection, parseModelValue, resolveProviderFromCatalog } from "@/shared/utils/modelValue";
+import { pickDefaultModel, resolveStoredChatModel } from "@/lib/yur/chatDefaultModel";
 
 function createId() {
   if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
@@ -83,10 +84,15 @@ export default function ChatPageClient() {
   // hormati pilihan pemetik bila tak ada di opsi (entri sintetis).
   const activeModel = useMemo(() => {
     const found = modelOptions.find((m) => m.id === modelId);
-    if (found || !modelId) return found || modelOptions[0] || null;
+    if (found) return found;
+    // Belum ada pilihan: default provider (preferensi terbukti hidup /
+    // model live pertama), BUKAN modelOptions[0] alfabetis — untuk
+    // Antigravity itu claude-opus-4-6-thinking yang sudah dicabut
+    // upstream. Pilihan manual (modelId terisi) tidak ditimpa.
+    if (!modelId) return pickDefaultModel(providerGroup?.providerId, modelOptions);
     const parsed = parseModelValue(modelId);
     return { id: modelId, requestModel: modelId, name: parsed.label || modelId, providerId: providerId || parsed.provider };
-  }, [modelOptions, modelId, providerId]);
+  }, [modelOptions, modelId, providerId, providerGroup]);
 
   // Katalog (id + alias) untuk memetakan alias pilihan pemetik ke id
   // provider pada Select provider di atas.
@@ -120,7 +126,17 @@ export default function ChatPageClient() {
       if (res.ok && data.session) {
         setMessages(data.session.messages || []);
         if (data.session.provider) setProviderId(data.session.provider);
-        if (data.session.model) setModelId(data.session.model);
+        if (data.session.model) {
+          // Sesi lama dengan model yang sudah dicabut upstream
+          // dialihkan ke default grupnya; model valid dipertahankan.
+          const resolved = resolveStoredChatModel(data.session.model, groups, ALIAS_TO_ID);
+          if (resolved) {
+            setProviderId(resolved.providerId || data.session.provider);
+            setModelId(resolved.id);
+          } else {
+            setModelId(data.session.model);
+          }
+        }
       }
     } catch { /* gagal muat sesi */ }
   };

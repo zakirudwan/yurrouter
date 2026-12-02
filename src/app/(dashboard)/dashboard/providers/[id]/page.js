@@ -654,14 +654,6 @@ export default function ProviderDetailPage() {
 
 
   useEffect(() => {
-    if (autoFetchDoneRef.current) return;
-    if (modelSyncSettings.autoFetch !== true) return;
-    if (!connections.some((conn) => conn.isActive !== false)) return;
-    autoFetchDoneRef.current = true;
-    runModelSync({ silent: true });
-  }, [modelSyncSettings.autoFetch, connections, runModelSync]);
-
-  useEffect(() => {
     let cancelled = false;
     fetch(`/api/models/test?providerAlias=${encodeURIComponent(providerStorageAlias)}`, { cache: "no-store" })
       .then((res) => (res.ok ? res.json() : { results: {} }))
@@ -1237,6 +1229,18 @@ export default function ProviderDetailPage() {
       setModelSyncBusy(false);
     }
   }, [providerId, fetchCustomModels]);
+
+  // Auto-fetch model upstream sekali saat halaman dibuka (bila diaktifkan).
+  // Effect ini HARUS di bawah definisi runModelSync: dependency array
+  // dievaluasi saat render, referensi sebelum deklarasi const = TDZ
+  // ReferenceError yang meng-crash seluruh halaman detail.
+  useEffect(() => {
+    if (autoFetchDoneRef.current) return;
+    if (modelSyncSettings.autoFetch !== true) return;
+    if (!connections.some((conn) => conn.isActive !== false)) return;
+    autoFetchDoneRef.current = true;
+    runModelSync({ silent: true });
+  }, [modelSyncSettings.autoFetch, connections, runModelSync]);
 
   const updateModelSyncSetting = async (patch) => {
     const previous = modelSyncSettings;
