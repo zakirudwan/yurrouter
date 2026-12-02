@@ -1,5 +1,6 @@
 import { getAdapter } from "../driver.js";
 import { parseJson, stringifyJson } from "../helpers/jsonCol.js";
+import { setSettingsFlags } from "../../yur/featureFlags.js";
 
 const DEFAULT_MITM_ROUTER_BASE = "http://localhost:20129";
 const DEFAULT_HEADROOM_URL = process.env.HEADROOM_URL || "http://localhost:8787";
@@ -75,6 +76,14 @@ const DEFAULT_SETTINGS = {
   webhookUrl: "",
   webhookSecret: "",
   webhookEvents: [],
+  // Fase B: aktivasi flag fitur dari Settings (toggle per fitur).
+  // Kosong = semua flag OFF; env YUR_FEATURE_* tetap menang bila terpasang.
+  featureFlags: {},
+  // Fase B: target alert multi-target (telegram/discord/slack/generic)
+  // + scanner latar berkala. Keduanya hanya jalan bila flag
+  // telegramAlerts menyala; token/secret tidak pernah keluar API.
+  alertTargets: [],
+  alertScannerEnabled: false,
   // REA allow: replace built-in security-policy paragraphs with REA guidance.
   reaAllowEnabled: false,
   pxpipeEnabled: false,
@@ -122,7 +131,11 @@ export function mergeWithDefaults(raw) {
 
 export async function getSettings() {
   const raw = await readRaw();
-  return mergeWithDefaults(raw);
+  const merged = mergeWithDefaults(raw);
+  // Segarkan cache flag lapis-settings (featureFlags.js) supaya
+  // isEnabled() server mengikuti toggle Settings tanpa restart.
+  setSettingsFlags(merged.featureFlags);
+  return merged;
 }
 
 // Atomic read-merge-write inside transaction (prevents losing concurrent updates)
@@ -138,7 +151,9 @@ export async function updateSettings(updates) {
       [stringifyJson(next)],
     );
   });
-  return mergeWithDefaults(next);
+  const merged = mergeWithDefaults(next);
+  setSettingsFlags(merged.featureFlags);
+  return merged;
 }
 
 export async function isCloudEnabled() {

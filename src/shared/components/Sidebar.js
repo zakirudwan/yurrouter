@@ -21,7 +21,7 @@ import {
   SIDEBAR_PRESETS,
   filterNavByHidden,
 } from "@/shared/navigation";
-import { isEnabled } from "@/lib/yur/featureFlags";
+import { isEnabled, setSettingsFlags } from "@/lib/yur/featureFlags";
 import { useSidebarStore } from "@/store/sidebarStore";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
 import useSettingsStore from "@/store/settingsStore";
@@ -185,9 +185,16 @@ export default function Sidebar({ onClose }) {
 
   const INSTALL_CMD = UPDATER_CONFIG.installCmdLatest;
 
+  const [, setFlagsTick] = useState(0);
   useEffect(() => {
     useSettingsStore.getState().fetchSettings().then((data) => {
       if (data?.enableTranslator) setEnableTranslator(true);
+      // Fase B: flag dari Settings (toggle di Profile) berlaku juga di
+      // client — isi cache lapis-settings lalu render ulang.
+      if (data?.featureFlags) {
+        setSettingsFlags(data.featureFlags);
+        setFlagsTick((t) => t + 1);
+      }
     });
   }, []);
 

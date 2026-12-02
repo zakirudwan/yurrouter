@@ -10,7 +10,7 @@
 // untuk POST; GET tetap menjawab supaya UI bisa menampilkan keadaan.
 
 import { NextResponse } from "next/server";
-import { getSettings, getApiKeys, listNotifications } from "@/lib/db/index.js";
+import { getSettings } from "@/lib/db/index.js";
 import { authorizeTrafficInspector } from "@/lib/yur/trafficInspector";
 import { isEnabled } from "@/lib/yur/featureFlags.js";
 import {
@@ -18,34 +18,20 @@ import {
   runAlertScan, createAlertDeduper, ALERT_TARGET_TYPES,
 } from "@/lib/yur/alerts.js";
 import { recordAuditEvent } from "@/lib/yur/securityLog.js";
+import { alertScanSnapshot, ensureAlertScanner, isAlertScannerRunning } from "@/lib/yur/alertScannerRuntime.js";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
-
-async function snapshot() {
-  const [keys, notifs] = await Promise.all([
-    getApiKeys().catch(() => []),
-    listNotifications({ status: "active", limit: 200 }).catch(() => []),
-  ]);
-  const byProvider = new Map();
-  for (const n of notifs || []) {
-    if (!/error|dead|quota|rate|auth/i.test(String(n.kind || ""))) continue;
-    const provider = n.provider || "unknown";
-    byProvider.set(provider, (byProvider.get(provider) || 0) + 1);
-  }
-  return {
-    keys: keys || [],
-    errorRates: [...byProvider.entries()].map(([provider, errors]) => ({ provider, errors, total: errors })),
-    update: null,
-  };
-}
 
 export async function GET(request) {
   const auth = await authorizeTrafficInspector(request);
   if (auth.status !== 200) return NextResponse.json({ error: auth.error }, { status: auth.status });
   const settings = await getSettings();
+  ensureAlertScanner(settings);
   return NextResponse.json({
     enabled: isEnabled("telegramAlerts"),
+    scannerEnabled: settings.alertScannerEnabled === true,
+    scannerRunning: isAlertScannerRunning(),
     targetTypes: ALERT_TARGET_TYPES,
     targets: alertTargetsFromSettings(settings).map(redactAlertTarget).filter(Boolean),
   });
@@ -70,7 +56,7 @@ export async function POST(request) {
     return NextResponse.json({ ok: res.sent > 0, ...res });
   }
   if (body.action === "scan") {
-    const res = await runAlertScan({ loadSnapshot: snapshot, targets });
+    const res = await runAlertScan({ loadSnapshot: alertScanSnapshot, targets });
     return NextResponse.json({ ok: true, findings: res.findings, dispatched: res.dispatched });
   }
   return NextResponse.json({ error: "action harus test atau scan" }, { status: 400 });

@@ -24,6 +24,16 @@ function bench(name, fn) {
 
 console.log(`isNative=${native.isNative()}`);
 
+// Fase D: estimateTokens ter-wire ke smartRouting/contextCompression.
+// Fungsi sekecil ini kalah dari JS murni yang di-inline JIT (biaya
+// menyeberang napi mendominasi) — diukur apa adanya, x1000 per iterasi
+// supaya overhead timer bench tidak menenggelamkan angkanya.
+bench("estimateTokens x1000", () => {
+  let acc = 0;
+  for (let i = 0; i < 1000; i++) acc += native.estimateTokens(1000 + (i & 1023));
+  return acc;
+});
+
 const stableSmall = JSON.stringify({ messages: [{ role: "user", content: "halo dunia" }], temperature: 0 });
 const stableLarge = JSON.stringify({
   messages: [{ role: "user", content: "x".repeat(50000) }],

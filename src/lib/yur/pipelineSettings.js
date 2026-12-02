@@ -9,6 +9,9 @@
 //                   outboundTarget: "body"|"content" },
 //     rtk:        { enabled, style, maxLines, filters?, categories? },
 //     persona:    { enabled, presets, bindings, globalExcludes },
+//     gcf:        { enabled },
+//     webExecutors: { enabled, accountId: string|null },
+//     promptCache:  { enabled },
 //   }
 //   settings.fairshare = { mode: "shadow"|"enforce",
 //                          limitTokensPerWindow: number|null }
@@ -126,6 +129,24 @@ export function normalizePipeline(raw) {
     };
   }
 
+  const gcf = asSection(raw.gcf);
+  if (gcf && gcf.enabled !== false) {
+    out.gcf = { enabled: true };
+  }
+
+  const webExecutors = asSection(raw.webExecutors);
+  if (webExecutors && webExecutors.enabled !== false) {
+    const accountId = typeof webExecutors.accountId === "string"
+      ? webExecutors.accountId.trim().slice(0, 128)
+      : "";
+    out.webExecutors = { enabled: true, accountId: accountId || null };
+  }
+
+  const promptCache = asSection(raw.promptCache);
+  if (promptCache && promptCache.enabled !== false) {
+    out.promptCache = { enabled: true };
+  }
+
   return { value: Object.keys(out).length > 0 ? out : null, error: null };
 }
 
@@ -203,6 +224,9 @@ export function pipelineFormFromPipeline(pipeline) {
   const guardrails = asSection(p.guardrails);
   const rtk = asSection(p.rtk);
   const persona = asSection(p.persona);
+  const gcf = asSection(p.gcf);
+  const webExecutors = asSection(p.webExecutors);
+  const promptCache = asSection(p.promptCache);
   const jsonText = (v) => (v === null || v === undefined ? "" : JSON.stringify(v, null, 2));
   return {
     cacheEnabled: Boolean(cache && cache.enabled !== false),
@@ -222,6 +246,10 @@ export function pipelineFormFromPipeline(pipeline) {
     personaGlobalExcludes: Array.isArray(persona?.globalExcludes) ? persona.globalExcludes : [],
     rtkFilters: Array.isArray(rtk?.filters) ? rtk.filters : undefined,
     rtkCategories: Array.isArray(rtk?.categories) ? rtk.categories : undefined,
+    gcfEnabled: Boolean(gcf && gcf.enabled !== false),
+    webExecutorsEnabled: Boolean(webExecutors && webExecutors.enabled !== false),
+    webExecutorsAccountId: typeof webExecutors?.accountId === "string" ? webExecutors.accountId : "",
+    promptCacheEnabled: Boolean(promptCache && promptCache.enabled !== false),
   };
 }
 
@@ -277,5 +305,10 @@ export function pipelineFromForm(form) {
       globalExcludes: f.personaGlobalExcludes,
     };
   }
+  if (f.gcfEnabled) raw.gcf = { enabled: true };
+  if (f.webExecutorsEnabled) {
+    raw.webExecutors = { enabled: true, accountId: String(f.webExecutorsAccountId || "") };
+  }
+  if (f.promptCacheEnabled) raw.promptCache = { enabled: true };
   return normalizePipeline(raw);
 }

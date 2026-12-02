@@ -113,6 +113,12 @@ export async function fetchRoutingConfig() {
   return data?.config || null;
 }
 
+/** Simpan patch konfigurasi routing (PUT merge per kunci, sama legacy). */
+export async function updateRoutingConfig(patch) {
+  const data = await requestJson("/api/yur/routing/config", jsonOptions("PUT", patch));
+  return data?.config || null;
+}
+
 /** Tangga model routing. */
 export async function fetchRoutingLadder() {
   const data = await requestJson("/api/yur/routing/ladder");
@@ -182,6 +188,27 @@ export async function fetchConnectionModels(id) {
   return Array.isArray(data?.models) ? data.models : [];
 }
 
+/**
+ * Impor massal akun OAuth — endpoint yang sama dengan
+ * BulkImportCodexModal / BulkImportGrokCliModal legacy.
+ * Balikan: { success, failed, results: [{ index, ok, error? }] }.
+ */
+export function bulkImportAccounts(providerId, accounts) {
+  const path =
+    providerId === "codex"
+      ? "/api/oauth/codex/bulk-import"
+      : providerId === "grok-cli"
+        ? "/api/oauth/grok-cli/bulk-import"
+        : null;
+  if (!path) return Promise.reject(new Error("Provider ini tidak mendukung impor massal."));
+  return requestJson(path, jsonOptions("POST", { accounts }));
+}
+
+/** Impor otomatis kunci Command Code CLI (~/.commandcode/auth.json). */
+export function fetchCommandCodeAutoImport() {
+  return requestJson("/api/oauth/commandcode/auto-import");
+}
+
 // ─── Endpoint (tunnel / Tailscale) ────────────────────────────────────
 // Sama dengan EndpointPageClient legacy. Instalasi Tailscale dan
 // polling reachable klien tetap di dashboard lama.
@@ -242,6 +269,10 @@ export function fetchNotifications() {
 
 export function dismissNotification(id) {
   return requestJson("/api/yur/notifications", jsonOptions("POST", { action: "dismiss", id }));
+}
+
+export function dismissAllNotifications() {
+  return requestJson("/api/yur/notifications", jsonOptions("POST", { action: "dismiss-all" }));
 }
 
 export function fetchRadar() {

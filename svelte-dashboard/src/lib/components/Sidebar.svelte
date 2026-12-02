@@ -153,6 +153,7 @@
     display: flex;
     flex-direction: column;
     width: 272px;
+    max-width: 85vw;
     height: 100dvh;
     flex-shrink: 0;
     border-right: 1px solid var(--color-border-subtle);

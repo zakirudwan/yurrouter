@@ -45,6 +45,8 @@
 // apa adanya; error apa pun di pemanggil harus ditangkap dan request
 // dilanjutkan tanpa kompresi (lihat hook di src/sse/handlers/chat.js).
 
+import { estimateTokens } from "./native.js";
+
 export const CONTEXT_COMPRESSION_MODES = ["lite", "dedup", "trim"];
 export const CONTEXT_COMPRESSION_DEFAULT_MODE = "lite";
 
@@ -60,10 +62,12 @@ export const TRIM_THRESHOLD_CHARS = 4000;
 export const TRIM_HEAD_CHARS = 1500;
 export const TRIM_TAIL_CHARS = 1000;
 
-/** Estimasi token dari karakter (~4 karakter/token; sama dengan smartRouting.estimateTokens). */
-export function estimateTokens(chars) {
-  return Math.max(1, Math.ceil((chars || 0) / 4));
-}
+/**
+ * Estimasi token dari karakter (~4 karakter/token; sama dengan
+ * smartRouting.estimateTokens). Fase D: satu unit bindings di
+ * native.js — addon Rust bila ada, fallback JS identik bila tidak.
+ */
+export { estimateTokens };
 
 /** Mode valid ("lite"|"dedup"|"trim") atau null bila bukan mode. */
 export function normalizeCompressionMode(value) {

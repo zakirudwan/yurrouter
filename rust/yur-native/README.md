@@ -4,9 +4,12 @@ Addon napi-rs YurRouter. End state: **bindings** — caller JS selalu
 mengimpor lewat `src/lib/yur/native.js`, yang memakai addon ini bila
 ada dan fallback JS identik bila tidak. Addon tidak pernah wajib.
 
-Status: **R2** (Fase 4, 2 Des 2026) — `hello()` (R0),
+Status: **R2 + wiring estimateTokens** (Fase 4 + Fase D, 2 Des 2026) —
+`hello()` (R0),
 `estimateTokens`/`familyOfClaim`/`tokenizerFingerprint` (R1, inti
-sidik tokenizer Scan; di-wire ke `scan.js`), plus R2:
+sidik tokenizer Scan; di-wire ke `scan.js`; Fase D `estimateTokens`
+juga di-wire ke `smartRouting.js` + `contextCompression.js`, yang
+kini re-export unit ini — bukan dua salinan rumus lagi), plus R2:
 `sha256Hex`/`responseCacheKey` (hash kunci cache exact-match,
 di-wire ke `responseCache.js`; `stableStringify` tetap JS),
 `percentile`/`estimateP95FromBuckets` (di-wire ke `prometheus.js`,
@@ -25,7 +28,11 @@ lebih cepat untuk `deduplicateLines` (~2-3,5x), `normalizeCommand`
 (~1,9-2,8x), `encodeGcf` 100 baris (~1,2-2,5x), kunci cache kecil
 (~1,5x), sort katalog 5000 (~1,2-1,3x); konsisten lebih lambat
 untuk `estimateP95FromBuckets` (~0,1-0,2x — fungsi sangat kecil,
-biaya napi mendominasi, absolutnya ~3-5 µs); sisanya campur/seri
+biaya napi mendominasi, absolutnya ~3-5 µs) dan `estimateTokens`
+Fase D (native ~17,4 jt panggilan/dtk vs fallback ~264 jt/dtk,
+~0,07x — JS murni di-inline JIT, absolut native ~57 ns/panggilan,
+pemanggilnya 2x per request; yang dibeli satu sumber kebenaran,
+bukan kecepatan per panggilan); sisanya campur/seri
 dalam noise. Seperti R1: bukti bindings + kebenaran dulu,
 kecepatan per unit dilaporkan apa adanya. `rust-anything gate`
 tidak bisa jalan di crate ini (dibangun manual sejak R0, tidak

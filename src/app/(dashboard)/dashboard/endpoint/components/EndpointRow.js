@@ -1,6 +1,8 @@
 "use client";
 
-import { Input } from "@/shared/components";
+// Fase D (perf): impor langsung, bukan barrel "@/shared/components" —
+// barrel menyeret komponen lain ke bundle awal halaman utama.
+import Input from "@/shared/components/Input";
 
 /** Reusable endpoint row component */
 export default function EndpointRow({ label, url, copyId, copied, onCopy, badge, actions }) {

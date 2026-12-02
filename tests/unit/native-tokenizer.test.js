@@ -121,6 +121,35 @@ describe("native R1: hitung token + sidik tokenizer", () => {
     expect(nat.TOKENIZER_REFERENCE).toEqual(fb.TOKENIZER_REFERENCE);
   });
 
+  it("Fase D: estimateTokens ter-wire ke contextCompression + smartRouting (diff/shadow)", async () => {
+    // Shadow dua mode: korpus yang sama lewat export pemanggilnya,
+    // fallback JS vs addon Rust — wajib identik dengan hasil rekaman
+    // rumus asli Math.max(1, Math.ceil((chars || 0) / 4)).
+    const recorded = (chars) => Math.max(1, Math.ceil((chars || 0) / 4));
+    const fb = await loadFallback();
+    const ccFb = await import("../../src/lib/yur/contextCompression.js");
+    expect(ccFb.estimateTokens).toBe(fb.estimateTokens);
+    for (const chars of ESTIMATE_CORPUS) {
+      expect(ccFb.estimateTokens(chars), `fallback ${String(chars)}`).toBe(recorded(chars));
+    }
+    const nat = await loadNative();
+    const ccNat = await import("../../src/lib/yur/contextCompression.js");
+    expect(ccNat.estimateTokens).toBe(nat.estimateTokens);
+    for (const chars of ESTIMATE_CORPUS) {
+      expect(ccNat.estimateTokens(chars), `native=${nat.isNative()} ${String(chars)}`)
+        .toBe(recorded(chars));
+    }
+    // smartRouting menarik DB/alias berat — wiring-nya dijaga di level
+    // sumber: re-export unit yang sama, bukan salinan rumus lagi.
+    const { readFileSync } = await import("node:fs");
+    const smart = readFileSync(
+      path.join(repoRoot, "src/lib/yur/smartRouting.js"), "utf8",
+    );
+    expect(smart).toContain('import { estimateTokens } from "./native.js";');
+    expect(smart).toContain("export { estimateTokens };");
+    expect(smart).not.toContain("Math.ceil((chars || 0) / 4)");
+  });
+
   it("scoreTokenizer scan tetap sama sesudah wiring R1", () => {
     const raw = {
       name: "Sidik tokenizer", weight: 20, strong: true, tokensUsed: 100,

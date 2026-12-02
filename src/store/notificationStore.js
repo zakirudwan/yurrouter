@@ -55,6 +55,10 @@ export const useNotificationStore = create((set, get) => ({
 //     Scan; status 'active' = belum dibaca, dismiss lewat POST yang sama).
 //  2. Lokal — push() dari UI; disimpan di localStorage supaya tidak hilang
 //     saat halaman dimuat ulang.
+// Fase A: pushServer() menyimpan notifikasi UI ke server (POST action
+// "create") supaya persisten lintas origin/perangkat + ikut badge di
+// mana pun; entri lokal optimistis diganti entri server begitu tersimpan
+// (tidak dobel saat poll berikutnya), dan tetap lokal bila POST gagal.
 // Bentuk item seragam: { id, kind, title, message, href, createdAt, read,
 // source: "server" | "local" }.
 
@@ -91,6 +95,11 @@ function writeLocalInbox(items) {
   } catch { /* penyimpanan gagal = non-fatal */ }
 }
 
+// Kind buatan klien (pushServer) membawa id provider di kolom provider;
+// tautannya ke halaman provider itu. Notifikasi internal server
+// (kesehatan model/Scan) tetap ke halaman Scan.
+const CLIENT_KINDS = new Set(["success", "error", "warning", "info"]);
+
 function normalizeServerItem(row) {
   return {
     id: `srv-${row.id}`,
@@ -98,7 +107,9 @@ function normalizeServerItem(row) {
     kind: row.kind || "info",
     title: row.title || "Notifikasi",
     message: row.message || "",
-    href: "/dashboard/scan",
+    href: row.provider && CLIENT_KINDS.has(row.kind)
+      ? `/dashboard/providers/${encodeURIComponent(row.provider)}`
+      : "/dashboard/scan",
     createdAt: row.createdAt || null,
     read: row.status !== "active",
     source: "server",
@@ -147,6 +158,53 @@ export const useInboxNotificationStore = create((set, get) => ({
     writeLocalInbox(items);
     set(withUnread(items));
     return entry.id;
+  },
+
+  /**
+   * Tambah notifikasi yang disimpan di server (Fase A — ringkasan uji
+   * semua model): badge langsung naik lewat entri lokal optimistis, lalu
+   * entri itu diganti baris server begitu POST "create" berhasil supaya
+   * poll fetchFromServer berikutnya tidak menggandakannya. Bila POST
+   * gagal, entri lokal dipertahankan (localStorage) sebagai cadangan.
+   * Mengembalikan { id, persisted }.
+   */
+  pushServer: async ({ title, message, kind = "info", href = null, provider = null } = {}) => {
+    const localId = get().push({ title, message, kind, href });
+    if (!localId) return { id: null, persisted: false };
+    try {
+      const res = await fetch("/api/yur/notifications", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "create", kind, title, message, provider }),
+      });
+      if (!res.ok) return { id: localId, persisted: false };
+      const data = await res.json().catch(() => ({}));
+      const row = data?.notification;
+      if (!row || row.id == null) return { id: localId, persisted: false };
+      const current = get().items;
+      const optimistic = current.find((n) => n.id === localId);
+      // Panel sudah dibersihkan selagi POST berjalan: jangan munculkan
+      // lagi di sesi ini (baris server tetap ada untuk perangkat lain).
+      if (!optimistic) return { id: `srv-${row.id}`, persisted: true };
+      const serverItem = {
+        ...normalizeServerItem(row),
+        href: href || normalizeServerItem(row).href,
+        read: optimistic.read === true,
+      };
+      const items = sortInbox(current.map((n) => (n.id === localId ? serverItem : n)));
+      writeLocalInbox(items);
+      set(withUnread(items));
+      if (serverItem.read) {
+        fetch("/api/yur/notifications", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "dismiss", id: row.id }),
+        }).catch(() => { /* gagal dismiss = muncul lagi saat fetch berikut */ });
+      }
+      return { id: serverItem.id, persisted: true };
+    } catch {
+      return { id: localId, persisted: false };
+    }
   },
 
   /** Tandai satu notifikasi dibaca (server: dismiss via API yang ada). */

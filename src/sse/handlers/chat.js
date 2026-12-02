@@ -318,7 +318,7 @@ export async function handleChat(request, clientRawRequest = null) {
   // fairshare → pilih target → breaker → RTK/Persona → dispatch →
   // guardrails outbound → cache store → metrics (ctx.finish).
   let pipelineCtx = null;
-  if (["circuitBreaker", "guardrails", "responseCache", "fairshare", "rtk", "persona", "gcf", "webExecutors"]
+  if (["circuitBreaker", "guardrails", "responseCache", "fairshare", "rtk", "persona", "gcf", "webExecutors", "promptCache"]
     .some((name) => isYurFeatureEnabled(name))) {
     try {
       const { beginChatPipeline } = await import("@/lib/yur/chatPipeline.js");
@@ -600,6 +600,16 @@ export async function handleChat(request, clientRawRequest = null) {
       } catch (e) {
         log.warn("CHAT", `Combo "${modelStr}" strategi ${comboStrategy} gagal di-resolusi (${e?.message || e}) — pakai urutan apa adanya`);
       }
+    }
+    // Fase B: afinitas prompt-cache — hanya strategi fallback (strategi
+    // lain punya urutannya sendiri: round-robin/smart/fusion/registry).
+    // Prefix sama -> anggota combo yang sama di depan, supaya prompt
+    // cache upstream tetap hangat. Nonaktif = urutan apa adanya.
+    if (pipelineCtx?.config?.promptCache?.active && effectiveComboStrategy === "fallback") {
+      try {
+        const ordered = pipelineCtx.orderTargets(routableModels);
+        if (ordered.length === routableModels.length) routableModels = ordered;
+      } catch { /* afinitas gagal = urutan lama */ }
     }
     // Fase C (item 20): strategi quota-share — tiap percobaan model
     // mereservasi token pool secara atomik (fail-open bila gagal).

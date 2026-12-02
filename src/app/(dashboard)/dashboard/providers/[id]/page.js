@@ -33,7 +33,8 @@ import WebLoginButton, { WEB_LOGIN_PROVIDERS } from "../components/WebLoginButto
 import MinimaxLeaseButton from "../components/MinimaxLeaseButton.js";
 import { getScheduleSlotLabels } from "@/shared/services/quotaPingSchedule";
 import { RISK_NOTICE } from "@/shared/constants/providersDisplay";
-import { useInboxNotificationStore } from "@/store/notificationStore";
+import { useInboxNotificationStore, useNotificationStore } from "@/store/notificationStore";
+import { testAllSummary } from "@/shared/utils/testAllSummary";
 
 const ONE_BY_ONE_DELAY_MS = 1000;
 
@@ -1747,19 +1748,42 @@ export default function ProviderDetailPage() {
         }
       }
     };
+    let completed = false;
     try {
       await Promise.all(Array.from({ length: Math.min(3, targets.length) }, () => worker()));
-      // Item 16 — ringkasan hasil ke kotak masuk notifikasi (lonceng).
-      if (targets.length > 0) {
-        useInboxNotificationStore.getState().push({
-          title: `Uji semua model ${providerInfo?.name || providerId}`,
-          message: `${succeeded} dari ${targets.length} model berfungsi`,
-          kind: failed === 0 ? "success" : succeeded === 0 ? "error" : "warning",
-          href: `/dashboard/providers/${encodeURIComponent(providerId)}`,
-        });
-      }
+      completed = true;
+    } catch {
+      // Kegagalan di luar per-model (worker sudah menangkap error tiap
+      // model): ringkasan parsial tetap dilaporkan di finally di bawah.
     } finally {
       setTestingAllModels(false);
+      // Fase A — ringkasan eksplisit berhasil/gagal (tally ala OmniRoute,
+      // lihat testAllSummary): toast popup langsung + notifikasi server
+      // persisten (badge lonceng, lintas origin/perangkat). Di finally
+      // supaya batch yang gagal/terputus tetap dapat ringkasan parsial,
+      // bukan hilang tanpa kabar.
+      if (targets.length > 0) {
+        const summary = testAllSummary({
+          succeeded,
+          failed,
+          total: targets.length,
+          partial: !completed,
+        });
+        const title = `Uji semua model ${providerInfo?.name || providerId}`;
+        useNotificationStore.getState().addNotification({
+          type: summary.kind,
+          title,
+          message: summary.message,
+          duration: 8000,
+        });
+        void useInboxNotificationStore.getState().pushServer({
+          title,
+          message: summary.message,
+          kind: summary.kind,
+          href: `/dashboard/providers/${encodeURIComponent(providerId)}`,
+          provider: providerId,
+        });
+      }
     }
   };
 

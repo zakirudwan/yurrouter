@@ -5,6 +5,7 @@
 import { NextResponse } from "next/server";
 import { authorizeTrafficInspector } from "@/lib/yur/trafficInspector";
 import { isEnabled } from "@/lib/yur/featureFlags.js";
+import { getSettings } from "@/lib/db/index.js";
 import {
   listSecurityEvents, securityLogSummary, clearSecurityEvents, recordAuditEvent,
 } from "@/lib/yur/securityLog.js";
@@ -15,6 +16,7 @@ export const runtime = "nodejs";
 async function gate(request) {
   const auth = await authorizeTrafficInspector(request);
   if (auth.status !== 200) return NextResponse.json({ error: auth.error }, { status: auth.status });
+  await getSettings().catch(() => null); // segarkan cache flag settings
   if (!isEnabled("securityLog")) {
     return NextResponse.json({ error: "Log keamanan nonaktif (flag securityLog)" }, { status: 503 });
   }

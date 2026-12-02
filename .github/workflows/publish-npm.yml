@@ -1,0 +1,201 @@
+name: Publish to npm
+
+# Auto-publish paket npm `yurrouter` (di cli/, bukan root yang private)
+# setiap tag versi baru. Setup sekali saja (trusted publisher OIDC atau
+# secret NPM_TOKEN) didokumentasikan di README bagian "Rilis & publish npm".
+on:
+  push:
+    tags:
+      - "v*"
+  release:
+    types: [published]
+  # Retry manual untuk tag yang sudah ada (mis. setelah trusted publisher
+  # baru diset) tanpa perlu tag baru.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing vX.Y.Z tag to publish"
+        required: true
+        type: string
+
+# Satu antrean FIFO untuk semua rilis: rilis lama tidak boleh selesai
+# setelah rilis baru lalu menggeser dist-tag `latest` mundur.
+concurrency:
+  group: publish-npm-${{ github.repository }}
+  cancel-in-progress: false
+  queue: max
+
+permissions:
+  contents: read
+  # Wajib untuk trusted publishing (OIDC) dan provenance.
+  id-token: write
+
+jobs:
+  publish:
+    name: Publish yurrouter to npm
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      TAG_NAME: ${{ inputs.tag || github.event.release.tag_name || github.ref_name }}
+    steps:
+      - name: Check out release tag
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.tag || github.event.release.tag_name || github.ref }}
+          fetch-depth: 1
+
+      - name: Set up Node
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: |
+            package.json
+            cli/package.json
+            svelte-dashboard/package.json
+
+      # Trusted publishing butuh npm >= 11.5.1; Node 22 (.nvmrc) masih
+      # membawa npm 10, jadi naikkan npm-nya di CI saja.
+      - name: Upgrade npm (trusted publishing needs npm >= 11.5.1)
+        run: |
+          npm install -g npm@11
+          node --version
+          npm --version
+
+      # Guard: tag vX.Y.Z harus sama persis dengan version di
+      # cli/package.json (paket yang dipublish) dan package.json root.
+      - name: Validate tag matches package versions
+        id: guard
+        run: |
+          node <<'NODE'
+          const fs = require("fs");
+
+          const tag = process.env.TAG_NAME || "";
+          const match = /^v((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)$/.exec(tag);
+          if (!match) {
+            console.error(`Expected a semver tag like v1.2.3 or v1.2.3-rc.1, received: ${tag || "<empty>"}`);
+            process.exit(1);
+          }
+          const version = match[1];
+
+          const cliPkg = JSON.parse(fs.readFileSync("cli/package.json", "utf8"));
+          const rootPkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+          if (cliPkg.name !== "yurrouter") {
+            console.error(`cli/package.json name must be "yurrouter", got: ${cliPkg.name}`);
+            process.exit(1);
+          }
+          for (const [file, pkg] of [["cli/package.json", cliPkg], ["package.json", rootPkg]]) {
+            if (pkg.version !== version) {
+              console.error(`Tag ${tag} != ${file} version ${pkg.version}. Bump both files to ${version} (or fix the tag) before releasing.`);
+              process.exit(1);
+            }
+          }
+
+          // Prerelease (v1.2.3-rc.1) masuk dist-tag `next`, bukan `latest`.
+          const distTag = version.includes("-") ? "next" : "latest";
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `version=${version}\ndist_tag=${distTag}\n`);
+          console.log(`Tag ${tag} == cli/package.json == package.json (${version}), dist-tag: ${distTag}`);
+          NODE
+
+      # Tag push + GitHub Release untuk versi yang sama memicu workflow
+      # dua kali; run kedua (atau retry) harus skip, bukan gagal.
+      - name: Check if this version is already on npm
+        id: published
+        env:
+          VERSION: ${{ steps.guard.outputs.version }}
+        run: |
+          if npm view "yurrouter@${VERSION}" version >/dev/null 2>&1; then
+            echo "yurrouter@${VERSION} sudah ada di npm — skip publish."
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "yurrouter@${VERSION} belum ada di npm — lanjut publish."
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Lockfile tidak selalu ikut ter-commit di repo ini, jadi pakai
+      # `npm ci` hanya kalau lockfile-nya ada, selain itu `npm install`.
+      - name: Install dependencies (root, cli, svelte-dashboard)
+        if: steps.published.outputs.exists != 'true'
+        run: |
+          for dir in . cli svelte-dashboard; do
+            echo "== install: ${dir}"
+            if [ -f "${dir}/package-lock.json" ]; then
+              npm ci --prefix "${dir}" --ignore-scripts --no-audit --no-fund
+            else
+              npm install --prefix "${dir}" --ignore-scripts --no-audit --no-fund
+            fi
+          done
+
+      - name: Build Svelte dashboard (v2)
+        if: steps.published.outputs.exists != 'true'
+        run: npm run build:v2
+
+      # repository/homepage/bugs sudah permanen di cli/package.json
+      # (zakirudwan/yurrouter) — provenance npm cocok tanpa suntikan CI.
+
+      # pack:cli = build Next standalone ke cli/app lalu `npm pack`
+      # menghasilkan yurrouter-<version>.tgz di root repo. Tarball lokal
+      # ke-gitignore, jadi CI selalu build dari source tag ini.
+      - name: Build CLI bundle and pack tarball
+        if: steps.published.outputs.exists != 'true'
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+        run: npm --prefix cli run pack:cli
+
+      - name: Verify tarball contents
+        if: steps.published.outputs.exists != 'true'
+        env:
+          VERSION: ${{ steps.guard.outputs.version }}
+        run: |
+          TARBALL="yurrouter-${VERSION}.tgz"
+          test -f "${TARBALL}" || { echo "Tarball ${TARBALL} tidak ditemukan"; ls -la ./*.tgz || true; exit 1; }
+          ls -lh "${TARBALL}"
+          LISTING="$(tar -tzf "${TARBALL}")"
+          for required in package/cli.js package/package.json package/app/server.js package/app/custom-server.js; do
+            echo "${LISTING}" | grep -qx "${required}" || { echo "Tarball kehilangan ${required}"; exit 1; }
+          done
+          if echo "${LISTING}" | grep -E '(^|/)(jwt-secret|machine-id|\.build-home|\.yurrouter)(/|$)|\.sqlite($|-)' ; then
+            echo "Tarball mengandung file secret/data runtime — publish dibatalkan."
+            exit 1
+          fi
+          echo "Tarball OK: bin + app bundle ada, tidak ada secret/data runtime."
+
+      # Jalur utama: trusted publishing OIDC (tanpa token sama sekali,
+      # provenance otomatis). Fallback: kalau secret NPM_TOKEN ada,
+      # workflow memakai token itu — hapus secret-nya setelah trusted
+      # publisher aktif supaya OIDC yang jalan. Lihat README.
+      - name: Publish to npm
+        if: steps.published.outputs.exists != 'true'
+        env:
+          VERSION: ${{ steps.guard.outputs.version }}
+          DIST_TAG: ${{ steps.guard.outputs.dist_tag }}
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          TARBALL="yurrouter-${VERSION}.tgz"
+          if [ -n "${NPM_TOKEN:-}" ]; then
+            echo "Mode fallback: publish dengan secret NPM_TOKEN (+ provenance)."
+            printf '//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}\n' >> "${HOME}/.npmrc"
+            NODE_AUTH_TOKEN="${NPM_TOKEN}" npm publish "${TARBALL}" \
+              --access public --provenance --tag "${DIST_TAG}"
+          else
+            echo "Mode utama: trusted publishing OIDC (provenance otomatis)."
+            npm publish "${TARBALL}" --access public --tag "${DIST_TAG}"
+          fi
+
+      - name: Summary
+        if: always()
+        env:
+          VERSION: ${{ steps.guard.outputs.version }}
+          DIST_TAG: ${{ steps.guard.outputs.dist_tag }}
+          EXISTS: ${{ steps.published.outputs.exists }}
+        run: |
+          {
+            echo "## Publish npm"
+            echo ""
+            if [ "${EXISTS}" = "true" ]; then
+              echo "- \`yurrouter@${VERSION}\` sudah ada di npm, publish di-skip."
+            else
+              echo "- Paket: \`yurrouter@${VERSION}\` (dist-tag \`${DIST_TAG}\`)"
+              echo "- Tag: \`${TAG_NAME}\`"
+            fi
+          } >> "${GITHUB_STEP_SUMMARY}"

@@ -39,6 +39,7 @@ import { detectRequiredCapabilities } from "open-sse/services/combo.js";
 import { isGrayZone, classifyWithJudge } from "./judge.js";
 import { checkMidSessionEscalation } from "./sessionGrowth.js";
 import { maybeSampleTraffic } from "./sampling.js";
+import { estimateTokens } from "./native.js";
 
 export const SMART_COMBO = "auto/smart";
 export const IMAGE_COMBO = "auto/image";
@@ -108,10 +109,13 @@ export function setSessionPin(sessionId, tier) {
   sessionPins.set(sessionId, { tier, expiresAt: Date.now() + SESSION_PIN_TTL_MS });
 }
 
-/** Estimasi token dari karakter (~4 karakter/token, heuristik umum). */
-export function estimateTokens(chars) {
-  return Math.max(1, Math.ceil((chars || 0) / 4));
-}
+/**
+ * Estimasi token dari karakter (~4 karakter/token, heuristik umum).
+ * Fase D (rust-anything, end state bindings): satu unit di native.js —
+ * addon Rust bila ada, fallback JS identik bila tidak. Korpus diff di
+ * tests/unit/native-tokenizer.test.js.
+ */
+export { estimateTokens };
 
 async function estimateCostMicroUsd(modelStr, promptTokens, completionTokens, priceByModel = null) {
   // Harga entri tangga DIDAHULUKAN: model owner-added (ladderExtra) punya

@@ -1,6 +1,6 @@
 {
   "name": "yurrouter",
-  "version": "1.2.2",
+  "version": "1.3.0",
   "description": "YurRouter CLI - Start and manage YurRouter server",
   "bin": {
     "yurrouter": "./cli.js",
@@ -59,6 +59,14 @@
     "api"
   ],
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zakirudwan/yurrouter.git"
+  },
+  "homepage": "https://github.com/zakirudwan/yurrouter#readme",
+  "bugs": {
+    "url": "https://github.com/zakirudwan/yurrouter/issues"
+  },
   "devDependencies": {
     "esbuild": "^0.25.12",
     "nodemon": "^3.1.14"

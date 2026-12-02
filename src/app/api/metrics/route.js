@@ -6,11 +6,13 @@
 // scraper Prometheus butuh salah satu dari itu — bukan endpoint publik.
 
 import { isEnabled } from "@/lib/yur/featureFlags.js";
+import { getSettings } from "@/lib/db/index.js";
 import { renderMetrics } from "@/lib/yur/prometheus.js";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
+  await getSettings().catch(() => null); // segarkan cache flag settings
   if (!isEnabled("prometheus")) {
     return new Response("metrics disabled\n", {
       status: 503,

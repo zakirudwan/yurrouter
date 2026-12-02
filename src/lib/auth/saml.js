@@ -268,6 +268,12 @@ export async function checkAndRecordSamlAssertion(rawSamlResponse, nowMs = Date.
  * @returns {string}
  */
 export function generateSamlMetadata(origin, settings) {
+  // D2 (pertahanan kedua di balik gate route metadata): metadata SP tidak
+  // boleh pernah berisi DUMMY_FALLBACK_CERT. Belum dikonfigurasi = tolak,
+  // jangan diam-diam sajikan sertifikat palsu.
+  if (!isSamlConfigured(settings)) {
+    throw new Error("SAML is not configured (saml_not_configured)");
+  }
   const samlInstance = createSamlInstance(settings, origin);
   return samlInstance.generateServiceProviderMetadata();
 }

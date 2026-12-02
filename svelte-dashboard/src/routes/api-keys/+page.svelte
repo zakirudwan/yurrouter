@@ -18,6 +18,7 @@
   } from "../../lib/api.js";
   import {
     accessSummary,
+    blockedKeyFix,
     formatCreatedAt,
     isKeyBlocked,
     isKeyPaused,
@@ -50,6 +51,9 @@
   let createError = $state("");
   let createdKey = $state(null); // { key, name }
   let allowDraft = $state({}); // id key -> teks entri izin baru
+  // Panel perbaikan satu ketukan per key terblokir:
+  // id -> { status: "loading"|"error"|"ready", mode, after, access, error }
+  let fixByKey = $state({});
 
   const isRemoteHost = $derived(
     typeof location !== "undefined" &&
@@ -258,6 +262,48 @@
       return;
     }
     saveAccess(key, next.access, `"${entry}" dihapus dari daftar izin key "${key.name}".`);
+  }
+
+  // Satu ketukan "Perbaiki sekarang": susun usulan + tampilkan diff.
+  // Belum ada yang disimpan; penyimpanan hanya setelah konfirmasi
+  // eksplisit, lewat PUT /api/keys/:id { access } yang sama.
+  async function openFix(key) {
+    fixByKey = { ...fixByKey, [key.id]: { status: "loading" } };
+    try {
+      const names = await fetchComboNames();
+      comboNames = names;
+      fixByKey = { ...fixByKey, [key.id]: { status: "ready", ...blockedKeyFix(names) } };
+    } catch (e) {
+      fixByKey = {
+        ...fixByKey,
+        [key.id]: { status: "error", error: e.message || "Gagal memuat daftar combo." },
+      };
+    }
+  }
+
+  async function applyFix(key) {
+    const fix = fixByKey[key.id];
+    if (!fix || fix.status !== "ready") return;
+    const ok = await saveAccess(
+      key,
+      fix.access,
+      fix.mode === "allow-combos"
+        ? `Key "${key.name}" diperbaiki: ${fix.after.length} combo diizinkan.`
+        : `Key "${key.name}" diperbaiki: batas akses dimatikan.`
+    );
+    if (ok) {
+      const next = { ...fixByKey };
+      delete next[key.id];
+      fixByKey = next;
+    } else {
+      fixByKey = { ...fixByKey, [key.id]: { ...fix, error: "Gagal menyimpan. Coba lagi." } };
+    }
+  }
+
+  function closeFix(key) {
+    const next = { ...fixByKey };
+    delete next[key.id];
+    fixByKey = next;
   }
 
   async function applyRequireApiKey(value) {
@@ -490,11 +536,108 @@
           {#if blocked}
             <div class="warning inline" role="alert">
               <Icon name="warning" size={17} />
-              <p>
-                <strong>Key ini tidak bisa dipakai.</strong>
-                Batas akses menyala, tapi daftar izinnya kosong — semua permintaan
-                dengan key ini akan ditolak. Tambahkan izin di bawah atau matikan batas akses.
-              </p>
+              <div class="warning-body">
+                <p>
+                  <strong>Key ini tidak bisa dipakai.</strong>
+                  Batas akses menyala, tapi daftar izinnya kosong — semua permintaan
+                  dengan key ini akan ditolak.
+                </p>
+                {#if !fixByKey[key.id]}
+                  <div class="fix-actions">
+                    <button
+                      type="button"
+                      class="fix-btn yr-transition"
+                      disabled={busyKey !== null}
+                      onclick={() => openFix(key)}
+                    >
+                      Perbaiki sekarang
+                    </button>
+                  </div>
+                {:else}
+                  {@const fix = fixByKey[key.id]}
+                  <div class="fix-panel">
+                    {#if fix.status === "loading"}
+                      <p class="fix-note">Menyusun usulan perbaikan…</p>
+                    {:else if fix.status === "error"}
+                      <p class="fix-note bad">
+                        Gagal menyusun usulan perbaikan{fix.error ? `: ${fix.error}` : ""}. Belum
+                        ada yang berubah.
+                      </p>
+                      <div class="fix-actions">
+                        <button type="button" class="fix-btn yr-transition" onclick={() => openFix(key)}>
+                          Coba lagi
+                        </button>
+                        <button type="button" class="fix-btn ghost yr-transition" onclick={() => closeFix(key)}>
+                          Batal
+                        </button>
+                      </div>
+                    {:else}
+                      <p class="fix-title">
+                        {fix.mode === "allow-combos"
+                          ? "Usulan: izinkan semua combo yang ada sekarang"
+                          : "Usulan: matikan batas akses (belum ada combo)"}
+                      </p>
+                      <dl class="fix-diff">
+                        <div>
+                          <dt>Batas akses</dt>
+                          <dd>
+                            <span class="fix-chip">Nyala</span>
+                            <Icon name="arrow_forward" size={14} />
+                            <span class="fix-chip">
+                              {fix.mode === "allow-combos" ? "Nyala (tetap)" : "Mati"}
+                            </span>
+                          </dd>
+                        </div>
+                        <div>
+                          <dt>Daftar izin sebelum</dt>
+                          <dd class="fix-empty">(kosong — tidak ada yang diizinkan)</dd>
+                        </div>
+                        <div>
+                          <dt>Daftar izin sesudah</dt>
+                          <dd>
+                            {#if fix.mode === "allow-combos"}
+                              <span class="fix-after">
+                                {#each fix.after as entry (entry)}
+                                  <span class="fix-entry">+ {entry}</span>
+                                {/each}
+                              </span>
+                            {:else}
+                              <span class="fix-empty">
+                                (tetap kosong, tapi batas akses dimatikan)
+                              </span>
+                            {/if}
+                          </dd>
+                        </div>
+                      </dl>
+                      <p class="fix-note">
+                        Belum ada yang berubah. Perubahan baru disimpan setelah kamu menekan
+                        tombol konfirmasi di bawah.
+                      </p>
+                      {#if fix.error}
+                        <p class="fix-note bad">{fix.error}</p>
+                      {/if}
+                      <div class="fix-actions">
+                        <button
+                          type="button"
+                          class="fix-btn yr-transition"
+                          disabled={busyKey !== null}
+                          onclick={() => applyFix(key)}
+                        >
+                          {busyKey === key.id ? "Menyimpan…" : "Ya, terapkan perubahan ini"}
+                        </button>
+                        <button
+                          type="button"
+                          class="fix-btn ghost yr-transition"
+                          disabled={busyKey !== null}
+                          onclick={() => closeFix(key)}
+                        >
+                          Batal
+                        </button>
+                      </div>
+                    {/if}
+                  </div>
+                {/if}
+              </div>
             </div>
           {:else}
             <p class="section-desc">{access.label}</p>
@@ -713,6 +856,110 @@
   }
   .warning.inline {
     margin-top: 10px;
+  }
+  .warning-body {
+    flex: 1;
+    min-width: 0;
+  }
+  .fix-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 10px;
+  }
+  .fix-btn {
+    padding: 7px 12px;
+    border-radius: var(--yr-radius-md);
+    background: #f59e0b;
+    color: #fff;
+    font-size: 12.5px;
+    font-weight: 650;
+  }
+  .fix-btn:hover:not(:disabled) {
+    background: #d97706;
+  }
+  .fix-btn:disabled {
+    opacity: 0.6;
+  }
+  .fix-btn.ghost {
+    background: transparent;
+    border: 1px solid rgba(245, 158, 11, 0.45);
+    color: inherit;
+    font-weight: 550;
+  }
+  .fix-panel {
+    margin-top: 10px;
+    padding: 12px;
+    border: 1px solid rgba(245, 158, 11, 0.3);
+    border-radius: var(--yr-radius-md);
+    background: var(--color-surface);
+    color: var(--color-text-main);
+  }
+  .fix-title {
+    font-weight: 650;
+  }
+  .fix-diff {
+    margin: 10px 0 0;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    font-size: 12.5px;
+  }
+  .fix-diff > div {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 6px 10px;
+  }
+  .fix-diff dt {
+    width: 132px;
+    flex-shrink: 0;
+    color: var(--color-text-muted);
+  }
+  .fix-diff dd {
+    margin: 0;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    flex: 1;
+  }
+  .fix-chip {
+    padding: 2px 7px;
+    border-radius: 6px;
+    background: var(--color-surface-2);
+    font-weight: 600;
+  }
+  .fix-empty {
+    color: var(--color-text-muted);
+    font-style: italic;
+  }
+  .fix-after {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    min-width: 0;
+  }
+  .fix-entry {
+    padding: 2px 7px;
+    border: 1px solid rgba(16, 185, 129, 0.35);
+    border-radius: 7px;
+    background: rgba(16, 185, 129, 0.1);
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11.5px;
+    color: #047857;
+    overflow-wrap: anywhere;
+  }
+  :global(.dark) .fix-entry {
+    color: #34d399;
+  }
+  .fix-note {
+    margin-top: 9px;
+    color: var(--color-text-muted);
+  }
+  .fix-note.bad {
+    color: var(--color-danger);
+    font-weight: 550;
   }
 
   .panel {

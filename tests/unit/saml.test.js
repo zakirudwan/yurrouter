@@ -68,6 +68,25 @@ describe("SAML 2.0 Auth Engine Utilities", () => {
       expect(xml).toContain('Location="https://localhost:20127/api/auth/saml/acs"');
       expect(xml).toContain('WantAssertionsSigned="true"');
     });
+
+    it("refuses to serve metadata (no DUMMY_FALLBACK_CERT) when SAML is not configured (D2)", () => {
+      // Belum dikonfigurasi sama sekali, baru entryPoint, baru cert:
+      // ketiganya harus ditolak, bukan disajikan metadata bercert dummy.
+      expect(() => generateSamlMetadata("https://localhost:20127", {})).toThrow(
+        /saml_not_configured/
+      );
+      expect(() =>
+        generateSamlMetadata("https://localhost:20127", {
+          samlEntryPoint: "https://idp.example.com/sso",
+        })
+      ).toThrow(/saml_not_configured/);
+      expect(() =>
+        generateSamlMetadata("https://localhost:20127", { samlCert: "dummy-cert" })
+      ).toThrow(/saml_not_configured/);
+      expect(() => generateSamlMetadata("https://localhost:20127", null)).toThrow(
+        /saml_not_configured/
+      );
+    });
   });
 
   describe("InResponseTo Replay Validation", () => {

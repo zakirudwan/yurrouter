@@ -70,6 +70,16 @@ import arrowDownward from "@material-symbols/svg-400/outlined/arrow_downward.svg
 import arrowUpward from "@material-symbols/svg-400/outlined/arrow_upward.svg?raw";
 import download from "@material-symbols/svg-400/outlined/download.svg?raw";
 import refresh from "@material-symbols/svg-400/outlined/refresh.svg?raw";
+import notifications from "@material-symbols/svg-400/outlined/notifications.svg?raw";
+import notificationsOff from "@material-symbols/svg-400/outlined/notifications_off.svg?raw";
+import doneAll from "@material-symbols/svg-400/outlined/done_all.svg?raw";
+import deleteSweep from "@material-symbols/svg-400/outlined/delete_sweep.svg?raw";
+import checkCircle from "@material-symbols/svg-400/outlined/check_circle.svg?raw";
+import errorIcon from "@material-symbols/svg-400/outlined/error.svg?raw";
+import openInNew from "@material-symbols/svg-400/outlined/open_in_new.svg?raw";
+import uploadFile from "@material-symbols/svg-400/outlined/upload_file.svg?raw";
+import playlistAdd from "@material-symbols/svg-400/outlined/playlist_add.svg?raw";
+import arrowForward from "@material-symbols/svg-400/outlined/arrow_forward.svg?raw";
 
 export const ICONS = {
   api, dns, layers, bar_chart: barChart, visibility, visibility_off: visibilityOff,
@@ -81,6 +91,10 @@ export const ICONS = {
   left_panel_open: leftPanelOpen, dark_mode: darkMode, light_mode: lightMode, lock, search,
   add, delete: deleteIcon, pause, play_arrow: playArrow, bolt, payments,
   arrow_downward: arrowDownward, arrow_upward: arrowUpward, download, refresh,
+  notifications, notifications_off: notificationsOff, done_all: doneAll,
+  delete_sweep: deleteSweep, check_circle: checkCircle, error: errorIcon,
+  open_in_new: openInNew, upload_file: uploadFile, playlist_add: playlistAdd,
+  arrow_forward: arrowForward,
 };
 
 // emoji_events/expand_more berganti nama di Material Symbols baru

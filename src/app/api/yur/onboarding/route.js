@@ -13,6 +13,7 @@ export const runtime = "nodejs";
 export async function GET(request) {
   const auth = await authorizeTrafficInspector(request);
   if (auth.status !== 200) return NextResponse.json({ error: auth.error }, { status: auth.status });
+  await getSettings().catch(() => null); // segarkan cache flag settings
   if (!isEnabled("sidebarPresets")) {
     return NextResponse.json({ error: "Onboarding nonaktif (flag sidebarPresets)" }, { status: 503 });
   }

@@ -118,9 +118,13 @@ function nativeFn(name) {
 
 /**
  * Estimasi token dari karakter (~4 karakter/token, heuristik umum).
- * Sama persis dengan smartRouting.estimateTokens /
- * contextCompression.estimateTokens — wiring ke sana menyusul,
- * R1 hanya menyediakan unitnya di sini.
+ * Fase D: di-wire ke smartRouting.estimateTokens +
+ * contextCompression.estimateTokens (keduanya re-export fungsi ini;
+ * dulu dua salinan rumus yang sama). Bench jujur: panggilan napi
+ * per-kali lebih lambat dari JS murni yang di-inline JIT (~15M vs
+ * 100M+ ops/s di VM ini), absolutnya ~66 ns/kali dan pemanggilnya
+ * hanya 2x per request — yang dibeli di sini satu sumber kebenaran
+ * + bindings terbukti, bukan kecepatan per panggilan.
  */
 export function estimateTokens(chars) {
   const n = chars || 0;

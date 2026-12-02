@@ -167,6 +167,40 @@ export function redactAlertTarget(target) {
 }
 
 /**
+ * Gabungkan target masuk dari UI dengan yang tersimpan: UI hanya
+ * menerima bentuk redaksi (botTokenConfigured/secretConfigured, tanpa
+ * nilai), jadi entri yang menandai configured tapi tidak membawa nilai
+ * baru mewarisi token/secret tersimpan yang cocok (tipe + chatId/url).
+ * Nilai baru yang dikirim eksplisit menang. Hasil ternormalisasi;
+ * entri tak valid dibuang (pemanggil membandingkan jumlah untuk
+ * menampilkan error ke UI).
+ */
+export function mergeAlertTargets(incoming, stored) {
+  const storedList = (Array.isArray(stored) ? stored : [])
+    .map((t) => normalizeAlertTarget(t))
+    .filter(Boolean);
+  const findStored = (raw) => storedList.find((t) => t.type === String(raw?.type || "generic").toLowerCase()
+    && (t.type === "telegram"
+      ? t.chatId === String(raw?.chatId || "")
+      : t.url === String(raw?.url || "").trim()));
+  const out = [];
+  for (const raw of Array.isArray(incoming) ? incoming : []) {
+    if (!raw || typeof raw !== "object") continue;
+    const prev = findStored(raw);
+    const merged = { ...raw };
+    if (prev) {
+      if (!merged.botToken && raw.botTokenConfigured) merged.botToken = prev.botToken;
+      if (!merged.secret && raw.secretConfigured) merged.secret = prev.secret;
+    }
+    delete merged.botTokenConfigured;
+    delete merged.secretConfigured;
+    const t = normalizeAlertTarget(merged);
+    if (t) out.push(t);
+  }
+  return out.slice(0, 20);
+}
+
+/**
  * Daftar target dari settings: `alertTargets` (array) + webhook generik
  * lama (webhookEnabled/webhookUrl) sebagai satu target generic, supaya
  * konfigurasi Fase D tetap jalan saat flag menyala.

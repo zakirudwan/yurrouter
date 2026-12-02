@@ -1,20 +1,24 @@
 <script>
-  // Routing v2 (ringkasan baca): konfigurasi aktif, tangga model, dan
-  // log keputusan terakhir dari API yang sama dengan halaman Routing
-  // legacy. Mengubah ambang/preset/power/label/job masih di dashboard
-  // lama (tautan di kepala) — halaman ini tidak menyimpan apa pun.
+  // Routing v2: konfigurasi aktif + edit dasar (ambang, shadow mode,
+  // budget, judge, strategi, keyword) lewat PUT /api/yur/routing/
+  // config yang sama dengan legacy, tangga model, dan log keputusan
+  // terakhir. Preset/power/label/job masih di dashboard lama.
   import { onMount } from "svelte";
   import Icon from "../../lib/components/Icon.svelte";
   import {
     fetchRoutingConfig,
     fetchRoutingDecisions,
     fetchRoutingLadder,
+    updateRoutingConfig,
   } from "../../lib/api.js";
   import {
+    SMART_STRATEGIES,
     configRows,
     decisionSummary,
     ladderCounts,
     ladderPrice,
+    routingFormFromConfig,
+    routingPatchFromForm,
     sortedLadder,
     tierLabel,
   } from "../../lib/routing.js";
@@ -34,6 +38,10 @@
   let decisionCounts = $state({ total: null, liveCount: null, shadowCount: null });
   let mode = $state("live");
   let ladderSearch = $state("");
+  let form = $state(null);
+  let saving = $state(false);
+  let saveError = $state("");
+  let saveNotice = $state("");
 
   const rows = $derived(configRows(config));
   const counts = $derived(ladderCounts(ladder));
@@ -55,6 +63,7 @@
         fetchRoutingDecisions(mode, 20),
       ]);
       config = cfg;
+      form = routingFormFromConfig(cfg);
       ladder = lad;
       decisions = dec.decisions;
       decisionCounts = dec;
@@ -79,6 +88,30 @@
     }
   }
 
+  async function saveConfig(event) {
+    event.preventDefault();
+    saveError = "";
+    saveNotice = "";
+    const built = routingPatchFromForm(form);
+    if (!built.ok) {
+      saveError = built.error;
+      return;
+    }
+    saving = true;
+    try {
+      const updated = await updateRoutingConfig(built.patch);
+      if (updated) {
+        config = updated;
+        form = routingFormFromConfig(updated);
+      }
+      saveNotice = "Konfigurasi routing disimpan.";
+    } catch (e) {
+      saveError = e.message || "Gagal menyimpan konfigurasi routing.";
+    } finally {
+      saving = false;
+    }
+  }
+
   onMount(load);
 </script>
 
@@ -99,7 +132,7 @@
     <button type="button" class="ghost-btn yr-transition" disabled={loading} onclick={load}>
       <Icon name="refresh" size={15} /> Muat ulang
     </button>
-    <a class="ghost-btn yr-transition" href="/dashboard/routing">Ubah di dashboard lama</a>
+    <a class="ghost-btn yr-transition" href="/dashboard/routing">Preset &amp; lanjutan di dashboard lama</a>
   </div>
 </header>
 
@@ -139,6 +172,72 @@
         </div>
       {/each}
     </dl>
+
+    {#if form}
+      <form class="edit-form" onsubmit={saveConfig}>
+        <h3 class="edit-title">Edit dasar</h3>
+        <p class="panel-desc">
+          Di bawah ambang ringan = ringan, di atas ambang berat = berat (bawaan 40/70).
+          Shadow mode hanya mencatat pilihan smart, jawaban tidak berubah. Lewat budget =
+          request/key ditolak.
+        </p>
+        <div class="form-grid">
+          <div class="field">
+            <label for="rt-light">Ambang ringan &lt;</label>
+            <input id="rt-light" class="input" type="number" min="0" max="100" bind:value={form.lightMax} />
+          </div>
+          <div class="field">
+            <label for="rt-heavy">Ambang berat ≥</label>
+            <input id="rt-heavy" class="input" type="number" min="0" max="100" bind:value={form.heavyMin} />
+          </div>
+          <div class="field">
+            <label for="rt-budget-req">Budget per request (USD)</label>
+            <input id="rt-budget-req" class="input" type="number" step="0.01" min="0" bind:value={form.perRequestBudgetUsd} />
+          </div>
+          <div class="field">
+            <label for="rt-budget-month">Budget bulanan per key (USD)</label>
+            <input id="rt-budget-month" class="input" type="number" step="0.5" min="0" bind:value={form.monthlyBudgetUsd} />
+          </div>
+          <div class="field wide">
+            <label for="rt-strategy">Strategi jalur auto/smart</label>
+            <select id="rt-strategy" class="input" bind:value={form.smartStrategy}>
+              {#each SMART_STRATEGIES as s (s.value)}
+                <option value={s.value}>{s.label}</option>
+              {/each}
+            </select>
+          </div>
+          <div class="field wide">
+            <label for="rt-heavy-kw">Keyword berat (pisah koma)</label>
+            <input id="rt-heavy-kw" class="input" type="text" placeholder="mis. analisis mendalam" bind:value={form.heavyKeywords} autocomplete="off" />
+          </div>
+          <div class="field wide">
+            <label for="rt-light-kw">Keyword ringan (pisah koma)</label>
+            <input id="rt-light-kw" class="input" type="text" bind:value={form.lightKeywords} autocomplete="off" />
+          </div>
+        </div>
+        <div class="check-rows">
+          <label class="check-row">
+            <input type="checkbox" bind:checked={form.shadowMode} />
+            <span>Shadow mode</span>
+          </label>
+          <label class="check-row">
+            <input type="checkbox" bind:checked={form.judgeEnabled} />
+            <span>Judge zona abu-abu aktif</span>
+          </label>
+        </div>
+        {#if saveError}
+          <p class="save-note bad" role="alert">{saveError}</p>
+        {/if}
+        {#if saveNotice}
+          <p class="save-note" role="status">{saveNotice}</p>
+        {/if}
+        <div class="form-actions">
+          <button type="submit" class="primary-btn yr-transition" disabled={saving}>
+            {saving ? "Menyimpan…" : "Simpan konfigurasi"}
+          </button>
+        </div>
+      </form>
+    {/if}
   </section>
 
   <section class="panel" aria-label="Tangga model">
@@ -371,6 +470,82 @@
     margin: 10px 0 0;
     display: flex;
     flex-direction: column;
+  }
+  .edit-form {
+    margin-top: 16px;
+    padding-top: 14px;
+    border-top: 1px solid var(--color-border-subtle);
+  }
+  .edit-title {
+    margin: 0;
+    font-size: 13.5px;
+    font-weight: 650;
+  }
+  .form-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+    gap: 12px;
+    margin-top: 14px;
+  }
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    min-width: 0;
+  }
+  .field.wide {
+    grid-column: 1 / -1;
+  }
+  .field label {
+    font-size: 12.5px;
+    font-weight: 600;
+  }
+  .input {
+    width: 100%;
+    min-width: 0;
+    padding: 9px 12px;
+    border: 1px solid var(--color-border);
+    border-radius: var(--yr-radius-md);
+    background: var(--color-surface);
+    color: var(--color-text-main);
+    font: inherit;
+    font-size: 13.5px;
+  }
+  .input:focus {
+    outline: 2px solid var(--color-brand-500);
+    outline-offset: 1px;
+    border-color: transparent;
+  }
+  .check-rows {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 20px;
+    margin-top: 14px;
+  }
+  .check-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13.5px;
+    cursor: pointer;
+  }
+  .check-row input {
+    width: 16px;
+    height: 16px;
+  }
+  .save-note {
+    margin: 12px 0 0;
+    font-size: 13px;
+    color: var(--color-text-muted);
+  }
+  .save-note.bad {
+    color: var(--color-danger);
+  }
+  .form-actions {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-top: 16px;
   }
   .row {
     display: flex;

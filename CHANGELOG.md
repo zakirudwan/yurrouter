@@ -1,3 +1,16 @@
+# v1.3.0 (2026-12-02)
+
+## Features
+- **Test-all-models summary notification**: server-side summary of a provider test-all run, surfaced as a toast in the dashboard.
+- **Feature-flag UI**: all 21 pipeline flags are now configurable from the profile page, together with alert webhook targets and a background alert scanner runtime.
+- **Dashboard v2 (Svelte)**: notification bell, compact sidebar mode, bulk add-key, and a fuller routing page.
+- **Rust native**: `estimateTokens` joins the optional native module (identical JS fallback retained).
+- **npm auto-publish workflow**: `.github/workflows/publish-npm.yml` publishes the `yurrouter` package on version tags / GitHub Releases (trusted publishing OIDC or `NPM_TOKEN` fallback; one-time setup documented in the README). `repository`/`homepage`/`bugs` are now permanent fields in `cli/package.json`.
+
+## Fixes
+- **SAML metadata (D2)**: `GET /api/auth/saml/metadata` no longer serves SP metadata containing the dummy fallback certificate when SAML is not configured — it returns 404 `saml_not_configured` (gated on `isSamlConfigured`, with the same refusal inside `generateSamlMetadata`).
+- **Bundle size**: lazy loading trims the dashboard bundle by ~9.6%.
+
 # v1.2.2 (2026-12-02)
 
 ## Features

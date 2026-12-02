@@ -4,6 +4,7 @@ import { applyOutboundProxyEnv } from "@/lib/network/outboundProxy";
 import { resetComboRotation } from "open-sse/services/combo.js";
 import { validateOidcSettingsPatch } from "@/lib/auth/oidc";
 import { normalizeComboStrategies, normalizeFairshare } from "@/lib/yur/pipelineSettings";
+import { normalizeFeatureFlags, flagEnvOverrides, allFlags } from "@/lib/yur/featureFlags";
 import bcrypt from "bcryptjs";
 
 export const dynamic = "force-dynamic";
@@ -15,6 +16,16 @@ const SETTINGS_RESPONSE_HEADERS = {
 
 // Secrets must never be mass-assigned from request body (CWE-915)
 const PROTECTED_SETTING_KEYS = ["password", "mitmSudoEncrypted"];
+
+
+// Fase B: UI aktivasi flag butuh tahu flag mana terkunci env (toggle
+// settings tidak berpengaruh) + keadaan efektif tiap flag.
+function decorateFeatureFlags(safeSettings) {
+  safeSettings.featureFlags = normalizeFeatureFlags(safeSettings.featureFlags);
+  safeSettings.featureFlagEnv = flagEnvOverrides();
+  safeSettings.featureFlagsEffective = allFlags({ storage: null });
+  return safeSettings;
+}
 
 export async function GET() {
   try {
@@ -30,8 +41,8 @@ export async function GET() {
     const enableRequestLogs = process.env.ENABLE_REQUEST_LOGS === "true";
     const enableTranslator = process.env.ENABLE_TRANSLATOR === "true";
     
-    return NextResponse.json({ 
-      ...safeSettings, 
+    return NextResponse.json({
+      ...decorateFeatureFlags(safeSettings),
       enableRequestLogs,
       enableTranslator,
       hasPassword: !!password
@@ -117,10 +128,19 @@ export async function PATCH(request) {
         : [];
     }
     if (Object.prototype.hasOwnProperty.call(body, "alertTargets")) {
-      const { normalizeAlertTarget } = await import("@/lib/yur/alerts.js");
-      body.alertTargets = Array.isArray(body.alertTargets)
-        ? body.alertTargets.map((t) => normalizeAlertTarget(t)).filter(Boolean).slice(0, 20)
-        : [];
+      // UI mengirim bentuk redaksi (tanpa token/secret); merge menjaga
+      // nilai tersimpan untuk target yang tidak diganti kredensialnya.
+      const { mergeAlertTargets } = await import("@/lib/yur/alerts.js");
+      const stored = await getSettings();
+      body.alertTargets = mergeAlertTargets(body.alertTargets, stored.alertTargets);
+    }
+    // Fase B: aktivasi flag dari Settings — whitelist flag dikenal +
+    // boolean saja. Env tetap menang bila terpasang (featureFlags.js).
+    if (Object.prototype.hasOwnProperty.call(body, "featureFlags")) {
+      body.featureFlags = normalizeFeatureFlags(body.featureFlags);
+    }
+    if (Object.prototype.hasOwnProperty.call(body, "alertScannerEnabled")) {
+      body.alertScannerEnabled = body.alertScannerEnabled === true;
     }
     if (Object.prototype.hasOwnProperty.call(body, "webhookSecret")) {
       body.webhookSecret = String(body.webhookSecret || "");
@@ -173,6 +193,18 @@ export async function PATCH(request) {
 
     const settings = await updateSettings(body);
 
+    // Fase B: timer scanner alert mengikuti config terbaru (flag
+    // telegramAlerts + alertScannerEnabled) tanpa restart.
+    if (
+      Object.prototype.hasOwnProperty.call(body, "alertScannerEnabled") ||
+      Object.prototype.hasOwnProperty.call(body, "featureFlags") ||
+      Object.prototype.hasOwnProperty.call(body, "alertTargets")
+    ) {
+      import("@/lib/yur/alertScannerRuntime.js")
+        .then(({ ensureAlertScanner }) => ensureAlertScanner(settings))
+        .catch((error) => console.warn("[AlertScanner] settings update failed:", error.message));
+    }
+
     // Apply outbound proxy settings immediately (no restart required)
     if (
       Object.prototype.hasOwnProperty.call(body, "outboundProxyEnabled") ||
@@ -210,7 +242,7 @@ export async function PATCH(request) {
       : [];
     safeSettings.oidcConfigured = !!(safeSettings.oidcIssuerUrl && safeSettings.oidcClientId && oidcClientSecret);
     safeSettings.webhookSecretConfigured = !!webhookSecret;
-    return NextResponse.json(safeSettings, { headers: SETTINGS_RESPONSE_HEADERS });
+    return NextResponse.json(decorateFeatureFlags(safeSettings), { headers: SETTINGS_RESPONSE_HEADERS });
   } catch (error) {
     console.log("Error updating settings:", error);
     return NextResponse.json({ error: error.message }, { status: 500 });

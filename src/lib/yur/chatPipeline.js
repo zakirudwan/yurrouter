@@ -74,6 +74,13 @@ import { compressToolMessages, injectStyleDirective } from "./rtk.js";
 import { applyPersona } from "./persona.js";
 import { compactTabular } from "./gcf.js";
 import { defaultWebExecutorPool } from "./webExecutors.js";
+import {
+  extractCacheControl,
+  extractCachedTokens,
+  planCacheAffinity,
+  preserveCacheControl,
+  promptCacheKey,
+} from "./promptCache.js";
 
 export const PIPELINE_FLAGS = Object.freeze([
   "circuitBreaker",
@@ -84,6 +91,7 @@ export const PIPELINE_FLAGS = Object.freeze([
   "persona",
   "gcf",
   "webExecutors",
+  "promptCache",
 ]);
 
 /** Ada flag pipeline yang menyala? (cek murah sebelum import berat) */
@@ -191,6 +199,12 @@ export function resolvePipelineConfig({
     accountId: typeof webCfg?.accountId === "string" && webCfg.accountId ? webCfg.accountId : null,
   };
 
+  // Prompt cache: flag + opt-in combo pipeline.promptCache.
+  const promptCacheCfg = asConfigObject(raw.promptCache);
+  const promptCache = {
+    active: Boolean(flagOn("promptCache", flagOpts) && promptCacheCfg && promptCacheCfg.enabled !== false),
+  };
+
   const fsSettings = asConfigObject(settings?.fairshare) || {};
   const envMode = env?.YUR_FAIRSHARE_MODE ?? process.env.YUR_FAIRSHARE_MODE;
   const envLimit = Number(env?.YUR_FAIRSHARE_LIMIT_TOKENS ?? process.env.YUR_FAIRSHARE_LIMIT_TOKENS);
@@ -215,9 +229,10 @@ export function resolvePipelineConfig({
     circuitBreaker,
     gcf,
     webExecutors,
+    promptCache,
     anyActive: guardrails.active || cache.active || rtk.active || persona.active
       || fairshare.active || circuitBreaker.active
-      || gcf.active || webExecutors.active,
+      || gcf.active || webExecutors.active || promptCache.active,
   };
 }
 
@@ -308,6 +323,23 @@ export function createChatPipeline(opts = {}) {
       startedAt: Date.now(),
     };
 
+    // Prompt cache: kunci prefix + jumlah penanda cache_control.
+    // Kunci eksplisit client tidak pernah di-emit (bisa berisi teks
+    // bebas); event hanya membawa ada/tidaknya + jumlah penanda.
+    ctx.promptCacheKey = "";
+    ctx.cacheControlCount = 0;
+    if (config.promptCache.active) {
+      try {
+        ctx.promptCacheKey = promptCacheKey(body);
+        ctx.cacheControlCount = extractCacheControl(body).length;
+        emit({
+          type: "promptcache.plan", comboName,
+          hasKey: Boolean(ctx.promptCacheKey),
+          cacheControlCount: ctx.cacheControlCount,
+        });
+      } catch { /* fail-open */ }
+    }
+
     const guardrails = config.guardrails.active
       ? createGuardrails({
         enabled: true,
@@ -390,6 +422,18 @@ export function createChatPipeline(opts = {}) {
 
   function attachMethods(ctx, emit) {
     ctx.tryTarget = (target, dispatch) => tryTarget(ctx, emit, target, dispatch);
+    // Afinitas prompt-cache: urutkan kandidat target (anggota combo)
+    // rendezvous atas kunci prefix; nonaktif/tanpa prefix = apa adanya.
+    ctx.orderTargets = (candidates) => {
+      if (!ctx.config.promptCache.active) return [...(candidates || [])];
+      try {
+        const plan = planCacheAffinity(ctx.body, candidates, { enabled: true });
+        if (plan.applied) emit({ type: "promptcache.affinity", comboName: ctx.comboName, candidates: plan.ordered.length });
+        return plan.ordered;
+      } catch {
+        return [...(candidates || [])];
+      }
+    };
     ctx.finish = (response) => finish(ctx, emit, response);
     ctx.cachedResponse = () => (ctx.cacheHit
       ? new Response(ctx.cacheHit.body, {
@@ -440,7 +484,7 @@ export function createChatPipeline(opts = {}) {
     // bisa beda dari body awal (mis. smart routing / panel fusion).
     const attemptBody = body || ctx.body;
     let bodyForTarget = attemptBody;
-    if (config.rtk.active || config.persona.active || config.gcf.active) {
+    if (config.rtk.active || config.persona.active || config.gcf.active || config.promptCache.active) {
       try {
         let next = cloneBody(attemptBody);
         if (config.rtk.active) {
@@ -493,6 +537,15 @@ export function createChatPipeline(opts = {}) {
           if (applied.applied) {
             next = applied.body;
             emit({ type: "persona.applied", targetKey, presetId: applied.preset?.id });
+          }
+        }
+        if (config.promptCache.active) {
+          // Transform di atas tidak boleh menghilangkan penanda
+          // cache_control client (passthrough ke upstream).
+          const preserved = preserveCacheControl(attemptBody, next);
+          if (preserved.preserved > 0) {
+            next = preserved.body;
+            emit({ type: "promptcache.preserved", targetKey, count: preserved.preserved });
           }
         }
         bodyForTarget = next;
@@ -577,7 +630,8 @@ export function createChatPipeline(opts = {}) {
     const needBody = !isStreamResponse && status >= 200 && status < 300
       && ((config.guardrails.active && config.guardrails.outboundSchema)
         || (config.cache.active && ctx.cacheKey)
-        || config.fairshare.active);
+        || config.fairshare.active
+        || config.promptCache.active);
 
     if (needBody) {
       let text = null;
@@ -618,6 +672,16 @@ export function createChatPipeline(opts = {}) {
               usage: parsed?.usage,
             });
             emit({ type: stored ? "cache.store" : "cache.store-skipped", comboName: ctx.comboName });
+          } catch { /* fail-open */ }
+        }
+
+        if (config.promptCache.active && parsed) {
+          try {
+            const cached = extractCachedTokens(parsed);
+            ctx.cachedTokens = cached;
+            if (cached.cachedTokens > 0 || cached.cacheCreationTokens > 0) {
+              emit({ type: "promptcache.usage", comboName: ctx.comboName, ...cached });
+            }
           } catch { /* fail-open */ }
         }
 

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef, useCallback } from "react";
+import dynamic from "next/dynamic";
 import PropTypes from "prop-types";
 import Card from "@/shared/components/Card";
 import Button from "@/shared/components/Button";
@@ -24,8 +25,13 @@ import SummaryTiles from "./SummaryTiles";
 import StatusAlert from "./components/StatusAlert";
 import Tooltip from "./components/Tooltip";
 import SecurityWarning from "./components/SecurityWarning";
-import KeyAccessControls from "./components/KeyAccessControls";
-import KeyRoutingRules from "./components/KeyRoutingRules";
+// Fase D (perf dashboard lama): panel per-key ini hanya dirender bila
+// ada API key (dan isinya dilipat secara bawaan), jadi chunk-nya tidak
+// perlu ikut bundle awal halaman utama. ssr:false aman di sini: halaman
+// ini client component yang mulai dari state loading + keys kosong,
+// panelnya memang tidak pernah ada di HTML awal.
+const KeyAccessControls = dynamic(() => import("./components/KeyAccessControls"), { ssr: false });
+const KeyRoutingRules = dynamic(() => import("./components/KeyRoutingRules"), { ssr: false });
 import FairshareSettingsSection from "@/shared/components/FairshareSettingsCard";
 export default function APIPageClient({ machineId }) {
   const [keys, setKeys] = useState([]);

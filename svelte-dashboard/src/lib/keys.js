@@ -121,3 +121,22 @@ export function replaceKey(keys, updated) {
   if (!updated?.id) return keys;
   return keys.map((k) => (k.id === updated.id ? { ...k, ...updated } : k));
 }
+
+/**
+ * Usulan perbaikan satu ketukan untuk key terblokir (batas menyala,
+ * daftar izin kosong) — cerminan KeyAccessControls legacy: izinkan
+ * semua combo yang ada sekarang (batas tetap menyala); bila belum ada
+ * combo sama sekali, usulannya mematikan batas akses. Belum ada yang
+ * disimpan sampai pengguna mengonfirmasi diff-nya.
+ */
+export function blockedKeyFix(comboNames) {
+  const names = [];
+  for (const raw of comboNames || []) {
+    const name = String(raw || "").trim();
+    if (name && !names.some((n) => n.toLowerCase() === name.toLowerCase())) names.push(name);
+  }
+  if (names.length > 0) {
+    return { mode: "allow-combos", after: names, access: { restricted: true, allow: names } };
+  }
+  return { mode: "unrestrict", after: [], access: { restricted: false, allow: [] } };
+}

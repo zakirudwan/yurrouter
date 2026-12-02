@@ -1,18 +1,19 @@
 "use client";
 
-// UI config pipeline per combo (cache / guardrails / RTK / Persona) +
+// UI config pipeline per combo (cache / guardrails / RTK / Persona /
+// GCF / Web Executors / prompt cache) +
 // fairshare global. Disimpan ke settings.comboStrategies[<nama>].pipeline
 // dan settings.fairshare lewat PATCH /api/settings (dinormalisasi server
 // di pipelineSettings.js). Nama yang diisi bisa nama combo ATAU nama
 // model langsung — chatPipeline memakai nama yang diminta client.
 //
-// Flag env tiap fitur default OFF dan tetap gerbang utama: kartu ini
-// hanya opt-in per combo, tidak menyalakan flag server.
+// Flag tiap fitur default OFF dan tetap gerbang utama (dinyalakan di
+// Settings > Fitur atau env): kartu ini hanya opt-in per combo.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button, Card, Input, Select, Toggle } from "@/shared/components";
 import FairshareSettingsSection from "@/shared/components/FairshareSettingsCard";
-import { isEnabled } from "@/lib/yur/featureFlags";
+import { isEnabled, setSettingsFlags } from "@/lib/yur/featureFlags";
 import {
   RTK_STYLES,
   applyPipelineToComboStrategies,
@@ -48,6 +49,27 @@ const FEATURES = [
     env: "YUR_FEATURE_PERSONA",
     title: "Persona",
     hint: "Sisipkan prompt preset buatanmu sebagai system terdepan. Tidak ada preset bawaan — isi sendiri di bawah.",
+  },
+  {
+    key: "gcf",
+    flag: "gcf",
+    env: "YUR_FEATURE_GCF",
+    title: "GCF — padatkan tool-output",
+    hint: "Tool-output JSON tabular dipadatkan sebelum dikirim ke model; bukan JSON / tidak lebih kecil = teks asli.",
+  },
+  {
+    key: "webExecutors",
+    flag: "webExecutors",
+    env: "YUR_FEATURE_WEB_EXECUTORS",
+    title: "Web Executors — pool sesi web",
+    hint: "Ambil slot pool sesi web sebelum dispatch; pool penuh/cooldown = target dilewati sementara. ToS-adjacent.",
+  },
+  {
+    key: "promptCache",
+    flag: "promptCache",
+    env: "YUR_FEATURE_PROMPT_CACHE",
+    title: "Prompt cache — afinitas + cache_control",
+    hint: "Penanda cache_control dipertahankan melewati transform, dan urutan anggota combo fallback menempel ke model yang sama untuk prefix yang sama.",
   },
 ];
 
@@ -99,6 +121,7 @@ export default function PipelineConfigCard() {
       ]);
       const combosData = combosRes.ok ? await combosRes.json() : {};
       const settingsData = settingsRes.ok ? await settingsRes.json() : {};
+      if (settingsData.featureFlags) setSettingsFlags(settingsData.featureFlags);
       const names = (combosData.combos || []).map((c) => c.name).filter(Boolean);
       const map = settingsData.comboStrategies || {};
       setComboNames(names);
@@ -174,19 +197,19 @@ export default function PipelineConfigCard() {
     }
   }
 
-  const [cacheF, guardrailsF, rtkF, personaF] = FEATURES;
+  const [cacheF, guardrailsF, rtkF, personaF, gcfF, webExecF, promptCacheF] = FEATURES;
 
   return (
     <Card
       padding="sm"
       className="min-w-0 overflow-hidden"
       title="Pipeline per combo"
-      subtitle="Cache, guardrails, RTK, dan Persona per combo — opt-in, flag server tetap default mati"
+      subtitle="Cache, guardrails, RTK, Persona, GCF, Web Executors, dan prompt cache per combo — opt-in, flag tetap default mati"
     >
       <div className="flex flex-col gap-4">
         <p className="text-[13px] leading-snug text-text-muted">
           Pilih combo, nyalakan fitur yang mau dipakai untuk combo itu, lalu simpan.
-          Fitur baru benar-benar jalan setelah flag servernya dinyalakan
+          Fitur baru benar-benar jalan setelah flag-nya dinyalakan di Settings &gt; Fitur
           (chip &quot;flag mati&quot; = belum jalan, config-nya saja yang tersimpan).
         </p>
 
@@ -322,6 +345,29 @@ export default function PipelineConfigCard() {
               Belum ada preset — persona tersimpan tapi tidak menyisipkan apa pun sampai preset diisi.
             </p>
           )}
+        </Section>
+
+        <Section feature={gcfF} enabled={form.gcfEnabled} onToggle={(v) => patch({ gcfEnabled: v })}>
+          <p className="text-[13px] leading-snug text-text-muted">
+            Tanpa pengaturan tambahan — berlaku untuk pesan tool combo ini.
+          </p>
+        </Section>
+
+        <Section feature={webExecF} enabled={form.webExecutorsEnabled} onToggle={(v) => patch({ webExecutorsEnabled: v })}>
+          <Input
+            label="Account ID pool (opsional)"
+            value={form.webExecutorsAccountId}
+            onChange={(e) => patch({ webExecutorsAccountId: e.target.value })}
+            hint="Kosong = pakai ID API key pemanggil sebagai identitas slot."
+            className="w-full min-w-0 max-w-[320px]"
+          />
+        </Section>
+
+        <Section feature={promptCacheF} enabled={form.promptCacheEnabled} onToggle={(v) => patch({ promptCacheEnabled: v })}>
+          <p className="text-[13px] leading-snug text-text-muted">
+            Tanpa pengaturan tambahan — afinitas hanya mengurutkan ulang strategi fallback;
+            strategi round-robin/smart/fusion tidak disentuh.
+          </p>
         </Section>
 
         <div className="flex flex-wrap items-center gap-3">

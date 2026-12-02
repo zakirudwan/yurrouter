@@ -6,13 +6,15 @@
 
 import { NextResponse } from "next/server";
 import { isEnabled } from "@/lib/yur/featureFlags.js";
+import { getSettings } from "@/lib/db/index.js";
 import { handleMcp14Rpc, mcp14Authorize, mcp14PresentedToken } from "@/lib/yur/mcp14.js";
 import { recordSecurityEvent } from "@/lib/yur/securityLog.js";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
-function gate(request) {
+async function gate(request) {
+  await getSettings().catch(() => null); // segarkan cache flag settings
   if (!isEnabled("mcp14")) {
     return NextResponse.json({ error: "MCP 14 tools nonaktif (flag mcp14)" }, { status: 503 });
   }
@@ -24,7 +26,7 @@ function gate(request) {
 }
 
 export async function POST(request) {
-  const blocked = gate(request);
+  const blocked = await gate(request);
   if (blocked) return blocked;
   const body = await request.json().catch(() => null);
   if (!body) {
@@ -39,7 +41,7 @@ export async function POST(request) {
 }
 
 export async function GET(request) {
-  const blocked = gate(request);
+  const blocked = await gate(request);
   if (blocked) return blocked;
   return NextResponse.json({ error: "POST JSON-RPC diperlukan" }, { status: 405 });
 }

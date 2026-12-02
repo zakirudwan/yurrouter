@@ -12,8 +12,16 @@
 //      — flag sensitif tidak boleh bisa dihidupkan dari sisi client saja.
 //   2. Env NEXT_PUBLIC_YUR_FEATURE_<NAMA> (terbaca client + server) atau
 //      YUR_FEATURE_<NAMA> (server saja). Nilai: 1/true/on/yes = nyala,
-//      0/false/off/no = mati; nilai lain diabaikan (jatuh ke default).
-//   3. Default OFF.
+//      0/false/off/no = mati; nilai lain diabaikan (jatuh ke lapis bawah).
+//      Env yang terpasang eksplisit MENANG atas settings (kill-switch
+//      operator deployment; UI menampilkan flag itu terkunci env).
+//   3. Settings dashboard — settings.featureFlags { "<namaFlag>": bool },
+//      di-toggle operator terautentikasi di Settings (Profile) dan
+//      disimpan lewat PATCH /api/settings. Server membaca lewat cache
+//      modul ini (setSettingsFlags, disegarkan settingsRepo tiap
+//      getSettings/updateSettings); client mengisinya dari respons
+//      /api/settings. Ini jalur aktivasi normal Fase B — tanpa env.
+//   4. Default OFF.
 //
 // Contoh: YUR_FEATURE_CIRCUIT_BREAKER=1, NEXT_PUBLIC_YUR_FEATURE_TRAY=true
 //
@@ -46,6 +54,31 @@ export const FEATURE_FLAGS = Object.freeze([
 ]);
 
 const FLAG_SET = new Set(FEATURE_FLAGS);
+
+/** Label + deskripsi UI per flag (kartu aktivasi di Settings). */
+export const FEATURE_FLAG_META = Object.freeze({
+  telegramAlerts: { label: "Alert multi-target", desc: "Kirim alert ke Telegram/Discord/Slack/webhook + scanner latar (target diatur di kartu Alert di bawah)." },
+  responseCache: { label: "Cache respons", desc: "Respons non-stream yang sama persis dilayani dari cache per API key. Butuh opt-in per combo di Routing." },
+  circuitBreaker: { label: "Circuit breaker", desc: "Target yang berulang gagal 5xx/timeout dilewati sementara supaya combo lanjut ke anggota lain." },
+  prometheus: { label: "Metrik Prometheus", desc: "Endpoint /api/metrics format Prometheus + persentil latensi." },
+  mcp14: { label: "MCP server (14 tools)", desc: "Endpoint MCP untuk client eksternal membaca status router." },
+  a2a: { label: "A2A read-only", desc: "Agent card + endpoint A2A baca-saja." },
+  mitm: { label: "MITM handler", desc: "Handler MITM Codex/Copilot/Cursor/Kiro. Sensitif — hanya nyalakan bila paham risikonya." },
+  tlsStealth: { label: "TLS stealth", desc: "Samarkan fingerprint TLS (JA3/JA4) request upstream." },
+  webCookie: { label: "Provider web-cookie", desc: "Provider berbasis cookie sesi web. ToS-adjacent." },
+  persona: { label: "Persona", desc: "Sisipkan prompt preset buatanmu per combo. Butuh opt-in + preset per combo di Routing." },
+  webExecutors: { label: "Web Executors", desc: "Pool sesi web per combo (slot konkurensi). ToS-adjacent. Butuh opt-in per combo di Routing." },
+  gcf: { label: "Kompresi GCF", desc: "Padatkan tool-output JSON tabular per combo. Butuh opt-in per combo di Routing." },
+  tray: { label: "Tray app desktop", desc: "Ikon tray untuk app desktop (tidak berpengaruh di server/Termux)." },
+  promptCache: { label: "Prompt cache", desc: "Pertahankan penanda cache_control + afinitas urutan combo supaya prefix yang sama menempel ke model yang sama. Butuh opt-in per combo di Routing." },
+  fairshare: { label: "Fairshare per API key", desc: "Batasi jatah token per API key per jendela (default shadow: catat saja)." },
+  guardrails: { label: "Guardrails schema", desc: "Validasi JSON-schema request/respons per combo. Butuh opt-in + schema per combo di Routing." },
+  rtk: { label: "RTK token-saver", desc: "Kompres hasil tool panjang + directive gaya per combo. Butuh opt-in per combo di Routing." },
+  securityLog: { label: "Security Log", desc: "Halaman Security Log + Audit Log di dashboard." },
+  sidebarPresets: { label: "Preset sidebar + onboarding", desc: "Preset visibilitas sidebar dan wizard onboarding." },
+  rustSidecar: { label: "Rust sidecar", desc: "Jalur proxy/cache/tokenizer via sidecar Rust (bila binary-nya terpasang)." },
+  svelteDashboard: { label: "Dashboard Svelte", desc: "Dashboard alternatif Svelte di /v2." },
+});
 
 export const FEATURE_FLAGS_STORAGE_KEY = "yurrouter.featureFlags";
 
@@ -119,9 +152,68 @@ function localOverride(name, storage) {
 }
 
 /**
+ * Whitelist settings.featureFlags: hanya flag dikenal, hanya boolean.
+ * Nilai non-boolean dibuang (bukan ditebak) supaya PATCH asal-asalan
+ * tidak menyalakan apa pun.
+ */
+export function normalizeFeatureFlags(raw) {
+  const out = {};
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
+  for (const name of FEATURE_FLAGS) {
+    if (typeof raw[name] === "boolean") out[name] = raw[name];
+  }
+  return out;
+}
+
+// Cache lapis settings (lihat urutan override di atas). Di server
+// disegarkan settingsRepo; di client diisi komponen UI dari
+// /api/settings. Default kosong = semua OFF seperti sebelumnya.
+let settingsFlagsCache = {};
+
+export function setSettingsFlags(raw) {
+  settingsFlagsCache = normalizeFeatureFlags(raw);
+  return { ...settingsFlagsCache };
+}
+
+export function getSettingsFlags() {
+  return { ...settingsFlagsCache };
+}
+
+/**
+ * Nilai env eksplisit untuk flag ini: true/false, atau undefined bila
+ * env tidak terpasang. UI memakai ini untuk menandai flag terkunci env
+ * (toggle settings tidak berpengaruh selama env terpasang).
+ */
+export function flagEnvOverride(name, env) {
+  if (!FLAG_SET.has(name)) return undefined;
+  if (env) {
+    const suffix = flagEnvSuffix(name);
+    return parseFlagValue(env[`NEXT_PUBLIC_YUR_FEATURE_${suffix}`])
+      ?? parseFlagValue(env[`YUR_FEATURE_${suffix}`]);
+  }
+  const fromPublic = parseFlagValue(publicEnvValue(name));
+  if (fromPublic !== undefined) return fromPublic;
+  // Env server saja; di client process.env tidak memuatnya -> undefined.
+  return parseFlagValue(process.env[`YUR_FEATURE_${flagEnvSuffix(name)}`]);
+}
+
+/** Peta { namaFlag: bool } hanya untuk flag yang env-nya terpasang. */
+export function flagEnvOverrides(env) {
+  const out = {};
+  for (const name of FEATURE_FLAGS) {
+    const v = flagEnvOverride(name, env);
+    if (v !== undefined) out[name] = v;
+  }
+  return out;
+}
+
+/**
  * Apakah flag menyala? Flag tak dikenal selalu false.
- * opts.env / opts.storage hanya untuk test (inject pengganti
- * process.env / localStorage); pemanggil biasa cukup isEnabled("mitm").
+ * opts.env / opts.storage / opts.settingsFlags hanya untuk test
+ * (inject pengganti process.env / localStorage / cache settings);
+ * pemanggil biasa cukup isEnabled("mitm"). Bila opts.env diberikan,
+ * lapis settings hanya dibaca dari opts.settingsFlags (test terisolasi
+ * dari cache modul); tanpa opts.env, cache settings modul yang dipakai.
  */
 export function isEnabled(name, opts = {}) {
   if (!FLAG_SET.has(name)) return false;
@@ -129,20 +221,13 @@ export function isEnabled(name, opts = {}) {
   const local = localOverride(name, opts.storage);
   if (local !== undefined) return local;
 
-  if (opts.env) {
-    const suffix = flagEnvSuffix(name);
-    const fromEnv =
-      parseFlagValue(opts.env[`NEXT_PUBLIC_YUR_FEATURE_${suffix}`]) ??
-      parseFlagValue(opts.env[`YUR_FEATURE_${suffix}`]);
-    if (fromEnv !== undefined) return fromEnv;
-    return false;
-  }
+  const fromEnv = flagEnvOverride(name, opts.env);
+  if (fromEnv !== undefined) return fromEnv;
 
-  const fromPublic = parseFlagValue(publicEnvValue(name));
-  if (fromPublic !== undefined) return fromPublic;
-  // Env server saja; di client process.env tidak memuatnya -> undefined.
-  const fromServer = parseFlagValue(process.env[`YUR_FEATURE_${flagEnvSuffix(name)}`]);
-  if (fromServer !== undefined) return fromServer;
+  const settingsLayer = opts.settingsFlags !== undefined
+    ? normalizeFeatureFlags(opts.settingsFlags)
+    : (opts.env ? {} : settingsFlagsCache);
+  if (typeof settingsLayer[name] === "boolean") return settingsLayer[name];
 
   return false;
 }

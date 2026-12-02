@@ -29,29 +29,37 @@ npm --prefix svelte-dashboard run dev     # dev di :5174/v2 (API butuh proxy man
 ## Status
 
 Shell (sidebar grup Utilitas di atas System, chip soft, badge, mode
-rapat, drawer HP, tema gelap sinkron dengan dashboard lama) + halaman
-v2 berikut:
+rapat termasuk drawer HP, lonceng + panel notifikasi
+`/api/yur/notifications` setara legacy — badge, poll 60 dtk, gabung
+notifikasi lokal, tandai/bersihkan semua — tema gelap sinkron
+dengan dashboard lama) + halaman v2 berikut:
 
 - **API Keys** (`/v2/api-keys/`): baca + mutasi penuh lewat API yang
   sama dengan legacy — buat key (POST /api/keys), jeda/lanjutkan dan
   batas akses (PUT /api/keys/:id), hapus dengan konfirmasi
   (DELETE /api/keys/:id), toggle wajib API key (PATCH /api/settings).
-  Nama key tidak bisa diubah server (sama seperti legacy); grup/
-  templat/aturan routing per key masih di dashboard lama.
+  Nama key tidak bisa diubah server (sama seperti legacy); perbaikan
+  satu ketukan key terblokir (panel diff, konfirmasi eksplisit) sama
+  seperti legacy. Grup/templat/aturan routing per key masih di
+  dashboard lama.
 - **Usage** (`/v2/usage/`, ringkasan): periode, kartu ringkasan,
   grafik token, model/provider teratas, request terakhir, unduh
   CSV/JSON. Detail per request, batas provider, dan penghematan
   rupiah masih di dashboard lama.
-- **Routing** (`/v2/routing/`, ringkasan baca): konfigurasi aktif,
-  tangga model, log keputusan. Mengubah konfigurasi masih di
-  dashboard lama.
+- **Routing** (`/v2/routing/`): konfigurasi aktif + edit dasar
+  (ambang, shadow mode, budget, judge, strategi, keyword) lewat PUT
+  yang sama, tangga model, log keputusan. Preset/power/label/job
+  masih di dashboard lama.
 - **Providers** (`/v2/providers/` + detail `?id=`): daftar per
   kategori dari katalog yang sama, cari + filter terhubung; detail
-  dasar berisi koneksi tersimpan, tambah kunci API/cookie (validasi
-  dulu seperti legacy), aktif/nonaktif, uji koneksi, hapus dengan
-  konfirmasi, dan daftar model live per koneksi (on-demand). OAuth,
-  impor, node compatible baru, model kustom/alias, dan proxy pool
-  masih di dashboard lama.
+  dasar berisi koneksi tersimpan, tambah kunci API/cookie tab
+  Tunggal/Tambah Massal (nama bebas tabrakan, format Cloudflare,
+  validasi opsional — disembunyikan untuk kredensial AWS Bedrock),
+  impor massal akun Codex/Grok CLI (tempel JSON, Grok CLI juga unggah
+  .json), impor otomatis Command Code CLI, aktif/nonaktif, uji
+  koneksi, hapus dengan konfirmasi, dan daftar model live per
+  koneksi (on-demand). OAuth interaktif, node compatible baru, model
+  kustom/alias, dan proxy pool masih di dashboard lama.
 - **Endpoint** (`/v2/endpoint/`): alamat API lokal, Cloudflare Tunnel
   dan Tailscale (aktif/matikan), gerbang keamanan, toggle wajib API
   key; API Keys tetap di `/v2/api-keys/`. Instalasi Tailscale dan

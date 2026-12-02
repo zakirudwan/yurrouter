@@ -3,6 +3,7 @@
   import { page } from "$app/state";
   import "../app.css";
   import Sidebar from "../lib/components/Sidebar.svelte";
+  import NotificationBell from "../lib/components/NotificationBell.svelte";
   import Icon from "../lib/components/Icon.svelte";
   import { fetchHealth, fetchVersion } from "../lib/api.js";
 
@@ -71,8 +72,10 @@
     <button class="scrim" aria-label="Tutup menu" onclick={() => (drawerOpen = false)}></button>
   {/if}
   <div class="sidebar-mobile" class:open={drawerOpen}>
+    <!-- Compact mode ikut drawer HP: toggle di drawer mengubah state
+         yang sama (persisten yr-v2-compact) seperti sidebar desktop. -->
     <Sidebar
-      compact={false}
+      {compact}
       {version}
       {online}
       onToggleCompact={toggleCompact}
@@ -98,6 +101,7 @@
         <Icon name="arrow_back" size={16} />
         <span>Dashboard lama</span>
       </a>
+      <NotificationBell />
       <button
         type="button"
         class="icon-btn yr-transition"

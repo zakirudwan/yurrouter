@@ -123,6 +123,36 @@ Jalankan di server mana pun dengan perintah install di atas — dashboard jalan 
 
 Dokumentasi lengkap (Bahasa Indonesia & English): https://zakirudwan.github.io/yurrouter/
 
+### Rilis & publish npm (maintainer)
+
+Paket npm `yurrouter` (dari folder `cli/`) terpublish otomatis oleh workflow
+[`.github/workflows/publish-npm.yml`](.github/workflows/publish-npm.yml) setiap
+ada tag `v*` atau GitHub Release diterbitkan. Sekali saja, pilih **satu** jalur:
+
+1. **Trusted publishing OIDC (utama, tanpa token).** Di npmjs.com buka paket
+   `yurrouter` → **Settings → Trusted Publisher → GitHub Actions**, isi:
+   Organization/user `zakirudwan`, Repository `yurrouter`, Workflow filename
+   `publish-npm.yml`, Environment name dikosongkan. Publish berikutnya jalan
+   sendiri dengan provenance. Catatan: trusted publisher hanya bisa diset
+   setelah paketnya ada di npm — kalau `yurrouter` belum pernah terpublish,
+   publish pertama pakai jalur token di bawah (atau manual), baru set OIDC.
+2. **Fallback secret `NPM_TOKEN`.** Buat granular access token di npmjs.com
+   (izin publish untuk paket `yurrouter`), lalu simpan sebagai secret repo:
+   GitHub → repo `zakirudwan/yurrouter` → **Settings → Secrets and variables →
+   Actions → New repository secret**, nama `NPM_TOKEN`. Selama secret ini ada,
+   workflow publish memakai token; **hapus secret-nya setelah trusted
+   publisher aktif** supaya jalur OIDC yang dipakai.
+
+Cara rilis: naikkan `version` di `cli/package.json` **dan** `package.json`
+root ke angka yang sama, commit, lalu push tag-nya (mis. `git tag v1.2.3 &&
+git push origin v1.2.3`) atau buat GitHub Release dari tag itu. Workflow
+menolak jalan kalau tag tidak sama dengan kedua versi tersebut, membangun
+bundle CLI dari source tag itu, lalu publish tarball-nya. Tag prerelease
+(mis. `v1.2.3-rc.1`) masuk dist-tag `next`, bukan `latest`. Push tag +
+Release untuk versi yang sama aman: run kedua skip karena versinya sudah ada
+di npm. Retry tag lama tanpa tag baru: **Actions → Publish to npm → Run
+workflow**, isi tag yang sudah ada.
+
 ### Lisensi
 
 MIT. Lihat [LICENSE](LICENSE).
@@ -221,6 +251,39 @@ Run it on any server with the install command above — the dashboard runs on `h
 ### Documentation
 
 Full documentation (Bahasa Indonesia & English): https://zakirudwan.github.io/yurrouter/
+
+### Release & npm publishing (maintainer)
+
+The `yurrouter` npm package (from `cli/`) is published automatically by
+[`.github/workflows/publish-npm.yml`](.github/workflows/publish-npm.yml) on
+every `v*` tag or published GitHub Release. One-time setup, pick **one** path:
+
+1. **Trusted publishing OIDC (primary, no token).** On npmjs.com open the
+   `yurrouter` package → **Settings → Trusted Publisher → GitHub Actions** and
+   enter: Organization/user `zakirudwan`, Repository `yurrouter`, Workflow
+   filename `publish-npm.yml`, Environment name left empty. Later publishes
+   run on their own with provenance. Note: a trusted publisher can only be
+   configured once the package exists on npm — if `yurrouter` has never been
+   published, do the first publish via the token path below (or manually),
+   then set up OIDC.
+2. **Fallback `NPM_TOKEN` secret.** Create a granular access token on
+   npmjs.com (publish permission for the `yurrouter` package) and store it as
+   a repository secret: GitHub → `zakirudwan/yurrouter` → **Settings →
+   Secrets and variables → Actions → New repository secret**, named
+   `NPM_TOKEN`. While this secret exists the workflow publishes with the
+   token; **delete it once the trusted publisher is active** so the OIDC path
+   is used.
+
+To release: bump `version` in both `cli/package.json` **and** the root
+`package.json` to the same number, commit, then push the tag (e.g.
+`git tag v1.2.3 && git push origin v1.2.3`) or create a GitHub Release from
+that tag. The workflow refuses to run if the tag differs from either version,
+builds the CLI bundle from that tag's source, and publishes the tarball.
+Prerelease tags (e.g. `v1.2.3-rc.1`) go to the `next` dist-tag, not
+`latest`. Pushing a tag plus a Release for the same version is safe: the
+second run skips because the version is already on npm. To retry an existing
+tag without a new one: **Actions → Publish to npm → Run workflow** and enter
+the existing tag.
 
 ### License
 

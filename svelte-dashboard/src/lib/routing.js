@@ -1,5 +1,7 @@
-// Helper murni halaman Routing v2 (ringkasan baca) — bentuk data sama
-// dengan halaman Routing legacy: /api/yur/routing/{config,ladder,decisions}.
+// Helper murni halaman Routing v2 — bentuk data sama dengan halaman
+// Routing legacy: /api/yur/routing/{config,ladder,decisions}.
+// Edit dasar (ambang, shadow, budget, judge, strategi) disimpan lewat
+// PUT /api/yur/routing/config yang sama; preset/label/job tetap legacy.
 
 const TIER_LABELS = { light: "Ringan", medium: "Menengah", heavy: "Berat" };
 
@@ -75,4 +77,73 @@ export function decisionSummary(d) {
   if (d.mode === "combo" && d.actualModel) parts.push(`menang: ${d.actualModel}`);
   if (d.outcome) parts.push(d.outcome);
   return parts.join(" · ");
+}
+
+export const SMART_STRATEGIES = [
+  { value: "smart-ladder", label: "Smart ladder — termurah dulu (bawaan)" },
+  { value: "cost-optimized", label: "Cost-optimized — paling murah (harga tak diketahui terakhir)" },
+  { value: "least-used", label: "Least-used — paling jarang dipakai 24 jam" },
+  { value: "headroom", label: "Headroom — p95 latensi terendah" },
+];
+
+/** Nilai awal formulir edit dasar dari konfigurasi server. */
+export function routingFormFromConfig(config) {
+  const c = config || {};
+  return {
+    lightMax: c.lightMax ?? 40,
+    heavyMin: c.heavyMin ?? 70,
+    shadowMode: !!c.shadowMode,
+    judgeEnabled: c.judgeEnabled !== false,
+    smartStrategy: c.smartStrategy || "smart-ladder",
+    perRequestBudgetUsd: ((c.perRequestBudgetMicroUsd ?? 0) / 1_000_000).toFixed(2),
+    monthlyBudgetUsd: ((c.monthlyBudgetMicroUsd ?? 0) / 1_000_000).toFixed(2),
+    heavyKeywords: (c.heavyKeywords || []).join(", "),
+    lightKeywords: (c.lightKeywords || []).join(", "),
+  };
+}
+
+function parseKeywords(text) {
+  return String(text || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+/**
+ * Patch PUT dari formulir edit dasar. Validasi meniru server
+ * (0 <= lightMax < heavyMin <= 100, budget > 0) supaya kesalahan
+ * ketahuan sebelum request; server tetap penentu akhir.
+ * @returns {{ok:true, patch:object}|{ok:false, error:string}}
+ */
+export function routingPatchFromForm(form) {
+  const lightMax = Number(form?.lightMax);
+  const heavyMin = Number(form?.heavyMin);
+  if (!Number.isFinite(lightMax) || !Number.isFinite(heavyMin) || !(lightMax >= 0 && lightMax < heavyMin && heavyMin <= 100)) {
+    return { ok: false, error: "Ambang tidak valid: butuh 0 ≤ ambang ringan < ambang berat ≤ 100." };
+  }
+  const perRequest = Number(form?.perRequestBudgetUsd);
+  const monthly = Number(form?.monthlyBudgetUsd);
+  if (!Number.isFinite(perRequest) || perRequest <= 0) {
+    return { ok: false, error: "Budget per request harus lebih dari 0 USD." };
+  }
+  if (!Number.isFinite(monthly) || monthly <= 0) {
+    return { ok: false, error: "Budget bulanan harus lebih dari 0 USD." };
+  }
+  if (!SMART_STRATEGIES.some((s) => s.value === form?.smartStrategy)) {
+    return { ok: false, error: "Strategi smart tidak dikenal." };
+  }
+  return {
+    ok: true,
+    patch: {
+      lightMax,
+      heavyMin,
+      shadowMode: !!form.shadowMode,
+      judgeEnabled: !!form.judgeEnabled,
+      smartStrategy: form.smartStrategy,
+      perRequestBudgetMicroUsd: Math.round(perRequest * 1_000_000),
+      monthlyBudgetMicroUsd: Math.round(monthly * 1_000_000),
+      heavyKeywords: parseKeywords(form.heavyKeywords),
+      lightKeywords: parseKeywords(form.lightKeywords),
+    },
+  };
 }

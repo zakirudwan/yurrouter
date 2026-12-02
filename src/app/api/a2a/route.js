@@ -4,6 +4,7 @@
 
 import { NextResponse } from "next/server";
 import { isEnabled } from "@/lib/yur/featureFlags.js";
+import { getSettings } from "@/lib/db/index.js";
 import { a2aGate, a2aPresentedToken, handleA2aRpc, A2A_RPC_ERRORS } from "@/lib/yur/a2a.js";
 import { recordSecurityEvent } from "@/lib/yur/securityLog.js";
 
@@ -11,6 +12,7 @@ export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 export async function POST(request) {
+  await getSettings().catch(() => null); // segarkan cache flag settings
   const gate = a2aGate({
     enabled: isEnabled("a2a"),
     configuredToken: process.env.YUR_A2A_TOKEN,

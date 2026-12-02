@@ -8,6 +8,8 @@ import LanguageSwitcher from "@/shared/components/LanguageSwitcher";
 import YurBackupCard from "./YurBackupCard";
 import YurSecurityCard from "./YurSecurityCard";
 import YurTotpCard from "./YurTotpCard";
+import YurFeatureFlagsCard from "./YurFeatureFlagsCard";
+import YurAlertTargetsCard from "./YurAlertTargetsCard";
 import { useTheme } from "@/shared/hooks/useTheme";
 import { cn } from "@/shared/utils/cn";
 import { APP_CONFIG } from "@/shared/constants/config";
@@ -1192,6 +1194,11 @@ export default function ProfilePage() {
             )}
           </div>
         </Card>
+
+        {/* Fase B: aktivasi feature flag + target alert/scanner */}
+        <YurFeatureFlagsCard />
+
+        <YurAlertTargetsCard />
 
         {/* Single Sign-On (SSO) */}
         <Card>
