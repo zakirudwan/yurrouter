@@ -6,4 +6,12 @@
 !package.json
 !README.md
 !LICENSE
+# Runtime secrets/data must NEVER ship, even nested inside app/ (build-home
+# traced into the standalone bundle once put .yurrouter/jwt-secret there).
+**/.build-home/
+**/.yurrouter/
+**/jwt-secret
+**/machine-id
+**/*.sqlite
+**/*.sqlite-*
 

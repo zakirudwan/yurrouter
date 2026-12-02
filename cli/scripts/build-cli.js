@@ -23,6 +23,15 @@ const EXCLUDE_PATTERNS = [
   "*.log",          // Log files
   "tmp",            // Temp files
   ".DS_Store",      // macOS files
+  // Runtime secrets/data — NEVER bundle. Next standalone tracing once copied
+  // cli/.build-home/.yurrouter/{jwt-secret,machine-id,db/data.sqlite} into
+  // cli/app/cli/.build-home/, inside the published "app" allowlist.
+  ".build-home",
+  ".yurrouter",
+  "jwt-secret",
+  "machine-id",
+  "*.sqlite",
+  "*.sqlite-*",
 ];
 
 function shouldExclude(name) {
@@ -175,6 +184,29 @@ function assertDeepSeekPowFiles(cliAppDir) {
     throw new Error(
       `Required DeepSeek PoW worker file${missing.length === 1 ? " is" : "s are"} missing:\n` +
       missing.join("\n"),
+    );
+  }
+}
+
+// Fail the build if any runtime secret/data file survived into the bundle.
+// Names only — contents are never read.
+const FORBIDDEN_BUNDLE_NAMES = new Set([".build-home", ".yurrouter", "jwt-secret", "machine-id"]);
+function assertNoSecretsInBundle(dir) {
+  const offenders = [];
+  const walk = (d) => {
+    for (const entry of fs.readdirSync(d, { withFileTypes: true })) {
+      if (FORBIDDEN_BUNDLE_NAMES.has(entry.name) || /\.sqlite($|-)/.test(entry.name)) {
+        offenders.push(path.relative(dir, path.join(d, entry.name)));
+        continue;
+      }
+      if (entry.isDirectory()) walk(path.join(d, entry.name));
+    }
+  };
+  walk(dir);
+  if (offenders.length > 0) {
+    throw new Error(
+      "Runtime secret/data files found in CLI bundle (refusing to pack):\n" +
+      offenders.join("\n"),
     );
   }
 }
@@ -368,6 +400,10 @@ function buildCliPackage() {
     process.exit(1);
   }
 
+  // Step 9: Refuse to ship runtime secrets/data nested in the bundle.
+  assertNoSecretsInBundle(cliAppDir);
+  console.log("✅ No jwt-secret/machine-id/sqlite in bundle\n");
+
   console.log("✨ CLI package build completed!");
   console.log(`📁 Output: ${cliAppDir}`);
 
@@ -381,6 +417,7 @@ function buildCliPackage() {
 }
 
 module.exports = {
+  assertNoSecretsInBundle,
   assertDeepSeekPowFiles,
   assertRequiredApiArtifacts,
   copyDeepSeekPowFiles,

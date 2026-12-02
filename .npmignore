@@ -2,6 +2,12 @@
 data/
 **/data/
 **/db.json
+**/.build-home/
+**/.yurrouter/
+**/jwt-secret
+**/machine-id
+**/*.sqlite
+**/*.sqlite-*
 
 # Development
 src/

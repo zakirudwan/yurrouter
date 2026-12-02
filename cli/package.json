@@ -11,7 +11,21 @@
     "hooks",
     "app",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "!app/**/.build-home",
+    "!app/**/.yurrouter",
+    "!app/**/jwt-secret",
+    "!app/**/machine-id",
+    "!app/**/*.sqlite",
+    "!app/**/*.sqlite-*",
+    "!src/**/.build-home",
+    "!src/**/.yurrouter",
+    "!src/**/jwt-secret",
+    "!src/**/machine-id",
+    "!hooks/**/.build-home",
+    "!hooks/**/.yurrouter",
+    "!hooks/**/jwt-secret",
+    "!hooks/**/machine-id"
   ],
   "scripts": {
     "dev": "nodemon -I --watch cli.js --watch src --watch hooks --ext js,json cli.js",
