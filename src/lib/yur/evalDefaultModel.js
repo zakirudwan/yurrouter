@@ -19,6 +19,50 @@
 // (format pemilih), bukan nilai riwayat.
 
 /**
+ * Gabung daftar nilai model (urut dipertahankan, tanpa duplikat).
+ * Dipakai pemuatan bertahap: daftar statis dipasang dulu, lalu hasil
+ * live digabung saat tiba — tanpa menunggu fetch live terlambat.
+ */
+export function mergeModelValues(existing, additions) {
+  const out = Array.isArray(existing) ? [...existing] : [];
+  const seen = new Set(out);
+  for (const list of Array.isArray(additions) ? additions : []) {
+    for (const v of Array.isArray(list) ? list : []) {
+      if (v && !seen.has(v)) { seen.add(v); out.push(v); }
+    }
+  }
+  return out;
+}
+
+/**
+ * Keputusan preselect berikutnya (murni, untuk efek di EvalsPageClient).
+ *
+ * AKAR BUG (2 Des 2026): daftar model dipasang SEKALI setelah SEMUA
+ * fetch live selesai (Promise.all + satu setAvailableModels). Satu
+ * koneksi lambat (gemini-cli ~7,4 dtk di data preview) menahan
+ * preselect — halaman sempat dibaca sebelum jendela itu tertutup dan
+ * pemilih tetap "Pilih model…". Perbaikan: daftar dipasang bertahap
+ * (statis dulu, live digabung saat tiba), dan efek ini boleh
+ * MENINGKATKAN nilai yang dipasangnya sendiri bila daftar bertambah
+ * (mis. model eval terakhir tadinya hanya ada di katalog live) —
+ * pilihan MANUAL pengguna tidak pernah ditimpa.
+ *
+ * @param {{modelValue: string, autoAppliedValue: string|null,
+ *   availableModels: string[], lastEval: {provider: string, model: string}|null,
+ *   resolveProviderId: (aliasOrId: string) => string}} args
+ * @returns {string|null} nilai yang harus dipasang, atau null bila
+ *   tidak ada perubahan.
+ */
+export function nextEvalPreselect({ modelValue, autoAppliedValue, availableModels, lastEval, resolveProviderId }) {
+  const list = Array.isArray(availableModels) ? availableModels.filter(Boolean) : [];
+  if (list.length === 0) return null;
+  if (modelValue && modelValue !== autoAppliedValue) return null;
+  const next = resolveEvalDefaultModel(lastEval, list, resolveProviderId);
+  if (!next || next === modelValue) return null;
+  return next;
+}
+
+/**
  * @param {{provider: string, model: string}|null} lastEval baris riwayat
  *   terbaru (atau null bila belum ada riwayat).
  * @param {string[]} available nilai model dari pemilih ("alias/id").

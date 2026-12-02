@@ -14,7 +14,7 @@ import { Badge, Button, Card, Input, ModelPicker } from "@/shared/components";
 import { parseModelValue } from "@/shared/utils/modelValue";
 import { ALIAS_TO_ID, getProviderAlias } from "@/shared/constants/providers";
 import { getModelKind, getModelsByProviderId } from "@/shared/constants/models";
-import { resolveEvalDefaultModel } from "@/lib/yur/evalDefaultModel";
+import { mergeModelValues, nextEvalPreselect } from "@/lib/yur/evalDefaultModel";
 
 const VERDICT_STYLE = {
   baik: { variant: "success", label: "BAIK" },
@@ -44,7 +44,10 @@ export default function EvalsPageClient() {
   const [modelValue, setModelValue] = useState("");
   const [results, setResults] = useState([]);
   const [availableModels, setAvailableModels] = useState([]);
-  const defaultAppliedRef = useRef(false);
+  // Nilai default yang dipasang OTOMATIS (null = belum). Dipakai untuk
+  // membedakan pilihan manual pengguna (tidak boleh ditimpa) dari nilai
+  // otomatis (boleh ditingkatkan bila daftar bertambah).
+  const defaultAppliedRef = useRef(null);
   const [config, setConfig] = useState({ evalEnabled: false, evalBudgetTokens: 2000, evalMaxQuestions: 6 });
   const [running, setRunning] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -66,19 +69,22 @@ export default function EvalsPageClient() {
   useEffect(() => { refresh(); }, [refresh]);
 
   // Daftar model yang ditawarkan pemilih (statis + live per koneksi
-  // aktif — sumber yang sama dengan ModelSelectModal). Dipakai HANYA
-  // untuk preselect default; pemilih manual tetap bekerja bila fetch
-  // ini gagal (daftar kosong -> tidak ada preselect).
+  // aktif — sumber yang sama dengan ModelSelectModal). Dipasang
+  // BERTAHAP: daftar statis dulu (lokal, ~0,8 dtk) supaya preselect
+  // tidak tertahan satu fetch live yang lambat (gemini-cli ~7,4 dtk
+  // di data preview, 2 Des 2026 — itulah yang membuat pemilih sempat
+  // terbaca "Pilih model…" walau logika akhirnya benar); hasil live
+  // digabung saat tiba.
   const loadAvailableModels = useCallback(async () => {
     try {
       const res = await fetch("/api/providers", { cache: "no-store" });
       const data = await res.json().catch(() => ({}));
       const connections = (Array.isArray(data.connections) ? data.connections : [])
         .filter((c) => c?.isActive !== false);
-      const values = [];
+      const staticValues = [];
       const seen = new Set();
       const push = (v) => {
-        if (v && !seen.has(v)) { seen.add(v); values.push(v); }
+        if (v && !seen.has(v)) { seen.add(v); staticValues.push(v); }
       };
       for (const conn of connections) {
         const providerId = conn.provider || conn.id;
@@ -90,6 +96,8 @@ export default function EvalsPageClient() {
           push(`${alias}/${m.id}`);
         }
       }
+      // Tahap 1 — statis dulu: preselect bisa jalan sekarang.
+      if (staticValues.length > 0) setAvailableModels(staticValues);
       const liveLists = await Promise.all(connections.map(async (conn) => {
         try {
           const r = await fetch(`/api/providers/${conn.id}/models`, { cache: "no-store" });
@@ -99,26 +107,29 @@ export default function EvalsPageClient() {
           return d.models.map((m) => (m?.id ? `${alias}/${m.id}` : null)).filter(Boolean);
         } catch { return []; }
       }));
-      for (const list of liveLists) for (const v of list) push(v);
-      setAvailableModels(values);
+      // Tahap 2 — gabung live saat tiba (tanpa menahan tahap 1).
+      const merged = mergeModelValues(staticValues, liveLists);
+      if (merged.length !== staticValues.length) setAvailableModels(merged);
     } catch { /* gagal = non-fatal, tanpa preselect */ }
   }, []);
 
   useEffect(() => { loadAvailableModels(); }, [loadAvailableModels]);
 
-  // Preselect sekali, saat daftar model + riwayat sudah dimuat dan
-  // pengguna belum memilih manual: model eval terakhir bila masih
-  // ada di daftar, kalau tidak model pertama yang tersedia.
+  // Preselect saat daftar model + riwayat sudah dimuat: model eval
+  // terakhir bila masih ada di daftar, kalau tidak model pertama yang
+  // tersedia. Nilai otomatis boleh ditingkatkan bila daftar bertambah
+  // (statis -> +live); pilihan manual pengguna tidak pernah ditimpa.
   useEffect(() => {
-    if (defaultAppliedRef.current || modelValue || availableModels.length === 0) return;
     const last = results[0] ? { provider: results[0].provider, model: results[0].model } : null;
-    const next = resolveEvalDefaultModel(
-      last,
+    const next = nextEvalPreselect({
+      modelValue,
+      autoAppliedValue: defaultAppliedRef.current,
       availableModels,
-      (p) => ALIAS_TO_ID[p] || p
-    );
+      lastEval: last,
+      resolveProviderId: (p) => ALIAS_TO_ID[p] || p,
+    });
     if (next) {
-      defaultAppliedRef.current = true;
+      defaultAppliedRef.current = next;
       setModelValue(next);
     }
   }, [availableModels, results, modelValue]);

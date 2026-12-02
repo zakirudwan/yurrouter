@@ -49,3 +49,50 @@ export function pickDefaultModel(providerId, models) {
   }
   return list.find((m) => m?.source === "live") || list[0];
 }
+
+/**
+ * Apakah entri model ini ada di katalog live grupnya — dicocokkan
+ * lewat bagian id (id live bisa telanjang "x" sementara id statis
+ * berprefix "provider/x").
+ */
+function isModelLive(model, models) {
+  const part = modelIdPart(model?.id);
+  if (!part) return false;
+  return (Array.isArray(models) ? models : []).some(
+    (m) => m?.source === "live" && modelIdPart(m?.id) === part
+  );
+}
+
+/**
+ * Validasi model sesi tersimpan saat halaman dimuat / sesi diganti.
+ *
+ * AKAR BUG (2 Des 2026): sesi tersimpan di localStorage dipulihkan
+ * apa adanya — `modelIndex.has(session.modelId)` benar karena registry
+ * STATIS masih mencantumkan model itu — padahal upstream sudah
+ * mencabutnya, jadi default mati (claude-opus-4-6-thinking) bertahan
+ * di semua reload dan pickDefaultModel tidak pernah dipanggil.
+ *
+ * Aturan: bila grup provider punya katalog live (fetch live berhasil)
+ * dan model sesi TIDAK ada di katalog live itu, model dianggap basi
+ * (upstream mencabutnya; memanggilnya pasti 404) -> kembalikan null
+ * supaya pemanggil memakai pickDefaultModel. Bila grup TIDAK punya
+ * katalog live (fetch gagal / provider tidak mendukung), model statis
+ * tetap dipercaya — jangan menghukum provider tanpa katalog live.
+ *
+ * @param {string} modelId modelId sesi tersimpan
+ * @param {Map<string, object>} modelIndex indeks model (id -> entri,
+ *   entri membawa providerId grupnya)
+ * @param {Array<{providerId: string, models: Array}>} providerGroups
+ * @returns {object|null} entri model bila masih valid, null bila basi
+ *   / tidak dikenal (pemanggil lalu memakai pickDefaultModel).
+ */
+export function resolveRestoredModel(modelId, modelIndex, providerGroups) {
+  const entry = modelId ? modelIndex?.get?.(modelId) : null;
+  if (!entry) return null;
+  const group = (Array.isArray(providerGroups) ? providerGroups : [])
+    .find((g) => g.providerId === entry.providerId);
+  const models = group?.models || [];
+  const hasLive = models.some((m) => m?.source === "live");
+  if (hasLive && !isModelLive(entry, models)) return null;
+  return entry;
+}

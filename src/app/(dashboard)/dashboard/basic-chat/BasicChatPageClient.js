@@ -5,7 +5,7 @@ import { Badge, Button } from "@/shared/components";
 import { getModelsByProviderId } from "@/shared/constants/models";
 import { isAnthropicCompatibleProvider, isOpenAICompatibleProvider } from "@/shared/constants/providers";
 import { resolveProviderDisplayName } from "@/shared/utils/modelValue";
-import { pickDefaultModel } from "@/lib/yur/chatDefaultModel";
+import { pickDefaultModel, resolveRestoredModel } from "@/lib/yur/chatDefaultModel";
 
 const STORAGE_KEYS = {
   sessions: "basic-chat.sessions",
@@ -373,10 +373,14 @@ export default function BasicChatPageClient() {
     if (activeModelId && modelIndex.has(activeModelId)) return modelIndex.get(activeModelId);
     if (activeSessionId) {
       const session = sessions.find((item) => item.id === activeSessionId);
-      if (session?.modelId && modelIndex.has(session.modelId)) return modelIndex.get(session.modelId);
+      // Model sesi tersimpan divalidasi terhadap katalog live: model
+      // yang sudah dicabut upstream tidak boleh muncul lagi sebagai
+      // model aktif (lihat resolveRestoredModel).
+      const restored = resolveRestoredModel(session?.modelId, modelIndex, providerGroups);
+      if (restored) return restored;
     }
     return pickDefaultModel(activeProviderGroup?.providerId, activeProviderGroup?.models);
-  }, [activeModelId, modelIndex, activeProviderGroup, sessions, activeSessionId]);
+  }, [activeModelId, modelIndex, activeProviderGroup, providerGroups, sessions, activeSessionId]);
 
   const currentSession = useMemo(() => sessions.find((session) => session.id === activeSessionId) || null, [sessions, activeSessionId]);
   const currentMessages = currentSession?.messages || [];
@@ -406,9 +410,9 @@ export default function BasicChatPageClient() {
 
     if (sessions.length > 0) {
       const session = sessions.find((item) => item.id === activeSessionId) || sessions[0];
-      const sessionModel = session?.modelId && modelIndex.has(session.modelId)
-        ? modelIndex.get(session.modelId)
-        : savedModel;
+      // Model sesi tersimpan yang sudah dicabut upstream (tidak ada di
+      // katalog live) diganti default baru, bukan dipulihkan apa adanya.
+      const sessionModel = resolveRestoredModel(session?.modelId, modelIndex, providerGroups) || savedModel;
       initializedRef.current = true;
       setActiveSessionId(session.id);
       setActiveProviderId(sessionModel?.providerId || savedProvider.providerId);
@@ -471,9 +475,14 @@ export default function BasicChatPageClient() {
   const handleSelectSession = (sessionId) => {
     const session = sessions.find((item) => item.id === sessionId);
     if (!session) return;
+    // Sesi lama dengan model yang sudah dicabut upstream dialihkan ke
+    // default baru grup itu, bukan memunculkan lagi model matinya.
+    const restored = resolveRestoredModel(session.modelId, modelIndex, providerGroups);
+    const fallback = restored
+      || pickDefaultModel(session.providerId, providerGroups.find((g) => g.providerId === session.providerId)?.models);
     setActiveSessionId(sessionId);
-    setActiveProviderId(session.providerId || activeProviderId);
-    setActiveModelId(session.modelId || activeModelId);
+    setActiveProviderId(fallback?.providerId || session.providerId || activeProviderId);
+    setActiveModelId(fallback?.id || activeModelId);
     setHistoryOpen(false);
   };
 
