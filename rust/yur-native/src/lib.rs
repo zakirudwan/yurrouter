@@ -31,6 +31,7 @@
 use napi_derive::napi;
 
 pub mod cache;
+pub mod config_fallback;
 pub mod catalog;
 pub mod compress;
 pub mod fairshare;
@@ -44,7 +45,10 @@ pub mod latency;
 pub mod likelihood;
 pub mod pii;
 pub mod rtk;
+pub mod sse;
 pub mod stats;
+pub mod translator;
+pub mod usage;
 
 /// String yang sama persis dengan fallback JS di `src/lib/yur/native.js`.
 /// Loader memvalidasi nilai ini saat memuat addon; kalau beda, addon
@@ -743,3 +747,53 @@ mod tests {
         assert_eq!(js_math_round(7.6), 8.0);
     }
 }
+
+// R6 translator wrappers
+#[napi]
+pub fn translator_adjust_max_tokens(input: String) -> Option<String> { translator::translator_adjust_max_tokens_json(&input) }
+#[napi]
+pub fn translator_filter_to_open_ai_format(input: String) -> Option<String> { translator::translator_filter_to_open_ai_format_json(&input) }
+#[napi]
+pub fn translator_normalize_responses_input(input: String) -> Option<String> { translator::translator_normalize_responses_input_json(&input) }
+#[napi]
+pub fn translator_clamp_responses_call_id(input: String) -> Option<String> { translator::translator_clamp_responses_call_id_json(&input) }
+#[napi]
+pub fn translator_coerce_responses_arguments(input: String) -> Option<String> { translator::translator_coerce_responses_arguments_json(&input) }
+#[napi]
+pub fn translator_coerce_responses_output(input: String) -> Option<String> { translator::translator_coerce_responses_output_json(&input) }
+#[napi]
+pub fn translator_convert_responses_api_format(input: String) -> Option<String> { translator::translator_convert_responses_api_format_json(&input) }
+#[napi]
+pub fn translator_last_cacheable_tool_index(input: String) -> Option<String> { translator::translator_last_cacheable_tool_index_json(&input) }
+#[napi]
+pub fn translator_has_valid_content(input: String) -> Option<String> { translator::translator_has_valid_content_json(&input) }
+#[napi]
+pub fn translator_fix_tool_use_ordering(input: String) -> Option<String> { translator::translator_fix_tool_use_ordering_json(&input) }
+#[napi]
+pub fn translator_ensure_trailing_user_turn(input: String) -> Option<String> { translator::translator_ensure_trailing_user_turn_json(&input) }
+#[napi]
+pub fn translator_hoist_tool_result_images(input: String) -> Option<String> { translator::translator_hoist_tool_result_images_json(&input) }
+#[napi]
+pub fn translator_normalize_claude_passthrough(input: String) -> Option<String> { translator::translator_normalize_claude_passthrough_json(&input) }
+#[napi]
+pub fn translator_anchor_claude_cache(input: String) -> Option<String> { translator::translator_anchor_claude_cache_json(&input) }
+#[napi]
+pub fn translator_count_cache_control_blocks(input: String) -> Option<String> { translator::translator_count_cache_control_blocks_json(&input) }
+#[napi]
+pub fn translator_convert_open_ai_content_to_parts(input: String) -> Option<String> { translator::translator_convert_open_ai_content_to_parts_json(&input) }
+#[napi]
+pub fn translator_extract_text_content(input: String) -> Option<String> { translator::translator_extract_text_content_json(&input) }
+#[napi]
+pub fn translator_clean_json_schema_for_antigravity(input: String) -> Option<String> { translator::translator_clean_json_schema_for_antigravity_json(&input) }
+#[napi]
+pub fn translator_sanitize_function_response_payload(input: String) -> Option<String> { translator::translator_sanitize_function_response_payload_json(&input) }
+#[napi]
+pub fn translator_normalize_gemini_contents(input: String) -> Option<String> { translator::translator_normalize_gemini_contents_json(&input) }
+#[napi]
+pub fn translator_to_open_ai_finish(input: String) -> Option<String> { translator::translator_to_open_ai_finish_json(&input) }
+#[napi]
+pub fn translator_from_open_ai_finish(input: String) -> Option<String> { translator::translator_from_open_ai_finish_json(&input) }
+#[napi]
+pub fn translator_is_adaptive_thinking_unsupported(input: String) -> Option<String> { translator::translator_is_adaptive_thinking_unsupported_json(&input) }
+#[napi]
+pub fn translator_is_valid_claude_signature(input: String) -> Option<String> { translator::translator_is_valid_claude_signature_json(&input) }

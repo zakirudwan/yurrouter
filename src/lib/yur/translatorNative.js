@@ -1,0 +1,529 @@
+// YurRouter — translator format: addon Rust bila ada, fallback JS
+// identik bila tidak (4 Des 2026).
+//
+// Port Rust-nya di rust/yur-native/src/translator.rs: logika murni
+// open-sse/translator/formats/{claude,openai,gemini,responsesApi,
+// maxTokens}.js + concerns/finishReason.js sebagai fungsi atas
+// nilai JSON, diekspos ke napi sebagai envelope JSON-string
+// ({"result": ...}, null = tidak terwakili persis → fallback).
+//
+// Fallback di sini BUKAN salinan: ia memanggil fungsi asli open-sse
+// langsung. Modul-modul native.js lain menyalin fallback karena
+// aslinya mengimpor native.js (sirkular); format translator tidak
+// mengimpor file ini, jadi re-export adalah fallback yang tidak
+// bisa drift. Harga: mengimpor file ini menarik modul format
+// open-sse (sudah ada di bundle server lewat translator).
+//
+// Delegasi ke addon hanya bila input aman-JSON (null/boolean/
+// angka finite/string/array/objek polos, tanpa undefined/fungsi/
+// BigInt/sirkular) — di luar itu perilaku JS asli (termasuk throw
+// dan mutasi referensi yang sama) dipertahankan fallback. Jalur
+// addon mengembalikan objek baru hasil parse JSON; semua fungsi
+// asli mengembalikan body-nya, jadi pemanggil wajib memakai nilai
+// kembalian (jangan mengandalkan mutasi in-place).
+//
+// Loader meniru pola native.js (env YUR_NATIVE_PATH eksklusif,
+// lalu paket optionalDependencies, lalu build lokal) tapi mandiri:
+// native.js tidak mengekspor addon-nya, dan file ini tidak boleh
+// mengeditnya. Wiring #[napi] di lib.rs adalah pekerjaan
+// koordinator; nama fungsi addon yang diharapkan:
+//   translatorAdjustMaxTokens, translatorFilterToOpenAiFormat,
+//   translatorNormalizeResponsesInput, translatorClampResponsesCallId,
+//   translatorCoerceResponsesArguments, translatorCoerceResponsesOutput,
+//   translatorConvertResponsesApiFormat, translatorLastCacheableToolIndex,
+//   translatorHasValidContent, translatorFixToolUseOrdering,
+//   translatorEnsureTrailingUserTurn, translatorHoistToolResultImages,
+//   translatorNormalizeClaudePassthrough, translatorAnchorClaudeCache,
+//   translatorCountCacheControlBlocks,
+//   translatorConvertOpenAiContentToParts, translatorExtractTextContent,
+//   translatorCleanJsonSchemaForAntigravity,
+//   translatorSanitizeFunctionResponsePayload,
+//   translatorNormalizeGeminiContents, translatorToOpenAiFinish,
+//   translatorFromOpenAiFinish, translatorIsAdaptiveThinkingUnsupported,
+//   translatorIsValidClaudeSignature
+// Masing-masing (inputJson: string) => string | null.
+
+import { createRequire } from "module";
+import { adjustMaxTokens as adjustMaxTokensFallback } from "open-sse/translator/formats/maxTokens.js";
+import { filterToOpenAIFormat as filterToOpenAIFormatFallback } from "open-sse/translator/formats/openai.js";
+import {
+  normalizeResponsesInput as normalizeResponsesInputFallback,
+  coerceResponsesArguments as coerceResponsesArgumentsFallback,
+  coerceResponsesOutput as coerceResponsesOutputFallback,
+  convertResponsesApiFormat as convertResponsesApiFormatFallback,
+  MAX_RESPONSES_CALL_ID_LEN,
+} from "open-sse/translator/formats/responsesApi.js";
+import {
+  lastCacheableToolIndex as lastCacheableToolIndexFallback,
+  hasValidContent as hasValidContentFallback,
+  fixToolUseOrdering as fixToolUseOrderingFallback,
+  ensureTrailingUserTurn as ensureTrailingUserTurnFallback,
+  normalizeClaudePassthrough as normalizeClaudePassthroughFallback,
+  anchorClaudeCache as anchorClaudeCacheFallback,
+  hoistToolResultImages as hoistToolResultImagesFallback,
+} from "open-sse/translator/formats/claude.js";
+import {
+  convertOpenAIContentToParts as convertOpenAIContentToPartsFallback,
+  extractTextContent as extractTextContentFallback,
+  cleanJSONSchemaForAntigravity as cleanJSONSchemaForAntigravityFallback,
+  sanitizeFunctionResponsePayload as sanitizeFunctionResponsePayloadFallback,
+  normalizeGeminiContents as normalizeGeminiContentsFallback,
+  UNSUPPORTED_SCHEMA_CONSTRAINTS,
+  DEFAULT_SAFETY_SETTINGS,
+} from "open-sse/translator/formats/gemini.js";
+import {
+  toOpenAIFinish as toOpenAIFinishFallback,
+  fromOpenAIFinish as fromOpenAIFinishFallback,
+} from "open-sse/translator/concerns/finishReason.js";
+import { isValidClaudeSignature as isValidClaudeSignatureFallback } from "open-sse/utils/claudeSignature.js";
+import { DEFAULT_THINKING_CLAUDE_SIGNATURE } from "open-sse/config/defaultThinkingSignature.js";
+
+export { MAX_RESPONSES_CALL_ID_LEN, UNSUPPORTED_SCHEMA_CONSTRAINTS, DEFAULT_SAFETY_SETTINGS };
+
+const HELLO = "hello from yur-native";
+
+function platformTriple() {
+  const { platform, arch } = process;
+  if (platform === "linux") {
+    let libc = "gnu";
+    try {
+      const header = process.report?.getReport?.()?.header;
+      if (header && !header.glibcVersionRuntime) libc = "musl";
+    } catch {
+      // Abaikan: kandidat yang salah hanya gagal muat → fallback.
+    }
+    return `linux-${arch}-${libc}`;
+  }
+  if (platform === "android") return `android-${arch}`;
+  if (platform === "darwin") return `darwin-${arch}`;
+  if (platform === "win32") return `win32-${arch}-msvc`;
+  return `${platform}-${arch}`;
+}
+
+function candidates() {
+  const override = process.env.YUR_NATIVE_PATH;
+  if (override) return [override];
+  const triple = platformTriple();
+  return [
+    `@yurrouter/yur-native-${triple}`,
+    `../../../rust/yur-native/yur-native.${triple}.node`,
+    "../../../rust/yur-native/yur-native.node",
+  ];
+}
+
+let addon = null;
+let loadError = null;
+
+try {
+  const require = createRequire(import.meta.url);
+  const errors = [];
+  for (const candidate of candidates()) {
+    try {
+      const loaded = require(candidate);
+      if (typeof loaded?.hello !== "function" || loaded.hello() !== HELLO) {
+        throw new Error(`addon ${candidate} tidak menjawab hello() yang diharapkan`);
+      }
+      addon = loaded;
+      break;
+    } catch (error) {
+      errors.push(`${candidate}: ${error?.message || error}`);
+    }
+  }
+  if (!addon) loadError = errors.join("; ");
+} catch (error) {
+  loadError = String(error?.message || error);
+}
+
+/** true bila addon termuat DAN membawa fungsi translator. */
+export function isTranslatorNative() {
+  return typeof addon?.translatorAdjustMaxTokens === "function";
+}
+
+/** Alasan addon tidak dipakai (null bila addon termuat). */
+export function translatorNativeLoadError() {
+  return loadError;
+}
+
+const NO_NATIVE = Symbol("no-native");
+
+/**
+ * Panggil fungsi envelope addon; NO_NATIVE bila addon/fungsi tidak
+ * ada, input tidak terwakili (null), atau panggilan melempar
+ * (mis. surrogate tunggal yang ditolak parser Rust).
+ */
+function delegate(name, envelope) {
+  const fn = addon?.[name];
+  if (typeof fn !== "function") return NO_NATIVE;
+  try {
+    const out = fn(JSON.stringify(envelope));
+    if (out == null) return NO_NATIVE;
+    return JSON.parse(out);
+  } catch {
+    return NO_NATIVE;
+  }
+}
+
+/**
+ * Nilai yang selamat melewati JSON tanpa berubah makna: tanpa
+ * undefined, fungsi, BigInt, NaN/Infinity, objek non-polos, atau
+ * sirkular. Di luar itu fallback JS yang memutuskan.
+ */
+function jsonSafe(value, seen = new Set(), depth = 0) {
+  if (value === null) return true;
+  const type = typeof value;
+  if (type === "boolean" || type === "string") return true;
+  if (type === "number") return Number.isFinite(value);
+  if (type !== "object" || depth > 512) return false;
+  if (seen.has(value)) return false;
+  seen.add(value);
+  try {
+    if (Array.isArray(value)) {
+      return value.every((item) => jsonSafe(item, seen, depth + 1));
+    }
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    return Object.values(value).every((item) => jsonSafe(item, seen, depth + 1));
+  } finally {
+    seen.delete(value);
+  }
+}
+
+function isPlainObject(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function isAscii(value) {
+  return typeof value === "string" && /^[\x00-\x7F]*$/.test(value);
+}
+
+// ─── maxTokens.js ────────────────────────────────────────────────────────
+
+/** adjustMaxTokens(body, ceiling?) — lihat formats/maxTokens.js. */
+export function adjustMaxTokens(body, ceiling) {
+  if (isPlainObject(body) && jsonSafe(body) && (ceiling === undefined || Number.isFinite(ceiling))) {
+    const out = delegate("translatorAdjustMaxTokens", {
+      body,
+      hasCeiling: ceiling !== undefined,
+      ceiling: ceiling ?? null,
+    });
+    if (out !== NO_NATIVE) return out.result;
+  }
+  return adjustMaxTokensFallback(body, ceiling);
+}
+
+// ─── openai.js ───────────────────────────────────────────────────────────
+
+/** filterToOpenAIFormat(body, opts?) — lihat formats/openai.js. */
+export function filterToOpenAIFormat(body, opts = {}) {
+  if (isPlainObject(body) && jsonSafe(body)) {
+    const out = delegate("translatorFilterToOpenAiFormat", {
+      body,
+      preserveCacheControl: !!opts?.preserveCacheControl,
+    });
+    if (out !== NO_NATIVE) return out.result;
+  }
+  return filterToOpenAIFormatFallback(body, opts);
+}
+
+// ─── responsesApi.js ─────────────────────────────────────────────────────
+
+/** normalizeResponsesInput(input) — lihat formats/responsesApi.js. */
+export function normalizeResponsesInput(input) {
+  if (input === undefined || jsonSafe(input)) {
+    const out = delegate("translatorNormalizeResponsesInput", {
+      input: input ?? null,
+    });
+    if (out !== NO_NATIVE) return out.result;
+  }
+  return normalizeResponsesInputFallback(input);
+}
+
+let responsesCallIdSeq = 0;
+
+/**
+ * clampResponsesCallId(id, now?, seq?) — formats/responsesApi.js,
+ * dengan jam/sequence bisa disuntik untuk tes paritas. Tanpa
+ * suntikan perilakunya sama dengan asli (Date.now + counter
+ * proses yang hanya naik saat id harus dibuatkan).
+ */
+export function clampResponsesCallId(id, now, seq) {
+  const valid = typeof id === "string" && id.length > 0;
+  const effectiveNow = now ?? (valid ? 0 : Date.now());
+  const effectiveSeq = seq ?? (valid ? 0 : (responsesCallIdSeq += 1));
+  // Pemotongan Rust berhenti sebelum membelah surrogate; hanya
+  // delegasikan id ASCII supaya hasilnya identik persis.
+  if (id === undefined || jsonSafe(id)) {
+    if (!valid || isAscii(id)) {
+      const out = delegate("translatorClampResponsesCallId", {
+        hasId: id !== undefined,
+        id: id ?? null,
+        now: effectiveNow,
+        seq: effectiveSeq,
+      });
+      if (out !== NO_NATIVE) return out.result;
+    }
+  }
+  if (!valid) return `call_${effectiveNow}_${effectiveSeq}`;
+  return id.length > MAX_RESPONSES_CALL_ID_LEN
+    ? id.substring(0, MAX_RESPONSES_CALL_ID_LEN)
+    : id;
+}
+
+/** coerceResponsesArguments(value) — lihat formats/responsesApi.js. */
+export function coerceResponsesArguments(value) {
+  if (value === undefined || jsonSafe(value)) {
+    const out = delegate("translatorCoerceResponsesArguments", {
+      hasValue: value !== undefined,
+      value: value ?? null,
+    });
+    if (out !== NO_NATIVE) return out.result;
+  }
+  return coerceResponsesArgumentsFallback(value);
+}
+
+/** coerceResponsesOutput(value) — lihat formats/responsesApi.js. */
+export function coerceResponsesOutput(value) {
+  if (value === undefined || jsonSafe(value)) {
+    const out = delegate("translatorCoerceResponsesOutput", {
+      hasValue: value !== undefined,
+      value: value ?? null,
+    });
+    if (out !== NO_NATIVE) return out.result;
+  }
+  return coerceResponsesOutputFallback(value);
+}
+
+/** convertResponsesApiFormat(body) — lihat formats/responsesApi.js. */
+export function convertResponsesApiFormat(body) {
+  if (isPlainObject(body) && jsonSafe(body)) {
+    const out = delegate("translatorConvertResponsesApiFormat", { body });
+    if (out !== NO_NATIVE) return out.result;
+  }
+  return convertResponsesApiFormatFallback(body);
+}
+
+// ─── claude.js ───────────────────────────────────────────────────────────
+
+/** lastCacheableToolIndex(tools) — lihat formats/claude.js. */
+export function lastCacheableToolIndex(tools) {
+  if (tools === undefined || jsonSafe(tools)) {
+    const out = delegate("translatorLastCacheableToolIndex", {
+      tools: tools ?? null,
+    });
+    if (out !== NO_NATIVE) return out.result;
+  }
+  return lastCacheableToolIndexFallback(tools);
+}
+
+/** hasValidContent(msg) — lihat formats/claude.js. */
+export function hasValidContent(msg) {
+  if (isPlainObject(msg) && jsonSafe(msg)) {
+    const out = delegate("translatorHasValidContent", { msg });
+    if (out !== NO_NATIVE) return out.result;
+  }
+  return hasValidContentFallback(msg);
+}
+
+/** fixToolUseOrdering(messages) — lihat formats/claude.js. */
+export function fixToolUseOrdering(messages) {
+  if (Array.isArray(messages) && jsonSafe(messages)) {
+    const out = delegate("translatorFixToolUseOrdering", { messages });
+    if (out !== NO_NATIVE) return out.result;
+  }
+  return fixToolUseOrderingFallback(messages);
+}
+
+/** ensureTrailingUserTurn(messages, originalLastRole). */
+export function ensureTrailingUserTurn(messages, originalLastRole) {
+  if (
+    Array.isArray(messages) &&
+    jsonSafe(messages) &&
+    (originalLastRole === undefined || jsonSafe(originalLastRole))
+  ) {
+    const out = delegate("translatorEnsureTrailingUserTurn", {
+      messages,
+      hasOriginalLastRole: originalLastRole !== undefined,
+      originalLastRole: originalLastRole ?? null,
+    });
+    if (out !== NO_NATIVE) return out.result;
+  }
+  return ensureTrailingUserTurnFallback(messages, originalLastRole);
+}
+
+/**
+ * isAdaptiveThinkingUnsupported(model) — internal claude.js yang
+ * tidak diekspor aslinya; fallback regex yang sama persis.
+ */
+export function isAdaptiveThinkingUnsupported(model = "") {
+  if (isAscii(model)) {
+    const out = delegate("translatorIsAdaptiveThinkingUnsupported", { model });
+    if (out !== NO_NATIVE) return out.result;
+  }
+  if (!/haiku/i.test(model)) return false;
+  const m = String(model).match(/haiku[-._]?(\d+)|(?<![\d.])(\d+)(?:[-._]\d+)?[-._]?haiku/i);
+  return m ? Number(m[1] || m[2]) < 5 : true;
+}
+
+/** isValidClaudeSignature(signature) — lihat utils/claudeSignature.js. */
+export function isValidClaudeSignature(signature) {
+  if (signature === undefined || typeof signature === "string") {
+    const out = delegate("translatorIsValidClaudeSignature", {
+      hasSignature: signature !== undefined,
+      signature: signature ?? null,
+    });
+    if (out !== NO_NATIVE) return out.result;
+  }
+  return isValidClaudeSignatureFallback(signature);
+}
+
+/** normalizeClaudePassthrough(body, model?) — lihat formats/claude.js. */
+export function normalizeClaudePassthrough(body, model = "") {
+  if (isPlainObject(body) && jsonSafe(body) && isAscii(model)) {
+    const out = delegate("translatorNormalizeClaudePassthrough", {
+      body,
+      model,
+      defaultSignature: DEFAULT_THINKING_CLAUDE_SIGNATURE,
+    });
+    if (out !== NO_NATIVE) return out.result;
+  }
+  return normalizeClaudePassthroughFallback(body, model);
+}
+
+/** anchorClaudeCache(body) — lihat formats/claude.js. */
+export function anchorClaudeCache(body) {
+  if (isPlainObject(body) && jsonSafe(body)) {
+    const out = delegate("translatorAnchorClaudeCache", { body });
+    if (out !== NO_NATIVE) return out.result;
+  }
+  return anchorClaudeCacheFallback(body);
+}
+
+/**
+ * countCacheControlBlocks(body) — internal claude.js; fallback
+ * hitungan yang sama (aslinya tidak diekspor).
+ */
+export function countCacheControlBlocks(body) {
+  if (isPlainObject(body) && jsonSafe(body)) {
+    const out = delegate("translatorCountCacheControlBlocks", { body });
+    if (out !== NO_NATIVE) return out.result;
+  }
+  let n = 0;
+  if (Array.isArray(body?.system)) for (const b of body.system) if (b?.cache_control) n++;
+  if (Array.isArray(body?.tools)) for (const t of body.tools) if (t?.cache_control) n++;
+  if (Array.isArray(body?.messages)) {
+    for (const m of body.messages) {
+      if (Array.isArray(m?.content)) {
+        for (const b of m.content) if (b?.cache_control) n++;
+      } else if (m?.content && typeof m.content === "object" && m.content.cache_control) n++;
+    }
+  }
+  return n;
+}
+
+/** hoistToolResultImages(body) — lihat formats/claude.js. */
+export function hoistToolResultImages(body) {
+  if (isPlainObject(body) && jsonSafe(body)) {
+    const out = delegate("translatorHoistToolResultImages", { body });
+    if (out !== NO_NATIVE) return out.result;
+  }
+  return hoistToolResultImagesFallback(body);
+}
+
+// ─── gemini.js ───────────────────────────────────────────────────────────
+
+/** convertOpenAIContentToParts(content) — lihat formats/gemini.js. */
+export function convertOpenAIContentToParts(content) {
+  if (content === undefined || jsonSafe(content)) {
+    const out = delegate("translatorConvertOpenAiContentToParts", {
+      content: content ?? null,
+    });
+    if (out !== NO_NATIVE) return out.result;
+  }
+  return convertOpenAIContentToPartsFallback(content);
+}
+
+/** extractTextContent(content, separator?) — lihat formats/gemini.js. */
+export function extractTextContent(content, separator = "") {
+  if ((content === undefined || jsonSafe(content)) && typeof separator === "string") {
+    const out = delegate("translatorExtractTextContent", {
+      content: content ?? null,
+      separator,
+    });
+    if (out !== NO_NATIVE) return out.result;
+  }
+  return extractTextContentFallback(content, separator);
+}
+
+/** cleanJSONSchemaForAntigravity(schema) — lihat formats/gemini.js. */
+export function cleanJSONSchemaForAntigravity(schema) {
+  // undefined dikembalikan apa adanya oleh asli; jangan delegasikan.
+  if (schema !== undefined && jsonSafe(schema)) {
+    const out = delegate("translatorCleanJsonSchemaForAntigravity", {
+      schema: schema ?? null,
+    });
+    if (out !== NO_NATIVE) return out.result;
+  }
+  return cleanJSONSchemaForAntigravityFallback(schema);
+}
+
+/** sanitizeFunctionResponsePayload(value) — lihat formats/gemini.js. */
+export function sanitizeFunctionResponsePayload(value) {
+  // undefined dikembalikan apa adanya oleh asli; jangan delegasikan.
+  if (value !== undefined && jsonSafe(value)) {
+    const out = delegate("translatorSanitizeFunctionResponsePayload", {
+      value: value ?? null,
+    });
+    if (out !== NO_NATIVE) return out.result;
+  }
+  return sanitizeFunctionResponsePayloadFallback(value);
+}
+
+/** normalizeGeminiContents(contents, model?) — lihat formats/gemini.js. */
+export function normalizeGeminiContents(contents, model = null) {
+  if (
+    (contents === undefined || jsonSafe(contents)) &&
+    (model === undefined || model === null || isAscii(model))
+  ) {
+    const out = delegate("translatorNormalizeGeminiContents", {
+      contents: contents ?? null,
+      hasModel: model !== undefined,
+      model: model ?? null,
+    });
+    if (out !== NO_NATIVE) return out.result;
+  }
+  return normalizeGeminiContentsFallback(contents, model);
+}
+
+// ─── concerns/finishReason.js ────────────────────────────────────────────
+
+/** toOpenAIFinish(reason, format) — lihat concerns/finishReason.js. */
+export function toOpenAIFinish(reason, format) {
+  if (
+    (reason === undefined || jsonSafe(reason)) &&
+    (format === undefined || typeof format === "string")
+  ) {
+    const out = delegate("translatorToOpenAiFinish", {
+      hasReason: reason !== undefined,
+      reason: reason ?? null,
+      format: format ?? null,
+    });
+    if (out !== NO_NATIVE) return out.result;
+  }
+  return toOpenAIFinishFallback(reason, format);
+}
+
+/** fromOpenAIFinish(reason, format) — lihat concerns/finishReason.js. */
+export function fromOpenAIFinish(reason, format) {
+  if (
+    (reason === undefined || jsonSafe(reason)) &&
+    (format === undefined || typeof format === "string")
+  ) {
+    const out = delegate("translatorFromOpenAiFinish", {
+      hasReason: reason !== undefined,
+      reason: reason ?? null,
+      format: format ?? null,
+    });
+    if (out !== NO_NATIVE) return out.hasResult ? out.result : undefined;
+  }
+  return fromOpenAIFinishFallback(reason, format);
+}
