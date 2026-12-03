@@ -5,6 +5,7 @@
   import { onMount } from "svelte";
   import "../../lib/page.css";
   import Icon from "../../lib/components/Icon.svelte";
+  import StatCard from "../../lib/components/StatCard.svelte";
   import { fetchRadar } from "../../lib/api.js";
   import { fmtNum, fmtPct, fmtScore, fmtTime } from "../../lib/format.js";
   // Format limit yang sama dengan legacy (sumber tunggal di repo induk).
@@ -89,22 +90,10 @@
 
   <section class="yr-panel" aria-label="Ringkasan radar">
     <div class="yr-stat-grid" style="margin-top:0">
-      <div class="yr-stat">
-        <div class="yr-stat-value">{combos.total}</div>
-        <div class="yr-stat-label">combo</div>
-      </div>
-      <div class="yr-stat">
-        <div class="yr-stat-value">{intel.connectedCount}</div>
-        <div class="yr-stat-label">provider terhubung</div>
-      </div>
-      <div class="yr-stat">
-        <div class="yr-stat-value">{offers.total}</div>
-        <div class="yr-stat-label">penawaran gratis routable</div>
-      </div>
-      <div class="yr-stat">
-        <div class="yr-stat-value">{setup.doneCount}/{setup.totalCount}</div>
-        <div class="yr-stat-label">langkah penyiapan selesai</div>
-      </div>
+      <StatCard value={combos.total} label="combo" />
+      <StatCard value={intel.connectedCount} label="provider terhubung" />
+      <StatCard value={offers.total} label="penawaran gratis routable" />
+      <StatCard value="{setup.doneCount}/{setup.totalCount}" label="langkah penyiapan selesai" />
     </div>
   </section>
 

@@ -7,6 +7,7 @@
   import { onMount } from "svelte";
   import "../../lib/page.css";
   import Icon from "../../lib/components/Icon.svelte";
+  import StatCard from "../../lib/components/StatCard.svelte";
   import ConfirmDialog from "../../lib/components/ConfirmDialog.svelte";
   import { fmtNum } from "../../lib/format.js";
 
@@ -351,26 +352,11 @@
       </button>
     </div>
     <div class="yr-stat-grid">
-      <div class="yr-stat">
-        <div class="yr-stat-value">{counts.total}</div>
-        <div class="yr-stat-label">entri katalog</div>
-      </div>
-      <div class="yr-stat">
-        <div class="yr-stat-value ok-text">{counts.active}</div>
-        <div class="yr-stat-label">aktif</div>
-      </div>
-      <div class="yr-stat">
-        <div class="yr-stat-value warn-text">{counts.quarantine}</div>
-        <div class="yr-stat-label">karantina</div>
-      </div>
-      <div class="yr-stat">
-        <div class="yr-stat-value">{counts.disabled}</div>
-        <div class="yr-stat-label">nonaktif</div>
-      </div>
-      <div class="yr-stat">
-        <div class="yr-stat-value bad-text">{counts.dead}</div>
-        <div class="yr-stat-label">mati</div>
-      </div>
+      <StatCard value={counts.total} label="entri katalog" />
+      <StatCard value={counts.active} label="aktif" tone="ok" />
+      <StatCard value={counts.quarantine} label="karantina" tone="warn" />
+      <StatCard value={counts.disabled} label="nonaktif" />
+      <StatCard value={counts.dead} label="mati" tone="bad" />
     </div>
     <p class="yr-small" style="margin-top:12px">
       Snapshot: {status?.snapshot?.version
@@ -673,21 +659,6 @@
     line-height: 1.55;
     overflow-x: auto;
     max-width: 100%;
-  }
-  .ok-text {
-    color: #15803d;
-  }
-  .warn-text {
-    color: #b45309;
-  }
-  .bad-text {
-    color: var(--color-danger);
-  }
-  :global(.dark) .ok-text {
-    color: #4ade80;
-  }
-  :global(.dark) .warn-text {
-    color: #fbbf24;
   }
   .quota {
     min-width: 640px;

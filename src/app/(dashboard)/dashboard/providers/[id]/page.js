@@ -20,6 +20,8 @@ import { translate } from "@/i18n/runtime";
 import { fetchSuggestedModels } from "@/shared/utils/providerModelsFetcher";
 import { applyQoderModelNames, getProviderCustomModelRows } from "@/shared/utils/providerCustomModels";
 import ModelGridCard from "./ModelGridCard";
+import { MODEL_TEST_RESULT_TTL_MS, expireModelTestResults } from "./modelTestResults";
+import PersonaInlineControl from "@/shared/components/PersonaInlineControl";
 import CompatibleModelsSection from "./CompatibleModelsSection";
 import ConnectionRow from "./ConnectionRow";
 import AddApiKeyModal from "./AddApiKeyModal";
@@ -188,6 +190,42 @@ export default function ProviderDetailPage() {
   const [modelSettingsTarget, setModelSettingsTarget] = useState(null);
   const autoFetchDoneRef = useRef(false);
   const { copied, copy } = useCopyToClipboard();
+
+  // Tanda hasil tes model (centang/error) bersifat sesaat: hilang
+  // MODEL_TEST_RESULT_TTL_MS setelah hasil tunggal tiba atau scan
+  // (Test all) selesai, dan langsung dibersihkan saat pindah provider.
+  const modelTestTimersRef = useRef(new Map());
+  const clearModelTestTimer = useCallback((modelId) => {
+    const timer = modelTestTimersRef.current.get(modelId);
+    if (timer) {
+      clearTimeout(timer);
+      modelTestTimersRef.current.delete(modelId);
+    }
+  }, []);
+  const scheduleModelTestExpiry = useCallback((modelId) => {
+    clearModelTestTimer(modelId);
+    modelTestTimersRef.current.set(modelId, setTimeout(() => {
+      modelTestTimersRef.current.delete(modelId);
+      setModelTestResults((prev) => expireModelTestResults(prev, modelId));
+    }, MODEL_TEST_RESULT_TTL_MS));
+  }, [clearModelTestTimer]);
+  // expire=false selama scan berjalan: tanda bertahan sampai scan
+  // selesai, baru dijadwalkan hilang untuk semua target sekaligus.
+  const recordModelTestResult = useCallback((modelId, status, expire = true) => {
+    setModelTestResults((prev) => ({ ...prev, [modelId]: status }));
+    if (expire) scheduleModelTestExpiry(modelId);
+    else clearModelTestTimer(modelId);
+  }, [clearModelTestTimer, scheduleModelTestExpiry]);
+  useEffect(() => {
+    // Pindah provider (komponen dipakai ulang) / keluar halaman:
+    // tanda hasil tes provider sebelumnya tidak boleh ikut terbawa.
+    setModelTestResults({});
+    const timers = modelTestTimersRef.current;
+    return () => {
+      timers.forEach((timer) => clearTimeout(timer));
+      timers.clear();
+    };
+  }, [providerId]);
 
   const AG_RISK_STORAGE_KEY = "ag_risk_confirmed";
 
@@ -1670,7 +1708,7 @@ export default function ProviderDetailPage() {
         }),
       });
       const data = await res.json();
-      setModelTestResults((prev) => ({ ...prev, [modelId]: data.ok ? "ok" : "error" }));
+      recordModelTestResult(modelId, data.ok ? "ok" : "error");
       setPersistedModelTests((prev) => ({
         ...prev,
         [`${providerStorageAlias}/${modelId}`]: {
@@ -1683,7 +1721,7 @@ export default function ProviderDetailPage() {
       }));
       setModelsTestError(data.ok ? "" : (data.error || "Model not reachable"));
     } catch {
-      setModelTestResults((prev) => ({ ...prev, [modelId]: "error" }));
+      recordModelTestResult(modelId, "error");
       setModelsTestError("Network error");
     } finally {
       setTestingModelIds((prev) => { const n = new Set(prev); n.delete(modelId); return n; });
@@ -1718,7 +1756,7 @@ export default function ProviderDetailPage() {
           const data = await res.json().catch(() => ({}));
           if (data.ok === true) succeeded += 1;
           else failed += 1;
-          setModelTestResults((prev) => ({ ...prev, [modelId]: data.ok ? "ok" : "error" }));
+          recordModelTestResult(modelId, data.ok ? "ok" : "error", false);
           setPersistedModelTests((prev) => ({
             ...prev,
             [`${providerStorageAlias}/${modelId}`]: {
@@ -1741,7 +1779,7 @@ export default function ProviderDetailPage() {
           }
         } catch {
           failed += 1;
-          setModelTestResults((prev) => ({ ...prev, [modelId]: "error" }));
+          recordModelTestResult(modelId, "error", false);
         } finally {
           done += 1;
           setTestAllProgress({ done, total: targets.length });
@@ -1757,6 +1795,9 @@ export default function ProviderDetailPage() {
       // model): ringkasan parsial tetap dilaporkan di finally di bawah.
     } finally {
       setTestingAllModels(false);
+      // Scan selesai: tanda hasil semua target mulai hitung mundur TTL,
+      // lalu hilang sendiri (tidak menempel di kartu).
+      targets.forEach((modelId) => scheduleModelTestExpiry(modelId));
       // Fase A — ringkasan eksplisit berhasil/gagal (tally ala OmniRoute,
       // lihat testAllSummary): toast popup langsung + notifikasi server
       // persisten (badge lonceng, lintas origin/perangkat). Di finally
@@ -2060,8 +2101,11 @@ export default function ProviderDetailPage() {
               persistedModelTests[`${providerStorageAlias}/${model.id}`] ||
               persistedModelTests[`${providerId}/${model.id}`] ||
               null;
-            const status =
-              modelTestResults[model.id] || (record ? (record.ok ? "ok" : "error") : undefined);
+            // Hanya hasil tes sesi ini (ber-TTL). Record persisten tidak
+            // lagi menurunkan tanda centang/error di kartu — itu yang
+            // membuatnya menempel setelah keluar provider/server mati;
+            // record tetap tampil sebagai "Last test" di menu gear.
+            const status = modelTestResults[model.id];
             const customEntry = customById.get(model.id);
             return (
               <ModelGridCard
@@ -2077,7 +2121,7 @@ export default function ProviderDetailPage() {
                   else if (model.alias) handleDeleteAlias(model.alias);
                 }}
                 testStatus={status}
-                testRecord={record}
+                testRecord={status ? record : null}
                 onTest={connections.length > 0 || isFreeNoAuth ? () => handleTestModel(model.id) : undefined}
                 isTesting={testingModelIds.has(model.id)}
                 isCustom={model.isCustom}
@@ -2281,6 +2325,10 @@ export default function ProviderDetailPage() {
             <p className="text-text-muted">
               {connections.length} {connections.length === 1 ? "connection" : "connections"}
             </p>
+            {/* Persona inline per provider (semua model provider ini) */}
+            <div className="mt-1.5">
+              <PersonaInlineControl scope="provider" bindingKey={providerId} />
+            </div>
           </div>
         </div>
       </div>
@@ -2894,6 +2942,12 @@ export default function ProviderDetailPage() {
                 className="rounded-lg border border-border bg-background px-3 py-2 text-sm text-text-main focus:border-primary focus:outline-none"
               />
             </label>
+            {/* Persona inline per model (lewat menu gear kartu model) */}
+            <PersonaInlineControl
+              scope="model"
+              bindingKey={`${providerId}/${modelSettingsTarget.id}`}
+              variant="row"
+            />
             <div className="flex flex-wrap gap-2">
               <Button
                 size="sm"

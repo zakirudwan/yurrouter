@@ -31,8 +31,10 @@ use napi_derive::napi;
 
 pub mod cache;
 pub mod catalog;
+pub mod compress;
 pub mod gcf;
 pub mod js;
+pub mod pii;
 pub mod rtk;
 pub mod stats;
 
@@ -229,6 +231,47 @@ pub fn deduplicate_lines(s: String) -> DeduplicatedLines {
 #[napi]
 pub fn normalize_command(cmd: String) -> String {
     rtk::normalize_command(&cmd)
+}
+
+// ─── R3: deteksi PII + liteText kompresi konteks ─────────────────────────
+// Wrapper napi tipis; logika murni di pii.rs/compress.rs. Gerbang
+// İ/Σ dan normalisasi pola kustom ada di wrapper JS (native.js /
+// piiMasking.js), sama pola R1/R2.
+
+#[napi(object)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct PiiSpanOut {
+    pub start: u32,
+    pub end: u32,
+    #[napi(js_name = "type")]
+    pub kind: String,
+    pub value: String,
+}
+
+/// Span PII (koordinat UTF-16) untuk teks + pola kustom yang sudah
+/// ternormalisasi di JS.
+#[napi]
+pub fn detect_pii_spans(text: String, patterns: Vec<String>) -> Vec<PiiSpanOut> {
+    pii::detect_pii_spans(&text, &patterns)
+        .into_iter()
+        .map(|s| PiiSpanOut {
+            start: s.start,
+            end: s.end,
+            kind: s.kind.to_owned(),
+            value: s.value,
+        })
+        .collect()
+}
+
+#[napi]
+pub fn luhn_valid(digits: String) -> bool {
+    pii::luhn_valid(&digits)
+}
+
+/// `liteText` contextCompression.js (whitespace di luar fence).
+#[napi]
+pub fn lite_text(text: String) -> String {
+    compress::lite_text(&text)
 }
 
 #[napi]

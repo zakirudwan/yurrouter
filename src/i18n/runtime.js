@@ -140,6 +140,32 @@ function hasSkipAncestor(element) {
   return false;
 }
 
+// Teks di dalam ikon Material Symbols adalah nama ligature ("language",
+// "route", "cancel"), bukan teks tampilan. Kamus literal punya entri
+// untuk kata-kata itu ("language" -> "bahasa", "route" -> "rute"),
+// jadi menerjemahkannya memecah ligature: ikon berubah jadi kata
+// literal yang lebar dan keluar layout menimpa judul/kolom sebelahnya
+// (kartu Bahasa di Pengaturan, ikon Routing di sidebar). Semua teks
+// ikon wajib dilewati, apa pun isinya.
+const ICON_CLASSES = [
+  "material-symbols-outlined",
+  "material-symbols-rounded",
+  "material-symbols-sharp",
+  "material-icons",
+];
+
+export function hasIconAncestor(element) {
+  let el = element;
+  while (el) {
+    const classList = el.classList;
+    if (classList && ICON_CLASSES.some((cls) => classList.contains(cls))) {
+      return true;
+    }
+    el = el.parentElement;
+  }
+  return false;
+}
+
 // Process text node
 function processTextNode(node) {
   const current = node.nodeValue;
@@ -150,6 +176,7 @@ function processTextNode(node) {
   if (!parent) return;
 
   if (hasSkipAncestor(parent)) return;
+  if (hasIconAncestor(parent)) return;
 
   const tagName = parent.tagName?.toLowerCase();
 

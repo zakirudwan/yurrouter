@@ -13,6 +13,7 @@
   import { onMount } from "svelte";
   import "../../../lib/page.css";
   import Icon from "../../../lib/components/Icon.svelte";
+  import EmptyState from "../../../lib/components/EmptyState.svelte";
   import ConfirmDialog from "../../../lib/components/ConfirmDialog.svelte";
   import {
     bulkImportAccounts,
@@ -440,20 +441,17 @@
     <div class="yr-skeleton-line narrow"></div>
   </div>
 {:else if error && !entry}
-  <div class="yr-empty">
-    <p class="yr-empty-title">{error}</p>
+  <EmptyState title={error}>
     {#if errorStatus === 401}
       <a class="yr-btn primary yr-transition" href="/login">Masuk lagi</a>
     {:else}
       <button type="button" class="yr-btn primary yr-transition" onclick={load}>Coba lagi</button>
     {/if}
-  </div>
+  </EmptyState>
 {:else if !providerId}
-  <div class="yr-empty">
-    <p class="yr-empty-title">Provider tidak dipilih</p>
-    <p>Buka provider dari daftar untuk melihat koneksinya.</p>
+  <EmptyState title="Provider tidak dipilih" desc="Buka provider dari daftar untuk melihat koneksinya.">
     <a class="yr-btn primary yr-transition" href="/v2/providers/">Ke daftar provider</a>
-  </div>
+  </EmptyState>
 {:else}
   {#if error}
     <div class="yr-notice error" role="alert">

@@ -102,6 +102,25 @@ describe("scheduleRestart", () => {
     expect(exitFn).toHaveBeenCalledWith(75);
   });
 
+  it("skips helper when CLI supervisor present (no respawn race)", () => {
+    const spawnFn = vi.fn(() => ({ unref: vi.fn() }));
+    const exitFn = vi.fn();
+    let timerFn = null;
+    const result = scheduleRestart({
+      spawnFn,
+      exitFn,
+      setTimeoutFn: (fn) => { timerFn = fn; },
+      env: { PORT: "20129", YUR_SUPERVISOR: "cli" },
+      argv: ["node", "/app/custom-server.js"],
+      execArgv: [],
+      cwd: "/app",
+    });
+    expect(result).toMatchObject({ ok: true, helperSpawned: false });
+    expect(spawnFn).not.toHaveBeenCalled();
+    timerFn();
+    expect(exitFn).toHaveBeenCalledWith(75);
+  });
+
   it("skips helper when argv has no server script", () => {
     const spawnFn = vi.fn(() => ({ unref: vi.fn() }));
     const result = scheduleRestart({

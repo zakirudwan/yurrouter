@@ -378,6 +378,23 @@
   font-size: 12px;
   color: var(--color-text-muted);
 }
+/* Tone nilai StatCard (dulu .ok-text/.warn-text/.bad-text scoped
+   di free-pool saja). */
+.yr-stat-value.ok {
+  color: #15803d;
+}
+.yr-stat-value.warn {
+  color: #b45309;
+}
+.yr-stat-value.bad {
+  color: var(--color-danger);
+}
+.dark .yr-stat-value.ok {
+  color: #4ade80;
+}
+.dark .yr-stat-value.warn {
+  color: #fbbf24;
+}
 
 .yr-list {
   display: flex;

@@ -70,3 +70,18 @@ const pool100 = Array.from({ length: 100 }, (_, i) => ({
 const pool5000 = Array.from({ length: 5000 }, (_, i) => ({ ...pool100[i % 100], modelId: `model-${i}` }));
 bench("sortPoolOrderIndices 100", () => native.sortPoolOrderIndices(pool100));
 bench("sortPoolOrderIndices 5000", () => native.sortPoolOrderIndices(pool5000));
+
+// R3: deteksi PII + liteText. detectPiiSpansNative null di fallback
+// (fallback aslinya di piiMasking.js, bukan di native.js), jadi
+// bench-nya lewat modul pemilik supaya dua jalur dibandingkan adil.
+// Memo piiMasking membuat teks sama jadi cache-hit: variasikan teks
+// per iterasi dengan suffix penghitung.
+const { detectPiiSpans } = await import("../../src/lib/yur/piiMasking.js");
+const { liteText } = await import("../../src/lib/yur/contextCompression.js");
+const piiText = ("Hubungi budi.santoso@contoh.co.id atau 081234567890, " +
+  "NIK 3201234567890123, kartu 4111 1111 1111 1111. ").repeat(20);
+let piiCounter = 0;
+bench("detectPiiSpans ~2KB", () => detectPiiSpans(`${piiText}#${piiCounter++}`, ["Budi Santoso"]));
+const liteInput = ("paragraf   dengan    spasi ganda dan trailing   \n\n\n\n").repeat(40) +
+  "```js\nconst  x   =  1;\n```\n" + "sesudah   fence   ".repeat(40);
+bench("liteText ~3KB", () => liteText(liteInput));

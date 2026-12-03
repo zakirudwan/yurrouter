@@ -478,3 +478,64 @@ export function personaSettingsFromForm(form) {
     globalExcludes: Array.isArray(f.globalExcludes) ? f.globalExcludes : [],
   });
 }
+
+// ─── Persona inline (gear model / header provider / samping Sunting combo) ───
+// Kontrol inline hanya mengubah SATU binding di settings.persona yang
+// sudah ada; preset, binding scope lain, dan globalExcludes dipertahankan
+// apa adanya. Prioritas resolusi tetap combo > provider > model
+// (resolveScopedPersona) — helper ini tidak mengubah urutan itu.
+
+/** Binding persona untuk satu scope+kunci, atau null bila tidak ada. */
+export function getPersonaBinding(persona, scope, key) {
+  if (!PERSONA_SCOPES.includes(scope)) return null;
+  const { value } = normalizePersonaSettings(persona);
+  return value.bindings[scope][String(key || "").trim()] || null;
+}
+
+/**
+ * Pasang/ubah/hapus satu binding persona inline.
+ * binding null = hapus binding scope+kunci itu.
+ * binding { presetId, enabled } = tempel preset yang sudah ada.
+ * newPreset { name, prompt } (opsional, bersama binding) = buat preset
+ * baru sekalian lalu tempel; id dibuat dari slug nama dan wajib unik.
+ * Mengembalikan { value, error } bentuk settings.persona ternormalisasi.
+ */
+export function applyPersonaBinding(persona, scope, key, binding, newPreset = null) {
+  if (!PERSONA_SCOPES.includes(scope)) {
+    return { value: null, error: `Scope persona "${scope}" tidak dikenal.` };
+  }
+  const bindingKey = String(key || "").trim();
+  if (!bindingKey) {
+    return { value: null, error: `Kunci binding persona ${scope} kosong.` };
+  }
+  const { value } = normalizePersonaSettings(persona);
+  const presets = [...value.presets];
+  const bindings = {
+    combo: { ...value.bindings.combo },
+    provider: { ...value.bindings.provider },
+    model: { ...value.bindings.model },
+  };
+
+  if (binding == null) {
+    delete bindings[scope][bindingKey];
+    return normalizePersonaSettings({ presets, bindings, globalExcludes: value.globalExcludes });
+  }
+
+  let presetId = String(binding.presetId || "").trim();
+  if (newPreset != null) {
+    const name = String(newPreset.name || "").trim();
+    const prompt = String(newPreset.prompt || "").trim();
+    if (!prompt) return { value: null, error: "Preset persona baru belum ada prompt-nya." };
+    presetId = (name || "preset").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "")
+      || "preset";
+    if (presets.some((p) => p.id === presetId)) {
+      return { value: null, error: `Id preset persona "${presetId}" sudah dipakai — pakai nama lain.` };
+    }
+    presets.push({ id: presetId, name: name || presetId, prompt });
+  }
+  if (!presets.some((p) => p.id === presetId)) {
+    return { value: null, error: `Preset persona "${presetId || "(kosong)"}" tidak ada.` };
+  }
+  bindings[scope][bindingKey] = { enabled: binding.enabled !== false, presetId };
+  return normalizePersonaSettings({ presets, bindings, globalExcludes: value.globalExcludes });
+}

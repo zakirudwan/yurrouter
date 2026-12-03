@@ -74,3 +74,30 @@ code,
     scroll-behavior: auto !important;
   }
 }
+
+::selection {
+  background: var(--color-brand-500);
+  color: #fff;
+}
+
+/* Cetak halaman (usage/pricing sering dicetak): buang chrome
+   navigasi, konten melebar penuh, panel tanpa bayangan. */
+@media print {
+  .sidebar-desktop,
+  .sidebar-mobile,
+  .topbar,
+  .scrim {
+    display: none !important;
+  }
+  .content {
+    padding: 0 !important;
+  }
+  .yr-panel,
+  .yr-empty {
+    box-shadow: none;
+    break-inside: avoid;
+  }
+  a {
+    text-decoration: none;
+  }
+}

@@ -8,6 +8,7 @@
   import { onMount } from "svelte";
   import "../../lib/page.css";
   import Icon from "../../lib/components/Icon.svelte";
+  import EmptyState from "../../lib/components/EmptyState.svelte";
   import ConfirmDialog from "../../lib/components/ConfirmDialog.svelte";
   import {
     checkTailscale,
@@ -163,14 +164,13 @@
     <div class="yr-skeleton-line narrow"></div>
   </div>
 {:else if error && !settings}
-  <div class="yr-empty">
-    <p class="yr-empty-title">{error}</p>
+  <EmptyState title={error}>
     {#if errorStatus === 401}
       <a class="yr-btn primary yr-transition" href="/login">Masuk lagi</a>
     {:else}
       <button type="button" class="yr-btn primary yr-transition" onclick={load}>Coba lagi</button>
     {/if}
-  </div>
+  </EmptyState>
 {:else}
   {#if error}
     <div class="yr-notice error" role="alert">

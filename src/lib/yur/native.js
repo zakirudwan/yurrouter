@@ -602,3 +602,81 @@ export function sortPoolOrderIndices(entries) {
     .map((_, i) => i)
     .sort((ia, ib) => comparePoolOrderFallback(entries[ia], entries[ib]));
 }
+
+// ─── R3: deteksi PII + liteText kompresi konteks ─────────────────────────
+//
+// Berbeda dari R1/R2, fallback kedua unit ini TIDAK disalin ke sini:
+// fallback-nya adalah implementasi asli di piiMasking.js /
+// contextCompression.js (yang juga pemilik memo, normalisasi pola,
+// dan aturan pesan). Fungsi di bawah mengembalikan null bila addon
+// tidak ada / tidak punya fungsi R3 / input di luar gerbang —
+// pemanggil lalu memakai jalur JS aslinya. Hasil native dan JS
+// dibuktikan identik lewat korpus diff tests/unit/native-r3.test.js.
+
+// İ (U+0130): toLowerCase JS jadi 2 code unit; Σ (U+03A3):
+// lowercase JS tergantung posisi kata (σ/ς), Rust selalu σ.
+// Keduanya membuat pencarian pola kustom case-insensitive bisa
+// bergeser, jadi teks/pola yang memuatnya tidak menyeberang.
+const PII_NATIVE_GATE_RE = /[İΣ]/;
+
+/**
+ * Span PII dari addon Rust, atau null (pakai fallback JS).
+ * `patterns` wajib sudah ternormalisasi pemanggil
+ * (normalizeCustomPatterns piiMasking.js).
+ */
+export function detectPiiSpansNative(text, patterns) {
+  const fn = nativeFn("detectPiiSpans");
+  if (!fn || typeof text !== "string" || !Array.isArray(patterns)) return null;
+  if (PII_NATIVE_GATE_RE.test(text)) return null;
+  if (patterns.some((p) => typeof p !== "string" || PII_NATIVE_GATE_RE.test(p))) return null;
+  try {
+    return fn(text, patterns);
+  } catch {
+    // Surrogate tunggal: napi menolak, fallback JS menangani.
+    return null;
+  }
+}
+
+function luhnValidFallback(digits) {
+  let sum = 0;
+  let doubleIt = false;
+  for (let i = digits.length - 1; i >= 0; i -= 1) {
+    let d = digits.charCodeAt(i) - 48;
+    if (d < 0 || d > 9) return false;
+    if (doubleIt) {
+      d *= 2;
+      if (d > 9) d -= 9;
+    }
+    sum += d;
+    doubleIt = !doubleIt;
+  }
+  return digits.length >= 13 && sum % 10 === 0;
+}
+
+/** Validasi Luhn (piiMasking.js); fallback identik di atas. */
+export function luhnValid(digits) {
+  const fn = nativeFn("luhnValid");
+  if (fn && typeof digits === "string") {
+    try {
+      return fn(digits);
+    } catch {
+      // Surrogate tunggal: fallback.
+    }
+  }
+  return luhnValidFallback(digits);
+}
+
+/**
+ * liteText dari addon Rust, atau null (pakai fallback JS di
+ * contextCompression.js). Input wajib string; koersi String(...)
+ * tetap di pemanggil seperti kode aslinya.
+ */
+export function liteTextNative(text) {
+  const fn = nativeFn("liteText");
+  if (!fn || typeof text !== "string") return null;
+  try {
+    return fn(text);
+  } catch {
+    return null;
+  }
+}

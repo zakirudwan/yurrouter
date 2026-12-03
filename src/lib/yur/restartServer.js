@@ -110,10 +110,17 @@ export function scheduleRestart(deps = {}) {
   const port = resolveRestartPort(env, argv);
 
   let helperSpawned = false;
+  // CLI launcher menandai dirinya supervisor lewat YUR_SUPERVISOR=cli dan
+  // respawn sendiri saat exit 75. Helper TIDAK boleh ikut spawn di jalur
+  // itu: di Termux boot server bisa > grace helper, helper lalu spawn
+  // server kedua yang balapan bind port dengan respawn CLI — yang kalah
+  // EADDRINUSE, CLI mengira crash dan respawn berulang, restart terasa
+  // tidak pernah beres. Tanpa supervisor (node langsung) helper tetap jalan.
+  const hasSupervisor = Boolean(env?.YUR_SUPERVISOR);
   // argv[1] = skrip server (standalone server.js / custom-server.js /
   // bin next). Tanpa itu (REPL dsb.) helper tidak tahu cara respawn;
   // andalkan supervisor saja.
-  if (Array.isArray(argv) && argv[1]) {
+  if (!hasSupervisor && Array.isArray(argv) && argv[1]) {
     try {
       const child = spawnFn(process.execPath, ["-e", RESTART_HELPER_SCRIPT], {
         detached: true,

@@ -651,6 +651,9 @@ function startServer(updatePromise) {
       windowsHide: true,
       env: {
         ...buildEnvWithRuntime(process.env),
+        // Tandai ada supervisor: endpoint restart tidak men-spawn helper
+        // respawn (balapan bind port dengan respawn launcher ini).
+        YUR_SUPERVISOR: "cli",
         PORT: port.toString(),
         HOSTNAME: host
       }
@@ -924,6 +927,17 @@ function startServer(updatePromise) {
   }
 
   function tryRestart(code) {
+    // Exit 75 = restart diminta dari dashboard, bukan crash: respawn cepat,
+    // jangan hitung ke batas crash dan jangan tampilkan crash log.
+    if (code === 75) {
+      restartCount = 0;
+      console.log("\n🔄 Restart diminta dari dashboard. Menghidupkan ulang server...");
+      setTimeout(() => {
+        server = spawnServer();
+        attachServerEvents();
+      }, 300);
+      return;
+    }
     const aliveMs = Date.now() - serverStartTime;
     // Reset counter if last run was stable
     if (aliveMs >= RESTART_RESET_MS) restartCount = 0;

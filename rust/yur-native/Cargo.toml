@@ -20,6 +20,13 @@ sha2 = "0.10"
 napi-build = "2"
 
 [profile.release]
+# Addon .node didistribusikan sebagai binary. LTO "fat" sudah
+# diukur (3 Des 2026): build 4,4 dtk -> 37,8 dtk, ukuran binary
+# identik (635.912 byte) — tidak sepadan, tetap "thin".
+# panic tetap unwind (default) — napi menangkap panic jadi throw
+# JS; panic=abort akan membunuh proses Node pemanggil.
+opt-level = 3
 strip = true
 lto = "thin"
 codegen-units = 1
+incremental = false

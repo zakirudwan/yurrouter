@@ -4,7 +4,19 @@ Addon napi-rs YurRouter. End state: **bindings** — caller JS selalu
 mengimpor lewat `src/lib/yur/native.js`, yang memakai addon ini bila
 ada dan fallback JS identik bila tidak. Addon tidak pernah wajib.
 
-Status: **R2 + wiring estimateTokens** (Fase 4 + Fase D, 2 Des 2026) —
+Status: **R3** (3 Des 2026) — R2 di bawah plus
+`detectPiiSpans`/`luhnValid` (deteksi PII `piiMasking.js`, scanner
+tangan tanpa crate regex, offset UTF-16; gerbang İ/Σ + surrogate
+tunggal jatuh ke fallback JS) dan `liteText` (kompresi konteks
+`contextCompression.js`). Fallback R3 adalah implementasi asli di
+modul pemiliknya (bukan salinan di `native.js`); korpus + fuzz
+deterministik di `tests/unit/native-r3.test.js`, `cargo test`
+30/30. Bench VM: `detectPiiSpans` ~2 KB native ~3.700 vs fallback
+~2.200 ops/s (~1,7x), `liteText` ~3 KB beberapa kali lebih cepat
+(noise VM besar). LTO `fat` diukur dan ditolak: build 4,4→37,8 dtk,
+ukuran binary identik.
+
+Sebelumnya **R2 + wiring estimateTokens** (Fase 4 + Fase D, 2 Des 2026) —
 `hello()` (R0),
 `estimateTokens`/`familyOfClaim`/`tokenizerFingerprint` (R1, inti
 sidik tokenizer Scan; di-wire ke `scan.js`; Fase D `estimateTokens`

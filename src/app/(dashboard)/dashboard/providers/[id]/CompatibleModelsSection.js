@@ -1,10 +1,11 @@
 "use client";
 
 import { translate } from "@/i18n/runtime";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import { Button } from "@/shared/components";
 import { getProviderCustomModelRows } from "@/shared/utils/providerCustomModels";
+import { MODEL_TEST_RESULT_TTL_MS, expireModelTestResults } from "./modelTestResults";
 function CompatibleModelRow({ modelId, fullModel, copied, onCopy, onDeleteAlias, onTest, testStatus, isTesting }) {
   const borderColor = testStatus === "ok"
     ? "border-green-500/40"
@@ -78,6 +79,24 @@ export default function CompatibleModelsSection({ providerStorageAlias, provider
   const [importing, setImporting] = useState(false);
   const [testingModelId, setTestingModelId] = useState(null);
   const [modelTestResults, setModelTestResults] = useState({});
+  // Tanda hasil tes ber-TTL sama seperti kartu model utama.
+  const modelTestTimersRef = useRef(new Map());
+  useEffect(() => {
+    const timers = modelTestTimersRef.current;
+    return () => {
+      timers.forEach((timer) => clearTimeout(timer));
+      timers.clear();
+    };
+  }, []);
+  const recordModelTestResult = (modelId, status) => {
+    setModelTestResults((prev) => ({ ...prev, [modelId]: status }));
+    const timers = modelTestTimersRef.current;
+    if (timers.has(modelId)) clearTimeout(timers.get(modelId));
+    timers.set(modelId, setTimeout(() => {
+      timers.delete(modelId);
+      setModelTestResults((prev) => expireModelTestResults(prev, modelId));
+    }, MODEL_TEST_RESULT_TTL_MS));
+  };
 
   const handleTestModel = async (modelId) => {
     if (testingModelId) return;
@@ -89,9 +108,9 @@ export default function CompatibleModelsSection({ providerStorageAlias, provider
         body: JSON.stringify({ model: `${providerStorageAlias}/${modelId}` }),
       });
       const data = await res.json();
-      setModelTestResults((prev) => ({ ...prev, [modelId]: data.ok ? "ok" : "error" }));
+      recordModelTestResult(modelId, data.ok ? "ok" : "error");
     } catch {
-      setModelTestResults((prev) => ({ ...prev, [modelId]: "error" }));
+      recordModelTestResult(modelId, "error");
     } finally {
       setTestingModelId(null);
     }

@@ -19,6 +19,7 @@
 // Semua fungsi fail-open: error apa pun → teks dikembalikan apa adanya.
 
 import crypto from "node:crypto";
+import { detectPiiSpansNative, luhnValid } from "./native.js";
 
 export const PII_TYPES = ["EMAIL", "PHONE", "NIK", "CARD", "NPWP", "CUSTOM"];
 export const MAX_CUSTOM_PATTERNS = 20;
@@ -38,22 +39,8 @@ const UUID_GLOBAL_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]
 // Kunci JSON yang nilainya TIDAK boleh di-mask (id/kontrol/identitas).
 const JSON_DENY_KEYS = new Set(["id", "tool_call_id", "tool_use_id", "uuid", "model", "role", "type"]);
 
-/** Validasi Luhn (nomor kartu). */
-export function luhnValid(digits) {
-  let sum = 0;
-  let doubleIt = false;
-  for (let i = digits.length - 1; i >= 0; i -= 1) {
-    let d = digits.charCodeAt(i) - 48;
-    if (d < 0 || d > 9) return false;
-    if (doubleIt) {
-      d *= 2;
-      if (d > 9) d -= 9;
-    }
-    sum += d;
-    doubleIt = !doubleIt;
-  }
-  return digits.length >= 13 && sum % 10 === 0;
-}
+/** Validasi Luhn (nomor kartu) — unit bindings native.js (R3). */
+export { luhnValid };
 
 function digitsOnly(s) {
   return String(s).replace(/\D/g, "");
@@ -143,6 +130,14 @@ export function detectPiiSpans(text, customPatternsInput) {
   const cached = memoGet(key);
   if (cached) return cached;
 
+  // R3: addon Rust bila ada (hasil identik, korpus native-r3);
+  // null = fallback JS di bawah, perilaku tidak berubah.
+  const nativeSpans = detectPiiSpansNative(text, customPatterns);
+  if (nativeSpans) {
+    memoSet(key, nativeSpans);
+    return nativeSpans;
+  }
+
   const candidates = [];
   const push = (start, end, type) => {
     if (end > start) candidates.push({ start, end, type, value: text.slice(start, end) });
@@ -163,12 +158,15 @@ export function detectPiiSpans(text, customPatternsInput) {
     if (cls) push(m.index, m.index + m[0].length, cls.type);
   }
   // Pola kustom: literal, case-insensitive, maks 100 kemunculan per pola.
+  // Lowercase teks SEKALI (dulu dihitung ulang tiap putaran pencarian:
+  // O(temuan x panjang teks) alokasi sia-sia, hasil sama).
+  const lowerText = customPatterns.length ? text.toLowerCase() : "";
   for (const pattern of customPatterns) {
     const needle = pattern.toLowerCase();
     let from = 0;
     let found = 0;
     while (found < 100) {
-      const idx = text.toLowerCase().indexOf(needle, from);
+      const idx = lowerText.indexOf(needle, from);
       if (idx < 0) break;
       push(idx, idx + pattern.length, "CUSTOM");
       from = idx + pattern.length;

@@ -6,6 +6,7 @@
   import { onMount } from "svelte";
   import "../../lib/page.css";
   import Icon from "../../lib/components/Icon.svelte";
+  import EmptyState from "../../lib/components/EmptyState.svelte";
   import { fetchProviderNodes, fetchProvidersCatalog } from "../../lib/api.js";
   import { groupProviders, providerEntries, providersSummary } from "../../lib/providers.js";
 
@@ -71,14 +72,13 @@
     <div class="yr-skeleton-line narrow"></div>
   </div>
 {:else if error && catalog.length === 0}
-  <div class="yr-empty">
-    <p class="yr-empty-title">{error}</p>
+  <EmptyState title={error}>
     {#if errorStatus === 401}
       <a class="yr-btn primary yr-transition" href="/login">Masuk lagi</a>
     {:else}
       <button type="button" class="yr-btn primary yr-transition" onclick={load}>Coba lagi</button>
     {/if}
-  </div>
+  </EmptyState>
 {:else}
   {#if error}
     <div class="yr-notice error" role="alert">
@@ -135,14 +135,12 @@
   </section>
 
   {#if visibleCount === 0}
-    <div class="yr-empty">
-      <p class="yr-empty-title">Tidak ada provider yang cocok</p>
-      <p>
-        {query
-          ? `Tidak ada hasil untuk “${query}”. Coba kata lain atau matikan filter terhubung.`
-          : "Belum ada provider terhubung. Matikan filter untuk melihat katalognya."}
-      </p>
-    </div>
+    <EmptyState
+      title="Tidak ada provider yang cocok"
+      desc={query
+        ? `Tidak ada hasil untuk “${query}”. Coba kata lain atau matikan filter terhubung.`
+        : "Belum ada provider terhubung. Matikan filter untuk melihat katalognya."}
+    />
   {:else}
     {#each groups as group (group.id)}
       {@const items = showAll[group.id] || query || configuredOnly ? group.items : group.items.slice(0, 24)}

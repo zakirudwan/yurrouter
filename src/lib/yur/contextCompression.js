@@ -45,7 +45,7 @@
 // apa adanya; error apa pun di pemanggil harus ditangkap dan request
 // dilanjutkan tanpa kompresi (lihat hook di src/sse/handlers/chat.js).
 
-import { estimateTokens } from "./native.js";
+import { estimateTokens, liteTextNative } from "./native.js";
 
 export const CONTEXT_COMPRESSION_MODES = ["lite", "dedup", "trim"];
 export const CONTEXT_COMPRESSION_DEFAULT_MODE = "lite";
@@ -148,8 +148,11 @@ function liteSegment(text) {
     .replace(/\n{3,}/g, "\n\n");
 }
 
-/** Lite: hanya segmen di luar fence yang dirapikan. */
+/** Lite: hanya segmen di luar fence yang dirapikan. R3: addon Rust
+ * bila ada (hasil identik, korpus native-r3), fallback JS di bawah. */
 export function liteText(text) {
+  const native = liteTextNative(String(text));
+  if (native !== null) return native;
   return splitFenced(text)
     .map((seg) => (seg.fenced ? seg.text : liteSegment(seg.text)))
     .join("");
