@@ -1,3 +1,14 @@
+## YurRouter 1.6.0
+
+Versi sekarang **1.6.0**: PXPIPE aktif dan terpasang otomatis saat boot, tombol **Restart router** di Settings, dan prompt update CLI otomatis (pilihan skip tetap menyala). Dashboard v2 (Svelte) sudah setara untuk semua menu utama.
+
+Docs ini punya dua lapis:
+
+- **[Preview Dashboard](preview/)** — clone tampilan dashboard asli yang bisa diklik/scroll dengan data contoh aman; klik menu/fitur/pilihan, pengertiannya muncul di bawah preview.
+- **Penjelasan per menu** — halaman terpisah untuk tiap menu sidebar/pengaturan (fungsi + cara pakai langkah demi langkah + contoh), mulai dari [Endpoint & Key](dashboard/endpoint/), [API Keys](dashboard/api-keys/), dan [Combo & Vision Adapter](dashboard/combos/).
+
+---
+
 
 ## Apa itu YurRouter?
 

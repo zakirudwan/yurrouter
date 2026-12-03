@@ -1,5 +1,6 @@
 "use client";
 
+import { translate } from "@/i18n/runtime";
 import { useState, useEffect } from "react";
 import { DndContext, closestCenter, KeyboardSensor, PointerSensor, useSensor, useSensors } from "@dnd-kit/core";
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
@@ -193,7 +194,7 @@ export default function CombosPage() {
       const previewRes = await fetch(`/api/combos/presets?source=${source}`);
       const preview = await previewRes.json();
       if (!previewRes.ok) {
-        alert(preview.error || `Failed to preview ${label}`);
+        alert(preview.error || translate("Failed to preview {}", label));
         return;
       }
 
@@ -202,12 +203,12 @@ export default function CombosPage() {
       const total = (preview.items || []).length;
 
       if (total === 0) {
-        alert(`No ${label} models available to generate.`);
+        alert(translate("No {} models available to generate.", label));
         return;
       }
 
       if (toCreate === 0) {
-        alert(`All ${total} ${label} combos already exist. Nothing to create.`);
+        alert(translate("All {} {} combos already exist. Nothing to create.", total, label));
         return;
       }
 
@@ -226,21 +227,21 @@ export default function CombosPage() {
             });
             const data = await res.json();
             if (!res.ok) {
-              alert(data.error || `Failed to generate ${label}`);
+              alert(data.error || translate("Failed to generate {}", label));
               return;
             }
             await fetchData();
             setConfirmState(null);
           } catch (error) {
             console.log(`Error generating ${label}:`, error);
-            alert(`Failed to generate ${label}`);
+            alert(translate("Failed to generate {}", label));
             setConfirmState((prev) => prev ? { ...prev, loading: false } : null);
           }
         },
       });
     } catch (error) {
       console.log(`Error previewing ${label}:`, error);
-      alert(`Failed to preview ${label}`);
+      alert(translate("Failed to preview {}", label));
     } finally {
       setPresetLoading(null);
     }
@@ -306,7 +307,7 @@ export default function CombosPage() {
         setShowCreateModal(false);
       } else {
         const err = await res.json();
-        alert(err.error || "Failed to create combo");
+        alert(err.error || translate("Failed to create combo"));
       }
     } catch (error) {
       console.log("Error creating combo:", error);
@@ -325,7 +326,7 @@ export default function CombosPage() {
         setEditingCombo(null);
       } else {
         const err = await res.json();
-        alert(err.error || "Failed to update combo");
+        alert(err.error || translate("Failed to update combo"));
       }
     } catch (error) {
       console.log("Error updating combo:", error);
@@ -394,10 +395,10 @@ export default function CombosPage() {
           setCombos((prev) => prev.filter((c) => !ids.includes(c.id)));
           clearSelection();
           setConfirmState(null);
-          if (failed > 0) alert(`Deleted with ${failed} failure${failed === 1 ? "" : "s"}.`);
+          if (failed > 0) alert(translate("Deleted with {} failure{}.", failed, failed === 1 ? "" : "s"));
         } catch (error) {
           console.log("Error bulk deleting combos:", error);
-          alert("Failed to delete selected combos");
+          alert(translate("Failed to delete selected combos"));
           setConfirmState((prev) => prev ? { ...prev, loading: false } : null);
         } finally {
           setBulkBusy(false);
@@ -452,7 +453,7 @@ export default function CombosPage() {
       await persistComboStrategies(updated);
     } catch (error) {
       console.log("Error bulk updating combo strategy:", error);
-      alert("Failed to update strategy for selected combos");
+      alert(translate("Failed to update strategy for selected combos"));
     } finally {
       setBulkBusy(false);
     }

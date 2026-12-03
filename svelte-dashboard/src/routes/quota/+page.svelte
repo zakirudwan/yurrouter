@@ -390,13 +390,13 @@
     }
   }
 
-  // ─── Reset limit Claude/Codex ──────────────────────────────────────
+  // ─── Batas reset Claude/Codex ──────────────────────────────────────
   function askReset(conn) {
     confirmError = "";
     confirm = {
-      title: conn.provider === "claude" ? "Reset limit Claude?" : "Reset limit Codex?",
+      title: conn.provider === "claude" ? "Batas reset Claude?" : "Batas reset Codex?",
       message: `Pakai satu kredit reset untuk "${connLabel(conn)}"? Kredit yang terpakai tidak kembali.`,
-      label: "Reset limit",
+      label: "Batas reset",
       run: async () => {
         if (conn.provider === "claude") {
           await req(
@@ -548,7 +548,7 @@
 <header class="yr-page-head">
   <div>
     <h1 class="yr-title">Kuota</h1>
-    <p class="yr-lede">Sisa kuota per koneksi provider dan kuota free pool per key.</p>
+    <p class="yr-lede">Sisa kuota per koneksi penyedia dan kuota pool gratis per kunci.</p>
   </div>
   <div class="yr-head-actions">
     {#if lastUpdated}
@@ -648,7 +648,7 @@
   <div class="yr-empty">
     <p class="yr-empty-title">Belum ada provider terhubung</p>
     <p>Hubungkan provider dengan OAuth untuk melacak batas kuota dan pemakaian API.</p>
-    <a class="yr-btn primary yr-transition" href="/v2/providers/">Ke Providers</a>
+    <a class="yr-btn primary yr-transition" href="/v2/providers/">Ke Penyedia</a>
   </div>
 {:else if !sorted.length}
   <div class="yr-empty">
@@ -706,7 +706,7 @@
                     Kredit reset ({resetCreditCount(conn)})
                   </button>
                   <button type="button" class="yr-btn ghost small yr-transition" onclick={() => askReset(conn)}>
-                    Reset limit
+                    Batas reset
                   </button>
                 {/if}
                 <button
@@ -758,7 +758,7 @@
                 <button type="button" class="yr-btn primary small yr-transition" disabled={busyId === conn.id || !editName.trim()} onclick={() => saveRename(conn)}>
                   Simpan nama
                 </button>
-                <a class="yr-btn ghost small yr-transition" href="/dashboard/providers">Edit lengkap di dashboard lama</a>
+                <a class="yr-btn ghost small yr-transition" href="/dashboard/providers">Sunting lengkap di dasbor lama</a>
               </div>
             {/if}
 
@@ -846,7 +846,7 @@
   {/if}
 {/if}
 
-<section class="yr-panel" aria-label="Free pool kuota per key">
+<section class="yr-panel" aria-label="Pool gratis kuota per kunci">
   <div class="yr-panel-head">
     <span class="yr-chip"><Icon name="group" size={16} /></span>
     <h2>Free Pool — Kuota per Key</h2>

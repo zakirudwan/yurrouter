@@ -233,11 +233,11 @@
   onMount(load);
 </script>
 
-<svelte:head><title>Free Pool — YurRouter</title></svelte:head>
+<svelte:head><title>Pool Gratis — YurRouter</title></svelte:head>
 
 <header class="yr-page-head">
   <div>
-    <h1 class="yr-title">Free Pool</h1>
+    <h1 class="yr-title">Pool Gratis</h1>
     <p class="yr-lede">
       Kumpulan provider gratis sebagai satu pool — combo <code>auto/free</code>. Seed dari snapshot
       FreeLLMAPI (gratis, terverifikasi), diperbarui dari <code>/v1/models</code> tiap provider.
@@ -299,7 +299,7 @@
         <code>"model": "auto/free"</code> — tidak perlu menyebut nama model gratis satu per satu.
       </li>
       <li>
-        <strong>Lewat dashboard Chat:</strong> pilih model <code>auto/free</code> di pemilih model
+        <strong>Lewat dasbor Obrolan:</strong> pilih model <code>auto/free</code> di pemilih model
         (ada di bagian Combos).
       </li>
       <li>
@@ -310,7 +310,7 @@
     </ol>
     <p class="yr-panel-desc">
       Tiap model punya batas gratisnya sendiri (kolom RPM/RPD/TPM/TPD di tabel) dan kuota dihitung
-      per akun provider — lihat bagian "Free Pool — Kuota per Key" di bawah. Katalog diperbarui dari
+      per akun provider — lihat bagian "Pool Gratis — Kuota per Kunci" di bawah. Katalog diperbarui dari
       snapshot FreeLLMAPI (harian) + cek live tiap provider (6 jam sekali, tombol di kartu Feed katalog).
     </p>
     <div class="yr-form-actions">
@@ -385,14 +385,14 @@
     </p>
   </section>
 
-  <section class="yr-panel" aria-label="Free Pool kuota per key">
+  <section class="yr-panel" aria-label="Pool gratis kuota per kunci">
     <div class="yr-panel-head">
       <span class="yr-chip" style="background:var(--yr-menu-freepool-soft);color:var(--yr-menu-freepool)">
         <Icon name="data_usage" size={16} />
       </span>
-      <h2>Free Pool — Kuota per Key</h2>
+      <h2>Pool Gratis — Kuota per Kunci</h2>
     </div>
-    <p class="yr-panel-desc">Combo auto/free · kuota dihitung per akun provider, bukan per model.</p>
+    <p class="yr-panel-desc">Combo auto/free · kuota dihitung per akun penyedia, bukan per model.</p>
     {#if quotaError}
       <p class="yr-panel-desc" role="alert">
         {quotaError}

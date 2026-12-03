@@ -1,5 +1,6 @@
 "use client";
 
+import { translate } from "@/i18n/runtime";
 import { useState } from "react";
 import PropTypes from "prop-types";
 import { Button } from "@/shared/components";
@@ -107,7 +108,7 @@ export default function CompatibleModelsSection({ providerStorageAlias, provider
     if (!newModel.trim() || adding) return;
     const modelId = newModel.trim();
     if (allModels.some((model) => model.id === modelId)) {
-      alert("Model already exists for this provider.");
+      alert(translate("Model already exists for this provider."));
       return;
     }
 
@@ -132,12 +133,12 @@ export default function CompatibleModelsSection({ providerStorageAlias, provider
       const res = await fetch(`/api/providers/${activeConnection.id}/models`);
       const data = await res.json();
       if (!res.ok) {
-        alert(data.error || "Failed to import models");
+        alert(data.error || translate("Failed to import models"));
         return;
       }
       const models = data.models || [];
       if (models.length === 0) {
-        alert("No models returned from /models.");
+        alert(translate("No models returned from /models."));
         return;
       }
       let importedCount = 0;
@@ -149,7 +150,7 @@ export default function CompatibleModelsSection({ providerStorageAlias, provider
         importedCount += 1;
       }
       if (importedCount === 0) {
-        alert("No new models were added.");
+        alert(translate("No new models were added."));
       }
     } catch (error) {
       console.log("Error importing models:", error);

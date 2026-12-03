@@ -10,7 +10,7 @@ import {
   Tooltip,
   ResponsiveContainer,
 } from "recharts";
-import { Card, Button } from "@/shared/components";
+import { Card, Button, Input, Toggle } from "@/shared/components";
 
 const fmtTokens = (n) => {
   if (n >= 1000000) return `${(n / 1000000).toFixed(2)}M`;
@@ -65,6 +65,13 @@ export default function PxpipeClient() {
   const [logs, setLogs] = useState(null);
   const [windowId, setWindowId] = useState("last7d");
   const [loading, setLoading] = useState(true);
+  // Pengelolaan PXPIPE (toggle/install/start/stop/restart/minChars)
+  // tinggal di halaman sidebar ini — dulu dobel di Token Saver.
+  const [pxpipeEnabled, setPxpipeEnabled] = useState(true);
+  const [pxpipeAutoInstall, setPxpipeAutoInstall] = useState(true);
+  const [pxpipeMinChars, setPxpipeMinChars] = useState(25000);
+  const [actionLoading, setActionLoading] = useState(false);
+  const [actionError, setActionError] = useState("");
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -74,7 +81,11 @@ export default function PxpipeClient() {
         fetch("/api/pxpipe/stats"),
         fetch("/api/pxpipe/logs?limit=50"),
       ]);
-      setStatus(await statusRes.json());
+      const statusData = await statusRes.json();
+      setStatus(statusData);
+      setPxpipeEnabled(!!statusData.enabled);
+      setPxpipeAutoInstall(statusData.autoInstall !== false);
+      if (typeof statusData.minChars === "number") setPxpipeMinChars(statusData.minChars);
       setStats(await statsRes.json());
       setLogs(await logsRes.json());
       const healthRes = await fetch("/api/pxpipe/health", { method: "POST" });
@@ -89,6 +100,49 @@ export default function PxpipeClient() {
   useEffect(() => {
     refresh();
   }, [refresh]);
+
+  const patchSetting = async (patch) => {
+    await fetch("/api/settings", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    });
+  };
+
+  const pxpipeAction = async (endpoint) => {
+    setActionError("");
+    setActionLoading(true);
+    try {
+      const res = await fetch(`/api/pxpipe/${endpoint}`, { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `PXPIPE ${endpoint} failed`);
+      await refresh();
+    } catch (e) {
+      setActionError(e.message);
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handlePxpipeEnabled = async (value) => {
+    setPxpipeEnabled(value);
+    await patchSetting({ pxpipeEnabled: value });
+    // Menyalakan toggle = aktifkan beneran: start memasang (bila
+    // pxpipeAutoInstall) + memuat modul. Mematikan = stop + nonaktifkan
+    // pipeline supaya request berikutnya tidak memuat ulang diam-diam.
+    await pxpipeAction(value ? "start" : "stop");
+  };
+
+  const handlePxpipeAutoInstall = async (value) => {
+    setPxpipeAutoInstall(value);
+    await patchSetting({ pxpipeAutoInstall: value });
+  };
+
+  const handlePxpipeMinCharsBlur = () => {
+    const next = Math.max(0, Number(pxpipeMinChars) || 25000);
+    setPxpipeMinChars(next);
+    patchSetting({ pxpipeMinChars: next });
+  };
 
   const w = stats?.windows?.[windowId];
   const statusLabel = !status
@@ -112,7 +166,7 @@ export default function PxpipeClient() {
         </h2>
         <div className="flex items-center gap-2">
           <a href="/dashboard/token-saver" className="text-xs text-primary underline hover:opacity-80">
-            Token Saver settings
+            Token Saver
           </a>
           <Button size="sm" variant="ghost" onClick={refresh} disabled={loading}>
             {loading ? "Refreshing…" : "Refresh"}
@@ -133,6 +187,130 @@ export default function PxpipeClient() {
         <SummaryCard label="Compressed" value={w ? w.compressed.toLocaleString() : "—"} tone="text-success" />
         <SummaryCard label="Bypassed" value={w ? w.bypassed.toLocaleString() : "—"} />
       </div>
+
+      <Card className="p-4">
+        <h3 className="font-medium mb-1">Kelola PXPIPE</h3>
+        <p className="text-sm text-text-muted mb-4">
+          Compress prompts using multimodal encoding. Runs in-process — no
+          extra server or environment variables required. Transforms large
+          textual context into optimized images before sending to the LLM.
+          On by default — the pxpipe-proxy package auto-installs on boot and
+          only large Claude-format prompts are compressed (fail-open
+          otherwise).{" "}
+          <a
+            href="https://github.com/teamchong/pxpipe"
+            target="_blank"
+            rel="noreferrer"
+            className="text-primary underline hover:opacity-80"
+          >
+            (PXPIPE)
+          </a>
+        </p>
+        <div className="flex items-center justify-between gap-4 flex-wrap">
+          <div className="min-w-0 flex-1">
+            <p className="font-medium">Compress prompts as images</p>
+            <p className="text-sm text-text-muted mt-1">
+              Status: {statusLabel}
+              {status?.version ? ` · v${status.version}` : ""}
+            </p>
+          </div>
+          <Toggle
+            checked={pxpipeEnabled}
+            disabled={actionLoading}
+            onChange={() => handlePxpipeEnabled(!pxpipeEnabled)}
+          />
+        </div>
+        <div className="flex items-center justify-between gap-4 flex-wrap mt-4">
+          <div className="min-w-0 flex-1">
+            <p className="font-medium">Pasang otomatis saat boot</p>
+            <p className="text-sm text-text-muted mt-1">
+              Bila PXPIPE belum terpasang, paketnya dipasang otomatis saat
+              server menyala.
+            </p>
+          </div>
+          <Toggle
+            checked={pxpipeAutoInstall}
+            disabled={actionLoading}
+            onChange={() => handlePxpipeAutoInstall(!pxpipeAutoInstall)}
+          />
+        </div>
+        {health?.checks?.length > 0 && (
+          <div className="flex flex-col gap-1 rounded border border-border p-3 mt-4">
+            <p className="text-sm font-medium mb-1">Health check</p>
+            {health.checks.map((check) => (
+              <div key={check.id} className="flex items-center justify-between text-xs">
+                <span className={check.ok ? "text-success" : "text-warning"}>
+                  {check.ok ? "●" : "○"} {check.label}
+                </span>
+                {check.detail && (
+                  <span className="text-text-muted font-mono truncate max-w-[50%]">{check.detail}</span>
+                )}
+              </div>
+            ))}
+            {health.error && (
+              <p className="text-xs text-warning mt-1">{health.error}</p>
+            )}
+          </div>
+        )}
+        {!status?.installed ? (
+          <div className="flex flex-col gap-2 mt-4">
+            <p className="text-sm text-warning">PXPIPE is not installed.</p>
+            <Button
+              onClick={() => pxpipeAction("install")}
+              fullWidth
+              disabled={actionLoading || status?.installing}
+            >
+              {actionLoading || status?.installing ? "Installing…" : "Install"}
+            </Button>
+            <p className="text-xs text-text-muted">
+              Installs the npm package <code className="font-mono">pxpipe-proxy</code> into
+              the YurRouter data directory. May take a few minutes.
+            </p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 gap-2 mt-4">
+            {status?.running ? (
+              <>
+                <Button onClick={() => pxpipeAction("restart")} variant="ghost" disabled={actionLoading}>
+                  Restart
+                </Button>
+                <Button onClick={() => pxpipeAction("stop")} variant="ghost" disabled={actionLoading}>
+                  Stop
+                </Button>
+              </>
+            ) : (
+              <Button onClick={() => pxpipeAction("start")} disabled={actionLoading}>
+                {actionLoading ? "Starting…" : "Start"}
+              </Button>
+            )}
+            <Button onClick={() => pxpipeAction("install")} variant="ghost" disabled={actionLoading}>
+              Repair
+            </Button>
+            <a
+              href="#logs"
+              className="col-span-2 rounded border border-border px-4 py-2 text-center text-sm hover:bg-surface-2"
+            >
+              Open Logs
+            </a>
+          </div>
+        )}
+        <div className="flex flex-col gap-1 mt-4">
+          <p className="text-sm font-medium">Minimum prompt size (chars)</p>
+          <Input
+            value={String(pxpipeMinChars)}
+            onChange={(e) => setPxpipeMinChars(e.target.value)}
+            onBlur={handlePxpipeMinCharsBlur}
+            placeholder="25000"
+            className="font-mono text-sm"
+          />
+          <p className="text-xs text-text-muted">
+            Requests smaller than this bypass PXPIPE and are sent as-is.
+          </p>
+        </div>
+        {actionError && (
+          <p className="text-sm text-warning mt-3">{actionError}</p>
+        )}
+      </Card>
 
       <Card className="p-4">
         <div className="flex items-center justify-between flex-wrap gap-3 mb-4">
@@ -199,7 +377,7 @@ export default function PxpipeClient() {
           </ResponsiveContainer>
         ) : (
           <div className="h-32 flex items-center justify-center text-text-muted text-sm">
-            No savings recorded yet — PXPIPE is on by default; route a large Claude-format request (or check the toggle in Token Saver).
+            No savings recorded yet — PXPIPE is on by default; route a large Claude-format request (or check the toggle above).
           </div>
         )}
       </Card>

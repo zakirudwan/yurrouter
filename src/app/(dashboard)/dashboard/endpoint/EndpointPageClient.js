@@ -1047,7 +1047,8 @@ export default function APIPageClient({ machineId }) {
         </div>
 
         {/* Fairshare: batas token per API key (mode/batas global,
-            settings.fairshare) — sama dengan kartu pipeline di Routing. */}
+            settings.fairshare) — rumah tunggalnya di sini (Endpoint &
+            Key); kartu pipeline Routing hanya menaut ke sini. */}
         <div className="mb-4 border-b border-border pb-4">
           <FairshareSettingsSection />
         </div>

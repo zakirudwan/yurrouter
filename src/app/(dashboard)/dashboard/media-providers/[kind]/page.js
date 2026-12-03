@@ -1,5 +1,6 @@
 "use client";
 
+import { translate } from "@/i18n/runtime";
 import { useParams, notFound, useRouter } from "next/navigation";
 import Link from "next/link";
 import { useEffect, useState } from "react";
@@ -223,7 +224,7 @@ export default function MediaProviderKindPage() {
       router.push(`/dashboard/media-providers/combo/${created.id}`);
     } else {
       const err = await res.json();
-      alert(err.error || "Failed to create combo");
+      alert(err.error || translate("Failed to create combo"));
     }
   };
 

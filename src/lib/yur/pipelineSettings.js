@@ -15,6 +15,13 @@
 //   }
 //   settings.fairshare = { mode: "shadow"|"enforce",
 //                          limitTokensPerWindow: number|null }
+//   settings.persona = { presets, globalExcludes,
+//                        bindings: { combo: {[namaCombo]: {enabled, presetId}},
+//                                    provider: {[providerId]: {...}},
+//                                    model: {["provider/model"]: {...}} } }
+//     (persona scoped per model/provider/combo, prioritas
+//      combo > provider > model — lihat resolveScopedPersona di
+//      persona.js; diatur dari kartu Persona di Pengaturan/Profile)
 //
 // Modul ini TIDAK menyalakan apa pun: flag env (featureFlags.js) tetap
 // gerbang utama dan default OFF. Config di sini hanya opt-in per combo
@@ -26,7 +33,13 @@
 // entri combo (fallbackStrategy, contextCompression, dll.) tidak disentuh.
 
 import { parseJsonSchema } from "./guardrails.js";
-import { normalizePersonaPreset } from "./persona.js";
+import {
+  PERSONA_SCOPES,
+  normalizePersonaPreset,
+  normalizePersonaRules,
+} from "./persona.js";
+
+export { PERSONA_SCOPES };
 
 // Cerminan STYLE_DIRECTIVES di rtk.js (label saja; teks directive tetap
 // milik rtk.js — modul ini tidak mengimpor rtk.js yang membawa JSON filter).
@@ -198,6 +211,75 @@ export function normalizeFairshare(raw) {
   };
 }
 
+/** Bentuk kosong settings.persona (default + hasil "hapus semua"). */
+export function emptyPersonaSettings() {
+  return {
+    presets: [],
+    bindings: { combo: {}, provider: {}, model: {} },
+    globalExcludes: [],
+  };
+}
+
+function normalizePersonaBindings(raw) {
+  const bindings = { combo: {}, provider: {}, model: {} };
+  if (!isPlainObject(raw)) return bindings;
+  for (const scope of PERSONA_SCOPES) {
+    const map = raw[scope];
+    if (!isPlainObject(map)) continue;
+    for (const [rawKey, rawBinding] of Object.entries(map).slice(0, 200)) {
+      const key = String(rawKey || "").trim().slice(0, 256);
+      if (!key || !isPlainObject(rawBinding)) continue;
+      bindings[scope][key] = {
+        enabled: rawBinding.enabled !== false,
+        presetId: String(rawBinding.presetId || "default").trim().slice(0, 128) || "default",
+      };
+    }
+  }
+  return bindings;
+}
+
+/**
+ * Normalisasi settings.persona (persona scoped). Whitelist + idempoten
+ * seperti normalisasi lain di modul ini: preset tanpa prompt dibuang,
+ * id preset duplikat yang pertama menang, binding hanya scope
+ * combo/provider/model dengan {enabled, presetId}. Binding yang
+ * menunjuk preset tak dikenal DIPERTAHANKAN (preset bisa ditambah
+ * belakangan; resolusi memperlakukannya sebagai tidak ada persona).
+ * Nilai kosong/null = persona scoped dimatikan (bentuk kosong).
+ */
+export function normalizePersonaSettings(raw) {
+  if (raw === undefined || raw === null) {
+    return { value: emptyPersonaSettings(), error: null };
+  }
+  if (!isPlainObject(raw)) return { value: null, error: "persona harus object" };
+  const seen = new Set();
+  const presets = (Array.isArray(raw.presets) ? raw.presets : [])
+    .map(normalizePersonaPreset)
+    .filter((preset) => {
+      if (!preset || seen.has(preset.id)) return false;
+      seen.add(preset.id);
+      return true;
+    })
+    .slice(0, 50);
+  return {
+    value: {
+      presets,
+      bindings: normalizePersonaBindings(raw.bindings),
+      globalExcludes: normalizePersonaRules(raw.globalExcludes).slice(0, 100),
+    },
+    error: null,
+  };
+}
+
+/** Ada binding scoped apa pun? (syarat persona scoped dianggap aktif) */
+export function personaSettingsHasBindings(persona) {
+  const bindings = persona?.bindings;
+  if (!isPlainObject(bindings)) return false;
+  return PERSONA_SCOPES.some(
+    (scope) => isPlainObject(bindings[scope]) && Object.keys(bindings[scope]).length > 0,
+  );
+}
+
 /**
  * Pasang pipeline hasil normalisasi ke peta comboStrategies tanpa
  * menyentuh field lain entri combo itu / combo lain. Pipeline null =
@@ -311,4 +393,88 @@ export function pipelineFromForm(form) {
   }
   if (f.promptCacheEnabled) raw.promptCache = { enabled: true };
   return normalizePipeline(raw);
+}
+
+// ─── Bentuk form Persona scoped (kartu Pengaturan legacy + Svelte) ───
+// Form memakai baris array supaya UI bisa tambah/hapus baris:
+//   { presets: [{id, name, prompt, keywords, excludes, kind, order}],
+//     bindings: { combo: [{key, presetId, enabled}], provider: [...],
+//                 model: [...] },
+//     globalExcludes }
+// keywords/excludes/kind/order/globalExcludes tidak diedit UI kartu;
+// dipertahankan apa adanya supaya config dari API tidak hilang.
+
+export function personaFormFromSettings(persona) {
+  const { value } = normalizePersonaSettings(persona);
+  const rows = (scope) => Object.entries(value.bindings[scope])
+    .map(([key, binding]) => ({ key, presetId: binding.presetId, enabled: binding.enabled }));
+  return {
+    presets: value.presets.map((preset) => ({ ...preset })),
+    bindings: { combo: rows("combo"), provider: rows("provider"), model: rows("model") },
+    globalExcludes: value.globalExcludes,
+  };
+}
+
+/**
+ * Form -> { value, error } sama seperti normalizePersonaSettings, tapi
+ * kesalahan isian manusia ditolak dengan pesan (bukan dibuang diam-diam):
+ * preset tanpa prompt, id preset duplikat, binding tanpa kunci, kunci
+ * duplikat dalam satu scope, binding ke preset yang tidak ada.
+ * Baris yang benar-benar kosong dilewati. Id preset kosong dibuat dari
+ * nama (slug) atau "preset-N".
+ */
+export function personaSettingsFromForm(form) {
+  const f = isPlainObject(form) ? form : {};
+  const presets = [];
+  const seenIds = new Set();
+  const presetRows = Array.isArray(f.presets) ? f.presets : [];
+  for (let i = 0; i < presetRows.length; i += 1) {
+    const row = isPlainObject(presetRows[i]) ? presetRows[i] : {};
+    const name = String(row.name || "").trim();
+    const prompt = String(row.prompt || "").trim();
+    let id = String(row.id || "").trim();
+    if (!name && !prompt && !id) continue; // baris kosong
+    if (!prompt) {
+      return { value: null, error: `Preset persona "${name || id || i + 1}" belum ada prompt-nya.` };
+    }
+    if (!id) {
+      id = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "")
+        || `preset-${i + 1}`;
+    }
+    if (seenIds.has(id)) {
+      return { value: null, error: `Id preset persona "${id}" dipakai dua kali.` };
+    }
+    seenIds.add(id);
+    presets.push({ ...row, id, name: name || id, prompt });
+  }
+
+  const bindings = { combo: {}, provider: {}, model: {} };
+  for (const scope of PERSONA_SCOPES) {
+    const rows = Array.isArray(f.bindings?.[scope]) ? f.bindings[scope] : [];
+    for (const row of rows) {
+      const r = isPlainObject(row) ? row : {};
+      const key = String(r.key || "").trim();
+      const presetId = String(r.presetId || "").trim();
+      if (!key && !presetId) continue; // baris kosong
+      if (!key) {
+        return { value: null, error: `Binding persona ${scope}: kunci (nama ${scope}) belum diisi.` };
+      }
+      if (bindings[scope][key]) {
+        return { value: null, error: `Binding persona ${scope} "${key}" dipakai dua kali.` };
+      }
+      if (!seenIds.has(presetId)) {
+        return {
+          value: null,
+          error: `Binding persona ${scope} "${key}" menunjuk preset "${presetId || "(kosong)"}" yang tidak ada.`,
+        };
+      }
+      bindings[scope][key] = { enabled: r.enabled !== false, presetId };
+    }
+  }
+
+  return normalizePersonaSettings({
+    presets,
+    bindings,
+    globalExcludes: Array.isArray(f.globalExcludes) ? f.globalExcludes : [],
+  });
 }

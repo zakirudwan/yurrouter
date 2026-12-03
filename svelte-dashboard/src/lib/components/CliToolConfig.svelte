@@ -1095,7 +1095,7 @@
           <input
             class="yr-input" type="password" placeholder="sk-…" autocomplete="off"
             value={keyCustomMode ? keyCustomInput : form.apiKey}
-            oninput={onCustomKeyInput} aria-label="API key kustom"
+            oninput={onCustomKeyInput} aria-label="Kunci API kustom"
           />
         {/if}
       {/if}
@@ -1183,7 +1183,7 @@
       </div>
     {/if}
     <div class="yr-field">
-      <label for="cli-model">Model default</label>
+      <label for="cli-model">Model bawaan</label>
       <input
         id="cli-model" class="yr-input" type="text" placeholder="provider/model-id"
         list="cli-model-suggestions" bind:value={form.model}
@@ -1210,7 +1210,7 @@
         <div class="yr-field">
           <label for="cli-hermes-{role.id}">{role.label}</label>
           <input
-            id="cli-hermes-{role.id}" class="yr-input" type="text" placeholder="warisi default"
+            id="cli-hermes-{role.id}" class="yr-input" type="text" placeholder="warisi bawaan"
             list="cli-model-suggestions" value={form.roleModels[role.id] || ""}
             oninput={(e) => (form = { ...form, roleModels: { ...form.roleModels, [role.id]: e.currentTarget.value } })}
           />
@@ -1267,7 +1267,7 @@
                 {/each}
               </select>
               <select
-                class="yr-select compact" title="Token output maks" value={caps.maxTokens}
+                class="yr-select compact" title="Token keluaran maks" value={caps.maxTokens}
                 onchange={(e) => setPiCap(modelId, "maxTokens", e.currentTarget.value)}
               >
                 {#each capOptions(PI_MAX_TOKENS, caps.maxTokens) as n (n)}
@@ -1275,7 +1275,7 @@
                 {/each}
               </select>
               <select
-                class="yr-select compact" title="Input model" value={piInputHasImage(caps) ? "text+image" : "text"}
+                class="yr-select compact" title="Masukan model" value={piInputHasImage(caps) ? "text+image" : "text"}
                 onchange={(e) => setPiInput(modelId, e.currentTarget.value)}
               >
                 <option value="text">Teks</option>
@@ -1613,7 +1613,7 @@
           <label for="cli-agent-{agent.id}">Agent {agent.name || agent.id}</label>
           <input
             id="cli-agent-{agent.id}" class="yr-input" type="text"
-            placeholder="default ({form.model || 'provider/model-id'})"
+            placeholder="bawaan ({form.model || 'provider/model-id'})"
             list="cli-model-suggestions" value={form.agentModels[agent.id] || ""}
             oninput={(e) => (form = { ...form, agentModels: { ...form.agentModels, [agent.id]: e.currentTarget.value } })}
           />
@@ -1788,7 +1788,7 @@
                   {#if comboEditIndex === i}
                     <input
                       class="yr-input combo-edit-input" type="text" bind:value={comboEditDraft}
-                      aria-label="Edit model {i + 1}"
+                      aria-label="Sunting model {i + 1}"
                       onblur={commitComboEdit}
                       onkeydown={(e) => {
                         if (e.key === "Enter") commitComboEdit();

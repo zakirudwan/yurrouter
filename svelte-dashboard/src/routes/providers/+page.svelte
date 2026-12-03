@@ -46,11 +46,11 @@
   onMount(load);
 </script>
 
-<svelte:head><title>Providers — YurRouter</title></svelte:head>
+<svelte:head><title>Penyedia — YurRouter</title></svelte:head>
 
 <header class="yr-page-head">
   <div>
-    <h1 class="yr-title">Providers</h1>
+    <h1 class="yr-title">Penyedia</h1>
     <p class="yr-lede">
       Provider yang bisa di-routing YurRouter. Buka satu provider untuk melihat koneksinya
       dan menambah kunci API.
@@ -87,7 +87,7 @@
     </div>
   {/if}
 
-  <section class="yr-panel" aria-label="Ringkasan provider">
+  <section class="yr-panel" aria-label="Ringkasan penyedia">
     <div class="yr-stat-grid" style="margin-top:0">
       <div class="yr-stat">
         <div class="yr-stat-value">{summary.configured}</div>
@@ -103,7 +103,7 @@
       </div>
       <div class="yr-stat">
         <div class="yr-stat-value">{summary.catalogTotal}</div>
-        <div class="yr-stat-label">provider di katalog</div>
+        <div class="yr-stat-label">penyedia di katalog</div>
       </div>
     </div>
     <div class="yr-form-grid">

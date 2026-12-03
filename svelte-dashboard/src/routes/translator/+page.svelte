@@ -213,11 +213,11 @@
   };
 </script>
 
-<svelte:head><title>Translator — YurRouter</title></svelte:head>
+<svelte:head><title>Penerjemah — YurRouter</title></svelte:head>
 
 <header class="yr-page-head">
   <div>
-    <h1 class="yr-title">Translator Debug</h1>
+    <h1 class="yr-title">Debug Penerjemah</h1>
     <p class="yr-lede">Putar ulang alur request — cocok dengan berkas log translator.</p>
   </div>
   {#if meta}

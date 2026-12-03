@@ -34,7 +34,7 @@ export default function DocsHeader({ lang = DEFAULT_LANG }) {
           </button>
 
           {/* Logo */}
-          <Link href={`/${lang}`} className="flex items-center gap-2 font-bold text-2xl text-black hover:opacity-80 transition-opacity">
+          <Link href={`/${lang}`} className="flex items-center gap-2 font-bold text-xl sm:text-2xl whitespace-nowrap text-black hover:opacity-80 transition-opacity">
             <YLogo className="h-7 w-7 shrink-0" />
             <span>{DOCS_CONFIG.logo} <span className="text-[#2F6BFF]">Docs</span></span>
           </Link>

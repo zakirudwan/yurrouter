@@ -11,13 +11,18 @@
   // ekspor/impor database plaintext ada di ProfileSsoAlertDb (port
   // legacy); bahasa (cookie locale + POST /api/locale, sistem yang
   // sama dengan LanguageSwitcher legacy) ada di halaman ini.
-  // Pengaturan dasar (fallback/proxy/API key) ada di /v2/settings/.
+  // Pengaturan dasar (strategi akun/combo + proxy keluar, dulu halaman
+  // /v2/settings/ terpisah) digabung ke halaman ini — sidebar Settings
+  // memang menunjuk ke Profil, jadi tidak ada dua rumah. Wajib API key
+  // rumahnya Endpoint & Key; di sini hanya tautan. /v2/settings/
+  // sekarang redirect ke sini (kompatibilitas bookmark).
   import { onMount } from "svelte";
   import "../../lib/page.css";
   import Icon from "../../lib/components/Icon.svelte";
   import ConfirmDialog from "../../lib/components/ConfirmDialog.svelte";
   import ProfileSsoAlertDb from "../../lib/components/ProfileSsoAlertDb.svelte";
-  import { fetchSettings, fetchVersion, logout, patchSettings } from "../../lib/api.js";
+  import PersonaSettingsPanel from "../../lib/components/PersonaSettingsPanel.svelte";
+  import { fetchSettings, fetchVersion, logout, patchSettings, testOutboundProxy } from "../../lib/api.js";
   import { fmtNum, fmtTime } from "../../lib/format.js";
   import {
     FEATURE_FLAGS,
@@ -51,6 +56,8 @@
   let passStatus = $state(null); // { ok, message }
   let piiPatterns = $state("");
   let webhookForm = $state({ url: "", secret: "" });
+  let proxyForm = $state({ outboundProxyUrl: "", outboundNoProxy: "" });
+  let proxyStatus = $state(null); // { ok, message }
   let webhookStatus = $state(null);
 
   let security = $state(null);
@@ -165,6 +172,43 @@
     settings = { ...settings, ...data };
     piiPatterns = (settings.piiMaskingCustomPatterns || []).join("\n");
     webhookForm = { url: settings.webhookUrl || "", secret: "" };
+    proxyForm = {
+      outboundProxyUrl: settings.outboundProxyUrl || "",
+      outboundNoProxy: settings.outboundNoProxy || "",
+    };
+  }
+
+  async function saveProxy(event) {
+    event.preventDefault();
+    proxyStatus = null;
+    const ok = await patch(
+      { outboundProxyUrl: proxyForm.outboundProxyUrl, outboundNoProxy: proxyForm.outboundNoProxy },
+      "proxy"
+    );
+    proxyStatus = ok
+      ? { ok: true, message: "Proxy keluar diterapkan." }
+      : { ok: false, message: error || "Gagal menyimpan proxy." };
+    if (ok) error = "";
+  }
+
+  async function testProxy() {
+    const proxyUrl = proxyForm.outboundProxyUrl.trim();
+    if (!proxyUrl) {
+      proxyStatus = { ok: false, message: "Isi alamat proxy dulu untuk mengujinya." };
+      return;
+    }
+    busy = "proxy-test";
+    proxyStatus = null;
+    try {
+      const data = await testOutboundProxy(proxyUrl);
+      proxyStatus = data?.ok
+        ? { ok: true, message: `Proxy OK (HTTP ${data.status}) dalam ${data.elapsedMs} ms.` }
+        : { ok: false, message: data?.error || "Uji proxy gagal." };
+    } catch (e) {
+      proxyStatus = { ok: false, message: e.message || "Uji proxy gagal." };
+    } finally {
+      busy = "";
+    }
   }
 
   async function load() {
@@ -540,12 +584,11 @@
   <div>
     <h1 class="yr-title">Profil</h1>
     <p class="yr-lede">
-      Keamanan akun dan pengaturan lanjutan YurRouter, termasuk SSO, target alert, dan
-      ekspor/impor database, dan bahasa. Pengaturan dasar ada di Settings v2.
+      Keamanan akun, pengaturan dasar (strategi akun/combo, proxy keluar), dan pengaturan
+      lanjutan YurRouter, termasuk SSO, target alert, ekspor/impor database, dan bahasa.
     </p>
   </div>
   <div class="yr-head-actions">
-    <a class="yr-btn ghost yr-transition" href="/v2/settings/">Settings dasar</a>
     <a class="yr-btn ghost yr-transition" href="/dashboard/profile">Dashboard lama</a>
   </div>
 </header>
@@ -598,7 +641,7 @@
       </div>
       <div class="yr-row">
         <dt>Wajib login</dt>
-        <dd>{settings.requireLogin === true ? "Ya" : "Tidak"}</dd>
+        <dd>{settings.requireLogin !== false ? "Ya" : "Tidak"}</dd>
       </div>
       <div class="yr-row">
         <dt>Kata sandi khusus</dt>
@@ -624,7 +667,7 @@
     {/if}
   </section>
 
-  <section class="yr-panel" aria-label="Keamanan akun">
+  <section class="yr-panel" id="keamanan-akun" aria-label="Keamanan akun">
     <div class="yr-panel-head">
       <span class="yr-chip" style="background:var(--yr-menu-settings-soft);color:var(--yr-menu-settings)">
         <Icon name="lock" size={16} />
@@ -635,14 +678,15 @@
       <div class="yr-toggle-text">
         <div class="yr-toggle-title">Wajib login</div>
         <div class="yr-toggle-desc">
-          Bila nyala, dashboard butuh kata sandi. Bila mati, dashboard bisa dibuka tanpa masuk.
+          Dashboard hanya bisa dibuka setelah masuk. Matikan hanya bila server ini tidak
+          terjangkau jaringan lain — bila mati, dashboard bisa dibuka tanpa masuk.
         </div>
       </div>
       <button
         type="button" class="yr-switch" role="switch"
-        aria-checked={settings.requireLogin === true} aria-label="Wajib login"
+        aria-checked={settings.requireLogin !== false} aria-label="Wajib login"
         disabled={busy !== ""}
-        onclick={() => patch({ requireLogin: settings.requireLogin !== true }, "requireLogin")}
+        onclick={() => patch({ requireLogin: settings.requireLogin === false }, "requireLogin")}
       ></button>
     </div>
     <div class="yr-toggle-row">
@@ -679,7 +723,18 @@
         </button>
       </div>
     {/if}
-    {#if settings.requireLogin === true}
+    <div class="yr-toggle-row">
+      <div class="yr-toggle-text">
+        <div class="yr-toggle-title">Wajib API key</div>
+        <div class="yr-toggle-desc">
+          {settings.requireApiKey === true ? "Wajib API key menyala." : "Wajib API key mati."}
+          Request ke /v1 harus membawa API key YurRouter — saklarnya di Endpoint &amp; Key,
+          satu tempat saja.
+        </div>
+      </div>
+      <a class="yr-btn ghost small yr-transition" href="/v2/endpoint/">Buka Endpoint &amp; Key</a>
+    </div>
+    {#if settings.requireLogin !== false}
       <form onsubmit={changePassword}>
         <div class="yr-form-grid">
           {#if settings.hasPassword}
@@ -720,6 +775,152 @@
         </div>
       </form>
     {/if}
+  </section>
+
+  <section class="yr-panel" aria-label="Strategi routing akun">
+    <div class="yr-panel-head">
+      <span class="yr-chip" style="background:var(--yr-menu-settings-soft);color:var(--yr-menu-settings)">
+        <Icon name="route" size={16} />
+      </span>
+      <h2>Strategi akun &amp; combo</h2>
+    </div>
+    <div class="yr-form-grid">
+      <div class="yr-field">
+        <label for="fallback-strategy">Strategi fallback akun</label>
+        <select
+          id="fallback-strategy"
+          class="yr-select"
+          value={settings.fallbackStrategy || "fill-first"}
+          disabled={busy !== ""}
+          onchange={(e) => patch({ fallbackStrategy: e.currentTarget.value }, "fallbackStrategy")}
+        >
+          <option value="fill-first">Isi dulu (urut prioritas)</option>
+          <option value="round-robin">Round robin</option>
+        </select>
+        <span class="yr-hint">Cara memilih akun provider untuk request berikutnya.</span>
+      </div>
+      {#if settings.fallbackStrategy === "round-robin"}
+        <div class="yr-field">
+          <label for="sticky-limit">Panggilan per akun (sticky)</label>
+          <input
+            id="sticky-limit"
+            class="yr-input"
+            type="number"
+            min="1"
+            value={settings.stickyRoundRobinLimit || 3}
+            disabled={busy !== ""}
+            onchange={(e) => {
+              const n = parseInt(e.currentTarget.value, 10);
+              if (Number.isFinite(n) && n >= 1) patch({ stickyRoundRobinLimit: n }, "stickyRoundRobinLimit");
+            }}
+          />
+        </div>
+      {/if}
+    </div>
+    <div class="yr-toggle-row">
+      <div class="yr-toggle-text">
+        <div class="yr-toggle-title">Combo round robin</div>
+        <div class="yr-toggle-desc">
+          Anggota combo dipakai bergiliran, bukan selalu dari yang pertama.
+        </div>
+      </div>
+      <button
+        type="button"
+        class="yr-switch"
+        role="switch"
+        aria-checked={settings.comboStrategy === "round-robin"}
+        aria-label="Combo round robin"
+        disabled={busy !== ""}
+        onclick={() =>
+          patch(
+            { comboStrategy: settings.comboStrategy === "round-robin" ? "fallback" : "round-robin" },
+            "comboStrategy"
+          )}
+      ></button>
+    </div>
+    {#if settings.comboStrategy === "round-robin"}
+      <div class="yr-form-grid">
+        <div class="yr-field">
+          <label for="combo-sticky-limit">Panggilan per anggota combo (sticky)</label>
+          <input
+            id="combo-sticky-limit"
+            class="yr-input"
+            type="number"
+            min="1"
+            value={settings.comboStickyRoundRobinLimit || 3}
+            disabled={busy !== ""}
+            onchange={(e) => {
+              const n = parseInt(e.currentTarget.value, 10);
+              if (Number.isFinite(n) && n >= 1) patch({ comboStickyRoundRobinLimit: n }, "comboStickyRoundRobinLimit");
+            }}
+          />
+        </div>
+      </div>
+    {/if}
+  </section>
+
+  <section class="yr-panel" aria-label="Proxy keluar">
+    <div class="yr-panel-head">
+      <span class="yr-chip" style="background:var(--yr-menu-settings-soft);color:var(--yr-menu-settings)">
+        <Icon name="lan" size={16} />
+      </span>
+      <h2>Proxy keluar</h2>
+    </div>
+    <p class="yr-panel-desc">Semua request keluar ke provider lewat proxy ini bila dinyalakan.</p>
+    <div class="yr-toggle-row">
+      <div class="yr-toggle-text">
+        <div class="yr-toggle-title">Pakai proxy keluar</div>
+        <div class="yr-toggle-desc">
+          {settings.outboundProxyEnabled === true ? "Proxy sedang dipakai." : "Request keluar langsung tanpa proxy."}
+        </div>
+      </div>
+      <button
+        type="button"
+        class="yr-switch"
+        role="switch"
+        aria-checked={settings.outboundProxyEnabled === true}
+        aria-label="Pakai proxy keluar"
+        disabled={busy !== ""}
+        onclick={() => patch({ outboundProxyEnabled: settings.outboundProxyEnabled !== true }, "outboundProxyEnabled")}
+      ></button>
+    </div>
+    <form onsubmit={saveProxy}>
+      <div class="yr-form-grid">
+        <div class="yr-field">
+          <label for="proxy-url">Alamat proxy</label>
+          <input
+            id="proxy-url"
+            class="yr-input mono"
+            type="text"
+            placeholder="http://127.0.0.1:8080"
+            bind:value={proxyForm.outboundProxyUrl}
+            autocomplete="off"
+          />
+        </div>
+        <div class="yr-field">
+          <label for="proxy-noproxy">Tanpa proxy untuk (no-proxy)</label>
+          <input
+            id="proxy-noproxy"
+            class="yr-input mono"
+            type="text"
+            placeholder="localhost,127.0.0.1"
+            bind:value={proxyForm.outboundNoProxy}
+            autocomplete="off"
+          />
+        </div>
+      </div>
+      {#if proxyStatus}
+        <p class="form-note" class:bad={!proxyStatus.ok} role="status">{proxyStatus.message}</p>
+      {/if}
+      <div class="yr-form-actions">
+        <button type="submit" class="yr-btn primary yr-transition" disabled={busy !== ""}>
+          {busy === "proxy" ? "Menyimpan…" : "Simpan proxy"}
+        </button>
+        <button type="button" class="yr-btn ghost yr-transition" disabled={busy !== ""} onclick={testProxy}>
+          {busy === "proxy-test" ? "Menguji…" : "Uji proxy"}
+        </button>
+      </div>
+    </form>
   </section>
 
   <section class="yr-panel" aria-label="Webhook">
@@ -848,6 +1049,9 @@
       </div>
     {/each}
   </section>
+
+  <!-- Persona scoped per model/provider/combo (flag di panel Fitur) -->
+  <PersonaSettingsPanel />
 
   <section class="yr-panel" aria-label="Keamanan sistem">
     <div class="yr-panel-head">

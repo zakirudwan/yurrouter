@@ -13,7 +13,6 @@
     fetchComboNames,
     fetchKeys,
     fetchSettings,
-    setRequireApiKey,
     updateKey,
   } from "../../lib/api.js";
   import {
@@ -306,36 +305,6 @@
     fixByKey = next;
   }
 
-  async function applyRequireApiKey(value) {
-    await runMutation(
-      "require",
-      async () => {
-        await setRequireApiKey(value);
-        requireApiKey = value;
-      },
-      value ? "API key sekarang wajib dipakai." : "API key tidak lagi wajib dipakai."
-    );
-  }
-
-  function toggleRequireApiKey() {
-    if (requireApiKey) {
-      askConfirm({
-        title: "Matikan kewajiban API key",
-        message:
-          "Permintaan tanpa API key akan diterima. Siapa pun yang bisa menjangkau alamat ini dapat memakai endpoint-nya.",
-        confirmLabel: "Matikan",
-        danger: true,
-        run: async () => {
-          await setRequireApiKey(false);
-          requireApiKey = false;
-          showNotice("ok", "API key tidak lagi wajib dipakai.");
-        },
-      });
-    } else {
-      applyRequireApiKey(true);
-    }
-  }
-
   async function copyText(text, id) {
     try {
       await navigator.clipboard.writeText(text);
@@ -397,18 +366,14 @@
   <div class="panel-row">
     <div>
       <p class="panel-title">Wajib pakai API key</p>
-      <p class="panel-desc">Permintaan tanpa key yang valid akan ditolak.</p>
+      <p class="panel-desc">
+        {requireApiKey
+          ? "Menyala — permintaan tanpa key yang valid akan ditolak."
+          : "Mati — permintaan tanpa API key akan diterima."}
+        Saklarnya di Endpoint &amp; Key, satu tempat saja.
+      </p>
     </div>
-    <button
-      type="button"
-      class="switch yr-transition"
-      class:on={requireApiKey}
-      role="switch"
-      aria-checked={requireApiKey}
-      aria-label="Wajib pakai API key"
-      disabled={busyKey !== null || loading}
-      onclick={toggleRequireApiKey}
-    ><span class="switch-knob"></span></button>
+    <a class="ghost-btn yr-transition" href="/v2/endpoint/">Buka Endpoint &amp; Key</a>
   </div>
 </section>
 

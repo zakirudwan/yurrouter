@@ -19,7 +19,7 @@
     { id: "telegram", label: "Telegram" },
     { id: "discord", label: "Discord" },
     { id: "slack", label: "Slack" },
-    { id: "generic", label: "Generic webhook" },
+    { id: "generic", label: "Webhook generik" },
   ];
   const ALERT_EVENTS = [
     "model.dead", "model.quota_exhausted", "model.rate_limited",
@@ -41,14 +41,14 @@
     oidcIssuerUrl: settings.oidcIssuerUrl || "",
     oidcClientId: settings.oidcClientId || "",
     oidcScopes: settings.oidcScopes || "openid profile email",
-    oidcLoginLabel: settings.oidcLoginLabel || "Sign in with OIDC",
+    oidcLoginLabel: settings.oidcLoginLabel || "Masuk dengan OIDC",
   });
   let oidcClientSecret = $state("");
   let saml = $state({
     samlEntryPoint: settings.samlEntryPoint || "",
     samlIssuer: settings.samlIssuer || "urn:yurrouter:sp",
     samlCert: settings.samlCert || "",
-    samlLoginLabel: settings.samlLoginLabel || "Sign in with SAML SSO",
+    samlLoginLabel: settings.samlLoginLabel || "Masuk dengan SAML SSO",
     samlAttributeEmail: settings.samlAttributeEmail || "email",
     samlAttributeName: settings.samlAttributeName || "name",
   });
@@ -133,7 +133,7 @@
         oidcIssuerUrl: issuer,
         oidcClientId: clientId,
         oidcScopes: scopes || "openid profile email",
-        oidcLoginLabel: label || "Sign in with OIDC",
+        oidcLoginLabel: label || "Masuk dengan OIDC",
       };
       if (secret) payload.oidcClientSecret = secret;
       const data = applySettings(await req("/api/settings", { method: "PATCH", body: JSON.stringify(payload) }));
@@ -148,13 +148,13 @@
         ok: true,
         text:
           authMode === "password"
-            ? "OIDC settings saved. Password login remains active."
+            ? "Pengaturan OIDC tersimpan. Login kata sandi tetap aktif."
             : authMode === "both"
-              ? "OIDC settings saved. Password and OIDC login are enabled."
-              : "OIDC settings saved. OIDC login is enabled.",
+              ? "Pengaturan OIDC tersimpan. Login kata sandi dan OIDC diaktifkan."
+              : "Pengaturan OIDC tersimpan. Login OIDC diaktifkan.",
       };
     } catch (e) {
-      ssoMessage = { ok: false, text: e.message || "Failed to save OIDC settings" };
+      ssoMessage = { ok: false, text: e.message || "Gagal menyimpan pengaturan OIDC" };
     } finally {
       ssoBusy = false;
     }
@@ -166,7 +166,7 @@
     const scopes = oidc.oidcScopes.trim();
     const secret = oidcClientSecret.trim();
     if (!issuer || !clientId) {
-      ssoMessage = { ok: false, text: "Issuer URL and client ID are required to test OIDC." };
+      ssoMessage = { ok: false, text: "URL Issuer dan ID klien wajib diisi untuk menguji OIDC." };
       return;
     }
     ssoBusy = true;
@@ -179,7 +179,7 @@
         oidcIssuerUrl: issuer,
         oidcClientId: clientId,
         oidcScopes: scopes || "openid profile email",
-        oidcLoginLabel: oidc.oidcLoginLabel.trim() || "Sign in with OIDC",
+        oidcLoginLabel: oidc.oidcLoginLabel.trim() || "Masuk dengan OIDC",
       };
       if (secret) payload.oidcClientSecret = secret;
       const saved = applySettings(await req("/api/settings", { method: "PATCH", body: JSON.stringify(payload) }));
@@ -195,11 +195,11 @@
       ssoMessage = {
         ok: true,
         text: data.secretTested
-          ? "OIDC connection OK — discovery succeeded and client secret is valid."
-          : "OIDC connection OK — discovery succeeded. Client secret was not tested (none saved yet).",
+          ? "Koneksi OIDC OK — discovery berhasil dan rahasia klien valid."
+          : "Koneksi OIDC OK — discovery berhasil. Rahasia klien tidak diuji (belum ada yang tersimpan).",
       };
     } catch (e) {
-      ssoMessage = { ok: false, text: e.message || "OIDC test failed" };
+      ssoMessage = { ok: false, text: e.message || "Uji OIDC gagal" };
     } finally {
       ssoBusy = false;
     }
@@ -215,7 +215,7 @@
         samlEntryPoint: saml.samlEntryPoint.trim(),
         samlIssuer: saml.samlIssuer.trim() || "urn:yurrouter:sp",
         samlCert: saml.samlCert.trim(),
-        samlLoginLabel: saml.samlLoginLabel.trim() || "Sign in with SAML SSO",
+        samlLoginLabel: saml.samlLoginLabel.trim() || "Masuk dengan SAML SSO",
         samlAttributeEmail: saml.samlAttributeEmail.trim() || "email",
         samlAttributeName: saml.samlAttributeName.trim() || "name",
       };
@@ -232,13 +232,13 @@
         ok: true,
         text:
           targetAuthMode === "password"
-            ? "SAML settings saved. Password login remains active."
+            ? "Pengaturan SAML tersimpan. Login kata sandi tetap aktif."
             : targetAuthMode === "both"
-              ? "SAML settings saved. Password and SAML login are enabled."
-              : "SAML settings saved. SAML login is enabled.",
+              ? "Pengaturan SAML tersimpan. Login kata sandi dan SAML diaktifkan."
+              : "Pengaturan SAML tersimpan. Login SAML diaktifkan.",
       };
     } catch (e) {
-      ssoMessage = { ok: false, text: e.message || "Failed to save SAML settings" };
+      ssoMessage = { ok: false, text: e.message || "Gagal menyimpan pengaturan SAML" };
     } finally {
       ssoBusy = false;
     }
@@ -258,7 +258,7 @@
       });
       ssoMessage = { ok: true, text: data.message || "SAML settings look valid" };
     } catch (e) {
-      ssoMessage = { ok: false, text: e.message || "SAML test failed" };
+      ssoMessage = { ok: false, text: e.message || "Uji SAML gagal" };
     } finally {
       ssoBusy = false;
     }
@@ -305,9 +305,9 @@
     if (!file) return;
     try {
       saml = { ...saml, samlCert: (await file.text()).trim() };
-      ssoMessage = { ok: true, text: "Certificate loaded." };
+      ssoMessage = { ok: true, text: "Sertifikat dimuat." };
     } catch (e) {
-      ssoMessage = { ok: false, text: e.message || "Failed to read certificate" };
+      ssoMessage = { ok: false, text: e.message || "Gagal membaca sertifikat" };
     }
   }
 
@@ -422,7 +422,7 @@
           : "Tidak ada target aktif yang cocok.",
       };
     } catch (e) {
-      alertMessage = { ok: false, text: e.message || "Tes alert gagal" };
+      alertMessage = { ok: false, text: e.message || "Uji alert gagal" };
     } finally {
       alertLoading = false;
     }
@@ -478,7 +478,7 @@
         cache: "no-store",
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || "Failed to export database");
+      if (!res.ok) throw new Error(data.error || "Gagal mengekspor basis data");
       const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -488,9 +488,9 @@
       a.click();
       a.remove();
       URL.revokeObjectURL(url);
-      dbMessage = { ok: true, text: "Database backup downloaded" };
+      dbMessage = { ok: true, text: "Cadangan basis data terunduh" };
     } catch (e) {
-      dbMessage = { ok: false, text: e.message || "Failed to export database" };
+      dbMessage = { ok: false, text: e.message || "Gagal mengekspor basis data" };
     } finally {
       dbBusy = false;
     }
@@ -526,9 +526,9 @@
       // Legacy reloadSettings() setelah impor sukses.
       const settingsRes = await fetch("/api/settings", { cache: "no-store" }).catch(() => null);
       if (settingsRes?.ok) applySettings(await settingsRes.json().catch(() => null));
-      dbMessage = { ok: true, text: "Database imported successfully" };
+      dbMessage = { ok: true, text: "Basis data berhasil diimpor" };
     } catch (e) {
-      dbMessage = { ok: false, text: e.message || "Invalid backup file" };
+      dbMessage = { ok: false, text: e.message || "Berkas cadangan tidak valid" };
     } finally {
       pendingImportFile = null;
       dbBusy = false;
@@ -616,7 +616,7 @@
     {#if ssoTab === "oidc"}
       <div class="yr-form-grid">
         <div class="yr-field">
-          <label for="sso-oidc-issuer">Issuer URL</label>
+          <label for="sso-oidc-issuer">URL Issuer</label>
           <input id="sso-oidc-issuer" class="yr-input" type="text" placeholder="https://auth.example.com/application/o/yurrouter/" bind:value={oidc.oidcIssuerUrl} />
         </div>
         <div class="yr-field">
@@ -624,29 +624,29 @@
           <input id="sso-oidc-client" class="yr-input" type="text" placeholder="yurrouter-dashboard" bind:value={oidc.oidcClientId} />
         </div>
         <div class="yr-field">
-          <label for="sso-oidc-secret">Client Secret</label>
+          <label for="sso-oidc-secret">Rahasia Klien</label>
           <input
             id="sso-oidc-secret" class="yr-input" type="password" autocomplete="new-password"
-            placeholder="Leave blank to keep existing secret" bind:value={oidcClientSecret}
+            placeholder="Kosongkan untuk mempertahankan rahasia yang ada" bind:value={oidcClientSecret}
           />
           <span class="yr-hint">Write-only — secret tersimpan tidak pernah ditampilkan lagi.</span>
         </div>
         <div class="yr-field">
-          <label for="sso-oidc-scopes">Scopes</label>
+          <label for="sso-oidc-scopes">Scope</label>
           <input id="sso-oidc-scopes" class="yr-input" type="text" bind:value={oidc.oidcScopes} />
         </div>
         <div class="yr-field">
-          <label for="sso-oidc-label">Login Button Label</label>
+          <label for="sso-oidc-label">Label Tombol Login</label>
           <input id="sso-oidc-label" class="yr-input" type="text" bind:value={oidc.oidcLoginLabel} />
         </div>
         <div class="yr-field">
-          <span class="yr-label">Redirect URI</span>
+          <span class="yr-label">URI Pengalihan</span>
           <span class="mono-box"><code>{oidcRedirectUri}</code></span>
         </div>
       </div>
       <div class="yr-form-actions">
         <button type="button" class="yr-btn primary yr-transition" disabled={ssoBusy} onclick={saveOidc}>
-          {ssoBusy ? "Menyimpan…" : "Save OIDC settings"}
+          {ssoBusy ? "Menyimpan…" : "Simpan pengaturan OIDC"}
         </button>
         <button type="button" class="yr-btn ghost yr-transition" disabled={ssoBusy} onclick={testOidc}>
           Test connection
@@ -664,7 +664,7 @@
             <p><strong>Nilai SP yang wajib diisi di IdP:</strong></p>
             <ul>
               <li>ACS URL: <code>{samlAcsUrl}</code></li>
-              <li>SP Entity ID / Audience: <code>{saml.samlIssuer || "urn:yurrouter:sp"}</code></li>
+              <li>ID Entitas SP / Audiens: <code>{saml.samlIssuer || "urn:yurrouter:sp"}</code></li>
               <li>NameID Format: EmailAddress (atau Unspecified)</li>
             </ul>
             <p><strong>AWS IAM Identity Center:</strong> tambah aplikasi SAML kustom, isi ACS URL + Audience di atas, unduh metadata IdP lalu impor di bawah.</p>
@@ -691,28 +691,28 @@
 
       <div class="yr-form-grid">
         <div class="yr-field">
-          <label for="sso-saml-entry">Single Sign-On Service URL</label>
+          <label for="sso-saml-entry">URL Layanan Single Sign-On</label>
           <input id="sso-saml-entry" class="yr-input" type="text" placeholder="https://idp.example.com/saml/sso" bind:value={saml.samlEntryPoint} />
         </div>
         <div class="yr-field">
-          <label for="sso-saml-issuer">SP Entity ID / Audience</label>
+          <label for="sso-saml-issuer">ID Entitas SP / Audiens</label>
           <input id="sso-saml-issuer" class="yr-input" type="text" bind:value={saml.samlIssuer} />
         </div>
         <div class="yr-field">
-          <label for="sso-saml-label">Login Button Label</label>
+          <label for="sso-saml-label">Label Tombol Login</label>
           <input id="sso-saml-label" class="yr-input" type="text" bind:value={saml.samlLoginLabel} />
         </div>
         <div class="yr-field">
-          <label for="sso-saml-email">Email Claim Attribute</label>
+          <label for="sso-saml-email">Atribut Klaim Email</label>
           <input id="sso-saml-email" class="yr-input" type="text" bind:value={saml.samlAttributeEmail} />
         </div>
         <div class="yr-field">
-          <label for="sso-saml-name">Display Name Claim</label>
+          <label for="sso-saml-name">Klaim Nama Tampilan</label>
           <input id="sso-saml-name" class="yr-input" type="text" bind:value={saml.samlAttributeName} />
         </div>
       </div>
       <div class="yr-field">
-        <label for="sso-saml-cert">IdP X.509 Certificate</label>
+        <label for="sso-saml-cert">Sertifikat X.509 IdP</label>
         <textarea id="sso-saml-cert" class="yr-textarea mono" rows="5" placeholder="-----BEGIN CERTIFICATE-----" bind:value={saml.samlCert}></textarea>
       </div>
       <div class="inline-row">
@@ -727,10 +727,10 @@
       </div>
       <div class="yr-form-actions">
         <button type="button" class="yr-btn primary yr-transition" disabled={ssoBusy} onclick={() => saveSaml()}>
-          {ssoBusy ? "Menyimpan…" : "Save SAML settings"}
+          {ssoBusy ? "Menyimpan…" : "Simpan pengaturan SAML"}
         </button>
         <button type="button" class="yr-btn ghost yr-transition" disabled={ssoBusy} onclick={testSaml}>
-          Test SAML settings
+          Uji pengaturan SAML
         </button>
       </div>
     {/if}
@@ -875,7 +875,7 @@
         type="button" class="yr-btn ghost yr-transition"
         disabled={alertLoading || !alertsFlagOn || targets.length === 0} onclick={testAlerts}
       >
-        Tes alert
+        Uji alert
       </button>
       <button
         type="button" class="yr-btn ghost yr-transition"

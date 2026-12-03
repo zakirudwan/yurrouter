@@ -39,6 +39,12 @@
 //     sama; acquire "flag-off" dari pool = fail-open tanpa slot.
 //     Untuk model langsung / auto/smart, <namaCombo> = model yang
 //     diminta client, jadi config bisa dipasang di nama itu juga.
+//   - Persona JUGA bisa scoped dari settings.persona (diatur di kartu
+//     Persona Pengaturan): binding per combo (semua isi combo kena),
+//     per provider (semua model provider kena), per model
+//     ("provider/model", hanya model itu). Prioritas combo > provider
+//     > model. Persona pipeline per combo lama tetap jalan sebagai
+//     sumber combo di bawah binding combo scoped, di atas provider.
 //   - Fairshare per API key: flag + settings.fairshare
 //     { mode: "shadow"|"enforce", limitTokensPerWindow } (numpang
 //     blob settings; fallback env YUR_FAIRSHARE_MODE /
@@ -71,7 +77,12 @@ import {
 } from "./responseCache.js";
 import { defaultFairShare } from "./fairshare.js";
 import { compressToolMessages, injectStyleDirective } from "./rtk.js";
-import { applyPersona } from "./persona.js";
+import {
+  applyPersonaToBody,
+  resolvePersona,
+  resolveScopedPersona,
+} from "./persona.js";
+import { personaSettingsHasBindings } from "./pipelineSettings.js";
 import { compactTabular } from "./gcf.js";
 import { defaultWebExecutorPool } from "./webExecutors.js";
 import {
@@ -170,11 +181,28 @@ export function resolvePipelineConfig({
   };
 
   const personaCfg = asConfigObject(raw.persona);
+  // Persona scoped (settings.persona): provider/model target baru
+  // diketahui per percobaan di tryTarget, jadi di sini cukup syarat
+  // kasar — flag nyala + ada preset + ada binding scope apa pun.
+  const scopedCfg = asConfigObject(settings?.persona);
+  const scoped = {
+    presets: Array.isArray(scopedCfg?.presets) ? scopedCfg.presets : [],
+    bindings: asConfigObject(scopedCfg?.bindings) || {},
+    globalExcludes: Array.isArray(scopedCfg?.globalExcludes) ? scopedCfg.globalExcludes : [],
+  };
+  const personaFlag = flagOn("persona", flagOpts);
+  const legacyActive = Boolean(
+    personaFlag && personaCfg && personaCfg.enabled !== false
+    && Array.isArray(personaCfg.presets) && personaCfg.presets.length > 0,
+  );
+  const scopedActive = Boolean(
+    personaFlag && scoped.presets.length > 0 && personaSettingsHasBindings(scoped),
+  );
   const persona = {
-    active: Boolean(
-      flagOn("persona", flagOpts) && personaCfg && personaCfg.enabled !== false
-      && Array.isArray(personaCfg.presets) && personaCfg.presets.length > 0,
-    ),
+    active: legacyActive || scopedActive,
+    legacyActive,
+    scopedActive,
+    scoped,
     presets: personaCfg?.presets || [],
     bindings: personaCfg?.bindings || {},
     globalExcludes: personaCfg?.globalExcludes || [],
@@ -527,16 +555,58 @@ export function createChatPipeline(opts = {}) {
           }
         }
         if (config.persona.active) {
-          const applied = applyPersona(next, {
-            enabled: true,
-            presets: config.persona.presets,
-            bindings: config.persona.bindings,
-            globalExcludes: config.persona.globalExcludes,
-            modelIds: [ctx.comboName, targetKey, ...modelIds].filter(Boolean),
-          });
-          if (applied.applied) {
-            next = applied.body;
-            emit({ type: "persona.applied", targetKey, presetId: applied.preset?.id });
+          // Prioritas persona: binding combo scoped > persona pipeline
+          // per combo lama > binding provider > binding model >
+          // keyword preset scoped. Binding scoped yang cocok tapi mati
+          // (opt-out) memutuskan: tidak jatuh ke scope/sumber bawah.
+          // Scope combo hanya bila nama yang diminta client beda dari
+          // target "provider/model" (request model langsung tidak
+          // pernah kena binding combo; semua isi combo kena).
+          const providerId = targetKey ? String(targetKey).split("/")[0] || null : null;
+          const scopedArgs = {
+            presets: config.persona.scoped.presets,
+            bindings: config.persona.scoped.bindings,
+            globalExcludes: config.persona.scoped.globalExcludes,
+            comboName: ctx.comboName && ctx.comboName !== targetKey ? ctx.comboName : null,
+            providerId,
+            modelId: targetKey || null,
+          };
+          let preset = null;
+          let scope = null;
+          let decided = false;
+          if (config.persona.scopedActive) {
+            const comboStage = resolveScopedPersona({
+              ...scopedArgs, scopes: ["combo"], keywordFallback: false,
+            });
+            decided = comboStage.decided;
+            preset = comboStage.preset;
+            scope = comboStage.scope;
+          }
+          if (!decided && config.persona.legacyActive) {
+            preset = resolvePersona({
+              presets: config.persona.presets,
+              bindings: config.persona.bindings,
+              globalExcludes: config.persona.globalExcludes,
+              modelIds: [ctx.comboName, targetKey, ...modelIds].filter(Boolean),
+            });
+            if (preset) {
+              scope = "combo";
+              decided = true;
+            }
+          }
+          if (!decided && config.persona.scopedActive) {
+            const rest = resolveScopedPersona({
+              ...scopedArgs, scopes: ["provider", "model"], keywordFallback: true,
+            });
+            preset = rest.preset;
+            scope = rest.scope;
+          }
+          if (preset) {
+            const applied = applyPersonaToBody(next, preset);
+            if (applied.applied) {
+              next = applied.body;
+              emit({ type: "persona.applied", targetKey, presetId: preset.id, scope });
+            }
           }
         }
         if (config.promptCache.active) {

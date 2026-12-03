@@ -1,5 +1,6 @@
 "use client";
 
+import { translate } from "@/i18n/runtime";
 import { useState, useEffect } from "react";
 import { getDefaultPricing, formatCost } from "open-sse/providers/pricing.js";
 
@@ -62,18 +63,18 @@ export default function PricingModal({ isOpen, onClose, onSave }) {
         onClose();
       } else {
         const error = await response.json();
-        alert(`Failed to save pricing: ${error.error}`);
+        alert(translate("Failed to save pricing: {}", error.error));
       }
     } catch (error) {
       console.error("Failed to save pricing:", error);
-      alert("Failed to save pricing");
+      alert(translate("Failed to save pricing"));
     } finally {
       setSaving(false);
     }
   };
 
   const handleReset = async () => {
-    if (!confirm("Reset all pricing to defaults? This cannot be undone.")) return;
+    if (!confirm(translate("Reset all pricing to defaults? This cannot be undone."))) return;
 
     try {
       const response = await fetch("/api/pricing", { method: "DELETE" });
@@ -83,7 +84,7 @@ export default function PricingModal({ isOpen, onClose, onSave }) {
       }
     } catch (error) {
       console.error("Failed to reset pricing:", error);
-      alert("Failed to reset pricing");
+      alert(translate("Failed to reset pricing"));
     }
   };
 

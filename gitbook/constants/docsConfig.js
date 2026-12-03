@@ -11,6 +11,54 @@ const NAV_STRUCTURE = [
     ]
   },
   {
+    key: "previewSection",
+    items: [
+      { key: "previewDashboard", slug: "preview" }
+    ]
+  },
+  {
+    key: "dashboardCore",
+    items: [
+      { key: "Endpoint & Key", slug: "dashboard/endpoint" },
+      { key: "API Keys", slug: "dashboard/api-keys" },
+      { key: "Providers", slug: "dashboard/providers" },
+      { key: "Combo & Vision Adapter", slug: "dashboard/combos" },
+      { key: "Usage", slug: "dashboard/usage" },
+      { key: "Quota Tracker", slug: "dashboard/quota" },
+      { key: "Token Saver", slug: "dashboard/token-saver" },
+      { key: "CLI Tools", slug: "dashboard/cli-tools" }
+    ]
+  },
+  {
+    key: "dashboardUtilitas",
+    items: [
+      { key: "Traffic Inspector", slug: "dashboard/traffic" },
+      { key: "Free Pool", slug: "dashboard/free-pool" },
+      { key: "Peringkat Gratis", slug: "dashboard/free-rankings" },
+      { key: "Chat", slug: "dashboard/chat" },
+      { key: "Scan", slug: "dashboard/scan" },
+      { key: "Radar", slug: "dashboard/radar" },
+      { key: "Evals", slug: "dashboard/evals" },
+      { key: "Gamifikasi", slug: "dashboard/gamifikasi" },
+      { key: "Routing", slug: "dashboard/routing" }
+    ]
+  },
+  {
+    key: "dashboardSystem",
+    items: [
+      { key: "Media Providers", slug: "dashboard/media-providers" },
+      { key: "Proxy Pools", slug: "dashboard/proxy-pools" },
+      { key: "Skills", slug: "dashboard/skills" },
+      { key: "MITM", slug: "dashboard/mitm" },
+      { key: "PXPIPE", slug: "dashboard/pxpipe" },
+      { key: "Pricing", slug: "dashboard/pricing" },
+      { key: "Log Keamanan", slug: "dashboard/security-log" },
+      { key: "Console Log", slug: "dashboard/console-log" },
+      { key: "Translator", slug: "dashboard/translator" },
+      { key: "Settings", slug: "dashboard/settings" }
+    ]
+  },
+  {
     key: "providers",
     items: [
       { key: "subscription", slug: "providers/subscription" },
@@ -61,6 +109,11 @@ const TRANSLATIONS = {
     introduction: "Introduction",
     quickStart: "Quick Start",
     installation: "Installation",
+    previewSection: "Dashboard Preview",
+    previewDashboard: "Preview Dashboard (clickable)",
+    dashboardCore: "Dashboard — Core Menus",
+    dashboardUtilitas: "Dashboard — Utilitas",
+    dashboardSystem: "Dashboard — System",
     providers: "Providers",
     subscription: "Subscription (Maximize)",
     cheap: "Cheap (Backup)",
@@ -87,7 +140,7 @@ const TRANSLATIONS = {
     selectLanguage: "Select Language",
     onThisPage: "On this page",
     heroTitle: "Welcome to YurRouter",
-    heroTagline: "Use Claude, Codex, Gemini for FREE • Ultra-cheap alternatives from $0.20/1M tokens",
+    heroTagline: "YurRouter 1.5.0 • Use Claude, Codex, Gemini for FREE • Ultra-cheap alternatives from $0.20/1M tokens",
     heroIntro: "YurRouter is an AI model router that maximizes your subscription value and minimizes costs through intelligent routing and automatic fallback.",
     heroCtaStart: "Quick Start"
   },
@@ -96,6 +149,11 @@ const TRANSLATIONS = {
     introduction: "Pendahuluan",
     quickStart: "Mulai Cepat",
     installation: "Instalasi",
+    previewSection: "Preview Dashboard",
+    previewDashboard: "Preview Dashboard (bisa diklik)",
+    dashboardCore: "Dashboard — Menu Inti",
+    dashboardUtilitas: "Dashboard — Utilitas",
+    dashboardSystem: "Dashboard — System",
     providers: "Provider",
     subscription: "Langganan (Maksimalkan)",
     cheap: "Murah (Cadangan)",
@@ -122,7 +180,7 @@ const TRANSLATIONS = {
     selectLanguage: "Pilih Bahasa",
     onThisPage: "Di halaman ini",
     heroTitle: "Selamat Datang di YurRouter",
-    heroTagline: "Pakai Claude, Codex, Gemini GRATIS • Alternatif super murah mulai $0.20/1M token",
+    heroTagline: "YurRouter 1.5.0 • Pakai Claude, Codex, Gemini GRATIS • Alternatif super murah mulai $0.20/1M token",
     heroIntro: "YurRouter adalah router model AI yang memaksimalkan nilai langganan Anda dan meminimalkan biaya lewat routing cerdas dan fallback otomatis.",
     heroCtaStart: "Mulai Cepat"
   },
@@ -149,7 +207,7 @@ export function getNavigation(lang) {
 // Static config (logo, urls, default English nav for backward compatibility).
 export const DOCS_CONFIG = {
   title: "YurRouter Documentation",
-  description: "Smart AI model router - Maximize subscriptions, minimize costs",
+  description: "YurRouter 1.5.0 — Smart AI model router - Maximize subscriptions, minimize costs",
   logo: "YurRouter",
   appUrl: "https://zakirudwan.github.io/yurrouter",
   githubUrl: "https://github.com/zakirudwan/yurrouter",

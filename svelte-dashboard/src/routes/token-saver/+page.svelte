@@ -446,7 +446,13 @@
           Kompresi output tool
           <a class="ext" href="https://github.com/rtk-ai/rtk" target="_blank" rel="noreferrer">(RTK)</a>
         </div>
-        <div class="yr-toggle-desc">git/grep/ls/tree/logs → token input 60–90% lebih sedikit.</div>
+        <div class="yr-toggle-desc">
+          git/grep/ls/tree/logs → token input 60–90% lebih sedikit. Ini saklar RTK global
+          (semua request); RTK per combo — gaya jawaban + batas baris hasil tool untuk combo
+          tertentu — diatur di
+          <a class="ext" href="/dashboard/routing">Routing &gt; Pipeline per combo</a>
+          (dashboard lama), bukan saklar kedua untuk hal yang sama.
+        </div>
       </div>
       <button type="button" class="yr-switch" role="switch" aria-checked={rtkEnabled} aria-label="Kompresi output tool (RTK)" onclick={toggleRtk}></button>
     </div>

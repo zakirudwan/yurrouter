@@ -46,7 +46,7 @@
     { id: "output", label: "Output" },
     { id: "cached", label: "Cached" },
     { id: "reasoning", label: "Reasoning" },
-    { id: "cache_creation", label: "Cache creation" },
+    { id: "cache_creation", label: "Pembuatan cache" },
   ];
 
   let pricing = $state(null);
@@ -144,11 +144,11 @@
   onMount(load);
 </script>
 
-<svelte:head><title>Pricing — YurRouter</title></svelte:head>
+<svelte:head><title>Harga — YurRouter</title></svelte:head>
 
 <header class="yr-page-head">
   <div>
-    <h1 class="yr-title">Pricing</h1>
+    <h1 class="yr-title">Harga</h1>
     <p class="yr-lede">
       Tarif per model untuk hitung biaya pemakaian. Semua tarif dalam dolar per 1 juta token
       ($/1M token) — tarif input 2,50 berarti $2,50 per 1.000.000 token input.
@@ -204,7 +204,7 @@
     </div>
   {/if}
 
-  <section class="yr-panel" aria-label="Ringkasan pricing">
+  <section class="yr-panel" aria-label="Ringkasan harga">
     <div class="yr-stat-grid" style="margin-top:0">
       <div class="yr-stat">
         <div class="yr-stat-value">{fmtNum(modelCount)}</div>
@@ -221,12 +221,12 @@
     </div>
   </section>
 
-  <section class="yr-panel" aria-label="Cara kerja pricing">
+  <section class="yr-panel" aria-label="Cara kerja harga">
     <div class="yr-panel-head">
       <span class="yr-chip" style="background:var(--yr-menu-settings-soft);color:var(--yr-menu-settings)">
         <Icon name="payments" size={16} />
       </span>
-      <h2>Cara kerja pricing</h2>
+      <h2>Cara kerja harga</h2>
     </div>
     <div class="info">
       <p>
@@ -235,11 +235,11 @@
         (token cached × tarif cached).
       </p>
       <ul>
-        <li><strong>Input:</strong> token prompt standar.</li>
-        <li><strong>Output:</strong> token jawaban/completion.</li>
+        <li><strong>Masukan:</strong> token prompt standar.</li>
+        <li><strong>Keluaran:</strong> token jawaban/completion.</li>
         <li><strong>Cached:</strong> token input dari cache (biasanya 50% tarif input).</li>
         <li><strong>Reasoning:</strong> token thinking khusus (fallback ke tarif output).</li>
-        <li><strong>Cache creation:</strong> token untuk membuat entri cache (fallback ke tarif input).</li>
+        <li><strong>Pembuatan cache:</strong> token untuk membuat entri cache (fallback ke tarif input).</li>
       </ul>
       <p>
         Tarif bawaan bisa ditimpa per model di bawah. Reset mengembalikan semua tarif ke bawaan.
@@ -341,7 +341,7 @@
 
 <ConfirmDialog
   open={confirmReset}
-  title="Reset pricing ke bawaan?"
+  title="Atur ulang harga ke bawaan?"
   message="Semua tarif kustom dihapus dan diganti tarif bawaan. Tindakan ini tidak bisa dibatalkan."
   confirmLabel="Reset"
   danger

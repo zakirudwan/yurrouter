@@ -17,7 +17,7 @@
     yurrouter:
       "Setup + indeks semua kemampuan. Mulai di sini — base URL, auth, penemuan model, dan tautan ke tiap skill kemampuan.",
     "yurrouter-chat": "Chat / pembuatan kode lewat format OpenAI atau Anthropic dengan streaming.",
-    "yurrouter-image": "Text-to-image via DALL-E, Imagen, FLUX, MiniMax, SDWebUI…",
+    "yurrouter-image": "Teks-ke-gambar via DALL-E, Imagen, FLUX, MiniMax, SDWebUI…",
     "yurrouter-tts": "Suara OpenAI / ElevenLabs / Edge / Google / Deepgram.",
     "yurrouter-stt": "Transkripsi audio via OpenAI Whisper, Groq, Gemini, Deepgram, AssemblyAI…",
     "yurrouter-embeddings": "Vektor untuk RAG / pencarian semantik via OpenAI, Gemini, Mistral…",

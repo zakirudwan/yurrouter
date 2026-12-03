@@ -1,5 +1,6 @@
 "use client";
 
+import { translate } from "@/i18n/runtime";
 import CompactSelect from "@/shared/components/CompactSelect";
 import { useEffect, useMemo, useState } from "react";
 
@@ -67,7 +68,7 @@ export default function EndpointPresetControl({
     } catch {
       defaultName = selectedPreset?.name || trimmedBaseUrl;
     }
-    const name = window.prompt("Preset name", defaultName);
+    const name = window.prompt(translate("Preset name"), defaultName);
     if (!name?.trim()) return;
 
     const nextPreset = { name: name.trim(), baseUrl: trimmedBaseUrl, apiKey: trimmedApiKey };

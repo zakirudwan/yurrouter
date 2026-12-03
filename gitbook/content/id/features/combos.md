@@ -140,6 +140,10 @@ Menggunakan **model keputusan System One** (dikonfigurasi di **Media Providers â
 
 ### 4. Fusion
 Mengirim kueri ke semua model panel secara paralel, lalu menggunakan model Judge untuk menyintesis satu jawaban akhir berkualitas tinggi. Paling cocok untuk penalaran kompleks yang membutuhkan berbagai sudut pandang.
+### 5. P2C (Dua Kandidat Acak)
+
+Dua model dipilih acak dari combo, lalu yang lebih sehat/lebih ringan bebannya yang dipakai. Acak tapi tetap memilih yang lebih baik dari dua kandidat.
+
 
 ---
 

@@ -405,11 +405,11 @@
   onMount(load);
 </script>
 
-<svelte:head><title>{entry?.name || "Provider"} — YurRouter</title></svelte:head>
+<svelte:head><title>{entry?.name || "Penyedia"} — YurRouter</title></svelte:head>
 
 <header class="yr-page-head">
   <div>
-    <h1 class="yr-title">{entry?.name || providerId || "Provider"}</h1>
+    <h1 class="yr-title">{entry?.name || providerId || "Penyedia"}</h1>
     <p class="yr-lede">
       {#if entry}
         <code>{entry.id}</code>

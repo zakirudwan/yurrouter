@@ -258,7 +258,7 @@ export const CLAUDE_CONTEXT_OPTIONS = [
 export const GROK_SUBAGENT_TYPES = [
   { id: "general-purpose", label: "General-purpose", help: "Implementasi, pengujian, dan tugas delegasi berkemampuan penuh" },
   { id: "explore", label: "Explore", help: "Riset codebase read-only dan investigasi" },
-  { id: "plan", label: "Plan", help: "Perencanaan arsitektur dan implementasi" },
+  { id: "plan", label: "Paket", help: "Perencanaan arsitektur dan implementasi" },
 ];
 
 // ─── URL saat ini per tool (dari payload status legacy) ───────────────
@@ -916,7 +916,7 @@ id = "${model || "cc/claude-opus-4-7"}"`;
               model: `yurrouter/${activeModelToShow}`,
               agent: {
                 explorer: {
-                  description: "Fast explorer subagent for codebase exploration",
+                  description: "Subagent penjelajah cepat untuk eksplorasi codebase",
                   mode: "subagent",
                   model: `yurrouter/${effectiveSubagentModel}`,
                 },

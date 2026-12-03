@@ -601,11 +601,11 @@
   });
 </script>
 
-<svelte:head><title>Chat — YurRouter</title></svelte:head>
+<svelte:head><title>Obrolan — YurRouter</title></svelte:head>
 
 <header class="yr-page-head">
   <div>
-    <h1 class="yr-title">Chat</h1>
+    <h1 class="yr-title">Obrolan</h1>
     <p class="yr-lede">
       Langkah 1 pilih provider · 2 pilih akun (bila lebih dari satu) · 3 pilih model · 4 ketik
       dan kirim. Jawaban lewat jalur proxy YurRouter yang sama dengan API publik.
@@ -629,7 +629,7 @@
 <section class="yr-panel" aria-label="Pilihan model">
   <div class="yr-form-grid" style="margin-top:0">
     <div class="yr-field">
-      <label for="chat-provider">1 · Provider</label>
+      <label for="chat-provider">1 · Penyedia</label>
       <select
         id="chat-provider"
         class="yr-select"
@@ -697,7 +697,7 @@
       />
     </div>
     <div class="yr-field">
-      <label for="chat-maxtok">Max token</label>
+      <label for="chat-maxtok">Token maks</label>
       <input
         id="chat-maxtok"
         class="yr-input"

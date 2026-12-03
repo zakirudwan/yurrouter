@@ -1,9 +1,10 @@
 "use client";
 
 // UI config pipeline per combo (cache / guardrails / RTK / Persona /
-// GCF / Web Executors / prompt cache) +
-// fairshare global. Disimpan ke settings.comboStrategies[<nama>].pipeline
-// dan settings.fairshare lewat PATCH /api/settings (dinormalisasi server
+// GCF / Web Executors / prompt cache). Fairshare global TIDAK di sini —
+// rumahnya Endpoint & Key (batas per API key), kartu ini hanya menaut.
+// Disimpan ke settings.comboStrategies[<nama>].pipeline
+// lewat PATCH /api/settings (dinormalisasi server
 // di pipelineSettings.js). Nama yang diisi bisa nama combo ATAU nama
 // model langsung — chatPipeline memakai nama yang diminta client.
 //
@@ -12,7 +13,6 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button, Card, Input, Select, Toggle } from "@/shared/components";
-import FairshareSettingsSection from "@/shared/components/FairshareSettingsCard";
 import { isEnabled, setSettingsFlags } from "@/lib/yur/featureFlags";
 import {
   RTK_STYLES,
@@ -40,15 +40,15 @@ const FEATURES = [
     key: "rtk",
     flag: "rtk",
     env: "YUR_FEATURE_RTK",
-    title: "RTK — hemat token tool",
-    hint: "Kompres hasil tool yang panjang sebelum dikirim ke model, plus directive gaya jawaban opsional.",
+    title: "RTK per combo — hemat token tool",
+    hint: "Khusus combo ini: kompres hasil tool yang panjang sebelum dikirim ke model, plus directive gaya jawaban opsional. Saklar RTK global (semua request) ada di Token Saver — ini bukan duplikatnya, cakupannya per combo.",
   },
   {
     key: "persona",
     flag: "persona",
     env: "YUR_FEATURE_PERSONA",
     title: "Persona",
-    hint: "Sisipkan prompt preset buatanmu sebagai system terdepan. Tidak ada preset bawaan — isi sendiri di bawah.",
+    hint: "Sisipkan prompt preset buatanmu sebagai system terdepan untuk combo ini. Persona per model/provider/combo diatur di Pengaturan (Profile) > Persona, prioritas combo > provider > model. Tidak ada preset bawaan — isi sendiri di bawah.",
   },
   {
     key: "gcf",
@@ -378,9 +378,13 @@ export default function PipelineConfigCard() {
         </div>
         {error && <p className="text-sm text-red-500">{error}</p>}
 
-        <div className="border-t border-border-subtle pt-4">
-          <FairshareSettingsSection />
-        </div>
+        <p className="border-t border-border-subtle pt-4 text-[13px] leading-snug text-text-muted">
+          Fairshare per API key (mode + batas token global) diatur di{" "}
+          <a href="/dashboard/endpoint" className="text-primary underline hover:opacity-80">
+            Endpoint &amp; Key
+          </a>{" "}
+          — satu tempat saja, tidak digandakan di kartu pipeline ini.
+        </p>
       </div>
     </Card>
   );

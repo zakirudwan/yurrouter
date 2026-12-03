@@ -1,5 +1,6 @@
 "use client";
 
+import { translate } from "@/i18n/runtime";
 import CompactSelect from "@/shared/components/CompactSelect";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { UPDATER_CONFIG } from "@/shared/constants/config";
@@ -123,7 +124,7 @@ export default function BaseUrlSelect({
       if (!trimmed) return;
       let defaultName = trimmed;
       try { defaultName = new URL(trimmed).host; } catch {}
-      const name = window.prompt("Save endpoint as:", defaultName);
+      const name = window.prompt(translate("Save endpoint as:"), defaultName);
       const saved = name?.trim() ? upsertPreset(trimmed, name.trim()) : null;
       if (saved) setMode(`saved:${saved}`);
       return;

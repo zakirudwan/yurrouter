@@ -1,0 +1,296 @@
+<script>
+  // Persona scoped per model/provider/combo — padanan
+  // PersonaSettingsCard legacy di Pengaturan (Profile), di bawah panel
+  // Fitur tempat flag "persona" dinyalakan. Preset ditempel per combo
+  // (semua isinya kena), per provider (semua modelnya kena), atau per
+  // model ("provider/model", hanya model itu). Prioritas
+  // combo > provider > model; binding mati = opt-out yang mengalahkan
+  // scope di bawahnya. Disimpan ke settings.persona lewat
+  // PATCH /api/settings (dinormalisasi server di pipelineSettings.js).
+  import { onMount } from "svelte";
+  import Icon from "./Icon.svelte";
+  import { fetchSettings, patchSettings } from "../api.js";
+  import {
+    personaFormFromSettings,
+    personaSettingsFromForm,
+  } from "../../../../src/lib/yur/pipelineSettings.js";
+
+  const SCOPES = [
+    {
+      key: "combo",
+      title: "Per combo",
+      hint: "Semua isi combo ini kena persona-nya. Prioritas tertinggi.",
+      label: "Nama combo",
+      placeholder: "mis. Hidrogen",
+    },
+    {
+      key: "provider",
+      title: "Per provider",
+      hint: "Semua model provider ini kena. Kalah dari binding combo.",
+      label: "Id provider",
+      placeholder: "mis. antigravity",
+    },
+    {
+      key: "model",
+      title: "Per model",
+      hint: "Hanya model ini yang kena. Kalah dari combo dan provider.",
+      label: "Model",
+      placeholder: "provider/model, mis. antigravity/gemini-x",
+    },
+  ];
+
+  let form = $state(personaFormFromSettings(null));
+  let comboNames = $state([]);
+  let flagOn = $state(false);
+  let loading = $state(true);
+  let saving = $state(false);
+  let status = $state(null); // { ok, message }
+
+  const bindingCount = $derived(
+    SCOPES.reduce((n, s) => n + form.bindings[s.key].length, 0)
+  );
+  const presetOptions = $derived(
+    form.presets.filter((p) => String(p.id || "").trim())
+  );
+
+  async function load() {
+    loading = true;
+    try {
+      const [settings, combos] = await Promise.all([
+        fetchSettings(),
+        fetch("/api/combos", { cache: "no-store" })
+          .then((r) => (r.ok ? r.json() : null))
+          .catch(() => null),
+      ]);
+      form = personaFormFromSettings(settings?.persona);
+      flagOn = Boolean(settings?.featureFlagsEffective?.persona);
+      comboNames = (combos?.combos || []).map((c) => c.name).filter(Boolean);
+    } catch (e) {
+      status = { ok: false, message: e.message || "Gagal memuat persona." };
+    } finally {
+      loading = false;
+    }
+  }
+  onMount(load);
+
+  function addPreset() {
+    form.presets = [...form.presets, {
+      id: `preset-${form.presets.length + 1}`, name: "", prompt: "",
+      keywords: [], excludes: [], kind: "", order: 0,
+    }];
+  }
+  function removePreset(index) {
+    form.presets = form.presets.filter((_, i) => i !== index);
+  }
+  function addBinding(scope) {
+    form.bindings[scope] = [...form.bindings[scope], {
+      key: "", presetId: form.presets[0]?.id || "", enabled: true,
+    }];
+  }
+  function removeBinding(scope, index) {
+    form.bindings[scope] = form.bindings[scope].filter((_, i) => i !== index);
+  }
+
+  async function save() {
+    const { value, error } = personaSettingsFromForm(form);
+    if (error) {
+      status = { ok: false, message: error };
+      return;
+    }
+    saving = true;
+    status = null;
+    try {
+      const data = await patchSettings({ persona: value });
+      form = personaFormFromSettings(data?.persona);
+      flagOn = Boolean(data?.featureFlagsEffective?.persona);
+      status = {
+        ok: true,
+        message: flagOn
+          ? "Persona tersimpan dan flag-nya nyala — langsung berlaku."
+          : "Persona tersimpan. Nyalakan flag Persona di panel Fitur di atas supaya berlaku.",
+      };
+    } catch (e) {
+      status = { ok: false, message: e.message || "Gagal menyimpan persona." };
+    } finally {
+      saving = false;
+    }
+  }
+</script>
+
+<section class="yr-panel" aria-label="Persona per model provider combo">
+  <div class="yr-panel-head">
+    <span class="yr-chip" style="background:var(--yr-menu-settings-soft);color:var(--yr-menu-settings)">
+      <Icon name="bolt" size={16} />
+    </span>
+    <h2>Persona per model / provider / combo</h2>
+    <span class="yr-tag">{loading ? "memuat…" : `flag ${flagOn ? "nyala" : "mati"} · ${bindingCount} binding`}</span>
+  </div>
+  <p class="yr-panel-desc">
+    Buat preset prompt, lalu tempel ke combo (semua isinya kena), provider
+    (semua modelnya kena), atau model tertentu saja. Bila beberapa scope
+    cocok sekaligus, yang menang: <strong>combo &gt; provider &gt; model</strong>.
+    Binding yang dimatikan berarti scope itu menolak persona dari scope di
+    bawahnya. Persona baru jalan setelah flag Persona dinyalakan di panel
+    Fitur di atas.
+  </p>
+
+  <h3 class="persona-sub">Preset</h3>
+  {#if form.presets.length === 0}
+    <p class="yr-muted">Belum ada preset — tidak ada preset bawaan, isi sendiri.</p>
+  {/if}
+  {#each form.presets as preset, index (index)}
+    <div class="persona-box">
+      <div class="persona-row">
+        <div class="yr-field">
+          <label for={`persona-preset-name-${index}`}>Nama preset</label>
+          <input
+            id={`persona-preset-name-${index}`} class="yr-input" type="text"
+            bind:value={preset.name} placeholder="mis. Jawab ringkas"
+            disabled={loading || saving}
+          />
+        </div>
+        <div class="yr-field">
+          <label for={`persona-preset-id-${index}`}>Id preset</label>
+          <input
+            id={`persona-preset-id-${index}`} class="yr-input" type="text"
+            bind:value={preset.id} placeholder="mis. ringkas"
+            disabled={loading || saving}
+          />
+        </div>
+      </div>
+      <div class="yr-field">
+        <label for={`persona-preset-prompt-${index}`}>Prompt persona (system terdepan)</label>
+        <textarea
+          id={`persona-preset-prompt-${index}`} class="yr-textarea" rows="3"
+          bind:value={preset.prompt}
+          placeholder="mis. Jawab singkat dan langsung ke inti."
+          disabled={loading || saving}
+        ></textarea>
+      </div>
+      <div class="yr-form-actions">
+        <button
+          type="button" class="yr-btn ghost yr-transition"
+          disabled={loading || saving} onclick={() => removePreset(index)}
+        >
+          Hapus preset
+        </button>
+      </div>
+    </div>
+  {/each}
+  <div class="yr-form-actions">
+    <button
+      type="button" class="yr-btn ghost yr-transition"
+      disabled={loading || saving} onclick={addPreset}
+    >
+      + Tambah preset
+    </button>
+  </div>
+
+  {#each SCOPES as scope (scope.key)}
+    <h3 class="persona-sub">{scope.title}</h3>
+    <p class="yr-small">{scope.hint}</p>
+    {#each form.bindings[scope.key] as binding, index (index)}
+      <div class="persona-row persona-binding">
+        <div class="yr-field">
+          <label for={`persona-${scope.key}-key-${index}`}>{scope.label}</label>
+          <input
+            id={`persona-${scope.key}-key-${index}`} class="yr-input" type="text"
+            bind:value={binding.key} placeholder={scope.placeholder}
+            list={scope.key === "combo" ? "persona-combo-names" : undefined}
+            disabled={loading || saving}
+          />
+        </div>
+        <div class="yr-field">
+          <label for={`persona-${scope.key}-preset-${index}`}>Preset</label>
+          <select
+            id={`persona-${scope.key}-preset-${index}`} class="yr-select"
+            bind:value={binding.presetId} disabled={loading || saving}
+          >
+            {#if presetOptions.length === 0}
+              <option value="">(buat preset dulu)</option>
+            {/if}
+            {#each presetOptions as preset (preset.id)}
+              <option value={preset.id}>{preset.name ? `${preset.name} (${preset.id})` : preset.id}</option>
+            {/each}
+          </select>
+        </div>
+        <button
+          type="button" class="yr-switch" role="switch"
+          aria-checked={binding.enabled !== false}
+          aria-label={`Binding ${scope.key} ${binding.key || index + 1} aktif`}
+          disabled={loading || saving}
+          onclick={() => { binding.enabled = binding.enabled === false; }}
+        ></button>
+        <button
+          type="button" class="yr-btn ghost yr-transition"
+          disabled={loading || saving} onclick={() => removeBinding(scope.key, index)}
+        >
+          Hapus
+        </button>
+      </div>
+    {/each}
+    <div class="yr-form-actions">
+      <button
+        type="button" class="yr-btn ghost yr-transition"
+        disabled={loading || saving} onclick={() => addBinding(scope.key)}
+      >
+        + Tambah binding {scope.key}
+      </button>
+    </div>
+  {/each}
+  <datalist id="persona-combo-names">
+    {#each comboNames as name (name)}
+      <option value={name}></option>
+    {/each}
+  </datalist>
+
+  <div class="yr-form-actions">
+    <button
+      type="button" class="yr-btn primary yr-transition"
+      disabled={loading || saving} onclick={save}
+    >
+      {saving ? "Menyimpan…" : "Simpan persona"}
+    </button>
+  </div>
+  {#if status}
+    <p class="form-note" class:bad={!status.ok} role={status.ok ? undefined : "alert"}>
+      {status.message}
+    </p>
+  {/if}
+</section>
+
+<style>
+  .persona-sub {
+    margin: 16px 0 6px;
+    font-size: 14px;
+  }
+  .persona-box {
+    border: 1px solid var(--yr-border, rgba(127, 127, 127, 0.25));
+    border-radius: 10px;
+    padding: 12px;
+    margin-bottom: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .persona-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    align-items: end;
+  }
+  .persona-row .yr-field {
+    flex: 1 1 200px;
+    min-width: 0;
+  }
+  .persona-binding {
+    margin-bottom: 10px;
+  }
+  .form-note {
+    font-size: 13px;
+    margin-top: 10px;
+  }
+  .form-note.bad {
+    color: var(--yr-danger, #dc2626);
+  }
+</style>

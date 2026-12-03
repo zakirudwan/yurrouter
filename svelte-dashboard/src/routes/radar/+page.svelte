@@ -216,7 +216,7 @@
       </span>
       <h2>Offers</h2>
       <span class="yr-spacer"></span>
-      <a class="yr-btn ghost small yr-transition" href="/dashboard/free-pool">Lihat Free Pool</a>
+      <a class="yr-btn ghost small yr-transition" href="/dashboard/free-pool">Lihat Pool Gratis</a>
     </div>
     <p class="yr-panel-desc">Penawaran free pool — model gratis yang routable beserta limitnya.</p>
     {#if offers.items.length === 0}

@@ -72,11 +72,11 @@
   });
 </script>
 
-<svelte:head><title>Console Log — YurRouter</title></svelte:head>
+<svelte:head><title>Log Konsol — YurRouter</title></svelte:head>
 
 <header class="yr-page-head">
   <div>
-    <h1 class="yr-title">Console Log</h1>
+    <h1 class="yr-title">Log Konsol</h1>
     <p class="yr-lede">
       Log konsol server secara langsung (maks {MAX_LINES} baris terakhir).
     </p>

@@ -101,13 +101,13 @@
     </span>
   </a>
 
-  <a class="card yr-transition" href="/v2/settings/">
+  <a class="card yr-transition" href="/v2/profile/">
     <span class="chip" style="background:var(--yr-menu-settings-soft);color:var(--yr-menu-settings)">
       <Icon name="settings" size={20} />
     </span>
     <span class="card-text">
-      <span class="card-title">Settings <span class="badge">v2</span></span>
-      <span class="card-desc">Login, kata sandi, strategi akun, dan proxy keluar.</span>
+      <span class="card-title">Settings / Profil <span class="badge">v2</span></span>
+      <span class="card-desc">Login, kata sandi, strategi akun, proxy keluar, dan pengaturan lanjutan.</span>
     </span>
   </a>
 

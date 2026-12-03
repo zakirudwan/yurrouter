@@ -190,11 +190,11 @@
   });
 </script>
 
-<svelte:head><title>Traffic Inspector — YurRouter</title></svelte:head>
+<svelte:head><title>Inspektor Trafik — YurRouter</title></svelte:head>
 
 <header class="yr-page-head">
   <div>
-    <h1 class="yr-title">Traffic Inspector</h1>
+    <h1 class="yr-title">Inspektor Trafik</h1>
     <p class="yr-lede">
       Request terbaru yang lewat router — hanya data teredaksi. Latensi usage tidak disimpan;
       latensi routing ada di detail.

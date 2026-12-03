@@ -1,5 +1,8 @@
 # Mulai Cepat
 
+
+> **1.5.0:** PXPIPE aktif & terpasang otomatis saat boot, tombol Restart router ada di Settings, prompt update CLI otomatis (skip tetap nyala). Lihat [Preview Dashboard](../preview/) untuk mencoba tampilan dashboard dengan data contoh.
+
 Jalankan YurRouter dalam 5 menit dan mulai merutekan permintaan AI secara cerdas.
 
 ---

@@ -175,7 +175,7 @@
 
     {#if form}
       <form class="edit-form" onsubmit={saveConfig}>
-        <h3 class="edit-title">Edit dasar</h3>
+        <h3 class="edit-title">Sunting dasar</h3>
         <p class="panel-desc">
           Di bawah ambang ringan = ringan, di atas ambang berat = berat (bawaan 40/70).
           Shadow mode hanya mencatat pilihan smart, jawaban tidak berubah. Lewat budget =
@@ -191,11 +191,11 @@
             <input id="rt-heavy" class="input" type="number" min="0" max="100" bind:value={form.heavyMin} />
           </div>
           <div class="field">
-            <label for="rt-budget-req">Budget per request (USD)</label>
+            <label for="rt-budget-req">Anggaran per permintaan (USD)</label>
             <input id="rt-budget-req" class="input" type="number" step="0.01" min="0" bind:value={form.perRequestBudgetUsd} />
           </div>
           <div class="field">
-            <label for="rt-budget-month">Budget bulanan per key (USD)</label>
+            <label for="rt-budget-month">Anggaran bulanan per kunci (USD)</label>
             <input id="rt-budget-month" class="input" type="number" step="0.5" min="0" bind:value={form.monthlyBudgetUsd} />
           </div>
           <div class="field wide">

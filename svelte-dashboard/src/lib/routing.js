@@ -22,7 +22,7 @@ export function configRows(config) {
     { label: "Ambang ringan", value: `skor < ${config.lightMax ?? "—"}` },
     { label: "Ambang berat", value: `skor ≥ ${config.heavyMin ?? "—"}` },
     { label: "Shadow mode", value: config.shadowMode ? "Nyala" : "Mati" },
-    { label: "Budget per request", value: fmtUsd(config.perRequestBudgetMicroUsd) },
+    { label: "Anggaran per permintaan", value: fmtUsd(config.perRequestBudgetMicroUsd) },
     { label: "Budget bulanan", value: fmtUsd(config.monthlyBudgetMicroUsd) },
     { label: "Judge", value: config.judgeEnabled === false ? "Mati" : "Nyala" },
     { label: "Strategi smart", value: config.smartStrategy || "smart-ladder" },
@@ -124,7 +124,7 @@ export function routingPatchFromForm(form) {
   const perRequest = Number(form?.perRequestBudgetUsd);
   const monthly = Number(form?.monthlyBudgetUsd);
   if (!Number.isFinite(perRequest) || perRequest <= 0) {
-    return { ok: false, error: "Budget per request harus lebih dari 0 USD." };
+    return { ok: false, error: "Anggaran per permintaan harus lebih dari 0 USD." };
   }
   if (!Number.isFinite(monthly) || monthly <= 0) {
     return { ok: false, error: "Budget bulanan harus lebih dari 0 USD." };

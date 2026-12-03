@@ -1,5 +1,6 @@
 "use client";
 
+import { translate } from "@/i18n/runtime";
 import { useState } from "react";
 import { Card, Button } from "@/shared/components";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
@@ -63,7 +64,7 @@ export default function TranslatorPage() {
         setContent(stepId, data.content);
         if (stepId === 1) await detectMeta(data.content);
       } else {
-        alert(data.error || "File not found");
+        alert(data.error || translate("File not found"));
       }
     } catch (e) {
       alert(e.message);
@@ -153,7 +154,7 @@ export default function TranslatorPage() {
       const model = step4.model || meta?.model;
 
       if (!provider || !model) {
-        alert("Missing provider or model. Please run step 1 first to detect them.");
+        alert(translate("Missing provider or model. Please run step 1 first to detect them."));
         return;
       }
 
@@ -165,7 +166,7 @@ export default function TranslatorPage() {
 
       if (!res.ok) {
         const err = await res.json().catch(() => ({ error: res.statusText }));
-        alert(err.error || "Send failed");
+        alert(err.error || translate("Send failed"));
         return;
       }
 

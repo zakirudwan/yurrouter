@@ -1,5 +1,8 @@
 # Getting Started
 
+
+> **1.5.0:** PXPIPE active with boot auto-install, Restart router button in Settings, automatic CLI update prompt (skip stays on). Try the [Dashboard Preview](../preview/) with sample data.
+
 Get YurRouter running in 5 minutes and start routing AI requests intelligently.
 
 ---

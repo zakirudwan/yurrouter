@@ -69,11 +69,11 @@
   }
 </script>
 
-<svelte:head><title>Usage — YurRouter</title></svelte:head>
+<svelte:head><title>Penggunaan — YurRouter</title></svelte:head>
 
 <header class="page-head">
   <div>
-    <h1>Usage</h1>
+    <h1>Penggunaan</h1>
     <p class="lede">Request, token, dan estimasi biaya upstream per periode.</p>
   </div>
   <div class="head-actions">
@@ -87,7 +87,7 @@
   </div>
 </header>
 
-<div class="periods" role="group" aria-label="Periode usage">
+<div class="periods" role="group" aria-label="Periode penggunaan">
   {#each PERIODS as p (p.value)}
     <button
       type="button"
@@ -160,7 +160,7 @@
       <h2>Token per {period === "today" || period === "24h" ? "jam" : "hari"}</h2>
       <div class="chart" role="img" aria-label="Grafik batang token pada periode terpilih">
         {#each bars as bar, i (i)}
-          <div class="bar-wrap" title={`${bar.label}: ${formatNumber(bar.tokens)} token, ${formatNumber(bar.requests)} request`}>
+          <div class="bar-wrap" title={`${bar.label}: ${formatNumber(bar.tokens)} token, ${formatNumber(bar.requests)} permintaan`}>
             <div class="bar" style="height:{bar.heightPct}%"></div>
           </div>
         {/each}

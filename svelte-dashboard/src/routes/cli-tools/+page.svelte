@@ -418,7 +418,7 @@
   <h2 class="mitm-head"><Icon name="shield_lock" size={17} /> MITM Tools</h2>
   <div class="tool-grid">
     {#each mitmTools as { toolId, tool } (toolId)}
-      <a class="tool-card" href="/dashboard/mitm">
+      <a class="tool-card" href="/v2/mitm/">
         <span class="tool-icon">
           {#if tool.image}
             <img src={tool.image} alt="" width="32" height="32" loading="lazy" onerror={hideBrokenImage} />

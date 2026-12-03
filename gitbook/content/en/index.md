@@ -1,3 +1,14 @@
+## YurRouter 1.6.0
+
+Current version **1.6.0**: PXPIPE active with boot auto-install, a **Restart router** button in Settings, and an automatic CLI update prompt (skip stays on). The v2 (Svelte) dashboard now covers all main menus.
+
+These docs have two layers:
+
+- **[Dashboard Preview](preview/)** — a clickable/scrollable clone of the real dashboard with safe sample data; click a menu/feature/option and its meaning appears below the preview.
+- **Per-menu guides** — a separate page for each sidebar/settings menu (function + step-by-step usage + example), starting with [Endpoint & Key](dashboard/endpoint/), [API Keys](dashboard/api-keys/), and [Combo & Vision Adapter](dashboard/combos/).
+
+---
+
 
 ## What is YurRouter?
 

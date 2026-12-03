@@ -97,6 +97,11 @@ const DEFAULT_SETTINGS = {
   pxpipeTimeoutMs: 15000,
   // Per-provider user header overrides applied at dispatch: { [providerId]: { headers: {..} } }
   providerOverrides: {},
+  // Persona scoped per model/provider/combo (prioritas combo >
+  // provider > model): preset buatan operator + binding per scope.
+  // Kosong = tidak ada persona scoped; flag "persona" (Pengaturan >
+  // Fitur) tetap gerbang utama, default mati.
+  persona: { presets: [], bindings: { combo: {}, provider: {}, model: {} }, globalExcludes: [] },
 };
 
 async function readRaw() {

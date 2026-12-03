@@ -258,7 +258,7 @@
       </div>
       <div class="yr-stat">
         <div class="yr-stat-value">{fmtUptime(status?.uptimeMs)}</div>
-        <div class="yr-stat-label">uptime modul</div>
+        <div class="yr-stat-label">waktu aktif modul</div>
       </div>
       <div class="yr-stat">
         <div class="yr-stat-value">{w ? fmtNum(w.requests) : "—"}</div>

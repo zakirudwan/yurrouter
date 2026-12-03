@@ -10,6 +10,10 @@ import { ChevronDown, ChevronRight, BookOpen, Rocket, Terminal, Monitor, HelpCir
 // Icons keyed by structural key (language-independent)
 const SECTION_ICONS = {
   gettingStarted: Rocket,
+  previewSection: Monitor,
+  dashboardCore: Layers,
+  dashboardUtilitas: Zap,
+  dashboardSystem: Server,
   providers: Layers,
   features: Zap,
   integration: Plug,
@@ -44,10 +48,12 @@ export default function DocsSidebar({ isMobile = false, onClose, lang = DEFAULT_
   const pathname = usePathname();
   const navigation = getNavigation(lang);
   const [openSections, setOpenSections] = useState(() => {
-    if (typeof window === "undefined") return [];
+    const all = navigation.map((_, i) => i);
+    if (typeof window === "undefined") return all;
     try {
-      return JSON.parse(sessionStorage.getItem("sidebarOpen") || "[]");
-    } catch { return []; }
+      const saved = sessionStorage.getItem("sidebarOpen");
+      return saved ? JSON.parse(saved) : all;
+    } catch { return all; }
   });
 
   useEffect(() => {

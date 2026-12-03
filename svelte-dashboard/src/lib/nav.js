@@ -44,12 +44,39 @@ export function isMigrated(item) {
   return item.href in V2_ROUTES;
 }
 
+// Label menu v2 berbahasa Indonesia (sumber navigation.js tetap Inggris
+// untuk legacy, yang menerjemahkannya lewat literals/id.json). Nama
+// fitur/teknis (Scan, Radar, Evals, Routing, Skills, MITM, PXPIPE, Combo)
+// dipertahankan apa adanya.
+const NAV_LABEL_ID = {
+  "Endpoint & Key": "Endpoint & Kunci",
+  Providers: "Penyedia",
+  "Combo & Vision Adapter": "Combo & Adaptor Vision",
+  Usage: "Penggunaan",
+  "Traffic Inspector": "Inspektor Trafik",
+  "Quota Tracker": "Pelacak Kuota",
+  "Free Pool": "Pool Gratis",
+  Chat: "Obrolan",
+  "Token Saver": "Penghemat Token",
+  "CLI Tools": "Alat CLI",
+  "Media Providers": "Penyedia Media",
+  "Proxy Pools": "Pool Proxy",
+  Pricing: "Harga",
+  "Console Log": "Log Konsol",
+  Translator: "Penerjemah",
+  Settings: "Pengaturan",
+  System: "Sistem",
+  "Web Fetch & Search": "Pengambilan & Pencarian Web",
+};
+
 // Grup siap render: core tanpa label, Utilitas di atas System
 // (urutan dari NAV_GROUPS, tidak diubah di sini).
 export const NAV = NAV_GROUPS.map((group) => ({
   ...group,
+  label: group.label ? NAV_LABEL_ID[group.label] || group.label : group.label,
   items: group.items.map((item) => ({
     ...item,
+    label: NAV_LABEL_ID[item.label] || item.label,
     href: v2Href(item),
     legacyHref: item.href,
     migrated: isMigrated(item),

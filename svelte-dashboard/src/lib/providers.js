@@ -9,9 +9,9 @@ export const CATEGORY_ORDER = ["oauth", "free", "freeTier", "apikey", "webCookie
 export const CATEGORY_LABELS = {
   oauth: "OAuth",
   free: "Gratis",
-  freeTier: "Free tier",
+  freeTier: "Tingkat gratis",
   apikey: "API key",
-  webCookie: "Web cookie",
+  webCookie: "Cookie web",
   compatible: "Compatible (node sendiri)",
   media: "Media",
   other: "Lainnya",

@@ -141,6 +141,10 @@ Uses a **System One decision model** (configured under **Media Providers → Sys
 ### 4. Fusion
 Queries all panel models in parallel, then uses a Judge model to synthesize one final high-quality answer. Best for complex reasoning where multiple perspectives are needed.
 
+### 5. P2C (Power of Two Choices)
+
+Two models are picked at random from the combo, then the healthier/less loaded one is used. Random, but still the better of two candidates.
+
 ---
 
 ## Cursor / Claude Default Combos

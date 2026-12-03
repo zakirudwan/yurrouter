@@ -210,7 +210,7 @@
       <span class="yr-chip"><Icon name="bar_chart" size={16} /></span>
       <h2>Peringkat Model</h2>
       <span class="yr-spacer"></span>
-      <a class="yr-btn ghost small yr-transition" href="/v2/usage/">Lihat Usage</a>
+      <a class="yr-btn ghost small yr-transition" href="/v2/usage/">Lihat Penggunaan</a>
     </div>
     <p class="yr-panel-desc">Model dengan request terbanyak di riwayat pemakaian (top 5).</p>
     {#if models.length === 0}

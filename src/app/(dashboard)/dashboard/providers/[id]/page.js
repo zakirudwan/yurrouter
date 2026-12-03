@@ -719,7 +719,7 @@ export default function ProviderDetailPage() {
         await fetchAliases();
       } else {
         const data = await res.json();
-        alert(data.error || "Failed to set alias");
+        alert(data.error || translate("Failed to set alias"));
       }
     } catch (error) {
       console.log("Error setting alias:", error);
@@ -753,7 +753,7 @@ export default function ProviderDetailPage() {
         if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("customModelChanged"));
       } else {
         const data = await res.json();
-        alert(data.error || "Failed to add custom model");
+        alert(data.error || translate("Failed to add custom model"));
       }
     } catch (error) {
       console.log("Error adding custom model:", error);
@@ -1156,7 +1156,7 @@ export default function ProviderDetailPage() {
           : `${translate("Account proxies removed from")} ${data.success} ${translate("account(s)")}`
       );
     } catch (error) {
-      alert(error.message || "Proxy update failed");
+      alert(error.message || translate("Proxy update failed"));
     } finally {
       setProxyAssignmentsBusy(false);
     }
@@ -1183,7 +1183,7 @@ export default function ProviderDetailPage() {
       if (!res.ok) throw new Error("Failed to save provider proxy");
       setShowProviderProxyModal(false);
     } catch (error) {
-      alert(error.message || "Failed to save provider proxy");
+      alert(error.message || translate("Failed to save provider proxy"));
     }
   };
 
@@ -1225,7 +1225,7 @@ export default function ProviderDetailPage() {
       return data;
     } catch (error) {
       setModelSyncMessage(error.message || "Model import failed");
-      if (!silent) alert(error.message || "Model import failed");
+      if (!silent) alert(error.message || translate("Model import failed"));
       return null;
     } finally {
       setModelSyncBusy(false);
@@ -1261,7 +1261,7 @@ export default function ProviderDetailPage() {
       }
     } catch (error) {
       setModelSyncSettings(previous);
-      alert(error.message || "Failed to save model sync settings");
+      alert(error.message || translate("Failed to save model sync settings"));
     }
   };
 
@@ -1286,7 +1286,7 @@ export default function ProviderDetailPage() {
           if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("customModelChanged"));
           alert(`${translate("Models deleted")} ${data.deleted || 0} ${translate("model(s)")}`);
         } catch (error) {
-          alert(error.message || "Failed to delete models");
+          alert(error.message || translate("Failed to delete models"));
         }
       },
     });
@@ -1331,7 +1331,7 @@ export default function ProviderDetailPage() {
         }
         setConnections(prev => prev.filter(c => !idsToDelete.includes(c.id)));
         setSelectedConnectionIds([]);
-        if (failed > 0) alert(`Deleted ${idsToDelete.length - failed} connection(s), ${failed} failed.`);
+        if (failed > 0) alert(translate("Deleted {} connection(s), {} failed.", idsToDelete.length - failed, failed));
       }
     });
   };
@@ -1500,7 +1500,7 @@ export default function ProviderDetailPage() {
           failed += 1;
         }
       }
-      if (failed > 0) alert(`Updated with ${failed} failed request(s).`);
+      if (failed > 0) alert(translate("Updated with {} failed request(s).", failed));
       await fetchConnections();
       setShowBulkProxyModal(false);
     } finally {
@@ -1516,7 +1516,7 @@ export default function ProviderDetailPage() {
   const handleApplyOneToOne = () => {
     const activePools = proxyPools.filter((p) => p.isActive === true);
     if (activePools.length === 0) {
-      alert("No active proxy pools available.");
+      alert(translate("No active proxy pools available."));
       return;
     }
     const targets = connections.map((c, i) => ({

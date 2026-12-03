@@ -3,7 +3,7 @@ import { getSettings, updateSettings } from "@/lib/localDb";
 import { applyOutboundProxyEnv } from "@/lib/network/outboundProxy";
 import { resetComboRotation } from "open-sse/services/combo.js";
 import { validateOidcSettingsPatch } from "@/lib/auth/oidc";
-import { normalizeComboStrategies, normalizeFairshare } from "@/lib/yur/pipelineSettings";
+import { normalizeComboStrategies, normalizeFairshare, normalizePersonaSettings } from "@/lib/yur/pipelineSettings";
 import { normalizeFeatureFlags, flagEnvOverrides, allFlags } from "@/lib/yur/featureFlags";
 import bcrypt from "bcryptjs";
 
@@ -189,6 +189,15 @@ export async function PATCH(request) {
       const { value, error } = normalizeFairshare(body.fairshare);
       if (error) return NextResponse.json({ error }, { status: 400 });
       body.fairshare = value;
+    }
+    // Persona scoped per model/provider/combo: normalisasi whitelist
+    // yang sama (preset/binding rusak dibuang, bentuk salah ditolak).
+    // Menyimpan config tidak menyalakan apa pun — flag persona di
+    // Pengaturan > Fitur tetap gerbangnya.
+    if (Object.prototype.hasOwnProperty.call(body, "persona")) {
+      const { value, error } = normalizePersonaSettings(body.persona);
+      if (error) return NextResponse.json({ error }, { status: 400 });
+      body.persona = value;
     }
 
     const settings = await updateSettings(body);

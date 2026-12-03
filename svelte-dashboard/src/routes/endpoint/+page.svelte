@@ -116,6 +116,11 @@
       } else if (kind === "ts-disable") {
         await disableTailscale();
         notice = "Tailscale dimatikan.";
+      } else if (kind === "require-apikey-off") {
+        // Konfirmasi matikan kewajiban API key (dulu di halaman API
+        // Keys) ikut pindah ke sini — saklarnya satu rumah di Endpoint.
+        await setRequireApiKey(false);
+        return;
       }
       const status = await fetchTunnelStatus();
       tunnel = status?.tunnel || null;
@@ -191,7 +196,7 @@
       <p>
         {!requireLogin
           ? "Wajib login mati — siapa pun bisa membuka dashboard lewat tunnel."
-          : "Dashboard masih memakai kata sandi bawaan — ganti di Settings."}
+          : "Dashboard masih memakai kata sandi bawaan — ganti di Profil."}
       </p>
     </div>
   {/if}
@@ -344,7 +349,16 @@
         aria-checked={requireApiKey}
         aria-label="Wajib API key"
         disabled={busy !== ""}
-        onclick={() => setRequireApiKey(!requireApiKey)}
+        onclick={() =>
+          requireApiKey
+            ? (confirmAction = {
+                kind: "require-apikey-off",
+                title: "Matikan kewajiban API key",
+                message:
+                  "Permintaan tanpa API key akan diterima. Siapa pun yang bisa menjangkau alamat ini dapat memakai endpoint-nya.",
+                label: "Matikan",
+              })
+            : setRequireApiKey(true)}
       ></button>
     </div>
     <div class="yr-toggle-row">
@@ -353,10 +367,10 @@
         <div class="yr-toggle-desc">
           {requireLogin ? "Wajib login menyala." : "Wajib login mati."}
           {hasPassword ? " Kata sandi sudah diganti dari bawaan." : " Masih kata sandi bawaan."}
-          Ubah di Settings.
+          Ubah di Profil (Settings).
         </div>
       </div>
-      <a class="yr-btn ghost small yr-transition" href="/v2/settings/">Buka Settings</a>
+      <a class="yr-btn ghost small yr-transition" href="/v2/profile/#keamanan-akun">Buka Profil</a>
     </div>
   </section>
 {/if}

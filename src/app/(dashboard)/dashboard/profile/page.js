@@ -9,6 +9,7 @@ import YurBackupCard from "./YurBackupCard";
 import YurSecurityCard from "./YurSecurityCard";
 import YurTotpCard from "./YurTotpCard";
 import YurFeatureFlagsCard from "./YurFeatureFlagsCard";
+import PersonaSettingsCard from "./PersonaSettingsCard";
 import YurAlertTargetsCard from "./YurAlertTargetsCard";
 import { useTheme } from "@/shared/hooks/useTheme";
 import { cn } from "@/shared/utils/cn";
@@ -1240,6 +1241,9 @@ export default function ProfilePage() {
 
         {/* Fase B: aktivasi feature flag + target alert/scanner */}
         <YurFeatureFlagsCard />
+
+        {/* Persona scoped per model/provider/combo (flag di kartu Fitur) */}
+        <PersonaSettingsCard />
 
         <YurAlertTargetsCard />
 

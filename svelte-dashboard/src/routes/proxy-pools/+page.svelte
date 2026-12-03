@@ -56,7 +56,7 @@
         "Deploy beberapa relay di akun berbeda untuk keragaman IP",
       ],
       fields: [
-        { id: "vercelToken", label: "API Token Vercel", type: "password", placeholder: "token-api-vercel", required: true, hint: "Token dipakai sekali untuk deploy dan tidak disimpan." },
+        { id: "vercelToken", label: "Token API Vercel", type: "password", placeholder: "token-api-vercel", required: true, hint: "Token dipakai sekali untuk deploy dan tidak disimpan." },
         { id: "projectName", label: "Nama proyek", placeholder: "my-relay", hint: "Nama unik proyek Vercel. Kosongkan untuk nama otomatis." },
       ],
       defaults: { vercelToken: "", projectName: "vercel-relay" },
@@ -88,7 +88,7 @@
         "Buat token: console.deno.com → Organization → Settings → Organization Tokens (awalan ddo_)",
       ],
       fields: [
-        { id: "denoToken", label: "API Token Deno Deploy", type: "password", placeholder: "ddo_xxxxxxxxxxxxxxxx", required: true, hint: "Token dipakai sekali untuk deploy, tidak disimpan." },
+        { id: "denoToken", label: "Token API Deno Deploy", type: "password", placeholder: "ddo_xxxxxxxxxxxxxxxx", required: true, hint: "Token dipakai sekali untuk deploy, tidak disimpan." },
         { id: "orgDomain", label: "Domain organisasi", placeholder: "organisasimu.deno.net", required: true, hint: "URL relay: https://nama-app.organisasimu.deno.net" },
         { id: "projectName", label: "Nama app", placeholder: "deno-relay", hint: "Nama app unik. Kosongkan untuk nama otomatis." },
       ],
@@ -104,7 +104,7 @@
         "Format URL relay: https://nama-situs.netlify.app/.netlify/functions/relay",
       ],
       fields: [
-        { id: "netlifyToken", label: "API Token Netlify", type: "password", placeholder: "nfp_xxxxxxxxxxxxxxxx", required: true, hint: "Token dipakai sekali untuk deploy dan tidak disimpan. Buat di User Settings → Applications → Personal access tokens." },
+        { id: "netlifyToken", label: "Token API Netlify", type: "password", placeholder: "nfp_xxxxxxxxxxxxxxxx", required: true, hint: "Token dipakai sekali untuk deploy dan tidak disimpan. Buat di User Settings → Applications → Personal access tokens." },
         { id: "projectName", label: "Nama situs", placeholder: "netlify-relay", hint: "Nama situs unik (huruf kecil, angka, tanda hubung)." },
       ],
       defaults: { netlifyToken: "", projectName: "netlify-relay" },
@@ -497,11 +497,11 @@
   onMount(load);
 </script>
 
-<svelte:head><title>Proxy Pools — YurRouter</title></svelte:head>
+<svelte:head><title>Pool Proxy — YurRouter</title></svelte:head>
 
 <header class="yr-page-head">
   <div>
-    <h1 class="yr-title">Proxy Pools</h1>
+    <h1 class="yr-title">Pool Proxy</h1>
     <p class="yr-lede">
       Kumpulan proxy untuk koneksi provider. Buat entri pool, lalu tetapkan ke koneksi.
     </p>
@@ -533,7 +533,7 @@
 {/if}
 
 {#if panel}
-  <section class="yr-panel" id="pool-panel" aria-label="Formulir proxy pool">
+  <section class="yr-panel" id="pool-panel" aria-label="Formulir pool proxy">
     {#if panel === "create" || panel === "edit"}
       <div class="yr-panel-head">
         <span class="yr-chip" style="background:var(--yr-menu-proxy-soft);color:var(--yr-menu-proxy)">
@@ -551,7 +551,7 @@
           <input id="pool-url" class="yr-input" bind:value={form.proxyUrl} placeholder="http://127.0.0.1:7897" />
         </div>
         <div class="yr-field">
-          <label for="pool-noproxy">No proxy</label>
+          <label for="pool-noproxy">Tanpa proxy</label>
           <input id="pool-noproxy" class="yr-input" bind:value={form.noProxy} placeholder="localhost,127.0.0.1,.internal" />
           <span class="yr-hint">Host/domain dipisah koma yang bypass proxy.</span>
         </div>
@@ -565,10 +565,10 @@
       </div>
       <div class="yr-toggle-row">
         <div class="yr-toggle-text">
-          <div class="yr-toggle-title">Strict proxy</div>
+          <div class="yr-toggle-title">Proxy ketat</div>
           <div class="yr-toggle-desc">Request gagal bila proxy tidak terjangkau, bukan fallback ke direct.</div>
         </div>
-        <button type="button" class="yr-switch" role="switch" aria-checked={form.strictProxy} aria-label="Strict proxy" disabled={saving} onclick={() => (form.strictProxy = !form.strictProxy)}></button>
+        <button type="button" class="yr-switch" role="switch" aria-checked={form.strictProxy} aria-label="Proxy ketat" disabled={saving} onclick={() => (form.strictProxy = !form.strictProxy)}></button>
       </div>
       <div class="yr-form-actions">
         <button type="button" class="yr-btn primary yr-transition" disabled={!form.name.trim() || !form.proxyUrl.trim() || saving} onclick={save}>

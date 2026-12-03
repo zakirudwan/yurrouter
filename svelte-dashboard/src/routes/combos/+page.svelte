@@ -404,7 +404,7 @@
     }
   }
 
-  // ─── Capacity adapter ──────────────────────────────────────────────
+  // ─── Adaptor kapasitas ──────────────────────────────────────────────
   function capEntry(key) {
     const entry = capacityRaw[key];
     if (Array.isArray(entry))
@@ -808,10 +808,10 @@
     {/each}
   {/if}
 
-  <section class="yr-panel" aria-label="Capacity adapter">
+  <section class="yr-panel" aria-label="Adaptor kapasitas">
     <div class="yr-panel-head">
       <span class="yr-chip"><Icon name="bolt" size={16} /></span>
-      <h2>Capacity adapter</h2>
+      <h2>Adaptor kapasitas</h2>
     </div>
     <p class="yr-panel-desc">
       Pool fallback global per kemampuan input: request yang butuh kemampuan yang tidak dimiliki
