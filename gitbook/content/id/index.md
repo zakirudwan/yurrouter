@@ -1,6 +1,6 @@
-## YurRouter 1.6.0
+## YurRouter 1.6.1
 
-Versi sekarang **1.6.0** (preview docs kini clone dashboard legacy dark + Material Symbols asli, tampilan docs dirapikan): PXPIPE aktif dan terpasang otomatis saat boot, tombol **Restart router** di Settings, dan prompt update CLI otomatis (pilihan skip tetap menyala). Dashboard v2 (Svelte) sudah setara untuk semua menu utama.
+Versi sekarang **1.6.1** (preview docs kini clone dashboard legacy dark + Material Symbols asli, tampilan docs dirapikan): PXPIPE aktif dan terpasang otomatis saat boot, tombol **Restart router** di Settings, dan prompt update CLI otomatis (pilihan skip tetap menyala). Dashboard v2 (Svelte) sudah setara untuk semua menu utama.
 
 Docs ini punya dua lapis:
 
