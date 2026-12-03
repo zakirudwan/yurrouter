@@ -79,7 +79,7 @@ test("routing: baris konfigurasi, hitungan tangga, urutan power, ringkasan keput
     judgeEnabled: true,
     smartStrategy: "smart-ladder",
   });
-  assert.equal(rows.find((r) => r.label === "Budget per request").value, "$0.10");
+  assert.equal(rows.find((r) => r.label === "Anggaran per permintaan").value, "$0.10");
   assert.equal(rows.find((r) => r.label === "Shadow mode").value, "Nyala");
   const ladder = [
     { modelStr: "p/berat", power: 9, tier: "heavy" },
