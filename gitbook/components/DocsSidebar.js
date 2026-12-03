@@ -69,14 +69,14 @@ export default function DocsSidebar({ isMobile = false, onClose, lang = DEFAULT_
   };
 
   const buildHref = (slug) => (slug ? `/${lang}/${slug}` : `/${lang}`);
-  const isActive = (slug) => pathname === buildHref(slug);
+  const isActive = (slug) => pathname?.replace(/\/$/, "") === buildHref(slug).replace(/\/$/, "");
 
   const handleLinkClick = () => {
     if (isMobile && onClose) onClose();
   };
 
   return (
-    <aside className={`${isMobile ? 'w-full' : 'w-72'} border-r border-[#E9E2D8] bg-[#FFFCF7] ${isMobile ? 'h-full' : 'h-[calc(100vh-4.25rem)] sticky top-[4.25rem]'} overflow-y-auto`}>
+    <aside className={`${isMobile ? 'w-full' : 'w-72'} border-r border-[#E9E2D8] bg-[#FFFCF7] ${isMobile ? 'h-full' : 'h-[calc(100dvh-69px)] sticky top-[69px]'} overflow-y-auto`}>
       <nav className="p-4 space-y-6">
         {navigation.map((section, sectionIndex) => {
           const SectionIcon = SECTION_ICONS[section.key] || BookOpen;

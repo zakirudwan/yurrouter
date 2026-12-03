@@ -37,7 +37,7 @@ html { scroll-behavior: smooth; scroll-padding-top: 5.5rem; }
 }
 
 /* Kode */
-pre {
+.markdown-content pre {
   background: #172033 !important;
   color: #E6ECF5;
   border: 1px solid #24304A;
@@ -47,9 +47,9 @@ pre {
   box-shadow: var(--docs-shadow);
   margin: 1.25rem 0;
 }
-pre code { color: inherit; background: transparent; padding: 0; }
-code { font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; font-size: .875rem; line-height: 1.6; }
-:not(pre) > code {
+.markdown-content pre code { color: inherit; background: transparent; padding: 0; }
+.markdown-content code, .yrp-shell code { font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; font-size: .875rem; line-height: 1.6; }
+.markdown-content :not(pre) > code {
   background: var(--docs-blue-soft);
   color: #1D46AD;
   padding: .125rem .4rem;
@@ -83,6 +83,10 @@ code { font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; font-si
 .markdown-content h4 { font-size: 1rem; font-weight: 700; margin: 1.4rem 0 .5rem; }
 .markdown-content p { font-size: 1.02rem; line-height: 1.78; margin: 0 0 1rem; }
 .markdown-content ul, .markdown-content ol { margin: 0 0 1.1rem; padding-left: 1.45rem; }
+.markdown-content ul { list-style: disc; }
+.markdown-content ol { list-style: decimal; }
+.markdown-content li > ul, .markdown-content li > ol { margin: .35rem 0 .5rem; }
+.markdown-content > :first-child { margin-top: 0; }
 .markdown-content li { font-size: 1.02rem; line-height: 1.72; margin-bottom: .45rem; }
 .markdown-content li::marker { color: var(--docs-blue); font-weight: 700; }
 .markdown-content a {
@@ -119,8 +123,20 @@ code { font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; font-si
 .markdown-content td { padding: .65rem .9rem; border-top: 1px solid var(--docs-border-soft); vertical-align: top; }
 .markdown-content tr:first-child td { border-top: 0; }
 .markdown-content tbody tr:hover td { background: #FFFCF7; }
+/* Syntax highlight (rehype-highlight) — tema gelap selaras brand */
+.markdown-content .hljs-comment, .markdown-content .hljs-quote { color: #8A93A3; font-style: italic; }
+.markdown-content .hljs-keyword, .markdown-content .hljs-selector-tag, .markdown-content .hljs-doctag { color: #C4B5FD; }
+.markdown-content .hljs-string, .markdown-content .hljs-regexp, .markdown-content .hljs-addition { color: #7ED3A6; }
+.markdown-content .hljs-number, .markdown-content .hljs-literal { color: #FFB59E; }
+.markdown-content .hljs-title, .markdown-content .hljs-section, .markdown-content .hljs-name { color: #93B4FD; }
+.markdown-content .hljs-attr, .markdown-content .hljs-attribute, .markdown-content .hljs-variable, .markdown-content .hljs-template-variable { color: #FFD166; }
+.markdown-content .hljs-built_in, .markdown-content .hljs-type, .markdown-content .hljs-class .hljs-title { color: #FFA8C5; }
+.markdown-content .hljs-meta, .markdown-content .hljs-symbol, .markdown-content .hljs-bullet { color: #6FD3C9; }
+.markdown-content .hljs-deletion { color: #FF8FA3; }
+.markdown-content td { overflow-wrap: anywhere; }
 @media (max-width: 640px) {
   .markdown-content table { display: block; overflow-x: auto; }
+  .markdown-content th, .markdown-content td { min-width: 7.5rem; }
   .markdown-content p, .markdown-content li { font-size: 1rem; }
 }
 

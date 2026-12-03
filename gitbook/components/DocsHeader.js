@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { DOCS_CONFIG, t } from "@/constants/docsConfig";
 import { DEFAULT_LANG } from "@/constants/languages";
@@ -11,6 +11,14 @@ import YLogo from "./YLogo";
 
 export default function DocsHeader({ lang = DEFAULT_LANG }) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  useEffect(() => {
+    if (!mobileMenuOpen) return undefined;
+    document.body.style.overflow = "hidden";
+    const onKey = (e) => { if (e.key === "Escape") setMobileMenuOpen(false); };
+    document.addEventListener("keydown", onKey);
+    return () => { document.body.style.overflow = ""; document.removeEventListener("keydown", onKey); };
+  }, [mobileMenuOpen]);
 
   return (
     <>
@@ -28,7 +36,7 @@ export default function DocsHeader({ lang = DEFAULT_LANG }) {
           <button
             onClick={() => setMobileMenuOpen(true)}
             className="lg:hidden p-2 rounded-[10px] hover:bg-[#F4F4F5] transition-colors"
-            aria-label="Open menu"
+            aria-label="Open menu" aria-expanded={mobileMenuOpen}
           >
             <Menu className="w-6 h-6 text-gray-600" />
           </button>
