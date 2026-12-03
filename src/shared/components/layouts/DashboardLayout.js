@@ -8,11 +8,14 @@ import { useSidebarStore } from "@/store/sidebarStore";
 import Sidebar from "../Sidebar";
 import Header from "../Header";
 import Ribbon5 from "../Ribbon5";
-import OnboardingWizard from "../OnboardingWizard";
 
 // Fase A (item 26): Command Palette di-load malas + baru di-render saat
 // dibuka — tidak ada di bundle awal.
 const CommandPalette = dynamic(() => import("../CommandPalette"), { ssr: false });
+// Batch D performa: wizard onboarding render null sampai fetch status
+// selesai (dan hilang permanen setelah setup lengkap/ditutup), jadi
+// tidak perlu ikut bundle awal setiap rute dashboard.
+const OnboardingWizard = dynamic(() => import("../OnboardingWizard"), { ssr: false });
 
 function getToastStyle(type) {
   if (type === "success") {

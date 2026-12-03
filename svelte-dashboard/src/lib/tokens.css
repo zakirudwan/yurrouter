@@ -102,6 +102,27 @@
   --yr-radius-lg: 14px;
   --yr-radius-xl: 18px;
   --yr-radius-pill: 999px;
+  --yr-status-ok-fg: #15803d;
+  --yr-status-ok-bg: rgba(21, 128, 61, 0.12);
+  --yr-status-ok-border: rgba(21, 128, 61, 0.35);
+  --yr-status-warn-fg: #b45309;
+  --yr-status-warn-bg: rgba(245, 158, 11, 0.16);
+  --yr-status-warn-border: rgba(245, 158, 11, 0.4);
+  --yr-status-bad-fg: var(--color-danger);
+  --yr-status-bad-bg: rgba(207, 34, 46, 0.1);
+  --yr-status-bad-border: rgba(207, 34, 46, 0.35);
+  --yr-status-info-fg: var(--color-brand-600);
+  --yr-status-info-bg: rgba(47, 107, 255, 0.12);
+  --yr-status-info-border: rgba(47, 107, 255, 0.3);
+  --yr-status-neutral-fg: var(--color-text-muted);
+  --yr-status-neutral-bg: var(--color-surface-2);
+  --yr-status-neutral-border: var(--color-border-subtle);
+  --yr-density-cell-y: 8px;
+  --yr-density-cell-x: 10px;
+  --yr-density-row-y: 10px;
+  --yr-density-row-x: 12px;
+  --yr-density-pill-y: 2px;
+  --yr-density-pill-x: 8px;
   --yr-anim-fast: 120ms;
   --yr-anim-base: 200ms;
   --yr-anim-slow: 320ms;
@@ -178,6 +199,13 @@
   --yr-menu-mitm-soft: rgba(232, 140, 160, 0.18);
   --yr-menu-pxpipe-soft: rgba(127, 200, 188, 0.18);
   --yr-menu-pricing-soft: rgba(229, 181, 103, 0.18);
+  --yr-status-ok-fg: #4ade80;
+  --yr-status-ok-bg: rgba(74, 222, 128, 0.14);
+  --yr-status-warn-fg: #fbbf24;
+  --yr-status-warn-bg: rgba(251, 191, 36, 0.14);
+  --yr-status-bad-bg: rgba(239, 68, 68, 0.14);
+  --yr-status-info-fg: #93b4fd;
+  --yr-status-info-bg: rgba(147, 180, 253, 0.14);
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -34,6 +34,7 @@
 import { getCombos, getComboByName } from "@/lib/localDb";
 import { getProviderConnections, getModelHealthMapSync, listFreeCatalogEntries } from "@/lib/db/index.js";
 import REGISTRY from "open-sse/providers/registry/index.js";
+import { withFreeNoAuthProviders } from "@/lib/yur/freeNoAuth.js";
 
 export const COMBO_MAX_DEPTH = 3;
 export const COMBO_MAX_MEMBERS = 50;
@@ -142,21 +143,29 @@ export function invalidateWildcardCache() {
 }
 
 /**
- * Semesta pencocokan wildcard: model dari koneksi AKTIF + terkonfigurasi.
- * Sumber: model LLM registry provider terhubung, model healthy di health
+ * Semesta pencocokan wildcard: model dari koneksi AKTIF + provider free
+ * no-auth LLM (opencode, devin-cli, pollinations — tanpa baris koneksi,
+ * koneksi virtual noauth; yang semua koneksinya nonaktif tersingkir).
+ * Sumber: model LLM registry provider hidup, model healthy di health
  * map (menutup model yang upstream layani tapi registry tidak daftarkan),
- * dan entri katalog free provider terhubung. Modalitas non-chat
+ * dan entri katalog free provider hidup. Modalitas non-chat
  * (image/tts/embedding/audio) disaring — jangan sampai model embedding
  * atau gambar masuk combo chat. Urutan deterministik: prioritas provider
  * (registry, naik), lalu id model (naik).
  * @returns {Promise<string[]>} "provider/model" (id kanonik provider)
  */
 export async function listLiveProviderModels() {
-  const [connections, catalog] = await Promise.all([
-    getProviderConnections({ isActive: true }).catch(() => []),
+  const [allConnections, catalog] = await Promise.all([
+    // Semua koneksi: deteksi deactivated provider free no-auth.
+    getProviderConnections().catch(() => []),
     listFreeCatalogEntries().catch(() => []),
   ]);
-  const liveProviders = new Set((connections || []).map((c) => canonicalProviderId(c.provider)));
+  const liveProviders = withFreeNoAuthProviders(
+    (allConnections || [])
+      .filter((c) => c && c.isActive !== false)
+      .map((c) => canonicalProviderId(c.provider)),
+    allConnections
+  );
   const priority = new Map();
   for (const entry of REGISTRY || []) {
     priority.set(entry.id, entry.priority ?? 999);

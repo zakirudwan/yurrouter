@@ -15,6 +15,7 @@ import { parseModelValue } from "@/shared/utils/modelValue";
 import { ALIAS_TO_ID, getProviderAlias } from "@/shared/constants/providers";
 import { getModelKind, getModelsByProviderId } from "@/shared/constants/models";
 import { mergeModelValues, nextEvalPreselect } from "@/lib/yur/evalDefaultModel";
+import { buildNoAuthLlmGroups } from "@/shared/utils/noAuthProviderGroups";
 
 const VERDICT_STYLE = {
   baik: { variant: "success", label: "BAIK" },
@@ -79,8 +80,8 @@ export default function EvalsPageClient() {
     try {
       const res = await fetch("/api/providers", { cache: "no-store" });
       const data = await res.json().catch(() => ({}));
-      const connections = (Array.isArray(data.connections) ? data.connections : [])
-        .filter((c) => c?.isActive !== false);
+      const allConnections = Array.isArray(data.connections) ? data.connections : [];
+      const connections = allConnections.filter((c) => c?.isActive !== false);
       const staticValues = [];
       const seen = new Set();
       const push = (v) => {
@@ -94,6 +95,17 @@ export default function EvalsPageClient() {
           const kind = getModelKind(m);
           if (kind && kind !== "llm") continue;
           push(`${alias}/${m.id}`);
+        }
+      }
+      // Provider free no-auth LLM (opencode, devin-cli, pollinations)
+      // tanpa baris koneksi — sama seperti pemilih ModelPicker/modal.
+      for (const group of buildNoAuthLlmGroups({
+        allConnections,
+        existingProviderIds: connections.map((c) => c.provider),
+      })) {
+        const alias = getProviderAlias(group.providerId);
+        for (const model of group.models) {
+          push(`${alias}/${model.requestModel.slice(group.providerId.length + 1)}`);
         }
       }
       // Tahap 1 — statis dulu: preselect bisa jalan sekarang.

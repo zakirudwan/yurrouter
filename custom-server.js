@@ -63,6 +63,17 @@ http.createServer = (...args) => {
     // Direct/public sockets remain keyed by the unspoofable peer address.
     const proxyIp = xRealIp || (xff ? String(xff).split(",")[0].trim() : "");
     const ip = isLoopbackProxy && proxyIp ? proxyIp : socketIp;
+    // Aset ber-hash di /_next/static/* tidak pernah berubah isinya untuk
+    // URL yang sama, jadi boleh di-cache immutable setahun. Dipasang di
+    // wrapper ini (bukan next.config headers()) supaya benar-benar berlaku
+    // di standalone: custom-server.js disalin ke samping server.js oleh
+    // copy-standalone-assets, dan Next sendiri hanya memasang header ini
+    // bila belum ada cache-control. Sengaja hanya prefix ini: /api/,
+    // halaman HTML, /sw.js, dan manifest tidak ikut immutable.
+    const pathname = String(req.url || "").split("?")[0];
+    if ((req.method === "GET" || req.method === "HEAD") && pathname.startsWith("/_next/static/")) {
+      res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+    }
     delete req.headers["x-9r-real-ip"];
     delete req.headers["x-forwarded-for"];
     delete req.headers["x-9r-via-proxy"];

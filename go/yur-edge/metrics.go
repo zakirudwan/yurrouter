@@ -59,6 +59,18 @@ func (m *metrics) observe(status int, elapsed time.Duration) {
 	}
 }
 
+// snapshot salinan hitungan untuk /statusz (JSON), tanpa
+// mengunci pemanggil ke struktur internal.
+func (m *metrics) snapshot() (uint64, map[string]uint64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	byClass := make(map[string]uint64, len(m.byClass))
+	for class, n := range m.byClass {
+		byClass[class] = n
+	}
+	return m.count, byClass
+}
+
 func (m *metrics) writePrometheus(w io.Writer) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

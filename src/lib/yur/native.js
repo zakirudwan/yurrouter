@@ -1,6 +1,7 @@
 // YurRouter — loader addon Rust (R0 hello + R1 hitung token & sidik
 // tokenizer + R2 hash cache/persentil/GCF-RTK/katalog, Fase 4,
-// 2 Des 2026).
+// 2 Des 2026; R3 PII/liteText + R4 matematika freeScore/drift
+// latensi, 3 Des 2026).
 //
 // End state: bindings. Caller mengimpor dari sini untuk selamanya;
 // di belakangnya bisa addon napi-rs (rust/yur-native) atau fallback JS
@@ -679,4 +680,308 @@ export function liteTextNative(text) {
   } catch {
     return null;
   }
+}
+
+// ─── R4: matematika freeScore ────────────────────────────────────────────
+//
+// wilsonLowerBound/latencyScore/timeDecayWeight + inti kombinasi
+// scoreFreeModel (normalisasi ulang bobot + penyusutan) dari
+// freeScore.js. Fallback di bawah rumus aslinya apa adanya;
+// konstanta cermin freeScore.js + free_score.rs — korpus paritas
+// tests/unit/native-r4.test.js menjaga ketiganya tidak bergeser.
+// Koersi Number(...)/|| 0 tetap di wrapper/pemanggil supaya Rust
+// menerima angka bersih dan tepinya (NaN, null, string angka)
+// sama persis. Delegasi per fungsi: addon lama tanpa fungsi R4
+// tetap dipakai untuk unit lain, R4-nya jatuh ke fallback.
+
+const FREE_SCORE_WEIGHTS = { s: 0.35, l: 0.2, a: 0.2, q: 0.15, c: 0.1 };
+const FREE_SCORE_PRIOR = 0.5;
+const FREE_SCORE_CONFIDENCE_K = 10;
+const FREE_SCORE_MIN_SAMPLES = 20;
+const FREE_SCORE_WILSON_Z = 1.96;
+const FREE_SCORE_LATENCY_REF_MS = 500;
+const FREE_SCORE_LATENCY_MAX_MS = 20000;
+
+function wilsonLowerBoundFallback(successes, total, z) {
+  const n = Number(total);
+  const k = Number(successes);
+  if (!Number.isFinite(n) || !Number.isFinite(k) || n <= 0) return null;
+  const p = Math.max(0, Math.min(1, k / n));
+  const z2 = z * z;
+  const denom = 1 + z2 / n;
+  const centre = p + z2 / (2 * n);
+  const margin = z * Math.sqrt((p * (1 - p) + z2 / (4 * n)) / n);
+  return Math.max(0, Math.min(1, (centre - margin) / denom));
+}
+
+/**
+ * Batas bawah interval Wilson (freeScore.js). z bukan angka
+ * (mis. string "2", yang di JS tetap terkoersi oleh perkalian)
+ * tetap jalur fallback persis aslinya.
+ */
+export function wilsonLowerBound(successes, total, z = FREE_SCORE_WILSON_Z) {
+  const fn = nativeFn("wilsonLowerBound");
+  if (fn && typeof z === "number") {
+    return fn(Number(successes), Number(total), z) ?? null;
+  }
+  return wilsonLowerBoundFallback(successes, total, z);
+}
+
+function latencyScoreFallback(p95Ms) {
+  const p95 = Number(p95Ms);
+  if (!Number.isFinite(p95) || p95 <= 0) return null;
+  const raw =
+    1 -
+    Math.log(p95 / FREE_SCORE_LATENCY_REF_MS) /
+      Math.log(FREE_SCORE_LATENCY_MAX_MS / FREE_SCORE_LATENCY_REF_MS);
+  return Math.max(0, Math.min(1, raw));
+}
+
+/** Skor latensi dari p95 ms (freeScore.js); null bila tak diketahui. */
+export function latencyScore(p95Ms) {
+  const fn = nativeFn("latencyScore");
+  if (fn) return fn(Number(p95Ms)) ?? null;
+  return latencyScoreFallback(p95Ms);
+}
+
+function timeDecayWeightFallback(ageMs) {
+  if (!Number.isFinite(ageMs) || ageMs <= 0) return 1;
+  return Math.pow(0.5, ageMs / (12 * 3600 * 1000));
+}
+
+/**
+ * Bobot peluruhan waktu 0.5^(umur/12 jam) (freeScore.js).
+ * Aslinya TIDAK mengoersi: umur bukan angka ("100", null) -> 1,
+ * jadi delegasi hanya untuk angka.
+ */
+export function timeDecayWeight(ageMs) {
+  const fn = nativeFn("timeDecayWeight");
+  if (fn && typeof ageMs === "number") return fn(ageMs);
+  return timeDecayWeightFallback(ageMs);
+}
+
+function combineFreeScoreFallback(breakdown, n, gated) {
+  const weights = {};
+  let wSum = 0;
+  for (const k of Object.keys(FREE_SCORE_WEIGHTS)) {
+    weights[k] = breakdown[k] === null ? 0 : FREE_SCORE_WEIGHTS[k];
+    wSum += weights[k];
+  }
+  if (wSum > 0) {
+    for (const k of Object.keys(weights)) weights[k] /= wSum;
+  }
+  let raw = null;
+  if (wSum > 0) {
+    raw = 0;
+    for (const k of Object.keys(FREE_SCORE_WEIGHTS)) {
+      raw += weights[k] * (breakdown[k] ?? 0);
+    }
+  }
+  const confidence = n / (n + FREE_SCORE_CONFIDENCE_K);
+  const score =
+    gated || raw === null
+      ? null
+      : 100 * (confidence * raw + (1 - confidence) * FREE_SCORE_PRIOR);
+  const ranked = !gated && raw !== null && n >= FREE_SCORE_MIN_SAMPLES;
+  return { score, confidence, ranked, raw, weights };
+}
+
+/**
+ * Inti kombinasi scoreFreeModel: breakdown {s,l,a,q,c} (nilai
+ * 0..1 atau null; NaN yang "ada" tetap berbobot dan meracuni
+ * raw, persis JS), n sampel efektif, gated verdict palsu.
+ * Mengembalikan {score, confidence, ranked, raw, weights}.
+ */
+export function combineFreeScore(breakdown, n, gated) {
+  const fn = nativeFn("combineFreeScore");
+  const clean =
+    typeof n === "number" &&
+    ["s", "l", "a", "q", "c"].every(
+      (k) => breakdown[k] === null || typeof breakdown[k] === "number",
+    );
+  if (fn && clean) {
+    const r = fn(
+      breakdown.s,
+      breakdown.l,
+      breakdown.a,
+      breakdown.q,
+      breakdown.c,
+      n,
+      gated,
+    );
+    return {
+      score: r.score ?? null,
+      confidence: r.confidence,
+      ranked: r.ranked,
+      raw: r.raw ?? null,
+      weights: {
+        s: r.weightS,
+        l: r.weightL,
+        a: r.weightA,
+        q: r.weightQ,
+        c: r.weightC,
+      },
+    };
+  }
+  return combineFreeScoreFallback(breakdown, n, gated);
+}
+
+// ─── R4: inti drift latensi ──────────────────────────────────────────────
+//
+// Keputusan detectLatencyDrift + rata-rata jalan baseline dari
+// latency.js. String reason tetap dibangun di latency.js dari
+// rasio mentah yang ikut dikembalikan di sini. Fallback rumus
+// aslinya; konstanta cermin latency.js + latency.rs.
+
+const LATENCY_DRIFT_RATIO = 1.5;
+const LATENCY_DRIFT_MIN_SAMPLES = 3;
+
+function detectLatencyDriftFallback(
+  hasBaseline,
+  samples,
+  currentOk,
+  baselineTtftMs,
+  baselineTokensPerSec,
+  currentTtftMs,
+  currentTokensPerSec,
+) {
+  if (!hasBaseline || samples < LATENCY_DRIFT_MIN_SAMPLES || !currentOk) {
+    return {
+      drift: false,
+      ttftRatio: null,
+      tpsRatio: null,
+      ttftRatioRaw: null,
+      tpsRatioRaw: null,
+    };
+  }
+  const ttftRatio = currentTtftMs / baselineTtftMs;
+  const tpsRatio = baselineTokensPerSec / currentTokensPerSec;
+  const drift =
+    ttftRatio > LATENCY_DRIFT_RATIO ||
+    ttftRatio < 1 / LATENCY_DRIFT_RATIO ||
+    tpsRatio > LATENCY_DRIFT_RATIO ||
+    tpsRatio < 1 / LATENCY_DRIFT_RATIO;
+  return {
+    drift,
+    ttftRatio: Math.round(ttftRatio * 100) / 100,
+    tpsRatio: Math.round(tpsRatio * 100) / 100,
+    ttftRatioRaw: ttftRatio,
+    tpsRatioRaw: tpsRatio,
+  };
+}
+
+/**
+ * Inti detectLatencyDrift (latency.js) atas angka primitif;
+ * nilai bukan-angka tetap jalur fallback persis aslinya.
+ * Mengembalikan {drift, ttftRatio,
+ * tpsRatio, ttftRatioRaw, tpsRatioRaw}; rasio null bila belum
+ * bisa dinilai.
+ */
+export function detectLatencyDriftCore(
+  hasBaseline,
+  samples,
+  currentOk,
+  baselineTtftMs,
+  baselineTokensPerSec,
+  currentTtftMs,
+  currentTokensPerSec,
+) {
+  const fn = nativeFn("detectLatencyDrift");
+  const clean = [
+    samples,
+    baselineTtftMs,
+    baselineTokensPerSec,
+    currentTtftMs,
+    currentTokensPerSec,
+  ].every((v) => typeof v === "number");
+  if (fn && clean) {
+    const r = fn(
+      hasBaseline,
+      samples,
+      currentOk,
+      baselineTtftMs,
+      baselineTokensPerSec,
+      currentTtftMs,
+      currentTokensPerSec,
+    );
+    return {
+      drift: r.drift,
+      ttftRatio: r.ttftRatio ?? null,
+      tpsRatio: r.tpsRatio ?? null,
+      ttftRatioRaw: r.ttftRatioRaw ?? null,
+      tpsRatioRaw: r.tpsRatioRaw ?? null,
+    };
+  }
+  return detectLatencyDriftFallback(
+    hasBaseline,
+    samples,
+    currentOk,
+    baselineTtftMs,
+    baselineTokensPerSec,
+    currentTtftMs,
+    currentTokensPerSec,
+  );
+}
+
+function updateLatencyBaselineFallback(
+  hasBaseline,
+  prevSamples,
+  prevTtftMs,
+  prevTokensPerSec,
+  measuredTtftMs,
+  measuredTokensPerSec,
+) {
+  const samples = prevSamples + 1;
+  if (!hasBaseline) {
+    return { samples, ttftMs: measuredTtftMs, tokensPerSec: measuredTokensPerSec };
+  }
+  return {
+    samples,
+    ttftMs: Math.round((prevTtftMs * (samples - 1) + measuredTtftMs) / samples),
+    tokensPerSec:
+      Math.round(((prevTokensPerSec * (samples - 1) + measuredTokensPerSec) / samples) * 10) /
+      10,
+  };
+}
+
+/**
+ * Rata-rata jalan baseline latensi (latency.js
+ * measureAndRecordLatency) atas angka primitif; nilai
+ * bukan-angka tetap jalur fallback persis aslinya.
+ * Mengembalikan {samples, ttftMs, tokensPerSec}.
+ */
+export function updateLatencyBaseline(
+  hasBaseline,
+  prevSamples,
+  prevTtftMs,
+  prevTokensPerSec,
+  measuredTtftMs,
+  measuredTokensPerSec,
+) {
+  const fn = nativeFn("updateLatencyBaseline");
+  const clean =
+    typeof prevSamples === "number" &&
+    typeof measuredTtftMs === "number" &&
+    typeof measuredTokensPerSec === "number" &&
+    (!hasBaseline ||
+      (typeof prevTtftMs === "number" && typeof prevTokensPerSec === "number"));
+  if (fn && clean) {
+    const b = fn(
+      hasBaseline,
+      prevSamples,
+      prevTtftMs ?? 0,
+      prevTokensPerSec ?? 0,
+      measuredTtftMs,
+      measuredTokensPerSec,
+    );
+    return { samples: b.samples, ttftMs: b.ttftMs, tokensPerSec: b.tokensPerSec };
+  }
+  return updateLatencyBaselineFallback(
+    hasBaseline,
+    prevSamples,
+    prevTtftMs,
+    prevTokensPerSec,
+    measuredTtftMs,
+    measuredTokensPerSec,
+  );
 }

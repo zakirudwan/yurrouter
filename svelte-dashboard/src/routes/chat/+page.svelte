@@ -12,16 +12,23 @@
   // seperti desain BasicChat legacy).
   //
   // Daftar model: model live per koneksi (GET /api/providers/:id/models)
-  // + fallback defaultModel/customModels koneksi. Katalog model statis
-  // legacy (getModelsByProviderId) TIDAK diimpor: modulnya menarik
-  // registry 1,4 MB + alias @/open-sse yang tidak dikenal Vite v2.
-  // Model statis yang tidak muncul di katalog live tetap bisa diketik
-  // manual di kolom "Model manual".
+  // + fallback defaultModel/customModels koneksi + model statis
+  // provider free no-auth (opencode, devin-cli, pollinations) dari
+  // GET /api/models — mereka tidak punya baris koneksi, jadi tanpa
+  // ini halaman kosong/error walau backend menyediakan koneksi
+  // virtual noauth. Pola noAuth+deactivated sama dengan pemilih
+  // model bersama (lib/modelPicker.js, lib/freeNoAuth.js). Katalog
+  // model statis legacy (getModelsByProviderId) TIDAK diimpor:
+  // modulnya menarik registry 1,4 MB + alias @/open-sse yang tidak
+  // dikenal Vite v2. Model statis provider terhubung yang tidak
+  // muncul di katalog live tetap bisa diketik manual di kolom
+  // "Model manual".
   import { onMount, tick } from "svelte";
   import "../../lib/page.css";
   import Icon from "../../lib/components/Icon.svelte";
   import ConfirmDialog from "../../lib/components/ConfirmDialog.svelte";
   import { fetchProvidersCatalog, fetchConnectionModels } from "../../lib/api.js";
+  import { freeNoAuthCatalogEntries } from "../../lib/freeNoAuth.js";
   import {
     dedupeModels,
     pickDefaultModel,
@@ -138,14 +145,18 @@
     loading = true;
     loadError = "";
     try {
-      const data = await fetchProvidersCatalog();
+      // Model statis hanya untuk grup free no-auth; gagal memuatnya
+      // tidak fatal selama jalur koneksi/live masih bisa dipakai.
+      const [data, staticModels] = await Promise.all([
+        fetchProvidersCatalog(),
+        fetch("/api/models", { cache: "no-store" })
+          .then((res) => (res.ok ? res.json() : null))
+          .then((d) => (Array.isArray(d?.models) ? d.models : []))
+          .catch(() => []),
+      ]);
       catalog = data.catalog;
-      const connections = data.connections.filter((c) => c?.isActive !== false);
-      if (connections.length === 0) {
-        groups = [];
-        loadError = "Belum ada provider terhubung. Tambah dulu di menu Providers.";
-        return;
-      }
+      const allConnections = data.connections;
+      const connections = allConnections.filter((c) => c?.isActive !== false);
       const map = new Map();
       for (const conn of connections) {
         const pid = conn.provider || conn.id;
@@ -174,6 +185,43 @@
             requestModel,
             name: id,
             providerId: pid,
+            source: "static",
+            connectionIds: null,
+          });
+        }
+      }
+      // Grup free no-auth: muncul walau 0 koneksi (tanpa error),
+      // hilang bila dideaktifkan. Model statis LLM dari /api/models
+      // (barisnya dikunci alias registry, mis. "oc"); nilai request
+      // "providerId/model" sama dengan grup no-auth Chat legacy
+      // (noAuthProviderGroups) supaya binding persona tetap kena.
+      // Provider yang juga terhubung tidak diduplikat — model
+      // statisnya digabung ke grup koneksi, dedupe di bawah yang
+      // menyelesaikan tumpang tindih dengan katalog live.
+      for (const entry of freeNoAuthCatalogEntries(catalog, allConnections)) {
+        const models = staticModels.filter(
+          (row) =>
+            row?.model &&
+            (row.provider === entry.id || row.provider === entry.alias) &&
+            (!row.kind || row.kind === "llm")
+        );
+        if (models.length === 0) continue;
+        if (!map.has(entry.id)) {
+          map.set(entry.id, {
+            providerId: entry.id,
+            providerName: resolveProviderDisplayName(catalog, entry.id, entry.name),
+            connections: [],
+            models: [],
+          });
+        }
+        const g = map.get(entry.id);
+        for (const row of models) {
+          const requestModel = `${entry.id}/${row.model}`;
+          g.models.push({
+            id: requestModel,
+            requestModel,
+            name: row.name || row.model,
+            providerId: entry.id,
             source: "static",
             connectionIds: null,
           });
@@ -222,8 +270,12 @@
         .filter((g) => g.models.length > 0)
         .sort((a, b) => a.providerName.localeCompare(b.providerName));
       if (groups.length === 0) {
+        // Tanpa koneksi DAN tanpa grup free no-auth yang hidup baru
+        // ini error; hanya-free bukan error.
         loadError =
-          "Provider terhubung, tapi tidak ada model live yang bisa dipakai. Ketik id model manual di bawah.";
+          connections.length === 0
+            ? "Belum ada provider terhubung. Tambah dulu di menu Providers."
+            : "Provider terhubung, tapi tidak ada model live yang bisa dipakai. Ketik id model manual di bawah.";
         // Tetap tampilkan grup pertama supaya kolom manual bisa dipakai.
         groups = [...map.values()];
       }

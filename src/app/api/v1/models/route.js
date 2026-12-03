@@ -372,10 +372,13 @@ export async function buildModelsList(kindFilter, options = {}) {
   // cross-instance recursive loops.
   const skipDynamicFetch = options.skipDynamicFetch === true;
   let connections = [];
+  let allConnections = [];
+  let connectionsFetchFailed = false;
   try {
-    connections = await getProviderConnections();
-    connections = connections.filter(c => c.isActive !== false);
+    allConnections = await getProviderConnections();
+    connections = allConnections.filter(c => c.isActive !== false);
   } catch (e) {
+    connectionsFetchFailed = true;
     console.log("Could not fetch providers, returning all models");
   }
 
@@ -415,9 +418,27 @@ export async function buildModelsList(kindFilter, options = {}) {
     }
   }
 
-  // Include no-auth free providers (e.g. opencode) so their models are exposed in /v1/models
+  // Include no-auth free providers (e.g. opencode, devin-cli,
+  // pollinations) so their models are exposed in /v1/models even
+  // without a stored connection. Hidden providers (mimo-free) stay
+  // hidden, and a provider whose connections are ALL deactivated is
+  // not resurrected as virtual — same rule as the dashboard pickers.
+  const deactivatedProviders = new Set();
+  {
+    const byProvider = new Map();
+    for (const c of allConnections || []) {
+      if (!c?.provider) continue;
+      const stats = byProvider.get(c.provider) || { total: 0, active: 0 };
+      stats.total += 1;
+      if (c.isActive !== false) stats.active += 1;
+      byProvider.set(c.provider, stats);
+    }
+    for (const [provider, stats] of byProvider) {
+      if (stats.total > 0 && stats.active === 0) deactivatedProviders.add(provider);
+    }
+  }
   for (const [id, provider] of Object.entries(FREE_PROVIDERS || {})) {
-    if (provider?.noAuth && !activeConnectionByProvider.has(id)) {
+    if (provider?.noAuth && !provider.hidden && !deactivatedProviders.has(id) && !activeConnectionByProvider.has(id)) {
       activeConnectionByProvider.set(id, {
         id: "noauth",
         provider: id,
@@ -458,8 +479,11 @@ export async function buildModelsList(kindFilter, options = {}) {
     models.push(entry);
   }
 
-  if (connections.length === 0) {
-    // DB unavailable -> return static models, filtered by per-model kind
+  if (connectionsFetchFailed) {
+    // DB unavailable -> return static models, filtered by per-model kind.
+    // (Zero active connections is NOT this branch anymore: free no-auth
+    // providers are in activeConnectionByProvider as virtual entries, so
+    // a fresh install lists exactly those + combos/custom below.)
     for (const [alias, providerModels] of Object.entries(PROVIDER_MODELS)) {
       const providerId = ALIAS_TO_PROVIDER_ID[alias] || alias;
       if (!providerMatchesKinds(providerId, kindFilter)) continue;

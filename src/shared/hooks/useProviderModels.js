@@ -1,6 +1,10 @@
 // YurRouter Fase 6 — hook pemuat provider + model untuk halaman Chat/Scan.
 // Sumber: koneksi aktif (/api/providers) + model live per koneksi
 // (/api/providers/[id]/models) + model statis katalog. Dipakai Chat & Scan.
+// Provider free no-auth LLM (opencode, devin-cli, pollinations) tidak
+// punya baris koneksi, jadi grupnya ditambah dari katalog statis lewat
+// mergeNoAuthLlmGroups (connections: []) — sama seperti ModelSelectModal
+// yang sudah memasukkan NO_AUTH_PROVIDER_IDS.
 //
 // Fase A (item 3): nama grup = NAMA REGISTRY dari katalog (bukan nama
 // koneksi — nama koneksi akun OAuth adalah email); model ditandai akun
@@ -14,6 +18,7 @@ import { getModelsByProviderId } from "@/shared/constants/models";
 import { isAnthropicCompatibleProvider, isOpenAICompatibleProvider } from "@/shared/constants/providers";
 import useProviderStore from "@/store/providerStore";
 import { humanize, resolveProviderDisplayName } from "@/shared/utils/modelValue";
+import { mergeNoAuthLlmGroups } from "@/shared/utils/noAuthProviderGroups";
 import { dedupeModels } from "@/lib/yur/chatDefaultModel";
 
 function parseModelsPayload(data) {
@@ -56,13 +61,13 @@ export function useProviderModels() {
       try {
         const res = await fetch("/api/providers", { cache: "no-store" });
         const data = await res.json().catch(() => ({}));
-        const connections = Array.isArray(data.connections)
-          ? data.connections.filter((c) => c?.isActive !== false)
-          : [];
-        if (connections.length === 0) {
-          if (!cancelled) { setGroups([]); setError("Belum ada provider terhubung. Tambah dulu di menu Providers."); }
-          return;
-        }
+        // Semua koneksi disimpan untuk deteksi provider deactivated
+        // (semua koneksinya nonaktif) saat menambah grup no-auth;
+        // grup koneksi sendiri hanya dari yang aktif. Tanpa koneksi
+        // aktif BUKAN error selama grup free no-auth ada — keputusan
+        // error ada di mergeNoAuthLlmGroups di bawah.
+        const allConnections = Array.isArray(data.connections) ? data.connections : [];
+        const connections = allConnections.filter((c) => c?.isActive !== false);
         const map = new Map();
         for (const conn of connections) {
           const providerId = conn.provider || conn.id;
@@ -122,9 +127,16 @@ export function useProviderModels() {
           // connectionIds digabung (null statis = semua akun).
           models: dedupeModels(g.models).sort((a, b) => a.name.localeCompare(b.name)),
         })).filter((g) => g.models.length > 0);
+        // Grup free no-auth (tanpa koneksi) digabung di sini; provider
+        // yang sudah terhubung tidak diduplikat dan yang semua
+        // koneksinya nonaktif tidak dimunculkan lagi.
+        const merged = mergeNoAuthLlmGroups(normalized, {
+          allConnections,
+          hasConnections: connections.length > 0,
+        });
         if (!cancelled) {
-          setGroups(normalized);
-          if (normalized.length === 0) setError("Provider terhubung, tapi tidak ada model yang bisa dipakai.");
+          setGroups(merged.groups);
+          if (merged.error) setError(merged.error);
         }
       } catch (e) {
         if (!cancelled) { setError(e?.message || "Gagal memuat provider/model."); setGroups([]); }

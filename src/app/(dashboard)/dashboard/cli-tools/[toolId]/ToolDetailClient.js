@@ -5,6 +5,7 @@ import Link from "next/link";
 import { CardSkeleton } from "@/shared/components";
 import { CLI_TOOLS } from "@/shared/constants/cliTools";
 import { getModelsByProviderId, PROVIDER_ID_TO_ALIAS } from "@/shared/constants/models";
+import { buildNoAuthLlmGroups } from "@/shared/utils/noAuthProviderGroups";
 import {
   ClaudeToolCard, CodexToolCard, DroidToolCard, OpenClawToolCard,
   HermesToolCard, DefaultToolCard, OpenCodeToolCard, CoworkToolCard,
@@ -65,7 +66,27 @@ export default function ToolDetailClient({ toolId, machineId }) {
     return () => { mounted = false; };
   }, []);
 
-  const getActiveProviders = () => connections.filter(c => c.isActive !== false);
+  // Koneksi aktif + entri virtual provider free no-auth LLM (opencode,
+  // devin-cli, pollinations): mereka tidak punya baris koneksi tapi
+  // modelnya bisa dipilih/dipakai (koneksi virtual noauth di backend,
+  // ModelSelectModal + buildModelGroups sudah memunculkannya). Tanpa
+  // entri virtual ini semua kartu CLI men-disable tombol pilih model
+  // saat belum ada koneksi tersimpan. Provider yang semua koneksinya
+  // nonaktif tidak dimunculkan (buildNoAuthLlmGroups).
+  const getActiveProviders = () => {
+    const active = connections.filter(c => c.isActive !== false);
+    const virtual = buildNoAuthLlmGroups({
+      allConnections: connections,
+      existingProviderIds: active.map(c => c.provider),
+    }).map(g => ({
+      id: `noauth-${g.providerId}`,
+      provider: g.providerId,
+      name: g.rawName || g.providerId,
+      isActive: true,
+      noAuth: true,
+    }));
+    return [...active, ...virtual];
+  };
 
   const getAllAvailableModels = () => {
     const activeProviders = getActiveProviders();

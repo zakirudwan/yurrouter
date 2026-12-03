@@ -123,36 +123,28 @@
   gap: 5px;
   font-size: 11px;
   font-weight: 650;
-  padding: 2px 8px;
+  padding: var(--yr-density-pill-y) var(--yr-density-pill-x);
+  border: 1px solid transparent;
   border-radius: var(--yr-radius-pill);
-  background: var(--color-surface-2);
-  color: var(--color-text-muted);
+  background: var(--yr-status-neutral-bg);
+  color: var(--yr-status-neutral-fg);
   white-space: nowrap;
 }
 .yr-tag.ok {
-  background: rgba(21, 128, 61, 0.12);
-  color: #15803d;
+  background: var(--yr-status-ok-bg);
+  color: var(--yr-status-ok-fg);
 }
 .yr-tag.warn {
-  background: rgba(245, 158, 11, 0.16);
-  color: #b45309;
+  background: var(--yr-status-warn-bg);
+  color: var(--yr-status-warn-fg);
 }
 .yr-tag.bad {
-  background: rgba(207, 34, 46, 0.1);
-  color: var(--color-danger);
+  background: var(--yr-status-bad-bg);
+  color: var(--yr-status-bad-fg);
 }
 .yr-tag.info {
-  background: rgba(47, 107, 255, 0.12);
-  color: var(--color-brand-600);
-}
-.dark .yr-tag.ok {
-  color: #4ade80;
-}
-.dark .yr-tag.warn {
-  color: #fbbf24;
-}
-.dark .yr-tag.info {
-  color: #93b4fd;
+  background: var(--yr-status-info-bg);
+  color: var(--yr-status-info-fg);
 }
 .yr-dot {
   width: 7px;
@@ -160,6 +152,51 @@
   border-radius: 50%;
   background: currentColor;
   flex-shrink: 0;
+}
+
+/* StatusPill.svelte: yr-tag + tepi status tipis supaya pill
+   terbaca di atas permukaan berwarna (kartu provider di bg),
+   density compact untuk sel tabel, titik berdenyut untuk
+   keadaan hidup (terhubung). Denyut mati di reduced-motion. */
+.yr-status-pill {
+  border-color: var(--yr-status-neutral-border);
+  line-height: 1.35;
+}
+.yr-status-pill.ok {
+  border-color: var(--yr-status-ok-border);
+}
+.yr-status-pill.warn {
+  border-color: var(--yr-status-warn-border);
+}
+.yr-status-pill.bad {
+  border-color: var(--yr-status-bad-border);
+}
+.yr-status-pill.info {
+  border-color: var(--yr-status-info-border);
+}
+.yr-status-pill.compact {
+  padding: 0 6px;
+  font-size: 10.5px;
+  gap: 4px;
+}
+.yr-status-pill .yr-dot.pulse {
+  animation: yr-dot-pulse 2s var(--yr-ease-in-out) infinite;
+}
+@keyframes yr-dot-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.8);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .yr-status-pill .yr-dot.pulse {
+    animation: none;
+  }
 }
 
 .yr-notice {
@@ -177,25 +214,19 @@
   overflow-wrap: anywhere;
 }
 .yr-notice.error {
-  border: 1px solid rgba(207, 34, 46, 0.35);
-  background: rgba(207, 34, 46, 0.08);
-  color: var(--color-danger);
+  border: 1px solid var(--yr-status-bad-border);
+  background: var(--yr-status-bad-bg);
+  color: var(--yr-status-bad-fg);
 }
 .yr-notice.warn {
-  border: 1px solid rgba(245, 158, 11, 0.4);
-  background: rgba(245, 158, 11, 0.09);
-  color: #92400e;
-}
-.dark .yr-notice.warn {
-  color: #fcd34d;
+  border: 1px solid var(--yr-status-warn-border);
+  background: var(--yr-status-warn-bg);
+  color: var(--yr-status-warn-fg);
 }
 .yr-notice.ok {
-  border: 1px solid rgba(21, 128, 61, 0.35);
-  background: rgba(21, 128, 61, 0.08);
-  color: #15803d;
-}
-.dark .yr-notice.ok {
-  color: #4ade80;
+  border: 1px solid var(--yr-status-ok-border);
+  background: var(--yr-status-ok-bg);
+  color: var(--yr-status-ok-fg);
 }
 
 .yr-muted {
@@ -333,12 +364,12 @@
   text-align: left;
   font-weight: 600;
   color: var(--color-text-muted);
-  padding: 0 10px 7px 0;
+  padding: 0 var(--yr-density-cell-x) 7px 0;
   border-bottom: 1px solid var(--color-border-subtle);
   white-space: nowrap;
 }
 .yr-table td {
-  padding: 8px 10px 8px 0;
+  padding: var(--yr-density-cell-y) var(--yr-density-cell-x) var(--yr-density-cell-y) 0;
   border-bottom: 1px solid var(--color-border-subtle);
   vertical-align: top;
 }
@@ -381,19 +412,16 @@
 /* Tone nilai StatCard (dulu .ok-text/.warn-text/.bad-text scoped
    di free-pool saja). */
 .yr-stat-value.ok {
-  color: #15803d;
+  color: var(--yr-status-ok-fg);
 }
 .yr-stat-value.warn {
-  color: #b45309;
+  color: var(--yr-status-warn-fg);
 }
 .yr-stat-value.bad {
-  color: var(--color-danger);
+  color: var(--yr-status-bad-fg);
 }
-.dark .yr-stat-value.ok {
-  color: #4ade80;
-}
-.dark .yr-stat-value.warn {
-  color: #fbbf24;
+.yr-stat-value.info {
+  color: var(--yr-status-info-fg);
 }
 
 .yr-list {
@@ -411,7 +439,7 @@
   flex-wrap: wrap;
   border-radius: var(--yr-radius-md);
   background: var(--color-bg);
-  padding: 10px 12px;
+  padding: var(--yr-density-row-y) var(--yr-density-row-x);
   min-width: 0;
 }
 .yr-list-main {
@@ -517,6 +545,28 @@
   color: var(--color-text-muted);
   font-size: 13.5px;
   max-width: 52ch;
+}
+.yr-empty.error {
+  border-color: var(--yr-status-bad-border);
+  background: var(--yr-status-bad-bg);
+}
+.yr-empty.error .yr-empty-title {
+  color: var(--yr-status-bad-fg);
+}
+.yr-empty-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  margin-bottom: 10px;
+  border-radius: 50%;
+  background: var(--color-surface-2);
+  color: var(--color-text-muted);
+}
+.yr-empty.error .yr-empty-icon {
+  background: var(--color-surface);
+  color: var(--yr-status-bad-fg);
 }
 
 .yr-skeleton {

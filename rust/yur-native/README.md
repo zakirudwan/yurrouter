@@ -4,7 +4,21 @@ Addon napi-rs YurRouter. End state: **bindings** — caller JS selalu
 mengimpor lewat `src/lib/yur/native.js`, yang memakai addon ini bila
 ada dan fallback JS identik bila tidak. Addon tidak pernah wajib.
 
-Status: **R3** (3 Des 2026) — R2 di bawah plus
+Status: **R4** (3 Des 2026) — R3 di bawah plus matematika
+`freeScore.js` (`free_score.rs`: batas bawah Wilson, skor latensi
+log-linear, peluruhan waktu, inti kombinasi `scoreFreeModel` —
+normalisasi ulang bobot + penyusutan; verdict/koersi tetap JS)
+dan inti murni `latency.js` (`latency.rs`: keputusan drift
+terhadap baseline + rata-rata jalan baseline; string reason dan
+pengukuran tetap JS). Fallback identik di `native.js`, korpus +
+fuzz deterministik di `tests/unit/native-r4.test.js`, `cargo
+test` 43/43. Selisih float native vs JS terukur maks 2,2e-16
+(1 ulp) di 60 ribu kasus acak-terbatas. `intentClassifier.js`
+sengaja belum di-port: semantik regex JS-nya (`\b` ASCII,
+folding case Unicode) tidak punya padanan persis tanpa risiko
+geser perilaku.
+
+Sebelumnya **R3** (3 Des 2026) — R2 di bawah plus
 `detectPiiSpans`/`luhnValid` (deteksi PII `piiMasking.js`, scanner
 tangan tanpa crate regex, offset UTF-16; gerbang İ/Σ + surrogate
 tunggal jatuh ke fallback JS) dan `liteText` (kompresi konteks

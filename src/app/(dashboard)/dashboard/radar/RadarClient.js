@@ -79,7 +79,7 @@ export default function RadarClient() {
           </div>
           <div className="rounded-[10px] bg-bg p-3">
             <div className="text-2xl font-semibold">{intel.connectedCount}</div>
-            <div className="text-xs text-text-muted">provider terhubung</div>
+            <div className="text-xs text-text-muted">provider siap routing</div>
           </div>
           <div className="rounded-[10px] bg-bg p-3">
             <div className="text-2xl font-semibold">{offers.total}</div>
@@ -156,7 +156,7 @@ export default function RadarClient() {
       {/* 2. Intel */}
       <Card
         title="Intel"
-        subtitle="Model gratis peringkat teratas, provider yang terhubung, dan model yang baru discan — dari health matrix & hasil scan lokal"
+        subtitle="Model gratis peringkat teratas, provider siap routing (termasuk free no-auth), dan model yang baru discan — dari health matrix & hasil scan lokal"
         icon="leaderboard"
         action={
           <Link href="/dashboard/free-rankings">
@@ -187,9 +187,9 @@ export default function RadarClient() {
               )}
             </div>
             <div>
-              <p className="text-xs font-semibold text-text-muted mb-2">PROVIDER TERHUBUNG</p>
+              <p className="text-xs font-semibold text-text-muted mb-2">PROVIDER SIAP ROUTING</p>
               {intel.connectedProviders.length === 0 ? (
-                <p className="text-sm text-text-muted">Belum ada provider terhubung — hubungkan satu dulu supaya ada yang bisa di-routing.</p>
+                <p className="text-sm text-text-muted">Belum ada provider siap routing — hubungkan satu dulu supaya ada yang bisa di-routing.</p>
               ) : (
                 <div className="flex flex-wrap gap-2">
                   {intel.connectedProviders.map((p) => (

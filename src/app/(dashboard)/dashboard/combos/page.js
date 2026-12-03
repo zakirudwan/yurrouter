@@ -1615,7 +1615,7 @@ function ComboFormModal({ isOpen, combo, onClose, onSave, activeProviders, kindF
             </div>
             <p className="text-[10px] text-text-muted mt-1">
               Ref menyisipkan anggota combo lain (diratakan; strategi combo ini yang berlaku).
-              Wildcard hanya * dan ? — cocok ke seluruh &ldquo;provider/model&rdquo; dari koneksi aktif, maks 20 hasil.
+              Wildcard hanya * dan ? — cocok ke seluruh &ldquo;provider/model&rdquo; dari koneksi aktif + provider free no-auth (OpenCode Free, Devin CLI, Pollinations), maks 20 hasil.
             </p>
 
             {/* Pratinjau ekspansi live */}

@@ -21,8 +21,10 @@
 //   limit freeCatalog + reservasi aktif. Tanpa state/limit → null →
 //   komponen dibuang, bobot dinormalisasi ulang.
 // - Cakupan (hanya model gratis): gabungan (a) entri freeCatalog berstatus
-//   'active' dan (b) model yang punya baris rollup dalam rentang dan
-//   providernya gratis menurut isFreeProvider (registry).
+//   'active', (b) model yang punya baris rollup dalam rentang dan
+//   providernya gratis menurut isFreeProvider (registry), dan (c) model
+//   statis provider free no-auth LLM (opencode, devin-cli, pollinations
+//   — terdaftar walau belum ada data/katalog; deactivated tersingkir).
 //
 // Batasan yang didokumentasikan (bukan bug):
 // - p95 adalah ESTIMASI batas-atas bucket, bukan p95 eksak; bucket terbuka
@@ -37,7 +39,9 @@ import {
   listMaskingStatus,
   listFreeCatalogEntries,
   listFreeQuotaStates,
+  getProviderConnections,
 } from "@/lib/db/index.js";
+import { listFreeNoAuthLlmProviders } from "./freeNoAuth.js";
 import { HEALTH_RANGES, sinceBucketHourOf } from "./healthCollector.js";
 import {
   aggregateDecayedRollupRows,
@@ -86,13 +90,26 @@ export async function getFreeRankings({ range = "24h" } = {}) {
   const sinceBucketHour = sinceBucketHourOf(r);
   const nowMs = Date.now();
 
-  const [rows, catalog, maskingRows, quotaStates, reservedMap] = await Promise.all([
+  const [rows, catalog, maskingRows, quotaStates, reservedMap, connections] = await Promise.all([
     listHealthRollup({ sinceBucketHour }).catch(() => []),
     listFreeCatalogEntries().catch(() => []),
     listMaskingStatus().catch(() => []),
     listFreeQuotaStates().catch(() => []),
     getPoolReservedMap().catch(() => new Map()),
+    getProviderConnections().catch(() => []),
   ]);
+
+  // Provider free no-auth LLM (opencode, devin-cli, pollinations) tidak
+  // punya baris koneksi dan belum tentu ada di katalog free / rollup —
+  // model statisnya tetap didaftarkan ke universe peringkat (data
+  // kosong = "data belum cukup", bukan hilang). Yang semua koneksinya
+  // nonaktif tersingkir (freeNoAuth.js).
+  const noAuthModels = listFreeNoAuthLlmProviders({ allConnections: connections })
+    .flatMap((p) => p.models.map((m) => ({
+      provider: p.id,
+      model: m.id,
+      displayName: m.name || null,
+    })));
 
   // Provider gratis menurut registry, di-kanonikkan (alias -> id) supaya
   // cocok dengan kunci join ternormalisasi di buildFreeRankings.
@@ -108,7 +125,7 @@ export async function getFreeRankings({ range = "24h" } = {}) {
     // Registry gagal dibaca: universe tinggal entri freeCatalog.
   }
 
-  return buildFreeRankings({ rows, catalog, maskingRows, quotaStates, reservedMap, freeProviders, nowMs, range: r });
+  return buildFreeRankings({ rows, catalog, maskingRows, quotaStates, reservedMap, freeProviders, noAuthModels, nowMs, range: r });
 }
 
 /**
@@ -118,7 +135,7 @@ export async function getFreeRankings({ range = "24h" } = {}) {
  * provider sebagai alias atau id kanonis — tanpa normalisasi model yang
  * sama pecah jadi dua entri dan data kesehatannya tidak bertemu katalog.
  */
-export function buildFreeRankings({ rows, catalog, maskingRows, quotaStates, reservedMap, freeProviders, nowMs, range: r }) {
+export function buildFreeRankings({ rows, catalog, maskingRows, quotaStates, reservedMap, freeProviders, noAuthModels = [], nowMs, range: r }) {
   const reservedByKey = new Map();
   for (const [poolKey, reserved] of reservedMap || []) {
     const key = normalizePoolKey(poolKey);
@@ -151,11 +168,19 @@ export function buildFreeRankings({ rows, catalog, maskingRows, quotaStates, res
     rowsByKey.get(key).push(row);
   }
 
-  // Universe: entri katalog aktif ∪ model berdata yang providernya gratis.
+  // Universe: entri katalog aktif ∪ model berdata yang providernya gratis
+  // ∪ model statis provider free no-auth (terdaftar walau data kosong).
   const keys = new Set(catalogByKey.keys());
   for (const [key, modelRows] of rowsByKey) {
     const provider = String(key).split("/")[0];
     if (freeProviders.has(provider)) keys.add(key);
+  }
+  const noAuthByKey = new Map();
+  for (const m of noAuthModels || []) {
+    if (!m?.provider || !m?.model) continue;
+    const key = normalizeFreeRankingKey(m.provider, m.model);
+    keys.add(key);
+    if (!noAuthByKey.has(key)) noAuthByKey.set(key, m);
   }
 
   const rankings = [];
@@ -200,7 +225,7 @@ export function buildFreeRankings({ rows, catalog, maskingRows, quotaStates, res
     const item = {
       provider,
       model,
-      displayName: entry?.displayName || null,
+      displayName: entry?.displayName || noAuthByKey.get(key)?.displayName || null,
       inCatalog: !!entry,
       catalogStatus: entry?.status || null,
       score: round(scored.score, 1),

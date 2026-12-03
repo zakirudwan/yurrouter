@@ -8,6 +8,7 @@
   import "../../lib/page.css";
   import Icon from "../../lib/components/Icon.svelte";
   import StatCard from "../../lib/components/StatCard.svelte";
+  import StatusPill from "../../lib/components/StatusPill.svelte";
   import ConfirmDialog from "../../lib/components/ConfirmDialog.svelte";
   import { fmtNum } from "../../lib/format.js";
 
@@ -420,13 +421,14 @@
                 <td>{r.exhausted ? fmtReset(r.resetAtMs) : "—"}</td>
                 <td>
                   {#if r.exhausted}
-                    <span class="yr-tag bad">
-                      Habis{r.exhaustedReason && r.exhaustedReason !== "cooldown"
-                        ? ` (${r.exhaustedReason.toUpperCase()})`
-                        : ""}
-                    </span>
+                    <StatusPill
+                      tone="bad"
+                      dot
+                      compact
+                      label={`Habis${r.exhaustedReason && r.exhaustedReason !== "cooldown" ? ` (${r.exhaustedReason.toUpperCase()})` : ""}`}
+                    />
                   {:else}
-                    <span class="yr-tag {meta.tone}">{meta.label}</span>
+                    <StatusPill tone={meta.tone} dot={meta.tone === "ok"} pulse={meta.tone === "ok"} compact label={meta.label} />
                   {/if}
                 </td>
               </tr>
@@ -447,7 +449,7 @@
         <Icon name="group" size={16} />
       </span>
       <h2>Katalog model gratis</h2>
-      <span class="yr-tag">{filtered.length} entri</span>
+      <StatusPill label={`${filtered.length} entri`} />
       <span class="yr-spacer"></span>
       <button type="button" class="yr-btn primary small yr-transition" onclick={openAdd}>
         <Icon name="add" size={14} /> Tambah model
@@ -586,7 +588,7 @@
                       : ""}
                   </div>
                 </td>
-                <td><span class="yr-tag {meta.tone}">{meta.label}</span></td>
+                <td><StatusPill tone={meta.tone} dot={meta.tone === "ok"} pulse={meta.tone === "ok"} compact label={meta.label} /></td>
                 <td class="num">{fmtNum(e.rpmLimit)} / {fmtNum(e.rpdLimit)}</td>
                 <td class="num">{fmtNum(e.tpmLimit)} / {fmtNum(e.tpdLimit)}</td>
                 <td class="num">{fmtNum(e.contextWindow)}</td>

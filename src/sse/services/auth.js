@@ -44,8 +44,24 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
     // Resolve alias to provider ID (e.g., "kc" -> "kilocode")
     const providerId = resolveProviderId(provider);
 
-    // Inject a virtual connection for no-auth free providers (with optional proxy pool from settings)
+    // Inject a virtual connection for no-auth free providers (with optional proxy pool from settings).
+    // Deactivated dihormati: bila provider punya baris koneksi tersimpan
+    // dan SEMUANYA nonaktif (isActive:false), koneksi virtual tidak
+    // dikembalikan — jatuh ke jalur normal di bawah, yang tidak
+    // menemukan koneksi aktif lalu mengembalikan null. Tanpa baris
+    // koneksi sama sekali tetap virtual (itulah kasus normalnya), dan
+    // baris aktif sebagian juga tetap virtual seperti sebelumnya.
+    // Cek baris tersimpan hanya untuk kasus no-auth ini.
+    let noAuthDeactivated = false;
     if (FREE_PROVIDERS[providerId]?.noAuth) {
+      const stored = await getProviderConnections({ provider: providerId });
+      noAuthDeactivated =
+        stored.length > 0 && stored.every((c) => c?.isActive === false);
+      if (noAuthDeactivated) {
+        log.warn("AUTH", `${provider} | no-auth provider deactivated (all stored connections inactive), no virtual connection`);
+      }
+    }
+    if (FREE_PROVIDERS[providerId]?.noAuth && !noAuthDeactivated) {
       const settings = await getSettings();
       const override = (settings.providerStrategies || {})[providerId] || {};
       const strategy = override.rotateStrategy || "none";

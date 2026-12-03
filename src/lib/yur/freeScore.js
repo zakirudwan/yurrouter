@@ -2,8 +2,9 @@
 //
 // Fungsi MURNI di atas data health matrix (item 19): tanpa impor DB,
 // tanpa impor registry — bisa di-unit-test tanpa database. Satu
-// impor: native.js (unit Rust R2 estimateP95FromBuckets, fallback
-// JS identik; addon tidak pernah wajib). Rumus dari
+// impor: native.js (unit Rust R2 estimateP95FromBuckets + R4
+// matematika skor di bawah, fallback JS identik; addon tidak
+// pernah wajib). Rumus dari
 // review Claude 1 Des 2026 (claude-review-35-fitur-2026-12-01.md, Item 14),
 // diverifikasi terhadap field NYATA YurRouter (bukan asumsi review):
 //
@@ -39,7 +40,13 @@
 //   dari fallback combo).
 //   Bobot/konstanta BELUM dikalibrasi — tuning setelah ada data nyata.
 
-import { estimateP95FromBuckets as nativeEstimateP95 } from "./native.js";
+import {
+  estimateP95FromBuckets as nativeEstimateP95,
+  wilsonLowerBound as nativeWilsonLowerBound,
+  latencyScore as nativeLatencyScore,
+  timeDecayWeight as nativeTimeDecayWeight,
+  combineFreeScore as nativeCombineFreeScore,
+} from "./native.js";
 
 /** Bobot komponen (sebelum normalisasi ulang atas komponen yang ada). */
 export const WEIGHTS = { s: 0.35, l: 0.2, a: 0.2, q: 0.15, c: 0.1 };
@@ -78,8 +85,8 @@ export const LATENCY_BUCKETS = [
 /** Bobot peluruhan waktu — mirror timeDecayWeight() di healthCollector.js:
  *  0.5^(umur/12 jam). Diduplikasi supaya modul ini tetap murni. */
 export function timeDecayWeight(ageMs) {
-  if (!Number.isFinite(ageMs) || ageMs <= 0) return 1;
-  return Math.pow(0.5, ageMs / (12 * 3600 * 1000));
+  // Unit Rust R4 (native.js); fallback JS identik.
+  return nativeTimeDecayWeight(ageMs);
 }
 
 /**
@@ -89,15 +96,8 @@ export function timeDecayWeight(ageMs) {
  * @returns {number|null} null bila total <= 0.
  */
 export function wilsonLowerBound(successes, total, z = WILSON_Z) {
-  const n = Number(total);
-  const k = Number(successes);
-  if (!Number.isFinite(n) || !Number.isFinite(k) || n <= 0) return null;
-  const p = Math.max(0, Math.min(1, k / n));
-  const z2 = z * z;
-  const denom = 1 + z2 / n;
-  const centre = p + z2 / (2 * n);
-  const margin = z * Math.sqrt((p * (1 - p) + z2 / (4 * n)) / n);
-  return Math.max(0, Math.min(1, (centre - margin) / denom));
+  // Unit Rust R4 (native.js); fallback JS identik.
+  return nativeWilsonLowerBound(successes, total, z);
 }
 
 /**
@@ -106,10 +106,8 @@ export function wilsonLowerBound(successes, total, z = WILSON_Z) {
  * @returns {number|null} null bila p95 tidak diketahui.
  */
 export function latencyScore(p95Ms) {
-  const p95 = Number(p95Ms);
-  if (!Number.isFinite(p95) || p95 <= 0) return null;
-  const raw = 1 - Math.log(p95 / LATENCY_REF_MS) / Math.log(LATENCY_MAX_MS / LATENCY_REF_MS);
-  return Math.max(0, Math.min(1, raw));
+  // Unit Rust R4 (native.js); fallback JS identik.
+  return nativeLatencyScore(p95Ms);
 }
 
 /**
@@ -236,26 +234,15 @@ export function scoreFreeModel({
 
   const breakdown = { s, l, a, q, c };
 
-  // Normalisasi ulang bobot atas komponen yang tersedia saja.
-  const weights = {};
-  let wSum = 0;
-  for (const k of Object.keys(WEIGHTS)) {
-    weights[k] = breakdown[k] === null ? 0 : WEIGHTS[k];
-    wSum += weights[k];
-  }
-  if (wSum > 0) {
-    for (const k of Object.keys(weights)) weights[k] /= wSum;
-  }
-
-  let raw = null;
-  if (wSum > 0) {
-    raw = 0;
-    for (const k of Object.keys(WEIGHTS)) raw += weights[k] * (breakdown[k] ?? 0);
-  }
-
-  const confidence = n / (n + CONFIDENCE_K);
-  const score = gated || raw === null ? null : 100 * (confidence * raw + (1 - confidence) * PRIOR);
-  const ranked = !gated && raw !== null && n >= MIN_SAMPLES;
+  // Inti kombinasi (normalisasi ulang bobot atas komponen yang
+  // tersedia + penyusutan ke prior): unit Rust R4 (native.js),
+  // fallback JS identik. Bobot/konstanta cermin WEIGHTS/PRIOR/
+  // CONFIDENCE_K/MIN_SAMPLES di atas.
+  const { score, confidence, ranked, raw, weights } = nativeCombineFreeScore(
+    breakdown,
+    n,
+    gated,
+  );
 
   return {
     score,

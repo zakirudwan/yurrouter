@@ -7,6 +7,8 @@
   import "../../lib/page.css";
   import Icon from "../../lib/components/Icon.svelte";
   import EmptyState from "../../lib/components/EmptyState.svelte";
+  import StatusPill from "../../lib/components/StatusPill.svelte";
+  import StatCard from "../../lib/components/StatCard.svelte";
   import { fetchProviderNodes, fetchProvidersCatalog } from "../../lib/api.js";
   import { groupProviders, providerEntries, providersSummary } from "../../lib/providers.js";
 
@@ -72,7 +74,7 @@
     <div class="yr-skeleton-line narrow"></div>
   </div>
 {:else if error && catalog.length === 0}
-  <EmptyState title={error}>
+  <EmptyState title={error} tone="error" icon="warning">
     {#if errorStatus === 401}
       <a class="yr-btn primary yr-transition" href="/login">Masuk lagi</a>
     {:else}
@@ -89,22 +91,10 @@
 
   <section class="yr-panel" aria-label="Ringkasan penyedia">
     <div class="yr-stat-grid" style="margin-top:0">
-      <div class="yr-stat">
-        <div class="yr-stat-value">{summary.configured}</div>
-        <div class="yr-stat-label">provider terhubung</div>
-      </div>
-      <div class="yr-stat">
-        <div class="yr-stat-value">{summary.connections}</div>
-        <div class="yr-stat-label">total koneksi</div>
-      </div>
-      <div class="yr-stat">
-        <div class="yr-stat-value">{summary.error}</div>
-        <div class="yr-stat-label">koneksi error</div>
-      </div>
-      <div class="yr-stat">
-        <div class="yr-stat-value">{summary.catalogTotal}</div>
-        <div class="yr-stat-label">penyedia di katalog</div>
-      </div>
+      <StatCard value={summary.configured} label="provider terhubung" tone={summary.configured > 0 ? "ok" : ""} />
+      <StatCard value={summary.connections} label="total koneksi" />
+      <StatCard value={summary.error} label="koneksi error" tone={summary.error > 0 ? "bad" : ""} />
+      <StatCard value={summary.catalogTotal} label="penyedia di katalog" />
     </div>
     <div class="yr-form-grid">
       <div class="yr-search">
@@ -150,7 +140,7 @@
             <Icon name="dns" size={16} />
           </span>
           <h2>{group.label}</h2>
-          <span class="yr-tag">{group.items.length}</span>
+          <StatusPill label={String(group.items.length)} />
         </div>
         <div class="provider-grid">
           {#each items as { entry, stats } (entry.id)}
@@ -161,20 +151,20 @@
               </span>
               <span class="provider-tags">
                 {#if stats.connected > 0}
-                  <span class="yr-tag ok"><span class="yr-dot"></span>{stats.connected} terhubung</span>
+                  <StatusPill tone="ok" dot pulse label={`${stats.connected} terhubung`} />
                 {/if}
                 {#if stats.error > 0}
-                  <span class="yr-tag bad"><span class="yr-dot"></span>{stats.error} error</span>
+                  <StatusPill tone="bad" dot label={`${stats.error} error`} />
                 {/if}
                 {#if stats.total === 0 && entry.noAuth}
-                  <span class="yr-tag info">tanpa kunci</span>
+                  <StatusPill tone="info" label="tanpa kunci" />
                 {:else if stats.total === 0}
-                  <span class="yr-tag">belum ada koneksi</span>
+                  <StatusPill label="belum ada koneksi" />
                 {:else if stats.allDisabled}
-                  <span class="yr-tag warn">semua nonaktif</span>
+                  <StatusPill tone="warn" label="semua nonaktif" />
                 {/if}
-                {#if entry.isFree}<span class="yr-tag">gratis</span>{/if}
-                {#if entry.isLocal}<span class="yr-tag">lokal</span>{/if}
+                {#if entry.isFree}<StatusPill label="gratis" />{/if}
+                {#if entry.isLocal}<StatusPill label="lokal" />{/if}
               </span>
             </a>
           {/each}

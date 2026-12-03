@@ -1,7 +1,8 @@
 <script>
   // Kartu statistik bersama (yr-stat di page.css): nilai besar +
   // label kecil, pola yang sama di radar/free-pool/pxpipe/dll.
-  // tone: "" | "ok" | "warn" | "bad" — warna nilai saja.
+  // tone: "" | "ok" | "warn" | "bad" | "info" — warna nilai saja
+  // (token --yr-status-* di page.css).
   // label boleh snippet bila butuh markup (mis. status dinamis).
   let { value, label, tone = "" } = $props();
 </script>

@@ -14,13 +14,18 @@
   // lib/cliTools.js), termasuk Konfigurasi Manual + panduan instalasi
   // per-tool dan buat combo dari kartu Cowork. Data pendukung sama
   // dengan ToolDetailClient legacy:
-  // /api/providers, /api/settings, /api/tunnel/status, /api/keys,
-  // ditambah /api/models + /api/models/alias untuk saran/caps model.
+  // /api/providers?catalog=1, /api/settings, /api/tunnel/status,
+  // /api/keys, ditambah /api/models + /api/models/alias untuk
+  // saran/caps model. Katalog dipakai saran model: provider free
+  // no-auth (opencode, devin-cli, pollinations) tidak punya baris
+  // koneksi, jadi saran dari koneksi aktif saja menghilangkan mereka
+  // (pola noAuth+deactivated lib/freeNoAuth.js).
   import { onMount, tick } from "svelte";
   import "../../lib/page.css";
   import Icon from "../../lib/components/Icon.svelte";
   import CliToolConfig from "../../lib/components/CliToolConfig.svelte";
   import { fetchKeys } from "../../lib/api.js";
+  import { freeNoAuthModelKeys } from "../../lib/freeNoAuth.js";
   import { isConfigurableTool, maskKeyLabel } from "../../lib/cliTools.js";
   import {
     CLI_TOOLS,
@@ -160,7 +165,7 @@
       fetchKeys(),
       fetchJson("/api/settings"),
       fetchJson("/api/tunnel/status"),
-      fetchJson("/api/providers"),
+      fetchJson("/api/providers?catalog=1"),
       fetchJson("/api/models"),
       fetchJson("/api/models/alias"),
     ]);
@@ -179,6 +184,9 @@
       tailscaleEnabled = !!(tunnel.value.tailscale?.enabled || tunnel.value.tailscale?.settingsEnabled);
       tailscaleUrl = tunnel.value.tailscale?.tunnelUrl || "";
     }
+    // Kunci model statis (id + alias) provider free no-auth yang
+    // hidup; baris /api/models dikunci alias registry ("oc" dll).
+    let noAuthModelKeys = new Set();
     if (providers.status === "fulfilled") {
       activeProviderIds = [
         ...new Set(
@@ -188,6 +196,10 @@
             .filter(Boolean)
         ),
       ];
+      noAuthModelKeys = freeNoAuthModelKeys(
+        providers.value.catalog,
+        providers.value.connections
+      );
     }
     const suggestions = new Set();
     if (models.status === "fulfilled") {
@@ -202,6 +214,11 @@
         if (m.model && !info[m.model]) info[m.model] = entry;
         catalog.push({ value, provider: m.provider });
         if (activeProviderIds.includes(m.provider)) suggestions.add(value);
+        // Free no-auth: model LLM statisnya ikut disarankan walau
+        // tanpa koneksi (kind non-LLM, mis. systemone, tidak).
+        else if (noAuthModelKeys.has(m.provider) && (!m.kind || m.kind === "llm")) {
+          suggestions.add(value);
+        }
       }
       modelInfo = info;
       modelCatalog = catalog;

@@ -13,6 +13,7 @@
   import { updateRoutingConfig } from "../../lib/api.js";
   import ModelPicker from "../../lib/components/ModelPicker.svelte";
   import { loadModelPickerData } from "../../lib/modelPicker.js";
+  import { freeNoAuthCatalogEntries } from "../../lib/freeNoAuth.js";
   import {
     mergeModelValues,
     nextEvalPreselect,
@@ -99,10 +100,12 @@
   }
 
   // Daftar untuk preselect, urutan legacy: model statis per koneksi
-  // aktif (urutan koneksi), lalu katalog live digabung. Sumbernya
-  // data pemilih bersama (cache yang sama dengan modal), jadi tidak
-  // ada fetch live ke semua koneksi seperti versi datalist lama —
-  // live hanya provider katalog-live legacy.
+  // aktif (urutan koneksi), lalu model statis provider free no-auth
+  // (opencode, devin-cli, pollinations — tanpa baris koneksi, pola
+  // noAuth+deactivated lib/freeNoAuth.js), lalu katalog live
+  // digabung. Sumbernya data pemilih bersama (cache yang sama dengan
+  // modal), jadi tidak ada fetch live ke semua koneksi seperti versi
+  // datalist lama — live hanya provider katalog-live legacy.
   async function loadAvailableModels() {
     try {
       const data = await loadModelPickerData();
@@ -138,6 +141,17 @@
         const alias = entry?.alias || providerId;
         const ids = new Set([
           ...(staticByKey.get(providerId) || []),
+          ...(staticByKey.get(alias) || []),
+        ]);
+        for (const id of ids) push(`${alias}/${id}`);
+      }
+      // Free no-auth sesudah koneksi aktif: preselect lama (model
+      // koneksi pertama) tidak berubah, tapi tanpa koneksi pun ada
+      // yang bisa di-preselect. push() mendupe yang sudah terhubung.
+      for (const entry of freeNoAuthCatalogEntries(data.catalog, data.connections)) {
+        const alias = entry.alias || entry.id;
+        const ids = new Set([
+          ...(staticByKey.get(entry.id) || []),
           ...(staticByKey.get(alias) || []),
         ]);
         for (const id of ids) push(`${alias}/${id}`);
@@ -264,7 +278,7 @@
         onChange={(v) => (modelValue = v)}
       />
       {#if availableModels.length}
-        <span class="yr-hint">{availableModels.length} model dari koneksi aktif tersedia.</span>
+        <span class="yr-hint">{availableModels.length} model tersedia (koneksi aktif + free tanpa auth).</span>
       {/if}
     </div>
     <div class="yr-field">

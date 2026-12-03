@@ -16,6 +16,7 @@ import { handleChat } from "@/sse/handlers/chat.js";
 import { initTranslators } from "open-sse/translator/index.js";
 import "open-sse/index.js";
 import { getInternalApiKey } from "./probe.js";
+import { detectLatencyDriftCore, updateLatencyBaseline } from "./native.js";
 
 let translatorsReady = false;
 
@@ -107,17 +108,28 @@ export async function measureLatencyProfile({ model, timeoutMs = 60000 } = {}) {
  */
 export function detectLatencyDrift(baseline, current) {
   const samples = baseline?.samples ?? 0;
-  if (!baseline || samples < DRIFT_MIN_SAMPLES || !current?.ok) {
+  // Keputusan + rasio: unit Rust R4 (native.js), fallback JS
+  // identik; string reason tetap dibangun di sini dari rasio
+  // mentah. Nilai bukan-angka tetap jalur fallback di wrapper.
+  const core = detectLatencyDriftCore(
+    Boolean(baseline),
+    samples,
+    Boolean(current?.ok),
+    baseline?.ttftMs,
+    baseline?.tokensPerSec,
+    current?.ttftMs,
+    current?.tokensPerSec,
+  );
+  if (core.ttftRatioRaw === null) {
     return { drift: false, ttftRatio: null, tpsRatio: null, reason: samples < DRIFT_MIN_SAMPLES ? `baseline baru ${samples} sampel (butuh ≥${DRIFT_MIN_SAMPLES}) — belum bisa menilai drift` : "pengukuran gagal — bukan bukti drift" };
   }
-  const ttftRatio = current.ttftMs / baseline.ttftMs;
-  const tpsRatio = baseline.tokensPerSec / current.tokensPerSec; // >1 = melambat
-  const drifted = ttftRatio > DRIFT_RATIO || ttftRatio < 1 / DRIFT_RATIO || tpsRatio > DRIFT_RATIO || tpsRatio < 1 / DRIFT_RATIO;
+  const ttftRatio = core.ttftRatioRaw;
+  const tpsRatio = core.tpsRatioRaw; // >1 = melambat
   return {
-    drift: drifted,
-    ttftRatio: Math.round(ttftRatio * 100) / 100,
-    tpsRatio: Math.round(tpsRatio * 100) / 100,
-    reason: drifted
+    drift: core.drift,
+    ttftRatio: core.ttftRatio,
+    tpsRatio: core.tpsRatio,
+    reason: core.drift
       ? `latensi berubah jauh dari baseline (TTFT ×${ttftRatio.toFixed(2)}, kecepatan ×${(1 / tpsRatio).toFixed(2)}) — sinyal curiga, bukan bukti palsu`
       : `latensi stabil vs baseline (TTFT ×${ttftRatio.toFixed(2)}, kecepatan ×${(1 / tpsRatio).toFixed(2)})`,
   };
@@ -132,9 +144,16 @@ export async function measureAndRecordLatency({ provider, model, modelStr }) {
   const baseline = await getLatencyProfile(provider, model).catch(() => null);
   const drift = detectLatencyDrift(baseline, measurement);
   if (measurement.ok) {
-    const samples = (baseline?.samples ?? 0) + 1;
-    const ttftMs = baseline ? Math.round((baseline.ttftMs * (samples - 1) + measurement.ttftMs) / samples) : measurement.ttftMs;
-    const tokensPerSec = baseline ? Math.round(((baseline.tokensPerSec * (samples - 1) + measurement.tokensPerSec) / samples) * 10) / 10 : measurement.tokensPerSec;
+    // Rata-rata jalan baseline: unit Rust R4 (native.js), fallback
+    // JS identik (termasuk semantik sampel bukan-angka).
+    const { samples, ttftMs, tokensPerSec } = updateLatencyBaseline(
+      Boolean(baseline),
+      baseline?.samples ?? 0,
+      baseline?.ttftMs,
+      baseline?.tokensPerSec,
+      measurement.ttftMs,
+      measurement.tokensPerSec,
+    );
     const saved = await upsertLatencyProfile({ provider, model, ttftMs, tokensPerSec, samples, driftFlag: drift.drift ? 1 : 0, driftRatio: drift.ttftRatio });
     return { measurement, drift, baseline: saved };
   }

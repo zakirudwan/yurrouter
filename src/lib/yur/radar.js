@@ -25,6 +25,7 @@ import { loadLadderEntries } from "./ladder.js";
 import { buildPresetItems } from "@/lib/comboPresets";
 import { getComboExpansion } from "@/sse/services/model.js";
 import { canonicalProviderId } from "@/sse/services/comboSteps.js";
+import { freeNoAuthLlmProviderIds } from "./freeNoAuth.js";
 
 const TOP_FREE_LIMIT = 5;
 const RECENT_SCAN_LIMIT = 5;
@@ -189,7 +190,16 @@ export function buildRadarData(input = {}) {
       label: e.ranked ? null : "data belum cukup",
     }));
   const activeConnections = connectionsRaw.filter((c) => c && c.isActive !== false);
-  const connectedProviders = [...new Set(activeConnections.map((c) => c.provider).filter(Boolean))].sort();
+  // Provider free no-auth LLM (opencode, devin-cli, pollinations) ikut
+  // terdaftar walau tanpa baris koneksi — mereka bisa di-routing lewat
+  // koneksi virtual noauth. Input opsional supaya buildRadarData tetap
+  // murni; getRadarData mengisinya dari registry + koneksi (deactivated
+  // tersingkir di freeNoAuth.js).
+  const noAuthProviders = Array.isArray(input.noAuthProviders) ? input.noAuthProviders : [];
+  const connectedProviders = [...new Set([
+    ...activeConnections.map((c) => c.provider).filter(Boolean),
+    ...noAuthProviders.filter(Boolean),
+  ])].sort();
   // Model yang baru lolos scan: dedup per provider/model, ambil yang terbaru.
   const seenScan = new Set();
   const recentlyScanned = [];
@@ -255,7 +265,7 @@ export function buildRadarData(input = {}) {
       id: "provider",
       label: "Hubungkan provider",
       detail: hasProvider
-        ? `${connectedProviders.length} provider terhubung (${connectedProviders.slice(0, 3).join(", ")}${connectedProviders.length > 3 ? ", …" : ""})`
+        ? `${connectedProviders.length} provider siap di-routing (${connectedProviders.slice(0, 3).join(", ")}${connectedProviders.length > 3 ? ", …" : ""})`
         : "Belum ada provider yang terhubung",
       done: hasProvider,
       href: "/dashboard/providers",
@@ -355,6 +365,7 @@ export async function getRadarData() {
     comboHealth,
     rankings: rankings?.rankings || [],
     connections,
+    noAuthProviders: [...freeNoAuthLlmProviderIds({ allConnections: connections || [] })],
     scanResults,
     catalog,
     ladderCount: Array.isArray(ladder) ? ladder.length : 0,

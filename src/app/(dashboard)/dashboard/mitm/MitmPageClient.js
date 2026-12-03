@@ -5,6 +5,7 @@ import { MITM_TOOLS } from "@/shared/constants/cliTools";
 import { getModelsByProviderId } from "@/shared/constants/models";
 import { isOpenAICompatibleProvider, isAnthropicCompatibleProvider } from "@/shared/constants/providers";
 import { MitmServerCard, MitmToolCard } from "@/app/(dashboard)/dashboard/cli-tools/components";
+import { buildNoAuthLlmGroups } from "@/shared/utils/noAuthProviderGroups";
 
 export default function MitmPageClient() {
   const [connections, setConnections] = useState([]);
@@ -61,7 +62,23 @@ export default function MitmPageClient() {
     } catch { /* ignore */ }
   };
 
-  const getActiveProviders = () => connections.filter(c => c.isActive !== false);
+  // Koneksi aktif + entri virtual free no-auth LLM (opencode, devin-cli,
+  // pollinations) — pola sama dengan ToolDetailClient CLI Tools, supaya
+  // pemilih model MITM tidak terkunci saat belum ada koneksi tersimpan.
+  const getActiveProviders = () => {
+    const active = connections.filter(c => c.isActive !== false);
+    const virtual = buildNoAuthLlmGroups({
+      allConnections: connections,
+      existingProviderIds: active.map(c => c.provider),
+    }).map(g => ({
+      id: `noauth-${g.providerId}`,
+      provider: g.providerId,
+      name: g.rawName || g.providerId,
+      isActive: true,
+      noAuth: true,
+    }));
+    return [...active, ...virtual];
+  };
 
   const hasActiveProviders = () => {
     const active = getActiveProviders();

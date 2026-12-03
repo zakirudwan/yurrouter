@@ -6,6 +6,7 @@ import { getModelsByProviderId } from "@/shared/constants/models";
 import { isAnthropicCompatibleProvider, isOpenAICompatibleProvider } from "@/shared/constants/providers";
 import { resolveProviderDisplayName } from "@/shared/utils/modelValue";
 import { dedupeModels, pickDefaultModel, resolveRestoredModel } from "@/lib/yur/chatDefaultModel";
+import { mergeNoAuthLlmGroups } from "@/shared/utils/noAuthProviderGroups";
 
 const STORAGE_KEYS = {
   sessions: "basic-chat.sessions",
@@ -223,17 +224,13 @@ export default function BasicChatPageClient() {
         const providersRes = await fetch("/api/providers?catalog=1", { cache: "no-store" });
         const providersData = await providersRes.json().catch(() => ({}));
         const catalog = Array.isArray(providersData.catalog) ? providersData.catalog : [];
-        const connections = Array.isArray(providersData.connections)
-          ? providersData.connections.filter((connection) => connection?.isActive !== false)
+        // Semua koneksi untuk deteksi deactivated provider free no-auth;
+        // grup koneksi hanya dari yang aktif. Tanpa koneksi aktif BUKAN
+        // error selama grup free no-auth ada (mergeNoAuthLlmGroups).
+        const allConnections = Array.isArray(providersData.connections)
+          ? providersData.connections
           : [];
-
-        if (connections.length === 0) {
-          if (!cancelled) {
-            setProviderGroups([]);
-            setLoadError("No providers connected yet.");
-          }
-          return;
-        }
+        const connections = allConnections.filter((connection) => connection?.isActive !== false);
 
         const providerMap = new Map();
 
@@ -295,13 +292,34 @@ export default function BasicChatPageClient() {
             ...group,
             models: dedupeModels(group.models).sort((a, b) => a.name.localeCompare(b.name)),
           }))
-          .filter((group) => group.models.length > 0)
+          .filter((group) => group.models.length > 0);
+
+        // Grup free no-auth LLM (opencode, devin-cli, pollinations)
+        // tanpa baris koneksi — pola sama dengan useProviderModels
+        // (Chat/Scan). Bentuk grup diselaraskan ke providerName/
+        // providerType halaman ini.
+        const merged = mergeNoAuthLlmGroups(normalized, {
+          allConnections,
+          hasConnections: connections.length > 0,
+        });
+        const groups = merged.groups
+          .map((group) => group.providerName ? group : {
+            ...group,
+            providerName: resolveProviderDisplayName(catalog, group.providerId, group.rawName),
+            providerType: group.providerId,
+            models: group.models.map((model) => ({
+              ...model,
+              providerName: resolveProviderDisplayName(catalog, group.providerId, group.rawName),
+            })),
+          })
           .sort((a, b) => a.providerName.localeCompare(b.providerName));
 
         if (!cancelled) {
-          setProviderGroups(normalized);
-          if (normalized.length === 0) {
-            setLoadError("Providers connected but no models available.");
+          setProviderGroups(groups);
+          if (merged.error) {
+            setLoadError(connections.length > 0
+              ? "Providers connected but no models available."
+              : "No providers connected yet.");
           }
         }
       } catch (error) {

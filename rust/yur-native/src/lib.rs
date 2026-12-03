@@ -1,5 +1,6 @@
 //! YurRouter native addon — R0 hello (Fase 4) + R1 hitung token &
-//! sidik tokenizer Scan (2 Des 2026).
+//! sidik tokenizer Scan (2 Des 2026) + R4 matematika freeScore &
+//! inti drift latensi (3 Des 2026, free_score.rs/latency.rs).
 //!
 //! End state: **bindings**. Caller JS tetap mengimpor lewat
 //! `src/lib/yur/native.js`, yang memutuskan addon dipakai atau
@@ -32,8 +33,10 @@ use napi_derive::napi;
 pub mod cache;
 pub mod catalog;
 pub mod compress;
+pub mod free_score;
 pub mod gcf;
 pub mod js;
+pub mod latency;
 pub mod pii;
 pub mod rtk;
 pub mod stats;
@@ -272,6 +275,146 @@ pub fn luhn_valid(digits: String) -> bool {
 #[napi]
 pub fn lite_text(text: String) -> String {
     compress::lite_text(&text)
+}
+
+// ─── R4: matematika freeScore + inti drift latensi ───────────────────────
+// Wrapper napi tipis; logika murni di free_score.rs/latency.rs.
+// Koersi Number(...)/|| 0 dan string reason ada di wrapper JS
+// (native.js / freeScore.js / latency.js), sama pola R1-R3.
+
+/// Batas bawah Wilson; None = null di JS (total <= 0 / tak finite).
+#[napi]
+pub fn wilson_lower_bound(successes: f64, total: f64, z: f64) -> Option<f64> {
+    free_score::wilson_lower_bound(successes, total, z)
+}
+
+/// Skor latensi p95; None = null di JS (p95 tidak diketahui).
+#[napi]
+pub fn latency_score(p95_ms: f64) -> Option<f64> {
+    free_score::latency_score(p95_ms)
+}
+
+/// Bobot peluruhan waktu 0.5^(umur/12 jam).
+#[napi]
+pub fn time_decay_weight(age_ms: f64) -> f64 {
+    free_score::time_decay_weight(age_ms)
+}
+
+/// Inti kombinasi scoreFreeModel, diratakan: bobot ternormalisasi
+/// per komponen sebagai field terpisah (wrapper JS merakit objek
+/// weights {s,l,a,q,c}-nya). score/raw None = null di JS.
+#[napi(object)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct CombinedFreeScore {
+    pub score: Option<f64>,
+    pub confidence: f64,
+    pub ranked: bool,
+    pub raw: Option<f64>,
+    pub weight_s: f64,
+    pub weight_l: f64,
+    pub weight_a: f64,
+    pub weight_q: f64,
+    pub weight_c: f64,
+}
+
+/// Komponen null menyeberang sebagai null/undefined -> None;
+/// komponen NaN tetap Some(NaN) dan meracuni raw, persis JS.
+#[napi]
+pub fn combine_free_score(
+    s: Option<f64>,
+    l: Option<f64>,
+    a: Option<f64>,
+    q: Option<f64>,
+    c: Option<f64>,
+    n: f64,
+    gated: bool,
+) -> CombinedFreeScore {
+    let r = free_score::combine_free_score([s, l, a, q, c], n, gated);
+    CombinedFreeScore {
+        score: r.score,
+        confidence: r.confidence,
+        ranked: r.ranked,
+        raw: r.raw,
+        weight_s: r.weights[0],
+        weight_l: r.weights[1],
+        weight_a: r.weights[2],
+        weight_q: r.weights[3],
+        weight_c: r.weights[4],
+    }
+}
+
+/// Keputusan drift latensi; rasio *_raw belum dibulatkan untuk
+/// string reason JS, ttft/tps_ratio yang dilaporkan (2 desimal).
+#[napi(object)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct LatencyDriftOut {
+    pub drift: bool,
+    pub ttft_ratio: Option<f64>,
+    pub tps_ratio: Option<f64>,
+    pub ttft_ratio_raw: Option<f64>,
+    pub tps_ratio_raw: Option<f64>,
+}
+
+#[napi]
+#[allow(clippy::too_many_arguments)]
+pub fn detect_latency_drift(
+    has_baseline: bool,
+    samples: f64,
+    current_ok: bool,
+    baseline_ttft_ms: f64,
+    baseline_tokens_per_sec: f64,
+    current_ttft_ms: f64,
+    current_tokens_per_sec: f64,
+) -> LatencyDriftOut {
+    let r = latency::detect_latency_drift(
+        has_baseline,
+        samples,
+        current_ok,
+        baseline_ttft_ms,
+        baseline_tokens_per_sec,
+        current_ttft_ms,
+        current_tokens_per_sec,
+    );
+    LatencyDriftOut {
+        drift: r.drift,
+        ttft_ratio: r.ttft_ratio,
+        tps_ratio: r.tps_ratio,
+        ttft_ratio_raw: r.ttft_ratio_raw,
+        tps_ratio_raw: r.tps_ratio_raw,
+    }
+}
+
+/// Baseline latensi sesudah rata-rata jalan satu pengukuran.
+#[napi(object)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct LatencyBaselineOut {
+    pub samples: f64,
+    pub ttft_ms: f64,
+    pub tokens_per_sec: f64,
+}
+
+#[napi]
+pub fn update_latency_baseline(
+    has_baseline: bool,
+    prev_samples: f64,
+    prev_ttft_ms: f64,
+    prev_tokens_per_sec: f64,
+    measured_ttft_ms: f64,
+    measured_tokens_per_sec: f64,
+) -> LatencyBaselineOut {
+    let b = latency::update_latency_baseline(
+        has_baseline,
+        prev_samples,
+        prev_ttft_ms,
+        prev_tokens_per_sec,
+        measured_ttft_ms,
+        measured_tokens_per_sec,
+    );
+    LatencyBaselineOut {
+        samples: b.samples,
+        ttft_ms: b.ttft_ms,
+        tokens_per_sec: b.tokens_per_sec,
+    }
 }
 
 #[napi]

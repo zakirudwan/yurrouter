@@ -689,7 +689,7 @@ export default function RoutingPage() {
                   <td><Button disabled={saving} onClick={() => setPower(e.modelStr)}>Simpan</Button></td>
                 </tr>
               ))}
-              {ladder.length === 0 && <tr><td colSpan={7}>Belum ada model di tangga — sambungkan provider dulu, atau tambahkan model di bawah.</td></tr>}
+              {ladder.length === 0 && <tr><td colSpan={7}>Belum ada model di tangga — sambungkan provider dulu (provider free no-auth seperti OpenCode Free tampil otomatis kecuali dinonaktifkan), atau tambahkan model di bawah.</td></tr>}
             </tbody>
           </table>
         </div>

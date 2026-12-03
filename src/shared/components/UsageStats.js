@@ -281,6 +281,21 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
           ...c,
           nodeName: nodeNameMap[c.provider] || null,
         }));
+      // Provider yang semua koneksinya nonaktif tidak dimunculkan lagi
+      // sebagai free no-auth (pola deactivated pemilih dashboard).
+      const connStats = new Map();
+      for (const c of d?.connections || []) {
+        if (!c?.provider) continue;
+        const stats = connStats.get(c.provider) || { total: 0, active: 0 };
+        stats.total += 1;
+        if (c.isActive !== false) stats.active += 1;
+        connStats.set(c.provider, stats);
+      }
+      const deactivated = new Set(
+        [...connStats.entries()]
+          .filter(([, s]) => s.total > 0 && s.active === 0)
+          .map(([provider]) => provider)
+      );
       const noAuthProviders = useProviderStore
         .getState()
         .catalog.filter(
@@ -289,6 +304,7 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
             p.noAuth &&
             !p.hidden &&
             !seen.has(p.id) &&
+            !deactivated.has(p.id) &&
             isLLMProvider(byId, p.id),
         )
         .map((p) => ({ provider: p.id, name: p.name }));

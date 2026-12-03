@@ -6,6 +6,9 @@
 //     hanya yang routable=1 + status active;
 //   - ladderExtra (config pemilik): model berbayar / OAuth / node kustom
 //     yang tidak ada di katalog free;
+//   - model statis provider free no-auth LLM (opencode, devin-cli,
+//     pollinations): tanpa baris koneksi, tetap bisa dipanggil lewat
+//     koneksi virtual noauth — sumber "free-noauth";
 //   - powerOverrides (config pemilik): menang atas katalog.
 //
 // Aturan pemilihan (plan v3.8 + review Claude):
@@ -26,6 +29,7 @@ import { getRoutingConfig } from "./routingConfig.js";
 import { tierOfPower } from "./scorer.js";
 import REGISTRY from "open-sse/providers/registry/index.js";
 import { isLocalProvider } from "./providerMetadata.js";
+import { listFreeNoAuthLlmProviders, withFreeNoAuthProviders } from "./freeNoAuth.js";
 
 // Alias provider -> id kanonik (registry): "ag" -> "antigravity", dst.
 const ALIAS_TO_ID = new Map();
@@ -80,16 +84,24 @@ function powerFromModelId(modelId) {
  */
 export async function loadLadderEntries(config = null) {
   const cfg = config || (await getRoutingConfig());
-  const [catalog, allPricing, connections, nodes] = await Promise.all([
+  const [catalog, allPricing, allConnections, nodes] = await Promise.all([
     listFreeCatalogEntries().catch(() => []),
     getPricing().catch(() => ({})),
-    getProviderConnections({ isActive: true }).catch(() => []),
+    // Semua koneksi (bukan hanya aktif): deteksi deactivated untuk
+    // provider free no-auth di bawah butuh baris nonaktifnya juga.
+    getProviderConnections().catch(() => []),
     getProviderNodes({ type: "openai-compatible" }).catch(() => []),
   ]);
+  const connections = (allConnections || []).filter((c) => c && c.isActive !== false);
   const nodePrefixMap = new Map(nodes.map((n) => [n.prefix, n.id]));
-  // Provider yang punya koneksi hidup (id kanonik) — hanya model dari
-  // provider ini yang bisa benar-benar dipanggil.
-  const liveProviders = new Set(connections.map((c) => c.provider));
+  // Provider yang bisa benar-benar dipanggil (id kanonik): koneksi aktif
+  // + provider free no-auth LLM (opencode, devin-cli, pollinations —
+  // tanpa baris koneksi, backend menyediakan koneksi virtual noauth;
+  // yang semua koneksinya nonaktif tetap tersingkir).
+  const liveProviders = withFreeNoAuthProviders(
+    connections.map((c) => c.provider),
+    allConnections
+  );
   const overrides = cfg.powerOverrides || {};
   // Fase C (item 21): namespace promosi otomatis — TERPISAH dari override
   // manual pemilik. Manual selalu menang; entri auto yang kedaluwarsa
@@ -147,6 +159,40 @@ export async function loadLadderEntries(config = null) {
       source: overrides[modelStr] !== undefined ? "override" : (auto ? "auto-promote" : "extra"),
       autoPromote: auto ? { combo: auto.combo, promotedAt: auto.promotedAt } : null,
     });
+  }
+
+  // Provider free no-auth LLM: model statis registry-nya masuk tangga
+  // walau tidak ada entri katalog free / ladderExtra untuk mereka —
+  // tanpa ini mereka tidak pernah jadi kandidat auto/smart dan tidak
+  // tampil di halaman Routing, padahal bisa dipanggil tanpa koneksi
+  // (koneksi virtual noauth). Entri katalog/extra yang sudah ada menang
+  // (dedup per modelStr, termasuk bentuk alias katalog "oc/…" yang
+  // kanoniknya sama). Power: override pemilik > auto-promote > label
+  // yur registry > heuristik nama; harga tidak diklaim (null).
+  const seenCanon = new Set(
+    entries.map((x) => `${canonicalProviderId(x.provider, nodePrefixMap)}/${x.model}`)
+  );
+  for (const provider of listFreeNoAuthLlmProviders({ allConnections })) {
+    for (const m of provider.models) {
+      if (seenCanon.has(`${provider.id}/${m.id}`)) continue;
+      seenCanon.add(`${provider.id}/${m.id}`);
+      const modelStr = `${provider.id}/${m.id}`;
+      const auto = autoPowerOf(modelStr);
+      const yurPower = typeof m.yur?.power === "number" ? m.yur.power : null;
+      const power = overrides[modelStr] ?? auto?.power ?? yurPower ?? powerFromModelId(m.id);
+      entries.push({
+        provider: provider.id, model: m.id, modelStr,
+        providerCanon: provider.id,
+        power, tier: tierOfPower(power),
+        capabilities: Array.isArray(m.yur?.capabilities) && m.yur.capabilities.length
+          ? m.yur.capabilities
+          : ["chat"],
+        contextWindow: m.contextLength ?? null,
+        costIn: null, costOut: null, priceKnown: false,
+        source: overrides[modelStr] !== undefined ? "override" : (auto ? "auto-promote" : "free-noauth"),
+        autoPromote: auto ? { combo: auto.combo, promotedAt: auto.promotedAt } : null,
+      });
+    }
   }
 
   // Fase C (smoke test proxy) — seed fail-open bila tangga KOSONG.
