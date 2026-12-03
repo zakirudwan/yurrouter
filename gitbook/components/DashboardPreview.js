@@ -593,6 +593,28 @@ export default function DashboardPreview({ lang = "id" }) {
   const [chatInput, setChatInput] = useState("");
   const [chatModel, setChatModel] = useState("kerja-harian");
   const [usagePeriod, setUsagePeriod] = useState("24h");
+  const bellRef = useRef(null);
+  const bellPanelRef = useRef(null);
+  const menuRef = useRef(null);
+
+  // Dropdown header (bell + menu grid) dan drawer: tutup klik-luar/Escape.
+  useEffect(() => {
+    if (!bellOpen && !menuOpen && !drawer) return undefined;
+    const onDown = (e) => {
+      if (bellOpen && !bellRef.current?.contains(e.target) && !bellPanelRef.current?.contains(e.target)) setBellOpen(false);
+      if (menuOpen && !menuRef.current?.contains(e.target)) setMenuOpen(false);
+    };
+    const onKey = (e) => {
+      if (e.key !== "Escape") return;
+      setBellOpen(false); setMenuOpen(false); setDrawer(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [bellOpen, menuOpen, drawer]);
 
   const say = (title, text) => setExplain({ title, text });
   const ok = (text) => setNotice({ kind: "ok", text });
@@ -647,7 +669,7 @@ export default function DashboardPreview({ lang = "id" }) {
         <button
           type="button" title={label} aria-current={isActive ? "page" : undefined}
           onClick={() => pick(id, label)}
-          className={`flex items-center gap-3 px-3 py-1 rounded-lg transition-all group min-w-0 flex-1 text-left ${compact ? "justify-center px-0" : ""} ${isActive ? "text-text-main" : "text-text-muted hover:bg-surface-2 hover:text-text-main"}`}
+          className={`flex items-center py-1 rounded-lg transition-all group min-w-0 flex-1 text-left ${compact ? "justify-center px-0" : "gap-3 px-3"} ${isActive ? "text-text-main" : "text-text-muted hover:bg-surface-2 hover:text-text-main"}`}
           style={isActive ? { backgroundColor: `var(--yr-menu-${item[3]}-soft)` } : undefined}
         >
           <SidebarIcon item={item} active={isActive} />
@@ -674,7 +696,7 @@ export default function DashboardPreview({ lang = "id" }) {
       <button
         type="button" aria-expanded={open} title={label}
         onClick={() => setGroupsOpen({ ...groupsOpen, [id]: !groupsOpen[id] })}
-        className={`flex w-full cursor-pointer items-center gap-2 rounded-lg px-4 py-1.5 text-left text-xs font-semibold uppercase tracking-wider text-text-muted/60 transition-colors hover:text-text-muted ${compact ? "justify-center px-0" : ""}`}
+        className={`flex w-full cursor-pointer items-center rounded-lg py-1.5 text-left text-xs font-semibold uppercase tracking-wider text-text-muted/60 transition-colors hover:text-text-muted ${compact ? "justify-center px-0" : "gap-2 px-4"}`}
       >
         <span className={`flex-1 ${compact ? "hidden" : ""}`}>{label}</span>
         <span className="material-symbols-outlined transition-transform duration-300 motion-reduce:transition-none"
@@ -693,13 +715,13 @@ export default function DashboardPreview({ lang = "id" }) {
   }
 
   const sidebar = (
-    <aside className={`flex h-full max-h-full min-h-0 flex-col border-r border-border-subtle bg-vibrancy backdrop-blur-xl transition-[width] duration-300 ease-in-out motion-reduce:transition-none ${compact ? "w-[4.5rem]" : "w-72"}`}>
-      <div className={`flex shrink-0 items-center gap-2 px-6 pt-5 pb-2 ${compact ? "justify-center px-2" : ""}`}>
+    <aside className={`flex h-full max-h-full min-h-0 flex-col border-r border-border-subtle bg-vibrancy backdrop-blur-xl transition-[width] duration-300 ease-in-out motion-reduce:transition-none ${compact ? "w-[4.5rem]" : "w-[min(288px,85vw)]"}`}>
+      <div className={`flex shrink-0 items-center gap-2 pt-5 pb-2 ${compact ? "justify-center px-2" : "px-6"}`}>
         <div className="w-3 h-3 rounded-full bg-[#FF5F56]" />
         <div className="w-3 h-3 rounded-full bg-[#FFBD2E]" />
         <div className="w-3 h-3 rounded-full bg-[#27C93F]" />
       </div>
-      <div className={`flex shrink-0 flex-col gap-2 px-6 py-4 ${compact ? "px-3" : ""}`}>
+      <div className={`flex shrink-0 flex-col gap-2 py-4 ${compact ? "px-3" : "px-6"}`}>
         <button type="button" title="YurRouter" onClick={() => pick("endpoint", "Endpoint & Key")}
           className={`flex items-center gap-3 text-left ${compact ? "justify-center" : ""}`}>
           <span className="flex items-center justify-center size-9 rounded-[10px] bg-brand-500 shadow-[var(--shadow-warm)]">
@@ -711,7 +733,7 @@ export default function DashboardPreview({ lang = "id" }) {
           </span>
         </button>
       </div>
-      <nav className={`min-h-0 flex-1 space-y-0.5 overflow-y-auto overscroll-contain px-4 py-2 custom-scrollbar ${compact ? "px-2" : ""}`} aria-label="Menu utama">
+      <nav className={`min-h-0 flex-1 space-y-0.5 overflow-y-auto overscroll-contain py-2 custom-scrollbar ${compact ? "px-2" : "px-4"}`} aria-label="Menu utama">
         <div className={`pb-2 ${compact ? "hidden" : ""}`}>
           <div className="relative">
             <Icon name="search" size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted pointer-events-none" />
@@ -735,7 +757,7 @@ export default function DashboardPreview({ lang = "id" }) {
         )}
         {!searching && pinnedItems.length > 0 && (
           <div className="space-y-0.5 pb-2">
-            <p className={`mb-1 px-4 text-xs font-semibold uppercase tracking-wider text-text-muted/60 ${compact ? "hidden" : ""}`}>Disematkan</p>
+            <p className={`mb-1 text-xs font-semibold uppercase tracking-wider text-text-muted/60 ${compact ? "hidden" : "px-4"}`}>Disematkan</p>
             {pinnedItems.map((item) => <NavRow key={item[0]} item={item} />)}
           </div>
         )}
@@ -754,7 +776,7 @@ export default function DashboardPreview({ lang = "id" }) {
             {match(MEDIA_ITEM[1]) && (
               <>
                 <button type="button" title={MEDIA_ITEM[1]} onClick={() => { setMediaOpen(!mediaOpen); say(MEDIA_ITEM[1], MENU_MEANING["media-providers"]); }}
-                  className={`flex items-center gap-3 px-3 py-1 rounded-lg transition-all group w-full text-left ${compact ? "justify-center px-0" : ""} ${active === "media-providers" ? "text-text-main" : "text-text-muted hover:bg-surface-2 hover:text-text-main"}`}
+                  className={`flex items-center py-1 rounded-lg transition-all group w-full text-left ${compact ? "justify-center px-0" : "gap-3 px-3"} ${active === "media-providers" ? "text-text-main" : "text-text-muted hover:bg-surface-2 hover:text-text-main"}`}
                   style={active === "media-providers" ? { backgroundColor: "var(--yr-menu-media-soft)" } : undefined}>
                   <SidebarIcon item={MEDIA_ITEM} active={active === "media-providers"} />
                   <span className={`text-[13px] font-medium flex-1 text-left truncate ${compact ? "hidden" : ""}`}>{MEDIA_ITEM[1]}</span>
@@ -765,7 +787,7 @@ export default function DashboardPreview({ lang = "id" }) {
                     {MEDIA_KINDS.filter(([, label]) => match(label)).map(([kind, label, icon]) => (
                       <button key={kind} type="button" title={label}
                         onClick={() => pick("media-providers", label)}
-                        className={`flex w-full items-center gap-3 px-4 py-1 rounded-lg transition-all group text-left ${compact ? "justify-center px-0" : ""} text-text-muted hover:bg-surface-2 hover:text-text-main`}>
+                        className={`flex w-full items-center py-1 rounded-lg transition-all group text-left ${compact ? "justify-center px-0" : "gap-3 px-4"} text-text-muted hover:bg-surface-2 hover:text-text-main`}>
                         <Icon name={icon} size={16} className="max-w-full overflow-hidden" />
                         <span className={`text-sm truncate ${compact ? "hidden" : ""}`}>{label}</span>
                       </button>
@@ -779,16 +801,16 @@ export default function DashboardPreview({ lang = "id" }) {
           </Collapsible>
         </div>
       </nav>
-      <div className={`shrink-0 px-4 pb-2 ${compact ? "px-2" : ""}`}>
+      <div className={`shrink-0 pb-2 ${compact ? "px-2" : "px-4"}`}>
         <button type="button" onClick={() => setCompact(!compact)}
           title={compact ? "Kembali ke sidebar lebar" : "Mode rapat (ikon saja)"}
           aria-label={compact ? "Kembali ke sidebar lebar" : "Mode rapat"} aria-pressed={compact}
-          className={`flex w-full cursor-pointer items-center gap-3 rounded-[10px] px-3 py-2 text-text-muted transition-colors hover:bg-surface-2 hover:text-text-main ${compact ? "justify-center px-0" : ""}`}>
+          className={`flex w-full cursor-pointer items-center rounded-[10px] py-2 text-text-muted transition-colors hover:bg-surface-2 hover:text-text-main ${compact ? "justify-center px-0" : "gap-3 px-3"}`}>
           <Icon name={compact ? "left_panel_open" : "left_panel_close"} size={20} />
           <span className={`text-[13px] font-medium flex-1 text-left ${compact ? "hidden" : ""}`}>{compact ? "Mode lebar" : "Mode rapat"}</span>
         </button>
       </div>
-      <div className={`shrink-0 px-4 pb-4 ${compact ? "hidden" : ""}`}>
+      <div className={`shrink-0 pb-4 ${compact ? "hidden" : "px-4"}`}>
         <div className="flex items-center gap-3 rounded-xl border border-border-subtle bg-surface-2/60 p-3">
           <img src={`${BASE}/mascot.png`} alt="Maskot YurRouter" className="size-11 rounded-full object-cover ring-2 ring-[#FFA8C5] shrink-0" />
           <div className="min-w-0">
@@ -801,7 +823,7 @@ export default function DashboardPreview({ lang = "id" }) {
   );
 
   const header = (
-    <header className={`shrink-0 flex items-center justify-between gap-3 px-4 lg:px-8 pt-3 pb-2 border-b border-border-subtle bg-surface/60 backdrop-blur-xl lg:bg-transparent lg:backdrop-blur-none z-20 ${pageInfo[3]}`}>
+    <header className={`relative shrink-0 flex items-center justify-between gap-3 px-4 lg:px-8 pt-3 pb-2 border-b border-border-subtle bg-surface/60 backdrop-blur-xl lg:bg-transparent lg:backdrop-blur-none z-20 ${pageInfo[3]}`}>
       <div className="flex items-center gap-3 lg:hidden shrink-0">
         <button type="button" onClick={() => setDrawer(true)} aria-label="Buka menu" aria-expanded={drawer}
           className="text-text-main hover:text-primary transition-colors">
@@ -827,24 +849,13 @@ export default function DashboardPreview({ lang = "id" }) {
         )}
       </div>
       <div className="flex items-center gap-1 shrink-0">
-        <div className="relative">
+        <div className="relative" ref={bellRef}>
           <button type="button" onClick={() => { setBellOpen(!bellOpen); setMenuOpen(false); say("Notifikasi", "Kabar kejadian penting, mis. ringkasan tes semua model atau kuota hampir habis."); }}
             title="2 notifikasi aktif" aria-label="2 notifikasi aktif" aria-haspopup="dialog" aria-expanded={bellOpen}
             className="relative flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-lg text-text-muted transition-colors hover:bg-surface-2 hover:text-text-main">
             <Icon name="notifications" size={20} />
             <span className="absolute right-0.5 top-0.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold text-white">2</span>
           </button>
-          {bellOpen && (
-            <div className="absolute right-0 top-full mt-2 w-[min(92vw,340px)] rounded-xl border border-border bg-surface shadow-2xl z-50 overflow-hidden" role="dialog" aria-label="Notifikasi">
-              <p className="px-4 py-3 text-sm font-semibold text-text-main border-b border-border-subtle">Notifikasi</p>
-              {[["Tes semua model selesai", "3 dari 3 model contoh OK (simulasi)."], ["Kuota hampir habis", "ContohB sisa 18% (contoh)."]].map(([t, d]) => (
-                <button key={t} type="button" onClick={() => say(t, d)} className="block w-full px-4 py-3 text-left hover:bg-surface-2 transition-colors">
-                  <span className="block text-sm font-medium text-text-main">{t}</span>
-                  <span className="block text-xs text-text-muted mt-0.5">{d}</span>
-                </button>
-              ))}
-            </div>
-          )}
         </div>
         <button type="button" onClick={() => { setDark(!dark); say(dark ? "Mode terang" : "Mode gelap", "Tema dashboard terang/gelap."); }}
           aria-label={`Switch to ${dark ? "light" : "dark"} mode`} title={`Switch to ${dark ? "light" : "dark"} mode`}
@@ -855,7 +866,7 @@ export default function DashboardPreview({ lang = "id" }) {
           className="flex items-center justify-center p-2 rounded-lg text-text-muted hover:text-text-main hover:bg-black/5 dark:hover:bg-white/5 transition-all">
           <span className="text-lg leading-none">🇮🇩</span>
         </button>
-        <div className="relative">
+        <div className="relative" ref={menuRef}>
           <button type="button" onClick={() => { setMenuOpen(!menuOpen); setBellOpen(false); }} title="Menu" aria-label="Menu" aria-expanded={menuOpen}
             className="flex items-center justify-center p-2 rounded-lg text-text-muted hover:text-text-main hover:bg-black/5 dark:hover:bg-white/5 transition-all">
             <Icon name="grid_view" size={20} />
@@ -878,6 +889,17 @@ export default function DashboardPreview({ lang = "id" }) {
           )}
         </div>
       </div>
+      {bellOpen && (
+        <div ref={bellPanelRef} className="absolute right-3 lg:right-8 top-full mt-2 w-[min(92vw,340px)] max-w-[calc(100%-1.5rem)] rounded-xl border border-border bg-surface shadow-2xl z-50 overflow-hidden" role="dialog" aria-label="Notifikasi">
+          <p className="px-4 py-3 text-sm font-semibold text-text-main border-b border-border-subtle">Notifikasi</p>
+          {[["Tes semua model selesai", "3 dari 3 model contoh OK (simulasi)."], ["Kuota hampir habis", "ContohB sisa 18% (contoh)."]].map(([t, d]) => (
+            <button key={t} type="button" onClick={() => say(t, d)} className="block w-full px-4 py-3 text-left hover:bg-surface-2 transition-colors">
+              <span className="block text-sm font-medium text-text-main">{t}</span>
+              <span className="block text-xs text-text-muted mt-0.5">{d}</span>
+            </button>
+          ))}
+        </div>
+      )}
     </header>
   );
 
@@ -1209,7 +1231,7 @@ export default function DashboardPreview({ lang = "id" }) {
       </div>
     );
     return (
-      <div className="flex min-w-0 flex-col gap-6 px-1 sm:px-0">
+      <div className="flex min-w-0 flex-col gap-6">
         <Card padding="sm">
           <div className="flex flex-col gap-3">
             <div className="flex flex-wrap items-center gap-3">
@@ -1308,7 +1330,7 @@ export default function DashboardPreview({ lang = "id" }) {
     const catalog = store.catalog.find((x) => x.id === p.id);
     const models = p.models || [];
     return (
-      <div className="flex min-w-0 flex-col gap-6 px-1 sm:px-0">
+      <div className="flex min-w-0 flex-col gap-6">
         <div className="flex items-center gap-3">
           <span className="flex size-11 shrink-0 items-center justify-center rounded-[10px] bg-brand-500/10 text-sm font-bold text-brand-600 dark:text-brand-300">
             {p.name.replace(/[^A-Za-z]/g, "").slice(0, 2).toUpperCase()}
@@ -1455,7 +1477,7 @@ export default function DashboardPreview({ lang = "id" }) {
     const toggleSelect = (id) => setSelectedCombos(selectedCombos.includes(id)
       ? selectedCombos.filter((x) => x !== id) : [...selectedCombos, id]);
     return (
-      <div className="flex min-w-0 flex-col gap-6 px-1 sm:px-0">
+      <div className="flex min-w-0 flex-col gap-6">
         <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div className="min-w-0 text-sm text-text-muted">
             <p>Combo mengelompokkan model di belakang satu nama (mis. <code className="font-mono">kerja-harian</code>) — panggil nama combo-nya dan YurRouter mencoba anggota di bawah strategi yang dipilih.</p>
@@ -1718,7 +1740,7 @@ export default function DashboardPreview({ lang = "id" }) {
     const page = GENERIC_PAGES[id];
     if (!page) return null;
     return (
-      <div className="flex min-w-0 flex-col gap-6 px-1 sm:px-0">
+      <div className="flex min-w-0 flex-col gap-6">
         {id === "usage" && (
           <div className="flex flex-wrap items-center gap-2">
             <div className="inline-flex p-1 rounded-lg bg-black/5 dark:bg-white/5" role="tablist" aria-label="Periode">
@@ -1835,7 +1857,7 @@ export default function DashboardPreview({ lang = "id" }) {
 
   function CliToolsPage() {
     return (
-      <div className="flex min-w-0 flex-col gap-6 px-1 sm:px-0">
+      <div className="flex min-w-0 flex-col gap-6">
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
           {CLI_TOOLS.map(([name, icon, status]) => (
             <Card key={name} padding="sm" className="h-full">
@@ -1895,7 +1917,7 @@ export default function DashboardPreview({ lang = "id" }) {
       </div>
     );
     return (
-      <div className="max-w-2xl mx-auto px-4 sm:px-0">
+      <div className="max-w-2xl mx-auto">
         <div className="flex flex-col gap-6">
           <Card>
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-4">
@@ -1938,7 +1960,7 @@ export default function DashboardPreview({ lang = "id" }) {
             </div>
           </Card>
           <Card>
-            {head("language", "size-10 rounded-lg bg-blue-500/10 text-blue-500 flex items-center justify-center", "Language")}
+            {head("language", "bg-blue-500/10 text-blue-500", "Language")}
             <button type="button" onClick={() => setLangOpen(true)}
               className="flex items-center justify-between w-full p-3 rounded-lg bg-bg border border-border hover:border-primary/50 transition-colors">
               <span className="text-sm text-text-muted">Display language</span>
@@ -1972,12 +1994,12 @@ export default function DashboardPreview({ lang = "id" }) {
           <Card>
             {head("route", "bg-blue-500/10 text-blue-500", "Routing Strategy")}
             <div className="flex flex-col gap-4">
-              <div className="flex items-start sm:items-center justify-between gap-4">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
                 <div className="flex-1 min-w-0">
                   <p className="font-medium text-sm sm:text-base text-text-main">Account Rotation</p>
                   <p className="text-xs sm:text-sm text-text-muted">How requests are spread across accounts of the same provider</p>
                 </div>
-                <CompactSelect className="w-[200px] shrink-0" value="fill-first" ariaLabel="Account Rotation"
+                <CompactSelect className="w-full sm:w-[200px] sm:shrink-0" value="fill-first" ariaLabel="Account Rotation"
                   options={[
                     { value: "fill-first", label: "Fill first (priority order)" },
                     { value: "round-robin", label: "Round robin" },
@@ -2026,7 +2048,7 @@ export default function DashboardPreview({ lang = "id" }) {
       say("Chat", "Ngobrol langsung dengan model. Di preview jawabannya contoh tetap.");
     };
     return (
-      <div className="flex min-w-0 flex-col gap-4 px-1 sm:px-0">
+      <div className="flex min-w-0 flex-col gap-4">
         <div className="flex flex-wrap items-center gap-2">
           <CompactSelect className="w-full sm:w-[260px]" value={chatModel} ariaLabel="Model chat"
             options={[...store.combos.map((c) => ({ value: c.name, label: c.name })), ...modelsAvail.map((m) => ({ value: m, label: m }))]}
@@ -2090,12 +2112,16 @@ export default function DashboardPreview({ lang = "id" }) {
       <div className={`yrp-shell ${dark ? "dark" : ""} relative flex h-[min(980px,92dvh)] min-h-[600px] w-full overflow-hidden rounded-none sm:rounded-[18px] border border-border bg-bg text-text-main shadow-[var(--shadow-elevated)]`}>
         <div className="hidden h-full min-h-0 shrink-0 lg:flex">{sidebar}</div>
         {drawer && (
-          <div className="absolute inset-0 z-40 bg-black/20 lg:hidden" onClick={() => setDrawer(false)} aria-hidden="true" />
+          <div className="absolute inset-0 z-40 bg-black/50 lg:hidden" onClick={() => setDrawer(false)} aria-hidden="true" />
         )}
         <div
           className={`absolute inset-y-0 left-0 z-50 h-full min-h-0 lg:hidden transition-[transform,visibility] duration-300 ease-in-out ${drawer ? "translate-x-0 visible" : "-translate-x-full invisible"}`}
           inert={!drawer ? true : undefined} aria-hidden={!drawer}
         >
+          <button type="button" onClick={() => setDrawer(false)} aria-label="Tutup menu" title="Tutup menu"
+            className="absolute right-2 top-3 z-10 flex size-9 cursor-pointer items-center justify-center rounded-full bg-surface/80 text-text-muted shadow-sm backdrop-blur transition-colors hover:text-text-main">
+            <Icon name="close" size={20} />
+          </button>
           {sidebar}
         </div>
 
@@ -2113,7 +2139,7 @@ export default function DashboardPreview({ lang = "id" }) {
         </main>
 
         {notice && (
-          <div className="absolute top-4 right-4 z-[80] w-[min(92vw,380px)]" role="status">
+          <div className="absolute top-20 right-4 z-[80] w-[min(92vw,380px)] max-w-[calc(100%-2rem)]" role="status">
             <div className={`flex items-start gap-2 rounded-lg border px-3 py-2 shadow-lg backdrop-blur-sm text-sm ${notice.kind === "error"
               ? "border-red-500/30 bg-red-500/10 text-red-600 dark:text-red-300"
               : "border-green-500/30 bg-green-500/10 text-green-700 dark:text-green-300"}`}>
