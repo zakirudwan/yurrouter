@@ -26,7 +26,11 @@ import { useSidebarStore } from "@/store/sidebarStore";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
 import useSettingsStore from "@/store/settingsStore";
 import Button from "./Button";
-import { ConfirmModal } from "./Modal";
+import dynamic from "next/dynamic";
+
+// Perf: modal konfirmasi update hanya muncul saat ada update +
+// diklik — load malas, jangan ikut bundle awal layout.
+const ConfirmModal = dynamic(() => import("./Modal").then((m) => m.ConfirmModal), { ssr: false });
 
 // Daftar menu berasal dari src/shared/navigation.js — sumber tunggal
 // plain JS untuk Sidebar React sekarang dan Svelte nanti. Komponen ini
@@ -532,6 +536,7 @@ export default function Sidebar({ onClose }) {
 
 
       {/* Update Confirmation Modal */}
+      {showUpdateModal && (
       <ConfirmModal
         isOpen={showUpdateModal}
         onClose={() => setShowUpdateModal(false)}
@@ -542,6 +547,7 @@ export default function Sidebar({ onClose }) {
         cancelText="Cancel"
         variant="primary"
       />
+      )}
 
       {/* Disconnected / Updating Overlay */}
       {(isDisconnected || isUpdating) && (

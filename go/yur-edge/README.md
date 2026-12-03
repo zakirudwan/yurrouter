@@ -26,6 +26,16 @@ tidak dimiliki server utama tanpa menyentuh jalur request-nya:
 - Sisanya diteruskan ke upstream, streaming SSE aman (flush per
   tulis, tanpa timeout total; batas hanya sampai header pertama).
 - Rate limit token-bucket per IP klien (opt-in).
+- Cache aset statis opt-in (`YUR_EDGE_ASSET_CACHE_MB`): chunk
+  `/_next/static/` dkk. disimpan di memori (LRU + TTL), ETag dibuat
+  dari SHA-256 bila upstream tidak mengirim, `If-None-Match`
+  dijawab `304`, hit tetap tersaji saat breaker terbuka. Hanya
+  GET 200 tanpa `Set-Cookie`/`private`/`no-store`; request
+  ber-`Authorization` dan path `/api/`/`/v1/` tidak pernah.
+- Ring buffer log request opt-in (`YUR_EDGE_LOG_RING`) +
+  `GET /logz?q=&status=5xx&method=&limit=` untuk mencari request
+  terakhir di memori (query string tidak disimpan). Membuka IP +
+  path ke penjangkau port — nyalakan hanya di listen tepercaya.
 - `X-Request-Id` diteruskan/dibuatkan, log request terstruktur.
 
 IP klien diambil dari `RemoteAddr`, bukan `X-Forwarded-For` (bisa
@@ -55,6 +65,10 @@ Lalu arahkan tunnel/proxy publik ke 20130, bukan langsung 20129.
 | `YUR_EDGE_PROBE_INTERVAL_SEC` | `15` | jeda probe `/api/health`, `0` = mati |
 | `YUR_EDGE_BREAKER_THRESHOLD` | `0` (mati) | kegagalan beruntun sebelum breaker membuka |
 | `YUR_EDGE_BREAKER_COOLDOWN_SEC` | `30` | lama breaker terbuka sebelum half-open |
+| `YUR_EDGE_ASSET_CACHE_MB` | `0` (mati) | anggaran cache aset statis |
+| `YUR_EDGE_ASSET_CACHE_TTL_SEC` | `3600` | TTL entri cache aset |
+| `YUR_EDGE_ASSET_CACHE_MAX_ENTRY_KB` | `1024` | batas ukuran satu aset tersimpan |
+| `YUR_EDGE_LOG_RING` | `0` (mati) | entri ring log request + `/logz` |
 
 ## Test
 

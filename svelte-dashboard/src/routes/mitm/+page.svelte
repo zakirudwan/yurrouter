@@ -10,6 +10,7 @@
   // berubah. Kata sandi sudo hanya di memori sesaat, tidak disimpan.
   import { onMount } from "svelte";
   import "../../lib/page.css";
+  import Skeleton from "../../lib/components/Skeleton.svelte";
   import Icon from "../../lib/components/Icon.svelte";
   import ModelPicker from "../../lib/components/ModelPicker.svelte";
   import { MITM_TOOLS } from "../../../../src/shared/constants/cliTools.js";
@@ -294,11 +295,7 @@
 </div>
 
 {#if loading && !status}
-  <div class="yr-skeleton" aria-label="Memuat MITM">
-    <div class="yr-skeleton-line wide"></div>
-    <div class="yr-skeleton-line"></div>
-    <div class="yr-skeleton-line narrow"></div>
-  </div>
+  <Skeleton label="Memuat MITM" />
 {:else if errorStatus === 401}
   <div class="yr-empty">
     <p class="yr-empty-title">{error}</p>

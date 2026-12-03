@@ -6,6 +6,8 @@
   // Helper fetch lokal (bukan lib/api.js) supaya tidak bentrok worker paralel.
   import { onMount } from "svelte";
   import "../../lib/page.css";
+  import PageHeader from "../../lib/components/PageHeader.svelte";
+  import Skeleton from "../../lib/components/Skeleton.svelte";
   import Icon from "../../lib/components/Icon.svelte";
   import StatCard from "../../lib/components/StatCard.svelte";
   import StatusPill from "../../lib/components/StatusPill.svelte";
@@ -237,28 +239,17 @@
 
 <svelte:head><title>Pool Gratis — YurRouter</title></svelte:head>
 
-<header class="yr-page-head">
-  <div>
-    <h1 class="yr-title">Pool Gratis</h1>
-    <p class="yr-lede">
-      Kumpulan provider gratis sebagai satu pool — combo <code>auto/free</code>. Seed dari snapshot
-      FreeLLMAPI (gratis, terverifikasi), diperbarui dari <code>/v1/models</code> tiap provider.
-      Entri baru masuk karantina sampai lolos scan onboarding.
-    </p>
-  </div>
-  <div class="yr-head-actions">
+<PageHeader title="Pool Gratis" accent="freepool" icon="group" eyebrow="Pool gratis">
+  {#snippet lede()}Kumpulan provider gratis sebagai satu pool — combo <code>auto/free</code>. Seed dari snapshot FreeLLMAPI (gratis, terverifikasi), diperbarui dari <code>/v1/models</code> tiap provider. Entri baru masuk karantina sampai lolos scan onboarding.{/snippet}
+  {#snippet actions()}
     <button type="button" class="yr-btn ghost yr-transition" disabled={loading} onclick={load}>
       <Icon name="refresh" size={15} /> Muat ulang
     </button>
-  </div>
-</header>
+  {/snippet}
+</PageHeader>
 
 {#if loading && !loaded}
-  <div class="yr-skeleton" aria-label="Memuat free pool">
-    <div class="yr-skeleton-line wide"></div>
-    <div class="yr-skeleton-line"></div>
-    <div class="yr-skeleton-line narrow"></div>
-  </div>
+  <Skeleton label="Memuat free pool" variant="cards" count={5} />
 {:else if error && !loaded}
   <div class="yr-empty">
     <p class="yr-empty-title">{error}</p>

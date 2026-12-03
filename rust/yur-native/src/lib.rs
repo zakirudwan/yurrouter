@@ -33,10 +33,15 @@ use napi_derive::napi;
 pub mod cache;
 pub mod catalog;
 pub mod compress;
+pub mod fairshare;
 pub mod free_score;
+pub mod gamification_xp;
 pub mod gcf;
 pub mod js;
+pub mod key_rules;
+pub mod ladder;
 pub mod latency;
+pub mod likelihood;
 pub mod pii;
 pub mod rtk;
 pub mod stats;
@@ -425,6 +430,236 @@ pub fn sort_pool_order(
     model_ids: Vec<String>,
 ) -> Vec<u32> {
     catalog::sort_pool_order(&size_orders, &speed_ranks, &providers, &model_ids)
+}
+
+// ─── R5: likelihood, XP, fairshare, keyRules, ladder ─────────────────────
+// Wrapper napi tipis; gerbang input + fallback identik di native.js.
+
+/// Kontribusi diratakan: indeks entri asal + hasil + LR.
+#[napi(object)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct CombinedEvidenceOut {
+    pub log_likelihood_ratio: f64,
+    pub prior_fake: f64,
+    pub posterior_fake: f64,
+    pub contribution_indices: Vec<u32>,
+    pub contribution_results: Vec<String>,
+    pub contribution_lrs: Vec<f64>,
+}
+
+#[napi]
+pub fn combine_evidence(
+    lr_keys: Vec<String>,
+    results: Vec<String>,
+    prior_fake: f64,
+) -> CombinedEvidenceOut {
+    let entries: Vec<(&str, &str)> = lr_keys
+        .iter()
+        .map(String::as_str)
+        .zip(results.iter().map(String::as_str))
+        .collect();
+    let r = likelihood::combine_evidence(&entries, prior_fake);
+    CombinedEvidenceOut {
+        log_likelihood_ratio: r.log_likelihood_ratio,
+        prior_fake: r.prior_fake,
+        posterior_fake: r.posterior_fake,
+        contribution_indices: r.contributions.iter().map(|c| c.index as u32).collect(),
+        contribution_results: r.contributions.iter().map(|c| c.result.to_owned()).collect(),
+        contribution_lrs: r.contributions.iter().map(|c| c.lr).collect(),
+    }
+}
+
+#[napi(object)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct RocCalibrationOut {
+    pub threshold: f64,
+    pub tpr: f64,
+    pub fpr: f64,
+    pub youden_j: f64,
+    pub auc: f64,
+    pub n_fake: u32,
+    pub n_genuine: u32,
+}
+
+/// None = null di JS (korpus tidak punya kedua kelas).
+#[napi]
+pub fn calibrate_roc_threshold(scores: Vec<f64>, fake: Vec<bool>) -> Option<RocCalibrationOut> {
+    likelihood::calibrate_roc_threshold(&scores, &fake).map(|r| RocCalibrationOut {
+        threshold: r.threshold,
+        tpr: r.tpr,
+        fpr: r.fpr,
+        youden_j: r.youden_j,
+        auc: r.auc,
+        n_fake: r.n_fake as u32,
+        n_genuine: r.n_genuine as u32,
+    })
+}
+
+#[napi]
+pub fn xp_for_level(level: f64) -> f64 { gamification_xp::xp_for_level(level) }
+
+#[napi]
+pub fn cumulative_xp_for_level(level: f64) -> f64 { gamification_xp::cumulative_xp_for_level(level) }
+
+#[napi]
+pub fn calculate_level(total_xp: f64) -> f64 { gamification_xp::calculate_level(total_xp) }
+
+#[napi]
+pub fn xp_to_next_level(total_xp: f64) -> f64 { gamification_xp::xp_to_next_level(total_xp) }
+
+#[napi]
+pub fn level_title(level: f64) -> String { gamification_xp::level_title(level).to_owned() }
+
+#[napi]
+pub fn level_tier(level: f64) -> String { gamification_xp::level_tier(level).to_owned() }
+
+#[napi]
+pub fn fairshare_window_sum(
+    epochs: Vec<f64>,
+    tokens: Vec<f64>,
+    t: f64,
+    bucket_ms: f64,
+    bucket_count: f64,
+) -> f64 {
+    fairshare::window_sum(&epochs, &tokens, t, bucket_ms, bucket_count)
+}
+
+#[napi(object)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct FairshareAddOut {
+    pub slot_index: u32,
+    pub slot_epoch: f64,
+    pub slot_tokens: f64,
+    pub window_sum: f64,
+}
+
+#[napi]
+pub fn fairshare_add_slot(
+    epochs: Vec<f64>,
+    tokens: Vec<f64>,
+    t: f64,
+    bucket_ms: f64,
+    bucket_count: f64,
+    add_tokens: f64,
+) -> FairshareAddOut {
+    let r = fairshare::add_slot(&epochs, &tokens, t, bucket_ms, bucket_count, add_tokens);
+    FairshareAddOut {
+        slot_index: r.slot_index as u32,
+        slot_epoch: r.slot_epoch,
+        slot_tokens: r.slot_tokens,
+        window_sum: r.window_sum,
+    }
+}
+
+#[napi(object)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct FairshareCheckOut {
+    pub allowed: bool,
+    pub share: f64,
+    pub limit: Option<f64>,
+    pub remaining: Option<f64>,
+}
+
+#[napi]
+pub fn fairshare_check_core(
+    enabled: bool,
+    current: f64,
+    estimated_tokens: f64,
+    limit: Option<f64>,
+) -> FairshareCheckOut {
+    let r = fairshare::check_core(enabled, current, estimated_tokens, limit);
+    FairshareCheckOut {
+        allowed: r.allowed,
+        share: r.share,
+        limit: r.limit,
+        remaining: r.remaining,
+    }
+}
+
+#[napi]
+pub fn fairshare_order_by_share(shares: Vec<f64>) -> Vec<u32> {
+    fairshare::order_by_share(&shares).into_iter().map(|i| i as u32).collect()
+}
+
+#[napi]
+pub fn fairshare_snapshot_order(shares: Vec<f64>) -> Vec<u32> {
+    fairshare::snapshot_order(&shares).into_iter().map(|i| i as u32).collect()
+}
+
+/// Aturan routing diratakan; `present` false = null di JS.
+#[napi(object)]
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct KeyRulesOut {
+    pub present: bool,
+    pub allow_combos: Option<Vec<String>>,
+    pub allow_models: Option<Vec<String>>,
+    pub allow_tiers: Option<Vec<String>>,
+    pub max_power: Option<f64>,
+    pub default_tier: Option<String>,
+    pub context_compression: Option<String>,
+    pub chaos_mode: Option<String>,
+}
+
+fn key_rules_out(rules: Option<key_rules::RoutingRules>) -> KeyRulesOut {
+    match rules {
+        Some(r) => KeyRulesOut {
+            present: true,
+            allow_combos: r.allow_combos,
+            allow_models: r.allow_models,
+            allow_tiers: r.allow_tiers,
+            max_power: r.max_power,
+            default_tier: r.default_tier,
+            context_compression: r.context_compression,
+            chaos_mode: r.chaos_mode,
+        },
+        None => KeyRulesOut::default(),
+    }
+}
+
+#[napi(object)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct ValidateKeyRulesOut {
+    pub ok: bool,
+    pub error: Option<String>,
+    pub value: KeyRulesOut,
+}
+
+fn routing_rules_from_out(out: KeyRulesOut) -> Option<key_rules::RoutingRules> {
+    out.present.then_some(key_rules::RoutingRules {
+        allow_combos: out.allow_combos,
+        allow_models: out.allow_models,
+        allow_tiers: out.allow_tiers,
+        max_power: out.max_power,
+        default_tier: out.default_tier,
+        context_compression: out.context_compression,
+        chaos_mode: out.chaos_mode,
+    })
+}
+
+#[napi]
+pub fn validate_routing_rules(input: KeyRulesOut) -> ValidateKeyRulesOut {
+    let r = key_rules::validate_routing_rules(
+        input.allow_combos.as_deref(),
+        input.allow_models.as_deref(),
+        input.allow_tiers.as_deref(),
+        input.max_power,
+        input.default_tier.as_deref(),
+        input.context_compression.as_deref(),
+        input.chaos_mode.as_deref(),
+    );
+    ValidateKeyRulesOut { ok: r.ok, error: r.error, value: key_rules_out(r.value) }
+}
+
+#[napi]
+pub fn merge_key_rules(template: KeyRulesOut, key: KeyRulesOut) -> KeyRulesOut {
+    let template = routing_rules_from_out(template);
+    let key = routing_rules_from_out(key);
+    key_rules_out(key_rules::merge_key_rules(template.as_ref(), key.as_ref()))
+}
+
+#[napi]
+pub fn power_from_model_id(model_id: String) -> f64 {
+    ladder::power_from_model_id(&model_id)
 }
 
 #[cfg(test)]

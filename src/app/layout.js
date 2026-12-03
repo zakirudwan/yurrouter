@@ -1,6 +1,8 @@
 import { Inter } from "next/font/google";
 import { GoogleAnalytics } from "@next/third-parties/google";
-import "material-symbols/outlined.css";
+// Subset lokal 34 KB (scripts/subset-material-symbols.py), bukan font
+// penuh paket material-symbols yang 3,87 MB.
+import "./material-symbols.css";
 import "./globals.css";
 import { ThemeProvider } from "@/shared/components/ThemeProvider";
 import "@/lib/network/initOutboundProxy"; // Auto-initialize outbound proxy env

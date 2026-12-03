@@ -7,6 +7,7 @@
   // ini tidak buntu saat PXPIPE belum terpasang.
   import { onMount } from "svelte";
   import "../../lib/page.css";
+  import Skeleton from "../../lib/components/Skeleton.svelte";
   import Icon from "../../lib/components/Icon.svelte";
   import { fmtNum, fmtTime } from "../../lib/format.js";
 
@@ -210,11 +211,7 @@
 </header>
 
 {#if loading && !status}
-  <div class="yr-skeleton" aria-label="Memuat PXPIPE">
-    <div class="yr-skeleton-line wide"></div>
-    <div class="yr-skeleton-line"></div>
-    <div class="yr-skeleton-line narrow"></div>
-  </div>
+  <Skeleton label="Memuat PXPIPE" />
 {:else if error && !status}
   <div class="yr-empty">
     <p class="yr-empty-title">{error}</p>

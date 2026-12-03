@@ -6,6 +6,7 @@
   // tidak bentrok dengan worker lain yang mengedit api.js paralel.
   import { onMount } from "svelte";
   import "../../lib/page.css";
+  import Skeleton from "../../lib/components/Skeleton.svelte";
   import Icon from "../../lib/components/Icon.svelte";
   import { fmtNum } from "../../lib/format.js";
 
@@ -69,11 +70,7 @@
 </header>
 
 {#if loading && !data}
-  <div class="yr-skeleton" aria-label="Memuat gamifikasi">
-    <div class="yr-skeleton-line wide"></div>
-    <div class="yr-skeleton-line"></div>
-    <div class="yr-skeleton-line narrow"></div>
-  </div>
+  <Skeleton label="Memuat gamifikasi" />
 {:else if error && !data}
   <div class="yr-empty">
     <p class="yr-empty-title">{error}</p>

@@ -12,6 +12,7 @@
   // lanjutan tetap di dashboard lama.
   import { onMount } from "svelte";
   import "../../../lib/page.css";
+  import Skeleton from "../../../lib/components/Skeleton.svelte";
   import Icon from "../../../lib/components/Icon.svelte";
   import EmptyState from "../../../lib/components/EmptyState.svelte";
   import ConfirmDialog from "../../../lib/components/ConfirmDialog.svelte";
@@ -435,11 +436,7 @@
 </header>
 
 {#if loading}
-  <div class="yr-skeleton" aria-label="Memuat provider">
-    <div class="yr-skeleton-line wide"></div>
-    <div class="yr-skeleton-line"></div>
-    <div class="yr-skeleton-line narrow"></div>
-  </div>
+  <Skeleton label="Memuat provider" />
 {:else if error && !entry}
   <EmptyState title={error}>
     {#if errorStatus === 401}

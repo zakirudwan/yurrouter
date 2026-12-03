@@ -7,6 +7,9 @@
   // tetap di dashboard lama. API key dikelola di /v2/api-keys/.
   import { onMount } from "svelte";
   import "../../lib/page.css";
+  import { toast } from "../../lib/toast.js";
+  import PageHeader from "../../lib/components/PageHeader.svelte";
+  import Skeleton from "../../lib/components/Skeleton.svelte";
   import Icon from "../../lib/components/Icon.svelte";
   import EmptyState from "../../lib/components/EmptyState.svelte";
   import ConfirmDialog from "../../lib/components/ConfirmDialog.svelte";
@@ -68,6 +71,7 @@
     try {
       await navigator.clipboard.writeText(value);
       copied = id;
+      toast("Alamat endpoint tersalin.");
       setTimeout(() => {
         if (copied === id) copied = "";
       }, 1800);
@@ -139,30 +143,25 @@
 
 <svelte:head><title>Endpoint &amp; Key — YurRouter</title></svelte:head>
 
-<header class="yr-page-head">
-  <div>
-    <h1 class="yr-title">Endpoint &amp; Key</h1>
-    <p class="yr-lede">
-      Alamat API YurRouter untuk aplikasi lain — lokal, lewat tunnel, atau Tailscale.
-      Kunci aksesnya dikelola terpisah.
-    </p>
-  </div>
-  <div class="yr-head-actions">
+<PageHeader
+  title="Endpoint & Key"
+  lede="Alamat API YurRouter untuk aplikasi lain — lokal, lewat tunnel, atau Tailscale. Kunci aksesnya dikelola terpisah."
+  accent="endpoint"
+  icon="api"
+  eyebrow="Inti"
+>
+  {#snippet actions()}
     <a class="yr-btn primary yr-transition" href="/v2/api-keys/">
       <Icon name="vpn_key" size={15} /> Kelola API key
     </a>
     <button type="button" class="yr-btn ghost yr-transition" disabled={loading} onclick={load}>
       <Icon name="refresh" size={15} /> Muat ulang
     </button>
-  </div>
-</header>
+  {/snippet}
+</PageHeader>
 
 {#if loading && !settings}
-  <div class="yr-skeleton" aria-label="Memuat endpoint">
-    <div class="yr-skeleton-line wide"></div>
-    <div class="yr-skeleton-line"></div>
-    <div class="yr-skeleton-line narrow"></div>
-  </div>
+  <Skeleton label="Memuat endpoint" />
 {:else if error && !settings}
   <EmptyState title={error}>
     {#if errorStatus === 401}

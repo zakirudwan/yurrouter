@@ -10,6 +10,7 @@
   // teks + datalist saran (pola yang sama dengan halaman MITM v2),
   // kecuali pemilih model combo yang memakai ModelPicker bersama.
   import { onMount } from "svelte";
+  import Skeleton from "./Skeleton.svelte";
   import Icon from "./Icon.svelte";
   import ModelPicker from "./ModelPicker.svelte";
   import { invalidateModelPickerData } from "../modelPicker.js";
@@ -984,10 +985,7 @@
 {/snippet}
 
 {#if checking && !status}
-  <div class="yr-skeleton" aria-label="Memeriksa {tool.name}">
-    <div class="yr-skeleton-line wide"></div>
-    <div class="yr-skeleton-line"></div>
-  </div>
+  <Skeleton label="Memeriksa {tool.name}" />
 {:else if status && !status.installed}
   <div class="yr-notice warn" role="alert">
     <Icon name="warning" size={16} />

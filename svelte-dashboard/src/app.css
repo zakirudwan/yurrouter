@@ -1,4 +1,5 @@
 @import "./lib/tokens.css";
+@import "./lib/accents.css";
 
 /* Dasar shell v2 — semua warna/radius/durasi dari token globals.css
    (lihat scripts/sync-tokens.mjs). Tanpa gradien, tanpa hero: ini alat

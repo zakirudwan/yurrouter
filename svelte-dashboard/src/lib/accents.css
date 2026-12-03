@@ -1,0 +1,121 @@
+/* Aksen per menu + density untuk dashboard v2.
+   tokens.css dihasilkan dari globals.css (jangan edit manual) dan
+   sudah membawa --yr-menu-<menu> / -soft untuk tiap menu. Berkas ini
+   memetakan nama menu ke dua variabel generik --yr-accent /
+   --yr-accent-soft lewat atribut data-accent, supaya komponen
+   bersama (PageHeader, FilterBar, EmptyState, panel) cukup membaca
+   satu pasang variabel dan tiap halaman tetap punya warna menunya
+   sendiri — elegan, tidak monoton, tanpa menyalin hex di halaman.
+   Semua nilai turunan memakai color-mix dari token yang ada, jadi
+   mode gelap/terang ikut token -soft (0.16 terang, 0.18 gelap). */
+
+:root {
+  --yr-accent: var(--color-brand-500);
+  --yr-accent-soft: var(--color-brand-50);
+  --yr-accent-ring: color-mix(in srgb, var(--yr-accent) 38%, transparent);
+  --yr-accent-border: color-mix(in srgb, var(--yr-accent) 34%, var(--color-border-subtle));
+  /* Tinta aksen untuk teks/ikon kecil: pastel menu terlalu pucat
+     untuk dibaca di atas soft-nya, dicampur warna teks utama. */
+  --yr-accent-ink: color-mix(in srgb, var(--yr-accent) 58%, var(--color-text-main));
+  /* Density nyaman (bawaan): jarak panel/kontrol halaman. */
+  --yr-density-panel-y: 16px;
+  --yr-density-panel-x: 18px;
+  --yr-density-gap: 16px;
+  --yr-density-control-h: 38px;
+  --yr-density-title: 24px;
+  --yr-density-stat-y: 12px;
+  --yr-density-stat-x: 14px;
+}
+
+[data-accent="endpoint"] { --yr-accent: var(--yr-menu-endpoint); --yr-accent-soft: var(--yr-menu-endpoint-soft); }
+[data-accent="providers"] { --yr-accent: var(--yr-menu-providers); --yr-accent-soft: var(--yr-menu-providers-soft); }
+[data-accent="combo"] { --yr-accent: var(--yr-menu-combo); --yr-accent-soft: var(--yr-menu-combo-soft); }
+[data-accent="usage"] { --yr-accent: var(--yr-menu-usage); --yr-accent-soft: var(--yr-menu-usage-soft); }
+[data-accent="quota"] { --yr-accent: var(--yr-menu-quota); --yr-accent-soft: var(--yr-menu-quota-soft); }
+[data-accent="freepool"] { --yr-accent: var(--yr-menu-freepool); --yr-accent-soft: var(--yr-menu-freepool-soft); }
+[data-accent="chat"] { --yr-accent: var(--yr-menu-chat); --yr-accent-soft: var(--yr-menu-chat-soft); }
+[data-accent="scan"] { --yr-accent: var(--yr-menu-scan); --yr-accent-soft: var(--yr-menu-scan-soft); }
+[data-accent="routing"] { --yr-accent: var(--yr-menu-routing); --yr-accent-soft: var(--yr-menu-routing-soft); }
+[data-accent="tokensaver"] { --yr-accent: var(--yr-menu-tokensaver); --yr-accent-soft: var(--yr-menu-tokensaver-soft); }
+[data-accent="cli"] { --yr-accent: var(--yr-menu-cli); --yr-accent-soft: var(--yr-menu-cli-soft); }
+[data-accent="media"] { --yr-accent: var(--yr-menu-media); --yr-accent-soft: var(--yr-menu-media-soft); }
+[data-accent="proxy"] { --yr-accent: var(--yr-menu-proxy); --yr-accent-soft: var(--yr-menu-proxy-soft); }
+[data-accent="skills"] { --yr-accent: var(--yr-menu-skills); --yr-accent-soft: var(--yr-menu-skills-soft); }
+[data-accent="console"] { --yr-accent: var(--yr-menu-console); --yr-accent-soft: var(--yr-menu-console-soft); }
+[data-accent="settings"] { --yr-accent: var(--yr-menu-settings); --yr-accent-soft: var(--yr-menu-settings-soft); }
+[data-accent="utilitas"] { --yr-accent: var(--yr-menu-utilitas); --yr-accent-soft: var(--yr-menu-utilitas-soft); }
+[data-accent="mitm"] { --yr-accent: var(--yr-menu-mitm); --yr-accent-soft: var(--yr-menu-mitm-soft); }
+[data-accent="pxpipe"] { --yr-accent: var(--yr-menu-pxpipe); --yr-accent-soft: var(--yr-menu-pxpipe-soft); }
+[data-accent="pricing"] { --yr-accent: var(--yr-menu-pricing); --yr-accent-soft: var(--yr-menu-pricing-soft); }
+
+/* Turunan aksen harus dihitung ulang di elemen ber-data-accent,
+   bukan diwarisi dari :root (var() di :root sudah ter-resolve). */
+[data-accent] {
+  --yr-accent-ring: color-mix(in srgb, var(--yr-accent) 38%, transparent);
+  --yr-accent-border: color-mix(in srgb, var(--yr-accent) 34%, var(--color-border-subtle));
+  --yr-accent-ink: color-mix(in srgb, var(--yr-accent) 58%, var(--color-text-main));
+}
+
+/* Density rapat: dipilih dari topbar (yr-v2-density), menimpa token
+   density sel/baris/pill dari globals sekaligus jarak panel. */
+:root[data-density="compact"] {
+  --yr-density-cell-y: 5px;
+  --yr-density-cell-x: 8px;
+  --yr-density-row-y: 7px;
+  --yr-density-row-x: 10px;
+  --yr-density-pill-y: 1px;
+  --yr-density-pill-x: 7px;
+  --yr-density-panel-y: 12px;
+  --yr-density-panel-x: 14px;
+  --yr-density-gap: 11px;
+  --yr-density-control-h: 34px;
+  --yr-density-title: 21px;
+  --yr-density-stat-y: 9px;
+  --yr-density-stat-x: 11px;
+}
+
+/* Gelap: chip aksen butuh permukaan sedikit lebih terang dari bg
+   supaya soft-nya terbaca; terang: aksen pastel dipakai apa adanya. */
+.dark {
+  --yr-accent-soft: var(--color-brand-900);
+}
+.dark [data-accent] {
+  --yr-accent-border: color-mix(in srgb, var(--yr-accent) 42%, var(--color-border-subtle));
+}
+
+/* Fokus keyboard mengikuti aksen halaman bila ada, biru brand bila
+   tidak — tetap terlihat di kedua mode. */
+[data-accent] :focus-visible {
+  outline-color: var(--yr-accent);
+}
+
+/* Scrollbar tipis mengikuti permukaan, bukan bawaan OS yang kasar. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-surface-3) transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* Denyut skeleton/pill dan geser toast dimatikan total; durasi
+     transisi sudah dikosongkan tokens.css. */
+  .yr-skeleton-line,
+  .yr-toast {
+    animation: none !important;
+  }
+}
+
+@media (forced-colors: active) {
+  /* Mode kontras paksa: aksen pastel hilang, pakai warna sistem. */
+  [data-accent] {
+    --yr-accent: Highlight;
+    --yr-accent-soft: Canvas;
+    --yr-accent-border: ButtonText;
+  }
+}
+
+@media print {
+  .yr-toasts,
+  .yr-filterbar {
+    display: none !important;
+  }
+}

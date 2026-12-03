@@ -2,7 +2,7 @@
 name = "yur-native"
 version = "0.1.0"
 edition = "2021"
-description = "YurRouter native addon (napi-rs). R1 tokenizer, R2 hash cache/persentil/GCF-RTK/katalog, R3 PII/liteText, R4 freeScore/drift latensi, fallback JS identik."
+description = "YurRouter native addon (napi-rs). R1 tokenizer, R2 hash cache/persentil/GCF-RTK/katalog, R3 PII/liteText, R4 freeScore/drift latensi, R5 likelihood/XP/fairshare/keyRules/ladder, fallback JS identik."
 license = "MIT"
 publish = false
 

@@ -1,7 +1,8 @@
 // YurRouter — loader addon Rust (R0 hello + R1 hitung token & sidik
 // tokenizer + R2 hash cache/persentil/GCF-RTK/katalog, Fase 4,
 // 2 Des 2026; R3 PII/liteText + R4 matematika freeScore/drift
-// latensi, 3 Des 2026).
+// latensi, 3 Des 2026; R5 likelihood/XP/fairshare/keyRules/
+// ladder, 4 Des 2026).
 //
 // End state: bindings. Caller mengimpor dari sini untuk selamanya;
 // di belakangnya bisa addon napi-rs (rust/yur-native) atau fallback JS
@@ -984,4 +985,599 @@ export function updateLatencyBaseline(
     measuredTtftMs,
     measuredTokensPerSec,
   );
+}
+
+// ─── R5: likelihood-ratio + kalibrasi ROC ────────────────────────────────
+//
+// combineEvidence/calibrateRocThreshold likelihood.js. Fallback
+// di bawah rumus aslinya apa adanya; tabel LR cermin TEST_LR
+// likelihood.js + likelihood.rs — korpus paritas
+// tests/unit/native-r5.test.js menjaga ketiganya tidak bergeser.
+// Delegasi hanya untuk bentuk bersih: entri tes objek dengan
+// lrKey string/null (lrKey warisan prototipe seperti
+// "constructor" menemukan Object.prototype di JS, jadi jatuh
+// ke fallback), prior angka, baris ROC objek. Nama tes disalin
+// dari entri asal lewat indeks kontribusi.
+
+const TEST_LR = {
+  benchmark: { lrPlus: 8, lrMinus: 0.2 },
+  tokenizer: { lrPlus: 6, lrMinus: 0.25 },
+  identity: { lrPlus: 2, lrMinus: 0.5 },
+  leak: { lrPlus: 10, lrMinus: 0.9 },
+  cutoff: { lrPlus: 3, lrMinus: 0.4 },
+  refusal: { lrPlus: 2.5, lrMinus: 0.6 },
+  consistency: { lrPlus: 3, lrMinus: 0.5 },
+  indonesian: { lrPlus: 3, lrMinus: 0.5 },
+};
+
+function combineEvidenceFallback(tests, priorFake) {
+  const priorOdds = priorFake / (1 - priorFake);
+  let logLR = 0;
+  const contributions = [];
+  for (const t of tests || []) {
+    const lr = TEST_LR[t.lrKey];
+    if (!lr) continue;
+    if (t.result === "fail") {
+      logLR += Math.log(lr.lrPlus);
+      contributions.push({ test: t.name, result: "fail", lr: lr.lrPlus });
+    } else if (t.result === "pass") {
+      logLR += Math.log(lr.lrMinus);
+      contributions.push({ test: t.name, result: "pass", lr: lr.lrMinus });
+    }
+  }
+  const posteriorOdds = priorOdds * Math.exp(logLR);
+  const posteriorFake = posteriorOdds / (1 + posteriorOdds);
+  return {
+    logLikelihoodRatio: Math.round(logLR * 100) / 100,
+    priorFake,
+    posteriorFake: Math.round(posteriorFake * 1000) / 1000,
+    evidenceCount: contributions.length,
+    contributions,
+  };
+}
+
+/** Gabungkan bukti tes -> posterior "model ini palsu" (likelihood.js). */
+export function combineEvidence(tests, priorFake = 0.2) {
+  const fn = nativeFn("combineEvidence");
+  const clean =
+    Array.isArray(tests) &&
+    typeof priorFake === "number" &&
+    tests.every(
+      (t) =>
+        t &&
+        typeof t === "object" &&
+        (t.lrKey === null ||
+          t.lrKey === undefined ||
+          (typeof t.lrKey === "string" &&
+            !(t.lrKey in TEST_LR && !Object.hasOwn(TEST_LR, t.lrKey)))),
+    );
+  if (fn && clean) {
+    try {
+      const r = fn(
+        tests.map((t) => (typeof t.lrKey === "string" ? t.lrKey : "")),
+        tests.map((t) => (typeof t.result === "string" ? t.result : "")),
+        priorFake,
+      );
+      const contributions = r.contributionIndices.map((index, i) => ({
+        test: tests[index].name,
+        result: r.contributionResults[i],
+        lr: r.contributionLrs[i],
+      }));
+      return {
+        logLikelihoodRatio: r.logLikelihoodRatio,
+        priorFake: r.priorFake,
+        posteriorFake: r.posteriorFake,
+        evidenceCount: contributions.length,
+        contributions,
+      };
+    } catch {
+      // Surrogate tunggal di lrKey/result: fallback.
+    }
+  }
+  return combineEvidenceFallback(tests, priorFake);
+}
+
+function calibrateRocThresholdFallback(labeled) {
+  const rows = (labeled || []).filter((r) => typeof r.score === "number" && typeof r.fake === "boolean");
+  const nFake = rows.filter((r) => r.fake).length;
+  const nGenuine = rows.length - nFake;
+  if (nFake === 0 || nGenuine === 0) return null;
+  const thresholds = [...new Set(rows.map((r) => r.score))].sort((a, b) => a - b);
+  const candidates = [0, ...thresholds, 100];
+  let best = null;
+  const rocPoints = [];
+  for (const th of candidates) {
+    const tp = rows.filter((r) => r.fake && r.score < th).length;
+    const fp = rows.filter((r) => !r.fake && r.score < th).length;
+    const tpr = tp / nFake;
+    const fpr = fp / nGenuine;
+    rocPoints.push({ th, tpr, fpr });
+    const j = tpr - fpr;
+    if (!best || j > best.youdenJ || (j === best.youdenJ && th > best.threshold)) {
+      best = { threshold: th, tpr: Math.round(tpr * 1000) / 1000, fpr: Math.round(fpr * 1000) / 1000, youdenJ: Math.round(j * 1000) / 1000 };
+    }
+  }
+  const sorted = [...rocPoints].sort((a, b) => a.fpr - b.fpr || a.tpr - b.tpr);
+  let auc = 0;
+  for (let i = 1; i < sorted.length; i++) {
+    const dx = sorted[i].fpr - sorted[i - 1].fpr;
+    const avgY = (sorted[i].tpr + sorted[i - 1].tpr) / 2;
+    auc += dx * avgY;
+  }
+  return { ...best, auc: Math.round(Math.max(0, Math.min(1, auc)) * 1000) / 1000, nFake, nGenuine };
+}
+
+/** Kalibrasi ambang ROC dari korpus berlabel (likelihood.js). */
+export function calibrateRocThreshold(labeled) {
+  const fn = nativeFn("calibrateRocThreshold");
+  const clean =
+    labeled === null ||
+    labeled === undefined ||
+    (Array.isArray(labeled) && labeled.every((r) => r && typeof r === "object"));
+  if (fn && clean) {
+    const rows = (labeled || []).filter(
+      (r) => typeof r.score === "number" && typeof r.fake === "boolean",
+    );
+    const r = fn(
+      rows.map((row) => row.score),
+      rows.map((row) => row.fake),
+    );
+    if (!r) return null;
+    return {
+      threshold: r.threshold,
+      tpr: r.tpr,
+      fpr: r.fpr,
+      youdenJ: r.youdenJ,
+      auc: r.auc,
+      nFake: r.nFake,
+      nGenuine: r.nGenuine,
+    };
+  }
+  return calibrateRocThresholdFallback(labeled);
+}
+
+// ─── R5: mesin XP/level ──────────────────────────────────────────────────
+//
+// gamificationXp.js (sistem OmniRoute, MIT). Fallback rumus
+// aslinya; delegasi hanya untuk angka (level "10" yang terkoersi
+// JS tetap jalur fallback persis aslinya).
+
+function xpForLevelFallback(level) {
+  if (level <= 1) return 0;
+  return Math.floor(100 * Math.pow(level, 1.5));
+}
+
+function cumulativeXpForLevelFallback(level) {
+  if (level <= 1) return 0;
+  let total = 0;
+  for (let i = 2; i <= level; i++) {
+    total += xpForLevelFallback(i);
+  }
+  return total;
+}
+
+function calculateLevelFallback(totalXp) {
+  if (!Number.isFinite(totalXp) || totalXp <= 0) return 1;
+  const boundedXp = Math.min(totalXp, Number.MAX_SAFE_INTEGER);
+  let level = Math.max(1, Math.floor(Math.pow((boundedXp * 2.5) / 100, 0.4)));
+  while (level > 1 && cumulativeXpForLevelFallback(level) > boundedXp) {
+    level -= 1;
+  }
+  while (cumulativeXpForLevelFallback(level + 1) <= boundedXp) {
+    level += 1;
+  }
+  return level;
+}
+
+function xpToNextLevelFallback(totalXp) {
+  const boundedXp = Number.isFinite(totalXp) ? Math.min(totalXp, Number.MAX_SAFE_INTEGER) : 0;
+  const currentLevel = calculateLevelFallback(boundedXp);
+  const nextLevelXp = cumulativeXpForLevelFallback(currentLevel + 1);
+  return nextLevelXp - boundedXp;
+}
+
+function getLevelTitleFallback(level) {
+  if (level >= 76) return "Legend";
+  if (level >= 51) return "Master";
+  if (level >= 26) return "Expert";
+  if (level >= 11) return "Explorer";
+  return "Beginner";
+}
+
+function getLevelTierFallback(level) {
+  if (level >= 76) return "diamond";
+  if (level >= 51) return "platinum";
+  if (level >= 26) return "gold";
+  if (level >= 11) return "silver";
+  return "bronze";
+}
+
+/** XP delta untuk naik ke level ini (gamificationXp.js). */
+export function xpForLevel(level) {
+  const fn = nativeFn("xpForLevel");
+  if (fn && typeof level === "number") return fn(level);
+  return xpForLevelFallback(level);
+}
+
+/** XP kumulatif untuk mencapai level ini (gamificationXp.js). */
+export function cumulativeXpForLevel(level) {
+  const fn = nativeFn("cumulativeXpForLevel");
+  if (fn && typeof level === "number") return fn(level);
+  return cumulativeXpForLevelFallback(level);
+}
+
+/** Level persis dari total XP (gamificationXp.js). */
+export function calculateLevel(totalXp) {
+  const fn = nativeFn("calculateLevel");
+  if (fn && typeof totalXp === "number") return fn(totalXp);
+  return calculateLevelFallback(totalXp);
+}
+
+/** XP tersisa menuju level berikutnya (gamificationXp.js). */
+export function xpToNextLevel(totalXp) {
+  const fn = nativeFn("xpToNextLevel");
+  if (fn && typeof totalXp === "number") return fn(totalXp);
+  return xpToNextLevelFallback(totalXp);
+}
+
+/** Judul level (gamificationXp.js). */
+export function getLevelTitle(level) {
+  const fn = nativeFn("levelTitle");
+  if (fn && typeof level === "number") return fn(level);
+  return getLevelTitleFallback(level);
+}
+
+/** Tier lencana level (gamificationXp.js). */
+export function getLevelTier(level) {
+  const fn = nativeFn("levelTier");
+  if (fn && typeof level === "number") return fn(level);
+  return getLevelTierFallback(level);
+}
+
+// ─── R5: inti matematika fairshare ───────────────────────────────────────
+//
+// Ledger bergulir fairshare.js atas array epoch/token slot;
+// state Map/LRU, hash kunci, dan flag tetap di fairshare.js.
+// Fallback di bawah semantik aslinya atas array (termasuk token
+// string yang terkonkatenasi dan indeks slot NaN); delegasi
+// hanya untuk angka bersih.
+
+const allNumbers = (arr) =>
+  Array.isArray(arr) && arr.every((v) => typeof v === "number");
+
+function fairshareWindowSumFallback(epochs, tokens, t, bucketMs, bucketCount) {
+  const cur = Math.floor(t / bucketMs);
+  let total = 0;
+  for (let i = 0; i < epochs.length; i++) {
+    if (epochs[i] > cur - bucketCount && epochs[i] <= cur) total += tokens[i];
+  }
+  return total;
+}
+
+/** Jumlah token jendela bergulir fairshare pada waktu t. */
+export function fairshareWindowSum(epochs, tokens, t, bucketMs, bucketCount) {
+  const fn = nativeFn("fairshareWindowSum");
+  if (
+    fn &&
+    allNumbers(epochs) &&
+    allNumbers(tokens) &&
+    typeof t === "number" &&
+    typeof bucketMs === "number" &&
+    typeof bucketCount === "number"
+  ) {
+    return fn(epochs, tokens, t, bucketMs, bucketCount);
+  }
+  return fairshareWindowSumFallback(epochs, tokens, t, bucketMs, bucketCount);
+}
+
+function fairshareAddSlotFallback(epochs, tokens, t, bucketMs, bucketCount, addTokens) {
+  const epoch = Math.floor(t / bucketMs);
+  const slotIndex = ((epoch % bucketCount) + bucketCount) % bucketCount;
+  const base = epochs[slotIndex] === epoch ? tokens[slotIndex] : 0;
+  const slotTokens = base + addTokens;
+  let windowSum = 0;
+  for (let i = 0; i < epochs.length; i++) {
+    const e = i === slotIndex ? epoch : epochs[i];
+    const tok = i === slotIndex ? slotTokens : tokens[i];
+    if (e > epoch - bucketCount && e <= epoch) windowSum += tok;
+  }
+  return { slotIndex, slotEpoch: epoch, slotTokens, windowSum };
+}
+
+/**
+ * Inti kredit fairshare: {slotIndex, slotEpoch, slotTokens,
+ * windowSum} — pemanggil menulis slotnya ke ledger. t tidak
+ * finite tetap fallback (di JS aslinya slot NaN melempar saat
+ * ditulis pemanggil).
+ */
+export function fairshareAddSlot(epochs, tokens, t, bucketMs, bucketCount, addTokens) {
+  const fn = nativeFn("fairshareAddSlot");
+  if (
+    fn &&
+    allNumbers(epochs) &&
+    allNumbers(tokens) &&
+    Number.isFinite(t) &&
+    typeof bucketMs === "number" &&
+    typeof bucketCount === "number" &&
+    typeof addTokens === "number"
+  ) {
+    const r = fn(epochs, tokens, t, bucketMs, bucketCount, addTokens);
+    return {
+      slotIndex: r.slotIndex,
+      slotEpoch: r.slotEpoch,
+      slotTokens: r.slotTokens,
+      windowSum: r.windowSum,
+    };
+  }
+  return fairshareAddSlotFallback(epochs, tokens, t, bucketMs, bucketCount, addTokens);
+}
+
+function fairshareCheckCoreFallback(enabled, current, estimatedTokens, limit) {
+  if (!enabled || !Number.isFinite(limit) || limit <= 0) {
+    return { allowed: true, share: current, limit: null, remaining: null };
+  }
+  const remaining = Math.max(0, limit - current);
+  return {
+    allowed: current + Math.max(0, estimatedTokens || 0) <= limit,
+    share: current,
+    limit,
+    remaining,
+  };
+}
+
+/** Keputusan check() fairshare atas angka primitif. */
+export function fairshareCheckCore(enabled, current, estimatedTokens, limit) {
+  const fn = nativeFn("fairshareCheckCore");
+  const clean =
+    typeof current === "number" &&
+    typeof estimatedTokens === "number" &&
+    (limit === null || limit === undefined || typeof limit === "number");
+  if (fn && clean) {
+    const r = fn(Boolean(enabled), current, estimatedTokens, limit ?? null);
+    return {
+      allowed: r.allowed,
+      share: r.share,
+      limit: r.limit ?? null,
+      remaining: r.remaining ?? null,
+    };
+  }
+  return fairshareCheckCoreFallback(enabled, current, estimatedTokens, limit);
+}
+
+/** Indeks terurut share terkecil dulu (orderByShare fairshare). */
+export function fairshareOrderByShare(shares) {
+  const fn = nativeFn("fairshareOrderByShare");
+  if (fn && allNumbers(shares)) return fn(shares);
+  return shares
+    .map((s, i) => ({ s, i }))
+    .sort((a, b) => a.s - b.s || a.i - b.i)
+    .map((x) => x.i);
+}
+
+/** Indeks terurut share terbesar dulu (snapshot fairshare). */
+export function fairshareSnapshotOrder(shares) {
+  const fn = nativeFn("fairshareSnapshotOrder");
+  if (fn && allNumbers(shares)) return fn(shares);
+  return shares
+    .map((_, i) => i)
+    .sort((a, b) => shares[b] - shares[a]);
+}
+
+// ─── R5: validasi + gabungan aturan kunci ────────────────────────────────
+//
+// validateRoutingRules/mergeKeyRules keyRules.js; baca DB dan
+// hash kunci tetap di sana. Fallback di bawah aslinya apa
+// adanya. Delegasi hanya untuk bentuk bersih: daftar string,
+// maxPower angka, skalar string; daftar irisan non-ASCII jatuh
+// ke fallback (lowercase Unicode JS vs Rust bisa bergeser).
+
+const KEY_RULE_TIERS = ["light", "medium", "heavy"];
+
+function validateRoutingRulesFallback(input) {
+  if (input === null || input === undefined) return { ok: true, value: null };
+  if (typeof input !== "object" || Array.isArray(input)) {
+    return { ok: false, error: "aturan routing harus berupa objek" };
+  }
+  const out = {};
+  for (const field of ["allowCombos", "allowModels"]) {
+    const v = input[field];
+    if (v === undefined || v === null) continue;
+    if (!Array.isArray(v) || v.some((e) => typeof e !== "string" || !e.trim())) {
+      return { ok: false, error: `${field} harus berupa daftar string` };
+    }
+    out[field] = [...new Set(v.map((e) => e.trim()))];
+  }
+  if (input.allowTiers !== undefined && input.allowTiers !== null) {
+    if (!Array.isArray(input.allowTiers) || input.allowTiers.some((t) => !KEY_RULE_TIERS.includes(t))) {
+      return { ok: false, error: "allowTiers hanya boleh berisi light/medium/heavy" };
+    }
+    out.allowTiers = [...new Set(input.allowTiers)];
+  }
+  if (input.maxPower !== undefined && input.maxPower !== null) {
+    const p = Number(input.maxPower);
+    if (!Number.isFinite(p) || p < 1 || p > 10) {
+      return { ok: false, error: "maxPower harus 1-10" };
+    }
+    out.maxPower = Math.floor(p);
+  }
+  if (input.defaultTier !== undefined && input.defaultTier !== null) {
+    if (!KEY_RULE_TIERS.includes(input.defaultTier)) {
+      return { ok: false, error: "defaultTier harus light/medium/heavy" };
+    }
+    out.defaultTier = input.defaultTier;
+  }
+  if (input.contextCompression !== undefined && input.contextCompression !== null) {
+    if (!["off", "lite", "dedup", "trim"].includes(input.contextCompression)) {
+      return { ok: false, error: "contextCompression harus off/lite/dedup/trim" };
+    }
+    out.contextCompression = input.contextCompression;
+  }
+  if (input.chaosMode !== undefined && input.chaosMode !== null) {
+    if (!["off", "timeout", "error-500", "slow", "garbage"].includes(input.chaosMode)) {
+      return { ok: false, error: "chaosMode harus off/timeout/error-500/slow/garbage" };
+    }
+    out.chaosMode = input.chaosMode;
+  }
+  return { ok: true, value: Object.keys(out).length ? out : null };
+}
+
+function intersectListsFallback(a, b) {
+  if (!a) return b ? [...b] : undefined;
+  if (!b) return [...a];
+  const setB = new Set(b.map((e) => String(e).toLowerCase()));
+  return a.filter((e) => setB.has(String(e).toLowerCase()));
+}
+
+function mergeKeyRulesFallback(templateRules, keyRules) {
+  const t = templateRules || null;
+  const k = keyRules || null;
+  if (!t && !k) return null;
+  const out = {};
+  const combos = intersectListsFallback(t?.allowCombos, k?.allowCombos);
+  if (combos) out.allowCombos = combos;
+  const models = intersectListsFallback(t?.allowModels, k?.allowModels);
+  if (models) out.allowModels = models;
+  const tiers = intersectListsFallback(t?.allowTiers, k?.allowTiers);
+  if (tiers) out.allowTiers = tiers;
+  const powers = [t?.maxPower, k?.maxPower].filter((p) => typeof p === "number");
+  if (powers.length) out.maxPower = Math.min(...powers);
+  out.defaultTier = k?.defaultTier ?? t?.defaultTier ?? undefined;
+  if (out.defaultTier === undefined) delete out.defaultTier;
+  out.contextCompression = k?.contextCompression ?? t?.contextCompression ?? undefined;
+  if (out.contextCompression === undefined) delete out.contextCompression;
+  out.chaosMode = k?.chaosMode ?? t?.chaosMode ?? undefined;
+  if (out.chaosMode === undefined) delete out.chaosMode;
+  return Object.keys(out).length ? out : null;
+}
+
+// Surrogate tunggal tidak menyeberang: napi menggantinya
+// U+FFFD, padahal JS mempertahankannya apa adanya.
+const isStringListOrAbsent = (v) =>
+  v === undefined ||
+  v === null ||
+  (Array.isArray(v) &&
+    v.every((e) => typeof e === "string" && !hasLoneSurrogate(e)));
+const isStringOrAbsent = (v) =>
+  v === undefined ||
+  v === null ||
+  (typeof v === "string" && !hasLoneSurrogate(v));
+
+// Rakit objek aturan dari hasil datar Rust, urutan field sama
+// dengan aslinya; present false = null.
+function keyRulesFromOut(out) {
+  if (!out.present) return null;
+  const rules = {};
+  if (out.allowCombos != null) rules.allowCombos = out.allowCombos;
+  if (out.allowModels != null) rules.allowModels = out.allowModels;
+  if (out.allowTiers != null) rules.allowTiers = out.allowTiers;
+  if (out.maxPower != null) rules.maxPower = out.maxPower;
+  if (out.defaultTier != null) rules.defaultTier = out.defaultTier;
+  if (out.contextCompression != null) rules.contextCompression = out.contextCompression;
+  if (out.chaosMode != null) rules.chaosMode = out.chaosMode;
+  return rules;
+}
+
+/** Validasi skema aturan routing v1 (keyRules.js). */
+export function validateRoutingRules(input) {
+  const fn = nativeFn("validateRoutingRules");
+  const clean =
+    input !== null &&
+    typeof input === "object" &&
+    !Array.isArray(input) &&
+    isStringListOrAbsent(input.allowCombos) &&
+    isStringListOrAbsent(input.allowModels) &&
+    isStringListOrAbsent(input.allowTiers) &&
+    (input.maxPower === undefined ||
+      input.maxPower === null ||
+      typeof input.maxPower === "number") &&
+    isStringOrAbsent(input.defaultTier) &&
+    isStringOrAbsent(input.contextCompression) &&
+    isStringOrAbsent(input.chaosMode);
+  if (fn && clean) {
+    try {
+      const r = fn({
+        present: true,
+        allowCombos: input.allowCombos ?? null,
+        allowModels: input.allowModels ?? null,
+        allowTiers: input.allowTiers ?? null,
+        maxPower: input.maxPower ?? null,
+        defaultTier: input.defaultTier ?? null,
+        contextCompression: input.contextCompression ?? null,
+        chaosMode: input.chaosMode ?? null,
+      });
+      if (!r.ok) return { ok: false, error: r.error };
+      return { ok: true, value: keyRulesFromOut(r.value) };
+    } catch {
+      // Surrogate tunggal di daftar/skalar: fallback.
+    }
+  }
+  return validateRoutingRulesFallback(input);
+}
+
+const isAsciiStringListOrAbsent = (v) =>
+  isStringListOrAbsent(v) &&
+  (!Array.isArray(v) || v.every((e) => /^[\x00-\x7F]*$/.test(e)));
+
+function mergeSideClean(side) {
+  if (side === null || side === undefined) return true;
+  if (typeof side !== "object" || Array.isArray(side)) return false;
+  return (
+    isAsciiStringListOrAbsent(side.allowCombos) &&
+    isAsciiStringListOrAbsent(side.allowModels) &&
+    isAsciiStringListOrAbsent(side.allowTiers) &&
+    isStringOrAbsent(side.defaultTier) &&
+    isStringOrAbsent(side.contextCompression) &&
+    isStringOrAbsent(side.chaosMode)
+  );
+}
+
+function mergeSideArg(side) {
+  if (!side) return { present: false };
+  return {
+    present: true,
+    allowCombos: side.allowCombos ?? null,
+    allowModels: side.allowModels ?? null,
+    allowTiers: side.allowTiers ?? null,
+    // powers asli menyaring typeof number saja.
+    maxPower: typeof side.maxPower === "number" ? side.maxPower : null,
+    defaultTier: side.defaultTier ?? null,
+    contextCompression: side.contextCompression ?? null,
+    chaosMode: side.chaosMode ?? null,
+  };
+}
+
+/** Gabung aturan templat + key (keyRules.js). */
+export function mergeKeyRules(templateRules, keyRules) {
+  const fn = nativeFn("mergeKeyRules");
+  if (fn && mergeSideClean(templateRules) && mergeSideClean(keyRules)) {
+    try {
+      const out = fn(mergeSideArg(templateRules), mergeSideArg(keyRules));
+      return keyRulesFromOut(out);
+    } catch {
+      // Surrogate tunggal: fallback.
+    }
+  }
+  return mergeKeyRulesFallback(templateRules, keyRules);
+}
+
+// ─── R5: heuristik power tangga model ────────────────────────────────────
+//
+// powerFromModelId ladder.js; sisanya (DB/registry/localeCompare)
+// tetap JS. Delegasi hanya id ASCII.
+
+function powerFromModelIdFallback(modelId) {
+  const s = String(modelId || "").toLowerCase();
+  if (/(opus|max|xhigh|ultra|thinking|120b)/.test(s)) return 8;
+  if (/pro/.test(s)) return 7;
+  if (/(flash|lite|mini|low|haiku|nano)/.test(s)) return 4;
+  if (/(medium|turbo|sonnet)/.test(s)) return 6;
+  return 5;
+}
+
+/** Power 1-10 heuristik dari id model (ladder.js). */
+export function powerFromModelId(modelId) {
+  const fn = nativeFn("powerFromModelId");
+  const s = String(modelId || "");
+  if (fn && /^[\x00-\x7F]*$/.test(s)) return fn(s);
+  return powerFromModelIdFallback(modelId);
 }

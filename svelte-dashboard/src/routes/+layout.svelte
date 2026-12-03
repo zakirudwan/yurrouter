@@ -5,6 +5,8 @@
   import Sidebar from "../lib/components/Sidebar.svelte";
   import NotificationBell from "../lib/components/NotificationBell.svelte";
   import Icon from "../lib/components/Icon.svelte";
+  import Toasts from "../lib/components/Toasts.svelte";
+  import { toast } from "../lib/toast.js";
   import { fetchHealth, fetchVersion } from "../lib/api.js";
 
   let { children } = $props();
@@ -14,6 +16,7 @@
   let version = $state("");
   let online = $state(null);
   let dark = $state(false);
+  let density = $state("comfortable");
 
   // Rollback: /v2/...?ui=legacy selalu kembali ke dashboard lama.
   const LEGACY_FOR = {
@@ -54,6 +57,7 @@
       return;
     }
     compact = localStorage.getItem("yr-v2-compact") === "1";
+    density = document.documentElement.dataset.density === "compact" ? "compact" : "comfortable";
     dark = document.documentElement.classList.contains("dark");
     fetchVersion()
       .then((data) => (version = data.currentVersion || ""))
@@ -70,6 +74,15 @@
     } catch {}
   }
 
+  function toggleDensity() {
+    density = density === "compact" ? "comfortable" : "compact";
+    document.documentElement.dataset.density = density;
+    try {
+      localStorage.setItem("yr-v2-density", density);
+    } catch {}
+    toast(density === "compact" ? "Tampilan rapat aktif." : "Tampilan nyaman aktif.", { tone: "info" });
+  }
+
   function toggleTheme() {
     dark = !dark;
     document.documentElement.classList.toggle("dark", dark);
@@ -77,6 +90,7 @@
       // Bentuk sama dengan zustand persist dashboard lama.
       localStorage.setItem("theme", JSON.stringify({ state: { theme: dark ? "dark" : "light" }, version: 0 }));
     } catch {}
+    toast(dark ? "Mode gelap aktif." : "Mode terang aktif.", { tone: "info" });
   }
 </script>
 
@@ -122,6 +136,16 @@
       <button
         type="button"
         class="icon-btn yr-transition"
+        aria-label={density === "compact" ? "Tampilan nyaman" : "Tampilan rapat"}
+        aria-pressed={density === "compact"}
+        title={density === "compact" ? "Tampilan nyaman" : "Tampilan rapat"}
+        onclick={toggleDensity}
+      >
+        <Icon name={density === "compact" ? "density_medium" : "density_small"} size={19} />
+      </button>
+      <button
+        type="button"
+        class="icon-btn yr-transition"
         aria-label={dark ? "Mode terang" : "Mode gelap"}
         title={dark ? "Mode terang" : "Mode gelap"}
         onclick={toggleTheme}
@@ -135,6 +159,8 @@
     </main>
   </div>
 </div>
+
+<Toasts />
 
 <style>
   .shell {

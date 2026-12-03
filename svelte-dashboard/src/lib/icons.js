@@ -89,6 +89,8 @@ import openInNew from "@material-symbols/svg-400/outlined/open_in_new.svg?raw";
 import uploadFile from "@material-symbols/svg-400/outlined/upload_file.svg?raw";
 import playlistAdd from "@material-symbols/svg-400/outlined/playlist_add.svg?raw";
 import arrowForward from "@material-symbols/svg-400/outlined/arrow_forward.svg?raw";
+import densitySmall from "@material-symbols/svg-400/outlined/density_small.svg?raw";
+import densityMedium from "@material-symbols/svg-400/outlined/density_medium.svg?raw";
 
 export const ICONS = {
   api, dns, layers, bar_chart: barChart, visibility, visibility_off: visibilityOff,
@@ -104,6 +106,7 @@ export const ICONS = {
   delete_sweep: deleteSweep, check_circle: checkCircle, error: errorIcon,
   open_in_new: openInNew, upload_file: uploadFile, playlist_add: playlistAdd,
   arrow_forward: arrowForward, swap_horiz: swapHoriz, compress,
+  density_small: densitySmall, density_medium: densityMedium,
   neurology, search_off: searchOff, info, edit,
 };
 

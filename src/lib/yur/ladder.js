@@ -30,6 +30,7 @@ import { tierOfPower } from "./scorer.js";
 import REGISTRY from "open-sse/providers/registry/index.js";
 import { isLocalProvider } from "./providerMetadata.js";
 import { listFreeNoAuthLlmProviders, withFreeNoAuthProviders } from "./freeNoAuth.js";
+import { powerFromModelId as nativePowerFromModelId } from "./native.js";
 
 // Alias provider -> id kanonik (registry): "ag" -> "antigravity", dst.
 const ALIAS_TO_ID = new Map();
@@ -69,12 +70,8 @@ function priceOf(allPricing, provider, model) {
  * flash/lite/mini/low/haiku/nano -> ringan (4); medium/turbo/sonnet -> 6.
  */
 function powerFromModelId(modelId) {
-  const s = String(modelId || "").toLowerCase();
-  if (/(opus|max|xhigh|ultra|thinking|120b)/.test(s)) return 8;
-  if (/pro/.test(s)) return 7;
-  if (/(flash|lite|mini|low|haiku|nano)/.test(s)) return 4;
-  if (/(medium|turbo|sonnet)/.test(s)) return 6;
-  return 5;
+  // Unit Rust R5 (native.js); fallback JS identik.
+  return nativePowerFromModelId(modelId);
 }
 
 /**

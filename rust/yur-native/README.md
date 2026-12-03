@@ -4,7 +4,18 @@ Addon napi-rs YurRouter. End state: **bindings** — caller JS selalu
 mengimpor lewat `src/lib/yur/native.js`, yang memakai addon ini bila
 ada dan fallback JS identik bila tidak. Addon tidak pernah wajib.
 
-Status: **R4** (3 Des 2026) — R3 di bawah plus matematika
+Status: **R5** (4 Des 2026) — R4 di bawah plus
+`likelihood.js` (`likelihood.rs`: likelihood-ratio +
+kalibrasi ROC), mesin XP `gamificationXp.js`
+(`gamification_xp.rs`), inti matematika `fairshare.js`
+(`fairshare.rs`: jendela bergulir/kredit/check/urutan;
+state Map/flag tetap JS), validate+merge `keyRules.js`
+(`key_rules.rs`; DB tetap JS), dan `powerFromModelId`
+`ladder.js` (`ladder.rs`; DB/registry/localeCompare tetap
+JS). Fallback identik di `native.js`, korpus + fuzz ROC di
+`tests/unit/native-r5.test.js`, `cargo test` 60/60.
+
+Sebelumnya **R4** (3 Des 2026) — R3 di bawah plus matematika
 `freeScore.js` (`free_score.rs`: batas bawah Wilson, skor latensi
 log-linear, peluruhan waktu, inti kombinasi `scoreFreeModel` —
 normalisasi ulang bobot + penyusutan; verdict/koersi tetap JS)

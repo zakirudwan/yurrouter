@@ -10,7 +10,11 @@ import HeaderLanguage from "@/shared/components/HeaderLanguage";
 import ThemeToggle from "@/shared/components/ThemeToggle";
 import { useHeaderSearchStore } from "@/store/headerSearchStore";
 import { useInboxNotificationStore } from "@/store/notificationStore";
-import NotificationPanel from "@/shared/components/NotificationPanel";
+import dynamic from "next/dynamic";
+
+// Perf: panel notifikasi hanya render saat lonceng diklik — jangan
+// ikut bundle awal setiap rute dashboard.
+const NotificationPanel = dynamic(() => import("@/shared/components/NotificationPanel"), { ssr: false });
 import useProviderStore from "@/store/providerStore";
 import { MEDIA_PROVIDER_KINDS } from "@/shared/constants/providerMeta";
 import { getProviderIconSrc } from "@/shared/utils/providerIcon";

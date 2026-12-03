@@ -4,6 +4,7 @@
   // DELETE /api/yur/security-log untuk mengosongkan.
   import { onMount } from "svelte";
   import "../../lib/page.css";
+  import Skeleton from "../../lib/components/Skeleton.svelte";
   import Icon from "../../lib/components/Icon.svelte";
   import ConfirmDialog from "../../lib/components/ConfirmDialog.svelte";
   import { clearSecurityLog, fetchSecurityLog } from "../../lib/api.js";
@@ -114,11 +115,7 @@
 {/if}
 
 {#if loading && events.length === 0}
-  <div class="yr-skeleton" aria-label="Memuat log">
-    <div class="yr-skeleton-line wide"></div>
-    <div class="yr-skeleton-line"></div>
-    <div class="yr-skeleton-line narrow"></div>
-  </div>
+  <Skeleton label="Memuat log" variant="rows" count={6} />
 {:else if events.length === 0 && !error}
   <div class="yr-empty">
     <p class="yr-empty-title">Belum ada event {kind === "audit" ? "audit" : "keamanan"}</p>

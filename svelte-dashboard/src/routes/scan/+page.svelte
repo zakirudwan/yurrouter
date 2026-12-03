@@ -7,6 +7,9 @@
   // lepas karantina, simpan/bandingkan referensi, tutup notifikasi.
   import { onMount } from "svelte";
   import "../../lib/page.css";
+  import EmptyState from "../../lib/components/EmptyState.svelte";
+  import PageHeader from "../../lib/components/PageHeader.svelte";
+  import Skeleton from "../../lib/components/Skeleton.svelte";
   import Icon from "../../lib/components/Icon.svelte";
   import {
     dismissNotification,
@@ -203,33 +206,26 @@
 
 <svelte:head><title>Scan — YurRouter</title></svelte:head>
 
-<header class="yr-page-head">
-  <div>
-    <h1 class="yr-title">Scan</h1>
-    <p class="yr-lede">
-      Pilih provider dan model, lalu scan. Liveness memakai probe beneran (1 token). Masking
-      memakai Tes Ringan lalu Tes Komplek bila curiga. Skor dan bukti ditampilkan — tidak
-      pernah ada klaim 100%.
-    </p>
-  </div>
-  <div class="yr-head-actions">
+<PageHeader
+  title="Scan"
+  lede="Pilih provider dan model, lalu scan. Liveness memakai probe beneran (1 token). Masking memakai Tes Ringan lalu Tes Komplek bila curiga. Skor dan bukti ditampilkan — tidak pernah ada klaim 100%."
+  accent="scan"
+  icon="document_scanner"
+  eyebrow="Penemuan"
+>
+  {#snippet actions()}
     <button type="button" class="yr-btn ghost yr-transition" disabled={loading} onclick={load}>
       <Icon name="refresh" size={15} /> Muat ulang
     </button>
-  </div>
-</header>
+  {/snippet}
+</PageHeader>
 
 {#if loading && providers.length === 0}
-  <div class="yr-skeleton" aria-label="Memuat scan">
-    <div class="yr-skeleton-line wide"></div>
-    <div class="yr-skeleton-line"></div>
-    <div class="yr-skeleton-line narrow"></div>
-  </div>
+  <Skeleton label="Memuat scan" />
 {:else if error && providers.length === 0 && errorStatus === 401}
-  <div class="yr-empty">
-    <p class="yr-empty-title">{error}</p>
+  <EmptyState title={error} tone="error" icon="lock" accent="scan">
     <a class="yr-btn primary yr-transition" href="/login">Masuk lagi</a>
-  </div>
+  </EmptyState>
 {:else}
   {#if error}
     <div class="yr-notice error" role="alert">

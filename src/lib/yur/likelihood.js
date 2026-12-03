@@ -14,6 +14,11 @@
 // penentu verdict sampai kalibrasi berlabel tersedia (LR tampil sebagai
 // bukti tambahan di hasil scan, bukan pengganti aturan PALSU-≥2-tes-kuat).
 
+import {
+  combineEvidence as nativeCombineEvidence,
+  calibrateRocThreshold as nativeCalibrateRocThreshold,
+} from "./native.js";
+
 // LR+ = P(tes gagal | palsu) / P(tes gagal | asli)  — dipakai saat tes FAIL.
 // LR- = P(tes lolos | palsu) / P(tes lolos | asli)  — dipakai saat tes PASS.
 // Nilai provisional; lihat catatan di kepala file.
@@ -48,30 +53,8 @@ export const PRIOR_FAKE = 0.2;
  * @returns {{logLikelihoodRatio, priorFake, posteriorFake, evidenceCount, contributions}}
  */
 export function combineEvidence(tests, priorFake = PRIOR_FAKE) {
-  const priorOdds = priorFake / (1 - priorFake);
-  let logLR = 0;
-  const contributions = [];
-  for (const t of tests || []) {
-    const lr = TEST_LR[t.lrKey];
-    if (!lr) continue;
-    if (t.result === "fail") {
-      logLR += Math.log(lr.lrPlus);
-      contributions.push({ test: t.name, result: "fail", lr: lr.lrPlus });
-    } else if (t.result === "pass") {
-      logLR += Math.log(lr.lrMinus);
-      contributions.push({ test: t.name, result: "pass", lr: lr.lrMinus });
-    }
-    // inconclusive: tidak mengubah odds (bukan bukti).
-  }
-  const posteriorOdds = priorOdds * Math.exp(logLR);
-  const posteriorFake = posteriorOdds / (1 + posteriorOdds);
-  return {
-    logLikelihoodRatio: Math.round(logLR * 100) / 100,
-    priorFake,
-    posteriorFake: Math.round(posteriorFake * 1000) / 1000,
-    evidenceCount: contributions.length,
-    contributions,
-  };
+  // Unit Rust R5 (native.js); fallback JS identik.
+  return nativeCombineEvidence(tests, priorFake);
 }
 
 /**
@@ -83,35 +66,6 @@ export function combineEvidence(tests, priorFake = PRIOR_FAKE) {
  * dengan aturan trapesium pada kurva ROC.
  */
 export function calibrateRocThreshold(labeled) {
-  const rows = (labeled || []).filter((r) => typeof r.score === "number" && typeof r.fake === "boolean");
-  const nFake = rows.filter((r) => r.fake).length;
-  const nGenuine = rows.length - nFake;
-  if (nFake === 0 || nGenuine === 0) return null;
-
-  const thresholds = [...new Set(rows.map((r) => r.score))].sort((a, b) => a - b);
-  // Kandidat ambang: tiap skor unik + 0/100 sebagai ujung.
-  const candidates = [0, ...thresholds, 100];
-  let best = null;
-  const rocPoints = [];
-  for (const th of candidates) {
-    // Prediksi "palsu" bila skor < ambang (skor rendah = curiga).
-    const tp = rows.filter((r) => r.fake && r.score < th).length;
-    const fp = rows.filter((r) => !r.fake && r.score < th).length;
-    const tpr = tp / nFake;
-    const fpr = fp / nGenuine;
-    rocPoints.push({ th, tpr, fpr });
-    const j = tpr - fpr;
-    if (!best || j > best.youdenJ || (j === best.youdenJ && th > best.threshold)) {
-      best = { threshold: th, tpr: Math.round(tpr * 1000) / 1000, fpr: Math.round(fpr * 1000) / 1000, youdenJ: Math.round(j * 1000) / 1000 };
-    }
-  }
-  // AUC: urutkan titik ROC berdasarkan FPR, lalu trapesium.
-  const sorted = [...rocPoints].sort((a, b) => a.fpr - b.fpr || a.tpr - b.tpr);
-  let auc = 0;
-  for (let i = 1; i < sorted.length; i++) {
-    const dx = sorted[i].fpr - sorted[i - 1].fpr;
-    const avgY = (sorted[i].tpr + sorted[i - 1].tpr) / 2;
-    auc += dx * avgY;
-  }
-  return { ...best, auc: Math.round(Math.max(0, Math.min(1, auc)) * 1000) / 1000, nFake, nGenuine };
+  // Unit Rust R5 (native.js); fallback JS identik.
+  return nativeCalibrateRocThreshold(labeled);
 }

@@ -12,6 +12,15 @@
  * No side effects or DB calls — all stateful logic lives in the persistence layer.
  */
 
+import {
+  xpForLevel as nativeXpForLevel,
+  cumulativeXpForLevel as nativeCumulativeXpForLevel,
+  calculateLevel as nativeCalculateLevel,
+  xpToNextLevel as nativeXpToNextLevel,
+  getLevelTitle as nativeGetLevelTitle,
+  getLevelTier as nativeGetLevelTier,
+} from "./native.js";
+
 // ─── XP Curve ────────────────────────────────────────────────────────────────
 
 /**
@@ -27,8 +36,8 @@
  * xpForLevel(50) // 35355
  */
 export function xpForLevel(level) {
-  if (level <= 1) return 0;
-  return Math.floor(100 * Math.pow(level, 1.5));
+  // Unit Rust R5 (native.js); fallback JS identik.
+  return nativeXpForLevel(level);
 }
 
 /**
@@ -42,12 +51,8 @@ export function xpForLevel(level) {
  * cumulativeXpForLevel(10) // sum of xpForLevel(2..10)
  */
 export function cumulativeXpForLevel(level) {
-  if (level <= 1) return 0;
-  let total = 0;
-  for (let i = 2; i <= level; i++) {
-    total += xpForLevel(i);
-  }
-  return total;
+  // Unit Rust R5 (native.js); fallback JS identik.
+  return nativeCumulativeXpForLevel(level);
 }
 
 /**
@@ -64,19 +69,8 @@ export function cumulativeXpForLevel(level) {
  * calculateLevel(cumulativeXpForLevel(10)) // 10
  */
 export function calculateLevel(totalXp) {
-  if (!Number.isFinite(totalXp) || totalXp <= 0) return 1;
-  const boundedXp = Math.min(totalXp, Number.MAX_SAFE_INTEGER);
-
-  // Use the inverse curve only as a fast starting point, then reconcile it
-  // against the exact floored cumulative thresholds used by the XP engine.
-  let level = Math.max(1, Math.floor(Math.pow((boundedXp * 2.5) / 100, 0.4)));
-  while (level > 1 && cumulativeXpForLevel(level) > boundedXp) {
-    level -= 1;
-  }
-  while (cumulativeXpForLevel(level + 1) <= boundedXp) {
-    level += 1;
-  }
-  return level;
+  // Unit Rust R5 (native.js); fallback JS identik.
+  return nativeCalculateLevel(totalXp);
 }
 
 /**
@@ -92,10 +86,8 @@ export function calculateLevel(totalXp) {
  * xpToNextLevel(5000) // XP needed from 5000 to next level
  */
 export function xpToNextLevel(totalXp) {
-  const boundedXp = Number.isFinite(totalXp) ? Math.min(totalXp, Number.MAX_SAFE_INTEGER) : 0;
-  const currentLevel = calculateLevel(boundedXp);
-  const nextLevelXp = cumulativeXpForLevel(currentLevel + 1);
-  return nextLevelXp - boundedXp;
+  // Unit Rust R5 (native.js); fallback JS identik.
+  return nativeXpToNextLevel(totalXp);
 }
 
 // ─── Level Titles & Tiers ────────────────────────────────────────────────────
@@ -114,11 +106,8 @@ export function xpToNextLevel(totalXp) {
  * getLevelTitle(80)  // "Legend"
  */
 export function getLevelTitle(level) {
-  if (level >= 76) return "Legend";
-  if (level >= 51) return "Master";
-  if (level >= 26) return "Expert";
-  if (level >= 11) return "Explorer";
-  return "Beginner";
+  // Unit Rust R5 (native.js); fallback JS identik.
+  return nativeGetLevelTitle(level);
 }
 
 /**
@@ -135,11 +124,8 @@ export function getLevelTitle(level) {
  * getLevelTier(90)  // "diamond"
  */
 export function getLevelTier(level) {
-  if (level >= 76) return "diamond";
-  if (level >= 51) return "platinum";
-  if (level >= 26) return "gold";
-  if (level >= 11) return "silver";
-  return "bronze";
+  // Unit Rust R5 (native.js); fallback JS identik.
+  return nativeGetLevelTier(level);
 }
 
 // ─── XP Rewards ──────────────────────────────────────────────────────────────

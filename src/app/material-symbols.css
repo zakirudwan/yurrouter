@@ -1,0 +1,31 @@
+/* Material Symbols Outlined — subset lokal (hanya ikon yang dipakai
+   dashboard), dibuat oleh scripts/subset-material-symbols.py.
+   Font penuh dari paket material-symbols = 3,87 MB; subset ini jauh
+   lebih kecil. Tambah ikon baru yang belum pernah dipakai? Jalankan
+   ulang script subset itu, lalu commit font hasilnya.
+   Isi @font-face + class sama persis dengan
+   material-symbols/outlined.css bawaan paket. */
+@font-face {
+  font-family: "Material Symbols Outlined";
+  font-style: normal;
+  font-weight: 400; /* wght di-pin 400 di subset; FILL tetap variabel */
+  font-display: block;
+  src: url("./material-symbols-subset.woff2") format("woff2");
+}
+.material-symbols-outlined {
+  font-family: "Material Symbols Outlined";
+  font-weight: normal;
+  font-style: normal;
+  font-size: 24px;
+  line-height: 1;
+  letter-spacing: normal;
+  text-transform: none;
+  display: inline-block;
+  white-space: nowrap;
+  word-wrap: normal;
+  direction: ltr;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  font-feature-settings: "liga";
+}

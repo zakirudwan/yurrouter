@@ -9,6 +9,10 @@
   // Preset Cursor/Claude legacy tersembunyi (class hidden) — tidak dibawa.
   import { onMount } from "svelte";
   import "../../lib/page.css";
+  import { toast } from "../../lib/toast.js";
+  import FilterBar from "../../lib/components/FilterBar.svelte";
+  import PageHeader from "../../lib/components/PageHeader.svelte";
+  import Skeleton from "../../lib/components/Skeleton.svelte";
   import Icon from "../../lib/components/Icon.svelte";
   import ConfirmDialog from "../../lib/components/ConfirmDialog.svelte";
   import ModelPicker from "../../lib/components/ModelPicker.svelte";
@@ -282,6 +286,7 @@
     try {
       await navigator.clipboard.writeText(name);
       copiedName = name;
+      toast(`Nama combo “${name}” tersalin.`);
       setTimeout(() => (copiedName = ""), 1600);
     } catch {
       notice = `Nama combo: ${name}`;
@@ -465,15 +470,14 @@
 
 <svelte:head><title>Combo — YurRouter</title></svelte:head>
 
-<header class="yr-page-head">
-  <div>
-    <h1 class="yr-title">Combo</h1>
-    <p class="yr-lede">
-      Kelompokkan model dalam satu nama, lalu pilih strategi per combo: fallback berurutan,
-      putaran bulat, smart router, atau fusi panel + juri.
-    </p>
-  </div>
-  <div class="yr-head-actions">
+<PageHeader
+  title="Combo"
+  lede="Kelompokkan model dalam satu nama, lalu pilih strategi per combo: fallback berurutan, putaran bulat, smart router, atau fusi panel + juri."
+  accent="combo"
+  icon="layers"
+  eyebrow="Routing"
+>
+  {#snippet actions()}
     <button type="button" class="yr-btn ghost yr-transition" disabled={loading} onclick={load}>
       <Icon name="refresh" size={15} /> Muat ulang
     </button>
@@ -481,8 +485,8 @@
     <button type="button" class="yr-btn primary yr-transition" onclick={openCreate}>
       <Icon name="add" size={15} /> Buat combo
     </button>
-  </div>
-</header>
+  {/snippet}
+</PageHeader>
 
 {#if notice}
   <div class="yr-notice ok" role="status"><Icon name="check_circle" size={16} /><p>{notice}</p></div>
@@ -609,11 +613,7 @@
 {/if}
 
 {#if loading && !combos.length}
-  <div class="yr-skeleton" aria-label="Memuat combo">
-    <div class="yr-skeleton-line wide"></div>
-    <div class="yr-skeleton-line"></div>
-    <div class="yr-skeleton-line narrow"></div>
-  </div>
+  <Skeleton label="Memuat combo" />
 {:else if error && !combos.length}
   <div class="yr-empty">
     <p class="yr-empty-title">{error}</p>
@@ -645,10 +645,15 @@
   {/if}
 
   <div class="toolbar">
-    <label class="yr-search grow">
-      <Icon name="search" size={15} />
-      <input type="search" placeholder="Cari combo atau model…" aria-label="Cari combo" bind:value={search} />
-    </label>
+    <FilterBar
+      class="combo-filter"
+      bind:value={search}
+      placeholder="Cari combo atau model…"
+      label="Cari combo"
+      accent="combo"
+      count={filtered.length}
+      total={combos.length}
+    />
     {#if combos.length}
       <label class="check-label">
         <input
@@ -926,7 +931,7 @@
     flex-wrap: wrap;
     margin-bottom: 12px;
   }
-  .grow {
+  :global(.combo-filter) {
     flex: 1;
     min-width: min(220px, 100%);
   }

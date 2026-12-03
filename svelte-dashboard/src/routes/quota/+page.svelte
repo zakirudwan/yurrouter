@@ -11,6 +11,8 @@
   // build Svelte).
   import { onDestroy, onMount } from "svelte";
   import "../../lib/page.css";
+  import PageHeader from "../../lib/components/PageHeader.svelte";
+  import Skeleton from "../../lib/components/Skeleton.svelte";
   import Icon from "../../lib/components/Icon.svelte";
   import ConfirmDialog from "../../lib/components/ConfirmDialog.svelte";
   import AutoPingScheduleModal from "../../lib/components/AutoPingScheduleModal.svelte";
@@ -545,18 +547,20 @@
 
 <svelte:head><title>Kuota — YurRouter</title></svelte:head>
 
-<header class="yr-page-head">
-  <div>
-    <h1 class="yr-title">Kuota</h1>
-    <p class="yr-lede">Sisa kuota per koneksi penyedia dan kuota pool gratis per kunci.</p>
-  </div>
-  <div class="yr-head-actions">
+<PageHeader
+  title="Kuota"
+  lede="Sisa kuota per koneksi penyedia dan kuota pool gratis per kunci."
+  accent="quota"
+  icon="data_usage"
+  eyebrow="Pemakaian"
+>
+  {#snippet actions()}
     {#if lastUpdated}
       <span class="yr-small">Terakhir diperbarui {lastUpdated.toLocaleTimeString("id-ID")}</span>
     {/if}
     <a class="yr-btn ghost yr-transition" href="/dashboard/quota">Dashboard lama</a>
-  </div>
-</header>
+  {/snippet}
+</PageHeader>
 
 {#if notice}
   <div class="yr-notice ok" role="status"><Icon name="check_circle" size={16} /><p>{notice}</p></div>
@@ -639,11 +643,7 @@
 </section>
 
 {#if loading && !connections.length}
-  <div class="yr-skeleton" aria-label="Memuat kuota">
-    <div class="yr-skeleton-line wide"></div>
-    <div class="yr-skeleton-line"></div>
-    <div class="yr-skeleton-line narrow"></div>
-  </div>
+  <Skeleton label="Memuat kuota" variant="rows" count={5} />
 {:else if !totals.eligibleConnections}
   <div class="yr-empty">
     <p class="yr-empty-title">Belum ada provider terhubung</p>

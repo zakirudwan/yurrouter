@@ -22,6 +22,9 @@
   // (pola noAuth+deactivated lib/freeNoAuth.js).
   import { onMount, tick } from "svelte";
   import "../../lib/page.css";
+  import EmptyState from "../../lib/components/EmptyState.svelte";
+  import PageHeader from "../../lib/components/PageHeader.svelte";
+  import Skeleton from "../../lib/components/Skeleton.svelte";
   import Icon from "../../lib/components/Icon.svelte";
   import CliToolConfig from "../../lib/components/CliToolConfig.svelte";
   import { fetchKeys } from "../../lib/api.js";
@@ -233,20 +236,20 @@
 
 <svelte:head><title>CLI Tools — YurRouter</title></svelte:head>
 
-<header class="yr-page-head">
-  <div>
-    <h1 class="yr-title">CLI Tools</h1>
-    <p class="yr-lede">
-      Hubungkan tool CLI/AI kamu ke YurRouter. Klik kartu untuk panduan atau konfigurasi apply/reset-nya.
-    </p>
-  </div>
-  <div class="yr-head-actions">
+<PageHeader
+  title="CLI Tools"
+  lede="Hubungkan tool CLI/AI kamu ke YurRouter. Klik kartu untuk panduan atau konfigurasi apply/reset-nya."
+  accent="cli"
+  icon="terminal"
+  eyebrow="Utilitas"
+>
+  {#snippet actions()}
     <label class="yr-search">
       <Icon name="search" size={15} />
       <input type="search" placeholder="Cari tool…" bind:value={search} aria-label="Cari tool" />
     </label>
-  </div>
-</header>
+  {/snippet}
+</PageHeader>
 
 {#if statusError}
   <div class="yr-notice warn" role="alert">
@@ -256,17 +259,20 @@
 {/if}
 
 {#if loading}
-  <div class="yr-skeleton" aria-label="Memuat CLI tools">
-    <div class="yr-skeleton-line wide"></div>
-    <div class="yr-skeleton-line"></div>
-    <div class="yr-skeleton-line narrow"></div>
-  </div>
+  <Skeleton label="Memuat CLI tools" />
 {:else}
   {#if visibleTools.length === 0}
-    <div class="yr-empty">
-      <p class="yr-empty-title">Tidak ada tool yang cocok</p>
-      <p>Coba kata kunci lain.</p>
-    </div>
+    <EmptyState
+      title="Tidak ada tool yang cocok"
+      desc="Coba kata kunci lain."
+      icon="search_off"
+      accent="cli"
+      compact
+    >
+      <button type="button" class="yr-btn ghost yr-transition" onclick={() => (search = "")}>
+        Kosongkan pencarian
+      </button>
+    </EmptyState>
   {:else}
     <div class="tool-grid">
       {#each visibleTools as { toolId, tool } (toolId)}
@@ -402,10 +408,7 @@
         {/if}
         {/if}
       {:else if isConfigurableTool(toolId) && !contextLoaded}
-        <div class="yr-skeleton" aria-label="Memuat konfigurasi {tool.name}">
-          <div class="yr-skeleton-line wide"></div>
-          <div class="yr-skeleton-line"></div>
-        </div>
+        <Skeleton label="Memuat konfigurasi {tool.name}" />
       {:else if isConfigurableTool(toolId)}
         {#key toolId}
           <CliToolConfig

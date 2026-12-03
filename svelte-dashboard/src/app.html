@@ -17,6 +17,9 @@
           t = t || "system";
           var m = window.matchMedia("(prefers-color-scheme: dark)").matches;
           if (t === "dark" || (t === "system" && m)) document.documentElement.classList.add("dark");
+          // Density v2 (accents.css): rapat/nyaman, sebelum paint.
+          if (localStorage.getItem("yr-v2-density") === "compact")
+            document.documentElement.dataset.density = "compact";
         } catch (e) {}
       })();
     </script>

@@ -4,12 +4,20 @@
   // children = aksi opsional (tombol masuk lagi / muat ulang).
   // tone: "" (kosong biasa) | "error" (gagal muat: aksen bad).
   // icon: nama ikon Material opsional di atas judul.
+  // accent: nama menu (accents.css) — ikon + tepi putus-putus
+  // memakai warna menu halaman, bukan abu netral.
+  // compact: bantalan rapat untuk kosong di dalam panel.
   import Icon from "./Icon.svelte";
 
-  let { title, desc = "", tone = "", icon = "", children } = $props();
+  let { title, desc = "", tone = "", icon = "", accent = "", compact = false, children } = $props();
 </script>
 
-<div class="yr-empty {tone}" role={tone === "error" ? "alert" : undefined}>
+<div
+  class="yr-empty {tone}"
+  class:compact
+  data-accent={accent || undefined}
+  role={tone === "error" ? "alert" : undefined}
+>
   {#if icon}
     <span class="yr-empty-icon" aria-hidden="true"><Icon name={icon} size={26} /></span>
   {/if}

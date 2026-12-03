@@ -7,6 +7,9 @@
   // nyaman di HP; tarif tetap $ per 1 juta token.
   import { onMount } from "svelte";
   import "../../lib/page.css";
+  import FilterBar from "../../lib/components/FilterBar.svelte";
+  import PageHeader from "../../lib/components/PageHeader.svelte";
+  import Skeleton from "../../lib/components/Skeleton.svelte";
   import Icon from "../../lib/components/Icon.svelte";
   import ConfirmDialog from "../../lib/components/ConfirmDialog.svelte";
   import { fmtNum } from "../../lib/format.js";
@@ -146,15 +149,14 @@
 
 <svelte:head><title>Harga — YurRouter</title></svelte:head>
 
-<header class="yr-page-head">
-  <div>
-    <h1 class="yr-title">Harga</h1>
-    <p class="yr-lede">
-      Tarif per model untuk hitung biaya pemakaian. Semua tarif dalam dolar per 1 juta token
-      ($/1M token) — tarif input 2,50 berarti $2,50 per 1.000.000 token input.
-    </p>
-  </div>
-  <div class="yr-head-actions">
+<PageHeader
+  title="Harga"
+  lede="Tarif per model untuk hitung biaya pemakaian. Semua tarif dalam dolar per 1 juta token ($/1M token) — tarif input 2,50 berarti $2,50 per 1.000.000 token input."
+  accent="pricing"
+  icon="payments"
+  eyebrow="Pengaturan"
+>
+  {#snippet actions()}
     <button type="button" class="yr-btn ghost yr-transition" disabled={loading || saving} onclick={load}>
       <Icon name="refresh" size={15} /> Muat ulang
     </button>
@@ -166,15 +168,11 @@
     >
       <Icon name="check" size={15} /> {saving ? "Menyimpan…" : "Simpan perubahan"}
     </button>
-  </div>
-</header>
+  {/snippet}
+</PageHeader>
 
 {#if loading && !pricing}
-  <div class="yr-skeleton" aria-label="Memuat pricing">
-    <div class="yr-skeleton-line wide"></div>
-    <div class="yr-skeleton-line"></div>
-    <div class="yr-skeleton-line narrow"></div>
-  </div>
+  <Skeleton label="Memuat pricing" />
 {:else if error && !pricing}
   <div class="yr-empty">
     <p class="yr-empty-title">{error}</p>
@@ -261,15 +259,15 @@
       </button>
     </div>
 
-    <div class="yr-search search">
-      <Icon name="search" size={16} />
-      <input
-        type="search"
-        placeholder="Cari provider atau model…"
-        aria-label="Cari provider atau model"
-        bind:value={query}
-      />
-    </div>
+    <FilterBar
+      class="pricing-filter"
+      bind:value={query}
+      placeholder="Cari provider atau model…"
+      label="Cari provider atau model"
+      accent="pricing"
+      count={visible.length}
+      total={providers.length}
+    />
 
     {#if visible.length === 0}
       <p class="yr-panel-desc">
@@ -368,7 +366,7 @@
   .info li {
     margin: 2px 0;
   }
-  .search {
+  :global(.pricing-filter) {
     margin-top: 14px;
   }
   .provider-head {

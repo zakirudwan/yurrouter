@@ -4,6 +4,9 @@
   // penawaran free pool, checklist penyiapan).
   import { onMount } from "svelte";
   import "../../lib/page.css";
+  import EmptyState from "../../lib/components/EmptyState.svelte";
+  import PageHeader from "../../lib/components/PageHeader.svelte";
+  import Skeleton from "../../lib/components/Skeleton.svelte";
   import Icon from "../../lib/components/Icon.svelte";
   import StatCard from "../../lib/components/StatCard.svelte";
   import { fetchRadar } from "../../lib/api.js";
@@ -49,37 +52,25 @@
 
 <svelte:head><title>Radar — YurRouter</title></svelte:head>
 
-<header class="yr-page-head">
-  <div>
-    <h1 class="yr-title">Radar</h1>
-    <p class="yr-lede">
-      Katalog penemuan dari data lokal — combo, model gratis terbaik, penawaran free pool, dan
-      langkah penyiapan.
-      {#if data?.checkedAt}Diperbarui {fmtTime(data.checkedAt)}, tanpa feed eksternal.{/if}
-    </p>
-  </div>
-  <div class="yr-head-actions">
+<PageHeader title="Radar" accent="scan" icon="radar" eyebrow="Penemuan">
+  {#snippet lede()}Katalog penemuan dari data lokal — combo, model gratis terbaik, penawaran free pool, dan langkah penyiapan. {#if data?.checkedAt}Diperbarui {fmtTime(data.checkedAt)}, tanpa feed eksternal.{/if}{/snippet}
+  {#snippet actions()}
     <button type="button" class="yr-btn ghost yr-transition" disabled={loading} onclick={load}>
       <Icon name="refresh" size={15} /> Muat ulang
     </button>
-  </div>
-</header>
+  {/snippet}
+</PageHeader>
 
 {#if loading && !data}
-  <div class="yr-skeleton" aria-label="Memuat radar">
-    <div class="yr-skeleton-line wide"></div>
-    <div class="yr-skeleton-line"></div>
-    <div class="yr-skeleton-line narrow"></div>
-  </div>
+  <Skeleton label="Memuat radar" />
 {:else if error && !data}
-  <div class="yr-empty">
-    <p class="yr-empty-title">{error}</p>
+  <EmptyState title={error} tone="error" icon="warning" accent="scan">
     {#if errorStatus === 401}
       <a class="yr-btn primary yr-transition" href="/login">Masuk lagi</a>
     {:else}
       <button type="button" class="yr-btn primary yr-transition" onclick={load}>Coba lagi</button>
     {/if}
-  </div>
+  </EmptyState>
 {:else}
   {#if error}
     <div class="yr-notice error" role="alert">

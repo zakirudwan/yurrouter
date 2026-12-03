@@ -3,8 +3,12 @@
 import { useState, useEffect, useRef } from "react";
 import PropTypes from "prop-types";
 import { useTheme } from "@/shared/hooks/useTheme";
-import ChangelogModal from "./ChangelogModal";
-import { ConfirmModal } from "./Modal";
+import dynamic from "next/dynamic";
+
+// Perf: kedua modal hanya muncul setelah klik menu — load malas,
+// jangan ikut bundle awal layout.
+const ChangelogModal = dynamic(() => import("./ChangelogModal"), { ssr: false });
+const ConfirmModal = dynamic(() => import("./Modal").then((m) => m.ConfirmModal), { ssr: false });
 
 function MenuItem({ icon, label, onClick, trailing, danger }) {
   return (
@@ -105,7 +109,8 @@ export default function HeaderMenu({ onLogout }) {
         )}
       </div>
 
-      <ChangelogModal isOpen={changelogOpen} onClose={() => setChangelogOpen(false)} />
+      {changelogOpen && <ChangelogModal isOpen={changelogOpen} onClose={() => setChangelogOpen(false)} />}
+      {shutdownOpen && (
       <ConfirmModal
         isOpen={shutdownOpen}
         onClose={() => setShutdownOpen(false)}
@@ -117,6 +122,7 @@ export default function HeaderMenu({ onLogout }) {
         variant="danger"
         loading={isShuttingDown}
       />
+      )}
     </>
   );
 }

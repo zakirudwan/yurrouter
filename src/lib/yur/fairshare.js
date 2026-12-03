@@ -14,8 +14,15 @@
 // Fase 4 lewat chatPipeline.js (per API key, default shadow).
 // Modul server-only (node:crypto).
 
-import { createHash } from "node:crypto";
 import { isEnabled } from "./featureFlags.js";
+import {
+  sha256Hex,
+  fairshareWindowSum,
+  fairshareAddSlot,
+  fairshareCheckCore,
+  fairshareOrderByShare,
+  fairshareSnapshotOrder,
+} from "./native.js";
 
 export const FAIRSHARE_FLAG = "fairshare";
 
@@ -37,7 +44,8 @@ export const FAIRSHARE_DEFAULTS = Object.freeze({
 });
 
 function hashKey(clientKey) {
-  return createHash("sha256").update(String(clientKey)).digest("hex");
+  // Hash unit Rust R2 (native.js); fallback JS identik.
+  return sha256Hex(String(clientKey));
 }
 
 /**
@@ -60,7 +68,6 @@ export function createFairShare(opts = {}) {
 
   // hash -> { slots: [{epoch, tokens}], touchedAt } ; urutan Map = LRU sentuh
   const store = new Map();
-  const epochOf = (t) => Math.floor(t / bucketMs);
 
   function ledgerFor(hash, t) {
     let l = store.get(hash);
@@ -79,27 +86,34 @@ export function createFairShare(opts = {}) {
   }
 
   function windowSum(l, t) {
-    const cur = epochOf(t);
-    let total = 0;
-    for (const slot of l.slots) {
-      if (slot.epoch > cur - bucketCount && slot.epoch <= cur) total += slot.tokens;
-    }
-    return total;
+    // Inti Rust R5 (native.js); fallback JS identik.
+    return fairshareWindowSum(
+      l.slots.map((slot) => slot.epoch),
+      l.slots.map((slot) => slot.tokens),
+      t,
+      bucketMs,
+      bucketCount,
+    );
   }
 
   function add(clientKey, tokens) {
     if (!enabled() || !clientKey || !(tokens > 0)) return 0;
     const t = now();
     const l = ledgerFor(hashKey(clientKey), t);
-    const epoch = epochOf(t);
-    const slot = l.slots[((epoch % bucketCount) + bucketCount) % bucketCount];
-    if (slot.epoch !== epoch) {
-      slot.epoch = epoch;
-      slot.tokens = 0;
-    }
-    slot.tokens += tokens;
+    // Inti kredit Rust R5 (native.js); fallback JS identik.
+    const result = fairshareAddSlot(
+      l.slots.map((slot) => slot.epoch),
+      l.slots.map((slot) => slot.tokens),
+      t,
+      bucketMs,
+      bucketCount,
+      tokens,
+    );
+    const slot = l.slots[result.slotIndex];
+    slot.epoch = result.slotEpoch;
+    slot.tokens = result.slotTokens;
     l.touchedAt = t;
-    return windowSum(l, t);
+    return result.windowSum;
   }
 
   function share(clientKey) {
@@ -115,16 +129,8 @@ export function createFairShare(opts = {}) {
    */
   function check(clientKey, { estimatedTokens = 0, limit = defaultLimit } = {}) {
     const current = share(clientKey);
-    if (!enabled() || !Number.isFinite(limit) || limit <= 0) {
-      return { allowed: true, share: current, limit: null, remaining: null };
-    }
-    const remaining = Math.max(0, limit - current);
-    return {
-      allowed: current + Math.max(0, estimatedTokens || 0) <= limit,
-      share: current,
-      limit,
-      remaining,
-    };
+    // Keputusan Rust R5 (native.js); fallback JS identik.
+    return fairshareCheckCore(enabled(), current, estimatedTokens, limit);
   }
 
   /** Cek + kredit sekaligus bila diizinkan. */
@@ -137,19 +143,19 @@ export function createFairShare(opts = {}) {
   /** Urutkan client-key dari share terkecil (paling sedikit dilayani). */
   function orderByShare(clientKeys) {
     const list = Array.isArray(clientKeys) ? [...clientKeys] : [];
-    return list
-      .map((key, i) => ({ key, i, s: share(key) }))
-      .sort((a, b) => a.s - b.s || a.i - b.i)
-      .map((x) => x.key);
+    // Urutan Rust R5 (native.js); fallback JS identik.
+    const shares = list.map((key) => share(key));
+    return fairshareOrderByShare(shares).map((i) => list[i]);
   }
 
   /** Snapshot share per kunci (keyRef = 8 hex pertama hash, bukan kunci). */
   function snapshot() {
     const t = now();
-    return [...store.entries()]
+    const rows = [...store.entries()]
       .map(([hash, l]) => ({ keyRef: hash.slice(0, 8), share: windowSum(l, t) }))
-      .filter((x) => x.share > 0)
-      .sort((a, b) => b.share - a.share);
+      .filter((x) => x.share > 0);
+    // Urutan Rust R5 (native.js); fallback JS identik.
+    return fairshareSnapshotOrder(rows.map((x) => x.share)).map((i) => rows[i]);
   }
 
   return {

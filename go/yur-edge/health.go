@@ -331,6 +331,10 @@ type statuszResponse struct {
 	Upstream       healthSnapshot   `json:"upstream"`
 	CircuitBreaker breakerSnapshot  `json:"circuitBreaker"`
 	Requests       requestsSnapshot `json:"requests"`
+	// Omitempty: hanya muncul bila fiturnya aktif, supaya
+	// konsumen statusz lama tidak melihat field kosong baru.
+	AssetCache *cacheSnapshot   `json:"assetCache,omitempty"`
+	LogRing    *logRingSnapshot `json:"logRing,omitempty"`
 }
 
 type requestsSnapshot struct {
@@ -361,6 +365,8 @@ func (e *edge) handleStatusz(w http.ResponseWriter, r *http.Request) {
 		Upstream:       up,
 		CircuitBreaker: e.breaker.snapshot(),
 		Requests:       requestsSnapshot{Total: total, ByClass: byClass},
+		AssetCache:     e.cache.snapshot(),
+		LogRing:        e.logRing.snapshot(),
 	})
 }
 

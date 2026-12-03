@@ -7,6 +7,7 @@
   // Modal legacy menjadi panel inline supaya nyaman di HP.
   import { onMount } from "svelte";
   import "../../lib/page.css";
+  import Skeleton from "../../lib/components/Skeleton.svelte";
   import Icon from "../../lib/components/Icon.svelte";
   import ConfirmDialog from "../../lib/components/ConfirmDialog.svelte";
   import { fmtTime } from "../../lib/format.js";
@@ -662,11 +663,7 @@
 {/if}
 
 {#if loading}
-  <div class="yr-skeleton" aria-label="Memuat proxy pools">
-    <div class="yr-skeleton-line wide"></div>
-    <div class="yr-skeleton-line"></div>
-    <div class="yr-skeleton-line narrow"></div>
-  </div>
+  <Skeleton label="Memuat proxy pools" />
 {:else if error && pools.length === 0 && errorStatus === 401}
   <div class="yr-empty">
     <p class="yr-empty-title">{error}</p>

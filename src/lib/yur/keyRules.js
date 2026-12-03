@@ -30,8 +30,12 @@
 // (default MATI): bila mati, hanya allow-list lama + fallback config yang
 // berlaku; bila menyala, aturan efektif di bawah yang ditegakkan.
 
-import { createHash } from "node:crypto";
 import { getKeyTemplateByName } from "@/lib/db/repos/keyTemplatesRepo.js";
+import {
+  sha256Hex,
+  validateRoutingRules as nativeValidateRoutingRules,
+  mergeKeyRules as nativeMergeKeyRules,
+} from "./native.js";
 import { findApiKeyByHash } from "@/lib/db/repos/apiKeysRepo.js";
 import { getRoutingConfig } from "./routingConfig.js";
 
@@ -40,68 +44,14 @@ export const KEY_RULE_TIERS = ["light", "medium", "heavy"];
 /** Hash 16-karakter key mentah (sama dengan hashApiKey di smartRouting.js). */
 export function hashRawKey(apiKey) {
   if (!apiKey) return "local";
-  return createHash("sha256").update(String(apiKey)).digest("hex").slice(0, 16);
+  // Hash unit Rust R2 (native.js); fallback JS identik.
+  return sha256Hex(String(apiKey)).slice(0, 16);
 }
 
 /** Validasi skema aturan v1. @returns {{ok, value?, error?}} */
 export function validateRoutingRules(input) {
-  if (input === null || input === undefined) return { ok: true, value: null };
-  if (typeof input !== "object" || Array.isArray(input)) {
-    return { ok: false, error: "aturan routing harus berupa objek" };
-  }
-  const out = {};
-  for (const field of ["allowCombos", "allowModels"]) {
-    const v = input[field];
-    if (v === undefined || v === null) continue;
-    if (!Array.isArray(v) || v.some((e) => typeof e !== "string" || !e.trim())) {
-      return { ok: false, error: `${field} harus berupa daftar string` };
-    }
-    out[field] = [...new Set(v.map((e) => e.trim()))];
-  }
-  if (input.allowTiers !== undefined && input.allowTiers !== null) {
-    if (!Array.isArray(input.allowTiers) || input.allowTiers.some((t) => !KEY_RULE_TIERS.includes(t))) {
-      return { ok: false, error: "allowTiers hanya boleh berisi light/medium/heavy" };
-    }
-    out.allowTiers = [...new Set(input.allowTiers)];
-  }
-  if (input.maxPower !== undefined && input.maxPower !== null) {
-    const p = Number(input.maxPower);
-    if (!Number.isFinite(p) || p < 1 || p > 10) {
-      return { ok: false, error: "maxPower harus 1-10" };
-    }
-    out.maxPower = Math.floor(p);
-  }
-  if (input.defaultTier !== undefined && input.defaultTier !== null) {
-    if (!KEY_RULE_TIERS.includes(input.defaultTier)) {
-      return { ok: false, error: "defaultTier harus light/medium/heavy" };
-    }
-    out.defaultTier = input.defaultTier;
-  }
-  // Fase F (item 34): mode kompresi konteks per key ("off" = mati walau
-  // global menyala; null/absen = ikut global).
-  if (input.contextCompression !== undefined && input.contextCompression !== null) {
-    if (!["off", "lite", "dedup", "trim"].includes(input.contextCompression)) {
-      return { ok: false, error: "contextCompression harus off/lite/dedup/trim" };
-    }
-    out.contextCompression = input.contextCompression;
-  }
-  // Fase F (item 32): skenario chaos per key (null/absen = tidak aktif;
-  // "off" = mati). Validasi nilai saja — penegakan (master switch
-  // global + precedence combo>key) ada di resolveChaos (chaos.js).
-  if (input.chaosMode !== undefined && input.chaosMode !== null) {
-    if (!["off", "timeout", "error-500", "slow", "garbage"].includes(input.chaosMode)) {
-      return { ok: false, error: "chaosMode harus off/timeout/error-500/slow/garbage" };
-    }
-    out.chaosMode = input.chaosMode;
-  }
-  return { ok: true, value: Object.keys(out).length ? out : null };
-}
-
-function intersectLists(a, b) {
-  if (!a) return b ? [...b] : undefined;
-  if (!b) return [...a];
-  const setB = new Set(b.map((e) => String(e).toLowerCase()));
-  return a.filter((e) => setB.has(String(e).toLowerCase()));
+  // Unit Rust R5 (native.js); fallback JS identik.
+  return nativeValidateRoutingRules(input);
 }
 
 /**
@@ -109,30 +59,8 @@ function intersectLists(a, b) {
  * maxPower, key menang untuk defaultTier). null bila keduanya kosong.
  */
 export function mergeKeyRules(templateRules, keyRules) {
-  const t = templateRules || null;
-  const k = keyRules || null;
-  if (!t && !k) return null;
-  const out = {};
-  const combos = intersectLists(t?.allowCombos, k?.allowCombos);
-  if (combos) out.allowCombos = combos;
-  const models = intersectLists(t?.allowModels, k?.allowModels);
-  if (models) out.allowModels = models;
-  const tiers = intersectLists(t?.allowTiers, k?.allowTiers);
-  if (tiers) out.allowTiers = tiers;
-  const powers = [t?.maxPower, k?.maxPower].filter((p) => typeof p === "number");
-  if (powers.length) out.maxPower = Math.min(...powers);
-  out.defaultTier = k?.defaultTier ?? t?.defaultTier ?? undefined;
-  if (out.defaultTier === undefined) delete out.defaultTier;
-  // Fase F (item 34): kompresi bukan irisan — key menang bila disetel,
-  // bila tidak templat yang berlaku.
-  out.contextCompression = k?.contextCompression ?? t?.contextCompression ?? undefined;
-  if (out.contextCompression === undefined) delete out.contextCompression;
-  // Fase F (item 32): chaosMode juga bukan irisan — key menang bila
-  // disetel, bila tidak templat yang berlaku (precedence combo>key
-  // baru diputuskan di resolveChaos, di atas level ini).
-  out.chaosMode = k?.chaosMode ?? t?.chaosMode ?? undefined;
-  if (out.chaosMode === undefined) delete out.chaosMode;
-  return Object.keys(out).length ? out : null;
+  // Unit Rust R5 (native.js); fallback JS identik.
+  return nativeMergeKeyRules(templateRules, keyRules);
 }
 
 /**

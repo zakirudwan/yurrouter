@@ -5,6 +5,10 @@
   // adalah satu URL raw GitHub yang disalin lalu ditempel ke AI agent.
   // Deskripsi diterjemahkan di sini; nama/endpoint/URL dari konstanta.
   import "../../lib/page.css";
+  import { toast } from "../../lib/toast.js";
+  import EmptyState from "../../lib/components/EmptyState.svelte";
+  import FilterBar from "../../lib/components/FilterBar.svelte";
+  import PageHeader from "../../lib/components/PageHeader.svelte";
   import Icon from "../../lib/components/Icon.svelte";
   import {
     SKILLS,
@@ -54,26 +58,27 @@
     try {
       await navigator.clipboard.writeText(text);
       copiedId = id;
+      toast("Tautan skill tersalin.");
       setTimeout(() => {
         if (copiedId === id) copiedId = null;
       }, 2000);
     } catch {
       copyError = "Gagal menyalin — salin manual dari teks tautannya.";
+      toast(copyError, { tone: "bad" });
     }
   }
 </script>
 
 <svelte:head><title>Skills — YurRouter</title></svelte:head>
 
-<header class="yr-page-head">
-  <div>
-    <h1 class="yr-title">Skills</h1>
-    <p class="yr-lede">
-      Tiap skill adalah satu tautan yang ditempel ke AI agent supaya ia tahu cara memakai
-      kemampuan YurRouter. Mulai dari skill entry, sisanya mengikuti.
-    </p>
-  </div>
-</header>
+<PageHeader
+  title="Skills"
+  lede="Tiap skill adalah satu tautan yang ditempel ke AI agent supaya ia tahu cara memakai kemampuan YurRouter. Mulai dari skill entry, sisanya mengikuti."
+  accent="skills"
+  icon="extension"
+  eyebrow="Utilitas"
+>
+</PageHeader>
 
 <section class="yr-panel" aria-label="Tempel ke AI">
   <div class="yr-panel-head">
@@ -96,23 +101,30 @@
   {#if copyError}
     <p class="yr-panel-desc" role="alert">{copyError}</p>
   {/if}
-  <div class="yr-form-grid">
-    <div class="yr-field">
-      <label for="skill-search">Cari skill</label>
-      <div class="yr-search">
-        <Icon name="search" size={16} />
-        <input id="skill-search" type="search" placeholder="mis. chat, tts, /v1/search…" bind:value={query} />
-      </div>
-    </div>
-  </div>
+  <FilterBar
+    class="skill-filter"
+    bind:value={query}
+    placeholder="Cari skill — mis. chat, tts, /v1/search…"
+    label="Cari skill"
+    accent="skills"
+    count={filtered.length}
+    total={SKILLS.length}
+  />
 </section>
 
 <section aria-label="Daftar skill">
   {#if filtered.length === 0}
-    <div class="yr-empty">
-      <p class="yr-empty-title">Tidak ada skill yang cocok</p>
-      <p>Coba kata kunci lain, atau kosongkan pencarian untuk melihat semua skill.</p>
-    </div>
+    <EmptyState
+      title="Tidak ada skill yang cocok"
+      desc="Coba kata kunci lain, atau kosongkan pencarian untuk melihat semua skill."
+      icon="search_off"
+      accent="skills"
+      compact
+    >
+      <button type="button" class="yr-btn ghost yr-transition" onclick={() => (query = "")}>
+        Kosongkan pencarian
+      </button>
+    </EmptyState>
   {:else}
     <ul class="yr-list" style="margin-top:0">
       {#each filtered as skill (skill.id)}
@@ -171,6 +183,9 @@
 </section>
 
 <style>
+  :global(.skill-filter) {
+    margin-top: 14px;
+  }
   .prompt-row {
     display: flex;
     align-items: center;

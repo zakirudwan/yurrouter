@@ -8,6 +8,7 @@
   // tersimpan, sama seperti legacy di locale non-zh).
   import { onMount } from "svelte";
   import "../../lib/page.css";
+  import Skeleton from "../../lib/components/Skeleton.svelte";
   import Icon from "../../lib/components/Icon.svelte";
   import ConfirmDialog from "../../lib/components/ConfirmDialog.svelte";
   import {
@@ -408,11 +409,7 @@
 </header>
 
 {#if loading}
-  <div class="yr-skeleton" aria-label="Memuat Token Saver">
-    <div class="yr-skeleton-line wide"></div>
-    <div class="yr-skeleton-line"></div>
-    <div class="yr-skeleton-line narrow"></div>
-  </div>
+  <Skeleton label="Memuat Token Saver" />
 {:else if errorStatus === 401}
   <div class="yr-empty">
     <p class="yr-empty-title">{error}</p>

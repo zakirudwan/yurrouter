@@ -5,6 +5,9 @@
   // OAuth, impor, dan node compatible baru masih di dashboard lama.
   import { onMount } from "svelte";
   import "../../lib/page.css";
+  import FilterBar from "../../lib/components/FilterBar.svelte";
+  import PageHeader from "../../lib/components/PageHeader.svelte";
+  import Skeleton from "../../lib/components/Skeleton.svelte";
   import Icon from "../../lib/components/Icon.svelte";
   import EmptyState from "../../lib/components/EmptyState.svelte";
   import StatusPill from "../../lib/components/StatusPill.svelte";
@@ -51,30 +54,25 @@
 
 <svelte:head><title>Penyedia — YurRouter</title></svelte:head>
 
-<header class="yr-page-head">
-  <div>
-    <h1 class="yr-title">Penyedia</h1>
-    <p class="yr-lede">
-      Provider yang bisa di-routing YurRouter. Buka satu provider untuk melihat koneksinya
-      dan menambah kunci API.
-    </p>
-  </div>
-  <div class="yr-head-actions">
+<PageHeader
+  title="Penyedia"
+  lede="Provider yang bisa di-routing YurRouter. Buka satu provider untuk melihat koneksinya dan menambah kunci API."
+  accent="providers"
+  icon="dns"
+  eyebrow="Inti"
+>
+  {#snippet actions()}
     <button type="button" class="yr-btn ghost yr-transition" disabled={loading} onclick={load}>
       <Icon name="refresh" size={15} /> Muat ulang
     </button>
     <a class="yr-btn ghost yr-transition" href="/dashboard/providers">OAuth &amp; impor di dashboard lama</a>
-  </div>
-</header>
+  {/snippet}
+</PageHeader>
 
 {#if loading && catalog.length === 0}
-  <div class="yr-skeleton" aria-label="Memuat provider">
-    <div class="yr-skeleton-line wide"></div>
-    <div class="yr-skeleton-line"></div>
-    <div class="yr-skeleton-line narrow"></div>
-  </div>
+  <Skeleton label="Memuat provider" variant="cards" count={4} />
 {:else if error && catalog.length === 0}
-  <EmptyState title={error} tone="error" icon="warning">
+  <EmptyState title={error} tone="error" icon="warning" accent="providers">
     {#if errorStatus === 401}
       <a class="yr-btn primary yr-transition" href="/login">Masuk lagi</a>
     {:else}
@@ -96,11 +94,15 @@
       <StatCard value={summary.error} label="koneksi error" tone={summary.error > 0 ? "bad" : ""} />
       <StatCard value={summary.catalogTotal} label="penyedia di katalog" />
     </div>
-    <div class="yr-form-grid">
-      <div class="yr-search">
-        <Icon name="search" size={16} />
-        <input type="search" placeholder="Cari provider" aria-label="Cari provider" bind:value={query} />
-      </div>
+    <FilterBar
+      class="provider-filter"
+      bind:value={query}
+      placeholder="Cari provider"
+      label="Cari provider"
+      accent="providers"
+      count={visibleCount}
+      total={entries.length}
+    >
       <div class="yr-modes" role="group" aria-label="Filter provider">
         <button
           type="button"
@@ -121,12 +123,15 @@
           Terhubung saja
         </button>
       </div>
-    </div>
+    </FilterBar>
   </section>
 
   {#if visibleCount === 0}
     <EmptyState
       title="Tidak ada provider yang cocok"
+      icon="search_off"
+      accent="providers"
+      compact
       desc={query
         ? `Tidak ada hasil untuk “${query}”. Coba kata lain atau matikan filter terhubung.`
         : "Belum ada provider terhubung. Matikan filter untuk melihat katalognya."}
@@ -184,6 +189,9 @@
 {/if}
 
 <style>
+  :global(.provider-filter) {
+    margin-top: 14px;
+  }
   .provider-grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr));

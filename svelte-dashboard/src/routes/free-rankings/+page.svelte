@@ -4,6 +4,8 @@
   // gratis; model berverdict palsu tidak diranking.
   import { onMount } from "svelte";
   import "../../lib/page.css";
+  import FilterBar from "../../lib/components/FilterBar.svelte";
+  import Skeleton from "../../lib/components/Skeleton.svelte";
   import Icon from "../../lib/components/Icon.svelte";
   import { fetchFreeRankings } from "../../lib/api.js";
   import { fmtLatency, fmtPct, fmtScore, fmtTime } from "../../lib/format.js";
@@ -90,11 +92,7 @@
 </header>
 
 {#if loading && !data}
-  <div class="yr-skeleton" aria-label="Memuat peringkat">
-    <div class="yr-skeleton-line wide"></div>
-    <div class="yr-skeleton-line"></div>
-    <div class="yr-skeleton-line narrow"></div>
-  </div>
+  <Skeleton label="Memuat peringkat" />
 {:else if error && !data}
   <div class="yr-empty">
     <p class="yr-empty-title">{error}</p>
@@ -150,11 +148,15 @@
         </div>
       </div>
       <div class="yr-field">
-        <label for="rank-search">Cari model</label>
-        <div class="yr-search">
-          <Icon name="search" size={16} />
-          <input id="rank-search" type="search" placeholder="mis. antigravity/gemini…" bind:value={query} />
-        </div>
+        <span class="yr-label">Cari model</span>
+        <FilterBar
+          bind:value={query}
+          placeholder="mis. antigravity/gemini…"
+          label="Cari model"
+          accent="quota"
+          count={filtered.length}
+          total={data?.rankings?.length ?? filtered.length}
+        />
       </div>
     </div>
   </section>
