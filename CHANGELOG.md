@@ -1,3 +1,7 @@
+# v1.6.2 (2026-12-04)
+
+- Rilis kode pasca-1.6.1: provider free di semua tempat, Rust R6 lewat 5%, Go edge, Svelte/CSS, subset font ikon, audit versi/docs.
+
 # v1.6.1 (2026-12-03)
 
 - Fix restart router balapan supervisor CLI, layout ikon Bahasa/Routing, centang tes model TTL 8 detik, persona inline model/provider/combo.
