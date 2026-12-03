@@ -341,15 +341,32 @@ jobs:
           docker logs "$container" || true
           exit 1
 
+      # Docker Hub is optional: without both secrets the GHCR publish above
+      # still stands, so skip Docker Hub with a warning instead of failing
+      # the whole release ("Username and password required").
+      - name: Check Docker Hub credentials
+        id: dockerhub
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          if [[ -n "$DOCKERHUB_USERNAME" && -n "$DOCKERHUB_TOKEN" ]]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::DOCKERHUB_USERNAME/DOCKERHUB_TOKEN secrets are not set; skipping Docker Hub publish. GHCR image is still published."
+            echo "- Docker Hub: skipped (DOCKERHUB_USERNAME/DOCKERHUB_TOKEN secrets not set)" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Log in to Docker Hub
-        if: needs.prepare.outputs.publish_dockerhub == 'true'
+        if: needs.prepare.outputs.publish_dockerhub == 'true' && steps.dockerhub.outputs.configured == 'true'
         uses: docker/login-action@v3
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Publish version image to Docker Hub
-        if: needs.prepare.outputs.publish_dockerhub == 'true'
+        if: needs.prepare.outputs.publish_dockerhub == 'true' && steps.dockerhub.outputs.configured == 'true'
         env:
           DOCKERHUB_IMAGE: ${{ env.DOCKERHUB_IMAGE }}
           GHCR_IMAGE: ${{ env.GHCR_IMAGE }}
@@ -389,7 +406,7 @@ jobs:
         env:
           DOCKERHUB_IMAGE: ${{ env.DOCKERHUB_IMAGE }}
           GHCR_IMAGE: ${{ env.GHCR_IMAGE }}
-          PUBLISH_DOCKERHUB: ${{ needs.prepare.outputs.publish_dockerhub }}
+          PUBLISH_DOCKERHUB: ${{ needs.prepare.outputs.publish_dockerhub == 'true' && steps.dockerhub.outputs.configured == 'true' }}
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           set -euo pipefail
