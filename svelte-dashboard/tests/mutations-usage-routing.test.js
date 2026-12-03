@@ -106,9 +106,9 @@ test("routing: baris konfigurasi, hitungan tangga, urutan power, ringkasan keput
 
 test("nav: Usage + Routing + Providers pindah ke v2", () => {
   const all = NAV.flatMap((g) => g.items);
-  const usage = all.find((i) => i.label === "Usage");
+  const usage = all.find((i) => i.label === "Penggunaan");
   const routing = all.find((i) => i.label === "Routing");
-  const providers = all.find((i) => i.label === "Providers");
+  const providers = all.find((i) => i.label === "Penyedia");
   assert.equal(usage.href, "/v2/usage/");
   assert.equal(usage.badge, "v2");
   assert.equal(routing.href, "/v2/routing/");

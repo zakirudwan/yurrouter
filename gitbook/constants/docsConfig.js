@@ -207,7 +207,7 @@ export function getNavigation(lang) {
 // Static config (logo, urls, default English nav for backward compatibility).
 export const DOCS_CONFIG = {
   title: "YurRouter Documentation",
-  description: "YurRouter 1.5.0 — Smart AI model router - Maximize subscriptions, minimize costs",
+  description: "YurRouter 1.6.1 — Smart AI model router - Maximize subscriptions, minimize costs",
   logo: "YurRouter",
   appUrl: "https://zakirudwan.github.io/yurrouter",
   githubUrl: "https://github.com/zakirudwan/yurrouter",

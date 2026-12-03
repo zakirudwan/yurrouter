@@ -1,3 +1,16 @@
+# v1.6.1 (2026-12-03)
+
+- Fix restart router balapan supervisor CLI, layout ikon Bahasa/Routing, centang tes model TTL 8 detik, persona inline model/provider/combo.
+- Provider free no-auth muncul di semua tempat, Rust R3-R6 lewat 5% bahasa repo, Go edge, Svelte komponen, subset font ikon.
+
+# v1.6.0 (2026-12-03)
+
+- Persona per model/provider/combo, terjemahan Indonesia menyeluruh, konsolidasi duplikat, docs preview interaktif + penjelasan per menu.
+
+# v1.5.0 (2026-12-03)
+
+- PXPIPE aktif, tombol restart router, prompt update CLI.
+
 # v1.4.3 (2026-12-03)
 
 - Fix menu Harga/Pricing keluar dari sidebar: halaman dipindah ke grup rute (dashboard) supaya dapat layout dashboard; rollback legacy /v2/pricing menunjuk /dashboard/settings/pricing.

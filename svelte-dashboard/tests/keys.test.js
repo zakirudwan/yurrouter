@@ -56,14 +56,14 @@ test("ringkasan akses + baris routing", () => {
 
 test("nav dari sumber tunggal: Utilitas di atas System, endpoint ke v2", () => {
   assert.deepEqual(NAV.map((g) => g.id), ["core", "utilitas", "system"]);
-  const endpoint = NAV[0].items.find((i) => i.label === "Endpoint & Key");
+  const endpoint = NAV[0].items.find((i) => i.label === "Endpoint & Kunci");
   assert.equal(endpoint.href, "/v2/endpoint/");
   assert.equal(endpoint.badge, "v2");
-  const providers = NAV[0].items.find((i) => i.label === "Providers");
+  const providers = NAV[0].items.find((i) => i.label === "Penyedia");
   assert.equal(providers.href, "/v2/providers/");
   assert.equal(providers.badge, "v2");
   assert.equal(isActive(endpoint, "/v2/endpoint/"), true);
-  // API Keys sub-halaman Endpoint & Key tetap menyalakan menu itu.
+  // API Keys sub-halaman Endpoint & Kunci tetap menyalakan menu itu.
   assert.equal(isActive(endpoint, "/v2/api-keys/"), true);
   assert.equal(isActive(providers, "/v2/providers/detail/"), true);
   assert.equal(isActive(endpoint, "/v2/"), false);
@@ -74,7 +74,7 @@ test("nav dari sumber tunggal: Utilitas di atas System, endpoint ke v2", () => {
     ["Peringkat Gratis", "/v2/free-rankings/"],
     ["Log Keamanan", "/v2/security-log/"],
     // Settings legacy = /dashboard/profile, jadi v2-nya halaman profile.
-    ["Settings", "/v2/profile/"],
+    ["Pengaturan", "/v2/profile/"],
   ]) {
     const item = all.find((i) => i.label === label);
     assert.equal(item?.href, href, label);
