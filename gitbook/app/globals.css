@@ -18,7 +18,7 @@
 }
 * { box-sizing: border-box; }
 body {
-  font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  font-family: var(--font-inter), 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   margin: 0; padding: 0;
@@ -48,7 +48,7 @@ html { scroll-behavior: smooth; scroll-padding-top: 5.5rem; }
   margin: 1.25rem 0;
 }
 .markdown-content pre code { color: inherit; background: transparent; padding: 0; }
-.markdown-content code, .yrp-shell code { font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; font-size: .875rem; line-height: 1.6; }
+.markdown-content code { font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; font-size: .875rem; line-height: 1.6; }
 .markdown-content :not(pre) > code {
   background: var(--docs-blue-soft);
   color: #1D46AD;
@@ -198,17 +198,23 @@ html { scroll-behavior: smooth; scroll-padding-top: 5.5rem; }
   --shadow-focus: 0 0 0 3px rgba(47,107,255,.25);
 }
 
-.yrp-wrap { max-width: 1440px; margin: 0 auto; padding: 10px; }
+.yrp-wrap { max-width: 1440px; margin: 0 auto; padding: 8px 6px; }
 @media (min-width: 640px) { .yrp-wrap { padding: 16px; } }
 .yrp-banner {
-  display: flex; gap: 14px; align-items: flex-start; justify-content: space-between;
-  flex-wrap: wrap; background: #EFF4FF; border: 1px solid #DCE6FF; border-radius: 14px;
-  padding: 12px 16px; color: #374151; font-size: 14px; line-height: 1.6; margin-bottom: 14px;
+  display: flex; gap: 8px; align-items: center; justify-content: space-between;
+  background: #EFF4FF; border: 1px solid #DCE6FF; border-radius: 12px;
+  padding: 8px 10px; color: #374151; font-size: 12.5px; line-height: 1.45; margin-bottom: 8px;
 }
-.yrp-banner p { margin: 0; flex: 1; min-width: min(320px, 100%); }
+.yrp-banner p { margin: 0; flex: 1; min-width: 0; }
 .yrp-reset-btn {
-  flex-shrink: 0; padding: 8px 14px; border-radius: 10px; border: 1px solid #B9CCFF;
-  background: #fff; color: #2F6BFF; font: inherit; font-size: 13px; font-weight: 650; cursor: pointer;
+  flex-shrink: 0; padding: 5px 10px; border-radius: 8px; border: 1px solid #B9CCFF;
+  background: #fff; color: #2F6BFF; font: inherit; font-size: 12px; font-weight: 650; cursor: pointer;
+}
+@media (min-width: 640px) {
+  .yrp-banner { gap: 14px; align-items: flex-start; flex-wrap: wrap; border-radius: 14px;
+    padding: 12px 16px; font-size: 14px; line-height: 1.6; margin-bottom: 14px; }
+  .yrp-banner p { min-width: min(320px, 100%); }
+  .yrp-reset-btn { padding: 8px 14px; border-radius: 10px; font-size: 13px; }
 }
 .yrp-reset-btn:hover { background: #EFF4FF; }
 
@@ -260,7 +266,7 @@ html { scroll-behavior: smooth; scroll-padding-top: 5.5rem; }
   --color-sweet-peach:#FFB59E; --color-sweet-peach-soft:rgba(255,181,158,.16);
   --color-sweet-butter:#FFD166; --color-sweet-butter-soft:rgba(255,209,102,.16);
   color-scheme: light;
-  font-family: Inter, -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", system-ui, 'Segoe UI', Roboto, sans-serif;
+  font-family: var(--font-inter), Inter, -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", system-ui, 'Segoe UI', Roboto, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
@@ -368,4 +374,4 @@ html { scroll-behavior: smooth; scroll-padding-top: 5.5rem; }
 .yrp-explain h3 { margin: 4px 0 6px; font-size: 18px; color: #111827; }
 .yrp-explain p:last-child { margin: 0; color: #374151; line-height: 1.7; }
 
-.yrp-shell code { background: var(--yrp-surface-2); color: inherit; border: 0; padding: 1px 5px; border-radius: 5px; font-size: .92em; }
+.yrp-shell code { font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; }

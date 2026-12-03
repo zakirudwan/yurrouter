@@ -150,6 +150,11 @@ const CHAOS_OPTIONS = [
   ["slow", "Chaos: Lambat lalu gagal"], ["garbage", "Chaos: Respons rusak"],
 ];
 
+// Skala ikon konsisten di seluruh preview (ukuran efektif, inline style
+// mengalahkan font-size 24px bawaan Material Symbols):
+// 24 judul kartu/header · 20 tombol utama & ikon dalam chip/kartu ·
+// 18 aksi baris (salin/sunting/hapus, filter) · 16 affordance kecil
+// (chevron, pin, expand, tutup) · 14 ikon segmented/xs · 12 badge kapasitas.
 function Icon({ name, size, className = "", fill = false }) {
   return (
     <span
@@ -192,8 +197,8 @@ function Button({ children, variant = "primary", size = "md", icon, disabled, lo
       {...props}
     >
       {loading
-        ? <Icon name="progress_activity" size={size === "xs" ? 14 : 18} className="animate-spin" />
-        : icon ? <Icon name={icon} size={size === "xs" ? 14 : 18} /> : null}
+        ? <Icon name="progress_activity" size={size === "xs" ? 14 : 20} className="animate-spin" />
+        : icon ? <Icon name={icon} size={size === "xs" ? 14 : 20} /> : null}
       {children}
     </button>
   );
@@ -258,7 +263,7 @@ function Input({ label, error, hint, icon, className = "", inputClassName = "", 
           {...props}
         />
       </div>
-      {error && <p className="text-xs text-red-500 flex items-center gap-1"><Icon name="error" size={14} />{error}</p>}
+      {error && <p className="text-xs text-red-500 flex items-center gap-1"><Icon name="error" size={16} />{error}</p>}
       {hint && !error && <p className="text-xs text-text-muted">{hint}</p>}
     </div>
   );
@@ -302,7 +307,7 @@ function CompactSelect({ options = [], value, onChange, placeholder = "Pilih ops
         ref={buttonRef} type="button" title={title} aria-label={ariaLabel}
         aria-haspopup="listbox" aria-expanded={open} disabled={disabled}
         onClick={() => (open ? setOpen(false) : openPanel())}
-        className={`flex h-full w-full min-w-0 items-center justify-between gap-2 rounded-[10px] border border-transparent bg-surface-2 px-3 py-2.5 text-left text-[16px] text-text-main transition-colors sm:text-sm focus:outline-none focus:ring-2 focus:ring-brand-500/30 disabled:cursor-not-allowed disabled:opacity-50 ${selectClassName}`}
+        className={`flex w-full min-w-0 items-center justify-between gap-2 border text-left text-text-main transition-colors focus:outline-none focus:ring-2 focus:ring-brand-500/30 disabled:cursor-not-allowed disabled:opacity-50 ${selectClassName || "rounded-[10px] border-transparent bg-surface-2 px-3 py-2.5 text-[16px] sm:text-sm"}`}
       >
         <span className="min-w-0 flex-1 truncate">
           {selected ? selected.label : placeholder}
@@ -753,7 +758,7 @@ export default function DashboardPreview({ lang = "id" }) {
                   style={active === "media-providers" ? { backgroundColor: "var(--yr-menu-media-soft)" } : undefined}>
                   <SidebarIcon item={MEDIA_ITEM} active={active === "media-providers"} />
                   <span className={`text-[13px] font-medium flex-1 text-left truncate ${compact ? "hidden" : ""}`}>{MEDIA_ITEM[1]}</span>
-                  <span className="material-symbols-outlined text-[14px] transition-transform" style={{ transform: mediaOpen || searching ? "rotate(180deg)" : "rotate(0deg)" }}>expand_more</span>
+                  <span className="material-symbols-outlined transition-transform" style={{ fontSize: 16, transform: mediaOpen || searching ? "rotate(180deg)" : "rotate(0deg)" }}>expand_more</span>
                 </button>
                 {(mediaOpen || searching) && (
                   <div className={compact ? "pl-0" : "pl-4"}>
@@ -800,7 +805,7 @@ export default function DashboardPreview({ lang = "id" }) {
       <div className="flex items-center gap-3 lg:hidden shrink-0">
         <button type="button" onClick={() => setDrawer(true)} aria-label="Buka menu" aria-expanded={drawer}
           className="text-text-main hover:text-primary transition-colors">
-          <Icon name="menu" />
+          <Icon name="menu" size={24} />
         </button>
       </div>
       <div className="flex flex-col min-w-0 flex-1">
@@ -814,7 +819,7 @@ export default function DashboardPreview({ lang = "id" }) {
         ) : (
           <div>
             <div className="flex items-center gap-2">
-              <Icon name={pageInfo[2]} className="text-primary text-xl lg:text-2xl" />
+              <Icon name={pageInfo[2]} size={24} className="text-primary" />
               <h1 className="text-base lg:text-2xl font-semibold tracking-tight truncate text-text-main">{pageInfo[0]}</h1>
             </div>
             <p className="hidden lg:block text-sm text-text-muted truncate">{pageInfo[1]}</p>
@@ -844,7 +849,7 @@ export default function DashboardPreview({ lang = "id" }) {
         <button type="button" onClick={() => { setDark(!dark); say(dark ? "Mode terang" : "Mode gelap", "Tema dashboard terang/gelap."); }}
           aria-label={`Switch to ${dark ? "light" : "dark"} mode`} title={`Switch to ${dark ? "light" : "dark"} mode`}
           className="flex items-center justify-center size-10 rounded-full text-text-muted hover:text-text-main hover:bg-surface-2 transition-colors">
-          <Icon name={dark ? "light_mode" : "dark_mode"} size={22} />
+          <Icon name={dark ? "light_mode" : "dark_mode"} size={20} />
         </button>
         <button type="button" onClick={() => setLangOpen(true)} title="Language"
           className="flex items-center justify-center p-2 rounded-lg text-text-muted hover:text-text-main hover:bg-black/5 dark:hover:bg-white/5 transition-all">
@@ -853,7 +858,7 @@ export default function DashboardPreview({ lang = "id" }) {
         <div className="relative">
           <button type="button" onClick={() => { setMenuOpen(!menuOpen); setBellOpen(false); }} title="Menu" aria-label="Menu" aria-expanded={menuOpen}
             className="flex items-center justify-center p-2 rounded-lg text-text-muted hover:text-text-main hover:bg-black/5 dark:hover:bg-white/5 transition-all">
-            <Icon name="grid_view" />
+            <Icon name="grid_view" size={20} />
           </button>
           {menuOpen && (
             <div className="absolute right-0 top-full mt-2 w-60 bg-surface border border-black/10 dark:border-white/10 rounded-xl shadow-2xl z-50 overflow-hidden py-1">
@@ -877,55 +882,56 @@ export default function DashboardPreview({ lang = "id" }) {
   );
 
   function EndpointPage() {
+    // Urutan/warna/ikon/sub persis SummaryTiles dashboard asli:
+    // mint/dns, pink/radar, lavender/bar_chart, peach/layers, butter/group, biru/key.
     const tiles = [
-      { id: "providers", label: "Providers", icon: "dns", color: "#7ED3A6", value: store.providers.length, sub: `${store.providers.reduce((n, p) => n + p.connections.length, 0)} koneksi (contoh)` },
-      { id: "providers", label: "Model Sehat", icon: "favorite", color: "#FFA8C5", value: modelsAvail.length, sub: "dari katalog contoh" },
-      { id: "usage", label: "Request 24 Jam", icon: "bar_chart", color: "#FFB59E", value: 15, sub: "1.675 token (contoh)" },
-      { id: "combos", label: "Combo", icon: "layers", color: "#B79CED", value: store.combos.length, sub: "strategi fallback" },
-      { id: "free-pool", label: "Free Pool", icon: "group", color: "#6FD3C9", value: 1, sub: "model gratis contoh" },
-      { id: "endpoint", label: "API Key", icon: "vpn_key", color: "#7FA8FF", value: store.keys.length, sub: `${activeKeys} aktif` },
+      { id: "providers", label: "Providers", icon: "dns", color: "#7ED3A6", value: store.providers.length, sub: "terhubung" },
+      { id: "scan", label: "Model Sehat", icon: "radar", color: "#FFA8C5", value: `${modelsAvail.length}/${modelsAvail.length}`, sub: "24 jam terakhir" },
+      { id: "usage", label: "Request 24 Jam", icon: "bar_chart", color: "#C4B5FD", value: 15, sub: "semua model" },
+      { id: "combos", label: "Combo", icon: "layers", color: "#FFB59E", value: store.combos.length, sub: "combo tersimpan" },
+      { id: "free-pool", label: "Free Pool", icon: "group", color: "#FFD166", value: 1, sub: "model aktif" },
+      { id: "endpoint", label: "API Key", icon: "key", color: "#2F6BFF", value: activeKeys, sub: "kunci aktif" },
     ];
     const endpoints = [
       { kind: "Local", url: "http://localhost:20129/v1", desc: "Alamat API YurRouter di mesin ini. Tempel alamat ini sebagai base URL di tool AI kamu." },
     ];
     return (
       <div className="flex flex-col gap-8">
-        <section>
-          <div className="mb-4">
+        <section aria-label="Ringkasan" className="flex flex-col gap-3">
+          <div>
             <h2 className="text-lg font-semibold text-text-main">Ringkasan</h2>
-            <p className="text-sm text-text-muted">Keadaan router kamu sekilas — klik ubin untuk membuka halamannya.</p>
+            <p className="text-sm text-text-muted">Sekilas kondisi router — ketuk ubin untuk membuka halamannya.</p>
           </div>
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 lg:gap-4">
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
             {tiles.map((t) => (
               <button key={t.label} type="button" onClick={() => pick(t.id, t.label)}
-                className="group relative min-w-0 overflow-hidden rounded-2xl border border-border-subtle bg-surface p-4 text-left shadow-[var(--shadow-soft)] transition-all duration-200 hover:-translate-y-0.5 hover:shadow-[var(--shadow-warm)]"
-                style={{ borderTop: `3px solid ${t.color}` }}>
-                <span className="flex items-start justify-between gap-2">
-                  <span className="flex size-9 shrink-0 items-center justify-center rounded-[10px]" style={{ backgroundColor: `${t.color}29`, color: t.color }}>
+                className="group flex min-w-0 flex-col gap-2 overflow-hidden rounded-2xl border border-border-subtle bg-surface p-4 text-left transition-all hover:-translate-y-0.5 hover:shadow-md"
+                style={{ borderTopWidth: 3, borderTopColor: t.color }}>
+                <span className="flex items-center justify-between">
+                  <span className="flex size-9 shrink-0 items-center justify-center rounded-xl" style={{ backgroundColor: `${t.color}29`, color: t.color }}>
                     <Icon name={t.icon} size={20} />
                   </span>
-                  <Icon name="chevron_right" size={18} className="shrink-0 text-text-muted transition-transform group-hover:translate-x-0.5" />
+                  <Icon name="chevron_right" size={16} className="shrink-0 text-text-muted" />
                 </span>
-                <span className="mt-3 block truncate text-2xl font-bold leading-tight text-text-main">{t.value}</span>
-                <span className="block truncate text-sm font-medium text-text-main">{t.label}</span>
-                <span className="block truncate text-xs text-text-muted">{t.sub}</span>
+                <span className="block min-w-0">
+                  <span className="block truncate text-2xl font-bold leading-none text-text-main">{t.value}</span>
+                  <span className="mt-1 block truncate text-sm font-medium text-text-main">{t.label}</span>
+                  <span className="block truncate text-xs text-text-muted">{t.sub}</span>
+                </span>
               </button>
             ))}
           </div>
         </section>
 
         <Card id="api-endpoint">
-          <div className="flex items-center gap-3 mb-4">
-            <div className="p-2 rounded-[10px] bg-bg text-primary"><Icon name="api" size={20} /></div>
-            <div>
-              <h2 className="text-lg font-semibold text-text-main">API Endpoint</h2>
-              <p className="text-sm text-text-muted">Gunakan endpoint ini untuk aplikasi eksternal</p>
-            </div>
-          </div>
-          <div className="flex flex-col gap-3">
+          <h2 className="text-lg font-semibold text-text-main mb-4 flex items-center gap-2">
+            <Icon name="api" size={24} className="text-primary" />
+            API Endpoint
+          </h2>
+          <div className="flex flex-col gap-2">
             {endpoints.map((e) => (
-              <div key={e.kind} className="flex items-center gap-3">
-                <span className="font-mono text-xs font-semibold text-text-muted bg-surface-2 px-2 py-1 rounded w-[88px] text-center shrink-0">{e.kind}</span>
+              <div key={e.kind} className="flex items-center gap-2">
+                <span className="text-xs font-mono px-1.5 py-0.5 rounded shrink-0 min-w-[88px] text-center bg-surface-2 text-text-muted">{e.kind}</span>
                 <div className="flex-1 min-w-0 flex items-center gap-2">
                   <input readOnly value={e.url} aria-label={`Endpoint ${e.kind}`}
                     onClick={() => say(`Endpoint ${e.kind}`, e.desc)}
@@ -938,8 +944,8 @@ export default function DashboardPreview({ lang = "id" }) {
               </div>
             ))}
             {["Tunnel", "Tailscale"].map((kind) => (
-              <div key={kind} className="flex items-center gap-3">
-                <span className="font-mono text-xs font-semibold text-text-muted bg-surface-2 px-2 py-1 rounded w-[88px] text-center shrink-0">{kind}</span>
+              <div key={kind} className="flex items-center gap-2">
+                <span className="text-xs font-mono px-1.5 py-0.5 rounded shrink-0 min-w-[88px] text-center bg-surface-2 text-text-muted">{kind}</span>
                 <div className="flex-1 min-w-0 flex items-center gap-2">
                   <input readOnly value="" placeholder={kind === "Tunnel" ? "Tunnel tidak berjalan (contoh)" : "Tailscale tidak terhubung (contoh)"} aria-label={`Endpoint ${kind}`}
                     onClick={() => say(kind, kind === "Tunnel"
@@ -960,31 +966,31 @@ export default function DashboardPreview({ lang = "id" }) {
 
         <Card id="api-keys">
           <div className="flex flex-col gap-4">
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-              <div className="flex items-center gap-3">
-                <div className="p-2 rounded-[10px] bg-bg text-primary"><Icon name="vpn_key" size={20} /></div>
-                <h2 className="text-lg font-semibold text-text-main">API Keys</h2>
-              </div>
-              <Button icon="add" className="w-full sm:w-auto"
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 className="text-lg font-semibold text-text-main flex items-center gap-2">
+                <Icon name="vpn_key" size={24} className="text-primary" />
+                API Keys
+              </h2>
+              <Button icon="add"
                 onClick={() => { setShowCreateKey(true); say("Buat key", "Membuat API key baru untuk ditempel ke tool AI. Nilai key hanya ditampilkan sekali saat dibuat."); }}>
                 Buat key
               </Button>
             </div>
-            <div className="flex items-center justify-between gap-4">
+            <div className="flex items-center justify-between gap-4 pb-4 border-b border-border">
               <div className="min-w-0">
                 <p className="font-medium text-text-main">Wajib pakai API key</p>
-                <p className="text-sm text-text-muted">Request tanpa key ditolak (401). Key dibuat di bagian ini.</p>
+                <p className="text-sm text-text-muted">Permintaan tanpa key yang valid akan ditolak</p>
               </div>
-              <Toggle size="sm" hideLabel checked={store.requireApiKey} label="Wajib pakai API key"
+              <Toggle hideLabel checked={store.requireApiKey} label="Wajib pakai API key"
                 onChange={(v) => { setStore({ ...store, requireApiKey: v }); say("Wajib pakai API key", v ? "Request tanpa API key ditolak (401)." : "Request tanpa API key diterima. Lebih longgar, tapi siapa pun yang bisa menjangkau endpoint bisa memakai kuotamu."); }} />
             </div>
-            <div className="border-t border-border-subtle pt-4">
+            <div className="pb-4 border-b border-border">
               <div className="flex flex-wrap items-center gap-2">
                 <h3 className="text-sm font-semibold text-text-main">Fairshare per API key</h3>
                 <span className="rounded-full px-2 py-0.5 text-[11px] font-medium bg-surface-2 text-text-muted">flag mati</span>
               </div>
               <p className="mt-1 text-[13px] leading-snug text-text-muted">
-                Pemakaian tiap API key dihitung sendiri dalam jendela bergulir 1 jam. Mode shadow hanya mencatat; enforce menolak request (429) bila batas token per key terlampaui. Tanpa batas, fairshare hanya jadi petunjuk penjadwalan. Flag server <code className="break-all">YUR_FEATURE_FAIRSHARE</code> default mati — pengaturan ini baru berlaku setelah flag dinyalakan.
+                Pemakaian tiap API key dihitung sendiri dalam jendela bergulir 1 jam. Mode shadow hanya mencatat; enforce menolak request (429) bila batas token per key terlampaui. Tanpa batas, fairshare hanya jadi petunjuk penjadwalan. Flag server <code className="break-all font-mono">YUR_FEATURE_FAIRSHARE</code> default mati — pengaturan ini baru berlaku setelah flag dinyalakan.
               </p>
               <div className="mt-3 flex flex-wrap items-end gap-3">
                 <div className="flex flex-col gap-1.5 w-full min-w-0 max-w-[260px]">
@@ -1064,7 +1070,7 @@ export default function DashboardPreview({ lang = "id" }) {
                         {modelsAvail.slice(0, 3).map((m) => (
                           <span key={m} className="inline-flex items-center gap-1 rounded-full bg-surface-2 px-2.5 py-1 text-xs font-mono text-text-main">
                             {m}
-                            <button type="button" aria-label={`Hapus ${m} dari daftar izin`} className="text-text-muted hover:text-red-500"><Icon name="close" size={14} /></button>
+                            <button type="button" aria-label={`Hapus ${m} dari daftar izin`} className="text-text-muted hover:text-red-500"><Icon name="close" size={16} /></button>
                           </span>
                         ))}
                         <Button size="sm" variant="secondary" icon="add" onClick={() => say("Tambah izin model", "Memilih combo/model yang boleh dipanggil key ini.")}>Tambah model</Button>
@@ -1152,14 +1158,14 @@ export default function DashboardPreview({ lang = "id" }) {
           <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-brand-500/10 text-xs font-bold text-brand-600 dark:text-brand-300">{initial}</span>
           <span className="min-w-0 flex-1">
             <span className="flex items-center gap-2 min-w-0">
-              <span className="truncate text-sm font-semibold text-text-main">{p.name}</span>
+              <span className="truncate text-base font-semibold text-text-main">{p.name}</span>
               <Badge variant={p.connected ? "success" : "default"} dot>{p.connected ? "aktif" : "belum"}</Badge>
             </span>
             <span className="mt-0.5 block truncate text-xs text-text-muted">
               {p.connected ? `${p.connections.length} koneksi · ${p.models.length} model (contoh)` : `${p.models.length} model · belum terhubung (contoh)`}
             </span>
           </span>
-          <Icon name="chevron_right" size={18} className="shrink-0 text-text-muted" />
+          <Icon name="chevron_right" size={16} className="shrink-0 text-text-muted" />
         </button>
       </Card>
     );
@@ -1169,11 +1175,17 @@ export default function DashboardPreview({ lang = "id" }) {
     const groups = providerEntries();
     const all = groups.flatMap((g) => g.items);
     const configured = all.filter((p) => p.connected).length;
+    const groupStat = (id) => {
+      const items = groups.find((g) => g.id === id).items;
+      return [items.filter((p) => p.connected).length, items.length];
+    };
     const cats = [
-      ["all", "Semua", all.length], ["custom", "Custom", 1], ["oauth", "OAuth", 1],
-      ["free", "Free Tier", groups.find((g) => g.id === "free").items.length + 1],
-      ["apikey", "API Key", groups.find((g) => g.id === "apikey").items.length],
-      ["media", "Media", 1],
+      ["all", "Semua", configured, all.length, "#2F6BFF"],
+      ["custom", "Custom", ...groupStat("custom"), "#94B8D8"],
+      ["oauth", "OAuth", ...groupStat("oauth"), "#C4B5FD"],
+      ["free", "Free Tier", ...groupStat("free"), "#7ED3A6"],
+      ["apikey", "API Key", ...groupStat("apikey"), "#FFD166"],
+      ["media", "Media", ...groupStat("media"), "#FFA8C5"],
     ];
     const visible = (p) => {
       if (displayMode === "configured" && !p.connected) return false;
@@ -1183,77 +1195,86 @@ export default function DashboardPreview({ lang = "id" }) {
       if (modelSearch && !p.models.some((m) => m.toLowerCase().includes(modelSearch.toLowerCase()))) return false;
       return true;
     };
-    const actionBtn = "inline-flex h-9 items-center gap-1.5 rounded-full border border-border bg-surface px-3.5 text-[13px] font-medium text-text-main hover:bg-surface-2 transition-colors";
+    // Susunan persis ProviderSummaryCard asli: satu baris flex-wrap
+    // (cari + mode tampilan + aksi h-9), lalu filter kategori dan media
+    // masing-masing dipisah garis border-t.
+    const actionBtn = "inline-flex h-9 items-center gap-2 rounded-full px-4 text-[15px] font-medium transition-colors";
+    const secondaryBtn = `${actionBtn} border border-border bg-transparent text-text-main hover:bg-surface-2`;
+    const filterBtn = (active) => `inline-flex h-9 grow items-center justify-center gap-1.5 rounded-full px-3 text-sm font-medium text-text-main transition-colors sm:grow-0 ${active ? "border border-border bg-surface-2" : "bg-transparent hover:bg-surface-2"}`;
+    const searchField = (value, setValue, placeholder, icon) => (
+      <div className="relative min-w-[140px] flex-1">
+        <Icon name={icon} size={20} className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted pointer-events-none" />
+        <input value={value} onChange={(e) => setValue(e.target.value)} placeholder={placeholder} aria-label={placeholder.replace(/…$/, "")}
+          className="h-10 w-full rounded-[10px] border border-border bg-transparent py-2 pl-10 pr-3 text-[15px] text-text-main outline-none placeholder:text-text-muted focus:ring-2 focus:ring-brand-500/30 sm:text-sm" />
+      </div>
+    );
     return (
       <div className="flex min-w-0 flex-col gap-6 px-1 sm:px-0">
         <Card padding="sm">
           <div className="flex flex-col gap-3">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="relative">
-                <Icon name="search" size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted pointer-events-none" />
-                <input value={providerSearch} onChange={(e) => setProviderSearch(e.target.value)} placeholder="Cari provider…" aria-label="Cari provider"
-                  className="h-10 w-full rounded-[10px] border border-border bg-transparent py-2 pl-9 pr-3 text-sm text-text-main outline-none placeholder:text-text-muted focus:ring-2 focus:ring-brand-500/30" />
-              </div>
-              <div className="relative">
-                <Icon name="search" size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted pointer-events-none" />
-                <input value={modelSearch} onChange={(e) => setModelSearch(e.target.value)} placeholder="Cari berdasarkan model…" aria-label="Cari berdasarkan model"
-                  className="h-10 w-full rounded-[10px] border border-border bg-transparent py-2 pl-9 pr-3 text-sm text-text-main outline-none placeholder:text-text-muted focus:ring-2 focus:ring-brand-500/30" />
-              </div>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="inline-flex p-1 rounded-lg bg-black/5 dark:bg-white/5" role="tablist" aria-label="Mode tampilan">
-                {[["all", "Semua"], ["configured", "Terkonfigurasi"], ["compact", "Rapat"]].map(([v, label]) => (
+            <div className="flex flex-wrap items-center gap-3">
+              {searchField(providerSearch, setProviderSearch, "Cari provider…", "search")}
+              {searchField(modelSearch, setModelSearch, "Cari berdasarkan model…", "psychology")}
+              <div className="flex w-full items-center rounded-[10px] border border-border bg-black/[0.02] p-0.5 dark:bg-white/[0.03] sm:w-auto" role="tablist" aria-label="Mode tampilan">
+                {[["all", "Semua", "view_module"], ["configured", "Terkonfigurasi", "check_circle"], ["compact", "Rapat", "view_agenda"]].map(([v, label, icon]) => (
                   <button key={v} type="button" role="tab" aria-selected={displayMode === v}
                     onClick={() => { setDisplayMode(v); say(`Mode ${label}`, v === "compact" ? "Daftar provider rapat satu baris." : v === "configured" ? "Hanya provider yang sudah terkonfigurasi." : "Semua provider di katalog."); }}
-                    className={`px-3 py-1.5 rounded-md text-[13px] font-medium transition-all ${displayMode === v ? "bg-white dark:bg-white/10 text-text-main shadow-sm" : "text-text-muted hover:text-text-main"}`}>
-                    {label}
+                    className={`inline-flex h-8 grow cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors sm:grow-0 ${displayMode === v ? "bg-bg text-text-main shadow-sm dark:bg-black/40" : "text-text-muted hover:bg-surface-2/70 hover:text-text-main"}`}>
+                    <Icon name={icon} size={14} />{label}
                   </button>
                 ))}
               </div>
-              <span className="text-xs text-text-muted">{configured} terkonfigurasi · {all.length} total (contoh)</span>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <button type="button" className={`${actionBtn} !bg-[#FFE8D6] !border-[#FFD3AE] !text-[#7A3E00]`}
+              <button type="button" className={`${actionBtn} bg-[#FFB59E] text-black hover:bg-[#FFA88F]`}
                 onClick={() => say("Guided Tour", "Tur terpandu mengenalkan dashboard. Di preview ini cukup klik menu dan baca pengertian di bawah.")}>
-                <Icon name="tour" size={16} /> Guided Tour
+                <Icon name="add" size={20} /> Guided Tour
               </button>
-              <button type="button" className={actionBtn} onClick={() => say("Impor dari file", "Mengimpor koneksi provider dari file ekspor. Di preview tidak ada file yang dibaca.")}>
-                <Icon name="upload_file" size={16} /> Impor dari file
+              <button type="button" className={secondaryBtn} onClick={() => say("Impor dari file", "Mengimpor koneksi provider dari file ekspor. Di preview tidak ada file yang dibaca.")}>
+                <Icon name="upload_file" size={20} /> Impor dari file
               </button>
-              <button type="button" className={actionBtn} onClick={() => say("Model baru", "Menambah model kustom ke katalog lokal.")}>
-                <Icon name="add" size={16} /> Model baru
+              <button type="button" className={secondaryBtn} onClick={() => say("Model baru", "Menambah model kustom ke katalog lokal.")}>
+                <Icon name="new_releases" size={20} /> Model baru
               </button>
-              <button type="button" className={actionBtn} onClick={() => say("Impor ekspor OAuth", "Mengimpor hasil ekspor OAuth dari tool lain. Di preview tidak ada token yang dibaca.")}>
-                <Icon name="key" size={16} /> Impor ekspor OAuth
+              <button type="button" className={secondaryBtn} onClick={() => say("Impor ekspor OAuth", "Mengimpor hasil ekspor OAuth dari tool lain. Di preview tidak ada token yang dibaca.")}>
+                <Icon name="key_vertical" size={20} /> Impor ekspor OAuth
               </button>
-              <button type="button" className={actionBtn}
+              <button type="button" className={secondaryBtn}
                 onClick={() => { setStore(simulateModelTest(store, store.providers[0]?.id).state); setTestResults(modelsAvail.map((m) => [m, true])); say("Tes Semua", "Menguji semua model terhubung. Di preview hasilnya simulasi, tanpa request ke provider."); }}>
-                <Icon name="play_circle" size={16} /> Tes Semua
+                <Icon name="play_arrow" size={20} /> Tes Semua
               </button>
             </div>
-            <div className="flex flex-wrap gap-1.5">
-              {cats.map(([id, label, count]) => (
-                <button key={id} type="button" aria-pressed={category === id}
+            <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3">
+              {cats.map(([id, label, done, total, color]) => (
+                <button key={id} type="button" aria-pressed={category === id} title={label}
                   onClick={() => { setCategory(id); say(label, `Filter kategori provider: ${label}.`); }}
-                  className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${category === id ? "border-brand-500 bg-brand-500/10 text-text-main" : "border-border bg-surface text-text-muted hover:text-text-main"}`}>
-                  <span className="size-1.5 rounded-full bg-brand-500" />{label}
-                  <span className="text-text-muted">{count}</span>
+                  className={filterBtn(category === id)}>
+                  <span aria-hidden="true" className="size-2 shrink-0 rounded-full" style={{ backgroundColor: color }} />
+                  <span>{label}</span>
+                  <span className="text-[11px] text-text-muted">{done}/{total}</span>
                 </button>
               ))}
             </div>
-            <div className="flex flex-wrap gap-1.5">
+            <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3">
+              <span className="mr-1 text-[11px] font-medium uppercase tracking-wide text-text-muted">Media</span>
               {MEDIA_KINDS.map(([kind, label, icon]) => (
                 <button key={kind} type="button" aria-pressed={mediaKind === kind}
                   onClick={() => { setMediaKind(mediaKind === kind ? null : kind); say(label, `Filter provider media jenis ${label}.`); }}
-                  className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${mediaKind === kind ? "border-brand-500 bg-brand-500/10 text-text-main" : "border-border bg-surface text-text-muted hover:text-text-main"}`}>
-                  <Icon name={icon} size={14} />{label}
+                  className={filterBtn(mediaKind === kind)}>
+                  <Icon name={icon} size={18} />{label}
                 </button>
               ))}
+              {mediaKind && (
+                <button type="button" onClick={() => setMediaKind(null)}
+                  className={`${filterBtn(false)} text-text-muted underline-offset-2 hover:underline`}>
+                  Bersihkan filter
+                </button>
+              )}
             </div>
           </div>
         </Card>
-        <div className="flex justify-end">
-          <CompactSelect className="w-full sm:w-[240px]" value={statusFilter} ariaLabel="Filter status"
+        <div className="flex items-center justify-end">
+          <CompactSelect className="w-full sm:w-[240px]"
+            selectClassName="h-8 rounded-lg border-black/10 bg-black/[0.02] px-2 py-1 text-xs dark:border-white/10 dark:bg-white/[0.03]"
+            value={statusFilter} ariaLabel="Filter status"
             options={[{ value: "all", label: "Semua status" }, { value: "active", label: "Aktif" }, { value: "inactive", label: "Belum terhubung" }]}
             onChange={(e) => { setStatusFilter(e.target.value); say("Filter status", "Menyaring provider menurut status koneksinya."); }} />
         </div>
@@ -1272,7 +1293,7 @@ export default function DashboardPreview({ lang = "id" }) {
                   Tes Semua
                 </Button>
               </div>
-              <div className={displayMode === "compact" ? "grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2" : "grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3"}>
+              <div className={displayMode === "compact" ? "flex flex-col gap-1" : "grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3 2xl:grid-cols-4"}>
                 {items.map((p) => <ProviderCard key={p.id} p={p} />)}
               </div>
             </section>
@@ -1369,28 +1390,37 @@ export default function DashboardPreview({ lang = "id" }) {
   function CapacityCard({ kind, title, icon, desc, emptyText }) {
     const cap = capacity[kind];
     return (
-      <div className="py-4 first:pt-0 last:pb-0">
-        <div className="flex flex-wrap items-center gap-3">
-          <Toggle hideLabel checked={cap.enabled} label={`Aktifkan ${title}`}
-            onChange={(v) => { setCapacity({ ...capacity, [kind]: { ...cap, enabled: v } }); say(title, desc); }} />
-          <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-brand-500/10 text-brand-600 dark:text-brand-300">
-            <Icon name={icon} size={20} />
-          </span>
-          <p className="min-w-0 flex-1 text-sm text-text-main">
-            <strong className="font-semibold">{title}</strong>
-            <span className="text-text-muted"> — {desc}</span>
-          </p>
-          <Toggle size="sm" checked={cap.roundRobin} label="Round"
-            onChange={(v) => { setCapacity({ ...capacity, [kind]: { ...cap, roundRobin: v } }); say("Round kapasitas", "Model di pool kapasitas dipakai bergiliran."); }} />
+      <Card padding="sm" className={cap.enabled ? "" : "opacity-50"}>
+        <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex min-w-0 flex-1 items-start gap-2.5 sm:items-center">
+            <Toggle hideLabel checked={cap.enabled} label={`Aktifkan ${title}`}
+              onChange={(v) => { setCapacity({ ...capacity, [kind]: { ...cap, enabled: v } }); say(title, desc); }} />
+            <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+              <Icon name={icon} size={18} />
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5">
+                <code className="font-mono text-sm font-medium text-text-main">{title}</code>
+                <span className="text-[10px] text-text-muted">— {desc}</span>
+              </div>
+            </div>
+          </div>
+          <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center sm:gap-3 sm:shrink-0">
+          <label className="flex items-center gap-1.5 text-xs text-text-muted cursor-pointer select-none">
+            <Toggle hideLabel checked={cap.roundRobin} label="Round"
+              onChange={(v) => { setCapacity({ ...capacity, [kind]: { ...cap, roundRobin: v } }); say("Round kapasitas", "Model di pool kapasitas dipakai bergiliran."); }} />
+            <span>Round</span>
+          </label>
           <Button size="sm" variant="ghost" icon="add"
             onClick={() => {
               const next = modelsAvail.find((m) => !cap.models.includes(m));
               if (next) setCapacity({ ...capacity, [kind]: { ...cap, models: [...cap.models, next] } });
               say("Tambah Model", "Menambah model ke pool kapasitas ini.");
             }}>Tambah Model</Button>
+          </div>
         </div>
         {cap.models.length === 0 ? (
-          <p className="mt-4 text-center text-sm italic text-text-muted">{emptyText}</p>
+          <p className="mt-3 py-2 text-center text-xs italic text-text-muted">{emptyText}</p>
         ) : (
           <div className="mt-3 overflow-x-auto">
             <table className="w-full text-sm">
@@ -1406,7 +1436,7 @@ export default function DashboardPreview({ lang = "id" }) {
                       <button type="button" aria-label={`Hapus ${m}`}
                         onClick={() => setCapacity({ ...capacity, [kind]: { ...cap, models: cap.models.filter((x) => x !== m) } })}
                         className="p-1.5 rounded-lg text-red-500 hover:bg-red-500/10 transition-colors">
-                        <Icon name="delete" size={16} />
+                        <Icon name="delete" size={18} />
                       </button>
                     </td>
                   </tr>
@@ -1415,7 +1445,7 @@ export default function DashboardPreview({ lang = "id" }) {
             </table>
           </div>
         )}
-      </div>
+      </Card>
     );
   }
 
@@ -1426,8 +1456,8 @@ export default function DashboardPreview({ lang = "id" }) {
       ? selectedCombos.filter((x) => x !== id) : [...selectedCombos, id]);
     return (
       <div className="flex min-w-0 flex-col gap-6 px-1 sm:px-0">
-        <div className="flex min-w-0 flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-          <div className="min-w-0 max-w-3xl text-sm text-text-muted">
+        <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div className="min-w-0 text-sm text-text-muted">
             <p>Combo mengelompokkan model di belakang satu nama (mis. <code className="font-mono">kerja-harian</code>) — panggil nama combo-nya dan YurRouter mencoba anggota di bawah strategi yang dipilih.</p>
             <ul className="mt-2 list-none space-y-1 pl-0">
               <li><strong className="text-text-main">Fallback</strong> — model dicoba satu per satu; anggota berikutnya dipakai saat yang sekarang gagal atau kena rate limit.</li>
@@ -1436,8 +1466,8 @@ export default function DashboardPreview({ lang = "id" }) {
               <li><strong className="text-text-main">Fusi</strong> — semua panel menjawab paralel, lalu juri menggabungkan jadi satu.</li>
             </ul>
           </div>
-          <div className="flex w-full shrink-0 flex-col gap-2 lg:w-64">
-            <div className="relative w-full">
+          <div className="flex w-full shrink-0 flex-col gap-2 sm:w-auto sm:items-stretch">
+            <div className="relative w-full sm:w-64">
               <Icon name="search" size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted pointer-events-none" />
               <input value={comboSearch} onChange={(e) => setComboSearch(e.target.value)} placeholder="Cari kombinasi…" aria-label="Cari kombinasi"
                 className="w-full rounded-[10px] border border-transparent bg-surface-2 py-2 pl-10 pr-9 text-sm text-text-main outline-none placeholder:text-text-muted focus:ring-2 focus:ring-brand-500/30" />
@@ -1448,15 +1478,15 @@ export default function DashboardPreview({ lang = "id" }) {
                 </button>
               )}
             </div>
-            <Button icon="add" className="w-full"
+            <Button icon="add" className="w-full sm:w-auto whitespace-nowrap"
               onClick={() => { setComboModal({ mode: "create" }); say("Buat Kombinasi", "Membuat combo baru: beri nama, pilih model anggotanya, lalu panggil nama combo itu dari tool AI."); }}>
               Buat Kombinasi
             </Button>
           </div>
         </div>
 
-        <Card padding="sm">
-          <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+        <Card>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             {[
               ["Request hari ini", "15"], ["Token hari ini", "1.675"],
               ["Estimasi biaya upstream", "$0.0038"],
@@ -1470,16 +1500,17 @@ export default function DashboardPreview({ lang = "id" }) {
           </div>
         </Card>
 
-        <div className="flex flex-wrap items-center gap-3 rounded-lg border border-black/5 bg-black/[0.015] px-3 py-2 dark:border-white/5 dark:bg-white/[0.02]">
-          <label className="flex items-center gap-2 text-sm text-text-main">
+        <div className="flex flex-col gap-3">
+        <div className="flex min-w-0 flex-col gap-2 rounded-lg border border-black/5 bg-black/[0.015] px-3 py-2 dark:border-white/5 dark:bg-white/[0.02] sm:flex-row sm:items-center sm:justify-between">
+          <label className="flex cursor-pointer items-center gap-2 text-xs text-text-muted hover:text-primary select-none">
             <input type="checkbox" checked={allSelected} aria-label="Pilih semua"
               onChange={() => setSelectedCombos(allSelected ? [] : combos.map((c) => c.id))}
-              className="size-4 rounded accent-[#2F6BFF]" />
+              className="h-3.5 w-3.5 rounded accent-[#2F6BFF]" />
             {selectedCombos.length ? `${selectedCombos.length} dipilih` : `Pilih semua (${combos.length})`}
           </label>
           {selectedCombos.length > 0 && (
             <>
-              <CompactSelect className="w-full sm:w-[220px]" value="" placeholder="Ubah strategi…" ariaLabel="Ubah strategi massal"
+              <CompactSelect className="w-full min-w-[160px] sm:w-[200px]" selectClassName="rounded-[10px] border-transparent bg-surface-2 px-3 py-1.5 text-xs" value="" placeholder="Ubah strategi…" ariaLabel="Ubah strategi massal"
                 options={COMBO_STRATEGIES.map(([v, l, d]) => ({ value: v, label: l, description: d }))}
                 onChange={(e) => {
                   let next = store;
@@ -1506,22 +1537,22 @@ export default function DashboardPreview({ lang = "id" }) {
           const extra = comboExtra[combo.id] || { compression: "", chaos: "" };
           return (
             <Card key={combo.id} padding="sm">
-              <div className="flex min-w-0 flex-col gap-4 xl:flex-row xl:items-start xl:justify-between">
-                <div className="flex min-w-0 items-start gap-3">
+              <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex min-w-0 flex-1 items-start gap-3 sm:items-center">
                   <input type="checkbox" checked={selectedCombos.includes(combo.id)} aria-label={`Pilih ${combo.name}`}
                     onChange={() => toggleSelect(combo.id)} className="mt-2 size-4 shrink-0 rounded accent-[#2F6BFF]" />
                   <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
                     <Icon name="layers" size={20} />
                   </span>
                   <div className="min-w-0">
-                    <p className="truncate font-mono text-sm font-semibold text-text-main">{combo.name}</p>
-                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                    <code className="block truncate font-mono text-sm font-medium text-text-main">{combo.name}</code>
+                    <div className="mt-1 flex min-w-0 flex-wrap items-center gap-1">
                       {combo.models.slice(0, 3).map((m) => (
-                        <span key={m} className="inline-flex items-center gap-1 rounded bg-black/5 px-1.5 py-0.5 font-mono text-xs text-text-main dark:bg-white/5">
+                        <code key={m} className="inline-flex items-center gap-1 rounded bg-black/5 px-1.5 py-0.5 font-mono text-xs text-text-muted dark:bg-white/5">
                           {m}
                           <Icon name="visibility" size={12} className="text-emerald-500" />
                           <Icon name="psychology" size={12} className="text-violet-500" />
-                        </span>
+                        </code>
                       ))}
                       {combo.models.length > 3 && <span className="text-xs text-text-muted">+{combo.models.length - 3}</span>}
                     </div>
@@ -1532,23 +1563,21 @@ export default function DashboardPreview({ lang = "id" }) {
                     </div>
                   </div>
                 </div>
-                <div className="flex min-w-0 flex-col gap-3">
-                  <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap xl:flex-nowrap xl:justify-end">
-                    <CompactSelect className="w-full sm:w-[200px]" value={combo.strategy} ariaLabel={`Strategi ${combo.name}`}
+                <div className="flex w-full min-w-0 flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center sm:justify-end sm:gap-3 sm:shrink-0">
+                    <CompactSelect className="w-full sm:w-[200px]" value={combo.strategy} ariaLabel={`Strategi ${combo.name}`} selectClassName="rounded-[10px] border-transparent bg-surface-2 px-3 py-1.5 text-xs"
                       options={COMBO_STRATEGIES.map(([v, l, d]) => ({ value: v, label: l, description: d }))}
                       onChange={(e) => {
                         setStore(setComboStrategy(store, combo.id, e.target.value));
                         const s = COMBO_STRATEGIES.find(([v]) => v === e.target.value);
                         say(s[1], s[3]);
                       }} />
-                    <CompactSelect className="w-full sm:w-[200px]" value={extra.compression} ariaLabel={`Kompresi ${combo.name}`}
+                    <CompactSelect className="w-full sm:w-[200px]" value={extra.compression} ariaLabel={`Kompresi ${combo.name}`} selectClassName="rounded-[10px] border-transparent bg-surface-2 px-3 py-1.5 text-xs"
                       options={COMPRESSION_OPTIONS.map(([v, l]) => ({ value: v, label: l }))}
                       onChange={(e) => { setComboExtra({ ...comboExtra, [combo.id]: { ...extra, compression: e.target.value } }); say("Kompresi combo", "Kompresi prompt khusus combo ini: ikut global, mati, Lite, Dedup, atau Trim."); }} />
-                    <CompactSelect className="w-full sm:w-[200px]" value={extra.chaos} ariaLabel={`Chaos ${combo.name}`}
+                    <CompactSelect className="w-full sm:w-[200px]" value={extra.chaos} ariaLabel={`Chaos ${combo.name}`} selectClassName="rounded-[10px] border-transparent bg-surface-2 px-3 py-1.5 text-xs"
                       options={CHAOS_OPTIONS.map(([v, l]) => ({ value: v, label: l }))}
                       onChange={(e) => { setComboExtra({ ...comboExtra, [combo.id]: { ...extra, chaos: e.target.value } }); say("Chaos combo", "Suntik kegagalan buatan untuk menguji fallback combo. Mati di pemakaian normal."); }} />
-                  </div>
-                  <div className="grid grid-cols-3 gap-2 sm:flex sm:justify-end">
+                  <div className="grid grid-cols-3 gap-1 sm:flex">
                     {[
                       ["content_copy", "Salin", () => { copyText(combo.name, `combo-${combo.id}`); say("Salin nama combo", "Nama combo inilah yang ditempel sebagai nama model di tool AI."); }],
                       ["edit", "Sunting", () => { setComboModal({ mode: "edit", combo }); say("Sunting Kombinasi", "Mengubah nama dan anggota combo."); }],
@@ -1557,8 +1586,9 @@ export default function DashboardPreview({ lang = "id" }) {
                         run: () => { setStore(deleteCombo(store, combo.id)); ok("Kombinasi contoh dihapus."); say("Hapus Kombinasi", "Combo yang dihapus tidak bisa dipanggil lagi."); } })],
                     ].map(([icon, label, run]) => (
                       <button key={label} type="button" onClick={run} title={label}
-                        className={`flex flex-col items-center gap-0.5 rounded-lg px-3 py-2 text-xs font-medium transition-colors sm:min-w-[64px] ${label === "Hapus" ? "text-red-500 hover:bg-red-500/10" : "text-text-muted hover:bg-surface-2 hover:text-text-main"}`}>
-                        <Icon name={icon} size={20} />{label}
+                        className={`flex flex-col items-center rounded px-2 py-1 transition-colors ${label === "Hapus" ? "text-red-500 hover:bg-red-500/10" : "text-text-muted hover:bg-surface-2 hover:text-primary dark:hover:bg-white/5"}`}>
+                        <Icon name={icon} size={18} />
+                        <span className="text-[10px] leading-tight">{label}</span>
                       </button>
                     ))}
                   </div>
@@ -1567,22 +1597,23 @@ export default function DashboardPreview({ lang = "id" }) {
             </Card>
           );
         })}
+        </div>
 
-        <section className="flex min-w-0 flex-col gap-4">
-          <div>
-            <h2 className="text-lg font-semibold text-text-main">Vision Adapter</h2>
-            <p className="text-sm text-text-muted">Model kamu tidak bisa membaca gambar/audio? Otomatis dialihkan ke model di pool bawah.</p>
+        <section className="flex min-w-0 flex-col gap-3">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0">
+              <p className="text-sm font-medium text-text-main">Vision Adapter</p>
+              <p className="text-xs text-text-muted mt-0.5">Model kamu tidak bisa membaca gambar/audio? Otomatis dialihkan ke model di pool bawah.</p>
+            </div>
           </div>
-          <Card padding="sm">
-            <div className="flex flex-col divide-y divide-border-subtle">
+          <div className="flex flex-col gap-4">
               <CapacityCard kind="vision" title="Vision" icon="visibility"
                 desc="gambar (png, jpg, webp, …)"
                 emptyText="Tidak ada model di pool (contoh)." />
               <CapacityCard kind="audioInput" title="Audio" icon="graphic_eq"
                 desc="input audio"
                 emptyText="Tidak ada model di pool (contoh)." />
-            </div>
-          </Card>
+          </div>
         </section>
       </div>
     );
@@ -1788,7 +1819,7 @@ export default function DashboardPreview({ lang = "id" }) {
                       <span className="block truncate text-sm font-medium text-text-main">{label}</span>
                       {sub && <span className="block truncate text-xs text-text-muted">{sub}</span>}
                     </span>
-                    <Icon name="chevron_right" size={18} className="shrink-0 text-text-muted" />
+                    <Icon name="chevron_right" size={16} className="shrink-0 text-text-muted" />
                   </button>
                 ))}
               </div>
@@ -1810,7 +1841,7 @@ export default function DashboardPreview({ lang = "id" }) {
             <Card key={name} padding="sm" className="h-full">
               <div className="flex items-start gap-3">
                 <span className="flex size-10 shrink-0 items-center justify-center rounded-[10px] bg-surface-2 text-text-muted">
-                  <Icon name={icon} size={22} />
+                  <Icon name={icon} size={20} />
                 </span>
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-semibold text-text-main">{name}</p>
@@ -1870,7 +1901,7 @@ export default function DashboardPreview({ lang = "id" }) {
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-4">
               <div className="flex items-center gap-3 sm:gap-4">
                 <div className="size-10 sm:size-12 rounded-lg bg-green-500/10 text-green-500 flex items-center justify-center shrink-0">
-                  <Icon name="computer" className="text-xl sm:text-2xl" />
+                  <Icon name="computer" size={24} />
                 </div>
                 <div>
                   <h2 className="text-lg sm:text-xl font-semibold text-text-main">Local Mode</h2>
@@ -2044,21 +2075,25 @@ export default function DashboardPreview({ lang = "id" }) {
     <div className="yrp-wrap">
       <div className="yrp-banner">
         <p>
-          <strong>Preview contoh — bukan dashboard sungguhan.</strong> Tampilannya meniru dashboard YurRouter,
-          tapi semua data di sini contoh: key dan akun provider-nya fake dan tidak bisa dipakai.
-          Klik menu, tombol, atau pilihan apa pun untuk membaca pengertiannya di bawah preview.
-          {lang === "en" ? " (Preview labels follow the Indonesian dashboard.)" : ""}
+          <strong>Preview contoh — bukan dashboard sungguhan.</strong>{" "}
+          <span className="sm:hidden">Data fake; klik apa pun untuk pengertiannya.</span>
+          <span className="hidden sm:inline">
+            Tampilannya meniru dashboard YurRouter, tapi semua data di sini contoh:
+            key dan akun provider-nya fake dan tidak bisa dipakai.
+            Klik menu, tombol, atau pilihan apa pun untuk membaca pengertiannya di bawah preview.
+            {lang === "en" ? " (Preview labels follow the Indonesian dashboard.)" : ""}
+          </span>
         </p>
         <button type="button" className="yrp-reset-btn" onClick={resetContoh}>Reset contoh</button>
       </div>
 
-      <div className={`yrp-shell ${dark ? "dark" : ""} relative flex h-[min(920px,88vh)] min-h-[640px] w-full overflow-hidden rounded-[18px] border border-border bg-bg text-text-main shadow-[var(--shadow-elevated)]`}>
-        <div className="hidden lg:flex shrink-0">{sidebar}</div>
+      <div className={`yrp-shell ${dark ? "dark" : ""} relative flex h-[min(980px,92dvh)] min-h-[600px] w-full overflow-hidden rounded-none sm:rounded-[18px] border border-border bg-bg text-text-main shadow-[var(--shadow-elevated)]`}>
+        <div className="hidden h-full min-h-0 shrink-0 lg:flex">{sidebar}</div>
         {drawer && (
           <div className="absolute inset-0 z-40 bg-black/20 lg:hidden" onClick={() => setDrawer(false)} aria-hidden="true" />
         )}
         <div
-          className={`absolute inset-y-0 left-0 z-50 lg:hidden transition-[transform,visibility] duration-300 ease-in-out ${drawer ? "translate-x-0 visible" : "-translate-x-full invisible"}`}
+          className={`absolute inset-y-0 left-0 z-50 h-full min-h-0 lg:hidden transition-[transform,visibility] duration-300 ease-in-out ${drawer ? "translate-x-0 visible" : "-translate-x-full invisible"}`}
           inert={!drawer ? true : undefined} aria-hidden={!drawer}
         >
           {sidebar}
@@ -2072,7 +2107,7 @@ export default function DashboardPreview({ lang = "id" }) {
           </div>
           <div className="landing-grid pointer-events-none absolute inset-0 -z-10" aria-hidden="true" />
           {header}
-          <div className="flex-1 overflow-y-auto custom-scrollbar p-6 lg:p-10" onClick={() => { setBellOpen(false); setMenuOpen(false); }}>
+          <div className="min-h-0 flex-1 overflow-y-auto custom-scrollbar p-4 sm:p-6 lg:p-10" onClick={() => { setBellOpen(false); setMenuOpen(false); }}>
             <div className="max-w-7xl mx-auto">{page}</div>
           </div>
         </main>
