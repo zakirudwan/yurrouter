@@ -1,84 +1,103 @@
 "use client";
 
-// Preview clone dashboard YurRouter 1.6.0 untuk docs (lapis a).
-// Bisa DIPAKAI secara lokal/contoh: buat/hapus/jeda API key,
-// provider contoh yang sudah aktif + sudah ada akunnya (palsu),
-// hubungkan provider katalog contoh, buat/hapus combo, chat contoh.
-// Semua state di memori saja (previewStore.js): tidak ada request
-// jaringan, tidak ada key asli, dan ada tombol "Reset contoh".
-// Tampilan meniru dashboard asli: token warna/radius dari
-// svelte-dashboard/src/lib/tokens.css, geometri sidebar dari
-// Sidebar.svelte (272px, chip 28px, baris nav 38px), urutan/label/
-// warna menu dari src/shared/navigation.js, judul & bagian halaman
-// dari rute Svelte /v2. Semua data CONTOH AMAN (key palsu ter-mask,
-// angka karangan) — tidak terhubung ke server/router mana pun.
-// Klik menu/fitur/pilihan -> panel pengertian di bawah preview.
-// Pengertian saja; cara pakai langkah demi langkah ada di halaman
-// penjelasan terpisah per menu (content/<lang>/dashboard/*.md).
+// Preview clone dashboard LEGACY YurRouter untuk docs.
+// Struktur/kelas/geometri disalin dari dashboard asli:
+// DashboardLayout, Sidebar, Header, Ribbon5, Card, Button, Modal,
+// CompactSelect, Toggle, Input, Badge, halaman Endpoint/Providers/Combo.
+// Ikon Material Symbols asli (paket material-symbols), bukan lucide.
+// Semua data contoh aman di memori (previewStore.js): create/delete key,
+// provider aktif berakun fake, combo, chat. Tidak ada fetch/request nyata,
+// tidak ada key asli. Klik menu/fitur/pilihan -> pengertian di bawah.
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import "material-symbols/outlined.css";
 import {
   initialPreviewState, resetPreviewState, createKey, deleteKey, setKeyActive,
   maskKey, connectCatalogProvider, addConnection, deleteConnection,
   setConnectionActive, simulateModelTest, createCombo, deleteCombo,
   setComboStrategy, availableModels,
 } from "./previewStore";
-import {
-  Api, Dns, Layers, BarChart3, Visibility, DataUsage, Group, Leaderboard,
-  Chat, DocumentScanner, Radar, Assessment, EmojiEvents, Route, Savings,
-  Terminal, PermMedia, Lan, Extension, SwapHoriz, Compress, Payments,
-  ShieldLock, Translate, Settings, Search, ExpandMore, Menu, DarkMode,
-  LightMode, ArrowBack, Notifications, LeftPanelClose, LeftPanelOpen,
-  Plus, Copy, Trash2, Check, Eye, EyeOff, Pause,
-} from "./previewIcons";
 
-// Warna menu persis token --yr-menu-* (tokens.css).
-const C = {
-  endpoint: "#7FA8FF", providers: "#7ED3A6", combo: "#B79CED", usage: "#FFB59E",
-  quota: "#F2C14E", freepool: "#6FD3C9", chat: "#8ECDF0", scan: "#C4B5FD",
-  routing: "#F49AC1", tokensaver: "#FFA8C5", cli: "#A8C686", media: "#E8A2D8",
-  proxy: "#94B8D8", skills: "#D9B380", console: "#9AA5B1", settings: "#FFD166",
-  utilitas: "#B8A9E8", mitm: "#E88CA0", pxpipe: "#7FC8BC", pricing: "#E5B567",
-};
-const soft = (hex) => hex + "29"; // ~0.16 alpha, sama seperti token -soft
+const BASE = process.env.NEXT_PUBLIC_BASE_PATH || "";
+const VERSION = "1.6.1";
 
-// Urutan & label persis NAV_GROUPS (core tanpa label, Utilitas, System).
-export const PREVIEW_GROUPS = [
-  { id: "core", label: null, items: [
-    ["endpoint", "Endpoint & Key", Api, C.endpoint],
-    ["providers", "Providers", Dns, C.providers],
-    ["combos", "Combo & Vision Adapter", Layers, C.combo],
-    ["usage", "Usage", BarChart3, C.usage],
-    ["quota", "Quota Tracker", DataUsage, C.quota],
-    ["token-saver", "Token Saver", Savings, C.tokensaver],
-    ["cli-tools", "CLI Tools", Terminal, C.cli],
-  ]},
-  { id: "utilitas", label: "Utilitas", items: [
-    ["traffic", "Traffic Inspector", Visibility, C.utilitas],
-    ["free-pool", "Free Pool", Group, C.freepool],
-    ["free-rankings", "Peringkat Gratis", Leaderboard, C.quota],
-    ["chat", "Chat", Chat, C.chat],
-    ["scan", "Scan", DocumentScanner, C.scan],
-    ["radar", "Radar", Radar, C.scan],
-    ["evals", "Evals", Assessment, C.combo],
-    ["gamifikasi", "Gamifikasi", EmojiEvents, C.settings],
-    ["routing", "Routing", Route, C.routing],
-  ]},
-  { id: "system", label: "System", items: [
-    ["media-providers", "Media Providers", PermMedia, C.media],
-    ["proxy-pools", "Proxy Pools", Lan, C.proxy],
-    ["skills", "Skills", Extension, C.skills],
-    ["mitm", "MITM", SwapHoriz, C.mitm],
-    ["pxpipe", "PXPIPE", Compress, C.pxpipe],
-    ["pricing", "Pricing", Payments, C.pricing],
-    ["security-log", "Log Keamanan", ShieldLock, C.console],
-    ["console-log", "Console Log", Terminal, C.console],
-    ["translator", "Translator", Translate, C.console],
-    ["settings", "Settings", Settings, C.settings],
-  ]},
+const CORE = [
+  ["endpoint", "Endpoint & Key", "api", "endpoint"],
+  ["providers", "Providers", "dns", "providers"],
+  ["combos", "Combo & Vision Adapter", "layers", "combo"],
+  ["usage", "Usage", "bar_chart", "usage"],
+  ["quota", "Quota Tracker", "data_usage", "quota"],
+  ["token-saver", "Token Saver", "savings", "tokensaver"],
+  ["cli-tools", "CLI Tools", "terminal", "cli"],
 ];
+const UTILITAS = [
+  ["traffic", "Traffic Inspector", "visibility", "utilitas"],
+  ["free-pool", "Free Pool", "group", "freepool"],
+  ["free-rankings", "Peringkat Gratis", "leaderboard", "quota"],
+  ["chat", "Chat", "chat", "chat"],
+  ["scan", "Scan", "document_scanner", "scan"],
+  ["radar", "Radar", "radar", "scan"],
+  ["evals", "Evals", "assessment", "combo"],
+  ["gamifikasi", "Gamifikasi", "emoji_events", "settings"],
+  ["routing", "Routing", "route", "routing"],
+];
+const SYSTEM = [
+  ["proxy-pools", "Proxy Pools", "lan", "proxy"],
+  ["skills", "Skills", "extension", "skills"],
+  ["mitm", "MITM", "swap_horiz", "mitm"],
+  ["pxpipe", "PXPIPE", "compress", "pxpipe"],
+  ["pricing", "Pricing", "payments", "pricing"],
+  ["security-log", "Log Keamanan", "shield_lock", "console"],
+  ["console-log", "Console Log", "terminal", "console"],
+  ["translator", "Translator", "translate", "console"],
+];
+const MEDIA_ITEM = ["media-providers", "Media Providers", "perm_media", "media"];
+const SETTINGS_ITEM = ["settings", "Settings", "settings", "settings"];
+const MEDIA_KINDS = [
+  ["embedding", "Embedding", "data_array"],
+  ["image", "Text to Image", "brush"],
+  ["tts", "Text To Speech", "record_voice_over"],
+  ["stt", "Speech To Text", "mic"],
+  ["video", "Video", "movie"],
+  ["systemone", "System One", "psychology"],
+  ["web", "Web Fetch & Search", "travel_explore"],
+];
+export const PREVIEW_GROUPS = [
+  { id: "core", label: null, items: CORE },
+  { id: "utilitas", label: "Utilitas", items: UTILITAS },
+  { id: "system", label: "System", items: [MEDIA_ITEM, ...SYSTEM, SETTINGS_ITEM] },
+];
+const ALL_NAV = [...CORE, ...UTILITAS, MEDIA_ITEM, ...SYSTEM, SETTINGS_ITEM];
 
-// Pengertian menu (bukan cara pakai).
+const PAGE_INFO = {
+  endpoint: ["Endpoint", "Konfigurasi endpoint API", "api", ""],
+  providers: ["Providers", "Kelola koneksi provider AI kamu", "dns", "area-providers"],
+  combos: ["Kombinasi", "Kombinasi model dengan fallback", "layers", ""],
+  usage: ["Usage & Analytics", "Pantau pemakaian API, konsumsi token, dan log request", "bar_chart", "area-usage"],
+  quota: ["Quota Tracker", "Lacak dan kelola batas kuota API", "data_usage", ""],
+  "token-saver": ["Token Saver", "Kompres prompt dan output untuk menghemat token", "savings", "area-saver"],
+  "cli-tools": ["CLI Tools", "Konfigurasi tool CLI", "terminal", ""],
+  traffic: ["Traffic Inspector", "Keputusan routing terbaru dan rincian request", "visibility", ""],
+  "free-pool": ["Free Pool", "Katalog model gratis dan kuotanya", "group", ""],
+  "free-rankings": ["Peringkat Gratis", "Model gratis terbaik menurut pengukuran", "leaderboard", ""],
+  chat: ["Chat", "Chat langsung ke satu model, atau bandingkan 2-3 model", "chat", "area-saver"],
+  scan: ["Scan", "Liveness, deteksi masking, kesehatan model, dan notifikasi", "radar", "area-scan"],
+  radar: ["Radar", "Combos, Intel, Offers, Setup", "radar", ""],
+  evals: ["Evals", "Penilaian kualitas model dari waktu ke waktu", "assessment", ""],
+  gamifikasi: ["Gamifikasi", "Poin dan level dari pemakaian YurRouter", "emoji_events", ""],
+  routing: ["Routing", "Smart routing auto/smart", "route", ""],
+  "media-providers": ["Media Providers", "Embedding, gambar, video, TTS, STT, System One, Web", "perm_media", ""],
+  "proxy-pools": ["Proxy Pools", "Kelola konfigurasi proxy pool", "lan", ""],
+  skills: ["Agent Skills", "Salin tautan dan tempel ke AI kamu untuk memakai YurRouter — tanpa install", "extension", ""],
+  mitm: ["MITM Proxy", "Cegat lalu lintas tool CLI dan arahkan lewat YurRouter", "security", ""],
+  pxpipe: ["PXPIPE", "Kompresi prompt sebagai gambar", "compress", ""],
+  pricing: ["Pricing", "Tarif harga model untuk estimasi biaya", "payments", ""],
+  "security-log": ["Log Keamanan", "Kejadian keamanan dan perubahan sensitif", "shield_lock", ""],
+  "console-log": ["Console Log", "Output konsol server langsung", "monitor", ""],
+  translator: ["Translator", "Debug alur terjemahan antar format", "translate", ""],
+  settings: ["Settings", "Kelola preferensi kamu", "settings", "area-settings"],
+};
+
 const MENU_MEANING = {
   endpoint: "Alamat API YurRouter dan kunci aksesnya. Di sinilah alamat /v1 yang ditempel ke tool AI, plus keamanan endpoint-nya.",
   providers: "Daftar layanan AI yang terhubung ke YurRouter. Satu provider bisa punya banyak koneksi (akun/key).",
@@ -100,813 +119,2060 @@ const MENU_MEANING = {
   "proxy-pools": "Kumpulan proxy keluar dan relay, supaya request upstream bisa lewat jalur jaringan tertentu.",
   skills: "Skill siap tempel ke AI kamu, plus daftar skill lain di GitHub.",
   mitm: "Server MITM lokal untuk tool yang tidak bisa diarahkan lewat base URL biasa; lalu lintasnya dibelokkan ke YurRouter.",
-  pxpipe: "Kompresi prompt sebagai gambar: prompt panjang diubah jadi gambar supaya token yang terpakai jauh lebih sedikit. Sejak 1.5.0 aktif dan terpasang otomatis saat boot.",
+  pxpipe: "Kompresi prompt sebagai gambar: prompt panjang diubah jadi gambar supaya token yang terpakai jauh lebih sedikit. Aktif dan terpasang otomatis saat boot.",
   pricing: "Tarif harga model yang dipakai YurRouter untuk mengestimasi biaya di Usage dan Token Saver.",
   "security-log": "Log keamanan & audit: kejadian penting seperti login dan perubahan sensitif.",
   "console-log": "Log konsol server YurRouter untuk melihat apa yang terjadi di belakang layar.",
   translator: "Translator Debug: melihat bagaimana request diterjemahkan antar format API (OpenAI, Anthropic, Gemini, dll.).",
-  settings: "Pengaturan akun dan sistem: keamanan, webhook, feature flag, bahasa, sesi, backup, dan tombol restart router (1.5.0).",
+  settings: "Pengaturan akun dan sistem: keamanan, webhook, feature flag, bahasa, sesi, backup, dan tombol restart router.",
 };
 
-// Strategi Combo — pengertian saja (tanpa cara pakai terpisah).
 export const COMBO_STRATEGIES = [
-  ["fallback", "Fallback — berurutan", "Model dicoba satu per satu sesuai urutan. Model pertama selalu dipakai duluan; kalau gagal atau kena rate limit, lanjut ke model berikutnya."],
-  ["round-robin", "Putaran Bulat — rotasi", "Giliran berputar antar model di combo. Request pertama ke model A, berikutnya ke B, lalu C, lalu balik ke A — beban dan kuota terbagi rata."],
-  ["smart", "Smart Router — System One memilih", "Model keputusan System One membaca prompt lalu memilih model di combo yang paling cocok untuk tugas itu sebelum jawaban dibuat."],
-  ["fusion", "Fusi — panel paralel + juri", "Semua model panel menjawab bersamaan, lalu satu model juri menggabungkan jawaban-jawaban itu jadi satu jawaban akhir."],
-  ["p2c", "P2C — dua kandidat acak", "Dua model dipilih acak dari combo, lalu yang lebih sehat/lebih ringan bebannya yang dipakai. Acak tapi tetap memilih yang lebih baik dari dua kandidat."],
+  ["fallback", "Fallback", "Coba anggota secara berurutan", "Model dicoba satu per satu sesuai urutan. Model pertama selalu dipakai duluan; kalau gagal atau kena rate limit, lanjut ke model berikutnya."],
+  ["round-robin", "Putaran Bulat", "Rotasi anggota tiap request", "Giliran berputar antar model di combo. Request pertama ke model A, berikutnya ke B, lalu C, lalu balik ke A — beban dan kuota terbagi rata."],
+  ["smart", "Smart Router", "System One memilih per sesi", "Model keputusan System One membaca prompt lalu memilih model di combo yang paling cocok untuk tugas itu sebelum jawaban dibuat."],
+  ["fusion", "Fusi", "Panel paralel + juri", "Semua model panel menjawab bersamaan, lalu satu model juri menggabungkan jawaban-jawaban itu jadi satu jawaban akhir."],
+  ["p2c", "P2C", "Power of two choices — dua kandidat acak, yang lebih sehat menang", "Dua model dipilih acak dari combo, lalu yang lebih sehat/lebih ringan bebannya yang dipakai."],
+  ["least-used", "Least-used", "Paling jarang dipakai 24 jam dicoba dulu", "Model yang paling jarang dipakai dalam 24 jam terakhir dicoba lebih dulu."],
+  ["cost-optimized", "Cost-optimized", "Paling murah dicoba dulu", "Model termurah di combo dicoba lebih dulu untuk menekan biaya."],
+  ["reset-aware", "Reset-aware", "Sisa kuota terbanyak dicoba dulu", "Model dengan sisa kuota terbanyak dicoba lebih dulu."],
+  ["expiry-first", "Expiry-first", "Jendela kuota yang segera habis dipakai dulu", "Kuota yang jendela resetnya paling dekat dipakai lebih dulu supaya tidak terbuang."],
+  ["headroom", "Headroom", "p95 latensi terendah dicoba dulu", "Model dengan latensi p95 terendah dicoba lebih dulu."],
+  ["quota-weighted", "Quota-weighted", "Sisa token terbanyak dicoba dulu", "Model dengan sisa token terbanyak dicoba lebih dulu."],
+  ["quota-share", "Quota-share", "Kuota bersama + reservasi atomik", "Kuota dibagi bersama dengan reservasi atomik supaya tidak kelebihan pakai."],
+];
+const COMPRESSION_OPTIONS = [
+  ["", "Kompresi: ikut global"], ["off", "Kompresi: mati"], ["lite", "Kompresi: Lite"],
+  ["dedup", "Kompresi: Dedup"], ["trim", "Kompresi: Trim"],
+];
+const CHAOS_OPTIONS = [
+  ["", "Chaos: mati"], ["timeout", "Chaos: Timeout (504)"], ["error-500", "Chaos: Error 500"],
+  ["slow", "Chaos: Lambat lalu gagal"], ["garbage", "Chaos: Respons rusak"],
 ];
 
-// Isi halaman contoh. Judul/bagian mengikuti halaman Svelte /v2;
-// angka & nama adalah karangan aman khusus penjelasan.
-const PAGES = {
-  endpoint: { title: "Endpoint & Key", sub: "Alamat API dan kunci akses YurRouter kamu.", stats: [], sections: [] },
-  providers: { title: "Providers", sub: "Provider terhubung, koneksi, dan katalog.", stats: [], sections: [] },
-  combos: { title: "Combo", sub: "Kelompokkan model dalam satu nama, lalu pilih strategi per combo: fallback berurutan, putaran bulat, smart router, atau fusi panel + juri.", stats: [], sections: [] },
-  usage: { title: "Usage", sub: "Request, token, dan estimasi biaya upstream per periode.",
-    stats: [["Request", "1.240"], ["Token masuk", "3,2 jt"], ["Token keluar", "890 rb"], ["Estimasi biaya", "Rp48.500"]],
-    sections: [
-      { h: "Token per hari", bars: [40, 65, 52, 80, 58, 92, 70] },
-      { h: "Model teratas", table: [["Model", "Request", "Token", "Biaya"],
-        ["model-kuat-contoh", "420", "1,4 jt", "Rp31.000"], ["model-murah-contoh", "610", "1,1 jt", "Rp9.800"], ["model-gratis-contoh", "210", "700 rb", "Rp0"]] },
-      { h: "Request terakhir", rows: [
-        ["model-murah-contoh", "masuk 1.204 / keluar 380 · 2 mnt lalu", "Baris request terakhir: model yang menjawab dan token masuk/keluarnya."],
-        ["Request berjalan", "0", "Request yang sedang diproses saat ini juga."],
-      ]},
-    ]},
-  quota: { title: "Kuota", sub: "Sisa kuota per koneksi provider dan kuota free pool per key.",
-    stats: [["Koneksi aktif", "5"], ["Kuota hampir habis", "1"], ["Kuota habis", "0"]],
-    sections: [
-      { h: "Per koneksi (contoh)", rows: [
-        ["Provider Contoh A · akun-1", "sisa 72% · reset 3 jam", "Sisa kuota dan kapan kuota itu diisi ulang."],
-        ["Provider Contoh B · akun-1", "sisa 18% · reset besok", "Kuota hampir habis: YurRouter akan melewati koneksi ini saat habis."],
-        ["Free Pool — Kuota per Key", "key-laptop sisa 64%", "Kuota model gratis dilacak per API key YurRouter."],
-        ["Auto-ping", "jadwal contoh 06.00", "Ping otomatis terjadwal supaya jendela kuota mulai/reset sesuai jadwal."],
-      ]},
-    ]},
-  "token-saver": { title: "Token Saver", sub: "Penghemat token — git/grep/ls/tree/logs jadi token input 60–90% lebih sedikit.",
-    stats: [["Status", "Aktif (contoh)"], ["Token terhemat", "1,8 jt"], ["Estimasi hemat", "Rp22.400"]],
-    sections: [
-      { h: "Penghemat token", toggles: [
-        ["Kompresi prompt", true, "Prompt dipampatkan lewat /v1/compress sebelum di-routing ke model."],
-        ["System prompt kustom", false, "Prompt sistem tambahan yang disisipkan YurRouter."],
-      ]},
-      { h: "Kompresi prompt sebagai gambar (PXPIPE)", rows: [
-        ["Buka dashboard PXPIPE", "eksperimental", "PXPIPE mengubah prompt panjang jadi gambar; pengelolaannya di menu PXPIPE."],
-      ]},
-    ]},
-  "cli-tools": { title: "CLI Tools", sub: "Atur tool coding terminal supaya memakai YurRouter.",
-    stats: [["Tool terdeteksi", "6"], ["Sudah diarahkan", "2"]],
-    sections: [
-      { h: "Tool (contoh)", rows: [
-        ["Claude Code", "terpasang · model: kerja-harian", "Kartu per tool: API key, model, dan status konfigurasinya."],
-        ["Codex", "terpasang", "Terapkan/reset konfigurasi tool dari sini tanpa edit file manual."],
-        ["OpenCode", "belum diarahkan", "Panduan per tool dan konfigurasi manual tersedia di kartu tool."],
-        ["MITM", "", "Untuk tool yang tidak bisa diarahkan lewat base URL, jalurnya lewat MITM."],
-      ]},
-    ]},
-  traffic: { title: "Traffic Inspector", sub: "Keputusan routing terbaru dan rincian request.",
-    stats: [["Request tercatat", "1.240"], ["Rata-rata latensi", "1,8 dtk"]],
-    sections: [
-      { h: "Keputusan routing terbaru", rows: [
-        ["auto/smart → model-murah-contoh", "tugas ringan", "Alasan model itu dipilih untuk request tersebut."],
-        ["kerja-harian → model-kuat-contoh", "fallback #1 sukses", "Jalur yang ditempuh request di dalam combo."],
-        ["Request #contoh-1042", "200 · 1,2 dtk", "Rincian satu request: status, waktu, token, dan model penjawab."],
-      ]},
-    ]},
-  "free-pool": { title: "Free Pool", sub: "Apa itu Free Pool & cara pakai — katalog model gratis dan kuotanya.",
-    stats: [["Model gratis", "42"], ["Karantina", "3"], ["Kuota key-laptop", "sisa 64%"]],
-    sections: [
-      { h: "Katalog model gratis", rows: [
-        ["model-gratis-contoh", "kuota harian · sehat", "Model gratis yang sudah lolos verifikasi dan bisa dipakai auto/free."],
-        ["Feed katalog", "terakhir dicek 1 jam lalu", "Sumber daftar model gratis; feed tidak pernah bisa mengubah endpoint."],
-        ["Karantina", "3 entri menunggu scan", "Model baru ditahan dulu sampai lolos scan onboarding."],
-        ["Free Pool — Kuota per Key", "", "Kuota gratis dihitung per API key, bukan global."],
-      ]},
-    ]},
-  "free-rankings": { title: "Peringkat Gratis", sub: "Model gratis terbaik menurut pengukuran.",
-    stats: [["Diperingkat", "39"], ["Dikeluarkan", "3"]],
-    sections: [
-      { h: "Peringkat", table: [["#", "Model", "Skor", "Sukses"],
-        ["1", "model-gratis-a", "92", "99%"], ["2", "model-gratis-b", "88", "97%"], ["3", "model-gratis-c", "85", "96%"]] },
-      { h: "Dikeluarkan dari peringkat", rows: [
-        ["model-gratis-x", "sering gagal", "Model yang dikeluarkan beserta alasannya, supaya tidak dipilih diam-diam."],
-      ]},
-    ]},
-  chat: { title: "Chat", sub: "Ngobrol dengan model apa pun dari dashboard.",
-    stats: [["Model", "kerja-harian"], ["Mode", "Satu model"]],
-    sections: [{ h: "Percakapan contoh", chat: true }],
-  },
-  scan: { title: "Scan", sub: "Masking scan: asli, curiga, atau palsu.",
-    stats: [["Scan terakhir", "model-contoh"], ["Hasil", "ASLI"], ["Karantina", "3"]],
-    sections: [
-      { h: "Jalankan scan", rows: [
-        ["Scan ringan", "~200 token", "Cek cepat. Scan ringan tidak pernah bisa menyatakan model asli sendirian."],
-        ["Scan penuh", "~2.000–2.500 token · 10 tes", "Baterai tes lengkap dengan sidik jari tokenizer dan canary probe."],
-      ]},
-      { h: "Hasil scan terakhir", rows: [
-        ["model-contoh", "ASLI", "Vonis scan: ASLI, CURIGA, atau PALSU."],
-        ["Kesehatan model", "98% sukses", "Kesehatan model dari request nyata."],
-        ["Karantina — entri baru menunggu scan onboarding", "3", "Model baru menunggu scan sebelum masuk Free Pool."],
-      ]},
-    ]},
-  radar: { title: "Radar", sub: "Combos, Intel, Offers, Setup.",
-    stats: [["Sinyal baru", "4"], ["Offers aktif", "2"]],
-    sections: [
-      { h: "Intel & Offers", rows: [
-        ["Intel", "4 sinyal contoh", "Kabar perubahan model/provider yang relevan buat routing kamu."],
-        ["Offers", "2 tawaran contoh", "Tawaran kuota/harga yang bisa dimanfaatkan."],
-        ["Combos", "", "Saran combo dari sinyal radar."],
-        ["Setup", "", "Pengaturan sumber radar."],
-      ]},
-    ]},
-  evals: { title: "Evals — Penilaian Kualitas Model", sub: "Skor kualitas model dari waktu ke waktu.",
-    stats: [["Model dinilai", "5"], ["Anggaran eval", "Rp10.000/bln"]],
-    sections: [
-      { h: "Model & Anggaran", rows: [
-        ["model-kuat-contoh", "skor 91", "Skor eval model ini pada putaran terakhir."],
-        ["Tren per model (skor dari waktu ke waktu)", "", "Grafik skor supaya penurunan kualitas kelihatan."],
-        ["Riwayat eval", "", "Putaran eval sebelumnya beserta biayanya."],
-      ]},
-    ]},
-  gamifikasi: { title: "Gamifikasi", sub: "Poin & level dari pemakaian YurRouter.",
-    stats: [["Poin", "12.480"], ["Level", "7"], ["Badge", "9"]],
-    sections: [
-      { h: "Poin & level", bars: [70] },
-      { h: "Badge", rows: [
-        ["Penghemat Pertama", "terbuka", "Badge pencapaian; contoh saja."],
-        ["Peringkat Combo", "kerja-harian #1", "Combo paling berjasa menurut pemakaian."],
-        ["Peringkat Model", "model-murah-contoh #1", "Model paling sering menjawab."],
-      ]},
-    ]},
-  routing: { title: "Routing", sub: "Smart routing auto/smart: tugas ringan tidak pernah menyentuh model berat.",
-    stats: [["Shadow mode", "Mati"], ["Judge zona abu-abu", "Aktif"], ["Budget bulanan/key", "Rp150.000"]],
-    sections: [
-      { h: "Konfigurasi aktif", rows: [
-        ["Ambang ringan <", "skor tugas < 35", "Di bawah ambang ini tugas dianggap ringan dan diarahkan ke model murah/gratis."],
-        ["Ambang berat ≥", "skor tugas ≥ 70", "Di atas ambang ini tugas dianggap berat dan boleh memakai model kuat."],
-        ["Shadow mode", "", "Threshold baru diuji diam-diam tanpa mengubah routing sungguhan."],
-        ["Judge zona abu-abu aktif", "", "Model kecil penilai hanya turun tangan untuk tugas di antara ringan dan berat."],
-      ]},
-      { h: "Tangga model", table: [["Model", "Power", "Tingkat", "Harga/1jt"],
-        ["model-gratis-contoh", "20", "gratis", "Rp0"], ["model-murah-contoh", "55", "murah", "Rp4.000"], ["model-kuat-contoh", "95", "kuat", "Rp48.000"]] },
-      { h: "Kenapa model ini dipilih", rows: [
-        ["Keputusan terakhir", "tugas ringan → model-murah-contoh", "Penjelasan keputusan routing terakhir."],
-        ["Alternatif (kenapa tidak dipilih)", "", "Model lain yang dipertimbangkan dan alasan tidak dipilihnya."],
-      ]},
-    ]},
-  "media-providers": { title: "Media Providers", sub: "Embedding, gambar, video, TTS, STT, System One, Web.",
-    stats: [["Jenis media", "7"], ["Terhubung", "2"]],
-    sections: [
-      { h: "Jenis", rows: [
-        ["Embedding", "", "Model yang mengubah teks jadi vektor untuk pencarian makna."],
-        ["Image", "auto/image", "Pembuatan gambar; di-routing berdasarkan kemampuan."],
-        ["Video", "", "Pembuatan video dari provider media."],
-        ["TTS", "auto/tts", "Teks jadi suara."],
-        ["STT", "", "Suara jadi teks (transkripsi)."],
-        ["System One", "", "Model keputusan yang memilih model untuk Smart Router."],
-        ["Web Fetch & Search", "", "Mengambil halaman web dan pencarian web untuk model."],
-      ]},
-    ]},
-  "proxy-pools": { title: "Proxy Pools", sub: "Proxy keluar dan relay untuk request upstream.",
-    stats: [["Pool", "2"], ["Proxy aktif", "3"]],
-    sections: [
-      { h: "Pool contoh", rows: [
-        ["pool-rumah", "2 proxy · aktif", "Kumpulan proxy yang dirotasi untuk request keluar."],
-        ["Impor proxy massal", "", "Menambah banyak proxy sekaligus dari daftar."],
-        ["Deploy relay", "", "Memasang relay (mis. Cloudflare Worker) sebagai jalur keluar."],
-      ]},
-    ]},
-  skills: { title: "Skills", sub: "Tempel ini ke AI kamu.",
-    stats: [["Skill tersedia", "12"]],
-    sections: [
-      { h: "Skill contoh", rows: [
-        ["yurrouter-routing", "salin", "Skill siap tempel supaya AI tahu cara memakai YurRouter."],
-        ["Lainnya di GitHub", "", "Daftar skill tambahan di repositori."],
-      ]},
-    ]},
-  mitm: { title: "MITM", sub: "Server MITM lokal untuk tool tanpa base URL kustom.",
-    stats: [["Server MITM", "Mati (contoh)"], ["Port", "443"]],
-    sections: [
-      { h: "Server MITM", toggles: [
-        ["Server MITM", false, "Membelokkan lalu lintas tool tertentu ke YurRouter lewat sertifikat lokal."],
-      ]},
-      { h: "Sertifikat", rows: [
-        ["Trust cert", "", "Memasang sertifikat lokal supaya tool percaya pada jalur MITM. Di Termux jalurnya khusus $PREFIX."],
-        ["Port 443 sudah dipakai", "", "Peringatan kalau port HTTPS sedang dipakai proses lain."],
-      ]},
-    ]},
-  pxpipe: { title: "PXPIPE", sub: "Kompresi prompt sebagai gambar. Sejak 1.5.0 aktif & terpasang otomatis saat boot.",
-    stats: [["Status", "Aktif (contoh)"], ["Token terhemat 30 hari", "1,8 jt"]],
-    sections: [
-      { h: "Kelola", toggles: [
-        ["PXPIPE", true, "Sakelar pipeline kompresi prompt sebagai gambar."],
-      ]},
-      { h: "Penghematan token (estimasi)", bars: [30, 45, 38, 60, 55, 74, 68] },
-      { h: "Riwayat", rows: [
-        ["Token terhemat — 30 hari terakhir", "1,8 jt", "Estimasi token yang tidak jadi terkirim berkat kompresi."],
-        ["Log instalasi", "", "Catatan pemasangan otomatis PXPIPE saat boot (1.5.0)."],
-      ]},
-    ]},
-  pricing: { title: "Pricing", sub: "Cara kerja pricing dan tarif saat ini.",
-    stats: [["Model bertarif", "1.800+"], ["Mata uang tampil", "Rupiah"]],
-    sections: [
-      { h: "Tarif saat ini", table: [["Model", "Masuk/1jt", "Keluar/1jt"],
-        ["model-kuat-contoh", "Rp48.000", "Rp144.000"], ["model-murah-contoh", "Rp4.000", "Rp12.000"], ["model-gratis-contoh", "Rp0", "Rp0"]] },
-      { h: "Cara kerja pricing", rows: [
-        ["Harga tidak diketahui tampil —", "", "Model tanpa tarif tidak dikarang harganya; estimasi diberi label estimasi."],
-      ]},
-    ]},
-  "security-log": { title: "Log Keamanan & Audit", sub: "Kejadian keamanan dan perubahan sensitif.",
-    stats: [["Kejadian 7 hari", "14"]],
-    sections: [
-      { h: "Kejadian contoh", rows: [
-        ["Login dashboard berhasil", "hari ini 09.12", "Catatan login; contoh saja, bukan log sungguhan."],
-        ["API key dibuat", "kemarin", "Perubahan sensitif tercatat untuk audit."],
-        ["Restart router diminta", "1.5.0", "Tombol restart router di Settings tercatat di sini."],
-      ]},
-    ]},
-  "console-log": { title: "Console Log", sub: "Log konsol server YurRouter.",
-    stats: [["Baris log", "contoh"]],
-    sections: [
-      { h: "Log contoh", code: "[contoh] YurRouter 1.5.0 jalan di :20129\n[contoh] PXPIPE aktif (boot auto-install)\n[contoh] 402 provider di katalog" },
-    ]},
-  translator: { title: "Translator Debug", sub: "Lihat terjemahan request antar format API.",
-    stats: [["Format", "OpenAI ⇄ Anthropic"]],
-    sections: [
-      { h: "Contoh terjemahan", code: 'masuk : {"model":"kerja-harian","messages":[...]}\nkeluar: {"model":"model-kuat-contoh","system":"..."}' },
-      { h: "Editor", rows: [
-        ["Editor Monaco", "", "Editor kode untuk memeriksa/mengubah contoh payload."],
-      ]},
-    ]},
-  settings: { title: "Profil", sub: "Ringkasan, keamanan akun, webhook, feature flag, bahasa, sesi & server.",
-    stats: [["Versi", "v1.6.0"], ["Server", "jalan"], ["Bahasa", "Indonesia"]],
-    sections: [
-      { h: "Ringkasan", rows: [
-        ["Versi YurRouter", "1.6.0", "Versi yang sedang jalan."],
-        ["Restart router", "tombol (1.5.0)", "Merestart server YurRouter dari dashboard; halaman dimuat ulang otomatis begitu server menjawab lagi."],
-      ]},
-      { h: "Keamanan akun", toggles: [
-        ["Wajib login", true, "Dashboard minta password."],
-        ["Autentikasi Dua Faktor (TOTP)", false, "Kode sekali pakai dari aplikasi authenticator saat login."],
-      ]},
-      { h: "Webhook", rows: [
-        ["Target webhook", "Telegram/Discord/Slack/generic", "Kabar kejadian penting dikirim ke target webhook."],
-        ["Fitur (feature flag)", "21 flag, default mati", "Fitur besar bisa dinyalakan satu-satu tanpa restart."],
-      ]},
-      { h: "Keamanan sistem", rows: [
-        ["Backup Terenkripsi", "", "Cadangan data terenkripsi untuk dipindah/dipulihkan."],
-        ["Language", "Indonesia / English", "Bahasa dashboard."],
-        ["Sesi & server", "", "Sesi login aktif dan kendali server, termasuk restart."],
-        ["Strategi akun & combo", "", "Strategi routing akun dan combo bawaan (round robin, sticky, dll.)."],
-        ["Proxy keluar", "", "Proxy untuk semua request keluar YurRouter."],
-      ]},
-    ]},
+function Icon({ name, size, className = "", fill = false }) {
+  return (
+    <span
+      aria-hidden="true"
+      className={`material-symbols-outlined ${fill ? "fill-1 " : ""}${className}`}
+      style={size ? { fontSize: size } : undefined}
+    >{name}</span>
+  );
+}
+
+function Card({ children, className = "", padding = "md", id }) {
+  const paddings = { none: "", xs: "p-3", sm: "p-4", md: "p-6", lg: "p-8" };
+  return (
+    <div id={id} className={`bg-surface border border-border-subtle rounded-[14px] shadow-[var(--shadow-soft)] ${paddings[padding]} ${className}`}>
+      {children}
+    </div>
+  );
+}
+
+function Button({ children, variant = "primary", size = "md", icon, disabled, loading, fullWidth, className = "", ...props }) {
+  const variants = {
+    primary: "bg-brand-500 hover:bg-brand-600 text-white shadow-sm disabled:bg-surface-3 disabled:text-text-muted",
+    secondary: "bg-surface-2 hover:bg-surface-3 text-text-main border border-border disabled:opacity-50",
+    outline: "border border-border text-text-main hover:bg-surface-2 hover:border-brand-500/40",
+    ghost: "text-text-muted hover:bg-surface-2 hover:text-text-main",
+    danger: "bg-red-500 hover:bg-red-600 text-white shadow-sm disabled:bg-surface-3 disabled:text-text-muted",
+    success: "bg-green-600 hover:bg-green-700 text-white shadow-sm disabled:bg-surface-3 disabled:text-text-muted",
+  };
+  const sizes = {
+    xs: "h-6 px-2.5 text-[11px] rounded-[6px] gap-1.5",
+    sm: "h-7 px-3 text-xs rounded-[8px]",
+    md: "h-9 px-4 text-sm rounded-[10px]",
+    lg: "h-11 px-6 text-sm rounded-[10px]",
+  };
+  return (
+    <button
+      type="button"
+      className={`inline-flex items-center justify-center gap-2 font-semibold transition-all duration-150 ease-out cursor-pointer active:scale-[0.97] disabled:opacity-50 disabled:cursor-not-allowed disabled:active:scale-100 ${variants[variant]} ${sizes[size]} ${fullWidth ? "w-full" : ""} ${className}`}
+      disabled={disabled || loading}
+      {...props}
+    >
+      {loading
+        ? <Icon name="progress_activity" size={size === "xs" ? 14 : 18} className="animate-spin" />
+        : icon ? <Icon name={icon} size={size === "xs" ? 14 : 18} /> : null}
+      {children}
+    </button>
+  );
+}
+
+function Badge({ children, variant = "default", dot = false }) {
+  const variants = {
+    default: "bg-surface-2 text-text-muted",
+    primary: "bg-brand-500/10 text-brand-600 dark:text-brand-300",
+    success: "bg-green-500/10 text-green-600 dark:text-green-400",
+    warning: "bg-yellow-500/10 text-yellow-600 dark:text-yellow-400",
+    error: "bg-red-500/10 text-red-600 dark:text-red-400",
+    info: "bg-blue-500/10 text-blue-600 dark:text-blue-400",
+  };
+  const dots = { default: "bg-gray-500", primary: "bg-brand-500", success: "bg-green-500", warning: "bg-yellow-500", error: "bg-red-500", info: "bg-blue-500" };
+  return (
+    <span className={`inline-flex items-center gap-1.5 rounded-full font-semibold px-2 py-0.5 text-[10px] ${variants[variant]}`}>
+      {dot && <span className={`size-1.5 rounded-full ${dots[variant]}`} />}
+      {children}
+    </span>
+  );
+}
+
+function Toggle({ checked = false, onChange, disabled = false, size = "md", label, description, title, hideLabel = false }) {
+  const sizes = {
+    sm: { track: "w-8 h-4", thumb: "size-3", translate: "translate-x-4" },
+    md: { track: "w-11 h-6", thumb: "size-5", translate: "translate-x-5" },
+    lg: { track: "w-14 h-7", thumb: "size-6", translate: "translate-x-7" },
+  };
+  return (
+    <div className={`flex items-center gap-3 ${disabled ? "opacity-50 cursor-not-allowed" : ""}`} title={title}>
+      <button
+        type="button" role="switch" aria-checked={checked} aria-label={label || title || "Toggle"}
+        disabled={disabled}
+        onClick={() => !disabled && onChange?.(!checked)}
+        className={`relative inline-flex shrink-0 cursor-pointer rounded-full transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-brand-500/30 ${checked ? "bg-brand-500" : "bg-surface-3"} ${sizes[size].track} ${disabled ? "cursor-not-allowed" : ""}`}
+      >
+        <span className={`pointer-events-none inline-block rounded-full bg-white shadow-sm transform transition duration-200 ease-in-out mt-0.5 ${checked ? sizes[size].translate : "translate-x-0.5"} ${sizes[size].thumb}`} />
+      </button>
+      {(!hideLabel && (label || description)) && (
+        <div className="flex flex-col">
+          {label && <span className="text-sm font-medium text-text-main">{label}</span>}
+          {description && <span className="text-xs text-text-muted">{description}</span>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Input({ label, error, hint, icon, className = "", inputClassName = "", ...props }) {
+  return (
+    <div className={`flex flex-col gap-1.5 ${className}`}>
+      {label && <label htmlFor={props.id} className="text-sm font-medium text-text-main">{label}</label>}
+      <div className="relative">
+        {icon && (
+          <div className="absolute inset-y-0 left-0 flex items-center pl-3 pointer-events-none text-text-muted">
+            <Icon name={icon} size={20} />
+          </div>
+        )}
+        <input
+          className={`w-full py-2.5 px-3 text-sm text-text-main bg-surface-2 rounded-[10px] border border-transparent placeholder-text-muted/70 focus:outline-none focus:ring-2 focus:ring-brand-500/30 focus:border-brand-500/40 transition-all duration-150 ease-out disabled:opacity-50 disabled:cursor-not-allowed text-[16px] sm:text-sm ${icon ? "pl-10" : ""} ${error ? "ring-1 ring-red-500 focus:ring-2 focus:ring-red-500/40 border-red-500/40" : ""} ${inputClassName}`}
+          {...props}
+        />
+      </div>
+      {error && <p className="text-xs text-red-500 flex items-center gap-1"><Icon name="error" size={14} />{error}</p>}
+      {hint && !error && <p className="text-xs text-text-muted">{hint}</p>}
+    </div>
+  );
+}
+
+// CompactSelect persis dashboard asli: panel fixed, scroll internal,
+// opsi judul + deskripsi, check di pilihan aktif.
+function CompactSelect({ options = [], value, onChange, placeholder = "Pilih opsi", disabled, className = "", selectClassName = "", title, ariaLabel }) {
+  const [open, setOpen] = useState(false);
+  const [rect, setRect] = useState(null);
+  const buttonRef = useRef(null);
+  const panelRef = useRef(null);
+  const selected = options.find((o) => String(o.value) === String(value ?? ""));
+  const openPanel = () => {
+    if (disabled) return;
+    const r = buttonRef.current?.getBoundingClientRect();
+    if (r) setRect(r);
+    setOpen(true);
+  };
+  useEffect(() => {
+    if (!open) return undefined;
+    const onKey = (e) => { if (e.key === "Escape") setOpen(false); };
+    const onResize = () => setOpen(false);
+    const onScroll = (e) => { if (!panelRef.current?.contains(e.target)) setOpen(false); };
+    document.addEventListener("keydown", onKey);
+    window.addEventListener("resize", onResize);
+    window.addEventListener("scroll", onScroll, true);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      window.removeEventListener("resize", onResize);
+      window.removeEventListener("scroll", onScroll, true);
+    };
+  }, [open]);
+  const panelWidth = rect ? Math.min(Math.max(rect.width, 240), window.innerWidth * 0.92) : 280;
+  const panelLeft = rect ? Math.max(8, Math.min(rect.left, window.innerWidth - panelWidth - 8)) : 8;
+  const spaceBelow = rect ? window.innerHeight - rect.bottom : 0;
+  const openUp = rect && spaceBelow < 280 && rect.top > spaceBelow;
+  return (
+    <span className={`relative inline-block min-w-0 max-w-full ${className}`}>
+      <button
+        ref={buttonRef} type="button" title={title} aria-label={ariaLabel}
+        aria-haspopup="listbox" aria-expanded={open} disabled={disabled}
+        onClick={() => (open ? setOpen(false) : openPanel())}
+        className={`flex h-full w-full min-w-0 items-center justify-between gap-2 rounded-[10px] border border-transparent bg-surface-2 px-3 py-2.5 text-left text-[16px] text-text-main transition-colors sm:text-sm focus:outline-none focus:ring-2 focus:ring-brand-500/30 disabled:cursor-not-allowed disabled:opacity-50 ${selectClassName}`}
+      >
+        <span className="min-w-0 flex-1 truncate">
+          {selected ? selected.label : placeholder}
+          {selected?.description && <span className="text-text-muted"> — {selected.description}</span>}
+        </span>
+        <Icon name="expand_more" size={20} className="shrink-0 text-text-muted" />
+      </button>
+      {open && rect && (
+        <>
+          <span className="fixed inset-0 z-[70]" onClick={() => setOpen(false)} aria-hidden="true" />
+          <span
+            ref={panelRef} role="listbox"
+            className="fixed z-[71] block max-h-[min(22rem,70vh)] overflow-y-auto overscroll-contain rounded-xl border border-border bg-surface p-1 shadow-2xl"
+            style={{ width: panelWidth, left: panelLeft, ...(openUp ? { bottom: window.innerHeight - rect.top + 6 } : { top: rect.bottom + 6 }) }}
+          >
+            {options.map((option) => {
+              const isSelected = String(option.value) === String(value ?? "");
+              return (
+                <button
+                  key={String(option.value)} type="button" role="option" aria-selected={isSelected}
+                  onClick={() => { setOpen(false); onChange?.({ target: { value: option.value } }); }}
+                  className={`flex w-full items-start gap-2 rounded-lg px-3 py-2.5 text-left transition-colors ${isSelected ? "bg-brand-500/15 text-text-main" : "text-text-main hover:bg-surface-2"}`}
+                >
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-medium">{option.label}</span>
+                    {option.description && <span className="mt-0.5 block text-xs leading-snug text-text-muted">{option.description}</span>}
+                  </span>
+                  {isSelected && <Icon name="check" size={18} className="shrink-0 text-brand-500" />}
+                </button>
+              );
+            })}
+          </span>
+        </>
+      )}
+    </span>
+  );
+}
+
+function Modal({ isOpen, onClose, title, children, footer, size = "md" }) {
+  const sizes = { sm: "max-w-sm", md: "max-w-md", lg: "max-w-lg", xl: "max-w-xl", full: "max-w-4xl" };
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    const onKey = (e) => { if (e.key === "Escape") onClose(); };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [isOpen, onClose]);
+  if (!isOpen) return null;
+  return (
+    <div className="absolute inset-0 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label={title}>
+      <div className="absolute inset-0 bg-black/50 backdrop-blur-[2px] fade-in" onClick={onClose} />
+      <div className={`relative w-full bg-surface border border-border-subtle rounded-[14px] shadow-[var(--shadow-elev)] fade-in max-h-full overflow-y-auto custom-scrollbar ${sizes[size]}`}>
+        <div className="flex items-center justify-between p-2 border-b border-border-subtle">
+          <div className="flex items-center">
+            <div className="hidden md:flex items-center gap-2 mr-4 ml-2">
+              <button type="button" onClick={onClose} aria-label="Close" title="Close"
+                className="w-4 h-4 rounded-full bg-[#FF5F56] hover:brightness-90 transition-all cursor-pointer flex items-center justify-center group/dot">
+                <span className="text-[9px] font-bold text-white opacity-0 group-hover/dot:opacity-100 transition-opacity leading-none">✕</span>
+              </button>
+              <div className="w-4 h-4 rounded-full bg-[#3a3a3a]/20 dark:bg-white/15 cursor-not-allowed" />
+              <div className="w-4 h-4 rounded-full bg-[#3a3a3a]/20 dark:bg-white/15 cursor-not-allowed" />
+            </div>
+            {title && <h2 className="text-lg font-semibold text-text-main">{title}</h2>}
+          </div>
+          <button type="button" onClick={onClose} aria-label="Close"
+            className="md:hidden p-1.5 rounded-[10px] text-text-muted hover:bg-surface-2 hover:text-text-main transition-colors">
+            <Icon name="close" size={20} />
+          </button>
+        </div>
+        <div className="p-6">{children}</div>
+        {footer && <div className="flex items-center justify-end gap-3 p-6 border-t border-border-subtle">{footer}</div>}
+      </div>
+    </div>
+  );
+}
+
+function ConfirmModal({ confirm, onClose }) {
+  if (!confirm) return null;
+  return (
+    <Modal isOpen onClose={onClose} title={confirm.title} size="sm"
+      footer={<>
+        <Button variant="ghost" onClick={onClose}>{confirm.cancelLabel || "Batal"}</Button>
+        <Button variant={confirm.danger ? "danger" : "primary"} onClick={() => { confirm.run(); onClose(); }}>
+          {confirm.confirmLabel || "Ya, lanjutkan"}
+        </Button>
+      </>}>
+      <p className="text-text-muted whitespace-pre-line">{confirm.message}</p>
+    </Modal>
+  );
+}
+
+// Halaman selain Endpoint/Providers/Combo/Settings: struktur kartu legacy,
+// isi contoh. Judul halaman ada di Header persis dashboard asli.
+const GENERIC_PAGES = {
+  usage: { sections: [
+    { h: "Ringkasan pemakaian", stats: [["Request", "1.240"], ["Token masuk", "3,2 jt"], ["Token keluar", "890 rb"], ["Estimasi biaya", "Rp48.500"]] },
+    { h: "Token per hari", bars: [40, 65, 52, 80, 58, 92, 70] },
+    { h: "Model teratas", table: [["Model", "Request", "Token", "Biaya"],
+      ["contoh-kuat", "420", "1,4 jt", "Rp31.000"], ["contoh-murah", "610", "1,1 jt", "Rp9.800"], ["contoh-gratis", "210", "700 rb", "Rp0"]] },
+    { h: "Request terakhir", rows: [
+      ["contoh-murah", "masuk 1.204 / keluar 380 · 2 mnt lalu", "Baris request terakhir: model yang menjawab dan token masuk/keluarnya."],
+      ["Request berjalan", "0", "Request yang sedang diproses saat ini juga."]] },
+  ]},
+  quota: { sections: [
+    { h: "Kuota per koneksi", quota: [
+      ["ContohAI · akun-contoh@contoh.local", 72, "sisa 72% · reset 3 jam"],
+      ["ContohB · akun-contoh-b@contoh.local", 18, "sisa 18% · reset besok"]] },
+    { h: "Free Pool — Kuota per Key", rows: [
+      ["key-laptop (contoh)", "sisa 64%", "Kuota model gratis dilacak per API key YurRouter."],
+      ["Auto-ping", "jadwal contoh 06.00", "Ping otomatis terjadwal supaya jendela kuota mulai/reset sesuai jadwal."]] },
+  ]},
+  "token-saver": { sections: [
+    { h: "RTK — kompresi output tool", toggles: [
+      ["Kompresi prompt", true, "Prompt dipampatkan sebelum di-routing ke model."],
+      ["Filter git/grep/log", true, "Output tool yang panjang dipangkas jadi bagian pentingnya saja."],
+      ["System prompt kustom", false, "Prompt sistem tambahan yang disisipkan YurRouter."]] },
+    { h: "Headroom", rows: [
+      ["Status", "contoh: belum jalan", "Layanan kompresi lokal tambahan untuk prompt sangat panjang."],
+      ["Buka dashboard PXPIPE", "eksperimental", "PXPIPE mengubah prompt panjang jadi gambar; pengelolaannya di menu PXPIPE."]] },
+  ]},
+  traffic: { sections: [
+    { h: "Keputusan routing terbaru", rows: [
+      ["auto/smart → contoh-murah", "tugas ringan", "Alasan model itu dipilih untuk request tersebut."],
+      ["kerja-harian → contoh-kuat", "fallback #1 sukses", "Jalur yang ditempuh request di dalam combo."],
+      ["Request #contoh-1042", "200 · 1,2 dtk", "Rincian satu request: status, waktu, token, dan model penjawab."]] },
+  ]},
+  "free-pool": { sections: [
+    { h: "Katalog model gratis", rows: [
+      ["contoh-gratis", "kuota harian · sehat", "Model gratis yang sudah lolos verifikasi dan bisa dipakai auto/free."],
+      ["Feed katalog", "terakhir dicek 1 jam lalu", "Sumber daftar model gratis; feed tidak pernah bisa mengubah endpoint."],
+      ["Karantina", "3 entri menunggu scan", "Model baru ditahan dulu sampai lolos scan onboarding."],
+      ["Free Pool — Kuota per Key", "", "Kuota gratis dihitung per API key, bukan global."]] },
+  ]},
+  "free-rankings": { sections: [
+    { h: "Peringkat", table: [["#", "Model", "Skor", "Sukses"],
+      ["1", "contoh-gratis-a", "92", "99%"], ["2", "contoh-gratis-b", "88", "97%"], ["3", "contoh-gratis-c", "85", "96%"]] },
+    { h: "Dikeluarkan dari peringkat", rows: [
+      ["contoh-gratis-x", "sering gagal", "Model yang dikeluarkan beserta alasannya, supaya tidak dipilih diam-diam."]] },
+  ]},
+  scan: { sections: [
+    { h: "Jalankan scan", rows: [
+      ["Scan ringan", "~200 token", "Cek cepat. Scan ringan tidak pernah bisa menyatakan model asli sendirian."],
+      ["Scan penuh", "~2.000–2.500 token · 10 tes", "Baterai tes lengkap dengan sidik jari tokenizer dan canary probe."]] },
+    { h: "Hasil scan terakhir", rows: [
+      ["contoh-kuat", "ASLI", "Vonis scan: ASLI, CURIGA, atau PALSU."],
+      ["Kesehatan model", "98% sukses", "Kesehatan model dari request nyata."],
+      ["Karantina — entri baru menunggu scan onboarding", "3", "Model baru menunggu scan sebelum masuk Free Pool."]] },
+  ]},
+  radar: { sections: [
+    { h: "Intel & Offers", rows: [
+      ["Intel", "4 sinyal contoh", "Kabar perubahan model/provider yang relevan buat routing kamu."],
+      ["Offers", "2 tawaran contoh", "Tawaran kuota/harga yang bisa dimanfaatkan."],
+      ["Combos", "", "Saran combo dari sinyal radar."],
+      ["Setup", "", "Pengaturan sumber radar."]] },
+  ]},
+  evals: { sections: [
+    { h: "Model & Anggaran", rows: [
+      ["contoh-kuat", "skor 91", "Skor eval model ini pada putaran terakhir."],
+      ["Tren per model (skor dari waktu ke waktu)", "", "Grafik skor supaya penurunan kualitas kelihatan."],
+      ["Riwayat eval", "", "Putaran eval sebelumnya beserta biayanya."]] },
+  ]},
+  gamifikasi: { sections: [
+    { h: "Poin & level", stats: [["Poin", "12.480"], ["Level", "7"], ["Badge", "9"]] },
+    { h: "Badge", rows: [
+      ["Penghemat Pertama", "terbuka", "Badge pencapaian; contoh saja."],
+      ["Peringkat Combo", "kerja-harian #1", "Combo paling berjasa menurut pemakaian."],
+      ["Peringkat Model", "contoh-murah #1", "Model paling sering menjawab."]] },
+  ]},
+  routing: { sections: [
+    { h: "Konfigurasi aktif", rows: [
+      ["Ambang ringan <", "skor tugas < 35", "Di bawah ambang ini tugas dianggap ringan dan diarahkan ke model murah/gratis."],
+      ["Ambang berat ≥", "skor tugas ≥ 70", "Di atas ambang ini tugas dianggap berat dan boleh memakai model kuat."],
+      ["Shadow mode", "mati", "Threshold baru diuji diam-diam tanpa mengubah routing sungguhan."],
+      ["Judge zona abu-abu", "aktif", "Model kecil penilai hanya turun tangan untuk tugas di antara ringan dan berat."]] },
+    { h: "Tangga model", table: [["Model", "Power", "Tingkat", "Harga/1jt"],
+      ["contoh-gratis", "20", "gratis", "Rp0"], ["contoh-murah", "55", "murah", "Rp4.000"], ["contoh-kuat", "95", "kuat", "Rp48.000"]] },
+  ]},
+  "media-providers": { sections: [
+    { h: "Jenis media", rows: MEDIA_KINDS.map(([, label]) => [label, "", `Provider media jenis ${label}.`]) },
+  ]},
+  "proxy-pools": { sections: [
+    { h: "Pool contoh", rows: [
+      ["pool-rumah", "2 proxy · aktif", "Kumpulan proxy yang dirotasi untuk request keluar."],
+      ["Impor proxy massal", "", "Menambah banyak proxy sekaligus dari daftar."],
+      ["Deploy relay", "", "Memasang relay (mis. Cloudflare Worker) sebagai jalur keluar."]] },
+  ]},
+  skills: { sections: [
+    { h: "Skill contoh", rows: [
+      ["yurrouter-routing", "salin", "Skill siap tempel supaya AI tahu cara memakai YurRouter."],
+      ["Lainnya di GitHub", "", "Daftar skill tambahan di repositori."]] },
+  ]},
+  mitm: { sections: [
+    { h: "Server MITM", toggles: [
+      ["Server MITM", false, "Membelokkan lalu lintas tool tertentu ke YurRouter lewat sertifikat lokal."]] },
+    { h: "Sertifikat", rows: [
+      ["Trust cert", "", "Memasang sertifikat lokal supaya tool percaya pada jalur MITM. Di Termux jalurnya khusus $PREFIX."],
+      ["Port 443", "contoh: bebas", "Peringatan muncul kalau port HTTPS sedang dipakai proses lain."]] },
+  ]},
+  pxpipe: { sections: [
+    { h: "Kelola", toggles: [["PXPIPE", true, "Sakelar pipeline kompresi prompt sebagai gambar."]] },
+    { h: "Penghematan token (estimasi)", bars: [30, 45, 38, 60, 55, 74, 68] },
+    { h: "Riwayat", rows: [
+      ["Token terhemat — 30 hari terakhir", "1,8 jt", "Estimasi token yang tidak jadi terkirim berkat kompresi."],
+      ["Log instalasi", "", "Catatan pemasangan otomatis PXPIPE saat boot."]] },
+  ]},
+  pricing: { sections: [
+    { h: "Tarif saat ini", table: [["Model", "Masuk/1jt", "Keluar/1jt"],
+      ["contoh-kuat", "Rp48.000", "Rp144.000"], ["contoh-murah", "Rp4.000", "Rp12.000"], ["contoh-gratis", "Rp0", "Rp0"]] },
+    { h: "Cara kerja pricing", rows: [
+      ["Harga tidak diketahui tampil —", "", "Model tanpa tarif tidak dikarang harganya; estimasi diberi label estimasi."]] },
+  ]},
+  "security-log": { sections: [
+    { h: "Kejadian contoh", rows: [
+      ["Login dashboard berhasil", "hari ini 09.12", "Catatan login; contoh saja, bukan log sungguhan."],
+      ["API key dibuat", "kemarin", "Perubahan sensitif tercatat untuk audit."],
+      ["Restart router diminta", "", "Tombol restart router di Settings tercatat di sini."]] },
+  ]},
+  "console-log": { sections: [
+    { h: "Log contoh", code: `[contoh] YurRouter ${VERSION} jalan di :20129\n[contoh] PXPIPE aktif (boot auto-install)\n[contoh] katalog provider dimuat` },
+  ]},
+  translator: { sections: [
+    { h: "Contoh terjemahan", code: 'masuk : {"model":"kerja-harian","messages":[...]}\nkeluar: {"model":"contoh-kuat","system":"..."}' },
+    { h: "Editor", rows: [["Editor Monaco", "", "Editor kode untuk memeriksa/mengubah contoh payload."]] },
+  ]},
 };
 
-const ALL_ITEMS = PREVIEW_GROUPS.flatMap((g) => g.items.map(([id, label, Icon, color]) => ({ id, label, Icon, color, group: g.id })));
+const CLI_TOOLS = [
+  ["Claude Code", "terminal", "terpasang · model: kerja-harian"],
+  ["Codex", "code", "terpasang"],
+  ["OpenCode", "integration_instructions", "belum diarahkan"],
+  ["Cursor", "mouse", "belum diarahkan"],
+  ["Cline", "extension", "terpasang"],
+  ["Continue", "play_arrow", "belum diarahkan"],
+];
 
 export default function DashboardPreview({ lang = "id" }) {
   const [active, setActive] = useState("combos");
   const [explain, setExplain] = useState({ title: "Combo & Vision Adapter", text: MENU_MEANING.combos });
-  const [query, setQuery] = useState("");
-  const [compact, setCompact] = useState(false);
-  const [dark, setDark] = useState(false);
-  const [openGroups, setOpenGroups] = useState({ utilitas: true, system: true });
+  const [dark, setDark] = useState(true);
   const [drawer, setDrawer] = useState(false);
-  const [strategy, setStrategy] = useState("fallback");
+  const [compact, setCompact] = useState(false);
+  const [query, setQuery] = useState("");
+  const [pinned, setPinned] = useState([]);
+  const [groupsOpen, setGroupsOpen] = useState({ utilitas: true, system: true });
+  const [mediaOpen, setMediaOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [bellOpen, setBellOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [langOpen, setLangOpen] = useState(false);
   const [toggles, setToggles] = useState({});
+  const [store, setStore] = useState(initialPreviewState);
+  const [notice, setNotice] = useState(null);
+  const [confirm, setConfirm] = useState(null);
+  const [copiedId, setCopiedId] = useState(null);
+  const [visibleKeys, setVisibleKeys] = useState({});
+  const [showCreateKey, setShowCreateKey] = useState(false);
+  const [newKeyName, setNewKeyName] = useState("");
+  const [createKeyError, setCreateKeyError] = useState("");
+  const [createdKey, setCreatedKey] = useState(null);
+  const [keyAccess, setKeyAccess] = useState({});
+  const [keySections, setKeySections] = useState({});
+  const [fairshare, setFairshare] = useState({ mode: "shadow", limit: "" });
+  const [providerDetailId, setProviderDetailId] = useState(null);
+  const [providerSearch, setProviderSearch] = useState("");
+  const [modelSearch, setModelSearch] = useState("");
+  const [displayMode, setDisplayMode] = useState("all");
+  const [category, setCategory] = useState("all");
+  const [mediaKind, setMediaKind] = useState(null);
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [testResults, setTestResults] = useState(null);
+  const [newAccount, setNewAccount] = useState({});
+  const [comboSearch, setComboSearch] = useState("");
+  const [selectedCombos, setSelectedCombos] = useState([]);
+  const [comboExtra, setComboExtra] = useState({}); // id -> {compression, chaos}
+  const [comboModal, setComboModal] = useState(null); // {mode:'create'|'edit', combo?}
+  const [capacity, setCapacity] = useState({
+    vision: { enabled: true, roundRobin: false, models: ["contoh-kuat"] },
+    audioInput: { enabled: true, roundRobin: false, models: [] },
+  });
   const [chatMsgs, setChatMsgs] = useState([
     ["kamu", "Halo, model apa yang menjawab?"],
     ["kerja-harian", "Halo! Ini contoh jawaban di preview docs — bukan model sungguhan."],
   ]);
   const [chatInput, setChatInput] = useState("");
-  // State contoh yang bisa dipakai beneran secara lokal (palsu).
-  const [store, setStore] = useState(initialPreviewState);
-  const [notice, setNotice] = useState(null); // { kind, text }
-  const [confirm, setConfirm] = useState(null); // { title, message, confirmLabel, danger, run }
-  const [showCreateKey, setShowCreateKey] = useState(false);
-  const [newKeyName, setNewKeyName] = useState("");
-  const [createKeyError, setCreateKeyError] = useState("");
-  const [createdKey, setCreatedKey] = useState(null);
-  const [keySearch, setKeySearch] = useState("");
-  const [visibleKeys, setVisibleKeys] = useState({});
-  const [copiedId, setCopiedId] = useState(null);
-  const [testResults, setTestResults] = useState({}); // providerId -> results
-  const [newAccount, setNewAccount] = useState({}); // providerId -> teks
-  const [comboName, setComboName] = useState("");
-  const [comboStrategy, setComboStrategy] = useState("fallback");
-  const [comboModels, setComboModels] = useState({});
-  const [comboError, setComboError] = useState("");
   const [chatModel, setChatModel] = useState("kerja-harian");
+  const [usagePeriod, setUsagePeriod] = useState("24h");
 
+  const say = (title, text) => setExplain({ title, text });
   const ok = (text) => setNotice({ kind: "ok", text });
   const copyText = async (text, id) => {
     try { await navigator.clipboard.writeText(text); setCopiedId(id); }
     catch { setNotice({ kind: "error", text: "Browser menolak salin otomatis — salin manual dari teksnya (contoh)." }); }
   };
+  const pick = (id, label) => {
+    setActive(id); setDrawer(false); setProviderDetailId(null);
+    say(label, MENU_MEANING[id]);
+  };
   const resetContoh = () => {
     setStore(resetPreviewState());
-    setToggles({}); setTestResults({}); setVisibleKeys({}); setKeySearch("");
+    setToggles({}); setVisibleKeys({}); setSelectedCombos([]); setComboExtra({});
+    setProviderDetailId(null); setKeyAccess({}); setKeySections({});
     setChatMsgs([["kamu", "Halo, model apa yang menjawab?"], ["kerja-harian", "Halo! Ini contoh jawaban di preview docs — bukan model sungguhan."]]);
     setChatModel("kerja-harian");
     ok("Contoh direset ke keadaan awal. Semua key/akun/combo contoh buatanmu di preview ini sudah dibuang.");
     say("Reset contoh", "Mengembalikan preview ke data contoh awal. Tidak ada yang tersimpan di server atau browser — refresh halaman juga mereset.");
   };
-  const submitCreateKey = (e) => {
-    e.preventDefault();
-    const r = createKey(store, newKeyName);
-    if (r.error) { setCreateKeyError(r.error); return; }
-    setStore(r.state); setShowCreateKey(false); setNewKeyName(""); setCreateKeyError("");
-    setCreatedKey(r.key);
-    say("API Key Dibuat", "Key contoh baru sudah aktif di preview ini saja. Nilainya palsu (berlabel contoh) dan tidak bisa dipakai ke router/provider mana pun.");
-  };
-  const askDeleteKey = (key) => setConfirm({
-    title: "Hapus API Key", danger: true, confirmLabel: "Hapus key",
-    message: `Hapus API key "${key.name}"? Key yang sudah terlanjur dipakai akan langsung berhenti bekerja. Ini tidak bisa dibatalkan. (Di preview ini hanya key contoh yang terhapus.)`,
-    run: () => { const r = deleteKey(store, key.id); setStore(r.state); ok(`Key "${key.name}" dihapus (contoh).`); },
-  });
-  const askPauseKey = (key) => setConfirm({
-    title: "Jeda API Key", confirmLabel: "Jeda key",
-    message: `Jeda API key "${key.name}"?\n\nKey ini akan langsung berhenti bekerja, tapi bisa dilanjutkan lagi nanti.`,
-    run: () => { setStore(setKeyActive(store, key.id, false)); ok(`Key "${key.name}" dijeda (contoh).`); },
-  });
 
   const searching = query.trim().length > 0;
-  const groups = useMemo(() => PREVIEW_GROUPS.map((g) => ({
-    ...g,
-    items: searching ? g.items.filter(([, label]) => label.toLowerCase().includes(query.trim().toLowerCase())) : g.items,
-  })).filter((g) => g.items.length > 0), [query, searching]);
-
-  const page = PAGES[active];
-  const activeKeys = store.keys.filter((k) => k.active).length;
-  const totalConns = store.providers.reduce((n, p) => n + p.connections.length, 0);
-  const activeConns = store.providers.reduce((n, p) => n + p.connections.filter((c) => c.active).length, 0);
+  const match = (label) => !searching || label.toLowerCase().includes(query.trim().toLowerCase());
+  const pinnedItems = ALL_NAV.filter(([id]) => pinned.includes(id));
+  const unpinned = (items) => (searching ? items : items.filter(([id]) => !pinned.includes(id)));
   const modelsAvail = availableModels(store);
-  const pageStats =
-    active === "endpoint" ? [["Alamat lokal", "http://localhost:20129/v1"], ["Key aktif", `${activeKeys} dari ${store.keys.length}`], ["Wajib API key", store.requireApiKey ? "Ya" : "Tidak"]]
-    : active === "providers" ? [["provider terhubung", String(store.providers.length)], ["total koneksi", String(totalConns)], ["koneksi aktif", String(activeConns)], ["model contoh tersedia", String(modelsAvail.length)]]
-    : active === "combos" ? [["Combo terdaftar", String(store.combos.length)], ["Key aktif", String(activeKeys)], ["Model contoh tersedia", String(modelsAvail.length)], ["Provider aktif", String(store.providers.filter((p) => p.connections.some((c) => c.active)).length)]]
-    : active === "usage" ? page.stats.map(([k, v]) => k === "Request" ? [k, (1240 + store.chatCount + store.testCount).toLocaleString("id-ID")] : [k, v])
-    : page.stats;
-  const pick = (id, label) => {
-    setActive(id); setDrawer(false);
-    setExplain({ title: label, text: MENU_MEANING[id] });
-  };
-  const say = (title, text) => setExplain({ title, text });
+  const activeKeys = store.keys.filter((k) => k.active).length;
+  const detailProvider = store.providers.find((p) => p.id === providerDetailId)
+    || store.catalog.find((p) => p.id === providerDetailId) || null;
+  const pageInfo = PAGE_INFO[active] || PAGE_INFO.endpoint;
 
-  // --- Halaman interaktif contoh (endpoint/providers/combos) ---
-  const visibleKeyList = keySearch.trim()
-    ? store.keys.filter((k) => k.name.toLowerCase().includes(keySearch.trim().toLowerCase()))
-    : store.keys;
+  function SidebarIcon({ item, active: isActive }) {
+    const token = item[3];
+    return (
+      <span
+        className="flex size-7 shrink-0 items-center justify-center overflow-hidden rounded-lg transition-colors"
+        style={isActive
+          ? { backgroundColor: `var(--yr-menu-${token})`, color: "#fff" }
+          : { backgroundColor: `var(--yr-menu-${token}-soft)`, color: `var(--yr-menu-${token})` }}
+      >
+        <Icon name={item[2]} size={18} fill={isActive} className="max-w-full overflow-hidden" />
+      </span>
+    );
+  }
 
-  const endpointPage = (
-    <>
-      <section className="yrp-panel" aria-label="Alamat API">
-        <h3>Alamat API</h3>
-        <div className="yrp-row">
-          <button type="button" className="yrp-row-label yrp-plain" onClick={() => say("Lokal", "Alamat dari mesin yang sama. Ini yang ditempel sebagai base URL di tool AI.")}>Lokal</button>
-          <span className="yrp-row-meta"><code>http://localhost:20129/v1</code></span>
-          <button type="button" className="yrp-small-btn" onClick={() => copyText("http://localhost:20129/v1", "alamat")}>
-            {copiedId === "alamat" ? <Check size={14} /> : <Copy size={14} />} {copiedId === "alamat" ? "Tersalin" : "Salin"}
-          </button>
-        </div>
-        {[["Tunnel", "— (contoh: mati)", "Alamat publik lewat Cloudflare Tunnel, untuk akses API dari jaringan mana pun."],
-          ["Tailscale", "— (contoh: mati)", "Alamat khusus perangkat di tailnet kamu saja, tidak terbuka ke publik."]].map(([label, meta, meaning]) => (
-          <button type="button" key={label} className="yrp-row" onClick={() => say(label, meaning)}>
-            <span className="yrp-row-label">{label}</span><span className="yrp-row-meta">{meta}</span>
-          </button>
-        ))}
-      </section>
-      <section className="yrp-panel" aria-label="API Keys">
-        <div className="yrp-panel-head">
-          <h3>API Keys</h3>
-          <button type="button" className="yrp-primary-btn" onClick={() => { setCreateKeyError(""); setShowCreateKey(true); say("+ Buat API Key", "Membuat key baru. Di preview ini key-nya palsu berlabel contoh dan hanya hidup di halaman ini."); }}>
-            <Plus size={15} /> Buat API Key
-          </button>
-        </div>
-        {store.keys.length > 1 && (
-          <div className="yrp-search yrp-key-search"><Search size={16} />
-            <input type="search" placeholder="Cari nama key" aria-label="Cari nama key" value={keySearch} onChange={(e) => setKeySearch(e.target.value)} />
-          </div>
-        )}
-        {store.keys.length === 0 ? (
-          <div className="yrp-empty">
-            <p className="yrp-empty-title">Belum ada API key</p>
-            <p>Buat API key pertamamu untuk mulai. (Di preview ini key-nya contoh palsu.)</p>
-            <button type="button" className="yrp-primary-btn" onClick={() => setShowCreateKey(true)}><Plus size={15} /> Buat key</button>
-          </div>
-        ) : visibleKeyList.length === 0 ? (
-          <p className="yrp-noresult">Tidak ada key bernama “{keySearch}”.</p>
-        ) : visibleKeyList.map((key) => (
-          <article key={key.id} className={`yrp-key-card${key.active ? "" : " paused"}`}>
-            <div className="yrp-key-head">
-              <span className="yrp-key-name">{key.name}</span>
-              {!key.active && <span className="yrp-tag amber">Dijeda</span>}
-              <span className="yrp-spacer" />
-              <button type="button" className="yrp-small-btn" onClick={() => {
-                if (key.active) askPauseKey(key);
-                else { setStore(setKeyActive(store, key.id, true)); ok(`Key "${key.name}" dilanjutkan (contoh).`); }
-                say(key.active ? "Jeda key" : "Lanjutkan key", "Key yang dijeda langsung berhenti bekerja tapi bisa dilanjutkan lagi; key yang dihapus tidak bisa kembali.");
-              }}>{key.active ? <Pause size={14} /> : <Check size={14} />} {key.active ? "Jeda" : "Lanjutkan"}</button>
-              <button type="button" className="yrp-icon-btn danger" title="Hapus key" aria-label={`Hapus key ${key.name}`} onClick={() => askDeleteKey(key)}>
-                <Trash2 size={16} />
-              </button>
-            </div>
-            <div className="yrp-key-value">
-              <code>{visibleKeys[key.id] ? key.value : maskKey(key.value)}</code>
-              <button type="button" className="yrp-icon-btn" title={visibleKeys[key.id] ? "Sembunyikan key" : "Tampilkan key"} aria-label={visibleKeys[key.id] ? "Sembunyikan key" : "Tampilkan key"}
-                onClick={() => setVisibleKeys({ ...visibleKeys, [key.id]: !visibleKeys[key.id] })}>
-                {visibleKeys[key.id] ? <EyeOff size={16} /> : <Eye size={16} />}
-              </button>
-              <button type="button" className="yrp-icon-btn" title="Salin key" aria-label="Salin key" onClick={() => copyText(key.value, key.id)}>
-                {copiedId === key.id ? <Check size={16} /> : <Copy size={16} />}
-              </button>
-            </div>
-            <p className="yrp-key-meta">{key.createdLabel} · key palsu, tidak bisa dipakai nyata</p>
-          </article>
-        ))}
-      </section>
-      <section className="yrp-panel" aria-label="Keamanan endpoint">
-        <h3>Keamanan endpoint</h3>
-        <div className="yrp-row yrp-toggle-row">
-          <button type="button" className="yrp-row-label yrp-plain" onClick={() => say("Wajib API key", "Request tanpa key ditolak. Matikan hanya kalau paham risikonya.")}>Wajib API key</button>
-          <button type="button" role="switch" aria-checked={store.requireApiKey} aria-label="Wajib API key"
-            className={`yrp-switch${store.requireApiKey ? " on" : ""}`}
-            onClick={() => { setStore({ ...store, requireApiKey: !store.requireApiKey }); say("Wajib API key", "Request tanpa key ditolak. Matikan hanya kalau paham risikonya."); }}><span /></button>
-        </div>
-        <div className="yrp-row yrp-toggle-row">
-          <button type="button" className="yrp-row-label yrp-plain" onClick={() => say("Login dashboard", "Dashboard minta password sebelum bisa dibuka.")}>Login dashboard</button>
-          <button type="button" role="switch" aria-checked={toggles["endpoint:Login dashboard"] ?? true} aria-label="Login dashboard"
-            className={`yrp-switch${(toggles["endpoint:Login dashboard"] ?? true) ? " on" : ""}`}
-            onClick={() => { setToggles({ ...toggles, "endpoint:Login dashboard": !(toggles["endpoint:Login dashboard"] ?? true) }); say("Login dashboard", "Dashboard minta password sebelum bisa dibuka."); }}><span /></button>
-        </div>
-      </section>
-    </>
-  );
-
-  const providersPage = (
-    <>
-      {store.providers.map((prov) => {
-        const provActive = prov.connections.some((c) => c.active);
-        return (
-          <section key={prov.id} className="yrp-panel" aria-label={prov.name}>
-            <div className="yrp-panel-head">
-              <h3>{prov.name}</h3>
-              <span className={`yrp-tag ${provActive ? "green" : "amber"}`}>{provActive ? "aktif (contoh)" : "nonaktif (contoh)"}</span>
-              <span className="yrp-spacer" />
-              <button type="button" className="yrp-small-btn" onClick={() => {
-                const r = simulateModelTest(store, prov.id);
-                if (r.error) { setNotice({ kind: "error", text: r.error }); return; }
-                setStore(r.state); setTestResults({ ...testResults, [prov.id]: r.results });
-                say("Tes semua model", "Menguji model-model sebuah provider dan merangkum berapa yang jalan. Di preview ini simulasinya lokal — tidak ada request ke provider mana pun.");
-              }}>Tes semua model</button>
-            </div>
-            <p className="yrp-panel-note">{prov.note} · {prov.connections.length} koneksi · model: {prov.models.join(", ")}</p>
-            {prov.connections.length === 0 && <p className="yrp-noresult">Belum ada koneksi (contoh). Tambah akun contoh di bawah.</p>}
-            {prov.connections.map((conn) => (
-              <div key={conn.id} className="yrp-row yrp-toggle-row">
-                <button type="button" className="yrp-row-label yrp-plain" onClick={() => say(conn.account, "Akun contoh yang sudah terhubung ke provider contoh ini. Palsu — bukan akun sungguhan, tidak ada kredensial asli.")}>
-                  {conn.account}<span className="yrp-row-meta"> · sisa kuota {conn.quotaLeft}% (contoh)</span>
-                </button>
-                <button type="button" role="switch" aria-checked={conn.active} aria-label={`Koneksi ${conn.account}`}
-                  className={`yrp-switch${conn.active ? " on" : ""}`}
-                  onClick={() => { setStore(setConnectionActive(store, prov.id, conn.id, !conn.active)); say("Koneksi provider", "Satu provider bisa punya beberapa koneksi; YurRouter merotasi antar koneksi yang aktif."); }}><span /></button>
-                <button type="button" className="yrp-icon-btn danger" title="Hapus koneksi" aria-label={`Hapus koneksi ${conn.account}`}
-                  onClick={() => setConfirm({
-                    title: "Hapus koneksi", danger: true, confirmLabel: "Hapus koneksi",
-                    message: `Hapus koneksi "${conn.account}" dari ${prov.name}? (Di preview ini hanya akun contoh yang terhapus.)`,
-                    run: () => { setStore(deleteConnection(store, prov.id, conn.id)); ok(`Koneksi ${conn.account} dihapus (contoh).`); },
-                  })}><Trash2 size={16} /></button>
-              </div>
-            ))}
-            {testResults[prov.id] && (
-              <ul className="yrp-test-results">
-                {testResults[prov.id].map((r) => <li key={r.model}><code>{r.model}</code> — {r.label}</li>)}
-              </ul>
-            )}
-            <form className="yrp-inline-form" onSubmit={(e) => {
-              e.preventDefault();
-              const r = addConnection(store, prov.id, newAccount[prov.id] || "");
-              if (r.error) { setNotice({ kind: "error", text: r.error }); return; }
-              setStore(r.state); setNewAccount({ ...newAccount, [prov.id]: "" });
-              ok(`Akun contoh ${r.connection.account} ditambahkan ke ${prov.name}.`);
-              say("Tambah koneksi", "Menambah akun/key lain ke provider yang sama. Di preview ini tidak ada kolom key — jangan pernah menempel key asli di docs; akunnya dibuat palsu otomatis.");
-            }}>
-              <input value={newAccount[prov.id] || ""} onChange={(e) => setNewAccount({ ...newAccount, [prov.id]: e.target.value })}
-                placeholder="Nama akun contoh, mis. akun-kedua" aria-label={`Nama akun contoh untuk ${prov.name}`} />
-              <button type="submit" className="yrp-small-btn"><Plus size={14} /> Tambah akun contoh</button>
-            </form>
-          </section>
-        );
-      })}
-      <section className="yrp-panel" aria-label="Katalog">
-        <h3>Katalog (contoh)</h3>
-        {store.catalog.map((entry) => {
-          const connected = store.providers.some((p) => p.id === entry.id);
-          return (
-            <div key={entry.id} className="yrp-row">
-              <button type="button" className="yrp-row-label yrp-plain" onClick={() => say(entry.name, "Menghubungkan provider baru lewat OAuth, API key, atau cookie — tergantung providernya. Di preview ini provider katalognya contoh palsu.")}>
-                {entry.name}<span className="yrp-row-meta"> · {entry.note}</span>
-              </button>
-              {connected
-                ? <span className="yrp-tag green">sudah terhubung</span>
-                : <button type="button" className="yrp-small-btn" onClick={() => {
-                    const r = connectCatalogProvider(store, entry.id);
-                    if (r.error) { setNotice({ kind: "error", text: r.error }); return; }
-                    setStore(r.state); ok(`${entry.name} terhubung (contoh, akun palsu dibuat otomatis).`);
-                  }}>Hubungkan (contoh)</button>}
-            </div>
-          );
-        })}
-      </section>
-    </>
-  );
-
-  const combosPage = (
-    <>
-      {store.combos.map((combo) => (
-        <section key={combo.id} className="yrp-panel" aria-label={`Combo ${combo.name}`}>
-          <div className="yrp-panel-head">
-            <h3>Combo: {combo.name}</h3>
-            <span className="yrp-spacer" />
-            <button type="button" className="yrp-icon-btn danger" title="Hapus combo" aria-label={`Hapus combo ${combo.name}`}
-              onClick={() => setConfirm({
-                title: "Hapus combo", danger: true, confirmLabel: "Hapus combo",
-                message: `Hapus combo "${combo.name}"? Tool yang memanggil nama ini akan berhenti bekerja. (Di preview ini hanya combo contoh yang terhapus.)`,
-                run: () => { setStore(deleteCombo(store, combo.id)); ok(`Combo "${combo.name}" dihapus (contoh).`); },
-              })}><Trash2 size={16} /></button>
-          </div>
-          <p className="yrp-panel-note">Model dalam combo (urutan = urutan coba pada fallback): {combo.models.map((m, i) => `${i + 1} · ${m}`).join("  ")}</p>
-          <div className="yrp-strategies" role="radiogroup" aria-label={`Strategi combo ${combo.name}`}>
-            {COMBO_STRATEGIES.map(([value, label, meaning]) => (
-              <button type="button" key={value} role="radio" aria-checked={combo.strategy === value}
-                className={`yrp-strategy${combo.strategy === value ? " on" : ""}`}
-                onClick={() => { setStore(setComboStrategy(store, combo.id, value)); setStrategy(value); say(label, meaning); }}>{label}</button>
-            ))}
-          </div>
-        </section>
-      ))}
-      <section className="yrp-panel" aria-label="Buat combo contoh">
-        <h3>Buat combo contoh</h3>
-        <form className="yrp-combo-form" onSubmit={(e) => {
-          e.preventDefault();
-          const picked = modelsAvail.filter((m) => comboModels[m]);
-          const r = createCombo(store, comboName, comboStrategy, picked);
-          if (r.error) { setComboError(r.error); return; }
-          setStore(r.state); setComboName(""); setComboModels({}); setComboError("");
-          ok(`Combo "${r.combo.name}" dibuat (contoh). Coba panggil namanya di menu Chat.`);
-          say("Combo", MENU_MEANING.combos);
-        }}>
-          <input value={comboName} onChange={(e) => setComboName(e.target.value)} placeholder="Nama combo, mis. kerja-cepat" aria-label="Nama combo" />
-          <div className="yrp-strategies" role="radiogroup" aria-label="Strategi combo baru">
-            {COMBO_STRATEGIES.map(([value, label, meaning]) => (
-              <button type="button" key={value} role="radio" aria-checked={comboStrategy === value}
-                className={`yrp-strategy${comboStrategy === value ? " on" : ""}`}
-                onClick={() => { setComboStrategy(value); say(label, meaning); }}>{label}</button>
-            ))}
-          </div>
-          <div className="yrp-model-pick" aria-label="Pilih model contoh">
-            {modelsAvail.length === 0 && <p className="yrp-noresult">Tidak ada model contoh tersedia — aktifkan koneksi provider dulu di menu Providers.</p>}
-            {modelsAvail.map((m) => (
-              <label key={m} className="yrp-model-chip">
-                <input type="checkbox" checked={!!comboModels[m]} onChange={(e) => setComboModels({ ...comboModels, [m]: e.target.checked })} /> {m}
-              </label>
-            ))}
-          </div>
-          {comboError && <p className="yrp-dialog-error" role="alert">{comboError}</p>}
-          <button type="submit" className="yrp-primary-btn"><Plus size={15} /> Buat combo</button>
-        </form>
-        {[["Capacity adapter", "Adapter kapasitas: model pengganti saat konteks/kapasitas model utama tidak cukup."],
-          ["Vision Adapter", "Bagian combo untuk request bergambar: gambar dialihkan ke model yang bisa melihat."]].map(([label, meaning]) => (
-          <button type="button" key={label} className="yrp-row" onClick={() => say(label, meaning)}>
-            <span className="yrp-row-label">{label}</span>
-          </button>
-        ))}
-      </section>
-    </>
-  );
-
-  const sidebar = (
-    <aside className={`yrp-sidebar${compact ? " compact" : ""}`} aria-label="Sidebar preview dashboard">
-      <div className="yrp-brand">
-        <span className="yrp-logo"><img src="/logo-y.svg" alt="" width="26" height="26" /></span>
-        {!compact && <span className="yrp-brand-text"><span className="yrp-brand-name">YurRouter</span><span className="yrp-version">v1.6.0</span></span>}
-      </div>
-      {!compact && (
-        <div className="yrp-search"><Search size={16} />
-          <input type="search" placeholder="Cari menu" aria-label="Cari menu" value={query} onChange={(e) => setQuery(e.target.value)} />
-        </div>
-      )}
-      <nav className="yrp-nav" aria-label="Menu utama">
-        {groups.map((g) => (
-          <div key={g.id}>
-            {g.label && (compact
-              ? <div className="yrp-divider" aria-hidden="true" />
-              : <button type="button" className="yrp-group-head" aria-expanded={searching || !!openGroups[g.id]}
-                  onClick={() => setOpenGroups({ ...openGroups, [g.id]: !openGroups[g.id] })}>
-                  <span>{g.label}</span><span className="yrp-count">{g.items.length}</span>
-                  <span className={`yrp-chev${searching || openGroups[g.id] ? " open" : ""}`}><ExpandMore size={16} /></span>
-                </button>)}
-            {(compact || !g.label || searching || openGroups[g.id]) && (
-              <ul className="yrp-nav-list">
-                {g.items.map(([id, label, Icon, color]) => (
-                  <li key={id}>
-                    <button type="button" title={compact ? label : undefined} aria-current={active === id ? "page" : undefined}
-                      className={`yrp-nav-row${active === id ? " active" : ""}`}
-                      style={active === id ? { background: soft(color) } : undefined}
-                      onClick={() => pick(id, label)}>
-                      <span className="yrp-chip" style={active === id ? { background: color, color: "#fff" } : { background: soft(color), color }}>
-                        <Icon size={17} />
-                      </span>
-                      {!compact && <><span className="yrp-nav-label">{label}</span>{id !== "media-providers" && <span className="yrp-badge">v2</span>}</>}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        ))}
-        {searching && groups.length === 0 && <p className="yrp-noresult">Menu tidak ditemukan.</p>}
-      </nav>
-      <div className="yrp-side-foot">
-        <button type="button" className="yrp-foot-btn" aria-pressed={compact} onClick={() => { setCompact(!compact); say(compact ? "Mode lebar" : "Mode rapat", "Sidebar menyempit jadi ikon saja, atau kembali lebar dengan label menu."); }}>
-          {compact ? <LeftPanelOpen size={19} /> : <LeftPanelClose size={19} />}{!compact && <span>{compact ? "Mode lebar" : "Mode rapat"}</span>}
-        </button>
-        <button type="button" className="yrp-foot-btn" onClick={() => say("Dashboard lama", "Kembali ke dashboard lama (legacy). Halaman yang belum pindah ke v2 tetap dibuka dari sana.")}>
-          <ArrowBack size={18} />{!compact && <span>Dashboard lama</span>}
+  function NavRow({ item }) {
+    const [id, label] = item;
+    const isActive = active === id;
+    const isPinned = pinned.includes(id);
+    return (
+      <div className="group relative flex items-center">
+        <button
+          type="button" title={label} aria-current={isActive ? "page" : undefined}
+          onClick={() => pick(id, label)}
+          className={`flex items-center gap-3 px-3 py-1 rounded-lg transition-all group min-w-0 flex-1 text-left ${compact ? "justify-center px-0" : ""} ${isActive ? "text-text-main" : "text-text-muted hover:bg-surface-2 hover:text-text-main"}`}
+          style={isActive ? { backgroundColor: `var(--yr-menu-${item[3]}-soft)` } : undefined}
+        >
+          <SidebarIcon item={item} active={isActive} />
+          <span className={`text-[13px] font-medium truncate ${compact ? "hidden" : ""}`}>{label}</span>
         </button>
         {!compact && (
-          <div className="yrp-mascot">
-            <img src="/mascot.png" alt="Maskot YurRouter" width="40" height="40" />
-            <div><p className="yrp-mascot-name">YurRouter</p>
-            <p className="yrp-status"><span className="yrp-dot online" />Server jalan (contoh)</p></div>
+          <button
+            type="button"
+            onClick={() => setPinned(isPinned ? pinned.filter((p) => p !== id) : [...pinned, id])}
+            title={isPinned ? "Lepas sematan" : "Sematkan di atas"}
+            aria-label={isPinned ? `Lepas sematan ${label}` : `Sematkan ${label}`}
+            className={`absolute right-1.5 shrink-0 rounded-md p-1 text-text-muted transition-opacity hover:text-text-main cursor-pointer ${isPinned ? "opacity-100" : "opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus:opacity-100 focus:pointer-events-auto"}`}
+          >
+            <Icon name="push_pin" size={16} fill={isPinned} />
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  function GroupHeader({ id, label }) {
+    const open = groupsOpen[id] || searching;
+    return (
+      <button
+        type="button" aria-expanded={open} title={label}
+        onClick={() => setGroupsOpen({ ...groupsOpen, [id]: !groupsOpen[id] })}
+        className={`flex w-full cursor-pointer items-center gap-2 rounded-lg px-4 py-1.5 text-left text-xs font-semibold uppercase tracking-wider text-text-muted/60 transition-colors hover:text-text-muted ${compact ? "justify-center px-0" : ""}`}
+      >
+        <span className={`flex-1 ${compact ? "hidden" : ""}`}>{label}</span>
+        <span className="material-symbols-outlined transition-transform duration-300 motion-reduce:transition-none"
+          style={{ fontSize: 14, transform: open ? "rotate(180deg)" : "rotate(0deg)" }}>expand_more</span>
+        <span className="sr-only">{open ? "Tutup" : "Buka"}</span>
+      </button>
+    );
+  }
+
+  function Collapsible({ open, children }) {
+    return (
+      <div className={`grid transition-[grid-template-rows] duration-300 ease-in-out motion-reduce:transition-none ${open ? "[grid-template-rows:1fr]" : "[grid-template-rows:0fr]"}`}>
+        <div className="min-h-0 space-y-0.5 overflow-hidden" inert={!open ? true : undefined} aria-hidden={!open}>{children}</div>
+      </div>
+    );
+  }
+
+  const sidebar = (
+    <aside className={`flex h-full max-h-full min-h-0 flex-col border-r border-border-subtle bg-vibrancy backdrop-blur-xl transition-[width] duration-300 ease-in-out motion-reduce:transition-none ${compact ? "w-[4.5rem]" : "w-72"}`}>
+      <div className={`flex shrink-0 items-center gap-2 px-6 pt-5 pb-2 ${compact ? "justify-center px-2" : ""}`}>
+        <div className="w-3 h-3 rounded-full bg-[#FF5F56]" />
+        <div className="w-3 h-3 rounded-full bg-[#FFBD2E]" />
+        <div className="w-3 h-3 rounded-full bg-[#27C93F]" />
+      </div>
+      <div className={`flex shrink-0 flex-col gap-2 px-6 py-4 ${compact ? "px-3" : ""}`}>
+        <button type="button" title="YurRouter" onClick={() => pick("endpoint", "Endpoint & Key")}
+          className={`flex items-center gap-3 text-left ${compact ? "justify-center" : ""}`}>
+          <span className="flex items-center justify-center size-9 rounded-[10px] bg-brand-500 shadow-[var(--shadow-warm)]">
+            <img src={`${BASE}/logo-y-white.svg`} alt="YurRouter" className="size-6" />
+          </span>
+          <span className={`flex flex-col ${compact ? "hidden" : ""}`}>
+            <span className="text-lg font-semibold tracking-tight text-text-main">YurRouter</span>
+            <span className="text-xs text-text-muted">v{VERSION}</span>
+          </span>
+        </button>
+      </div>
+      <nav className={`min-h-0 flex-1 space-y-0.5 overflow-y-auto overscroll-contain px-4 py-2 custom-scrollbar ${compact ? "px-2" : ""}`} aria-label="Menu utama">
+        <div className={`pb-2 ${compact ? "hidden" : ""}`}>
+          <div className="relative">
+            <Icon name="search" size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted pointer-events-none" />
+            <input
+              value={query} onChange={(e) => setQuery(e.target.value)}
+              placeholder="Cari menu…" aria-label="Cari menu"
+              className="w-full rounded-[10px] border border-transparent bg-surface-2 py-2.5 pl-9 pr-9 text-sm text-text-main outline-none placeholder:text-text-muted focus:ring-2 focus:ring-brand-500/30"
+            />
+            <button type="button" onClick={() => setPaletteOpen(true)} title="Buka Command Palette (Ctrl+K)"
+              className="absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer rounded border border-border bg-surface px-1.5 py-0.5 font-mono text-[10px] text-text-muted">⌘K</button>
+          </div>
+        </div>
+        <div className={`pb-2 ${compact ? "block" : "hidden"}`}>
+          <button type="button" onClick={() => setPaletteOpen(true)} title="Cari menu (Ctrl+K)" aria-label="Cari menu"
+            className="mx-auto flex size-9 cursor-pointer items-center justify-center rounded-[10px] bg-surface-2 text-text-muted hover:text-text-main">
+            <Icon name="search" size={20} />
+          </button>
+        </div>
+        {searching && !ALL_NAV.some(([, label]) => match(label)) && (
+          <p className="px-3 py-4 text-center text-sm text-text-muted">Tidak ada menu yang cocok dengan “{query}”.</p>
+        )}
+        {!searching && pinnedItems.length > 0 && (
+          <div className="space-y-0.5 pb-2">
+            <p className={`mb-1 px-4 text-xs font-semibold uppercase tracking-wider text-text-muted/60 ${compact ? "hidden" : ""}`}>Disematkan</p>
+            {pinnedItems.map((item) => <NavRow key={item[0]} item={item} />)}
           </div>
         )}
+        {unpinned(CORE.filter(([, label]) => match(label))).map((item) => <NavRow key={item[0]} item={item} />)}
+        {unpinned(UTILITAS.filter(([, label]) => match(label))).length > 0 && (
+          <div className="mt-2 space-y-0.5 pt-3">
+            <GroupHeader id="utilitas" label="Utilitas" />
+            <Collapsible open={groupsOpen.utilitas || searching}>
+              {unpinned(UTILITAS.filter(([, label]) => match(label))).map((item) => <NavRow key={item[0]} item={item} />)}
+            </Collapsible>
+          </div>
+        )}
+        <div className="pt-3 mt-2 space-y-0.5">
+          <GroupHeader id="system" label="System" />
+          <Collapsible open={groupsOpen.system || searching}>
+            {match(MEDIA_ITEM[1]) && (
+              <>
+                <button type="button" title={MEDIA_ITEM[1]} onClick={() => { setMediaOpen(!mediaOpen); say(MEDIA_ITEM[1], MENU_MEANING["media-providers"]); }}
+                  className={`flex items-center gap-3 px-3 py-1 rounded-lg transition-all group w-full text-left ${compact ? "justify-center px-0" : ""} ${active === "media-providers" ? "text-text-main" : "text-text-muted hover:bg-surface-2 hover:text-text-main"}`}
+                  style={active === "media-providers" ? { backgroundColor: "var(--yr-menu-media-soft)" } : undefined}>
+                  <SidebarIcon item={MEDIA_ITEM} active={active === "media-providers"} />
+                  <span className={`text-[13px] font-medium flex-1 text-left truncate ${compact ? "hidden" : ""}`}>{MEDIA_ITEM[1]}</span>
+                  <span className="material-symbols-outlined text-[14px] transition-transform" style={{ transform: mediaOpen || searching ? "rotate(180deg)" : "rotate(0deg)" }}>expand_more</span>
+                </button>
+                {(mediaOpen || searching) && (
+                  <div className={compact ? "pl-0" : "pl-4"}>
+                    {MEDIA_KINDS.filter(([, label]) => match(label)).map(([kind, label, icon]) => (
+                      <button key={kind} type="button" title={label}
+                        onClick={() => pick("media-providers", label)}
+                        className={`flex w-full items-center gap-3 px-4 py-1 rounded-lg transition-all group text-left ${compact ? "justify-center px-0" : ""} text-text-muted hover:bg-surface-2 hover:text-text-main`}>
+                        <Icon name={icon} size={16} className="max-w-full overflow-hidden" />
+                        <span className={`text-sm truncate ${compact ? "hidden" : ""}`}>{label}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
+            {unpinned(SYSTEM.filter(([, label]) => match(label))).map((item) => <NavRow key={item[0]} item={item} />)}
+            {match(SETTINGS_ITEM[1]) && <NavRow item={SETTINGS_ITEM} />}
+          </Collapsible>
+        </div>
+      </nav>
+      <div className={`shrink-0 px-4 pb-2 ${compact ? "px-2" : ""}`}>
+        <button type="button" onClick={() => setCompact(!compact)}
+          title={compact ? "Kembali ke sidebar lebar" : "Mode rapat (ikon saja)"}
+          aria-label={compact ? "Kembali ke sidebar lebar" : "Mode rapat"} aria-pressed={compact}
+          className={`flex w-full cursor-pointer items-center gap-3 rounded-[10px] px-3 py-2 text-text-muted transition-colors hover:bg-surface-2 hover:text-text-main ${compact ? "justify-center px-0" : ""}`}>
+          <Icon name={compact ? "left_panel_open" : "left_panel_close"} size={20} />
+          <span className={`text-[13px] font-medium flex-1 text-left ${compact ? "hidden" : ""}`}>{compact ? "Mode lebar" : "Mode rapat"}</span>
+        </button>
+      </div>
+      <div className={`shrink-0 px-4 pb-4 ${compact ? "hidden" : ""}`}>
+        <div className="flex items-center gap-3 rounded-xl border border-border-subtle bg-surface-2/60 p-3">
+          <img src={`${BASE}/mascot.png`} alt="Maskot YurRouter" className="size-11 rounded-full object-cover ring-2 ring-[#FFA8C5] shrink-0" />
+          <div className="min-w-0">
+            <p className="text-[13px] font-semibold text-text-main truncate">YurRouter</p>
+            <p className="text-[11px] text-text-muted truncate">v{VERSION}</p>
+          </div>
+        </div>
       </div>
     </aside>
   );
+
+  const header = (
+    <header className={`shrink-0 flex items-center justify-between gap-3 px-4 lg:px-8 pt-3 pb-2 border-b border-border-subtle bg-surface/60 backdrop-blur-xl lg:bg-transparent lg:backdrop-blur-none z-20 ${pageInfo[3]}`}>
+      <div className="flex items-center gap-3 lg:hidden shrink-0">
+        <button type="button" onClick={() => setDrawer(true)} aria-label="Buka menu" aria-expanded={drawer}
+          className="text-text-main hover:text-primary transition-colors">
+          <Icon name="menu" />
+        </button>
+      </div>
+      <div className="flex flex-col min-w-0 flex-1">
+        {active === "providers" && detailProvider ? (
+          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+            <button type="button" onClick={() => setProviderDetailId(null)}
+              className="hidden sm:flex shrink-0 text-text-muted hover:text-primary transition-colors truncate">Providers</button>
+            <Icon name="chevron_right" size={16} className="text-text-muted hidden sm:inline" />
+            <h1 className="text-base lg:text-2xl font-semibold text-text-main tracking-tight truncate">{detailProvider.name}</h1>
+          </div>
+        ) : (
+          <div>
+            <div className="flex items-center gap-2">
+              <Icon name={pageInfo[2]} className="text-primary text-xl lg:text-2xl" />
+              <h1 className="text-base lg:text-2xl font-semibold tracking-tight truncate text-text-main">{pageInfo[0]}</h1>
+            </div>
+            <p className="hidden lg:block text-sm text-text-muted truncate">{pageInfo[1]}</p>
+          </div>
+        )}
+      </div>
+      <div className="flex items-center gap-1 shrink-0">
+        <div className="relative">
+          <button type="button" onClick={() => { setBellOpen(!bellOpen); setMenuOpen(false); say("Notifikasi", "Kabar kejadian penting, mis. ringkasan tes semua model atau kuota hampir habis."); }}
+            title="2 notifikasi aktif" aria-label="2 notifikasi aktif" aria-haspopup="dialog" aria-expanded={bellOpen}
+            className="relative flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-lg text-text-muted transition-colors hover:bg-surface-2 hover:text-text-main">
+            <Icon name="notifications" size={20} />
+            <span className="absolute right-0.5 top-0.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold text-white">2</span>
+          </button>
+          {bellOpen && (
+            <div className="absolute right-0 top-full mt-2 w-[min(92vw,340px)] rounded-xl border border-border bg-surface shadow-2xl z-50 overflow-hidden" role="dialog" aria-label="Notifikasi">
+              <p className="px-4 py-3 text-sm font-semibold text-text-main border-b border-border-subtle">Notifikasi</p>
+              {[["Tes semua model selesai", "3 dari 3 model contoh OK (simulasi)."], ["Kuota hampir habis", "ContohB sisa 18% (contoh)."]].map(([t, d]) => (
+                <button key={t} type="button" onClick={() => say(t, d)} className="block w-full px-4 py-3 text-left hover:bg-surface-2 transition-colors">
+                  <span className="block text-sm font-medium text-text-main">{t}</span>
+                  <span className="block text-xs text-text-muted mt-0.5">{d}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+        <button type="button" onClick={() => { setDark(!dark); say(dark ? "Mode terang" : "Mode gelap", "Tema dashboard terang/gelap."); }}
+          aria-label={`Switch to ${dark ? "light" : "dark"} mode`} title={`Switch to ${dark ? "light" : "dark"} mode`}
+          className="flex items-center justify-center size-10 rounded-full text-text-muted hover:text-text-main hover:bg-surface-2 transition-colors">
+          <Icon name={dark ? "light_mode" : "dark_mode"} size={22} />
+        </button>
+        <button type="button" onClick={() => setLangOpen(true)} title="Language"
+          className="flex items-center justify-center p-2 rounded-lg text-text-muted hover:text-text-main hover:bg-black/5 dark:hover:bg-white/5 transition-all">
+          <span className="text-lg leading-none">🇮🇩</span>
+        </button>
+        <div className="relative">
+          <button type="button" onClick={() => { setMenuOpen(!menuOpen); setBellOpen(false); }} title="Menu" aria-label="Menu" aria-expanded={menuOpen}
+            className="flex items-center justify-center p-2 rounded-lg text-text-muted hover:text-text-main hover:bg-black/5 dark:hover:bg-white/5 transition-all">
+            <Icon name="grid_view" />
+          </button>
+          {menuOpen && (
+            <div className="absolute right-0 top-full mt-2 w-60 bg-surface border border-black/10 dark:border-white/10 rounded-xl shadow-2xl z-50 overflow-hidden py-1">
+              {[
+                ["history", "Change Log", false, () => say("Change Log", "Catatan perubahan tiap versi YurRouter.")],
+                [dark ? "light_mode" : "dark_mode", "Theme", false, () => setDark(!dark)],
+                ["power_settings_new", "Shutdown", true, () => say("Shutdown", "Mematikan server YurRouter. Di preview ini tidak ada server yang dimatikan.")],
+                ["logout", "Logout", true, () => say("Logout", "Keluar dari dashboard. Di preview ini kamu tetap di halaman docs.")],
+              ].map(([icon, label, danger, run]) => (
+                <button key={label} type="button" onClick={() => { setMenuOpen(false); run(); }}
+                  className={`flex items-center gap-3 w-full px-4 py-2.5 text-sm transition-colors ${danger ? "text-red-500 hover:bg-red-500/10" : "text-text-main hover:bg-black/5 dark:hover:bg-white/5"}`}>
+                  <Icon name={icon} size={20} className={danger ? "" : "text-text-muted"} />
+                  <span className="flex-1 text-left">{label}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </header>
+  );
+
+  function EndpointPage() {
+    const tiles = [
+      { id: "providers", label: "Providers", icon: "dns", color: "#7ED3A6", value: store.providers.length, sub: `${store.providers.reduce((n, p) => n + p.connections.length, 0)} koneksi (contoh)` },
+      { id: "providers", label: "Model Sehat", icon: "favorite", color: "#FFA8C5", value: modelsAvail.length, sub: "dari katalog contoh" },
+      { id: "usage", label: "Request 24 Jam", icon: "bar_chart", color: "#FFB59E", value: 15, sub: "1.675 token (contoh)" },
+      { id: "combos", label: "Combo", icon: "layers", color: "#B79CED", value: store.combos.length, sub: "strategi fallback" },
+      { id: "free-pool", label: "Free Pool", icon: "group", color: "#6FD3C9", value: 1, sub: "model gratis contoh" },
+      { id: "endpoint", label: "API Key", icon: "vpn_key", color: "#7FA8FF", value: store.keys.length, sub: `${activeKeys} aktif` },
+    ];
+    const endpoints = [
+      { kind: "Local", url: "http://localhost:20129/v1", desc: "Alamat API YurRouter di mesin ini. Tempel alamat ini sebagai base URL di tool AI kamu." },
+    ];
+    return (
+      <div className="flex flex-col gap-8">
+        <section>
+          <div className="mb-4">
+            <h2 className="text-lg font-semibold text-text-main">Ringkasan</h2>
+            <p className="text-sm text-text-muted">Keadaan router kamu sekilas — klik ubin untuk membuka halamannya.</p>
+          </div>
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 lg:gap-4">
+            {tiles.map((t) => (
+              <button key={t.label} type="button" onClick={() => pick(t.id, t.label)}
+                className="group relative min-w-0 overflow-hidden rounded-2xl border border-border-subtle bg-surface p-4 text-left shadow-[var(--shadow-soft)] transition-all duration-200 hover:-translate-y-0.5 hover:shadow-[var(--shadow-warm)]"
+                style={{ borderTop: `3px solid ${t.color}` }}>
+                <span className="flex items-start justify-between gap-2">
+                  <span className="flex size-9 shrink-0 items-center justify-center rounded-[10px]" style={{ backgroundColor: `${t.color}29`, color: t.color }}>
+                    <Icon name={t.icon} size={20} />
+                  </span>
+                  <Icon name="chevron_right" size={18} className="shrink-0 text-text-muted transition-transform group-hover:translate-x-0.5" />
+                </span>
+                <span className="mt-3 block truncate text-2xl font-bold leading-tight text-text-main">{t.value}</span>
+                <span className="block truncate text-sm font-medium text-text-main">{t.label}</span>
+                <span className="block truncate text-xs text-text-muted">{t.sub}</span>
+              </button>
+            ))}
+          </div>
+        </section>
+
+        <Card id="api-endpoint">
+          <div className="flex items-center gap-3 mb-4">
+            <div className="p-2 rounded-[10px] bg-bg text-primary"><Icon name="api" size={20} /></div>
+            <div>
+              <h2 className="text-lg font-semibold text-text-main">API Endpoint</h2>
+              <p className="text-sm text-text-muted">Gunakan endpoint ini untuk aplikasi eksternal</p>
+            </div>
+          </div>
+          <div className="flex flex-col gap-3">
+            {endpoints.map((e) => (
+              <div key={e.kind} className="flex items-center gap-3">
+                <span className="font-mono text-xs font-semibold text-text-muted bg-surface-2 px-2 py-1 rounded w-[88px] text-center shrink-0">{e.kind}</span>
+                <div className="flex-1 min-w-0 flex items-center gap-2">
+                  <input readOnly value={e.url} aria-label={`Endpoint ${e.kind}`}
+                    onClick={() => say(`Endpoint ${e.kind}`, e.desc)}
+                    className="flex-1 min-w-0 py-2.5 px-3 text-sm text-text-main bg-surface-2 rounded-[10px] border border-transparent font-mono truncate focus:outline-none focus:ring-2 focus:ring-brand-500/30" />
+                  <button type="button" onClick={() => copyText(e.url, `endpoint-${e.kind}`)} title="Copy to clipboard" aria-label="Copy to clipboard"
+                    className="p-2 hover:bg-black/5 dark:hover:bg-white/5 rounded text-text-muted hover:text-primary transition-colors shrink-0">
+                    <Icon name={copiedId === `endpoint-${e.kind}` ? "check" : "content_copy"} size={18} />
+                  </button>
+                </div>
+              </div>
+            ))}
+            {["Tunnel", "Tailscale"].map((kind) => (
+              <div key={kind} className="flex items-center gap-3">
+                <span className="font-mono text-xs font-semibold text-text-muted bg-surface-2 px-2 py-1 rounded w-[88px] text-center shrink-0">{kind}</span>
+                <div className="flex-1 min-w-0 flex items-center gap-2">
+                  <input readOnly value="" placeholder={kind === "Tunnel" ? "Tunnel tidak berjalan (contoh)" : "Tailscale tidak terhubung (contoh)"} aria-label={`Endpoint ${kind}`}
+                    onClick={() => say(kind, kind === "Tunnel"
+                      ? "Tunnel membuka alamat publik sementara ke dashboard/API ini. Di preview tidak ada tunnel yang dibuka."
+                      : "Tailscale memberi alamat privat antarperangkatmu. Di preview tidak ada koneksi Tailscale.")}
+                    className="flex-1 min-w-0 py-2.5 px-3 text-sm text-text-main bg-surface-2 rounded-[10px] border border-transparent font-mono truncate placeholder:text-text-muted/70 focus:outline-none focus:ring-2 focus:ring-brand-500/30" />
+                  <Button size="sm" className="shrink-0"
+                    onClick={() => say(kind, kind === "Tunnel"
+                      ? "Tombol ini menyalakan tunnel publik di dashboard asli. Di preview sengaja tidak membuka apa pun."
+                      : "Tombol ini menyambungkan Tailscale di dashboard asli. Di preview sengaja tidak menyambungkan apa pun.")}>
+                    Enable
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </Card>
+
+        <Card id="api-keys">
+          <div className="flex flex-col gap-4">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="p-2 rounded-[10px] bg-bg text-primary"><Icon name="vpn_key" size={20} /></div>
+                <h2 className="text-lg font-semibold text-text-main">API Keys</h2>
+              </div>
+              <Button icon="add" className="w-full sm:w-auto"
+                onClick={() => { setShowCreateKey(true); say("Buat key", "Membuat API key baru untuk ditempel ke tool AI. Nilai key hanya ditampilkan sekali saat dibuat."); }}>
+                Buat key
+              </Button>
+            </div>
+            <div className="flex items-center justify-between gap-4">
+              <div className="min-w-0">
+                <p className="font-medium text-text-main">Wajib pakai API key</p>
+                <p className="text-sm text-text-muted">Request tanpa key ditolak (401). Key dibuat di bagian ini.</p>
+              </div>
+              <Toggle size="sm" hideLabel checked={store.requireApiKey} label="Wajib pakai API key"
+                onChange={(v) => { setStore({ ...store, requireApiKey: v }); say("Wajib pakai API key", v ? "Request tanpa API key ditolak (401)." : "Request tanpa API key diterima. Lebih longgar, tapi siapa pun yang bisa menjangkau endpoint bisa memakai kuotamu."); }} />
+            </div>
+            <div className="border-t border-border-subtle pt-4">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-sm font-semibold text-text-main">Fairshare per API key</h3>
+                <span className="rounded-full px-2 py-0.5 text-[11px] font-medium bg-surface-2 text-text-muted">flag mati</span>
+              </div>
+              <p className="mt-1 text-[13px] leading-snug text-text-muted">
+                Pemakaian tiap API key dihitung sendiri dalam jendela bergulir 1 jam. Mode shadow hanya mencatat; enforce menolak request (429) bila batas token per key terlampaui. Tanpa batas, fairshare hanya jadi petunjuk penjadwalan. Flag server <code className="break-all">YUR_FEATURE_FAIRSHARE</code> default mati — pengaturan ini baru berlaku setelah flag dinyalakan.
+              </p>
+              <div className="mt-3 flex flex-wrap items-end gap-3">
+                <div className="flex flex-col gap-1.5 w-full min-w-0 max-w-[260px]">
+                  <label className="text-sm font-medium text-text-main">Mode</label>
+                  <CompactSelect value={fairshare.mode} ariaLabel="Mode fairshare"
+                    options={[{ value: "shadow", label: "Shadow — catat saja" }, { value: "enforce", label: "Enforce — tolak bila lewat batas" }]}
+                    onChange={(e) => { setFairshare({ ...fairshare, mode: e.target.value }); say("Mode fairshare", e.target.value === "enforce" ? "Enforce menolak request (429) bila batas token per key terlampaui." : "Shadow hanya mencatat pemakaian per key, tidak menolak apa pun."); }} />
+                </div>
+                <Input label="Batas token per key per jam" type="number" min="1" value={fairshare.limit}
+                  placeholder="kosong = tanpa batas keras" className="w-full min-w-0 max-w-[240px]"
+                  onChange={(e) => setFairshare({ ...fairshare, limit: e.target.value })} />
+                <Button onClick={() => { ok("Pengaturan fairshare tersimpan (contoh)."); say("Simpan fairshare", "Menyimpan mode dan batas fairshare. Di preview hanya contoh di memori."); }}>
+                  Simpan fairshare
+                </Button>
+              </div>
+            </div>
+            {store.keys.length === 0 && (
+              <p className="text-center py-8 text-text-muted">Belum ada API key. Buat key pertama untuk mulai memakai API.</p>
+            )}
+            {store.keys.map((k) => {
+              const accessOn = !!keyAccess[k.id];
+              const sections = keySections[k.id] || {};
+              return (
+                <div key={k.id} className="flex flex-col gap-2">
+                  <section aria-label="Key" className="rounded-2xl border border-black/[0.06] bg-black/[0.02] p-3 sm:p-4 dark:border-white/[0.08] dark:bg-white/[0.03]">
+                    <div className="mb-2 flex items-center gap-2">
+                      <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-sky-500/15 text-sky-600 dark:text-sky-300">
+                        <Icon name="vpn_key" size={16} />
+                      </span>
+                      <h3 className="text-sm font-semibold text-text-main">Key</h3>
+                      {!k.active && <Badge variant="warning">paused</Badge>}
+                      <span className="flex-1" />
+                      <Toggle size="sm" hideLabel checked={k.active} label={`Aktifkan ${k.name}`}
+                        onChange={(v) => { setStore(setKeyActive(store, k.id, v)); say(v ? "Key diaktifkan" : "Key dijeda", "Key yang dijeda langsung ditolak, tanpa perlu dihapus."); }} />
+                      <button type="button" title="Hapus key" aria-label={`Hapus key ${k.name}`}
+                        onClick={() => setConfirm({ title: "Hapus API Key", danger: true, confirmLabel: "Hapus",
+                          message: `Hapus API key "${k.name}"? Tool yang memakai key ini akan berhenti bekerja.`,
+                          run: () => { setStore(deleteKey(store, k.id).state); ok("API key contoh dihapus."); say("Hapus key", "Key yang dihapus tidak bisa dipakai lagi dan tidak bisa dikembalikan."); } })}
+                        className="p-1.5 rounded-lg text-red-500 hover:bg-red-500/10 transition-colors">
+                        <Icon name="delete" size={18} />
+                      </button>
+                    </div>
+                    <div className="flex flex-col gap-1">
+                      <p className="font-medium text-text-main truncate">{k.name}</p>
+                      <div className="flex items-center gap-1 min-w-0">
+                        <code className="flex-1 min-w-0 truncate font-mono text-sm text-text-muted">
+                          {visibleKeys[k.id] ? k.value : maskKey(k.value)}
+                        </code>
+                        <button type="button" title={visibleKeys[k.id] ? "Sembunyikan key" : "Tampilkan key"}
+                          aria-label={visibleKeys[k.id] ? "Sembunyikan key" : "Tampilkan key"}
+                          onClick={() => { setVisibleKeys({ ...visibleKeys, [k.id]: !visibleKeys[k.id] }); say("Tampilkan key", "Melihat nilai key contoh. Key sungguhan jangan dibagikan."); }}
+                          className="p-1.5 rounded-lg text-text-muted hover:bg-black/5 dark:hover:bg-white/5 hover:text-primary transition-colors shrink-0">
+                          <Icon name={visibleKeys[k.id] ? "visibility_off" : "visibility"} size={18} />
+                        </button>
+                        <button type="button" title="Copy to clipboard" aria-label="Copy to clipboard"
+                          onClick={() => copyText(k.value, k.id)}
+                          className="p-1.5 rounded-lg text-text-muted hover:bg-black/5 dark:hover:bg-white/5 hover:text-primary transition-colors shrink-0">
+                          <Icon name={copiedId === k.id ? "check" : "content_copy"} size={18} />
+                        </button>
+                      </div>
+                      <p className="text-xs text-text-muted">Dibuat {k.createdLabel}</p>
+                    </div>
+                  </section>
+                  <section aria-label="Batas akses" className="rounded-2xl border border-black/[0.06] bg-black/[0.02] p-3 sm:p-4 dark:border-white/[0.08] dark:bg-white/[0.03]">
+                    <div className="flex items-center gap-2">
+                      <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-amber-500/15 text-amber-600 dark:text-amber-300">
+                        <Icon name="lock" size={16} />
+                      </span>
+                      <h3 className="text-sm font-semibold text-text-main">Batas akses</h3>
+                      <span className="flex-1" />
+                      <Toggle size="sm" hideLabel checked={accessOn} label={`Batasi akses ${k.name}`}
+                        onChange={(v) => { setKeyAccess({ ...keyAccess, [k.id]: v }); say("Batasi akses", v ? "Key ini hanya boleh memanggil combo/model yang kamu daftarkan." : "Key ini boleh memanggil semua combo/model."); }} />
+                    </div>
+                    {!accessOn && <p className="mt-2 text-xs text-text-muted">Key ini boleh memanggil semua combo/model.</p>}
+                    {accessOn && (
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        {modelsAvail.slice(0, 3).map((m) => (
+                          <span key={m} className="inline-flex items-center gap-1 rounded-full bg-surface-2 px-2.5 py-1 text-xs font-mono text-text-main">
+                            {m}
+                            <button type="button" aria-label={`Hapus ${m} dari daftar izin`} className="text-text-muted hover:text-red-500"><Icon name="close" size={14} /></button>
+                          </span>
+                        ))}
+                        <Button size="sm" variant="secondary" icon="add" onClick={() => say("Tambah izin model", "Memilih combo/model yang boleh dipanggil key ini.")}>Tambah model</Button>
+                      </div>
+                    )}
+                  </section>
+                  {[
+                    ["routing", "Aturan routing", "route", "bg-violet-500/15 text-violet-600 dark:text-violet-300",
+                      "Aturan per key: model diizinkan, batas token, dan strategi khusus key ini."],
+                    ["templates", "Templat", "dashboard_customize", "bg-emerald-500/15 text-emerald-600 dark:text-emerald-300",
+                      "Kumpulan aturan yang bisa dipakai banyak key."],
+                  ].map(([sec, title, icon, chip, desc]) => (
+                    <section key={sec} aria-label={title} className="rounded-2xl border border-black/[0.06] bg-black/[0.02] dark:border-white/[0.08] dark:bg-white/[0.03]">
+                      <button type="button" aria-expanded={!!sections[sec]}
+                        onClick={() => { setKeySections({ ...keySections, [k.id]: { ...sections, [sec]: !sections[sec] } }); say(title, desc); }}
+                        className="flex w-full items-center gap-2 rounded-2xl p-3 text-left transition hover:bg-black/[0.02] sm:p-4 dark:hover:bg-white/[0.03]">
+                        <span className={`flex size-7 shrink-0 items-center justify-center rounded-lg ${chip}`}><Icon name={icon} size={16} /></span>
+                        <span className="text-sm font-semibold text-text-main">{title}</span>
+                        <span className="flex-1" />
+                        <Icon name={sections[sec] ? "expand_less" : "expand_more"} size={20} className="text-text-muted" />
+                      </button>
+                      {sections[sec] && (
+                        <div className="px-3 pb-3 sm:px-4 sm:pb-4">
+                          <p className="text-xs text-text-muted">{desc}</p>
+                          {sec === "routing" ? (
+                            <div className="mt-3 flex flex-wrap gap-2">
+                              <CompactSelect className="w-full max-w-[260px]" value="fallback" ariaLabel="Strategi key"
+                                options={COMBO_STRATEGIES.map(([v, l, d]) => ({ value: v, label: l, description: d }))}
+                                onChange={(e) => { const s = COMBO_STRATEGIES.find(([v]) => v === e.target.value); say(s[1], s[3]); }} />
+                              <Button size="sm" variant="secondary" icon="add" onClick={() => say("Tambah model diizinkan", "Model yang boleh dipanggil key ini.")}>Model diizinkan</Button>
+                            </div>
+                          ) : (
+                            <Button size="sm" variant="secondary" icon="add" className="mt-3" onClick={() => say("Buat templat", "Templat aturan baru untuk dipakai banyak key.")}>Buat templat</Button>
+                          )}
+                        </div>
+                      )}
+                    </section>
+                  ))}
+                </div>
+              );
+            })}
+          </div>
+        </Card>
+      </div>
+    );
+  }
+
+  function providerEntries() {
+    const connected = store.providers.map((p) => ({ ...p, connected: true, category: p.id === "prov-contoh-ai" ? "free" : "apikey" }));
+    const catalog = store.catalog.map((p) => ({ ...p, connected: false, category: p.id === "prov-gratis-contoh" ? "free" : "apikey" }));
+    return [
+      { id: "custom", title: "Custom Providers (OpenAI/Anthropic Compatible)", desc: "Endpoint kompatibel buatanmu sendiri.", items: [
+        { id: "custom-contoh", name: "ContohCustom", connected: false, category: "custom", models: ["contoh-custom-1"], connections: [] },
+      ]},
+      { id: "oauth", title: "OAuth Providers", desc: "Login dengan akun langganan.", items: [
+        { id: "oauth-contoh", name: "ContohOAuth", connected: false, category: "oauth", models: ["contoh-oauth-1"], connections: [] },
+      ]},
+      { id: "free", title: "Free Tier Providers", desc: "Tier gratis tanpa kartu.", items: connected.concat(catalog).filter((p) => p.category === "free") },
+      { id: "apikey", title: "API Key Providers", desc: "Tempel API key provider.", items: connected.concat(catalog).filter((p) => p.category === "apikey") },
+      { id: "media", title: "Media Providers", desc: "Embedding, gambar, video, TTS, STT.", items: [
+        { id: "media-contoh", name: "ContohMedia", connected: false, category: "media", models: ["contoh-image-1", "contoh-tts-1"], connections: [] },
+      ]},
+      { id: "freellmapi", title: "FreeLLMAPI", desc: "Agregator model gratis.", items: [
+        { id: "freellm-contoh", name: "FreeLLMAPI (contoh)", connected: false, category: "free", models: ["contoh-free-1"], connections: [] },
+      ]},
+    ];
+  }
+
+  function ProviderCard({ p }) {
+    const initial = p.name.replace(/[^A-Za-z]/g, "").slice(0, 2).toUpperCase();
+    if (displayMode === "compact") {
+      return (
+        <button type="button" onClick={() => { setProviderDetailId(p.id); say(p.name, p.connected ? "Provider contoh yang sudah aktif dengan akun fake. Klik model untuk tes simulasi." : "Provider contoh yang belum terhubung. Hubungkan untuk melihat alurnya — tetap fake."); }}
+          className="flex w-full items-center gap-2 rounded-lg border border-border-subtle bg-surface px-2 py-1.5 text-left hover:bg-surface-2 transition-colors">
+          <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-brand-500/10 text-[10px] font-bold text-brand-600 dark:text-brand-300">{initial}</span>
+          <span className="min-w-0 flex-1 truncate text-sm font-medium text-text-main">{p.name}</span>
+          <Badge variant={p.connected ? "success" : "default"} dot>{p.connected ? "aktif" : "belum"}</Badge>
+        </button>
+      );
+    }
+    return (
+      <Card padding="xs" className="h-full">
+        <button type="button" onClick={() => { setProviderDetailId(p.id); say(p.name, p.connected ? "Provider contoh yang sudah aktif dengan akun fake. Klik model untuk tes simulasi." : "Provider contoh yang belum terhubung. Hubungkan untuk melihat alurnya — tetap fake."); }}
+          className="flex w-full items-start gap-3 text-left">
+          <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-brand-500/10 text-xs font-bold text-brand-600 dark:text-brand-300">{initial}</span>
+          <span className="min-w-0 flex-1">
+            <span className="flex items-center gap-2 min-w-0">
+              <span className="truncate text-sm font-semibold text-text-main">{p.name}</span>
+              <Badge variant={p.connected ? "success" : "default"} dot>{p.connected ? "aktif" : "belum"}</Badge>
+            </span>
+            <span className="mt-0.5 block truncate text-xs text-text-muted">
+              {p.connected ? `${p.connections.length} koneksi · ${p.models.length} model (contoh)` : `${p.models.length} model · belum terhubung (contoh)`}
+            </span>
+          </span>
+          <Icon name="chevron_right" size={18} className="shrink-0 text-text-muted" />
+        </button>
+      </Card>
+    );
+  }
+
+  function ProvidersPage() {
+    const groups = providerEntries();
+    const all = groups.flatMap((g) => g.items);
+    const configured = all.filter((p) => p.connected).length;
+    const cats = [
+      ["all", "Semua", all.length], ["custom", "Custom", 1], ["oauth", "OAuth", 1],
+      ["free", "Free Tier", groups.find((g) => g.id === "free").items.length + 1],
+      ["apikey", "API Key", groups.find((g) => g.id === "apikey").items.length],
+      ["media", "Media", 1],
+    ];
+    const visible = (p) => {
+      if (displayMode === "configured" && !p.connected) return false;
+      if (statusFilter === "active" && !p.connected) return false;
+      if (statusFilter === "inactive" && p.connected) return false;
+      if (providerSearch && !p.name.toLowerCase().includes(providerSearch.toLowerCase())) return false;
+      if (modelSearch && !p.models.some((m) => m.toLowerCase().includes(modelSearch.toLowerCase()))) return false;
+      return true;
+    };
+    const actionBtn = "inline-flex h-9 items-center gap-1.5 rounded-full border border-border bg-surface px-3.5 text-[13px] font-medium text-text-main hover:bg-surface-2 transition-colors";
+    return (
+      <div className="flex min-w-0 flex-col gap-6 px-1 sm:px-0">
+        <Card padding="sm">
+          <div className="flex flex-col gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="relative">
+                <Icon name="search" size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted pointer-events-none" />
+                <input value={providerSearch} onChange={(e) => setProviderSearch(e.target.value)} placeholder="Cari provider…" aria-label="Cari provider"
+                  className="h-10 w-full rounded-[10px] border border-border bg-transparent py-2 pl-9 pr-3 text-sm text-text-main outline-none placeholder:text-text-muted focus:ring-2 focus:ring-brand-500/30" />
+              </div>
+              <div className="relative">
+                <Icon name="search" size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted pointer-events-none" />
+                <input value={modelSearch} onChange={(e) => setModelSearch(e.target.value)} placeholder="Cari berdasarkan model…" aria-label="Cari berdasarkan model"
+                  className="h-10 w-full rounded-[10px] border border-border bg-transparent py-2 pl-9 pr-3 text-sm text-text-main outline-none placeholder:text-text-muted focus:ring-2 focus:ring-brand-500/30" />
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex p-1 rounded-lg bg-black/5 dark:bg-white/5" role="tablist" aria-label="Mode tampilan">
+                {[["all", "Semua"], ["configured", "Terkonfigurasi"], ["compact", "Rapat"]].map(([v, label]) => (
+                  <button key={v} type="button" role="tab" aria-selected={displayMode === v}
+                    onClick={() => { setDisplayMode(v); say(`Mode ${label}`, v === "compact" ? "Daftar provider rapat satu baris." : v === "configured" ? "Hanya provider yang sudah terkonfigurasi." : "Semua provider di katalog."); }}
+                    className={`px-3 py-1.5 rounded-md text-[13px] font-medium transition-all ${displayMode === v ? "bg-white dark:bg-white/10 text-text-main shadow-sm" : "text-text-muted hover:text-text-main"}`}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <span className="text-xs text-text-muted">{configured} terkonfigurasi · {all.length} total (contoh)</span>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" className={`${actionBtn} !bg-[#FFE8D6] !border-[#FFD3AE] !text-[#7A3E00]`}
+                onClick={() => say("Guided Tour", "Tur terpandu mengenalkan dashboard. Di preview ini cukup klik menu dan baca pengertian di bawah.")}>
+                <Icon name="tour" size={16} /> Guided Tour
+              </button>
+              <button type="button" className={actionBtn} onClick={() => say("Impor dari file", "Mengimpor koneksi provider dari file ekspor. Di preview tidak ada file yang dibaca.")}>
+                <Icon name="upload_file" size={16} /> Impor dari file
+              </button>
+              <button type="button" className={actionBtn} onClick={() => say("Model baru", "Menambah model kustom ke katalog lokal.")}>
+                <Icon name="add" size={16} /> Model baru
+              </button>
+              <button type="button" className={actionBtn} onClick={() => say("Impor ekspor OAuth", "Mengimpor hasil ekspor OAuth dari tool lain. Di preview tidak ada token yang dibaca.")}>
+                <Icon name="key" size={16} /> Impor ekspor OAuth
+              </button>
+              <button type="button" className={actionBtn}
+                onClick={() => { setStore(simulateModelTest(store, store.providers[0]?.id).state); setTestResults(modelsAvail.map((m) => [m, true])); say("Tes Semua", "Menguji semua model terhubung. Di preview hasilnya simulasi, tanpa request ke provider."); }}>
+                <Icon name="play_circle" size={16} /> Tes Semua
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {cats.map(([id, label, count]) => (
+                <button key={id} type="button" aria-pressed={category === id}
+                  onClick={() => { setCategory(id); say(label, `Filter kategori provider: ${label}.`); }}
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${category === id ? "border-brand-500 bg-brand-500/10 text-text-main" : "border-border bg-surface text-text-muted hover:text-text-main"}`}>
+                  <span className="size-1.5 rounded-full bg-brand-500" />{label}
+                  <span className="text-text-muted">{count}</span>
+                </button>
+              ))}
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {MEDIA_KINDS.map(([kind, label, icon]) => (
+                <button key={kind} type="button" aria-pressed={mediaKind === kind}
+                  onClick={() => { setMediaKind(mediaKind === kind ? null : kind); say(label, `Filter provider media jenis ${label}.`); }}
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${mediaKind === kind ? "border-brand-500 bg-brand-500/10 text-text-main" : "border-border bg-surface text-text-muted hover:text-text-main"}`}>
+                  <Icon name={icon} size={14} />{label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </Card>
+        <div className="flex justify-end">
+          <CompactSelect className="w-full sm:w-[240px]" value={statusFilter} ariaLabel="Filter status"
+            options={[{ value: "all", label: "Semua status" }, { value: "active", label: "Aktif" }, { value: "inactive", label: "Belum terhubung" }]}
+            onChange={(e) => { setStatusFilter(e.target.value); say("Filter status", "Menyaring provider menurut status koneksinya."); }} />
+        </div>
+        {groups.filter((g) => category === "all" || g.id === category).map((g) => {
+          const items = g.items.filter(visible);
+          if (!items.length) return null;
+          return (
+            <section key={g.id} className="flex min-w-0 flex-col gap-3">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <h2 className="text-lg sm:text-xl font-semibold text-text-main">{g.title} <span className="text-sm font-normal text-text-muted">({items.length})</span></h2>
+                  <p className="text-xs text-text-muted">{g.desc}</p>
+                </div>
+                <Button size="sm" variant="outline" className="shrink-0"
+                  onClick={() => { setStore(simulateModelTest(store, store.providers[0]?.id).state); setTestResults(items.flatMap((p) => p.models).map((m) => [m, true])); say("Tes Semua", "Menguji model di grup ini. Di preview hasilnya simulasi."); }}>
+                  Tes Semua
+                </Button>
+              </div>
+              <div className={displayMode === "compact" ? "grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2" : "grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3"}>
+                {items.map((p) => <ProviderCard key={p.id} p={p} />)}
+              </div>
+            </section>
+          );
+        })}
+      </div>
+    );
+  }
+
+  function ProviderDetailPage({ p }) {
+    const connected = store.providers.find((x) => x.id === p.id);
+    const catalog = store.catalog.find((x) => x.id === p.id);
+    const models = p.models || [];
+    return (
+      <div className="flex min-w-0 flex-col gap-6 px-1 sm:px-0">
+        <div className="flex items-center gap-3">
+          <span className="flex size-11 shrink-0 items-center justify-center rounded-[10px] bg-brand-500/10 text-sm font-bold text-brand-600 dark:text-brand-300">
+            {p.name.replace(/[^A-Za-z]/g, "").slice(0, 2).toUpperCase()}
+          </span>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <h2 className="text-lg font-semibold text-text-main truncate">{p.name}</h2>
+              <Badge variant={connected ? "success" : "default"} dot>{connected ? "aktif" : "belum terhubung"}</Badge>
+            </div>
+            <p className="text-sm text-text-muted">Provider contoh — akun dan key di sini fake, tidak bisa dipakai.</p>
+          </div>
+        </div>
+        <Card>
+          <div className="flex items-center justify-between gap-3 mb-4">
+            <h3 className="text-base font-semibold text-text-main">Koneksi</h3>
+            {catalog && (
+              <Button size="sm" icon="link"
+                onClick={() => { const r = connectCatalogProvider(store, p.id); if (!r.error) setStore(r.state); ok(`${p.name} terhubung (contoh).`); say("Hubungkan provider", "Provider contoh kini aktif dengan akun fake."); }}>
+                Hubungkan (contoh)
+              </Button>
+            )}
+          </div>
+          {!connected && <p className="text-sm text-text-muted">Belum ada koneksi. Hubungkan untuk melihat alur contohnya.</p>}
+          {connected && (
+            <div className="flex flex-col gap-3">
+              {connected.connections.map((c) => (
+                <div key={c.id} className="flex items-center gap-3 rounded-[10px] border border-border-subtle bg-bg p-3">
+                  <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-surface-2 text-text-muted"><Icon name="person" size={20} /></span>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium text-text-main">{c.account}</p>
+                    <p className="text-xs text-text-muted">sisa kuota {c.quotaLeft}% (contoh)</p>
+                    <div className="mt-1.5 h-1.5 rounded-full bg-surface-3 overflow-hidden">
+                      <div className="h-full rounded-full bg-brand-500" style={{ width: `${c.quotaLeft}%` }} />
+                    </div>
+                  </div>
+                  <Toggle size="sm" hideLabel checked={c.active} label={`Aktifkan ${c.account}`}
+                    onChange={(v) => { setStore(setConnectionActive(store, p.id, c.id, v)); say(v ? "Koneksi diaktifkan" : "Koneksi dimatikan", "Koneksi mati dilewati routing."); }} />
+                  <button type="button" title="Hapus koneksi" aria-label={`Hapus koneksi ${c.account}`}
+                    onClick={() => setConfirm({ title: "Hapus koneksi", danger: true, confirmLabel: "Hapus",
+                      message: `Hapus koneksi "${c.account}" dari ${p.name}?`,
+                      run: () => { setStore(deleteConnection(store, p.id, c.id)); ok("Koneksi contoh dihapus."); } })}
+                    className="p-1.5 rounded-lg text-red-500 hover:bg-red-500/10 transition-colors shrink-0">
+                    <Icon name="delete" size={18} />
+                  </button>
+                </div>
+              ))}
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input value={newAccount[p.id] || ""} onChange={(e) => setNewAccount({ ...newAccount, [p.id]: e.target.value })}
+                  placeholder="akun-baru@contoh.local" aria-label="Akun fake baru"
+                  className="flex-1 min-w-0 py-2.5 px-3 text-sm text-text-main bg-surface-2 rounded-[10px] border border-transparent placeholder-text-muted/70 focus:outline-none focus:ring-2 focus:ring-brand-500/30" />
+                <Button variant="secondary" icon="person_add"
+                  onClick={() => { const r = addConnection(store, p.id, newAccount[p.id] || "akun-baru"); if (!r.error) setStore(r.state); setNewAccount({ ...newAccount, [p.id]: "" }); ok("Koneksi fake ditambah."); say("Tambah koneksi", "Akun/key kedua di provider yang sama, untuk rotasi dan cadangan kuota."); }}>
+                  Tambah koneksi (contoh)
+                </Button>
+              </div>
+            </div>
+          )}
+        </Card>
+        <Card>
+          <h3 className="text-base font-semibold text-text-main mb-4">Model</h3>
+          <div className="flex flex-col divide-y divide-border-subtle">
+            {models.map((m) => (
+              <div key={m} className="flex items-center gap-3 py-3">
+                <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-surface-2 text-text-muted"><Icon name="smart_toy" size={18} /></span>
+                <code className="min-w-0 flex-1 truncate font-mono text-sm text-text-main">{m}</code>
+                <Badge variant="success" dot>sehat</Badge>
+                <Button size="sm" variant="secondary"
+                  onClick={() => { setStore(simulateModelTest(store, store.providers[0]?.id).state); setTestResults([[m, true]]); say("Tes model", "Menguji satu model. Di preview hasilnya simulasi, tanpa request sungguhan."); }}>
+                  Tes
+                </Button>
+              </div>
+            ))}
+          </div>
+        </Card>
+      </div>
+    );
+  }
+
+  function CapacityCard({ kind, title, icon, desc, emptyText }) {
+    const cap = capacity[kind];
+    return (
+      <div className="py-4 first:pt-0 last:pb-0">
+        <div className="flex flex-wrap items-center gap-3">
+          <Toggle hideLabel checked={cap.enabled} label={`Aktifkan ${title}`}
+            onChange={(v) => { setCapacity({ ...capacity, [kind]: { ...cap, enabled: v } }); say(title, desc); }} />
+          <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-brand-500/10 text-brand-600 dark:text-brand-300">
+            <Icon name={icon} size={20} />
+          </span>
+          <p className="min-w-0 flex-1 text-sm text-text-main">
+            <strong className="font-semibold">{title}</strong>
+            <span className="text-text-muted"> — {desc}</span>
+          </p>
+          <Toggle size="sm" checked={cap.roundRobin} label="Round"
+            onChange={(v) => { setCapacity({ ...capacity, [kind]: { ...cap, roundRobin: v } }); say("Round kapasitas", "Model di pool kapasitas dipakai bergiliran."); }} />
+          <Button size="sm" variant="ghost" icon="add"
+            onClick={() => {
+              const next = modelsAvail.find((m) => !cap.models.includes(m));
+              if (next) setCapacity({ ...capacity, [kind]: { ...cap, models: [...cap.models, next] } });
+              say("Tambah Model", "Menambah model ke pool kapasitas ini.");
+            }}>Tambah Model</Button>
+        </div>
+        {cap.models.length === 0 ? (
+          <p className="mt-4 text-center text-sm italic text-text-muted">{emptyText}</p>
+        ) : (
+          <div className="mt-3 overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead><tr className="text-left text-xs text-text-muted">
+                <th className="py-1.5 pr-3 font-medium">#</th><th className="py-1.5 pr-3 font-medium">Model</th><th className="py-1.5 font-medium" />
+              </tr></thead>
+              <tbody>
+                {cap.models.map((m, i) => (
+                  <tr key={m} className="border-t border-border-subtle">
+                    <td className="py-2 pr-3 text-text-muted">{i + 1}</td>
+                    <td className="py-2 pr-3 font-mono text-text-main">{m}</td>
+                    <td className="py-2 text-right">
+                      <button type="button" aria-label={`Hapus ${m}`}
+                        onClick={() => setCapacity({ ...capacity, [kind]: { ...cap, models: cap.models.filter((x) => x !== m) } })}
+                        className="p-1.5 rounded-lg text-red-500 hover:bg-red-500/10 transition-colors">
+                        <Icon name="delete" size={16} />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  function CombosPage() {
+    const combos = store.combos.filter((c) => !comboSearch || c.name.toLowerCase().includes(comboSearch.toLowerCase()));
+    const allSelected = combos.length > 0 && combos.every((c) => selectedCombos.includes(c.id));
+    const toggleSelect = (id) => setSelectedCombos(selectedCombos.includes(id)
+      ? selectedCombos.filter((x) => x !== id) : [...selectedCombos, id]);
+    return (
+      <div className="flex min-w-0 flex-col gap-6 px-1 sm:px-0">
+        <div className="flex min-w-0 flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+          <div className="min-w-0 max-w-3xl text-sm text-text-muted">
+            <p>Combo mengelompokkan model di belakang satu nama (mis. <code className="font-mono">kerja-harian</code>) — panggil nama combo-nya dan YurRouter mencoba anggota di bawah strategi yang dipilih.</p>
+            <ul className="mt-2 list-none space-y-1 pl-0">
+              <li><strong className="text-text-main">Fallback</strong> — model dicoba satu per satu; anggota berikutnya dipakai saat yang sekarang gagal atau kena rate limit.</li>
+              <li><strong className="text-text-main">Putaran Bulat</strong> — rotasi antar anggota tiap request, jadi kuota terbagi.</li>
+              <li><strong className="text-text-main">Smart Router</strong> — model keputusan System One membaca prompt dan memilih anggota yang cocok sebelum jawaban dibuat.</li>
+              <li><strong className="text-text-main">Fusi</strong> — semua panel menjawab paralel, lalu juri menggabungkan jadi satu.</li>
+            </ul>
+          </div>
+          <div className="flex w-full shrink-0 flex-col gap-2 lg:w-64">
+            <div className="relative w-full">
+              <Icon name="search" size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted pointer-events-none" />
+              <input value={comboSearch} onChange={(e) => setComboSearch(e.target.value)} placeholder="Cari kombinasi…" aria-label="Cari kombinasi"
+                className="w-full rounded-[10px] border border-transparent bg-surface-2 py-2 pl-10 pr-9 text-sm text-text-main outline-none placeholder:text-text-muted focus:ring-2 focus:ring-brand-500/30" />
+              {comboSearch && (
+                <button type="button" aria-label="Bersihkan pencarian" onClick={() => setComboSearch("")}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-text-muted hover:text-text-main">
+                  <Icon name="close" size={16} />
+                </button>
+              )}
+            </div>
+            <Button icon="add" className="w-full"
+              onClick={() => { setComboModal({ mode: "create" }); say("Buat Kombinasi", "Membuat combo baru: beri nama, pilih model anggotanya, lalu panggil nama combo itu dari tool AI."); }}>
+              Buat Kombinasi
+            </Button>
+          </div>
+        </div>
+
+        <Card padding="sm">
+          <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+            {[
+              ["Request hari ini", "15"], ["Token hari ini", "1.675"],
+              ["Estimasi biaya upstream", "$0.0038"],
+              ["Key aktif / combo terdaftar", `${activeKeys} / ${store.combos.length}`],
+            ].map(([label, value]) => (
+              <div key={label} className="min-w-0">
+                <p className="text-xs text-text-muted">{label}</p>
+                <p className="text-lg font-semibold text-text-main">{value}</p>
+              </div>
+            ))}
+          </div>
+        </Card>
+
+        <div className="flex flex-wrap items-center gap-3 rounded-lg border border-black/5 bg-black/[0.015] px-3 py-2 dark:border-white/5 dark:bg-white/[0.02]">
+          <label className="flex items-center gap-2 text-sm text-text-main">
+            <input type="checkbox" checked={allSelected} aria-label="Pilih semua"
+              onChange={() => setSelectedCombos(allSelected ? [] : combos.map((c) => c.id))}
+              className="size-4 rounded accent-[#2F6BFF]" />
+            {selectedCombos.length ? `${selectedCombos.length} dipilih` : `Pilih semua (${combos.length})`}
+          </label>
+          {selectedCombos.length > 0 && (
+            <>
+              <CompactSelect className="w-full sm:w-[220px]" value="" placeholder="Ubah strategi…" ariaLabel="Ubah strategi massal"
+                options={COMBO_STRATEGIES.map(([v, l, d]) => ({ value: v, label: l, description: d }))}
+                onChange={(e) => {
+                  let next = store;
+                  selectedCombos.forEach((id) => { next = setComboStrategy(next, id, e.target.value); });
+                  setStore(next);
+                  const s = COMBO_STRATEGIES.find(([v]) => v === e.target.value);
+                  say(s[1], s[3]);
+                }} />
+              <Button size="sm" variant="danger" icon="delete"
+                onClick={() => setConfirm({ title: "Hapus kombinasi", danger: true, confirmLabel: "Hapus",
+                  message: `Hapus ${selectedCombos.length} kombinasi contoh yang dipilih?`,
+                  run: () => { let next = store; selectedCombos.forEach((id) => { next = deleteCombo(next, id); }); setStore(next); setSelectedCombos([]); ok("Kombinasi contoh dihapus."); } })}>
+                Hapus
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => setSelectedCombos([])}>Bersihkan</Button>
+            </>
+          )}
+        </div>
+
+        {combos.length === 0 && (
+          <Card padding="sm"><p className="py-6 text-center text-sm text-text-muted">Tidak ada kombinasi yang cocok.</p></Card>
+        )}
+        {combos.map((combo) => {
+          const extra = comboExtra[combo.id] || { compression: "", chaos: "" };
+          return (
+            <Card key={combo.id} padding="sm">
+              <div className="flex min-w-0 flex-col gap-4 xl:flex-row xl:items-start xl:justify-between">
+                <div className="flex min-w-0 items-start gap-3">
+                  <input type="checkbox" checked={selectedCombos.includes(combo.id)} aria-label={`Pilih ${combo.name}`}
+                    onChange={() => toggleSelect(combo.id)} className="mt-2 size-4 shrink-0 rounded accent-[#2F6BFF]" />
+                  <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                    <Icon name="layers" size={20} />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="truncate font-mono text-sm font-semibold text-text-main">{combo.name}</p>
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                      {combo.models.slice(0, 3).map((m) => (
+                        <span key={m} className="inline-flex items-center gap-1 rounded bg-black/5 px-1.5 py-0.5 font-mono text-xs text-text-main dark:bg-white/5">
+                          {m}
+                          <Icon name="visibility" size={12} className="text-emerald-500" />
+                          <Icon name="psychology" size={12} className="text-violet-500" />
+                        </span>
+                      ))}
+                      {combo.models.length > 3 && <span className="text-xs text-text-muted">+{combo.models.length - 3}</span>}
+                    </div>
+                    <p className="mt-1 text-[11px] text-text-muted">konteks 200 rb · keluaran maks 8 rb (contoh)</p>
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      <Badge variant="success" dot>sehat</Badge>
+                      <span className="text-xs text-text-muted">15 request · 100% sukses (contoh)</span>
+                    </div>
+                  </div>
+                </div>
+                <div className="flex min-w-0 flex-col gap-3">
+                  <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap xl:flex-nowrap xl:justify-end">
+                    <CompactSelect className="w-full sm:w-[200px]" value={combo.strategy} ariaLabel={`Strategi ${combo.name}`}
+                      options={COMBO_STRATEGIES.map(([v, l, d]) => ({ value: v, label: l, description: d }))}
+                      onChange={(e) => {
+                        setStore(setComboStrategy(store, combo.id, e.target.value));
+                        const s = COMBO_STRATEGIES.find(([v]) => v === e.target.value);
+                        say(s[1], s[3]);
+                      }} />
+                    <CompactSelect className="w-full sm:w-[200px]" value={extra.compression} ariaLabel={`Kompresi ${combo.name}`}
+                      options={COMPRESSION_OPTIONS.map(([v, l]) => ({ value: v, label: l }))}
+                      onChange={(e) => { setComboExtra({ ...comboExtra, [combo.id]: { ...extra, compression: e.target.value } }); say("Kompresi combo", "Kompresi prompt khusus combo ini: ikut global, mati, Lite, Dedup, atau Trim."); }} />
+                    <CompactSelect className="w-full sm:w-[200px]" value={extra.chaos} ariaLabel={`Chaos ${combo.name}`}
+                      options={CHAOS_OPTIONS.map(([v, l]) => ({ value: v, label: l }))}
+                      onChange={(e) => { setComboExtra({ ...comboExtra, [combo.id]: { ...extra, chaos: e.target.value } }); say("Chaos combo", "Suntik kegagalan buatan untuk menguji fallback combo. Mati di pemakaian normal."); }} />
+                  </div>
+                  <div className="grid grid-cols-3 gap-2 sm:flex sm:justify-end">
+                    {[
+                      ["content_copy", "Salin", () => { copyText(combo.name, `combo-${combo.id}`); say("Salin nama combo", "Nama combo inilah yang ditempel sebagai nama model di tool AI."); }],
+                      ["edit", "Sunting", () => { setComboModal({ mode: "edit", combo }); say("Sunting Kombinasi", "Mengubah nama dan anggota combo."); }],
+                      ["delete", "Hapus", () => setConfirm({ title: "Hapus Kombinasi", danger: true, confirmLabel: "Hapus",
+                        message: `Hapus kombinasi "${combo.name}"? Tool yang memanggil nama ini akan gagal.`,
+                        run: () => { setStore(deleteCombo(store, combo.id)); ok("Kombinasi contoh dihapus."); say("Hapus Kombinasi", "Combo yang dihapus tidak bisa dipanggil lagi."); } })],
+                    ].map(([icon, label, run]) => (
+                      <button key={label} type="button" onClick={run} title={label}
+                        className={`flex flex-col items-center gap-0.5 rounded-lg px-3 py-2 text-xs font-medium transition-colors sm:min-w-[64px] ${label === "Hapus" ? "text-red-500 hover:bg-red-500/10" : "text-text-muted hover:bg-surface-2 hover:text-text-main"}`}>
+                        <Icon name={icon} size={20} />{label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </Card>
+          );
+        })}
+
+        <section className="flex min-w-0 flex-col gap-4">
+          <div>
+            <h2 className="text-lg font-semibold text-text-main">Vision Adapter</h2>
+            <p className="text-sm text-text-muted">Model kamu tidak bisa membaca gambar/audio? Otomatis dialihkan ke model di pool bawah.</p>
+          </div>
+          <Card padding="sm">
+            <div className="flex flex-col divide-y divide-border-subtle">
+              <CapacityCard kind="vision" title="Vision" icon="visibility"
+                desc="gambar (png, jpg, webp, …)"
+                emptyText="Tidak ada model di pool (contoh)." />
+              <CapacityCard kind="audioInput" title="Audio" icon="graphic_eq"
+                desc="input audio"
+                emptyText="Tidak ada model di pool (contoh)." />
+            </div>
+          </Card>
+        </section>
+      </div>
+    );
+  }
+
+  function ComboModal() {
+    const [name, setName] = useState(comboModal?.combo?.name || "");
+    const [models, setModels] = useState(comboModal?.combo?.models || []);
+    const [picker, setPicker] = useState(false);
+    const [ref, setRef] = useState("");
+    const [wildcard, setWildcard] = useState("");
+    const [error, setError] = useState("");
+    if (!comboModal) return null;
+    const editing = comboModal.mode === "edit";
+    const move = (i, dir) => {
+      const next = [...models]; const j = i + dir;
+      if (j < 0 || j >= next.length) return;
+      [next[i], next[j]] = [next[j], next[i]]; setModels(next);
+    };
+    const submit = () => {
+      const clean = name.trim();
+      if (!clean) { setError("Nama combo wajib diisi."); return; }
+      if (!models.length) { setError("Pilih minimal satu model anggota."); return; }
+      if (editing) {
+        setStore({ ...store, combos: store.combos.map((c) => (c.id === comboModal.combo.id ? { ...c, name: clean, models } : c)) });
+        ok("Kombinasi contoh disimpan.");
+      } else {
+        const result = createCombo(store, clean, "fallback", models);
+        if (result.error) { setError(result.error); return; }
+        setStore(result.state); ok("Kombinasi contoh dibuat.");
+      }
+      setComboModal(null);
+      say(editing ? "Sunting Kombinasi" : "Buat Kombinasi", "Combo contoh tersimpan di memori preview. Panggil namanya sebagai nama model di tool AI.");
+    };
+    return (
+      <>
+        <Modal isOpen onClose={() => setComboModal(null)} title={editing ? "Sunting Kombinasi" : "Buat Kombinasi"} size="lg"
+          footer={<>
+            <Button variant="ghost" onClick={() => setComboModal(null)}>Batal</Button>
+            <Button onClick={submit}>{editing ? "Simpan" : "Buat"}</Button>
+          </>}>
+          <div className="flex flex-col gap-4">
+            <Input id="combo-name" label="Nama combo" value={name} placeholder="mis. kerja-harian"
+              onChange={(e) => setName(e.target.value)} hint="Nama ini yang dipanggil tool AI sebagai nama model." />
+            <div>
+              <p className="text-sm font-medium text-text-main mb-2">Model anggota</p>
+              <div className="flex flex-col gap-2">
+                {models.map((m, i) => (
+                  <div key={`${m}-${i}`} className="flex items-center gap-2 rounded-[10px] border border-border-subtle bg-bg px-2 py-2">
+                    <Icon name="drag_indicator" size={18} className="text-text-muted shrink-0" />
+                    <span className="text-xs text-text-muted w-5 text-center shrink-0">{i + 1}</span>
+                    <code className="min-w-0 flex-1 truncate font-mono text-sm text-text-main">{m}</code>
+                    <button type="button" aria-label={`Naikkan ${m}`} onClick={() => move(i, -1)} className="p-1 rounded text-text-muted hover:text-text-main"><Icon name="arrow_upward" size={16} /></button>
+                    <button type="button" aria-label={`Turunkan ${m}`} onClick={() => move(i, 1)} className="p-1 rounded text-text-muted hover:text-text-main"><Icon name="arrow_downward" size={16} /></button>
+                    <button type="button" aria-label={`Hapus ${m}`} onClick={() => setModels(models.filter((_, x) => x !== i))} className="p-1 rounded text-red-500 hover:bg-red-500/10"><Icon name="close" size={16} /></button>
+                  </div>
+                ))}
+                <button type="button" onClick={() => setPicker(true)}
+                  className="flex items-center justify-center gap-2 rounded-[10px] border border-dashed border-border px-3 py-2.5 text-sm font-medium text-text-muted hover:border-brand-500/50 hover:text-text-main transition-colors">
+                  <Icon name="add" size={18} /> Tambah Model
+                </button>
+              </div>
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <label className="text-sm font-medium text-text-main">Referensi combo</label>
+              <CompactSelect value={ref} ariaLabel="Referensi combo"
+                options={[{ value: "", label: "Tidak ada" }, ...store.combos.map((c) => ({ value: c.name, label: c.name }))]}
+                onChange={(e) => setRef(e.target.value)} />
+            </div>
+            <Input id="combo-wildcard" label="Wildcard model" value={wildcard} placeholder="mis. contoh-*"
+              onChange={(e) => setWildcard(e.target.value)} hint="Pola nama model yang ikut masuk combo." />
+            <div className="rounded-[10px] bg-surface-2 p-3">
+              <p className="text-xs font-medium text-text-muted">Pratinjau ekspansi</p>
+              <p className="mt-1 font-mono text-xs text-text-main break-all">
+                {name.trim() || "nama-combo"} → {models.length ? models.join(" → ") : "(belum ada model)"}
+              </p>
+            </div>
+            {error && <p className="text-sm text-red-500 flex items-center gap-1"><Icon name="error" size={16} />{error}</p>}
+          </div>
+        </Modal>
+        {picker && (
+          <Modal isOpen onClose={() => setPicker(false)} title="Pilih Model" size="md"
+            footer={<Button variant="ghost" onClick={() => setPicker(false)}>Selesai</Button>}>
+            <div className="flex flex-col divide-y divide-border-subtle">
+              {modelsAvail.map((m) => (
+                <button key={m} type="button" disabled={models.includes(m)}
+                  onClick={() => setModels([...models, m])}
+                  className="flex items-center gap-3 py-3 text-left disabled:opacity-40 hover:bg-surface-2 rounded-lg px-2 transition-colors">
+                  <Icon name="smart_toy" size={20} className="text-text-muted" />
+                  <code className="min-w-0 flex-1 truncate font-mono text-sm text-text-main">{m}</code>
+                  {models.includes(m) ? <Icon name="check" size={18} className="text-brand-500" /> : <Icon name="add" size={18} className="text-text-muted" />}
+                </button>
+              ))}
+            </div>
+          </Modal>
+        )}
+      </>
+    );
+  }
+
+  function GenericPage({ id }) {
+    const page = GENERIC_PAGES[id];
+    if (!page) return null;
+    return (
+      <div className="flex min-w-0 flex-col gap-6 px-1 sm:px-0">
+        {id === "usage" && (
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex p-1 rounded-lg bg-black/5 dark:bg-white/5" role="tablist" aria-label="Periode">
+              {[["24h", "24 jam"], ["7d", "7 hari"], ["30d", "30 hari"]].map(([v, label]) => (
+                <button key={v} type="button" role="tab" aria-selected={usagePeriod === v}
+                  onClick={() => { setUsagePeriod(v); say(`Periode ${label}`, "Rentang waktu ringkasan pemakaian."); }}
+                  className={`px-3 py-1.5 rounded-md text-[13px] font-medium transition-all ${usagePeriod === v ? "bg-white dark:bg-white/10 text-text-main shadow-sm" : "text-text-muted hover:text-text-main"}`}>
+                  {label}
+                </button>
+              ))}
+            </div>
+            <span className="flex-1" />
+            <Button size="sm" variant="secondary" icon="download" onClick={() => say("Unduh CSV", "Mengunduh ringkasan pemakaian sebagai CSV. Di preview tidak ada file yang dibuat.")}>CSV</Button>
+            <Button size="sm" variant="secondary" icon="download" onClick={() => say("Unduh JSON", "Mengunduh ringkasan pemakaian sebagai JSON. Di preview tidak ada file yang dibuat.")}>JSON</Button>
+          </div>
+        )}
+        {page.sections.map((sec) => (
+          <Card key={sec.h}>
+            <h2 className="text-base sm:text-lg font-semibold text-text-main mb-4">{sec.h}</h2>
+            {sec.stats && (
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                {sec.stats.map(([label, value]) => (
+                  <button key={label} type="button" onClick={() => say(label, "Angka contoh di preview docs.")}
+                    className="min-w-0 text-left">
+                    <span className="block truncate text-xs text-text-muted">{label}</span>
+                    <span className="block truncate text-lg font-semibold text-text-main">{value}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+            {sec.bars && (
+              <div className="flex h-32 items-end gap-2" role="img" aria-label="Grafik batang contoh">
+                {sec.bars.map((v, i) => (
+                  <button key={i} type="button" aria-label={`Hari ${i + 1}: ${v}`}
+                    onClick={() => say("Grafik", "Batang pemakaian per hari (contoh).")}
+                    className="flex-1 rounded-t-md bg-brand-500/70 hover:bg-brand-500 transition-colors" style={{ height: `${v}%` }} />
+                ))}
+              </div>
+            )}
+            {sec.quota && (
+              <div className="flex flex-col gap-4">
+                {sec.quota.map(([label, pct, sub]) => (
+                  <button key={label} type="button" onClick={() => say(label, "Sisa kuota koneksi contoh dan waktu resetnya.")}
+                    className="text-left">
+                    <span className="flex items-center justify-between gap-3">
+                      <span className="min-w-0 truncate text-sm font-medium text-text-main">{label}</span>
+                      <span className="shrink-0 text-xs text-text-muted">{sub}</span>
+                    </span>
+                    <span className="mt-2 block h-2 rounded-full bg-surface-3 overflow-hidden">
+                      <span className={`block h-full rounded-full ${pct < 25 ? "bg-red-500" : "bg-brand-500"}`} style={{ width: `${pct}%` }} />
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+            {sec.toggles && (
+              <div className="flex flex-col divide-y divide-border-subtle">
+                {sec.toggles.map(([label, initial, desc]) => {
+                  const key = `${id}:${label}`;
+                  const value = key in toggles ? toggles[key] : initial;
+                  return (
+                    <div key={label} className="flex items-start sm:items-center justify-between gap-4 py-4 first:pt-0 last:pb-0">
+                      <div className="flex-1 min-w-0">
+                        <p className="font-medium text-sm sm:text-base text-text-main">{label}</p>
+                        <p className="text-xs sm:text-sm text-text-muted">{desc}</p>
+                      </div>
+                      <Toggle hideLabel checked={value} label={label}
+                        onChange={(v) => { setToggles({ ...toggles, [key]: v }); say(label, desc); }} />
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+            {sec.table && (
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead><tr className="text-left text-xs text-text-muted">
+                    {sec.table[0].map((h) => <th key={h} className="py-2 pr-3 font-medium">{h}</th>)}
+                  </tr></thead>
+                  <tbody>
+                    {sec.table.slice(1).map((row) => (
+                      <tr key={row.join("-")} className="border-t border-border-subtle">
+                        {row.map((cell, i) => (
+                          <td key={i} className={`py-2.5 pr-3 ${i === 0 ? "font-mono text-text-main" : "text-text-muted"}`}>{cell}</td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            {sec.rows && (
+              <div className="flex flex-col divide-y divide-border-subtle">
+                {sec.rows.map(([label, sub, desc]) => (
+                  <button key={label} type="button" onClick={() => say(label, desc)}
+                    className="flex items-center gap-3 py-3 text-left hover:bg-surface-2 rounded-lg px-2 -mx-2 transition-colors">
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-medium text-text-main">{label}</span>
+                      {sub && <span className="block truncate text-xs text-text-muted">{sub}</span>}
+                    </span>
+                    <Icon name="chevron_right" size={18} className="shrink-0 text-text-muted" />
+                  </button>
+                ))}
+              </div>
+            )}
+            {sec.code && (
+              <pre className="overflow-x-auto rounded-[10px] bg-surface-2 p-4 font-mono text-xs leading-relaxed text-text-main">{sec.code}</pre>
+            )}
+          </Card>
+        ))}
+      </div>
+    );
+  }
+
+  function CliToolsPage() {
+    return (
+      <div className="flex min-w-0 flex-col gap-6 px-1 sm:px-0">
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
+          {CLI_TOOLS.map(([name, icon, status]) => (
+            <Card key={name} padding="sm" className="h-full">
+              <div className="flex items-start gap-3">
+                <span className="flex size-10 shrink-0 items-center justify-center rounded-[10px] bg-surface-2 text-text-muted">
+                  <Icon name={icon} size={22} />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-semibold text-text-main">{name}</p>
+                  <p className="truncate text-xs text-text-muted">{status} (contoh)</p>
+                </div>
+                <Badge variant={status.startsWith("terpasang") ? "success" : "default"} dot>
+                  {status.startsWith("terpasang") ? "aktif" : "belum"}
+                </Badge>
+              </div>
+              <div className="mt-4 flex gap-2">
+                <Button size="sm" variant="secondary" className="flex-1"
+                  onClick={() => say(`Terapkan ${name}`, `Menulis konfigurasi ${name} supaya mengarah ke YurRouter. Di preview tidak ada file yang ditulis.`)}>
+                  Terapkan
+                </Button>
+                <Button size="sm" variant="ghost" className="flex-1"
+                  onClick={() => say(`Reset ${name}`, `Mengembalikan konfigurasi ${name} seperti semula. Di preview tidak ada file yang diubah.`)}>
+                  Reset
+                </Button>
+              </div>
+            </Card>
+          ))}
+        </div>
+        <Card>
+          <h2 className="text-base sm:text-lg font-semibold text-text-main mb-4">MITM Tools</h2>
+          <p className="text-sm text-text-muted">Tool yang tidak bisa diarahkan lewat base URL biasa dibelokkan lewat MITM.</p>
+          <Button size="sm" variant="secondary" className="mt-4" onClick={() => pick("mitm", "MITM")}>Buka MITM</Button>
+        </Card>
+      </div>
+    );
+  }
+
+  function SettingsPage() {
+    const settingToggle = (label, initial, desc) => {
+      const key = `settings:${label}`;
+      const value = key in toggles ? toggles[key] : initial;
+      return (
+        <div key={label} className="flex items-start sm:items-center justify-between gap-4">
+          <div className="flex-1 min-w-0">
+            <p className="font-medium text-sm sm:text-base text-text-main">{label}</p>
+            <p className="text-xs sm:text-sm text-text-muted">{desc}</p>
+          </div>
+          <Toggle hideLabel checked={value} label={label}
+            onChange={(v) => { setToggles({ ...toggles, [key]: v }); say(label, desc); }} />
+        </div>
+      );
+    };
+    const head = (icon, chip, title) => (
+      <div className="flex items-center gap-3 mb-4">
+        <div className={`p-2 rounded-lg shrink-0 ${chip}`}><Icon name={icon} size={20} /></div>
+        <h3 className="text-base sm:text-lg font-semibold text-text-main">{title}</h3>
+      </div>
+    );
+    return (
+      <div className="max-w-2xl mx-auto px-4 sm:px-0">
+        <div className="flex flex-col gap-6">
+          <Card>
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-4">
+              <div className="flex items-center gap-3 sm:gap-4">
+                <div className="size-10 sm:size-12 rounded-lg bg-green-500/10 text-green-500 flex items-center justify-center shrink-0">
+                  <Icon name="computer" className="text-xl sm:text-2xl" />
+                </div>
+                <div>
+                  <h2 className="text-lg sm:text-xl font-semibold text-text-main">Local Mode</h2>
+                  <p className="text-sm text-text-muted">Running on your machine</p>
+                </div>
+              </div>
+              <div className="inline-flex p-1 rounded-lg bg-black/5 dark:bg-white/5 w-full sm:w-auto">
+                {[["light", "light_mode"], ["dark", "dark_mode"], ["system", "contrast"]].map(([option, icon]) => {
+                  const selected = option === "dark" ? dark : option === "light" ? !dark : false;
+                  return (
+                    <button key={option} type="button"
+                      onClick={() => { if (option !== "system") setDark(option === "dark"); say(`Tema ${option}`, "Tema dashboard terang, gelap, atau mengikuti sistem."); }}
+                      className={`flex items-center justify-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1.5 rounded-md font-medium transition-all flex-1 sm:flex-initial ${selected ? "bg-white dark:bg-white/10 text-text-main shadow-sm" : "text-text-muted hover:text-text-main"}`}>
+                      <Icon name={icon} size={18} />
+                      <span className="capitalize text-xs sm:text-sm">{option}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            <div className="flex flex-col gap-3 pt-4 border-t border-border">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between p-3 rounded-lg bg-bg border border-border gap-2">
+                <div>
+                  <p className="font-medium text-sm sm:text-base text-text-main">Database Location</p>
+                  <p className="text-xs sm:text-sm text-text-muted font-mono break-all">~/.yurrouter/db/data.sqlite</p>
+                </div>
+              </div>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <Button variant="secondary" icon="download" className="w-full sm:w-auto"
+                  onClick={() => say("Download Backup", "Mengunduh backup database. Di preview tidak ada file yang dibuat.")}>Download Backup</Button>
+                <Button variant="outline" icon="upload" className="w-full sm:w-auto"
+                  onClick={() => say("Import Backup", "Memulihkan database dari file backup. Di preview tidak ada file yang dibaca.")}>Import Backup</Button>
+              </div>
+            </div>
+          </Card>
+          <Card>
+            {head("language", "size-10 rounded-lg bg-blue-500/10 text-blue-500 flex items-center justify-center", "Language")}
+            <button type="button" onClick={() => setLangOpen(true)}
+              className="flex items-center justify-between w-full p-3 rounded-lg bg-bg border border-border hover:border-primary/50 transition-colors">
+              <span className="text-sm text-text-muted">Display language</span>
+              <span className="text-2xl">🇮🇩</span>
+            </button>
+          </Card>
+          <Card>
+            {head("shield", "bg-primary/10 text-primary", "Security")}
+            <div className="flex flex-col gap-4">
+              {settingToggle("Require login", true, "When ON, dashboard requires password. When OFF, access without login.")}
+              <div className="pt-4 border-t border-border/50">
+                {settingToggle("Masking PII", false, "When ON, email, telepon, NIK, nomor kartu, dan NPWP di pesan diganti placeholder sebelum sampai ke model; jawaban dikembalikan ke nilai asli. Log tetap berisi placeholder.")}
+              </div>
+            </div>
+          </Card>
+          <Card>
+            {head("webhook", "bg-primary/10 text-primary", "Webhook")}
+            {settingToggle("Kirim notifikasi ke URL", false, "Saat model mati, kuota habis, kena rate limit, auth gagal, pulih, masking terdeteksi, atau combo bermasalah — YurRouter POST JSON ke URL Anda (HMAC-SHA256, maks 3x percobaan). Pengiriman tidak pernah memblokir request.")}
+          </Card>
+          <Card>
+            {head("toggle_on", "bg-violet-500/10 text-violet-500", "Fitur")}
+            <div className="flex flex-col gap-4">
+              {settingToggle("Persona", true, "Persona bisa ditempel per model, per provider, atau per combo. Prioritas combo > provider > model.")}
+              {settingToggle("Fairshare", false, "Batas token per API key dalam jendela bergulir 1 jam.")}
+            </div>
+          </Card>
+          <Card>
+            {head("lock_open", "bg-indigo-500/10 text-indigo-500", "Single Sign-On (SSO)")}
+            <p className="text-xs sm:text-sm text-text-muted">Optional SSO via Okta, Entra ID, Keycloak, or OIDC</p>
+          </Card>
+          <Card>
+            {head("route", "bg-blue-500/10 text-blue-500", "Routing Strategy")}
+            <div className="flex flex-col gap-4">
+              <div className="flex items-start sm:items-center justify-between gap-4">
+                <div className="flex-1 min-w-0">
+                  <p className="font-medium text-sm sm:text-base text-text-main">Account Rotation</p>
+                  <p className="text-xs sm:text-sm text-text-muted">How requests are spread across accounts of the same provider</p>
+                </div>
+                <CompactSelect className="w-[200px] shrink-0" value="fill-first" ariaLabel="Account Rotation"
+                  options={[
+                    { value: "fill-first", label: "Fill first (priority order)" },
+                    { value: "round-robin", label: "Round robin" },
+                    { value: "least-used", label: "Least used" },
+                  ]}
+                  onChange={(e) => say("Account Rotation", "Cara request dibagi antar akun di provider yang sama.")} />
+              </div>
+              <div className="pt-4 border-t border-border/50">
+                {settingToggle("Combo Round Robin", false, "Cycle through providers in combos instead of always starting with first")}
+              </div>
+            </div>
+          </Card>
+          <Card>
+            {head("wifi", "bg-purple-500/10 text-purple-500", "Network")}
+            {settingToggle("Outbound Proxy", false, "Enable proxy for OAuth + provider outbound requests.")}
+          </Card>
+          <Card>
+            {head("monitoring", "bg-orange-500/10 text-orange-500", "Observability")}
+            {settingToggle("Enable Observability", true, "Record request details for inspection in the logs view")}
+          </Card>
+          <div className="flex flex-col sm:flex-row gap-2">
+            <Button variant="outline" fullWidth icon="restart_alt"
+              onClick={() => say("Restart", "Restart server YurRouter. Di preview tidak ada server yang direstart.")}>Restart</Button>
+            <Button variant="outline" fullWidth icon="power_settings_new"
+              className="text-red-500 border-red-200 hover:bg-red-50 hover:border-red-300"
+              onClick={() => say("Shutdown", "Mematikan server YurRouter. Di preview tidak ada server yang dimatikan.")}>Shutdown</Button>
+            <Button variant="outline" fullWidth icon="logout"
+              onClick={() => say("Logout", "Keluar dari dashboard. Di preview kamu tetap di halaman docs.")}>Logout</Button>
+          </div>
+          <div className="text-center text-xs sm:text-sm text-text-muted py-4">
+            <p>YurRouter v{VERSION}</p>
+            <p className="mt-1">Local Mode - All data stored on your machine</p>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  function ChatPage() {
+    const send = () => {
+      const text = chatInput.trim();
+      if (!text) return;
+      setChatMsgs([...chatMsgs, ["kamu", text],
+        [chatModel, "Ini jawaban contoh dari preview docs — tidak ada model sungguhan yang dipanggil."]]);
+      setChatInput("");
+      say("Chat", "Ngobrol langsung dengan model. Di preview jawabannya contoh tetap.");
+    };
+    return (
+      <div className="flex min-w-0 flex-col gap-4 px-1 sm:px-0">
+        <div className="flex flex-wrap items-center gap-2">
+          <CompactSelect className="w-full sm:w-[260px]" value={chatModel} ariaLabel="Model chat"
+            options={[...store.combos.map((c) => ({ value: c.name, label: c.name })), ...modelsAvail.map((m) => ({ value: m, label: m }))]}
+            onChange={(e) => { setChatModel(e.target.value); say("Model chat", "Model/combo yang menjawab chat ini."); }} />
+          <Button size="sm" variant="secondary" icon="compare"
+            onClick={() => say("Bandingkan model", "Kirim prompt yang sama ke 2-3 model dan bandingkan jawabannya berdampingan.")}>
+            Bandingkan
+          </Button>
+        </div>
+        <Card padding="none" className="flex min-h-[420px] flex-col overflow-hidden">
+          <div className="flex-1 overflow-y-auto custom-scrollbar p-4 sm:p-6">
+            <div className="mx-auto flex max-w-3xl flex-col gap-4">
+              {chatMsgs.map(([who, text], i) => (
+                <div key={i} className={`flex ${who === "kamu" ? "justify-end" : "justify-start"}`}>
+                  <div className={`max-w-[85%] rounded-2xl px-4 py-3 ${who === "kamu" ? "bg-brand-500 text-white" : "bg-surface-2 text-text-main"}`}>
+                    <p className={`mb-1 font-mono text-[11px] ${who === "kamu" ? "text-white/70" : "text-text-muted"}`}>{who}</p>
+                    <p className="text-sm leading-relaxed">{text}</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+          <div className="border-t border-border-subtle p-3 sm:p-4">
+            <div className="mx-auto flex max-w-3xl items-end gap-2">
+              <textarea value={chatInput} onChange={(e) => setChatInput(e.target.value)} rows={2}
+                placeholder="Tulis pesan… (contoh)" aria-label="Pesan chat"
+                onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }}
+                className="min-w-0 flex-1 resize-none rounded-[10px] border border-transparent bg-surface-2 px-3 py-2.5 text-sm text-text-main outline-none placeholder:text-text-muted focus:ring-2 focus:ring-brand-500/30" />
+              <Button icon="send" onClick={send}>Kirim</Button>
+            </div>
+          </div>
+        </Card>
+      </div>
+    );
+  }
+
+  const page = active === "endpoint" ? <EndpointPage />
+    : active === "providers" ? (detailProvider ? <ProviderDetailPage p={detailProvider} /> : <ProvidersPage />)
+    : active === "combos" ? <CombosPage />
+    : active === "cli-tools" ? <CliToolsPage />
+    : active === "settings" ? <SettingsPage />
+    : active === "chat" ? <ChatPage />
+    : <GenericPage id={active} />;
 
   return (
     <div className="yrp-wrap">
       <div className="yrp-banner">
         <p>
-          <strong>Preview yang bisa dicoba — bukan router beneran.</strong> Tampilan meniru dashboard YurRouter 1.6.0
-          dan fiturnya bisa dipakai secara lokal: buat/hapus API key, provider contoh yang sudah aktif dan sudah
-          ada akunnya, buat combo, chat. Semuanya palsu (key/akun berlabel contoh), tidak ada request ke provider
-          mana pun, dan tidak tersimpan di mana pun. Klik menu/fitur/pilihan: pengertiannya muncul di bawah preview.
+          <strong>Preview contoh — bukan dashboard sungguhan.</strong> Tampilannya meniru dashboard YurRouter,
+          tapi semua data di sini contoh: key dan akun provider-nya fake dan tidak bisa dipakai.
+          Klik menu, tombol, atau pilihan apa pun untuk membaca pengertiannya di bawah preview.
+          {lang === "en" ? " (Preview labels follow the Indonesian dashboard.)" : ""}
         </p>
         <button type="button" className="yrp-reset-btn" onClick={resetContoh}>Reset contoh</button>
       </div>
-      <div className={`yrp-shell${dark ? " dark" : ""}`}>
-        <div className="yrp-side-desktop">{sidebar}</div>
-        {drawer && <button type="button" className="yrp-scrim" aria-label="Tutup menu" onClick={() => setDrawer(false)} />}
-        <div className={`yrp-side-mobile${drawer ? " open" : ""}`} aria-hidden={!drawer}>{sidebar}</div>
-        <div className="yrp-main-col">
-          <header className="yrp-topbar">
-            <button type="button" className="yrp-icon-btn yrp-menu-btn" aria-label="Buka menu" aria-expanded={drawer} onClick={() => setDrawer(true)}><Menu size={20} /></button>
-            <img src="/logo-y.svg" alt="" width="22" height="22" />
-            <span className="yrp-top-title">YurRouter</span>
-            <span className="yrp-spacer" />
-            <button type="button" className="yrp-legacy" onClick={() => say("Dashboard lama", "Kembali ke dashboard lama (legacy).")}><ArrowBack size={16} /><span>Dashboard lama</span></button>
-            <button type="button" className="yrp-icon-btn" aria-label="Notifikasi" onClick={() => say("Notifikasi", "Kabar kejadian penting, mis. ringkasan tes semua model atau kuota hampir habis.")}><Notifications size={19} /></button>
-            <button type="button" className="yrp-icon-btn" aria-label={dark ? "Mode terang" : "Mode gelap"} onClick={() => { setDark(!dark); say(dark ? "Mode terang" : "Mode gelap", "Tema dashboard terang/gelap."); }}>
-              {dark ? <LightMode size={19} /> : <DarkMode size={19} />}
-            </button>
-          </header>
-          <main className="yrp-content" tabIndex={0} aria-label={`Halaman contoh ${page.title}`}>
-            <h2 className="yrp-h1">{page.title}</h2>
-            <p className="yrp-sub">{page.sub}</p>
-            {notice && (
-              <div className={`yrp-notice ${notice.kind}`} role="status">
-                <span>{notice.text}</span>
-                <button type="button" className="yrp-icon-btn" aria-label="Tutup pemberitahuan" onClick={() => setNotice(null)}>×</button>
-              </div>
-            )}
-            <div className="yrp-stats">
-              {pageStats.map(([k, v]) => (
-                <button type="button" key={k} className="yrp-stat" onClick={() => say(k, `Angka contoh untuk “${k}” di halaman ${page.title}. Di dashboard beneran angka ini dari pemakaianmu sendiri.`)}>
-                  <span className="yrp-stat-k">{k}</span><span className="yrp-stat-v">{v}</span>
+
+      <div className={`yrp-shell ${dark ? "dark" : ""} relative flex h-[min(920px,88vh)] min-h-[640px] w-full overflow-hidden rounded-[18px] border border-border bg-bg text-text-main shadow-[var(--shadow-elevated)]`}>
+        <div className="hidden lg:flex shrink-0">{sidebar}</div>
+        {drawer && (
+          <div className="absolute inset-0 z-40 bg-black/20 lg:hidden" onClick={() => setDrawer(false)} aria-hidden="true" />
+        )}
+        <div
+          className={`absolute inset-y-0 left-0 z-50 lg:hidden transition-[transform,visibility] duration-300 ease-in-out ${drawer ? "translate-x-0 visible" : "-translate-x-full invisible"}`}
+          inert={!drawer ? true : undefined} aria-hidden={!drawer}
+        >
+          {sidebar}
+        </div>
+
+        <main className="relative isolate flex min-w-0 flex-1 flex-col h-full">
+          <div className="flex h-1 w-full shrink-0" aria-hidden="true">
+            {["#FFA8C5", "#C4B5FD", "#7ED3A6", "#FFB59E", "#FFD166"].map((c) => (
+              <span key={c} className="h-full flex-1" style={{ backgroundColor: c }} />
+            ))}
+          </div>
+          <div className="landing-grid pointer-events-none absolute inset-0 -z-10" aria-hidden="true" />
+          {header}
+          <div className="flex-1 overflow-y-auto custom-scrollbar p-6 lg:p-10" onClick={() => { setBellOpen(false); setMenuOpen(false); }}>
+            <div className="max-w-7xl mx-auto">{page}</div>
+          </div>
+        </main>
+
+        {notice && (
+          <div className="absolute top-4 right-4 z-[80] w-[min(92vw,380px)]" role="status">
+            <div className={`flex items-start gap-2 rounded-lg border px-3 py-2 shadow-lg backdrop-blur-sm text-sm ${notice.kind === "error"
+              ? "border-red-500/30 bg-red-500/10 text-red-600 dark:text-red-300"
+              : "border-green-500/30 bg-green-500/10 text-green-700 dark:text-green-300"}`}>
+              <Icon name={notice.kind === "error" ? "error" : "check_circle"} size={18} className="shrink-0 mt-0.5" />
+              <p className="min-w-0 flex-1">{notice.text}</p>
+              <button type="button" aria-label="Tutup notifikasi" onClick={() => setNotice(null)} className="shrink-0">
+                <Icon name="close" size={16} />
+              </button>
+            </div>
+          </div>
+        )}
+
+        <Modal isOpen={paletteOpen} onClose={() => setPaletteOpen(false)} title="Command Palette" size="lg">
+          <div className="flex flex-col gap-3">
+            <Input icon="search" placeholder="Cari menu…" aria-label="Cari menu" autoFocus
+              value={query} onChange={(e) => setQuery(e.target.value)} />
+            <div className="max-h-[50vh] overflow-y-auto custom-scrollbar">
+              {ALL_NAV.filter(([, label]) => match(label)).map((item) => (
+                <button key={item[0]} type="button"
+                  onClick={() => { setPaletteOpen(false); pick(item[0], item[1]); }}
+                  className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left hover:bg-surface-2 transition-colors">
+                  <SidebarIcon item={item} active={active === item[0]} />
+                  <span className="text-sm font-medium text-text-main">{item[1]}</span>
                 </button>
               ))}
             </div>
-            {active === "endpoint" && endpointPage}
-            {active === "providers" && providersPage}
-            {active === "combos" && combosPage}
-            {page.sections.map((s) => (
-              <section key={s.h} className="yrp-panel" aria-label={s.h}>
-                <h3>{s.h}</h3>
-                {s.strategies && (
-                  <div className="yrp-strategies" role="radiogroup" aria-label="Strategi combo">
-                    {COMBO_STRATEGIES.map(([value, label, meaning]) => (
-                      <button type="button" key={value} role="radio" aria-checked={strategy === value}
-                        className={`yrp-strategy${strategy === value ? " on" : ""}`}
-                        onClick={() => { setStrategy(value); say(label, meaning); }}>{label}</button>
-                    ))}
-                  </div>
-                )}
-                {s.rows && s.rows.map(([label, meta, meaning]) => (
-                  <button type="button" key={label} className="yrp-row" onClick={() => say(label, meaning)}>
-                    <span className="yrp-row-label">{label}</span>{meta && <span className="yrp-row-meta">{meta}</span>}
-                  </button>
-                ))}
-                {s.toggles && s.toggles.map(([label, def, meaning]) => {
-                  const key = `${active}:${label}`; const on = key in toggles ? toggles[key] : def;
-                  return (
-                    <div key={label} className="yrp-row yrp-toggle-row">
-                      <button type="button" className="yrp-row-label yrp-plain" onClick={() => say(label, meaning)}>{label}</button>
-                      <button type="button" role="switch" aria-checked={on} aria-label={label}
-                        className={`yrp-switch${on ? " on" : ""}`}
-                        onClick={() => { setToggles({ ...toggles, [key]: !on }); say(label, meaning); }}><span /></button>
-                    </div>
-                  );
-                })}
-                {s.table && (
-                  <div className="yrp-table-wrap"><table className="yrp-table">
-                    <thead><tr>{s.table[0].map((c) => <th key={c}>{c}</th>)}</tr></thead>
-                    <tbody>{s.table.slice(1).map((r, i) => (
-                      <tr key={i} onClick={() => say(r[0] === String(i + 1) ? r[1] : r[0], `Baris contoh di “${s.h}”. Klik baris lain untuk pengertian tiap entri.`)}>{r.map((c, j) => <td key={j}>{c}</td>)}</tr>
-                    ))}</tbody>
-                  </table></div>
-                )}
-                {s.bars && <div className="yrp-bars" aria-hidden="true">{s.bars.map((v, i) => <span key={i} style={{ height: `${v}%` }} />)}</div>}
-                {s.code && <pre className="yrp-code">{s.code}</pre>}
-                {s.chat && (
-                  <div className="yrp-chat">
-                    <label className="yrp-chat-model">Model/combo contoh{" "}
-                      <select value={chatModel} onChange={(e) => setChatModel(e.target.value)} aria-label="Model atau combo contoh">
-                        {store.combos.map((c) => <option key={c.id} value={c.name}>{c.name} (combo)</option>)}
-                        {modelsAvail.map((m) => <option key={m} value={m}>{m}</option>)}
-                      </select>
-                    </label>
-                    {chatMsgs.map(([who, text], i) => <p key={i} className={who === "kamu" ? "me" : "ai"}><strong>{who}:</strong> {text}</p>)}
-                    <div className="yrp-chat-in">
-                      <input value={chatInput} onChange={(e) => setChatInput(e.target.value)} placeholder="Tulis pesan contoh…"
-                        aria-label="Pesan contoh" onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.nextSibling.click(); }} />
-                      <button type="button" onClick={() => {
-                        if (!chatInput.trim()) return;
-                        setChatMsgs([...chatMsgs, ["kamu", chatInput.trim()], [chatModel, `Ini balasan contoh dari “${chatModel}” di preview — tidak ada model yang dipanggil.`]]);
-                        setStore({ ...store, chatCount: store.chatCount + 1 });
-                        setChatInput(""); say("Chat", MENU_MEANING.chat);
-                      }}>Kirim</button>
-                    </div>
-                  </div>
-                )}
-              </section>
+          </div>
+        </Modal>
+
+        <Modal isOpen={langOpen} onClose={() => setLangOpen(false)} title="Language" size="sm">
+          <div className="flex flex-col gap-1">
+            {[["🇮🇩", "Bahasa Indonesia"], ["🇬🇧", "English"]].map(([flag, label]) => (
+              <button key={label} type="button"
+                onClick={() => { setLangOpen(false); say("Bahasa", `Bahasa tampilan: ${label}. Preview docs mengikuti bahasa dashboard Indonesia.`); }}
+                className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-left hover:bg-surface-2 transition-colors">
+                <span className="text-xl">{flag}</span>
+                <span className="text-sm font-medium text-text-main">{label}</span>
+              </button>
             ))}
-          </main>
-        </div>
-        {showCreateKey && (
-          <div className="yrp-backdrop" role="presentation" onClick={(e) => e.target === e.currentTarget && setShowCreateKey(false)}>
-            <form className="yrp-dialog" aria-label="Buat API Key" onSubmit={submitCreateKey}>
-              <h2>Buat API Key</h2>
-              <label className="yrp-field-label" htmlFor="yrp-new-key-name">Nama key</label>
-              <input id="yrp-new-key-name" className="yrp-field-input" type="text" placeholder="mis. Key Produksi"
-                value={newKeyName} onChange={(e) => setNewKeyName(e.target.value)} autoFocus />
-              {createKeyError && <p className="yrp-dialog-error" role="alert">{createKeyError}</p>}
-              <p className="yrp-dialog-note">Di preview ini key yang dibuat palsu berlabel contoh dan hanya hidup di halaman ini.</p>
-              <div className="yrp-dialog-actions">
-                <button type="button" className="yrp-ghost-btn" onClick={() => setShowCreateKey(false)}>Batal</button>
-                <button type="submit" className="yrp-primary-btn" disabled={!newKeyName.trim()}>Buat key</button>
-              </div>
-            </form>
           </div>
-        )}
-        {createdKey && (
-          <div className="yrp-backdrop" role="presentation" onClick={(e) => e.target === e.currentTarget && setCreatedKey(null)}>
-            <div className="yrp-dialog" role="dialog" aria-modal="true" aria-label="API Key Dibuat">
-              <h2>API Key Dibuat</h2>
-              <p className="yrp-dialog-desc">
-                Key "{createdKey.name}" sudah aktif (contoh). Simpan di tempat aman — kamu bisa
-                melihat atau menyalinnya lagi nanti dari daftar API Keys. Key ini palsu dan
-                tidak bisa dipakai ke router/provider mana pun.
-              </p>
-              <div className="yrp-created-row">
-                <code>{createdKey.value}</code>
-                <button type="button" className="yrp-small-btn" onClick={() => copyText(createdKey.value, "created")}>
-                  {copiedId === "created" ? <Check size={14} /> : <Copy size={14} />} {copiedId === "created" ? "Tersalin" : "Salin"}
-                </button>
-              </div>
-              <div className="yrp-dialog-actions">
-                <button type="button" className="yrp-primary-btn" autoFocus onClick={() => setCreatedKey(null)}>Selesai</button>
-              </div>
+        </Modal>
+
+        <Modal isOpen={showCreateKey} onClose={() => setShowCreateKey(false)} title="Buat API Key" size="md"
+          footer={<>
+            <Button variant="ghost" onClick={() => setShowCreateKey(false)}>Batal</Button>
+            <Button onClick={() => {
+              const result = createKey(store, newKeyName);
+              if (result.error) { setCreateKeyError(result.error); return; }
+              setStore(result.state); setCreatedKey(result.key);
+              setShowCreateKey(false); setNewKeyName(""); setCreateKeyError("");
+              say("Key dibuat", "Nilai key contoh hanya ditampilkan sekali di modal berikutnya.");
+            }}>Buat</Button>
+          </>}>
+          <Input id="new-key-name" label="Nama key" value={newKeyName} placeholder="mis. key-laptop"
+            error={createKeyError || undefined}
+            onChange={(e) => { setNewKeyName(e.target.value); setCreateKeyError(""); }}
+            hint="Nama bebas untuk mengenali key ini nanti." />
+        </Modal>
+
+        <Modal isOpen={!!createdKey} onClose={() => setCreatedKey(null)} title="API Key Dibuat" size="md"
+          footer={<Button onClick={() => setCreatedKey(null)}>Selesai</Button>}>
+          <div className="flex flex-col gap-4">
+            <div className="rounded-[10px] border border-yellow-500/30 bg-yellow-500/10 p-3 text-sm text-yellow-700 dark:text-yellow-300">
+              Simpan key ini sekarang. Nilai lengkapnya hanya ditampilkan sekali. (Ini key contoh fake — tidak bisa dipakai.)
+            </div>
+            <div className="flex items-center gap-2">
+              <code className="min-w-0 flex-1 truncate rounded-[10px] bg-surface-2 px-3 py-2.5 font-mono text-sm text-text-main">{createdKey?.value}</code>
+              <button type="button" title="Copy to clipboard" aria-label="Copy to clipboard"
+                onClick={() => createdKey && copyText(createdKey.value, "created-key")}
+                className="p-2 hover:bg-black/5 dark:hover:bg-white/5 rounded text-text-muted hover:text-primary transition-colors shrink-0">
+                <Icon name={copiedId === "created-key" ? "check" : "content_copy"} size={18} />
+              </button>
             </div>
           </div>
-        )}
-        {confirm && (
-          <div className="yrp-backdrop" role="presentation" onClick={(e) => e.target === e.currentTarget && setConfirm(null)}>
-            <div className="yrp-dialog" role="alertdialog" aria-modal="true" aria-label={confirm.title}>
-              <h2>{confirm.title}</h2>
-              <p className="yrp-dialog-desc yrp-preline">{confirm.message}</p>
-              <div className="yrp-dialog-actions">
-                <button type="button" className="yrp-ghost-btn" autoFocus onClick={() => setConfirm(null)}>Batal</button>
-                <button type="button" className={confirm.danger ? "yrp-danger-btn" : "yrp-primary-btn"}
-                  onClick={() => { confirm.run(); setConfirm(null); }}>{confirm.confirmLabel}</button>
+        </Modal>
+
+        <Modal isOpen={!!testResults} onClose={() => setTestResults(null)} title="Hasil Tes" size="lg"
+          footer={<Button onClick={() => setTestResults(null)}>Tutup</Button>}>
+          <p className="mb-3 text-sm text-text-muted">Hasil simulasi preview — tidak ada request ke provider.</p>
+          <div className="flex max-h-[50vh] flex-col divide-y divide-border-subtle overflow-y-auto custom-scrollbar">
+            {(testResults || []).map(([m]) => (
+              <div key={m} className="flex items-center gap-3 py-2.5">
+                <Icon name="check_circle" size={20} className="text-green-500 shrink-0" />
+                <code className="min-w-0 flex-1 truncate font-mono text-sm text-text-main">{m}</code>
+                <Badge variant="success">OK</Badge>
               </div>
-            </div>
+            ))}
           </div>
-        )}
+        </Modal>
+
+        <ComboModal />
+        <ConfirmModal confirm={confirm} onClose={() => setConfirm(null)} />
       </div>
+
       <div className="yrp-explain" aria-live="polite">
         <p className="yrp-explain-k">Pengertian</p>
         <h3>{explain.title}</h3>

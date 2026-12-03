@@ -14,7 +14,7 @@ export default function DocsHeader({ lang = DEFAULT_LANG }) {
 
   return (
     <>
-      <header className="sticky top-0 z-50 w-full border-b bg-white/80 backdrop-blur-sm border-gray-200">
+      <header className="sticky top-0 z-50 w-full border-b border-[#E9E2D8] bg-white/85 backdrop-blur-xl shadow-[0_1px_2px_rgba(60,50,45,.04)]">
         {/* YurRouter 5-color brand strip */}
         <div className="flex h-1 w-full" aria-hidden="true">
           <div className="flex-1 bg-[#FFA8C5]" />
@@ -23,19 +23,19 @@ export default function DocsHeader({ lang = DEFAULT_LANG }) {
           <div className="flex-1 bg-[#FFB59E]" />
           <div className="flex-1 bg-[#FFD166]" />
         </div>
-        <div className=" mx-auto px-4 h-16 flex items-center justify-between">
+        <div className="mx-auto flex h-16 max-w-[1600px] items-center justify-between gap-2 px-3 sm:px-5">
           {/* Mobile menu button */}
           <button
             onClick={() => setMobileMenuOpen(true)}
-            className="lg:hidden p-2 rounded-lg hover:bg-gray-100 transition-colors"
+            className="lg:hidden p-2 rounded-[10px] hover:bg-[#F4F4F5] transition-colors"
             aria-label="Open menu"
           >
             <Menu className="w-6 h-6 text-gray-600" />
           </button>
 
           {/* Logo */}
-          <Link href={`/${lang}`} className="flex items-center gap-2 font-bold text-xl sm:text-2xl whitespace-nowrap text-black hover:opacity-80 transition-opacity">
-            <YLogo className="h-7 w-7 shrink-0" />
+          <Link href={`/${lang}`} className="flex items-center gap-2.5 font-bold text-lg sm:text-xl tracking-tight whitespace-nowrap text-[#172033] hover:opacity-80 transition-opacity">
+            <span className="flex size-9 shrink-0 items-center justify-center rounded-[10px] bg-[#2F6BFF] shadow-[0_2px_12px_-2px_rgba(47,107,255,.35)]"><img src={`${process.env.NEXT_PUBLIC_BASE_PATH || ""}/logo-y-white.svg`} alt="" className="size-6" /></span>
             <span>{DOCS_CONFIG.logo} <span className="text-[#2F6BFF]">Docs</span></span>
           </Link>
 
@@ -48,7 +48,7 @@ export default function DocsHeader({ lang = DEFAULT_LANG }) {
               href={DOCS_CONFIG.appUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="flex items-center gap-2 px-3 sm:px-4 py-2 bg-[#2F6BFF] text-white rounded-lg font-medium hover:bg-[#2456D6] transition-colors text-sm"
+              className="flex items-center gap-2 px-3 sm:px-4 py-2 bg-[#2F6BFF] text-white rounded-[10px] font-semibold shadow-sm hover:bg-[#2457D6] active:scale-[.97] transition text-sm"
             >
               <span className="hidden sm:inline">{t(lang, "goToApp")}</span>
               <ExternalLink className="w-4 h-4" />
@@ -66,8 +66,8 @@ export default function DocsHeader({ lang = DEFAULT_LANG }) {
           />
           
           <div className="mobile-menu-drawer lg:hidden">
-            <div className="flex items-center justify-between p-4 border-b border-gray-200">
-              <span className="font-bold text-lg text-black flex items-center gap-2">
+            <div className="flex items-center justify-between p-4 border-b border-[#F1EAE0]">
+              <span className="font-bold text-lg text-[#172033] flex items-center gap-2">
                 <YLogo className="h-5 w-5 shrink-0" />
                 <span>{DOCS_CONFIG.logo} <span className="text-[#2F6BFF]">Docs</span></span>
               </span>

@@ -1,6 +1,6 @@
-## YurRouter 1.6.0
+## YurRouter 1.6.1
 
-Current version **1.6.0**: PXPIPE active with boot auto-install, a **Restart router** button in Settings, and an automatic CLI update prompt (skip stays on). The v2 (Svelte) dashboard now covers all main menus.
+Current version **1.6.1**: the docs preview is now a legacy-dashboard clone (dark, real Material Symbols) and the docs design was polished. Previously **1.6.0**: PXPIPE active with boot auto-install, a **Restart router** button in Settings, and an automatic CLI update prompt (skip stays on). The v2 (Svelte) dashboard now covers all main menus.
 
 These docs have two layers:
 

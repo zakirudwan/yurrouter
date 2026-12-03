@@ -76,7 +76,7 @@ export default function DocsSidebar({ isMobile = false, onClose, lang = DEFAULT_
   };
 
   return (
-    <aside className={`${isMobile ? 'w-full' : 'w-64'} border-r bg-white border-gray-200 ${isMobile ? 'h-full' : 'h-[calc(100vh-4rem)] sticky top-16'} overflow-y-auto`}>
+    <aside className={`${isMobile ? 'w-full' : 'w-72'} border-r border-[#E9E2D8] bg-[#FFFCF7] ${isMobile ? 'h-full' : 'h-[calc(100vh-4.25rem)] sticky top-[4.25rem]'} overflow-y-auto`}>
       <nav className="p-4 space-y-6">
         {navigation.map((section, sectionIndex) => {
           const SectionIcon = SECTION_ICONS[section.key] || BookOpen;
@@ -85,7 +85,7 @@ export default function DocsSidebar({ isMobile = false, onClose, lang = DEFAULT_
             <div key={section.key}>
               <button
                 onClick={() => toggleSection(sectionIndex)}
-                className="flex items-center justify-between w-full text-sm font-semibold text-gray-900 mb-2 hover:text-[#2F6BFF] transition-colors"
+                className="flex items-center justify-between w-full px-2 text-xs font-bold uppercase tracking-wider text-[#8A93A3] mb-2 hover:text-[#2457D6] transition-colors"
               >
                 <span className="flex items-center gap-2">
                   <SectionIcon className="w-4 h-4" />
@@ -108,10 +108,10 @@ export default function DocsSidebar({ isMobile = false, onClose, lang = DEFAULT_
                         <Link
                           href={buildHref(item.slug)}
                           onClick={handleLinkClick}
-                          className={`flex items-center gap-2 px-3 py-2 text-sm rounded-lg transition-colors ${
+                          className={`flex items-center gap-2.5 px-3 py-2 text-sm rounded-[10px] transition-colors ${
                             isActive(item.slug)
-                              ? "bg-[#2F6BFF]/10 text-[#2F6BFF] font-medium"
-                              : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"
+                              ? "bg-[#EFF4FF] text-[#2457D6] font-semibold shadow-[inset_0_0_0_1px_#DCE6FF]"
+                              : "text-[#5B6472] hover:bg-white hover:text-[#172033]"
                           }`}
                         >
                           <ItemIcon className="w-4 h-4" />

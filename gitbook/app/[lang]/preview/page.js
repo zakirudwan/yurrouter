@@ -15,7 +15,7 @@ export default async function PreviewPage({ params }) {
   const { lang } = await params;
   if (!isValidLang(lang)) notFound();
   return (
-    <div className="min-h-screen flex flex-col bg-[#FCFBF9]">
+    <div className="min-h-screen flex flex-col bg-[#FDFAF6]">
       <DocsHeader lang={lang} />
       <main className="flex-1">
         <DashboardPreview lang={lang} />
