@@ -313,3 +313,32 @@ describe("dashboard guard helpers", () => {
     expect(__test__.extractApiKey(apiRequest)).toBe("header-key");
   });
 });
+
+describe("dashboard guard restart route (ALWAYS_PROTECTED)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    process.env.YURROUTER_PEER_TOKEN = PEER_TOKEN;
+    mocks.validateApiKey.mockResolvedValue(false);
+    mocks.getConsistentMachineId.mockResolvedValue("cli-token");
+    mocks.verifyDashboardAuthToken.mockResolvedValue(false);
+    mocks.getDashboardAuthSession.mockResolvedValue(null);
+  });
+
+  it("rejects restart without auth even when requireLogin=false", async () => {
+    mocks.getSettings.mockResolvedValue({ requireLogin: false });
+    const response = await proxy(localRequest("/api/version/restart", {
+      host: "localhost:20129",
+      origin: "http://localhost:20129",
+    }));
+    expect(response.status).toBe(401);
+  });
+
+  it("allows restart with valid CLI token", async () => {
+    mocks.getSettings.mockResolvedValue({ requireLogin: true });
+    const response = await proxy(request("/api/version/restart", {
+      host: "router.example.com",
+      "x-9r-cli-token": "cli-token",
+    }));
+    expect(response).toBe(mocks.nextResponse);
+  });
+});

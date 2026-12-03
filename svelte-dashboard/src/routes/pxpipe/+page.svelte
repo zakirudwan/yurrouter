@@ -119,6 +119,7 @@
       stats = statsData;
       logs = logsData;
       enabled = statusData?.enabled === true;
+      autoInstall = statusData?.autoInstall !== false;
       if (typeof statusData?.minChars === "number") minChars = statusData.minChars;
       health = await req("/api/pxpipe/health", { method: "POST" }).catch((e) => ({
         healthy: false,
@@ -165,10 +166,20 @@
     }
   }
 
-  function toggleEnabled() {
+  async function toggleEnabled() {
     const next = !enabled;
     enabled = next;
-    patchSetting({ pxpipeEnabled: next }, () => (enabled = !next));
+    await patchSetting({ pxpipeEnabled: next }, () => (enabled = !next));
+    // Menyalakan = aktifkan beneran (start memasang bila auto-install +
+    // memuat modul); mematikan = stop + nonaktifkan pipeline.
+    await action(next ? "start" : "stop");
+  }
+
+  let autoInstall = $state(true);
+  function toggleAutoInstall() {
+    const next = !autoInstall;
+    autoInstall = next;
+    patchSetting({ pxpipeAutoInstall: next }, () => (autoInstall = !next));
   }
 
   function saveMinChars() {
@@ -277,8 +288,12 @@
       </span>
     </div>
     <p class="yr-panel-desc">
-      Berjalan in-process — tanpa server tambahan. Paket npm <code>pxpipe-proxy</code> dipasang ke
-      direktori data YurRouter; pemasangan bisa makan beberapa menit.
+      Berjalan in-process — tanpa server tambahan. Aktif secara default: paket npm
+      <code>pxpipe-proxy</code> dipasang otomatis ke direktori data YurRouter saat boot (bila
+      auto-install menyala) dan hanya prompt format Claude yang besar yang dikompresi; sisanya
+      fail-open apa adanya. Pemasangan pertama bisa makan beberapa menit.
+      {#if status?.installing}Sedang memasang…{/if}
+      {#if status?.boot?.phase === "error"}Percobaan terakhir gagal: {status.boot.error}{/if}
     </p>
 
     {#if health?.checks?.length}
@@ -308,8 +323,26 @@
         role="switch"
         aria-checked={enabled}
         aria-label="Aktifkan PXPIPE di pipeline"
-        disabled={!status?.installed}
+        disabled={!!actionBusy}
         onclick={toggleEnabled}
+      ></button>
+    </div>
+
+    <div class="yr-toggle-row">
+      <div class="yr-toggle-text">
+        <div class="yr-toggle-title">Pasang otomatis saat boot</div>
+        <div class="yr-toggle-desc">
+          Bila paket belum terpasang, YurRouter memasangnya sendiri saat server menyala (dan
+          memuat modulnya) selama pipeline aktif. Matikan bila ingin memasang manual saja.
+        </div>
+      </div>
+      <button
+        type="button"
+        class="yr-switch"
+        role="switch"
+        aria-checked={autoInstall}
+        aria-label="Pasang PXPIPE otomatis saat boot"
+        onclick={toggleAutoInstall}
       ></button>
     </div>
 

@@ -5,7 +5,8 @@
   // TOTP, backup terenkripsi, observability, keluar/matikan server.
   // API sama persis: GET/PATCH /api/settings, POST /api/yur/webhooks/test,
   // GET/POST /api/yur/security, /api/auth/mfa/*, /api/yur/backup/*,
-  // POST /api/auth/logout, POST /api/version/shutdown.
+  // POST /api/auth/logout, POST /api/version/shutdown,
+  // POST /api/version/restart.
   // SSO OIDC/SAML, target alert multi-target + scanner, dan
   // ekspor/impor database plaintext ada di ProfileSsoAlertDb (port
   // legacy); bahasa (cookie locale + POST /api/locale, sistem yang
@@ -75,6 +76,8 @@
   let confirmLogout = $state(false);
   let confirmShutdown = $state(false);
   let shuttingDown = $state(false);
+  let confirmRestart = $state(false);
+  let restarting = $state(false);
 
   // ─── Bahasa (port LanguageSwitcher + i18n/config legacy) ───────────
   // Sistem yang sama: cookie "locale" (en/id), POST /api/locale
@@ -480,6 +483,52 @@
     shuttingDown = false;
     confirmShutdown = false;
     notice = "Perintah matikan server terkirim. Dashboard akan berhenti merespons.";
+  }
+
+  async function doRestart() {
+    confirmRestart = false;
+    restarting = true;
+    error = "";
+    notice = "Server sedang restart… halaman dimuat ulang otomatis begitu server menjawab lagi.";
+    try {
+      const res = await fetch("/api/version/restart", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ confirm: true }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => null);
+        throw new Error(data?.message || "Restart ditolak server.");
+      }
+    } catch (e) {
+      // Fetch gagal tanpa pesan server = server sudah mati di tengah
+      // request (restart jalan); penolakan server membawa message.
+      if (e?.message && e.message !== "Failed to fetch") {
+        restarting = false;
+        notice = "";
+        error = e.message;
+        return;
+      }
+    }
+    // Tunggu proses lama mati, lalu poll health maks ~90 dtk.
+    await new Promise((r) => setTimeout(r, 2500));
+    const deadline = Date.now() + 90000;
+    while (Date.now() < deadline) {
+      try {
+        const res = await fetch("/api/health", { cache: "no-store" });
+        if (res.ok) {
+          location.reload();
+          return;
+        }
+      } catch {
+        // server masih mati, lanjut poll
+      }
+      await new Promise((r) => setTimeout(r, 1500));
+    }
+    restarting = false;
+    notice = "";
+    error =
+      "Server belum menjawab setelah 90 detik. Bila YurRouter dijalankan tanpa supervisor, jalankan lagi dari terminal, lalu muat ulang halaman ini.";
   }
 
   onMount(load);
@@ -1180,6 +1229,12 @@
     <div class="yr-form-actions">
       <a class="yr-btn ghost yr-transition" href="/dashboard/profile">Buka pengaturan lanjutan</a>
       <button
+        type="button" class="yr-btn ghost yr-transition" disabled={busy !== "" || restarting}
+        onclick={() => (confirmRestart = true)}
+      >
+        {restarting ? "Restarting…" : "Restart server"}
+      </button>
+      <button
         type="button" class="yr-btn danger-ghost yr-transition" disabled={busy !== ""}
         onclick={() => (confirmShutdown = true)}
       >
@@ -1204,6 +1259,17 @@
   busy={busy === "logout"}
   onConfirm={doLogout}
   onCancel={() => (confirmLogout = false)}
+/>
+
+<ConfirmDialog
+  open={confirmRestart}
+  title="Restart server YurRouter?"
+  message="Koneksi yang sedang berjalan terputus dan dashboard tidak merespons sesaat sampai server hidup lagi."
+  confirmLabel="Restart server"
+  danger
+  busy={restarting}
+  onConfirm={doRestart}
+  onCancel={() => (confirmRestart = false)}
 />
 
 <ConfirmDialog

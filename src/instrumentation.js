@@ -33,6 +33,13 @@ export async function register() {
     const { startScanScheduler } = await import("@/lib/yur/scanSchedule.js");
     try { startScanScheduler(); } catch (err) { console.log("[yur-scan-schedule] boot start failed:", err?.message || err); }
 
+    // PXPIPE: pasang (bila pxpipeAutoInstall) + muat modul transform saat
+    // boot supaya pipeline langsung aktif tanpa klik Start manual.
+    // Fire-and-forget + fail-open — npm install bisa makan menit dan tidak
+    // boleh menahan server; request tetap jalan tanpa kompresi sampai siap.
+    const { startPxpipeOnBoot } = await import("@/lib/pxpipe/boot.js");
+    startPxpipeOnBoot().catch((err) => console.log("[pxpipe] boot failed:", err?.message || err));
+
     // Enkripsi kredensial (YurRouter Fase 9): migrasi malas — enkripsi ulang
     // koneksi yang masih plaintext di bawah master secret data dir.
     // Fail-open + fire-and-forget: migrasi tidak pernah memblokir request.

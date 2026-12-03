@@ -31,6 +31,9 @@ export default function ProfilePage() {
   const [langOpen, setLangOpen] = useState(false);
   const [shutdownOpen, setShutdownOpen] = useState(false);
   const [isShuttingDown, setIsShuttingDown] = useState(false);
+  const [restartOpen, setRestartOpen] = useState(false);
+  const [restartStatus, setRestartStatus] = useState(""); // "" | "restarting" | "timeout" | "error"
+  const [restartMessage, setRestartMessage] = useState("");
   const [settings, setSettings] = useState({ fallbackStrategy: "fill-first" });
   const [loading, setLoading] = useState(true);
   const [passwords, setPasswords] = useState({ current: "", new: "", confirm: "" });
@@ -880,6 +883,46 @@ export default function ProfilePage() {
     }
     setIsShuttingDown(false);
     setShutdownOpen(false);
+  };
+
+  const handleRestart = async () => {
+    setRestartOpen(false);
+    setRestartStatus("restarting");
+    try {
+      const res = await fetch("/api/version/restart", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ confirm: true }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.message || "Restart ditolak server");
+      }
+    } catch (e) {
+      // Fetch gagal bisa berarti server sudah mati di tengah request
+      // (restart jalan) atau request ditolak; bedakan lewat pesan:
+      // penolakan server membawa message, kegagalan jaringan tidak.
+      if (e?.message && e.message !== "Failed to fetch") {
+        setRestartStatus("error");
+        setRestartMessage(e.message);
+        return;
+      }
+    }
+    // Tunggu proses lama mati, lalu poll health sampai server baru
+    // menjawab (maks ~90 dtk); berhasil -> muat ulang halaman.
+    await new Promise((r) => setTimeout(r, 2500));
+    const deadline = Date.now() + 90000;
+    while (Date.now() < deadline) {
+      try {
+        const res = await fetch("/api/health", { cache: "no-store" });
+        if (res.ok) {
+          window.location.reload();
+          return;
+        }
+      } catch { /* server masih mati, lanjut poll */ }
+      await new Promise((r) => setTimeout(r, 1500));
+    }
+    setRestartStatus("timeout");
   };
 
   const handleLogout = async () => {
@@ -1888,7 +1931,30 @@ export default function ProfilePage() {
         </Card>
 
         {/* Account actions */}
+        {restartStatus === "restarting" && (
+          <p className="text-xs sm:text-sm text-text-muted" role="status">
+            Server sedang restart… halaman dimuat ulang otomatis begitu server menjawab lagi.
+          </p>
+        )}
+        {restartStatus === "timeout" && (
+          <p className="text-xs sm:text-sm text-red-500" role="alert">
+            Server belum menjawab setelah 90 detik. Bila YurRouter dijalankan tanpa
+            supervisor, jalankan lagi dari terminal, lalu muat ulang halaman ini.
+          </p>
+        )}
+        {restartStatus === "error" && restartMessage && (
+          <p className="text-xs sm:text-sm text-red-500" role="alert">{restartMessage}</p>
+        )}
         <div className="flex flex-col sm:flex-row gap-2">
+          <Button
+            variant="outline"
+            fullWidth
+            icon="restart_alt"
+            onClick={() => setRestartOpen(true)}
+            disabled={restartStatus === "restarting"}
+          >
+            Restart
+          </Button>
           <Button
             variant="outline"
             fullWidth
@@ -1922,6 +1988,17 @@ export default function ProfilePage() {
           setLangOpen(false);
           setLocale(next);
         }}
+      />
+      <ConfirmModal
+        isOpen={restartOpen}
+        onClose={() => setRestartOpen(false)}
+        onConfirm={handleRestart}
+        title="Restart Server"
+        message="Restart server YurRouter? Koneksi yang sedang berjalan terputus dan dashboard tidak merespons sesaat sampai server hidup lagi."
+        confirmText="Restart"
+        cancelText="Cancel"
+        variant="danger"
+        loading={restartStatus === "restarting"}
       />
       <ConfirmModal
         isOpen={shutdownOpen}

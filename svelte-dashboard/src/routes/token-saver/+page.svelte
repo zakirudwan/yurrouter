@@ -1,8 +1,8 @@
 <script>
   // Token Saver v2 — API yang sama dengan TokenSaverClient legacy:
   // GET/PATCH /api/settings, /api/headroom/status|extras|start|stop|restart.
-  // Bagian PXPIPE di legacy disembunyikan (false &&) — di v2 pengelolaannya
-  // ada di /v2/pxpipe/, halaman ini hanya menaut ke sana.
+  // Pengelolaan PXPIPE di v2 ada di /v2/pxpipe/ (toggle pipeline +
+  // auto-install + aksi install/start/stop), halaman ini hanya menaut ke sana.
   // Level Caveman wenyan hanya untuk locale zh di legacy; UI v2 berbahasa
   // Indonesia jadi level itu disembunyikan (dan direset ke ultra bila
   // tersimpan, sama seperti legacy di locale non-zh).
@@ -731,8 +731,9 @@
       <a class="yr-btn ghost small yr-transition" href="/v2/pxpipe/">Buka dashboard PXPIPE</a>
     </div>
     <p class="yr-panel-desc">
-      Mengubah konteks teks besar menjadi gambar teroptimasi sebelum dikirim ke LLM. Status,
-      penghematan, dan pengelolaannya ada di halaman PXPIPE.
+      Mengubah konteks teks besar menjadi gambar teroptimasi sebelum dikirim ke LLM. Aktif secara
+      default dan terpasang otomatis saat boot; status, penghematan, dan pengelolaannya ada di
+      halaman PXPIPE.
     </p>
   </section>
 {/if}

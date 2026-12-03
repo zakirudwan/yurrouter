@@ -29,6 +29,13 @@ those licenses require.
    Copyright (c) 2026 Muhammad Dian (yanstd888) — 9RouterX and all modifications
    License: MIT — see LICENSE-9ROUTERX in this repository.
 
+4. PXPIPE (runtime dependency, not bundled)
+   The optional prompt-compression feature loads the npm package
+   pxpipe-proxy (https://github.com/teamchong/pxpipe), MIT licensed.
+   It is not vendored or redistributed with YurRouter: on first use it is
+   installed by npm into the user's own data directory, where its license
+   file ships with the package.
+
 YurRouter's own additions (smart/colorful routing, Token Rotate,
 masking scan, free pool, and other YurRouter-specific features) are
 distributed under the same MIT terms as the upstream foundation in

@@ -42,12 +42,20 @@ export function unloadPxpipe() {
 
 // Transform function for the request pipeline; null when unavailable (fail-open).
 // autoLoad controls whether a cold cache triggers a load (first request warms it).
+// A failed load (missing/corrupt install) is not retried on every request —
+// boot/self-heal (boot.js) owns recovery, this just stops import spam.
+let lastLoadFailureAt = 0;
+const LOAD_FAILURE_COOLDOWN_MS = 60 * 1000;
+
 export async function getTransform({ autoLoad = true } = {}) {
   try {
     if (!cached && !autoLoad) return null;
+    if (!cached && lastLoadFailureAt && Date.now() - lastLoadFailureAt < LOAD_FAILURE_COOLDOWN_MS) return null;
     const { module: mod } = await loadPxpipe();
+    lastLoadFailureAt = 0;
     return mod.transformAnthropicMessages;
   } catch {
+    lastLoadFailureAt = Date.now();
     return null;
   }
 }

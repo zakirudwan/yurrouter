@@ -14,6 +14,7 @@ import { getModelInfo, getComboModels, getComboExpansion } from "../services/mod
 import { handleChatCore } from "open-sse/handlers/chatCore.js";
 import { DEFAULT_HEADROOM_URL } from "@/lib/headroom/detect";
 import { getTransform as getPxpipeTransform } from "@/lib/pxpipe/loader.js";
+import { ensurePxpipeReady } from "@/lib/pxpipe/boot.js";
 import { appendPxpipeEvent } from "@/lib/pxpipe/events.js";
 import { errorResponse, unavailableResponse } from "open-sse/utils/error.js";
 import { upstreamResponseHeaders } from "open-sse/utils/upstreamHeaders.js";
@@ -927,6 +928,14 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
 
     // Use shared chatCore
     const chatSettings = await getSettings();
+    // PXPIPE self-heal: pipeline aktif tapi modul belum siap (install boot
+    // gagal / baru dinyalakan) → picu install+load di latar, request ini
+    // tetap fail-open tanpa kompresi. ensurePxpipeReady punya singleton +
+    // cooldown kegagalan, jadi aman dipanggil per request.
+    const pxpipeTransform = chatSettings.pxpipeEnabled ? await getPxpipeTransform() : null;
+    if (chatSettings.pxpipeEnabled && !pxpipeTransform) {
+      ensurePxpipeReady(chatSettings).catch(() => {});
+    }
     const providerThinking = (chatSettings.providerThinking || {})[provider] || null;
     // Fase 4: SATU fungsi coba-satu-target (pipelineCtx.tryTarget) —
     // circuit breaker allow/record + RTK lalu Persona membungkus
@@ -961,8 +970,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       pxpipeEnabled: !!chatSettings.pxpipeEnabled,
       pxpipeMinChars: chatSettings.pxpipeMinChars,
       pxpipeTimeoutMs: chatSettings.pxpipeTimeoutMs,
-      // Lazily warms the in-process module on first use; null when not installed (fail-open)
-      pxpipeTransform: chatSettings.pxpipeEnabled ? await getPxpipeTransform() : null,
+      pxpipeTransform,
       onPxpipeEvent: appendPxpipeEvent,
       providerThinking,
       // Per-provider user overrides (custom headers / connect timeout) from settings

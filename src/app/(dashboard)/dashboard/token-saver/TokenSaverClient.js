@@ -48,7 +48,7 @@ export default function TokenSaverClient() {
   const [customPromptEnabled, setCustomPromptEnabled] = useState(false);
   const [customPrompt, setCustomPrompt] = useState("");
   const [reaAllowEnabled, setReaAllowEnabled] = useState(false);
-  const [pxpipeEnabled, setPxpipeEnabled] = useState(false);
+  const [pxpipeEnabled, setPxpipeEnabled] = useState(true); // default aktif; settings tersimpan menimpa saat load
   const [pxpipeMinChars, setPxpipeMinChars] = useState(25000);
   const [pxpipeStatus, setPxpipeStatus] = useState({
     installed: false,
@@ -413,9 +413,13 @@ export default function TokenSaverClient() {
     [refreshPxpipeStatus, runPxpipeHealth]
   );
 
-  const handlePxpipeEnabled = (value) => {
+  const handlePxpipeEnabled = async (value) => {
     setPxpipeEnabled(value);
-    patchSetting({ pxpipeEnabled: value });
+    await patchSetting({ pxpipeEnabled: value });
+    // Menyalakan toggle = aktifkan beneran: start memasang (bila
+    // pxpipeAutoInstall) + memuat modul. Mematikan = stop + nonaktifkan
+    // pipeline supaya request berikutnya tidak memuat ulang diam-diam.
+    await pxpipeAction(value ? "start" : "stop");
   };
 
   const handlePxpipeMinCharsBlur = () => {
@@ -816,8 +820,6 @@ export default function TokenSaverClient() {
             onChange={() => handleReaAllowEnabled(!reaAllowEnabled)}
           />
         </div>
-        {/* PXPIPE hidden from UI — experimental, not exposed to users yet */}
-        {false && (
         <div className="flex items-center justify-between pt-4 mt-4 border-t border-border gap-4 flex-wrap">
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-3 flex-wrap">
@@ -851,17 +853,17 @@ export default function TokenSaverClient() {
             </div>
             <p className="text-sm text-text-muted mt-1">
               Transforms large textual context into optimized images before
-              sending to the LLM. Ideal for huge prompts, tool outputs and long
-              conversations.
+              sending to the LLM. On by default — the pxpipe-proxy package
+              auto-installs on boot and only large Claude-format prompts are
+              compressed (fail-open otherwise).
             </p>
           </div>
           <Toggle
             checked={pxpipeEnabled}
-            disabled={!pxpipeStatus.installed}
+            disabled={pxpipeActionLoading}
             onChange={() => handlePxpipeEnabled(!pxpipeEnabled)}
           />
         </div>
-        )}
       </Card>
 
       <Modal
@@ -986,7 +988,7 @@ export default function TokenSaverClient() {
       </Modal>
 
       <Modal
-        isOpen={false}
+        isOpen={showPxpipeModal}
         title={pxpipeStatus.installed ? "PXPIPE" : "Setup PXPIPE"}
         onClose={() => setShowPxpipeModal(false)}
       >

@@ -615,28 +615,10 @@ async function showInterfaceMenu(latestVersion) {
 
   const subtitle = `🚀 Server: \x1b[32m${serverUrl}\x1b[0m`;
 
-  const menuItems = [];
-
-  if (latestVersion) {
-    menuItems.push({ label: `Update to v${latestVersion} (current: v${pkg.version})`, icon: "⬆" });
-  }
-
-  menuItems.push(
-    { label: "Web UI (Open in Browser)", icon: "🌐" },
-    { label: "Terminal UI (Interactive CLI)", icon: "💻" },
-    { label: "Hide to Tray (Background)", icon: "🔔" },
-    { label: "Exit", icon: "🚪" }
-  );
-
+  const { interfaceMenuItems, resolveInterfaceChoice } = require("./src/cli/commands/update");
+  const menuItems = interfaceMenuItems(latestVersion, pkg.version);
   const selected = await selectMenu(`Choose Interface (v${pkg.version})`, menuItems, 0, subtitle);
-
-  const offset = latestVersion ? 1 : 0;
-
-  if (latestVersion && selected === 0) return "update";
-  if (selected === offset) return "web";
-  if (selected === offset + 1) return "terminal";
-  if (selected === offset + 2) return "hide";
-  return "exit";
+  return resolveInterfaceChoice(menuItems, selected);
 }
 
 const MAX_RESTARTS = 2;
@@ -718,6 +700,7 @@ function startServer(updatePromise) {
 
   // Suppress all errors during shutdown (systray lib throws JSON parse errors)
   let isShuttingDown = false;
+  let isUpdating = false;
   process.on("uncaughtException", (err) => {
     if (isShuttingDown) return;
     console.error("Error:", err.message);
@@ -801,25 +784,60 @@ function startServer(updatePromise) {
   waitServerReady(port).then(async () => {
     bootSpinner.stop();
     // Resolve parallel update check (already running); don't block server start on it.
-    const latestVersion = await latestVersionPromise;
+    let latestVersion = await latestVersionPromise;
     // Start tray icon alongside TUI
     initTrayIcon();
+
+    // Non-TTY (service/pipe/Termux background): never prompt, never exit —
+    // just note the update and keep the router running.
+    const { shouldPromptForUpdate } = require("./src/cli/commands/update");
+    if (!process.stdin.isTTY) {
+      if (latestVersion) console.log(`⬆ Update v${latestVersion} tersedia. Jalankan: yurrouter update`);
+      console.log(`🚀 Server: http://${displayHost}:${port}`);
+      return;
+    }
+    if (!shouldPromptForUpdate({ latestVersion, currentVersion: pkg.version, isTTY: true, trayMode, skipUpdate })) {
+      latestVersion = null;
+    }
 
     try {
       while (true) {
         const choice = await showInterfaceMenu(latestVersion);
 
-        if (choice === "update") {
-          isShuttingDown = true;
+        if (choice === "skip") {
+          // Declining update keeps this session on the current version.
+          latestVersion = null;
+        } else if (choice === "update") {
           const { clearScreen } = require("./src/cli/utils/display");
+          const upd = require("./src/cli/commands/update");
           clearScreen();
-          console.log(`\n⬆  Update v${pkg.version} → v${latestVersion}\n`);
-          console.log(`Run this after exit:\n`);
-          console.log(`   \x1b[33m${INSTALL_CMD_LATEST}\x1b[0m\n`);
+          console.log(`\n⬆  Update v${pkg.version} → v${latestVersion}\nMengunduh...`);
+          let file;
+          try {
+            file = await upd.prepareUpdate(latestVersion);
+          } catch (err) {
+            console.error(`❌ Gagal unduh update: ${err.message}\nRouter tetap jalan di v${pkg.version}.`);
+            latestVersion = null;
+            const { pause } = require("./src/cli/utils/input");
+            await pause("\nPress Enter to go back to menu...");
+            continue;
+          }
+          // Tarball ready: stop server, install, relaunch (new version on
+          // success, current version on failure — router never stays dead).
+          isUpdating = true;
+          isShuttingDown = true;
+          try { if (process.stdin.isTTY) process.stdin.setRawMode(false); } catch {}
           cleanup();
           await killAllAppProcesses(port);
           await killProcessOnPort(port);
-          setTimeout(() => process.exit(0), 200);
+          console.log("Menginstall...");
+          const status = upd.installTarball(file);
+          console.log(status === 0 ? `✅ Update ke v${latestVersion} selesai, restart...` : "❌ Install gagal, restart versi sekarang...");
+          const child = spawn(process.execPath, [__filename, ...upd.relaunchArgs(args)], {
+            stdio: "inherit",
+            env: { ...process.env }
+          });
+          child.on("close", (code) => process.exit(code || 0));
           return;
         } else if (choice === "web") {
           openBrowser(url);
@@ -896,6 +914,7 @@ function startServer(updatePromise) {
     });
 
     server.on("close", (code) => {
+      if (isUpdating) return; // update flow relaunches the launcher itself
       if (isShuttingDown || code === 0) {
         process.exit(code || 0);
         return;

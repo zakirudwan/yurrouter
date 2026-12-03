@@ -86,7 +86,12 @@ const DEFAULT_SETTINGS = {
   alertScannerEnabled: false,
   // REA allow: replace built-in security-policy paragraphs with REA guidance.
   reaAllowEnabled: false,
-  pxpipeEnabled: false,
+  // PXPIPE aktif secara default: fail-open, hanya body format Claude di atas
+  // pxpipeMinChars yang diubah jadi gambar, dan paketnya dipasang otomatis
+  // saat boot (pxpipeAutoInstall). Nilai false yang tersimpan eksplisit
+  // (user mematikan toggle di Token Saver / halaman PXPIPE) tetap dihormati —
+  // default ini hanya berlaku bila kunci belum pernah disimpan.
+  pxpipeEnabled: true,
   pxpipeAutoInstall: true,
   pxpipeMinChars: 25000,
   pxpipeTimeoutMs: 15000,

@@ -93,13 +93,15 @@ export default function PxpipeClient() {
   const w = stats?.windows?.[windowId];
   const statusLabel = !status
     ? "—"
-    : !status.installed
-      ? "Not installed"
-      : health?.healthy
-        ? "Healthy"
-        : status.running
-          ? "Running"
-          : "Stopped";
+    : status.installing
+      ? "Installing…"
+      : !status.installed
+        ? "Not installed"
+        : health?.healthy
+          ? "Healthy"
+          : status.running
+            ? "Running"
+            : "Stopped";
 
   return (
     <div className="space-y-6 p-6">
@@ -123,7 +125,7 @@ export default function PxpipeClient() {
           label="Status"
           value={statusLabel}
           tone={health?.healthy ? "text-success" : status?.installed ? "text-warning" : "text-text-muted"}
-          sub={status?.enabled ? "Enabled in pipeline" : "Disabled in pipeline"}
+          sub={status?.enabled ? (status?.ready ? "Enabled · loaded" : "Enabled in pipeline") : "Disabled in pipeline"}
         />
         <SummaryCard label="Version" value={status?.version ? `v${status.version}` : "—"} sub="pxpipe-proxy" />
         <SummaryCard label="Uptime" value={fmtUptime(status?.uptimeMs)} sub="module loaded" />
@@ -197,7 +199,7 @@ export default function PxpipeClient() {
           </ResponsiveContainer>
         ) : (
           <div className="h-32 flex items-center justify-center text-text-muted text-sm">
-            No savings recorded yet — enable PXPIPE in the Token Saver and route a large Claude-format request.
+            No savings recorded yet — PXPIPE is on by default; route a large Claude-format request (or check the toggle in Token Saver).
           </div>
         )}
       </Card>

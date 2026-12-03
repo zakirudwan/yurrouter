@@ -53,6 +53,59 @@ async function fetchLatestVersion() {
   return version;
 }
 
+// Prompt only on an interactive terminal: non-TTY/tray/--skip-update must
+// never block or kill the router — update is always optional.
+function shouldPromptForUpdate({ latestVersion, currentVersion, isTTY, trayMode = false, skipUpdate = false } = {}) {
+  return Boolean(isTTY && !trayMode && !skipUpdate && isValidVersion(latestVersion)
+    && compareVersions(latestVersion, currentVersion) > 0);
+}
+
+// Menu shaped like 9Router's: update first (Enter selects it), then an
+// explicit skip so declining never stops the router.
+function interfaceMenuItems(latestVersion, currentVersion) {
+  const items = [];
+  if (latestVersion) {
+    items.push({ action: "update", label: `Update to v${latestVersion} (current: v${currentVersion})`, icon: "⬆" });
+    items.push({ action: "skip", label: `Skip update — keep using v${currentVersion}`, icon: "⏭" });
+  }
+  items.push(
+    { action: "web", label: "Web UI (Open in Browser)", icon: "🌐" },
+    { action: "terminal", label: "Terminal UI (Interactive CLI)", icon: "💻" },
+    { action: "hide", label: "Hide to Tray (Background)", icon: "🔔" },
+    { action: "exit", label: "Exit", icon: "🚪" }
+  );
+  return items;
+}
+
+function resolveInterfaceChoice(items, selected) {
+  if (selected < 0) return items.some((i) => i.action === "skip") ? "skip" : "web"; // Esc
+  return items[selected]?.action || "exit";
+}
+
+function relaunchArgs(args = []) {
+  return args.includes("--skip-update") ? [...args] : [...args, "--skip-update"];
+}
+
+// Download while the server is still running; caller stops it only after
+// this succeeds, so a failed download leaves the router untouched.
+async function prepareUpdate(latestVersion, deps = {}) {
+  const get = deps.httpsGet || httpsGet;
+  const write = deps.writeFileSync || fs.writeFileSync;
+  const file = path.join(os.tmpdir(), `yurrouter-${latestVersion}.tgz`);
+  const data = await get(tarballUrl(latestVersion), { timeoutMs: 120000 });
+  if (!data || data.length < 1024) throw new Error("Tarball terlalu kecil, unduhan gagal.");
+  write(file, data);
+  return file;
+}
+
+function installTarball(file, deps = {}) {
+  const spawn = deps.spawnSync || spawnSync;
+  const npm = process.platform === "win32" ? "npm.cmd" : "npm";
+  const result = spawn(npm, ["install", "-g", file], { stdio: "inherit" });
+  try { fs.unlinkSync(file); } catch {}
+  return result.status ?? 1;
+}
+
 async function run(currentVersion) {
   console.log(`Versi sekarang: v${currentVersion}`);
   let latest;
@@ -67,27 +120,23 @@ async function run(currentVersion) {
     return 0;
   }
   console.log(`⬆  Update v${currentVersion} → v${latest}`);
-  const file = path.join(os.tmpdir(), `yurrouter-${latest}.tgz`);
+  let file;
   try {
-    const data = await httpsGet(tarballUrl(latest), { timeoutMs: 120000 });
-    if (data.length < 1024) throw new Error("Tarball terlalu kecil, unduhan gagal.");
-    fs.writeFileSync(file, data);
+    file = await prepareUpdate(latest);
   } catch (err) {
     console.error(`❌ Gagal unduh tarball: ${err.message}`);
     return 1;
   }
   console.log(`Menginstall ${file} ...`);
-  const npm = process.platform === "win32" ? "npm.cmd" : "npm";
-  const result = spawnSync(npm, ["install", "-g", file], { stdio: "inherit" });
-  try { fs.unlinkSync(file); } catch {}
-  if (result.status !== 0) {
+  const status = installTarball(file);
+  if (status !== 0) {
     console.error("❌ Install gagal. Coba manual:");
     console.error(`   curl -LO ${tarballUrl(latest)}`);
     console.error(`   npm install -g yurrouter-${latest}.tgz`);
-    return result.status || 1;
+    return status || 1;
   }
   console.log(`✅ YurRouter v${latest} terinstall. Jalankan: yurrouter`);
   return 0;
 }
 
-module.exports = { run, fetchLatestVersion, compareVersions, tarballUrl, isValidVersion, VERSION_URL };
+module.exports = { run, fetchLatestVersion, compareVersions, tarballUrl, isValidVersion, VERSION_URL, shouldPromptForUpdate, interfaceMenuItems, resolveInterfaceChoice, relaunchArgs, prepareUpdate, installTarball };
