@@ -11,7 +11,7 @@
   [![Downloads](https://img.shields.io/npm/dm/yurrouter.svg)](https://www.npmjs.com/package/yurrouter)
   [![Docker Pulls](https://img.shields.io/docker/pulls/zakirudwan/yurrouter.svg?logo=docker&label=Docker%20pulls)](https://hub.docker.com/r/zakirudwan/yurrouter)
   [![GHCR](https://img.shields.io/badge/GHCR-decolua%2Fyurrouter-blue?logo=github)](https://github.com/zakirudwan/yurrouter/pkgs/container/yurrouter)
-  [![License](https://img.shields.io/npm/l/yurrouter.svg)](https://github.com/zakirudwan/yurrouter/blob/main/LICENSE)
+  [![License](https://img.shields.io/npm/l/yurrouter.svg)](https://github.com/zakirudwan/yurrouter/blob/master/LICENSE)
 
 <a href="https://trendshift.io/repositories/22628" target="_blank"><img src="https://trendshift.io/api/badge/repositories/22628" alt="decolua%2Fyurrouter | Trendshift" style="width: 250px; height: 55px;" width="250" height="55"/></a>
 

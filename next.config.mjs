@@ -70,6 +70,27 @@ const nextConfig = {
     };
     return config;
   },
+  async headers() {
+    return [
+      {
+        // Aset /_next/static ber-hash konten: URL berubah tiap isi berubah,
+        // jadi aman di-cache setahun penuh tanpa revalidasi (immutable).
+        source: "/_next/static/:path*",
+        headers: [
+          { key: "Cache-Control", value: "public, max-age=31536000, immutable" },
+        ],
+      },
+      {
+        // Kebalikannya: sw.js TIDAK ber-hash, harus selalu revalidasi supaya
+        // update service worker cepat kepakai browser.
+        source: "/sw.js",
+        headers: [
+          { key: "Cache-Control", value: "no-cache, must-revalidate" },
+          { key: "Service-Worker-Allowed", value: "/" },
+        ],
+      },
+    ];
+  },
   async rewrites() {
     return [
       {

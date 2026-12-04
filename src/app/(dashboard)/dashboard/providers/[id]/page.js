@@ -1959,7 +1959,7 @@ export default function ProviderDetailPage() {
           </span>
           Auto-fetch upstream models
         </button>
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           <button
             type="button"
             onClick={() => updateModelSyncSetting({ autoSync: modelSyncSettings.autoSync !== true })}
@@ -2371,23 +2371,25 @@ export default function ProviderDetailPage() {
 
       {/* Retry pause */}
       <Card padding="sm">
-        <div className="flex items-center gap-3">
-          <div className="flex size-10 shrink-0 items-center justify-center rounded-full bg-amber-500/15 text-amber-500">
-            <span className="material-symbols-outlined text-[20px]">timer</span>
-          </div>
-          <div className="min-w-0 flex-1">
-            <h2 className="text-sm font-medium">Retry delay</h2>
-            <p className="text-sm text-text-muted">
-              How long a connection rests after a rate-limit error when the provider does not say
-              when to retry. Automatic uses the built-in backoff; a reset time sent by the
-              provider always wins.
-            </p>
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+          <div className="flex min-w-0 items-start gap-3 sm:flex-1 sm:items-center">
+            <div className="flex size-10 shrink-0 items-center justify-center rounded-full bg-amber-500/15 text-amber-500">
+              <span className="material-symbols-outlined text-[20px]">timer</span>
+            </div>
+            <div className="min-w-0 flex-1">
+              <h2 className="text-sm font-medium">Retry delay</h2>
+              <p className="text-sm text-text-muted">
+                How long a connection rests after a rate-limit error when the provider does not say
+                when to retry. Automatic uses the built-in backoff; a reset time sent by the
+                provider always wins.
+              </p>
+            </div>
           </div>
           <CompactSelect
             aria-label="Retry delay"
             value={retryDelaySec}
             onChange={(e) => handleRetryDelayChange(e.target.value)}
-            className="shrink-0 rounded-lg border border-border bg-background px-2 py-2 text-sm focus:border-primary focus:outline-none"
+            className="w-full shrink-0 rounded-lg border border-border bg-background px-2 py-2 text-sm focus:border-primary focus:outline-none sm:w-auto"
           >
             <option value="auto">Automatic</option>
             {[...new Set([15, 30, 60, 120, 300, 600, 1800, 3600, ...(retryDelaySec !== "auto" ? [Number(retryDelaySec)] : [])])]
@@ -2786,7 +2788,7 @@ export default function ProviderDetailPage() {
       {/* Models */}
       <Card>
         <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-center gap-3">
+          <div className="flex w-full flex-col items-start gap-2 sm:w-auto sm:flex-row sm:items-center sm:gap-3">
             <h2 className="text-lg font-semibold">
               {"Available Models"}
             </h2>
@@ -2795,7 +2797,7 @@ export default function ProviderDetailPage() {
                 value={thinkingMode}
                 onChange={(e) => handleThinkingModeChange(e.target.value)}
                 title="Appends (level) suffix to copied model names"
-                className="rounded-md border border-border bg-background px-2 py-1 text-xs focus:border-primary focus:outline-none"
+                className="w-full rounded-md border border-border bg-background px-2 py-1 text-xs focus:border-primary focus:outline-none sm:w-auto"
               >
                 {providerThinkingLevels.map((opt) => (
                   <option key={opt} value={opt}>{`Thinking: ${opt.charAt(0).toUpperCase() + opt.slice(1)}`}</option>

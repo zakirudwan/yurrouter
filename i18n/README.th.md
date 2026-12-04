@@ -15,7 +15,7 @@
   
   [![npm](https://img.shields.io/npm/v/yurrouter.svg)](https://www.npmjs.com/package/yurrouter)
   [![Downloads](https://img.shields.io/npm/dm/yurrouter.svg)](https://www.npmjs.com/package/yurrouter)
-  [![License](https://img.shields.io/npm/l/yurrouter.svg)](https://github.com/zakirudwan/yurrouter/blob/main/LICENSE)
+  [![License](https://img.shields.io/npm/l/yurrouter.svg)](https://github.com/zakirudwan/yurrouter/blob/master/LICENSE)
   
   [🚀 เริ่มต้นใช้งาน](#-quick-start) • [💡 ฟีเจอร์](#-key-features) • [📖 การตั้งค่า](#-setup-guide) • [🌐 เว็บไซต์](https://yurrouter.com)
 </div>

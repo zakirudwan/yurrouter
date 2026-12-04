@@ -130,7 +130,7 @@
 
     {#if !compact}
       <div class="mascot-card">
-        <img src="/mascot.png" alt="Maskot YurRouter" width="40" height="40" />
+        <img src="/mascot.webp" alt="Maskot YurRouter" width="40" height="40" loading="lazy" decoding="async" />
         <div class="mascot-text">
           <p class="mascot-name">YurRouter</p>
           <p class="status">

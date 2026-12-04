@@ -34,7 +34,7 @@ flowchart LR
 
 <table>
 <tr>
-<td width="170"><img src="public/mascot.png" width="150" alt="Maskot YurRouter"></td>
+<td width="170"><img src="public/mascot.webp" width="150" alt="Maskot YurRouter"></td>
 <td>
 <b>Router AI gratis &amp; penghemat token. Self-hosted.</b><br><br>
 Satu endpoint yang kompatibel dengan OpenAI untuk 300+ provider dan 1.800+ model — dengan smart routing, kumpulan model gratis, dan masking scan yang memberi tahu apakah sebuah model benar-benar sesuai klaimnya.
@@ -163,7 +163,7 @@ MIT. Lihat [LICENSE](LICENSE).
 
 <table>
 <tr>
-<td width="170"><img src="public/mascot.png" width="150" alt="YurRouter mascot"></td>
+<td width="170"><img src="public/mascot.webp" width="150" alt="YurRouter mascot"></td>
 <td>
 <b>Free AI router &amp; token saver. Self-hosted.</b><br><br>
 One OpenAI-compatible endpoint for 300+ providers and 1,800+ models — with smart routing, a free-model pool, and a masking scan that tells you whether a model is really what it claims to be.

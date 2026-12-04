@@ -241,9 +241,16 @@ export default function LoginPage() {
       <div className="landing-grid absolute inset-0 pointer-events-none" aria-hidden="true" />
       <div className="relative z-10 w-full max-w-md">
         <div className="text-center mb-8 flex flex-col items-center gap-3">
+          {/* Perf: webp 192px (7,5KB) ganti png 512px (239KB). Hero di atas
+              fold = LCP halaman login, jadi eager + prioritas tinggi. */}
           <img
-            src="/mascot.png"
+            src="/mascot.webp"
             alt="Maskot YurRouter"
+            width={96}
+            height={96}
+            loading="eager"
+            fetchPriority="high"
+            decoding="async"
             className="size-24 rounded-full object-cover ring-4 ring-[#FFA8C5]"
           />
           <div className="flex items-center gap-2">

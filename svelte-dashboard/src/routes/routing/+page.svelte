@@ -161,7 +161,7 @@
 
   <section class="panel" aria-label="Konfigurasi aktif">
     <div class="panel-head">
-      <span class="chip"><Icon name="route" size={16} /></span>
+      <span class="chip" aria-hidden="true"><Icon name="route" size={16} /></span>
       <h2>Konfigurasi aktif</h2>
     </div>
     <dl class="rows">
@@ -242,7 +242,7 @@
 
   <section class="panel" aria-label="Tangga model">
     <div class="panel-head">
-      <span class="chip"><Icon name="layers" size={16} /></span>
+      <span class="chip" aria-hidden="true"><Icon name="layers" size={16} /></span>
       <h2>Tangga model</h2>
       <span class="tag">{counts.total} model</span>
       <span class="tag">{counts.light} ringan</span>
@@ -291,7 +291,7 @@
 
   <section class="panel" aria-label="Log keputusan">
     <div class="panel-head">
-      <span class="chip"><Icon name="assessment" size={16} /></span>
+      <span class="chip" aria-hidden="true"><Icon name="assessment" size={16} /></span>
       <h2>Kenapa model ini dipilih</h2>
     </div>
     <div class="modes" role="group" aria-label="Mode keputusan">
@@ -588,12 +588,19 @@
   }
   .table-wrap {
     overflow-x: auto;
+    max-width: 100%;
+    min-width: 0;
+    overscroll-x: contain;
     margin-top: 12px;
   }
   table {
     width: 100%;
+    min-width: 640px;
     border-collapse: collapse;
     font-size: 13px;
+  }
+  .table-wrap td {
+    overflow-wrap: anywhere;
   }
   th {
     text-align: left;

@@ -316,7 +316,7 @@ yurrouter --version
 ```
 
 **Perubahan yang tidak kompatibel:**
-- Periksa [CHANGELOG.md](https://github.com/zakirudwan/yurrouter/blob/main/CHANGELOG.md)
+- Periksa [CHANGELOG.md](https://github.com/zakirudwan/yurrouter/blob/master/CHANGELOG.md)
 - Cadangkan `~/.yurrouter` sebelum update besar
 - Baca panduan migrasi untuk versi besar
 
@@ -375,7 +375,7 @@ yurrouter --version
 - Perbarui dokumentasi
 - Buat commit yang atomik dan deskriptif
 
-Lihat [CONTRIBUTING.md](https://github.com/zakirudwan/yurrouter/blob/main/CONTRIBUTING.md) untuk detail.
+Lihat [CONTRIBUTING.md](https://github.com/zakirudwan/yurrouter/blob/master/CONTRIBUTING.md) untuk detail.
 
 ---
 

@@ -812,7 +812,7 @@ export default function DashboardPreview({ lang = "id" }) {
       </div>
       <div className={`shrink-0 pb-4 ${compact ? "hidden" : "px-4"}`}>
         <div className="flex items-center gap-3 rounded-xl border border-border-subtle bg-surface-2/60 p-3">
-          <img src={`${BASE}/mascot.png`} alt="Maskot YurRouter" className="size-11 rounded-full object-cover ring-2 ring-[#FFA8C5] shrink-0" />
+          <img src={`${BASE}/mascot.webp`} alt="Maskot YurRouter" width={44} height={44} loading="lazy" decoding="async" className="size-11 rounded-full object-cover ring-2 ring-[#FFA8C5] shrink-0" />
           <div className="min-w-0">
             <p className="text-[13px] font-semibold text-text-main truncate">YurRouter</p>
             <p className="text-[11px] text-text-muted truncate">v{VERSION}</p>

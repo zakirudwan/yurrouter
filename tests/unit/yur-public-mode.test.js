@@ -152,6 +152,13 @@ describe("mode publik (Fase 10)", () => {
     expect(response).toBe(mocks.nextResponse);
   });
 
+  it("kapital: /V1 publik kena auth key (401), /DASHBOARD publik tetap 404", async () => {
+    expect(isPublicModeAllowedPath("/V1/models")).toBe(true);
+    expect(isPublicModeAllowedPath("/DASHBOARD")).toBe(false);
+    expect((await proxy(publicRequest("/V1/models"))).status).toBe(401);
+    expect((await proxy(publicRequest("/DASHBOARD"))).status).toBe(404);
+  });
+
   it("tanpa tanda header (admin loopback/SSH tunnel): /dashboard tetap redirect login", async () => {
     const response = await proxy(request("/dashboard"));
     expect(response.status).toBe(307);

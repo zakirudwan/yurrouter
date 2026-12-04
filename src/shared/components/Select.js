@@ -19,7 +19,7 @@ export default function Select({
   ...props
 }) {
   return (
-    <div className={cn("flex flex-col gap-1.5", className)}>
+    <div className={cn("flex min-w-0 flex-col gap-1.5", className)}>
       {label && (
         <label className="text-sm font-medium text-text-main">
           {label}

@@ -7,7 +7,7 @@ export default {
   alias: "ofa",
   display: {
     name: "Openference API",
-    icon: "openference",
+    icon: "hub",
     color: "#6366F1",
     textIcon: "OF",
     website: "https://openference.com",

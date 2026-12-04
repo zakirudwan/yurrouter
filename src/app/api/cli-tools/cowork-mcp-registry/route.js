@@ -1,6 +1,7 @@
 "use server";
 
 import { NextResponse } from "next/server";
+import { fetchPublic } from "@/shared/utils/ssrfGuard.js";
 
 const REGISTRY_URL = "https://api.anthropic.com/mcp-registry/v0/servers";
 const VISIBILITY = "commercial,gsuite,gsuite-google";
@@ -26,7 +27,7 @@ async function fetchAll() {
   let cursor = "";
   for (let i = 0; i < 20; i++) {
     const url = `${REGISTRY_URL}?limit=500&visibility=${VISIBILITY}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
-    const r = await fetch(url, { headers: { accept: "application/json" } });
+    const r = await fetchPublic(url, { headers: { accept: "application/json" } });
     if (!r.ok) break;
     const j = await r.json();
     for (const item of j.servers || []) {

@@ -24,8 +24,23 @@ function publicOrigin(request) {
   return new URL(request.url).origin;
 }
 
+// Keputusan gate bergantung header Origin (isLocalRequest menolak Origin
+// non-loopback), jadi semua respons gate membawa Vary: Origin — cache
+// bersama tidak boleh menyajikan hasil gate satu Origin ke Origin lain.
+const VARY_ORIGIN_HEADERS = { Vary: "Origin" };
+
+function nextWithVary() {
+  return NextResponse.next({ headers: VARY_ORIGIN_HEADERS });
+}
+
+function jsonWithVary(body, status) {
+  return NextResponse.json(body, { status, headers: VARY_ORIGIN_HEADERS });
+}
+
 function redirectPublic(request, pathname) {
-  return NextResponse.redirect(new URL(pathname, publicOrigin(request)));
+  return NextResponse.redirect(new URL(pathname, publicOrigin(request)), {
+    headers: VARY_ORIGIN_HEADERS,
+  });
 }
 
 let cachedCliToken = null;
@@ -97,8 +112,12 @@ export function isPublicModeRequest(request) {
 }
 
 export function isPublicModeAllowedPath(pathname) {
-  if (isPublicLlmApi(pathname)) return true;
-  return PUBLIC_MODE_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`));
+  // Lowercase dulu: pencocokan rute/rewrite Next tidak peka huruf besar,
+  // jadi /V1/... mencapai handler yang sama dengan /v1/... — gate yang
+  // case-sensitive bisa dilewati hanya dengan kapitalisasi path.
+  const path = String(pathname || "").toLowerCase();
+  if (isPublicLlmApi(path)) return true;
+  return PUBLIC_MODE_PATHS.some((p) => path === p || path.startsWith(`${p}/`));
 }
 
 // Always require JWT token regardless of requireLogin setting
@@ -204,7 +223,8 @@ export function isLocalRequest(request) {
 }
 
 function isPublicLlmApi(pathname) {
-  return PUBLIC_PREFIXES.some((p) => pathname === p || pathname.startsWith(`${p}/`));
+  const path = String(pathname || "").toLowerCase();
+  return PUBLIC_PREFIXES.some((p) => path === p || path.startsWith(`${p}/`));
 }
 
 function extractApiKey(request) {
@@ -261,8 +281,9 @@ async function isAuthenticated(request) {
 }
 
 function isPublicApi(pathname) {
-  if (isPublicLlmApi(pathname)) return true;
-  return PUBLIC_API_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`));
+  const path = String(pathname || "").toLowerCase();
+  if (isPublicLlmApi(path)) return true;
+  return PUBLIC_API_PATHS.some((p) => path === p || path.startsWith(`${p}/`));
 }
 
 // Shared with src/proxy.js — the mimo login branch must respect dashboard auth.
@@ -280,39 +301,43 @@ export const __test__ = {
 };
 
 export async function proxy(request) {
-  const { pathname } = request.nextUrl;
+  // Lowercase untuk SEMUA pencocokan gate: /V1, /API/V1, /Dashboard dan
+  // varian kapital lain mencapai handler yang sama di Next (rewrite/rute
+  // tidak peka huruf besar), jadi tanpa ini kapitalisasi = bypass auth.
+  // Pathname asli tidak diubah — hanya salinan untuk pengecekan.
+  const pathname = String(request.nextUrl.pathname || "").toLowerCase();
 
   // Fase 10 — mode publik: request dari reverse proxy publik yang bukan
   // jalur API publik → 404 (dashboard tidak ada di jalur ini).
   if (isPublicModeRequest(request) && !isPublicModeAllowedPath(pathname)) {
-    return NextResponse.json({ error: "Not found" }, { status: 404 });
+    return jsonWithVary({ error: "Not found" }, 404);
   }
 
   // Local-only gate for spawn-capable / host-secret routes.
   if (LOCAL_ONLY_PATHS.some((p) => pathname.startsWith(p))) {
     if (!(await canAccessLocalOnlyRoute(request))) {
-      return NextResponse.json({ error: "Local only: CLI token required" }, { status: 403 });
+      return jsonWithVary({ error: "Local only: CLI token required" }, 403);
     }
   }
 
   // Always protected - require valid JWT or local CLI token (machineId-based)
   if (ALWAYS_PROTECTED.some((p) => pathname.startsWith(p))) {
     if (await hasValidCliToken(request) || await hasValidToken(request))
-      return NextResponse.next();
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+      return nextWithVary();
+    return jsonWithVary({ error: "Unauthorized" }, 401);
   }
 
   if (isPublicLlmApi(pathname)) {
-    if (await canAccessPublicLlmApi(request)) return NextResponse.next();
-    return NextResponse.json({ error: "API key required for remote API access" }, { status: 401 });
+    if (await canAccessPublicLlmApi(request)) return nextWithVary();
+    return jsonWithVary({ error: "API key required for remote API access" }, 401);
   }
 
   // Deny-by-default for /api/* — public allow-list bypasses, everything else requires auth.
   if (pathname.startsWith("/api/")) {
-    if (isPublicApi(pathname)) return NextResponse.next();
+    if (isPublicApi(pathname)) return nextWithVary();
     if (await hasValidCliToken(request) || await isAuthenticated(request))
-      return NextResponse.next();
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+      return nextWithVary();
+    return jsonWithVary({ error: "Unauthorized" }, 401);
   }
 
   // Protect all dashboard routes
@@ -341,13 +366,13 @@ export async function proxy(request) {
     }
 
     // If login not required, allow through
-    if (!requireLogin) return NextResponse.next();
+    if (!requireLogin) return nextWithVary();
 
     // Verify JWT token (Fase S item 27a: sesi penuh, termasuk klaim TOTP)
     const token = request.cookies.get("auth_token")?.value;
     if (token) {
       if (await isFullDashboardSession(token)) {
-        return NextResponse.next();
+        return nextWithVary();
       } else {
         return redirectPublic(request, "/login");
       }
@@ -361,5 +386,5 @@ export async function proxy(request) {
     return redirectPublic(request, "/dashboard");
   }
 
-  return NextResponse.next();
+  return nextWithVary();
 }

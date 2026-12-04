@@ -48,6 +48,22 @@ describe("cowork-mcp-tools SSRF guard", () => {
     }
   });
 
+  it("rejects non-http(s) schemes from remote callers without fetching", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    const res = await POST(remoteRequest("file:///etc/passwd"));
+    expect(res.status).toBe(400);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("does not follow a redirect from a public URL to an internal target", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(null, { status: 302, headers: { Location: "http://127.0.0.1:18731/internal-admin" } })
+    );
+    const res = await POST(remoteRequest("https://8.8.8.8/mcp"));
+    expect(await res.json()).toEqual({ error: "URL not allowed", tools: [] });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
   it("still requires a url", async () => {
     const res = await POST(
       new Request("http://gateway.example.com/api/cli-tools/cowork-mcp-tools", {

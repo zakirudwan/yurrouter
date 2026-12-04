@@ -522,8 +522,12 @@ export default function Sidebar({ onClose }) {
         <div className={cn("shrink-0 px-4 pb-4", compact && "hidden")}>
           <div className="flex items-center gap-3 rounded-xl border border-border-subtle bg-surface-2/60 p-3">
             <img
-              src="/mascot.png"
+              src="/mascot.webp"
               alt="Maskot YurRouter"
+              width={44}
+              height={44}
+              loading="lazy"
+              decoding="async"
               className="size-11 rounded-full object-cover ring-2 ring-[#FFA8C5] shrink-0"
             />
             <div className="min-w-0">

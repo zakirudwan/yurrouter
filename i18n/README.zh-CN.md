@@ -13,7 +13,7 @@
   
   [![npm](https://img.shields.io/npm/v/yurrouter.svg)](https://www.npmjs.com/package/yurrouter)
   [![Downloads](https://img.shields.io/npm/dm/yurrouter.svg)](https://www.npmjs.com/package/yurrouter)
-  [![License](https://img.shields.io/npm/l/yurrouter.svg)](https://github.com/zakirudwan/yurrouter/blob/main/LICENSE)
+  [![License](https://img.shields.io/npm/l/yurrouter.svg)](https://github.com/zakirudwan/yurrouter/blob/master/LICENSE)
   
   [🚀 快速开始](#-quick-start) • [💡 特性](#-key-features) • [📖 设置](#-setup) • [🌐 网站](https://yurrouter.com)
 </div>

@@ -9,7 +9,7 @@
   
   [![npm](https://img.shields.io/npm/v/yurrouter.svg)](https://www.npmjs.com/package/yurrouter)
   [![Downloads](https://img.shields.io/npm/dm/yurrouter.svg)](https://www.npmjs.com/package/yurrouter)
-  [![License](https://github.com/zakirudwan/yurrouter/blob/main/LICENSE)](https://github.com/zakirudwan/yurrouter/blob/main/LICENSE)
+  [![License](https://github.com/zakirudwan/yurrouter/blob/master/LICENSE)](https://github.com/zakirudwan/yurrouter/blob/master/LICENSE)
   
   [🚀 Bắt đầu nhanh](#-quick-start) • [💡 Tính năng](#-key-features) • [📖 Cài đặt](#-setup-guide) • [🌐 Website](https://yurrouter.com)
 </div>

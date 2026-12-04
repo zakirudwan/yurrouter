@@ -9,7 +9,7 @@
 
   [![npm](https://img.shields.io/npm/v/yurrouter.svg)](https://www.npmjs.com/package/yurrouter)
   [![Downloads](https://img.shields.io/npm/dm/yurrouter.svg)](https://www.npmjs.com/package/yurrouter)
-  [![License](https://img.shields.io/npm/l/yurrouter.svg)](https://github.com/zakirudwan/yurrouter/blob/main/LICENSE)
+  [![License](https://img.shields.io/npm/l/yurrouter.svg)](https://github.com/zakirudwan/yurrouter/blob/master/LICENSE)
 
   [🚀 Mulai Cepat](#-mulai-cepat) • [💡 Fitur](#-fitur-utama) • [📖 Setup](#-panduan-setup) • [🌐 Website](https://yurrouter.com)
 
@@ -938,7 +938,7 @@ Kontribusi sangat diterima!
 
 ## 📄 Lisensi
 
-MIT License — lihat [LICENSE](https://github.com/zakirudwan/yurrouter/blob/main/LICENSE) untuk detailnya.
+MIT License — lihat [LICENSE](https://github.com/zakirudwan/yurrouter/blob/master/LICENSE) untuk detailnya.
 
 ---
 

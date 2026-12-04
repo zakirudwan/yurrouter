@@ -147,19 +147,28 @@ function hasSkipAncestor(element) {
 // literal yang lebar dan keluar layout menimpa judul/kolom sebelahnya
 // (kartu Bahasa di Pengaturan, ikon Routing di sidebar). Semua teks
 // ikon wajib dilewati, apa pun isinya.
-const ICON_CLASSES = [
-  "material-symbols-outlined",
-  "material-symbols-rounded",
-  "material-symbols-sharp",
-  "material-icons",
-];
+//
+// Cocokkan prefix class, bukan daftar persis: varian sahnya banyak
+// (material-symbols-outlined/-rounded/-sharp, material-icons-outlined/
+// -round/-sharp/-two-tone, class dasar material-symbols) dan varian
+// yang tidak terdaftar akan lolos diterjemahkan. Batas "-" wajib supaya
+// class bukan ikon seperti "material-symbolsx" tidak ikut dilewati.
+const ICON_CLASS_PREFIXES = ["material-symbols", "material-icons"];
+
+function isIconClass(cls) {
+  return ICON_CLASS_PREFIXES.some(
+    (prefix) => cls === prefix || cls.startsWith(`${prefix}-`)
+  );
+}
 
 export function hasIconAncestor(element) {
   let el = element;
   while (el) {
     const classList = el.classList;
-    if (classList && ICON_CLASSES.some((cls) => classList.contains(cls))) {
-      return true;
+    if (classList) {
+      for (const cls of classList) {
+        if (isIconClass(cls)) return true;
+      }
     }
     el = el.parentElement;
   }

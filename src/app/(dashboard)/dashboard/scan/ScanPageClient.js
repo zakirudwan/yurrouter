@@ -252,7 +252,7 @@ export default function ScanPageClient() {
       {error ? <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-500">{error}</div> : null}
 
       <Card>
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Select
             label="Provider"
             value={providerGroup?.providerId || ""}
@@ -277,7 +277,7 @@ export default function ScanPageClient() {
             className="sm:col-span-2"
           />
         </div>
-        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Input
             label="Model ID manual (opsional — bila tidak ada di daftar)"
             value={manualModel}
@@ -297,7 +297,7 @@ export default function ScanPageClient() {
           <Button variant="secondary" icon="fact_check" onClick={() => runScan("masking")} disabled={!!running || !target} loading={running === "masking"} className="min-h-11">Tes Masking (ringan → komplek bila curiga)</Button>
           <Button variant="outline" icon="shield" onClick={() => runScan("onboarding")} disabled={!!running || !target} loading={running === "onboarding"} className="min-h-11">Scan Onboarding</Button>
         </div>
-        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Input
             label="Model referensi terpercaya (untuk banding lintas provider)"
             value={referenceModel}

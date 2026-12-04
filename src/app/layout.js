@@ -1,5 +1,4 @@
 import { Inter } from "next/font/google";
-import { GoogleAnalytics } from "@next/third-parties/google";
 // Subset lokal 34 KB (scripts/subset-material-symbols.py), bukan font
 // penuh paket material-symbols yang 3,87 MB.
 import "./material-symbols.css";
@@ -47,6 +46,17 @@ export default function RootLayout({ children }) {
             __html: `var d=document,r=d.documentElement,f=function(){r.classList.add('fonts-loaded')};if(d.fonts&&d.fonts.load){d.fonts.load('24px "Material Symbols Outlined"').then(f).catch(f);setTimeout(f,3000)}else{f()}`,
           }}
         />
+        {/* Daftarkan service worker (push + cache aset statis saja; HTML/API
+            tidak pernah di-cache, lihat public/sw.js) setelah load supaya
+            tidak berebut dengan first paint. Production saja: di dev SW
+            melawan HMR. Sebelumnya sw.js ada tapi tidak pernah diregistrasi. */}
+        {process.env.NODE_ENV === "production" && (
+          <script
+            dangerouslySetInnerHTML={{
+              __html: `if('serviceWorker' in navigator){window.addEventListener('load',function(){navigator.serviceWorker.register('/sw.js').catch(function(){})})}`,
+            }}
+          />
+        )}
       </head>
       <body className={`${inter.variable} font-sans antialiased`}>
         <ThemeProvider>
@@ -54,7 +64,7 @@ export default function RootLayout({ children }) {
             {children}
           </RuntimeI18nProvider>
         </ThemeProvider>
-        <GoogleAnalytics gaId={"G-LC959F603F"} />
+        {/* Perf/privasi: GA TIDAK di root layout — dashboard & login (self-hosted) bebas gtag; GA hanya di /landing. */}
       </body>
     </html>
   );

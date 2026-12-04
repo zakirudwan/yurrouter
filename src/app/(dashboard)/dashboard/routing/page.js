@@ -388,7 +388,7 @@ export default function RoutingPage() {
                 Shadow mode
               </label>
             </div>
-            <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>
+            <p style={{ margin: 0, fontSize: 13, color: "var(--color-text-muted)" }}>
               Di bawah ambang ringan = ringan, di atas ambang berat = berat (bawaan 40/70). Shadow mode hanya mencatat pilihan smart, jawaban tidak berubah.
             </p>
             <label>Keyword berat (pisah koma)
@@ -397,7 +397,7 @@ export default function RoutingPage() {
             <label>Keyword ringan (pisah koma)
               <Input value={(config.lightKeywords || []).join(", ")} onChange={(e) => setConfig({ ...config, lightKeywords: e.target.value.split(",").map((s) => s.trim()).filter(Boolean) })} />
             </label>
-            <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>
+            <p style={{ margin: 0, fontSize: 13, color: "var(--color-text-muted)" }}>
               Keyword berat menaikkan skor, keyword ringan menurunkan. Contoh: &quot;analisis mendalam&quot;.
             </p>
             <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
@@ -411,13 +411,13 @@ export default function RoutingPage() {
                 <Input type="number" value={config.capabilityMinLevel} onChange={(e) => setConfig({ ...config, capabilityMinLevel: Number(e.target.value) })} style={{ width: 80 }} />
               </label>
             </div>
-            <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>
+            <p style={{ margin: 0, fontSize: 13, color: "var(--color-text-muted)" }}>
               Lewat budget = request/key ditolak. Capability minimum (1–10) = level terendah model yang boleh dipakai.
             </p>
             <div>
               <Button disabled={saving} onClick={() => saveConfig(config)}>Simpan konfigurasi</Button>
             </div>
-            <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>
+            <p style={{ margin: 0, fontSize: 13, color: "var(--color-text-muted)" }}>
               Ambang adalah cold start — lihat log keputusan + shadow di bawah sebelum menyetelnya.
             </p>
             </Fold>
@@ -437,7 +437,7 @@ export default function RoutingPage() {
                   <Input value={config.judgeModel || ""} onChange={(e) => setConfig({ ...config, judgeModel: e.target.value.trim() || null })} placeholder="mis. stub/light-a" style={{ width: 200 }} />
                 </label>
               </div>
-              <p style={{ margin: "8px 0 0", fontSize: 13, color: "var(--text-secondary)" }}>
+              <p style={{ margin: "8px 0 0", fontSize: 13, color: "var(--color-text-muted)" }}>
                 Judge hanya menerima ringkasan fitur + potongan prompt ≤300 karakter. Hasilnya di-cache per hash fitur + TTL.
               </p>
             </Fold>
@@ -457,7 +457,7 @@ export default function RoutingPage() {
                   <Input type="number" value={config.midSessionMediumChars ?? 30000} onChange={(e) => setConfig({ ...config, midSessionMediumChars: Number(e.target.value) })} style={{ width: 110 }} />
                 </label>
               </div>
-              <p style={{ margin: "8px 0 0", fontSize: 13, color: "var(--text-secondary)" }}>
+              <p style={{ margin: "8px 0 0", fontSize: 13, color: "var(--color-text-muted)" }}>
                 Rate 0,01 = 1 dari 100 request jadi bahan auto-tune. Konteks melewati ambang = naik tingkat otomatis.
               </p>
             </Fold>
@@ -476,7 +476,7 @@ export default function RoutingPage() {
                   <Input type="number" value={config.autoTuneMaxStep ?? 5} onChange={(e) => setConfig({ ...config, autoTuneMaxStep: Number(e.target.value) })} style={{ width: 70 }} />
                 </label>
               </div>
-              <p style={{ margin: "8px 0 0", fontSize: 13, color: "var(--text-secondary)" }}>
+              <p style={{ margin: "8px 0 0", fontSize: 13, color: "var(--color-text-muted)" }}>
                 Hanya jalan bila sampel cukup; perubahan dibatasi langkah maks.
               </p>
             </Fold>
@@ -502,7 +502,7 @@ export default function RoutingPage() {
                   <Input type="number" step="1" value={((config.autoPromoteTtlMs ?? 86400000) / 3600000)} onChange={(e) => setConfig({ ...config, autoPromoteTtlMs: Number(e.target.value) * 3600000 })} style={{ width: 70 }} />
                 </label>
               </div>
-              <p style={{ margin: "8px 0 0", fontSize: 13, color: "var(--text-secondary)" }}>
+              <p style={{ margin: "8px 0 0", fontSize: 13, color: "var(--color-text-muted)" }}>
                 Pemenang 24 jam naik ke #1 bila margin + rasio sukses cukup dan cooldown lewat. Override manual tetap menang; boost kedaluwarsa sendiri.
               </p>
               <div style={{ display: "flex", gap: 8, marginTop: 8, alignItems: "center", flexWrap: "wrap" }}>
@@ -512,19 +512,19 @@ export default function RoutingPage() {
                     Promosi aktif: {Object.entries(autoPromote.promotions).map(([m, v]) => `${m} (power ${v.power}, ${v.combo}, ${fmtDate(v.promotedAt)})`).join(" · ")}
                   </span>
                 ) : (
-                  <span style={{ fontSize: 13, color: "var(--text-secondary)" }}>Belum ada promosi aktif.</span>
+                  <span style={{ fontSize: 13, color: "var(--color-text-muted)" }}>Belum ada promosi aktif.</span>
                 )}
               </div>
             </Fold>
             <Fold title="Strategi routing" hint="Cara memilih di antara kandidat; strategi combo dipilih di halaman Combo.">
-              <p style={{ margin: "8px 0", fontSize: 13, color: "var(--text-secondary)" }}>
+              <p style={{ margin: "8px 0", fontSize: 13, color: "var(--color-text-muted)" }}>
                 Strategi combo dipilih di halaman Combo; sakelar di sini kill-switch jalur auto/smart. Alasan tercatat di log.
               </p>
               <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                 {STRATEGY_META.map((s) => (
                   <label key={s.flag} style={{ display: "flex", alignItems: "flex-start", gap: 6, fontSize: 13 }}>
                     <input type="checkbox" checked={(config.strategiesEnabled || {})[s.flag] !== false} onChange={(e) => setConfig({ ...config, strategiesEnabled: { ...(config.strategiesEnabled || {}), [s.flag]: e.target.checked } })} style={{ marginTop: 2 }} />
-                    <span><b>{s.label}</b> — {s.description} <span style={{ color: "var(--text-secondary)" }}>({s.appliesTo})</span></span>
+                    <span><b>{s.label}</b> — {s.description} <span style={{ color: "var(--color-text-muted)" }}>({s.appliesTo})</span></span>
                   </label>
                 ))}
               </div>
@@ -542,7 +542,7 @@ export default function RoutingPage() {
                   Izinkan excludedFromAuto dipilih otomatis
                 </label>
               </div>
-              <p style={{ margin: "8px 0 0", fontSize: 13, color: "var(--text-secondary)" }}>
+              <p style={{ margin: "8px 0 0", fontSize: 13, color: "var(--color-text-muted)" }}>
                 excludedFromAuto tidak dipilih otomatis kecuali dicentang. Strategi kuota + p2c khusus combo.
               </p>
               <div style={{ marginTop: 8 }}>
@@ -550,7 +550,7 @@ export default function RoutingPage() {
               </div>
             </Fold>
             <Fold title="Aturan routing per kunci API" hint="Batasi combo/model/tingkat per kunci API.">
-              <p style={{ margin: "8px 0", fontSize: 13, color: "var(--text-secondary)" }}>
+              <p style={{ margin: "8px 0", fontSize: 13, color: "var(--color-text-muted)" }}>
                 Default mati. Bila nyala, templat + aturan per key (halaman Endpoint) ditegakkan; aturan key mempersempit templat.
               </p>
               <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13 }}>
@@ -562,7 +562,7 @@ export default function RoutingPage() {
               </div>
             </Fold>
             <Fold title="Kompresi konteks minimal" hint="Rapikan konteks lama; default mati.">
-              <p style={{ margin: "8px 0", fontSize: 13, color: "var(--text-secondary)" }}>
+              <p style={{ margin: "8px 0", fontSize: 13, color: "var(--color-text-muted)" }}>
                 Default mati. Hanya konteks lama dirapikan; system prompt, 4 pesan terakhir, blok kode, dan argumen tool tidak disentuh. Override per combo/key bisa.
               </p>
               <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center" }}>
@@ -583,7 +583,7 @@ export default function RoutingPage() {
               </div>
             </Fold>
             <Fold title="Chaos mode — tes rusak sengaja" hint="Default mati; jangan di traffic produksi.">
-              <p style={{ margin: "8px 0", fontSize: 13, color: "var(--text-secondary)" }}>
+              <p style={{ margin: "8px 0", fontSize: 13, color: "var(--color-text-muted)" }}>
                 ⚠ Respons rusak sintetis tanpa memanggil upstream; skor kesehatan tidak berubah. Default mati, skenario tetap dipilih per combo/key. Jangan di produksi.
               </p>
               <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13 }}>
@@ -595,7 +595,7 @@ export default function RoutingPage() {
               </div>
             </Fold>
             <Fold title="Preset auto-routing" hint="Bundel pengaturan siap pakai: Smart, Coding, Fast, dll.">
-              <p style={{ margin: "8px 0", fontSize: 13, color: "var(--text-secondary)" }}>
+              <p style={{ margin: "8px 0", fontSize: 13, color: "var(--color-text-muted)" }}>
                 Preset menimpa ambang/strategi/judge/budget; sesudahnya tetap bisa diubah manual. Aktif: <b>{config.routingPreset || "smart"}</b>.
               </p>
               <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center" }}>
@@ -619,7 +619,7 @@ export default function RoutingPage() {
                   </Button>
                 ))}
               </div>
-              <p style={{ margin: "8px 0 0", fontSize: 13, color: "var(--text-secondary)" }}>
+              <p style={{ margin: "8px 0 0", fontSize: 13, color: "var(--color-text-muted)" }}>
                 {PRESET_META.find((p) => p.id === (config.routingPreset || "smart"))?.description || ""}
                 {config.offlineOnly ? " Mode offline aktif: hanya model lokal; tanpa provider lokal, auto/smart 503." : ""}
                 {" "}Nyalakan master dulu sebelum memilih preset.
@@ -648,7 +648,7 @@ export default function RoutingPage() {
             {Object.entries(autoTune.perTier || {}).map(([t, s]) => (
               <p key={t} style={{ margin: "4px 0" }}>{TIER_META[t]?.label || t}: {s.n} request · naik tingkat {s.escalationRate === null ? "—" : `${Math.round(s.escalationRate * 100)}%`} · gagal {s.failureRate === null ? "—" : `${Math.round(s.failureRate * 100)}%`}</p>
             ))}
-            <p style={{ margin: "4px 0", color: "var(--text-secondary)" }}>{autoTune.note}</p>
+            <p style={{ margin: "4px 0", color: "var(--color-text-muted)" }}>{autoTune.note}</p>
             {(autoTune.proposals || []).map((p, i) => (
               <p key={i} style={{ margin: "4px 0" }}><b>Usulan:</b> {p.field} {p.from} → {p.to} — {p.reason}</p>
             ))}
@@ -677,8 +677,8 @@ export default function RoutingPage() {
             </thead>
             <tbody>
               {ladder.map((e) => (
-                <tr key={e.modelStr} style={{ borderTop: "1px solid var(--border)" }}>
-                  <td>{e.modelStr}<div style={{ fontSize: 12, color: "var(--text-secondary)" }}>{e.source}</div></td>
+                <tr key={e.modelStr} style={{ borderTop: "1px solid var(--color-border)" }}>
+                  <td>{e.modelStr}<div style={{ fontSize: 12, color: "var(--color-text-muted)" }}>{e.source}</div></td>
                   <td>
                     <Input type="number" min={1} max={10} value={powerEdit[e.modelStr] ?? e.power} onChange={(ev) => setPowerEdit({ ...powerEdit, [e.modelStr]: ev.target.value })} style={{ width: 64 }} />
                   </td>
@@ -717,7 +717,7 @@ export default function RoutingPage() {
         </div>
         {decisions.length === 0 && <p style={{ margin: 0 }}>Belum ada keputusan {decMode === "shadow" ? "shadow" : decMode === "combo" ? "combo" : "live"}.</p>}
         {decisions.map((d) => (
-          <details key={d.id} style={{ borderTop: "1px solid var(--border)", padding: "8px 0" }} onToggle={(e) => { if (e.currentTarget.open) loadExplain(d.id); }}>
+          <details key={d.id} style={{ borderTop: "1px solid var(--color-border)", padding: "8px 0" }} onToggle={(e) => { if (e.currentTarget.open) loadExplain(d.id); }}>
             <summary style={{ cursor: "pointer" }}>
               #{d.id} · {fmtDate(d.createdAt)} · skor {d.score ?? "—"} · {TIER_META[d.tier]?.label || d.tier || "—"} · {d.chosenModel || "—"}
               {d.strategy ? ` · strategi ${d.strategy}` : ""}
@@ -792,7 +792,7 @@ export default function RoutingPage() {
             <thead><tr><th style={{ textAlign: "left" }}>Capability</th><th style={{ textAlign: "left" }}>Level</th><th style={{ textAlign: "left" }}>Sumber</th><th style={{ textAlign: "left" }}>Detail</th><th /></tr></thead>
             <tbody>
               {labels.map((l) => (
-                <tr key={l.capability} style={{ borderTop: "1px solid var(--border)" }}>
+                <tr key={l.capability} style={{ borderTop: "1px solid var(--color-border)" }}>
                   <td>{l.capability}</td>
                   <td><Input type="number" min={1} max={10} value={labelEdit[`${l.provider}/${l.model}/${l.capability}`] ?? l.level} onChange={(e) => setLabelEdit({ ...labelEdit, [`${l.provider}/${l.model}/${l.capability}`]: e.target.value })} style={{ width: 64 }} /></td>
                   <td>{l.source === "catalog" ? "katalog (provisional)" : l.source === "scan" ? "tes onboarding" : "pemilik"}</td>
@@ -803,7 +803,7 @@ export default function RoutingPage() {
             </tbody>
           </table>
         )}
-        <p style={{ fontSize: 13, color: "var(--text-secondary)", margin: "8px 0 0" }}>
+        <p style={{ fontSize: 13, color: "var(--color-text-muted)", margin: "8px 0 0" }}>
           Level dari katalog bersifat provisional sampai dikoreksi pemilik atau dikonfirmasi tes onboarding.
         </p>
       </Card>
@@ -831,7 +831,7 @@ export default function RoutingPage() {
               <p key={i} style={{ margin: "4px 0" }}>{s.id} ({s.capability}) → {s.model || "—"} · {s.status} · {s.attempts} percobaan{s.error ? ` · ${s.error}` : ""}</p>
             ))}
             {jobResult.code && <details><summary>Kode Remotion</summary><pre style={{ whiteSpace: "pre-wrap", fontSize: 12, maxHeight: 300, overflow: "auto" }}>{jobResult.code.slice(0, 4000)}</pre></details>}
-            <p style={{ fontSize: 13, color: "var(--text-secondary)" }}>Router tidak me-render video — render kode + audio ini di pipeline video yang sudah ada.</p>
+            <p style={{ fontSize: 13, color: "var(--color-text-muted)" }}>Router tidak me-render video — render kode + audio ini di pipeline video yang sudah ada.</p>
           </div>
         )}
         {jobs.length > 0 && (

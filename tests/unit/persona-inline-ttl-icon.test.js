@@ -25,7 +25,12 @@ import { resolveScopedPersona } from "../../src/lib/yur/persona.js";
 function fakeElement(classes, parentElement = null) {
   const set = new Set(classes);
   return {
-    classList: { contains: (cls) => set.has(cls) },
+    // Meniru DOMTokenList asli: iterable + contains (guard ikon i18n
+    // mengiterasi classList untuk mencocokkan prefix class).
+    classList: {
+      contains: (cls) => set.has(cls),
+      [Symbol.iterator]: () => set[Symbol.iterator](),
+    },
     parentElement,
   };
 }

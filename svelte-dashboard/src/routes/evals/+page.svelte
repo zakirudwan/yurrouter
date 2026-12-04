@@ -264,7 +264,7 @@
 
 <section class="yr-panel" aria-label="Model dan anggaran">
   <div class="yr-panel-head">
-    <span class="yr-chip"><Icon name="assessment" size={16} /></span>
+    <span class="yr-chip" aria-hidden="true"><Icon name="assessment" size={16} /></span>
     <h2>Model &amp; Anggaran</h2>
   </div>
   <div class="yr-form-grid">
@@ -354,7 +354,7 @@
 
 <section class="yr-panel" aria-label="Tren per model">
   <div class="yr-panel-head">
-    <span class="yr-chip"><Icon name="bar_chart" size={16} /></span>
+    <span class="yr-chip" aria-hidden="true"><Icon name="bar_chart" size={16} /></span>
     <h2>Tren per model (skor dari waktu ke waktu)</h2>
   </div>
   {#if loading}
@@ -368,7 +368,7 @@
         {#each t.rows as r (r.id)}
           <div class="trend-row">
             <span class="trend-time">{fmtTime(r.createdAt)}</span>
-            <span class="trend-bar" style="width:{Math.max(2, r.score ?? 0)}%"></span>
+            <span class="trend-bar" aria-hidden="true" style="width:{Math.max(2, r.score ?? 0)}%"></span>
             <span>{r.score ?? "—"}</span>
             <span class="yr-muted">({r.verdict})</span>
           </div>
@@ -380,7 +380,7 @@
 
 <section class="yr-panel" aria-label="Riwayat eval">
   <div class="yr-panel-head">
-    <span class="yr-chip"><Icon name="leaderboard" size={16} /></span>
+    <span class="yr-chip" aria-hidden="true"><Icon name="leaderboard" size={16} /></span>
     <h2>Riwayat eval</h2>
   </div>
   {#if loading}

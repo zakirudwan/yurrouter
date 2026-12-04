@@ -316,7 +316,7 @@ yurrouter --version
 ```
 
 **Breaking changes:**
-- Check [CHANGELOG.md](https://github.com/zakirudwan/yurrouter/blob/main/CHANGELOG.md)
+- Check [CHANGELOG.md](https://github.com/zakirudwan/yurrouter/blob/master/CHANGELOG.md)
 - Backup `~/.yurrouter` before major updates
 - Review migration guides for major versions
 
@@ -375,7 +375,7 @@ yurrouter --version
 - Update documentation
 - Keep commits atomic and descriptive
 
-See [CONTRIBUTING.md](https://github.com/zakirudwan/yurrouter/blob/main/CONTRIBUTING.md) for details.
+See [CONTRIBUTING.md](https://github.com/zakirudwan/yurrouter/blob/master/CONTRIBUTING.md) for details.
 
 ---
 

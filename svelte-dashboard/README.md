@@ -24,7 +24,7 @@ npm --prefix svelte-dashboard run dev     # dev di :5174/v2 (API butuh proxy man
   build/dev. Jangan edit `tokens.css` manual.
 - Ikon: SVG per-ikon `@material-symbols/svg-400` (Apache-2.0),
   nama sama dengan ligature Sidebar React.
-- Logo/maskot: `/logo-y.svg` dan `/mascot.png` dari `public/` lama.
+- Logo/maskot: `/logo-y.svg` dan `/mascot.webp` dari `public/` lama.
 
 ## Status
 

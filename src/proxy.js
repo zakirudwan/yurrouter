@@ -29,7 +29,7 @@ export default async function proxy(request) {
   if (isPublicModeRequest(request) && !isPublicModeAllowedPath(pathname)) {
     return new Response(JSON.stringify({ error: "Not found" }), {
       status: 404,
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", Vary: "Origin" },
     });
   }
   if (hasSessionCookie && !(await isAuthenticated(request))) {

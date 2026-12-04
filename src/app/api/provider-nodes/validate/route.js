@@ -1,11 +1,13 @@
 import { NextResponse } from "next/server";
-import { assertPublicUrl } from "@/shared/utils/ssrfGuard.js";
+import { assertHttpUrl, assertPublicUrlResolved, fetchPublic } from "@/shared/utils/ssrfGuard.js";
 import { isLocalRequest } from "@/dashboardGuard";
 
-// Fetch with timeout wrapper
-const fetchWithTimeout = (url, options, timeout = 10000) => {
+// Fetch with timeout wrapper. Remote callers go through fetchPublic so every
+// redirect hop is re-validated (scheme + DNS) instead of auto-followed to a
+// possibly-internal target; local callers keep plain fetch for self-hosted nodes.
+const fetchWithTimeout = (url, options, { timeout = 10000, guarded = false } = {}) => {
   return Promise.race([
-    fetch(url, options),
+    guarded ? fetchPublic(url, options) : fetch(url, options),
     new Promise((_, reject) => 
       setTimeout(() => reject(new Error("Request timeout")), timeout)
     )
@@ -66,10 +68,19 @@ export async function POST(request) {
       return NextResponse.json({ error: "Invalid URL format" }, { status: 400 });
     }
 
+    // Only http/https, even for local callers — a provider node is never file:/ftp:.
+    try {
+      assertHttpUrl(baseUrl);
+    } catch {
+      return NextResponse.json({ error: "Only http/https URLs allowed" }, { status: 400 });
+    }
+
     // SSRF guard for remote callers; local host keeps self-hosted nodes (e.g. ollama-local)
-    if (!isLocalRequest(request)) {
+    const guarded = !isLocalRequest(request);
+    const doFetch = (url, options) => fetchWithTimeout(url, options, { guarded });
+    if (guarded) {
       try {
-        assertPublicUrl(baseUrl);
+        await assertPublicUrlResolved(baseUrl);
       } catch {
         return NextResponse.json({ error: "URL not allowed" }, { status: 400 });
       }
@@ -81,7 +92,7 @@ export async function POST(request) {
       if (!modelId?.trim()) {
         return NextResponse.json({ valid: false, error: "Model ID required for embedding validation" });
       }
-      const embedRes = await fetchWithTimeout(`${normalizedBase}/embeddings`, {
+      const embedRes = await doFetch(`${normalizedBase}/embeddings`, {
         method: "POST",
         headers: {
           "Authorization": `Bearer ${apiKey}`,
@@ -113,7 +124,7 @@ export async function POST(request) {
       }
 
       const modelsUrl = `${normalizedBase}/models`;
-      const res = await fetchWithTimeout(modelsUrl, {
+      const res = await doFetch(modelsUrl, {
         method: "GET",
         headers: {
           "x-api-key": apiKey,
@@ -131,7 +142,7 @@ export async function POST(request) {
 
       // Fallback: try chat/completions if modelId provided
       if (modelId) {
-        const chatRes = await fetchWithTimeout(`${normalizedBase}/chat/completions`, {
+        const chatRes = await doFetch(`${normalizedBase}/chat/completions`, {
           method: "POST",
           headers: {
             "Authorization": `Bearer ${apiKey}`,
@@ -160,7 +171,7 @@ export async function POST(request) {
 
     // OpenAI Compatible Validation (Default)
     const modelsUrl = `${baseUrl.replace(/\/$/, "")}/models`;
-    const res = await fetchWithTimeout(modelsUrl, {
+    const res = await doFetch(modelsUrl, {
       headers: { "Authorization": `Bearer ${apiKey}` },
     });
 
@@ -173,7 +184,7 @@ export async function POST(request) {
 
     // Fallback: try chat/completions if modelId provided
     if (modelId) {
-      const chatRes = await fetchWithTimeout(`${baseUrl.replace(/\/$/, "")}/chat/completions`, {
+      const chatRes = await doFetch(`${baseUrl.replace(/\/$/, "")}/chat/completions`, {
         method: "POST",
         headers: {
           "Authorization": `Bearer ${apiKey}`,
@@ -197,6 +208,10 @@ export async function POST(request) {
 
     return NextResponse.json({ valid: false, error: getModelsErrorMessage(res.status) });
   } catch (error) {
+    // Redirect hop re-validation rejected the target (internal/non-http).
+    if (error.message?.startsWith("Blocked URL")) {
+      return NextResponse.json({ valid: false, error: "URL not allowed" }, { status: 400 });
+    }
     const errorMessage = getErrorMessage(error);
     console.error("Error validating provider node:", {
       message: error.message,

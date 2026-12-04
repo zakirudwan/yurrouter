@@ -39,6 +39,7 @@ vi.mock("@/lib/auth/dashboardSession", () => ({
 }));
 
 const { proxy, __test__ } = await import("../../src/dashboardGuard.js");
+const { NextResponse } = await import("next/server");
 
 const PEER_TOKEN = "peer-token-fixture";
 
@@ -340,5 +341,95 @@ describe("dashboard guard restart route (ALWAYS_PROTECTED)", () => {
       "x-9r-cli-token": "cli-token",
     }));
     expect(response).toBe(mocks.nextResponse);
+  });
+});
+
+describe("dashboard guard kapitalisasi path (bypass /V1) + Vary Origin", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    process.env.YURROUTER_PEER_TOKEN = PEER_TOKEN;
+    mocks.getSettings.mockResolvedValue({ requireLogin: true });
+    mocks.validateApiKey.mockResolvedValue(false);
+    mocks.getConsistentMachineId.mockResolvedValue("cli-token");
+    mocks.verifyDashboardAuthToken.mockResolvedValue(false);
+    mocks.getDashboardAuthSession.mockResolvedValue(null);
+  });
+
+  it("menolak remote /V1 dan varian kapital prefix LLM tanpa API key", async () => {
+    for (const p of [
+      "/V1/chat/completions",
+      "/API/V1/chat/completions",
+      "/V1BETA/models",
+      "/Api/V1Beta/models",
+      "/CODEX/x",
+      "/RESPONSES",
+    ]) {
+      const response = await proxy(request(p, { host: "router.example.com" }));
+      expect(response.status, p).toBe(401);
+      expect(response.body.error, p).toBe("API key required for remote API access");
+    }
+  });
+
+  it("mengizinkan remote /V1 dengan API key valid (bukan blokir total)", async () => {
+    mocks.validateApiKey.mockResolvedValue(true);
+    const response = await proxy(request("/V1/chat/completions", {
+      host: "router.example.com",
+      authorization: "Bearer sk-valid",
+    }));
+    expect(response).toBe(mocks.nextResponse);
+    expect(mocks.validateApiKey).toHaveBeenCalledWith("sk-valid");
+  });
+
+  it("mengizinkan loopback /V1 tanpa API key", async () => {
+    const response = await proxy(localRequest("/V1/chat/completions", { host: "localhost:20128" }));
+    expect(response).toBe(mocks.nextResponse);
+    expect(mocks.validateApiKey).not.toHaveBeenCalled();
+  });
+
+  it("varian kapital rute terproteksi tetap kena gate", async () => {
+    expect((await proxy(request("/API/SETTINGS", { host: "router.example.com" }))).status).toBe(401);
+    expect((await proxy(request("/API/MCP/filesystem/sse", { host: "router.example.com" }))).status).toBe(403);
+
+    mocks.getSettings.mockResolvedValue({ requireLogin: false });
+    const restart = await proxy(localRequest("/API/VERSION/RESTART", {
+      host: "localhost:20129",
+      origin: "http://localhost:20129",
+    }));
+    expect(restart.status).toBe(401);
+  });
+
+  it("/DASHBOARD kapital tetap redirect login", async () => {
+    const response = await proxy(request("/DASHBOARD", { host: "router.example.com" }));
+    expect(response.status).toBe(307);
+    expect(String(response.url)).toContain("/login");
+  });
+
+  it("helper publik tidak peka kapital", () => {
+    expect(__test__.isPublicLlmApi("/V1/chat/completions")).toBe(true);
+    expect(__test__.isPublicModeAllowedPath("/V1/models")).toBe(true);
+    expect(__test__.isPublicModeAllowedPath("/API/HEALTH")).toBe(true);
+    expect(__test__.isPublicModeAllowedPath("/DASHBOARD")).toBe(false);
+    expect(__test__.isPublicModeAllowedPath("/V1MODELS")).toBe(false);
+  });
+
+  it("respons gate membawa Vary: Origin (401, lolos, redirect)", async () => {
+    await proxy(request("/V1/chat/completions", { host: "router.example.com" }));
+    expect(mocks.jsonResponse).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ status: 401, headers: { Vary: "Origin" } }),
+    );
+
+    mocks.validateApiKey.mockResolvedValue(true);
+    await proxy(request("/V1/chat/completions", {
+      host: "router.example.com",
+      authorization: "Bearer sk-valid",
+    }));
+    expect(NextResponse.next).toHaveBeenCalledWith({ headers: { Vary: "Origin" } });
+
+    await proxy(request("/DASHBOARD", { host: "router.example.com" }));
+    expect(NextResponse.redirect).toHaveBeenCalledWith(
+      expect.anything(),
+      { headers: { Vary: "Origin" } },
+    );
   });
 });

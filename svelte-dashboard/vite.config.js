@@ -24,7 +24,7 @@ export default defineConfig({
       paths: { base: "/v2", relative: false },
       prerender: {
         // Tautan ke dashboard lama (/dashboard/...) dan aset publik lama
-        // (/logo-y.svg, /mascot.png, /favicon.svg) memang di luar base
+        // (/logo-y.svg, /mascot.webp, /favicon.svg) memang di luar base
         // /v2 tapi satu origin — bukan halaman SvelteKit. Path di dalam
         // /v2 yang rusak tetap menggagalkan build.
         handleHttpError: ({ path, message }) => {

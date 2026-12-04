@@ -63,23 +63,23 @@ export default function FreePoolQuotaSection({ compact = false }) {
   return (
     <Card title="Free Pool — Kuota per Key" subtitle="Combo auto/free · kuota dihitung per akun provider, bukan per model">
       {loading ? (
-        <p className="text-sm text-[var(--text-secondary)]">Memuat kuota…</p>
+        <p className="text-sm text-[var(--color-text-muted)]">Memuat kuota…</p>
       ) : error ? (
         <p className="text-sm text-red-500">{error} <button className="underline" onClick={load}>Coba lagi</button></p>
       ) : visible.length === 0 ? (
-        <p className="text-sm text-[var(--text-secondary)]">
+        <p className="text-sm text-[var(--color-text-muted)]">
           Belum ada provider free-pool yang terhubung. Hubungkan salah satu provider gratis (mis. AI Horde) di menu Providers, lalu katalog akan terisi otomatis.
         </p>
       ) : (
         <>
-          <p className="text-sm text-[var(--text-secondary)] mb-3">
+          <p className="text-sm text-[var(--color-text-muted)] mb-3">
             {visible.length} model terhubung{exhausted.length > 0 ? ` · ${exhausted.length} kuota habis (otomatis dilewati routing)` : " · semua bisa di-route"}.
             {" "}Batas yang tidak diketahui tampil "—", bukan 0.
           </p>
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
-                <tr className="text-left text-[var(--text-secondary)] border-b border-[var(--border)]">
+                <tr className="text-left text-[var(--color-text-muted)] border-b border-[var(--color-border)]">
                   <th className="py-2 pr-3 font-medium">Model</th>
                   <th className="py-2 pr-3 font-medium">RPM</th>
                   <th className="py-2 pr-3 font-medium">RPD</th>
@@ -93,11 +93,11 @@ export default function FreePoolQuotaSection({ compact = false }) {
                 {visible.map((r) => {
                   const badge = STATUS_BADGE[r.status] || STATUS_BADGE.active;
                   return (
-                    <tr key={`${r.provider}/${r.modelId}`} className="border-b border-[var(--border)] last:border-0">
+                    <tr key={`${r.provider}/${r.modelId}`} className="border-b border-[var(--color-border)] last:border-0">
                       <td className="py-2 pr-3">
                         <div className="font-medium">{r.provider}/{r.modelId}</div>
                         {r.observedModelId && r.observedModelId !== r.modelId && (
-                          <div className="text-xs text-[var(--text-secondary)]">teramati sebagai {r.observedModelId}</div>
+                          <div className="text-xs text-[var(--color-text-muted)]">teramati sebagai {r.observedModelId}</div>
                         )}
                       </td>
                       <td className="py-2 pr-3 whitespace-nowrap">{fmtNum(r.used.rpm)} / {fmtNum(r.limits.rpm)}</td>
@@ -119,7 +119,7 @@ export default function FreePoolQuotaSection({ compact = false }) {
             </table>
           </div>
           {!compact && (
-            <p className="text-xs text-[var(--text-secondary)] mt-3">
+            <p className="text-xs text-[var(--color-text-muted)] mt-3">
               Kuota dicatat dari pemakaian nyata + batas yang dilaporkan provider saat kena 429. Model yang kuotanya habis dilewati otomatis dan dipakai lagi setelah jendela reset.
             </p>
           )}

@@ -8,7 +8,7 @@ export default {
   alias: "lmstudio",
   display: {
     name: "LM Studio",
-    icon: "server",
+    icon: "dns",
     color: "#4A148C",
     textIcon: "LS",
     website: "https://lmstudio.ai",

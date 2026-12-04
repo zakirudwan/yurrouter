@@ -171,7 +171,7 @@ export default function FreePoolPage() {
     <div className="space-y-6">
       <div>
         <h1 className="text-xl font-semibold">Free Pool</h1>
-        <p className="text-sm text-[var(--text-secondary)] mt-1">
+        <p className="text-sm text-[var(--color-text-muted)] mt-1">
           Kumpulan provider gratis sebagai satu pool — combo <code>auto/free</code>. Seed dari snapshot FreeLLMAPI (gratis, terverifikasi),
           diperbarui dari <code>/v1/models</code> tiap provider. Entri baru masuk karantina sampai lolos scan onboarding.
         </p>
@@ -198,7 +198,7 @@ export default function FreePoolPage() {
               router setelah lolos scan onboarding (halaman Scan).
             </li>
           </ol>
-          <p className="text-[var(--text-secondary)]">
+          <p className="text-[var(--color-text-muted)]">
             Tiap model punya batas gratisnya sendiri (kolom RPM/RPD/TPM/TPD di tabel) dan kuota dihitung per akun provider — lihat bagian{" "}
             &quot;Free Pool — Kuota per Key&quot; di bawah. Katalog diperbarui dari snapshot FreeLLMAPI (harian) + cek live tiap provider (6 jam sekali,
             tombol di kartu Feed katalog).
@@ -235,13 +235,13 @@ export default function FreePoolPage() {
           <Button variant="secondary" onClick={load}>Muat ulang</Button>
         </div>
         <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 mt-4 text-sm">
-          <div><div className="text-2xl font-semibold">{counts.total}</div><div className="text-[var(--text-secondary)]">entri katalog</div></div>
-          <div><div className="text-2xl font-semibold text-green-600">{counts.active}</div><div className="text-[var(--text-secondary)]">aktif</div></div>
-          <div><div className="text-2xl font-semibold text-yellow-600">{counts.quarantine}</div><div className="text-[var(--text-secondary)]">karantina</div></div>
-          <div><div className="text-2xl font-semibold text-gray-500">{counts.disabled}</div><div className="text-[var(--text-secondary)]">nonaktif</div></div>
-          <div><div className="text-2xl font-semibold text-red-500">{counts.dead}</div><div className="text-[var(--text-secondary)]">mati</div></div>
+          <div><div className="text-2xl font-semibold">{counts.total}</div><div className="text-[var(--color-text-muted)]">entri katalog</div></div>
+          <div><div className="text-2xl font-semibold text-green-600">{counts.active}</div><div className="text-[var(--color-text-muted)]">aktif</div></div>
+          <div><div className="text-2xl font-semibold text-yellow-600">{counts.quarantine}</div><div className="text-[var(--color-text-muted)]">karantina</div></div>
+          <div><div className="text-2xl font-semibold text-gray-500">{counts.disabled}</div><div className="text-[var(--color-text-muted)]">nonaktif</div></div>
+          <div><div className="text-2xl font-semibold text-red-500">{counts.dead}</div><div className="text-[var(--color-text-muted)]">mati</div></div>
         </div>
-        <p className="text-xs text-[var(--text-secondary)] mt-3">
+        <p className="text-xs text-[var(--color-text-muted)] mt-3">
           Snapshot: {status?.snapshot?.version ? `${status.snapshot.version} (${fmtDate(status.snapshot.generatedAt || status.snapshot.appliedAt)})` : status?.seed ? `seed ${status.seed.snapshotVersion || "?"} (${fmtDate(status.seed.appliedAt)})` : "belum pernah"}
           {status?.snapshot?.lastError ? ` · galat terakhir: ${status.snapshot.lastError}` : ""}
           {status?.live ? ` · cek live terakhir ${fmtDate(status.live.at)} (${status.live.ok}/${status.live.providers} provider)` : ""}
@@ -275,14 +275,14 @@ export default function FreePoolPage() {
           />
         </div>
         {loading ? (
-          <p className="text-sm text-[var(--text-secondary)]">Memuat katalog…</p>
+          <p className="text-sm text-[var(--color-text-muted)]">Memuat katalog…</p>
         ) : filtered.length === 0 ? (
-          <p className="text-sm text-[var(--text-secondary)]">Tidak ada entri yang cocok. {entries.length === 0 ? "Katalog kosong — jalankan \"Perbarui snapshot\"." : ""}</p>
+          <p className="text-sm text-[var(--color-text-muted)]">Tidak ada entri yang cocok. {entries.length === 0 ? "Katalog kosong — jalankan \"Perbarui snapshot\"." : ""}</p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
-                <tr className="text-left text-[var(--text-secondary)] border-b border-[var(--border)]">
+                <tr className="text-left text-[var(--color-text-muted)] border-b border-[var(--color-border)]">
                   <th className="py-2 pr-3 font-medium">Model</th>
                   <th className="py-2 pr-3 font-medium">Status</th>
                   <th className="py-2 pr-3 font-medium">RPM / RPD</th>
@@ -296,16 +296,16 @@ export default function FreePoolPage() {
                 {filtered.slice(0, 200).map((e) => {
                   const meta = STATUS_META[e.status] || STATUS_META.active;
                   return (
-                    <tr key={`${e.provider}/${e.modelId}`} className="border-b border-[var(--border)] last:border-0">
+                    <tr key={`${e.provider}/${e.modelId}`} className="border-b border-[var(--color-border)] last:border-0">
                       <td className="py-2 pr-3">
                         <div className="font-medium">{e.provider}/{e.modelId}</div>
-                        <div className="text-xs text-[var(--text-secondary)]">{e.displayName}{e.observedModelId && e.observedModelId !== e.modelId ? ` · teramati: ${e.observedModelId}` : ""}</div>
+                        <div className="text-xs text-[var(--color-text-muted)]">{e.displayName}{e.observedModelId && e.observedModelId !== e.modelId ? ` · teramati: ${e.observedModelId}` : ""}</div>
                       </td>
                       <td className="py-2 pr-3"><Badge variant={meta.variant}>{meta.label}</Badge></td>
                       <td className="py-2 pr-3 whitespace-nowrap">{fmtNum(e.rpmLimit)} / {fmtNum(e.rpdLimit)}</td>
                       <td className="py-2 pr-3 whitespace-nowrap">{fmtNum(e.tpmLimit)} / {fmtNum(e.tpdLimit)}</td>
                       <td className="py-2 pr-3 whitespace-nowrap">{fmtNum(e.contextWindow)}</td>
-                      <td className="py-2 pr-3 whitespace-nowrap text-xs">{e.source}<br /><span className="text-[var(--text-secondary)]">{fmtDate(e.fetchedAt)}</span></td>
+                      <td className="py-2 pr-3 whitespace-nowrap text-xs">{e.source}<br /><span className="text-[var(--color-text-muted)]">{fmtDate(e.fetchedAt)}</span></td>
                       <td className="py-2 whitespace-nowrap">
                         <button className="text-brand-600 dark:text-brand-300 underline mr-3" onClick={() => openEdit(e)}>Ubah</button>
                         <button className="text-red-500 underline" onClick={() => setConfirmDelete(e)}>Hapus</button>
@@ -315,7 +315,7 @@ export default function FreePoolPage() {
                 })}
               </tbody>
             </table>
-            {filtered.length > 200 && <p className="text-xs text-[var(--text-secondary)] mt-2">Menampilkan 200 dari {filtered.length} entri — persempit dengan filter.</p>}
+            {filtered.length > 200 && <p className="text-xs text-[var(--color-text-muted)] mt-2">Menampilkan 200 dari {filtered.length} entri — persempit dengan filter.</p>}
           </div>
         )}
       </Card>

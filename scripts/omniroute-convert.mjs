@@ -263,6 +263,15 @@ const sharedModels = {}; // key -> [modelId, ...]
 }
 
 // ── OmniRoute display data ─────────────────────────────────────────────────
+// Ikon upstream yang BUKAN nama Material Symbols valid (tampil sebagai teks
+// mentah di dashboard) -> pengganti valid terdekat, sudah ada di subset font.
+// Tanpa peta ini, regenerasi mengembalikan ikon invalid ke registry.
+const ICON_FIXUPS = {
+  openference: "hub",
+  unorouter: "router",
+  vector_polygon: "diamond",
+  server: "dns",
+};
 const displayById = {}; // provider id -> {name, icon, color, textIcon, website, apiKeyUrl, hasFree}
 {
   const files = [];
@@ -294,7 +303,7 @@ const displayById = {}; // provider id -> {name, icon, color, textIcon, website,
       const urlInHint = apiHint.match(/https?:\/\/[^\s)"']+/);
       displayById[id] = {
         name,
-        icon: strField(block, "icon") || "router",
+        icon: ICON_FIXUPS[strField(block, "icon")] || strField(block, "icon") || "router",
         color: strField(block, "color") || "#6366F1",
         textIcon: strField(block, "textIcon") || id.slice(0, 2).toUpperCase(),
         website: strField(block, "website") || null,

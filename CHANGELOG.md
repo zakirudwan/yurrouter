@@ -1,6 +1,12 @@
 # v1.6.2 (2026-12-04)
 
 - Rilis kode pasca-1.6.1: provider free di semua tempat, Rust R6 lewat 5%, Go edge, Svelte/CSS, subset font ikon, audit versi/docs.
+- Fix ikon tampil sebagai teks mentah: subset font Material Symbols kini mengambil nama ikon valid dari ligature GSUB font penuh (bukan `index.d.ts` paket, yang tidak sama dengan font-nya) dan ikut memindai ikon registry provider, sehingga 62 ikon terpakai yang hilang dari subset lama (termasuk `expand_more`/`expand_less`) kembali; script gagal keras tanpa menyentuh font lama bila ada ikon tanpa ligature/glyph. Nama ikon registry yang tidak valid diperbaiki (LM Studio, Openference, Openference API, OpenVecta, UnoRouter).
+- Guard ikon i18n runtime kini mencocokkan prefix class `material-symbols`/`material-icons` (semua varian sah dilewati, tidak diterjemahkan), ikon diberi pertahanan layout CSS (lebar 1em, tidak melebar/menyusut sebelum font termuat), ikon Svelte disembunyikan dari teknologi bantu, dan regresinya dijaga tes subset font + guard prefix.
+- Layout mobile diperbaiki: deskripsi retry-delay dan header Available Models menumpuk rapi di layar sempit, label model Basic Chat terpotong ellipsis (tombol History/Clear tidak lagi keluar layar), grid form Scan satu kolom di HP, tabel Svelte usage/routing bisa scroll horizontal di dalam kartunya.
+- Lebih ringan: maskot PNG 239 KB → WebP 7,5 KB (lazy di dashboard), Google Analytics hanya di /landing (dashboard/login bebas gtag), chart PXPIPE dimuat dinamis dengan placeholder anti-CLS, service worker kini benar-benar diregistrasi (cache aset statis saja) dan aset `/_next/static` ber-hash di-cache immutable setahun.
+- Keamanan: gate auth tidak lagi bisa dilewati variasi kapital path (`/V1`, `/API/...` kini 401 untuk remote tanpa key, `Vary: Origin` ditambahkan); probe validate provider-node dan cowork MCP memvalidasi ulang setiap redirect (SSRF redirect ke alamat privat diblokir), hanya skema http/https, dan kredensial tidak ikut terkirim saat redirect cross-origin.
+- Docs: link FAQ/README `blob/main` → `blob/master`, CONTRIBUTING.md ditambahkan.
 
 # v1.6.1 (2026-12-03)
 

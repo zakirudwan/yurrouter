@@ -68,7 +68,7 @@ export default function ModelPicker({
   };
 
   return (
-    <div className={cn("flex flex-col gap-1.5", className)}>
+    <div className={cn("flex min-w-0 flex-col gap-1.5", className)}>
       {label && (
         <span className="text-sm font-medium text-text-main">{label}</span>
       )}
@@ -78,7 +78,7 @@ export default function ModelPicker({
         onClick={() => setIsOpen(true)}
         title={value ? `Model: ${value}` : placeholder}
         className={cn(
-          "w-full flex items-center gap-2 text-left",
+          "w-full max-w-full min-w-0 flex items-center gap-2 text-left",
           "bg-surface-2 border border-transparent rounded-[10px]",
           "focus:outline-none focus:ring-2 focus:ring-brand-500/30 focus:border-brand-500/40",
           "transition-all duration-150 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer",

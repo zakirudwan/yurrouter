@@ -567,7 +567,7 @@ export default function CombosPage() {
           {troubledCombos.length > 0 && (
             <div className="mt-4 flex items-center gap-3 rounded-[10px] border border-pink-500/40 bg-pink-500/10 px-3 py-2">
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src="/mascot.png" alt="" className="h-14 w-14 shrink-0 rounded-full object-cover" />
+              <img src="/mascot.webp" alt="" width={56} height={56} loading="lazy" decoding="async" className="h-14 w-14 shrink-0 rounded-full object-cover" />
               <div className="min-w-0">
                 <p className="text-sm font-medium text-pink-600 dark:text-pink-300">
                   Ada {troubledCombos.length} combo bermasalah — {troubledCombos.map((c) => c.name).join(", ")}

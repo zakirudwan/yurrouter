@@ -416,6 +416,18 @@ input, textarea {
   font-variation-settings: 'FILL' 1, 'wght' 400, 'GRAD' 0, 'opsz' 24;
 }
 
+/* Icon defense: a ligature glyph is exactly 1em wide, so before the font
+   loads (or if it fails) the raw ligature text must not widen the layout,
+   and flex rows must not squash the glyph. In @layer components so
+   utilities (text-[..] for size, w-*/shrink-* when really wanted) still win. */
+@layer components {
+  .material-symbols-outlined {
+    width: 1em;
+    overflow: hidden;
+    flex-shrink: 0;
+  }
+}
+
 /* Disable text selection on buttons */
 button {
   -webkit-user-select: none;

@@ -1,8 +1,9 @@
 // SSRF guard: block internal/private/metadata targets for server-side fetch.
 //
 // Three layers, each closing a distinct bypass class documented in #3714:
-//   1. assertPublicUrl        - synchronous literal-IP/hostname checks (cheap, for
-//                                immediate rejection of obviously-bad input at request-build time).
+//   1. assertPublicUrl        - synchronous http/https-scheme + literal-IP/hostname
+//                                checks (cheap, for immediate rejection of
+//                                obviously-bad input at request-build time).
 //   2. assertPublicUrlResolved - adds DNS resolution so a hostname that merely
 //                                *resolves* to a private/loopback address (e.g. a
 //                                nip.io/sslip.io wildcard-DNS domain, or an attacker's
@@ -157,10 +158,22 @@ function isBlockedHost(host) {
   return false;
 }
 
+// Only http/https may ever be fetched server-side. Without this, a caller (or a
+// redirect target) could hand fetch() another scheme (file:, ftp:, ws:, data:)
+// that the host checks below were never written to reason about. Exported so
+// callers with a local-host exemption can still enforce the scheme.
+export function assertHttpUrl(rawUrl) {
+  const parsed = new URL(rawUrl);
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error("Blocked URL: only http/https allowed");
+  }
+  return parsed;
+}
+
 // Throw if URL targets a non-public host by literal hostname/IP alone (no DNS
 // resolution — see assertPublicUrlResolved for that). Caller should map to 400.
 export function assertPublicUrl(rawUrl) {
-  const parsed = new URL(rawUrl);
+  const parsed = assertHttpUrl(rawUrl);
   const host = normalizeHost(parsed.hostname);
   if (isBlockedHost(host)) throw new Error("Blocked URL: internal host");
 }
@@ -170,7 +183,7 @@ export function assertPublicUrl(rawUrl) {
 // services like nip.io/sslip.io, or an attacker-controlled domain with an A record
 // pointed at 127.0.0.1) is rejected too, not just IPs typed directly into the URL.
 export async function assertPublicUrlResolved(rawUrl) {
-  const parsed = new URL(rawUrl);
+  const parsed = assertHttpUrl(rawUrl);
   const host = normalizeHost(parsed.hostname);
   if (isBlockedHost(host)) throw new Error("Blocked URL: internal host");
 
@@ -194,22 +207,45 @@ export async function assertPublicUrlResolved(rawUrl) {
   }
 }
 
+// Credential headers native fetch() strips on a cross-origin redirect. Manual
+// redirect handling must replicate that, or a public URL could 30x a validate
+// probe (Bearer/x-api-key attached) to an attacker host and harvest the key.
+const CREDENTIAL_HEADERS = ["authorization", "cookie", "x-api-key", "api-key", "x-goog-api-key"];
+
 // fetch() with SSRF-safe manual redirect handling: each hop's target is
-// re-validated through assertPublicUrlResolved before being followed, so a
-// validated public URL can't 30x its way to an internal target. Bounded to
-// maxRedirects hops (fetch's own default following behavior has no bound
-// relevant here since we never let it auto-follow).
+// re-validated through assertPublicUrlResolved (scheme + literal host + DNS)
+// before being followed, so a validated public URL can't 30x its way to an
+// internal target or a non-http(s) scheme. Bounded to maxRedirects hops
+// (fetch's own default following behavior has no bound relevant here since we
+// never let it auto-follow).
 export async function fetchPublic(url, init = {}, { maxRedirects = 5 } = {}) {
   await assertPublicUrlResolved(url);
   let currentUrl = url;
+  let currentInit = { ...init, headers: new Headers(init.headers) };
   for (let hop = 0; ; hop++) {
-    const res = await fetch(currentUrl, { ...init, redirect: "manual" });
-    const isRedirect = res.status >= 300 && res.status < 400;
+    const res = await fetch(currentUrl, { ...currentInit, redirect: "manual" });
+    const isRedirect = [301, 302, 303, 307, 308].includes(res.status);
     const location = isRedirect ? res.headers.get("location") : null;
     if (!location) return res;
     if (hop >= maxRedirects) throw new Error("Blocked URL: too many redirects");
     const nextUrl = new URL(location, currentUrl).toString();
     await assertPublicUrlResolved(nextUrl);
+    await res.body?.cancel().catch(() => {});
+
+    const headers = new Headers(currentInit.headers);
+    if (new URL(nextUrl).origin !== new URL(currentUrl).origin) {
+      for (const name of CREDENTIAL_HEADERS) headers.delete(name);
+    }
+    currentInit = { ...currentInit, headers };
+    // 301/302/303 rewrite POST to GET and drop the body (fetch spec); 307/308
+    // preserve method and body.
+    const method = (currentInit.method || "GET").toUpperCase();
+    if (res.status === 303 || ((res.status === 301 || res.status === 302) && method === "POST")) {
+      if (method !== "GET" && method !== "HEAD") currentInit.method = "GET";
+      delete currentInit.body;
+      headers.delete("content-type");
+      headers.delete("content-length");
+    }
     currentUrl = nextUrl;
   }
 }

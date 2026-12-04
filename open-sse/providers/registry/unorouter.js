@@ -7,7 +7,7 @@ export default {
   alias: "unorouter",
   display: {
     name: "UnoRouter",
-    icon: "unorouter",
+    icon: "router",
     color: "#8B5CF6",
     textIcon: "UR",
     website: "https://unorouter.ai",

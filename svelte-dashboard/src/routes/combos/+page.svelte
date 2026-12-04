@@ -498,7 +498,7 @@
 {#if formOpen}
   <section class="yr-panel" aria-label={editingId ? "Edit combo" : "Buat combo"}>
     <div class="yr-panel-head">
-      <span class="yr-chip"><Icon name="layers" size={16} /></span>
+      <span class="yr-chip" aria-hidden="true"><Icon name="layers" size={16} /></span>
       <h2>{editingId ? "Edit combo" : "Buat combo"}</h2>
       <span class="yr-spacer"></span>
       <button type="button" class="yr-btn ghost small yr-transition" onclick={() => (formOpen = false)}>
@@ -714,7 +714,7 @@
                 ? selectedIds.filter((id) => id !== combo.id)
                 : [...selectedIds, combo.id])}
           />
-          <span class="yr-chip"><Icon name="layers" size={16} /></span>
+          <span class="yr-chip" aria-hidden="true"><Icon name="layers" size={16} /></span>
           <code class="combo-name">{combo.name}</code>
           <button type="button" class="yr-btn ghost small yr-transition" title="Salin nama combo" onclick={() => copyName(combo.name)}>
             <Icon name={copiedName === combo.name ? "check" : "content_copy"} size={14} />
@@ -740,7 +740,7 @@
 
         {#if tag}
           <div class="health-line">
-            <span class="yr-tag {tag.tone}"><span class="yr-dot"></span>{tag.label}</span>
+            <span class="yr-tag {tag.tone}"><span class="yr-dot" aria-hidden="true"></span>{tag.label}</span>
             <span class="yr-small">
               {h.requests24h} request 24 jam
               {#if h.successRate !== null && h.successRate !== undefined}· {Math.round(h.successRate * 100)}% sukses{/if}
@@ -815,7 +815,7 @@
 
   <section class="yr-panel" aria-label="Adaptor kapasitas">
     <div class="yr-panel-head">
-      <span class="yr-chip"><Icon name="bolt" size={16} /></span>
+      <span class="yr-chip" aria-hidden="true"><Icon name="bolt" size={16} /></span>
       <h2>Adaptor kapasitas</h2>
     </div>
     <p class="yr-panel-desc">
@@ -979,6 +979,8 @@
     margin-top: 10px;
   }
   .model-chip {
+    max-width: 100%;
+    min-width: 0;
     padding: 2px 8px;
     border-radius: 6px;
     background: var(--color-surface-2);
@@ -992,6 +994,11 @@
     gap: 8px;
     flex-wrap: wrap;
     margin-top: 9px;
+    min-width: 0;
+  }
+  .health-line .yr-small {
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
   .combo-controls {
     display: grid;

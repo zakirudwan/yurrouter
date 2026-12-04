@@ -11,7 +11,7 @@ vi.mock("node:dns", () => ({
   promises: { lookup: lookupMock },
 }));
 
-const { assertPublicUrl, assertPublicUrlResolved, fetchPublic } = await import("../../src/shared/utils/ssrfGuard.js");
+const { assertHttpUrl, assertPublicUrl, assertPublicUrlResolved, fetchPublic } = await import("../../src/shared/utils/ssrfGuard.js");
 
 describe("assertPublicUrl: literal hostname/IP bypasses from #3714", () => {
   it("blocks a trailing-dot FQDN the same as the bare hostname", () => {
@@ -143,5 +143,65 @@ describe("fetchPublic: redirect-target re-validation from #3714", () => {
     global.fetch = vi.fn();
     await expect(fetchPublic("http://127.0.0.1/steal")).rejects.toThrow();
     expect(global.fetch).not.toHaveBeenCalled();
+  });
+});
+
+describe("scheme allowlist: only http/https", () => {
+  it("blocks non-http(s) schemes in every layer", async () => {
+    for (const url of ["file:///etc/passwd", "ftp://8.8.8.8/", "ws://8.8.8.8/", "data:text/plain,hi", "gopher://8.8.8.8/"]) {
+      expect(() => assertHttpUrl(url), url).toThrow(/only http\/https/);
+      expect(() => assertPublicUrl(url), url).toThrow();
+      await expect(assertPublicUrlResolved(url), url).rejects.toThrow();
+    }
+    expect(() => assertHttpUrl("http://127.0.0.1/")).not.toThrow(); // scheme only; host layer blocks it
+    expect(() => assertHttpUrl("https://example.com/")).not.toThrow();
+  });
+
+  it("blocks a redirect to a non-http(s) scheme before following it", async () => {
+    const originalFetch = global.fetch;
+    global.fetch = vi.fn(async () => new Response(null, { status: 302, headers: { Location: "file:///etc/passwd" } }));
+    try {
+      await expect(fetchPublic("https://8.8.8.8/redirect")).rejects.toThrow(/only http\/https/);
+      expect(global.fetch).toHaveBeenCalledTimes(1);
+    } finally { global.fetch = originalFetch; }
+  });
+
+  it("strips credential headers and rewrites POST to GET on a cross-origin 302", async () => {
+    const originalFetch = global.fetch;
+    global.fetch = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 302, headers: { Location: "https://1.1.1.1/landing" } }))
+      .mockResolvedValueOnce(new Response("ok", { status: 200 }));
+    try {
+      const res = await fetchPublic("https://8.8.8.8/probe", {
+        method: "POST",
+        headers: { Authorization: "Bearer secret", "x-api-key": "secret", "Content-Type": "application/json" },
+        body: "{}",
+      });
+      expect(await res.text()).toBe("ok");
+      const second = global.fetch.mock.calls[1][1];
+      expect(second.method).toBe("GET");
+      expect(second.body).toBeUndefined();
+      expect(second.headers.get("authorization")).toBeNull();
+      expect(second.headers.get("x-api-key")).toBeNull();
+      expect(second.headers.get("content-type")).toBeNull();
+    } finally { global.fetch = originalFetch; }
+  });
+
+  it("preserves method/body/credentials on a same-origin 307", async () => {
+    const originalFetch = global.fetch;
+    global.fetch = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 307, headers: { Location: "/moved" } }))
+      .mockResolvedValueOnce(new Response("ok", { status: 200 }));
+    try {
+      await fetchPublic("https://8.8.8.8/probe", {
+        method: "POST",
+        headers: { Authorization: "Bearer secret" },
+        body: "{}",
+      });
+      const second = global.fetch.mock.calls[1][1];
+      expect(second.method).toBe("POST");
+      expect(second.body).toBe("{}");
+      expect(second.headers.get("authorization")).toBe("Bearer secret");
+    } finally { global.fetch = originalFetch; }
   });
 });

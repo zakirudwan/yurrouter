@@ -122,7 +122,7 @@
   </div>
 {:else if isEmptyUsage(stats)}
   <div class="empty">
-    <span class="empty-chip"><Icon name="bar_chart" size={28} /></span>
+    <span class="empty-chip" aria-hidden="true"><Icon name="bar_chart" size={28} /></span>
     <p class="empty-title">Belum ada usage pada periode ini</p>
     <p class="empty-desc">Request yang masuk lewat endpoint akan tercatat di sini.</p>
   </div>
@@ -131,7 +131,7 @@
     {#each cards as card (card.id)}
       <article class="card">
         <span class="card-head">
-          <span class="chip"><Icon name={card.icon} size={16} /></span>
+          <span class="chip" aria-hidden="true"><Icon name={card.icon} size={16} /></span>
           <span class="card-label">{card.label}</span>
         </span>
         <span class="card-value" title={card.value}>{card.value}</span>
@@ -176,6 +176,7 @@
     <section class="panel" aria-label="Model teratas">
       <h2>Model teratas</h2>
       {#if models.length}
+        <div class="table-wrap">
         <table>
           <thead><tr><th>Model</th><th class="num">Request</th><th class="num">Token</th><th class="num">Biaya</th></tr></thead>
           <tbody>
@@ -189,6 +190,7 @@
             {/each}
           </tbody>
         </table>
+        </div>
       {:else}
         <p class="muted">Belum ada data model.</p>
       {/if}
@@ -197,6 +199,7 @@
     <section class="panel" aria-label="Provider teratas">
       <h2>Provider teratas</h2>
       {#if providers.length}
+        <div class="table-wrap">
         <table>
           <thead><tr><th>Provider</th><th class="num">Request</th><th class="num">Token</th><th class="num">Biaya</th></tr></thead>
           <tbody>
@@ -210,6 +213,7 @@
             {/each}
           </tbody>
         </table>
+        </div>
       {:else}
         <p class="muted">Belum ada data provider.</p>
       {/if}
@@ -219,6 +223,7 @@
   {#if recent.length}
     <section class="panel" aria-label="Request terakhir">
       <h2>Request terakhir</h2>
+      <div class="table-wrap">
       <table>
         <thead><tr><th>Model</th><th class="num">Masuk / keluar</th><th class="num">Waktu</th></tr></thead>
         <tbody>
@@ -235,6 +240,7 @@
           {/each}
         </tbody>
       </table>
+      </div>
     </section>
   {/if}
 {/if}
@@ -412,8 +418,17 @@
   .two-col .panel {
     margin-bottom: 16px;
   }
+  .table-wrap {
+    overflow-x: auto;
+    max-width: 100%;
+    min-width: 0;
+    overscroll-x: contain;
+  }
   table {
     width: 100%;
+    /* Di bawah ini tabel digeser mendatar di dalam wrapper, bukan
+       menekan kolom angka nowrap sampai halaman ikut melebar. */
+    min-width: 440px;
     border-collapse: collapse;
     font-size: 13px;
   }

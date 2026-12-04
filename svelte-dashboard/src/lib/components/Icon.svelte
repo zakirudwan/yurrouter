@@ -2,7 +2,15 @@
   import { ICONS, ICONS_FILL } from "../icons.js";
 
   let { name, size = 18, filled = false } = $props();
-  const svg = $derived((filled && ICONS_FILL[name]) || ICONS[name] || "");
+  // Ikon selalu dekoratif (teks/aria-label ada di elemen induk), jadi
+  // SVG mentahnya pun disembunyikan dari teknologi bantu, bukan cuma
+  // wrapper di bawah — codemod per-pemakaian tidak perlu.
+  const svg = $derived(
+    ((filled && ICONS_FILL[name]) || ICONS[name] || "").replace(
+      "<svg ",
+      '<svg aria-hidden="true" focusable="false" ',
+    ),
+  );
 </script>
 
 <span class="icon" style="--icon-size:{size}px" aria-hidden="true">{@html svg}</span>

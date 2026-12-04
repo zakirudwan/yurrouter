@@ -7,6 +7,7 @@ import HowItWorks from "./components/HowItWorks";
 import Features from "./components/Features";
 import GetStarted from "./components/GetStarted";
 import Footer from "./components/Footer";
+import { GoogleAnalytics } from "@next/third-parties/google";
 
 export default function LandingPage() {
   const router = useRouter();
@@ -100,6 +101,7 @@ export default function LandingPage() {
           animation: blob 20s ease-in-out infinite;
         }
       `}</style>
+      <GoogleAnalytics gaId={"G-LC959F603F"} />
     </div>
   );
 }

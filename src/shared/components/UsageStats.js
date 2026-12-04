@@ -17,12 +17,38 @@ import Card from "./Card";
 import OverviewCards from "@/app/(dashboard)/dashboard/usage/components/OverviewCards";
 import UsageTable, { fmt, fmtTime } from "@/app/(dashboard)/dashboard/usage/components/UsageTable";
 import dynamic from "next/dynamic";
-// Lazy-load: keeps @xyflow/react and recharts out of the initial bundle
-const ProviderTopology = dynamic(() => import("@/app/(dashboard)/dashboard/usage/components/ProviderTopology"), { ssr: false });
-const UsageChart = dynamic(() => import("@/app/(dashboard)/dashboard/usage/components/UsageChart"), { ssr: false });
-const HourlyTrafficChart = dynamic(() => import("@/app/(dashboard)/dashboard/usage/components/HourlyTrafficChart"), { ssr: false });
-const ProviderBarChart = dynamic(() => import("@/app/(dashboard)/dashboard/usage/components/ProviderBarChart"), { ssr: false });
-const TopModelsChart = dynamic(() => import("@/app/(dashboard)/dashboard/usage/components/TopModelsChart"), { ssr: false });
+// Lazy-load: keeps @xyflow/react and recharts out of the initial bundle.
+// Placeholder setinggi hasil akhir (kartu + header + chart) supaya area
+// chart tidak kosong 0px lalu melonjak saat chunk tiba (CLS).
+function ChartPlaceholder({ height, className = "" }) {
+  return (
+    <div
+      aria-hidden="true"
+      className={`animate-pulse rounded-lg border border-border bg-bg-subtle/50 ${className}`}
+      style={height ? { height } : undefined}
+    />
+  );
+}
+const ProviderTopology = dynamic(() => import("@/app/(dashboard)/dashboard/usage/components/ProviderTopology"), {
+  ssr: false,
+  loading: () => <ChartPlaceholder className="h-[320px] w-full sm:h-[480px]" />,
+});
+const UsageChart = dynamic(() => import("@/app/(dashboard)/dashboard/usage/components/UsageChart"), {
+  ssr: false,
+  loading: () => <ChartPlaceholder height={300} />,
+});
+const HourlyTrafficChart = dynamic(() => import("@/app/(dashboard)/dashboard/usage/components/HourlyTrafficChart"), {
+  ssr: false,
+  loading: () => <ChartPlaceholder height={300} />,
+});
+const ProviderBarChart = dynamic(() => import("@/app/(dashboard)/dashboard/usage/components/ProviderBarChart"), {
+  ssr: false,
+  loading: () => <ChartPlaceholder height={256} />,
+});
+const TopModelsChart = dynamic(() => import("@/app/(dashboard)/dashboard/usage/components/TopModelsChart"), {
+  ssr: false,
+  loading: () => <ChartPlaceholder height={256} />,
+});
 
 // Fase A (item 8) — pilihan tampilan Usage, tersimpan di localStorage.
 const USAGE_LAYOUT_KEY = "yur-usage-layout";

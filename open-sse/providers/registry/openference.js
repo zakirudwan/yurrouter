@@ -10,7 +10,7 @@ export default {
   alias: "of",
   display: {
     name: "Openference",
-    icon: "openference",
+    icon: "hub",
     color: "#6366F1",
     textIcon: "OF",
     website: "https://openference.com",

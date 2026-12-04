@@ -7,7 +7,7 @@ export default {
   alias: "openvecta",
   display: {
     name: "OpenVecta",
-    icon: "vector_polygon",
+    icon: "diamond",
     color: "#7C3AED",
     textIcon: "OV",
     website: "https://openvecta.com",
