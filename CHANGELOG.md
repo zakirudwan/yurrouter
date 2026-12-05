@@ -1,3 +1,9 @@
+# v1.6.3 (2026-12-05)
+
+- Dashboard Svelte diperbarui dari 5.59.2 ke 5.60.2.
+- Keamanan JWT dashboard: tidak ada fallback secret hardcoded; secret persisten kosong/terlalu pendek kini diganti secret acak 64 karakter hex dengan permission 600, `JWT_SECRET` di bawah 32 karakter ditolak, dan verifikasi token dikunci ke HS256.
+- Fix ikon subset GSUB, layout mobile, performa maskot/service worker, gate kapital path, dan validasi redirect SSRF dari batch sebelumnya ikut dirilis.
+
 # v1.6.2 (2026-12-04)
 
 - Rilis kode pasca-1.6.1: provider free di semua tempat, Rust R6 lewat 5%, Go edge, Svelte/CSS, subset font ikon, audit versi/docs.

@@ -1,6 +1,7 @@
 # Getting Started
 
 
+> **1.6.3:** Svelte 5.60.2, JWT secret hardening, mobile icon/layout fixes.
 > **1.6.2:** restart fix, free providers everywhere, persona inline, Rust over 5%.
 > **1.5.0:** PXPIPE active with boot auto-install, Restart router button in Settings, automatic CLI update prompt (skip stays on). Try the [Dashboard Preview](../preview/) with sample data.
 

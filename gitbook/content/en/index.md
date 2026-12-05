@@ -1,6 +1,6 @@
-## YurRouter 1.6.2
+## YurRouter 1.6.3
 
-Current version **1.6.2** (docs preview is now a legacy-dashboard clone, dark with real Material Symbols, and the docs design was polished): PXPIPE active with boot auto-install, a **Restart router** button in Settings, and an automatic CLI update prompt (skip stays on). The v2 (Svelte) dashboard now covers all main menus.
+Current version **1.6.3**: Svelte dashboard updated to 5.60.2, dashboard JWT secret handling hardened against weak persisted secrets, and the mobile icon/layout fixes from the previous batch are included.
 
 These docs have two layers:
 
