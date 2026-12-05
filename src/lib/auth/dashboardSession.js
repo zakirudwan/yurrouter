@@ -9,15 +9,36 @@ import { getSettings } from "@/lib/localDb";
 const DEFAULT_PASSWORD = "123456";
 const SESSION_MAX_AGE_SEC = 24 * 60 * 60;
 
+const MIN_JWT_SECRET_LENGTH = 32;
+
 function loadJwtSecret() {
-  if (process.env.JWT_SECRET) return process.env.JWT_SECRET;
+  if (process.env.JWT_SECRET) {
+    if (process.env.JWT_SECRET.length < MIN_JWT_SECRET_LENGTH) {
+      throw new Error("JWT_SECRET must be at least 32 characters");
+    }
+    return process.env.JWT_SECRET;
+  }
+
   const file = path.join(DATA_DIR, "jwt-secret");
   try {
-    return fs.readFileSync(file, "utf8").trim();
+    const persisted = fs.readFileSync(file, "utf8").trim();
+    if (persisted.length >= MIN_JWT_SECRET_LENGTH) {
+      try {
+        fs.chmodSync(file, 0o600);
+      } catch {}
+      return persisted;
+    }
   } catch {}
+
   fs.mkdirSync(DATA_DIR, { recursive: true });
   const generated = crypto.randomBytes(32).toString("hex");
-  fs.writeFileSync(file, generated, { mode: 0o600 });
+  const fd = fs.openSync(file, "w", 0o600);
+  try {
+    fs.fchmodSync(fd, 0o600);
+    fs.writeFileSync(fd, generated);
+  } finally {
+    fs.closeSync(fd);
+  }
   return generated;
 }
 
@@ -41,7 +62,7 @@ export async function createDashboardAuthToken(claims = {}) {
 export async function verifyDashboardAuthToken(token) {
   if (!token) return false;
   try {
-    const { payload } = await jwtVerify(token, SECRET);
+    const { payload } = await jwtVerify(token, SECRET, { algorithms: ["HS256"] });
     // WAJIB klaim authenticated — token pending MFA (27a) tidak membawanya
     // dan tidak boleh lolos sebagai sesi dashboard di mana pun.
     return payload?.authenticated === true;
@@ -73,7 +94,7 @@ export async function createMfaPendingToken(claims = {}) {
 export async function getMfaPendingTokenPayload(token) {
   if (!token) return null;
   try {
-    const { payload } = await jwtVerify(token, SECRET, { audience: MFA_PENDING_AUDIENCE });
+    const { payload } = await jwtVerify(token, SECRET, { algorithms: ["HS256"], audience: MFA_PENDING_AUDIENCE });
     if (payload?.mfaPending !== true || payload?.authenticated) return null;
     return payload;
   } catch {
@@ -88,8 +109,8 @@ export async function verifyMfaPendingToken(token) {
 export async function getDashboardAuthSession(token) {
   if (!token) return null;
   try {
-    const { payload } = await jwtVerify(token, SECRET);
-    return payload;
+    const { payload } = await jwtVerify(token, SECRET, { algorithms: ["HS256"] });
+    return payload?.authenticated === true ? payload : null;
   } catch {
     return null;
   }
