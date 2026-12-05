@@ -75,6 +75,7 @@ const {
 } = require("./src/cli/utils/launcherProcess");
 const { ensureSqliteRuntime, buildEnvWithRuntime } = require("./hooks/sqliteRuntime");
 const { ensureTrayRuntime } = require("./hooks/trayRuntime");
+const { ensureWreqRuntime } = require("./hooks/wreqRuntime");
 const { trayRuntimeWanted } = require("./hooks/trayGate");
 const args = process.argv.slice(2);
 
@@ -117,6 +118,10 @@ if (args[0] === "connect" || args[0] === "show") {
 // so the server can resolve them via NODE_PATH. Best-effort — sql.js is required,
 // better-sqlite3 is optional. Logs to stderr only on failure.
 try { ensureSqliteRuntime({ silent: true }); } catch {}
+
+// Self-heal the wreq-js native binding (OpenCode Free). The bundle ships
+// wreq-js JS but not its optional per-platform .node binding.
+try { ensureWreqRuntime({ silent: true }); } catch {}
 
 // Self-heal tray runtime (systray2 for macOS/graphical Linux only).
 // Gated: Windows uses PowerShell, Android/Termux and headless Linux can

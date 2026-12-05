@@ -10,12 +10,20 @@ if (process.env.npm_command === "exec") process.exit(0);
 const { ensureSqliteRuntime } = require("./sqliteRuntime");
 const { ensureTrayRuntime } = require("./trayRuntime");
 const { trayRuntimeWanted } = require("./trayGate");
+const { ensureWreqRuntime } = require("./wreqRuntime");
 
 try {
   ensureSqliteRuntime({ silent: false });
   console.log("[yurrouter] runtime SQLite deps ready");
 } catch (e) {
   console.warn(`[yurrouter] runtime warm-up skipped: ${e.message}`);
+}
+
+try {
+  const wreq = ensureWreqRuntime({ silent: false });
+  if (wreq.ok) console.log("[yurrouter] OpenCode Free native runtime ready");
+} catch (e) {
+  console.warn(`[yurrouter] OpenCode Free native runtime skipped: ${e.message}`);
 }
 
 try {
