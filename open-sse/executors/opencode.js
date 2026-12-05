@@ -72,6 +72,8 @@ function hasValidOpencodeVersion(ua) {
 const RESPONSES_MODELS = new Set([
   "muse-spark-1.2-contributor-free",
   "muse-spark-1.3-contributor-free",
+  "subq-savant-1.4-free",
+  "tinsel-alpha-free",
 ]);
 const MESSAGES_MODELS = new Set(["union-alpha"]);
 

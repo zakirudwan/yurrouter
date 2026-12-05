@@ -1,3 +1,8 @@
+# v1.6.5 (2026-12-05)
+
+- OpenCode Free: ganti model contributor yang sudah dicabut upstream dengan katalog free live (Big Pickle, MiMo Flash, DeepSeek Flash, dll).
+- Free Pool: `auto/free` selalu punya fallback provider no-auth, jadi tidak lagi gagal "Invalid model format" saat belum ada provider berkoneksi.
+
 # v1.6.4 (2026-12-05)
 
 - Fix OpenCode Free di Android/Termux: binding native wreq-js sesuai platform kini dipasang otomatis ke runtime YurRouter saat install/start.

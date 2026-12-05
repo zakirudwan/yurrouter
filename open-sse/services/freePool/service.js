@@ -147,7 +147,7 @@ export async function getFreePoolModels() {
       const { isRoutable } = await import("@/lib/yur/modelHealth.js");
       healthMap = { map: getModelHealthMapSync(), isRoutable };
     } catch { healthMap = null; }
-    return resolvePoolMembers(store, {
+    const catalogMembers = resolvePoolMembers(store, {
       providersWithConnection: new Set(byProvider.keys()),
       connectionIdFor: (provider) => byProvider.get(provider)?.id || null,
       isExhausted: (entry, connectionId) => {
@@ -162,9 +162,20 @@ export async function getFreePoolModels() {
         return exhausted;
       },
     });
+    // Provider no-auth tidak punya baris koneksi, jadi katalog berbasis
+    // koneksi bisa kosong walau model gratisnya bisa langsung dipakai.
+    // Selalu sediakan fallback ini agar auto/free tidak jatuh ke
+    // "Invalid model format" hanya karena belum ada provider berkoneksi.
+    const noAuthFallback = [
+      "oc/big-pickle",
+      "oc/mimo-v2.6-flash-free",
+      "oc/deepseek-v4.1-flash-free",
+      "pol/openai-fast",
+    ];
+    return [...new Set([...catalogMembers, ...noAuthFallback])];
   } catch (err) {
     log(`pool resolve failed: ${err?.message || err}`);
-    return [];
+    return ["oc/big-pickle", "pol/openai-fast"];
   }
 }
 
