@@ -1,6 +1,6 @@
-## YurRouter 1.6.4
+## YurRouter 1.6.5
 
-Current version **1.6.4**: OpenCode Free installs its native wreq-js binding automatically on Android/Termux, and Chat exposes Combo / Free Pool (`auto/free`) directly in the provider picker.
+Current version **1.6.5**: OpenCode Free installs its native wreq-js binding automatically on Android/Termux, and Chat exposes Combo / Free Pool (`auto/free`) directly in the provider picker.
 
 These docs have two layers:
 
