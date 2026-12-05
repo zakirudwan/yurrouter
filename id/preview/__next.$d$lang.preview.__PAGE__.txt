@@ -1,0 +1,8 @@
+1:"$Sreact.fragment"
+2:I[29799,["/yurrouter/_next/static/chunks/ff1a16fafef87110.js","/yurrouter/_next/static/chunks/853afb866ace6683.js","/yurrouter/_next/static/chunks/bd0d20b8db55dcc0.js"],"default"]
+3:I[410,["/yurrouter/_next/static/chunks/ff1a16fafef87110.js","/yurrouter/_next/static/chunks/853afb866ace6683.js","/yurrouter/_next/static/chunks/bd0d20b8db55dcc0.js"],"default"]
+4:I[97367,["/yurrouter/_next/static/chunks/ff1a16fafef87110.js","/yurrouter/_next/static/chunks/803a574de9eda7ae.js"],"OutletBoundary"]
+5:"$Sreact.suspense"
+:HL["/yurrouter/_next/static/chunks/e8234602f12cf67e.css","style"]
+0:{"buildId":"s2bhuEzAahdm0SzXfEvNR","rsc":["$","$1","c",{"children":[["$","div",null,{"className":"min-h-screen flex flex-col bg-[#FDFAF6]","children":[["$","$L2",null,{"lang":"id"}],["$","main",null,{"className":"flex-1","children":["$","$L3",null,{"lang":"id"}]}]]}],[["$","link","0",{"rel":"stylesheet","href":"/yurrouter/_next/static/chunks/e8234602f12cf67e.css","precedence":"next"}],["$","script","script-0",{"src":"/yurrouter/_next/static/chunks/ff1a16fafef87110.js","async":true}],["$","script","script-1",{"src":"/yurrouter/_next/static/chunks/853afb866ace6683.js","async":true}],["$","script","script-2",{"src":"/yurrouter/_next/static/chunks/bd0d20b8db55dcc0.js","async":true}]],["$","$L4",null,{"children":["$","$5",null,{"name":"Next.MetadataOutlet","children":"$@6"}]}]]}],"loading":null,"isPartial":false}
+6:null

@@ -1,0 +1,182 @@
+1:"$Sreact.fragment"
+2:I[39756,["/yurrouter/_next/static/chunks/ff1a16fafef87110.js","/yurrouter/_next/static/chunks/803a574de9eda7ae.js"],"default"]
+3:I[37457,["/yurrouter/_next/static/chunks/ff1a16fafef87110.js","/yurrouter/_next/static/chunks/803a574de9eda7ae.js"],"default"]
+5:I[97367,["/yurrouter/_next/static/chunks/ff1a16fafef87110.js","/yurrouter/_next/static/chunks/803a574de9eda7ae.js"],"OutletBoundary"]
+6:"$Sreact.suspense"
+8:I[97367,["/yurrouter/_next/static/chunks/ff1a16fafef87110.js","/yurrouter/_next/static/chunks/803a574de9eda7ae.js"],"ViewportBoundary"]
+a:I[97367,["/yurrouter/_next/static/chunks/ff1a16fafef87110.js","/yurrouter/_next/static/chunks/803a574de9eda7ae.js"],"MetadataBoundary"]
+c:I[68027,[],"default"]
+:HL["/yurrouter/_next/static/chunks/b70751f88d5e9427.css","style"]
+:HL["/yurrouter/_next/static/media/InterVariable_latin-s.p.c757f81b.woff2","font",{"crossOrigin":"","type":"font/woff2"}]
+0:{"P":null,"b":"s2bhuEzAahdm0SzXfEvNR","c":["","en","deployment","localhost",""],"q":"","i":false,"f":[[["",{"children":[["lang","en","d"],{"children":[["slug","deployment/localhost","c"],{"children":["__PAGE__",{}]}]}]},"$undefined","$undefined",true],[["$","$1","c",{"children":[[["$","link","0",{"rel":"stylesheet","href":"/yurrouter/_next/static/chunks/b70751f88d5e9427.css","precedence":"next","crossOrigin":"$undefined","nonce":"$undefined"}]],["$","html",null,{"lang":"en","children":["$","body",null,{"className":"inter_cc237f94-module__Gb7Kia__variable bg-[#FDFAF6] text-[#5B6472]","children":["$","$L2",null,{"parallelRouterKey":"children","error":"$undefined","errorStyles":"$undefined","errorScripts":"$undefined","template":["$","$L3",null,{}],"templateStyles":"$undefined","templateScripts":"$undefined","notFound":[[["$","title",null,{"children":"404: This page could not be found."}],["$","div",null,{"style":{"fontFamily":"system-ui,\"Segoe UI\",Roboto,Helvetica,Arial,sans-serif,\"Apple Color Emoji\",\"Segoe UI Emoji\"","height":"100vh","textAlign":"center","display":"flex","flexDirection":"column","alignItems":"center","justifyContent":"center"},"children":["$","div",null,{"children":[["$","style",null,{"dangerouslySetInnerHTML":{"__html":"body{color:#000;background:#fff;margin:0}.next-error-h1{border-right:1px solid rgba(0,0,0,.3)}@media (prefers-color-scheme:dark){body{color:#fff;background:#000}.next-error-h1{border-right:1px solid rgba(255,255,255,.3)}}"}}],["$","h1",null,{"className":"next-error-h1","style":{"display":"inline-block","margin":"0 20px 0 0","padding":"0 23px 0 0","fontSize":24,"fontWeight":500,"verticalAlign":"top","lineHeight":"49px"},"children":404}],["$","div",null,{"style":{"display":"inline-block"},"children":["$","h2",null,{"style":{"fontSize":14,"fontWeight":400,"lineHeight":"49px","margin":0},"children":"This page could not be found."}]}]]}]}]],[]],"forbidden":"$undefined","unauthorized":"$undefined"}]}]}]]}],{"children":[["$","$1","c",{"children":[null,["$","$L2",null,{"parallelRouterKey":"children","error":"$undefined","errorStyles":"$undefined","errorScripts":"$undefined","template":["$","$L3",null,{}],"templateStyles":"$undefined","templateScripts":"$undefined","notFound":"$undefined","forbidden":"$undefined","unauthorized":"$undefined"}]]}],{"children":[["$","$1","c",{"children":[null,["$","$L2",null,{"parallelRouterKey":"children","error":"$undefined","errorStyles":"$undefined","errorScripts":"$undefined","template":["$","$L3",null,{}],"templateStyles":"$undefined","templateScripts":"$undefined","notFound":"$undefined","forbidden":"$undefined","unauthorized":"$undefined"}]]}],{"children":[["$","$1","c",{"children":["$L4",[["$","script","script-0",{"src":"/yurrouter/_next/static/chunks/ff1a16fafef87110.js","async":true,"nonce":"$undefined"}],["$","script","script-1",{"src":"/yurrouter/_next/static/chunks/0b4f9e17b7efec3c.js","async":true,"nonce":"$undefined"}],["$","script","script-2",{"src":"/yurrouter/_next/static/chunks/bd0d20b8db55dcc0.js","async":true,"nonce":"$undefined"}]],["$","$L5",null,{"children":["$","$6",null,{"name":"Next.MetadataOutlet","children":"$@7"}]}]]}],{},null,false,false]},null,false,false]},null,false,false]},null,false,false],["$","$1","h",{"children":[null,["$","$L8",null,{"children":"$L9"}],["$","div",null,{"hidden":true,"children":["$","$La",null,{"children":["$","$6",null,{"name":"Next.Metadata","children":"$Lb"}]}]}],["$","meta",null,{"name":"next-size-adjust","content":""}]]}],false]],"m":"$undefined","G":["$c",[]],"S":true}
+d:I[81956,["/yurrouter/_next/static/chunks/ff1a16fafef87110.js","/yurrouter/_next/static/chunks/0b4f9e17b7efec3c.js","/yurrouter/_next/static/chunks/bd0d20b8db55dcc0.js"],"default"]
+e:I[22982,["/yurrouter/_next/static/chunks/ff1a16fafef87110.js","/yurrouter/_next/static/chunks/0b4f9e17b7efec3c.js","/yurrouter/_next/static/chunks/bd0d20b8db55dcc0.js"],"default"]
+f:Tac2,# 🏠 Localhost Deployment
+
+Run YurRouter on your local machine for development and personal use.
+
+---
+
+## 📦 Installation
+
+Install YurRouter globally via npm:
+
+```bash
+npm install -g yurrouter
+```
+
+**Requirements:**
+- Node.js 20 or higher
+- npm 9 or higher
+
+---
+
+## 🚀 Starting the Server
+
+Start YurRouter with a single command:
+
+```bash
+yurrouter
+```
+
+The dashboard will automatically open in your browser at `http://localhost:3000`
+
+**Default Configuration:**
+- **Dashboard**: `http://localhost:3000`
+- **API Endpoint**: `http://localhost:20129/v1`
+- **Data Directory**: `~/.yurrouter`
+
+---
+
+## 🔧 Configuration
+
+### Custom Data Directory
+
+Set a custom data directory using environment variable:
+
+```bash
+DATA_DIR=/path/to/data yurrouter
+```
+
+### Custom Port
+
+The API port (20129) and dashboard port (3000) are configured in the application. To change them, you'll need to modify the source code or use environment variables if supported.
+
+---
+
+## 🛑 Stopping the Server
+
+Press `Ctrl+C` in the terminal where YurRouter is running.
+
+```bash
+# In the terminal running yurrouter
+^C  # Press Ctrl+C
+```
+
+The server will gracefully shut down and save all data.
+
+---
+
+## 🔄 Restarting the Server
+
+Simply run the start command again:
+
+```bash
+yurrouter
+```
+
+All your configurations, API keys, and combos are preserved in the data directory.
+
+---
+
+## 📊 Updating YurRouter
+
+Update to the latest version:
+
+```bash
+npm update -g yurrouter
+```
+
+Check your current version:
+
+```bash
+npm list -g yurrouter
+```
+
+---
+
+## 🔍 Troubleshooting
+
+### Port Already in Use
+
+If port 20129 or 3000 is already in use:
+
+```bash
+# Find process using the port (macOS/Linux)
+lsof -i :20129
+lsof -i :3000
+
+# Kill the process
+kill -9 <PID>
+```
+
+### Permission Errors
+
+If you encounter permission errors during installation:
+
+```bash
+# Use sudo (not recommended)
+sudo npm install -g yurrouter
+
+# Or fix npm permissions (recommended)
+mkdir ~/.npm-global
+npm config set prefix '~/.npm-global'
+echo 'export PATH=~/.npm-global/bin:$PATH' >> ~/.bashrc
+source ~/.bashrc
+```
+
+### Data Directory Issues
+
+If the data directory is not accessible:
+
+```bash
+# Check permissions
+ls -la ~/.yurrouter
+
+# Fix permissions
+chmod 755 ~/.yurrouter
+```
+
+---
+
+## 📁 Data Directory Structure
+
+```
+~/.yurrouter/
+├── db.json           # Main database (providers, combos, settings)
+├── logs/             # Application logs
+└── cache/            # Temporary cache files
+```
+
+**Backup Your Data:**
+
+```bash
+# Backup
+cp -r ~/.yurrouter ~/.yurrouter.backup
+
+# Restore
+cp -r ~/.yurrouter.backup ~/.yurrouter
+```
+
+---
+
+## 🔗 Next Steps
+
+- [Connect Providers](/providers/subscription.md)
+- [Create Combos](/features/combos.md)
+- [Integrate with CLI Tools](/integration/cursor.md)
+4:["$","$Ld",null,{"headings":[{"level":2,"text":"Installation","id":"installation"},{"level":2,"text":"Starting the Server","id":"starting-the-server"},{"level":2,"text":"Configuration","id":"configuration"},{"level":3,"text":"Custom Data Directory","id":"custom-data-directory"},{"level":3,"text":"Custom Port","id":"custom-port"},{"level":2,"text":"Stopping the Server","id":"stopping-the-server"},{"level":2,"text":"Restarting the Server","id":"restarting-the-server"},{"level":2,"text":"Updating YurRouter","id":"updating-yurrouter"},{"level":2,"text":"Troubleshooting","id":"troubleshooting"},{"level":3,"text":"Port Already in Use","id":"port-already-in-use"},{"level":3,"text":"Permission Errors","id":"permission-errors"},{"level":3,"text":"Data Directory Issues","id":"data-directory-issues"},{"level":2,"text":"Data Directory Structure","id":"data-directory-structure"},{"level":2,"text":"Next Steps","id":"next-steps"}],"lang":"en","children":["$","$Le",null,{"content":"$f"}]}]
+9:[["$","meta","0",{"charSet":"utf-8"}],["$","meta","1",{"name":"viewport","content":"width=device-width, initial-scale=1"}]]
+10:I[27201,["/yurrouter/_next/static/chunks/ff1a16fafef87110.js","/yurrouter/_next/static/chunks/803a574de9eda7ae.js"],"IconMark"]
+7:null
+b:[["$","title","0",{"children":"YurRouter Documentation"}],["$","meta","1",{"name":"description","content":"YurRouter 1.6.5 — Smart AI model router - Maximize subscriptions, minimize costs"}],["$","link","2",{"rel":"icon","href":"/yurrouter/icon.svg?icon.c0f67f40.svg","sizes":"any","type":"image/svg+xml"}],["$","$L10","3",{}]]

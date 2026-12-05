@@ -1,0 +1,480 @@
+1:"$Sreact.fragment"
+2:I[39756,["/yurrouter/_next/static/chunks/ff1a16fafef87110.js","/yurrouter/_next/static/chunks/803a574de9eda7ae.js"],"default"]
+3:I[37457,["/yurrouter/_next/static/chunks/ff1a16fafef87110.js","/yurrouter/_next/static/chunks/803a574de9eda7ae.js"],"default"]
+5:I[97367,["/yurrouter/_next/static/chunks/ff1a16fafef87110.js","/yurrouter/_next/static/chunks/803a574de9eda7ae.js"],"OutletBoundary"]
+6:"$Sreact.suspense"
+8:I[97367,["/yurrouter/_next/static/chunks/ff1a16fafef87110.js","/yurrouter/_next/static/chunks/803a574de9eda7ae.js"],"ViewportBoundary"]
+a:I[97367,["/yurrouter/_next/static/chunks/ff1a16fafef87110.js","/yurrouter/_next/static/chunks/803a574de9eda7ae.js"],"MetadataBoundary"]
+c:I[68027,[],"default"]
+:HL["/yurrouter/_next/static/chunks/b70751f88d5e9427.css","style"]
+:HL["/yurrouter/_next/static/media/InterVariable_latin-s.p.c757f81b.woff2","font",{"crossOrigin":"","type":"font/woff2"}]
+0:{"P":null,"b":"s2bhuEzAahdm0SzXfEvNR","c":["","id","providers","cheap",""],"q":"","i":false,"f":[[["",{"children":[["lang","id","d"],{"children":[["slug","providers/cheap","c"],{"children":["__PAGE__",{}]}]}]},"$undefined","$undefined",true],[["$","$1","c",{"children":[[["$","link","0",{"rel":"stylesheet","href":"/yurrouter/_next/static/chunks/b70751f88d5e9427.css","precedence":"next","crossOrigin":"$undefined","nonce":"$undefined"}]],["$","html",null,{"lang":"en","children":["$","body",null,{"className":"inter_cc237f94-module__Gb7Kia__variable bg-[#FDFAF6] text-[#5B6472]","children":["$","$L2",null,{"parallelRouterKey":"children","error":"$undefined","errorStyles":"$undefined","errorScripts":"$undefined","template":["$","$L3",null,{}],"templateStyles":"$undefined","templateScripts":"$undefined","notFound":[[["$","title",null,{"children":"404: This page could not be found."}],["$","div",null,{"style":{"fontFamily":"system-ui,\"Segoe UI\",Roboto,Helvetica,Arial,sans-serif,\"Apple Color Emoji\",\"Segoe UI Emoji\"","height":"100vh","textAlign":"center","display":"flex","flexDirection":"column","alignItems":"center","justifyContent":"center"},"children":["$","div",null,{"children":[["$","style",null,{"dangerouslySetInnerHTML":{"__html":"body{color:#000;background:#fff;margin:0}.next-error-h1{border-right:1px solid rgba(0,0,0,.3)}@media (prefers-color-scheme:dark){body{color:#fff;background:#000}.next-error-h1{border-right:1px solid rgba(255,255,255,.3)}}"}}],["$","h1",null,{"className":"next-error-h1","style":{"display":"inline-block","margin":"0 20px 0 0","padding":"0 23px 0 0","fontSize":24,"fontWeight":500,"verticalAlign":"top","lineHeight":"49px"},"children":404}],["$","div",null,{"style":{"display":"inline-block"},"children":["$","h2",null,{"style":{"fontSize":14,"fontWeight":400,"lineHeight":"49px","margin":0},"children":"This page could not be found."}]}]]}]}]],[]],"forbidden":"$undefined","unauthorized":"$undefined"}]}]}]]}],{"children":[["$","$1","c",{"children":[null,["$","$L2",null,{"parallelRouterKey":"children","error":"$undefined","errorStyles":"$undefined","errorScripts":"$undefined","template":["$","$L3",null,{}],"templateStyles":"$undefined","templateScripts":"$undefined","notFound":"$undefined","forbidden":"$undefined","unauthorized":"$undefined"}]]}],{"children":[["$","$1","c",{"children":[null,["$","$L2",null,{"parallelRouterKey":"children","error":"$undefined","errorStyles":"$undefined","errorScripts":"$undefined","template":["$","$L3",null,{}],"templateStyles":"$undefined","templateScripts":"$undefined","notFound":"$undefined","forbidden":"$undefined","unauthorized":"$undefined"}]]}],{"children":[["$","$1","c",{"children":["$L4",[["$","script","script-0",{"src":"/yurrouter/_next/static/chunks/ff1a16fafef87110.js","async":true,"nonce":"$undefined"}],["$","script","script-1",{"src":"/yurrouter/_next/static/chunks/0b4f9e17b7efec3c.js","async":true,"nonce":"$undefined"}],["$","script","script-2",{"src":"/yurrouter/_next/static/chunks/bd0d20b8db55dcc0.js","async":true,"nonce":"$undefined"}]],["$","$L5",null,{"children":["$","$6",null,{"name":"Next.MetadataOutlet","children":"$@7"}]}]]}],{},null,false,false]},null,false,false]},null,false,false]},null,false,false],["$","$1","h",{"children":[null,["$","$L8",null,{"children":"$L9"}],["$","div",null,{"hidden":true,"children":["$","$La",null,{"children":["$","$6",null,{"name":"Next.Metadata","children":"$Lb"}]}]}],["$","meta",null,{"name":"next-size-adjust","content":""}]]}],false]],"m":"$undefined","G":["$c",[]],"S":true}
+d:I[81956,["/yurrouter/_next/static/chunks/ff1a16fafef87110.js","/yurrouter/_next/static/chunks/0b4f9e17b7efec3c.js","/yurrouter/_next/static/chunks/bd0d20b8db55dcc0.js"],"default"]
+e:I[22982,["/yurrouter/_next/static/chunks/ff1a16fafef87110.js","/yurrouter/_next/static/chunks/0b4f9e17b7efec3c.js","/yurrouter/_next/static/chunks/bd0d20b8db55dcc0.js"],"default"]
+f:T24ff,# Murah (Cadangan)
+
+Saat kuota langganan habis, bayar recehan, bukan dolar. ~90% lebih murah dari ChatGPT API!
+
+---
+
+## Ringkasan
+
+Provider tingkat murah adalah **cadangan** Anda saat kuota langganan habis:
+
+- 💰 **GLM-4.7** - $0.6/$2.2 per 1M token (reset harian)
+- 💰 **MiniMax M2.1** - $0.2/$1.0 per 1M token (reset 5 jam)
+- 💰 **Kimi K2** - $9/bulan flat (10M token)
+
+**Strategi:** Gunakan setelah kuota langganan habis, sebelum tingkat gratis. Penghematan biaya besar vs ChatGPT API ($20/1M).
+
+---
+
+## GLM-4.7 (Reset Harian)
+
+### Harga
+
+| Tingkat | Input | Output | Reset |
+|------|-------|--------|-------|
+| Standar | $0.60/1M | $2.20/1M | Harian 10:00 AM |
+| Coding Plan | $0.60/1M | $2.20/1M | Harian 10:00 AM (kuota 3×) |
+
+**Contoh Biaya (10M token):**
+- Input: 10M × $0.60 = $6
+- Output: 10M × $2.20 = $22
+- **Total: $6-22** vs $200 di ChatGPT API!
+
+### Penyiapan
+
+**Langkah 1: Daftar**
+
+1. Kunjungi [Zhipu AI](https://open.bigmodel.cn/)
+2. Buat akun (verifikasi nomor telepon)
+3. Pilih **Coding Plan** untuk kuota 3× dengan harga yang sama
+
+**Langkah 2: Dapatkan API Key**
+
+```bash
+Dashboard → API Keys → Create New
+→ Copy API key (starts with "zhipu-")
+```
+
+**Langkah 3: Tambahkan ke YurRouter**
+
+```bash
+yurrouter
+# Dashboard → Providers → Add API Key
+
+Provider: glm
+API Key: zhipu-your-api-key-here
+```
+
+**Langkah 4: Gunakan di CLI**
+
+```
+Model: glm/glm-4.7
+       glm/glm-4.6v (vision)
+```
+
+### Model yang Tersedia
+
+| Model ID | Deskripsi | Konteks | Cocok Untuk |
+|----------|-------------|---------|----------|
+| `glm/glm-4.7` | GLM 4.7 | 128K | Coding, tugas umum |
+| `glm/glm-4.6v` | GLM 4.6V Vision | 128K | Analisis gambar |
+
+### Tips Pro
+
+- **Coding Plan** - Kuota 3× dengan harga yang sama ($0.6/$2.2)
+- **Reset harian** - Kuota baru pukul 10:00 waktu Beijing
+- **Terbaik untuk coding** - Dioptimalkan untuk pembuatan kode
+- **Konteks 128K** - Menangani file besar
+
+### Reset Kuota
+
+```
+Daily reset: 10:00 AM Beijing Time (UTC+8)
+→ 2:00 AM UTC
+→ 6:00 PM PST (previous day)
+→ 9:00 PM EST (previous day)
+
+Plan your heavy tasks around reset time!
+```
+
+---
+
+## MiniMax M2.1 (Reset 5 Jam)
+
+### Harga
+
+| Tingkat | Input | Output | Reset |
+|------|-------|--------|-------|
+| Standar | $0.20/1M | $1.00/1M | Bergulir 5 jam |
+
+**Contoh Biaya (10M token):**
+- Input: 10M × $0.20 = $2
+- Output: 10M × $1.00 = $10
+- **Total: $2-10** - Opsi termurah!
+
+### Penyiapan
+
+**Langkah 1: Daftar**
+
+1. Kunjungi [MiniMax](https://www.minimax.io/)
+2. Buat akun
+3. Verifikasi email/nomor telepon
+
+**Langkah 2: Dapatkan API Key**
+
+```bash
+Dashboard → API Management → Create Key
+→ Copy API key
+```
+
+**Langkah 3: Tambahkan ke YurRouter**
+
+```bash
+yurrouter
+# Dashboard → Providers → Add API Key
+
+Provider: minimax
+API Key: your-minimax-api-key
+```
+
+**Langkah 4: Gunakan di CLI**
+
+```
+Model: minimax/MiniMax-M2.1
+```
+
+### Model yang Tersedia
+
+| Model ID | Deskripsi | Konteks | Cocok Untuk |
+|----------|-------------|---------|----------|
+| `minimax/MiniMax-M2.1` | MiniMax M2.1 | 1M token | Konteks panjang, coding |
+
+### Tips Pro
+
+- **Opsi termurah** - $0.20/1M input (90% lebih murah dari ChatGPT)
+- **Bergulir 5 jam** - Kuota direset setiap 5 jam
+- **Konteks 1M** - Jendela konteks yang sangat besar
+- **Terbaik untuk file panjang** - Menangani seluruh codebase
+
+### Reset Kuota
+
+```
+5-hour rolling window:
+→ Use quota → Wait 5 hours → Fresh quota
+
+Example:
+10:00 AM - Use 5M tokens
+3:00 PM - Fresh quota available
+8:00 PM - Fresh quota available
+
+Code 24/7 with minimal cost!
+```
+
+---
+
+## Kimi K2 (Flat $9/bulan)
+
+### Harga
+
+| Paket | Biaya Bulanan | Token yang Termasuk | Biaya Efektif |
+|------|--------------|-----------------|----------------|
+| Langganan | $9 | 10M token | $0.90/1M |
+
+**Contoh Biaya:**
+- $9/bulan flat
+- 10M token termasuk
+- **Efektif: $0.90/1M** - Nilai terbaik untuk penggunaan konsisten!
+
+### Penyiapan
+
+**Langkah 1: Berlangganan**
+
+1. Kunjungi [Moonshot AI](https://platform.moonshot.ai/)
+2. Buat akun
+3. Berlangganan paket $9/bulan
+
+**Langkah 2: Dapatkan API Key**
+
+```bash
+Dashboard → API Keys → Create New
+→ Copy API key
+```
+
+**Langkah 3: Tambahkan ke YurRouter**
+
+```bash
+yurrouter
+# Dashboard → Providers → Add API Key
+
+Provider: kimi
+API Key: your-kimi-api-key
+```
+
+**Langkah 4: Gunakan di CLI**
+
+```
+Model: kimi/kimi-latest
+```
+
+### Model yang Tersedia
+
+| Model ID | Deskripsi | Konteks | Cocok Untuk |
+|----------|-------------|---------|----------|
+| `kimi/kimi-latest` | Kimi Latest | 200K | Coding umum |
+
+### Tips Pro
+
+- **Biaya tetap** - $9/bulan berapa pun penggunaannya (hingga 10M)
+- **Terbaik untuk penggunaan konsisten** - Jika Anda menggunakan 10M/bulan, hanya $0.90/1M
+- **Reset bulanan** - 10M token direset setiap bulan
+- **Penagihan yang dapat diprediksi** - Tanpa biaya kejutan
+
+### Reset Kuota
+
+```
+Monthly reset: 1st of each month
+→ 10M tokens refresh
+
+Example monthly usage:
+Week 1: 3M tokens
+Week 2: 2M tokens
+Week 3: 3M tokens
+Week 4: 2M tokens
+Total: 10M tokens = $9 flat
+```
+
+---
+
+## Perbandingan Harga
+
+| Provider | Input/1M | Output/1M | Reset | Biaya 10M | Cocok Untuk |
+|----------|----------|-----------|-------|----------|----------|
+| **GLM-4.7** | $0.60 | $2.20 | Harian 10AM | $6-22 | Pengguna kuota harian |
+| **MiniMax M2.1** | $0.20 | $1.00 | 5 jam | $2-10 | **Termurah!** |
+| **Kimi K2** | $0.90 | $0.90 | Bulanan | **$9 flat** | Penggunaan konsisten |
+| ChatGPT API | $20.00 | $20.00 | Tidak ada | $200 | ❌ Mahal |
+
+**Penghematan:** 90-95% lebih murah dari ChatGPT API!
+
+---
+
+## Contoh Penggunaan
+
+### Penyiapan Cursor IDE
+
+```
+Settings → Models → Advanced:
+  OpenAI API Base URL: http://localhost:20129/v1
+  OpenAI API Key: [from yurrouter dashboard]
+  Model: glm/glm-4.7
+```
+
+### Membuat Kombinasi (Disarankan)
+
+```
+Dashboard → Combos → Create New
+
+Name: cheap-backup
+Models:
+  1. cc/claude-opus-4-5 (Subscription primary)
+  2. glm/glm-4.7 (Cheap backup, daily reset)
+  3. minimax/MiniMax-M2.1 (Cheapest fallback)
+  4. if/kimi-k2-thinking (FREE emergency)
+
+Use in CLI: cheap-backup
+```
+
+**Hasil:** Langganan → Murah → Termurah → Gratis
+
+---
+
+## Optimasi Biaya
+
+### Strategi 1: Rutinitas Reset Harian
+
+```
+Morning (10AM): Fresh GLM quota
+→ Use GLM for heavy tasks
+→ Save subscription quota
+
+Afternoon: Subscription quota
+→ Use Claude/Codex for complex tasks
+
+Evening: MiniMax (5h reset)
+→ Cheap fallback for late work
+
+Night: Free tier (iFlow)
+→ Zero cost emergency backup
+```
+
+### Strategi 2: Anggaran Dahulu
+
+```
+Set monthly budget: $20
+
+Allocation:
+- $9 Kimi K2 (10M tokens flat)
+- $6 GLM daily quota (10M tokens)
+- $5 MiniMax overflow (25M tokens)
+
+Total: 45M tokens for $20
+vs 1M tokens for $20 on ChatGPT API!
+```
+
+### Strategi 3: Maksimalkan Langganan Dahulu
+
+```
+Priority:
+1. Gemini CLI (180K/month FREE)
+2. Claude Code (subscription you already pay)
+3. GLM-4.7 (cheap backup, $0.6/1M)
+4. MiniMax M2.1 (cheapest, $0.2/1M)
+5. iFlow (FREE emergency)
+
+Monthly cost example (100M tokens):
+- 60M via Gemini CLI: $0 (free)
+- 30M via Claude Code: $0 (subscription)
+- 8M via GLM: $4.80
+- 2M via MiniMax: $0.40
+Total: $5.20/month!
+```
+
+---
+
+## Contoh di Dunia Nyata
+
+### Contoh 1: Bulan Coding Berat (100M token)
+
+```
+Breakdown:
+- 60M via subscription (Claude/Codex): $0 extra
+- 30M via GLM-4.7: $18
+- 10M via MiniMax M2.1: $2
+
+Total: $20/month
+vs $2000 on ChatGPT API!
+
+Savings: 99% cheaper!
+```
+
+### Contoh 2: Coder Beranggaran ($10/bulan)
+
+```
+Strategy:
+- $9 Kimi K2 (10M tokens)
+- $1 MiniMax overflow (5M tokens)
+
+Total: 15M tokens for $10
+vs 0.5M tokens for $10 on ChatGPT API!
+
+30× more tokens!
+```
+
+### Contoh 3: Freelancer (Penggunaan Variabel)
+
+```
+Light month (20M tokens):
+- 15M via subscription: $0
+- 5M via GLM: $3
+Total: $3
+
+Heavy month (150M tokens):
+- 60M via subscription: $0
+- 60M via GLM: $36
+- 30M via MiniMax: $6
+Total: $42
+
+Average: $22.50/month
+vs $3400 on ChatGPT API!
+```
+
+---
+
+## Praktik Terbaik
+
+### 1. Lacak Kuota Harian
+
+```
+Dashboard shows:
+- GLM quota: 75% used (reset in 6h)
+- MiniMax quota: 50% used (reset in 2h)
+- Kimi quota: 8M/10M used (reset in 15 days)
+
+Plan heavy tasks around reset times!
+```
+
+### 2. Gunakan Coding Plan (GLM)
+
+```
+Standard: 1× quota
+Coding Plan: 3× quota (same price!)
+
+→ Always choose Coding Plan
+```
+
+### 3. Gabungkan dengan Tingkat Gratis
+
+```
+Combo:
+1. gc/gemini-3-flash (FREE primary)
+2. glm/glm-4.7 (cheap backup)
+3. minimax/MiniMax-M2.1 (cheapest)
+4. if/kimi-k2-thinking (FREE emergency)
+
+Result: Minimize costs, maximize uptime
+```
+
+### 4. Atur Peringatan Anggaran
+
+```
+Dashboard → Settings → Budget Alerts
+
+Daily: $2 limit
+Weekly: $10 limit
+Monthly: $30 limit
+
+→ Auto switch to free tier when limit reached
+```
+
+---
+
+## Pemecahan Masalah
+
+### "Kuota habis"
+
+**Solusi:**
+- GLM: Tunggu hingga pukul 10:00 waktu Beijing
+- MiniMax: Tunggu 5 jam sejak pertama kali digunakan
+- Kimi: Tunggu hingga tanggal 1 bulan berikutnya
+- Gunakan fallback kombinasi ke tingkat gratis
+
+### "API key tidak valid"
+
+**Solusi:**
+- Periksa apakah API key disalin dengan benar
+- Pastikan akun memiliki kredit
+- Buat ulang API key jika diperlukan
+
+### "Biaya tinggi"
+
+**Solusi:**
+- Periksa statistik penggunaan di Dashboard
+- Atur peringatan anggaran
+- Beralih ke MiniMax ($0.2/1M termurah)
+- Gunakan tingkat gratis untuk tugas yang tidak kritis
+
+---
+
+## Langkah Berikutnya
+
+- **Tambahkan fallback gratis:** [Provider Gratis](./free.md)
+- **Siapkan langganan:** [Provider Langganan](./subscription.md)
+- **Buat kombinasi:** Dashboard → Combos → Create New
+4:["$","$Ld",null,{"headings":[{"level":2,"text":"Ringkasan","id":"ringkasan"},{"level":2,"text":"GLM-4.7 (Reset Harian)","id":"glm-47-reset-harian"},{"level":3,"text":"Harga","id":"harga"},{"level":3,"text":"Penyiapan","id":"penyiapan"},{"level":3,"text":"Model yang Tersedia","id":"model-yang-tersedia"},{"level":3,"text":"Tips Pro","id":"tips-pro"},{"level":3,"text":"Reset Kuota","id":"reset-kuota"},{"level":2,"text":"MiniMax M2.1 (Reset 5 Jam)","id":"minimax-m21-reset-5-jam"},{"level":3,"text":"Harga","id":"harga"},{"level":3,"text":"Penyiapan","id":"penyiapan"},{"level":3,"text":"Model yang Tersedia","id":"model-yang-tersedia"},{"level":3,"text":"Tips Pro","id":"tips-pro"},{"level":3,"text":"Reset Kuota","id":"reset-kuota"},{"level":2,"text":"Kimi K2 (Flat $9/bulan)","id":"kimi-k2-flat-9bulan"},{"level":3,"text":"Harga","id":"harga"},{"level":3,"text":"Penyiapan","id":"penyiapan"},{"level":3,"text":"Model yang Tersedia","id":"model-yang-tersedia"},{"level":3,"text":"Tips Pro","id":"tips-pro"},{"level":3,"text":"Reset Kuota","id":"reset-kuota"},{"level":2,"text":"Perbandingan Harga","id":"perbandingan-harga"},{"level":2,"text":"Contoh Penggunaan","id":"contoh-penggunaan"},{"level":3,"text":"Penyiapan Cursor IDE","id":"penyiapan-cursor-ide"},{"level":3,"text":"Membuat Kombinasi (Disarankan)","id":"membuat-kombinasi-disarankan"},{"level":2,"text":"Optimasi Biaya","id":"optimasi-biaya"},{"level":3,"text":"Strategi 1: Rutinitas Reset Harian","id":"strategi-1-rutinitas-reset-harian"},{"level":3,"text":"Strategi 2: Anggaran Dahulu","id":"strategi-2-anggaran-dahulu"},{"level":3,"text":"Strategi 3: Maksimalkan Langganan Dahulu","id":"strategi-3-maksimalkan-langganan-dahulu"},{"level":2,"text":"Contoh di Dunia Nyata","id":"contoh-di-dunia-nyata"},{"level":3,"text":"Contoh 1: Bulan Coding Berat (100M token)","id":"contoh-1-bulan-coding-berat-100m-token"},{"level":3,"text":"Contoh 2: Coder Beranggaran ($10/bulan)","id":"contoh-2-coder-beranggaran-10bulan"},{"level":3,"text":"Contoh 3: Freelancer (Penggunaan Variabel)","id":"contoh-3-freelancer-penggunaan-variabel"},{"level":2,"text":"Praktik Terbaik","id":"praktik-terbaik"},{"level":3,"text":"1. Lacak Kuota Harian","id":"1-lacak-kuota-harian"},{"level":3,"text":"2. Gunakan Coding Plan (GLM)","id":"2-gunakan-coding-plan-glm"},{"level":3,"text":"3. Gabungkan dengan Tingkat Gratis","id":"3-gabungkan-dengan-tingkat-gratis"},{"level":3,"text":"4. Atur Peringatan Anggaran","id":"4-atur-peringatan-anggaran"},{"level":2,"text":"Pemecahan Masalah","id":"pemecahan-masalah"},{"level":3,"text":"\"Kuota habis\"","id":"kuota-habis"},{"level":3,"text":"\"API key tidak valid\"","id":"api-key-tidak-valid"},{"level":3,"text":"\"Biaya tinggi\"","id":"biaya-tinggi"},{"level":2,"text":"Langkah Berikutnya","id":"langkah-berikutnya"}],"lang":"id","children":["$","$Le",null,{"content":"$f"}]}]
+9:[["$","meta","0",{"charSet":"utf-8"}],["$","meta","1",{"name":"viewport","content":"width=device-width, initial-scale=1"}]]
+10:I[27201,["/yurrouter/_next/static/chunks/ff1a16fafef87110.js","/yurrouter/_next/static/chunks/803a574de9eda7ae.js"],"IconMark"]
+7:null
+b:[["$","title","0",{"children":"YurRouter Documentation"}],["$","meta","1",{"name":"description","content":"YurRouter 1.6.5 — Smart AI model router - Maximize subscriptions, minimize costs"}],["$","link","2",{"rel":"icon","href":"/yurrouter/icon.svg?icon.c0f67f40.svg","sizes":"any","type":"image/svg+xml"}],["$","$L10","3",{}]]
