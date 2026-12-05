@@ -1,6 +1,6 @@
-## YurRouter 1.6.3
+## YurRouter 1.6.4
 
-Current version **1.6.3**: Svelte dashboard updated to 5.60.2, dashboard JWT secret handling hardened against weak persisted secrets, and the mobile icon/layout fixes from the previous batch are included.
+Current version **1.6.4**: OpenCode Free installs its native wreq-js binding automatically on Android/Termux, and Chat exposes Combo / Free Pool (`auto/free`) directly in the provider picker.
 
 These docs have two layers:
 

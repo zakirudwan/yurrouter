@@ -1,6 +1,7 @@
 # Mulai Cepat
 
 
+> **1.6.4:** fix runtime native OpenCode Free Android, Combo / Free Pool di pemilih Chat.
 > **1.6.3:** Svelte 5.60.2, pengerasan secret JWT, fix ikon/layout mobile.
 > **1.6.2:** fix restart, provider free di semua tempat, persona inline, Rust lewat 5%.
 > **1.5.0:** PXPIPE aktif & terpasang otomatis saat boot, tombol Restart router ada di Settings, prompt update CLI otomatis (skip tetap nyala). Lihat [Preview Dashboard](../preview/) untuk mencoba tampilan dashboard dengan data contoh.

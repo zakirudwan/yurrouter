@@ -1,6 +1,6 @@
-## YurRouter 1.6.3
+## YurRouter 1.6.4
 
-Versi sekarang **1.6.3**: dashboard Svelte diperbarui ke 5.60.2, penanganan secret JWT dashboard diperkeras terhadap secret persisten yang lemah, dan fix ikon/layout mobile dari batch sebelumnya ikut masuk.
+Versi sekarang **1.6.4**: OpenCode Free memasang binding native wreq-js otomatis di Android/Termux, dan Chat menampilkan Combo / Free Pool (`auto/free`) langsung di pemilih provider.
 
 Docs ini punya dua lapis:
 

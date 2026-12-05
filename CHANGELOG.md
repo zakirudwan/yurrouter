@@ -1,3 +1,8 @@
+# v1.6.4 (2026-12-05)
+
+- Fix OpenCode Free di Android/Termux: binding native wreq-js sesuai platform kini dipasang otomatis ke runtime YurRouter saat install/start.
+- Chat: pilihan **Combo / Free Pool (auto/free)** kini muncul langsung di dropdown provider dan otomatis memilih `auto/free`.
+
 # v1.6.3 (2026-12-05)
 
 - Dashboard Svelte diperbarui dari 5.59.2 ke 5.60.2.

@@ -139,7 +139,7 @@ curl http://localhost:20129/health
 ```json
 {
   "status": "ok",
-  "version": "1.6.3"
+  "version": "1.6.4"
 }
 ```
 

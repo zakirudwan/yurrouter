@@ -140,7 +140,7 @@ const TRANSLATIONS = {
     selectLanguage: "Select Language",
     onThisPage: "On this page",
     heroTitle: "Welcome to YurRouter",
-    heroTagline: "YurRouter 1.6.3 • Use Claude, Codex, Gemini for FREE • Ultra-cheap alternatives from $0.20/1M tokens",
+    heroTagline: "YurRouter 1.6.4 • Use Claude, Codex, Gemini for FREE • Ultra-cheap alternatives from $0.20/1M tokens",
     heroIntro: "YurRouter is an AI model router that maximizes your subscription value and minimizes costs through intelligent routing and automatic fallback.",
     heroCtaStart: "Quick Start"
   },
@@ -180,7 +180,7 @@ const TRANSLATIONS = {
     selectLanguage: "Pilih Bahasa",
     onThisPage: "Di halaman ini",
     heroTitle: "Selamat Datang di YurRouter",
-    heroTagline: "YurRouter 1.6.3 • Pakai Claude, Codex, Gemini GRATIS • Alternatif super murah mulai $0.20/1M token",
+    heroTagline: "YurRouter 1.6.4 • Pakai Claude, Codex, Gemini GRATIS • Alternatif super murah mulai $0.20/1M token",
     heroIntro: "YurRouter adalah router model AI yang memaksimalkan nilai langganan Anda dan meminimalkan biaya lewat routing cerdas dan fallback otomatis.",
     heroCtaStart: "Mulai Cepat"
   },
@@ -207,7 +207,7 @@ export function getNavigation(lang) {
 // Static config (logo, urls, default English nav for backward compatibility).
 export const DOCS_CONFIG = {
   title: "YurRouter Documentation",
-  description: "YurRouter 1.6.3 — Smart AI model router - Maximize subscriptions, minimize costs",
+  description: "YurRouter 1.6.4 — Smart AI model router - Maximize subscriptions, minimize costs",
   logo: "YurRouter",
   appUrl: "https://zakirudwan.github.io/yurrouter",
   githubUrl: "https://github.com/zakirudwan/yurrouter",

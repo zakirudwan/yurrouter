@@ -17,7 +17,7 @@ Pengaturan akun dan sistem (halaman Profil): keamanan, webhook, feature flag, ba
 
 ## Contoh
 
-Habis mengubah konfigurasi besar → klik Restart router, tunggu halaman kembali, cek versi tetap 1.6.3 di Ringkasan.
+Habis mengubah konfigurasi besar → klik Restart router, tunggu halaman kembali, cek versi tetap 1.6.4 di Ringkasan.
 
 ## Hati-hati
 
