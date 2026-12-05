@@ -19,6 +19,8 @@ function createId() {
   return `chat_${Date.now().toString(36)}_${Math.random().toString(16).slice(2)}`;
 }
 
+const COMBO_PROVIDER_ID = "__combo__";
+
 function fmtLatency(ms) {
   if (ms === null || ms === undefined) return "—";
   if (ms < 1000) return `${ms} mdtk`;
@@ -63,9 +65,10 @@ export default function ChatPageClient() {
     bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [messages, compareResults]);
 
+  const isComboMode = providerId === COMBO_PROVIDER_ID;
   const providerGroup = useMemo(
-    () => groups.find((g) => g.providerId === providerId) || groups[0] || null,
-    [groups, providerId]
+    () => (isComboMode ? null : groups.find((g) => g.providerId === providerId) || groups[0] || null),
+    [groups, providerId, isComboMode]
   );
   // Item 3: daftar model disaring ke akun terpilih (model live hanya
   // berlaku untuk akun sumbernya; model statis berlaku untuk semua akun).
@@ -89,10 +92,10 @@ export default function ChatPageClient() {
     // model live pertama), BUKAN modelOptions[0] alfabetis — untuk
     // Antigravity itu claude-opus-4-6-thinking yang sudah dicabut
     // upstream. Pilihan manual (modelId terisi) tidak ditimpa.
-    if (!modelId) return pickDefaultModel(providerGroup?.providerId, modelOptions);
+    if (!modelId) return isComboMode ? null : pickDefaultModel(providerGroup?.providerId, modelOptions);
     const parsed = parseModelValue(modelId);
     return { id: modelId, requestModel: modelId, name: parsed.label || modelId, providerId: providerId || parsed.provider };
-  }, [modelOptions, modelId, providerId, providerGroup]);
+  }, [modelOptions, modelId, providerId, providerGroup, isComboMode]);
 
   // Katalog (id + alias) untuk memetakan alias pilihan pemetik ke id
   // provider pada Select provider di atas.
@@ -100,6 +103,13 @@ export default function ChatPageClient() {
   const handleModelPick = useCallback((nextValue) => {
     setModelId(nextValue);
     const parsed = parseModelValue(nextValue);
+    // Combo bukan provider: auto/free dan combo bernama bebas dipilih dari
+    // pemilih model tanpa memaksa dropdown provider ke provider palsu.
+    if (!parsed.provider || parsed.provider === "auto") {
+      setProviderId(COMBO_PROVIDER_ID);
+      setConnectionId("");
+      return;
+    }
     if (parsed.provider) {
       const resolved = resolveProviderFromCatalog(catalog, parsed.provider)?.id
         || ALIAS_TO_ID[parsed.provider]
@@ -218,7 +228,7 @@ export default function ChatPageClient() {
     <div className="flex min-w-0 flex-col gap-4 px-1 sm:px-0">
       <div>
         <h1 className="text-xl font-semibold text-text-main">Chat</h1>
-        <p className="text-sm text-text-muted">Langkah 1 pilih provider · 2 pilih akun (bila provider punya lebih dari satu akun) · 3 pilih model · 4 ketik dan kirim. Jawaban lewat jalur proxy YurRouter yang sama dengan API publik.</p>
+        <p className="text-sm text-text-muted">Langkah 1 pilih provider atau Combo / Free Pool · 2 pilih akun (bila provider punya lebih dari satu akun) · 3 pilih model/combo · 4 ketik dan kirim. Jawaban lewat jalur proxy YurRouter yang sama dengan API publik.</p>
       </div>
 
       {loadError ? (
@@ -229,25 +239,25 @@ export default function ChatPageClient() {
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <Select
             label="1 · Provider"
-            value={providerGroup?.providerId || ""}
-            onChange={(e) => { setProviderId(e.target.value); setModelId(""); setConnectionId(""); }}
-            options={groups.map((g) => ({ value: g.providerId, label: `${g.providerName} (${g.models.length})` }))}
+            value={isComboMode ? COMBO_PROVIDER_ID : providerGroup?.providerId || ""}
+            onChange={(e) => { setProviderId(e.target.value); setModelId(e.target.value === COMBO_PROVIDER_ID ? "auto/free" : ""); setConnectionId(""); }}
+            options={[{ value: COMBO_PROVIDER_ID, label: "Combo / Free Pool (auto/free)" }, ...groups.map((g) => ({ value: g.providerId, label: `${g.providerName} (${g.models.length})` }))]}
             placeholder={loading ? "Memuat…" : "Pilih provider"}
-            disabled={loading || groups.length === 0}
+            disabled={loading}
           />
           <AccountPicker
             label="2 · Akun"
             connections={providerGroup?.connections || []}
             value={connectionId}
             onChange={setConnectionId}
-            disabled={loading}
+            disabled={loading || isComboMode}
           />
           <ModelPicker
             label="3 · Model"
             value={modelId}
             onChange={handleModelPick}
             placeholder={loading ? "Memuat…" : "Pilih model"}
-            disabled={loading || modelOptions.length === 0}
+            disabled={loading || (!isComboMode && modelOptions.length === 0)}
           />
           <Input
             label="Temperature"
