@@ -1,6 +1,6 @@
-## YurRouter 1.6.5
+## YurRouter 1.7.0
 
-Current version **1.6.5**: OpenCode Free installs its native wreq-js binding automatically on Android/Termux, and Chat exposes Combo / Free Pool (`auto/free`) directly in the provider picker.
+Current version **1.7.0**: Relay Probe (84 standard + 2 optional checks) for model-masking/integrity checks in Scan, plus security-header, SSRF, auth, CORS, and XSS hardening.
 
 These docs have two layers:
 

@@ -1,3 +1,8 @@
+# v1.7.0 (2026-12-10)
+
+- Relay Probe di halaman Scan: 84 pemeriksaan standar + 2 opsional (identitas model, token, prompt injection, rantai pasok, streaming) buat deteksi masking/penggantian model; mode ringan screening, komplek baterai penuh, mismatch-kuat hanya bila ≥3 sinyal kuat konsisten gagal. Kunci API uji tidak disimpan/dilog.
+- Keamanan: security headers + X-Powered-By hilang, require-login tidak lagi membocorkan tunnel/tailscale URL, SSRF guard caller remote (proxy-test, GitLab, Mimo, provider validate), OIDC anti-downgrade skema, requireLogin=false hanya lokal, changelog XSS escape, preflight CORS eksplisit, cookie Secure + CLI token constant-time, padding konten HP.
+
 # v1.6.5 (2026-12-05)
 
 - OpenCode Free: ganti model contributor yang sudah dicabut upstream dengan katalog free live (Big Pickle, MiMo Flash, DeepSeek Flash, dll).

@@ -1,6 +1,7 @@
 # Mulai Cepat
 
 
+> **1.7.0:** Relay Probe cek masking/integritas di Scan, pengerasan keamanan.
 > **1.6.5:** fix runtime native OpenCode Free Android, Combo / Free Pool di pemilih Chat.
 > **1.6.3:** Svelte 5.60.2, pengerasan secret JWT, fix ikon/layout mobile.
 > **1.6.2:** fix restart, provider free di semua tempat, persona inline, Rust lewat 5%.

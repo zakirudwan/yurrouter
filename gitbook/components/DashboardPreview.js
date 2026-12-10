@@ -19,7 +19,7 @@ import {
 } from "./previewStore";
 
 const BASE = process.env.NEXT_PUBLIC_BASE_PATH || "";
-const VERSION = "1.6.5";
+const VERSION = "1.7.0";
 
 const CORE = [
   ["endpoint", "Endpoint & Key", "api", "endpoint"],
