@@ -47,7 +47,7 @@ const SECRET = new TextEncoder().encode(loadJwtSecret());
 export function shouldUseSecureCookie(request) {
   const forceSecureCookie = process.env.AUTH_COOKIE_SECURE === "true";
   const forwardedProto = request?.headers?.get?.("x-forwarded-proto");
-  const isHttpsRequest = forwardedProto === "https";
+  const isHttpsRequest = forwardedProto === "https" || request?.nextUrl?.protocol === "https:" || String(request?.url || "").startsWith("https:");
   return forceSecureCookie || isHttpsRequest;
 }
 
@@ -127,8 +127,11 @@ export async function setDashboardAuthCookie(cookieStore, request, claims = {}) 
   });
 }
 
-export function clearDashboardAuthCookie(cookieStore) {
-  cookieStore.delete("auth_token");
+export function clearDashboardAuthCookie(cookieStore, request) {
+  cookieStore.set("auth_token", "", {
+    httpOnly: true, secure: shouldUseSecureCookie(request),
+    sameSite: "lax", path: "/", maxAge: 0,
+  });
 }
 
 // Verify the current dashboard password (re-auth for sensitive actions).

@@ -52,7 +52,11 @@ async function getCliToken() {
 async function hasValidCliToken(request) {
   const token = request.headers.get(CLI_TOKEN_HEADER);
   if (!token) return false;
-  return token === await getCliToken();
+  const expected = await getCliToken();
+  if (token.length !== expected.length) return false;
+  let diff = 0;
+  for (let i = 0; i < token.length; i++) diff |= token.charCodeAt(i) ^ expected.charCodeAt(i);
+  return diff === 0;
 }
 
 // Public API paths — no auth required (LLM API has its own key auth inside handler).
@@ -276,7 +280,9 @@ async function loadSettings() {
 async function isAuthenticated(request) {
   if (await hasValidToken(request)) return true;
   const settings = await loadSettings();
-  if (settings && settings.requireLogin === false) return true;
+  // requireLogin=false hanya untuk pemakaian lokal: remote tetap wajib
+  // login, dan situs jahat tidak bisa CSRF-tulis ke loopback tanpa sesi.
+  if (settings && settings.requireLogin === false && isLocalRequest(request)) return true;
   return false;
 }
 
@@ -328,6 +334,14 @@ export async function proxy(request) {
   }
 
   if (isPublicLlmApi(pathname)) {
+    if (request.method === "OPTIONS") {
+      return new NextResponse(null, { status: 204, headers: {
+        ...VARY_ORIGIN_HEADERS,
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Authorization, Content-Type, x-api-key, x-goog-api-key",
+      }});
+    }
     if (await canAccessPublicLlmApi(request)) return nextWithVary();
     return jsonWithVary({ error: "API key required for remote API access" }, 401);
   }
@@ -366,7 +380,7 @@ export async function proxy(request) {
     }
 
     // If login not required, allow through
-    if (!requireLogin) return nextWithVary();
+    if (!requireLogin && isLocalRequest(request)) return nextWithVary();
 
     // Verify JWT token (Fase S item 27a: sesi penuh, termasuk klaim TOTP)
     const token = request.cookies.get("auth_token")?.value;

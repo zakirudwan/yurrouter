@@ -24,6 +24,15 @@ export default function ChangelogModal({ isOpen, onClose }) {
     ])
       .then(([md, { marked }]) => {
         marked.setOptions({ gfm: true, breaks: true });
+        const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+        marked.use({ renderer: {
+          html({ text }) { return esc(text); },
+          link({ href, title, tokens }) {
+            const label = this.parser.parseInline(tokens);
+            if (!/^(https?:|mailto:|#|\/)/i.test(href || "")) return label;
+            return `<a href="${esc(href)}"${title ? ` title="${esc(title)}"` : ""} target="_blank" rel="noopener noreferrer">${label}</a>`;
+          },
+        }});
         setHtml(marked.parse(md));
       })
       .catch((err) => setError(err.message || "Failed to load"))
