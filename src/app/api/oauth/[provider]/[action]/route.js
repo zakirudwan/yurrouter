@@ -8,6 +8,8 @@ import {
   pollForToken
 } from "@/lib/oauth/providers";
 import { createProviderConnection } from "@/models";
+import { isLocalRequest } from "@/dashboardGuard";
+import { assertHttpUrl, assertPublicUrlResolved } from "@/shared/utils/ssrfGuard.js";
 import { getProviderConnections } from "@/lib/localDb";
 import { requestLease, requestStatus, resolveLeaseEndpoint, resolveMcodeDataDir, AuthLeaseError } from "open-sse/services/minimaxCodeLease.js";
 import { readDesktopPassToken } from "open-sse/shared/mimoAccount.js";
@@ -519,6 +521,18 @@ export async function POST(request, { params }) {
         return NextResponse.json({ error: "Missing required fields" }, { status: 400 });
       }
 
+      // GitLab self-hosted baseUrl dari body: caller remote wajib publik
+      // (SSRF), lokal tetap bisa GitLab LAN.
+      if (provider === "gitlab" && meta?.baseUrl) {
+        try { assertHttpUrl(meta.baseUrl); } catch {
+          return NextResponse.json({ error: "Only http/https URLs allowed" }, { status: 400 });
+        }
+        if (!isLocalRequest(request)) {
+          try { await assertPublicUrlResolved(meta.baseUrl); } catch {
+            return NextResponse.json({ error: "URL not allowed" }, { status: 400 });
+          }
+        }
+      }
       // Exchange code for tokens (meta carries provider-specific params, e.g. gitlab clientId/baseUrl).
       // systemId (Zed) is merged into meta so the login attempt's own id is
       // used instead of a freshly prepared one. Ignored by other providers.

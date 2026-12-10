@@ -65,6 +65,18 @@ export default function ScanPageClient() {
   const [masking, setMasking] = useState([]);
   const [referenceModel, setReferenceModel] = useState("");
   const [crossResult, setCrossResult] = useState(null);
+  const [probe, setProbe] = useState({ baseUrl: "", apiKey: "", model: "", mode: "light" });
+  const [probeResult, setProbeResult] = useState(null);
+  const [probeRunning, setProbeRunning] = useState(false);
+  const runProbe = async () => {
+    setProbeRunning(true); setError("");
+    try {
+      const res = await fetch("/api/yur/probe", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...probe, optionalTool: true, optionalErrorShape: true }) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Probe gagal");
+      setProbeResult(data.result);
+    } catch (e) { setError(e.message); } finally { setProbeRunning(false); setProbe((s) => ({ ...s, apiKey: "" })); }
+  };
 
   const refresh = useCallback(async () => {
     try {
@@ -319,6 +331,31 @@ export default function ScanPageClient() {
           </div>
         ) : null}
         {onboardingNote ? <p className="mt-3 text-sm text-text-muted">{onboardingNote}</p> : null}
+      </Card>
+
+      <Card>
+        <h2 className="text-base font-semibold text-text-main">Relay Probe — uji relay eksternal</h2>
+        <p className="mt-1 text-sm text-text-muted">84 pemeriksaan standar + 2 opsional: identitas model, token, prompt injection, rantai pasok, streaming. Ringan = screening, Komplek = baterai penuh. Kunci API hanya dipakai selama probe dan tidak disimpan — pakai kunci uji yang bisa dicabut. Satu sinyal lemah bukan bukti; mismatch kuat butuh beberapa sinyal konsisten.</p>
+        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <Input label="Base URL relay" value={probe.baseUrl} onChange={(e) => setProbe({ ...probe, baseUrl: e.target.value })} placeholder="https://relay.example/v1" />
+          <Input label="Model yang diklaim" value={probe.model} onChange={(e) => setProbe({ ...probe, model: e.target.value })} placeholder="mis. claude-opus-4" />
+          <Input label="Kunci API uji" type="password" value={probe.apiKey} onChange={(e) => setProbe({ ...probe, apiKey: e.target.value })} placeholder="sk-…" />
+          <Select label="Mode" value={probe.mode} onChange={(e) => setProbe({ ...probe, mode: e.target.value })} options={[{ value: "light", label: "Ringan (screening)" }, { value: "full", label: "Komplek (84 + 2 opsional)" }]} />
+        </div>
+        <div className="mt-3">
+          <Button variant="primary" icon="radar" onClick={runProbe} disabled={probeRunning || !probe.baseUrl || !probe.apiKey || !probe.model} loading={probeRunning} className="min-h-11">Jalankan Probe</Button>
+        </div>
+        {probeResult ? (
+          <div className="mt-3 rounded-lg border border-border bg-bg p-3 text-sm">
+            <p className="text-text-main"><b>{probeResult.verdict}</b> · skor {probeResult.score ?? "—"}/100 · {probeResult.counts.pass} lolos, {probeResult.counts.fail} gagal, {probeResult.counts.inconclusive} tak dapat dinilai dari {probeResult.counts.total} pemeriksaan ({probeResult.requests} request)</p>
+            <p className="mt-1 text-xs text-text-muted">{probeResult.note}</p>
+            <div className="mt-2 max-h-72 overflow-y-auto">
+              {probeResult.checks.filter((c) => c.result !== "inconclusive").map((c) => (
+                <p key={c.id} className="mt-1 text-text-muted">[{c.category}] {c.name}: <b>{c.result}</b> — {c.evidence}</p>
+              ))}
+            </div>
+          </div>
+        ) : null}
       </Card>
 
       {lastResult ? (

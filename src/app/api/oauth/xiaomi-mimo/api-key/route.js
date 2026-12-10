@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { createProviderConnection } from "@/models";
+import { isLocalRequest } from "@/dashboardGuard";
+import { assertHttpUrl, assertPublicUrlResolved, fetchPublic } from "@/shared/utils/ssrfGuard.js";
 
 /**
  * POST /api/oauth/xiaomi-mimo/api-key
@@ -30,13 +32,22 @@ export async function POST(request) {
     }
 
     const effectiveBaseUrl = (baseUrl || "https://api.xiaomimimo.com/v1").replace(/\/+$/, "");
+    try { assertHttpUrl(effectiveBaseUrl); } catch {
+      return NextResponse.json({ error: "Only http/https URLs allowed" }, { status: 400 });
+    }
+    const guarded = !isLocalRequest(request);
+    if (guarded) {
+      try { await assertPublicUrlResolved(effectiveBaseUrl); } catch {
+        return NextResponse.json({ error: "URL not allowed" }, { status: 400 });
+      }
+    }
 
     // Validate the key against the models endpoint (skipped for session-only)
     let validated = false;
     let modelCount = 0;
     if (key) {
       try {
-        const resp = await fetch(`${effectiveBaseUrl}/models`, {
+        const resp = await (guarded ? fetchPublic : fetch)(`${effectiveBaseUrl}/models`, {
           method: "GET",
           headers: {
             Authorization: `Bearer ${key}`,

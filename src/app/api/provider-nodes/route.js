@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { createProviderNode, getProviderNodes } from "@/models";
 import { OPENAI_COMPATIBLE_PREFIX, ANTHROPIC_COMPATIBLE_PREFIX, CUSTOM_EMBEDDING_PREFIX } from "@/shared/constants/providers";
 import { generateId } from "@/shared/utils";
+import { isLocalRequest } from "@/dashboardGuard";
+import { assertHttpUrl, assertPublicUrlResolved } from "@/shared/utils/ssrfGuard.js";
 
 export const dynamic = "force-dynamic";
 
@@ -40,6 +42,17 @@ export async function POST(request) {
 
     if (!prefix?.trim()) {
       return NextResponse.json({ error: "Prefix is required" }, { status: 400 });
+    }
+
+    if (baseUrl) {
+      try { assertHttpUrl(baseUrl.trim()); } catch {
+        return NextResponse.json({ error: "Only http/https URLs allowed" }, { status: 400 });
+      }
+      if (!isLocalRequest(request)) {
+        try { await assertPublicUrlResolved(baseUrl.trim()); } catch {
+          return NextResponse.json({ error: "URL not allowed" }, { status: 400 });
+        }
+      }
     }
 
     // Determine type

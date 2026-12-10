@@ -47,6 +47,9 @@ const BLOCKED_V4_RANGES = [
   [ipv4ToInt("169.254.0.0"), 16], // includes 169.254.169.254 cloud metadata
   [ipv4ToInt("172.16.0.0"), 12],
   [ipv4ToInt("192.168.0.0"), 16],
+  [ipv4ToInt("192.0.0.0"), 24],
+  [ipv4ToInt("198.18.0.0"), 15],
+  [ipv4ToInt("240.0.0.0"), 4],
 ];
 
 function isBlockedIpv4Int(ip) {
@@ -123,6 +126,9 @@ function isBlockedIpv6Groups(g) {
   if ([0, 1, 2, 3, 4, 5, 6].every(isZero) && g[7] === 1) return true;
   // unspecified ::
   if (g.every((x) => x === 0)) return true;
+  // multicast ff00::/8 + site-local fec0::/10
+  if ((g[0] & 0xff00) === 0xff00) return true;
+  if ((g[0] & 0xffc0) === 0xfec0) return true;
   // link-local fe80::/10
   if ((g[0] & 0xffc0) === 0xfe80) return true;
   // unique local fc00::/7
@@ -182,6 +188,25 @@ export function assertPublicUrl(rawUrl) {
 // domain that merely *resolves* to a private/loopback/metadata address (wildcard-DNS
 // services like nip.io/sslip.io, or an attacker-controlled domain with an A record
 // pointed at 127.0.0.1) is rejected too, not just IPs typed directly into the URL.
+// Host-only variant for non-http proxy URLs (socks5:// etc.): same
+// private/reserved + DNS checks, without the http/https scheme rule.
+export async function assertPublicHostResolved(rawUrl) {
+  const parsed = new URL(rawUrl);
+  const host = normalizeHost(parsed.hostname);
+  if (!host || isBlockedHost(host)) throw new Error("Blocked URL: internal host");
+  const bracketless = host.replace(/^\[|\]$/g, "");
+  if (ipv4ToInt(bracketless) !== null || bracketless.includes(":")) return;
+  let addresses;
+  try {
+    addresses = await dns.promises.lookup(host, { all: true, verbatim: true });
+  } catch { return; }
+  for (const { address, family } of addresses) {
+    if (family === 4 ? isBlockedIpv4(address) : isBlockedIpv6Groups(parseIPv6ToGroups(address) || [])) {
+      throw new Error("Blocked URL: hostname resolves to an internal host");
+    }
+  }
+}
+
 export async function assertPublicUrlResolved(rawUrl) {
   const parsed = assertHttpUrl(rawUrl);
   const host = normalizeHost(parsed.hostname);
@@ -210,7 +235,7 @@ export async function assertPublicUrlResolved(rawUrl) {
 // Credential headers native fetch() strips on a cross-origin redirect. Manual
 // redirect handling must replicate that, or a public URL could 30x a validate
 // probe (Bearer/x-api-key attached) to an attacker host and harvest the key.
-const CREDENTIAL_HEADERS = ["authorization", "cookie", "x-api-key", "api-key", "x-goog-api-key"];
+const CREDENTIAL_HEADERS = ["authorization", "cookie", "x-api-key", "api-key", "x-goog-api-key", "private-token", "x-key", "xi-api-key", "x-subscription-token"];
 
 // fetch() with SSRF-safe manual redirect handling: each hop's target is
 // re-validated through assertPublicUrlResolved (scheme + literal host + DNS)

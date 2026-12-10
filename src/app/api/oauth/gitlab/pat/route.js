@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { createProviderConnection } from "@/models";
+import { isLocalRequest } from "@/dashboardGuard";
+import { assertHttpUrl, assertPublicUrlResolved, fetchPublic } from "@/shared/utils/ssrfGuard.js";
 
 const GITLAB_DEFAULT_BASE = "https://gitlab.com";
 
@@ -22,9 +24,18 @@ export async function POST(request) {
     }
 
     const base = (baseUrl?.trim() || GITLAB_DEFAULT_BASE).replace(/\/$/, "");
+    try { assertHttpUrl(base); } catch {
+      return NextResponse.json({ error: "Only http/https URLs allowed" }, { status: 400 });
+    }
+    const guarded = !isLocalRequest(request);
+    if (guarded) {
+      try { await assertPublicUrlResolved(base); } catch {
+        return NextResponse.json({ error: "URL not allowed" }, { status: 400 });
+      }
+    }
 
     // Verify token by fetching current user
-    const userRes = await fetch(`${base}/api/v4/user`, {
+    const userRes = await (guarded ? fetchPublic : fetch)(`${base}/api/v4/user`, {
       headers: { "Private-Token": token.trim(), Accept: "application/json" },
     });
 

@@ -6,9 +6,8 @@ export async function GET() {
     const settings = await getSettings();
     const requireLogin = settings.requireLogin !== false;
     const tunnelDashboardAccess = settings.tunnelDashboardAccess !== false;
-    const tunnelUrl = settings.tunnelUrl || "";
-    const tailscaleUrl = settings.tailscaleUrl || "";
-    return NextResponse.json({ requireLogin, tunnelDashboardAccess, tunnelUrl, tailscaleUrl });
+    // Endpoint publik: jangan bocorkan URL tunnel/tailscale ke siapa pun.
+    return NextResponse.json({ requireLogin, tunnelDashboardAccess });
   } catch (error) {
     return NextResponse.json({ requireLogin: true }, { status: 200 });
   }

@@ -41,6 +41,7 @@ const nextConfig = {
   outputFileTracingExcludes: {
     "*": ["./gitbook/**/*"]
   },
+  poweredByHeader: false,
   images: {
     unoptimized: true
   },
@@ -72,6 +73,16 @@ const nextConfig = {
   },
   async headers() {
     return [
+      {
+        source: "/:path*",
+        headers: [
+          { key: "X-Content-Type-Options", value: "nosniff" },
+          { key: "X-Frame-Options", value: "SAMEORIGIN" },
+          { key: "Referrer-Policy", value: "same-origin" },
+          { key: "Permissions-Policy", value: "camera=(self), microphone=(self), geolocation=()" },
+          { key: "Content-Security-Policy", value: "frame-ancestors 'self'; base-uri 'self'; object-src 'none'" },
+        ],
+      },
       {
         // Aset /_next/static ber-hash konten: URL berubah tiap isi berubah,
         // jadi aman di-cache setahun penuh tanpa revalidasi (immutable).

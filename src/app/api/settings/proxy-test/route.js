@@ -1,9 +1,21 @@
 import { NextResponse } from "next/server";
 import { testProxyUrl } from "@/lib/network/proxyTest";
+import { isLocalRequest } from "@/dashboardGuard";
+import { assertPublicHostResolved, assertPublicUrlResolved } from "@/shared/utils/ssrfGuard.js";
 
 export async function POST(request) {
   try {
     const body = await request.json();
+    // Caller remote tidak boleh menembak proxy/target internal (SSRF);
+    // caller lokal tetap bisa tes proxy LAN/localhost.
+    if (!isLocalRequest(request)) {
+      try {
+        if (body?.proxyUrl) await assertPublicHostResolved(body.proxyUrl);
+        if (body?.testUrl) await assertPublicUrlResolved(body.testUrl);
+      } catch {
+        return NextResponse.json({ ok: false, error: "URL not allowed" }, { status: 400 });
+      }
+    }
     const result = await testProxyUrl({
       proxyUrl: body?.proxyUrl,
       testUrl: body?.testUrl,

@@ -94,6 +94,23 @@ export async function fetchOidcDiscovery(issuerUrl) {
   // L13: discovery yang mengaku issuer lain = dokumen dari IdP yang salah
   // (salah ketik issuer, atau IdP jahat yang discovery-nya menunjuk ke
   // endpoint penyerang) — tolak sebelum endpoint apa pun dipakai.
+  // Endpoint discovery tidak boleh downgrade: issuer https -> endpoint
+  // wajib https (host boleh beda, mis. Google). Issuer http (IdP LAN)
+  // -> endpoint http hanya ke host yang sama.
+  {
+    const issuer = new URL(trimTrailingSlashes(issuerUrl));
+    for (const field of ["authorization_endpoint", "token_endpoint", "jwks_uri", "userinfo_endpoint"]) {
+      const value = discovery?.[field];
+      if (!value) continue;
+      let ep;
+      try { ep = new URL(value); } catch {
+        throw new Error(`OIDC discovery ${field} bukan URL valid`);
+      }
+      const ok = ep.protocol === "https:" ||
+        (issuer.protocol === "http:" && ep.protocol === "http:" && ep.host === issuer.host);
+      if (!ok) throw new Error(`OIDC discovery ${field} ditolak: skema/host tidak aman`);
+    }
+  }
   if (!sameOidcIssuerUrl(discovery?.issuer, issuerUrl)) {
     throw new Error(
       `OIDC discovery issuer mismatch: dokumen dari ${discoveryUrl} mengaku issuer "${discovery?.issuer || "(kosong)"}", bukan "${trimTrailingSlashes(issuerUrl)}"`

@@ -14,6 +14,8 @@ import {
   isNousApiKeyAccepted,
 } from "open-sse/services/nous.js";
 import { normalizeProviderId } from "@/lib/providerNormalization";
+import { isLocalRequest } from "@/dashboardGuard";
+import { assertHttpUrl, fetchPublic } from "@/shared/utils/ssrfGuard.js";
 
 // Probe a webSearch/webFetch provider using its searchConfig/fetchConfig.
 // Returns true if API key is accepted (status !== 401 && !== 403).
@@ -114,6 +116,12 @@ export async function POST(request) {
       return NextResponse.json({ error: "Provider and API key required" }, { status: 400 });
     }
 
+    // URL dari node DB / providerSpecificData: caller remote lewat
+    // fetchPublic (SSRF guard + redirect revalidasi), lokal bebas self-hosted.
+    const guardedFetch = async (url, options) => {
+      assertHttpUrl(url);
+      return isLocalRequest(request) ? fetch(url, options) : fetchPublic(url, options);
+    };
     let isValid = false;
     let error = null;
 
@@ -125,7 +133,7 @@ export async function POST(request) {
           return NextResponse.json({ error: "OpenAI Compatible node not found" }, { status: 404 });
         }
         const modelsUrl = `${node.baseUrl?.replace(/\/$/, "")}/models`;
-        const res = await fetch(modelsUrl, {
+        const res = await guardedFetch(modelsUrl, {
           headers: { "Authorization": `Bearer ${apiKey}` },
         });
         isValid = res.ok;
@@ -142,7 +150,7 @@ export async function POST(request) {
           return NextResponse.json({ error: "Custom Embedding node not found" }, { status: 404 });
         }
         const baseUrl = node.baseUrl?.replace(/\/$/, "");
-        const modelsRes = await fetch(`${baseUrl}/models`, {
+        const modelsRes = await guardedFetch(`${baseUrl}/models`, {
           headers: { "Authorization": `Bearer ${apiKey}` },
         });
         if (modelsRes.ok) {
@@ -153,7 +161,7 @@ export async function POST(request) {
           return NextResponse.json({ valid: false, error: "Invalid API key" });
         }
         // Fallback: probe /embeddings with a common test model — many providers lack /models
-        const embedRes = await fetch(`${baseUrl}/embeddings`, {
+        const embedRes = await guardedFetch(`${baseUrl}/embeddings`, {
           method: "POST",
           headers: { "Authorization": `Bearer ${apiKey}`, "Content-Type": "application/json" },
           body: JSON.stringify({ model: probeModel("test"), input: "ping" }),
@@ -180,7 +188,7 @@ export async function POST(request) {
         const messagesUrl = `${normalizedBase}/v1/messages`;
         const model = probeModel(node.defaultModel || "claude-3-haiku-20240307");
 
-        const res = await fetch(messagesUrl, {
+        const res = await guardedFetch(messagesUrl, {
           method: "POST",
           headers: {
             "x-api-key": apiKey,
@@ -240,7 +248,7 @@ export async function POST(request) {
         };
         if (organization) headers["OpenAI-Organization"] = organization;
 
-        const azureRes = await fetch(url, {
+        const azureRes = await guardedFetch(url, {
           method: "POST",
           headers,
           body: JSON.stringify({
