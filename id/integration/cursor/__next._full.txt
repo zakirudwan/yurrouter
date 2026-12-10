@@ -1,0 +1,167 @@
+1:"$Sreact.fragment"
+2:I[39756,["/yurrouter/_next/static/chunks/ff1a16fafef87110.js","/yurrouter/_next/static/chunks/803a574de9eda7ae.js"],"default"]
+3:I[37457,["/yurrouter/_next/static/chunks/ff1a16fafef87110.js","/yurrouter/_next/static/chunks/803a574de9eda7ae.js"],"default"]
+5:I[97367,["/yurrouter/_next/static/chunks/ff1a16fafef87110.js","/yurrouter/_next/static/chunks/803a574de9eda7ae.js"],"OutletBoundary"]
+6:"$Sreact.suspense"
+8:I[97367,["/yurrouter/_next/static/chunks/ff1a16fafef87110.js","/yurrouter/_next/static/chunks/803a574de9eda7ae.js"],"ViewportBoundary"]
+a:I[97367,["/yurrouter/_next/static/chunks/ff1a16fafef87110.js","/yurrouter/_next/static/chunks/803a574de9eda7ae.js"],"MetadataBoundary"]
+c:I[68027,[],"default"]
+:HL["/yurrouter/_next/static/chunks/b70751f88d5e9427.css","style"]
+:HL["/yurrouter/_next/static/media/InterVariable_latin-s.p.c757f81b.woff2","font",{"crossOrigin":"","type":"font/woff2"}]
+0:{"P":null,"b":"5Vwsv6Tv9oM5C-7WsVMSY","c":["","id","integration","cursor",""],"q":"","i":false,"f":[[["",{"children":[["lang","id","d"],{"children":[["slug","integration/cursor","c"],{"children":["__PAGE__",{}]}]}]},"$undefined","$undefined",true],[["$","$1","c",{"children":[[["$","link","0",{"rel":"stylesheet","href":"/yurrouter/_next/static/chunks/b70751f88d5e9427.css","precedence":"next","crossOrigin":"$undefined","nonce":"$undefined"}]],["$","html",null,{"lang":"en","children":["$","body",null,{"className":"inter_cc237f94-module__Gb7Kia__variable bg-[#FDFAF6] text-[#5B6472]","children":["$","$L2",null,{"parallelRouterKey":"children","error":"$undefined","errorStyles":"$undefined","errorScripts":"$undefined","template":["$","$L3",null,{}],"templateStyles":"$undefined","templateScripts":"$undefined","notFound":[[["$","title",null,{"children":"404: This page could not be found."}],["$","div",null,{"style":{"fontFamily":"system-ui,\"Segoe UI\",Roboto,Helvetica,Arial,sans-serif,\"Apple Color Emoji\",\"Segoe UI Emoji\"","height":"100vh","textAlign":"center","display":"flex","flexDirection":"column","alignItems":"center","justifyContent":"center"},"children":["$","div",null,{"children":[["$","style",null,{"dangerouslySetInnerHTML":{"__html":"body{color:#000;background:#fff;margin:0}.next-error-h1{border-right:1px solid rgba(0,0,0,.3)}@media (prefers-color-scheme:dark){body{color:#fff;background:#000}.next-error-h1{border-right:1px solid rgba(255,255,255,.3)}}"}}],["$","h1",null,{"className":"next-error-h1","style":{"display":"inline-block","margin":"0 20px 0 0","padding":"0 23px 0 0","fontSize":24,"fontWeight":500,"verticalAlign":"top","lineHeight":"49px"},"children":404}],["$","div",null,{"style":{"display":"inline-block"},"children":["$","h2",null,{"style":{"fontSize":14,"fontWeight":400,"lineHeight":"49px","margin":0},"children":"This page could not be found."}]}]]}]}]],[]],"forbidden":"$undefined","unauthorized":"$undefined"}]}]}]]}],{"children":[["$","$1","c",{"children":[null,["$","$L2",null,{"parallelRouterKey":"children","error":"$undefined","errorStyles":"$undefined","errorScripts":"$undefined","template":["$","$L3",null,{}],"templateStyles":"$undefined","templateScripts":"$undefined","notFound":"$undefined","forbidden":"$undefined","unauthorized":"$undefined"}]]}],{"children":[["$","$1","c",{"children":[null,["$","$L2",null,{"parallelRouterKey":"children","error":"$undefined","errorStyles":"$undefined","errorScripts":"$undefined","template":["$","$L3",null,{}],"templateStyles":"$undefined","templateScripts":"$undefined","notFound":"$undefined","forbidden":"$undefined","unauthorized":"$undefined"}]]}],{"children":[["$","$1","c",{"children":["$L4",[["$","script","script-0",{"src":"/yurrouter/_next/static/chunks/ff1a16fafef87110.js","async":true,"nonce":"$undefined"}],["$","script","script-1",{"src":"/yurrouter/_next/static/chunks/0b4f9e17b7efec3c.js","async":true,"nonce":"$undefined"}],["$","script","script-2",{"src":"/yurrouter/_next/static/chunks/3c680f67fc5c674b.js","async":true,"nonce":"$undefined"}]],["$","$L5",null,{"children":["$","$6",null,{"name":"Next.MetadataOutlet","children":"$@7"}]}]]}],{},null,false,false]},null,false,false]},null,false,false]},null,false,false],["$","$1","h",{"children":[null,["$","$L8",null,{"children":"$L9"}],["$","div",null,{"hidden":true,"children":["$","$La",null,{"children":["$","$6",null,{"name":"Next.Metadata","children":"$Lb"}]}]}],["$","meta",null,{"name":"next-size-adjust","content":""}]]}],false]],"m":"$undefined","G":["$c",[]],"S":true}
+d:I[81956,["/yurrouter/_next/static/chunks/ff1a16fafef87110.js","/yurrouter/_next/static/chunks/0b4f9e17b7efec3c.js","/yurrouter/_next/static/chunks/3c680f67fc5c674b.js"],"default"]
+e:I[22982,["/yurrouter/_next/static/chunks/ff1a16fafef87110.js","/yurrouter/_next/static/chunks/0b4f9e17b7efec3c.js","/yurrouter/_next/static/chunks/3c680f67fc5c674b.js"],"default"]
+f:T1238,# Cursor
+
+Integrasikan YurRouter dengan Cursor IDE untuk mengarahkan request AI Anda melalui sistem routing cerdas YurRouter.
+
+## Prasyarat
+
+- Cursor IDE terinstal
+- Akun Cursor Pro (diperlukan untuk custom API endpoint)
+- Cloud endpoint YurRouter sudah dikonfigurasi
+- API key dari dashboard YurRouter
+
+## ⚠️ Catatan Penting
+
+> **Cloud Endpoint Wajib**: Cursor mengarahkan request melalui servernya sendiri dan tidak mendukung localhost endpoint. Anda harus menggunakan cloud endpoint YurRouter: `https://zakirudwan.github.io/yurrouter`
+
+> **Cursor Pro Wajib**: Fitur ini memerlukan akun Cursor Pro untuk menggunakan custom API endpoint.
+
+## Pengaturan
+
+### 1. Buka Pengaturan Cursor
+
+1. Buka Cursor IDE
+2. Buka **Settings** (Cmd/Ctrl + ,)
+3. Buka bagian **Models**
+
+### 2. Aktifkan OpenAI API
+
+1. Cari opsi **OpenAI API key**
+2. Aktifkan toggle untuk mengaktifkan konfigurasi custom API
+
+### 3. Konfigurasi Base URL
+
+Atur base URL ke cloud endpoint YurRouter:
+
+```
+https://zakirudwan.github.io/yurrouter
+```
+
+**Langkah-langkah:**
+1. Di pengaturan Models, cari kolom **Base URL**
+2. Masukkan: `https://zakirudwan.github.io/yurrouter`
+3. Klik **Save**
+
+### 4. Tambahkan API Key
+
+1. Di kolom **API Key**, masukkan API key YurRouter Anda
+2. Anda dapat menemukan API key di dashboard YurRouter pada **Settings → API Keys**
+3. Klik **Save**
+
+### 5. Tambahkan Custom Model
+
+1. Klik tombol **View All Models**
+2. Klik **Add Custom Model**
+3. Masukkan nama model dari konfigurasi YurRouter Anda (mis., `gpt-4`, `claude-opus-4-5`, dll.)
+4. Klik **Add**
+
+### 6. Pilih Model
+
+1. Di antarmuka chat Cursor, klik dropdown pemilih model
+2. Pilih custom model Anda dari daftar
+3. Mulai gunakan YurRouter dengan Cursor!
+
+## Contoh Konfigurasi
+
+Pengaturan Cursor Anda seharusnya terlihat seperti ini:
+
+```
+OpenAI API: ✓ Enabled
+Base URL: https://zakirudwan.github.io/yurrouter
+API Key: sk-yurrouter-xxxxxxxxxxxxx
+Custom Models: gpt-4, claude-opus-4-5, gemini-2.0-flash
+```
+
+## Model yang Tersedia
+
+Anda dapat menggunakan model apa pun yang dikonfigurasi di dashboard YurRouter Anda. Contoh umum:
+
+| Nama Model | Provider | Deskripsi |
+|------------|----------|-------------|
+| `gpt-4` | OpenAI | GPT-4 Turbo |
+| `gpt-4o` | OpenAI | GPT-4 Optimized |
+| `claude-opus-4-5` | Anthropic | Claude Opus 4.5 |
+| `claude-sonnet-4-5` | Anthropic | Claude Sonnet 4.5 |
+| `gemini-2.0-flash` | Google | Gemini 2.0 Flash |
+
+## Penggunaan
+
+### Antarmuka Chat
+
+1. Buka chat Cursor (Cmd/Ctrl + L)
+2. Pilih model Anda dari dropdown
+3. Mulai chat dengan AI melalui YurRouter
+
+### Pembuatan Kode Inline
+
+1. Pilih kode di editor Anda
+2. Tekan Cmd/Ctrl + K
+3. Masukkan prompt Anda
+4. Cursor akan menggunakan YurRouter untuk membuat kode
+
+### Penjelasan Kode
+
+1. Pilih kode di editor Anda
+2. Tekan Cmd/Ctrl + L
+3. Tanyakan "Explain this code"
+4. Dapatkan penjelasan berbasis AI melalui YurRouter
+
+## Pemecahan Masalah
+
+### Error "Invalid API Key"
+
+1. Periksa API key Anda di dashboard YurRouter
+2. Pastikan Anda menyalin seluruh key termasuk awalan `sk-yurrouter-`
+3. Periksa apakah API key belum kedaluwarsa
+4. Coba buat ulang API key baru
+
+### Error "Model Not Found"
+
+1. Pastikan nama model sama persis dengan konfigurasi YurRouter Anda
+2. Periksa apakah koneksi provider aktif di dashboard YurRouter
+3. Pastikan model tersedia di provider yang terhubung
+4. Coba gunakan nama model lengkap (mis., `openai/gpt-4` sebagai pengganti `gpt-4`)
+
+### Masalah Koneksi
+
+1. Pastikan Anda menggunakan cloud endpoint: `https://zakirudwan.github.io/yurrouter`
+2. Periksa koneksi internet Anda
+3. Pastikan layanan cloud YurRouter beroperasi
+4. Coba nonaktifkan VPN atau proxy jika aktif
+
+### Localhost Tidak Berfungsi
+
+> **Ingat**: Cursor tidak mendukung localhost endpoint. Anda harus menggunakan cloud endpoint `https://zakirudwan.github.io/yurrouter`. Jika Anda perlu menggunakan instance YurRouter lokal, pertimbangkan layanan tunneling seperti ngrok untuk mengekspos endpoint lokal Anda.
+
+## Pengaturan Cloud Endpoint
+
+Jika Anda menjalankan YurRouter secara lokal dan ingin menggunakannya dengan Cursor:
+
+1. Aktifkan cloud endpoint di pengaturan YurRouter
+2. Konfigurasi URL cloud endpoint Anda di dashboard YurRouter
+3. Gunakan URL cloud di pengaturan Cursor
+4. Pastikan instance YurRouter lokal Anda dapat diakses dari internet
+
+## Praktik Terbaik
+
+1. **Gunakan Alias Model**: Buat alias pendek untuk model yang sering digunakan di YurRouter
+2. **Pantau Penggunaan**: Periksa dashboard YurRouter untuk statistik penggunaan dan biaya
+3. **Rotasi API Key**: Rotasi API key Anda secara berkala demi keamanan
+4. **Uji Model**: Coba berbagai model untuk menemukan yang terbaik untuk kasus penggunaan Anda
+4:["$","$Ld",null,{"headings":[{"level":2,"text":"Prasyarat","id":"prasyarat"},{"level":2,"text":"Catatan Penting","id":"catatan-penting"},{"level":2,"text":"Pengaturan","id":"pengaturan"},{"level":3,"text":"1. Buka Pengaturan Cursor","id":"1-buka-pengaturan-cursor"},{"level":3,"text":"2. Aktifkan OpenAI API","id":"2-aktifkan-openai-api"},{"level":3,"text":"3. Konfigurasi Base URL","id":"3-konfigurasi-base-url"},{"level":3,"text":"4. Tambahkan API Key","id":"4-tambahkan-api-key"},{"level":3,"text":"5. Tambahkan Custom Model","id":"5-tambahkan-custom-model"},{"level":3,"text":"6. Pilih Model","id":"6-pilih-model"},{"level":2,"text":"Contoh Konfigurasi","id":"contoh-konfigurasi"},{"level":2,"text":"Model yang Tersedia","id":"model-yang-tersedia"},{"level":2,"text":"Penggunaan","id":"penggunaan"},{"level":3,"text":"Antarmuka Chat","id":"antarmuka-chat"},{"level":3,"text":"Pembuatan Kode Inline","id":"pembuatan-kode-inline"},{"level":3,"text":"Penjelasan Kode","id":"penjelasan-kode"},{"level":2,"text":"Pemecahan Masalah","id":"pemecahan-masalah"},{"level":3,"text":"Error \"Invalid API Key\"","id":"error-invalid-api-key"},{"level":3,"text":"Error \"Model Not Found\"","id":"error-model-not-found"},{"level":3,"text":"Masalah Koneksi","id":"masalah-koneksi"},{"level":3,"text":"Localhost Tidak Berfungsi","id":"localhost-tidak-berfungsi"},{"level":2,"text":"Pengaturan Cloud Endpoint","id":"pengaturan-cloud-endpoint"},{"level":2,"text":"Praktik Terbaik","id":"praktik-terbaik"}],"lang":"id","children":["$","$Le",null,{"content":"$f"}]}]
+9:[["$","meta","0",{"charSet":"utf-8"}],["$","meta","1",{"name":"viewport","content":"width=device-width, initial-scale=1"}]]
+10:I[27201,["/yurrouter/_next/static/chunks/ff1a16fafef87110.js","/yurrouter/_next/static/chunks/803a574de9eda7ae.js"],"IconMark"]
+7:null
+b:[["$","title","0",{"children":"YurRouter Documentation"}],["$","meta","1",{"name":"description","content":"YurRouter 1.7.0 — Smart AI model router - Maximize subscriptions, minimize costs"}],["$","link","2",{"rel":"icon","href":"/yurrouter/icon.svg?icon.c0f67f40.svg","sizes":"any","type":"image/svg+xml"}],["$","$L10","3",{}]]

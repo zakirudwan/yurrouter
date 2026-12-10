@@ -1,0 +1,4 @@
+1:"$Sreact.fragment"
+2:I[39756,["/yurrouter/_next/static/chunks/ff1a16fafef87110.js","/yurrouter/_next/static/chunks/803a574de9eda7ae.js"],"default"]
+3:I[37457,["/yurrouter/_next/static/chunks/ff1a16fafef87110.js","/yurrouter/_next/static/chunks/803a574de9eda7ae.js"],"default"]
+0:{"buildId":"5Vwsv6Tv9oM5C-7WsVMSY","rsc":["$","$1","c",{"children":[null,["$","$L2",null,{"parallelRouterKey":"children","template":["$","$L3",null,{}]}]]}],"loading":null,"isPartial":false}

@@ -1,0 +1,120 @@
+1:"$Sreact.fragment"
+2:I[81956,["/yurrouter/_next/static/chunks/ff1a16fafef87110.js","/yurrouter/_next/static/chunks/0b4f9e17b7efec3c.js","/yurrouter/_next/static/chunks/3c680f67fc5c674b.js"],"default"]
+3:I[22982,["/yurrouter/_next/static/chunks/ff1a16fafef87110.js","/yurrouter/_next/static/chunks/0b4f9e17b7efec3c.js","/yurrouter/_next/static/chunks/3c680f67fc5c674b.js"],"default"]
+9:I[97367,["/yurrouter/_next/static/chunks/ff1a16fafef87110.js","/yurrouter/_next/static/chunks/803a574de9eda7ae.js"],"OutletBoundary"]
+a:"$Sreact.suspense"
+4:Tae2,# Claude Code
+
+Integrasikan YurRouter dengan Claude Code CLI untuk mengarahkan request Anthropic API Anda melalui sistem routing cerdas YurRouter.
+
+## Prasyarat
+
+- Claude Code CLI terinstal
+- YurRouter berjalan secara lokal atau cloud endpoint sudah dikonfigurasi
+- API key dari dashboard YurRouter
+
+## Pengaturan
+
+### 1. Konfigurasi Environment Variables
+
+Atur environment variables berikut di file konfigurasi shell Anda (`~/.bashrc`, `~/.zshrc`, atau `~/.bash_profile`):
+
+```bash
+# Base URL for YurRouter
+export ANTHROPIC_BASE_URL="http://localhost:20129/v1"
+
+# Optional: Set default models for aliases
+export ANTHROPIC_DEFAULT_OPUS_MODEL="cc/claude-opus-4-5-20251101"
+export ANTHROPIC_DEFAULT_SONNET_MODEL="cc/claude-sonnet-4-5-20250929"
+export ANTHROPIC_DEFAULT_HAIKU_MODEL="cc/claude-haiku-4-5-20251001"
+```
+
+### 2. Muat Ulang Konfigurasi Shell
+
+```bash
+source ~/.zshrc  # or ~/.bashrc
+```
+
+### 3. Verifikasi Konfigurasi
+
+Periksa apakah environment variables sudah diatur dengan benar:
+
+```bash
+echo $ANTHROPIC_BASE_URL
+```
+
+## Alias Model
+
+Claude Code mendukung alias model berikut yang dipetakan ke model YurRouter:
+
+| Alias | Model | Environment Variable |
+|-------|-------|---------------------|
+| `opus` | Claude Opus 4.5 | `ANTHROPIC_DEFAULT_OPUS_MODEL` |
+| `sonnet` | Claude Sonnet 4.5 | `ANTHROPIC_DEFAULT_SONNET_MODEL` |
+| `haiku` | Claude Haiku 4.5 | `ANTHROPIC_DEFAULT_HAIKU_MODEL` |
+
+## Contoh Penggunaan
+
+### Menggunakan Alias Model
+
+```bash
+# Use Opus model
+claude --model opus "Explain quantum computing"
+
+# Use Sonnet model
+claude --model sonnet "Write a Python function"
+
+# Use Haiku model
+claude --model haiku "Quick code review"
+```
+
+### Menggunakan Nama Model Lengkap
+
+```bash
+claude --model cc/claude-opus-4-5-20251101 "Your prompt here"
+```
+
+## File Pengaturan
+
+Claude Code menyimpan konfigurasinya di `~/.claude/settings.json`. Anda dapat mengedit file ini secara manual jika diperlukan:
+
+```json
+{
+  "baseUrl": "http://localhost:20129/v1",
+  "defaultModel": "sonnet"
+}
+```
+
+## Pemecahan Masalah
+
+### Masalah Koneksi
+
+Jika Anda mengalami error koneksi:
+
+1. Pastikan YurRouter sedang berjalan: `curl http://localhost:20129/health`
+2. Periksa apakah environment variables sudah diatur dengan benar
+3. Pastikan tidak ada firewall yang memblokir port 20129
+
+### Model Tidak Ditemukan
+
+Jika Anda mendapatkan error "model not found":
+
+1. Pastikan nama model sesuai dengan konfigurasi YurRouter Anda
+2. Periksa apakah koneksi provider aktif di dashboard YurRouter
+3. Pastikan model tersedia di provider yang terhubung
+
+## Cloud Endpoint
+
+Untuk menggunakan cloud endpoint YurRouter sebagai pengganti localhost:
+
+```bash
+export ANTHROPIC_BASE_URL="https://zakirudwan.github.io/yurrouter"
+```
+
+Pastikan Anda sudah mengonfigurasi API key di dashboard cloud YurRouter.
+0:{"buildId":"5Vwsv6Tv9oM5C-7WsVMSY","rsc":["$","$1","c",{"children":[["$","$L2",null,{"headings":[{"level":2,"text":"Prasyarat","id":"prasyarat"},{"level":2,"text":"Pengaturan","id":"pengaturan"},{"level":3,"text":"1. Konfigurasi Environment Variables","id":"1-konfigurasi-environment-variables"},{"level":3,"text":"2. Muat Ulang Konfigurasi Shell","id":"2-muat-ulang-konfigurasi-shell"},{"level":3,"text":"3. Verifikasi Konfigurasi","id":"3-verifikasi-konfigurasi"},{"level":2,"text":"Alias Model","id":"alias-model"},{"level":2,"text":"Contoh Penggunaan","id":"contoh-penggunaan"},{"level":3,"text":"Menggunakan Alias Model","id":"menggunakan-alias-model"},{"level":3,"text":"Menggunakan Nama Model Lengkap","id":"menggunakan-nama-model-lengkap"},{"level":2,"text":"File Pengaturan","id":"file-pengaturan"},{"level":2,"text":"Pemecahan Masalah","id":"pemecahan-masalah"},{"level":3,"text":"Masalah Koneksi","id":"masalah-koneksi"},{"level":3,"text":"Model Tidak Ditemukan","id":"model-tidak-ditemukan"},{"level":2,"text":"Cloud Endpoint","id":"cloud-endpoint"}],"lang":"id","children":["$","$L3",null,{"content":"$4"}]}],["$L5","$L6","$L7"],"$L8"]}],"loading":null,"isPartial":false}
+5:["$","script","script-0",{"src":"/yurrouter/_next/static/chunks/ff1a16fafef87110.js","async":true}]
+6:["$","script","script-1",{"src":"/yurrouter/_next/static/chunks/0b4f9e17b7efec3c.js","async":true}]
+7:["$","script","script-2",{"src":"/yurrouter/_next/static/chunks/3c680f67fc5c674b.js","async":true}]
+8:["$","$L9",null,{"children":["$","$a",null,{"name":"Next.MetadataOutlet","children":"$@b"}]}]
+b:null

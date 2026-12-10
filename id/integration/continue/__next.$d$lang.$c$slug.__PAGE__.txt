@@ -1,0 +1,260 @@
+1:"$Sreact.fragment"
+2:I[81956,["/yurrouter/_next/static/chunks/ff1a16fafef87110.js","/yurrouter/_next/static/chunks/0b4f9e17b7efec3c.js","/yurrouter/_next/static/chunks/3c680f67fc5c674b.js"],"default"]
+3:I[22982,["/yurrouter/_next/static/chunks/ff1a16fafef87110.js","/yurrouter/_next/static/chunks/0b4f9e17b7efec3c.js","/yurrouter/_next/static/chunks/3c680f67fc5c674b.js"],"default"]
+9:I[97367,["/yurrouter/_next/static/chunks/ff1a16fafef87110.js","/yurrouter/_next/static/chunks/803a574de9eda7ae.js"],"OutletBoundary"]
+a:"$Sreact.suspense"
+4:T193c,# Continue
+
+Integrasikan YurRouter dengan ekstensi Continue untuk menghadirkan bantuan AI langsung di dalam Visual Studio Code.
+
+## Prasyarat
+
+- Visual Studio Code terinstal
+- Ekstensi Continue terinstal dari VSCode marketplace
+- API key YurRouter dari [dashboard](http://localhost:20129/dashboard)
+- YurRouter berjalan (lokal atau cloud)
+
+## Langkah Konfigurasi
+
+### 1. Buka Konfigurasi Continue
+
+1. Buka VSCode
+2. Tekan `Cmd+Shift+P` (Mac) atau `Ctrl+Shift+P` (Windows/Linux)
+3. Ketik "Continue: Open Config" lalu pilih
+4. Ini akan membuka `~/.continue/config.json`
+
+### 2. Tambahkan Konfigurasi Model YurRouter
+
+Tambahkan konfigurasi berikut ke `config.json` Anda:
+
+**Pengaturan Satu Model:**
+```json
+{
+  "models": [
+    {
+      "title": "YurRouter - Claude Opus",
+      "provider": "openai",
+      "model": "cc/claude-opus-4-5-20251101",
+      "apiKey": "your-api-key-from-dashboard",
+      "apiBase": "http://localhost:20129/v1"
+    }
+  ]
+}
+```
+
+**Pengaturan Beberapa Model:**
+```json
+{
+  "models": [
+    {
+      "title": "YurRouter - Claude Opus (Best)",
+      "provider": "openai",
+      "model": "cc/claude-opus-4-5-20251101",
+      "apiKey": "your-api-key-from-dashboard",
+      "apiBase": "http://localhost:20129/v1"
+    },
+    {
+      "title": "YurRouter - Claude Sonnet (Balanced)",
+      "provider": "openai",
+      "model": "cc/claude-sonnet-4-20250514",
+      "apiKey": "your-api-key-from-dashboard",
+      "apiBase": "http://localhost:20129/v1"
+    },
+    {
+      "title": "YurRouter - DeepSeek Chat (Code)",
+      "provider": "openai",
+      "model": "cx/deepseek-chat",
+      "apiKey": "your-api-key-from-dashboard",
+      "apiBase": "http://localhost:20129/v1"
+    },
+    {
+      "title": "YurRouter - Claude Haiku (Fast)",
+      "provider": "openai",
+      "model": "cc/claude-haiku-4-20250514",
+      "apiKey": "your-api-key-from-dashboard",
+      "apiBase": "http://localhost:20129/v1"
+    }
+  ]
+}
+```
+
+**Untuk YurRouter Cloud:**
+Ganti `apiBase` dengan:
+```json
+"apiBase": "http://localhost:20129/v1"
+```
+
+### 3. Simpan dan Muat Ulang
+
+1. Simpan file konfigurasi
+2. Muat ulang jendela VSCode: `Cmd+Shift+P` → "Developer: Reload Window"
+3. Ekstensi Continue akan memuat konfigurasi baru
+
+### 4. Pilih Model
+
+1. Buka sidebar Continue (klik ikon Continue di panel kiri)
+2. Klik dropdown pemilih model di bagian atas
+3. Pilih model YurRouter yang Anda inginkan
+
+## Model yang Tersedia
+
+### Model Claude (Anthropic)
+- `cc/claude-opus-4-5-20251101` - Paling mumpuni, terbaik untuk tugas kompleks
+- `cc/claude-sonnet-4-20250514` - Performa dan kecepatan seimbang
+- `cc/claude-haiku-4-20250514` - Paling cepat, cocok untuk tugas sederhana
+
+### Model DeepSeek
+- `cx/deepseek-chat` - Sangat baik untuk pembuatan kode
+- `cx/deepseek-reasoner` - Terbaik untuk pemecahan masalah kompleks
+
+### Model GLM (Zhipu AI)
+- `glm/glm-4-plus` - Bahasa Mandarin dan Inggris tingkat lanjut
+- `glm/glm-4-flash` - Respons cepat
+
+## Contoh Penggunaan
+
+### Penjelasan Kode
+1. Pilih kode di editor
+2. Buka sidebar Continue
+3. Ketik: "Explain this code"
+4. Model: `cc/claude-sonnet-4-20250514`
+
+### Pembuatan Kode
+1. Buka sidebar Continue
+2. Ketik: "Create a React component for user profile card"
+3. Model: `cx/deepseek-chat`
+
+### Refactoring
+1. Pilih kode yang akan di-refactor
+2. Ketik: "Refactor this to use async/await"
+3. Model: `cc/claude-sonnet-4-20250514`
+
+### Perbaikan Bug
+1. Pilih kode bermasalah
+2. Ketik: "Find and fix the bug in this code"
+3. Model: `cx/deepseek-reasoner`
+
+## Konfigurasi Lanjutan
+
+### Prompt Sistem Kustom
+
+Tambahkan prompt sistem kustom untuk perilaku tertentu:
+
+```json
+{
+  "models": [
+    {
+      "title": "YurRouter - Code Expert",
+      "provider": "openai",
+      "model": "cx/deepseek-chat",
+      "apiKey": "your-api-key",
+      "apiBase": "http://localhost:20129/v1",
+      "systemMessage": "You are an expert programmer. Always provide clean, well-documented code with best practices."
+    }
+  ]
+}
+```
+
+### Temperature dan Parameter
+
+Sesuaikan perilaku model dengan parameter:
+
+```json
+{
+  "models": [
+    {
+      "title": "YurRouter - Creative Writer",
+      "provider": "openai",
+      "model": "cc/claude-opus-4-5-20251101",
+      "apiKey": "your-api-key",
+      "apiBase": "http://localhost:20129/v1",
+      "temperature": 0.9,
+      "topP": 0.95
+    }
+  ]
+}
+```
+
+### Penyedia Konteks (Context Providers)
+
+Konfigurasi konteks apa yang dikirim Continue ke model:
+
+```json
+{
+  "contextProviders": [
+    {
+      "name": "code",
+      "params": {
+        "maxLines": 100
+      }
+    },
+    {
+      "name": "diff",
+      "params": {}
+    },
+    {
+      "name": "terminal",
+      "params": {}
+    }
+  ]
+}
+```
+
+## Pintasan Keyboard
+
+- `Cmd+L` (Mac) / `Ctrl+L` (Windows/Linux) - Buka obrolan Continue
+- `Cmd+I` (Mac) / `Ctrl+I` (Windows/Linux) - Edit inline
+- `Cmd+Shift+R` (Mac) / `Ctrl+Shift+R` (Windows/Linux) - Buat ulang respons
+
+## Pemecahan Masalah
+
+### Model Tidak Merespons
+- Periksa YurRouter berjalan: `curl http://localhost:20129/health`
+- Verifikasi API key di config.json
+- Periksa VSCode Developer Console untuk error: `Help` → `Toggle Developer Tools`
+
+### Model yang Dipilih Salah
+- Klik dropdown model di sidebar Continue
+- Pilih model YurRouter yang benar
+- Nama model harus sama persis (case-sensitive)
+
+### Konfigurasi Tidak Termuat
+- Verifikasi sintaks JSON valid (gunakan validator JSON)
+- Periksa lokasi file: `~/.continue/config.json`
+- Muat ulang jendela VSCode setelah perubahan
+
+### Performa Lambat
+- Beralih ke model yang lebih cepat (haiku, flash)
+- Kurangi ukuran konteks di contextProviders
+- Periksa latensi jaringan ke YurRouter
+
+## Praktik Terbaik
+
+### Strategi Pemilihan Model
+- **Edit cepat**: Gunakan `cc/claude-haiku-4-20250514`
+- **Pembuatan kode**: Gunakan `cx/deepseek-chat`
+- **Refactoring kompleks**: Gunakan `cc/claude-opus-4-5-20251101`
+- **Pemecahan masalah**: Gunakan `cx/deepseek-reasoner`
+
+### Manajemen Konteks
+- Pilih hanya kode yang relevan sebelum bertanya
+- Gunakan prompt yang spesifik dan jelas
+- Pecah tugas kompleks menjadi langkah-langkah yang lebih kecil
+
+### Optimasi Biaya
+- Gunakan model yang lebih cepat/murah untuk tugas sederhana
+- Batasi ukuran konteks jika memungkinkan
+- Simpan respons yang sering digunakan ke cache
+
+## Langkah Selanjutnya
+
+- [Konfigurasi Cursor](cursor.md) untuk integrasi IDE yang lebih baik
+- [Siapkan Roo](roo.md) untuk asisten AI
+- [Jelajahi penggunaan CLI](../cli/basic-usage.md)
+- [Pelajari pemilihan model](../models/overview.md)
+0:{"buildId":"5Vwsv6Tv9oM5C-7WsVMSY","rsc":["$","$1","c",{"children":[["$","$L2",null,{"headings":[{"level":2,"text":"Prasyarat","id":"prasyarat"},{"level":2,"text":"Langkah Konfigurasi","id":"langkah-konfigurasi"},{"level":3,"text":"1. Buka Konfigurasi Continue","id":"1-buka-konfigurasi-continue"},{"level":3,"text":"2. Tambahkan Konfigurasi Model YurRouter","id":"2-tambahkan-konfigurasi-model-yurrouter"},{"level":3,"text":"3. Simpan dan Muat Ulang","id":"3-simpan-dan-muat-ulang"},{"level":3,"text":"4. Pilih Model","id":"4-pilih-model"},{"level":2,"text":"Model yang Tersedia","id":"model-yang-tersedia"},{"level":3,"text":"Model Claude (Anthropic)","id":"model-claude-anthropic"},{"level":3,"text":"Model DeepSeek","id":"model-deepseek"},{"level":3,"text":"Model GLM (Zhipu AI)","id":"model-glm-zhipu-ai"},{"level":2,"text":"Contoh Penggunaan","id":"contoh-penggunaan"},{"level":3,"text":"Penjelasan Kode","id":"penjelasan-kode"},{"level":3,"text":"Pembuatan Kode","id":"pembuatan-kode"},{"level":3,"text":"Refactoring","id":"refactoring"},{"level":3,"text":"Perbaikan Bug","id":"perbaikan-bug"},{"level":2,"text":"Konfigurasi Lanjutan","id":"konfigurasi-lanjutan"},{"level":3,"text":"Prompt Sistem Kustom","id":"prompt-sistem-kustom"},{"level":3,"text":"Temperature dan Parameter","id":"temperature-dan-parameter"},{"level":3,"text":"Penyedia Konteks (Context Providers)","id":"penyedia-konteks-context-providers"},{"level":2,"text":"Pintasan Keyboard","id":"pintasan-keyboard"},{"level":2,"text":"Pemecahan Masalah","id":"pemecahan-masalah"},{"level":3,"text":"Model Tidak Merespons","id":"model-tidak-merespons"},{"level":3,"text":"Model yang Dipilih Salah","id":"model-yang-dipilih-salah"},{"level":3,"text":"Konfigurasi Tidak Termuat","id":"konfigurasi-tidak-termuat"},{"level":3,"text":"Performa Lambat","id":"performa-lambat"},{"level":2,"text":"Praktik Terbaik","id":"praktik-terbaik"},{"level":3,"text":"Strategi Pemilihan Model","id":"strategi-pemilihan-model"},{"level":3,"text":"Manajemen Konteks","id":"manajemen-konteks"},{"level":3,"text":"Optimasi Biaya","id":"optimasi-biaya"},{"level":2,"text":"Langkah Selanjutnya","id":"langkah-selanjutnya"}],"lang":"id","children":["$","$L3",null,{"content":"$4"}]}],["$L5","$L6","$L7"],"$L8"]}],"loading":null,"isPartial":false}
+5:["$","script","script-0",{"src":"/yurrouter/_next/static/chunks/ff1a16fafef87110.js","async":true}]
+6:["$","script","script-1",{"src":"/yurrouter/_next/static/chunks/0b4f9e17b7efec3c.js","async":true}]
+7:["$","script","script-2",{"src":"/yurrouter/_next/static/chunks/3c680f67fc5c674b.js","async":true}]
+8:["$","$L9",null,{"children":["$","$a",null,{"name":"Next.MetadataOutlet","children":"$@b"}]}]
+b:null

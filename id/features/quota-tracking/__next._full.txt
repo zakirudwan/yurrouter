@@ -1,0 +1,705 @@
+1:"$Sreact.fragment"
+2:I[39756,["/yurrouter/_next/static/chunks/ff1a16fafef87110.js","/yurrouter/_next/static/chunks/803a574de9eda7ae.js"],"default"]
+3:I[37457,["/yurrouter/_next/static/chunks/ff1a16fafef87110.js","/yurrouter/_next/static/chunks/803a574de9eda7ae.js"],"default"]
+5:I[97367,["/yurrouter/_next/static/chunks/ff1a16fafef87110.js","/yurrouter/_next/static/chunks/803a574de9eda7ae.js"],"OutletBoundary"]
+6:"$Sreact.suspense"
+8:I[97367,["/yurrouter/_next/static/chunks/ff1a16fafef87110.js","/yurrouter/_next/static/chunks/803a574de9eda7ae.js"],"ViewportBoundary"]
+a:I[97367,["/yurrouter/_next/static/chunks/ff1a16fafef87110.js","/yurrouter/_next/static/chunks/803a574de9eda7ae.js"],"MetadataBoundary"]
+c:I[68027,[],"default"]
+:HL["/yurrouter/_next/static/chunks/b70751f88d5e9427.css","style"]
+:HL["/yurrouter/_next/static/media/InterVariable_latin-s.p.c757f81b.woff2","font",{"crossOrigin":"","type":"font/woff2"}]
+0:{"P":null,"b":"5Vwsv6Tv9oM5C-7WsVMSY","c":["","id","features","quota-tracking",""],"q":"","i":false,"f":[[["",{"children":[["lang","id","d"],{"children":[["slug","features/quota-tracking","c"],{"children":["__PAGE__",{}]}]}]},"$undefined","$undefined",true],[["$","$1","c",{"children":[[["$","link","0",{"rel":"stylesheet","href":"/yurrouter/_next/static/chunks/b70751f88d5e9427.css","precedence":"next","crossOrigin":"$undefined","nonce":"$undefined"}]],["$","html",null,{"lang":"en","children":["$","body",null,{"className":"inter_cc237f94-module__Gb7Kia__variable bg-[#FDFAF6] text-[#5B6472]","children":["$","$L2",null,{"parallelRouterKey":"children","error":"$undefined","errorStyles":"$undefined","errorScripts":"$undefined","template":["$","$L3",null,{}],"templateStyles":"$undefined","templateScripts":"$undefined","notFound":[[["$","title",null,{"children":"404: This page could not be found."}],["$","div",null,{"style":{"fontFamily":"system-ui,\"Segoe UI\",Roboto,Helvetica,Arial,sans-serif,\"Apple Color Emoji\",\"Segoe UI Emoji\"","height":"100vh","textAlign":"center","display":"flex","flexDirection":"column","alignItems":"center","justifyContent":"center"},"children":["$","div",null,{"children":[["$","style",null,{"dangerouslySetInnerHTML":{"__html":"body{color:#000;background:#fff;margin:0}.next-error-h1{border-right:1px solid rgba(0,0,0,.3)}@media (prefers-color-scheme:dark){body{color:#fff;background:#000}.next-error-h1{border-right:1px solid rgba(255,255,255,.3)}}"}}],["$","h1",null,{"className":"next-error-h1","style":{"display":"inline-block","margin":"0 20px 0 0","padding":"0 23px 0 0","fontSize":24,"fontWeight":500,"verticalAlign":"top","lineHeight":"49px"},"children":404}],["$","div",null,{"style":{"display":"inline-block"},"children":["$","h2",null,{"style":{"fontSize":14,"fontWeight":400,"lineHeight":"49px","margin":0},"children":"This page could not be found."}]}]]}]}]],[]],"forbidden":"$undefined","unauthorized":"$undefined"}]}]}]]}],{"children":[["$","$1","c",{"children":[null,["$","$L2",null,{"parallelRouterKey":"children","error":"$undefined","errorStyles":"$undefined","errorScripts":"$undefined","template":["$","$L3",null,{}],"templateStyles":"$undefined","templateScripts":"$undefined","notFound":"$undefined","forbidden":"$undefined","unauthorized":"$undefined"}]]}],{"children":[["$","$1","c",{"children":[null,["$","$L2",null,{"parallelRouterKey":"children","error":"$undefined","errorStyles":"$undefined","errorScripts":"$undefined","template":["$","$L3",null,{}],"templateStyles":"$undefined","templateScripts":"$undefined","notFound":"$undefined","forbidden":"$undefined","unauthorized":"$undefined"}]]}],{"children":[["$","$1","c",{"children":["$L4",[["$","script","script-0",{"src":"/yurrouter/_next/static/chunks/ff1a16fafef87110.js","async":true,"nonce":"$undefined"}],["$","script","script-1",{"src":"/yurrouter/_next/static/chunks/0b4f9e17b7efec3c.js","async":true,"nonce":"$undefined"}],["$","script","script-2",{"src":"/yurrouter/_next/static/chunks/3c680f67fc5c674b.js","async":true,"nonce":"$undefined"}]],["$","$L5",null,{"children":["$","$6",null,{"name":"Next.MetadataOutlet","children":"$@7"}]}]]}],{},null,false,false]},null,false,false]},null,false,false]},null,false,false],["$","$1","h",{"children":[null,["$","$L8",null,{"children":"$L9"}],["$","div",null,{"hidden":true,"children":["$","$La",null,{"children":["$","$6",null,{"name":"Next.Metadata","children":"$Lb"}]}]}],["$","meta",null,{"name":"next-size-adjust","content":""}]]}],false]],"m":"$undefined","G":["$c",[]],"S":true}
+d:I[81956,["/yurrouter/_next/static/chunks/ff1a16fafef87110.js","/yurrouter/_next/static/chunks/0b4f9e17b7efec3c.js","/yurrouter/_next/static/chunks/3c680f67fc5c674b.js"],"default"]
+e:I[22982,["/yurrouter/_next/static/chunks/ff1a16fafef87110.js","/yurrouter/_next/static/chunks/0b4f9e17b7efec3c.js","/yurrouter/_next/static/chunks/3c680f67fc5c674b.js"],"default"]
+f:T3abb,# Pelacakan Kuota
+
+Lacak konsumsi token secara real-time, pantau batas kuota, perkirakan biaya, dan dapatkan peringatan sebelum kehabisan. Jangan pernah menyia-nyiakan kuota langganan atau melewati batas anggaran.
+
+---
+
+## Ringkasan
+
+YurRouter menyediakan pelacakan kuota yang komprehensif untuk semua provider:
+
+- **Konsumsi token real-time** - Lihat token yang digunakan per request
+- **Batas & sisa kuota** - Lacak penggunaan vs batas
+- **Hitung mundur reset** - Ketahui kapan kuota diperbarui
+- **Estimasi biaya** - Hitung pengeluaran untuk tier berbayar
+- **Laporan bulanan** - Analisis pola penggunaan
+- **Peringatan & notifikasi** - Dapatkan peringatan sebelum mencapai batas
+
+---
+
+## Ringkasan Dashboard
+
+### Ringkasan Kuota
+
+```
+Dashboard → Home → Quota Overview
+
+┌─────────────────────────────────────────────┐
+│ Claude Code (cc/)                           │
+│ ████████████░░░░░░░░ 2.5h / 5h (50%)       │
+│ Resets in: 2h 30m                           │
+│ Cost: $0 (subscription)                     │
+└─────────────────────────────────────────────┘
+
+┌─────────────────────────────────────────────┐
+│ Gemini CLI (gc/)                            │
+│ ████████░░░░░░░░░░░░ 450 / 1000 (45%)      │
+│ Daily reset in: 18h 30m                     │
+│ Monthly: 45K / 180K (25%)                   │
+│ Cost: $0 (free tier)                        │
+└─────────────────────────────────────────────┘
+
+┌─────────────────────────────────────────────┐
+│ GLM-4.7 (glm/)                              │
+│ ██████████████░░░░░░ 7M / 10M tokens (70%)  │
+│ Resets: Daily 10:00 AM (in 5h 35m)         │
+│ Cost today: $4.20                           │
+└─────────────────────────────────────────────┘
+
+┌─────────────────────────────────────────────┐
+│ MiniMax M2.1 (minimax/)                     │
+│ ████████████████░░░░ 4M / 5M tokens (80%)   │
+│ Rolling 5h window                           │
+│ Cost (5h): $0.80                            │
+└─────────────────────────────────────────────┘
+
+┌─────────────────────────────────────────────┐
+│ iFlow (if/)                                 │
+│ ████████████████████ Unlimited              │
+│ Cost: $0 (free forever)                     │
+└─────────────────────────────────────────────┘
+```
+
+---
+
+## Konsumsi Token Real-Time
+
+### Pelacakan Per Request
+
+Setiap request menampilkan penggunaan token secara detail:
+
+```
+Dashboard → Activity → Recent Requests
+
+Request #1234
+Model: cc/claude-opus-4-5-20251101
+Timestamp: 2026-02-04 04:15:32
+
+Tokens:
+  Input: 1,250 tokens
+  Output: 850 tokens
+  Total: 2,100 tokens
+
+Cost: $0 (subscription quota)
+Duration: 3.2s
+Status: ✅ Success
+```
+
+### Monitor Penggunaan Live
+
+```
+Dashboard → Live Monitor
+
+Current request:
+  Model: glm/glm-4.7
+  Tokens streamed: 450 / ~800 estimated
+  Cost so far: $0.0009
+  Duration: 1.8s
+```
+
+### Rincian Token per Model
+
+```
+Dashboard → Analytics → Token Usage
+
+Today (Feb 4, 2026):
+  cc/claude-opus-4-5: 15M tokens ($0, subscription)
+  glm/glm-4.7: 8M tokens ($4.80)
+  if/kimi-k2-thinking: 3M tokens ($0, free)
+  
+Total: 26M tokens
+Cost: $4.80
+```
+
+---
+
+## Batas Kuota & Waktu Reset
+
+### Provider Langganan
+
+**Claude Code (Pro/Max)**
+```
+Quota type: Time-based (5-hour rolling)
+Limit: 5 hours of usage
+Reset: Rolling 5-hour window + Weekly refresh
+Tracking: Usage time per model
+
+Dashboard shows:
+  Opus: 2.5h / 5h used
+  Sonnet: 1.2h / 5h used
+  Haiku: 0.8h / 5h used
+  
+Weekly reset: Every Monday 00:00 UTC
+```
+
+**OpenAI Codex (Plus/Pro)**
+```
+Quota type: Time-based (5-hour rolling)
+Limit: 5 hours (Plus) / 10 hours (Pro)
+Reset: Rolling 5-hour window + Weekly refresh
+
+Dashboard shows:
+  GPT-5.2 Codex: 3.5h / 5h used
+  Resets in: 1h 30m
+```
+
+**Gemini CLI (FREE)**
+```
+Quota type: Request count + Monthly tokens
+Daily limit: 1,000 requests
+Monthly limit: 180,000 completions
+Reset: Daily 00:00 UTC + Monthly 1st
+
+Dashboard shows:
+  Today: 450 / 1,000 requests (45%)
+  This month: 45K / 180K completions (25%)
+  Daily reset in: 18h 30m
+  Monthly reset in: 26 days
+```
+
+**GitHub Copilot**
+```
+Quota type: Monthly usage
+Limit: Varies by plan
+Reset: 1st of each month
+
+Dashboard shows:
+  Usage: 60% of monthly quota
+  Resets: March 1, 2026 (in 25 days)
+```
+
+### Provider Murah
+
+**GLM-4.7**
+```
+Quota type: Daily token limit
+Limit: 10M tokens/day (Coding Plan)
+Reset: Daily 10:00 AM Beijing Time (UTC+8)
+
+Dashboard shows:
+  Used: 7M / 10M tokens (70%)
+  Remaining: 3M tokens
+  Resets in: 5h 35m
+  Cost today: $4.20
+```
+
+**MiniMax M2.1**
+```
+Quota type: Rolling 5-hour window
+Limit: 5M tokens per 5 hours
+Reset: Continuous rolling window
+
+Dashboard shows:
+  Used (5h): 4M / 5M tokens (80%)
+  Oldest usage expires in: 45m
+  Cost (5h): $0.80
+```
+
+**Kimi K2**
+```
+Quota type: Monthly subscription
+Limit: 10M tokens/month ($9 flat)
+Reset: Monthly on subscription date
+
+Dashboard shows:
+  Used: 6M / 10M tokens (60%)
+  Resets: Feb 15, 2026 (in 11 days)
+  Cost: $9/month (prepaid)
+```
+
+### Provider Gratis
+
+**iFlow / Qwen / Kiro**
+```
+Quota type: Unlimited (rate-limited)
+Limit: No hard limit
+Reset: N/A
+
+Dashboard shows:
+  Used today: 5M tokens
+  Cost: $0 (free forever)
+  Status: ✅ Available
+```
+
+---
+
+## Estimasi Biaya
+
+### Pelacakan Biaya Real-Time
+
+```
+Dashboard → Costs → Today
+
+Subscription providers: $0
+  Claude Code: 15M tokens ($0, included)
+  Gemini CLI: 3M tokens ($0, free tier)
+
+Paid providers: $4.80
+  GLM-4.7: 8M tokens ($4.80)
+    Input: 6M × $0.60/1M = $3.60
+    Output: 2M × $2.20/1M = $4.40
+    Total: $4.80
+
+Free providers: $0
+  iFlow: 3M tokens ($0)
+
+Total today: $4.80
+```
+
+### Laporan Pengeluaran Bulanan
+
+```
+Dashboard → Costs → This Month (February 2026)
+
+Week 1 (Feb 1-7):
+  Subscription: $0 (80M tokens)
+  Paid: $15.20 (25M tokens)
+  Free: $0 (10M tokens)
+  Total: $15.20
+
+Week 2 (Feb 8-14):
+  Subscription: $0 (75M tokens)
+  Paid: $12.80 (20M tokens)
+  Free: $0 (8M tokens)
+  Total: $12.80
+
+Month to date: $28.00
+Projected (30 days): ~$120
+
+Breakdown by provider:
+  GLM-4.7: $22.00 (78%)
+  MiniMax M2.1: $6.00 (22%)
+  
+Average cost per 1M tokens: $0.62
+Savings vs ChatGPT API: 97% ($4,000 → $120)
+```
+
+### Proyeksi Biaya
+
+```
+Dashboard → Costs → Projections
+
+Based on last 7 days usage:
+  Daily average: 50M tokens
+  Daily cost: $4.50
+
+Monthly projection:
+  Tokens: 1,500M (1.5B)
+  Cost: $135
+  
+Breakdown:
+  Subscription: 900M tokens ($0)
+  GLM-4.7: 450M tokens ($90)
+  MiniMax: 120M tokens ($24)
+  Free: 30M tokens ($0)
+
+Budget status:
+  Daily limit: $5 → 90% used today
+  Monthly limit: $150 → 90% projected
+  ⚠️ Warning: May exceed monthly budget
+```
+
+---
+
+## Dashboard Penggunaan
+
+### Statistik Ringkasan
+
+```
+Dashboard → Analytics → Overview
+
+Today (Feb 4, 2026):
+  Requests: 1,234
+  Tokens: 26M
+  Cost: $4.80
+  Avg response time: 2.1s
+
+This week:
+  Requests: 8,456
+  Tokens: 180M
+  Cost: $28.00
+  Success rate: 99.2%
+
+This month:
+  Requests: 15,234
+  Tokens: 320M
+  Cost: $52.00
+  Top model: cc/claude-opus-4-5 (45%)
+```
+
+### Penggunaan per Model
+
+```
+Dashboard → Analytics → Models
+
+Top models (this month):
+1. cc/claude-opus-4-5: 145M tokens (45%)
+2. glm/glm-4.7: 95M tokens (30%)
+3. if/kimi-k2-thinking: 50M tokens (16%)
+4. minimax/MiniMax-M2.1: 20M tokens (6%)
+5. gc/gemini-3-flash: 10M tokens (3%)
+
+Cost breakdown:
+  cc/claude-opus: $0 (subscription)
+  glm/glm-4.7: $45.00
+  if/kimi-k2-thinking: $0 (free)
+  minimax/MiniMax-M2.1: $7.00
+  gc/gemini-3-flash: $0 (free)
+```
+
+### Penggunaan per Waktu
+
+```
+Dashboard → Analytics → Timeline
+
+Hourly usage (today):
+00:00 - 01:00: 0.5M tokens
+01:00 - 02:00: 0.2M tokens
+...
+08:00 - 09:00: 3.2M tokens (peak)
+09:00 - 10:00: 2.8M tokens
+...
+23:00 - 00:00: 0.8M tokens
+
+Peak hours: 08:00 - 12:00 (morning coding)
+Low hours: 00:00 - 06:00 (night)
+```
+
+### Penggunaan per Combo
+
+```
+Dashboard → Analytics → Combos
+
+premium-coding:
+  Requests: 456
+  Tokens: 12M
+  Cost: $2.40
+  
+  Breakdown:
+    cc/claude-opus: 8M tokens (67%, $0)
+    glm/glm-4.7: 3M tokens (25%, $1.80)
+    minimax/MiniMax-M2.1: 1M tokens (8%, $0.20)
+
+budget-combo:
+  Requests: 234
+  Tokens: 6M
+  Cost: $1.20
+  
+  Breakdown:
+    glm/glm-4.7: 4M tokens (67%, $2.40)
+    if/kimi-k2-thinking: 2M tokens (33%, $0)
+```
+
+---
+
+## Peringatan & Notifikasi
+
+### Peringatan Kuota
+
+```
+Dashboard → Settings → Alerts
+
+Quota warnings:
+  ✅ Alert at 80% quota used
+  ✅ Alert at 90% quota used
+  ✅ Alert when quota exhausted
+  ✅ Notify when quota resets
+
+Delivery:
+  ✅ Dashboard notification
+  ✅ Email (optional)
+  ✅ Webhook (optional)
+```
+
+**Contoh notifikasi:**
+```
+⚠️ Claude Code quota 80% used
+   2.5h remaining (resets in 1h 30m)
+   
+⚠️ GLM-4.7 quota 90% used
+   1M tokens remaining (resets in 5h)
+   
+✅ Gemini CLI quota reset
+   1,000 requests available (daily limit)
+```
+
+### Peringatan Anggaran
+
+```
+Dashboard → Settings → Budget Alerts
+
+Daily budget: $5
+  ✅ Alert at 80% ($4)
+  ✅ Alert at 100% ($5)
+  ✅ Auto-switch to free tier when exceeded
+
+Monthly budget: $150
+  ✅ Alert at 50% ($75)
+  ✅ Alert at 80% ($120)
+  ✅ Alert at 100% ($150)
+```
+
+**Contoh notifikasi:**
+```
+⚠️ Daily budget 80% used
+   $4.00 / $5.00 spent today
+   
+⚠️ Monthly budget 50% reached
+   $75 / $150 spent this month
+   Projected: $135 (within budget)
+   
+🚨 Daily budget exceeded
+   $5.20 / $5.00 spent today
+   Auto-switched to free tier
+```
+
+### Deteksi Anomali Biaya
+
+```
+Dashboard → Settings → Anomaly Detection
+
+✅ Detect unusual spending patterns
+✅ Alert on cost spikes (>2× daily average)
+✅ Warn on quota exhaustion patterns
+
+Example alert:
+⚠️ Cost spike detected
+   Today: $12.50 (2.5× daily average)
+   Reason: High GLM-4.7 usage (20M tokens)
+   Suggestion: Check if primary models quota-exhausted
+```
+
+---
+
+## Praktik Terbaik
+
+### 1. Pantau Kuota Setiap Hari
+
+```
+Daily routine:
+1. Check dashboard quota overview (30 seconds)
+2. Review reset times
+3. Plan usage around quota availability
+```
+
+**Contoh:**
+```
+Morning check:
+  ✅ Claude Code: 5h available (fresh reset)
+  ✅ Gemini CLI: 1K requests available
+  ⚠️ GLM-4.7: 2M tokens left (resets 10AM)
+  
+Action: Use Claude Code for morning work
+```
+
+### 2. Atur Batas Anggaran
+
+```
+Dashboard → Settings → Budget:
+  Daily: $5 (prevents overspending)
+  Monthly: $150 (aligns with budget)
+```
+
+**Hasil**: Beralih otomatis ke tier gratis saat batas tercapai.
+
+### 3. Optimalkan Penggunaan Combo
+
+```
+Dashboard → Analytics → Combos:
+  Review which models are used most
+  Adjust combo order to minimize costs
+```
+
+**Contoh:**
+```
+Current: cc/claude-opus → glm/glm-4.7
+  80% via Claude (good)
+  20% via GLM ($12/month)
+
+Optimized: gc/gemini-3-flash → cc/claude-opus → glm/glm-4.7
+  50% via Gemini (free)
+  40% via Claude (subscription)
+  10% via GLM ($6/month)
+  
+Savings: $6/month
+```
+
+### 4. Lacak Waktu Reset
+
+```
+Dashboard → Quota → Reset Schedule:
+  Claude Code: 5h rolling + Weekly Monday
+  Gemini CLI: Daily 00:00 UTC + Monthly 1st
+  GLM-4.7: Daily 10:00 AM Beijing Time
+  MiniMax: Rolling 5h window
+```
+
+**Strategi**: Gunakan provider saat kuotanya masih baru.
+
+### 5. Tinjau Laporan Bulanan
+
+```
+Dashboard → Analytics → Monthly Report:
+  Total tokens: 1.5B
+  Total cost: $120
+  Savings: 97% vs ChatGPT API
+  
+Insights:
+  - 60% usage via subscriptions ($0)
+  - 30% via GLM ($90)
+  - 10% via free tier ($0)
+  
+Optimization:
+  - Increase Gemini CLI usage (free)
+  - Reduce GLM usage (expensive)
+```
+
+---
+
+## Akses API
+
+### Mendapatkan Status Kuota
+
+```bash
+GET http://localhost:20129/api/quota
+Authorization: Bearer your-api-key
+
+Response:
+{
+  "providers": [
+    {
+      "id": "cc",
+      "name": "Claude Code",
+      "quota": {
+        "used": 2.5,
+        "limit": 5,
+        "unit": "hours",
+        "percentage": 50
+      },
+      "reset": {
+        "type": "rolling",
+        "window": "5h",
+        "nextReset": "2026-02-04T06:45:00Z"
+      },
+      "cost": {
+        "today": 0,
+        "month": 0,
+        "currency": "USD"
+      }
+    },
+    {
+      "id": "glm",
+      "name": "GLM-4.7",
+      "quota": {
+        "used": 7000000,
+        "limit": 10000000,
+        "unit": "tokens",
+        "percentage": 70
+      },
+      "reset": {
+        "type": "daily",
+        "time": "10:00 AM UTC+8",
+        "nextReset": "2026-02-04T10:00:00+08:00"
+      },
+      "cost": {
+        "today": 4.20,
+        "month": 52.00,
+        "currency": "USD"
+      }
+    }
+  ]
+}
+```
+
+### Mendapatkan Statistik Penggunaan
+
+```bash
+GET http://localhost:20129/api/usage?period=today
+Authorization: Bearer your-api-key
+
+Response:
+{
+  "period": "today",
+  "date": "2026-02-04",
+  "summary": {
+    "requests": 1234,
+    "tokens": 26000000,
+    "cost": 4.80
+  },
+  "byModel": [
+    {
+      "model": "cc/claude-opus-4-5",
+      "requests": 456,
+      "tokens": 15000000,
+      "cost": 0
+    },
+    {
+      "model": "glm/glm-4.7",
+      "requests": 234,
+      "tokens": 8000000,
+      "cost": 4.80
+    }
+  ]
+}
+```
+
+---
+
+## Pemecahan Masalah
+
+**Masalah: Kuota menampilkan 0% tetapi request gagal**
+
+**Solusi:**
+1. Check provider connection (Dashboard → Providers)
+2. Verify API keys are valid
+3. Check if provider is down (status page)
+4. Try reconnecting OAuth providers
+
+**Masalah: Estimasi biaya tidak akurat**
+
+**Solusi:**
+1. Dashboard → Settings → Pricing
+2. Verify pricing per provider matches current rates
+3. Update pricing if provider changed rates
+4. Contact support if discrepancy persists
+
+**Masalah: Waktu reset tidak diperbarui**
+
+**Solusi:**
+1. Refresh dashboard (F5)
+2. Check system time is correct
+3. Verify timezone settings
+4. Restart YurRouter if issue persists
+
+**Masalah: Peringatan tidak diterima**
+
+**Solusi:**
+1. Dashboard → Settings → Alerts
+2. Verify email address is correct
+3. Check spam folder
+4. Test notification (Send Test button)
+
+---
+
+## Terkait
+
+- [Smart Routing](./smart-routing.md) - Fallback otomatis berdasarkan kuota
+- [Combos](./combos.md) - Buat rantai fallback kustom
+4:["$","$Ld",null,{"headings":[{"level":2,"text":"Ringkasan","id":"ringkasan"},{"level":2,"text":"Ringkasan Dashboard","id":"ringkasan-dashboard"},{"level":3,"text":"Ringkasan Kuota","id":"ringkasan-kuota"},{"level":2,"text":"Konsumsi Token Real-Time","id":"konsumsi-token-real-time"},{"level":3,"text":"Pelacakan Per Request","id":"pelacakan-per-request"},{"level":3,"text":"Monitor Penggunaan Live","id":"monitor-penggunaan-live"},{"level":3,"text":"Rincian Token per Model","id":"rincian-token-per-model"},{"level":2,"text":"Batas Kuota & Waktu Reset","id":"batas-kuota--waktu-reset"},{"level":3,"text":"Provider Langganan","id":"provider-langganan"},{"level":3,"text":"Provider Murah","id":"provider-murah"},{"level":3,"text":"Provider Gratis","id":"provider-gratis"},{"level":2,"text":"Estimasi Biaya","id":"estimasi-biaya"},{"level":3,"text":"Pelacakan Biaya Real-Time","id":"pelacakan-biaya-real-time"},{"level":3,"text":"Laporan Pengeluaran Bulanan","id":"laporan-pengeluaran-bulanan"},{"level":3,"text":"Proyeksi Biaya","id":"proyeksi-biaya"},{"level":2,"text":"Dashboard Penggunaan","id":"dashboard-penggunaan"},{"level":3,"text":"Statistik Ringkasan","id":"statistik-ringkasan"},{"level":3,"text":"Penggunaan per Model","id":"penggunaan-per-model"},{"level":3,"text":"Penggunaan per Waktu","id":"penggunaan-per-waktu"},{"level":3,"text":"Penggunaan per Combo","id":"penggunaan-per-combo"},{"level":2,"text":"Peringatan & Notifikasi","id":"peringatan--notifikasi"},{"level":3,"text":"Peringatan Kuota","id":"peringatan-kuota"},{"level":3,"text":"Peringatan Anggaran","id":"peringatan-anggaran"},{"level":3,"text":"Deteksi Anomali Biaya","id":"deteksi-anomali-biaya"},{"level":2,"text":"Praktik Terbaik","id":"praktik-terbaik"},{"level":3,"text":"1. Pantau Kuota Setiap Hari","id":"1-pantau-kuota-setiap-hari"},{"level":3,"text":"2. Atur Batas Anggaran","id":"2-atur-batas-anggaran"},{"level":3,"text":"3. Optimalkan Penggunaan Combo","id":"3-optimalkan-penggunaan-combo"},{"level":3,"text":"4. Lacak Waktu Reset","id":"4-lacak-waktu-reset"},{"level":3,"text":"5. Tinjau Laporan Bulanan","id":"5-tinjau-laporan-bulanan"},{"level":2,"text":"Akses API","id":"akses-api"},{"level":3,"text":"Mendapatkan Status Kuota","id":"mendapatkan-status-kuota"},{"level":3,"text":"Mendapatkan Statistik Penggunaan","id":"mendapatkan-statistik-penggunaan"},{"level":2,"text":"Pemecahan Masalah","id":"pemecahan-masalah"},{"level":2,"text":"Terkait","id":"terkait"}],"lang":"id","children":["$","$Le",null,{"content":"$f"}]}]
+9:[["$","meta","0",{"charSet":"utf-8"}],["$","meta","1",{"name":"viewport","content":"width=device-width, initial-scale=1"}]]
+10:I[27201,["/yurrouter/_next/static/chunks/ff1a16fafef87110.js","/yurrouter/_next/static/chunks/803a574de9eda7ae.js"],"IconMark"]
+7:null
+b:[["$","title","0",{"children":"YurRouter Documentation"}],["$","meta","1",{"name":"description","content":"YurRouter 1.7.0 — Smart AI model router - Maximize subscriptions, minimize costs"}],["$","link","2",{"rel":"icon","href":"/yurrouter/icon.svg?icon.c0f67f40.svg","sizes":"any","type":"image/svg+xml"}],["$","$L10","3",{}]]
