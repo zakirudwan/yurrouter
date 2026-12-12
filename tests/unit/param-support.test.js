@@ -185,3 +185,16 @@ describe("stripUnsupportedParams", () => {
     expect(body).toEqual({ max_tokens: 50 });
   });
 });
+
+describe("opencode-go muse-ember stop (9Router 0ebbb1b)", () => {
+  it.each([
+    ["opencode-go", "muse-ember-1.1-free", false],
+    ["opencode-go", "muse-ember-1.1-free(high)", false],
+    ["opencode-go", "glm-5.2", true],
+    ["openai", "muse-ember-1.1-free", true],
+  ])("%s/%s keeps stop=%s", (provider, model, keeps) => {
+    const body = { stop: ["</s>"] };
+    stripUnsupportedParams(provider, model, body);
+    expect("stop" in body).toBe(keeps);
+  });
+});

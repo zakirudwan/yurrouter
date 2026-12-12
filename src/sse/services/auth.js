@@ -1,6 +1,6 @@
-import { getProviderConnections, validateApiKey, updateProviderConnection, getSettings, getProxyPools } from "@/lib/localDb";
+import { getProviderConnections, getProviderConnectionById, validateApiKey, updateProviderConnection, getSettings, getProxyPools } from "@/lib/localDb";
 import { resolveConnectionProxyConfig, pickProxyPoolId } from "@/lib/network/connectionProxy";
-import { formatRetryAfter, checkFallbackError, isModelLockActive, buildModelLockUpdate, getEarliestModelLockUntil } from "open-sse/services/accountFallback.js";
+import { formatRetryAfter, checkFallbackError, isModelLockActive, buildModelLockUpdate, getEarliestModelLockUntil, MODEL_LOCK_PREFIX, MODEL_LOCK_ALL } from "open-sse/services/accountFallback.js";
 import { pickRotationAccount } from "open-sse/services/accountRotation.js";
 import { MAX_RATE_LIMIT_COOLDOWN_MS } from "open-sse/config/errorConfig.js";
 import { resolveProviderId, FREE_PROVIDERS } from "@/shared/constants/providers.js";
@@ -383,6 +383,100 @@ export async function clearAccountError(connectionId, currentConnection, model =
   }
 
   await updateProviderConnection(connectionId, clearObj);
+}
+
+// Adopted from 9Router d70dace (MIT, decolua): a 429 lock keeps the upstream
+// reset deadline, so a limit reset / quota bought outside the router stays
+// locked until the old deadline. A fresh dashboard usage read that proves
+// capacity releases the lock. 401/403, soft failures, and a 429 landing
+// during the read keep the lock. (Upstream background Claude/Codex probes
+// need quota-recovery modules YurRouter does not have yet — not ported here.)
+const RATE_LIMIT_STATUS = 429;
+
+function getWindowRemainingPercent(window) {
+  if (!window || typeof window !== "object" || window.unlimited) return null;
+  if (typeof window.remainingPercentage === "number") return window.remainingPercentage;
+  const total = Number(window.total);
+  const used = Number(window.used);
+  if (total > 0 && Number.isFinite(used)) return ((total - used) / total) * 100;
+  return null;
+}
+
+/** Measured windows as [key, remainingPercent] pairs (unlimited/unmeasured dropped). */
+function measuredWindows(quotas) {
+  return Object.entries(quotas || {})
+    .map(([k, w]) => [k, getWindowRemainingPercent(w)])
+    .filter(([, v]) => v !== null);
+}
+
+/**
+ * Whether a usage read proves the limit behind one lock key is free again.
+ * Per-lock: a multi-model provider's exhausted unrelated model must not block
+ * release, and Codex needs a measured window — limitReached defaults false
+ * when rate_limit is absent, which alone proves nothing.
+ */
+function isLockReleasedByUsage(provider, usage, lockKey) {
+  const model = lockKey === MODEL_LOCK_ALL ? null : lockKey.slice(MODEL_LOCK_PREFIX.length);
+  const windows = measuredWindows(usage.quotas);
+  if (resolveProviderId(provider) === "codex") {
+    const pick = (prefix) => windows.filter(([k]) => prefix ? k.startsWith(`${prefix}_`) : !k.includes("_"));
+    if (model && model.toLowerCase().includes("spark")) {
+      const w = pick("spark");
+      return usage.sparkLimitReached === false && w.length > 0 && w.every(([, v]) => v > 0);
+    }
+    if (model && model.toLowerCase().includes("review")) {
+      const w = pick("review");
+      return usage.reviewLimitReached === false && w.length > 0 && w.every(([, v]) => v > 0);
+    }
+    const w = pick(null);
+    return usage.limitReached === false && w.length > 0 && w.every(([, v]) => v > 0);
+  }
+  if (model) {
+    const m = model.toLowerCase();
+    const matching = windows.filter(([k]) => {
+      const key = k.toLowerCase();
+      return key === m || key.includes(m);
+    });
+    if (matching.length) {
+      const account = windows.filter(([k]) => /^(session|weekly) \(/.test(k.toLowerCase()));
+      return matching.every(([, v]) => v > 0) && account.every(([, v]) => v > 0);
+    }
+  }
+  return windows.length > 0 && windows.every(([, v]) => v > 0);
+}
+
+/**
+ * Unlock a 429-limited account when a usage read shows quota available again.
+ * @returns {Promise<boolean>} true when the account was unlocked
+ */
+export async function releaseRateLimitFromUsage(connectionId, usage, readStartedAt) {
+  if (!usage?.quotas || usage.message) return false;
+  // Re-read: a fresh 429 may have landed while usage was in flight.
+  const conn = await getProviderConnectionById(connectionId);
+  if (!conn || Number(conn.errorCode) !== RATE_LIMIT_STATUS) return false;
+  if (new Date(conn.lastErrorAt).getTime() > readStartedAt) return false;
+
+  const now = Date.now();
+  const lockKeys = Object.keys(conn).filter((k) => k.startsWith(MODEL_LOCK_PREFIX) && conn[k]);
+  const activeLocks = lockKeys.filter((k) => new Date(conn[k]).getTime() > now);
+  let released;
+  if (activeLocks.length) {
+    released = activeLocks.filter((k) => isLockReleasedByUsage(conn.provider, usage, k));
+    if (released.length === 0) return false;
+  } else {
+    if (!isLockReleasedByUsage(conn.provider, usage, MODEL_LOCK_ALL)) return false;
+    released = [];
+  }
+
+  const update = Object.fromEntries(lockKeys
+    .filter((k) => released.includes(k) || !activeLocks.includes(k))
+    .map((k) => [k, null]));
+  if (released.length === activeLocks.length) {
+    Object.assign(update, { testStatus: "active", lastError: null, errorCode: null, lastErrorAt: null, backoffLevel: 0 });
+  }
+  await updateProviderConnection(conn.id, update);
+  log.info("AUTH", `${conn.provider} | usage shows quota available, released ${released.length || "stale"} 429 lock(s) for ${conn.id?.slice(0, 8)}`);
+  return true;
 }
 
 /**

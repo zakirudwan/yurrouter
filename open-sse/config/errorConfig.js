@@ -70,6 +70,13 @@ export const ERROR_RULES = [
   { text: "improperly formed request", cooldownMs: COOLDOWN.long },
   { text: "rate limit",               backoff: true },
   { text: "too many requests",        backoff: true },
+  // Adopted from 9Router 89cc5698 (MIT, decolua): Groq TPM quota is HTTP 413
+  // with rate_limit_exceeded; Gemini/OpenAI wording is "exceeded your
+  // current quota", which "quota exceeded" never matches.
+  { text: "rate_limit_exceeded",      backoff: true },
+  { text: "tokens per minute",        backoff: true },
+  { text: "requests per minute",      backoff: true },
+  { text: "exceeded your current quota", backoff: true },
   { text: "quota exceeded",           backoff: true },
   { text: "insufficient credit",      backoff: true },
   { text: "credit balance is too low", backoff: true },
