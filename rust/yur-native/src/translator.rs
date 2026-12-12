@@ -458,12 +458,15 @@ impl<'a> Parser<'a> {
                 // Karakter kontrol mentah di string: JSON.parse menolak.
                 0x00..=0x1F => return None,
                 _ => {
-                    // Salin satu karakter UTF-8 utuh. Input &str sudah
-                    // UTF-8 valid, jadi batas karakternya aman.
-                    let rest = std::str::from_utf8(&self.bytes[self.pos..]).ok()?;
-                    let ch = rest.chars().next()?;
-                    out.push(ch);
-                    self.pos += ch.len_utf8();
+                    // Salin run utuh sampai kutip/backslash/kontrol.
+                    // JANGAN from_utf8(&bytes[pos..]) per karakter:
+                    // itu memvalidasi seluruh sisa input tiap char
+                    // (O(n^2), terukur 24 ops/s body 100 pesan).
+                    let start = self.pos;
+                    while matches!(self.peek(), Some(b) if b >= 0x20 && b != b'"' && b != b'\\') {
+                        self.pos += 1;
+                    }
+                    out.push_str(std::str::from_utf8(&self.bytes[start..self.pos]).ok()?);
                 }
             }
         }

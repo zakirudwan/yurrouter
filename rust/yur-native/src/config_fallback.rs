@@ -481,12 +481,16 @@ impl<'a> Parser<'a> {
                     return Err(ParseError("karakter kontrol mentah di string".to_owned()));
                 }
                 _ => {
-                    // Salin satu char UTF-8 utuh.
-                    let rest = std::str::from_utf8(&self.bytes[self.pos..])
-                        .map_err(|_| ParseError("UTF-8 tidak valid".to_owned()))?;
-                    let c = rest.chars().next().expect("byte ada");
-                    out.push(c);
-                    self.pos += c.len_utf8();
+                    // Salin run utuh (lihat translator.rs: from_utf8
+                    // sisa-input per char = O(n^2)).
+                    let start = self.pos;
+                    while matches!(self.peek(), Some(b) if b >= 0x20 && b != b'"' && b != b'\\') {
+                        self.pos += 1;
+                    }
+                    out.push_str(
+                        std::str::from_utf8(&self.bytes[start..self.pos])
+                            .map_err(|_| ParseError("UTF-8 tidak valid".to_owned()))?,
+                    );
                 }
             }
         }

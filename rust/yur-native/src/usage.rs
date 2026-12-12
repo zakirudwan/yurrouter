@@ -526,12 +526,16 @@ impl<'a> JsonParser<'a> {
                 }
                 0x00..=0x1F => return Err("json: kontrol mentah di string".to_owned()),
                 _ => {
-                    // Salin satu karakter UTF-8 utuh.
-                    let rest = std::str::from_utf8(&self.bytes[self.pos..])
-                        .map_err(|_| "json: string bukan utf8".to_owned())?;
-                    let ch = rest.chars().next().expect("byte ada");
-                    out.push(ch);
-                    self.pos += ch.len_utf8();
+                    // Salin run utuh (lihat translator.rs: from_utf8
+                    // sisa-input per char = O(n^2)).
+                    let start = self.pos;
+                    while matches!(self.peek(), Some(b) if b >= 0x20 && b != b'"' && b != b'\\') {
+                        self.pos += 1;
+                    }
+                    out.push_str(
+                        std::str::from_utf8(&self.bytes[start..self.pos])
+                            .map_err(|_| "json: string bukan utf8".to_owned())?,
+                    );
                 }
             }
         }
