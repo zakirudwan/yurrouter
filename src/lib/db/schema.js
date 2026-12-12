@@ -3,7 +3,7 @@
 // pre-change safety backup in migrate.js: when the stored version is lower,
 // one lightweight DB backup is taken before applying schema changes. Forgetting
 // to bump only skips that backup — it does NOT break the additive auto-sync.
-export const SCHEMA_VERSION = 8;
+export const SCHEMA_VERSION = 9;
 
 export const PRAGMA_SQL = `
 PRAGMA journal_mode = WAL;
@@ -100,8 +100,22 @@ export const TABLES = {
       keyGroup: "TEXT",
       keyTemplate: "TEXT",
       routingRules: "TEXT",
+      // Kuota cap per key (NULL=tanpa batas) + hashed key storage.
+      quotaTokenDaily: "INTEGER", quotaTokenMonthly: "INTEGER",
+      quotaUsdDailyMicro: "INTEGER", quotaUsdMonthlyMicro: "INTEGER",
+      quotaIdrDaily: "INTEGER", quotaIdrMonthly: "INTEGER",
+      keyHash: "TEXT", keyPrefix: "TEXT", mustRotate: "INTEGER DEFAULT 0",
     },
-    indexes: ["CREATE INDEX IF NOT EXISTS idx_ak_key ON apiKeys(key)"],
+    indexes: ["CREATE INDEX IF NOT EXISTS idx_ak_key ON apiKeys(key)","CREATE UNIQUE INDEX IF NOT EXISTS idx_ak_keyhash ON apiKeys(keyHash)"],
+  },
+  apiKeyQuotaUsage: {
+    columns: {
+      apiKeyId: "TEXT NOT NULL", periodType: "TEXT NOT NULL", periodKey: "TEXT NOT NULL",
+      tokensUsed: "INTEGER NOT NULL DEFAULT 0", costMicroUsdUsed: "INTEGER NOT NULL DEFAULT 0",
+      costIdrMicroUsed: "INTEGER NOT NULL DEFAULT 0", requests: "INTEGER NOT NULL DEFAULT 0",
+      unknownCostRequests: "INTEGER NOT NULL DEFAULT 0", updatedAt: "TEXT NOT NULL",
+    },
+    primaryKey: "PRIMARY KEY (apiKeyId, periodType, periodKey)",
   },
   // Fase C (item 28+30) — templat kunci API: SATU skema aturan (sama
   // dengan routingRules key) yang diterapkan ke banyak key. Key yang

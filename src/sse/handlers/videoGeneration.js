@@ -14,6 +14,7 @@ import { errorResponse, unavailableResponse } from "open-sse/utils/error.js";
 import { HTTP_STATUS } from "open-sse/config/runtimeConfig.js";
 import { updateProviderCredentials, checkAndRefreshToken } from "../services/tokenRefresh.js";
 import { enforceV1RateLimit } from "@/lib/yur/rateLimit.js";
+import { enforceV1KeyQuota } from "@/lib/yur/keyQuota.js";
 
 const NO_AUTH_VIDEO_PROVIDERS = new Set(["veoaifree-web"]);
 import * as log from "../utils/logger.js";
@@ -55,7 +56,7 @@ async function requireValidApiKey(request) {
     if (!valid) return errorResponse(HTTP_STATUS.UNAUTHORIZED, "Invalid API key");
   }
   // YurRouter Fase 9 — rate limit /v1 per API key (hanya key valid).
-  return await enforceV1RateLimit(request, { endpoint: "videos" });
+  return (await enforceV1RateLimit(request, { endpoint: "videos" })) || (await enforceV1KeyQuota(request,{countRequest:true}));
 }
 
 /**

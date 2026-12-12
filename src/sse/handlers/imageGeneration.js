@@ -6,6 +6,7 @@ import {
   isValidApiKey,
 } from "../services/auth.js";
 import { enforceV1RateLimit } from "@/lib/yur/rateLimit.js";
+import { enforceV1KeyQuota } from "@/lib/yur/keyQuota.js";
 import { resolvePinnedConnectionId } from "@/lib/yur/connectionPin.js";
 import { getSettings } from "@/lib/localDb";
 import { getModelInfo, getComboModels } from "../services/model.js";
@@ -70,6 +71,8 @@ export async function handleImageGeneration(request) {
   // YurRouter Fase 9 — rate limit /v1 per API key (hanya key valid; tanpa key = mode lokal).
   const rateLimited = await enforceV1RateLimit(request, { endpoint: "images" });
   if (rateLimited) return rateLimited;
+  const quotaExceededRes = await enforceV1KeyQuota(request);
+  if (quotaExceededRes) return quotaExceededRes;
 
   if (!modelStr) return errorResponse(HTTP_STATUS.BAD_REQUEST, "Missing model");
   if (!body.prompt) return errorResponse(HTTP_STATUS.BAD_REQUEST, "Missing required field: prompt");

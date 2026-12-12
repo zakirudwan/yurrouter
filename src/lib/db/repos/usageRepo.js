@@ -99,9 +99,9 @@ function aggregateEntryToDay(day, entry) {
     addToCounter(day.byAccount, entry.connectionId, { ...vals, meta: { rawModel: entry.model, provider: entry.provider } });
   }
 
-  const apiKeyVal = entry.apiKey && typeof entry.apiKey === "string" ? entry.apiKey : "local-no-key";
+  const apiKeyVal = entry.apiKey && typeof entry.apiKey === "string" ? createHash("sha256").update(entry.apiKey).digest("hex").slice(0,16) : "local-no-key";
   const akModelKey = `${apiKeyVal}|${entry.model}|${entry.provider || "unknown"}`;
-  addToCounter(day.byApiKey, akModelKey, { ...vals, meta: { rawModel: entry.model, provider: entry.provider, apiKey: entry.apiKey || null } });
+  addToCounter(day.byApiKey, akModelKey, { ...vals, meta: { rawModel: entry.model, provider: entry.provider, apiKey: apiKeyVal } });
 
   const endpoint = entry.endpoint || "Unknown";
   const epKey = `${endpoint}|${entry.model}|${entry.provider || "unknown"}`;
@@ -261,6 +261,23 @@ export async function saveRequestUsage(entry) {
     const completionTokens = tokens.completion_tokens || tokens.output_tokens || 0;
 
     let inserted = false;
+    // Kuota per-key: resolve id + kurs sebelum transaksi (counter di dalam).
+    let quota=null;
+    try{
+      if(entry.apiKey){
+        const {getApiKeyByKey}=await import("./apiKeysRepo.js");
+        const rec=await getApiKeyByKey(entry.apiKey);
+        if(rec){
+          const {getFxRate}=await import("@/lib/yur/fxRate.js");
+          const fx=await getFxRate().catch(()=>({rate:null}));
+          const costMicroUsd=entry.cost>0?Math.round(entry.cost*1e6):null;
+          const {periodKeys}=await import("@/lib/yur/keyQuota.js");
+          quota={apiKeyId:rec.id,pk:periodKeys(new Date(entry.timestamp)),costMicroUsd,
+            costIdrMicro:costMicroUsd&&fx.rate?Math.round(costMicroUsd*fx.rate):0,
+            unknown:(costMicroUsd===null||(costMicroUsd>0&&!fx.rate))?1:0};
+        }
+      }
+    }catch{quota=null;}
 
     // All 3 writes (history insert, daily upsert, lifetime counter) in ONE transaction.
     // better-sqlite3 is sync → no JS yield mid-transaction → no race in same process.
@@ -277,7 +294,7 @@ export async function saveRequestUsage(entry) {
          ORDER BY id DESC LIMIT 1`,
         [
           entry.timestamp, entry.provider || null, entry.model || null,
-          entry.connectionId || null, entry.apiKey || null,
+          entry.connectionId || null, entry.apiKey ? createHash("sha256").update(String(entry.apiKey)).digest("hex").slice(0,16) : null,
           promptTokens, completionTokens,
         ]
       );
@@ -293,7 +310,7 @@ export async function saveRequestUsage(entry) {
         `INSERT INTO usageHistory(timestamp, provider, model, connectionId, apiKey, endpoint, promptTokens, completionTokens, cost, status, tokens, meta) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           entry.timestamp, entry.provider || null, entry.model || null,
-          entry.connectionId || null, entry.apiKey || null, entry.endpoint || null,
+          entry.connectionId || null, entry.apiKey ? createHash("sha256").update(String(entry.apiKey)).digest("hex").slice(0,16) : null, entry.endpoint || null,
           promptTokens, completionTokens, entry.cost || 0, entry.status || "ok",
           stringifyJson(tokens), stringifyJson({}),
         ]
@@ -312,6 +329,13 @@ export async function saveRequestUsage(entry) {
       const cur = db.get(`SELECT value FROM _meta WHERE key = 'totalRequestsLifetime'`);
       const next = (cur ? parseInt(cur.value, 10) : 0) + 1;
       db.run(`INSERT INTO _meta(key, value) VALUES('totalRequestsLifetime', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, [String(next)]);
+      if(quota){
+        for(const period of ["day","month"]){
+          db.run(`INSERT INTO apiKeyQuotaUsage(apiKeyId,periodType,periodKey,tokensUsed,costMicroUsdUsed,costIdrMicroUsed,requests,unknownCostRequests,updatedAt) VALUES(?,?,?,?,?,?,?,?,?)
+            ON CONFLICT(apiKeyId,periodType,periodKey) DO UPDATE SET tokensUsed=tokensUsed+excluded.tokensUsed,costMicroUsdUsed=costMicroUsdUsed+excluded.costMicroUsdUsed,costIdrMicroUsed=costIdrMicroUsed+excluded.costIdrMicroUsed,requests=requests+1,unknownCostRequests=unknownCostRequests+excluded.unknownCostRequests,updatedAt=excluded.updatedAt`,
+            [quota.apiKeyId,period,quota.pk[period],promptTokens+completionTokens,quota.costMicroUsd||0,quota.costIdrMicro,1,quota.unknown,new Date().toISOString()]);
+        }
+      }
       inserted = true;
     });
 

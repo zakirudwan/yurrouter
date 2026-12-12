@@ -1,5 +1,7 @@
 import { v4 as uuidv4 } from "uuid";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
+const QUOTA=["quotaTokenDaily","quotaTokenMonthly","quotaUsdDailyMicro","quotaUsdMonthlyMicro","quotaIdrDaily","quotaIdrMonthly"];
+export const hashApiKeyValue=(k)=>createHash("sha256").update(String(k)).digest("hex");
 import { getAdapter } from "../driver.js";
 import { keyAccessFromColumns, keyAccessToColumns } from "@/shared/utils/keyAccess.js";
 import { KEY_ACCESS_UNRESTRICTED } from "@/shared/constants/keyAccess.js";
@@ -9,7 +11,7 @@ function rowToKey(row) {
   if (!row) return null;
   return {
     id: row.id,
-    key: row.key,
+    key: null,
     name: row.name,
     machineId: row.machineId,
     isActive: row.isActive === 1 || row.isActive === true,
@@ -22,6 +24,8 @@ function rowToKey(row) {
     keyGroup: row.keyGroup || null,
     keyTemplate: row.keyTemplate || null,
     routingRules: parseJson(row.routingRules, null),
+    ...Object.fromEntries(QUOTA.map(f=>[f,row[f]??null])),
+     keyPrefix: row.keyPrefix||(row.key&&!String(row.key).startsWith("hash:")?String(row.key).slice(0,12):null), mustRotate: row.mustRotate===1,
   };
 }
 
@@ -39,17 +43,22 @@ export async function getApiKeyById(id) {
 
 // Used by the /v1 handlers to read the presented key's access settings.
 export async function getApiKeyByKey(key) {
-  if (!key) return null;
+  if (!key || String(key).startsWith("hash:")) return null;
   const db = await getAdapter();
-  const row = db.get(`SELECT * FROM apiKeys WHERE key = ?`, [key]);
+  const hash=hashApiKeyValue(key);
+  let row = db.get(`SELECT * FROM apiKeys WHERE keyHash = ?`, [hash]);
+  if(row) return rowToKey(row);
+  row = db.get(`SELECT * FROM apiKeys WHERE key = ?`, [key]);
+  if(!row) return null;
+  // Dual-read legacy plaintext -> hash-kan + hapus plaintext, tandai rotasi.
+  try{db.run(`UPDATE apiKeys SET keyHash=?, keyPrefix=?, mustRotate=1, key=? WHERE id=?`,[hash,String(key).slice(0,12),`hash:${hash}`,row.id]); row={...row,keyHash:hash,keyPrefix:String(key).slice(0,12),mustRotate:1,key:`hash:${hash}`};}catch{}
   return rowToKey(row);
 }
 
 export async function createApiKey(name, machineId) {
   if (!machineId) throw new Error("machineId is required");
   const db = await getAdapter();
-  const { generateApiKeyWithMachine } = await import("@/shared/utils/apiKey");
-  const result = generateApiKeyWithMachine(machineId);
+  const result = { key: `sk-yur-${randomBytes(32).toString("base64url")}` };
   const apiKey = {
     id: uuidv4(),
     name,
@@ -63,8 +72,8 @@ export async function createApiKey(name, machineId) {
   };
   const cols = keyAccessToColumns(KEY_ACCESS_UNRESTRICTED);
   db.run(
-    `INSERT INTO apiKeys(id, key, name, machineId, isActive, createdAt, accessRestricted, accessAllow, rpmLimit, tpmLimit) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [apiKey.id, apiKey.key, apiKey.name, apiKey.machineId, 1, apiKey.createdAt, cols.accessRestricted, cols.accessAllow, null, null]
+    `INSERT INTO apiKeys(id, key, name, machineId, isActive, createdAt, accessRestricted, accessAllow, rpmLimit, tpmLimit, keyHash, keyPrefix) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [apiKey.id, `hash:${hashApiKeyValue(apiKey.key)}`, apiKey.name, apiKey.machineId, 1, apiKey.createdAt, cols.accessRestricted, cols.accessAllow, null, null, hashApiKeyValue(apiKey.key), apiKey.key.slice(0,12)]
   );
   return apiKey;
 }
@@ -78,8 +87,8 @@ export async function updateApiKey(id, data) {
     const merged = { ...rowToKey(row), ...data };
     const cols = keyAccessToColumns(merged.access);
     db.run(
-      `UPDATE apiKeys SET key = ?, name = ?, machineId = ?, isActive = ?, accessRestricted = ?, accessAllow = ?, rpmLimit = ?, tpmLimit = ?, keyGroup = ?, keyTemplate = ?, routingRules = ? WHERE id = ?`,
-      [merged.key, merged.name, merged.machineId, merged.isActive ? 1 : 0, cols.accessRestricted, cols.accessAllow, merged.rpmLimit ?? null, merged.tpmLimit ?? null, merged.keyGroup || null, merged.keyTemplate || null, merged.routingRules ? stringifyJson(merged.routingRules) : null, id]
+      `UPDATE apiKeys SET name = ?, machineId = ?, isActive = ?, accessRestricted = ?, accessAllow = ?, rpmLimit = ?, tpmLimit = ?, keyGroup = ?, keyTemplate = ?, routingRules = ?, quotaTokenDaily=?, quotaTokenMonthly=?, quotaUsdDailyMicro=?, quotaUsdMonthlyMicro=?, quotaIdrDaily=?, quotaIdrMonthly=? WHERE id = ?`,
+      [merged.name, merged.machineId, merged.isActive ? 1 : 0, cols.accessRestricted, cols.accessAllow, merged.rpmLimit ?? null, merged.tpmLimit ?? null, merged.keyGroup || null, merged.keyTemplate || null, merged.routingRules ? stringifyJson(merged.routingRules) : null, ...QUOTA.map(f=>merged[f]??null), id]
     );
     result = rowToKey(db.get(`SELECT * FROM apiKeys WHERE id = ?`, [id]));
   });
@@ -97,7 +106,7 @@ export async function findApiKeyByHash(hash) {
   const rows = db.all(`SELECT * FROM apiKeys`);
   for (const row of rows) {
     if (!row.key) continue;
-    const h = createHash("sha256").update(String(row.key)).digest("hex").slice(0, 16);
+    const h = row.keyHash ? row.keyHash.slice(0,16) : createHash("sha256").update(String(row.key)).digest("hex").slice(0, 16);
     if (h === hash) return rowToKey(row);
   }
   return null;
@@ -105,13 +114,15 @@ export async function findApiKeyByHash(hash) {
 
 export async function deleteApiKey(id) {
   const db = await getAdapter();
+  try{db.run(`DELETE FROM apiKeyQuotaUsage WHERE apiKeyId = ?`, [id]);}catch{}
   const res = db.run(`DELETE FROM apiKeys WHERE id = ?`, [id]);
   return (res?.changes ?? 0) > 0;
 }
 
 export async function validateApiKey(key) {
+  if(!key||String(key).startsWith("hash:"))return false;
   const db = await getAdapter();
-  const row = db.get(`SELECT isActive FROM apiKeys WHERE key = ?`, [key]);
+  const row = db.get(`SELECT isActive FROM apiKeys WHERE keyHash = ? OR key = ?`, [hashApiKeyValue(key), key]);
   if (!row) return false;
   return row.isActive === 1 || row.isActive === true;
 }

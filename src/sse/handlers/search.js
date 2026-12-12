@@ -6,6 +6,7 @@ import {
   isValidApiKey,
 } from "../services/auth.js";
 import { enforceV1RateLimit } from "@/lib/yur/rateLimit.js";
+import { enforceV1KeyQuota } from "@/lib/yur/keyQuota.js";
 import { resolvePinnedConnectionId } from "@/lib/yur/connectionPin.js";
 import { getSettings, getCombos } from "@/lib/localDb";
 import { AI_PROVIDERS, resolveProviderId } from "@/shared/constants/providers.js";
@@ -64,6 +65,8 @@ export async function handleSearch(request) {
   // YurRouter Fase 9 — rate limit /v1 per API key (hanya key valid; tanpa key = mode lokal).
   const rateLimited = await enforceV1RateLimit(request, { endpoint: "search" });
   if (rateLimited) return rateLimited;
+  const quotaExceededRes = await enforceV1KeyQuota(request,{countRequest:true});
+  if (quotaExceededRes) return quotaExceededRes;
 
   if (!providerInput || typeof providerInput !== "string") {
     log.warn("SEARCH", "Missing provider/model");

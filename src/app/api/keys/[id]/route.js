@@ -22,7 +22,7 @@ export async function PUT(request, { params }) {
   try {
     const { id } = await params;
     const body = await request.json();
-    const { isActive, access, keyGroup, keyTemplate, routingRules } = body;
+    const { isActive, access, keyGroup, keyTemplate, routingRules, resetQuotaUsage, ...quotaInput } = body;
 
     const existing = await getApiKeyById(id);
     if (!existing) {
@@ -65,7 +65,12 @@ export async function PUT(request, { params }) {
       updateData.routingRules = checked.value;
     }
 
+    const { validateQuotaCaps, resetQuotaUsage: doReset } = await import("@/lib/yur/keyQuota.js");
+    const qc = validateQuotaCaps(quotaInput);
+    if (!qc.ok) return NextResponse.json({ error: qc.error }, { status: 400 });
+    Object.assign(updateData, qc.value);
     const updated = await updateApiKey(id, updateData);
+    if (resetQuotaUsage) await doReset(id);
 
     return NextResponse.json({ key: updated });
   } catch (error) {

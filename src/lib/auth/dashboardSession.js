@@ -51,8 +51,12 @@ export function shouldUseSecureCookie(request) {
   return forceSecureCookie || isHttpsRequest;
 }
 
+async function sessionState(){try{const {yurKv}=await import("@/lib/db/index.js");return {kv:yurKv,sv:(await yurKv.get("sessionVersion",1))||1,revoked:(await yurKv.get("revokedSessions",{}))||{}};}catch(e){throw e;}}
+export async function revokeDashboardSession(token){try{const {payload}=await jwtVerify(token,SECRET,{algorithms:["HS256"]});if(!payload.jti)return false;const {kv,revoked}=await sessionState();revoked[payload.jti]=payload.exp||0;for(const [k,v] of Object.entries(revoked))if(v*1000<Date.now())delete revoked[k];if(!kv)return false;await kv.set("revokedSessions",revoked);return true;}catch{return false;}}
+export async function revokeAllDashboardSessions(){const {kv,sv}=await sessionState();if(!kv)throw new Error("session store unavailable");await kv.set("sessionVersion",sv+1);return sv+1;}
 export async function createDashboardAuthToken(claims = {}) {
-  return new SignJWT({ authenticated: true, ...claims })
+  const {sv}=await sessionState();
+  const {jti:_j,sv:_s,authenticated:_a,...safe}=claims; return new SignJWT({ authenticated: true, jti: crypto.randomUUID(), sv, ...safe })
     .setProtectedHeader({ alg: "HS256" })
     .setIssuedAt()
     .setExpirationTime("24h")
@@ -65,10 +69,10 @@ export async function verifyDashboardAuthToken(token) {
     const { payload } = await jwtVerify(token, SECRET, { algorithms: ["HS256"] });
     // WAJIB klaim authenticated — token pending MFA (27a) tidak membawanya
     // dan tidak boleh lolos sebagai sesi dashboard di mana pun.
-    return payload?.authenticated === true;
-  } catch {
-    return false;
-  }
+    if(payload?.authenticated!==true||!payload.jti||!payload.sv) return false;
+    const {sv,revoked}=await sessionState();
+    return payload.sv===sv && !revoked[payload.jti];
+  } catch { return false; }
 }
 
 // --- TOTP (Fase S item 27a): token "menunggu MFA" ---
@@ -110,7 +114,9 @@ export async function getDashboardAuthSession(token) {
   if (!token) return null;
   try {
     const { payload } = await jwtVerify(token, SECRET, { algorithms: ["HS256"] });
-    return payload?.authenticated === true ? payload : null;
+    if(payload?.authenticated!==true||!payload.jti||!payload.sv) return null;
+    const {sv,revoked}=await sessionState();
+    return payload.sv===sv && !revoked[payload.jti] ? payload : null;
   } catch {
     return null;
   }

@@ -35,10 +35,18 @@ export function normalizePersonaRules(list) {
 }
 
 /** Normalisasi satu preset mentah; null bila prompt kosong. */
+export function normalizeChatScript(raw) {
+  const turns=(Array.isArray(raw)?raw:[]).slice(0,20).map(t=>({role:t?.role==="assistant"?"assistant":"user",content:String(t?.content||"").trim().slice(0,8000)})).filter(t=>t.content);
+  if(!turns.length||turns[0].role!=="user"||turns[turns.length-1].role!=="assistant") return [];
+  for(let i=1;i<turns.length;i++) if(turns[i].role===turns[i-1].role) return [];
+  return turns;
+}
 export function normalizePersonaPreset(raw) {
   if (!raw || typeof raw !== "object") return null;
-  const prompt = String(raw.prompt || "").trim();
-  if (!prompt) return null;
+  const prompt = String(raw.prompt || "").trim().slice(0,32000);
+  const script = normalizeChatScript(raw.script);
+  const mode = raw.mode==="chat-script" && script.length ? "chat-script" : "system";
+  if (!prompt && mode!=="chat-script") return null;
   const rules = normalizePersonaRules;
   return {
     id: String(raw.id || "default"),
@@ -48,6 +56,8 @@ export function normalizePersonaPreset(raw) {
     keywords: rules(raw.keywords),
     excludes: rules(raw.excludes),
     order: Number(raw.order) || 0,
+    position: raw.position==="append" ? "append" : "prepend",
+    mode, script,
   };
 }
 
@@ -99,7 +109,8 @@ export function resolvePersona({ presets = [], bindings = {}, globalExcludes = [
 }
 
 /** Scope binding persona, urut prioritas tertinggi dulu. */
-export const PERSONA_SCOPES = Object.freeze(["combo", "provider", "model"]);
+export const PERSONA_SCOPES = Object.freeze(["combo", "provider", "model", "apiKey", "global"]);
+export const PERSONA_STACK_ORDER = Object.freeze(["global","apiKey","combo","provider","model"]);
 
 /**
  * Resolusi persona scoped: preset ditempel per combo (semua isi combo
@@ -134,6 +145,7 @@ export function resolveScopedPersona({
   comboName = null,
   providerId = null,
   modelId = null,
+  keyId = null,
   scopes = PERSONA_SCOPES,
   keywordFallback = true,
 } = {}) {
@@ -148,7 +160,7 @@ export function resolveScopedPersona({
     .sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
   const byId = new Map(normalized.map((p) => [p.id, p]));
 
-  const keys = { combo: comboName, provider: providerId, model: modelId };
+  const keys = { combo: comboName, provider: providerId, model: modelId, apiKey: keyId, global: "*" };
   const wanted = new Set(Array.isArray(scopes) ? scopes : PERSONA_SCOPES);
   for (const scope of PERSONA_SCOPES) {
     if (!wanted.has(scope)) continue;
@@ -178,6 +190,53 @@ export function resolveScopedPersona({
     }
   }
   return { preset: null, scope: null, decided: false, reason: "no-binding" };
+}
+
+/**
+ * Prompt injection Pro-style (perilaku giienew/9router-pro, MIT; implementasi
+ * sendiri): stacking OFF (default) = satu pemenang prioritas tertinggi
+ * combo>provider>model>apiKey>global>keyword. Stacking ON = semua lapis
+ * global->apiKey->combo->provider->model disisipkan berurutan.
+ * Plan {prepend,append,script}; preset operator saja, tanpa teks bawaan.
+ */
+export function resolvePersonaStack({presets=[],bindings={},globalExcludes=[],comboName=null,providerId=null,modelId=null,keyId=null,stacking=false,chatScriptEnabled=false,scopeEnabled=null,legacyPreset=null}={}) {
+  const empty={prepend:[],append:[],script:null,scopes:[]};
+  const ids=[comboName,modelId,providerId].filter(Boolean).map(String);
+  if(ids.length && anyRuleMatches(normalizePersonaRules(globalExcludes),ids)) return empty;
+  const normalized=(Array.isArray(presets)?presets:[]).map(normalizePersonaPreset).filter(Boolean);
+  const byId=new Map(normalized.map(p=>[p.id,p]));
+  const keys={global:"*",apiKey:keyId,combo:comboName,provider:providerId,model:modelId};
+  const picked=[];
+  if(!stacking){
+    const scopesOn=PERSONA_SCOPES.filter(sc=>scopeEnabled?.[sc]!==false);
+    const comboStage=resolveScopedPersona({presets,bindings,globalExcludes,comboName,providerId,modelId,keyId,scopes:scopesOn.filter(x=>x==="combo"),keywordFallback:false});
+    if(comboStage.preset) picked.push({preset:comboStage.preset,scope:"combo"});
+    else if(!comboStage.decided && legacyPreset && scopeEnabled?.combo!==false){const lp=normalizePersonaPreset(legacyPreset); if(lp) picked.push({preset:lp,scope:"combo"});}
+    else if(!comboStage.decided){const r=resolveScopedPersona({presets,bindings,globalExcludes,comboName,providerId,modelId,keyId,scopes:scopesOn.filter(x=>x!=="combo")}); if(r.preset) picked.push({preset:r.preset,scope:r.scope});}
+  } else {
+    for(const scope of PERSONA_STACK_ORDER){ if(scopeEnabled?.[scope]===false) continue;
+      const key=keys[scope]; if(!key) continue;
+      const b=bindings?.[scope]?.[key]; if(!b||typeof b!=="object"||!b.enabled) continue;
+      const preset=byId.get(b.presetId||"default"); if(!preset) continue;
+      if(anyRuleMatches(preset.excludes,ids)) continue;
+      if(b.exclusive){picked.length=0;picked.push({preset,scope});break;}
+      picked.push({preset,scope});
+    }
+    if(legacyPreset && scopeEnabled?.combo!==false && !picked.some(x=>x.scope==="combo") && !picked.length){const lp=normalizePersonaPreset(legacyPreset); if(lp) picked.splice(Math.min(2,picked.length),0,{preset:lp,scope:"combo"});}
+  }
+  const plan={prepend:[],append:[],script:null,scopes:[]}; const seenId=new Set(),seenText=new Set(); let total=0;
+  for(const {preset,scope} of picked){
+    if(seenId.has(preset.id)) continue; seenId.add(preset.id);
+    if(preset.mode==="chat-script"){
+      if(chatScriptEnabled && !plan.script) {plan.script={presetId:preset.id,scope,turns:preset.script};plan.scopes.push(scope);}
+      continue;
+    }
+    if(!preset.prompt||seenText.has(preset.prompt)) continue;
+    if(total+preset.prompt.length>64000) continue;
+    seenText.add(preset.prompt); total+=preset.prompt.length;
+    plan[preset.position].push({presetId:preset.id,scope,text:preset.prompt}); plan.scopes.push(scope);
+  }
+  return plan;
 }
 
 /** Sisipkan prompt preset di depan system (OpenAI/Anthropic). Idempoten. */

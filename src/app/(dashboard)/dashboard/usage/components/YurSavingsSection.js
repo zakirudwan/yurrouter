@@ -33,7 +33,7 @@ export default function YurSavingsSection({ period = "30d" }) {
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [defaultModel, setDefaultModel] = useState("");
-  const [budgetUsd, setBudgetUsd] = useState("0.50");
+  const [budgetUsd, setBudgetUsd] = useState("0.50"); const [fxManual,setFxManual]=useState("");
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -142,8 +142,10 @@ export default function YurSavingsSection({ period = "30d" }) {
               onChange={(e) => setBudgetUsd(e.target.value)}
               hint="Satu Compare ditolak bila estimasinya melewati cap ini."
             />
-            <div className="flex items-end">
+            <Input label="Kurs manual Rp/USD (kosong=otomatis)" type="number" value={fxManual} onChange={(e)=>setFxManual(e.target.value)} hint="Dipakai cap Rupiah per-key. Kosongkan lalu simpan kurs untuk kembali otomatis." />
+            <div className="flex items-end gap-2">
               <Button variant="primary" onClick={saveSettings} loading={saving} className="min-h-11 w-full sm:w-auto">Simpan pengaturan</Button>
+              <Button variant="secondary" onClick={async()=>{await fetch("/api/yur/fx-rate",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({rate:fxManual?Number(fxManual):null})});load();}}>Simpan kurs</Button>
             </div>
           </div>
         </>

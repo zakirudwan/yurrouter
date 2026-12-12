@@ -215,13 +215,13 @@ export function normalizeFairshare(raw) {
 export function emptyPersonaSettings() {
   return {
     presets: [],
-    bindings: { combo: {}, provider: {}, model: {} },
-    globalExcludes: [],
+    bindings: { combo: {}, provider: {}, model: {}, apiKey: {}, global: {} },
+    globalExcludes: [], stacking: false, chatScriptEnabled: false, scopeEnabled: {global:true,apiKey:true,combo:true,provider:true,model:true},
   };
 }
 
 function normalizePersonaBindings(raw) {
-  const bindings = { combo: {}, provider: {}, model: {} };
+  const bindings = { combo: {}, provider: {}, model: {}, apiKey: {}, global: {} };
   if (!isPlainObject(raw)) return bindings;
   for (const scope of PERSONA_SCOPES) {
     const map = raw[scope];
@@ -232,6 +232,7 @@ function normalizePersonaBindings(raw) {
       bindings[scope][key] = {
         enabled: rawBinding.enabled !== false,
         presetId: String(rawBinding.presetId || "default").trim().slice(0, 128) || "default",
+        ...(rawBinding.exclusive ? { exclusive: true } : {}),
       };
     }
   }
@@ -266,6 +267,9 @@ export function normalizePersonaSettings(raw) {
       presets,
       bindings: normalizePersonaBindings(raw.bindings),
       globalExcludes: normalizePersonaRules(raw.globalExcludes).slice(0, 100),
+      stacking: raw.stacking === true,
+      chatScriptEnabled: raw.chatScriptEnabled === true,
+      scopeEnabled: Object.fromEntries(PERSONA_SCOPES.map(sc=>[sc, raw.scopeEnabled?.[sc] !== false])),
     },
     error: null,
   };
@@ -410,8 +414,8 @@ export function personaFormFromSettings(persona) {
     .map(([key, binding]) => ({ key, presetId: binding.presetId, enabled: binding.enabled }));
   return {
     presets: value.presets.map((preset) => ({ ...preset })),
-    bindings: { combo: rows("combo"), provider: rows("provider"), model: rows("model") },
-    globalExcludes: value.globalExcludes,
+    bindings: { combo: rows("combo"), provider: rows("provider"), model: rows("model"), apiKey: rows("apiKey"), global: rows("global") },
+    globalExcludes: value.globalExcludes, stacking: value.stacking, chatScriptEnabled: value.chatScriptEnabled, scopeEnabled: value.scopeEnabled,
   };
 }
 
@@ -433,8 +437,8 @@ export function personaSettingsFromForm(form) {
     const name = String(row.name || "").trim();
     const prompt = String(row.prompt || "").trim();
     let id = String(row.id || "").trim();
-    if (!name && !prompt && !id) continue; // baris kosong
-    if (!prompt) {
+    if (!name && !prompt && !id && !row.script) continue; // baris kosong
+    if (!prompt && !(row.mode==="chat-script" && Array.isArray(row.script) && row.script.length)) {
       return { value: null, error: `Preset persona "${name || id || i + 1}" belum ada prompt-nya.` };
     }
     if (!id) {
@@ -448,7 +452,7 @@ export function personaSettingsFromForm(form) {
     presets.push({ ...row, id, name: name || id, prompt });
   }
 
-  const bindings = { combo: {}, provider: {}, model: {} };
+  const bindings = { combo: {}, provider: {}, model: {}, apiKey: {}, global: {} };
   for (const scope of PERSONA_SCOPES) {
     const rows = Array.isArray(f.bindings?.[scope]) ? f.bindings[scope] : [];
     for (const row of rows) {
@@ -468,7 +472,7 @@ export function personaSettingsFromForm(form) {
           error: `Binding persona ${scope} "${key}" menunjuk preset "${presetId || "(kosong)"}" yang tidak ada.`,
         };
       }
-      bindings[scope][key] = { enabled: r.enabled !== false, presetId };
+      bindings[scope][key] = { enabled: r.enabled !== false, presetId, ...(r.exclusive?{exclusive:true}:{}) };
     }
   }
 
@@ -476,6 +480,7 @@ export function personaSettingsFromForm(form) {
     presets,
     bindings,
     globalExcludes: Array.isArray(f.globalExcludes) ? f.globalExcludes : [],
+    stacking: f.stacking === true, chatScriptEnabled: f.chatScriptEnabled === true, scopeEnabled: f.scopeEnabled,
   });
 }
 
@@ -510,15 +515,11 @@ export function applyPersonaBinding(persona, scope, key, binding, newPreset = nu
   }
   const { value } = normalizePersonaSettings(persona);
   const presets = [...value.presets];
-  const bindings = {
-    combo: { ...value.bindings.combo },
-    provider: { ...value.bindings.provider },
-    model: { ...value.bindings.model },
-  };
+  const bindings = Object.fromEntries(PERSONA_SCOPES.map(sc=>[sc,{...value.bindings[sc]}]));
 
   if (binding == null) {
     delete bindings[scope][bindingKey];
-    return normalizePersonaSettings({ presets, bindings, globalExcludes: value.globalExcludes });
+    return normalizePersonaSettings({ presets, bindings, globalExcludes: value.globalExcludes, stacking: value.stacking, chatScriptEnabled: value.chatScriptEnabled, scopeEnabled: value.scopeEnabled });
   }
 
   let presetId = String(binding.presetId || "").trim();
@@ -537,5 +538,5 @@ export function applyPersonaBinding(persona, scope, key, binding, newPreset = nu
     return { value: null, error: `Preset persona "${presetId || "(kosong)"}" tidak ada.` };
   }
   bindings[scope][bindingKey] = { enabled: binding.enabled !== false, presetId };
-  return normalizePersonaSettings({ presets, bindings, globalExcludes: value.globalExcludes });
+  return normalizePersonaSettings({ presets, bindings, globalExcludes: value.globalExcludes, stacking: value.stacking, chatScriptEnabled: value.chatScriptEnabled, scopeEnabled: value.scopeEnabled });
 }

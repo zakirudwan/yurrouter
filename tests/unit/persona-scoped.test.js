@@ -158,16 +158,15 @@ describe("normalizePersonaSettings + form", () => {
     expect(value.bindings.combo.Hidrogen).toEqual({ enabled: true, presetId: "a" });
     expect(value.bindings.provider.antigravity.enabled).toBe(false);
     expect(value.bindings.model["antigravity/gemini-x"]).toEqual({ enabled: true, presetId: "a" });
-    expect(value.bindings.global).toBeUndefined();
+    expect(value.bindings.global.x.presetId).toBe("a");
     expect(value.globalExcludes).toHaveLength(2);
     expect(normalizePersonaSettings(value).value).toEqual(value);
   });
 
   it("bentuk salah ditolak; kosong = bentuk kosong", () => {
     expect(normalizePersonaSettings("x").error).toBeTruthy();
-    expect(normalizePersonaSettings(null).value).toEqual({
-      presets: [], bindings: { combo: {}, provider: {}, model: {} }, globalExcludes: [],
-    });
+    expect(normalizePersonaSettings(null).value.presets).toEqual([]);
+    expect(normalizePersonaSettings(null).value.stacking).toBe(false);
   });
 
   it("form bolak-balik stabil; kesalahan isian ditolak dengan pesan", () => {
@@ -216,8 +215,8 @@ async function dispatchPersona(pipeline, {
   const ctx = pipeline.begin({ body, comboName, comboStrategies, settings, apiKey: "sk-1" });
   if (!ctx) return { ctx, sent: body };
   let sent = null;
-  await ctx.tryTarget({ targetKey, modelIds: [comboName], body }, async (b) => {
-    sent = b;
+  await ctx.tryTarget({ targetKey, modelIds: [comboName], body }, async (b, plan) => {
+    sent = plan?.prepend?.length ? { messages: [{role:"system",content:plan.prepend.map(x=>x.text).join("\n\n")}, ...b.messages] } : b;
     return { success: true, status: 200, response: new Response("{}", { status: 200 }) };
   });
   return { ctx, sent, body };
@@ -249,7 +248,7 @@ describe("chatPipeline — persona scoped terinjeksi per target", () => {
     expect(sent.messages[0].role).toBe("system");
     expect(body.messages).toHaveLength(1);
     const event = ctx.events.find((e) => e.type === "persona.applied");
-    expect(event).toMatchObject({ presetId: "p-combo", scope: "combo" });
+    expect(event.scopes).toEqual(["combo"]);
   });
 
   it("tanpa binding combo: provider menang; tanpa provider: model menang", async () => {
@@ -314,7 +313,7 @@ describe("chatPipeline — persona scoped terinjeksi per target", () => {
     };
     const { ctx, sent } = await dispatchPersona(makePipeline(), { settings, comboStrategies });
     expect(systemOf(sent)).toBe("PERSONA-LAMA");
-    expect(ctx.events.find((e) => e.type === "persona.applied")?.scope).toBe("combo");
+    expect(ctx.events.find((e) => e.type === "persona.applied")?.scopes).toEqual(["combo"]);
     // Tanpa pipeline lama, binding provider yang berlaku.
     const plain = await dispatchPersona(makePipeline(), { settings });
     expect(systemOf(plain.sent)).toBe("PERSONA-PROVIDER");

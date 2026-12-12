@@ -80,6 +80,7 @@ export function extractClientApiKey(request) {
  *   dipakai bila key restricted. `allow === null` = target tidak
  *   dibatasi (tapi rules — mis. maxPower — tetap ditegakkan).
  */
+export async function getApiKeyIdentity(request){const k=extractClientApiKey(request);if(!k)return null;const r=await getApiKeyByKey(k);return r?{keyId:r.id,keyName:r.name||r.id}:null;}
 export async function getKeyAccessContext(request) {
   const apiKey = extractClientApiKey(request);
   if (!apiKey) return null;

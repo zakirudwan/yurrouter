@@ -77,11 +77,7 @@ import {
 } from "./responseCache.js";
 import { defaultFairShare } from "./fairshare.js";
 import { compressToolMessages, injectStyleDirective } from "./rtk.js";
-import {
-  applyPersonaToBody,
-  resolvePersona,
-  resolveScopedPersona,
-} from "./persona.js";
+import { resolvePersona, resolvePersonaStack } from "./persona.js";
 import { personaSettingsHasBindings } from "./pipelineSettings.js";
 import { compactTabular } from "./gcf.js";
 import { defaultWebExecutorPool } from "./webExecutors.js";
@@ -189,6 +185,8 @@ export function resolvePipelineConfig({
     presets: Array.isArray(scopedCfg?.presets) ? scopedCfg.presets : [],
     bindings: asConfigObject(scopedCfg?.bindings) || {},
     globalExcludes: Array.isArray(scopedCfg?.globalExcludes) ? scopedCfg.globalExcludes : [],
+    stacking: scopedCfg?.stacking === true,
+    chatScriptEnabled: scopedCfg?.chatScriptEnabled === true, scopeEnabled: scopedCfg?.scopeEnabled || null,
   };
   const personaFlag = flagOn("persona", flagOpts);
   const legacyActive = Boolean(
@@ -341,6 +339,7 @@ export function createChatPipeline(opts = {}) {
       body,
       comboName,
       apiKeyId,
+      keyId: keyId || null,
       stream: isStream,
       events,
       blocked: null, // { status, error, source }
@@ -398,7 +397,7 @@ export function createChatPipeline(opts = {}) {
     }
 
     // 2) Cache lookup — hanya non-stream + request cacheable.
-    if (config.cache.active && !isStream) {
+    if (config.cache.active && !config.persona.active && !isStream) {
       try {
         const cacheable = isCacheableRequest(body, { maxTemperature: config.cache.maxTemperature });
         if (cacheable.cacheable) {
@@ -512,6 +511,7 @@ export function createChatPipeline(opts = {}) {
     // bisa beda dari body awal (mis. smart routing / panel fusion).
     const attemptBody = body || ctx.body;
     let bodyForTarget = attemptBody;
+    let promptInjection = null;
     if (config.rtk.active || config.persona.active || config.gcf.active || config.promptCache.active) {
       try {
         let next = cloneBody(attemptBody);
@@ -555,59 +555,10 @@ export function createChatPipeline(opts = {}) {
           }
         }
         if (config.persona.active) {
-          // Prioritas persona: binding combo scoped > persona pipeline
-          // per combo lama > binding provider > binding model >
-          // keyword preset scoped. Binding scoped yang cocok tapi mati
-          // (opt-out) memutuskan: tidak jatuh ke scope/sumber bawah.
-          // Scope combo hanya bila nama yang diminta client beda dari
-          // target "provider/model" (request model langsung tidak
-          // pernah kena binding combo; semua isi combo kena).
           const providerId = targetKey ? String(targetKey).split("/")[0] || null : null;
-          const scopedArgs = {
-            presets: config.persona.scoped.presets,
-            bindings: config.persona.scoped.bindings,
-            globalExcludes: config.persona.scoped.globalExcludes,
-            comboName: ctx.comboName && ctx.comboName !== targetKey ? ctx.comboName : null,
-            providerId,
-            modelId: targetKey || null,
-          };
-          let preset = null;
-          let scope = null;
-          let decided = false;
-          if (config.persona.scopedActive) {
-            const comboStage = resolveScopedPersona({
-              ...scopedArgs, scopes: ["combo"], keywordFallback: false,
-            });
-            decided = comboStage.decided;
-            preset = comboStage.preset;
-            scope = comboStage.scope;
-          }
-          if (!decided && config.persona.legacyActive) {
-            preset = resolvePersona({
-              presets: config.persona.presets,
-              bindings: config.persona.bindings,
-              globalExcludes: config.persona.globalExcludes,
-              modelIds: [ctx.comboName, targetKey, ...modelIds].filter(Boolean),
-            });
-            if (preset) {
-              scope = "combo";
-              decided = true;
-            }
-          }
-          if (!decided && config.persona.scopedActive) {
-            const rest = resolveScopedPersona({
-              ...scopedArgs, scopes: ["provider", "model"], keywordFallback: true,
-            });
-            preset = rest.preset;
-            scope = rest.scope;
-          }
-          if (preset) {
-            const applied = applyPersonaToBody(next, preset);
-            if (applied.applied) {
-              next = applied.body;
-              emit({ type: "persona.applied", targetKey, presetId: preset.id, scope });
-            }
-          }
+          const legacyPreset = config.persona.legacyActive ? resolvePersona({presets:config.persona.presets,bindings:config.persona.bindings,globalExcludes:config.persona.globalExcludes,modelIds:[ctx.comboName,targetKey,...modelIds].filter(Boolean)}) : null;
+          promptInjection = resolvePersonaStack({presets:config.persona.scoped.presets,bindings:config.persona.scoped.bindings,globalExcludes:config.persona.scoped.globalExcludes,comboName:ctx.comboName&&ctx.comboName!==targetKey?ctx.comboName:null,providerId,modelId:targetKey||null,keyId:ctx.keyId,stacking:config.persona.scoped.stacking,chatScriptEnabled:config.persona.scoped.chatScriptEnabled,scopeEnabled:config.persona.scoped.scopeEnabled,legacyPreset});
+          if(promptInjection.scopes.length) emit({type:"persona.applied",targetKey,scopes:promptInjection.scopes,chars:[...promptInjection.prepend,...promptInjection.append].reduce((a,x)=>a+x.text.length,0),scriptTurns:promptInjection.script?.turns.length||0});
         }
         if (config.promptCache.active) {
           // Transform di atas tidak boleh menghilangkan penanda
@@ -651,7 +602,7 @@ export function createChatPipeline(opts = {}) {
 
     let result;
     try {
-      result = await dispatch(bodyForTarget);
+      result = await dispatch(bodyForTarget, promptInjection);
     } catch (err) {
       // Timeout/network = kegagalan provider; abort client (499) bukan.
       if (breaker && err?.name !== "AbortError") {

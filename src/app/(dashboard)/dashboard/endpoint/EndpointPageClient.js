@@ -32,6 +32,7 @@ import SecurityWarning from "./components/SecurityWarning";
 // panelnya memang tidak pernah ada di HTML awal.
 const KeyAccessControls = dynamic(() => import("./components/KeyAccessControls"), { ssr: false });
 const KeyRoutingRules = dynamic(() => import("./components/KeyRoutingRules"), { ssr: false });
+const KeyQuotaControls = dynamic(() => import("./components/KeyQuotaControls"), { ssr: false });
 import FairshareSettingsSection from "@/shared/components/FairshareSettingsCard";
 export default function APIPageClient({ machineId }) {
   const [keys, setKeys] = useState([]);
@@ -1128,7 +1129,7 @@ export default function APIPageClient({ machineId }) {
                   <p className="mt-3 text-sm font-medium">{key.name}</p>
                   <div className="flex items-center gap-2 mt-1 min-w-0 flex-wrap">
                     <code className="text-xs text-text-muted font-mono break-all min-w-0">
-                      {visibleKeys.has(key.id) ? key.key : maskKey(key.key)}
+                      {key.key ? (visibleKeys.has(key.id) ? key.key : maskKey(key.key)) : `${key.keyPrefix||"sk-yur-"}… (tersimpan ter-hash${key.mustRotate?", wajib rotasi":""})`}
                     </code>
                     <div className="flex items-center gap-1 shrink-0">
                       <button
@@ -1176,6 +1177,7 @@ export default function APIPageClient({ machineId }) {
                 />
 
                 {/* Bagian: Aturan routing + Templat (dilipat secara bawaan) */}
+                <KeyQuotaControls apiKey={key} onSaved={() => window.location.reload()} />
                 <KeyRoutingRules
                   apiKey={key}
                   templates={keyTemplates}

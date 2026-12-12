@@ -17,6 +17,8 @@ import {
 } from "@/lib/yur/pipelineSettings";
 
 const SCOPES = [
+  { key: "global", title: "Global", hint: "Semua request kena. Kunci binding isi *.", placeholder: "*" },
+  { key: "apiKey", title: "Per API key", hint: "Hanya key ini (isi id key dari halaman Endpoint).", placeholder: "id API key" },
   {
     key: "combo",
     title: "Per combo",
@@ -157,7 +159,7 @@ export default function PersonaSettingsCard() {
         <div className="p-2 rounded-lg bg-violet-500/10 text-violet-500 shrink-0">
           <span className="material-symbols-outlined text-[20px]">theater_comedy</span>
         </div>
-        <h3 className="text-base sm:text-lg font-semibold">Persona per model / provider / combo</h3>
+        <h3 className="text-base sm:text-lg font-semibold">Prompt Injection / Persona semua scope</h3>
         <span className="ml-auto text-xs sm:text-sm text-text-muted">
           {loading ? "memuat…" : `flag ${flagOn ? "nyala" : "mati"} · ${bindingCount} binding`}
         </span>
@@ -166,12 +168,17 @@ export default function PersonaSettingsCard() {
       <p className="text-xs sm:text-sm text-text-muted mb-4">
         Buat preset prompt, lalu tempel ke combo (semua isinya kena), provider
         (semua modelnya kena), atau model tertentu saja. Bila beberapa scope
-        cocok sekaligus, yang menang: <strong>combo &gt; provider &gt; model</strong>.
+        cocok sekaligus, yang menang: <strong>combo &gt; provider &gt; model &gt; API key &gt; global</strong> bila tumpuk mati.
         Binding yang dimatikan berarti scope itu menolak persona dari scope di
         bawahnya. Persona baru jalan setelah flag Persona dinyalakan di kartu
         Fitur di atas.
       </p>
 
+      <div className="flex flex-wrap gap-4 mb-4">
+        <Toggle checked={form.stacking===true} onChange={(v)=>setForm(prev=>({...prev,stacking:v}))} label="Tumpuk (stacking) semua scope aktif" disabled={loading||saving} />
+        <Toggle checked={form.chatScriptEnabled===true} onChange={(v)=>setForm(prev=>({...prev,chatScriptEnabled:v}))} label="Chat-script (riwayat sisipan)" disabled={loading||saving} />
+      </div>
+      <p className="text-xs text-text-muted mb-4">Tumpuk OFF (default): satu scope prioritas tertinggi saja. Tumpuk ON: global → API key → combo → provider → model disisipkan berurutan. Scope yang dimatikan di bawah dilewati di kedua mode.</p>
       <div className="flex flex-col gap-5">
         <div className="flex flex-col gap-3">
           <p className="text-sm font-medium">Preset</p>
@@ -211,6 +218,11 @@ export default function PersonaSettingsCard() {
                   disabled={loading || saving}
                 />
               </label>
+              <div className="flex flex-wrap gap-3">
+                <Select label="Posisi" value={preset.position||"prepend"} onChange={(e)=>patchPreset(index,{position:e.target.value})} options={[{value:"prepend",label:"Prepend (depan)"},{value:"append",label:"Append (belakang)"}]} disabled={loading||saving} />
+                <Select label="Mode" value={preset.mode||"system"} onChange={(e)=>patchPreset(index,{mode:e.target.value})} options={[{value:"system",label:"System prompt"},{value:"chat-script",label:"Chat-script"}]} disabled={loading||saving} />
+              </div>
+              {preset.mode==="chat-script" && (<label className="flex flex-col gap-1.5"><span className="text-sm font-medium">Script JSON [{`{"role":"user","content":"..."},{"role":"assistant","content":"..."}`}]</span><textarea className={textareaClass} rows={4} value={typeof preset.script==="string"?preset.script:JSON.stringify(preset.script||[],null,2)} onChange={(e)=>{try{patchPreset(index,{script:JSON.parse(e.target.value)});}catch{patchPreset(index,{script:e.target.value});}}} disabled={loading||saving}/></label>)}
               <div>
                 <Button variant="secondary" onClick={() => removePreset(index)} disabled={loading || saving}>
                   Hapus preset
@@ -227,14 +239,14 @@ export default function PersonaSettingsCard() {
 
         {SCOPES.map((scope) => (
           <div key={scope.key} className="flex flex-col gap-3">
-            <div>
-              <p className="text-sm font-medium">{scope.title}</p>
-              <p className="text-xs text-text-muted">{scope.hint}</p>
+            <div className="flex flex-wrap items-center gap-3">
+              <div><p className="text-sm font-medium">{scope.title}</p><p className="text-xs text-text-muted">{scope.hint}</p></div>
+              <Toggle checked={form.scopeEnabled?.[scope.key]!==false} onChange={(v)=>setForm(prev=>({...prev,scopeEnabled:{...prev.scopeEnabled,[scope.key]:v}}))} label="Scope aktif" disabled={loading||saving} />
             </div>
             {form.bindings[scope.key].map((binding, index) => (
               <div key={index} className="flex flex-wrap items-end gap-3">
                 <Input
-                  label={scope.key === "combo" ? "Nama combo" : scope.key === "provider" ? "Id provider" : "Model"}
+                  label={scope.title}
                   value={binding.key}
                   onChange={(e) => patchBinding(scope.key, index, { key: e.target.value })}
                   placeholder={scope.placeholder}

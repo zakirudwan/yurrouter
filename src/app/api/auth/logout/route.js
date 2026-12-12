@@ -1,9 +1,10 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
-import { clearDashboardAuthCookie } from "@/lib/auth/dashboardSession";
+import { clearDashboardAuthCookie, revokeDashboardSession } from "@/lib/auth/dashboardSession";
 
 export async function POST() {
   const cookieStore = await cookies();
+  await revokeDashboardSession(cookieStore.get("auth_token")?.value);
   clearDashboardAuthCookie(cookieStore);
   cookieStore.delete("oidc_state");
   cookieStore.delete("oidc_nonce");

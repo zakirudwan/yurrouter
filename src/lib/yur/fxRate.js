@@ -16,7 +16,10 @@ const FETCH_TIMEOUT_MS = 8000;
 
 let memCache = { rate: null, date: null, fetchedAt: 0 };
 
+export async function getFxOverride(){try{const o=await yurKv.get("fxRateOverride",null);return o?.rate>0?o:null;}catch{return null;}}
+export async function setFxOverride(rate){if(rate===null){await yurKv.set("fxRateOverride",null);return null;}const n=Number(rate);if(!Number.isFinite(n)||n<=0||n>1e6)throw new Error("kurs manual tidak valid");const o={rate:n,setAt:new Date().toISOString()};await yurKv.set("fxRateOverride",o);return o;}
 export async function getFxRate({ refresh = false } = {}) {
+  const ov=await getFxOverride(); if(ov) return {rate:ov.rate,date:ov.setAt?.slice(0,10),source:"manual",fetchedAt:Date.parse(ov.setAt)||0};
   const now = Date.now();
   if (!refresh && memCache.rate && now - memCache.fetchedAt < FX_TTL_MS) {
     return { rate: memCache.rate, date: memCache.date, source: "cache", fetchedAt: memCache.fetchedAt };

@@ -53,25 +53,27 @@ export const SECRET_FIELD_NAMES = new Set([
   "clientSecret",
   "idToken",
   "token",
-  "api_key",
-  "client_secret",
+  "api_key","client_secret","sessionToken","copilotToken","opendesignControlKey","cloudideToken","cookie","password","authorization","connectionProxyUrl","proxyUrl","outboundProxyUrl","webhookSecret","botToken","oidcClientSecret",
 ]);
+export const isSecretField=(k)=>SECRET_FIELD_NAMES.has(k)||/(token|secret|password|cookie|api[-_]?key|authorization|credential|privatekey|controlkey)/i.test(k);
 
 // Cache KEK per (dataDir + masterSecret) supaya scrypt hanya jalan sekali
 // per proses. Master secret TIDAK PERNAH ditulis ke log.
 let kekCache = { dir: null, secret: null, kek: null };
 
 function loadMasterSecret() {
-  if (process.env.YUR_MASTER_SECRET) return Buffer.from(process.env.YUR_MASTER_SECRET, "utf8");
+  if (process.env.YUR_MASTER_SECRET) { if(Buffer.byteLength(process.env.YUR_MASTER_SECRET)<32) throw new Error("YUR_MASTER_SECRET minimal 32 byte"); return Buffer.from(process.env.YUR_MASTER_SECRET, "utf8"); }
   const dir = getDataDir();
   const file = path.join(dir, CONN_MASTER_SECRET_FILE);
-  try {
+  if (fs.existsSync(file)) {
     const existing = fs.readFileSync(file, "utf8").trim();
-    if (existing) return Buffer.from(existing, "utf8");
-  } catch {}
+    if (!existing) throw new Error("File master secret kosong/rusak — pulihkan dari backup, tidak dibuat ulang diam-diam");
+    try{fs.chmodSync(file,0o600);}catch{}
+    return Buffer.from(existing, "utf8");
+  }
   fs.mkdirSync(dir, { recursive: true });
   const generated = crypto.randomBytes(32).toString("hex");
-  fs.writeFileSync(file, generated, { mode: 0o600 });
+  const fd=fs.openSync(file,"wx",0o600); try{fs.writeFileSync(fd,generated);}finally{fs.closeSync(fd);}
   return Buffer.from(generated, "utf8");
 }
 
@@ -152,7 +154,7 @@ function collectSecrets(node, prefix, out) {
     return;
   }
   for (const [k, v] of Object.entries(node)) {
-    if (SECRET_FIELD_NAMES.has(k) && typeof v === "string" && v.length > 0) {
+    if (isSecretField(k) && typeof v === "string" && v.length > 0) {
       out[JSON.stringify([...prefix, k])] = v;
     } else if (v && typeof v === "object") {
       collectSecrets(v, [...prefix, k], out);
@@ -167,7 +169,7 @@ function deleteSecrets(node) {
     return;
   }
   for (const [k, v] of Object.entries(node)) {
-    if (SECRET_FIELD_NAMES.has(k)) delete node[k];
+    if (isSecretField(k) && typeof v === "string") delete node[k];
     else if (v && typeof v === "object") deleteSecrets(v);
   }
 }
@@ -201,7 +203,7 @@ function countPlaintextSecrets(node) {
   const walk = (o) => {
     if (!o || typeof o !== "object") return;
     for (const [k, v] of Object.entries(o)) {
-      if (SECRET_FIELD_NAMES.has(k) && typeof v === "string" && v.length > 0) n++;
+      if (isSecretField(k) && typeof v === "string" && v.length > 0) n++;
       else if (v && typeof v === "object") walk(v);
     }
   };
@@ -259,7 +261,7 @@ export function decryptConnectionData(data, connectionId) {
 /** Klasifikasi cepat tanpa dekripsi penuh (untuk status/migrasi). */
 export function getConnectionSecretsState(data) {
   if (!data || typeof data !== "object") return "none";
-  if (data._yurEnc && typeof data._yurEnc === "object") return "encrypted";
+  if (data._yurEnc && typeof data._yurEnc === "object") { const rest={...data}; delete rest._yurEnc; return countPlaintextSecrets(rest)>0?"plaintext":"encrypted"; }
   return countPlaintextSecrets(data) > 0 ? "plaintext" : "none";
 }
 

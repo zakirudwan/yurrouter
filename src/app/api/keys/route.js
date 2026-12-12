@@ -8,7 +8,10 @@ export const dynamic = "force-dynamic";
 export async function GET() {
   try {
     const keys = await getApiKeys();
-    return NextResponse.json({ keys });
+    const { getQuotaUsage } = await import("@/lib/yur/keyQuota.js");
+    const { getFxRate } = await import("@/lib/yur/fxRate.js");
+    for (const k of keys) { try { k.quotaUsage = await getQuotaUsage(k.id); } catch {} }
+    return NextResponse.json({ keys, fxRate: await getFxRate().catch(()=>null) });
   } catch (error) {
     console.log("Error fetching keys:", error);
     return NextResponse.json({ error: "Failed to fetch keys" }, { status: 500 });
@@ -19,7 +22,7 @@ export async function GET() {
 export async function POST(request) {
   try {
     const body = await request.json();
-    const { name, keyGroup, keyTemplate, routingRules } = body;
+    const { name, keyGroup, keyTemplate, routingRules, ...quotaInput } = body;
 
     if (!name) {
       return NextResponse.json({ error: "Name is required" }, { status: 400 });
@@ -50,6 +53,10 @@ export async function POST(request) {
       if (!checked.ok) return NextResponse.json({ error: checked.error }, { status: 400 });
       patch.routingRules = checked.value;
     }
+    const { validateQuotaCaps } = await import("@/lib/yur/keyQuota.js");
+    const qc = validateQuotaCaps(quotaInput);
+    if (!qc.ok) { const {deleteApiKey}=await import("@/lib/localDb"); await deleteApiKey(apiKey.id); return NextResponse.json({ error: qc.error }, { status: 400 }); }
+    Object.assign(patch, qc.value);
     if (Object.keys(patch).length) {
       const { updateApiKey } = await import("@/lib/localDb");
       await updateApiKey(apiKey.id, patch);

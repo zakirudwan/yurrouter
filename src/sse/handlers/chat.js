@@ -31,6 +31,7 @@ import { stripModelContextMarker } from "open-sse/utils/modelMarkers.js";
 import { getKeyAccessContext, enforceKeyAccess, filterAdapterModels, comboAllowedPredicate } from "../services/keyAccess.js";
 import { resolveSmartChoice } from "../services/systemoneRouter.js";
 import { enforceV1RateLimit, estimateChatTokens } from "@/lib/yur/rateLimit.js";
+import { enforceV1KeyQuota } from "@/lib/yur/keyQuota.js";
 import { maskRequestBody, setMaskContext, getMaskContext } from "@/lib/yur/piiMasking.js";
 import { triggerAutoPromote } from "@/lib/yur/autoPromote.js";
 import { isEnabled as isYurFeatureEnabled } from "@/lib/yur/featureFlags.js";
@@ -251,6 +252,8 @@ export async function handleChat(request, clientRawRequest = null) {
     estimatedTokens: estimateChatTokens(body),
   });
   if (rateLimited) return rateLimited;
+  const quotaExceededRes = await enforceV1KeyQuota(request);
+  if (quotaExceededRes) return quotaExceededRes;
 
   if (!modelStr) {
     log.warn("CHAT", "Missing model");
@@ -329,7 +332,7 @@ export async function handleChat(request, clientRawRequest = null) {
         comboStrategies: settings.comboStrategies,
         settings,
         apiKey,
-        keyId: keyAccess?.keyId || null,
+        keyId: keyAccess?.keyId || (isYurFeatureEnabled("persona") ? (await import("../services/keyAccess.js").then(m=>m.getApiKeyIdentity(request)).catch(()=>null))?.keyId || null : null),
         stream: body.stream === true,
       });
     } catch { pipelineCtx = null; /* pipeline gagal dimuat = perilaku lama */ }
@@ -942,7 +945,8 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
     // dispatch ini; jalur single DAN combo sama-sama lewat sini
     // karena keduanya memanggil handleSingleModelChat. Tanpa
     // pipelineCtx (semua flag OFF) dispatch jalan persis seperti lama.
-    const dispatchOnce = async (bodyForTarget) => handleChatCore({
+    const dispatchOnce = async (bodyForTarget, promptInjection = null) => handleChatCore({
+      promptInjection,
       body: { ...bodyForTarget, preferredConnectionId: undefined, model: `${provider}/${model}` },
       modelInfo: { provider, model },
       credentials: refreshedCredentials,

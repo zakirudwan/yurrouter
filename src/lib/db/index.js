@@ -144,7 +144,7 @@ export async function exportDb() {
     providerConnections,
     providerNodes: db.all(`SELECT * FROM providerNodes`).map((r) => ({ ...parseJson(r.data, {}), id: r.id, type: r.type, name: r.name, createdAt: r.createdAt, updatedAt: r.updatedAt })),
     proxyPools: db.all(`SELECT * FROM proxyPools`).map((r) => ({ ...parseJson(r.data, {}), id: r.id, isActive: r.isActive === 1, testStatus: r.testStatus, createdAt: r.createdAt, updatedAt: r.updatedAt })),
-    apiKeys: db.all(`SELECT * FROM apiKeys`).map((r) => ({ id: r.id, key: r.key, name: r.name, machineId: r.machineId, isActive: r.isActive === 1, createdAt: r.createdAt, access: keyAccessFromColumns(r.accessRestricted, r.accessAllow), rpmLimit: r.rpmLimit ?? null, tpmLimit: r.tpmLimit ?? null })),
+    apiKeys: db.all(`SELECT * FROM apiKeys`).map((r) => ({ id: r.id, key: r.keyHash?null:r.key, keyHash: r.keyHash||null, keyPrefix: r.keyPrefix||null, mustRotate: r.mustRotate===1, name: r.name, machineId: r.machineId, isActive: r.isActive === 1, createdAt: r.createdAt, access: keyAccessFromColumns(r.accessRestricted, r.accessAllow), rpmLimit: r.rpmLimit ?? null, tpmLimit: r.tpmLimit ?? null, keyGroup:r.keyGroup||null,keyTemplate:r.keyTemplate||null,routingRules:parseJson(r.routingRules,null),quotaTokenDaily:r.quotaTokenDaily??null,quotaTokenMonthly:r.quotaTokenMonthly??null,quotaUsdDailyMicro:r.quotaUsdDailyMicro??null,quotaUsdMonthlyMicro:r.quotaUsdMonthlyMicro??null,quotaIdrDaily:r.quotaIdrDaily??null,quotaIdrMonthly:r.quotaIdrMonthly??null })),
     combos: db.all(`SELECT * FROM combos`).map((r) => ({ id: r.id, name: r.name, kind: r.kind, models: parseJson(r.models, []), createdAt: r.createdAt, updatedAt: r.updatedAt })),
     modelAliases: {},
     customModels: [],
@@ -228,8 +228,8 @@ export async function importDb(payload) {
       }
       const cols = keyAccessToColumns(access);
       db.run(
-        `INSERT OR REPLACE INTO apiKeys(id, key, name, machineId, isActive, createdAt, accessRestricted, accessAllow, rpmLimit, tpmLimit) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [k.id, k.key, k.name || null, k.machineId || null, k.isActive === false ? 0 : 1, k.createdAt || new Date().toISOString(), cols.accessRestricted, cols.accessAllow, k.rpmLimit ?? null, k.tpmLimit ?? null]
+        `INSERT OR REPLACE INTO apiKeys(id, key, name, machineId, isActive, createdAt, accessRestricted, accessAllow, rpmLimit, tpmLimit, keyHash, keyPrefix, mustRotate, keyGroup, keyTemplate, routingRules, quotaTokenDaily, quotaTokenMonthly, quotaUsdDailyMicro, quotaUsdMonthlyMicro, quotaIdrDaily, quotaIdrMonthly) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [k.id, k.keyHash?`hash:${k.keyHash}`:k.key, k.name || null, k.machineId || null, k.isActive === false ? 0 : 1, k.createdAt || new Date().toISOString(), cols.accessRestricted, cols.accessAllow, k.rpmLimit ?? null, k.tpmLimit ?? null, k.keyHash||null, k.keyPrefix||null, k.mustRotate?1:0, k.keyGroup||null,k.keyTemplate||null,k.routingRules?stringifyJson(k.routingRules):null,k.quotaTokenDaily??null,k.quotaTokenMonthly??null,k.quotaUsdDailyMicro??null,k.quotaUsdMonthlyMicro??null,k.quotaIdrDaily??null,k.quotaIdrMonthly??null]
       );
     }
     for (const c of payload.combos || []) {

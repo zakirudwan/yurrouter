@@ -9,14 +9,14 @@ import { ROLE } from "../translator/schema/roles.js";
 
 const SEP = "\n\n";
 
-export function injectSystemPrompt(body, format, prompt) {
+export function injectSystemPrompt(body, format, prompt, {position="append",createInstructions=false}={}) {
   try {
     if (!body || !prompt) return;
     if (typeof body !== "object") return;
 
     // Kiro wire shape is unique (conversationState) — handle directly.
     if (isKiroBody(body) || format === FORMATS.KIRO) {
-      injectKiroSystem(body, prompt);
+      injectKiroSystem(body, prompt, position);
       return;
     }
 
@@ -24,33 +24,33 @@ export function injectSystemPrompt(body, format, prompt) {
     // messages[]/contents[] — decide by format label before the shape sniff below.
     // Anthropic rejects a "system" role inside messages[] (no such input role).
     if (format === FORMATS.CLAUDE) {
-      injectClaudeSystem(body, prompt);
+      injectClaudeSystem(body, prompt, position);
       return;
     }
     if (format === FORMATS.GEMINI || format === FORMATS.GEMINI_CLI
       || format === FORMATS.VERTEX || format === FORMATS.ANTIGRAVITY) {
       // Antigravity wraps Gemini shape in body.request → injectGeminiSystem handles it
-      injectGeminiSystem(body, prompt);
+      injectGeminiSystem(body, prompt, position);
       return;
     }
 
     // Dispatch by actual wire shape for OpenAI-shaped formats.
     // instructions string takes precedence; messages[] means Chat; input[] means Responses.
     if (typeof body.instructions === "string") {
-      injectInstructionsSystem(body, prompt);
+      injectInstructionsSystem(body, prompt, position);
       return;
     }
     if (Array.isArray(body.messages)) {
-      injectChatSystem(body, prompt);
+      injectChatSystem(body, prompt, position);
       return;
     }
     if (Array.isArray(body.input)) {
       // Responses input[]: empty array already normalized elsewhere; string stays untouched here
-      injectResponsesInputSystem(body, prompt);
+      injectResponsesInputSystem(body, prompt, position);
       return;
     }
     if (typeof body.input === "string") {
-      // string input must stay untouched
+      if(createInstructions) try { body.instructions = prompt; } catch (_) {}
       return;
     }
 
@@ -86,18 +86,18 @@ function dedupStringAppend(curr, prompt) {
 }
 
 // ---- OpenAI instructions string ----
-function injectInstructionsSystem(body, prompt) {
+function injectInstructionsSystem(body, prompt, position="append") {
   try {
     const curr = body.instructions;
     if (typeof curr !== "string") return;
     if (hasPrompt(curr, prompt)) return;
-    const next = curr ? `${curr}${SEP}${prompt}` : prompt;
+    const next = curr ? (position==="prepend" ? `${prompt}${SEP}${curr}` : `${curr}${SEP}${prompt}`) : prompt;
     try { body.instructions = next; } catch (_) { /* frozen/proxy fail-open */ }
   } catch (_) {}
 }
 
 // ---- Chat messages[] ----
-function injectChatSystem(body, prompt) {
+function injectChatSystem(body, prompt, position="append") {
   try {
     const arr = body.messages;
     if (!Array.isArray(arr)) return;
@@ -106,7 +106,7 @@ function injectChatSystem(body, prompt) {
     let idx = -1;
     try { idx = arr.findIndex(m => m && (m.role === ROLE.SYSTEM || m.role === ROLE.DEVELOPER)); } catch (_) { return; }
     if (idx >= 0) {
-      appendToChatMessage(arr[idx], prompt);
+      appendToChatMessage(arr[idx], prompt, position);
     } else {
       // create typed system message at index 0; fail-open on frozen/proxy
       try { arr.unshift({ role: ROLE.SYSTEM, content: prompt }); } catch (_) {}
@@ -130,12 +130,12 @@ function containsPromptInMessages(arr, prompt) {
   return false;
 }
 
-function appendToChatMessage(msg, prompt) {
+function appendToChatMessage(msg, prompt, position="append") {
   try {
     if (!msg || typeof msg !== "object") return;
     const c = msg.content;
     if (typeof c === "string") {
-      const next = dedupStringAppend(c, prompt);
+      const next = hasPrompt(c,prompt)?c:(position==="prepend"?(c?`${prompt}${SEP}${c}`:prompt):dedupStringAppend(c, prompt));
       if (next === c) return;
       // avoid partial mutation: try assignment, bail if setter throws
       try { msg.content = next; } catch (_) {}
@@ -146,7 +146,7 @@ function appendToChatMessage(msg, prompt) {
       try {
         if (c.some(b => b && b.text === prompt)) return;
       } catch (_) {}
-      try { c.push({ type: OPENAI_BLOCK.TEXT, text: prompt }); } catch (_) {}
+      try { position==="prepend"?c.unshift({ type: OPENAI_BLOCK.TEXT, text: prompt }):c.push({ type: OPENAI_BLOCK.TEXT, text: prompt }); } catch (_) {}
       return;
     }
     try { msg.content = prompt; } catch (_) {}
@@ -154,7 +154,7 @@ function appendToChatMessage(msg, prompt) {
 }
 
 // ---- Responses input[] ----
-function injectResponsesInputSystem(body, prompt) {
+function injectResponsesInputSystem(body, prompt, position="append") {
   try {
     const arr = body.input;
     if (!Array.isArray(arr)) return;
@@ -166,7 +166,7 @@ function injectResponsesInputSystem(body, prompt) {
       idx = arr.findIndex(m => m && m.type === RESPONSES_ITEM.MESSAGE && (m.role === ROLE.SYSTEM || m.role === ROLE.DEVELOPER));
     } catch (_) { return; }
     if (idx >= 0) {
-      appendToResponsesMessage(arr[idx], prompt);
+      appendToResponsesMessage(arr[idx], prompt, position);
     } else {
       const msg = { type: RESPONSES_ITEM.MESSAGE, role: ROLE.SYSTEM, content: [{ type: RESPONSES_ITEM.INPUT_TEXT, text: prompt }] };
       try { arr.unshift(msg); } catch (_) {}
@@ -191,19 +191,19 @@ function containsPromptInResponsesInput(arr, prompt) {
   return false;
 }
 
-function appendToResponsesMessage(msg, prompt) {
+function appendToResponsesMessage(msg, prompt, position="append") {
   try {
     if (!msg || typeof msg !== "object") return;
     const c = msg.content;
     if (typeof c === "string") {
-      const next = dedupStringAppend(c, prompt);
+      const next = hasPrompt(c,prompt)?c:(position==="prepend"?(c?`${prompt}${SEP}${c}`:prompt):dedupStringAppend(c, prompt));
       if (next === c) return;
       try { msg.content = next; } catch (_) {}
       return;
     }
     if (Array.isArray(c)) {
       try { if (c.some(b => b && b.text === prompt)) return; } catch (_) {}
-      try { c.push({ type: RESPONSES_ITEM.INPUT_TEXT, text: prompt }); } catch (_) {}
+      try { position==="prepend"?c.unshift({ type: RESPONSES_ITEM.INPUT_TEXT, text: prompt }):c.push({ type: RESPONSES_ITEM.INPUT_TEXT, text: prompt }); } catch (_) {}
       return;
     }
     try { msg.content = [{ type: RESPONSES_ITEM.INPUT_TEXT, text: prompt }]; } catch (_) {}
@@ -211,12 +211,12 @@ function appendToResponsesMessage(msg, prompt) {
 }
 
 // ---- Claude ----
-function injectClaudeSystem(body, prompt) {
+function injectClaudeSystem(body, prompt, position="append") {
   try {
     const sys = body.system;
     if (typeof sys === "string") {
       if (hasPrompt(sys, prompt)) return;
-      const next = sys.length > 0 ? `${sys}${SEP}${prompt}` : prompt;
+      const next = sys.length > 0 ? (position==="prepend"?`${prompt}${SEP}${sys}`:`${sys}${SEP}${prompt}`) : prompt;
       try { body.system = next; } catch (_) {}
       return;
     }
@@ -233,7 +233,7 @@ function injectClaudeSystem(body, prompt) {
       // nodes reject Opus/Sonnet unless system[0] is the Claude Code identity
       // line. With a single cached block the splice index is 0, so inserting
       // there moves the identity to system[1] and yields a bare 429 lock.
-      let insertAt = lastCacheIdx >= 0 ? lastCacheIdx : sys.length;
+      let insertAt = position==="prepend" ? 0 : (lastCacheIdx >= 0 ? lastCacheIdx : sys.length);
       try {
         if (typeof sys[insertAt]?.text === "string"
           && sys[insertAt].text.startsWith(CLAUDE_SYSTEM_PROMPT)) insertAt += 1;
@@ -247,7 +247,7 @@ function injectClaudeSystem(body, prompt) {
 }
 
 // ---- Gemini ----
-function injectGeminiSystem(body, prompt) {
+function injectGeminiSystem(body, prompt, position="append") {
   try {
     let target = body;
     try {
@@ -260,7 +260,7 @@ function injectGeminiSystem(body, prompt) {
     try { sys = target[key]; } catch (_) { sys = undefined; }
     if (sys && Array.isArray(sys.parts)) {
       try { if (sys.parts.some(p => p && p.text === prompt)) return; } catch (_) {}
-      try { sys.parts.push({ text: prompt }); } catch (_) {}
+      try { position==="prepend"?sys.parts.unshift({ text: prompt }):sys.parts.push({ text: prompt }); } catch (_) {}
       return;
     }
     try { target[key] = { parts: [{ text: prompt }] }; } catch (_) {}
@@ -277,7 +277,7 @@ function injectGeminiSystem(body, prompt) {
 // The translator stopped emitting it in v0.5.59, but this injector kept adding
 // it back, so every kr/ model failed whenever an RTK prompt (caveman, ponytail)
 // was active.
-function injectKiroSystem(body, prompt) {
+function injectKiroSystem(body, prompt, position="append") {
   try {
     const cs = body.conversationState;
     let targetMsg = null;
@@ -293,8 +293,44 @@ function injectKiroSystem(body, prompt) {
     if (!targetMsg) return;
 
     const content = typeof targetMsg.content === "string" ? targetMsg.content : "";
-    const next = dedupStringAppend(content, prompt);
+    const next = hasPrompt(content,prompt)?content:(position==="prepend"?(content?`${prompt}${SEP}${content}`:prompt):dedupStringAppend(content, prompt));
     if (next === content) return; // already injected — idempotent across retries
     try { targetMsg.content = next; } catch (_) { /* frozen/proxy fail-open */ }
   } catch (_) {}
+}
+
+/** Chat-script (fake history) operator opt-in; idempotent exact sequence. */
+export function injectChatScript(body, format, turns) {
+  try {
+    if (!body || !Array.isArray(turns) || !turns.length) return false;
+    const norm = turns.map(t=>({role:t.role==="assistant"?"assistant":"user",content:String(t.content||"")})).filter(t=>t.content);
+    if (!norm.length) return false;
+    if (format===FORMATS.CLAUDE && Array.isArray(body.messages)) {
+      const seq=norm.map(t=>({role:t.role,content:[{type:CLAUDE_BLOCK.TEXT,text:t.content}]}));
+      if (JSON.stringify(body.messages.slice(0,seq.length))===JSON.stringify(seq)) return false;
+      body.messages.unshift(...seq); return true;
+    }
+    if ((format===FORMATS.GEMINI||format===FORMATS.GEMINI_CLI||format===FORMATS.VERTEX||format===FORMATS.ANTIGRAVITY)) {
+      const target=body.request&&typeof body.request==="object"?body.request:body;
+      if(!Array.isArray(target.contents)) return false;
+      const seq=norm.map(t=>({role:t.role==="assistant"?"model":"user",parts:[{text:t.content}]}));
+      if(JSON.stringify(target.contents.slice(0,seq.length))===JSON.stringify(seq)) return false;
+      target.contents.unshift(...seq); return true;
+    }
+    if (Array.isArray(body.input)) {
+      if (body.previous_response_id || body.conversation) return false;
+      const seq=norm.map(t=>({type:RESPONSES_ITEM.MESSAGE,role:t.role,content:[{type:t.role==="assistant"?RESPONSES_ITEM.OUTPUT_TEXT||"output_text":RESPONSES_ITEM.INPUT_TEXT,text:t.content}]}));
+      const key=x=>JSON.stringify(x);
+      if(body.input.slice(0,seq.length).map(key).join()===seq.map(key).join()) return false;
+      body.input.unshift(...seq); return true;
+    }
+    if (Array.isArray(body.messages)) {
+      let idx=0; while(idx<body.messages.length && (body.messages[idx]?.role===ROLE.SYSTEM||body.messages[idx]?.role===ROLE.DEVELOPER)) idx++;
+      if(body.messages[idx]?.role==="tool") return false;
+      const seq=norm.map(t=>({role:t.role,content:t.content}));
+      if(JSON.stringify(body.messages.slice(idx,idx+seq.length))===JSON.stringify(seq)) return false;
+      body.messages.splice(idx,0,...seq); return true;
+    }
+    return false;
+  } catch (_) { return false; }
 }

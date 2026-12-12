@@ -1,5 +1,6 @@
 import { EventEmitter } from "events";
 import { CONSOLE_LOG_CONFIG } from "@/shared/constants/config.js";
+import { redactLogString, redactLogValue } from "@/lib/yur/logRedact.js";
 
 const consoleLevels = ["log", "info", "warn", "error", "debug"];
 
@@ -53,12 +54,12 @@ function stripAnsi(str) {
 }
 
 function formatArg(arg) {
-  if (typeof arg === "string") return stripAnsi(arg);
-  if (arg instanceof Error) return stripAnsi(arg.stack || arg.message || String(arg));
+  if (typeof arg === "string") return redactLogString(stripAnsi(arg));
+  if (arg instanceof Error) return redactLogString(stripAnsi(arg.stack || arg.message || String(arg)));
   try {
-    return stripAnsi(JSON.stringify(arg));
+    return redactLogString(stripAnsi(JSON.stringify(redactLogValue(arg))));
   } catch {
-    return stripAnsi(String(arg));
+    return redactLogString(stripAnsi(String(arg)));
   }
 }
 
@@ -87,7 +88,7 @@ export function initConsoleLogCapture() {
     state.originals[level] = console[level];
     console[level] = (...args) => {
       appendLine(toLogLine(level, args));
-      state.originals[level](...args);
+      state.originals[level](...args.map(a=>typeof a==="string"?redactLogString(a):a instanceof Error?redactLogString(a.stack||a.message):redactLogValue(a)));
     };
   }
 
