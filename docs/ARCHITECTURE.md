@@ -1,10 +1,10 @@
 # YurRouter Architecture
 
-_Last updated: 2026-12-13 (YurRouter 1.9.0)_
+_Last updated: 2026-12-13 (YurRouter 1.9.1)_
 
 ## Executive Summary
 
-> Current release **1.9.0** (dashboard port `20129`, Svelte v2 dashboard at `/v2`
+> Current release **1.9.1** (dashboard port `20129`, Svelte v2 dashboard at `/v2`
 > alongside the legacy dashboard; PXPIPE boot auto-install and a restart-router
 > button landed in 1.5.0). User-facing docs live in `gitbook/` (preview clone +
 > per-menu guides). Older port examples below (`20128`) are illustrative only.

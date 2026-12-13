@@ -36,13 +36,14 @@ function isBlacklisted(url) {
 }
 
 // Decode body buffer based on content-encoding header
-function decodeBody(buf, encoding) {
+function decodeBody(buf, encoding, maxOutputLength) {
   if (!buf || buf.length === 0) return buf;
   try {
     const enc = (encoding || "").toLowerCase();
-    if (enc.includes("gzip")) return zlib.gunzipSync(buf);
-    if (enc.includes("br")) return zlib.brotliDecompressSync(buf);
-    if (enc.includes("deflate")) return zlib.inflateSync(buf);
+    const opts = maxOutputLength ? { maxOutputLength } : undefined;
+    if (enc.includes("gzip")) return zlib.gunzipSync(buf, opts);
+    if (enc.includes("br")) return zlib.brotliDecompressSync(buf, opts);
+    if (enc.includes("deflate")) return zlib.inflateSync(buf, opts);
   } catch { /* return raw on failure */ }
   return buf;
 }
@@ -110,7 +111,7 @@ const MAX_DECODED_BODY = 32 * 1024 * 1024;
 function decodeRequestBody(headers, buf) {
   const enc = String(headers?.["content-encoding"] || "").toLowerCase();
   if (!buf?.length || !/(gzip|br|deflate)/.test(enc)) return { headers, bodyBuffer: buf };
-  const decoded = decodeBody(buf, enc);
+  const decoded = decodeBody(buf, enc, MAX_DECODED_BODY);
   if (decoded === buf || decoded.length > MAX_DECODED_BODY) return { headers, bodyBuffer: buf };
   const next = { ...headers };
   delete next["content-encoding"];

@@ -85,15 +85,18 @@ const antigravity = {
     // project yet, so gating on projectId skipped exactly those accounts.
     // Await bounded onboarding, then reload to capture the created project.
     try {
-      for (let i = 0; i < 10; i++) {
+      for (let i = 0; i < (projectId ? 1 : 10); i++) {
         const onboardRes = await fetch(ANTIGRAVITY_CONFIG.onboardUserEndpoint, {
           method: "POST",
           headers: loadHeaders,
           body: JSON.stringify({ tierId, metadata }),
+          signal: AbortSignal.timeout(10000),
         });
         if (onboardRes.ok) {
           const result = await onboardRes.json();
           if (result.done === true) break;
+        } else if (onboardRes.status >= 400 && onboardRes.status < 500) {
+          break; // permanent client error — do not hold the login callback
         }
         if (i < 9) await new Promise(resolve => setTimeout(resolve, 5000));
       }
@@ -102,6 +105,7 @@ const antigravity = {
           method: "POST",
           headers: loadHeaders,
           body: JSON.stringify({ metadata }),
+          signal: AbortSignal.timeout(10000),
         });
         if (reloadRes.ok) {
           const data = await reloadRes.json();

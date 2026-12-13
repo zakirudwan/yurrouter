@@ -1,3 +1,7 @@
+# v1.9.1 (2026-12-13)
+
+- Fix reviewer: MITM decode cap zip-bomb via maxOutputLength zlib; Antigravity onboarding timeout 10 detik per fetch, break 4xx, akun berproject cukup sekali.
+
 # v1.9.0 (2026-12-13)
 
 - Upstream 9Router v0.6.2: Antigravity onboard akun tanpa Cloud Code project, Ollama UTF-8 stream, Kimi platform API key ke endpoint Moonshot, Codex GPT 6.3 Astra + identity 0.177.1, MiniMax-M3.1-Flash (CN). Kiro reasoning + Codex queued failover sudah superset; provider baru google-ai-plan/chatgpt-plan/Cursor proxy belum diport.
