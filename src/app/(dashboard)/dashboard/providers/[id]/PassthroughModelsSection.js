@@ -84,7 +84,7 @@ PassthroughModelRow.propTypes = {
   onCopy: PropTypes.func.isRequired,
   onDeleteAlias: PropTypes.func.isRequired,
   onTest: PropTypes.func,
-  testStatus: PropTypes.oneOf(["ok", "error"]),
+  testStatus: PropTypes.oneOf(["ok", "error", "busy"]),
   isTesting: PropTypes.bool,
 };
 

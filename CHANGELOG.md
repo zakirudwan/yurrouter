@@ -1,3 +1,9 @@
+# v1.11.0 (2026-12-14)
+
+- OCR media baru (OmniRoute HEAD 69746b0d, belum rilis): POST /v1/ocr gaya Mistral, 5 provider BYOK ocr-space/llamaparse/datalab/unstructured/nutrient (nutrient digabung entry existing), async job polling same-origin + redirect manual, cap dokumen 10MB + cap body stream + cap respons upstream, free quota native-unit, datalab/unstructured tosAvoid. Fallback akun hanya untuk error kredensial (401/403/429), job berbayar tidak di-resubmit.
+- Keamanan 9RouterX #263-268 selektif: semua GitHub Actions di-pin SHA + dependabot github-actions, cloudflared di-pin 2026.12.0 + verifikasi SHA-256 per aset (marker pin darwin, aset tak dikenal ditolak), fix rotation settings kehapus di ConnectionsCard (#268), verdict model re-check inconclusive saat slot busy 429/503-bersinyal (#266, record ok tidak ditimpa), authHint muse-web selaras hatch_sess saja (#264). #267 vision adapter & musat-web sudah ada; supertoken/custom-model modal belum (butuh data upstream).
+- 9router-pro pro.35: guard secret termasking GLM/ZCode copy endpoint ditolak sebelum simpan. Menu audit/admin key-IP/combo budgets pro.35 belum diport.
+
 # v1.10.0 (2026-12-14)
 
 - Provider baru OmniRoute (belum rilis stable): Apito (Claude format), Lightning AI (manual-only), TeamoRouter, Uncensored Chat — passthrough models + katalog live; Apito/TeamoRouter/Uncensored ditandai tosAvoid.

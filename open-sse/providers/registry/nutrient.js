@@ -17,6 +17,10 @@ export default {
     baseUrl: "https://api.nutrient.io/ai/v1/chat/completions",
   },
   passthroughModels: true,
+  freeQuotas: [{ amount: 5, unit: "usd", period: "month" }],
+  freeNote: "OCR: $5/bln, output free ber-watermark sampai wallet $25 (checked 2026-12-07)",
+  serviceKinds: ["llm", "ocr"],
+  ocrConfig: { baseUrl: "https://api.nutrient.io/extraction/parse", authHeader: "bearer", documentInputs: ["data"], models: ["text", "structure", "understand", "agentic", "auto"] },
   models: [
     { id: "nutrient-s", name: "nutrient-s" },
     { id: "nutrient-m", name: "nutrient-m" },

@@ -13,4 +13,4 @@ Account and system settings (Profile page): security, webhooks, feature flags, l
 
 ## Example
 
-After a big config change, restart the router and confirm v1.10.0 in Ringkasan.
+After a big config change, restart the router and confirm v1.11.0 in Ringkasan.

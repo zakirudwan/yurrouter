@@ -276,7 +276,7 @@ ModelGridCard.propTypes = {
   alias: PropTypes.string,
   copied: PropTypes.string,
   onCopy: PropTypes.func.isRequired,
-  testStatus: PropTypes.oneOf(["ok", "error"]),
+  testStatus: PropTypes.oneOf(["ok", "error", "busy"]),
   testRecord: PropTypes.object,
   isCustom: PropTypes.bool,
   isFree: PropTypes.bool,

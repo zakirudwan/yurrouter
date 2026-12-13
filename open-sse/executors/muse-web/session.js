@@ -83,7 +83,8 @@ export function cookieHeaderOf(pairs) {
 /** Missing required session cookies (empty list when the session looks complete). */
 export function missingSessionCookies(pairs) {
   const names = new Set(pairs.map((p) => p.name));
-  return SESSION_COOKIES.filter((name) => !names.has(name));
+  // 9RouterX #264: hanya hatch_sess wajib; sisanya opsional.
+  return ["hatch_sess"].filter((name) => !names.has(name));
 }
 
 /** Playwright addCookies() shape for the .muse.ai domain. */

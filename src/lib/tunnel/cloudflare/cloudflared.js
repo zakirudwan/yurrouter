@@ -3,6 +3,7 @@ import path from "path";
 import https from "https";
 import os from "os";
 import { execSync, spawn } from "child_process";
+import crypto from "crypto";
 import { savePid, loadPid, clearPid } from "./pid.js";
 import { DATA_DIR } from "@/lib/dataDir.js";
 
@@ -15,7 +16,32 @@ const POWERSHELL_HIDDEN_COMMAND = "powershell -NoProfile -NonInteractive -Window
 const DEFAULT_QUICK_TUNNEL_PROTOCOL = "http2";
 const QUICK_TUNNEL_PROTOCOLS = new Set(["http2", "quic", "auto"]);
 
-const GITHUB_BASE_URL = "https://github.com/cloudflare/cloudflared/releases/latest/download";
+// 9RouterX #263 supply-chain: pin satu rilis + SHA-256 per aset (digest
+// resmi GitHub). Aset/digest tak dikenal ditolak; bump pin = commit sadar.
+export const CLOUDFLARED_VERSION = "2026.12.0";
+export const CLOUDFLARED_SHA256 = {
+  "cloudflared-darwin-amd64.tgz": "09d1bf18ac1659e14d008e4111be2e312b0227173ace39f96219c8e1fa3bf5a7",
+  "cloudflared-darwin-arm64.tgz": "898c3fbb9660b56c1badc03e9cb978e9c503c206dc9ce611126da681de726d60",
+  "cloudflared-windows-amd64.exe": "d0e5ea55d46d0d28e5b55029f5a960b08751594634eb75e43652aeeb0082bcba",
+  "cloudflared-windows-386.exe": "77b5d4ca359c6672b8a4904777cdb073f868cad23c52d5bedf7d245ed545e7c4",
+  "cloudflared-linux-amd64": "55a73f40dfac9bee4a3bde83d8e8ff9364ba35816c4921adca949dc4fb9ba3ef",
+  "cloudflared-linux-arm64": "113022beb797eb4bb1fa4a32f451aac7ea013dbfad1a55ee22b59c424bf2d373",
+};
+const GITHUB_BASE_URL = `https://github.com/cloudflare/cloudflared/releases/download/${CLOUDFLARED_VERSION}`;
+
+export function sha256File(filePath) {
+  return crypto.createHash("sha256").update(fs.readFileSync(filePath)).digest("hex");
+}
+
+export function verifyCloudflaredAsset(assetName, filePath) {
+  const expected = CLOUDFLARED_SHA256[assetName];
+  if (!expected) throw new Error(`Unknown cloudflared asset refused: ${assetName}`);
+  const actual = sha256File(filePath);
+  if (actual !== expected) {
+    throw new Error(`cloudflared checksum mismatch for ${assetName} (expected ${expected}, got ${actual})`);
+  }
+  return true;
+}
 
 const PLATFORM_MAPPINGS = {
   darwin: {
@@ -25,7 +51,6 @@ const PLATFORM_MAPPINGS = {
   win32: {
     x64: "cloudflared-windows-amd64.exe",
     ia32: "cloudflared-windows-386.exe",
-    arm64: "cloudflared-windows-386.exe"
   },
   linux: {
     x64: "cloudflared-linux-amd64",
@@ -49,7 +74,10 @@ function getDownloadUrl() {
     throw new Error(`Unsupported platform: ${platform}`);
   }
 
-  const binaryName = platformMapping[arch] || PLATFORM_FALLBACK[platform];
+  const binaryName = platformMapping[arch];
+  if (!binaryName || !CLOUDFLARED_SHA256[binaryName]) {
+    throw new Error(`Unsupported platform/arch for pinned cloudflared: ${platform}/${arch}`);
+  }
   return `${GITHUB_BASE_URL}/${binaryName}`;
 }
 
@@ -154,7 +182,17 @@ async function _ensureCloudflared() {
   }
 
   if (fs.existsSync(BIN_PATH)) {
-    if (!isValidBinary(BIN_PATH)) {
+    const assetName = getDownloadUrl().split("/").pop();
+    // darwin: hash arsip .tgz != hash biner; tegakkan pin lewat marker
+    // versi+hash arsip yang ditulis sesudah extract terverifikasi.
+    const markerPath = path.join(BIN_DIR, ".cloudflared-pin");
+    const hashOk = assetName.endsWith(".tgz")
+      ? (() => { try { return fs.readFileSync(markerPath, "utf8").trim() === `${CLOUDFLARED_VERSION}:${CLOUDFLARED_SHA256[assetName]}`; } catch { return false; } })()
+      : (() => { try { return sha256File(BIN_PATH) === CLOUDFLARED_SHA256[assetName]; } catch { return false; } })();
+    if (!hashOk) {
+      console.log("[cloudflared] Checksum mismatch vs pinned release, re-downloading...");
+      fs.unlinkSync(BIN_PATH);
+    } else if (!isValidBinary(BIN_PATH)) {
       console.log("[cloudflared] Invalid binary detected, re-downloading...");
       fs.unlinkSync(BIN_PATH);
     } else {
@@ -168,10 +206,18 @@ async function _ensureCloudflared() {
   const downloadDest = isArchive ? path.join(BIN_DIR, "cloudflared.tgz.tmp") : tmpPath;
 
   await downloadFile(url, downloadDest);
+  try {
+    verifyCloudflaredAsset(url.split("/").pop(), downloadDest);
+  } catch (e) {
+    try { fs.unlinkSync(downloadDest); } catch { /* ignore */ }
+    throw e;
+  }
 
   if (isArchive) {
     execSync(`tar -xzf "${downloadDest}" -C "${BIN_DIR}"`, { stdio: "pipe", windowsHide: true });
     fs.unlinkSync(downloadDest);
+    fs.writeFileSync(path.join(BIN_DIR, ".cloudflared-pin"),
+      `${CLOUDFLARED_VERSION}:${CLOUDFLARED_SHA256[url.split("/").pop()]}`);
   } else {
     fs.renameSync(downloadDest, BIN_PATH);
   }

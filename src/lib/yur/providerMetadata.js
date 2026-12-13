@@ -121,6 +121,8 @@ export function getProviderMetadata(entry = {}) {
     authModes: entry.authModes || null,
     authType: entry.authType || null,
     hasFree: !!entry.hasFree,
+    freeQuotas: entry.freeQuotas || null,
+    freeNote: entry.freeNote || null,
     // Aditif: pemilih model membedakan provider passthrough
     // (alias bernama ikut ditampilkan) tanpa registry di klien.
     passthroughModels: !!entry.passthroughModels,

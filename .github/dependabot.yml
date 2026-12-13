@@ -1,2 +1,7 @@
+# 9RouterX #263 supply-chain: actions di-pin SHA; dependabot menjaga pin tetap segar.
 version: 2
-updates: []
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"

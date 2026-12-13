@@ -25,6 +25,7 @@ export const MEDIA_PROVIDER_KINDS = [
   { id: "video",       label: "Video",          icon: "movie",             endpoint: { method: "POST", path: "/v1/videos/generations" } },
   { id: "music",       label: "Music",          icon: "music_note",        endpoint: { method: "POST", path: "/v1/audio/music" } },
   { id: "systemone",   label: "System One",     icon: "psychology",        endpoint: { method: "POST", path: "/v1/systemone" }, isNew: true },
+  { id: "ocr",         label: "OCR / Dokumen",  icon: "document_scanner",  endpoint: { method: "POST", path: "/v1/ocr" }, isNew: true },
 ];
 
 export const OPENAI_COMPATIBLE_PREFIX = "openai-compatible-";
@@ -77,6 +78,7 @@ export const MEDIA_KIND_FROM_CONFIG = {
   searchViaChat: "webSearch",
   fetchConfig: "webFetch",
   systemoneConfig: "systemone",
+  ocrConfig: "ocr",
 };
 
 // Capacity metadata for UI badges — icon + label + color per capability.

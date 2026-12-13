@@ -17,8 +17,14 @@ export async function getModelTestResults(providerAlias = null) {
 
 export async function recordModelTestResult(model, result) {
   if (!model || !result) return null;
+  // #266: hasil inconclusive (busy) tidak menimpa record ok sebelumnya.
+  if (result.inconclusive) {
+    const prev = (await modelTestKv.getAll())[model];
+    if (prev?.ok) return prev;
+  }
   const record = {
     ok: result.ok === true,
+    inconclusive: result.inconclusive === true,
     status: result.status ?? null,
     latencyMs: typeof result.latencyMs === "number" ? result.latencyMs : null,
     error: result.error ? String(result.error).slice(0, 500) : null,

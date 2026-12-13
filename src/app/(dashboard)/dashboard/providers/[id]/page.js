@@ -1708,8 +1708,8 @@ export default function ProviderDetailPage() {
         }),
       });
       const data = await res.json();
-      recordModelTestResult(modelId, data.ok ? "ok" : "error");
-      setPersistedModelTests((prev) => ({
+      recordModelTestResult(modelId, data.inconclusive ? "busy" : data.ok ? "ok" : "error");
+      if (!data.inconclusive) setPersistedModelTests((prev) => ({
         ...prev,
         [`${providerStorageAlias}/${modelId}`]: {
           ok: data.ok === true,
@@ -1756,7 +1756,7 @@ export default function ProviderDetailPage() {
           const data = await res.json().catch(() => ({}));
           if (data.ok === true) succeeded += 1;
           else failed += 1;
-          recordModelTestResult(modelId, data.ok ? "ok" : "error", false);
+          recordModelTestResult(modelId, data.inconclusive ? "busy" : data.ok ? "ok" : "error", false);
           setPersistedModelTests((prev) => ({
             ...prev,
             [`${providerStorageAlias}/${modelId}`]: {

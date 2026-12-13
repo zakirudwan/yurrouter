@@ -57,11 +57,22 @@ async function probeWebProvider(provider, apiKey) {
 async function probeMediaProvider(provider, apiKey, validationModel = "") {
   const p = AI_PROVIDERS[provider];
   if (!p) return null;
-  const MEDIA_KINDS = new Set(["tts", "embedding", "stt", "image", "video", "music", "imageToText"]);
+  const MEDIA_KINDS = new Set(["tts", "embedding", "stt", "image", "video", "music", "imageToText", "ocr"]);
   const kinds = p.serviceKinds || ["llm"];
   const isMediaOnly = kinds.every((k) => MEDIA_KINDS.has(k));
   if (!isMediaOnly) return null;
-  const cfg = p.ttsConfig || p.sttConfig || p.embeddingConfig || p.imageConfig || p.videoConfig || p.musicConfig;
+  const cfg = p.ttsConfig || p.sttConfig || p.embeddingConfig || p.imageConfig || p.videoConfig || p.musicConfig || p.ocrConfig;
+  // OCR: probe read-only bila ada validateUrl; ocr-space/nutrient tanpa
+  // probe aman (submit = makan kuota) -> best-effort accept.
+  if (p.ocrConfig && cfg === p.ocrConfig) {
+    if (!cfg.validateUrl) return true;
+    const h = {};
+    if (cfg.authHeader === "bearer") h["Authorization"] = `Bearer ${apiKey}`;
+    else if (cfg.authHeader === "x-api-key") h["x-api-key"] = apiKey;
+    else if (cfg.authHeader === "unstructured-api-key") h["unstructured-api-key"] = apiKey;
+    const r = await fetch(cfg.validateUrl, { headers: h, redirect: "manual", signal: AbortSignal.timeout(8000) });
+    return r.status >= 200 && r.status < 300;
+  }
   // No probe config → best-effort accept (validate at usage time)
   if (!cfg) return true;
   if (p.noAuth || cfg.authType === "none") return true;

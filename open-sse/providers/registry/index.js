@@ -415,6 +415,10 @@ import p461 from "./apito.js";
 import p462 from "./lightning-ai.js";
 import p463 from "./teamorouter.js";
 import p464 from "./uncensored-chat.js";
+import p465 from "./ocr-space.js";
+import p466 from "./llamaparse.js";
+import p467 from "./datalab.js";
+import p468 from "./unstructured.js";
 export default [
   p0,
   p1,
@@ -831,4 +835,8 @@ export default [
   p462,
   p463,
   p464,
+  p465,
+  p466,
+  p467,
+  p468,
 ];

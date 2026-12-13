@@ -21,7 +21,7 @@ export default {
   // this provider is surfaced through the image/video media pages only.
   serviceKinds: ["image", "video"],
   videoConfig: { executorDriven: true },
-  authHint: "Paste your muse.ai cookies (hatch_sess=...; hatch_gw=...; hatch_vml=...; hatch_native_auth_device=...) from a logged-in muse.ai session",
+  authHint: "Paste your muse.ai cookies — hatch_sess is required; hatch_gw, hatch_vml, hatch_native_auth_device are optional",
   transport: {
     baseUrl: "https://muse.ai",
     format: "openai",

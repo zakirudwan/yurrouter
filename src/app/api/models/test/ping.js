@@ -57,7 +57,23 @@ async function getInternalHeaders(connectionId = null) {
   return headers;
 }
 
-export async function pingModelByKind(model, kind, baseUrl = `http://127.0.0.1:${process.env.PORT || UPDATER_CONFIG.appPort}`, connectionId = null) {
+// 9RouterX #266: verdict re-check harus akurat saat slot akun sibuk —
+// 429 / 503 bersinyal sibuk eksplisit = inconclusive, bukan vonis model mati.
+const BUSY_SIGNAL = /rate.?limit|allRateLimited|breaker|webExecutor|slot|busy|queue|retry.?after|too many requests/i;
+export function classifyBusyVerdict(result) {
+  if (!result || result.ok !== false) return result;
+  const busy = result.status === 429
+    || (result.status === 503 && BUSY_SIGNAL.test(String(result.error || "")));
+  if (!busy) return result;
+  return { ...result, ok: null, inconclusive: true, reason: "busy",
+    error: `Busy (slot/rate-limit) — coba lagi: ${result.error || result.status}` };
+}
+
+export async function pingModelByKind(...args) {
+  return classifyBusyVerdict(await pingModelByKindInner(...args));
+}
+
+async function pingModelByKindInner(model, kind, baseUrl = `http://127.0.0.1:${process.env.PORT || UPDATER_CONFIG.appPort}`, connectionId = null) {
   const headers = await getInternalHeaders(connectionId);
   const start = Date.now();
 

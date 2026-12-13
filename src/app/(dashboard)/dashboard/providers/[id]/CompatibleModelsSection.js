@@ -11,12 +11,16 @@ function CompatibleModelRow({ modelId, fullModel, copied, onCopy, onDeleteAlias,
     ? "border-green-500/40"
     : testStatus === "error"
     ? "border-red-500/40"
+    : testStatus === "busy"
+    ? "border-amber-500/40"
     : "border-border";
 
   const iconColor = testStatus === "ok"
     ? "#22c55e"
     : testStatus === "error"
     ? "#ef4444"
+    : testStatus === "busy"
+    ? "#f59e0b"
     : undefined;
 
   return (
@@ -25,7 +29,7 @@ function CompatibleModelRow({ modelId, fullModel, copied, onCopy, onDeleteAlias,
         className="material-symbols-outlined text-base text-text-muted"
         style={iconColor ? { color: iconColor } : undefined}
       >
-        {testStatus === "ok" ? "check_circle" : testStatus === "error" ? "cancel" : "smart_toy"}
+        {testStatus === "ok" ? "check_circle" : testStatus === "error" ? "cancel" : testStatus === "busy" ? "hourglass_top" : "smart_toy"}
       </span>
       <div className="flex-1 min-w-0">
         <p className="text-sm font-medium truncate">{modelId}</p>
@@ -108,7 +112,7 @@ export default function CompatibleModelsSection({ providerStorageAlias, provider
         body: JSON.stringify({ model: `${providerStorageAlias}/${modelId}` }),
       });
       const data = await res.json();
-      recordModelTestResult(modelId, data.ok ? "ok" : "error");
+      recordModelTestResult(modelId, data.inconclusive ? "busy" : data.ok ? "ok" : "error");
     } catch {
       recordModelTestResult(modelId, "error");
     } finally {

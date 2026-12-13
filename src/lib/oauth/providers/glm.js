@@ -215,6 +215,11 @@ async function resolveCodingPlanApiKey(config, zaiAccessToken) {
   if (!secretKey) {
     throw new Error("Z.ai api key copy response is missing secretKey");
   }
+  // 9router-pro pro.35: jangan pernah simpan secret termasking dari copy
+  // endpoint (varian host/path bisa mengembalikan versi bertanda bintang).
+  if (/[*•]/.test(secretKey) || /[*•]/.test(apiKey)) {
+    throw new Error("Z.ai api key copy returned a masked secret — refusing to save it");
+  }
 
   return { planApiKey: `${apiKey}.${secretKey}`, businessToken };
 }
