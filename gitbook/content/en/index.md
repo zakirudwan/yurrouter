@@ -1,6 +1,6 @@
-## YurRouter 1.7.0
+## YurRouter 1.8.0
 
-Current version **1.7.0**: Relay Probe (84 standard + 2 optional checks) for model-masking/integrity checks in Scan, plus security-header, SSRF, auth, CORS, and XSS hardening.
+Current version **1.8.0**: prompt injection across global/API-key/combo/provider/model scopes with per-scope toggles and optional stacking, per-key token/USD/IDR quota caps, hashed router keys, revocable sessions, redacted logs, 9Router v0.6.1 priority fixes, and a Rust JSON-parser performance fix (~32-37x on large bodies).
 
 These docs have two layers:
 

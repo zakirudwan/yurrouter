@@ -1,3 +1,11 @@
+# v1.8.0 (2026-12-13)
+
+- Prompt injection lengkap: scope global, per-API-key, per-combo, per-provider, per-model, masing-masing on/off sendiri-sendiri, toggle tumpuk (OFF = satu prioritas tertinggi combo > provider > model > API key > global, ON = semua scope aktif berurutan), prepend/append, wire-aware OpenAI/Claude/Gemini/Responses, idempotent saat retry/failover, identitas Claude Code tetap system[0]. Preset tetap diisi operator, tanpa pustaka jailbreak bawaan.
+- Cap kuota per API key: harian + bulanan token, USD, dan Rupiah, diatur per key (kosong = tanpa batas), key habis ditolak 429 insufficient_quota sampai reset 00:00 WIB, kurs Rp dari fxRate + override manual.
+- Keamanan kredensial: cakupan enkripsi AES-256-GCM diperluas, router key baru hashed SHA-256 di DB (tampil sekali), key lama dual-read lalu migrasi + wajib rotasi, sesi bisa dicabut (logout/logout-all), log ter-redact.
+- Fix prioritas 9Router v0.6.1: security deps, lock 429 dilepas saat kuota balik, Token Saver identity-block-first, Codex empty-200/Responses SSE macet jadi 504 routable, OpenCode Go omit stop.
+- Performa Rust: parser JSON native O(n²) difix jadi O(n), bench translator naik ~32-37x di body 100 pesan.
+
 # v1.7.0 (2026-12-10)
 
 - Relay Probe di halaman Scan: 84 pemeriksaan standar + 2 opsional (identitas model, token, prompt injection, rantai pasok, streaming) buat deteksi masking/penggantian model; mode ringan screening, komplek baterai penuh, mismatch-kuat hanya bila ≥3 sinyal kuat konsisten gagal. Kunci API uji tidak disimpan/dilog.

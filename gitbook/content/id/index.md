@@ -1,6 +1,6 @@
-## YurRouter 1.7.0
+## YurRouter 1.8.0
 
-Versi sekarang **1.7.0**: Relay Probe (84 pemeriksaan standar + 2 opsional) buat cek masking/integritas model di Scan, plus pengerasan security header, SSRF, auth, CORS, dan XSS.
+Versi sekarang **1.8.0**: prompt injection scope global/API-key/combo/provider/model dengan on/off tiap scope + toggle tumpuk, cap kuota per-key token/USD/Rupiah, hashed router key, sesi bisa dicabut, log ter-redact, fix prioritas 9Router v0.6.1, dan fix performa parser JSON Rust (~32-37x di body besar).
 
 Docs ini punya dua lapis:
 
