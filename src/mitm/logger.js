@@ -103,4 +103,20 @@ function createResponseDumper(req, tag = "raw") {
   };
 }
 
-module.exports = { log, err, dumpRequest, createResponseDumper, clearDumpDir };
+// n9router v0.4.70: decode compressed request body once (agy sends gzip) so
+// model extraction / RTK / project rewrite see plain JSON. Fail-open: on any
+// decode failure or oversized output, return original buffer+headers untouched.
+const MAX_DECODED_BODY = 32 * 1024 * 1024;
+function decodeRequestBody(headers, buf) {
+  const enc = String(headers?.["content-encoding"] || "").toLowerCase();
+  if (!buf?.length || !/(gzip|br|deflate)/.test(enc)) return { headers, bodyBuffer: buf };
+  const decoded = decodeBody(buf, enc);
+  if (decoded === buf || decoded.length > MAX_DECODED_BODY) return { headers, bodyBuffer: buf };
+  const next = { ...headers };
+  delete next["content-encoding"];
+  delete next["transfer-encoding"];
+  next["content-length"] = String(decoded.length);
+  return { headers: next, bodyBuffer: decoded };
+}
+
+module.exports = { log, err, dumpRequest, createResponseDumper, clearDumpDir, decodeRequestBody };

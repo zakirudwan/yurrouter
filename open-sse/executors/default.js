@@ -175,6 +175,15 @@ export class DefaultExecutor extends BaseExecutor {
     // Runtime transport (multi-endpoint providers): use the sourceFormat-matched endpoint
     const rt = credentials?.runtimeTransport;
     if (rt?.baseUrl) {
+      // Kimi platform API keys (9Router v0.6.2): Moonshot platform keys are
+      // rejected by the Kimi Code subscription endpoint; repoint apikey-only
+      // credentials to the platform endpoint, keep OAuth on coding.
+      if (this.provider === "kimi" && credentials?.apiKey && !credentials?.accessToken) {
+        return rt.baseUrl
+          .replace("https://api.kimi.com/coding/v1/chat/completions", "https://api.moonshot.ai/v1/chat/completions")
+          .replace("https://api.kimi.com/coding/v1/messages", "https://api.moonshot.ai/anthropic/v1/messages")
+          .replace("https://api.kimi.com/coding/v1/responses", "https://api.moonshot.ai/v1/responses");
+      }
       return rt.urlSuffix ? `${rt.baseUrl}${rt.urlSuffix}` : rt.baseUrl;
     }
     if (this.provider?.startsWith?.("openai-compatible-")) {

@@ -50,7 +50,9 @@ function stripSyntheticSuffixes(id) {
 function regionFromProfileArn(profileArn) {
   if (!profileArn || typeof profileArn !== "string") return DEFAULT_REGION;
   const parts = profileArn.split(":");
-  if (parts.length >= 4 && parts[3]) return parts[3];
+  // SSRF guard (9RouterX #255): region is interpolated into the upstream host
+  // with a Bearer token; only accept a strict AWS region shape.
+  if (parts.length >= 4 && /^[a-z]{2}(-[a-z]+)+-\d$/.test(parts[3])) return parts[3];
   return DEFAULT_REGION;
 }
 

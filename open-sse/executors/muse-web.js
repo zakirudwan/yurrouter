@@ -14,6 +14,7 @@
 import { createHash } from "node:crypto";
 import { normalizeCookieHeaderInput } from "../utils/webCookieAuth.js";
 import { BaseExecutor } from "./base.js";
+import { fetchImageAsBase64 } from "../translator/concerns/image.js";
 import { SSE_DONE, SSE_HEADERS_NO_BUFFER } from "../utils/sseConstants.js";
 import { isMissingBrowserExecutable, resolveSystemChromeExecutable } from "./browserExecutableCheck.js";
 import { acquireBrowserContext, releaseBrowserContext } from "../services/browserPool.js";
@@ -183,19 +184,10 @@ async function resolveImageRef(ref) {
   const dataUri = String(ref).match(/^data:(image\/[^;]+);base64,(.+)$/);
   if (dataUri) return { b64: dataUri[2], mime: dataUri[1] };
   if (/^https?:/i.test(ref)) {
-    // Some hosts (CDNs, wikimedia) reject the default undici UA with 4xx.
-    const r = await fetch(ref, {
-      headers: {
-        "User-Agent":
-          "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36",
-        Accept: "image/*",
-      },
-    });
-    if (!r.ok) return null;
-    const buf = Buffer.from(await r.arrayBuffer());
-    const mime = (r.headers.get("content-type") || "").split(";")[0].trim() || "image/png";
-    if (!mime.startsWith("image/")) return null;
-    return { b64: buf.toString("base64"), mime };
+    // SSRF guard (9RouterX #255): pinned/capped/magic-checked fetch only.
+    const img = await fetchImageAsBase64(String(ref));
+    if (!img) return null;
+    return { b64: img.url.split(",")[1], mime: img.mimeType };
   }
   return null;
 }

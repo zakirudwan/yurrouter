@@ -96,7 +96,9 @@ http.createServer = (...args) => {
     }
 
     const contentLength = Number(req.headers["content-length"] || 0);
-    if (!Number.isSafeInteger(contentLength) || contentLength < 0) {
+    // Resource-exhaustion cap (9RouterX #256): h2c replay buffers the whole
+    // body in memory, so refuse oversized declarations up front.
+    if (!Number.isSafeInteger(contentLength) || contentLength < 0 || contentLength > 32 * 1024 * 1024) {
       socket.destroy();
       return true;
     }

@@ -6,7 +6,7 @@ const path = require("path");
 const dns = require("dns");
 const { promisify } = require("util");
 const { execSync } = require("child_process");
-const { log, err, dumpRequest, createResponseDumper, clearDumpDir } = require("./logger");
+const { log, err, dumpRequest, createResponseDumper, clearDumpDir, decodeRequestBody } = require("./logger");
 const { IS_DEV, LSOF_BIN, TARGET_HOSTS, URL_PATTERNS, MODEL_SYNONYMS, MODEL_PATTERNS, MODEL_NO_MAP, getToolForHost, isChatRequest, extractModel } = require("./config");
 const { DATA_DIR, MITM_DIR } = require("./paths");
 const { generateCert, getCertForDomain } = require("./cert/generate");
@@ -303,7 +303,10 @@ const server = https.createServer(sslOptions, async (req, res) => {
       return;
     }
 
-    const bodyBuffer = await collectBodyRaw(req);
+    const rawBody = await collectBodyRaw(req);
+    const decodedReq = decodeRequestBody(req.headers, rawBody);
+    req.headers = decodedReq.headers;
+    const bodyBuffer = decodedReq.bodyBuffer;
     if (ENABLE_FILE_LOG) dumpRequest(req, bodyBuffer, "raw");
 
     // Anti-loop: skip requests from YurRouter

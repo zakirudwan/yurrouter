@@ -307,7 +307,7 @@ export async function getAntigravityUsage(accessToken, providerSpecificData, pro
     }
 
     return {
-      plan: subscriptionInfo?.currentTier?.name || "Unknown",
+      plan: subscriptionInfo?.paidTier?.name || subscriptionInfo?.paidTier?.id || subscriptionInfo?.currentTier?.name || "Unknown",
       quotas,
       subscriptionInfo,
     };

@@ -81,27 +81,35 @@ const antigravity = {
       console.log("Failed to load code assist:", e);
     }
 
-    // Fire-and-forget onboarding — does not block DB save
-    if (projectId) {
-      const doOnboard = async () => {
-        for (let i = 0; i < 10; i++) {
-          try {
-            const onboardRes = await fetch(ANTIGRAVITY_CONFIG.onboardUserEndpoint, {
-              method: "POST",
-              headers: loadHeaders,
-              body: JSON.stringify({ tierId, metadata }),
-            });
-            if (onboardRes.ok) {
-              const result = await onboardRes.json();
-              if (result.done === true) break;
-            }
-          } catch (e) {
-            break;
-          }
-          await new Promise(resolve => setTimeout(resolve, 5000));
+    // Onboard always (9Router v0.6.2): fresh accounts have no Cloud Code
+    // project yet, so gating on projectId skipped exactly those accounts.
+    // Await bounded onboarding, then reload to capture the created project.
+    try {
+      for (let i = 0; i < 10; i++) {
+        const onboardRes = await fetch(ANTIGRAVITY_CONFIG.onboardUserEndpoint, {
+          method: "POST",
+          headers: loadHeaders,
+          body: JSON.stringify({ tierId, metadata }),
+        });
+        if (onboardRes.ok) {
+          const result = await onboardRes.json();
+          if (result.done === true) break;
         }
-      };
-      doOnboard().catch(() => {});
+        if (i < 9) await new Promise(resolve => setTimeout(resolve, 5000));
+      }
+      if (!projectId) {
+        const reloadRes = await fetch(ANTIGRAVITY_CONFIG.loadCodeAssistEndpoint, {
+          method: "POST",
+          headers: loadHeaders,
+          body: JSON.stringify({ metadata }),
+        });
+        if (reloadRes.ok) {
+          const data = await reloadRes.json();
+          projectId = data.cloudaicompanionProject?.id || data.cloudaicompanionProject || "";
+        }
+      }
+    } catch (e) {
+      console.log("Antigravity onboarding failed:", e);
     }
 
     return { userInfo, projectId };

@@ -1,3 +1,10 @@
+# v1.9.0 (2026-12-13)
+
+- Upstream 9Router v0.6.2: Antigravity onboard akun tanpa Cloud Code project, Ollama UTF-8 stream, Kimi platform API key ke endpoint Moonshot, Codex GPT 6.3 Astra + identity 0.177.1, MiniMax-M3.1-Flash (CN). Kiro reasoning + Codex queued failover sudah superset; provider baru google-ai-plan/chatgpt-plan/Cursor proxy belum diport.
+- n9router v0.4.70: MITM decode body terkompresi (gzip/br/deflate, cap 32MiB, fail-open) sebelum model extraction/Token Rotate; Antigravity plan dahulukan paidTier.
+- Keamanan 9RouterX #255/#256: caller-image uc-web/muse-web lewat fetch pinned+capped+magic (SSRF), Kiro region katalog divalidasi ketat, cap body h2c replay 32MiB.
+- 9router-pro: HEAD masih v0.5.109-pro.34, tidak ada update baru; fitur pro sudah terimplementasi di 1.8.0.
+
 # v1.8.0 (2026-12-13)
 
 - Prompt injection lengkap: scope global, per-API-key, per-combo, per-provider, per-model, masing-masing on/off sendiri-sendiri, toggle tumpuk (OFF = satu prioritas tertinggi combo > provider > model > API key > global, ON = semua scope aktif berurutan), prepend/append, wire-aware OpenAI/Claude/Gemini/Responses, idempotent saat retry/failover, identitas Claude Code tetap system[0]. Preset tetap diisi operator, tanpa pustaka jailbreak bawaan.
