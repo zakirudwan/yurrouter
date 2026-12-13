@@ -6,6 +6,8 @@ import { validateOidcSettingsPatch } from "@/lib/auth/oidc";
 import { normalizeComboStrategies, normalizeFairshare, normalizePersonaSettings } from "@/lib/yur/pipelineSettings";
 import { normalizeFeatureFlags, flagEnvOverrides, allFlags } from "@/lib/yur/featureFlags";
 import bcrypt from "bcryptjs";
+import { cookies } from "next/headers";
+import { revokeAllDashboardSessions, setDashboardAuthCookie } from "@/lib/auth/dashboardSession";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -200,7 +202,13 @@ export async function PATCH(request) {
       body.persona = value;
     }
 
+    const passwordRotated = !!body.password;
     const settings = await updateSettings(body);
+    if (passwordRotated) {
+      // 9RouterX #257: rotasi password mencabut semua sesi lama; sesi ini diterbitkan ulang.
+      await revokeAllDashboardSessions();
+      await setDashboardAuthCookie(await cookies(), request, {});
+    }
 
     // Fase B: timer scanner alert mengikuti config terbaru (flag
     // telegramAlerts + alertScannerEnabled) tanpa restart.

@@ -5,7 +5,13 @@
 // penuh + password. Prosedur: set env, restart, buka Settings dari
 // localhost → nonaktifkan → unset env, restart, enroll ulang.
 import { NextResponse } from "next/server";
-import { verifyDashboardPassword } from "@/lib/auth/dashboardSession";
+import { verifyDashboardPassword, revokeAllDashboardSessions, setDashboardAuthCookie } from "@/lib/auth/dashboardSession";
+import { cookies } from "next/headers";
+async function finishDisable(request, extra = {}) {
+  await revokeAllDashboardSessions();
+  await setDashboardAuthCookie(await cookies(), request, {});
+  return NextResponse.json({ success: true, enabled: false, ...extra });
+}
 import {
   claimTotpCounter,
   clearMfaState,
@@ -35,7 +41,7 @@ export async function POST(request) {
     // Jalur darurat (env + loopback saja) — tanpa kode.
     if (!code && isRecoveryBypassActive(request)) {
       await clearMfaState();
-      return NextResponse.json({ success: true, enabled: false, via: "recovery_switch" });
+      return finishDisable(request, { via: "recovery_switch" });
     }
 
     const secret = decryptMfaSecret(state.secretEnc);
@@ -43,14 +49,14 @@ export async function POST(request) {
       const counter = verifyTotpCode(secret, code);
       if (counter !== null && (await claimTotpCounter(counter))) {
         await clearMfaState();
-        return NextResponse.json({ success: true, enabled: false });
+        return finishDisable(request);
       }
     }
     if (!/^\d{6}$/.test(normalizeTotpCode(code))) {
       const remaining = await consumeBackupCode(code, findMatchingBackupCodeHash);
       if (remaining >= 0) {
         await clearMfaState();
-        return NextResponse.json({ success: true, enabled: false });
+        return finishDisable(request);
       }
     }
     return NextResponse.json({ error: "Kode salah atau kedaluwarsa" }, { status: 401 });

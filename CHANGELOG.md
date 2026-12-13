@@ -1,3 +1,9 @@
+# v1.10.0 (2026-12-14)
+
+- Provider baru OmniRoute (belum rilis stable): Apito (Claude format), Lightning AI (manual-only), TeamoRouter, Uncensored Chat — passthrough models + katalog live; Apito/TeamoRouter/Uncensored ditandai tosAvoid.
+- Keamanan 9RouterX #257-262 selektif: insecure TLS retry jadi opt-in (default strict), restore backup menaikkan floor revocation sesi tanpa syarat, rotasi password/TOTP mencabut semua sesi lama, sample JWT_SECRET ditolak, gate SSRF PUT provider-node + import baseUrl (paritas POST), predikat IP kanonis (NAT64/6to4/doc/TEST-NET), CSV formula whitespace, cache key field shaping baru, dispatcher eksplisit dihormati proxyFetch.
+- 9router-pro: HEAD masih v0.5.109-pro.34, tidak ada update baru.
+
 # v1.9.1 (2026-12-13)
 
 - Fix reviewer: MITM decode cap zip-bomb via maxOutputLength zlib; Antigravity onboarding timeout 10 detik per fetch, break 4xx, akun berproject cukup sekali.

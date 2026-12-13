@@ -6,7 +6,8 @@
 
 import { isIP } from "node:net";
 
-function isPrivateIpv4Bytes([a, b]) {
+function isPrivateIpv4Bytes(bytes) {
+  const [a, b] = bytes;
   if (a === 10) return true; // 10/8
   if (a === 172 && b >= 16 && b <= 31) return true; // 172.16/12
   if (a === 192 && b === 168) return true; // 192.168/16
@@ -15,6 +16,12 @@ function isPrivateIpv4Bytes([a, b]) {
   if (a === 0) return true; // 0/8 ("this network")
   if (a === 100 && b >= 64 && b <= 127) return true; // 100.64/10 CGNAT
   if (a >= 224) return true; // multicast + reserved (>= 224/4)
+  const c = bytes[2];
+  if (a === 192 && b === 0 && c === 0) return true; // 192.0.0/24
+  if (a === 192 && b === 0 && c === 2) return true; // TEST-NET-1
+  if (a === 198 && b === 51 && c === 100) return true; // TEST-NET-2
+  if (a === 203 && b === 0 && c === 113) return true; // TEST-NET-3
+  if (a === 198 && b >= 18 && b <= 19) return true; // 198.18/15 benchmarking
   return false;
 }
 
@@ -84,6 +91,17 @@ export function isPrivateIp(ip) {
     if (b[0] === 0xfe && (b[1] & 0xc0) === 0x80) return true; // fe80::/10 link-local
     if ((b[0] & 0xfe) === 0xfc) return true; // fc00::/7 ULA
     if (b[0] === 0xff) return true; // ff00::/8 multicast
+    if (b[0] === 0xfe && (b[1] & 0xc0) === 0xc0) return true; // fec0::/10 site-local
+    // NAT64 well-known 64:ff9b::/96 + local-use 64:ff9b:1::/48: nilai IPv4 tertanam.
+    if (b[0]===0x00 && b[1]===0x64 && b[2]===0xff && b[3]===0x9b && b.slice(4,12).every((x)=>x===0)) return isPrivateIpv4Bytes(b.slice(12));
+    if (b[0]===0x00 && b[1]===0x64 && b[2]===0xff && b[3]===0x9b && b[4]===0x00 && b[5]===0x01) return true;
+    if (b[0]===0x20 && b[1]===0x02) return isPrivateIpv4Bytes(b.slice(2,6)); // 6to4 2002::/16
+    if (b[0]===0x20 && b[1]===0x01 && b[2]===0x0d && b[3]===0xb8) return true; // 2001:db8::/32 doc
+    if (b[0]===0x3f && (b[1]&0xf0)===0xf0) return true; // 3fff::/20 doc
+    if (b[0]===0x01 && b[1]===0x00 && b.slice(2,8).every((x)=>x===0)) return true; // 100::/64 discard
+    if (b[0]===0x20 && b[1]===0x01 && b[2] < 0x02) return true; // 2001::/23 special (Teredo/benchmark/ORCHID)
+    if (b[0]===0x5f && b[1]===0x00) return true; // 5f00::/16 SRv6
+    if (b.slice(0,12).every((x)=>x===0)) return isPrivateIpv4Bytes(b.slice(12)); // v4-compatible ::/96
     return false;
   }
   return true; // bukan IP yang dikenali -> fail-closed

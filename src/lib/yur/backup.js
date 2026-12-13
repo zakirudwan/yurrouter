@@ -224,6 +224,24 @@ export async function restoreBackup(input, passphrase) {
     // Koneksi tanpa rahasia tetap diimport (endpoint/nama/prioritas), tapi
     // data rahasianya kosong — pemilik wajib isi ulang key-nya.
   }
+  // 9RouterX #258: floor revocation naik TANPA SYARAT sebelum importDb —
+  // backup tanpa seksi yur/yurKv pun tidak boleh menghidupkan sesi tercabut.
+  {
+    const db0 = await getAdapter();
+    const localKv = {};
+    for (const r of db0.all(`SELECT key, value FROM kv WHERE scope = 'yur' AND key IN ('sessionVersion','revokedSessions')`)) localKv[r.key] = parseJson(r.value);
+    const backupKv = (yur?.yurKv && typeof yur.yurKv === "object") ? yur.yurKv : {};
+    const floor = Math.max(Number(localKv.sessionVersion) || 1, Number(backupKv.sessionVersion) || 1) + 1;
+    const revoked = { ...(backupKv.revokedSessions || {}), ...(localKv.revokedSessions || {}) };
+    db0.transaction(() => {
+      for (const [k, v] of [["sessionVersion", floor], ["revokedSessions", revoked]]) {
+        db0.run(`INSERT INTO kv(scope, key, value) VALUES('yur', ?, ?) ON CONFLICT(scope, key) DO UPDATE SET value = excluded.value`, [k, stringifyJson(v)]);
+      }
+    });
+    if (yur?.yurKv && typeof yur.yurKv === "object") {
+      yur.yurKv = { ...yur.yurKv, sessionVersion: floor, revokedSessions: revoked };
+    }
+  }
   await importDb(core);
 
   // Ekstra YurRouter (katalog + kuota + kv 'yur') dalam satu transaksi.
@@ -249,7 +267,14 @@ export async function restoreBackup(input, passphrase) {
         }
       }
       if (yur.yurKv && typeof yur.yurKv === "object") {
-        for (const [k, v] of Object.entries(yur.yurKv)) {
+        // 9RouterX #258: restore tidak boleh menghidupkan sesi tercabut —
+        // sessionVersion = max(lokal, backup)+1, revokedSessions digabung.
+        const localKv = {};
+        for (const r of db.all(`SELECT key, value FROM kv WHERE scope = 'yur' AND key IN ('sessionVersion','revokedSessions')`)) localKv[r.key] = parseJson(r.value);
+        const merged = { ...yur.yurKv };
+        merged.sessionVersion = Math.max(Number(localKv.sessionVersion) || 1, Number(merged.sessionVersion) || 1) + 1;
+        merged.revokedSessions = { ...(merged.revokedSessions || {}), ...(localKv.revokedSessions || {}) };
+        for (const [k, v] of Object.entries(merged)) {
           db.run(
             `INSERT INTO kv(scope, key, value) VALUES('yur', ?, ?) ON CONFLICT(scope, key) DO UPDATE SET value = excluded.value`,
             [k, stringifyJson(v)]

@@ -45,6 +45,8 @@ const KEY_FIELDS = [
   "max_tokens", "max_completion_tokens", "parallel_tool_calls",
   "reasoning_effort", "response_format", "stop",
   "frequency_penalty", "presence_penalty", "logit_bias", "n",
+  "verbosity", "service_tier", "modalities", "audio", "prediction",
+  "reasoning", "text", "thinking", "previous_response_id", "truncation",
 ];
 
 /** JSON deterministik: kunci object diurutkan rekursif. */

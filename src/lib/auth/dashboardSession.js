@@ -13,6 +13,9 @@ const MIN_JWT_SECRET_LENGTH = 32;
 
 function loadJwtSecret() {
   if (process.env.JWT_SECRET) {
+    if (/change|replace|example|placeholder|your[-_]|secret[-_]?key|jwt[-_]?secret/i.test(process.env.JWT_SECRET)) {
+      throw new Error("JWT_SECRET masih nilai contoh .env.example — ganti dengan secret acak sendiri");
+    }
     if (process.env.JWT_SECRET.length < MIN_JWT_SECRET_LENGTH) {
       throw new Error("JWT_SECRET must be at least 32 characters");
     }

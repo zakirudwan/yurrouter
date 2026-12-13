@@ -50,6 +50,9 @@ const BLOCKED_V4_RANGES = [
   [ipv4ToInt("192.0.0.0"), 24],
   [ipv4ToInt("198.18.0.0"), 15],
   [ipv4ToInt("240.0.0.0"), 4],
+  [ipv4ToInt("192.0.2.0"), 24], // TEST-NET-1
+  [ipv4ToInt("198.51.100.0"), 24], // TEST-NET-2
+  [ipv4ToInt("203.0.113.0"), 24], // TEST-NET-3
 ];
 
 function isBlockedIpv4Int(ip) {
@@ -143,6 +146,15 @@ function isBlockedIpv6Groups(g) {
   // IPv4-compatible ::a.b.c.d/96 (deprecated, still parseable) — excludes :: and ::1
   // which already matched above.
   if ([0, 1, 2, 3, 4, 5].every(isZero) && low32 !== 0 && low32 !== 1) return isBlockedIpv4Int(low32);
+  // NAT64 local-use 64:ff9b:1::/48, 6to4 2002::/16 (embedded v4 di grup 1-2),
+  // doc/discard/special-use — predikat publik = global-unicast saja.
+  if (g[0] === 0x0064 && g[1] === 0xff9b && g[2] === 0x0001) return true;
+  if (g[0] === 0x2002) return isBlockedIpv4Int(((g[1] << 16) | g[2]) >>> 0);
+  if (g[0] === 0x2001 && g[1] === 0x0db8) return true; // 2001:db8::/32
+  if ((g[0] & 0xfff0) === 0x3ff0) return true; // 3fff::/20
+  if (g[0] === 0x0100 && [1, 2, 3].every(isZero)) return true; // 100::/64 discard
+  if (g[0] === 0x2001 && g[1] < 0x0200) return true; // 2001::/23 special
+  if (g[0] === 0x5f00) return true; // 5f00::/16 SRv6
   return false;
 }
 

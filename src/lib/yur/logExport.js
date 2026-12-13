@@ -42,7 +42,7 @@ export function redactRequestDetail(detail) {
 export function csvEscape(value) {
   if (value === null || value === undefined) return "";
   let s = typeof value === "string" ? value : String(value);
-  if (/^[=+\-@]/.test(s)) s = `'${s}`;
+  if (/^[\s\t]*[=+\-@|%]/.test(s)) s = `'${s}`;
   if (/[",\r\n]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
   return s;
 }

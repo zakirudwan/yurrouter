@@ -19,10 +19,15 @@ import {
 } from "@/shared/constants/providers";
 import { normalizeProviderId, normalizeProviderSpecificData } from "@/lib/providerNormalization";
 import { validateProviderImportEntries } from "@/lib/yur/providerImport.js";
+import { isLocalRequest } from "@/dashboardGuard";
+import { assertPublicUrlResolved } from "@/shared/utils/ssrfGuard.js";
 
 export const dynamic = "force-dynamic";
 
-async function importOneEntry(entry) {
+async function importOneEntry(entry, request) {
+  if (entry.baseUrl && request && !isLocalRequest(request)) {
+    try { await assertPublicUrlResolved(entry.baseUrl); } catch { return { error: "URL not allowed" }; }
+  }
   const provider = normalizeProviderId(entry.provider);
   const isCompatible =
     isOpenAICompatibleProvider(provider) || isAnthropicCompatibleProvider(provider);
@@ -98,7 +103,7 @@ export async function POST(request) {
     for (let index = 0; index < validation.entries.length; index += 1) {
       const entry = validation.entries[index];
       try {
-        const result = await importOneEntry(entry);
+        const result = await importOneEntry(entry, request);
         if (result.error) {
           errors.push({
             index,

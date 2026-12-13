@@ -1,6 +1,6 @@
-## YurRouter 1.9.1
+## YurRouter 1.10.0
 
-Versi sekarang **1.9.1**: prompt injection scope global/API-key/combo/provider/model dengan on/off tiap scope + toggle tumpuk, cap kuota per-key token/USD/Rupiah, hashed router key, sesi bisa dicabut, log ter-redact, fix prioritas 9Router v0.6.1, dan fix performa parser JSON Rust (~32-37x di body besar).
+Versi sekarang **1.10.0**: prompt injection scope global/API-key/combo/provider/model dengan on/off tiap scope + toggle tumpuk, cap kuota per-key token/USD/Rupiah, hashed router key, sesi bisa dicabut, log ter-redact, fix prioritas 9Router v0.6.1, dan fix performa parser JSON Rust (~32-37x di body besar).
 
 Docs ini punya dua lapis:
 

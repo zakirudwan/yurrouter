@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { deleteProviderConnectionsByProvider, deleteProviderNode, getProviderConnections, getProviderNodeById, updateProviderConnection, updateProviderNode } from "@/models";
+import { isLocalRequest } from "@/dashboardGuard";
+import { assertHttpUrl, assertPublicUrlResolved } from "@/shared/utils/ssrfGuard.js";
 
 // PUT /api/provider-nodes/[id] - Update provider node
 export async function PUT(request, { params }) {
@@ -31,6 +33,15 @@ export async function PUT(request, { params }) {
     }
 
     let sanitizedBaseUrl = baseUrl.trim();
+    // Gate sama dengan POST (9RouterX audit): remote tidak boleh menanam baseUrl internal.
+    try { assertHttpUrl(sanitizedBaseUrl); } catch {
+      return NextResponse.json({ error: "Only http/https URLs allowed" }, { status: 400 });
+    }
+    if (!isLocalRequest(request)) {
+      try { await assertPublicUrlResolved(sanitizedBaseUrl); } catch {
+        return NextResponse.json({ error: "URL not allowed" }, { status: 400 });
+      }
+    }
     
     // Sanitize Base URL for Anthropic Compatible
     if (node.type === "anthropic-compatible") {

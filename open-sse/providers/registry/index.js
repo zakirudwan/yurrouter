@@ -411,6 +411,10 @@ import p457 from "./muse-spark-web.js";
 import p458 from "./notion-web.js";
 import p459 from "./t3-web.js";
 import p460 from "./zai-web.js";
+import p461 from "./apito.js";
+import p462 from "./lightning-ai.js";
+import p463 from "./teamorouter.js";
+import p464 from "./uncensored-chat.js";
 export default [
   p0,
   p1,
@@ -823,4 +827,8 @@ export default [
   p458,
   p459,
   p460,
+  p461,
+  p462,
+  p463,
+  p464,
 ];

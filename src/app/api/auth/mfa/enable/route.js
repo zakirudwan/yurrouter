@@ -6,7 +6,7 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { getSettings } from "@/lib/localDb";
-import { verifyDashboardPassword, setDashboardAuthCookie } from "@/lib/auth/dashboardSession";
+import { verifyDashboardPassword, setDashboardAuthCookie, revokeAllDashboardSessions } from "@/lib/auth/dashboardSession";
 import { isMfaEnabled, saveMfaState } from "@/lib/auth/mfaState";
 import { encryptMfaSecret } from "@/lib/auth/mfaCrypto";
 import { generateBackupCodes } from "@/lib/auth/backupCodes";
@@ -44,6 +44,7 @@ export async function POST(request) {
     // (kode di atas valid), jadi upgrade cookie-nya ke sesi penuh
     // totpVerified — kalau tidak, user langsung ditendang ke /login
     // tepat setelah mengaktifkan.
+    await revokeAllDashboardSessions();
     const cookieStore = await cookies();
     await setDashboardAuthCookie(cookieStore, request, { totpVerified: true });
     // Plaintext kode pemulihan HANYA ditampilkan sekali di sini.
