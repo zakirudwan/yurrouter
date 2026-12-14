@@ -352,7 +352,7 @@ export function isZeroContentResponse(data) {
  * @param {Function|null} [options.onWin=null] - Combo-winner hook (YurRouter Fase C item 21): called fire-and-forget when one model succeeds — ({ comboName, model, attempts }) => void|Promise<void>. Never awaited; must not throw into the response path.
  * @returns {Promise<Response>}
  */
-export async function handleComboChat({
+async function handleComboChatInner({
   body,
   models,
   handleSingleModel,
@@ -665,6 +665,63 @@ export async function handleComboChat({
     JSON.stringify({ error: { message: msg } }),
     { status, headers: { "Content-Type": "application/json" } }
   );
+}
+
+/**
+ * Eligible-turn refund untuk rotasi combo (9RouterX #274, adaptasi — diff
+ * upstream tidak dibaca, bukan port persis; state combo tetap in-memory,
+ * persist ke settings ditolak: API rotasi sinkron dan write settings per
+ * request berisiko churn). getRotatedModels menaikkan hitungan sticky saat
+ * seleksi; bila kandidat pertama tidak yang melayani (fallback menang atau
+ * semua gagal), turn itu tidak mengonsumsi jendela sticky: state sebelum
+ * seleksi dipulihkan — hanya bila state sekarang masih persis hasil seleksi
+ * ini, supaya request konkuren/reset di tengah jalan tidak ditimpa.
+ */
+export async function handleComboChat(args) {
+  const { models, comboName, comboStrategy } = args || {};
+  const rotating = comboStrategy === "round-robin"
+    && Array.isArray(models) && models.length > 1;
+  if (!rotating) return handleComboChatInner(args);
+
+  const rotationKey = comboName || "__default__";
+  const cloneState = (v) => (v && typeof v === "object" ? { ...v } : v);
+  const before = cloneState(comboRotationState.get(rotationKey));
+  let winnerAttempts = null;
+  // Bagian sinkron inner (termasuk getRotatedModels) selesai sebelum await
+  // pertama, jadi state tepat sesudah seleksi bisa dibaca di sini.
+  const pending = handleComboChatInner({
+    ...args,
+    onWin: (win) => {
+      winnerAttempts = win?.attempts ?? null;
+      if (typeof args.onWin === "function") return args.onWin(win);
+      return undefined;
+    },
+  });
+  const afterSelection = cloneState(comboRotationState.get(rotationKey));
+  let result;
+  try {
+    result = await pending;
+  } catch (err) {
+    refundSelection();
+    throw err;
+  }
+  if (winnerAttempts === 1) return result;
+  refundSelection();
+  return result;
+
+  function refundSelection() {
+    // Kandidat pertama gagal (fallback menang / semua gagal / respons kosong):
+    // pulihkan state pra-seleksi hanya bila belum diubah request lain/reset.
+    const current = comboRotationState.get(rotationKey);
+    const untouched = current && typeof current === "object"
+      && afterSelection && typeof afterSelection === "object"
+      && current.index === afterSelection.index
+      && current.consecutiveUseCount === afterSelection.consecutiveUseCount;
+    if (untouched) {
+      if (before === undefined) comboRotationState.delete(rotationKey);
+      else comboRotationState.set(rotationKey, before);
+    }
+  }
 }
 
 /**

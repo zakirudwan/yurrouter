@@ -95,7 +95,10 @@ const LIVE_MODEL_RESOLVERS = {
           if (m.limit?.context) caps.contextWindow = m.limit.context;
           if (m.limit?.output) caps.maxOutput = m.limit.output;
           if (m.capabilities?.reasoning?.supported) caps.reasoning = true;
+          // 9router-go v1.9.19: tools:false eksplisit saat upstream bilang
+          // tidak support — klien jangan menebak dari ketiadaan field.
           if (m.capabilities?.tools?.supported) caps.tools = true;
+          else if (m.capabilities?.tools?.supported === false) caps.tools = false;
           return { id, name: m.name || id, capabilities: Object.keys(caps).length ? caps : undefined };
         });
       return models.length ? { models } : null;

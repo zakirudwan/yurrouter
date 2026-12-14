@@ -1,7 +1,7 @@
 import { getProviderConnections, getProviderConnectionById, validateApiKey, updateProviderConnection, getSettings, getProxyPools } from "@/lib/localDb";
 import { resolveConnectionProxyConfig, pickProxyPoolId } from "@/lib/network/connectionProxy";
 import { formatRetryAfter, checkFallbackError, classifyErrorScope, isModelLockActive, buildModelLockUpdate, getEarliestModelLockUntil, MODEL_LOCK_PREFIX, MODEL_LOCK_ALL } from "open-sse/services/accountFallback.js";
-import { pickRotationAccount } from "open-sse/services/accountRotation.js";
+import { pickRotationAccount, refundConsecutiveUse } from "open-sse/services/accountRotation.js";
 import { MAX_RATE_LIMIT_COOLDOWN_MS } from "open-sse/config/errorConfig.js";
 import { resolveProviderId, FREE_PROVIDERS } from "@/shared/constants/providers.js";
 import { getAntigravityQuotaCache, getAntigravityModelQuota } from "./antigravityQuota.js";
@@ -319,8 +319,12 @@ export async function markAccountUnavailable(connectionId, status, errorText, pr
   const scope = githubResetAtMs ? "account" : classifyErrorScope(status, errorText, model);
   const lockUpdate = buildModelLockUpdate(scope === "account" ? null : model, cooldownMs);
 
+  // Eligible turns (#274 adaptasi): turn gagal yang mengunci akun tidak
+  // mengonsumsi jendela sticky round-robin — kembalikan hitungan seleksi.
+  const refund = refundConsecutiveUse(conn);
   await updateProviderConnection(connectionId, {
     ...lockUpdate,
+    ...(refund || {}),
     ...(scope === "account" ? { testStatus: "unavailable" } : {}),
     lastError: reason,
     errorCode: status,

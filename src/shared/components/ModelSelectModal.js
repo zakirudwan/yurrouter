@@ -639,6 +639,7 @@ export default function ModelSelectModal({
       size={size}
       className="p-4!"
       footer={null}
+      zIndex={60}
     >
       {/* Info bar */}
       <div className="flex items-center gap-2 mb-3 px-2.5 py-2 bg-primary/8 border border-primary/20 rounded-lg text-xs text-text-muted">

@@ -15,6 +15,9 @@ export default function Modal({
   closeOnOverlay = true,
   showTrafficLights = true,
   className,
+  // 9router-go v1.9.19: modal yang dibuka dari modal lain (combo picker)
+  // harus di atas induknya; default tetap z-50.
+  zIndex,
 }) {
   const sizes = {
     sm: "max-w-sm",
@@ -44,7 +47,10 @@ export default function Modal({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      style={zIndex !== undefined ? { zIndex } : undefined}
+    >
       {/* Overlay */}
       <div
         className="absolute inset-0 bg-black/50 backdrop-blur-[2px] fade-in"

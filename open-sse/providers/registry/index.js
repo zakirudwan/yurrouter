@@ -424,6 +424,12 @@ import p470 from "./vispark-in.js";
 import p471 from "./zerogpu.js";
 import p472 from "./darkbloom.js";
 import p473 from "./clfaigateway.js";
+import p474 from "./pipellm.js";
+import p475 from "./matrixorigin.js";
+import p476 from "./jiekou.js";
+import p477 from "./tokenfactory.js";
+import p478 from "./tokenplus.js";
+import p479 from "./tokenflux.js";
 export default [
   p0,
   p1,
@@ -849,4 +855,10 @@ export default [
   p471,
   p472,
   p473,
+  p474,
+  p475,
+  p476,
+  p477,
+  p478,
+  p479,
 ];

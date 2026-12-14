@@ -298,6 +298,26 @@ export function pickRotationAccount(availableConnections, options = {}) {
   return { connection, persist };
 }
 
+/**
+ * Eligible-turn refund (9RouterX #274, adaptasi YurRouter — diff upstream
+ * tidak dibaca, bukan port persis): `consecutiveUseCount` naik saat seleksi,
+ * sebelum hasil turn diketahui. Turn yang gagal sampai akun dikunci
+ * (markAccountUnavailable) tidak boleh mengonsumsi jendela sticky, jadi
+ * hitungannya dikembalikan satu, lantai 0. `usageCount`/`lastUsedAt` tidak
+ * disentuh: percobaan memang terjadi dan urutan recency tetap jujur.
+ * fill-first/session-pin tidak menaikkan hitungan ini; refund pada akun
+ * seperti itu hanya menggeser hitungan lama maks. 1 dan tetap >= 0.
+ *
+ * @param {object|null} connection — record koneksi terbaru
+ * @returns {{ consecutiveUseCount: number }|null} patch untuk ditulis, atau
+ *   null bila tidak ada yang perlu dikembalikan
+ */
+export function refundConsecutiveUse(connection) {
+  const count = connection?.consecutiveUseCount;
+  if (!Number.isFinite(count) || count <= 0) return null;
+  return { consecutiveUseCount: Math.floor(count) - 1 };
+}
+
 // ─── Single-flight ──────────────────────────────────────────────────────────
 
 /** In-flight refresh promises, keyed by connection (or provider+token). */

@@ -1,3 +1,10 @@
+# v1.13.0 (2026-12-14)
+
+- OmniRoute W22: 6 provider OpenAI-compatible baru registry-only berbayar BYOK (PipeLLM, Genesis/MatrixOrigin, JieKou AI, TokenFactory, TokenPlus, TokenFlux; hasFree false, notice Bahasa Indonesia soal credits/CNY/verifikasi identitas/larangan resale).
+- 9router-go v1.9.19 selektif: combo picker (ModelSelectModal) kini zIndex 60 di atas modal induk lewat prop zIndex baru di Modal; /v1/models mengembalikan tools:false eksplisit saat upstream menyatakan tidak support tools. MiniMax-M4 dilewati (id belum terverifikasi live); autoclaw/Azure/free-pi bersyarat tidak diambil.
+- 9RouterX #274 adaptasi eligible turns (diff upstream tidak dibaca, bukan port persis): turn gagal tidak lagi mengonsumsi jendela sticky — hitungan consecutiveUseCount akun dikembalikan saat akun dikunci karena gagal, dan rotasi combo round-robin memulihkan state pra-seleksi bila kandidat pertama tidak melayani (fallback menang/semua gagal), dengan guard anti-timpa request konkuren. Rotasi akun sudah persisten DB; state combo tetap in-memory (persist settings ditolak: API sinkron + write per request).
+- 9router-pro: HEAD masih pro.35, tidak ada baru.
+
 # v1.12.0 (2026-12-14)
 
 - 9RouterX #269-273 selektif: isolasi kegagalan model dari shared key (klasifikasi scope account vs model — refusal akun mengunci semua model, refusal model tidak menandai koneksi unavailable; auth/quota health tidak lagi mem-poison model selamanya, jendela transien 30 menit), default routing round-robin sticky 5 untuk provider yang belum diset eksplisit (fill-first eksplisit dihormati), preview diff sync model (action preview: new/missing) + nama custom model dipertahankan saat sync, batas konkurensi test-models 6, grouping koneksi provider sekali per refresh di dashboard.

@@ -387,3 +387,43 @@ describe("singleFlight", () => {
     expect(calls).toBe(2);
   });
 });
+
+describe("refundConsecutiveUse (eligible turns, #274 adaptasi)", () => {
+  it("mengembalikan satu hitungan sticky turn yang gagal", async () => {
+    const { refundConsecutiveUse } = await import(
+      "../../open-sse/services/accountRotation.js"
+    );
+    expect(refundConsecutiveUse(conn("a", { consecutiveUseCount: 3 })))
+      .toEqual({ consecutiveUseCount: 2 });
+    expect(refundConsecutiveUse(conn("a", { consecutiveUseCount: 1 })))
+      .toEqual({ consecutiveUseCount: 0 });
+  });
+
+  it("tidak menulis apa pun bila hitungan kosong/nol/tidak valid", async () => {
+    const { refundConsecutiveUse } = await import(
+      "../../open-sse/services/accountRotation.js"
+    );
+    expect(refundConsecutiveUse(conn("a", { consecutiveUseCount: 0 }))).toBeNull();
+    expect(refundConsecutiveUse(conn("a"))).toBeNull();
+    expect(refundConsecutiveUse(null)).toBeNull();
+    expect(refundConsecutiveUse(conn("a", { consecutiveUseCount: "x" }))).toBeNull();
+  });
+
+  it("sticky-5 tetap utuh: refund hanya menunda, bukan menghapus jendela", async () => {
+    const { pickRotationAccount, refundConsecutiveUse } = await import(
+      "../../open-sse/services/accountRotation.js"
+    );
+    // A di hitungan 5 (jendela penuh) lalu turn gagal → refund ke 4,
+    // seleksi berikutnya masih boleh memakai A sekali lagi (eligible).
+    const refund = refundConsecutiveUse(conn("a", { consecutiveUseCount: 5 }));
+    const picked = pickRotationAccount(
+      [
+        conn("a", { priority: 1, lastUsedAt: iso(NOW), consecutiveUseCount: refund.consecutiveUseCount, usageCount: 9 }),
+        conn("b", { priority: 2, lastUsedAt: iso(NOW - 1000), consecutiveUseCount: 1, usageCount: 3 }),
+      ],
+      { strategy: "round-robin", stickyLimit: 5, nowMs: NOW + 1000 }
+    );
+    expect(picked.connection.id).toBe("a");
+    expect(picked.persist.consecutiveUseCount).toBe(5);
+  });
+});
