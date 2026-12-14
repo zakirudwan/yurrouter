@@ -1,6 +1,7 @@
 import { getAdapter } from "../driver.js";
 import { parseJson, stringifyJson } from "../helpers/jsonCol.js";
 import { setSettingsFlags } from "../../yur/featureFlags.js";
+import { recordAuditEvent } from "../../yur/securityLog.js";
 
 const DEFAULT_MITM_ROUTER_BASE = "http://localhost:20129";
 const DEFAULT_HEADROOM_URL = process.env.HEADROOM_URL || "http://localhost:8787";
@@ -12,7 +13,8 @@ const DEFAULT_SETTINGS = {
   tunnelProvider: "cloudflare",
   tailscaleEnabled: false,
   tailscaleUrl: "",
-  stickyRoundRobinLimit: 3,
+  stickyRoundRobinLimit: 5,
+  fallbackStrategy: "round-robin",
   providerStrategies: {},
   providerModelSync: {},
   quotaVisibility: {},
@@ -163,6 +165,9 @@ export async function updateSettings(updates) {
   });
   const merged = mergeWithDefaults(next);
   setSettingsFlags(merged.featureFlags);
+  // Audit field names only — values may carry secrets (OIDC/SAML/tunnel).
+  const auditFields = Object.keys(updates || {}).filter((k) => k !== "providerModelSync");
+  if (auditFields.length) recordAuditEvent({ type: "settings.updated", actor: "dashboard", detail: { fields: auditFields } });
   return merged;
 }
 

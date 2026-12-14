@@ -1,3 +1,9 @@
+# v1.12.0 (2026-12-14)
+
+- 9RouterX #269-273 selektif: isolasi kegagalan model dari shared key (klasifikasi scope account vs model — refusal akun mengunci semua model, refusal model tidak menandai koneksi unavailable; auth/quota health tidak lagi mem-poison model selamanya, jendela transien 30 menit), default routing round-robin sticky 5 untuk provider yang belum diset eksplisit (fill-first eksplisit dihormati), preview diff sync model (action preview: new/missing) + nama custom model dipertahankan saat sync, batas konkurensi test-models 6, grouping koneksi provider sekali per refresh di dashboard.
+- OmniRoute 053b89ed: 5 provider OpenAI-compatible baru registry-only berbayar BYOK (Nadir, Vispark, Herogpu, Darkbloom, CLF AI Gateway; hasFree false, notice ToS/privasi). Auth state-mutating /v1 dan persist lockout dicek: gate middleware YurRouter sudah wajib API key untuk remote di semua /v1 dan modelLock sudah persisten langsung ke DB, jadi tidak diport ulang.
+- 9router-pro: HEAD masih pro.35, tidak ada baru; antrean pro.35 audit diimplementasikan selektif — audit log kini mencatat mutasi API key/combo/provider connection/provider node/settings (nama field saja) + login sukses/gagal, tetap flag-gated securityLog dengan redaksi secret. Menu admin key-IP/combo budgets/autodetect belum diport (risiko lockout/SSRF).
+
 # v1.11.0 (2026-12-14)
 
 - OCR media baru (OmniRoute HEAD 69746b0d, belum rilis): POST /v1/ocr gaya Mistral, 5 provider BYOK ocr-space/llamaparse/datalab/unstructured/nutrient (nutrient digabung entry existing), async job polling same-origin + redirect manual, cap dokumen 10MB + cap body stream + cap respons upstream, free quota native-unit, datalab/unstructured tosAvoid. Fallback akun hanya untuk error kredensial (401/403/429), job berbayar tidak di-resubmit.

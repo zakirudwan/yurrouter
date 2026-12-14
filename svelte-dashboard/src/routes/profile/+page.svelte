@@ -787,7 +787,7 @@
         <select
           id="fallback-strategy"
           class="yr-select"
-          value={settings.fallbackStrategy || "fill-first"}
+          value={settings.fallbackStrategy || "round-robin"}
           disabled={busy !== ""}
           onchange={(e) => patch({ fallbackStrategy: e.currentTarget.value }, "fallbackStrategy")}
         >
@@ -804,7 +804,7 @@
             class="yr-input"
             type="number"
             min="1"
-            value={settings.stickyRoundRobinLimit || 3}
+            value={settings.stickyRoundRobinLimit || 5}
             disabled={busy !== ""}
             onchange={(e) => {
               const n = parseInt(e.currentTarget.value, 10);

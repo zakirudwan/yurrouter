@@ -305,7 +305,7 @@ export default function ConnectionsCard({ providerId, isOAuth, loginProviderId =
   const [showEditModal, setShowEditModal] = useState(false);
   const [selectedConnection, setSelectedConnection] = useState(null);
   const [providerStrategy, setProviderStrategy] = useState(null);
-  const [providerStickyLimit, setProviderStickyLimit] = useState("1");
+  const [providerStickyLimit, setProviderStickyLimit] = useState("5");
   const [confirmState, setConfirmState] = useState(null);
 
   const fetch_ = useCallback(async () => {
@@ -322,7 +322,7 @@ export default function ConnectionsCard({ providerId, isOAuth, loginProviderId =
       if (proxyRes.ok) setProxyPools(proxyData.proxyPools || []);
       const override = (settingsData.providerStrategies || {})[providerId] || {};
       setProviderStrategy(override.fallbackStrategy || null);
-      setProviderStickyLimit(override.stickyRoundRobinLimit != null ? String(override.stickyRoundRobinLimit) : "1");
+      setProviderStickyLimit(override.stickyRoundRobinLimit != null ? String(override.stickyRoundRobinLimit) : "5");
     } catch (e) { console.log("ConnectionsCard fetch error:", e); }
     finally { setLoading(false); }
   }, [providerId]);
@@ -339,7 +339,7 @@ export default function ConnectionsCard({ providerId, isOAuth, loginProviderId =
       const override = { ...(current[providerId] || {}) };
       if (strategy) override.fallbackStrategy = strategy;
       else delete override.fallbackStrategy;
-      if (strategy === "round-robin" && stickyLimit !== "") override.stickyRoundRobinLimit = Number(stickyLimit) || 3;
+      if (strategy === "round-robin" && stickyLimit !== "") override.stickyRoundRobinLimit = Number(stickyLimit) || 5;
       else delete override.stickyRoundRobinLimit;
       const updated = { ...current };
       if (Object.keys(override).length === 0) delete updated[providerId];
@@ -416,8 +416,8 @@ export default function ConnectionsCard({ providerId, isOAuth, loginProviderId =
               onChange={(e) => {
                 const strategy = e.target.value || null;
                 setProviderStrategy(strategy);
-                if (strategy === "round-robin" && !providerStickyLimit) setProviderStickyLimit("1");
-                saveStrategy(strategy, strategy === "round-robin" ? (providerStickyLimit || "1") : providerStickyLimit);
+                if (strategy === "round-robin" && !providerStickyLimit) setProviderStickyLimit("5");
+                saveStrategy(strategy, strategy === "round-robin" ? (providerStickyLimit || "5") : providerStickyLimit);
               }}
               className="px-2 py-1 text-xs border border-border rounded-md bg-background focus:outline-none focus:border-primary"
             >

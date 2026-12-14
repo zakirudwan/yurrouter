@@ -35,7 +35,7 @@ export default function ProfilePage() {
   const [restartOpen, setRestartOpen] = useState(false);
   const [restartStatus, setRestartStatus] = useState(""); // "" | "restarting" | "timeout" | "error"
   const [restartMessage, setRestartMessage] = useState("");
-  const [settings, setSettings] = useState({ fallbackStrategy: "fill-first" });
+  const [settings, setSettings] = useState({ fallbackStrategy: "round-robin" });
   const [loading, setLoading] = useState(true);
   const [passwords, setPasswords] = useState({ current: "", new: "", confirm: "" });
   const [passStatus, setPassStatus] = useState({ type: "", message: "" });
@@ -1758,7 +1758,7 @@ export default function ProfilePage() {
                 </p>
               </div>
               <CompactSelect
-                value={settings.fallbackStrategy || "fill-first"}
+                value={settings.fallbackStrategy || "round-robin"}
                 onChange={(e) => updateFallbackStrategy(e.target.value)}
                 disabled={loading}
                 className="px-2 py-1.5 text-sm border border-border rounded-md bg-background focus:outline-none focus:border-primary shrink-0"
@@ -1782,7 +1782,7 @@ export default function ProfilePage() {
                   type="number"
                   min="1"
                   max="10"
-                  value={settings.stickyRoundRobinLimit || 3}
+                  value={settings.stickyRoundRobinLimit || 5}
                   onChange={(e) => updateStickyLimit(e.target.value)}
                   disabled={loading}
                   className="w-16 sm:w-20 text-center shrink-0"
@@ -1828,7 +1828,7 @@ export default function ProfilePage() {
 
             <p className="text-xs text-text-muted italic pt-2 border-t border-border/50">
               {settings.fallbackStrategy === "round-robin"
-                ? `Currently distributing requests across all available accounts with ${settings.stickyRoundRobinLimit || 3} calls per account.`
+                ? `Currently distributing requests across all available accounts with ${settings.stickyRoundRobinLimit || 5} calls per account.`
                 : settings.fallbackStrategy === "least-used"
                   ? "Currently sending each request to the account with the fewest recorded uses."
                   : "Currently using accounts in priority order (Fill First)."}

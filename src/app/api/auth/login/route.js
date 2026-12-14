@@ -9,6 +9,7 @@ import { isOidcConfigured } from "@/lib/auth/oidc";
 import { isSamlConfigured } from "@/lib/auth/saml.js";
 import { checkLock, recordFail, recordSuccess, getClientIp } from "@/lib/auth/loginLimiter";
 import { isLocalRequest } from "@/dashboardGuard";
+import { recordSecurityEvent } from "@/lib/yur/securityLog.js";
 
 const RESET_HINT = "Forgot password? Reset to default via YurRouter CLI → Settings → Reset Password to Default.";
 const NO_STORE_HEADERS = { "Cache-Control": "no-store" };
@@ -107,11 +108,12 @@ export async function POST(request) {
         return NextResponse.json({ success: false, mfaRequired: true }, { headers: NO_STORE_HEADERS });
       }
       await setDashboardAuthCookie(cookieStore, request);
-
+      recordSecurityEvent({ type: "auth.login_success", actor: "dashboard", ip });
       return NextResponse.json({ success: true, mustChangePassword: false }, { headers: NO_STORE_HEADERS });
     }
 
     const { remainingBeforeLock } = recordFail(ip);
+    recordSecurityEvent({ type: "auth.login_failed", severity: "warn", actor: "dashboard", ip });
     const postLock = checkLock(ip);
     if (postLock.locked) {
       return NextResponse.json(

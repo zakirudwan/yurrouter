@@ -1,6 +1,8 @@
 import { v4 as uuidv4 } from "uuid";
 import { getAdapter } from "../driver.js";
 import { parseJson, stringifyJson } from "../helpers/jsonCol.js";
+import { recordAuditEvent } from "@/lib/yur/securityLog.js";
+
 
 function rowToNode(row) {
   if (!row) return null;
@@ -66,6 +68,7 @@ export async function createProviderNode(data) {
     updatedAt: now,
   };
   upsert(db, node);
+  recordAuditEvent({ type: "provider_node.created", actor: "dashboard", detail: { id: node.id, name: node.name, type: node.type } });
   return node;
 }
 
@@ -79,6 +82,7 @@ export async function updateProviderNode(id, data) {
     upsert(db, merged);
     result = merged;
   });
+  if (result) recordAuditEvent({ type: "provider_node.updated", actor: "dashboard", detail: { id, fields: Object.keys(data || {}) } });
   return result;
 }
 
@@ -92,5 +96,6 @@ export async function deleteProviderNode(id) {
     db.run(`DELETE FROM providerNodes WHERE id = ?`, [id]);
     db.run(`DELETE FROM kv WHERE scope = 'customModels' AND key LIKE ?`, [`${id}|%`]);
   });
+  if (removed) recordAuditEvent({ type: "provider_node.deleted", actor: "dashboard", detail: { id, name: removed.name } });
   return removed;
 }

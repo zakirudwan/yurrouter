@@ -67,6 +67,13 @@ describe("isRoutable", () => {
     expect(isRoutable("ag", "x", map(fresh))).toBe(false);
     expect(isRoutable("ag", "x", map(stale))).toBe(true);
   });
+  it("auth/quota basi -> routable lagi (satu key tidak mem-poison model selamanya, #269); dead tetap blokir", () => {
+    const staleAt = new Date(Date.now() - TRANSIENT_SKIP_MS - 1000).toISOString();
+    for (const status of ["quota_exhausted", "auth_failed"]) {
+      expect(isRoutable("ag", "x", map({ provider: "ag", model: "x", status, lastCheckedAt: staleAt }))).toBe(true);
+    }
+    expect(isRoutable("ag", "x", map({ provider: "ag", model: "x", status: "dead", lastCheckedAt: staleAt }))).toBe(false);
+  });
   it("threshold hysteresis = 3", () => {
     expect(HEALTH_FAILURE_THRESHOLD).toBe(3);
   });

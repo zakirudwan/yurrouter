@@ -15,6 +15,7 @@
 
 import {
   addCustomModel,
+  getCustomModels,
   getProviderConnections,
   getSettings,
   updateSettings,
@@ -64,7 +65,7 @@ export async function updateProviderModelSyncSettings(providerId, patch) {
   return next[providerId];
 }
 
-export async function syncProviderModels(providerId, { connectionId = null } = {}) {
+export async function syncProviderModels(providerId, { connectionId = null, dryRun = false } = {}) {
   const connections = await getProviderConnections({ provider: providerId });
   const connection =
     connections.find((candidate) => candidate.id === connectionId) ||
@@ -90,6 +91,25 @@ export async function syncProviderModels(providerId, { connectionId = null } = {
   }
 
   const providerAlias = getProviderAlias(providerId);
+  // 9RouterX #271/#272: diff against existing custom models before sync
+  // (new vs missing IDs for preview) and preserve operator-set names.
+  const existing = (await getCustomModels().catch(() => []))
+    .filter((m) => m.providerAlias === providerAlias && (m.type || "llm") === "llm");
+  const existingById = new Map(existing.map((m) => [m.id, m]));
+  const upstreamIds = new Set();
+  for (const model of upstreamModels) {
+    if (!isSyncableUpstreamModel(model)) continue;
+    const id = normalizeUpstreamModelId(providerId, providerAlias, model?.id || model?.slug || model?.model || model?.name);
+    if (id) upstreamIds.add(id);
+  }
+  const newModels = [...upstreamIds].filter((id) => !existingById.has(id)).slice(0, 100);
+  const missingModels = existing
+    .filter((m) => m.source === "upstream" && !upstreamIds.has(m.id))
+    .map((m) => m.id).slice(0, 100);
+  if (dryRun) {
+    return { providerId, connectionId: connection.id, total: upstreamModels.length,
+      dryRun: true, newModels, missingModels, existing: existing.length };
+  }
   const now = new Date().toISOString();
   let imported = 0;
   let updated = 0;
@@ -109,7 +129,8 @@ export async function syncProviderModels(providerId, { connectionId = null } = {
       providerAlias,
       id,
       type: "llm",
-      name: model.name || model.displayName || id,
+      // Preserve an operator-renamed custom model (#272).
+      name: existingById.get(id)?.name || model.name || model.displayName || id,
       ...(model.upstreamModelId ? { upstreamModelId: model.upstreamModelId } : {}),
       source: "upstream",
       lastSeenAt: now,
@@ -125,6 +146,8 @@ export async function syncProviderModels(providerId, { connectionId = null } = {
     imported,
     updated,
     skipped,
+    newModels,
+    missingModels,
     syncedAt: now,
   };
   await updateProviderModelSyncSettings(providerId, {

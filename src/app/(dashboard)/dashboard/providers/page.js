@@ -374,10 +374,21 @@ export default function ProvidersPage() {
     };
   }, [refreshProviders]);
 
+  // 9RouterX #273: group connections once per refresh instead of
+  // filtering the whole pool per provider card on every render/search.
+  const connectionsByProvider = useMemo(() => {
+    const map = new Map();
+    for (const c of connections) {
+      const list = map.get(c.provider);
+      if (list) list.push(c); else map.set(c.provider, [c]);
+    }
+    return map;
+  }, [connections]);
+
   const getProviderStats = (providerId, authType) => {
     const authTypes = Array.isArray(authType) ? authType : [authType];
-    const providerConnections = connections.filter(
-      (c) => c.provider === providerId && authTypes.includes(c.authType),
+    const providerConnections = (connectionsByProvider.get(providerId) || []).filter(
+      (c) => authTypes.includes(c.authType),
     );
 
     const getEffectiveStatus = (conn) => {

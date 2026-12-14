@@ -49,12 +49,19 @@ export async function POST(request, { params }) {
     const results = [{ modelId: first.id, name: first.name || first.id, ...firstResult }];
 
     if (rest.length > 0) {
-      const restResults = await Promise.all(
-        rest.map(async (model) => {
+      // 9RouterX #272: respect node concurrency — a large catalog must not
+      // burst every model at once (quota burn + provider 429 storms).
+      const CONCURRENCY = 6;
+      const restResults = new Array(rest.length);
+      let next = 0;
+      await Promise.all(Array.from({ length: Math.min(CONCURRENCY, rest.length) }, async () => {
+        while (next < rest.length) {
+          const i = next++;
+          const model = rest[i];
           const result = await pingModelByKind(`${alias}/${model.id}`, model.kind || model.type || "llm", baseUrl);
-          return { modelId: model.id, name: model.name || model.id, ...result };
-        })
-      );
+          restResults[i] = { modelId: model.id, name: model.name || model.id, ...result };
+        }
+      }));
       results.push(...restResults);
     }
 

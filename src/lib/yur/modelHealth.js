@@ -193,16 +193,21 @@ export async function recordModelSuccess({ provider, model, quotaRemaining = nul
 
 /**
  * Apakah model ini boleh dipakai routing sekarang?
- * - mati / kuota habis / auth gagal: TIDAK, sampai ada sukses yang memulihkan.
- * - rate limit / error: TIDAK selama 30 menit sejak cek terakhir.
+ * - mati: TIDAK, sampai ada sukses yang memulihkan.
+ * - kuota habis / auth gagal / rate limit / error: TIDAK selama 30 menit
+ *   sejak cek terakhir (scope koneksi, bukan model — #269).
  * - sehat / tidak ada data: YA.
  */
 export function isRoutable(provider, model, healthMap = null) {
   const row = healthMap ? healthMap.get(`${provider}/${model}`) : null;
   if (!row) return true;
   if (row.status === "healthy") return true;
-  if (row.status === "dead" || row.status === "quota_exhausted" || row.status === "auth_failed") return false;
-  // rate_limited / error: sementara — lewati hanya bila kegagalannya segar.
+  if (row.status === "dead") return false;
+  // 9RouterX #269: auth_failed / quota_exhausted are usually scoped to one
+  // connection/key, not the model — blocking forever poisons sibling
+  // accounts and can never recover (skipped models never succeed). Treat
+  // them as transient like rate_limited; the per-connection modelLock in
+  // auth.js still rests the offending credential immediately.
   const last = row.lastCheckedAt ? Date.parse(row.lastCheckedAt) : 0;
   if (Number.isFinite(last) && Date.now() - last < TRANSIENT_SKIP_MS) return false;
   return true;

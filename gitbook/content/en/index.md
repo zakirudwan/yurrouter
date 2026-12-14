@@ -1,6 +1,6 @@
-## YurRouter 1.11.0
+## YurRouter 1.12.0
 
-Current version **1.11.0**: prompt injection across global/API-key/combo/provider/model scopes with per-scope toggles and optional stacking, per-key token/USD/IDR quota caps, hashed router keys, revocable sessions, redacted logs, 9Router v0.6.1 priority fixes, and a Rust JSON-parser performance fix (~32-37x on large bodies).
+Current version **1.12.0**: prompt injection across global/API-key/combo/provider/model scopes with per-scope toggles and optional stacking, per-key token/USD/IDR quota caps, hashed router keys, revocable sessions, redacted logs, 9Router v0.6.1 priority fixes, and a Rust JSON-parser performance fix (~32-37x on large bodies).
 
 These docs have two layers:
 

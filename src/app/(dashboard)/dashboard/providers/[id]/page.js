@@ -469,7 +469,7 @@ export default function ProviderDetailPage() {
       // Load per-provider strategy override
       const override = (settingsData.providerStrategies || {})[providerId] || {};
       setProviderStrategy(override.fallbackStrategy || null);
-      setProviderStickyLimit(override.stickyRoundRobinLimit != null ? String(override.stickyRoundRobinLimit) : "1");
+      setProviderStickyLimit(override.stickyRoundRobinLimit != null ? String(override.stickyRoundRobinLimit) : "5");
       // Fase B item 17 — retry delay (ms → detik; default 2).
       setRetryDelaySec(override.retryDelayMs != null ? String(Math.round(Number(override.retryDelayMs) / 1000) || 2) : "auto");
       setProviderProxyPoolId(override.proxyPoolId || "__none__");
@@ -537,7 +537,7 @@ export default function ProviderDetailPage() {
       if (strategy) override.fallbackStrategy = strategy;
       else delete override.fallbackStrategy;
       if (strategy === "round-robin" && stickyLimit !== "") {
-        override.stickyRoundRobinLimit = Number(stickyLimit) || 3;
+        override.stickyRoundRobinLimit = Number(stickyLimit) || 5;
       } else if (strategy !== "round-robin") {
         delete override.stickyRoundRobinLimit;
       }
@@ -580,8 +580,8 @@ export default function ProviderDetailPage() {
 
   const handleRoundRobinToggle = (enabled) => {
     const strategy = enabled ? "round-robin" : null;
-    const sticky = enabled ? (providerStickyLimit || "1") : providerStickyLimit;
-    if (enabled && !providerStickyLimit) setProviderStickyLimit("1");
+    const sticky = enabled ? (providerStickyLimit || "5") : providerStickyLimit;
+    if (enabled && !providerStickyLimit) setProviderStickyLimit("5");
     setProviderStrategy(strategy);
     saveProviderStrategy(strategy, sticky);
   };

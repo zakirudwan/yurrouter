@@ -78,6 +78,75 @@ export function checkFallbackError(status, errorText, backoffLevel = 0, provider
 }
 
 /**
+ * Classify whether an upstream refusal is scoped to the model or to the
+ * whole account/key (9RouterX #269, MIT — reimplemented). A model refusal
+ * must not lock sibling models on a shared key; an account-wide refusal
+ * (invalid key, account quota) must lock every model, otherwise each
+ * sibling model keeps retrying a dead credential. Default stays "model"
+ * (the previous behaviour) unless an explicit account signal is present,
+ * so a model gate arriving as 401/403 never poisons the whole key.
+ * @returns {"model"|"account"}
+ */
+const ACCOUNT_SUBJECT = "(?:account|(?:api[ _-]?)?key|organization|project|workspace)";
+const ACCOUNT_LIMIT_RE = new RegExp(
+  `\\ball models\\b|\\b${ACCOUNT_SUBJECT}[ _-](?:wide|level|rate[ _-]?limit|quota|limit|credits|budget)\\b` +
+  `|\\b(?:limit|quota) (?:exceeded |reached )?for (?:this |the |your )?${ACCOUNT_SUBJECT}\\b`
+);
+const MODEL_LIMIT_RE = /\b(?:per[ -]model|model[ _-](?:specific|quota|rate[ _-]?limit|limit|capacity)|for (?:this |the |requested )model)\b/;
+const ACCOUNT_CODES = new Set(["invalid_api_key", "account_quota_exceeded", "key_rate_limit_exceeded", "insufficient_quota", "token_expired", "billing_hard_limit_reached"]);
+const MODEL_CODES = new Set([
+  "model_rate_limit_exceeded", "model_quota_exceeded", "model_capacity_exhausted",
+  "model_not_in_plan", "model_not_supported", "model_not_found", "model_access_denied",
+]);
+
+function namesRequestedModel(lower, model) {
+  if (!model) return false;
+  const full = String(model).toLowerCase();
+  const short = full.slice(full.lastIndexOf("/") + 1);
+  for (const raw of lower.split(/[\s"'`,;=()[\]{}]+/)) {
+    const word = raw.replace(/[.:]+$/, "");
+    if (word === full || (short && word === short)) return true;
+  }
+  return false;
+}
+
+export function classifyErrorScope(status, errorText, model = null) {
+  const text = typeof errorText === "string" ? errorText : errorText ? JSON.stringify(errorText) : "";
+  // Structured signals first: a generic message can accompany a precise code.
+  try {
+    const parsed = JSON.parse(text);
+    const err = parsed?.error && typeof parsed.error === "object" ? parsed.error : parsed;
+    const scope = String(err?.scope || "").toLowerCase();
+    if (scope === "key" || scope === "api_key" || scope === "account") return "account";
+    if (scope === "model") return "model";
+    for (const code of [err?.code, err?.type]) {
+      if (typeof code !== "string") continue;
+      const c = code.toLowerCase();
+      if (ACCOUNT_CODES.has(c)) return "account";
+      if (MODEL_CODES.has(c)) return "model";
+    }
+    if (status === 429 && model && typeof err?.model === "string" &&
+        err.model.toLowerCase() === String(model).toLowerCase()) return "model";
+  } catch { /* not JSON — fall through to text signals */ }
+
+  const lower = text.toLowerCase();
+  if (MODEL_LIMIT_RE.test(lower) ||
+      lower.includes("model_not_in_plan") || lower.includes("model is not supported") ||
+      lower.includes("invalid model") || lower.includes("model not found") ||
+      lower.includes("unknown model")) return "model";
+  if (ACCOUNT_LIMIT_RE.test(lower) ||
+      lower.includes("invalid api key") || lower.includes("invalid_api_key") ||
+      lower.includes("incorrect api key") || lower.includes("api key not valid") ||
+      lower.includes("insufficient_quota") || lower.includes("insufficient balance") ||
+      lower.includes("billing hard limit") || lower.includes("token_expired") ||
+      lower.includes("token expired")) return "account";
+  // A 429/503 naming the exact requested model is a model limit even when
+  // the wording is generic; whole-ID match so model-a != model-abc.
+  if ((status === 429 || status === 503) && namesRequestedModel(lower, model)) return "model";
+  return "model";
+}
+
+/**
  * Check if account is currently unavailable (cooldown not expired)
  */
 export function isAccountUnavailable(unavailableUntil) {

@@ -1,7 +1,7 @@
 # Getting Started
 
 
-> **1.11.0:** Prompt injection all scopes, per-key token/USD/IDR caps, hashed keys, session revoke, Rust parser perf fix.
+> **1.12.0:** Prompt injection all scopes, per-key token/USD/IDR caps, hashed keys, session revoke, Rust parser perf fix.
 > **1.7.0:** Relay Probe masking/integrity checks in Scan, security hardening.
 > **1.6.5:** OpenCode Free Android native runtime fix, Combo / Free Pool in Chat picker.
 > **1.6.3:** Svelte 5.60.2, JWT secret hardening, mobile icon/layout fixes.

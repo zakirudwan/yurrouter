@@ -6,6 +6,8 @@ import { getAdapter } from "../driver.js";
 import { keyAccessFromColumns, keyAccessToColumns } from "@/shared/utils/keyAccess.js";
 import { KEY_ACCESS_UNRESTRICTED } from "@/shared/constants/keyAccess.js";
 import { parseJson, stringifyJson } from "../helpers/jsonCol.js";
+import { recordAuditEvent } from "@/lib/yur/securityLog.js";
+
 
 function rowToKey(row) {
   if (!row) return null;
@@ -75,6 +77,7 @@ export async function createApiKey(name, machineId) {
     `INSERT INTO apiKeys(id, key, name, machineId, isActive, createdAt, accessRestricted, accessAllow, rpmLimit, tpmLimit, keyHash, keyPrefix) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [apiKey.id, `hash:${hashApiKeyValue(apiKey.key)}`, apiKey.name, apiKey.machineId, 1, apiKey.createdAt, cols.accessRestricted, cols.accessAllow, null, null, hashApiKeyValue(apiKey.key), apiKey.key.slice(0,12)]
   );
+  recordAuditEvent({ type: "api_key.created", actor: "dashboard", detail: { id: apiKey.id, name: apiKey.name } });
   return apiKey;
 }
 
@@ -92,6 +95,7 @@ export async function updateApiKey(id, data) {
     );
     result = rowToKey(db.get(`SELECT * FROM apiKeys WHERE id = ?`, [id]));
   });
+  if (result) recordAuditEvent({ type: "api_key.updated", actor: "dashboard", detail: { id, fields: Object.keys(data || {}) } });
   return result;
 }
 
@@ -116,7 +120,9 @@ export async function deleteApiKey(id) {
   const db = await getAdapter();
   try{db.run(`DELETE FROM apiKeyQuotaUsage WHERE apiKeyId = ?`, [id]);}catch{}
   const res = db.run(`DELETE FROM apiKeys WHERE id = ?`, [id]);
-  return (res?.changes ?? 0) > 0;
+  const deleted = (res?.changes ?? 0) > 0;
+  if (deleted) recordAuditEvent({ type: "api_key.deleted", actor: "dashboard", detail: { id } });
+  return deleted;
 }
 
 export async function validateApiKey(key) {

@@ -1,6 +1,6 @@
 import { getProviderConnections, getProviderConnectionById, validateApiKey, updateProviderConnection, getSettings, getProxyPools } from "@/lib/localDb";
 import { resolveConnectionProxyConfig, pickProxyPoolId } from "@/lib/network/connectionProxy";
-import { formatRetryAfter, checkFallbackError, isModelLockActive, buildModelLockUpdate, getEarliestModelLockUntil, MODEL_LOCK_PREFIX, MODEL_LOCK_ALL } from "open-sse/services/accountFallback.js";
+import { formatRetryAfter, checkFallbackError, classifyErrorScope, isModelLockActive, buildModelLockUpdate, getEarliestModelLockUntil, MODEL_LOCK_PREFIX, MODEL_LOCK_ALL } from "open-sse/services/accountFallback.js";
 import { pickRotationAccount } from "open-sse/services/accountRotation.js";
 import { MAX_RATE_LIMIT_COOLDOWN_MS } from "open-sse/config/errorConfig.js";
 import { resolveProviderId, FREE_PROVIDERS } from "@/shared/constants/providers.js";
@@ -159,12 +159,12 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
 
     const settings = await getSettings();
     // Per-provider strategy overrides global setting.
-    // Valid strategies: "fill-first" (default, priority order),
+    // Valid strategies: "round-robin" (default since 9RouterX #270), "fill-first" (priority order),
     // "round-robin" (least-recently-used + sticky consecutive-use window),
     // "least-used" (Fase 2: fewest recorded uses first). Unknown values
     // fall back to fill-first inside pickRotationAccount.
     const providerOverride = (settings.providerStrategies || {})[providerId] || {};
-    const strategy = providerOverride.fallbackStrategy || settings.fallbackStrategy || "fill-first";
+    const strategy = providerOverride.fallbackStrategy || settings.fallbackStrategy || "round-robin";
 
     let connection;
     // Pin to preferred connection if specified and available
@@ -182,7 +182,7 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
       const sessionId = options?.sessionId || null;
       const { connection: picked, persist } = pickRotationAccount(availableConnections, {
         strategy,
-        stickyLimit: providerOverride.stickyRoundRobinLimit || settings.stickyRoundRobinLimit || 3,
+        stickyLimit: providerOverride.stickyRoundRobinLimit || settings.stickyRoundRobinLimit || 5,
         sessionId,
         provider: providerId,
         model,
@@ -313,11 +313,15 @@ export async function markAccountUnavailable(connectionId, status, errorText, pr
   }
 
   const reason = typeof errorText === "string" ? errorText.slice(0, 200) : "Provider error";
-  const lockUpdate = buildModelLockUpdate(githubResetAtMs ? null : model, cooldownMs);
+  // 9RouterX #269: account-wide refusals lock every model on the key;
+  // model refusals lock only that model and must not mark the whole
+  // connection unavailable for sibling models.
+  const scope = githubResetAtMs ? "account" : classifyErrorScope(status, errorText, model);
+  const lockUpdate = buildModelLockUpdate(scope === "account" ? null : model, cooldownMs);
 
   await updateProviderConnection(connectionId, {
     ...lockUpdate,
-    testStatus: "unavailable",
+    ...(scope === "account" ? { testStatus: "unavailable" } : {}),
     lastError: reason,
     errorCode: status,
     lastErrorAt: new Date().toISOString(),
@@ -332,7 +336,7 @@ export async function markAccountUnavailable(connectionId, status, errorText, pr
     console.error(`❌ ${provider} [${status}]: ${reason}`);
   }
 
-  return { shouldFallback: true, cooldownMs };
+  return { shouldFallback: true, cooldownMs, scope };
 }
 
 /**

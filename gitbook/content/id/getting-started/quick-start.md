@@ -1,7 +1,7 @@
 # Mulai Cepat
 
 
-> **1.11.0:** Prompt injection semua scope, cap per-key token/USD/Rp, hashed key, sesi bisa dicabut, fix performa parser Rust.
+> **1.12.0:** Prompt injection semua scope, cap per-key token/USD/Rp, hashed key, sesi bisa dicabut, fix performa parser Rust.
 > **1.7.0:** Relay Probe cek masking/integritas di Scan, pengerasan keamanan.
 > **1.6.5:** fix runtime native OpenCode Free Android, Combo / Free Pool di pemilih Chat.
 > **1.6.3:** Svelte 5.60.2, pengerasan secret JWT, fix ikon/layout mobile.

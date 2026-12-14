@@ -40,9 +40,10 @@ export async function POST(request) {
       return NextResponse.json({ success: true, providerId, settings });
     }
 
-    if (body.action === "import" || body.action === "sync") {
+    if (body.action === "import" || body.action === "sync" || body.action === "preview") {
       const result = await syncProviderModels(providerId, {
         connectionId: body.connectionId || null,
+        dryRun: body.action === "preview",
       });
       return NextResponse.json({ success: true, ...result });
     }

@@ -6,6 +6,8 @@ import {
   decryptConnectionData,
   getConnectionSecretsState,
 } from "@/lib/yur/connCrypto.js";
+import { recordAuditEvent } from "@/lib/yur/securityLog.js";
+
 
 const OPTIONAL_FIELDS = [
   "displayName", "email", "globalPriority", "defaultModel",
@@ -272,6 +274,7 @@ export async function createProviderConnection(data) {
     result = conn;
   });
 
+  if (result) recordAuditEvent({ type: "connection.saved", actor: "dashboard", detail: { id: result.id, provider: result.provider, authType: result.authType } });
   return result;
 }
 
@@ -302,6 +305,7 @@ export async function deleteProviderConnection(id) {
     reorderInTx(db, row.provider);
     ok = true;
   });
+  if (ok) recordAuditEvent({ type: "connection.deleted", actor: "dashboard", detail: { id } });
   return ok;
 }
 

@@ -419,6 +419,11 @@ import p465 from "./ocr-space.js";
 import p466 from "./llamaparse.js";
 import p467 from "./datalab.js";
 import p468 from "./unstructured.js";
+import p469 from "./getnadir.js";
+import p470 from "./vispark-in.js";
+import p471 from "./zerogpu.js";
+import p472 from "./darkbloom.js";
+import p473 from "./clfaigateway.js";
 export default [
   p0,
   p1,
@@ -839,4 +844,9 @@ export default [
   p466,
   p467,
   p468,
+  p469,
+  p470,
+  p471,
+  p472,
+  p473,
 ];
