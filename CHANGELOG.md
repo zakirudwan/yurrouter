@@ -1,3 +1,7 @@
+# v1.13.2 (2026-12-15)
+
+- Fix "Uji semua model" vonis palsu 0/63 (Gemini): model TTS kini dites lewat /audio/speech dengan kind dari metadata (sebelumnya chat completions selalu 400), timeout probe jadi inconclusive "belum dapat dinilai" bukan gagal, tally UI memisah sibuk/timeout dari gagal dan tidak menimpa vonis tersimpan/auto-hide model sehat yang lambat.
+
 # v1.13.1 (2026-12-15)
 
 - Fix batch audit keamanan (lesson 429): tunnel via-proxy dari Host non-loopback/cf-connecting-ip, Devin CLI default summarizer+ask (bypass hanya CLI_DEVIN_ALLOW_FULL_AGENT=1, env secret distrip), headroom strip x-9r-*/cookie/authorization, relay deploy secret per-deploy + blokir target privat, SSRF guard PUT providers + proxy-pools remote, CSRF Origin/Sec-Fetch-Site mutasi, cap body per-route 32MB chat, guardrails outbound enforce tolak stream, search baseUrl klien tidak menerima kredensial provider, getJob anti-traversal, atribusi quota x-goog-api-key/?key=.

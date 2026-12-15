@@ -70,10 +70,41 @@ export function classifyBusyVerdict(result) {
 }
 
 export async function pingModelByKind(...args) {
-  return classifyBusyVerdict(await pingModelByKindInner(...args));
+  const start = Date.now();
+  try {
+    return classifyBusyVerdict(await pingModelByKindInner(...args));
+  } catch (err) {
+    // Timeout / network failure proves nothing about the model: a slow but
+    // healthy model (e.g. Gemini free-tier under test-all load) must read
+    // inconclusive, not "dead" — and must not throw, or one slow model
+    // fails the whole test-all batch.
+    const name = err?.name || "";
+    const message = String(err?.message || err || "network error");
+    const isTimeout = name === "TimeoutError" || name === "AbortError" || /timed? ?out/i.test(message);
+    return {
+      ok: null,
+      inconclusive: true,
+      reason: isTimeout ? "timeout" : "network",
+      latencyMs: Date.now() - start,
+      status: null,
+      error: isTimeout
+        ? "Timeout — model lambat/sibuk, belum dapat dinilai, coba lagi"
+        : `Network error — belum dapat dinilai: ${message.slice(0, 240)}`,
+    };
+  }
 }
 
 async function pingModelByKindInner(model, kind, baseUrl = `http://127.0.0.1:${process.env.PORT || UPDATER_CONFIG.appPort}`, connectionId = null) {
+  // Callers that omit kind (dashboard test buttons) must still probe a TTS /
+  // embedding / image / STT model on its own endpoint, not chat completions.
+  if (!kind || kind === "llm") {
+    const slashIdx = typeof model === "string" ? model.indexOf("/") : -1;
+    if (slashIdx > 0) {
+      const meta = getModelMeta(model.slice(0, slashIdx), model.slice(slashIdx + 1));
+      const metaKind = meta?.kind || meta?.type;
+      if (metaKind && metaKind !== "llm") kind = metaKind;
+    }
+  }
   const headers = await getInternalHeaders(connectionId);
   const start = Date.now();
 
@@ -149,6 +180,33 @@ async function pingModelByKindInner(model, kind, baseUrl = `http://127.0.0.1:${p
     const text = typeof parsed?.text === "string" ? parsed.text : "";
     if (!text.trim()) {
       return { ok: false, latencyMs, status: res.status, error: "Provider returned no transcription text for this model" };
+    }
+    return { ok: true, latencyMs, error: null, status: res.status };
+  }
+
+  if (kind === "tts") {
+    // TTS models cannot answer chat completions — probing them there always
+    // 400s (Gemini test-all read 0 working while speech worked). Probe the
+    // speech endpoint with a one-word input and require actual audio bytes.
+    const res = await fetch(`${baseUrl}/api/v1/audio/speech`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ model, input: "hi", response_format: "mp3" }),
+      signal: AbortSignal.timeout(30000),
+    });
+    const latencyMs = Date.now() - start;
+    const contentType = res.headers?.get?.("content-type") || "";
+    if (!res.ok) {
+      const rawText = await res.text().catch(() => "");
+      let parsed = null;
+      try { parsed = rawText ? JSON.parse(rawText) : null; } catch {}
+      const detail = parsed?.error?.message || parsed?.msg || parsed?.message || parsed?.error || rawText;
+      return { ok: false, latencyMs, error: `HTTP ${res.status}${detail ? `: ${String(detail).slice(0, 240)}` : ""}`, status: res.status };
+    }
+    const bytes = await res.arrayBuffer().catch(() => null);
+    const size = bytes ? bytes.byteLength : 0;
+    if (!size || (contentType && !/audio|octet-stream/i.test(contentType))) {
+      return { ok: false, latencyMs, status: res.status, error: "Provider returned no audio data for this model" };
     }
     return { ok: true, latencyMs, error: null, status: res.status };
   }

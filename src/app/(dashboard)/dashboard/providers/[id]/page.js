@@ -1739,6 +1739,7 @@ export default function ProviderDetailPage() {
     // (fetch melempar) ikut terhitung gagal, sama seperti data.ok=false.
     let succeeded = 0;
     let failed = 0;
+    let inconclusive = 0;
     const worker = async () => {
       while (index < targets.length) {
         const modelId = targets[index];
@@ -1755,9 +1756,12 @@ export default function ProviderDetailPage() {
           });
           const data = await res.json().catch(() => ({}));
           if (data.ok === true) succeeded += 1;
+          else if (data.inconclusive) inconclusive += 1;
           else failed += 1;
           recordModelTestResult(modelId, data.inconclusive ? "busy" : data.ok ? "ok" : "error", false);
-          setPersistedModelTests((prev) => ({
+          // Inconclusive (sibuk/timeout) tidak menimpa vonis tersimpan:
+          // model sehat yang lambat tidak boleh tercatat gagal.
+          if (!data.inconclusive) setPersistedModelTests((prev) => ({
             ...prev,
             [`${providerStorageAlias}/${modelId}`]: {
               ok: data.ok === true,
@@ -1770,6 +1774,7 @@ export default function ProviderDetailPage() {
           if (
             modelSyncSettings.autoHideFailed === true &&
             !data.ok &&
+            !data.inconclusive &&
             !transientStatuses.has(Number(data.status))
           ) {
             // Gagal menyembunyikan model tidak mengubah hasil ujinya.
@@ -1807,6 +1812,7 @@ export default function ProviderDetailPage() {
         const summary = testAllSummary({
           succeeded,
           failed,
+          inconclusive,
           total: targets.length,
           partial: !completed,
         });

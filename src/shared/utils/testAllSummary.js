@@ -71,29 +71,34 @@ export function testAllSummaryMessages(t, tally) {
  * `partial` otomatis true bila yang teruji (berhasil+gagal) < total,
  * walau pemanggil tidak menandainya (mis. batch terputus di tengah).
  */
-export function testAllSummary({ succeeded = 0, failed = 0, total = 0, partial = false } = {}) {
+export function testAllSummary({ succeeded = 0, failed = 0, inconclusive = 0, total = 0, partial = false } = {}) {
   const ok = count(succeeded);
   const error = count(failed);
-  const tested = ok + error;
+  // Sibuk/timeout/rate-limit: teruji tapi belum dapat dinilai — bukan gagal,
+  // bukan pula belum teruji. Tanpa bucket ini batch free-tier yang lambat
+  // terbaca "0 dari N berfungsi" padahal providernya hidup.
+  const unknown = count(inconclusive);
+  const tested = ok + error + unknown;
   const target = Math.max(count(total), tested);
   const untested = target - tested;
   const isPartial = partial === true || untested > 0;
+  const unknownText = unknown > 0 ? `, ${unknown} belum dapat dinilai (sibuk/timeout)` : "";
 
   const message = isPartial
-    ? `Uji berhenti sebelum selesai: ${tested} dari ${target} model teruji — ${ok} berhasil, ${error} gagal, ${untested} belum teruji`
-    : `${ok} dari ${target} model berfungsi — ${ok} berhasil, ${error} gagal`;
+    ? `Uji berhenti sebelum selesai: ${tested} dari ${target} model teruji — ${ok} berhasil, ${error} gagal${unknownText}, ${untested} belum teruji`
+    : `${ok} dari ${target} model berfungsi — ${ok} berhasil, ${error} gagal${unknownText}`;
 
   let kind;
   if (isPartial) {
     // Belum tuntas tidak pernah "success"; semua yang teruji gagal = error.
-    kind = tested > 0 && ok === 0 ? "error" : "warning";
-  } else if (error === 0) {
+    kind = error > 0 && ok === 0 && unknown === 0 ? "error" : "warning";
+  } else if (error === 0 && unknown === 0) {
     kind = "success";
-  } else if (ok === 0) {
+  } else if (ok === 0 && unknown === 0) {
     kind = "error";
   } else {
     kind = "warning";
   }
 
-  return { kind, message, tested, untested, partial: isPartial };
+  return { kind, message, tested, untested, inconclusive: unknown, partial: isPartial };
 }
