@@ -43,11 +43,12 @@ export const NETLIFY_RELAY_FUNCTION_CODE = `exports.handler = async (event) => {
     };
   }
 
+const __secret="__RELAY_SECRET__"; if(__secret && !__secret.startsWith("__") && headers["x-relay-secret"]!==__secret) return {statusCode:401,headers:{"content-type":"application/json"},body:JSON.stringify({error:"Unauthorized relay"})}; try{const __h=new URL(target).hostname.toLowerCase(); if(__h==="localhost"||__h.endsWith(".local")||/^(127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|0\.)/.test(__h)) return {statusCode:403,headers:{"content-type":"application/json"},body:JSON.stringify({error:"Private target blocked"})};}catch{return {statusCode:400,headers:{"content-type":"application/json"},body:JSON.stringify({error:"Invalid target"})};}
   const targetUrl = target.replace(/\\/$/, "") + relayPath;
   const forwardHeaders = { ...event.headers };
   for (const k of Object.keys(forwardHeaders)) {
     const lower = k.toLowerCase();
-    if (lower === "x-relay-target" || lower === "x-relay-path" || lower === "host") {
+    if (lower === "x-relay-target" || lower === "x-relay-path" || lower === "x-relay-secret" || lower === "host") {
       delete forwardHeaders[k];
     }
   }
@@ -173,8 +174,8 @@ export function buildStoredZip(files) {
 }
 
 // Zipped single-file bundle Netlify expects for `runtime=js` function uploads.
-export function buildRelayFunctionZip() {
-  const content = new TextEncoder().encode(NETLIFY_RELAY_FUNCTION_CODE);
+export function buildRelayFunctionZip(relaySecret="") {
+  const content = new TextEncoder().encode(NETLIFY_RELAY_FUNCTION_CODE.replaceAll("__RELAY_SECRET__", relaySecret));
   const zip = buildStoredZip([{ name: `${NETLIFY_FUNCTION_NAME}.js`, data: content }]);
   return { zip, sha256: sha256Hex(zip) };
 }

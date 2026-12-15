@@ -926,30 +926,42 @@ export class KiroExecutor extends BaseExecutor {
       const eventCountKey = KIRO_EVENT_TYPES.has(eventType) ? eventType : "other";
       eventCounts[eventCountKey] = (eventCounts[eventCountKey] || 0) + 1;
       if (eventType === "assistantResponseEvent" && typeof event.payload?.content === "string") {
-        let content = event.payload.content;
-        if (state.inThinking) {
-          const end = content.indexOf("</thinking>");
-          if (end < 0) content = "";
-          else {
-            state.inThinking = false;
-            content = content.slice(end + 11).replace(/^\n/u, "");
-          }
-        } else {
-          const start = content.indexOf("<thinking>");
-          if (start >= 0) {
-            const end = content.indexOf("</thinking>", start + 10);
-            if (end < 0) {
-              state.inThinking = true;
-              content = content.slice(0, start);
-            } else {
-              content = content.slice(0, start) + content.slice(end + 11).replace(/^\n/u, "");
+        // Legacy <thinking_mode> requests can return reasoning inline as
+        // <thinking>...</thinking> inside assistantResponseEvent instead of a
+        // reasoningContentEvent. Surface it as reasoning_content rather than
+        // stripping it — discarding it made reasoning_effort=high yield zero
+        // reasoning_content downstream.
+        let rest = event.payload.content;
+        let emitted = false;
+        while (rest) {
+          if (state.inThinking) {
+            const end = rest.indexOf("</thinking>");
+            const reasoning = end < 0 ? rest : rest.slice(0, end);
+            if (reasoning) {
+              state.hasReasoning = true;
+              state.totalContentLength += reasoning.length;
+              emitDelta(controller, { reasoning_content: reasoning });
+              emitted = true;
             }
+            if (end < 0) break;
+            state.inThinking = false;
+            rest = rest.slice(end + 11).replace(/^\n/u, "");
+          } else {
+            const start = rest.indexOf("<thinking>");
+            const content = start < 0 ? rest : rest.slice(0, start);
+            if (content) {
+              state.hasText = true;
+              state.totalContentLength += content.length;
+              emitDelta(controller, { content });
+              emitted = true;
+            }
+            if (start < 0) break;
+            state.inThinking = true;
+            rest = rest.slice(start + 10).replace(/^\n/u, "");
           }
         }
-        if (content || !state.hasReasoning) {
-          state.hasText ||= content.length > 0;
-          state.totalContentLength += content.length;
-          emitDelta(controller, { content });
+        if (!emitted && !state.hasReasoning) {
+          emitDelta(controller, { content: "" });
         }
       } else if (eventType === "reasoningContentEvent") {
         const value = event.payload?.reasoningContentEvent || event.payload || {};

@@ -38,7 +38,7 @@ function buildTargetUrl(base, path, search) {
 function forwardedHeaders(request, target) {
   const headers = new Headers(request.headers);
   for (const header of headers.keys()) {
-    if (HOP_BY_HOP_HEADERS.has(header.toLowerCase())) headers.delete(header);
+    const h=header.toLowerCase(); if (HOP_BY_HOP_HEADERS.has(h) || h.startsWith("x-9r-") || h==="cookie" || h==="authorization") headers.delete(header);
   }
   headers.delete("host");
   // Never leak viewer credentials to a non-loopback Headroom host

@@ -116,12 +116,17 @@ export function buildKiroCreateResponseBody({ body, credentials, model }) {
   const f = body?.additionalModelRequestFields;
   if (f && typeof f === "object") {
     const str = (v) => (typeof v === "string" && v ? v : undefined);
-    const type = str(f.thinking?.type);
     const effort = str(f.output_config?.effort) ?? str(f.reasoning?.effort);
-    const summary = str(f.thinking?.display);
-    if (type || effort || summary) {
+    // Responses reasoning.summary only accepts auto|concise|detailed; the
+    // Anthropic display value "summarized" (and thinking.type "adaptive")
+    // are not valid here and made upstream drop the reasoning config,
+    // yielding zero reasoning deltas. Map summarized -> detailed.
+    const display = str(f.thinking?.display);
+    const summary = display === "summarized" ? "auto"
+      : ["auto", "concise", "detailed"].includes(display) ? display
+      : effort ? "auto" : undefined;
+    if (effort || summary) {
       reasoning = {
-        ...(type ? { type } : {}),
         ...(effort ? { effort } : {}),
         ...(summary ? { summary } : {})
       };
@@ -236,7 +241,7 @@ export function transformCreateResponseStreamToSSE(responseStream, model) {
 
         // 2. Reasoning / thinking delta
         else if (
-          (type === "response.reasoning_text.delta" || type === "response.reasoning.delta") &&
+          (type === "response.reasoning_text.delta" || type === "response.reasoning_summary_text.delta" || type === "response.reasoning.delta") &&
           typeof event.delta === "string"
         ) {
           controller.enqueue(

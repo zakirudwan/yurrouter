@@ -312,6 +312,14 @@ export async function proxy(request) {
   // tidak peka huruf besar), jadi tanpa ini kapitalisasi = bypass auth.
   // Pathname asli tidak diubah — hanya salinan untuk pengecekan.
   const pathname = String(request.nextUrl.pathname || "").toLowerCase();
+  // CSRF: mutasi cookie-auth wajib same-origin. Origin beda host / Sec-Fetch-Site
+  // cross-site ditolak; jalur LLM API-key publik dikecualikan (CORS sendiri).
+  if (["POST","PUT","PATCH","DELETE"].includes(request.method) && pathname.startsWith("/api/") && !isPublicLlmApi(pathname) && pathname!=="/api/auth/saml/acs") {
+    const sfs=request.headers.get("sec-fetch-site");
+    if (sfs==="cross-site") return jsonWithVary({error:"CSRF: cross-site ditolak"},403);
+    const origin=request.headers.get("origin");
+    if (origin) { try { const oh=new URL(origin).host.toLowerCase(); const hh=(request.headers.get("host")||"").toLowerCase(); if (hh && oh!==hh) return jsonWithVary({error:"CSRF: Origin tidak sama"},403); } catch { return jsonWithVary({error:"CSRF: Origin tidak valid"},403); } }
+  }
 
   // Fase 10 — mode publik: request dari reverse proxy publik yang bukan
   // jalur API publik → 404 (dashboard tidak ada di jalur ini).
@@ -334,6 +342,10 @@ export async function proxy(request) {
   }
 
   if (isPublicLlmApi(pathname)) {
+    const cl = Number(request.headers.get("content-length") || 0);
+    const cap = /(chat|completions|responses|embeddings|search)/.test(pathname) ? 32*1024*1024 : 128*1024*1024;
+    if (Number.isFinite(cl) && cl > cap) return jsonWithVary({ error: "Payload too large" }, 413);
+    if (!cl && /chunked/i.test(request.headers.get("transfer-encoding")||"") && cap<128*1024*1024) return jsonWithVary({ error: "Content-Length required" }, 411);
     if (request.method === "OPTIONS") {
       return new NextResponse(null, { status: 204, headers: {
         ...VARY_ORIGIN_HEADERS,

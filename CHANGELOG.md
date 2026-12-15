@@ -1,3 +1,9 @@
+# v1.13.1 (2026-12-15)
+
+- Fix batch audit keamanan (lesson 429): tunnel via-proxy dari Host non-loopback/cf-connecting-ip, Devin CLI default summarizer+ask (bypass hanya CLI_DEVIN_ALLOW_FULL_AGENT=1, env secret distrip), headroom strip x-9r-*/cookie/authorization, relay deploy secret per-deploy + blokir target privat, SSRF guard PUT providers + proxy-pools remote, CSRF Origin/Sec-Fetch-Site mutasi, cap body per-route 32MB chat, guardrails outbound enforce tolak stream, search baseUrl klien tidak menerima kredensial provider, getJob anti-traversal, atribusi quota x-goog-api-key/?key=.
+
+- Fix Kiro reasoning kosong: reasoning inline `<thinking>...</thinking>` dari jalur legacy thinking_mode kini diteruskan sebagai `reasoning_content` (sebelumnya dibuang executor, jadi `reasoning_effort: high` menghasilkan 0 reasoning_content). Jalur CreateResponse (/v1/responses) tidak lagi mengirim `reasoning.type: adaptive`/`summary: summarized` yang tidak valid di Responses API — dipetakan ke `summary: auto` agar upstream tidak membuang konfigurasi reasoning.
+
 # v1.13.0 (2026-12-14)
 
 - OmniRoute W22: 6 provider OpenAI-compatible baru registry-only berbayar BYOK (PipeLLM, Genesis/MatrixOrigin, JieKou AI, TokenFactory, TokenPlus, TokenFlux; hasFree false, notice Bahasa Indonesia soal credits/CNY/verifikasi identitas/larangan resale).

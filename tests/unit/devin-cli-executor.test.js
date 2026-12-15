@@ -205,9 +205,9 @@ describe("DevinCliExecutor ACP session/new", () => {
     expect(acc).toContain("[DONE]");
   });
 
-  it("spawns the default agent (with built-in tools) by default", async () => {
+  it("spawns summarizer (no tools) by default", async () => {
     const { child } = await runExecute();
-    expect(child.args).toEqual(["acp"]);
+    expect(child.args).toEqual(["acp", "--agent-type", "summarizer"]);
   });
 
   it("seeds MCP with tool_result from prior client round-trip", async () => {
@@ -353,9 +353,13 @@ describe("DevinCliExecutor ACP session/new", () => {
     }
   });
 
-  it("sets DEVIN_PERMISSION_MODE=bypass so tool calls don't hang on permission prompts", async () => {
+  it("defaults to summarizer+ask, bypass only with explicit opt-in", async () => {
     const { child } = await runExecute();
-    expect(child.opts.env.DEVIN_PERMISSION_MODE).toBe("bypass");
+    expect(child.opts.env.DEVIN_PERMISSION_MODE).toBe("ask");
+    expect(child.args).toEqual(["acp", "--agent-type", "summarizer"]);
+    process.env.CLI_DEVIN_ALLOW_FULL_AGENT = "1";
+    try { const r = await runExecute(); expect(r.child.opts.env.DEVIN_PERMISSION_MODE).toBe("bypass"); }
+    finally { delete process.env.CLI_DEVIN_ALLOW_FULL_AGENT; }
   });
 
   it("does not inject WINDSURF_API_KEY — devin-cli uses stored CLI creds (devin auth login)", async () => {

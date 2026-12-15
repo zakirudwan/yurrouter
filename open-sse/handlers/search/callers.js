@@ -76,8 +76,16 @@ export function getProviderSetting(params, key) {
  * @returns {string}
  */
 export function resolveBaseUrl(config, params) {
-  const override = getProviderSetting(params, "baseUrl");
+  const clientOverride = typeof params.providerOptions?.baseUrl === "string" ? params.providerOptions.baseUrl.trim() : "";
+  const adminOverride = typeof params.providerSpecificData?.baseUrl === "string" ? params.providerSpecificData.baseUrl.trim() : "";
+  const override = clientOverride || adminOverride;
   if (override) {
+    // Stored provider credentials must never go to a client-chosen host.
+    // Client override only same-origin as configured base, or when no token.
+    if (clientOverride && params.token) {
+      let same=false; try{same=new URL(clientOverride).origin===new URL(adminOverride||config.baseUrl).origin}catch{}
+      if(!same) throw new Error("baseUrl override ditolak: kredensial provider tidak dikirim ke host pilihan klien");
+    }
     // SSRF guard: client-supplied base URLs must be public http(s) only.
     let parsed;
     try {

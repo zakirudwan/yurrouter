@@ -8,11 +8,13 @@ async function testVercelRelay(relayUrl, timeoutMs = 10000) {
   const startedAt = Date.now();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await undiciFetch(relayUrl, {
+    let endpoint=relayUrl, secret=""; try{const u=new URL(relayUrl); secret=u.searchParams.get("relay_secret")||""; u.searchParams.delete("relay_secret"); endpoint=u.toString();}catch{}
+    const res = await undiciFetch(endpoint, {
       method: "GET",
       headers: {
         "x-relay-target": "https://httpbin.org",
         "x-relay-path": "/get",
+        ...(secret?{"x-relay-secret":secret}:{}),
       },
       signal: controller.signal,
     });

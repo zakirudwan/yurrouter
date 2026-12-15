@@ -1,4 +1,8 @@
 import { NextResponse } from "next/server";
+const maskPool=(pool)=>pool?{...pool,proxyUrl:String(pool.proxyUrl||"").replace(/relay_secret=[^&\s]+/,"relay_secret=***")}:pool;
+
+import { assertPublicUrlResolved } from "@/shared/utils/ssrfGuard.js";
+import { isLocalRequest } from "@/dashboardGuard";
 import {
   deleteProxyPool,
   getProviderConnections,
@@ -59,7 +63,7 @@ export async function GET(request, { params }) {
       return NextResponse.json({ error: "Proxy pool not found" }, { status: 404 });
     }
 
-    return NextResponse.json({ proxyPool });
+    return NextResponse.json({ proxyPool: maskPool(proxyPool) });
   } catch (error) {
     console.log("Error fetching proxy pool:", error);
     return NextResponse.json({ error: "Failed to fetch proxy pool" }, { status: 500 });
@@ -83,8 +87,10 @@ export async function PUT(request, { params }) {
       return NextResponse.json({ error: normalized.error }, { status: 400 });
     }
 
+    if (normalized.updates.proxyUrl?.includes("relay_secret=***")) normalized.updates.proxyUrl = existing.proxyUrl;
+    if (normalized.updates.proxyUrl && !isLocalRequest(request)) { try { await assertPublicUrlResolved(normalized.updates.proxyUrl); } catch(e){ return NextResponse.json({error:e.message},{status:400}); } }
     const updated = await updateProxyPool(id, normalized.updates);
-    return NextResponse.json({ proxyPool: updated });
+    return NextResponse.json({ proxyPool: maskPool(updated) });
   } catch (error) {
     console.log("Error updating proxy pool:", error);
     return NextResponse.json({ error: "Failed to update proxy pool" }, { status: 500 });

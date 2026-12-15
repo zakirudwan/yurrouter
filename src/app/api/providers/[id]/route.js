@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import { assertPublicUrlResolved } from "@/shared/utils/ssrfGuard.js";
+import { isLocalRequest } from "@/dashboardGuard";
 import {
   getProviderConnectionById,
   getProxyPoolById,
@@ -100,6 +102,10 @@ export async function PUT(request, { params }) {
       return NextResponse.json({ error: "Connection not found" }, { status: 404 });
     }
 
+    if (!isLocalRequest(request)) {
+      const urls=[providerSpecificData?.baseUrl, providerSpecificData?.url, providerSpecificData?.vercelRelayUrl, providerSpecificData?.connectionProxyUrl, providerSpecificData?.azureEndpoint, providerSpecificData?.kimchiEndpoint, body?.connectionProxyUrl].filter(u=>typeof u==="string"&&u.trim());
+      for (const u of urls) { try { await assertPublicUrlResolved(u.trim()); } catch(e){ return NextResponse.json({error:e.message},{status:400}); } }
+    }
     const proxyConfig = normalizeProxyConfig(body);
     if (proxyConfig.error) {
       return NextResponse.json({ error: proxyConfig.error }, { status: 400 });

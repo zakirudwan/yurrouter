@@ -57,11 +57,11 @@ http.createServer = (...args) => {
     const socketIp = req.socket && req.socket.remoteAddress ? req.socket.remoteAddress : "";
     const xff = req.headers["x-forwarded-for"];
     const xRealIp = req.headers["x-real-ip"];
-    const viaProxy = !!(xff || xRealIp);
+    const hostHdr=String(req.headers.host||"").toLowerCase(); const hostName=hostHdr.startsWith("[")?hostHdr.slice(1,hostHdr.indexOf("]")):hostHdr.split(":")[0]; const nonLoopbackHost=hostName && !["localhost","127.0.0.1","::1"].includes(hostName); const viaProxy = !!(xff || xRealIp || req.headers["cf-connecting-ip"] || req.headers["x-forwarded-host"] || (isLoopbackProxyCheck(socketIp) && nonLoopbackHost)); function isLoopbackProxyCheck(ip){return ip==="127.0.0.1"||ip==="::1"||ip==="::ffff:127.0.0.1";}
     const isLoopbackProxy = socketIp === "127.0.0.1" || socketIp === "::1" || socketIp === "::ffff:127.0.0.1";
     // Trust forwarding headers only when the TCP peer is a local reverse proxy.
     // Direct/public sockets remain keyed by the unspoofable peer address.
-    const proxyIp = xRealIp || (xff ? String(xff).split(",")[0].trim() : "");
+    const proxyIp = req.headers["cf-connecting-ip"] || xRealIp || (xff ? String(xff).split(",")[0].trim() : "");
     const ip = isLoopbackProxy && proxyIp ? proxyIp : socketIp;
     // Aset ber-hash di /_next/static/* tidak pernah berubah isinya untuk
     // URL yang sama, jadi boleh di-cache immutable setahun. Dipasang di
@@ -75,7 +75,7 @@ http.createServer = (...args) => {
       res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
     }
     delete req.headers["x-9r-real-ip"];
-    delete req.headers["x-forwarded-for"];
+    delete req.headers["x-forwarded-for"]; if(!isLoopbackProxy){for(const h of ["x-forwarded-host","x-forwarded-proto","x-real-ip","cf-connecting-ip","x-yur-public","forwarded"]) delete req.headers[h];}
     delete req.headers["x-9r-via-proxy"];
     delete req.headers["x-9r-peer-token"];
     req.headers["x-9r-real-ip"] = ip;

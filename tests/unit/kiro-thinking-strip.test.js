@@ -91,11 +91,15 @@ describe("KiroExecutor thinking tag stripping", () => {
     
     // Check that we got chat.completion.chunk outputs
     expect(output).toContain("chat.completion.chunk");
-    // Ensure the thinking parts are gone
+    // Inline thinking surfaces as reasoning_content, not discarded and
+    // not leaked into content (reasoning_effort=high used to yield zero).
     expect(output).not.toContain("<thinking>");
-    expect(output).not.toContain("Let me think...");
-    expect(output).not.toContain("still thinking...");
     expect(output).not.toContain("</thinking>");
+    const reasoningLines = output.split("\n").filter(line => line.startsWith("data: ") && !line.includes("[DONE]"));
+    const reasoning = reasoningLines.map(line => {
+      try { return JSON.parse(line.slice(6)).choices[0].delta.reasoning_content || ""; } catch { return ""; }
+    }).join("");
+    expect(reasoning).toBe("Let me think...still thinking...");
     
     // Check that the normal content is preserved
     // Parse the data chunks

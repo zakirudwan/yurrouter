@@ -345,7 +345,10 @@ export function listJobs(limit = 50) {
 }
 
 export function getJob(jobId) {
-  const dir = path.join(jobsDir(), jobId);
+  if (!/^[A-Za-z0-9_-]+$/.test(String(jobId||""))) return null;
+  const base = path.resolve(jobsDir());
+  const dir = path.resolve(base, String(jobId));
+  if (!dir.startsWith(base + path.sep)) return null;
   const manifestPath = path.join(dir, "manifest.json");
   if (!fs.existsSync(manifestPath)) return null;
   const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));

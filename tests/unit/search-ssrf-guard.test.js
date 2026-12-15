@@ -47,3 +47,12 @@ describe("resolveBaseUrl SSRF guard", () => {
     }
   });
 });
+
+describe("credential leak guard", () => {
+  it("rejects client baseUrl override when token present", () => {
+    expect(() => resolveBaseUrl(CONFIG, { token: "secret", providerOptions: { baseUrl: "https://evil.example.com" } })).toThrow();
+  });
+  it("allows same-origin override with token", () => {
+    expect(resolveBaseUrl(CONFIG, { token: "secret", providerOptions: { baseUrl: "https://searxng.example.com/custom" } })).toBe("https://searxng.example.com/custom");
+  });
+});

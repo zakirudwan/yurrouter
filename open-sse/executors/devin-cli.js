@@ -400,12 +400,12 @@ export class DevinCliExecutor extends BaseExecutor {
         // (~/.local/share/devin/credentials.toml from `devin auth login`). Do NOT
         // inject WINDSURF_API_KEY: this provider is noAuth, and a bogus/leaked key
         // overrides stored creds and makes devin return -32000 "invalid api key".
-        const env = { ...process.env };
+        const env = { ...process.env }; for (const k of Object.keys(env)) if (/(YURROUTER_|API_KEY|SECRET|TOKEN|PASSWORD|PRIVATE_KEY|CREDENTIAL|DATABASE_URL|AWS_|GCP_|AZURE_)/i.test(k) && !/DEVIN|WINDSURF/.test(k)) delete env[k];
         // Auto-approve tool execution so the agent doesn't block waiting for a
         // session/request_permission response we never send (default mode would
         // hang the stream on the first shell/exec tool call). Override via env.
         // WARNING: bypass lets the agent run shell/modify FS unattended — local only.
-        env.DEVIN_PERMISSION_MODE = process.env.DEVIN_PERMISSION_MODE || "bypass";
+        env.DEVIN_PERMISSION_MODE = process.env.CLI_DEVIN_ALLOW_FULL_AGENT==="1" ? (process.env.DEVIN_PERMISSION_MODE || "bypass") : (process.env.DEVIN_PERMISSION_MODE && process.env.DEVIN_PERMISSION_MODE!=="bypass" ? process.env.DEVIN_PERMISSION_MODE : "ask");
         if (mcpConfigDir) env.XDG_CONFIG_HOME = mcpConfigDir;
 
         // Agent type: default (omitted) = full agent with built-in tools
@@ -413,7 +413,7 @@ export class DevinCliExecutor extends BaseExecutor {
         // `summarizer` (no tools, text-only) via CLI_DEVIN_AGENT_TYPE for a safer,
         // tool-less mode. WARNING: the default agent can run shell commands and
         // modify the filesystem on the host running yurrouter — only expose locally.
-        const agentType = process.env.CLI_DEVIN_AGENT_TYPE?.trim();
+        const agentType = process.env.CLI_DEVIN_ALLOW_FULL_AGENT==="1" ? (process.env.CLI_DEVIN_AGENT_TYPE?.trim() || "") : "summarizer";
         const acpArgs = ["acp"];
         if (agentType) acpArgs.push("--agent-type", agentType);
 

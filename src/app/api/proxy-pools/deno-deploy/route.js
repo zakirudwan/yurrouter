@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { NextResponse } from "next/server";
 import { createProxyPool } from "@/models";
 
@@ -14,10 +15,11 @@ const DENO_RELAY_CODE = `Deno.serve(async (request) => {
     });
   }
 
+const __secret="__RELAY_SECRET__"; const __given=request.headers.get("x-relay-secret")||""; if(__secret && !__secret.startsWith("__") && __given!==__secret) return new Response(JSON.stringify({error:"Unauthorized relay"}),{status:401,headers:{"content-type":"application/json"}}); try{const __h=new URL(target).hostname.toLowerCase(); if(__h==="localhost"||__h.endsWith(".local")||/^(127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|0\.|::1|fc|fd|fe80)/.test(__h)) return new Response(JSON.stringify({error:"Private target blocked"}),{status:403,headers:{"content-type":"application/json"}});}catch{return new Response(JSON.stringify({error:"Invalid target"}),{status:400,headers:{"content-type":"application/json"}});}
   const targetUrl = target.replace(/\\/$/, "") + relayPath;
   const newHeaders = new Headers(request.headers);
   newHeaders.delete("x-relay-target");
-  newHeaders.delete("x-relay-path");
+  newHeaders.delete("x-relay-path"); newHeaders.delete("x-relay-secret");
   newHeaders.delete("host");
 
   const init = {
@@ -46,7 +48,7 @@ const DENO_RELAY_CODE = `Deno.serve(async (request) => {
 
 export async function POST(request) {
   try {
-    const body = await request.json();
+    const body = await request.json(); const relaySecret = randomBytes(24).toString("hex");
     const denoToken = body.denoToken?.trim();
     const orgDomain = body.orgDomain?.trim();
     const projectName = body.projectName?.trim() || `relay-${Date.now().toString(36)}`;
@@ -103,7 +105,7 @@ export async function POST(request) {
         assets: {
           "main.ts": {
             kind: "file",
-            content: DENO_RELAY_CODE,
+            content: DENO_RELAY_CODE.replaceAll("__RELAY_SECRET__", relaySecret),
             encoding: "utf-8",
           },
         },
@@ -160,14 +162,14 @@ export async function POST(request) {
 
     const proxyPool = await createProxyPool({
       name: projectName,
-      proxyUrl: deployUrl,
+      proxyUrl: `${deployUrl}?relay_secret=${relaySecret}`,
       type: "deno",
       noProxy: "",
       isActive: true,
       strictProxy: false,
     });
 
-    return NextResponse.json({ proxyPool, deployUrl }, { status: 201 });
+    return NextResponse.json({ proxyPool: {...proxyPool, proxyUrl: String(proxyPool.proxyUrl||"").replace(/relay_secret=[^&\s]+/,"relay_secret=***")}, deployUrl }, { status: 201 });
   } catch (error) {
     console.log("Error deploying Deno Deploy relay:", error);
     return NextResponse.json({ error: error.message || "Deploy failed" }, { status: 500 });

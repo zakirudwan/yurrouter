@@ -122,7 +122,7 @@ describe("netlifyRelay helpers", () => {
     expect(content.length).toBe(size);
     // CRC32 in header matches recomputation over the stored content.
     expect(view.getUint32(14, true)).toBe(net.crc32(content));
-    expect(Buffer.from(content).toString("utf8")).toBe(net.NETLIFY_RELAY_FUNCTION_CODE);
+    expect(Buffer.from(content).toString("utf8")).toBe(net.NETLIFY_RELAY_FUNCTION_CODE.replaceAll("__RELAY_SECRET__",""));
   });
 
   it("pollDeployReady resolves on ready and throws on error/timeout", async () => {
@@ -161,7 +161,7 @@ describe("POST /api/proxy-pools/netlify-deploy", () => {
   });
 
   it("runs the digest-deploy flow and creates a netlify pool", async () => {
-    const { sha256: fnSha } = net.buildRelayFunctionZip();
+    let fnSha2="";
     const { sha1: idxSha } = net.buildIndexFile();
     const seen = [];
 
@@ -174,8 +174,8 @@ describe("POST /api/proxy-pools/netlify-deploy", () => {
       if (url === "https://api.netlify.com/api/v1/sites/site_1/deploys") {
         const body = JSON.parse(init.body);
         expect(body.files).toEqual({ "/index.html": idxSha });
-        expect(body.functions).toEqual({ relay: fnSha });
-        return { ok: true, status: 200, json: async () => ({ id: "deploy_1", required: [idxSha], required_functions: [fnSha] }) };
+        expect(body.functions.relay).toMatch(/^[0-9a-f]{64}$/); fnSha2=body.functions.relay;
+        return { ok: true, status: 200, json: async () => ({ id: "deploy_1", required: [idxSha], required_functions: [fnSha2] }) };
       }
       if (url.includes("/files/index.html")) return { ok: true, status: 200, json: async () => ({}) };
       if (url.includes("/functions/relay?runtime=js")) return { ok: true, status: 200, json: async () => ({}) };
@@ -191,7 +191,7 @@ describe("POST /api/proxy-pools/netlify-deploy", () => {
     expect(data.deployUrl).toBe("https://relay-x.netlify.app/.netlify/functions/relay");
     expect(createProxyPool).toHaveBeenCalledWith(expect.objectContaining({
       name: "netlify-relay",
-      proxyUrl: "https://relay-x.netlify.app/.netlify/functions/relay",
+      proxyUrl: expect.stringMatching(/^https:\/\/relay-x\.netlify\.app\/\.netlify\/functions\/relay\?relay_secret=[0-9a-f]{48}$/),
       type: "netlify",
     }));
     expect(seen.map((s) => `${s.method || "GET"} ${s.url}`)).toEqual([
@@ -235,8 +235,7 @@ describe("netlify pool proxy resolution", () => {
   it("routes a netlify pool through the relay branch", async () => {
     getProxyPoolById.mockResolvedValue({
       id: "n1", isActive: true,
-      proxyUrl: "https://relay-x.netlify.app/.netlify/functions/relay",
-      type: "netlify", strictProxy: false,
+      proxyUrl: "https://relay-x.netlify.app/.netlify/functions/relay",      type: "netlify", strictProxy: false,
     });
     const cfg = await resolveConnectionProxyConfig({ proxyPoolId: "n1" });
     expect(cfg.source).toBe("netlify");

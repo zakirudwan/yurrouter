@@ -396,6 +396,12 @@ export function createChatPipeline(opts = {}) {
       } catch { /* fail-open */ }
     }
 
+    // Guardrails outbound tidak bisa divalidasi pada stream tanpa buffering:
+    // enforce = fail-closed, shadow = event terlihat.
+    if (config.guardrails.active && config.guardrails.outboundSchema && isStream) {
+      if (config.guardrails.mode === "enforce") ctx.blocked = { status: 400, source: "guardrails", error: "Guardrails outbound enforce membutuhkan non-streaming (stream:true ditolak)" };
+      else emit({ type: "guardrails.outbound.skipped-stream", mode: config.guardrails.mode });
+    }
     // 2) Cache lookup — hanya non-stream + request cacheable.
     if (config.cache.active && !config.persona.active && !isStream) {
       try {

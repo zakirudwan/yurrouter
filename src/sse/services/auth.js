@@ -499,11 +499,10 @@ export function extractApiKey(request) {
 
   // Check Anthropic x-api-key header
   const xApiKey = request.headers.get("x-api-key");
-  if (xApiKey) {
-    return xApiKey;
-  }
-
-  return null;
+  if (xApiKey) return xApiKey;
+  const goog = request.headers.get("x-goog-api-key");
+  if (goog) return goog;
+  try { return new URL(request.url).searchParams.get("key") || null; } catch { return null; }
 }
 
 /**

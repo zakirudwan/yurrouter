@@ -1,4 +1,8 @@
 import { NextResponse } from "next/server";
+const maskPool=(pool)=>pool?{...pool,proxyUrl:String(pool.proxyUrl||"").replace(/relay_secret=[^&\s]+/,"relay_secret=***")}:pool;
+
+import { assertPublicUrlResolved } from "@/shared/utils/ssrfGuard.js";
+import { isLocalRequest } from "@/dashboardGuard";
 import { createProxyPool, getProviderConnections, getProxyPools } from "@/models";
 
 function toBoolean(value) {
@@ -56,7 +60,7 @@ export async function GET(request) {
     const proxyPools = await getProxyPools(filter);
 
     if (!includeUsage) {
-      return NextResponse.json({ proxyPools });
+      return NextResponse.json({ proxyPools: proxyPools.map(maskPool) });
     }
 
     const connections = await getProviderConnections();
@@ -67,7 +71,7 @@ export async function GET(request) {
       boundConnectionCount: usageMap.get(pool.id) || 0,
     }));
 
-    return NextResponse.json({ proxyPools: enrichedProxyPools });
+    return NextResponse.json({ proxyPools: enrichedProxyPools.map(maskPool) });
   } catch (error) {
     console.log("Error fetching proxy pools:", error);
     return NextResponse.json({ error: "Failed to fetch proxy pools" }, { status: 500 });
@@ -84,8 +88,9 @@ export async function POST(request) {
       return NextResponse.json({ error: normalized.error }, { status: 400 });
     }
 
+    if (!isLocalRequest(request)) { try { await assertPublicUrlResolved(normalized.proxyUrl); } catch(e){ return NextResponse.json({error:e.message},{status:400}); } }
     const proxyPool = await createProxyPool(normalized);
-    return NextResponse.json({ proxyPool }, { status: 201 });
+    return NextResponse.json({ proxyPool: maskPool(proxyPool) }, { status: 201 });
   } catch (error) {
     console.log("Error creating proxy pool:", error);
     return NextResponse.json({ error: "Failed to create proxy pool" }, { status: 500 });

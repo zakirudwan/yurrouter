@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { NextResponse } from "next/server";
 import { createProxyPool } from "@/models";
 import {
@@ -26,7 +27,7 @@ async function readError(res, fallback) {
 // POST /api/proxy-pools/netlify-deploy
 export async function POST(request) {
   try {
-    const body = await request.json();
+    const body = await request.json(); const relaySecret=randomBytes(24).toString("hex");
     const netlifyToken = body.netlifyToken?.trim?.() ?? body.netlifyToken;
     const siteName = sanitizeSiteName(body.projectName ?? body.siteName);
 
@@ -64,7 +65,7 @@ export async function POST(request) {
     }
 
     // 2. Digest deploy: index.html (SHA1) + relay function bundle (SHA256).
-    const { zip, sha256 } = buildRelayFunctionZip();
+    const { zip, sha256 } = buildRelayFunctionZip(relaySecret);
     const { content: indexContent, sha1 } = buildIndexFile();
 
     const deployRes = await fetch(`${NETLIFY_API}/sites/${siteId}/deploys`, {
@@ -131,14 +132,14 @@ export async function POST(request) {
     // Create proxy pool entry with type netlify
     const proxyPool = await createProxyPool({
       name: siteName,
-      proxyUrl: relayUrl,
+      proxyUrl: `${relayUrl}?relay_secret=${relaySecret}`,
       type: "netlify",
       noProxy: "",
       isActive: true,
       strictProxy: false,
     });
 
-    return NextResponse.json({ proxyPool, deployUrl: relayUrl }, { status: 201 });
+    return NextResponse.json({ proxyPool: {...proxyPool, proxyUrl: String(proxyPool.proxyUrl||"").replace(/relay_secret=[^&\s]+/,"relay_secret=***")}, deployUrl: relayUrl }, { status: 201 });
   } catch (error) {
     console.log("Error deploying Netlify relay:", error);
     return NextResponse.json({ error: error.message || "Deploy failed" }, { status: 500 });

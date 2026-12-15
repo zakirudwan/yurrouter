@@ -514,8 +514,10 @@ export async function proxyAwareFetch(url, options = {}, proxyOptions = null) {
     const baseHeaders = options.headers instanceof Headers
       ? Object.fromEntries(options.headers.entries())
       : { ...(options.headers || {}) };
+    let relaySecret=""; let relayEndpoint=vercelRelayUrl; try{const ru=new URL(vercelRelayUrl); relaySecret=ru.searchParams.get("relay_secret")||""; ru.searchParams.delete("relay_secret"); relayEndpoint=ru.toString();}catch{}
     const relayHeaders = {
       ...baseHeaders,
+      ...(relaySecret?{"x-relay-secret":relaySecret}:{}),
       "x-relay-target": `${parsed.protocol}//${parsed.host}`,
       "x-relay-path": `${parsed.pathname}${parsed.search}`,
     };
@@ -526,7 +528,7 @@ export async function proxyAwareFetch(url, options = {}, proxyOptions = null) {
     // NO_PROXY entry) instead of following this module's own resolution.
     const dispatcher = options.dispatcher
       ?? await getDispatcher(normalizeProxyUrl(getEnvProxyUrl(vercelRelayUrl)));
-    return await rawFetch(vercelRelayUrl, { ...options, headers: relayHeaders, dispatcher });
+    return await rawFetch(relayEndpoint, { ...options, headers: relayHeaders, dispatcher });
   }
 
   const connectionProxyUrl = resolveConnectionProxyUrl(targetUrl, proxyOptions);

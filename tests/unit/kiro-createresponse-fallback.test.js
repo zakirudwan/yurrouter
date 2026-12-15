@@ -134,10 +134,11 @@ describe("Kiro CreateResponse (/v1/responses) adapter", () => {
       "kiro:agent_mode": "vibe",
       "kiro:conversation_id": "conv-uuid-123"
     });
+    // Responses reasoning has no type:"adaptive"; summary must be a valid
+    // Responses value (summarized -> auto) or upstream drops reasoning.
     expect(crBody.reasoning).toEqual({
-      type: "adaptive",
       effort: "high",
-      summary: "summarized"
+      summary: "auto"
     });
 
     // Check turns
