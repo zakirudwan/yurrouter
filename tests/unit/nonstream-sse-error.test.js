@@ -102,6 +102,30 @@ describe("non-streaming SSE errors", () => {
     expect(saveRequestUsage).toHaveBeenCalledOnce();
   });
 
+  it.each([
+    [{ error: { message: "late commit failed", status: 503 } }, 503, "late commit failed"],
+    [{ error: { message: "quota exceeded" } }, 502, "quota exceeded"],
+    [{ error: "plain string error" }, 502, "plain string error"],
+  ])("rejects an error object in an HTTP 200 JSON body %j", async (body, status, message) => {
+    const ctx = context(JSON.stringify(body), FORMATS.OPENAI, "application/json");
+    const result = await handleNonStreamingResponse(ctx);
+
+    expectFailed(ctx, result, status);
+    expect((await result.response.json()).error.message).toBe(message);
+  });
+
+  it("keeps a JSON completion that carries error: null", async () => {
+    const ctx = context(JSON.stringify({
+      id: "chatcmpl-test", error: null,
+      choices: [{ message: { role: "assistant", content: "hello" }, finish_reason: "stop" }],
+      usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+    }), FORMATS.OPENAI, "application/json");
+    const result = await handleNonStreamingResponse(ctx);
+
+    expect(result.success).toBe(true);
+    expect((await result.response.json()).choices[0].message.content).toBe("hello");
+  });
+
   it("retains the existing error for an unparseable SSE body", async () => {
     const ctx = context("data: [DONE]\n\n");
     const result = await handleNonStreamingResponse(ctx);

@@ -299,6 +299,26 @@ export async function handleNonStreamingResponse({ providerResponse, provider, m
   // provider opts in via transport.quirks.clineEnvelope.
   responseBody = unwrapClineEnvelope(responseBody, provider);
 
+  // Some upstreams (e.g. Inferway late-commit) return HTTP 200 with an
+  // "error" object in the JSON body instead of a completion. Without this
+  // check that error would flow through as an empty false success. Only
+  // fail when there is no usable completion content alongside the error.
+  const bodyError = responseBody?.error;
+  const hasCompletion = (Array.isArray(responseBody?.choices) && responseBody.choices.length > 0)
+    || (Array.isArray(responseBody?.content) && responseBody.content.length > 0)
+    || (Array.isArray(responseBody?.output) && responseBody.output.length > 0);
+  if (bodyError && !hasCompletion) {
+    const upstreamStatus = Number(bodyError?.status ?? bodyError?.statusCode);
+    const status = Number.isInteger(upstreamStatus) && upstreamStatus >= 400 && upstreamStatus <= 599
+      ? upstreamStatus
+      : HTTP_STATUS.BAD_GATEWAY;
+    const message = typeof bodyError === "string"
+      ? bodyError
+      : (bodyError?.message || "Upstream returned an error in a 200 response body");
+    appendLog({ status: `FAILED ${status}` });
+    return createErrorResult(status, message);
+  }
+
   reqLogger.logProviderResponse(providerResponse.status, providerResponse.statusText, providerResponse.headers, responseBody);
   if (onRequestSuccess) {
     Promise.resolve()
