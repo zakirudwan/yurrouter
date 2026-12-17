@@ -1,9 +1,11 @@
 //! YurRouter tahap 5 (rewrite Rust): lapisan DB SQLite + auth di Rust.
 //!
 //! Kontrak transisi (docs/rust-rewrite-plan.md):
-//! - **Node tetap satu-satunya penulis DB** sampai switch terbukti.
-//!   Crate ini membuka DB `SQLITE_OPEN_READ_ONLY` + `PRAGMA query_only`,
-//!   jadi dual-write mustahil secara konstruksi, bukan sekadar janji.
+//! - **Node tetap penulis DB utama.** Jalur baca membuka DB
+//!   `SQLITE_OPEN_READ_ONLY` + `PRAGMA query_only`. Satu-satunya
+//!   pengecualian: `combos_writer` (batch mutasi API Rust #1,
+//!   di belakang flag tulis terpisah default mati) menulis tabel
+//!   combos dalam transaksi WAL IMMEDIATE.
 //! - Schema/WAL-compatible dengan DB Node (`src/lib/db/schema.js`,
 //!   SCHEMA_VERSION 9, `journal_mode=WAL`), bukan byte-compatible:
 //!   kita membaca file yang sama, tidak menulis format sendiri.
@@ -26,6 +28,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod combos_writer;
 pub mod conn_crypto;
 
 use hmac::{Hmac, Mac};

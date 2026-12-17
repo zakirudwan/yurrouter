@@ -63,6 +63,9 @@ function startSidecar(env = process.env, spawnFn = spawn, root, options = {}) {
   // anak persis seperti sebelumnya, secret tidak ikut.
   if (env.YUR_API_RUST === "1") {
     childEnv.YUR_API_RUST = "1";
+    // Batch mutasi API Rust #1 (combos POST/PUT/DELETE): flag
+    // tulis terpisah, hanya diteruskan di atas YUR_API_RUST=1.
+    if (env.YUR_API_RUST_WRITE === "1") childEnv.YUR_API_RUST_WRITE = "1";
     for (const k of ["DATA_DIR", "JWT_SECRET", "YUR_DB_PATH"]) if (env[k]) childEnv[k] = env[k];
     // Batch API #3 (providers + dekripsi connCrypto read-only):
     // master secret env hanya ke anak saat flag nyala, tidak dilog.

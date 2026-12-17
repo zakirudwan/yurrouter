@@ -1,4 +1,4 @@
-// Golden differential batch API #1+#2+#3+#4+#5: sidecar Rust hidup
+// Golden differential batch API #1+#2+#3+#4+#5 + mutasi combos #1: sidecar Rust hidup
 // lawan referensi JS route (health/version/require-login/auth-status +
 // settings/combos/provider-nodes/proxy-pools berauth + guard +
 // providers dekripsi connCrypto + katalog registry catalog=1 +
@@ -362,7 +362,9 @@ let fallbackHits = 0;
 const mock = http.createServer((req, res) => {
   fallbackHits++;
   res.writeHead(200, { "content-type": "application/json" });
-  res.end(JSON.stringify({ fallback: true, url: req.url }));
+  res.end(JSON.stringify({ fallback: true, url: req.url,
+    cliToken: !!req.headers["x-9r-cli-token"],
+    public: req.headers["x-yur-public"] || null }));
 });
 await new Promise((r) => mock.listen(0, "127.0.0.1", r));
 const mockPort = mock.address().port;
@@ -373,7 +375,7 @@ async function startSidecar(env) {
   for (const k of Object.keys(clean)) {
     if (k.startsWith("YUR_FEATURE_") || k.startsWith("NEXT_PUBLIC_YUR_FEATURE_") ||
         ["YUR_PUBLIC_MODE", "ENABLE_REQUEST_LOGS", "ENABLE_TRANSLATOR", "HEADROOM_URL",
-         "YUR_API_RUST", "DATA_DIR", "JWT_SECRET", "YUR_DB_PATH", "YUR_VERSION", "YUR_MASTER_SECRET"].includes(k)) {
+         "YUR_API_RUST", "YUR_API_RUST_WRITE", "DATA_DIR", "JWT_SECRET", "YUR_DB_PATH", "YUR_VERSION", "YUR_MASTER_SECRET"].includes(k)) {
       delete clean[k];
     }
   }
@@ -892,6 +894,252 @@ try {
 } finally { shortMaster.child.kill(); }
 fs.renameSync(path.join(dataDir, "yur-master-secret.bak"),
   path.join(dataDir, "yur-master-secret"));
+
+
+const auth = { cookie: `auth_token=${TOKENS.plain}` };
+// ===== Batch mutasi #1: combos POST/PUT/DELETE + CSRF + writer WAL =====
+// Referensi JS hidup: normalizeStep/validateComboGraph/
+// findComboReferrers diekstrak dari comboSteps.js asli.
+const stepsSrc = fs.readFileSync(
+  path.join(repoRoot, "src/sse/services/comboSteps.js"), "utf8");
+const extractFn = (startMark, endMark) => {
+  const a = stepsSrc.indexOf(startMark);
+  const b = endMark ? stepsSrc.indexOf(endMark, a) : stepsSrc.length;
+  if (a < 0 || b < 0) throw new Error(`ekstrak comboSteps gagal: ${startMark}`);
+  return stepsSrc.slice(a, b).replace(/^export /gm, "");
+};
+const comboStepsRef = new Function(`
+  const lower = (s) => String(s).toLowerCase();
+  ${extractFn("export function normalizeStep", "/** Label satu langkah")}
+  ${extractFn("export function isComboRefTo", "/** Daftar combo")}
+  ${extractFn("export function findComboReferrers", "// ─── Wildcard")}
+  ${extractFn("export function validateComboGraph", null)}
+  return { validateComboGraph, findComboReferrers };
+`)();
+const refCombos = () => db.prepare("SELECT * FROM combos ORDER BY createdAt ASC").all()
+  .map((r) => ({ ...r, models: (() => { try { return JSON.parse(r.models); } catch { return []; } })() }));
+db.prepare("INSERT INTO combos VALUES (?,?,?,?,?,?)").run(
+  "v1", "auto/smart", "smart", "[]", "2026-12-17T04:00:00.000Z", "2026-12-17T04:00:00.000Z");
+db.prepare("INSERT INTO combos VALUES (?,?,?,?,?,?)").run(
+  "r1", "perujuk", null, '[{"type":"combo-ref","combo":"pertama"}]',
+  "2026-12-17T05:00:00.000Z", "2026-12-17T05:00:00.000Z");
+setSettings({ password: "$2a$hash" });
+function rawReqBody(port, p, headers = {}, method = "POST", body = "") {
+  return new Promise((resolve, reject) => {
+    const payload = typeof body === "string" ? body : JSON.stringify(body);
+    const r = http.request({ host: "127.0.0.1", port, path: p, method,
+      headers: { "content-type": "application/json",
+        "content-length": Buffer.byteLength(payload), ...headers } }, (res) => {
+      let data = "";
+      res.on("data", (c) => data += c);
+      res.on("end", () => resolve({ status: res.statusCode, headers: res.headers,
+        json: data ? JSON.parse(data) : null }));
+    });
+    r.on("error", reject);
+    r.end(payload);
+  });
+}
+const comboCount = () => db.prepare("SELECT COUNT(*) AS n FROM combos").get().n;
+const comboByName = (name) => db.prepare("SELECT * FROM combos WHERE name = ?").get(name);
+
+const mut = await startSidecar({
+  YUR_API_RUST: "1", YUR_API_RUST_WRITE: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+});
+try {
+  const sameOrigin = { ...auth, origin: `http://127.0.0.1:${mut.port}` };
+  const hitsM = fallbackHits;
+  // POST sukses + urutan kunci + baris DB cocok.
+  const created = await rawReqBody(mut.port, "/api/combos", sameOrigin, "POST",
+    { name: "baru", models: ["openai/gpt-x", { type: "wildcard", pattern: "claude-*" }], kind: null });
+  check("mutasi POST status+vary", [created.status, created.headers.vary], [201, "Origin"]);
+  check("mutasi POST urutan kunci", Object.keys(created.json),
+    ["id", "name", "kind", "models", "createdAt", "updatedAt"]);
+  check("mutasi POST id uuid v4",
+    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(created.json.id), true);
+  check("mutasi POST isi", [created.json.name, created.json.kind, created.json.models,
+    created.json.createdAt === created.json.updatedAt],
+    ["baru", null, ["openai/gpt-x", { type: "wildcard", pattern: "claude-*" }], true]);
+  check("mutasi POST baris DB", comboByName("baru")?.id, created.json.id);
+  // Wildcard tanpa glob -> warnings persis referensi JS.
+  const warnRef = comboStepsRef.validateComboGraph(
+    { name: "warn", models: [{ type: "wildcard", pattern: "tetap" }], allCombos: refCombos() });
+  const warned = await rawReqBody(mut.port, "/api/combos", auth, "POST",
+    { name: "warn", models: [{ type: "wildcard", pattern: "tetap" }] });
+  check("mutasi POST warnings", [warned.status, warned.json.warnings],
+    [201, warnRef.warnings]);
+  // Combo-ref ke combo yang ada.
+  const refCreated = await rawReqBody(mut.port, "/api/combos", auth, "POST",
+    { name: "refcombo", models: [{ type: "combo-ref", combo: "baru" }] });
+  check("mutasi POST combo-ref", refCreated.status, 201);
+  // Error kontrak POST.
+  for (const [label, body, want] of [
+    ["duplikat", { name: "baru" }, "Combo name already exists"],
+    ["tanpa nama", { models: [] }, "Name is required"],
+    ["format nama", { name: "nama jelek!" }, "Name can only contain letters, numbers, -, _ and ."],
+  ]) {
+    const r = await rawReqBody(mut.port, "/api/combos", auth, "POST", body);
+    check(`mutasi POST 400 ${label}`, [r.status, r.json], [400, { error: want }]);
+  }
+  for (const [label, models] of [
+    ["ref tak ada", [{ type: "combo-ref", combo: "hantu" }]],
+    ["ref virtual", [{ type: "combo-ref", combo: "auto/smart" }]],
+    ["langkah aneh", [{ type: "aneh", x: 1 }]],
+    ["entri angka", [42]],
+  ]) {
+    const ref = comboStepsRef.validateComboGraph(
+      { name: "uji", models, allCombos: refCombos() });
+    const r = await rawReqBody(mut.port, "/api/combos", auth, "POST", { name: "uji", models });
+    check(`mutasi POST 400 ${label} persis JS`, [r.status, r.json],
+      [400, { error: ref.errors.join("; ") }]);
+  }
+  // CSRF sebelum auth; Origin sama/tanpa Origin lolos.
+  const csrfCross = await rawReqBody(mut.port, "/api/combos",
+    { ...auth, "sec-fetch-site": "cross-site" }, "POST", { name: "csrf1" });
+  check("mutasi CSRF cross-site", [csrfCross.status, csrfCross.json, csrfCross.headers.vary],
+    [403, { error: "CSRF: cross-site ditolak" }, "Origin"]);
+  const csrfOrigin = await rawReqBody(mut.port, "/api/combos",
+    { ...auth, origin: "https://evil.example" }, "POST", { name: "csrf2" });
+  check("mutasi CSRF Origin beda", [csrfOrigin.status, csrfOrigin.json],
+    [403, { error: "CSRF: Origin tidak sama" }]);
+  const csrfInvalid = await rawReqBody(mut.port, "/api/combos",
+    { ...auth, origin: "null" }, "POST", { name: "csrf3" });
+  check("mutasi CSRF Origin rusak", [csrfInvalid.status, csrfInvalid.json],
+    [403, { error: "CSRF: Origin tidak valid" }]);
+  const csrfAnon = await rawReqBody(mut.port, "/api/combos",
+    { "sec-fetch-site": "cross-site" }, "POST", { name: "csrf4" });
+  check("mutasi CSRF sebelum auth 403 bukan 401", csrfAnon.status, 403);
+  const anon = await rawReqBody(mut.port, "/api/combos", {}, "POST", { name: "anon" });
+  check("mutasi anon 401", [anon.status, anon.json], [401, { error: "Unauthorized" }]);
+  const cliCreate = await rawReqBody(mut.port, "/api/combos",
+    { "x-9r-cli-token": CLI_TOKEN }, "POST", { name: "via-cli", models: ["m"] });
+  check("mutasi CLI token 201", cliCreate.status, 201);
+  check("mutasi jalur Rust tanpa fallback", fallbackHits, hitsM);
+  check("mutasi CSRF/anon tidak menulis",
+    ["csrf1", "csrf2", "csrf3", "csrf4", "anon"].map((n) => !!comboByName(n)),
+    [false, false, false, false, false]);
+  // PUT: siklus, 409 rename dirujuk, update biasa, 404, nama.
+  const cycleRef = comboStepsRef.validateComboGraph({ name: "baru",
+    models: [{ type: "combo-ref", combo: "refcombo" }], allCombos: refCombos() });
+  const cycle = await rawReqBody(mut.port, `/api/combos/${created.json.id}`, auth, "PUT",
+    { models: [{ type: "combo-ref", combo: "refcombo" }] });
+  check("mutasi PUT siklus 400 persis JS", [cycle.status, cycle.json],
+    [400, { error: cycleRef.errors.join("; ") }]);
+  const referrers = comboStepsRef.findComboReferrers("pertama", refCombos());
+  const rename = await rawReqBody(mut.port, "/api/combos/c1", auth, "PUT", { name: "pertama-baru" });
+  check("mutasi PUT rename dirujuk 409", [rename.status, rename.json],
+    [409, { error: `Combo "pertama" masih dirujuk oleh: ${referrers.join(", ")}. Hapus dulu ref-nya dari combo tersebut sebelum ganti nama.` }]);
+  const delRef = await rawReqBody(mut.port, "/api/combos/c1", auth, "DELETE", "");
+  check("mutasi DELETE dirujuk 409", [delRef.status, delRef.json],
+    [409, { error: `Combo "pertama" masih dirujuk oleh: ${referrers.join(", ")}. Hapus dulu ref-nya dari combo tersebut sebelum menghapus combo ini.` }]);
+  const updated = await rawReqBody(mut.port, "/api/combos/c2", auth, "PUT",
+    { models: ["m9"], kind: "round-robin" });
+  check("mutasi PUT update", [updated.status, updated.json.name, updated.json.kind,
+    updated.json.models, updated.json.createdAt],
+    [200, "kedua", "round-robin", ["m9"], "2026-12-17T02:00:00.000Z"]);
+  check("mutasi PUT baris DB", JSON.parse(comboByName("kedua").models), ["m9"]);
+  check("mutasi PUT nama sendiri 200",
+    (await rawReqBody(mut.port, "/api/combos/c2", auth, "PUT", { name: "kedua" })).status, 200);
+  const putTaken = await rawReqBody(mut.port, "/api/combos/c2", auth, "PUT", { name: "baru" });
+  check("mutasi PUT nama dipakai 400", [putTaken.status, putTaken.json],
+    [400, { error: "Combo name already exists" }]);
+  const put404 = await rawReqBody(mut.port, "/api/combos/tidak-ada", auth, "PUT", { models: [] });
+  check("mutasi PUT 404", [put404.status, put404.json], [404, { error: "Combo not found" }]);
+  // Nama format buruk menang atas 404 (urutan route JS).
+  const putOrder = await rawReqBody(mut.port, "/api/combos/tidak-ada", auth, "PUT", { name: "jelek!" });
+  check("mutasi PUT format sebelum 404", putOrder.status, 400);
+  // DELETE sukses lalu 404.
+  const deleted = await rawReqBody(mut.port, `/api/combos/${warned.json.id}`, auth, "DELETE", "");
+  check("mutasi DELETE sukses", [deleted.status, deleted.json], [200, { success: true }]);
+  check("mutasi DELETE lagi 404",
+    (await rawReqBody(mut.port, `/api/combos/${warned.json.id}`, auth, "DELETE", "")).status, 404);
+  // JSON rusak -> 500 generik route.
+  const malformed = await rawReqBody(mut.port, "/api/combos", auth, "POST", "{rusak");
+  check("mutasi POST JSON rusak 500", [malformed.status, malformed.json],
+    [500, { error: "Failed to create combo" }]);
+  const malformedPut = await rawReqBody(mut.port, "/api/combos/c2", auth, "PUT", "{rusak");
+  check("mutasi PUT JSON rusak 500", [malformedPut.status, malformedPut.json],
+    [500, { error: "Failed to update combo" }]);
+  check("mutasi error kontrak tanpa fallback", fallbackHits, hitsM);
+  // Bentuk aneh / varian path / subroute statis -> fallback Node,
+  // DB tidak berubah.
+  const countBefore = comboCount();
+  const fallbackCases = [
+    ["POST", "/api/combos", { name: 123 }],
+    ["POST", "/api/combos", { name: "x1", extra: 1 }],
+    ["POST", "/api/combos", { name: "x2", models: ["prov/mød"] }],
+    ["POST", "/api/combos", { name: "x3", models: "bukan-array" }],
+    ["PUT", "/api/combos/c2", { name: "" }],
+    ["PUT", "/api/combos/c2", { name: "kedua", foo: 1 }],
+    ["GET", "/api/combos/c1", ""],
+    ["POST", "/api/combos/presets", { name: "preset" }],
+    ["PUT", "/api/combos/preview", { models: [] }],
+    ["POST", "/API/COMBOS", { name: "kapital" }],
+    ["POST", "/api/combos/", { name: "slash" }],
+  ];
+  for (const [method, p, body] of fallbackCases) {
+    const r = await rawReqBody(mut.port, p, auth, method, body);
+    check(`mutasi fallback ${method} ${p}`, r.json?.fallback, true);
+  }
+  // Fallback mempertahankan kredensial CLI + id ter-encode.
+  const cliFallback = await rawReqBody(mut.port, "/api/combos",
+    { "x-9r-cli-token": CLI_TOKEN }, "POST", { name: 123 });
+  check("mutasi fallback cli token diteruskan",
+    [cliFallback.json?.fallback, cliFallback.json?.cliToken], [true, true]);
+  const encodedId = await rawReqBody(mut.port, "/api/combos/a%2Fb", auth, "PUT", { models: [] });
+  check("mutasi id %2F fallback", encodedId.json?.fallback, true);
+  check("mutasi fallback tepat sejumlah kasus", fallbackHits, hitsM + fallbackCases.length + 2);
+  check("mutasi fallback tidak mengubah DB", comboCount(), countBefore);
+  // requireLogin=false lokal murni boleh mutasi; Origin asing
+  // kena CSRF Origin-beda-host lebih dulu.
+  setSettings({ requireLogin: false });
+  const localCreate = await rawReqBody(mut.port, "/api/combos",
+    { host: `127.0.0.1:${mut.port}` }, "POST", { name: "lokal", models: ["m"] });
+  check("mutasi requireLogin=false lokal 201", localCreate.status, 201);
+  const foreignOrigin = await rawReqBody(mut.port, "/api/combos",
+    { origin: "https://evil.example" }, "POST", { name: "asing" });
+  check("mutasi Origin asing 403", foreignOrigin.status, 403);
+  setSettings({ password: "$2a$hash" });
+  // Konkurensi: dua POST nama sama -> tepat satu 201, satu 400.
+  const race = await Promise.all([
+    rawReqBody(mut.port, "/api/combos", auth, "POST", { name: "balapan", models: ["a"] }),
+    rawReqBody(mut.port, "/api/combos", auth, "POST", { name: "balapan", models: ["b"] }),
+  ]);
+  check("mutasi balapan nama sama", race.map((r) => r.status).sort(), [201, 400]);
+  check("mutasi balapan satu baris",
+    db.prepare("SELECT COUNT(*) AS n FROM combos WHERE name='balapan'").get().n, 1);
+  // GET combos Rust melihat hasil tulis Rust.
+  const list = await rawReq(mut.port, "/api/combos", auth);
+  check("mutasi GET melihat hasil tulis",
+    list.json.combos.some((c) => c.name === "balapan"), true);
+} finally { mut.child.kill(); }
+
+// Flag tulis mati (YUR_API_RUST saja): mutasi fallback Node utuh.
+const mutOff = await startSidecar({
+  YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+});
+try {
+  const before = comboCount();
+  const r = await rawReqBody(mutOff.port, "/api/combos", auth, "POST", { name: "mati" });
+  check("mutasi flag tulis mati fallback", r.json?.fallback, true);
+  const d = await rawReqBody(mutOff.port, "/api/combos/c2", auth, "DELETE", "");
+  check("mutasi flag tulis mati DELETE fallback", d.json?.fallback, true);
+  check("mutasi flag tulis mati DB utuh", comboCount(), before);
+} finally { mutOff.child.kill(); }
+
+// Mode publik + flag tulis: x-yur-public 404, CSRF tetap duluan.
+const mutPub = await startSidecar({
+  YUR_API_RUST: "1", YUR_API_RUST_WRITE: "1", DATA_DIR: dataDir,
+  YUR_VERSION: "1.13.4", YUR_PUBLIC_MODE: "1",
+});
+try {
+  const r = await rawReqBody(mutPub.port, "/api/combos",
+    { "x-yur-public": "1", ...auth }, "POST", { name: "publik" });
+  check("mutasi mode publik 404", [r.status, r.json], [404, { error: "Not found" }]);
+  const c = await rawReqBody(mutPub.port, "/api/combos",
+    { "x-yur-public": "1", "sec-fetch-site": "cross-site", ...auth }, "POST", { name: "publik2" });
+  check("mutasi mode publik CSRF duluan 403", c.status, 403);
+  check("mutasi mode publik tidak menulis", !!comboByName("publik"), false);
+} finally { mutPub.child.kill(); }
 
 mock.close();
 db.close();

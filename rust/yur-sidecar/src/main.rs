@@ -14,6 +14,7 @@
 
 mod api;
 mod catalog;
+mod combos_mut;
 mod embed;
 
 use axum::{
@@ -48,6 +49,9 @@ struct AppState {
     max_body: u64,
     /// Batch API routes Rust #1+#2: hanya YUR_API_RUST=1.
     api_rust: bool,
+    /// Batch mutasi API Rust #1 (combos POST/PUT/DELETE): hanya
+    /// YUR_API_RUST_WRITE=1 di atas api_rust; mati = mutasi Node.
+    api_rust_write: bool,
     /// YUR_PUBLIC_MODE=1 (guard batch #2: jalur publik -> 404).
     public_mode: bool,
     /// Default headroomUrl settings (env HEADROOM_URL launcher).
@@ -109,6 +113,7 @@ async fn main() {
         });
     let state = AppState {
         api_rust: std::env::var("YUR_API_RUST").as_deref() == Ok("1"),
+        api_rust_write: std::env::var("YUR_API_RUST_WRITE").as_deref() == Ok("1"),
         public_mode: std::env::var("YUR_PUBLIC_MODE").as_deref() == Ok("1"),
         headroom_url: env_or("HEADROOM_URL", "http://localhost:8787"),
         master_secret_env: std::env::var("YUR_MASTER_SECRET").ok(),
@@ -140,6 +145,9 @@ async fn main() {
         // atau flag mati -> proxy Node, guard JS yang memutuskan).
         .route("/api/settings", any(api_route))
         .route("/api/combos", any(api_route))
+        // Batch mutasi #1: PUT/DELETE combos/:id (flag tulis);
+        // GET by id + subroute statis tetap Node.
+        .route("/api/combos/{id}", any(combo_id_route))
         .route("/api/provider-nodes", any(api_route))
         .route("/api/proxy-pools", any(api_route))
         // Batch API #3+#4: providers (dekripsi connCrypto read-only
@@ -243,12 +251,26 @@ fn is_api_batch_path(decoded: &str) -> bool {
     let lower = decoded.to_lowercase();
     API_BATCH_PATHS.contains(&lower.as_str())
         || API_BATCH_PATHS.contains(&lower.trim_end_matches('/'))
+        || is_combo_id_path(&lower)
+}
+
+/// /api/combos/<satu segmen> (mutasi batch #1 + fallback GET by
+/// id/subroute statis ke Node). Segmen "." / ".." bukan id.
+fn is_combo_id_path(lower: &str) -> bool {
+    lower
+        .strip_prefix("/api/combos/")
+        .is_some_and(|seg| !seg.is_empty() && !seg.contains('/') && seg != "." && seg != "..")
 }
 
 fn is_proxy_path(decoded: &str) -> bool {
+    if decoded.split('/').any(|seg| seg == ".." || seg == ".") {
+        return false;
+    }
+    if is_combo_id_path(&decoded.to_lowercase()) {
+        return true;
+    }
     (decoded == "/v1" || decoded.starts_with("/v1/") || is_api_batch_path(decoded))
         && !decoded.contains('\\')
-        && !decoded.split('/').any(|seg| seg == ".." || seg == ".")
 }
 
 /// Penghitung cap body streaming: memori O(chunk), bukan O(body).
@@ -277,7 +299,7 @@ async fn proxy(
 ) -> Response {
     let (parts, body) = req.into_parts();
     let decoded = percent_decode(parts.uri.path());
-    if !is_proxy_path(&decoded) {
+    if !is_proxy_path(&decoded) && !is_combo_id_path(&parts.uri.path().to_lowercase()) {
         return error_response(StatusCode::NOT_FOUND, "sidecar only proxies /v1/*");
     }
     let path_and_query = parts
@@ -323,10 +345,16 @@ async fn proxy(
         // Buang header kepercayaan kiriman klien: sidecar peer loopback
         // tidak boleh membuat klien remote terlihat lokal oleh Node
         // (bypass auth). IP asli distempel ulang di bawah.
+        // x-9r-cli-token adalah kredensial klien yang diverifikasi
+        // Node (bukan stempel kepercayaan), dan x-yur-public hanya
+        // bisa memperketat guard Node: keduanya diteruskan supaya
+        // fallback tidak kehilangan auth/mode publik. Stempel
+        // kepercayaan lain (x-9r-real-ip, peer-token, via-proxy)
+        // tetap dibuang dan distempel ulang di bawah.
         if HOP_HEADERS.contains(&n)
-            || n.starts_with("x-9r-")
+            || (n.starts_with("x-9r-") && n != "x-9r-cli-token")
             || n.starts_with("x-forwarded-")
-            || ["x-real-ip", "cf-connecting-ip", "forwarded", "x-yur-public"].contains(&n)
+            || ["x-real-ip", "cf-connecting-ip", "forwarded"].contains(&n)
         {
             continue;
         }
@@ -616,6 +644,66 @@ fn query_param(query: Option<&str>, key: &str) -> Option<String> {
     None
 }
 
+enum Guard {
+    Allow,
+    Deny,
+    Fallback,
+}
+
+/// Guard auth dashboardGuard (batch #2, dipakai juga mutasi
+/// combos): CLI token / sesi penuh TOTP / requireLogin=false
+/// lokal murni. Tidak pasti -> Fallback (Node memutuskan).
+fn guard_allows(
+    db: &yur_db::YurDb,
+    merged: &serde_json::Value,
+    cli_token: Option<&str>,
+    cookie: Option<&str>,
+    local: bool,
+    data_dir: Option<&std::path::Path>,
+) -> Guard {
+    let mut allowed = false;
+    if let Some(token) = cli_token {
+        match expected_cli_token(data_dir) {
+            None => return Guard::Fallback,
+            Some(expected) => {
+                allowed = yur_db::constant_time_eq(token.as_bytes(), expected.as_bytes());
+            }
+        }
+    }
+    if !allowed {
+        if let Some(token) = api::auth_token_cookie(cookie) {
+            let Some(secret) = jwt_secret(data_dir) else {
+                return Guard::Fallback;
+            };
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0);
+            match db.session_claims(&token, &secret, now) {
+                Ok(Some(claims)) => {
+                    if claims.get("totpVerified").and_then(|v| v.as_bool()) == Some(true) {
+                        allowed = true;
+                    } else {
+                        match db.mfa_enabled() {
+                            Ok(mfa) => allowed = !mfa,
+                            Err(_) => return Guard::Fallback,
+                        }
+                    }
+                }
+                Ok(None) => {}
+                Err(_) => return Guard::Fallback,
+            }
+        }
+    }
+    if !allowed && merged.get("requireLogin") == Some(&serde_json::Value::Bool(false)) && local {
+        allowed = true;
+    }
+    if !allowed {
+        return Guard::Deny;
+    }
+    Guard::Allow
+}
+
 enum Batch2 {
     Allow(serde_json::Value, bool), // (body, cache-control no-store)
     Deny(StatusCode, &'static str),
@@ -660,49 +748,10 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
             return Batch2::Fallback;
         }
         let merged = api::merge_settings(&raw, &headroom_url);
-        // --- guard: CLI token / sesi penuh / requireLogin=false lokal
-        let mut allowed = false;
-        if let Some(token) = &cli_token {
-            match expected_cli_token(data_dir.as_deref()) {
-                None => return Batch2::Fallback,
-                Some(expected) => {
-                    allowed = yur_db::constant_time_eq(token.as_bytes(), expected.as_bytes());
-                }
-            }
-        }
-        if !allowed {
-            if let Some(token) = api::auth_token_cookie(cookie.as_deref()) {
-                let Some(secret) = jwt_secret(data_dir.as_deref()) else {
-                    return Batch2::Fallback;
-                };
-                let now = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.as_secs() as i64)
-                    .unwrap_or(0);
-                match db.session_claims(&token, &secret, now) {
-                    Ok(Some(claims)) => {
-                        if claims.get("totpVerified").and_then(|v| v.as_bool()) == Some(true) {
-                            allowed = true;
-                        } else {
-                            match db.mfa_enabled() {
-                                Ok(mfa) => allowed = !mfa,
-                                Err(_) => return Batch2::Fallback,
-                            }
-                        }
-                    }
-                    Ok(None) => {}
-                    Err(_) => return Batch2::Fallback,
-                }
-            }
-        }
-        if !allowed
-            && merged.get("requireLogin") == Some(&serde_json::Value::Bool(false))
-            && local
-        {
-            allowed = true;
-        }
-        if !allowed {
-            return Batch2::Deny(StatusCode::UNAUTHORIZED, "Unauthorized");
+        match guard_allows(&db, &merged, cli_token.as_deref(), cookie.as_deref(), local, data_dir.as_deref()) {
+            Guard::Allow => {}
+            Guard::Deny => return Batch2::Deny(StatusCode::UNAUTHORIZED, "Unauthorized"),
+            Guard::Fallback => return Batch2::Fallback,
         }
         // --- handler GET
         let env = |k: &str| std::env::var(k).ok();
@@ -818,6 +867,191 @@ fn batch2_deny(status: StatusCode, msg: &str) -> Response {
     r
 }
 
+/// Batch mutasi API Rust #1: combos POST/PUT/DELETE di belakang
+/// YUR_API_RUST_WRITE=1 (docs/rust-api-mutation-batch1-spec.md).
+/// Urutan guard cermin dashboardGuard: CSRF -> mode publik ->
+/// auth -> handler. Fallback hanya sebelum tulis; body dibaca
+/// dulu (cap 1 MiB) supaya bisa di-replay ke Node.
+const MUTATION_BODY_CAP: usize = 1024 * 1024;
+
+#[derive(Clone)]
+enum MutKind {
+    Create,
+    Update(String),
+    Delete(String),
+}
+
+impl MutKind {
+    fn fail_message(&self) -> &'static str {
+        match self {
+            MutKind::Create => "Failed to create combo",
+            MutKind::Update(_) => "Failed to update combo",
+            MutKind::Delete(_) => "Failed to delete combo",
+        }
+    }
+}
+
+enum MutOutcome {
+    Done(u16, serde_json::Value),
+    Deny(StatusCode, &'static str),
+    Fallback,
+}
+
+async fn combos_mutation(
+    state: AppState,
+    peer: SocketAddr,
+    req: Request,
+    kind: MutKind,
+) -> Response {
+    if !state.api_rust || !state.api_rust_write {
+        return proxy(State(state), ConnectInfo(peer), req).await;
+    }
+    let headers = req.headers().clone();
+    let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+    // 1) CSRF (sebelum auth/mode publik, persis dashboardGuard).
+    if let Some(msg) =
+        combos_mut::csrf_error(header("sec-fetch-site"), header("origin"), header("host"))
+    {
+        return batch2_deny(StatusCode::FORBIDDEN, msg);
+    }
+    // 2) Mode publik: jalur publik tidak pernah melihat dashboard.
+    if state.public_mode && header("x-yur-public") == Some("1") {
+        return batch2_deny(StatusCode::NOT_FOUND, "Not found");
+    }
+    // Body raksasa ber-Content-Length: proxy streaming utuh,
+    // Node yang memutuskan (belum ada yang dibaca Rust).
+    let declared_len = header("content-length").and_then(|v| v.trim().parse::<u64>().ok());
+    if declared_len.is_some_and(|len| len > MUTATION_BODY_CAP as u64) {
+        return proxy(State(state), ConnectInfo(peer), req).await;
+    }
+    let local = is_local_request(peer, &headers);
+    let cookie = header("cookie").map(str::to_string);
+    let cli_token = header("x-9r-cli-token")
+        .filter(|v| !v.is_empty())
+        .map(str::to_string);
+    let (parts, body) = req.into_parts();
+    let bytes = match axum::body::to_bytes(body, MUTATION_BODY_CAP + 1).await {
+        Ok(bytes) if bytes.len() <= MUTATION_BODY_CAP => bytes,
+        // Chunked > cap: sudah terlanjur dibaca, tidak bisa
+        // replay. Satu-satunya deviasi wire batch ini (spec).
+        _ => return batch2_deny(StatusCode::PAYLOAD_TOO_LARGE, "Payload too large"),
+    };
+    let db_path = state.db_path.clone();
+    let data_dir = state.data_dir.clone();
+    let headroom_url = state.headroom_url.clone();
+    let kind_for_task = kind.clone();
+    let bytes_for_task = bytes.clone();
+    let outcome = tokio::task::spawn_blocking(move || -> MutOutcome {
+        // 3) Auth (guard batch #2 yang sama).
+        let Ok(db) = yur_db::YurDb::open_readonly(&db_path) else {
+            return MutOutcome::Fallback;
+        };
+        let Ok(raw) = db.settings_raw() else {
+            return MutOutcome::Fallback;
+        };
+        if !raw.is_object() {
+            return MutOutcome::Fallback;
+        }
+        let merged = api::merge_settings(&raw, &headroom_url);
+        match guard_allows(
+            &db,
+            &merged,
+            cli_token.as_deref(),
+            cookie.as_deref(),
+            local,
+            data_dir.as_deref(),
+        ) {
+            Guard::Allow => {}
+            Guard::Deny => return MutOutcome::Deny(StatusCode::UNAUTHORIZED, "Unauthorized"),
+            Guard::Fallback => return MutOutcome::Fallback,
+        }
+        drop(db);
+        // 4) Bentuk body (DELETE mengabaikan body persis JS).
+        let fields = match &kind_for_task {
+            MutKind::Delete(_) => None,
+            _ => match combos_mut::body_shape(&bytes_for_task) {
+                combos_mut::BodyShape::Fields(f) => Some(f),
+                combos_mut::BodyShape::Malformed => {
+                    return MutOutcome::Done(
+                        500,
+                        serde_json::json!({ "error": kind_for_task.fail_message() }),
+                    )
+                }
+                combos_mut::BodyShape::Fallback => return MutOutcome::Fallback,
+            },
+        };
+        // 5) Transaksi WAL: validasi ulang + satu tulis + commit.
+        let Some(mut writer) = yur_db::combos_writer::ComboWriter::open(&db_path) else {
+            return MutOutcome::Fallback;
+        };
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0);
+        let now = combos_mut::iso_from_ms(now_ms);
+        let new_id = combos_mut::uuid_v4();
+        let outcome = writer.mutate(|rows| match (&kind_for_task, &fields) {
+            (MutKind::Create, Some(f)) => combos_mut::decide_post(rows, f, &new_id, &now),
+            (MutKind::Update(id), Some(f)) => combos_mut::decide_put(rows, id, f, &now),
+            (MutKind::Delete(id), _) => combos_mut::decide_delete(rows, id),
+            _ => yur_db::combos_writer::ComboDecision::Fallback,
+        });
+        match outcome {
+            yur_db::combos_writer::ComboWriteOutcome::Done(status, body) => {
+                MutOutcome::Done(status, body)
+            }
+            yur_db::combos_writer::ComboWriteOutcome::Fallback => MutOutcome::Fallback,
+            // Commit ambigu: mungkin sudah tertulis, jangan
+            // fallback (bisa menggandakan mutasi).
+            yur_db::combos_writer::ComboWriteOutcome::Ambiguous => MutOutcome::Done(
+                500,
+                serde_json::json!({ "error": kind_for_task.fail_message() }),
+            ),
+        }
+    })
+    .await
+    .unwrap_or(MutOutcome::Fallback);
+    match outcome {
+        MutOutcome::Done(status, body) => {
+            let mut r = json_response(&body);
+            *r.status_mut() = StatusCode::from_u16(status).unwrap_or(StatusCode::OK);
+            r.headers_mut().insert("vary", "Origin".parse().unwrap());
+            r
+        }
+        MutOutcome::Deny(status, msg) => batch2_deny(status, msg),
+        MutOutcome::Fallback => {
+            // Replay body yang sudah dibaca ke Node apa adanya.
+            let replay = Request::from_parts(parts, Body::from(bytes));
+            proxy(State(state), ConnectInfo(peer), replay).await
+        }
+    }
+}
+
+/// /api/combos/:id — PUT/DELETE mutasi batch #1; GET by id dan
+/// subroute statis (presets/preview/health) tetap Node.
+async fn combo_id_route(
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    req: Request,
+) -> Response {
+    let path = req.uri().path().to_string();
+    let seg = path.strip_prefix("/api/combos/").unwrap_or("");
+    let id = percent_decode(seg);
+    let kind = match *req.method() {
+        axum::http::Method::PUT => Some(MutKind::Update(id.clone())),
+        axum::http::Method::DELETE => Some(MutKind::Delete(id.clone())),
+        _ => None,
+    };
+    let static_subroute = matches!(id.to_lowercase().as_str(), "presets" | "preview" | "health");
+    let id_mirrorable = !id.is_empty() && !id.contains(['/', '\\', '\u{fffd}']);
+    match kind {
+        Some(kind) if !static_subroute && id_mirrorable => {
+            combos_mutation(state, peer, req, kind).await
+        }
+        _ => proxy(State(state), ConnectInfo(peer), req).await,
+    }
+}
+
 /// Path tak dikenal: varian batch -> proxy Node; selain itu 404.
 async fn fallback_route(
     State(state): State<AppState>,
@@ -841,6 +1075,9 @@ async fn api_route(
 ) -> Response {
     let path = req.uri().path().to_string();
     let method = req.method().clone();
+    if path == "/api/combos" && method == axum::http::Method::POST {
+        return combos_mutation(state, peer, req, MutKind::Create).await;
+    }
     if !state.api_rust
         || !(method == axum::http::Method::GET
             || (path == "/api/health" && method == axum::http::Method::OPTIONS))

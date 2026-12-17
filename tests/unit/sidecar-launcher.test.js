@@ -50,7 +50,7 @@ describe("sidecar launcher flag", () => {
     const spawnFn = vi.fn(() => child);
     const env = { YUR_SIDECAR: "1", YUR_SIDECAR_BIN: "/bin/yur-sidecar", YUR_API_RUST: "1", DATA_DIR: "/data", JWT_SECRET: "s".repeat(40),
       YUR_PUBLIC_MODE: "1", ENABLE_TRANSLATOR: "true", HEADROOM_URL: "http://localhost:9999",
-      YUR_FEATURE_PERSONA: "1", NEXT_PUBLIC_YUR_FEATURE_MITM: "0", YUR_MASTER_SECRET: "m".repeat(40), UNRELATED_SECRET: "nope" };
+      YUR_FEATURE_PERSONA: "1", NEXT_PUBLIC_YUR_FEATURE_MITM: "0", YUR_MASTER_SECRET: "m".repeat(40), YUR_API_RUST_WRITE: "1", UNRELATED_SECRET: "nope" };
     startSidecar(env, spawnFn);
     const childEnv = spawnFn.mock.calls[0][2].env;
     expect(childEnv.YUR_API_RUST).toBe("1");
@@ -64,6 +64,7 @@ describe("sidecar launcher flag", () => {
     expect(childEnv.YUR_FEATURE_PERSONA).toBe("1");
     expect(childEnv.NEXT_PUBLIC_YUR_FEATURE_MITM).toBe("0");
     expect(childEnv.YUR_MASTER_SECRET).toBe("m".repeat(40));
+    expect(childEnv.YUR_API_RUST_WRITE).toBe("1");
     expect(childEnv.UNRELATED_SECRET).toBeUndefined();
     __resetStartedForTest();
     const spawn2 = vi.fn(() => fakeChild());
@@ -73,6 +74,7 @@ describe("sidecar launcher flag", () => {
     expect(spawn2.mock.calls[0][2].env.YUR_FEATURE_PERSONA).toBeUndefined();
     expect(spawn2.mock.calls[0][2].env.YUR_PUBLIC_MODE).toBeUndefined();
     expect(spawn2.mock.calls[0][2].env.YUR_MASTER_SECRET).toBeUndefined();
+    expect(spawn2.mock.calls[0][2].env.YUR_API_RUST_WRITE).toBeUndefined();
   });
   it("resolve hormati env", () => {
     expect(resolveSidecarBin({ YUR_SIDECAR_BIN: "/x" })).toBe("/x");
