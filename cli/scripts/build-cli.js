@@ -226,6 +226,12 @@ function copySidecarBinary(appDirPath, destDir) {
   }
   const destination = path.join(destDir, path.basename(source));
   fs.copyFileSync(source, destination);
+  // Marker platform: launcher melewati binary beda platform di
+  // tarball npm (fail-open), lihat scripts/sidecar-launcher.cjs.
+  fs.writeFileSync(
+    path.join(destDir, "yur-sidecar.target"),
+    `${process.platform}-${process.arch}\n`
+  );
   try { fs.chmodSync(destination, 0o755); } catch { /* Windows: abaikan */ }
   console.log(`✅ Copied yur-sidecar binary to ${destination}`);
   return destination;

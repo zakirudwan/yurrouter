@@ -195,6 +195,10 @@ describe("CLI sidecar binary packaging", () => {
     const dest = copySidecarBinary(appDir, cliAppDir);
     assert.equal(dest, path.join(cliAppDir, "yur-sidecar"));
     assert.equal(fs.readFileSync(dest, "utf8"), "binary");
+    assert.equal(
+      fs.readFileSync(path.join(cliAppDir, "yur-sidecar.target"), "utf8").trim(),
+      `${process.platform}-${process.arch}`
+    );
   });
 
   it("binary tidak ada = fail-open eksplisit (null, tidak throw)", () => {

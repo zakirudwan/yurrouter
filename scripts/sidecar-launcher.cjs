@@ -21,7 +21,25 @@ function resolveSidecarBin(env = process.env, root = path.join(__dirname, ".."))
       path.join(__dirname, name),
     );
   }
-  return candidates.find((p) => fs.existsSync(p)) || null;
+  // Marker platform dari packaging (yur-sidecar.target di samping
+  // binary): tarball npm membawa binary linux-x64; di platform lain
+  // binary itu dilewati bersih (fail-open), bukan spawn gagal format.
+  // Tanpa marker (build lokal) tetap dipakai; YUR_SIDECAR_BIN eksplisit
+  // operator selalu menang tanpa cek marker.
+  const here = `${process.platform}-${process.arch}`;
+  return (
+    candidates.find((p) => {
+      if (!fs.existsSync(p)) return false;
+      try {
+        const marker = fs
+          .readFileSync(path.join(path.dirname(p), "yur-sidecar.target"), "utf8")
+          .trim();
+        return marker === here;
+      } catch {
+        return true;
+      }
+    }) || null
+  );
 }
 
 let started = null;

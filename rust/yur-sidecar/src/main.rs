@@ -12,6 +12,8 @@
 
 #![forbid(unsafe_code)]
 
+mod embed;
+
 use axum::{
     body::Body,
     extract::{ConnectInfo, Request, State},
@@ -96,6 +98,16 @@ async fn main() {
         .route("/v1", any(proxy))
         .route("/v1/", any(proxy))
         .route("/v1/{*path}", any(proxy))
+        // Tahap 6 langkah pertama: dashboard statis ter-embed.
+        // /api/* tetap Node (belum di-port); sidecar tidak
+        // menyajikan API apa pun dari sini.
+        .route("/v2", get(dashboard))
+        .route("/v2/", get(dashboard))
+        .route("/v2/{*path}", get(dashboard))
+        .route("/logo-y.svg", get(dashboard))
+        .route("/logo-y-white.svg", get(dashboard))
+        .route("/favicon.svg", get(dashboard))
+        .route("/mascot.webp", get(dashboard))
         .with_state(state);
     let addr = format!("127.0.0.1:{port}");
     // Bind gagal (mis. orphan sidecar lama masih memegang port) bukan
@@ -314,6 +326,31 @@ async fn proxy(
     *response.status_mut() = status;
     *response.headers_mut() = headers;
     response
+}
+
+/// Dashboard ter-embed (GET saja). Path di-percent-decode dulu lalu
+/// embed::resolve menolak traversal; aset hilang = 404 JSON.
+async fn dashboard(req: Request) -> Response {
+    let decoded = percent_decode(req.uri().path());
+    match embed::resolve(&decoded) {
+        Some((url, bytes)) => {
+            let mut r = Response::new(Body::from(bytes));
+            let h = r.headers_mut();
+            h.insert("content-type", embed::content_type(url).parse().unwrap());
+            h.insert("cache-control", embed::cache_control(url).parse().unwrap());
+            r
+        }
+        None if !embed::EMBEDDED_DASHBOARD && (decoded == "/v2" || decoded.starts_with("/v2/")) => {
+            // Binary tanpa dashboard ter-embed: placeholder berbranding.
+            let mut r = Response::new(Body::from(embed::PLACEHOLDER_HTML));
+            r.headers_mut()
+                .insert("content-type", "text/html; charset=utf-8".parse().unwrap());
+            r.headers_mut()
+                .insert("cache-control", "no-cache".parse().unwrap());
+            r
+        }
+        None => error_response(StatusCode::NOT_FOUND, "not found"),
+    }
 }
 
 fn error_response(status: StatusCode, msg: &str) -> Response {

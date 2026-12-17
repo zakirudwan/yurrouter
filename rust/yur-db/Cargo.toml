@@ -1,0 +1,17 @@
+[package]
+name = "yur-db"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "YurRouter SQLite read-only layer + auth verify (API key SHA-256, dashboard session HS256); Node stays the only writer until switch is proven"
+
+[dependencies]
+rusqlite = { version = "0.37", features = ["bundled"] }
+sha2 = "0.10"
+hmac = "0.12"
+serde_json = "1"
+bcrypt = "0.17"
+
+[dev-dependencies]
+rusqlite = { version = "0.37", features = ["bundled"] }
+serde_json = "1"

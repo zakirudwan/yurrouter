@@ -62,17 +62,20 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version-file: .nvmrc
-      - name: Cargo fmt + clippy (yur-core, yur-executor, yur-sidecar)
+      - name: Cargo fmt + clippy (yur-core, yur-executor, yur-sidecar, yur-db)
         run: |
-          for crate in yur-core yur-executor yur-sidecar; do
+          for crate in yur-core yur-executor yur-sidecar yur-db; do
             cargo fmt --manifest-path "rust/$crate/Cargo.toml" -- --check
             cargo clippy --locked --all-targets --manifest-path "rust/$crate/Cargo.toml" -- -D warnings
           done
-      - name: Cargo test yur-core + yur-executor + yur-sidecar
+      - name: Cargo test yur-core + yur-executor + yur-sidecar + yur-db
         run: |
           cargo test --locked --manifest-path rust/yur-core/Cargo.toml
           cargo test --locked --manifest-path rust/yur-executor/Cargo.toml
           cargo test --locked --manifest-path rust/yur-sidecar/Cargo.toml
+          cargo test --locked --manifest-path rust/yur-db/Cargo.toml
+      - name: Golden differential yur-db lawan JS hidup (node:sqlite + HS256)
+        run: node rust/yur-db/scripts/golden-diff.mjs
       # yur-native belum rustfmt-clean (crate lama R1-R6), jadi belum
       # masuk loop fmt/clippy di atas; yang wajib: check + test +
       # build release addon-nya hijau. JS job membangun .node yang
@@ -87,3 +90,73 @@ jobs:
         run: |
           cargo run --locked --quiet --manifest-path rust/yur-core/Cargo.toml --example golden > "$RUNNER_TEMP/yur-core-golden.txt"
           node rust/yur-core/scripts/golden-diff.mjs "$RUNNER_TEMP/yur-core-golden.txt"
+
+  dashboard-build:
+    name: Build dashboard statis (untuk embed binary)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+      - name: Install + build svelte-dashboard
+        run: |
+          npm install --prefix svelte-dashboard --ignore-scripts --no-audit --no-fund
+          npm run build:v2
+          test -f svelte-dashboard/build/index.html
+      - uses: actions/upload-artifact@v4
+        with:
+          name: svelte-dashboard-build
+          path: svelte-dashboard/build
+          retention-days: 7
+  rust-binaries:
+    name: Binary yur-sidecar (${{ matrix.target }})
+    needs: dashboard-build
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: linux-x64-gnu
+          - os: ubuntu-24.04-arm
+            target: linux-arm64-gnu
+          - os: macos-14
+            target: darwin-arm64
+          - os: windows-latest
+            target: win32-x64
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: svelte-dashboard-build
+          path: svelte-dashboard/build
+      - name: Build yur-sidecar release (dashboard ter-embed)
+        shell: bash
+        run: |
+          cargo build --locked --release --manifest-path rust/yur-sidecar/Cargo.toml
+          BIN=rust/yur-sidecar/target/release/yur-sidecar
+          [ -f "$BIN.exe" ] && BIN="$BIN.exe"
+          test -f "$BIN"
+          ls -lh "$BIN"
+          echo "BIN=$BIN" >> "$GITHUB_ENV"
+      - name: Smoke embed /v2 + health (bukan placeholder)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          YUR_SIDECAR=1 YUR_SIDECAR_PORT=20131 "$BIN" &
+          PID=$!
+          trap "kill $PID" EXIT
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:20131/health && break || sleep 0.5; done
+          curl -sf http://127.0.0.1:20131/v2 -o /tmp/v2.html
+          grep -q "<title>YurRouter</title>" /tmp/v2.html
+          ! grep -q "belum ter-embed" /tmp/v2.html
+          curl -sf http://127.0.0.1:20131/logo-y.svg | grep -q "2F6BFF"
+          echo "embed smoke OK (${{ matrix.target }})"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yur-sidecar-${{ matrix.target }}
+          path: ${{ env.BIN }}
+          retention-days: 30

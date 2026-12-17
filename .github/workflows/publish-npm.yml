@@ -130,6 +130,20 @@ jobs:
         if: steps.published.outputs.exists != 'true'
         run: npm run build:v2
 
+      # Binary Rust ikut rilis (keputusan tahap 5/6, 17 Des 2026):
+      # dashboard v2 dibangun DULU supaya ter-embed ke binary.
+      # Runner publish = linux-x64, jadi tarball npm membawa binary
+      # linux-x64 + marker yur-sidecar.target; platform lain melewati
+      # binary itu (launcher fail-open, Node tetap jalan) dan memakai
+      # artifact per-platform dari CI / fallback JS. Build gagal =
+      # publish gagal, tidak diam-diam rilis tanpa binary lagi.
+      - name: Build yur-sidecar release (dashboard ter-embed)
+        if: steps.published.outputs.exists != 'true'
+        run: |
+          cargo build --locked --release --manifest-path rust/yur-sidecar/Cargo.toml
+          test -f rust/yur-sidecar/target/release/yur-sidecar
+          ls -lh rust/yur-sidecar/target/release/yur-sidecar
+
       # repository/homepage/bugs sudah permanen di cli/package.json
       # (zakirudwan/yurrouter) — provenance npm cocok tanpa suntikan CI.
 
@@ -151,14 +165,14 @@ jobs:
           test -f "${TARBALL}" || { echo "Tarball ${TARBALL} tidak ditemukan"; ls -la ./*.tgz || true; exit 1; }
           ls -lh "${TARBALL}"
           LISTING="$(tar -tzf "${TARBALL}")"
-          for required in package/cli.js package/package.json package/app/server.js package/app/custom-server.js; do
+          for required in package/cli.js package/package.json package/app/server.js package/app/custom-server.js package/app/yur-sidecar package/app/yur-sidecar.target; do
             echo "${LISTING}" | grep -qx "${required}" || { echo "Tarball kehilangan ${required}"; exit 1; }
           done
           if echo "${LISTING}" | grep -E '(^|/)(jwt-secret|machine-id|\.build-home|\.yurrouter)(/|$)|\.sqlite($|-)' ; then
             echo "Tarball mengandung file secret/data runtime — publish dibatalkan."
             exit 1
           fi
-          echo "Tarball OK: bin + app bundle ada, tidak ada secret/data runtime."
+          echo "Tarball OK: bin + app bundle + yur-sidecar linux-x64 ada, tidak ada secret/data runtime."
 
       # Jalur utama: trusted publishing OIDC (tanpa token sama sekali,
       # provenance otomatis). Fallback: kalau secret NPM_TOKEN ada,

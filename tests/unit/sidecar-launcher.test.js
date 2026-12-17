@@ -47,4 +47,19 @@ describe("sidecar launcher flag", () => {
   it("resolve hormati env", () => {
     expect(resolveSidecarBin({ YUR_SIDECAR_BIN: "/x" })).toBe("/x");
   });
+  it("marker platform beda = binary dilewati (fail-open), sama = dipakai", async () => {
+    const fs = await import("node:fs");
+    const os = await import("node:os");
+    const path = await import("node:path");
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "yur-sidecar-marker-"));
+    fs.writeFileSync(path.join(root, "yur-sidecar"), "binary");
+    fs.writeFileSync(path.join(root, "yur-sidecar.target"), "plan9-mips\n");
+    expect(resolveSidecarBin({}, root)).toBeNull();
+    fs.writeFileSync(
+      path.join(root, "yur-sidecar.target"),
+      `${process.platform}-${process.arch}\n`
+    );
+    expect(resolveSidecarBin({}, root)).toBe(path.join(root, "yur-sidecar"));
+    fs.rmSync(root, { recursive: true, force: true });
+  });
 });

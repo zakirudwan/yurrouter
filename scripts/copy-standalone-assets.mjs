@@ -1,4 +1,4 @@
-import { chmodSync, cpSync, existsSync, mkdirSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
@@ -18,6 +18,7 @@ export function copySidecarBinary({ projectRoot = process.cwd(), destDir } = {})
   }
   const destination = resolve(destDir, basename(source));
   cpSync(source, destination, { force: true });
+  writeFileSync(resolve(destDir, "yur-sidecar.target"), `${process.platform}-${process.arch}\n`);
   try { chmodSync(destination, 0o755); } catch { /* Windows: abaikan */ }
   console.log(`[standalone-assets] Copied yur-sidecar binary to ${destination}`);
   return destination;

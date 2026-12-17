@@ -1,0 +1,492 @@
+//! YurRouter tahap 5 (rewrite Rust): lapisan DB SQLite + auth di Rust.
+//!
+//! Kontrak transisi (docs/rust-rewrite-plan.md):
+//! - **Node tetap satu-satunya penulis DB** sampai switch terbukti.
+//!   Crate ini membuka DB `SQLITE_OPEN_READ_ONLY` + `PRAGMA query_only`,
+//!   jadi dual-write mustahil secara konstruksi, bukan sekadar janji.
+//! - Schema/WAL-compatible dengan DB Node (`src/lib/db/schema.js`,
+//!   SCHEMA_VERSION 9, `journal_mode=WAL`), bukan byte-compatible:
+//!   kita membaca file yang sama, tidak menulis format sendiri.
+//! - Auth meniru semantik JS persis:
+//!   - API key `sk-yur-...` disimpan sebagai SHA-256 hex di
+//!     `apiKeys.keyHash`, kolom `key` berisi `hash:<sha256>`
+//!     (apiKeysRepo.js `hashApiKeyValue`/`createApiKey`).
+//!   - Baris legacy plaintext: JS `getApiKeyByKey` dual-read lalu
+//!     MENULIS migrasi hash. Rust tidak boleh menulis, jadi lookup
+//!     mengembalikan `needs_migration=true` dan Node yang memigrasi.
+//!   - Sesi dashboard: JWT HS256 klaim `authenticated=true` + `jti` +
+//!     `sv` == kv `yur/sessionVersion`, `jti` tidak di
+//!     `yur/revokedSessions` (dashboardSession.js). Token pending MFA
+//!     (tanpa `authenticated`) ditolak.
+//!   - Password dashboard: bcrypt hash di settings (bcryptjs $2a/$2b),
+//!     fallback INITIAL_PASSWORD bila belum ada hash.
+//!
+//! Ditulis sendiri dari schema/semantik YurRouter; tidak menyalin
+//! 9router-rs (lisensinya tidak jelas).
+
+#![forbid(unsafe_code)]
+
+use hmac::{Hmac, Mac};
+use rusqlite::{Connection, OpenFlags, OptionalExtension};
+use sha2::{Digest, Sha256};
+use std::collections::HashSet;
+use std::path::Path;
+
+pub const EXPECTED_SCHEMA_VERSION: i64 = 9;
+
+/// Kolom minimum yang harus ada supaya lapisan ini aman membaca.
+/// Subset dari TABLES di schema.js — tabel/kolom lain milik Node dan
+/// tidak disentuh crate ini.
+pub const EXPECTED_COLUMNS: &[(&str, &[&str])] = &[
+    ("_meta", &["key", "value"]),
+    ("settings", &["id", "data"]),
+    (
+        "apiKeys",
+        &[
+            "id",
+            "key",
+            "name",
+            "machineId",
+            "isActive",
+            "createdAt",
+            "accessRestricted",
+            "accessAllow",
+            "rpmLimit",
+            "tpmLimit",
+            "keyGroup",
+            "keyTemplate",
+            "routingRules",
+            "keyHash",
+            "keyPrefix",
+            "mustRotate",
+        ],
+    ),
+    ("kv", &["scope", "key", "value"]),
+];
+
+#[derive(Debug)]
+pub enum DbError {
+    Sqlite(rusqlite::Error),
+    Schema(String),
+}
+
+impl std::fmt::Display for DbError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            DbError::Sqlite(e) => write!(f, "sqlite: {e}"),
+            DbError::Schema(m) => write!(f, "schema: {m}"),
+        }
+    }
+}
+impl std::error::Error for DbError {}
+impl From<rusqlite::Error> for DbError {
+    fn from(e: rusqlite::Error) -> Self {
+        DbError::Sqlite(e)
+    }
+}
+
+pub type Result<T> = std::result::Result<T, DbError>;
+
+/// SHA-256 hex — identik `hashApiKeyValue` di apiKeysRepo.js
+/// (`createHash("sha256").update(String(k)).digest("hex")`).
+pub fn hash_api_key(key: &str) -> String {
+    let digest = Sha256::digest(key.as_bytes());
+    let mut out = String::with_capacity(64);
+    for b in digest {
+        out.push_str(&format!("{b:02x}"));
+    }
+    out
+}
+
+/// Prefix tampilan key: 12 karakter pertama (apiKeysRepo `slice(0,12)`).
+pub fn key_prefix(key: &str) -> &str {
+    let end = key
+        .char_indices()
+        .nth(12)
+        .map(|(i, _)| i)
+        .unwrap_or(key.len());
+    &key[..end]
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ApiKeyRecord {
+    pub id: String,
+    pub name: Option<String>,
+    pub machine_id: Option<String>,
+    pub is_active: bool,
+    pub created_at: String,
+    pub key_prefix: Option<String>,
+    pub must_rotate: bool,
+    /// Baris legacy plaintext ditemukan; Node yang harus memigrasi ke
+    /// hash (Rust read-only, tidak dual-write).
+    pub needs_migration: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SchemaReport {
+    pub schema_version: Option<i64>,
+    pub journal_mode: String,
+    pub tables: Vec<String>,
+    /// "tabel.kolom" yang diharapkan tapi tidak ada.
+    pub missing: Vec<String>,
+}
+
+impl SchemaReport {
+    pub fn compatible(&self) -> bool {
+        self.missing.is_empty()
+            && self
+                .schema_version
+                .map(|v| v <= EXPECTED_SCHEMA_VERSION)
+                .unwrap_or(false)
+    }
+}
+
+/// Koneksi read-only ke DB YurRouter yang ditulis Node.
+pub struct YurDb {
+    conn: Connection,
+}
+
+impl YurDb {
+    /// Buka read-only. Tidak pernah menjalankan PRAGMA journal_mode
+    /// (itu menulis header DB); WAL yang sudah diset Node dibaca apa
+    /// adanya — pembaca WAL butuh akses -wal/-shm di direktori yang
+    /// sama, sama seperti pembaca SQLite mana pun.
+    pub fn open_readonly(path: &Path) -> Result<Self> {
+        let conn = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        conn.execute_batch(
+            "PRAGMA query_only = ON;
+             PRAGMA busy_timeout = 5000;
+             PRAGMA foreign_keys = ON;",
+        )?;
+        Ok(Self { conn })
+    }
+
+    pub fn schema_report(&self) -> Result<SchemaReport> {
+        let journal_mode: String = self
+            .conn
+            .query_row("PRAGMA journal_mode", [], |r| r.get(0))?;
+        let mut stmt = self.conn.prepare(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+        )?;
+        let tables: Vec<String> = stmt
+            .query_map([], |r| r.get(0))?
+            .collect::<std::result::Result<_, _>>()?;
+        let schema_version: Option<i64> = if tables.iter().any(|t| t == "_meta") {
+            self.conn
+                .query_row(
+                    "SELECT value FROM _meta WHERE key = 'schemaVersion'",
+                    [],
+                    |r| r.get::<_, String>(0),
+                )
+                .optional()?
+                .and_then(|v| v.trim().parse::<i64>().ok())
+        } else {
+            None
+        };
+        let mut missing = Vec::new();
+        for (table, columns) in EXPECTED_COLUMNS {
+            if !tables.iter().any(|t| t == table) {
+                missing.push(format!("{table}.*"));
+                continue;
+            }
+            let mut stmt = self.conn.prepare(&format!("PRAGMA table_info({table})"))?;
+            let present: HashSet<String> = stmt
+                .query_map([], |r| r.get::<_, String>(1))?
+                .collect::<std::result::Result<_, _>>()?;
+            for col in *columns {
+                if !present.contains(*col) {
+                    missing.push(format!("{table}.{col}"));
+                }
+            }
+        }
+        Ok(SchemaReport {
+            schema_version,
+            journal_mode,
+            tables,
+            missing,
+        })
+    }
+
+    fn row_to_record(
+        row: &rusqlite::Row<'_>,
+        needs_migration: bool,
+    ) -> rusqlite::Result<ApiKeyRecord> {
+        let key_col: Option<String> = row.get("key")?;
+        let stored_prefix: Option<String> = row.get("keyPrefix")?;
+        let key_prefix = stored_prefix.or_else(|| {
+            key_col
+                .as_deref()
+                .filter(|k| !k.starts_with("hash:"))
+                .map(|k| key_prefix(k).to_string())
+        });
+        Ok(ApiKeyRecord {
+            id: row.get("id")?,
+            name: row.get("name")?,
+            machine_id: row.get("machineId")?,
+            is_active: row.get::<_, Option<i64>>("isActive")? == Some(1),
+            created_at: row.get("createdAt")?,
+            key_prefix,
+            must_rotate: row.get::<_, Option<i64>>("mustRotate")? == Some(1),
+            needs_migration,
+        })
+    }
+
+    /// Cermin `getApiKeyByKey` TANPA tulis migrasi: hash dulu, lalu
+    /// plaintext legacy (ditandai `needs_migration`).
+    pub fn lookup_api_key(&self, key: &str) -> Result<Option<ApiKeyRecord>> {
+        if key.is_empty() || key.starts_with("hash:") {
+            return Ok(None);
+        }
+        let hash = hash_api_key(key);
+        let by_hash = self
+            .conn
+            .query_row("SELECT * FROM apiKeys WHERE keyHash = ?1", [&hash], |r| {
+                Self::row_to_record(r, false)
+            })
+            .optional()?;
+        if by_hash.is_some() {
+            return Ok(by_hash);
+        }
+        let legacy = self
+            .conn
+            .query_row("SELECT * FROM apiKeys WHERE key = ?1", [key], |r| {
+                Self::row_to_record(r, true)
+            })
+            .optional()?;
+        Ok(legacy)
+    }
+
+    /// Cermin `validateApiKey`: key dikenal DAN isActive.
+    pub fn validate_api_key(&self, key: &str) -> Result<bool> {
+        if key.is_empty() || key.starts_with("hash:") {
+            return Ok(false);
+        }
+        let hash = hash_api_key(key);
+        let active: Option<Option<i64>> = self
+            .conn
+            .query_row(
+                "SELECT isActive FROM apiKeys WHERE keyHash = ?1 OR key = ?2",
+                rusqlite::params![hash, key],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(active == Some(Some(1)))
+    }
+
+    /// Cermin `findApiKeyByHash` (hash 16 karakter pertama SHA-256).
+    pub fn find_api_key_by_hash16(&self, hash16: &str) -> Result<Option<ApiKeyRecord>> {
+        if hash16.is_empty() || hash16 == "local" {
+            return Ok(None);
+        }
+        let mut stmt = self.conn.prepare("SELECT * FROM apiKeys")?;
+        let rows = stmt.query_map([], |r| {
+            let key_col: Option<String> = r.get("key")?;
+            let key_hash: Option<String> = r.get("keyHash")?;
+            Ok((key_col, key_hash, Self::row_to_record(r, false)?))
+        })?;
+        for row in rows {
+            let (key_col, key_hash, record) = row?;
+            let Some(key_col) = key_col else { continue };
+            let h = match &key_hash {
+                Some(kh) => kh.chars().take(16).collect::<String>(),
+                None => hash_api_key(&key_col).chars().take(16).collect(),
+            };
+            if h == hash16 {
+                return Ok(Some(record));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Baca kv JSON (kvStore.js: value = JSON.stringify, parseJson
+    /// fallback null bila rusak).
+    pub fn kv_get_json(&self, scope: &str, key: &str) -> Result<Option<serde_json::Value>> {
+        let raw: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT value FROM kv WHERE scope = ?1 AND key = ?2",
+                rusqlite::params![scope, key],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(raw.and_then(|v| serde_json::from_str(&v).ok()))
+    }
+
+    /// State sesi dari kv `yur` — cermin `sessionState()` JS:
+    /// sv default 1 (termasuk bila tersimpan 0), revoked default {}.
+    pub fn session_state(&self) -> Result<(i64, HashSet<String>)> {
+        let sv = self
+            .kv_get_json("yur", "sessionVersion")?
+            .and_then(|v| v.as_i64())
+            .filter(|v| *v != 0)
+            .unwrap_or(1);
+        let revoked = self
+            .kv_get_json("yur", "revokedSessions")?
+            .and_then(|v| {
+                v.as_object()
+                    .map(|o| o.keys().cloned().collect::<HashSet<String>>())
+            })
+            .unwrap_or_default();
+        Ok((sv, revoked))
+    }
+
+    pub fn verify_dashboard_session(
+        &self,
+        token: &str,
+        secret: &[u8],
+        now_unix: i64,
+    ) -> Result<bool> {
+        let (sv, revoked) = self.session_state()?;
+        Ok(verify_session_token(token, secret, now_unix, sv, &revoked))
+    }
+
+    /// Hash password dashboard dari settings.data JSON (localDb
+    /// getSettings().password), None bila belum diset.
+    pub fn dashboard_password_hash(&self) -> Result<Option<String>> {
+        let raw: Option<String> = self
+            .conn
+            .query_row("SELECT data FROM settings WHERE id = 1", [], |r| r.get(0))
+            .optional()?;
+        Ok(raw
+            .and_then(|v| serde_json::from_str::<serde_json::Value>(&v).ok())
+            .and_then(|v| {
+                v.get("password")
+                    .and_then(|p| p.as_str())
+                    .map(str::to_string)
+            })
+            .filter(|p| !p.is_empty()))
+    }
+}
+
+/// Cermin `verifyDashboardPassword`: bcrypt bila hash tersimpan,
+/// selain itu banding persis dengan INITIAL_PASSWORD/default.
+pub fn verify_dashboard_password(
+    password: &str,
+    stored_hash: Option<&str>,
+    initial_password: &str,
+) -> bool {
+    if password.is_empty() {
+        return false;
+    }
+    match stored_hash {
+        Some(hash) if !hash.is_empty() => bcrypt::verify(password, hash).unwrap_or(false),
+        _ => constant_time_eq(password.as_bytes(), initial_password.as_bytes()),
+    }
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+fn b64url_decode(input: &str) -> Option<Vec<u8>> {
+    let mut vals = Vec::with_capacity(input.len());
+    for c in input.bytes() {
+        let v = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'-' => 62,
+            b'_' => 63,
+            b'=' => break,
+            _ => return None,
+        };
+        vals.push(v);
+    }
+    let mut out = Vec::with_capacity(vals.len() * 3 / 4);
+    for chunk in vals.chunks(4) {
+        if chunk.len() == 1 {
+            return None;
+        }
+        let mut acc: u32 = 0;
+        for (i, v) in chunk.iter().enumerate() {
+            acc |= (*v as u32) << (18 - 6 * i);
+        }
+        out.push((acc >> 16) as u8);
+        if chunk.len() > 2 {
+            out.push((acc >> 8) as u8);
+        }
+        if chunk.len() > 3 {
+            out.push(acc as u8);
+        }
+    }
+    Some(out)
+}
+
+/// Verifikasi JWT sesi dashboard HS256 — cermin
+/// `verifyDashboardAuthToken`: alg HS256 saja, tanda tangan HMAC,
+/// exp/nbf dihormati (jose), klaim authenticated=true, jti ada,
+/// sv cocok, jti tidak direvoke. Murni (tanpa DB) supaya bisa
+/// golden-test lawan JS.
+pub fn verify_session_token(
+    token: &str,
+    secret: &[u8],
+    now_unix: i64,
+    session_version: i64,
+    revoked_jtis: &HashSet<String>,
+) -> bool {
+    let mut parts = token.split('.');
+    let (Some(header_b64), Some(payload_b64), Some(sig_b64), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return false;
+    };
+    let Some(header_raw) = b64url_decode(header_b64) else {
+        return false;
+    };
+    let Ok(header) = serde_json::from_slice::<serde_json::Value>(&header_raw) else {
+        return false;
+    };
+    if header.get("alg").and_then(|a| a.as_str()) != Some("HS256") {
+        return false;
+    }
+    let Some(sig) = b64url_decode(sig_b64) else {
+        return false;
+    };
+    let mut mac = match Hmac::<Sha256>::new_from_slice(secret) {
+        Ok(m) => m,
+        Err(_) => return false,
+    };
+    mac.update(header_b64.as_bytes());
+    mac.update(b".");
+    mac.update(payload_b64.as_bytes());
+    if !constant_time_eq(&mac.finalize().into_bytes(), &sig) {
+        return false;
+    }
+    let Some(payload_raw) = b64url_decode(payload_b64) else {
+        return false;
+    };
+    let Ok(payload) = serde_json::from_slice::<serde_json::Value>(&payload_raw) else {
+        return false;
+    };
+    // NumericDate bisa float di JWT; banding sebagai f64 seperti jose.
+    if let Some(exp) = payload.get("exp").and_then(|v| v.as_f64()) {
+        if (now_unix as f64) >= exp {
+            return false;
+        }
+    }
+    if let Some(nbf) = payload.get("nbf").and_then(|v| v.as_f64()) {
+        if (now_unix as f64) < nbf {
+            return false;
+        }
+    }
+    if payload.get("authenticated").and_then(|v| v.as_bool()) != Some(true) {
+        return false;
+    }
+    let Some(jti) = payload.get("jti").and_then(|v| v.as_str()) else {
+        return false;
+    };
+    if jti.is_empty() || revoked_jtis.contains(jti) {
+        return false;
+    }
+    payload.get("sv").and_then(|v| v.as_i64()) == Some(session_version)
+}

@@ -118,3 +118,48 @@ rilis rusak. Konsekuensinya eksplisit:
   `rust/yur-native/README.md`), dibuktikan di HP/Termux +
   pale-tide + hermes-orkut dulu. Sampai itu dikerjakan, fail-open
   di atas adalah kontrak rilisnya.
+
+## Tahap 5 (DB/auth) + tahap 6 langkah pertama + packaging, 17 Des 2026 malam
+
+- `rust/yur-db` (rusqlite bundled, sha2/hmac, bcrypt): baca DB Node
+  read-only (`SQLITE_OPEN_READ_ONLY` + query_only) — Node tetap
+  satu-satunya penulis, dual-write mustahil konstruksi. Schema/WAL
+  compatible (SCHEMA_VERSION 9), schema_report kolom minimum.
+  Auth cermin JS: hash API key `sk-yur-` SHA-256 hex, lookup legacy
+  plaintext ditandai `needs_migration` (JS menulis migrasi, Rust
+  tidak), validate + hash16, sesi JWT HS256 (authenticated+jti+sv
+  vs kv sessionVersion/revokedSessions, MFA-pending ditolak),
+  password bcrypt settings + fallback INITIAL_PASSWORD.
+  Golden differential lawan JS hidup (DB dibuat node:sqlite WAL,
+  JWT ditandatangani node:crypto, penulis Node masih terbuka saat
+  Rust membaca): 6 key + 8 token semua keputusan sama.
+  cargo test yur-db 4/4. Belum di-wire ke sidecar/produksi.
+- Keputusan single binary: **embed dashboard statis, bukan port API
+  routes dulu.** Alasan: svelte-dashboard sudah adapter-static
+  ssr=false base /v2 (build 1,3 MB/123 file) sehingga bisa ditanam
+  apa adanya; API ada 235 route.js Next yang tidak bisa embed dan
+  port-nya kerja per-route berbulan-bulan. Embed memberi binary
+  nyata sekarang tanpa mengubah perilaku API (Node tetap /api/*).
+  Implementasi: `rust/yur-sidecar/build.rs` menanam
+  svelte-dashboard/build + aset branding public (logo Y #2F6BFF,
+  mascot hime) via include_bytes; tanpa build dashboard, placeholder
+  berbranding (Y biru + hairpin pink #FFA8C5), bukan gagal compile.
+  Rute GET /v2/* + /logo-y.svg dll, SPA fallback tanpa ekstensi,
+  aset hilang 404, traversal ditolak, immutable cache _app.
+  Smoke lokal: /v2 200 HTML asli, /v2/chat 200, aset immutable 200,
+  hilang/traversal 404, binary release 6,9 MB (dashboard ter-embed).
+  Single binary FINAL tetap butuh port /api/* + executor penuh +
+  switch penulis DB; ini langkah pertama, bukan final.
+- Packaging: CI job dashboard-build sekali + matrix rust-binaries
+  (linux-x64/arm64, darwin-arm64, win32-x64) build sidecar release
+  ber-embed, smoke /v2 bukan placeholder (non-Windows), artifact
+  per platform. Publish npm sekarang membangun sidecar sesudah
+  build:v2 dan verifikasi tarball WAJIB berisi
+  package/app/yur-sidecar + yur-sidecar.target — build gagal =
+  publish gagal. Tarball membawa binary linux-x64 saja (runner
+  publish); marker platform membuat launcher melewatinya bersih di
+  platform lain (fail-open Node/JS), artifact CI untuk platform
+  lain. Ini menggantikan kontrak "rilis tanpa binary" di bawah
+  untuk sidecar; addon yur-native tetap opsional fallback JS.
+  Belum terbukti: run CI/publish sungguhan, HP/Termux, pale-tide,
+  hermes-orkut. Jangan publish sebelum CI hijau terbaca.
