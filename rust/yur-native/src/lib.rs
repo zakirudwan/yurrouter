@@ -804,6 +804,11 @@ pub fn translator_openai_to_claude_request(input: String) -> Option<String> { tr
 pub fn translator_openai_to_gemini_request(input: String) -> Option<String> { translator::translator_openai_to_gemini_request_json(&input) }
 #[napi]
 pub fn translator_openai_to_antigravity_request(input: String) -> Option<String> { translator::translator_openai_to_antigravity_request_json(&input) }
+// Translator pivot batch #2: response Claude/Gemini/Antigravity -> OpenAI.
+#[napi]
+pub fn translator_claude_to_openai_response(input: String) -> Option<String> { translator::translator_claude_to_openai_response_json(&input) }
+#[napi]
+pub fn translator_gemini_to_openai_response(input: String) -> Option<String> { translator::translator_gemini_to_openai_response_json(&input) }
 
 // Executor batch #1: executor_plan per format (yur-executor).
 #[napi]

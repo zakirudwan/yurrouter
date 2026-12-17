@@ -35,7 +35,12 @@
 // translator/request/openai-to-{claude,gemini}.js lewat
 // tryNativePivot* di bawah (batch pivot #1, spec
 // docs/rust-translator-pivot-batch1-spec.md; golden 83 kasus di
-// rust/yur-native/fixtures/translator-pivot-golden.json).
+// rust/yur-native/fixtures/translator-pivot-golden.json), dan
+// pivot response Claude/Gemini/Antigravity -> OpenAI di
+// translator/response/{claude,gemini}-to-openai.js lewat
+// tryNativeResponse* di bawah (batch pivot #2, spec
+// docs/rust-translator-response-pivot-batch2-spec.md; golden di
+// rust/yur-native/fixtures/translator-response-pivot-golden.json).
 // hasValidContent SENGAJA belum di-wire: satu-satunya caller-nya
 // internal formats/claude.js, yang diimpor file ini (sirkular),
 // dan delegasi per-pesan akan men-stringify content tiap pesan.
@@ -817,4 +822,328 @@ export function tryNativePivotAntigravity(model, body, stream, antigravity, reso
     entropy,
   });
   return out ? out.result : null;
+}
+
+// ─── Pivot response Claude/Gemini/Antigravity -> OpenAI (batch #2) ────
+//
+// Fungsi response stateful per chunk stream: wrapper memproyeksikan
+// field state yang dibaca + lookup toolNameMap untuk nama yang
+// muncul di chunk ini + (Claude) size/entri toolCalls untuk
+// chunk.index saja, memasok satu nowMs, lalu menerapkan patch
+// assignment berurutan + operasi Map + efek signature yang Rust
+// kembalikan — sesudah envelope tervalidasi utuh. null = fallback:
+// tidak ada yang diterapkan, fungsi JS asli jalan atas state yang
+// belum tersentuh (termasuk throw/efek parsialnya sendiri).
+// Spec: docs/rust-translator-response-pivot-batch2-spec.md.
+
+const CLAUDE_RESPONSE_READ = [
+  "messageId", "model", "toolCallIndex", "serverToolBlockIndex",
+  "finishReason", "finishReasonSent", "usage",
+];
+const CLAUDE_RESPONSE_WRITE = [
+  ...CLAUDE_RESPONSE_READ, "textBlockStarted", "thinkingBlockStarted",
+];
+const GEMINI_RESPONSE_READ = [
+  "messageId", "model", "functionIndex", "geminiToolCallCount",
+  "pendingThoughtSignature", "usage",
+];
+const GEMINI_RESPONSE_WRITE = [...GEMINI_RESPONSE_READ, "finishReason"];
+
+/**
+ * Deskriptor pertama di rantai prototipe untuk key: null bila tidak
+ * ada, "accessor" bila getter/setter, atau { value, writable }.
+ */
+function firstDescriptor(obj, key) {
+  let cur = obj;
+  while (cur !== null && cur !== undefined) {
+    const desc = Object.getOwnPropertyDescriptor(cur, key);
+    if (desc) {
+      if (!("value" in desc)) return "accessor";
+      return { value: desc.value, writable: !!desc.writable };
+    }
+    cur = Object.getPrototypeOf(cur);
+  }
+  return null;
+}
+
+/**
+ * State layak native: objek non-array extensible; field yang
+ * ditulis data-property writable atau belum ada (accessor/
+ * non-writable -> fallback, JS mereproduksi throw-nya); field
+ * ekstra yang dibaca (toolCalls/toolNameMap/sessionId) bukan
+ * accessor supaya wrapper tidak memicu getter yang fallback JS
+ * akan picu lagi.
+ */
+function responseStateEligible(state, writeFields, extraReadFields) {
+  if (!isPlainObject(state) || !Object.isExtensible(state)) return false;
+  for (const field of writeFields) {
+    const desc = firstDescriptor(state, field);
+    if (desc === "accessor") return false;
+    if (desc && !desc.writable) return false;
+  }
+  for (const field of extraReadFields) {
+    if (firstDescriptor(state, field) === "accessor") return false;
+  }
+  return true;
+}
+
+/** Proyeksi field terbaca; undefined dihilangkan (= tidak ada). */
+function projectResponseState(state, readFields) {
+  const projected = {};
+  for (const field of readFields) {
+    const value = state[field];
+    if (value === undefined) continue;
+    if (!pivotJsonSafe(value, new Set())) return null;
+    projected[field] = value;
+  }
+  return projected;
+}
+
+/**
+ * Resolve lookup toolNameMap hanya untuk nama yang muncul di chunk
+ * ini. null = toolNameMap bentuk asing (bukan Map persis/null) ->
+ * fallback. Nilai map yang falsy/tidak ada jadi null (JS: `|| name`).
+ */
+function resolveResponseToolNames(state, names) {
+  const map = state.toolNameMap;
+  // Null-prototype: nama tool "__proto__" harus jadi kunci sendiri,
+  // bukan mengubah prototipe objek proyeksi.
+  const resolved = Object.create(null);
+  if (map === undefined || map === null) {
+    for (const name of names) resolved[name] = null;
+    return resolved;
+  }
+  if (!(map instanceof Map) || Object.getPrototypeOf(map) !== Map.prototype) {
+    return null;
+  }
+  for (const name of names) {
+    const value = map.get(name);
+    if (value === undefined || !value) {
+      resolved[name] = null;
+    } else if (pivotJsonSafe(value, new Set())) {
+      resolved[name] = value;
+    } else {
+      return null;
+    }
+  }
+  return resolved;
+}
+
+function isExactMap(value) {
+  return value instanceof Map && Object.getPrototypeOf(value) === Map.prototype;
+}
+
+/**
+ * Entri minimal toolCalls untuk chunk.index. { size, entry } atau
+ * null = toolCalls bukan Map persis -> fallback. entry null =
+ * tidak ada entri (atau index objek/array yang Rust tolak bila
+ * benar dibutuhkan); { bad: true } = entri asing yang Rust tolak
+ * hanya bila chunk ini benar menyentuhnya.
+ */
+function projectToolCallEntry(state, chunk) {
+  const map = state.toolCalls;
+  if (!isExactMap(map)) return null;
+  const size = map.size;
+  const index = chunk.index;
+  if (index !== null && typeof index === "object") {
+    return { size, entry: null };
+  }
+  const entry = map.get(index);
+  if (entry === undefined) return { size, entry: null };
+  const bad = { size, entry: { bad: true } };
+  if (!isPlainObject(entry)) return bad;
+  const readField = (obj, key) => {
+    const desc = firstDescriptor(obj, key);
+    if (desc === "accessor") return null;
+    if (!desc || desc.value === undefined) return { has: false, value: null };
+    return { has: true, value: desc.value };
+  };
+  const entryIndex = readField(entry, "index");
+  const entryId = readField(entry, "id");
+  const entryFunction = readField(entry, "function");
+  if (!entryIndex || !entryId || !entryFunction) return bad;
+  if (!entryFunction.has || !isPlainObject(entryFunction.value)) return bad;
+  const entryArguments = readField(entryFunction.value, "arguments");
+  if (!entryArguments) return bad;
+  for (const field of [entryIndex, entryId]) {
+    if (field.has && !pivotJsonSafe(field.value, new Set())) return bad;
+  }
+  // Nilai arguments TIDAK diproyeksikan: ia tumbuh tiap delta dan
+  // mengirimnya utuh per chunk itu kuadratik. Rust hanya perlu
+  // tahu bentuk entri layak; op appendArgs membawa partial dan
+  // wrapper menjalankan `arguments += partial` persis JS.
+  return {
+    size,
+    entry: {
+      hasIndex: entryIndex.has,
+      index: entryIndex.value,
+      hasId: entryId.has,
+      id: entryId.value,
+      hasArguments: entryArguments.has,
+      arguments: null,
+    },
+  };
+}
+
+function isScalarKey(key) {
+  return (
+    key === null ||
+    typeof key === "string" ||
+    typeof key === "boolean" ||
+    (typeof key === "number" && Number.isFinite(key))
+  );
+}
+
+function decodeToolCallKey(key) {
+  if (isScalarKey(key)) return { ok: true, key };
+  if (
+    isPlainObject(key) &&
+    Object.keys(key).length === 1 &&
+    key.$undefined === true
+  ) {
+    return { ok: true, key: undefined };
+  }
+  return { ok: false, key: null };
+}
+
+/**
+ * Validasi envelope utuh DULU (patch hanya field whitelist, ops
+ * dan effects berbentuk persis), baru terapkan patch berurutan +
+ * operasi Map + efek signature. Envelope rusak = null tanpa
+ * menyentuh state. Sukses = { result } (result bisa null).
+ */
+function applyResponsePivot(state, parsed, writeFields, storeSignature) {
+  if (!parsed || typeof parsed !== "object") return null;
+  const { result, patch, toolCallOps, effects } = parsed;
+  if (!(result === null || Array.isArray(result))) return null;
+  if (!Array.isArray(patch) || !Array.isArray(toolCallOps) || !Array.isArray(effects)) {
+    return null;
+  }
+  const whitelist = new Set(writeFields);
+  for (const entry of patch) {
+    if (
+      !Array.isArray(entry) ||
+      entry.length !== 3 ||
+      typeof entry[0] !== "string" ||
+      !whitelist.has(entry[0]) ||
+      typeof entry[1] !== "boolean"
+    ) {
+      return null;
+    }
+  }
+  const decodedOps = [];
+  for (const op of toolCallOps) {
+    if (!Array.isArray(op) || op.length !== 3) return null;
+    const decoded = decodeToolCallKey(op[1]);
+    if (!decoded.ok) return null;
+    if (op[0] === "set") {
+      if (!isPlainObject(op[2])) return null;
+    } else if (op[0] !== "appendArgs") {
+      return null;
+    }
+    decodedOps.push([op[0], decoded.key, op[2]]);
+  }
+  for (const effect of effects) {
+    if (
+      !Array.isArray(effect) ||
+      effect.length !== 2 ||
+      typeof effect[0] !== "string" ||
+      typeof effect[1] !== "string"
+    ) {
+      return null;
+    }
+  }
+  for (const [key, hasValue, value] of patch) {
+    state[key] = hasValue ? value : undefined;
+  }
+  for (const [op, key, value] of decodedOps) {
+    if (op === "set") {
+      state.toolCalls.set(key, value);
+    } else {
+      const entry = state.toolCalls.get(key);
+      if (entry && typeof entry === "object" && entry.function && typeof entry.function === "object") {
+        entry.function.arguments += value;
+      }
+    }
+  }
+  for (const [callId, signature] of effects) {
+    storeSignature(callId, signature, state.sessionId, state.model);
+  }
+  return { result };
+}
+
+function responseChunkEligible(chunk) {
+  return isPlainObject(chunk) && pivotJsonSafe(chunk, new Set());
+}
+
+/**
+ * tryNativeResponseClaude(chunk, state) — { result } dari Rust
+ * (patch/ops sudah diterapkan ke state), atau null untuk fallback
+ * JS asli utuh.
+ */
+export function tryNativeResponseClaude(chunk, state) {
+  if (!nativeEnabled()) return null;
+  if (typeof addon?.translatorClaudeToOpenaiResponse !== "function") return null;
+  if (!responseChunkEligible(chunk)) return null;
+  if (!responseStateEligible(state, CLAUDE_RESPONSE_WRITE, ["toolCalls", "toolNameMap"])) {
+    return null;
+  }
+  const projected = projectResponseState(state, CLAUDE_RESPONSE_READ);
+  if (!projected) return null;
+  const blockName = chunk.content_block?.name;
+  const toolNames = resolveResponseToolNames(
+    state,
+    typeof blockName === "string" ? [blockName] : [],
+  );
+  if (!toolNames) return null;
+  const toolCalls = projectToolCallEntry(state, chunk);
+  if (!toolCalls) return null;
+  const parsed = pivotDelegate("translatorClaudeToOpenaiResponse", {
+    chunk,
+    state: projected,
+    toolNames,
+    toolCallsSize: toolCalls.size,
+    toolCallEntry: toolCalls.entry,
+    nowMs: Date.now(),
+  });
+  if (!parsed) return null;
+  return applyResponsePivot(state, parsed, CLAUDE_RESPONSE_WRITE, () => {});
+}
+
+/**
+ * tryNativeResponseGemini(chunk, state, storeSignature) — sama,
+ * plus efek storeGeminiThoughtSignature lewat callback pemanggil
+ * (menghindari impor sirkular ke thoughtSignatureStore).
+ */
+export function tryNativeResponseGemini(chunk, state, storeSignature) {
+  if (!nativeEnabled()) return null;
+  if (typeof addon?.translatorGeminiToOpenaiResponse !== "function") return null;
+  if (typeof storeSignature !== "function") return null;
+  if (!responseChunkEligible(chunk)) return null;
+  if (!responseStateEligible(state, GEMINI_RESPONSE_WRITE, ["toolNameMap", "sessionId"])) {
+    return null;
+  }
+  const projected = projectResponseState(state, GEMINI_RESPONSE_READ);
+  if (!projected) return null;
+  // Ekstraksi nama tool hanya optimasi proyeksi: nama yang terlewat
+  // membuat Rust menolak dan JS melayani, bukan hasil yang salah.
+  const names = [];
+  const response = chunk.response || chunk;
+  const parts = response?.candidates?.[0]?.content?.parts;
+  if (Array.isArray(parts)) {
+    for (const part of parts) {
+      const name = part?.functionCall?.name;
+      if (typeof name === "string") names.push(name);
+    }
+  }
+  const toolNames = resolveResponseToolNames(state, names);
+  if (!toolNames) return null;
+  const parsed = pivotDelegate("translatorGeminiToOpenaiResponse", {
+    chunk,
+    state: projected,
+    toolNames,
+    nowMs: Date.now(),
+  });
+  if (!parsed) return null;
+  return applyResponsePivot(state, parsed, GEMINI_RESPONSE_WRITE, storeSignature);
 }

@@ -7,6 +7,7 @@ import { reasoningDelta } from "../concerns/reasoning.js";
 import { encodeDataUri } from "../concerns/image.js";
 import { toOpenAIFinish } from "../concerns/finishReason.js";
 import { storeGeminiThoughtSignature } from "../../services/thoughtSignatureStore.js";
+import { tryNativeResponseGemini } from "../../../src/lib/yur/translatorNative.js";
 
 // Build chunk meta for current gemini state
 function chunkMeta(state) {
@@ -40,6 +41,12 @@ function emitFunctionCall(functionCall, state, signature = null) {
 // Convert Gemini response chunk to OpenAI format
 export function geminiToOpenAIResponse(chunk, state) {
   if (!chunk) return null;
+
+  // Pivot response Rust di belakang YUR_NATIVE_TRANSLATOR=1
+  // (batch pivot #2; fungsi ini juga melayani antigravity/
+  // gemini-cli/vertex -> openai); null = JS asli di bawah utuh.
+  const native = tryNativeResponseGemini(chunk, state, storeGeminiThoughtSignature);
+  if (native) return native.result;
   
   // Handle Antigravity wrapper
   const response = chunk.response || chunk;

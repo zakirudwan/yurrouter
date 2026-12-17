@@ -5,6 +5,7 @@ import { buildChunk } from "../concerns/chunk.js";
 import { toOpenAIUsage } from "../concerns/usage.js";
 import { reasoningDelta } from "../concerns/reasoning.js";
 import { toOpenAIFinish } from "../concerns/finishReason.js";
+import { tryNativeResponseClaude } from "../../../src/lib/yur/translatorNative.js";
 
 // Create OpenAI chunk helper
 function createChunk(state, delta, finishReason = null) {
@@ -18,6 +19,11 @@ function createChunk(state, delta, finishReason = null) {
 // Convert Claude stream chunk to OpenAI format
 export function claudeToOpenAIResponse(chunk, state) {
   if (!chunk) return null;
+
+  // Pivot response Rust di belakang YUR_NATIVE_TRANSLATOR=1
+  // (batch pivot #2); null = JS asli di bawah yang melayani utuh.
+  const native = tryNativeResponseClaude(chunk, state);
+  if (native) return native.result;
 
   const results = [];
   const event = chunk.type;

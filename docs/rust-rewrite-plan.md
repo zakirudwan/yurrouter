@@ -379,3 +379,54 @@ translateRequest (thinking/prepareClaude/cloaking tetap JS),
 budget-per-key tetap mati, tes HP, aktivasi produksi (pale-tide/
 hermes-orkut tidak disentuh), push/CI. Kuota 15+15 tidak
 terpenuhi (satu agent).
+
+## Batch translator pivot #2 (response), 18 Des 2026
+Spec docs/rust-translator-response-pivot-batch2-spec.md. Pivot
+response Claude/Gemini/Antigravity -> OpenAI di-port ke Rust di
+rust/yur-native/src/translator.rs dan di-switch di fungsi response
+JS-nya sendiri di belakang flag yang sudah ada
+YUR_NATIVE_TRANSLATOR=1 persis (default mati = JS persis; produksi
+tidak berubah). Antigravity -> OpenAI adalah fungsi Gemini yang
+sama (wrapper {response:{...}}); vertex:openai ikut ter-switch
+bila flag nyala karena fungsi sama, dicatat apa adanya. Fungsi
+stateful per chunk: Rust mengembalikan result + patch assignment
+state berurutan + operasi Map toolCalls + efek
+storeGeminiThoughtSignature; wrapper memproyeksikan field state
+yang dibaca, lookup toolNameMap hanya nama di chunk ini, dan
+size/entri toolCalls untuk chunk.index saja (nilai arguments
+tidak menyeberang, op appendArgs menjalankan += partial persis
+JS, anti-kuadratik), memasok satu nowMs, memvalidasi envelope
+utuh baru menerapkan. Rust menolak bentuk tak tercerminkan
+(model/id/nama tool undefined di hasil, index NaN, part null,
+parts non-iterable, entri toolCalls asing yang disentuh) ->
+fallback JS utuh atas state belum tersentuh, termasuk throw dan
+efek parsialnya; tidak ada efek signature ganda. Perbedaan
+disengaja: identitas objek (entri toolCalls/finalChunk.usage
+salinan JSON, aliasing JS tidak direproduksi) dan satu nowMs per
+chunk upstream.
+Golden differential lawan JS hidup 82/82 (claude 41, gemini 41;
+result + state sesudah + toolCalls sesudah + effects terverifikasi
+ke store asli; regenerasi deterministik, hash sama dua run),
+cargo yur-native 143/143, vitest native-translator-response-pivot
+9/9 + native-translator(-pivot)/refusal/thinking-boundaries/
+thought-signature/stream-tool-call-id terkait (total 57/57 di 7
+file; 26/26 di 4 file stream juga hijau dengan flag nyala), fuzz
+differential 600 sekuens x 12 chunk flag mati vs nyala identik,
+clippy tanpa warning baru dari kode pivot (error clippy lama di
+free_score.rs test tidak disentuh).
+Bench pivot response (VM): claude text-delta kecil JS 0,0013ms vs
+native 0,0217ms/chunk; input-json-delta arguments lama 10KB JS
+0,0008 vs native 0,0252; text 32KB JS 0,0005 vs native 0,5196;
+gemini text kecil JS 0,0008 vs native 0,0210; 100 parts JS 0,0150
+vs native 0,7677; functionCall+signature JS 0,0230 vs native
+0,0546 — native MASIH LEBIH LAMBAT di semua kasus per chunk
+(envelope JSON napi + pivotJsonSafe), flag opt-in bukan klaim
+menang; aktivasi produksi butuh keputusan bench tersendiri sama
+seperti batch sebelumnya. Belum: response pivot lain (openai ->
+claude/antigravity/responses, kiro/cursor/ollama/commandcode ->
+openai), request pivot lain (kiro/cursor/ollama/commandcode/
+vertex/responses, ->openai), translateRequest/translateResponse
+(thinking/prepareClaude/cloaking/restoreToolNames tetap JS),
+budget-per-key tetap mati, tes HP, aktivasi produksi (pale-tide/
+hermes-orkut tidak disentuh), push/CI. Kuota 15+15 tidak
+terpenuhi (satu agent).

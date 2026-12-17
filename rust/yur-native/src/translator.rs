@@ -4888,6 +4888,1009 @@ pub fn openai_to_antigravity_request(
     ))
 }
 
+
+// ─── Pivot response Claude/Gemini/Antigravity -> OpenAI ─────────────────
+//
+// Port `open-sse/translator/response/claude-to-openai.js` +
+// `gemini-to-openai.js` (batch pivot #2, 18 Des 2026; spec
+// docs/rust-translator-response-pivot-batch2-spec.md). Fungsi
+// aslinya stateful per chunk stream: hasil di sini bukan cuma
+// chunk OpenAI, tapi juga daftar assignment state berurutan
+// (patch), operasi Map toolCalls (Claude), dan efek
+// storeGeminiThoughtSignature (Gemini) yang wrapper JS terapkan
+// sesudah envelope tervalidasi utuh. `None` = bentuk tidak
+// dicerminkan persis (JS akan melempar, atau hasil mengandung
+// undefined/NaN yang JSON tidak bisa wakili) -> wrapper jatuh ke
+// fallback JS asli atas state yang belum tersentuh, tidak pernah
+// menebak. Antigravity -> OpenAI adalah fungsi Gemini yang sama
+// (wrapper {response:{...}} dikupas di sini), sama seperti JS.
+
+/// Hasil pivot response: chunk OpenAI (None = JS mengembalikan
+/// null) + mutasi state/efek yang harus diterapkan wrapper.
+pub struct ResponsePivot {
+    pub result: Option<Json>,
+    /// Assignment state berurutan persis eksekusi JS; nilai None =
+    /// assign undefined.
+    pub patch: Vec<(String, Option<Json>)>,
+    /// Operasi Map toolCalls: ["set", key, toolCall] /
+    /// ["appendArgs", key, partialJson] (wrapper: arguments +=
+    /// partial, persis JS). Key undefined JS
+    /// diwakili {"$undefined":true} (key asli selalu skalar).
+    pub tool_call_ops: Vec<Json>,
+    /// Panggilan storeGeminiThoughtSignature yang benar-benar
+    /// menyimpan (callId + signature string non-kosong, persis
+    /// guard fungsi aslinya): (callId, signature).
+    pub effects: Vec<(String, String)>,
+}
+
+impl ResponsePivot {
+    fn empty() -> ResponsePivot {
+        ResponsePivot {
+            result: None,
+            patch: Vec::new(),
+            tool_call_ops: Vec::new(),
+            effects: Vec::new(),
+        }
+    }
+}
+
+/// `a + b` JS untuk nilai JSON: string/array/objek di salah satu
+/// sisi memaksa konkatenasi String(), sisanya penjumlahan angka.
+fn js_add(a: &Json, b: &Json) -> Json {
+    let stringy = |v: &Json| matches!(v, Json::Str(_) | Json::Arr(_) | Json::Obj(_));
+    if stringy(a) || stringy(b) {
+        Json::Str(format!("{}{}", js_string(a), js_string(b)))
+    } else {
+        Json::Num(js_number(a) + js_number(b))
+    }
+}
+
+/// Angka hasil hitungan harus finite supaya terwakili JSON persis;
+/// Infinity/NaN di hasil atau patch -> fallback JS.
+fn finite_num(n: f64) -> Option<Json> {
+    if n.is_finite() {
+        Some(Json::Num(n))
+    } else {
+        None
+    }
+}
+
+fn check_finite(v: &Json) -> Option<()> {
+    match v {
+        Json::Num(n) if !n.is_finite() => None,
+        _ => Some(()),
+    }
+}
+
+/// `v > 0` JS untuk nilai JSON opsional (undefined -> false).
+fn js_gt_zero(v: Option<&Json>) -> bool {
+    match v {
+        Some(j) => js_number(j) > 0.0,
+        None => false,
+    }
+}
+
+/// `buildChunk` concerns/chunk.js. Model undefined di JS jadi
+/// kunci `model: undefined` di chunk hasil — tidak terwakili
+/// JSON, jadi None = fallback (bukan kunci dihilangkan diam-diam).
+fn build_chunk(
+    message_id: Option<&Json>,
+    model: Option<&Json>,
+    now_ms: f64,
+    delta: Json,
+    finish_reason: Option<Json>,
+) -> Option<Json> {
+    let model = model?.clone();
+    let id = match message_id {
+        Some(v) => format!("chatcmpl-{}", js_string(v)),
+        None => "chatcmpl-undefined".to_owned(),
+    };
+    Some(Json::obj(vec![
+        ("id", Json::Str(id)),
+        ("object", Json::str("chat.completion.chunk")),
+        ("created", Json::Num((now_ms / 1000.0).floor())),
+        ("model", model),
+        (
+            "choices",
+            Json::Arr(vec![Json::obj(vec![
+                ("index", Json::Num(0.0)),
+                ("delta", delta),
+                (
+                    "finish_reason",
+                    finish_reason.unwrap_or(Json::Null),
+                ),
+            ])]),
+        ),
+    ]))
+}
+
+/// `buildUsage` + `toOpenAIUsage` concerns/usage.js cabang
+/// claude/gemini. Raw bukan objek (array termasuk objek di JS)
+/// -> None, sama seperti aslinya.
+fn to_open_ai_usage(raw: Option<&Json>, kind: &str) -> Option<Json> {
+    let raw = raw?;
+    if !matches!(raw, Json::Obj(_) | Json::Arr(_)) {
+        return None;
+    }
+    let n = |key: &str| match raw.get(key) {
+        Some(Json::Num(v)) => *v,
+        _ => 0.0,
+    };
+    let (prompt, completion, total, cached, cache_creation, reasoning) = match kind {
+        "claude" => {
+            let input = n("input_tokens");
+            let output = n("output_tokens");
+            let cache_read = n("cache_read_input_tokens");
+            let cache_create = n("cache_creation_input_tokens");
+            let prompt = input + cache_read + cache_create;
+            (prompt, output, prompt + output, cache_read, cache_create, 0.0)
+        }
+        "gemini" => {
+            let cached = n("cachedContentTokenCount");
+            let prompt = n("promptTokenCount");
+            let thoughts = n("thoughtsTokenCount");
+            let total = n("totalTokenCount");
+            let mut candidates = n("candidatesTokenCount");
+            if candidates == 0.0 && total > 0.0 {
+                candidates = total - prompt - thoughts;
+                if candidates < 0.0 {
+                    candidates = 0.0;
+                }
+            }
+            (prompt, candidates + thoughts, total, cached, 0.0, thoughts)
+        }
+        _ => return None,
+    };
+    for v in [prompt, completion, total, cached, cache_creation, reasoning] {
+        finite_num(v)?;
+    }
+    let mut usage = Json::obj(vec![
+        ("prompt_tokens", Json::Num(prompt)),
+        ("completion_tokens", Json::Num(completion)),
+        ("total_tokens", Json::Num(total)),
+    ]);
+    if cached > 0.0 || cache_creation > 0.0 {
+        let mut details = Json::obj(vec![]);
+        if cached > 0.0 {
+            details.set("cached_tokens", Json::Num(cached));
+        }
+        if cache_creation > 0.0 {
+            details.set("cache_creation_tokens", Json::Num(cache_creation));
+        }
+        usage.set("prompt_tokens_details", details);
+    }
+    if reasoning > 0.0 {
+        usage.set(
+            "completion_tokens_details",
+            Json::obj(vec![("reasoning_tokens", Json::Num(reasoning))]),
+        );
+    }
+    Some(usage)
+}
+
+/// Lookup toolNameMap yang sudah di-resolve wrapper untuk nama
+/// yang muncul di chunk ini: `state.toolNameMap?.get(name) || name`.
+/// Nama hilang/non-string, atau nama string yang tidak ada di
+/// peta proyeksi (ekstraksi wrapper terlewat) -> None = fallback.
+fn lookup_tool_name(tool_names: &Json, name: Option<&Json>) -> Option<Json> {
+    let name_str = name?.as_str()?;
+    let mapped = tool_names.get(name_str)?;
+    if mapped.truthy() {
+        Some(mapped.clone())
+    } else {
+        Some(Json::Str(name_str.to_owned()))
+    }
+}
+
+/// `state.x++` JS: nilai lama sebagai angka (undefined -> NaN),
+/// state di-assign nilai+1. NaN/Infinity tidak terwakili -> None.
+fn js_post_increment(current: Option<&Json>) -> Option<(f64, Json)> {
+    let numeric = match current {
+        Some(v) => js_number(v),
+        None => f64::NAN,
+    };
+    if !numeric.is_finite() || !(numeric + 1.0).is_finite() {
+        return None;
+    }
+    Some((numeric, Json::Num(numeric + 1.0)))
+}
+
+/// Kesamaan ketat `===` untuk nilai JSON opsional. Array/objek di
+/// salah satu sisi adalah identitas referensi di JS yang tidak
+/// bisa diputuskan dari JSON -> None = fallback.
+fn js_strict_eq(a: Option<&Json>, b: Option<&Json>) -> Option<bool> {
+    for v in [a, b].into_iter().flatten() {
+        if matches!(v, Json::Arr(_) | Json::Obj(_)) {
+            return None;
+        }
+    }
+    Some(match (a, b) {
+        (None, None) => true,
+        (Some(x), Some(y)) => x == y,
+        _ => false,
+    })
+}
+
+/// Key Map toolCalls dari chunk.index: skalar apa adanya,
+/// undefined jadi penanda, array/objek (identitas) -> None.
+fn tool_call_key(index: Option<&Json>) -> Option<Json> {
+    match index {
+        None => Some(Json::obj(vec![("$undefined", Json::Bool(true))])),
+        Some(v @ (Json::Null | Json::Bool(_) | Json::Num(_) | Json::Str(_))) => {
+            Some(v.clone())
+        }
+        Some(_) => None,
+    }
+}
+
+/// `claudeToOpenAIResponse(chunk, state)` response/claude-to-openai.js.
+/// `state` proyeksi field yang dibaca; `tool_call_entry` entri
+/// minimal Map untuk chunk.index (None = tidak ada entri,
+/// {"bad":true} = entri asing yang tidak bisa diproyeksikan).
+pub fn claude_to_openai_response(
+    chunk: &Json,
+    state: &Json,
+    tool_names: &Json,
+    tool_calls_size: f64,
+    tool_call_entry: Option<&Json>,
+    now_ms: f64,
+) -> Option<ResponsePivot> {
+    if !chunk.is_obj() || !state.is_obj() || !tool_names.is_obj() {
+        return None;
+    }
+    let mut out = ResponsePivot::empty();
+    let mut results: Vec<Json> = Vec::new();
+    let mut message_id = state.get("messageId").cloned();
+    let mut model = state.get("model").cloned();
+    let mut tool_call_index = state.get("toolCallIndex").cloned();
+    let mut server_tool_block_index = state.get("serverToolBlockIndex").cloned();
+    let mut finish_reason = state.get("finishReason").cloned();
+    let mut finish_reason_sent = state.get("finishReasonSent").cloned();
+    let mut usage = state.get("usage").cloned();
+
+    macro_rules! assign {
+        ($key:expr, $value:expr) => {
+            out.patch.push(($key.to_owned(), $value))
+        };
+    }
+    macro_rules! push_chunk {
+        ($delta:expr, $finish:expr) => {
+            results.push(build_chunk(
+                message_id.as_ref(),
+                model.as_ref(),
+                now_ms,
+                $delta,
+                $finish,
+            )?)
+        };
+    }
+
+    match chunk.get("type").and_then(|t| t.as_str()) {
+        Some("message_start") => {
+            let message = chunk.get("message");
+            let id = message.and_then(|m| m.get("id"));
+            message_id = Some(match id {
+                Some(v) if v.truthy() => v.clone(),
+                _ => Json::Str(format!("msg_{}", number_to_string(now_ms))),
+            });
+            assign!("messageId", message_id.clone());
+            model = message.and_then(|m| m.get("model")).cloned();
+            assign!("model", model.clone());
+            tool_call_index = Some(Json::Num(0.0));
+            assign!("toolCallIndex", tool_call_index.clone());
+            let start_usage = message.and_then(|m| m.get("usage"));
+            if let Some(u) = start_usage {
+                if matches!(u, Json::Obj(_) | Json::Arr(_)) {
+                    let n = |key: &str| match u.get(key) {
+                        Some(Json::Num(v)) => *v,
+                        _ => 0.0,
+                    };
+                    let input = n("input_tokens");
+                    let cache_read = n("cache_read_input_tokens");
+                    let cache_creation = n("cache_creation_input_tokens");
+                    let prompt = input + cache_read + cache_creation;
+                    finite_num(prompt)?;
+                    let mut usage_obj = Json::obj(vec![
+                        ("prompt_tokens", Json::Num(prompt)),
+                        ("completion_tokens", Json::Num(0.0)),
+                        ("total_tokens", Json::Num(prompt)),
+                        ("input_tokens", Json::Num(input)),
+                        ("output_tokens", Json::Num(0.0)),
+                    ]);
+                    if cache_read > 0.0 {
+                        usage_obj.set("cache_read_input_tokens", Json::Num(cache_read));
+                    }
+                    if cache_creation > 0.0 {
+                        usage_obj
+                            .set("cache_creation_input_tokens", Json::Num(cache_creation));
+                    }
+                    usage = Some(usage_obj);
+                    assign!("usage", usage.clone());
+                }
+            }
+            push_chunk!(
+                Json::obj(vec![("role", Json::str("assistant"))]),
+                None
+            );
+        }
+        Some("content_block_start") => {
+            let block = chunk.get("content_block");
+            let block_type = block.and_then(|b| b.get("type")).and_then(|t| t.as_str());
+            match block_type {
+                Some("server_tool_use") => {
+                    server_tool_block_index = chunk.get("index").cloned();
+                    assign!("serverToolBlockIndex", server_tool_block_index.clone());
+                }
+                Some("text") => {
+                    assign!("textBlockStarted", Some(Json::Bool(true)));
+                }
+                Some("tool_use") => {
+                    let block = block?;
+                    let (index_value, next) =
+                        js_post_increment(tool_call_index.as_ref())?;
+                    tool_call_index = Some(next);
+                    assign!("toolCallIndex", tool_call_index.clone());
+                    let tool_name = lookup_tool_name(tool_names, block.get("name"))?;
+                    let block_id = block.get("id")?.clone();
+                    let key = tool_call_key(chunk.get("index"))?;
+                    let tool_call = Json::obj(vec![
+                        ("index", Json::Num(index_value)),
+                        ("id", block_id),
+                        ("type", Json::str("function")),
+                        (
+                            "function",
+                            Json::obj(vec![
+                                ("name", tool_name),
+                                ("arguments", Json::str("")),
+                            ]),
+                        ),
+                    ]);
+                    out.tool_call_ops.push(Json::Arr(vec![
+                        Json::str("set"),
+                        key,
+                        tool_call.clone(),
+                    ]));
+                    push_chunk!(
+                        Json::obj(vec![("tool_calls", Json::Arr(vec![tool_call]))]),
+                        None
+                    );
+                }
+                _ => {}
+            }
+        }
+        Some("content_block_delta") => {
+            if js_strict_eq(chunk.get("index"), server_tool_block_index.as_ref())? {
+                // Delta blok server tool (web search) dilewati.
+            } else {
+                let delta = chunk.get("delta");
+                let delta_type =
+                    delta.and_then(|d| d.get("type")).and_then(|t| t.as_str());
+                let text = delta.and_then(|d| d.get("text"));
+                let thinking = delta.and_then(|d| d.get("thinking"));
+                let partial = delta.and_then(|d| d.get("partial_json"));
+                if delta_type == Some("text_delta") && opt_truthy(text) {
+                    push_chunk!(
+                        Json::obj(vec![("content", text?.clone())]),
+                        None
+                    );
+                } else if delta_type == Some("thinking_delta") && opt_truthy(thinking) {
+                    push_chunk!(
+                        Json::obj(vec![("reasoning_content", thinking?.clone())]),
+                        None
+                    );
+                } else if delta_type == Some("input_json_delta") && opt_truthy(partial) {
+                    let partial = partial?;
+                    // Key Map identitas (objek/array) tidak bisa
+                    // diputuskan dari JSON, ada entri atau tidak.
+                    let key = tool_call_key(chunk.get("index"))?;
+                    // Entri asing hanya memaksa fallback bila benar
+                    // disentuh chunk ini, sama seperti JS yang baru
+                    // melempar saat membaca .function.arguments-nya.
+                    if let Some(entry) = tool_call_entry {
+                        if matches!(entry.get("bad"), Some(Json::Bool(true))) {
+                            return None;
+                        }
+                        let entry_index = match entry.get("hasIndex") {
+                            Some(Json::Bool(true)) => entry.get("index")?.clone(),
+                            _ => return None,
+                        };
+                        let entry_id = match entry.get("hasId") {
+                            Some(Json::Bool(true)) => entry.get("id")?.clone(),
+                            _ => return None,
+                        };
+                        // Op appendArgs membawa partial saja;
+                        // wrapper menjalankan `arguments += partial`
+                        // persis JS. Nilai arguments lama tidak
+                        // menyeberang envelope (tumbuh tiap delta,
+                        // mengirimnya utuh itu kuadratik).
+                        out.tool_call_ops.push(Json::Arr(vec![
+                            Json::str("appendArgs"),
+                            key,
+                            partial.clone(),
+                        ]));
+                        push_chunk!(
+                            Json::obj(vec![(
+                                "tool_calls",
+                                Json::Arr(vec![Json::obj(vec![
+                                    ("index", entry_index),
+                                    ("id", entry_id),
+                                    (
+                                        "function",
+                                        Json::obj(vec![(
+                                            "arguments",
+                                            partial.clone(),
+                                        )]),
+                                    ),
+                                ])]),
+                            )]),
+                            None
+                        );
+                    }
+                }
+            }
+        }
+        Some("content_block_stop") => {
+            if js_strict_eq(chunk.get("index"), server_tool_block_index.as_ref())? {
+                server_tool_block_index = Some(Json::Num(-1.0));
+                assign!("serverToolBlockIndex", server_tool_block_index.clone());
+            } else {
+                assign!("textBlockStarted", Some(Json::Bool(false)));
+                assign!("thinkingBlockStarted", Some(Json::Bool(false)));
+            }
+        }
+        Some("message_delta") => {
+            let chunk_usage = chunk.get("usage");
+            if let Some(u) = chunk_usage {
+                if matches!(u, Json::Obj(_) | Json::Arr(_)) {
+                    let prev_get = |key: &str| match &usage {
+                        Some(prev) if prev.truthy() => prev.get(key).cloned(),
+                        _ => None,
+                    };
+                    let pick = |key: &str, prev_key: Option<&str>| -> Json {
+                        match u.get(key) {
+                            Some(Json::Num(v)) => Json::Num(*v),
+                            _ => match prev_key.and_then(prev_get) {
+                                Some(v) if v.truthy() => v,
+                                _ => Json::Num(0.0),
+                            },
+                        }
+                    };
+                    let input = pick("input_tokens", Some("input_tokens"));
+                    let output = pick("output_tokens", None);
+                    let cache_read =
+                        pick("cache_read_input_tokens", Some("cache_read_input_tokens"));
+                    let cache_creation = pick(
+                        "cache_creation_input_tokens",
+                        Some("cache_creation_input_tokens"),
+                    );
+                    let prompt = js_add(&js_add(&input, &cache_read), &cache_creation);
+                    let total = js_add(&prompt, &output);
+                    for v in [&prompt, &total, &input, &output] {
+                        check_finite(v)?;
+                    }
+                    let mut usage_obj = Json::obj(vec![
+                        ("prompt_tokens", prompt),
+                        ("completion_tokens", output.clone()),
+                        ("total_tokens", total),
+                        ("input_tokens", input),
+                        ("output_tokens", output),
+                    ]);
+                    if js_gt_zero(Some(&cache_read)) {
+                        usage_obj.set("cache_read_input_tokens", cache_read);
+                    }
+                    if js_gt_zero(Some(&cache_creation)) {
+                        usage_obj.set("cache_creation_input_tokens", cache_creation);
+                    }
+                    usage = Some(usage_obj);
+                    assign!("usage", usage.clone());
+                }
+            }
+            let delta = chunk.get("delta");
+            let stop_reason = delta.and_then(|d| d.get("stop_reason"));
+            if opt_truthy(stop_reason) {
+                let stop_reason = stop_reason?;
+                let finish = to_open_ai_finish(
+                    Some(stop_reason),
+                    Some(&Json::str("claude")),
+                );
+                finish_reason = Some(finish.clone());
+                assign!("finishReason", finish_reason.clone());
+                let explanation = delta
+                    .and_then(|d| d.get("stop_details"))
+                    .and_then(|s| s.get("explanation"));
+                if stop_reason.as_str() == Some("refusal") && opt_truthy(explanation) {
+                    push_chunk!(
+                        Json::obj(vec![("content", explanation?.clone())]),
+                        None
+                    );
+                }
+                let mut final_chunk = build_chunk(
+                    message_id.as_ref(),
+                    model.as_ref(),
+                    now_ms,
+                    Json::obj(vec![]),
+                    Some(finish),
+                )?;
+                if let Some(current_usage) = &usage {
+                    if current_usage.truthy() {
+                        let field = |key: &str| match current_usage.get(key) {
+                            Some(v) if v.truthy() => v.clone(),
+                            _ => Json::Num(0.0),
+                        };
+                        let mut raw = Json::obj(vec![
+                            ("input_tokens", field("input_tokens")),
+                            ("output_tokens", field("output_tokens")),
+                        ]);
+                        if let Some(v) = current_usage.get("cache_read_input_tokens") {
+                            raw.set("cache_read_input_tokens", v.clone());
+                        }
+                        if let Some(v) =
+                            current_usage.get("cache_creation_input_tokens")
+                        {
+                            raw.set("cache_creation_input_tokens", v.clone());
+                        }
+                        let openai_usage = to_open_ai_usage(Some(&raw), "claude")?;
+                        final_chunk.set("usage", openai_usage);
+                    }
+                }
+                results.push(final_chunk);
+                finish_reason_sent = Some(Json::Bool(true));
+                assign!("finishReasonSent", finish_reason_sent.clone());
+            }
+        }
+        Some("message_stop") if !opt_truthy(finish_reason_sent.as_ref()) => {
+            let finish = match &finish_reason {
+                Some(v) if v.truthy() => v.clone(),
+                _ => Json::str(if tool_calls_size > 0.0 {
+                    "tool_calls"
+                } else {
+                    "stop"
+                }),
+            };
+            let mut final_chunk = build_chunk(
+                message_id.as_ref(),
+                model.as_ref(),
+                now_ms,
+                Json::obj(vec![]),
+                Some(finish),
+            )?;
+            if let Some(current_usage) = &usage {
+                if matches!(current_usage, Json::Obj(_) | Json::Arr(_)) {
+                    let field = |key: &str| match current_usage.get(key) {
+                        Some(v) if v.truthy() => v.clone(),
+                        _ => Json::Num(0.0),
+                    };
+                    let input = field("input_tokens");
+                    let output = field("output_tokens");
+                    let total = js_add(&input, &output);
+                    check_finite(&total)?;
+                    final_chunk.set(
+                        "usage",
+                        Json::obj(vec![
+                            ("prompt_tokens", input),
+                            ("completion_tokens", output),
+                            ("total_tokens", total),
+                        ]),
+                    );
+                }
+            }
+            results.push(final_chunk);
+            finish_reason_sent = Some(Json::Bool(true));
+            assign!("finishReasonSent", finish_reason_sent.clone());
+        }
+        _ => {}
+    }
+
+    if !results.is_empty() {
+        out.result = Some(Json::Arr(results));
+    }
+    Some(out)
+}
+
+/// `geminiToOpenAIResponse(chunk, state)` response/gemini-to-openai.js
+/// (terdaftar gemini/gemini-cli/antigravity/vertex -> openai).
+pub fn gemini_to_openai_response(
+    chunk: &Json,
+    state: &Json,
+    tool_names: &Json,
+    now_ms: f64,
+) -> Option<ResponsePivot> {
+    if !chunk.is_obj() || !state.is_obj() || !tool_names.is_obj() {
+        return None;
+    }
+    // Wrapper Antigravity: chunk.response || chunk.
+    let response: &Json = match chunk.get("response") {
+        Some(r) if r.truthy() => r,
+        _ => chunk,
+    };
+    // response.candidates?.[0]
+    let candidate: Option<Json> = match response.get("candidates") {
+        Some(Json::Arr(items)) => items.first().cloned(),
+        Some(Json::Obj(_)) => response
+            .get("candidates")
+            .and_then(|c| c.get("0"))
+            .cloned(),
+        Some(Json::Str(s)) => s.chars().next().map(|c| Json::Str(c.to_string())),
+        _ => None,
+    };
+    let candidate = match candidate {
+        Some(c) if c.truthy() => c,
+        _ => return Some(ResponsePivot::empty()),
+    };
+
+    let mut out = ResponsePivot::empty();
+    let mut results: Vec<Json> = Vec::new();
+    let mut message_id = state.get("messageId").cloned();
+    let mut model = state.get("model").cloned();
+    let mut function_index = state.get("functionIndex").cloned();
+    let mut gemini_tool_call_count = state.get("geminiToolCallCount").cloned();
+    let mut pending_signature = state.get("pendingThoughtSignature").cloned();
+    let mut usage = state.get("usage").cloned();
+
+    macro_rules! assign {
+        ($key:expr, $value:expr) => {
+            out.patch.push(($key.to_owned(), $value))
+        };
+    }
+    macro_rules! push_chunk {
+        ($delta:expr, $finish:expr) => {
+            results.push(build_chunk(
+                message_id.as_ref(),
+                model.as_ref(),
+                now_ms,
+                $delta,
+                $finish,
+            )?)
+        };
+    }
+
+    if !opt_truthy(message_id.as_ref()) {
+        message_id = Some(match response.get("responseId") {
+            Some(v) if v.truthy() => v.clone(),
+            _ => Json::Str(format!("msg_{}", number_to_string(now_ms))),
+        });
+        assign!("messageId", message_id.clone());
+        model = Some(match response.get("modelVersion") {
+            Some(v) if v.truthy() => v.clone(),
+            _ => match &model {
+                Some(v) if v.truthy() => v.clone(),
+                _ => Json::str("gemini"),
+            },
+        });
+        assign!("model", model.clone());
+        function_index = Some(Json::Num(0.0));
+        assign!("functionIndex", function_index.clone());
+        gemini_tool_call_count = Some(Json::Num(0.0));
+        assign!("geminiToolCallCount", gemini_tool_call_count.clone());
+        push_chunk!(
+            Json::obj(vec![("role", Json::str("assistant"))]),
+            None
+        );
+    }
+
+    // emitFunctionCall JS: satu functionCall part -> satu chunk
+    // tool_calls, efek signature, dua assignment state.
+    macro_rules! emit_function_call {
+        ($function_call:expr, $signature:expr) => {{
+            let function_call: &Json = $function_call;
+            let signature: Option<&Json> = $signature;
+            let tool_name = lookup_tool_name(tool_names, function_call.get("name"))?;
+            let args = match function_call.get("args") {
+                Some(v) if v.truthy() => v.clone(),
+                _ => Json::obj(vec![]),
+            };
+            let (index_value, next) = js_post_increment(function_index.as_ref())?;
+            function_index = Some(next);
+            assign!("functionIndex", function_index.clone());
+            let call_id = match function_call.get("id") {
+                Some(v) if v.truthy() => v.clone(),
+                _ => Json::Str(format!(
+                    "{}-{}-{}",
+                    js_string(&tool_name),
+                    number_to_string(now_ms),
+                    number_to_string(index_value)
+                )),
+            };
+            if let (Some(sig), Json::Str(id)) = (signature, &call_id) {
+                if let Some(sig_str) = sig.as_str() {
+                    if !id.is_empty() && !sig_str.is_empty() {
+                        out.effects.push((id.clone(), sig_str.to_owned()));
+                    }
+                }
+            }
+            let tool_call = Json::obj(vec![
+                ("id", call_id),
+                ("index", Json::Num(index_value)),
+                ("type", Json::str("function")),
+                (
+                    "function",
+                    Json::obj(vec![
+                        ("name", tool_name),
+                        ("arguments", Json::Str(stringify_json(&args))),
+                    ]),
+                ),
+            ]);
+            let count_base = match &gemini_tool_call_count {
+                Some(v) if v.truthy() => v.clone(),
+                _ => Json::Num(0.0),
+            };
+            let new_count = js_add(&count_base, &Json::Num(1.0));
+            check_finite(&new_count)?;
+            gemini_tool_call_count = Some(new_count);
+            assign!("geminiToolCallCount", gemini_tool_call_count.clone());
+            push_chunk!(
+                Json::obj(vec![("tool_calls", Json::Arr(vec![tool_call]))]),
+                None
+            );
+        }};
+    }
+
+    let parts = candidate
+        .get("content")
+        .and_then(|content| content.get("parts"))
+        .cloned();
+    if let Some(parts) = &parts {
+        if parts.truthy() {
+            match parts {
+                Json::Arr(items) => {
+                    for part in items {
+                        // part null: JS melempar membaca
+                        // .thoughtSignature -> fallback utuh.
+                        if matches!(part, Json::Null) {
+                            return None;
+                        }
+                        // Part non-objek: semua properti undefined,
+                        // tidak ada cabang yang jalan (sama JS).
+                        if !part.is_obj() {
+                            continue;
+                        }
+                        let signature = match part.get("thoughtSignature") {
+                            Some(v) if v.truthy() => Some(v.clone()),
+                            _ => part.get("thought_signature").cloned(),
+                        };
+                        if let Some(sig) = &signature {
+                            if sig.as_str().is_some() {
+                                pending_signature = Some(sig.clone());
+                                assign!(
+                                    "pendingThoughtSignature",
+                                    pending_signature.clone()
+                                );
+                            }
+                        }
+                        let is_thought =
+                            matches!(part.get("thought"), Some(Json::Bool(true)));
+                        let text = part.get("text");
+                        let has_text = match text {
+                            Some(Json::Str(s)) => !s.is_empty(),
+                            Some(_) => true,
+                            None => false,
+                        };
+                        let function_call = part.get("functionCall");
+                        let has_function_call = opt_truthy(function_call);
+                        if opt_truthy(signature.as_ref()) {
+                            if !has_text && !has_function_call {
+                                continue;
+                            }
+                            if has_text {
+                                let text = text?.clone();
+                                push_chunk!(
+                                    Json::obj(vec![(
+                                        if is_thought {
+                                            "reasoning_content"
+                                        } else {
+                                            "content"
+                                        },
+                                        text,
+                                    )]),
+                                    None
+                                );
+                            }
+                            if has_function_call {
+                                emit_function_call!(
+                                    function_call?,
+                                    signature.as_ref()
+                                );
+                                pending_signature = Some(Json::Null);
+                                assign!(
+                                    "pendingThoughtSignature",
+                                    pending_signature.clone()
+                                );
+                            }
+                            continue;
+                        }
+                        if has_text {
+                            let text = text?.clone();
+                            push_chunk!(
+                                Json::obj(vec![(
+                                    if is_thought {
+                                        "reasoning_content"
+                                    } else {
+                                        "content"
+                                    },
+                                    text,
+                                )]),
+                                None
+                            );
+                        }
+                        if has_function_call {
+                            let pending = match &pending_signature {
+                                Some(v) if v.truthy() => Some(v.clone()),
+                                _ => None,
+                            };
+                            emit_function_call!(function_call?, pending.as_ref());
+                            pending_signature = Some(Json::Null);
+                            assign!(
+                                "pendingThoughtSignature",
+                                pending_signature.clone()
+                            );
+                        }
+                        let inline_data = match part.get("inlineData") {
+                            Some(v) if v.truthy() => Some(v),
+                            _ => part.get("inline_data"),
+                        };
+                        if let Some(data) =
+                            inline_data.and_then(|d| d.get("data"))
+                        {
+                            if data.truthy() {
+                                let inline = inline_data?;
+                                let mime = match inline.get("mimeType") {
+                                    Some(v) if v.truthy() => v.clone(),
+                                    _ => match inline.get("mime_type") {
+                                        Some(v) if v.truthy() => v.clone(),
+                                        _ => Json::str("image/png"),
+                                    },
+                                };
+                                let url = format!(
+                                    "data:{};base64,{}",
+                                    js_string(&mime),
+                                    js_string(data)
+                                );
+                                push_chunk!(
+                                    Json::obj(vec![(
+                                        "images",
+                                        Json::Arr(vec![Json::obj(vec![
+                                            ("type", Json::str("image_url")),
+                                            (
+                                                "image_url",
+                                                Json::obj(vec![(
+                                                    "url",
+                                                    Json::Str(url),
+                                                )]),
+                                            ),
+                                        ])]),
+                                    )]),
+                                    None
+                                );
+                            }
+                        }
+                    }
+                }
+                // String: for..of mengiterasi karakter, tiap part
+                // karakter tidak punya properti apa pun -> no-op.
+                Json::Str(_) => {}
+                // Objek/angka/bool truthy non-iterable: JS melempar.
+                _ => return None,
+            }
+        }
+    }
+
+    let usage_meta = match response.get("usageMetadata") {
+        Some(v) if v.truthy() => Some(v),
+        _ => chunk.get("usageMetadata"),
+    };
+    if let Some(gemini_usage) = to_open_ai_usage(usage_meta, "gemini") {
+        usage = Some(gemini_usage);
+        assign!("usage", usage.clone());
+    }
+
+    if let Some(finish_reason_raw) = candidate.get("finishReason") {
+        if finish_reason_raw.truthy() {
+            let mut finish = to_open_ai_finish(
+                Some(finish_reason_raw),
+                Some(&Json::str("gemini")),
+            );
+            if finish.as_str() == Some("stop")
+                && js_gt_zero(gemini_tool_call_count.as_ref())
+            {
+                finish = Json::str("tool_calls");
+            }
+            let mut final_chunk = build_chunk(
+                message_id.as_ref(),
+                model.as_ref(),
+                now_ms,
+                Json::obj(vec![]),
+                Some(finish.clone()),
+            )?;
+            if let Some(current_usage) = &usage {
+                if current_usage.truthy() {
+                    final_chunk.set("usage", current_usage.clone());
+                }
+            }
+            results.push(final_chunk);
+            assign!("finishReason", Some(finish));
+        }
+    }
+
+    if !results.is_empty() {
+        out.result = Some(Json::Arr(results));
+    }
+    Some(out)
+}
+
+/// Envelope hasil pivot response untuk wrapper JS.
+fn response_pivot_envelope(out: ResponsePivot) -> String {
+    let patch = Json::Arr(
+        out.patch
+            .into_iter()
+            .map(|(key, value)| {
+                let has_value = value.is_some();
+                Json::Arr(vec![
+                    Json::Str(key),
+                    Json::Bool(has_value),
+                    value.unwrap_or(Json::Null),
+                ])
+            })
+            .collect(),
+    );
+    let effects = Json::Arr(
+        out.effects
+            .into_iter()
+            .map(|(id, sig)| Json::Arr(vec![Json::Str(id), Json::Str(sig)]))
+            .collect(),
+    );
+    stringify_json(&Json::obj(vec![
+        ("result", out.result.unwrap_or(Json::Null)),
+        ("patch", patch),
+        ("toolCallOps", Json::Arr(out.tool_call_ops)),
+        ("effects", effects),
+    ]))
+}
+
+/// Envelope pivot response Claude -> OpenAI. None = fallback JS.
+pub fn translator_claude_to_openai_response_json(input: &str) -> Option<String> {
+    let env = parse_json(input)?;
+    let chunk = env.get("chunk")?;
+    let state = env.get("state")?;
+    let tool_names = env.get("toolNames")?;
+    let tool_calls_size = match env.get("toolCallsSize") {
+        Some(Json::Num(n)) if n.is_finite() => *n,
+        _ => return None,
+    };
+    let tool_call_entry = match env.get("toolCallEntry") {
+        Some(Json::Null) | None => None,
+        Some(entry @ Json::Obj(_)) => Some(entry),
+        Some(_) => return None,
+    };
+    let now_ms = match env.get("nowMs") {
+        Some(Json::Num(n)) if n.is_finite() => *n,
+        _ => return None,
+    };
+    let out = claude_to_openai_response(
+        chunk,
+        state,
+        tool_names,
+        tool_calls_size,
+        tool_call_entry,
+        now_ms,
+    )?;
+    Some(response_pivot_envelope(out))
+}
+
+/// Envelope pivot response Gemini/Antigravity -> OpenAI.
+/// None = fallback JS.
+pub fn translator_gemini_to_openai_response_json(input: &str) -> Option<String> {
+    let env = parse_json(input)?;
+    let chunk = env.get("chunk")?;
+    let state = env.get("state")?;
+    let tool_names = env.get("toolNames")?;
+    let now_ms = match env.get("nowMs") {
+        Some(Json::Num(n)) if n.is_finite() => *n,
+        _ => return None,
+    };
+    let out = gemini_to_openai_response(chunk, state, tool_names, now_ms)?;
+    Some(response_pivot_envelope(out))
+}
+
 // ─── Lapisan envelope JSON-string untuk binding napi ─────────────────────
 //
 // Tiap fungsi `*_json` menerima satu string JSON berisi objek
@@ -5824,4 +6827,221 @@ mod tests {
             failures.join("\n")
         );
     }
+    /// Golden differential pivot response vs JS hidup
+    /// (fixtures/translator-response-pivot-golden.json,
+    /// generate-response-pivot.mjs). Result dibandingkan string
+    /// JSON persis; patch/ops Rust diterapkan ke seed lalu state
+    /// sesudah + isi toolCalls + effects dibandingkan persis.
+    #[test]
+    fn response_pivot_golden_per_target() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/fixtures/translator-response-pivot-golden.json"
+        );
+        let text =
+            std::fs::read_to_string(path).expect("fixtures/translator-response-pivot-golden.json");
+        let doc = parse_json(&text).expect("golden valid");
+        let cases = match doc.get("cases") {
+            Some(Json::Arr(cases)) => cases.clone(),
+            _ => panic!("cases array"),
+        };
+        assert_eq!(cases.len(), 82, "golden response pivot harus persis 82 kasus");
+        let mut counts = std::collections::BTreeMap::new();
+        let mut failures = Vec::new();
+        for case in &cases {
+            let name = case.get("name").and_then(|n| n.as_str()).unwrap_or("?");
+            let target = case.get("target").and_then(|t| t.as_str()).unwrap_or("?");
+            *counts.entry(target.to_owned()).or_insert(0usize) += 1;
+            let input = stringify_json(case.get("input").expect("input"));
+            let actual = match target {
+                "claude" => translator_claude_to_openai_response_json(&input),
+                "gemini" => translator_gemini_to_openai_response_json(&input),
+                other => panic!("target tidak dikenal {other}"),
+            };
+            let fallback = matches!(case.get("fallback"), Some(Json::Bool(true)));
+            let out = match (actual, fallback) {
+                (None, true) => continue,
+                (None, false) => {
+                    failures.push(format!("{target}/{name}: Rust fallback, JS sukses"));
+                    continue;
+                }
+                (Some(out), true) => {
+                    failures.push(format!(
+                        "{target}/{name}: fallback diharapkan, Rust sukses {out}"
+                    ));
+                    continue;
+                }
+                (Some(out), false) => out,
+            };
+            let envelope = parse_json(&out).expect("envelope Rust valid");
+            let expected = case.get("expected").expect("expected");
+            let mut check = |label: &str, actual_json: &Json, expected_json: &Json| {
+                let actual_text = stringify_json(actual_json);
+                let expected_text = stringify_json(expected_json);
+                if actual_text != expected_text {
+                    failures.push(format!(
+                        "{target}/{name} {label}:\n  expected {expected_text}\n  actual   {actual_text}"
+                    ));
+                }
+            };
+            check(
+                "result",
+                envelope.get("result").expect("result"),
+                expected.get("result").expect("expected result"),
+            );
+            check(
+                "effects",
+                envelope.get("effects").expect("effects"),
+                expected.get("effects").expect("expected effects"),
+            );
+            // Terapkan patch ke seed state persis wrapper JS.
+            let seed = case.get("seed").expect("seed");
+            let mut state_after = seed.get("state").expect("seed state").clone();
+            if let Some(Json::Arr(patch)) = envelope.get("patch") {
+                for entry in patch {
+                    let Json::Arr(parts) = entry else {
+                        panic!("patch entry array")
+                    };
+                    let key = parts[0].as_str().expect("patch key");
+                    let value = if matches!(parts[1], Json::Bool(true)) {
+                        parts[2].clone()
+                    } else {
+                        Json::obj(vec![("$undefined", Json::Bool(true))])
+                    };
+                    state_after.set(key, value);
+                }
+            }
+            let write_fields: &[&str] = if target == "claude" {
+                &[
+                    "messageId",
+                    "model",
+                    "toolCallIndex",
+                    "serverToolBlockIndex",
+                    "finishReason",
+                    "finishReasonSent",
+                    "usage",
+                    "textBlockStarted",
+                    "thinkingBlockStarted",
+                ]
+            } else {
+                &[
+                    "messageId",
+                    "model",
+                    "functionIndex",
+                    "geminiToolCallCount",
+                    "pendingThoughtSignature",
+                    "usage",
+                    "finishReason",
+                ]
+            };
+            let mut state_entries = Vec::new();
+            if let Json::Obj(pairs) = &state_after {
+                for (key, value) in pairs {
+                    if !write_fields.contains(&key.as_str()) {
+                        continue;
+                    }
+                    let is_undefined = matches!(
+                        value.get("$undefined"),
+                        Some(Json::Bool(true))
+                    ) && matches!(value, Json::Obj(p) if p.len() == 1);
+                    state_entries.push(Json::Arr(vec![
+                        Json::Str(key.clone()),
+                        Json::Bool(!is_undefined),
+                        if is_undefined {
+                            Json::Null
+                        } else {
+                            value.clone()
+                        },
+                    ]));
+                }
+            }
+            check(
+                "stateAfter",
+                &Json::Arr(state_entries),
+                expected.get("stateAfter").expect("expected stateAfter"),
+            );
+            // Terapkan ops ke seed toolCalls persis wrapper JS.
+            let mut tool_calls: Vec<(Json, Json)> = match seed.get("toolCalls") {
+                Some(Json::Arr(pairs)) => pairs
+                    .iter()
+                    .map(|pair| match pair {
+                        Json::Arr(kv) => (kv[0].clone(), kv[1].clone()),
+                        _ => panic!("seed toolCalls pair"),
+                    })
+                    .collect(),
+                _ => panic!("seed toolCalls array"),
+            };
+            if let Some(Json::Arr(ops)) = envelope.get("toolCallOps") {
+                for op in ops {
+                    let Json::Arr(parts) = op else {
+                        panic!("op array")
+                    };
+                    let op_name = parts[0].as_str().expect("op name");
+                    let key = &parts[1];
+                    match op_name {
+                        "set" => {
+                            if let Some(slot) =
+                                tool_calls.iter_mut().find(|(k, _)| k == key)
+                            {
+                                slot.1 = parts[2].clone();
+                            } else {
+                                tool_calls.push((key.clone(), parts[2].clone()));
+                            }
+                        }
+                        "appendArgs" => {
+                            let slot = tool_calls
+                                .iter_mut()
+                                .find(|(k, _)| k == key)
+                                .expect("appendArgs entri ada");
+                            let function = slot
+                                .1
+                                .get_mut("function")
+                                .expect("entri function");
+                            let new_arguments =
+                                match function.get("arguments").cloned() {
+                                    Some(old) => js_add(&old, &parts[2]),
+                                    None => Json::Str(format!(
+                                        "undefined{}",
+                                        js_string(&parts[2])
+                                    )),
+                                };
+                            function.set("arguments", new_arguments);
+                        }
+                        other => panic!("op tidak dikenal {other}"),
+                    }
+                }
+            }
+            let tool_calls_json = Json::Arr(
+                tool_calls
+                    .into_iter()
+                    .map(|(k, v)| Json::Arr(vec![k, v]))
+                    .collect(),
+            );
+            check(
+                "toolCallsAfter",
+                &tool_calls_json,
+                expected
+                    .get("toolCallsAfter")
+                    .expect("expected toolCallsAfter"),
+            );
+        }
+        eprintln!(
+            "golden response pivot per target: {counts:?} total {}",
+            cases.len()
+        );
+        let expected_counts: std::collections::BTreeMap<String, usize> = [
+            ("claude".to_owned(), 41),
+            ("gemini".to_owned(), 41),
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(counts, expected_counts, "golden per target harus persis");
+        assert!(
+            failures.is_empty(),
+            "{} kasus gagal:\n{}",
+            failures.len(),
+            failures.join("\n")
+        );
+    }
+
 }

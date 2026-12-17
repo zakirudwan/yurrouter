@@ -1,0 +1,7665 @@
+{
+  "generatedBy": "rust/yur-native/fixtures/generate-response-pivot.mjs (JS hidup, flag native mati, Date.now dipin)",
+  "counts": {
+    "claude": 41,
+    "gemini": 41
+  },
+  "cases": [
+    {
+      "target": "claude",
+      "name": "message-start-basic",
+      "seed": {
+        "state": {
+          "messageId": null,
+          "model": "preset-model"
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "type": "message_start",
+          "message": {
+            "id": "msg_abc",
+            "model": "claude-opus-4.8",
+            "usage": {
+              "input_tokens": 100,
+              "cache_read_input_tokens": 20,
+              "cache_creation_input_tokens": 5,
+              "output_tokens": 1
+            }
+          }
+        },
+        "state": {
+          "messageId": null,
+          "model": "preset-model"
+        },
+        "toolNames": {},
+        "toolCallsSize": 0,
+        "toolCallEntry": null,
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": [
+          {
+            "id": "chatcmpl-msg_abc",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "claude-opus-4.8",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {
+                  "role": "assistant"
+                },
+                "finish_reason": null
+              }
+            ]
+          }
+        ],
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "msg_abc"
+          ],
+          [
+            "model",
+            true,
+            "claude-opus-4.8"
+          ],
+          [
+            "toolCallIndex",
+            true,
+            0
+          ],
+          [
+            "usage",
+            true,
+            {
+              "prompt_tokens": 125,
+              "completion_tokens": 0,
+              "total_tokens": 125,
+              "input_tokens": 100,
+              "output_tokens": 0,
+              "cache_read_input_tokens": 20,
+              "cache_creation_input_tokens": 5
+            }
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": []
+      }
+    },
+    {
+      "target": "claude",
+      "name": "message-start-no-id-no-usage",
+      "seed": {
+        "state": {
+          "messageId": null,
+          "model": "preset-model"
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "type": "message_start",
+          "message": {
+            "model": "claude-haiku-4.5"
+          }
+        },
+        "state": {
+          "messageId": null,
+          "model": "preset-model"
+        },
+        "toolNames": {},
+        "toolCallsSize": 0,
+        "toolCallEntry": null,
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": [
+          {
+            "id": "chatcmpl-msg_1700000000123",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "claude-haiku-4.5",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {
+                  "role": "assistant"
+                },
+                "finish_reason": null
+              }
+            ]
+          }
+        ],
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "msg_1700000000123"
+          ],
+          [
+            "model",
+            true,
+            "claude-haiku-4.5"
+          ],
+          [
+            "toolCallIndex",
+            true,
+            0
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": []
+      }
+    },
+    {
+      "target": "claude",
+      "name": "message-start-usage-zero-cache",
+      "seed": {
+        "state": {
+          "messageId": null,
+          "model": null
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "type": "message_start",
+          "message": {
+            "id": "m2",
+            "model": "claude-sonnet-4.5",
+            "usage": {
+              "input_tokens": 10,
+              "cache_read_input_tokens": 0,
+              "output_tokens": 5
+            }
+          }
+        },
+        "state": {
+          "messageId": null,
+          "model": null
+        },
+        "toolNames": {},
+        "toolCallsSize": 0,
+        "toolCallEntry": null,
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": [
+          {
+            "id": "chatcmpl-m2",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "claude-sonnet-4.5",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {
+                  "role": "assistant"
+                },
+                "finish_reason": null
+              }
+            ]
+          }
+        ],
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "m2"
+          ],
+          [
+            "model",
+            true,
+            "claude-sonnet-4.5"
+          ],
+          [
+            "toolCallIndex",
+            true,
+            0
+          ],
+          [
+            "usage",
+            true,
+            {
+              "prompt_tokens": 10,
+              "completion_tokens": 0,
+              "total_tokens": 10,
+              "input_tokens": 10,
+              "output_tokens": 0
+            }
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": []
+      }
+    },
+    {
+      "target": "claude",
+      "name": "message-start-usage-array",
+      "seed": {
+        "state": {
+          "messageId": null,
+          "model": null
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "type": "message_start",
+          "message": {
+            "id": "m3",
+            "model": "claude-sonnet-4.5",
+            "usage": []
+          }
+        },
+        "state": {
+          "messageId": null,
+          "model": null
+        },
+        "toolNames": {},
+        "toolCallsSize": 0,
+        "toolCallEntry": null,
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": [
+          {
+            "id": "chatcmpl-m3",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "claude-sonnet-4.5",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {
+                  "role": "assistant"
+                },
+                "finish_reason": null
+              }
+            ]
+          }
+        ],
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "m3"
+          ],
+          [
+            "model",
+            true,
+            "claude-sonnet-4.5"
+          ],
+          [
+            "toolCallIndex",
+            true,
+            0
+          ],
+          [
+            "usage",
+            true,
+            {
+              "prompt_tokens": 0,
+              "completion_tokens": 0,
+              "total_tokens": 0,
+              "input_tokens": 0,
+              "output_tokens": 0
+            }
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": []
+      }
+    },
+    {
+      "target": "claude",
+      "name": "fallback-message-start-no-model",
+      "fallback": true,
+      "seed": {
+        "state": {
+          "messageId": null,
+          "model": "preset-model"
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "type": "message_start",
+          "message": {
+            "id": "m4"
+          }
+        },
+        "state": {
+          "messageId": null,
+          "model": "preset-model"
+        },
+        "toolNames": {},
+        "toolCallsSize": 0,
+        "toolCallEntry": null,
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": [
+          {
+            "id": "chatcmpl-m4",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "choices": [
+              {
+                "index": 0,
+                "delta": {
+                  "role": "assistant"
+                },
+                "finish_reason": null
+              }
+            ]
+          }
+        ],
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "m4"
+          ],
+          [
+            "model",
+            false,
+            null
+          ],
+          [
+            "toolCallIndex",
+            true,
+            0
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": []
+      }
+    },
+    {
+      "target": "claude",
+      "name": "text-block-start",
+      "seed": {
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 0,
+          "finishReasonSent": false,
+          "usage": null,
+          "textBlockStarted": false
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "type": "content_block_start",
+          "index": 1,
+          "content_block": {
+            "type": "text",
+            "text": ""
+          }
+        },
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 0,
+          "finishReasonSent": false,
+          "usage": null
+        },
+        "toolNames": {},
+        "toolCallsSize": 0,
+        "toolCallEntry": null,
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": null,
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "msg_1"
+          ],
+          [
+            "model",
+            true,
+            "claude-sonnet-4.5"
+          ],
+          [
+            "toolCallIndex",
+            true,
+            0
+          ],
+          [
+            "finishReasonSent",
+            true,
+            false
+          ],
+          [
+            "usage",
+            true,
+            null
+          ],
+          [
+            "textBlockStarted",
+            true,
+            true
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": []
+      }
+    },
+    {
+      "target": "claude",
+      "name": "tool-use-start-renamed",
+      "seed": {
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 2,
+          "finishReasonSent": false,
+          "usage": null
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "type": "content_block_start",
+          "index": 1,
+          "content_block": {
+            "type": "tool_use",
+            "id": "toolu_1",
+            "name": "read_file_ide",
+            "input": {}
+          }
+        },
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 2,
+          "finishReasonSent": false,
+          "usage": null
+        },
+        "toolNames": {
+          "read_file_ide": "read_file"
+        },
+        "toolCallsSize": 0,
+        "toolCallEntry": null,
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": [
+          {
+            "id": "chatcmpl-msg_1",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "claude-sonnet-4.5",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {
+                  "tool_calls": [
+                    {
+                      "index": 2,
+                      "id": "toolu_1",
+                      "type": "function",
+                      "function": {
+                        "name": "read_file",
+                        "arguments": ""
+                      }
+                    }
+                  ]
+                },
+                "finish_reason": null
+              }
+            ]
+          }
+        ],
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "msg_1"
+          ],
+          [
+            "model",
+            true,
+            "claude-sonnet-4.5"
+          ],
+          [
+            "toolCallIndex",
+            true,
+            3
+          ],
+          [
+            "finishReasonSent",
+            true,
+            false
+          ],
+          [
+            "usage",
+            true,
+            null
+          ]
+        ],
+        "toolCallsAfter": [
+          [
+            1,
+            {
+              "index": 2,
+              "id": "toolu_1",
+              "type": "function",
+              "function": {
+                "name": "read_file",
+                "arguments": ""
+              }
+            }
+          ]
+        ],
+        "effects": []
+      }
+    },
+    {
+      "target": "claude",
+      "name": "tool-use-start-no-map",
+      "seed": {
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 0,
+          "finishReasonSent": false,
+          "usage": null
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "type": "content_block_start",
+          "index": 0,
+          "content_block": {
+            "type": "tool_use",
+            "id": "toolu_2",
+            "name": "echo",
+            "input": {}
+          }
+        },
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 0,
+          "finishReasonSent": false,
+          "usage": null
+        },
+        "toolNames": {
+          "echo": null
+        },
+        "toolCallsSize": 0,
+        "toolCallEntry": null,
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": [
+          {
+            "id": "chatcmpl-msg_1",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "claude-sonnet-4.5",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {
+                  "tool_calls": [
+                    {
+                      "index": 0,
+                      "id": "toolu_2",
+                      "type": "function",
+                      "function": {
+                        "name": "echo",
+                        "arguments": ""
+                      }
+                    }
+                  ]
+                },
+                "finish_reason": null
+              }
+            ]
+          }
+        ],
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "msg_1"
+          ],
+          [
+            "model",
+            true,
+            "claude-sonnet-4.5"
+          ],
+          [
+            "toolCallIndex",
+            true,
+            1
+          ],
+          [
+            "finishReasonSent",
+            true,
+            false
+          ],
+          [
+            "usage",
+            true,
+            null
+          ]
+        ],
+        "toolCallsAfter": [
+          [
+            0,
+            {
+              "index": 0,
+              "id": "toolu_2",
+              "type": "function",
+              "function": {
+                "name": "echo",
+                "arguments": ""
+              }
+            }
+          ]
+        ],
+        "effects": []
+      }
+    },
+    {
+      "target": "claude",
+      "name": "tool-use-undefined-index-key",
+      "seed": {
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 0,
+          "finishReasonSent": false,
+          "usage": null
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "type": "content_block_start",
+          "content_block": {
+            "type": "tool_use",
+            "id": "toolu_3",
+            "name": "echo",
+            "input": {}
+          }
+        },
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 0,
+          "finishReasonSent": false,
+          "usage": null
+        },
+        "toolNames": {
+          "echo": null
+        },
+        "toolCallsSize": 0,
+        "toolCallEntry": null,
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": [
+          {
+            "id": "chatcmpl-msg_1",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "claude-sonnet-4.5",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {
+                  "tool_calls": [
+                    {
+                      "index": 0,
+                      "id": "toolu_3",
+                      "type": "function",
+                      "function": {
+                        "name": "echo",
+                        "arguments": ""
+                      }
+                    }
+                  ]
+                },
+                "finish_reason": null
+              }
+            ]
+          }
+        ],
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "msg_1"
+          ],
+          [
+            "model",
+            true,
+            "claude-sonnet-4.5"
+          ],
+          [
+            "toolCallIndex",
+            true,
+            1
+          ],
+          [
+            "finishReasonSent",
+            true,
+            false
+          ],
+          [
+            "usage",
+            true,
+            null
+          ]
+        ],
+        "toolCallsAfter": [
+          [
+            {
+              "$undefined": true
+            },
+            {
+              "index": 0,
+              "id": "toolu_3",
+              "type": "function",
+              "function": {
+                "name": "echo",
+                "arguments": ""
+              }
+            }
+          ]
+        ],
+        "effects": []
+      }
+    },
+    {
+      "target": "claude",
+      "name": "server-tool-use-start",
+      "seed": {
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 0,
+          "finishReasonSent": false,
+          "usage": null
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "type": "content_block_start",
+          "index": 3,
+          "content_block": {
+            "type": "server_tool_use",
+            "id": "srv_1",
+            "name": "web_search"
+          }
+        },
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 0,
+          "finishReasonSent": false,
+          "usage": null
+        },
+        "toolNames": {
+          "web_search": null
+        },
+        "toolCallsSize": 0,
+        "toolCallEntry": null,
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": null,
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "msg_1"
+          ],
+          [
+            "model",
+            true,
+            "claude-sonnet-4.5"
+          ],
+          [
+            "toolCallIndex",
+            true,
+            0
+          ],
+          [
+            "finishReasonSent",
+            true,
+            false
+          ],
+          [
+            "usage",
+            true,
+            null
+          ],
+          [
+            "serverToolBlockIndex",
+            true,
+            3
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": []
+      }
+    },
+    {
+      "target": "claude",
+      "name": "unknown-block-start",
+      "seed": {
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 0,
+          "finishReasonSent": false,
+          "usage": null
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "type": "content_block_start",
+          "index": 0,
+          "content_block": {
+            "type": "thinking",
+            "thinking": ""
+          }
+        },
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 0,
+          "finishReasonSent": false,
+          "usage": null
+        },
+        "toolNames": {},
+        "toolCallsSize": 0,
+        "toolCallEntry": null,
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": null,
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "msg_1"
+          ],
+          [
+            "model",
+            true,
+            "claude-sonnet-4.5"
+          ],
+          [
+            "toolCallIndex",
+            true,
+            0
+          ],
+          [
+            "finishReasonSent",
+            true,
+            false
+          ],
+          [
+            "usage",
+            true,
+            null
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": []
+      }
+    },
+    {
+      "target": "claude",
+      "name": "fallback-tool-use-name-missing",
+      "fallback": true,
+      "seed": {
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 0,
+          "finishReasonSent": false,
+          "usage": null
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "type": "content_block_start",
+          "index": 0,
+          "content_block": {
+            "type": "tool_use",
+            "id": "toolu_4",
+            "input": {}
+          }
+        },
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 0,
+          "finishReasonSent": false,
+          "usage": null
+        },
+        "toolNames": {},
+        "toolCallsSize": 0,
+        "toolCallEntry": null,
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": [
+          {
+            "id": "chatcmpl-msg_1",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "claude-sonnet-4.5",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {
+                  "tool_calls": [
+                    {
+                      "index": 0,
+                      "id": "toolu_4",
+                      "type": "function",
+                      "function": {
+                        "arguments": ""
+                      }
+                    }
+                  ]
+                },
+                "finish_reason": null
+              }
+            ]
+          }
+        ],
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "msg_1"
+          ],
+          [
+            "model",
+            true,
+            "claude-sonnet-4.5"
+          ],
+          [
+            "toolCallIndex",
+            true,
+            1
+          ],
+          [
+            "finishReasonSent",
+            true,
+            false
+          ],
+          [
+            "usage",
+            true,
+            null
+          ]
+        ],
+        "toolCallsAfter": [
+          [
+            0,
+            {
+              "index": 0,
+              "id": "toolu_4",
+              "type": "function",
+              "function": {
+                "arguments": ""
+              }
+            }
+          ]
+        ],
+        "effects": []
+      }
+    },
+    {
+      "target": "claude",
+      "name": "fallback-tool-use-id-missing",
+      "fallback": true,
+      "seed": {
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 0,
+          "finishReasonSent": false,
+          "usage": null
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "type": "content_block_start",
+          "index": 0,
+          "content_block": {
+            "type": "tool_use",
+            "name": "echo",
+            "input": {}
+          }
+        },
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 0,
+          "finishReasonSent": false,
+          "usage": null
+        },
+        "toolNames": {
+          "echo": null
+        },
+        "toolCallsSize": 0,
+        "toolCallEntry": null,
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": [
+          {
+            "id": "chatcmpl-msg_1",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "claude-sonnet-4.5",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {
+                  "tool_calls": [
+                    {
+                      "index": 0,
+                      "type": "function",
+                      "function": {
+                        "name": "echo",
+                        "arguments": ""
+                      }
+                    }
+                  ]
+                },
+                "finish_reason": null
+              }
+            ]
+          }
+        ],
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "msg_1"
+          ],
+          [
+            "model",
+            true,
+            "claude-sonnet-4.5"
+          ],
+          [
+            "toolCallIndex",
+            true,
+            1
+          ],
+          [
+            "finishReasonSent",
+            true,
+            false
+          ],
+          [
+            "usage",
+            true,
+            null
+          ]
+        ],
+        "toolCallsAfter": [
+          [
+            0,
+            {
+              "index": 0,
+              "type": "function",
+              "function": {
+                "name": "echo",
+                "arguments": ""
+              }
+            }
+          ]
+        ],
+        "effects": []
+      }
+    },
+    {
+      "target": "claude",
+      "name": "text-delta",
+      "seed": {
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 0,
+          "finishReasonSent": false,
+          "usage": null
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "type": "content_block_delta",
+          "index": 0,
+          "delta": {
+            "type": "text_delta",
+            "text": "héllo 😀"
+          }
+        },
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 0,
+          "finishReasonSent": false,
+          "usage": null
+        },
+        "toolNames": {},
+        "toolCallsSize": 0,
+        "toolCallEntry": null,
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": [
+          {
+            "id": "chatcmpl-msg_1",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "claude-sonnet-4.5",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {
+                  "content": "héllo 😀"
+                },
+                "finish_reason": null
+              }
+            ]
+          }
+        ],
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "msg_1"
+          ],
+          [
+            "model",
+            true,
+            "claude-sonnet-4.5"
+          ],
+          [
+            "toolCallIndex",
+            true,
+            0
+          ],
+          [
+            "finishReasonSent",
+            true,
+            false
+          ],
+          [
+            "usage",
+            true,
+            null
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": []
+      }
+    },
+    {
+      "target": "claude",
+      "name": "thinking-delta",
+      "seed": {
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 0,
+          "finishReasonSent": false,
+          "usage": null
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "type": "content_block_delta",
+          "index": 0,
+          "delta": {
+            "type": "thinking_delta",
+            "thinking": "hmm…"
+          }
+        },
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 0,
+          "finishReasonSent": false,
+          "usage": null
+        },
+        "toolNames": {},
+        "toolCallsSize": 0,
+        "toolCallEntry": null,
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": [
+          {
+            "id": "chatcmpl-msg_1",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "claude-sonnet-4.5",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {
+                  "reasoning_content": "hmm…"
+                },
+                "finish_reason": null
+              }
+            ]
+          }
+        ],
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "msg_1"
+          ],
+          [
+            "model",
+            true,
+            "claude-sonnet-4.5"
+          ],
+          [
+            "toolCallIndex",
+            true,
+            0
+          ],
+          [
+            "finishReasonSent",
+            true,
+            false
+          ],
+          [
+            "usage",
+            true,
+            null
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": []
+      }
+    },
+    {
+      "target": "claude",
+      "name": "delta-empty-text",
+      "seed": {
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 0,
+          "finishReasonSent": false,
+          "usage": null
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "type": "content_block_delta",
+          "index": 0,
+          "delta": {
+            "type": "text_delta",
+            "text": ""
+          }
+        },
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 0,
+          "finishReasonSent": false,
+          "usage": null
+        },
+        "toolNames": {},
+        "toolCallsSize": 0,
+        "toolCallEntry": null,
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": null,
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "msg_1"
+          ],
+          [
+            "model",
+            true,
+            "claude-sonnet-4.5"
+          ],
+          [
+            "toolCallIndex",
+            true,
+            0
+          ],
+          [
+            "finishReasonSent",
+            true,
+            false
+          ],
+          [
+            "usage",
+            true,
+            null
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": []
+      }
+    },
+    {
+      "target": "claude",
+      "name": "delta-text-number",
+      "seed": {
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 0,
+          "finishReasonSent": false,
+          "usage": null
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "type": "content_block_delta",
+          "index": 0,
+          "delta": {
+            "type": "text_delta",
+            "text": 42
+          }
+        },
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 0,
+          "finishReasonSent": false,
+          "usage": null
+        },
+        "toolNames": {},
+        "toolCallsSize": 0,
+        "toolCallEntry": null,
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": [
+          {
+            "id": "chatcmpl-msg_1",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "claude-sonnet-4.5",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {
+                  "content": 42
+                },
+                "finish_reason": null
+              }
+            ]
+          }
+        ],
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "msg_1"
+          ],
+          [
+            "model",
+            true,
+            "claude-sonnet-4.5"
+          ],
+          [
+            "toolCallIndex",
+            true,
+            0
+          ],
+          [
+            "finishReasonSent",
+            true,
+            false
+          ],
+          [
+            "usage",
+            true,
+            null
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": []
+      }
+    },
+    {
+      "target": "claude",
+      "name": "delta-unknown-type",
+      "seed": {
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 0,
+          "finishReasonSent": false,
+          "usage": null
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "type": "content_block_delta",
+          "index": 0,
+          "delta": {
+            "type": "signature_delta",
+            "signature": "sig"
+          }
+        },
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 0,
+          "finishReasonSent": false,
+          "usage": null
+        },
+        "toolNames": {},
+        "toolCallsSize": 0,
+        "toolCallEntry": null,
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": null,
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "msg_1"
+          ],
+          [
+            "model",
+            true,
+            "claude-sonnet-4.5"
+          ],
+          [
+            "toolCallIndex",
+            true,
+            0
+          ],
+          [
+            "finishReasonSent",
+            true,
+            false
+          ],
+          [
+            "usage",
+            true,
+            null
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": []
+      }
+    },
+    {
+      "target": "claude",
+      "name": "input-json-delta",
+      "seed": {
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 1,
+          "finishReasonSent": false,
+          "usage": null
+        },
+        "toolCalls": [
+          [
+            1,
+            {
+              "index": 0,
+              "id": "toolu_1",
+              "type": "function",
+              "function": {
+                "name": "read_file",
+                "arguments": "{\"path\":"
+              }
+            }
+          ]
+        ]
+      },
+      "input": {
+        "chunk": {
+          "type": "content_block_delta",
+          "index": 1,
+          "delta": {
+            "type": "input_json_delta",
+            "partial_json": "\"x\"}"
+          }
+        },
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 1,
+          "finishReasonSent": false,
+          "usage": null
+        },
+        "toolNames": {},
+        "toolCallsSize": 1,
+        "toolCallEntry": {
+          "hasIndex": true,
+          "index": 0,
+          "hasId": true,
+          "id": "toolu_1",
+          "hasArguments": true,
+          "arguments": null
+        },
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": [
+          {
+            "id": "chatcmpl-msg_1",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "claude-sonnet-4.5",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {
+                  "tool_calls": [
+                    {
+                      "index": 0,
+                      "id": "toolu_1",
+                      "function": {
+                        "arguments": "\"x\"}"
+                      }
+                    }
+                  ]
+                },
+                "finish_reason": null
+              }
+            ]
+          }
+        ],
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "msg_1"
+          ],
+          [
+            "model",
+            true,
+            "claude-sonnet-4.5"
+          ],
+          [
+            "toolCallIndex",
+            true,
+            1
+          ],
+          [
+            "finishReasonSent",
+            true,
+            false
+          ],
+          [
+            "usage",
+            true,
+            null
+          ]
+        ],
+        "toolCallsAfter": [
+          [
+            1,
+            {
+              "index": 0,
+              "id": "toolu_1",
+              "type": "function",
+              "function": {
+                "name": "read_file",
+                "arguments": "{\"path\":\"x\"}"
+              }
+            }
+          ]
+        ],
+        "effects": []
+      }
+    },
+    {
+      "target": "claude",
+      "name": "input-json-delta-no-entry",
+      "seed": {
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 0,
+          "finishReasonSent": false,
+          "usage": null
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "type": "content_block_delta",
+          "index": 9,
+          "delta": {
+            "type": "input_json_delta",
+            "partial_json": "{}"
+          }
+        },
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 0,
+          "finishReasonSent": false,
+          "usage": null
+        },
+        "toolNames": {},
+        "toolCallsSize": 0,
+        "toolCallEntry": null,
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": null,
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "msg_1"
+          ],
+          [
+            "model",
+            true,
+            "claude-sonnet-4.5"
+          ],
+          [
+            "toolCallIndex",
+            true,
+            0
+          ],
+          [
+            "finishReasonSent",
+            true,
+            false
+          ],
+          [
+            "usage",
+            true,
+            null
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": []
+      }
+    },
+    {
+      "target": "claude",
+      "name": "input-json-undefined-key",
+      "seed": {
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 1,
+          "finishReasonSent": false,
+          "usage": null
+        },
+        "toolCalls": [
+          [
+            {
+              "$undefined": true
+            },
+            {
+              "index": 0,
+              "id": "toolu_3",
+              "type": "function",
+              "function": {
+                "name": "echo",
+                "arguments": "{"
+              }
+            }
+          ]
+        ]
+      },
+      "input": {
+        "chunk": {
+          "type": "content_block_delta",
+          "delta": {
+            "type": "input_json_delta",
+            "partial_json": "}"
+          }
+        },
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 1,
+          "finishReasonSent": false,
+          "usage": null
+        },
+        "toolNames": {},
+        "toolCallsSize": 1,
+        "toolCallEntry": {
+          "hasIndex": true,
+          "index": 0,
+          "hasId": true,
+          "id": "toolu_3",
+          "hasArguments": true,
+          "arguments": null
+        },
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": null,
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "msg_1"
+          ],
+          [
+            "model",
+            true,
+            "claude-sonnet-4.5"
+          ],
+          [
+            "toolCallIndex",
+            true,
+            1
+          ],
+          [
+            "finishReasonSent",
+            true,
+            false
+          ],
+          [
+            "usage",
+            true,
+            null
+          ]
+        ],
+        "toolCallsAfter": [
+          [
+            {
+              "$undefined": true
+            },
+            {
+              "index": 0,
+              "id": "toolu_3",
+              "type": "function",
+              "function": {
+                "name": "echo",
+                "arguments": "{"
+              }
+            }
+          ]
+        ],
+        "effects": []
+      }
+    },
+    {
+      "target": "claude",
+      "name": "delta-server-tool-skip",
+      "seed": {
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 0,
+          "finishReasonSent": false,
+          "usage": null,
+          "serverToolBlockIndex": 2
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "type": "content_block_delta",
+          "index": 2,
+          "delta": {
+            "type": "text_delta",
+            "text": "searching"
+          }
+        },
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 0,
+          "serverToolBlockIndex": 2,
+          "finishReasonSent": false,
+          "usage": null
+        },
+        "toolNames": {},
+        "toolCallsSize": 0,
+        "toolCallEntry": null,
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": null,
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "msg_1"
+          ],
+          [
+            "model",
+            true,
+            "claude-sonnet-4.5"
+          ],
+          [
+            "toolCallIndex",
+            true,
+            0
+          ],
+          [
+            "finishReasonSent",
+            true,
+            false
+          ],
+          [
+            "usage",
+            true,
+            null
+          ],
+          [
+            "serverToolBlockIndex",
+            true,
+            2
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": []
+      }
+    },
+    {
+      "target": "claude",
+      "name": "delta-index-type-mismatch-not-skipped",
+      "seed": {
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 0,
+          "finishReasonSent": false,
+          "usage": null,
+          "serverToolBlockIndex": "2"
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "type": "content_block_delta",
+          "index": 2,
+          "delta": {
+            "type": "text_delta",
+            "text": "real"
+          }
+        },
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 0,
+          "serverToolBlockIndex": "2",
+          "finishReasonSent": false,
+          "usage": null
+        },
+        "toolNames": {},
+        "toolCallsSize": 0,
+        "toolCallEntry": null,
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": [
+          {
+            "id": "chatcmpl-msg_1",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "claude-sonnet-4.5",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {
+                  "content": "real"
+                },
+                "finish_reason": null
+              }
+            ]
+          }
+        ],
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "msg_1"
+          ],
+          [
+            "model",
+            true,
+            "claude-sonnet-4.5"
+          ],
+          [
+            "toolCallIndex",
+            true,
+            0
+          ],
+          [
+            "finishReasonSent",
+            true,
+            false
+          ],
+          [
+            "usage",
+            true,
+            null
+          ],
+          [
+            "serverToolBlockIndex",
+            true,
+            "2"
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": []
+      }
+    },
+    {
+      "target": "claude",
+      "name": "fallback-input-json-bad-entry",
+      "fallback": true,
+      "seed": {
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 0,
+          "finishReasonSent": false,
+          "usage": null
+        },
+        "toolCalls": [
+          [
+            0,
+            "string-entry"
+          ]
+        ]
+      },
+      "input": {
+        "chunk": {
+          "type": "content_block_delta",
+          "index": 0,
+          "delta": {
+            "type": "input_json_delta",
+            "partial_json": "{}"
+          }
+        },
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 0,
+          "finishReasonSent": false,
+          "usage": null
+        },
+        "toolNames": {},
+        "toolCallsSize": 1,
+        "toolCallEntry": {
+          "bad": true
+        },
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "error": "TypeError: Cannot read properties of undefined (reading 'arguments')"
+      }
+    },
+    {
+      "target": "claude",
+      "name": "content-block-stop",
+      "seed": {
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 0,
+          "finishReasonSent": false,
+          "usage": null,
+          "textBlockStarted": true,
+          "thinkingBlockStarted": true
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "type": "content_block_stop",
+          "index": 0
+        },
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 0,
+          "finishReasonSent": false,
+          "usage": null
+        },
+        "toolNames": {},
+        "toolCallsSize": 0,
+        "toolCallEntry": null,
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": null,
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "msg_1"
+          ],
+          [
+            "model",
+            true,
+            "claude-sonnet-4.5"
+          ],
+          [
+            "toolCallIndex",
+            true,
+            0
+          ],
+          [
+            "finishReasonSent",
+            true,
+            false
+          ],
+          [
+            "usage",
+            true,
+            null
+          ],
+          [
+            "textBlockStarted",
+            true,
+            false
+          ],
+          [
+            "thinkingBlockStarted",
+            true,
+            false
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": []
+      }
+    },
+    {
+      "target": "claude",
+      "name": "content-block-stop-server",
+      "seed": {
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 0,
+          "finishReasonSent": false,
+          "usage": null,
+          "serverToolBlockIndex": 3,
+          "textBlockStarted": true
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "type": "content_block_stop",
+          "index": 3
+        },
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 0,
+          "serverToolBlockIndex": 3,
+          "finishReasonSent": false,
+          "usage": null
+        },
+        "toolNames": {},
+        "toolCallsSize": 0,
+        "toolCallEntry": null,
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": null,
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "msg_1"
+          ],
+          [
+            "model",
+            true,
+            "claude-sonnet-4.5"
+          ],
+          [
+            "toolCallIndex",
+            true,
+            0
+          ],
+          [
+            "finishReasonSent",
+            true,
+            false
+          ],
+          [
+            "usage",
+            true,
+            null
+          ],
+          [
+            "serverToolBlockIndex",
+            true,
+            -1
+          ],
+          [
+            "textBlockStarted",
+            true,
+            true
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": []
+      }
+    },
+    {
+      "target": "claude",
+      "name": "message-delta-usage-finish",
+      "seed": {
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 0,
+          "finishReasonSent": false,
+          "usage": {
+            "prompt_tokens": 125,
+            "completion_tokens": 0,
+            "total_tokens": 125,
+            "input_tokens": 100,
+            "output_tokens": 0,
+            "cache_read_input_tokens": 20,
+            "cache_creation_input_tokens": 5
+          }
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "type": "message_delta",
+          "delta": {
+            "stop_reason": "end_turn"
+          },
+          "usage": {
+            "output_tokens": 50
+          }
+        },
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 0,
+          "finishReasonSent": false,
+          "usage": {
+            "prompt_tokens": 125,
+            "completion_tokens": 0,
+            "total_tokens": 125,
+            "input_tokens": 100,
+            "output_tokens": 0,
+            "cache_read_input_tokens": 20,
+            "cache_creation_input_tokens": 5
+          }
+        },
+        "toolNames": {},
+        "toolCallsSize": 0,
+        "toolCallEntry": null,
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": [
+          {
+            "id": "chatcmpl-msg_1",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "claude-sonnet-4.5",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {},
+                "finish_reason": "stop"
+              }
+            ],
+            "usage": {
+              "prompt_tokens": 125,
+              "completion_tokens": 50,
+              "total_tokens": 175,
+              "prompt_tokens_details": {
+                "cached_tokens": 20,
+                "cache_creation_tokens": 5
+              }
+            }
+          }
+        ],
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "msg_1"
+          ],
+          [
+            "model",
+            true,
+            "claude-sonnet-4.5"
+          ],
+          [
+            "toolCallIndex",
+            true,
+            0
+          ],
+          [
+            "finishReasonSent",
+            true,
+            true
+          ],
+          [
+            "usage",
+            true,
+            {
+              "prompt_tokens": 125,
+              "completion_tokens": 50,
+              "total_tokens": 175,
+              "input_tokens": 100,
+              "output_tokens": 50,
+              "cache_read_input_tokens": 20,
+              "cache_creation_input_tokens": 5
+            }
+          ],
+          [
+            "finishReason",
+            true,
+            "stop"
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": []
+      }
+    },
+    {
+      "target": "claude",
+      "name": "message-delta-tool-use-stop",
+      "seed": {
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 0,
+          "finishReasonSent": false,
+          "usage": {
+            "prompt_tokens": 10,
+            "completion_tokens": 0,
+            "total_tokens": 10,
+            "input_tokens": 10,
+            "output_tokens": 0
+          }
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "type": "message_delta",
+          "delta": {
+            "stop_reason": "tool_use"
+          },
+          "usage": {
+            "input_tokens": 10,
+            "output_tokens": 30
+          }
+        },
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 0,
+          "finishReasonSent": false,
+          "usage": {
+            "prompt_tokens": 10,
+            "completion_tokens": 0,
+            "total_tokens": 10,
+            "input_tokens": 10,
+            "output_tokens": 0
+          }
+        },
+        "toolNames": {},
+        "toolCallsSize": 0,
+        "toolCallEntry": null,
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": [
+          {
+            "id": "chatcmpl-msg_1",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "claude-sonnet-4.5",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {},
+                "finish_reason": "tool_calls"
+              }
+            ],
+            "usage": {
+              "prompt_tokens": 10,
+              "completion_tokens": 30,
+              "total_tokens": 40
+            }
+          }
+        ],
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "msg_1"
+          ],
+          [
+            "model",
+            true,
+            "claude-sonnet-4.5"
+          ],
+          [
+            "toolCallIndex",
+            true,
+            0
+          ],
+          [
+            "finishReasonSent",
+            true,
+            true
+          ],
+          [
+            "usage",
+            true,
+            {
+              "prompt_tokens": 10,
+              "completion_tokens": 30,
+              "total_tokens": 40,
+              "input_tokens": 10,
+              "output_tokens": 30
+            }
+          ],
+          [
+            "finishReason",
+            true,
+            "tool_calls"
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": []
+      }
+    },
+    {
+      "target": "claude",
+      "name": "message-delta-refusal",
+      "seed": {
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 0,
+          "finishReasonSent": false,
+          "usage": null
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "type": "message_delta",
+          "delta": {
+            "stop_reason": "refusal",
+            "stop_details": {
+              "explanation": "Blocked by policy."
+            }
+          },
+          "usage": {
+            "input_tokens": 5,
+            "output_tokens": 0
+          }
+        },
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 0,
+          "finishReasonSent": false,
+          "usage": null
+        },
+        "toolNames": {},
+        "toolCallsSize": 0,
+        "toolCallEntry": null,
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": [
+          {
+            "id": "chatcmpl-msg_1",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "claude-sonnet-4.5",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {
+                  "content": "Blocked by policy."
+                },
+                "finish_reason": null
+              }
+            ]
+          },
+          {
+            "id": "chatcmpl-msg_1",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "claude-sonnet-4.5",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {},
+                "finish_reason": "content_filter"
+              }
+            ],
+            "usage": {
+              "prompt_tokens": 5,
+              "completion_tokens": 0,
+              "total_tokens": 5
+            }
+          }
+        ],
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "msg_1"
+          ],
+          [
+            "model",
+            true,
+            "claude-sonnet-4.5"
+          ],
+          [
+            "toolCallIndex",
+            true,
+            0
+          ],
+          [
+            "finishReasonSent",
+            true,
+            true
+          ],
+          [
+            "usage",
+            true,
+            {
+              "prompt_tokens": 5,
+              "completion_tokens": 0,
+              "total_tokens": 5,
+              "input_tokens": 5,
+              "output_tokens": 0
+            }
+          ],
+          [
+            "finishReason",
+            true,
+            "content_filter"
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": []
+      }
+    },
+    {
+      "target": "claude",
+      "name": "message-delta-max-tokens-no-state-usage",
+      "seed": {
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 0,
+          "finishReasonSent": false,
+          "usage": null
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "type": "message_delta",
+          "delta": {
+            "stop_reason": "max_tokens"
+          },
+          "usage": {
+            "input_tokens": 7,
+            "output_tokens": 4096,
+            "cache_read_input_tokens": 3
+          }
+        },
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 0,
+          "finishReasonSent": false,
+          "usage": null
+        },
+        "toolNames": {},
+        "toolCallsSize": 0,
+        "toolCallEntry": null,
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": [
+          {
+            "id": "chatcmpl-msg_1",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "claude-sonnet-4.5",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {},
+                "finish_reason": "length"
+              }
+            ],
+            "usage": {
+              "prompt_tokens": 10,
+              "completion_tokens": 4096,
+              "total_tokens": 4106,
+              "prompt_tokens_details": {
+                "cached_tokens": 3
+              }
+            }
+          }
+        ],
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "msg_1"
+          ],
+          [
+            "model",
+            true,
+            "claude-sonnet-4.5"
+          ],
+          [
+            "toolCallIndex",
+            true,
+            0
+          ],
+          [
+            "finishReasonSent",
+            true,
+            true
+          ],
+          [
+            "usage",
+            true,
+            {
+              "prompt_tokens": 10,
+              "completion_tokens": 4096,
+              "total_tokens": 4106,
+              "input_tokens": 7,
+              "output_tokens": 4096,
+              "cache_read_input_tokens": 3
+            }
+          ],
+          [
+            "finishReason",
+            true,
+            "length"
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": []
+      }
+    },
+    {
+      "target": "claude",
+      "name": "message-delta-usage-only-no-stop",
+      "seed": {
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 0,
+          "finishReasonSent": false,
+          "usage": null
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "type": "message_delta",
+          "delta": {},
+          "usage": {
+            "input_tokens": 7,
+            "output_tokens": 9
+          }
+        },
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 0,
+          "finishReasonSent": false,
+          "usage": null
+        },
+        "toolNames": {},
+        "toolCallsSize": 0,
+        "toolCallEntry": null,
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": null,
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "msg_1"
+          ],
+          [
+            "model",
+            true,
+            "claude-sonnet-4.5"
+          ],
+          [
+            "toolCallIndex",
+            true,
+            0
+          ],
+          [
+            "finishReasonSent",
+            true,
+            false
+          ],
+          [
+            "usage",
+            true,
+            {
+              "prompt_tokens": 7,
+              "completion_tokens": 9,
+              "total_tokens": 16,
+              "input_tokens": 7,
+              "output_tokens": 9
+            }
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": []
+      }
+    },
+    {
+      "target": "claude",
+      "name": "message-delta-usage-string-prev",
+      "seed": {
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 0,
+          "finishReasonSent": false,
+          "usage": {
+            "input_tokens": "5",
+            "cache_read_input_tokens": 2
+          }
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "type": "message_delta",
+          "delta": {
+            "stop_reason": "end_turn"
+          },
+          "usage": {
+            "output_tokens": 3
+          }
+        },
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 0,
+          "finishReasonSent": false,
+          "usage": {
+            "input_tokens": "5",
+            "cache_read_input_tokens": 2
+          }
+        },
+        "toolNames": {},
+        "toolCallsSize": 0,
+        "toolCallEntry": null,
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": [
+          {
+            "id": "chatcmpl-msg_1",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "claude-sonnet-4.5",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {},
+                "finish_reason": "stop"
+              }
+            ],
+            "usage": {
+              "prompt_tokens": 2,
+              "completion_tokens": 3,
+              "total_tokens": 5,
+              "prompt_tokens_details": {
+                "cached_tokens": 2
+              }
+            }
+          }
+        ],
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "msg_1"
+          ],
+          [
+            "model",
+            true,
+            "claude-sonnet-4.5"
+          ],
+          [
+            "toolCallIndex",
+            true,
+            0
+          ],
+          [
+            "finishReasonSent",
+            true,
+            true
+          ],
+          [
+            "usage",
+            true,
+            {
+              "prompt_tokens": "520",
+              "completion_tokens": 3,
+              "total_tokens": "5203",
+              "input_tokens": "5",
+              "output_tokens": 3,
+              "cache_read_input_tokens": 2
+            }
+          ],
+          [
+            "finishReason",
+            true,
+            "stop"
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": []
+      }
+    },
+    {
+      "target": "claude",
+      "name": "message-stop-with-tools",
+      "seed": {
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 0,
+          "finishReasonSent": false,
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 50
+          }
+        },
+        "toolCalls": [
+          [
+            0,
+            {
+              "index": 0,
+              "id": "toolu_1",
+              "type": "function",
+              "function": {
+                "name": "echo",
+                "arguments": "{}"
+              }
+            }
+          ]
+        ]
+      },
+      "input": {
+        "chunk": {
+          "type": "message_stop"
+        },
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 0,
+          "finishReasonSent": false,
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 50
+          }
+        },
+        "toolNames": {},
+        "toolCallsSize": 1,
+        "toolCallEntry": null,
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": [
+          {
+            "id": "chatcmpl-msg_1",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "claude-sonnet-4.5",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {},
+                "finish_reason": "tool_calls"
+              }
+            ],
+            "usage": {
+              "prompt_tokens": 100,
+              "completion_tokens": 50,
+              "total_tokens": 150
+            }
+          }
+        ],
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "msg_1"
+          ],
+          [
+            "model",
+            true,
+            "claude-sonnet-4.5"
+          ],
+          [
+            "toolCallIndex",
+            true,
+            0
+          ],
+          [
+            "finishReasonSent",
+            true,
+            true
+          ],
+          [
+            "usage",
+            true,
+            {
+              "input_tokens": 100,
+              "output_tokens": 50
+            }
+          ]
+        ],
+        "toolCallsAfter": [
+          [
+            0,
+            {
+              "index": 0,
+              "id": "toolu_1",
+              "type": "function",
+              "function": {
+                "name": "echo",
+                "arguments": "{}"
+              }
+            }
+          ]
+        ],
+        "effects": []
+      }
+    },
+    {
+      "target": "claude",
+      "name": "message-stop-already-sent",
+      "seed": {
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 0,
+          "finishReasonSent": true,
+          "usage": null,
+          "finishReason": "stop"
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "type": "message_stop"
+        },
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 0,
+          "finishReason": "stop",
+          "finishReasonSent": true,
+          "usage": null
+        },
+        "toolNames": {},
+        "toolCallsSize": 0,
+        "toolCallEntry": null,
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": null,
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "msg_1"
+          ],
+          [
+            "model",
+            true,
+            "claude-sonnet-4.5"
+          ],
+          [
+            "toolCallIndex",
+            true,
+            0
+          ],
+          [
+            "finishReasonSent",
+            true,
+            true
+          ],
+          [
+            "usage",
+            true,
+            null
+          ],
+          [
+            "finishReason",
+            true,
+            "stop"
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": []
+      }
+    },
+    {
+      "target": "claude",
+      "name": "message-stop-finish-preset",
+      "seed": {
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 0,
+          "finishReasonSent": false,
+          "usage": null,
+          "finishReason": "length"
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "type": "message_stop"
+        },
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 0,
+          "finishReason": "length",
+          "finishReasonSent": false,
+          "usage": null
+        },
+        "toolNames": {},
+        "toolCallsSize": 0,
+        "toolCallEntry": null,
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": [
+          {
+            "id": "chatcmpl-msg_1",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "claude-sonnet-4.5",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {},
+                "finish_reason": "length"
+              }
+            ]
+          }
+        ],
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "msg_1"
+          ],
+          [
+            "model",
+            true,
+            "claude-sonnet-4.5"
+          ],
+          [
+            "toolCallIndex",
+            true,
+            0
+          ],
+          [
+            "finishReasonSent",
+            true,
+            true
+          ],
+          [
+            "usage",
+            true,
+            null
+          ],
+          [
+            "finishReason",
+            true,
+            "length"
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": []
+      }
+    },
+    {
+      "target": "claude",
+      "name": "message-stop-usage-array-state",
+      "seed": {
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 0,
+          "finishReasonSent": false,
+          "usage": []
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "type": "message_stop"
+        },
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 0,
+          "finishReasonSent": false,
+          "usage": []
+        },
+        "toolNames": {},
+        "toolCallsSize": 0,
+        "toolCallEntry": null,
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": [
+          {
+            "id": "chatcmpl-msg_1",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "claude-sonnet-4.5",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {},
+                "finish_reason": "stop"
+              }
+            ],
+            "usage": {
+              "prompt_tokens": 0,
+              "completion_tokens": 0,
+              "total_tokens": 0
+            }
+          }
+        ],
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "msg_1"
+          ],
+          [
+            "model",
+            true,
+            "claude-sonnet-4.5"
+          ],
+          [
+            "toolCallIndex",
+            true,
+            0
+          ],
+          [
+            "finishReasonSent",
+            true,
+            true
+          ],
+          [
+            "usage",
+            true,
+            []
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": []
+      }
+    },
+    {
+      "target": "claude",
+      "name": "unknown-event-ping",
+      "seed": {
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 0,
+          "finishReasonSent": false,
+          "usage": null
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "type": "ping"
+        },
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 0,
+          "finishReasonSent": false,
+          "usage": null
+        },
+        "toolNames": {},
+        "toolCallsSize": 0,
+        "toolCallEntry": null,
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": null,
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "msg_1"
+          ],
+          [
+            "model",
+            true,
+            "claude-sonnet-4.5"
+          ],
+          [
+            "toolCallIndex",
+            true,
+            0
+          ],
+          [
+            "finishReasonSent",
+            true,
+            false
+          ],
+          [
+            "usage",
+            true,
+            null
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": []
+      }
+    },
+    {
+      "target": "claude",
+      "name": "chunk-no-type",
+      "seed": {
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 0,
+          "finishReasonSent": false,
+          "usage": null
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {},
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 0,
+          "finishReasonSent": false,
+          "usage": null
+        },
+        "toolNames": {},
+        "toolCallsSize": 0,
+        "toolCallEntry": null,
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": null,
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "msg_1"
+          ],
+          [
+            "model",
+            true,
+            "claude-sonnet-4.5"
+          ],
+          [
+            "toolCallIndex",
+            true,
+            0
+          ],
+          [
+            "finishReasonSent",
+            true,
+            false
+          ],
+          [
+            "usage",
+            true,
+            null
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": []
+      }
+    },
+    {
+      "target": "claude",
+      "name": "message-delta-no-delta-field",
+      "seed": {
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 0,
+          "finishReasonSent": false,
+          "usage": null
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "type": "message_delta",
+          "usage": {
+            "input_tokens": 7,
+            "output_tokens": 9
+          }
+        },
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 0,
+          "finishReasonSent": false,
+          "usage": null
+        },
+        "toolNames": {},
+        "toolCallsSize": 0,
+        "toolCallEntry": null,
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": null,
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "msg_1"
+          ],
+          [
+            "model",
+            true,
+            "claude-sonnet-4.5"
+          ],
+          [
+            "toolCallIndex",
+            true,
+            0
+          ],
+          [
+            "finishReasonSent",
+            true,
+            false
+          ],
+          [
+            "usage",
+            true,
+            {
+              "prompt_tokens": 7,
+              "completion_tokens": 9,
+              "total_tokens": 16,
+              "input_tokens": 7,
+              "output_tokens": 9
+            }
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": []
+      }
+    },
+    {
+      "target": "claude",
+      "name": "delta-null",
+      "seed": {
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 0,
+          "finishReasonSent": false,
+          "usage": null
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "type": "content_block_delta",
+          "index": 0,
+          "delta": null
+        },
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": 0,
+          "finishReasonSent": false,
+          "usage": null
+        },
+        "toolNames": {},
+        "toolCallsSize": 0,
+        "toolCallEntry": null,
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": null,
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "msg_1"
+          ],
+          [
+            "model",
+            true,
+            "claude-sonnet-4.5"
+          ],
+          [
+            "toolCallIndex",
+            true,
+            0
+          ],
+          [
+            "finishReasonSent",
+            true,
+            false
+          ],
+          [
+            "usage",
+            true,
+            null
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": []
+      }
+    },
+    {
+      "target": "claude",
+      "name": "tool-use-index-string-counter",
+      "seed": {
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": "2",
+          "finishReasonSent": false,
+          "usage": null
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "type": "content_block_start",
+          "index": 0,
+          "content_block": {
+            "type": "tool_use",
+            "id": "toolu_str",
+            "name": "echo",
+            "input": {}
+          }
+        },
+        "state": {
+          "messageId": "msg_1",
+          "model": "claude-sonnet-4.5",
+          "toolCallIndex": "2",
+          "finishReasonSent": false,
+          "usage": null
+        },
+        "toolNames": {
+          "echo": null
+        },
+        "toolCallsSize": 0,
+        "toolCallEntry": null,
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": [
+          {
+            "id": "chatcmpl-msg_1",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "claude-sonnet-4.5",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {
+                  "tool_calls": [
+                    {
+                      "index": 2,
+                      "id": "toolu_str",
+                      "type": "function",
+                      "function": {
+                        "name": "echo",
+                        "arguments": ""
+                      }
+                    }
+                  ]
+                },
+                "finish_reason": null
+              }
+            ]
+          }
+        ],
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "msg_1"
+          ],
+          [
+            "model",
+            true,
+            "claude-sonnet-4.5"
+          ],
+          [
+            "toolCallIndex",
+            true,
+            3
+          ],
+          [
+            "finishReasonSent",
+            true,
+            false
+          ],
+          [
+            "usage",
+            true,
+            null
+          ]
+        ],
+        "toolCallsAfter": [
+          [
+            0,
+            {
+              "index": 2,
+              "id": "toolu_str",
+              "type": "function",
+              "function": {
+                "name": "echo",
+                "arguments": ""
+              }
+            }
+          ]
+        ],
+        "effects": []
+      }
+    },
+    {
+      "target": "gemini",
+      "name": "init-text",
+      "seed": {
+        "state": {
+          "messageId": null,
+          "model": "preset-model"
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "responseId": "resp-9",
+          "modelVersion": "gemini-3-pro",
+          "candidates": [
+            {
+              "content": {
+                "role": "model",
+                "parts": [
+                  {
+                    "text": "hello"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "state": {
+          "messageId": null,
+          "model": "preset-model"
+        },
+        "toolNames": {},
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": [
+          {
+            "id": "chatcmpl-resp-9",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "gemini-3-pro",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {
+                  "role": "assistant"
+                },
+                "finish_reason": null
+              }
+            ]
+          },
+          {
+            "id": "chatcmpl-resp-9",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "gemini-3-pro",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {
+                  "content": "hello"
+                },
+                "finish_reason": null
+              }
+            ]
+          }
+        ],
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "resp-9"
+          ],
+          [
+            "model",
+            true,
+            "gemini-3-pro"
+          ],
+          [
+            "functionIndex",
+            true,
+            0
+          ],
+          [
+            "geminiToolCallCount",
+            true,
+            0
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": []
+      }
+    },
+    {
+      "target": "gemini",
+      "name": "init-no-ids",
+      "seed": {
+        "state": {
+          "messageId": null,
+          "model": null
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "candidates": [
+            {
+              "content": {
+                "role": "model",
+                "parts": [
+                  {
+                    "text": "hi"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "state": {
+          "messageId": null,
+          "model": null
+        },
+        "toolNames": {},
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": [
+          {
+            "id": "chatcmpl-msg_1700000000123",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "gemini",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {
+                  "role": "assistant"
+                },
+                "finish_reason": null
+              }
+            ]
+          },
+          {
+            "id": "chatcmpl-msg_1700000000123",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "gemini",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {
+                  "content": "hi"
+                },
+                "finish_reason": null
+              }
+            ]
+          }
+        ],
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "msg_1700000000123"
+          ],
+          [
+            "model",
+            true,
+            "gemini"
+          ],
+          [
+            "functionIndex",
+            true,
+            0
+          ],
+          [
+            "geminiToolCallCount",
+            true,
+            0
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": []
+      }
+    },
+    {
+      "target": "gemini",
+      "name": "antigravity-wrapper-finish-usage",
+      "seed": {
+        "state": {
+          "messageId": null,
+          "model": "gemini-3-pro"
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "response": {
+            "responseId": "ag-1",
+            "modelVersion": "gemini-3-pro",
+            "candidates": [
+              {
+                "content": {
+                  "role": "model",
+                  "parts": [
+                    {
+                      "text": "wrapped"
+                    }
+                  ]
+                },
+                "finishReason": "STOP"
+              }
+            ],
+            "usageMetadata": {
+              "promptTokenCount": 10,
+              "candidatesTokenCount": 5,
+              "totalTokenCount": 15
+            }
+          }
+        },
+        "state": {
+          "messageId": null,
+          "model": "gemini-3-pro"
+        },
+        "toolNames": {},
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": [
+          {
+            "id": "chatcmpl-ag-1",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "gemini-3-pro",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {
+                  "role": "assistant"
+                },
+                "finish_reason": null
+              }
+            ]
+          },
+          {
+            "id": "chatcmpl-ag-1",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "gemini-3-pro",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {
+                  "content": "wrapped"
+                },
+                "finish_reason": null
+              }
+            ]
+          },
+          {
+            "id": "chatcmpl-ag-1",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "gemini-3-pro",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {},
+                "finish_reason": "stop"
+              }
+            ],
+            "usage": {
+              "prompt_tokens": 10,
+              "completion_tokens": 5,
+              "total_tokens": 15
+            }
+          }
+        ],
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "ag-1"
+          ],
+          [
+            "model",
+            true,
+            "gemini-3-pro"
+          ],
+          [
+            "functionIndex",
+            true,
+            0
+          ],
+          [
+            "geminiToolCallCount",
+            true,
+            0
+          ],
+          [
+            "usage",
+            true,
+            {
+              "prompt_tokens": 10,
+              "completion_tokens": 5,
+              "total_tokens": 15
+            }
+          ],
+          [
+            "finishReason",
+            true,
+            "stop"
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": []
+      }
+    },
+    {
+      "target": "gemini",
+      "name": "thought-part",
+      "seed": {
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 0,
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "candidates": [
+            {
+              "content": {
+                "role": "model",
+                "parts": [
+                  {
+                    "thought": true,
+                    "text": "thinking…"
+                  },
+                  {
+                    "text": "answer"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 0,
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolNames": {},
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": [
+          {
+            "id": "chatcmpl-resp-1",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "gemini-3-pro",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {
+                  "reasoning_content": "thinking…"
+                },
+                "finish_reason": null
+              }
+            ]
+          },
+          {
+            "id": "chatcmpl-resp-1",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "gemini-3-pro",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {
+                  "content": "answer"
+                },
+                "finish_reason": null
+              }
+            ]
+          }
+        ],
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "resp-1"
+          ],
+          [
+            "model",
+            true,
+            "gemini-3-pro"
+          ],
+          [
+            "functionIndex",
+            true,
+            0
+          ],
+          [
+            "geminiToolCallCount",
+            true,
+            0
+          ],
+          [
+            "pendingThoughtSignature",
+            true,
+            null
+          ],
+          [
+            "usage",
+            true,
+            null
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": []
+      }
+    },
+    {
+      "target": "gemini",
+      "name": "thought-signature-standalone",
+      "seed": {
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 0,
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "candidates": [
+            {
+              "content": {
+                "role": "model",
+                "parts": [
+                  {
+                    "thoughtSignature": "sig-standalone"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 0,
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolNames": {},
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": null,
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "resp-1"
+          ],
+          [
+            "model",
+            true,
+            "gemini-3-pro"
+          ],
+          [
+            "functionIndex",
+            true,
+            0
+          ],
+          [
+            "geminiToolCallCount",
+            true,
+            0
+          ],
+          [
+            "pendingThoughtSignature",
+            true,
+            "sig-standalone"
+          ],
+          [
+            "usage",
+            true,
+            null
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": []
+      }
+    },
+    {
+      "target": "gemini",
+      "name": "signature-with-text",
+      "seed": {
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 0,
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "candidates": [
+            {
+              "content": {
+                "role": "model",
+                "parts": [
+                  {
+                    "text": "signed text",
+                    "thoughtSignature": "sig-text"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 0,
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolNames": {},
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": [
+          {
+            "id": "chatcmpl-resp-1",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "gemini-3-pro",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {
+                  "content": "signed text"
+                },
+                "finish_reason": null
+              }
+            ]
+          }
+        ],
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "resp-1"
+          ],
+          [
+            "model",
+            true,
+            "gemini-3-pro"
+          ],
+          [
+            "functionIndex",
+            true,
+            0
+          ],
+          [
+            "geminiToolCallCount",
+            true,
+            0
+          ],
+          [
+            "pendingThoughtSignature",
+            true,
+            "sig-text"
+          ],
+          [
+            "usage",
+            true,
+            null
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": []
+      }
+    },
+    {
+      "target": "gemini",
+      "name": "signature-with-function-call",
+      "seed": {
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 0,
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "candidates": [
+            {
+              "content": {
+                "role": "model",
+                "parts": [
+                  {
+                    "functionCall": {
+                      "id": "call-sig-fc",
+                      "name": "read_file",
+                      "args": {
+                        "path": "x"
+                      }
+                    },
+                    "thoughtSignature": "sig-fc"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 0,
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolNames": {
+          "read_file": null
+        },
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": [
+          {
+            "id": "chatcmpl-resp-1",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "gemini-3-pro",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {
+                  "tool_calls": [
+                    {
+                      "id": "call-sig-fc",
+                      "index": 0,
+                      "type": "function",
+                      "function": {
+                        "name": "read_file",
+                        "arguments": "{\"path\":\"x\"}"
+                      }
+                    }
+                  ]
+                },
+                "finish_reason": null
+              }
+            ]
+          }
+        ],
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "resp-1"
+          ],
+          [
+            "model",
+            true,
+            "gemini-3-pro"
+          ],
+          [
+            "functionIndex",
+            true,
+            1
+          ],
+          [
+            "geminiToolCallCount",
+            true,
+            1
+          ],
+          [
+            "pendingThoughtSignature",
+            true,
+            null
+          ],
+          [
+            "usage",
+            true,
+            null
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": [
+          [
+            "call-sig-fc",
+            "sig-fc"
+          ]
+        ]
+      }
+    },
+    {
+      "target": "gemini",
+      "name": "pending-signature-function-call",
+      "seed": {
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 0,
+          "pendingThoughtSignature": "sig-pending",
+          "usage": null
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "candidates": [
+            {
+              "content": {
+                "role": "model",
+                "parts": [
+                  {
+                    "functionCall": {
+                      "id": "call-pending",
+                      "name": "echo",
+                      "args": {}
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 0,
+          "pendingThoughtSignature": "sig-pending",
+          "usage": null
+        },
+        "toolNames": {
+          "echo": null
+        },
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": [
+          {
+            "id": "chatcmpl-resp-1",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "gemini-3-pro",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {
+                  "tool_calls": [
+                    {
+                      "id": "call-pending",
+                      "index": 0,
+                      "type": "function",
+                      "function": {
+                        "name": "echo",
+                        "arguments": "{}"
+                      }
+                    }
+                  ]
+                },
+                "finish_reason": null
+              }
+            ]
+          }
+        ],
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "resp-1"
+          ],
+          [
+            "model",
+            true,
+            "gemini-3-pro"
+          ],
+          [
+            "functionIndex",
+            true,
+            1
+          ],
+          [
+            "geminiToolCallCount",
+            true,
+            1
+          ],
+          [
+            "pendingThoughtSignature",
+            true,
+            null
+          ],
+          [
+            "usage",
+            true,
+            null
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": [
+          [
+            "call-pending",
+            "sig-pending"
+          ]
+        ]
+      }
+    },
+    {
+      "target": "gemini",
+      "name": "function-call-no-id-no-args",
+      "seed": {
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 0,
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "candidates": [
+            {
+              "content": {
+                "role": "model",
+                "parts": [
+                  {
+                    "functionCall": {
+                      "name": "echo"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 0,
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolNames": {
+          "echo": null
+        },
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": [
+          {
+            "id": "chatcmpl-resp-1",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "gemini-3-pro",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {
+                  "tool_calls": [
+                    {
+                      "id": "echo-1700000000123-0",
+                      "index": 0,
+                      "type": "function",
+                      "function": {
+                        "name": "echo",
+                        "arguments": "{}"
+                      }
+                    }
+                  ]
+                },
+                "finish_reason": null
+              }
+            ]
+          }
+        ],
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "resp-1"
+          ],
+          [
+            "model",
+            true,
+            "gemini-3-pro"
+          ],
+          [
+            "functionIndex",
+            true,
+            1
+          ],
+          [
+            "geminiToolCallCount",
+            true,
+            1
+          ],
+          [
+            "pendingThoughtSignature",
+            true,
+            null
+          ],
+          [
+            "usage",
+            true,
+            null
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": []
+      }
+    },
+    {
+      "target": "gemini",
+      "name": "function-call-args-nested-renamed",
+      "seed": {
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 3,
+          "geminiToolCallCount": 3,
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "candidates": [
+            {
+              "content": {
+                "role": "model",
+                "parts": [
+                  {
+                    "functionCall": {
+                      "id": "call-args",
+                      "name": "read_file_ide",
+                      "args": {
+                        "z": 1,
+                        "a": {
+                          "nested": [
+                            true,
+                            null
+                          ]
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 3,
+          "geminiToolCallCount": 3,
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolNames": {
+          "read_file_ide": "read_file"
+        },
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": [
+          {
+            "id": "chatcmpl-resp-1",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "gemini-3-pro",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {
+                  "tool_calls": [
+                    {
+                      "id": "call-args",
+                      "index": 3,
+                      "type": "function",
+                      "function": {
+                        "name": "read_file",
+                        "arguments": "{\"z\":1,\"a\":{\"nested\":[true,null]}}"
+                      }
+                    }
+                  ]
+                },
+                "finish_reason": null
+              }
+            ]
+          }
+        ],
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "resp-1"
+          ],
+          [
+            "model",
+            true,
+            "gemini-3-pro"
+          ],
+          [
+            "functionIndex",
+            true,
+            4
+          ],
+          [
+            "geminiToolCallCount",
+            true,
+            4
+          ],
+          [
+            "pendingThoughtSignature",
+            true,
+            null
+          ],
+          [
+            "usage",
+            true,
+            null
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": []
+      }
+    },
+    {
+      "target": "gemini",
+      "name": "inline-image",
+      "seed": {
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 0,
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "candidates": [
+            {
+              "content": {
+                "role": "model",
+                "parts": [
+                  {
+                    "inlineData": {
+                      "mimeType": "image/jpeg",
+                      "data": "QUJD"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 0,
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolNames": {},
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": [
+          {
+            "id": "chatcmpl-resp-1",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "gemini-3-pro",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {
+                  "images": [
+                    {
+                      "type": "image_url",
+                      "image_url": {
+                        "url": "data:image/jpeg;base64,QUJD"
+                      }
+                    }
+                  ]
+                },
+                "finish_reason": null
+              }
+            ]
+          }
+        ],
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "resp-1"
+          ],
+          [
+            "model",
+            true,
+            "gemini-3-pro"
+          ],
+          [
+            "functionIndex",
+            true,
+            0
+          ],
+          [
+            "geminiToolCallCount",
+            true,
+            0
+          ],
+          [
+            "pendingThoughtSignature",
+            true,
+            null
+          ],
+          [
+            "usage",
+            true,
+            null
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": []
+      }
+    },
+    {
+      "target": "gemini",
+      "name": "inline-image-snake-default-mime",
+      "seed": {
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 0,
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "candidates": [
+            {
+              "content": {
+                "role": "model",
+                "parts": [
+                  {
+                    "inline_data": {
+                      "data": "REVG"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 0,
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolNames": {},
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": [
+          {
+            "id": "chatcmpl-resp-1",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "gemini-3-pro",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {
+                  "images": [
+                    {
+                      "type": "image_url",
+                      "image_url": {
+                        "url": "data:image/png;base64,REVG"
+                      }
+                    }
+                  ]
+                },
+                "finish_reason": null
+              }
+            ]
+          }
+        ],
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "resp-1"
+          ],
+          [
+            "model",
+            true,
+            "gemini-3-pro"
+          ],
+          [
+            "functionIndex",
+            true,
+            0
+          ],
+          [
+            "geminiToolCallCount",
+            true,
+            0
+          ],
+          [
+            "pendingThoughtSignature",
+            true,
+            null
+          ],
+          [
+            "usage",
+            true,
+            null
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": []
+      }
+    },
+    {
+      "target": "gemini",
+      "name": "usage-and-finish-stop",
+      "seed": {
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 0,
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "candidates": [
+            {
+              "content": {
+                "role": "model",
+                "parts": [
+                  {
+                    "text": "done"
+                  }
+                ]
+              },
+              "finishReason": "STOP"
+            }
+          ],
+          "usageMetadata": {
+            "promptTokenCount": 100,
+            "candidatesTokenCount": 40,
+            "thoughtsTokenCount": 10,
+            "cachedContentTokenCount": 25,
+            "totalTokenCount": 150
+          }
+        },
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 0,
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolNames": {},
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": [
+          {
+            "id": "chatcmpl-resp-1",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "gemini-3-pro",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {
+                  "content": "done"
+                },
+                "finish_reason": null
+              }
+            ]
+          },
+          {
+            "id": "chatcmpl-resp-1",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "gemini-3-pro",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {},
+                "finish_reason": "stop"
+              }
+            ],
+            "usage": {
+              "prompt_tokens": 100,
+              "completion_tokens": 50,
+              "total_tokens": 150,
+              "prompt_tokens_details": {
+                "cached_tokens": 25
+              },
+              "completion_tokens_details": {
+                "reasoning_tokens": 10
+              }
+            }
+          }
+        ],
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "resp-1"
+          ],
+          [
+            "model",
+            true,
+            "gemini-3-pro"
+          ],
+          [
+            "functionIndex",
+            true,
+            0
+          ],
+          [
+            "geminiToolCallCount",
+            true,
+            0
+          ],
+          [
+            "pendingThoughtSignature",
+            true,
+            null
+          ],
+          [
+            "usage",
+            true,
+            {
+              "prompt_tokens": 100,
+              "completion_tokens": 50,
+              "total_tokens": 150,
+              "prompt_tokens_details": {
+                "cached_tokens": 25
+              },
+              "completion_tokens_details": {
+                "reasoning_tokens": 10
+              }
+            }
+          ],
+          [
+            "finishReason",
+            true,
+            "stop"
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": []
+      }
+    },
+    {
+      "target": "gemini",
+      "name": "finish-max-tokens",
+      "seed": {
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 0,
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "candidates": [
+            {
+              "content": {
+                "role": "model",
+                "parts": []
+              },
+              "finishReason": "MAX_TOKENS"
+            }
+          ]
+        },
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 0,
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolNames": {},
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": [
+          {
+            "id": "chatcmpl-resp-1",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "gemini-3-pro",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {},
+                "finish_reason": "length"
+              }
+            ]
+          }
+        ],
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "resp-1"
+          ],
+          [
+            "model",
+            true,
+            "gemini-3-pro"
+          ],
+          [
+            "functionIndex",
+            true,
+            0
+          ],
+          [
+            "geminiToolCallCount",
+            true,
+            0
+          ],
+          [
+            "pendingThoughtSignature",
+            true,
+            null
+          ],
+          [
+            "usage",
+            true,
+            null
+          ],
+          [
+            "finishReason",
+            true,
+            "length"
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": []
+      }
+    },
+    {
+      "target": "gemini",
+      "name": "finish-safety",
+      "seed": {
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 0,
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "candidates": [
+            {
+              "content": {
+                "role": "model",
+                "parts": []
+              },
+              "finishReason": "SAFETY"
+            }
+          ]
+        },
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 0,
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolNames": {},
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": [
+          {
+            "id": "chatcmpl-resp-1",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "gemini-3-pro",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {},
+                "finish_reason": "content_filter"
+              }
+            ]
+          }
+        ],
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "resp-1"
+          ],
+          [
+            "model",
+            true,
+            "gemini-3-pro"
+          ],
+          [
+            "functionIndex",
+            true,
+            0
+          ],
+          [
+            "geminiToolCallCount",
+            true,
+            0
+          ],
+          [
+            "pendingThoughtSignature",
+            true,
+            null
+          ],
+          [
+            "usage",
+            true,
+            null
+          ],
+          [
+            "finishReason",
+            true,
+            "content_filter"
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": []
+      }
+    },
+    {
+      "target": "gemini",
+      "name": "finish-stop-with-tool-count",
+      "seed": {
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 2,
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "candidates": [
+            {
+              "content": {
+                "role": "model",
+                "parts": []
+              },
+              "finishReason": "STOP"
+            }
+          ]
+        },
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 2,
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolNames": {},
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": [
+          {
+            "id": "chatcmpl-resp-1",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "gemini-3-pro",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {},
+                "finish_reason": "tool_calls"
+              }
+            ]
+          }
+        ],
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "resp-1"
+          ],
+          [
+            "model",
+            true,
+            "gemini-3-pro"
+          ],
+          [
+            "functionIndex",
+            true,
+            0
+          ],
+          [
+            "geminiToolCallCount",
+            true,
+            2
+          ],
+          [
+            "pendingThoughtSignature",
+            true,
+            null
+          ],
+          [
+            "usage",
+            true,
+            null
+          ],
+          [
+            "finishReason",
+            true,
+            "tool_calls"
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": []
+      }
+    },
+    {
+      "target": "gemini",
+      "name": "usage-candidates-derived",
+      "seed": {
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 0,
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "candidates": [
+            {
+              "content": {
+                "role": "model",
+                "parts": []
+              },
+              "finishReason": "STOP"
+            }
+          ],
+          "usageMetadata": {
+            "promptTokenCount": 100,
+            "thoughtsTokenCount": 10,
+            "totalTokenCount": 150
+          }
+        },
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 0,
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolNames": {},
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": [
+          {
+            "id": "chatcmpl-resp-1",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "gemini-3-pro",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {},
+                "finish_reason": "stop"
+              }
+            ],
+            "usage": {
+              "prompt_tokens": 100,
+              "completion_tokens": 50,
+              "total_tokens": 150,
+              "completion_tokens_details": {
+                "reasoning_tokens": 10
+              }
+            }
+          }
+        ],
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "resp-1"
+          ],
+          [
+            "model",
+            true,
+            "gemini-3-pro"
+          ],
+          [
+            "functionIndex",
+            true,
+            0
+          ],
+          [
+            "geminiToolCallCount",
+            true,
+            0
+          ],
+          [
+            "pendingThoughtSignature",
+            true,
+            null
+          ],
+          [
+            "usage",
+            true,
+            {
+              "prompt_tokens": 100,
+              "completion_tokens": 50,
+              "total_tokens": 150,
+              "completion_tokens_details": {
+                "reasoning_tokens": 10
+              }
+            }
+          ],
+          [
+            "finishReason",
+            true,
+            "stop"
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": []
+      }
+    },
+    {
+      "target": "gemini",
+      "name": "candidates-empty",
+      "seed": {
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 0,
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "candidates": []
+        },
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 0,
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolNames": {},
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": null,
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "resp-1"
+          ],
+          [
+            "model",
+            true,
+            "gemini-3-pro"
+          ],
+          [
+            "functionIndex",
+            true,
+            0
+          ],
+          [
+            "geminiToolCallCount",
+            true,
+            0
+          ],
+          [
+            "pendingThoughtSignature",
+            true,
+            null
+          ],
+          [
+            "usage",
+            true,
+            null
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": []
+      }
+    },
+    {
+      "target": "gemini",
+      "name": "candidates-missing",
+      "seed": {
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 0,
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {},
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 0,
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolNames": {},
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": null,
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "resp-1"
+          ],
+          [
+            "model",
+            true,
+            "gemini-3-pro"
+          ],
+          [
+            "functionIndex",
+            true,
+            0
+          ],
+          [
+            "geminiToolCallCount",
+            true,
+            0
+          ],
+          [
+            "pendingThoughtSignature",
+            true,
+            null
+          ],
+          [
+            "usage",
+            true,
+            null
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": []
+      }
+    },
+    {
+      "target": "gemini",
+      "name": "response-falsy-uses-chunk",
+      "seed": {
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 0,
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "response": null,
+          "candidates": [
+            {
+              "content": {
+                "role": "model",
+                "parts": [
+                  {
+                    "text": "bare"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 0,
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolNames": {},
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": [
+          {
+            "id": "chatcmpl-resp-1",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "gemini-3-pro",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {
+                  "content": "bare"
+                },
+                "finish_reason": null
+              }
+            ]
+          }
+        ],
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "resp-1"
+          ],
+          [
+            "model",
+            true,
+            "gemini-3-pro"
+          ],
+          [
+            "functionIndex",
+            true,
+            0
+          ],
+          [
+            "geminiToolCallCount",
+            true,
+            0
+          ],
+          [
+            "pendingThoughtSignature",
+            true,
+            null
+          ],
+          [
+            "usage",
+            true,
+            null
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": []
+      }
+    },
+    {
+      "target": "gemini",
+      "name": "multi-part-mix",
+      "seed": {
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 0,
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "candidates": [
+            {
+              "content": {
+                "role": "model",
+                "parts": [
+                  {
+                    "text": "first"
+                  },
+                  {
+                    "functionCall": {
+                      "id": "call-mix",
+                      "name": "echo",
+                      "args": {
+                        "n": 1
+                      }
+                    }
+                  },
+                  {
+                    "inlineData": {
+                      "mimeType": "image/png",
+                      "data": "R0lH"
+                    }
+                  },
+                  {
+                    "text": "last"
+                  }
+                ]
+              },
+              "finishReason": "STOP"
+            }
+          ]
+        },
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 0,
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolNames": {
+          "echo": null
+        },
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": [
+          {
+            "id": "chatcmpl-resp-1",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "gemini-3-pro",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {
+                  "content": "first"
+                },
+                "finish_reason": null
+              }
+            ]
+          },
+          {
+            "id": "chatcmpl-resp-1",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "gemini-3-pro",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {
+                  "tool_calls": [
+                    {
+                      "id": "call-mix",
+                      "index": 0,
+                      "type": "function",
+                      "function": {
+                        "name": "echo",
+                        "arguments": "{\"n\":1}"
+                      }
+                    }
+                  ]
+                },
+                "finish_reason": null
+              }
+            ]
+          },
+          {
+            "id": "chatcmpl-resp-1",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "gemini-3-pro",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {
+                  "images": [
+                    {
+                      "type": "image_url",
+                      "image_url": {
+                        "url": "data:image/png;base64,R0lH"
+                      }
+                    }
+                  ]
+                },
+                "finish_reason": null
+              }
+            ]
+          },
+          {
+            "id": "chatcmpl-resp-1",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "gemini-3-pro",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {
+                  "content": "last"
+                },
+                "finish_reason": null
+              }
+            ]
+          },
+          {
+            "id": "chatcmpl-resp-1",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "gemini-3-pro",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {},
+                "finish_reason": "tool_calls"
+              }
+            ]
+          }
+        ],
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "resp-1"
+          ],
+          [
+            "model",
+            true,
+            "gemini-3-pro"
+          ],
+          [
+            "functionIndex",
+            true,
+            1
+          ],
+          [
+            "geminiToolCallCount",
+            true,
+            1
+          ],
+          [
+            "pendingThoughtSignature",
+            true,
+            null
+          ],
+          [
+            "usage",
+            true,
+            null
+          ],
+          [
+            "finishReason",
+            true,
+            "tool_calls"
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": []
+      }
+    },
+    {
+      "target": "gemini",
+      "name": "part-empty-and-null-text",
+      "seed": {
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 0,
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "candidates": [
+            {
+              "content": {
+                "role": "model",
+                "parts": [
+                  {
+                    "text": ""
+                  },
+                  {
+                    "text": null
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 0,
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolNames": {},
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": [
+          {
+            "id": "chatcmpl-resp-1",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "gemini-3-pro",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {
+                  "content": null
+                },
+                "finish_reason": null
+              }
+            ]
+          }
+        ],
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "resp-1"
+          ],
+          [
+            "model",
+            true,
+            "gemini-3-pro"
+          ],
+          [
+            "functionIndex",
+            true,
+            0
+          ],
+          [
+            "geminiToolCallCount",
+            true,
+            0
+          ],
+          [
+            "pendingThoughtSignature",
+            true,
+            null
+          ],
+          [
+            "usage",
+            true,
+            null
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": []
+      }
+    },
+    {
+      "target": "gemini",
+      "name": "fallback-part-null",
+      "fallback": true,
+      "seed": {
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 0,
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "candidates": [
+            {
+              "content": {
+                "role": "model",
+                "parts": [
+                  null
+                ]
+              }
+            }
+          ]
+        },
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 0,
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolNames": {},
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "error": "TypeError: Cannot read properties of null (reading 'thoughtSignature')"
+      }
+    },
+    {
+      "target": "gemini",
+      "name": "fallback-function-name-missing",
+      "fallback": true,
+      "seed": {
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 0,
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "candidates": [
+            {
+              "content": {
+                "role": "model",
+                "parts": [
+                  {
+                    "functionCall": {
+                      "args": {}
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 0,
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolNames": {},
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": [
+          {
+            "id": "chatcmpl-resp-1",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "gemini-3-pro",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {
+                  "tool_calls": [
+                    {
+                      "id": "undefined-1700000000123-0",
+                      "index": 0,
+                      "type": "function",
+                      "function": {
+                        "arguments": "{}"
+                      }
+                    }
+                  ]
+                },
+                "finish_reason": null
+              }
+            ]
+          }
+        ],
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "resp-1"
+          ],
+          [
+            "model",
+            true,
+            "gemini-3-pro"
+          ],
+          [
+            "functionIndex",
+            true,
+            1
+          ],
+          [
+            "geminiToolCallCount",
+            true,
+            1
+          ],
+          [
+            "pendingThoughtSignature",
+            true,
+            null
+          ],
+          [
+            "usage",
+            true,
+            null
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": []
+      }
+    },
+    {
+      "target": "gemini",
+      "name": "finish-reason-lowercase",
+      "seed": {
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 0,
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "candidates": [
+            {
+              "content": {
+                "role": "model",
+                "parts": []
+              },
+              "finishReason": "stop"
+            }
+          ]
+        },
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 0,
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolNames": {},
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": [
+          {
+            "id": "chatcmpl-resp-1",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "gemini-3-pro",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {},
+                "finish_reason": "stop"
+              }
+            ]
+          }
+        ],
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "resp-1"
+          ],
+          [
+            "model",
+            true,
+            "gemini-3-pro"
+          ],
+          [
+            "functionIndex",
+            true,
+            0
+          ],
+          [
+            "geminiToolCallCount",
+            true,
+            0
+          ],
+          [
+            "pendingThoughtSignature",
+            true,
+            null
+          ],
+          [
+            "usage",
+            true,
+            null
+          ],
+          [
+            "finishReason",
+            true,
+            "stop"
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": []
+      }
+    },
+    {
+      "target": "gemini",
+      "name": "usage-metadata-array",
+      "seed": {
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 0,
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "candidates": [
+            {
+              "content": {
+                "role": "model",
+                "parts": []
+              },
+              "finishReason": "STOP"
+            }
+          ],
+          "usageMetadata": []
+        },
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 0,
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolNames": {},
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": [
+          {
+            "id": "chatcmpl-resp-1",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "gemini-3-pro",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {},
+                "finish_reason": "stop"
+              }
+            ],
+            "usage": {
+              "prompt_tokens": 0,
+              "completion_tokens": 0,
+              "total_tokens": 0
+            }
+          }
+        ],
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "resp-1"
+          ],
+          [
+            "model",
+            true,
+            "gemini-3-pro"
+          ],
+          [
+            "functionIndex",
+            true,
+            0
+          ],
+          [
+            "geminiToolCallCount",
+            true,
+            0
+          ],
+          [
+            "pendingThoughtSignature",
+            true,
+            null
+          ],
+          [
+            "usage",
+            true,
+            {
+              "prompt_tokens": 0,
+              "completion_tokens": 0,
+              "total_tokens": 0
+            }
+          ],
+          [
+            "finishReason",
+            true,
+            "stop"
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": []
+      }
+    },
+    {
+      "target": "gemini",
+      "name": "thought-signature-snake",
+      "seed": {
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 0,
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "candidates": [
+            {
+              "content": {
+                "role": "model",
+                "parts": [
+                  {
+                    "functionCall": {
+                      "id": "call-snake",
+                      "name": "echo",
+                      "args": {}
+                    },
+                    "thought_signature": "sig-snake"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 0,
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolNames": {
+          "echo": null
+        },
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": [
+          {
+            "id": "chatcmpl-resp-1",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "gemini-3-pro",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {
+                  "tool_calls": [
+                    {
+                      "id": "call-snake",
+                      "index": 0,
+                      "type": "function",
+                      "function": {
+                        "name": "echo",
+                        "arguments": "{}"
+                      }
+                    }
+                  ]
+                },
+                "finish_reason": null
+              }
+            ]
+          }
+        ],
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "resp-1"
+          ],
+          [
+            "model",
+            true,
+            "gemini-3-pro"
+          ],
+          [
+            "functionIndex",
+            true,
+            1
+          ],
+          [
+            "geminiToolCallCount",
+            true,
+            1
+          ],
+          [
+            "pendingThoughtSignature",
+            true,
+            null
+          ],
+          [
+            "usage",
+            true,
+            null
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": [
+          [
+            "call-snake",
+            "sig-snake"
+          ]
+        ]
+      }
+    },
+    {
+      "target": "gemini",
+      "name": "signature-nonstring-with-text",
+      "seed": {
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 0,
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "candidates": [
+            {
+              "content": {
+                "role": "model",
+                "parts": [
+                  {
+                    "text": "number sig",
+                    "thoughtSignature": 42
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 0,
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolNames": {},
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": [
+          {
+            "id": "chatcmpl-resp-1",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "gemini-3-pro",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {
+                  "content": "number sig"
+                },
+                "finish_reason": null
+              }
+            ]
+          }
+        ],
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "resp-1"
+          ],
+          [
+            "model",
+            true,
+            "gemini-3-pro"
+          ],
+          [
+            "functionIndex",
+            true,
+            0
+          ],
+          [
+            "geminiToolCallCount",
+            true,
+            0
+          ],
+          [
+            "pendingThoughtSignature",
+            true,
+            null
+          ],
+          [
+            "usage",
+            true,
+            null
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": []
+      }
+    },
+    {
+      "target": "gemini",
+      "name": "function-call-id-number-with-signature",
+      "seed": {
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 0,
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "candidates": [
+            {
+              "content": {
+                "role": "model",
+                "parts": [
+                  {
+                    "functionCall": {
+                      "id": 42,
+                      "name": "echo",
+                      "args": {}
+                    },
+                    "thoughtSignature": "sig-num-id"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 0,
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolNames": {
+          "echo": null
+        },
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": [
+          {
+            "id": "chatcmpl-resp-1",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "gemini-3-pro",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {
+                  "tool_calls": [
+                    {
+                      "id": 42,
+                      "index": 0,
+                      "type": "function",
+                      "function": {
+                        "name": "echo",
+                        "arguments": "{}"
+                      }
+                    }
+                  ]
+                },
+                "finish_reason": null
+              }
+            ]
+          }
+        ],
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "resp-1"
+          ],
+          [
+            "model",
+            true,
+            "gemini-3-pro"
+          ],
+          [
+            "functionIndex",
+            true,
+            1
+          ],
+          [
+            "geminiToolCallCount",
+            true,
+            1
+          ],
+          [
+            "pendingThoughtSignature",
+            true,
+            null
+          ],
+          [
+            "usage",
+            true,
+            null
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": []
+      }
+    },
+    {
+      "target": "gemini",
+      "name": "init-model-version-number",
+      "seed": {
+        "state": {
+          "messageId": null,
+          "model": null
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "responseId": "resp-num",
+          "modelVersion": 42,
+          "candidates": [
+            {
+              "content": {
+                "role": "model",
+                "parts": [
+                  {
+                    "text": "hi"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "state": {
+          "messageId": null,
+          "model": null
+        },
+        "toolNames": {},
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": [
+          {
+            "id": "chatcmpl-resp-num",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": 42,
+            "choices": [
+              {
+                "index": 0,
+                "delta": {
+                  "role": "assistant"
+                },
+                "finish_reason": null
+              }
+            ]
+          },
+          {
+            "id": "chatcmpl-resp-num",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": 42,
+            "choices": [
+              {
+                "index": 0,
+                "delta": {
+                  "content": "hi"
+                },
+                "finish_reason": null
+              }
+            ]
+          }
+        ],
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "resp-num"
+          ],
+          [
+            "model",
+            true,
+            42
+          ],
+          [
+            "functionIndex",
+            true,
+            0
+          ],
+          [
+            "geminiToolCallCount",
+            true,
+            0
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": []
+      }
+    },
+    {
+      "target": "gemini",
+      "name": "candidate-string",
+      "seed": {
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 0,
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "candidates": [
+            "x"
+          ]
+        },
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 0,
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolNames": {},
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": null,
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "resp-1"
+          ],
+          [
+            "model",
+            true,
+            "gemini-3-pro"
+          ],
+          [
+            "functionIndex",
+            true,
+            0
+          ],
+          [
+            "geminiToolCallCount",
+            true,
+            0
+          ],
+          [
+            "pendingThoughtSignature",
+            true,
+            null
+          ],
+          [
+            "usage",
+            true,
+            null
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": []
+      }
+    },
+    {
+      "target": "gemini",
+      "name": "parts-string-noop",
+      "seed": {
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 0,
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "candidates": [
+            {
+              "content": {
+                "role": "model",
+                "parts": "ab"
+              }
+            }
+          ]
+        },
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 0,
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolNames": {},
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": null,
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "resp-1"
+          ],
+          [
+            "model",
+            true,
+            "gemini-3-pro"
+          ],
+          [
+            "functionIndex",
+            true,
+            0
+          ],
+          [
+            "geminiToolCallCount",
+            true,
+            0
+          ],
+          [
+            "pendingThoughtSignature",
+            true,
+            null
+          ],
+          [
+            "usage",
+            true,
+            null
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": []
+      }
+    },
+    {
+      "target": "gemini",
+      "name": "fallback-parts-object",
+      "fallback": true,
+      "seed": {
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 0,
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "candidates": [
+            {
+              "content": {
+                "role": "model",
+                "parts": {}
+              }
+            }
+          ]
+        },
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 0,
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolNames": {},
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "error": "TypeError: content.parts is not iterable"
+      }
+    },
+    {
+      "target": "gemini",
+      "name": "fallback-model-undefined-late",
+      "fallback": true,
+      "seed": {
+        "state": {
+          "messageId": "resp-late"
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "candidates": [
+            {
+              "content": {
+                "role": "model",
+                "parts": [
+                  {
+                    "text": "hi"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "state": {
+          "messageId": "resp-late"
+        },
+        "toolNames": {},
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": [
+          {
+            "id": "chatcmpl-resp-late",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "choices": [
+              {
+                "index": 0,
+                "delta": {
+                  "content": "hi"
+                },
+                "finish_reason": null
+              }
+            ]
+          }
+        ],
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "resp-late"
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": []
+      }
+    },
+    {
+      "target": "gemini",
+      "name": "chunk-usage-with-wrapper",
+      "seed": {
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 0,
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "response": {
+            "candidates": [
+              {
+                "content": {
+                  "role": "model",
+                  "parts": [
+                    {
+                      "text": "x"
+                    }
+                  ]
+                },
+                "finishReason": "STOP"
+              }
+            ]
+          },
+          "usageMetadata": {
+            "promptTokenCount": 3,
+            "candidatesTokenCount": 2,
+            "totalTokenCount": 5
+          }
+        },
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 0,
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolNames": {},
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": [
+          {
+            "id": "chatcmpl-resp-1",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "gemini-3-pro",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {
+                  "content": "x"
+                },
+                "finish_reason": null
+              }
+            ]
+          },
+          {
+            "id": "chatcmpl-resp-1",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "gemini-3-pro",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {},
+                "finish_reason": "stop"
+              }
+            ],
+            "usage": {
+              "prompt_tokens": 3,
+              "completion_tokens": 2,
+              "total_tokens": 5
+            }
+          }
+        ],
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "resp-1"
+          ],
+          [
+            "model",
+            true,
+            "gemini-3-pro"
+          ],
+          [
+            "functionIndex",
+            true,
+            0
+          ],
+          [
+            "geminiToolCallCount",
+            true,
+            0
+          ],
+          [
+            "pendingThoughtSignature",
+            true,
+            null
+          ],
+          [
+            "usage",
+            true,
+            {
+              "prompt_tokens": 3,
+              "completion_tokens": 2,
+              "total_tokens": 5
+            }
+          ],
+          [
+            "finishReason",
+            true,
+            "stop"
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": []
+      }
+    },
+    {
+      "target": "gemini",
+      "name": "init-empty-candidates-no-init",
+      "seed": {
+        "state": {
+          "messageId": null,
+          "model": null
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "candidates": []
+        },
+        "state": {
+          "messageId": null,
+          "model": null
+        },
+        "toolNames": {},
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": null,
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            null
+          ],
+          [
+            "model",
+            true,
+            null
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": []
+      }
+    },
+    {
+      "target": "gemini",
+      "name": "function-call-plus-inline-same-part",
+      "seed": {
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 0,
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "candidates": [
+            {
+              "content": {
+                "role": "model",
+                "parts": [
+                  {
+                    "functionCall": {
+                      "id": "call-inline",
+                      "name": "echo",
+                      "args": {}
+                    },
+                    "inlineData": {
+                      "mimeType": "image/png",
+                      "data": "QUJD"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 0,
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolNames": {
+          "echo": null
+        },
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": [
+          {
+            "id": "chatcmpl-resp-1",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "gemini-3-pro",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {
+                  "tool_calls": [
+                    {
+                      "id": "call-inline",
+                      "index": 0,
+                      "type": "function",
+                      "function": {
+                        "name": "echo",
+                        "arguments": "{}"
+                      }
+                    }
+                  ]
+                },
+                "finish_reason": null
+              }
+            ]
+          },
+          {
+            "id": "chatcmpl-resp-1",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "gemini-3-pro",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {
+                  "images": [
+                    {
+                      "type": "image_url",
+                      "image_url": {
+                        "url": "data:image/png;base64,QUJD"
+                      }
+                    }
+                  ]
+                },
+                "finish_reason": null
+              }
+            ]
+          }
+        ],
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "resp-1"
+          ],
+          [
+            "model",
+            true,
+            "gemini-3-pro"
+          ],
+          [
+            "functionIndex",
+            true,
+            1
+          ],
+          [
+            "geminiToolCallCount",
+            true,
+            1
+          ],
+          [
+            "pendingThoughtSignature",
+            true,
+            null
+          ],
+          [
+            "usage",
+            true,
+            null
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": []
+      }
+    },
+    {
+      "target": "gemini",
+      "name": "usage-string-state-finish",
+      "seed": {
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 0,
+          "pendingThoughtSignature": null,
+          "usage": "foreign"
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "candidates": [
+            {
+              "content": {
+                "role": "model",
+                "parts": []
+              },
+              "finishReason": "STOP"
+            }
+          ]
+        },
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 0,
+          "pendingThoughtSignature": null,
+          "usage": "foreign"
+        },
+        "toolNames": {},
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": [
+          {
+            "id": "chatcmpl-resp-1",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "gemini-3-pro",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {},
+                "finish_reason": "stop"
+              }
+            ],
+            "usage": "foreign"
+          }
+        ],
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "resp-1"
+          ],
+          [
+            "model",
+            true,
+            "gemini-3-pro"
+          ],
+          [
+            "functionIndex",
+            true,
+            0
+          ],
+          [
+            "geminiToolCallCount",
+            true,
+            0
+          ],
+          [
+            "pendingThoughtSignature",
+            true,
+            null
+          ],
+          [
+            "usage",
+            true,
+            "foreign"
+          ],
+          [
+            "finishReason",
+            true,
+            "stop"
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": []
+      }
+    },
+    {
+      "target": "gemini",
+      "name": "multi-effects-one-chunk",
+      "seed": {
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 0,
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "candidates": [
+            {
+              "content": {
+                "role": "model",
+                "parts": [
+                  {
+                    "functionCall": {
+                      "id": "call-multi-1",
+                      "name": "echo",
+                      "args": {}
+                    },
+                    "thoughtSignature": "sig-multi-1"
+                  },
+                  {
+                    "functionCall": {
+                      "id": "call-multi-2",
+                      "name": "echo2",
+                      "args": {}
+                    },
+                    "thoughtSignature": "sig-multi-2"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 0,
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolNames": {
+          "echo": null,
+          "echo2": null
+        },
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": [
+          {
+            "id": "chatcmpl-resp-1",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "gemini-3-pro",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {
+                  "tool_calls": [
+                    {
+                      "id": "call-multi-1",
+                      "index": 0,
+                      "type": "function",
+                      "function": {
+                        "name": "echo",
+                        "arguments": "{}"
+                      }
+                    }
+                  ]
+                },
+                "finish_reason": null
+              }
+            ]
+          },
+          {
+            "id": "chatcmpl-resp-1",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "gemini-3-pro",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {
+                  "tool_calls": [
+                    {
+                      "id": "call-multi-2",
+                      "index": 1,
+                      "type": "function",
+                      "function": {
+                        "name": "echo2",
+                        "arguments": "{}"
+                      }
+                    }
+                  ]
+                },
+                "finish_reason": null
+              }
+            ]
+          }
+        ],
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "resp-1"
+          ],
+          [
+            "model",
+            true,
+            "gemini-3-pro"
+          ],
+          [
+            "functionIndex",
+            true,
+            2
+          ],
+          [
+            "geminiToolCallCount",
+            true,
+            2
+          ],
+          [
+            "pendingThoughtSignature",
+            true,
+            null
+          ],
+          [
+            "usage",
+            true,
+            null
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": [
+          [
+            "call-multi-1",
+            "sig-multi-1"
+          ],
+          [
+            "call-multi-2",
+            "sig-multi-2"
+          ]
+        ]
+      }
+    },
+    {
+      "target": "gemini",
+      "name": "pending-signature-overwritten",
+      "seed": {
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 0,
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "candidates": [
+            {
+              "content": {
+                "role": "model",
+                "parts": [
+                  {
+                    "thoughtSignature": "sig-first"
+                  },
+                  {
+                    "thoughtSignature": "sig-second"
+                  },
+                  {
+                    "functionCall": {
+                      "id": "call-pending-2",
+                      "name": "echo",
+                      "args": {}
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": 0,
+          "geminiToolCallCount": 0,
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolNames": {
+          "echo": null
+        },
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": [
+          {
+            "id": "chatcmpl-resp-1",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "gemini-3-pro",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {
+                  "tool_calls": [
+                    {
+                      "id": "call-pending-2",
+                      "index": 0,
+                      "type": "function",
+                      "function": {
+                        "name": "echo",
+                        "arguments": "{}"
+                      }
+                    }
+                  ]
+                },
+                "finish_reason": null
+              }
+            ]
+          }
+        ],
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "resp-1"
+          ],
+          [
+            "model",
+            true,
+            "gemini-3-pro"
+          ],
+          [
+            "functionIndex",
+            true,
+            1
+          ],
+          [
+            "geminiToolCallCount",
+            true,
+            1
+          ],
+          [
+            "pendingThoughtSignature",
+            true,
+            null
+          ],
+          [
+            "usage",
+            true,
+            null
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": [
+          [
+            "call-pending-2",
+            "sig-second"
+          ]
+        ]
+      }
+    },
+    {
+      "target": "gemini",
+      "name": "function-index-and-count-string",
+      "seed": {
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": "2",
+          "geminiToolCallCount": "2",
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolCalls": []
+      },
+      "input": {
+        "chunk": {
+          "candidates": [
+            {
+              "content": {
+                "role": "model",
+                "parts": [
+                  {
+                    "functionCall": {
+                      "id": "call-str-idx",
+                      "name": "echo",
+                      "args": {}
+                    }
+                  }
+                ]
+              },
+              "finishReason": "STOP"
+            }
+          ]
+        },
+        "state": {
+          "messageId": "resp-1",
+          "model": "gemini-3-pro",
+          "functionIndex": "2",
+          "geminiToolCallCount": "2",
+          "pendingThoughtSignature": null,
+          "usage": null
+        },
+        "toolNames": {
+          "echo": null
+        },
+        "nowMs": 1700000000123
+      },
+      "expected": {
+        "result": [
+          {
+            "id": "chatcmpl-resp-1",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "gemini-3-pro",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {
+                  "tool_calls": [
+                    {
+                      "id": "call-str-idx",
+                      "index": 2,
+                      "type": "function",
+                      "function": {
+                        "name": "echo",
+                        "arguments": "{}"
+                      }
+                    }
+                  ]
+                },
+                "finish_reason": null
+              }
+            ]
+          },
+          {
+            "id": "chatcmpl-resp-1",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "gemini-3-pro",
+            "choices": [
+              {
+                "index": 0,
+                "delta": {},
+                "finish_reason": "tool_calls"
+              }
+            ]
+          }
+        ],
+        "stateAfter": [
+          [
+            "messageId",
+            true,
+            "resp-1"
+          ],
+          [
+            "model",
+            true,
+            "gemini-3-pro"
+          ],
+          [
+            "functionIndex",
+            true,
+            3
+          ],
+          [
+            "geminiToolCallCount",
+            true,
+            "21"
+          ],
+          [
+            "pendingThoughtSignature",
+            true,
+            null
+          ],
+          [
+            "usage",
+            true,
+            null
+          ],
+          [
+            "finishReason",
+            true,
+            "tool_calls"
+          ]
+        ],
+        "toolCallsAfter": [],
+        "effects": []
+      }
+    }
+  ]
+}
