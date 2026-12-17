@@ -30,6 +30,7 @@
 
 pub mod combos_writer;
 pub mod conn_crypto;
+pub mod settings_writer;
 
 use hmac::{Hmac, Mac};
 use rusqlite::{Connection, OpenFlags, OptionalExtension};

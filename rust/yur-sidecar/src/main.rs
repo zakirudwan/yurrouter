@@ -16,6 +16,7 @@ mod api;
 mod catalog;
 mod combos_mut;
 mod embed;
+mod settings_mut;
 
 use axum::{
     body::Body,
@@ -937,8 +938,37 @@ impl MutKind {
     }
 }
 
+/// Invalidasi Rust->Node sesudah COMMIT mutasi (combos batch
+/// #1 / settings batch #2): endpoint + payload v1 masing-masing.
+enum Notify {
+    Combo(combos_mut::Invalidation),
+    Settings(settings_mut::Invalidation),
+}
+
+impl Notify {
+    fn path(&self) -> &'static str {
+        match self {
+            Notify::Combo(_) => "/api/yur/internal/combo-invalidate",
+            Notify::Settings(_) => "/api/yur/internal/settings-invalidate",
+        }
+    }
+    fn label(&self) -> &'static str {
+        match self {
+            Notify::Combo(_) => "combos",
+            Notify::Settings(_) => "settings",
+        }
+    }
+    fn payload(&self, event_id: &str) -> serde_json::Value {
+        match self {
+            Notify::Combo(inv) => inv.payload(event_id),
+            Notify::Settings(inv) => inv.payload(event_id),
+        }
+    }
+}
+
 enum MutOutcome {
-    Done(u16, serde_json::Value, Option<combos_mut::Invalidation>),
+    // (status, body, invalidasi, cache-control no-store)
+    Done(u16, serde_json::Value, Option<Notify>, bool),
     Deny(StatusCode, &'static str),
     Fallback,
 }
@@ -1028,6 +1058,7 @@ async fn combos_mutation(
                         500,
                         serde_json::json!({ "error": kind_for_task.fail_message() }),
                         None,
+                        false,
                     )
                 }
                 combos_mut::BodyShape::Fallback => return MutOutcome::Fallback,
@@ -1058,7 +1089,7 @@ async fn combos_mutation(
             yur_db::combos_writer::ComboWriteOutcome::Done(status, body) => {
                 // Invalidasi hanya bila commit/write selesai;
                 // Respond tanpa tulis membawa None dari decide.
-                MutOutcome::Done(status, body, pending_invalidation)
+                MutOutcome::Done(status, body, pending_invalidation.map(Notify::Combo), false)
             }
             yur_db::combos_writer::ComboWriteOutcome::Fallback => MutOutcome::Fallback,
             // Commit ambigu: mungkin sudah tertulis, jangan
@@ -1068,19 +1099,36 @@ async fn combos_mutation(
                 500,
                 serde_json::json!({ "error": kind_for_task.fail_message() }),
                 None,
+                false,
             ),
         }
     })
     .await
     .unwrap_or(MutOutcome::Fallback);
+    finish_mutation(state, peer, parts, bytes, outcome).await
+}
+
+/// Ekor bersama mutasi: notify sesudah COMMIT sebelum respons,
+/// atau replay body ke Node untuk fallback sebelum tulis.
+async fn finish_mutation(
+    state: AppState,
+    peer: SocketAddr,
+    parts: axum::http::request::Parts,
+    bytes: axum::body::Bytes,
+    outcome: MutOutcome,
+) -> Response {
     match outcome {
-        MutOutcome::Done(status, body, invalidation) => {
+        MutOutcome::Done(status, body, invalidation, no_store) => {
             if let Some(invalidation) = invalidation {
-                notify_combo_invalidation(&state, &invalidation).await;
+                notify_invalidation(&state, &invalidation).await;
             }
             let mut r = json_response(&body);
             *r.status_mut() = StatusCode::from_u16(status).unwrap_or(StatusCode::OK);
             r.headers_mut().insert("vary", "Origin".parse().unwrap());
+            if no_store {
+                r.headers_mut()
+                    .insert("cache-control", "no-store".parse().unwrap());
+            }
             r
         }
         MutOutcome::Deny(status, msg) => batch2_deny(status, msg),
@@ -1096,13 +1144,14 @@ async fn combos_mutation(
 /// klien. Satu percobaan, timeout 2 dtk, tanpa retry: gagal =
 /// log + respons sukses tetap (mutasi sudah ter-commit; 500
 /// akan berbohong). Token/payload tidak dilog.
-async fn notify_combo_invalidation(state: &AppState, invalidation: &combos_mut::Invalidation) {
+async fn notify_invalidation(state: &AppState, invalidation: &Notify) {
     let Some(token) = &state.invalidate_token else {
         return;
     };
     let url = format!(
-        "{}/api/yur/internal/combo-invalidate",
-        state.upstream.trim_end_matches('/')
+        "{}{}",
+        state.upstream.trim_end_matches('/'),
+        invalidation.path()
     );
     let payload = invalidation.payload(&combos_mut::uuid_v4());
     let result = state
@@ -1117,11 +1166,118 @@ async fn notify_combo_invalidation(state: &AppState, invalidation: &combos_mut::
     match result {
         Ok(resp) if resp.status().is_success() => {}
         Ok(resp) => eprintln!(
-            "yur-sidecar invalidasi combos ditolak Node ({}), mutasi sudah commit",
+            "yur-sidecar invalidasi {} ditolak Node ({}), mutasi sudah commit",
+            invalidation.label(),
             resp.status()
         ),
-        Err(e) => eprintln!("yur-sidecar invalidasi combos gagal ({e}), mutasi sudah commit"),
+        Err(e) => eprintln!(
+            "yur-sidecar invalidasi {} gagal ({e}), mutasi sudah commit",
+            invalidation.label()
+        ),
     }
+}
+
+/// Batch mutasi API Rust #2: PATCH /api/settings allowlist aman
+/// di belakang YUR_API_RUST_WRITE=1
+/// (docs/rust-settings-patch-spec.md). Urutan guard sama persis
+/// combos: CSRF -> mode publik -> auth -> bentuk body ->
+/// transaksi. Di luar allowlist fallback Node sebelum tulis.
+async fn settings_mutation(state: AppState, peer: SocketAddr, req: Request) -> Response {
+    if !state.api_rust
+        || !state.api_rust_write
+        || state.invalidate_token.is_none()
+        || !upstream_is_loopback_http(&state.upstream)
+    {
+        return proxy(State(state), ConnectInfo(peer), req).await;
+    }
+    let headers = req.headers().clone();
+    let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+    if let Some(msg) =
+        combos_mut::csrf_error(header("sec-fetch-site"), header("origin"), header("host"))
+    {
+        return batch2_deny(StatusCode::FORBIDDEN, msg);
+    }
+    if state.public_mode && header("x-yur-public") == Some("1") {
+        return batch2_deny(StatusCode::NOT_FOUND, "Not found");
+    }
+    let declared_len = header("content-length").and_then(|v| v.trim().parse::<u64>().ok());
+    if declared_len.is_some_and(|len| len > MUTATION_BODY_CAP as u64) {
+        return proxy(State(state), ConnectInfo(peer), req).await;
+    }
+    let local = is_local_request(peer, &headers);
+    let cookie = header("cookie").map(str::to_string);
+    let cli_token = header("x-9r-cli-token")
+        .filter(|v| !v.is_empty())
+        .map(str::to_string);
+    let (parts, body) = req.into_parts();
+    let bytes = match axum::body::to_bytes(body, MUTATION_BODY_CAP + 1).await {
+        Ok(bytes) if bytes.len() <= MUTATION_BODY_CAP => bytes,
+        _ => return batch2_deny(StatusCode::PAYLOAD_TOO_LARGE, "Payload too large"),
+    };
+    let db_path = state.db_path.clone();
+    let data_dir = state.data_dir.clone();
+    let headroom_url = state.headroom_url.clone();
+    let bytes_for_task = bytes.clone();
+    let outcome = tokio::task::spawn_blocking(move || -> MutOutcome {
+        let Ok(db) = yur_db::YurDb::open_readonly(&db_path) else {
+            return MutOutcome::Fallback;
+        };
+        let Ok(raw) = db.settings_raw() else {
+            return MutOutcome::Fallback;
+        };
+        if !raw.is_object() {
+            return MutOutcome::Fallback;
+        }
+        let merged = api::merge_settings(&raw, &headroom_url);
+        match guard_allows(
+            &db,
+            &merged,
+            cli_token.as_deref(),
+            cookie.as_deref(),
+            local,
+            data_dir.as_deref(),
+        ) {
+            Guard::Allow => {}
+            Guard::Deny => return MutOutcome::Deny(StatusCode::UNAUTHORIZED, "Unauthorized"),
+            Guard::Fallback => return MutOutcome::Fallback,
+        }
+        drop(db);
+        let fields = match settings_mut::body_shape(&bytes_for_task) {
+            settings_mut::BodyShape::Fields(f) => f,
+            settings_mut::BodyShape::Fallback => return MutOutcome::Fallback,
+        };
+        let Some(mut writer) = yur_db::settings_writer::SettingsWriter::open(&db_path) else {
+            return MutOutcome::Fallback;
+        };
+        let env = |k: &str| std::env::var(k).ok();
+        let mut pending_invalidation = None;
+        let outcome = writer.mutate(|raw| {
+            let (decision, invalidation) =
+                settings_mut::decide_patch(raw, &fields, &headroom_url, &env);
+            pending_invalidation = invalidation;
+            decision
+        });
+        match outcome {
+            yur_db::settings_writer::SettingsWriteOutcome::Done(status, body) => MutOutcome::Done(
+                status,
+                body,
+                pending_invalidation.map(Notify::Settings),
+                true,
+            ),
+            yur_db::settings_writer::SettingsWriteOutcome::Fallback => MutOutcome::Fallback,
+            // Commit ambigu: tanpa notify, tanpa fallback
+            // (bisa menggandakan tulis).
+            yur_db::settings_writer::SettingsWriteOutcome::Ambiguous => MutOutcome::Done(
+                500,
+                serde_json::json!({ "error": "Failed to update settings" }),
+                None,
+                false,
+            ),
+        }
+    })
+    .await
+    .unwrap_or(MutOutcome::Fallback);
+    finish_mutation(state, peer, parts, bytes, outcome).await
 }
 
 /// /api/combos/:id — PUT/DELETE mutasi batch #1; GET by id dan
@@ -1174,6 +1330,9 @@ async fn api_route(
     let method = req.method().clone();
     if path == "/api/combos" && method == axum::http::Method::POST {
         return combos_mutation(state, peer, req, MutKind::Create).await;
+    }
+    if path == "/api/settings" && method == axum::http::Method::PATCH {
+        return settings_mutation(state, peer, req).await;
     }
     if !state.api_rust
         || !(method == axum::http::Method::GET
@@ -1314,6 +1473,7 @@ mod tests {
         assert!(!upstream_is_loopback_http("http://127.0.0.1:"));
         // Endpoint internal tidak bisa dicapai klien lewat proxy.
         assert!(!is_proxy_path("/api/yur/internal/combo-invalidate"));
+        assert!(!is_proxy_path("/api/yur/internal/settings-invalidate"));
     }
 
     #[test]

@@ -363,11 +363,22 @@ let fallbackHits = 0;
 // dari hit fallback (notify bukan fallback).
 const INVALIDATE_TOKEN = "g".repeat(64);
 const invalidations = [];
+const settingsInvalidations = [];
 let invalidateFail = false;
 const mock = http.createServer((req, res) => {
   let body = "";
   req.on("data", (c) => body += c);
   req.on("end", () => {
+    if (req.url === "/api/yur/internal/settings-invalidate") {
+      settingsInvalidations.push({
+        token: req.headers["x-yur-internal-token"] || null,
+        cookie: req.headers.cookie || null,
+        payload: body ? JSON.parse(body) : null,
+      });
+      res.writeHead(invalidateFail ? 500 : 200, { "content-type": "application/json" });
+      res.end(JSON.stringify(invalidateFail ? { error: "mock gagal" } : { ok: true }));
+      return;
+    }
     if (req.url === "/api/yur/internal/combo-invalidate") {
       invalidations.push({
         token: req.headers["x-yur-internal-token"] || null,
@@ -467,6 +478,13 @@ function refSettings(raw) {
   safe.featureFlagsEffective = Object.fromEntries(FEATURE_FLAGS.map((n) =>
     [n, FLAG_ENV[n] !== undefined ? FLAG_ENV[n] : (norm[n] ?? false)]));
   return { ...safe, enableRequestLogs: false, enableTranslator: true, hasPassword: !!password };
+}
+// Respons PATCH route.js: decorateFeatureFlags(safeSettings)
+// tanpa tiga kunci khusus GET.
+function refPatchSettings(raw) {
+  const { enableRequestLogs, enableTranslator, hasPassword, ...rest } =
+    refSettings(structuredClone(raw));
+  return rest;
 }
 // Request mentah (fetch melarang Host/Origin bebas).
 function rawReq(port, p, headers = {}, method = "GET") {
@@ -1174,6 +1192,176 @@ try {
     [invalidations.length, invalidations[8]?.payload?.name], [9, "balapan"]);
 } finally { mut.child.kill(); }
 
+// ===== Batch mutasi #2: PATCH settings allowlist + invalidasi =====
+// Referensi allowlist diekstrak dari settingsInvalidate.js hidup.
+const settingsInvSrc = fs.readFileSync(
+  path.join(repoRoot, "src/lib/yur/settingsInvalidate.js"), "utf8");
+const SAFE_FIELDS = [...settingsInvSrc
+  .match(/SETTINGS_PATCH_SAFE_FIELDS = Object\.freeze\(\[([\s\S]*?)\]\)/)[1]
+  .matchAll(/"([a-zA-Z0-9]+)"/g)].map((m) => m[1]);
+const settingsRaw = () =>
+  JSON.parse(db.prepare("SELECT data FROM settings WHERE id = 1").get().data);
+const setMut = await startSidecar({
+  YUR_API_RUST: "1", YUR_API_RUST_WRITE: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+  HEADROOM_URL: "http://localhost:9999", ENABLE_TRANSLATOR: "true",
+  YUR_FEATURE_PERSONA: "0", NEXT_PUBLIC_YUR_FEATURE_MITM: "1",
+  YUR_INTERNAL_INVALIDATE_TOKEN: INVALIDATE_TOKEN,
+});
+try {
+  const RICH_RAW = {
+    password: "$2a$hash", oidcClientSecret: "oidc-sec", webhookSecret: "wh-sec",
+    alertTargets: [{ id: "t1", botToken: "bot-sec", secret: "al-sec" }],
+    featureFlags: { securityLog: true, bogus: true },
+    kunciAsing: { tetap: [1, 2] }, rtkEnabled: true, "2": "kunci-integer",
+  };
+  setSettings(structuredClone(RICH_RAW));
+  const hitsS = fallbackHits;
+  const patch = { cavemanLevel: "ultra", rtkEnabled: false,
+    customPrompt: "jawab ringkas é", pxpipeMinChars: 12345 };
+  const patched = await rawReqBody(setMut.port, "/api/settings",
+    { ...auth, origin: `http://127.0.0.1:${setMut.port}` }, "PATCH", patch);
+  check("settings PATCH status+header",
+    [patched.status, patched.headers.vary, patched.headers["cache-control"]],
+    [200, "Origin", "no-store"]);
+  check("settings PATCH kontrak penuh persis JS (urutan kunci termasuk)",
+    patched.json, refPatchSettings({ ...structuredClone(RICH_RAW), ...patch }));
+  check("settings PATCH secret tidak keluar",
+    [patched.json.password, patched.json.oidcClientSecret,
+     patched.json.webhookSecret, patched.json.alertTargets[0].botToken,
+     patched.json.hasPassword, patched.json.enableTranslator],
+    [undefined, undefined, undefined, undefined, undefined, undefined]);
+  check("settings PATCH DB raw mempertahankan asing+secret",
+    [settingsRaw().kunciAsing, settingsRaw().password, settingsRaw().rtkEnabled,
+     settingsRaw().cavemanLevel],
+    [{ tetap: [1, 2] }, "$2a$hash", false, "ultra"]);
+  check("settings invalidasi satu + token + tanpa cookie",
+    [settingsInvalidations.length, settingsInvalidations[0]?.token,
+     settingsInvalidations[0]?.cookie],
+    [1, INVALIDATE_TOKEN, null]);
+  check("settings invalidasi payload fields urutan body",
+    [settingsInvalidations[0]?.payload?.v,
+     settingsInvalidations[0]?.payload?.type,
+     settingsInvalidations[0]?.payload?.fields,
+     /^[0-9a-f-]{36}$/.test(settingsInvalidations[0]?.payload?.eventId || "")],
+    [1, "settings.updated",
+     ["cavemanLevel", "rtkEnabled", "customPrompt", "pxpipeMinChars"], true]);
+  // Tiap kunci allowlist bertipe benar ditangani Rust.
+  const typedValue = (k) => k.endsWith("Enabled") || k.endsWith("CompressUserMessages") ||
+      k === "pxpipeAutoInstall" || k === "enableObservability" ? true
+    : ["headroomUrl", "cavemanLevel", "ponytailLevel", "customPrompt"].includes(k)
+      ? (k === "headroomUrl" ? "http://localhost:8787" : "full")
+      : 4242;
+  for (const k of SAFE_FIELDS) {
+    const r = await rawReqBody(setMut.port, "/api/settings", auth, "PATCH",
+      { [k]: typedValue(k) });
+    check(`settings PATCH allowlist ${k}`, [r.status, settingsRaw()[k]],
+      [200, typedValue(k)]);
+  }
+  check("settings allowlist 21 kunci", SAFE_FIELDS.length, 21);
+  // Body kosong: tulis + notify fields kosong (refresh flag).
+  const empty = await rawReqBody(setMut.port, "/api/settings", auth, "PATCH", {});
+  check("settings PATCH kosong 200 + notify fields []",
+    [empty.status, settingsInvalidations.at(-1)?.payload?.fields], [200, []]);
+  check("settings jalur Rust tanpa fallback", fallbackHits, hitsS);
+  const notifyCount = settingsInvalidations.length;
+  // Guard: CSRF sebelum auth, anon 401, CLI token lolos.
+  const csrf = await rawReqBody(setMut.port, "/api/settings",
+    { ...auth, "sec-fetch-site": "cross-site" }, "PATCH", { rtkEnabled: true });
+  check("settings CSRF cross-site", [csrf.status, csrf.json, csrf.headers.vary],
+    [403, { error: "CSRF: cross-site ditolak" }, "Origin"]);
+  const csrfOrigin = await rawReqBody(setMut.port, "/api/settings",
+    { ...auth, origin: "https://evil.example" }, "PATCH", { rtkEnabled: true });
+  check("settings CSRF Origin beda", [csrfOrigin.status, csrfOrigin.json],
+    [403, { error: "CSRF: Origin tidak sama" }]);
+  check("settings CSRF sebelum auth",
+    (await rawReqBody(setMut.port, "/api/settings",
+      { "sec-fetch-site": "cross-site" }, "PATCH", { rtkEnabled: true })).status, 403);
+  const anonS = await rawReqBody(setMut.port, "/api/settings", {}, "PATCH",
+    { rtkEnabled: true });
+  check("settings anon 401", [anonS.status, anonS.json], [401, { error: "Unauthorized" }]);
+  check("settings CLI token 200",
+    (await rawReqBody(setMut.port, "/api/settings",
+      { "x-9r-cli-token": CLI_TOKEN }, "PATCH", { ponytailEnabled: true })).status, 200);
+  check("settings guard tanpa fallback, notify hanya CLI",
+    [fallbackHits, settingsInvalidations.length], [hitsS, notifyCount + 1]);
+  // Fallback: di luar allowlist/salah tipe/bentuk aneh -> Node,
+  // DB utuh, nol notify.
+  const rawBefore = settingsRaw();
+  const fallbackPatches = [
+    ["password", { password: "x" }],
+    ["newPassword", { newPassword: "x" }],
+    ["requireLogin", { requireLogin: false }],
+    ["featureFlags", { featureFlags: { rtk: true } }],
+    ["comboStrategy", { comboStrategy: "rr" }],
+    ["outboundProxyUrl", { outboundProxyUrl: "http://x" }],
+    ["webhookUrl", { webhookUrl: "http://x" }],
+    ["piiMaskingEnabled", { piiMaskingEnabled: true }],
+    ["tak dikenal", { bogus: 1 }],
+    ["campur allowlist+asing", { rtkEnabled: true, bogus: 1 }],
+    ["bool salah tipe", { rtkEnabled: "yes" }],
+    ["string salah tipe", { customPrompt: 123 }],
+    ["int float", { pxpipeMinChars: 1.5 }],
+    ["int null", { pxpipeMinChars: null }],
+    ["array body", [1, 2]],
+    ["string body", "\"teks\""],
+    ["json rusak", "{rusak"],
+    ["surrogate", "{\"customPrompt\":\"\\ud800\"}"],
+  ];
+  for (const [label, body] of fallbackPatches) {
+    const r = await rawReqBody(setMut.port, "/api/settings", auth, "PATCH", body);
+    check(`settings fallback ${label}`, r.json?.fallback, true);
+  }
+  for (const p of ["/API/SETTINGS", "/api/settings/"]) {
+    const r = await rawReqBody(setMut.port, p, auth, "PATCH", { rtkEnabled: true });
+    check(`settings fallback varian ${p}`, r.json?.fallback, true);
+  }
+  check("settings fallback tepat sejumlah kasus",
+    fallbackHits, hitsS + fallbackPatches.length + 2);
+  check("settings fallback DB utuh + nol notify",
+    [settingsRaw(), settingsInvalidations.length],
+    [rawBefore, notifyCount + 1]);
+  // Keadaan OIDC-saja tersimpan: JS bisa 400, Node yang jawab.
+  setSettings({ authMode: "oidc", password: "$2a$hash" });
+  const oidcPatch = await rawReqBody(setMut.port, "/api/settings", auth, "PATCH",
+    { rtkEnabled: true });
+  check("settings OIDC-saja fallback", oidcPatch.json?.fallback, true);
+  // Raw bukan objek: spread JS, Node.
+  db.prepare("UPDATE settings SET data = '[1,2]' WHERE id = 1").run();
+  const rawArr = await rawReqBody(setMut.port, "/api/settings", auth, "PATCH",
+    { rtkEnabled: true });
+  check("settings raw array fallback", rawArr.json?.fallback, true);
+  // Raw rusak = {} persis parseJson JS: Rust menulis update saja.
+  db.prepare("UPDATE settings SET data = '{rusak' WHERE id = 1").run();
+  const rawBad = await rawReqBody(setMut.port, "/api/settings", auth, "PATCH",
+    { rtkEnabled: false });
+  check("settings raw rusak ditulis ulang",
+    [rawBad.status, settingsRaw()], [200, { rtkEnabled: false }]);
+  // requireLogin=false lokal murni boleh PATCH.
+  setSettings({ requireLogin: false });
+  const localPatch = await rawReqBody(setMut.port, "/api/settings",
+    { host: `127.0.0.1:${setMut.port}` }, "PATCH", { cavemanEnabled: true });
+  check("settings requireLogin=false lokal 200", localPatch.status, 200);
+  // Konkurensi dua PATCH kunci beda: keduanya ada (transaksi).
+  setSettings({ password: "$2a$hash" });
+  const raceS = await Promise.all([
+    rawReqBody(setMut.port, "/api/settings", auth, "PATCH", { rtkEnabled: false }),
+    rawReqBody(setMut.port, "/api/settings", auth, "PATCH", { ponytailLevel: "lite" }),
+  ]);
+  check("settings balapan kunci beda",
+    [raceS.map((r) => r.status), settingsRaw().rtkEnabled, settingsRaw().ponytailLevel],
+    [[200, 200], false, "lite"]);
+  // Klien tidak bisa mencapai endpoint internal lewat sidecar.
+  const hitsBeforeInternalS = fallbackHits;
+  const notifyBeforeInternalS = settingsInvalidations.length;
+  const internalS = await rawReqBody(setMut.port,
+    "/api/yur/internal/settings-invalidate",
+    { "x-yur-internal-token": INVALIDATE_TOKEN }, "POST",
+    { v: 1, eventId: "evt-klien", type: "settings.updated", fields: ["rtkEnabled"] });
+  check("settings endpoint internal via sidecar 404",
+    [internalS.status, fallbackHits, settingsInvalidations.length],
+    [404, hitsBeforeInternalS, notifyBeforeInternalS]);
+} finally { setMut.child.kill(); }
+
 // Flag tulis mati (YUR_API_RUST saja): mutasi fallback Node utuh.
 const mutOff = await startSidecar({
   YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
@@ -1185,6 +1373,9 @@ try {
   const d = await rawReqBody(mutOff.port, "/api/combos/c2", auth, "DELETE", "");
   check("mutasi flag tulis mati DELETE fallback", d.json?.fallback, true);
   check("mutasi flag tulis mati DB utuh", comboCount(), before);
+  const sp = await rawReqBody(mutOff.port, "/api/settings", auth, "PATCH",
+    { rtkEnabled: true });
+  check("settings flag tulis mati fallback", sp.json?.fallback, true);
 } finally { mutOff.child.kill(); }
 
 // Mode publik + flag tulis: x-yur-public 404, CSRF tetap duluan.
@@ -1202,6 +1393,14 @@ try {
   check("mutasi mode publik CSRF duluan 403", c.status, 403);
   check("mutasi mode publik tidak menulis", !!comboByName("publik"), false);
   check("invalidasi mode publik nol tambahan", invalidations.length, 9);
+  const spub = await rawReqBody(mutPub.port, "/api/settings",
+    { "x-yur-public": "1", ...auth }, "PATCH", { rtkEnabled: true });
+  check("settings mode publik 404", [spub.status, spub.json],
+    [404, { error: "Not found" }]);
+  const spubCsrf = await rawReqBody(mutPub.port, "/api/settings",
+    { "x-yur-public": "1", "sec-fetch-site": "cross-site", ...auth },
+    "PATCH", { rtkEnabled: true });
+  check("settings mode publik CSRF duluan 403", spubCsrf.status, 403);
 } finally { mutPub.child.kill(); }
 
 // Token invalidasi absen: mutasi fallback Node sebelum tulis,
@@ -1215,6 +1414,9 @@ try {
   check("invalidasi token absen fallback Node", r.json?.fallback, true);
   check("invalidasi token absen DB utuh + nol notify",
     [comboCount(), invalidations.length], [before, 9]);
+  const sNoToken = await rawReqBody(mutNoToken.port, "/api/settings", auth,
+    "PATCH", { rtkEnabled: true });
+  check("settings token absen fallback Node", sNoToken.json?.fallback, true);
 } finally { mutNoToken.child.kill(); }
 
 // Notify gagal (Node 500): mutasi sudah commit, respons tetap
@@ -1231,6 +1433,12 @@ try {
   check("invalidasi notify gagal respons tetap 201", r.status, 201);
   check("invalidasi notify gagal baris DB ada + tepat satu percobaan",
     [!!comboByName("notify-gagal"), invalidations.length], [true, 10]);
+  invalidateFail = true;
+  const sNotifyFail = await rawReqBody(mutNotifyFail.port, "/api/settings",
+    auth, "PATCH", { headroomTimeoutMs: 7777 });
+  invalidateFail = false;
+  check("settings notify gagal respons tetap 200 + DB berubah",
+    [sNotifyFail.status, settingsRaw().headroomTimeoutMs], [200, 7777]);
 } finally { mutNotifyFail.child.kill(); }
 
 mock.close();

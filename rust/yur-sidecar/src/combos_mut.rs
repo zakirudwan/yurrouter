@@ -146,7 +146,7 @@ pub fn body_shape(bytes: &[u8]) -> BodyShape {
     })
 }
 
-fn has_surrogate_escape(bytes: &[u8]) -> bool {
+pub(crate) fn has_surrogate_escape(bytes: &[u8]) -> bool {
     let mut i = 0;
     while i + 5 < bytes.len() {
         if bytes[i] == b'\\' && (bytes[i + 1] == b'u') {
@@ -165,7 +165,7 @@ fn has_surrogate_escape(bytes: &[u8]) -> bool {
     false
 }
 
-fn json_depth_bytes(bytes: &[u8]) -> usize {
+pub(crate) fn json_depth_bytes(bytes: &[u8]) -> usize {
     let (mut depth, mut max, mut in_str, mut escaped) = (0usize, 0usize, false, false);
     for &b in bytes {
         if in_str {

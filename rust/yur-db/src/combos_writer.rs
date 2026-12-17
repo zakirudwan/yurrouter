@@ -68,33 +68,41 @@ pub struct ComboWriter {
     conn: Connection,
 }
 
+/// Buka koneksi writer WAL bersama (combos + settings): None =
+/// fallback Node (DB hilang, bukan WAL, PRAGMA gagal). Tidak
+/// pernah membuat file DB baru; journal_mode hanya DIBACA.
+pub(crate) fn open_wal_writer(path: &Path) -> Option<Connection> {
+    let conn = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .ok()?;
+    // PRAGMA per-koneksi cermin schema.js PRAGMA_SQL, kecuali
+    // journal_mode yang hanya DIBACA di bawah.
+    conn.execute_batch(
+        "PRAGMA synchronous = NORMAL;
+         PRAGMA temp_store = MEMORY;
+         PRAGMA mmap_size = 30000000;
+         PRAGMA cache_size = -64000;
+         PRAGMA foreign_keys = ON;
+         PRAGMA busy_timeout = 5000;",
+    )
+    .ok()?;
+    let journal: String = conn
+        .query_row("PRAGMA journal_mode", [], |r| r.get(0))
+        .ok()?;
+    if journal != "wal" {
+        return None;
+    }
+    Some(conn)
+}
+
 impl ComboWriter {
-    /// Buka writer; None = fallback Node (DB hilang, bukan WAL,
-    /// PRAGMA gagal). Tidak pernah membuat file DB baru.
+    /// Buka writer; None = fallback Node (lihat open_wal_writer).
     pub fn open(path: &Path) -> Option<Self> {
-        let conn = Connection::open_with_flags(
-            path,
-            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )
-        .ok()?;
-        // PRAGMA per-koneksi cermin schema.js PRAGMA_SQL, kecuali
-        // journal_mode yang hanya DIBACA di bawah.
-        conn.execute_batch(
-            "PRAGMA synchronous = NORMAL;
-             PRAGMA temp_store = MEMORY;
-             PRAGMA mmap_size = 30000000;
-             PRAGMA cache_size = -64000;
-             PRAGMA foreign_keys = ON;
-             PRAGMA busy_timeout = 5000;",
-        )
-        .ok()?;
-        let journal: String = conn
-            .query_row("PRAGMA journal_mode", [], |r| r.get(0))
-            .ok()?;
-        if journal != "wal" {
-            return None;
-        }
-        Some(Self { conn })
+        Some(Self {
+            conn: open_wal_writer(path)?,
+        })
     }
 
     /// Jalankan satu mutasi combos dalam transaksi IMMEDIATE.

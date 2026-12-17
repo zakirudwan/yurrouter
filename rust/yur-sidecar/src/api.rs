@@ -338,6 +338,24 @@ pub fn normalize_feature_flags(raw: Option<&Value>) -> Value {
 /// dicerminkan (entri alertTargets bukan objek) -> fallback Node.
 /// `env` membaca env proses sidecar (launcher meneruskan flag env).
 pub fn settings_response(merged: &Value, env: &dyn Fn(&str) -> Option<String>) -> Option<Value> {
+    settings_response_inner(merged, env, true)
+}
+
+/// PATCH /api/settings persis route.js: decorateFeatureFlags
+/// (safeSettings) TANPA enableRequestLogs/enableTranslator/
+/// hasPassword yang hanya ada di GET.
+pub fn settings_patch_response(
+    merged: &Value,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Option<Value> {
+    settings_response_inner(merged, env, false)
+}
+
+fn settings_response_inner(
+    merged: &Value,
+    env: &dyn Fn(&str) -> Option<String>,
+    get_extras: bool,
+) -> Option<Value> {
     let obj = merged.as_object()?;
     let mut safe = serde_json::Map::new();
     for (k, v) in obj {
@@ -412,16 +430,20 @@ pub fn settings_response(merged: &Value, env: &dyn Fn(&str) -> Option<String>) -
     }
     safe.insert("featureFlagEnv".into(), Value::Object(env_map));
     safe.insert("featureFlagsEffective".into(), Value::Object(effective));
-    safe.insert(
-        "enableRequestLogs".into(),
-        json!(env("ENABLE_REQUEST_LOGS").as_deref() == Some("true")),
-    );
-    safe.insert(
-        "enableTranslator".into(),
-        json!(env("ENABLE_TRANSLATOR").as_deref() == Some("true")),
-    );
-    safe.insert("hasPassword".into(), json!(js_truthy(obj.get("password"))));
-    Some(Value::Object(safe))
+    if get_extras {
+        safe.insert(
+            "enableRequestLogs".into(),
+            json!(env("ENABLE_REQUEST_LOGS").as_deref() == Some("true")),
+        );
+        safe.insert(
+            "enableTranslator".into(),
+            json!(env("ENABLE_TRANSLATOR").as_deref() == Some("true")),
+        );
+        safe.insert("hasPassword".into(), json!(js_truthy(obj.get("password"))));
+    }
+    // JSON.stringify JS: kunci integer raw settings naik duluan
+    // walau spread menaruhnya di ekor.
+    Some(js_ordered(&Value::Object(safe)))
 }
 
 /// parseJson JS: string -> JSON.parse atau fallback; bukan string

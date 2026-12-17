@@ -8,6 +8,7 @@ import {
   COMBO_INVALIDATE_TOKEN_HEADER,
   isValidComboInvalidateToken,
 } from "@/lib/yur/comboInvalidate.js";
+import { SETTINGS_INVALIDATE_PATH } from "@/lib/yur/settingsInvalidate.js";
 
 const CLI_TOKEN_HEADER = "x-9r-cli-token";
 const CLI_TOKEN_SALT = "9r-cli-auth";
@@ -334,12 +335,14 @@ export async function proxy(request) {
     return jsonWithVary({ error: "Not found" }, 404);
   }
 
-  // Kanal invalidasi Rust->Node (mutasi combos, spec
-  // docs/rust-combo-invalidation-spec.md): pengecualian sempit
+  // Kanal invalidasi Rust->Node (mutasi combos + settings,
+  // spec docs/rust-combo-invalidation-spec.md +
+  // docs/rust-settings-patch-spec.md): pengecualian sempit
   // sesudah CSRF + mode publik. Hanya POST path persis + token
   // per-proses valid yang lewat; route memeriksa token lagi.
   // Selain itu deny-by-default di bawah (401 anon).
-  if (request.method === "POST" && pathname === COMBO_INVALIDATE_PATH &&
+  if (request.method === "POST" &&
+      (pathname === COMBO_INVALIDATE_PATH || pathname === SETTINGS_INVALIDATE_PATH) &&
       isValidComboInvalidateToken(request.headers.get(COMBO_INVALIDATE_TOKEN_HEADER))) {
     return nextWithVary();
   }
