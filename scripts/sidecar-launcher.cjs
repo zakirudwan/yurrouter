@@ -64,6 +64,13 @@ function startSidecar(env = process.env, spawnFn = spawn, root, options = {}) {
   if (env.YUR_API_RUST === "1") {
     childEnv.YUR_API_RUST = "1";
     for (const k of ["DATA_DIR", "JWT_SECRET", "YUR_DB_PATH"]) if (env[k]) childEnv[k] = env[k];
+    // Batch API #2 (settings/combos/nodes/pools berauth): guard mode
+    // publik + env yang dibaca GET /api/settings (feature flags,
+    // enable*, default headroomUrl). Hanya saat flag nyala.
+    for (const k of ["YUR_PUBLIC_MODE", "ENABLE_REQUEST_LOGS", "ENABLE_TRANSLATOR", "HEADROOM_URL"]) if (env[k]) childEnv[k] = env[k];
+    for (const k of Object.keys(env)) {
+      if (k.startsWith("YUR_FEATURE_") || k.startsWith("NEXT_PUBLIC_YUR_FEATURE_")) childEnv[k] = env[k];
+    }
     try {
       const pkg = require(path.join(__dirname, "..", "package.json"));
       if (pkg.version) childEnv.YUR_VERSION = String(pkg.version);

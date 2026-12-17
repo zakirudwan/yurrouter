@@ -177,3 +177,22 @@ yur-db 4/4 + golden lama 6 key/8 token, launcher vitest 8/8,
 fmt+clippy -D warnings bersih, CI golden-api ditambah.
 Belum: route berauth/mutasi, executor/translator penuh, switch
 penulis DB, single binary final, tes HP, aktivasi produksi.
+
+## Batch API routes #2, 18 Des 2026
+Spec docs/rust-api-batch2-spec.md. Route berauth read-only
+GET /api/settings + /api/combos + /api/provider-nodes +
+/api/proxy-pools di sidecar belakang YUR_API_RUST=1, guard
+dashboardGuard dicerminkan (CLI token file machine-id/cli-secret,
+sesi penuh isFullDashboardSession incl. TOTP kv dashboardMfa,
+requireLogin=false hanya lokal murni tanpa forwarding/Host
+publik/Origin asing, mode publik x-yur-public -> 404 termasuk
+batch#1 auth/status+require-login, Vary: Origin). Settings =
+merge default penuh + strip secret + alert mask + feature flags
+env/settings; pools mask relay_secret + filter/usage (envelope
+connCrypto -> fallback Node). Keys ditunda (quotaUsage+fxRate,
+budget-per-key mati), providers ditunda (envelope+catalog).
+Golden lawan JS hidup 76/76 (referensi default/flags diekstrak
+dari source JS), sidecar unit 12/12, yur-db 4/4, launcher
+vitest, fmt+clippy bersih. Belum: keys/providers, mutasi,
+LOCAL_ONLY, executor/translator penuh, switch penulis DB,
+single binary final, tes HP, aktivasi produksi, push/CI.

@@ -1,10 +1,11 @@
-// Golden differential batch API #1: sidecar Rust hidup lawan
-// referensi JS route (health/version/require-login/auth-status).
+// Golden differential batch API #1+#2: sidecar Rust hidup lawan
+// referensi JS route (health/version/require-login/auth-status +
+// settings/combos/provider-nodes/proxy-pools berauth + guard).
 // DB WAL dibuat node:sqlite dan TIDAK ditutup (penulis Node hidup),
 // token HS256 node:crypto, mock Node = penanda fallback.
 // Pakai: node golden-api.mjs [path-binary-sidecar]
 import { DatabaseSync } from "node:sqlite";
-import { createHmac } from "node:crypto";
+import { createHmac, createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import http from "node:http";
 import fs from "node:fs";
@@ -35,7 +36,38 @@ CREATE TABLE kv (scope TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL,
   PRIMARY KEY (scope, key));
 INSERT INTO kv VALUES ('yur', 'sessionVersion', '3');
 INSERT INTO kv VALUES ('yur', 'revokedSessions', '{"jti-revoked": 9999999999}');
+CREATE TABLE combos (id TEXT PRIMARY KEY, name TEXT UNIQUE NOT NULL, kind TEXT,
+  models TEXT NOT NULL, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL);
+INSERT INTO combos VALUES
+  ('c2','kedua',NULL,'["m2","m3"]','2026-12-17T02:00:00.000Z','2026-12-17T02:00:00.000Z'),
+  ('c1','pertama','fallback','["m1"]','2026-12-17T01:00:00.000Z','2026-12-17T01:00:00.000Z'),
+  ('c3','rusak',NULL,'bukan-json','2026-12-17T03:00:00.000Z','2026-12-17T03:00:00.000Z');
+CREATE TABLE providerNodes (id TEXT PRIMARY KEY, type TEXT, name TEXT,
+  data TEXT NOT NULL, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL);
+INSERT INTO providerNodes VALUES
+  ('n1','openai-compatible','Node Satu','{"id":"evil","prefix":"p1","baseUrl":"https://api.example/v1"}','2026-12-17T01:00:00.000Z','2026-12-17T01:00:00.000Z'),
+  ('n2','anthropic-compatible','Node Dua','["x"]','2026-12-17T01:00:00.000Z','2026-12-17T01:00:00.000Z');
+CREATE TABLE proxyPools (id TEXT PRIMARY KEY, isActive INTEGER DEFAULT 1,
+  testStatus TEXT, data TEXT NOT NULL, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL);
+INSERT INTO proxyPools VALUES
+  ('p1',1,NULL,'{"name":"Pool A","proxyUrl":"http://relay.example/?relay_secret=abc123&y=1","type":"http"}','2026-12-17T01:00:00.000Z','2026-12-17T01:00:00.000Z'),
+  ('p2',0,'ok','{"name":"Pool B","type":"http"}','2026-12-17T01:00:00.000Z','2026-12-17T02:00:00.000Z'),
+  ('p3',1,'ok','{"name":"Pool C","proxyUrl":"http://proxy.example:8080","type":"http"}','2026-12-17T01:00:00.000Z','2026-12-17T03:00:00.000Z');
+CREATE TABLE providerConnections (id TEXT PRIMARY KEY, provider TEXT, authType TEXT,
+  name TEXT, email TEXT, priority INTEGER, isActive INTEGER DEFAULT 1,
+  data TEXT NOT NULL, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL);
+INSERT INTO providerConnections (id, provider, data, createdAt, updatedAt) VALUES
+  ('k1','openai','{"providerSpecificData":{"proxyPoolId":"p1"}}','2026-12-17T01:00:00.000Z','2026-12-17T01:00:00.000Z'),
+  ('k2','openai','{"providerSpecificData":{"proxyPoolId":"p1"}}','2026-12-17T01:00:00.000Z','2026-12-17T01:00:00.000Z'),
+  ('k3','openai','{"providerSpecificData":{"proxyPoolId":"p3"}}','2026-12-17T01:00:00.000Z','2026-12-17T01:00:00.000Z'),
+  ('k4','openai','{"providerSpecificData":{}}','2026-12-17T01:00:00.000Z','2026-12-17T01:00:00.000Z');
 `);
+fs.writeFileSync(path.join(dataDir, "machine-id"), "golden-machine\n");
+fs.mkdirSync(path.join(dataDir, "auth"), { recursive: true });
+fs.writeFileSync(path.join(dataDir, "auth", "cli-secret"), "golden-cli-secret\n");
+const CLI_TOKEN = createHash("sha256")
+  .update("golden-machine" + "9r-cli-auth" + "golden-cli-secret")
+  .digest("hex").substring(0, 16);
 const setSettings = (obj) =>
   db.prepare("INSERT OR REPLACE INTO settings VALUES (1, ?)").run(JSON.stringify(obj));
 
@@ -57,6 +89,7 @@ const TOKENS = {
   mfa: token({ mfaPending: true, jti: "j5" }),
   wrongSv: token({ authenticated: true, jti: "j6", sv: 2 }),
   garbage: "bukan.jwt.sama-sekali",
+  totp: token({ authenticated: true, jti: "j7", sv: 3, totpVerified: true }),
 };
 
 // Referensi JS (route.js + settingsRepo default + oidc/saml helper).
@@ -89,6 +122,7 @@ const VALID_CLAIMS = {
   oidc: { oidc: true, oidcName: " Ana ", oidcEmail: "ana@example.com" },
   saml: { saml: true, samlEmail: "s@example.com" },
   plain: {},
+  totp: {},
 };
 
 let fallbackHits = 0;
@@ -102,8 +136,16 @@ const mockPort = mock.address().port;
 
 async function startSidecar(env) {
   const port = 21000 + Math.floor(Math.random() * 2000);
+  const clean = { ...process.env };
+  for (const k of Object.keys(clean)) {
+    if (k.startsWith("YUR_FEATURE_") || k.startsWith("NEXT_PUBLIC_YUR_FEATURE_") ||
+        ["YUR_PUBLIC_MODE", "ENABLE_REQUEST_LOGS", "ENABLE_TRANSLATOR", "HEADROOM_URL",
+         "YUR_API_RUST", "DATA_DIR", "JWT_SECRET", "YUR_DB_PATH", "YUR_VERSION"].includes(k)) {
+      delete clean[k];
+    }
+  }
   const child = spawn(bin, [], {
-    env: { ...process.env, YUR_SIDECAR: "1", YUR_SIDECAR_PORT: String(port),
+    env: { ...clean, YUR_SIDECAR: "1", YUR_SIDECAR_PORT: String(port),
       YUR_NODE_UPSTREAM: `http://127.0.0.1:${mockPort}`, ...env },
     stdio: ["ignore", "inherit", "inherit"],
   });
@@ -129,8 +171,67 @@ const SETTINGS_VARIANTS = [
     samlCert: "CERT", samlLoginLabel: "  " },
 ];
 
+// Referensi batch #2 dari source JS hidup: DEFAULT_SETTINGS +
+// FEATURE_FLAGS diekstrak dari file repo, bukan disalin tangan.
+const repoRoot = path.resolve(here, "../../..");
+const settingsSrc = fs.readFileSync(
+  path.join(repoRoot, "src/lib/db/repos/settingsRepo.js"), "utf8");
+const defaultsLiteral = settingsSrc.match(/const DEFAULT_SETTINGS = (\{[\s\S]*?\n\});/)[1];
+const DEFAULT_SETTINGS = new Function(
+  "DEFAULT_MITM_ROUTER_BASE", "DEFAULT_HEADROOM_URL",
+  `return (${defaultsLiteral});`)(
+  "http://localhost:20129", "http://localhost:9999");
+const flagsSrc = fs.readFileSync(
+  path.join(repoRoot, "src/lib/yur/featureFlags.js"), "utf8");
+const FEATURE_FLAGS = [...flagsSrc.match(/FEATURE_FLAGS = Object\.freeze\(\[([\s\S]*?)\]\)/)[1]
+  .matchAll(/"([a-zA-Z0-9]+)"/g)].map((m) => m[1]);
+const FLAG_ENV = { persona: false, mitm: true }; // env sidecar di bawah
+function refSettings(raw) {
+  const merged = { ...DEFAULT_SETTINGS, ...raw };
+  if (merged.capacityAdapter && typeof merged.capacityAdapter === "object") {
+    for (const k of Object.keys(merged.capacityAdapter)) {
+      const e = merged.capacityAdapter[k];
+      if (Array.isArray(e?.models)) {
+        e.models = e.models.map((m) => m === "oc/mimo-v2.5-free" ? "oc/mimo-v2.6-flash-free" : m);
+      }
+    }
+  }
+  const { password, oidcClientSecret, webhookSecret, alertTargets, ...safe } = merged;
+  safe.alertTargets = Array.isArray(alertTargets)
+    ? alertTargets.map((t) => { const { botToken, secret, ...rest } = t || {};
+        return { ...rest, botTokenConfigured: !!botToken, secretConfigured: !!secret }; })
+    : [];
+  safe.oidcConfigured = !!(safe.oidcIssuerUrl && safe.oidcClientId && oidcClientSecret);
+  safe.webhookSecretConfigured = !!webhookSecret;
+  const norm = {};
+  if (safe.featureFlags && typeof safe.featureFlags === "object" && !Array.isArray(safe.featureFlags)) {
+    for (const n of FEATURE_FLAGS) if (typeof safe.featureFlags[n] === "boolean") norm[n] = safe.featureFlags[n];
+  }
+  safe.featureFlags = norm;
+  safe.featureFlagEnv = Object.fromEntries(
+    FEATURE_FLAGS.filter((n) => FLAG_ENV[n] !== undefined).map((n) => [n, FLAG_ENV[n]]));
+  safe.featureFlagsEffective = Object.fromEntries(FEATURE_FLAGS.map((n) =>
+    [n, FLAG_ENV[n] !== undefined ? FLAG_ENV[n] : (norm[n] ?? false)]));
+  return { ...safe, enableRequestLogs: false, enableTranslator: true, hasPassword: !!password };
+}
+// Request mentah (fetch melarang Host/Origin bebas).
+function rawReq(port, p, headers = {}, method = "GET") {
+  return new Promise((resolve, reject) => {
+    const r = http.request({ host: "127.0.0.1", port, path: p, method, headers }, (res) => {
+      let body = "";
+      res.on("data", (c) => body += c);
+      res.on("end", () => resolve({ status: res.statusCode, headers: res.headers,
+        json: body ? JSON.parse(body) : null }));
+    });
+    r.on("error", reject);
+    r.end();
+  });
+}
+
 const { child, port } = await startSidecar({
   YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+  HEADROOM_URL: "http://localhost:9999", ENABLE_TRANSLATOR: "true",
+  YUR_FEATURE_PERSONA: "0", NEXT_PUBLIC_YUR_FEATURE_MITM: "1",
 });
 const base = `http://127.0.0.1:${port}`;
 try {
@@ -153,13 +254,138 @@ try {
   // Method mutasi -> fallback Node.
   const post = await (await fetch(`${base}/api/auth/status`, { method: "POST" })).json();
   check("POST fallback", post.fallback, true);
+
+  // ===== Batch #2: guard + settings/combos/nodes/pools =====
+  const auth = { cookie: `auth_token=${TOKENS.plain}` };
+  const RICH = {
+    password: "$2a$hash", oidcIssuerUrl: "https://idp.example",
+    oidcClientId: "cid", oidcClientSecret: "rahasia-oidc",
+    webhookSecret: "rahasia-webhook", customKey: 42,
+    alertTargets: [
+      { type: "telegram", chatId: "9", botToken: "tok-bot" },
+      { type: "generic", url: "https://hook.example" }, null],
+    featureFlags: { persona: true, mitm: false, bogus: true, tray: "yes" },
+    capacityAdapter: { vision: { enabled: true, roundRobin: false, models: ["oc/mimo-v2.5-free", "x/y"] } },
+  };
+  setSettings(RICH);
+  const hits0 = fallbackHits;
+  // Tanpa auth / token sampah / revoked -> 401 guard, bukan fallback.
+  for (const [name, headers] of [["anon", {}],
+      ["garbage", { cookie: `auth_token=${TOKENS.garbage}` }],
+      ["revoked", { cookie: `auth_token=${TOKENS.revoked}` }],
+      ["mfa-pending", { cookie: `auth_token=${TOKENS.mfa}` }],
+      ["cli-salah", { "x-9r-cli-token": "0000000000000000" }]]) {
+    const r = await rawReq(port, "/api/settings", headers);
+    check(`guard 401 ${name}`, [r.status, r.json, r.headers.vary],
+      [401, { error: "Unauthorized" }, "Origin"]);
+  }
+  const st = await rawReq(port, "/api/settings", auth);
+  check("settings status+header", [st.status, st.headers["cache-control"], st.headers.vary],
+    [200, "no-store", "Origin"]);
+  check("settings kontrak penuh", st.json, refSettings(structuredClone(RICH)));
+  check("settings secret tidak keluar",
+    JSON.stringify(st.json).includes("rahasia"), false);
+  const cli = await rawReq(port, "/api/combos", { "x-9r-cli-token": CLI_TOKEN });
+  check("cli token lolos", cli.status, 200);
+  check("combos kontrak", cli.json, { combos: [
+    { id: "c1", name: "pertama", kind: "fallback", models: ["m1"],
+      createdAt: "2026-12-17T01:00:00.000Z", updatedAt: "2026-12-17T01:00:00.000Z" },
+    { id: "c2", name: "kedua", kind: null, models: ["m2", "m3"],
+      createdAt: "2026-12-17T02:00:00.000Z", updatedAt: "2026-12-17T02:00:00.000Z" },
+    { id: "c3", name: "rusak", kind: null, models: [],
+      createdAt: "2026-12-17T03:00:00.000Z", updatedAt: "2026-12-17T03:00:00.000Z" },
+  ]});
+  const nodes = await rawReq(port, "/api/provider-nodes", auth);
+  check("nodes kontrak", nodes.json, { nodes: [
+    { id: "n1", prefix: "p1", baseUrl: "https://api.example/v1",
+      type: "openai-compatible", name: "Node Satu",
+      createdAt: "2026-12-17T01:00:00.000Z", updatedAt: "2026-12-17T01:00:00.000Z" },
+    { 0: "x", id: "n2", type: "anthropic-compatible", name: "Node Dua",
+      createdAt: "2026-12-17T01:00:00.000Z", updatedAt: "2026-12-17T01:00:00.000Z" },
+  ]});
+  const pools = await rawReq(port, "/api/proxy-pools", auth);
+  check("pools urut+mask", pools.json.proxyPools.map((p) => [p.id, p.proxyUrl, p.isActive]),
+    [["p3", "http://proxy.example:8080", true],
+     ["p2", "", false],
+     ["p1", "http://relay.example/?relay_secret=<redacted>&y=1", true]]);
+  const poolsActive = await rawReq(port, "/api/proxy-pools?isActive=true&includeUsage=true", auth);
+  check("pools filter+usage", poolsActive.json.proxyPools.map((p) => [p.id, p.boundConnectionCount]),
+    [["p3", 1], ["p1", 2]]);
+  const poolsBogus = await rawReq(port, "/api/proxy-pools?isActive=ya", auth);
+  check("pools isActive tak dikenal = tanpa filter", poolsBogus.json.proxyPools.length, 3);
+  check("batch2 tanpa fallback", fallbackHits, hits0);
+
+  // TOTP nyala: token tanpa klaim ditolak, totpVerified lolos.
+  db.prepare("INSERT OR REPLACE INTO kv VALUES ('dashboardMfa','state',?)")
+    .run(JSON.stringify({ enabled: true }));
+  check("mfa nyala token biasa 401",
+    (await rawReq(port, "/api/combos", auth)).status, 401);
+  check("mfa nyala totpVerified 200",
+    (await rawReq(port, "/api/combos", { cookie: `auth_token=${TOKENS.totp}` })).status, 200);
+  db.prepare("DELETE FROM kv WHERE scope='dashboardMfa'").run();
+
+  // requireLogin=false: hanya lokal murni yang lolos tanpa sesi.
+  setSettings({ requireLogin: false });
+  check("requireLogin=false lokal 200",
+    (await rawReq(port, "/api/combos", { host: `127.0.0.1:${port}` })).status, 200);
+  check("requireLogin=false Origin lokal 200",
+    (await rawReq(port, "/api/combos", { origin: `http://localhost:${port}` })).status, 200);
+  check("requireLogin=false Origin asing 401",
+    (await rawReq(port, "/api/combos", { origin: "https://evil.example" })).status, 401);
+  check("requireLogin=false XFF 401",
+    (await rawReq(port, "/api/combos", { "x-forwarded-for": "203.0.113.9" })).status, 401);
+  check("requireLogin=false Host publik 401",
+    (await rawReq(port, "/api/combos", { host: "tunnel.example" })).status, 401);
+  check("requireLogin=false x-yur-public tanpa mode publik 401",
+    (await rawReq(port, "/api/combos", { "x-yur-public": "1" })).status, 401);
+  setSettings(RICH);
+
+  // Envelope koneksi + includeUsage -> fallback Node (dekripsi belum port).
+  db.prepare(`INSERT INTO providerConnections (id, provider, data, createdAt, updatedAt)
+    VALUES ('k9','openai','{"_yurEnc":{"v":1}}','2026-12-17T01:00:00.000Z','2026-12-17T01:00:00.000Z')`).run();
+  const envPool = await rawReq(port, "/api/proxy-pools?includeUsage=true", auth);
+  check("envelope includeUsage fallback", envPool.json.fallback, true);
+  db.prepare("DELETE FROM providerConnections WHERE id='k9'").run();
+
+  // Mutasi + varian path -> fallback Node (guard/handler JS).
+  check("POST settings fallback",
+    (await rawReq(port, "/api/settings", auth, "POST")).json.fallback, true);
+  check("path kapital fallback",
+    (await rawReq(port, "/API/SETTINGS", auth)).json.fallback, true);
+  check("trailing slash fallback",
+    (await rawReq(port, "/api/settings/", auth)).json.fallback, true);
 } finally { child.kill(); }
+
+// Mode publik: header x-yur-public -> batch2 404, health tetap
+// boleh, tanpa header + sesi valid tetap 200 (akses loopback admin).
+const pub = await startSidecar({
+  YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4", YUR_PUBLIC_MODE: "1",
+});
+try {
+  const r = await rawReq(pub.port, "/api/settings",
+    { "x-yur-public": "1", cookie: `auth_token=${TOKENS.plain}` });
+  check("mode publik settings 404", [r.status, r.json], [404, { error: "Not found" }]);
+  const h = await rawReq(pub.port, "/api/health", { "x-yur-public": "1" });
+  check("mode publik health 200", [h.status, h.json], [200, { ok: true }]);
+  check("mode publik auth/status 404",
+    (await rawReq(pub.port, "/api/auth/status", { "x-yur-public": "1" })).status, 404);
+  check("mode publik require-login 404",
+    (await rawReq(pub.port, "/api/settings/require-login", { "x-yur-public": "1" })).status, 404);
+  check("mode publik version 200",
+    (await rawReq(pub.port, "/api/version", { "x-yur-public": "1" })).status, 200);
+  const ok = await rawReq(pub.port, "/api/settings",
+    { cookie: `auth_token=${TOKENS.plain}` });
+  check("mode publik tanpa header + sesi 200", ok.status, 200);
+} finally { pub.child.kill(); }
 
 // Flag mati -> semua fallback.
 const off = await startSidecar({ DATA_DIR: dataDir, YUR_VERSION: "1.13.4" });
 try {
   const r = await (await fetch(`http://127.0.0.1:${off.port}/api/health`)).json();
   check("flag-off fallback", r.fallback, true);
+  const s = await rawReq(off.port, "/api/settings",
+    { cookie: `auth_token=${TOKENS.plain}` });
+  check("flag-off settings fallback", s.json.fallback, true);
 } finally { off.child.kill(); }
 
 // DB hilang -> require-login/auth fallback, health tetap Rust.

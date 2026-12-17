@@ -9,7 +9,7 @@ description = "YurRouter SQLite read-only layer + auth verify (API key SHA-256, 
 rusqlite = { version = "0.37", features = ["bundled"] }
 sha2 = "0.10"
 hmac = "0.12"
-serde_json = "1"
+serde_json = { version = "1", features = ["preserve_order"] }
 bcrypt = "0.17"
 
 [dev-dependencies]

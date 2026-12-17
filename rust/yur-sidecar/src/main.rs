@@ -45,8 +45,12 @@ struct AppState {
     stall: Duration,
     header_timeout: Duration,
     max_body: u64,
-    /// Batch API routes Rust #1: hanya YUR_API_RUST=1.
+    /// Batch API routes Rust #1+#2: hanya YUR_API_RUST=1.
     api_rust: bool,
+    /// YUR_PUBLIC_MODE=1 (guard batch #2: jalur publik -> 404).
+    public_mode: bool,
+    /// Default headroomUrl settings (env HEADROOM_URL launcher).
+    headroom_url: String,
     version: Option<String>,
     data_dir: Option<std::path::PathBuf>,
     db_path: std::path::PathBuf,
@@ -101,6 +105,8 @@ async fn main() {
         });
     let state = AppState {
         api_rust: std::env::var("YUR_API_RUST").as_deref() == Ok("1"),
+        public_mode: std::env::var("YUR_PUBLIC_MODE").as_deref() == Ok("1"),
+        headroom_url: env_or("HEADROOM_URL", "http://localhost:8787"),
         version: std::env::var("YUR_VERSION")
             .ok()
             .filter(|v| !v.trim().is_empty()),
@@ -125,6 +131,12 @@ async fn main() {
         .route("/api/version", any(api_route))
         .route("/api/settings/require-login", any(api_route))
         .route("/api/auth/status", any(api_route))
+        // Batch API #2 berauth read-only (flag sama; selain GET
+        // atau flag mati -> proxy Node, guard JS yang memutuskan).
+        .route("/api/settings", any(api_route))
+        .route("/api/combos", any(api_route))
+        .route("/api/provider-nodes", any(api_route))
+        .route("/api/proxy-pools", any(api_route))
         // Tahap 6 langkah pertama: dashboard statis ter-embed.
         // /api/* tetap Node (belum di-port); sidecar tidak
         // menyajikan API apa pun dari sini.
@@ -135,6 +147,9 @@ async fn main() {
         .route("/logo-y-white.svg", get(dashboard))
         .route("/favicon.svg", get(dashboard))
         .route("/mascot.webp", get(dashboard))
+        // Varian kapital/trailing-slash path batch: Next tidak
+        // peka huruf, jadi fallback Node, bukan 404 sidecar.
+        .fallback(any(fallback_route))
         .with_state(state);
     let addr = format!("127.0.0.1:{port}");
     // Bind gagal (mis. orphan sidecar lama masih memegang port) bukan
@@ -203,10 +218,22 @@ const API_BATCH_PATHS: &[&str] = &[
     "/api/version",
     "/api/settings/require-login",
     "/api/auth/status",
+    "/api/settings",
+    "/api/combos",
+    "/api/provider-nodes",
+    "/api/proxy-pools",
 ];
 
+/// Path batch persis, atau varian kapital/trailing-slash yang di
+/// Next mencapai handler yang sama (guard JS lowercase dulu).
+fn is_api_batch_path(decoded: &str) -> bool {
+    let lower = decoded.to_lowercase();
+    API_BATCH_PATHS.contains(&lower.as_str())
+        || API_BATCH_PATHS.contains(&lower.trim_end_matches('/'))
+}
+
 fn is_proxy_path(decoded: &str) -> bool {
-    (decoded == "/v1" || decoded.starts_with("/v1/") || API_BATCH_PATHS.contains(&decoded))
+    (decoded == "/v1" || decoded.starts_with("/v1/") || is_api_batch_path(decoded))
         && !decoded.contains('\\')
         && !decoded.split('/').any(|seg| seg == ".." || seg == ".")
 }
@@ -474,6 +501,274 @@ fn json_response(value: &serde_json::Value) -> Response {
     r
 }
 
+const API_BATCH2_PATHS: &[&str] = &[
+    "/api/settings",
+    "/api/combos",
+    "/api/provider-nodes",
+    "/api/proxy-pools",
+];
+
+/// isLoopbackHostname dashboardGuard (Host/Origin/socket).
+fn is_loopback_hostname(h: &str) -> bool {
+    let mut name = h.trim().to_lowercase();
+    if name.starts_with('[') {
+        match name.find(']') {
+            Some(end) => name = name[1..end].to_string(),
+            None => return false,
+        }
+    } else if name.matches(':').count() == 1 {
+        name = name.split(':').next().unwrap_or("").to_string();
+    }
+    if let Some(rest) = name.strip_prefix("::ffff:") {
+        name = rest.to_string();
+    }
+    matches!(name.as_str(), "localhost" | "127.0.0.1" | "::1")
+}
+
+/// Hostname dari Origin (new URL(origin).hostname JS); None =
+/// Origin tidak valid (JS isLocalRequest menolak).
+fn origin_hostname(origin: &str) -> Option<String> {
+    let (_, rest) = origin.split_once("://")?;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let host = authority.rsplit('@').next()?;
+    if host.is_empty() {
+        return None;
+    }
+    Some(host.to_string())
+}
+
+const FORWARDING_HEADERS: &[&str] = &[
+    "x-forwarded-for",
+    "x-forwarded-host",
+    "x-forwarded-proto",
+    "x-real-ip",
+    "cf-connecting-ip",
+    "forwarded",
+    "x-yur-public",
+    "x-9r-via-proxy",
+    "x-9r-real-ip",
+    "x-9r-peer-token",
+];
+
+/// isLocalRequest versi sidecar: peer socket loopback saja tidak
+/// cukup (tunnel/proxy juga loopback) — header forwarding, Host
+/// publik, atau Origin asing membatalkannya.
+fn is_local_request(peer: SocketAddr, headers: &HeaderMap) -> bool {
+    if !peer.ip().is_loopback() {
+        return false;
+    }
+    if FORWARDING_HEADERS.iter().any(|h| headers.contains_key(*h)) {
+        return false;
+    }
+    if let Some(host) = headers.get("host").and_then(|v| v.to_str().ok()) {
+        if !host.is_empty() && !is_loopback_hostname(host) {
+            return false;
+        }
+    }
+    if let Some(origin) = headers.get("origin").and_then(|v| v.to_str().ok()) {
+        match origin_hostname(origin) {
+            Some(h) if is_loopback_hostname(&h) => {}
+            _ => return false,
+        }
+    }
+    true
+}
+
+/// Token CLI yang diharapkan (machineId.js): file hanya dibaca;
+/// hilang/kosong -> None = fallback Node (JS yang membuat file).
+fn expected_cli_token(data_dir: Option<&std::path::Path>) -> Option<String> {
+    let dir = data_dir?;
+    let raw = std::fs::read_to_string(dir.join("machine-id")).ok()?;
+    let raw = raw.trim();
+    let secret = std::fs::read_to_string(dir.join("auth").join("cli-secret")).ok()?;
+    let secret = secret.trim();
+    if raw.is_empty() || secret.is_empty() {
+        return None;
+    }
+    let hash = yur_db::hash_api_key(&format!("{raw}9r-cli-auth{secret}"));
+    Some(hash[..16].to_string())
+}
+
+fn query_param(query: Option<&str>, key: &str) -> Option<String> {
+    for pair in query?.split('&') {
+        let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+        let decode = |s: &str| percent_decode(&s.replace('+', " "));
+        if decode(k) == key {
+            return Some(decode(v));
+        }
+    }
+    None
+}
+
+enum Batch2 {
+    Allow(serde_json::Value, bool), // (body, cache-control no-store)
+    Deny(StatusCode, &'static str),
+    Fallback,
+}
+
+/// Batch API #2: guard dashboardGuard + handler GET read-only.
+/// Apa pun yang tidak pasti -> Fallback (proxy Node).
+async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response {
+    let path = req.uri().path().to_string();
+    let query = req.uri().query().map(str::to_string);
+    let headers = req.headers().clone();
+    // Mode publik: jalur publik tidak pernah melihat dashboard API.
+    if state.public_mode && headers.get("x-yur-public").and_then(|v| v.to_str().ok()) == Some("1") {
+        return batch2_deny(StatusCode::NOT_FOUND, "Not found");
+    }
+    let local = is_local_request(peer, &headers);
+    let cookie = headers
+        .get("cookie")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+    let cli_token = headers
+        .get("x-9r-cli-token")
+        .and_then(|v| v.to_str().ok())
+        .filter(|v| !v.is_empty())
+        .map(str::to_string);
+    let db_path = state.db_path.clone();
+    let data_dir = state.data_dir.clone();
+    let headroom_url = state.headroom_url.clone();
+    let outcome = tokio::task::spawn_blocking(move || -> Batch2 {
+        let Ok(db) = yur_db::YurDb::open_readonly(&db_path) else {
+            return Batch2::Fallback;
+        };
+        let Ok(raw) = db.settings_raw() else {
+            return Batch2::Fallback;
+        };
+        if !raw.is_object() {
+            return Batch2::Fallback;
+        }
+        let merged = api::merge_settings(&raw, &headroom_url);
+        // --- guard: CLI token / sesi penuh / requireLogin=false lokal
+        let mut allowed = false;
+        if let Some(token) = &cli_token {
+            match expected_cli_token(data_dir.as_deref()) {
+                None => return Batch2::Fallback,
+                Some(expected) => {
+                    allowed = yur_db::constant_time_eq(token.as_bytes(), expected.as_bytes());
+                }
+            }
+        }
+        if !allowed {
+            if let Some(token) = api::auth_token_cookie(cookie.as_deref()) {
+                let Some(secret) = jwt_secret(data_dir.as_deref()) else {
+                    return Batch2::Fallback;
+                };
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs() as i64)
+                    .unwrap_or(0);
+                match db.session_claims(&token, &secret, now) {
+                    Ok(Some(claims)) => {
+                        if claims.get("totpVerified").and_then(|v| v.as_bool()) == Some(true) {
+                            allowed = true;
+                        } else {
+                            match db.mfa_enabled() {
+                                Ok(mfa) => allowed = !mfa,
+                                Err(_) => return Batch2::Fallback,
+                            }
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(_) => return Batch2::Fallback,
+                }
+            }
+        }
+        if !allowed
+            && merged.get("requireLogin") == Some(&serde_json::Value::Bool(false))
+            && local
+        {
+            allowed = true;
+        }
+        if !allowed {
+            return Batch2::Deny(StatusCode::UNAUTHORIZED, "Unauthorized");
+        }
+        // --- handler GET
+        let env = |k: &str| std::env::var(k).ok();
+        match path.as_str() {
+            "/api/settings" => match api::settings_response(&merged, &env) {
+                Some(v) => Batch2::Allow(v, true),
+                None => Batch2::Fallback,
+            },
+            "/api/combos" => match db.list_combos() {
+                Ok(rows) => Batch2::Allow(
+                    serde_json::json!({"combos": rows.iter().map(api::combo_row).collect::<Vec<_>>()}),
+                    false,
+                ),
+                Err(_) => Batch2::Fallback,
+            },
+            "/api/provider-nodes" => match db.list_provider_nodes() {
+                Ok(rows) => Batch2::Allow(
+                    serde_json::json!({"nodes": rows.iter().map(api::node_row).collect::<Vec<_>>()}),
+                    false,
+                ),
+                Err(_) => Batch2::Fallback,
+            },
+            "/api/proxy-pools" => {
+                let is_active = match query_param(query.as_deref(), "isActive").as_deref() {
+                    Some("true") => Some(true),
+                    Some("false") => Some(false),
+                    _ => None,
+                };
+                let include_usage =
+                    query_param(query.as_deref(), "includeUsage").as_deref() == Some("true");
+                let Ok(rows) = db.list_proxy_pools(is_active) else {
+                    return Batch2::Fallback;
+                };
+                let usage = if include_usage {
+                    match db.proxy_pool_usage_counts() {
+                        Ok(Some(counts)) => Some(counts),
+                        _ => return Batch2::Fallback,
+                    }
+                } else {
+                    None
+                };
+                match api::proxy_pools_response(&rows, usage.as_ref()) {
+                    Some(v) => Batch2::Allow(v, false),
+                    None => Batch2::Fallback,
+                }
+            }
+            _ => Batch2::Fallback,
+        }
+    })
+    .await
+    .unwrap_or(Batch2::Fallback);
+    match outcome {
+        Batch2::Allow(v, no_store) => {
+            let mut r = json_response(&v);
+            r.headers_mut().insert("vary", "Origin".parse().unwrap());
+            if no_store {
+                r.headers_mut()
+                    .insert("cache-control", "no-store".parse().unwrap());
+            }
+            r
+        }
+        Batch2::Deny(status, msg) => batch2_deny(status, msg),
+        Batch2::Fallback => proxy(State(state), ConnectInfo(peer), req).await,
+    }
+}
+
+fn batch2_deny(status: StatusCode, msg: &str) -> Response {
+    let mut r = json_response(&serde_json::json!({ "error": msg }));
+    *r.status_mut() = status;
+    r.headers_mut().insert("vary", "Origin".parse().unwrap());
+    r
+}
+
+/// Path tak dikenal: varian batch -> proxy Node; selain itu 404.
+async fn fallback_route(
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    req: Request,
+) -> Response {
+    let decoded = percent_decode(req.uri().path());
+    if is_api_batch_path(&decoded) {
+        return proxy(State(state), ConnectInfo(peer), req).await;
+    }
+    error_response(StatusCode::NOT_FOUND, "not found")
+}
+
 /// Batch API #1. Apa pun yang tidak bisa dijawab Rust dengan pasti
 /// (flag mati, method lain, DB/secret/versi tidak tersedia) jatuh
 /// ke proxy Node — perilaku lama persis.
@@ -489,6 +784,20 @@ async fn api_route(
             || (path == "/api/health" && method == axum::http::Method::OPTIONS))
     {
         return proxy(State(state), ConnectInfo(peer), req).await;
+    }
+    // Mode publik (dashboardGuard PUBLIC_MODE_PATHS): jalur publik
+    // hanya health+version; batch lain 404, termasuk batch #1
+    // auth/status + require-login.
+    if state.public_mode
+        && req
+            .headers()
+            .get("x-yur-public")
+            .and_then(|v| v.to_str().ok())
+            == Some("1")
+        && path != "/api/health"
+        && path != "/api/version"
+    {
+        return batch2_deny(StatusCode::NOT_FOUND, "Not found");
     }
     if path == "/api/health" {
         let mut r = if method == axum::http::Method::OPTIONS {
@@ -515,6 +824,9 @@ async fn api_route(
             Some(v) => json_response(&api::version(v)),
             None => proxy(State(state), ConnectInfo(peer), req).await,
         };
+    }
+    if API_BATCH2_PATHS.contains(&path.as_str()) {
+        return api_batch2(state, peer, req).await;
     }
     // require-login + auth/status butuh DB read-only.
     let cookie = req

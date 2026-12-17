@@ -48,18 +48,29 @@ describe("sidecar launcher flag", () => {
   it("YUR_API_RUST=1 meneruskan DATA_DIR/JWT_SECRET/versi, mati tidak", () => {
     const child = fakeChild();
     const spawnFn = vi.fn(() => child);
-    const env = { YUR_SIDECAR: "1", YUR_SIDECAR_BIN: "/bin/yur-sidecar", YUR_API_RUST: "1", DATA_DIR: "/data", JWT_SECRET: "s".repeat(40) };
+    const env = { YUR_SIDECAR: "1", YUR_SIDECAR_BIN: "/bin/yur-sidecar", YUR_API_RUST: "1", DATA_DIR: "/data", JWT_SECRET: "s".repeat(40),
+      YUR_PUBLIC_MODE: "1", ENABLE_TRANSLATOR: "true", HEADROOM_URL: "http://localhost:9999",
+      YUR_FEATURE_PERSONA: "1", NEXT_PUBLIC_YUR_FEATURE_MITM: "0", UNRELATED_SECRET: "nope" };
     startSidecar(env, spawnFn);
     const childEnv = spawnFn.mock.calls[0][2].env;
     expect(childEnv.YUR_API_RUST).toBe("1");
     expect(childEnv.DATA_DIR).toBe("/data");
     expect(childEnv.JWT_SECRET).toBe("s".repeat(40));
     expect(childEnv.YUR_VERSION).toMatch(/^\d+\.\d+\.\d+/);
+    // Batch API #2: env guard/settings hanya saat flag nyala.
+    expect(childEnv.YUR_PUBLIC_MODE).toBe("1");
+    expect(childEnv.ENABLE_TRANSLATOR).toBe("true");
+    expect(childEnv.HEADROOM_URL).toBe("http://localhost:9999");
+    expect(childEnv.YUR_FEATURE_PERSONA).toBe("1");
+    expect(childEnv.NEXT_PUBLIC_YUR_FEATURE_MITM).toBe("0");
+    expect(childEnv.UNRELATED_SECRET).toBeUndefined();
     __resetStartedForTest();
     const spawn2 = vi.fn(() => fakeChild());
     startSidecar({ ...env, YUR_API_RUST: "0" }, spawn2);
     expect(spawn2.mock.calls[0][2].env.JWT_SECRET).toBeUndefined();
     expect(spawn2.mock.calls[0][2].env.YUR_API_RUST).toBeUndefined();
+    expect(spawn2.mock.calls[0][2].env.YUR_FEATURE_PERSONA).toBeUndefined();
+    expect(spawn2.mock.calls[0][2].env.YUR_PUBLIC_MODE).toBeUndefined();
   });
   it("resolve hormati env", () => {
     expect(resolveSidecarBin({ YUR_SIDECAR_BIN: "/x" })).toBe("/x");

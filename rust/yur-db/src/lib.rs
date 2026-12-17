@@ -369,6 +369,123 @@ impl YurDb {
             .unwrap_or_else(|| serde_json::json!({})))
     }
 
+    /// Settings mentah apa adanya (batch API #2): baris hilang /
+    /// JSON rusak -> objek kosong (parseJson fallback JS); JSON
+    /// valid bukan objek dikembalikan apa adanya supaya pemanggil
+    /// bisa fallback Node (semantik spread JS atas array/string
+    /// tidak dicerminkan diam-diam).
+    pub fn settings_raw(&self) -> Result<serde_json::Value> {
+        let raw: Option<String> = self
+            .conn
+            .query_row("SELECT data FROM settings WHERE id = 1", [], |r| r.get(0))
+            .optional()?;
+        Ok(raw
+            .and_then(|v| serde_json::from_str::<serde_json::Value>(&v).ok())
+            .unwrap_or_else(|| serde_json::json!({})))
+    }
+
+    /// TOTP aktif? Cermin isMfaEnabled: kv dashboardMfa/state,
+    /// `!!state?.enabled` (state rusak/bukan objek -> false).
+    pub fn mfa_enabled(&self) -> Result<bool> {
+        Ok(self
+            .kv_get_json("dashboardMfa", "state")?
+            .and_then(|v| v.get("enabled").cloned())
+            .is_some_and(|e| match e {
+                serde_json::Value::Bool(b) => b,
+                serde_json::Value::Null => false,
+                serde_json::Value::String(s) => !s.is_empty(),
+                serde_json::Value::Number(n) => n.as_f64() != Some(0.0),
+                _ => true,
+            }))
+    }
+
+    fn rows_as_json(
+        &self,
+        sql: &str,
+        params: &[&dyn rusqlite::ToSql],
+    ) -> Result<Vec<serde_json::Value>> {
+        let mut stmt = self.conn.prepare(sql)?;
+        let cols: Vec<String> = stmt.column_names().iter().map(|s| s.to_string()).collect();
+        let rows = stmt.query_map(params, |row| {
+            let mut obj = serde_json::Map::new();
+            for (i, col) in cols.iter().enumerate() {
+                let v: rusqlite::types::Value = row.get(i)?;
+                obj.insert(col.clone(), sql_value_to_json(v));
+            }
+            Ok(serde_json::Value::Object(obj))
+        })?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// Baris combos mentah urut createdAt ASC (combosRepo.getCombos;
+    /// pemetaan rowToCombo di pemanggil).
+    pub fn list_combos(&self) -> Result<Vec<serde_json::Value>> {
+        self.rows_as_json(
+            "SELECT id, name, kind, models, createdAt, updatedAt FROM combos ORDER BY createdAt ASC",
+            &[],
+        )
+    }
+
+    /// Baris providerNodes mentah (nodesRepo.getProviderNodes tanpa filter).
+    pub fn list_provider_nodes(&self) -> Result<Vec<serde_json::Value>> {
+        self.rows_as_json(
+            "SELECT id, type, name, data, createdAt, updatedAt FROM providerNodes",
+            &[],
+        )
+    }
+
+    /// Baris proxyPools mentah (proxyPoolsRepo.getProxyPools;
+    /// urutan updatedAt desc JS di pemanggil).
+    pub fn list_proxy_pools(&self, is_active: Option<bool>) -> Result<Vec<serde_json::Value>> {
+        match is_active {
+            Some(active) => self.rows_as_json(
+                "SELECT id, isActive, testStatus, data, createdAt, updatedAt \
+                 FROM proxyPools WHERE isActive = ?1",
+                &[&(active as i64)],
+            ),
+            None => self.rows_as_json(
+                "SELECT id, isActive, testStatus, data, createdAt, updatedAt FROM proxyPools",
+                &[],
+            ),
+        }
+    }
+
+    /// Hitungan koneksi per proxyPoolId (includeUsage proxy-pools):
+    /// providerSpecificData.proxyPoolId dari data koneksi plaintext.
+    /// None bila ada koneksi ber-envelope `_yurEnc` (dekripsi
+    /// connCrypto belum di-port; pemanggil fallback Node) atau
+    /// data bukan objek JSON yang bisa dibaca persis.
+    pub fn proxy_pool_usage_counts(
+        &self,
+    ) -> Result<Option<std::collections::HashMap<String, u64>>> {
+        let rows = self.rows_as_json("SELECT data FROM providerConnections", &[])?;
+        let mut counts = std::collections::HashMap::new();
+        for row in rows {
+            let Some(data) = row.get("data").and_then(|v| v.as_str()) else {
+                return Ok(None);
+            };
+            let Ok(parsed) = serde_json::from_str::<serde_json::Value>(data) else {
+                // parseJson JS fallback {} -> tanpa proxyPoolId.
+                continue;
+            };
+            let Some(obj) = parsed.as_object() else {
+                continue;
+            };
+            if obj.contains_key("_yurEnc") {
+                return Ok(None);
+            }
+            if let Some(id) = obj
+                .get("providerSpecificData")
+                .and_then(|p| p.get("proxyPoolId"))
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+            {
+                *counts.entry(id.to_string()).or_insert(0) += 1;
+            }
+        }
+        Ok(Some(counts))
+    }
+
     /// Hash password dashboard dari settings.data JSON (localDb
     /// getSettings().password), None bila belum diset.
     pub fn dashboard_password_hash(&self) -> Result<Option<String>> {
@@ -403,7 +520,24 @@ pub fn verify_dashboard_password(
     }
 }
 
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+/// Nilai kolom SQLite -> JSON seperti driver JS (INTEGER/REAL ->
+/// number, TEXT -> string, NULL -> null; BLOB tidak punya padanan
+/// JSON di route batch ini -> null, pemanggil yang butuh persis
+/// memeriksa tipe sebelum memakai).
+fn sql_value_to_json(v: rusqlite::types::Value) -> serde_json::Value {
+    use rusqlite::types::Value as Sql;
+    match v {
+        Sql::Null | Sql::Blob(_) => serde_json::Value::Null,
+        Sql::Integer(i) => serde_json::json!(i),
+        Sql::Real(f) => serde_json::Number::from_f64(f)
+            .map(serde_json::Value::Number)
+            .unwrap_or(serde_json::Value::Null),
+        Sql::Text(s) => serde_json::Value::String(s),
+    }
+}
+
+/// Banding constant-time (token CLI dashboardGuard + HMAC sesi).
+pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
     }
