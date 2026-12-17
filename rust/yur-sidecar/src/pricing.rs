@@ -18,7 +18,7 @@ const RAW_TABLES: &str = include_str!("pricing_tables.json");
 const PRICE_FIELDS: &[&str] = &["input", "output", "cached", "reasoning", "cache_creation"];
 /// Properti warisan Object.prototype: lookup/assignment JS
 /// bocor ke prototype, tidak dicerminkan (fallback Node).
-const INHERITED: &[&str] = &[
+pub(crate) const INHERITED: &[&str] = &[
     "__defineGetter__",
     "__defineSetter__",
     "__lookupGetter__",
@@ -32,6 +32,12 @@ const INHERITED: &[&str] = &[
     "toString",
     "valueOf",
 ];
+
+/// PROVIDER_PRICING ter-embed (batch #16 GET merged):
+/// objek provider -> model -> harga, urutan konstanta JS.
+pub(crate) fn provider_defaults() -> Option<&'static Map<String, Value>> {
+    tables().get("provider").and_then(Value::as_object)
+}
 
 fn tables() -> &'static Value {
     static TABLES: OnceLock<Value> = OnceLock::new();
@@ -70,7 +76,7 @@ fn has_surrogate_escape(s: &str) -> bool {
 /// None = parse gagal tapi mungkin sah di JS (fallback);
 /// Some(None) = rusak di kedua sisi (parseJson JS -> null /
 /// request.json catch -> {}); Some(Some(v)) = nilai.
-fn parse_js_json(raw: &str) -> Option<Option<Value>> {
+pub(crate) fn parse_js_json(raw: &str) -> Option<Option<Value>> {
     if json_depth(raw) > MAX_JSON_DEPTH || has_overflow_exponent(raw) {
         return None;
     }

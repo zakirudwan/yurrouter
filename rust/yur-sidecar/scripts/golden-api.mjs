@@ -1,4 +1,4 @@
-// Golden differential batch API #1+#2+#3+#4+#5 + mutasi combos/settings/node-pool/keys/providers/models-alias-disabled/usage-readonly/models-custom-availability/pricing-summary/keys-put-delete/providers-put-delete/nodes-pools-put-delete/get-by-id/key-templates: sidecar Rust hidup
+// Golden differential batch API #1+#2+#3+#4+#5 + mutasi combos/settings/node-pool/keys/providers/models-alias-disabled/usage-readonly/models-custom-availability/pricing-summary/keys-put-delete/providers-put-delete/nodes-pools-put-delete/get-by-id/key-templates/pricing: sidecar Rust hidup
 // lawan referensi JS route (health/version/require-login/auth-status +
 // settings/combos/provider-nodes/proxy-pools berauth + guard +
 // providers dekripsi connCrypto + katalog registry catalog=1 +
@@ -367,6 +367,7 @@ const settingsInvalidations = [];
 const nodeInvalidations = [];
 const keyInvalidations = [];
 const connectionInvalidations = [];
+const pricingInvalidations = [];
 let invalidateFail = false;
 const mock = http.createServer((req, res) => {
   let body = "";
@@ -404,6 +405,16 @@ const mock = http.createServer((req, res) => {
     }
     if (req.url === "/api/yur/internal/connection-invalidate") {
       connectionInvalidations.push({
+        token: req.headers["x-yur-internal-token"] || null,
+        cookie: req.headers.cookie || null,
+        payload: body ? JSON.parse(body) : null,
+      });
+      res.writeHead(invalidateFail ? 500 : 200, { "content-type": "application/json" });
+      res.end(JSON.stringify(invalidateFail ? { error: "mock gagal" } : { ok: true }));
+      return;
+    }
+    if (req.url === "/api/yur/internal/pricing-invalidate") {
+      pricingInvalidations.push({
         token: req.headers["x-yur-internal-token"] || null,
         cookie: req.headers.cookie || null,
         payload: body ? JSON.parse(body) : null,
@@ -2410,7 +2421,8 @@ function refKvObject(scope, fallback) {
   return out;
 }
 const notifyTotals = () => [invalidations.length, settingsInvalidations.length,
-  nodeInvalidations.length, keyInvalidations.length, connectionInvalidations.length];
+  nodeInvalidations.length, keyInvalidations.length, connectionInvalidations.length,
+  pricingInvalidations.length];
 setSettings({ password: "$2a$hash" });
 db.exec(`INSERT INTO kv VALUES
   ('modelAliases', 'b-alias', '"prov/model-b"'),
@@ -5916,6 +5928,380 @@ try {
      tplRow("api-mati")],
     [true, true, true, undefined]);
 } finally { off15.child.kill(); }
+
+// ===== Batch API #16: pricing GET/PATCH/DELETE =====
+// GET flag YUR_API_RUST segar DB (cache Node 5 detik tidak
+// ditiru), PATCH/DELETE flag tulis + token + notify
+// pricing-invalidate. Referensi JS hidup: PROVIDER_PRICING
+// diimpor asli (pricingJs batch #10), merge/validasi/reset
+// ditulis ulang dari route.js + pricingRepo.js.
+const pricingRoute16Src = fs.readFileSync(
+  path.join(repoRoot, "src/app/api/pricing/route.js"), "utf8");
+const pricingRepo16Src = fs.readFileSync(
+  path.join(repoRoot, "src/lib/db/repos/pricingRepo.js"), "utf8");
+const guard16Src = fs.readFileSync(
+  path.join(repoRoot, "src/dashboardGuard.js"), "utf8");
+check("pricing konstanta source JS (route/repo/guard/kanal)",
+  [pricingRoute16Src.includes('"Failed to fetch pricing"'),
+   pricingRoute16Src.includes('"Invalid pricing data format"'),
+   pricingRoute16Src.includes("must be non-negative number"),
+   pricingRoute16Src.includes('"Failed to reset pricing"'),
+   pricingRepo16Src.includes("CACHE_TTL_MS = 5000"),
+   pricingRepo16Src.includes("export function invalidatePricingCache"),
+   pricingRepo16Src.includes("ON CONFLICT(scope, key) DO UPDATE"),
+   guard16Src.includes("PRICING_INVALIDATE_PATH")],
+  Array(8).fill(true));
+const clearPricing16 = () =>
+  db.exec("DELETE FROM kv WHERE scope = 'pricing'");
+const setPricing16 = (k, v) => db.prepare(
+  "INSERT INTO kv VALUES ('pricing', ?, ?) ON CONFLICT(scope, key) DO UPDATE SET value = excluded.value")
+  .run(k, v);
+const pricingRow16 = (k) => db.prepare(
+  "SELECT value FROM kv WHERE scope = 'pricing' AND key = ?").get(k)?.value;
+const pricingCount16 = () => db.prepare(
+  "SELECT COUNT(*) AS n FROM kv WHERE scope = 'pricing'").get().n;
+function refUser16() {
+  const out = {};
+  for (const r of db.prepare(
+    "SELECT key, value FROM kv WHERE scope = 'pricing'").all()) {
+    try { out[r.key] = JSON.parse(r.value); } catch { out[r.key] = null; }
+  }
+  return out;
+}
+function refMerged16() {
+  const userPricing = refUser16();
+  const merged = {};
+  for (const [provider, models] of Object.entries(pricingJs.PROVIDER_PRICING)) {
+    merged[provider] = { ...models };
+    if (userPricing[provider]) {
+      for (const [model, pricing] of Object.entries(userPricing[provider])) {
+        merged[provider][model] = merged[provider][model]
+          ? { ...merged[provider][model], ...pricing }
+          : pricing;
+      }
+    }
+  }
+  for (const [provider, models] of Object.entries(userPricing)) {
+    if (!merged[provider]) {
+      merged[provider] = { ...models };
+    } else {
+      for (const [model, pricing] of Object.entries(models)) {
+        if (!merged[provider][model]) merged[provider][model] = pricing;
+      }
+    }
+  }
+  return merged;
+}
+clearPricing16();
+setPricing16("gh",
+  '{"gpt-5.3-codex":{"input":9},"model-baru":{"input":1},"model-null":null}');
+setPricing16("tokenrouter", "0");
+setPricing16("prov-saya", '{"m":{"input":2,"ekstra":3},"2":{"input":4}}');
+setPricing16("prov-kosong", "rusak");
+setSettings({ password: "$2a$hash" });
+const prc16 = await startSidecar({
+  YUR_API_RUST: "1", YUR_API_RUST_WRITE: "1", DATA_DIR: dataDir,
+  YUR_VERSION: "1.13.4", YUR_INTERNAL_INVALIDATE_TOKEN: INVALIDATE_TOKEN,
+});
+try {
+  const hits16 = fallbackHits;
+  const notify16 = pricingInvalidations.length;
+  const get16 = await rawReq(prc16.port, "/api/pricing?x=1", auth);
+  check("pricing GET merged status+vary+persis ref JS hidup",
+    [get16.status, get16.headers.vary, get16.json],
+    [200, "Origin", refMerged16()]);
+  check("pricing GET semua kunci PROVIDER_PRICING persis JS asli",
+    Object.keys(pricingJs.PROVIDER_PRICING).map((p) =>
+      Object.keys(get16.json[p]).filter((m) =>
+        pricingJs.PROVIDER_PRICING[p][m] &&
+        JSON.stringify(get16.json[p][m]) !==
+          JSON.stringify({ ...pricingJs.PROVIDER_PRICING[p][m],
+            ...(p === "gh" && m === "gpt-5.3-codex" ? { input: 9 } : {}) })).length),
+    Object.keys(pricingJs.PROVIDER_PRICING).map(() => 0));
+  check("pricing anon 401 GET/PATCH/DELETE mendahului validasi",
+    [(await rawReq(prc16.port, "/api/pricing")).status,
+     (await rawReqBody(prc16.port, "/api/pricing", {}, "PATCH",
+       { p: null })).status,
+     (await rawReqBody(prc16.port, "/api/pricing", {}, "DELETE", "")).status,
+     pricingInvalidations.length],
+    [401, 401, 401, notify16]);
+  // Null di provider default: Object.entries(null) JS
+  // throw 500, Rust fallback Node (tidak dikodifikasi).
+  setPricing16("tokenrouter", "null");
+  check("pricing GET tokenrouter null fallback bug JS via Node",
+    (await rawReq(prc16.port, "/api/pricing", auth)).json.fallback, true);
+  setPricing16("tokenrouter", "0");
+  check("pricing CLI token GET 200",
+    (await rawReq(prc16.port, "/api/pricing",
+      { "x-9r-cli-token": CLI_TOKEN })).status, 200);
+  // PATCH multi-provider: ganti model utuh, provider baru,
+  // respons user saja, notify tepat satu payload persis.
+  const patch16 = await rawReqBody(prc16.port, "/api/pricing", auth,
+    "PATCH", { "prov-saya": { m: { output: 7 } },
+      "prov-baru": { "model-x": { input: 1.5, output: 2 } } });
+  check("pricing PATCH respons user persis ref + DB + notify",
+    [patch16.status, patch16.headers.vary, patch16.json, refUser16(),
+     pricingRow16("prov-saya"), pricingRow16("prov-baru"),
+     pricingInvalidations.length,
+     pricingInvalidations.at(-1).token === INVALIDATE_TOKEN,
+     pricingInvalidations.at(-1).cookie,
+     Object.keys(pricingInvalidations.at(-1).payload),
+     pricingInvalidations.at(-1).payload.type,
+     /^[A-Za-z0-9-]{8,64}$/.test(pricingInvalidations.at(-1).payload.eventId)],
+    [200, "Origin", refUser16(), refUser16(),
+     '{"2":{"input":4},"m":{"output":7}}',
+     '{"model-x":{"input":1.5,"output":2}}',
+     notify16 + 1, true, null, ["v", "eventId", "type"],
+     "pricing.updated", true]);
+  check("pricing PATCH model diganti utuh bukan merge field",
+    patch16.json["prov-saya"].m, { output: 7 });
+  // PATCH {} tanpa tulis tetap notify + respons user.
+  const patchKosong16 = await rawReqBody(prc16.port, "/api/pricing",
+    auth, "PATCH", {});
+  check("pricing PATCH kosong 200 + notify + DB utuh",
+    [patchKosong16.status, patchKosong16.json,
+     pricingInvalidations.length, pricingCount16()],
+    [200, refUser16(), notify16 + 2, 5]);
+  // Bentuk PricingModal: PATCH seluruh merged defaults.
+  clearPricing16();
+  const mergedDefaults16 = (await rawReq(prc16.port, "/api/pricing", auth)).json;
+  check("pricing GET tanpa user = PROVIDER_PRICING persis",
+    mergedDefaults16, pricingJs.PROVIDER_PRICING);
+  const patchModal16 = await rawReqBody(prc16.port, "/api/pricing",
+    auth, "PATCH", mergedDefaults16);
+  check("pricing PATCH bentuk PricingModal penuh 200 user=defaults",
+    [patchModal16.status, patchModal16.json, pricingCount16(),
+     pricingInvalidations.length],
+    [200, pricingJs.PROVIDER_PRICING, 2, notify16 + 3]);
+  // 400 tiap cabang + urutan entri + body rusak 500.
+  for (const [label, body, status, msg] of [
+    ["null", "null", 400, "Invalid pricing data format"],
+    ["skalar", '"teks"', 400, "Invalid pricing data format"],
+    ["provider null", { p: null }, 400, "Invalid pricing for provider: p"],
+    ["model skalar", { p: { m: 5 } }, 400, "Invalid pricing for model: p/m"],
+    ["field asing", { p: { m: { salah: 1 } } }, 400,
+      "Invalid pricing field: salah for p/m"],
+    ["nilai string", { p: { m: { input: "1" } } }, 400,
+      "Invalid pricing value for input in p/m: must be non-negative number"],
+    ["nilai negatif", { p: { m: { input: -1 } } }, 400,
+      "Invalid pricing value for input in p/m: must be non-negative number"],
+    ["urutan integer provider", '{"b":null,"2":null}', 400,
+      "Invalid pricing for provider: 2"],
+    ["body rusak", "{rusak", 500, "Failed to update pricing"],
+  ]) {
+    const r = await rawReqBody(prc16.port, "/api/pricing", auth, "PATCH", body);
+    check(`pricing PATCH ${label} ${status}`,
+      [r.status, r.json, pricingInvalidations.length],
+      [status, { error: msg }, notify16 + 3]);
+  }
+  // Fallback PATCH: DB utuh, nol notify.
+  const fbPatch16 = fallbackHits;
+  const dbBeforeFb16 = JSON.stringify(refUser16());
+  check("pricing PATCH proto/array/infinity/huge fallback DB utuh",
+    [(await rawReqBody(prc16.port, "/api/pricing", auth, "PATCH",
+       '{"__proto__":{"m":{"input":1}}}')).json.fallback,
+     (await rawReqBody(prc16.port, "/api/pricing", auth, "PATCH",
+       [{ m: { input: 1 } }])).json.fallback,
+     (await rawReqBody(prc16.port, "/api/pricing", auth, "PATCH",
+       '{"p":{"m":{"input":1e999}}}')).json.fallback,
+     (await rawReqBody(prc16.port, "/api/pricing", auth, "PATCH",
+       '{"p":{"m":{"input":9007199254740993}}}')).json.fallback,
+     JSON.stringify(refUser16()) === dbBeforeFb16,
+     pricingInvalidations.length, fallbackHits],
+    [true, true, true, true, true, notify16 + 3, fbPatch16 + 4]);
+  // DELETE cabang JS: model, provider, model-saja reset semua.
+  setPricing16("prov-a", '{"m1":{"input":1},"m2":{"input":2}}');
+  setPricing16("prov b", '{"m":{"input":3}}');
+  const delModel16 = await rawReqBody(prc16.port,
+    "/api/pricing?provider=prov-a&model=m1", auth, "DELETE", "body-diabaikan");
+  check("pricing DELETE model respons merged ref + sisa DB + notify",
+    [delModel16.status, delModel16.json, pricingRow16("prov-a"),
+     pricingInvalidations.length],
+    [200, refMerged16(), '{"m2":{"input":2}}', notify16 + 4]);
+  const delProv16 = await rawReqBody(prc16.port,
+    "/api/pricing?provider=prov+b", auth, "DELETE", "");
+  check("pricing DELETE provider plus=spasi",
+    [delProv16.status, pricingRow16("prov b"), delProv16.json],
+    [200, undefined, refMerged16()]);
+  const delDup16 = await rawReqBody(prc16.port,
+    "/api/pricing?provider=prov-a&provider=gh&model=m2&model=lain",
+    auth, "DELETE", "");
+  check("pricing DELETE query duplikat nilai pertama + baris kosong hilang",
+    [delDup16.status, pricingRow16("prov-a"), !!pricingRow16("gh")],
+    [200, undefined, true]);
+  const delModelSaja16 = await rawReqBody(prc16.port,
+    "/api/pricing?model=m2", auth, "DELETE", "");
+  check("pricing DELETE model saja reset SEMUA persis JS",
+    [delModelSaja16.status, pricingCount16(), delModelSaja16.json],
+    [200, 0, pricingJs.PROVIDER_PRICING]);
+  const delKosong16 = await rawReqBody(prc16.port, "/api/pricing",
+    auth, "DELETE", "");
+  check("pricing DELETE kosong tetap notify + merged defaults",
+    [delKosong16.status, delKosong16.json, pricingInvalidations.length],
+    [200, pricingJs.PROVIDER_PRICING, notify16 + 8]);
+  // CSRF mendahului auth.
+  check("pricing CSRF cross-site + origin beda 403 tanpa notify",
+    [(await rawReqBody(prc16.port, "/api/pricing",
+       { "sec-fetch-site": "cross-site" }, "PATCH", {})).status,
+     (await rawReqBody(prc16.port, "/api/pricing",
+       { ...auth, origin: "http://evil.example", host: "127.0.0.1" },
+       "DELETE", "")).status,
+     pricingInvalidations.length],
+    [403, 403, notify16 + 8]);
+  // Konkurensi PATCH provider beda: dua 200, dua notify.
+  const race16 = await Promise.all([
+    rawReqBody(prc16.port, "/api/pricing", auth, "PATCH",
+      { "race-a": { m: { input: 1 } } }),
+    rawReqBody(prc16.port, "/api/pricing", auth, "PATCH",
+      { "race-b": { m: { input: 2 } } })]);
+  check("pricing PATCH konkuren dua 200 + dua notify + DB lengkap",
+    [race16.map((r) => r.status), pricingInvalidations.length,
+     !!pricingRow16("race-a"), !!pricingRow16("race-b")],
+    [[200, 200], notify16 + 10, true, true]);
+  // Notify gagal: mutasi commit, respons tetap 200.
+  invalidateFail = true;
+  const notifyFail16 = await rawReqBody(prc16.port, "/api/pricing",
+    auth, "PATCH", { "race-a": { m: { input: 5 } } });
+  invalidateFail = false;
+  check("pricing notify gagal respons tetap 200 DB commit",
+    [notifyFail16.status, pricingRow16("race-a")],
+    [200, '{"m":{"input":5}}']);
+  // Fallback method/subpath/varian/header.
+  const fb16 = [];
+  const expectFb16 = async (p, headers = auth, method = "GET", body) => {
+    const r = body === undefined
+      ? await rawReq(prc16.port, p, headers, method)
+      : await rawReqBody(prc16.port, p, headers, method, body);
+    fb16.push(r.json?.fallback === true);
+  };
+  await expectFb16("/api/pricing", auth, "POST", {});
+  await expectFb16("/api/pricing", auth, "PUT", {});
+  const hitsHead16 = fallbackHits;
+  await rawReq(prc16.port, "/api/pricing", auth, "HEAD");
+  fb16.push(fallbackHits === hitsHead16 + 1);
+  await expectFb16("/api/pricing/defaults");
+  await expectFb16("/API/PRICING");
+  await expectFb16("/api/pricing/");
+  await expectFb16("/api/pricing", { ...auth, "x-9r-cli-token": [CLI_TOKEN, CLI_TOKEN] });
+  await expectFb16("/api/pricing", { ...auth, "x-aneh": "\xe9" });
+  check("pricing fallback method/subpath/varian/header",
+    fb16, Array(8).fill(true));
+  const hitsTrav16 = fallbackHits;
+  const trav16 = await rawReq(prc16.port, "/api/pricing/..%5Csettings", auth);
+  check("pricing traversal backslash 404 tanpa fallback",
+    [trav16.status, fallbackHits], [404, hitsTrav16]);
+  // Baris aneh: GET/PATCH/DELETE-provider fallback, DB utuh;
+  // DELETE semua tetap Rust (clear + defaults).
+  setPricing16("__proto__", '{"m":{"input":1}}');
+  const fbWeird16 = fallbackHits;
+  const notifyWeird16 = pricingInvalidations.length;
+  check("pricing baris proto GET/PATCH/DELETE-provider fallback DB utuh",
+    [(await rawReq(prc16.port, "/api/pricing", auth)).json.fallback,
+     (await rawReqBody(prc16.port, "/api/pricing", auth, "PATCH",
+       { p: { m: { input: 1 } } })).json.fallback,
+     (await rawReqBody(prc16.port, "/api/pricing?provider=race-a",
+       auth, "DELETE", "")).json.fallback,
+     !!pricingRow16("__proto__"), !!pricingRow16("race-a"),
+     pricingInvalidations.length, fallbackHits],
+    [true, true, true, true, true, notifyWeird16, fbWeird16 + 3]);
+  const delAllWeird16 = await rawReqBody(prc16.port, "/api/pricing",
+    auth, "DELETE", "");
+  check("pricing DELETE semua sesudah baris aneh Rust + defaults",
+    [delAllWeird16.status, pricingCount16(), delAllWeird16.json],
+    [200, 0, pricingJs.PROVIDER_PRICING]);
+  // BLOB value fallback GET.
+  db.prepare("INSERT INTO kv VALUES ('pricing', 'blob', ?)").run(new Uint8Array([0, 255]));
+  check("pricing BLOB GET fallback",
+    (await rawReq(prc16.port, "/api/pricing", auth)).json.fallback, true);
+  db.exec("DELETE FROM kv WHERE scope = 'pricing' AND key = 'blob'");
+  // Trigger kv: mutasi fallback, GET tetap Rust.
+  db.exec("CREATE TRIGGER trg_kv16 AFTER INSERT ON kv BEGIN SELECT 1; END");
+  check("pricing trigger mutasi fallback GET Rust",
+    [(await rawReqBody(prc16.port, "/api/pricing", auth, "PATCH",
+       { p: { m: { input: 1 } } })).json.fallback,
+     (await rawReq(prc16.port, "/api/pricing", auth)).status,
+     pricingRow16("p")],
+    [true, 200, undefined]);
+  db.exec("DROP TRIGGER trg_kv16");
+  // requireLogin=false lokal murni.
+  setSettings({ requireLogin: false });
+  check("pricing requireLogin=false lokal anon GET 200",
+    (await rawReq(prc16.port, "/api/pricing")).status, 200);
+  setSettings({ password: "$2a$hash" });
+  // Tabel kv hilang fallback, pulih Rust lagi.
+  db.exec("ALTER TABLE kv RENAME TO kvBak16");
+  check("pricing tabel kv hilang GET/PATCH fallback",
+    [(await rawReq(prc16.port, "/api/pricing", auth)).json.fallback,
+     (await rawReqBody(prc16.port, "/api/pricing", auth, "PATCH",
+       { p: { m: { input: 1 } } })).json.fallback],
+    [true, true]);
+  db.exec("ALTER TABLE kvBak16 RENAME TO kv");
+  check("pricing sesudah tabel pulih Rust lagi + fallback terhitung",
+    [(await rawReq(prc16.port, "/api/pricing", auth)).status,
+     fallbackHits > hits16],
+    [200, true]);
+} finally { prc16.child.kill(); }
+// Mode publik: 404 tanpa fallback; tanpa tanda auth normal.
+const pub16 = await startSidecar({
+  YUR_API_RUST: "1", YUR_API_RUST_WRITE: "1", YUR_PUBLIC_MODE: "1",
+  DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+  YUR_INTERNAL_INVALIDATE_TOKEN: INVALIDATE_TOKEN,
+});
+try {
+  const pubHits16 = fallbackHits;
+  check("pricing mode publik 404 GET/PATCH/DELETE tanpa fallback",
+    [(await rawReq(pub16.port, "/api/pricing",
+       { ...auth, "x-yur-public": "1" })).status,
+     (await rawReqBody(pub16.port, "/api/pricing",
+       { ...auth, "x-yur-public": "1" }, "PATCH", {})).status,
+     (await rawReqBody(pub16.port, "/api/pricing",
+       { ...auth, "x-yur-public": "1" }, "DELETE", "")).status,
+     fallbackHits],
+    [404, 404, 404, pubHits16]);
+  check("pricing mode publik tanpa tanda tetap Rust",
+    (await rawReq(pub16.port, "/api/pricing", auth)).status, 200);
+} finally { pub16.child.kill(); }
+// Flag tulis mati: GET Rust, mutasi fallback.
+const read16 = await startSidecar({
+  YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+});
+try {
+  check("pricing flag tulis mati GET Rust mutasi fallback",
+    [(await rawReq(read16.port, "/api/pricing", auth)).status,
+     (await rawReqBody(read16.port, "/api/pricing", auth, "PATCH",
+       { p: { m: { input: 1 } } })).json.fallback,
+     (await rawReqBody(read16.port, "/api/pricing", auth, "DELETE", ""))
+       .json.fallback,
+     pricingRow16("p")],
+    [200, true, true, undefined]);
+} finally { read16.child.kill(); }
+// Token absen: GET Rust, mutasi fallback (cache Node aman).
+const noToken16 = await startSidecar({
+  YUR_API_RUST: "1", YUR_API_RUST_WRITE: "1", DATA_DIR: dataDir,
+  YUR_VERSION: "1.13.4",
+});
+try {
+  check("pricing token absen GET Rust mutasi fallback DB utuh",
+    [(await rawReq(noToken16.port, "/api/pricing", auth)).status,
+     (await rawReqBody(noToken16.port, "/api/pricing", auth, "PATCH",
+       { p: { m: { input: 1 } } })).json.fallback,
+     (await rawReqBody(noToken16.port, "/api/pricing", auth, "DELETE", ""))
+       .json.fallback,
+     pricingRow16("p")],
+    [200, true, true, undefined]);
+} finally { noToken16.child.kill(); }
+// Flag API mati: semua fallback.
+const off16 = await startSidecar({ DATA_DIR: dataDir, YUR_VERSION: "1.13.4" });
+try {
+  check("pricing flag API mati fallback semua",
+    [(await rawReq(off16.port, "/api/pricing", auth)).json.fallback,
+     (await rawReqBody(off16.port, "/api/pricing", auth, "PATCH", {}))
+       .json.fallback,
+     (await rawReqBody(off16.port, "/api/pricing", auth, "DELETE", ""))
+       .json.fallback],
+    [true, true, true]);
+} finally { off16.child.kill(); }
+
 
 mock.close();
 db.close();

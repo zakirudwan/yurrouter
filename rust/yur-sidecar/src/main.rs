@@ -21,6 +21,7 @@ mod models_mut;
 mod models_read;
 mod nodes_pools_mut;
 mod pricing;
+mod pricing_mut;
 mod providers_mut;
 mod settings_mut;
 mod templates_mut;
@@ -202,6 +203,10 @@ async fn main() {
         // Batch API #10: models pricing-summary POST
         // read-only aman (flag API saja, bukan flag tulis).
         .route("/api/models/pricing-summary", any(api_route))
+        // Batch API #16: pricing GET/PATCH/DELETE (GET
+        // flag API segar DB, mutasi flag tulis + notify
+        // invalidasi cache Node).
+        .route("/api/pricing", any(api_route))
         // Batch API #15: key-templates (GET flag API,
         // mutasi flag tulis, tanpa invalidasi).
         .route("/api/key-templates", any(api_route))
@@ -302,6 +307,7 @@ const API_BATCH_PATHS: &[&str] = &[
     "/api/models/availability",
     "/api/models/pricing-summary",
     "/api/key-templates",
+    "/api/pricing",
 ];
 
 /// Path batch persis, atau varian kapital/trailing-slash yang di
@@ -331,6 +337,9 @@ fn is_api_batch_path(decoded: &str) -> bool {
         || lower.starts_with("/api/provider-nodes/")
         || lower.starts_with("/api/proxy-pools/")
         || lower.starts_with("/api/key-templates/")
+        // Subpath pricing (defaults dsb): Next yang
+        // memutuskan, bukan sidecar.
+        || lower.starts_with("/api/pricing/")
 }
 
 /// /api/keys/<satu segmen> (PUT/DELETE batch #11 +
@@ -732,6 +741,7 @@ const API_BATCH2_PATHS: &[&str] = &[
     "/api/models/custom",
     "/api/models/availability",
     "/api/key-templates",
+    "/api/pricing",
 ];
 
 /// isLoopbackHostname dashboardGuard (Host/Origin/socket).
@@ -1108,6 +1118,18 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
                     _ => Batch2::Fallback,
                 }
             }
+            "/api/pricing" => {
+                // Batch #16 GET merged segar DB (cache Node
+                // 5 detik tidak ditiru, spec); SQL identik
+                // getAll JS untuk urutan provider.
+                match db.kv_scope_rows_js_order(pricing::PRICING_SCOPE) {
+                    Ok(Some(rows)) => match pricing_mut::merged_response(&rows) {
+                        Some(v) => Batch2::Allow(v, false),
+                        None => Batch2::Fallback,
+                    },
+                    _ => Batch2::Fallback,
+                }
+            }
             "/api/key-templates" => match db.list_key_template_rows() {
                 Ok(Some(rows)) => match templates_mut::templates_response(&rows) {
                     Some(v) => Batch2::Allow(v, false),
@@ -1174,6 +1196,7 @@ enum Notify {
     Node(nodes_pools_mut::Invalidation),
     Key(keys_mut::Invalidation),
     Connection(providers_mut::Invalidation),
+    Pricing(pricing_mut::Invalidation),
 }
 
 impl Notify {
@@ -1184,6 +1207,7 @@ impl Notify {
             Notify::Node(_) => "/api/yur/internal/provider-node-invalidate",
             Notify::Key(_) => "/api/yur/internal/api-key-invalidate",
             Notify::Connection(_) => "/api/yur/internal/connection-invalidate",
+            Notify::Pricing(_) => "/api/yur/internal/pricing-invalidate",
         }
     }
     fn label(&self) -> &'static str {
@@ -1193,6 +1217,7 @@ impl Notify {
             Notify::Node(_) => "provider-node",
             Notify::Key(_) => "api-key",
             Notify::Connection(_) => "connection",
+            Notify::Pricing(_) => "pricing",
         }
     }
     fn payload(&self, event_id: &str) -> serde_json::Value {
@@ -1202,6 +1227,7 @@ impl Notify {
             Notify::Node(inv) => inv.payload(event_id),
             Notify::Key(inv) => inv.payload(event_id),
             Notify::Connection(inv) => inv.payload(event_id),
+            Notify::Pricing(inv) => inv.payload(event_id),
         }
     }
 }
@@ -3290,6 +3316,174 @@ async fn templates_mutation(
     finish_mutation(state, peer, parts, bytes, outcome).await
 }
 
+/// Batch API Rust #16: PATCH/DELETE /api/pricing di
+/// belakang YUR_API_RUST_WRITE=1 + token invalidasi +
+/// upstream loopback (docs/rust-pricing-spec.md). Urutan
+/// guard sama persis batch sebelumnya (CSRF -> mode
+/// publik -> auth). Notify pricing-invalidate sesudah
+/// COMMIT membersihkan cache getPricing Node 5 detik
+/// persis invalidate() JS; tanpa kanal itu Node yang
+/// menulis, bukan Rust diam-diam. Budget-per-key tidak
+/// disentuh.
+type PricingDecideFn = Box<
+    dyn FnOnce(&[yur_db::pricing_writer::PricingRow]) -> yur_db::pricing_writer::PricingDecision
+        + Send,
+>;
+
+#[derive(Clone, Copy)]
+enum PricingKind {
+    Patch,
+    Delete,
+}
+
+impl PricingKind {
+    fn fail_message(&self) -> &'static str {
+        match self {
+            PricingKind::Patch => "Failed to update pricing",
+            PricingKind::Delete => "Failed to reset pricing",
+        }
+    }
+}
+
+async fn pricing_mutation(
+    state: AppState,
+    peer: SocketAddr,
+    req: Request,
+    kind: PricingKind,
+) -> Response {
+    if !state.api_rust
+        || !state.api_rust_write
+        || state.invalidate_token.is_none()
+        || !upstream_is_loopback_http(&state.upstream)
+    {
+        return proxy(State(state), ConnectInfo(peer), req).await;
+    }
+    let headers = req.headers().clone();
+    // Header ganda guard/auth atau nilai non-UTF8:
+    // semantik gabung/latin1 Node tidak dicerminkan.
+    let headers_ok = headers.values().all(|v| v.to_str().is_ok())
+        && [
+            "sec-fetch-site",
+            "origin",
+            "host",
+            "cookie",
+            "x-9r-cli-token",
+            "x-yur-public",
+        ]
+        .iter()
+        .all(|name| headers.get_all(*name).iter().count() <= 1);
+    if !headers_ok {
+        return proxy(State(state), ConnectInfo(peer), req).await;
+    }
+    let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+    if let Some(msg) =
+        combos_mut::csrf_error(header("sec-fetch-site"), header("origin"), header("host"))
+    {
+        return batch2_deny(StatusCode::FORBIDDEN, msg);
+    }
+    if state.public_mode && header("x-yur-public") == Some("1") {
+        return batch2_deny(StatusCode::NOT_FOUND, "Not found");
+    }
+    let declared_len = header("content-length").and_then(|v| v.trim().parse::<u64>().ok());
+    if declared_len.is_some_and(|len| len > MUTATION_BODY_CAP as u64) {
+        return proxy(State(state), ConnectInfo(peer), req).await;
+    }
+    let local = is_local_request(peer, &headers);
+    let cookie = header("cookie").map(str::to_string);
+    let cli_token = header("x-9r-cli-token")
+        .filter(|v| !v.is_empty())
+        .map(str::to_string);
+    let query = req.uri().query().map(str::to_string);
+    let (parts, body) = req.into_parts();
+    let bytes = match axum::body::to_bytes(body, MUTATION_BODY_CAP + 1).await {
+        Ok(bytes) if bytes.len() <= MUTATION_BODY_CAP => bytes,
+        _ => return batch2_deny(StatusCode::PAYLOAD_TOO_LARGE, "Payload too large"),
+    };
+    let db_path = state.db_path.clone();
+    let data_dir = state.data_dir.clone();
+    let headroom_url = state.headroom_url.clone();
+    let bytes_for_task = bytes.clone();
+    let outcome = tokio::task::spawn_blocking(move || -> MutOutcome {
+        let Ok(db) = yur_db::YurDb::open_readonly(&db_path) else {
+            return MutOutcome::Fallback;
+        };
+        let Ok(raw) = db.settings_raw() else {
+            return MutOutcome::Fallback;
+        };
+        if !raw.is_object() {
+            return MutOutcome::Fallback;
+        }
+        let merged = api::merge_settings(&raw, &headroom_url);
+        match guard_allows(
+            &db,
+            &merged,
+            cli_token.as_deref(),
+            cookie.as_deref(),
+            local,
+            data_dir.as_deref(),
+        ) {
+            Guard::Allow => {}
+            Guard::Deny => return MutOutcome::Deny(StatusCode::UNAUTHORIZED, "Unauthorized"),
+            Guard::Fallback => return MutOutcome::Fallback,
+        }
+        drop(db);
+        // PATCH: validasi route mendahului tulis persis JS.
+        // DELETE: body diabaikan, query provider/model
+        // nilai pertama menang persis URLSearchParams.
+        let decide: PricingDecideFn = match kind {
+            PricingKind::Patch => match pricing_mut::patch_shape(&bytes_for_task) {
+                pricing_mut::PatchOutcome::Fields(fields) => {
+                    Box::new(move |rows| pricing_mut::decide_patch(rows, &fields))
+                }
+                pricing_mut::PatchOutcome::Malformed => {
+                    return MutOutcome::Done(
+                        500,
+                        serde_json::json!({ "error": kind.fail_message() }),
+                        None,
+                        false,
+                    )
+                }
+                pricing_mut::PatchOutcome::BadRequest(msg) => {
+                    return MutOutcome::Done(400, serde_json::json!({ "error": msg }), None, false)
+                }
+                pricing_mut::PatchOutcome::Fallback => return MutOutcome::Fallback,
+            },
+            PricingKind::Delete => {
+                let provider = query_param(query.as_deref(), "provider");
+                let model = query_param(query.as_deref(), "model");
+                Box::new(move |rows| {
+                    pricing_mut::decide_delete(rows, provider.as_deref(), model.as_deref())
+                })
+            }
+        };
+        let Some(mut writer) = yur_db::pricing_writer::PricingWriter::open(&db_path) else {
+            return MutOutcome::Fallback;
+        };
+        match writer.mutate(decide) {
+            yur_db::pricing_writer::PricingWriteOutcome::Done(status, body, notify) => {
+                MutOutcome::Done(
+                    status,
+                    body,
+                    notify.then_some(Notify::Pricing(pricing_mut::Invalidation)),
+                    false,
+                )
+            }
+            yur_db::pricing_writer::PricingWriteOutcome::Fallback => MutOutcome::Fallback,
+            // Commit ambigu: tanpa fallback/notify (PATCH/
+            // DELETE idempoten, retry aman — spec).
+            yur_db::pricing_writer::PricingWriteOutcome::Ambiguous => MutOutcome::Done(
+                500,
+                serde_json::json!({ "error": kind.fail_message() }),
+                None,
+                false,
+            ),
+        }
+    })
+    .await
+    .unwrap_or(MutOutcome::Fallback);
+    finish_mutation(state, peer, parts, bytes, outcome).await
+}
+
 /// /api/key-templates/:name — GET batch #15 read-only
 /// (flag API), PUT/DELETE mutasi (flag tulis); method
 /// lain tetap Node. Nama ber-`%` = double-decode JS
@@ -3375,6 +3569,12 @@ async fn api_route(
     if path == "/api/key-templates" && method == axum::http::Method::POST {
         return templates_mutation(state, peer, req, TemplateKind::Create).await;
     }
+    if path == "/api/pricing" && method == axum::http::Method::PATCH {
+        return pricing_mutation(state, peer, req, PricingKind::Patch).await;
+    }
+    if path == "/api/pricing" && method == axum::http::Method::DELETE {
+        return pricing_mutation(state, peer, req, PricingKind::Delete).await;
+    }
     if path == "/api/models/pricing-summary" {
         // POST saja yang di-port; method lain (GET/HEAD/dst)
         // tetap Node, jangan jatuh ke handler batch #1.
@@ -3388,6 +3588,19 @@ async fn api_route(
             || (path == "/api/health" && method == axum::http::Method::OPTIONS))
     {
         return proxy(State(state), ConnectInfo(peer), req).await;
+    }
+    // Batch #15/#16 GET: header ganda/non-UTF8 fallback
+    // SEBELUM mode publik (Node menggabung header ganda,
+    // x-yur-public ganda bukan "1" di guard JS).
+    if path == "/api/key-templates" || path == "/api/pricing" {
+        let headers = req.headers();
+        let headers_ok = headers.values().all(|v| v.to_str().is_ok())
+            && ["cookie", "x-9r-cli-token", "x-yur-public", "host", "origin"]
+                .iter()
+                .all(|name| headers.get_all(*name).iter().count() <= 1);
+        if !headers_ok {
+            return proxy(State(state), ConnectInfo(peer), req).await;
+        }
     }
     // Mode publik (dashboardGuard PUBLIC_MODE_PATHS): jalur publik
     // hanya health+version; batch lain 404, termasuk batch #1
@@ -3430,18 +3643,6 @@ async fn api_route(
         };
     }
     if API_BATCH2_PATHS.contains(&path.as_str()) {
-        // Batch #15 GET list: header ganda/non-UTF8
-        // fallback (pola batch #14), bukan tebak gabungan.
-        if path == "/api/key-templates" {
-            let headers = req.headers();
-            let headers_ok = headers.values().all(|v| v.to_str().is_ok())
-                && ["cookie", "x-9r-cli-token", "x-yur-public", "host", "origin"]
-                    .iter()
-                    .all(|name| headers.get_all(*name).iter().count() <= 1);
-            if !headers_ok {
-                return proxy(State(state), ConnectInfo(peer), req).await;
-            }
-        }
         return api_batch2(state, peer, req).await;
     }
     // require-login + auth/status butuh DB read-only.
@@ -3523,6 +3724,12 @@ mod tests {
         assert!(is_proxy_path("/api/key-templates/alpha/"));
         assert!(is_proxy_path("/api/key-templates/alpha/extra"));
         assert!(!is_proxy_path(r"/api/key-templates/..\settings"));
+        // Batch #16: /api/pricing + subpath fallback Node.
+        assert!(is_proxy_path("/api/pricing"));
+        assert!(is_proxy_path("/API/PRICING"));
+        assert!(is_proxy_path("/api/pricing/"));
+        assert!(is_proxy_path("/api/pricing/defaults"));
+        assert!(!is_proxy_path(r"/api/pricing/..\settings"));
         // Batch #13: /api/provider-nodes/:id + proxy-pools/:id sama.
         assert!(is_proxy_path("/api/provider-nodes/abc"));
         assert!(is_proxy_path("/API/PROVIDER-NODES/abc"));
@@ -3570,6 +3777,7 @@ mod tests {
         assert!(!is_proxy_path("/api/yur/internal/provider-node-invalidate"));
         assert!(!is_proxy_path("/api/yur/internal/api-key-invalidate"));
         assert!(!is_proxy_path("/api/yur/internal/connection-invalidate"));
+        assert!(!is_proxy_path("/api/yur/internal/pricing-invalidate"));
     }
 
     #[test]

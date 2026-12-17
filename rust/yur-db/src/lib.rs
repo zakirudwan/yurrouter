@@ -37,6 +37,7 @@ pub mod conn_crypto;
 pub mod keys_writer;
 pub mod models_kv_writer;
 pub mod nodes_pools_writer;
+pub mod pricing_writer;
 pub mod providers_writer;
 pub mod settings_writer;
 pub mod templates_writer;
@@ -421,6 +422,34 @@ impl YurDb {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })?;
         Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// Semua baris kv satu scope SQL identik kvStore.getAll
+    /// JS tanpa ORDER BY (batch API #16 pricing: urutan
+    /// provider respons mengikuti query plan yang sama —
+    /// idx_kv_scope = urutan sisip, tanpa indeks = urutan
+    /// key autoindex PK). Key/value bukan TEXT = Ok(None)
+    /// -> fallback Node; Err = DB/skema gagal -> fallback.
+    pub fn kv_scope_rows_js_order(&self, scope: &str) -> Result<Option<Vec<(String, String)>>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT key, value FROM kv WHERE scope = ?1")?;
+        let rows = stmt.query_map([scope], |row| {
+            Ok((
+                row.get::<_, rusqlite::types::Value>(0)?,
+                row.get::<_, rusqlite::types::Value>(1)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            match row? {
+                (rusqlite::types::Value::Text(key), rusqlite::types::Value::Text(value)) => {
+                    out.push((key, value))
+                }
+                _ => return Ok(None),
+            }
+        }
+        Ok(Some(out))
     }
 
     /// State sesi dari kv `yur` — cermin `sessionState()` JS:

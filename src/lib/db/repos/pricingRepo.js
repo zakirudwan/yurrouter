@@ -11,6 +11,15 @@ function invalidate() {
   cache = { value: null, expiresAt: 0 };
 }
 
+// Kanal invalidasi Rust→Node (docs/rust-pricing-spec.md):
+// PATCH/DELETE pricing di sidecar Rust commit ke DB lalu
+// memanggil ini lewat route internal ber-token, persis
+// invalidate() mutasi JS di bawah. Tanpa audit (pricing
+// memang tanpa audit).
+export function invalidatePricingCache() {
+  invalidate();
+}
+
 async function getUserPricing() {
   return await pricingKv.getAll();
 }

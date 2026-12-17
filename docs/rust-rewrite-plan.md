@@ -922,3 +922,45 @@ penulis DB, single binary final, tes HP, aktivasi
 produksi (pale-tide/hermes-orkut tidak disentuh),
 push/CI. Sisa 206 route-method asli belum tersentuh.
 Kuota 15+15 tidak terpenuhi (satu agent).
+
+## Batch API #16 (pricing GET/PATCH/DELETE), 18 Des 2026
+Spec docs/rust-pricing-spec.md, di atas batch #15
+key-templates (7f40c646, golden 1000/1000; 206
+route-method asli sisa). Seluruh keluarga pricing (3
+route-method): GET merged PROVIDER_PRICING + user flag
+YUR_API_RUST segar DB (cache Node 5 detik tidak ditiru,
+deviasi terarah aman dinyatakan di spec: lebih segar,
+tidak pernah lebih basi dari commit), PATCH/DELETE flag
+tulis + token invalidasi + upstream loopback, guard
+CSRF -> publik -> auth persis dashboardGuard. Kanal
+invalidasi baru pricing-invalidate (payload v1
+pricing.updated kunci persis, dedupe, guard pengecualian
+sempit, route internal impor invalidatePricingCache dari
+pricingRepo file yang sama) membersihkan cache
+getPricing Node sesudah COMMIT persis invalidate() JS,
+termasuk PATCH {} / DELETE kosong; tanpa token mutasi
+fallback Node sebelum tulis. PATCH respons user saja,
+DELETE respons merged, model-saja tanpa provider reset
+SEMUA persis JS, ganti model utuh bukan merge field,
+validasi 400 urutan Object.entries + body rusak 500,
+Infinity/huge/[1e-6,1e-5) fallback, -0 normalisasi.
+Bug JS lewat fallback, tidak dikodifikasi: provider/model
+__proto__/warisan (hilang/pollusi prototype), null/rusak
+di provider default (Object.entries(null) throw 500,
+golden menangkapnya dari referensi), array entri indeks.
+Writer WAL kv kolom persis + nol trigger + UNIQUE
+(scope,key), baca SQL identik getAll JS (urutan provider
+query plan sama), respons dari baca-ulang dalam transaksi
+(tidak tercerminkan = rollback fallback). Golden lawan
+JS hidup 1043/1043 (1000+43), sidecar unit 89/89,
+yur-db 38+5, unit invalidasi JS 5/5 (semua kanal 41/41),
+fmt+clippy -D warnings bersih. Belum: PUT providers
+priority/name/apiKey/PSD/proxy + PUT keys access/grup/
+templat/aturan/kuota/reset, models catalog-sync/test +
+GET/PUT /api/models, usage lain 9 route, OAuth/auth
+mutasi, cli-tools/tunnel/headroom/pxpipe, executor/
+translator penuh, switch penulis DB, single binary
+final, tes HP, aktivasi produksi (pale-tide/hermes-orkut
+tidak disentuh), push/CI. Sisa 203 route-method asli
+belum tersentuh. Kuota 15+15 tidak terpenuhi (satu
+agent).
