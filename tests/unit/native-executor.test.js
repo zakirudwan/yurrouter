@@ -181,7 +181,7 @@ describe("executorNative flag + fallback", { timeout: 60000 }, () => {
     expect(got).toEqual(want);
   });
 
-  it.skipIf(!hasExecutorPlan)("error JS dicerminkan sebagai throw, bukan fallback diam", async () => {
+  it.skipIf(!hasExecutorPlan)("error accountId diteruskan dari JS (fallback fail-open batch #2)", async () => {
     const mod = await loadNative();
     expect(() =>
       mod.planExecutorRequest({

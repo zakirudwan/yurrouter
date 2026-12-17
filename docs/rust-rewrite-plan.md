@@ -292,3 +292,53 @@ di luar Default/Antigravity, translator pivot penuh per format,
 refresh OAuth/execute/retry/parseError tetap JS, budget-per-key
 tetap mati, tes HP, aktivasi produksi, push/CI. Kuota 15+15 tidak
 terpenuhi (satu agent).
+
+## Batch executor/translator #2, 18 Des 2026
+Spec docs/rust-executor-batch2-spec.md. Switch hot path
+BaseExecutor.execute ke plan Rust per attempt di belakang
+YUR_NATIVE_EXECUTOR=1 persis (default mati = JS persis; produksi
+tidak berubah sampai flag dinyalakan sengaja). Inti planner pindah
+ke open-sse/executors/nativePlan.js (memecah sirkular
+base->executorNative->index->default/antigravity->base),
+src/lib/yur/executorNative.js jadi adapter provider->executor
+dengan API ekspor sama. Kelayakan = kelas persis
+Default/Antigravity via penanda new.target; subkelas spesialis
+(azure/codebuddy/kimchi/minimax-code/ollama-local/opencode-go/zen/
+xiaomi-*/codex/…) selalu plan JS mereka sendiri. Provider plan =
+executor.provider (agy tetap "antigravity"). Fallback fail-open
+total: flag mati/addon hilang/kelas tak layak/input di luar
+kontrak/addon melempar/envelope error apa pun (termasuk error
+cerminan accountId + sinyal yur-fallback/nondeterministic) ->
+plan JS hidup sekali, error JS yang diteruskan (menggeser
+keputusan batch #1 soal throw cerminan). Kontrak input
+diperketat: lone-surrogate/-0/frozen/getter/non-enumerable/
+symbol/array sparse-atau-ekstra/referensi berulang -> fallback.
+Kredensial diproyeksikan ke field yang dibaca plan (bentuk
+produksi getProviderCredentials membawa undefined + _connection;
+tanpa proyeksi native tidak pernah jalan). _lastSessionId
+Antigravity diisi jalur native. Capabilities hanya dihitung
+untuk clamp volcengine-ark + cap long-decode Antigravity
+(getCapabilitiesForModel ~0,4ms/panggilan). Retry/fallback URL/
+computeRetryDelay/abort/proxyFetch/directFetch/providerOverrides/
+refresh/long-decode/prompt-rejection tetap JS.
+Bukti: vitest native-executor-hotpath 26/26 (paritas execute
+flag mati vs nyala 9 kasus format incl. agy/volcengine-clamp,
+saksi native metode JS melempar, kredensial bentuk produksi,
+runtimeTransport, retry 502/network+forceFreshSocket, fallback
+URL 429 antigravity, abort/override/directFetch, re-execute
+sesudah kredensial berganti, long-decode gemini 2 hop + cap
+antigravity, prompt-rejection retry, fallback subkelas/codex/
+input aneh/frozen/accountId/signature/sesi/addon hilang) +
+native-executor 8/8 + base-executor-retry/gemini-long-decode/
+antigravity-prompt-rejection/antigravity-retry-hook (total
+85/85 di 6 file), cargo yur-executor unit 8/8 + golden 224/224
+(Rust tidak berubah). Bench plan (VM, deepseek): kecil 2 msg
+JS 0,008ms vs native 0,101ms/plan; besar 200 msg JS 0,87ms vs
+native 2,50ms/plan — native MASIH LEBIH LAMBAT (envelope JSON
+napi + jsonSafe), flag opt-in bukan klaim menang; aktivasi
+produksi butuh keputusan bench tersendiri. Belum: translator
+pivot penuh per format, executor spesialis di luar
+Default/Antigravity, refresh OAuth/parseError tetap JS,
+budget-per-key tetap mati, tes HP, aktivasi produksi
+(pale-tide/hermes-orkut tidak disentuh), push/CI. Kuota 15+15
+tidak terpenuhi (satu agent).

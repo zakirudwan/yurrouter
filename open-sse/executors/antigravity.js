@@ -165,6 +165,10 @@ function buildIdeRequestId({ body, request, credentials, model, requestType }) {
 export class AntigravityExecutor extends BaseExecutor {
   constructor() {
     super("antigravity", PROVIDERS.antigravity);
+    // Plan Rust (nativePlan.js) hanya untuk kelas persis ini
+    // (termasuk instance alias agy, provider-nya tetap
+    // "antigravity" seperti this.provider di JS).
+    if (new.target === AntigravityExecutor) this.yurNativePlanKind = "antigravity";
   }
 
   async execute(args) {

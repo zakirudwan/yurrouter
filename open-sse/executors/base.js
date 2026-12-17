@@ -4,6 +4,7 @@ import { proxyAwareFetch } from "../utils/proxyFetch.js";
 import { dbg } from "../utils/debugLog.js";
 import { ANTHROPIC_API_VERSION, OPENAI_COMPAT_BASE, ANTHROPIC_COMPAT_BASE } from "../providers/shared.js";
 import { resolveOpenAICompatibleApiType } from "../services/provider.js";
+import { planRequestForExecutor } from "./nativePlan.js";
 
 /**
  * BaseExecutor - Base class for provider executors
@@ -126,9 +127,15 @@ export class BaseExecutor {
     };
 
     for (let urlIndex = 0; urlIndex < fallbackCount; urlIndex++) {
-      const url = this.buildUrl(model, stream, urlIndex, credentials);
-      const transformedBody = this.transformRequest(model, body, stream, credentials);
-      const headers = this.buildHeaders(credentials, stream, url, model, transformedBody);
+      // Perencanaan per attempt: plan Rust opt-in
+      // (YUR_NATIVE_EXECUTOR=1, kelas persis Default/Antigravity)
+      // atau plan JS hidup buildUrl -> transformRequest ->
+      // buildHeaders; retry/fallback/refresh/proxy tetap di sini.
+      // Lihat nativePlan.js + docs/rust-executor-batch2-spec.md.
+      const plan = planRequestForExecutor(this, { model, stream, urlIndex, credentials, body });
+      const url = plan.url;
+      const transformedBody = plan.body;
+      const headers = plan.headers;
       // User per-provider override wins over registry headers (blocked names filtered at the API)
       if (providerOverrides?.headers) Object.assign(headers, providerOverrides.headers);
 

@@ -95,6 +95,11 @@ const REFRESH_GRANTS = Object.fromEntries(
 export class DefaultExecutor extends BaseExecutor {
   constructor(provider) {
     super(provider, PROVIDERS[provider] || PROVIDERS.openai);
+    // Plan Rust (nativePlan.js) hanya untuk kelas persis ini;
+    // subkelas spesialis (azure/codebuddy/opencode-go/…) mewarisi
+    // constructor ini tapi new.target mereka bukan DefaultExecutor,
+    // jadi mereka tetap plan JS dengan override mereka sendiri.
+    if (new.target === DefaultExecutor) this.yurNativePlanKind = "default";
   }
 
   // Gemini 4 long decode: a gemini-format request asking for more than one hop's output
