@@ -261,3 +261,34 @@ golden lama 6 key/8 token, launcher vitest 8/8, fmt+clippy
 enkripsi/migrasi, LOCAL_ONLY, executor/translator penuh, switch
 penulis DB, single binary final, tes HP, aktivasi produksi,
 push/CI. Kuota 15+15 tidak terpenuhi (satu agent).
+
+## Batch executor/translator #1, 18 Des 2026
+Spec docs/rust-executor-batch1-spec.md. `executor_plan` Rust
+(DefaultExecutor format OpenAI/Claude/Gemini + AntigravityExecutor:
+buildUrl -> transformRequest -> buildHeaders, termasuk hook
+codebuddy/kimi/minimax/muse/cline/kilocode, Nous attribution,
+json_schema fallback, stripUnsupportedParams, injectReasoningContent,
+schema/contents Antigravity) diperluas golden differential lawan JS
+hidup 106 -> 224 kasus (openai 106, claude 35, gemini 14,
+antigravity 69; jumlah dikunci tests/golden.rs; regenerasi
+deterministik, projectId acak dinormalisasi ke entropy tetap).
+Divergensi adversarial difix di Rust mencerminkan JS persis
+(String(number) ECMAScript, spread/trim/Number() JS, error V8,
+auth descriptor aneh, anthropic-compatible, session Antigravity
+UTF-16, dsb); dua bentuk tak tercerminkan (config baseUrl hilang,
+body.model array Antigravity) menjawab sinyal yur-fallback.
+Flag nyata: napi `executorPlan` di yur-native + wrapper
+src/lib/yur/executorNative.js opt-in YUR_NATIVE_EXECUTOR=1 persis,
+default/addon hilang/input tak aman-JSON/provider spesialis selain
+antigravity-agy/functionCall Antigravity tanpa thoughtSignature/
+sesi nondeterministik -> fallback JS hidup; error JS dicerminkan
+sebagai throw. Vitest native-executor 8/8 (paritas 4 format flag
+mati+nyala, spesialis codex fallback, tanpa mutasi jalur native),
+executor unit 8/8 + golden 224/224, yur-native 141/141, fmt+clippy
+-D warnings bersih untuk yur-executor (yur-native belum
+rustfmt-clean lama, tidak diformat massal). Belum: switch hot path
+BaseExecutor.execute (produksi tidak berubah), executor spesialis
+di luar Default/Antigravity, translator pivot penuh per format,
+refresh OAuth/execute/retry/parseError tetap JS, budget-per-key
+tetap mati, tes HP, aktivasi produksi, push/CI. Kuota 15+15 tidak
+terpenuhi (satu agent).

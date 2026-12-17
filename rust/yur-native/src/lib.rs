@@ -797,3 +797,9 @@ pub fn translator_from_open_ai_finish(input: String) -> Option<String> { transla
 pub fn translator_is_adaptive_thinking_unsupported(input: String) -> Option<String> { translator::translator_is_adaptive_thinking_unsupported_json(&input) }
 #[napi]
 pub fn translator_is_valid_claude_signature(input: String) -> Option<String> { translator::translator_is_valid_claude_signature_json(&input) }
+
+// Executor batch #1: executor_plan per format (yur-executor).
+#[napi]
+pub fn executor_plan(input: String) -> Option<String> {
+    yur_executor::executor_plan_json(&input)
+}

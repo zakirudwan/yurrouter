@@ -53,6 +53,7 @@ jobs:
           unit/native-loader.test.js unit/native-r2.test.js unit/native-r3.test.js
           unit/native-r4.test.js unit/native-r5.test.js unit/native-sse.test.js
           unit/native-tokenizer.test.js unit/native-translator.test.js
+          unit/native-executor.test.js
           unit/native-usage.test.js
   rust:
     runs-on: ubuntu-latest

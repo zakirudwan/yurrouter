@@ -22,7 +22,7 @@ pub struct TransformCtx<'a> {
     pub url_index0: &'a str,
 }
 
-pub fn transform_request(ctx: &TransformCtx, body: Value) -> Value {
+pub fn transform_request(ctx: &TransformCtx, body: Value) -> Result<Value, String> {
     let transformed = apply_json_schema_fallback(ctx.provider, apply_nous_attribution(ctx, body));
     let mut transformed = transformed;
     if transformed.is_object() || transformed.is_array() {
@@ -48,15 +48,59 @@ pub fn transform_request(ctx: &TransformCtx, body: Value) -> Value {
 }
 
 fn parse_url(url: &str) -> Option<(String, String, String)> {
-    let (scheme, rest) = url.split_once("://")?;
+    // Subset WHATWG URL yang relevan untuk cek Nous: tab/newline dibuang,
+    // C0/spasi tepi dipangkas, backslash = slash untuk skema spesial,
+    // host lowercase, segmen dot (termasuk %2e) dinormalisasi.
+    let cleaned: String = url
+        .chars()
+        .filter(|c| !matches!(c, '\t' | '\n' | '\r'))
+        .collect();
+    let cleaned = cleaned.trim_matches(|c: char| (c as u32) <= 0x20);
+    let (scheme, rest) = cleaned.split_once("://")?;
+    let scheme = scheme.to_ascii_lowercase();
+    let rest_owned;
+    let rest = if matches!(scheme.as_str(), "https" | "http" | "ws" | "wss" | "ftp") {
+        rest_owned = rest.replace('\\', "/");
+        &rest_owned
+    } else {
+        rest
+    };
     let (authority, path) = match rest.find('/') {
         Some(i) => (&rest[..i], &rest[i..]),
         None => (rest, "/"),
     };
-    let host = authority.rsplit('@').next().unwrap_or(authority);
-    let host = host.split(':').next().unwrap_or(host).to_ascii_lowercase();
-    let pathname = path.split(['?', '#']).next().unwrap_or("/").to_string();
-    Some((format!("{}:", scheme.to_ascii_lowercase()), host, pathname))
+    let hostport = authority.rsplit('@').next().unwrap_or(authority);
+    let host = hostport
+        .split(':')
+        .next()
+        .unwrap_or(hostport)
+        .to_ascii_lowercase();
+    let raw_path = path.split(['?', '#']).next().unwrap_or("/");
+    let mut segments: Vec<&str> = Vec::new();
+    let parts: Vec<&str> = raw_path.split('/').collect();
+    for (idx, seg) in parts.iter().enumerate() {
+        if idx == 0 {
+            continue; // kosong sebelum slash pertama
+        }
+        let lower = seg.to_ascii_lowercase();
+        let last = idx + 1 == parts.len();
+        match lower.as_str() {
+            "." | "%2e" => {
+                if last {
+                    segments.push("");
+                }
+            }
+            ".." | ".%2e" | "%2e." | "%2e%2e" => {
+                segments.pop();
+                if last {
+                    segments.push("");
+                }
+            }
+            _ => segments.push(seg),
+        }
+    }
+    let pathname = format!("/{}", segments.join("/"));
+    Some((format!("{scheme}:"), host, pathname))
 }
 
 fn apply_nous_attribution(ctx: &TransformCtx, body: Value) -> Value {
@@ -85,7 +129,7 @@ fn apply_nous_attribution(ctx: &TransformCtx, body: Value) -> Value {
         let prefix = &fallback[..fallback.find('=').unwrap() + 1];
         tags.retain(|tag| match tag.as_str() {
             None => true,
-            Some(t) => !t.starts_with(prefix) || !t[prefix.len()..].trim().is_empty(),
+            Some(t) => !t.starts_with(prefix) || !js_trim(&t[prefix.len()..]).is_empty(),
         });
         if !tags
             .iter()
@@ -94,9 +138,12 @@ fn apply_nous_attribution(ctx: &TransformCtx, body: Value) -> Value {
             tags.push(Value::String(fallback.to_string()));
         }
     }
+    // [...new Set(tags)]: objek/array dedup per referensi (clone JSON
+    // selalu referensi beda), primitif per nilai (1 dan 1.0 sama).
     let mut seen: Vec<Value> = Vec::new();
     for t in tags {
-        if !seen.contains(&t) {
+        let dup = !matches!(t, Value::Object(_) | Value::Array(_)) && seen.contains(&t);
+        if !dup {
             seen.push(t);
         }
     }
@@ -115,17 +162,22 @@ fn apply_json_schema_fallback(provider: &str, body: Value) -> Value {
         .and_then(|r| get(Some(r), "json_schema"))
         .and_then(|j| get(Some(j), "schema"))
         .cloned();
-    if get(rf.as_ref(), "type").and_then(|t| t.as_str()) != Some("json_schema") || schema.is_none()
+    if get(rf.as_ref(), "type").and_then(|t| t.as_str()) != Some("json_schema")
+        || !is_truthy(schema.as_ref())
     {
         return body;
     }
     let schema = schema.unwrap();
-    let schema_json = serde_json::to_string_pretty(&schema).unwrap_or_default();
+    let schema_json = js_stringify_pretty(&schema);
     let prompt = format!(
         "You must respond with valid JSON that strictly follows this JSON schema:\n```json\n{schema_json}\n```\nRespond ONLY with the JSON object, no other text."
     );
+    // JS: body.messages.map(m => ({ ...m })) — entri non-objek di-spread.
     let mut messages: Vec<Value> = match get(Some(&body), "messages") {
-        Some(Value::Array(a)) => a.clone(),
+        Some(Value::Array(a)) => a
+            .iter()
+            .map(|m| Value::Object(spread_value(Some(m))))
+            .collect(),
         _ => Vec::new(),
     };
     let sys_idx = messages
@@ -157,7 +209,7 @@ fn apply_json_schema_fallback(provider: &str, body: Value) -> Value {
             ]),
         ),
     }
-    let mut out = body.as_object().cloned().unwrap_or_default();
+    let mut out = spread_value(Some(&body));
     set(&mut out, "messages", Value::Array(messages));
     set(
         &mut out,
@@ -408,7 +460,7 @@ pub fn strip_unsupported_params(
                             let existing = m.get(*to).cloned();
                             let replace = match &existing {
                                 None | Some(Value::Null) => true,
-                                Some(Value::String(s)) => s.trim().is_empty(),
+                                Some(Value::String(s)) => js_trim(s).is_empty(),
                                 _ => false,
                             };
                             if replace {
@@ -457,7 +509,7 @@ pub fn inject_reasoning_content(
     model: &str,
     provider_rule: Option<&Value>,
     body: Value,
-) -> Value {
+) -> Result<Value, String> {
     let model_scope: Option<&str> = if starts_with_ci(model, "kimi-") {
         Some("toolCalls")
     } else if contains_ci(model, "deepseek") {
@@ -465,18 +517,21 @@ pub fn inject_reasoning_content(
     } else {
         None
     };
+    // rule ada tapi scope hilang/aneh: JS shouldInject scope !==
+    // "toolCalls" berarti inject semua.
     let scope: Option<String> = if is_truthy(provider_rule) {
-        get_str(provider_rule, "scope").map(|s| s.to_string())
+        Some(get_str(provider_rule, "scope").unwrap_or("all").to_string())
     } else {
         model_scope.map(|s| s.to_string())
     };
     let body = apply_deepseek_v4_pro_alias(provider, model, body);
-    let Some(scope) = scope else { return body };
-    let Some(messages) = get(Some(&body), "messages")
-        .and_then(|m| m.as_array())
-        .cloned()
-    else {
-        return body;
+    let Some(scope) = scope else { return Ok(body) };
+    let messages_value = get(Some(&body), "messages").cloned();
+    if !is_truthy(messages_value.as_ref()) {
+        return Ok(body);
+    }
+    let Some(messages) = messages_value.as_ref().and_then(|m| m.as_array()).cloned() else {
+        return Err("body.messages.map is not a function".to_string());
     };
     let messages: Vec<Value> = messages
         .into_iter()
@@ -490,9 +545,9 @@ pub fn inject_reasoning_content(
             }
         })
         .collect();
-    let mut out = body.as_object().cloned().unwrap_or_default();
+    let mut out = spread_value(Some(&body));
     set(&mut out, "messages", Value::Array(messages));
-    Value::Object(out)
+    Ok(Value::Object(out))
 }
 
 fn should_inject(message: &Value, scope: &str) -> bool {
@@ -519,16 +574,12 @@ fn apply_deepseek_v4_pro_alias(provider: &str, model: &str, body: Value) -> Valu
     if provider != "deepseek" || !is_truthy(Some(&body)) {
         return body;
     }
-    let mut out = body.as_object().cloned().unwrap_or_default();
+    let mut out = spread_value(Some(&body));
     set(&mut out, "model", Value::String("deepseek-v4-pro".into()));
-    let mut extra = get(Some(&body), "extra_body")
-        .and_then(|e| e.as_object())
-        .cloned()
-        .unwrap_or_default();
-    let mut thinking = get(get(Some(&body), "extra_body"), "thinking")
-        .and_then(|t| t.as_object())
-        .cloned()
-        .unwrap_or_default();
+    let extra_value = get(Some(&body), "extra_body").filter(|v| is_truthy(Some(v)));
+    let mut extra = spread_value(extra_value);
+    let thinking_value = get(extra_value, "thinking").filter(|v| is_truthy(Some(v)));
+    let mut thinking = spread_value(thinking_value);
     set(&mut thinking, "type", Value::String(thinking_type.into()));
     set(&mut extra, "thinking", Value::Object(thinking));
     set(&mut out, "extra_body", Value::Object(extra));

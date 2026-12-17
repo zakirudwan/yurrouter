@@ -12,6 +12,7 @@ register("./loader.mjs", import.meta.url);
 const { DefaultExecutor } = await import("../../../open-sse/executors/default.js");
 const { AntigravityExecutor } = await import("../../../open-sse/executors/antigravity.js");
 const { getCapabilitiesForModel } = await import("../../../open-sse/providers/capabilities.js");
+const { PROVIDERS } = await import("../../../open-sse/config/providers.js");
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const UUIDS = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"];
@@ -183,6 +184,142 @@ add("antigravity", "ag-session-from-requestid-conv", { ag: true, model: "gemini-
 add("antigravity", "ag-body-model-wins-and-stream-options-kept-stream", { ag: true, model: "gemini-3-flash", stream: true, credentials: AG_CRED, body: agBody({}, { model: "gemini-3-pro", requestId: AG_REQID, stream_options: { include_usage: true }, customTop: 1 }) });
 add("antigravity", "ag-numeric-session-passthrough", { ag: true, model: "gemini-3-pro", stream: false, credentials: AG_CRED, body: { model: "gemini-3-pro", request: { contents: [{ role: "user", parts: [{ text: "hi" }] }], sessionId: 12345 }, requestId: AG_REQID } });
 
+// ---------- Batch executor #1: adversarial per format ----------
+// Spesialis di dalam DefaultExecutor (strip/injector) + bentuk aneh.
+// Provider github/opencode-go di sini = DefaultExecutor langsung
+// (plan murni); wrapper produksi tetap fallback ke executor spesialisnya.
+add("openai", "github-gpt54-temperature-drop", { provider: "github", model: "gpt-5.4", stream: false, credentials: { apiKey: "sk-gh" }, body: oaBody({ temperature: 0.7, thinking: { type: "enabled" } }) });
+add("openai", "github-claude-haiku-thinking-drop", { provider: "github", model: "claude-haiku-4.5", stream: false, credentials: { apiKey: "sk-gh" }, body: oaBody({ temperature: 0.7, thinking: { type: "enabled" }, reasoning_effort: "high" }) });
+add("openai", "github-claude-opus46-thinking-kept", { provider: "github", model: "claude-opus-4.6", stream: false, credentials: { apiKey: "sk-gh" }, body: oaBody({ temperature: 0.7, thinking: { type: "enabled" }, reasoning_effort: "high" }) });
+add("openai", "github-claude-sonnet46-thinking-kept", { provider: "github", model: "x-claude-sonnet-4.6-y", stream: true, credentials: { accessToken: "at-gh" }, body: oaBody({ thinking: {}, reasoning_effort: "low" }) });
+add("openai", "opencode-go-deepseek-response-format-drop", { provider: "opencode-go", model: "deepseek-v4-flash", stream: false, credentials: { apiKey: "sk-oc" }, body: oaBody({ response_format: { type: "json_object" }, stop: ["x"] }) });
+add("openai", "opencode-go-ember-stop-suffix", { provider: "opencode-go", model: "muse-ember-1.1-free(high)", stream: false, credentials: { apiKey: "sk-oc" }, body: oaBody({ stop: ["x"], response_format: { type: "json_object" } }) });
+add("openai", "opencode-go-ember-stop-near-miss", { provider: "opencode-go", model: "muse-ember-1.1-free()", stream: false, credentials: { apiKey: "sk-oc" }, body: oaBody({ stop: ["x"] }) });
+add("openai", "minimax-reasoning-inject-registry", { provider: "minimax", model: "minimax-m2", stream: false, credentials: { apiKey: "sk-mm" }, body: { messages: [{ role: "assistant", content: "a" }, { role: "assistant", content: "b", reasoning_content: "kept" }, { role: "user", content: "q" }] } });
+add("openai", "body-array-deepseek", { provider: "deepseek", model: "deepseek-chat", stream: false, credentials: { apiKey: "sk-d" }, body: ["x", 1] });
+add("openai", "body-string-deepseek-alias", { provider: "deepseek", model: "deepseek-v4-pro-max", stream: false, credentials: { apiKey: "sk-d" }, body: "abc", normalizeNow: true });
+add("openai", "body-number-and-bool", { provider: "openai", model: "gpt-5", stream: true, credentials: { apiKey: "sk-1" }, body: 42 });
+add("openai", "messages-object-reasoning-throw", { provider: "deepseek", model: "deepseek-chat", stream: false, credentials: { apiKey: "sk-d" }, body: { messages: {} } });
+add("openai", "messages-string-kimi-throw", { provider: "openai", model: "kimi-k2", stream: false, credentials: { apiKey: "sk-1" }, body: { messages: "hi" } });
+add("openai", "deepseek-alias-extra-body-string", { provider: "deepseek", model: "deepseek-v4-pro-max", stream: false, credentials: { apiKey: "sk-d" }, body: { extra_body: "ab", messages: [{ role: "user", content: "q" }] } });
+add("openai", "deepseek-alias-extra-body-array-thinking-string", { provider: "deepseek", model: "deepseek-v4-pro-none", stream: false, credentials: { apiKey: "sk-d" }, body: { extra_body: [9, 8], reasoning_effort: "high", messages: [] } });
+add("openai", "nous-tags-duplicate-objects", { provider: "openai-compatible-nous", model: "hermes", stream: false, credentials: { apiKey: "sk-nous", providerSpecificData: { baseUrl: "https://inference-api.nousresearch.com/v1" } }, body: oaBody({ tags: [{ a: 1 }, { a: 1 }, ["x"], ["x"], "dup", "dup", 1, 1] }) });
+add("openai", "nous-dotsegment-url", { provider: "openai-compatible-nous", model: "hermes", stream: false, credentials: { apiKey: "sk-nous", providerSpecificData: { baseUrl: "https://inference-api.nousresearch.com/v1/../v1" } }, body: oaBody() });
+add("openai", "nous-uppercase-host-port", { provider: "openai-compatible-nous", model: "hermes", stream: false, credentials: { apiKey: "sk-nous", providerSpecificData: { baseUrl: "https://INFERENCE-API.NOUSRESEARCH.COM:443/v1" } }, body: oaBody() });
+add("openai", "nous-tags-null-and-string", { provider: "openai-compatible-nous", model: "hermes", stream: false, credentials: { apiKey: "sk-nous", providerSpecificData: { baseUrl: "https://inference-api.nousresearch.com/v1" } }, body: oaBody({ tags: null }) });
+add("openai", "compat-json-schema-falsy-schema", { provider: "openai-compatible-abc", model: "m1", stream: false, credentials: { apiKey: "sk-x" }, body: { messages: [{ role: "user", content: "q" }], response_format: { type: "json_schema", json_schema: { schema: 0 } } } });
+add("openai", "compat-json-schema-messages-weird", { provider: "openai-compatible-abc", model: "m1", stream: false, credentials: { apiKey: "sk-x" }, body: { messages: [null, "sys", 123, { role: "system", content: 123 }], response_format: { type: "json_schema", json_schema: { schema: { type: "object" } } } } });
+add("openai", "compat-baseurl-number-throw", { provider: "openai-compatible-abc", model: "m1", stream: false, credentials: { apiKey: "sk-x", providerSpecificData: { baseUrl: 123 } }, body: oaBody() });
+add("openai", "compat-baseurl-object-throw", { provider: "openai-compatible-abc", model: "m1", stream: false, credentials: { apiKey: "sk-x", providerSpecificData: { baseUrl: { href: "https://x" } } }, body: oaBody() });
+add("openai", "cloudflare-accountid-dollar-pattern", { provider: "cloudflare-ai", model: "@cf/meta/llama", stream: false, credentials: { apiKey: "sk-cf", providerSpecificData: { accountId: "a$&b$$c" } }, body: oaBody() });
+add("openai", "cloudflare-accountid-number", { provider: "cloudflare-ai", model: "@cf/meta/llama", stream: false, credentials: { apiKey: "sk-cf", providerSpecificData: { accountId: 12345 } }, body: oaBody() });
+add("openai", "credentials-number-token", { provider: "openai", model: "gpt-5", stream: false, credentials: { apiKey: 123, accessToken: 456 }, body: oaBody() });
+add("openai", "credentials-object-array-token", { provider: "openai", model: "gpt-5", stream: false, credentials: { apiKey: ["a", null, "b"] }, body: oaBody() });
+add("openai", "credentials-falsy-apikey-access-wins", { provider: "openai", model: "gpt-5", stream: false, credentials: { apiKey: 0, accessToken: "at-1" }, body: oaBody() });
+add("openai", "credentials-huge-number-token", { provider: "openai", model: "gpt-5", stream: false, credentials: { apiKey: 1e21 }, body: oaBody() });
+add("openai", "credentials-tiny-number-token", { provider: "openai", model: "gpt-5", stream: false, credentials: { apiKey: 1e-7 }, body: oaBody() });
+add("openai", "credentials-1e20-token", { provider: "openai", model: "gpt-5", stream: false, credentials: { apiKey: 1e20 }, body: oaBody() });
+add("openai", "runtime-auth-combined-truthy-nonbool", { provider: "openai", model: "gpt-5", stream: false, credentials: { apiKey: "sk-1", runtimeTransport: { baseUrl: "https://rt.example.com/chat", headers: {}, auth: { combined: 1, header: "x-key", scheme: "raw", anthropicVersion: "yes" } } }, body: oaBody() });
+add("openai", "runtime-auth-split-missing-branch-throw", { provider: "openai", model: "gpt-5", stream: false, credentials: { accessToken: "at-1", runtimeTransport: { baseUrl: "https://rt.example.com/chat", headers: {}, auth: { apiKey: { header: "x-api-key", scheme: "raw" } } } }, body: oaBody() });
+add("openai", "runtime-auth-no-header-field", { provider: "openai", model: "gpt-5", stream: false, credentials: { apiKey: "sk-1", runtimeTransport: { baseUrl: "https://rt.example.com/chat", headers: {}, auth: { combined: true, scheme: "bearer" } } }, body: oaBody() });
+add("openai", "runtime-headers-string-spread", { provider: "openai", model: "gpt-5", stream: false, credentials: { apiKey: "sk-1", runtimeTransport: { baseUrl: "https://rt.example.com/chat", headers: "ab", auth: { combined: true, header: "Authorization", scheme: "bearer" } } }, body: oaBody() });
+add("openai", "runtime-headers-nonstring-values", { provider: "openai", model: "gpt-5", stream: true, credentials: { apiKey: "sk-1", runtimeTransport: { baseUrl: "https://rt.example.com/chat", headers: { "X-N": 123, "X-O": { a: 1 }, "X-A": [1, 2], "X-B": true, "X-Z": null }, auth: { combined: true, header: "Authorization", scheme: "bearer" } } }, body: oaBody() });
+add("openai", "runtime-hooks-object-throw", { provider: "openai", model: "gpt-5", stream: false, credentials: { apiKey: "sk-1", runtimeTransport: { baseUrl: "https://rt.example.com/chat", headers: {}, auth: { combined: true, header: "Authorization", scheme: "bearer", hooks: {} } } }, body: oaBody() });
+add("openai", "model-nonascii-prefix", { provider: "openai", model: "ééééé-kimi", stream: false, credentials: { apiKey: "sk-1" }, body: { messages: [{ role: "assistant", content: "a", tool_calls: [{ id: "1" }] }] } });
+add("openai", "volcengine-clamp-nonnumber", { provider: "volcengine-ark", model: "glm-5", stream: false, credentials: { apiKey: "sk-v" }, body: oaBody({ max_tokens: "999999", max_output_tokens: null, max_completion_tokens: true }) });
+add("openai", "groq-messages-weird", { provider: "groq", model: "llama-3", stream: false, credentials: { apiKey: "sk-g" }, body: { messages: [null, "x", 123, { role: "assistant", reasoning: 1, reasoning_content: "r" }] } });
+add("openai", "cloudflare-flatten-weird", { provider: "cloudflare-ai", model: "@cf/meta/llama", stream: false, credentials: { apiKey: "sk-cf", providerSpecificData: { accountId: "acc123" } }, body: { messages: [null, "x", { role: "user", content: [null, "s", { type: "text", text: 123 }, { type: "text", text: "ok" }] }] } });
+add("openai", "nvidia-rename-existing-falsy-nonstring", { provider: "nvidia", model: "meta/llama", stream: false, credentials: { apiKey: "sk-n" }, body: { messages: [{ role: "assistant", reasoning: "t1", reasoning_content: 0 }, { role: "assistant", reasoning: "t2", reasoning_content: false }, { role: "assistant", reasoning: "t3", reasoning_content: { x: 1 } }] } });
+add("openai", "openai-rename-max-tokens-null", { provider: "openai", model: "gpt-5", stream: false, credentials: { apiKey: "sk-1" }, body: oaBody({ max_tokens: null }) });
+add("openai", "kimi-runtime-baseurl-number-throw", { provider: "kimi", model: "kimi-k2", stream: false, credentials: { apiKey: "sk-moon", runtimeTransport: { baseUrl: 123, headers: {}, auth: { combined: true, header: "Authorization", scheme: "bearer" } } }, body: clBody() });
+add("openai", "kilocode-org-number", { provider: "kilocode", model: "m1", stream: false, credentials: { apiKey: "sk-k", providerSpecificData: { orgId: 777 } }, body: oaBody() });
+add("openai", "cline-token-number", { provider: "cline", model: "m1", stream: false, credentials: { apiKey: 123 }, body: oaBody(), captureHost: true });
+add("openai", "config-quirks-drop-metadata-override", { provider: "openai", model: "gpt-5", stream: false, credentials: { apiKey: "sk-1" }, body: oaBody({ client_metadata: { x: 1 } }), configOverride: { format: "openai", baseUrl: "https://api.openai.com/v1/chat/completions", quirks: { dropClientMetadata: true } } });
+add("openai", "config-headers-nonstring-override", { provider: "openai", model: "gpt-5", stream: false, credentials: { apiKey: "sk-1" }, body: oaBody(), configOverride: { format: "openai", baseUrl: "https://api.openai.com/v1/chat/completions", headers: { "X-N": 5, "X-O": { a: 1 } } } });
+
+// Claude adversarial
+add("claude", "anthropic-beta-client-nonstring", { provider: "anthropic", model: "claude-sonnet-4.5", stream: false, credentials: { apiKey: "sk-ant-api", rawHeaders: { "anthropic-beta": 123 } }, body: clBody() });
+add("claude", "anthropic-beta-client-array", { provider: "anthropic", model: "claude-sonnet-4.5", stream: false, credentials: { apiKey: "sk-ant-api", rawHeaders: { "anthropic-beta": ["a", "b"] } }, body: clBody() });
+add("claude", "claude-session-token-number-throw", { provider: "claude", model: "claude-sonnet-4.5", stream: true, credentials: { accessToken: 123 }, body: clBody({ metadata: { user_id: "sess-1" } }) });
+add("claude", "claude-session-userid-nonascii", { provider: "claude", model: "claude-sonnet-4.5", stream: true, credentials: { accessToken: "sk-ant-oat-x" }, body: clBody({ metadata: { user_id: "ééééééé-session" } }) });
+add("claude", "claude-session-userid-json-number", { provider: "claude", model: "claude-sonnet-4.5", stream: true, credentials: { accessToken: "sk-ant-oat-x" }, body: clBody({ metadata: { user_id: JSON.stringify({ session_id: 123 }) } }) });
+add("claude", "claude-beta-model-case-variants", { provider: "claude", model: "Claude-Sonnet-4.5", stream: false, credentials: { apiKey: "sk-ant-api" }, body: clBody() });
+add("claude", "anthropic-compat-beta-strip-to-empty", { provider: "anthropic-compatible-abc", model: "glm-5", stream: false, credentials: { apiKey: "sk-ac", providerSpecificData: { baseUrl: "https://gw.example.com/v1" } }, body: clBody(), configOverride: { format: "claude", headers: { "Anthropic-Beta": "claude-code-20250219", "anthropic-beta": "claude-code-20250219, other-beta", "x-app": "cli", "X-App": "cli2" } } });
+add("claude", "anthropic-compat-official-substring-evil", { provider: "anthropic-compatible-abc", model: "glm-5", stream: false, credentials: { apiKey: "sk-ac", providerSpecificData: { baseUrl: "https://evil.example.com/api.anthropic.com/v1" } }, body: clBody() });
+add("claude", "anthropic-compat-baseurl-number-throw", { provider: "anthropic-compatible-abc", model: "glm-5", stream: false, credentials: { apiKey: "sk-ac", providerSpecificData: { baseUrl: 123 } }, body: clBody() });
+add("claude", "anthropic-compat-rt-baseurl-number-headers-throw", { provider: "anthropic-compatible-abc", model: "glm-5", stream: false, credentials: { apiKey: "sk-ac", providerSpecificData: { baseUrl: 123 }, runtimeTransport: { baseUrl: "https://rt.example.com/messages", headers: {}, auth: { combined: true, header: "x-api-key", scheme: "raw" } } }, body: clBody() });
+add("claude", "kimi-device-id-number", { provider: "kimi", model: "kimi-k2", stream: false, credentials: { apiKey: "sk-kimi", providerSpecificData: { deviceId: 123 } }, body: clBody(), captureHost: true, normalizeNow: true });
+add("claude", "kimi-device-id-unicode-trim", { provider: "kimi", model: "kimi-k2", stream: false, credentials: { apiKey: "sk-kimi", providerSpecificData: { deviceId: "\uFEFF\u00A0dev-9\u00A0\uFEFF" } }, body: clBody(), captureHost: true });
+add("claude", "claude-body-array", { provider: "claude", model: "claude-sonnet-4.5", stream: false, credentials: { apiKey: "sk-ant-api" }, body: [1, 2] });
+
+// Gemini adversarial
+add("gemini", "gemini-model-slash-unicode-space", { provider: "gemini", model: "models/gemini é x", stream: true, credentials: { apiKey: "AIza-key" }, body: gmBody() });
+add("gemini", "gemini-model-empty", { provider: "gemini", model: "", stream: false, credentials: { apiKey: "AIza-key" }, body: gmBody() });
+add("gemini", "gemini-config-no-baseurl", { provider: "gemini", model: "gemini-3-pro", stream: false, credentials: { apiKey: "AIza-key" }, body: gmBody(), configOverride: { format: "gemini" } });
+add("gemini", "gemini-config-urlsuffix-ignored", { provider: "gemini", model: "gemini-3-pro", stream: true, credentials: { apiKey: "AIza-key" }, body: gmBody(), configOverride: { format: "gemini", baseUrl: "https://generativelanguage.googleapis.com/v1beta/models", urlSuffix: "?beta=true" } });
+add("gemini", "gemini-credentials-number", { provider: "gemini", model: "gemini-3-pro", stream: false, credentials: { apiKey: 999 }, body: gmBody() });
+add("gemini", "gemini-body-string-stream-options", { provider: "gemini", model: "gemini-3-pro", stream: false, credentials: { apiKey: "AIza-key" }, body: "hi" });
+add("gemini", "gemini-claude-model-thinking-temperature", { provider: "gemini", model: "claude-x", stream: false, credentials: { apiKey: "AIza-key" }, body: gmBody({ temperature: 0.3, thinking: { type: "enabled" } }) });
+
+// Antigravity adversarial
+add("antigravity", "ag-no-project-id-generated", { ag: true, model: "gemini-3-pro", stream: false, credentials: { accessToken: "ag-token" }, body: agBody({}, { requestId: AG_REQID }), captureProject: true });
+add("antigravity", "ag-project-id-number", { ag: true, model: "gemini-3-pro", stream: false, credentials: { accessToken: "ag-token", projectId: 4242 }, body: agBody({}, { requestId: AG_REQID }) });
+add("antigravity", "ag-body-null-stream", { ag: true, model: "gemini-3-pro", stream: true, credentials: AG_CRED, body: null });
+add("antigravity", "ag-body-null-nonstream", { ag: true, model: "gemini-3-pro", stream: false, credentials: AG_CRED, body: null });
+add("antigravity", "ag-body-string", { ag: true, model: "gemini-3-pro", stream: false, credentials: { ...AG_CRED, rawHeaders: { "x-session-id": "s1" } }, body: "abc", normalizeNow: true });
+add("antigravity", "ag-body-array", { ag: true, model: "gemini-3-pro", stream: false, credentials: { ...AG_CRED, rawHeaders: { "x-session-id": "s1" } }, body: [9, 8], normalizeNow: true });
+add("antigravity", "ag-request-string", { ag: true, model: "gemini-3-pro", stream: false, credentials: { ...AG_CRED, rawHeaders: { "x-session-id": "s1" } }, body: { model: "gemini-3-pro", request: "xy", requestId: AG_REQID } });
+add("antigravity", "ag-request-array", { ag: true, model: "gemini-3-pro", stream: false, credentials: { ...AG_CRED, rawHeaders: { "x-session-id": "s1" } }, body: { model: "gemini-3-pro", request: [9, 8], requestId: AG_REQID } });
+add("antigravity", "ag-contents-object-throw", { ag: true, model: "gemini-3-pro", stream: false, credentials: AG_CRED, body: agBody({ contents: {} }, { requestId: AG_REQID }) });
+add("antigravity", "ag-contents-weird-entries", { ag: true, model: "gemini-3-pro", stream: false, credentials: AG_CRED, body: agBody({ contents: [{ role: 123, parts: [{ text: "hi" }] }, { parts: "no" }] }, { requestId: AG_REQID }) });
+add("antigravity", "ag-contents-null-entry-throw", { ag: true, model: "gemini-3-pro", stream: false, credentials: AG_CRED, body: agBody({ contents: [null] }, { requestId: AG_REQID }) });
+add("antigravity", "ag-contents-null-part-throw", { ag: true, model: "gemini-3-pro", stream: false, credentials: AG_CRED, body: agBody({ contents: [{ role: "user", parts: [null] }] }, { requestId: AG_REQID }) });
+add("antigravity", "ag-tools-string", { ag: true, model: "gemini-3-pro", stream: false, credentials: AG_CRED, body: agBody({ tools: "ab" }, { requestId: AG_REQID }) });
+add("antigravity", "ag-tools-object-kept", { ag: true, model: "gemini-3-pro", stream: false, credentials: AG_CRED, body: agBody({ tools: { functionDeclarations: [] } }, { requestId: AG_REQID }) });
+add("antigravity", "ag-tools-group-weird", { ag: true, model: "gemini-3-pro", stream: false, credentials: AG_CRED, body: agBody({ tools: [null, "g", { functionDeclarations: "no" }, { functionDeclarations: [{ name: "ok_tool" }] }] }, { requestId: AG_REQID }) });
+add("antigravity", "ag-tools-fn-null-throw", { ag: true, model: "gemini-3-pro", stream: false, credentials: AG_CRED, body: agBody({ tools: [{ functionDeclarations: [null] }] }, { requestId: AG_REQID }) });
+add("antigravity", "ag-tools-fn-name-number-throw", { ag: true, model: "gemini-3-pro", stream: false, credentials: AG_CRED, body: agBody({ tools: [{ functionDeclarations: [{ name: 123 }] }] }, { requestId: AG_REQID }) });
+add("antigravity", "ag-tools-name-unicode-long-params-falsy", { ag: true, model: "gemini-3-pro", stream: false, credentials: AG_CRED, body: agBody({ tools: [{ functionDeclarations: [
+  { name: "é".repeat(80), parameters: 0 },
+  { name: "a".repeat(100), parameters: "" },
+  { name: "b_tool", parameters: false },
+  { name: "c_tool", parameters: "str" },
+  { name: "d_tool", parameters: [1, 2] },
+] }] }, { requestId: AG_REQID }) });
+add("antigravity", "ag-generation-config-string", { ag: true, model: "gemini-3-pro", stream: false, credentials: AG_CRED, body: agBody({ generationConfig: "ab" }, { requestId: AG_REQID }) });
+add("antigravity", "ag-generation-maxoutput-string", { ag: true, model: "gemini-3-pro", stream: false, credentials: AG_CRED, body: agBody({ generationConfig: { maxOutputTokens: "999999" } }, { requestId: AG_REQID }) });
+add("antigravity", "ag-generation-maxoutput-array", { ag: true, model: "gemini-3-pro", stream: false, credentials: AG_CRED, body: agBody({ generationConfig: { maxOutputTokens: [999999] } }, { requestId: AG_REQID }) });
+add("antigravity", "ag-system-instruction-string", { ag: true, model: "gemini-3-pro", stream: false, credentials: AG_CRED, body: agBody({ systemInstruction: "sys" }, { requestId: AG_REQID }) });
+add("antigravity", "ag-system-parts-string-throw", { ag: true, model: "gemini-3-pro", stream: false, credentials: AG_CRED, body: agBody({ systemInstruction: { parts: "hi" } }, { requestId: AG_REQID }) });
+add("antigravity", "ag-system-parts-object-throw", { ag: true, model: "gemini-3-pro", stream: false, credentials: AG_CRED, body: agBody({ systemInstruction: { parts: {} } }, { requestId: AG_REQID }) });
+add("antigravity", "ag-system-parts-null-entry-throw", { ag: true, model: "gemini-3-pro", stream: false, credentials: AG_CRED, body: agBody({ systemInstruction: { parts: [null] } }, { requestId: AG_REQID }) });
+add("antigravity", "ag-image-0x0", { ag: true, model: "gemini-image-0x0", stream: false, credentials: { ...AG_CRED, rawHeaders: { "x-session-id": "img0" } }, body: { request: { contents: [{ role: "user", parts: [{ text: "draw" }] }] }, requestId: AG_REQID } });
+add("antigravity", "ag-image-huge-resolution", { ag: true, model: "gemini-image-999999999x3", stream: false, credentials: { ...AG_CRED, rawHeaders: { "x-session-id": "img1" } }, body: { request: { contents: [{ role: "user", parts: [{ text: "draw" }] }] }, requestId: AG_REQID } });
+add("antigravity", "ag-image-contents-object-throw", { ag: true, model: "gemini-image", stream: false, credentials: { ...AG_CRED, rawHeaders: { "x-session-id": "img2" } }, body: { request: { contents: {} }, requestId: AG_REQID } });
+add("antigravity", "ag-image-contents-null-entry-throw", { ag: true, model: "gemini-image", stream: false, credentials: { ...AG_CRED, rawHeaders: { "x-session-id": "img3" } }, body: { request: { contents: [null] }, requestId: AG_REQID } });
+add("antigravity", "ag-image-null-part-throw", { ag: true, model: "gemini-image", stream: false, credentials: { ...AG_CRED, rawHeaders: { "x-session-id": "img4" } }, body: { request: { contents: [{ role: "user", parts: [null] }] }, requestId: AG_REQID } });
+add("antigravity", "ag-session-unicode-trim-header", { ag: true, model: "gemini-3-pro", stream: false, credentials: { ...AG_CRED, rawHeaders: { "x-session-id": "\uFEFF\u00A0sess-9\u00A0\uFEFF" } }, body: { model: "gemini-3-pro", request: { contents: [{ role: "user", parts: [{ text: "hi" }] }] }, requestId: AG_REQID } });
+add("antigravity", "ag-session-too-long-header", { ag: true, model: "gemini-3-pro", stream: false, credentials: { ...AG_CRED, rawHeaders: { "x-session-id": "x".repeat(300), "x-client-request-id": "fallback-req" } }, body: { model: "gemini-3-pro", request: { contents: [{ role: "user", parts: [{ text: "hi" }] }] }, requestId: AG_REQID } });
+add("antigravity", "ag-requestid-invalid-types", { ag: true, model: "gemini-3-pro", stream: false, credentials: AG_CRED, body: agBody({}, { requestId: 123 }), normalizeNow: true });
+add("antigravity", "ag-requestid-malformed-agent", { ag: true, model: "gemini-3-pro", stream: false, credentials: AG_CRED, body: agBody({}, { requestId: "agent//12x/b/1/" }), normalizeNow: true });
+add("antigravity", "ag-urlindex-negative", { ag: true, model: "gemini-3-pro", stream: false, urlIndex: -1, credentials: AG_CRED, body: agBody({}, { requestId: AG_REQID }) });
+add("antigravity", "ag-urlindex-fraction", { ag: true, model: "gemini-3-pro", stream: false, urlIndex: 1.5, credentials: AG_CRED, body: agBody({}, { requestId: AG_REQID }) });
+add("antigravity", "ag-access-token-object", { ag: true, model: "gemini-3-pro", stream: true, credentials: { accessToken: { t: 1 }, projectId: "proj-1" }, body: agBody({}, { requestId: AG_REQID }) });
+add("antigravity", "ag-config-baseurls-nonstring", { ag: true, model: "gemini-3-pro", stream: false, urlIndex: 1, credentials: AG_CRED, body: agBody({}, { requestId: AG_REQID }), configOverride: { format: "antigravity", baseUrls: ["https://one.example.com", 123], headers: { "User-Agent": "ua-x" } } });
+add("antigravity", "ag-body-model-number", { ag: true, model: "gemini-3-pro", stream: false, credentials: AG_CRED, body: agBody({}, { model: 123, requestId: AG_REQID }) });
+add("antigravity", "ag-nonstream-stream-options-deleted-blacklist-all", { ag: true, model: "gemini-3-pro", stream: false, credentials: AG_CRED, body: agBody({ enable_thinking: true, thinking_budget: 5, thinkingConfig: {} }, { requestId: AG_REQID, stream_options: { include_usage: true }, enable_thinking: true, thinkingConfig: {} }) });
+
+add("openai", "compat-json-schema-integer-keys-escapes", { provider: "openai-compatible-abc", model: "m1", stream: false, credentials: { apiKey: "sk-x" }, body: { messages: [{ role: "user", content: "q" }], response_format: { type: "json_schema", json_schema: { schema: { "2": "b", "10": "j", "1": "a", type: "object", description: "x\by\fz\u0001é", big: 1e21, small: 1e-7 } } } } });
+add("openai", "config-baseurl-missing-fallback", { provider: "openai", model: "gpt-5", stream: false, credentials: { apiKey: "sk-1" }, body: oaBody(), configOverride: { format: "openai" }, fallback: true });
+add("openai", "config-baseurl-number-throw", { provider: "openai", model: "gpt-5", stream: false, credentials: { apiKey: "sk-1" }, body: oaBody(), configOverride: { format: "openai", baseUrl: 123 } });
+add("openai", "config-baseurl-array-accountid-throw", { provider: "openai", model: "gpt-5", stream: false, credentials: { apiKey: "sk-1" }, body: oaBody(), configOverride: { format: "openai", baseUrl: ["{accountId}"] } });
+add("openai", "nous-double-slash-no-attribution", { provider: "openai-compatible-nous", model: "hermes", stream: false, credentials: { apiKey: "sk-nous", providerSpecificData: { baseUrl: "https://inference-api.nousresearch.com/v1//" } }, body: oaBody() });
+add("openai", "config-headers-integer-keys", { provider: "openai", model: "gpt-5", stream: false, credentials: { apiKey: "sk-1" }, body: oaBody(), configOverride: { format: "openai", baseUrl: "https://api.openai.com/v1/chat/completions", headers: { "2": "b", "10": "j", "1": "a", "X-A": "z" } } });
+add("antigravity", "ag-config-baseurls-empty", { ag: true, model: "gemini-3-pro", stream: false, credentials: AG_CRED, body: agBody({}, { requestId: AG_REQID }), configOverride: { format: "antigravity", baseUrls: [], baseUrl: "https://one.example.com" } });
+add("antigravity", "ag-config-baseurls-string", { ag: true, model: "gemini-3-pro", stream: true, urlIndex: 1, credentials: AG_CRED, body: agBody({}, { requestId: AG_REQID }), configOverride: { format: "antigravity", baseUrls: "ab" } });
+add("antigravity", "ag-image-body-null-stream", { ag: true, model: "gemini-image", stream: true, credentials: AG_CRED, body: null });
+add("antigravity", "ag-body-model-array-fallback", { ag: true, model: "gemini-3-pro", stream: false, credentials: AG_CRED, body: agBody({}, { model: ["gemini-3-pro"], requestId: AG_REQID }), fallback: true });
+
 // ---------- runner ----------
 const CONFIG_KEYS = ["format", "baseUrl", "baseUrls", "urlSuffix", "headers", "auth", "quirks", "reasoningInject"];
 function extractConfig(config) {
@@ -203,6 +340,14 @@ for (const spec of cases) {
   const executor = spec.ag ? new AntigravityExecutor() : new DefaultExecutor(provider);
   if (spec.configOverride) executor.config = structuredClone(spec.configOverride);
   const config = extractConfig(executor.config);
+  // AUTH_DESCRIPTORS + reasoningInject JS membaca registry, bukan
+  // config override: cerminkan sumbernya ke input Rust.
+  if (config.auth === undefined && PROVIDERS[provider]?.auth) {
+    config.auth = structuredClone(PROVIDERS[provider].auth);
+  }
+  if (PROVIDERS[provider]?.reasoningInject) {
+    config.reasoningInject = structuredClone(PROVIDERS[provider].reasoningInject);
+  }
   const credentials = structuredClone(spec.credentials || {});
   const body = spec.body === undefined ? null : structuredClone(spec.body);
   const entropy = {
@@ -239,6 +384,16 @@ for (const spec of cases) {
   if (spec.captureTz && expected.headers?.["X-Mavis-Timezone-Offset"] !== undefined) {
     entropy.timezoneOffsetMinutes = -Number(expected.headers["X-Mavis-Timezone-Offset"]) / 60;
   }
+  if (spec.captureProject && expected.body?.project) {
+    // generateProjectId JS acak (adj-noun-uuid5): kunci bentuknya,
+    // lalu normalisasi ke entropy tetap supaya regenerasi fixture
+    // deterministik (tidak churn tiap run).
+    if (!/^(useful|bright|swift|calm|bold)-(fuze|wave|spark|flow|core)-[0-9a-f]{5}$/.test(expected.body.project)) {
+      throw new Error(`captureProject: bentuk projectId JS berubah: ${expected.body.project}`);
+    }
+    entropy.projectId = "bright-wave-abc12";
+    expected.body.project = entropy.projectId;
+  }
   if (spec.normalizeUuids) {
     const seen = [...new Set(expJson.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g) || [])];
     seen.forEach((u, i) => { expJson = expJson.split(u).join(UUIDS[i]); });
@@ -253,6 +408,7 @@ for (const spec of cases) {
   out.push({
     name: spec.name,
     format: spec.format,
+    ...(spec.fallback ? { fallback: true } : {}),
     input: {
       provider,
       model: spec.model,
@@ -271,5 +427,10 @@ for (const spec of cases) {
 
 const counts = {};
 for (const c of out) counts[c.format] = (counts[c.format] || 0) + 1;
-writeFileSync(join(HERE, "golden.json"), JSON.stringify({ generatedFrom: "open-sse live JS executors", counts, cases: out }, null, 2) + "\n");
+// Escape karakter trim ECMAScript tak terlihat di fixture supaya
+// hidden-content CI tetap bersih; JSON.parse mengembalikannya persis.
+const goldenJson = JSON.stringify({ generatedFrom: "open-sse live JS executors", counts, cases: out }, null, 2)
+  .replaceAll("\uFEFF", "\\uFEFF")
+  .replaceAll("\u00A0", "\\u00A0");
+writeFileSync(join(HERE, "golden.json"), goldenJson + "\n");
 console.log("golden cases:", out.length, counts);

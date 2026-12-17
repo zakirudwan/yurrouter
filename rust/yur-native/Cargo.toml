@@ -15,6 +15,7 @@ crate-type = ["cdylib", "rlib"]
 napi = { version = "2", features = ["napi4"] }
 napi-derive = "2"
 sha2 = "0.10"
+yur-executor = { path = "../yur-executor" }
 
 [build-dependencies]
 napi-build = "2"

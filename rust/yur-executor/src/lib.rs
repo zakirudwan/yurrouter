@@ -17,6 +17,20 @@ mod transform;
 
 pub use plan::executor_plan;
 
+/// Envelope JSON-string untuk binding napi (pola translatorNative):
+/// input JSON executor_plan -> `{"result":{url,headers,body}}` atau
+/// `{"error":"<pesan JS>"}`; None = input JSON rusak (fallback JS).
+/// Error berawalan `yur-fallback:`/`nondeterministic` = wrapper jatuh
+/// ke JS, error lain = throw JS yang dicerminkan.
+pub fn executor_plan_json(input: &str) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_str(input).ok()?;
+    let envelope = match executor_plan(&value) {
+        Ok(result) => serde_json::json!({ "result": result }),
+        Err(error) => serde_json::json!({ "error": error }),
+    };
+    serde_json::to_string(&envelope).ok()
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub struct RequestPlan {
     pub url: String,

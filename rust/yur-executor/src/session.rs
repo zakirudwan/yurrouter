@@ -8,8 +8,9 @@ use sha2::{Digest, Sha256};
 use crate::js::*;
 
 pub fn normalize_session_id(value: Option<&Value>) -> Option<String> {
-    let v = value?.as_str()?.trim();
-    if v.is_empty() || v.chars().count() > 256 {
+    let v = js_trim(value?.as_str()?);
+    // JS: value.length = unit UTF-16, bukan jumlah char.
+    if v.is_empty() || v.encode_utf16().count() > 256 {
         return None;
     }
     Some(v.to_string())
@@ -140,10 +141,10 @@ pub fn extract_claude_session_id_from_user_id(user_id: Option<&Value>) -> Option
         if sid.is_empty() {
             return None;
         }
-        let clean = strip_claude_prefix(sid).trim().to_string();
+        let clean = js_trim(strip_claude_prefix(sid)).to_string();
         return if clean.is_empty() { None } else { Some(clean) };
     }
-    let clean = strip_claude_prefix(user_id).trim().to_string();
+    let clean = js_trim(strip_claude_prefix(user_id)).to_string();
     if clean.is_empty() {
         None
     } else {
@@ -152,7 +153,7 @@ pub fn extract_claude_session_id_from_user_id(user_id: Option<&Value>) -> Option
 }
 
 fn strip_claude_prefix(s: &str) -> &str {
-    if s.len() >= 7 && s[..7].eq_ignore_ascii_case("claude:") {
+    if starts_with_ci(s, "claude:") {
         &s[7..]
     } else {
         s

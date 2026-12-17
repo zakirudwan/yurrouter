@@ -42,13 +42,15 @@ fn is_image_model(model: &str) -> bool {
 }
 
 pub fn build_url(ctx: &AgCtx) -> String {
-    let base_urls: Vec<String> = match get(Some(ctx.config), "baseUrls") {
-        Some(Value::Array(a)) if !a.is_empty() => a.iter().map(|v| js_string(Some(v))).collect(),
-        _ => match get_str(Some(ctx.config), "baseUrl") {
-            Some(b) => vec![b.to_string()],
-            None => Vec::new(),
-        },
-    };
+    // getBaseUrls: config.baseUrls || [config.baseUrl]; string diindeks
+    // per char, array kosong tetap kosong (baseUrl undefined).
+    let base_urls: Vec<String> =
+        match get(Some(ctx.config), "baseUrls").filter(|v| is_truthy(Some(v))) {
+            Some(Value::Array(a)) => a.iter().map(|v| js_string(Some(v))).collect(),
+            Some(Value::String(s)) => s.chars().map(|c| c.to_string()).collect(),
+            Some(_) => Vec::new(),
+            None => vec![js_string(get(Some(ctx.config), "baseUrl"))],
+        };
     let base_url = base_urls
         .get(ctx.url_index)
         .or_else(|| base_urls.first())
@@ -77,9 +79,9 @@ pub fn build_headers(ctx: &AgCtx) -> Value {
     );
     let ua = get(get(Some(ctx.config), "headers"), "User-Agent")
         .filter(|v| is_truthy(Some(v)))
-        .map(|v| js_string(Some(v)))
-        .unwrap_or_else(|| ANTIGRAVITY_FALLBACK_UA.to_string());
-    set(&mut headers, "User-Agent", Value::String(ua));
+        .cloned()
+        .unwrap_or_else(|| Value::String(ANTIGRAVITY_FALLBACK_UA.to_string()));
+    set(&mut headers, "User-Agent", ua);
     if ctx.stream {
         set(
             &mut headers,
@@ -90,10 +92,13 @@ pub fn build_headers(ctx: &AgCtx) -> Value {
     Value::Object(headers)
 }
 
-fn sanitize_function_name(name: Option<&Value>) -> String {
+fn sanitize_function_name(name: Option<&Value>) -> Result<String, String> {
     let name = match name {
         Some(Value::String(s)) if !s.is_empty() => s.clone(),
-        _ => return "_unknown".to_string(),
+        Some(v) if is_truthy(Some(v)) => {
+            return Err("name.replace is not a function".to_string());
+        }
+        _ => return Ok("_unknown".to_string()),
     };
     let mut s: String = name
         .chars()
@@ -113,7 +118,8 @@ fn sanitize_function_name(name: Option<&Value>) -> String {
     {
         s = format!("_{s}");
     }
-    s.chars().take(64).collect()
+    // substring(0, 64) unit UTF-16; hasil sanitize ASCII semua.
+    Ok(s.chars().take(64).collect())
 }
 
 fn parse_image_config(model: &str) -> Value {
@@ -225,12 +231,12 @@ fn build_ide_request_id(
     ))
 }
 
-fn project_id(ctx: &AgCtx) -> Result<String, String> {
+fn project_id(ctx: &AgCtx) -> Result<Value, String> {
     if let Some(p) = get(Some(ctx.credentials), "projectId").filter(|v| is_truthy(Some(v))) {
-        return Ok(js_string(Some(p)));
+        return Ok(p.clone());
     }
     get_str(Some(ctx.entropy), "projectId")
-        .map(|s| s.to_string())
+        .map(|s| Value::String(s.to_string()))
         .ok_or_else(|| {
             "nondeterministic projectId: supply credentials.projectId or entropy.projectId"
                 .to_string()
@@ -247,6 +253,10 @@ pub fn transform_request(ctx: &AgCtx, body: Value) -> Result<Value, String> {
     let project = project_id(ctx)?;
     let mut body = body;
     if !ctx.stream {
+        if body.is_null() {
+            // delete body.stream_options pada null
+            return Err("Cannot convert undefined or null to object".to_string());
+        }
         if let Some(obj) = as_obj_mut(&mut body) {
             delete(obj, "stream_options");
         }
@@ -254,6 +264,10 @@ pub fn transform_request(ctx: &AgCtx, body: Value) -> Result<Value, String> {
 
     if is_image_model(ctx.model) {
         return transform_image(ctx, &body, &project);
+    }
+    if body.is_null() {
+        // destrukturisasi body.request (non-optional) di bawah
+        return Err("Cannot read properties of null (reading 'request')".to_string());
     }
 
     // sessionId
@@ -272,202 +286,262 @@ pub fn transform_request(ctx: &AgCtx, body: Value) -> Result<Value, String> {
     };
 
     // contents: role functionResponse -> user, strip thought, backfill signature
-    let raw_contents: Vec<Value> = get(get(Some(&body), "request"), "contents")
-        .and_then(|c| c.as_array())
-        .cloned()
-        .unwrap_or_default();
-    let body_model = get_str(Some(&body), "model")
-        .unwrap_or(ctx.model)
-        .to_string();
-    let mapped: Vec<Value> = raw_contents
-        .iter()
-        .map(|c| {
-            let mut role = get(Some(c), "role").cloned().unwrap_or(Value::Null);
-            let parts_arr = get(Some(c), "parts").and_then(|p| p.as_array()).cloned();
-            if let Some(parts) = &parts_arr {
-                if parts
-                    .iter()
-                    .any(|p| is_truthy(get(Some(p), "functionResponse")))
-                {
-                    role = Value::String("user".into());
+    let contents_value = get(get(Some(&body), "request"), "contents")
+        .filter(|v| is_truthy(Some(v)))
+        .cloned();
+    let raw_contents: Vec<Value> = match &contents_value {
+        None => Vec::new(),
+        Some(Value::Array(a)) => a.clone(),
+        Some(_) => {
+            return Err("((intermediate value) || []).map is not a function".to_string());
+        }
+    };
+    // body.model || model: nilai truthy non-string melempar di
+    // getCapabilitiesForModel (model.includes), kecuali array.
+    let body_model_value = get(Some(&body), "model")
+        .filter(|v| is_truthy(Some(v)))
+        .cloned();
+    let body_model: Value = match &body_model_value {
+        Some(Value::String(s)) => Value::String(s.clone()),
+        Some(Value::Array(_)) => return Err("yur-fallback:model-type".to_string()),
+        Some(_) => return Err("model.includes is not a function".to_string()),
+        None => Value::String(ctx.model.to_string()),
+    };
+    let mut mapped: Vec<Value> = Vec::new();
+    for c in &raw_contents {
+        if c.is_null() {
+            return Err("Cannot read properties of null (reading 'role')".to_string());
+        }
+        let mut role = get(Some(c), "role").cloned();
+        let parts_value = get(Some(c), "parts").filter(|v| is_truthy(Some(v)));
+        let parts_arr: Option<Vec<Value>> = match parts_value {
+            None => None,
+            Some(Value::Array(a)) => Some(a.clone()),
+            Some(_) => return Err("c.parts?.some is not a function".to_string()),
+        };
+        if let Some(parts) = &parts_arr {
+            // c.parts?.some(p => p.functionResponse): berhenti di temuan
+            // pertama; part null sebelum itu melempar.
+            for p in parts {
+                if p.is_null() {
+                    return Err(
+                        "Cannot read properties of null (reading 'functionResponse')".to_string(),
+                    );
+                }
+                if is_truthy(get(Some(p), "functionResponse")) {
+                    role = Some(Value::String("user".into()));
+                    break;
                 }
             }
-            let filtered: Option<Vec<Value>> = parts_arr.as_ref().map(|parts| {
-                parts
-                    .iter()
-                    .filter(|p| {
-                        if is_truthy(get(Some(p), "thought"))
-                            && !is_truthy(get(Some(p), "functionCall"))
-                        {
-                            return false;
-                        }
-                        if is_truthy(get(Some(p), "thoughtSignature"))
-                            && !is_truthy(get(Some(p), "functionCall"))
-                            && !is_truthy(get(Some(p), "text"))
-                        {
-                            return false;
-                        }
-                        true
-                    })
-                    .cloned()
-                    .collect()
-            });
-            let modified: Option<Vec<Value>> = filtered.as_ref().map(|parts| {
-                let mut first_seen = false;
-                parts
-                    .iter()
-                    .map(|p| {
-                        if !is_truthy(get(Some(p), "functionCall")) {
-                            return p.clone();
-                        }
-                        let call_id =
-                            get(get(Some(p), "functionCall"), "id").and_then(|v| v.as_str());
-                        let cached = call_id.and_then(|id| {
-                            get(Some(ctx.thought_signatures), id)
-                                .filter(|v| is_truthy(Some(v)))
-                                .cloned()
-                        });
-                        let existing = get(Some(p), "thoughtSignature")
+        }
+        let filtered: Option<Vec<Value>> = match &parts_arr {
+            None => None,
+            Some(parts) => {
+                let mut out = Vec::new();
+                for p in parts {
+                    if p.is_null() {
+                        return Err(
+                            "Cannot read properties of null (reading 'thought')".to_string()
+                        );
+                    }
+                    if is_truthy(get(Some(p), "thought"))
+                        && !is_truthy(get(Some(p), "functionCall"))
+                    {
+                        continue;
+                    }
+                    if is_truthy(get(Some(p), "thoughtSignature"))
+                        && !is_truthy(get(Some(p), "functionCall"))
+                        && !is_truthy(get(Some(p), "text"))
+                    {
+                        continue;
+                    }
+                    out.push(p.clone());
+                }
+                Some(out)
+            }
+        };
+        let modified: Option<Vec<Value>> = filtered.as_ref().map(|parts| {
+            let mut first_seen = false;
+            parts
+                .iter()
+                .map(|p| {
+                    if !is_truthy(get(Some(p), "functionCall")) {
+                        return p.clone();
+                    }
+                    let call_id = get(get(Some(p), "functionCall"), "id").and_then(|v| v.as_str());
+                    let cached = call_id.and_then(|id| {
+                        get(Some(ctx.thought_signatures), id)
                             .filter(|v| is_truthy(Some(v)))
-                            .cloned();
-                        let call_sig = existing.clone().or_else(|| cached.clone()).or_else(|| {
-                            if !first_seen {
-                                Some(Value::String(DEFAULT_THINKING_AG_SIGNATURE.into()))
-                            } else {
-                                None
-                            }
-                        });
-                        first_seen = true;
-                        if let Some(sig) = call_sig {
-                            let mut o = p.as_object().cloned().unwrap_or_default();
-                            set(&mut o, "thoughtSignature", sig);
-                            return Value::Object(o);
+                            .cloned()
+                    });
+                    let existing = get(Some(p), "thoughtSignature")
+                        .filter(|v| is_truthy(Some(v)))
+                        .cloned();
+                    let call_sig = existing.clone().or_else(|| cached.clone()).or_else(|| {
+                        if !first_seen {
+                            Some(Value::String(DEFAULT_THINKING_AG_SIGNATURE.into()))
+                        } else {
+                            None
                         }
-                        if existing.is_some() && cached.is_none() {
-                            let mut o = p.as_object().cloned().unwrap_or_default();
-                            delete(&mut o, "thoughtSignature");
-                            return Value::Object(o);
-                        }
-                        p.clone()
-                    })
-                    .collect()
-            });
-            let mut o = c.as_object().cloned().unwrap_or_default();
-            set(&mut o, "role", role);
-            let parts_final = modified.or(filtered).unwrap_or_default();
-            set(&mut o, "parts", Value::Array(parts_final));
-            Value::Object(o)
-        })
-        .collect();
+                    });
+                    first_seen = true;
+                    if let Some(sig) = call_sig {
+                        let mut o = spread_value(Some(p));
+                        set(&mut o, "thoughtSignature", sig);
+                        return Value::Object(o);
+                    }
+                    if existing.is_some() && cached.is_none() {
+                        let mut o = spread_value(Some(p));
+                        delete(&mut o, "thoughtSignature");
+                        return Value::Object(o);
+                    }
+                    p.clone()
+                })
+                .collect()
+        });
+        let mut o = spread_value(Some(c));
+        match role {
+            Some(r) => set(&mut o, "role", r),
+            None => delete(&mut o, "role"),
+        }
+        let parts_final = modified.or(filtered).unwrap_or_default();
+        set(&mut o, "parts", Value::Array(parts_final));
+        mapped.push(Value::Object(o));
+    }
     let contents = normalize_gemini_contents(&mapped, ctx.model);
 
     // tools: merge groups, sanitize names, clean schemas
     let mut tools: Option<Value> = get(get(Some(&body), "request"), "tools").cloned();
-    if let Some(Value::Array(groups)) = &tools {
-        if !groups.is_empty() {
-            let mut seen: Vec<String> = Vec::new();
-            let mut declarations: Vec<Value> = Vec::new();
-            for group in groups {
-                let fns = get(Some(group), "functionDeclarations")
-                    .and_then(|f| f.as_array())
-                    .cloned()
-                    .unwrap_or_default();
-                for func in &fns {
-                    let name = sanitize_function_name(get(Some(func), "name"));
-                    if seen.contains(&name) {
-                        continue;
-                    }
-                    seen.push(name.clone());
-                    let mut decl = func.as_object().cloned().unwrap_or_default();
-                    set(&mut decl, "name", Value::String(name));
-                    let params = match get(Some(func), "parameters").filter(|v| is_truthy(Some(v)))
-                    {
-                        Some(p) => clean_json_schema_for_antigravity(p.clone()),
-                        None => obj_of(vec![
-                            ("type", Value::String("object".into())),
-                            (
-                                "properties",
-                                obj_of(vec![(
-                                    "reason",
-                                    obj_of(vec![
-                                        ("type", Value::String("string".into())),
-                                        ("description", Value::String("Brief explanation".into())),
-                                    ]),
-                                )]),
-                            ),
-                            (
-                                "required",
-                                Value::Array(vec![Value::String("reason".into())]),
-                            ),
-                        ]),
-                    };
-                    set(&mut decl, "parameters", params);
-                    declarations.push(Value::Object(decl));
-                }
-            }
-            tools = Some(if declarations.is_empty() {
-                Value::Array(vec![])
-            } else {
-                Value::Array(vec![obj_of(vec![(
-                    "functionDeclarations",
-                    Value::Array(declarations),
-                )])])
-            });
+    let merge_groups: Option<Vec<Value>> = match &tools {
+        Some(Value::Array(groups)) if !groups.is_empty() => Some(groups.clone()),
+        Some(Value::String(s)) if !s.is_empty() => {
+            Some(s.chars().map(|c| Value::String(c.to_string())).collect())
         }
+        _ => None,
+    };
+    if let Some(groups) = merge_groups {
+        let mut seen: Vec<String> = Vec::new();
+        let mut declarations: Vec<Value> = Vec::new();
+        for group in &groups {
+            if group.is_null() {
+                return Err(
+                    "Cannot read properties of null (reading 'functionDeclarations')".to_string(),
+                );
+            }
+            let fns_value = get(Some(group), "functionDeclarations").filter(|v| is_truthy(Some(v)));
+            let fns: Vec<Value> = match fns_value {
+                None => Vec::new(),
+                Some(Value::Array(a)) => a.clone(),
+                Some(Value::String(s)) => s.chars().map(|c| Value::String(c.to_string())).collect(),
+                Some(Value::Object(_)) => {
+                    return Err(
+                        "object is not iterable (cannot read property Symbol(Symbol.iterator))"
+                            .to_string(),
+                    );
+                }
+                Some(other) => {
+                    return Err(format!("{} is not iterable", js_string(Some(other))));
+                }
+            };
+            for func in &fns {
+                if func.is_null() {
+                    return Err("Cannot read properties of null (reading 'name')".to_string());
+                }
+                let name = sanitize_function_name(get(Some(func), "name"))?;
+                if seen.contains(&name) {
+                    continue;
+                }
+                seen.push(name.clone());
+                let mut decl = spread_value(Some(func));
+                set(&mut decl, "name", Value::String(name));
+                let params = match get(Some(func), "parameters").filter(|v| is_truthy(Some(v))) {
+                    Some(p) => clean_json_schema_for_antigravity(p.clone()),
+                    None => obj_of(vec![
+                        ("type", Value::String("object".into())),
+                        (
+                            "properties",
+                            obj_of(vec![(
+                                "reason",
+                                obj_of(vec![
+                                    ("type", Value::String("string".into())),
+                                    ("description", Value::String("Brief explanation".into())),
+                                ]),
+                            )]),
+                        ),
+                        (
+                            "required",
+                            Value::Array(vec![Value::String("reason".into())]),
+                        ),
+                    ]),
+                };
+                set(&mut decl, "parameters", params);
+                declarations.push(Value::Object(decl));
+            }
+        }
+        tools = Some(if declarations.is_empty() {
+            Value::Array(vec![])
+        } else {
+            Value::Array(vec![obj_of(vec![(
+                "functionDeclarations",
+                Value::Array(declarations),
+            )])])
+        });
     }
 
-    // requestWithoutTools
-    let mut request_wo: Obj = get(Some(&body), "request")
-        .and_then(|r| r.as_object())
-        .cloned()
-        .unwrap_or_default();
+    // requestWithoutTools: destrukturisasi rest dari body.request
+    let mut request_wo: Obj = spread_value(get(Some(&body), "request"));
     delete(&mut request_wo, "tools");
     delete(&mut request_wo, "toolConfig");
     strip_blacklisted(&mut request_wo);
 
     // prompt rewrites in systemInstruction parts
-    if let Some(parts) = get(
-        get(
-            Some(&Value::Object(request_wo.clone())),
-            "systemInstruction",
-        ),
-        "parts",
-    )
-    .and_then(|p| p.as_array())
-    .cloned()
-    {
-        let new_parts: Vec<Value> = parts
-            .into_iter()
-            .map(|part| match get_str(Some(&part), "text") {
+    let si_value = request_wo.get("systemInstruction").cloned();
+    let parts_value = get(si_value.as_ref(), "parts")
+        .filter(|v| is_truthy(Some(v)))
+        .cloned();
+    if let Some(parts) = &parts_value {
+        let part_list: Vec<Value> = match parts {
+            Value::Array(a) => a.clone(),
+            Value::String(s) => s.chars().map(|c| Value::String(c.to_string())).collect(),
+            _ => {
+                return Err(
+                    "requestWithoutTools.systemInstruction.parts is not iterable".to_string(),
+                );
+            }
+        };
+        let mut new_parts: Vec<Value> = Vec::new();
+        for part in &part_list {
+            if part.is_null() {
+                return Err("Cannot read properties of null (reading 'text')".to_string());
+            }
+            match get_str(Some(part), "text") {
                 Some(text) => {
-                    let mut o = part.as_object().cloned().unwrap_or_default();
+                    let mut o = spread_value(Some(part));
                     set(&mut o, "text", Value::String(apply_prompt_rewrites(text)));
-                    Value::Object(o)
+                    new_parts.push(Value::Object(o));
                 }
-                None => part,
-            })
-            .collect();
-        let mut si = get(
-            Some(&Value::Object(request_wo.clone())),
-            "systemInstruction",
-        )
-        .and_then(|s| s.as_object())
-        .cloned()
-        .unwrap_or_default();
-        set(&mut si, "parts", Value::Array(new_parts));
-        set(&mut request_wo, "systemInstruction", Value::Object(si));
+                None => new_parts.push(part.clone()),
+            }
+        }
+        if matches!(parts, Value::Array(_)) {
+            let mut si = spread_value(si_value.as_ref());
+            set(&mut si, "parts", Value::Array(new_parts));
+            set(&mut request_wo, "systemInstruction", Value::Object(si));
+        }
     }
 
     // identity prepend
-    let system_parts = get(
-        get(
-            Some(&Value::Object(request_wo.clone())),
-            "systemInstruction",
-        ),
-        "parts",
-    )
-    .and_then(|p| p.as_array())
-    .cloned();
+    let si_value = request_wo.get("systemInstruction").cloned();
+    let system_parts_value = get(si_value.as_ref(), "parts")
+        .filter(|v| is_truthy(Some(v)))
+        .cloned();
+    let system_parts: Option<Vec<Value>> = match &system_parts_value {
+        None => None,
+        Some(Value::Array(a)) => Some(a.clone()),
+        Some(_) => {
+            return Err("(systemParts || []).some is not a function".to_string());
+        }
+    };
     let has_identity = system_parts
         .as_ref()
         .map(|parts| {
@@ -479,17 +553,14 @@ pub fn transform_request(ctx: &AgCtx, body: Value) -> Result<Value, String> {
         })
         .unwrap_or(false);
     if !has_identity {
-        let mut si = get(
-            Some(&Value::Object(request_wo.clone())),
-            "systemInstruction",
-        )
-        .and_then(|s| s.as_object())
-        .cloned()
-        .unwrap_or_else(|| {
-            let mut o = Obj::new();
-            set(&mut o, "role", Value::String("user".into()));
-            o
-        });
+        let mut si = match si_value.as_ref().filter(|v| is_truthy(Some(v))) {
+            Some(v) => spread_value(Some(v)),
+            None => {
+                let mut o = Obj::new();
+                set(&mut o, "role", Value::String("user".into()));
+                o
+            }
+        };
         let mut parts = vec![obj_of(vec![(
             "text",
             Value::String(ANTIGRAVITY_DEFAULT_SYSTEM.into()),
@@ -501,28 +572,23 @@ pub fn transform_request(ctx: &AgCtx, body: Value) -> Result<Value, String> {
         set(&mut request_wo, "systemInstruction", Value::Object(si));
     }
 
-    // generationConfig cap
-    let mut generation_config: Obj = request_wo
-        .get("generationConfig")
-        .and_then(|g| g.as_object())
-        .cloned()
-        .unwrap_or_default();
+    // generationConfig cap: spread apa adanya, banding koersi Number
+    let mut generation_config: Obj = spread_value(
+        request_wo
+            .get("generationConfig")
+            .filter(|v| is_truthy(Some(v))),
+    );
     let cap = if ctx.long_decode {
         GEMINI_LONG_DECODE_MAX_OUTPUT
     } else {
         MAX_ANTIGRAVITY_OUTPUT_TOKENS
     };
-    if let Some(max) = generation_config
-        .get("maxOutputTokens")
-        .and_then(|v| v.as_f64())
-    {
-        if max > cap {
-            set(
-                &mut generation_config,
-                "maxOutputTokens",
-                serde_json::json!(cap as i64),
-            );
-        }
+    if js_to_number(generation_config.get("maxOutputTokens")) > cap {
+        set(
+            &mut generation_config,
+            "maxOutputTokens",
+            serde_json::json!(cap as i64),
+        );
     }
 
     let mut transformed = request_wo.clone();
@@ -558,16 +624,16 @@ pub fn transform_request(ctx: &AgCtx, body: Value) -> Result<Value, String> {
     }
     let request_value = Value::Object(transformed);
     let request_id = build_ide_request_id(ctx, &body, &request_value, ctx.model, "agent")?;
-    let mut out = body.as_object().cloned().unwrap_or_default();
-    set(&mut out, "project", Value::String(project));
-    set(&mut out, "model", Value::String(body_model));
+    let mut out = spread_value(Some(&body));
+    set(&mut out, "project", project);
+    set(&mut out, "model", body_model);
     set(&mut out, "userAgent", Value::String("antigravity".into()));
     set(&mut out, "requestId", Value::String(request_id));
     set(&mut out, "request", request_value);
     Ok(Value::Object(out))
 }
 
-fn transform_image(ctx: &AgCtx, body: &Value, project: &str) -> Result<Value, String> {
+fn transform_image(ctx: &AgCtx, body: &Value, project: &Value) -> Result<Value, String> {
     let image_config = parse_image_config(ctx.model);
     let clean_model = match trailing_resolution(ctx.model) {
         Some(_) => {
@@ -589,23 +655,42 @@ fn transform_image(ctx: &AgCtx, body: &Value, project: &str) -> Result<Value, St
         }
         None => ctx.model.to_string(),
     };
-    let src_contents: Vec<Value> = get(get(Some(body), "request"), "contents")
-        .and_then(|c| c.as_array())
-        .cloned()
-        .or_else(|| {
+    // body.request?.contents || body.contents || []
+    let src_value = match get(get(Some(body), "request"), "contents").filter(|v| is_truthy(Some(v)))
+    {
+        Some(v) => Some(v.clone()),
+        None => {
+            if body.is_null() {
+                return Err("Cannot read properties of null (reading 'request')".to_string());
+            }
             get(Some(body), "contents")
-                .and_then(|c| c.as_array())
+                .filter(|v| is_truthy(Some(v)))
                 .cloned()
-        })
-        .unwrap_or_default();
+        }
+    };
+    let src_contents: Vec<Value> = match &src_value {
+        None => Vec::new(),
+        Some(Value::Array(a)) => a.clone(),
+        Some(Value::String(s)) => s.chars().map(|c| Value::String(c.to_string())).collect(),
+        Some(_) => return Err("srcContents is not iterable".to_string()),
+    };
     let mut contents: Vec<Value> = Vec::new();
     for c in &src_contents {
-        let parts = get(Some(c), "parts")
-            .and_then(|p| p.as_array())
-            .cloned()
-            .unwrap_or_default();
+        if c.is_null() {
+            return Err("Cannot read properties of null (reading 'parts')".to_string());
+        }
+        let parts: Vec<Value> = match get(Some(c), "parts").filter(|v| is_truthy(Some(v))) {
+            None => Vec::new(),
+            Some(Value::Array(a)) => a.clone(),
+            Some(_) => {
+                return Err("(c.parts || []).flatMap is not a function".to_string());
+            }
+        };
         let mut image_parts: Vec<Value> = Vec::new();
         for p in &parts {
+            if p.is_null() {
+                return Err("Cannot read properties of null (reading 'text')".to_string());
+            }
             if let Some(text) = get(Some(p), "text") {
                 image_parts.push(obj_of(vec![("text", text.clone())]));
             } else if let Some(inline) =
@@ -644,7 +729,7 @@ fn transform_image(ctx: &AgCtx, body: &Value, project: &str) -> Result<Value, St
     ]);
     let request_id = build_ide_request_id(ctx, body, &request, &clean_model, "image_gen")?;
     Ok(obj_of(vec![
-        ("project", Value::String(project.to_string())),
+        ("project", project.clone()),
         ("model", Value::String(clean_model)),
         ("userAgent", Value::String("antigravity".into())),
         ("requestType", Value::String("image_gen".into())),

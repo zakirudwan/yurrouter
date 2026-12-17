@@ -20,8 +20,8 @@ fn golden_massal_per_format() {
     // per-format di bawah) hanya bersama kasus baru yang disengaja.
     assert_eq!(
         cases.len(),
-        106,
-        "golden harus persis 106 kasus, dapat {}",
+        224,
+        "golden harus persis 224 kasus, dapat {}",
         cases.len()
     );
     let mut counts = std::collections::BTreeMap::new();
@@ -32,7 +32,17 @@ fn golden_massal_per_format() {
         *counts.entry(format.to_string()).or_insert(0usize) += 1;
         let expected = &case["expected"];
         match executor_plan(&case["input"]) {
+            // Kasus fallback: Rust menolak bentuk yang tidak dicerminkan
+            // persis dengan sinyal yur-fallback; wrapper JS yang melayani.
+            Err(e) if case.get("fallback") == Some(&Value::Bool(true)) => {
+                if !e.starts_with("yur-fallback:") {
+                    failures.push(format!("{name}: fallback signal expected, got {e:?}"));
+                }
+            }
             Ok(actual) => {
+                if case.get("fallback") == Some(&Value::Bool(true)) {
+                    failures.push(format!("{name}: fallback expected, Rust sukses {actual}"));
+                }
                 if let Some(err) = expected.get("error") {
                     failures.push(format!("{name}: JS error {err}, Rust sukses {actual}"));
                 } else if serde_json::to_string(&actual).unwrap()
@@ -55,10 +65,10 @@ fn golden_massal_per_format() {
     }
     eprintln!("golden per format: {counts:?} total {}", cases.len());
     let expected_counts: std::collections::BTreeMap<String, usize> = [
-        ("antigravity".to_string(), 25),
-        ("claude".to_string(), 22),
-        ("gemini".to_string(), 7),
-        ("openai".to_string(), 52),
+        ("antigravity".to_string(), 69),
+        ("claude".to_string(), 35),
+        ("gemini".to_string(), 14),
+        ("openai".to_string(), 106),
     ]
     .into_iter()
     .collect();
