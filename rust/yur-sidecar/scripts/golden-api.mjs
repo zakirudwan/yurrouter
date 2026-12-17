@@ -1,4 +1,4 @@
-// Golden differential batch API #1+#2+#3+#4+#5 + mutasi combos/settings/node-pool: sidecar Rust hidup
+// Golden differential batch API #1+#2+#3+#4+#5 + mutasi combos/settings/node-pool/keys: sidecar Rust hidup
 // lawan referensi JS route (health/version/require-login/auth-status +
 // settings/combos/provider-nodes/proxy-pools berauth + guard +
 // providers dekripsi connCrypto + katalog registry catalog=1 +
@@ -365,6 +365,7 @@ const INVALIDATE_TOKEN = "g".repeat(64);
 const invalidations = [];
 const settingsInvalidations = [];
 const nodeInvalidations = [];
+const keyInvalidations = [];
 let invalidateFail = false;
 const mock = http.createServer((req, res) => {
   let body = "";
@@ -382,6 +383,16 @@ const mock = http.createServer((req, res) => {
     }
     if (req.url === "/api/yur/internal/provider-node-invalidate") {
       nodeInvalidations.push({
+        token: req.headers["x-yur-internal-token"] || null,
+        cookie: req.headers.cookie || null,
+        payload: body ? JSON.parse(body) : null,
+      });
+      res.writeHead(invalidateFail ? 500 : 200, { "content-type": "application/json" });
+      res.end(JSON.stringify(invalidateFail ? { error: "mock gagal" } : { ok: true }));
+      return;
+    }
+    if (req.url === "/api/yur/internal/api-key-invalidate") {
+      keyInvalidations.push({
         token: req.headers["x-yur-internal-token"] || null,
         cookie: req.headers.cookie || null,
         payload: body ? JSON.parse(body) : null,
@@ -416,7 +427,7 @@ async function startSidecar(env) {
   for (const k of Object.keys(clean)) {
     if (k.startsWith("YUR_FEATURE_") || k.startsWith("NEXT_PUBLIC_YUR_FEATURE_") ||
         ["YUR_PUBLIC_MODE", "ENABLE_REQUEST_LOGS", "ENABLE_TRANSLATOR", "HEADROOM_URL",
-         "YUR_API_RUST", "YUR_API_RUST_WRITE", "DATA_DIR", "JWT_SECRET", "YUR_DB_PATH", "YUR_VERSION", "YUR_MASTER_SECRET", "YUR_INTERNAL_INVALIDATE_TOKEN"].includes(k)) {
+         "YUR_API_RUST", "YUR_API_RUST_WRITE", "DATA_DIR", "JWT_SECRET", "YUR_DB_PATH", "YUR_VERSION", "YUR_MASTER_SECRET", "YUR_INTERNAL_INVALIDATE_TOKEN", "MACHINE_ID_SALT"].includes(k)) {
       delete clean[k];
     }
   }
@@ -1762,6 +1773,242 @@ try {
     refMaskPool("https://relay.example/?relay_secret=s3cr3t&x=1"));
 } finally { npMut.child.kill(); }
 
+// ===== Batch mutasi #5: POST /api/keys create name-only =====
+// Konstanta referensi diekstrak dari source JS hidup
+// (apiKeysRepo prefix/randomBytes/kolom INSERT/audit,
+// machineId salt default) — berubah tanpa port ulang
+// Rust = golden merah. Secret tidak pernah dicetak:
+// pemeriksaan key/hash selalu boolean/regex.
+const apiKeysRepoSrc = fs.readFileSync(
+  path.join(repoRoot, "src/lib/db/repos/apiKeysRepo.js"), "utf8");
+const machineIdSrc = fs.readFileSync(
+  path.join(repoRoot, "src/shared/utils/machineId.js"), "utf8");
+const KEY_PREFIX_REF = apiKeysRepoSrc.match(/key: `([^`$]+)\$\{randomBytes\((\d+)\)/);
+const KEY_SALT_DEFAULT = machineIdSrc.match(
+  /MACHINE_ID_SALT \|\| '([^']+)'/)[1];
+const KEY_INSERT_COLS = apiKeysRepoSrc
+  .match(/INSERT INTO apiKeys\(([^)]+)\)/)[1]
+  .split(",").map((s) => s.trim());
+check("keys konstanta source JS (prefix/byte/kolom/audit)",
+  [KEY_PREFIX_REF[1], Number(KEY_PREFIX_REF[2]), KEY_INSERT_COLS,
+   apiKeysRepoSrc.includes('type: "api_key.created"')],
+  ["sk-yur-", 32,
+   ["id", "key", "name", "machineId", "isActive", "createdAt",
+    "accessRestricted", "accessAllow", "rpmLimit", "tpmLimit",
+    "keyHash", "keyPrefix"],
+   true]);
+const refMachineId = (salt = KEY_SALT_DEFAULT) => createHash("sha256")
+  .update("golden-machine" + salt).digest("hex").substring(0, 16);
+const keyCount = () =>
+  db.prepare("SELECT COUNT(*) AS n FROM apiKeys").get().n;
+const keyRowById = (id) =>
+  db.prepare("SELECT * FROM apiKeys WHERE id = ?").get(id);
+const KEY_FORMAT_RE = new RegExp(
+  `^${KEY_PREFIX_REF[1]}[A-Za-z0-9_-]{43}$`);
+setSettings({ password: "$2a$hash" });
+const keyMut = await startSidecar({
+  YUR_API_RUST: "1", YUR_API_RUST_WRITE: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+  YUR_INTERNAL_INVALIDATE_TOKEN: INVALIDATE_TOKEN,
+});
+try {
+  const hitsK5 = fallbackHits;
+  const keyA = await rawReqBody(keyMut.port, "/api/keys", auth, "POST",
+    { name: "Kunci A" });
+  check("keys POST status+vary+no-store",
+    [keyA.status, keyA.headers.vary, keyA.headers["cache-control"]],
+    [201, "Origin", "no-store"]);
+  check("keys POST urutan kunci", Object.keys(keyA.json),
+    ["key", "name", "id", "machineId"]);
+  check("keys POST format key+id+machineId referensi JS",
+    [KEY_FORMAT_RE.test(keyA.json.key || ""),
+     /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+       .test(keyA.json.id || ""),
+     keyA.json.name, keyA.json.machineId === refMachineId()],
+    [true, true, "Kunci A", true]);
+  const keyARow = keyRowById(keyA.json.id);
+  const keyAHashOk = !!keyARow &&
+    createHash("sha256").update(keyA.json.key).digest("hex") === keyARow.keyHash &&
+    keyARow.key === `hash:${keyARow.keyHash}`;
+  check("keys POST baris DB persis create JS (hash boolean)",
+    [keyAHashOk, keyARow.name, keyARow.machineId === refMachineId(),
+     keyARow.isActive, keyARow.accessRestricted, keyARow.accessAllow,
+     keyARow.rpmLimit, keyARow.tpmLimit, keyARow.keyGroup,
+     keyARow.keyTemplate, keyARow.routingRules,
+     keyARow.quotaTokenDaily, keyARow.quotaTokenMonthly,
+     keyARow.quotaUsdDailyMicro, keyARow.quotaUsdMonthlyMicro,
+     keyARow.quotaIdrDaily, keyARow.quotaIdrMonthly,
+     keyARow.keyPrefix === keyA.json.key.slice(0, 12),
+     keyARow.mustRotate,
+     /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(keyARow.createdAt)],
+    [true, "Kunci A", true, 1, 0, "[]", null, null, null, null, null,
+     null, null, null, null, null, null, true, 0, true]);
+  check("keys invalidasi satu + token + tanpa cookie",
+    [keyInvalidations.length, keyInvalidations[0]?.token,
+     keyInvalidations[0]?.cookie],
+    [1, INVALIDATE_TOKEN, null]);
+  check("keys invalidasi payload tanpa key/hash",
+    [Object.keys(keyInvalidations[0]?.payload || {}),
+     keyInvalidations[0]?.payload?.v,
+     keyInvalidations[0]?.payload?.type,
+     keyInvalidations[0]?.payload?.id,
+     keyInvalidations[0]?.payload?.name,
+     /^[0-9a-f-]{36}$/.test(keyInvalidations[0]?.payload?.eventId || ""),
+     JSON.stringify(keyInvalidations[0]?.payload || {})
+       .includes(keyA.json.key),
+     JSON.stringify(keyInvalidations[0]?.payload || {})
+       .includes(keyARow.keyHash)],
+    [["v", "eventId", "type", "id", "name"], 1, "api_key.created",
+     keyA.json.id, "Kunci A", true, false, false]);
+  // GET Rust melihat hasil tulis, key null, secret tidak keluar.
+  const keyList = await rawReq(keyMut.port, "/api/keys", auth);
+  const listedA = keyList.json.keys.find((k) => k.id === keyA.json.id);
+  const keyListBody = JSON.stringify(keyList.json);
+  check("keys GET melihat hasil tulis tanpa secret",
+    [listedA?.key, listedA?.name, listedA?.keyPrefix,
+     listedA?.mustRotate, listedA?.quotaTokenDaily,
+     keyListBody.includes(keyA.json.key),
+     keyListBody.includes(keyARow.keyHash),
+     keyListBody.includes("keyHash")],
+    [null, "Kunci A", keyA.json.key.slice(0, 12), false, null,
+     false, false, false]);
+  // Nama whitespace verbatim + duplikat nama sah.
+  const keyWs = await rawReqBody(keyMut.port, "/api/keys", auth, "POST",
+    { name: "   " });
+  check("keys nama whitespace verbatim",
+    [keyWs.status, keyWs.json.name,
+     keyRowById(keyWs.json.id)?.name], [201, "   ", "   "]);
+  const dupK1 = await rawReqBody(keyMut.port, "/api/keys", auth, "POST",
+    { name: "Kunci A" });
+  check("keys duplikat nama 201 key+id beda",
+    [dupK1.status, dupK1.json.id !== keyA.json.id,
+     dupK1.json.key !== keyA.json.key], [201, true, true]);
+  // Error deterministik: name absen/null/"" + JSON rusak.
+  for (const [label, body] of [
+    ["tanpa nama", {}], ["nama null", { name: null }],
+    ["nama kosong", { name: "" }],
+  ]) {
+    const r = await rawReqBody(keyMut.port, "/api/keys", auth, "POST", body);
+    check(`keys POST 400 ${label}`, [r.status, r.json],
+      [400, { error: "Name is required" }]);
+  }
+  const keyMalformed = await rawReqBody(keyMut.port, "/api/keys",
+    auth, "POST", "{rusak");
+  check("keys JSON rusak 500", [keyMalformed.status, keyMalformed.json],
+    [500, { error: "Failed to create key" }]);
+  // Guard: CSRF sebelum auth, anon 401, CLI token 201.
+  const csrfKey = await rawReqBody(keyMut.port, "/api/keys",
+    { ...auth, "sec-fetch-site": "cross-site" }, "POST", { name: "csrf" });
+  check("keys CSRF cross-site", [csrfKey.status, csrfKey.json],
+    [403, { error: "CSRF: cross-site ditolak" }]);
+  const csrfKeyOrigin = await rawReqBody(keyMut.port, "/api/keys",
+    { ...auth, origin: "https://evil.example" }, "POST", { name: "csrf" });
+  check("keys CSRF Origin beda", [csrfKeyOrigin.status, csrfKeyOrigin.json],
+    [403, { error: "CSRF: Origin tidak sama" }]);
+  check("keys CSRF sebelum auth",
+    (await rawReqBody(keyMut.port, "/api/keys",
+      { "sec-fetch-site": "cross-site" }, "POST", { name: "csrf" })).status,
+    403);
+  check("keys anon 401",
+    (await rawReqBody(keyMut.port, "/api/keys", {}, "POST",
+      { name: "anon" })).status, 401);
+  const cliKey = await rawReqBody(keyMut.port, "/api/keys",
+    { "x-9r-cli-token": CLI_TOKEN }, "POST", { name: "Kunci CLI" });
+  check("keys CLI token 201", cliKey.status, 201);
+  check("keys jalur Rust tanpa fallback", fallbackHits, hitsK5);
+  // Notify hanya sukses: A, whitespace, duplikat, CLI = 4.
+  check("keys invalidasi hanya sukses",
+    [keyInvalidations.length,
+     keyInvalidations.every((i) => i.payload.type === "api_key.created")],
+    [4, true]);
+  // Fallback: patch/kuota/tipe aneh/varian path/nama panjang.
+  const countBeforeFallbackK = keyCount();
+  const fallbackCasesK = [
+    ["kuota budget-per-key", "/api/keys", { name: "x", quotaTokenDaily: 100 }],
+    ["kuota null", "/api/keys", { name: "x", quotaUsdDailyMicro: null }],
+    ["keyGroup", "/api/keys", { name: "x", keyGroup: "g" }],
+    ["keyTemplate", "/api/keys", { name: "x", keyTemplate: "t" }],
+    ["routingRules", "/api/keys", { name: "x", routingRules: {} }],
+    ["access", "/api/keys", { name: "x", access: { restricted: true, allow: [] } }],
+    ["resetQuotaUsage", "/api/keys", { name: "x", resetQuotaUsage: true }],
+    ["rpmLimit", "/api/keys", { name: "x", rpmLimit: 60 }],
+    ["kunci asing", "/api/keys", { name: "x", extra: 1 }],
+    ["nama angka", "/api/keys", { name: 123 }],
+    ["nama boolean", "/api/keys", { name: true }],
+    ["nama objek", "/api/keys", { name: {} }],
+    ["body array", "/api/keys", [1, 2]],
+    ["surrogate", "/api/keys", "{\"name\":\"\\ud800\"}"],
+    ["kapital", "/API/KEYS", { name: "x" }],
+    ["slash", "/api/keys/", { name: "x" }],
+    ["nama kepanjangan", "/api/keys", { name: "n".repeat(4001) }],
+  ];
+  for (const [label, p, body] of fallbackCasesK) {
+    const r = await rawReqBody(keyMut.port, p, auth, "POST", body);
+    check(`keys fallback ${label}`, r.json?.fallback, true);
+  }
+  check("keys fallback tepat sejumlah kasus",
+    fallbackHits, hitsK5 + fallbackCasesK.length);
+  check("keys fallback DB utuh + nol notify",
+    [keyCount(), keyInvalidations.length], [countBeforeFallbackK, 4]);
+  // Klien tidak bisa mencapai endpoint internal lewat sidecar.
+  const hitsBeforeInternalK = fallbackHits;
+  const internalK = await rawReqBody(keyMut.port,
+    "/api/yur/internal/api-key-invalidate",
+    { "x-yur-internal-token": INVALIDATE_TOKEN }, "POST",
+    { v: 1, eventId: "evt-klien-1", type: "api_key.created",
+      id: "x", name: "x" });
+  check("keys endpoint internal via sidecar 404",
+    [internalK.status, fallbackHits, keyInvalidations.length],
+    [404, hitsBeforeInternalK, 4]);
+  // machine-id hilang: fallback Node, Rust tidak membuat file.
+  const machineIdPath = path.join(dataDir, "machine-id");
+  fs.renameSync(machineIdPath, machineIdPath + ".bak");
+  try {
+    const noMachine = await rawReqBody(keyMut.port, "/api/keys", auth,
+      "POST", { name: "tanpa-machine" });
+    check("keys machine-id hilang fallback + file tidak dibuat",
+      [noMachine.json?.fallback, fs.existsSync(machineIdPath)],
+      [true, false]);
+  } finally {
+    fs.renameSync(machineIdPath + ".bak", machineIdPath);
+  }
+  // requireLogin=false lokal murni boleh create.
+  setSettings({ requireLogin: false });
+  const localKey = await rawReqBody(keyMut.port, "/api/keys",
+    { host: `127.0.0.1:${keyMut.port}` }, "POST", { name: "Kunci Lokal" });
+  check("keys requireLogin=false lokal 201", localKey.status, 201);
+  setSettings({ password: "$2a$hash" });
+  // Konkurensi: dua create bersamaan 201 id+key beda.
+  const raceKeys = await Promise.all([
+    rawReqBody(keyMut.port, "/api/keys", auth, "POST", { name: "Balap 1" }),
+    rawReqBody(keyMut.port, "/api/keys", auth, "POST", { name: "Balap 2" }),
+  ]);
+  check("keys balapan dua 201 id+key beda",
+    [raceKeys.map((r) => r.status),
+     raceKeys[0].json.id !== raceKeys[1].json.id,
+     raceKeys[0].json.key !== raceKeys[1].json.key],
+    [[201, 201], true, true]);
+} finally { keyMut.child.kill(); }
+
+// Salt kustom: machineId mengikuti MACHINE_ID_SALT persis JS;
+// salt kosong = default (cermin || JS).
+for (const [label, salt, wantSalt] of [
+  ["kustom", "salt-kustom-golden", "salt-kustom-golden"],
+  ["kosong=default", "", KEY_SALT_DEFAULT],
+]) {
+  const saltMut = await startSidecar({
+    YUR_API_RUST: "1", YUR_API_RUST_WRITE: "1", DATA_DIR: dataDir,
+    YUR_VERSION: "1.13.4", YUR_INTERNAL_INVALIDATE_TOKEN: INVALIDATE_TOKEN,
+    MACHINE_ID_SALT: salt,
+  });
+  try {
+    const r = await rawReqBody(saltMut.port, "/api/keys", auth, "POST",
+      { name: `Kunci Salt ${label}` });
+    check(`keys salt ${label} machineId referensi`,
+      [r.status, r.json.machineId === refMachineId(wantSalt)],
+      [201, true]);
+  } finally { saltMut.child.kill(); }
+}
+
 // Flag tulis mati (YUR_API_RUST saja): mutasi fallback Node utuh.
 const mutOff = await startSidecar({
   YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
@@ -1785,6 +2032,11 @@ try {
     [[nodeOff.json?.fallback, poolOff.json?.fallback],
      [nodeCount(), poolCount()]],
     [[true, true], countsOff]);
+  const countOffK = keyCount();
+  const keyOff = await rawReqBody(mutOff.port, "/api/keys", auth,
+    "POST", { name: "mati" });
+  check("keys flag tulis mati fallback + DB utuh",
+    [keyOff.json?.fallback, keyCount()], [true, countOffK]);
 } finally { mutOff.child.kill(); }
 
 // Mode publik + flag tulis: x-yur-public 404, CSRF tetap duluan.
@@ -1822,6 +2074,14 @@ try {
     { "x-yur-public": "1", "sec-fetch-site": "cross-site", ...auth }, "POST",
     { name: "publik2", proxyUrl: "http://proxy.example" });
   check("pool mode publik CSRF duluan 403", poolPubCsrf.status, 403);
+  const keyPub = await rawReqBody(mutPub.port, "/api/keys",
+    { "x-yur-public": "1", ...auth }, "POST", { name: "publik" });
+  check("keys mode publik 404", [keyPub.status, keyPub.json],
+    [404, { error: "Not found" }]);
+  const keyPubCsrf = await rawReqBody(mutPub.port, "/api/keys",
+    { "x-yur-public": "1", "sec-fetch-site": "cross-site", ...auth },
+    "POST", { name: "publik2" });
+  check("keys mode publik CSRF duluan 403", keyPubCsrf.status, 403);
 } finally { mutPub.child.kill(); }
 
 // Token invalidasi absen: mutasi fallback Node sebelum tulis,
@@ -1848,6 +2108,13 @@ try {
     [[nodeNoToken.json?.fallback, poolNoToken.json?.fallback],
      [nodeCount(), poolCount()], nodeInvalidations.length],
     [[true, true], countsNoToken, notifyNoToken]);
+  const countNoTokenK = keyCount();
+  const notifyNoTokenK = keyInvalidations.length;
+  const keyNoToken = await rawReqBody(mutNoToken.port, "/api/keys",
+    auth, "POST", { name: "tanpa-token" });
+  check("keys token absen fallback + DB utuh + nol notify",
+    [keyNoToken.json?.fallback, keyCount(), keyInvalidations.length],
+    [true, countNoTokenK, notifyNoTokenK]);
 } finally { mutNoToken.child.kill(); }
 
 // Notify gagal (Node 500): mutasi sudah commit, respons tetap
@@ -1887,6 +2154,16 @@ try {
   check("pool create 201 tanpa notify",
     [poolNotifyFail.status, nodeInvalidations.length],
     [201, notifyBeforeFailNP + 1]);
+  const notifyBeforeFailK = keyInvalidations.length;
+  invalidateFail = true;
+  const keyNotifyFail = await rawReqBody(mutNotifyFail.port,
+    "/api/keys", auth, "POST", { name: "Kunci Notify Gagal" });
+  invalidateFail = false;
+  check("keys notify gagal respons tetap 201 + baris DB + satu percobaan",
+    [keyNotifyFail.status,
+     !!keyRowById(keyNotifyFail.json.id),
+     keyInvalidations.length],
+    [201, true, notifyBeforeFailK + 1]);
 } finally { mutNotifyFail.child.kill(); }
 
 mock.close();

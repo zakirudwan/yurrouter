@@ -12,3 +12,6 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"
 futures-util = "0.3"
 serde_json = { version = "1", features = ["preserve_order"] }
 yur-db = { path = "../yur-db" }
+# Entropi OS untuk plaintext API key (batch mutasi #5);
+# sudah ada di Cargo.lock sebagai dependensi transitif.
+getrandom = "0.3"

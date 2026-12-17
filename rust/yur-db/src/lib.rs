@@ -5,7 +5,7 @@
 //!   `SQLITE_OPEN_READ_ONLY` + `PRAGMA query_only`. Satu-satunya
 //!   pengecualian: writer batch mutasi API Rust
 //!   (`combos_writer`, `settings_writer`,
-//!   `nodes_pools_writer`; di belakang flag tulis terpisah
+//!   `nodes_pools_writer`, `keys_writer`; di belakang flag tulis terpisah
 //!   default mati) menulis tabelnya dalam transaksi WAL
 //!   IMMEDIATE.
 //! - Schema/WAL-compatible dengan DB Node (`src/lib/db/schema.js`,
@@ -32,6 +32,7 @@
 
 pub mod combos_writer;
 pub mod conn_crypto;
+pub mod keys_writer;
 pub mod nodes_pools_writer;
 pub mod settings_writer;
 

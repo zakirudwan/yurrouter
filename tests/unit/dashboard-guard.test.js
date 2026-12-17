@@ -493,4 +493,17 @@ describe("dashboard guard kanal invalidasi combos", () => {
     expect((await proxy(internalReq(
       { "x-yur-internal-token": TOKEN, "sec-fetch-site": "cross-site" }, "POST", SP))).status).toBe(403);
   });
+  it("api-key-invalidate: POST token valid lewat, selain itu 401/404/403", async () => {
+    const KP = "/api/yur/internal/api-key-invalidate";
+    const ok = await proxy(internalReq({ "x-yur-internal-token": TOKEN }, "POST", KP));
+    expect(ok).toBe(mocks.nextResponse);
+    expect((await proxy(internalReq({}, "POST", KP))).status).toBe(401);
+    expect((await proxy(internalReq({ "x-yur-internal-token": TOKEN }, "GET", KP))).status).toBe(401);
+    process.env.YUR_PUBLIC_MODE = "1";
+    expect((await proxy(internalReq(
+      { "x-yur-internal-token": TOKEN, "x-yur-public": "1" }, "POST", KP))).status).toBe(404);
+    delete process.env.YUR_PUBLIC_MODE;
+    expect((await proxy(internalReq(
+      { "x-yur-internal-token": TOKEN, "sec-fetch-site": "cross-site" }, "POST", KP))).status).toBe(403);
+  });
 });

@@ -461,3 +461,40 @@ Belum: PUT/DELETE node/pool, mutasi keys/providers,
 enkripsi/migrasi, aktivasi produksi (pale-tide/hermes-orkut
 tidak disentuh), push/CI, tes HP, single binary final.
 Kuota 15+15 tidak terpenuhi (satu agent).
+
+## Batch mutasi API #5 (keys create name-only), 18 Des 2026
+Spec docs/rust-keys-mutation-spec.md, di atas batch
+mutasi #4 nodes/pools create (b105b410, golden 396/396).
+Create paling aman saja: POST /api/keys body {name}
+persis di sidecar belakang YUR_API_RUST_WRITE=1
+(CSRF -> mode publik -> auth sama, writer WAL IMMEDIATE
+keys_writer kolom apiKeys persis skema 22, fallback Node
+sebelum tulis untuk bentuk di luar subset). Budget-per-
+key TIDAK dihidupkan: field kuota/grup/templat/aturan/
+access/rpm/tpm/reset = kunci asing fallback Node, baris
+Rust kuota NULL, tanpa enforcement baru. Nama verbatim
+tanpa trim (whitespace sah), absen/null/"" 400, tipe
+lain fallback. Key sk-yur- + 32 byte getrandom OS
+base64url, hash sha256 hanya di DB (key=hash:<hex>),
+plaintext hanya respons 201 no-store (deviasi hardening
+tercatat), tidak dilog/tidak di invalidasi; audit
+api_key.created lewat kanal invalidasi baru
+/api/yur/internal/api-key-invalidate (token per-proses
+sama, dedupe, payload tanpa key/hash, dampak terburuk
+audit palsu). Temuan adversarial: launcher belum
+meneruskan MACHINE_ID_SALT sehingga salt kustom operator
+membuat machineId Rust menyimpang dari Node — kini
+diteruskan hanya saat flag tulis nyala + tes; file
+machine-id hilang/kosong fallback Node (Rust tidak
+membuat file); entropi gagal fallback tanpa cadangan
+lemah. Golden lawan JS hidup 447/447 (konstanta prefix/
+byte/kolom INSERT/salt diekstrak source, hash diperiksa
+boolean tanpa mencetak secret), sidecar unit 42/42,
+yur-db 16+4, vitest invalidate combo/settings/node/key
++ launcher + dashboard-guard 75/75 (test invalidate
+baru masuk daftar CI), fmt+clippy -D warnings bersih.
+Belum: PUT/DELETE/GET-by-id keys, create berpatch,
+enforcement budget-per-key, mutasi providers,
+enkripsi/migrasi, aktivasi produksi (pale-tide/
+hermes-orkut tidak disentuh), push/CI, tes HP, single
+binary final. Kuota 15+15 tidak terpenuhi (satu agent).

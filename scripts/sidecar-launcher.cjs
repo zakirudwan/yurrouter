@@ -79,6 +79,11 @@ function startSidecar(env = process.env, spawnFn = spawn, root, options = {}) {
         : crypto.randomBytes(32).toString("hex");
       process.env.YUR_INTERNAL_INVALIDATE_TOKEN = token;
       childEnv.YUR_INTERNAL_INVALIDATE_TOKEN = token;
+      // Batch mutasi #5 (create apiKeys): machineId Rust
+      // harus memakai salt yang sama dengan Node, kalau
+      // tidak machineId baris key menyimpang. Hanya saat
+      // flag tulis nyala; kosong = default di kedua sisi.
+      if (env.MACHINE_ID_SALT) childEnv.MACHINE_ID_SALT = env.MACHINE_ID_SALT;
     }
     for (const k of ["DATA_DIR", "JWT_SECRET", "YUR_DB_PATH"]) if (env[k]) childEnv[k] = env[k];
     // Batch API #3 (providers + dekripsi connCrypto read-only):

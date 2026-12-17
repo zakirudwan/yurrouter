@@ -16,6 +16,7 @@ mod api;
 mod catalog;
 mod combos_mut;
 mod embed;
+mod keys_mut;
 mod nodes_pools_mut;
 mod settings_mut;
 
@@ -945,6 +946,7 @@ enum Notify {
     Combo(combos_mut::Invalidation),
     Settings(settings_mut::Invalidation),
     Node(nodes_pools_mut::Invalidation),
+    Key(keys_mut::Invalidation),
 }
 
 impl Notify {
@@ -953,6 +955,7 @@ impl Notify {
             Notify::Combo(_) => "/api/yur/internal/combo-invalidate",
             Notify::Settings(_) => "/api/yur/internal/settings-invalidate",
             Notify::Node(_) => "/api/yur/internal/provider-node-invalidate",
+            Notify::Key(_) => "/api/yur/internal/api-key-invalidate",
         }
     }
     fn label(&self) -> &'static str {
@@ -960,6 +963,7 @@ impl Notify {
             Notify::Combo(_) => "combos",
             Notify::Settings(_) => "settings",
             Notify::Node(_) => "provider-node",
+            Notify::Key(_) => "api-key",
         }
     }
     fn payload(&self, event_id: &str) -> serde_json::Value {
@@ -967,6 +971,7 @@ impl Notify {
             Notify::Combo(inv) => inv.payload(event_id),
             Notify::Settings(inv) => inv.payload(event_id),
             Notify::Node(inv) => inv.payload(event_id),
+            Notify::Key(inv) => inv.payload(event_id),
         }
     }
 }
@@ -1436,6 +1441,143 @@ async fn nodes_pools_mutation(
     finish_mutation(state, peer, parts, bytes, outcome).await
 }
 
+/// Batch mutasi API Rust #5: POST /api/keys create
+/// name-only subset aman di belakang YUR_API_RUST_WRITE=1
+/// (docs/rust-keys-mutation-spec.md). Urutan guard sama
+/// persis batch sebelumnya. Kunci asing (kuota/grup/
+/// templat/aturan/access/reset) fallback Node sebelum
+/// tulis — budget-per-key tidak dihidupkan. Plaintext
+/// key hanya di respons 201 (no-store), hash hanya di DB.
+async fn keys_mutation(state: AppState, peer: SocketAddr, req: Request) -> Response {
+    if !state.api_rust
+        || !state.api_rust_write
+        || state.invalidate_token.is_none()
+        || !upstream_is_loopback_http(&state.upstream)
+    {
+        return proxy(State(state), ConnectInfo(peer), req).await;
+    }
+    let headers = req.headers().clone();
+    let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+    if let Some(msg) =
+        combos_mut::csrf_error(header("sec-fetch-site"), header("origin"), header("host"))
+    {
+        return batch2_deny(StatusCode::FORBIDDEN, msg);
+    }
+    if state.public_mode && header("x-yur-public") == Some("1") {
+        return batch2_deny(StatusCode::NOT_FOUND, "Not found");
+    }
+    let declared_len = header("content-length").and_then(|v| v.trim().parse::<u64>().ok());
+    if declared_len.is_some_and(|len| len > MUTATION_BODY_CAP as u64) {
+        return proxy(State(state), ConnectInfo(peer), req).await;
+    }
+    let local = is_local_request(peer, &headers);
+    let cookie = header("cookie").map(str::to_string);
+    let cli_token = header("x-9r-cli-token")
+        .filter(|v| !v.is_empty())
+        .map(str::to_string);
+    let (parts, body) = req.into_parts();
+    let bytes = match axum::body::to_bytes(body, MUTATION_BODY_CAP + 1).await {
+        Ok(bytes) if bytes.len() <= MUTATION_BODY_CAP => bytes,
+        _ => return batch2_deny(StatusCode::PAYLOAD_TOO_LARGE, "Payload too large"),
+    };
+    let db_path = state.db_path.clone();
+    let data_dir = state.data_dir.clone();
+    let headroom_url = state.headroom_url.clone();
+    let bytes_for_task = bytes.clone();
+    let outcome = tokio::task::spawn_blocking(move || -> MutOutcome {
+        let Ok(db) = yur_db::YurDb::open_readonly(&db_path) else {
+            return MutOutcome::Fallback;
+        };
+        let Ok(raw) = db.settings_raw() else {
+            return MutOutcome::Fallback;
+        };
+        if !raw.is_object() {
+            return MutOutcome::Fallback;
+        }
+        let merged = api::merge_settings(&raw, &headroom_url);
+        match guard_allows(
+            &db,
+            &merged,
+            cli_token.as_deref(),
+            cookie.as_deref(),
+            local,
+            data_dir.as_deref(),
+        ) {
+            Guard::Allow => {}
+            Guard::Deny => return MutOutcome::Deny(StatusCode::UNAUTHORIZED, "Unauthorized"),
+            Guard::Fallback => return MutOutcome::Fallback,
+        }
+        drop(db);
+        let name = match keys_mut::body_shape(&bytes_for_task) {
+            keys_mut::BodyShape::Fields(f) => f,
+            keys_mut::BodyShape::Malformed => {
+                return MutOutcome::Done(
+                    500,
+                    serde_json::json!({ "error": "Failed to create key" }),
+                    None,
+                    false,
+                )
+            }
+            keys_mut::BodyShape::Fallback => return MutOutcome::Fallback,
+        };
+        // machineId + entropi hanya bila name sah (urutan
+        // JS: cek name dulu). File machine-id hilang/kosong
+        // atau salt env bukan UTF-8 = fallback Node (JS
+        // yang membuat raw id); entropi gagal = fallback.
+        let (machine_id, plaintext_key) = match &name {
+            keys_mut::NameField::Text(_) => {
+                let salt = match std::env::var_os("MACHINE_ID_SALT") {
+                    None => Some(String::new()),
+                    Some(v) => v.into_string().ok(),
+                };
+                let machine_id = salt.and_then(|salt| {
+                    let raw =
+                        std::fs::read_to_string(data_dir.as_ref()?.join("machine-id")).ok()?;
+                    keys_mut::machine_id_from_raw(&raw, &salt)
+                });
+                (machine_id, keys_mut::generate_key())
+            }
+            keys_mut::NameField::Missing => (None, None),
+        };
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0);
+        let now = combos_mut::iso_from_ms(now_ms);
+        let new_id = combos_mut::uuid_v4();
+        let (decision, pending_invalidation) = keys_mut::decide_post(
+            &name,
+            machine_id.as_deref(),
+            plaintext_key.as_deref(),
+            &new_id,
+            &now,
+        );
+        let Some(mut writer) = yur_db::keys_writer::KeysWriter::open(&db_path) else {
+            return MutOutcome::Fallback;
+        };
+        match writer.mutate(|| decision) {
+            // no-store: respons 201 membawa plaintext key
+            // (deviasi hardening dari route JS, spec).
+            yur_db::keys_writer::KeysWriteOutcome::Done(status, body) => {
+                MutOutcome::Done(status, body, pending_invalidation.map(Notify::Key), true)
+            }
+            yur_db::keys_writer::KeysWriteOutcome::Fallback => MutOutcome::Fallback,
+            // Commit ambigu: tanpa notify, tanpa fallback
+            // (bisa menggandakan create; plaintext tidak
+            // sampai ke pemanggil — spec).
+            yur_db::keys_writer::KeysWriteOutcome::Ambiguous => MutOutcome::Done(
+                500,
+                serde_json::json!({ "error": "Failed to create key" }),
+                None,
+                false,
+            ),
+        }
+    })
+    .await
+    .unwrap_or(MutOutcome::Fallback);
+    finish_mutation(state, peer, parts, bytes, outcome).await
+}
+
 /// /api/combos/:id — PUT/DELETE mutasi batch #1; GET by id dan
 /// subroute statis (presets/preview/health) tetap Node.
 async fn combo_id_route(
@@ -1495,6 +1637,9 @@ async fn api_route(
     }
     if path == "/api/proxy-pools" && method == axum::http::Method::POST {
         return nodes_pools_mutation(state, peer, req, CreateKind::Pool).await;
+    }
+    if path == "/api/keys" && method == axum::http::Method::POST {
+        return keys_mutation(state, peer, req).await;
     }
     if !state.api_rust
         || !(method == axum::http::Method::GET
@@ -1637,6 +1782,7 @@ mod tests {
         assert!(!is_proxy_path("/api/yur/internal/combo-invalidate"));
         assert!(!is_proxy_path("/api/yur/internal/settings-invalidate"));
         assert!(!is_proxy_path("/api/yur/internal/provider-node-invalidate"));
+        assert!(!is_proxy_path("/api/yur/internal/api-key-invalidate"));
     }
 
     #[test]

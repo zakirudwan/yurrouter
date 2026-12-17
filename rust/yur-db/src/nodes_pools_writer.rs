@@ -168,7 +168,7 @@ impl NodesPoolsWriter {
 }
 
 /// Kolom tabel persis skema (nama + urutan), atau false.
-fn columns_exact(tx: &rusqlite::Transaction<'_>, table: &str, want: &[&str]) -> bool {
+pub(crate) fn columns_exact(tx: &rusqlite::Transaction<'_>, table: &str, want: &[&str]) -> bool {
     // Nama tabel dari konstanta internal saja, bukan input.
     let Ok(mut stmt) = tx.prepare(&format!("PRAGMA table_info({table})")) else {
         return false;

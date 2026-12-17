@@ -50,7 +50,7 @@ describe("sidecar launcher flag", () => {
     const spawnFn = vi.fn(() => child);
     const env = { YUR_SIDECAR: "1", YUR_SIDECAR_BIN: "/bin/yur-sidecar", YUR_API_RUST: "1", DATA_DIR: "/data", JWT_SECRET: "s".repeat(40),
       YUR_PUBLIC_MODE: "1", ENABLE_TRANSLATOR: "true", HEADROOM_URL: "http://localhost:9999",
-      YUR_FEATURE_PERSONA: "1", NEXT_PUBLIC_YUR_FEATURE_MITM: "0", YUR_MASTER_SECRET: "m".repeat(40), YUR_API_RUST_WRITE: "1", UNRELATED_SECRET: "nope" };
+      YUR_FEATURE_PERSONA: "1", NEXT_PUBLIC_YUR_FEATURE_MITM: "0", YUR_MASTER_SECRET: "m".repeat(40), YUR_API_RUST_WRITE: "1", MACHINE_ID_SALT: "salt-kustom", UNRELATED_SECRET: "nope" };
     startSidecar(env, spawnFn);
     const childEnv = spawnFn.mock.calls[0][2].env;
     expect(childEnv.YUR_API_RUST).toBe("1");
@@ -65,6 +65,8 @@ describe("sidecar launcher flag", () => {
     expect(childEnv.NEXT_PUBLIC_YUR_FEATURE_MITM).toBe("0");
     expect(childEnv.YUR_MASTER_SECRET).toBe("m".repeat(40));
     expect(childEnv.YUR_API_RUST_WRITE).toBe("1");
+    // Batch mutasi #5: salt machineId hanya flag tulis nyala.
+    expect(childEnv.MACHINE_ID_SALT).toBe("salt-kustom");
     expect(childEnv.UNRELATED_SECRET).toBeUndefined();
     __resetStartedForTest();
     const spawn2 = vi.fn(() => fakeChild());
@@ -75,6 +77,7 @@ describe("sidecar launcher flag", () => {
     expect(spawn2.mock.calls[0][2].env.YUR_PUBLIC_MODE).toBeUndefined();
     expect(spawn2.mock.calls[0][2].env.YUR_MASTER_SECRET).toBeUndefined();
     expect(spawn2.mock.calls[0][2].env.YUR_API_RUST_WRITE).toBeUndefined();
+    expect(spawn2.mock.calls[0][2].env.MACHINE_ID_SALT).toBeUndefined();
   });
   it("token invalidasi hanya flag tulis nyala, operator dihormati", () => {
     const saved = process.env.YUR_INTERNAL_INVALIDATE_TOKEN;
@@ -83,8 +86,9 @@ describe("sidecar launcher flag", () => {
       const base = { YUR_SIDECAR: "1", YUR_SIDECAR_BIN: "/bin/yur-sidecar", YUR_API_RUST: "1" };
       // Flag tulis mati: tidak dibangkitkan, env Node tidak disentuh.
       let spawnFn = vi.fn(() => fakeChild());
-      startSidecar({ ...base }, spawnFn);
+      startSidecar({ ...base, MACHINE_ID_SALT: "salt-kustom" }, spawnFn);
       expect(spawnFn.mock.calls[0][2].env.YUR_INTERNAL_INVALIDATE_TOKEN).toBeUndefined();
+      expect(spawnFn.mock.calls[0][2].env.MACHINE_ID_SALT).toBeUndefined();
       expect(process.env.YUR_INTERNAL_INVALIDATE_TOKEN).toBeUndefined();
       __resetStartedForTest();
       // Flag tulis nyala: dibangkitkan, sama di env Node + anak.
