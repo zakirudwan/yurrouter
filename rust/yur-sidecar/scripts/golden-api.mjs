@@ -1,6 +1,7 @@
-// Golden differential batch API #1+#2+#3: sidecar Rust hidup lawan
+// Golden differential batch API #1+#2+#3+#4: sidecar Rust hidup lawan
 // referensi JS route (health/version/require-login/auth-status +
-// settings/combos/provider-nodes/proxy-pools berauth + guard).
+// settings/combos/provider-nodes/proxy-pools berauth + guard +
+// providers dekripsi connCrypto + katalog registry catalog=1).
 // DB WAL dibuat node:sqlite dan TIDAK ditutup (penulis Node hidup),
 // token HS256 node:crypto, mock Node = penanda fallback.
 // Pakai: node golden-api.mjs [path-binary-sidecar]
@@ -502,10 +503,51 @@ try {
   check("providers envelope tidak keluar",
     JSON.stringify(prov.json).includes("_yurEnc"), false);
   check("providers anon 401", (await rawReq(port, "/api/providers", {})).status, 401);
-  check("providers catalog=1 fallback",
-    (await rawReq(port, "/api/providers?catalog=1", auth)).json.fallback, true);
   check("providers catalog=0 rust",
     (await rawReq(port, "/api/providers?catalog=0", auth)).status, 200);
+  // ===== Batch #4: katalog registry ?catalog=1 =====
+  // Referensi JS hidup: REGISTRY asli + getProviderMetadata asli
+  // (alias @/ ditulis ulang ke path file), persis getProviderCatalog.
+  // Gagal di sini = registry berubah tanpa codegen ulang:
+  // node rust/yur-sidecar/scripts/gen-provider-catalog.mjs
+  const { default: REGISTRY } = await import(
+    new URL("../../../open-sse/providers/registry/index.js", import.meta.url));
+  const metaSrc = fs.readFileSync(
+    path.join(repoRoot, "src/lib/yur/providerMetadata.js"), "utf8")
+    .replace("@/shared/constants/providerMeta.js",
+      new URL("../../../src/shared/constants/providerMeta.js", import.meta.url).href);
+  const { getProviderMetadata } = await import(
+    "data:text/javascript," + encodeURIComponent(metaSrc));
+  const refCatalog = REGISTRY.map((r) => getProviderMetadata(r));
+  const cat = await rawReq(port, "/api/providers?catalog=1", auth);
+  check("providers catalog=1 status+vary", [cat.status, cat.headers.vary], [200, "Origin"]);
+  check("providers catalog=1 kontrak penuh JS hidup (urutan kunci termasuk)",
+    cat.json, { ...refProviders(), catalog: refCatalog });
+  check("providers catalog jumlah+id unik",
+    [cat.json.catalog.length, new Set(cat.json.catalog.map((e) => e.id)).size],
+    [refCatalog.length, refCatalog.length]);
+  // alias undefined di JS hilang di JSON (gitlab/mmf).
+  check("providers catalog alias hilang gitlab/mmf",
+    cat.json.catalog.filter((e) => !("alias" in e)).map((e) => e.id),
+    refCatalog.filter((e) => e.alias === undefined).map((e) => e.id));
+  check("providers catalog=1 anon 401 bukan fallback",
+    (await rawReq(port, "/api/providers?catalog=1", {})).status, 401);
+  for (const q of ["catalog=true", "catalog=", "catalog", "Catalog=1", "catalog=1;x=2"]) {
+    const r = await rawReq(port, `/api/providers?${q}`, auth);
+    check(`providers ${q} tanpa katalog`,
+      [r.status, "catalog" in r.json], [200, false]);
+  }
+  check("providers catalog=%31 menyala",
+    (await rawReq(port, "/api/providers?catalog=%31", auth)).json.catalog.length,
+    refCatalog.length);
+  check("providers catalog duplikat nilai pertama mati",
+    "catalog" in (await rawReq(port, "/api/providers?catalog=0&catalog=1", auth)).json,
+    false);
+  check("providers catalog duplikat nilai pertama menyala",
+    (await rawReq(port, "/api/providers?catalog=1&catalog=0", auth)).json.catalog.length,
+    refCatalog.length);
+  check("providers catalog=1 POST fallback",
+    (await rawReq(port, "/api/providers?catalog=1", auth, "POST")).json.fallback, true);
   check("providers POST fallback",
     (await rawReq(port, "/api/providers", auth, "POST")).json.fallback, true);
   check("providers kapital fallback",
@@ -521,6 +563,8 @@ try {
     '{"a":'.repeat(150) + "1" + "}".repeat(150), T, T);
   check("providers nesting dalam fallback",
     (await rawReq(port, "/api/providers", auth)).json.fallback, true);
+  check("providers nesting dalam catalog=1 fallback",
+    (await rawReq(port, "/api/providers?catalog=1", auth)).json.fallback, true);
   db.prepare("DELETE FROM providerConnections WHERE id='deep1'").run();
   insConn.run("huge1", "openai", "apikey", "Huge", null, 21, 1,
     JSON.stringify({ accounts: [], _yurEnc: encryptEnvelope(
@@ -528,8 +572,8 @@ try {
   check("providers indeks envelope raksasa fallback",
     (await rawReq(port, "/api/providers", auth)).json.fallback, true);
   db.prepare("DELETE FROM providerConnections WHERE id='huge1'").run();
-  check("batch3 fallback hanya catalog/POST/kapital/deep/huge",
-    fallbackHits, hitsP + 5);
+  check("batch3+4 fallback hanya POST/kapital/catalog-POST/deep/deep-catalog/huge",
+    fallbackHits, hitsP + 6);
 
   // Mutasi + varian path -> fallback Node (guard/handler JS).
   check("POST settings fallback",
@@ -560,6 +604,9 @@ try {
   check("mode publik providers 404",
     (await rawReq(pub.port, "/api/providers", { "x-yur-public": "1",
       cookie: `auth_token=${TOKENS.plain}` })).status, 404);
+  check("mode publik providers catalog=1 404",
+    (await rawReq(pub.port, "/api/providers?catalog=1", { "x-yur-public": "1",
+      cookie: `auth_token=${TOKENS.plain}` })).status, 404);
   const ok = await rawReq(pub.port, "/api/settings",
     { cookie: `auth_token=${TOKENS.plain}` });
   check("mode publik tanpa header + sesi 200", ok.status, 200);
@@ -576,6 +623,9 @@ try {
   const pv = await rawReq(off.port, "/api/providers",
     { cookie: `auth_token=${TOKENS.plain}` });
   check("flag-off providers fallback", pv.json.fallback, true);
+  const pc = await rawReq(off.port, "/api/providers?catalog=1",
+    { cookie: `auth_token=${TOKENS.plain}` });
+  check("flag-off providers catalog=1 fallback", pc.json.fallback, true);
 } finally { off.child.kill(); }
 
 // DB hilang -> require-login/auth fallback, health tetap Rust.

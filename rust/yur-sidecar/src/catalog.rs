@@ -1,0 +1,397 @@
+//! Batch API routes Rust #4 (docs/rust-api-batch4-spec.md): katalog
+//! provider `GET /api/providers?catalog=1`, cermin
+//! getProviderCatalog() = REGISTRY.map(getProviderMetadata).
+//! Field mentah registry ter-embed dari codegen
+//! scripts/gen-provider-catalog.mjs; logika metadata
+//! (providerMetadata.js + providerMeta.js) dihitung di sini.
+//! Golden differential membandingkan lawan JS hidup, jadi registry
+//! berubah tanpa codegen ulang = golden merah, bukan katalog basi.
+
+use serde_json::{json, Map, Value};
+use std::sync::OnceLock;
+
+use crate::api::js_truthy;
+
+const RAW_CATALOG: &str = include_str!("provider_catalog.json");
+
+/// PROVIDER_CATEGORIES providerMeta.js (id -> label).
+const CATEGORY_LABELS: &[(&str, &str)] = &[
+    ("apikey", "Kunci API"),
+    ("oauth", "OAuth"),
+    ("freeTier", "Tingkat Gratis"),
+    ("free", "Gratis / Tanpa Auth"),
+    ("webCookie", "Kue Web"),
+];
+
+/// MEDIA_KIND_FROM_CONFIG providerMeta.js, urutan objek JS persis
+/// (urutan ini menentukan urutan serviceKinds turunan di Set).
+const MEDIA_KIND_FROM_CONFIG: &[(&str, &str)] = &[
+    ("ttsConfig", "tts"),
+    ("sttConfig", "stt"),
+    ("embeddingConfig", "embedding"),
+    ("imageConfig", "image"),
+    ("imageToTextConfig", "imageToText"),
+    ("videoConfig", "video"),
+    ("musicConfig", "music"),
+    ("searchViaChat", "webSearch"),
+    ("fetchConfig", "webFetch"),
+    ("systemoneConfig", "systemone"),
+    ("ocrConfig", "ocr"),
+];
+
+/// JS `a || b`: a bila truthy, selain itu b. None = undefined
+/// (kunci hilang di JSON.stringify).
+fn or_truthy(a: Option<&Value>, b: Option<&Value>) -> Option<Value> {
+    if js_truthy(a) {
+        a.cloned()
+    } else {
+        b.cloned()
+    }
+}
+
+/// JS `x || null`.
+fn or_null(v: Option<&Value>) -> Value {
+    if js_truthy(v) {
+        v.cloned().unwrap_or(Value::Null)
+    } else {
+        Value::Null
+    }
+}
+
+/// JS String(x) untuk label kategori tak dikenal.
+fn js_string(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        Value::Bool(b) => b.to_string(),
+        Value::Number(n) => n.to_string(),
+        Value::Null => "null".into(),
+        Value::Array(items) => items
+            .iter()
+            .map(|i| {
+                if i.is_null() {
+                    String::new()
+                } else {
+                    js_string(i)
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(","),
+        Value::Object(_) => "[object Object]".into(),
+    }
+}
+
+fn category_label(category: Option<&Value>) -> String {
+    if let Some(cat) = category.and_then(|c| c.as_str()) {
+        if let Some((_, label)) = CATEGORY_LABELS.iter().find(|(id, _)| *id == cat) {
+            return (*label).to_string();
+        }
+    }
+    // getCategoryLabel: label || String(category || "unknown")
+    match category {
+        Some(c) if js_truthy(Some(c)) => js_string(c),
+        _ => "unknown".into(),
+    }
+}
+
+/// resolveProviderServiceKinds: Set berurutan deklarasi ->
+/// media.serviceKinds -> turunan config; kosong -> ["llm"].
+/// None = bentuk yang di JS melempar (media.serviceKinds truthy
+/// bukan iterable) -> fallback Node.
+fn service_kinds(entry: &Value) -> Option<Value> {
+    let mut kinds: Vec<Value> = Vec::new();
+    let mut add = |k: Value| {
+        if !kinds.contains(&k) {
+            kinds.push(k);
+        }
+    };
+    if let Some(declared) = entry.get("serviceKinds").and_then(|v| v.as_array()) {
+        for k in declared {
+            add(k.clone());
+        }
+    }
+    match entry.get("mediaServiceKinds") {
+        None | Some(Value::Null) => {}
+        Some(Value::Array(items)) => {
+            for k in items {
+                add(k.clone());
+            }
+        }
+        // String iterable per karakter di JS; bentuk lain truthy
+        // melempar TypeError. Keduanya tidak ada di registry:
+        // fallback Node yang memutuskan, bukan tebakan Rust.
+        Some(other) if js_truthy(Some(other)) => return None,
+        Some(_) => {}
+    }
+    let config_keys: Vec<&str> = entry
+        .get("configKeys")
+        .and_then(|v| v.as_array())
+        .map(|a| a.iter().filter_map(|v| v.as_str()).collect())
+        .unwrap_or_default();
+    for (config_key, kind) in MEDIA_KIND_FROM_CONFIG {
+        if config_keys.contains(config_key) {
+            add(json!(kind));
+        }
+    }
+    if kinds.is_empty() {
+        kinds.push(json!("llm"));
+    }
+    Some(Value::Array(kinds))
+}
+
+/// isLocalProvider: baseUrl "local-device" persis atau cocok
+/// /localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0/i.
+fn is_local(entry: &Value) -> bool {
+    let Some(urls) = entry.get("baseUrls").and_then(|v| v.as_array()) else {
+        return false;
+    };
+    urls.iter().filter_map(|u| u.as_str()).any(|u| {
+        u == "local-device" || {
+            let lower = u.to_ascii_lowercase();
+            ["localhost", "127.0.0.1", "[::1]", "0.0.0.0"]
+                .iter()
+                .any(|p| lower.contains(p))
+        }
+    })
+}
+
+/// isTosAvoidProvider: tosAvoid === true, atau
+/// (display.deprecationNotice ?? deprecationNotice) === "RISK_NOTICE".
+fn tos_avoid(entry: &Value) -> bool {
+    if entry.get("tosAvoid") == Some(&Value::Bool(true)) {
+        return true;
+    }
+    let notice = entry
+        .get("display")
+        .and_then(|d| d.get("deprecationNotice"))
+        .filter(|v| !v.is_null())
+        .or_else(|| entry.get("deprecationNotice"));
+    notice.and_then(|v| v.as_str()) == Some("RISK_NOTICE")
+}
+
+/// getProviderMetadata satu entri mentah. None -> fallback Node.
+pub fn provider_metadata(entry: &Value) -> Option<Value> {
+    if !entry.is_object() {
+        return None;
+    }
+    // const display = entry.display || {}
+    let empty = json!({});
+    let display = if js_truthy(entry.get("display")) {
+        entry.get("display").unwrap_or(&empty)
+    } else {
+        &empty
+    };
+    let id = entry.get("id");
+    let category = entry.get("category");
+    let tos = tos_avoid(entry);
+    let excluded = match entry.get("excludedFromAuto") {
+        Some(Value::Bool(b)) => *b,
+        _ => tos,
+    };
+    let is_free = matches!(category.and_then(|c| c.as_str()), Some("free" | "freeTier"))
+        || entry.get("hasFree") == Some(&Value::Bool(true));
+
+    let mut out = Map::new();
+    let mut put = |key: &str, value: Option<Value>| {
+        if let Some(v) = value {
+            out.insert(key.into(), v);
+        }
+    };
+    put("id", id.cloned());
+    put("alias", or_truthy(entry.get("uiAlias"), entry.get("alias")));
+    put("name", or_truthy(display.get("name"), id));
+    put("icon", Some(or_null(display.get("icon"))));
+    put("color", Some(or_null(display.get("color"))));
+    put("textIcon", Some(or_null(display.get("textIcon"))));
+    put("category", category.cloned());
+    put("categoryLabel", Some(json!(category_label(category))));
+    // priority ?? 999 (null ikut 999, 0 tetap 0)
+    put(
+        "priority",
+        Some(match entry.get("priority") {
+            None | Some(Value::Null) => json!(999),
+            Some(v) => v.clone(),
+        }),
+    );
+    put("hidden", Some(json!(js_truthy(entry.get("hidden")))));
+    put("noAuth", Some(json!(js_truthy(entry.get("noAuth")))));
+    put("serviceKinds", Some(service_kinds(entry)?));
+    put("authModes", Some(or_null(entry.get("authModes"))));
+    put("authType", Some(or_null(entry.get("authType"))));
+    put("hasFree", Some(json!(js_truthy(entry.get("hasFree")))));
+    put("freeQuotas", Some(or_null(entry.get("freeQuotas"))));
+    put("freeNote", Some(or_null(entry.get("freeNote"))));
+    put(
+        "passthroughModels",
+        Some(json!(js_truthy(entry.get("passthroughModels")))),
+    );
+    put("hasOAuth", Some(json!(js_truthy(entry.get("hasOAuth")))));
+    put("isLocal", Some(json!(is_local(entry))));
+    put("isFree", Some(json!(is_free)));
+    put("tosAvoid", Some(json!(tos)));
+    put("excludedFromAuto", Some(json!(excluded)));
+    Some(Value::Object(out))
+}
+
+/// Katalog penuh ter-embed, dibangun sekali per proses.
+/// None (JSON mentah rusak) -> fallback Node.
+pub fn provider_catalog() -> Option<Value> {
+    static CATALOG: OnceLock<Option<Value>> = OnceLock::new();
+    CATALOG
+        .get_or_init(|| {
+            let raw: Value = serde_json::from_str(RAW_CATALOG).ok()?;
+            let entries = raw.as_array()?;
+            let mut catalog = Vec::with_capacity(entries.len());
+            for entry in entries {
+                catalog.push(provider_metadata(entry)?);
+            }
+            Some(Value::Array(catalog))
+        })
+        .clone()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn metadata_truthiness_nullish_and_dropped_alias() {
+        // uiAlias kosong -> alias; keduanya falsy -> kunci hilang.
+        let e = provider_metadata(&json!({
+            "id": "x", "uiAlias": "", "alias": "xa",
+            "display": {"name": "", "icon": null},
+            "category": "oauth", "priority": 0,
+        }))
+        .unwrap();
+        assert_eq!(e["alias"], "xa");
+        assert_eq!(e["name"], "x");
+        assert_eq!(e["icon"], Value::Null);
+        assert_eq!(e["categoryLabel"], "OAuth");
+        assert_eq!(e["priority"], 0);
+        assert_eq!(e["serviceKinds"], json!(["llm"]));
+        let no_alias = provider_metadata(&json!({"id": "gitlab", "category": "oauth"})).unwrap();
+        assert!(no_alias.get("alias").is_none());
+        // priority null -> 999; kategori tak dikenal -> String(category)
+        let odd = provider_metadata(&json!({
+            "id": "y", "category": "aneh", "priority": null,
+        }))
+        .unwrap();
+        assert_eq!(odd["priority"], 999);
+        assert_eq!(odd["categoryLabel"], "aneh");
+        let no_cat = provider_metadata(&json!({"id": "z"})).unwrap();
+        assert!(no_cat.get("category").is_none());
+        assert_eq!(no_cat["categoryLabel"], "unknown");
+    }
+
+    #[test]
+    fn metadata_service_kinds_set_order_and_config_derivation() {
+        let e = provider_metadata(&json!({
+            "id": "m", "category": "apikey",
+            "serviceKinds": ["llm", "image", "llm"],
+            "mediaServiceKinds": ["tts", "image"],
+            "configKeys": ["ocrConfig", "ttsConfig", "bogusConfig"],
+        }))
+        .unwrap();
+        // Deklarasi, lalu media, lalu config urutan MEDIA_KIND_FROM_CONFIG
+        // (tts sebelum ocr walau configKeys ocr duluan), dedup.
+        assert_eq!(e["serviceKinds"], json!(["llm", "image", "tts", "ocr"]));
+        // media.serviceKinds truthy bukan array -> fallback.
+        assert!(provider_metadata(&json!({
+            "id": "m", "mediaServiceKinds": 5,
+        }))
+        .is_none());
+    }
+
+    #[test]
+    fn metadata_local_free_tos_excluded() {
+        let local = provider_metadata(&json!({
+            "id": "l", "category": "apikey",
+            "baseUrls": ["https://example.com", "http://LOCALHOST:11434/v1"],
+        }))
+        .unwrap();
+        assert_eq!(local["isLocal"], true);
+        assert_eq!(local["isFree"], false);
+        let device = provider_metadata(&json!({
+            "id": "d", "category": "free", "baseUrls": ["local-device"],
+        }))
+        .unwrap();
+        assert_eq!(device["isLocal"], true);
+        assert_eq!(device["isFree"], true);
+        // hasFree truthy bukan true: field !! true, isFree ketat false.
+        let quasi = provider_metadata(&json!({
+            "id": "q", "category": "apikey", "hasFree": 1,
+        }))
+        .unwrap();
+        assert_eq!(quasi["hasFree"], true);
+        assert_eq!(quasi["isFree"], false);
+        // RISK_NOTICE display; display null jatuh ke field atas.
+        let risk = provider_metadata(&json!({
+            "id": "r", "category": "oauth",
+            "display": {"deprecationNotice": null},
+            "deprecationNotice": "RISK_NOTICE",
+        }))
+        .unwrap();
+        assert_eq!(risk["tosAvoid"], true);
+        assert_eq!(risk["excludedFromAuto"], true);
+        // excludedFromAuto boolean eksplisit menang atas tosAvoid.
+        let override_ = provider_metadata(&json!({
+            "id": "o", "category": "oauth", "tosAvoid": true,
+            "excludedFromAuto": false,
+        }))
+        .unwrap();
+        assert_eq!(override_["tosAvoid"], true);
+        assert_eq!(override_["excludedFromAuto"], false);
+    }
+
+    #[test]
+    fn embedded_catalog_shape() {
+        let catalog = provider_catalog().expect("katalog ter-embed parse");
+        let entries = catalog.as_array().unwrap();
+        assert_eq!(entries.len(), 430);
+        let by_id = |id: &str| entries.iter().find(|e| e["id"] == id).unwrap();
+        assert!(by_id("gitlab").get("alias").is_none());
+        assert_eq!(by_id("antigravity")["tosAvoid"], true);
+        assert_eq!(by_id("ollama-local")["isLocal"], true);
+        assert_eq!(by_id("lightning-ai")["excludedFromAuto"], true);
+        assert_eq!(by_id("lightning-ai")["tosAvoid"], false);
+        // Turunan config: openrouter ketambahan image (komentar Fase 0).
+        assert!(by_id("openrouter")["serviceKinds"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("image")));
+        // Urutan field persis getProviderMetadata.
+        let keys: Vec<&str> = by_id("openrouter")
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            keys,
+            [
+                "id",
+                "alias",
+                "name",
+                "icon",
+                "color",
+                "textIcon",
+                "category",
+                "categoryLabel",
+                "priority",
+                "hidden",
+                "noAuth",
+                "serviceKinds",
+                "authModes",
+                "authType",
+                "hasFree",
+                "freeQuotas",
+                "freeNote",
+                "passthroughModels",
+                "hasOAuth",
+                "isLocal",
+                "isFree",
+                "tosAvoid",
+                "excludedFromAuto",
+            ]
+        );
+    }
+}

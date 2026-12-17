@@ -217,3 +217,26 @@ sidecar unit 13/13, yur-db 3+4, launcher vitest 8/8, fmt+clippy
 enkripsi/migrasi, mutasi, LOCAL_ONLY, executor/translator penuh,
 switch penulis DB, single binary final, tes HP, aktivasi produksi,
 push/CI. Kuota 15+15 tidak terpenuhi (satu agent).
+
+## Batch API routes #4, 18 Des 2026
+Spec docs/rust-api-batch4-spec.md. Katalog registry
+`GET /api/providers?catalog=1` di sidecar belakang YUR_API_RUST=1:
+field mentah 430 entri registry di-codegen dari JS hidup
+(scripts/gen-provider-catalog.mjs -> src/provider_catalog.json
+ter-embed), logika getProviderMetadata di-port di catalog.rs
+(urutan field, truthiness/nullish, Set serviceKinds + turunan
+MEDIA_KIND_FROM_CONFIG, label kategori, isLocal/isFree ketat/
+tosAvoid/excludedFromAuto, alias undefined hilang). Guard batch
+#2/#3 sekarang memutuskan catalog=1 juga (dulu fallback sebelum
+guard); query nilai pertama/%31/duplikat persis URLSearchParams;
+nilai selain "1" tanpa kunci catalog; flag mati/POST/kapital/
+bentuk koneksi tak tercerminkan fallback Node. Anti-drift: golden
+membangun katalog referensi dari REGISTRY+providerMetadata JS
+hidup dan membandingkan urutan-kunci penuh — registry/logika
+berubah tanpa codegen/port ulang = golden merah.
+Golden lawan JS hidup 112/112, sidecar unit 17/17, fmt+clippy
+-D warnings bersih, codegen deterministik (hash sama dua run).
+Belum: keys (budget-per-key mati), enkripsi/migrasi, mutasi,
+LOCAL_ONLY, executor/translator penuh, switch penulis DB, single
+binary final, tes HP, aktivasi produksi, push/CI. Kuota 15+15
+tidak terpenuhi (satu agent).

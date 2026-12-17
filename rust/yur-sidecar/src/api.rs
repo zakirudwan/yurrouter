@@ -820,12 +820,14 @@ fn provider_connection_response(
     Some(js_ordered(&Value::Object(safe)))
 }
 
-/// GET /api/providers tanpa catalog. `rows` providerConnections
+/// GET /api/providers (+ katalog registry batch #4 bila
+/// `with_catalog`, ?catalog=1 persis). `rows` providerConnections
 /// mentah, `node_rows` providerNodes mentah. None -> fallback Node.
 pub fn providers_response(
     rows: &[Value],
     node_rows: &[Value],
     source: &yur_db::conn_crypto::MasterSecretSource,
+    with_catalog: bool,
 ) -> Option<Value> {
     // nodeNameMap route.js: node.id && node.name (rowToNode).
     let mut node_names = std::collections::HashMap::new();
@@ -858,7 +860,13 @@ pub fn providers_response(
     for (_, row) in keyed {
         connections.push(provider_connection_response(row, &node_names, source)?);
     }
-    Some(json!({ "connections": connections }))
+    // route.js: {connections, ...(withCatalog ? {catalog} : {})}
+    let mut out = serde_json::Map::new();
+    out.insert("connections".into(), Value::Array(connections));
+    if with_catalog {
+        out.insert("catalog".into(), crate::catalog::provider_catalog()?);
+    }
+    Some(Value::Object(out))
 }
 
 #[cfg(test)]
@@ -1017,7 +1025,14 @@ mod tests {
         let nodes = vec![json!({"id": "openai-compatible-n1",
             "type": "openai-compatible", "name": "Node Satu", "data": "{}",
             "createdAt": "t", "updatedAt": "t"})];
-        let r = providers_response(&rows, &nodes, &src).unwrap();
+        let r = providers_response(&rows, &nodes, &src, false).unwrap();
+        assert!(r.get("catalog").is_none());
+        let with = providers_response(&rows, &nodes, &src, true).unwrap();
+        assert_eq!(with["catalog"].as_array().unwrap().len(), 430);
+        assert_eq!(
+            with.as_object().unwrap().keys().collect::<Vec<_>>(),
+            ["connections", "catalog"]
+        );
         // priority 1 sebelum 0->999.
         assert_eq!(r["connections"][0]["id"], "b");
         assert_eq!(r["connections"][0]["name"], "Node Satu");

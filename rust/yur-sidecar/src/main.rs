@@ -13,6 +13,7 @@
 #![forbid(unsafe_code)]
 
 mod api;
+mod catalog;
 mod embed;
 
 use axum::{
@@ -141,8 +142,8 @@ async fn main() {
         .route("/api/combos", any(api_route))
         .route("/api/provider-nodes", any(api_route))
         .route("/api/proxy-pools", any(api_route))
-        // Batch API #3: providers (dekripsi connCrypto read-only;
-        // ?catalog=1 fallback Node).
+        // Batch API #3+#4: providers (dekripsi connCrypto read-only
+        // + katalog registry ?catalog=1).
         .route("/api/providers", any(api_route))
         // Tahap 6 langkah pertama: dashboard statis ter-embed.
         // /api/* tetap Node (belum di-port); sidecar tidak
@@ -622,12 +623,6 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
     let path = req.uri().path().to_string();
     let query = req.uri().query().map(str::to_string);
     let headers = req.headers().clone();
-    // ?catalog=1: katalog registry belum di-port -> Node persis
-    // (guard JS di sana yang memutuskan, sama seperti fallback lain).
-    if path == "/api/providers" && query_param(query.as_deref(), "catalog").as_deref() == Some("1")
-    {
-        return proxy(State(state), ConnectInfo(peer), req).await;
-    }
     // Mode publik: jalur publik tidak pernah melihat dashboard API.
     if state.public_mode && headers.get("x-yur-public").and_then(|v| v.to_str().ok()) == Some("1") {
         return batch2_deny(StatusCode::NOT_FOUND, "Not found");
@@ -756,7 +751,11 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
                 ) else {
                     return Batch2::Fallback;
                 };
-                match api::providers_response(&rows, &nodes, &master_source) {
+                // route.js: searchParams.get("catalog") === "1"
+                // (nilai pertama menang, percent-decode).
+                let with_catalog =
+                    query_param(query.as_deref(), "catalog").as_deref() == Some("1");
+                match api::providers_response(&rows, &nodes, &master_source, with_catalog) {
                     Some(v) => Batch2::Allow(v, false),
                     None => Batch2::Fallback,
                 }
