@@ -344,6 +344,7 @@ export async function proxy(request) {
   // docs/rust-settings-patch-spec.md +
   // docs/rust-nodes-pools-mutation-spec.md +
   // docs/rust-keys-mutation-spec.md +
+  // docs/rust-keys-put-delete-spec.md +
   // docs/rust-providers-mutation-spec.md): pengecualian
   // sempit sesudah CSRF + mode publik. Hanya POST path persis
   // + token per-proses valid yang lewat; route memeriksa

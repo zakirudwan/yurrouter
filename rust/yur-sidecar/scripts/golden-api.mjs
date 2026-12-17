@@ -1,4 +1,4 @@
-// Golden differential batch API #1+#2+#3+#4+#5 + mutasi combos/settings/node-pool/keys/providers/models-alias-disabled/usage-readonly/models-custom-availability/pricing-summary: sidecar Rust hidup
+// Golden differential batch API #1+#2+#3+#4+#5 + mutasi combos/settings/node-pool/keys/providers/models-alias-disabled/usage-readonly/models-custom-availability/pricing-summary/keys-put-delete: sidecar Rust hidup
 // lawan referensi JS route (health/version/require-login/auth-status +
 // settings/combos/provider-nodes/proxy-pools berauth + guard +
 // providers dekripsi connCrypto + katalog registry catalog=1 +
@@ -3739,6 +3739,333 @@ try {
 } finally { pricingDrop.child.kill(); }
 
 
+// ===== Batch API #11: PUT {isActive} + DELETE /api/keys/:id =====
+// Konstanta referensi diekstrak dari source JS hidup
+// (route [id] error, apiKeysRepo audit/UPDATE/DELETE
+// usage) — berubah tanpa port ulang Rust = golden merah.
+// Referensi rowToKey ditulis ulang JS hidup dari baris DB;
+// secret hanya diperiksa boolean, tidak pernah dicetak.
+const keysIdRouteSrc = fs.readFileSync(
+  path.join(repoRoot, "src/app/api/keys/[id]/route.js"), "utf8");
+const KEY_UPDATE_COLS = apiKeysRepoSrc
+  .match(/UPDATE apiKeys SET (name = \?[^`]+?) WHERE id/)[1]
+  .split(",").map((s) => s.trim().split(/[ =]/)[0]);
+check("keys-id konstanta source JS (error/audit/update/delete-usage)",
+  [keysIdRouteSrc.includes('{ error: "Key not found" }'),
+   keysIdRouteSrc.includes('{ error: "Failed to update key" }'),
+   keysIdRouteSrc.includes('{ error: "Failed to delete key" }'),
+   keysIdRouteSrc.includes('{ message: "Key deleted successfully" }'),
+   apiKeysRepoSrc.includes('type: "api_key.updated"'),
+   apiKeysRepoSrc.includes('type: "api_key.deleted"'),
+   apiKeysRepoSrc.includes("DELETE FROM apiKeyQuotaUsage WHERE apiKeyId = ?"),
+   KEY_UPDATE_COLS],
+  [true, true, true, true, true, true, true,
+   ["name", "machineId", "isActive", "accessRestricted", "accessAllow",
+    "rpmLimit", "tpmLimit", "keyGroup", "keyTemplate", "routingRules",
+    "quotaTokenDaily", "quotaTokenMonthly", "quotaUsdDailyMicro",
+    "quotaUsdMonthlyMicro", "quotaIdrDaily", "quotaIdrMonthly"]]);
+// rowToKey persis apiKeysRepo.js (tanpa quotaUsage).
+function refKeyById(id) {
+  const row = keyRowById(id);
+  if (!row) return null;
+  const normalize = (list) => {
+    if (!Array.isArray(list)) return [];
+    const seen = new Set(), out = [];
+    for (const item of list) {
+      if (typeof item !== "string") continue;
+      const entry = item.trim();
+      if (!entry || seen.has(entry.toLowerCase())) continue;
+      seen.add(entry.toLowerCase()); out.push(entry);
+    }
+    return out;
+  };
+  const restricted = row.accessRestricted === 1;
+  let parsedAllow = [];
+  if (restricted && typeof row.accessAllow === "string" && row.accessAllow) {
+    try { parsedAllow = JSON.parse(row.accessAllow); } catch { parsedAllow = []; }
+  }
+  const QUOTA = ["quotaTokenDaily", "quotaTokenMonthly", "quotaUsdDailyMicro",
+    "quotaUsdMonthlyMicro", "quotaIdrDaily", "quotaIdrMonthly"];
+  return {
+    id: row.id, key: null, name: row.name, machineId: row.machineId,
+    isActive: row.isActive === 1, createdAt: row.createdAt,
+    access: restricted
+      ? { restricted: true, allow: normalize(parsedAllow) }
+      : { restricted: false, allow: [] },
+    rpmLimit: row.rpmLimit ?? null, tpmLimit: row.tpmLimit ?? null,
+    keyGroup: row.keyGroup || null, keyTemplate: row.keyTemplate || null,
+    routingRules: (() => {
+      if (row.routingRules == null) return null;
+      try { return JSON.parse(row.routingRules); } catch { return null; }
+    })(),
+    ...Object.fromEntries(QUOTA.map((f) => [f, row[f] ?? null])),
+    keyPrefix: row.keyPrefix || (row.key && !String(row.key).startsWith("hash:")
+      ? String(row.key).slice(0, 12) : null),
+    mustRotate: row.mustRotate === 1,
+  };
+}
+const KD_HASH = "kdhash0123456789abcdef0123456789abcdef0123456789abcdef01234567";
+const seedCanonicalKey = (id) => insKey.run(id, `hash:${KD_HASH}-${id}`,
+  `Kunci ${id}`, "m-kd", 1, "2026-12-18T01:00:00.000Z",
+  1, '["gpt-5","claude"]', 60, null, "grup-a", "tpl-a", '{"2":2,"b":1}',
+  1000, null, 123, null, 50000, null, `${KD_HASH}-${id}`, "sk-yur-kdput", 1);
+seedCanonicalKey("kd-put");
+seedCanonicalKey("kd-del");
+setSettings({ password: "$2a$hash" });
+const keyIdMut = await startSidecar({
+  YUR_API_RUST: "1", YUR_API_RUST_WRITE: "1", DATA_DIR: dataDir,
+  YUR_VERSION: "1.13.4", YUR_INTERNAL_INVALIDATE_TOKEN: INVALIDATE_TOKEN,
+});
+try {
+  const hitsKD = fallbackHits;
+  const notifyKD = keyInvalidations.length;
+  const beforePut = { ...keyRowById("kd-put") };
+  const putOff = await rawReqBody(keyIdMut.port, "/api/keys/kd-put",
+    auth, "PUT", { isActive: false });
+  check("keys-id PUT status+vary", [putOff.status, putOff.headers.vary],
+    [200, "Origin"]);
+  check("keys-id PUT isi persis referensi rowToKey JS",
+    putOff.json, { key: refKeyById("kd-put") });
+  check("keys-id PUT urutan kunci rowToKey",
+    Object.keys(putOff.json.key),
+    ["id", "key", "name", "machineId", "isActive", "createdAt", "access",
+     "rpmLimit", "tpmLimit", "keyGroup", "keyTemplate", "routingRules",
+     "quotaTokenDaily", "quotaTokenMonthly", "quotaUsdDailyMicro",
+     "quotaUsdMonthlyMicro", "quotaIdrDaily", "quotaIdrMonthly",
+     "keyPrefix", "mustRotate"]);
+  const afterPut = { ...keyRowById("kd-put") };
+  check("keys-id PUT hanya isActive berubah (kuota utuh)",
+    [{ ...afterPut, isActive: beforePut.isActive }, afterPut.isActive],
+    [beforePut, 0]);
+  check("keys-id invalidasi updated satu + token + tanpa cookie/secret",
+    [keyInvalidations.length, keyInvalidations.at(-1)?.token,
+     keyInvalidations.at(-1)?.cookie,
+     Object.keys(keyInvalidations.at(-1)?.payload || {}),
+     keyInvalidations.at(-1)?.payload?.type,
+     keyInvalidations.at(-1)?.payload?.id,
+     keyInvalidations.at(-1)?.payload?.fields,
+     JSON.stringify(keyInvalidations.at(-1)?.payload || {}).includes(KD_HASH)],
+    [notifyKD + 1, INVALIDATE_TOKEN, null,
+     ["v", "eventId", "type", "id", "fields"], "api_key.updated",
+     "kd-put", ["isActive"], false]);
+  // Toggle balik + nilai sama: tetap 200 + audit tiap sukses.
+  const putOn = await rawReqBody(keyIdMut.port, "/api/keys/kd-put",
+    auth, "PUT", { isActive: true });
+  const putSame = await rawReqBody(keyIdMut.port, "/api/keys/kd-put",
+    auth, "PUT", { isActive: true });
+  check("keys-id PUT balik + nilai sama 200 audit dua",
+    [[putOn.status, putSame.status], putSame.json.key.isActive,
+     keyInvalidations.length],
+    [[200, 200], true, notifyKD + 3]);
+  // 404 deterministik + JSON rusak 500 mendahului 404.
+  const put404 = await rawReqBody(keyIdMut.port, "/api/keys/tidak-ada",
+    auth, "PUT", { isActive: true });
+  check("keys-id PUT tidak ada 404", [put404.status, put404.json],
+    [404, { error: "Key not found" }]);
+  const del404 = await rawReqBody(keyIdMut.port, "/api/keys/tidak-ada",
+    auth, "DELETE", "");
+  check("keys-id DELETE tidak ada 404", [del404.status, del404.json],
+    [404, { error: "Key not found" }]);
+  const putMalformed = await rawReqBody(keyIdMut.port, "/api/keys/kd-put",
+    auth, "PUT", "{rusak");
+  const putMalformed404 = await rawReqBody(keyIdMut.port,
+    "/api/keys/tidak-ada", auth, "PUT", "{rusak");
+  check("keys-id PUT JSON rusak 500 (parse sebelum 404)",
+    [[putMalformed.status, putMalformed.json],
+     [putMalformed404.status, putMalformed404.json]],
+    [[500, { error: "Failed to update key" }],
+     [500, { error: "Failed to update key" }]]);
+  check("keys-id error nol notify + tanpa fallback",
+    [keyInvalidations.length, fallbackHits], [notifyKD + 3, hitsKD]);
+  // Guard: CSRF sebelum auth, anon 401, CLI token lolos.
+  check("keys-id CSRF PUT cross-site sebelum auth",
+    (await rawReqBody(keyIdMut.port, "/api/keys/kd-put",
+      { "sec-fetch-site": "cross-site" }, "PUT",
+      { isActive: false })).status, 403);
+  check("keys-id CSRF DELETE Origin beda",
+    (await rawReqBody(keyIdMut.port, "/api/keys/kd-del",
+      { ...auth, origin: "https://evil.example" }, "DELETE", "")).status,
+    403);
+  check("keys-id anon PUT/DELETE 401",
+    [(await rawReqBody(keyIdMut.port, "/api/keys/kd-put", {}, "PUT",
+      { isActive: false })).status,
+     (await rawReqBody(keyIdMut.port, "/api/keys/kd-del", {}, "DELETE",
+      "")).status],
+    [401, 401]);
+  check("keys-id CLI token PUT 200",
+    (await rawReqBody(keyIdMut.port, "/api/keys/kd-put",
+      { "x-9r-cli-token": CLI_TOKEN }, "PUT",
+      { isActive: true })).status, 200);
+  // Fallback body: patch/kuota/koersi/varian path/method.
+  const fallbackBodyKD = [
+    ["kuota budget-per-key", "/api/keys/kd-put", "PUT",
+      { isActive: false, quotaTokenDaily: 100 }],
+    ["kuota null", "/api/keys/kd-put", "PUT",
+      { isActive: false, quotaIdrMonthly: null }],
+    ["access", "/api/keys/kd-put", "PUT",
+      { isActive: false, access: { restricted: false, allow: [] } }],
+    ["keyGroup", "/api/keys/kd-put", "PUT",
+      { isActive: false, keyGroup: "g" }],
+    ["routingRules", "/api/keys/kd-put", "PUT",
+      { isActive: false, routingRules: {} }],
+    ["resetQuotaUsage", "/api/keys/kd-put", "PUT",
+      { isActive: false, resetQuotaUsage: true }],
+    ["rpmLimit", "/api/keys/kd-put", "PUT",
+      { isActive: false, rpmLimit: 60 }],
+    ["body kosong", "/api/keys/kd-put", "PUT", {}],
+    ["isActive angka", "/api/keys/kd-put", "PUT", { isActive: 0 }],
+    ["isActive string", "/api/keys/kd-put", "PUT", { isActive: "false" }],
+    ["body null", "/api/keys/kd-put", "PUT", "null"],
+    ["body array", "/api/keys/kd-put", "PUT", [{ isActive: false }]],
+    ["kapital", "/API/KEYS/kd-put", "PUT", { isActive: false }],
+    ["trailing slash", "/api/keys/kd-put/", "PUT", { isActive: false }],
+    ["segmen tambahan", "/api/keys/kd-put/extra", "PUT",
+      { isActive: false }],
+    ["id kepanjangan", `/api/keys/${"i".repeat(401)}`, "PUT",
+      { isActive: false }],
+    ["GET by id tetap Node", "/api/keys/kd-put", "GET", ""],
+    ["POST by id tetap Node", "/api/keys/kd-put", "POST",
+      { isActive: false }],
+    ["PATCH by id tetap Node", "/api/keys/kd-put", "PATCH",
+      { isActive: false }],
+    ["id ter-encode slash", "/api/keys/kd%2fput", "PUT",
+      { isActive: false }],
+  ];
+  for (const [label, p, method, body] of fallbackBodyKD) {
+    const r = await rawReqBody(keyIdMut.port, p, auth, method, body);
+    check(`keys-id fallback ${label}`, r.json?.fallback, true);
+  }
+  check("keys-id fallback body DB utuh",
+    [keyRowById("kd-put").isActive, keyRowById("kd-put").quotaTokenDaily],
+    [1, 1000]);
+  // Traversal backslash hasil decode ditolak sidecar,
+  // tidak di-proxy berubah path ke Node.
+  const hitsBeforeTraversal = fallbackHits;
+  const traversal = await rawReqBody(keyIdMut.port,
+    "/api/keys/%2e%2e%5csettings", auth, "PUT", { isActive: false });
+  check("keys-id traversal backslash 404 tanpa proxy",
+    [traversal.status, fallbackHits], [404, hitsBeforeTraversal]);
+  // Fallback baris non-kanonis satu per satu.
+  const nonCanonicalKD = [
+    ["accessAllow belum normalize", { accessAllow: '[" GPT-5 ","gpt-5"]' }],
+    ["accessRestricted null", { accessRestricted: null }],
+    ["accessRestricted 2", { accessRestricted: 2 }],
+    ["keyGroup kosong", { keyGroup: "" }],
+    ["routingRules rusak", { routingRules: "rusak" }],
+    ["routingRules 1e2", { routingRules: '{"x":1e2}' }],
+    ["routingRules urutan bukan JS", { routingRules: '{"b":1,"2":2}' }],
+    ["kuota teks", { quotaTokenDaily: "1000x" }],
+    ["keyPrefix kosong", { keyPrefix: null }],
+    ["nama blob", { name: Buffer.from([1, 2, 3]) }],
+  ];
+  for (const [label, patch] of nonCanonicalKD) {
+    seedCanonicalKey("kd-nc");
+    const cols = Object.keys(patch);
+    db.prepare(`UPDATE apiKeys SET ${cols.map((c) => `${c} = ?`).join(", ")} WHERE id = 'kd-nc'`)
+      .run(...cols.map((c) => patch[c]));
+    const r = await rawReqBody(keyIdMut.port, "/api/keys/kd-nc",
+      auth, "PUT", { isActive: false });
+    check(`keys-id fallback non-kanonis ${label}`,
+      [r.json?.fallback, keyRowById("kd-nc").isActive], [true, 1]);
+    db.prepare("DELETE FROM apiKeys WHERE id = 'kd-nc'").run();
+  }
+  // DELETE usage masih ada / yatim: fallback, semua utuh.
+  seedCanonicalKey("kd-usage");
+  insUsage.run("kd-usage", "day", seedPk.day, 1, 0, 0, 1, 0,
+    "2026-12-18T01:00:00.000Z");
+  insUsage.run("kd-yatim", "day", seedPk.day, 1, 0, 0, 1, 0,
+    "2026-12-18T01:00:00.000Z");
+  check("keys-id DELETE usage ada fallback + utuh",
+    [(await rawReqBody(keyIdMut.port, "/api/keys/kd-usage", auth,
+      "DELETE", "")).json?.fallback,
+     !!keyRowById("kd-usage"),
+     db.prepare("SELECT COUNT(*) AS n FROM apiKeyQuotaUsage WHERE apiKeyId = 'kd-usage'").get().n],
+    [true, true, 1]);
+  check("keys-id DELETE usage yatim fallback + utuh",
+    [(await rawReqBody(keyIdMut.port, "/api/keys/kd-yatim", auth,
+      "DELETE", "")).json?.fallback,
+     db.prepare("SELECT COUNT(*) AS n FROM apiKeyQuotaUsage WHERE apiKeyId = 'kd-yatim'").get().n],
+    [true, 1]);
+  db.exec("DELETE FROM apiKeyQuotaUsage WHERE apiKeyId IN ('kd-usage', 'kd-yatim'); DELETE FROM apiKeys WHERE id = 'kd-usage'");
+  // DELETE sukses + notify + GET list tidak melihatnya.
+  const notifyBeforeDel = keyInvalidations.length;
+  const delOk = await rawReqBody(keyIdMut.port, "/api/keys/kd-del",
+    auth, "DELETE", "");
+  check("keys-id DELETE sukses pesan persis",
+    [delOk.status, delOk.json, !!keyRowById("kd-del")],
+    [200, { message: "Key deleted successfully" }, false]);
+  check("keys-id invalidasi deleted satu + payload persis",
+    [keyInvalidations.length,
+     Object.keys(keyInvalidations.at(-1)?.payload || {}),
+     keyInvalidations.at(-1)?.payload?.type,
+     keyInvalidations.at(-1)?.payload?.id,
+     JSON.stringify(keyInvalidations.at(-1)?.payload || {}).includes(KD_HASH)],
+    [notifyBeforeDel + 1, ["v", "eventId", "type", "id"],
+     "api_key.deleted", "kd-del", false]);
+  setFxCache({ ...fxCache, fetchedAt: Date.now() });
+  const listAfterDel = await rawReqBody(keyIdMut.port, "/api/keys",
+    auth, "GET", "");
+  check("keys-id GET list sesudah DELETE tanpa kd-del/secret",
+    [listAfterDel.json.keys.some((k) => k.id === "kd-del"),
+     JSON.stringify(listAfterDel.json).includes(KD_HASH)],
+    [false, false]);
+  check("keys-id DELETE ulang 404 nol notify",
+    [(await rawReqBody(keyIdMut.port, "/api/keys/kd-del", auth,
+      "DELETE", "")).status, keyInvalidations.length],
+    [404, notifyBeforeDel + 1]);
+  // requireLogin=false lokal murni boleh toggle.
+  setSettings({ requireLogin: false });
+  check("keys-id requireLogin=false lokal PUT 200",
+    (await rawReqBody(keyIdMut.port, "/api/keys/kd-put",
+      { host: `127.0.0.1:${keyIdMut.port}` }, "PUT",
+      { isActive: false })).status, 200);
+  setSettings({ password: "$2a$hash" });
+  // Konkurensi: PUT berlawanan dua 200; PUT+DELETE tanpa 500.
+  const racePut = await Promise.all([
+    rawReqBody(keyIdMut.port, "/api/keys/kd-put", auth, "PUT",
+      { isActive: true }),
+    rawReqBody(keyIdMut.port, "/api/keys/kd-put", auth, "PUT",
+      { isActive: false }),
+  ]);
+  check("keys-id balapan PUT dua 200",
+    racePut.map((r) => r.status), [200, 200]);
+  seedCanonicalKey("kd-race");
+  const racePutDel = await Promise.all([
+    rawReqBody(keyIdMut.port, "/api/keys/kd-race", auth, "PUT",
+      { isActive: false }),
+    rawReqBody(keyIdMut.port, "/api/keys/kd-race", auth, "DELETE", ""),
+  ]);
+  check("keys-id balapan PUT+DELETE tanpa 500 baris hilang",
+    [racePutDel.every((r) => [200, 404].includes(r.status)),
+     !!keyRowById("kd-race")],
+    [true, false]);
+  // Trigger di apiKeys: fallback PUT+DELETE, lalu dibuang.
+  db.exec("CREATE TRIGGER kd_trg AFTER UPDATE ON apiKeys BEGIN SELECT 1; END");
+  check("keys-id trigger fallback PUT+DELETE + utuh",
+    [(await rawReqBody(keyIdMut.port, "/api/keys/kd-put", auth, "PUT",
+      { isActive: true })).json?.fallback,
+     (await rawReqBody(keyIdMut.port, "/api/keys/kd-put", auth,
+      "DELETE", "")).json?.fallback,
+     !!keyRowById("kd-put")],
+    [true, true, true]);
+  db.exec("DROP TRIGGER kd_trg");
+  // Tabel usage hilang: DELETE fallback (JS menelan error).
+  db.exec("DROP TABLE apiKeyQuotaUsage");
+  check("keys-id DELETE tabel usage hilang fallback + utuh",
+    [(await rawReqBody(keyIdMut.port, "/api/keys/kd-put", auth,
+      "DELETE", "")).json?.fallback, !!keyRowById("kd-put")],
+    [true, true]);
+  db.exec(`CREATE TABLE apiKeyQuotaUsage (apiKeyId TEXT NOT NULL,
+    periodType TEXT NOT NULL, periodKey TEXT NOT NULL,
+    tokensUsed INTEGER NOT NULL DEFAULT 0,
+    costMicroUsdUsed INTEGER NOT NULL DEFAULT 0,
+    costIdrMicroUsed INTEGER NOT NULL DEFAULT 0,
+    requests INTEGER NOT NULL DEFAULT 0,
+    unknownCostRequests INTEGER NOT NULL DEFAULT 0,
+    updatedAt TEXT NOT NULL,
+    PRIMARY KEY (apiKeyId, periodType, periodKey))`);
+} finally { keyIdMut.child.kill(); }
+
 // Flag tulis mati (YUR_API_RUST saja): mutasi fallback Node utuh.
 const mutOff = await startSidecar({
   YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
@@ -3767,6 +4094,14 @@ try {
     "POST", { name: "mati" });
   check("keys flag tulis mati fallback + DB utuh",
     [keyOff.json?.fallback, keyCount()], [true, countOffK]);
+  const keyIdOffPut = await rawReqBody(mutOff.port, "/api/keys/kd-put",
+    auth, "PUT", { isActive: true });
+  const keyIdOffDel = await rawReqBody(mutOff.port, "/api/keys/kd-put",
+    auth, "DELETE", "");
+  check("keys-id flag tulis mati PUT/DELETE fallback + DB utuh",
+    [[keyIdOffPut.json?.fallback, keyIdOffDel.json?.fallback],
+     !!keyRowById("kd-put")],
+    [[true, true], true]);
   const countOffP = connCount();
   const provOff = await rawReqBody(mutOff.port, "/api/providers", auth,
     "POST", { provider: "anthropic", name: "mati", apiKey: "k" });
@@ -3817,6 +4152,13 @@ try {
     { "x-yur-public": "1", "sec-fetch-site": "cross-site", ...auth },
     "POST", { name: "publik2" });
   check("keys mode publik CSRF duluan 403", keyPubCsrf.status, 403);
+  const keyIdPub = await rawReqBody(mutPub.port, "/api/keys/kd-put",
+    { "x-yur-public": "1", ...auth }, "PUT", { isActive: true });
+  const keyIdPubCsrf = await rawReqBody(mutPub.port, "/api/keys/kd-put",
+    { "x-yur-public": "1", "sec-fetch-site": "cross-site", ...auth },
+    "DELETE", "");
+  check("keys-id mode publik 404 + CSRF duluan 403",
+    [keyIdPub.status, keyIdPubCsrf.status], [404, 403]);
   const provPub = await rawReqBody(mutPub.port, "/api/providers",
     { "x-yur-public": "1", ...auth }, "POST",
     { provider: "anthropic", name: "publik", apiKey: "k" });
@@ -3859,6 +4201,14 @@ try {
   check("keys token absen fallback + DB utuh + nol notify",
     [keyNoToken.json?.fallback, keyCount(), keyInvalidations.length],
     [true, countNoTokenK, notifyNoTokenK]);
+  const keyIdNoTokenPut = await rawReqBody(mutNoToken.port,
+    "/api/keys/kd-put", auth, "PUT", { isActive: true });
+  const keyIdNoTokenDel = await rawReqBody(mutNoToken.port,
+    "/api/keys/kd-put", auth, "DELETE", "");
+  check("keys-id token absen PUT/DELETE fallback + DB utuh + nol notify",
+    [[keyIdNoTokenPut.json?.fallback, keyIdNoTokenDel.json?.fallback],
+     !!keyRowById("kd-put"), keyInvalidations.length],
+    [[true, true], true, notifyNoTokenK]);
   const countNoTokenP = connCount();
   const notifyNoTokenP = connectionInvalidations.length;
   const provNoToken = await rawReqBody(mutNoToken.port, "/api/providers",
@@ -3915,6 +4265,15 @@ try {
      !!keyRowById(keyNotifyFail.json.id),
      keyInvalidations.length],
     [201, true, notifyBeforeFailK + 1]);
+  const notifyBeforeFailKD = keyInvalidations.length;
+  invalidateFail = true;
+  const keyIdNotifyFail = await rawReqBody(mutNotifyFail.port,
+    "/api/keys/kd-put", auth, "PUT", { isActive: true });
+  invalidateFail = false;
+  check("keys-id notify gagal PUT tetap 200 + DB berubah + satu percobaan",
+    [keyIdNotifyFail.status, keyRowById("kd-put").isActive,
+     keyInvalidations.length],
+    [200, 1, notifyBeforeFailKD + 1]);
   const notifyBeforeFailP = connectionInvalidations.length;
   invalidateFail = true;
   const provNotifyFail = await rawReqBody(mutNotifyFail.port,

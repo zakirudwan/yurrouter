@@ -171,6 +171,9 @@ async fn main() {
         // Batch API #5: keys GET read-only (quotaUsage baca saja,
         // fxRate pasti-tanpa-jaringan atau fallback Node).
         .route("/api/keys", any(api_route))
+        // Batch API #11: PUT {isActive} + DELETE keys/:id
+        // (flag tulis); GET by id + method lain tetap Node.
+        .route("/api/keys/{id}", any(key_id_route))
         // Batch API #7: models alias/disabled kv murni
         // (GET flag API, mutasi flag tulis, tanpa invalidasi).
         .route("/api/models/alias", any(api_route))
@@ -288,9 +291,25 @@ const API_BATCH_PATHS: &[&str] = &[
 /// Next mencapai handler yang sama (guard JS lowercase dulu).
 fn is_api_batch_path(decoded: &str) -> bool {
     let lower = decoded.to_lowercase();
+    let trimmed = lower.trim_end_matches('/');
     API_BATCH_PATHS.contains(&lower.as_str())
-        || API_BATCH_PATHS.contains(&lower.trim_end_matches('/'))
+        || API_BATCH_PATHS.contains(&trimmed)
         || is_combo_id_path(&lower)
+        || is_key_id_path(&lower)
+        || is_combo_id_path(trimmed)
+        || is_key_id_path(trimmed)
+        // Subpath di bawah route :id (segmen tambahan):
+        // Next yang memutuskan 404/handler, bukan sidecar.
+        || lower.starts_with("/api/combos/")
+        || lower.starts_with("/api/keys/")
+}
+
+/// /api/keys/<satu segmen> (PUT/DELETE batch #11 +
+/// fallback GET by id/method lain ke Node).
+fn is_key_id_path(lower: &str) -> bool {
+    lower
+        .strip_prefix("/api/keys/")
+        .is_some_and(|seg| !seg.is_empty() && !seg.contains('/') && seg != "." && seg != "..")
 }
 
 /// /api/combos/<satu segmen> (mutasi batch #1 + fallback GET by
@@ -305,7 +324,12 @@ fn is_proxy_path(decoded: &str) -> bool {
     if decoded.split('/').any(|seg| seg == ".." || seg == ".") {
         return false;
     }
-    if is_combo_id_path(&decoded.to_lowercase()) {
+    // Backslash di segmen id: parser WHATWG upstream
+    // menormalisasi '\' jadi '/', jadi /api/keys/..\settings
+    // bisa berubah path di Node — tolak, jangan proxy.
+    if (is_combo_id_path(&decoded.to_lowercase()) || is_key_id_path(&decoded.to_lowercase()))
+        && !decoded.contains('\\')
+    {
         return true;
     }
     (decoded == "/v1" || decoded.starts_with("/v1/") || is_api_batch_path(decoded))
@@ -377,7 +401,15 @@ async fn proxy(
 ) -> Response {
     let (parts, body) = req.into_parts();
     let decoded = percent_decode(parts.uri.path());
-    if !is_proxy_path(&decoded) && !is_combo_id_path(&parts.uri.path().to_lowercase()) {
+    // Id ter-encode (%2F) satu segmen mentah: teruskan apa
+    // adanya, Node yang men-decode param. Traversal hasil
+    // decode (segmen .. / backslash) tetap ditolak: parser
+    // WHATWG upstream bisa mengubah path tujuan.
+    let raw_lower = parts.uri.path().to_lowercase();
+    let encoded_id_path = (is_combo_id_path(&raw_lower) || is_key_id_path(&raw_lower))
+        && !decoded.contains('\\')
+        && !decoded.split('/').any(|seg| seg == ".." || seg == ".");
+    if !is_proxy_path(&decoded) && !encoded_id_path {
         return error_response(StatusCode::NOT_FOUND, "sidecar only proxies /v1/*");
     }
     let path_and_query = parts
@@ -1704,6 +1736,164 @@ async fn keys_mutation(state: AppState, peer: SocketAddr, req: Request) -> Respo
     finish_mutation(state, peer, parts, bytes, outcome).await
 }
 
+/// Batch API Rust #11: PUT {isActive} + DELETE
+/// /api/keys/:id subset aman di belakang
+/// YUR_API_RUST_WRITE=1 (docs/rust-keys-put-delete-spec.md).
+/// Urutan guard sama persis batch sebelumnya. Kunci asing
+/// (kuota/access/grup/templat/aturan/reset) dan baris
+/// non-kanonis fallback Node sebelum tulis — budget-per-
+/// key tidak disentuh, secret tidak di-SELECT.
+#[derive(Clone)]
+enum KeyIdKind {
+    Put(String),
+    Delete(String),
+}
+
+impl KeyIdKind {
+    fn id(&self) -> &str {
+        match self {
+            KeyIdKind::Put(id) | KeyIdKind::Delete(id) => id,
+        }
+    }
+    fn fail_message(&self) -> &'static str {
+        match self {
+            KeyIdKind::Put(_) => "Failed to update key",
+            KeyIdKind::Delete(_) => "Failed to delete key",
+        }
+    }
+}
+
+async fn keys_id_mutation(
+    state: AppState,
+    peer: SocketAddr,
+    req: Request,
+    kind: KeyIdKind,
+) -> Response {
+    if !state.api_rust
+        || !state.api_rust_write
+        || state.invalidate_token.is_none()
+        || !upstream_is_loopback_http(&state.upstream)
+    {
+        return proxy(State(state), ConnectInfo(peer), req).await;
+    }
+    let headers = req.headers().clone();
+    // Header guard/auth non-UTF8: JS membaca string latin1
+    // dan bisa menolak; jangan tebak (pola batch #10).
+    if [
+        "sec-fetch-site",
+        "origin",
+        "host",
+        "cookie",
+        "x-9r-cli-token",
+    ]
+    .iter()
+    .any(|name| headers.get(*name).is_some_and(|v| v.to_str().is_err()))
+    {
+        return proxy(State(state), ConnectInfo(peer), req).await;
+    }
+    let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+    if let Some(msg) =
+        combos_mut::csrf_error(header("sec-fetch-site"), header("origin"), header("host"))
+    {
+        return batch2_deny(StatusCode::FORBIDDEN, msg);
+    }
+    if state.public_mode && header("x-yur-public") == Some("1") {
+        return batch2_deny(StatusCode::NOT_FOUND, "Not found");
+    }
+    let declared_len = header("content-length").and_then(|v| v.trim().parse::<u64>().ok());
+    if declared_len.is_some_and(|len| len > MUTATION_BODY_CAP as u64) {
+        return proxy(State(state), ConnectInfo(peer), req).await;
+    }
+    let local = is_local_request(peer, &headers);
+    let cookie = header("cookie").map(str::to_string);
+    let cli_token = header("x-9r-cli-token")
+        .filter(|v| !v.is_empty())
+        .map(str::to_string);
+    let (parts, body) = req.into_parts();
+    let bytes = match axum::body::to_bytes(body, MUTATION_BODY_CAP + 1).await {
+        Ok(bytes) if bytes.len() <= MUTATION_BODY_CAP => bytes,
+        _ => return batch2_deny(StatusCode::PAYLOAD_TOO_LARGE, "Payload too large"),
+    };
+    let db_path = state.db_path.clone();
+    let data_dir = state.data_dir.clone();
+    let headroom_url = state.headroom_url.clone();
+    let kind_for_task = kind.clone();
+    let bytes_for_task = bytes.clone();
+    let outcome = tokio::task::spawn_blocking(move || -> MutOutcome {
+        let Ok(db) = yur_db::YurDb::open_readonly(&db_path) else {
+            return MutOutcome::Fallback;
+        };
+        let Ok(raw) = db.settings_raw() else {
+            return MutOutcome::Fallback;
+        };
+        if !raw.is_object() {
+            return MutOutcome::Fallback;
+        }
+        let merged = api::merge_settings(&raw, &headroom_url);
+        match guard_allows(
+            &db,
+            &merged,
+            cli_token.as_deref(),
+            cookie.as_deref(),
+            local,
+            data_dir.as_deref(),
+        ) {
+            Guard::Allow => {}
+            Guard::Deny => return MutOutcome::Deny(StatusCode::UNAUTHORIZED, "Unauthorized"),
+            Guard::Fallback => return MutOutcome::Fallback,
+        }
+        drop(db);
+        // Bentuk body PUT (DELETE mengabaikan body persis
+        // JS). JSON rusak 500 mendahului cek id persis JS.
+        let active = match &kind_for_task {
+            KeyIdKind::Delete(_) => None,
+            KeyIdKind::Put(_) => match keys_mut::put_body_shape(&bytes_for_task) {
+                keys_mut::PutShape::Active(active) => Some(active),
+                keys_mut::PutShape::Malformed => {
+                    return MutOutcome::Done(
+                        500,
+                        serde_json::json!({ "error": kind_for_task.fail_message() }),
+                        None,
+                        false,
+                    )
+                }
+                keys_mut::PutShape::Fallback => return MutOutcome::Fallback,
+            },
+        };
+        let Some(mut writer) = yur_db::keys_writer::KeysWriter::open(&db_path) else {
+            return MutOutcome::Fallback;
+        };
+        let id = kind_for_task.id().to_string();
+        let mut pending_invalidation = None;
+        let outcome = writer.mutate_id(&id, |row| {
+            let (decision, invalidation) = match (&kind_for_task, active) {
+                (KeyIdKind::Put(_), Some(active)) => keys_mut::decide_put(row, &id, active),
+                (KeyIdKind::Delete(_), _) => keys_mut::decide_delete(row, &id),
+                _ => (yur_db::keys_writer::KeysDecision::Fallback, None),
+            };
+            pending_invalidation = invalidation;
+            decision
+        });
+        match outcome {
+            yur_db::keys_writer::KeysWriteOutcome::Done(status, body) => {
+                MutOutcome::Done(status, body, pending_invalidation.map(Notify::Key), false)
+            }
+            yur_db::keys_writer::KeysWriteOutcome::Fallback => MutOutcome::Fallback,
+            // Commit ambigu: tanpa notify, tanpa fallback
+            // (PUT retry idempoten; DELETE retry 404 — spec).
+            yur_db::keys_writer::KeysWriteOutcome::Ambiguous => MutOutcome::Done(
+                500,
+                serde_json::json!({ "error": kind_for_task.fail_message() }),
+                None,
+                false,
+            ),
+        }
+    })
+    .await
+    .unwrap_or(MutOutcome::Fallback);
+    finish_mutation(state, peer, parts, bytes, outcome).await
+}
+
 /// Batch mutasi API Rust #6: POST /api/providers create
 /// apikey subset aman di belakang YUR_API_RUST_WRITE=1
 /// (docs/rust-providers-mutation-spec.md). Urutan guard
@@ -2185,6 +2375,28 @@ async fn combo_id_route(
     }
 }
 
+/// /api/keys/:id — PUT/DELETE batch #11; GET by id dan
+/// method lain tetap Node.
+async fn key_id_route(
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    req: Request,
+) -> Response {
+    let path = req.uri().path().to_string();
+    let seg = path.strip_prefix("/api/keys/").unwrap_or("");
+    let id = percent_decode(seg);
+    let kind = match *req.method() {
+        axum::http::Method::PUT => Some(KeyIdKind::Put(id.clone())),
+        axum::http::Method::DELETE => Some(KeyIdKind::Delete(id.clone())),
+        _ => None,
+    };
+    let id_mirrorable = !id.is_empty() && !id.contains(['/', '\\', '\u{fffd}']);
+    match kind {
+        Some(kind) if id_mirrorable => keys_id_mutation(state, peer, req, kind).await,
+        _ => proxy(State(state), ConnectInfo(peer), req).await,
+    }
+}
+
 /// Path tak dikenal: varian batch -> proxy Node; selain itu 404.
 async fn fallback_route(
     State(state): State<AppState>,
@@ -2348,10 +2560,19 @@ mod tests {
         assert!(is_proxy_path("/v1/"));
         assert!(is_proxy_path("/v1/chat/completions"));
         assert!(!is_proxy_path("/v1foo"));
-        // Batch #5: /api/keys persis path batch (fallback Node
-        // boleh), subpath /api/keys/:id bukan.
+        // Batch #5+#11: /api/keys dan /api/keys/:id path
+        // batch (fallback Node boleh), segmen tambahan dan
+        // backslash traversal bukan.
         assert!(is_proxy_path("/api/keys"));
-        assert!(!is_proxy_path("/api/keys/abc"));
+        assert!(is_proxy_path("/api/keys/abc"));
+        assert!(is_proxy_path("/API/KEYS/abc"));
+        assert!(is_proxy_path("/api/keys/abc/"));
+        assert!(is_proxy_path("/api/keys/abc/def"));
+        assert!(!is_proxy_path(r"/api/keys/..\settings"));
+        assert!(!is_proxy_path(&percent_decode(
+            "/api/keys/%2e%2e%5csettings"
+        )));
+        assert!(!is_proxy_path(r"/api/combos/..\settings"));
         assert!(!is_proxy_path("/v1/../api/keys"));
         assert!(!is_proxy_path("/v1/./models"));
         assert!(!is_proxy_path(&percent_decode("/v1/%2e%2e/api/keys")));

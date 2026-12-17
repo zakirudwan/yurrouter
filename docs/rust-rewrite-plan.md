@@ -712,3 +712,46 @@ single binary final, tes HP, aktivasi produksi
 (pale-tide/hermes-orkut tidak disentuh), push/CI.
 Sisa 222 route asli belum tersentuh. Kuota 15+15
 tidak terpenuhi (satu agent).
+
+## Batch API #11 (keys PUT isActive + DELETE), 18 Des 2026
+Spec docs/rust-keys-put-delete-spec.md, di atas batch
+#10 pricing-summary (25f76671, golden 745/745; 222
+route asli sisa). Dua route mutasi keys tersisa dari
+create batch mutasi #5: PUT /api/keys/:id subset
+{isActive: boolean} saja (payload toggle dashboard) +
+DELETE /api/keys/:id, di sidecar belakang
+YUR_API_RUST_WRITE=1, guard CSRF -> mode publik ->
+auth persis dashboardGuard, fallback replay body.
+Budget-per-key tidak disentuh: kunci kuota/access/
+grup/templat/aturan/reset/rpm/tpm di body fallback
+Node; UPDATE Rust satu kolom isActive saja (kolom
+kuota terpasang utuh byte-per-byte); DELETE hanya
+bila nol baris apiKeyQuotaUsage (usage ada/yatim/
+tabel hilang fallback Node yang menghapus counter).
+PUT JS menulis ulang banyak kolom dari rowToKey lossy,
+jadi Rust hanya baris kanonis (penulisan-ulang JS
+identik kecuali isActive: access ter-normalize,
+routingRules JSON.stringify identik + integer aman,
+kuota/rpm/tpm integer aman/null, keyPrefix terisi
+supaya secret key/keyHash tidak pernah di-SELECT);
+non-kanonis fallback. Audit api_key.updated
+{id, fields:["isActive"]} + api_key.deleted {id} via
+perluasan kanal invalidasi api-key v1 (validator
+fields dikunci subset, type warisan prototype
+ditolak). Trigger apiKeys/usage, id duplikat, id
+>400, header non-UTF8 fallback; traversal backslash
+segmen id ditolak sidecar (sekalian combos), id
+ter-encode %2F diteruskan Node. Golden lawan JS
+hidup 807/807 (745+62), sidecar unit 70/70, yur-db
+28+4, unit invalidasi JS 7/7, fmt+clippy -D warnings
+bersih. Belum: GET by id keys + PUT access/grup/
+templat/aturan/kuota/reset, GET/PATCH/DELETE
+/api/pricing, models catalog-sync/test + GET/PUT
+/api/models, usage lain 9 route, key-templates,
+PUT/DELETE providers/nodes/pools, OAuth/auth mutasi,
+cli-tools/tunnel/headroom/pxpipe, executor/translator
+penuh, switch penulis DB, single binary final, tes
+HP, aktivasi produksi (pale-tide/hermes-orkut tidak
+disentuh), push/CI.
+Sisa 220 route asli belum tersentuh. Kuota 15+15
+tidak terpenuhi (satu agent).

@@ -1,14 +1,16 @@
-// Kanal invalidasi Rust→Node untuk create apiKeys
-// (docs/rust-keys-mutation-spec.md). Logika murni +
-// injeksi dependensi di sini; route internal mengimpor
-// recordAuditEvent dengan specifier yang sama persis
-// seperti apiKeysRepo supaya ring buffer audit
+// Kanal invalidasi Rust→Node untuk mutasi apiKeys
+// (create docs/rust-keys-mutation-spec.md; PUT isActive
+// + DELETE docs/rust-keys-put-delete-spec.md). Logika
+// murni + injeksi dependensi di sini; route internal
+// mengimpor recordAuditEvent dengan specifier yang sama
+// persis seperti apiKeysRepo supaya ring buffer audit
 // instance-nya sama.
 //
-// Satu-satunya efek samping create key di JS adalah
-// audit api_key.created (tidak ada cache key: konsumen
-// membaca DB segar per request). Payload tidak pernah
-// membawa plaintext key, hash, atau machineId.
+// Satu-satunya efek samping mutasi key di JS adalah
+// audit api_key.created/updated/deleted (tidak ada cache
+// key: konsumen membaca DB segar per request). Payload
+// tidak pernah membawa plaintext key, hash, machineId,
+// atau nilai isActive.
 //
 // Token per-proses yang sama dengan kanal combos/
 // settings/node (YUR_INTERNAL_INVALIDATE_TOKEN dari
@@ -21,25 +23,41 @@ export const KEY_INVALIDATE_PATH = "/api/yur/internal/api-key-invalidate";
 export const KEY_INVALIDATE_MAX_BODY_BYTES = 16384;
 
 const EVENT_ID_RE = /^[A-Za-z0-9-]{8,64}$/;
-const PAYLOAD_KEYS = ["v", "eventId", "type", "id", "name"];
+// Kunci payload persis per type; fields updated dikunci
+// ke subset batch #11 (["isActive"]) — batch berikutnya
+// yang menambah field wajib memperluas validator ini.
+const PAYLOAD_KEYS = {
+  "api_key.created": ["v", "eventId", "type", "id", "name"],
+  "api_key.updated": ["v", "eventId", "type", "id", "fields"],
+  "api_key.deleted": ["v", "eventId", "type", "id"],
+};
 
 /**
- * Validasi payload v1 ketat: kunci persis, tanpa koersi.
- * Kunci ekstra (termasuk key/hash) ditolak.
+ * Validasi payload v1 ketat: kunci persis per type,
+ * tanpa koersi. Kunci ekstra (termasuk key/hash) ditolak.
  * @returns {{ok:true,event:object}|{ok:false,error:string}}
  */
 export function validateKeyInvalidatePayload(body) {
   const bad = (error) => ({ ok: false, error });
   if (!body || typeof body !== "object" || Array.isArray(body)) return bad("payload bukan objek");
   if (body.v !== 1) return bad("versi payload tidak dikenal");
-  if (body.type !== "api_key.created") return bad("type tidak dikenal");
+  if (!Object.hasOwn(PAYLOAD_KEYS, body.type)) return bad("type tidak dikenal");
+  const keys = PAYLOAD_KEYS[body.type];
   const actual = Object.keys(body);
-  if (actual.length !== PAYLOAD_KEYS.length || !PAYLOAD_KEYS.every((k) => Object.hasOwn(body, k))) {
+  if (actual.length !== keys.length || !keys.every((k) => Object.hasOwn(body, k))) {
     return bad("kunci payload tidak persis");
   }
   if (typeof body.eventId !== "string" || !EVENT_ID_RE.test(body.eventId)) return bad("eventId tidak valid");
   if (typeof body.id !== "string" || body.id.length < 1 || body.id.length > 400) return bad("id tidak valid");
-  if (typeof body.name !== "string" || body.name.length < 1 || body.name.length > 4000) return bad("name tidak valid");
+  if (body.type === "api_key.created" &&
+      (typeof body.name !== "string" || body.name.length < 1 || body.name.length > 4000)) {
+    return bad("name tidak valid");
+  }
+  if (body.type === "api_key.updated" &&
+      !(Array.isArray(body.fields) && body.fields.length === 1 &&
+        body.fields[0] === "isActive")) {
+    return bad("fields tidak valid");
+  }
   return { ok: true, event: body };
 }
 
@@ -53,17 +71,23 @@ export function __resetKeyInvalidateSeenForTest() {
 }
 
 /**
- * Terapkan satu event persis apiKeysRepo.createApiKey:
- * audit api_key.created detail {id, name}.
+ * Terapkan satu event persis apiKeysRepo: audit
+ * api_key.created detail {id, name}, api_key.updated
+ * detail {id, fields}, api_key.deleted detail {id}.
  * deps: {recordAuditEvent}
  * @returns {{deduped:boolean}}
  */
 export function applyKeyInvalidate(event, deps) {
   if (seenSet.has(event.eventId)) return { deduped: true };
+  const detail = event.type === "api_key.created"
+    ? { id: event.id, name: event.name }
+    : event.type === "api_key.updated"
+      ? { id: event.id, fields: [...event.fields] }
+      : { id: event.id };
   deps.recordAuditEvent({
-    type: "api_key.created",
+    type: event.type,
     actor: "dashboard",
-    detail: { id: event.id, name: event.name },
+    detail,
   });
   seenSet.add(event.eventId);
   seenIds.push(event.eventId);

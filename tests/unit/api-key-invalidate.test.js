@@ -96,6 +96,74 @@ describe("kanal invalidasi api-key Rust->Node", () => {
       { ...validPayload, name: "   " }).ok).toBe(true);
   });
 
+  it("updated/deleted: audit persis apiKeysRepo, tanpa nilai isActive", () => {
+    const calls = [];
+    const updated = {
+      v: 1, eventId: "evt-key-0002", type: "api_key.updated",
+      id: validPayload.id, fields: ["isActive"],
+    };
+    const deleted = {
+      v: 1, eventId: "evt-key-0003", type: "api_key.deleted",
+      id: validPayload.id,
+    };
+    for (const payload of [updated, deleted]) {
+      const r = handleKeyInvalidate(
+        { token: TOKEN, bodyText: JSON.stringify(payload) },
+        fakeDeps(calls)
+      );
+      expect(r).toEqual({ status: 200, body: { ok: true } });
+    }
+    expect(calls).toEqual([
+      ["audit", {
+        type: "api_key.updated", actor: "dashboard",
+        detail: { id: validPayload.id, fields: ["isActive"] },
+      }],
+      ["audit", {
+        type: "api_key.deleted", actor: "dashboard",
+        detail: { id: validPayload.id },
+      }],
+    ]);
+    // Dedupe lintas type: eventId sama tidak audit dobel.
+    const again = handleKeyInvalidate(
+      { token: TOKEN, bodyText: JSON.stringify({ ...deleted, eventId: "evt-key-0002" }) },
+      fakeDeps(calls)
+    );
+    expect(again.body).toEqual({ ok: true, deduped: true });
+    expect(calls).toHaveLength(2);
+  });
+
+  it("updated/deleted payload ketat: fields + kunci per type", () => {
+    const updated = {
+      v: 1, eventId: "evt-key-0004", type: "api_key.updated",
+      id: validPayload.id, fields: ["isActive"],
+    };
+    const deleted = {
+      v: 1, eventId: "evt-key-0005", type: "api_key.deleted",
+      id: validPayload.id,
+    };
+    const bad = [
+      { ...updated, fields: [] },
+      { ...updated, fields: ["access"] },
+      { ...updated, fields: ["isActive", "access"] },
+      { ...updated, fields: "isActive" },
+      { ...updated, isActive: false },
+      { ...updated, name: "Kunci A" },
+      { ...deleted, name: "Kunci A" },
+      { ...deleted, fields: ["isActive"] },
+      { ...deleted, key: "sk-yur-contoh" },
+      { ...deleted, id: "i".repeat(401) },
+      // Type warisan Object.prototype bukan type sah.
+      { v: 1, eventId: "evt-key-0006", type: "__proto__", id: "x" },
+      { v: 1, eventId: "evt-key-0006", type: "constructor", id: "x" },
+      { v: 1, eventId: "evt-key-0006", type: "toString", id: "x" },
+    ];
+    for (const body of bad) {
+      expect(validateKeyInvalidatePayload(body).ok).toBe(false);
+    }
+    expect(validateKeyInvalidatePayload(updated).ok).toBe(true);
+    expect(validateKeyInvalidatePayload(deleted).ok).toBe(true);
+  });
+
   it("JSON rusak 400, body raksasa 413", () => {
     const calls = [];
     expect(handleKeyInvalidate(

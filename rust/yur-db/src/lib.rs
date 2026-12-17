@@ -188,7 +188,7 @@ pub enum SqlScalar {
 }
 
 impl SqlScalar {
-    fn from_sql(v: rusqlite::types::Value) -> Self {
+    pub(crate) fn from_sql(v: rusqlite::types::Value) -> Self {
         match v {
             rusqlite::types::Value::Null => SqlScalar::Null,
             rusqlite::types::Value::Integer(n) => SqlScalar::Integer(n),
