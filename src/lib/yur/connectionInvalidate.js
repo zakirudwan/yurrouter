@@ -1,14 +1,16 @@
-// Kanal invalidasi Rust→Node untuk create providerConnections
-// apikey (docs/rust-providers-mutation-spec.md). Logika murni +
+// Kanal invalidasi Rust→Node untuk mutasi providerConnections
+// (create apikey docs/rust-providers-mutation-spec.md; DELETE
+// docs/rust-providers-put-delete-spec.md). Logika murni +
 // injeksi dependensi di sini; route internal mengimpor
 // recordAuditEvent dengan specifier yang sama persis
 // seperti connectionsRepo supaya ring buffer audit
 // instance-nya sama.
 //
-// Satu-satunya efek samping create koneksi di JS adalah
-// audit connection.saved (tidak ada cache koneksi:
-// konsumen membaca DB segar per request). Payload tidak
-// pernah membawa apiKey, envelope, atau nama koneksi.
+// Satu-satunya efek samping mutasi koneksi di JS adalah
+// audit connection.saved/deleted (PUT isActive tanpa
+// audit; tidak ada cache koneksi: konsumen membaca DB
+// segar per request). Payload tidak pernah membawa
+// apiKey, envelope, atau nama koneksi.
 //
 // Token per-proses yang sama dengan kanal combos/
 // settings/node/key (YUR_INTERNAL_INVALIDATE_TOKEN dari
@@ -22,26 +24,33 @@ export const CONNECTION_INVALIDATE_MAX_BODY_BYTES = 16384;
 
 const EVENT_ID_RE = /^[A-Za-z0-9-]{8,64}$/;
 const PROVIDER_RE = /^[a-z0-9][a-z0-9-]{0,127}$/;
-const PAYLOAD_KEYS = ["v", "eventId", "type", "id", "provider", "authType"];
+const PAYLOAD_KEYS = {
+  "connection.saved": ["v", "eventId", "type", "id", "provider", "authType"],
+  "connection.deleted": ["v", "eventId", "type", "id"],
+};
 
 /**
- * Validasi payload v1 ketat: kunci persis, tanpa koersi.
- * Kunci ekstra (termasuk apiKey/envelope) ditolak.
+ * Validasi payload v1 ketat: kunci persis per type,
+ * tanpa koersi. Kunci ekstra (termasuk apiKey/envelope)
+ * ditolak.
  * @returns {{ok:true,event:object}|{ok:false,error:string}}
  */
 export function validateConnectionInvalidatePayload(body) {
   const bad = (error) => ({ ok: false, error });
   if (!body || typeof body !== "object" || Array.isArray(body)) return bad("payload bukan objek");
   if (body.v !== 1) return bad("versi payload tidak dikenal");
-  if (body.type !== "connection.saved") return bad("type tidak dikenal");
+  if (!Object.hasOwn(PAYLOAD_KEYS, body.type)) return bad("type tidak dikenal");
+  const keys = PAYLOAD_KEYS[body.type];
   const actual = Object.keys(body);
-  if (actual.length !== PAYLOAD_KEYS.length || !PAYLOAD_KEYS.every((k) => Object.hasOwn(body, k))) {
+  if (actual.length !== keys.length || !keys.every((k) => Object.hasOwn(body, k))) {
     return bad("kunci payload tidak persis");
   }
   if (typeof body.eventId !== "string" || !EVENT_ID_RE.test(body.eventId)) return bad("eventId tidak valid");
   if (typeof body.id !== "string" || body.id.length < 1 || body.id.length > 400) return bad("id tidak valid");
-  if (typeof body.provider !== "string" || !PROVIDER_RE.test(body.provider)) return bad("provider tidak valid");
-  if (body.authType !== "apikey") return bad("authType tidak valid");
+  if (body.type === "connection.saved") {
+    if (typeof body.provider !== "string" || !PROVIDER_RE.test(body.provider)) return bad("provider tidak valid");
+    if (body.authType !== "apikey") return bad("authType tidak valid");
+  }
   return { ok: true, event: body };
 }
 
@@ -55,18 +64,20 @@ export function __resetConnectionInvalidateSeenForTest() {
 }
 
 /**
- * Terapkan satu event persis connectionsRepo.
- * createProviderConnection: audit connection.saved
- * detail {id, provider, authType}.
+ * Terapkan satu event persis connectionsRepo: audit
+ * connection.saved detail {id, provider, authType},
+ * connection.deleted detail {id}.
  * deps: {recordAuditEvent}
  * @returns {{deduped:boolean}}
  */
 export function applyConnectionInvalidate(event, deps) {
   if (seenSet.has(event.eventId)) return { deduped: true };
   deps.recordAuditEvent({
-    type: "connection.saved",
+    type: event.type,
     actor: "dashboard",
-    detail: { id: event.id, provider: event.provider, authType: event.authType },
+    detail: event.type === "connection.saved"
+      ? { id: event.id, provider: event.provider, authType: event.authType }
+      : { id: event.id },
   });
   seenSet.add(event.eventId);
   seenIds.push(event.eventId);

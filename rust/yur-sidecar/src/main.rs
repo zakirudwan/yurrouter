@@ -168,6 +168,10 @@ async fn main() {
         // Batch API #3+#4: providers (dekripsi connCrypto read-only
         // + katalog registry ?catalog=1).
         .route("/api/providers", any(api_route))
+        // Batch API #12: PUT {isActive} + DELETE
+        // providers/:id (flag tulis); GET by id, subroute
+        // statis, method lain tetap Node.
+        .route("/api/providers/{id}", any(provider_id_route))
         // Batch API #5: keys GET read-only (quotaUsage baca saja,
         // fxRate pasti-tanpa-jaringan atau fallback Node).
         .route("/api/keys", any(api_route))
@@ -296,12 +300,15 @@ fn is_api_batch_path(decoded: &str) -> bool {
         || API_BATCH_PATHS.contains(&trimmed)
         || is_combo_id_path(&lower)
         || is_key_id_path(&lower)
+        || is_provider_id_path(&lower)
         || is_combo_id_path(trimmed)
         || is_key_id_path(trimmed)
+        || is_provider_id_path(trimmed)
         // Subpath di bawah route :id (segmen tambahan):
         // Next yang memutuskan 404/handler, bukan sidecar.
         || lower.starts_with("/api/combos/")
         || lower.starts_with("/api/keys/")
+        || lower.starts_with("/api/providers/")
 }
 
 /// /api/keys/<satu segmen> (PUT/DELETE batch #11 +
@@ -309,6 +316,14 @@ fn is_api_batch_path(decoded: &str) -> bool {
 fn is_key_id_path(lower: &str) -> bool {
     lower
         .strip_prefix("/api/keys/")
+        .is_some_and(|seg| !seg.is_empty() && !seg.contains('/') && seg != "." && seg != "..")
+}
+
+/// /api/providers/<satu segmen> (PUT/DELETE batch #12 +
+/// fallback GET by id/subroute statis ke Node).
+fn is_provider_id_path(lower: &str) -> bool {
+    lower
+        .strip_prefix("/api/providers/")
         .is_some_and(|seg| !seg.is_empty() && !seg.contains('/') && seg != "." && seg != "..")
 }
 
@@ -327,7 +342,9 @@ fn is_proxy_path(decoded: &str) -> bool {
     // Backslash di segmen id: parser WHATWG upstream
     // menormalisasi '\' jadi '/', jadi /api/keys/..\settings
     // bisa berubah path di Node — tolak, jangan proxy.
-    if (is_combo_id_path(&decoded.to_lowercase()) || is_key_id_path(&decoded.to_lowercase()))
+    if (is_combo_id_path(&decoded.to_lowercase())
+        || is_key_id_path(&decoded.to_lowercase())
+        || is_provider_id_path(&decoded.to_lowercase()))
         && !decoded.contains('\\')
     {
         return true;
@@ -406,7 +423,9 @@ async fn proxy(
     // decode (segmen .. / backslash) tetap ditolak: parser
     // WHATWG upstream bisa mengubah path tujuan.
     let raw_lower = parts.uri.path().to_lowercase();
-    let encoded_id_path = (is_combo_id_path(&raw_lower) || is_key_id_path(&raw_lower))
+    let encoded_id_path = (is_combo_id_path(&raw_lower)
+        || is_key_id_path(&raw_lower)
+        || is_provider_id_path(&raw_lower))
         && !decoded.contains('\\')
         && !decoded.split('/').any(|seg| seg == ".." || seg == ".");
     if !is_proxy_path(&decoded) && !encoded_id_path {
@@ -2044,6 +2063,184 @@ async fn providers_mutation(state: AppState, peer: SocketAddr, req: Request) -> 
     finish_mutation(state, peer, parts, bytes, outcome).await
 }
 
+/// Batch API Rust #12: PUT {isActive} + DELETE
+/// /api/providers/:id subset aman di belakang
+/// YUR_API_RUST_WRITE=1
+/// (docs/rust-providers-put-delete-spec.md). Urutan
+/// guard sama persis batch sebelumnya. PUT tidak
+/// menyentuh kolom data/envelope dan tanpa audit JS;
+/// DELETE mencerminkan reorderInTx + audit
+/// connection.deleted via invalidasi. Bentuk/baris
+/// non-kanonis fallback Node sebelum tulis.
+#[derive(Clone)]
+enum ProviderIdKind {
+    Put(String),
+    Delete(String),
+}
+
+impl ProviderIdKind {
+    fn id(&self) -> &str {
+        match self {
+            ProviderIdKind::Put(id) | ProviderIdKind::Delete(id) => id,
+        }
+    }
+    fn fail_message(&self) -> &'static str {
+        match self {
+            ProviderIdKind::Put(_) => "Failed to update connection",
+            ProviderIdKind::Delete(_) => "Failed to delete connection",
+        }
+    }
+}
+
+async fn providers_id_mutation(
+    state: AppState,
+    peer: SocketAddr,
+    req: Request,
+    kind: ProviderIdKind,
+) -> Response {
+    if !state.api_rust
+        || !state.api_rust_write
+        || state.invalidate_token.is_none()
+        || !upstream_is_loopback_http(&state.upstream)
+    {
+        return proxy(State(state), ConnectInfo(peer), req).await;
+    }
+    let headers = req.headers().clone();
+    // Header guard/auth non-UTF8: JS membaca string
+    // latin1 dan bisa menolak; jangan tebak (batch #11).
+    if [
+        "sec-fetch-site",
+        "origin",
+        "host",
+        "cookie",
+        "x-9r-cli-token",
+    ]
+    .iter()
+    .any(|name| headers.get(*name).is_some_and(|v| v.to_str().is_err()))
+    {
+        return proxy(State(state), ConnectInfo(peer), req).await;
+    }
+    let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+    if let Some(msg) =
+        combos_mut::csrf_error(header("sec-fetch-site"), header("origin"), header("host"))
+    {
+        return batch2_deny(StatusCode::FORBIDDEN, msg);
+    }
+    if state.public_mode && header("x-yur-public") == Some("1") {
+        return batch2_deny(StatusCode::NOT_FOUND, "Not found");
+    }
+    let declared_len = header("content-length").and_then(|v| v.trim().parse::<u64>().ok());
+    if declared_len.is_some_and(|len| len > MUTATION_BODY_CAP as u64) {
+        return proxy(State(state), ConnectInfo(peer), req).await;
+    }
+    let local = is_local_request(peer, &headers);
+    let cookie = header("cookie").map(str::to_string);
+    let cli_token = header("x-9r-cli-token")
+        .filter(|v| !v.is_empty())
+        .map(str::to_string);
+    let (parts, body) = req.into_parts();
+    let bytes = match axum::body::to_bytes(body, MUTATION_BODY_CAP + 1).await {
+        Ok(bytes) if bytes.len() <= MUTATION_BODY_CAP => bytes,
+        _ => return batch2_deny(StatusCode::PAYLOAD_TOO_LARGE, "Payload too large"),
+    };
+    let db_path = state.db_path.clone();
+    let data_dir = state.data_dir.clone();
+    let headroom_url = state.headroom_url.clone();
+    let master_secret_env = state.master_secret_env.clone();
+    let kind_for_task = kind.clone();
+    let bytes_for_task = bytes.clone();
+    let outcome = tokio::task::spawn_blocking(move || -> MutOutcome {
+        let Ok(db) = yur_db::YurDb::open_readonly(&db_path) else {
+            return MutOutcome::Fallback;
+        };
+        let Ok(raw) = db.settings_raw() else {
+            return MutOutcome::Fallback;
+        };
+        if !raw.is_object() {
+            return MutOutcome::Fallback;
+        }
+        let merged = api::merge_settings(&raw, &headroom_url);
+        match guard_allows(
+            &db,
+            &merged,
+            cli_token.as_deref(),
+            cookie.as_deref(),
+            local,
+            data_dir.as_deref(),
+        ) {
+            Guard::Allow => {}
+            Guard::Deny => return MutOutcome::Deny(StatusCode::UNAUTHORIZED, "Unauthorized"),
+            Guard::Fallback => return MutOutcome::Fallback,
+        }
+        drop(db);
+        // Bentuk body PUT (DELETE mengabaikan body persis
+        // JS). JSON rusak 500 mendahului cek id persis JS.
+        let active = match &kind_for_task {
+            ProviderIdKind::Delete(_) => None,
+            ProviderIdKind::Put(_) => match providers_mut::put_body_shape(&bytes_for_task) {
+                providers_mut::PutShape::Active(active) => Some(active),
+                providers_mut::PutShape::Malformed => {
+                    return MutOutcome::Done(
+                        500,
+                        serde_json::json!({ "error": kind_for_task.fail_message() }),
+                        None,
+                        false,
+                    )
+                }
+                providers_mut::PutShape::Fallback => return MutOutcome::Fallback,
+            },
+        };
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0);
+        let now = combos_mut::iso_from_ms(now_ms);
+        let source = yur_db::conn_crypto::MasterSecretSource {
+            env_secret: master_secret_env.clone(),
+            data_dir: data_dir.clone(),
+        };
+        let Some(mut writer) = yur_db::providers_writer::ProvidersWriter::open(&db_path) else {
+            return MutOutcome::Fallback;
+        };
+        let id = kind_for_task.id().to_string();
+        let want_data = matches!(kind_for_task, ProviderIdKind::Put(_));
+        let mut pending_invalidation = None;
+        let outcome = writer.mutate_id(&id, want_data, |row, siblings| {
+            let (decision, invalidation) = match (&kind_for_task, active) {
+                (ProviderIdKind::Put(_), Some(active)) => {
+                    providers_mut::decide_put(row, &id, active, &now, &source)
+                }
+                (ProviderIdKind::Delete(_), _) => providers_mut::decide_delete(row, siblings, &id),
+                _ => (yur_db::providers_writer::ProvidersDecision::Fallback, None),
+            };
+            pending_invalidation = invalidation;
+            decision
+        });
+        match outcome {
+            yur_db::providers_writer::ProvidersWriteOutcome::Done(status, body) => {
+                MutOutcome::Done(
+                    status,
+                    body,
+                    pending_invalidation.map(Notify::Connection),
+                    false,
+                )
+            }
+            yur_db::providers_writer::ProvidersWriteOutcome::Fallback => MutOutcome::Fallback,
+            // Commit ambigu: tanpa notify, tanpa fallback
+            // (PUT retry idempoten; DELETE retry 404).
+            yur_db::providers_writer::ProvidersWriteOutcome::Ambiguous => MutOutcome::Done(
+                500,
+                serde_json::json!({ "error": kind_for_task.fail_message() }),
+                None,
+                false,
+            ),
+        }
+    })
+    .await
+    .unwrap_or(MutOutcome::Fallback);
+    finish_mutation(state, peer, parts, bytes, outcome).await
+}
+
 /// Batch API Rust #7: mutasi models alias/disabled kv
 /// murni di belakang YUR_API_RUST_WRITE=1
 /// (docs/rust-models-alias-disabled-spec.md). Urutan
@@ -2397,6 +2594,45 @@ async fn key_id_route(
     }
 }
 
+/// /api/providers/:id — PUT/DELETE batch #12; GET by id,
+/// subroute statis, dan method lain tetap Node.
+async fn provider_id_route(
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    req: Request,
+) -> Response {
+    let path = req.uri().path().to_string();
+    let seg = path.strip_prefix("/api/providers/").unwrap_or("");
+    let id = percent_decode(seg);
+    let kind = match *req.method() {
+        axum::http::Method::PUT => Some(ProviderIdKind::Put(id.clone())),
+        axum::http::Method::DELETE => Some(ProviderIdKind::Delete(id.clone())),
+        _ => None,
+    };
+    // Subroute statis Next menang atas [id]: PUT/DELETE
+    // ke nama itu bukan toggle/hapus koneksi.
+    let static_subroute = matches!(
+        id.to_lowercase().as_str(),
+        "client"
+            | "import"
+            | "kilo"
+            | "model-sync"
+            | "proxy-assignments"
+            | "search-by-model"
+            | "suggested-models"
+            | "test-batch"
+            | "validate"
+            | "web-login"
+    );
+    let id_mirrorable = !id.is_empty() && !id.contains(['/', '\\', '\u{fffd}']);
+    match kind {
+        Some(kind) if !static_subroute && id_mirrorable => {
+            providers_id_mutation(state, peer, req, kind).await
+        }
+        _ => proxy(State(state), ConnectInfo(peer), req).await,
+    }
+}
+
 /// Path tak dikenal: varian batch -> proxy Node; selain itu 404.
 async fn fallback_route(
     State(state): State<AppState>,
@@ -2573,6 +2809,15 @@ mod tests {
             "/api/keys/%2e%2e%5csettings"
         )));
         assert!(!is_proxy_path(r"/api/combos/..\settings"));
+        // Batch #12: /api/providers/:id sama.
+        assert!(is_proxy_path("/api/providers/abc"));
+        assert!(is_proxy_path("/API/PROVIDERS/abc"));
+        assert!(is_proxy_path("/api/providers/abc/"));
+        assert!(is_proxy_path("/api/providers/abc/models"));
+        assert!(!is_proxy_path(r"/api/providers/..\settings"));
+        assert!(!is_proxy_path(&percent_decode(
+            "/api/providers/%2e%2e%5csettings"
+        )));
         assert!(!is_proxy_path("/v1/../api/keys"));
         assert!(!is_proxy_path("/v1/./models"));
         assert!(!is_proxy_path(&percent_decode("/v1/%2e%2e/api/keys")));

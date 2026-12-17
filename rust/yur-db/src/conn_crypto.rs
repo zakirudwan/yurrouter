@@ -496,7 +496,8 @@ pub fn decrypt_connection_data(
 
 /// Base64 standar berpadding, persis
 /// `Buffer.toString("base64")` Node (envelope JS).
-fn base64_encode(bytes: &[u8]) -> String {
+/// Publik untuk cek kanonis envelope batch #12.
+pub fn base64_encode(bytes: &[u8]) -> String {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {

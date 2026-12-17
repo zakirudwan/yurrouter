@@ -755,3 +755,45 @@ HP, aktivasi produksi (pale-tide/hermes-orkut tidak
 disentuh), push/CI.
 Sisa 220 route asli belum tersentuh. Kuota 15+15
 tidak terpenuhi (satu agent).
+
+## Batch API #12 (providers PUT isActive + DELETE), 18 Des 2026
+Spec docs/rust-providers-put-delete-spec.md, di atas
+batch #11 keys PUT/DELETE (e19fd5a8, golden 807/807;
+220 route asli sisa). Dua route mutasi providers
+tersisa dari create batch mutasi #6: PUT
+/api/providers/:id subset {isActive: boolean} saja
+(payload toggle dashboard) + DELETE
+/api/providers/:id, di sidecar belakang
+YUR_API_RUST_WRITE=1, guard CSRF -> mode publik ->
+auth persis dashboardGuard, fallback replay body.
+PUT Rust hanya UPDATE isActive+updatedAt, kolom data/
+envelope tidak disentuh byte-per-byte; hanya baris
+kanonis (data JSON.stringify identik, state encrypted/
+none, secret string hanya empat field strip respons,
+PSD objek polos tanpa sessionToken/opendesign) —
+plaintext (JS migrasi), error (JS membuang envelope),
+envelope tanpa secret, secret bersarang/PSD proxy,
+priority/name/apiKey/PSD/proxyPoolId di body fallback
+Node. PUT JS tanpa audit = nol notify. DELETE
+mencerminkan reorderInTx (sibling id/priority/
+updatedAt saja tanpa SELECT data, sort stabil
+priority||0 naik + updatedAt turun, tie/null/epoch
+persis), audit connection.deleted {id} via perluasan
+kanal invalidasi connection v1 (type warisan
+prototype ditolak hasOwn); subroute statis
+validate/import/dll tetap Node, traversal backslash
+ditolak, id DELETE >400 fallback (PUT tanpa audit
+tetap Rust). Golden lawan JS hidup 879/879 (807+72),
+sidecar unit 75/75, yur-db 31+4, unit invalidasi JS
+7/7, fmt+clippy -D warnings bersih. Belum: GET by id
+providers + PUT priority/name/apiKey/PSD/proxy/pool,
+GET by id keys + PUT access/grup/templat/aturan/
+kuota/reset, GET/PATCH/DELETE /api/pricing, models
+catalog-sync/test + GET/PUT /api/models, usage lain
+9 route, key-templates, PUT/DELETE nodes/pools,
+OAuth/auth mutasi, cli-tools/tunnel/headroom/pxpipe,
+executor/translator penuh, switch penulis DB, single
+binary final, tes HP, aktivasi produksi
+(pale-tide/hermes-orkut tidak disentuh), push/CI.
+Sisa 218 route asli belum tersentuh. Kuota 15+15
+tidak terpenuhi (satu agent).

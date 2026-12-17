@@ -1,6 +1,8 @@
 //! Writer transaksional WAL untuk create
 //! providerConnections apikey (batch mutasi API Rust #6,
-//! docs/rust-providers-mutation-spec.md).
+//! docs/rust-providers-mutation-spec.md) + PUT isActive /
+//! DELETE per id (batch API Rust #12,
+//! docs/rust-providers-put-delete-spec.md).
 //!
 //! Kontrak sama writer sebelumnya: DB READ_WRITE tanpa
 //! CREATE, `journal_mode` wajib `wal` (hanya dibaca),
@@ -24,6 +26,7 @@
 
 use crate::combos_writer::open_wal_writer;
 use crate::nodes_pools_writer::columns_exact;
+use crate::SqlScalar;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 use serde_json::Value;
 use std::path::Path;
@@ -58,6 +61,60 @@ pub enum ProvidersDecision {
         status: u16,
         body: Value,
     },
+    /// PUT subset {isActive} batch #12: UPDATE dua kolom
+    /// saja; kolom `data` (envelope) tidak disentuh.
+    UpdateActive {
+        id: String,
+        active: bool,
+        updated_at: String,
+        status: u16,
+        body: Value,
+    },
+    /// DELETE batch #12: satu DELETE + UPDATE priority
+    /// sibling hasil reorderInTx JS (id, priority baru).
+    /// Writer memvalidasi id sibling dikenal + target
+    /// 1..N unik sebelum menulis apa pun.
+    DeleteConnection {
+        id: String,
+        reorder: Vec<(String, i64)>,
+        status: u16,
+        body: Value,
+    },
+}
+
+/// Baris providerConnections untuk keputusan PUT/DELETE
+/// batch #12, dibaca di dalam transaksi. Untuk DELETE
+/// kolom `data` tidak di-SELECT (placeholder Null di
+/// sini); untuk PUT `data` ciphertext dibaca pemanggil
+/// untuk dekripsi respons/state kanonis.
+pub struct ConnectionRow {
+    cols: Vec<(&'static str, SqlScalar)>,
+}
+
+impl ConnectionRow {
+    /// Konstruktor untuk tes keputusan murni pemanggil;
+    /// jalur produksi selalu membaca baris terkunci di
+    /// mutate_id.
+    pub fn from_pairs(cols: Vec<(&'static str, SqlScalar)>) -> Self {
+        Self { cols }
+    }
+
+    pub fn get(&self, name: &str) -> &SqlScalar {
+        self.cols
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map(|(_, v)| v)
+            .unwrap_or(&SqlScalar::Null)
+    }
+}
+
+/// Sibling se-provider untuk reorder DELETE batch #12:
+/// hanya id/priority/updatedAt, kolom `data` sibling
+/// tidak pernah di-SELECT.
+pub struct SiblingRow {
+    pub id: SqlScalar,
+    pub priority: SqlScalar,
+    pub updated_at: SqlScalar,
 }
 
 pub enum ProvidersWriteOutcome {
@@ -161,6 +218,8 @@ impl ProvidersWriter {
                     status,
                     body,
                 ),
+                // Keputusan PUT/DELETE bukan untuk jalur create.
+                _ => return ProvidersWriteOutcome::Fallback,
             };
         // authType apikey + email null + isActive 1 persis
         // connToRow create JS subset ini.
@@ -178,6 +237,202 @@ impl ProvidersWriter {
             // Error tulis (mis. tabrakan uuid): rollback
             // lewat drop, belum ter-commit, fallback aman.
             _ => ProvidersWriteOutcome::Fallback,
+        }
+    }
+
+    /// Satu PUT isActive / DELETE per id dalam transaksi
+    /// IMMEDIATE (batch #12). Baris target dibaca ulang
+    /// terkunci (`want_data` hanya untuk PUT: DELETE
+    /// tidak men-SELECT kolom `data` target maupun
+    /// sibling); sibling se-provider (id beda, urutan
+    /// rowid persis urutan SELECT JS) dibaca hanya
+    /// id/priority/updatedAt. Keputusan pemanggil atas
+    /// baris+sibling itu; paling banyak satu UPDATE dua
+    /// kolom, atau satu DELETE + UPDATE priority reorder.
+    /// Skema kolom tidak persis, trigger di
+    /// providerConnections (tulis Rust vs JS bisa memicu
+    /// berbeda), atau id duplikat = Fallback sebelum
+    /// tulis.
+    pub fn mutate_id(
+        &mut self,
+        id: &str,
+        want_data: bool,
+        decide: impl FnOnce(Option<&ConnectionRow>, &[SiblingRow]) -> ProvidersDecision,
+    ) -> ProvidersWriteOutcome {
+        let tx = match self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+        {
+            Ok(tx) => tx,
+            Err(_) => return ProvidersWriteOutcome::Fallback,
+        };
+        if !columns_exact(&tx, "providerConnections", CONNECTION_COLUMNS) {
+            return ProvidersWriteOutcome::Fallback;
+        }
+        let triggers: Result<i64, _> = tx.query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' \
+             AND tbl_name = 'providerConnections'",
+            [],
+            |r| r.get(0),
+        );
+        if triggers != Ok(0) {
+            return ProvidersWriteOutcome::Fallback;
+        }
+        let select_cols: &[&str] = if want_data {
+            CONNECTION_COLUMNS
+        } else {
+            // Tanpa `data`: placeholder Null disisipkan di
+            // posisi kolomnya supaya get("data") jujur Null.
+            &[
+                "id",
+                "provider",
+                "authType",
+                "name",
+                "email",
+                "priority",
+                "isActive",
+                "createdAt",
+                "updatedAt",
+            ]
+        };
+        let select = format!(
+            "SELECT {} FROM providerConnections WHERE id = ?1",
+            select_cols.join(", ")
+        );
+        let rows: Option<Vec<ConnectionRow>> = tx.prepare(&select).ok().and_then(|mut stmt| {
+            stmt.query_map([id], |row| {
+                let mut cols = Vec::with_capacity(CONNECTION_COLUMNS.len());
+                for (i, name) in select_cols.iter().enumerate() {
+                    if !want_data && *name == "createdAt" {
+                        cols.push(("data", SqlScalar::Null));
+                    }
+                    let v: rusqlite::types::Value = row.get(i)?;
+                    cols.push((*name, SqlScalar::from_sql(v)));
+                }
+                Ok(ConnectionRow { cols })
+            })
+            .ok()
+            .and_then(|rows| rows.collect::<Result<Vec<_>, _>>().ok())
+        });
+        let Some(rows) = rows else {
+            return ProvidersWriteOutcome::Fallback;
+        };
+        if rows.len() > 1 {
+            // Skema tanpa PK + id duplikat: JS update/delete
+            // menyentuh semua duplikat, Rust tidak meniru.
+            return ProvidersWriteOutcome::Fallback;
+        }
+        // Sibling hanya bila target ada + provider teks
+        // (provider NULL: reorder JS WHERE provider = NULL
+        // tidak menyentuh siapa pun; provider bukan teks
+        // diputuskan fallback oleh pemanggil).
+        let siblings: Vec<SiblingRow> = match rows.first().map(|r| r.get("provider")) {
+            Some(SqlScalar::Text(provider)) => {
+                let provider = provider.clone();
+                let found: Option<Vec<SiblingRow>> = tx
+                    .prepare(
+                        "SELECT id, priority, updatedAt FROM providerConnections \
+                         WHERE provider = ?1 AND id <> ?2 ORDER BY rowid",
+                    )
+                    .ok()
+                    .and_then(|mut stmt| {
+                        stmt.query_map(rusqlite::params![provider, id], |row| {
+                            Ok(SiblingRow {
+                                id: SqlScalar::from_sql(row.get::<_, rusqlite::types::Value>(0)?),
+                                priority: SqlScalar::from_sql(
+                                    row.get::<_, rusqlite::types::Value>(1)?,
+                                ),
+                                updated_at: SqlScalar::from_sql(
+                                    row.get::<_, rusqlite::types::Value>(2)?,
+                                ),
+                            })
+                        })
+                        .ok()
+                        .and_then(|rows| rows.collect::<Result<Vec<_>, _>>().ok())
+                    });
+                match found {
+                    Some(siblings) => siblings,
+                    None => return ProvidersWriteOutcome::Fallback,
+                }
+            }
+            _ => Vec::new(),
+        };
+        let commit = |tx: rusqlite::Transaction<'_>, status: u16, body: Value| match tx.commit() {
+            Ok(()) => ProvidersWriteOutcome::Done(status, body),
+            Err(_) => ProvidersWriteOutcome::Ambiguous,
+        };
+        match decide(rows.first(), &siblings) {
+            ProvidersDecision::Fallback => ProvidersWriteOutcome::Fallback,
+            ProvidersDecision::Respond(status, body) => ProvidersWriteOutcome::Done(status, body),
+            ProvidersDecision::UpdateActive {
+                id: decision_id,
+                active,
+                updated_at,
+                status,
+                body,
+            } => {
+                if decision_id != id || rows.is_empty() {
+                    return ProvidersWriteOutcome::Fallback;
+                }
+                let updated = tx.execute(
+                    "UPDATE providerConnections SET isActive = ?1, updatedAt = ?2 \
+                     WHERE id = ?3",
+                    rusqlite::params![if active { 1 } else { 0 }, updated_at, id],
+                );
+                match updated {
+                    Ok(1) => commit(tx, status, body),
+                    _ => ProvidersWriteOutcome::Fallback,
+                }
+            }
+            ProvidersDecision::DeleteConnection {
+                id: decision_id,
+                reorder,
+                status,
+                body,
+            } => {
+                if decision_id != id || rows.is_empty() {
+                    return ProvidersWriteOutcome::Fallback;
+                }
+                // Validasi reorder sebelum menulis: id sibling
+                // dikenal + unik, target 1..=jumlah sibling
+                // unik (reorderInTx JS menomori 1..N).
+                let sibling_ids: Vec<&str> = siblings
+                    .iter()
+                    .filter_map(|s| match &s.id {
+                        SqlScalar::Text(t) => Some(t.as_str()),
+                        _ => None,
+                    })
+                    .collect();
+                let mut seen_ids: Vec<&str> = Vec::new();
+                let mut seen_targets: Vec<i64> = Vec::new();
+                for (sibling_id, target) in &reorder {
+                    if !sibling_ids.contains(&sibling_id.as_str())
+                        || seen_ids.contains(&sibling_id.as_str())
+                        || *target < 1
+                        || *target > siblings.len() as i64
+                        || seen_targets.contains(target)
+                    {
+                        return ProvidersWriteOutcome::Fallback;
+                    }
+                    seen_ids.push(sibling_id.as_str());
+                    seen_targets.push(*target);
+                }
+                if tx.execute("DELETE FROM providerConnections WHERE id = ?1", [id]) != Ok(1) {
+                    return ProvidersWriteOutcome::Fallback;
+                }
+                for (sibling_id, target) in &reorder {
+                    let updated = tx.execute(
+                        "UPDATE providerConnections SET priority = ?1 WHERE id = ?2",
+                        rusqlite::params![target, sibling_id],
+                    );
+                    if updated != Ok(1) {
+                        return ProvidersWriteOutcome::Fallback;
+                    }
+                }
+                commit(tx, status, body)
+            }
+            // Keputusan create bukan untuk jalur per id.
+            ProvidersDecision::InsertConnection { .. } => ProvidersWriteOutcome::Fallback,
         }
     }
 }
@@ -355,5 +610,162 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM providerConnections", [], |r| r.get(0))
             .unwrap();
         assert_eq!(n, 0);
+    }
+
+    fn seed_pool(node: &Connection) {
+        node.execute_batch(
+            "INSERT INTO providerConnections VALUES
+             ('c1','anthropic','apikey','A',NULL,1,1,'{\"_yurEnc\":{}}','t0','t1'),
+             ('c2','anthropic','apikey','B',NULL,2,1,'{\"_yurEnc\":{}}','t0','t2'),
+             ('c3','anthropic','apikey','C',NULL,3,0,'{\"_yurEnc\":{}}','t0','t3'),
+             ('x1','openai','apikey','X',NULL,9,1,'{}','t0','t9');",
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn update_active_dua_kolom_data_utuh() {
+        let (path, node) = temp_db(true);
+        seed_pool(&node);
+        let mut writer = ProvidersWriter::open(&path).unwrap();
+        assert!(matches!(
+            writer.mutate_id("c1", true, |row, siblings| {
+                let row = row.expect("baris ada");
+                assert_eq!(row.get("data"), &SqlScalar::Text("{\"_yurEnc\":{}}".into()));
+                assert_eq!(siblings.len(), 2);
+                ProvidersDecision::UpdateActive {
+                    id: "c1".into(),
+                    active: false,
+                    updated_at: "2026-12-18T00:00:00.000Z".into(),
+                    status: 200,
+                    body: serde_json::json!({"ok": true}),
+                }
+            }),
+            ProvidersWriteOutcome::Done(200, _)
+        ));
+        let row: (i64, String, String) = node
+            .query_row(
+                "SELECT isActive, updatedAt, data FROM providerConnections WHERE id = 'c1'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            row,
+            (
+                0,
+                "2026-12-18T00:00:00.000Z".into(),
+                "{\"_yurEnc\":{}}".into()
+            )
+        );
+        // Keputusan id beda / baris tidak ada: fallback.
+        assert!(matches!(
+            writer.mutate_id("c1", true, |_, _| ProvidersDecision::UpdateActive {
+                id: "c2".into(),
+                active: true,
+                updated_at: "t".into(),
+                status: 200,
+                body: serde_json::json!({}),
+            }),
+            ProvidersWriteOutcome::Fallback
+        ));
+        assert!(matches!(
+            writer.mutate_id("tidak-ada", true, |row, siblings| {
+                assert!(row.is_none() && siblings.is_empty());
+                ProvidersDecision::Respond(404, serde_json::json!({"error": "x"}))
+            }),
+            ProvidersWriteOutcome::Done(404, _)
+        ));
+    }
+
+    #[test]
+    fn delete_reorder_sibling_tanpa_data() {
+        let (path, node) = temp_db(true);
+        seed_pool(&node);
+        let mut writer = ProvidersWriter::open(&path).unwrap();
+        assert!(matches!(
+            writer.mutate_id("c2", false, |row, siblings| {
+                let row = row.expect("baris ada");
+                // DELETE tidak men-SELECT data target.
+                assert_eq!(row.get("data"), &SqlScalar::Null);
+                let ids: Vec<&SqlScalar> = siblings.iter().map(|s| &s.id).collect();
+                assert_eq!(
+                    ids,
+                    [&SqlScalar::Text("c1".into()), &SqlScalar::Text("c3".into())]
+                );
+                ProvidersDecision::DeleteConnection {
+                    id: "c2".into(),
+                    reorder: vec![("c3".into(), 2)],
+                    status: 200,
+                    body: serde_json::json!({"ok": true}),
+                }
+            }),
+            ProvidersWriteOutcome::Done(200, _)
+        ));
+        let rows: Vec<(String, i64)> = node
+            .prepare("SELECT id, priority FROM providerConnections ORDER BY rowid")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        // c3 ternomori 2, provider lain (x1) tidak disentuh.
+        assert_eq!(rows, [("c1".into(), 1), ("c3".into(), 2), ("x1".into(), 9)]);
+        // Reorder tidak valid (id asing/target di luar
+        // 1..N/dobel): fallback, tidak ada yang terhapus.
+        for reorder in [
+            vec![("asing".into(), 1)],
+            vec![("c3".into(), 3)],
+            vec![("c3".into(), 1), ("c3".into(), 2)],
+            vec![("c1".into(), 1), ("c3".into(), 1)],
+        ] {
+            assert!(matches!(
+                writer.mutate_id("c1", false, |_, _| {
+                    ProvidersDecision::DeleteConnection {
+                        id: "c1".into(),
+                        reorder,
+                        status: 200,
+                        body: serde_json::json!({}),
+                    }
+                }),
+                ProvidersWriteOutcome::Fallback
+            ));
+        }
+        let n: i64 = node
+            .query_row("SELECT COUNT(*) FROM providerConnections", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 3);
+    }
+
+    #[test]
+    fn trigger_kolom_ekstra_id_duplikat_fallback_id() {
+        let (path, node) = temp_db(true);
+        seed_pool(&node);
+        node.execute_batch(
+            "CREATE TRIGGER trg AFTER UPDATE ON providerConnections
+             BEGIN SELECT 1; END;",
+        )
+        .unwrap();
+        let mut writer = ProvidersWriter::open(&path).unwrap();
+        assert!(matches!(
+            writer.mutate_id("c1", true, |_, _| ProvidersDecision::Respond(
+                200,
+                serde_json::json!({})
+            )),
+            ProvidersWriteOutcome::Fallback
+        ));
+        node.execute_batch("DROP TRIGGER trg;").unwrap();
+        // Keputusan create di jalur per id: fallback.
+        assert!(matches!(
+            writer.mutate_id("c1", true, |_, _| insert_decision("c9")),
+            ProvidersWriteOutcome::Fallback
+        ));
+        // Kolom ekstra: skema tidak persis.
+        node.execute_batch("ALTER TABLE providerConnections ADD COLUMN extra TEXT")
+            .unwrap();
+        assert!(matches!(
+            writer.mutate_id("c1", false, |_, _| ProvidersDecision::Fallback),
+            ProvidersWriteOutcome::Fallback
+        ));
     }
 }

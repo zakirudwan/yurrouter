@@ -1,4 +1,4 @@
-// Golden differential batch API #1+#2+#3+#4+#5 + mutasi combos/settings/node-pool/keys/providers/models-alias-disabled/usage-readonly/models-custom-availability/pricing-summary/keys-put-delete: sidecar Rust hidup
+// Golden differential batch API #1+#2+#3+#4+#5 + mutasi combos/settings/node-pool/keys/providers/models-alias-disabled/usage-readonly/models-custom-availability/pricing-summary/keys-put-delete/providers-put-delete: sidecar Rust hidup
 // lawan referensi JS route (health/version/require-login/auth-status +
 // settings/combos/provider-nodes/proxy-pools berauth + guard +
 // providers dekripsi connCrypto + katalog registry catalog=1 +
@@ -4066,6 +4066,403 @@ try {
     PRIMARY KEY (apiKeyId, periodType, periodKey))`);
 } finally { keyIdMut.child.kill(); }
 
+
+// ===== Batch API #12: PUT {isActive} + DELETE /api/providers/:id =====
+// Konstanta referensi diekstrak dari source JS hidup
+// (route [id] error, connectionsRepo audit deleted +
+// reorderInTx) — berubah tanpa port ulang Rust = golden
+// merah. Referensi respons PUT ditulis ulang JS hidup
+// dari baris DB; secret hanya diperiksa boolean.
+const providersIdRouteSrc = fs.readFileSync(
+  path.join(repoRoot, "src/app/api/providers/[id]/route.js"), "utf8");
+check("providers-id konstanta source JS (error/audit/reorder)",
+  [providersIdRouteSrc.includes('{ error: "Connection not found" }'),
+   providersIdRouteSrc.includes('{ error: "Failed to update connection" }'),
+   providersIdRouteSrc.includes('{ error: "Failed to delete connection" }'),
+   providersIdRouteSrc.includes('{ message: "Connection deleted successfully" }'),
+   connectionsRepoSrc.includes('type: "connection.deleted"'),
+   connectionsRepoSrc.includes("reorderInTx(db, row.provider)"),
+   connectionsRepoSrc.includes("(a.priority || 0) - (b.priority || 0)"),
+   connectionsRepoSrc.includes("new Date(b.updatedAt || 0) - new Date(a.updatedAt || 0)"),
+   connectionsRepoSrc.includes("if (data.priority !== undefined) reorderInTx")],
+  [true, true, true, true, true, true, true, true, true]);
+// Referensi PUT route+repo: rowToConn -> merge isActive +
+// PSD existing -> updatedAt baris sesudah tulis ->
+// toProviderConnectionResponse (strip empat field; PSD
+// strip session/opendesign hanya aws/opendesign ada).
+function refConnPutResponse(id, active) {
+  const row = connRowById(id);
+  const { data: extra, state, error } = refDecrypt(JSON.parse(row.data), row.id);
+  const conn = { ...extra, id: row.id, provider: row.provider,
+    authType: row.authType, name: row.name, email: row.email,
+    priority: row.priority, isActive: active,
+    createdAt: row.createdAt, updatedAt: row.updatedAt,
+    encryptionState: state };
+  if (state === "error") conn.encryptionError = error || "Gagal dekripsi";
+  if (extra.providerSpecificData !== undefined)
+    conn.providerSpecificData = { ...extra.providerSpecificData };
+  const { apiKey, accessToken, refreshToken, idToken, ...safe } = conn;
+  if (conn.providerSpecificData) {
+    const { sessionToken, opendesignControlKey, ...psd } =
+      conn.providerSpecificData;
+    if (AWS_FORM.includes(conn.provider) || opendesignControlKey !== undefined)
+      return { connection: { ...safe, providerSpecificData: psd } };
+  }
+  return { connection: safe };
+}
+const insConn12 = db.prepare(
+  "INSERT INTO providerConnections VALUES (?,?,?,?,?,?,?,?,?,?)");
+const seedConn12 = (id, provider, authType, name, email, priority,
+    isActive, data, updatedAt = "2026-12-18T01:00:00.000Z") =>
+  insConn12.run(id, provider, authType, name, email, priority, isActive,
+    typeof data === "string" ? data : JSON.stringify(data),
+    "2026-12-18T01:00:00.000Z", updatedAt);
+const PD_SECRET = "sk-golden-provider-id-0123456789";
+seedConn12("pd-put", "anthropic", "apikey", "Kunci PD", null, 2, 1, {
+  testStatus: "unknown",
+  providerSpecificData: { connectionProxyEnabled: false, connectionNoProxy: "" },
+  _yurEnc: encryptEnvelope({ '["apiKey"]': PD_SECRET }, "pd-put"),
+});
+seedConn12("pd-oauth", "codex", "oauth", "OAuth PD", "pd@example.com", 1, 1, {
+  displayName: "PD OAuth", defaultModel: "gpt-5",
+  providerSpecificData: { chatgptAccountId: "ws-pd" },
+  _yurEnc: encryptEnvelope({
+    '["accessToken"]': "at-pd-rahasia",
+    '["refreshToken"]': "rt-pd-rahasia",
+    '["idToken"]': "it-pd-rahasia",
+  }, "pd-oauth"),
+});
+seedConn12("pd-none", "openrouter", "apikey", "None PD", null, 3, 0,
+  { testStatus: "active" });
+setSettings({ password: "$2a$hash" });
+const provIdMut = await startSidecar({
+  YUR_API_RUST: "1", YUR_API_RUST_WRITE: "1", DATA_DIR: dataDir,
+  YUR_VERSION: "1.13.4", YUR_INTERNAL_INVALIDATE_TOKEN: INVALIDATE_TOKEN,
+});
+try {
+  const hitsPD = fallbackHits;
+  const notifyPD = connectionInvalidations.length;
+  const beforePutPD = { ...connRowById("pd-put") };
+  const putOffPD = await rawReqBody(provIdMut.port, "/api/providers/pd-put",
+    auth, "PUT", { isActive: false });
+  check("providers-id PUT status+vary", [putOffPD.status, putOffPD.headers.vary],
+    [200, "Origin"]);
+  check("providers-id PUT isi persis referensi JS",
+    putOffPD.json, refConnPutResponse("pd-put", false));
+  check("providers-id PUT urutan kunci respons",
+    Object.keys(putOffPD.json.connection || {}),
+    ["testStatus", "providerSpecificData", "id", "provider", "authType",
+     "name", "email", "priority", "isActive", "createdAt", "updatedAt",
+     "encryptionState"]);
+  const afterPutPD = { ...connRowById("pd-put") };
+  check("providers-id PUT data byte-identik + kolom lain utuh",
+    [afterPutPD.data === beforePutPD.data,
+     { ...afterPutPD, isActive: beforePutPD.isActive,
+       updatedAt: beforePutPD.updatedAt },
+     afterPutPD.isActive,
+     /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(afterPutPD.updatedAt),
+     afterPutPD.updatedAt !== beforePutPD.updatedAt,
+     connSecretOk(afterPutPD, PD_SECRET),
+     JSON.stringify(putOffPD.json).includes(PD_SECRET)],
+    [true, beforePutPD, 0, true, true, true, false]);
+  check("providers-id PUT nol notify (JS tanpa audit)",
+    connectionInvalidations.length, notifyPD);
+  const putOnPD = await rawReqBody(provIdMut.port, "/api/providers/pd-put",
+    auth, "PUT", { isActive: true });
+  const putSamePD = await rawReqBody(provIdMut.port, "/api/providers/pd-put",
+    auth, "PUT", { isActive: true });
+  check("providers-id PUT balik + nilai sama 200 nol notify",
+    [[putOnPD.status, putSamePD.status],
+     putSamePD.json.connection.isActive, connectionInvalidations.length],
+    [[200, 200], true, notifyPD]);
+  // OAuth: tiga token terenkripsi di-strip, extra utuh.
+  const putOauth = await rawReqBody(provIdMut.port, "/api/providers/pd-oauth",
+    auth, "PUT", { isActive: false });
+  check("providers-id PUT oauth persis referensi tanpa token keluar",
+    [putOauth.status, putOauth.json,
+     ["at-pd-rahasia", "rt-pd-rahasia", "it-pd-rahasia"]
+       .some((s) => JSON.stringify(putOauth.json).includes(s))],
+    [200, refConnPutResponse("pd-oauth", false), false]);
+  // State none tanpa PSD/secret.
+  const putNone = await rawReqBody(provIdMut.port, "/api/providers/pd-none",
+    auth, "PUT", { isActive: true });
+  check("providers-id PUT state none persis referensi",
+    [putNone.status, putNone.json],
+    [200, refConnPutResponse("pd-none", true)]);
+  // Id panjang: PUT tanpa audit tetap Rust, DELETE fallback.
+  const longIdPD = "p".repeat(401);
+  seedConn12(longIdPD, "anthropic", "apikey", "Panjang", null, 1, 1,
+    { testStatus: "active" });
+  check("providers-id PUT id 401 tetap 200",
+    (await rawReqBody(provIdMut.port, `/api/providers/${longIdPD}`,
+      auth, "PUT", { isActive: false })).status, 200);
+  check("providers-id DELETE id 401 fallback + utuh",
+    [(await rawReqBody(provIdMut.port, `/api/providers/${longIdPD}`,
+      auth, "DELETE", "")).json?.fallback, !!connRowById(longIdPD)],
+    [true, true]);
+  db.prepare("DELETE FROM providerConnections WHERE id = ?").run(longIdPD);
+  // 404 deterministik + JSON rusak 500 mendahului 404.
+  const put404PD = await rawReqBody(provIdMut.port,
+    "/api/providers/tidak-ada", auth, "PUT", { isActive: true });
+  check("providers-id PUT tidak ada 404", [put404PD.status, put404PD.json],
+    [404, { error: "Connection not found" }]);
+  const del404PD = await rawReqBody(provIdMut.port,
+    "/api/providers/tidak-ada", auth, "DELETE", "");
+  check("providers-id DELETE tidak ada 404",
+    [del404PD.status, del404PD.json],
+    [404, { error: "Connection not found" }]);
+  const putMalformedPD = await rawReqBody(provIdMut.port,
+    "/api/providers/pd-put", auth, "PUT", "{rusak");
+  const putMalformed404PD = await rawReqBody(provIdMut.port,
+    "/api/providers/tidak-ada", auth, "PUT", "{rusak");
+  check("providers-id PUT JSON rusak 500 (parse sebelum 404)",
+    [[putMalformedPD.status, putMalformedPD.json],
+     [putMalformed404PD.status, putMalformed404PD.json]],
+    [[500, { error: "Failed to update connection" }],
+     [500, { error: "Failed to update connection" }]]);
+  // +1 fallback: DELETE id 401 di atas memang fallback Node.
+  check("providers-id error nol notify + tanpa fallback lain",
+    [connectionInvalidations.length, fallbackHits], [notifyPD, hitsPD + 1]);
+  // Guard: CSRF sebelum auth, anon 401, CLI token lolos.
+  check("providers-id CSRF PUT cross-site sebelum auth",
+    (await rawReqBody(provIdMut.port, "/api/providers/pd-put",
+      { "sec-fetch-site": "cross-site" }, "PUT",
+      { isActive: false })).status, 403);
+  check("providers-id CSRF DELETE Origin beda",
+    (await rawReqBody(provIdMut.port, "/api/providers/pd-put",
+      { ...auth, origin: "https://evil.example" }, "DELETE", "")).status,
+    403);
+  check("providers-id anon PUT/DELETE 401",
+    [(await rawReqBody(provIdMut.port, "/api/providers/pd-put", {}, "PUT",
+      { isActive: false })).status,
+     (await rawReqBody(provIdMut.port, "/api/providers/pd-put", {},
+      "DELETE", "")).status],
+    [401, 401]);
+  check("providers-id CLI token PUT 200",
+    (await rawReqBody(provIdMut.port, "/api/providers/pd-put",
+      { "x-9r-cli-token": CLI_TOKEN }, "PUT",
+      { isActive: true })).status, 200);
+  // Fallback body/path/method/subroute statis.
+  const fallbackBodyPD = [
+    ["priority swap", "/api/providers/pd-put", "PUT", { priority: 1 }],
+    ["name", "/api/providers/pd-put", "PUT",
+      { isActive: false, name: "Baru" }],
+    ["apiKey", "/api/providers/pd-put", "PUT",
+      { isActive: false, apiKey: "sk-baru" }],
+    ["PSD", "/api/providers/pd-put", "PUT",
+      { providerSpecificData: { syncedModelsAt: "x" } }],
+    ["proxyPoolId", "/api/providers/pd-put", "PUT", { proxyPoolId: null }],
+    ["connectionProxy", "/api/providers/pd-put", "PUT",
+      { connectionProxyEnabled: false }],
+    ["testStatus", "/api/providers/pd-put", "PUT",
+      { isActive: false, testStatus: "active" }],
+    ["body kosong", "/api/providers/pd-put", "PUT", {}],
+    ["isActive angka", "/api/providers/pd-put", "PUT", { isActive: 0 }],
+    ["isActive string", "/api/providers/pd-put", "PUT",
+      { isActive: "false" }],
+    ["body null", "/api/providers/pd-put", "PUT", "null"],
+    ["body array", "/api/providers/pd-put", "PUT", [{ isActive: false }]],
+    ["kapital", "/API/PROVIDERS/pd-put", "PUT", { isActive: false }],
+    ["trailing slash", "/api/providers/pd-put/", "PUT",
+      { isActive: false }],
+    ["segmen tambahan", "/api/providers/pd-put/models", "PUT",
+      { isActive: false }],
+    ["GET by id tetap Node", "/api/providers/pd-put", "GET", ""],
+    ["POST by id tetap Node", "/api/providers/pd-put", "POST",
+      { isActive: false }],
+    ["PATCH by id tetap Node", "/api/providers/pd-put", "PATCH",
+      { isActive: false }],
+    ["subroute statis validate", "/api/providers/validate", "PUT",
+      { isActive: false }],
+    ["subroute statis import", "/api/providers/import", "DELETE", ""],
+    ["id ter-encode slash", "/api/providers/pd%2fput", "PUT",
+      { isActive: false }],
+  ];
+  for (const [label, p, method, body] of fallbackBodyPD) {
+    const r = await rawReqBody(provIdMut.port, p, auth, method, body);
+    check(`providers-id fallback ${label}`, r.json?.fallback, true);
+  }
+  check("providers-id fallback body DB utuh",
+    [connRowById("pd-put").isActive,
+     connSecretOk(connRowById("pd-put"), PD_SECRET)],
+    [1, true]);
+  const hitsBeforeTraversalPD = fallbackHits;
+  const traversalPD = await rawReqBody(provIdMut.port,
+    "/api/providers/%2e%2e%5csettings", auth, "PUT", { isActive: false });
+  check("providers-id traversal backslash 404 tanpa proxy",
+    [traversalPD.status, fallbackHits], [404, hitsBeforeTraversalPD]);
+  // Fallback baris non-kanonis satu per satu.
+  const tamperedPD = encryptEnvelope({ '["apiKey"]': "sk-err-pd" }, "pd-nc");
+  tamperedPD.data = (tamperedPD.data[0] === "A" ? "B" : "A") +
+    tamperedPD.data.slice(1);
+  const nonCanonicalPD = [
+    ["plaintext secret", { apiKey: "sk-plain-pd" }, {}],
+    ["envelope error", { _yurEnc: tamperedPD }, {}],
+    ["envelope tanpa secret",
+      { _yurEnc: encryptEnvelope({}, "pd-nc") }, {}],
+    ["secret PSD proxy kosong", {
+      providerSpecificData: { connectionProxyUrl: "" },
+      _yurEnc: encryptEnvelope({ '["apiKey"]': "sk-x" }, "pd-nc"),
+    }, {}],
+    ["clientSecret level atas", {
+      clientSecret: "s3cr3t-pd",
+      _yurEnc: encryptEnvelope({ '["apiKey"]': "sk-x" }, "pd-nc"),
+    }, {}],
+    ["PSD null", { providerSpecificData: null }, {}],
+    ["PSD sessionToken", { providerSpecificData: { sessionToken: null } }, {}],
+    ["data spasi", '{ "testStatus": "active" }', {}],
+    ["data angka 1e2", '{"globalPriority":1e2}', {}],
+    ["kunci kolom extra", { id: "evil" }, {}],
+    ["priority teks", { testStatus: "active" }, { priority: "2x" }],
+    ["nama blob", { testStatus: "active" },
+      { name: Buffer.from([1, 2, 3]) }],
+  ];
+  for (const [label, data, patch] of nonCanonicalPD) {
+    seedConn12("pd-nc", "anthropic", "apikey", "NC", null, 1, 1, data);
+    const cols = Object.keys(patch);
+    if (cols.length) {
+      db.prepare(`UPDATE providerConnections SET ${cols.map((c) => `${c} = ?`).join(", ")} WHERE id = 'pd-nc'`)
+        .run(...cols.map((c) => patch[c]));
+    }
+    const r = await rawReqBody(provIdMut.port, "/api/providers/pd-nc",
+      auth, "PUT", { isActive: false });
+    check(`providers-id fallback non-kanonis ${label}`,
+      [r.json?.fallback, connRowById("pd-nc").isActive], [true, 1]);
+    db.prepare("DELETE FROM providerConnections WHERE id = 'pd-nc'").run();
+  }
+  // DELETE tengah pool: sibling ternomori ulang 1..N.
+  for (let i = 1; i <= 4; i++) {
+    seedConn12(`pd-pool-${i}`, "pd-pool", "apikey", `Pool ${i}`, null,
+      i, 1, { testStatus: "active" },
+      `2026-12-18T0${i}:00:00.000Z`);
+  }
+  const notifyBeforeDelPD = connectionInvalidations.length;
+  const delOkPD = await rawReqBody(provIdMut.port,
+    "/api/providers/pd-pool-2", auth, "DELETE", "");
+  check("providers-id DELETE sukses pesan persis",
+    [delOkPD.status, delOkPD.json, !!connRowById("pd-pool-2")],
+    [200, { message: "Connection deleted successfully" }, false]);
+  check("providers-id DELETE reorder sibling 1..N",
+    [1, 3, 4].map((i) => connRowById(`pd-pool-${i}`).priority),
+    [1, 2, 3]);
+  check("providers-id invalidasi deleted satu + payload persis",
+    [connectionInvalidations.length,
+     connectionInvalidations.at(-1)?.token,
+     connectionInvalidations.at(-1)?.cookie,
+     Object.keys(connectionInvalidations.at(-1)?.payload || {}),
+     connectionInvalidations.at(-1)?.payload?.type,
+     connectionInvalidations.at(-1)?.payload?.id,
+     JSON.stringify(connectionInvalidations.at(-1)?.payload || {})
+       .includes(PD_SECRET)],
+    [notifyBeforeDelPD + 1, INVALIDATE_TOKEN, null,
+     ["v", "eventId", "type", "id"], "connection.deleted",
+     "pd-pool-2", false]);
+  const listAfterDelPD = await rawReqBody(provIdMut.port, "/api/providers",
+    auth, "GET", "");
+  check("providers-id GET list sesudah DELETE tanpa id/secret",
+    [listAfterDelPD.json.connections.some((c) => c.id === "pd-pool-2"),
+     JSON.stringify(listAfterDelPD.json).includes(PD_SECRET)],
+    [false, false]);
+  check("providers-id DELETE ulang 404 nol notify",
+    [(await rawReqBody(provIdMut.port, "/api/providers/pd-pool-2", auth,
+      "DELETE", "")).status, connectionInvalidations.length],
+    [404, notifyBeforeDelPD + 1]);
+  // DELETE tie priority/updatedAt/null/epoch persis reorder JS.
+  seedConn12("pd-tie-b", "pd-tie", "apikey", "B", null, 2, 1, {},
+    "2026-12-18T01:00:00.000Z");
+  seedConn12("pd-tie-a", "pd-tie", "apikey", "A", null, 2, 1, {},
+    "2026-12-18T02:00:00.000Z");
+  // updatedAt "" = epoch 0 persis `updatedAt || 0` JS
+  // (skema golden NOT NULL; NULL sibling di unit Rust).
+  seedConn12("pd-tie-c", "pd-tie", "apikey", "C", null, null, 1, {}, "");
+  seedConn12("pd-tie-d", "pd-tie", "apikey", "D", null, 0, 1, {},
+    "2026-12-18T03:00:00.000Z");
+  seedConn12("pd-tie-target", "pd-tie", "apikey", "T", null, 9, 1, {});
+  const delTie = await rawReqBody(provIdMut.port,
+    "/api/providers/pd-tie-target", auth, "DELETE", "");
+  check("providers-id DELETE reorder tie/null/epoch persis JS",
+    [delTie.status,
+     ["pd-tie-d", "pd-tie-c", "pd-tie-a", "pd-tie-b"]
+       .map((id) => connRowById(id).priority)],
+    [200, [1, 2, 3, 4]]);
+  // Fallback DELETE sibling/provider non-kanonis.
+  seedConn12("pd-bad-target", "pd-bad", "apikey", "T", null, 1, 1, {});
+  seedConn12("pd-bad-sib", "pd-bad", "apikey", "S", null, "1x", 1, {});
+  check("providers-id DELETE sibling priority teks fallback + utuh",
+    [(await rawReqBody(provIdMut.port, "/api/providers/pd-bad-target",
+      auth, "DELETE", "")).json?.fallback,
+     !!connRowById("pd-bad-target")],
+    [true, true]);
+  db.prepare("UPDATE providerConnections SET priority = 2, updatedAt = '17 Dec 2026' WHERE id = 'pd-bad-sib'").run();
+  check("providers-id DELETE sibling updatedAt bebas fallback + utuh",
+    [(await rawReqBody(provIdMut.port, "/api/providers/pd-bad-target",
+      auth, "DELETE", "")).json?.fallback,
+     !!connRowById("pd-bad-target")],
+    [true, true]);
+  db.exec("DELETE FROM providerConnections WHERE provider = 'pd-bad'");
+  seedConn12("pd-blobprov", Buffer.from([9, 9]), "apikey", "BP", null,
+    1, 1, {});
+  check("providers-id DELETE provider blob fallback + utuh",
+    [(await rawReqBody(provIdMut.port, "/api/providers/pd-blobprov",
+      auth, "DELETE", "")).json?.fallback,
+     !!connRowById("pd-blobprov")],
+    [true, true]);
+  db.prepare("DELETE FROM providerConnections WHERE id = 'pd-blobprov'").run();
+  // requireLogin=false lokal murni boleh toggle.
+  setSettings({ requireLogin: false });
+  check("providers-id requireLogin=false lokal PUT 200",
+    (await rawReqBody(provIdMut.port, "/api/providers/pd-put",
+      { host: `127.0.0.1:${provIdMut.port}` }, "PUT",
+      { isActive: false })).status, 200);
+  setSettings({ password: "$2a$hash" });
+  // Konkurensi: PUT berlawanan dua 200 nol notify;
+  // PUT+DELETE tanpa 500; DELETE sibling pool tetap 1..N.
+  const notifyBeforeRacePD = connectionInvalidations.length;
+  const racePutPD = await Promise.all([
+    rawReqBody(provIdMut.port, "/api/providers/pd-put", auth, "PUT",
+      { isActive: true }),
+    rawReqBody(provIdMut.port, "/api/providers/pd-put", auth, "PUT",
+      { isActive: false }),
+  ]);
+  check("providers-id balapan PUT dua 200 nol notify",
+    [racePutPD.map((r) => r.status), connectionInvalidations.length],
+    [[200, 200], notifyBeforeRacePD]);
+  seedConn12("pd-race", "pd-race-pool", "apikey", "Race", null, 1, 1,
+    { testStatus: "active" });
+  const racePutDelPD = await Promise.all([
+    rawReqBody(provIdMut.port, "/api/providers/pd-race", auth, "PUT",
+      { isActive: false }),
+    rawReqBody(provIdMut.port, "/api/providers/pd-race", auth, "DELETE", ""),
+  ]);
+  check("providers-id balapan PUT+DELETE tanpa 500 baris hilang",
+    [racePutDelPD.every((r) => [200, 404].includes(r.status)),
+     !!connRowById("pd-race")],
+    [true, false]);
+  for (let i = 1; i <= 4; i++) {
+    seedConn12(`pd-r${i}`, "pd-race2", "apikey", `R${i}`, null, i, 1, {},
+      `2026-12-18T0${i}:00:00.000Z`);
+  }
+  const raceDelPD = await Promise.all([
+    rawReqBody(provIdMut.port, "/api/providers/pd-r2", auth, "DELETE", ""),
+    rawReqBody(provIdMut.port, "/api/providers/pd-r3", auth, "DELETE", ""),
+  ]);
+  check("providers-id balapan DELETE sibling pool akhir 1..N",
+    [raceDelPD.map((r) => r.status),
+     [connRowById("pd-r1").priority, connRowById("pd-r4").priority]
+       .sort((a, b) => a - b)],
+    [[200, 200], [1, 2]]);
+  // Trigger di providerConnections: fallback PUT+DELETE.
+  db.exec("CREATE TRIGGER pd_trg AFTER UPDATE ON providerConnections BEGIN SELECT 1; END");
+  check("providers-id trigger fallback PUT+DELETE + utuh",
+    [(await rawReqBody(provIdMut.port, "/api/providers/pd-put", auth,
+      "PUT", { isActive: true })).json?.fallback,
+     (await rawReqBody(provIdMut.port, "/api/providers/pd-put", auth,
+      "DELETE", "")).json?.fallback,
+     !!connRowById("pd-put")],
+    [true, true, true]);
+  db.exec("DROP TRIGGER pd_trg");
+} finally { provIdMut.child.kill(); }
+
 // Flag tulis mati (YUR_API_RUST saja): mutasi fallback Node utuh.
 const mutOff = await startSidecar({
   YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
@@ -4107,6 +4504,14 @@ try {
     "POST", { provider: "anthropic", name: "mati", apiKey: "k" });
   check("providers flag tulis mati fallback + DB utuh",
     [provOff.json?.fallback, connCount()], [true, countOffP]);
+  const provIdOffPut = await rawReqBody(mutOff.port, "/api/providers/pd-put",
+    auth, "PUT", { isActive: true });
+  const provIdOffDel = await rawReqBody(mutOff.port, "/api/providers/pd-put",
+    auth, "DELETE", "");
+  check("providers-id flag tulis mati PUT/DELETE fallback + DB utuh",
+    [[provIdOffPut.json?.fallback, provIdOffDel.json?.fallback],
+     !!connRowById("pd-put")],
+    [[true, true], true]);
 } finally { mutOff.child.kill(); }
 
 // Mode publik + flag tulis: x-yur-public 404, CSRF tetap duluan.
@@ -4168,6 +4573,13 @@ try {
     { "x-yur-public": "1", "sec-fetch-site": "cross-site", ...auth },
     "POST", { provider: "anthropic", name: "publik2", apiKey: "k" });
   check("providers mode publik CSRF duluan 403", provPubCsrf.status, 403);
+  const provIdPub = await rawReqBody(mutPub.port, "/api/providers/pd-put",
+    { "x-yur-public": "1", ...auth }, "PUT", { isActive: true });
+  const provIdPubCsrf = await rawReqBody(mutPub.port, "/api/providers/pd-put",
+    { "x-yur-public": "1", "sec-fetch-site": "cross-site", ...auth },
+    "DELETE", "");
+  check("providers-id mode publik 404 + CSRF duluan 403",
+    [provIdPub.status, provIdPubCsrf.status], [404, 403]);
 } finally { mutPub.child.kill(); }
 
 // Token invalidasi absen: mutasi fallback Node sebelum tulis,
@@ -4216,6 +4628,14 @@ try {
   check("providers token absen fallback + DB utuh + nol notify",
     [provNoToken.json?.fallback, connCount(), connectionInvalidations.length],
     [true, countNoTokenP, notifyNoTokenP]);
+  const provIdNoTokenPut = await rawReqBody(mutNoToken.port,
+    "/api/providers/pd-put", auth, "PUT", { isActive: true });
+  const provIdNoTokenDel = await rawReqBody(mutNoToken.port,
+    "/api/providers/pd-put", auth, "DELETE", "");
+  check("providers-id token absen PUT/DELETE fallback + DB utuh + nol notify",
+    [[provIdNoTokenPut.json?.fallback, provIdNoTokenDel.json?.fallback],
+     !!connRowById("pd-put"), connectionInvalidations.length],
+    [[true, true], true, notifyNoTokenP]);
 } finally { mutNoToken.child.kill(); }
 
 // Notify gagal (Node 500): mutasi sudah commit, respons tetap
@@ -4285,6 +4705,15 @@ try {
      !!connRowById(provNotifyFail.json.connection.id),
      connectionInvalidations.length],
     [201, true, notifyBeforeFailP + 1]);
+  const notifyBeforeFailPD = connectionInvalidations.length;
+  invalidateFail = true;
+  const provIdNotifyFail = await rawReqBody(mutNotifyFail.port,
+    "/api/providers/pd-none", auth, "DELETE", "");
+  invalidateFail = false;
+  check("providers-id notify gagal DELETE tetap 200 + DB terhapus + satu percobaan",
+    [provIdNotifyFail.status, !!connRowById("pd-none"),
+     connectionInvalidations.length],
+    [200, false, notifyBeforeFailPD + 1]);
 } finally { mutNotifyFail.child.kill(); }
 
 mock.close();

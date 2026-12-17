@@ -100,6 +100,61 @@ describe("kanal invalidasi connection Rust->Node", () => {
       { ...validPayload, provider: "alicode-intl" }).ok).toBe(true);
   });
 
+  it("deleted: audit persis connectionsRepo {id}, tanpa provider/nama/secret", () => {
+    const calls = [];
+    const payload = {
+      v: 1,
+      eventId: "evt-conn-del-1",
+      type: "connection.deleted",
+      id: validPayload.id,
+    };
+    const r = handleConnectionInvalidate(
+      { token: TOKEN, bodyText: JSON.stringify(payload) },
+      fakeDeps(calls)
+    );
+    expect(r).toEqual({ status: 200, body: { ok: true } });
+    expect(calls).toEqual([
+      ["audit", {
+        type: "connection.deleted",
+        actor: "dashboard",
+        detail: { id: validPayload.id },
+      }],
+    ]);
+    // Dedupe lintas type: eventId sama tidak audit dobel.
+    const again = handleConnectionInvalidate(
+      { token: TOKEN, bodyText: JSON.stringify({ ...validPayload, eventId: "evt-conn-del-1" }) },
+      fakeDeps(calls)
+    );
+    expect(again).toEqual({ status: 200, body: { ok: true, deduped: true } });
+    expect(calls).toHaveLength(1);
+  });
+
+  it("deleted ketat: kunci saved/ekstra + type warisan prototype ditolak", () => {
+    const deleted = {
+      v: 1,
+      eventId: "evt-conn-del-2",
+      type: "connection.deleted",
+      id: validPayload.id,
+    };
+    const bad = [
+      { ...deleted, provider: "anthropic" },
+      { ...deleted, authType: "apikey" },
+      { ...deleted, name: "Kunci A" },
+      { ...deleted, apiKey: "sk-contoh" },
+      { ...deleted, id: "" },
+      { ...deleted, id: "i".repeat(401) },
+      { ...deleted, type: "__proto__" },
+      { ...deleted, type: "constructor" },
+      { ...deleted, type: "toString" },
+      { ...validPayload, type: "__proto__" },
+    ];
+    for (const body of bad) {
+      expect(validateConnectionInvalidatePayload(body).ok).toBe(false);
+    }
+    expect(validateConnectionInvalidatePayload(deleted).ok).toBe(true);
+    expect(validateConnectionInvalidatePayload(validPayload).ok).toBe(true);
+  });
+
   it("JSON rusak 400, body raksasa 413", () => {
     const calls = [];
     expect(handleConnectionInvalidate(
