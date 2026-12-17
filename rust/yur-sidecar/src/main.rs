@@ -166,22 +166,24 @@ async fn main() {
         .route("/api/provider-nodes", any(api_route))
         .route("/api/proxy-pools", any(api_route))
         // Batch API #13: PUT/DELETE provider-nodes/:id +
-        // proxy-pools/:id subset aman (flag tulis); GET
-        // pool by id, subroute statis, method lain Node.
+        // proxy-pools/:id subset aman (flag tulis); batch
+        // #14 GET pool by id read-only (flag API saja);
+        // subroute statis + method lain Node.
         .route("/api/provider-nodes/{id}", any(node_id_route))
         .route("/api/proxy-pools/{id}", any(pool_id_route))
         // Batch API #3+#4: providers (dekripsi connCrypto read-only
         // + katalog registry ?catalog=1).
         .route("/api/providers", any(api_route))
         // Batch API #12: PUT {isActive} + DELETE
-        // providers/:id (flag tulis); GET by id, subroute
-        // statis, method lain tetap Node.
+        // providers/:id (flag tulis); batch #14 GET by id
+        // read-only (flag API); statis/method lain Node.
         .route("/api/providers/{id}", any(provider_id_route))
         // Batch API #5: keys GET read-only (quotaUsage baca saja,
         // fxRate pasti-tanpa-jaringan atau fallback Node).
         .route("/api/keys", any(api_route))
         // Batch API #11: PUT {isActive} + DELETE keys/:id
-        // (flag tulis); GET by id + method lain tetap Node.
+        // (flag tulis); batch #14 GET by id read-only
+        // (flag API saja); method lain tetap Node.
         .route("/api/keys/{id}", any(key_id_route))
         // Batch API #7: models alias/disabled kv murni
         // (GET flag API, mutasi flag tulis, tanpa invalidasi).
@@ -2806,8 +2808,137 @@ async fn combo_id_route(
     }
 }
 
-/// /api/keys/:id — PUT/DELETE batch #11; GET by id dan
-/// method lain tetap Node.
+/// Batch API #14: GET by id keys/providers/proxy-pools
+/// read-only aman (docs/rust-get-by-id-keys-providers-
+/// pool-spec.md). Flag YUR_API_RUST saja — flag tulis,
+/// token invalidasi, upstream loopback tidak relevan;
+/// tanpa notify/audit/tulis. Guard persis dashboardGuard
+/// GET: mode publik -> auth -> route (tanpa CSRF).
+/// Bentuk tak pasti = fallback proxy request utuh.
+enum ByIdKind {
+    Key(String),
+    Provider(String),
+    Pool(String),
+}
+
+/// Id satu segmen yang dicerminkan Rust: kosong, slash/
+/// backslash/U+FFFD hasil decode, segmen titik, atau
+/// karakter kontrol = bukan id Rust (proxy/penolakan
+/// traversal existing yang memutuskan).
+fn id_mirrorable(id: &str) -> bool {
+    !id.is_empty()
+        && id != "."
+        && id != ".."
+        && !id.contains(['/', '\\', '\u{fffd}'])
+        && !id.chars().any(|c| c.is_control())
+}
+
+async fn by_id_read(state: AppState, peer: SocketAddr, req: Request, kind: ByIdKind) -> Response {
+    if !state.api_rust {
+        return proxy(State(state), ConnectInfo(peer), req).await;
+    }
+    let headers = req.headers().clone();
+    // Header ganda guard/auth atau nilai non-UTF8:
+    // semantik gabung/latin1 Node tidak dicerminkan.
+    let headers_ok = headers.values().all(|v| v.to_str().is_ok())
+        && ["cookie", "x-9r-cli-token", "x-yur-public", "host", "origin"]
+            .iter()
+            .all(|name| headers.get_all(*name).iter().count() <= 1);
+    if !headers_ok {
+        return proxy(State(state), ConnectInfo(peer), req).await;
+    }
+    if state.public_mode && headers.get("x-yur-public").and_then(|v| v.to_str().ok()) == Some("1") {
+        return batch2_deny(StatusCode::NOT_FOUND, "Not found");
+    }
+    let local = is_local_request(peer, &headers);
+    let cookie = headers
+        .get("cookie")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+    let cli_token = headers
+        .get("x-9r-cli-token")
+        .and_then(|v| v.to_str().ok())
+        .filter(|v| !v.is_empty())
+        .map(str::to_string);
+    let db_path = state.db_path.clone();
+    let data_dir = state.data_dir.clone();
+    let headroom_url = state.headroom_url.clone();
+    let master_source = yur_db::conn_crypto::MasterSecretSource {
+        env_secret: state.master_secret_env.clone(),
+        data_dir: state.data_dir.clone(),
+    };
+    let outcome = tokio::task::spawn_blocking(move || -> Batch2 {
+        let Ok(db) = yur_db::YurDb::open_readonly(&db_path) else {
+            return Batch2::Fallback;
+        };
+        let Ok(raw) = db.settings_raw() else {
+            return Batch2::Fallback;
+        };
+        if !raw.is_object() {
+            return Batch2::Fallback;
+        }
+        let merged = api::merge_settings(&raw, &headroom_url);
+        match guard_allows(
+            &db,
+            &merged,
+            cli_token.as_deref(),
+            cookie.as_deref(),
+            local,
+            data_dir.as_deref(),
+        ) {
+            Guard::Allow => {}
+            Guard::Deny => return Batch2::Deny(StatusCode::UNAUTHORIZED, "Unauthorized"),
+            Guard::Fallback => return Batch2::Fallback,
+        }
+        use yur_db::ByIdRow;
+        match &kind {
+            ByIdKind::Key(id) => match db.api_key_row_by_id(id) {
+                Ok(ByIdRow::Found(row)) => match api::key_by_id_response(&row) {
+                    Some(v) => Batch2::Allow(v, false),
+                    None => Batch2::Fallback,
+                },
+                Ok(ByIdRow::NotFound) => Batch2::Deny(StatusCode::NOT_FOUND, "Key not found"),
+                _ => Batch2::Fallback,
+            },
+            ByIdKind::Provider(id) => match db.provider_connection_row_by_id(id) {
+                Ok(ByIdRow::Found(row)) => {
+                    match api::provider_by_id_response(&row, &master_source) {
+                        Some(v) => Batch2::Allow(v, false),
+                        None => Batch2::Fallback,
+                    }
+                }
+                Ok(ByIdRow::NotFound) => {
+                    Batch2::Deny(StatusCode::NOT_FOUND, "Connection not found")
+                }
+                _ => Batch2::Fallback,
+            },
+            ByIdKind::Pool(id) => match db.proxy_pool_row_by_id(id) {
+                Ok(ByIdRow::Found(row)) => match api::pool_by_id_response(&row) {
+                    Some(v) => Batch2::Allow(v, false),
+                    None => Batch2::Fallback,
+                },
+                Ok(ByIdRow::NotFound) => {
+                    Batch2::Deny(StatusCode::NOT_FOUND, "Proxy pool not found")
+                }
+                _ => Batch2::Fallback,
+            },
+        }
+    })
+    .await
+    .unwrap_or(Batch2::Fallback);
+    match outcome {
+        Batch2::Allow(v, _) => {
+            let mut r = json_response(&v);
+            r.headers_mut().insert("vary", "Origin".parse().unwrap());
+            r
+        }
+        Batch2::Deny(status, msg) => batch2_deny(status, msg),
+        Batch2::Fallback => proxy(State(state), ConnectInfo(peer), req).await,
+    }
+}
+
+/// /api/keys/:id — PUT/DELETE batch #11, GET by id
+/// batch #14; method lain tetap Node.
 async fn key_id_route(
     State(state): State<AppState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
@@ -2816,20 +2947,22 @@ async fn key_id_route(
     let path = req.uri().path().to_string();
     let seg = path.strip_prefix("/api/keys/").unwrap_or("");
     let id = percent_decode(seg);
+    if *req.method() == axum::http::Method::GET && id_mirrorable(&id) {
+        return by_id_read(state, peer, req, ByIdKind::Key(id)).await;
+    }
     let kind = match *req.method() {
         axum::http::Method::PUT => Some(KeyIdKind::Put(id.clone())),
         axum::http::Method::DELETE => Some(KeyIdKind::Delete(id.clone())),
         _ => None,
     };
-    let id_mirrorable = !id.is_empty() && !id.contains(['/', '\\', '\u{fffd}']);
     match kind {
-        Some(kind) if id_mirrorable => keys_id_mutation(state, peer, req, kind).await,
+        Some(kind) if id_mirrorable(&id) => keys_id_mutation(state, peer, req, kind).await,
         _ => proxy(State(state), ConnectInfo(peer), req).await,
     }
 }
 
-/// /api/providers/:id — PUT/DELETE batch #12; GET by id,
-/// subroute statis, dan method lain tetap Node.
+/// /api/providers/:id — PUT/DELETE batch #12, GET by id
+/// batch #14; subroute statis + method lain tetap Node.
 async fn provider_id_route(
     State(state): State<AppState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
@@ -2858,9 +2991,11 @@ async fn provider_id_route(
             | "validate"
             | "web-login"
     );
-    let id_mirrorable = !id.is_empty() && !id.contains(['/', '\\', '\u{fffd}']);
+    if *req.method() == axum::http::Method::GET && !static_subroute && id_mirrorable(&id) {
+        return by_id_read(state, peer, req, ByIdKind::Provider(id)).await;
+    }
     match kind {
-        Some(kind) if !static_subroute && id_mirrorable => {
+        Some(kind) if !static_subroute && id_mirrorable(&id) => {
             providers_id_mutation(state, peer, req, kind).await
         }
         _ => proxy(State(state), ConnectInfo(peer), req).await,
@@ -2892,8 +3027,8 @@ async fn node_id_route(
     }
 }
 
-/// /api/proxy-pools/:id — PUT/DELETE batch #13; GET by
-/// id, subroute statis deploy, method lain tetap Node.
+/// /api/proxy-pools/:id — PUT/DELETE batch #13, GET by
+/// id batch #14; subroute statis + method lain Node.
 async fn pool_id_route(
     State(state): State<AppState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
@@ -2911,9 +3046,11 @@ async fn pool_id_route(
         id.to_lowercase().as_str(),
         "cloudflare-deploy" | "deno-deploy" | "netlify-deploy" | "vercel-deploy"
     );
-    let id_mirrorable = !id.is_empty() && !id.contains(['/', '\\', '\u{fffd}']);
+    if *req.method() == axum::http::Method::GET && !static_subroute && id_mirrorable(&id) {
+        return by_id_read(state, peer, req, ByIdKind::Pool(id)).await;
+    }
     match kind {
-        Some(kind) if !static_subroute && id_mirrorable => {
+        Some(kind) if !static_subroute && id_mirrorable(&id) => {
             nodes_pools_id_mutation(state, peer, req, kind).await
         }
         _ => proxy(State(state), ConnectInfo(peer), req).await,

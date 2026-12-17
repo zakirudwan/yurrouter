@@ -620,6 +620,22 @@ fn mask_pool(pool: &Value) -> Option<Value> {
     Some(Value::Object(map))
 }
 
+/// rowToPool tanpa mask (maskPool route; urutan sisip
+/// boundConnectionCount list bergantung padanya).
+fn pool_row(row: &Value) -> serde_json::Map<String, Value> {
+    let mut map = serde_json::Map::new();
+    spread_into(&mut map, &parse_json_col(row.get("data"), json!({})));
+    map.insert("id".into(), col(row, "id").clone());
+    map.insert(
+        "isActive".into(),
+        json!(matches!(col(row, "isActive"), Value::Number(n) if n.as_f64() == Some(1.0))),
+    );
+    map.insert("testStatus".into(), col(row, "testStatus").clone());
+    map.insert("createdAt".into(), col(row, "createdAt").clone());
+    map.insert("updatedAt".into(), col(row, "updatedAt").clone());
+    map
+}
+
 /// GET /api/proxy-pools: rowToPool + sort updatedAt desc +
 /// boundConnectionCount opsional + mask. None -> fallback Node.
 pub fn proxy_pools_response(
@@ -628,16 +644,7 @@ pub fn proxy_pools_response(
 ) -> Option<Value> {
     let mut pools: Vec<(i64, Value)> = Vec::new();
     for row in rows {
-        let mut map = serde_json::Map::new();
-        spread_into(&mut map, &parse_json_col(row.get("data"), json!({})));
-        map.insert("id".into(), col(row, "id").clone());
-        map.insert(
-            "isActive".into(),
-            json!(matches!(col(row, "isActive"), Value::Number(n) if n.as_f64() == Some(1.0))),
-        );
-        map.insert("testStatus".into(), col(row, "testStatus").clone());
-        map.insert("createdAt".into(), col(row, "createdAt").clone());
-        map.insert("updatedAt".into(), col(row, "updatedAt").clone());
+        let map = pool_row(row);
         // new Date(updatedAt || 0): falsy -> epoch 0.
         let stamp = if js_truthy(map.get("updatedAt")) {
             js_date_ms(map.get("updatedAt")?)?
@@ -756,11 +763,13 @@ fn json_depth(s: &str) -> usize {
     max
 }
 
-/// rowToConn + toProviderConnectionResponse + enrich nama route
-/// GET /api/providers. None -> fallback Node.
+/// rowToConn + toProviderConnectionResponse; enrich nama
+/// kompatibel hanya bila `node_names` Some (route list
+/// GET /api/providers — GET by id batch #14 tanpa enrich,
+/// name kolom apa adanya). None -> fallback Node.
 fn provider_connection_response(
     row: &Value,
-    node_names: &std::collections::HashMap<String, Value>,
+    node_names: Option<&std::collections::HashMap<String, Value>>,
     source: &yur_db::conn_crypto::MasterSecretSource,
 ) -> Option<Value> {
     use yur_db::conn_crypto::{decrypt_connection_data, ConnState, DecryptOutcome};
@@ -793,14 +802,16 @@ fn provider_connection_response(
     let compatible = provider.as_str().is_some_and(|p| {
         p.starts_with("openai-compatible-") || p.starts_with("anthropic-compatible-")
     });
-    let name = if compatible {
+    let name = if compatible && node_names.is_some() {
         let psd_node_name = conn
             .get("providerSpecificData")
             .and_then(|p| p.get("nodeName"))
             .cloned();
         [
             conn.get("name").cloned(),
-            provider.as_str().and_then(|p| node_names.get(p).cloned()),
+            provider
+                .as_str()
+                .and_then(|p| node_names.and_then(|names| names.get(p).cloned())),
             psd_node_name,
             Some(provider.clone()),
         ]
@@ -875,7 +886,11 @@ pub fn providers_response(
     keyed.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
     let mut connections = Vec::with_capacity(keyed.len());
     for (_, row) in keyed {
-        connections.push(provider_connection_response(row, &node_names, source)?);
+        connections.push(provider_connection_response(
+            row,
+            Some(&node_names),
+            source,
+        )?);
     }
     // route.js: {connections, ...(withCatalog ? {catalog} : {})}
     let mut out = serde_json::Map::new();
@@ -1110,6 +1125,81 @@ const QUOTA_FIELDS: &[&str] = &[
     "quotaIdrMonthly",
 ];
 
+/// rowToKey persis (tanpa quotaUsage list). None =
+/// bentuk tak tercerminkan -> fallback Node. keyHash
+/// tidak pernah ada di baris ini (tidak di-SELECT).
+fn key_row(row: &Value) -> Option<serde_json::Map<String, Value>> {
+    let mut key = serde_json::Map::new();
+    key.insert("id".into(), col(row, "id").clone());
+    key.insert("key".into(), Value::Null);
+    key.insert("name".into(), col(row, "name").clone());
+    key.insert("machineId".into(), col(row, "machineId").clone());
+    key.insert(
+        "isActive".into(),
+        json!(matches!(col(row, "isActive"), Value::Number(n) if n.as_f64() == Some(1.0))),
+    );
+    key.insert("createdAt".into(), col(row, "createdAt").clone());
+    key.insert(
+        "access".into(),
+        key_access(col(row, "accessRestricted"), row.get("accessAllow"))?,
+    );
+    for f in ["rpmLimit", "tpmLimit"] {
+        key.insert(f.into(), col(row, f).clone());
+    }
+    for f in ["keyGroup", "keyTemplate"] {
+        let v = col(row, f);
+        key.insert(
+            f.into(),
+            if js_truthy(Some(v)) {
+                v.clone()
+            } else {
+                Value::Null
+            },
+        );
+    }
+    let routing = match row.get("routingRules") {
+        None | Some(Value::Null) => Value::Null,
+        Some(Value::String(s)) => {
+            if json_depth(s) > 100 {
+                return None;
+            }
+            js_ordered(&serde_json::from_str(s).unwrap_or(Value::Null))
+        }
+        Some(other) => other.clone(),
+    };
+    key.insert("routingRules".into(), routing);
+    for f in QUOTA_FIELDS {
+        key.insert((*f).into(), col(row, f).clone());
+    }
+    // keyPrefix: tersimpan truthy menang; selain itu derivasi
+    // slice(0,12) dari key legacy plaintext (hash: -> null).
+    // keyHash tidak pernah di-SELECT, tidak bisa keluar.
+    let stored = col(row, "keyPrefix");
+    let prefix = if js_truthy(Some(stored)) {
+        stored.clone()
+    } else {
+        match row.get("key") {
+            None | Some(Value::Null) => Value::Null,
+            Some(Value::String(k)) if k.is_empty() || k.starts_with("hash:") => Value::Null,
+            Some(Value::String(k)) => {
+                if !k.is_ascii() {
+                    return None;
+                }
+                json!(&k[..k.len().min(12)])
+            }
+            Some(Value::Number(n)) if n.as_f64() == Some(0.0) => Value::Null,
+            Some(Value::Bool(false)) => Value::Null,
+            Some(_) => return None,
+        }
+    };
+    key.insert("keyPrefix".into(), prefix);
+    key.insert(
+        "mustRotate".into(),
+        json!(matches!(col(row, "mustRotate"), Value::Number(n) if n.as_f64() == Some(1.0))),
+    );
+    Some(key)
+}
+
 /// GET /api/keys persis route.js + rowToKey + getQuotaUsage.
 /// `usage_rows` = baris apiKeyQuotaUsage periode berjalan;
 /// `fx` = hasil fx_rate (pasti). None -> fallback Node.
@@ -1143,74 +1233,7 @@ pub fn keys_response(
     let mut keys = Vec::with_capacity(rows.len());
     for row in rows {
         let id = row.get("id").and_then(|v| v.as_str())?;
-        let mut key = serde_json::Map::new();
-        key.insert("id".into(), col(row, "id").clone());
-        key.insert("key".into(), Value::Null);
-        key.insert("name".into(), col(row, "name").clone());
-        key.insert("machineId".into(), col(row, "machineId").clone());
-        key.insert(
-            "isActive".into(),
-            json!(matches!(col(row, "isActive"), Value::Number(n) if n.as_f64() == Some(1.0))),
-        );
-        key.insert("createdAt".into(), col(row, "createdAt").clone());
-        key.insert(
-            "access".into(),
-            key_access(col(row, "accessRestricted"), row.get("accessAllow"))?,
-        );
-        for f in ["rpmLimit", "tpmLimit"] {
-            key.insert(f.into(), col(row, f).clone());
-        }
-        for f in ["keyGroup", "keyTemplate"] {
-            let v = col(row, f);
-            key.insert(
-                f.into(),
-                if js_truthy(Some(v)) {
-                    v.clone()
-                } else {
-                    Value::Null
-                },
-            );
-        }
-        let routing = match row.get("routingRules") {
-            None | Some(Value::Null) => Value::Null,
-            Some(Value::String(s)) => {
-                if json_depth(s) > 100 {
-                    return None;
-                }
-                js_ordered(&serde_json::from_str(s).unwrap_or(Value::Null))
-            }
-            Some(other) => other.clone(),
-        };
-        key.insert("routingRules".into(), routing);
-        for f in QUOTA_FIELDS {
-            key.insert((*f).into(), col(row, f).clone());
-        }
-        // keyPrefix: tersimpan truthy menang; selain itu derivasi
-        // slice(0,12) dari key legacy plaintext (hash: -> null).
-        // keyHash tidak pernah di-SELECT, tidak bisa keluar.
-        let stored = col(row, "keyPrefix");
-        let prefix = if js_truthy(Some(stored)) {
-            stored.clone()
-        } else {
-            match row.get("key") {
-                None | Some(Value::Null) => Value::Null,
-                Some(Value::String(k)) if k.is_empty() || k.starts_with("hash:") => Value::Null,
-                Some(Value::String(k)) => {
-                    if !k.is_ascii() {
-                        return None;
-                    }
-                    json!(&k[..k.len().min(12)])
-                }
-                Some(Value::Number(n)) if n.as_f64() == Some(0.0) => Value::Null,
-                Some(Value::Bool(false)) => Value::Null,
-                Some(_) => return None,
-            }
-        };
-        key.insert("keyPrefix".into(), prefix);
-        key.insert(
-            "mustRotate".into(),
-            json!(matches!(col(row, "mustRotate"), Value::Number(n) if n.as_f64() == Some(1.0))),
-        );
+        let mut key = key_row(row)?;
         key.insert(
             "quotaUsage".into(),
             json!({
@@ -1223,6 +1246,81 @@ pub fn keys_response(
         keys.push(Value::Object(key));
     }
     Some(json!({"keys": keys, "fxRate": fx}))
+}
+
+// ===== Batch API routes Rust #14 (docs/rust-get-by-id-keys-providers-pool-spec.md) =====
+
+/// Teks JSON kolom yang serde cerminkan persis
+/// JSON.parse JS: nesting <=100, tanpa escape surrogate
+/// (serde menolak yang JS terima), tanpa eksponen
+/// overflow 1e999 (JS Infinity, serde menolak). Selain
+/// itu fallback Node sebelum jawab.
+fn json_text_mirrorable(s: &str) -> bool {
+    json_depth(s) <= 100
+        && !crate::combos_mut::has_surrogate_escape(s.as_bytes())
+        && !crate::models_read::has_overflow_exponent(s)
+}
+
+fn json_col_mirrorable(row: &Value, col_name: &str) -> bool {
+    match row.get(col_name) {
+        Some(Value::String(s)) => json_text_mirrorable(s),
+        _ => true,
+    }
+}
+
+/// GET /api/keys/:id persis route.js: `{key: rowToKey}`
+/// saja, TANPA quotaUsage/fxRate list. None -> fallback.
+pub fn key_by_id_response(row: &Value) -> Option<Value> {
+    if !json_col_mirrorable(row, "routingRules") {
+        return None;
+    }
+    // accessAllow hanya diparse JS saat restricted.
+    let restricted = matches!(
+        col(row, "accessRestricted"),
+        Value::Number(n) if n.as_f64() == Some(1.0)
+    );
+    if restricted && !json_col_mirrorable(row, "accessAllow") {
+        return None;
+    }
+    let key = Value::Object(key_row(row)?);
+    if !crate::models_read::numbers_js_safe(&key, 0) {
+        return None;
+    }
+    Some(json!({ "key": key }))
+}
+
+/// GET /api/providers/:id persis route.js:
+/// `{connection: toProviderConnectionResponse(rowToConn)}`
+/// TANPA enrich nama kompatibel/katalog list, tanpa
+/// baca providerNodes. None -> fallback Node.
+pub fn provider_by_id_response(
+    row: &Value,
+    source: &yur_db::conn_crypto::MasterSecretSource,
+) -> Option<Value> {
+    if !json_col_mirrorable(row, "data") {
+        return None;
+    }
+    let connection = provider_connection_response(row, None, source)?;
+    if !crate::models_read::numbers_js_safe(&connection, 0) {
+        return None;
+    }
+    Some(json!({ "connection": connection }))
+}
+
+/// GET /api/proxy-pools/:id persis route.js:
+/// `{proxyPool: maskPool(rowToPool)}` TANPA
+/// boundConnectionCount/sort list (updatedAt sampah
+/// tetap keluar). Urutan kunci JSON.stringify persis.
+/// None -> fallback Node.
+pub fn pool_by_id_response(row: &Value) -> Option<Value> {
+    if !json_col_mirrorable(row, "data") {
+        return None;
+    }
+    let pool = js_ordered(&mask_pool(&Value::Object(pool_row(row)))?);
+    if !crate::models_read::numbers_js_safe(&pool, 0) {
+        return None;
+    }
+    Some(json!({ "proxyPool": pool }))
 }
 
 #[cfg(test)]
@@ -1548,5 +1646,115 @@ mod tests {
         let mut bad = rows;
         bad[0]["accessAllow"] = json!("[\"modél\"]");
         assert!(keys_response(&bad, &usage, &fx, now).is_none());
+    }
+    #[test]
+    fn by_id_key_provider_pool_tanpa_enrich_list() {
+        // Key by id: tanpa quotaUsage/fxRate, urutan persis.
+        let krow = json!({"id": "k1", "key": "hash:deadbeefcafe",
+            "name": "Satu", "machineId": "m1", "isActive": 2,
+            "createdAt": "t", "accessRestricted": 0,
+            "accessAllow": "[\"\\ud800\"]",
+            "rpmLimit": 0, "tpmLimit": null, "keyGroup": "",
+            "keyTemplate": null, "routingRules": "{\"b\":1,\"2\":2}",
+            "quotaTokenDaily": 0, "quotaTokenMonthly": null,
+            "quotaUsdDailyMicro": null, "quotaUsdMonthlyMicro": null,
+            "quotaIdrDaily": null, "quotaIdrMonthly": null,
+            "keyPrefix": null, "mustRotate": 0});
+        let r = key_by_id_response(&krow).unwrap();
+        assert_eq!(r.as_object().unwrap().keys().collect::<Vec<_>>(), ["key"]);
+        assert_eq!(r["key"]["isActive"], false);
+        assert_eq!(r["key"]["rpmLimit"], 0);
+        assert_eq!(r["key"]["quotaTokenDaily"], 0);
+        assert_eq!(r["key"]["keyPrefix"], Value::Null);
+        assert!(r["key"].get("quotaUsage").is_none());
+        assert!(!r.to_string().contains("deadbeefcafe"));
+        // accessAllow surrogate hanya fallback saat restricted.
+        let mut restricted = krow.clone();
+        restricted["accessRestricted"] = json!(1);
+        assert!(key_by_id_response(&restricted).is_none());
+        // routingRules overflow/surrogate/angka raksasa fallback.
+        for bad in [
+            "{\"n\":1e999}",
+            "{\"n\":9007199254740993}",
+            "{\"id\":\"\\ud800\"}",
+        ] {
+            let mut row = krow.clone();
+            row["routingRules"] = json!(bad);
+            assert!(key_by_id_response(&row).is_none(), "{bad}");
+        }
+        // Provider by id: kompatibel name null TIDAK di-enrich,
+        // strip top-level, sessionToken openai tetap (JS sempit),
+        // bedrock strip.
+        let src = yur_db::conn_crypto::MasterSecretSource {
+            env_secret: None,
+            data_dir: None,
+        };
+        let prow = json!({"id": "c1", "provider": "openai-compatible-n1",
+            "authType": "apikey", "name": null, "email": null,
+            "priority": "5", "isActive": 1,
+            "data": "{\"apiKey\":\"sk-rahasia\",\"providerSpecificData\":{\"nodeName\":\"Node PSD\",\"sessionToken\":\"tok-psd\"}}",
+            "createdAt": "t", "updatedAt": "t"});
+        let r = provider_by_id_response(&prow, &src).unwrap();
+        assert_eq!(r["connection"]["name"], Value::Null);
+        assert_eq!(r["connection"]["priority"], "5");
+        assert!(r["connection"].get("apiKey").is_none());
+        assert_eq!(
+            r["connection"]["providerSpecificData"]["sessionToken"],
+            "tok-psd"
+        );
+        assert!(!r.to_string().contains("sk-rahasia"));
+        let mut aws = prow.clone();
+        aws["provider"] = json!("bedrock");
+        let r = provider_by_id_response(&aws, &src).unwrap();
+        assert!(r["connection"]["providerSpecificData"]
+            .get("sessionToken")
+            .is_none());
+        for bad in [
+            "{\"n\":1e999}",
+            "{\"id\":\"\\ud800\"}",
+            "{\"n\":9007199254740993}",
+        ] {
+            let mut row = prow.clone();
+            row["data"] = json!(bad);
+            assert!(provider_by_id_response(&row, &src).is_none(), "{bad}");
+        }
+        // Pool by id: tanpa bound count, updatedAt sampah lolos,
+        // mask + urutan integer-key persis stringify JS.
+        let pool = json!({"id": "p1", "isActive": 1, "testStatus": null,
+            "data": "{\"2\":2,\"name\":\"A\",\"1\":1,\"proxyUrl\":\"http://x/?relay_secret=abc&y=1\"}",
+            "createdAt": "t", "updatedAt": "bukan-tanggal"});
+        let r = pool_by_id_response(&pool).unwrap();
+        assert_eq!(
+            r["proxyPool"]
+                .as_object()
+                .unwrap()
+                .keys()
+                .collect::<Vec<_>>(),
+            [
+                "1",
+                "2",
+                "name",
+                "proxyUrl",
+                "id",
+                "isActive",
+                "testStatus",
+                "createdAt",
+                "updatedAt"
+            ]
+        );
+        assert_eq!(r["proxyPool"]["proxyUrl"], "http://x/?relay_secret=***&y=1");
+        assert!(r["proxyPool"].get("boundConnectionCount").is_none());
+        // proxyUrl objek / data overflow = fallback.
+        let mut bad = pool.clone();
+        bad["data"] = json!("{\"proxyUrl\":{\"x\":1}}");
+        assert!(pool_by_id_response(&bad).is_none());
+        let mut bad = pool.clone();
+        bad["data"] = json!("{\"n\":1e999}");
+        assert!(pool_by_id_response(&bad).is_none());
+        // __proto__ extra: own property spread JS, keluar apa adanya.
+        let mut proto = pool;
+        proto["data"] = json!("{\"__proto__\":{\"x\":1},\"name\":\"P\"}");
+        let r = pool_by_id_response(&proto).unwrap();
+        assert_eq!(r["proxyPool"]["__proto__"], json!({"x": 1}));
     }
 }

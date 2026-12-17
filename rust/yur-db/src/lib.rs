@@ -221,6 +221,18 @@ pub struct NameRow {
     pub email: Option<SqlScalar>,
 }
 
+/// Hasil lookup by id read-only (batch API #14): baris
+/// tunggal terpilih, tidak ada, atau bentuk tak
+/// tercerminkan (duplikat id / BLOB / integer raksasa /
+/// REAL non-finite) yang wajib fallback Node. Err query
+/// (tabel/kolom hilang) juga fallback di pemanggil.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ByIdRow {
+    Found(serde_json::Value),
+    NotFound,
+    Fallback,
+}
+
 /// Koneksi read-only ke DB YurRouter yang ditulis Node.
 pub struct YurDb {
     conn: Connection,
@@ -844,6 +856,61 @@ impl YurDb {
             "SELECT id, provider, name, email, priority, data \
              FROM providerConnections",
             &[],
+        )
+    }
+
+    /// Lookup by id bersama batch #14: SQL `WHERE id = ?1
+    /// LIMIT 2` persis repo JS (kolasi/affinity kolom apa
+    /// adanya), checked seperti rows_as_json_checked.
+    /// Duplikat = Fallback (urutan db.get JS tak
+    /// dispesifikasikan; PK kanonis membuatnya mustahil).
+    fn row_by_id_checked(&self, sql: &str, id: &str) -> Result<ByIdRow> {
+        let Some(mut rows) = self.rows_as_json_checked(sql, &[&id])? else {
+            return Ok(ByIdRow::Fallback);
+        };
+        Ok(match rows.len() {
+            0 => ByIdRow::NotFound,
+            1 => ByIdRow::Found(rows.remove(0)),
+            _ => ByIdRow::Fallback,
+        })
+    }
+
+    /// Baris apiKeys by id untuk GET /api/keys/:id (batch
+    /// #14). Kolom sama seperti list_api_key_rows:
+    /// `keyHash` SENGAJA tidak di-SELECT.
+    pub fn api_key_row_by_id(&self, id: &str) -> Result<ByIdRow> {
+        self.row_by_id_checked(
+            "SELECT id, key, name, machineId, isActive, createdAt, \
+             accessRestricted, accessAllow, rpmLimit, tpmLimit, \
+             keyGroup, keyTemplate, routingRules, quotaTokenDaily, \
+             quotaTokenMonthly, quotaUsdDailyMicro, \
+             quotaUsdMonthlyMicro, quotaIdrDaily, quotaIdrMonthly, \
+             keyPrefix, mustRotate FROM apiKeys WHERE id = ?1 LIMIT 2",
+            id,
+        )
+    }
+
+    /// Baris providerConnections by id untuk GET
+    /// /api/providers/:id (batch #14). Kolom sama seperti
+    /// list_provider_connections, checked lebih ketat
+    /// (integer raksasa/REAL non-finite ikut fallback).
+    pub fn provider_connection_row_by_id(&self, id: &str) -> Result<ByIdRow> {
+        self.row_by_id_checked(
+            "SELECT id, provider, authType, name, email, priority, \
+             isActive, data, createdAt, updatedAt \
+             FROM providerConnections WHERE id = ?1 LIMIT 2",
+            id,
+        )
+    }
+
+    /// Baris proxyPools by id untuk GET
+    /// /api/proxy-pools/:id (batch #14). Kolom sama
+    /// seperti list_proxy_pools, checked.
+    pub fn proxy_pool_row_by_id(&self, id: &str) -> Result<ByIdRow> {
+        self.row_by_id_checked(
+            "SELECT id, isActive, testStatus, data, createdAt, \
+             updatedAt FROM proxyPools WHERE id = ?1 LIMIT 2",
+            id,
         )
     }
 

@@ -3,7 +3,7 @@
 //! terbuka — bukti WAL-compatible + anti dual-write.
 
 use std::path::PathBuf;
-use yur_db::{hash_api_key, verify_dashboard_password, YurDb};
+use yur_db::{hash_api_key, verify_dashboard_password, ByIdRow, YurDb};
 
 fn fixture(tag: &str) -> (PathBuf, rusqlite::Connection) {
     let dir = std::env::temp_dir().join(format!("yur-db-test-{}-{tag}", std::process::id()));
@@ -152,4 +152,82 @@ fn session_state_and_password() {
     assert!(!verify_dashboard_password("salah", Some(&hash), "x"));
     assert!(verify_dashboard_password("awal", None, "awal"));
     assert!(!verify_dashboard_password("", None, ""));
+}
+
+#[test]
+fn by_id_rows_found_notfound_duplicate_checked() {
+    let (path, writer) = fixture("byid");
+    writer
+        .execute_batch(
+            "CREATE TABLE providerConnections (
+               id TEXT PRIMARY KEY, provider TEXT, authType TEXT, name TEXT,
+               email TEXT, priority INTEGER, isActive INTEGER DEFAULT 1,
+               data TEXT NOT NULL, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL);
+             INSERT INTO providerConnections VALUES
+               ('c1','openai','apikey','Conn',NULL,1,1,'{}','t','t');
+             CREATE TABLE proxyPools (
+               id TEXT PRIMARY KEY, isActive INTEGER DEFAULT 1, testStatus TEXT,
+               data TEXT NOT NULL, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL);
+             INSERT INTO proxyPools VALUES ('p1',1,NULL,'{}','t','t');",
+        )
+        .unwrap();
+    let db = YurDb::open_readonly(&path).unwrap();
+    // Found: keyHash tidak pernah ikut baris keys by id.
+    match db.api_key_row_by_id("k1").unwrap() {
+        ByIdRow::Found(row) => {
+            assert_eq!(row["id"], "k1");
+            assert!(row.get("keyHash").is_none());
+        }
+        other => panic!("k1 harus Found, dapat {other:?}"),
+    }
+    assert_eq!(
+        db.api_key_row_by_id("tidak-ada").unwrap(),
+        ByIdRow::NotFound
+    );
+    assert!(matches!(
+        db.provider_connection_row_by_id("c1").unwrap(),
+        ByIdRow::Found(_)
+    ));
+    assert_eq!(
+        db.provider_connection_row_by_id("tidak-ada").unwrap(),
+        ByIdRow::NotFound
+    );
+    assert!(matches!(
+        db.proxy_pool_row_by_id("p1").unwrap(),
+        ByIdRow::Found(_)
+    ));
+    assert_eq!(
+        db.proxy_pool_row_by_id("tidak-ada").unwrap(),
+        ByIdRow::NotFound
+    );
+    // BLOB di kolom terpilih = Fallback, bukan null diam-diam.
+    writer
+        .execute("UPDATE proxyPools SET data = x'00ff' WHERE id = 'p1'", [])
+        .unwrap();
+    assert_eq!(db.proxy_pool_row_by_id("p1").unwrap(), ByIdRow::Fallback);
+    // Integer raksasa = Fallback (presisi f64 JS).
+    writer
+        .execute(
+            "UPDATE providerConnections SET priority = 9007199254740993 WHERE id = 'c1'",
+            [],
+        )
+        .unwrap();
+    assert_eq!(
+        db.provider_connection_row_by_id("c1").unwrap(),
+        ByIdRow::Fallback
+    );
+    // Duplikat id (skema tanpa PK) = Fallback.
+    writer
+        .execute_batch(
+            "CREATE TABLE dupPools (id TEXT, isActive INTEGER, testStatus TEXT,
+               data TEXT, createdAt TEXT, updatedAt TEXT);
+             INSERT INTO dupPools VALUES ('d',1,NULL,'{}','t','t'),('d',0,NULL,'{}','t','t');
+             DROP TABLE proxyPools;
+             ALTER TABLE dupPools RENAME TO proxyPools;",
+        )
+        .unwrap();
+    assert_eq!(db.proxy_pool_row_by_id("d").unwrap(), ByIdRow::Fallback);
+    // Tabel hilang = Err (pemanggil fallback Node).
+    writer.execute_batch("DROP TABLE proxyPools;").unwrap();
+    assert!(db.proxy_pool_row_by_id("p1").is_err());
 }

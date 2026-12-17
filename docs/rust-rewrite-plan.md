@@ -841,3 +841,41 @@ penulis DB, single binary final, tes HP, aktivasi
 produksi (pale-tide/hermes-orkut tidak disentuh),
 push/CI. Sisa 214 route asli belum tersentuh. Kuota
 15+15 tidak terpenuhi (satu agent).
+
+## Batch API #14 (GET by id keys/providers/proxy-pools read-only), 18 Des 2026
+Spec docs/rust-get-by-id-keys-providers-pool-spec.md, di
+atas batch #13 nodes/pools PUT/DELETE (18eba6f1, golden
+930/930; 214 route-method asli sisa). Tiga GET by id
+yang ditinggal batch #11/#12/#13: GET /api/keys/:id,
+GET /api/providers/:id, GET /api/proxy-pools/:id
+read-only di sidecar belakang YUR_API_RUST=1 saja
+(bukan flag tulis, tanpa token invalidasi/notify/tulis
+DB; flag tulis hidup/mati sama), guard mode publik ->
+auth persis dashboardGuard GET (tanpa CSRF, auth
+mendahului 404), fallback proxy request utuh. Beda
+list dipertahankan persis: key tanpa quotaUsage/fxRate
+(budget-per-key tetap mati, keyHash tidak di-SELECT),
+provider tanpa enrich nama kompatibel/katalog dan
+tanpa baca providerNodes (strip toProviderConnection-
+Response sempitnya persis, envelope connCrypto state
+error master salah tanpa secret), pool tanpa bound-
+ConnectionCount/sort (mask relay_secret, updatedAt
+sampah lolos). Subroute statis providers/pool tetap
+Node semua method (baris ber-id sama tidak diambil),
+kapital/trailing/subpath/method lain fallback,
+backslash/dot traversal 404 sidecar existing, header
+ganda/non-UTF8 fallback, duplikat id/tabel hilang/
+BLOB/integer raksasa/surrogate/overflow/deep fallback.
+Golden lawan JS hidup 959/959 (930-3 ekspektasi lama
+GET-fallback dicabut + kasus batch ini), sidecar unit
+80/80, yur-db 32+5, fmt+clippy -D warnings bersih.
+Belum: PUT providers priority/name/apiKey/PSD/proxy +
+PUT keys access/grup/templat/aturan/kuota/reset,
+GET/PATCH/DELETE /api/pricing, models catalog-sync/
+test + GET/PUT /api/models, usage lain 9 route,
+key-templates, OAuth/auth mutasi, cli-tools/tunnel/
+headroom/pxpipe, executor/translator penuh, switch
+penulis DB, single binary final, tes HP, aktivasi
+produksi (pale-tide/hermes-orkut tidak disentuh),
+push/CI. Sisa 211 route-method asli belum tersentuh.
+Kuota 15+15 tidak terpenuhi (satu agent).

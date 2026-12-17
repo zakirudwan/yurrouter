@@ -1,4 +1,4 @@
-// Golden differential batch API #1+#2+#3+#4+#5 + mutasi combos/settings/node-pool/keys/providers/models-alias-disabled/usage-readonly/models-custom-availability/pricing-summary/keys-put-delete/providers-put-delete/nodes-pools-put-delete: sidecar Rust hidup
+// Golden differential batch API #1+#2+#3+#4+#5 + mutasi combos/settings/node-pool/keys/providers/models-alias-disabled/usage-readonly/models-custom-availability/pricing-summary/keys-put-delete/providers-put-delete/nodes-pools-put-delete/get-by-id: sidecar Rust hidup
 // lawan referensi JS route (health/version/require-login/auth-status +
 // settings/combos/provider-nodes/proxy-pools berauth + guard +
 // providers dekripsi connCrypto + katalog registry catalog=1 +
@@ -3923,7 +3923,6 @@ try {
       { isActive: false }],
     ["id kepanjangan", `/api/keys/${"i".repeat(401)}`, "PUT",
       { isActive: false }],
-    ["GET by id tetap Node", "/api/keys/kd-put", "GET", ""],
     ["POST by id tetap Node", "/api/keys/kd-put", "POST",
       { isActive: false }],
     ["PATCH by id tetap Node", "/api/keys/kd-put", "PATCH",
@@ -4267,7 +4266,6 @@ try {
       { isActive: false }],
     ["segmen tambahan", "/api/providers/pd-put/models", "PUT",
       { isActive: false }],
-    ["GET by id tetap Node", "/api/providers/pd-put", "GET", ""],
     ["POST by id tetap Node", "/api/providers/pd-put", "POST",
       { isActive: false }],
     ["PATCH by id tetap Node", "/api/providers/pd-put", "PATCH",
@@ -4697,10 +4695,9 @@ try {
     ["/api/proxy-pools/pool-secret-extra", "PUT", { isActive: false }, auth],
     // Pool DELETE envelope koneksi ada (scan tak cermin).
     ["/api/proxy-pools/pool-del", "DELETE", "", auth],
-    // Subroute statis + GET pool by id tetap Node.
+    // Subroute statis tetap Node (GET pool by id batch #14).
     ["/api/provider-nodes/validate", "PUT", { name: "x" }, auth],
     ["/api/proxy-pools/vercel-deploy", "PUT", { name: "x" }, auth],
-    ["/api/proxy-pools/pool-put", "GET", "", auth],
     // Id ter-encode slash diteruskan Node.
     ["/api/provider-nodes/a%2Fb", "PUT", { name: "x" }, auth],
   ];
@@ -5137,6 +5134,401 @@ try {
     [poolIdNotifyFail.status, nodeInvalidations.length],
     [200, notifyBeforeFailNP13 + 1]);
 } finally { mutNotifyFail.child.kill(); }
+
+
+// ===== Batch API #14: GET by id keys/providers/proxy-pools =====
+// Read-only flag YUR_API_RUST saja (tanpa flag tulis/token/
+// notify). Referensi JS hidup: rowToKey (refKeyById batch
+// #11), rowToConn+toProviderConnectionResponse tanpa
+// enrich nama list, rowToPool+maskPool tanpa bound count.
+const keyByIdRouteSrc = fs.readFileSync(
+  path.join(repoRoot, "src/app/api/keys/[id]/route.js"), "utf8");
+const provByIdRouteSrc = fs.readFileSync(
+  path.join(repoRoot, "src/app/api/providers/[id]/route.js"), "utf8");
+const poolByIdRouteSrc = fs.readFileSync(
+  path.join(repoRoot, "src/app/api/proxy-pools/[id]/route.js"), "utf8");
+const provRespSrc = fs.readFileSync(
+  path.join(repoRoot, "src/lib/providerConnectionResponse.js"), "utf8");
+check("get-by-id konstanta source JS (envelope/error/tanpa enrich)",
+  [keyByIdRouteSrc.includes("getApiKeyById(id)"),
+   keyByIdRouteSrc.includes("NextResponse.json({ key })"),
+   !keyByIdRouteSrc.includes("quotaUsage"),
+   provByIdRouteSrc.includes("toProviderConnectionResponse(connection)"),
+   provByIdRouteSrc.includes('{ error: "Connection not found" }'),
+   !provByIdRouteSrc.includes("nodeNameMap"),
+   poolByIdRouteSrc.includes("maskPool(proxyPool)"),
+   poolByIdRouteSrc.includes('{ error: "Proxy pool not found" }'),
+   poolByIdRouteSrc.includes("boundConnectionCount"),
+   provRespSrc.includes("opendesignControlKey === undefined")],
+  Array(10).fill(true));
+function refProviderById(id, masterSecret = MASTER_SECRET) {
+  const row = connRowById(id);
+  if (!row) return null;
+  const parseJson = (str, fb) => {
+    if (str == null) return fb;
+    if (typeof str !== "string") return str;
+    try { return JSON.parse(str); } catch { return fb; }
+  };
+  const { data: extra, state, error } =
+    refDecrypt(parseJson(row.data, {}), row.id, masterSecret);
+  const conn = { ...extra, id: row.id, provider: row.provider,
+    authType: row.authType, name: row.name, email: row.email,
+    priority: row.priority, isActive: row.isActive === 1,
+    createdAt: row.createdAt, updatedAt: row.updatedAt,
+    encryptionState: state };
+  if (state === "error") conn.encryptionError = error || "Gagal dekripsi";
+  const { apiKey, accessToken, refreshToken, idToken, ...safe } = conn;
+  if (!conn.providerSpecificData) return safe;
+  const { sessionToken, opendesignControlKey, ...psd } =
+    conn.providerSpecificData;
+  if (!AWS_FORM.includes(conn.provider) && opendesignControlKey === undefined)
+    return safe;
+  return { ...safe, providerSpecificData: psd };
+}
+function refPoolById(id) {
+  const row = poolRowById(id);
+  if (!row) return null;
+  const parseJson = (str, fb) => {
+    if (str == null) return fb;
+    if (typeof str !== "string") return str;
+    try { return JSON.parse(str); } catch { return fb; }
+  };
+  const pool = { ...parseJson(row.data, {}), id: row.id,
+    isActive: row.isActive === 1, testStatus: row.testStatus,
+    createdAt: row.createdAt, updatedAt: row.updatedAt };
+  return { ...pool, proxyUrl: String(pool.proxyUrl || "")
+    .replace(/relay_secret=[^&\s]+/, "relay_secret=" + "***") };
+}
+const T14 = "2026-12-18T02:00:00.000Z";
+const G14_HASH = "g14hash0123456789abcdef0123456789abcdef0123456789abcdef0123456";
+insKey.run("g14-key", `hash:${G14_HASH}`, "Kunci G14", "m-g14", 1, T14,
+  1, '[" GPT-5 ", "gpt-5", "", 7, "claude"]', 0, null, "", null,
+  '{"b":1,"2":2}', 0, null, null, null, 50000, null,
+  G14_HASH, "sk-yur-g14ke", 1);
+insKey.run("g14-legacy", "sk-yur-g14legacyplaintext", null, null, 1, T14,
+  0, '["\\ud800"]', null, null, "grup", null, "rusak",
+  null, null, null, null, null, null, null, null, 0);
+insKey.run("g14-nonascii-key", "sk-yur-éééééééé-a", "NonASCII", "m", 1, T14,
+  0, null, null, null, null, null, null,
+  null, null, null, null, null, null, null, null, 0);
+insKey.run("g14-nonascii-prefix", "sk-yur-éééééééé-b", "NonASCII B", "m", 1, T14,
+  0, null, null, null, null, null, null,
+  null, null, null, null, null, null, null, "sk-yur-éé", 0);
+for (const [id, key] of [["g14 key", "hash:g14space"], ["g14+plus", "hash:g14plus"],
+    ["g14-🔑", "hash:g14emoji"], ["g14%2Fkey", "hash:g14pct"],
+    ["validate", "hash:g14validate"]]) {
+  insKey.run(id, key, `Kunci ${id}`, "m", 1, T14, 0, null, null, null,
+    null, null, null, null, null, null, null, null, null, null,
+    "sk-yur-g14id", 0);
+}
+const deep14 = '{"a":'.repeat(101) + "1" + "}".repeat(101);
+for (const [id, routing] of [["g14-key-surrogate", '{"id":"\\ud800"}'],
+    ["g14-key-overflow", '{"n":1e999}'],
+    ["g14-key-huge-num", '{"n":9007199254740993}'],
+    ["g14-key-deep", deep14]]) {
+  insKey.run(id, `hash:${id}`, "Rusak", "m", 1, T14, 0, null, null, null,
+    null, null, routing, null, null, null, null, null, null, null,
+    "sk-yur-g14bad", 0);
+}
+insKey.run("g14-key-blob", "hash:g14blob", "Blob", "m", 1, T14, 0, null,
+  null, null, null, null, null, null, null, null, null, null, null,
+  null, "sk-yur-g14blob", 0);
+db.prepare("UPDATE apiKeys SET name = ? WHERE id = 'g14-key-blob'")
+  .run(new Uint8Array([0, 255]));
+insKey.run("g14-key-huge-quota", "hash:g14hugequota", "Huge", "m", 1, T14,
+  0, null, null, null, null, null, null, null, null, null, null, null,
+  null, null, "sk-yur-g14huge", 0);
+db.exec("UPDATE apiKeys SET quotaTokenDaily = 9007199254740993 " +
+  "WHERE id = 'g14-key-huge-quota'");
+const insConn14 = db.prepare(`INSERT INTO providerConnections
+  (id, provider, authType, name, email, priority, isActive, data,
+   createdAt, updatedAt) VALUES (?, ?, 'apikey', ?, ?, ?, ?, ?, ?, ?)`);
+const seedConn14 = (id, provider, name, priority, data) => insConn14.run(
+  id, provider, name, null, priority, 1,
+  typeof data === "string" ? data : JSON.stringify(data), T14, T14);
+seedConn14("g14-conn", "openai", "Conn G14", "lima", {
+  apiKey: "sk-g14-rahasia", displayName: "Tampil G14",
+  providerSpecificData: { nodeName: "Node PSD", sessionToken: "tok-g14",
+    proxyPoolId: "g14-pool" } });
+db.prepare("INSERT INTO providerNodes VALUES (?,?,?,?,?,?)").run(
+  "openai-compatible-g14node", "openai-compatible", "Node G14",
+  '{"prefix":"g14","apiType":"chat","baseUrl":"https://g14.example/v1"}',
+  T14, T14);
+seedConn14("g14-compat", "openai-compatible-g14node", null, 2, {
+  providerSpecificData: { nodeName: "Node PSD G14" } });
+seedConn14("g14-aws", "bedrock", "AWS G14", 3, {
+  providerSpecificData: { sessionToken: "tok-aws-g14", region: "us" } });
+seedConn14("g14-opendesign", "openai", "OD G14", 4, {
+  providerSpecificData: { sessionToken: "tok-od-g14",
+    opendesignControlKey: null, keep: 1 } });
+seedConn14("g14-enc", "openai", "Enc G14", 5, {
+  testStatus: "active",
+  providerSpecificData: { proxyPoolId: "g14-pool" },
+  _yurEnc: encryptEnvelope({
+    '["apiKey"]': "sk-g14-enc-rahasia",
+    '["providerSpecificData","sessionToken"]': "sess-g14-enc",
+  }, "g14-enc") });
+seedConn14("g14-conn-bad", "openai", "Bad G14", 6, "bukan-json");
+seedConn14("g14-conn-array", "openai", "Array G14", 7, '["x",{"a":1}]');
+seedConn14("validate", "openai", "Statis", 8, {});
+for (const [id, data] of [["g14-conn-surrogate", '{"id":"\\ud800"}'],
+    ["g14-conn-overflow", '{"n":1e999}'],
+    ["g14-conn-huge-num", '{"n":9007199254740993}'],
+    ["g14-conn-deep", deep14]]) {
+  seedConn14(id, "openai", "Rusak", 9, data);
+}
+seedConn14("g14-conn-blob", "openai", "Blob", 10, {});
+db.prepare("UPDATE providerConnections SET data = ? WHERE id = 'g14-conn-blob'")
+  .run(new Uint8Array([0, 255]));
+seedPool13("g14-pool", 1, "ok",
+  '{"2":2,"name":"Pool G14","1":1,"proxyUrl":"http://relay.example/?relay_secret=g14secret&y=1","type":"http"}');
+db.exec("UPDATE proxyPools SET updatedAt = 'bukan-tanggal' WHERE id = 'g14-pool'");
+seedPool13("g14-pool-min", 0, null, { name: "Pool Min G14" });
+seedPool13("g14-pool-num", 1, null, { name: "Num", proxyUrl: 12345 });
+seedPool13("g14-pool-bool", 1, null, { name: "Bool", proxyUrl: true });
+seedPool13("g14-pool-obj", 1, null, { name: "Obj", proxyUrl: { x: 1 } });
+seedPool13("g14-pool-bad", 1, null, "bukan-json");
+seedPool13("g14-pool-array", 1, null, '["x"]');
+seedPool13("cloudflare-deploy", 1, null, { name: "Statis", proxyUrl: "http://x.example" });
+for (const [id, data] of [["g14-pool-surrogate", '{"id":"\\ud800"}'],
+    ["g14-pool-overflow", '{"n":1e999}'],
+    ["g14-pool-huge-num", '{"n":9007199254740993}'],
+    ["g14-pool-deep", deep14]]) {
+  seedPool13(id, 1, null, data);
+}
+seedPool13("g14-pool-blob", 1, null, { name: "Blob" });
+db.prepare("UPDATE proxyPools SET data = ? WHERE id = 'g14-pool-blob'")
+  .run(new Uint8Array([0, 255]));
+setSettings({ password: "$2a$hash" });
+const read14 = await startSidecar({
+  YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+});
+try {
+  const hits14 = fallbackHits;
+  const notify14 = notifyTotals();
+  const keyRes = await rawReq(read14.port, "/api/keys/g14-key", auth);
+  check("get-by-id key status+vary+persis ref rowToKey",
+    [keyRes.status, keyRes.headers.vary, keyRes.json],
+    [200, "Origin", { key: refKeyById("g14-key") }]);
+  check("get-by-id key tanpa quotaUsage/fxRate + secret tidak keluar",
+    [keyRes.json.key.quotaUsage, keyRes.json.fxRate,
+     JSON.stringify(keyRes.json).includes(G14_HASH),
+     JSON.stringify(keyRes.json).includes("keyHash")],
+    [undefined, undefined, false, false]);
+  check("get-by-id key legacy prefix derivasi + accessAllow diabaikan",
+    (await rawReq(read14.port, "/api/keys/g14-legacy", auth)).json,
+    { key: refKeyById("g14-legacy") });
+  check("get-by-id key prefix tersimpan + key non-ASCII tetap Rust",
+    (await rawReq(read14.port, "/api/keys/g14-nonascii-prefix", auth)).json,
+    { key: refKeyById("g14-nonascii-prefix") });
+  const connRes = await rawReq(read14.port, "/api/providers/g14-conn", auth);
+  check("get-by-id provider persis ref + strip top-level saja",
+    [connRes.status, connRes.headers.vary, connRes.json,
+     JSON.stringify(connRes.json).includes("sk-g14-rahasia")],
+    [200, "Origin", { connection: refProviderById("g14-conn") }, false]);
+  check("get-by-id provider kompatibel name null tanpa enrich list",
+    (await rawReq(read14.port, "/api/providers/g14-compat", auth)).json,
+    { connection: refProviderById("g14-compat") });
+  check("get-by-id provider aws+opendesign sessionToken strip",
+    [(await rawReq(read14.port, "/api/providers/g14-aws", auth)).json,
+     (await rawReq(read14.port, "/api/providers/g14-opendesign", auth)).json],
+    [{ connection: refProviderById("g14-aws") },
+     { connection: refProviderById("g14-opendesign") }]);
+  const encRes = await rawReq(read14.port, "/api/providers/g14-enc", auth);
+  check("get-by-id provider envelope terdekripsi + apiKey strip",
+    [encRes.json, JSON.stringify(encRes.json).includes("sk-g14-enc-rahasia")],
+    [{ connection: refProviderById("g14-enc") }, false]);
+  check("get-by-id provider data rusak/array persis ref",
+    [(await rawReq(read14.port, "/api/providers/g14-conn-bad", auth)).json,
+     (await rawReq(read14.port, "/api/providers/g14-conn-array", auth)).json],
+    [{ connection: refProviderById("g14-conn-bad") },
+     { connection: refProviderById("g14-conn-array") }]);
+  const poolRes = await rawReq(read14.port, "/api/proxy-pools/g14-pool", auth);
+  check("get-by-id pool persis ref mask+integer-key+updatedAt sampah",
+    [poolRes.status, poolRes.headers.vary, poolRes.json,
+     JSON.stringify(poolRes.json).includes("g14secret")],
+    [200, "Origin", { proxyPool: refPoolById("g14-pool") }, false]);
+  check("get-by-id pool query includeUsage diabaikan tanpa bound count",
+    (await rawReq(read14.port,
+      "/api/proxy-pools/g14-pool?includeUsage=true", auth)).json,
+    poolRes.json);
+  check("get-by-id pool min/angka/bool proxyUrl persis ref",
+    [(await rawReq(read14.port, "/api/proxy-pools/g14-pool-min", auth)).json,
+     (await rawReq(read14.port, "/api/proxy-pools/g14-pool-num", auth)).json,
+     (await rawReq(read14.port, "/api/proxy-pools/g14-pool-bool", auth)).json],
+    [{ proxyPool: refPoolById("g14-pool-min") },
+     { proxyPool: refPoolById("g14-pool-num") },
+     { proxyPool: refPoolById("g14-pool-bool") }]);
+  check("get-by-id pool data rusak/array persis ref",
+    [(await rawReq(read14.port, "/api/proxy-pools/g14-pool-bad", auth)).json,
+     (await rawReq(read14.port, "/api/proxy-pools/g14-pool-array", auth)).json],
+    [{ proxyPool: refPoolById("g14-pool-bad") },
+     { proxyPool: refPoolById("g14-pool-array") }]);
+  const notFound14 = await Promise.all([
+    rawReq(read14.port, "/api/keys/tidak-ada-g14", auth),
+    rawReq(read14.port, "/api/providers/tidak-ada-g14", auth),
+    rawReq(read14.port, "/api/proxy-pools/tidak-ada-g14", auth)]);
+  check("get-by-id 404 spesifik tiga resource",
+    notFound14.map((r) => [r.status, r.headers.vary, r.json]),
+    [[404, "Origin", { error: "Key not found" }],
+     [404, "Origin", { error: "Connection not found" }],
+     [404, "Origin", { error: "Proxy pool not found" }]]);
+  const anon14 = await Promise.all([
+    rawReq(read14.port, "/api/keys/g14-key"),
+    rawReq(read14.port, "/api/providers/tidak-ada-g14"),
+    rawReq(read14.port, "/api/proxy-pools/g14-pool")]);
+  check("get-by-id anon 401 mendahului 404",
+    anon14.map((r) => [r.status, r.json]),
+    [[401, { error: "Unauthorized" }], [401, { error: "Unauthorized" }],
+     [401, { error: "Unauthorized" }]]);
+  check("get-by-id CLI token + query diabaikan",
+    [(await rawReq(read14.port, "/api/keys/g14-key?x=1",
+       { "x-9r-cli-token": CLI_TOKEN })).status,
+     (await rawReq(read14.port, "/api/providers/g14-conn?catalog=1", auth)).json],
+    [200, connRes.json]);
+  const idForms14 = await Promise.all([
+    rawReq(read14.port, "/api/keys/g14%20key", auth),
+    rawReq(read14.port, "/api/keys/g14+plus", auth),
+    rawReq(read14.port, `/api/keys/${encodeURIComponent("g14-🔑")}`, auth),
+    rawReq(read14.port, "/api/keys/g14%252Fkey", auth)]);
+  check("get-by-id id spasi/plus/unicode/persen ditemukan",
+    idForms14.map((r) => [r.status, r.json.key?.id]),
+    [[200, "g14 key"], [200, "g14+plus"], [200, "g14-🔑"],
+     [200, "g14%2Fkey"]]);
+  check("get-by-id key id validate bukan statis tetap Rust",
+    (await rawReq(read14.port, "/api/keys/validate", auth)).json.key?.id,
+    "validate");
+  // --- fallback: statis/method/varian/id/header/bentuk ---
+  const fb14 = [];
+  const expectFb = async (p, headers = auth, method = "GET") => {
+    const r = await rawReq(read14.port, p, headers, method);
+    fb14.push(r.json?.fallback === true);
+  };
+  await expectFb("/api/providers/validate");
+  await expectFb("/api/proxy-pools/cloudflare-deploy");
+  const hitsBeforeHead14 = fallbackHits;
+  await rawReq(read14.port, "/api/keys/g14-key", auth, "HEAD");
+  fb14.push(fallbackHits === hitsBeforeHead14 + 1);
+  await expectFb("/api/providers/g14-conn", auth, "POST");
+  await expectFb("/api/proxy-pools/g14-pool", auth, "PATCH");
+  await expectFb("/API/KEYS/g14-key");
+  await expectFb("/api/keys/g14-key/");
+  await expectFb("/api/providers/g14-conn/models");
+  await expectFb("/api/keys/g14%2Fkey");
+  await expectFb("/api/keys/g14%00key");
+  await expectFb("/api/keys/%FF");
+  await expectFb("/api/keys/g14-key",
+    { ...auth, "x-9r-cli-token": [CLI_TOKEN, CLI_TOKEN] });
+  await expectFb("/api/keys/g14-key", { ...auth, "x-aneh": "\xe9" });
+  for (const id of ["g14-nonascii-key", "g14-key-surrogate",
+      "g14-key-overflow", "g14-key-huge-num", "g14-key-deep",
+      "g14-key-blob", "g14-key-huge-quota"]) {
+    await expectFb(`/api/keys/${id}`);
+  }
+  for (const id of ["g14-conn-surrogate", "g14-conn-overflow",
+      "g14-conn-huge-num", "g14-conn-deep", "g14-conn-blob"]) {
+    await expectFb(`/api/providers/${id}`);
+  }
+  for (const id of ["g14-pool-obj", "g14-pool-surrogate",
+      "g14-pool-overflow", "g14-pool-huge-num", "g14-pool-deep",
+      "g14-pool-blob"]) {
+    await expectFb(`/api/proxy-pools/${id}`);
+  }
+  check("get-by-id fallback statis/method/varian/id/header/bentuk",
+    fb14, Array(31).fill(true));
+  const hitsBeforeTraversal14 = fallbackHits;
+  const traversal14 = await Promise.all([
+    rawReq(read14.port, "/api/keys/g14%5Ckey", auth),
+    rawReq(read14.port, "/api/keys/..", auth),
+    rawReq(read14.port, "/api/proxy-pools/%2e%2e", auth)]);
+  check("get-by-id traversal backslash/dot 404 sidecar tanpa fallback",
+    [traversal14.map((r) => r.status), fallbackHits],
+    [[404, 404, 404], hitsBeforeTraversal14]);
+  check("get-by-id fallback hanya yang diharapkan + nol notify",
+    [fallbackHits, notifyTotals()], [hits14 + 31, notify14]);
+  // requireLogin=false lokal murni: anon lokal lolos.
+  setSettings({ requireLogin: false });
+  check("get-by-id requireLogin=false lokal anon 200",
+    (await rawReq(read14.port, "/api/keys/g14-key")).status, 200);
+  setSettings({ password: "$2a$hash" });
+  // Duplikat id + tabel hilang = fallback Node.
+  db.exec(`ALTER TABLE proxyPools RENAME TO proxyPoolsG14Bak;
+    CREATE TABLE proxyPools (id TEXT, isActive INTEGER, testStatus TEXT,
+      data TEXT, createdAt TEXT, updatedAt TEXT);
+    INSERT INTO proxyPools VALUES ('g14-dup',1,NULL,'{}','t','t'),
+      ('g14-dup',0,NULL,'{}','t','t');`);
+  check("get-by-id pool duplikat id fallback",
+    (await rawReq(read14.port, "/api/proxy-pools/g14-dup", auth)).json.fallback,
+    true);
+  db.exec(`DROP TABLE proxyPools;
+    ALTER TABLE proxyPoolsG14Bak RENAME TO proxyPools;
+    ALTER TABLE apiKeys RENAME TO apiKeysG14Bak;`);
+  check("get-by-id tabel keys hilang fallback",
+    (await rawReq(read14.port, "/api/keys/g14-key", auth)).json.fallback, true);
+  db.exec("ALTER TABLE apiKeysG14Bak RENAME TO apiKeys;");
+  check("get-by-id sesudah tabel pulih Rust lagi + DB utuh",
+    [(await rawReq(read14.port, "/api/keys/g14-key", auth)).status,
+     keyRowById("g14-key").name, connRowById("g14-conn").name,
+     poolRowById("g14-pool").testStatus],
+    [200, "Kunci G14", "Conn G14", "ok"]);
+} finally { read14.child.kill(); }
+// Mode publik: x-yur-public 404, tanpa tanda auth normal.
+const pub14 = await startSidecar({
+  YUR_API_RUST: "1", YUR_PUBLIC_MODE: "1", DATA_DIR: dataDir,
+  YUR_VERSION: "1.13.4",
+});
+try {
+  const pubHits14 = fallbackHits;
+  const pubRes14 = await Promise.all([
+    rawReq(pub14.port, "/api/keys/g14-key", { ...auth, "x-yur-public": "1" }),
+    rawReq(pub14.port, "/api/providers/g14-conn", { ...auth, "x-yur-public": "1" }),
+    rawReq(pub14.port, "/api/proxy-pools/g14-pool", { ...auth, "x-yur-public": "1" })]);
+  check("get-by-id mode publik 404 tiga resource tanpa fallback",
+    [pubRes14.map((r) => [r.status, r.json]), fallbackHits],
+    [[[404, { error: "Not found" }], [404, { error: "Not found" }],
+      [404, { error: "Not found" }]], pubHits14]);
+  check("get-by-id mode publik tanpa tanda tetap auth Rust",
+    (await rawReq(pub14.port, "/api/keys/g14-key", auth)).status, 200);
+} finally { pub14.child.kill(); }
+// Flag API mati = fallback; flag tulis hidup tanpa token
+// tetap Rust (read-only tidak butuh kanal invalidasi).
+const off14 = await startSidecar({ DATA_DIR: dataDir, YUR_VERSION: "1.13.4" });
+try {
+  check("get-by-id flag API mati fallback tiga resource",
+    [(await rawReq(off14.port, "/api/keys/g14-key", auth)).json.fallback,
+     (await rawReq(off14.port, "/api/providers/g14-conn", auth)).json.fallback,
+     (await rawReq(off14.port, "/api/proxy-pools/g14-pool", auth)).json.fallback],
+    [true, true, true]);
+} finally { off14.child.kill(); }
+const write14 = await startSidecar({
+  YUR_API_RUST: "1", YUR_API_RUST_WRITE: "1", DATA_DIR: dataDir,
+  YUR_VERSION: "1.13.4",
+});
+try {
+  check("get-by-id flag tulis hidup tanpa token tetap Rust",
+    [(await rawReq(write14.port, "/api/keys/g14-key", auth)).status,
+     (await rawReq(write14.port, "/api/providers/g14-conn", auth)).status,
+     (await rawReq(write14.port, "/api/proxy-pools/g14-pool", auth)).status],
+    [200, 200, 200]);
+} finally { write14.child.kill(); }
+// Master salah: envelope state error persis JS tanpa
+// secret, plaintext tetap Rust.
+const WRONG_MASTER14 = "master-salah-g14-0123456789abcdef0123456789";
+const wrong14 = await startSidecar({
+  YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+  YUR_MASTER_SECRET: WRONG_MASTER14,
+});
+try {
+  const wrongEnc14 = await rawReq(wrong14.port, "/api/providers/g14-enc", auth);
+  check("get-by-id envelope master salah state error tanpa secret",
+    [wrongEnc14.json,
+     JSON.stringify(wrongEnc14.json).includes("sk-g14-enc-rahasia"),
+     JSON.stringify(wrongEnc14.json).includes("sess-g14-enc")],
+    [{ connection: refProviderById("g14-enc", WRONG_MASTER14) }, false, false]);
+  check("get-by-id master salah plaintext tetap Rust",
+    (await rawReq(wrong14.port, "/api/providers/g14-conn", auth)).status, 200);
+} finally { wrong14.child.kill(); }
+
 
 mock.close();
 db.close();
