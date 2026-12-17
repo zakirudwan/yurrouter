@@ -106,4 +106,61 @@ describe("kanal invalidasi provider-node Rust->Node", () => {
       { token: TOKEN, bodyText: "x".repeat(16385) }, fakeDeps(calls)).status).toBe(413);
     expect(calls).toHaveLength(0);
   });
+
+  it("updated/deleted batch #13: audit persis nodesRepo", () => {
+    const calls = [];
+    const updated = {
+      v: 1, eventId: "evt-node-upd-01", type: "provider_node.updated",
+      id: "n1", fields: ["name", "prefix", "baseUrl", "apiType"],
+    };
+    expect(handleNodeInvalidate(
+      { token: TOKEN, bodyText: JSON.stringify(updated) },
+      fakeDeps(calls)).status).toBe(200);
+    const deleted = {
+      v: 1, eventId: "evt-node-del-01", type: "provider_node.deleted",
+      id: "n1", name: null,
+    };
+    expect(handleNodeInvalidate(
+      { token: TOKEN, bodyText: JSON.stringify(deleted) },
+      fakeDeps(calls)).status).toBe(200);
+    expect(calls).toEqual([
+      ["audit", {
+        type: "provider_node.updated", actor: "dashboard",
+        detail: { id: "n1", fields: ["name", "prefix", "baseUrl", "apiType"] },
+      }],
+      ["audit", {
+        type: "provider_node.deleted", actor: "dashboard",
+        detail: { id: "n1", name: null },
+      }],
+    ]);
+  });
+
+  it("updated/deleted ketat: fields terkunci, type prototype ditolak", () => {
+    const base = { v: 1, eventId: "evt-node-0002", id: "n1" };
+    const bad = [
+      { ...base, type: "provider_node.updated", fields: ["name"] },
+      { ...base, type: "provider_node.updated",
+        fields: ["name", "prefix", "apiType", "baseUrl"] },
+      { ...base, type: "provider_node.updated",
+        fields: ["name", "prefix", "baseUrl", "extra"] },
+      { ...base, type: "provider_node.updated", fields: "name" },
+      { ...base, type: "provider_node.updated",
+        fields: ["name", "prefix", "baseUrl"], name: "x" },
+      { ...base, type: "provider_node.deleted", name: 42 },
+      { ...base, type: "provider_node.deleted", name: "n".repeat(4001) },
+      { ...base, type: "__proto__", name: "x" },
+      { ...base, type: "constructor", name: "x" },
+      { ...base, type: "toString", name: "x" },
+    ];
+    for (const body of bad) {
+      expect(validateNodeInvalidatePayload(body).ok).toBe(false);
+    }
+    expect(validateNodeInvalidatePayload({
+      ...base, type: "provider_node.updated",
+      fields: ["name", "prefix", "baseUrl"],
+    }).ok).toBe(true);
+    expect(validateNodeInvalidatePayload({
+      ...base, type: "provider_node.deleted", name: "",
+    }).ok).toBe(true);
+  });
 });

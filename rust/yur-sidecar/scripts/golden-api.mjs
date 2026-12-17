@@ -1,4 +1,4 @@
-// Golden differential batch API #1+#2+#3+#4+#5 + mutasi combos/settings/node-pool/keys/providers/models-alias-disabled/usage-readonly/models-custom-availability/pricing-summary/keys-put-delete/providers-put-delete: sidecar Rust hidup
+// Golden differential batch API #1+#2+#3+#4+#5 + mutasi combos/settings/node-pool/keys/providers/models-alias-disabled/usage-readonly/models-custom-availability/pricing-summary/keys-put-delete/providers-put-delete/nodes-pools-put-delete: sidecar Rust hidup
 // lawan referensi JS route (health/version/require-login/auth-status +
 // settings/combos/provider-nodes/proxy-pools berauth + guard +
 // providers dekripsi connCrypto + katalog registry catalog=1 +
@@ -4463,6 +4463,384 @@ try {
   db.exec("DROP TRIGGER pd_trg");
 } finally { provIdMut.child.kill(); }
 
+
+// ===== Batch API #13: PUT/DELETE provider-nodes + proxy-pools =====
+// Konstanta referensi diekstrak dari source JS hidup
+// (route [id] error/urutan, nodesRepo audit fields/LIKE,
+// proxyPoolsRepo tanpa audit, route pool 409/mask) —
+// berubah tanpa port ulang Rust = golden merah.
+const nodeIdRouteSrc = fs.readFileSync(
+  path.join(repoRoot, "src/app/api/provider-nodes/[id]/route.js"), "utf8");
+const poolIdRouteSrc = fs.readFileSync(
+  path.join(repoRoot, "src/app/api/proxy-pools/[id]/route.js"), "utf8");
+const nodesRepoSrc13 = fs.readFileSync(
+  path.join(repoRoot, "src/lib/db/repos/nodesRepo.js"), "utf8");
+const poolsRepoSrc13 = fs.readFileSync(
+  path.join(repoRoot, "src/lib/db/repos/proxyPoolsRepo.js"), "utf8");
+check("nodes-pools-id konstanta source JS (error/audit/LIKE/409)",
+  [nodeIdRouteSrc.includes('{ error: "Provider node not found" }'),
+   nodeIdRouteSrc.includes('{ error: "Failed to update provider node" }'),
+   nodeIdRouteSrc.includes('{ error: "Failed to delete provider node" }'),
+   nodeIdRouteSrc.includes('{ error: "Base URL is required" }'),
+   nodeIdRouteSrc.includes("getProviderConnections({ provider: id })"),
+   nodesRepoSrc13.includes('type: "provider_node.updated"'),
+   nodesRepoSrc13.includes("fields: Object.keys(data || {})"),
+   nodesRepoSrc13.includes('type: "provider_node.deleted"'),
+   nodesRepoSrc13.includes("key LIKE ?"),
+   poolIdRouteSrc.includes('{ error: "Proxy pool not found" }'),
+   poolIdRouteSrc.includes('{ error: "Failed to update proxy pool" }'),
+   poolIdRouteSrc.includes('{ error: "Failed to delete proxy pool" }'),
+   poolIdRouteSrc.includes('error: "Proxy pool is currently in use"'),
+   poolIdRouteSrc.includes('includes("relay_secret=***")'),
+   !poolsRepoSrc13.includes("recordAuditEvent")],
+  Array(15).fill(true));
+const insNode13 = db.prepare(
+  "INSERT INTO providerNodes VALUES (?,?,?,?,?,?)");
+const seedNode13 = (id, type, name, data) => insNode13.run(
+  id, type, name, typeof data === "string" ? data : JSON.stringify(data),
+  "2026-12-18T01:00:00.000Z", "2026-12-18T01:00:00.000Z");
+const insPool13 = db.prepare(
+  "INSERT INTO proxyPools VALUES (?,?,?,?,?,?)");
+const seedPool13 = (id, isActive, testStatus, data) => insPool13.run(
+  id, isActive, testStatus,
+  typeof data === "string" ? data : JSON.stringify(data),
+  "2026-12-18T01:00:00.000Z", "2026-12-18T01:00:00.000Z");
+seedNode13("np-put", "openai-compatible", "Node NP",
+  { prefix: "np", apiType: "chat", baseUrl: "https://lama.example/v1" });
+seedNode13("np-anth", "anthropic-compatible", "Node Anth",
+  { prefix: "na", baseUrl: "https://lama.example/v1" });
+seedNode13("np-emb", "custom-embedding", "Node Emb",
+  { prefix: "ne", baseUrl: "https://lama.example/v1" });
+seedNode13("np-conn", "openai-compatible", "Node Conn",
+  { prefix: "nc", apiType: "chat", baseUrl: "https://lama.example/v1" });
+seedNode13("np-extra", "openai-compatible", "Node Extra",
+  { prefix: "nx", apiType: "chat", baseUrl: "https://lama.example/v1", extra: 1 });
+seedNode13("np-del", "openai-compatible", "Node Hapus",
+  { prefix: "nd", apiType: "chat", baseUrl: "https://lama.example/v1" });
+seedNode13("np%wild", "openai-compatible", "Node Wild",
+  { prefix: "nw", apiType: "chat", baseUrl: "https://lama.example/v1" });
+seedNode13("np-race", "openai-compatible", "Node Race",
+  { prefix: "nr", apiType: "chat", baseUrl: "https://lama.example/v1" });
+seedConn12("np-conn-1", "np-conn", "apikey", "Conn NP", null, 1, 1,
+  { testStatus: "active" });
+const NP_POOL_SECRET = "relay-secret-np13";
+seedPool13("pool-put", 1, "ok", {
+  name: "Pool NP",
+  proxyUrl: `https://relay.example/?relay_secret=${NP_POOL_SECRET}&x=1`,
+  noProxy: "", type: "http", strictProxy: false,
+  lastTestedAt: null, lastError: null,
+});
+seedPool13("pool-min", 1, null, { name: "Pool Min" });
+seedPool13("pool-del", 1, "ok", { name: "Pool Hapus", proxyUrl: "http://p.example", type: "http" });
+seedPool13("pool-bound", 1, "ok", { name: "Pool Terikat", proxyUrl: "http://p.example", type: "http" });
+seedPool13("pool-secret-extra", 1, "ok", { name: "Pool Secret", apiKey: "sk-pool13" });
+setSettings({ password: "$2a$hash" });
+const npIdMut = await startSidecar({
+  YUR_API_RUST: "1", YUR_API_RUST_WRITE: "1", DATA_DIR: dataDir,
+  YUR_VERSION: "1.13.4", YUR_INTERNAL_INVALIDATE_TOKEN: INVALIDATE_TOKEN,
+});
+try {
+  const hitsNP13 = fallbackHits;
+  const notifyNP13 = nodeInvalidations.length;
+  // Node PUT openai sukses: urutan kunci rowToNode, data
+  // DB persis, notify updated fields persis.
+  const nodePut = await rawReqBody(npIdMut.port, "/api/provider-nodes/np-put",
+    auth, "PUT", { name: " Node NP Baru ", prefix: "np2",
+      apiType: "responses", baseUrl: "https://baru.example/v1/" });
+  check("nodes-id PUT openai status+vary+urutan kunci",
+    [nodePut.status, nodePut.headers.vary, Object.keys(nodePut.json.node || {})],
+    [200, "Origin",
+     ["prefix", "apiType", "baseUrl", "id", "type", "name",
+      "createdAt", "updatedAt"]]);
+  check("nodes-id PUT openai isi+DB persis",
+    [[nodePut.json.node.name, nodePut.json.node.prefix,
+      nodePut.json.node.apiType, nodePut.json.node.baseUrl,
+      nodePut.json.node.createdAt],
+     nodeRowById("np-put").name, nodeRowById("np-put").data],
+    [["Node NP Baru", "np2", "responses", "https://baru.example/v1/",
+      "2026-12-18T01:00:00.000Z"],
+     "Node NP Baru",
+     '{"prefix":"np2","apiType":"responses","baseUrl":"https://baru.example/v1/"}']);
+  check("nodes-id invalidasi updated satu + payload persis",
+    [nodeInvalidations.length,
+     nodeInvalidations.at(-1)?.token,
+     nodeInvalidations.at(-1)?.cookie,
+     Object.keys(nodeInvalidations.at(-1)?.payload || {}),
+     nodeInvalidations.at(-1)?.payload?.type,
+     nodeInvalidations.at(-1)?.payload?.id,
+     nodeInvalidations.at(-1)?.payload?.fields],
+    [notifyNP13 + 1, INVALIDATE_TOKEN, null,
+     ["v", "eventId", "type", "id", "fields"],
+     "provider_node.updated", "np-put",
+     ["name", "prefix", "baseUrl", "apiType"]]);
+  // Anthropic + embedding sanitasi, fields tanpa apiType.
+  const anthPut = await rawReqBody(npIdMut.port, "/api/provider-nodes/np-anth",
+    auth, "PUT", { name: "Anth Baru", prefix: "na2",
+      baseUrl: "http://127.0.0.1:8080/v1/messages/" });
+  const embPut = await rawReqBody(npIdMut.port, "/api/provider-nodes/np-emb",
+    auth, "PUT", { name: "Emb Baru", prefix: "ne2",
+      baseUrl: "https://emb.example/v1/embeddings" });
+  check("nodes-id PUT anthropic/embedding sanitasi persis",
+    [[anthPut.status, anthPut.json.node.baseUrl,
+      "apiType" in anthPut.json.node],
+     [embPut.status, embPut.json.node.baseUrl],
+     nodeInvalidations.at(-1)?.payload?.fields],
+    [[200, "http://127.0.0.1:8080/v1", false],
+     [200, "https://emb.example/v1"],
+     ["name", "prefix", "baseUrl"]]);
+  const nodeList13 = await rawReqBody(npIdMut.port, "/api/provider-nodes",
+    auth, "GET", "");
+  check("nodes-id GET list Rust melihat PUT",
+    nodeList13.json.nodes.find((n) => n.id === "np-put")?.name,
+    "Node NP Baru");
+  // Error urutan JS: JSON rusak 500 sebelum 404; 404
+  // sebelum name; name/prefix/apiType/baseUrl.
+  check("nodes-id PUT JSON rusak 500 sebelum 404",
+    [(await rawReqBody(npIdMut.port, "/api/provider-nodes/tidak-ada",
+      auth, "PUT", "{rusak")).status,
+     (await rawReqBody(npIdMut.port, "/api/provider-nodes/tidak-ada",
+      auth, "PUT", {})).json],
+    [500, { error: "Provider node not found" }]);
+  for (const [body, want] of [
+    [{}, "Name is required"],
+    [{ name: "a" }, "Prefix is required"],
+    [{ name: "a", prefix: "p" }, "Invalid OpenAI compatible API type"],
+    [{ name: "a", prefix: "p", apiType: "chat" }, "Base URL is required"],
+  ]) {
+    check(`nodes-id PUT error ${want}`,
+      (await rawReqBody(npIdMut.port, "/api/provider-nodes/np-put",
+        auth, "PUT", body)).json,
+      { error: want });
+  }
+  // Pool PUT toggle: data utuh byte-per-byte, mask, nol notify.
+  const poolBefore13 = { ...poolRowById("pool-put") };
+  const poolToggle = await rawReqBody(npIdMut.port, "/api/proxy-pools/pool-put",
+    auth, "PUT", { isActive: false });
+  check("pools-id PUT toggle status+urutan+mask tanpa secret",
+    [poolToggle.status, Object.keys(poolToggle.json.proxyPool || {}),
+     poolToggle.json.proxyPool.isActive,
+     poolToggle.json.proxyPool.proxyUrl,
+     JSON.stringify(poolToggle.json).includes(NP_POOL_SECRET),
+     nodeInvalidations.length],
+    [200,
+     ["name", "proxyUrl", "noProxy", "type", "strictProxy",
+      "lastTestedAt", "lastError", "id", "isActive", "testStatus",
+      "createdAt", "updatedAt"],
+     false, "https://relay.example/?relay_secret=***&x=1",
+     false, notifyNP13 + 3]);
+  check("pools-id PUT toggle data byte-identik kolom lain utuh",
+    [poolRowById("pool-put").data === poolBefore13.data,
+     poolRowById("pool-put").isActive, poolRowById("pool-put").testStatus],
+    [true, 0, "ok"]);
+  // Pool PUT edit parsial lokal penuh + kunci baru urutan merge.
+  const poolEdit = await rawReqBody(npIdMut.port, "/api/proxy-pools/pool-min",
+    auth, "PUT", { noProxy: " localhost ", type: "aneh", strictProxy: true });
+  check("pools-id PUT parsial urutan merge+data persis",
+    [poolEdit.status, Object.keys(poolEdit.json.proxyPool || {}),
+     poolEdit.json.proxyPool.type, poolEdit.json.proxyPool.proxyUrl,
+     poolRowById("pool-min").data],
+    [200,
+     ["name", "id", "isActive", "testStatus", "createdAt", "updatedAt",
+      "noProxy", "strictProxy", "type", "proxyUrl"],
+     "http", "",
+     '{"name":"Pool Min","noProxy":"localhost","strictProxy":true,"type":"http"}']);
+  const poolEmpty = await rawReqBody(npIdMut.port, "/api/proxy-pools/pool-min",
+    auth, "PUT", {});
+  check("pools-id PUT {} hanya updatedAt",
+    [poolEmpty.status, poolRowById("pool-min").data],
+    [200, '{"name":"Pool Min","noProxy":"localhost","strictProxy":true,"type":"http"}']);
+  // Pool error: 404 sebelum JSON rusak; name sebelum proxyUrl.
+  check("pools-id PUT 404 sebelum JSON rusak + error urutan",
+    [(await rawReqBody(npIdMut.port, "/api/proxy-pools/tidak-ada",
+      auth, "PUT", "{rusak")).json,
+     (await rawReqBody(npIdMut.port, "/api/proxy-pools/pool-put",
+      auth, "PUT", "{rusak")).json,
+     (await rawReqBody(npIdMut.port, "/api/proxy-pools/pool-put",
+      auth, "PUT", { name: null, proxyUrl: null })).json,
+     (await rawReqBody(npIdMut.port, "/api/proxy-pools/pool-put",
+      auth, "PUT", { proxyUrl: " " })).json],
+    [{ error: "Proxy pool not found" },
+     { error: "Failed to update proxy pool" },
+     { error: "Name is required" },
+     { error: "Proxy URL is required" }]);
+  check("nodes-pools-id jalur Rust tanpa fallback",
+    fallbackHits, hitsNP13);
+  // Fallback sebelum tulis (DB utuh, nol notify tambahan).
+  const notifyBeforeFb13 = nodeInvalidations.length;
+  const fallbackCases13 = [
+    // Node PUT ada koneksi (PSD re-enkripsi JS).
+    ["/api/provider-nodes/np-conn", "PUT",
+      { name: "X", prefix: "x", apiType: "chat", baseUrl: "https://x.example/v1" }, auth],
+    // Node PUT data extra non-kanonis.
+    ["/api/provider-nodes/np-extra", "PUT",
+      { name: "X", prefix: "x", apiType: "chat", baseUrl: "https://x.example/v1" }, auth],
+    // Node PUT non-lokal (SSRF DNS JS).
+    ["/api/provider-nodes/np-put", "PUT",
+      { name: "X", prefix: "x", apiType: "chat", baseUrl: "https://x.example/v1" },
+      { ...auth, "x-forwarded-for": "203.0.113.9" }],
+    // Node PUT URL tak ketat (userinfo; WHATWG JS).
+    ["/api/provider-nodes/np-put", "PUT",
+      { name: "X", prefix: "x", apiType: "chat", baseUrl: "https://user:pass@x.example/v1" }, auth],
+    // Node PUT kunci asing.
+    ["/api/provider-nodes/np-put", "PUT",
+      { name: "X", prefix: "x", apiType: "chat", baseUrl: "https://x.example/v1", type: "openai-compatible" }, auth],
+    // Node DELETE id wildcard LIKE.
+    ["/api/provider-nodes/np%25wild", "DELETE", "", auth],
+    // Pool PUT restore relay_secret=*** milik JS.
+    ["/api/proxy-pools/pool-put", "PUT",
+      { proxyUrl: "https://relay.example/?relay_secret=***&x=1" }, auth],
+    // Pool PUT proxyUrl non-lokal (SSRF JS).
+    ["/api/proxy-pools/pool-put", "PUT",
+      { proxyUrl: "https://relay.example" },
+      { ...auth, "x-forwarded-for": "203.0.113.9" }],
+    // Pool PUT data secret extra non-kanonis.
+    ["/api/proxy-pools/pool-secret-extra", "PUT", { isActive: false }, auth],
+    // Pool DELETE envelope koneksi ada (scan tak cermin).
+    ["/api/proxy-pools/pool-del", "DELETE", "", auth],
+    // Subroute statis + GET pool by id tetap Node.
+    ["/api/provider-nodes/validate", "PUT", { name: "x" }, auth],
+    ["/api/proxy-pools/vercel-deploy", "PUT", { name: "x" }, auth],
+    ["/api/proxy-pools/pool-put", "GET", "", auth],
+    // Id ter-encode slash diteruskan Node.
+    ["/api/provider-nodes/a%2Fb", "PUT", { name: "x" }, auth],
+  ];
+  for (const [p, method, body, headers] of fallbackCases13) {
+    const r = await rawReqBody(npIdMut.port, p, headers, method, body);
+    check(`nodes-pools-id fallback ${method} ${p}`, r.json?.fallback, true);
+  }
+  check("nodes-pools-id fallback tepat + DB utuh + nol notify",
+    [fallbackHits, nodeInvalidations.length,
+     nodeRowById("np-conn").name, !!nodeRowById("np%wild"),
+     poolRowById("pool-put").isActive, !!poolRowById("pool-del")],
+    [hitsNP13 + fallbackCases13.length, notifyBeforeFb13,
+     "Node Conn", true, 0, true]);
+  // Guard: CSRF sebelum auth, anon 401, traversal 404.
+  check("nodes-pools-id CSRF cross-site 403 sebelum auth",
+    (await rawReqBody(npIdMut.port, "/api/provider-nodes/np-put",
+      { "sec-fetch-site": "cross-site" }, "PUT", { name: "x" })).status, 403);
+  check("nodes-pools-id anon 401",
+    [(await rawReqBody(npIdMut.port, "/api/provider-nodes/np-put",
+      {}, "PUT", { name: "x" })).status,
+     (await rawReqBody(npIdMut.port, "/api/proxy-pools/pool-put",
+      {}, "DELETE", "")).status],
+    [401, 401]);
+  const hitsBeforeTrav13 = fallbackHits;
+  const trav13 = await rawReqBody(npIdMut.port,
+    "/api/provider-nodes/..%5csettings", auth, "PUT", { name: "x" });
+  check("nodes-pools-id traversal backslash 404 tanpa fallback",
+    [trav13.status, fallbackHits], [404, hitsBeforeTrav13]);
+  // DELETE node + pool dengan koneksi bersih terkontrol:
+  // snapshot semua koneksi, kosongkan, seed plaintext,
+  // pulihkan sesudahnya (batch lain bergantung pd-*).
+  const connSnapshot13 = db.prepare(
+    "SELECT * FROM providerConnections").all();
+  db.exec("DELETE FROM providerConnections");
+  seedConn12("np-del-1", "np-del", "apikey", "Del 1", null, 1, 1,
+    { providerSpecificData: { proxyPoolId: "pool-bound" } });
+  seedConn12("np-del-2", "np-del", "apikey", "Del 2", null, 2, 1, {});
+  seedConn12("np-bound-1", "anthropic", "apikey", "Bound 1", null, 1, 1,
+    { providerSpecificData: { proxyPoolId: "pool-bound" } });
+  db.exec(`INSERT INTO kv VALUES
+    ('customModels','np-del|m1|chat','{}'),
+    ('customModels','lain|m1|chat','{}'),
+    ('modelAliases','np-del|m1','{}')`);
+  const notifyBeforeDel13 = nodeInvalidations.length;
+  const nodeDel = await rawReqBody(npIdMut.port, "/api/provider-nodes/np-del",
+    auth, "DELETE", "");
+  check("nodes-id DELETE sukses koneksi+kv LIKE terhapus lain utuh",
+    [nodeDel.status, nodeDel.json, !!nodeRowById("np-del"),
+     db.prepare("SELECT COUNT(*) AS n FROM providerConnections WHERE provider = 'np-del'").get().n,
+     kvRow("customModels", "np-del|m1|chat"),
+     !!kvRow("customModels", "lain|m1|chat"),
+     !!kvRow("modelAliases", "np-del|m1")],
+    [200, { success: true }, false, 0, undefined, true, true]);
+  check("nodes-id invalidasi deleted payload persis",
+    [nodeInvalidations.length,
+     Object.keys(nodeInvalidations.at(-1)?.payload || {}),
+     nodeInvalidations.at(-1)?.payload?.type,
+     nodeInvalidations.at(-1)?.payload?.id,
+     nodeInvalidations.at(-1)?.payload?.name],
+    [notifyBeforeDel13 + 1, ["v", "eventId", "type", "id", "name"],
+     "provider_node.deleted", "np-del", "Node Hapus"]);
+  check("nodes-id DELETE ulang 404 nol notify",
+    [(await rawReqBody(npIdMut.port, "/api/provider-nodes/np-del",
+      auth, "DELETE", "")).status, nodeInvalidations.length],
+    [404, notifyBeforeDel13 + 1]);
+  // Pool terikat plaintext: 409 hitungan persis (satu
+  // koneksi np-bound-1; np-del-1 ikut terhapus node).
+  const poolBound = await rawReqBody(npIdMut.port, "/api/proxy-pools/pool-bound",
+    auth, "DELETE", "");
+  check("pools-id DELETE terikat 409 hitungan persis + utuh",
+    [poolBound.status, poolBound.json, !!poolRowById("pool-bound")],
+    [409, { error: "Proxy pool is currently in use", boundConnectionCount: 1 },
+     true]);
+  const poolDel = await rawReqBody(npIdMut.port, "/api/proxy-pools/pool-del",
+    auth, "DELETE", "");
+  check("pools-id DELETE bebas 200 + ulang 404 nol notify",
+    [poolDel.status, poolDel.json, !!poolRowById("pool-del"),
+     (await rawReqBody(npIdMut.port, "/api/proxy-pools/pool-del",
+       auth, "DELETE", "")).status,
+     nodeInvalidations.length],
+    [200, { success: true }, false, 404, notifyBeforeDel13 + 1]);
+  // Scan tak cermin: escape \\u + data rusak = fallback.
+  seedConn12("np-esc", "anthropic", "apikey", "Esc", null, 1, 1,
+    '{"providerSpecificData":{"proxyPoolId":"pool\\u002dbound"}}');
+  check("pools-id DELETE escape unicode fallback + utuh",
+    [(await rawReqBody(npIdMut.port, "/api/proxy-pools/pool-bound",
+      auth, "DELETE", "")).json?.fallback, !!poolRowById("pool-bound")],
+    [true, true]);
+  db.prepare("DELETE FROM providerConnections WHERE id = 'np-esc'").run();
+  seedConn12("np-rusak", "anthropic", "apikey", "Rusak", null, 1, 1, "{rusak");
+  check("pools-id DELETE data koneksi rusak fallback + utuh",
+    [(await rawReqBody(npIdMut.port, "/api/proxy-pools/pool-bound",
+      auth, "DELETE", "")).json?.fallback, !!poolRowById("pool-bound")],
+    [true, true]);
+  db.exec("DELETE FROM providerConnections");
+  const insConn13 = db.prepare(
+    "INSERT INTO providerConnections VALUES (?,?,?,?,?,?,?,?,?,?)");
+  for (const row of connSnapshot13) insConn13.run(...Object.values(row));
+  // Trigger tabel target: fallback PUT node+pool.
+  db.exec("CREATE TRIGGER np_trg AFTER UPDATE ON providerNodes BEGIN SELECT 1; END");
+  db.exec("CREATE TRIGGER pp_trg AFTER UPDATE ON proxyPools BEGIN SELECT 1; END");
+  check("nodes-pools-id trigger fallback PUT + utuh",
+    [(await rawReqBody(npIdMut.port, "/api/provider-nodes/np-put", auth,
+      "PUT", { name: "X", prefix: "x", apiType: "chat",
+        baseUrl: "https://x.example/v1" })).json?.fallback,
+     (await rawReqBody(npIdMut.port, "/api/proxy-pools/pool-put", auth,
+      "PUT", { isActive: true })).json?.fallback,
+     nodeRowById("np-put").name, poolRowById("pool-put").isActive],
+    [true, true, "Node NP Baru", 0]);
+  db.exec("DROP TRIGGER np_trg");
+  db.exec("DROP TRIGGER pp_trg");
+  // Konkurensi: PUT node berlawanan dua 200; PUT+DELETE
+  // node tanpa 500 baris hilang.
+  const raceNodePut = await Promise.all([
+    rawReqBody(npIdMut.port, "/api/provider-nodes/np-put", auth, "PUT",
+      { name: "Race A", prefix: "ra", apiType: "chat", baseUrl: "https://a.example/v1" }),
+    rawReqBody(npIdMut.port, "/api/provider-nodes/np-put", auth, "PUT",
+      { name: "Race B", prefix: "rb", apiType: "responses", baseUrl: "https://b.example/v1" }),
+  ]);
+  check("nodes-id balapan PUT dua 200",
+    raceNodePut.map((r) => r.status), [200, 200]);
+  const raceNodePutDel = await Promise.all([
+    rawReqBody(npIdMut.port, "/api/provider-nodes/np-race", auth, "PUT",
+      { name: "Race", prefix: "rr", apiType: "chat", baseUrl: "https://r.example/v1" }),
+    rawReqBody(npIdMut.port, "/api/provider-nodes/np-race", auth, "DELETE", ""),
+  ]);
+  check("nodes-id balapan PUT+DELETE tanpa 500 baris hilang",
+    [raceNodePutDel.every((r) => [200, 404].includes(r.status)),
+     !!nodeRowById("np-race")],
+    [true, false]);
+  const racePoolPut = await Promise.all([
+    rawReqBody(npIdMut.port, "/api/proxy-pools/pool-put", auth, "PUT",
+      { isActive: true }),
+    rawReqBody(npIdMut.port, "/api/proxy-pools/pool-put", auth, "PUT",
+      { isActive: false }),
+  ]);
+  check("pools-id balapan PUT dua 200",
+    racePoolPut.map((r) => r.status), [200, 200]);
+} finally { npIdMut.child.kill(); }
+
 // Flag tulis mati (YUR_API_RUST saja): mutasi fallback Node utuh.
 const mutOff = await startSidecar({
   YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
@@ -4512,6 +4890,15 @@ try {
     [[provIdOffPut.json?.fallback, provIdOffDel.json?.fallback],
      !!connRowById("pd-put")],
     [[true, true], true]);
+  const npIdOffPut = await rawReqBody(mutOff.port, "/api/provider-nodes/np-put",
+    auth, "PUT", { name: "mati", prefix: "m", apiType: "chat",
+      baseUrl: "https://m.example/v1" });
+  const poolIdOffDel = await rawReqBody(mutOff.port, "/api/proxy-pools/pool-put",
+    auth, "DELETE", "");
+  check("nodes-pools-id flag tulis mati PUT/DELETE fallback + DB utuh",
+    [[npIdOffPut.json?.fallback, poolIdOffDel.json?.fallback],
+     !!nodeRowById("np-put"), !!poolRowById("pool-put")],
+    [[true, true], true, true]);
 } finally { mutOff.child.kill(); }
 
 // Mode publik + flag tulis: x-yur-public 404, CSRF tetap duluan.
@@ -4580,6 +4967,13 @@ try {
     "DELETE", "");
   check("providers-id mode publik 404 + CSRF duluan 403",
     [provIdPub.status, provIdPubCsrf.status], [404, 403]);
+  const npIdPub = await rawReqBody(mutPub.port, "/api/provider-nodes/np-put",
+    { "x-yur-public": "1", ...auth }, "PUT", { name: "publik" });
+  const poolIdPubCsrf = await rawReqBody(mutPub.port, "/api/proxy-pools/pool-put",
+    { "x-yur-public": "1", "sec-fetch-site": "cross-site", ...auth },
+    "DELETE", "");
+  check("nodes-pools-id mode publik 404 + CSRF duluan 403",
+    [npIdPub.status, poolIdPubCsrf.status], [404, 403]);
 } finally { mutPub.child.kill(); }
 
 // Token invalidasi absen: mutasi fallback Node sebelum tulis,
@@ -4636,6 +5030,18 @@ try {
     [[provIdNoTokenPut.json?.fallback, provIdNoTokenDel.json?.fallback],
      !!connRowById("pd-put"), connectionInvalidations.length],
     [[true, true], true, notifyNoTokenP]);
+  const notifyNoTokenNP = nodeInvalidations.length;
+  const npIdNoTokenPut = await rawReqBody(mutNoToken.port,
+    "/api/provider-nodes/np-put", auth, "PUT",
+    { name: "tanpa-token", prefix: "t", apiType: "chat",
+      baseUrl: "https://t.example/v1" });
+  const poolIdNoTokenDel = await rawReqBody(mutNoToken.port,
+    "/api/proxy-pools/pool-put", auth, "DELETE", "");
+  check("nodes-pools-id token absen PUT/DELETE fallback + DB utuh + nol notify",
+    [[npIdNoTokenPut.json?.fallback, poolIdNoTokenDel.json?.fallback],
+     !!nodeRowById("np-put"), !!poolRowById("pool-put"),
+     nodeInvalidations.length],
+    [[true, true], true, true, notifyNoTokenNP]);
 } finally { mutNoToken.child.kill(); }
 
 // Notify gagal (Node 500): mutasi sudah commit, respons tetap
@@ -4714,6 +5120,22 @@ try {
     [provIdNotifyFail.status, !!connRowById("pd-none"),
      connectionInvalidations.length],
     [200, false, notifyBeforeFailPD + 1]);
+  const notifyBeforeFailNP13 = nodeInvalidations.length;
+  invalidateFail = true;
+  const nodeIdNotifyFail = await rawReqBody(mutNotifyFail.port,
+    "/api/provider-nodes/np-put", auth, "PUT",
+    { name: "Node Notify Gagal 13", prefix: "nf13", apiType: "chat",
+      baseUrl: "https://nf.example/v1" });
+  invalidateFail = false;
+  check("nodes-id notify gagal PUT tetap 200 + DB berubah + satu percobaan",
+    [nodeIdNotifyFail.status, nodeRowById("np-put").name,
+     nodeInvalidations.length],
+    [200, "Node Notify Gagal 13", notifyBeforeFailNP13 + 1]);
+  const poolIdNotifyFail = await rawReqBody(mutNotifyFail.port,
+    "/api/proxy-pools/pool-put", auth, "PUT", { isActive: true });
+  check("pools-id PUT 200 tanpa notify",
+    [poolIdNotifyFail.status, nodeInvalidations.length],
+    [200, notifyBeforeFailNP13 + 1]);
 } finally { mutNotifyFail.child.kill(); }
 
 mock.close();

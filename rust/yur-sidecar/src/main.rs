@@ -165,6 +165,11 @@ async fn main() {
         .route("/api/combos/{id}", any(combo_id_route))
         .route("/api/provider-nodes", any(api_route))
         .route("/api/proxy-pools", any(api_route))
+        // Batch API #13: PUT/DELETE provider-nodes/:id +
+        // proxy-pools/:id subset aman (flag tulis); GET
+        // pool by id, subroute statis, method lain Node.
+        .route("/api/provider-nodes/{id}", any(node_id_route))
+        .route("/api/proxy-pools/{id}", any(pool_id_route))
         // Batch API #3+#4: providers (dekripsi connCrypto read-only
         // + katalog registry ?catalog=1).
         .route("/api/providers", any(api_route))
@@ -301,14 +306,20 @@ fn is_api_batch_path(decoded: &str) -> bool {
         || is_combo_id_path(&lower)
         || is_key_id_path(&lower)
         || is_provider_id_path(&lower)
+        || is_node_id_path(&lower)
+        || is_pool_id_path(&lower)
         || is_combo_id_path(trimmed)
         || is_key_id_path(trimmed)
         || is_provider_id_path(trimmed)
+        || is_node_id_path(trimmed)
+        || is_pool_id_path(trimmed)
         // Subpath di bawah route :id (segmen tambahan):
         // Next yang memutuskan 404/handler, bukan sidecar.
         || lower.starts_with("/api/combos/")
         || lower.starts_with("/api/keys/")
         || lower.starts_with("/api/providers/")
+        || lower.starts_with("/api/provider-nodes/")
+        || lower.starts_with("/api/proxy-pools/")
 }
 
 /// /api/keys/<satu segmen> (PUT/DELETE batch #11 +
@@ -324,6 +335,22 @@ fn is_key_id_path(lower: &str) -> bool {
 fn is_provider_id_path(lower: &str) -> bool {
     lower
         .strip_prefix("/api/providers/")
+        .is_some_and(|seg| !seg.is_empty() && !seg.contains('/') && seg != "." && seg != "..")
+}
+
+/// /api/provider-nodes/<satu segmen> (PUT/DELETE batch
+/// #13 + fallback subroute statis ke Node).
+fn is_node_id_path(lower: &str) -> bool {
+    lower
+        .strip_prefix("/api/provider-nodes/")
+        .is_some_and(|seg| !seg.is_empty() && !seg.contains('/') && seg != "." && seg != "..")
+}
+
+/// /api/proxy-pools/<satu segmen> (PUT/DELETE batch #13
+/// + fallback GET by id/subroute statis ke Node).
+fn is_pool_id_path(lower: &str) -> bool {
+    lower
+        .strip_prefix("/api/proxy-pools/")
         .is_some_and(|seg| !seg.is_empty() && !seg.contains('/') && seg != "." && seg != "..")
 }
 
@@ -2241,6 +2268,213 @@ async fn providers_id_mutation(
     finish_mutation(state, peer, parts, bytes, outcome).await
 }
 
+/// Batch API Rust #13: PUT/DELETE /api/provider-nodes/:id
+/// dan /api/proxy-pools/:id subset aman di belakang
+/// YUR_API_RUST_WRITE=1
+/// (docs/rust-nodes-pools-put-delete-spec.md). Urutan
+/// guard sama persis batch sebelumnya. Node PUT hanya
+/// nol koneksi (PSD re-enkripsi tetap Node) + audit
+/// updated/deleted via invalidasi; pool tanpa audit JS
+/// berarti nol notify, DELETE terikat 409 dari scan SQL tanpa
+/// dekripsi. Bentuk/baris non-kanonis fallback Node.
+#[derive(Clone)]
+enum NodePoolIdKind {
+    NodePut(String),
+    NodeDelete(String),
+    PoolPut(String),
+    PoolDelete(String),
+}
+
+impl NodePoolIdKind {
+    fn id(&self) -> &str {
+        match self {
+            NodePoolIdKind::NodePut(id)
+            | NodePoolIdKind::NodeDelete(id)
+            | NodePoolIdKind::PoolPut(id)
+            | NodePoolIdKind::PoolDelete(id) => id,
+        }
+    }
+    fn fail_message(&self) -> &'static str {
+        match self {
+            NodePoolIdKind::NodePut(_) => "Failed to update provider node",
+            NodePoolIdKind::NodeDelete(_) => "Failed to delete provider node",
+            NodePoolIdKind::PoolPut(_) => "Failed to update proxy pool",
+            NodePoolIdKind::PoolDelete(_) => "Failed to delete proxy pool",
+        }
+    }
+}
+
+async fn nodes_pools_id_mutation(
+    state: AppState,
+    peer: SocketAddr,
+    req: Request,
+    kind: NodePoolIdKind,
+) -> Response {
+    if !state.api_rust
+        || !state.api_rust_write
+        || state.invalidate_token.is_none()
+        || !upstream_is_loopback_http(&state.upstream)
+    {
+        return proxy(State(state), ConnectInfo(peer), req).await;
+    }
+    let headers = req.headers().clone();
+    if [
+        "sec-fetch-site",
+        "origin",
+        "host",
+        "cookie",
+        "x-9r-cli-token",
+    ]
+    .iter()
+    .any(|name| headers.get(*name).is_some_and(|v| v.to_str().is_err()))
+    {
+        return proxy(State(state), ConnectInfo(peer), req).await;
+    }
+    let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+    if let Some(msg) =
+        combos_mut::csrf_error(header("sec-fetch-site"), header("origin"), header("host"))
+    {
+        return batch2_deny(StatusCode::FORBIDDEN, msg);
+    }
+    if state.public_mode && header("x-yur-public") == Some("1") {
+        return batch2_deny(StatusCode::NOT_FOUND, "Not found");
+    }
+    let declared_len = header("content-length").and_then(|v| v.trim().parse::<u64>().ok());
+    if declared_len.is_some_and(|len| len > MUTATION_BODY_CAP as u64) {
+        return proxy(State(state), ConnectInfo(peer), req).await;
+    }
+    let local = is_local_request(peer, &headers);
+    let cookie = header("cookie").map(str::to_string);
+    let cli_token = header("x-9r-cli-token")
+        .filter(|v| !v.is_empty())
+        .map(str::to_string);
+    let (parts, body) = req.into_parts();
+    let bytes = match axum::body::to_bytes(body, MUTATION_BODY_CAP + 1).await {
+        Ok(bytes) if bytes.len() <= MUTATION_BODY_CAP => bytes,
+        _ => return batch2_deny(StatusCode::PAYLOAD_TOO_LARGE, "Payload too large"),
+    };
+    let db_path = state.db_path.clone();
+    let data_dir = state.data_dir.clone();
+    let headroom_url = state.headroom_url.clone();
+    let kind_for_task = kind.clone();
+    let bytes_for_task = bytes.clone();
+    let outcome = tokio::task::spawn_blocking(move || -> MutOutcome {
+        let Ok(db) = yur_db::YurDb::open_readonly(&db_path) else {
+            return MutOutcome::Fallback;
+        };
+        let Ok(raw) = db.settings_raw() else {
+            return MutOutcome::Fallback;
+        };
+        if !raw.is_object() {
+            return MutOutcome::Fallback;
+        }
+        let merged = api::merge_settings(&raw, &headroom_url);
+        match guard_allows(
+            &db,
+            &merged,
+            cli_token.as_deref(),
+            cookie.as_deref(),
+            local,
+            data_dir.as_deref(),
+        ) {
+            Guard::Allow => {}
+            Guard::Deny => return MutOutcome::Deny(StatusCode::UNAUTHORIZED, "Unauthorized"),
+            Guard::Fallback => return MutOutcome::Fallback,
+        }
+        drop(db);
+        // Bentuk body: node PUT parse mendahului 404 persis
+        // JS (rusak 500, bentuk asing fallback); pool PUT
+        // 404 mendahului parse, jadi bentuknya dibawa ke
+        // keputusan sesudah baris dibaca. DELETE abaikan
+        // body persis JS.
+        enum Body {
+            Node(nodes_pools_mut::NodeBody),
+            Pool(Option<nodes_pools_mut::PoolBody>, bool),
+            None,
+        }
+        let body = match &kind_for_task {
+            NodePoolIdKind::NodePut(_) => {
+                match nodes_pools_mut::node_put_body_shape(&bytes_for_task) {
+                    nodes_pools_mut::NodeShape::Fields(f) => Body::Node(f),
+                    nodes_pools_mut::NodeShape::Malformed => {
+                        return MutOutcome::Done(
+                            500,
+                            serde_json::json!({ "error": kind_for_task.fail_message() }),
+                            None,
+                            false,
+                        )
+                    }
+                    nodes_pools_mut::NodeShape::Fallback => return MutOutcome::Fallback,
+                }
+            }
+            NodePoolIdKind::PoolPut(_) => match nodes_pools_mut::pool_body_shape(&bytes_for_task) {
+                nodes_pools_mut::PoolShape::Fields(f) => Body::Pool(Some(f), false),
+                nodes_pools_mut::PoolShape::Malformed => Body::Pool(None, true),
+                nodes_pools_mut::PoolShape::Fallback => Body::Pool(None, false),
+            },
+            _ => Body::None,
+        };
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0);
+        let now = combos_mut::iso_from_ms(now_ms);
+        let Some(mut writer) = yur_db::nodes_pools_writer::NodesPoolsWriter::open(&db_path) else {
+            return MutOutcome::Fallback;
+        };
+        let id = kind_for_task.id().to_string();
+        let mut pending_invalidation = None;
+        let outcome = match (&kind_for_task, &body) {
+            (NodePoolIdKind::NodePut(_), Body::Node(fields)) => {
+                writer.mutate_node_put(&id, |row, conn_count| {
+                    let (decision, invalidation) =
+                        nodes_pools_mut::decide_node_put(fields, local, row, conn_count, &id, &now);
+                    pending_invalidation = invalidation;
+                    decision
+                })
+            }
+            (NodePoolIdKind::NodeDelete(_), _) => writer.mutate_node_delete(&id, |row| {
+                let (decision, invalidation) = nodes_pools_mut::decide_node_delete(row, &id);
+                pending_invalidation = invalidation;
+                decision
+            }),
+            (NodePoolIdKind::PoolPut(_), Body::Pool(fields, malformed)) => {
+                writer.mutate_pool_put(&id, |row| {
+                    nodes_pools_mut::decide_pool_put(
+                        fields.as_ref(),
+                        *malformed,
+                        local,
+                        row,
+                        &id,
+                        &now,
+                    )
+                })
+            }
+            (NodePoolIdKind::PoolDelete(_), _) => writer.mutate_pool_delete(&id, |row, scan| {
+                nodes_pools_mut::decide_pool_delete(row, scan, &id)
+            }),
+            _ => yur_db::nodes_pools_writer::NodesPoolsWriteOutcome::Fallback,
+        };
+        match outcome {
+            yur_db::nodes_pools_writer::NodesPoolsWriteOutcome::Done(status, body) => {
+                MutOutcome::Done(status, body, pending_invalidation.map(Notify::Node), false)
+            }
+            yur_db::nodes_pools_writer::NodesPoolsWriteOutcome::Fallback => MutOutcome::Fallback,
+            // Commit ambigu: tanpa notify, tanpa fallback
+            // (PUT retry idempoten; DELETE retry 404).
+            yur_db::nodes_pools_writer::NodesPoolsWriteOutcome::Ambiguous => MutOutcome::Done(
+                500,
+                serde_json::json!({ "error": kind_for_task.fail_message() }),
+                None,
+                false,
+            ),
+        }
+    })
+    .await
+    .unwrap_or(MutOutcome::Fallback);
+    finish_mutation(state, peer, parts, bytes, outcome).await
+}
+
 /// Batch API Rust #7: mutasi models alias/disabled kv
 /// murni di belakang YUR_API_RUST_WRITE=1
 /// (docs/rust-models-alias-disabled-spec.md). Urutan
@@ -2633,6 +2867,59 @@ async fn provider_id_route(
     }
 }
 
+/// /api/provider-nodes/:id — PUT/DELETE batch #13;
+/// subroute statis validate + method lain tetap Node.
+async fn node_id_route(
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    req: Request,
+) -> Response {
+    let path = req.uri().path().to_string();
+    let seg = path.strip_prefix("/api/provider-nodes/").unwrap_or("");
+    let id = percent_decode(seg);
+    let kind = match *req.method() {
+        axum::http::Method::PUT => Some(NodePoolIdKind::NodePut(id.clone())),
+        axum::http::Method::DELETE => Some(NodePoolIdKind::NodeDelete(id.clone())),
+        _ => None,
+    };
+    let static_subroute = id.eq_ignore_ascii_case("validate");
+    let id_mirrorable = !id.is_empty() && !id.contains(['/', '\\', '\u{fffd}']);
+    match kind {
+        Some(kind) if !static_subroute && id_mirrorable => {
+            nodes_pools_id_mutation(state, peer, req, kind).await
+        }
+        _ => proxy(State(state), ConnectInfo(peer), req).await,
+    }
+}
+
+/// /api/proxy-pools/:id — PUT/DELETE batch #13; GET by
+/// id, subroute statis deploy, method lain tetap Node.
+async fn pool_id_route(
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    req: Request,
+) -> Response {
+    let path = req.uri().path().to_string();
+    let seg = path.strip_prefix("/api/proxy-pools/").unwrap_or("");
+    let id = percent_decode(seg);
+    let kind = match *req.method() {
+        axum::http::Method::PUT => Some(NodePoolIdKind::PoolPut(id.clone())),
+        axum::http::Method::DELETE => Some(NodePoolIdKind::PoolDelete(id.clone())),
+        _ => None,
+    };
+    let static_subroute = matches!(
+        id.to_lowercase().as_str(),
+        "cloudflare-deploy" | "deno-deploy" | "netlify-deploy" | "vercel-deploy"
+    );
+    let id_mirrorable = !id.is_empty() && !id.contains(['/', '\\', '\u{fffd}']);
+    match kind {
+        Some(kind) if !static_subroute && id_mirrorable => {
+            nodes_pools_id_mutation(state, peer, req, kind).await
+        }
+        _ => proxy(State(state), ConnectInfo(peer), req).await,
+    }
+}
+
 /// Path tak dikenal: varian batch -> proxy Node; selain itu 404.
 async fn fallback_route(
     State(state): State<AppState>,
@@ -2815,6 +3102,13 @@ mod tests {
         assert!(is_proxy_path("/api/providers/abc/"));
         assert!(is_proxy_path("/api/providers/abc/models"));
         assert!(!is_proxy_path(r"/api/providers/..\settings"));
+        // Batch #13: /api/provider-nodes/:id + proxy-pools/:id sama.
+        assert!(is_proxy_path("/api/provider-nodes/abc"));
+        assert!(is_proxy_path("/API/PROVIDER-NODES/abc"));
+        assert!(is_proxy_path("/api/proxy-pools/abc/"));
+        assert!(is_proxy_path("/api/proxy-pools/abc/test"));
+        assert!(!is_proxy_path(r"/api/provider-nodes/..\settings"));
+        assert!(!is_proxy_path(r"/api/proxy-pools/..\settings"));
         assert!(!is_proxy_path(&percent_decode(
             "/api/providers/%2e%2e%5csettings"
         )));

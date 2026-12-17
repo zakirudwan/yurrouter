@@ -797,3 +797,47 @@ binary final, tes HP, aktivasi produksi
 (pale-tide/hermes-orkut tidak disentuh), push/CI.
 Sisa 218 route asli belum tersentuh. Kuota 15+15
 tidak terpenuhi (satu agent).
+
+## Batch API #13 (provider-nodes + proxy-pools PUT/DELETE), 18 Des 2026
+Spec docs/rust-nodes-pools-put-delete-spec.md, di atas
+batch #12 providers PUT/DELETE (7fd0e23a, golden
+879/879; 218 route asli sisa). Empat route mutasi
+tersisa nodes/pools: PUT/DELETE /api/provider-nodes/:id
++ PUT/DELETE /api/proxy-pools/:id subset aman di
+sidecar belakang YUR_API_RUST_WRITE=1, guard CSRF ->
+mode publik -> auth persis dashboardGuard, fallback
+replay body. Node PUT hanya baris kanonis tiga type
+(data persis {prefix,apiType?,baseUrl}) + NOL koneksi
+provider=id (ada koneksi = PSD re-enkripsi envelope
+tetap Node), lokal + URL ketat saja (SSRF/WHATWG JS),
+audit provider_node.updated fields terkunci via
+perluasan kanal invalidasi node v1. Node DELETE:
+koneksi provider + kv customModels LIKE '<id>|%'
+persis SQL JS + baris node satu transaksi, audit
+deleted {id,name}; id wildcard %/_ fallback (bug LIKE
+JS tidak ditiru). Pool PUT parsial persis
+normalizeProxyPoolUpdate atas baris kanonis (extra
+kanonis utuh, secret extra fallback), urutan merge
+JS, mask relay_secret; relay_secret=*** restore +
+proxyUrl non-lokal SSRF fallback; 404 mendahului
+parse body persis JS; tanpa audit = nol notify. Pool
+DELETE: 409 hitungan terikat dari scan json_extract
+SQL tanpa dekripsi/SELECT secret (proxyPoolId bukan
+field secret), envelope _yurEnc/escape \u/kunci ganda/
+data rusak koneksi = fallback Node. Subroute statis
+validate/deploy + GET pool by id tetap Node, traversal
+backslash ditolak, trigger (termasuk kapitalisasi
+tabel beda)/skema tak persis/id duplikat fallback.
+Golden lawan JS hidup 930/930 (879+51), sidecar unit
+79/79, yur-db 32+4, unit invalidasi JS 7/7, fmt+clippy
+-D warnings bersih. Belum: GET by id pool/providers/
+keys + PUT providers priority/name/apiKey/PSD/proxy +
+PUT keys access/grup/templat/aturan/kuota/reset,
+GET/PATCH/DELETE /api/pricing, models catalog-sync/
+test + GET/PUT /api/models, usage lain 9 route,
+key-templates, OAuth/auth mutasi, cli-tools/tunnel/
+headroom/pxpipe, executor/translator penuh, switch
+penulis DB, single binary final, tes HP, aktivasi
+produksi (pale-tide/hermes-orkut tidak disentuh),
+push/CI. Sisa 214 route asli belum tersentuh. Kuota
+15+15 tidak terpenuhi (satu agent).

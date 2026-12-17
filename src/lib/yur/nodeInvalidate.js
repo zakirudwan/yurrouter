@@ -1,14 +1,15 @@
-// Kanal invalidasi Rust→Node untuk create provider-nodes
-// (docs/rust-nodes-pools-mutation-spec.md). Logika murni +
+// Kanal invalidasi Rust→Node untuk mutasi provider-nodes
+// (create docs/rust-nodes-pools-mutation-spec.md; PUT/DELETE
+// docs/rust-nodes-pools-put-delete-spec.md). Logika murni +
 // injeksi dependensi di sini; route internal mengimpor
 // recordAuditEvent dengan specifier yang sama persis seperti
 // nodesRepo supaya ring buffer audit instance-nya sama.
 //
-// Satu-satunya efek samping create node di JS adalah audit
-// provider_node.created (tidak ada cache node: konsumen
-// membaca DB segar per request). Create proxy-pool tidak
-// punya efek samping in-memory sama sekali di JS, jadi
-// tidak ada event pool di kanal ini.
+// Satu-satunya efek samping mutasi node di JS adalah audit
+// provider_node.created/updated/deleted (tidak ada cache
+// node: konsumen membaca DB segar per request). Mutasi
+// proxy-pool tidak punya efek samping in-memory sama
+// sekali di JS, jadi tidak ada event pool di kanal ini.
 //
 // Token per-proses yang sama dengan kanal combos/settings
 // (YUR_INTERNAL_INVALIDATE_TOKEN dari launcher sidecar,
@@ -21,7 +22,15 @@ export const NODE_INVALIDATE_PATH = "/api/yur/internal/provider-node-invalidate"
 export const NODE_INVALIDATE_MAX_BODY_BYTES = 16384;
 
 const EVENT_ID_RE = /^[A-Za-z0-9-]{8,64}$/;
-const PAYLOAD_KEYS = ["v", "eventId", "type", "id", "name", "nodeType"];
+const PAYLOAD_KEYS = {
+  "provider_node.created": ["v", "eventId", "type", "id", "name", "nodeType"],
+  "provider_node.updated": ["v", "eventId", "type", "id", "fields"],
+  "provider_node.deleted": ["v", "eventId", "type", "id", "name"],
+};
+const UPDATED_FIELDS = [
+  ["name", "prefix", "baseUrl"],
+  ["name", "prefix", "baseUrl", "apiType"],
+];
 const NODE_TYPES = new Set([
   "openai-compatible",
   "anthropic-compatible",
@@ -36,15 +45,27 @@ export function validateNodeInvalidatePayload(body) {
   const bad = (error) => ({ ok: false, error });
   if (!body || typeof body !== "object" || Array.isArray(body)) return bad("payload bukan objek");
   if (body.v !== 1) return bad("versi payload tidak dikenal");
-  if (body.type !== "provider_node.created") return bad("type tidak dikenal");
+  if (!Object.hasOwn(PAYLOAD_KEYS, body.type)) return bad("type tidak dikenal");
+  const keys = PAYLOAD_KEYS[body.type];
   const actual = Object.keys(body);
-  if (actual.length !== PAYLOAD_KEYS.length || !PAYLOAD_KEYS.every((k) => Object.hasOwn(body, k))) {
+  if (actual.length !== keys.length || !keys.every((k) => Object.hasOwn(body, k))) {
     return bad("kunci payload tidak persis");
   }
   if (typeof body.eventId !== "string" || !EVENT_ID_RE.test(body.eventId)) return bad("eventId tidak valid");
   if (typeof body.id !== "string" || body.id.length < 1 || body.id.length > 400) return bad("id tidak valid");
-  if (typeof body.name !== "string" || body.name.length < 1 || body.name.length > 4000) return bad("name tidak valid");
-  if (!NODE_TYPES.has(body.nodeType)) return bad("nodeType tidak valid");
+  if (body.type === "provider_node.created") {
+    if (typeof body.name !== "string" || body.name.length < 1 || body.name.length > 4000) return bad("name tidak valid");
+    if (!NODE_TYPES.has(body.nodeType)) return bad("nodeType tidak valid");
+  } else if (body.type === "provider_node.updated") {
+    const fieldsOk = Array.isArray(body.fields) &&
+      UPDATED_FIELDS.some((want) =>
+        want.length === body.fields.length &&
+        want.every((f, i) => body.fields[i] === f));
+    if (!fieldsOk) return bad("fields tidak valid");
+  } else if (body.name !== null &&
+      (typeof body.name !== "string" || body.name.length > 4000)) {
+    return bad("name tidak valid");
+  }
   return { ok: true, event: body };
 }
 
@@ -58,17 +79,23 @@ export function __resetNodeInvalidateSeenForTest() {
 }
 
 /**
- * Terapkan satu event persis nodesRepo.createProviderNode:
- * audit provider_node.created detail {id, name, type}.
+ * Terapkan satu event persis nodesRepo: audit
+ * provider_node.created {id,name,type}, .updated
+ * {id,fields}, .deleted {id,name}.
  * deps: {recordAuditEvent}
  * @returns {{deduped:boolean}}
  */
 export function applyNodeInvalidate(event, deps) {
   if (seenSet.has(event.eventId)) return { deduped: true };
+  const detail = event.type === "provider_node.created"
+    ? { id: event.id, name: event.name, type: event.nodeType }
+    : event.type === "provider_node.updated"
+      ? { id: event.id, fields: event.fields }
+      : { id: event.id, name: event.name };
   deps.recordAuditEvent({
-    type: "provider_node.created",
+    type: event.type,
     actor: "dashboard",
-    detail: { id: event.id, name: event.name, type: event.nodeType },
+    detail,
   });
   seenSet.add(event.eventId);
   seenIds.push(event.eventId);
