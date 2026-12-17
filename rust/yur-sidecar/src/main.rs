@@ -21,6 +21,7 @@ mod models_mut;
 mod nodes_pools_mut;
 mod providers_mut;
 mod settings_mut;
+mod usage;
 
 use axum::{
     body::Body,
@@ -172,6 +173,11 @@ async fn main() {
         // (GET flag API, mutasi flag tulis, tanpa invalidasi).
         .route("/api/models/alias", any(api_route))
         .route("/api/models/disabled", any(api_route))
+        // Batch API #8: usage read-only aman (logs +
+        // request-logs identik, providers distinct).
+        .route("/api/usage/logs", any(api_route))
+        .route("/api/usage/request-logs", any(api_route))
+        .route("/api/usage/providers", any(api_route))
         // Tahap 6 langkah pertama: dashboard statis ter-embed.
         // /api/* tetap Node (belum di-port); sidecar tidak
         // menyajikan API apa pun dari sini.
@@ -261,6 +267,9 @@ const API_BATCH_PATHS: &[&str] = &[
     "/api/keys",
     "/api/models/alias",
     "/api/models/disabled",
+    "/api/usage/logs",
+    "/api/usage/request-logs",
+    "/api/usage/providers",
 ];
 
 /// Path batch persis, atau varian kapital/trailing-slash yang di
@@ -609,6 +618,9 @@ const API_BATCH2_PATHS: &[&str] = &[
     "/api/keys",
     "/api/models/alias",
     "/api/models/disabled",
+    "/api/usage/logs",
+    "/api/usage/request-logs",
+    "/api/usage/providers",
 ];
 
 /// isLoopbackHostname dashboardGuard (Host/Origin/socket).
@@ -919,6 +931,39 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
                         }
                     }
                     Err(_) => Batch2::Fallback,
+                }
+            }
+            "/api/usage/logs" | "/api/usage/request-logs" => {
+                // Batch #8: getRecentLogs(200) read-only; nama
+                // akun dari kolom id/name/email saja (secret
+                // tidak di-SELECT/didekripsi), tanggal lokal
+                // dari TZ Node yang diteruskan launcher.
+                let Some(zone) = usage::local_zone() else {
+                    return Batch2::Fallback;
+                };
+                match db.usage_log_rows() {
+                    Ok(Some(rows)) if rows.is_empty() => {
+                        Batch2::Allow(serde_json::json!([]), false)
+                    }
+                    Ok(Some(rows)) => match db.connection_names() {
+                        Ok(conns) => match usage::logs_response(&rows, &conns, zone) {
+                            Some(v) => Batch2::Allow(v, false),
+                            None => Batch2::Fallback,
+                        },
+                        Err(_) => Batch2::Fallback,
+                    },
+                    _ => Batch2::Fallback,
+                }
+            }
+            "/api/usage/providers" => {
+                match (db.distinct_usage_providers(), db.provider_node_names()) {
+                    (Ok(providers), Ok(nodes)) => {
+                        match usage::providers_response(&providers, &nodes) {
+                            Some(v) => Batch2::Allow(v, false),
+                            None => Batch2::Fallback,
+                        }
+                    }
+                    _ => Batch2::Fallback,
                 }
             }
             _ => Batch2::Fallback,

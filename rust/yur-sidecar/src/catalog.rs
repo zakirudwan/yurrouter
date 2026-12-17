@@ -253,6 +253,88 @@ pub fn raw_provider(id: &str) -> Option<Value> {
         .cloned()
 }
 
+/// Urutan kategori AI_PROVIDERS (providers.js): spread
+/// free, freeTier, oauth, apikey, webCookie.
+const AI_PROVIDER_CATEGORIES: &[&str] = &["free", "freeTier", "oauth", "apikey", "webCookie"];
+
+/// Kunci array-index JS kanonis (0..2^32-2): Object.values
+/// mengurutkannya menaik sebelum kunci string lain.
+fn array_index_key(key: &str) -> Option<u32> {
+    if key.is_empty() || (key.len() > 1 && key.starts_with('0')) {
+        return None;
+    }
+    if !key.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let n: u64 = key.parse().ok()?;
+    (n < 4_294_967_295).then_some(n as u32)
+}
+
+/// Lookup nama provider persis route usage/providers:
+/// `getProviderByAlias(id) || AI_PROVIDERS[id]`, lalu
+/// `.name` (display.name buildProviderEntry).
+/// Hasil: None = katalog rusak (fallback Node);
+/// Some(None) = tidak ada entri; Some(Some(None)) = entri
+/// ada tapi name falsy/bukan string (route memakai id);
+/// Some(Some(Some(name))) = nama tampilan.
+pub fn ai_provider_lookup(id: &str) -> Option<Option<Option<String>>> {
+    let entries = raw_entries()?;
+    // AI_PROVIDERS: per kategori Object.fromEntries(id ->
+    // entry), lalu spread berurutan kategori. Id duplikat:
+    // nilai belakangan menang, posisi kunci pertama tetap.
+    let mut ordered: Vec<(&str, &Value)> = Vec::new();
+    for category in AI_PROVIDER_CATEGORIES {
+        for entry in entries {
+            if entry.get("category").and_then(|v| v.as_str()) != Some(category) {
+                continue;
+            }
+            // Id bukan string / display.name truthy bukan
+            // string: semantik kunci objek + nama JS tidak
+            // dicerminkan -> katalog dianggap rusak (fallback).
+            let entry_id = entry.get("id").and_then(|v| v.as_str())?;
+            match entry.get("display").and_then(|d| d.get("name")) {
+                None | Some(Value::Null) | Some(Value::String(_)) => {}
+                Some(other) if !js_truthy(Some(other)) => {}
+                Some(_) => return None,
+            }
+            match ordered.iter_mut().find(|(k, _)| *k == entry_id) {
+                Some(slot) => slot.1 = entry,
+                None => ordered.push((entry_id, entry)),
+            }
+        }
+    }
+    // Object.values: kunci array-index menaik dulu, sisanya
+    // urutan sisip (sort stabil).
+    let mut values: Vec<(&str, &Value)> = ordered.clone();
+    values.sort_by_key(|(k, _)| match array_index_key(k) {
+        Some(n) => (0, n),
+        None => (1, 0),
+    });
+    let name_of = |entry: &Value| -> Option<String> {
+        entry
+            .get("display")
+            .and_then(|d| d.get("name"))
+            .and_then(|n| n.as_str())
+            .filter(|n| !n.is_empty())
+            .map(str::to_string)
+    };
+    // getProviderByAlias: alias = uiAlias || alias.
+    for (_, entry) in &values {
+        let alias = or_truthy(entry.get("uiAlias"), entry.get("alias"));
+        let alias_match = alias.as_ref().and_then(|a| a.as_str()) == Some(id);
+        let id_match = entry.get("id").and_then(|v| v.as_str()) == Some(id);
+        if alias_match || id_match {
+            return Some(Some(name_of(entry)));
+        }
+    }
+    // AI_PROVIDERS[id] langsung (hanya tercapai untuk kunci
+    // warisan Object.prototype, ditangani pemanggil).
+    match ordered.iter().find(|(k, _)| *k == id) {
+        Some((_, entry)) => Some(Some(name_of(entry))),
+        None => Some(None),
+    }
+}
+
 /// Katalog penuh ter-embed, dibangun sekali per proses.
 /// None (JSON mentah rusak) -> fallback Node.
 pub fn provider_catalog() -> Option<Value> {

@@ -574,3 +574,48 @@ executor/translator penuh, switch penulis DB,
 single binary final, tes HP, aktivasi produksi
 (pale-tide/hermes-orkut tidak disentuh), push/CI.
 Kuota 15+15 tidak terpenuhi (satu agent).
+
+## Batch API #8 (usage read-only aman), 18 Des 2026
+Spec docs/rust-usage-readonly-spec.md, di atas batch
+#7 models alias/disabled (9261a9d0, golden 603/603;
+228 route asli sisa). Tiga route usage paling aman:
+GET /api/usage/logs + /api/usage/request-logs
+(getRecentLogs(200) identik) + GET /api/usage/providers
+(DISTINCT provider + nama node/katalog) di sidecar
+belakang YUR_API_RUST=1, guard batch berauth sama,
+tanpa invalidasi (tanpa audit/cache Node, golden nol
+notify). Sengaja tetap Node: usage [connectionId]
+(jaringan+refresh menulis), stats/history/chart/stream
+(state in-memory pending/active/errorProvider),
+export (gate khusus+streaming), request-details
+(payload teredaksi). Kolom secret tidak di-SELECT:
+usageHistory tanpa apiKey/endpoint/cost/meta, nama
+akun dari id/name/email koneksi saja (data envelope
+tidak dibaca/didekripsi, master tidak disentuh —
+wire identik karena kolom menimpa dekripsi di
+rowToConn), providers id/name node saja. Tanggal log
+waktu lokal dicerminkan parser TZif v1-v3 + POSIX
+offset-tetap sendiri (tanpa crate tanggal); launcher
+meneruskan TZ Node hanya saat flag nyala (termasuk
+kosong=UTC); DST POSIX beraturan tanpa file zoneinfo,
+nama localtime, timestamp format bebas, provider
+non-ASCII, kunci warisan/__proto__ tanpa own, slice
+surrogate, tokens null/objek/surrogate, BLOB/integer
+raksasa, tabel hilang = fallback Node. Nama provider
+persis AI_PROVIDERS (urutan kategori free/freeTier/
+oauth/apikey/webCookie, alias uiAlias||alias,
+display.name) dari katalog ter-embed; golden
+membangun referensi dari REGISTRY JS hidup.
+Golden lawan JS hidup 648/648 (603+45: zona
+Jakarta/New_York DST/UTC0/WIB-7/kosong/tanpa-TZ,
+cap 200, apiKey tidak keluar, fallback persis),
+sidecar unit 57/57, yur-db 26+4, launcher vitest 9/9,
+fmt+clippy -D warnings bersih. Belum: usage lain 9
+route, models custom/availability/catalog-sync/test,
+key-templates, PUT/DELETE keys/providers/nodes/pools,
+OAuth/auth mutasi, cli-tools/tunnel/headroom/pxpipe,
+executor/translator penuh, switch penulis DB, single
+binary final, tes HP, aktivasi produksi
+(pale-tide/hermes-orkut tidak disentuh), push/CI.
+Sisa 225 route asli belum tersentuh. Kuota 15+15
+tidak terpenuhi (satu agent).

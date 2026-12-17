@@ -1,4 +1,4 @@
-// Golden differential batch API #1+#2+#3+#4+#5 + mutasi combos/settings/node-pool/keys/providers/models-alias-disabled: sidecar Rust hidup
+// Golden differential batch API #1+#2+#3+#4+#5 + mutasi combos/settings/node-pool/keys/providers/models-alias-disabled/usage-readonly: sidecar Rust hidup
 // lawan referensi JS route (health/version/require-login/auth-status +
 // settings/combos/provider-nodes/proxy-pools berauth + guard +
 // providers dekripsi connCrypto + katalog registry catalog=1 +
@@ -438,7 +438,7 @@ async function startSidecar(env) {
   for (const k of Object.keys(clean)) {
     if (k.startsWith("YUR_FEATURE_") || k.startsWith("NEXT_PUBLIC_YUR_FEATURE_") ||
         ["YUR_PUBLIC_MODE", "ENABLE_REQUEST_LOGS", "ENABLE_TRANSLATOR", "HEADROOM_URL",
-         "YUR_API_RUST", "YUR_API_RUST_WRITE", "DATA_DIR", "JWT_SECRET", "YUR_DB_PATH", "YUR_VERSION", "YUR_MASTER_SECRET", "YUR_INTERNAL_INVALIDATE_TOKEN", "MACHINE_ID_SALT"].includes(k)) {
+         "YUR_API_RUST", "YUR_API_RUST_WRITE", "DATA_DIR", "JWT_SECRET", "YUR_DB_PATH", "YUR_VERSION", "YUR_MASTER_SECRET", "YUR_INTERNAL_INVALIDATE_TOKEN", "MACHINE_ID_SALT", "TZ"].includes(k)) {
       delete clean[k];
     }
   }
@@ -2780,6 +2780,360 @@ try {
       { ...pubHeaders, "sec-fetch-site": "cross-site" }, "PUT",
       { model: "m", alias: "publik" })).status, 403);
 } finally { modelsPub.child.kill(); }
+
+// ===== Batch API #8: usage read-only aman =====
+// logs + request-logs (getRecentLogs(200)) + providers
+// (DISTINCT + nama node/katalog). Konstanta diekstrak source
+// JS hidup; referensi formatLogDate via Intl zona yang sama
+// dengan TZ sidecar, AI_PROVIDERS dari REGISTRY hidup.
+const usageLogsRouteSrc = fs.readFileSync(
+  path.join(repoRoot, "src/app/api/usage/logs/route.js"), "utf8");
+const usageReqLogsRouteSrc = fs.readFileSync(
+  path.join(repoRoot, "src/app/api/usage/request-logs/route.js"), "utf8");
+const usageProvidersRouteSrc = fs.readFileSync(
+  path.join(repoRoot, "src/app/api/usage/providers/route.js"), "utf8");
+const usageRepoSrc = fs.readFileSync(
+  path.join(repoRoot, "src/lib/db/repos/usageRepo.js"), "utf8");
+const reqDetailsRepoSrc = fs.readFileSync(
+  path.join(repoRoot, "src/lib/db/repos/requestDetailsRepo.js"), "utf8");
+const providersConstSrc = fs.readFileSync(
+  path.join(repoRoot, "src/shared/constants/providers.js"), "utf8");
+check("usage konstanta source JS (route/query/kategori)",
+  [usageLogsRouteSrc.includes("getRecentLogs(200)"),
+   usageReqLogsRouteSrc.includes("getRecentLogs(200)"),
+   usageProvidersRouteSrc.includes("getDistinctProviders()"),
+   usageProvidersRouteSrc.includes("getProviderByAlias(providerId) || AI_PROVIDERS[providerId]"),
+   usageRepoSrc.includes("ORDER BY id DESC LIMIT ?"),
+   usageRepoSrc.includes("connMap[c.id] = c.name || c.email"),
+   reqDetailsRepoSrc.includes(
+     "SELECT DISTINCT provider FROM requestDetails WHERE provider IS NOT NULL ORDER BY provider ASC"),
+   providersConstSrc.includes(
+     "{ ...FREE_PROVIDERS, ...FREE_TIER_PROVIDERS, ...OAUTH_PROVIDERS, ...APIKEY_PROVIDERS, ...WEB_COOKIE_PROVIDERS }"),
+   providersConstSrc.includes("alias: r.uiAlias || r.alias")],
+  [true, true, true, true, true, true, true, true, true]);
+db.exec(`
+CREATE TABLE usageHistory (id INTEGER PRIMARY KEY AUTOINCREMENT,
+  timestamp TEXT, provider TEXT, model TEXT, connectionId TEXT,
+  apiKey TEXT, endpoint TEXT, promptTokens INTEGER DEFAULT 0,
+  completionTokens INTEGER DEFAULT 0, cost REAL DEFAULT 0,
+  status TEXT, tokens TEXT, meta TEXT);
+CREATE TABLE requestDetails (id TEXT PRIMARY KEY, timestamp TEXT NOT NULL,
+  provider TEXT, model TEXT, connectionId TEXT, status TEXT,
+  data TEXT NOT NULL);`);
+function refLogDate(epochMs, timeZone) {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-GB", {
+    timeZone, year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", second: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(new Date(epochMs)).map((p) => [p.type, p.value]));
+  return `${parts.day}-${parts.month}-${parts.year} ${parts.hour}:${parts.minute}:${parts.second}`;
+}
+function refRecentLogs(timeZone) {
+  const rows = db.prepare(
+    `SELECT timestamp, provider, model, connectionId, promptTokens,
+     completionTokens, status, tokens FROM usageHistory
+     ORDER BY id DESC LIMIT 200`).all();
+  if (!rows.length) return [];
+  const connMap = {};
+  for (const c of db.prepare(
+    "SELECT id, name, email FROM providerConnections").all()) {
+    connMap[c.id] = c.name || c.email || "";
+  }
+  const parseJson = (str, fb) => {
+    if (str == null) return fb;
+    if (typeof str !== "string") return str;
+    try { return JSON.parse(str); } catch { return fb; }
+  };
+  return rows.map((r) => {
+    const ts = refLogDate(new Date(r.timestamp).getTime(), timeZone);
+    const p = r.provider?.toUpperCase() || "-";
+    const m = r.model || "-";
+    const account = connMap[r.connectionId] ||
+      (r.connectionId ? r.connectionId.slice(0, 8) : "-");
+    const tk = r.tokens ? parseJson(r.tokens, {}) : {};
+    const sent = r.promptTokens ?? tk.prompt_tokens ?? "-";
+    const received = r.completionTokens ?? tk.completion_tokens ?? "-";
+    return `${ts} | ${m} | ${p} | ${account} | ${sent} | ${received} | ${r.status || "-"}`;
+  });
+}
+const { default: REGISTRY_USAGE } = await import(
+  new URL("../../../open-sse/providers/registry/index.js", import.meta.url));
+function refUsageProviders() {
+  const byCategory = (cat) => Object.fromEntries(
+    REGISTRY_USAGE.filter((r) => r.category === cat)
+      .map((r) => [r.id, {
+        id: r.id, alias: r.uiAlias || r.alias, name: r.display?.name,
+      }]));
+  const AI_PROVIDERS = { ...byCategory("free"), ...byCategory("freeTier"),
+    ...byCategory("oauth"), ...byCategory("apikey"),
+    ...byCategory("webCookie") };
+  const getProviderByAlias = (alias) => {
+    for (const provider of Object.values(AI_PROVIDERS)) {
+      if (provider.alias === alias || provider.id === alias) return provider;
+    }
+    return null;
+  };
+  const providerIds = db.prepare(
+    `SELECT DISTINCT provider FROM requestDetails
+     WHERE provider IS NOT NULL ORDER BY provider ASC`)
+    .all().map((r) => r.provider);
+  const nodeMap = {};
+  for (const node of db.prepare("SELECT id, name FROM providerNodes").all()) {
+    nodeMap[node.id] = node.name;
+  }
+  return { providers: providerIds.map((providerId) => {
+    let name = providerId;
+    if (nodeMap[providerId]) {
+      name = nodeMap[providerId];
+    } else {
+      const providerConfig = getProviderByAlias(providerId) ||
+        AI_PROVIDERS[providerId];
+      if (providerConfig?.name) name = providerConfig.name;
+    }
+    return { id: providerId, name };
+  }) };
+}
+setSettings({ password: "$2a$hash" });
+const TU = "2026-12-17T01:00:00.000Z";
+const usageJakarta = await startSidecar({
+  YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+  TZ: "Asia/Jakarta",
+});
+try {
+  const hitsU = fallbackHits;
+  const notifyU = notifyTotals();
+  check("usage logs kosong + providers kosong",
+    [(await rawReq(usageJakarta.port, "/api/usage/logs", auth)).json,
+     (await rawReq(usageJakarta.port, "/api/usage/request-logs", auth)).json,
+     (await rawReq(usageJakarta.port, "/api/usage/providers", auth)).json],
+    [[], [], { providers: [] }]);
+  const insConnLog = db.prepare(
+    `INSERT INTO providerConnections (id, provider, authType, name, email,
+     priority, isActive, data, createdAt, updatedAt)
+     VALUES (?, 'openai', 'apikey', ?, ?, 50, 1, '{}', ?, ?)`);
+  insConnLog.run("conn-log-a", "Akun Log A", null, TU, TU);
+  insConnLog.run("conn-log-b", null, "b@example.com", TU, TU);
+  insConnLog.run("conn-empty", "", "", TU, TU);
+  insConnLog.run("null", "NullConn", null, TU, TU);
+  insConnLog.run("toString", "Punya Sendiri", null, TU, TU);
+  const insLog = db.prepare(
+    `INSERT INTO usageHistory (timestamp, provider, model, connectionId,
+     apiKey, endpoint, promptTokens, completionTokens, cost, status, tokens)
+     VALUES (?, ?, ?, ?, ?, '/v1/chat', ?, ?, 0, ?, ?)`);
+  insLog.run("2026-12-17T01:02:03.000Z", "openai", "gpt-x", "conn-log-a",
+    "sk-usage-secret-marker", 10, null, "ok", '{"completion_tokens": 5}');
+  insLog.run("2026-12-17", null, "", null, null, null, 0, null,
+    '{"prompt_tokens": "7"}');
+  insLog.run("2026-12-17T08:02:03+07:00", "anthropic", "claude|pipe\nbaris",
+    "unknown-123456", null, 1.5, 1e21, "error", "bukan-json");
+  insLog.run("2026-12-17T01:02:03.123Z", "cx", "codex-model", "",
+    null, "banyak", null, "ok", "[1,2]");
+  insLog.run("2026-07-01T01:02:03.000Z", "openai", "musim-panas",
+    "toString", null, null, null, "ok",
+    '{"prompt_tokens": true, "completion_tokens": false}');
+  insLog.run("2026-01-01T01:02:03.000Z", "", "musim-dingin", "conn-log-b",
+    null, 0, -0.0, "", "");
+  insLog.run(null, "openai", "m-null-ts", "conn-empty",
+    null, 3, 4, "ok", null);
+  const logsRes = await rawReq(usageJakarta.port, "/api/usage/logs", auth);
+  check("usage logs status+vary", [logsRes.status, logsRes.headers.vary],
+    [200, "Origin"]);
+  check("usage logs persis referensi JS hidup Asia/Jakarta",
+    logsRes.json, refRecentLogs("Asia/Jakarta"));
+  check("usage request-logs identik logs",
+    (await rawReq(usageJakarta.port, "/api/usage/request-logs", auth)).json,
+    logsRes.json);
+  check("usage logs query diabaikan + CLI token",
+    [(await rawReq(usageJakarta.port, "/api/usage/logs?x=1", auth)).json,
+     (await rawReq(usageJakarta.port, "/api/usage/logs",
+       { "x-9r-cli-token": CLI_TOKEN })).status],
+    [logsRes.json, 200]);
+  check("usage logs apiKey tidak keluar",
+    JSON.stringify(logsRes.json).includes("sk-usage-secret-marker"), false);
+  check("usage logs anon 401",
+    [(await rawReq(usageJakarta.port, "/api/usage/logs", {})).status,
+     (await rawReq(usageJakarta.port, "/api/usage/providers", {})).status],
+    [401, 401]);
+  const insDetail = db.prepare(
+    `INSERT INTO requestDetails (id, timestamp, provider, model,
+     connectionId, status, data) VALUES (?, ?, ?, 'm', NULL, 'ok', '{}')`);
+  for (const [i, provider] of
+    ["openai", "cx", "anthropic", "tidak-ada", "",
+     "openai-compatible-n1", "openai", null].entries()) {
+    insDetail.run(`rd-${i}`, TU, provider);
+  }
+  const usageProv = await rawReq(
+    usageJakarta.port, "/api/usage/providers?x=1", auth);
+  check("usage providers persis referensi REGISTRY hidup",
+    [usageProv.status, usageProv.json], [200, refUsageProviders()]);
+  check("usage jalur Rust tanpa fallback + nol notify",
+    [fallbackHits, notifyTotals()], [hitsU, notifyU]);
+  // >200 baris: tepat 200 teratas id DESC.
+  const insFiller = db.prepare(
+    `INSERT INTO usageHistory (timestamp, provider, model, connectionId,
+     promptTokens, completionTokens, status, tokens)
+     VALUES ('2026-12-17T00:00:00.000Z', 'openai', ?, NULL, 1, 1, 'ok', NULL)`);
+  for (let i = 0; i < 205; i++) insFiller.run(`filler-${i}`);
+  const capped = await rawReq(usageJakarta.port, "/api/usage/logs", auth);
+  check("usage logs cap 200 teratas persis referensi",
+    [capped.json.length, capped.json],
+    [200, refRecentLogs("Asia/Jakarta")]);
+  db.prepare("DELETE FROM usageHistory WHERE model LIKE 'filler-%'").run();
+  // Bentuk di luar subset: fallback Node satu per satu.
+  const fallbackLogRows = [
+    ["provider non-ascii", ["2026-12-17T01:02:03Z", "straße", "m", null, null, 1, 1, "ok", null]],
+    ["timestamp bebas", ["17/12/2026", "openai", "m", null, null, 1, 1, "ok", null]],
+    ["timestamp tanpa zona", ["2026-12-17T01:02:03", "openai", "m", null, null, 1, 1, "ok", null]],
+    ["timestamp mustahil", ["2026-02-31T01:02:03Z", "openai", "m", null, null, 1, 1, "ok", null]],
+    ["tokens null", ["2026-12-17T01:02:03Z", "openai", "m", null, null, null, 1, "ok", "null"]],
+    ["tokens objek bersarang", ["2026-12-17T01:02:03Z", "openai", "m", null, null, null, 1, "ok", '{"prompt_tokens":{"x":1}}']],
+    ["connection __proto__", ["2026-12-17T01:02:03Z", "openai", "m", "__proto__", null, 1, 1, "ok", null]],
+    ["connection warisan", ["2026-12-17T01:02:03Z", "openai", "m", "constructor", null, 1, 1, "ok", null]],
+    ["tokens surrogate", ["2026-12-17T01:02:03Z", "openai", "m", null, null, null, 1, "ok", '{"prompt_tokens":"\\ud800"}']],
+    ["connection slice surrogate", ["2026-12-17T01:02:03Z", "openai", "m", "abcdefg\u{1F600}", null, 1, 1, "ok", null]],
+  ];
+  for (const [label, args] of fallbackLogRows) {
+    insLog.run(...args);
+    check(`usage logs fallback ${label}`,
+      (await rawReq(usageJakarta.port, "/api/usage/logs", auth)).json?.fallback,
+      true);
+    db.prepare("DELETE FROM usageHistory WHERE id = (SELECT MAX(id) FROM usageHistory)").run();
+  }
+  for (const [label, sql] of [
+    ["model blob", `INSERT INTO usageHistory (timestamp, provider, model, promptTokens, completionTokens, status)
+       VALUES ('2026-12-17T01:02:03Z', 'openai', x'00ff', 1, 1, 'ok')`],
+    ["prompt blob", `INSERT INTO usageHistory (timestamp, provider, model, promptTokens, completionTokens, status)
+       VALUES ('2026-12-17T01:02:03Z', 'openai', 'm', x'00ff', 1, 'ok')`],
+    ["prompt integer raksasa", `INSERT INTO usageHistory (timestamp, provider, model, promptTokens, completionTokens, status)
+       VALUES ('2026-12-17T01:02:03Z', 'openai', 'm', 9007199254740993, 1, 'ok')`],
+  ]) {
+    db.exec(sql);
+    check(`usage logs fallback ${label}`,
+      (await rawReq(usageJakarta.port, "/api/usage/logs", auth)).json?.fallback,
+      true);
+    db.prepare("DELETE FROM usageHistory WHERE id = (SELECT MAX(id) FROM usageHistory)").run();
+  }
+  insDetail.run("rd-warisan", TU, "toString");
+  check("usage providers fallback warisan",
+    (await rawReq(usageJakarta.port, "/api/usage/providers", auth)).json?.fallback,
+    true);
+  db.prepare("DELETE FROM requestDetails WHERE id = 'rd-warisan'").run();
+  db.exec(`INSERT INTO requestDetails (id, timestamp, provider, data)
+    VALUES ('rd-blob', '${TU}', x'00ff', '{}')`);
+  check("usage providers fallback provider blob",
+    (await rawReq(usageJakarta.port, "/api/usage/providers", auth)).json?.fallback,
+    true);
+  db.prepare("DELETE FROM requestDetails WHERE id = 'rd-blob'").run();
+  // Method/kapital/slash/ter-encode = fallback Node.
+  for (const [label, p, method] of [
+    ["logs POST", "/api/usage/logs", "POST"],
+    ["logs kapital", "/API/USAGE/LOGS", "GET"],
+    ["logs slash", "/api/usage/logs/", "GET"],
+    ["providers ter-encode", "/api/usage/%70roviders", "GET"],
+  ]) {
+    const r = method === "GET"
+      ? await rawReq(usageJakarta.port, p, auth)
+      : await rawReqBody(usageJakarta.port, p, auth, method, "");
+    check(`usage fallback ${label}`, r.json?.fallback, true);
+  }
+  const hitsHead = fallbackHits;
+  const headRes = await rawReq(usageJakarta.port, "/api/usage/providers",
+    auth, "HEAD");
+  check("usage fallback providers HEAD (body kosong, hit fallback)",
+    [headRes.status, fallbackHits], [200, hitsHead + 1]);
+  setSettings({ requireLogin: false });
+  check("usage requireLogin=false lokal 200 + origin asing 401",
+    [(await rawReq(usageJakarta.port, "/api/usage/logs",
+       { host: `127.0.0.1:${usageJakarta.port}` })).status,
+     (await rawReq(usageJakarta.port, "/api/usage/logs",
+       { origin: "https://evil.example" })).status],
+    [200, 401]);
+  setSettings({ password: "$2a$hash" });
+} finally { usageJakarta.child.kill(); }
+
+// Zona lain: DST New York, POSIX tetap, TZ kosong, tanpa TZ.
+for (const [label, tz, refZone] of [
+  ["America/New_York DST", "America/New_York", "America/New_York"],
+  ["POSIX UTC0", "UTC0", "UTC"],
+  ["POSIX WIB-7", "WIB-7", "Asia/Jakarta"],
+  ["TZ kosong UTC", "", "UTC"],
+]) {
+  const inst = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4", TZ: tz,
+  });
+  try {
+    check(`usage logs zona ${label} persis referensi`,
+      (await rawReq(inst.port, "/api/usage/logs", auth)).json,
+      refRecentLogs(refZone));
+  } finally { inst.child.kill(); }
+}
+{
+  const inst = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+  });
+  try {
+    const got = (await rawReq(inst.port, "/api/usage/logs", auth)).json;
+    // Tanpa TZ sidecar membaca /etc/localtime; referensi Intl
+    // proses golden hanya sebanding bila TZ golden juga absen.
+    check("usage logs tanpa TZ persis localtime sistem",
+      process.env.TZ === undefined
+        ? got
+        : refRecentLogs(Intl.DateTimeFormat().resolvedOptions().timeZone),
+      refRecentLogs(Intl.DateTimeFormat().resolvedOptions().timeZone));
+  } finally { inst.child.kill(); }
+}
+for (const [label, tz] of [
+  ["POSIX DST beraturan", "EST5EDT,M3.2.0/2,M11.1.0"],
+  ["zona tak dikenal", "Zona/TidakAda"],
+]) {
+  const inst = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4", TZ: tz,
+  });
+  try {
+    check(`usage logs fallback TZ ${label}`,
+      (await rawReq(inst.port, "/api/usage/logs", auth)).json?.fallback, true);
+    check(`usage providers tetap Rust TZ ${label}`,
+      (await rawReq(inst.port, "/api/usage/providers", auth)).json,
+      refUsageProviders());
+  } finally { inst.child.kill(); }
+}
+// Mode publik 404; flag mati fallback; tabel hilang fallback.
+const usagePub = await startSidecar({
+  YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+  YUR_PUBLIC_MODE: "1", TZ: "Asia/Jakarta",
+});
+try {
+  const pubHeaders = { "x-yur-public": "1", ...auth };
+  check("usage mode publik 404",
+    [(await rawReq(usagePub.port, "/api/usage/logs", pubHeaders)).status,
+     (await rawReq(usagePub.port, "/api/usage/providers", pubHeaders)).status],
+    [404, 404]);
+} finally { usagePub.child.kill(); }
+const usageOff = await startSidecar({
+  DATA_DIR: dataDir, YUR_VERSION: "1.13.4", TZ: "Asia/Jakarta",
+});
+try {
+  check("usage flag mati fallback semua",
+    [(await rawReq(usageOff.port, "/api/usage/logs", auth)).json?.fallback,
+     (await rawReq(usageOff.port, "/api/usage/request-logs", auth)).json?.fallback,
+     (await rawReq(usageOff.port, "/api/usage/providers", auth)).json?.fallback],
+    [true, true, true]);
+} finally { usageOff.child.kill(); }
+const usageDrop = await startSidecar({
+  YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+  TZ: "Asia/Jakarta",
+});
+try {
+  db.exec("DROP TABLE usageHistory");
+  check("usage logs tabel hilang fallback Node",
+    (await rawReq(usageDrop.port, "/api/usage/logs", auth)).json?.fallback,
+    true);
+  db.exec("DROP TABLE requestDetails");
+  check("usage providers tabel hilang fallback Node",
+    (await rawReq(usageDrop.port, "/api/usage/providers", auth)).json?.fallback,
+    true);
+} finally { usageDrop.child.kill(); }
+
 
 // Flag tulis mati (YUR_API_RUST saja): mutasi fallback Node utuh.
 const mutOff = await startSidecar({

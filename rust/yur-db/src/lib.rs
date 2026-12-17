@@ -175,6 +175,52 @@ impl SchemaReport {
     }
 }
 
+/// Nilai SQL mentah berjenis (batch API #8 usage): pemanggil
+/// memutuskan bentuk mana yang dicerminkan persis JS dan mana
+/// yang fallback Node (BLOB = Buffer di driver JS).
+#[derive(Debug, Clone, PartialEq)]
+pub enum SqlScalar {
+    Null,
+    Integer(i64),
+    Real(f64),
+    Text(String),
+    Blob,
+}
+
+impl SqlScalar {
+    fn from_sql(v: rusqlite::types::Value) -> Self {
+        match v {
+            rusqlite::types::Value::Null => SqlScalar::Null,
+            rusqlite::types::Value::Integer(n) => SqlScalar::Integer(n),
+            rusqlite::types::Value::Real(f) => SqlScalar::Real(f),
+            rusqlite::types::Value::Text(s) => SqlScalar::Text(s),
+            rusqlite::types::Value::Blob(_) => SqlScalar::Blob,
+        }
+    }
+}
+
+/// Satu baris usageHistory untuk log usage (tanpa apiKey).
+#[derive(Debug, Clone, PartialEq)]
+pub struct UsageLogRow {
+    pub id: SqlScalar,
+    pub timestamp: SqlScalar,
+    pub provider: SqlScalar,
+    pub model: SqlScalar,
+    pub connection_id: SqlScalar,
+    pub prompt_tokens: SqlScalar,
+    pub completion_tokens: SqlScalar,
+    pub status: SqlScalar,
+    pub tokens: SqlScalar,
+}
+
+/// Baris id/name(/email) untuk pemetaan nama usage.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NameRow {
+    pub id: SqlScalar,
+    pub name: SqlScalar,
+    pub email: Option<SqlScalar>,
+}
+
 /// Koneksi read-only ke DB YurRouter yang ditulis Node.
 pub struct YurDb {
     conn: Connection,
@@ -693,6 +739,94 @@ impl YurDb {
             }
         }
         Ok(Some(rows))
+    }
+
+    /// Baris usageHistory teratas untuk GET /api/usage/logs +
+    /// request-logs (batch API #8, getRecentLogs(200)).
+    /// Kolom `apiKey`/`endpoint`/`cost`/`meta` SENGAJA tidak
+    /// di-SELECT: apiKey mentah tidak pernah masuk jalur ini.
+    /// None bila id bukan integer (urutan JS tidak
+    /// dicerminkan) -> pemanggil fallback Node.
+    pub fn usage_log_rows(&self) -> Result<Option<Vec<UsageLogRow>>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, timestamp, provider, model, connectionId, \
+             promptTokens, completionTokens, status, tokens \
+             FROM usageHistory ORDER BY id DESC LIMIT 200",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            let get = |i: usize| -> rusqlite::Result<SqlScalar> {
+                Ok(SqlScalar::from_sql(
+                    row.get::<_, rusqlite::types::Value>(i)?,
+                ))
+            };
+            Ok(UsageLogRow {
+                id: get(0)?,
+                timestamp: get(1)?,
+                provider: get(2)?,
+                model: get(3)?,
+                connection_id: get(4)?,
+                prompt_tokens: get(5)?,
+                completion_tokens: get(6)?,
+                status: get(7)?,
+                tokens: get(8)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let row = row?;
+            if !matches!(row.id, SqlScalar::Integer(_)) {
+                return Ok(None);
+            }
+            out.push(row);
+        }
+        Ok(Some(out))
+    }
+
+    /// Nama akun untuk log usage: hanya kolom id/name/email
+    /// providerConnections. Kolom `data` (envelope secret)
+    /// tidak di-SELECT dan tidak didekripsi — di rowToConn JS
+    /// kolom name/email menimpa hasil dekripsi, jadi wire
+    /// identik tanpa menyentuh secret/master.
+    pub fn connection_names(&self) -> Result<Vec<NameRow>> {
+        self.name_rows("SELECT id, name, email FROM providerConnections", true)
+    }
+
+    /// Nama node untuk GET /api/usage/providers: id/name saja
+    /// (rowToNode JS: kolom name menimpa data).
+    pub fn provider_node_names(&self) -> Result<Vec<NameRow>> {
+        self.name_rows("SELECT id, name FROM providerNodes", false)
+    }
+
+    fn name_rows(&self, sql: &str, with_email: bool) -> Result<Vec<NameRow>> {
+        let mut stmt = self.conn.prepare(sql)?;
+        let rows = stmt.query_map([], |row| {
+            let get = |i: usize| -> rusqlite::Result<SqlScalar> {
+                Ok(SqlScalar::from_sql(
+                    row.get::<_, rusqlite::types::Value>(i)?,
+                ))
+            };
+            Ok(NameRow {
+                id: get(0)?,
+                name: get(1)?,
+                email: if with_email { Some(get(2)?) } else { None },
+            })
+        })?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// DISTINCT provider requestDetails urut SQLite persis
+    /// getDistinctProviders JS (ORDER BY provider ASC).
+    pub fn distinct_usage_providers(&self) -> Result<Vec<SqlScalar>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT DISTINCT provider FROM requestDetails \
+             WHERE provider IS NOT NULL ORDER BY provider ASC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok(SqlScalar::from_sql(
+                row.get::<_, rusqlite::types::Value>(0)?,
+            ))
+        })?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
     /// Hash password dashboard dari settings.data JSON (localDb

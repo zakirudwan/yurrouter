@@ -50,7 +50,7 @@ describe("sidecar launcher flag", () => {
     const spawnFn = vi.fn(() => child);
     const env = { YUR_SIDECAR: "1", YUR_SIDECAR_BIN: "/bin/yur-sidecar", YUR_API_RUST: "1", DATA_DIR: "/data", JWT_SECRET: "s".repeat(40),
       YUR_PUBLIC_MODE: "1", ENABLE_TRANSLATOR: "true", HEADROOM_URL: "http://localhost:9999",
-      YUR_FEATURE_PERSONA: "1", NEXT_PUBLIC_YUR_FEATURE_MITM: "0", YUR_MASTER_SECRET: "m".repeat(40), YUR_API_RUST_WRITE: "1", MACHINE_ID_SALT: "salt-kustom", UNRELATED_SECRET: "nope" };
+      YUR_FEATURE_PERSONA: "1", NEXT_PUBLIC_YUR_FEATURE_MITM: "0", YUR_MASTER_SECRET: "m".repeat(40), YUR_API_RUST_WRITE: "1", MACHINE_ID_SALT: "salt-kustom", TZ: "Asia/Jakarta", UNRELATED_SECRET: "nope" };
     startSidecar(env, spawnFn);
     const childEnv = spawnFn.mock.calls[0][2].env;
     expect(childEnv.YUR_API_RUST).toBe("1");
@@ -67,6 +67,8 @@ describe("sidecar launcher flag", () => {
     expect(childEnv.YUR_API_RUST_WRITE).toBe("1");
     // Batch mutasi #5: salt machineId hanya flag tulis nyala.
     expect(childEnv.MACHINE_ID_SALT).toBe("salt-kustom");
+    // Batch API #8: TZ Node diteruskan untuk tanggal log usage.
+    expect(childEnv.TZ).toBe("Asia/Jakarta");
     expect(childEnv.UNRELATED_SECRET).toBeUndefined();
     __resetStartedForTest();
     const spawn2 = vi.fn(() => fakeChild());
@@ -78,6 +80,7 @@ describe("sidecar launcher flag", () => {
     expect(spawn2.mock.calls[0][2].env.YUR_MASTER_SECRET).toBeUndefined();
     expect(spawn2.mock.calls[0][2].env.YUR_API_RUST_WRITE).toBeUndefined();
     expect(spawn2.mock.calls[0][2].env.MACHINE_ID_SALT).toBeUndefined();
+    expect(spawn2.mock.calls[0][2].env.TZ).toBeUndefined();
   });
   it("token invalidasi hanya flag tulis nyala, operator dihormati", () => {
     const saved = process.env.YUR_INTERNAL_INVALIDATE_TOKEN;
