@@ -24,6 +24,8 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version-file: .nvmrc
+      - name: Upgrade npm
+        run: npm install -g npm@11
       - name: Hidden-content check
         run: node scripts/check-hidden-content.mjs
       - name: Install
