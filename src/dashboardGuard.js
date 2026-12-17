@@ -3,6 +3,11 @@ import { getSettings, validateApiKey } from "@/lib/localDb";
 import { getConsistentMachineId } from "@/shared/utils/machineId";
 import { isFullDashboardSession } from "@/lib/auth/mfaSession";
 import { hasTrustedPeerHeaders } from "@/lib/auth/trustedPeer";
+import {
+  COMBO_INVALIDATE_PATH,
+  COMBO_INVALIDATE_TOKEN_HEADER,
+  isValidComboInvalidateToken,
+} from "@/lib/yur/comboInvalidate.js";
 
 const CLI_TOKEN_HEADER = "x-9r-cli-token";
 const CLI_TOKEN_SALT = "9r-cli-auth";
@@ -327,6 +332,16 @@ export async function proxy(request) {
   // jalur API publik → 404 (dashboard tidak ada di jalur ini).
   if (isPublicModeRequest(request) && !isPublicModeAllowedPath(pathname)) {
     return jsonWithVary({ error: "Not found" }, 404);
+  }
+
+  // Kanal invalidasi Rust->Node (mutasi combos, spec
+  // docs/rust-combo-invalidation-spec.md): pengecualian sempit
+  // sesudah CSRF + mode publik. Hanya POST path persis + token
+  // per-proses valid yang lewat; route memeriksa token lagi.
+  // Selain itu deny-by-default di bawah (401 anon).
+  if (request.method === "POST" && pathname === COMBO_INVALIDATE_PATH &&
+      isValidComboInvalidateToken(request.headers.get(COMBO_INVALIDATE_TOKEN_HEADER))) {
+    return nextWithVary();
   }
 
   // Local-only gate for spawn-capable / host-secret routes.

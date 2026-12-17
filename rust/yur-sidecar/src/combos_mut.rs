@@ -74,6 +74,9 @@ pub struct BodyFields {
     pub name: Field,
     pub models: Field,
     pub kind: Field,
+    /// Urutan kunci body apa adanya (Object.keys JS untuk audit
+    /// combo.updated; serde preserve_order).
+    pub fields: Vec<String>,
 }
 
 pub enum BodyShape {
@@ -134,7 +137,13 @@ pub fn body_shape(bytes: &[u8]) -> BodyShape {
         }
         Some(_) => return BodyShape::Fallback,
     };
-    BodyShape::Fields(BodyFields { name, models, kind })
+    let fields: Vec<String> = obj.keys().cloned().collect();
+    BodyShape::Fields(BodyFields {
+        name,
+        models,
+        kind,
+        fields,
+    })
 }
 
 fn has_surrogate_escape(bytes: &[u8]) -> bool {
@@ -448,25 +457,78 @@ fn validate_graph(name: &str, models: &Value, all: &[ComboRow]) -> (Vec<String>,
     (errors, warnings)
 }
 
+// ===== Invalidasi Rust->Node (docs/rust-combo-invalidation-spec.md) =====
+
+/// Efek samping Node yang harus diterapkan sesudah COMMIT:
+/// audit securityLog + reset rotation + invalidate wildcard,
+/// persis route/repo JS. None untuk keputusan tanpa tulis.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Invalidation {
+    pub kind: &'static str, // combo.created | combo.updated | combo.deleted
+    pub id: String,
+    pub name: Option<String>,
+    pub prev_name: Option<String>,
+    pub fields: Option<Vec<String>>,
+    pub models_count: Option<usize>,
+}
+
+impl Invalidation {
+    /// Payload v1 endpoint internal Node.
+    pub fn payload(&self, event_id: &str) -> Value {
+        let mut map = Map::new();
+        map.insert("v".into(), json!(1));
+        map.insert("eventId".into(), json!(event_id));
+        map.insert("type".into(), json!(self.kind));
+        map.insert("id".into(), json!(self.id));
+        if let Some(name) = &self.name {
+            map.insert("name".into(), json!(name));
+        }
+        if let Some(prev) = &self.prev_name {
+            map.insert("prevName".into(), json!(prev));
+        }
+        if let Some(fields) = &self.fields {
+            map.insert("fields".into(), json!(fields));
+        }
+        if let Some(count) = self.models_count {
+            map.insert("modelsCount".into(), json!(count));
+        }
+        Value::Object(map)
+    }
+}
+
 // ===== Keputusan route =====
 
 /// POST /api/combos. `new_id`/`now` disiapkan pemanggil.
-pub fn decide_post(rows: &[Value], body: &BodyFields, new_id: &str, now: &str) -> ComboDecision {
+pub fn decide_post(
+    rows: &[Value],
+    body: &BodyFields,
+    new_id: &str,
+    now: &str,
+) -> (ComboDecision, Option<Invalidation>) {
     let name = match &body.name {
         Field::Text(s) if !s.is_empty() => s.clone(),
         Field::Absent | Field::Null | Field::Text(_) => {
-            return ComboDecision::Respond(400, error_body("Name is required"))
+            return (
+                ComboDecision::Respond(400, error_body("Name is required")),
+                None,
+            )
         }
-        Field::List(_) => return ComboDecision::Fallback,
+        Field::List(_) => return (ComboDecision::Fallback, None),
     };
     if !valid_combo_name(&name) {
-        return ComboDecision::Respond(400, error_body(NAME_FORMAT_ERROR));
+        return (
+            ComboDecision::Respond(400, error_body(NAME_FORMAT_ERROR)),
+            None,
+        );
     }
     let Some(all) = combo_rows(rows) else {
-        return ComboDecision::Fallback;
+        return (ComboDecision::Fallback, None);
     };
     if all.iter().any(|c| c.name == name) {
-        return ComboDecision::Respond(400, error_body("Combo name already exists"));
+        return (
+            ComboDecision::Respond(400, error_body("Combo name already exists")),
+            None,
+        );
     }
     let models = match &body.models {
         Field::List(items) => Value::Array(items.clone()),
@@ -474,61 +536,89 @@ pub fn decide_post(rows: &[Value], body: &BodyFields, new_id: &str, now: &str) -
     };
     let (errors, warnings) = validate_graph(&name, &models, &all);
     if !errors.is_empty() {
-        return ComboDecision::Respond(400, error_body(&errors.join("; ")));
+        return (
+            ComboDecision::Respond(400, error_body(&errors.join("; "))),
+            None,
+        );
     }
     // createCombo: kind: data.kind || null.
     let kind = match &body.kind {
         Field::Text(s) if !s.is_empty() => Some(s.clone()),
         _ => None,
     };
-    ComboDecision::Insert {
-        id: new_id.to_string(),
-        name: name.clone(),
-        kind: kind.clone(),
-        models_json: crate::api::js_ordered(&models).to_string(),
-        created_at: now.to_string(),
-        updated_at: now.to_string(),
-        status: 201,
-        body: combo_json(new_id, &name, kind.as_deref(), &models, now, now, &warnings),
-    }
+    let models_count = models.as_array().map_or(0, |a| a.len());
+    (
+        ComboDecision::Insert {
+            id: new_id.to_string(),
+            name: name.clone(),
+            kind: kind.clone(),
+            models_json: crate::api::js_ordered(&models).to_string(),
+            created_at: now.to_string(),
+            updated_at: now.to_string(),
+            status: 201,
+            body: combo_json(new_id, &name, kind.as_deref(), &models, now, now, &warnings),
+        },
+        Some(Invalidation {
+            kind: "combo.created",
+            id: new_id.to_string(),
+            name: Some(name),
+            prev_name: None,
+            fields: None,
+            models_count: Some(models_count),
+        }),
+    )
 }
 
 /// PUT /api/combos/:id, urutan cek persis route JS.
-pub fn decide_put(rows: &[Value], id: &str, body: &BodyFields, now: &str) -> ComboDecision {
+pub fn decide_put(
+    rows: &[Value],
+    id: &str,
+    body: &BodyFields,
+    now: &str,
+) -> (ComboDecision, Option<Invalidation>) {
     // name hadir kosong/null tidak dicerminkan (lihat body_shape).
     if matches!(body.name, Field::Null) || matches!(&body.name, Field::Text(s) if s.is_empty()) {
-        return ComboDecision::Fallback;
+        return (ComboDecision::Fallback, None);
     }
     let new_name = match &body.name {
         Field::Text(s) => Some(s.clone()),
         _ => None,
     };
     let Some(all) = combo_rows(rows) else {
-        return ComboDecision::Fallback;
+        return (ComboDecision::Fallback, None);
     };
     if let Some(name) = &new_name {
         if !valid_combo_name(name) {
-            return ComboDecision::Respond(400, error_body(NAME_FORMAT_ERROR));
+            return (
+                ComboDecision::Respond(400, error_body(NAME_FORMAT_ERROR)),
+                None,
+            );
         }
         if all.iter().any(|c| c.name == *name && c.id != id) {
-            return ComboDecision::Respond(400, error_body("Combo name already exists"));
+            return (
+                ComboDecision::Respond(400, error_body("Combo name already exists")),
+                None,
+            );
         }
     }
     let Some(prev) = all.iter().find(|c| c.id == id) else {
-        return ComboDecision::Respond(404, error_body("Combo not found"));
+        return (
+            ComboDecision::Respond(404, error_body("Combo not found")),
+            None,
+        );
     };
     if let Some(name) = &new_name {
         if *name != prev.name {
             let referrers = find_referrers(&prev.name, &all);
             if !referrers.is_empty() {
-                return ComboDecision::Respond(
+                return (ComboDecision::Respond(
                     409,
                     error_body(&format!(
                         "Combo \"{}\" masih dirujuk oleh: {}. Hapus dulu ref-nya dari combo tersebut sebelum ganti nama.",
                         prev.name,
                         referrers.join(", ")
                     )),
-                );
+                ), None);
             }
         }
     }
@@ -542,7 +632,10 @@ pub fn decide_put(rows: &[Value], id: &str, body: &BodyFields, now: &str) -> Com
         let effective_name = new_name.as_deref().unwrap_or(&prev.name);
         let (errors, w) = validate_graph(effective_name, &merged_models, &all);
         if !errors.is_empty() {
-            return ComboDecision::Respond(400, error_body(&errors.join("; ")));
+            return (
+                ComboDecision::Respond(400, error_body(&errors.join("; "))),
+                None,
+            );
         }
         warnings = w;
     }
@@ -560,49 +653,72 @@ pub fn decide_put(rows: &[Value], id: &str, body: &BodyFields, now: &str) -> Com
     } else {
         json!([])
     };
-    ComboDecision::Update {
-        id: id.to_string(),
-        name: merged_name.clone(),
-        kind: merged_kind.clone(),
-        models_json: crate::api::js_ordered(&stored_models).to_string(),
-        updated_at: now.to_string(),
-        status: 200,
-        body: combo_json(
-            &prev.id,
-            &merged_name,
-            merged_kind.as_deref(),
-            &merged_models,
-            &prev.created_at,
-            now,
-            &warnings,
-        ),
-    }
+    (
+        ComboDecision::Update {
+            id: id.to_string(),
+            name: merged_name.clone(),
+            kind: merged_kind.clone(),
+            models_json: crate::api::js_ordered(&stored_models).to_string(),
+            updated_at: now.to_string(),
+            status: 200,
+            body: combo_json(
+                &prev.id,
+                &merged_name,
+                merged_kind.as_deref(),
+                &merged_models,
+                &prev.created_at,
+                now,
+                &warnings,
+            ),
+        },
+        Some(Invalidation {
+            kind: "combo.updated",
+            id: id.to_string(),
+            name: Some(merged_name),
+            prev_name: Some(prev.name.clone()),
+            fields: Some(body.fields.clone()),
+            models_count: None,
+        }),
+    )
 }
 
 /// DELETE /api/combos/:id.
-pub fn decide_delete(rows: &[Value], id: &str) -> ComboDecision {
+pub fn decide_delete(rows: &[Value], id: &str) -> (ComboDecision, Option<Invalidation>) {
     let Some(all) = combo_rows(rows) else {
-        return ComboDecision::Fallback;
+        return (ComboDecision::Fallback, None);
     };
     let Some(prev) = all.iter().find(|c| c.id == id) else {
-        return ComboDecision::Respond(404, error_body("Combo not found"));
+        return (
+            ComboDecision::Respond(404, error_body("Combo not found")),
+            None,
+        );
     };
     let referrers = find_referrers(&prev.name, &all);
     if !referrers.is_empty() {
-        return ComboDecision::Respond(
+        return (ComboDecision::Respond(
             409,
             error_body(&format!(
                 "Combo \"{}\" masih dirujuk oleh: {}. Hapus dulu ref-nya dari combo tersebut sebelum menghapus combo ini.",
                 prev.name,
                 referrers.join(", ")
             )),
-        );
+        ), None);
     }
-    ComboDecision::Delete {
-        id: id.to_string(),
-        status: 200,
-        body: json!({ "success": true }),
-    }
+    (
+        ComboDecision::Delete {
+            id: id.to_string(),
+            status: 200,
+            body: json!({ "success": true }),
+        },
+        Some(Invalidation {
+            kind: "combo.deleted",
+            id: id.to_string(),
+            name: None,
+            prev_name: Some(prev.name.clone()),
+            fields: None,
+            models_count: None,
+        }),
+    )
 }
 
 // ===== id + timestamp =====
@@ -753,11 +869,11 @@ mod tests {
         ];
         // POST duplikat exact, tapi beda kapital bukan duplikat.
         assert!(matches!(
-            decide_post(&rows, &fields("{\"name\":\"satu\"}"), "x", "t"),
+            decide_post(&rows, &fields("{\"name\":\"satu\"}"), "x", "t").0,
             ComboDecision::Respond(400, _)
         ));
         assert!(matches!(
-            decide_post(&rows, &fields("{\"name\":\"SATU\"}"), "x", "t"),
+            decide_post(&rows, &fields("{\"name\":\"SATU\"}"), "x", "t").0,
             ComboDecision::Insert { status: 201, .. }
         ));
         // Siklus lewat ref balik.
@@ -767,24 +883,25 @@ mod tests {
                 "c1",
                 &fields("{\"models\":[{\"type\":\"combo-ref\",\"combo\":\"dua\"}]}"),
                 "t"
-            ),
+            )
+            .0,
             ComboDecision::Respond(400, _)
         ));
         // Rename/hapus yang dirujuk -> 409.
         assert!(matches!(
-            decide_put(&rows, "c1", &fields("{\"name\":\"satu-baru\"}"), "t"),
+            decide_put(&rows, "c1", &fields("{\"name\":\"satu-baru\"}"), "t").0,
             ComboDecision::Respond(409, _)
         ));
         assert!(matches!(
-            decide_delete(&rows, "c1"),
+            decide_delete(&rows, "c1").0,
             ComboDecision::Respond(409, _)
         ));
         assert!(matches!(
-            decide_delete(&rows, "c2"),
+            decide_delete(&rows, "c2").0,
             ComboDecision::Delete { status: 200, .. }
         ));
         assert!(matches!(
-            decide_delete(&rows, "tidak-ada"),
+            decide_delete(&rows, "tidak-ada").0,
             ComboDecision::Respond(404, _)
         ));
         // Diamond bukan siklus; ref virtual ditolak.
@@ -805,13 +922,56 @@ mod tests {
             row("v", "auto/smart", json!("smart"), "[]"),
         ];
         assert!(matches!(
-            decide_post(&diamond, &fields("{\"name\":\"d\",\"models\":[{\"type\":\"combo-ref\",\"combo\":\"b\"},{\"type\":\"combo-ref\",\"combo\":\"c\"}]}"), "x", "t"),
+            decide_post(&diamond, &fields("{\"name\":\"d\",\"models\":[{\"type\":\"combo-ref\",\"combo\":\"b\"},{\"type\":\"combo-ref\",\"combo\":\"c\"}]}"), "x", "t").0,
             ComboDecision::Insert { .. }
         ));
         assert!(matches!(
-            decide_post(&diamond, &fields("{\"name\":\"d\",\"models\":[{\"type\":\"combo-ref\",\"combo\":\"auto/smart\"}]}"), "x", "t"),
+            decide_post(&diamond, &fields("{\"name\":\"d\",\"models\":[{\"type\":\"combo-ref\",\"combo\":\"auto/smart\"}]}"), "x", "t").0,
             ComboDecision::Respond(400, _)
         ));
+    }
+
+    #[test]
+    fn invalidasi_payload_dan_fields_urutan_kunci() {
+        let rows = vec![row("c1", "satu", Value::Null, "[\"m1\"]")];
+        // POST: created + modelsCount, tanpa prevName/fields.
+        let (_, inv) = decide_post(
+            &rows,
+            &fields("{\"name\":\"baru\",\"models\":[\"a\",\"b\"]}"),
+            "id-baru",
+            "t",
+        );
+        let inv = inv.expect("POST sukses wajib invalidasi");
+        assert_eq!(
+            inv.payload("evt-1"),
+            json!({"v": 1, "eventId": "evt-1", "type": "combo.created",
+                   "id": "id-baru", "name": "baru", "modelsCount": 2})
+        );
+        // PUT rename: fields urutan kunci body apa adanya.
+        let (_, inv) = decide_put(
+            &rows,
+            "c1",
+            &fields("{\"kind\":\"rr\",\"name\":\"satu-baru\"}"),
+            "t",
+        );
+        let inv = inv.expect("PUT sukses wajib invalidasi");
+        assert_eq!(
+            inv.payload("evt-2"),
+            json!({"v": 1, "eventId": "evt-2", "type": "combo.updated",
+                   "id": "c1", "name": "satu-baru", "prevName": "satu",
+                   "fields": ["kind", "name"]})
+        );
+        // DELETE: prevName saja. Error: tanpa invalidasi.
+        let (_, inv) = decide_delete(&rows, "c1");
+        assert_eq!(
+            inv.expect("DELETE sukses").payload("evt-3"),
+            json!({"v": 1, "eventId": "evt-3", "type": "combo.deleted",
+                   "id": "c1", "prevName": "satu"})
+        );
+        assert!(decide_delete(&rows, "tidak-ada").1.is_none());
+        assert!(decide_post(&rows, &fields("{\"name\":\"satu\"}"), "x", "t")
+            .1
+            .is_none());
     }
 
     #[test]

@@ -52,6 +52,10 @@ struct AppState {
     /// Batch mutasi API Rust #1 (combos POST/PUT/DELETE): hanya
     /// YUR_API_RUST_WRITE=1 di atas api_rust; mati = mutasi Node.
     api_rust_write: bool,
+    /// Token kanal invalidasi Rust->Node (mutasi combos): hanya
+    /// YUR_INTERNAL_INVALIDATE_TOKEN >=32 dari launcher. Absen =
+    /// mutasi fallback Node sebelum tulis.
+    invalidate_token: Option<String>,
     /// YUR_PUBLIC_MODE=1 (guard batch #2: jalur publik -> 404).
     public_mode: bool,
     /// Default headroomUrl settings (env HEADROOM_URL launcher).
@@ -114,6 +118,9 @@ async fn main() {
     let state = AppState {
         api_rust: std::env::var("YUR_API_RUST").as_deref() == Ok("1"),
         api_rust_write: std::env::var("YUR_API_RUST_WRITE").as_deref() == Ok("1"),
+        invalidate_token: std::env::var("YUR_INTERNAL_INVALIDATE_TOKEN")
+            .ok()
+            .filter(|t| t.len() >= 32),
         public_mode: std::env::var("YUR_PUBLIC_MODE").as_deref() == Ok("1"),
         headroom_url: env_or("HEADROOM_URL", "http://localhost:8787"),
         master_secret_env: std::env::var("YUR_MASTER_SECRET").ok(),
@@ -290,6 +297,45 @@ impl BodyCap {
             Ok(())
         }
     }
+}
+
+/// Upstream Node loopback http polos? Token invalidasi hanya
+/// boleh dikirim ke loopback; upstream lain = mutasi fallback
+/// Node sebelum tulis (spec kanal invalidasi).
+fn upstream_is_loopback_http(upstream: &str) -> bool {
+    // Backslash/whitespace: parser WHATWG reqwest memperlakukan
+    // '\\' sebagai '/', jadi authority versi kita bisa beda dari
+    // host tujuan sebenarnya (token bocor). Tolak mentah-mentah.
+    if upstream.contains(['?', '#', '\\']) || upstream.bytes().any(|b| b <= b' ') {
+        return false;
+    }
+    let Some(rest) = upstream.strip_prefix("http://") else {
+        return false;
+    };
+    let authority = rest.split('/').next().unwrap_or("");
+    let hostport = authority.rsplit('@').next().unwrap_or("");
+    let (host, port) = if let Some(rest) = hostport.strip_prefix('[') {
+        match rest.split_once(']') {
+            Some((h, "")) => (h, None),
+            Some((h, tail)) => match tail.strip_prefix(':') {
+                Some(port) => (h, Some(port)),
+                None => return false,
+            },
+            _ => return false,
+        }
+    } else {
+        match hostport.split_once(':') {
+            Some((h, port)) => (h, Some(port)),
+            None => (hostport, None),
+        }
+    };
+    if port.is_some_and(|port| port.is_empty() || !port.bytes().all(|b| b.is_ascii_digit())) {
+        return false;
+    }
+    matches!(
+        host.to_lowercase().as_str(),
+        "127.0.0.1" | "localhost" | "::1"
+    )
 }
 
 async fn proxy(
@@ -892,7 +938,7 @@ impl MutKind {
 }
 
 enum MutOutcome {
-    Done(u16, serde_json::Value),
+    Done(u16, serde_json::Value, Option<combos_mut::Invalidation>),
     Deny(StatusCode, &'static str),
     Fallback,
 }
@@ -903,7 +949,13 @@ async fn combos_mutation(
     req: Request,
     kind: MutKind,
 ) -> Response {
-    if !state.api_rust || !state.api_rust_write {
+    if !state.api_rust
+        || !state.api_rust_write
+        || state.invalidate_token.is_none()
+        || !upstream_is_loopback_http(&state.upstream)
+    {
+        // Tanpa kanal invalidasi terkonfigurasi Node yang
+        // menulis (efek samping native), bukan Rust diam-diam.
         return proxy(State(state), ConnectInfo(peer), req).await;
     }
     let headers = req.headers().clone();
@@ -975,6 +1027,7 @@ async fn combos_mutation(
                     return MutOutcome::Done(
                         500,
                         serde_json::json!({ "error": kind_for_task.fail_message() }),
+                        None,
                     )
                 }
                 combos_mut::BodyShape::Fallback => return MutOutcome::Fallback,
@@ -990,29 +1043,41 @@ async fn combos_mutation(
             .unwrap_or(0);
         let now = combos_mut::iso_from_ms(now_ms);
         let new_id = combos_mut::uuid_v4();
-        let outcome = writer.mutate(|rows| match (&kind_for_task, &fields) {
-            (MutKind::Create, Some(f)) => combos_mut::decide_post(rows, f, &new_id, &now),
-            (MutKind::Update(id), Some(f)) => combos_mut::decide_put(rows, id, f, &now),
-            (MutKind::Delete(id), _) => combos_mut::decide_delete(rows, id),
-            _ => yur_db::combos_writer::ComboDecision::Fallback,
+        let mut pending_invalidation = None;
+        let outcome = writer.mutate(|rows| {
+            let (decision, invalidation) = match (&kind_for_task, &fields) {
+                (MutKind::Create, Some(f)) => combos_mut::decide_post(rows, f, &new_id, &now),
+                (MutKind::Update(id), Some(f)) => combos_mut::decide_put(rows, id, f, &now),
+                (MutKind::Delete(id), _) => combos_mut::decide_delete(rows, id),
+                _ => (yur_db::combos_writer::ComboDecision::Fallback, None),
+            };
+            pending_invalidation = invalidation;
+            decision
         });
         match outcome {
             yur_db::combos_writer::ComboWriteOutcome::Done(status, body) => {
-                MutOutcome::Done(status, body)
+                // Invalidasi hanya bila commit/write selesai;
+                // Respond tanpa tulis membawa None dari decide.
+                MutOutcome::Done(status, body, pending_invalidation)
             }
             yur_db::combos_writer::ComboWriteOutcome::Fallback => MutOutcome::Fallback,
             // Commit ambigu: mungkin sudah tertulis, jangan
             // fallback (bisa menggandakan mutasi).
+            // Commit ambigu: tanpa notify (belum pasti tertulis).
             yur_db::combos_writer::ComboWriteOutcome::Ambiguous => MutOutcome::Done(
                 500,
                 serde_json::json!({ "error": kind_for_task.fail_message() }),
+                None,
             ),
         }
     })
     .await
     .unwrap_or(MutOutcome::Fallback);
     match outcome {
-        MutOutcome::Done(status, body) => {
+        MutOutcome::Done(status, body, invalidation) => {
+            if let Some(invalidation) = invalidation {
+                notify_combo_invalidation(&state, &invalidation).await;
+            }
             let mut r = json_response(&body);
             *r.status_mut() = StatusCode::from_u16(status).unwrap_or(StatusCode::OK);
             r.headers_mut().insert("vary", "Origin".parse().unwrap());
@@ -1024,6 +1089,38 @@ async fn combos_mutation(
             let replay = Request::from_parts(parts, Body::from(bytes));
             proxy(State(state), ConnectInfo(peer), replay).await
         }
+    }
+}
+
+/// Notify invalidasi ke Node sesudah COMMIT, sebelum respons
+/// klien. Satu percobaan, timeout 2 dtk, tanpa retry: gagal =
+/// log + respons sukses tetap (mutasi sudah ter-commit; 500
+/// akan berbohong). Token/payload tidak dilog.
+async fn notify_combo_invalidation(state: &AppState, invalidation: &combos_mut::Invalidation) {
+    let Some(token) = &state.invalidate_token else {
+        return;
+    };
+    let url = format!(
+        "{}/api/yur/internal/combo-invalidate",
+        state.upstream.trim_end_matches('/')
+    );
+    let payload = invalidation.payload(&combos_mut::uuid_v4());
+    let result = state
+        .client
+        .post(&url)
+        .header("x-yur-internal-token", token)
+        .header("content-type", "application/json")
+        .timeout(Duration::from_secs(2))
+        .body(payload.to_string())
+        .send()
+        .await;
+    match result {
+        Ok(resp) if resp.status().is_success() => {}
+        Ok(resp) => eprintln!(
+            "yur-sidecar invalidasi combos ditolak Node ({}), mutasi sudah commit",
+            resp.status()
+        ),
+        Err(e) => eprintln!("yur-sidecar invalidasi combos gagal ({e}), mutasi sudah commit"),
     }
 }
 
@@ -1196,6 +1293,27 @@ mod tests {
         assert!(!is_proxy_path(&percent_decode("/v1/..%5capi/keys")));
         assert!(!is_proxy_path(&percent_decode("/v1/%2e%2e%5Capi/keys")));
         assert!(!is_proxy_path(&percent_decode("/v1/%5c..%5capi/keys")));
+    }
+
+    #[test]
+    fn upstream_loopback_untuk_token_invalidasi() {
+        assert!(upstream_is_loopback_http("http://127.0.0.1:20129"));
+        assert!(upstream_is_loopback_http("http://localhost:20129/"));
+        assert!(upstream_is_loopback_http("http://[::1]:20129"));
+        assert!(!upstream_is_loopback_http("https://127.0.0.1:20129"));
+        assert!(!upstream_is_loopback_http("http://192.168.1.5:20129"));
+        assert!(!upstream_is_loopback_http("http://evil.example"));
+        assert!(!upstream_is_loopback_http("http://127.0.0.1@evil.example"));
+        assert!(!upstream_is_loopback_http("http://127.0.0.1:20129?x=1"));
+        assert!(!upstream_is_loopback_http("127.0.0.1:20129"));
+        // Backslash mengecoh authority versi kita vs WHATWG.
+        assert!(!upstream_is_loopback_http(
+            "http://evil.example\\@127.0.0.1"
+        ));
+        assert!(!upstream_is_loopback_http("http://127.0.0.1:abc"));
+        assert!(!upstream_is_loopback_http("http://127.0.0.1:"));
+        // Endpoint internal tidak bisa dicapai klien lewat proxy.
+        assert!(!is_proxy_path("/api/yur/internal/combo-invalidate"));
     }
 
     #[test]

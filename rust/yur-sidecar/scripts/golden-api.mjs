@@ -359,12 +359,31 @@ const VALID_CLAIMS = {
 };
 
 let fallbackHits = 0;
+// Kanal invalidasi Rust->Node: mock mencatat notify terpisah
+// dari hit fallback (notify bukan fallback).
+const INVALIDATE_TOKEN = "g".repeat(64);
+const invalidations = [];
+let invalidateFail = false;
 const mock = http.createServer((req, res) => {
-  fallbackHits++;
-  res.writeHead(200, { "content-type": "application/json" });
-  res.end(JSON.stringify({ fallback: true, url: req.url,
-    cliToken: !!req.headers["x-9r-cli-token"],
-    public: req.headers["x-yur-public"] || null }));
+  let body = "";
+  req.on("data", (c) => body += c);
+  req.on("end", () => {
+    if (req.url === "/api/yur/internal/combo-invalidate") {
+      invalidations.push({
+        token: req.headers["x-yur-internal-token"] || null,
+        cookie: req.headers.cookie || null,
+        payload: body ? JSON.parse(body) : null,
+      });
+      res.writeHead(invalidateFail ? 500 : 200, { "content-type": "application/json" });
+      res.end(JSON.stringify(invalidateFail ? { error: "mock gagal" } : { ok: true }));
+      return;
+    }
+    fallbackHits++;
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ fallback: true, url: req.url,
+      cliToken: !!req.headers["x-9r-cli-token"],
+      public: req.headers["x-yur-public"] || null }));
+  });
 });
 await new Promise((r) => mock.listen(0, "127.0.0.1", r));
 const mockPort = mock.address().port;
@@ -375,7 +394,7 @@ async function startSidecar(env) {
   for (const k of Object.keys(clean)) {
     if (k.startsWith("YUR_FEATURE_") || k.startsWith("NEXT_PUBLIC_YUR_FEATURE_") ||
         ["YUR_PUBLIC_MODE", "ENABLE_REQUEST_LOGS", "ENABLE_TRANSLATOR", "HEADROOM_URL",
-         "YUR_API_RUST", "YUR_API_RUST_WRITE", "DATA_DIR", "JWT_SECRET", "YUR_DB_PATH", "YUR_VERSION", "YUR_MASTER_SECRET"].includes(k)) {
+         "YUR_API_RUST", "YUR_API_RUST_WRITE", "DATA_DIR", "JWT_SECRET", "YUR_DB_PATH", "YUR_VERSION", "YUR_MASTER_SECRET", "YUR_INTERNAL_INVALIDATE_TOKEN"].includes(k)) {
       delete clean[k];
     }
   }
@@ -944,6 +963,7 @@ const comboByName = (name) => db.prepare("SELECT * FROM combos WHERE name = ?").
 
 const mut = await startSidecar({
   YUR_API_RUST: "1", YUR_API_RUST_WRITE: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+  YUR_INTERNAL_INVALIDATE_TOKEN: INVALIDATE_TOKEN,
 });
 try {
   const sameOrigin = { ...auth, origin: `http://127.0.0.1:${mut.port}` };
@@ -960,6 +980,17 @@ try {
     created.json.createdAt === created.json.updatedAt],
     ["baru", null, ["openai/gpt-x", { type: "wildcard", pattern: "claude-*" }], true]);
   check("mutasi POST baris DB", comboByName("baru")?.id, created.json.id);
+  // Invalidasi tiba sebelum respons klien: tepat satu, payload
+  // persis, token benar, tanpa cookie klien yang bocor.
+  check("invalidasi POST satu + token + tanpa cookie",
+    [invalidations.length, invalidations[0]?.token, invalidations[0]?.cookie],
+    [1, INVALIDATE_TOKEN, null]);
+  check("invalidasi POST payload",
+    [invalidations[0]?.payload?.v, invalidations[0]?.payload?.type,
+     invalidations[0]?.payload?.id, invalidations[0]?.payload?.name,
+     invalidations[0]?.payload?.modelsCount,
+     /^[0-9a-f-]{36}$/.test(invalidations[0]?.payload?.eventId || "")],
+    [1, "combo.created", created.json.id, "baru", 2, true]);
   // Wildcard tanpa glob -> warnings persis referensi JS.
   const warnRef = comboStepsRef.validateComboGraph(
     { name: "warn", models: [{ type: "wildcard", pattern: "tetap" }], allCombos: refCombos() });
@@ -1014,6 +1045,12 @@ try {
     { "x-9r-cli-token": CLI_TOKEN }, "POST", { name: "via-cli", models: ["m"] });
   check("mutasi CLI token 201", cliCreate.status, 201);
   check("mutasi jalur Rust tanpa fallback", fallbackHits, hitsM);
+  // warn + refcombo + via-cli: total 4 created; error/CSRF/anon
+  // di antaranya tidak mengirim invalidasi.
+  check("invalidasi hanya mutasi sukses",
+    invalidations.map((i) => [i.payload.type, i.payload.name]),
+    [["combo.created", "baru"], ["combo.created", "warn"],
+     ["combo.created", "refcombo"], ["combo.created", "via-cli"]]);
   check("mutasi CSRF/anon tidak menulis",
     ["csrf1", "csrf2", "csrf3", "csrf4", "anon"].map((n) => !!comboByName(n)),
     [false, false, false, false, false]);
@@ -1037,6 +1074,11 @@ try {
     updated.json.models, updated.json.createdAt],
     [200, "kedua", "round-robin", ["m9"], "2026-12-17T02:00:00.000Z"]);
   check("mutasi PUT baris DB", JSON.parse(comboByName("kedua").models), ["m9"]);
+  check("invalidasi PUT payload fields urutan body",
+    [invalidations.length, invalidations[4]?.payload],
+    [5, { v: 1, eventId: invalidations[4]?.payload?.eventId,
+          type: "combo.updated", id: "c2", name: "kedua",
+          prevName: "kedua", fields: ["models", "kind"] }]);
   check("mutasi PUT nama sendiri 200",
     (await rawReqBody(mut.port, "/api/combos/c2", auth, "PUT", { name: "kedua" })).status, 200);
   const putTaken = await rawReqBody(mut.port, "/api/combos/c2", auth, "PUT", { name: "baru" });
@@ -1050,6 +1092,11 @@ try {
   // DELETE sukses lalu 404.
   const deleted = await rawReqBody(mut.port, `/api/combos/${warned.json.id}`, auth, "DELETE", "");
   check("mutasi DELETE sukses", [deleted.status, deleted.json], [200, { success: true }]);
+  // +PUT nama sendiri (fields [name]) +DELETE warn = 7.
+  check("invalidasi PUT nama sendiri + DELETE",
+    [invalidations.length, invalidations[5]?.payload?.fields,
+     invalidations[6]?.payload?.type, invalidations[6]?.payload?.prevName],
+    [7, ["name"], "combo.deleted", "warn"]);
   check("mutasi DELETE lagi 404",
     (await rawReqBody(mut.port, `/api/combos/${warned.json.id}`, auth, "DELETE", "")).status, 404);
   // JSON rusak -> 500 generik route.
@@ -1089,6 +1136,17 @@ try {
   check("mutasi id %2F fallback", encodedId.json?.fallback, true);
   check("mutasi fallback tepat sejumlah kasus", fallbackHits, hitsM + fallbackCases.length + 2);
   check("mutasi fallback tidak mengubah DB", comboCount(), countBefore);
+  check("invalidasi fallback/error nol tambahan", invalidations.length, 7);
+  // Klien tidak bisa mencapai endpoint internal lewat sidecar,
+  // bahkan membawa token yang benar: 404, mock tidak disentuh.
+  const hitsBeforeInternal = fallbackHits;
+  const internalViaSidecar = await rawReqBody(mut.port,
+    "/api/yur/internal/combo-invalidate",
+    { "x-yur-internal-token": INVALIDATE_TOKEN }, "POST",
+    { v: 1, eventId: "evt-klien", type: "combo.deleted", id: "c1", prevName: "pertama" });
+  check("invalidasi endpoint internal via sidecar 404",
+    [internalViaSidecar.status, fallbackHits, invalidations.length],
+    [404, hitsBeforeInternal, 7]);
   // requireLogin=false lokal murni boleh mutasi; Origin asing
   // kena CSRF Origin-beda-host lebih dulu.
   setSettings({ requireLogin: false });
@@ -1111,6 +1169,9 @@ try {
   const list = await rawReq(mut.port, "/api/combos", auth);
   check("mutasi GET melihat hasil tulis",
     list.json.combos.some((c) => c.name === "balapan"), true);
+  // lokal + pemenang balapan: tepat 9, yang kalah 400 tidak notify.
+  check("invalidasi lokal + balapan tepat satu",
+    [invalidations.length, invalidations[8]?.payload?.name], [9, "balapan"]);
 } finally { mut.child.kill(); }
 
 // Flag tulis mati (YUR_API_RUST saja): mutasi fallback Node utuh.
@@ -1130,6 +1191,7 @@ try {
 const mutPub = await startSidecar({
   YUR_API_RUST: "1", YUR_API_RUST_WRITE: "1", DATA_DIR: dataDir,
   YUR_VERSION: "1.13.4", YUR_PUBLIC_MODE: "1",
+  YUR_INTERNAL_INVALIDATE_TOKEN: INVALIDATE_TOKEN,
 });
 try {
   const r = await rawReqBody(mutPub.port, "/api/combos",
@@ -1139,7 +1201,37 @@ try {
     { "x-yur-public": "1", "sec-fetch-site": "cross-site", ...auth }, "POST", { name: "publik2" });
   check("mutasi mode publik CSRF duluan 403", c.status, 403);
   check("mutasi mode publik tidak menulis", !!comboByName("publik"), false);
+  check("invalidasi mode publik nol tambahan", invalidations.length, 9);
 } finally { mutPub.child.kill(); }
+
+// Token invalidasi absen: mutasi fallback Node sebelum tulis,
+// DB tidak berubah oleh Rust, nol notify.
+const mutNoToken = await startSidecar({
+  YUR_API_RUST: "1", YUR_API_RUST_WRITE: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+});
+try {
+  const before = comboCount();
+  const r = await rawReqBody(mutNoToken.port, "/api/combos", auth, "POST", { name: "tanpa-token" });
+  check("invalidasi token absen fallback Node", r.json?.fallback, true);
+  check("invalidasi token absen DB utuh + nol notify",
+    [comboCount(), invalidations.length], [before, 9]);
+} finally { mutNoToken.child.kill(); }
+
+// Notify gagal (Node 500): mutasi sudah commit, respons tetap
+// 201 + baris DB ada (fail-open jujur, tanpa retry).
+const mutNotifyFail = await startSidecar({
+  YUR_API_RUST: "1", YUR_API_RUST_WRITE: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+  YUR_INTERNAL_INVALIDATE_TOKEN: INVALIDATE_TOKEN,
+});
+try {
+  invalidateFail = true;
+  const r = await rawReqBody(mutNotifyFail.port, "/api/combos", auth, "POST",
+    { name: "notify-gagal", models: ["m"] });
+  invalidateFail = false;
+  check("invalidasi notify gagal respons tetap 201", r.status, 201);
+  check("invalidasi notify gagal baris DB ada + tepat satu percobaan",
+    [!!comboByName("notify-gagal"), invalidations.length], [true, 10]);
+} finally { mutNotifyFail.child.kill(); }
 
 mock.close();
 db.close();

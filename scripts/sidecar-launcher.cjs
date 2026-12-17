@@ -8,6 +8,7 @@
 const fs = require("fs");
 const path = require("path");
 const { spawn } = require("child_process");
+const crypto = require("crypto");
 
 function resolveSidecarBin(env = process.env, root = path.join(__dirname, "..")) {
   if (env.YUR_SIDECAR_BIN) return env.YUR_SIDECAR_BIN;
@@ -65,7 +66,20 @@ function startSidecar(env = process.env, spawnFn = spawn, root, options = {}) {
     childEnv.YUR_API_RUST = "1";
     // Batch mutasi API Rust #1 (combos POST/PUT/DELETE): flag
     // tulis terpisah, hanya diteruskan di atas YUR_API_RUST=1.
-    if (env.YUR_API_RUST_WRITE === "1") childEnv.YUR_API_RUST_WRITE = "1";
+    if (env.YUR_API_RUST_WRITE === "1") {
+      childEnv.YUR_API_RUST_WRITE = "1";
+      // Kanal invalidasi Rust->Node (mutasi combos): token
+      // per-proses. Token operator sah (>=32) dihormati; selain
+      // itu dibangkitkan di sini, disetel ke env Node ini (route
+      // internal membacanya) dan diteruskan ke anak. Tidak
+      // pernah dilog. Flag tulis mati: tidak disentuh sama sekali.
+      const operatorToken = env.YUR_INTERNAL_INVALIDATE_TOKEN;
+      const token = typeof operatorToken === "string" && operatorToken.length >= 32
+        ? operatorToken
+        : crypto.randomBytes(32).toString("hex");
+      process.env.YUR_INTERNAL_INVALIDATE_TOKEN = token;
+      childEnv.YUR_INTERNAL_INVALIDATE_TOKEN = token;
+    }
     for (const k of ["DATA_DIR", "JWT_SECRET", "YUR_DB_PATH"]) if (env[k]) childEnv[k] = env[k];
     // Batch API #3 (providers + dekripsi connCrypto read-only):
     // master secret env hanya ke anak saat flag nyala, tidak dilog.

@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   nextResponse: Symbol("next"),
@@ -431,5 +431,53 @@ describe("dashboard guard kapitalisasi path (bypass /V1) + Vary Origin", () => {
       expect.anything(),
       { headers: { Vary: "Origin" } },
     );
+  });
+});
+
+describe("dashboard guard kanal invalidasi combos", () => {
+  const TOKEN = "t".repeat(64);
+  const PATH = "/api/yur/internal/combo-invalidate";
+  function internalReq(headers = {}, method = "POST", path = PATH) {
+    return { ...request(path, headers), method };
+  }
+  beforeEach(() => {
+    vi.clearAllMocks();
+    process.env.YUR_INTERNAL_INVALIDATE_TOKEN = TOKEN;
+    delete process.env.YUR_PUBLIC_MODE;
+    mocks.getSettings.mockResolvedValue({ requireLogin: true });
+    mocks.getConsistentMachineId.mockResolvedValue("cli-token");
+    mocks.verifyDashboardAuthToken.mockResolvedValue(false);
+    mocks.getDashboardAuthSession.mockResolvedValue(null);
+  });
+  afterEach(() => {
+    delete process.env.YUR_INTERNAL_INVALIDATE_TOKEN;
+    delete process.env.YUR_PUBLIC_MODE;
+  });
+
+  it("POST token valid lewat tanpa sesi", async () => {
+    const r = await proxy(internalReq({ "x-yur-internal-token": TOKEN }));
+    expect(r).toBe(mocks.nextResponse);
+  });
+  it("token salah/absen tetap 401 deny-by-default", async () => {
+    expect((await proxy(internalReq({ "x-yur-internal-token": "x".repeat(64) }))).status).toBe(401);
+    expect((await proxy(internalReq({}))).status).toBe(401);
+  });
+  it("method selain POST token valid tetap 401", async () => {
+    expect((await proxy(internalReq({ "x-yur-internal-token": TOKEN }, "GET"))).status).toBe(401);
+  });
+  it("mode publik + x-yur-public tetap 404 walau token valid", async () => {
+    process.env.YUR_PUBLIC_MODE = "1";
+    const r = await proxy(internalReq({ "x-yur-internal-token": TOKEN, "x-yur-public": "1" }));
+    expect(r.status).toBe(404);
+  });
+  it("CSRF cross-site tetap 403 walau token valid", async () => {
+    const r = await proxy(internalReq({
+      "x-yur-internal-token": TOKEN, "sec-fetch-site": "cross-site",
+    }));
+    expect(r.status).toBe(403);
+  });
+  it("env token pendek: pengecualian tidak berlaku", async () => {
+    process.env.YUR_INTERNAL_INVALIDATE_TOKEN = "pendek";
+    expect((await proxy(internalReq({ "x-yur-internal-token": "pendek" }))).status).toBe(401);
   });
 });
