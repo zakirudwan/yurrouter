@@ -599,7 +599,7 @@ pub fn js_date_ms(v: &Value) -> Option<i64> {
 }
 
 /// maskPool: proxyUrl String(pool.proxyUrl || "") dengan
-/// relay_secret=... pertama diganti <redacted>. None = proxyUrl
+/// relay_secret=... pertama diganti ***. None = proxyUrl
 /// objek/array (String() JS tidak dicerminkan) -> fallback Node.
 fn mask_pool(pool: &Value) -> Option<Value> {
     let mut map = pool.as_object()?.clone();
@@ -613,22 +613,9 @@ fn mask_pool(pool: &Value) -> Option<Value> {
         Some(Value::Number(n)) => n.to_string(),
         Some(_) => return None,
     };
-    let masked = match raw.find("relay_secret=") {
-        Some(at) => {
-            let rest = &raw[at + "relay_secret=".len()..];
-            let take = rest
-                .char_indices()
-                .find(|(_, c)| *c == '&' || c.is_whitespace())
-                .map(|(i, _)| i)
-                .unwrap_or(rest.len());
-            if take == 0 {
-                raw.clone()
-            } else {
-                format!("{}relay_secret=<redacted>{}", &raw[..at], &rest[take..])
-            }
-        }
-        None => raw,
-    };
+    // Regex JS persis (kemunculan pertama yang cocok,
+    // whitespace JS): reuse mask batch mutasi #4.
+    let masked = crate::nodes_pools_mut::mask_relay_secret(&raw);
     map.insert("proxyUrl".into(), json!(masked));
     Some(Value::Object(map))
 }
@@ -1366,9 +1353,18 @@ mod tests {
         assert_eq!(r["proxyPools"][0]["boundConnectionCount"], 0);
         assert_eq!(
             r["proxyPools"][1]["proxyUrl"],
-            "http://x/?relay_secret=<redacted>&y=1"
+            "http://x/?relay_secret=***&y=1"
         );
         assert_eq!(r["proxyPools"][1]["isActive"], true);
+        // Kemunculan pertama kosong: regex JS memask yang kedua.
+        let rows2 = vec![json!({"id": "p9", "isActive": 1, "testStatus": null,
+            "data": "{\"name\":\"C\",\"proxyUrl\":\"http://x/?relay_secret=&relay_secret=abc&y=1\"}",
+            "createdAt": "t", "updatedAt": "2026-12-18T00:00:00.000Z"})];
+        let r2 = proxy_pools_response(&rows2, None).unwrap();
+        assert_eq!(
+            r2["proxyPools"][0]["proxyUrl"],
+            "http://x/?relay_secret=&relay_secret=***&y=1"
+        );
         assert_eq!(js_date_ms(&json!("1970-01-01T00:00:00.000Z")), Some(0));
         assert_eq!(
             js_date_ms(&json!("2026-12-18T08:00:00+07:00")),

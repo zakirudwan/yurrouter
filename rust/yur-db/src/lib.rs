@@ -3,9 +3,11 @@
 //! Kontrak transisi (docs/rust-rewrite-plan.md):
 //! - **Node tetap penulis DB utama.** Jalur baca membuka DB
 //!   `SQLITE_OPEN_READ_ONLY` + `PRAGMA query_only`. Satu-satunya
-//!   pengecualian: `combos_writer` (batch mutasi API Rust #1,
-//!   di belakang flag tulis terpisah default mati) menulis tabel
-//!   combos dalam transaksi WAL IMMEDIATE.
+//!   pengecualian: writer batch mutasi API Rust
+//!   (`combos_writer`, `settings_writer`,
+//!   `nodes_pools_writer`; di belakang flag tulis terpisah
+//!   default mati) menulis tabelnya dalam transaksi WAL
+//!   IMMEDIATE.
 //! - Schema/WAL-compatible dengan DB Node (`src/lib/db/schema.js`,
 //!   SCHEMA_VERSION 9, `journal_mode=WAL`), bukan byte-compatible:
 //!   kita membaca file yang sama, tidak menulis format sendiri.
@@ -30,6 +32,7 @@
 
 pub mod combos_writer;
 pub mod conn_crypto;
+pub mod nodes_pools_writer;
 pub mod settings_writer;
 
 use hmac::{Hmac, Mac};

@@ -1,4 +1,4 @@
-// Golden differential batch API #1+#2+#3+#4+#5 + mutasi combos #1: sidecar Rust hidup
+// Golden differential batch API #1+#2+#3+#4+#5 + mutasi combos/settings/node-pool: sidecar Rust hidup
 // lawan referensi JS route (health/version/require-login/auth-status +
 // settings/combos/provider-nodes/proxy-pools berauth + guard +
 // providers dekripsi connCrypto + katalog registry catalog=1 +
@@ -364,6 +364,7 @@ let fallbackHits = 0;
 const INVALIDATE_TOKEN = "g".repeat(64);
 const invalidations = [];
 const settingsInvalidations = [];
+const nodeInvalidations = [];
 let invalidateFail = false;
 const mock = http.createServer((req, res) => {
   let body = "";
@@ -371,6 +372,16 @@ const mock = http.createServer((req, res) => {
   req.on("end", () => {
     if (req.url === "/api/yur/internal/settings-invalidate") {
       settingsInvalidations.push({
+        token: req.headers["x-yur-internal-token"] || null,
+        cookie: req.headers.cookie || null,
+        payload: body ? JSON.parse(body) : null,
+      });
+      res.writeHead(invalidateFail ? 500 : 200, { "content-type": "application/json" });
+      res.end(JSON.stringify(invalidateFail ? { error: "mock gagal" } : { ok: true }));
+      return;
+    }
+    if (req.url === "/api/yur/internal/provider-node-invalidate") {
+      nodeInvalidations.push({
         token: req.headers["x-yur-internal-token"] || null,
         cookie: req.headers.cookie || null,
         payload: body ? JSON.parse(body) : null,
@@ -579,7 +590,7 @@ try {
   check("pools urut+mask", pools.json.proxyPools.map((p) => [p.id, p.proxyUrl, p.isActive]),
     [["p3", "http://proxy.example:8080", true],
      ["p2", "", false],
-     ["p1", "http://relay.example/?relay_secret=<redacted>&y=1", true]]);
+     ["p1", "http://relay.example/?relay_secret=***&y=1", true]]);
   const poolsActive = await rawReq(port, "/api/proxy-pools?isActive=true&includeUsage=true", auth);
   check("pools filter+usage", poolsActive.json.proxyPools.map((p) => [p.id, p.boundConnectionCount]),
     [["p3", 1], ["p1", 2]]);
@@ -1421,6 +1432,336 @@ try {
     [404, hitsBeforeInternalS, notifyBeforeInternalS]);
 } finally { setMut.child.kill(); }
 
+// ===== Batch mutasi #4: POST provider-nodes + proxy-pools =====
+// Konstanta referensi diekstrak dari source JS hidup
+// (providerMeta prefix, default baseUrl route node,
+// VALID_PROXY_TYPES route pool) — berubah tanpa port ulang
+// Rust = golden merah.
+const providerMetaSrc = fs.readFileSync(
+  path.join(repoRoot, "src/shared/constants/providerMeta.js"), "utf8");
+const nodePrefix = (name) =>
+  providerMetaSrc.match(new RegExp(`${name} = "([^"]+)"`))[1];
+const nodeRouteSrc = fs.readFileSync(
+  path.join(repoRoot, "src/app/api/provider-nodes/route.js"), "utf8");
+const nodeDefaultBase = (name) =>
+  nodeRouteSrc.match(new RegExp(`${name} = \\{\\s*baseUrl: "([^"]+)"`))[1];
+const poolRouteSrc = fs.readFileSync(
+  path.join(repoRoot, "src/app/api/proxy-pools/route.js"), "utf8");
+const VALID_POOL_TYPES = [...poolRouteSrc
+  .match(/VALID_PROXY_TYPES = \[([^\]]+)\]/)[1]
+  .matchAll(/"([a-z]+)"/g)].map((m) => m[1]);
+const refMaskPool = (s) => s.replace(/relay_secret=[^&\s]+/, "relay_secret=***");
+const nodeCount = () =>
+  db.prepare("SELECT COUNT(*) AS n FROM providerNodes").get().n;
+const poolCount = () =>
+  db.prepare("SELECT COUNT(*) AS n FROM proxyPools").get().n;
+const nodeRowById = (id) =>
+  db.prepare("SELECT * FROM providerNodes WHERE id = ?").get(id);
+const poolRowById = (id) =>
+  db.prepare("SELECT * FROM proxyPools WHERE id = ?").get(id);
+setSettings({ password: "$2a$hash" });
+const npMut = await startSidecar({
+  YUR_API_RUST: "1", YUR_API_RUST_WRITE: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+  YUR_INTERNAL_INVALIDATE_TOKEN: INVALIDATE_TOKEN,
+});
+try {
+  const hitsNP = fallbackHits;
+  const nonLocal = { ...auth, "x-forwarded-for": "203.0.113.9" };
+  // Node openai default (non-lokal pun boleh: tanpa baseUrl
+  // JS tidak cek SSRF).
+  const nodeA = await rawReqBody(npMut.port, "/api/provider-nodes", nonLocal, "POST",
+    { name: "  Node A ", prefix: " pa ", apiType: "responses" });
+  check("node POST status+vary", [nodeA.status, nodeA.headers.vary], [201, "Origin"]);
+  check("node POST urutan kunci", Object.keys(nodeA.json.node),
+    ["id", "type", "name", "prefix", "apiType", "baseUrl", "createdAt", "updatedAt"]);
+  check("node POST id prefix+uuid",
+    [nodeA.json.node.id.startsWith(
+       `${nodePrefix("OPENAI_COMPATIBLE_PREFIX")}responses-`),
+     /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+       .test(nodeA.json.node.id.slice(-36))],
+    [true, true]);
+  check("node POST isi default JS",
+    [nodeA.json.node.name, nodeA.json.node.prefix, nodeA.json.node.apiType,
+     nodeA.json.node.baseUrl,
+     nodeA.json.node.createdAt === nodeA.json.node.updatedAt],
+    ["Node A", "pa", "responses",
+     nodeDefaultBase("OPENAI_COMPATIBLE_DEFAULTS"), true]);
+  const nodeARow = nodeRowById(nodeA.json.node.id);
+  check("node POST baris DB",
+    [nodeARow.type, nodeARow.name, JSON.parse(nodeARow.data),
+     Object.keys(JSON.parse(nodeARow.data))],
+    ["openai-compatible", "Node A",
+     { prefix: "pa", apiType: "responses",
+       baseUrl: nodeDefaultBase("OPENAI_COMPATIBLE_DEFAULTS") },
+     ["prefix", "apiType", "baseUrl"]]);
+  check("node invalidasi satu + token + tanpa cookie",
+    [nodeInvalidations.length, nodeInvalidations[0]?.token,
+     nodeInvalidations[0]?.cookie],
+    [1, INVALIDATE_TOKEN, null]);
+  check("node invalidasi payload",
+    [nodeInvalidations[0]?.payload?.v, nodeInvalidations[0]?.payload?.type,
+     nodeInvalidations[0]?.payload?.id, nodeInvalidations[0]?.payload?.name,
+     nodeInvalidations[0]?.payload?.nodeType,
+     /^[0-9a-f-]{36}$/.test(nodeInvalidations[0]?.payload?.eventId || "")],
+    [1, "provider_node.created", nodeA.json.node.id, "Node A",
+     "openai-compatible", true]);
+  // Anthropic lokal: /messages/ ter-strip, tanpa apiType.
+  const nodeB = await rawReqBody(npMut.port, "/api/provider-nodes", auth, "POST",
+    { name: "Node B", prefix: "pb", type: "anthropic-compatible",
+      baseUrl: "http://127.0.0.1:8080/v1/messages/" });
+  check("node anthropic lokal sanitasi",
+    [nodeB.status, nodeB.json.node.baseUrl,
+     nodeB.json.node.id.startsWith(nodePrefix("ANTHROPIC_COMPATIBLE_PREFIX")),
+     "apiType" in nodeB.json.node],
+    [201, "http://127.0.0.1:8080/v1", true, false]);
+  check("node anthropic data DB tanpa apiType",
+    Object.keys(JSON.parse(nodeRowById(nodeB.json.node.id).data)),
+    ["prefix", "baseUrl"]);
+  // Embedding lokal: /embeddings ter-strip.
+  const nodeC = await rawReqBody(npMut.port, "/api/provider-nodes", auth, "POST",
+    { name: "Node C", prefix: "pc", type: "custom-embedding",
+      baseUrl: "https://emb.example/v1/embeddings" });
+  check("node embedding lokal sanitasi",
+    [nodeC.status, nodeC.json.node.baseUrl,
+     nodeC.json.node.id.startsWith(nodePrefix("CUSTOM_EMBEDDING_PREFIX"))],
+    [201, "https://emb.example/v1", true]);
+  // OpenAI lokal: slash ekor dipertahankan.
+  const nodeD = await rawReqBody(npMut.port, "/api/provider-nodes", auth, "POST",
+    { name: "Node D", prefix: "pd", apiType: "chat",
+      baseUrl: "https://api.example/v1/" });
+  check("node openai slash ekor utuh",
+    [nodeD.status, nodeD.json.node.baseUrl], [201, "https://api.example/v1/"]);
+  // Duplikat prefix sah di JS: dua-duanya 201 id beda.
+  const dup1 = await rawReqBody(npMut.port, "/api/provider-nodes", auth, "POST",
+    { name: "Dup 1", prefix: "dup", apiType: "chat" });
+  const dup2 = await rawReqBody(npMut.port, "/api/provider-nodes", auth, "POST",
+    { name: "Dup 2", prefix: "dup", apiType: "chat" });
+  check("node duplikat prefix dua 201",
+    [dup1.status, dup2.status, dup1.json.node.id !== dup2.json.node.id],
+    [201, 201, true]);
+  // Pool default lokal + mask relay_secret.
+  const notifyBeforePool = nodeInvalidations.length;
+  const poolA = await rawReqBody(npMut.port, "/api/proxy-pools",
+    { ...auth, origin: `http://127.0.0.1:${npMut.port}` }, "POST",
+    { name: " Pool A ",
+      proxyUrl: " https://relay.example/?relay_secret=s3cr3t&x=1 " });
+  check("pool POST status+vary", [poolA.status, poolA.headers.vary], [201, "Origin"]);
+  check("pool POST urutan kunci", Object.keys(poolA.json.proxyPool),
+    ["id", "name", "proxyUrl", "noProxy", "type", "isActive", "strictProxy",
+     "testStatus", "lastTestedAt", "lastError", "createdAt", "updatedAt"]);
+  check("pool POST isi default+mask persis regex JS",
+    [poolA.json.proxyPool.name, poolA.json.proxyPool.proxyUrl,
+     poolA.json.proxyPool.noProxy, poolA.json.proxyPool.type,
+     poolA.json.proxyPool.isActive, poolA.json.proxyPool.strictProxy,
+     poolA.json.proxyPool.testStatus, poolA.json.proxyPool.lastTestedAt,
+     poolA.json.proxyPool.lastError],
+    ["Pool A", refMaskPool("https://relay.example/?relay_secret=s3cr3t&x=1"),
+     "", "http", true, false, "unknown", null, null]);
+  const poolARow = poolRowById(poolA.json.proxyPool.id);
+  check("pool POST baris DB tak ter-mask",
+    [poolARow.isActive, poolARow.testStatus, JSON.parse(poolARow.data),
+     Object.keys(JSON.parse(poolARow.data))],
+    [1, "unknown",
+     { name: "Pool A", proxyUrl: "https://relay.example/?relay_secret=s3cr3t&x=1",
+       noProxy: "", type: "http", strictProxy: false,
+       lastTestedAt: null, lastError: null },
+     ["name", "proxyUrl", "noProxy", "type", "strictProxy",
+      "lastTestedAt", "lastError"]]);
+  check("pool POST tanpa notify (JS tanpa efek in-memory)",
+    nodeInvalidations.length, notifyBeforePool);
+  // Semua type pool valid dari source JS.
+  for (const t of VALID_POOL_TYPES) {
+    const r = await rawReqBody(npMut.port, "/api/proxy-pools", auth, "POST",
+      { name: `Pool ${t}`, proxyUrl: "socks5://127.0.0.1:1080", type: t,
+        isActive: false, strictProxy: true, noProxy: " localhost " });
+    check(`pool type ${t}`,
+      [r.status, r.json.proxyPool.type, r.json.proxyPool.isActive,
+       r.json.proxyPool.strictProxy, r.json.proxyPool.noProxy],
+      [201, t, false, true, "localhost"]);
+  }
+  // Mask kemunculan kedua bila pertama kosong (regex JS).
+  const poolMask2 = await rawReqBody(npMut.port, "/api/proxy-pools", auth, "POST",
+    { name: "Pool Mask", proxyUrl: "https://r.example/?relay_secret=&relay_secret=abc&x=1" });
+  check("pool mask kemunculan kedua",
+    poolMask2.json.proxyPool.proxyUrl,
+    refMaskPool("https://r.example/?relay_secret=&relay_secret=abc&x=1"));
+  // Type invalid -> http, boolean null dicerminkan.
+  const poolNull = await rawReqBody(npMut.port, "/api/proxy-pools", auth, "POST",
+    { name: "Pool Null", proxyUrl: "http://proxy.example:8080",
+      type: "aneh", isActive: null, strictProxy: null });
+  check("pool type invalid+null boolean",
+    [poolNull.status, poolNull.json.proxyPool.type,
+     poolNull.json.proxyPool.isActive, poolNull.json.proxyPool.strictProxy],
+    [201, "http", false, false]);
+  // Error deterministik urutan JS.
+  for (const [label, body, want] of [
+    ["tanpa nama", { prefix: "p" }, "Name is required"],
+    ["tanpa prefix", { name: "a" }, "Prefix is required"],
+    ["baseUrl spasi", { name: "a", prefix: "p", baseUrl: "   ", type: "aneh" },
+      "Only http/https URLs allowed"],
+    ["type aneh", { name: "a", prefix: "p", type: "aneh" },
+      "Invalid provider node type"],
+    ["apiType aneh", { name: "a", prefix: "p", apiType: "embeddings" },
+      "Invalid OpenAI compatible API type"],
+    ["apiType absen", { name: "a", prefix: "p" },
+      "Invalid OpenAI compatible API type"],
+  ]) {
+    const r = await rawReqBody(npMut.port, "/api/provider-nodes", auth, "POST", body);
+    check(`node POST 400 ${label}`, [r.status, r.json], [400, { error: want }]);
+  }
+  for (const [label, body, want] of [
+    ["tanpa nama", {}, "Name is required"],
+    ["tanpa proxyUrl", { name: "a" }, "Proxy URL is required"],
+  ]) {
+    const r = await rawReqBody(npMut.port, "/api/proxy-pools", auth, "POST", body);
+    check(`pool POST 400 ${label}`, [r.status, r.json], [400, { error: want }]);
+  }
+  // Non-lokal: error mendahului SSRF tetap 400 Rust.
+  const nonLocalErr = await rawReqBody(npMut.port, "/api/proxy-pools",
+    nonLocal, "POST", {});
+  check("pool non-lokal tanpa nama 400 Rust",
+    [nonLocalErr.status, nonLocalErr.json], [400, { error: "Name is required" }]);
+  // JSON rusak -> 500 generik route.
+  const nodeMalformed = await rawReqBody(npMut.port, "/api/provider-nodes",
+    auth, "POST", "{rusak");
+  check("node JSON rusak 500", [nodeMalformed.status, nodeMalformed.json],
+    [500, { error: "Failed to create provider node" }]);
+  const poolMalformed = await rawReqBody(npMut.port, "/api/proxy-pools",
+    auth, "POST", "{rusak");
+  check("pool JSON rusak 500", [poolMalformed.status, poolMalformed.json],
+    [500, { error: "Failed to create proxy pool" }]);
+  // Guard: CSRF sebelum auth, anon 401, CLI token 201.
+  const csrfNode = await rawReqBody(npMut.port, "/api/provider-nodes",
+    { ...auth, "sec-fetch-site": "cross-site" }, "POST",
+    { name: "csrf", prefix: "p", apiType: "chat" });
+  check("node CSRF cross-site", [csrfNode.status, csrfNode.json],
+    [403, { error: "CSRF: cross-site ditolak" }]);
+  const csrfPool = await rawReqBody(npMut.port, "/api/proxy-pools",
+    { ...auth, origin: "https://evil.example" }, "POST",
+    { name: "csrf", proxyUrl: "http://proxy.example" });
+  check("pool CSRF Origin beda", [csrfPool.status, csrfPool.json],
+    [403, { error: "CSRF: Origin tidak sama" }]);
+  check("pool CSRF sebelum auth",
+    (await rawReqBody(npMut.port, "/api/proxy-pools",
+      { "sec-fetch-site": "cross-site" }, "POST",
+      { name: "csrf", proxyUrl: "x" })).status, 403);
+  const anonNode = await rawReqBody(npMut.port, "/api/provider-nodes", {}, "POST",
+    { name: "anon", prefix: "p", apiType: "chat" });
+  const anonPool = await rawReqBody(npMut.port, "/api/proxy-pools", {}, "POST",
+    { name: "anon", proxyUrl: "x" });
+  check("node+pool anon 401", [anonNode.status, anonPool.status], [401, 401]);
+  const cliNode = await rawReqBody(npMut.port, "/api/provider-nodes",
+    { "x-9r-cli-token": CLI_TOKEN }, "POST",
+    { name: "Node CLI", prefix: "cli", apiType: "chat" });
+  const cliPool = await rawReqBody(npMut.port, "/api/proxy-pools",
+    { "x-9r-cli-token": CLI_TOKEN }, "POST",
+    { name: "Pool CLI", proxyUrl: "http://proxy.example:3128" });
+  check("node+pool CLI token 201", [cliNode.status, cliPool.status], [201, 201]);
+  check("node+pool jalur Rust tanpa fallback", fallbackHits, hitsNP);
+  // Notify hanya node sukses: A,B,C,D,dup x2,CLI = 7.
+  check("node invalidasi hanya sukses",
+    [nodeInvalidations.length,
+     nodeInvalidations.every((i) => i.payload.type === "provider_node.created")],
+    [7, true]);
+  // Fallback: bentuk aneh / SSRF non-lokal / URL tak ketat.
+  const countsBeforeFallback = [nodeCount(), poolCount()];
+  const fallbackCasesNP = [
+    ["node kunci asing", "/api/provider-nodes", auth,
+      { name: "x", prefix: "p", apiType: "chat", extra: 1 }],
+    ["node nama angka", "/api/provider-nodes", auth,
+      { name: 123, prefix: "p", apiType: "chat" }],
+    ["node body array", "/api/provider-nodes", auth, [1, 2]],
+    ["node surrogate", "/api/provider-nodes", auth,
+      "{\"name\":\"\\ud800\",\"prefix\":\"p\",\"apiType\":\"chat\"}"],
+    ["node kapital", "/API/PROVIDER-NODES", auth,
+      { name: "x", prefix: "p", apiType: "chat" }],
+    ["node slash", "/api/provider-nodes/", auth,
+      { name: "x", prefix: "p", apiType: "chat" }],
+    ["node non-lokal baseUrl", "/api/provider-nodes", nonLocal,
+      { name: "x", prefix: "p", apiType: "chat",
+        baseUrl: "https://api.example/v1" }],
+    ["node lokal ftp", "/api/provider-nodes", auth,
+      { name: "x", prefix: "p", apiType: "chat", baseUrl: "ftp://api.example/v1" }],
+    ["node lokal userinfo", "/api/provider-nodes", auth,
+      { name: "x", prefix: "p", apiType: "chat",
+        baseUrl: "https://user:pass@api.example/v1" }],
+    ["node lokal underscore host", "/api/provider-nodes", auth,
+      { name: "x", prefix: "p", apiType: "chat", baseUrl: "https://api_example/v1" }],
+    ["node lokal port raksasa", "/api/provider-nodes", auth,
+      { name: "x", prefix: "p", apiType: "chat",
+        baseUrl: "https://api.example:99999/v1" }],
+    ["node nama kepanjangan", "/api/provider-nodes", auth,
+      { name: "n".repeat(4001), prefix: "p", apiType: "chat" }],
+    ["pool kunci asing", "/api/proxy-pools", auth,
+      { name: "x", proxyUrl: "http://proxy.example", extra: 1 }],
+    ["pool isActive string", "/api/proxy-pools", auth,
+      { name: "x", proxyUrl: "http://proxy.example", isActive: "true" }],
+    ["pool non-lokal SSRF Node", "/api/proxy-pools", nonLocal,
+      { name: "x", proxyUrl: "https://proxy.example:8080" }],
+    ["pool kapital", "/API/PROXY-POOLS", auth,
+      { name: "x", proxyUrl: "http://proxy.example" }],
+    ["pool slash", "/api/proxy-pools/", auth,
+      { name: "x", proxyUrl: "http://proxy.example" }],
+  ];
+  for (const [label, p, headers, body] of fallbackCasesNP) {
+    const r = await rawReqBody(npMut.port, p, headers, "POST", body);
+    check(`node+pool fallback ${label}`, r.json?.fallback, true);
+  }
+  check("node+pool fallback tepat sejumlah kasus",
+    fallbackHits, hitsNP + fallbackCasesNP.length);
+  check("node+pool fallback DB utuh + nol notify",
+    [[nodeCount(), poolCount()], nodeInvalidations.length],
+    [countsBeforeFallback, 7]);
+  // Klien tidak bisa mencapai endpoint internal lewat sidecar.
+  const hitsBeforeInternalNP = fallbackHits;
+  const internalNP = await rawReqBody(npMut.port,
+    "/api/yur/internal/provider-node-invalidate",
+    { "x-yur-internal-token": INVALIDATE_TOKEN }, "POST",
+    { v: 1, eventId: "evt-klien-1", type: "provider_node.created",
+      id: "x", name: "x", nodeType: "openai-compatible" });
+  check("node endpoint internal via sidecar 404",
+    [internalNP.status, fallbackHits, nodeInvalidations.length],
+    [404, hitsBeforeInternalNP, 7]);
+  // requireLogin=false lokal murni boleh create.
+  setSettings({ requireLogin: false });
+  const localNode = await rawReqBody(npMut.port, "/api/provider-nodes",
+    { host: `127.0.0.1:${npMut.port}` }, "POST",
+    { name: "Node Lokal", prefix: "lokal", apiType: "chat" });
+  const localPool = await rawReqBody(npMut.port, "/api/proxy-pools",
+    { host: `127.0.0.1:${npMut.port}` }, "POST",
+    { name: "Pool Lokal", proxyUrl: "http://127.0.0.1:8080" });
+  check("node+pool requireLogin=false lokal 201",
+    [localNode.status, localPool.status], [201, 201]);
+  setSettings({ password: "$2a$hash" });
+  // Konkurensi: create bersamaan semua 201 id beda.
+  const racePools = await Promise.all([
+    rawReqBody(npMut.port, "/api/proxy-pools", auth, "POST",
+      { name: "Pool Balap 1", proxyUrl: "http://proxy.example:8081" }),
+    rawReqBody(npMut.port, "/api/proxy-pools", auth, "POST",
+      { name: "Pool Balap 2", proxyUrl: "http://proxy.example:8082" }),
+  ]);
+  check("pool balapan dua 201 id beda",
+    [racePools.map((r) => r.status),
+     racePools[0].json.proxyPool.id !== racePools[1].json.proxyPool.id],
+    [[201, 201], true]);
+  const raceNodes = await Promise.all([
+    rawReqBody(npMut.port, "/api/provider-nodes", auth, "POST",
+      { name: "Node Balap 1", prefix: "balap", apiType: "chat" }),
+    rawReqBody(npMut.port, "/api/provider-nodes", auth, "POST",
+      { name: "Node Balap 2", prefix: "balap", apiType: "chat" }),
+  ]);
+  check("node balapan prefix sama dua 201",
+    raceNodes.map((r) => r.status), [201, 201]);
+  // GET Rust melihat hasil tulis Rust.
+  const nodeList = await rawReq(npMut.port, "/api/provider-nodes", auth);
+  check("node GET melihat hasil tulis",
+    nodeList.json.nodes.some((n) => n.id === nodeA.json.node.id), true);
+  const poolList = await rawReq(npMut.port, "/api/proxy-pools", auth);
+  check("pool GET melihat hasil tulis ter-mask",
+    poolList.json.proxyPools.find((p) => p.id === poolA.json.proxyPool.id)?.proxyUrl,
+    refMaskPool("https://relay.example/?relay_secret=s3cr3t&x=1"));
+} finally { npMut.child.kill(); }
+
 // Flag tulis mati (YUR_API_RUST saja): mutasi fallback Node utuh.
 const mutOff = await startSidecar({
   YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
@@ -1435,6 +1776,15 @@ try {
   const sp = await rawReqBody(mutOff.port, "/api/settings", auth, "PATCH",
     { rtkEnabled: true });
   check("settings flag tulis mati fallback", sp.json?.fallback, true);
+  const countsOff = [nodeCount(), poolCount()];
+  const nodeOff = await rawReqBody(mutOff.port, "/api/provider-nodes", auth,
+    "POST", { name: "mati", prefix: "p", apiType: "chat" });
+  const poolOff = await rawReqBody(mutOff.port, "/api/proxy-pools", auth,
+    "POST", { name: "mati", proxyUrl: "http://proxy.example" });
+  check("node+pool flag tulis mati fallback + DB utuh",
+    [[nodeOff.json?.fallback, poolOff.json?.fallback],
+     [nodeCount(), poolCount()]],
+    [[true, true], countsOff]);
 } finally { mutOff.child.kill(); }
 
 // Mode publik + flag tulis: x-yur-public 404, CSRF tetap duluan.
@@ -1460,6 +1810,18 @@ try {
     { "x-yur-public": "1", "sec-fetch-site": "cross-site", ...auth },
     "PATCH", { rtkEnabled: true });
   check("settings mode publik CSRF duluan 403", spubCsrf.status, 403);
+  const nodePub = await rawReqBody(mutPub.port, "/api/provider-nodes",
+    { "x-yur-public": "1", ...auth }, "POST",
+    { name: "publik", prefix: "p", apiType: "chat" });
+  const poolPub = await rawReqBody(mutPub.port, "/api/proxy-pools",
+    { "x-yur-public": "1", ...auth }, "POST",
+    { name: "publik", proxyUrl: "http://proxy.example" });
+  check("node+pool mode publik 404",
+    [nodePub.status, poolPub.status], [404, 404]);
+  const poolPubCsrf = await rawReqBody(mutPub.port, "/api/proxy-pools",
+    { "x-yur-public": "1", "sec-fetch-site": "cross-site", ...auth }, "POST",
+    { name: "publik2", proxyUrl: "http://proxy.example" });
+  check("pool mode publik CSRF duluan 403", poolPubCsrf.status, 403);
 } finally { mutPub.child.kill(); }
 
 // Token invalidasi absen: mutasi fallback Node sebelum tulis,
@@ -1476,6 +1838,16 @@ try {
   const sNoToken = await rawReqBody(mutNoToken.port, "/api/settings", auth,
     "PATCH", { rtkEnabled: true });
   check("settings token absen fallback Node", sNoToken.json?.fallback, true);
+  const countsNoToken = [nodeCount(), poolCount()];
+  const notifyNoToken = nodeInvalidations.length;
+  const nodeNoToken = await rawReqBody(mutNoToken.port, "/api/provider-nodes",
+    auth, "POST", { name: "tanpa-token", prefix: "p", apiType: "chat" });
+  const poolNoToken = await rawReqBody(mutNoToken.port, "/api/proxy-pools",
+    auth, "POST", { name: "tanpa-token", proxyUrl: "http://proxy.example" });
+  check("node+pool token absen fallback + DB utuh + nol notify",
+    [[nodeNoToken.json?.fallback, poolNoToken.json?.fallback],
+     [nodeCount(), poolCount()], nodeInvalidations.length],
+    [[true, true], countsNoToken, notifyNoToken]);
 } finally { mutNoToken.child.kill(); }
 
 // Notify gagal (Node 500): mutasi sudah commit, respons tetap
@@ -1498,6 +1870,23 @@ try {
   invalidateFail = false;
   check("settings notify gagal respons tetap 200 + DB berubah",
     [sNotifyFail.status, settingsRaw().headroomTimeoutMs], [200, 7777]);
+  const notifyBeforeFailNP = nodeInvalidations.length;
+  invalidateFail = true;
+  const nodeNotifyFail = await rawReqBody(mutNotifyFail.port,
+    "/api/provider-nodes", auth, "POST",
+    { name: "Node Notify Gagal", prefix: "nf", apiType: "chat" });
+  invalidateFail = false;
+  check("node notify gagal respons tetap 201 + baris DB + satu percobaan",
+    [nodeNotifyFail.status,
+     !!nodeRowById(nodeNotifyFail.json.node.id),
+     nodeInvalidations.length],
+    [201, true, notifyBeforeFailNP + 1]);
+  const poolNotifyFail = await rawReqBody(mutNotifyFail.port,
+    "/api/proxy-pools", auth, "POST",
+    { name: "Pool Notify Gagal", proxyUrl: "http://proxy.example:8083" });
+  check("pool create 201 tanpa notify",
+    [poolNotifyFail.status, nodeInvalidations.length],
+    [201, notifyBeforeFailNP + 1]);
 } finally { mutNotifyFail.child.kill(); }
 
 mock.close();

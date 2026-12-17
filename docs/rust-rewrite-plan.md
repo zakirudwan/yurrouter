@@ -430,3 +430,34 @@ vertex/responses, ->openai), translateRequest/translateResponse
 budget-per-key tetap mati, tes HP, aktivasi produksi (pale-tide/
 hermes-orkut tidak disentuh), push/CI. Kuota 15+15 tidak
 terpenuhi (satu agent).
+
+## Batch mutasi API #4 (provider-nodes/proxy-pools create), 18 Des 2026
+Spec docs/rust-nodes-pools-mutation-spec.md, di atas batch
+mutasi #1 combos + #2/#3 settings (c01f3618, golden
+323/323). Create paling aman saja: POST /api/provider-nodes
++ POST /api/proxy-pools di sidecar belakang
+YUR_API_RUST_WRITE=1 (CSRF -> mode publik -> auth sama,
+writer WAL IMMEDIATE nodes_pools_writer, fallback Node
+sebelum tulis untuk bentuk di luar subset). Node: tiga
+type, default/sanitasi baseUrl persis JS, baseUrl terisi
+non-lokal fallback (DNS SSRF assertPublicUrlResolved tetap
+JS), lokal hanya URL http/https bentuk ketat (WHATWG lain
+fallback), audit provider_node.created lewat kanal
+invalidasi baru /api/yur/internal/provider-node-invalidate
+(token per-proses sama, dedupe, dampak terburuk audit
+palsu). Pool: lokal saja selebihnya fallback SSRF Node,
+normalize/mask relay_secret persis regex JS, tanpa notify
+(create pool JS tanpa audit/cache; konsumen baca DB
+segar). PUT/DELETE keduanya tetap Node (koneksi/enkripsi/
+bound-count). Temuan adversarial: mask GET proxy-pools
+Rust lama bukan *** persis JS + kemunculan pertama kosong
+membocorkan kemunculan kedua; diperbaiki reuse mask POST,
+golden referensi regex JS hidup. Golden lawan JS hidup
+396/396 (konstanta prefix/default/type diekstrak source),
+sidecar unit 36/36, yur-db 13+4, vitest invalidate
+combo/settings/node + launcher 29/29 (test invalidate
+baru masuk daftar CI), fmt+clippy -D warnings bersih.
+Belum: PUT/DELETE node/pool, mutasi keys/providers,
+enkripsi/migrasi, aktivasi produksi (pale-tide/hermes-orkut
+tidak disentuh), push/CI, tes HP, single binary final.
+Kuota 15+15 tidak terpenuhi (satu agent).

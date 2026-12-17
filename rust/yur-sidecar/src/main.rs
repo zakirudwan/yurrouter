@@ -16,6 +16,7 @@ mod api;
 mod catalog;
 mod combos_mut;
 mod embed;
+mod nodes_pools_mut;
 mod settings_mut;
 
 use axum::{
@@ -943,6 +944,7 @@ impl MutKind {
 enum Notify {
     Combo(combos_mut::Invalidation),
     Settings(settings_mut::Invalidation),
+    Node(nodes_pools_mut::Invalidation),
 }
 
 impl Notify {
@@ -950,18 +952,21 @@ impl Notify {
         match self {
             Notify::Combo(_) => "/api/yur/internal/combo-invalidate",
             Notify::Settings(_) => "/api/yur/internal/settings-invalidate",
+            Notify::Node(_) => "/api/yur/internal/provider-node-invalidate",
         }
     }
     fn label(&self) -> &'static str {
         match self {
             Notify::Combo(_) => "combos",
             Notify::Settings(_) => "settings",
+            Notify::Node(_) => "provider-node",
         }
     }
     fn payload(&self, event_id: &str) -> serde_json::Value {
         match self {
             Notify::Combo(inv) => inv.payload(event_id),
             Notify::Settings(inv) => inv.payload(event_id),
+            Notify::Node(inv) => inv.payload(event_id),
         }
     }
 }
@@ -1280,6 +1285,157 @@ async fn settings_mutation(state: AppState, peer: SocketAddr, req: Request) -> R
     finish_mutation(state, peer, parts, bytes, outcome).await
 }
 
+/// Batch mutasi API Rust #4: POST /api/provider-nodes +
+/// POST /api/proxy-pools subset aman di belakang
+/// YUR_API_RUST_WRITE=1 (docs/rust-nodes-pools-mutation-spec.md).
+/// Urutan guard sama persis combos/settings. Create pool
+/// tanpa notify (JS tanpa efek samping in-memory); create
+/// node notify audit provider_node.created.
+#[derive(Clone, Copy)]
+enum CreateKind {
+    Node,
+    Pool,
+}
+
+impl CreateKind {
+    fn fail_message(&self) -> &'static str {
+        match self {
+            CreateKind::Node => "Failed to create provider node",
+            CreateKind::Pool => "Failed to create proxy pool",
+        }
+    }
+}
+
+async fn nodes_pools_mutation(
+    state: AppState,
+    peer: SocketAddr,
+    req: Request,
+    kind: CreateKind,
+) -> Response {
+    if !state.api_rust
+        || !state.api_rust_write
+        || state.invalidate_token.is_none()
+        || !upstream_is_loopback_http(&state.upstream)
+    {
+        return proxy(State(state), ConnectInfo(peer), req).await;
+    }
+    let headers = req.headers().clone();
+    let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+    if let Some(msg) =
+        combos_mut::csrf_error(header("sec-fetch-site"), header("origin"), header("host"))
+    {
+        return batch2_deny(StatusCode::FORBIDDEN, msg);
+    }
+    if state.public_mode && header("x-yur-public") == Some("1") {
+        return batch2_deny(StatusCode::NOT_FOUND, "Not found");
+    }
+    let declared_len = header("content-length").and_then(|v| v.trim().parse::<u64>().ok());
+    if declared_len.is_some_and(|len| len > MUTATION_BODY_CAP as u64) {
+        return proxy(State(state), ConnectInfo(peer), req).await;
+    }
+    let local = is_local_request(peer, &headers);
+    let cookie = header("cookie").map(str::to_string);
+    let cli_token = header("x-9r-cli-token")
+        .filter(|v| !v.is_empty())
+        .map(str::to_string);
+    let (parts, body) = req.into_parts();
+    let bytes = match axum::body::to_bytes(body, MUTATION_BODY_CAP + 1).await {
+        Ok(bytes) if bytes.len() <= MUTATION_BODY_CAP => bytes,
+        _ => return batch2_deny(StatusCode::PAYLOAD_TOO_LARGE, "Payload too large"),
+    };
+    let db_path = state.db_path.clone();
+    let data_dir = state.data_dir.clone();
+    let headroom_url = state.headroom_url.clone();
+    let bytes_for_task = bytes.clone();
+    let outcome = tokio::task::spawn_blocking(move || -> MutOutcome {
+        let Ok(db) = yur_db::YurDb::open_readonly(&db_path) else {
+            return MutOutcome::Fallback;
+        };
+        let Ok(raw) = db.settings_raw() else {
+            return MutOutcome::Fallback;
+        };
+        if !raw.is_object() {
+            return MutOutcome::Fallback;
+        }
+        let merged = api::merge_settings(&raw, &headroom_url);
+        match guard_allows(
+            &db,
+            &merged,
+            cli_token.as_deref(),
+            cookie.as_deref(),
+            local,
+            data_dir.as_deref(),
+        ) {
+            Guard::Allow => {}
+            Guard::Deny => return MutOutcome::Deny(StatusCode::UNAUTHORIZED, "Unauthorized"),
+            Guard::Fallback => return MutOutcome::Fallback,
+        }
+        drop(db);
+        // Bentuk body + keputusan murni (lokal menentukan
+        // subset SSRF yang boleh ditangani Rust).
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0);
+        let now = combos_mut::iso_from_ms(now_ms);
+        let new_uuid = combos_mut::uuid_v4();
+        let mut pending_invalidation = None;
+        let decision = match kind {
+            CreateKind::Node => match nodes_pools_mut::node_body_shape(&bytes_for_task) {
+                nodes_pools_mut::NodeShape::Fields(f) => {
+                    let (decision, invalidation) =
+                        nodes_pools_mut::decide_node_post(&f, local, &new_uuid, &now);
+                    pending_invalidation = invalidation;
+                    decision
+                }
+                nodes_pools_mut::NodeShape::Malformed => {
+                    return MutOutcome::Done(
+                        500,
+                        serde_json::json!({ "error": kind.fail_message() }),
+                        None,
+                        false,
+                    )
+                }
+                nodes_pools_mut::NodeShape::Fallback => return MutOutcome::Fallback,
+            },
+            CreateKind::Pool => match nodes_pools_mut::pool_body_shape(&bytes_for_task) {
+                nodes_pools_mut::PoolShape::Fields(f) => {
+                    nodes_pools_mut::decide_pool_post(&f, local, &new_uuid, &now)
+                }
+                nodes_pools_mut::PoolShape::Malformed => {
+                    return MutOutcome::Done(
+                        500,
+                        serde_json::json!({ "error": kind.fail_message() }),
+                        None,
+                        false,
+                    )
+                }
+                nodes_pools_mut::PoolShape::Fallback => return MutOutcome::Fallback,
+            },
+        };
+        let Some(mut writer) = yur_db::nodes_pools_writer::NodesPoolsWriter::open(&db_path) else {
+            return MutOutcome::Fallback;
+        };
+        match writer.mutate(|| decision) {
+            yur_db::nodes_pools_writer::NodesPoolsWriteOutcome::Done(status, body) => {
+                MutOutcome::Done(status, body, pending_invalidation.map(Notify::Node), false)
+            }
+            yur_db::nodes_pools_writer::NodesPoolsWriteOutcome::Fallback => MutOutcome::Fallback,
+            // Commit ambigu: tanpa notify, tanpa fallback
+            // (bisa menggandakan create).
+            yur_db::nodes_pools_writer::NodesPoolsWriteOutcome::Ambiguous => MutOutcome::Done(
+                500,
+                serde_json::json!({ "error": kind.fail_message() }),
+                None,
+                false,
+            ),
+        }
+    })
+    .await
+    .unwrap_or(MutOutcome::Fallback);
+    finish_mutation(state, peer, parts, bytes, outcome).await
+}
+
 /// /api/combos/:id — PUT/DELETE mutasi batch #1; GET by id dan
 /// subroute statis (presets/preview/health) tetap Node.
 async fn combo_id_route(
@@ -1333,6 +1489,12 @@ async fn api_route(
     }
     if path == "/api/settings" && method == axum::http::Method::PATCH {
         return settings_mutation(state, peer, req).await;
+    }
+    if path == "/api/provider-nodes" && method == axum::http::Method::POST {
+        return nodes_pools_mutation(state, peer, req, CreateKind::Node).await;
+    }
+    if path == "/api/proxy-pools" && method == axum::http::Method::POST {
+        return nodes_pools_mutation(state, peer, req, CreateKind::Pool).await;
     }
     if !state.api_rust
         || !(method == axum::http::Method::GET
@@ -1474,6 +1636,7 @@ mod tests {
         // Endpoint internal tidak bisa dicapai klien lewat proxy.
         assert!(!is_proxy_path("/api/yur/internal/combo-invalidate"));
         assert!(!is_proxy_path("/api/yur/internal/settings-invalidate"));
+        assert!(!is_proxy_path("/api/yur/internal/provider-node-invalidate"));
     }
 
     #[test]
