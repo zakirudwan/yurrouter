@@ -1250,6 +1250,10 @@ try {
       k === "pxpipeAutoInstall" || k === "enableObservability" ? true
     : ["headroomUrl", "cavemanLevel", "ponytailLevel", "customPrompt"].includes(k)
       ? (k === "headroomUrl" ? "http://localhost:8787" : "full")
+    : k === "featureFlags" ? { rtk: true }
+    : k === "comboStrategy" ? "round-robin"
+    : k === "fallbackStrategy" ? "least-used"
+    : ["comboStickyRoundRobinLimit", "stickyRoundRobinLimit"].includes(k) ? 7
       : 4242;
   for (const k of SAFE_FIELDS) {
     const r = await rawReqBody(setMut.port, "/api/settings", auth, "PATCH",
@@ -1257,7 +1261,50 @@ try {
     check(`settings PATCH allowlist ${k}`, [r.status, settingsRaw()[k]],
       [200, typedValue(k)]);
   }
-  check("settings allowlist 21 kunci", SAFE_FIELDS.length, 21);
+  check("settings allowlist 26 kunci", SAFE_FIELDS.length, 26);
+  // Batch #3: featureFlags normalisasi urutan FEATURE_FLAGS +
+  // flag env-locked (persona=0, mitm=1) terhapus dari DB,
+  // respons persis referensi JS hidup.
+  setSettings(structuredClone(RICH_RAW));
+  const flagsPatch = { svelteDashboard: true, persona: true, mitm: false, rtk: true };
+  const flagsRes = await rawReqBody(setMut.port, "/api/settings", auth, "PATCH",
+    { featureFlags: flagsPatch, comboStrategy: "smart",
+      comboStickyRoundRobinLimit: 100, fallbackStrategy: "fill-first",
+      stickyRoundRobinLimit: 1 });
+  check("settings batch3 campuran status", flagsRes.status, 200);
+  check("settings batch3 featureFlags tersimpan ternormalisasi tanpa env-locked",
+    settingsRaw().featureFlags, { rtk: true, svelteDashboard: true });
+  check("settings batch3 urutan kunci featureFlags tersimpan",
+    Object.keys(settingsRaw().featureFlags), ["rtk", "svelteDashboard"]);
+  check("settings batch3 respons kontrak penuh persis JS",
+    flagsRes.json, refPatchSettings({ ...structuredClone(RICH_RAW),
+      featureFlags: { rtk: true, svelteDashboard: true },
+      comboStrategy: "smart", comboStickyRoundRobinLimit: 100,
+      fallbackStrategy: "fill-first", stickyRoundRobinLimit: 1 }));
+  check("settings batch3 notify fields urutan body",
+    settingsInvalidations.at(-1)?.payload?.fields,
+    ["featureFlags", "comboStrategy", "comboStickyRoundRobinLimit",
+     "fallbackStrategy", "stickyRoundRobinLimit"]);
+  // Tiap enum strategi dikenal tersimpan; batas sticky 1/100.
+  for (const s of ["fallback", "round-robin", "smart", "fusion", "p2c",
+      "least-used", "cost-optimized", "reset-aware", "expiry-first",
+      "headroom", "quota-weighted", "quota-share"]) {
+    const r = await rawReqBody(setMut.port, "/api/settings", auth, "PATCH",
+      { comboStrategy: s });
+    check(`settings comboStrategy ${s}`, [r.status, settingsRaw().comboStrategy],
+      [200, s]);
+  }
+  for (const s of ["fill-first", "round-robin", "least-used"]) {
+    const r = await rawReqBody(setMut.port, "/api/settings", auth, "PATCH",
+      { fallbackStrategy: s });
+    check(`settings fallbackStrategy ${s}`, [r.status, settingsRaw().fallbackStrategy],
+      [200, s]);
+  }
+  const flagsEmpty = await rawReqBody(setMut.port, "/api/settings", auth, "PATCH",
+    { featureFlags: {} });
+  check("settings featureFlags kosong mengosongkan",
+    [flagsEmpty.status, settingsRaw().featureFlags,
+     flagsEmpty.json.featureFlagsEffective.rtk], [200, {}, false]);
   // Body kosong: tulis + notify fields kosong (refresh flag).
   const empty = await rawReqBody(setMut.port, "/api/settings", auth, "PATCH", {});
   check("settings PATCH kosong 200 + notify fields []",
@@ -1291,8 +1338,20 @@ try {
     ["password", { password: "x" }],
     ["newPassword", { newPassword: "x" }],
     ["requireLogin", { requireLogin: false }],
-    ["featureFlags", { featureFlags: { rtk: true } }],
-    ["comboStrategy", { comboStrategy: "rr" }],
+    ["comboStrategies", { comboStrategies: {} }],
+    ["featureFlags flag asing", { featureFlags: { bogus: true } }],
+    ["featureFlags non-boolean", { featureFlags: { rtk: "yes" } }],
+    ["featureFlags null", { featureFlags: null }],
+    ["featureFlags array", { featureFlags: [] }],
+    ["comboStrategy tak dikenal", { comboStrategy: "rr" }],
+    ["comboStrategy smart-ladder", { comboStrategy: "smart-ladder" }],
+    ["comboStrategy bukan string", { comboStrategy: 123 }],
+    ["fallbackStrategy tak dikenal", { fallbackStrategy: "acak" }],
+    ["comboSticky 0", { comboStickyRoundRobinLimit: 0 }],
+    ["comboSticky 101", { comboStickyRoundRobinLimit: 101 }],
+    ["sticky float", { stickyRoundRobinLimit: 1.5 }],
+    ["campur batch3+comboStrategies",
+      { comboStrategy: "smart", comboStrategies: {} }],
     ["outboundProxyUrl", { outboundProxyUrl: "http://x" }],
     ["webhookUrl", { webhookUrl: "http://x" }],
     ["piiMaskingEnabled", { piiMaskingEnabled: true }],

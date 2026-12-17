@@ -10,8 +10,10 @@ const TOKEN = "t".repeat(64);
 
 function fakeDeps(calls) {
   return {
-    getSettings: async () => { calls.push(["getSettings"]); return {}; },
+    getSettings: async () => { calls.push(["getSettings"]); return { alertScannerEnabled: true }; },
     recordAuditEvent: (e) => calls.push(["audit", e]),
+    resetComboRotation: (...a) => calls.push(["resetComboRotation", ...a]),
+    ensureAlertScanner: (s) => calls.push(["ensureAlertScanner", s]),
   };
 }
 
@@ -77,6 +79,8 @@ describe("kanal invalidasi settings Rust->Node", () => {
       payload({ type: "combo.updated" }),
       payload({ fields: ["password"] }),
       payload({ fields: ["requireLogin"] }),
+      payload({ fields: ["comboStrategies"] }),
+      payload({ fields: ["alertScannerEnabled"] }),
       payload({ fields: ["rtkEnabled", "rtkEnabled"] }),
       payload({ fields: "rtkEnabled" }),
       payload({ eventId: "x" }),
@@ -92,8 +96,45 @@ describe("kanal invalidasi settings Rust->Node", () => {
     expect(big.status).toBe(413);
   });
 
-  it("allowlist 21 kunci, semua lolos validasi", () => {
-    expect(SETTINGS_PATCH_SAFE_FIELDS).toHaveLength(21);
+  it("batch #3: urutan getSettings -> audit -> reset rotasi -> scanner", async () => {
+    const calls = [];
+    const fields = ["featureFlags", "comboStrategy", "comboStickyRoundRobinLimit"];
+    const r = await handleSettingsInvalidate(
+      { token: TOKEN, bodyText: payload({ fields }) }, fakeDeps(calls));
+    expect(r).toEqual({ status: 200, body: { ok: true } });
+    expect(calls).toEqual([
+      ["getSettings"],
+      ["audit", { type: "settings.updated", actor: "dashboard", detail: { fields } }],
+      ["resetComboRotation"],
+      ["ensureAlertScanner", { alertScannerEnabled: true }],
+    ]);
+    // Dedupe: efek tidak diulang.
+    const again = await handleSettingsInvalidate(
+      { token: TOKEN, bodyText: payload({ fields }) }, fakeDeps(calls));
+    expect(again.body).toEqual({ ok: true, deduped: true });
+    expect(calls).toHaveLength(4);
+  });
+
+  it("batch #3: fallbackStrategy/sticky akun tanpa reset/scanner; comboSticky saja reset", async () => {
+    const calls = [];
+    await handleSettingsInvalidate(
+      { token: TOKEN, bodyText: payload({ eventId: "evt-set-4",
+        fields: ["fallbackStrategy", "stickyRoundRobinLimit"] }) }, fakeDeps(calls));
+    expect(calls.map(([k]) => k)).toEqual(["getSettings", "audit"]);
+    calls.length = 0;
+    await handleSettingsInvalidate(
+      { token: TOKEN, bodyText: payload({ eventId: "evt-set-5",
+        fields: ["comboStickyRoundRobinLimit"] }) }, fakeDeps(calls));
+    expect(calls.map(([k]) => k)).toEqual(["getSettings", "audit", "resetComboRotation"]);
+    calls.length = 0;
+    await handleSettingsInvalidate(
+      { token: TOKEN, bodyText: payload({ eventId: "evt-set-6",
+        fields: ["featureFlags"] }) }, fakeDeps(calls));
+    expect(calls.map(([k]) => k)).toEqual(["getSettings", "audit", "ensureAlertScanner"]);
+  });
+
+  it("allowlist 26 kunci, semua lolos validasi", () => {
+    expect(SETTINGS_PATCH_SAFE_FIELDS).toHaveLength(26);
     const r = validateSettingsInvalidatePayload({
       v: 1, eventId: "evt-set-3", type: "settings.updated",
       fields: [...SETTINGS_PATCH_SAFE_FIELDS],

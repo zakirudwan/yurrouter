@@ -1,6 +1,7 @@
-//! Batch mutasi API Rust #2 (docs/rust-settings-patch-spec.md):
-//! fungsi murni klasifikasi body PATCH /api/settings allowlist
-//! aman + keputusan merge cermin route settings +
+//! Batch mutasi API Rust #2+#3 (docs/rust-settings-patch-spec.md,
+//! docs/rust-settings-flags-combo-spec.md): fungsi murni
+//! klasifikasi body PATCH /api/settings allowlist aman +
+//! keputusan merge cermin route settings +
 //! settingsRepo.updateSettings. I/O (body, auth, transaksi,
 //! fallback, notify) di main.rs dan yur_db::settings_writer.
 
@@ -40,6 +41,28 @@ pub const INT_FIELDS: &[&str] = &[
 ];
 
 const MAX_SAFE_INT: i64 = 9_007_199_254_740_991;
+
+/// Batch #3: strategi combo dikenal (legacy chat handler +
+/// registry strategies.js). Di luar enum = fallback Node
+/// (JS menyimpan string apa pun; Rust tidak meniru longgar).
+pub const COMBO_STRATEGIES: &[&str] = &[
+    "fallback",
+    "round-robin",
+    "smart",
+    "fusion",
+    "p2c",
+    "least-used",
+    "cost-optimized",
+    "reset-aware",
+    "expiry-first",
+    "headroom",
+    "quota-weighted",
+    "quota-share",
+];
+/// Batch #3: strategi rotasi akun dikenal (UI profil/auth.js).
+pub const FALLBACK_STRATEGIES: &[&str] = &["fill-first", "round-robin", "least-used"];
+/// Batch #3: batas sticky aman (UI maks 100/10).
+const STICKY_LIMIT_FIELDS: &[&str] = &["comboStickyRoundRobinLimit", "stickyRoundRobinLimit"];
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct PatchFields {
@@ -83,6 +106,21 @@ pub fn body_shape(bytes: &[u8]) -> BodyShape {
         } else if INT_FIELDS.contains(&key.as_str()) {
             val.as_i64()
                 .is_some_and(|i| i.unsigned_abs() <= MAX_SAFE_INT as u64)
+        } else if key == "featureFlags" {
+            // Objek polos, flag dikenal saja, boolean saja.
+            // JS membuang sisanya diam-diam; Rust fallback.
+            val.as_object().is_some_and(|flags| {
+                flags.iter().all(|(name, v)| {
+                    crate::api::FEATURE_FLAGS.contains(&name.as_str()) && v.is_boolean()
+                })
+            })
+        } else if key == "comboStrategy" {
+            val.as_str().is_some_and(|s| COMBO_STRATEGIES.contains(&s))
+        } else if key == "fallbackStrategy" {
+            val.as_str()
+                .is_some_and(|s| FALLBACK_STRATEGIES.contains(&s))
+        } else if STICKY_LIMIT_FIELDS.contains(&key.as_str()) {
+            val.as_i64().is_some_and(|i| (1..=100).contains(&i))
         } else {
             false
         };
@@ -176,7 +214,20 @@ pub fn decide_patch(
     }
     let mut next = current;
     for (key, val) in &body.updates {
-        next.insert(key.clone(), val.clone());
+        if key == "featureFlags" {
+            // Persis route JS sebelum updateSettings:
+            // normalizeFeatureFlags (urutan FEATURE_FLAGS)
+            // lalu flag terkunci env dihapus dari yang
+            // disimpan, supaya tidak hidup lagi saat env
+            // dicabut.
+            let mut normalized = crate::api::normalize_feature_flags(Some(val));
+            if let Some(flags) = normalized.as_object_mut() {
+                flags.retain(|name, _| crate::api::flag_env_override(name, env).is_none());
+            }
+            next.insert(key.clone(), normalized);
+        } else {
+            next.insert(key.clone(), val.clone());
+        }
     }
     // Urutan kunci stringify JS (kunci integer duluan, rekursif).
     let next = crate::api::js_ordered(&Value::Object(next));
@@ -227,8 +278,22 @@ mod tests {
             "{\"password\":\"x\"}",
             "{\"newPassword\":\"x\"}",
             "{\"requireLogin\":false}",
-            "{\"featureFlags\":{}}",
+            "{\"comboStrategies\":{}}",
             "{\"comboStrategy\":\"rr\"}",
+            "{\"comboStrategy\":\"smart-ladder\"}",
+            "{\"comboStrategy\":123}",
+            "{\"fallbackStrategy\":\"acak\"}",
+            "{\"featureFlags\":null}",
+            "{\"featureFlags\":[]}",
+            "{\"featureFlags\":\"rtk\"}",
+            "{\"featureFlags\":{\"bogus\":true}}",
+            "{\"featureFlags\":{\"rtk\":\"yes\"}}",
+            "{\"featureFlags\":{\"__proto__\":true}}",
+            "{\"comboStickyRoundRobinLimit\":0}",
+            "{\"comboStickyRoundRobinLimit\":101}",
+            "{\"stickyRoundRobinLimit\":-1}",
+            "{\"stickyRoundRobinLimit\":1.5}",
+            "{\"stickyRoundRobinLimit\":\"3\"}",
             "{\"outboundProxyUrl\":\"http://x\"}",
             "{\"webhookUrl\":\"http://x\"}",
             "{\"takDikenal\":1}",
@@ -253,6 +318,104 @@ mod tests {
         // Urutan fields = urutan kunci body.
         let f = fields("{\"pxpipeEnabled\":true,\"rtkEnabled\":false}");
         assert_eq!(f.fields, ["pxpipeEnabled", "rtkEnabled"]);
+    }
+
+    #[test]
+    fn body_shape_flags_combo_batch3() {
+        // Semua enum + batas sticky + featureFlags sah.
+        for s in COMBO_STRATEGIES {
+            assert!(matches!(
+                body_shape(format!("{{\"comboStrategy\":\"{s}\"}}").as_bytes()),
+                BodyShape::Fields(_)
+            ));
+        }
+        for s in FALLBACK_STRATEGIES {
+            assert!(matches!(
+                body_shape(format!("{{\"fallbackStrategy\":\"{s}\"}}").as_bytes()),
+                BodyShape::Fields(_)
+            ));
+        }
+        for ok in [
+            "{\"featureFlags\":{}}",
+            "{\"featureFlags\":{\"rtk\":true,\"mitm\":false}}",
+            "{\"comboStickyRoundRobinLimit\":1}",
+            "{\"comboStickyRoundRobinLimit\":100}",
+            "{\"stickyRoundRobinLimit\":100}",
+            "{\"featureFlags\":{\"persona\":true},\"comboStrategy\":\"smart\",\"rtkEnabled\":true}",
+        ] {
+            assert!(
+                matches!(body_shape(ok.as_bytes()), BodyShape::Fields(_)),
+                "harus Fields: {ok}"
+            );
+        }
+    }
+
+    #[test]
+    fn decide_feature_flags_normalisasi_env_locked() {
+        // Env: persona terkunci 0, mitm terkunci 1 lewat
+        // NEXT_PUBLIC (menang atas YUR_FEATURE_MITM=0),
+        // rtk env tak dikenal = tidak terkunci.
+        let env = |k: &str| match k {
+            "YUR_FEATURE_PERSONA" => Some("0".to_string()),
+            "NEXT_PUBLIC_YUR_FEATURE_MITM" => Some("1".to_string()),
+            "YUR_FEATURE_MITM" => Some("0".to_string()),
+            "YUR_FEATURE_RTK" => Some("mungkin".to_string()),
+            _ => None,
+        };
+        let (decision, inv) = decide_patch(
+            SettingsRaw::Text("{\"featureFlags\":{\"tray\":true}}".into()),
+            &fields(
+                "{\"comboStrategy\":\"round-robin\",\"featureFlags\":{\"svelteDashboard\":true,\"persona\":true,\"mitm\":false,\"rtk\":true},\"comboStickyRoundRobinLimit\":3}",
+            ),
+            "h",
+            &env,
+        );
+        let SettingsDecision::Write {
+            next_json, body, ..
+        } = decision
+        else {
+            panic!("harus Write");
+        };
+        // Tersimpan: ganti-total, urutan FEATURE_FLAGS
+        // (rtk sebelum svelteDashboard), env-locked hilang.
+        assert_eq!(
+            next_json,
+            "{\"featureFlags\":{\"rtk\":true,\"svelteDashboard\":true},\"comboStrategy\":\"round-robin\",\"comboStickyRoundRobinLimit\":3}"
+        );
+        // Respons: featureFlags sama, env map + effective
+        // env menang (persona false, mitm true).
+        assert_eq!(
+            body.get("featureFlags"),
+            Some(&json!({"rtk": true, "svelteDashboard": true}))
+        );
+        assert_eq!(
+            body.get("featureFlagEnv"),
+            Some(&json!({"mitm": true, "persona": false}))
+        );
+        assert_eq!(body["featureFlagsEffective"]["persona"], json!(false));
+        assert_eq!(body["featureFlagsEffective"]["mitm"], json!(true));
+        assert_eq!(body["featureFlagsEffective"]["rtk"], json!(true));
+        assert_eq!(body["featureFlagsEffective"]["tray"], json!(false));
+        // Fields audit/efek urutan body apa adanya.
+        assert_eq!(
+            inv.expect("invalidasi").fields,
+            [
+                "comboStrategy",
+                "featureFlags",
+                "comboStickyRoundRobinLimit"
+            ]
+        );
+        // featureFlags {} mengosongkan tersimpan.
+        let (decision, _) = decide_patch(
+            SettingsRaw::Text("{\"featureFlags\":{\"rtk\":true}}".into()),
+            &fields("{\"featureFlags\":{}}"),
+            "h",
+            &no_env,
+        );
+        let SettingsDecision::Write { next_json, .. } = decision else {
+            panic!("harus Write");
+        };
+        assert_eq!(next_json, "{\"featureFlags\":{}}");
     }
 
     #[test]

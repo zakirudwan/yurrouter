@@ -321,6 +321,17 @@ fn parse_flag_value(raw: Option<&str>) -> Option<bool> {
     }
 }
 
+/// flagEnvOverride featureFlags.js: NEXT_PUBLIC_YUR_FEATURE_*
+/// menang atas YUR_FEATURE_*; nilai tak dikenal = tidak
+/// terkunci (None). Route PATCH menghapus flag terkunci dari
+/// featureFlags yang disimpan; respons memakainya untuk
+/// featureFlagEnv/featureFlagsEffective.
+pub fn flag_env_override(name: &str, env: &dyn Fn(&str) -> Option<String>) -> Option<bool> {
+    let suffix = flag_env_suffix(name);
+    parse_flag_value(env(&format!("NEXT_PUBLIC_YUR_FEATURE_{suffix}")).as_deref())
+        .or_else(|| parse_flag_value(env(&format!("YUR_FEATURE_{suffix}")).as_deref()))
+}
+
 /// normalizeFeatureFlags: hanya flag dikenal, hanya boolean.
 pub fn normalize_feature_flags(raw: Option<&Value>) -> Value {
     let mut out = serde_json::Map::new();
@@ -416,10 +427,7 @@ fn settings_response_inner(
     let mut env_map = serde_json::Map::new();
     let mut effective = serde_json::Map::new();
     for name in FEATURE_FLAGS {
-        let suffix = flag_env_suffix(name);
-        let from_env =
-            parse_flag_value(env(&format!("NEXT_PUBLIC_YUR_FEATURE_{suffix}")).as_deref())
-                .or_else(|| parse_flag_value(env(&format!("YUR_FEATURE_{suffix}")).as_deref()));
+        let from_env = flag_env_override(name, env);
         if let Some(v) = from_env {
             env_map.insert(name.to_string(), json!(v));
         }

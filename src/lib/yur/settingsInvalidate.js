@@ -16,8 +16,10 @@ export const SETTINGS_INVALIDATE_PATH = "/api/yur/internal/settings-invalidate";
 export const SETTINGS_INVALIDATE_MAX_BODY_BYTES = 16384;
 
 // Allowlist PATCH settings yang ditangani Rust (spec batch
-// mutasi #2): kunci skalar tanpa cabang route/efek samping
-// route. Daftar ini cermin settings_mut.rs; golden memverifikasi
+// mutasi #2 + #3 featureFlags/comboStrategy): kunci skalar
+// batch #2 + featureFlags/strategi rotasi global batch #3
+// yang efek route-nya dicerminkan applySettingsInvalidate.
+// Daftar ini cermin settings_mut.rs; golden memverifikasi
 // tiap kunci hidup lawan sidecar.
 export const SETTINGS_PATCH_SAFE_FIELDS = Object.freeze([
   "rtkEnabled", "headroomEnabled", "headroomCompressUserMessages",
@@ -28,7 +30,14 @@ export const SETTINGS_PATCH_SAFE_FIELDS = Object.freeze([
   "headroomTimeoutMs", "pxpipeMinChars", "pxpipeTimeoutMs",
   "observabilityMaxRecords", "observabilityBatchSize",
   "observabilityFlushIntervalMs", "observabilityMaxJsonSize",
+  "featureFlags", "comboStrategy", "comboStickyRoundRobinLimit",
+  "fallbackStrategy", "stickyRoundRobinLimit",
 ]);
+
+// Efek route settings batch #3 yang diturunkan dari fields:
+// comboStrategy/comboSticky -> resetComboRotation() semua;
+// featureFlags -> ensureAlertScanner(settings) fire-and-forget.
+const ROTATION_RESET_FIELDS = ["comboStrategy", "comboStickyRoundRobinLimit"];
 
 const EVENT_ID_RE = /^[A-Za-z0-9-]{8,64}$/;
 const FIELDS_ALLOWED = new Set(SETTINGS_PATCH_SAFE_FIELDS);
@@ -66,10 +75,15 @@ export function __resetSettingsInvalidateSeenForTest() {
 }
 
 /**
- * Terapkan satu event persis urutan updateSettings JS:
+ * Terapkan satu event persis urutan route+updateSettings JS:
  * setSettingsFlags (lewat getSettings yang membaca DB hasil
- * commit) lalu audit fields (kosong = tanpa audit).
- * deps: {getSettings, recordAuditEvent}
+ * commit), audit fields (kosong = tanpa audit; gerbang
+ * securityLog dinilai sesudah cache flag segar), lalu efek
+ * batch #3: reset rotasi combo (sinkron) dan ensure scanner
+ * alert (fire-and-forget di route internal, error warn saja
+ * persis route settings).
+ * deps: {getSettings, recordAuditEvent,
+ *        resetComboRotation?, ensureAlertScanner?}
  * @returns {Promise<{deduped:boolean}>}
  */
 export async function applySettingsInvalidate(event, deps) {
@@ -80,8 +94,9 @@ export async function applySettingsInvalidate(event, deps) {
   seenSet.add(event.eventId);
   seenIds.push(event.eventId);
   if (seenIds.length > SEEN_MAX) seenSet.delete(seenIds.shift());
+  let settings;
   try {
-    await deps.getSettings();
+    settings = await deps.getSettings();
   } catch (error) {
     seenSet.delete(event.eventId);
     const i = seenIds.indexOf(event.eventId);
@@ -93,6 +108,12 @@ export async function applySettingsInvalidate(event, deps) {
       type: "settings.updated", actor: "dashboard",
       detail: { fields: [...event.fields] },
     });
+  }
+  if (ROTATION_RESET_FIELDS.some((f) => event.fields.includes(f))) {
+    deps.resetComboRotation?.();
+  }
+  if (event.fields.includes("featureFlags")) {
+    deps.ensureAlertScanner?.(settings);
   }
   return { deduped: false };
 }
