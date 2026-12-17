@@ -6,6 +6,11 @@
 // dikalibrasi dari log + shadow mode) — bukan angka yang diklaim akurat.
 
 import { yurKv } from "@/lib/db/index.js";
+import {
+  applyRoutingConfigPatch,
+  defaultRoutingConfig,
+  mergeRoutingConfig,
+} from "./configFallbackNative.js";
 
 export const ROUTING_CONFIG_KEY = "routing:config";
 
@@ -193,21 +198,25 @@ export const DEFAULT_CONFIG = {
   contextCompressionMode: "lite",
 };
 
+// Merge/apply lewat configFallbackNative (default fallback JS
+// identik perilaku; Rust cf* hanya bila opt-in
+// YUR_NATIVE_CONFIG=1). DEFAULT_CONFIG di atas tetap sumber kebenaran yang
+// diekspor — salinan di configFallbackNative dijaga tes paritas
+// (native-config-fallback.test.js) agar tidak drift.
 export async function getRoutingConfig() {
   try {
     const stored = await yurKv.get(ROUTING_CONFIG_KEY, null);
-    if (!stored || typeof stored !== "object") return structuredClone(DEFAULT_CONFIG);
     // Merge dangkal per kunci supaya kunci baru di default tetap muncul
-    // walau config lama sudah tersimpan.
-    return { ...structuredClone(DEFAULT_CONFIG), ...stored };
+    // walau config lama sudah tersimpan; stored bukan objek → default.
+    return mergeRoutingConfig(stored);
   } catch {
-    return structuredClone(DEFAULT_CONFIG);
+    return defaultRoutingConfig();
   }
 }
 
 export async function saveRoutingConfig(patch) {
   const current = await getRoutingConfig();
-  const next = { ...current, ...(patch || {}) };
+  const next = applyRoutingConfigPatch(current, patch);
   await yurKv.set(ROUTING_CONFIG_KEY, next);
   return next;
 }

@@ -3,8 +3,8 @@
 // plus pembanding modul asli (routingConfig, accountFallback,
 // combo, guardrails, rateLimit, scorer).
 //
-// Korpus yang sama dijalankan lewat fallback
-// (YUR_NATIVE_PATH ke path tidak ada) dan addon. Addon lokal
+// Korpus yang sama dijalankan lewat fallback (default, tanpa
+// opt-in) dan addon (opt-in YUR_NATIVE_CONFIG=1). Addon lokal
 // lama yang belum punya fungsi cf* (wiring `pub mod
 // config_fallback;` di lib.rs belum dilakukan) membuat sisi
 // "native" ikut fallback — kesetaraan tetap dibuktikan, jalur
@@ -17,10 +17,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 async function loadCf(native) {
   vi.resetModules();
+  vi.unstubAllEnvs();
   if (native) {
+    // Native hanya opt-in YUR_NATIVE_CONFIG=1 (default fallback).
+    vi.stubEnv("YUR_NATIVE_CONFIG", "1");
     if (process.env.CF_NATIVE_PATH) vi.stubEnv("YUR_NATIVE_PATH", process.env.CF_NATIVE_PATH);
-    else vi.unstubAllEnvs();
   } else {
+    vi.stubEnv("YUR_NATIVE_CONFIG", "0");
     vi.stubEnv("YUR_NATIVE_PATH", "/nonexistent/yur-native.node");
   }
   return import("../../src/lib/yur/configFallbackNative.js");

@@ -153,6 +153,16 @@ Release untuk versi yang sama aman: run kedua skip karena versinya sudah ada
 di npm. Retry tag lama tanpa tag baru: **Actions → Publish to npm → Run
 workflow**, isi tag yang sudah ada.
 
+**Binary Rust tidak ikut rilis (fail-open, disengaja).** Pipeline publish
+tidak membangun binary Rust, jadi paket hasil rilis bisa terbit tanpa binary
+`yur-sidecar` dan tanpa addon `yur-native` (`.node`). Itu bukan rilis rusak:
+tanpa binary sidecar, `YUR_SIDECAR=1` hanya log lalu Node melayani semua
+jalur sendiri (boot tidak pernah gagal gara-gara sidecar); tanpa addon,
+loader jatuh ke fallback JS identik. Perilaku rilis resmi saat ini = Node/JS
+murni. Kontrak + syarat mengaktifkan Rust di rilis ada di
+[`docs/rust-rewrite-plan.md`](docs/rust-rewrite-plan.md) bagian "Packaging
+rilis: fail-open eksplisit".
+
 ### Lisensi
 
 MIT. Lihat [LICENSE](LICENSE).
@@ -284,6 +294,17 @@ Prerelease tags (e.g. `v1.2.3-rc.1`) go to the `next` dist-tag, not
 second run skips because the version is already on npm. To retry an existing
 tag without a new one: **Actions → Publish to npm → Run workflow** and enter
 the existing tag.
+
+**Rust binaries are not shipped in releases (fail-open, deliberate).** The
+publish pipeline does not build any Rust binary, so a released package may
+ship without the `yur-sidecar` binary and without the `yur-native` addon
+(`.node`). That is not a broken release: without the sidecar binary,
+`YUR_SIDECAR=1` only logs and Node serves every route itself (Node boot never
+fails because of the sidecar); without the addon, the loader falls back to
+the identical JS implementation. Current official releases therefore behave
+as pure Node/JS. The contract and what enabling Rust in releases would take
+are documented in [`docs/rust-rewrite-plan.md`](docs/rust-rewrite-plan.md)
+("Packaging rilis: fail-open eksplisit").
 
 ### License
 

@@ -211,6 +211,26 @@ function assertNoSecretsInBundle(dir) {
   }
 }
 
+// Binary sidecar Rust: disalin ke root cli/app (tempat launcher
+// mencarinya) BILA build release ada saat packaging. Bila tidak ada,
+// FAIL-OPEN eksplisit: packaging tetap sukses dan YUR_SIDECAR=1
+// tanpa binary hanya log + Node jalan sendiri (rust/yur-sidecar/README.md).
+function copySidecarBinary(appDirPath, destDir) {
+  const names = process.platform === "win32" ? ["yur-sidecar.exe", "yur-sidecar"] : ["yur-sidecar"];
+  const source = names
+    .map((name) => path.join(appDirPath, "rust", "yur-sidecar", "target", "release", name))
+    .find((candidate) => fs.existsSync(candidate));
+  if (!source) {
+    console.log("ℹ️  yur-sidecar binary tidak ada di rust/yur-sidecar/target/release; fail-open: YUR_SIDECAR=1 tanpa binary lanjut Node saja");
+    return null;
+  }
+  const destination = path.join(destDir, path.basename(source));
+  fs.copyFileSync(source, destination);
+  try { fs.chmodSync(destination, 0o755); } catch { /* Windows: abaikan */ }
+  console.log(`✅ Copied yur-sidecar binary to ${destination}`);
+  return destination;
+}
+
 function buildCliPackage() {
   console.log("📦 Building YurRouter CLI package with Next.js...\n");
 
@@ -277,6 +297,9 @@ function buildCliPackage() {
   const customServerSrc = path.join(appDir, "custom-server.js");
   if (fs.existsSync(customServerSrc)) {
     fs.copyFileSync(customServerSrc, path.join(cliAppDir, "custom-server.js"));
+    const launcherSrc = path.join(appDir, "scripts/sidecar-launcher.cjs");
+    if (fs.existsSync(launcherSrc)) { fs.mkdirSync(path.join(cliAppDir,"scripts"),{recursive:true}); fs.copyFileSync(launcherSrc, path.join(cliAppDir,"scripts/sidecar-launcher.cjs")); }
+    copySidecarBinary(appDir, cliAppDir);
     console.log("✅ Copied custom-server.js\n");
   } else {
     console.error("❌ custom-server.js not found — without it no request can be proven local,");
@@ -421,6 +444,7 @@ module.exports = {
   assertDeepSeekPowFiles,
   assertRequiredApiArtifacts,
   copyDeepSeekPowFiles,
+  copySidecarBinary,
   copyStandaloneBuild,
   mergeServerArtifacts,
 };

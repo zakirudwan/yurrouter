@@ -17,6 +17,7 @@ const require = createRequire(import.meta.url);
 const {
   assertRequiredApiArtifacts,
   copyDeepSeekPowFiles,
+  copySidecarBinary,
   assertDeepSeekPowFiles,
   copyStandaloneBuild,
   mergeServerArtifacts,
@@ -183,5 +184,23 @@ describe("CLI build DeepSeek PoW worker files", () => {
       () => assertDeepSeekPowFiles(cliAppDir),
       (error) => error.message.includes(path.join(cliAppDir, "open-sse/lib/deepseek-pow-hash.js")),
     );
+  });
+});
+
+describe("CLI sidecar binary packaging", () => {
+  it("menyalin binary release ke cli/app bila ada", () => {
+    const appDir = createTempDir();
+    const cliAppDir = createTempDir();
+    writeFixture(appDir, "rust/yur-sidecar/target/release/yur-sidecar", "binary");
+    const dest = copySidecarBinary(appDir, cliAppDir);
+    assert.equal(dest, path.join(cliAppDir, "yur-sidecar"));
+    assert.equal(fs.readFileSync(dest, "utf8"), "binary");
+  });
+
+  it("binary tidak ada = fail-open eksplisit (null, tidak throw)", () => {
+    const appDir = createTempDir();
+    const cliAppDir = createTempDir();
+    assert.equal(copySidecarBinary(appDir, cliAppDir), null);
+    assert.equal(fs.existsSync(path.join(cliAppDir, "yur-sidecar")), false);
   });
 });

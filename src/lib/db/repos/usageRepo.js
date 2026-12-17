@@ -149,10 +149,14 @@ async function calculateCost(provider, model, tokens) {
     const pricing = await getPricingForModel(provider, model);
     if (!pricing) return 0;
 
-    // Delegate the actual math to the single source of truth (avoids the two
-    // copies drifting apart — see open-sse/providers/pricing.js for the
-    // cache-inclusive prompt_tokens convention this assumes).
-    const { calculateCostFromTokens } = await import("open-sse/providers/pricing.js");
+    // Harga tetap dari pricingRepo (DB / harga kustom user di atas);
+    // hanya matematikanya yang didelegasikan ke usageNative
+    // (fallback JS identik pricing.js secara default —
+    // cache-inclusive prompt_tokens convention). JANGAN pakai
+    // usageNative.calculateCost di sini: itu melewatkan harga
+    // kustom DB. Default fallback JS; native hanya opt-in
+    // YUR_NATIVE_USAGE=1.
+    const { calculateCostFromTokens } = await import("@/lib/yur/usageNative.js");
     return calculateCostFromTokens(tokens, pricing);
   } catch (e) {
     console.error("Error calculating cost:", e);

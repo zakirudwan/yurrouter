@@ -1,0 +1,120 @@
+# YurRouter rewrite Rust — rencana bertahap (17 Des 2026)
+
+Referensi: zakirkun/9router-rs @574a0e4 (9 commit, dibuat 16 Des 2026).
+Single binary Axum+Tokio, rusqlite bundled, reqwest rustls, serde_json
+preserve_order, rust-embed SvelteKit dashboard, forbid(unsafe_code),
+154 file Rust / ~101.600 baris, golden 92 kasus JS-vs-Rust.
+Cargo.toml menyatakan license MIT tapi repo TIDAK punya file LICENSE —
+jangan salin kode sebelum lisensi/atribusi jelas; pakai sebagai
+referensi arsitektur saja, tulis sendiri.
+
+## Posisi YurRouter sekarang
+Next.js dashboard (tetap TS) + open-sse JS (5,6 MB) + yur-native
+napi-rs R1-R5 ter-wire dengan fallback JS identik, plus modul R6+
+(sse 5.846 baris, translator 4.061, usage 4.544, config_fallback
+5.476) sudah ter-port + tes korpus tapi belum ter-wire ke hot path.
+cargo test 141/141, native-sse vitest 33/33 (17 Des 2026).
+
+## Tahapan (dashboard tetap TS, branding tetap)
+1. Wire modul R6+ yang sudah ada (SSE -> translator -> usage ->
+   config fallback) lewat native.js, gate fallback JS identik,
+   bench tiap unit, hanya lanjut bila menang / paritas terbukti.
+   Bench awal SSE JS fallback: ~195.000 event/dtk (VM, 100ev/chunk).
+   Bench Rust eksternal terhalang simbol napi — bench lewat .node
+   sesudah wiring, bukan klaim menang sebelum itu.
+2. Crate yur-core murni (tanpa napi): routing/combo/credential
+   selector/backoff, golden differential lawan JS.
+3. Sidecar Axum: proxy /v1/* streaming (reqwest rustls, SSE
+   backpressure cap, stall watchdog, disconnect cancel) di belakang
+   flag, Node tetap fallback; ukur RSS/latency/TTFT lawan Node.
+4. Provider executor + translator pivot OpenAI per keluarga format,
+   golden fixtures per format sebelum switch.
+5. DB SQLite rusqlite byte-compatible + auth (HMAC key, JWT,
+   bcrypt) — terakhir, sesudah paritas API terbukti.
+6. Single binary + embed dashboard TS hasil build; Node dilepas
+   hanya sesudah tes HP/Termux + pale-tide + hermes-orkut lolos.
+
+Gate tiap tahap: spec dulu, korpus/golden, bench, reviewer
+independen, CI hijau, fallback bisa dimatikan per unit.
+Jangan tabrakan batch berjalan: file nonStreamingHandler.js +
+nonstream-sse-error.test.js sedang diubah batch lain.
+
+## Revisi reviewer 17 Des 2026 (REVISE -> ditutup)
+- Gate: native/flag per-unit bisa dimatikan -> kembali fallback JS
+  (bukan sebaliknya); wajib flag per-unit + throw native -> fallback
+  konsisten, dibuktikan tes sebelum wiring.
+- Bench SEBELUM wiring lewat .node yang sudah ekspor fungsi SSE:
+  JS ~211.050 ev/s vs Rust napi ~322.400 ev/s (~1,5x, VM, 100ev/chunk,
+  parseSseText). Unit pertama terbukti menang di bench ini.
+- Urutan tahap 1 dibalik: config/usage -> translator -> SSE terakhir.
+- Sidecar tahap 3: kredensial/routing via IPC ke Node selama transisi,
+  Node satu-satunya penulis usage/DB (anti double-write); SQLite
+  schema/WAL-compatible, bukan byte-compatible.
+- Dashboard: src/ JS (bukan TS), Next API routes tidak bisa embed
+  statis; pilihan eksplisit tahap 6: port API routes ke Rust atau
+  embed svelte-dashboard statis. Branding tetap.
+
+## Tahap 2+3 dikerjakan 17 Des 2026 malam
+- rust/yur-core (nol dependensi): backoff/checkFallbackError/classifyErrorScope,
+  combo rotation round-robin+sticky, credential filter/model-lock.
+  Golden differential lawan JS hidup 44/44, unit 5/5.
+  Bench: check_fallback Rust 9,7jt ops/s vs JS 2,4jt (~4x);
+  rotated_models Rust 2,0jt vs JS 4,4jt (alokasi String, jujur kalah).
+- rust/yur-sidecar (Axum): proxy streaming /v1/* saja di belakang
+  YUR_SIDECAR=1, bind 127.0.0.1:20130, upstream Node 20129,
+  Node satu-satunya penulis DB/auth. Smoke mock: health/models/SSE/
+  non-v1 404/flag-off lulus.
+- Reviewer REVISE -> difix: path traversal /v1/../ ditolak sesudah
+  percent-decode, redirect tidak diikuti, hop-by-hop + trust-header
+  dibuang, XFF peer selalu distempel (klien sidecar tidak pernah
+  terlihat lokal oleh Node), Set-Cookie append, timeout header 210s,
+  classify scope diperluas (JSON field + subject combos).
+- Belum: wire start.sh/CLI, tes integrasi guard Node asli, bench
+  RSS/TTFT, golden diperluas + CI. Jangan aktivasi produksi dulu.
+
+## Tahap 3 wiring + tahap 4 unit pertama 17 Des 2026 malam
+- Sidecar ter-wire custom-server.js lewat scripts/sidecar-launcher.cjs,
+  hanya YUR_SIDECAR=1, binary YUR_SIDECAR_BIN/target release, fail-open
+  ke Node bila binary hilang/gagal. Tes launcher 4/4.
+- Integrasi+bench scripts/sidecar-integration-bench.mjs lawan upstream
+  Node mock guard: SSE/XFF peer/trust-header stripped/auth kept/
+  traversal 404 semua true. Bench median direct 22,25ms vs sidecar
+  24,17ms (mock delay 20ms), RSS sidecar 5,4MB. Jujur: sidecar nambah
+  ~2ms hop, menangnya di RSS/isolation, bukan latency lawan mock.
+- CI job rust: cargo test yur-core + yur-executor, cargo check sidecar.
+- rust/yur-executor unit pertama: plan OpenAI-compatible murni
+  (chat_url, auth/custom header, classify status), golden 4/4.
+  Berikutnya executor_plan DefaultExecutor build_url/build_headers
+  lawan golden-url-header fixture JSON (spec helper), lalu
+  transformRequest murni, retry decision, spesialis kecil terakhir.
+- Belum: aktivasi produksi sidecar, golden fixture massal executor,
+  bench lawan Node asli beban nyata, DB/auth, single binary.
+
+## Packaging rilis: fail-open eksplisit (disengaja, bukan bug)
+
+Pipeline publish (`.github/workflows/publish-npm.yml`) **tidak**
+membangun binary Rust apa pun, dan itu keputusan sadar untuk
+sekarang — jangan "diperbaiki" diam-diam, dan jangan dianggap
+rilis rusak. Konsekuensinya eksplisit:
+
+- Paket npm hasil rilis bisa terbit **tanpa** binary `yur-sidecar`
+  dan **tanpa** addon `yur-native.<triple>.node`. Packaging
+  (`cli/scripts/build-cli.js`, `scripts/copy-standalone-assets.mjs`)
+  hanya menyalin binary sidecar **bila** file release-nya sudah ada
+  di `rust/yur-sidecar/target/release/` saat packaging; kalau tidak
+  ada, hanya log, packaging tetap sukses.
+- Tanpa binary sidecar: `YUR_SIDECAR=1` hanya log "binary tidak
+  ditemukan, lanjut Node saja (fail-open)" dan Node melayani semua
+  jalur sendiri. Boot Node tidak pernah gagal gara-gara sidecar
+  hilang/gagal start/port sudah dipegang proses lain.
+- Tanpa addon `.node`: loader `src/lib/yur/native.js` jatuh ke
+  fallback JS identik. Addon tidak pernah wajib; perilaku sama,
+  hanya unit yang ter-port tidak jalan di Rust.
+- Jadi rilis resmi saat ini = Node/JS murni secara perilaku, walau
+  kode Rust-nya ada di repo. Mengaktifkan Rust di rilis butuh
+  keputusan + kerja terpisah: build per-platform di pipeline
+  (sidecar) dan/atau paket `optionalDependencies`
+  `@yurrouter/yur-native-<triple>` (rancangan di
+  `rust/yur-native/README.md`), dibuktikan di HP/Termux +
+  pale-tide + hermes-orkut dulu. Sampai itu dikerjakan, fail-open
+  di atas adalah kontrak rilisnya.

@@ -1,7 +1,8 @@
 import { register } from "../index.js";
 import { FORMATS } from "../formats.js";
 import { CLAUDE_SYSTEM_PROMPT } from "../../config/appConstants.js";
-import { adjustMaxTokens } from "../formats/maxTokens.js";
+// Default fallback JS asli; native Rust hanya opt-in YUR_NATIVE_TRANSLATOR=1, addon throw -> fallback.
+import { adjustMaxTokens } from "../../../src/lib/yur/translatorNative.js";
 import { safeParseJSON } from "../concerns/json.js";
 import { parseDataUri } from "../concerns/image.js";
 import { stripAnthropicBillingHeader } from "../concerns/message.js";

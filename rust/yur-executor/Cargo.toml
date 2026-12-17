@@ -1,0 +1,10 @@
+[package]
+name = "yur-executor"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "YurRouter provider executor core: executor_plan per format (OpenAI/Claude/Gemini/Antigravity), no I/O"
+
+[dependencies]
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.10"

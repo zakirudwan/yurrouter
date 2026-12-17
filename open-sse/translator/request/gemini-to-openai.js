@@ -1,6 +1,7 @@
 import { register } from "../index.js";
 import { FORMATS } from "../formats.js";
-import { adjustMaxTokens } from "../formats/maxTokens.js";
+// Default fallback JS asli; native Rust hanya opt-in YUR_NATIVE_TRANSLATOR=1, addon throw -> fallback.
+import { adjustMaxTokens } from "../../../src/lib/yur/translatorNative.js";
 import { encodeDataUri } from "../concerns/image.js";
 import { collapseTextParts } from "../concerns/message.js";
 import { ROLE, GEMINI_ROLE, OPENAI_BLOCK } from "../schema/index.js";

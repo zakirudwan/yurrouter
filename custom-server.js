@@ -86,6 +86,18 @@ http.createServer = (...args) => {
   const server = origCreate(...rest, wrapped);
   server.once("listening", () => {
     startBackgroundTokenRefreshFromCustomServer();
+    // Sidecar Rust /v1/* di belakang flag YUR_SIDECAR=1 (default mati).
+    // Upstream sidecar mengikuti port Node AKTUAL server ini (custom
+    // --port tidak nyasar ke default 20129); YUR_NODE_UPSTREAM
+    // eksplisit tetap menang di launcher.
+    try {
+      if (process.env.YUR_SIDECAR === "1") {
+        const addr = server.address();
+        const nodePort = addr && typeof addr === "object" ? addr.port : undefined;
+        require("./scripts/sidecar-launcher.cjs").startSidecar(process.env, undefined, undefined, { nodePort });
+      }
+    }
+    catch (e) { console.error("[yur-sidecar] launcher tidak tersedia, lanjut Node saja:", e.message); }
   });
   const origEmit = server.emit;
   // JBR 25 sends h2c upgrades that the HTTP/1.1 server would otherwise close.

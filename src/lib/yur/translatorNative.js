@@ -22,6 +22,19 @@
 // asli mengembalikan body-nya, jadi pemanggil wajib memakai nilai
 // kembalian (jangan mengandalkan mutasi in-place).
 //
+// Opt-in: DEFAULT fallback JS untuk semua fungsi; native Rust
+// hanya bila YUR_NATIVE_TRANSLATOR=1 persis (nilai lain —
+// unset/0/true — = fallback). Semantik sama dengan config/
+// usage, dibaca per panggilan. Beda dengan SSE (default native
+// teks >= 64 KiB, YUR_NATIVE_SSE=0 kill). Addon yang melempar atau
+// mengembalikan envelope rusak juga jatuh ke fallback. Caller asli
+// yang sudah di-wire: adjustMaxTokens di translator/request/
+// {claude,gemini,antigravity}-to-openai.js + openai-to-claude.js
+// (proyeksi minimal, lihat adjustMaxTokens di bawah).
+// hasValidContent SENGAJA belum di-wire: satu-satunya caller-nya
+// internal formats/claude.js, yang diimpor file ini (sirkular),
+// dan delegasi per-pesan akan men-stringify content tiap pesan.
+//
 // Loader meniru pola native.js (env YUR_NATIVE_PATH eksklusif,
 // lalu paket optionalDependencies, lalu build lokal) tapi mandiri:
 // native.js tidak mengekspor addon-nya, dan file ini tidak boleh
@@ -134,13 +147,26 @@ try {
   loadError = String(error?.message || error);
 }
 
-/** true bila addon termuat DAN membawa fungsi translator. */
-export function isTranslatorNative() {
-  return typeof addon?.translatorAdjustMaxTokens === "function";
+/**
+ * Opt-in: hanya YUR_NATIVE_TRANSLATOR=1 persis yang menyalakan
+ * native; default (unset/nilai lain) fallback JS. Dibaca per
+ * panggilan (bukan saat load) supaya bisa di-toggle tanpa
+ * restart dan mudah dites.
+ */
+function nativeEnabled() {
+  return process.env.YUR_NATIVE_TRANSLATOR === "1";
 }
 
-/** Alasan addon tidak dipakai (null bila addon termuat). */
+/** true bila opt-in aktif, addon termuat, dan membawa fungsi translator. */
+export function isTranslatorNative() {
+  return nativeEnabled() && typeof addon?.translatorAdjustMaxTokens === "function";
+}
+
+/** Alasan native tidak dipakai (null bila native aktif). */
 export function translatorNativeLoadError() {
+  if (!nativeEnabled()) {
+    return "native opt-in mati (default fallback); set YUR_NATIVE_TRANSLATOR=1 untuk native";
+  }
   return loadError;
 }
 
@@ -152,13 +178,21 @@ const NO_NATIVE = Symbol("no-native");
  * (mis. surrogate tunggal yang ditolak parser Rust).
  */
 function delegate(name, envelope) {
+  if (!nativeEnabled()) return NO_NATIVE;
   const fn = addon?.[name];
   if (typeof fn !== "function") return NO_NATIVE;
   try {
     const out = fn(JSON.stringify(envelope));
     if (out == null) return NO_NATIVE;
-    return JSON.parse(out);
+    const parsed = JSON.parse(out);
+    // Envelope rusak (bukan objek / tanpa result) tidak boleh bocor
+    // ke pemanggil sebagai undefined — fallback JS yang memutuskan.
+    if (!parsed || typeof parsed !== "object" || !("result" in parsed || "hasResult" in parsed)) {
+      return NO_NATIVE;
+    }
+    return parsed;
   } catch {
+    // Addon melempar / JSON tidak valid → fallback JS.
     return NO_NATIVE;
   }
 }
@@ -198,15 +232,42 @@ function isAscii(value) {
 
 // ─── maxTokens.js ────────────────────────────────────────────────────────
 
-/** adjustMaxTokens(body, ceiling?) — lihat formats/maxTokens.js. */
+/**
+ * adjustMaxTokens(body, ceiling?) — lihat formats/maxTokens.js.
+ *
+ * Delegasi memakai PROYEKSI minimal, bukan body utuh: logika asli
+ * (JS maupun Rust) hanya membaca max_tokens, keberadaan tools
+ * non-kosong, dan thinking.budget_tokens. Mengirim body utuh akan
+ * men-stringify seluruh messages (bisa ratusan KB) hanya untuk
+ * aritmetika tiga field — jauh lebih lambat dari fallback JS.
+ * Proyeksi ekuivalen persis: tools diganti [{}] iff array
+ * non-kosong (satu-satunya yang dicek), field lain yang dibaca
+ * diteruskan apa adanya, dan nilai non-JSON-aman pada field yang
+ * dibaca tetap jatuh ke fallback.
+ */
 export function adjustMaxTokens(body, ceiling) {
-  if (isPlainObject(body) && jsonSafe(body) && (ceiling === undefined || Number.isFinite(ceiling))) {
-    const out = delegate("translatorAdjustMaxTokens", {
-      body,
-      hasCeiling: ceiling !== undefined,
-      ceiling: ceiling ?? null,
-    });
-    if (out !== NO_NATIVE) return out.result;
+  if (
+    nativeEnabled() &&
+    isPlainObject(body) &&
+    (ceiling === undefined || Number.isFinite(ceiling))
+  ) {
+    const maxTokens = body.max_tokens;
+    const budget = body.thinking?.budget_tokens;
+    if (
+      (maxTokens === undefined || jsonSafe(maxTokens)) &&
+      (budget === undefined || jsonSafe(budget))
+    ) {
+      const projected = {};
+      if (maxTokens !== undefined) projected.max_tokens = maxTokens;
+      if (Array.isArray(body.tools) && body.tools.length > 0) projected.tools = [{}];
+      if (budget !== undefined) projected.thinking = { budget_tokens: budget };
+      const out = delegate("translatorAdjustMaxTokens", {
+        body: projected,
+        hasCeiling: ceiling !== undefined,
+        ceiling: ceiling ?? null,
+      });
+      if (out !== NO_NATIVE) return out.result;
+    }
   }
   return adjustMaxTokensFallback(body, ceiling);
 }

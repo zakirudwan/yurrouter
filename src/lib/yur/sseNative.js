@@ -1,9 +1,30 @@
-// YurRouter — fallback JS identik untuk port SSE Rust
-// (rust/yur-native/src/sse.rs, R6). Belum di-wire: native.js dan
-// lib.rs tidak disentuh tugas ini; wiring yang dibutuhkan adalah
-// `pub mod sse;` di lib.rs + delegasi per-fungsi di native.js
-// (atau re-export dari file ini) dengan gerbang surrogate tunggal
-// jatuh ke fallback ini.
+// YurRouter — SSE native (R6) ter-wire tahap 1: port Rust
+// rust/yur-native/src/sse.rs dengan fallback JS identik di file ini.
+//
+// Caller asli: open-sse/utils/streamHelpers.js formatSSE ->
+// formatSse di sini (framing keluar semua jalur stream, jalur JS:
+// bench 17 Des 2026 native formatSseJson hanya 0,4-0,8x JS pada
+// chunk biasa karena stringify JS + parse/stringify Rust, dan
+// parseSseLine native ~0,2x JS per baris — keduanya TIDAK
+// didelegasikan, jalur panas per chunk tetap JS).
+// Satu-satunya delegasi native: parseSseText teks utuh besar
+// (>= 64 KiB), satu-satunya titik bench native menang: median
+// 10 event/1,5 KB ~0,9x, 200 event/31 KB ~0,7-0,9x, 1000 event/
+// 157 KB 1,2-2,0x JS antar-run (VM bersama, angka berisik;
+// fallback JS
+// membayar array per-karakter + clone state). Di bawah ambang
+// hasil JS identik dan lebih cepat, jadi tidak menyeberang.
+// Gerbang: SSE SENGAJA beda semantik dari config/usage/
+// translator (yang default fallback, opt-in YUR_NATIVE_<UNIT>=1):
+// di sini native default untuk teks >= 64 KiB karena hanya di
+// titik itu bench native menang, dan env YUR_NATIVE_SSE=0
+// mematikan delegasi (dicek per panggilan, tanpa restart);
+// addon tidak ada/rusak/tidak menjawab
+// hello(), fungsi native tidak ada, input tidak setia JSON /
+// surrogate tunggal, atau native throw -> fallback JS di file ini,
+// hasil identik, tidak pernah throw karena native. Loader meniru
+// pola native.js: YUR_NATIVE_PATH eksklusif, lalu paket
+// optionalDependencies, lalu build lokal rust/yur-native.
 //
 // Perilaku di-port dari logika SSE open-sse: sse.js/sseConstants,
 // streamHelpers (parseSSELine, formatSSE, hasValuableContent,
@@ -20,7 +41,103 @@
 // Bentuk state/record sama persis dengan serialisasi JSON Rust
 // (camelCase), jadi korpus yang sama bisa lewat kedua sisi.
 // Fungsi murni: state/chunk masuk tidak dimutasi (di-clone),
-// state baru dikembalikan.
+// state baru dikembalikan. Varian *Js adalah fallback murni;
+// nama tanpa akhiran adalah versi ter-wire (native atau fallback).
+
+import { createRequire } from "node:module";
+
+const HELLO = "hello from yur-native";
+
+function platformTriple() {
+  const { platform, arch } = process;
+  if (platform === "linux") {
+    let libc = "gnu";
+    try {
+      const header = process.report?.getReport?.()?.header;
+      if (header && !header.glibcVersionRuntime) libc = "musl";
+    } catch {
+      // Default gnu; kandidat salah hanya gagal muat -> fallback.
+    }
+    return `linux-${arch}-${libc}`;
+  }
+  if (platform === "android") return `android-${arch}`;
+  if (platform === "darwin") return `darwin-${arch}`;
+  if (platform === "win32") return `win32-${arch}-msvc`;
+  return `${platform}-${arch}`;
+}
+
+function candidates() {
+  const override = process.env.YUR_NATIVE_PATH;
+  if (override) return [override];
+  const triple = platformTriple();
+  return [
+    `@yurrouter/yur-native-${triple}`,
+    `../../../rust/yur-native/yur-native.${triple}.node`,
+    "../../../rust/yur-native/yur-native.node",
+  ];
+}
+
+let addon = null;
+let loadError = null;
+
+try {
+  const require = createRequire(import.meta.url);
+  const errors = [];
+  for (const candidate of candidates()) {
+    try {
+      const loaded = require(candidate);
+      if (typeof loaded?.hello !== "function" || loaded.hello() !== HELLO) {
+        throw new Error(`addon ${candidate} tidak menjawab hello() yang diharapkan`);
+      }
+      addon = loaded;
+      break;
+    } catch (error) {
+      errors.push(`${candidate}: ${error?.message || error}`);
+    }
+  }
+  if (!addon) loadError = errors.join("; ");
+} catch (error) {
+  loadError = String(error?.message || error);
+}
+
+/** true bila delegasi native SSE aktif: addon termuat, punya
+ * fungsi SSE ter-wire, dan YUR_NATIVE_SSE tidak mematikan. */
+export function isSseNative() {
+  return nativeEnabled()
+    && addon !== null
+    && typeof addon.parseSseTextJson === "function";
+}
+
+/** Alasan native tidak dipakai (null bila native aktif). Diagnostik. */
+export function sseNativeLoadError() {
+  if (!nativeEnabled()) return "dimatikan via YUR_NATIVE_SSE=0";
+  return loadError;
+}
+
+// Flag per panggilan supaya YUR_NATIVE_SSE=0 langsung berlaku
+// (dan bisa dibuktikan tes tanpa reload modul).
+function nativeEnabled() {
+  return process.env.YUR_NATIVE_SSE !== "0";
+}
+
+function nativeFn(name) {
+  if (!nativeEnabled()) return null;
+  return addon && typeof addon[name] === "function" ? addon[name] : null;
+}
+
+function hasLoneSurrogate(s) {
+  for (let i = 0; i < s.length; i++) {
+    const code = s.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = s.charCodeAt(i + 1);
+      if (!(next >= 0xdc00 && next <= 0xdfff)) return true;
+      i++;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
+}
 
 export const SSE_DONE = "data: [DONE]\n\n";
 
@@ -313,10 +430,32 @@ export function flushSseParser(stateIn) {
   return { state, records, discardedBuffer, discardedData, discardedEventType };
 }
 
-export function parseSseText(text) {
+export function parseSseTextJs(text) {
   const fed = feedSseChunk(createSseParserState(), text);
   const flushed = flushSseParser(fed.state);
   return [...fed.records, ...flushed.records];
+}
+
+// Ambang delegasi parseSseText: di bawah ini overhead napi+JSON
+// membuat native kalah dari JS (lihat bench di header).
+export const SSE_NATIVE_MIN_BYTES = 65536;
+
+/** Parser WHATWG teks utuh, ter-wire: native untuk teks besar. */
+export function parseSseText(text) {
+  const fn = nativeFn("parseSseTextJson");
+  if (
+    fn &&
+    typeof text === "string" &&
+    text.length >= SSE_NATIVE_MIN_BYTES &&
+    !hasLoneSurrogate(text)
+  ) {
+    try {
+      return JSON.parse(fn(text));
+    } catch {
+      // Native throw / hasil bukan JSON: fallback, jangan bocorkan.
+    }
+  }
+  return parseSseTextJs(text);
 }
 
 // ─── Split buffer parsial gaya repo ──────────────────────────────────────
@@ -544,34 +683,40 @@ export function flushPerplexity(stateIn) {
 
 // ─── formatSSE & cleanUsagePayload ───────────────────────────────────────
 
+// Shallow persis implementasi lama streamHelpers (jalur panas per
+// chunk): tanpa structuredClone (regresi ~6,6x dan throw pada
+// payload berisi function), tanpa JSON.stringify pembanding.
+// Objek yang tidak berubah dikembalikan apa adanya (identitas sama);
+// hanya cabang usage/response yang dibersihkan yang disalin dangkal,
+// jadi function/Symbol di payload lolos ke JSON.stringify seperti dulu.
 export function cleanUsagePayload(payload) {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
-    return clone(payload);
+    return payload;
   }
-  let cleaned = clone(payload);
+
+  let cleaned = payload;
+
   if ("usage" in cleaned) {
     if (cleaned.usage === null) {
-      const { usage, ...rest } = cleaned;
-      cleaned = rest;
-    } else if (
-      typeof cleaned.usage === "object" &&
-      cleaned.usage !== null &&
-      cleaned.usage.perf_metrics === null
-    ) {
-      const { perf_metrics, ...usageRest } = cleaned.usage;
-      cleaned = { ...cleaned, usage: usageRest };
+      const { usage, ...payloadWithoutUsage } = cleaned;
+      cleaned = payloadWithoutUsage;
+    } else if (typeof cleaned.usage === "object" && cleaned.usage.perf_metrics === null) {
+      const { perf_metrics, ...usageWithoutPerf } = cleaned.usage;
+      cleaned = { ...cleaned, usage: usageWithoutPerf };
     }
   }
+
   if (cleaned.response && typeof cleaned.response === "object" && !Array.isArray(cleaned.response)) {
     const cleanedResponse = cleanUsagePayload(cleaned.response);
-    if (JSON.stringify(cleanedResponse) !== JSON.stringify(cleaned.response)) {
+    if (cleanedResponse !== cleaned.response) {
       cleaned = { ...cleaned, response: cleanedResponse };
     }
   }
+
   return cleaned;
 }
 
-export function formatSse(data, sourceFormat = null) {
+export function formatSseJs(data, sourceFormat = null) {
   if (data === null || data === undefined) return "data: null\n\n";
   if (data && data.done) return SSE_DONE;
   if (data && data.event && data.data) {
@@ -582,6 +727,16 @@ export function formatSse(data, sourceFormat = null) {
     return `event: ${cleaned.type}\ndata: ${JSON.stringify(cleaned)}\n\n`;
   }
   return `data: ${JSON.stringify(cleaned)}\n\n`;
+}
+
+/**
+ * Framing SSE keluar untuk caller open-sse (streamHelpers.formatSSE).
+ * Sengaja jalur JS: bench native formatSseJson kalah dari JS pada
+ * chunk biasa (lihat header), jadi tidak ada delegasi di sini;
+ * YUR_NATIVE_SSE=0 tidak mengubah fungsi ini.
+ */
+export function formatSse(data, sourceFormat = null) {
+  return formatSseJs(data, sourceFormat);
 }
 
 // ─── Frame error ─────────────────────────────────────────────────────────
@@ -641,8 +796,8 @@ export function buildErrorBody(statusCode, message = null) {
 export function buildStreamErrorFrame(statusCode, message = null, clientFormat = null) {
   const { error } = buildErrorBody(statusCode, message);
   return clientFormat === "claude"
-    ? formatSse({ type: "error", error }, "claude")
-    : formatSse({ error }, clientFormat) + SSE_DONE;
+    ? formatSseJs({ type: "error", error }, "claude")
+    : formatSseJs({ error }, clientFormat) + SSE_DONE;
 }
 
 // ─── Responses API framing ───────────────────────────────────────────────

@@ -12,13 +12,20 @@
 //
 // Loader sama pola dengan native.js (YUR_NATIVE_PATH override
 // tunggal, lalu paket optional, lalu build lokal) dan TIDAK
-// mengedit native.js — wiring yang disarankan: tambah
-// `pub mod config_fallback;` di rust/yur-native/src/lib.rs, lalu
-// caller mengimpor dari sini (atau native.js me-re-export).
-// Addon lama tanpa fungsi cf* tetap dipakai untuk hello();
-// tiap fungsi jatuh ke fallback-nya sendiri. Input yang tidak
-// aman-JSON (undefined/function/NaN/Infinity/surrogate tunggal/
-// sirkular) selalu fallback, karena batas napi adalah JSON string.
+// mengedit native.js. Ter-wire ke routingConfig.js
+// (getRoutingConfig/saveRoutingConfig — merge + apply patch yang
+// identik perilaku); fungsi lain di sini belum punya caller.
+// Opt-in unit ini: DEFAULT fallback JS; native Rust hanya bila
+// YUR_NATIVE_CONFIG=1 persis (nilai lain — unset/0/true — =
+// fallback). Semantik sama dengan usage/translator, dibaca per
+// panggilan supaya bisa di-toggle tanpa restart. Beda dengan
+// SSE (default native teks >= 64 KiB, YUR_NATIVE_SSE=0 kill).
+// Addon lama tanpa fungsi cf* tetap
+// dipakai untuk hello(); tiap fungsi jatuh ke fallback-nya
+// sendiri, termasuk bila fungsi cf* melempar error atau
+// mengembalikan JSON rusak. Input yang tidak aman-JSON
+// (undefined/function/NaN/Infinity/surrogate tunggal/sirkular)
+// selalu fallback, karena batas napi adalah JSON string.
 
 import { createRequire } from "node:module";
 
@@ -76,19 +83,28 @@ try {
   loadError = String(error?.message || error);
 }
 
-/** true bila addon Rust termuat dan lolos validasi hello(). */
-export function isNative() {
-  return addon !== null;
+// Opt-in per panggilan: hanya "1" persis yang menyalakan native.
+function nativeEnabled() {
+  return process.env.YUR_NATIVE_CONFIG === "1";
 }
 
-/** Alasan addon tidak dipakai (null bila native aktif). */
+/** true bila opt-in YUR_NATIVE_CONFIG=1 dan addon termuat. */
+export function isNative() {
+  return nativeEnabled() && addon !== null;
+}
+
+/** Alasan native tidak dipakai (null bila native aktif). */
 export function nativeLoadError() {
+  if (!nativeEnabled()) {
+    return "native opt-in mati (default fallback); set YUR_NATIVE_CONFIG=1 untuk native";
+  }
   return loadError;
 }
 
-/** true bila addon punya fungsi cf* untuk operasi ini. */
+/** true bila opt-in aktif dan addon punya fungsi cf* operasi ini. */
 export function nativeHas(op) {
-  return Boolean(addon && typeof addon[nativeName(op)] === "function");
+  return nativeEnabled()
+    && Boolean(addon && typeof addon[nativeName(op)] === "function");
 }
 
 function nativeName(op) {
@@ -131,11 +147,74 @@ function isJsonSafe(value, seen = new Set()) {
   }
 }
 
-// Panggil Rust bila tersedia + input aman; penanda unsupported /
-// error parse JSON dari Rust berarti fallback yang menjawab
-// (mis. pola regex di luar subset, pesan JSON.parse V8).
+// Bentuk hasil sah per op (kind JSON tingkat atas). Hasil native
+// di luar bentuk ini = garbage (addon rusak/versi salah) ->
+// fallback yang menjawab, tidak bocor ke caller. Op yang hasil
+// tepinya bisa bentuk lain sengaja hanya mencantumkan bentuk
+// normalnya: hasil sah yang tertolak hanya jatuh ke fallback
+// identik, tidak pernah salah hasil.
+const NATIVE_RESULT_KINDS = {
+  defaultRoutingConfig: ["object"],
+  mergeRoutingConfig: ["object"],
+  applyRoutingConfigPatch: ["object"],
+  validateRoutingConfigPatch: ["object"],
+  validateRoutingConfig: ["object"],
+  tierForScore: ["string"],
+  keywordHits: ["array"],
+  scoreRequestCore: ["object"],
+  getQuotaCooldown: ["number"],
+  checkFallbackError: ["object"],
+  isAccountUnavailable: ["boolean"],
+  earliestRateLimitedUntil: ["number", "null"],
+  formatRetryAfterMs: ["string"],
+  modelLockKey: ["string"],
+  isModelLockActive: ["boolean"],
+  earliestModelLockUntil: ["number", "null"],
+  clearModelLocksUpdate: ["object"],
+  filterAvailableAccountIds: ["array"],
+  resetAccountState: ["object", "null"],
+  applyErrorStateDecision: ["object"],
+  reorderByCapabilities: ["array", "null"],
+  detectRequiredCapabilities: ["array"],
+  normalizeStickyLimit: ["number"],
+  rotationStep: ["object"],
+  comboModelsFromData: ["array", "null"],
+  isZeroContentResponse: ["boolean"],
+  isNoRetryFinish: ["boolean"],
+  smartComboDecision: ["object"],
+  comboFailureDecision: ["object"],
+  comboAllFailedDecision: ["object"],
+  extractPanelText: ["string"],
+  flattenToolHistory: ["array"],
+  buildJudgePrompt: ["string"],
+  fusionTuningResolve: ["object"],
+  appendUserTurnKind: ["string"],
+  parseJsonSchema: ["object"],
+  validateJsonSchema: ["object"],
+  checkGuardrails: ["object"],
+  rateLimitDefaultsMerge: ["object"],
+  rateLimitDefaultsSet: ["object"],
+  resolveKeyLimits: ["object"],
+  estimateChatTokens: ["number"],
+  checkRateLimitWindow: ["object"],
+  rateLimitMessage: ["string"],
+  mergeKeyRulesJson: ["object", "null"],
+  effectiveKeyRulesCore: ["object"],
+};
+
+function resultKind(value) {
+  if (value === null) return "null";
+  if (Array.isArray(value)) return "array";
+  return typeof value;
+}
+
+// Panggil Rust bila opt-in + tersedia + input aman; penanda
+// unsupported / error parse JSON / bentuk hasil garbage dari
+// Rust berarti fallback yang menjawab (mis. pola regex di luar
+// subset, pesan JSON.parse V8).
 function callNative(op, input, fallback) {
-  const fn = addon && typeof addon[nativeName(op)] === "function"
+  const fn = nativeEnabled() && addon
+    && typeof addon[nativeName(op)] === "function"
     ? addon[nativeName(op)]
     : null;
   if (fn && isJsonSafe(input)) {
@@ -145,12 +224,22 @@ function callNative(op, input, fallback) {
         && (result.__cfUnsupported || result.__cfJsonParseError)) {
         return fallback();
       }
+      const kinds = NATIVE_RESULT_KINDS[op];
+      if (kinds && !kinds.includes(resultKind(result))) return fallback();
       return result;
     } catch {
       return fallback();
     }
   }
   return fallback();
+}
+
+function isPlainObject(value) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
 }
 
 // ═══════════════════════════════════════════════════════════════════
@@ -271,6 +360,13 @@ export function mergeRoutingConfig(stored) {
 
 /** Merge dangkal saveRoutingConfig di atas config berjalan. */
 export function applyRoutingConfigPatch(current, patch) {
+  // Gerbang bentuk: spread JS atas non-objek-polos (array ->
+  // kunci indeks, string -> kunci per karakter, null/angka ->
+  // diabaikan) tidak terwakili persis di Rust, jadi current/
+  // patch yang bukan objek polos selalu fallback JS asli.
+  if (!isPlainObject(current) || !isPlainObject(patch)) {
+    return { ...current, ...(patch || {}) };
+  }
   return callNative(
     "applyRoutingConfigPatch",
     { current: current ?? null, patch: patch ?? null },

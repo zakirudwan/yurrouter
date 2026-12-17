@@ -1,8 +1,11 @@
 // R6: port framing/parsing SSE ke Rust (rust/yur-native/src/sse.rs)
 // dengan fallback JS identik src/lib/yur/sseNative.js.
 //
-// Belum di-wire (lib.rs/native.js tidak disentuh): tes ini
-// membuktikan fallback lawan implementasi asli open-sse
+// Ter-wire tahap 1 (17 Des 2026): streamHelpers.formatSSE ->
+// sseNative.formatSse, parseSseText terdelegasi native; gerbang
+// YUR_NATIVE_SSE=0 / native throw -> fallback dibuktikan di
+// describe wiring bawah. Tes ini membuktikan fallback lawan
+// implementasi asli open-sse
 // (streamHelpers, sse, sseConstants, responsesStreamHelpers,
 // qoder, emptyFailover, reasoning) dan korpus yang sama dengan
 // tes Rust di sse.rs. Bila binary .node sudah memuat fungsi SSE
@@ -12,11 +15,12 @@
 //
 //   npx vitest run unit/native-sse.test.js \
 //     --config vitest.config.js --root tests
-import { existsSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import * as sse from "../../src/lib/yur/sseNative.js";
 import {
@@ -358,6 +362,28 @@ describe("sseNative: formatSse lawan formatSSE asli", () => {
     for (const [data, format] of cases) {
       expect(sse.formatSse(data, format), JSON.stringify(data)).toBe(formatSSE(data, format));
     }
+  });
+
+  it("cleanUsagePayload shallow: payload function tidak throw, identitas terjaga", () => {
+    const fn = () => 1;
+    // structuredClone melempar DataCloneError untuk function; jalur
+    // lama shallow membiarkannya dan JSON.stringify membuangnya.
+    const payload = { id: "x", fn, usage: { prompt_tokens: 1, perf_metrics: null } };
+    expect(() => sse.formatSse(payload)).not.toThrow();
+    expect(sse.formatSse(payload)).toBe('data: {"id":"x","usage":{"prompt_tokens":1}}\n\n');
+    expect(sse.formatSse({ fn, usage: null })).toBe("data: {}\n\n");
+    expect(sse.formatSse({ event: "response.completed", data: { fn, usage: null } }))
+      .toBe("event: response.completed\ndata: {}\n\n");
+    // Tanpa perubahan: objek yang sama dikembalikan (bukan clone).
+    const untouched = { choices: [{ delta: { content: "hi" } }], fn };
+    expect(sse.cleanUsagePayload(untouched)).toBe(untouched);
+    const nested = { response: { id: "r", fn } };
+    expect(sse.cleanUsagePayload(nested)).toBe(nested);
+    // Berubah: salinan dangkal, input tidak dimutasi, fn tetap ada.
+    const cleaned = sse.cleanUsagePayload(payload);
+    expect(cleaned).not.toBe(payload);
+    expect(cleaned.fn).toBe(fn);
+    expect(payload.usage.perf_metrics).toBeNull();
   });
 
   it("frame error identik byte buildStreamErrorBytes", () => {
@@ -772,5 +798,85 @@ describe.skipIf(!addon)("sseNative: paritas native Rust", () => {
       sse.formatSse({ type: "message_stop" }, "claude"),
     );
     expect(addon.canonicalSseJson('{"b":1,"2":2}')).toBe(sse.canonicalJson('{"b":1,"2":2}'));
+  });
+});
+
+// ─── Wiring tahap 1: flag, throw, caller asli ────────────────────────────
+// Addon palsu lewat YUR_NATIVE_PATH (eksklusif di loader) membuktikan
+// delegasi parseSseText benar-benar lewat native untuk teks besar
+// (>= SSE_NATIVE_MIN_BYTES), flag mematikannya, dan throw native
+// jatuh ke fallback — tanpa hook tes di kode produksi. Teks kecil
+// dan formatSse sengaja tetap JS (bench native kalah, lihat header
+// sseNative.js); caller formatSSE dibuktikan hasil identiknya.
+describe("sseNative wiring: YUR_NATIVE_SSE + throw + caller", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  });
+
+  const bigText = `data: ${"x".repeat(70000)}\n\n`;
+
+  function fakeAddon(name, body) {
+    const file = path.join(tmpdir(), `yur-sse-fake-${name}-${process.pid}.cjs`);
+    writeFileSync(
+      file,
+      `module.exports = { hello: () => "hello from yur-native", ${body} };\n`,
+    );
+    vi.stubEnv("YUR_NATIVE_PATH", file);
+    vi.resetModules();
+  }
+
+  it("delegasi native teks besar terbukti; teks kecil + flag=0 fallback", async () => {
+    fakeAddon(
+      "sentinel",
+      `parseSseTextJson: () => JSON.stringify([{ kind: "sentinel" }])`,
+    );
+    const mod = await import("../../src/lib/yur/sseNative.js");
+    const helpers = await import("../../open-sse/utils/streamHelpers.js");
+    expect(mod.isSseNative()).toBe(true);
+    expect(bigText.length).toBeGreaterThanOrEqual(mod.SSE_NATIVE_MIN_BYTES);
+    expect(mod.parseSseText(bigText)).toEqual([{ kind: "sentinel" }]);
+    // Di bawah ambang: JS, sentinel tidak tersentuh.
+    expect(mod.parseSseText("data: x\n\n")).toEqual(mod.parseSseTextJs("data: x\n\n"));
+    // Caller asli open-sse lewat sseNative.formatSse (jalur JS).
+    expect(helpers.formatSSE({ type: "message_stop" }, "claude")).toBe(
+      'event: message_stop\ndata: {"type":"message_stop"}\n\n',
+    );
+
+    vi.stubEnv("YUR_NATIVE_SSE", "0");
+    // isSseNative menghormati kill-switch, bukan cuma delegasinya.
+    expect(mod.isSseNative()).toBe(false);
+    expect(mod.sseNativeLoadError()).toMatch(/YUR_NATIVE_SSE=0/);
+    expect(mod.parseSseText(bigText)).toEqual(mod.parseSseTextJs(bigText));
+    expect(helpers.formatSSE({ a: 1 }, "openai")).toBe('data: {"a":1}\n\n');
+
+    // Flag dicabut: SSE kembali default-native (ambang tetap 64 KiB).
+    delete process.env.YUR_NATIVE_SSE;
+    expect(mod.SSE_NATIVE_MIN_BYTES).toBe(65536);
+    expect(mod.isSseNative()).toBe(true);
+    expect(mod.parseSseText(bigText)).toEqual([{ kind: "sentinel" }]);
+  });
+
+  it("native throw -> fallback JS, hasil identik, tidak bocor", async () => {
+    fakeAddon(
+      "throw",
+      `parseSseTextJson: () => { throw new Error("native meledak"); }`,
+    );
+    const mod = await import("../../src/lib/yur/sseNative.js");
+    const helpers = await import("../../open-sse/utils/streamHelpers.js");
+    expect(mod.parseSseText(bigText)).toEqual(mod.parseSseTextJs(bigText));
+    expect(helpers.formatSSE({ usage: null, a: 1 }, "openai")).toBe('data: {"a":1}\n\n');
+    expect(helpers.formatSSE(null)).toBe("data: null\n\n");
+    expect(helpers.formatSSE({ done: true })).toBe("data: [DONE]\n\n");
+  });
+
+  it("addon tidak ada -> fallback; surrogate tunggal tidak menyeberang", async () => {
+    vi.stubEnv("YUR_NATIVE_PATH", "/nonexistent/yur-native.node");
+    vi.resetModules();
+    const mod = await import("../../src/lib/yur/sseNative.js");
+    expect(mod.isSseNative()).toBe(false);
+    expect(mod.sseNativeLoadError()).toContain("/nonexistent/yur-native.node");
+    expect(mod.parseSseText(bigText)).toEqual(mod.parseSseTextJs(bigText));
+    expect(mod.formatSse({ a: "\uD800" })).toBe(mod.formatSseJs({ a: "\uD800" }));
   });
 });

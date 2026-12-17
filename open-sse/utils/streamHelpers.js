@@ -2,6 +2,7 @@ import { FORMATS } from "../translator/formats.js";
 import { fallbackToolCallId } from "../translator/concerns/toolCall.js";
 import { buildErrorBody } from "./error.js";
 import { SSE_DONE } from "./sseConstants.js";
+import { formatSse } from "../../src/lib/yur/sseNative.js";
 
 const sharedEncoder = new TextEncoder();
 
@@ -122,52 +123,14 @@ export function fixInvalidId(parsed) {
   return false;
 }
 
-function cleanUsagePayload(payload) {
-  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
-    return payload;
-  }
-
-  let cleaned = payload;
-
-  if ("usage" in cleaned) {
-    if (cleaned.usage === null) {
-      const { usage, ...payloadWithoutUsage } = cleaned;
-      cleaned = payloadWithoutUsage;
-    } else if (typeof cleaned.usage === "object" && cleaned.usage.perf_metrics === null) {
-      const { perf_metrics, ...usageWithoutPerf } = cleaned.usage;
-      cleaned = { ...cleaned, usage: usageWithoutPerf };
-    }
-  }
-
-  if (cleaned.response && typeof cleaned.response === "object" && !Array.isArray(cleaned.response)) {
-    const cleanedResponse = cleanUsagePayload(cleaned.response);
-    if (cleanedResponse !== cleaned.response) {
-      cleaned = { ...cleaned, response: cleanedResponse };
-    }
-  }
-
-  return cleaned;
-}
-
-// Format output as SSE
+// Format output as SSE. Ter-wire ke src/lib/yur/sseNative.js
+// (tahap 1 SSE native): satu sumber framing dengan fallback JS
+// identik; delegasi Rust hanya untuk parseSseText teks besar
+// (bench format per-chunk native kalah dari JS — lihat header
+// sseNative.js). Paritas lawan implementasi lama dibuktikan
+// tests/unit/native-sse.test.js.
 export function formatSSE(data, sourceFormat) {
-  if (data === null || data === undefined) return "data: null\n\n";
-  if (data && data.done) return "data: [DONE]\n\n";
-
-  // OpenAI Responses API format
-  if (data && data.event && data.data) {
-    const cleanedEventData = cleanUsagePayload(data.data);
-    return `event: ${data.event}\ndata: ${JSON.stringify(cleanedEventData)}\n\n`;
-  }
-
-  data = cleanUsagePayload(data);
-
-  // Claude format
-  if (sourceFormat === FORMATS.CLAUDE && data && data.type) {
-    return `event: ${data.type}\ndata: ${JSON.stringify(data)}\n\n`;
-  }
-
-  return `data: ${JSON.stringify(data)}\n\n`;
+  return formatSse(data, sourceFormat ?? null);
 }
 
 // Terminal frames for a stream that aborted after HTTP 200 was already sent, so

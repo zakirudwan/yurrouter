@@ -12,6 +12,14 @@
 // menyeberang sudah ternormalisasi, offset zona diteruskan
 // eksplisit.
 //
+// Opt-in: DEFAULT fallback JS untuk semua fungsi di file ini;
+// native Rust hanya bila YUR_NATIVE_USAGE=1 persis (nilai lain
+// — unset/0/true — = fallback). Semantik sama dengan config/
+// translator, dibaca per panggilan supaya bisa di-toggle tanpa
+// restart. Beda dengan SSE (default native teks >= 64 KiB,
+// YUR_NATIVE_SSE=0 kill). Semua panggilan addon dibungkus
+// throw -> fallback JS identik.
+//
 // Addon TIDAK pernah wajib (pola native.js): kandidat env
 // YUR_NATIVE_PATH (hanya path itu), paket optionalDependencies,
 // lalu build lokal rust/yur-native. Addon lama tanpa fungsi
@@ -99,17 +107,31 @@ try {
   loadError = String(error?.message || error);
 }
 
-/** true bila addon Rust termuat dan punya fungsi usage*. */
-export function isUsageNative() {
-  return addon !== null && typeof addon.usageGetPricingForModel === "function";
+/**
+ * Opt-in: hanya YUR_NATIVE_USAGE=1 persis yang menyalakan
+ * native; default (unset/nilai lain) fallback JS. Dibaca per
+ * panggilan (bukan saat load) supaya bisa di-toggle tanpa
+ * restart dan mudah dites (pola translatorNative).
+ */
+function nativeEnabled() {
+  return process.env.YUR_NATIVE_USAGE === "1";
 }
 
-/** Alasan addon tidak dipakai (null bila native aktif). */
+/** true bila opt-in aktif, addon termuat, dan punya fungsi usage*. */
+export function isUsageNative() {
+  return nativeEnabled() && addon !== null && typeof addon.usageGetPricingForModel === "function";
+}
+
+/** Alasan native tidak dipakai (null bila native aktif). */
 export function usageNativeLoadError() {
+  if (!nativeEnabled()) {
+    return "native opt-in mati (default fallback); set YUR_NATIVE_USAGE=1 untuk native";
+  }
   return loadError;
 }
 
 function nativeFn(name) {
+  if (!nativeEnabled()) return null;
   return addon && typeof addon[name] === "function" ? addon[name] : null;
 }
 
@@ -209,6 +231,13 @@ function numericFieldsClean(value, depth = 0) {
   if (Array.isArray(value)) return value.every((v) => numericFieldsClean(v, depth + 1));
   if (value && typeof value === "object") {
     return Object.entries(value).every(([k, v]) => {
+      // "tokens" ambigu: angka di reservasi kuota, objek
+      // {prompt_tokens, ...} di baris usage. Objeknya direkursi
+      // (field di dalamnya tetap diperiksa), bukan ditolak —
+      // menolaknya membuat agregasi bertoken tidak pernah native.
+      if (k === "tokens" && v !== null && typeof v === "object") {
+        return numericFieldsClean(v, depth + 1);
+      }
       if (NUMERIC_KEYS.has(k) && v !== null && v !== undefined && typeof v !== "number") {
         return false;
       }
@@ -293,7 +322,11 @@ export function matchPattern(pattern, model) {
     isAscii(pattern) &&
     isAscii(model)
   ) {
-    return fn(pattern, model);
+    try {
+      return fn(pattern, model);
+    } catch {
+      // fallback di bawah
+    }
   }
   return pricingMatchPattern(pattern, model);
 }
@@ -331,7 +364,13 @@ export function getPricingForModel(provider, model) {
 /** Format biaya display (pricing.js formatCost). */
 export function formatCost(cost) {
   const fn = nativeFn("usageFormatCost");
-  if (fn && typeof cost === "number") return fn(cost);
+  if (fn && typeof cost === "number") {
+    try {
+      return fn(cost);
+    } catch {
+      // fallback di bawah
+    }
+  }
   return pricingFormatCost(cost);
 }
 
@@ -340,7 +379,11 @@ export function calculateCostFromTokens(tokens, pricing) {
   const fn = nativeFn("usageCalculateCostFromTokens");
   if (fn && isJsonFaithful(tokens) && isJsonFaithful(pricing)) {
     try {
-      return fn(JSON.stringify(tokens), JSON.stringify(pricing));
+      const result = fn(JSON.stringify(tokens), JSON.stringify(pricing));
+      // Bentuk garbage (string/objek/null dari addon rusak) tidak
+      // boleh jadi cost tersimpan; NaN tetap sah (pricing {} di
+      // fallback JS memang menghasilkan NaN).
+      if (typeof result === "number") return result;
     } catch {
       // fallback di bawah
     }
@@ -365,7 +408,9 @@ export function calculateCost(provider, model, tokens) {
     isJsonFaithful(tokens)
   ) {
     try {
-      return fn(provider ?? null, model ?? null, JSON.stringify(tokens));
+      const result = fn(provider ?? null, model ?? null, JSON.stringify(tokens));
+      // Sama seperti calculateCostFromTokens: hanya number sah.
+      if (typeof result === "number") return result;
     } catch {
       // fallback di bawah
     }
@@ -379,7 +424,13 @@ export function calculateCost(provider, model, tokens) {
 /** Tingkat tangga dari power (scorer.js tierOfPower). */
 export function tierOfPower(power) {
   const fn = nativeFn("usageTierOfPower");
-  if (fn && typeof power === "number") return fn(power);
+  if (fn && typeof power === "number") {
+    try {
+      return fn(power);
+    } catch {
+      // fallback di bawah
+    }
+  }
   return scorerTierOfPower(power);
 }
 
@@ -451,7 +502,11 @@ function dateKeyAtOffsetFallback(timestampMs, offsetMinutes) {
 export function dateKeyAtOffset(timestampMs, offsetMinutes) {
   const fn = nativeFn("usageDateKeyAtOffset");
   if (fn && typeof timestampMs === "number" && typeof offsetMinutes === "number") {
-    return fn(timestampMs, offsetMinutes);
+    try {
+      return fn(timestampMs, offsetMinutes);
+    } catch {
+      // fallback di bawah
+    }
   }
   return dateKeyAtOffsetFallback(timestampMs, offsetMinutes);
 }
@@ -534,6 +589,11 @@ export function aggregateEntryToDay(day, entry) {
     !Array.isArray(day) &&
     entry &&
     typeof entry === "object" &&
+    // Meta fallback membawa rawModel/provider = undefined bila
+    // model/provider absen; JSON Rust mengembalikannya null.
+    // Tepi tak-terwakili itu tetap di fallback (persis).
+    typeof entry.model === "string" &&
+    typeof entry.provider === "string" &&
     aggregationClean(day) &&
     aggregationClean(entry)
   ) {
@@ -1050,9 +1110,13 @@ function percentileFallback(values, p) {
 export function percentile(values, p) {
   const fn = nativeFn("usagePercentile");
   if (fn && Array.isArray(values) && typeof p === "number") {
-    const finite = values.filter((v) => Number.isFinite(v));
-    const result = fn(finite, p);
-    return result === null || result === undefined ? undefined : result;
+    try {
+      const finite = values.filter((v) => Number.isFinite(v));
+      const result = fn(finite, p);
+      return result === null || result === undefined ? undefined : result;
+    } catch {
+      // fallback di bawah
+    }
   }
   return percentileFallback(values, p);
 }
@@ -1078,8 +1142,12 @@ export function estimateP95FromBuckets(buckets, latencyCount) {
   const fn = nativeFn("usageEstimateP95FromBuckets");
   if (fn) {
     if (!latencyCount || latencyCount <= 0) return null;
-    const counts = P95_BUCKET_COLS.map((col) => Number(buckets?.[col] || 0));
-    return fn(counts, Number(latencyCount)) ?? null;
+    try {
+      const counts = P95_BUCKET_COLS.map((col) => Number(buckets?.[col] || 0));
+      return fn(counts, Number(latencyCount)) ?? null;
+    } catch {
+      // fallback di bawah
+    }
   }
   return estimateP95Fallback(buckets, latencyCount);
 }
@@ -1372,7 +1440,11 @@ function roundFallback(v, digits = 1) {
 export function roundRankingValue(v, digits = 1) {
   const fn = nativeFn("usageRoundRankingValue");
   if (fn && (typeof v === "number" || v === null || v === undefined) && typeof digits === "number") {
-    return fn(v ?? null, digits) ?? null;
+    try {
+      return fn(v ?? null, digits) ?? null;
+    } catch {
+      // fallback di bawah
+    }
   }
   return roundFallback(v, digits);
 }

@@ -32,6 +32,58 @@ jobs:
         run: |
           if [ -f package-lock.json ]; then npm ci --ignore-scripts --no-audit --no-fund; else npm install --ignore-scripts --no-audit --no-fund; fi
           if [ -f tests/package-lock.json ]; then npm ci --prefix tests --ignore-scripts --no-audit --no-fund; else npm install --prefix tests --ignore-scripts --no-audit --no-fund; fi
+      # Bangun addon .node sungguhan supaya tes native-* menguji
+      # paritas Rust-vs-JS, bukan diam-diam fallback saja (tanpa
+      # binary, tes native memang lolos lewat fallback). Runner
+      # ubuntu-latest = linux x64 glibc, triple loader-nya
+      # linux-x64-gnu. Gagal build = job gagal, bukan skip.
+      - name: Build yur-native addon (.node)
+        run: |
+          cargo build --locked --release --manifest-path rust/yur-native/Cargo.toml
+          cp rust/yur-native/target/release/libyur_native.so rust/yur-native/yur-native.linux-x64-gnu.node
+          node -e "const a = require('./rust/yur-native/yur-native.linux-x64-gnu.node'); if (a.hello() !== 'hello from yur-native') throw new Error('addon hello mismatch: ' + a.hello());"
       - name: Unit tests
         working-directory: tests
-        run: npx vitest run unit/nonstream-sse-error.test.js unit/yur-feature-flags.test.js unit/request-details-redaction.test.js unit/faseb-flag-config.test.js
+        run: >-
+          npx vitest run unit/nonstream-sse-error.test.js unit/yur-feature-flags.test.js
+          unit/request-details-redaction.test.js unit/faseb-flag-config.test.js
+          unit/sidecar-launcher.test.js unit/standalone-assets.test.js
+          unit/cli-build-artifacts.test.js
+          unit/native-config-fallback.test.js unit/native-config-wiring.test.js
+          unit/native-loader.test.js unit/native-r2.test.js unit/native-r3.test.js
+          unit/native-r4.test.js unit/native-r5.test.js unit/native-sse.test.js
+          unit/native-tokenizer.test.js unit/native-translator.test.js
+          unit/native-usage.test.js
+  rust:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+      - name: Cargo fmt + clippy (yur-core, yur-executor, yur-sidecar)
+        run: |
+          for crate in yur-core yur-executor yur-sidecar; do
+            cargo fmt --manifest-path "rust/$crate/Cargo.toml" -- --check
+            cargo clippy --locked --all-targets --manifest-path "rust/$crate/Cargo.toml" -- -D warnings
+          done
+      - name: Cargo test yur-core + yur-executor + yur-sidecar
+        run: |
+          cargo test --locked --manifest-path rust/yur-core/Cargo.toml
+          cargo test --locked --manifest-path rust/yur-executor/Cargo.toml
+          cargo test --locked --manifest-path rust/yur-sidecar/Cargo.toml
+      # yur-native belum rustfmt-clean (crate lama R1-R6), jadi belum
+      # masuk loop fmt/clippy di atas; yang wajib: check + test +
+      # build release addon-nya hijau. JS job membangun .node yang
+      # sama untuk tes paritas native-*.
+      - name: Cargo check + test + build yur-native
+        run: |
+          cargo check --locked --all-targets --manifest-path rust/yur-native/Cargo.toml
+          cargo test --locked --manifest-path rust/yur-native/Cargo.toml
+          cargo build --locked --release --manifest-path rust/yur-native/Cargo.toml
+          test -f rust/yur-native/target/release/libyur_native.so
+      - name: Golden differential yur-core lawan JS hidup
+        run: |
+          cargo run --locked --quiet --manifest-path rust/yur-core/Cargo.toml --example golden > "$RUNNER_TEMP/yur-core-golden.txt"
+          node rust/yur-core/scripts/golden-diff.mjs "$RUNNER_TEMP/yur-core-golden.txt"

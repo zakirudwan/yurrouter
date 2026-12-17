@@ -1,9 +1,9 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mkdtempSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { copyStandaloneAssets } from "../../scripts/copy-standalone-assets.mjs";
+import { copySidecarBinary, copyStandaloneAssets } from "../../scripts/copy-standalone-assets.mjs";
 
 function createBuildFixture(distDir) {
   const projectRoot = mkdtempSync(join(tmpdir(), "yurrouter-standalone-assets-"));
@@ -62,5 +62,30 @@ describe("standalone build assets", () => {
 
     expect(() => readFileSync(join(projectRoot, ".next-cli-build", "standalone", ".next-cli-build", "static", "chunks", "app.js")))
       .toThrow();
+  });
+});
+
+describe("sidecar binary packaging", () => {
+  it("menyalin binary release ke root standalone bila ada", () => {
+    const projectRoot = createBuildFixture(".next");
+    writeFileSync(join(projectRoot, "custom-server.js"), "wrapper");
+    mkdirSync(join(projectRoot, "scripts"), { recursive: true });
+    writeFileSync(join(projectRoot, "scripts", "sidecar-launcher.cjs"), "launcher");
+    const releaseDir = join(projectRoot, "rust", "yur-sidecar", "target", "release");
+    mkdirSync(releaseDir, { recursive: true });
+    writeFileSync(join(releaseDir, "yur-sidecar"), "binary");
+
+    copyStandaloneAssets({ projectRoot, distDir: ".next" });
+
+    const standalone = join(projectRoot, ".next", "standalone");
+    expect(readFileSync(join(standalone, "yur-sidecar"), "utf8")).toBe("binary");
+    expect(readFileSync(join(standalone, "scripts", "sidecar-launcher.cjs"), "utf8")).toBe("launcher");
+  });
+
+  it("binary tidak ada = fail-open eksplisit, packaging tidak gagal", () => {
+    const projectRoot = createBuildFixture(".next");
+    const destDir = join(projectRoot, ".next", "standalone");
+    expect(copySidecarBinary({ projectRoot, destDir })).toBeNull();
+    expect(existsSync(join(destDir, "yur-sidecar"))).toBe(false);
   });
 });

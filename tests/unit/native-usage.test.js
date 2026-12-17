@@ -5,7 +5,8 @@
 // inti freeRankings.js (+ quotaSummary strategies.js).
 //
 // Langkah "diff" rust-anything: korpus yang sama lewat fallback
-// (YUR_NATIVE_PATH ke path tidak ada) dan addon asli. Tabel
+// (default, tanpa opt-in) dan addon asli (opt-in
+// YUR_NATIVE_USAGE=1). Tabel
 // harga diperiksa PER-ENTRI lawan pricing.js asli. Float skor
 // peringkat dibandingkan toleransi 1e-9 (ln/pow Rust vs V8 bisa
 // beda ulp); sisanya persis (Object.is, termasuk NaN/-0).
@@ -18,7 +19,8 @@
 //
 //   cd tests && DATA_DIR=/tmp/yurrouter-test-usage npx vitest run \
 //     unit/native-usage.test.js --config vitest.config.js
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -66,11 +68,13 @@ async function loadUsage() {
 }
 
 async function loadFallback() {
+  vi.stubEnv("YUR_NATIVE_USAGE", "0");
   vi.stubEnv("YUR_NATIVE_PATH", "/nonexistent/yur-native.node");
   return loadUsage();
 }
 
 async function loadNative() {
+  vi.stubEnv("YUR_NATIVE_USAGE", "1");
   vi.stubEnv("YUR_NATIVE_PATH", nativeBinary);
   return loadUsage();
 }
@@ -614,4 +618,235 @@ describe("native-usage freeRankings", () => {
       { close: true },
     );
   });
+});
+
+
+// ─── Wiring: opt-in flag + throw/garbage->fallback + caller usageRepo ──
+// Stub addon: semua fungsi usage* dicatat; mode "throw" melempar,
+// mode "ok" mengembalikan sentinel untuk calculateCostFromTokens
+// (fungsi lain tidak dipakai dalam mode ok di tes ini).
+const USAGE_NATIVE_FNS = [
+  "usageIsFreeModel", "usageMatchPattern", "usageGetPricingForModel",
+  "usageFormatCost", "usageCalculateCostFromTokens", "usageCalculateCost",
+  "usageTierOfPower", "usageMaskApiKey", "usageApiKeyBucketKey",
+  "usageDateKeyAtOffset", "usageAggregateEntryToDay",
+  "usageAggregateUsageStatsCore", "usageLast10Minutes", "usageRecentRequests",
+  "usageActiveRequests", "usageChartDataCore", "usagePercentile",
+  "usageEstimateP95FromBuckets", "usageSplitPoolKey", "usagePoolKeyOf",
+  "usageExtractPromptText", "usageCollectSignals", "usageEstimateRequestTokens",
+  "usagePoolUsageCore", "usageReserveQuotaDecision", "usageSumReservedByPool",
+  "usageQuotaSharedMembers", "usageQuotaSummary", "usageRoundRankingValue",
+  "usageMapAuthenticityVerdict", "usageAggregateDecayedRollupRows",
+  "usageScoreFreeModel", "usageNormalizeFreeRankingKey", "usageNormalizePoolKey",
+  "usageBuildFreeRankingsCore",
+];
+const STUB_SOURCE = `
+exports.hello = () => "hello from yur-native";
+for (const name of ${JSON.stringify(USAGE_NATIVE_FNS)}) {
+  exports[name] = (...args) => {
+    (globalThis.__usageStubCalls ??= []).push({ name, args });
+    if (process.env.YUR_USAGE_STUB_MODE === "throw") throw new Error("stub native boom");
+    if (process.env.YUR_USAGE_STUB_MODE === "garbage-string") return "0.424242";
+    if (process.env.YUR_USAGE_STUB_MODE === "garbage-null") return null;
+    if (process.env.YUR_USAGE_STUB_MODE === "garbage-object") return { cost: 0.424242 };
+    if (name === "usageCalculateCostFromTokens") return 0.424242;
+    if (name === "usageCalculateCost") return 0.424242;
+    return null;
+  };
+}
+`;
+
+function writeStubAddon() {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "yur-usage-stub-"));
+  const file = path.join(dir, "stub-addon.cjs");
+  writeFileSync(file, STUB_SOURCE);
+  return file;
+}
+
+async function loadWithStub(mode = "ok") {
+  globalThis.__usageStubCalls = [];
+  vi.stubEnv("YUR_NATIVE_USAGE", "1");
+  vi.stubEnv("YUR_NATIVE_PATH", writeStubAddon());
+  vi.stubEnv("YUR_USAGE_STUB_MODE", mode);
+  return loadUsage();
+}
+
+// Korpus yang menyentuh SETIAP fungsi ekspor usageNative dengan
+// input yang lolos gerbang delegasi (native benar-benar dicoba).
+function usageCorpus(u) {
+  const now = Date.UTC(2026, 11, 4, 12, 0);
+  return [
+    u.isFreeModel("cline-free/x"),
+    u.matchPattern("gpt-5*", "GPT-5.2"),
+    u.getPricingForModel(null, "claude-sonnet-4-6"),
+    u.formatCost(1.005),
+    u.calculateCostFromTokens({ prompt_tokens: 1000, completion_tokens: 500 }, { input: 3, output: 15 }),
+    u.calculateCost("ag", "gemini-2.5-flash", { prompt_tokens: 1000, completion_tokens: 500 }),
+    u.tierOfPower(8),
+    u.maskApiKey("sk-1234567890abcdef"),
+    u.apiKeyBucketKey("secret-key", "gpt-5", "ag"),
+    u.dateKeyAtOffset(now, 420),
+    u.aggregateEntryToDay(
+      { requests: 0 },
+      { provider: "ag", model: "m", apiKey: "sk-abcdefghijklmnop", cost: 0.5, tokens: { prompt_tokens: 10, completion_tokens: 5 } },
+    ),
+    u.aggregateUsageStatsCore({ period: "all", dayRows: [] }),
+    u.last10Minutes([{ timestamp: "2026-12-04T12:29:30.000Z", promptTokens: 5, completionTokens: 2, cost: 0.1 }], now),
+    u.recentRequests([{ timestamp: "2026-12-04T12:29:30.000Z", model: "m", provider: "p", tokens: { prompt_tokens: 5, completion_tokens: 2 } }]),
+    u.activeRequests({ "conn-1": { "gemini (ag)": 2 } }, { "conn-1": "Akun A" }),
+    u.chartDataCore({ period: "7d", todayKey: "2026-12-04", dayRows: [] }),
+    u.percentile([10, 20, 30, 40], 50),
+    u.estimateP95FromBuckets({ latLt500: 90, latLt1000: 10 }, 100),
+    u.splitPoolKey("ag/gemini-2.5-flash"),
+    u.poolKeyOf("antigravity", "ag/gemini-2.5-flash"),
+    u.extractPromptText({ messages: [{ role: "user", content: "halo" }] }),
+    u.collectSignals({ messages: [{ role: "user", content: "halo" }] }),
+    u.estimateRequestTokens({ messages: [{ role: "user", content: "halo" }], max_tokens: 100 }),
+    u.poolUsageCore({ tpmLimit: 1000 }, [{ tpmUsed: 300 }], 100),
+    u.reserveQuotaDecision({ tpmLimit: 1000 }, 900, 0, 50, 100),
+    u.sumReservedByPool(
+      [{ poolKey: "ag/m", tokens: 10, status: "active", expiresAt: "2026-12-04T13:00:00.000Z" }],
+      "2026-12-04T12:00:00.000Z",
+    ),
+    u.quotaSharedMembers([{ provider: "ag", modelId: "m1", routable: 1 }], null),
+    u.quotaSummary([{ tpmUsed: 250 }], { tpmLimit: 1000 }, 0, now),
+    u.roundRankingValue(1.25, 1),
+    u.mapAuthenticityVerdict("asli"),
+    u.aggregateDecayedRollupRows(
+      [{ source: "traffic", bucketHour: now / 3600000, requests: 10, successes: 9, failures: 1, latencySumMs: 4000, latencyCount: 10, latLt500: 10 }],
+      now,
+    ),
+    u.scoreFreeModel({ successes: 90, failures: 10, p95LatencyMs: 500, probesOk: 9, probesTotal: 10, authenticityVerdict: "asli", quotaHeadroom: 0.8 }),
+    u.normalizeFreeRankingKey("antigravity", " gemini "),
+    u.normalizePoolKey("antigravity", "ag/gemini"),
+    u.buildFreeRankingsCore({
+      nowMs: now, range: "24h", rows: [], catalog: [], maskingRows: [],
+      quotaStates: [], reservedByKey: {}, freeProviders: ["ag"], noAuthModels: [],
+    }),
+  ];
+}
+
+describe("native-usage wiring opt-in flag + throw + garbage", () => {
+  it("addon melempar di semua fungsi -> fallback JS identik", async () => {
+    const fallback = await loadFallback();
+    const expected = usageCorpus(fallback);
+    const mod = await loadWithStub("throw");
+    expect(mod.isUsageNative()).toBe(true);
+    expect(usageCorpus(mod)).toEqual(expected);
+    // Setiap fungsi native benar-benar dicoba (bukan diam-diam fallback).
+    const tried = new Set(globalThis.__usageStubCalls.map((c) => c.name));
+    expect([...tried].sort()).toEqual([...USAGE_NATIVE_FNS].sort());
+  });
+
+  it("default fallback; hanya YUR_NATIVE_USAGE=1 yang native", async () => {
+    const fallback = await loadFallback();
+    const expected = usageCorpus(fallback);
+    const mod = await loadWithStub("ok");
+    // Default (flag dicabut): fallback, addon tidak dipanggil.
+    delete process.env.YUR_NATIVE_USAGE;
+    expect(mod.isUsageNative()).toBe(false);
+    expect(mod.usageNativeLoadError()).toMatch(/YUR_NATIVE_USAGE=1/);
+    expect(usageCorpus(mod)).toEqual(expected);
+    expect(globalThis.__usageStubCalls).toHaveLength(0);
+    // Nilai selain "1" persis tetap fallback.
+    for (const value of ["0", "", "true", "yes"]) {
+      process.env.YUR_NATIVE_USAGE = value;
+      expect(mod.isUsageNative(), value).toBe(false);
+      expect(
+        mod.calculateCostFromTokens({ prompt_tokens: 1 }, { input: 3, output: 15 }),
+      ).not.toBe(0.424242);
+    }
+    expect(globalThis.__usageStubCalls).toHaveLength(0);
+    // Opt-in "1" -> native, tanpa reload modul.
+    process.env.YUR_NATIVE_USAGE = "1";
+    expect(mod.isUsageNative()).toBe(true);
+    expect(mod.usageNativeLoadError()).toBeNull();
+    expect(
+      mod.calculateCostFromTokens({ prompt_tokens: 1 }, { input: 3, output: 15 }),
+    ).toBe(0.424242);
+    expect(globalThis.__usageStubCalls).toHaveLength(1);
+  });
+
+  it("hasil garbage calculateCostFromTokens/calculateCost -> fallback", async () => {
+    const mod = await loadWithStub("ok");
+    const tokens = { prompt_tokens: 100000, completion_tokens: 50000 };
+    const pricing = { input: 10, output: 20 };
+    const expected = originalCost(tokens, pricing);
+    for (const mode of ["garbage-string", "garbage-null", "garbage-object"]) {
+      vi.stubEnv("YUR_USAGE_STUB_MODE", mode);
+      expect(mod.calculateCostFromTokens(tokens, pricing), mode).toBe(expected);
+      expect(
+        mod.calculateCost("anthropic", "claude-sonnet-4-6", tokens),
+        mode,
+      ).toBe(originalCost(tokens, originalGetPricing("anthropic", "claude-sonnet-4-6")));
+    }
+    // Addon benar-benar dicoba di tiap mode garbage.
+    expect(globalThis.__usageStubCalls).toHaveLength(6);
+  });
+
+  it("caller usageRepo: harga kustom pricingRepo DB, math default/opt-in/flag/throw", async () => {
+    const tempDir = mkdtempSync(path.join(os.tmpdir(), "yurrouter-usage-wire-"));
+    const prevDataDir = process.env.DATA_DIR;
+    process.env.DATA_DIR = tempDir;
+    try {
+      globalThis.__usageStubCalls = [];
+      delete process.env.YUR_NATIVE_USAGE;
+      vi.stubEnv("YUR_NATIVE_PATH", writeStubAddon());
+      vi.stubEnv("YUR_USAGE_STUB_MODE", "ok");
+      vi.resetModules();
+      const db = await import("@/lib/db/index.js");
+      await db.initDb();
+      // Harga kustom DB beda dari tabel pricing.js (input 3 -> 10).
+      await db.updatePricing({
+        anthropic: { "claude-sonnet-4-6": { input: 10, output: 20, cached: 1, reasoning: 20, cache_creation: 12 } },
+      });
+      const tokens = { prompt_tokens: 100000, completion_tokens: 50000 };
+      const fallbackCost = (100000 * 10 + 50000 * 20) / 1_000_000; // = 2
+      const save = (ts) =>
+        db.saveRequestUsage({
+          timestamp: ts, provider: "anthropic", model: "claude-sonnet-4-6",
+          connectionId: "c-wire", apiKey: "sk-wire-secret-key-1234",
+          tokens, endpoint: "/v1/messages", status: "ok",
+        });
+      const costAt = async (ts) => {
+        const hist = await db.getUsageHistory({ provider: "anthropic" });
+        return hist.find((h) => h.timestamp === ts)?.cost;
+      };
+
+      // Default (tanpa opt-in): fallback JS harga DB, addon tak dipanggil.
+      await save("2026-12-04T00:00:00.000Z");
+      expect(await costAt("2026-12-04T00:00:00.000Z")).toBeCloseTo(fallbackCost, 12);
+      expect(globalThis.__usageStubCalls).toHaveLength(0);
+
+      // Opt-in =1: sentinel stub, pricing yang dikirim = harga DB.
+      vi.stubEnv("YUR_NATIVE_USAGE", "1");
+      await save("2026-12-04T01:00:00.000Z");
+      expect(await costAt("2026-12-04T01:00:00.000Z")).toBeCloseTo(0.424242, 12);
+      expect(globalThis.__usageStubCalls.map((c) => c.name)).toEqual([
+        "usageCalculateCostFromTokens",
+      ]);
+      expect(JSON.parse(globalThis.__usageStubCalls[0].args[1]).input).toBe(10);
+
+      // Flag 0: fallback JS dengan harga DB yang sama, addon tak dipanggil.
+      vi.stubEnv("YUR_NATIVE_USAGE", "0");
+      await save("2026-12-04T02:00:00.000Z");
+      expect(await costAt("2026-12-04T02:00:00.000Z")).toBeCloseTo(fallbackCost, 12);
+      expect(globalThis.__usageStubCalls).toHaveLength(1);
+
+      // Throw saat opt-in: fallback JS, bukan cost 0.
+      vi.stubEnv("YUR_NATIVE_USAGE", "1");
+      vi.stubEnv("YUR_USAGE_STUB_MODE", "throw");
+      await save("2026-12-04T03:00:00.000Z");
+      expect(await costAt("2026-12-04T03:00:00.000Z")).toBeCloseTo(fallbackCost, 12);
+      expect(globalThis.__usageStubCalls).toHaveLength(2);
+
+      // aggregateEntryToDay TIDAK di-wire: apiKey mentah tak bocor ke stats.
+      const stats = await db.getUsageStats("7d");
+      expect(JSON.stringify(stats)).not.toContain("sk-wire-secret-key-1234");
+    } finally {
+      if (prevDataDir === undefined) delete process.env.DATA_DIR;
+      else process.env.DATA_DIR = prevDataDir;
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  }, 60000);
 });

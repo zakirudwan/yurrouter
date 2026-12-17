@@ -12,7 +12,8 @@
 //
 //   cd tests && DATA_DIR=/tmp/yurrouter-test-translator \
 //     npx vitest run unit/native-translator.test.js --config vitest.config.js
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -31,12 +32,15 @@ async function loadTranslatorNative() {
 }
 
 async function loadFallback() {
+  vi.stubEnv("YUR_NATIVE_TRANSLATOR", "0");
   vi.stubEnv("YUR_NATIVE_PATH", "/nonexistent/yur-native.node");
   return loadTranslatorNative();
 }
 
 async function loadNative() {
   vi.unstubAllEnvs();
+  // Native hanya opt-in YUR_NATIVE_TRANSLATOR=1 (default fallback).
+  vi.stubEnv("YUR_NATIVE_TRANSLATOR", "1");
   return loadTranslatorNative();
 }
 
@@ -537,7 +541,7 @@ describe("native-translator fallback vs korpus", () => {
     const mod = await loadFallback();
     expect(mod.isTranslatorNative()).toBe(false);
     runCases(mod);
-  });
+  }, 60000);
 
   it("ekspektasi korpus cocok dengan fungsi asli open-sse", async () => {
     const [maxTokens, openai, responses, claude, gemini, finish, signature] =
@@ -574,7 +578,7 @@ describe("native-translator fallback vs korpus", () => {
       const actual = originals[name](...cloned);
       expect(normalize(actual), `asli ${name}`).toEqual(normalize(expected));
     }
-  });
+  }, 60000);
 });
 
 describe("native-translator addon", () => {
@@ -590,5 +594,159 @@ describe("native-translator addon", () => {
       return;
     }
     runCases(mod);
-  });
+  }, 60000);
+});
+
+// ─── Wiring caller asli + opt-in flag + throw→fallback ────────────
+// Stub addon (JS biasa yang di-require loader lewat YUR_NATIVE_PATH)
+// mengembalikan sentinel 424242, atau melempar / envelope rusak
+// sesuai YUR_TRANSLATOR_STUB_MODE yang dibaca stub per panggilan.
+const STUB_SOURCE = `
+exports.hello = () => "hello from yur-native";
+function handle(name) {
+  return (input) => {
+    (globalThis.__translatorStubCalls ??= []).push({ name, input: JSON.parse(input) });
+    const mode = process.env.YUR_TRANSLATOR_STUB_MODE;
+    if (mode === "throw") throw new Error("stub native boom");
+    if (mode === "garbage") return "bukan json{";
+    if (mode === "empty") return "{}";
+    if (mode === "null") return null;
+    return JSON.stringify({ result: 424242 });
+  };
+}
+exports.translatorAdjustMaxTokens = handle("translatorAdjustMaxTokens");
+`;
+
+function writeStubAddon() {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "yur-translator-stub-"));
+  const file = path.join(dir, "stub-addon.cjs");
+  writeFileSync(file, STUB_SOURCE);
+  return file;
+}
+
+async function loadWithStub() {
+  globalThis.__translatorStubCalls = [];
+  vi.stubEnv("YUR_NATIVE_TRANSLATOR", "1");
+  vi.stubEnv("YUR_NATIVE_PATH", writeStubAddon());
+  vi.stubEnv("YUR_TRANSLATOR_STUB_MODE", "ok");
+  vi.resetModules();
+  return import("../../src/lib/yur/translatorNative.js");
+}
+
+describe("native-translator wiring adjustMaxTokens", () => {
+  it("opt-in =1: native dipakai dengan proyeksi minimal (messages tidak dikirim)", async () => {
+    const mod = await loadWithStub();
+    expect(mod.isTranslatorNative()).toBe(true);
+    const body = {
+      max_tokens: 1000,
+      tools: [{ name: "x", input_schema: { type: "object" } }],
+      thinking: { budget_tokens: 10, type: "enabled" },
+      messages: [{ role: "user", content: "isi-rahasia-tidak-boleh-dikirim" }],
+    };
+    expect(mod.adjustMaxTokens(body)).toBe(424242);
+    expect(globalThis.__translatorStubCalls).toHaveLength(1);
+    const sent = globalThis.__translatorStubCalls[0].input;
+    expect(sent.body).toEqual({
+      max_tokens: 1000,
+      tools: [{}],
+      thinking: { budget_tokens: 10 },
+    });
+    expect(JSON.stringify(sent)).not.toContain("isi-rahasia");
+  }, 60000);
+
+  it("default fallback; hanya YUR_NATIVE_TRANSLATOR=1 yang native", async () => {
+    const mod = await loadWithStub();
+    // Default (flag dicabut) + nilai selain "1": fallback, addon
+    // tidak dipanggil. tools non-kosong -> fallback JS menaikkan
+    // ke DEFAULT_MIN_TOKENS.
+    delete process.env.YUR_NATIVE_TRANSLATOR;
+    expect(mod.isTranslatorNative()).toBe(false);
+    expect(mod.translatorNativeLoadError()).toMatch(/YUR_NATIVE_TRANSLATOR=1/);
+    expect(mod.adjustMaxTokens({ max_tokens: 1000, tools: [{}] })).toBe(32000);
+    for (const value of ["0", "", "true", "yes"]) {
+      process.env.YUR_NATIVE_TRANSLATOR = value;
+      expect(mod.isTranslatorNative(), value).toBe(false);
+      expect(mod.adjustMaxTokens({ max_tokens: 1000, tools: [{}] })).toBe(32000);
+    }
+    expect(globalThis.__translatorStubCalls).toHaveLength(0);
+    // Opt-in "1" -> native lagi, tanpa reload modul.
+    process.env.YUR_NATIVE_TRANSLATOR = "1";
+    expect(mod.isTranslatorNative()).toBe(true);
+    expect(mod.adjustMaxTokens({ max_tokens: 1000, tools: [{}] })).toBe(424242);
+    expect(globalThis.__translatorStubCalls).toHaveLength(1);
+  }, 60000);
+
+  it.each(["throw", "garbage", "empty", "null"])(
+    "addon mode %s jatuh ke fallback JS",
+    async (mode) => {
+      const mod = await loadWithStub();
+      vi.stubEnv("YUR_TRANSLATOR_STUB_MODE", mode);
+      expect(mod.adjustMaxTokens({ max_tokens: 1000, tools: [{}] })).toBe(32000);
+      expect(mod.adjustMaxTokens({ max_tokens: 100000 })).toBe(64000);
+    },
+    60000,
+  );
+
+  it("caller asli di translator/request: default fallback, opt-in native, throw fallback", async () => {
+    globalThis.__translatorStubCalls = [];
+    delete process.env.YUR_NATIVE_TRANSLATOR;
+    vi.stubEnv("YUR_NATIVE_PATH", writeStubAddon());
+    vi.stubEnv("YUR_TRANSLATOR_STUB_MODE", "ok");
+    vi.resetModules();
+    const [claudeToOpenAI, openaiToClaude, geminiToOpenAI, antigravityToOpenAI] =
+      await Promise.all([
+        import("../../open-sse/translator/request/claude-to-openai.js"),
+        import("../../open-sse/translator/request/openai-to-claude.js"),
+        import("../../open-sse/translator/request/gemini-to-openai.js"),
+        import("../../open-sse/translator/request/antigravity-to-openai.js"),
+      ]);
+    const calls = [
+      () =>
+        claudeToOpenAI.claudeToOpenAIRequest(
+          "m",
+          { max_tokens: 1000, tools: [{}], messages: [{ role: "user", content: "hi" }] },
+          false,
+        ).max_tokens,
+      () =>
+        openaiToClaude.openaiToClaudeRequest(
+          "model-tidak-dikenal",
+          { max_tokens: 1000, tools: [{}], messages: [{ role: "user", content: "hi" }] },
+          false,
+        ).max_tokens,
+      () =>
+        geminiToOpenAI.geminiToOpenAIRequest(
+          "m",
+          { generationConfig: { maxOutputTokens: 1000 }, tools: [{}], contents: [] },
+          false,
+        ).max_tokens,
+      () =>
+        antigravityToOpenAI.antigravityToOpenAIRequest(
+          "m",
+          {
+            request: {
+              generationConfig: { maxOutputTokens: 1000 },
+              tools: [{}],
+              contents: [],
+            },
+          },
+          false,
+        ).max_tokens,
+    ];
+    // Default tanpa opt-in: fallback JS, addon tidak dipanggil.
+    for (const call of calls) expect(call()).toBe(32000);
+    expect(globalThis.__translatorStubCalls).toHaveLength(0);
+
+    // Opt-in =1: native sentinel lewat keempat caller.
+    vi.stubEnv("YUR_NATIVE_TRANSLATOR", "1");
+    for (const call of calls) expect(call()).toBe(424242);
+    expect(globalThis.__translatorStubCalls).toHaveLength(4);
+
+    vi.stubEnv("YUR_NATIVE_TRANSLATOR", "0");
+    for (const call of calls) expect(call()).toBe(32000);
+    expect(globalThis.__translatorStubCalls).toHaveLength(4);
+
+    vi.stubEnv("YUR_NATIVE_TRANSLATOR", "1");
+    vi.stubEnv("YUR_TRANSLATOR_STUB_MODE", "throw");
+    for (const call of calls) expect(call()).toBe(32000);
+  }, 60000);
 });

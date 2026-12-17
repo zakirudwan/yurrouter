@@ -1,0 +1,68 @@
+// Launcher sidecar Rust YurRouter (rewrite tahap 3), di belakang flag.
+// YUR_SIDECAR=1 saja yang menyalakan; default mati, Node tetap jalur utama.
+// Binary dicari: YUR_SIDECAR_BIN, lalu target release repo, lalu
+// samping root paket (hasil copy-standalone-assets / build-cli).
+// FAIL-OPEN eksplisit: binary tidak ada / gagal start / port sidecar
+// sudah dipegang orphan -> log + Node lanjut sendiri, tidak pernah
+// menggagalkan boot Node (lihat rust/yur-sidecar/README.md).
+const fs = require("fs");
+const path = require("path");
+const { spawn } = require("child_process");
+
+function resolveSidecarBin(env = process.env, root = path.join(__dirname, "..")) {
+  if (env.YUR_SIDECAR_BIN) return env.YUR_SIDECAR_BIN;
+  const names = process.platform === "win32" ? ["yur-sidecar.exe", "yur-sidecar"] : ["yur-sidecar"];
+  const candidates = [];
+  for (const name of names) {
+    candidates.push(
+      path.join(root, "rust/yur-sidecar/target/release", name),
+      path.join(root, name),
+      path.join(root, "bin", name),
+      path.join(__dirname, name),
+    );
+  }
+  return candidates.find((p) => fs.existsSync(p)) || null;
+}
+
+let started = null;
+// options.nodePort: port Node AKTUAL dari server.address() di
+// custom-server.js. Upstream sidecar mengikutinya (custom --port
+// tidak lagi nyasar ke 20129), kecuali YUR_NODE_UPSTREAM diset
+// eksplisit oleh operator — itu yang menang.
+function startSidecar(env = process.env, spawnFn = spawn, root, options = {}) {
+  if (started) return started;
+  if (env.YUR_SIDECAR !== "1") return null;
+  const bin = resolveSidecarBin(env, root);
+  if (!bin) {
+    console.error("[yur-sidecar] YUR_SIDECAR=1 tapi binary tidak ditemukan, lanjut Node saja (fail-open)");
+    return null;
+  }
+  const childEnv = {};
+  for (const k of ["YUR_SIDECAR", "YUR_SIDECAR_PORT", "YUR_NODE_UPSTREAM", "YUR_SIDECAR_STALL_MS", "YUR_SIDECAR_HEADER_MS", "YUR_SIDECAR_MAX_BODY_BYTES", "PATH"]) if (env[k]) childEnv[k] = env[k];
+  if (!childEnv.YUR_NODE_UPSTREAM && Number.isInteger(options.nodePort) && options.nodePort > 0) {
+    childEnv.YUR_NODE_UPSTREAM = `http://127.0.0.1:${options.nodePort}`;
+  }
+  // stdin pipe = tali nyawa: Node mati (termasuk SIGKILL) -> stdin
+  // EOF -> sidecar berhenti sendiri, tidak jadi orphan pemegang port.
+  childEnv.YUR_SIDECAR_STDIN_WATCH = "1";
+  const child = spawnFn(bin, [], { env: childEnv, stdio: ["pipe", "inherit", "inherit"] });
+  if (child.stdin && typeof child.stdin.on === "function") child.stdin.on("error", () => {});
+  child.on("error", (e) => {
+    console.error("[yur-sidecar] gagal start, lanjut Node saja:", e.message);
+    if (started === child) started = null;
+  });
+  child.on("exit", (code) => {
+    console.error("[yur-sidecar] child exit", code, "Node tetap jalan");
+    if (started === child) started = null;
+  });
+  const stop = () => { try { child.kill("SIGTERM"); } catch {} };
+  process.once("exit", stop);
+  started = child;
+  return child;
+}
+
+function __resetStartedForTest() {
+  started = null;
+}
+
+module.exports = { resolveSidecarBin, startSidecar, __resetStartedForTest };
