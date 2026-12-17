@@ -1,7 +1,8 @@
-// Golden differential batch API #1+#2+#3+#4: sidecar Rust hidup lawan
-// referensi JS route (health/version/require-login/auth-status +
+// Golden differential batch API #1+#2+#3+#4+#5: sidecar Rust hidup
+// lawan referensi JS route (health/version/require-login/auth-status +
 // settings/combos/provider-nodes/proxy-pools berauth + guard +
-// providers dekripsi connCrypto + katalog registry catalog=1).
+// providers dekripsi connCrypto + katalog registry catalog=1 +
+// keys read-only quotaUsage/fxRate).
 // DB WAL dibuat node:sqlite dan TIDAK ditutup (penulis Node hidup),
 // token HS256 node:crypto, mock Node = penanda fallback.
 // Pakai: node golden-api.mjs [path-binary-sidecar]
@@ -32,7 +33,17 @@ CREATE TABLE apiKeys (id TEXT PRIMARY KEY, key TEXT UNIQUE NOT NULL, name TEXT,
   machineId TEXT, isActive INTEGER DEFAULT 1, createdAt TEXT NOT NULL,
   accessRestricted INTEGER DEFAULT 0, accessAllow TEXT, rpmLimit INTEGER,
   tpmLimit INTEGER, keyGroup TEXT, keyTemplate TEXT, routingRules TEXT,
+  quotaTokenDaily INTEGER, quotaTokenMonthly INTEGER,
+  quotaUsdDailyMicro INTEGER, quotaUsdMonthlyMicro INTEGER,
+  quotaIdrDaily INTEGER, quotaIdrMonthly INTEGER,
   keyHash TEXT, keyPrefix TEXT, mustRotate INTEGER DEFAULT 0);
+CREATE TABLE apiKeyQuotaUsage (apiKeyId TEXT NOT NULL, periodType TEXT NOT NULL,
+  periodKey TEXT NOT NULL, tokensUsed INTEGER NOT NULL DEFAULT 0,
+  costMicroUsdUsed INTEGER NOT NULL DEFAULT 0,
+  costIdrMicroUsed INTEGER NOT NULL DEFAULT 0,
+  requests INTEGER NOT NULL DEFAULT 0,
+  unknownCostRequests INTEGER NOT NULL DEFAULT 0,
+  updatedAt TEXT NOT NULL, PRIMARY KEY (apiKeyId, periodType, periodKey));
 CREATE TABLE kv (scope TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL,
   PRIMARY KEY (scope, key));
 INSERT INTO kv VALUES ('yur', 'sessionVersion', '3');
@@ -175,6 +186,121 @@ function refProviders(masterSecret = MASTER_SECRET) {
     return { ...out, name };
   }) };
 }
+// ===== Batch #5: seed keys + quotaUsage + fx cache segar =====
+const KEY_HASHED = "sk-yur-goldenhashedkey000000000000000000000000";
+const KEY_LEGACY = "sk-yur-goldenlegacyplaintext00000000000000000";
+const HASHED_HEX = createHash("sha256").update(KEY_HASHED).digest("hex");
+const insKey = db.prepare(`INSERT INTO apiKeys (id, key, name, machineId,
+  isActive, createdAt, accessRestricted, accessAllow, rpmLimit, tpmLimit,
+  keyGroup, keyTemplate, routingRules, quotaTokenDaily, quotaTokenMonthly,
+  quotaUsdDailyMicro, quotaUsdMonthlyMicro, quotaIdrDaily, quotaIdrMonthly,
+  keyHash, keyPrefix, mustRotate) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+insKey.run("k-hashed", `hash:${HASHED_HEX}`, "Hashed", "m1", 1,
+  "2026-12-17T02:00:00.000Z", 1, '[" GPT-5 ", "gpt-5", "", 7, "claude"]',
+  60, null, "grup-a", "tpl-a", '{"b":1,"2":2}', 1000, 20000, null, null,
+  50000, null, HASHED_HEX, KEY_HASHED.slice(0, 12), 1);
+insKey.run("k-legacy", KEY_LEGACY, null, null, 1,
+  "2026-12-17T01:00:00.000Z", 0, '["x"]', null, null, "", null, "rusak",
+  null, null, null, null, null, null, null, null, 0);
+insKey.run("k-off", "hash:deadbeefcafe", "Off", "m2", 0,
+  "2026-12-17T03:00:00.000Z", 1, "bukan-json", null, 5000, null, null, null,
+  null, null, 123, null, null, 999, "deadbeefcafe", null, 0);
+// periodKeys/resetAt persis keyQuota.js (Intl Asia/Jakarta hidup).
+function refPeriodKeys(date = new Date()) {
+  const day = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jakarta",
+    year: "numeric", month: "2-digit", day: "2-digit" }).format(date);
+  return { day, month: day.slice(0, 7) };
+}
+function refResetAt(period, date = new Date()) {
+  const wib = new Date(date.getTime() + 7 * 3600e3);
+  const next = period === "day"
+    ? Date.UTC(wib.getUTCFullYear(), wib.getUTCMonth(), wib.getUTCDate() + 1)
+    : Date.UTC(wib.getUTCFullYear(), wib.getUTCMonth() + 1, 1);
+  return new Date(next - 7 * 3600e3).toISOString();
+}
+const seedPk = refPeriodKeys();
+const insUsage = db.prepare("INSERT INTO apiKeyQuotaUsage VALUES (?,?,?,?,?,?,?,?,?)");
+insUsage.run("k-hashed", "day", seedPk.day, 42, 7, 9, 3, 1, "2026-12-17T02:00:00.000Z");
+insUsage.run("k-hashed", "month", seedPk.month, 100, 20, 30, 8, 2, "2026-12-17T02:00:00.000Z");
+insUsage.run("k-legacy", "day", seedPk.day, 5, 0, 0, 1, 0, "2026-12-17T01:00:00.000Z");
+let fxCache = { rate: 16000.5, date: seedPk.day, fetchedAt: Date.now() - 60_000 };
+const setFxCache = (entry) => {
+  fxCache = entry;
+  if (entry === null) db.prepare("DELETE FROM kv WHERE scope='yur' AND key='fxRateUsdIdr'").run();
+  else db.prepare("INSERT OR REPLACE INTO kv VALUES ('yur','fxRateUsdIdr',?)")
+    .run(JSON.stringify(entry));
+};
+setFxCache(fxCache);
+const setFxOverride = (entry) => {
+  if (entry === null) db.prepare("DELETE FROM kv WHERE scope='yur' AND key='fxRateOverride'").run();
+  else db.prepare("INSERT OR REPLACE INTO kv VALUES ('yur','fxRateOverride',?)")
+    .run(JSON.stringify(entry));
+};
+// Referensi GET /api/keys: rowToKey + getQuotaUsage ditulis ulang
+// dari apiKeysRepo.js/keyQuota.js; fxRate diharapkan per skenario
+// (jalur pasti getFxRate.js: override manual / cache segar).
+function refKeys(fxRate) {
+  const parseJson = (str, fb) => {
+    if (str == null) return fb;
+    if (typeof str !== "string") return str;
+    try { return JSON.parse(str); } catch { return fb; }
+  };
+  const normalize = (list) => {
+    if (!Array.isArray(list)) return [];
+    const seen = new Set(), out = [];
+    for (const item of list) {
+      if (typeof item !== "string") continue;
+      const entry = item.trim();
+      if (!entry || seen.has(entry.toLowerCase())) continue;
+      seen.add(entry.toLowerCase()); out.push(entry);
+    }
+    return out;
+  };
+  const access = (restrictedCol, allowCol) => {
+    if (!(restrictedCol === 1 || restrictedCol === true))
+      return { restricted: false, allow: [] };
+    let parsed = [];
+    if (typeof allowCol === "string" && allowCol) {
+      try { parsed = JSON.parse(allowCol); } catch { parsed = []; }
+    }
+    return { restricted: true, allow: normalize(parsed) };
+  };
+  const QUOTA = ["quotaTokenDaily","quotaTokenMonthly","quotaUsdDailyMicro",
+    "quotaUsdMonthlyMicro","quotaIdrDaily","quotaIdrMonthly"];
+  const keys = db.prepare("SELECT * FROM apiKeys ORDER BY createdAt ASC").all()
+    .map((row) => ({
+      id: row.id, key: null, name: row.name, machineId: row.machineId,
+      isActive: row.isActive === 1 || row.isActive === true,
+      createdAt: row.createdAt,
+      access: access(row.accessRestricted, row.accessAllow),
+      rpmLimit: row.rpmLimit ?? null, tpmLimit: row.tpmLimit ?? null,
+      keyGroup: row.keyGroup || null, keyTemplate: row.keyTemplate || null,
+      routingRules: parseJson(row.routingRules, null),
+      ...Object.fromEntries(QUOTA.map((f) => [f, row[f] ?? null])),
+      keyPrefix: row.keyPrefix || (row.key && !String(row.key).startsWith("hash:")
+        ? String(row.key).slice(0, 12) : null),
+      mustRotate: row.mustRotate === 1,
+    }));
+  const pk = refPeriodKeys();
+  for (const k of keys) {
+    const out = {};
+    for (const period of ["day", "month"]) {
+      out[period] = db.prepare(
+        "SELECT * FROM apiKeyQuotaUsage WHERE apiKeyId=? AND periodType=? AND periodKey=?")
+        .get(k.id, period, pk[period])
+        || { apiKeyId: k.id, periodType: period, periodKey: pk[period],
+             tokensUsed: 0, costMicroUsdUsed: 0, costIdrMicroUsed: 0,
+             requests: 0, unknownCostRequests: 0 };
+    }
+    out.resetDay = refResetAt("day");
+    out.resetMonth = refResetAt("month");
+    k.quotaUsage = out;
+  }
+  return { keys, fxRate };
+}
+const refFxCache = () => ({ rate: fxCache.rate, date: fxCache.date,
+  source: "cache", fetchedAt: fxCache.fetchedAt });
+
 const setSettings = (obj) =>
   db.prepare("INSERT OR REPLACE INTO settings VALUES (1, ?)").run(JSON.stringify(obj));
 
@@ -445,6 +571,10 @@ try {
     (await rawReq(port, "/api/combos", { host: "tunnel.example" })).status, 401);
   check("requireLogin=false x-yur-public tanpa mode publik 401",
     (await rawReq(port, "/api/combos", { "x-yur-public": "1" })).status, 401);
+  check("requireLogin=false keys lokal 200",
+    (await rawReq(port, "/api/keys", { host: `127.0.0.1:${port}` })).status, 200);
+  check("requireLogin=false keys Origin asing 401",
+    (await rawReq(port, "/api/keys", { origin: "https://evil.example" })).status, 401);
   setSettings(RICH);
 
   // ===== Batch #3: providers + dekripsi connCrypto =====
@@ -575,6 +705,84 @@ try {
   check("batch3+4 fallback hanya POST/kapital/catalog-POST/deep/deep-catalog/huge",
     fallbackHits, hitsP + 6);
 
+  // ===== Batch #5: keys read-only quotaUsage + fxRate =====
+  const hitsK = fallbackHits;
+  const keysRes = await rawReq(port, "/api/keys", auth);
+  check("keys status+vary", [keysRes.status, keysRes.headers.vary], [200, "Origin"]);
+  check("keys kontrak penuh cache segar (urutan kunci termasuk)",
+    keysRes.json, refKeys(refFxCache()));
+  check("keys urutan createdAt", keysRes.json.keys.map((k) => k.id),
+    ["k-legacy", "k-hashed", "k-off"]);
+  const keysBody = JSON.stringify(keysRes.json);
+  check("keys hash secret tidak keluar",
+    keysBody.includes(HASHED_HEX) || keysBody.includes("hash:") ||
+    keysBody.includes("keyHash"), false);
+  check("keys plaintext utuh tidak keluar", keysBody.includes(KEY_LEGACY), false);
+  check("keys anon 401 bukan fallback",
+    (await rawReq(port, "/api/keys", {})).status, 401);
+  check("keys cli token lolos",
+    (await rawReq(port, "/api/keys", { "x-9r-cli-token": CLI_TOKEN })).status, 200);
+  check("keys query diabaikan",
+    (await rawReq(port, "/api/keys?foo=1", auth)).json, refKeys(refFxCache()));
+  // Override manual menang atas cache; tanpa setAt date hilang.
+  setFxOverride({ rate: 15500, setAt: "2026-12-18T01:02:03.000Z" });
+  check("keys fx override manual",
+    (await rawReq(port, "/api/keys", auth)).json,
+    refKeys({ rate: 15500, date: "2026-12-18", source: "manual",
+      fetchedAt: Date.parse("2026-12-18T01:02:03.000Z") }));
+  setFxOverride({ rate: 15500 });
+  check("keys fx override tanpa setAt",
+    (await rawReq(port, "/api/keys", auth)).json,
+    refKeys({ rate: 15500, source: "manual", fetchedAt: 0 }));
+  setFxOverride({ rate: 0, setAt: "2026-12-18T01:02:03.000Z" });
+  check("keys fx override invalid jatuh cache",
+    (await rawReq(port, "/api/keys", auth)).json, refKeys(refFxCache()));
+  setFxOverride(null);
+  check("batch5 jalur pasti tanpa fallback", fallbackHits, hitsK);
+  // fx tidak pasti -> fallback Node (fetch/stale/unknown milik Node).
+  setFxCache({ rate: 16000.5, date: seedPk.day,
+    fetchedAt: Date.now() - 7 * 60 * 60 * 1000 });
+  check("keys fx cache basi fallback",
+    (await rawReq(port, "/api/keys", auth)).json.fallback, true);
+  setFxCache(null);
+  check("keys fx tanpa cache fallback",
+    (await rawReq(port, "/api/keys", auth)).json.fallback, true);
+  setFxOverride({ rate: "15500", setAt: "2026-12-18T01:02:03.000Z" });
+  setFxCache({ rate: 16000.5, date: seedPk.day, fetchedAt: Date.now() - 60_000 });
+  check("keys fx override bentuk aneh fallback",
+    (await rawReq(port, "/api/keys", auth)).json.fallback, true);
+  setFxOverride(null);
+  check("keys fx cache segar lagi rust",
+    (await rawReq(port, "/api/keys", auth)).json, refKeys(refFxCache()));
+  // Bentuk data tak tercerminkan -> fallback.
+  db.prepare(`INSERT INTO apiKeys (id, key, name, createdAt)
+    VALUES ('k-blob', 'hash:blob', X'00ff', '2026-12-17T04:00:00.000Z')`).run();
+  check("keys BLOB fallback",
+    (await rawReq(port, "/api/keys", auth)).json.fallback, true);
+  db.prepare("DELETE FROM apiKeys WHERE id='k-blob'").run();
+  db.exec("ALTER TABLE apiKeyQuotaUsage ADD COLUMN extra TEXT");
+  check("keys kolom usage ekstra fallback",
+    (await rawReq(port, "/api/keys", auth)).json.fallback, true);
+  db.exec("ALTER TABLE apiKeyQuotaUsage DROP COLUMN extra");
+  db.exec("ALTER TABLE apiKeyQuotaUsage RENAME TO apiKeyQuotaUsageBak");
+  check("keys tabel usage hilang fallback",
+    (await rawReq(port, "/api/keys", auth)).json.fallback, true);
+  db.exec("ALTER TABLE apiKeyQuotaUsageBak RENAME TO apiKeyQuotaUsage");
+  check("keys pulih sesudah bentuk normal",
+    (await rawReq(port, "/api/keys", auth)).json, refKeys(refFxCache()));
+  check("keys POST fallback",
+    (await rawReq(port, "/api/keys", auth, "POST")).json.fallback, true);
+  check("keys kapital fallback",
+    (await rawReq(port, "/API/KEYS", auth)).json.fallback, true);
+  check("keys trailing slash fallback",
+    (await rawReq(port, "/api/keys/", auth)).json.fallback, true);
+  check("keys path ter-encode fallback",
+    (await rawReq(port, "/api/%6beys", auth)).json.fallback, true);
+  check("keys HEAD fallback",
+    (await rawReq(port, "/api/keys", auth, "HEAD")).status, 200);
+  check("batch5 fallback hanya fx-tidak-pasti/bentuk/mutasi/varian",
+    fallbackHits, hitsK + 11);
+
   // Mutasi + varian path -> fallback Node (guard/handler JS).
   check("POST settings fallback",
     (await rawReq(port, "/api/settings", auth, "POST")).json.fallback, true);
@@ -607,6 +815,9 @@ try {
   check("mode publik providers catalog=1 404",
     (await rawReq(pub.port, "/api/providers?catalog=1", { "x-yur-public": "1",
       cookie: `auth_token=${TOKENS.plain}` })).status, 404);
+  check("mode publik keys 404",
+    (await rawReq(pub.port, "/api/keys", { "x-yur-public": "1",
+      cookie: `auth_token=${TOKENS.plain}` })).status, 404);
   const ok = await rawReq(pub.port, "/api/settings",
     { cookie: `auth_token=${TOKENS.plain}` });
   check("mode publik tanpa header + sesi 200", ok.status, 200);
@@ -626,6 +837,9 @@ try {
   const pc = await rawReq(off.port, "/api/providers?catalog=1",
     { cookie: `auth_token=${TOKENS.plain}` });
   check("flag-off providers catalog=1 fallback", pc.json.fallback, true);
+  const ky = await rawReq(off.port, "/api/keys",
+    { cookie: `auth_token=${TOKENS.plain}` });
+  check("flag-off keys fallback", ky.json.fallback, true);
 } finally { off.child.kill(); }
 
 // DB hilang -> require-login/auth fallback, health tetap Rust.

@@ -869,6 +869,345 @@ pub fn providers_response(
     Some(Value::Object(out))
 }
 
+// ===== Batch API routes Rust #5 (docs/rust-api-batch5-spec.md) =====
+
+/// Hari dari civil (Hinnant), kebalikan di civil_from_days.
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let yy = if m <= 2 { y - 1 } else { y };
+    let era = if yy >= 0 { yy } else { yy - 399 } / 400;
+    let yoe = yy - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+fn civil_from_days(days: i64) -> (i64, i64, i64) {
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+fn iso_z(epoch_ms: i64) -> String {
+    let days = epoch_ms.div_euclid(86_400_000);
+    let tod = epoch_ms.rem_euclid(86_400_000);
+    let (y, m, d) = civil_from_days(days);
+    format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.{:03}Z",
+        tod / 3_600_000,
+        tod / 60_000 % 60,
+        tod / 1000 % 60,
+        tod % 1000
+    )
+}
+
+pub struct QuotaPeriods {
+    pub day: String,
+    pub month: String,
+    pub reset_day: String,
+    pub reset_month: String,
+}
+
+/// periodKeys + resetAt keyQuota.js: WIB = UTC+7 tanpa DST.
+/// reset = tengah malam WIB berikutnya (harian/bulanan).
+pub fn quota_periods(now_ms: i64) -> QuotaPeriods {
+    const WIB_MS: i64 = 7 * 3_600_000;
+    let wib_days = (now_ms + WIB_MS).div_euclid(86_400_000);
+    let (y, m, d) = civil_from_days(wib_days);
+    let (ny, nm) = if m == 12 { (y + 1, 1) } else { (y, m + 1) };
+    QuotaPeriods {
+        day: format!("{y:04}-{m:02}-{d:02}"),
+        month: format!("{y:04}-{m:02}"),
+        reset_day: iso_z((wib_days + 1) * 86_400_000 - WIB_MS),
+        reset_month: iso_z(days_from_civil(ny, nm, 1) * 86_400_000 - WIB_MS),
+    }
+}
+
+/// Date.parse JS untuk setAt override fx: hanya bentuk ISO yang
+/// pasti (tanggal saja = tengah malam UTC, atau datetime berzona).
+/// Selain itu None -> fallback Node (JS menerima banyak format dan
+/// datetime tanpa zona dibaca waktu lokal server).
+fn fx_set_at_ms(s: &str) -> Option<i64> {
+    if !s.is_ascii() {
+        return None;
+    }
+    let b = s.as_bytes();
+    if b.len() == 10 {
+        // YYYY-MM-DD valid kalender (JS me-rollover 2026-02-31,
+        // Rust memilih fallback untuk tanggal mustahil).
+        let (y, m, d) = (
+            s.get(0..4)?.parse::<i64>().ok()?,
+            s.get(5..7)?.parse::<i64>().ok()?,
+            s.get(8..10)?.parse::<i64>().ok()?,
+        );
+        if civil_from_days(days_from_civil(y, m, d)) != (y, m, d) {
+            return None;
+        }
+        return js_date_ms(&json!(s));
+    }
+    // Datetime wajib zona Z atau ±HH:MM, detik <= 59 (JS menolak
+    // detik kabisat 60), tanggal valid kalender.
+    let zoned = s.ends_with('Z')
+        || (b.len() >= 6
+            && (b[b.len() - 6] == b'+' || b[b.len() - 6] == b'-')
+            && b[b.len() - 3] == b':');
+    if !zoned || b.get(10) != Some(&b'T') {
+        return None;
+    }
+    let (y, m, d) = (
+        s.get(0..4)?.parse::<i64>().ok()?,
+        s.get(5..7)?.parse::<i64>().ok()?,
+        s.get(8..10)?.parse::<i64>().ok()?,
+    );
+    if civil_from_days(days_from_civil(y, m, d)) != (y, m, d) {
+        return None;
+    }
+    if s.get(17..19)
+        .and_then(|v| v.parse::<i64>().ok())
+        .is_some_and(|ss| ss > 59)
+    {
+        return None;
+    }
+    js_date_ms(&json!(s))
+}
+
+/// fxRate getFxRate.js jalur pasti-tanpa-jaringan saja. None =
+/// fallback Node (fetch live/tulis cache/stale/unknown milik Node;
+/// Rust tidak menebak kurs). `override_v`/`cache_v` = kv yur
+/// fxRateOverride/fxRateUsdIdr terparse (None = hilang/rusak).
+pub fn fx_rate(override_v: Option<&Value>, cache_v: Option<&Value>, now_ms: i64) -> Option<Value> {
+    if let Some(ov) = override_v.and_then(|v| v.as_object()) {
+        match ov.get("rate") {
+            Some(Value::Number(n)) if n.as_f64().is_some_and(|r| r > 0.0) => {
+                let mut out = serde_json::Map::new();
+                out.insert("rate".into(), Value::Number(n.clone()));
+                let fetched_at = match ov.get("setAt") {
+                    None | Some(Value::Null) => 0,
+                    Some(Value::String(set_at)) => {
+                        // date = setAt.slice(0,10) UTF-16; non-ASCII
+                        // tidak dicerminkan -> fallback.
+                        if !set_at.is_ascii() {
+                            return None;
+                        }
+                        out.insert("date".into(), json!(&set_at[..set_at.len().min(10)]));
+                        fx_set_at_ms(set_at)?
+                    }
+                    Some(_) => return None,
+                };
+                out.insert("source".into(), json!("manual"));
+                out.insert("fetchedAt".into(), json!(fetched_at));
+                return Some(Value::Object(out));
+            }
+            // rate <= 0 / null / hilang: o?.rate > 0 false di JS,
+            // lanjut ke cache. Bentuk lain (string/bool/array)
+            // koersi JS tidak dicerminkan -> fallback.
+            None | Some(Value::Null) => {}
+            Some(Value::Number(_)) => {}
+            Some(Value::Bool(false)) => {}
+            Some(Value::String(s)) if s.is_empty() => {}
+            Some(_) => return None,
+        }
+    }
+    // Override bukan objek: o?.rate = undefined di JS -> lanjut cache.
+    let cached = cache_v.and_then(|v| v.as_object())?;
+    let rate = match cached.get("rate") {
+        Some(Value::Number(n)) if n.as_f64().is_some_and(|r| r != 0.0) => n.clone(),
+        // rate falsy/bukan number: JS masuk jalur fetch -> Node.
+        _ => return None,
+    };
+    let fetched_at = cached.get("fetchedAt").and_then(|v| v.as_f64())?;
+    const FX_TTL_MS: f64 = 6.0 * 60.0 * 60.0 * 1000.0;
+    if (now_ms as f64) - fetched_at >= FX_TTL_MS {
+        return None; // basi: JS fetch dulu, hasil jaringan tak pasti
+    }
+    let mut out = serde_json::Map::new();
+    out.insert("rate".into(), Value::Number(rate));
+    match cached.get("date") {
+        None => {}
+        Some(Value::Null) => {
+            out.insert("date".into(), Value::Null);
+        }
+        Some(Value::String(d)) => {
+            out.insert("date".into(), json!(d));
+        }
+        Some(_) => return None,
+    }
+    out.insert("source".into(), json!("cache"));
+    out.insert(
+        "fetchedAt".into(),
+        cached.get("fetchedAt").cloned().unwrap_or(Value::Null),
+    );
+    Some(Value::Object(out))
+}
+
+/// keyAccessFromColumns + normalizeAllowList. None = entri
+/// non-ASCII (trim/toLowerCase Unicode JS) -> fallback Node.
+fn key_access(restricted_col: &Value, allow_col: Option<&Value>) -> Option<Value> {
+    let restricted = matches!(restricted_col, Value::Number(n) if n.as_f64() == Some(1.0));
+    if !restricted {
+        return Some(json!({"restricted": false, "allow": []}));
+    }
+    let mut parsed = json!([]);
+    if let Some(Value::String(s)) = allow_col {
+        if !s.is_empty() {
+            if json_depth(s) > 100 {
+                return None;
+            }
+            parsed = serde_json::from_str(s).unwrap_or_else(|_| json!([]));
+        }
+    }
+    let mut allow: Vec<String> = Vec::new();
+    if let Some(list) = parsed.as_array() {
+        for item in list {
+            let Some(entry) = item.as_str() else { continue };
+            if !entry.is_ascii() {
+                return None;
+            }
+            let entry = entry
+                .trim_matches(|c: char| matches!(c, ' ' | '\t' | '\n' | '\x0b' | '\x0c' | '\r'));
+            if entry.is_empty() {
+                continue;
+            }
+            if allow.iter().any(|a| a.eq_ignore_ascii_case(entry)) {
+                continue;
+            }
+            allow.push(entry.to_string());
+        }
+    }
+    Some(json!({"restricted": true, "allow": allow}))
+}
+
+const QUOTA_FIELDS: &[&str] = &[
+    "quotaTokenDaily",
+    "quotaTokenMonthly",
+    "quotaUsdDailyMicro",
+    "quotaUsdMonthlyMicro",
+    "quotaIdrDaily",
+    "quotaIdrMonthly",
+];
+
+/// GET /api/keys persis route.js + rowToKey + getQuotaUsage.
+/// `usage_rows` = baris apiKeyQuotaUsage periode berjalan;
+/// `fx` = hasil fx_rate (pasti). None -> fallback Node.
+/// Budget-per-key tidak dihidupkan: tidak ada enforcement,
+/// penghitungan, atau tulis apa pun di jalur ini.
+pub fn keys_response(
+    rows: &[Value],
+    usage_rows: &[Value],
+    fx: &Value,
+    now_ms: i64,
+) -> Option<Value> {
+    let periods = quota_periods(now_ms);
+    let usage_for = |id: &str, period: &str| -> Value {
+        usage_rows
+            .iter()
+            .find(|r| {
+                r.get("apiKeyId").and_then(|v| v.as_str()) == Some(id)
+                    && r.get("periodType").and_then(|v| v.as_str()) == Some(period)
+            })
+            .cloned()
+            .unwrap_or_else(|| {
+                json!({
+                    "apiKeyId": id, "periodType": period,
+                    "periodKey": if period == "day" { &periods.day } else { &periods.month },
+                    "tokensUsed": 0, "costMicroUsdUsed": 0,
+                    "costIdrMicroUsed": 0, "requests": 0,
+                    "unknownCostRequests": 0,
+                })
+            })
+    };
+    let mut keys = Vec::with_capacity(rows.len());
+    for row in rows {
+        let id = row.get("id").and_then(|v| v.as_str())?;
+        let mut key = serde_json::Map::new();
+        key.insert("id".into(), col(row, "id").clone());
+        key.insert("key".into(), Value::Null);
+        key.insert("name".into(), col(row, "name").clone());
+        key.insert("machineId".into(), col(row, "machineId").clone());
+        key.insert(
+            "isActive".into(),
+            json!(matches!(col(row, "isActive"), Value::Number(n) if n.as_f64() == Some(1.0))),
+        );
+        key.insert("createdAt".into(), col(row, "createdAt").clone());
+        key.insert(
+            "access".into(),
+            key_access(col(row, "accessRestricted"), row.get("accessAllow"))?,
+        );
+        for f in ["rpmLimit", "tpmLimit"] {
+            key.insert(f.into(), col(row, f).clone());
+        }
+        for f in ["keyGroup", "keyTemplate"] {
+            let v = col(row, f);
+            key.insert(
+                f.into(),
+                if js_truthy(Some(v)) {
+                    v.clone()
+                } else {
+                    Value::Null
+                },
+            );
+        }
+        let routing = match row.get("routingRules") {
+            None | Some(Value::Null) => Value::Null,
+            Some(Value::String(s)) => {
+                if json_depth(s) > 100 {
+                    return None;
+                }
+                js_ordered(&serde_json::from_str(s).unwrap_or(Value::Null))
+            }
+            Some(other) => other.clone(),
+        };
+        key.insert("routingRules".into(), routing);
+        for f in QUOTA_FIELDS {
+            key.insert((*f).into(), col(row, f).clone());
+        }
+        // keyPrefix: tersimpan truthy menang; selain itu derivasi
+        // slice(0,12) dari key legacy plaintext (hash: -> null).
+        // keyHash tidak pernah di-SELECT, tidak bisa keluar.
+        let stored = col(row, "keyPrefix");
+        let prefix = if js_truthy(Some(stored)) {
+            stored.clone()
+        } else {
+            match row.get("key") {
+                None | Some(Value::Null) => Value::Null,
+                Some(Value::String(k)) if k.is_empty() || k.starts_with("hash:") => Value::Null,
+                Some(Value::String(k)) => {
+                    if !k.is_ascii() {
+                        return None;
+                    }
+                    json!(&k[..k.len().min(12)])
+                }
+                Some(Value::Number(n)) if n.as_f64() == Some(0.0) => Value::Null,
+                Some(Value::Bool(false)) => Value::Null,
+                Some(_) => return None,
+            }
+        };
+        key.insert("keyPrefix".into(), prefix);
+        key.insert(
+            "mustRotate".into(),
+            json!(matches!(col(row, "mustRotate"), Value::Number(n) if n.as_f64() == Some(1.0))),
+        );
+        key.insert(
+            "quotaUsage".into(),
+            json!({
+                "day": usage_for(id, "day"),
+                "month": usage_for(id, "month"),
+                "resetDay": periods.reset_day,
+                "resetMonth": periods.reset_month,
+            }),
+        );
+        keys.push(Value::Object(key));
+    }
+    Some(json!({"keys": keys, "fxRate": fx}))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1046,5 +1385,142 @@ mod tests {
         // js_ordered: kunci integer duluan.
         let ordered = js_ordered(&json!({"b": 1, "2": 2, "10": 3, "a": 4}));
         assert_eq!(ordered.to_string(), "{\"2\":2,\"10\":3,\"b\":1,\"a\":4}");
+    }
+
+    #[test]
+    fn quota_periods_wib_boundaries() {
+        // 2026-12-17T17:30:00Z = 2026-12-18 00:30 WIB.
+        let now = js_date_ms(&json!("2026-12-17T17:30:00.000Z")).unwrap();
+        let p = quota_periods(now);
+        assert_eq!(p.day, "2026-12-18");
+        assert_eq!(p.month, "2026-12-18"[..7].to_string());
+        assert_eq!(p.reset_day, "2026-12-18T17:00:00.000Z");
+        assert_eq!(p.reset_month, "2026-12-31T17:00:00.000Z");
+        // Akhir tahun WIB: 2026-12-31T16:59:59Z = 23:59:59 WIB.
+        let now = js_date_ms(&json!("2026-12-31T16:59:59.000Z")).unwrap();
+        let p = quota_periods(now);
+        assert_eq!(
+            (p.day.as_str(), p.reset_day.as_str(), p.reset_month.as_str()),
+            (
+                "2026-12-31",
+                "2026-12-31T17:00:00.000Z",
+                "2026-12-31T17:00:00.000Z"
+            )
+        );
+        // Kabisat: Feb 2028 reset bulan = 1 Mar 00:00 WIB.
+        let now = js_date_ms(&json!("2028-02-29T10:00:00.000Z")).unwrap();
+        let p = quota_periods(now);
+        assert_eq!(p.day, "2028-02-29");
+        assert_eq!(p.reset_month, "2028-02-29T17:00:00.000Z");
+    }
+
+    #[test]
+    fn fx_override_cache_and_fallback() {
+        let now = 1_800_000_000_000i64;
+        let cache = json!({"rate": 16000.5, "date": "2026-12-18",
+            "fetchedAt": now - 60_000});
+        // Override manual menang atas cache segar.
+        let ov = json!({"rate": 15500, "setAt": "2026-12-18T01:02:03.000Z"});
+        assert_eq!(
+            fx_rate(Some(&ov), Some(&cache), now).unwrap(),
+            json!({"rate": 15500, "date": "2026-12-18", "source": "manual",
+                "fetchedAt": js_date_ms(&json!("2026-12-18T01:02:03.000Z")).unwrap()})
+        );
+        // Override tanpa setAt: date hilang persis JS undefined.
+        let ov = json!({"rate": 15500});
+        let r = fx_rate(Some(&ov), None, now).unwrap();
+        assert!(r.get("date").is_none());
+        assert_eq!(r["fetchedAt"], 0);
+        // Override rate invalid -> cache segar.
+        let ov = json!({"rate": 0, "setAt": "2026-12-18T01:02:03.000Z"});
+        assert_eq!(
+            fx_rate(Some(&ov), Some(&cache), now).unwrap()["source"],
+            "cache"
+        );
+        // Cache segar persis di bawah TTL; tepat TTL = basi -> fallback.
+        let ttl = 6 * 60 * 60 * 1000i64;
+        let fresh = json!({"rate": 1, "date": null, "fetchedAt": now - ttl + 1});
+        assert!(fx_rate(None, Some(&fresh), now).is_some());
+        let stale = json!({"rate": 1, "date": null, "fetchedAt": now - ttl});
+        assert!(fx_rate(None, Some(&stale), now).is_none());
+        // Tanpa cache/override, rate falsy, bentuk aneh -> fallback.
+        assert!(fx_rate(None, None, now).is_none());
+        assert!(fx_rate(None, Some(&json!({"rate": 0, "fetchedAt": now})), now).is_none());
+        assert!(fx_rate(Some(&json!({"rate": "15500"})), Some(&cache), now).is_none());
+        assert!(fx_rate(
+            Some(&json!({"rate": 1, "setAt": "2026-12-18T01:02:03"})),
+            Some(&cache),
+            now
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn keys_row_access_prefix_usage() {
+        let now = js_date_ms(&json!("2026-12-17T17:30:00.000Z")).unwrap();
+        let fx = json!({"rate": 16000, "date": "2026-12-18",
+            "source": "cache", "fetchedAt": now});
+        let rows = vec![
+            json!({"id": "k1", "key": "hash:deadbeefcafe", "name": "Hashed",
+                "machineId": "m", "isActive": 1, "createdAt": "t1",
+                "accessRestricted": 1,
+                "accessAllow": "[\" GPT-5 \", \"gpt-5\", \"\", 7, \"claude\"]",
+                "rpmLimit": 60, "tpmLimit": null, "keyGroup": "",
+                "keyTemplate": null, "routingRules": "{\"b\":1,\"2\":2}",
+                "quotaTokenDaily": 1000, "quotaTokenMonthly": null,
+                "quotaUsdDailyMicro": null, "quotaUsdMonthlyMicro": null,
+                "quotaIdrDaily": 50000, "quotaIdrMonthly": null,
+                "keyPrefix": "sk-yur-abcde", "mustRotate": 1}),
+            json!({"id": "k2", "key": "sk-yur-legacyplaintext", "name": null,
+                "machineId": null, "isActive": 0, "createdAt": "t2",
+                "accessRestricted": 0, "accessAllow": "[\"x\"]",
+                "rpmLimit": null, "tpmLimit": null, "keyGroup": "grup",
+                "keyTemplate": "tpl", "routingRules": "rusak",
+                "quotaTokenDaily": null, "quotaTokenMonthly": null,
+                "quotaUsdDailyMicro": null, "quotaUsdMonthlyMicro": null,
+                "quotaIdrDaily": null, "quotaIdrMonthly": null,
+                "keyPrefix": null, "mustRotate": 0}),
+        ];
+        let usage = vec![json!({"apiKeyId": "k1", "periodType": "day",
+            "periodKey": "2026-12-18", "tokensUsed": 42,
+            "costMicroUsdUsed": 7, "costIdrMicroUsed": 9, "requests": 3,
+            "unknownCostRequests": 1, "updatedAt": "t"})];
+        let r = keys_response(&rows, &usage, &fx, now).unwrap();
+        assert_eq!(
+            r.as_object().unwrap().keys().collect::<Vec<_>>(),
+            ["keys", "fxRate"]
+        );
+        let k1 = &r["keys"][0];
+        assert_eq!(k1["key"], Value::Null);
+        assert_eq!(k1["keyPrefix"], "sk-yur-abcde");
+        assert_eq!(
+            k1["access"],
+            json!({"restricted": true, "allow": ["GPT-5", "claude"]})
+        );
+        assert_eq!(k1["keyGroup"], Value::Null);
+        assert_eq!(k1["routingRules"].to_string(), "{\"2\":2,\"b\":1}");
+        assert_eq!(k1["mustRotate"], true);
+        assert_eq!(k1["quotaUsage"]["day"]["tokensUsed"], 42);
+        assert_eq!(k1["quotaUsage"]["month"]["periodKey"], "2026-12");
+        assert_eq!(k1["quotaUsage"]["month"]["tokensUsed"], 0);
+        assert!(k1["quotaUsage"]["month"].get("updatedAt").is_none());
+        assert_eq!(k1["quotaUsage"]["resetDay"], "2026-12-18T17:00:00.000Z");
+        let k2 = &r["keys"][1];
+        assert_eq!(k2["keyPrefix"], "sk-yur-legac");
+        assert_eq!(k2["access"], json!({"restricted": false, "allow": []}));
+        assert_eq!(k2["routingRules"], Value::Null);
+        assert_eq!(k2["isActive"], false);
+        // Hash + key utuh tidak keluar.
+        let body = r.to_string();
+        assert!(!body.contains("deadbeefcafe"));
+        assert!(!body.contains("legacyplaintext"));
+        assert!(!body.contains("keyHash"));
+        // id bukan string / akses non-ASCII -> fallback.
+        let mut bad = rows.clone();
+        bad[0]["id"] = json!(7);
+        assert!(keys_response(&bad, &usage, &fx, now).is_none());
+        let mut bad = rows;
+        bad[0]["accessAllow"] = json!("[\"modél\"]");
+        assert!(keys_response(&bad, &usage, &fx, now).is_none());
     }
 }

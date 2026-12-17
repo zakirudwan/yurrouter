@@ -240,3 +240,24 @@ Belum: keys (budget-per-key mati), enkripsi/migrasi, mutasi,
 LOCAL_ONLY, executor/translator penuh, switch penulis DB, single
 binary final, tes HP, aktivasi produksi, push/CI. Kuota 15+15
 tidak terpenuhi (satu agent).
+
+## Batch API routes #5, 18 Des 2026
+Spec docs/rust-api-batch5-spec.md. `GET /api/keys` read-only di
+sidecar belakang YUR_API_RUST=1 dengan guard batch #2-#4:
+rowToKey persis (access normalize, routingRules parseJson +
+urutan kunci integer, cap quota apa adanya, keyPrefix derivasi
+legacy; kolom keyHash tidak pernah di-SELECT Rust jadi hash
+secret tidak bisa keluar), quotaUsage counter tersimpan saja
+(periodKey/reset WIB, default nol tanpa updatedAt) TANPA
+menghidupkan budget-per-key (tanpa enforcement/penghitungan/
+reset/tulis), fxRate hanya jalur pasti-tanpa-jaringan (override
+manual kv / cache kv segar <6 jam) — cache basi/hilang/bentuk
+aneh fallback Node yang fetch/tulis cache/stale/unknown.
+POST/PUT/DELETE keys, kapital/trailing-slash/ter-encode/HEAD,
+flag mati, BLOB, tabel/kolom usage beda schema fallback Node.
+Golden lawan JS hidup 142/142, sidecar unit 20/20, yur-db 3+4 +
+golden lama 6 key/8 token, launcher vitest 8/8, fmt+clippy
+-D warnings bersih. Belum: mutasi keys, fetch/tulis fx di Rust,
+enkripsi/migrasi, LOCAL_ONLY, executor/translator penuh, switch
+penulis DB, single binary final, tes HP, aktivasi produksi,
+push/CI. Kuota 15+15 tidak terpenuhi (satu agent).

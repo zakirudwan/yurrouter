@@ -39,6 +39,11 @@ CREATE TABLE apiKeys (
   quotaUsdMonthlyMicro INTEGER, quotaIdrDaily INTEGER, quotaIdrMonthly INTEGER,
   keyHash TEXT, keyPrefix TEXT, mustRotate INTEGER DEFAULT 0);
 CREATE UNIQUE INDEX idx_ak_keyhash ON apiKeys(keyHash);
+CREATE TABLE apiKeyQuotaUsage (apiKeyId TEXT NOT NULL, periodType TEXT NOT NULL,
+  periodKey TEXT NOT NULL, tokensUsed INTEGER NOT NULL DEFAULT 0,
+  costMicroUsdUsed INTEGER NOT NULL DEFAULT 0, costIdrMicroUsed INTEGER NOT NULL DEFAULT 0,
+  requests INTEGER NOT NULL DEFAULT 0, unknownCostRequests INTEGER NOT NULL DEFAULT 0,
+  updatedAt TEXT NOT NULL, PRIMARY KEY (apiKeyId, periodType, periodKey));
 CREATE TABLE kv (scope TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL,
   PRIMARY KEY (scope, key));
 INSERT INTO kv VALUES ('yur', 'sessionVersion', '3');

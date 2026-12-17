@@ -145,6 +145,9 @@ async fn main() {
         // Batch API #3+#4: providers (dekripsi connCrypto read-only
         // + katalog registry ?catalog=1).
         .route("/api/providers", any(api_route))
+        // Batch API #5: keys GET read-only (quotaUsage baca saja,
+        // fxRate pasti-tanpa-jaringan atau fallback Node).
+        .route("/api/keys", any(api_route))
         // Tahap 6 langkah pertama: dashboard statis ter-embed.
         // /api/* tetap Node (belum di-port); sidecar tidak
         // menyajikan API apa pun dari sini.
@@ -231,6 +234,7 @@ const API_BATCH_PATHS: &[&str] = &[
     "/api/provider-nodes",
     "/api/proxy-pools",
     "/api/providers",
+    "/api/keys",
 ];
 
 /// Path batch persis, atau varian kapital/trailing-slash yang di
@@ -517,6 +521,7 @@ const API_BATCH2_PATHS: &[&str] = &[
     "/api/provider-nodes",
     "/api/proxy-pools",
     "/api/providers",
+    "/api/keys",
 ];
 
 /// isLoopbackHostname dashboardGuard (Host/Origin/socket).
@@ -760,6 +765,32 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
                     None => Batch2::Fallback,
                 }
             }
+            "/api/keys" => {
+                // Batch #5 read-only: quotaUsage counter tersimpan
+                // saja (tanpa enforcement budget-per-key), fxRate
+                // hanya jalur pasti-tanpa-jaringan; selain itu
+                // fallback Node yang fetch/tulis cache.
+                let now_ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis() as i64)
+                    .unwrap_or(0);
+                let periods = api::quota_periods(now_ms);
+                let (Ok(Some(rows)), Ok(Some(usage)), Ok(ov), Ok(cache)) = (
+                    db.list_api_key_rows(),
+                    db.quota_usage_rows(&periods.day, &periods.month),
+                    db.kv_get_json("yur", "fxRateOverride"),
+                    db.kv_get_json("yur", "fxRateUsdIdr"),
+                ) else {
+                    return Batch2::Fallback;
+                };
+                let Some(fx) = api::fx_rate(ov.as_ref(), cache.as_ref(), now_ms) else {
+                    return Batch2::Fallback;
+                };
+                match api::keys_response(&rows, &usage, &fx, now_ms) {
+                    Some(v) => Batch2::Allow(v, false),
+                    None => Batch2::Fallback,
+                }
+            }
             _ => Batch2::Fallback,
         }
     })
@@ -912,7 +943,10 @@ mod tests {
         assert!(is_proxy_path("/v1/"));
         assert!(is_proxy_path("/v1/chat/completions"));
         assert!(!is_proxy_path("/v1foo"));
-        assert!(!is_proxy_path("/api/keys"));
+        // Batch #5: /api/keys persis path batch (fallback Node
+        // boleh), subpath /api/keys/:id bukan.
+        assert!(is_proxy_path("/api/keys"));
+        assert!(!is_proxy_path("/api/keys/abc"));
         assert!(!is_proxy_path("/v1/../api/keys"));
         assert!(!is_proxy_path("/v1/./models"));
         assert!(!is_proxy_path(&percent_decode("/v1/%2e%2e/api/keys")));

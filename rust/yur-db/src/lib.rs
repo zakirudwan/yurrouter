@@ -58,9 +58,29 @@ pub const EXPECTED_COLUMNS: &[(&str, &[&str])] = &[
             "keyGroup",
             "keyTemplate",
             "routingRules",
+            "quotaTokenDaily",
+            "quotaTokenMonthly",
+            "quotaUsdDailyMicro",
+            "quotaUsdMonthlyMicro",
+            "quotaIdrDaily",
+            "quotaIdrMonthly",
             "keyHash",
             "keyPrefix",
             "mustRotate",
+        ],
+    ),
+    (
+        "apiKeyQuotaUsage",
+        &[
+            "apiKeyId",
+            "periodType",
+            "periodKey",
+            "tokensUsed",
+            "costMicroUsdUsed",
+            "costIdrMicroUsed",
+            "requests",
+            "unknownCostRequests",
+            "updatedAt",
         ],
     ),
     ("kv", &["scope", "key", "value"]),
@@ -531,6 +551,121 @@ impl YurDb {
             }
         }
         Ok(Some(counts))
+    }
+
+    /// Seperti rows_as_json, tapi None bila ada BLOB (driver JS
+    /// mengembalikan Buffer) atau integer |x| > 2^53-1 (number JS
+    /// kehilangan presisi) — bentuk tidak dicerminkan, pemanggil
+    /// fallback Node.
+    fn rows_as_json_checked(
+        &self,
+        sql: &str,
+        params: &[&dyn rusqlite::ToSql],
+    ) -> Result<Option<Vec<serde_json::Value>>> {
+        let mut stmt = self.conn.prepare(sql)?;
+        let cols: Vec<String> = stmt.column_names().iter().map(|s| s.to_string()).collect();
+        let rows = stmt.query_map(params, |row| {
+            let mut obj = serde_json::Map::new();
+            let mut bad = false;
+            for (i, col) in cols.iter().enumerate() {
+                let v: rusqlite::types::Value = row.get(i)?;
+                match &v {
+                    rusqlite::types::Value::Blob(_) => bad = true,
+                    rusqlite::types::Value::Integer(n)
+                        if n.unsigned_abs() > 9_007_199_254_740_991 =>
+                    {
+                        bad = true;
+                    }
+                    _ => {}
+                }
+                obj.insert(col.clone(), sql_value_to_json(v));
+            }
+            Ok((bad, serde_json::Value::Object(obj)))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (bad, value) = row?;
+            if bad {
+                return Ok(None);
+            }
+            out.push(value);
+        }
+        Ok(Some(out))
+    }
+
+    /// Baris apiKeys mentah urut createdAt ASC untuk GET /api/keys
+    /// (batch #5; pemetaan rowToKey di pemanggil). Kolom `keyHash`
+    /// SENGAJA tidak di-SELECT: hash secret tidak pernah masuk
+    /// memori jalur ini, apalagi keluar respons. Kolom `key` hanya
+    /// untuk derivasi keyPrefix persis JS.
+    pub fn list_api_key_rows(&self) -> Result<Option<Vec<serde_json::Value>>> {
+        self.rows_as_json_checked(
+            "SELECT id, key, name, machineId, isActive, createdAt, \
+             accessRestricted, accessAllow, rpmLimit, tpmLimit, \
+             keyGroup, keyTemplate, routingRules, quotaTokenDaily, \
+             quotaTokenMonthly, quotaUsdDailyMicro, \
+             quotaUsdMonthlyMicro, quotaIdrDaily, quotaIdrMonthly, \
+             keyPrefix, mustRotate FROM apiKeys ORDER BY createdAt ASC",
+            &[],
+        )
+    }
+
+    /// Baris apiKeyQuotaUsage untuk periodKey harian+bulanan WIB
+    /// (batch #5, baca saja — tidak ada enforcement/reset di Rust).
+    /// None bila tabel hilang, urutan kolom beda dari schema.js
+    /// (JS SELECT * mengeluarkan urutan kolom aktual), ada baris
+    /// duplikat (apiKeyId, periodType), BLOB, atau integer raksasa
+    /// -> pemanggil fallback Node.
+    pub fn quota_usage_rows(
+        &self,
+        day_key: &str,
+        month_key: &str,
+    ) -> Result<Option<Vec<serde_json::Value>>> {
+        const EXPECTED: &[&str] = &[
+            "apiKeyId",
+            "periodType",
+            "periodKey",
+            "tokensUsed",
+            "costMicroUsdUsed",
+            "costIdrMicroUsed",
+            "requests",
+            "unknownCostRequests",
+            "updatedAt",
+        ];
+        let mut stmt = self.conn.prepare("PRAGMA table_info(apiKeyQuotaUsage)")?;
+        let present: Vec<String> = stmt
+            .query_map([], |r| r.get::<_, String>(1))?
+            .collect::<std::result::Result<_, _>>()?;
+        if present.iter().map(String::as_str).collect::<Vec<_>>() != EXPECTED {
+            return Ok(None);
+        }
+        let Some(rows) = self.rows_as_json_checked(
+            "SELECT apiKeyId, periodType, periodKey, tokensUsed, \
+             costMicroUsdUsed, costIdrMicroUsed, requests, \
+             unknownCostRequests, updatedAt FROM apiKeyQuotaUsage \
+             WHERE (periodType = 'day' AND periodKey = ?1) \
+                OR (periodType = 'month' AND periodKey = ?2)",
+            &[&day_key, &month_key],
+        )?
+        else {
+            return Ok(None);
+        };
+        let mut seen = HashSet::new();
+        for row in &rows {
+            let key = (
+                row.get("apiKeyId")
+                    .map(|v| v.to_string())
+                    .unwrap_or_default(),
+                row.get("periodType")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+            );
+            if !seen.insert(key) {
+                return Ok(None);
+            }
+        }
+        Ok(Some(rows))
     }
 
     /// Hash password dashboard dari settings.data JSON (localDb
