@@ -1,4 +1,4 @@
-// Golden differential batch API #1+#2+#3+#4+#5 + mutasi combos/settings/node-pool/keys/providers: sidecar Rust hidup
+// Golden differential batch API #1+#2+#3+#4+#5 + mutasi combos/settings/node-pool/keys/providers/models-alias-disabled: sidecar Rust hidup
 // lawan referensi JS route (health/version/require-login/auth-status +
 // settings/combos/provider-nodes/proxy-pools berauth + guard +
 // providers dekripsi connCrypto + katalog registry catalog=1 +
@@ -2369,6 +2369,417 @@ try {
   check("providers env master pendek fallback + DB utuh",
     [r.json?.fallback, connCount()], [true, countShort]);
 } finally { shortProv.child.kill(); }
+
+
+// ===== Batch API #7: models alias/disabled kv murni =====
+// Konstanta referensi diekstrak dari source JS hidup
+// (route error, scope repo) — berubah tanpa port ulang
+// Rust = golden merah. Referensi getAll/getDisabledModels
+// JS hidup atas DB yang sama (urutan kunci objek JS,
+// parseJson fallback).
+const aliasRouteSrc = fs.readFileSync(
+  path.join(repoRoot, "src/app/api/models/alias/route.js"), "utf8");
+const disabledRouteSrc = fs.readFileSync(
+  path.join(repoRoot, "src/app/api/models/disabled/route.js"), "utf8");
+const aliasRepoSrc = fs.readFileSync(
+  path.join(repoRoot, "src/lib/db/repos/aliasRepo.js"), "utf8");
+const disabledRepoSrc = fs.readFileSync(
+  path.join(repoRoot, "src/lib/db/repos/disabledModelsRepo.js"), "utf8");
+check("models konstanta source JS (error/scope)",
+  [aliasRouteSrc.includes('{ error: "Model and alias required" }'),
+   aliasRouteSrc.includes('{ error: "Alias required" }'),
+   aliasRouteSrc.includes('{ error: "Failed to update alias" }'),
+   aliasRouteSrc.includes('{ error: "Failed to delete alias" }'),
+   disabledRouteSrc.includes('{ error: "providerAlias and ids[] required" }'),
+   disabledRouteSrc.includes('{ error: "providerAlias required" }'),
+   disabledRouteSrc.includes('{ error: "Failed to disable models" }'),
+   disabledRouteSrc.includes('{ error: "Failed to enable models" }'),
+   aliasRepoSrc.includes('makeKv("modelAliases")'),
+   disabledRepoSrc.includes('const SCOPE = "disabledModels"'),
+   disabledRepoSrc.includes("new Set([...current, ...ids])")],
+  [true, true, true, true, true, true, true, true, true, true, true]);
+const kvRow = (scope, key) =>
+  db.prepare("SELECT value FROM kv WHERE scope = ? AND key = ?").get(scope, key)?.value;
+const kvCount = (scope) =>
+  db.prepare("SELECT COUNT(*) AS n FROM kv WHERE scope = ?").get(scope).n;
+function refKvObject(scope, fallback) {
+  const out = {};
+  for (const r of db.prepare("SELECT key, value FROM kv WHERE scope = ?").all(scope)) {
+    try { out[r.key] = JSON.parse(r.value); } catch { out[r.key] = fallback; }
+  }
+  return out;
+}
+const notifyTotals = () => [invalidations.length, settingsInvalidations.length,
+  nodeInvalidations.length, keyInvalidations.length, connectionInvalidations.length];
+setSettings({ password: "$2a$hash" });
+db.exec(`INSERT INTO kv VALUES
+  ('modelAliases', 'b-alias', '"prov/model-b"'),
+  ('modelAliases', '10', '"prov/model-10"'),
+  ('modelAliases', 'a-alias', '"prov/model-a"'),
+  ('modelAliases', '2', '"prov/model-2"'),
+  ('disabledModels', 'prov-b', '["m1","m2"]'),
+  ('disabledModels', 'prov-a', '[]')`);
+const modelsMut = await startSidecar({
+  YUR_API_RUST: "1", YUR_API_RUST_WRITE: "1", DATA_DIR: dataDir,
+  YUR_VERSION: "1.13.4", YUR_INTERNAL_INVALIDATE_TOKEN: INVALIDATE_TOKEN,
+});
+try {
+  const hitsM7 = fallbackHits;
+  const notifyM7 = notifyTotals();
+  // GET alias: urutan kunci integer-like JS persis referensi.
+  const getAlias = await rawReq(modelsMut.port, "/api/models/alias", auth);
+  check("models GET alias status+vary", [getAlias.status, getAlias.headers.vary],
+    [200, "Origin"]);
+  check("models GET alias persis referensi JS hidup",
+    [Object.keys(getAlias.json.aliases), getAlias.json],
+    [Object.keys(refKvObject("modelAliases", null)),
+     { aliases: refKvObject("modelAliases", null) }]);
+  check("models GET alias anon 401",
+    (await rawReq(modelsMut.port, "/api/models/alias", {})).status, 401);
+  // GET disabled: semua + per-provider + tak dikenal + kosong.
+  const getDisabled = await rawReq(modelsMut.port, "/api/models/disabled", auth);
+  check("models GET disabled persis referensi JS hidup",
+    [Object.keys(getDisabled.json.disabled), getDisabled.json],
+    [Object.keys(refKvObject("disabledModels", [])),
+     { disabled: refKvObject("disabledModels", []) }]);
+  check("models GET disabled per-provider",
+    (await rawReq(modelsMut.port,
+      "/api/models/disabled?providerAlias=prov-b", auth)).json,
+    { ids: ["m1", "m2"] });
+  check("models GET disabled provider tak dikenal + kosong=semua",
+    [(await rawReq(modelsMut.port,
+       "/api/models/disabled?providerAlias=tidak-ada", auth)).json,
+     (await rawReq(modelsMut.port,
+       "/api/models/disabled?providerAlias=", auth)).json],
+    [{ ids: [] }, { disabled: refKvObject("disabledModels", []) }]);
+  check("models GET disabled nilai pertama menang + plus=spasi",
+    (await rawReq(modelsMut.port,
+      "/api/models/disabled?providerAlias=prov-b&providerAlias=prov-a", auth)).json,
+    { ids: ["m1", "m2"] });
+  // PUT alias baru + timpa + whitespace verbatim + query diabaikan.
+  const putAlias = await rawReqBody(modelsMut.port, "/api/models/alias?x=1",
+    auth, "PUT", { model: "prov/model-baru", alias: "baru" });
+  check("models PUT alias respons urutan kunci persis",
+    [putAlias.status, Object.keys(putAlias.json), putAlias.json,
+     kvRow("modelAliases", "baru")],
+    [200, ["success", "model", "alias"],
+     { success: true, model: "prov/model-baru", alias: "baru" },
+     '"prov/model-baru"']);
+  const putTimpa = await rawReqBody(modelsMut.port, "/api/models/alias",
+    auth, "PUT", { model: "prov/model-timpa", alias: "baru" });
+  check("models PUT alias timpa satu baris",
+    [putTimpa.status, kvRow("modelAliases", "baru"), kvCount("modelAliases")],
+    [200, '"prov/model-timpa"', 5]);
+  const putSpasi = await rawReqBody(modelsMut.port, "/api/models/alias",
+    auth, "PUT", { model: "  m  ", alias: " spasi " });
+  check("models PUT alias whitespace verbatim",
+    [putSpasi.status, kvRow("modelAliases", " spasi ")],
+    [200, '"  m  "']);
+  const getAlias2 = await rawReq(modelsMut.port, "/api/models/alias", auth);
+  check("models GET alias melihat hasil tulis",
+    getAlias2.json.aliases.baru, "prov/model-timpa");
+  // 400 deterministik PUT + JSON rusak 500.
+  for (const [label, body] of [
+    ["kosong", {}], ["tanpa alias", { model: "m" }],
+    ["model kosong", { model: "", alias: "a" }],
+    ["alias null", { model: "m", alias: null }],
+    ["model false", { model: false, alias: "a" }],
+    ["alias 0", { model: "m", alias: 0 }],
+    ["model angka alias kosong", { model: 123, alias: "" }],
+  ]) {
+    const r = await rawReqBody(modelsMut.port, "/api/models/alias",
+      auth, "PUT", body);
+    check(`models PUT alias 400 ${label}`, [r.status, r.json],
+      [400, { error: "Model and alias required" }]);
+  }
+  const aliasMalformed = await rawReqBody(modelsMut.port,
+    "/api/models/alias", auth, "PUT", "{rusak");
+  check("models PUT alias JSON rusak 500",
+    [aliasMalformed.status, aliasMalformed.json],
+    [500, { error: "Failed to update alias" }]);
+  // DELETE alias: ada, idempoten, query absen/kosong 400.
+  const delAlias = await rawReqBody(modelsMut.port,
+    "/api/models/alias?alias=baru", auth, "DELETE", "body-diabaikan");
+  check("models DELETE alias + body diabaikan",
+    [delAlias.status, delAlias.json, kvRow("modelAliases", "baru")],
+    [200, { success: true }, undefined]);
+  check("models DELETE alias idempoten",
+    (await rawReqBody(modelsMut.port, "/api/models/alias?alias=baru",
+      auth, "DELETE", "")).status, 200);
+  for (const [label, p] of [["absen", "/api/models/alias"],
+      ["kosong", "/api/models/alias?alias="]]) {
+    const r = await rawReqBody(modelsMut.port, p, auth, "DELETE", "");
+    check(`models DELETE alias 400 ${label}`, [r.status, r.json],
+      [400, { error: "Alias required" }]);
+  }
+  // POST disabled: merge dedupe, ids kosong baris [], utuh.
+  const postDisabled = await rawReqBody(modelsMut.port,
+    "/api/models/disabled", auth, "POST",
+    { providerAlias: "prov-b", ids: ["m2", "m3", "m3"] });
+  check("models POST disabled merge dedupe urutan pertama",
+    [postDisabled.status, postDisabled.json, kvRow("disabledModels", "prov-b")],
+    [200, { success: true }, '["m1","m2","m3"]']);
+  const postKosong = await rawReqBody(modelsMut.port,
+    "/api/models/disabled", auth, "POST",
+    { providerAlias: "prov-kosong", ids: [] });
+  check("models POST disabled ids kosong membuat baris []",
+    [postKosong.status, kvRow("disabledModels", "prov-kosong")],
+    [200, "[]"]);
+  const postUtuh = await rawReqBody(modelsMut.port,
+    "/api/models/disabled", auth, "POST",
+    { providerAlias: "prov-b", ids: ["m1"] });
+  check("models POST disabled semua sudah ada utuh",
+    [postUtuh.status, kvRow("disabledModels", "prov-b")],
+    [200, '["m1","m2","m3"]']);
+  for (const [label, body] of [
+    ["kosong", {}], ["tanpa ids", { providerAlias: "p" }],
+    ["provider kosong", { providerAlias: "", ids: [] }],
+    ["provider false", { providerAlias: false, ids: [] }],
+    ["ids string", { providerAlias: "p", ids: "m" }],
+    ["ids objek", { providerAlias: "p", ids: {} }],
+    ["ids angka", { providerAlias: "p", ids: 3 }],
+    ["provider angka ids bukan array", { providerAlias: 123, ids: "x" }],
+  ]) {
+    const r = await rawReqBody(modelsMut.port, "/api/models/disabled",
+      auth, "POST", body);
+    check(`models POST disabled 400 ${label}`, [r.status, r.json],
+      [400, { error: "providerAlias and ids[] required" }]);
+  }
+  const disabledMalformed = await rawReqBody(modelsMut.port,
+    "/api/models/disabled", auth, "POST", "{rusak");
+  check("models POST disabled JSON rusak 500",
+    [disabledMalformed.status, disabledMalformed.json],
+    [500, { error: "Failed to disable models" }]);
+  // DELETE disabled: satu id, terakhir hapus baris, tanpa
+  // id hapus baris, id tak ada utuh, baris absen sukses.
+  const delOne = await rawReqBody(modelsMut.port,
+    "/api/models/disabled?providerAlias=prov-b&id=m2", auth, "DELETE", "");
+  check("models DELETE disabled satu id",
+    [delOne.status, kvRow("disabledModels", "prov-b")],
+    [200, '["m1","m3"]']);
+  const delMissingId = await rawReqBody(modelsMut.port,
+    "/api/models/disabled?providerAlias=prov-b&id=tidak-ada", auth, "DELETE", "");
+  check("models DELETE disabled id tak ada utuh",
+    [delMissingId.status, kvRow("disabledModels", "prov-b")],
+    [200, '["m1","m3"]']);
+  await rawReqBody(modelsMut.port,
+    "/api/models/disabled?providerAlias=prov-b&id=m1", auth, "DELETE", "");
+  const delLast = await rawReqBody(modelsMut.port,
+    "/api/models/disabled?providerAlias=prov-b&id=m3", auth, "DELETE", "");
+  check("models DELETE disabled id terakhir menghapus baris",
+    [delLast.status, kvRow("disabledModels", "prov-b")], [200, undefined]);
+  const delAll = await rawReqBody(modelsMut.port,
+    "/api/models/disabled?providerAlias=prov-kosong", auth, "DELETE", "");
+  check("models DELETE disabled tanpa id menghapus baris",
+    [delAll.status, kvRow("disabledModels", "prov-kosong")], [200, undefined]);
+  check("models DELETE disabled baris absen sukses",
+    (await rawReqBody(modelsMut.port,
+      "/api/models/disabled?providerAlias=tidak-ada&id=m1",
+      auth, "DELETE", "")).status, 200);
+  for (const [label, p] of [["absen", "/api/models/disabled"],
+      ["kosong", "/api/models/disabled?providerAlias="]]) {
+    const r = await rawReqBody(modelsMut.port, p, auth, "DELETE", "");
+    check(`models DELETE disabled 400 ${label}`, [r.status, r.json],
+      [400, { error: "providerAlias required" }]);
+  }
+  // Guard mutasi: CSRF sebelum auth, anon 401, CLI token.
+  const csrfModels = await rawReqBody(modelsMut.port, "/api/models/alias",
+    { ...auth, "sec-fetch-site": "cross-site" }, "PUT",
+    { model: "m", alias: "csrf" });
+  check("models CSRF cross-site", [csrfModels.status, csrfModels.json],
+    [403, { error: "CSRF: cross-site ditolak" }]);
+  check("models CSRF Origin beda",
+    (await rawReqBody(modelsMut.port, "/api/models/disabled",
+      { ...auth, origin: "https://evil.example" }, "POST",
+      { providerAlias: "p", ids: [] })).status, 403);
+  check("models CSRF sebelum auth",
+    (await rawReqBody(modelsMut.port, "/api/models/alias",
+      { "sec-fetch-site": "cross-site" }, "PUT",
+      { model: "m", alias: "csrf" })).status, 403);
+  check("models anon mutasi 401",
+    (await rawReqBody(modelsMut.port, "/api/models/alias", {}, "PUT",
+      { model: "m", alias: "anon" })).status, 401);
+  check("models CLI token PUT 200",
+    (await rawReqBody(modelsMut.port, "/api/models/alias",
+      { "x-9r-cli-token": CLI_TOKEN }, "PUT",
+      { model: "prov/cli", alias: "cli-alias" })).status, 200);
+  check("models jalur Rust tanpa fallback + nol notify internal",
+    [fallbackHits, notifyTotals()], [hitsM7, notifyM7]);
+  // Fallback: di luar subset, DB utuh.
+  const aliasCountBefore = kvCount("modelAliases");
+  const disabledCountBefore = kvCount("disabledModels");
+  const fallbackCasesM = [
+    ["alias kunci asing", "/api/models/alias", "PUT",
+     { model: "m", alias: "a", asing: 1 }],
+    ["alias model angka", "/api/models/alias", "PUT",
+     { model: 123, alias: "a" }],
+    ["alias __proto__", "/api/models/alias", "PUT",
+     { model: "m", alias: "__proto__" }],
+    ["alias body array", "/api/models/alias", "PUT", [1, 2]],
+    ["alias surrogate", "/api/models/alias", "PUT",
+     "{\"model\":\"\\ud800\",\"alias\":\"a\"}"],
+    ["alias kapital", "/API/MODELS/ALIAS", "PUT",
+     { model: "m", alias: "a" }],
+    ["alias slash", "/api/models/alias/", "PUT",
+     { model: "m", alias: "a" }],
+    ["alias POST method lain", "/api/models/alias", "POST",
+     { model: "m", alias: "a" }],
+    ["alias delete __proto__", "/api/models/alias?alias=__proto__",
+     "DELETE", ""],
+    ["disabled kunci asing", "/api/models/disabled", "POST",
+     { providerAlias: "p", ids: [], asing: 1 }],
+    ["disabled provider angka", "/api/models/disabled", "POST",
+     { providerAlias: 123, ids: [] }],
+    ["disabled provider __proto__", "/api/models/disabled", "POST",
+     { providerAlias: "__proto__", ids: [] }],
+    ["disabled ids angka", "/api/models/disabled", "POST",
+     { providerAlias: "p", ids: [1] }],
+    ["disabled PUT method lain", "/api/models/disabled", "PUT",
+     { providerAlias: "p", ids: [] }],
+    ["disabled get warisan", "/api/models/disabled?providerAlias=toString",
+     "GET", null],
+    ["disabled get constructor",
+     "/api/models/disabled?providerAlias=constructor", "GET", null],
+    ["alias kepanjangan", "/api/models/alias", "PUT",
+     { model: "m", alias: "a".repeat(4001) }],
+    ["disabled ids kebanyakan", "/api/models/disabled", "POST",
+     { providerAlias: "p", ids: Array.from({ length: 1001 }, (_, i) => `m${i}`) }],
+  ];
+  for (const [label, p, method, body] of fallbackCasesM) {
+    const r = method === "GET"
+      ? await rawReq(modelsMut.port, p, auth)
+      : await rawReqBody(modelsMut.port, p, auth, method, body);
+    check(`models fallback ${label}`, r.json?.fallback, true);
+  }
+  check("models fallback tepat sejumlah kasus",
+    fallbackHits, hitsM7 + fallbackCasesM.length);
+  check("models fallback DB utuh + nol notify",
+    [kvCount("modelAliases"), kvCount("disabledModels"), notifyTotals()],
+    [aliasCountBefore, disabledCountBefore, notifyM7]);
+  // Value kv aneh seed: GET + mutasi terkait fallback,
+  // lalu dibersihkan supaya batch berikut tidak terganggu.
+  db.exec(`INSERT INTO kv VALUES
+    ('modelAliases', 'aneh', '123'),
+    ('disabledModels', 'prov-aneh', '"bukan-array"')`);
+  try {
+    const hitsWeird = fallbackHits;
+    check("models GET alias value bukan string fallback",
+      (await rawReq(modelsMut.port, "/api/models/alias", auth)).json?.fallback,
+      true);
+    check("models GET disabled value bukan array fallback",
+      (await rawReq(modelsMut.port, "/api/models/disabled", auth)).json?.fallback,
+      true);
+    check("models POST disabled baris lama aneh fallback",
+      (await rawReqBody(modelsMut.port, "/api/models/disabled", auth, "POST",
+        { providerAlias: "prov-aneh", ids: ["m"] })).json?.fallback, true);
+    check("models DELETE disabled id baris aneh fallback",
+      (await rawReqBody(modelsMut.port,
+        "/api/models/disabled?providerAlias=prov-aneh&id=m",
+        auth, "DELETE", "")).json?.fallback, true);
+    check("models value aneh fallback tepat 4 + DB utuh",
+      [fallbackHits, kvRow("disabledModels", "prov-aneh")],
+      [hitsWeird + 4, '"bukan-array"']);
+    // Tanpa id: JS tidak membaca baris, Rust hapus utuh.
+    const delWeird = await rawReqBody(modelsMut.port,
+      "/api/models/disabled?providerAlias=prov-aneh", auth, "DELETE", "");
+    check("models DELETE disabled tanpa id baris aneh tetap hapus",
+      [delWeird.status, kvRow("disabledModels", "prov-aneh")],
+      [200, undefined]);
+  } finally {
+    db.exec(`DELETE FROM kv WHERE (scope = 'modelAliases' AND key = 'aneh')
+      OR (scope = 'disabledModels' AND key = 'prov-aneh')`);
+  }
+  // requireLogin=false lokal murni boleh mutasi.
+  setSettings({ requireLogin: false });
+  const localModels = await rawReqBody(modelsMut.port, "/api/models/alias",
+    { host: `127.0.0.1:${modelsMut.port}` }, "PUT",
+    { model: "prov/lokal", alias: "lokal-alias" });
+  check("models requireLogin=false lokal 200", localModels.status, 200);
+  setSettings({ password: "$2a$hash" });
+  // Konkurensi: POST disabled provider sama ids beda ->
+  // gabungan utuh; PUT alias sama -> satu baris.
+  const raceDisabled = await Promise.all([
+    rawReqBody(modelsMut.port, "/api/models/disabled", auth, "POST",
+      { providerAlias: "prov-balap", ids: ["m1"] }),
+    rawReqBody(modelsMut.port, "/api/models/disabled", auth, "POST",
+      { providerAlias: "prov-balap", ids: ["m2"] }),
+  ]);
+  check("models balapan disabled gabungan utuh",
+    [raceDisabled.map((r) => r.status),
+     JSON.parse(kvRow("disabledModels", "prov-balap")).sort()],
+    [[200, 200], ["m1", "m2"]]);
+  const raceAlias = await Promise.all([
+    rawReqBody(modelsMut.port, "/api/models/alias", auth, "PUT",
+      { model: "prov/balap-1", alias: "balap" }),
+    rawReqBody(modelsMut.port, "/api/models/alias", auth, "PUT",
+      { model: "prov/balap-2", alias: "balap" }),
+  ]);
+  check("models balapan alias dua 200 satu baris",
+    [raceAlias.map((r) => r.status),
+     db.prepare(`SELECT COUNT(*) AS n FROM kv
+       WHERE scope = 'modelAliases' AND key = 'balap'`).get().n],
+    [[200, 200], 1]);
+  check("models nol notify internal sesudah semua mutasi",
+    notifyTotals(), notifyM7);
+} finally { modelsMut.child.kill(); }
+
+// Token invalidasi absen: models tetap Rust (tanpa audit/
+// cache, disengaja — beda batch mutasi sebelumnya).
+const modelsNoToken = await startSidecar({
+  YUR_API_RUST: "1", YUR_API_RUST_WRITE: "1", DATA_DIR: dataDir,
+  YUR_VERSION: "1.13.4",
+});
+try {
+  const hitsNoToken = fallbackHits;
+  const r = await rawReqBody(modelsNoToken.port, "/api/models/alias",
+    auth, "PUT", { model: "prov/tanpa-token", alias: "tanpa-token" });
+  check("models token absen tetap Rust 200 tanpa fallback",
+    [r.status, fallbackHits, kvRow("modelAliases", "tanpa-token")],
+    [200, hitsNoToken, '"prov/tanpa-token"']);
+} finally { modelsNoToken.child.kill(); }
+
+// Flag tulis mati: GET Rust, mutasi fallback Node utuh.
+const modelsOff = await startSidecar({
+  YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+});
+try {
+  check("models flag tulis mati GET tetap Rust",
+    (await rawReq(modelsOff.port, "/api/models/alias", auth)).json
+      .aliases?.["a-alias"], "prov/model-a");
+  const countsOff = [kvCount("modelAliases"), kvCount("disabledModels")];
+  const putOff = await rawReqBody(modelsOff.port, "/api/models/alias",
+    auth, "PUT", { model: "m", alias: "mati" });
+  const postOff = await rawReqBody(modelsOff.port, "/api/models/disabled",
+    auth, "POST", { providerAlias: "p-mati", ids: ["m"] });
+  const delOff = await rawReqBody(modelsOff.port,
+    "/api/models/alias?alias=a-alias", auth, "DELETE", "");
+  check("models flag tulis mati mutasi fallback + DB utuh",
+    [[putOff.json?.fallback, postOff.json?.fallback, delOff.json?.fallback],
+     [kvCount("modelAliases"), kvCount("disabledModels")]],
+    [[true, true, true], countsOff]);
+} finally { modelsOff.child.kill(); }
+
+// Mode publik: GET+mutasi 404, CSRF tetap duluan.
+const modelsPub = await startSidecar({
+  YUR_API_RUST: "1", YUR_API_RUST_WRITE: "1", DATA_DIR: dataDir,
+  YUR_VERSION: "1.13.4", YUR_PUBLIC_MODE: "1",
+  YUR_INTERNAL_INVALIDATE_TOKEN: INVALIDATE_TOKEN,
+});
+try {
+  const pubHeaders = { "x-yur-public": "1", ...auth };
+  check("models mode publik GET 404",
+    [(await rawReq(modelsPub.port, "/api/models/alias", pubHeaders)).status,
+     (await rawReq(modelsPub.port, "/api/models/disabled", pubHeaders)).status],
+    [404, 404]);
+  const pubPut = await rawReqBody(modelsPub.port, "/api/models/alias",
+    pubHeaders, "PUT", { model: "m", alias: "publik" });
+  check("models mode publik PUT 404 + tidak menulis",
+    [pubPut.status, kvRow("modelAliases", "publik")], [404, undefined]);
+  check("models mode publik CSRF duluan 403",
+    (await rawReqBody(modelsPub.port, "/api/models/alias",
+      { ...pubHeaders, "sec-fetch-site": "cross-site" }, "PUT",
+      { model: "m", alias: "publik" })).status, 403);
+} finally { modelsPub.child.kill(); }
 
 // Flag tulis mati (YUR_API_RUST saja): mutasi fallback Node utuh.
 const mutOff = await startSidecar({

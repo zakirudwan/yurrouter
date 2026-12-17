@@ -17,6 +17,7 @@ mod catalog;
 mod combos_mut;
 mod embed;
 mod keys_mut;
+mod models_mut;
 mod nodes_pools_mut;
 mod providers_mut;
 mod settings_mut;
@@ -167,6 +168,10 @@ async fn main() {
         // Batch API #5: keys GET read-only (quotaUsage baca saja,
         // fxRate pasti-tanpa-jaringan atau fallback Node).
         .route("/api/keys", any(api_route))
+        // Batch API #7: models alias/disabled kv murni
+        // (GET flag API, mutasi flag tulis, tanpa invalidasi).
+        .route("/api/models/alias", any(api_route))
+        .route("/api/models/disabled", any(api_route))
         // Tahap 6 langkah pertama: dashboard statis ter-embed.
         // /api/* tetap Node (belum di-port); sidecar tidak
         // menyajikan API apa pun dari sini.
@@ -254,6 +259,8 @@ const API_BATCH_PATHS: &[&str] = &[
     "/api/proxy-pools",
     "/api/providers",
     "/api/keys",
+    "/api/models/alias",
+    "/api/models/disabled",
 ];
 
 /// Path batch persis, atau varian kapital/trailing-slash yang di
@@ -600,6 +607,8 @@ const API_BATCH2_PATHS: &[&str] = &[
     "/api/proxy-pools",
     "/api/providers",
     "/api/keys",
+    "/api/models/alias",
+    "/api/models/disabled",
 ];
 
 /// isLoopbackHostname dashboardGuard (Host/Origin/socket).
@@ -888,6 +897,28 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
                 match api::keys_response(&rows, &usage, &fx, now_ms) {
                     Some(v) => Batch2::Allow(v, false),
                     None => Batch2::Fallback,
+                }
+            }
+            "/api/models/alias" => match db.kv_scope_rows(models_mut::ALIAS_SCOPE) {
+                Ok(rows) => match models_mut::aliases_response(&rows) {
+                    Some(v) => Batch2::Allow(v, false),
+                    None => Batch2::Fallback,
+                },
+                Err(_) => Batch2::Fallback,
+            },
+            "/api/models/disabled" => {
+                // providerAlias absen/kosong = semua (route JS
+                // `if (providerAlias)`), nilai pertama menang.
+                let provider = query_param(query.as_deref(), "providerAlias")
+                    .filter(|v| !v.is_empty());
+                match db.kv_scope_rows(models_mut::DISABLED_SCOPE) {
+                    Ok(rows) => {
+                        match models_mut::disabled_response(&rows, provider.as_deref()) {
+                            Some(v) => Batch2::Allow(v, false),
+                            None => Batch2::Fallback,
+                        }
+                    }
+                    Err(_) => Batch2::Fallback,
                 }
             }
             _ => Batch2::Fallback,
@@ -1733,6 +1764,224 @@ async fn providers_mutation(state: AppState, peer: SocketAddr, req: Request) -> 
     finish_mutation(state, peer, parts, bytes, outcome).await
 }
 
+/// Batch API Rust #7: mutasi models alias/disabled kv
+/// murni di belakang YUR_API_RUST_WRITE=1
+/// (docs/rust-models-alias-disabled-spec.md). Urutan
+/// guard sama persis batch sebelumnya (CSRF -> mode
+/// publik -> auth), tetapi TANPA syarat token invalidasi
+/// / upstream loopback: route+repo JS tanpa audit/cache,
+/// konsumen membaca DB segar, jadi tidak ada notify.
+#[derive(Clone, Copy)]
+enum ModelsKind {
+    AliasPut,
+    AliasDelete,
+    DisabledPost,
+    DisabledDelete,
+}
+
+impl ModelsKind {
+    fn fail_message(&self) -> &'static str {
+        match self {
+            ModelsKind::AliasPut => "Failed to update alias",
+            ModelsKind::AliasDelete => "Failed to delete alias",
+            ModelsKind::DisabledPost => "Failed to disable models",
+            ModelsKind::DisabledDelete => "Failed to enable models",
+        }
+    }
+}
+
+async fn models_mutation(
+    state: AppState,
+    peer: SocketAddr,
+    req: Request,
+    kind: ModelsKind,
+) -> Response {
+    if !state.api_rust || !state.api_rust_write {
+        return proxy(State(state), ConnectInfo(peer), req).await;
+    }
+    let headers = req.headers().clone();
+    let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+    if let Some(msg) =
+        combos_mut::csrf_error(header("sec-fetch-site"), header("origin"), header("host"))
+    {
+        return batch2_deny(StatusCode::FORBIDDEN, msg);
+    }
+    if state.public_mode && header("x-yur-public") == Some("1") {
+        return batch2_deny(StatusCode::NOT_FOUND, "Not found");
+    }
+    let declared_len = header("content-length").and_then(|v| v.trim().parse::<u64>().ok());
+    if declared_len.is_some_and(|len| len > MUTATION_BODY_CAP as u64) {
+        return proxy(State(state), ConnectInfo(peer), req).await;
+    }
+    let query = req.uri().query().map(str::to_string);
+    let local = is_local_request(peer, &headers);
+    let cookie = header("cookie").map(str::to_string);
+    let cli_token = header("x-9r-cli-token")
+        .filter(|v| !v.is_empty())
+        .map(str::to_string);
+    let (parts, body) = req.into_parts();
+    let bytes = match axum::body::to_bytes(body, MUTATION_BODY_CAP + 1).await {
+        Ok(bytes) if bytes.len() <= MUTATION_BODY_CAP => bytes,
+        _ => return batch2_deny(StatusCode::PAYLOAD_TOO_LARGE, "Payload too large"),
+    };
+    let db_path = state.db_path.clone();
+    let data_dir = state.data_dir.clone();
+    let headroom_url = state.headroom_url.clone();
+    let bytes_for_task = bytes.clone();
+    let outcome = tokio::task::spawn_blocking(move || -> MutOutcome {
+        let Ok(db) = yur_db::YurDb::open_readonly(&db_path) else {
+            return MutOutcome::Fallback;
+        };
+        let Ok(raw) = db.settings_raw() else {
+            return MutOutcome::Fallback;
+        };
+        if !raw.is_object() {
+            return MutOutcome::Fallback;
+        }
+        let merged = api::merge_settings(&raw, &headroom_url);
+        match guard_allows(
+            &db,
+            &merged,
+            cli_token.as_deref(),
+            cookie.as_deref(),
+            local,
+            data_dir.as_deref(),
+        ) {
+            Guard::Allow => {}
+            Guard::Deny => return MutOutcome::Deny(StatusCode::UNAUTHORIZED, "Unauthorized"),
+            Guard::Fallback => return MutOutcome::Fallback,
+        }
+        drop(db);
+        // Klasifikasi bentuk + target scope/key writer.
+        // 400 deterministik tetap lewat writer Respond
+        // (rollback, tanpa tulis) supaya satu jalur.
+        let (scope, key, decide): (
+            &'static str,
+            String,
+            Box<
+                dyn FnOnce(
+                        yur_db::models_kv_writer::Existing,
+                    ) -> yur_db::models_kv_writer::ModelsKvDecision
+                    + Send,
+            >,
+        ) = match kind {
+            ModelsKind::AliasPut => match models_mut::alias_put_shape(&bytes_for_task) {
+                models_mut::BodyShape::Fields(fields) => {
+                    let key = match &fields {
+                        models_mut::AliasPut::Text { alias, .. } => alias.clone(),
+                        models_mut::AliasPut::Missing => String::new(),
+                    };
+                    (
+                        models_mut::ALIAS_SCOPE,
+                        key,
+                        Box::new(move |_| models_mut::decide_alias_put(&fields)),
+                    )
+                }
+                models_mut::BodyShape::Malformed => {
+                    return MutOutcome::Done(
+                        500,
+                        serde_json::json!({ "error": kind.fail_message() }),
+                        None,
+                        false,
+                    )
+                }
+                models_mut::BodyShape::Fallback => return MutOutcome::Fallback,
+            },
+            ModelsKind::AliasDelete => {
+                let alias = query_param(query.as_deref(), "alias");
+                match models_mut::alias_delete_target(alias.as_deref()) {
+                    None => (
+                        models_mut::ALIAS_SCOPE,
+                        String::new(),
+                        Box::new(|_| {
+                            yur_db::models_kv_writer::ModelsKvDecision::Respond(
+                                400,
+                                serde_json::json!({ "error": "Alias required" }),
+                            )
+                        }),
+                    ),
+                    Some(None) => return MutOutcome::Fallback,
+                    Some(Some(alias)) => (
+                        models_mut::ALIAS_SCOPE,
+                        alias.clone(),
+                        Box::new(move |_| models_mut::decide_alias_delete(&alias)),
+                    ),
+                }
+            }
+            ModelsKind::DisabledPost => match models_mut::disabled_post_shape(&bytes_for_task) {
+                models_mut::BodyShape::Fields(fields) => {
+                    let key = match &fields {
+                        models_mut::DisabledPost::Text { provider, .. } => provider.clone(),
+                        models_mut::DisabledPost::Missing => String::new(),
+                    };
+                    (
+                        models_mut::DISABLED_SCOPE,
+                        key,
+                        Box::new(move |existing| {
+                            models_mut::decide_disabled_post(&fields, existing)
+                        }),
+                    )
+                }
+                models_mut::BodyShape::Malformed => {
+                    return MutOutcome::Done(
+                        500,
+                        serde_json::json!({ "error": kind.fail_message() }),
+                        None,
+                        false,
+                    )
+                }
+                models_mut::BodyShape::Fallback => return MutOutcome::Fallback,
+            },
+            ModelsKind::DisabledDelete => {
+                let provider = query_param(query.as_deref(), "providerAlias");
+                let id = query_param(query.as_deref(), "id");
+                match models_mut::disabled_delete_target(provider.as_deref(), id.as_deref()) {
+                    None => (
+                        models_mut::DISABLED_SCOPE,
+                        String::new(),
+                        Box::new(|_| {
+                            yur_db::models_kv_writer::ModelsKvDecision::Respond(
+                                400,
+                                serde_json::json!({ "error": "providerAlias required" }),
+                            )
+                        }),
+                    ),
+                    Some(None) => return MutOutcome::Fallback,
+                    Some(Some((provider, id))) => (
+                        models_mut::DISABLED_SCOPE,
+                        provider.clone(),
+                        Box::new(move |existing| {
+                            models_mut::decide_disabled_delete(&provider, id.as_deref(), existing)
+                        }),
+                    ),
+                }
+            }
+        };
+        let Some(mut writer) = yur_db::models_kv_writer::ModelsKvWriter::open(&db_path) else {
+            return MutOutcome::Fallback;
+        };
+        match writer.mutate(scope, &key, decide) {
+            // Tanpa notify: tidak ada audit/cache Node
+            // untuk route ini (spec).
+            yur_db::models_kv_writer::ModelsKvWriteOutcome::Done(status, body) => {
+                MutOutcome::Done(status, body, None, false)
+            }
+            yur_db::models_kv_writer::ModelsKvWriteOutcome::Fallback => MutOutcome::Fallback,
+            // Commit ambigu: tanpa fallback (upsert/delete
+            // idempoten, retry aman — spec).
+            yur_db::models_kv_writer::ModelsKvWriteOutcome::Ambiguous => MutOutcome::Done(
+                500,
+                serde_json::json!({ "error": kind.fail_message() }),
+                None,
+                false,
+            ),
+        }
+    })
+    .await
+    .unwrap_or(MutOutcome::Fallback);
+    finish_mutation(state, peer, parts, bytes, outcome).await
+}
+
 /// /api/combos/:id — PUT/DELETE mutasi batch #1; GET by id dan
 /// subroute statis (presets/preview/health) tetap Node.
 async fn combo_id_route(
@@ -1798,6 +2047,18 @@ async fn api_route(
     }
     if path == "/api/providers" && method == axum::http::Method::POST {
         return providers_mutation(state, peer, req).await;
+    }
+    if path == "/api/models/alias" && method == axum::http::Method::PUT {
+        return models_mutation(state, peer, req, ModelsKind::AliasPut).await;
+    }
+    if path == "/api/models/alias" && method == axum::http::Method::DELETE {
+        return models_mutation(state, peer, req, ModelsKind::AliasDelete).await;
+    }
+    if path == "/api/models/disabled" && method == axum::http::Method::POST {
+        return models_mutation(state, peer, req, ModelsKind::DisabledPost).await;
+    }
+    if path == "/api/models/disabled" && method == axum::http::Method::DELETE {
+        return models_mutation(state, peer, req, ModelsKind::DisabledDelete).await;
     }
     if !state.api_rust
         || !(method == axum::http::Method::GET

@@ -544,3 +544,33 @@ validate/test, kompatibel node connection, PSD/proxy,
 migrasi plaintext, aktivasi produksi (pale-tide/
 hermes-orkut tidak disentuh), push/CI, tes HP, single
 binary final. Kuota 15+15 tidak terpenuhi (satu agent).
+
+## Batch API #7 (models alias/disabled), 18 Des 2026
+Spec docs/rust-models-alias-disabled-spec.md, di atas
+batch mutasi #6 providers create (d538e858, golden
+518/518). Inventaris: 240 route.js = 235 asli + 5
+internal invalidasi; 10 path sudah ter-port sebagian,
+batch ini menambah 2 path (12 total). GET+PUT+DELETE
+/api/models/alias + GET+POST+DELETE
+/api/models/disabled di sidecar (GET YUR_API_RUST,
+mutasi YUR_API_RUST_WRITE, CSRF -> mode publik ->
+auth sama, writer WAL IMMEDIATE models_kv_writer kv
+scope modelAliases/disabledModels, fallback Node
+sebelum tulis untuk bentuk di luar subset). Tanpa
+kanal invalidasi + tanpa syarat token: route/repo JS
+tanpa audit/cache, konsumen membaca DB segar;
+golden membuktikan nol notify + token absen tetap
+Rust. Jebakan JS dicerminkan/difallback-kan: urutan
+kunci integer-like, __proto__, properti warisan
+Object.prototype pada query providerAlias, falsy
+400 urutan route, Set dedupe merge, ids kosong tetap
+upsert baris [], value kv aneh fallback. Golden lawan
+JS hidup 603/603, sidecar unit 51/51, yur-db 26+4,
+fmt+clippy -D warnings bersih. Belum: models
+custom/availability/catalog-sync/test, key-templates,
+PUT/DELETE keys/providers/nodes/pools, OAuth/auth
+mutasi, cli-tools/tunnel/headroom/pxpipe, usage,
+executor/translator penuh, switch penulis DB,
+single binary final, tes HP, aktivasi produksi
+(pale-tide/hermes-orkut tidak disentuh), push/CI.
+Kuota 15+15 tidak terpenuhi (satu agent).

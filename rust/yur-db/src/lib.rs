@@ -5,7 +5,8 @@
 //!   `SQLITE_OPEN_READ_ONLY` + `PRAGMA query_only`. Satu-satunya
 //!   pengecualian: writer batch mutasi API Rust
 //!   (`combos_writer`, `settings_writer`,
-//!   `nodes_pools_writer`, `keys_writer`, `providers_writer`;
+//!   `nodes_pools_writer`, `keys_writer`, `providers_writer`,
+//!   `models_kv_writer`;
 //!   di belakang flag tulis terpisah
 //!   default mati) menulis tabelnya dalam transaksi WAL
 //!   IMMEDIATE.
@@ -34,6 +35,7 @@
 pub mod combos_writer;
 pub mod conn_crypto;
 pub mod keys_writer;
+pub mod models_kv_writer;
 pub mod nodes_pools_writer;
 pub mod providers_writer;
 pub mod settings_writer;
@@ -345,6 +347,21 @@ impl YurDb {
             )
             .optional()?;
         Ok(raw.and_then(|v| serde_json::from_str(&v).ok()))
+    }
+
+    /// Semua baris kv satu scope urut key (batch API #7:
+    /// aliasKv.getAll / getDisabledModels JS tanpa ORDER BY;
+    /// indeks PK (scope,key) memberi urutan key BINARY yang
+    /// sama, dibuat eksplisit supaya deterministik).
+    /// Key/value bukan TEXT = Err -> fallback Node.
+    pub fn kv_scope_rows(&self, scope: &str) -> Result<Vec<(String, String)>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT key, value FROM kv WHERE scope = ?1 ORDER BY key")?;
+        let rows = stmt.query_map([scope], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
     /// State sesi dari kv `yur` — cermin `sessionState()` JS:
