@@ -68,7 +68,7 @@ function sanitizeHeaders(headers) {
   return sanitized;
 }
 
-export const __test__ = { sanitizeHeaders };
+export const __test__ = { sanitizeHeaders, redactImagePayloads, truncateField };
 
 function generateDetailId(model) {
   const timestamp = new Date().toISOString();
@@ -77,7 +77,30 @@ function generateDetailId(model) {
   return `${timestamp}-${random}-${modelPart}`;
 }
 
+// Redaksi payload gambar base64 sebelum disimpan/dipotong: log detail
+// cukup metadata (mime + panjang), bukan isi gambar. URL biasa aman.
+export function redactImagePayloads(value, key = "") {
+  if (typeof value === "string") {
+    const dataUrl = /^data:(image\/[a-z0-9.+-]+);base64,([A-Za-z0-9+/=\s]+)$/i.exec(value);
+    if (dataUrl) return `[image redacted: ${dataUrl[1]}, ${dataUrl[2].length} b64 chars]`;
+    if ((key === "b64_json" || key === "image" || key === "images" || key.endsWith("_b64")
+      || key === "data") && value.length > 512 && /^[A-Za-z0-9+/_\-=\s]+$/.test(value)) {
+      return `[image redacted: ${value.length} b64 chars]`;
+    }
+    return value.replace(/data:(image\/[a-z0-9.+-]+);base64,[A-Za-z0-9+/=]+/gi,
+      (m, mime) => `[image redacted: ${mime}, ${m.length} chars]`);
+  }
+  if (Array.isArray(value)) return value.map((v) => redactImagePayloads(v, key));
+  if (value && typeof value === "object") {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) out[k] = redactImagePayloads(v, k);
+    return out;
+  }
+  return value;
+}
+
 function truncateField(obj, maxSize) {
+  obj = redactImagePayloads(obj || {});
   const str = JSON.stringify(obj || {});
   if (str.length > maxSize) {
     return { _truncated: true, _originalSize: str.length, _preview: str.substring(0, 200) };

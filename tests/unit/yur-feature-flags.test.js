@@ -84,13 +84,13 @@ describe("featureFlags — override env", () => {
 });
 
 describe("featureFlags — override localStorage client", () => {
-  it("localStorage menang atas env", () => {
+  it("env eksplisit menang atas localStorage", () => {
     const storage = fakeStorage({
       [FEATURE_FLAGS_STORAGE_KEY]: JSON.stringify({ persona: false }),
     });
     expect(isEnabled("persona", {
       env: { NEXT_PUBLIC_YUR_FEATURE_PERSONA: "1" }, storage,
-    })).toBe(false);
+    })).toBe(true);
   });
 
   it("setLocalOverride set + hapus", () => {

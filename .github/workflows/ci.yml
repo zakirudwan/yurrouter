@@ -1,0 +1,35 @@
+name: CI
+
+# Adaptasi selektif OmniRoute: antrean install/build/test terlindungi,
+# run tidak saling cancel. Tanpa secrets, tanpa publish.
+on:
+  push:
+    branches: [rebuild, main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: false
+  queue: max
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+      - name: Hidden-content check
+        run: node scripts/check-hidden-content.mjs
+      - name: Install
+        run: |
+          if [ -f package-lock.json ]; then npm ci --ignore-scripts --no-audit --no-fund; else npm install --ignore-scripts --no-audit --no-fund; fi
+          if [ -f tests/package-lock.json ]; then npm ci --prefix tests --ignore-scripts --no-audit --no-fund; else npm install --prefix tests --ignore-scripts --no-audit --no-fund; fi
+      - name: Unit tests
+        working-directory: tests
+        run: npx vitest run unit/nonstream-sse-error.test.js unit/yur-feature-flags.test.js unit/request-details-redaction.test.js unit/faseb-flag-config.test.js

@@ -1,3 +1,9 @@
+# v1.13.3 (2026-12-17)
+
+- Fix error di body HTTP 200 non-streaming (Inferway late-commit): body JSON 200 berisi `error` tanpa completion kini ditolak dengan status upstream (status/statusCode/code numerik 400-599, selain itu 502), bukan sukses kosong palsu. Completion sah (choices/content/output/candidates/message) yang membawa error tetap lolos.
+- Batch selektif OmniRoute HEAD: workflow CI install+test antrean terlindungi (queue max, tidak saling cancel) + cek hidden-content unicode (bidi/zero-width, ZWNJ Persia sah), env flag eksplisit kini menang atas localStorage dan PATCH settings tidak menyimpan flag terkunci env, redaksi payload gambar base64 (b64_json/data URL) di request-detail sebelum truncate — log cukup metadata.
+- 9router-go exp v1.9.20-exp.2 / 9RouterX v1.9.0 / 9Router v0.6.3: tidak ada port fungsional batch ini (exp bukan stable; Cursor/backup sudah ada; google-ai-plan tunggu stable).
+
 # v1.13.2 (2026-12-15)
 
 - Fix "Uji semua model" vonis palsu 0/63 (Gemini): model TTS kini dites lewat /audio/speech dengan kind dari metadata (sebelumnya chat completions selalu 400), timeout probe jadi inconclusive "belum dapat dinilai" bukan gagal, tally UI memisah sibuk/timeout dari gagal dan tidak menimpa vonis tersimpan/auto-hide model sehat yang lambat.

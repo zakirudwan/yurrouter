@@ -5,7 +5,9 @@
 // fiturnya yang memutuskan kapan default-nya berubah.
 //
 // Urutan override (yang pertama ketemu menang):
-//   1. localStorage client  — kunci "yurrouter.featureFlags" (JSON object
+//   1. Env eksplisit (lihat lapis 2) — menang atas localStorage juga:
+//      kill-switch operator tidak boleh dikalahkan override browser.
+//      localStorage client  — kunci "yurrouter.featureFlags" (JSON object
 //      { "<namaFlag>": true|false }). HANYA berpengaruh di browser:
 //      override lokal tidak bisa menyalakan perilaku server (MITM, TLS
 //      stealth, Persona, dst. tetap digerbang env server). Ini disengaja
@@ -218,11 +220,11 @@ export function flagEnvOverrides(env) {
 export function isEnabled(name, opts = {}) {
   if (!FLAG_SET.has(name)) return false;
 
-  const local = localOverride(name, opts.storage);
-  if (local !== undefined) return local;
-
   const fromEnv = flagEnvOverride(name, opts.env);
   if (fromEnv !== undefined) return fromEnv;
+
+  const local = localOverride(name, opts.storage);
+  if (local !== undefined) return local;
 
   const settingsLayer = opts.settingsFlags !== undefined
     ? normalizeFeatureFlags(opts.settingsFlags)

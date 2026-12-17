@@ -306,9 +306,12 @@ export async function handleNonStreamingResponse({ providerResponse, provider, m
   const bodyError = responseBody?.error;
   const hasCompletion = (Array.isArray(responseBody?.choices) && responseBody.choices.length > 0)
     || (Array.isArray(responseBody?.content) && responseBody.content.length > 0)
-    || (Array.isArray(responseBody?.output) && responseBody.output.length > 0);
+    || (typeof responseBody?.content === "string" && responseBody.content.length > 0)
+    || (Array.isArray(responseBody?.output) && responseBody.output.length > 0)
+    || (Array.isArray(responseBody?.candidates) && responseBody.candidates.length > 0)
+    || (typeof responseBody?.message?.content === "string" && responseBody.message.content.length > 0);
   if (bodyError && !hasCompletion) {
-    const upstreamStatus = Number(bodyError?.status ?? bodyError?.statusCode);
+    const upstreamStatus = Number(bodyError?.status ?? bodyError?.statusCode ?? bodyError?.code);
     const status = Number.isInteger(upstreamStatus) && upstreamStatus >= 400 && upstreamStatus <= 599
       ? upstreamStatus
       : HTTP_STATUS.BAD_GATEWAY;

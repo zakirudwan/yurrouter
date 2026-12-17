@@ -140,6 +140,9 @@ export async function PATCH(request) {
     // boolean saja. Env tetap menang bila terpasang (featureFlags.js).
     if (Object.prototype.hasOwnProperty.call(body, "featureFlags")) {
       body.featureFlags = normalizeFeatureFlags(body.featureFlags);
+      // Flag terkunci env read-only: jangan simpan nilai settings-nya,
+      // supaya tidak "hidup lagi" diam-diam saat env dicabut.
+      for (const locked of Object.keys(flagEnvOverrides())) delete body.featureFlags[locked];
     }
     if (Object.prototype.hasOwnProperty.call(body, "alertScannerEnabled")) {
       body.alertScannerEnabled = body.alertScannerEnabled === true;

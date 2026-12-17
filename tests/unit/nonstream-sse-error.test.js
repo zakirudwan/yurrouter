@@ -126,6 +126,26 @@ describe("non-streaming SSE errors", () => {
     expect((await result.response.json()).choices[0].message.content).toBe("hello");
   });
 
+  it.each([
+    [{ error: { message: "warn" }, choices: [{ message: { role: "assistant", content: "hello" }, finish_reason: "stop" }] }, "choices"],
+    [{ error: { message: "warn" }, content: [{ type: "text", text: "hello" }] }, "content"],
+    [{ error: { message: "warn" }, output: [{ type: "message", content: [{ type: "output_text", text: "hello" }] }] }, "output"],
+    [{ error: { message: "warn" }, candidates: [{ content: { parts: [{ text: "hello" }] } }] }, "candidates"],
+    [{ error: { message: "warn" }, message: { role: "assistant", content: "hello" } }, "message"],
+  ])("keeps a JSON completion carrying a truthy error (%s)", async (body) => {
+    const ctx = context(JSON.stringify(body), FORMATS.OPENAI, "application/json");
+    const result = await handleNonStreamingResponse(ctx);
+    expect(result.success).toBe(true);
+    expect(result.response.status).toBe(200);
+  });
+
+  it.each([[429,429],["503",503],[399,502],[503.5,502]])(
+    "maps JSON body error code %s to HTTP %s", async (code, status) => {
+      const ctx = context(JSON.stringify({ error: { code, message: "quota" } }), FORMATS.OPENAI, "application/json");
+      const result = await handleNonStreamingResponse(ctx);
+      expectFailed(ctx, result, status);
+    });
+
   it("retains the existing error for an unparseable SSE body", async () => {
     const ctx = context("data: [DONE]\n\n");
     const result = await handleNonStreamingResponse(ctx);
