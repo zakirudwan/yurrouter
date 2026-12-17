@@ -1,4 +1,4 @@
-// Golden differential batch API #1+#2+#3+#4+#5 + mutasi combos/settings/node-pool/keys/providers/models-alias-disabled/usage-readonly/models-custom-availability: sidecar Rust hidup
+// Golden differential batch API #1+#2+#3+#4+#5 + mutasi combos/settings/node-pool/keys/providers/models-alias-disabled/usage-readonly/models-custom-availability/pricing-summary: sidecar Rust hidup
 // lawan referensi JS route (health/version/require-login/auth-status +
 // settings/combos/provider-nodes/proxy-pools berauth + guard +
 // providers dekripsi connCrypto + katalog registry catalog=1 +
@@ -13,7 +13,7 @@ import http from "node:http";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const bin = process.argv[2] || path.resolve(here, "../target/debug/yur-sidecar");
@@ -3469,6 +3469,274 @@ try {
     INSERT INTO kv VALUES ('yur', 'sessionVersion', '3');
     INSERT INTO kv VALUES ('yur', 'revokedSessions', '{"jti-revoked": 9999999999}')`);
 } finally { modelsReadDrop.child.kill(); }
+
+
+
+// ===== Batch API #10: models pricing-summary read-only =====
+// POST read-only flag API saja (bukan flag tulis): kv pricing
+// segar + tabel konstanta pricing.js. Referensi memakai
+// fungsi pricing.js ASLI yang diimpor hidup + route/repo
+// ditulis ulang dari source; semua kunci tabel diminta.
+const pricingRouteSrc = fs.readFileSync(
+  path.join(repoRoot, "src/app/api/models/pricing-summary/route.js"), "utf8");
+const pricingRepoSrc = fs.readFileSync(
+  path.join(repoRoot, "src/lib/db/repos/pricingRepo.js"), "utf8");
+check("pricing-summary konstanta source JS (route/repo)",
+  [pricingRouteSrc.includes("body.models.slice(0, 1000)"),
+   pricingRouteSrc.includes('id.endsWith(":free")'),
+   pricingRouteSrc.includes("isZeroPricing(resolved)"),
+   pricingRepoSrc.includes('makeKv("pricing")'),
+   pricingRepoSrc.includes("userPricing[provider]?.[model]")],
+  [true, true, true, true, true]);
+const pricingJs = await import(
+  pathToFileURL(path.join(repoRoot, "open-sse/providers/pricing.js")).href);
+function refResolvePricing(provider, model) {
+  const userPricing = {};
+  for (const r of db.prepare(
+    "SELECT key, value FROM kv WHERE scope = 'pricing'").all()) {
+    try { userPricing[r.key] = JSON.parse(r.value); }
+    catch { userPricing[r.key] = null; }
+  }
+  if (!model) return null;
+  if (provider && userPricing[provider]?.[model])
+    return userPricing[provider][model];
+  return pricingJs.getPricingForModel(provider, model);
+}
+function refPricingSummary(body) {
+  const isZeroPricing = (pricing) => {
+    if (!pricing || typeof pricing !== "object") return false;
+    return ["input", "output", "cached", "reasoning", "cache_creation"]
+      .map((key) => Number(pricing[key] || 0))
+      .every((value) => value === 0);
+  };
+  const providerId = typeof body.providerId === "string" ? body.providerId : "";
+  const providerAlias =
+    typeof body.providerAlias === "string" ? body.providerAlias : providerId;
+  const models = Array.isArray(body.models) ? body.models.slice(0, 1000) : [];
+  const pricing = {};
+  for (const rawId of models) {
+    const id = String(rawId || "");
+    if (!id) continue;
+    const resolved = refResolvePricing(providerId, id) ||
+      (providerAlias !== providerId
+        ? refResolvePricing(providerAlias, id) : null);
+    const free = isZeroPricing(resolved) || pricingJs.isFreeModel(id) ||
+      pricingJs.isFreeModel(`${providerAlias}/${id}`) ||
+      id.endsWith(":free");
+    pricing[id] = { pricing: resolved, isFree: free,
+      isPaid: !!resolved && !free && !isZeroPricing(resolved) };
+  }
+  return { pricing };
+}
+setSettings({ password: "$2a$hash" });
+db.exec(`INSERT INTO kv VALUES
+  ('pricing', 'prov-x',
+   '{"m-user":{"input":9,"output":9,"extra":{"2":2,"a":1}},"m-zero":{"input":0,"output":0},"m-falsy":null,"claude-sonnet-4-6":{"input":99}}'),
+  ('pricing', 'alias-x',
+   '{"m-alias":{"input":2,"output":4},"m-falsy":{"input":2}}'),
+  ('pricing', 'rusak-x', 'bukan-json')`);
+const pricingRead = await startSidecar({
+  YUR_API_RUST: "1", YUR_API_RUST_WRITE: "1", DATA_DIR: dataDir,
+  YUR_VERSION: "1.13.4", YUR_INTERNAL_INVALIDATE_TOKEN: INVALIDATE_TOKEN,
+});
+const PS = "/api/models/pricing-summary";
+try {
+  const hits10 = fallbackHits;
+  const notify10 = notifyTotals();
+  const post10 = (body, headers = auth, p = PS) =>
+    rawReqBody(pricingRead.port, p, headers, "POST", body);
+  check("pricing-summary kosong + models absen/bukan array",
+    [(await post10({})).json,
+     (await post10({ providerId: "prov-x", models: "m" })).json],
+    [{ pricing: {} }, { pricing: {} }]);
+  const allModelBody = { models: Object.keys(pricingJs.MODEL_PRICING) };
+  const allModelRes = await post10(allModelBody);
+  check("pricing-summary status+vary",
+    [allModelRes.status, allModelRes.headers.vary], [200, "Origin"]);
+  check("pricing-summary semua MODEL_PRICING persis JS asli",
+    allModelRes.json, refPricingSummary(allModelBody));
+  for (const provider of Object.keys(pricingJs.PROVIDER_PRICING)) {
+    const body = { providerId: provider,
+      models: Object.keys(pricingJs.PROVIDER_PRICING[provider]) };
+    check(`pricing-summary semua PROVIDER_PRICING ${provider} persis JS asli`,
+      (await post10(body)).json, refPricingSummary(body));
+  }
+  const patternBody = { providerId: "prov-x", models: [
+    "gpt-5-codex-xhigh", "x-codex-mini-y", "codex-1", "CLAUDE-OPUS-9-9",
+    "claude-\nopus", "gemini-9-flash-lite", "gemini-9-pro", "gpt-5.9-x",
+    "gpt-4o", "gpt-4o-mini-x", "o1-x", "o3-x", "qwen3-coder-x",
+    "qwen9-x", "kimi-k9-thinking", "deepseek-v9", "glm-9", "MiniMax-M9",
+    "grok-code-9", "vendor/claude-sonnet-4-6", "tidak-ada-xyz",
+  ] };
+  check("pricing-summary pola glob persis JS asli",
+    (await post10(patternBody)).json, refPricingSummary(patternBody));
+  const userBody = { providerId: "prov-x", providerAlias: "alias-x",
+    models: ["m-user", "m-zero", "m-falsy", "m-alias",
+      "claude-sonnet-4-6", "x:free", "CLINE-FREE/m"] };
+  check("pricing-summary user kv + alias + free persis referensi",
+    (await post10(userBody)).json, refPricingSummary(userBody));
+  const aliasFreeBody = { providerId: "prov-x",
+    providerAlias: "cline-free", models: ["m-user"] };
+  check("pricing-summary alias cline-free free persis referensi",
+    (await post10(aliasFreeBody)).json, refPricingSummary(aliasFreeBody));
+  const rusakBody = { providerId: "rusak-x",
+    models: ["claude-sonnet-4-6"] };
+  check("pricing-summary kv rusak lanjut konstanta persis referensi",
+    (await post10(rusakBody)).json, refPricingSummary(rusakBody));
+  const orderBody = { models: ["10", "2", "b", null, false, 0, "", "b"] };
+  check("pricing-summary urutan integer-like + duplikat + falsy",
+    (await post10(orderBody)).json, refPricingSummary(orderBody));
+  const sliceBody = { models: [
+    ...Array.from({ length: 1000 }, (_, i) => `m${i}`), 12345] };
+  const sliceRes = await post10(sliceBody);
+  check("pricing-summary slice 1000 persis referensi",
+    [sliceRes.json, Object.keys(sliceRes.json.pricing).length],
+    [refPricingSummary(sliceBody), 1000]);
+  check("pricing-summary body rusak/kosong/bukan objek persis JS",
+    [(await post10("bukan json")).json, (await post10("")).json,
+     (await post10("[1,2]")).json, (await post10('"teks"')).json],
+    [{ pricing: {} }, { pricing: {} }, { pricing: {} }, { pricing: {} }]);
+  const nullRes = await post10("null");
+  check("pricing-summary body null 500 persis JS",
+    [nullRes.status, nullRes.json],
+    [500, { error: "Failed to fetch pricing summary" }]);
+  check("pricing-summary query diabaikan + CLI token",
+    [(await post10(userBody, auth, `${PS}?x=1`)).json,
+     (await post10(userBody, { "x-9r-cli-token": CLI_TOKEN })).status],
+    [refPricingSummary(userBody), 200]);
+  check("pricing-summary jalur Rust tanpa fallback + nol notify",
+    [fallbackHits, notifyTotals()], [hits10, notify10]);
+  check("pricing-summary anon 401 + CSRF 403 duluan (anon juga)",
+    [(await post10(userBody, {})).status,
+     (await post10(userBody,
+       { ...auth, "sec-fetch-site": "cross-site" })).status,
+     (await post10(userBody, { "sec-fetch-site": "cross-site" })).status,
+     (await post10(userBody,
+       { ...auth, origin: "https://evil.example" })).status,
+     (await post10(userBody, { ...auth, origin: "bukan url" })).status],
+    [401, 403, 403, 403, 403]);
+  // Fallback bentuk body aneh: Node yang menjawab persis JS.
+  const bodyWeird10 = [
+    ["entri angka", { models: [123] }],
+    ["entri bool", { models: [true] }],
+    ["entri objek", { models: [{}] }],
+    ["entri array", { models: [["m"]] }],
+    ["id __proto__", { models: ["__proto__"] }],
+    ["base constructor", { models: ["x/constructor"] }],
+    ["provider constructor", { providerId: "constructor", models: ["m"] }],
+    ["id non-ASCII", { models: ["mé"] }],
+    ["surrogate body", '{"models":["\\ud800"]}'],
+    ["overflow body", '{"models":["m"],"x":1e999}'],
+  ];
+  for (const [label, body] of bodyWeird10) {
+    check(`pricing-summary fallback ${label}`,
+      (await post10(body)).json?.fallback, true);
+  }
+  // Fallback kv aneh satu per satu, lalu bersihkan.
+  const kvWeird10 = [
+    ["kunci __proto__", "__proto__", "{}", "prov-x"],
+    ["value string", "aneh-x", '"string"', "aneh-x"],
+    ["value array", "aneh-x", "[1,2]", "aneh-x"],
+    ["harga bukan objek", "aneh-x", '{"m":"mahal"}', "aneh-x"],
+    ["field string", "aneh-x", '{"m":{"input":"0"}}', "aneh-x"],
+    ["field true", "aneh-x", '{"m":{"input":true}}', "aneh-x"],
+    ["integer raksasa", "aneh-x", '{"m":{"input":9007199254740993}}', "aneh-x"],
+    ["minus nol", "aneh-x", '{"m":{"input":-0.0}}', "aneh-x"],
+    ["surrogate kv", "aneh-x", '{"m":{"input":1,"x":"\\ud800"}}', "aneh-x"],
+  ];
+  for (const [label, key, value, providerId] of kvWeird10) {
+    db.prepare("INSERT INTO kv VALUES ('pricing', ?, ?)").run(key, value);
+    check(`pricing-summary fallback kv ${label}`,
+      (await post10({ providerId, models: ["m"] })).json?.fallback, true);
+    db.prepare("DELETE FROM kv WHERE scope = 'pricing' AND key = ?")
+      .run(key);
+  }
+  db.exec(`INSERT INTO kv VALUES
+    ('pricing', 'aneh-x', CAST(x'00ff' AS BLOB))`);
+  check("pricing-summary fallback kv value blob",
+    (await post10({ providerId: "aneh-x", models: ["m"] })).json?.fallback,
+    true);
+  db.exec("DELETE FROM kv WHERE scope = 'pricing' AND key = 'aneh-x'");
+  // Method/path lain tetap Node walau flag tulis nyala.
+  const counts10 = kvCount("pricing");
+  const fallbackPaths10 = [
+    ["GET", PS, "GET", null],
+    ["PUT", PS, "PUT", userBody],
+    ["DELETE", PS, "DELETE", ""],
+    ["kapital", "/API/MODELS/PRICING-SUMMARY", "POST", userBody],
+    ["slash", `${PS}/`, "POST", userBody],
+    ["ter-encode", "/api/models/%70ricing-summary", "POST", userBody],
+  ];
+  for (const [label, p, method, body] of fallbackPaths10) {
+    const r = method === "GET"
+      ? await rawReq(pricingRead.port, p, auth)
+      : await rawReqBody(pricingRead.port, p, auth, method, body);
+    check(`pricing-summary fallback ${label}`, r.json?.fallback, true);
+  }
+  const hitsHead10 = fallbackHits;
+  await rawReq(pricingRead.port, PS, auth, "HEAD");
+  check("pricing-summary fallback HEAD (hit fallback)",
+    fallbackHits, hitsHead10 + 1);
+  check("pricing-summary DB utuh + nol notify",
+    [kvCount("pricing"), notifyTotals()], [counts10, notify10]);
+  // requireLogin=false lokal murni boleh, forwarding tidak.
+  setSettings({ requireLogin: false });
+  check("pricing-summary requireLogin=false lokal 200 + forwarding 401",
+    [(await post10(userBody,
+       { host: `127.0.0.1:${pricingRead.port}` })).status,
+     (await post10(userBody,
+       { host: `127.0.0.1:${pricingRead.port}`,
+         "x-forwarded-for": "1.2.3.4" })).status],
+    [200, 401]);
+  setSettings({ password: "$2a$hash" });
+} finally { pricingRead.child.kill(); }
+// Flag tulis mati: hasil sama persis (read-only bukan mutasi).
+const pricingNoWrite = await startSidecar({
+  YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+});
+try {
+  const body = { providerId: "prov-x", providerAlias: "alias-x",
+    models: ["m-user", "claude-sonnet-4-6"] };
+  check("pricing-summary flag tulis mati tetap Rust persis referensi",
+    (await rawReqBody(pricingNoWrite.port, PS, auth, "POST", body)).json,
+    refPricingSummary(body));
+} finally { pricingNoWrite.child.kill(); }
+const pricingPub = await startSidecar({
+  YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+  YUR_PUBLIC_MODE: "1",
+});
+try {
+  const body = { models: ["m"] };
+  check("pricing-summary mode publik 404 + CSRF duluan 403",
+    [(await rawReqBody(pricingPub.port, PS,
+       { "x-yur-public": "1", ...auth }, "POST", body)).status,
+     (await rawReqBody(pricingPub.port, PS,
+       { "x-yur-public": "1", "sec-fetch-site": "cross-site", ...auth },
+       "POST", body)).status],
+    [404, 403]);
+} finally { pricingPub.child.kill(); }
+const pricingOff = await startSidecar({
+  DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+});
+try {
+  check("pricing-summary flag mati fallback",
+    (await rawReqBody(pricingOff.port, PS, auth, "POST",
+      { models: ["m"] })).json?.fallback, true);
+} finally { pricingOff.child.kill(); }
+// Tabel kv hilang: fallback Node; dibuat ulang + sesi pulih.
+const pricingDrop = await startSidecar({
+  YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+});
+try {
+  db.exec("DROP TABLE kv");
+  check("pricing-summary tabel kv hilang fallback Node",
+    (await rawReqBody(pricingDrop.port, PS, auth, "POST",
+      { models: ["m"] })).json?.fallback, true);
+  db.exec(`CREATE TABLE kv (scope TEXT NOT NULL, key TEXT NOT NULL,
+    value TEXT NOT NULL, PRIMARY KEY (scope, key));
+    INSERT INTO kv VALUES ('yur', 'sessionVersion', '3');
+    INSERT INTO kv VALUES ('yur', 'revokedSessions', '{"jti-revoked": 9999999999}')`);
+} finally { pricingDrop.child.kill(); }
 
 
 // Flag tulis mati (YUR_API_RUST saja): mutasi fallback Node utuh.

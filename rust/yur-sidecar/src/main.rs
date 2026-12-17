@@ -20,6 +20,7 @@ mod keys_mut;
 mod models_mut;
 mod models_read;
 mod nodes_pools_mut;
+mod pricing;
 mod providers_mut;
 mod settings_mut;
 mod usage;
@@ -183,6 +184,9 @@ async fn main() {
         // read-only aman (GET saja; mutasi tetap Node).
         .route("/api/models/custom", any(api_route))
         .route("/api/models/availability", any(api_route))
+        // Batch API #10: models pricing-summary POST
+        // read-only aman (flag API saja, bukan flag tulis).
+        .route("/api/models/pricing-summary", any(api_route))
         // Tahap 6 langkah pertama: dashboard statis ter-embed.
         // /api/* tetap Node (belum di-port); sidecar tidak
         // menyajikan API apa pun dari sini.
@@ -277,6 +281,7 @@ const API_BATCH_PATHS: &[&str] = &[
     "/api/usage/providers",
     "/api/models/custom",
     "/api/models/availability",
+    "/api/models/pricing-summary",
 ];
 
 /// Path batch persis, atau varian kapital/trailing-slash yang di
@@ -2067,6 +2072,94 @@ async fn models_mutation(
     finish_mutation(state, peer, parts, bytes, outcome).await
 }
 
+/// Batch API #10: POST /api/models/pricing-summary
+/// read-only di belakang YUR_API_RUST=1 saja (bukan flag
+/// tulis, tanpa token invalidasi/notify/tulis DB).
+/// Urutan guard cermin dashboardGuard: CSRF -> mode publik
+/// -> auth -> hitung. Fallback sebelum jawab me-replay
+/// body ke Node apa adanya.
+async fn pricing_summary(state: AppState, peer: SocketAddr, req: Request) -> Response {
+    if !state.api_rust {
+        return proxy(State(state), ConnectInfo(peer), req).await;
+    }
+    let headers = req.headers().clone();
+    // Header guard/auth non-UTF8: JS membaca string latin1
+    // dan bisa menolak (Origin invalid dsb); jangan tebak.
+    if [
+        "sec-fetch-site",
+        "origin",
+        "host",
+        "cookie",
+        "x-9r-cli-token",
+    ]
+    .iter()
+    .any(|name| headers.get(*name).is_some_and(|v| v.to_str().is_err()))
+    {
+        return proxy(State(state), ConnectInfo(peer), req).await;
+    }
+    let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+    if let Some(msg) =
+        combos_mut::csrf_error(header("sec-fetch-site"), header("origin"), header("host"))
+    {
+        return batch2_deny(StatusCode::FORBIDDEN, msg);
+    }
+    if state.public_mode && header("x-yur-public") == Some("1") {
+        return batch2_deny(StatusCode::NOT_FOUND, "Not found");
+    }
+    let declared_len = header("content-length").and_then(|v| v.trim().parse::<u64>().ok());
+    if declared_len.is_some_and(|len| len > MUTATION_BODY_CAP as u64) {
+        return proxy(State(state), ConnectInfo(peer), req).await;
+    }
+    let local = is_local_request(peer, &headers);
+    let cookie = header("cookie").map(str::to_string);
+    let cli_token = header("x-9r-cli-token")
+        .filter(|v| !v.is_empty())
+        .map(str::to_string);
+    let (parts, body) = req.into_parts();
+    let bytes = match axum::body::to_bytes(body, MUTATION_BODY_CAP + 1).await {
+        Ok(bytes) if bytes.len() <= MUTATION_BODY_CAP => bytes,
+        _ => return batch2_deny(StatusCode::PAYLOAD_TOO_LARGE, "Payload too large"),
+    };
+    let db_path = state.db_path.clone();
+    let data_dir = state.data_dir.clone();
+    let headroom_url = state.headroom_url.clone();
+    let bytes_for_task = bytes.clone();
+    let outcome = tokio::task::spawn_blocking(move || -> MutOutcome {
+        let Ok(db) = yur_db::YurDb::open_readonly(&db_path) else {
+            return MutOutcome::Fallback;
+        };
+        let Ok(raw) = db.settings_raw() else {
+            return MutOutcome::Fallback;
+        };
+        if !raw.is_object() {
+            return MutOutcome::Fallback;
+        }
+        let merged = api::merge_settings(&raw, &headroom_url);
+        match guard_allows(
+            &db,
+            &merged,
+            cli_token.as_deref(),
+            cookie.as_deref(),
+            local,
+            data_dir.as_deref(),
+        ) {
+            Guard::Allow => {}
+            Guard::Deny => return MutOutcome::Deny(StatusCode::UNAUTHORIZED, "Unauthorized"),
+            Guard::Fallback => return MutOutcome::Fallback,
+        }
+        match db.kv_scope_rows(pricing::PRICING_SCOPE) {
+            Ok(rows) => match pricing::summary_response(&bytes_for_task, &rows) {
+                Some((status, body)) => MutOutcome::Done(status, body, None, false),
+                None => MutOutcome::Fallback,
+            },
+            Err(_) => MutOutcome::Fallback,
+        }
+    })
+    .await
+    .unwrap_or(MutOutcome::Fallback);
+    finish_mutation(state, peer, parts, bytes, outcome).await
+}
+
 /// /api/combos/:id — PUT/DELETE mutasi batch #1; GET by id dan
 /// subroute statis (presets/preview/health) tetap Node.
 async fn combo_id_route(
@@ -2144,6 +2237,14 @@ async fn api_route(
     }
     if path == "/api/models/disabled" && method == axum::http::Method::DELETE {
         return models_mutation(state, peer, req, ModelsKind::DisabledDelete).await;
+    }
+    if path == "/api/models/pricing-summary" {
+        // POST saja yang di-port; method lain (GET/HEAD/dst)
+        // tetap Node, jangan jatuh ke handler batch #1.
+        if method == axum::http::Method::POST {
+            return pricing_summary(state, peer, req).await;
+        }
+        return proxy(State(state), ConnectInfo(peer), req).await;
     }
     if !state.api_rust
         || !(method == axum::http::Method::GET

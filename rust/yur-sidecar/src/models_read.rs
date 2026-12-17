@@ -14,14 +14,14 @@ pub const CUSTOM_SCOPE: &str = "customModels";
 const MODEL_LOCK_PREFIX: &str = "modelLock_";
 /// Batas nesting JSON subset (serde berhenti di 128,
 /// JSON.parse JS jauh lebih dalam): lebih = fallback.
-const MAX_JSON_DEPTH: usize = 100;
+pub(crate) const MAX_JSON_DEPTH: usize = 100;
 /// 2^53-1: integer JSON di atas ini dibulatkan f64 JS.
 const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 
 /// Kedalaman nesting kurung di luar string (perkiraan
 /// aman: string tak tertutup membuat parse gagal di
 /// kedua sisi, dan parse gagal di sini = fallback).
-fn json_depth(s: &str) -> usize {
+pub(crate) fn json_depth(s: &str) -> usize {
     let (mut depth, mut max, mut in_str, mut escaped) = (0usize, 0usize, false, false);
     for c in s.chars() {
         if in_str {
@@ -50,7 +50,7 @@ fn json_depth(s: &str) -> usize {
 /// Angka JSON yang keluar persis sama sesudah
 /// JSON.parse+stringify JS: integer aman, float finite
 /// bukan -0 (JS mencetak -0 sebagai 0). Rekursif.
-fn numbers_js_safe(v: &Value, depth: usize) -> bool {
+pub(crate) fn numbers_js_safe(v: &Value, depth: usize) -> bool {
     if depth > MAX_JSON_DEPTH {
         return false;
     }
@@ -108,7 +108,7 @@ pub fn custom_response(rows: &[(String, String)]) -> Option<Value> {
 /// JSON.parse JS terima sebagai Infinity tapi serde
 /// tolak. Pindai konservatif: kemunculan di dalam
 /// string pun fallback (aman, hanya kehilangan subset).
-fn has_overflow_exponent(s: &str) -> bool {
+pub(crate) fn has_overflow_exponent(s: &str) -> bool {
     let b = s.as_bytes();
     let mut digit_run = 0usize;
     for (i, c) in b.iter().enumerate() {

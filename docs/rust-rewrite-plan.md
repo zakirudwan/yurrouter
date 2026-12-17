@@ -666,3 +666,49 @@ single binary final, tes HP, aktivasi produksi
 (pale-tide/hermes-orkut tidak disentuh), push/CI.
 Sisa 223 route asli belum tersentuh. Kuota 15+15
 tidak terpenuhi (satu agent).
+
+## Batch API #10 (models pricing-summary read-only), 18 Des 2026
+Spec docs/rust-models-pricing-summary-spec.md, di
+atas batch #9 models custom/availability
+(5b008283, golden 695/695; 223 route asli sisa).
+Satu route POST read-only paling aman kelompok
+pricing/models: POST /api/models/pricing-summary
+di sidecar belakang YUR_API_RUST=1 saja (bukan
+flag tulis, tanpa token invalidasi/notify/tulis
+DB), guard CSRF -> mode publik -> auth persis
+dashboardGuard, fallback replay body. Sengaja
+tetap Node: GET/PATCH/DELETE /api/pricing (cache
+in-memory 5 detik + pasangan mutasi), GET/PUT
+/api/models (cache 30 detik), catalog-sync/test
+(jaringan). Tabel konstanta pricing.js ter-embed
+codegen gen-pricing-tables.mjs (134 MODEL_PRICING
++ 112 provider-model + 53 PATTERN_PRICING);
+golden mengimpor fungsi pricing.js asli dan
+meminta semua kunci, jadi lupa codegen = merah.
+Resolusi: kv pricing user truthy -> PROVIDER_
+PRICING -> cline-free zero -> MODEL_PRICING
+base/model -> pola glob pertama (.* tidak
+menyeberang newline, ASCII case-insensitive);
+free = zero/cline-free alias/:free. Fallback:
+entri truthy bukan string, id/provider/base
+warisan Object.prototype atau non-ASCII, kv
+__proto__/value bukan objek/harga truthy bukan
+objek/field harga truthy bukan angka/angka tak
+aman/surrogate/overflow/BLOB, header guard/auth
+non-UTF8, body >1MiB deklarasi proxy (chunked
+413 deviasi sama mutasi). Body rusak = {} dan
+body null = 500 persis JS; GET/HEAD/method lain
+tetap Node (golden menangkap GET sempat jatuh ke
+handler batch #1, difix eksplisit). Golden lawan
+JS hidup 745/745 (695+50), sidecar unit 66/66,
+yur-db 26+4, fmt+clippy -D warnings bersih.
+Belum: GET/PATCH/DELETE /api/pricing, models
+catalog-sync/test + GET/PUT /api/models, usage
+lain 9 route, key-templates, PUT/DELETE
+keys/providers/nodes/pools, OAuth/auth mutasi,
+cli-tools/tunnel/headroom/pxpipe,
+executor/translator penuh, switch penulis DB,
+single binary final, tes HP, aktivasi produksi
+(pale-tide/hermes-orkut tidak disentuh), push/CI.
+Sisa 222 route asli belum tersentuh. Kuota 15+15
+tidak terpenuhi (satu agent).
