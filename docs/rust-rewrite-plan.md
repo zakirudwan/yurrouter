@@ -879,3 +879,46 @@ penulis DB, single binary final, tes HP, aktivasi
 produksi (pale-tide/hermes-orkut tidak disentuh),
 push/CI. Sisa 211 route-method asli belum tersentuh.
 Kuota 15+15 tidak terpenuhi (satu agent).
+
+## Batch API #15 (key-templates), 18 Des 2026
+Spec docs/rust-key-templates-spec.md, di atas batch
+#14 GET by id (2b2fa289, golden 959/959; 211
+route-method asli sisa). Seluruh keluarga
+key-templates (5 route-method): GET list + GET
+/:name read-only flag YUR_API_RUST, POST/PUT/DELETE
+flag tulis, TANPA token invalidasi/notify (route+
+repo JS tanpa audit/cache, konsumen baca DB segar,
+pola batch #7). Guard CSRF -> publik -> auth persis
+dashboardGuard deny-by-default, auth mendahului
+404/400, PUT 404 mendahului parse body.
+validateRoutingRules dicerminkan penuh (trim
+himpunan whitespace JS persis, dedup, maxPower
+range-sebelum-floor 10.9 ditolak, koersi Number
+non-angka fallback, field budget/kuota dibuang —
+budget-per-key tetap mati, tabel kuota/secret key
+tidak disentuh, cek in-use hanya apiKeys.keyTemplate).
+Bug JS dipertahankan lewat fallback, tidak
+dikodifikasi/diperbaiki: DELETE in-use 409 tidak
+pernah jalan (repo boolean vs route res.ok), jadi
+Rust hanya menghapus templat tak terpakai, in-use
+fallback Node yang menjalankan JS apa adanya.
+Nama ber-% fallback (double-decode decodeURIComponent
+atas param Next), rename tidak cascade ke key
+(yatim persis JS), PUT patch-kosong menulis ulang
+rules ternormalisasi, overflow body 1e999 fallback
+bukan 500, writer WAL IMMEDIATE kolom persis + nol
+trigger + indeks UNIQUE nama terverifikasi,
+duplikat/BLOB/huge/surrogate/overflow/deep/header
+ganda fallback, backslash/dot 404 sidecar existing.
+Golden lawan JS hidup 1000/1000 (959+41), sidecar
+unit 85/85, yur-db 35+5, fmt+clippy -D warnings
+bersih. Belum: PUT providers priority/name/apiKey/
+PSD/proxy + PUT keys access/grup/templat/aturan/
+kuota/reset, GET/PATCH/DELETE /api/pricing, models
+catalog-sync/test + GET/PUT /api/models, usage lain
+9 route, OAuth/auth mutasi, cli-tools/tunnel/
+headroom/pxpipe, executor/translator penuh, switch
+penulis DB, single binary final, tes HP, aktivasi
+produksi (pale-tide/hermes-orkut tidak disentuh),
+push/CI. Sisa 206 route-method asli belum tersentuh.
+Kuota 15+15 tidak terpenuhi (satu agent).

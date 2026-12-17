@@ -6,7 +6,7 @@
 //!   pengecualian: writer batch mutasi API Rust
 //!   (`combos_writer`, `settings_writer`,
 //!   `nodes_pools_writer`, `keys_writer`, `providers_writer`,
-//!   `models_kv_writer`;
+//!   `models_kv_writer`, `templates_writer`;
 //!   di belakang flag tulis terpisah
 //!   default mati) menulis tabelnya dalam transaksi WAL
 //!   IMMEDIATE.
@@ -39,6 +39,7 @@ pub mod models_kv_writer;
 pub mod nodes_pools_writer;
 pub mod providers_writer;
 pub mod settings_writer;
+pub mod templates_writer;
 
 use hmac::{Hmac, Mac};
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
@@ -914,6 +915,29 @@ impl YurDb {
         )
     }
 
+    /// Baris keyTemplates urut name ASC untuk GET
+    /// /api/key-templates (batch #15; rowToTemplate di
+    /// pemanggil). None = bentuk tak tercerminkan
+    /// (BLOB/integer raksasa/REAL non-finite) -> fallback.
+    pub fn list_key_template_rows(&self) -> Result<Option<Vec<serde_json::Value>>> {
+        self.rows_as_json_checked(
+            "SELECT id, name, rules, createdAt, updatedAt \
+             FROM keyTemplates ORDER BY name ASC",
+            &[],
+        )
+    }
+
+    /// Baris keyTemplates by name untuk GET
+    /// /api/key-templates/:name (batch #15). Duplikat
+    /// nama = Fallback (urutan db.get JS tak dispesifikasikan).
+    pub fn key_template_row_by_name(&self, name: &str) -> Result<ByIdRow> {
+        self.row_by_id_checked(
+            "SELECT id, name, rules, createdAt, updatedAt \
+             FROM keyTemplates WHERE name = ?1 LIMIT 2",
+            name,
+        )
+    }
+
     /// Hash password dashboard dari settings.data JSON (localDb
     /// getSettings().password), None bila belum diset.
     pub fn dashboard_password_hash(&self) -> Result<Option<String>> {
@@ -952,7 +976,7 @@ pub fn verify_dashboard_password(
 /// number, TEXT -> string, NULL -> null; BLOB tidak punya padanan
 /// JSON di route batch ini -> null, pemanggil yang butuh persis
 /// memeriksa tipe sebelum memakai).
-fn sql_value_to_json(v: rusqlite::types::Value) -> serde_json::Value {
+pub(crate) fn sql_value_to_json(v: rusqlite::types::Value) -> serde_json::Value {
     use rusqlite::types::Value as Sql;
     match v {
         Sql::Null | Sql::Blob(_) => serde_json::Value::Null,

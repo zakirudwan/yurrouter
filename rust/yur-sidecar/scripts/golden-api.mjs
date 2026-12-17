@@ -1,4 +1,4 @@
-// Golden differential batch API #1+#2+#3+#4+#5 + mutasi combos/settings/node-pool/keys/providers/models-alias-disabled/usage-readonly/models-custom-availability/pricing-summary/keys-put-delete/providers-put-delete/nodes-pools-put-delete/get-by-id: sidecar Rust hidup
+// Golden differential batch API #1+#2+#3+#4+#5 + mutasi combos/settings/node-pool/keys/providers/models-alias-disabled/usage-readonly/models-custom-availability/pricing-summary/keys-put-delete/providers-put-delete/nodes-pools-put-delete/get-by-id/key-templates: sidecar Rust hidup
 // lawan referensi JS route (health/version/require-login/auth-status +
 // settings/combos/provider-nodes/proxy-pools berauth + guard +
 // providers dekripsi connCrypto + katalog registry catalog=1 +
@@ -5529,6 +5529,393 @@ try {
     (await rawReq(wrong14.port, "/api/providers/g14-conn", auth)).status, 200);
 } finally { wrong14.child.kill(); }
 
+
+
+// ===== Batch API #15: key-templates =====
+// GET flag YUR_API_RUST, mutasi flag tulis, TANPA token
+// invalidasi/notify (route+repo JS tanpa audit/cache).
+// Referensi JS hidup: rowToTemplate + validateRoutingRules
+// ditulis ulang dari keyTemplatesRepo.js/native.js,
+// konstanta source diekstrak. Bug in-use DELETE JS
+// (repo boolean vs route res.ok) = fallback Node.
+const tplRouteSrc = fs.readFileSync(
+  path.join(repoRoot, "src/app/api/key-templates/route.js"), "utf8");
+const tplNameRouteSrc = fs.readFileSync(
+  path.join(repoRoot, "src/app/api/key-templates/[name]/route.js"), "utf8");
+const tplRepoSrc = fs.readFileSync(
+  path.join(repoRoot, "src/lib/db/repos/keyTemplatesRepo.js"), "utf8");
+const nativeSrc15 = fs.readFileSync(
+  path.join(repoRoot, "src/lib/yur/native.js"), "utf8");
+check("key-templates konstanta source JS (envelope/error/bug in-use)",
+  [tplRouteSrc.includes("NextResponse.json({ templates })"),
+   tplRouteSrc.includes("status: 201"),
+   tplRouteSrc.includes('"nama templat sudah dipakai"'),
+   tplNameRouteSrc.includes("decodeURIComponent(name)"),
+   tplNameRouteSrc.includes('"Templat tidak ditemukan"'),
+   tplNameRouteSrc.includes('res.reason === "in_use"'),
+   tplRepoSrc.includes("ORDER BY name ASC"),
+   tplRepoSrc.includes("return (res?.changes ?? 0) > 0"),
+   nativeSrc15.includes('"aturan routing harus berupa objek"'),
+   nativeSrc15.includes('"maxPower harus 1-10"')],
+  Array(10).fill(true));
+db.exec(`CREATE TABLE keyTemplates (id TEXT PRIMARY KEY,
+  name TEXT UNIQUE NOT NULL, rules TEXT,
+  createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL);
+CREATE INDEX idx_kt_name ON keyTemplates(name);`);
+const T15 = "2026-12-18T03:00:00.000Z";
+const insTpl = db.prepare(
+  "INSERT INTO keyTemplates VALUES (?, ?, ?, ?, ?)");
+const seedTpl = (id, name, rules) => insTpl.run(id, name, rules, T15, T15);
+seedTpl("tpl-alpha", "alpha",
+  '{"allowCombos":["c1"],"maxPower":5,"defaultTier":"light"}');
+seedTpl("tpl-beta", "beta", "rusak");
+seedTpl("tpl-scalar", "skalar", "5");
+seedTpl("tpl-array", "larik", '["x"]');
+seedTpl("tpl-falsy", "falsy", "0");
+seedTpl("tpl-null", "nul", null);
+seedTpl("tpl-norm", "norm", '{"b":1,"2":2}');
+seedTpl("tpl-spasi", "nama spasi", "{}");
+seedTpl("tpl-plus", "nama+plus", "{}");
+seedTpl("tpl-unicode", "nama-🔑", "{}");
+seedTpl("tpl-persen", "100%", "{}");
+const tplRow = (name) =>
+  db.prepare("SELECT * FROM keyTemplates WHERE name = ?").get(name);
+function refTemplate(row) {
+  if (!row) return null;
+  const parseJson = (str, fb) => {
+    if (str == null) return fb;
+    if (typeof str !== "string") return str;
+    try { return JSON.parse(str); } catch { return fb; }
+  };
+  return { id: row.id, name: row.name,
+    rules: parseJson(row.rules, {}) || {},
+    createdAt: row.createdAt, updatedAt: row.updatedAt };
+}
+const refTemplates = () => ({
+  templates: db.prepare(
+    "SELECT * FROM keyTemplates ORDER BY name ASC").all().map(refTemplate),
+});
+setSettings({ password: "$2a$hash" });
+const tpl15 = await startSidecar({
+  YUR_API_RUST: "1", YUR_API_RUST_WRITE: "1", DATA_DIR: dataDir,
+  YUR_VERSION: "1.13.4",
+});
+try {
+  const hits15 = fallbackHits;
+  const notify15 = notifyTotals();
+  const list15 = await rawReq(tpl15.port, "/api/key-templates?x=1", auth);
+  check("key-templates GET list status+vary+persis ref urut nama",
+    [list15.status, list15.headers.vary, list15.json],
+    [200, "Origin", refTemplates()]);
+  check("key-templates GET by name persis ref + 404 spesifik",
+    [(await rawReq(tpl15.port, "/api/key-templates/alpha", auth)).json,
+     await rawReq(tpl15.port, "/api/key-templates/tidak-ada", auth)
+       .then((r) => [r.status, r.json])],
+    [{ template: refTemplate(tplRow("alpha")) },
+     [404, { error: "Templat tidak ditemukan" }]]);
+  check("key-templates anon 401 list/by-name/POST mendahului 404/400",
+    [(await rawReq(tpl15.port, "/api/key-templates")).status,
+     (await rawReq(tpl15.port, "/api/key-templates/tidak-ada")).status,
+     (await rawReqBody(tpl15.port, "/api/key-templates", {}, "POST",
+       { name: "" })).status],
+    [401, 401, 401]);
+  check("key-templates CLI token + nama spasi/plus/unicode",
+    [(await rawReq(tpl15.port, "/api/key-templates",
+       { "x-9r-cli-token": CLI_TOKEN })).status,
+     (await rawReq(tpl15.port, "/api/key-templates/nama%20spasi", auth))
+       .json.template?.name,
+     (await rawReq(tpl15.port, "/api/key-templates/nama+plus", auth))
+       .json.template?.name,
+     (await rawReq(tpl15.port,
+       `/api/key-templates/${encodeURIComponent("nama-🔑")}`, auth))
+       .json.template?.name],
+    [200, "nama spasi", "nama+plus", "nama-🔑"]);
+  // POST sukses: trim, dedup, floor, urutan kunci,
+  // field budget dibuang persis validateRoutingRules.
+  const post15 = await rawReqBody(tpl15.port, "/api/key-templates", auth,
+    "POST", { name: "  gamma  ", rules: {
+      chaosMode: "slow", allowCombos: [" b ", "a", "b"],
+      maxPower: 7.9, allowTiers: ["light", "light"],
+      quotaTokenDaily: 1000, budgetUsd: 5 } });
+  check("key-templates POST 201 trim+dedup+floor+budget dibuang",
+    [post15.status, Object.keys(post15.json.template),
+     post15.json.template.name, post15.json.template.rules,
+     tplRow("gamma").rules,
+     post15.json.template.createdAt === post15.json.template.updatedAt,
+     /^[0-9a-f-]{36}$/.test(post15.json.template.id)],
+    [201, ["id", "name", "rules", "createdAt", "updatedAt"], "gamma",
+     { allowCombos: ["b", "a"], allowTiers: ["light"], maxPower: 7,
+       chaosMode: "slow" },
+     '{"allowCombos":["b","a"],"allowTiers":["light"],"maxPower":7,"chaosMode":"slow"}',
+     true, true]);
+  const postKosong15 = await rawReqBody(tpl15.port, "/api/key-templates",
+    auth, "POST", { name: "delta" });
+  const postNull15 = await rawReqBody(tpl15.port, "/api/key-templates",
+    auth, "POST", { name: "epsilon", rules: null });
+  check("key-templates POST rules absen/null jadi {}",
+    [[postKosong15.status, postKosong15.json.template.rules],
+     [postNull15.status, tplRow("epsilon").rules]],
+    [[201, {}], [201, "{}"]]);
+  check("key-templates POST duplikat 409",
+    await rawReqBody(tpl15.port, "/api/key-templates", auth, "POST",
+      { name: " alpha " }).then((r) => [r.status, r.json]),
+    [409, { error: "nama templat sudah dipakai" }]);
+  for (const [label, body, msg] of [
+    ["nama kosong", { name: "  " }, "name wajib diisi"],
+    ["nama angka", { name: 7 }, "name wajib diisi"],
+    ["rules string", { name: "x1", rules: "a" },
+      "aturan routing harus berupa objek"],
+    ["allowCombos string", { name: "x2", rules: { allowCombos: "a" } },
+      "allowCombos harus berupa daftar string"],
+    ["allowModels entri kosong",
+      { name: "x3", rules: { allowModels: [" "] } },
+      "allowModels harus berupa daftar string"],
+    ["allowTiers ultra", { name: "x4", rules: { allowTiers: ["ultra"] } },
+      "allowTiers hanya boleh berisi light/medium/heavy"],
+    ["maxPower 10.9", { name: "x5", rules: { maxPower: 10.9 } },
+      "maxPower harus 1-10"],
+    ["defaultTier ultra", { name: "x6", rules: { defaultTier: "ultra" } },
+      "defaultTier harus light/medium/heavy"],
+    ["contextCompression zip",
+      { name: "x7", rules: { contextCompression: "zip" } },
+      "contextCompression harus off/lite/dedup/trim"],
+    ["chaosMode boom", { name: "x8", rules: { chaosMode: "boom" } },
+      "chaosMode harus off/timeout/error-500/slow/garbage"],
+  ]) {
+    const r = await rawReqBody(tpl15.port, "/api/key-templates",
+      auth, "POST", body);
+    check(`key-templates POST 400 ${label}`, [r.status, r.json],
+      [400, { error: msg }]);
+  }
+  check("key-templates POST body rusak/null 500 + array 400",
+    [await rawReqBody(tpl15.port, "/api/key-templates", auth, "POST",
+       "{rusak").then((r) => [r.status, r.json]),
+     await rawReqBody(tpl15.port, "/api/key-templates", auth, "POST",
+       "null").then((r) => [r.status, r.json]),
+     await rawReqBody(tpl15.port, "/api/key-templates", auth, "POST",
+       "[1]").then((r) => [r.status, r.json])],
+    [[500, { error: "Failed to create key template" }],
+     [500, { error: "Failed to create key template" }],
+     [400, { error: "name wajib diisi" }]]);
+  // Fallback POST: kunci asing + koersi maxPower string.
+  const fbPost15 = fallbackHits;
+  check("key-templates POST kunci asing/maxPower string/overflow fallback",
+    [(await rawReqBody(tpl15.port, "/api/key-templates", auth, "POST",
+       { name: "asing", ekstra: 1 })).json.fallback,
+     (await rawReqBody(tpl15.port, "/api/key-templates", auth, "POST",
+       { name: "koersi", rules: { maxPower: "5" } })).json.fallback,
+     (await rawReqBody(tpl15.port, "/api/key-templates", auth, "POST",
+       '{"name":"overflow","rules":{"maxPower":1e999}}')).json.fallback,
+     tplRow("asing"), tplRow("koersi"), tplRow("overflow"), fallbackHits],
+    [true, true, true, undefined, undefined, undefined, fbPost15 + 3]);
+  // PUT rename + rules; key penunjuk nama lama yatim.
+  db.prepare(`INSERT INTO apiKeys (id, key, createdAt, keyTemplate)
+    VALUES ('k-tpl15', 'hash:tpl15', ?, 'delta')`).run(T15);
+  const put15 = await rawReqBody(tpl15.port, "/api/key-templates/delta",
+    auth, "PUT", { name: " delta-baru ",
+      rules: { allowModels: ["p/m"], maxPower: 3 } });
+  check("key-templates PUT rename+rules + key yatim persis JS",
+    [put15.status, put15.json.template.name, put15.json.template.rules,
+     tplRow("delta"), tplRow("delta-baru").rules,
+     db.prepare("SELECT keyTemplate FROM apiKeys WHERE id='k-tpl15'")
+       .get().keyTemplate],
+    [200, "delta-baru", { allowModels: ["p/m"], maxPower: 3 },
+     undefined, '{"allowModels":["p/m"],"maxPower":3}', "delta"]);
+  // Patch kosong: rules ternormalisasi + updatedAt baru.
+  const putKosong15 = await rawReqBody(tpl15.port,
+    "/api/key-templates/norm", auth, "PUT", {});
+  check("key-templates PUT patch kosong normalisasi rules",
+    [putKosong15.status, tplRow("norm").rules,
+     putKosong15.json.template.rules,
+     putKosong15.json.template.updatedAt !== T15,
+     putKosong15.json.template.createdAt],
+    [200, '{"2":2,"b":1}', { 2: 2, b: 1 }, true, T15]);
+  const putNull15 = await rawReqBody(tpl15.port,
+    "/api/key-templates/epsilon", auth, "PUT", { rules: null });
+  check("key-templates PUT rules null jadi {}",
+    [putNull15.status, tplRow("epsilon").rules], [200, "{}"]);
+  check("key-templates PUT 404 mendahului body rusak + nama kosong 400",
+    [await rawReqBody(tpl15.port, "/api/key-templates/tidak-ada",
+       auth, "PUT", "{rusak").then((r) => [r.status, r.json]),
+     await rawReqBody(tpl15.port, "/api/key-templates/alpha",
+       auth, "PUT", { name: " " }).then((r) => [r.status, r.json]),
+     await rawReqBody(tpl15.port, "/api/key-templates/alpha",
+       auth, "PUT", "null").then((r) => [r.status, r.json])],
+    [[404, { error: "Templat tidak ditemukan" }],
+     [400, { error: "name wajib diisi" }],
+     [500, { error: "Failed to update key template" }]]);
+  check("key-templates PUT rename duplikat 409 + sendiri 200",
+    [await rawReqBody(tpl15.port, "/api/key-templates/alpha",
+       auth, "PUT", { name: "beta" }).then((r) => [r.status, r.json]),
+     (await rawReqBody(tpl15.port, "/api/key-templates/alpha",
+       auth, "PUT", { name: "alpha" })).status,
+     tplRow("alpha").name],
+    [[409, { error: "nama templat sudah dipakai" }], 200, "alpha"]);
+  const fbPut15 = fallbackHits;
+  check("key-templates PUT kunci asing fallback tanpa tulis",
+    [(await rawReqBody(tpl15.port, "/api/key-templates/alpha",
+       auth, "PUT", { name: "alpha2", ekstra: 1 })).json.fallback,
+     tplRow("alpha2"), fallbackHits],
+    [true, undefined, fbPut15 + 1]);
+  // DELETE: sukses, 404, body diabaikan, in-use fallback.
+  const del15 = await rawReqBody(tpl15.port, "/api/key-templates/gamma",
+    auth, "DELETE", "body-diabaikan");
+  check("key-templates DELETE sukses + 404",
+    [[del15.status, del15.json, tplRow("gamma")],
+     await rawReqBody(tpl15.port, "/api/key-templates/tidak-ada",
+       auth, "DELETE", "").then((r) => [r.status, r.json])],
+    [[200, { message: "Templat dihapus" }, undefined],
+     [404, { error: "Templat tidak ditemukan" }]]);
+  db.prepare("UPDATE apiKeys SET keyTemplate = 'beta' WHERE id='k-tpl15'")
+    .run();
+  const fbDel15 = fallbackHits;
+  const delInUse15 = await rawReqBody(tpl15.port,
+    "/api/key-templates/beta", auth, "DELETE", "");
+  check("key-templates DELETE in-use fallback bug JS via Node",
+    [delInUse15.json.fallback, !!tplRow("beta"), fallbackHits],
+    [true, true, fbDel15 + 1]);
+  db.prepare("UPDATE apiKeys SET keyTemplate = NULL WHERE id='k-tpl15'")
+    .run();
+  // CSRF mendahului auth/publik persis dashboardGuard.
+  check("key-templates CSRF cross-site + origin beda 403",
+    [(await rawReqBody(tpl15.port, "/api/key-templates",
+       { "sec-fetch-site": "cross-site" }, "POST",
+       { name: "csrf" })).status,
+     await rawReqBody(tpl15.port, "/api/key-templates",
+       { ...auth, origin: "http://evil.example", host: "127.0.0.1" },
+       "POST", { name: "csrf2" }).then((r) => [r.status, r.json]),
+     tplRow("csrf"), tplRow("csrf2")],
+    [403, [403, { error: "CSRF: Origin tidak sama" }],
+     undefined, undefined]);
+  // Fallback method/varian/nama/header.
+  const fb15 = [];
+  const expectFb15 = async (p, headers = auth, method = "GET", body) => {
+    const r = body === undefined
+      ? await rawReq(tpl15.port, p, headers, method)
+      : await rawReqBody(tpl15.port, p, headers, method, body);
+    fb15.push(r.json?.fallback === true);
+  };
+  await expectFb15("/api/key-templates", auth, "PATCH", {});
+  const hitsHead15 = fallbackHits;
+  await rawReq(tpl15.port, "/api/key-templates/alpha", auth, "HEAD");
+  fb15.push(fallbackHits === hitsHead15 + 1);
+  await expectFb15("/api/key-templates/alpha", auth, "OPTIONS");
+  await expectFb15("/API/KEY-TEMPLATES");
+  await expectFb15("/api/key-templates/");
+  await expectFb15("/api/key-templates/alpha/");
+  await expectFb15("/api/key-templates/alpha/extra");
+  await expectFb15("/api/key-templates/100%25");
+  await expectFb15("/api/key-templates/a%2Fb");
+  await expectFb15("/api/key-templates/a%00b");
+  await expectFb15("/api/key-templates/%FF");
+  await expectFb15("/api/key-templates",
+    { ...auth, "x-9r-cli-token": [CLI_TOKEN, CLI_TOKEN] });
+  await expectFb15("/api/key-templates/alpha", { ...auth, "x-aneh": "\xe9" });
+  check("key-templates fallback method/varian/nama/header",
+    fb15, Array(13).fill(true));
+  const hitsTrav15 = fallbackHits;
+  const trav15 = await Promise.all([
+    rawReq(tpl15.port, "/api/key-templates/a%5Cb", auth),
+    rawReq(tpl15.port, "/api/key-templates/..", auth)]);
+  check("key-templates traversal backslash/dot 404 tanpa fallback",
+    [trav15.map((r) => r.status), fallbackHits],
+    [[404, 404], hitsTrav15]);
+  // Bentuk rules aneh: by-name + list fallback.
+  const deep15 = '{"a":'.repeat(101) + "1" + "}".repeat(101);
+  seedTpl("tpl-surrogate", "surrogate", '{"x":"\\ud800"}');
+  seedTpl("tpl-overflow", "overflow", '{"x":1e999}');
+  seedTpl("tpl-deep", "deep", deep15);
+  seedTpl("tpl-huge", "huge", '{"x":9007199254740993}');
+  seedTpl("tpl-blob", "blob", "{}");
+  db.prepare("UPDATE keyTemplates SET rules = ? WHERE name='blob'")
+    .run(new Uint8Array([0, 255]));
+  const fbBad15 = [];
+  for (const n of ["surrogate", "overflow", "deep", "huge", "blob"]) {
+    fbBad15.push(
+      (await rawReq(tpl15.port, `/api/key-templates/${n}`, auth))
+        .json.fallback === true);
+  }
+  fbBad15.push(
+    (await rawReq(tpl15.port, "/api/key-templates", auth))
+      .json.fallback === true);
+  check("key-templates rules surrogate/overflow/deep/huge/blob fallback",
+    fbBad15, Array(6).fill(true));
+  db.exec(`DELETE FROM keyTemplates WHERE name IN
+    ('surrogate','overflow','deep','huge','blob')`);
+  check("key-templates sesudah baris aneh dibersihkan Rust lagi",
+    (await rawReq(tpl15.port, "/api/key-templates", auth)).status, 200);
+  // requireLogin=false lokal murni.
+  setSettings({ requireLogin: false });
+  check("key-templates requireLogin=false lokal anon GET 200",
+    (await rawReq(tpl15.port, "/api/key-templates/alpha")).status, 200);
+  setSettings({ password: "$2a$hash" });
+  // Duplikat nama (tanpa UNIQUE) + tabel hilang fallback.
+  db.exec(`ALTER TABLE keyTemplates RENAME TO keyTemplatesBak15;
+    CREATE TABLE keyTemplates (id TEXT, name TEXT, rules TEXT,
+      createdAt TEXT, updatedAt TEXT);
+    INSERT INTO keyTemplates VALUES ('d1','dup','{}','t','t'),
+      ('d2','dup','{}','t','t');`);
+  check("key-templates duplikat nama GET/POST fallback",
+    [(await rawReq(tpl15.port, "/api/key-templates/dup", auth))
+       .json.fallback,
+     (await rawReqBody(tpl15.port, "/api/key-templates", auth, "POST",
+       { name: "baru15" })).json.fallback],
+    [true, true]);
+  db.exec(`DROP TABLE keyTemplates;
+    ALTER TABLE keyTemplatesBak15 RENAME TO keyTemplates;
+    ALTER TABLE keyTemplates RENAME TO keyTemplatesBak15;`);
+  check("key-templates tabel hilang fallback",
+    (await rawReq(tpl15.port, "/api/key-templates", auth)).json.fallback,
+    true);
+  db.exec("ALTER TABLE keyTemplatesBak15 RENAME TO keyTemplates;");
+  check("key-templates nol notify sepanjang batch + fallback terhitung",
+    [notifyTotals(), fallbackHits > hits15], [notify15, true]);
+} finally { tpl15.child.kill(); }
+// Mode publik: 404 tanpa fallback; tanpa tanda auth normal.
+const pub15 = await startSidecar({
+  YUR_API_RUST: "1", YUR_API_RUST_WRITE: "1", YUR_PUBLIC_MODE: "1",
+  DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+});
+try {
+  const pubHits15 = fallbackHits;
+  check("key-templates mode publik 404 GET/POST tanpa fallback",
+    [(await rawReq(pub15.port, "/api/key-templates",
+       { ...auth, "x-yur-public": "1" })).status,
+     (await rawReqBody(pub15.port, "/api/key-templates",
+       { ...auth, "x-yur-public": "1" }, "POST",
+       { name: "publik" })).status,
+     tplRow("publik"), fallbackHits],
+    [404, 404, undefined, pubHits15]);
+  check("key-templates mode publik tanpa tanda tetap Rust",
+    (await rawReq(pub15.port, "/api/key-templates/alpha", auth)).status,
+    200);
+} finally { pub15.child.kill(); }
+// Flag tulis mati: GET Rust, mutasi fallback.
+const read15 = await startSidecar({
+  YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+});
+try {
+  check("key-templates flag tulis mati GET Rust mutasi fallback",
+    [(await rawReq(read15.port, "/api/key-templates", auth)).status,
+     (await rawReqBody(read15.port, "/api/key-templates", auth, "POST",
+       { name: "tulis-mati" })).json.fallback,
+     (await rawReqBody(read15.port, "/api/key-templates/alpha",
+       auth, "DELETE", "")).json.fallback,
+     tplRow("tulis-mati"), !!tplRow("alpha")],
+    [200, true, true, undefined, true]);
+} finally { read15.child.kill(); }
+// Flag API mati: semua fallback.
+const off15 = await startSidecar({ DATA_DIR: dataDir, YUR_VERSION: "1.13.4" });
+try {
+  check("key-templates flag API mati fallback semua",
+    [(await rawReq(off15.port, "/api/key-templates", auth)).json.fallback,
+     (await rawReq(off15.port, "/api/key-templates/alpha", auth))
+       .json.fallback,
+     (await rawReqBody(off15.port, "/api/key-templates", auth, "POST",
+       { name: "api-mati" })).json.fallback,
+     tplRow("api-mati")],
+    [true, true, true, undefined]);
+} finally { off15.child.kill(); }
 
 mock.close();
 db.close();

@@ -23,6 +23,7 @@ mod nodes_pools_mut;
 mod pricing;
 mod providers_mut;
 mod settings_mut;
+mod templates_mut;
 mod usage;
 
 use axum::{
@@ -201,6 +202,10 @@ async fn main() {
         // Batch API #10: models pricing-summary POST
         // read-only aman (flag API saja, bukan flag tulis).
         .route("/api/models/pricing-summary", any(api_route))
+        // Batch API #15: key-templates (GET flag API,
+        // mutasi flag tulis, tanpa invalidasi).
+        .route("/api/key-templates", any(api_route))
+        .route("/api/key-templates/{name}", any(template_name_route))
         // Tahap 6 langkah pertama: dashboard statis ter-embed.
         // /api/* tetap Node (belum di-port); sidecar tidak
         // menyajikan API apa pun dari sini.
@@ -296,6 +301,7 @@ const API_BATCH_PATHS: &[&str] = &[
     "/api/models/custom",
     "/api/models/availability",
     "/api/models/pricing-summary",
+    "/api/key-templates",
 ];
 
 /// Path batch persis, atau varian kapital/trailing-slash yang di
@@ -310,11 +316,13 @@ fn is_api_batch_path(decoded: &str) -> bool {
         || is_provider_id_path(&lower)
         || is_node_id_path(&lower)
         || is_pool_id_path(&lower)
+        || is_template_name_path(&lower)
         || is_combo_id_path(trimmed)
         || is_key_id_path(trimmed)
         || is_provider_id_path(trimmed)
         || is_node_id_path(trimmed)
         || is_pool_id_path(trimmed)
+        || is_template_name_path(trimmed)
         // Subpath di bawah route :id (segmen tambahan):
         // Next yang memutuskan 404/handler, bukan sidecar.
         || lower.starts_with("/api/combos/")
@@ -322,6 +330,7 @@ fn is_api_batch_path(decoded: &str) -> bool {
         || lower.starts_with("/api/providers/")
         || lower.starts_with("/api/provider-nodes/")
         || lower.starts_with("/api/proxy-pools/")
+        || lower.starts_with("/api/key-templates/")
 }
 
 /// /api/keys/<satu segmen> (PUT/DELETE batch #11 +
@@ -353,6 +362,13 @@ fn is_node_id_path(lower: &str) -> bool {
 fn is_pool_id_path(lower: &str) -> bool {
     lower
         .strip_prefix("/api/proxy-pools/")
+        .is_some_and(|seg| !seg.is_empty() && !seg.contains('/') && seg != "." && seg != "..")
+}
+
+/// /api/key-templates/<satu segmen> (batch #15).
+fn is_template_name_path(lower: &str) -> bool {
+    lower
+        .strip_prefix("/api/key-templates/")
         .is_some_and(|seg| !seg.is_empty() && !seg.contains('/') && seg != "." && seg != "..")
 }
 
@@ -715,6 +731,7 @@ const API_BATCH2_PATHS: &[&str] = &[
     "/api/usage/providers",
     "/api/models/custom",
     "/api/models/availability",
+    "/api/key-templates",
 ];
 
 /// isLoopbackHostname dashboardGuard (Host/Origin/socket).
@@ -1091,6 +1108,13 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
                     _ => Batch2::Fallback,
                 }
             }
+            "/api/key-templates" => match db.list_key_template_rows() {
+                Ok(Some(rows)) => match templates_mut::templates_response(&rows) {
+                    Some(v) => Batch2::Allow(v, false),
+                    None => Batch2::Fallback,
+                },
+                _ => Batch2::Fallback,
+            },
             _ => Batch2::Fallback,
         }
     })
@@ -2819,6 +2843,8 @@ enum ByIdKind {
     Key(String),
     Provider(String),
     Pool(String),
+    /// Batch #15: GET /api/key-templates/:name.
+    Template(String),
 }
 
 /// Id satu segmen yang dicerminkan Rust: kosong, slash/
@@ -2919,6 +2945,16 @@ async fn by_id_read(state: AppState, peer: SocketAddr, req: Request, kind: ByIdK
                 },
                 Ok(ByIdRow::NotFound) => {
                     Batch2::Deny(StatusCode::NOT_FOUND, "Proxy pool not found")
+                }
+                _ => Batch2::Fallback,
+            },
+            ByIdKind::Template(name) => match db.key_template_row_by_name(name) {
+                Ok(ByIdRow::Found(row)) => match templates_mut::template_response(&row) {
+                    Some(v) => Batch2::Allow(v, false),
+                    None => Batch2::Fallback,
+                },
+                Ok(ByIdRow::NotFound) => {
+                    Batch2::Deny(StatusCode::NOT_FOUND, "Templat tidak ditemukan")
                 }
                 _ => Batch2::Fallback,
             },
@@ -3057,6 +3093,232 @@ async fn pool_id_route(
     }
 }
 
+/// Batch API Rust #15: mutasi key-templates di belakang
+/// YUR_API_RUST_WRITE=1 (docs/rust-key-templates-spec.md).
+/// Urutan guard sama persis batch sebelumnya (CSRF ->
+/// mode publik -> auth), TANPA syarat token invalidasi /
+/// upstream loopback: route+repo JS tanpa audit/cache,
+/// konsumen membaca DB segar, jadi tidak ada notify.
+/// Budget-per-key tidak disentuh.
+#[derive(Clone)]
+enum TemplateKind {
+    Create,
+    Put(String),
+    Delete(String),
+}
+
+type TemplateDecideFn = Box<
+    dyn FnOnce(
+            &yur_db::templates_writer::TemplateState,
+        ) -> yur_db::templates_writer::TemplateDecision
+        + Send,
+>;
+
+impl TemplateKind {
+    fn fail_message(&self) -> &'static str {
+        match self {
+            TemplateKind::Create => "Failed to create key template",
+            TemplateKind::Put(_) => "Failed to update key template",
+            TemplateKind::Delete(_) => "Failed to delete key template",
+        }
+    }
+}
+
+async fn templates_mutation(
+    state: AppState,
+    peer: SocketAddr,
+    req: Request,
+    kind: TemplateKind,
+) -> Response {
+    if !state.api_rust || !state.api_rust_write {
+        return proxy(State(state), ConnectInfo(peer), req).await;
+    }
+    let headers = req.headers().clone();
+    // Header ganda guard/auth atau nilai non-UTF8:
+    // semantik gabung/latin1 Node tidak dicerminkan.
+    let headers_ok = headers.values().all(|v| v.to_str().is_ok())
+        && [
+            "sec-fetch-site",
+            "origin",
+            "host",
+            "cookie",
+            "x-9r-cli-token",
+            "x-yur-public",
+        ]
+        .iter()
+        .all(|name| headers.get_all(*name).iter().count() <= 1);
+    if !headers_ok {
+        return proxy(State(state), ConnectInfo(peer), req).await;
+    }
+    let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+    if let Some(msg) =
+        combos_mut::csrf_error(header("sec-fetch-site"), header("origin"), header("host"))
+    {
+        return batch2_deny(StatusCode::FORBIDDEN, msg);
+    }
+    if state.public_mode && header("x-yur-public") == Some("1") {
+        return batch2_deny(StatusCode::NOT_FOUND, "Not found");
+    }
+    let declared_len = header("content-length").and_then(|v| v.trim().parse::<u64>().ok());
+    if declared_len.is_some_and(|len| len > MUTATION_BODY_CAP as u64) {
+        return proxy(State(state), ConnectInfo(peer), req).await;
+    }
+    let local = is_local_request(peer, &headers);
+    let cookie = header("cookie").map(str::to_string);
+    let cli_token = header("x-9r-cli-token")
+        .filter(|v| !v.is_empty())
+        .map(str::to_string);
+    let (parts, body) = req.into_parts();
+    let bytes = match axum::body::to_bytes(body, MUTATION_BODY_CAP + 1).await {
+        Ok(bytes) if bytes.len() <= MUTATION_BODY_CAP => bytes,
+        _ => return batch2_deny(StatusCode::PAYLOAD_TOO_LARGE, "Payload too large"),
+    };
+    let db_path = state.db_path.clone();
+    let data_dir = state.data_dir.clone();
+    let headroom_url = state.headroom_url.clone();
+    let bytes_for_task = bytes.clone();
+    let outcome = tokio::task::spawn_blocking(move || -> MutOutcome {
+        let Ok(db) = yur_db::YurDb::open_readonly(&db_path) else {
+            return MutOutcome::Fallback;
+        };
+        let Ok(raw) = db.settings_raw() else {
+            return MutOutcome::Fallback;
+        };
+        if !raw.is_object() {
+            return MutOutcome::Fallback;
+        }
+        let merged = api::merge_settings(&raw, &headroom_url);
+        match guard_allows(
+            &db,
+            &merged,
+            cli_token.as_deref(),
+            cookie.as_deref(),
+            local,
+            data_dir.as_deref(),
+        ) {
+            Guard::Allow => {}
+            Guard::Deny => return MutOutcome::Deny(StatusCode::UNAUTHORIZED, "Unauthorized"),
+            Guard::Fallback => return MutOutcome::Fallback,
+        }
+        drop(db);
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0);
+        let now = combos_mut::iso_from_ms(now_ms);
+        // Klasifikasi + lookup writer per kind. POST:
+        // validasi mendahului duplikat persis JS. PUT:
+        // bentuk diserahkan ke decide (404 mendahului
+        // parse). DELETE: body diabaikan persis JS.
+        let (lookup, need_in_use, decide): (Vec<String>, bool, TemplateDecideFn) = match &kind {
+            TemplateKind::Create => match templates_mut::post_shape(&bytes_for_task) {
+                templates_mut::BodyOutcome::Fields(fields) => {
+                    let lookup = vec![fields.name.clone()];
+                    let new_id = combos_mut::uuid_v4();
+                    (
+                        lookup,
+                        false,
+                        Box::new(move |state| {
+                            templates_mut::decide_post(state, &fields, &new_id, &now)
+                        }),
+                    )
+                }
+                templates_mut::BodyOutcome::Malformed => {
+                    return MutOutcome::Done(
+                        500,
+                        serde_json::json!({ "error": kind.fail_message() }),
+                        None,
+                        false,
+                    )
+                }
+                templates_mut::BodyOutcome::BadRequest(msg) => {
+                    return MutOutcome::Done(400, serde_json::json!({ "error": msg }), None, false)
+                }
+                templates_mut::BodyOutcome::Fallback => return MutOutcome::Fallback,
+            },
+            TemplateKind::Put(name) => {
+                let shape = templates_mut::put_shape(&bytes_for_task);
+                if matches!(shape, templates_mut::BodyOutcome::Fallback) {
+                    return MutOutcome::Fallback;
+                }
+                let mut lookup = vec![name.clone()];
+                if let templates_mut::BodyOutcome::Fields(fields) = &shape {
+                    if let Some(new_name) = &fields.name {
+                        if new_name != name {
+                            lookup.push(new_name.clone());
+                        }
+                    }
+                }
+                let segment = name.clone();
+                (
+                    lookup,
+                    false,
+                    Box::new(move |state| templates_mut::decide_put(state, &segment, &shape, &now)),
+                )
+            }
+            TemplateKind::Delete(name) => {
+                let segment = name.clone();
+                (
+                    vec![name.clone()],
+                    true,
+                    Box::new(move |state| templates_mut::decide_delete(state, &segment)),
+                )
+            }
+        };
+        let Some(mut writer) = yur_db::templates_writer::TemplateWriter::open(&db_path) else {
+            return MutOutcome::Fallback;
+        };
+        match writer.mutate(&lookup, need_in_use, decide) {
+            // Tanpa notify: tidak ada audit/cache Node
+            // untuk route ini (spec).
+            yur_db::templates_writer::TemplateWriteOutcome::Done(status, body) => {
+                MutOutcome::Done(status, body, None, false)
+            }
+            yur_db::templates_writer::TemplateWriteOutcome::Fallback => MutOutcome::Fallback,
+            // Commit ambigu: tanpa fallback (POST bisa
+            // menggandakan; PUT/DELETE idempoten — spec).
+            yur_db::templates_writer::TemplateWriteOutcome::Ambiguous => MutOutcome::Done(
+                500,
+                serde_json::json!({ "error": kind.fail_message() }),
+                None,
+                false,
+            ),
+        }
+    })
+    .await
+    .unwrap_or(MutOutcome::Fallback);
+    finish_mutation(state, peer, parts, bytes, outcome).await
+}
+
+/// /api/key-templates/:name — GET batch #15 read-only
+/// (flag API), PUT/DELETE mutasi (flag tulis); method
+/// lain tetap Node. Nama ber-`%` = double-decode JS
+/// (decodeURIComponent atas param Next) -> Node.
+async fn template_name_route(
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    req: Request,
+) -> Response {
+    let path = req.uri().path().to_string();
+    let seg = path.strip_prefix("/api/key-templates/").unwrap_or("");
+    let name = percent_decode(seg);
+    let name_mirrorable = id_mirrorable(&name) && !name.contains('%');
+    if *req.method() == axum::http::Method::GET && name_mirrorable {
+        return by_id_read(state, peer, req, ByIdKind::Template(name)).await;
+    }
+    let kind = match *req.method() {
+        axum::http::Method::PUT => Some(TemplateKind::Put(name.clone())),
+        axum::http::Method::DELETE => Some(TemplateKind::Delete(name.clone())),
+        _ => None,
+    };
+    match kind {
+        Some(kind) if name_mirrorable && name.encode_utf16().count() <= 4000 => {
+            templates_mutation(state, peer, req, kind).await
+        }
+        _ => proxy(State(state), ConnectInfo(peer), req).await,
+    }
+}
+
 /// Path tak dikenal: varian batch -> proxy Node; selain itu 404.
 async fn fallback_route(
     State(state): State<AppState>,
@@ -3109,6 +3371,9 @@ async fn api_route(
     }
     if path == "/api/models/disabled" && method == axum::http::Method::DELETE {
         return models_mutation(state, peer, req, ModelsKind::DisabledDelete).await;
+    }
+    if path == "/api/key-templates" && method == axum::http::Method::POST {
+        return templates_mutation(state, peer, req, TemplateKind::Create).await;
     }
     if path == "/api/models/pricing-summary" {
         // POST saja yang di-port; method lain (GET/HEAD/dst)
@@ -3165,6 +3430,18 @@ async fn api_route(
         };
     }
     if API_BATCH2_PATHS.contains(&path.as_str()) {
+        // Batch #15 GET list: header ganda/non-UTF8
+        // fallback (pola batch #14), bukan tebak gabungan.
+        if path == "/api/key-templates" {
+            let headers = req.headers();
+            let headers_ok = headers.values().all(|v| v.to_str().is_ok())
+                && ["cookie", "x-9r-cli-token", "x-yur-public", "host", "origin"]
+                    .iter()
+                    .all(|name| headers.get_all(*name).iter().count() <= 1);
+            if !headers_ok {
+                return proxy(State(state), ConnectInfo(peer), req).await;
+            }
+        }
         return api_batch2(state, peer, req).await;
     }
     // require-login + auth/status butuh DB read-only.
@@ -3239,6 +3516,13 @@ mod tests {
         assert!(is_proxy_path("/api/providers/abc/"));
         assert!(is_proxy_path("/api/providers/abc/models"));
         assert!(!is_proxy_path(r"/api/providers/..\settings"));
+        // Batch #15: /api/key-templates + /:name sama.
+        assert!(is_proxy_path("/api/key-templates"));
+        assert!(is_proxy_path("/api/key-templates/alpha"));
+        assert!(is_proxy_path("/API/KEY-TEMPLATES/alpha"));
+        assert!(is_proxy_path("/api/key-templates/alpha/"));
+        assert!(is_proxy_path("/api/key-templates/alpha/extra"));
+        assert!(!is_proxy_path(r"/api/key-templates/..\settings"));
         // Batch #13: /api/provider-nodes/:id + proxy-pools/:id sama.
         assert!(is_proxy_path("/api/provider-nodes/abc"));
         assert!(is_proxy_path("/API/PROVIDER-NODES/abc"));
