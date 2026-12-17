@@ -26,6 +26,8 @@
 
 #![forbid(unsafe_code)]
 
+pub mod conn_crypto;
+
 use hmac::{Hmac, Mac};
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use sha2::{Digest, Sha256};
@@ -450,37 +452,82 @@ impl YurDb {
         }
     }
 
-    /// Hitungan koneksi per proxyPoolId (includeUsage proxy-pools):
-    /// providerSpecificData.proxyPoolId dari data koneksi plaintext.
-    /// None bila ada koneksi ber-envelope `_yurEnc` (dekripsi
-    /// connCrypto belum di-port; pemanggil fallback Node) atau
-    /// data bukan objek JSON yang bisa dibaca persis.
-    pub fn proxy_pool_usage_counts(
-        &self,
-    ) -> Result<Option<std::collections::HashMap<String, u64>>> {
-        let rows = self.rows_as_json("SELECT data FROM providerConnections", &[])?;
-        let mut counts = std::collections::HashMap::new();
+    /// Baris providerConnections mentah untuk GET /api/providers
+    /// (batch #3). None bila ada BLOB di kolom mana pun (driver JS
+    /// mengembalikan Buffer, semantiknya tidak dicerminkan ->
+    /// fallback Node).
+    pub fn list_provider_connections(&self) -> Result<Option<Vec<serde_json::Value>>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, provider, authType, name, email, priority, isActive, \
+             data, createdAt, updatedAt FROM providerConnections",
+        )?;
+        let cols: Vec<String> = stmt.column_names().iter().map(|s| s.to_string()).collect();
+        let rows = stmt.query_map([], |row| {
+            let mut obj = serde_json::Map::new();
+            let mut blob = false;
+            for (i, col) in cols.iter().enumerate() {
+                let v: rusqlite::types::Value = row.get(i)?;
+                if matches!(v, rusqlite::types::Value::Blob(_)) {
+                    blob = true;
+                }
+                // priority Infinity JS: sort paling akhir tapi JSON
+                // null; rows_as_json mengaburkannya -> fallback.
+                if col == "priority" {
+                    if let rusqlite::types::Value::Real(f) = v {
+                        if !f.is_finite() {
+                            blob = true;
+                        }
+                    }
+                }
+                obj.insert(col.clone(), sql_value_to_json(v));
+            }
+            Ok((blob, serde_json::Value::Object(obj)))
+        })?;
+        let mut out = Vec::new();
         for row in rows {
-            let Some(data) = row.get("data").and_then(|v| v.as_str()) else {
-                return Ok(None);
-            };
-            let Ok(parsed) = serde_json::from_str::<serde_json::Value>(data) else {
-                // parseJson JS fallback {} -> tanpa proxyPoolId.
-                continue;
-            };
-            let Some(obj) = parsed.as_object() else {
-                continue;
-            };
-            if obj.contains_key("_yurEnc") {
+            let (blob, value) = row?;
+            if blob {
                 return Ok(None);
             }
-            if let Some(id) = obj
+            out.push(value);
+        }
+        Ok(Some(out))
+    }
+
+    /// Hitungan koneksi per proxyPoolId (includeUsage proxy-pools,
+    /// batch #3): dari koneksi TERDEKRIPSI seperti
+    /// getProviderConnections JS (state error pun menghitung bagian
+    /// plaintext). None = bentuk tidak dicerminkan -> fallback Node.
+    pub fn proxy_pool_usage_counts(
+        &self,
+        source: &conn_crypto::MasterSecretSource,
+    ) -> Result<Option<std::collections::HashMap<String, u64>>> {
+        let Some(rows) = self.list_provider_connections()? else {
+            return Ok(None);
+        };
+        let mut counts = std::collections::HashMap::new();
+        for row in &rows {
+            let id = js_id_string(row.get("id"));
+            let parsed = match row.get("data") {
+                None | Some(serde_json::Value::Null) => serde_json::json!({}),
+                Some(serde_json::Value::String(s)) => {
+                    serde_json::from_str(s).unwrap_or_else(|_| serde_json::json!({}))
+                }
+                Some(other) => other.clone(),
+            };
+            let data = match conn_crypto::decrypt_connection_data(&parsed, &id, source) {
+                conn_crypto::DecryptOutcome::Done { data, .. } => data,
+                conn_crypto::DecryptOutcome::Fallback => return Ok(None),
+            };
+            // buildUsageMap JS: hanya proxyPoolId truthy; kunci Map
+            // non-string tidak pernah cocok dengan pool.id string.
+            if let Some(pool_id) = data
                 .get("providerSpecificData")
                 .and_then(|p| p.get("proxyPoolId"))
                 .and_then(|v| v.as_str())
                 .filter(|s| !s.is_empty())
             {
-                *counts.entry(id.to_string()).or_insert(0) += 1;
+                *counts.entry(pool_id.to_string()).or_insert(0) += 1;
             }
         }
         Ok(Some(counts))
@@ -533,6 +580,18 @@ fn sql_value_to_json(v: rusqlite::types::Value) -> serde_json::Value {
             .map(serde_json::Value::Number)
             .unwrap_or(serde_json::Value::Null),
         Sql::Text(s) => serde_json::Value::String(s),
+    }
+}
+
+/// Koersi id koneksi seperti template string JS
+/// `yurrouter-conn-v1:${connectionId}` (null -> "null", dst).
+pub fn js_id_string(v: Option<&serde_json::Value>) -> String {
+    match v {
+        Some(serde_json::Value::String(s)) => s.clone(),
+        Some(serde_json::Value::Null) | None => "null".into(),
+        Some(serde_json::Value::Bool(b)) => b.to_string(),
+        Some(serde_json::Value::Number(n)) => n.to_string(),
+        Some(_) => String::new(),
     }
 }
 

@@ -1,11 +1,11 @@
-// Golden differential batch API #1+#2: sidecar Rust hidup lawan
+// Golden differential batch API #1+#2+#3: sidecar Rust hidup lawan
 // referensi JS route (health/version/require-login/auth-status +
 // settings/combos/provider-nodes/proxy-pools berauth + guard).
 // DB WAL dibuat node:sqlite dan TIDAK ditutup (penulis Node hidup),
 // token HS256 node:crypto, mock Node = penanda fallback.
 // Pakai: node golden-api.mjs [path-binary-sidecar]
 import { DatabaseSync } from "node:sqlite";
-import { createHmac, createHash } from "node:crypto";
+import { createHmac, createHash, scryptSync, hkdfSync, createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { spawn } from "node:child_process";
 import http from "node:http";
 import fs from "node:fs";
@@ -68,6 +68,112 @@ fs.writeFileSync(path.join(dataDir, "auth", "cli-secret"), "golden-cli-secret\n"
 const CLI_TOKEN = createHash("sha256")
   .update("golden-machine" + "9r-cli-auth" + "golden-cli-secret")
   .digest("hex").substring(0, 16);
+// Batch #3: master secret file + envelope connCrypto dibuat JS
+// hidup persis src/lib/yur/connCrypto.js (scrypt KEK, HKDF per
+// koneksi, AES-256-GCM). Rust hanya mendekripsi, tidak membuat file.
+const MASTER_SECRET = "golden-master-secret-0123456789abcdef0123456789abcdef";
+fs.writeFileSync(path.join(dataDir, "yur-master-secret"), MASTER_SECRET + "\n");
+const KEK = scryptSync(Buffer.from(MASTER_SECRET, "utf8"),
+  "yurrouter-conn-kek-v1", 32, { N: 131072, r: 8, p: 1, maxmem: 256 * 1024 * 1024 });
+function encryptEnvelope(secrets, connectionId) {
+  const salt = randomBytes(16), iv = randomBytes(12);
+  const key = hkdfSync("sha256", KEK, salt, `yurrouter-conn-v1:${connectionId}`, 32);
+  const cipher = createCipheriv("aes-256-gcm", key, iv);
+  const data = Buffer.concat([cipher.update(JSON.stringify(secrets), "utf8"), cipher.final()]);
+  return { v: 1, salt: salt.toString("base64"), iv: iv.toString("base64"),
+    tag: cipher.getAuthTag().toString("base64"), data: data.toString("base64") };
+}
+const SECRET_RE = /(token|secret|password|cookie|api[-_]?key|authorization|credential|privatekey|controlkey)/i;
+const SECRET_NAMES = new Set(["apiKey","accessToken","refreshToken","clientSecret","idToken","token","api_key","client_secret","sessionToken","copilotToken","opendesignControlKey","cloudideToken","cookie","password","authorization","connectionProxyUrl","proxyUrl","outboundProxyUrl","webhookSecret","botToken","oidcClientSecret"]);
+const isSecretField = (k) => SECRET_NAMES.has(k) || SECRET_RE.test(k);
+function countSecrets(node) {
+  if (!node || typeof node !== "object") return 0;
+  let n = 0;
+  for (const [k, v] of Object.entries(node)) {
+    if (isSecretField(k) && typeof v === "string" && v.length > 0) n++;
+    else if (v && typeof v === "object") n += countSecrets(v);
+  }
+  return n;
+}
+// Referensi decryptConnectionData + rowToConn + route GET providers.
+function refDecrypt(data, connectionId, masterSecret = MASTER_SECRET) {
+  const copy = JSON.parse(JSON.stringify(data || {}));
+  const envelope = copy._yurEnc && typeof copy._yurEnc === "object" ? copy._yurEnc : null;
+  delete copy._yurEnc;
+  if (!envelope) return { data: copy, state: countSecrets(copy) > 0 ? "plaintext" : "none" };
+  try {
+    if (envelope.v !== 1) throw new Error("Envelope enkripsi koneksi tidak dikenal / rusak");
+    const salt = Buffer.from(envelope.salt || "", "base64");
+    const iv = Buffer.from(envelope.iv || "", "base64");
+    const tag = Buffer.from(envelope.tag || "", "base64");
+    const enc = Buffer.from(envelope.data || "", "base64");
+    if (salt.length !== 16 || iv.length !== 12 || tag.length !== 16)
+      throw new Error("Envelope enkripsi koneksi rusak (panjang salt/iv/tag salah)");
+    if (masterSecret === null)
+      throw new Error("Gagal mendekripsi kredensial koneksi (kunci master tidak cocok / data rusak)");
+    const kek = masterSecret === MASTER_SECRET ? KEK
+      : scryptSync(Buffer.from(masterSecret, "utf8"), "yurrouter-conn-kek-v1", 32,
+          { N: 131072, r: 8, p: 1, maxmem: 256 * 1024 * 1024 });
+    const key = hkdfSync("sha256", kek, salt, `yurrouter-conn-v1:${connectionId}`, 32);
+    let plain;
+    try {
+      const d = createDecipheriv("aes-256-gcm", key, iv);
+      d.setAuthTag(tag);
+      plain = Buffer.concat([d.update(enc), d.final()]);
+    } catch { throw new Error("Gagal mendekripsi kredensial koneksi (kunci master tidak cocok / data rusak)"); }
+    const secrets = JSON.parse(plain.toString("utf8"));
+    for (const [pathJson, value] of Object.entries(secrets)) {
+      const path = JSON.parse(pathJson);
+      let cur = copy, ok = true;
+      for (let i = 0; i < path.length - 1; i++) {
+        if (cur === null || typeof cur !== "object" || !(path[i] in cur)) { ok = false; break; }
+        cur = cur[path[i]];
+      }
+      if (ok && cur !== null && typeof cur === "object") cur[path[path.length - 1]] = value;
+    }
+    return { data: copy, state: "encrypted" };
+  } catch (e) {
+    return { data: copy, state: "error", error: e.message };
+  }
+}
+const AWS_FORM = ["bedrock", "bedrock-xai"];
+function refProviders(masterSecret = MASTER_SECRET) {
+  const parseJson = (str, fb) => {
+    if (str == null) return fb;
+    if (typeof str !== "string") return str;
+    try { return JSON.parse(str); } catch { return fb; }
+  };
+  const nodes = db.prepare("SELECT * FROM providerNodes").all().map((row) => ({
+    ...parseJson(row.data, {}), id: row.id, type: row.type, name: row.name,
+    createdAt: row.createdAt, updatedAt: row.updatedAt }));
+  const nodeNameMap = {};
+  for (const n of nodes) if (n.id && n.name) nodeNameMap[n.id] = n.name;
+  const conns = db.prepare("SELECT * FROM providerConnections").all().map((row) => {
+    const { data: extra, state, error } = refDecrypt(parseJson(row.data, {}), row.id, masterSecret);
+    const conn = { ...extra, id: row.id, provider: row.provider, authType: row.authType,
+      name: row.name, email: row.email, priority: row.priority,
+      isActive: row.isActive === 1 || row.isActive === true,
+      createdAt: row.createdAt, updatedAt: row.updatedAt, encryptionState: state };
+    if (state === "error") conn.encryptionError = error || "Gagal dekripsi";
+    return conn;
+  });
+  conns.sort((a, b) => (a.priority || 999) - (b.priority || 999));
+  const isCompat = (p) => typeof p === "string" &&
+    (p.startsWith("openai-compatible-") || p.startsWith("anthropic-compatible-"));
+  return { connections: conns.map((c) => {
+    const { apiKey, accessToken, refreshToken, idToken, ...safe } = c;
+    let out = safe;
+    if (c.providerSpecificData) {
+      const { sessionToken, opendesignControlKey, ...psd } = c.providerSpecificData;
+      if (AWS_FORM.includes(c.provider) || opendesignControlKey !== undefined)
+        out = { ...safe, providerSpecificData: psd };
+    }
+    const name = isCompat(c.provider)
+      ? (c.name || nodeNameMap[c.provider] || c.providerSpecificData?.nodeName || c.provider)
+      : c.name;
+    return { ...out, name };
+  }) };
+}
 const setSettings = (obj) =>
   db.prepare("INSERT OR REPLACE INTO settings VALUES (1, ?)").run(JSON.stringify(obj));
 
@@ -140,7 +246,7 @@ async function startSidecar(env) {
   for (const k of Object.keys(clean)) {
     if (k.startsWith("YUR_FEATURE_") || k.startsWith("NEXT_PUBLIC_YUR_FEATURE_") ||
         ["YUR_PUBLIC_MODE", "ENABLE_REQUEST_LOGS", "ENABLE_TRANSLATOR", "HEADROOM_URL",
-         "YUR_API_RUST", "DATA_DIR", "JWT_SECRET", "YUR_DB_PATH", "YUR_VERSION"].includes(k)) {
+         "YUR_API_RUST", "DATA_DIR", "JWT_SECRET", "YUR_DB_PATH", "YUR_VERSION", "YUR_MASTER_SECRET"].includes(k)) {
       delete clean[k];
     }
   }
@@ -340,12 +446,90 @@ try {
     (await rawReq(port, "/api/combos", { "x-yur-public": "1" })).status, 401);
   setSettings(RICH);
 
-  // Envelope koneksi + includeUsage -> fallback Node (dekripsi belum port).
-  db.prepare(`INSERT INTO providerConnections (id, provider, data, createdAt, updatedAt)
-    VALUES ('k9','openai','{"_yurEnc":{"v":1}}','2026-12-17T01:00:00.000Z','2026-12-17T01:00:00.000Z')`).run();
-  const envPool = await rawReq(port, "/api/proxy-pools?includeUsage=true", auth);
-  check("envelope includeUsage fallback", envPool.json.fallback, true);
-  db.prepare("DELETE FROM providerConnections WHERE id='k9'").run();
+  // ===== Batch #3: providers + dekripsi connCrypto =====
+  // Himpunan credentialForm aws diverifikasi dari registry hidup.
+  const regDir = path.join(repoRoot, "open-sse/providers/registry");
+  const awsIds = fs.readdirSync(regDir).filter((f) => f.endsWith(".js"))
+    .filter((f) => fs.readFileSync(path.join(regDir, f), "utf8").includes('credentialForm: "aws"'))
+    .map((f) => fs.readFileSync(path.join(regDir, f), "utf8").match(/id: "([^"]+)"/)[1])
+    .sort();
+  check("registry credentialForm aws", awsIds, ["bedrock", "bedrock-xai"]);
+  const T = "2026-12-17T01:00:00.000Z";
+  const insConn = db.prepare(`INSERT INTO providerConnections
+    (id, provider, authType, name, email, priority, isActive, data, createdAt, updatedAt)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  const encData = { displayName: "Enc", accounts: [{}],
+    providerSpecificData: { proxyPoolId: "p1", nested: {} },
+    _yurEnc: encryptEnvelope({
+      '["apiKey"]': "sk-enc-secret",
+      '["providerSpecificData","sessionToken"]': "sess-enc",
+      '["providerSpecificData","nested","refreshToken"]': "nested-refresh",
+      '["accounts","0","token"]': "tok-arr",
+    }, "enc1") };
+  insConn.run("enc1", "openai", "apikey", "Enc Conn", null, 2, 1, JSON.stringify(encData), T, T);
+  insConn.run("plain1", "openai", "apikey", "Plain", null, 1, 1,
+    JSON.stringify({ apiKey: "sk-plain-secret", providerSpecificData: { sessionToken: "sess-plain" } }), T, T);
+  db.prepare("INSERT INTO providerNodes VALUES (?,?,?,?,?,?)").run(
+    "openai-compatible-n1", "openai-compatible", "Node Kompat", "{}", T, T);
+  insConn.run("compat1", "openai-compatible-n1", "apikey", null, null, 3, 1, "{}", T, T);
+  insConn.run("compat2", "anthropic-compatible-x", "apikey", "", null, 4, 0,
+    JSON.stringify({ providerSpecificData: { nodeName: "Dari PSD" } }), T, T);
+  insConn.run("compat3", "openai-compatible-y", "apikey", null, null, 5, 1, "{}", T, T);
+  insConn.run("bedrock1", "bedrock", "apikey", "Bedrock", null, 6, 1,
+    JSON.stringify({ providerSpecificData: { profile: "default", sessionToken: "aws-sess", opendesignControlKey: "odk" } }), T, T);
+  insConn.run("od1", "openai", "apikey", "OD", null, 7, 1,
+    JSON.stringify({ providerSpecificData: { opendesignControlKey: "odk2", sessionToken: "sess-od", keep: 1 } }), T, T);
+  const tampered = encryptEnvelope({ '["apiKey"]': "sk-err" }, "err1");
+  const tagBytes = Buffer.from(tampered.tag, "base64"); tagBytes[0] ^= 1;
+  tampered.tag = tagBytes.toString("base64");
+  insConn.run("err1", "openai", "apikey", "Err", null, 8, 1,
+    JSON.stringify({ displayName: "Err", _yurEnc: tampered }), T, T);
+  insConn.run("v2conn", "openai", "apikey", "V2", null, 9, 1,
+    JSON.stringify({ displayName: "V2", _yurEnc: { v: 2 } }), T, T);
+  insConn.run("rusak1", "openai", "apikey", "Rusak", null, 10, 1, "bukan-json", T, T);
+  insConn.run("arr1", "openai", "apikey", "Arr", null, 11, 1,
+    JSON.stringify(["x", { apiKey: "sk-arr" }]), T, T);
+  insConn.run("intkey", "openai", "apikey", "Int", null, 12, 1,
+    '{"b":1,"2":2,"apiKey":"sk-int"}', T, T);
+  const hitsP = fallbackHits;
+  const prov = await rawReq(port, "/api/providers", auth);
+  check("providers status+vary", [prov.status, prov.headers.vary], [200, "Origin"]);
+  check("providers kontrak penuh (urutan kunci termasuk)", prov.json, refProviders());
+  check("providers apiKey terenkripsi tidak keluar",
+    JSON.stringify(prov.json).includes("sk-enc-secret"), false);
+  check("providers apiKey plaintext tidak keluar",
+    JSON.stringify(prov.json).includes("sk-plain-secret"), false);
+  check("providers envelope tidak keluar",
+    JSON.stringify(prov.json).includes("_yurEnc"), false);
+  check("providers anon 401", (await rawReq(port, "/api/providers", {})).status, 401);
+  check("providers catalog=1 fallback",
+    (await rawReq(port, "/api/providers?catalog=1", auth)).json.fallback, true);
+  check("providers catalog=0 rust",
+    (await rawReq(port, "/api/providers?catalog=0", auth)).status, 200);
+  check("providers POST fallback",
+    (await rawReq(port, "/api/providers", auth, "POST")).json.fallback, true);
+  check("providers kapital fallback",
+    (await rawReq(port, "/API/PROVIDERS", auth)).json.fallback, true);
+  // includeUsage sekarang menghitung koneksi terenkripsi (enc1->p1).
+  const usage = await rawReq(port, "/api/proxy-pools?isActive=true&includeUsage=true", auth);
+  check("pools includeUsage envelope terdekripsi",
+    usage.json.proxyPools.map((x) => [x.id, x.boundConnectionCount]),
+    [["p3", 1], ["p1", 3]]);
+  // Adversarial: nesting JSON dalam (serde limit vs JS) dan
+  // indeks array raksasa di envelope -> fallback Node, bukan OOM/{}.
+  insConn.run("deep1", "openai", "apikey", "Deep", null, 20, 1,
+    '{"a":'.repeat(150) + "1" + "}".repeat(150), T, T);
+  check("providers nesting dalam fallback",
+    (await rawReq(port, "/api/providers", auth)).json.fallback, true);
+  db.prepare("DELETE FROM providerConnections WHERE id='deep1'").run();
+  insConn.run("huge1", "openai", "apikey", "Huge", null, 21, 1,
+    JSON.stringify({ accounts: [], _yurEnc: encryptEnvelope(
+      { '["accounts","999999999"]': "x" }, "huge1") }), T, T);
+  check("providers indeks envelope raksasa fallback",
+    (await rawReq(port, "/api/providers", auth)).json.fallback, true);
+  db.prepare("DELETE FROM providerConnections WHERE id='huge1'").run();
+  check("batch3 fallback hanya catalog/POST/kapital/deep/huge",
+    fallbackHits, hitsP + 5);
 
   // Mutasi + varian path -> fallback Node (guard/handler JS).
   check("POST settings fallback",
@@ -373,6 +557,9 @@ try {
     (await rawReq(pub.port, "/api/settings/require-login", { "x-yur-public": "1" })).status, 404);
   check("mode publik version 200",
     (await rawReq(pub.port, "/api/version", { "x-yur-public": "1" })).status, 200);
+  check("mode publik providers 404",
+    (await rawReq(pub.port, "/api/providers", { "x-yur-public": "1",
+      cookie: `auth_token=${TOKENS.plain}` })).status, 404);
   const ok = await rawReq(pub.port, "/api/settings",
     { cookie: `auth_token=${TOKENS.plain}` });
   check("mode publik tanpa header + sesi 200", ok.status, 200);
@@ -386,6 +573,9 @@ try {
   const s = await rawReq(off.port, "/api/settings",
     { cookie: `auth_token=${TOKENS.plain}` });
   check("flag-off settings fallback", s.json.fallback, true);
+  const pv = await rawReq(off.port, "/api/providers",
+    { cookie: `auth_token=${TOKENS.plain}` });
+  check("flag-off providers fallback", pv.json.fallback, true);
 } finally { off.child.kill(); }
 
 // DB hilang -> require-login/auth fallback, health tetap Rust.
@@ -398,6 +588,46 @@ try {
   const h = await (await fetch(`http://127.0.0.1:${nodb.port}/api/health`)).json();
   check("db-hilang health rust", h, { ok: true });
 } finally { nodb.child.kill(); }
+
+// Master secret file hilang: state error persis JS, Rust TIDAK
+// membuat file baru (read-only).
+fs.renameSync(path.join(dataDir, "yur-master-secret"),
+  path.join(dataDir, "yur-master-secret.bak"));
+const noMaster = await startSidecar({
+  YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+});
+try {
+  const r = await rawReq(noMaster.port, "/api/providers",
+    { cookie: `auth_token=${TOKENS.plain}` });
+  check("master hilang kontrak error", r.json, refProviders(null));
+  check("master hilang file tidak dibuat Rust",
+    fs.existsSync(path.join(dataDir, "yur-master-secret")), false);
+} finally { noMaster.child.kill(); }
+// Env YUR_MASTER_SECRET benar meng-override file yang hilang.
+const envMaster = await startSidecar({
+  YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+  YUR_MASTER_SECRET: MASTER_SECRET,
+});
+try {
+  const r = await rawReq(envMaster.port, "/api/providers",
+    { cookie: `auth_token=${TOKENS.plain}` });
+  check("env master override kontrak", r.json, refProviders());
+} finally { envMaster.child.kill(); }
+// Env master terlalu pendek: pesan error persis JS.
+const shortMaster = await startSidecar({
+  YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+  YUR_MASTER_SECRET: "pendek",
+});
+try {
+  const r = await rawReq(shortMaster.port, "/api/providers",
+    { cookie: `auth_token=${TOKENS.plain}` });
+  const enc = r.json.connections.find((c) => c.id === "enc1");
+  check("env master pendek error",
+    [enc.encryptionState, enc.encryptionError],
+    ["error", "YUR_MASTER_SECRET minimal 32 byte"]);
+} finally { shortMaster.child.kill(); }
+fs.renameSync(path.join(dataDir, "yur-master-secret.bak"),
+  path.join(dataDir, "yur-master-secret"));
 
 mock.close();
 db.close();

@@ -196,3 +196,24 @@ dari source JS), sidecar unit 12/12, yur-db 4/4, launcher
 vitest, fmt+clippy bersih. Belum: keys/providers, mutasi,
 LOCAL_ONLY, executor/translator penuh, switch penulis DB,
 single binary final, tes HP, aktivasi produksi, push/CI.
+
+## Batch API routes #3, 18 Des 2026
+Spec docs/rust-api-batch3-spec.md. Dekripsi envelope connCrypto
+read-only di yur-db (master secret env/file tidak pernah dibuat
+Rust, KEK scrypt N=2^17 cache per proses, HKDF per koneksi,
+AES-256-GCM; state encrypted/plaintext/none/error + pesan persis
+JS, segmen __proto__/indeks raksasa/nesting dalam/kunci non-ASCII
+-> fallback Node) + GET /api/providers di sidecar belakang
+YUR_API_RUST=1 dengan guard batch #2 (catalog=1 fallback Node,
+katalog registry belum di-port; strip response persis JS termasuk
+sempitnya sessionToken; nama kompatibel dari node/psd/provider;
+urutan kunci JSON.stringify). proxy-pools includeUsage sekarang
+menghitung koneksi terenkripsi, tidak lagi fallback envelope.
+Launcher meneruskan YUR_MASTER_SECRET hanya saat flag nyala.
+Golden lawan JS hidup 96/96 (envelope dibuat node:crypto persis
+connCrypto, master hilang tidak dibuat ulang, env override/pendek),
+sidecar unit 13/13, yur-db 3+4, launcher vitest 8/8, fmt+clippy
+-D warnings bersih. Belum: catalog, keys (budget-per-key mati),
+enkripsi/migrasi, mutasi, LOCAL_ONLY, executor/translator penuh,
+switch penulis DB, single binary final, tes HP, aktivasi produksi,
+push/CI. Kuota 15+15 tidak terpenuhi (satu agent).

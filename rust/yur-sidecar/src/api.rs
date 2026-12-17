@@ -649,6 +649,218 @@ pub fn proxy_pools_response(
     Some(json!({ "proxyPools": out }))
 }
 
+// ===== Batch API routes Rust #3 (docs/rust-api-batch3-spec.md) =====
+
+/// Provider credentialForm "aws" di registry (providerConnection-
+/// Response.usesAwsCredentialForm); golden memverifikasi himpunan
+/// ini dari file registry hidup.
+const AWS_CREDENTIAL_FORM_PROVIDERS: &[&str] = &["bedrock", "bedrock-xai"];
+
+/// Urutan kunci JSON.stringify JS: kunci array-index kanonis
+/// ("0", "1", ..., <2^32-1) naik duluan, sisanya urutan sisip.
+/// Rekursif, seperti stringify.
+pub fn js_ordered(v: &Value) -> Value {
+    match v {
+        Value::Object(map) => {
+            let is_index = |k: &str| -> Option<u32> {
+                if k.is_empty() || (k.len() > 1 && k.starts_with('0')) {
+                    return None;
+                }
+                if !k.bytes().all(|b| b.is_ascii_digit()) {
+                    return None;
+                }
+                k.parse::<u32>().ok().filter(|n| *n < u32::MAX)
+            };
+            let mut indexed: Vec<(u32, &String, &Value)> = Vec::new();
+            let mut rest: Vec<(&String, &Value)> = Vec::new();
+            for (k, val) in map {
+                match is_index(k) {
+                    Some(n) => indexed.push((n, k, val)),
+                    None => rest.push((k, val)),
+                }
+            }
+            indexed.sort_by_key(|(n, _, _)| *n);
+            let mut out = serde_json::Map::new();
+            for (_, k, val) in indexed {
+                out.insert(k.clone(), js_ordered(val));
+            }
+            for (k, val) in rest {
+                out.insert(k.clone(), js_ordered(val));
+            }
+            Value::Object(out)
+        }
+        Value::Array(items) => Value::Array(items.iter().map(js_ordered).collect()),
+        other => other.clone(),
+    }
+}
+
+/// parseJson(row.data, {}) connectionsRepo.
+fn parse_conn_data(row: &Value) -> Option<Value> {
+    match row.get("data") {
+        None | Some(Value::Null) => Some(json!({})),
+        Some(Value::String(s)) => {
+            // serde_json berhenti di kedalaman 128, JSON.parse JS
+            // jauh lebih dalam: nesting dalam -> fallback Node,
+            // bukan diam-diam jadi {}.
+            if json_depth(s) > 100 {
+                return None;
+            }
+            Some(serde_json::from_str(s).unwrap_or_else(|_| json!({})))
+        }
+        Some(other) => Some(other.clone()),
+    }
+}
+
+/// Kedalaman nesting kurung di luar string (perkiraan aman:
+/// string yang tidak tertutup membuat parse gagal di kedua sisi).
+fn json_depth(s: &str) -> usize {
+    let (mut depth, mut max, mut in_str, mut escaped) = (0usize, 0usize, false, false);
+    for c in s.chars() {
+        if in_str {
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == '"' {
+                in_str = false;
+            }
+            continue;
+        }
+        match c {
+            '"' => in_str = true,
+            '{' | '[' => {
+                depth += 1;
+                max = max.max(depth);
+            }
+            '}' | ']' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    max
+}
+
+/// rowToConn + toProviderConnectionResponse + enrich nama route
+/// GET /api/providers. None -> fallback Node.
+fn provider_connection_response(
+    row: &Value,
+    node_names: &std::collections::HashMap<String, Value>,
+    source: &yur_db::conn_crypto::MasterSecretSource,
+) -> Option<Value> {
+    use yur_db::conn_crypto::{decrypt_connection_data, ConnState, DecryptOutcome};
+    let id = yur_db::js_id_string(row.get("id"));
+    let (extra, state, error) = match decrypt_connection_data(&parse_conn_data(row)?, &id, source) {
+        DecryptOutcome::Done { data, state, error } => (data, state, error),
+        DecryptOutcome::Fallback => return None,
+    };
+    let mut conn = serde_json::Map::new();
+    spread_into(&mut conn, &extra);
+    for k in ["id", "provider", "authType", "name", "email", "priority"] {
+        conn.insert(k.into(), col(row, k).clone());
+    }
+    conn.insert(
+        "isActive".into(),
+        json!(matches!(col(row, "isActive"), Value::Number(n) if n.as_f64() == Some(1.0))),
+    );
+    for k in ["createdAt", "updatedAt"] {
+        conn.insert(k.into(), col(row, k).clone());
+    }
+    conn.insert("encryptionState".into(), json!(state.as_str()));
+    if state == ConnState::Error {
+        conn.insert(
+            "encryptionError".into(),
+            json!(error.unwrap_or_else(|| "Gagal dekripsi".into())),
+        );
+    }
+    // Nama kompatibel (route.js) dari koneksi utuh sebelum strip.
+    let provider = conn.get("provider").cloned().unwrap_or(Value::Null);
+    let compatible = provider.as_str().is_some_and(|p| {
+        p.starts_with("openai-compatible-") || p.starts_with("anthropic-compatible-")
+    });
+    let name = if compatible {
+        let psd_node_name = conn
+            .get("providerSpecificData")
+            .and_then(|p| p.get("nodeName"))
+            .cloned();
+        [
+            conn.get("name").cloned(),
+            provider.as_str().and_then(|p| node_names.get(p).cloned()),
+            psd_node_name,
+            Some(provider.clone()),
+        ]
+        .into_iter()
+        .flatten()
+        .find(|v| js_truthy(Some(v)))
+        .unwrap_or(Value::Null)
+    } else {
+        conn.get("name").cloned().unwrap_or(Value::Null)
+    };
+    // toProviderConnectionResponse persis (termasuk sempitnya).
+    let mut safe = serde_json::Map::new();
+    for (k, v) in &conn {
+        if !["apiKey", "accessToken", "refreshToken", "idToken"].contains(&k.as_str()) {
+            safe.insert(k.clone(), v.clone());
+        }
+    }
+    let psd = conn.get("providerSpecificData").cloned();
+    if js_truthy(psd.as_ref()) {
+        let psd = psd.unwrap_or(Value::Null);
+        let opendesign = psd.get("opendesignControlKey").cloned();
+        let aws = provider
+            .as_str()
+            .is_some_and(|p| AWS_CREDENTIAL_FORM_PROVIDERS.contains(&p));
+        if aws || opendesign.is_some() {
+            let mut rest = serde_json::Map::new();
+            spread_into(&mut rest, &psd);
+            rest.remove("sessionToken");
+            rest.remove("opendesignControlKey");
+            safe.insert("providerSpecificData".into(), Value::Object(rest));
+        }
+    }
+    safe.insert("name".into(), name);
+    Some(js_ordered(&Value::Object(safe)))
+}
+
+/// GET /api/providers tanpa catalog. `rows` providerConnections
+/// mentah, `node_rows` providerNodes mentah. None -> fallback Node.
+pub fn providers_response(
+    rows: &[Value],
+    node_rows: &[Value],
+    source: &yur_db::conn_crypto::MasterSecretSource,
+) -> Option<Value> {
+    // nodeNameMap route.js: node.id && node.name (rowToNode).
+    let mut node_names = std::collections::HashMap::new();
+    for raw_node in node_rows {
+        let node = node_row(raw_node);
+        let (Some(id), Some(name)) = (node.get("id"), node.get("name")) else {
+            continue;
+        };
+        if js_truthy(Some(id)) && js_truthy(Some(name)) {
+            // Kunci objek JS meng-coerce id; hanya string dicerminkan.
+            node_names.insert(id.as_str()?.to_string(), name.clone());
+        }
+    }
+    // getProviderConnections: sort stabil (priority || 999) naik.
+    let mut keyed: Vec<(f64, &Value)> = Vec::with_capacity(rows.len());
+    for row in rows {
+        let key = match row.get("priority") {
+            None | Some(Value::Null) => 999.0,
+            Some(Value::Number(n)) => match n.as_f64() {
+                Some(0.0) => 999.0,
+                Some(v) => v,
+                None => return None,
+            },
+            Some(_) => return None,
+        };
+        keyed.push((key, row));
+    }
+    keyed.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+    let mut connections = Vec::with_capacity(keyed.len());
+    for (_, row) in keyed {
+        connections.push(provider_connection_response(row, &node_names, source)?);
+    }
+    Some(json!({ "connections": connections }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -786,5 +998,38 @@ mod tests {
             js_date_ms(&json!("2026-12-18T01:00:00.000Z"))
         );
         assert_eq!(js_date_ms(&json!("bukan tanggal")), None);
+    }
+    #[test]
+    fn providers_strip_sort_and_compatible_name() {
+        let src = yur_db::conn_crypto::MasterSecretSource {
+            env_secret: None,
+            data_dir: None,
+        };
+        let rows = vec![
+            json!({"id": "a", "provider": "openai", "authType": "apikey",
+                "name": "A", "email": null, "priority": 0, "isActive": 1,
+                "data": "{\"apiKey\":\"sk-rahasia\",\"providerSpecificData\":{\"sessionToken\":\"tok\",\"proxyPoolId\":\"p1\"}}",
+                "createdAt": "t", "updatedAt": "t"}),
+            json!({"id": "b", "provider": "openai-compatible-n1", "authType": "apikey",
+                "name": null, "email": null, "priority": 1, "isActive": 0,
+                "data": "{}", "createdAt": "t", "updatedAt": "t"}),
+        ];
+        let nodes = vec![json!({"id": "openai-compatible-n1",
+            "type": "openai-compatible", "name": "Node Satu", "data": "{}",
+            "createdAt": "t", "updatedAt": "t"})];
+        let r = providers_response(&rows, &nodes, &src).unwrap();
+        // priority 1 sebelum 0->999.
+        assert_eq!(r["connections"][0]["id"], "b");
+        assert_eq!(r["connections"][0]["name"], "Node Satu");
+        assert_eq!(r["connections"][0]["isActive"], false);
+        assert_eq!(r["connections"][0]["encryptionState"], "none");
+        let a = &r["connections"][1];
+        assert!(a.get("apiKey").is_none());
+        assert_eq!(a["encryptionState"], "plaintext");
+        // sessionToken non-aws tanpa opendesign: JS tidak strip.
+        assert_eq!(a["providerSpecificData"]["sessionToken"], "tok");
+        // js_ordered: kunci integer duluan.
+        let ordered = js_ordered(&json!({"b": 1, "2": 2, "10": 3, "a": 4}));
+        assert_eq!(ordered.to_string(), "{\"2\":2,\"10\":3,\"b\":1,\"a\":4}");
     }
 }

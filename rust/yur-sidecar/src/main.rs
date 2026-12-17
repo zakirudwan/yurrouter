@@ -51,6 +51,9 @@ struct AppState {
     public_mode: bool,
     /// Default headroomUrl settings (env HEADROOM_URL launcher).
     headroom_url: String,
+    /// YUR_MASTER_SECRET (batch #3, hanya diteruskan launcher saat
+    /// YUR_API_RUST=1; tidak pernah dilog).
+    master_secret_env: Option<String>,
     version: Option<String>,
     data_dir: Option<std::path::PathBuf>,
     db_path: std::path::PathBuf,
@@ -107,6 +110,7 @@ async fn main() {
         api_rust: std::env::var("YUR_API_RUST").as_deref() == Ok("1"),
         public_mode: std::env::var("YUR_PUBLIC_MODE").as_deref() == Ok("1"),
         headroom_url: env_or("HEADROOM_URL", "http://localhost:8787"),
+        master_secret_env: std::env::var("YUR_MASTER_SECRET").ok(),
         version: std::env::var("YUR_VERSION")
             .ok()
             .filter(|v| !v.trim().is_empty()),
@@ -137,6 +141,9 @@ async fn main() {
         .route("/api/combos", any(api_route))
         .route("/api/provider-nodes", any(api_route))
         .route("/api/proxy-pools", any(api_route))
+        // Batch API #3: providers (dekripsi connCrypto read-only;
+        // ?catalog=1 fallback Node).
+        .route("/api/providers", any(api_route))
         // Tahap 6 langkah pertama: dashboard statis ter-embed.
         // /api/* tetap Node (belum di-port); sidecar tidak
         // menyajikan API apa pun dari sini.
@@ -222,6 +229,7 @@ const API_BATCH_PATHS: &[&str] = &[
     "/api/combos",
     "/api/provider-nodes",
     "/api/proxy-pools",
+    "/api/providers",
 ];
 
 /// Path batch persis, atau varian kapital/trailing-slash yang di
@@ -501,11 +509,13 @@ fn json_response(value: &serde_json::Value) -> Response {
     r
 }
 
+/// Path berauth batch #2 + #3 (guard sama).
 const API_BATCH2_PATHS: &[&str] = &[
     "/api/settings",
     "/api/combos",
     "/api/provider-nodes",
     "/api/proxy-pools",
+    "/api/providers",
 ];
 
 /// isLoopbackHostname dashboardGuard (Host/Origin/socket).
@@ -612,6 +622,12 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
     let path = req.uri().path().to_string();
     let query = req.uri().query().map(str::to_string);
     let headers = req.headers().clone();
+    // ?catalog=1: katalog registry belum di-port -> Node persis
+    // (guard JS di sana yang memutuskan, sama seperti fallback lain).
+    if path == "/api/providers" && query_param(query.as_deref(), "catalog").as_deref() == Some("1")
+    {
+        return proxy(State(state), ConnectInfo(peer), req).await;
+    }
     // Mode publik: jalur publik tidak pernah melihat dashboard API.
     if state.public_mode && headers.get("x-yur-public").and_then(|v| v.to_str().ok()) == Some("1") {
         return batch2_deny(StatusCode::NOT_FOUND, "Not found");
@@ -629,6 +645,10 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
     let db_path = state.db_path.clone();
     let data_dir = state.data_dir.clone();
     let headroom_url = state.headroom_url.clone();
+    let master_source = yur_db::conn_crypto::MasterSecretSource {
+        env_secret: state.master_secret_env.clone(),
+        data_dir: state.data_dir.clone(),
+    };
     let outcome = tokio::task::spawn_blocking(move || -> Batch2 {
         let Ok(db) = yur_db::YurDb::open_readonly(&db_path) else {
             return Batch2::Fallback;
@@ -717,7 +737,7 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
                     return Batch2::Fallback;
                 };
                 let usage = if include_usage {
-                    match db.proxy_pool_usage_counts() {
+                    match db.proxy_pool_usage_counts(&master_source) {
                         Ok(Some(counts)) => Some(counts),
                         _ => return Batch2::Fallback,
                     }
@@ -725,6 +745,18 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
                     None
                 };
                 match api::proxy_pools_response(&rows, usage.as_ref()) {
+                    Some(v) => Batch2::Allow(v, false),
+                    None => Batch2::Fallback,
+                }
+            }
+            "/api/providers" => {
+                let (Ok(Some(rows)), Ok(nodes)) = (
+                    db.list_provider_connections(),
+                    db.list_provider_nodes(),
+                ) else {
+                    return Batch2::Fallback;
+                };
+                match api::providers_response(&rows, &nodes, &master_source) {
                     Some(v) => Batch2::Allow(v, false),
                     None => Batch2::Fallback,
                 }

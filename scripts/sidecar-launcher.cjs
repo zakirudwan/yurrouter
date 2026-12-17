@@ -64,6 +64,9 @@ function startSidecar(env = process.env, spawnFn = spawn, root, options = {}) {
   if (env.YUR_API_RUST === "1") {
     childEnv.YUR_API_RUST = "1";
     for (const k of ["DATA_DIR", "JWT_SECRET", "YUR_DB_PATH"]) if (env[k]) childEnv[k] = env[k];
+    // Batch API #3 (providers + dekripsi connCrypto read-only):
+    // master secret env hanya ke anak saat flag nyala, tidak dilog.
+    if (env.YUR_MASTER_SECRET) childEnv.YUR_MASTER_SECRET = env.YUR_MASTER_SECRET;
     // Batch API #2 (settings/combos/nodes/pools berauth): guard mode
     // publik + env yang dibaca GET /api/settings (feature flags,
     // enable*, default headroomUrl). Hanya saat flag nyala.
