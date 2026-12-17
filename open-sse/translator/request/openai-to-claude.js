@@ -2,7 +2,7 @@ import { register } from "../index.js";
 import { FORMATS } from "../formats.js";
 import { CLAUDE_SYSTEM_PROMPT } from "../../config/appConstants.js";
 // Default fallback JS asli; native Rust hanya opt-in YUR_NATIVE_TRANSLATOR=1, addon throw -> fallback.
-import { adjustMaxTokens } from "../../../src/lib/yur/translatorNative.js";
+import { adjustMaxTokens, tryNativePivotClaude } from "../../../src/lib/yur/translatorNative.js";
 import { safeParseJSON } from "../concerns/json.js";
 import { parseDataUri } from "../concerns/image.js";
 import { stripAnthropicBillingHeader } from "../concerns/message.js";
@@ -16,6 +16,14 @@ const CLAUDE_OAUTH_TOOL_PREFIX = "";
 
 // Convert OpenAI request to Claude format
 export function openaiToClaudeRequest(model, body, stream) {
+  // Pivot Rust di belakang YUR_NATIVE_TRANSLATOR=1 (batch pivot #1);
+  // null = JS asli di bawah yang melayani (flag mati/addon hilang/
+  // input di luar kontrak). Ceiling + system prompt tetap dari JS.
+  const native = tryNativePivotClaude(model, body, stream, () => ({
+    ceiling: getCapabilitiesForModel(null, model).maxOutput || undefined,
+    systemPrompt: CLAUDE_SYSTEM_PROMPT,
+  }));
+  if (native) return native;
   // Tool name mapping for Claude OAuth (capitalizedName → originalName)
   const toolNameMap = new Map();
   // Cap max_tokens at the model's real output ceiling (e.g. Opus 4.8 = 128000),

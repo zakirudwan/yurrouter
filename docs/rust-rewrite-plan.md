@@ -342,3 +342,40 @@ Default/Antigravity, refresh OAuth/parseError tetap JS,
 budget-per-key tetap mati, tes HP, aktivasi produksi
 (pale-tide/hermes-orkut tidak disentuh), push/CI. Kuota 15+15
 tidak terpenuhi (satu agent).
+
+## Batch translator pivot #1, 18 Des 2026
+Spec docs/rust-translator-pivot-batch1-spec.md. Pivot request
+OpenAI -> Claude/Gemini(+CLI base+envelope)/Antigravity (termasuk
+cabang Claude) di-port ke Rust di rust/yur-native/src/translator.rs
+(reuse helper format yang sudah ter-port) dan di-switch di fungsi
+pivot JS-nya sendiri di belakang flag yang sudah ada
+YUR_NATIVE_TRANSLATOR=1 persis (default mati = JS persis; produksi
+tidak berubah). Entropi/state tetap JS dan dipasok eksplisit:
+ceiling model, CLAUDE_SYSTEM_PROMPT, signature default, cached
+thought signature per id (sesi persis jalur JS, termasuk bug
+credentials tidak diteruskan ke base CLI/antigravity-gemini), dan
+project/request/session envelope yang sudah di-resolve JS;
+kelayakan input ketat (lone-surrogate/-0/getter/frozen/aliasing/
+dsb) dicek sebelum resolve supaya input tak layak tanpa
+side-effect. _toolNameMap direkonstruksi sebagai Map JS.
+Fallback fail-open total: flag mati/addon hilang/input di luar
+kontrak/Rust menolak bentuk tak tercerminkan (tool tanpa nama,
+image_url tanpa url, pesan null) -> JS asli utuh.
+Golden differential lawan JS hidup 83/83 (claude 33, gemini 27,
+gemini-cli-base 2, gemini-cli 3, antigravity 18; regenerasi
+deterministik, hash sama dua run), cargo yur-native 142/142,
+vitest native-translator-pivot 12/12 + native-translator/
+request-normalization/billing/golden-request terkait (total
+49/49 di 6 file), clippy tanpa warning baru dari kode pivot
+(yur-native lama belum bersih, tidak diformat massal).
+Bench pivot (VM): kecil 2 msg JS 0,061-0,244ms vs native
+0,205-0,384ms; besar 200 msg JS 0,134-0,360ms vs native
+1,857-2,544ms — native MASIH LEBIH LAMBAT di semua target
+(envelope JSON napi + parser/kloning sendiri), flag opt-in bukan
+klaim menang; aktivasi produksi butuh keputusan bench tersendiri
+sama seperti executor. Belum: response pivot, request pivot lain
+(kiro/cursor/ollama/commandcode/vertex/responses, ->openai),
+translateRequest (thinking/prepareClaude/cloaking tetap JS),
+budget-per-key tetap mati, tes HP, aktivasi produksi (pale-tide/
+hermes-orkut tidak disentuh), push/CI. Kuota 15+15 tidak
+terpenuhi (satu agent).

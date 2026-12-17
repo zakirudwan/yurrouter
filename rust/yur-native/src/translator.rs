@@ -3291,6 +3291,1603 @@ pub fn from_open_ai_finish(reason: Option<&Json>, format: Option<&Json>) -> Opti
     reason.cloned()
 }
 
+// ─── Pivot request OpenAI -> Claude/Gemini/Antigravity ──────────────────
+//
+// Port `open-sse/translator/request/openai-to-claude.js` +
+// `openai-to-gemini.js` (batch pivot #1, 18 Des 2026; spec
+// docs/rust-translator-pivot-batch1-spec.md). Entropi/state tetap
+// milik JS dan dipasok eksplisit: ceiling model, system prompt
+// Claude, signature default, cached thought signature per id, dan
+// project/request/session envelope yang sudah di-resolve JS.
+// `None` = bentuk tidak dicerminkan persis (JS akan melempar atau
+// mengkoersi di luar JSON) -> wrapper jatuh ke fallback JS asli,
+// tidak pernah menebak. Kunci yang di JS bernilai undefined
+// dihilangkan (JSON.stringify pun menghilangkannya).
+
+fn pivot_role(msg: &Json) -> Option<&str> {
+    msg.get("role").and_then(|r| r.as_str())
+}
+
+/// Set kunci hanya bila nilainya ada (undefined JS hilang di JSON).
+fn pivot_set_opt(obj: &mut Json, key: &str, value: Option<Json>) {
+    if let Some(v) = value {
+        obj.set(key, v);
+    }
+}
+
+/// `JSON.stringify(v, null, 2)` untuk nilai JSON.
+fn stringify_pretty(value: &Json, indent: usize) -> String {
+    match value {
+        Json::Arr(items) => {
+            if items.is_empty() {
+                return "[]".to_owned();
+            }
+            let pad = "  ".repeat(indent + 1);
+            let close_pad = "  ".repeat(indent);
+            let inner: Vec<String> = items
+                .iter()
+                .map(|item| format!("{pad}{}", stringify_pretty(item, indent + 1)))
+                .collect();
+            format!("[\n{}\n{close_pad}]", inner.join(",\n"))
+        }
+        Json::Obj(pairs) => {
+            if pairs.is_empty() {
+                return "{}".to_owned();
+            }
+            let pad = "  ".repeat(indent + 1);
+            let close_pad = "  ".repeat(indent);
+            let inner: Vec<String> = pairs
+                .iter()
+                .map(|(key, val)| {
+                    let mut k = String::new();
+                    write_json_string(&mut k, key);
+                    format!("{pad}{k}: {}", stringify_pretty(val, indent + 1))
+                })
+                .collect();
+            format!("{{\n{}\n{close_pad}}}", inner.join(",\n"))
+        }
+        other => stringify_json(other),
+    }
+}
+
+/// `stripAnthropicBillingHeader(text)` concerns/message.js:
+/// buang baris header billing di awal (case-insensitive).
+fn strip_anthropic_billing_header(text: &str) -> String {
+    const PREFIX: &str = "x-anthropic-billing-header:";
+    let head: String = text.chars().take(PREFIX.len()).collect();
+    if head.len() == PREFIX.len() && head.eq_ignore_ascii_case(PREFIX) {
+        let rest = &text[head.len()..];
+        let line_end = rest.find('\n').unwrap_or(rest.len());
+        let mut after = &rest[line_end..];
+        if after.starts_with('\n') {
+            after = &after[1..];
+        }
+        // Regex asli: [^\n]* menelan \r sebelum \n juga.
+        return after.to_owned();
+    }
+    text.to_owned()
+}
+
+/// `parseDataUri(url)` concerns/image.js.
+fn parse_data_uri(url: &str) -> Option<(String, String)> {
+    let rest = url.strip_prefix("data:")?;
+    let semi = rest.find(';')?;
+    if semi == 0 {
+        return None;
+    }
+    let mime = &rest[..semi];
+    let data = rest[semi..].strip_prefix(";base64,")?;
+    if data.is_empty() {
+        return None;
+    }
+    Some((mime.to_owned(), data.to_owned()))
+}
+
+/// `safeParseJSON(str, fallback=str)` concerns/json.js.
+fn safe_parse_json_or_self(value: &Json) -> Json {
+    match value {
+        Json::Str(s) => parse_json(s).unwrap_or_else(|| value.clone()),
+        other => other.clone(),
+    }
+}
+
+/// `tryParseJSON(str)` = safeParseJSON(str, null); non-string
+/// diteruskan apa adanya. `None` di sini = undefined JS.
+fn try_parse_json(value: Option<&Json>) -> Option<Json> {
+    match value {
+        None => None,
+        Some(Json::Str(s)) => Some(parse_json(s).unwrap_or(Json::Null)),
+        Some(other) => Some(other.clone()),
+    }
+}
+
+/// Pesan harus objek; bentuk lain di JS melempar / berkoersi aneh.
+fn pivot_messages(body: &Json) -> Option<Option<Vec<Json>>> {
+    match body.get("messages") {
+        None => Some(None),
+        Some(Json::Arr(items)) => {
+            if items.iter().all(|m| m.is_obj()) {
+                Some(Some(items.clone()))
+            } else {
+                None
+            }
+        }
+        Some(_) => Some(None),
+    }
+}
+
+/// Part konten array harus objek (part.type di JS melempar untuk
+/// null; untuk primitif lain hasilnya undefined dan part dilewati —
+/// bentuk itu jatuh ke fallback supaya tidak ditebak).
+fn pivot_parts(content: &Json) -> Option<Vec<Json>> {
+    match content {
+        Json::Arr(items) if items.iter().all(|p| p.is_obj()) => Some(items.clone()),
+        _ => None,
+    }
+}
+
+fn pivot_extract_text(content: Option<&Json>, separator: &str) -> Option<String> {
+    match content {
+        Some(Json::Arr(_)) => {
+            let parts = pivot_parts(content.expect("array"))?;
+            Some(extract_text_content(&Json::Arr(parts), separator))
+        }
+        Some(other) => Some(extract_text_content(other, separator)),
+        None => Some(String::new()),
+    }
+}
+
+// ─── OpenAI -> Claude ────────────────────────────────────────────────────
+
+fn pivot_tool_result_is_error(source: &Json) -> bool {
+    if matches!(source.get("is_error"), Some(Json::Bool(true))) {
+        return true;
+    }
+    source.get("status").and_then(|s| s.as_str()) == Some("error")
+}
+
+fn pivot_tool_result_block(tool_use_id: Option<Json>, content: Option<Json>, source: &Json) -> Json {
+    let mut block = Json::obj(vec![("type", Json::str("tool_result"))]);
+    pivot_set_opt(&mut block, "tool_use_id", tool_use_id);
+    pivot_set_opt(&mut block, "content", content);
+    block.set("is_error", Json::Bool(pivot_tool_result_is_error(source)));
+    block
+}
+
+fn pivot_convert_tool_result_content(content: Option<&Json>) -> Option<Option<Json>> {
+    let content = match content {
+        None => return Some(None),
+        Some(c) => c,
+    };
+    if !matches!(content, Json::Arr(_)) {
+        return Some(Some(content.clone()));
+    }
+    let parts_in = pivot_parts(content)?;
+    let mut parts: Vec<Json> = Vec::new();
+    for part in &parts_in {
+        match part.get("type").and_then(|t| t.as_str()) {
+            Some("text") if opt_truthy(part.get("text")) => {
+                parts.push(Json::obj(vec![
+                    ("type", Json::str("text")),
+                    ("text", part.get("text").cloned().unwrap_or(Json::Null)),
+                ]));
+            }
+            Some("image_url")
+                if opt_truthy(part.get("image_url"))
+                    && opt_truthy(part.get("image_url").and_then(|u| u.get("url"))) =>
+            {
+                let url = part
+                    .get("image_url")
+                    .and_then(|u| u.get("url"))
+                    .and_then(|u| u.as_str())?;
+                if let Some((mime, data)) = parse_data_uri(url) {
+                    parts.push(Json::obj(vec![
+                        ("type", Json::str("image")),
+                        (
+                            "source",
+                            Json::obj(vec![
+                                ("type", Json::str("base64")),
+                                ("media_type", Json::Str(mime)),
+                                ("data", Json::Str(data)),
+                            ]),
+                        ),
+                    ]));
+                } else if url.starts_with("http://") || url.starts_with("https://") {
+                    parts.push(Json::obj(vec![
+                        ("type", Json::str("image")),
+                        (
+                            "source",
+                            Json::obj(vec![
+                                ("type", Json::str("url")),
+                                ("url", Json::str(url)),
+                            ]),
+                        ),
+                    ]));
+                }
+            }
+            Some("image") if opt_truthy(part.get("source")) => {
+                parts.push(Json::obj(vec![
+                    ("type", Json::str("image")),
+                    ("source", part.get("source").cloned().unwrap_or(Json::Null)),
+                ]));
+            }
+            _ => {}
+        }
+    }
+    if parts.is_empty() {
+        Some(Some(content.clone()))
+    } else {
+        Some(Some(Json::Arr(parts)))
+    }
+}
+
+fn pivot_claude_blocks(msg: &Json) -> Option<Vec<Json>> {
+    let mut blocks: Vec<Json> = Vec::new();
+    match pivot_role(msg) {
+        Some("tool") => {
+            let content = pivot_convert_tool_result_content(msg.get("content"))?;
+            blocks.push(pivot_tool_result_block(
+                msg.get("tool_call_id").cloned(),
+                content,
+                msg,
+            ));
+        }
+        Some("user") => match msg.get("content") {
+            Some(Json::Str(s)) => {
+                if !s.is_empty() {
+                    blocks.push(Json::obj(vec![
+                        ("type", Json::str("text")),
+                        ("text", Json::Str(s.clone())),
+                    ]));
+                }
+            }
+            Some(Json::Arr(_)) => {
+                let parts = pivot_parts(msg.get("content").expect("array"))?;
+                for part in &parts {
+                    match part.get("type").and_then(|t| t.as_str()) {
+                        Some("text") if opt_truthy(part.get("text")) => {
+                            blocks.push(Json::obj(vec![
+                                ("type", Json::str("text")),
+                                ("text", part.get("text").cloned().unwrap_or(Json::Null)),
+                            ]));
+                        }
+                        Some("tool_result") => {
+                            blocks.push(pivot_tool_result_block(
+                                part.get("tool_use_id").cloned(),
+                                part.get("content").cloned(),
+                                part,
+                            ));
+                        }
+                        Some("image_url") => {
+                            // part.image_url.url: JS melempar bila
+                            // image_url hilang/null atau url bukan string.
+                            let url = part
+                                .get("image_url")
+                                .and_then(|u| u.get("url"))
+                                .and_then(|u| u.as_str())?;
+                            if let Some((mime, data)) = parse_data_uri(url) {
+                                blocks.push(Json::obj(vec![
+                                    ("type", Json::str("image")),
+                                    (
+                                        "source",
+                                        Json::obj(vec![
+                                            ("type", Json::str("base64")),
+                                            ("media_type", Json::Str(mime)),
+                                            ("data", Json::Str(data)),
+                                        ]),
+                                    ),
+                                ]));
+                            } else if url.starts_with("http://")
+                                || url.starts_with("https://")
+                            {
+                                blocks.push(Json::obj(vec![
+                                    ("type", Json::str("image")),
+                                    (
+                                        "source",
+                                        Json::obj(vec![
+                                            ("type", Json::str("url")),
+                                            ("url", Json::str(url)),
+                                        ]),
+                                    ),
+                                ]));
+                            }
+                        }
+                        Some("image") if opt_truthy(part.get("source")) => {
+                            blocks.push(Json::obj(vec![
+                                ("type", Json::str("image")),
+                                ("source", part.get("source").cloned().unwrap_or(Json::Null)),
+                            ]));
+                        }
+                        Some("file") if opt_truthy(part.get("file")) => {
+                            let file_data = part
+                                .get("file")
+                                .and_then(|f| f.get("file_data"))
+                                .and_then(|d| d.as_str());
+                            if let Some((mime, data)) = file_data.and_then(parse_data_uri) {
+                                if mime == "application/pdf" {
+                                    blocks.push(Json::obj(vec![
+                                        ("type", Json::str("document")),
+                                        (
+                                            "source",
+                                            Json::obj(vec![
+                                                ("type", Json::str("base64")),
+                                                ("media_type", Json::Str(mime)),
+                                                ("data", Json::Str(data)),
+                                            ]),
+                                        ),
+                                    ]));
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        },
+        Some("assistant") => {
+            match msg.get("content") {
+                Some(Json::Arr(_)) => {
+                    let parts = pivot_parts(msg.get("content").expect("array"))?;
+                    for part in &parts {
+                        match part.get("type").and_then(|t| t.as_str()) {
+                            Some("text") if opt_truthy(part.get("text")) => {
+                                blocks.push(Json::obj(vec![
+                                    ("type", Json::str("text")),
+                                    ("text", part.get("text").cloned().unwrap_or(Json::Null)),
+                                ]));
+                            }
+                            Some("tool_use") => {
+                                let mut block =
+                                    Json::obj(vec![("type", Json::str("tool_use"))]);
+                                pivot_set_opt(&mut block, "id", part.get("id").cloned());
+                                pivot_set_opt(&mut block, "name", part.get("name").cloned());
+                                pivot_set_opt(&mut block, "input", part.get("input").cloned());
+                                blocks.push(block);
+                            }
+                            Some("thinking") => {
+                                blocks.push(omit_keys(part, &["cache_control"]));
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                Some(content) if content.truthy() => {
+                    let text = match content {
+                        Json::Str(s) => s.clone(),
+                        _ => String::new(),
+                    };
+                    if !text.is_empty() {
+                        blocks.push(Json::obj(vec![
+                            ("type", Json::str("text")),
+                            ("text", Json::Str(text)),
+                        ]));
+                    }
+                }
+                _ => {}
+            }
+            if let Some(Json::Arr(tool_calls)) = msg.get("tool_calls") {
+                for tc in tool_calls {
+                    if !tc.is_obj() {
+                        return None;
+                    }
+                    if tc.get("type").and_then(|t| t.as_str()) == Some("function") {
+                        let function = tc.get("function").filter(|f| f.is_obj())?;
+                        let name = function.get("name").and_then(|n| n.as_str())?;
+                        let mut block = Json::obj(vec![("type", Json::str("tool_use"))]);
+                        pivot_set_opt(&mut block, "id", tc.get("id").cloned());
+                        block.set("name", Json::str(name));
+                        pivot_set_opt(
+                            &mut block,
+                            "input",
+                            function.get("arguments").map(safe_parse_json_or_self),
+                        );
+                        blocks.push(block);
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    Some(blocks)
+}
+
+fn pivot_convert_tool_choice(choice: &Json) -> Json {
+    match choice {
+        Json::Str(s) => {
+            if s == "required" {
+                Json::obj(vec![("type", Json::str("any"))])
+            } else {
+                Json::obj(vec![("type", Json::str("auto"))])
+            }
+        }
+        Json::Obj(_) | Json::Arr(_) => {
+            if let Some(name) = choice
+                .get("function")
+                .and_then(|f| f.get("name"))
+                .filter(|n| n.truthy())
+            {
+                let mut out = Json::obj(vec![("type", Json::str("tool"))]);
+                out.set("name", name.clone());
+                return out;
+            }
+            match choice.get("type").and_then(|t| t.as_str()) {
+                Some("auto" | "any" | "tool" | "none") => choice.clone(),
+                _ => Json::obj(vec![("type", Json::str("auto"))]),
+            }
+        }
+        _ => Json::obj(vec![("type", Json::str("auto"))]),
+    }
+}
+
+/// `openaiToClaudeRequest(model, body, stream)` persis; ceiling dan
+/// system prompt dipasok JS. Mengembalikan (result, pasangan
+/// _toolNameMap) — Map-nya direkonstruksi wrapper JS.
+pub fn openai_to_claude_request(
+    model: &str,
+    body: &Json,
+    stream: Option<&Json>,
+    ceiling: Option<&Json>,
+    system_prompt: &str,
+) -> Option<(Json, Vec<(String, String)>)> {
+    if !body.is_obj() {
+        return None;
+    }
+    let mut tool_name_map: Vec<(String, String)> = Vec::new();
+    let mut result = Json::obj(vec![
+        ("model", Json::str(model)),
+        ("max_tokens", adjust_max_tokens(body, ceiling)),
+    ]);
+    pivot_set_opt(&mut result, "stream", stream.cloned());
+    if let Some(temperature) = body.get("temperature") {
+        result.set("temperature", temperature.clone());
+    }
+    result.set("messages", Json::Arr(Vec::new()));
+    let mut system_parts: Vec<String> = Vec::new();
+
+    if let Some(messages) = pivot_messages(body)? {
+        for msg in &messages {
+            if pivot_role(msg) == Some("system") {
+                let texts: Vec<String> = match msg.get("content") {
+                    Some(Json::Arr(_)) => {
+                        let parts = pivot_parts(msg.get("content").expect("array"))?;
+                        parts
+                            .iter()
+                            .filter(|p| {
+                                p.get("type").and_then(|t| t.as_str()) == Some("text")
+                            })
+                            .map(|p| match p.get("text") {
+                                Some(Json::Str(s)) => strip_anthropic_billing_header(s),
+                                _ => String::new(),
+                            })
+                            .collect()
+                    }
+                    Some(Json::Str(s)) => vec![strip_anthropic_billing_header(s)],
+                    _ => vec![String::new()],
+                };
+                system_parts.extend(texts.into_iter().filter(|t| !t.is_empty()));
+            }
+        }
+
+        let mut out_messages: Vec<Json> = Vec::new();
+        let mut current_role: Option<&str> = None;
+        let mut current_parts: Vec<Json> = Vec::new();
+        for msg in messages.iter().filter(|m| pivot_role(m) != Some("system")) {
+            let new_role = match pivot_role(msg) {
+                Some("user" | "tool") => "user",
+                _ => "assistant",
+            };
+            let blocks = pivot_claude_blocks(msg)?;
+            let has_tool_use = blocks
+                .iter()
+                .any(|b| b.get("type").and_then(|t| t.as_str()) == Some("tool_use"));
+            let has_tool_result = blocks
+                .iter()
+                .any(|b| b.get("type").and_then(|t| t.as_str()) == Some("tool_result"));
+
+            if has_tool_result {
+                let tool_results: Vec<Json> = blocks
+                    .iter()
+                    .filter(|b| {
+                        b.get("type").and_then(|t| t.as_str()) == Some("tool_result")
+                    })
+                    .cloned()
+                    .collect();
+                let others: Vec<Json> = blocks
+                    .iter()
+                    .filter(|b| {
+                        b.get("type").and_then(|t| t.as_str()) != Some("tool_result")
+                    })
+                    .cloned()
+                    .collect();
+                if let Some(role) = current_role {
+                    if !current_parts.is_empty() {
+                        out_messages.push(Json::obj(vec![
+                            ("role", Json::str(role)),
+                            ("content", Json::Arr(std::mem::take(&mut current_parts))),
+                        ]));
+                    }
+                }
+                if !tool_results.is_empty() {
+                    out_messages.push(Json::obj(vec![
+                        ("role", Json::str("user")),
+                        ("content", Json::Arr(tool_results)),
+                    ]));
+                }
+                if !others.is_empty() {
+                    current_role = Some(new_role);
+                    current_parts.extend(others);
+                }
+                continue;
+            }
+
+            if current_role != Some(new_role) {
+                if let Some(role) = current_role {
+                    if !current_parts.is_empty() {
+                        out_messages.push(Json::obj(vec![
+                            ("role", Json::str(role)),
+                            ("content", Json::Arr(std::mem::take(&mut current_parts))),
+                        ]));
+                    }
+                }
+                current_role = Some(new_role);
+            }
+            current_parts.extend(blocks);
+            if has_tool_use {
+                if let Some(role) = current_role {
+                    if !current_parts.is_empty() {
+                        out_messages.push(Json::obj(vec![
+                            ("role", Json::str(role)),
+                            ("content", Json::Arr(std::mem::take(&mut current_parts))),
+                        ]));
+                    }
+                }
+            }
+        }
+        if let Some(role) = current_role {
+            if !current_parts.is_empty() {
+                out_messages.push(Json::obj(vec![
+                    ("role", Json::str(role)),
+                    ("content", Json::Arr(current_parts)),
+                ]));
+            }
+        }
+
+        // cache_control pada blok valid terakhir pesan assistant terakhir.
+        for message in out_messages.iter_mut().rev() {
+            if pivot_role(message) != Some("assistant") {
+                continue;
+            }
+            let mut placed = false;
+            if let Some(Json::Arr(content)) = message.get_mut("content") {
+                if content.is_empty() {
+                    continue;
+                }
+                for block in content.iter_mut().rev() {
+                    if matches!(
+                        block.get("type").and_then(|t| t.as_str()),
+                        Some("text" | "tool_use" | "tool_result" | "image")
+                    ) {
+                        block.set(
+                            "cache_control",
+                            Json::obj(vec![("type", Json::str("ephemeral"))]),
+                        );
+                        placed = true;
+                        break;
+                    }
+                }
+            }
+            if placed {
+                break;
+            }
+            // JS: break sesudah pesan assistant terakhir walau tidak
+            // ada blok valid (loop luar break tanpa syarat sesudah
+            // menemukan assistant ber-content non-kosong).
+            if matches!(message.get("content"), Some(Json::Arr(c)) if !c.is_empty()) {
+                break;
+            }
+        }
+        result.set("messages", Json::Arr(out_messages));
+    }
+
+    if let Some(response_format) = body.get("response_format").filter(|r| r.truthy()) {
+        match response_format.get("type").and_then(|t| t.as_str()) {
+            Some("json_schema") => {
+                if let Some(schema) = response_format
+                    .get("json_schema")
+                    .and_then(|j| j.get("schema"))
+                    .filter(|s| s.truthy())
+                {
+                    system_parts.push(format!(
+                        "You must respond with valid JSON that strictly follows this JSON schema:\n```json\n{}\n```\nRespond ONLY with the JSON object, no other text.",
+                        stringify_pretty(schema, 0)
+                    ));
+                }
+            }
+            Some("json_object") => {
+                system_parts.push(
+                    "You must respond with valid JSON. Respond ONLY with a JSON object, no other text."
+                        .to_owned(),
+                );
+            }
+            _ => {}
+        }
+    }
+
+    let claude_code_prompt = Json::obj(vec![
+        ("type", Json::str("text")),
+        ("text", Json::str(system_prompt)),
+    ]);
+    if system_parts.is_empty() {
+        result.set("system", Json::Arr(vec![claude_code_prompt]));
+    } else {
+        result.set(
+            "system",
+            Json::Arr(vec![
+                claude_code_prompt,
+                Json::obj(vec![
+                    ("type", Json::str("text")),
+                    ("text", Json::Str(system_parts.join("\n"))),
+                    (
+                        "cache_control",
+                        Json::obj(vec![
+                            ("type", Json::str("ephemeral")),
+                            ("ttl", Json::str("1h")),
+                        ]),
+                    ),
+                ]),
+            ]),
+        );
+    }
+
+    if let Some(Json::Arr(tools)) = body.get("tools") {
+        let mut out_tools: Vec<Json> = Vec::new();
+        for tool in tools {
+            if !tool.is_obj() {
+                return None;
+            }
+            let tool_type = tool.get("type");
+            if opt_truthy(tool_type)
+                && tool_type.and_then(|t| t.as_str()) != Some("function")
+            {
+                out_tools.push(tool.clone());
+                continue;
+            }
+            let tool_data = match tool.get("function") {
+                Some(f) if !matches!(f, Json::Null) => f,
+                _ => tool,
+            };
+            if !tool_data.is_obj() {
+                return None;
+            }
+            let original_name = tool_data.get("name").and_then(|n| n.as_str())?;
+            if !tool_name_map.iter().any(|(k, _)| k == original_name) {
+                tool_name_map.push((original_name.to_owned(), original_name.to_owned()));
+            }
+            let description = match tool_data.get("description") {
+                Some(d) if d.truthy() => d.clone(),
+                _ => Json::str(""),
+            };
+            let input_schema = match tool_data.get("parameters") {
+                Some(p) if p.truthy() => p.clone(),
+                _ => match tool_data.get("input_schema") {
+                    Some(s) if s.truthy() => s.clone(),
+                    _ => Json::obj(vec![
+                        ("type", Json::str("object")),
+                        ("properties", Json::obj(vec![])),
+                        ("required", Json::Arr(Vec::new())),
+                    ]),
+                },
+            };
+            out_tools.push(Json::obj(vec![
+                ("name", Json::str(original_name)),
+                ("description", description),
+                ("input_schema", input_schema),
+            ]));
+        }
+        if let Some(last) = out_tools.last_mut() {
+            last.set(
+                "cache_control",
+                Json::obj(vec![
+                    ("type", Json::str("ephemeral")),
+                    ("ttl", Json::str("1h")),
+                ]),
+            );
+        }
+        result.set("tools", Json::Arr(out_tools));
+    }
+
+    if let Some(choice) = body.get("tool_choice").filter(|c| c.truthy()) {
+        result.set("tool_choice", pivot_convert_tool_choice(choice));
+    }
+
+    Some((result, tool_name_map))
+}
+
+/// `openaiToClaudeRequestForAntigravity`: pivot Claude lalu buang
+/// system prompt Claude Code (prefix tool kosong, jadi strip nama
+/// adalah no-op yang tidak perlu ditiru).
+fn openai_to_claude_for_antigravity(
+    model: &str,
+    body: &Json,
+    stream: Option<&Json>,
+    ceiling: Option<&Json>,
+    system_prompt: &str,
+) -> Option<Json> {
+    let (mut result, _map) =
+        openai_to_claude_request(model, body, stream, ceiling, system_prompt)?;
+    if let Some(Json::Arr(system)) = result.get("system").cloned() {
+        let kept: Vec<Json> = system
+            .into_iter()
+            .filter(|block| match block.get("text") {
+                Some(Json::Str(s)) if !s.is_empty() => !s.contains("You are Claude Code"),
+                _ => true,
+            })
+            .collect();
+        if kept.is_empty() {
+            result.delete("system");
+        } else {
+            result.set("system", Json::Arr(kept));
+        }
+    }
+    Some(result)
+}
+
+// ─── OpenAI -> Gemini ────────────────────────────────────────────────────
+
+/// `sanitizeGeminiFunctionName(name)`; None = nama truthy non-string
+/// (JS melempar di .replace) -> fallback.
+fn sanitize_gemini_function_name(name: Option<&Json>) -> Option<String> {
+    let name = match name {
+        Some(Json::Str(s)) if !s.is_empty() => s.clone(),
+        Some(other) if other.truthy() => return None,
+        _ => return Some("_unknown".to_owned()),
+    };
+    let mut sanitized = String::new();
+    for ch in name.chars() {
+        if ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.' | ':' | '-') {
+            sanitized.push(ch);
+        } else if (ch as u32) > 0xFFFF {
+            sanitized.push_str("__");
+        } else {
+            sanitized.push('_');
+        }
+    }
+    if !sanitized
+        .chars()
+        .next()
+        .map(|c| c.is_ascii_alphabetic() || c == '_')
+        .unwrap_or(false)
+    {
+        sanitized = format!("_{sanitized}");
+    }
+    Some(sanitized.chars().take(64).collect())
+}
+
+/// Kunci objek JS untuk id: String(id), undefined -> "undefined".
+fn pivot_id_key(id: Option<&Json>) -> String {
+    match id {
+        None => "undefined".to_owned(),
+        Some(v) => js_string(v),
+    }
+}
+
+struct ToolCallIdUniquifier {
+    used: Vec<String>,
+}
+
+impl ToolCallIdUniquifier {
+    /// `createToolCallIdUniquifier().next(id)`; id objek/array selalu
+    /// unik di Set JS (identitas), diteruskan apa adanya.
+    fn next(&mut self, id: Option<&Json>) -> Option<Json> {
+        let id = id?;
+        if !id.truthy() {
+            return Some(id.clone());
+        }
+        let tag = match id {
+            Json::Str(s) => format!("s:{s}"),
+            Json::Num(n) => format!("n:{}", number_to_string(*n)),
+            Json::Bool(b) => format!("b:{b}"),
+            _ => return Some(id.clone()),
+        };
+        if !self.used.contains(&tag) {
+            self.used.push(tag);
+            return Some(id.clone());
+        }
+        let base = js_string(id);
+        let mut n = 2usize;
+        let mut candidate = format!("{base}-{n}");
+        while self.used.contains(&format!("s:{candidate}")) {
+            candidate = format!("{base}-{n}");
+            n += 1;
+        }
+        self.used.push(format!("s:{candidate}"));
+        Some(Json::Str(candidate))
+    }
+}
+
+/// `openaiToGeminiBase(model, body, stream, signature, sessionId)`
+/// dengan cached signature + allowSampling dipasok JS.
+pub fn openai_to_gemini_base(
+    model: &str,
+    body: &Json,
+    signature: &str,
+    cached_signatures: &Json,
+    allow_sampling: bool,
+) -> Option<Json> {
+    if !body.is_obj() {
+        return None;
+    }
+    let mut generation_config = Json::obj(vec![]);
+    if allow_sampling {
+        if let Some(v) = body.get("temperature") {
+            generation_config.set("temperature", v.clone());
+        }
+        if let Some(v) = body.get("top_p") {
+            generation_config.set("topP", v.clone());
+        }
+        if let Some(v) = body.get("top_k") {
+            generation_config.set("topK", v.clone());
+        }
+    }
+    if let Some(v) = body.get("max_tokens") {
+        generation_config.set("maxOutputTokens", v.clone());
+    }
+    let mut result = Json::obj(vec![
+        ("model", Json::str(model)),
+        ("contents", Json::Arr(Vec::new())),
+        ("generationConfig", generation_config),
+        ("safetySettings", default_safety_settings()),
+    ]);
+
+    let messages = pivot_messages(body)?;
+    let empty: Vec<Json> = Vec::new();
+    let messages_ref: &Vec<Json> = messages.as_ref().unwrap_or(&empty);
+
+    // tcID2Name + antrean toolResponses per id (kunci String(id)).
+    let mut tc_id_to_name: Vec<(String, Json)> = Vec::new();
+    for msg in messages_ref {
+        if pivot_role(msg) == Some("assistant") {
+            if let Some(tool_calls) = msg.get("tool_calls").filter(|t| t.truthy()) {
+                let tool_calls = tool_calls.as_arr()?;
+                for tc in tool_calls {
+                    if !tc.is_obj() {
+                        return None;
+                    }
+                    if tc.get("type").and_then(|t| t.as_str()) == Some("function")
+                        && opt_truthy(tc.get("id"))
+                        && opt_truthy(tc.get("function").and_then(|f| f.get("name")))
+                    {
+                        let key = pivot_id_key(tc.get("id"));
+                        let name = tc
+                            .get("function")
+                            .and_then(|f| f.get("name"))
+                            .cloned()
+                            .unwrap_or(Json::Null);
+                        if let Some(slot) =
+                            tc_id_to_name.iter_mut().find(|(k, _)| *k == key)
+                        {
+                            slot.1 = name;
+                        } else {
+                            tc_id_to_name.push((key, name));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut tool_responses: Vec<(String, Vec<Option<Json>>)> = Vec::new();
+    for msg in messages_ref {
+        if pivot_role(msg) == Some("tool") && opt_truthy(msg.get("tool_call_id")) {
+            let key = pivot_id_key(msg.get("tool_call_id"));
+            let content = msg.get("content").cloned();
+            if let Some(slot) = tool_responses.iter_mut().find(|(k, _)| *k == key) {
+                slot.1.push(content);
+            } else {
+                tool_responses.push((key, vec![content]));
+            }
+        }
+    }
+    let mut tool_response_cursor: Vec<(String, usize)> = Vec::new();
+    let cursor_of = |cursor: &Vec<(String, usize)>, key: &str| -> usize {
+        cursor
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| *v)
+            .unwrap_or(0)
+    };
+    let mut uniquifier = ToolCallIdUniquifier { used: Vec::new() };
+    let mut contents: Vec<Json> = Vec::new();
+
+    for (i, msg) in messages_ref.iter().enumerate() {
+        let role = pivot_role(msg);
+        let content = msg.get("content");
+        if role == Some("system") && messages_ref.len() > 1 {
+            let text = match content {
+                Some(Json::Str(s)) => s.clone(),
+                other => pivot_extract_text(other, "")?,
+            };
+            result.set(
+                "systemInstruction",
+                Json::obj(vec![
+                    ("role", Json::str("user")),
+                    (
+                        "parts",
+                        Json::Arr(vec![Json::obj(vec![("text", Json::Str(text))])]),
+                    ),
+                ]),
+            );
+        } else if role == Some("user")
+            || (role == Some("system") && messages_ref.len() == 1)
+        {
+            if let Some(Json::Arr(_)) = content {
+                pivot_parts(content.expect("array"))?;
+            }
+            let parts = match content {
+                Some(c) => convert_open_ai_content_to_parts(c),
+                None => Json::Arr(Vec::new()),
+            };
+            if matches!(&parts, Json::Arr(p) if !p.is_empty()) {
+                contents.push(Json::obj(vec![
+                    ("role", Json::str("user")),
+                    ("parts", parts),
+                ]));
+            }
+        } else if role == Some("assistant") {
+            let mut parts: Vec<Json> = Vec::new();
+            if let Some(reasoning) = msg.get("reasoning_content").filter(|r| r.truthy()) {
+                parts.push(Json::obj(vec![
+                    ("thought", Json::Bool(true)),
+                    ("text", reasoning.clone()),
+                ]));
+                parts.push(Json::obj(vec![
+                    ("thoughtSignature", Json::str(signature)),
+                    ("text", Json::str("")),
+                ]));
+            }
+            if opt_truthy(content) {
+                let text = match content {
+                    Some(Json::Str(s)) => s.clone(),
+                    other => pivot_extract_text(other, "")?,
+                };
+                if !text.is_empty() {
+                    parts.push(Json::obj(vec![("text", Json::Str(text))]));
+                }
+            }
+
+            let tool_calls = match msg.get("tool_calls") {
+                Some(Json::Arr(calls)) => Some(calls.clone()),
+                _ => None,
+            };
+            if let Some(tool_calls) = tool_calls {
+                let mut tool_call_ids: Vec<(Option<Json>, Option<Json>, Option<Json>)> =
+                    Vec::new();
+                let mut first_seen = false;
+                for tc in &tool_calls {
+                    if !tc.is_obj() {
+                        return None;
+                    }
+                    if tc.get("type").and_then(|t| t.as_str()) != Some("function") {
+                        continue;
+                    }
+                    let function = tc.get("function").filter(|f| f.is_obj())?;
+                    let args = match function.get("arguments").filter(|a| a.truthy()) {
+                        Some(a) => try_parse_json(Some(a)).unwrap_or(Json::Null),
+                        None => Json::obj(vec![]),
+                    };
+                    let cached_sig = match tc.get("id") {
+                        Some(Json::Str(id)) if !id.is_empty() => cached_signatures
+                            .get(id)
+                            .and_then(|s| s.as_str())
+                            .filter(|s| !s.is_empty())
+                            .map(|s| s.to_owned()),
+                        _ => None,
+                    };
+                    let call_sig = cached_sig.or_else(|| {
+                        if first_seen {
+                            None
+                        } else {
+                            Some(signature.to_owned())
+                        }
+                    });
+                    first_seen = true;
+                    let emit_id = uniquifier.next(tc.get("id"));
+                    let mut call = Json::obj(vec![]);
+                    pivot_set_opt(&mut call, "id", emit_id.clone());
+                    call.set(
+                        "name",
+                        Json::Str(sanitize_gemini_function_name(function.get("name"))?),
+                    );
+                    call.set("args", args);
+                    let mut part = Json::obj(vec![("functionCall", call)]);
+                    if let Some(sig) = call_sig {
+                        part.set("thoughtSignature", Json::Str(sig));
+                    }
+                    parts.push(part);
+                    tool_call_ids.push((
+                        tc.get("id").cloned(),
+                        emit_id,
+                        function.get("name").cloned(),
+                    ));
+                }
+
+                if !parts.is_empty() {
+                    contents.push(Json::obj(vec![
+                        ("role", Json::str("model")),
+                        ("parts", Json::Arr(std::mem::take(&mut parts))),
+                    ]));
+                }
+
+                let is_intermediate = i < messages_ref.len() - 1;
+                let has_actual = tool_call_ids.iter().any(|(orig_id, _, _)| {
+                    let key = pivot_id_key(orig_id.as_ref());
+                    let queue_len = tool_responses
+                        .iter()
+                        .find(|(k, _)| *k == key)
+                        .map(|(_, q)| q.len())
+                        .unwrap_or(0);
+                    cursor_of(&tool_response_cursor, &key) < queue_len
+                });
+                if has_actual || is_intermediate {
+                    let mut tool_parts: Vec<Json> = Vec::new();
+                    for (orig_id, emit_id, call_name) in &tool_call_ids {
+                        let key = pivot_id_key(orig_id.as_ref());
+                        let cursor = cursor_of(&tool_response_cursor, &key);
+                        let queue = tool_responses
+                            .iter()
+                            .find(|(k, _)| *k == key)
+                            .map(|(_, q)| q.clone());
+                        let resp: Option<Json> = match &queue {
+                            Some(q) if cursor < q.len() => {
+                                if let Some(slot) = tool_response_cursor
+                                    .iter_mut()
+                                    .find(|(k, _)| *k == key)
+                                {
+                                    slot.1 = cursor + 1;
+                                } else {
+                                    tool_response_cursor.push((key.clone(), cursor + 1));
+                                }
+                                q[cursor].clone()
+                            }
+                            _ => Some(Json::str("")),
+                        };
+
+                        let mut name = match call_name {
+                            Some(n) if n.truthy() => Some(n.clone()),
+                            _ => tc_id_to_name
+                                .iter()
+                                .find(|(k, _)| *k == key)
+                                .map(|(_, v)| v.clone()),
+                        };
+                        if !opt_truthy(name.as_ref()) {
+                            let orig_str = pivot_id_key(orig_id.as_ref());
+                            let id_parts: Vec<&str> = orig_str.split('-').collect();
+                            name = Some(Json::Str(if id_parts.len() > 2 {
+                                id_parts[..id_parts.len() - 2].join("-")
+                            } else {
+                                orig_str
+                            }));
+                        }
+                        let parsed_resp = try_parse_json(resp.as_ref());
+                        let parsed_resp = match parsed_resp {
+                            None => None,
+                            Some(Json::Null) => Some(Json::obj(vec![(
+                                "result",
+                                resp.clone().unwrap_or(Json::Null),
+                            )])),
+                            Some(other) if !other.is_obj() && !matches!(other, Json::Arr(_)) => {
+                                Some(Json::obj(vec![("result", other)]))
+                            }
+                            Some(other) => Some(other),
+                        };
+                        let mut response = Json::obj(vec![]);
+                        pivot_set_opt(&mut response, "result", parsed_resp);
+                        let mut function_response = Json::obj(vec![]);
+                        pivot_set_opt(&mut function_response, "id", emit_id.clone());
+                        function_response.set(
+                            "name",
+                            Json::Str(sanitize_gemini_function_name(name.as_ref())?),
+                        );
+                        function_response.set("response", response);
+                        tool_parts.push(Json::obj(vec![(
+                            "functionResponse",
+                            function_response,
+                        )]));
+                    }
+                    if !tool_parts.is_empty() {
+                        contents.push(Json::obj(vec![
+                            ("role", Json::str("user")),
+                            ("parts", Json::Arr(tool_parts)),
+                        ]));
+                    }
+                }
+            } else if !parts.is_empty() {
+                contents.push(Json::obj(vec![
+                    ("role", Json::str("model")),
+                    ("parts", Json::Arr(parts)),
+                ]));
+            }
+        }
+    }
+    result.set("contents", Json::Arr(contents));
+
+    if let Some(Json::Arr(tools)) = body.get("tools") {
+        if !tools.is_empty() {
+            let mut declarations: Vec<Json> = Vec::new();
+            for tool in tools {
+                if !tool.is_obj() {
+                    return None;
+                }
+                if opt_truthy(tool.get("name")) && opt_truthy(tool.get("input_schema")) {
+                    let schema = tool.get("input_schema").cloned().unwrap_or(Json::Null);
+                    declarations.push(Json::obj(vec![
+                        (
+                            "name",
+                            Json::Str(sanitize_gemini_function_name(tool.get("name"))?),
+                        ),
+                        (
+                            "description",
+                            match tool.get("description") {
+                                Some(d) if d.truthy() => d.clone(),
+                                _ => Json::str(""),
+                            },
+                        ),
+                        (
+                            "parameters",
+                            clean_json_schema_for_antigravity(&schema),
+                        ),
+                    ]));
+                } else if tool.get("type").and_then(|t| t.as_str()) == Some("function")
+                    && opt_truthy(tool.get("function"))
+                {
+                    let function = tool.get("function").expect("truthy");
+                    let schema = match function.get("parameters") {
+                        Some(p) if p.truthy() => p.clone(),
+                        _ => Json::obj(vec![
+                            ("type", Json::str("object")),
+                            ("properties", Json::obj(vec![])),
+                        ]),
+                    };
+                    declarations.push(Json::obj(vec![
+                        (
+                            "name",
+                            Json::Str(sanitize_gemini_function_name(
+                                function.get("name"),
+                            )?),
+                        ),
+                        (
+                            "description",
+                            match function.get("description") {
+                                Some(d) if d.truthy() => d.clone(),
+                                _ => Json::str(""),
+                            },
+                        ),
+                        (
+                            "parameters",
+                            clean_json_schema_for_antigravity(&schema),
+                        ),
+                    ]));
+                }
+            }
+            if !declarations.is_empty() {
+                result.set(
+                    "tools",
+                    Json::Arr(vec![Json::obj(vec![(
+                        "functionDeclarations",
+                        Json::Arr(declarations),
+                    )])]),
+                );
+            }
+        }
+    }
+
+    let normalized = normalize_gemini_contents(
+        result.get("contents").unwrap_or(&Json::Null),
+        Some(&Json::str(model)),
+    );
+    result.set("contents", normalized);
+    Some(result)
+}
+
+/// `openaiToGeminiCLIRequest`: base + clean skema tools sekali lagi.
+pub fn openai_to_gemini_cli_request(
+    model: &str,
+    body: &Json,
+    signature: &str,
+    cached_signatures: &Json,
+    allow_sampling: bool,
+) -> Option<Json> {
+    let mut gemini =
+        openai_to_gemini_base(model, body, signature, cached_signatures, allow_sampling)?;
+    if let Some(Json::Arr(tools)) = gemini.get_mut("tools") {
+        if let Some(first) = tools.first_mut() {
+            if let Some(Json::Arr(declarations)) = first.get_mut("functionDeclarations") {
+                for declaration in declarations.iter_mut() {
+                    if let Some(parameters) = declaration.get("parameters").cloned() {
+                        if parameters.truthy() {
+                            declaration.set(
+                                "parameters",
+                                clean_json_schema_for_antigravity(&parameters),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Some(gemini)
+}
+
+// ─── Envelope Cloud Code (Gemini CLI / Antigravity) ─────────────────────
+
+pub struct PivotEntropy {
+    pub project: String,
+    pub request_id: String,
+    pub session_id: String,
+}
+
+fn wrap_cloud_code_envelope(
+    model: &str,
+    gemini: &Json,
+    entropy: &PivotEntropy,
+    is_antigravity: bool,
+) -> Json {
+    let mut request = Json::obj(vec![("sessionId", Json::str(&entropy.session_id))]);
+    pivot_set_opt(&mut request, "contents", gemini.get("contents").cloned());
+    pivot_set_opt(
+        &mut request,
+        "systemInstruction",
+        gemini.get("systemInstruction").cloned(),
+    );
+    pivot_set_opt(
+        &mut request,
+        "generationConfig",
+        gemini.get("generationConfig").cloned(),
+    );
+    pivot_set_opt(&mut request, "tools", gemini.get("tools").cloned());
+    if !is_antigravity {
+        pivot_set_opt(
+            &mut request,
+            "safetySettings",
+            gemini.get("safetySettings").cloned(),
+        );
+    }
+    if matches!(gemini.get("tools"), Some(Json::Arr(t)) if !t.is_empty()) {
+        request.set(
+            "toolConfig",
+            Json::obj(vec![(
+                "functionCallingConfig",
+                Json::obj(vec![("mode", Json::str("VALIDATED"))]),
+            )]),
+        );
+    }
+    Json::obj(vec![
+        ("project", Json::str(&entropy.project)),
+        ("model", Json::str(model)),
+        (
+            "userAgent",
+            Json::str(if is_antigravity {
+                "antigravity"
+            } else {
+                "gemini-cli"
+            }),
+        ),
+        ("requestId", Json::str(&entropy.request_id)),
+        ("request", request),
+    ])
+}
+
+fn wrap_cloud_code_envelope_for_claude(
+    model: &str,
+    claude_request: &Json,
+    signature: &str,
+    cached_signatures: &Json,
+    entropy: &PivotEntropy,
+) -> Option<Json> {
+    let temperature = match claude_request.get("temperature") {
+        Some(t) if t.truthy() => t.clone(),
+        _ => Json::Num(1.0),
+    };
+    let max_output = match claude_request.get("max_tokens") {
+        Some(t) if t.truthy() => t.clone(),
+        _ => Json::Num(4096.0),
+    };
+    let mut request = Json::obj(vec![
+        ("sessionId", Json::str(&entropy.session_id)),
+        ("contents", Json::Arr(Vec::new())),
+        (
+            "generationConfig",
+            Json::obj(vec![
+                ("temperature", temperature),
+                ("maxOutputTokens", max_output),
+            ]),
+        ),
+    ]);
+
+    let messages: Vec<Json> = match claude_request.get("messages") {
+        Some(Json::Arr(m)) => m.clone(),
+        _ => Vec::new(),
+    };
+    let mut tool_use_id_to_name: Vec<(String, Json)> = Vec::new();
+    for msg in &messages {
+        if let Some(Json::Arr(blocks)) = msg.get("content") {
+            for block in blocks {
+                if block.get("type").and_then(|t| t.as_str()) == Some("tool_use")
+                    && opt_truthy(block.get("id"))
+                    && opt_truthy(block.get("name"))
+                {
+                    let key = pivot_id_key(block.get("id"));
+                    let name = block.get("name").cloned().unwrap_or(Json::Null);
+                    if let Some(slot) =
+                        tool_use_id_to_name.iter_mut().find(|(k, _)| *k == key)
+                    {
+                        slot.1 = name;
+                    } else {
+                        tool_use_id_to_name.push((key, name));
+                    }
+                }
+            }
+        }
+    }
+
+    let mut contents: Vec<Json> = Vec::new();
+    for msg in &messages {
+        let mut parts: Vec<Json> = Vec::new();
+        match msg.get("content") {
+            Some(Json::Arr(blocks)) => {
+                let mut first_tool_use_seen = false;
+                for block in blocks {
+                    match block.get("type").and_then(|t| t.as_str()) {
+                        Some("text") => {
+                            let mut part = Json::obj(vec![]);
+                            pivot_set_opt(&mut part, "text", block.get("text").cloned());
+                            parts.push(part);
+                        }
+                        Some("tool_use") => {
+                            let cached_sig = match block.get("id") {
+                                Some(Json::Str(id)) if !id.is_empty() => {
+                                    cached_signatures
+                                        .get(id)
+                                        .and_then(|s| s.as_str())
+                                        .filter(|s| !s.is_empty())
+                                        .map(|s| s.to_owned())
+                                }
+                                _ => None,
+                            };
+                            let call_sig = cached_sig.or_else(|| {
+                                if first_tool_use_seen {
+                                    None
+                                } else {
+                                    Some(signature.to_owned())
+                                }
+                            });
+                            first_tool_use_seen = true;
+                            let args = match block.get("input") {
+                                Some(input) if input.truthy() => input.clone(),
+                                _ => Json::obj(vec![]),
+                            };
+                            let mut call = Json::obj(vec![]);
+                            pivot_set_opt(&mut call, "id", block.get("id").cloned());
+                            call.set(
+                                "name",
+                                Json::Str(sanitize_gemini_function_name(
+                                    block.get("name"),
+                                )?),
+                            );
+                            call.set("args", args);
+                            let mut part = Json::obj(vec![("functionCall", call)]);
+                            if let Some(sig) = call_sig {
+                                part.set("thoughtSignature", Json::Str(sig));
+                            }
+                            parts.push(part);
+                        }
+                        Some("tool_result") => {
+                            let content: Option<Json> = match block.get("content") {
+                                Some(Json::Arr(items)) => {
+                                    let joined = items
+                                        .iter()
+                                        .map(|c| {
+                                            if c.get("type").and_then(|t| t.as_str())
+                                                == Some("text")
+                                            {
+                                                match c.get("text") {
+                                                    None | Some(Json::Null) => {
+                                                        String::new()
+                                                    }
+                                                    Some(v) => js_string(v),
+                                                }
+                                            } else {
+                                                stringify_json(c)
+                                            }
+                                        })
+                                        .collect::<Vec<_>>()
+                                        .join("\n");
+                                    Some(Json::Str(joined))
+                                }
+                                other => other.cloned(),
+                            };
+                            let resolved_name = match tool_use_id_to_name
+                                .iter()
+                                .find(|(k, _)| {
+                                    *k == pivot_id_key(block.get("tool_use_id"))
+                                }) {
+                                Some((_, name)) => {
+                                    sanitize_gemini_function_name(Some(name))?
+                                }
+                                None => "tool".to_owned(),
+                            };
+                            let parsed = try_parse_json(content.as_ref());
+                            let result_value = match parsed {
+                                Some(v) if v.truthy() => Some(v),
+                                _ => content.clone(),
+                            };
+                            let mut response = Json::obj(vec![]);
+                            pivot_set_opt(&mut response, "result", result_value);
+                            let mut function_response = Json::obj(vec![]);
+                            pivot_set_opt(
+                                &mut function_response,
+                                "id",
+                                block.get("tool_use_id").cloned(),
+                            );
+                            function_response
+                                .set("name", Json::Str(resolved_name));
+                            function_response.set("response", response);
+                            parts.push(Json::obj(vec![(
+                                "functionResponse",
+                                function_response,
+                            )]));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            Some(Json::Str(s)) => {
+                parts.push(Json::obj(vec![("text", Json::Str(s.clone()))]));
+            }
+            _ => {}
+        }
+        if !parts.is_empty() {
+            contents.push(Json::obj(vec![
+                (
+                    "role",
+                    Json::str(if pivot_role(msg) == Some("assistant") {
+                        "model"
+                    } else {
+                        "user"
+                    }),
+                ),
+                ("parts", Json::Arr(parts)),
+            ]));
+        }
+    }
+    request.set("contents", Json::Arr(contents));
+
+    if let Some(Json::Arr(tools)) = claude_request.get("tools") {
+        let mut declarations: Vec<Json> = Vec::new();
+        for tool in tools {
+            if opt_truthy(tool.get("name")) && opt_truthy(tool.get("input_schema")) {
+                let schema = tool.get("input_schema").cloned().unwrap_or(Json::Null);
+                declarations.push(Json::obj(vec![
+                    (
+                        "name",
+                        Json::Str(sanitize_gemini_function_name(tool.get("name"))?),
+                    ),
+                    (
+                        "description",
+                        match tool.get("description") {
+                            Some(d) if d.truthy() => d.clone(),
+                            _ => Json::str(""),
+                        },
+                    ),
+                    (
+                        "parameters",
+                        clean_json_schema_for_antigravity(&schema),
+                    ),
+                ]));
+            }
+        }
+        if !declarations.is_empty() {
+            request.set(
+                "tools",
+                Json::Arr(vec![Json::obj(vec![(
+                    "functionDeclarations",
+                    Json::Arr(declarations),
+                )])]),
+            );
+            request.set(
+                "toolConfig",
+                Json::obj(vec![(
+                    "functionCallingConfig",
+                    Json::obj(vec![("mode", Json::str("VALIDATED"))]),
+                )]),
+            );
+        }
+    }
+
+    let mut system_parts: Vec<Json> = Vec::new();
+    match claude_request.get("system") {
+        Some(Json::Arr(blocks)) => {
+            for block in blocks {
+                if opt_truthy(block.get("text")) {
+                    system_parts.push(Json::obj(vec![(
+                        "text",
+                        block.get("text").cloned().unwrap_or(Json::Null),
+                    )]));
+                }
+            }
+        }
+        Some(Json::Str(s)) => {
+            system_parts.push(Json::obj(vec![("text", Json::Str(s.clone()))]));
+        }
+        _ => {}
+    }
+    if !system_parts.is_empty() {
+        request.set(
+            "systemInstruction",
+            Json::obj(vec![
+                ("role", Json::str("user")),
+                ("parts", Json::Arr(system_parts)),
+            ]),
+        );
+    }
+
+    let normalized = normalize_gemini_contents(
+        request.get("contents").unwrap_or(&Json::Null),
+        Some(&Json::str(model)),
+    );
+    request.set("contents", normalized);
+
+    Some(Json::obj(vec![
+        ("project", Json::str(&entropy.project)),
+        ("model", Json::str(model)),
+        ("userAgent", Json::str("antigravity")),
+        ("requestId", Json::str(&entropy.request_id)),
+        ("request", request),
+    ]))
+}
+
+/// `openaiToAntigravityRequest` (antigravity=true) dan envelope
+/// Gemini CLI terdaftar (antigravity=false).
+#[allow(clippy::too_many_arguments)]
+pub fn openai_to_antigravity_request(
+    model: &str,
+    body: &Json,
+    stream: Option<&Json>,
+    ceiling: Option<&Json>,
+    system_prompt: &str,
+    signature_ag: &str,
+    signature_cli: &str,
+    cached_signatures: &Json,
+    allow_sampling: bool,
+    is_antigravity: bool,
+    entropy: &PivotEntropy,
+) -> Option<Json> {
+    if is_antigravity && model.to_lowercase().contains("claude") {
+        let claude_request =
+            openai_to_claude_for_antigravity(model, body, stream, ceiling, system_prompt)?;
+        return wrap_cloud_code_envelope_for_claude(
+            model,
+            &claude_request,
+            signature_ag,
+            cached_signatures,
+            entropy,
+        );
+    }
+    let gemini_cli = openai_to_gemini_cli_request(
+        model,
+        body,
+        signature_cli,
+        cached_signatures,
+        allow_sampling,
+    )?;
+    Some(wrap_cloud_code_envelope(
+        model,
+        &gemini_cli,
+        entropy,
+        is_antigravity,
+    ))
+}
+
 // ─── Lapisan envelope JSON-string untuk binding napi ─────────────────────
 //
 // Tiap fungsi `*_json` menerima satu string JSON berisi objek
@@ -3546,6 +5143,102 @@ pub fn translator_is_valid_claude_signature_json(input: &str) -> Option<String> 
         };
         Json::Bool(is_valid_claude_signature(signature))
     })
+}
+
+/// Envelope pivot OpenAI -> Claude. None = fallback JS.
+pub fn translator_openai_to_claude_request_json(input: &str) -> Option<String> {
+    let env = parse_json(input)?;
+    let model = env.get("model")?.as_str()?;
+    let body = env.get("body")?;
+    let stream = if has_field(&env, "hasStream") {
+        Some(field_or_null(&env, "stream"))
+    } else {
+        None
+    };
+    let ceiling = if has_field(&env, "hasCeiling") {
+        Some(field_or_null(&env, "ceiling"))
+    } else {
+        None
+    };
+    let system_prompt = env.get("systemPrompt")?.as_str()?;
+    let (result, pairs) =
+        openai_to_claude_request(model, body, stream, ceiling, system_prompt)?;
+    let pairs_json = Json::Arr(
+        pairs
+            .into_iter()
+            .map(|(k, v)| Json::Arr(vec![Json::Str(k), Json::Str(v)]))
+            .collect(),
+    );
+    Some(stringify_json(&Json::obj(vec![
+        ("result", result),
+        ("toolNameMap", pairs_json),
+    ])))
+}
+
+/// Envelope pivot OpenAI -> Gemini (cli=false) / Gemini CLI base
+/// (cli=true, tanpa envelope). None = fallback JS.
+pub fn translator_openai_to_gemini_request_json(input: &str) -> Option<String> {
+    let env = parse_json(input)?;
+    let model = env.get("model")?.as_str()?;
+    let body = env.get("body")?;
+    let signature = env.get("signature")?.as_str()?;
+    let cached = env.get("cachedSignatures")?;
+    if !cached.is_obj() {
+        return None;
+    }
+    let allow_sampling = matches!(env.get("allowSampling"), Some(Json::Bool(true)));
+    let result = if has_field(&env, "cli") {
+        openai_to_gemini_cli_request(model, body, signature, cached, allow_sampling)?
+    } else {
+        openai_to_gemini_base(model, body, signature, cached, allow_sampling)?
+    };
+    Some(stringify_json(&Json::obj(vec![("result", result)])))
+}
+
+/// Envelope pivot OpenAI -> Antigravity (antigravity=true) /
+/// envelope Gemini CLI (antigravity=false). None = fallback JS.
+pub fn translator_openai_to_antigravity_request_json(input: &str) -> Option<String> {
+    let env = parse_json(input)?;
+    let model = env.get("model")?.as_str()?;
+    let body = env.get("body")?;
+    let stream = if has_field(&env, "hasStream") {
+        Some(field_or_null(&env, "stream"))
+    } else {
+        None
+    };
+    let ceiling = if has_field(&env, "hasCeiling") {
+        Some(field_or_null(&env, "ceiling"))
+    } else {
+        None
+    };
+    let system_prompt = env.get("systemPrompt").and_then(|s| s.as_str()).unwrap_or("");
+    let signature_ag = env.get("signatureAg")?.as_str()?;
+    let signature_cli = env.get("signatureCli")?.as_str()?;
+    let cached = env.get("cachedSignatures")?;
+    if !cached.is_obj() {
+        return None;
+    }
+    let allow_sampling = matches!(env.get("allowSampling"), Some(Json::Bool(true)));
+    let entropy_env = env.get("entropy")?;
+    let entropy = PivotEntropy {
+        project: entropy_env.get("project")?.as_str()?.to_owned(),
+        request_id: entropy_env.get("requestId")?.as_str()?.to_owned(),
+        session_id: entropy_env.get("sessionId")?.as_str()?.to_owned(),
+    };
+    let result = openai_to_antigravity_request(
+        model,
+        body,
+        stream,
+        ceiling,
+        system_prompt,
+        signature_ag,
+        signature_cli,
+        cached,
+        allow_sampling,
+        has_field(&env, "antigravity"),
+        &entropy,
+    )?;
+    Some(stringify_json(&Json::obj(vec![("result", result)])))
 }
 
 // ─── Tes ─────────────────────────────────────────────────────────────────
@@ -4056,6 +5749,79 @@ mod tests {
             )
             .unwrap(),
             "{\"result\":\"call_5_2\"}"
+        );
+    }
+
+    /// Golden differential pivot vs JS hidup
+    /// (fixtures/translator-pivot-golden.json, generate-pivot.mjs).
+    /// Perbandingan string JSON persis, urutan kunci terkunci.
+    #[test]
+    fn pivot_golden_per_target() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/fixtures/translator-pivot-golden.json"
+        );
+        let text = std::fs::read_to_string(path).expect("fixtures/translator-pivot-golden.json");
+        let doc = parse_json(&text).expect("golden valid");
+        let cases = match doc.get("cases") {
+            Some(Json::Arr(cases)) => cases.clone(),
+            _ => panic!("cases array"),
+        };
+        // Persis 77, bukan >=: fixture hilang/tertimpa tidak boleh
+        // lolos diam-diam. Naikkan bersama kasus baru yang disengaja.
+        assert_eq!(cases.len(), 83, "golden pivot harus persis 83 kasus");
+        let mut counts = std::collections::BTreeMap::new();
+        let mut failures = Vec::new();
+        for case in &cases {
+            let name = case.get("name").and_then(|n| n.as_str()).unwrap_or("?");
+            let target = case.get("target").and_then(|t| t.as_str()).unwrap_or("?");
+            *counts.entry(target.to_owned()).or_insert(0usize) += 1;
+            let input = stringify_json(case.get("input").expect("input"));
+            let actual = match target {
+                "claude" => translator_openai_to_claude_request_json(&input),
+                "gemini" | "gemini-cli-base" => {
+                    translator_openai_to_gemini_request_json(&input)
+                }
+                "gemini-cli" | "antigravity" => {
+                    translator_openai_to_antigravity_request_json(&input)
+                }
+                other => panic!("target tidak dikenal {other}"),
+            };
+            let fallback = matches!(case.get("fallback"), Some(Json::Bool(true)));
+            match (actual, fallback) {
+                (None, true) => {}
+                (None, false) => {
+                    failures.push(format!("{target}/{name}: Rust fallback, JS sukses"))
+                }
+                (Some(out), true) => failures.push(format!(
+                    "{target}/{name}: fallback diharapkan, Rust sukses {out}"
+                )),
+                (Some(out), false) => {
+                    let expected = stringify_json(case.get("expected").expect("expected"));
+                    if out != expected {
+                        failures.push(format!(
+                            "{target}/{name}:\n  expected {expected}\n  actual   {out}"
+                        ));
+                    }
+                }
+            }
+        }
+        eprintln!("golden pivot per target: {counts:?} total {}", cases.len());
+        let expected_counts: std::collections::BTreeMap<String, usize> = [
+            ("antigravity".to_owned(), 18),
+            ("claude".to_owned(), 33),
+            ("gemini".to_owned(), 27),
+            ("gemini-cli".to_owned(), 3),
+            ("gemini-cli-base".to_owned(), 2),
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(counts, expected_counts, "golden per target harus persis");
+        assert!(
+            failures.is_empty(),
+            "{} kasus gagal:\n{}",
+            failures.len(),
+            failures.join("\n")
         );
     }
 }

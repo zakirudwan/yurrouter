@@ -30,7 +30,12 @@
 // mengembalikan envelope rusak juga jatuh ke fallback. Caller asli
 // yang sudah di-wire: adjustMaxTokens di translator/request/
 // {claude,gemini,antigravity}-to-openai.js + openai-to-claude.js
-// (proyeksi minimal, lihat adjustMaxTokens di bawah).
+// (proyeksi minimal, lihat adjustMaxTokens di bawah), dan pivot
+// request OpenAI -> Claude/Gemini/Antigravity di
+// translator/request/openai-to-{claude,gemini}.js lewat
+// tryNativePivot* di bawah (batch pivot #1, spec
+// docs/rust-translator-pivot-batch1-spec.md; golden 83 kasus di
+// rust/yur-native/fixtures/translator-pivot-golden.json).
 // hasValidContent SENGAJA belum di-wire: satu-satunya caller-nya
 // internal formats/claude.js, yang diimpor file ini (sirkular),
 // dan delegasi per-pesan akan men-stringify content tiap pesan.
@@ -587,4 +592,229 @@ export function fromOpenAIFinish(reason, format) {
     if (out !== NO_NATIVE) return out.hasResult ? out.result : undefined;
   }
   return fromOpenAIFinishFallback(reason, format);
+}
+
+// ─── Pivot request OpenAI -> Claude/Gemini/Antigravity (batch #1) ──────
+//
+// Berbeda dengan fungsi di atas, wrapper pivot tidak punya fallback
+// sendiri (fallback-nya fungsi pivot JS asli di
+// open-sse/translator/request/, yang mengimpor file ini — sirkular
+// bila file ini mengimpor mereka). Kontraknya: kembalikan hasil
+// Rust, atau null = pemanggil menjalankan JS asli utuh. Flag sama:
+// hanya YUR_NATIVE_TRANSLATOR=1 persis. Kontrak input ketat pola
+// nativePlan executor (lone-surrogate/-0/getter/non-enumerable/
+// symbol/frozen/sparse/aliasing -> null), dicek SEBELUM callback
+// resolve() dipanggil supaya input tak layak tidak menimbulkan
+// side-effect (store sesi/signature, entropi envelope). resolve()
+// memasok yang tetap milik JS: ceiling, system prompt, signature,
+// cached thought signature, entropi envelope.
+
+function pivotStringSafe(value) {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = value.charCodeAt(i + 1);
+      if (!(next >= 0xdc00 && next <= 0xdfff)) return false;
+      i++;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function pivotJsonSafe(value, seen, depth = 0) {
+  if (value === null) return true;
+  const type = typeof value;
+  if (type === "boolean") return true;
+  if (type === "string") return pivotStringSafe(value);
+  if (type === "number") return Number.isFinite(value) && !Object.is(value, -0);
+  if (type !== "object" || depth > 512) return false;
+  if (seen.has(value)) return false;
+  seen.add(value);
+  if (!Object.isExtensible(value)) return false;
+  if (Object.getOwnPropertySymbols(value).length > 0) return false;
+  const keys = Object.keys(value);
+  if (Array.isArray(value)) {
+    if (keys.length !== value.length) return false;
+    for (let i = 0; i < value.length; i++) {
+      const desc = Object.getOwnPropertyDescriptor(value, String(i));
+      if (!desc || !("value" in desc) || !desc.enumerable) return false;
+      if (!pivotJsonSafe(desc.value, seen, depth + 1)) return false;
+    }
+    return true;
+  }
+  if (!isPlainObject(value)) return false;
+  if (Object.getOwnPropertyNames(value).length !== keys.length) return false;
+  for (const key of keys) {
+    if (!pivotStringSafe(key)) return false;
+    const desc = Object.getOwnPropertyDescriptor(value, key);
+    if (!desc || !("value" in desc) || !desc.enumerable) return false;
+    if (!pivotJsonSafe(desc.value, seen, depth + 1)) return false;
+  }
+  return true;
+}
+
+function pivotEligible(model, body, stream) {
+  return (
+    nativeEnabled() &&
+    typeof model === "string" &&
+    pivotStringSafe(model) &&
+    isPlainObject(body) &&
+    (stream === undefined || typeof stream === "boolean") &&
+    pivotJsonSafe(body, new Set())
+  );
+}
+
+function pivotDelegate(name, envelope) {
+  const fn = addon?.[name];
+  if (typeof fn !== "function") return null;
+  try {
+    const out = fn(JSON.stringify(envelope));
+    if (out == null) return null;
+    const parsed = JSON.parse(out);
+    if (!parsed || typeof parsed !== "object" || !("result" in parsed)) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function pivotCachedOk(cached) {
+  return (
+    isPlainObject(cached) &&
+    Object.values(cached).every(
+      (v) => typeof v === "string" && pivotStringSafe(v),
+    )
+  );
+}
+
+/**
+ * tryNativePivotClaude(model, body, stream, resolve) — hasil
+ * openaiToClaudeRequest dari Rust (termasuk _toolNameMap Map),
+ * atau null untuk fallback JS. resolve() -> { ceiling, systemPrompt }.
+ */
+export function tryNativePivotClaude(model, body, stream, resolve) {
+  if (!pivotEligible(model, body, stream)) return null;
+  if (typeof addon?.translatorOpenaiToClaudeRequest !== "function") return null;
+  let resolved;
+  try {
+    resolved = resolve();
+  } catch {
+    return null;
+  }
+  const { ceiling, systemPrompt } = resolved;
+  if (
+    !(ceiling === undefined || Number.isFinite(ceiling)) ||
+    typeof systemPrompt !== "string" ||
+    !pivotStringSafe(systemPrompt)
+  ) {
+    return null;
+  }
+  const out = pivotDelegate("translatorOpenaiToClaudeRequest", {
+    model,
+    body,
+    hasStream: stream !== undefined,
+    stream: stream ?? null,
+    hasCeiling: ceiling !== undefined,
+    ceiling: ceiling ?? null,
+    systemPrompt,
+  });
+  if (!out) return null;
+  const result = out.result;
+  if (Array.isArray(out.toolNameMap) && out.toolNameMap.length > 0) {
+    result._toolNameMap = new Map(out.toolNameMap);
+  }
+  return result;
+}
+
+/**
+ * tryNativePivotGemini(model, body, cli, resolve) — hasil
+ * openaiToGeminiRequest (cli=false) / openaiToGeminiCLIRequest
+ * (cli=true) dari Rust, atau null. resolve() -> { signature,
+ * cachedSignatures, allowSampling }.
+ */
+export function tryNativePivotGemini(model, body, cli, resolve) {
+  if (!pivotEligible(model, body, undefined)) return null;
+  if (typeof addon?.translatorOpenaiToGeminiRequest !== "function") return null;
+  let resolved;
+  try {
+    resolved = resolve();
+  } catch {
+    return null;
+  }
+  const { signature, cachedSignatures, allowSampling } = resolved;
+  if (
+    typeof signature !== "string" ||
+    !pivotStringSafe(signature) ||
+    !pivotCachedOk(cachedSignatures)
+  ) {
+    return null;
+  }
+  const out = pivotDelegate("translatorOpenaiToGeminiRequest", {
+    model,
+    body,
+    signature,
+    cachedSignatures,
+    allowSampling: !!allowSampling,
+    cli: !!cli,
+  });
+  return out ? out.result : null;
+}
+
+/**
+ * tryNativePivotAntigravity(model, body, stream, antigravity,
+ * resolve) — hasil openaiToAntigravityRequest (antigravity=true) /
+ * envelope Gemini CLI terdaftar (antigravity=false) dari Rust, atau
+ * null. resolve() -> { ceiling, systemPrompt, signatureAg,
+ * signatureCli, cachedSignatures, allowSampling, entropy } dengan
+ * entropy { project, requestId, sessionId } yang sudah di-resolve
+ * JS persis seperti wrapInCloudCodeEnvelope*.
+ */
+export function tryNativePivotAntigravity(model, body, stream, antigravity, resolve) {
+  if (!pivotEligible(model, body, stream)) return null;
+  if (typeof addon?.translatorOpenaiToAntigravityRequest !== "function") return null;
+  let resolved;
+  try {
+    resolved = resolve();
+  } catch {
+    return null;
+  }
+  const { ceiling, systemPrompt, signatureAg, signatureCli, cachedSignatures, allowSampling, entropy } =
+    resolved;
+  if (
+    !(ceiling === undefined || Number.isFinite(ceiling)) ||
+    typeof systemPrompt !== "string" ||
+    !pivotStringSafe(systemPrompt) ||
+    typeof signatureAg !== "string" ||
+    !pivotStringSafe(signatureAg) ||
+    typeof signatureCli !== "string" ||
+    !pivotStringSafe(signatureCli) ||
+    !pivotCachedOk(cachedSignatures) ||
+    !isPlainObject(entropy) ||
+    typeof entropy.project !== "string" ||
+    !pivotStringSafe(entropy.project) ||
+    typeof entropy.requestId !== "string" ||
+    !pivotStringSafe(entropy.requestId) ||
+    typeof entropy.sessionId !== "string" ||
+    !pivotStringSafe(entropy.sessionId)
+  ) {
+    return null;
+  }
+  const out = pivotDelegate("translatorOpenaiToAntigravityRequest", {
+    model,
+    body,
+    hasStream: stream !== undefined,
+    stream: stream ?? null,
+    hasCeiling: ceiling !== undefined,
+    ceiling: ceiling ?? null,
+    systemPrompt,
+    signatureAg,
+    signatureCli,
+    cachedSignatures,
+    allowSampling: !!allowSampling,
+    antigravity: !!antigravity,
+    entropy,
+  });
+  return out ? out.result : null;
 }

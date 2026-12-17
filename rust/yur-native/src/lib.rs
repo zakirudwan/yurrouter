@@ -797,6 +797,13 @@ pub fn translator_from_open_ai_finish(input: String) -> Option<String> { transla
 pub fn translator_is_adaptive_thinking_unsupported(input: String) -> Option<String> { translator::translator_is_adaptive_thinking_unsupported_json(&input) }
 #[napi]
 pub fn translator_is_valid_claude_signature(input: String) -> Option<String> { translator::translator_is_valid_claude_signature_json(&input) }
+// Translator pivot batch #1: request OpenAI -> Claude/Gemini/Antigravity.
+#[napi]
+pub fn translator_openai_to_claude_request(input: String) -> Option<String> { translator::translator_openai_to_claude_request_json(&input) }
+#[napi]
+pub fn translator_openai_to_gemini_request(input: String) -> Option<String> { translator::translator_openai_to_gemini_request_json(&input) }
+#[napi]
+pub fn translator_openai_to_antigravity_request(input: String) -> Option<String> { translator::translator_openai_to_antigravity_request_json(&input) }
 
 // Executor batch #1: executor_plan per format (yur-executor).
 #[napi]

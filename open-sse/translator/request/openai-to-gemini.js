@@ -19,8 +19,44 @@ import {
   normalizeGeminiContents
 } from "../formats/gemini.js";
 import { deriveSessionId, toNumericSessionId } from "../../utils/sessionManager.js";
+// Pivot Rust di belakang YUR_NATIVE_TRANSLATOR=1 (batch pivot #1);
+// null dari tryNativePivot* = JS asli yang melayani.
+import {
+  tryNativePivotGemini,
+  tryNativePivotAntigravity,
+} from "../../../src/lib/yur/translatorNative.js";
+import { CLAUDE_SYSTEM_PROMPT } from "../../config/appConstants.js";
+import { getCapabilitiesForModel } from "../../providers/capabilities.js";
 import { ROLE, GEMINI_ROLE, OPENAI_BLOCK, CLAUDE_BLOCK } from "../schema/index.js";
 import { isGemini4Model } from "../../providers/capabilities.js";
+
+// Cached thought signature per tool-call id, di-resolve JS sebelum
+// pivot Rust (store tetap milik JS). Sesi yang dipakai pemanggil
+// harus persis jalur JS-nya (lihat tiap fungsi di bawah).
+function collectCachedSignatures(body, sessionId, model) {
+  const cached = {};
+  if (Array.isArray(body?.messages)) {
+    for (const msg of body.messages) {
+      if (Array.isArray(msg?.tool_calls)) {
+        for (const tc of msg.tool_calls) {
+          if (typeof tc?.id === "string" && tc.id) {
+            const sig = getGeminiThoughtSignatureSync(tc.id, sessionId, model);
+            if (sig) cached[tc.id] = sig;
+          }
+        }
+      }
+      if (Array.isArray(msg?.content)) {
+        for (const part of msg.content) {
+          if (part?.type === CLAUDE_BLOCK.TOOL_USE && typeof part.id === "string" && part.id) {
+            const sig = getGeminiThoughtSignatureSync(part.id, sessionId, model);
+            if (sig) cached[part.id] = sig;
+          }
+        }
+      }
+    }
+  }
+  return cached;
+}
 
 // Sanitize function names for Gemini API.
 // Gemini requires: starts with [a-zA-Z_], followed by [a-zA-Z0-9_.:\-], max 64 chars.
@@ -312,11 +348,23 @@ function openaiToGeminiBase(model, body, stream, signature = DEFAULT_THINKING_AG
 
 // OpenAI -> Gemini (standard API)
 export function openaiToGeminiRequest(model, body, stream, credentials = null) {
+  const native = tryNativePivotGemini(model, body, false, () => ({
+    signature: DEFAULT_THINKING_AG_SIGNATURE,
+    cachedSignatures: collectCachedSignatures(body, credentials?._clientSessionId, model),
+    allowSampling: !isGemini4Model(model),
+  }));
+  if (native) return native;
   return openaiToGeminiBase(model, body, stream, DEFAULT_THINKING_AG_SIGNATURE, credentials?._clientSessionId);
 }
 
 // OpenAI -> Gemini CLI (Cloud Code Assist)
 export function openaiToGeminiCLIRequest(model, body, stream, credentials = null) {
+  const native = tryNativePivotGemini(model, body, true, () => ({
+    signature: DEFAULT_THINKING_GEMINI_CLI_SIGNATURE,
+    cachedSignatures: collectCachedSignatures(body, credentials?._clientSessionId, model),
+    allowSampling: !isGemini4Model(model),
+  }));
+  if (native) return native;
   const gemini = openaiToGeminiBase(model, body, stream, DEFAULT_THINKING_GEMINI_CLI_SIGNATURE, credentials?._clientSessionId);
   // Thinking is normalized centrally by applyThinking (thinkingUnified.js) after translation.
 
@@ -516,6 +564,30 @@ function isClaudeModel(model) {
 
 // OpenAI -> Antigravity (Sandbox Cloud Code with wrapper)
 export function openaiToAntigravityRequest(model, body, stream, credentials = null) {
+  const native = tryNativePivotAntigravity(model, body, stream, true, () => ({
+    ceiling: isClaudeModel(model)
+      ? getCapabilitiesForModel(null, model).maxOutput || undefined
+      : undefined,
+    systemPrompt: CLAUDE_SYSTEM_PROMPT,
+    signatureAg: DEFAULT_THINKING_AG_SIGNATURE,
+    signatureCli: DEFAULT_THINKING_GEMINI_CLI_SIGNATURE,
+    // Jalur JS: cabang Claude memakai _clientSessionId untuk lookup
+    // signature, cabang Gemini tidak meneruskan credentials ke base.
+    cachedSignatures: collectCachedSignatures(
+      body,
+      isClaudeModel(model) ? credentials?._clientSessionId : null,
+      model,
+    ),
+    allowSampling: !isGemini4Model(model),
+    entropy: {
+      project: credentials?.projectId || generateProjectId(),
+      requestId: `agent-${generateUUID()}`,
+      sessionId:
+        toNumericSessionId(credentials?._clientSessionId) ||
+        deriveSessionId(credentials?.email || credentials?.connectionId),
+    },
+  }));
+  if (native) return native;
   if (isClaudeModel(model)) {
     const claudeRequest = openaiToClaudeRequestForAntigravity(model, body, stream);
     return wrapInCloudCodeEnvelopeForClaude(model, claudeRequest, credentials);
@@ -527,5 +599,24 @@ export function openaiToAntigravityRequest(model, body, stream, credentials = nu
 
 // Register
 register(FORMATS.OPENAI, FORMATS.GEMINI, openaiToGeminiRequest, null);
-register(FORMATS.OPENAI, FORMATS.GEMINI_CLI, (model, body, stream, credentials) => wrapInCloudCodeEnvelope(model, openaiToGeminiCLIRequest(model, body, stream), credentials), null);
+export function openaiToGeminiCliEnvelopeRequest(model, body, stream, credentials = null) {
+  const native = tryNativePivotAntigravity(model, body, stream, false, () => ({
+    ceiling: undefined,
+    systemPrompt: CLAUDE_SYSTEM_PROMPT,
+    signatureAg: DEFAULT_THINKING_AG_SIGNATURE,
+    signatureCli: DEFAULT_THINKING_GEMINI_CLI_SIGNATURE,
+    // Jalur JS tidak meneruskan credentials ke base CLI.
+    cachedSignatures: collectCachedSignatures(body, null, model),
+    allowSampling: !isGemini4Model(model),
+    entropy: {
+      project: credentials?.projectId || generateProjectId(),
+      requestId: generateRequestId(),
+      sessionId: toNumericSessionId(credentials?._clientSessionId) || generateSessionId(),
+    },
+  }));
+  if (native) return native;
+  return wrapInCloudCodeEnvelope(model, openaiToGeminiCLIRequest(model, body, stream), credentials);
+}
+
+register(FORMATS.OPENAI, FORMATS.GEMINI_CLI, openaiToGeminiCliEnvelopeRequest, null);
 register(FORMATS.OPENAI, FORMATS.ANTIGRAVITY, openaiToAntigravityRequest, null);
