@@ -28,6 +28,7 @@ describe("sumber navigasi tunggal", () => {
       "/dashboard/free-pool",
       "/dashboard/free-rankings",
       "/dashboard/chat",
+      "/dashboard/basic-chat",
       "/dashboard/scan",
       "/dashboard/radar",
       "/dashboard/evals",

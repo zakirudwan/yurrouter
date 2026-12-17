@@ -48,6 +48,7 @@ export default function TokenSaverClient() {
   const [customPromptEnabled, setCustomPromptEnabled] = useState(false);
   const [customPrompt, setCustomPrompt] = useState("");
   const [reaAllowEnabled, setReaAllowEnabled] = useState(false);
+  const [headroomCompressUser, setHeadroomCompressUser] = useState(false);
   const [locale, setLocale] = useState("en");
 
   const { copied, copy } = useCopyToClipboard();
@@ -384,6 +385,7 @@ export default function TokenSaverClient() {
           setCustomPromptEnabled(!!data.customPromptEnabled);
           setCustomPrompt(data.customPrompt || "");
           setReaAllowEnabled(!!data.reaAllowEnabled);
+          setHeadroomCompressUser(!!data.headroomCompressUserMessages);
           refreshHeadroomStatus();
         }
       } catch {}
@@ -481,6 +483,12 @@ export default function TokenSaverClient() {
             onChange={() => handleHeadroomEnabled(!headroomEnabled)}
           />
         </div>
+        {headroomEnabled && (
+          <div className="flex items-center justify-between pb-4 gap-4">
+            <p className="text-sm text-text-muted">Kompres juga pesan user (bukan cuma konteks/tool)</p>
+            <Toggle checked={headroomCompressUser} onChange={() => { const v=!headroomCompressUser; setHeadroomCompressUser(v); patchSetting({headroomCompressUserMessages:v}); }} />
+          </div>
+        )}
         {headroomStatus.installed && (
           <div className="mb-3 ml-1 pl-3 pb-4 border-l-2 border-border">
             <div className="flex items-center gap-2 flex-wrap">
@@ -632,6 +640,47 @@ export default function TokenSaverClient() {
         <div className="flex items-center justify-between pt-4 mt-4 border-t border-border gap-4 flex-wrap">
           <div className="min-w-0 flex-1">
             <p className="font-medium">
+              Kode seminimal mungkin{" "}
+              <a href="https://github.com/DietrichGebert/ponytail" target="_blank" rel="noreferrer" className="text-xs font-normal text-primary underline hover:opacity-80">(Ponytail)</a>
+            </p>
+            <p className="text-sm text-text-muted">Prompt sistem YAGNI: stdlib/native dulu, hapus sebelum nambah, diff terpendek yang jalan.</p>
+          </div>
+          <div className="flex items-center gap-3 shrink-0">
+            {ponytailEnabled && (
+              <div className="flex flex-col items-end gap-1">
+                <div className="flex items-center gap-1.5">
+                  {PONYTAIL_LEVELS.map((lvl) => (
+                    <button key={lvl.id} onClick={() => handlePonytailLevel(lvl.id)} className={`px-3 py-1.5 rounded text-xs font-medium border transition-colors ${ponytailLevel === lvl.id ? "bg-primary text-white border-primary" : "bg-transparent border-border text-text-muted hover:bg-surface-2"}`} title={lvl.desc}>{lvl.label}</button>
+                  ))}
+                </div>
+                <p className="text-xs text-primary">{PONYTAIL_LEVELS.find((lvl) => lvl.id === ponytailLevel)?.desc}</p>
+              </div>
+            )}
+            <Toggle checked={ponytailEnabled} onChange={() => handlePonytailEnabled(!ponytailEnabled)} />
+          </div>
+        </div>
+        <div className="pt-4 mt-4 border-t border-border">
+          <div className="flex items-center justify-between gap-4">
+            <div className="min-w-0 flex-1">
+              <p className="font-medium">Prompt sistem custom</p>
+              <p className="text-sm text-text-muted">Prompt hemat token tulisan lo sendiri, disuntik ke tiap request. Independen dari Caveman/Ponytail.</p>
+            </div>
+            <Toggle checked={customPromptEnabled} onChange={() => handleCustomPromptEnabled(!customPromptEnabled)} />
+          </div>
+          {customPromptEnabled && (
+            <textarea value={customPrompt} onChange={(e) => setCustomPrompt(e.target.value)} onBlur={handleCustomPromptBlur} rows={4} placeholder="mis. Jawab sesingkat mungkin, tanpa basa-basi…" className="mt-3 w-full rounded border border-border bg-surface-2 p-2 text-sm" />
+          )}
+        </div>
+        <div className="flex items-center justify-between pt-4 mt-4 border-t border-border gap-4">
+          <div className="min-w-0 flex-1">
+            <p className="font-medium">REA allow</p>
+            <p className="text-sm text-text-muted">Menghapus paragraf security-policy bawaan dari system prompt + menyuntik panduan REA di tiap request, semua client. Hati-hati: ini melonggarkan pagar keamanan model.</p>
+          </div>
+          <Toggle checked={reaAllowEnabled} onChange={() => handleReaAllowEnabled(!reaAllowEnabled)} />
+        </div>
+        <div className="flex items-center justify-between pt-4 mt-4 border-t border-border gap-4 flex-wrap">
+          <div className="min-w-0 flex-1">
+            <p className="font-medium">
               Compress prompts as images{" "}
               <a
                 href="https://github.com/teamchong/pxpipe"
@@ -742,8 +791,11 @@ export default function TokenSaverClient() {
               first, or use an external proxy URL.
             </p>
           ) : (
-            <div className="flex flex-col gap-1">
-              <p className="text-sm font-medium">Install then click Start:</p>
+            <div className="flex flex-col gap-2">
+              <Button fullWidth disabled={extrasActionLoading} onClick={async () => { setExtrasActionLoading(true); setExtrasActionError(""); startLogPolling(); try { const r = await fetch("/api/headroom/extras", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ extras: [] }) }); const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || "Install failed"); await refreshHeadroomStatus(); } catch (e) { setExtrasActionError(e.message); } finally { stopLogPolling(); setExtrasActionLoading(false); } }}>{extrasActionLoading ? "Installing…" : "Install Headroom"}</Button>
+              {(extrasActionLoading || extrasActionError) && installLog && <pre className="max-h-32 overflow-auto rounded bg-surface-2 p-2 text-[10px] leading-tight text-text-muted whitespace-pre-wrap">{installLog}</pre>}
+              {extrasActionError && <p className="text-xs text-error">{extrasActionError}</p>}
+              <p className="text-sm font-medium">Atau manual, lalu klik Start:</p>
               <div className="flex items-center gap-2">
                 <pre className="flex-1 rounded bg-black/5 dark:bg-white/5 p-2 text-xs font-mono overflow-x-auto">
                   {`pip install "headroom-ai[proxy]"`}

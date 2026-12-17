@@ -29,8 +29,8 @@ function skipped(reason, extra = {}) {
 // { body: <new body object> | null, summary } — body is null when nothing changed.
 // opts.transform is injected by the host (src side) so open-sse stays free of
 // filesystem/install concerns and remains usable standalone.
-export async function compressWithPxpipe(body, { enabled, format, model, minChars, timeoutMs, transform } = {}) {
-  if (!enabled) return skipped("disabled");
+export async function compressWithPxpipe(body, { enabled, disabledReason, format, model, minChars, timeoutMs, transform } = {}) {
+  if (!enabled) return skipped(disabledReason || "disabled");
   if (typeof transform !== "function") return skipped("not_installed");
   if (!body) return skipped("missing_body");
   if (format !== FORMATS.CLAUDE) return skipped("unsupported_format", { detail: format });

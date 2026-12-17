@@ -95,7 +95,7 @@ describe("normalizePipeline", () => {
     const raw = {
       cache: { maxTemperature: 0.5 },
       guardrails: { mode: "enforce", inboundSchema: { type: "object" } },
-      rtk: { style: "caveman", maxLines: 10, filters: ["git"] },
+      rtk: { style: "caveman", maxLines: 10, filters: ["git-log"], categories: ["git"] },
       persona: { presets: [{ id: "a", prompt: "Halo.", keywords: ["Main"] }] },
     };
     const once = normalizePipeline(raw).value;

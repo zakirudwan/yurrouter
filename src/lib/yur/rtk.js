@@ -94,13 +94,14 @@ export function rtkFilterCatalog(opts = {}) {
 }
 
 function isFilterEnabled(f, opts = {}) {
-  if (opts.filters && Object.prototype.hasOwnProperty.call(opts.filters, f.id)) {
-    return !!opts.filters[f.id];
-  }
-  if (opts.categories && Object.prototype.hasOwnProperty.call(opts.categories, f.category)) {
-    return !!opts.categories[f.category];
-  }
-  return true;
+  // Per-combo storage: array allowlists; direct callers: maps {id:bool}.
+  // Both present = AND. Category entries normalized (cloud->docker etc).
+  let filterOk = true, categoryOk = true;
+  if (Array.isArray(opts.filters)) filterOk = opts.filters.includes(f.id);
+  else if (opts.filters && Object.prototype.hasOwnProperty.call(opts.filters, f.id)) filterOk = !!opts.filters[f.id];
+  if (Array.isArray(opts.categories)) categoryOk = opts.categories.map(normalizeFilterCategory).includes(f.category);
+  else if (opts.categories && Object.prototype.hasOwnProperty.call(opts.categories, f.category)) categoryOk = !!opts.categories[f.category];
+  return filterOk && categoryOk;
 }
 
 /** Dokumen JSON utuh? (guard utama — jangan rewrite JSON per baris) */

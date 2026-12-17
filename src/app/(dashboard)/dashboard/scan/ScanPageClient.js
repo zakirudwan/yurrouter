@@ -66,8 +66,20 @@ export default function ScanPageClient() {
   const [referenceModel, setReferenceModel] = useState("");
   const [crossResult, setCrossResult] = useState(null);
   const [probe, setProbe] = useState({ baseUrl: "", apiKey: "", model: "", mode: "light" });
+  const [probeManual, setProbeManual] = useState(false);
   const [probeResult, setProbeResult] = useState(null);
   const [probeRunning, setProbeRunning] = useState(false);
+  // Jalur utama: scan provider/akun/model yang sudah dipilih di atas —
+  // base URL + key tersimpan dipakai server, user tidak ketik ulang.
+  const runProbeSaved = async () => {
+    setProbeRunning(true); setError("");
+    try {
+      const res = await fetch("/api/yur/probe", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ connectionId, model: target?.model, mode: probe.mode, optionalTool: true, optionalErrorShape: true }) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Probe gagal");
+      setProbeResult(data.result);
+    } catch (e) { setError(e.message); } finally { setProbeRunning(false); }
+  };
   const runProbe = async () => {
     setProbeRunning(true); setError("");
     try {
@@ -334,17 +346,29 @@ export default function ScanPageClient() {
       </Card>
 
       <Card>
-        <h2 className="text-base font-semibold text-text-main">Relay Probe — uji relay eksternal</h2>
-        <p className="mt-1 text-sm text-text-muted">84 pemeriksaan standar + 2 opsional: identitas model, token, prompt injection, rantai pasok, streaming. Ringan = screening, Komplek = baterai penuh. Kunci API hanya dipakai selama probe dan tidak disimpan — pakai kunci uji yang bisa dicabut. Satu sinyal lemah bukan bukti; mismatch kuat butuh beberapa sinyal konsisten.</p>
-        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <Input label="Base URL relay" value={probe.baseUrl} onChange={(e) => setProbe({ ...probe, baseUrl: e.target.value })} placeholder="https://relay.example/v1" />
-          <Input label="Model yang diklaim" value={probe.model} onChange={(e) => setProbe({ ...probe, model: e.target.value })} placeholder="mis. claude-opus-4" />
-          <Input label="Kunci API uji" type="password" value={probe.apiKey} onChange={(e) => setProbe({ ...probe, apiKey: e.target.value })} placeholder="sk-…" />
+        <h2 className="text-base font-semibold text-text-main">Relay Probe — uji provider ini</h2>
+        <p className="mt-1 text-sm text-text-muted">84 pemeriksaan standar + 2 opsional: identitas model, token, prompt injection, rantai pasok, streaming. Langsung scan provider, akun, dan model yang dipilih di atas — URL dan key tersimpan dipakai di server, tidak perlu ketik ulang. Mode Komplek membakar kuota provider ini (±84 request). Satu sinyal lemah bukan bukti; mismatch kuat butuh beberapa sinyal konsisten.</p>
+        <div className="mt-3 flex flex-wrap items-end gap-3">
           <Select label="Mode" value={probe.mode} onChange={(e) => setProbe({ ...probe, mode: e.target.value })} options={[{ value: "light", label: "Ringan (screening)" }, { value: "full", label: "Komplek (84 + 2 opsional)" }]} />
+          <Button variant="primary" icon="radar" onClick={runProbeSaved} disabled={probeRunning || !connectionId || !target} loading={probeRunning} className="min-h-11">Scan provider ini</Button>
         </div>
-        <div className="mt-3">
-          <Button variant="primary" icon="radar" onClick={runProbe} disabled={probeRunning || !probe.baseUrl || !probe.apiKey || !probe.model} loading={probeRunning} className="min-h-11">Jalankan Probe</Button>
-        </div>
+        {!connectionId ? <p className="mt-2 text-sm text-text-muted">Pilih provider dan akun di atas dulu.</p> : null}
+        <button type="button" onClick={() => setProbeManual((v) => !v)} className="mt-3 text-sm text-text-muted underline">
+          {probeManual ? "Sembunyikan mode manual" : "Relay belum tersimpan? Mode manual (lanjutan)"}
+        </button>
+        {probeManual ? (
+          <div className="mt-3">
+            <p className="text-sm text-text-muted">Untuk relay yang belum ada di Providers. Kunci hanya dipakai selama probe, tidak disimpan — pakai kunci uji yang bisa dicabut.</p>
+            <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <Input label="Base URL relay" value={probe.baseUrl} onChange={(e) => setProbe({ ...probe, baseUrl: e.target.value })} placeholder="https://relay.example/v1" />
+              <Input label="Model yang diklaim" value={probe.model} onChange={(e) => setProbe({ ...probe, model: e.target.value })} placeholder="mis. claude-opus-4" />
+              <Input label="Kunci API uji" type="password" value={probe.apiKey} onChange={(e) => setProbe({ ...probe, apiKey: e.target.value })} placeholder="sk-…" />
+            </div>
+            <div className="mt-3">
+              <Button variant="outline" icon="radar" onClick={runProbe} disabled={probeRunning || !probe.baseUrl || !probe.apiKey || !probe.model} loading={probeRunning} className="min-h-11">Jalankan Probe Manual</Button>
+            </div>
+          </div>
+        ) : null}
         {probeResult ? (
           <div className="mt-3 rounded-lg border border-border bg-bg p-3 text-sm">
             <p className="text-text-main"><b>{probeResult.verdict}</b> · skor {probeResult.score ?? "—"}/100 · {probeResult.counts.pass} lolos, {probeResult.counts.fail} gagal, {probeResult.counts.inconclusive} tak dapat dinilai dari {probeResult.counts.total} pemeriksaan ({probeResult.requests} request)</p>

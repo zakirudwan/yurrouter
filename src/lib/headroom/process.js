@@ -171,11 +171,8 @@ export async function installHeadroomExtras(extras = []) {
     err.code = "NO_PYTHON";
     throw err;
   }
-  if (!findHeadroomBinary()) {
-    const err = new Error("headroom-ai not installed (run `pip install headroom-ai[proxy]` first)");
-    err.code = "NOT_INSTALLED";
-    throw err;
-  }
+  // Base install allowed too: pip install headroom-ai[proxy] works fresh,
+  // so the dashboard Install button needs no manual pip step.
   // pip install string is built from a closed set (HEADROOM_COMPRESSION_EXTRAS),
   // so it cannot be poisoned by caller input — the comma-list is a fixed
   // ['proxy', ...requested]. No shell interpolation.

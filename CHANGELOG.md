@@ -1,3 +1,8 @@
+# v1.13.4 (2026-12-17)
+- Restorasi Token Saver (Ponytail/custom prompt/REA/Headroom install+compress user), Scan satu tombol provider tersimpan, menu Basic Chat.
+- Fix PXPIPE hormati header bypass, RTK per-combo filter array allowlist AND kategori, Headroom extras local-only, probe tolak baseUrl placeholder.
+- Rust tahap1-4: native opt-in, yur-core, sidecar Axum flag, executor golden.
+
 # v1.13.3 (2026-12-17)
 
 - Fix error di body HTTP 200 non-streaming (Inferway late-commit): body JSON 200 berisi `error` tanpa completion kini ditolak dengan status upstream (status/statusCode/code numerik 400-599, selain itu 502), bukan sukses kosong palsu. Completion sah (choices/content/output/candidates/message) yang membawa error tetap lolos.
