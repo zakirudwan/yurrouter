@@ -44,6 +44,23 @@ describe("sidecar launcher flag", () => {
     startSidecar(env, spawnFn, undefined, { nodePort: 31234 });
     expect(spawnFn.mock.calls[0][2].env.YUR_NODE_UPSTREAM).toBe("http://127.0.0.1:9999");
   });
+
+  it("YUR_API_RUST=1 meneruskan DATA_DIR/JWT_SECRET/versi, mati tidak", () => {
+    const child = fakeChild();
+    const spawnFn = vi.fn(() => child);
+    const env = { YUR_SIDECAR: "1", YUR_SIDECAR_BIN: "/bin/yur-sidecar", YUR_API_RUST: "1", DATA_DIR: "/data", JWT_SECRET: "s".repeat(40) };
+    startSidecar(env, spawnFn);
+    const childEnv = spawnFn.mock.calls[0][2].env;
+    expect(childEnv.YUR_API_RUST).toBe("1");
+    expect(childEnv.DATA_DIR).toBe("/data");
+    expect(childEnv.JWT_SECRET).toBe("s".repeat(40));
+    expect(childEnv.YUR_VERSION).toMatch(/^\d+\.\d+\.\d+/);
+    __resetStartedForTest();
+    const spawn2 = vi.fn(() => fakeChild());
+    startSidecar({ ...env, YUR_API_RUST: "0" }, spawn2);
+    expect(spawn2.mock.calls[0][2].env.JWT_SECRET).toBeUndefined();
+    expect(spawn2.mock.calls[0][2].env.YUR_API_RUST).toBeUndefined();
+  });
   it("resolve hormati env", () => {
     expect(resolveSidecarBin({ YUR_SIDECAR_BIN: "/x" })).toBe("/x");
   });

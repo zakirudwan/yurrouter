@@ -12,6 +12,7 @@
 
 #![forbid(unsafe_code)]
 
+mod api;
 mod embed;
 
 use axum::{
@@ -44,6 +45,11 @@ struct AppState {
     stall: Duration,
     header_timeout: Duration,
     max_body: u64,
+    /// Batch API routes Rust #1: hanya YUR_API_RUST=1.
+    api_rust: bool,
+    version: Option<String>,
+    data_dir: Option<std::path::PathBuf>,
+    db_path: std::path::PathBuf,
 }
 
 fn env_or(key: &str, default: &str) -> String {
@@ -83,7 +89,23 @@ async fn main() {
             return;
         }
     };
+    let data_dir = resolve_data_dir();
+    let db_path = std::env::var("YUR_DB_PATH")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| {
+            data_dir
+                .clone()
+                .unwrap_or_else(|| std::path::PathBuf::from(".yurrouter"))
+                .join("db")
+                .join("data.sqlite")
+        });
     let state = AppState {
+        api_rust: std::env::var("YUR_API_RUST").as_deref() == Ok("1"),
+        version: std::env::var("YUR_VERSION")
+            .ok()
+            .filter(|v| !v.trim().is_empty()),
+        data_dir,
+        db_path,
         client,
         upstream: Arc::new(env_or("YUR_NODE_UPSTREAM", "http://127.0.0.1:20129")),
         stall: Duration::from_millis(env_u64("YUR_SIDECAR_STALL_MS", DEFAULT_STALL_MS)),
@@ -98,6 +120,11 @@ async fn main() {
         .route("/v1", any(proxy))
         .route("/v1/", any(proxy))
         .route("/v1/{*path}", any(proxy))
+        // Batch API #1 (flag YUR_API_RUST=1; selain itu proxy Node).
+        .route("/api/health", any(api_route))
+        .route("/api/version", any(api_route))
+        .route("/api/settings/require-login", any(api_route))
+        .route("/api/auth/status", any(api_route))
         // Tahap 6 langkah pertama: dashboard statis ter-embed.
         // /api/* tetap Node (belum di-port); sidecar tidak
         // menyajikan API apa pun dari sini.
@@ -171,8 +198,15 @@ const HOP_HEADERS: &[&str] = &[
 /// parser URL upstream (reqwest/WHATWG) memperlakukan '\' sebagai '/',
 /// jadi /v1/..\api/keys akan dinormalisasi jadi /api/keys di Node
 /// kalau lolos dari sini.
+const API_BATCH_PATHS: &[&str] = &[
+    "/api/health",
+    "/api/version",
+    "/api/settings/require-login",
+    "/api/auth/status",
+];
+
 fn is_proxy_path(decoded: &str) -> bool {
-    (decoded == "/v1" || decoded.starts_with("/v1/"))
+    (decoded == "/v1" || decoded.starts_with("/v1/") || API_BATCH_PATHS.contains(&decoded))
         && !decoded.contains('\\')
         && !decoded.split('/').any(|seg| seg == ".." || seg == ".")
 }
@@ -379,6 +413,150 @@ fn percent_decode(s: &str) -> String {
         i += 1;
     }
     String::from_utf8_lossy(&out).into_owned()
+}
+
+/// DATA_DIR cermin dataDir.js (tanpa membuat direktori: Rust tidak
+/// menulis apa pun). None bila HOME/APPDATA tidak diketahui.
+fn resolve_data_dir() -> Option<std::path::PathBuf> {
+    if let Ok(d) = std::env::var("DATA_DIR") {
+        if !d.is_empty() {
+            return Some(std::path::PathBuf::from(d));
+        }
+    }
+    #[cfg(windows)]
+    {
+        std::env::var("APPDATA")
+            .ok()
+            .map(|d| std::path::PathBuf::from(d).join("yurrouter"))
+    }
+    #[cfg(not(windows))]
+    {
+        std::env::var("HOME")
+            .ok()
+            .map(|d| std::path::PathBuf::from(d).join(".yurrouter"))
+    }
+}
+
+/// Secret JWT cermin dashboardSession.loadJwtSecret TANPA membuat
+/// file: env JWT_SECRET (placeholder/<32 -> None = fallback Node,
+/// JS melempar di sana) > DATA_DIR/jwt-secret (trim, >=32).
+fn jwt_secret(data_dir: Option<&std::path::Path>) -> Option<Vec<u8>> {
+    if let Ok(env_secret) = std::env::var("JWT_SECRET") {
+        let lower = env_secret.to_lowercase();
+        let placeholder = [
+            "change",
+            "replace",
+            "example",
+            "placeholder",
+            "your-",
+            "your_",
+            "secret-key",
+            "secret_key",
+            "jwt-secret",
+            "jwt_secret",
+        ]
+        .iter()
+        .any(|p| lower.contains(p));
+        if placeholder || env_secret.len() < 32 {
+            return None;
+        }
+        return Some(env_secret.into_bytes());
+    }
+    let raw = std::fs::read_to_string(data_dir?.join("jwt-secret")).ok()?;
+    let trimmed = raw.trim();
+    (trimmed.len() >= 32).then(|| trimmed.as_bytes().to_vec())
+}
+
+fn json_response(value: &serde_json::Value) -> Response {
+    let mut r = Response::new(Body::from(value.to_string()));
+    r.headers_mut()
+        .insert("content-type", "application/json".parse().unwrap());
+    r
+}
+
+/// Batch API #1. Apa pun yang tidak bisa dijawab Rust dengan pasti
+/// (flag mati, method lain, DB/secret/versi tidak tersedia) jatuh
+/// ke proxy Node — perilaku lama persis.
+async fn api_route(
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    req: Request,
+) -> Response {
+    let path = req.uri().path().to_string();
+    let method = req.method().clone();
+    if !state.api_rust
+        || !(method == axum::http::Method::GET
+            || (path == "/api/health" && method == axum::http::Method::OPTIONS))
+    {
+        return proxy(State(state), ConnectInfo(peer), req).await;
+    }
+    if path == "/api/health" {
+        let mut r = if method == axum::http::Method::OPTIONS {
+            let mut r = Response::new(Body::empty());
+            *r.status_mut() = StatusCode::NO_CONTENT;
+            r
+        } else {
+            json_response(&serde_json::json!({"ok": true}))
+        };
+        let h = r.headers_mut();
+        h.insert("access-control-allow-origin", "*".parse().unwrap());
+        h.insert(
+            "access-control-allow-methods",
+            "GET, OPTIONS".parse().unwrap(),
+        );
+        h.insert(
+            "access-control-allow-headers",
+            "Content-Type".parse().unwrap(),
+        );
+        return r;
+    }
+    if path == "/api/version" {
+        return match &state.version {
+            Some(v) => json_response(&api::version(v)),
+            None => proxy(State(state), ConnectInfo(peer), req).await,
+        };
+    }
+    // require-login + auth/status butuh DB read-only.
+    let cookie = req
+        .headers()
+        .get("cookie")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+    let db_path = state.db_path.clone();
+    let data_dir = state.data_dir.clone();
+    let want_status = path == "/api/auth/status";
+    let computed = tokio::task::spawn_blocking(move || -> Option<serde_json::Value> {
+        let db = yur_db::YurDb::open_readonly(&db_path).ok()?;
+        let settings = db.settings_json().ok()?;
+        if want_status && !api::settings_types_ok(&settings) {
+            return None;
+        }
+        if !want_status {
+            return Some(api::require_login(&settings));
+        }
+        let token = api::auth_token_cookie(cookie.as_deref());
+        let claims = match token {
+            None => None,
+            Some(t) => {
+                // Cookie ada tapi secret tidak tersedia: jangan
+                // jawab "tidak login" menebak — fallback Node.
+                let secret = jwt_secret(data_dir.as_deref())?;
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .ok()?
+                    .as_secs() as i64;
+                db.session_claims(&t, &secret, now).ok()?
+            }
+        };
+        Some(api::auth_status(&settings, claims.as_ref()))
+    })
+    .await
+    .ok()
+    .flatten();
+    match computed {
+        Some(v) => json_response(&v),
+        None => proxy(State(state), ConnectInfo(peer), req).await,
+    }
 }
 
 #[cfg(test)]

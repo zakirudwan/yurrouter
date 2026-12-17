@@ -339,8 +339,34 @@ impl YurDb {
         secret: &[u8],
         now_unix: i64,
     ) -> Result<bool> {
+        Ok(self.session_claims(token, secret, now_unix)?.is_some())
+    }
+
+    /// Klaim sesi terverifikasi — cermin `getDashboardAuthSession`
+    /// (payload utuh bila lolos, None bila tidak). Dipakai route
+    /// /api/auth/status untuk nama tampilan OIDC/SAML.
+    pub fn session_claims(
+        &self,
+        token: &str,
+        secret: &[u8],
+        now_unix: i64,
+    ) -> Result<Option<serde_json::Value>> {
         let (sv, revoked) = self.session_state()?;
-        Ok(verify_session_token(token, secret, now_unix, sv, &revoked))
+        Ok(session_token_claims(token, secret, now_unix, sv, &revoked))
+    }
+
+    /// Settings mentah (settings.data JSON) — cermin readRaw()
+    /// settingsRepo: baris hilang / JSON rusak -> objek kosong,
+    /// pemanggil yang merge default. Read-only, tidak menulis.
+    pub fn settings_json(&self) -> Result<serde_json::Value> {
+        let raw: Option<String> = self
+            .conn
+            .query_row("SELECT data FROM settings WHERE id = 1", [], |r| r.get(0))
+            .optional()?;
+        Ok(raw
+            .and_then(|v| serde_json::from_str::<serde_json::Value>(&v).ok())
+            .filter(|v| v.is_object())
+            .unwrap_or_else(|| serde_json::json!({})))
     }
 
     /// Hash password dashboard dari settings.data JSON (localDb
@@ -434,59 +460,69 @@ pub fn verify_session_token(
     session_version: i64,
     revoked_jtis: &HashSet<String>,
 ) -> bool {
+    session_token_claims(token, secret, now_unix, session_version, revoked_jtis).is_some()
+}
+
+/// Sama seperti verify_session_token, tapi mengembalikan payload
+/// klaim bila lolos (getDashboardAuthSession JS).
+pub fn session_token_claims(
+    token: &str,
+    secret: &[u8],
+    now_unix: i64,
+    session_version: i64,
+    revoked_jtis: &HashSet<String>,
+) -> Option<serde_json::Value> {
     let mut parts = token.split('.');
     let (Some(header_b64), Some(payload_b64), Some(sig_b64), None) =
         (parts.next(), parts.next(), parts.next(), parts.next())
     else {
-        return false;
+        return None;
     };
-    let Some(header_raw) = b64url_decode(header_b64) else {
-        return false;
-    };
+    let header_raw = b64url_decode(header_b64)?;
     let Ok(header) = serde_json::from_slice::<serde_json::Value>(&header_raw) else {
-        return false;
+        return None;
     };
     if header.get("alg").and_then(|a| a.as_str()) != Some("HS256") {
-        return false;
+        return None;
     }
-    let Some(sig) = b64url_decode(sig_b64) else {
-        return false;
-    };
+    let sig = b64url_decode(sig_b64)?;
     let mut mac = match Hmac::<Sha256>::new_from_slice(secret) {
         Ok(m) => m,
-        Err(_) => return false,
+        Err(_) => return None,
     };
     mac.update(header_b64.as_bytes());
     mac.update(b".");
     mac.update(payload_b64.as_bytes());
     if !constant_time_eq(&mac.finalize().into_bytes(), &sig) {
-        return false;
+        return None;
     }
-    let Some(payload_raw) = b64url_decode(payload_b64) else {
-        return false;
-    };
+    let payload_raw = b64url_decode(payload_b64)?;
     let Ok(payload) = serde_json::from_slice::<serde_json::Value>(&payload_raw) else {
-        return false;
+        return None;
     };
     // NumericDate bisa float di JWT; banding sebagai f64 seperti jose.
     if let Some(exp) = payload.get("exp").and_then(|v| v.as_f64()) {
         if (now_unix as f64) >= exp {
-            return false;
+            return None;
         }
     }
     if let Some(nbf) = payload.get("nbf").and_then(|v| v.as_f64()) {
         if (now_unix as f64) < nbf {
-            return false;
+            return None;
         }
     }
+    if payload.get("sv").and_then(|v| v.as_i64()).unwrap_or(0) == 0 {
+        return None;
+    }
     if payload.get("authenticated").and_then(|v| v.as_bool()) != Some(true) {
-        return false;
+        return None;
     }
-    let Some(jti) = payload.get("jti").and_then(|v| v.as_str()) else {
-        return false;
-    };
+    let jti = payload.get("jti").and_then(|v| v.as_str())?;
     if jti.is_empty() || revoked_jtis.contains(jti) {
-        return false;
+        return None;
     }
-    payload.get("sv").and_then(|v| v.as_i64()) == Some(session_version)
+    if payload.get("sv").and_then(|v| v.as_i64()) != Some(session_version) {
+        return None;
+    }
+    Some(payload)
 }

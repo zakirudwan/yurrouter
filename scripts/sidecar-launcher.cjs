@@ -57,6 +57,18 @@ function startSidecar(env = process.env, spawnFn = spawn, root, options = {}) {
   }
   const childEnv = {};
   for (const k of ["YUR_SIDECAR", "YUR_SIDECAR_PORT", "YUR_NODE_UPSTREAM", "YUR_SIDECAR_STALL_MS", "YUR_SIDECAR_HEADER_MS", "YUR_SIDECAR_MAX_BODY_BYTES", "PATH"]) if (env[k]) childEnv[k] = env[k];
+  // Batch API routes Rust #1: hanya bila YUR_API_RUST=1 sidecar
+  // menerima DATA_DIR/JWT_SECRET (baca DB read-only + verifikasi
+  // sesi) dan versi paket untuk /api/version. Flag mati = env
+  // anak persis seperti sebelumnya, secret tidak ikut.
+  if (env.YUR_API_RUST === "1") {
+    childEnv.YUR_API_RUST = "1";
+    for (const k of ["DATA_DIR", "JWT_SECRET", "YUR_DB_PATH"]) if (env[k]) childEnv[k] = env[k];
+    try {
+      const pkg = require(path.join(__dirname, "..", "package.json"));
+      if (pkg.version) childEnv.YUR_VERSION = String(pkg.version);
+    } catch {}
+  }
   if (!childEnv.YUR_NODE_UPSTREAM && Number.isInteger(options.nodePort) && options.nodePort > 0) {
     childEnv.YUR_NODE_UPSTREAM = `http://127.0.0.1:${options.nodePort}`;
   }

@@ -163,3 +163,17 @@ rilis rusak. Konsekuensinya eksplisit:
   untuk sidecar; addon yur-native tetap opsional fallback JS.
   Belum terbukti: run CI/publish sungguhan, HP/Termux, pale-tide,
   hermes-orkut. Jangan publish sebelum CI hijau terbaca.
+
+## Batch API routes #1, 18 Des 2026
+Spec docs/rust-api-batch1-spec.md. 4 route publik read-only
+(health/version/settings-require-login/auth-status) di sidecar
+di belakang YUR_API_RUST=1, settings+sesi dari yur-db read-only
+per request, fallback proxy Node untuk flag mati/method lain/
+DB-secret-versi tidak tersedia/tipe settings aneh. Launcher hanya
+meneruskan DATA_DIR/JWT_SECRET/YUR_VERSION bila flag nyala.
+Golden lawan JS hidup 39/39 (3 varian settings x 9 token + health/
+version/fallback flag-off/DB-hilang/POST), sidecar unit 10/10,
+yur-db 4/4 + golden lama 6 key/8 token, launcher vitest 8/8,
+fmt+clippy -D warnings bersih, CI golden-api ditambah.
+Belum: route berauth/mutasi, executor/translator penuh, switch
+penulis DB, single binary final, tes HP, aktivasi produksi.
