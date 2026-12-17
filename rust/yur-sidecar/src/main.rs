@@ -18,6 +18,7 @@ mod combos_mut;
 mod embed;
 mod keys_mut;
 mod nodes_pools_mut;
+mod providers_mut;
 mod settings_mut;
 
 use axum::{
@@ -947,6 +948,7 @@ enum Notify {
     Settings(settings_mut::Invalidation),
     Node(nodes_pools_mut::Invalidation),
     Key(keys_mut::Invalidation),
+    Connection(providers_mut::Invalidation),
 }
 
 impl Notify {
@@ -956,6 +958,7 @@ impl Notify {
             Notify::Settings(_) => "/api/yur/internal/settings-invalidate",
             Notify::Node(_) => "/api/yur/internal/provider-node-invalidate",
             Notify::Key(_) => "/api/yur/internal/api-key-invalidate",
+            Notify::Connection(_) => "/api/yur/internal/connection-invalidate",
         }
     }
     fn label(&self) -> &'static str {
@@ -964,6 +967,7 @@ impl Notify {
             Notify::Settings(_) => "settings",
             Notify::Node(_) => "provider-node",
             Notify::Key(_) => "api-key",
+            Notify::Connection(_) => "connection",
         }
     }
     fn payload(&self, event_id: &str) -> serde_json::Value {
@@ -972,6 +976,7 @@ impl Notify {
             Notify::Settings(inv) => inv.payload(event_id),
             Notify::Node(inv) => inv.payload(event_id),
             Notify::Key(inv) => inv.payload(event_id),
+            Notify::Connection(inv) => inv.payload(event_id),
         }
     }
 }
@@ -1578,6 +1583,156 @@ async fn keys_mutation(state: AppState, peer: SocketAddr, req: Request) -> Respo
     finish_mutation(state, peer, parts, bytes, outcome).await
 }
 
+/// Batch mutasi API Rust #6: POST /api/providers create
+/// apikey subset aman di belakang YUR_API_RUST_WRITE=1
+/// (docs/rust-providers-mutation-spec.md). Urutan guard
+/// sama persis batch sebelumnya. Di luar subset
+/// (kompatibel/webCookie/oauth/ollama-local/bedrock/PSD/
+/// proxy/overwrite) fallback Node sebelum tulis. apiKey
+/// hanya masuk envelope connCrypto di DB; respons/notify/
+/// log tanpa secret.
+async fn providers_mutation(state: AppState, peer: SocketAddr, req: Request) -> Response {
+    if !state.api_rust
+        || !state.api_rust_write
+        || state.invalidate_token.is_none()
+        || !upstream_is_loopback_http(&state.upstream)
+    {
+        return proxy(State(state), ConnectInfo(peer), req).await;
+    }
+    let headers = req.headers().clone();
+    let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+    if let Some(msg) =
+        combos_mut::csrf_error(header("sec-fetch-site"), header("origin"), header("host"))
+    {
+        return batch2_deny(StatusCode::FORBIDDEN, msg);
+    }
+    if state.public_mode && header("x-yur-public") == Some("1") {
+        return batch2_deny(StatusCode::NOT_FOUND, "Not found");
+    }
+    let declared_len = header("content-length").and_then(|v| v.trim().parse::<u64>().ok());
+    if declared_len.is_some_and(|len| len > MUTATION_BODY_CAP as u64) {
+        return proxy(State(state), ConnectInfo(peer), req).await;
+    }
+    let local = is_local_request(peer, &headers);
+    let cookie = header("cookie").map(str::to_string);
+    let cli_token = header("x-9r-cli-token")
+        .filter(|v| !v.is_empty())
+        .map(str::to_string);
+    let (parts, body) = req.into_parts();
+    let bytes = match axum::body::to_bytes(body, MUTATION_BODY_CAP + 1).await {
+        Ok(bytes) if bytes.len() <= MUTATION_BODY_CAP => bytes,
+        _ => return batch2_deny(StatusCode::PAYLOAD_TOO_LARGE, "Payload too large"),
+    };
+    let db_path = state.db_path.clone();
+    let data_dir = state.data_dir.clone();
+    let headroom_url = state.headroom_url.clone();
+    let master_secret_env = state.master_secret_env.clone();
+    let bytes_for_task = bytes.clone();
+    let outcome = tokio::task::spawn_blocking(move || -> MutOutcome {
+        let Ok(db) = yur_db::YurDb::open_readonly(&db_path) else {
+            return MutOutcome::Fallback;
+        };
+        let Ok(raw) = db.settings_raw() else {
+            return MutOutcome::Fallback;
+        };
+        if !raw.is_object() {
+            return MutOutcome::Fallback;
+        }
+        let merged = api::merge_settings(&raw, &headroom_url);
+        match guard_allows(
+            &db,
+            &merged,
+            cli_token.as_deref(),
+            cookie.as_deref(),
+            local,
+            data_dir.as_deref(),
+        ) {
+            Guard::Allow => {}
+            Guard::Deny => return MutOutcome::Deny(StatusCode::UNAUTHORIZED, "Unauthorized"),
+            Guard::Fallback => return MutOutcome::Fallback,
+        }
+        drop(db);
+        let fields = match providers_mut::body_shape(&bytes_for_task) {
+            providers_mut::BodyShape::Fields(f) => f,
+            providers_mut::BodyShape::Malformed => {
+                return MutOutcome::Done(
+                    500,
+                    serde_json::json!({ "error": "Failed to create provider" }),
+                    None,
+                    false,
+                )
+            }
+            providers_mut::BodyShape::Fallback => return MutOutcome::Fallback,
+        };
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0);
+        let now = combos_mut::iso_from_ms(now_ms);
+        let new_id = combos_mut::uuid_v4();
+        // Nama efektif untuk cek konflik writer (display
+        // name bila name absen, cermin route JS).
+        let effective_name = fields
+            .name
+            .clone()
+            .or_else(|| fields.display_name.clone())
+            .unwrap_or_default();
+        let provider_key = fields.provider.clone().unwrap_or_default();
+        let Some(mut writer) = yur_db::providers_writer::ProvidersWriter::open(&db_path) else {
+            return MutOutcome::Fallback;
+        };
+        let mut pending_invalidation = None;
+        let outcome = writer.mutate(&provider_key, &effective_name, |existing| {
+            // Enkripsi hanya sesudah provider+apiKey sah
+            // dan lolos konflik (urutan JS: 400/409 sebelum
+            // master secret disentuh). Master hilang/pendek
+            // atau entropi gagal = envelope None = fallback
+            // Node sebelum tulis (Rust tidak membuat file
+            // master secret).
+            let envelope = if fields.provider.is_some()
+                && fields.api_key.is_some()
+                && matches!(existing, yur_db::providers_writer::Existing::None)
+            {
+                let source = yur_db::conn_crypto::MasterSecretSource {
+                    env_secret: master_secret_env.clone(),
+                    data_dir: data_dir.clone(),
+                };
+                fields.api_key.as_deref().and_then(|api_key| {
+                    yur_db::conn_crypto::encrypt_api_key_envelope(api_key, &new_id, &source)
+                })
+            } else {
+                None
+            };
+            let (decision, invalidation) =
+                providers_mut::decide_post(&fields, existing, envelope, &new_id, &now);
+            pending_invalidation = invalidation;
+            decision
+        });
+        match outcome {
+            yur_db::providers_writer::ProvidersWriteOutcome::Done(status, body) => {
+                MutOutcome::Done(
+                    status,
+                    body,
+                    pending_invalidation.map(Notify::Connection),
+                    false,
+                )
+            }
+            yur_db::providers_writer::ProvidersWriteOutcome::Fallback => MutOutcome::Fallback,
+            // Commit ambigu: tanpa notify, tanpa fallback
+            // (retry nama sama dijawab 409 — spec).
+            yur_db::providers_writer::ProvidersWriteOutcome::Ambiguous => MutOutcome::Done(
+                500,
+                serde_json::json!({ "error": "Failed to create provider" }),
+                None,
+                false,
+            ),
+        }
+    })
+    .await
+    .unwrap_or(MutOutcome::Fallback);
+    finish_mutation(state, peer, parts, bytes, outcome).await
+}
+
 /// /api/combos/:id — PUT/DELETE mutasi batch #1; GET by id dan
 /// subroute statis (presets/preview/health) tetap Node.
 async fn combo_id_route(
@@ -1640,6 +1795,9 @@ async fn api_route(
     }
     if path == "/api/keys" && method == axum::http::Method::POST {
         return keys_mutation(state, peer, req).await;
+    }
+    if path == "/api/providers" && method == axum::http::Method::POST {
+        return providers_mutation(state, peer, req).await;
     }
     if !state.api_rust
         || !(method == axum::http::Method::GET
@@ -1783,6 +1941,7 @@ mod tests {
         assert!(!is_proxy_path("/api/yur/internal/settings-invalidate"));
         assert!(!is_proxy_path("/api/yur/internal/provider-node-invalidate"));
         assert!(!is_proxy_path("/api/yur/internal/api-key-invalidate"));
+        assert!(!is_proxy_path("/api/yur/internal/connection-invalidate"));
     }
 
     #[test]

@@ -1,11 +1,12 @@
-//! Port dekripsi envelope connCrypto (batch API #3,
-//! docs/rust-api-batch3-spec.md) — cermin jalur BACA
-//! `src/lib/yur/connCrypto.js` persis:
+//! Port envelope connCrypto (batch API #3 dekripsi,
+//! docs/rust-api-batch3-spec.md; batch mutasi #6 enkripsi
+//! subset apiKey, docs/rust-providers-mutation-spec.md) —
+//! cermin `src/lib/yur/connCrypto.js` persis:
 //! master secret (env/file, TIDAK pernah dibuat Rust) ->
 //! KEK scrypt N=2^17 sekali per proses -> kunci per koneksi
 //! HKDF-SHA256 -> AES-256-GCM envelope v1 {_yurEnc}.
-//! Enkripsi/migrasi tetap milik Node; crate ini read-only.
-//! Secret tidak pernah masuk log/Debug.
+//! Migrasi tetap milik Node. Secret tidak pernah masuk
+//! log/Debug.
 
 use aes_gcm::{AeadInPlace, Aes256Gcm, KeyInit, Nonce, Tag};
 use hmac::{Hmac, Mac};
@@ -493,6 +494,74 @@ pub fn decrypt_connection_data(
     }
 }
 
+/// Base64 standar berpadding, persis
+/// `Buffer.toString("base64")` Node (envelope JS).
+fn base64_encode(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b = [
+            chunk[0] as u32,
+            *chunk.get(1).unwrap_or(&0) as u32,
+            *chunk.get(2).unwrap_or(&0) as u32,
+        ];
+        let n = (b[0] << 16) | (b[1] << 8) | b[2];
+        out.push(ALPHABET[(n >> 18) as usize & 63] as char);
+        out.push(ALPHABET[(n >> 12) as usize & 63] as char);
+        out.push(if chunk.len() > 1 {
+            ALPHABET[(n >> 6) as usize & 63] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            ALPHABET[n as usize & 63] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+/// Enkripsi secrets map subset batch mutasi #6: hanya
+/// satu entri path apiKey (collect/delete generik JS
+/// tidak di-port; providerSpecificData tak kosong
+/// fallback Node). Cermin encryptSecretsMap JS: salt 16
+/// dan iv 12 byte acak OS, HKDF per koneksi, AES-256-GCM,
+/// envelope `{v:1, salt, iv, tag, data}` base64 urutan
+/// kunci persis itu. None = fallback Node sebelum tulis:
+/// master secret hilang/kosong/pendek/IO (Rust tidak
+/// pernah membuat file master; JS yang membuat/melempar)
+/// atau entropi gagal (tanpa cadangan lemah untuk
+/// secret). api_key tidak pernah dilog.
+pub fn encrypt_api_key_envelope(
+    api_key: &str,
+    connection_id: &str,
+    source: &MasterSecretSource,
+) -> Option<Value> {
+    let kek = connection_kek(source).ok()?;
+    let mut salt = [0u8; SALT_LEN];
+    let mut iv = [0u8; IV_LEN];
+    getrandom::fill(&mut salt).ok()?;
+    getrandom::fill(&mut iv).ok()?;
+    let mut key = derive_connection_key(&kek, connection_id, &salt);
+    let cipher = Aes256Gcm::new_from_slice(&key).expect("kunci 32 byte");
+    key.iter_mut().for_each(|b| *b = 0);
+    // JSON.stringify(secrets) JS: satu kunci path apiKey.
+    let mut secrets = serde_json::Map::new();
+    secrets.insert("[\"apiKey\"]".into(), Value::String(api_key.to_string()));
+    let mut buffer = Value::Object(secrets).to_string().into_bytes();
+    let tag = cipher
+        .encrypt_in_place_detached(Nonce::from_slice(&iv), b"", &mut buffer)
+        .ok()?;
+    let mut envelope = serde_json::Map::new();
+    envelope.insert("v".into(), Value::from(1));
+    envelope.insert("salt".into(), Value::String(base64_encode(&salt)));
+    envelope.insert("iv".into(), Value::String(base64_encode(&iv)));
+    envelope.insert("tag".into(), Value::String(base64_encode(&tag)));
+    envelope.insert("data".into(), Value::String(base64_encode(&buffer)));
+    Some(Value::Object(envelope))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -528,6 +597,87 @@ mod tests {
         for k in ["name", "baseUrl", "proxyPoolId", "model"] {
             assert!(!is_secret_field(k), "{k}");
         }
+    }
+
+    #[test]
+    fn base64_encode_vektor_node() {
+        // Buffer.from(bytes).toString("base64") Node.
+        assert_eq!(base64_encode(&[]), "");
+        assert_eq!(base64_encode(&[0]), "AA==");
+        assert_eq!(base64_encode(&[0, 0]), "AAA=");
+        assert_eq!(base64_encode(&[251, 255, 254]), "+//+");
+        assert_eq!(base64_encode(b"hello?"), "aGVsbG8/");
+    }
+
+    #[test]
+    fn encrypt_roundtrip_envelope_persis_js() {
+        let src = MasterSecretSource {
+            env_secret: Some("master-tes-0123456789abcdef0123456789".into()),
+            data_dir: None,
+        };
+        let envelope =
+            encrypt_api_key_envelope("sk-tes-rahasia", "conn-1", &src).expect("master env sah");
+        // Urutan kunci + panjang salt/iv/tag persis JS.
+        let keys: Vec<&str> = envelope
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(keys, ["v", "salt", "iv", "tag", "data"]);
+        assert_eq!(envelope["v"], 1);
+        assert_eq!(
+            node_base64_decode(envelope["salt"].as_str().unwrap()).len(),
+            16
+        );
+        assert_eq!(
+            node_base64_decode(envelope["iv"].as_str().unwrap()).len(),
+            12
+        );
+        assert_eq!(
+            node_base64_decode(envelope["tag"].as_str().unwrap()).len(),
+            16
+        );
+        assert!(!envelope.to_string().contains("sk-tes-rahasia"));
+        // Dekripsi jalur baca mengembalikan apiKey persis.
+        let data = json!({"testStatus": "unknown", "_yurEnc": envelope});
+        match decrypt_connection_data(&data, "conn-1", &src) {
+            DecryptOutcome::Done { data, state, .. } => {
+                assert_eq!(state, ConnState::Encrypted);
+                assert_eq!(data["apiKey"], "sk-tes-rahasia");
+                assert_eq!(data["testStatus"], "unknown");
+            }
+            _ => panic!("fallback tak terduga"),
+        }
+        // Id koneksi beda = kunci beda = gagal dekripsi.
+        let envelope2 = encrypt_api_key_envelope("sk-tes-rahasia", "conn-1", &src).unwrap();
+        match decrypt_connection_data(&json!({"_yurEnc": envelope2}), "conn-2", &src) {
+            DecryptOutcome::Done { state, .. } => assert_eq!(state, ConnState::Error),
+            _ => panic!("fallback tak terduga"),
+        }
+    }
+
+    #[test]
+    fn encrypt_master_hilang_pendek_fallback() {
+        // Tanpa env + tanpa data_dir: None (Node yang membuat
+        // file master), bukan secret karangan Rust.
+        let none = MasterSecretSource {
+            env_secret: None,
+            data_dir: None,
+        };
+        assert!(encrypt_api_key_envelope("sk-x", "c1", &none).is_none());
+        // Env <32 byte: JS melempar; Rust fallback ke Node.
+        let short = MasterSecretSource {
+            env_secret: Some("pendek".into()),
+            data_dir: None,
+        };
+        assert!(encrypt_api_key_envelope("sk-x", "c1", &short).is_none());
+        // Env kosong = tidak ada (cermin if JS), jatuh ke file.
+        let empty = MasterSecretSource {
+            env_secret: Some(String::new()),
+            data_dir: None,
+        };
+        assert!(encrypt_api_key_envelope("sk-x", "c1", &empty).is_none());
     }
 
     #[test]

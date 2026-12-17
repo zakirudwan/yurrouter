@@ -577,6 +577,7 @@ version = "0.1.0"
 dependencies = [
  "aes-gcm",
  "bcrypt",
+ "getrandom 0.3.4",
  "hmac",
  "rusqlite",
  "scrypt",

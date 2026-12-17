@@ -498,3 +498,49 @@ enforcement budget-per-key, mutasi providers,
 enkripsi/migrasi, aktivasi produksi (pale-tide/
 hermes-orkut tidak disentuh), push/CI, tes HP, single
 binary final. Kuota 15+15 tidak terpenuhi (satu agent).
+
+## Batch mutasi API #6 (providers create apikey), 18 Des 2026
+Spec docs/rust-providers-mutation-spec.md, di atas batch
+mutasi #5 keys create (d17401b9, golden 447/447).
+Create paling aman saja: POST /api/providers koneksi
+apikey subset dashboard (provider id persis kategori
+apikey/freeTier/authModes apikey dari katalog ter-embed,
+apiKey+name+priority+testStatus, proxyPoolId null,
+PSD kosong) di sidecar belakang YUR_API_RUST_WRITE=1
+(CSRF -> mode publik -> auth sama, writer WAL IMMEDIATE
+providers_writer kolom providerConnections persis
+skema 10, fallback Node sebelum tulis untuk bentuk di
+luar subset). Di luar subset tetap Node: kompatibel/
+webCookie/oauth/ollama-local/bedrock(-xai)/PSD tak
+kosong/proxy/pool terisi/displayName/defaultModel/
+overwrite/PUT/DELETE/subroute. Konflik nama
+provider+apikey+name = 409 PROVIDER_NAME_CONFLICT
+persis JS sebelum master secret disentuh, bukan
+menimpa apiKey orang. Enkripsi connCrypto kini di Rust
+subset apiKey (scrypt KEK cache + HKDF per koneksi +
+AES-256-GCM envelope v1 salt16/iv12 getrandom OS,
+data DB persis connToRow termasuk connectionProxyUrl
+kosong terhapus deleteSecrets; PSD respons utuh);
+master hilang/kosong/env pendek/entropi gagal =
+fallback Node, Rust tidak membuat file master.
+Secret tidak keluar: apiKey hanya envelope DB, tidak
+di respons/GET/invalidasi/log/Debug; audit
+connection.saved lewat kanal invalidasi baru
+/api/yur/internal/connection-invalidate (token
+per-proses sama, dedupe, payload tanpa secret/nama,
+dampak terburuk audit palsu). Temuan adversarial:
+webCookie dikunci eksplisit di luar subset walau suatu
+hari registry memberinya authModes apikey (authType JS
+selalu cookie), query string POST diabaikan persis
+route JS. Golden lawan JS hidup 518/518 (konstanta
+error/audit/konflik/envelope diekstrak source, secret
+diperiksa boolean dekripsi), sidecar unit 46/46,
+yur-db 23+4, vitest invalidate
+combo/settings/node/key/connection + launcher +
+dashboard-guard 81/81 (test invalidate baru masuk
+daftar CI), fmt+clippy -D warnings bersih. Belum:
+PUT/DELETE/GET-by-id providers, OAuth/cookie/import/
+validate/test, kompatibel node connection, PSD/proxy,
+migrasi plaintext, aktivasi produksi (pale-tide/
+hermes-orkut tidak disentuh), push/CI, tes HP, single
+binary final. Kuota 15+15 tidak terpenuhi (satu agent).

@@ -232,14 +232,34 @@ pub fn provider_metadata(entry: &Value) -> Option<Value> {
     Some(Value::Object(out))
 }
 
+/// Entri registry mentah ter-embed, di-parse sekali.
+fn raw_entries() -> Option<&'static Vec<Value>> {
+    static RAW: OnceLock<Option<Vec<Value>>> = OnceLock::new();
+    RAW.get_or_init(|| {
+        let raw: Value = serde_json::from_str(RAW_CATALOG).ok()?;
+        raw.as_array().cloned()
+    })
+    .as_ref()
+}
+
+/// Entri mentah satu provider id persis (batch mutasi #6:
+/// validasi kategori/authModes/display name create
+/// apikey). None = id tidak ada / katalog rusak ->
+/// fallback Node yang menormalisasi/memutuskan.
+pub fn raw_provider(id: &str) -> Option<Value> {
+    raw_entries()?
+        .iter()
+        .find(|entry| entry.get("id").and_then(|v| v.as_str()) == Some(id))
+        .cloned()
+}
+
 /// Katalog penuh ter-embed, dibangun sekali per proses.
 /// None (JSON mentah rusak) -> fallback Node.
 pub fn provider_catalog() -> Option<Value> {
     static CATALOG: OnceLock<Option<Value>> = OnceLock::new();
     CATALOG
         .get_or_init(|| {
-            let raw: Value = serde_json::from_str(RAW_CATALOG).ok()?;
-            let entries = raw.as_array()?;
+            let entries = raw_entries()?;
             let mut catalog = Vec::with_capacity(entries.len());
             for entry in entries {
                 catalog.push(provider_metadata(entry)?);

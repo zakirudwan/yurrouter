@@ -1,4 +1,4 @@
-// Golden differential batch API #1+#2+#3+#4+#5 + mutasi combos/settings/node-pool/keys: sidecar Rust hidup
+// Golden differential batch API #1+#2+#3+#4+#5 + mutasi combos/settings/node-pool/keys/providers: sidecar Rust hidup
 // lawan referensi JS route (health/version/require-login/auth-status +
 // settings/combos/provider-nodes/proxy-pools berauth + guard +
 // providers dekripsi connCrypto + katalog registry catalog=1 +
@@ -366,6 +366,7 @@ const invalidations = [];
 const settingsInvalidations = [];
 const nodeInvalidations = [];
 const keyInvalidations = [];
+const connectionInvalidations = [];
 let invalidateFail = false;
 const mock = http.createServer((req, res) => {
   let body = "";
@@ -393,6 +394,16 @@ const mock = http.createServer((req, res) => {
     }
     if (req.url === "/api/yur/internal/api-key-invalidate") {
       keyInvalidations.push({
+        token: req.headers["x-yur-internal-token"] || null,
+        cookie: req.headers.cookie || null,
+        payload: body ? JSON.parse(body) : null,
+      });
+      res.writeHead(invalidateFail ? 500 : 200, { "content-type": "application/json" });
+      res.end(JSON.stringify(invalidateFail ? { error: "mock gagal" } : { ok: true }));
+      return;
+    }
+    if (req.url === "/api/yur/internal/connection-invalidate") {
+      connectionInvalidations.push({
         token: req.headers["x-yur-internal-token"] || null,
         cookie: req.headers.cookie || null,
         payload: body ? JSON.parse(body) : null,
@@ -2009,6 +2020,356 @@ for (const [label, salt, wantSalt] of [
   } finally { saltMut.child.kill(); }
 }
 
+// ===== Batch mutasi #6: POST /api/providers create apikey =====
+// Konstanta referensi diekstrak dari source JS hidup
+// (route error, connectionsRepo audit/konflik, connCrypto
+// envelope) — berubah tanpa port ulang Rust = golden
+// merah. Secret tidak pernah dicetak: pemeriksaan apiKey
+// selalu boolean hasil dekripsi referensi JS.
+const providersRouteSrc = fs.readFileSync(
+  path.join(repoRoot, "src/app/api/providers/route.js"), "utf8");
+const connectionsRepoSrc = fs.readFileSync(
+  path.join(repoRoot, "src/lib/db/repos/connectionsRepo.js"), "utf8");
+const connCryptoSrc = fs.readFileSync(
+  path.join(repoRoot, "src/lib/yur/connCrypto.js"), "utf8");
+check("providers konstanta source JS (error/audit/konflik/envelope)",
+  [providersRouteSrc.includes('{ error: "Invalid provider" }'),
+   providersRouteSrc.includes('"API Key"'),
+   providersRouteSrc.includes('{ error: "Failed to create provider" }'),
+   connectionsRepoSrc.includes('type: "connection.saved"'),
+   connectionsRepoSrc.includes('err.code = "PROVIDER_NAME_CONFLICT"'),
+   connectionsRepoSrc.includes("Pass allowOverwrite: true to replace it."),
+   connCryptoSrc.includes("CONN_ENVELOPE_VERSION = 1"),
+   connCryptoSrc.includes("const SALT_LEN = 16"),
+   connCryptoSrc.includes("const IV_LEN = 12"),
+   connCryptoSrc.includes("yurrouter-conn-v1:")],
+  [true, true, true, true, true, true, true, true, true, true]);
+const connCount = () =>
+  db.prepare("SELECT COUNT(*) AS n FROM providerConnections").get().n;
+const connRowById = (id) =>
+  db.prepare("SELECT * FROM providerConnections WHERE id = ?").get(id);
+// Boolean saja: nilai secret tidak masuk check/log.
+const connSecretOk = (row, secret, masterSecret = MASTER_SECRET) =>
+  !!row && refDecrypt(JSON.parse(row.data), row.id, masterSecret)
+    .data.apiKey === secret;
+setSettings({ password: "$2a$hash" });
+const provMut = await startSidecar({
+  YUR_API_RUST: "1", YUR_API_RUST_WRITE: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+  YUR_INTERNAL_INVALIDATE_TOKEN: INVALIDATE_TOKEN,
+});
+try {
+  const hitsP6 = fallbackHits;
+  const SECRET_A = "sk-golden-provider-a-0123456789";
+  const connA = await rawReqBody(provMut.port, "/api/providers", auth, "POST",
+    { provider: "anthropic", name: "Kunci A", apiKey: SECRET_A,
+      priority: 1, proxyPoolId: null, testStatus: "unknown" });
+  check("providers POST status+vary", [connA.status, connA.headers.vary],
+    [201, "Origin"]);
+  check("providers POST urutan kunci connection",
+    Object.keys(connA.json.connection || {}),
+    ["id", "provider", "authType", "name", "priority", "isActive",
+     "createdAt", "updatedAt", "testStatus", "providerSpecificData"]);
+  check("providers POST respons persis tanpa apiKey",
+    [connA.json.connection?.provider, connA.json.connection?.authType,
+     connA.json.connection?.name, connA.json.connection?.priority,
+     connA.json.connection?.isActive, connA.json.connection?.testStatus,
+     connA.json.connection?.providerSpecificData,
+     connA.json.connection?.createdAt === connA.json.connection?.updatedAt,
+     /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+       .test(connA.json.connection?.id || ""),
+     JSON.stringify(connA.json).includes(SECRET_A),
+     "apiKey" in (connA.json.connection || {})],
+    ["anthropic", "apikey", "Kunci A", 1, true, "unknown",
+     { connectionProxyEnabled: false, connectionProxyUrl: "",
+       connectionNoProxy: "" },
+     true, true, false, false]);
+  const connARow = connRowById(connA.json.connection.id);
+  const connAData = JSON.parse(connARow.data);
+  check("providers POST baris DB persis create JS (secret boolean)",
+    [connARow.provider, connARow.authType, connARow.name, connARow.email,
+     connARow.priority, connARow.isActive,
+     connARow.createdAt === connA.json.connection.createdAt,
+     Object.keys(connAData), connAData.testStatus,
+     connAData.providerSpecificData,
+     Object.keys(connAData._yurEnc || {}), connAData._yurEnc?.v,
+     Buffer.from(connAData._yurEnc?.salt || "", "base64").length,
+     Buffer.from(connAData._yurEnc?.iv || "", "base64").length,
+     Buffer.from(connAData._yurEnc?.tag || "", "base64").length,
+     connSecretOk(connARow, SECRET_A),
+     connARow.data.includes(SECRET_A)],
+    ["anthropic", "apikey", "Kunci A", null, 1, 1, true,
+     ["testStatus", "providerSpecificData", "_yurEnc"], "unknown",
+     { connectionProxyEnabled: false, connectionNoProxy: "" },
+     ["v", "salt", "iv", "tag", "data"], 1, 16, 12, 16, true, false]);
+  check("providers invalidasi satu + token + tanpa cookie",
+    [connectionInvalidations.length, connectionInvalidations[0]?.token,
+     connectionInvalidations[0]?.cookie],
+    [1, INVALIDATE_TOKEN, null]);
+  check("providers invalidasi payload tanpa secret",
+    [Object.keys(connectionInvalidations[0]?.payload || {}),
+     connectionInvalidations[0]?.payload?.v,
+     connectionInvalidations[0]?.payload?.type,
+     connectionInvalidations[0]?.payload?.id,
+     connectionInvalidations[0]?.payload?.provider,
+     connectionInvalidations[0]?.payload?.authType,
+     /^[0-9a-f-]{36}$/.test(connectionInvalidations[0]?.payload?.eventId || ""),
+     JSON.stringify(connectionInvalidations[0]?.payload || {}).includes(SECRET_A)],
+    [["v", "eventId", "type", "id", "provider", "authType"], 1,
+     "connection.saved", connA.json.connection.id, "anthropic", "apikey",
+     true, false]);
+  // GET Rust melihat hasil tulis encrypted, secret tidak keluar.
+  const provList = await rawReq(provMut.port, "/api/providers", auth);
+  const listedA = provList.json.connections
+    .find((c) => c.id === connA.json.connection.id);
+  const provListBody = JSON.stringify(provList.json);
+  check("providers GET melihat hasil tulis encrypted tanpa secret",
+    [listedA?.name, listedA?.encryptionState, listedA?.testStatus,
+     listedA?.providerSpecificData,
+     provListBody.includes(SECRET_A), provListBody.includes("_yurEnc")],
+    ["Kunci A", "encrypted", "unknown",
+     { connectionProxyEnabled: false, connectionNoProxy: "" },
+     false, false]);
+  // Varian sukses: display name, whitespace verbatim,
+  // priority/testStatus, falsy, __none__/PSD {}, freeTier,
+  // dual-auth oauth+apikey.
+  const variants = [
+    ["display name", { provider: "openai", apiKey: "sk-golden-b" },
+     "OpenAI", 1, "unknown"],
+    ["whitespace verbatim",
+     { provider: "anthropic", name: "   ", apiKey: "sk-golden-c" },
+     "   ", 1, "unknown"],
+    ["priority+active",
+     { provider: "anthropic", name: "Prioritas", apiKey: "sk-golden-d",
+       priority: 7, testStatus: "active" }, "Prioritas", 7, "active"],
+    ["falsy priority/testStatus",
+     { provider: "anthropic", name: "Falsy", apiKey: "sk-golden-e",
+       priority: 0, testStatus: "" }, "Falsy", 1, "unknown"],
+    ["none+psd kosong",
+     { provider: "anthropic", name: "None Pool", apiKey: "sk-golden-f",
+       proxyPoolId: "__none__", providerSpecificData: {} },
+     "None Pool", 1, "unknown"],
+    ["freeTier", { provider: "openrouter", name: "OR", apiKey: "sk-golden-g" },
+     "OR", 1, "unknown"],
+    ["dual-auth", { provider: "xai", name: "XAI", apiKey: "sk-golden-h" },
+     "XAI", 1, "unknown"],
+  ];
+  for (const [label, body, wantName, wantPriority, wantStatus] of variants) {
+    const r = await rawReqBody(provMut.port, "/api/providers", auth, "POST", body);
+    check(`providers POST varian ${label}`,
+      [r.status, r.json.connection?.name, r.json.connection?.priority,
+       r.json.connection?.testStatus,
+       connSecretOk(connRowById(r.json.connection?.id), body.apiKey)],
+      [201, wantName, wantPriority, wantStatus, true]);
+  }
+  // Konflik nama: 409 persis, DB utuh, nol notify tambahan.
+  const countBeforeConflict = connCount();
+  const notifyBeforeConflict = connectionInvalidations.length;
+  const conflict = await rawReqBody(provMut.port, "/api/providers", auth,
+    "POST", { provider: "anthropic", name: "Kunci A", apiKey: "sk-lain" });
+  check("providers konflik 409 persis",
+    [conflict.status, Object.keys(conflict.json), conflict.json],
+    [409, ["error", "code", "existingId", "existingName"],
+     { error: "A connection named \"Kunci A\" already exists for provider " +
+         "\"anthropic\". Pass allowOverwrite: true to replace it.",
+       code: "PROVIDER_NAME_CONFLICT",
+       existingId: connA.json.connection.id, existingName: "Kunci A" }]);
+  check("providers konflik DB utuh + nol notify + secret lama utuh",
+    [connCount(), connectionInvalidations.length,
+     connSecretOk(connRowById(connA.json.connection.id), SECRET_A)],
+    [countBeforeConflict, notifyBeforeConflict, true]);
+  const sameNameOther = await rawReqBody(provMut.port, "/api/providers",
+    auth, "POST",
+    { provider: "openrouter", name: "Kunci A", apiKey: "sk-golden-i" });
+  check("providers nama sama provider beda 201", sameNameOther.status, 201);
+  // Error deterministik: provider/apiKey absen + JSON rusak.
+  for (const [label, body, want] of [
+    ["tanpa provider", { apiKey: "k" }, "Invalid provider"],
+    ["provider null", { provider: null, apiKey: "k" }, "Invalid provider"],
+    ["provider kosong", { provider: "", apiKey: "k" }, "Invalid provider"],
+    ["tanpa apiKey", { provider: "anthropic", name: "x" }, "API Key is required"],
+    ["apiKey null", { provider: "anthropic", apiKey: null }, "API Key is required"],
+    ["apiKey kosong", { provider: "anthropic", apiKey: "" }, "API Key is required"],
+  ]) {
+    const r = await rawReqBody(provMut.port, "/api/providers", auth, "POST", body);
+    check(`providers POST 400 ${label}`, [r.status, r.json],
+      [400, { error: want }]);
+  }
+  const provMalformed = await rawReqBody(provMut.port, "/api/providers",
+    auth, "POST", "{rusak");
+  check("providers JSON rusak 500", [provMalformed.status, provMalformed.json],
+    [500, { error: "Failed to create provider" }]);
+  // Guard: CSRF sebelum auth, anon 401, CLI token 201.
+  const csrfProv = await rawReqBody(provMut.port, "/api/providers",
+    { ...auth, "sec-fetch-site": "cross-site" }, "POST",
+    { provider: "anthropic", name: "csrf", apiKey: "k" });
+  check("providers CSRF cross-site", [csrfProv.status, csrfProv.json],
+    [403, { error: "CSRF: cross-site ditolak" }]);
+  const csrfProvOrigin = await rawReqBody(provMut.port, "/api/providers",
+    { ...auth, origin: "https://evil.example" }, "POST",
+    { provider: "anthropic", name: "csrf", apiKey: "k" });
+  check("providers CSRF Origin beda", [csrfProvOrigin.status, csrfProvOrigin.json],
+    [403, { error: "CSRF: Origin tidak sama" }]);
+  check("providers CSRF sebelum auth",
+    (await rawReqBody(provMut.port, "/api/providers",
+      { "sec-fetch-site": "cross-site" }, "POST",
+      { provider: "anthropic", apiKey: "k" })).status, 403);
+  check("providers anon 401",
+    (await rawReqBody(provMut.port, "/api/providers", {}, "POST",
+      { provider: "anthropic", apiKey: "k" })).status, 401);
+  const cliProv = await rawReqBody(provMut.port, "/api/providers",
+    { "x-9r-cli-token": CLI_TOKEN }, "POST",
+    { provider: "anthropic", name: "CLI Conn", apiKey: "sk-golden-cli" });
+  check("providers CLI token 201", cliProv.status, 201);
+  const queryProv = await rawReqBody(provMut.port, "/api/providers?catalog=1",
+    auth, "POST",
+    { provider: "anthropic", name: "Query Conn", apiKey: "sk-golden-query" });
+  check("providers query diabaikan route JS 201", queryProv.status, 201);
+  check("providers jalur Rust tanpa fallback", fallbackHits, hitsP6);
+  // Fallback: di luar subset aman, DB utuh, nol notify.
+  const countBeforeFallbackP = connCount();
+  const notifyBeforeFallbackP = connectionInvalidations.length;
+  const fallbackCasesP = [
+    ["displayName", "/api/providers",
+     { provider: "anthropic", apiKey: "k", displayName: "x" }],
+    ["defaultModel", "/api/providers",
+     { provider: "anthropic", apiKey: "k", defaultModel: "m" }],
+    ["id overwrite", "/api/providers",
+     { provider: "anthropic", apiKey: "k", id: "c1" }],
+    ["allowOverwrite", "/api/providers",
+     { provider: "anthropic", apiKey: "k", allowOverwrite: true }],
+    ["connectionProxy", "/api/providers",
+     { provider: "anthropic", apiKey: "k", connectionProxyEnabled: true }],
+    ["psd tak kosong", "/api/providers",
+     { provider: "anthropic", apiKey: "k",
+       providerSpecificData: { region: "us" } }],
+    ["proxyPoolId terisi", "/api/providers",
+     { provider: "anthropic", apiKey: "k", proxyPoolId: "p1" }],
+    ["provider nama display", "/api/providers",
+     { provider: "Anthropic", apiKey: "k" }],
+    ["provider spasi", "/api/providers",
+     { provider: " anthropic ", apiKey: "k" }],
+    ["kompatibel", "/api/providers",
+     { provider: "openai-compatible-n1", apiKey: "k" }],
+    ["webCookie", "/api/providers", { provider: "grok-web", apiKey: "k" }],
+    ["oauth saja", "/api/providers", { provider: "codex", apiKey: "k" }],
+    ["ollama-local", "/api/providers",
+     { provider: "ollama-local", apiKey: "k" }],
+    ["bedrock", "/api/providers", { provider: "bedrock", apiKey: "k" }],
+    ["tak dikenal", "/api/providers",
+     { provider: "tidak-ada", apiKey: "k" }],
+    ["apiKey angka", "/api/providers",
+     { provider: "anthropic", apiKey: 123 }],
+    ["name angka", "/api/providers",
+     { provider: "anthropic", apiKey: "k", name: 123 }],
+    ["priority float", "/api/providers",
+     { provider: "anthropic", apiKey: "k", priority: 1.5 }],
+    ["testStatus angka", "/api/providers",
+     { provider: "anthropic", apiKey: "k", testStatus: 5 }],
+    ["body array", "/api/providers", [1, 2]],
+    ["surrogate", "/api/providers",
+     "{\"provider\":\"anthropic\",\"apiKey\":\"\\ud800\"}"],
+    ["kapital", "/API/PROVIDERS", { provider: "anthropic", apiKey: "k" }],
+    ["slash", "/api/providers/", { provider: "anthropic", apiKey: "k" }],
+  ];
+  for (const [label, p, body] of fallbackCasesP) {
+    const r = await rawReqBody(provMut.port, p, auth, "POST", body);
+    check(`providers fallback ${label}`, r.json?.fallback, true);
+  }
+  check("providers fallback tepat sejumlah kasus",
+    fallbackHits, hitsP6 + fallbackCasesP.length);
+  check("providers fallback DB utuh + nol notify",
+    [connCount(), connectionInvalidations.length],
+    [countBeforeFallbackP, notifyBeforeFallbackP]);
+  // Klien tidak bisa mencapai endpoint internal lewat sidecar.
+  const hitsBeforeInternalP = fallbackHits;
+  const internalP = await rawReqBody(provMut.port,
+    "/api/yur/internal/connection-invalidate",
+    { "x-yur-internal-token": INVALIDATE_TOKEN }, "POST",
+    { v: 1, eventId: "evt-klien-1", type: "connection.saved",
+      id: "x", provider: "anthropic", authType: "apikey" });
+  check("providers endpoint internal via sidecar 404",
+    [internalP.status, fallbackHits, connectionInvalidations.length],
+    [404, hitsBeforeInternalP, notifyBeforeFallbackP]);
+  // Master secret hilang: konflik tetap 409 (sebelum master
+  // disentuh), create baru fallback, Rust tidak membuat file.
+  const masterPath = path.join(dataDir, "yur-master-secret");
+  fs.renameSync(masterPath, masterPath + ".bak");
+  try {
+    const conflictNoMaster = await rawReqBody(provMut.port, "/api/providers",
+      auth, "POST",
+      { provider: "anthropic", name: "Kunci A", apiKey: "sk-lain" });
+    check("providers konflik tanpa master tetap 409",
+      conflictNoMaster.status, 409);
+    const noMaster = await rawReqBody(provMut.port, "/api/providers", auth,
+      "POST", { provider: "anthropic", name: "Tanpa Master", apiKey: "k" });
+    check("providers master hilang fallback + file tidak dibuat",
+      [noMaster.json?.fallback, fs.existsSync(masterPath)], [true, false]);
+  } finally {
+    fs.renameSync(masterPath + ".bak", masterPath);
+  }
+  // requireLogin=false lokal murni boleh create.
+  setSettings({ requireLogin: false });
+  const localProv = await rawReqBody(provMut.port, "/api/providers",
+    { host: `127.0.0.1:${provMut.port}` }, "POST",
+    { provider: "anthropic", name: "Lokal Conn", apiKey: "sk-golden-lokal" });
+  check("providers requireLogin=false lokal 201", localProv.status, 201);
+  setSettings({ password: "$2a$hash" });
+  // Konkurensi: nama beda dua 201; nama sama satu 201 satu 409.
+  const raceProv = await Promise.all([
+    rawReqBody(provMut.port, "/api/providers", auth, "POST",
+      { provider: "anthropic", name: "Balap 1", apiKey: "sk-balap-1" }),
+    rawReqBody(provMut.port, "/api/providers", auth, "POST",
+      { provider: "anthropic", name: "Balap 2", apiKey: "sk-balap-2" }),
+  ]);
+  check("providers balapan nama beda dua 201 id beda",
+    [raceProv.map((r) => r.status),
+     raceProv[0].json.connection.id !== raceProv[1].json.connection.id],
+    [[201, 201], true]);
+  const countBeforeRaceSame = connCount();
+  const raceSame = await Promise.all([
+    rawReqBody(provMut.port, "/api/providers", auth, "POST",
+      { provider: "anthropic", name: "Balap Sama", apiKey: "sk-balap-3" }),
+    rawReqBody(provMut.port, "/api/providers", auth, "POST",
+      { provider: "anthropic", name: "Balap Sama", apiKey: "sk-balap-4" }),
+  ]);
+  check("providers balapan nama sama satu 201 satu 409 satu baris",
+    [raceSame.map((r) => r.status).sort(), connCount()],
+    [[201, 409], countBeforeRaceSame + 1]);
+} finally { provMut.child.kill(); }
+
+// Env master kustom sah: envelope terikat secret env itu;
+// env pendek: fallback Node (JS yang melempar 500).
+const ENV_MASTER = "golden-env-master-0123456789abcdef0123456789";
+const envProv = await startSidecar({
+  YUR_API_RUST: "1", YUR_API_RUST_WRITE: "1", DATA_DIR: dataDir,
+  YUR_VERSION: "1.13.4", YUR_INTERNAL_INVALIDATE_TOKEN: INVALIDATE_TOKEN,
+  YUR_MASTER_SECRET: ENV_MASTER,
+});
+try {
+  const r = await rawReqBody(envProv.port, "/api/providers", auth, "POST",
+    { provider: "anthropic", name: "Env Master", apiKey: "sk-golden-env" });
+  check("providers env master kustom 201 + dekripsi boolean secret env",
+    [r.status,
+     connSecretOk(connRowById(r.json.connection?.id), "sk-golden-env", ENV_MASTER)],
+    [201, true]);
+  const list = await rawReq(envProv.port, "/api/providers", auth);
+  check("providers env master GET encrypted",
+    list.json.connections.find((c) => c.id === r.json.connection.id)
+      ?.encryptionState, "encrypted");
+} finally { envProv.child.kill(); }
+const shortProv = await startSidecar({
+  YUR_API_RUST: "1", YUR_API_RUST_WRITE: "1", DATA_DIR: dataDir,
+  YUR_VERSION: "1.13.4", YUR_INTERNAL_INVALIDATE_TOKEN: INVALIDATE_TOKEN,
+  YUR_MASTER_SECRET: "pendek",
+});
+try {
+  const countShort = connCount();
+  const r = await rawReqBody(shortProv.port, "/api/providers", auth, "POST",
+    { provider: "anthropic", name: "Master Pendek", apiKey: "k" });
+  check("providers env master pendek fallback + DB utuh",
+    [r.json?.fallback, connCount()], [true, countShort]);
+} finally { shortProv.child.kill(); }
+
 // Flag tulis mati (YUR_API_RUST saja): mutasi fallback Node utuh.
 const mutOff = await startSidecar({
   YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
@@ -2037,6 +2398,11 @@ try {
     "POST", { name: "mati" });
   check("keys flag tulis mati fallback + DB utuh",
     [keyOff.json?.fallback, keyCount()], [true, countOffK]);
+  const countOffP = connCount();
+  const provOff = await rawReqBody(mutOff.port, "/api/providers", auth,
+    "POST", { provider: "anthropic", name: "mati", apiKey: "k" });
+  check("providers flag tulis mati fallback + DB utuh",
+    [provOff.json?.fallback, connCount()], [true, countOffP]);
 } finally { mutOff.child.kill(); }
 
 // Mode publik + flag tulis: x-yur-public 404, CSRF tetap duluan.
@@ -2082,6 +2448,15 @@ try {
     { "x-yur-public": "1", "sec-fetch-site": "cross-site", ...auth },
     "POST", { name: "publik2" });
   check("keys mode publik CSRF duluan 403", keyPubCsrf.status, 403);
+  const provPub = await rawReqBody(mutPub.port, "/api/providers",
+    { "x-yur-public": "1", ...auth }, "POST",
+    { provider: "anthropic", name: "publik", apiKey: "k" });
+  check("providers mode publik 404", [provPub.status, provPub.json],
+    [404, { error: "Not found" }]);
+  const provPubCsrf = await rawReqBody(mutPub.port, "/api/providers",
+    { "x-yur-public": "1", "sec-fetch-site": "cross-site", ...auth },
+    "POST", { provider: "anthropic", name: "publik2", apiKey: "k" });
+  check("providers mode publik CSRF duluan 403", provPubCsrf.status, 403);
 } finally { mutPub.child.kill(); }
 
 // Token invalidasi absen: mutasi fallback Node sebelum tulis,
@@ -2115,6 +2490,13 @@ try {
   check("keys token absen fallback + DB utuh + nol notify",
     [keyNoToken.json?.fallback, keyCount(), keyInvalidations.length],
     [true, countNoTokenK, notifyNoTokenK]);
+  const countNoTokenP = connCount();
+  const notifyNoTokenP = connectionInvalidations.length;
+  const provNoToken = await rawReqBody(mutNoToken.port, "/api/providers",
+    auth, "POST", { provider: "anthropic", name: "tanpa-token", apiKey: "k" });
+  check("providers token absen fallback + DB utuh + nol notify",
+    [provNoToken.json?.fallback, connCount(), connectionInvalidations.length],
+    [true, countNoTokenP, notifyNoTokenP]);
 } finally { mutNoToken.child.kill(); }
 
 // Notify gagal (Node 500): mutasi sudah commit, respons tetap
@@ -2164,6 +2546,17 @@ try {
      !!keyRowById(keyNotifyFail.json.id),
      keyInvalidations.length],
     [201, true, notifyBeforeFailK + 1]);
+  const notifyBeforeFailP = connectionInvalidations.length;
+  invalidateFail = true;
+  const provNotifyFail = await rawReqBody(mutNotifyFail.port,
+    "/api/providers", auth, "POST",
+    { provider: "anthropic", name: "Conn Notify Gagal", apiKey: "sk-notify-gagal" });
+  invalidateFail = false;
+  check("providers notify gagal respons tetap 201 + baris DB + satu percobaan",
+    [provNotifyFail.status,
+     !!connRowById(provNotifyFail.json.connection.id),
+     connectionInvalidations.length],
+    [201, true, notifyBeforeFailP + 1]);
 } finally { mutNotifyFail.child.kill(); }
 
 mock.close();
