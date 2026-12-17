@@ -388,7 +388,7 @@ pub(crate) fn local_zone() -> Option<&'static LocalZone> {
 /// fraksi opsional, kalender valid, detik <= 59, tahun
 /// 2000..2037. Selain itu None (Date.parse bebas JS tidak
 /// dicerminkan).
-fn parse_iso_ms(s: &str) -> Option<i64> {
+pub(crate) fn parse_iso_ms(s: &str) -> Option<i64> {
     if !s.is_ascii() || s.len() < 10 {
         return None;
     }

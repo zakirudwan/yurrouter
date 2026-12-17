@@ -619,3 +619,50 @@ binary final, tes HP, aktivasi produksi
 (pale-tide/hermes-orkut tidak disentuh), push/CI.
 Sisa 225 route asli belum tersentuh. Kuota 15+15
 tidak terpenuhi (satu agent).
+
+## Batch API #9 (models custom/availability read-only), 18 Des 2026
+Spec docs/rust-models-custom-availability-spec.md, di
+atas batch #8 usage read-only (247d281f, golden
+648/648; 225 route asli sisa). Dua GET paling aman
+kelompok models: GET /api/models/custom
+(Object.values kv customModels) + GET
+/api/models/availability (lock cooldown +
+unavailable koneksi) di sidecar belakang
+YUR_API_RUST=1, guard batch berauth sama, tanpa
+invalidasi (tanpa audit/cache Node, golden nol
+notify + DB utuh). Mutasi POST/DELETE custom + POST
+availability clearCooldown tetap Node utuh termasuk
+flag tulis nyala. Sengaja tetap Node: GET/PUT
+/api/models (cache in-memory 30 detik +
+capabilities 1.808 model), catalog-sync/test
+(jaringan), pricing-summary. Custom: kunci
+integer-like Object.values menaik duluan, isi objek
+urutan JSON.stringify rekursif, __proto__ kunci/
+value bukan objek/rusak/integer raksasa/-0.0/
+overflow/surrogate/BLOB fallback. Availability:
+kolom id/provider/name/email/priority/data saja,
+dekripsi envelope batch #3 wajib karena kunci
+modelLock_<model bernama token/secret/dst> cocok
+regex isSecretField JS dan ikut terenkripsi (secret
+tidak keluar, master tidak dibuat Rust, state error
+tetap jawab lock plaintext/unavailable persis JS);
+data rusak/array/skalar tanpa entri persis JS,
+lock falsy dilewati, lock truthy bukan string/
+tanggal bebas/priority teks/kolom BLOB fallback,
+sort stabil priority||999. Pengetatan
+rows_as_json_checked: REAL non-finite kini fallback
+(pemakai lama keys/quota ikut aman).
+Golden lawan JS hidup 695/695 (648+47: baseline
+koneksi rusak/array lama, envelope lock token-model,
+master beda, fallback persis, tabel hilang dibuat
+ulang), sidecar unit 61/61, yur-db 26+4,
+fmt+clippy -D warnings bersih. Belum: models
+catalog-sync/test/pricing-summary + GET/PUT
+/api/models, usage lain 9 route, key-templates,
+PUT/DELETE keys/providers/nodes/pools, OAuth/auth
+mutasi, cli-tools/tunnel/headroom/pxpipe,
+executor/translator penuh, switch penulis DB,
+single binary final, tes HP, aktivasi produksi
+(pale-tide/hermes-orkut tidak disentuh), push/CI.
+Sisa 223 route asli belum tersentuh. Kuota 15+15
+tidak terpenuhi (satu agent).

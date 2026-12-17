@@ -41,7 +41,7 @@ const INHERITED_KEYS: &[&str] = &[
 
 /// Kunci array-index kanonis JS (0..2^32-2, tanpa nol
 /// depan): urutan kunci objek JS menaruhnya dulu menaik.
-fn array_index(key: &str) -> Option<u32> {
+pub(crate) fn array_index(key: &str) -> Option<u32> {
     if key.is_empty() || (key.len() > 1 && key.starts_with('0')) {
         return None;
     }

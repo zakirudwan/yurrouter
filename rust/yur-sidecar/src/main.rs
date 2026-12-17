@@ -18,6 +18,7 @@ mod combos_mut;
 mod embed;
 mod keys_mut;
 mod models_mut;
+mod models_read;
 mod nodes_pools_mut;
 mod providers_mut;
 mod settings_mut;
@@ -178,6 +179,10 @@ async fn main() {
         .route("/api/usage/logs", any(api_route))
         .route("/api/usage/request-logs", any(api_route))
         .route("/api/usage/providers", any(api_route))
+        // Batch API #9: models custom/availability
+        // read-only aman (GET saja; mutasi tetap Node).
+        .route("/api/models/custom", any(api_route))
+        .route("/api/models/availability", any(api_route))
         // Tahap 6 langkah pertama: dashboard statis ter-embed.
         // /api/* tetap Node (belum di-port); sidecar tidak
         // menyajikan API apa pun dari sini.
@@ -270,6 +275,8 @@ const API_BATCH_PATHS: &[&str] = &[
     "/api/usage/logs",
     "/api/usage/request-logs",
     "/api/usage/providers",
+    "/api/models/custom",
+    "/api/models/availability",
 ];
 
 /// Path batch persis, atau varian kapital/trailing-slash yang di
@@ -621,6 +628,8 @@ const API_BATCH2_PATHS: &[&str] = &[
     "/api/usage/logs",
     "/api/usage/request-logs",
     "/api/usage/providers",
+    "/api/models/custom",
+    "/api/models/availability",
 ];
 
 /// isLoopbackHostname dashboardGuard (Host/Origin/socket).
@@ -959,6 +968,37 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
                 match (db.distinct_usage_providers(), db.provider_node_names()) {
                     (Ok(providers), Ok(nodes)) => {
                         match usage::providers_response(&providers, &nodes) {
+                            Some(v) => Batch2::Allow(v, false),
+                            None => Batch2::Fallback,
+                        }
+                    }
+                    _ => Batch2::Fallback,
+                }
+            }
+            "/api/models/custom" => {
+                // Batch #9 read-only: Object.values kv
+                // customModels; mutasi POST/DELETE tetap
+                // Node (api_route hanya GET ke sini).
+                match db.kv_scope_rows(models_read::CUSTOM_SCOPE) {
+                    Ok(rows) => match models_read::custom_response(&rows) {
+                        Some(v) => Batch2::Allow(v, false),
+                        None => Batch2::Fallback,
+                    },
+                    Err(_) => Batch2::Fallback,
+                }
+            }
+            "/api/models/availability" => {
+                // Batch #9 read-only: lock cooldown +
+                // unavailable dari koneksi terdekripsi
+                // (secret tidak keluar); POST clearCooldown
+                // tetap Node.
+                let now_ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis() as i64)
+                    .unwrap_or(0);
+                match db.availability_connection_rows() {
+                    Ok(Some(rows)) => {
+                        match models_read::availability_response(&rows, &master_source, now_ms) {
                             Some(v) => Batch2::Allow(v, false),
                             None => Batch2::Fallback,
                         }

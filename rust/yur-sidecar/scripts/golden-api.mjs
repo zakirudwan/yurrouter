@@ -1,4 +1,4 @@
-// Golden differential batch API #1+#2+#3+#4+#5 + mutasi combos/settings/node-pool/keys/providers/models-alias-disabled/usage-readonly: sidecar Rust hidup
+// Golden differential batch API #1+#2+#3+#4+#5 + mutasi combos/settings/node-pool/keys/providers/models-alias-disabled/usage-readonly/models-custom-availability: sidecar Rust hidup
 // lawan referensi JS route (health/version/require-login/auth-status +
 // settings/combos/provider-nodes/proxy-pools berauth + guard +
 // providers dekripsi connCrypto + katalog registry catalog=1 +
@@ -3133,6 +3133,342 @@ try {
     (await rawReq(usageDrop.port, "/api/usage/providers", auth)).json?.fallback,
     true);
 } finally { usageDrop.child.kill(); }
+
+
+// ===== Batch API #9: models custom/availability read-only =====
+// GET custom (Object.values kv customModels) + GET availability
+// (lock cooldown + unavailable koneksi terdekripsi). Mutasi
+// POST/DELETE custom + POST availability tetap Node, termasuk
+// flag tulis nyala. Konstanta diekstrak source JS hidup.
+const customRouteSrc = fs.readFileSync(
+  path.join(repoRoot, "src/app/api/models/custom/route.js"), "utf8");
+const availabilityRouteSrc = fs.readFileSync(
+  path.join(repoRoot, "src/app/api/models/availability/route.js"), "utf8");
+const aliasRepoSrc9 = fs.readFileSync(
+  path.join(repoRoot, "src/lib/db/repos/aliasRepo.js"), "utf8");
+const connRepoSrc9 = fs.readFileSync(
+  path.join(repoRoot, "src/lib/db/repos/connectionsRepo.js"), "utf8");
+check("models-read konstanta source JS (route/repo)",
+  [customRouteSrc.includes("const models = await getCustomModels()"),
+   customRouteSrc.includes("return NextResponse.json({ models })"),
+   availabilityRouteSrc.includes('const MODEL_LOCK_PREFIX = "modelLock_"'),
+   availabilityRouteSrc.includes("new Date(value).getTime() > now"),
+   availabilityRouteSrc.includes('connection.testStatus === "unavailable"'),
+   availabilityRouteSrc.includes("unavailableCount: models.length"),
+   aliasRepoSrc9.includes('makeKv("customModels")'),
+   aliasRepoSrc9.includes("return Object.values(all)"),
+   connRepoSrc9.includes("list.sort((a, b) => (a.priority || 999) - (b.priority || 999))")],
+  [true, true, true, true, true, true, true, true, true]);
+function refCustomModels() {
+  const out = {};
+  for (const r of db.prepare(
+    "SELECT key, value FROM kv WHERE scope = 'customModels'").all()) {
+    try { out[r.key] = JSON.parse(r.value); } catch { out[r.key] = null; }
+  }
+  return { models: Object.values(out) };
+}
+function refAvailability(masterSecret = MASTER_SECRET) {
+  const parseJson = (str, fb) => {
+    if (str == null) return fb;
+    if (typeof str !== "string") return str;
+    try { return JSON.parse(str); } catch { return fb; }
+  };
+  const connections = db.prepare("SELECT * FROM providerConnections").all()
+    .map((row) => {
+      const { data: extra, state, error } =
+        refDecrypt(parseJson(row.data, {}), row.id, masterSecret);
+      const conn = { ...extra, id: row.id, provider: row.provider,
+        authType: row.authType, name: row.name, email: row.email,
+        priority: row.priority,
+        isActive: row.isActive === 1 || row.isActive === true,
+        createdAt: row.createdAt, updatedAt: row.updatedAt,
+        encryptionState: state };
+      if (state === "error") conn.encryptionError = error || "Gagal dekripsi";
+      return conn;
+    });
+  connections.sort((a, b) => (a.priority || 999) - (b.priority || 999));
+  const models = [];
+  for (const connection of connections) {
+    const now = Date.now();
+    const locks = Object.entries(connection)
+      .filter(([key, value]) => key.startsWith("modelLock_") && value)
+      .map(([key, value]) => ({
+        key,
+        model: key.slice("modelLock_".length) || "__all",
+        until: value,
+        active: new Date(value).getTime() > now,
+      }))
+      .filter((lock) => lock.active);
+    for (const lock of locks) {
+      models.push({
+        provider: connection.provider,
+        model: lock.model,
+        status: "cooldown",
+        until: lock.until,
+        connectionId: connection.id,
+        connectionName: connection.name || connection.email || connection.id,
+        lastError: connection.lastError || null,
+      });
+    }
+    if (locks.length === 0 && connection.testStatus === "unavailable") {
+      models.push({
+        provider: connection.provider,
+        model: "__all",
+        status: "unavailable",
+        connectionId: connection.id,
+        connectionName: connection.name || connection.email || connection.id,
+        lastError: connection.lastError || null,
+      });
+    }
+  }
+  return { models, unavailableCount: models.length };
+}
+setSettings({ password: "$2a$hash" });
+const modelsRead = await startSidecar({
+  YUR_API_RUST: "1", YUR_API_RUST_WRITE: "1", DATA_DIR: dataDir,
+  YUR_VERSION: "1.13.4", YUR_INTERNAL_INVALIDATE_TOKEN: INVALIDATE_TOKEN,
+});
+try {
+  const hits9 = fallbackHits;
+  const notify9 = notifyTotals();
+  check("models-read baseline custom kosong + availability persis referensi",
+    [(await rawReq(modelsRead.port, "/api/models/custom", auth)).json,
+     (await rawReq(modelsRead.port, "/api/models/availability", auth)).json],
+    [{ models: [] }, refAvailability()]);
+  db.exec(`INSERT INTO kv VALUES
+    ('customModels', 'openai|gpt-x|llm',
+     '{"providerAlias":"openai","id":"gpt-x","type":"llm","name":"GPT X","caps":{"vision":true,"reasoning":false}}'),
+    ('customModels', 'cx|stt-1|stt',
+     '{"providerAlias":"cx","id":"stt-1","type":"stt","name":"STT 1","transport":"whisper","upstreamModelId":"whisper-1","source":"upstream","lastSeenAt":"2026-12-17T01:00:00.000Z"}'),
+    ('customModels', '10', '{"id":"sepuluh"}'),
+    ('customModels', '2', '{"id":"dua"}'),
+    ('customModels', 'zz|nested|llm',
+     '{"b":1,"2":2,"a":3,"1":4,"b":5,"n":1.0,"big":1e21}')`);
+  const customRes = await rawReq(modelsRead.port, "/api/models/custom", auth);
+  check("models custom status+vary",
+    [customRes.status, customRes.headers.vary], [200, "Origin"]);
+  check("models custom persis Object.values JS hidup",
+    customRes.json, refCustomModels());
+  check("models custom query diabaikan + CLI token",
+    [(await rawReq(modelsRead.port, "/api/models/custom?x=1", auth)).json,
+     (await rawReq(modelsRead.port, "/api/models/custom",
+       { "x-9r-cli-token": CLI_TOKEN })).status],
+    [customRes.json, 200]);
+  const FUTURE = "2030-01-01T00:00:00.000Z";
+  const PAST = "2020-01-01T00:00:00.000Z";
+  const insAvail = db.prepare(`INSERT INTO providerConnections
+    (id, provider, authType, name, email, priority, isActive, data,
+     createdAt, updatedAt) VALUES (?, ?, 'apikey', ?, ?, ?, 1, ?, ?, ?)`);
+  const T9 = "2026-12-17T01:00:00.000Z";
+  insAvail.run("av-lock", "openai", "Lock A", null, 1, JSON.stringify({
+    testStatus: "active", lastError: "429",
+    "modelLock_gpt-x": FUTURE,
+    modelLock_lama: PAST, modelLock_kosong: "", modelLock_nol: 0,
+    modelLock_null: null,
+  }), T9, T9);
+  insAvail.run("av-unavail", "anthropic", null, "b@example.com", 2,
+    JSON.stringify({ testStatus: "unavailable", lastError: "habis",
+      modelLock_lama: PAST }), T9, T9);
+  insAvail.run("av-unavail-lock", "cx", "", "", 3, JSON.stringify({
+    testStatus: "unavailable", lastError: "",
+    modelLock___all: FUTURE, modelLock_: "2030-06-01T00:00:00.000Z",
+  }), T9, T9);
+  insAvail.run("av-enc", "openai", "Enc Avail", null, 4, JSON.stringify({
+    testStatus: "active", modelLock_plain: "2030-02-01T00:00:00.000Z",
+    _yurEnc: encryptEnvelope({
+      '["apiKey"]': "sk-av-secret",
+      '["modelLock_token-model"]': "2030-03-01T00:00:00.000Z",
+    }, "av-enc"),
+  }), T9, T9);
+  const tampered9 = encryptEnvelope({ '["apiKey"]': "sk-av-err" }, "av-err");
+  const tag9 = Buffer.from(tampered9.tag, "base64"); tag9[0] ^= 1;
+  tampered9.tag = tag9.toString("base64");
+  insAvail.run("av-err", "openai", "Err Avail", null, 5, JSON.stringify({
+    testStatus: "unavailable", lastError: "err", _yurEnc: tampered9,
+  }), T9, T9);
+  insAvail.run("av-sehat", "openai", "Sehat", null, 6,
+    JSON.stringify({ testStatus: "active", lastError: 123 }), T9, T9);
+  insAvail.run("av-tie-a", "openai", "Tie A", null, 7,
+    JSON.stringify({ modelLock_m: FUTURE }), T9, T9);
+  insAvail.run("av-tie-b", "openai", "Tie B", null, 7,
+    JSON.stringify({ modelLock_m: FUTURE }), T9, T9);
+  const availRes = await rawReq(
+    modelsRead.port, "/api/models/availability", auth);
+  check("models availability status+vary",
+    [availRes.status, availRes.headers.vary], [200, "Origin"]);
+  check("models availability persis referensi route JS hidup",
+    availRes.json, refAvailability());
+  check("models availability secret+envelope tidak keluar",
+    JSON.stringify(availRes.json).includes("sk-av-secret") ||
+    JSON.stringify(availRes.json).includes("_yurEnc"), false);
+  check("models-read anon 401",
+    [(await rawReq(modelsRead.port, "/api/models/custom", {})).status,
+     (await rawReq(modelsRead.port, "/api/models/availability", {})).status],
+    [401, 401]);
+  check("models-read jalur Rust tanpa fallback + nol notify",
+    [fallbackHits, notifyTotals()], [hits9, notify9]);
+  // Fallback custom: satu baris aneh, GET fallback, bersihkan.
+  const customWeird = [
+    ["kunci __proto__", "__proto__", '{"id":"p"}'],
+    ["value rusak", "aneh|m|llm", "bukan-json"],
+    ["value string", "aneh|m|llm", '"string"'],
+    ["value array", "aneh|m|llm", "[1,2]"],
+    ["integer raksasa", "aneh|m|llm", '{"n":9007199254740993}'],
+    ["minus nol float", "aneh|m|llm", '{"n":-0.0}'],
+    ["overflow", "aneh|m|llm", '{"n":1e999}'],
+    ["surrogate", "aneh|m|llm", '{"id":"\\ud800"}'],
+  ];
+  for (const [label, key, value] of customWeird) {
+    db.prepare("INSERT INTO kv VALUES ('customModels', ?, ?)").run(key, value);
+    check(`models custom fallback ${label}`,
+      (await rawReq(modelsRead.port, "/api/models/custom", auth)).json?.fallback,
+      true);
+    db.prepare("DELETE FROM kv WHERE scope = 'customModels' AND key = ?")
+      .run(key);
+  }
+  db.exec(`INSERT INTO kv VALUES
+    ('customModels', 'blob|m|llm', CAST(x'00ff' AS BLOB))`);
+  check("models custom fallback value blob",
+    (await rawReq(modelsRead.port, "/api/models/custom", auth)).json?.fallback,
+    true);
+  db.exec("DELETE FROM kv WHERE scope = 'customModels' AND key = 'blob|m|llm'");
+  // Fallback availability: satu koneksi aneh, GET fallback.
+  const availWeird = [
+    ["lock angka", 50, '{"modelLock_m":123}'],
+    ["lock bool", 50, '{"modelLock_m":true}'],
+    ["lock objek", 50, '{"modelLock_m":{}}'],
+    ["lock tanggal bebas", 50, '{"modelLock_m":"besok"}'],
+    ["lock tanpa zona", 50, '{"modelLock_m":"2030-01-01T00:00:00"}'],
+    ["lock tanggal mustahil", 50, '{"modelLock_m":"2030-02-30T00:00:00Z"}'],
+    ["priority teks", "abc", "{}"],
+    ["data surrogate", 50, '{"modelLock_m":"\\ud800"}'],
+    ["data overflow", 50, '{"modelLock_m":1e999}'],
+    ["lastError angka unavailable", 50,
+     '{"testStatus":"unavailable","lastError":123}'],
+  ];
+  for (const [label, priority, data] of availWeird) {
+    insAvail.run("av-aneh", "openai", "Aneh", null, priority, data, T9, T9);
+    check(`models availability fallback ${label}`,
+      (await rawReq(modelsRead.port, "/api/models/availability", auth))
+        .json?.fallback, true);
+    db.prepare("DELETE FROM providerConnections WHERE id = 'av-aneh'").run();
+  }
+  db.exec(`INSERT INTO providerConnections
+    (id, provider, authType, name, priority, isActive, data, createdAt, updatedAt)
+    VALUES ('av-aneh', 'openai', 'apikey', CAST(x'00ff' AS BLOB), 50, 1,
+     '{}', '${T9}', '${T9}')`);
+  check("models availability fallback name blob",
+    (await rawReq(modelsRead.port, "/api/models/availability", auth))
+      .json?.fallback, true);
+  db.prepare("DELETE FROM providerConnections WHERE id = 'av-aneh'").run();
+  db.exec(`INSERT INTO providerConnections
+    (id, provider, authType, name, priority, isActive, data, createdAt, updatedAt)
+    VALUES ('av-aneh', 'openai', 'apikey', 'Aneh', 50, 1,
+     CAST(x'00ff' AS BLOB), '${T9}', '${T9}')`);
+  check("models availability fallback data blob",
+    (await rawReq(modelsRead.port, "/api/models/availability", auth))
+      .json?.fallback, true);
+  db.prepare("DELETE FROM providerConnections WHERE id = 'av-aneh'").run();
+  // Mutasi + varian path tetap Node walau flag tulis nyala.
+  const counts9 = [kvCount("customModels"), connCount()];
+  const avLockData = db.prepare(
+    "SELECT data FROM providerConnections WHERE id = 'av-lock'").get().data;
+  const fallbackPaths9 = [
+    ["custom POST", "/api/models/custom", "POST",
+     { providerAlias: "x", id: "y" }],
+    ["custom DELETE", "/api/models/custom?providerAlias=x&id=y", "DELETE", ""],
+    ["custom PUT", "/api/models/custom", "PUT", { providerAlias: "x", id: "y" }],
+    ["availability POST clearCooldown", "/api/models/availability", "POST",
+     { action: "clearCooldown", provider: "openai", model: "gpt-x" }],
+    ["custom kapital", "/API/MODELS/CUSTOM", "GET", null],
+    ["availability slash", "/api/models/availability/", "GET", null],
+    ["custom ter-encode", "/api/models/%63ustom", "GET", null],
+  ];
+  for (const [label, p, method, body] of fallbackPaths9) {
+    const r = method === "GET"
+      ? await rawReq(modelsRead.port, p, auth)
+      : await rawReqBody(modelsRead.port, p, auth, method, body);
+    check(`models-read fallback ${label}`, r.json?.fallback, true);
+  }
+  const hitsHead9 = fallbackHits;
+  await rawReq(modelsRead.port, "/api/models/availability", auth, "HEAD");
+  check("models-read fallback availability HEAD (hit fallback)",
+    fallbackHits, hitsHead9 + 1);
+  check("models-read fallback DB utuh + nol notify",
+    [[kvCount("customModels"), connCount()],
+     db.prepare("SELECT data FROM providerConnections WHERE id = 'av-lock'")
+       .get().data === avLockData,
+     notifyTotals()],
+    [counts9, true, notify9]);
+  // requireLogin=false lokal murni boleh, origin asing tidak.
+  setSettings({ requireLogin: false });
+  check("models-read requireLogin=false lokal 200 + origin asing 401",
+    [(await rawReq(modelsRead.port, "/api/models/custom",
+       { host: `127.0.0.1:${modelsRead.port}` })).status,
+     (await rawReq(modelsRead.port, "/api/models/availability",
+       { host: `127.0.0.1:${modelsRead.port}`,
+         origin: "https://evil.example" })).status],
+    [200, 401]);
+  setSettings({ password: "$2a$hash" });
+} finally { modelsRead.child.kill(); }
+// Master beda: envelope tidak terbuka, lock plaintext +
+// unavailable tetap persis JS state error; custom utuh.
+const WRONG_MASTER = "master-lain-0123456789abcdef0123456789";
+const modelsWrongMaster = await startSidecar({
+  YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+  YUR_MASTER_SECRET: WRONG_MASTER,
+});
+try {
+  check("models availability master beda persis referensi JS",
+    (await rawReq(modelsWrongMaster.port, "/api/models/availability", auth)).json,
+    refAvailability(WRONG_MASTER));
+  check("models custom master beda tetap Rust",
+    (await rawReq(modelsWrongMaster.port, "/api/models/custom", auth)).json,
+    refCustomModels());
+} finally { modelsWrongMaster.child.kill(); }
+const modelsReadPub = await startSidecar({
+  YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+  YUR_PUBLIC_MODE: "1",
+});
+try {
+  const pubHeaders9 = { "x-yur-public": "1", ...auth };
+  check("models-read mode publik 404",
+    [(await rawReq(modelsReadPub.port, "/api/models/custom", pubHeaders9)).status,
+     (await rawReq(modelsReadPub.port, "/api/models/availability", pubHeaders9)).status],
+    [404, 404]);
+} finally { modelsReadPub.child.kill(); }
+const modelsReadOff = await startSidecar({
+  DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+});
+try {
+  check("models-read flag mati fallback semua",
+    [(await rawReq(modelsReadOff.port, "/api/models/custom", auth)).json?.fallback,
+     (await rawReq(modelsReadOff.port, "/api/models/availability", auth)).json?.fallback],
+    [true, true]);
+} finally { modelsReadOff.child.kill(); }
+// Tabel hilang: fallback Node; tabel dibuat ulang supaya
+// batch sesudahnya utuh (sesi kv dipulihkan).
+const modelsReadDrop = await startSidecar({
+  YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+});
+try {
+  db.exec("DROP TABLE providerConnections");
+  check("models availability tabel hilang fallback Node",
+    (await rawReq(modelsReadDrop.port, "/api/models/availability", auth))
+      .json?.fallback, true);
+  db.exec(`CREATE TABLE providerConnections (id TEXT PRIMARY KEY, provider TEXT,
+    authType TEXT, name TEXT, email TEXT, priority INTEGER,
+    isActive INTEGER DEFAULT 1, data TEXT NOT NULL, createdAt TEXT NOT NULL,
+    updatedAt TEXT NOT NULL)`);
+  db.exec("DROP TABLE kv");
+  check("models custom tabel hilang fallback Node",
+    (await rawReq(modelsReadDrop.port, "/api/models/custom", auth))
+      .json?.fallback, true);
+  db.exec(`CREATE TABLE kv (scope TEXT NOT NULL, key TEXT NOT NULL,
+    value TEXT NOT NULL, PRIMARY KEY (scope, key));
+    INSERT INTO kv VALUES ('yur', 'sessionVersion', '3');
+    INSERT INTO kv VALUES ('yur', 'revokedSessions', '{"jti-revoked": 9999999999}')`);
+} finally { modelsReadDrop.child.kill(); }
 
 
 // Flag tulis mati (YUR_API_RUST saja): mutasi fallback Node utuh.

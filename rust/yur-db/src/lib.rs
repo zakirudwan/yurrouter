@@ -627,9 +627,11 @@ impl YurDb {
     }
 
     /// Seperti rows_as_json, tapi None bila ada BLOB (driver JS
-    /// mengembalikan Buffer) atau integer |x| > 2^53-1 (number JS
-    /// kehilangan presisi) — bentuk tidak dicerminkan, pemanggil
-    /// fallback Node.
+    /// mengembalikan Buffer), integer |x| > 2^53-1 (number JS
+    /// kehilangan presisi), atau REAL non-finite (Infinity JS
+    /// tidak bisa diwakili JSON; sql_value_to_json akan
+    /// mengaburkannya jadi null) — bentuk tidak dicerminkan,
+    /// pemanggil fallback Node.
     fn rows_as_json_checked(
         &self,
         sql: &str,
@@ -649,6 +651,7 @@ impl YurDb {
                     {
                         bad = true;
                     }
+                    rusqlite::types::Value::Real(f) if !f.is_finite() => bad = true,
                     _ => {}
                 }
                 obj.insert(col.clone(), sql_value_to_json(v));
@@ -827,6 +830,21 @@ impl YurDb {
             ))
         })?;
         Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// Baris providerConnections untuk GET
+    /// /api/models/availability (batch API #9): hanya kolom
+    /// yang dibaca route (id/provider/name/email/priority +
+    /// data tempat modelLock_*/testStatus/lastError hidup).
+    /// authType/isActive/createdAt/updatedAt sengaja tidak
+    /// di-SELECT. None bila BLOB/integer raksasa/REAL
+    /// non-finite -> pemanggil fallback Node.
+    pub fn availability_connection_rows(&self) -> Result<Option<Vec<serde_json::Value>>> {
+        self.rows_as_json_checked(
+            "SELECT id, provider, name, email, priority, data \
+             FROM providerConnections",
+            &[],
+        )
     }
 
     /// Hash password dashboard dari settings.data JSON (localDb
