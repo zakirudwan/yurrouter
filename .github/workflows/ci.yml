@@ -94,7 +94,8 @@ jobs:
           npx vitest run --maxWorkers=2 --retry=1 $files 2>&1 | tee "$RUNNER_TEMP/vitest.log"
           code=${PIPESTATUS[0]}
           if [ "$code" -ne 0 ]; then
-            sed -r "s/\x1B\[[0-9;]*m//g" "$RUNNER_TEMP/vitest.log" | grep -E "FAIL|AssertionError|timed out|failed" | head -40 | while IFS= read -r line; do echo "::error::$line"; done
+            sed -r "s/\x1B\[[0-9;]*m//g" "$RUNNER_TEMP/vitest.log" | grep -E "FAIL|AssertionError|timed out|failed|Error" | head -40 | while IFS= read -r line; do echo "::error::$line"; done
+            sed -r "s/\x1B\[[0-9;]*m//g" "$RUNNER_TEMP/vitest.log" | tail -20 | while IFS= read -r line; do echo "::error::tail: $line"; done
           fi
           exit "$code"
   rust:
