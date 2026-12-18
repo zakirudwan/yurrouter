@@ -520,7 +520,12 @@ async function startSidecar(env) {
   for (const k of Object.keys(clean)) {
     if (k.startsWith("YUR_FEATURE_") || k.startsWith("NEXT_PUBLIC_YUR_FEATURE_") ||
         ["YUR_PUBLIC_MODE", "ENABLE_REQUEST_LOGS", "ENABLE_TRANSLATOR", "HEADROOM_URL",
-         "YUR_API_RUST", "YUR_API_RUST_WRITE", "DATA_DIR", "JWT_SECRET", "YUR_DB_PATH", "YUR_VERSION", "YUR_MASTER_SECRET", "YUR_INTERNAL_INVALIDATE_TOKEN", "YUR_INTERNAL_STATE_TOKEN", "MACHINE_ID_SALT", "TZ"].includes(k)) {
+         "YUR_API_RUST", "YUR_API_RUST_WRITE", "DATA_DIR", "JWT_SECRET", "YUR_DB_PATH", "YUR_VERSION", "YUR_MASTER_SECRET", "YUR_INTERNAL_INVALIDATE_TOKEN", "YUR_INTERNAL_STATE_TOKEN", "MACHINE_ID_SALT", "TZ",
+         // Hermetik: proxy egress mesin dev/CI tidak boleh
+         // membelokkan fallback sidecar ke mock upstream lokal
+         // (providers anon/catalog jadi 200/502 palsu).
+         "HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy",
+         "ALL_PROXY", "all_proxy", "NODE_USE_ENV_PROXY"].includes(k)) {
       delete clean[k];
     }
   }
@@ -808,11 +813,11 @@ try {
   check("providers catalog=1 kontrak penuh JS hidup (urutan kunci termasuk)",
     cat.json, { ...refProviders(), catalog: refCatalog });
   check("providers catalog jumlah+id unik",
-    [cat.json.catalog.length, new Set(cat.json.catalog.map((e) => e.id)).size],
+    [cat.json.catalog?.length, new Set((cat.json.catalog ?? []).map((e) => e.id)).size],
     [refCatalog.length, refCatalog.length]);
   // alias undefined di JS hilang di JSON (gitlab/mmf).
   check("providers catalog alias hilang gitlab/mmf",
-    cat.json.catalog.filter((e) => !("alias" in e)).map((e) => e.id),
+    (cat.json.catalog ?? []).filter((e) => !("alias" in e)).map((e) => e.id),
     refCatalog.filter((e) => e.alias === undefined).map((e) => e.id));
   check("providers catalog=1 anon 401 bukan fallback",
     (await rawReq(port, "/api/providers?catalog=1", {})).status, 401);
@@ -822,7 +827,7 @@ try {
       [r.status, "catalog" in r.json], [200, false]);
   }
   check("providers catalog=%31 menyala",
-    (await rawReq(port, "/api/providers?catalog=%31", auth)).json.catalog.length,
+    (await rawReq(port, "/api/providers?catalog=%31", auth)).json.catalog?.length,
     refCatalog.length);
   check("providers catalog duplikat nilai pertama mati",
     "catalog" in (await rawReq(port, "/api/providers?catalog=0&catalog=1", auth)).json,

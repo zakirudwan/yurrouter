@@ -1,4 +1,8 @@
-# Unreleased
+# v1.13.6 (2026-12-19)
+- Keamanan: secret bersarang di-strip rekursif (respons koneksi + backup), export/import DB re-auth tidak bisa dilewati header CLI sampah, fetch baseUrl/relay/executor redirect manual + kredensial dicabut cross-origin + downgrade https diblokir, PXPIPE settings/health/logs local-only.
+- Scan: bukti tipis tidak lagi vonis ASLI/PALSU, PALSU tidak ditimpa verdict lemah, karantina payload eksplisit + pin akun, model modal hanya provider terpilih, manual tersembunyi default.
+- Token Saver/RTK: picker 55 filter legacy+v2, RTK mati dipertahankan saat simpan filter, maxLines cap keras, persona stacking opt-out/legacy/keyword, header bypass mematikan semua token saver.
+- CI: publish ter-gate CI commit tag yang sama, anotasi FAIL + tail log saat crash, golden hermetik tanpa proxy env bocor.
 - RTK autodetect: read-numbered/smart-truncate hidup lagi; dedup hanya untuk duplikat berurutan nyata (terpisah baris kosong bukan duplikat); smart-truncate mempertahankan baris error di tengah; build-output masuk registry filter.
 - RTK mesin per-tool: cap ukuran/baris + match window kepala anti-ReDoS (termasuk evil 900 baris spasi vitest/jest), budget total per panggilan, cap command/argumen 8KB sebelum regex/JSON.parse, JSON nesting dalam dijaga tanpa parse penuh.
 - RTK: command tool-call diteruskan ke filter secara sekuensial (hasil hanya memakai tool_call sebelumnya, id duplikat tidak menimpa); hasil error (semua varian is_error/status) dilewatkan utuh; error di ekor tidak diganti pesan sukses match-output.

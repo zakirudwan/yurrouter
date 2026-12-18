@@ -96,10 +96,12 @@ jobs:
           done
           echo "unit tests:$files"
           set +e
-          npx vitest run --maxWorkers=2 --retry=1 $files 2>&1 | tee "$RUNNER_TEMP/vitest.log"
+          ./node_modules/.bin/vitest run --maxWorkers=2 --retry=1 $files 2>&1 | tee "$RUNNER_TEMP/vitest.log"
           code=${PIPESTATUS[0]}
           if [ "$code" -ne 0 ]; then
-            sed -r "s/\x1B\[[0-9;]*m//g" "$RUNNER_TEMP/vitest.log" | grep -E "^ (FAIL|×)|AssertionError|timed out" | head -8 | while IFS= read -r line; do echo "::error::${line//%/%25}"; done
+            hits=$(sed -r "s/\x1B\[[0-9;]*m//g" "$RUNNER_TEMP/vitest.log" | grep -E "^ (FAIL|×)|AssertionError|timed out" | head -8 || true)
+            if [ -z "$hits" ]; then hits=$(tail -8 "$RUNNER_TEMP/vitest.log"); fi
+            printf '%s\n' "$hits" | while IFS= read -r line; do echo "::error::${line//%/%25}"; done
           fi
           exit "$code"
       - name: Upload vitest log
@@ -132,6 +134,8 @@ jobs:
           cargo test --locked --manifest-path rust/yur-executor/Cargo.toml
           cargo test --locked --manifest-path rust/yur-sidecar/Cargo.toml
           cargo test --locked --manifest-path rust/yur-db/Cargo.toml
+      - name: Install root deps (golden import JS repo)
+        run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Golden differential yur-db lawan JS hidup (node:sqlite + HS256)
         run: node rust/yur-db/scripts/golden-diff.mjs
       - name: Golden differential API batch1+2+3+4 sidecar lawan JS (flag/fallback/guard)
@@ -142,7 +146,9 @@ jobs:
           code=$?
           tail -5 "$RUNNER_TEMP/golden.log"
           if [ "$code" -ne 0 ]; then
-            grep -E "^FAIL " "$RUNNER_TEMP/golden.log" | head -40 | while IFS= read -r line; do echo "::error::$line"; done
+            hits=$(grep -E "^FAIL " "$RUNNER_TEMP/golden.log" | head -40 || true)
+            if [ -z "$hits" ]; then hits=$(tail -8 "$RUNNER_TEMP/golden.log"); fi
+            printf '%s\n' "$hits" | while IFS= read -r line; do echo "::error::${line//%/%25}"; done
           fi
           exit "$code"
       # yur-native belum rustfmt-clean (crate lama R1-R6), jadi belum
