@@ -4,7 +4,7 @@ name: CI
 # run tidak saling cancel. Tanpa secrets, tanpa publish.
 on:
   push:
-    branches: [rebuild, main]
+    branches: [rebuild, main, master]
   pull_request:
 
 concurrency:

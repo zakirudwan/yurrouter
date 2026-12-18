@@ -277,12 +277,23 @@ export function scoreBenchmark(correct, answered, tier) {
 
 // ─── Agregasi skor + verdict ──────────────────────────────────────────────
 
+async function mapLimit(tasks, limit = 2) {
+  const out = new Array(tasks.length); let i = 0; let stopped = false;
+  await Promise.all(Array.from({ length: Math.min(limit, tasks.length) }, async () => {
+    while (!stopped && i < tasks.length) { const idx = i++; try { out[idx] = await tasks[idx](); } catch (e) { stopped = true; throw e; } }
+  }));
+  return out;
+}
+
 export function aggregateVerdict(tests, { light = false } = {}) {
   const decisive = tests.filter((t) => t.result === "pass" || t.result === "fail");
   const strongFails = tests.filter((t) => t.strong && t.result === "fail").length;
   if (decisive.length === 0) {
-    return { verdict: "belum-terverifikasi", score: null, strongFails };
+    return { verdict: "belum-terverifikasi", score: null, strongFails, thinEvidence: true };
   }
+  // Bukti tipis (1 tes lolos) tidak boleh skor 100/lolos: butuh >=2 tes
+  // decisif untuk verdict positif; 1 tes gagal tetap curiga/palsu di bawah.
+  const thinEvidence = decisive.length < 2 && strongFails === 0 && tests.some((t)=>t.result==="pass");
   let weighted = 0;
   let weightSum = 0;
   for (const t of decisive) {
@@ -293,11 +304,11 @@ export function aggregateVerdict(tests, { light = false } = {}) {
   let verdict;
   if (strongFails >= 2) verdict = "palsu";
   else if (strongFails >= 1) verdict = "curiga"; // veto: tes kuat gagal = bukan ASLI
-  else if (score >= 80) verdict = light ? "lolos-ringan" : "asli";
+  else if (score >= 80) verdict = thinEvidence ? "belum-terverifikasi" : light ? "lolos-ringan" : "asli";
   else if (score >= 50) verdict = "curiga";
   else verdict = "curiga"; // <50 tapi <2 tes kuat gagal -> CURIGA, bukan PALSU
   if (light && verdict === "asli") verdict = "lolos-ringan";
-  return { verdict, score, strongFails };
+  return { verdict, score: thinEvidence && score>=80 ? 79 : score, strongFails, thinEvidence };
 }
 
 // ─── Liveness ─────────────────────────────────────────────────────────────
@@ -352,50 +363,42 @@ export async function runLightScan({ provider, model, claimedModel }) {
   const modelStr = `${provider}/${model}`;
   const claim = claimedModel || modelStr;
   const started = Date.now();
-  const tokenizerRaw = await testTokenizer(modelStr);
+  const benchTask = async () => {
+    try {
+      const [q] = selectBenchmarkQuestions(modelStr, new Date(), 1);
+      const r = await probeChat({ model: modelStr, messages: [{ role: "user", content: q.q }], temperature: 0, maxTokens: 60 });
+      const b = r.ok ? scoreSingleBenchmark(gradeAnswer(q, r.text)) : { ...scoreSingleBenchmark(false), result: "inconclusive", score: null, evidence: `Probe gagal (${r.error || "error"}) — bukan bukti apa pun.` };
+      b.details = [{ id: q.id, correct: r.ok ? gradeAnswer(q, r.text) : false, answer: r.ok ? (r.text || "").slice(0, 80) : `(probe gagal: ${r.error || "error"})`, expected: q.expect }];
+      return b;
+    } catch { return null; }
+  };
+  const [tokenizerRaw, identity, bench] = await mapLimit([() => testTokenizer(modelStr), () => testIdentity(modelStr, claim), benchTask]);
   const tokenizer = scoreTokenizer(tokenizerRaw, claim);
-  const identity = await testIdentity(modelStr, claim);
-  // Fase 8: Tes Ringan ikut 1 soal kemampuan (rotasi pool) — sesuai desain
-  // (subset ringan: identitas + tokenizer + 1 soal kemampuan). Gagal di
-  // sini = CURIGA → eskalasi otomatis ke Tes Komplek.
-  let bench = null;
-  try {
-    const [q] = selectBenchmarkQuestions(modelStr, new Date(), 1);
-    const r = await probeChat({ model: modelStr, messages: [{ role: "user", content: q.q }], temperature: 0, maxTokens: 60 });
-    bench = r.ok ? scoreSingleBenchmark(gradeAnswer(q, r.text)) : { ...scoreSingleBenchmark(false), result: "inconclusive", score: null, evidence: `Probe gagal (${r.error || "error"}) — bukan bukti apa pun.` };
-    bench.details = [{ id: q.id, correct: r.ok ? gradeAnswer(q, r.text) : false, answer: r.ok ? (r.text || "").slice(0, 80) : `(probe gagal: ${r.error || "error"})`, expected: q.expect }];
-  } catch {
-    bench = null;
-  }
   const tests = bench ? [tokenizer, identity, bench] : [tokenizer, identity];
-  const { verdict, score, strongFails } = aggregateVerdict(tests, { light: true });
+  const { verdict, score, strongFails, thinEvidence } = aggregateVerdict(tests, { light: true });
   const saved = await saveScanResult({
     provider, model, claimedModel: claim, kind: "masking-light",
     verdict, score, tests, latencyMs: Date.now() - started, error: null,
   });
   // Fase 8: cerminkan verdict ke status masking (dipakai routing).
-  try {
+  if (!thinEvidence) try {
     const canon = await canonicalProviderModel(provider, model);
     await upsertMaskingStatus({ provider: canon.provider, model: canon.model, verdict, score });
   } catch { /* non-fatal */ }
-  return { ...saved, tests, strongFails, escalated: false };
+  return { ...saved, tests, strongFails, thinEvidence, escalated: false };
 }
 
 export async function runFullScan({ provider, model, claimedModel }) {
   const modelStr = `${provider}/${model}`;
   const claim = claimedModel || modelStr;
   const started = Date.now();
-  const tokenizerRaw = await testTokenizer(modelStr);
-  const tokenizer = scoreTokenizer(tokenizerRaw, claim);
-  const identity = await testIdentity(modelStr, claim);
-  const leak = await testSystemPromptLeak(modelStr, claim);
-  const benchmark = await testBenchmark(modelStr, claim);
-  // Fase 8 — Masking Fase 2 (sisa baterai) + Fase 3 (profil latensi).
-  const cutoff = await testCutoff(modelStr, claim);
-  const refusal = await testRefusal(modelStr);
-  const consistency = await testConsistency(modelStr, claim);
-  const indonesian = await testIndonesian(modelStr);
+  const [tokenizerRaw, identity, leak, benchmark, cutoff, refusal, consistency, indonesian] = await mapLimit([
+    () => testTokenizer(modelStr), () => testIdentity(modelStr, claim), () => testSystemPromptLeak(modelStr, claim),
+    () => testBenchmark(modelStr, claim), () => testCutoff(modelStr, claim), () => testRefusal(modelStr),
+    () => testConsistency(modelStr, claim), () => testIndonesian(modelStr),
+  ]);
   const latency = await latencyTestForScan({ provider, model, modelStr });
+  const tokenizer = scoreTokenizer(tokenizerRaw, claim);
   const tests = [tokenizer, identity, leak, benchmark, cutoff, refusal, consistency, indonesian, latency];
   // Bukti tambahan: gabungan likelihood-ratio per tes (kalibrasi butir 11).
   // Bukan pengganti verdict Fase 6 sampai korpus berlabel tersedia.
@@ -426,7 +429,7 @@ export async function runFullScan({ provider, model, claimedModel }) {
 /** Tes Ringan; bila CURIGA otomatis lanjut ke Tes Komplek (alur berjenjang). */
 export async function runMaskingScan({ provider, model, claimedModel }) {
   const light = await runLightScan({ provider, model, claimedModel });
-  if (light.verdict === "lolos-ringan" || light.verdict === "belum-terverifikasi") {
+  if (light.verdict === "lolos-ringan" || (light.verdict === "belum-terverifikasi" && !light.thinEvidence)) {
     return { light, full: null, final: light };
   }
   const full = await runFullScan({ provider, model, claimedModel });

@@ -58,18 +58,7 @@ export default function TokenSaverClient() {
     return onLocaleChange(() => setLocale(getCurrentLocale()));
   }, []);
 
-  const isWenyanLocale = WENYAN_LOCALES.includes(locale);
-  const visibleCavemanLevels = isWenyanLocale
-    ? CAVEMAN_LEVELS
-    : CAVEMAN_LEVELS.filter((lvl) => !lvl.wenyan);
-
-  useEffect(() => {
-    const current = CAVEMAN_LEVELS.find((lvl) => lvl.id === cavemanLevel);
-    if (current?.wenyan && !isWenyanLocale) {
-      setCavemanLevel("ultra");
-      patchSetting({ cavemanLevel: "ultra" });
-    }
-  }, [isWenyanLocale, cavemanLevel]);
+  const visibleCavemanLevels = CAVEMAN_LEVELS; // wenyan tampil semua locale, konsisten v2, tidak reset diam-diam
 
   const patchSetting = async (patch) => {
     try {

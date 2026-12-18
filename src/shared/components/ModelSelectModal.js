@@ -87,6 +87,7 @@ export default function ModelSelectModal({
   addedModelValues = [],
   closeOnSelect = true,
   allowProviderWildcard = false,
+  providerFilter = null,
 }) {
   // Live-fetched connections on modal open, fallback to activeProviders prop
   const [fetchedConnections, setFetchedConnections] = useState(null);
@@ -520,10 +521,10 @@ export default function ModelSelectModal({
 
   // Filter combos by search query (and hide combos when kindFilter is set — combos are LLM-only by design)
   const filteredCombos = useMemo(() => {
-    if (kindFilter || capFilter) return [];
+    if (kindFilter || capFilter || providerFilter) return [];
     if (parsedQuery.isEmpty) return combos;
     return combos.filter(c => matchesSearch(c.name, parsedQuery));
-  }, [combos, parsedQuery, kindFilter, capFilter]);
+  }, [combos, parsedQuery, kindFilter, capFilter, providerFilter]);
 
   // Sort models alphabetically, with added models floated to top
   const sortModels = (models) => {
@@ -536,7 +537,9 @@ export default function ModelSelectModal({
   const filteredGroups = useMemo(() => {
     const filtered = {};
     Object.entries(groupedModels).forEach(([providerId, group]) => {
-      let models = group.models;
+      if (providerFilter && providerId !== providerFilter) return;
+      let models = providerFilter ? group.models.filter((m)=>!m.isPlaceholder && !String(m.id).startsWith("__placeholder__")) : group.models;
+      if (providerFilter && models.length===0) return;
       // Filter by input-modality capability (vision/pdf/audioInput/videoInput).
       if (capFilter) {
         models = models.filter((m) => getCaps(m.value)?.[capFilter] === true);
@@ -571,7 +574,7 @@ export default function ModelSelectModal({
     });
 
     return filtered;
-  }, [groupedModels, parsedQuery, addedModelValues, allowProviderWildcard]);
+  }, [groupedModels, parsedQuery, addedModelValues, allowProviderWildcard, providerFilter]);
 
   // Visible models available for batch actions (excluding placeholders)
   const visibleModels = useMemo(() => {

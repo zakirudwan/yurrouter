@@ -152,14 +152,26 @@ export default function ScanPageClient() {
   const handleModelPick = useCallback((nextValue) => {
     setModelId(nextValue);
     setManualModel("");
+    // Grup pemilik model menang (custom node: prefix model != id grup,
+    // mis. inferway/... milik node openai-compatible-*) supaya akun
+    // ikut terpilih dan tombol Scan tidak disabled.
+    const norm=(v)=>{const i=String(v).indexOf("/");return i<0?v:`${ALIAS_TO_ID[String(v).slice(0,i)]||String(v).slice(0,i)}/${String(v).slice(i+1)}`;}; const has = (g) => g.models.some((m) => norm(m.id) === norm(nextValue) || norm(m.requestModel||m.id) === norm(nextValue));
+    const owner = groups.find((g) => g.providerId === providerId && has(g)) || groups.find(has);
+    if (owner) {
+      setProviderId(owner.providerId);
+      const m = owner.models.find((x) => norm(x.id) === norm(nextValue) || norm(x.requestModel||x.id) === norm(nextValue));
+      if (m?.connectionIds?.length && !m.connectionIds.includes(connectionId)) setConnectionId(m.connectionIds[0]);
+      else if (!owner.connections?.some((c) => c.id === connectionId)) setConnectionId(owner.connections?.[0]?.id || "");
+      return;
+    }
     const parsed = parseModelValue(nextValue);
     if (parsed.provider) {
       const resolved = resolveProviderFromCatalog(catalog, parsed.provider)?.id
         || ALIAS_TO_ID[parsed.provider]
         || parsed.provider;
-      setProviderId(resolved);
+      if (groups.some((g) => g.providerId === resolved)) setProviderId(resolved);
     }
-  }, [catalog]);
+  }, [catalog, groups, providerId, connectionId]);
 
   useEffect(() => { if (!providerId && groups.length > 0) setProviderId(groups[0].providerId); }, [groups, providerId]);
   useEffect(() => { if (activeModel && !modelId) setModelId(activeModel.id); }, [activeModel, modelId]);
@@ -299,6 +311,7 @@ export default function ScanPageClient() {
             onChange={handleModelPick}
             placeholder={loading ? "Memuat…" : "Pilih model"}
             disabled={loading || modelOptions.length === 0}
+            providerFilter={providerGroup?.providerId || null}
             className="sm:col-span-2"
           />
         </div>

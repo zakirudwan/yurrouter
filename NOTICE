@@ -40,3 +40,8 @@ YurRouter's own additions (smart/colorful routing, Token Rotate,
 masking scan, free pool, and other YurRouter-specific features) are
 distributed under the same MIT terms as the upstream foundation in
 LICENSE, unless a file states otherwise.
+
+5. 9router-rs (Rust implementation reference; modules may be adapted
+   with permission from its author, a friend of the maintainer, given
+   via Telegram on 2026-12-18; see docs/rust-9router-rs-adoption.md)
+   Source: zakirkun/9router-rs. Attribution retained per adapted module.

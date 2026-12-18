@@ -3,9 +3,7 @@
   // GET/PATCH /api/settings, /api/headroom/status|extras|start|stop|restart.
   // Pengelolaan PXPIPE di v2 ada di /v2/pxpipe/ (toggle pipeline +
   // auto-install + aksi install/start/stop), halaman ini hanya menaut ke sana.
-  // Level Caveman wenyan hanya untuk locale zh di legacy; UI v2 berbahasa
-  // Indonesia jadi level itu disembunyikan (dan direset ke ultra bila
-  // tersimpan, sama seperti legacy di locale non-zh).
+  // Level Caveman wenyan tampil juga di v2, tidak di-reset paksa.
   import { onMount } from "svelte";
   import "../../lib/page.css";
   import Skeleton from "../../lib/components/Skeleton.svelte";
@@ -44,7 +42,7 @@
     body: JSON.stringify(body),
   });
 
-  const cavemanLevels = CAVEMAN_LEVELS.filter((lvl) => !lvl.wenyan);
+  const cavemanLevels = CAVEMAN_LEVELS;
 
   let loading = $state(true);
   let error = $state("");
@@ -382,10 +380,6 @@
       kompress = data.headroomKompress !== false;
       cavemanEnabled = !!data.cavemanEnabled;
       cavemanLevel = data.cavemanLevel || "full";
-      if (CAVEMAN_LEVELS.find((lvl) => lvl.id === cavemanLevel)?.wenyan) {
-        cavemanLevel = "ultra";
-        patchSetting({ cavemanLevel: "ultra" });
-      }
       ponytailEnabled = !!data.ponytailEnabled;
       ponytailLevel = data.ponytailLevel || "full";
       customPromptEnabled = !!data.customPromptEnabled;
@@ -553,6 +547,12 @@
         {/if}
         {#if headroomError}
           <p class="inline-error" role="alert">{headroomError}</p>
+        {/if}
+        {#if extrasError && !headroomStatus.installed}
+          <p class="inline-error" role="alert">{extrasError}</p>
+        {/if}
+        {#if (extrasBusy || extrasError) && installLog && !headroomStatus.installed}
+          <pre class="log">{installLog}</pre>
         {/if}
         <div class="yr-form-actions">
           <button type="button" class="yr-btn ghost yr-transition" onclick={refreshHeadroomStatus}>

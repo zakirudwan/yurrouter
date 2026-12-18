@@ -42,6 +42,7 @@ export default function ModelPicker({
   title = "Pilih Model",
   kindFilter = null,
   activeProviders,
+  providerFilter = null,
   disabled = false,
   size = "md",
   className = "",
@@ -115,6 +116,7 @@ export default function ModelPicker({
           title={title}
           kindFilter={kindFilter}
           activeProviders={activeProviders}
+          providerFilter={providerFilter}
           closeOnSelect
         />
       )}
@@ -130,6 +132,7 @@ ModelPicker.propTypes = {
   title: PropTypes.string,
   kindFilter: PropTypes.string,
   activeProviders: PropTypes.array,
+  providerFilter: PropTypes.string,
   disabled: PropTypes.bool,
   size: PropTypes.oneOf(["sm", "md"]),
   className: PropTypes.string,
