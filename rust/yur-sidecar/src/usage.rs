@@ -7,9 +7,9 @@
 //! Kolom apiKey/data secret tidak pernah sampai modul ini.
 
 use serde_json::{json, Map, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
-use yur_db::{NameRow, SqlScalar, UsageLogRow};
+use yur_db::{ChartDailyRow, ChartHistoryRow, NameRow, SqlScalar, UsageLogRow};
 
 use crate::api::{civil_from_days, days_from_civil};
 use crate::catalog;
@@ -735,6 +735,353 @@ pub fn providers_response(providers: &[SqlScalar], nodes: &[NameRow]) -> Option<
     Some(json!({ "providers": out }))
 }
 
+// ===== GET /api/usage/chart (batch API #19) =====
+// getChartData JS murni baca DB (bukan state in-memory
+// stats/stream): today/24h dari usageHistory, 7d/30d/60d/
+// all dari usageDaily. Spec docs/rust-usage-chart-spec.md.
+
+const MONTHS_SHORT: &[&str] = &[
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+/// (tahun, bulan, hari, ms dalam hari lokal) dari epoch ms.
+fn local_civil(epoch_ms: i64, zone: &LocalZone) -> Option<(i64, i64, i64, i64)> {
+    let offset = zone.offset_at(epoch_ms.div_euclid(1000))?;
+    let local_ms = epoch_ms.checked_add(offset.checked_mul(1000)?)?;
+    let (y, m, d) = civil_from_days(local_ms.div_euclid(86_400_000));
+    Some((y, m, d, local_ms.rem_euclid(86_400_000)))
+}
+
+/// Epoch ms tengah malam lokal tanggal sipil; None bila
+/// tengah malam hilang/berulang (transisi DST tepat
+/// tengah malam) atau offset tak tercerminkan — JS
+/// setHours/new Date lokal tidak ditebak di sana.
+fn local_midnight_ms(y: i64, m: i64, d: i64, zone: &LocalZone) -> Option<i64> {
+    let utc_midnight = days_from_civil(y, m, d).checked_mul(86_400_000)?;
+    let mut found: Vec<i64> = Vec::new();
+    for probe in [-86_400i64, 0, 86_400] {
+        let offset = zone.offset_at(utc_midnight.div_euclid(1000) + probe)?;
+        let cand = utc_midnight.checked_sub(offset.checked_mul(1000)?)?;
+        if local_civil(cand, zone) == Some((y, m, d, 0)) && !found.contains(&cand) {
+            found.push(cand);
+        }
+    }
+    match found.as_slice() {
+        [only] => Some(*only),
+        _ => None,
+    }
+}
+
+/// Tanggal sipil lokal hari ini; tahun di luar 2000..2037
+/// = fallback (subset timestamp batch #8).
+fn today_civil(now_ms: i64, zone: &LocalZone) -> Option<(i64, i64, i64)> {
+    let (y, m, d, _) = local_civil(now_ms, zone)?;
+    (2000..=2037).contains(&y).then_some((y, m, d))
+}
+
+fn date_key_of_days(days: i64) -> String {
+    let (y, m, d) = civil_from_days(days);
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+/// toISOString JS untuk epoch ms subset chart.
+fn iso_z_ms(epoch_ms: i64) -> String {
+    let (y, m, d) = civil_from_days(epoch_ms.div_euclid(86_400_000));
+    let tod = epoch_ms.rem_euclid(86_400_000);
+    format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.{:03}Z",
+        tod / 3_600_000,
+        tod / 60_000 % 60,
+        tod / 1000 % 60,
+        tod % 1000
+    )
+}
+
+/// Batas bawah query usageHistory persis JS:
+/// today = tengah malam lokal, 24h = now-24 jam.
+pub fn chart_history_since(period: &str, zone: &LocalZone, now_ms: i64) -> Option<String> {
+    match period {
+        "today" => {
+            let (y, m, d) = today_civil(now_ms, zone)?;
+            Some(iso_z_ms(local_midnight_ms(y, m, d, zone)?))
+        }
+        "24h" => {
+            today_civil(now_ms, zone)?;
+            Some(iso_z_ms(now_ms.checked_sub(86_400_000)?))
+        }
+        _ => None,
+    }
+}
+
+/// Cutoff loadDaysInRange JS: luar None = fallback,
+/// dalam None = all (tanpa WHERE), Some = dateKey cutoff.
+pub fn chart_daily_cutoff(period: &str, zone: &LocalZone, now_ms: i64) -> Option<Option<String>> {
+    let (y, m, d) = today_civil(now_ms, zone)?;
+    let today_days = days_from_civil(y, m, d);
+    match period {
+        "7d" => Some(Some(date_key_of_days(today_days - 6))),
+        "30d" => Some(Some(date_key_of_days(today_days - 29))),
+        "60d" => Some(Some(date_key_of_days(today_days - 59))),
+        "all" => Some(None),
+        _ => None,
+    }
+}
+
+/// Nilai numerik subset chart: `x || 0` JS untuk
+/// NULL/""/-0; integer aman + REAL finite apa adanya;
+/// teks lain/BLOB/Inf/integer raksasa (koersi string /
+/// beda driver node:sqlite vs better-sqlite3) = fallback.
+fn chart_num(v: &SqlScalar) -> Option<f64> {
+    match v {
+        SqlScalar::Null => Some(0.0),
+        SqlScalar::Text(s) if s.is_empty() => Some(0.0),
+        SqlScalar::Integer(n) if n.unsigned_abs() <= 9_007_199_254_740_991 => Some(*n as f64),
+        SqlScalar::Real(f) if f.is_finite() => Some(if *f == 0.0 { 0.0 } else { *f }),
+        _ => None,
+    }
+}
+
+fn chart_bucket(label: String, tokens: f64, cost: f64, requests: Value) -> Value {
+    let num = |f: f64| {
+        serde_json::Number::from_f64(f)
+            .map(Value::Number)
+            .unwrap_or(Value::Null) // JSON.stringify(Infinity/NaN) = null
+    };
+    let mut obj = Map::new();
+    obj.insert("label".into(), json!(label));
+    obj.insert("tokens".into(), num(tokens));
+    obj.insert("cost".into(), num(cost));
+    obj.insert("requests".into(), requests);
+    Value::Object(obj)
+}
+
+/// Label jam en-US hour12:false waktu lokal ("00:00"
+/// tengah malam di Node/ICU saat ini, terverifikasi).
+fn chart_time_label(epoch_ms: i64, zone: &LocalZone) -> Option<String> {
+    let (_, _, _, tod) = local_civil(epoch_ms, zone)?;
+    Some(format!("{:02}:{:02}", tod / 3_600_000, tod / 60_000 % 60))
+}
+
+pub fn chart_history_response(
+    period: &str,
+    rows: &[ChartHistoryRow],
+    zone: &LocalZone,
+    now_ms: i64,
+) -> Option<Value> {
+    let (y, m, d) = today_civil(now_ms, zone)?;
+    let start_ms = match period {
+        "today" => local_midnight_ms(y, m, d, zone)?,
+        "24h" => now_ms.checked_sub(86_400_000)?,
+        _ => return None,
+    };
+    let mut tokens = [0.0f64; 24];
+    let mut cost = [0.0f64; 24];
+    let mut requests = [0u64; 24];
+    for row in rows {
+        let SqlScalar::Text(ts) = &row.timestamp else {
+            return None;
+        };
+        let t = parse_iso_ms(ts)?;
+        let prompt = chart_num(&row.prompt_tokens)?;
+        let completion = chart_num(&row.completion_tokens)?;
+        let row_cost = chart_num(&row.cost)?;
+        let idx = if period == "today" {
+            if t < start_ms || t >= start_ms + 86_400_000 {
+                continue;
+            }
+            ((t - start_ms) / 3_600_000) as usize
+        } else {
+            if t < start_ms || t > now_ms {
+                continue;
+            }
+            (((t - start_ms) / 3_600_000) as usize).min(23)
+        };
+        tokens[idx] += prompt + completion;
+        cost[idx] += row_cost;
+        requests[idx] += 1;
+    }
+    let mut out = Vec::with_capacity(24);
+    for i in 0..24 {
+        out.push(chart_bucket(
+            chart_time_label(start_ms + i as i64 * 3_600_000, zone)?,
+            tokens[i],
+            cost[i],
+            json!(requests[i]),
+        ));
+    }
+    Some(Value::Array(out))
+}
+
+/// Literal angka overflow di luar string JSON (`1e999` =
+/// Infinity di JSON.parse, ditolak serde) = fallback.
+fn has_overflow_number(s: &str) -> bool {
+    let b = s.as_bytes();
+    let mut i = 0;
+    let mut in_str = false;
+    let mut escaped = false;
+    while i < b.len() {
+        let c = b[i];
+        if in_str {
+            if escaped {
+                escaped = false;
+            } else if c == b'\\' {
+                escaped = true;
+            } else if c == b'"' {
+                in_str = false;
+            }
+            i += 1;
+            continue;
+        }
+        if c == b'"' {
+            in_str = true;
+            i += 1;
+            continue;
+        }
+        if c.is_ascii_digit() || (c == b'-' && b.get(i + 1).is_some_and(u8::is_ascii_digit)) {
+            let start = i;
+            i += 1;
+            while i < b.len()
+                && (b[i].is_ascii_digit()
+                    || matches!(b[i], b'.' | b'e' | b'E')
+                    || (matches!(b[i], b'+' | b'-') && matches!(b[i - 1], b'e' | b'E')))
+            {
+                i += 1;
+            }
+            if let Ok(f) = s[start..i].parse::<f64>() {
+                if f.is_infinite() {
+                    return true;
+                }
+            }
+            continue;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Field numerik objek harian: `x || 0` JS subset.
+fn daily_field_num(map: &Map<String, Value>, field: &str) -> Option<f64> {
+    match map.get(field) {
+        None | Some(Value::Null) | Some(Value::Bool(false)) => Some(0.0),
+        Some(Value::String(s)) if s.is_empty() => Some(0.0),
+        Some(Value::Number(n)) => {
+            let f = n.as_f64()?;
+            f.is_finite().then_some(if f == 0.0 { 0.0 } else { f })
+        }
+        Some(_) => None,
+    }
+}
+
+/// (tokens, cost, requests) satu baris usageDaily persis
+/// ekspresi JS; None = fallback.
+fn daily_values(data: &SqlScalar) -> Option<(f64, f64, f64)> {
+    match data {
+        SqlScalar::Null => Some((0.0, 0.0, 0.0)), // parseJson(null, {})
+        SqlScalar::Text(s) => {
+            if json_depth(s) > 100 || has_lone_surrogate_escape(s) || has_overflow_number(s) {
+                return None;
+            }
+            match serde_json::from_str::<Value>(s) {
+                // parseJson rusak -> {}; bukan objek -> nol
+                // (dayData falsy atau properti undefined).
+                Err(_) => Some((0.0, 0.0, 0.0)),
+                Ok(Value::Object(map)) => Some((
+                    daily_field_num(&map, "promptTokens")?
+                        + daily_field_num(&map, "completionTokens")?,
+                    daily_field_num(&map, "cost")?,
+                    daily_field_num(&map, "requests")?,
+                )),
+                Ok(_) => Some((0.0, 0.0, 0.0)),
+            }
+        }
+        _ => None,
+    }
+}
+
+/// dateKey kanonis YYYY-MM-DD kalender valid -> hari sipil.
+fn canonical_date_key_days(s: &str) -> Option<i64> {
+    let b = s.as_bytes();
+    if s.len() != 10 || b[4] != b'-' || b[7] != b'-' || !s.is_ascii() {
+        return None;
+    }
+    let num = |a: usize, z: usize| -> Option<i64> {
+        let part = s.get(a..z)?;
+        part.bytes()
+            .all(|c| c.is_ascii_digit())
+            .then(|| part.parse().ok())?
+    };
+    let (y, m, d) = (num(0, 4)?, num(5, 7)?, num(8, 10)?);
+    let days = days_from_civil(y, m, d);
+    (civil_from_days(days) == (y, m, d)).then_some(days)
+}
+
+pub fn chart_daily_response(
+    period: &str,
+    rows: &[ChartDailyRow],
+    zone: &LocalZone,
+    now_ms: i64,
+) -> Option<Value> {
+    let (y, m, d) = today_civil(now_ms, zone)?;
+    let today_days = days_from_civil(y, m, d);
+    let mut day_map: HashMap<String, (f64, f64, f64)> = HashMap::new();
+    let mut seen: HashSet<&str> = HashSet::new();
+    for row in rows {
+        let SqlScalar::Text(key) = &row.date_key else {
+            return None;
+        };
+        // __proto__ mengubah prototipe dayMap JS; duplikat
+        // urutannya tak dispesifikasikan.
+        if key == "__proto__" || !seen.insert(key.as_str()) {
+            return None;
+        }
+        day_map.insert(key.clone(), daily_values(&row.data)?);
+    }
+    let (first_days, count) = match period {
+        "7d" => (today_days - 6, 7usize),
+        "30d" => (today_days - 29, 30),
+        "60d" => (today_days - 59, 60),
+        "all" => {
+            if rows.is_empty() {
+                return Some(json!([]));
+            }
+            let SqlScalar::Text(first_key) = &rows[0].date_key else {
+                return None;
+            };
+            let earliest_days = canonical_date_key_days(first_key)?;
+            let (ey, em, ed) = civil_from_days(earliest_days);
+            let earliest_ms = local_midnight_ms(ey, em, ed, zone)?;
+            let today_ms = local_midnight_ms(y, m, d, zone)?;
+            // Math.round JS = floor(x + 0.5), bukan round
+            // Rust (half away from zero) untuk negatif.
+            let rounded = ((today_ms - earliest_ms) as f64 / 86_400_000.0 + 0.5).floor();
+            let diff_days = (rounded + 1.0).max(1.0);
+            if diff_days > 3662.0 {
+                return None;
+            }
+            (earliest_days, diff_days as usize)
+        }
+        _ => return None,
+    };
+    let mut out = Vec::with_capacity(count);
+    for i in 0..count {
+        let days = first_days + i as i64;
+        let (_yy, mm, dd) = civil_from_days(days);
+        let (tokens, cost, requests) = day_map
+            .get(&date_key_of_days(days))
+            .copied()
+            .unwrap_or((0.0, 0.0, 0.0));
+        out.push(chart_bucket(
+            format!("{} {}", MONTHS_SHORT[(mm - 1) as usize], dd),
+            tokens,
+            cost,
+            serde_json::Number::from_f64(requests)
+                .map(Value::Number)
+                .unwrap_or(Value::Null),
+        ));
+    }
+    Some(Value::Array(out))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -891,5 +1238,215 @@ mod tests {
         }
         assert!(resolve_local_zone(Some("Zona/TidakAda")).is_none());
         assert!(resolve_local_zone(Some("../etc/passwd")).is_none());
+    }
+
+    fn chart_row(
+        ts: &str,
+        prompt: SqlScalar,
+        completion: SqlScalar,
+        cost: SqlScalar,
+    ) -> ChartHistoryRow {
+        ChartHistoryRow {
+            timestamp: SqlScalar::Text(ts.into()),
+            prompt_tokens: prompt,
+            completion_tokens: completion,
+            cost,
+        }
+    }
+
+    #[test]
+    fn chart_today_and_24h_fixed_zone() {
+        // Zona tetap UTC+7; now = 18 Des 2026 08:30 lokal.
+        let zone = LocalZone::Fixed(7 * 3600);
+        let now = parse_iso_ms("2026-12-18T01:30:00.000Z").unwrap();
+        assert_eq!(
+            chart_history_since("today", &zone, now),
+            Some("2026-12-17T17:00:00.000Z".into())
+        );
+        assert_eq!(
+            chart_history_since("24h", &zone, now),
+            Some("2026-12-17T01:30:00.000Z".into())
+        );
+        let rows = vec![
+            // 00:15 lokal hari ini -> bucket 0 today.
+            chart_row(
+                "2026-12-17T17:15:00.000Z",
+                SqlScalar::Integer(10),
+                SqlScalar::Null,
+                SqlScalar::Real(0.5),
+            ),
+            // 08:05 lokal -> bucket 8 today, bucket 23 di 24h.
+            chart_row(
+                "2026-12-18T01:05:00.000Z",
+                SqlScalar::Real(1.5),
+                SqlScalar::Text("".into()),
+                SqlScalar::Null,
+            ),
+            // Masa depan: today masih di jendela 24 jam
+            // (JS today tidak membuang > now), 24h dibuang.
+            chart_row(
+                "2026-12-18T03:00:00.000Z",
+                SqlScalar::Integer(7),
+                SqlScalar::Integer(3),
+                SqlScalar::Integer(2),
+            ),
+            // Kemarin: di luar today, di dalam 24h awal.
+            chart_row(
+                "2026-12-17T02:00:00.000Z",
+                SqlScalar::Integer(100),
+                SqlScalar::Integer(0),
+                SqlScalar::Integer(0),
+            ),
+        ];
+        let today = chart_history_response("today", &rows, &zone, now).unwrap();
+        let buckets = today.as_array().unwrap();
+        assert_eq!(buckets.len(), 24);
+        assert_eq!(
+            buckets[0],
+            json!({"label": "00:00", "tokens": 10.0, "cost": 0.5, "requests": 1})
+        );
+        assert_eq!(
+            buckets[8],
+            json!({"label": "08:00", "tokens": 1.5, "cost": 0.0, "requests": 1})
+        );
+        assert_eq!(
+            buckets[10],
+            json!({"label": "10:00", "tokens": 10.0, "cost": 2.0, "requests": 1})
+        );
+        let day = chart_history_response("24h", &rows, &zone, now).unwrap();
+        let buckets = day.as_array().unwrap();
+        assert_eq!(buckets[0]["label"], json!("08:30"));
+        assert_eq!(buckets[0]["tokens"], json!(100.0));
+        assert_eq!(buckets[23]["label"], json!("07:30"));
+        assert_eq!(buckets[23]["tokens"], json!(1.5));
+        // Bentuk di luar subset = fallback.
+        for bad in [
+            chart_row(
+                "kemarin",
+                SqlScalar::Integer(1),
+                SqlScalar::Integer(1),
+                SqlScalar::Integer(0),
+            ),
+            chart_row(
+                "2026-12-18T01:05:00.000Z",
+                SqlScalar::Text("5x".into()),
+                SqlScalar::Integer(1),
+                SqlScalar::Integer(0),
+            ),
+            chart_row(
+                "2026-12-18T01:05:00.000Z",
+                SqlScalar::Integer(9_007_199_254_740_993),
+                SqlScalar::Integer(1),
+                SqlScalar::Integer(0),
+            ),
+            chart_row(
+                "2026-12-18T01:05:00.000Z",
+                SqlScalar::Integer(1),
+                SqlScalar::Integer(1),
+                SqlScalar::Real(f64::INFINITY),
+            ),
+        ] {
+            assert!(chart_history_response("today", &[bad], &zone, now).is_none());
+        }
+        assert!(chart_history_response("7d", &rows, &zone, now).is_none());
+    }
+
+    #[test]
+    fn chart_daily_periods_and_all() {
+        let zone = LocalZone::Fixed(7 * 3600);
+        let now = parse_iso_ms("2026-12-18T01:30:00.000Z").unwrap();
+        assert_eq!(
+            chart_daily_cutoff("7d", &zone, now),
+            Some(Some("2026-12-12".into()))
+        );
+        assert_eq!(chart_daily_cutoff("all", &zone, now), Some(None));
+        let daily = |key: &str, data: &str| ChartDailyRow {
+            date_key: SqlScalar::Text(key.into()),
+            data: SqlScalar::Text(data.into()),
+        };
+        let rows = vec![
+            daily(
+                "2026-12-12",
+                r#"{"promptTokens":10,"completionTokens":5,"cost":0.25,"requests":2,"byModel":{"x":1}}"#,
+            ),
+            daily("2026-12-16", "bukan-json"),
+            daily("2026-12-17", "null"),
+            daily(
+                "2026-12-18",
+                r#"{"promptTokens":"","completionTokens":false,"cost":null,"requests":3}"#,
+            ),
+        ];
+        let week = chart_daily_response("7d", &rows, &zone, now).unwrap();
+        let buckets = week.as_array().unwrap();
+        assert_eq!(buckets.len(), 7);
+        assert_eq!(
+            buckets[0],
+            json!({"label": "Dec 12", "tokens": 15.0, "cost": 0.25, "requests": 2.0})
+        );
+        assert_eq!(
+            buckets[4],
+            json!({"label": "Dec 16", "tokens": 0.0, "cost": 0.0, "requests": 0.0})
+        );
+        assert_eq!(
+            buckets[6],
+            json!({"label": "Dec 18", "tokens": 0.0, "cost": 0.0, "requests": 3.0})
+        );
+        // all: dari earliest sampai hari ini; kosong [];
+        // masa depan 1 bucket.
+        let all = chart_daily_response("all", &rows, &zone, now).unwrap();
+        assert_eq!(all.as_array().unwrap().len(), 7);
+        assert_eq!(
+            chart_daily_response("all", &[], &zone, now),
+            Some(json!([]))
+        );
+        let future = vec![daily("2026-12-28", r#"{"requests":1}"#)];
+        let all = chart_daily_response("all", &future, &zone, now).unwrap();
+        assert_eq!(
+            all,
+            json!([{"label": "Dec 28", "tokens": 0.0, "cost": 0.0, "requests": 1.0}])
+        );
+        // Fallback: proto, field koersi, overflow, earliest
+        // non-kanonis/mustahil, diff raksasa, duplikat.
+        for bad in [
+            vec![daily("__proto__", "{}")],
+            vec![daily("2026-12-18", r#"{"promptTokens":"5"}"#)],
+            vec![daily("2026-12-18", r#"{"cost":true}"#)],
+            vec![daily("2026-12-18", r#"{"cost":1e999}"#)],
+            vec![daily("2026-12-18", "{}"), daily("2026-12-18", "{}")],
+        ] {
+            assert!(chart_daily_response("7d", &bad, &zone, now).is_none());
+        }
+        for bad in [
+            vec![daily("garbage", "{}")],
+            vec![daily("2026-02-31", "{}")],
+            vec![daily("2000-01-01", "{}")],
+        ] {
+            assert!(chart_daily_response("all", &bad, &zone, now).is_none());
+        }
+    }
+
+    #[test]
+    fn chart_midnight_dst_edges() {
+        // Santiago melompati tengah malam 6 Sep 2026
+        // (24:00 -> 01:00): midnight tidak ada = fallback.
+        if let Some(santiago) = resolve_local_zone(Some("America/Santiago")) {
+            assert_eq!(local_midnight_ms(2026, 9, 6, &santiago), None);
+            assert!(local_midnight_ms(2026, 9, 7, &santiago).is_some());
+        }
+        if let Some(ny) = resolve_local_zone(Some("America/New_York")) {
+            // Hari spring-forward 8 Mar 2026: tengah malam
+            // EST ada, label bucket absolut melompat 01->03.
+            let now = parse_iso_ms("2026-03-08T15:00:00.000Z").unwrap();
+            let out = chart_history_response("today", &[], &ny, now).unwrap();
+            let labels: Vec<&str> = out
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|b| b["label"].as_str().unwrap())
+                .collect();
+            assert_eq!(labels[0], "00:00");
+            assert_eq!(labels[1], "01:00");
+            assert_eq!(labels[2], "03:00");
+        }
     }
 }

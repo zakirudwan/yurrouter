@@ -196,6 +196,9 @@ async fn main() {
         .route("/api/usage/logs", any(api_route))
         .route("/api/usage/request-logs", any(api_route))
         .route("/api/usage/providers", any(api_route))
+        // Batch API #19: usage chart read-only aman
+        // (getChartData murni DB, period divalidasi).
+        .route("/api/usage/chart", any(api_route))
         // Batch API #9: models custom/availability
         // read-only aman (GET saja; mutasi tetap Node).
         .route("/api/models/custom", any(api_route))
@@ -303,6 +306,7 @@ const API_BATCH_PATHS: &[&str] = &[
     "/api/usage/logs",
     "/api/usage/request-logs",
     "/api/usage/providers",
+    "/api/usage/chart",
     "/api/models/custom",
     "/api/models/availability",
     "/api/models/pricing-summary",
@@ -738,6 +742,7 @@ const API_BATCH2_PATHS: &[&str] = &[
     "/api/usage/logs",
     "/api/usage/request-logs",
     "/api/usage/providers",
+    "/api/usage/chart",
     "/api/models/custom",
     "/api/models/availability",
     "/api/key-templates",
@@ -1085,6 +1090,50 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
                         }
                     }
                     _ => Batch2::Fallback,
+                }
+            }
+            "/api/usage/chart" => {
+                // Batch #19: guard -> validasi period 400
+                // (sebelum zona/DB usage, persis route JS)
+                // -> zona lokal -> query persis getChartData.
+                let period = query_param(query.as_deref(), "period")
+                    .filter(|v| !v.is_empty())
+                    .unwrap_or_else(|| "7d".to_string());
+                if !matches!(
+                    period.as_str(),
+                    "today" | "24h" | "7d" | "30d" | "60d" | "all"
+                ) {
+                    return Batch2::Deny(StatusCode::BAD_REQUEST, "Invalid period");
+                }
+                let Some(zone) = usage::local_zone() else {
+                    return Batch2::Fallback;
+                };
+                let now_ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis() as i64)
+                    .unwrap_or(0);
+                let outcome = if matches!(period.as_str(), "today" | "24h") {
+                    usage::chart_history_since(&period, zone, now_ms).and_then(|since| {
+                        match db.usage_chart_history_rows(&since) {
+                            Ok(Some(rows)) => {
+                                usage::chart_history_response(&period, &rows, zone, now_ms)
+                            }
+                            _ => None,
+                        }
+                    })
+                } else {
+                    usage::chart_daily_cutoff(&period, zone, now_ms).and_then(|cutoff| {
+                        match db.usage_daily_rows(cutoff.as_deref()) {
+                            Ok(Some(rows)) => {
+                                usage::chart_daily_response(&period, &rows, zone, now_ms)
+                            }
+                            _ => None,
+                        }
+                    })
+                };
+                match outcome {
+                    Some(v) => Batch2::Allow(v, false),
+                    None => Batch2::Fallback,
                 }
             }
             "/api/models/custom" => {
@@ -3600,10 +3649,11 @@ async fn api_route(
     {
         return proxy(State(state), ConnectInfo(peer), req).await;
     }
-    // Batch #15/#16 GET: header ganda/non-UTF8 fallback
-    // SEBELUM mode publik (Node menggabung header ganda,
-    // x-yur-public ganda bukan "1" di guard JS).
-    if path == "/api/key-templates" || path == "/api/pricing" {
+    // Batch #15/#16/#19 GET: header ganda/non-UTF8
+    // fallback SEBELUM mode publik (Node menggabung
+    // header ganda, x-yur-public ganda bukan "1" di
+    // guard JS).
+    if path == "/api/key-templates" || path == "/api/pricing" || path == "/api/usage/chart" {
         let headers = req.headers();
         let headers_ok = headers.values().all(|v| v.to_str().is_ok())
             && ["cookie", "x-9r-cli-token", "x-yur-public", "host", "origin"]

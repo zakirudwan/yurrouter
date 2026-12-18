@@ -223,6 +223,25 @@ pub struct NameRow {
     pub email: Option<SqlScalar>,
 }
 
+/// Satu baris usageHistory untuk chart today/24h (batch
+/// API #19, getChartData). Kolom apiKey/provider/model/
+/// connectionId/endpoint/status/tokens/meta SENGAJA tidak
+/// di-SELECT.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChartHistoryRow {
+    pub timestamp: SqlScalar,
+    pub prompt_tokens: SqlScalar,
+    pub completion_tokens: SqlScalar,
+    pub cost: SqlScalar,
+}
+
+/// Satu baris usageDaily untuk chart 7d/30d/60d/all.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChartDailyRow {
+    pub date_key: SqlScalar,
+    pub data: SqlScalar,
+}
+
 /// Hasil lookup by id read-only (batch API #14): baris
 /// tunggal terpilih, tidak ada, atau bentuk tak
 /// tercerminkan (duplikat id / BLOB / integer raksasa /
@@ -872,6 +891,90 @@ impl YurDb {
             ))
         })?;
         Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// Baris usageHistory untuk GET /api/usage/chart
+    /// period today/24h (batch API #19): SQL identik
+    /// getChartData JS (tanpa ORDER BY, urutan akumulasi
+    /// f64 sama). None bila > 1.000.000 baris (JS memuat
+    /// semua; fallback Node yang menanggung) -> pemanggil
+    /// fallback Node.
+    pub fn usage_chart_history_rows(
+        &self,
+        since_iso: &str,
+    ) -> Result<Option<Vec<ChartHistoryRow>>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT timestamp, promptTokens, completionTokens, cost \
+             FROM usageHistory WHERE timestamp >= ?1",
+        )?;
+        let rows = stmt.query_map([since_iso], |row| {
+            let get = |i: usize| -> rusqlite::Result<SqlScalar> {
+                Ok(SqlScalar::from_sql(
+                    row.get::<_, rusqlite::types::Value>(i)?,
+                ))
+            };
+            Ok(ChartHistoryRow {
+                timestamp: get(0)?,
+                prompt_tokens: get(1)?,
+                completion_tokens: get(2)?,
+                cost: get(3)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+            if out.len() > 1_000_000 {
+                return Ok(None);
+            }
+        }
+        Ok(Some(out))
+    }
+
+    /// Baris usageDaily untuk GET /api/usage/chart period
+    /// 7d/30d/60d (cutoff Some) / all (None): SQL identik
+    /// loadDaysInRange JS. None bila > 20.000 baris ->
+    /// pemanggil fallback Node.
+    pub fn usage_daily_rows(&self, cutoff: Option<&str>) -> Result<Option<Vec<ChartDailyRow>>> {
+        let sql = if cutoff.is_some() {
+            "SELECT dateKey, data FROM usageDaily \
+             WHERE dateKey >= ?1 ORDER BY dateKey ASC"
+        } else {
+            "SELECT dateKey, data FROM usageDaily ORDER BY dateKey ASC"
+        };
+        let mut stmt = self.conn.prepare(sql)?;
+        let map_row = |row: &rusqlite::Row<'_>| -> rusqlite::Result<ChartDailyRow> {
+            let get = |i: usize| -> rusqlite::Result<SqlScalar> {
+                Ok(SqlScalar::from_sql(
+                    row.get::<_, rusqlite::types::Value>(i)?,
+                ))
+            };
+            Ok(ChartDailyRow {
+                date_key: get(0)?,
+                data: get(1)?,
+            })
+        };
+        // Iterasi malas: cap berhenti sebelum baris
+        // berikutnya dibaca, bukan sesudah collect semua.
+        let mut out = Vec::new();
+        match cutoff {
+            Some(c) => {
+                for row in stmt.query_map([c], map_row)? {
+                    out.push(row?);
+                    if out.len() > 20_000 {
+                        return Ok(None);
+                    }
+                }
+            }
+            None => {
+                for row in stmt.query_map([], map_row)? {
+                    out.push(row?);
+                    if out.len() > 20_000 {
+                        return Ok(None);
+                    }
+                }
+            }
+        }
+        Ok(Some(out))
     }
 
     /// Baris providerConnections untuk GET

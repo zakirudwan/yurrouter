@@ -1062,3 +1062,45 @@ produksi (pale-tide/hermes-orkut tidak disentuh),
 push/CI. Sisa 203 route-method asli belum tersentuh
 (batch ini memperluas subset route yang sudah ada).
 Kuota 15+15 tidak terpenuhi (satu agent).
+
+## Batch API #19 (usage chart read-only), 18 Des 2026
+Spec docs/rust-usage-chart-spec.md, di atas batch #18
+PUT keys access/grup/templat/aturan (9073cad8, golden
+1146/1146; 203 route-method asli sisa). Koreksi catatan
+batch #8: chart bukan state in-memory — getChartData
+murni baca DB, jadi usage route aman berikutnya. Satu
+route-method baru GET /api/usage/chart period
+today/24h/7d/30d/60d/all (default/kosong 7d, nilai
+pertama menang) flag YUR_API_RUST saja (bukan flag
+tulis, nol notify termasuk flag tulis nyala), guard
+publik -> auth -> validasi period 400 Invalid period
+sebelum zona/DB usage (anon invalid 401, publik 404,
+tabel usage hilang/TZ rusak invalid tetap 400), header
+ganda/non-UTF8 fallback sebelum publik. today/24h:
+24 bucket jam absolut dari usageHistory (SELECT hanya
+timestamp/prompt/completion/cost, apiKey tidak pernah
+di-SELECT), label en-US hour12:false lokal TZ Node
+(parser TZif/POSIX batch #8, tengah malam hilang/
+berulang DST fallback), akumulasi f64 urutan query JS.
+7d/30d/60d/all: usageDaily loadDaysInRange persis,
+label Dec 17, all earliest kanonis diffDays <=3662
+(kosong [], masa depan 1 bucket). Subset fallback
+Node: timestamp bebas/BLOB, teks-angka/BLOB/Inf/
+integer raksasa (koersi string + beda driver),
+daily __proto__/duplikat/BLOB, field string/true/
+objek/1e999/depth/surrogate, cap 1jt history/20rb
+daily, tabel hilang (500 JS tetap milik Node).
+Budget-per-key mati, branding tetap,
+Keybit/xiangchipi/Kei mati. Golden lawan JS hidup
+1208/1208, sidecar unit 96/96, yur-db 40+5, fmt+clippy
+-D warnings bersih. Belum: usage lain 8 route
+(stats/history/stream in-memory, export/
+request-details payload, [connectionId] jaringan+
+refresh menulis), models catalog-sync/test + GET/PUT
+/api/models, PUT providers/keys sisa, OAuth/auth
+mutasi, cli-tools/tunnel/headroom/pxpipe,
+executor/translator penuh, switch penulis DB, single
+binary final, tes HP, aktivasi produksi
+(pale-tide/hermes-orkut tidak disentuh), push/CI.
+Sisa 202 route-method asli belum tersentuh. Kuota
+15+15 tidak terpenuhi (satu agent).

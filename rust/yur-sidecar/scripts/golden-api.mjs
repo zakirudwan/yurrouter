@@ -1,4 +1,4 @@
-// Golden differential batch API #1+#2+#3+#4+#5 + mutasi combos/settings/node-pool/keys/providers/models-alias-disabled/usage-readonly/models-custom-availability/pricing-summary/keys-put-delete/providers-put-delete/nodes-pools-put-delete/get-by-id/key-templates/pricing/providers-priority-name/keys-access-group-template-rules: sidecar Rust hidup
+// Golden differential batch API #1+#2+#3+#4+#5 + mutasi combos/settings/node-pool/keys/providers/models-alias-disabled/usage-readonly/models-custom-availability/pricing-summary/keys-put-delete/providers-put-delete/nodes-pools-put-delete/get-by-id/key-templates/pricing/providers-priority-name/keys-access-group-template-rules/usage-chart: sidecar Rust hidup
 // lawan referensi JS route (health/version/require-login/auth-status +
 // settings/combos/provider-nodes/proxy-pools berauth + guard +
 // providers dekripsi connCrypto + katalog registry catalog=1 +
@@ -7017,6 +7017,443 @@ try {
      keyRowById("k18-main").routingRules],
     [true, '{"maxPower":3}']);
 } finally { noToken18.child.kill(); }
+
+
+// ===== Batch API #19: usage chart read-only aman =====
+// GET /api/usage/chart (getChartData murni DB). Konstanta
+// diekstrak source JS hidup; referensi mereplikasi
+// getChartData dengan Date/Intl/node:sqlite hidup di zona
+// yang sama dengan TZ sidecar.
+const chartRouteSrc = fs.readFileSync(
+  path.join(repoRoot, "src/app/api/usage/chart/route.js"), "utf8");
+const chartRepoSrc = fs.readFileSync(
+  path.join(repoRoot, "src/lib/db/repos/usageRepo.js"), "utf8");
+check("chart konstanta source JS (route/repo)",
+  [chartRouteSrc.includes(
+     'const VALID_PERIODS = new Set(["today", "24h", "7d", "30d", "60d", "all"]);'),
+   chartRouteSrc.includes('const period = searchParams.get("period") || "7d";'),
+   chartRouteSrc.includes('{ error: "Invalid period" }'),
+   chartRouteSrc.includes("const data = await getChartData(period);"),
+   chartRepoSrc.includes('export async function getChartData(period = "7d")'),
+   chartRepoSrc.includes(
+     'new Date(ts).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hour12: false })'),
+   chartRepoSrc.includes(
+     'd.toLocaleDateString("en-US", { month: "short", day: "numeric" })'),
+   chartRepoSrc.includes(
+     "SELECT timestamp, promptTokens, completionTokens, cost FROM usageHistory WHERE timestamp >= ?"),
+   chartRepoSrc.includes(
+     "SELECT dateKey, data FROM usageDaily WHERE dateKey >= ? ORDER BY dateKey ASC"),
+   chartRepoSrc.includes(
+     "SELECT dateKey, data FROM usageDaily ORDER BY dateKey ASC"),
+   chartRepoSrc.includes(
+     "Math.max(1, Math.round((today - earliest) / 86400000) + 1)"),
+   chartRepoSrc.includes(
+     'const bucketCount = period === "7d" ? 7 : period === "30d" ? 30 : 60;')],
+  [true, true, true, true, true, true, true, true, true, true, true, true]);
+db.exec(`
+CREATE TABLE usageHistory (id INTEGER PRIMARY KEY AUTOINCREMENT,
+  timestamp TEXT, provider TEXT, model TEXT, connectionId TEXT,
+  apiKey TEXT, endpoint TEXT, promptTokens INTEGER DEFAULT 0,
+  completionTokens INTEGER DEFAULT 0, cost REAL DEFAULT 0,
+  status TEXT, tokens TEXT, meta TEXT);
+CREATE TABLE usageDaily (dateKey TEXT PRIMARY KEY, data TEXT NOT NULL);`);
+function zonedParts(epochMs, tz) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-GB", {
+    timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", second: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(new Date(epochMs)).map((x) => [x.type, Number(x.value)]));
+  return p;
+}
+function zonedMidnightMs(y, m, d, tz) {
+  let guess = Date.UTC(y, m - 1, d);
+  for (let i = 0; i < 3; i++) {
+    const p = zonedParts(guess, tz);
+    const offset = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second)
+      - Math.floor(guess / 1000) * 1000;
+    guess = Date.UTC(y, m - 1, d) - offset;
+  }
+  return guess;
+}
+const civilAdd = (y, m, d, delta) => {
+  const t = new Date(Date.UTC(y, m - 1, d + delta));
+  return [t.getUTCFullYear(), t.getUTCMonth() + 1, t.getUTCDate()];
+};
+const dateKeyFmt = ([y, m, d]) =>
+  `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+function refChart(period, tz) {
+  const now = Date.now();
+  const parseJson = (str, fb) => {
+    if (str == null) return fb;
+    if (typeof str !== "string") return str;
+    try { return JSON.parse(str); } catch { return fb; }
+  };
+  if (period === "today" || period === "24h") {
+    const bucketCount = 24, bucketMs = 3600000;
+    let startTime, endTime = null;
+    if (period === "today") {
+      const p = zonedParts(now, tz);
+      startTime = zonedMidnightMs(p.year, p.month, p.day, tz);
+      endTime = startTime + bucketCount * bucketMs;
+    } else {
+      startTime = now - bucketCount * bucketMs;
+    }
+    const labelFn = (ts) => new Date(ts).toLocaleTimeString("en-US",
+      { timeZone: tz, hour: "2-digit", minute: "2-digit", hour12: false });
+    const buckets = Array.from({ length: bucketCount }, (_, i) =>
+      ({ label: labelFn(startTime + i * bucketMs), tokens: 0, cost: 0, requests: 0 }));
+    const rows = db.prepare(
+      `SELECT timestamp, promptTokens, completionTokens, cost
+       FROM usageHistory WHERE timestamp >= ?`)
+      .all(new Date(startTime).toISOString());
+    for (const r of rows) {
+      const t = new Date(r.timestamp).getTime();
+      if (period === "today") {
+        if (t < startTime || t >= endTime) continue;
+        const idx = Math.floor((t - startTime) / bucketMs);
+        if (idx >= 0 && idx < bucketCount) {
+          buckets[idx].tokens += (r.promptTokens || 0) + (r.completionTokens || 0);
+          buckets[idx].cost += r.cost || 0;
+          buckets[idx].requests += 1;
+        }
+      } else {
+        if (t < startTime || t > now) continue;
+        const idx = Math.min(Math.floor((t - startTime) / bucketMs), bucketCount - 1);
+        buckets[idx].tokens += (r.promptTokens || 0) + (r.completionTokens || 0);
+        buckets[idx].cost += r.cost || 0;
+        buckets[idx].requests += 1;
+      }
+    }
+    return buckets;
+  }
+  const labelFn = ([y, m, d]) => new Date(Date.UTC(y, m - 1, d, 12))
+    .toLocaleDateString("en-US", { timeZone: "UTC", month: "short", day: "numeric" });
+  const p = zonedParts(now, tz);
+  const todayCivil = [p.year, p.month, p.day];
+  if (period === "all") {
+    const dayRows = db.prepare(
+      "SELECT dateKey, data FROM usageDaily ORDER BY dateKey ASC").all();
+    if (!dayRows.length) return [];
+    const dayMap = {};
+    for (const r of dayRows) dayMap[r.dateKey] = parseJson(r.data, {});
+    const [ey, em, ed] = dayRows[0].dateKey.split("-").map(Number);
+    const earliest = zonedMidnightMs(ey, em, ed, tz);
+    const today = zonedMidnightMs(...todayCivil, tz);
+    const diffDays = Math.max(1, Math.round((today - earliest) / 86400000) + 1);
+    return Array.from({ length: diffDays }, (_, i) => {
+      const civil = civilAdd(ey, em, ed, i);
+      const dayData = dayMap[dateKeyFmt(civil)];
+      return {
+        label: labelFn(civil),
+        tokens: dayData ? (dayData.promptTokens || 0) + (dayData.completionTokens || 0) : 0,
+        cost: dayData ? (dayData.cost || 0) : 0,
+        requests: dayData ? (dayData.requests || 0) : 0,
+      };
+    });
+  }
+  const bucketCount = period === "7d" ? 7 : period === "30d" ? 30 : 60;
+  const cutoffKey = dateKeyFmt(civilAdd(...todayCivil, -bucketCount + 1));
+  const dayRows = db.prepare(
+    "SELECT dateKey, data FROM usageDaily WHERE dateKey >= ? ORDER BY dateKey ASC")
+    .all(cutoffKey);
+  const dayMap = {};
+  for (const r of dayRows) dayMap[r.dateKey] = parseJson(r.data, {});
+  return Array.from({ length: bucketCount }, (_, i) => {
+    const civil = civilAdd(...todayCivil, -(bucketCount - 1 - i));
+    const dayData = dayMap[dateKeyFmt(civil)];
+    return {
+      label: labelFn(civil),
+      tokens: dayData ? (dayData.promptTokens || 0) + (dayData.completionTokens || 0) : 0,
+      cost: dayData ? (dayData.cost || 0) : 0,
+      requests: dayData ? (dayData.requests || 0) : 0,
+    };
+  });
+}
+setSettings({ password: "$2a$hash" });
+const chartJakarta = await startSidecar({
+  YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+  TZ: "Asia/Jakarta",
+});
+try {
+  const hitsC = fallbackHits;
+  const notifyC = notifyTotals();
+  const empty7 = await rawReq(chartJakarta.port, "/api/usage/chart", auth);
+  check("chart kosong status+vary+default 7d persis referensi",
+    [empty7.status, empty7.headers.vary, empty7.json],
+    [200, "Origin", refChart("7d", "Asia/Jakarta")]);
+  check("chart kosong all [] + today/24h nol persis referensi",
+    [(await rawReq(chartJakarta.port, "/api/usage/chart?period=all", auth)).json,
+     (await rawReq(chartJakarta.port, "/api/usage/chart?period=today", auth)).json,
+     (await rawReq(chartJakarta.port, "/api/usage/chart?period=24h", auth)).json],
+    [[], refChart("today", "Asia/Jakarta"), refChart("24h", "Asia/Jakarta")]);
+  const nowC = Date.now();
+  const insHist = db.prepare(
+    `INSERT INTO usageHistory (timestamp, provider, model, apiKey,
+     promptTokens, completionTokens, cost, status)
+     VALUES (?, 'openai', 'm', ?, ?, ?, ?, 'ok')`);
+  const iso = (ms) => new Date(ms).toISOString();
+  insHist.run(iso(nowC - 30 * 60000), "chart-secret-hist", 10, 5, 0.5);
+  insHist.run(iso(nowC - 2 * 3600000), null, 1.5, null, 0.25);
+  insHist.run(iso(nowC - 23 * 3600000), null, 100, 0, 1);
+  insHist.run(iso(nowC - 25 * 3600000), null, 999, 999, 9);
+  insHist.run(iso(nowC + 2 * 3600000), null, 7, 3, 2);
+  insHist.run(iso(nowC - 10 * 60000), null, null, "", "");
+  insHist.run(new Date(nowC - 45 * 60000 + 7 * 3600000).toISOString()
+    .slice(0, 19) + "+07:00", null, 4, 1, 0.125);
+  insHist.run(dateKeyFmt(civilAdd(...(() => {
+    const t = new Date(nowC);
+    return [t.getUTCFullYear(), t.getUTCMonth() + 1, t.getUTCDate()];
+  })(), 1)), null, 1000, 0, 0);
+  insHist.run("123", null, 555, 0, 0);
+  const jp = zonedParts(nowC, "Asia/Jakarta");
+  const insDaily = db.prepare(
+    "INSERT INTO usageDaily (dateKey, data) VALUES (?, ?)");
+  for (const [off, data] of [
+    [-70, { promptTokens: 70, completionTokens: 7, cost: 7.5, requests: 7 }],
+    [-61, { promptTokens: 61, completionTokens: 0, cost: 6.1, requests: 6 }],
+    [-60, { promptTokens: 60, completionTokens: 6, cost: 6, requests: 6 }],
+    [-31, { promptTokens: 31, completionTokens: 3, cost: 3.1, requests: 3 }],
+    [-30, { promptTokens: 30, completionTokens: 3, cost: 3, requests: 3 }],
+    [-8, { promptTokens: 8, completionTokens: 0, cost: 0.8, requests: 1 }],
+    [-7, { promptTokens: 7, completionTokens: 0, cost: 0.7, requests: 1 }],
+    [-6, { promptTokens: 6, completionTokens: 6, cost: 0.6, requests: 2,
+            byModel: { x: { requests: 2 } }, apiKey: "chart-secret-daily" }],
+    [-5, { promptTokens: "", completionTokens: false, cost: null, requests: 3 }],
+    [-4, '"teks"'],
+    [-3, "null"],
+    [-2, "bukan-json"],
+    [-1, { promptTokens: 1.5, completionTokens: 2.5, cost: 0.1, requests: 4 }],
+    [0, { promptTokens: 20, completionTokens: 5, cost: 1.25, requests: 5 }],
+    [1, { promptTokens: 111, completionTokens: 0, cost: 11, requests: 11 }],
+  ]) {
+    insDaily.run(dateKeyFmt(civilAdd(jp.year, jp.month, jp.day, off)),
+      typeof data === "string" ? data : JSON.stringify(data));
+  }
+  for (const period of ["today", "24h", "7d", "30d", "60d", "all"]) {
+    check(`chart ${period} persis referensi JS hidup Asia/Jakarta`,
+      (await rawReq(chartJakarta.port,
+        `/api/usage/chart?period=${period}`, auth)).json,
+      refChart(period, "Asia/Jakarta"));
+  }
+  check("chart period kosong/duplikat-pertama/encoded/CLI",
+    [(await rawReq(chartJakarta.port, "/api/usage/chart?period=", auth)).json,
+     (await rawReq(chartJakarta.port,
+       "/api/usage/chart?period=24h&period=7d", auth)).json,
+     (await rawReq(chartJakarta.port, "/api/usage/chart?period=%37d", auth)).json,
+     (await rawReq(chartJakarta.port, "/api/usage/chart?period=7d&x=1",
+       { "x-9r-cli-token": CLI_TOKEN })).status],
+    [refChart("7d", "Asia/Jakarta"), refChart("24h", "Asia/Jakarta"),
+     refChart("7d", "Asia/Jakarta"), 200]);
+  const chartTodayBody = JSON.stringify(
+    (await rawReq(chartJakarta.port, "/api/usage/chart?period=today", auth)).json);
+  const chartWeekBody = JSON.stringify(
+    (await rawReq(chartJakarta.port, "/api/usage/chart?period=7d", auth)).json);
+  check("chart apiKey history/daily tidak keluar",
+    [chartTodayBody.includes("chart-secret-hist"),
+     chartWeekBody.includes("chart-secret-daily")],
+    [false, false]);
+  for (const q of ["7D", "%zz", "7d+", "tahun", "7d%26x", "all%00"]) {
+    const r = await rawReq(chartJakarta.port,
+      `/api/usage/chart?period=${q}`, auth);
+    check(`chart period invalid ${q} 400 persis JS`,
+      [r.status, r.json], [400, { error: "Invalid period" }]);
+  }
+  check("chart anon 401 + anon invalid tetap 401 guard duluan",
+    [(await rawReq(chartJakarta.port, "/api/usage/chart", {})).status,
+     (await rawReq(chartJakarta.port, "/api/usage/chart?period=xxx", {})).status],
+    [401, 401]);
+  check("chart jalur Rust tanpa fallback + nol notify",
+    [fallbackHits, notifyTotals()], [hitsC, notifyC]);
+  // Bentuk history di luar subset: fallback satu per satu.
+  for (const [label, sql] of [
+    ["timestamp bebas", `INSERT INTO usageHistory (timestamp, promptTokens)
+       VALUES ('zzzz', 1)`],
+    ["timestamp blob", `INSERT INTO usageHistory (timestamp, promptTokens)
+       VALUES (x'00ff', 1)`],
+    ["prompt teks angka", `INSERT INTO usageHistory (timestamp, promptTokens)
+       VALUES ('${iso(nowC)}', '5x')`],
+    ["prompt blob", `INSERT INTO usageHistory (timestamp, promptTokens)
+       VALUES ('${iso(nowC)}', x'00ff')`],
+    ["cost inf", `INSERT INTO usageHistory (timestamp, cost)
+       VALUES ('${iso(nowC)}', 9e999)`],
+    ["prompt integer raksasa", `INSERT INTO usageHistory (timestamp, promptTokens)
+       VALUES ('${iso(nowC)}', 9007199254740993)`],
+  ]) {
+    db.exec(sql);
+    check(`chart today fallback ${label}`,
+      (await rawReq(chartJakarta.port, "/api/usage/chart?period=today", auth))
+        .json?.fallback, true);
+    db.prepare("DELETE FROM usageHistory WHERE id = (SELECT MAX(id) FROM usageHistory)").run();
+  }
+  check("chart today pulih Rust sesudah bentuk normal",
+    (await rawReq(chartJakarta.port, "/api/usage/chart?period=today", auth)).json,
+    refChart("today", "Asia/Jakarta"));
+  // Bentuk daily di luar subset: fallback satu per satu.
+  const futureKey = (off) =>
+    dateKeyFmt(civilAdd(jp.year, jp.month, jp.day, off));
+  for (const [label, sql, key] of [
+    ["proto", `INSERT INTO usageDaily VALUES ('__proto__', '{}')`, "__proto__"],
+    ["dateKey blob", `INSERT INTO usageDaily VALUES (x'00ff', '{}')`, null],
+    ["data blob", `INSERT INTO usageDaily VALUES ('${futureKey(2)}', x'00ff')`, futureKey(2)],
+    ["field string", `INSERT INTO usageDaily VALUES ('${futureKey(3)}', '{"promptTokens":"5"}')`, futureKey(3)],
+    ["field true", `INSERT INTO usageDaily VALUES ('${futureKey(4)}', '{"cost":true}')`, futureKey(4)],
+    ["field overflow", `INSERT INTO usageDaily VALUES ('${futureKey(5)}', '{"cost":1e999}')`, futureKey(5)],
+  ]) {
+    db.exec(sql);
+    check(`chart 7d fallback daily ${label}`,
+      (await rawReq(chartJakarta.port, "/api/usage/chart?period=7d", auth))
+        .json?.fallback, true);
+    if (key) db.prepare("DELETE FROM usageDaily WHERE dateKey = ?").run(key);
+    else db.exec("DELETE FROM usageDaily WHERE typeof(dateKey) = 'blob'");
+  }
+  // Method/kapital/slash/ter-encode/header ganda fallback.
+  for (const [label, p, method] of [
+    ["POST", "/api/usage/chart", "POST"],
+    ["kapital", "/API/USAGE/CHART", "GET"],
+    ["slash", "/api/usage/chart/", "GET"],
+    ["ter-encode", "/api/usage/%63hart", "GET"],
+  ]) {
+    const r = method === "GET"
+      ? await rawReq(chartJakarta.port, p, auth)
+      : await rawReqBody(chartJakarta.port, p, auth, method, "");
+    check(`chart fallback ${label}`, r.json?.fallback, true);
+  }
+  const hitsHeadC = fallbackHits;
+  const headC = await rawReq(chartJakarta.port, "/api/usage/chart", auth, "HEAD");
+  check("chart fallback HEAD (body kosong, hit fallback)",
+    [headC.status, fallbackHits], [200, hitsHeadC + 1]);
+  const net = await import("node:net");
+  const hitsDupC = fallbackHits;
+  const dupPublic = await new Promise((resolve, reject) => {
+    const sock = net.connect(chartJakarta.port, "127.0.0.1", () => {
+      // write, bukan end: FIN langsung bisa membatalkan
+      // proxy sebelum mock Node menerima fallback.
+      sock.write(`GET /api/usage/chart HTTP/1.1\r\nHost: 127.0.0.1\r\n` +
+        `Cookie: ${auth.cookie}\r\nx-yur-public: 1\r\nx-yur-public: 1\r\n` +
+        `Connection: close\r\n\r\n`);
+    });
+    let buf = "";
+    const timer = setTimeout(() => { sock.destroy(); resolve(buf); }, 5000);
+    sock.on("data", (c) => buf += c);
+    sock.on("end", () => { clearTimeout(timer); resolve(buf); });
+    sock.on("error", (e) => { clearTimeout(timer); reject(e); });
+  });
+  // Body proxy chunked bisa memecah string JSON; bukti
+  // fallback = hit mock bertambah tepat satu.
+  check("chart fallback header x-yur-public ganda",
+    [dupPublic.includes("200"), fallbackHits], [true, hitsDupC + 1]);
+  setSettings({ requireLogin: false });
+  check("chart requireLogin=false lokal 200 + origin asing 401",
+    [(await rawReq(chartJakarta.port, "/api/usage/chart",
+       { host: `127.0.0.1:${chartJakarta.port}` })).status,
+     (await rawReq(chartJakarta.port, "/api/usage/chart",
+       { origin: "https://evil.example" })).status],
+    [200, 401]);
+  setSettings({ password: "$2a$hash" });
+  // Fallback persis kasus yang dirancang: 6 history +
+  // 6 daily + 4 method/varian + 1 HEAD + 1 header ganda.
+  check("chart fallback hanya kasus yang dirancang",
+    fallbackHits, hitsC + 18);
+} finally { chartJakarta.child.kill(); }
+// Zona lain: DST New York, POSIX tetap, TZ kosong.
+for (const [label, tz, refZone] of [
+  ["America/New_York", "America/New_York", "America/New_York"],
+  ["POSIX WIB-7", "WIB-7", "Asia/Jakarta"],
+  ["TZ kosong UTC", "", "UTC"],
+]) {
+  const inst = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4", TZ: tz,
+  });
+  try {
+    for (const period of ["today", "24h", "7d", "all"]) {
+      check(`chart zona ${label} ${period} persis referensi`,
+        (await rawReq(inst.port, `/api/usage/chart?period=${period}`, auth)).json,
+        refChart(period, refZone));
+    }
+  } finally { inst.child.kill(); }
+}
+const chartBadTz = await startSidecar({
+  YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+  TZ: "EST5EDT,M3.2.0/2,M11.1.0",
+});
+try {
+  const badValid = await rawReq(chartBadTz.port, "/api/usage/chart?period=7d", auth);
+  const badInvalid = await rawReq(chartBadTz.port, "/api/usage/chart?period=xxx", auth);
+  check("chart TZ rusak valid fallback + invalid tetap 400 Rust",
+    [badValid.json?.fallback, badInvalid.status, badInvalid.json],
+    [true, 400, { error: "Invalid period" }]);
+} finally { chartBadTz.child.kill(); }
+const chartPub = await startSidecar({
+  YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+  YUR_PUBLIC_MODE: "1", TZ: "Asia/Jakarta",
+});
+try {
+  const pubHeaders = { "x-yur-public": "1", ...auth };
+  check("chart mode publik 404 + invalid tetap 404 guard duluan",
+    [(await rawReq(chartPub.port, "/api/usage/chart", pubHeaders)).status,
+     (await rawReq(chartPub.port, "/api/usage/chart?period=xxx", pubHeaders)).status],
+    [404, 404]);
+} finally { chartPub.child.kill(); }
+const chartOff = await startSidecar({
+  DATA_DIR: dataDir, YUR_VERSION: "1.13.4", TZ: "Asia/Jakarta",
+});
+try {
+  check("chart flag mati fallback",
+    (await rawReq(chartOff.port, "/api/usage/chart", auth)).json?.fallback, true);
+} finally { chartOff.child.kill(); }
+const chartWrite = await startSidecar({
+  YUR_API_RUST: "1", YUR_API_RUST_WRITE: "1", DATA_DIR: dataDir,
+  YUR_VERSION: "1.13.4", TZ: "Asia/Jakarta",
+});
+try {
+  const notifyW = notifyTotals();
+  check("chart flag tulis nyala tetap Rust read-only nol notify",
+    [(await rawReq(chartWrite.port, "/api/usage/chart?period=7d", auth)).json,
+     notifyTotals()],
+    [refChart("7d", "Asia/Jakarta"), notifyW]);
+} finally { chartWrite.child.kill(); }
+// all kosong/masa depan/non-kanonis/diff raksasa + tabel hilang.
+const chartTail = await startSidecar({
+  YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+  TZ: "Asia/Jakarta",
+});
+try {
+  db.exec("DELETE FROM usageDaily");
+  check("chart all daily kosong [] + 7d nol persis referensi",
+    [(await rawReq(chartTail.port, "/api/usage/chart?period=all", auth)).json,
+     (await rawReq(chartTail.port, "/api/usage/chart?period=7d", auth)).json],
+    [[], refChart("7d", "Asia/Jakarta")]);
+  const jp2 = zonedParts(Date.now(), "Asia/Jakarta");
+  db.prepare("INSERT INTO usageDaily VALUES (?, ?)")
+    .run(dateKeyFmt(civilAdd(jp2.year, jp2.month, jp2.day, 10)),
+      '{"promptTokens":3,"requests":1}');
+  check("chart all earliest masa depan 1 bucket persis referensi",
+    (await rawReq(chartTail.port, "/api/usage/chart?period=all", auth)).json,
+    refChart("all", "Asia/Jakarta"));
+  db.exec("DELETE FROM usageDaily");
+  db.exec("INSERT INTO usageDaily VALUES ('garbage', '{}')");
+  check("chart all earliest non-kanonis fallback",
+    (await rawReq(chartTail.port, "/api/usage/chart?period=all", auth))
+      .json?.fallback, true);
+  db.exec("DELETE FROM usageDaily");
+  db.exec("INSERT INTO usageDaily VALUES ('2000-01-01', '{}')");
+  check("chart all diff raksasa fallback",
+    (await rawReq(chartTail.port, "/api/usage/chart?period=all", auth))
+      .json?.fallback, true);
+  db.exec("DROP TABLE usageDaily");
+  check("chart daily hilang 7d fallback + today tetap Rust + invalid 400",
+    [(await rawReq(chartTail.port, "/api/usage/chart?period=7d", auth))
+       .json?.fallback,
+     (await rawReq(chartTail.port, "/api/usage/chart?period=today", auth)).json,
+     (await rawReq(chartTail.port, "/api/usage/chart?period=xxx", auth)).status],
+    [true, refChart("today", "Asia/Jakarta"), 400]);
+  db.exec("DROP TABLE usageHistory");
+  check("chart history hilang today fallback + invalid tetap 400",
+    [(await rawReq(chartTail.port, "/api/usage/chart?period=today", auth))
+       .json?.fallback,
+     (await rawReq(chartTail.port, "/api/usage/chart?period=xxx", auth)).status],
+    [true, 400]);
+} finally { chartTail.child.kill(); }
 
 
 mock.close();
