@@ -124,7 +124,14 @@ jobs:
       - name: Golden differential API batch1+2+3+4 sidecar lawan JS (flag/fallback/guard)
         run: |
           cargo build --locked --manifest-path rust/yur-sidecar/Cargo.toml
-          node rust/yur-sidecar/scripts/golden-api.mjs
+          set +e
+          node rust/yur-sidecar/scripts/golden-api.mjs > "$RUNNER_TEMP/golden.log" 2>&1
+          code=$?
+          tail -5 "$RUNNER_TEMP/golden.log"
+          if [ "$code" -ne 0 ]; then
+            grep -E "^FAIL " "$RUNNER_TEMP/golden.log" | head -40 | while IFS= read -r line; do echo "::error::$line"; done
+          fi
+          exit "$code"
       # yur-native belum rustfmt-clean (crate lama R1-R6), jadi belum
       # masuk loop fmt/clippy di atas; yang wajib: check + test +
       # build release addon-nya hijau. JS job membangun .node yang
