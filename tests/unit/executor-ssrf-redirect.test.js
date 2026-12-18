@@ -94,4 +94,12 @@ describe("executor redirect SSRF", () => {
       expect(seen[1].get("x-keep")).toBe("yes");
     } finally { globalThis.fetch = orig; }
   });
+
+  it("executor: downgrade https->http cross-origin diblokir", async () => {
+    const ex = new BaseExecutor("test", { baseUrl: "https://93.184.216.34/api", retry: { 502: { attempts: 0 } } });
+    fetchMock.mockResolvedValue(res(307, "http://93.184.216.35/api"));
+    await expect(ex.execute({ model: "m", body: {}, stream: false, credentials: { apiKey: "k" } }))
+      .rejects.toThrow(/downgrade/);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
 });

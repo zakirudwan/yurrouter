@@ -13,8 +13,10 @@
   let saving = $state(false);
   let saveError = $state("");
   let notice = $state("");
-  // Pilihan lokal (dirty) — null = ikut tersimpan (semua bila tak ada allowlist).
+  // Pilihan lokal (dirty): draft null + draftAll false = ikut tersimpan;
+  // draftAll true = reset ke semua (sentinel terpisah, bukan null).
   let draft = $state(null);
+  let draftAll = $state(false);
 
   const savedSelected = $derived.by(() => {
     const rtk = pipeline?.rtk;
@@ -27,9 +29,9 @@
     if (byFilter && byCategory) return new Set([...byFilter].filter((id) => byCategory.has(id)));
     return byFilter || byCategory || new Set();
   });
-  const selected = $derived(draft ?? savedSelected);
+  const selected = $derived(draftAll ? null : (draft ?? savedSelected));
   const allIds = $derived((catalog?.filters || []).map((f) => f.id));
-  const dirty = $derived(draft !== null);
+  const dirty = $derived(draftAll || draft !== null);
   const visible = $derived.by(() => {
     const q = search.trim().toLowerCase();
     const list = catalog?.filters || [];
@@ -63,24 +65,31 @@
     if (current.has(id)) current.delete(id);
     else current.add(id);
     draft = current;
+    draftAll = false;
     notice = "";
   }
   function setAll() {
-    draft = null; // semua = tanpa allowlist
+    draft = null;
+    draftAll = true; // semua = tanpa allowlist
     notice = "";
   }
   function setNone() {
     draft = new Set();
+    draftAll = false;
     notice = "";
+  }
+  function cancelDraft() {
+    draft = null;
+    draftAll = false;
   }
   async function save() {
     saving = true;
     saveError = "";
     notice = "";
     try {
-      const filters = draft === null ? undefined : [...draft];
+      const filters = draftAll ? undefined : [...(draft ?? [])];
       await onSave(filters);
-      draft = null;
+      cancelDraft();
       notice = filters === undefined ? "Semua filter RTK aktif untuk combo ini." : `${filters.length} filter RTK tersimpan.`;
     } catch (e) {
       saveError = e.message || "Gagal menyimpan filter RTK.";
@@ -101,10 +110,13 @@
       {#if dirty}· belum tersimpan{/if}
     </span>
     <span class="yr-spacer"></span>
-    <button type="button" class="yr-btn ghost small" disabled={!catalog || saving} onclick={setAll}>Semua</button>
-    <button type="button" class="yr-btn ghost small" disabled={!catalog || saving} onclick={setNone}>Tidak ada</button>
+    <button type="button" class="yr-btn ghost small" aria-label={`Semua filter RTK ${comboName}`} disabled={!catalog || saving} onclick={setAll}>Semua</button>
+    <button type="button" class="yr-btn ghost small" aria-label={`Tidak ada filter RTK ${comboName}`} disabled={!catalog || saving} onclick={setNone}>Tidak ada</button>
   </div>
 
+  {#if pipeline?.rtk && pipeline.rtk.enabled === false}
+    <p class="warn-text">RTK per combo ini sedang mati — menyimpan filter tidak menyalakannya.</p>
+  {/if}
   {#if pipeline?.rtk?.categories !== undefined}
     <p class="warn-text">Combo ini memakai allowlist kategori dari API; menyimpan picker akan menggantinya dengan daftar filter.</p>
   {/if}
@@ -150,11 +162,11 @@
   {/if}
 
   <div class="rtk-actions">
-    <button type="button" class="yr-btn primary small" disabled={saving || !catalog || !dirty} onclick={save}>
+    <button type="button" class="yr-btn primary small" aria-label={`Simpan filter RTK ${comboName}`} disabled={saving || !catalog || !dirty} onclick={save}>
       {saving ? "Menyimpan…" : "Simpan filter RTK"}
     </button>
     {#if dirty}
-      <button type="button" class="yr-btn ghost small" disabled={saving} onclick={() => (draft = null)}>Batalkan perubahan</button>
+      <button type="button" class="yr-btn ghost small" disabled={saving} onclick={cancelDraft}>Batalkan perubahan</button>
     {/if}
     {#if notice}<span class="yr-small" aria-live="polite">{notice}</span>{/if}
     {#if saveError}<span class="warn-text" role="alert">{saveError}</span>{/if}
@@ -177,5 +189,6 @@
   .rtk-id { font-size: 12px; opacity: .7; }
   .rtk-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   .rtk-actions button { min-height: 44px; }
-  .warn-text { color: var(--yr-warn, #b45309); font-size: 13px; margin: 0; }
+  .warn-text { color: #b45309; font-size: 13px; margin: 0; }
+  :global(.dark) .warn-text { color: #fbbf24; }
 </style>

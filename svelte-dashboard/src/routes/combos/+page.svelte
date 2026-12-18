@@ -89,6 +89,7 @@
   let selectedIds = $state([]);
   let busy = $state(false);
   let copiedName = $state("");
+  let openRtk = $state({});
 
   // Form buat/edit (panel inline).
   let formOpen = $state(false);
@@ -208,7 +209,8 @@
     await persistStrategies((updated) => {
       const entry = { ...(updated[comboName] || {}) };
       const pipeline = { ...(entry.pipeline || {}) };
-      const rtk = { ...(pipeline.rtk || {}), enabled: true };
+      const rtk = { ...(pipeline.rtk || {}) };
+      if (rtk.enabled === undefined) rtk.enabled = true; // pertahankan mati bila sengaja dimatikan
       delete rtk.categories;
       if (filters === undefined) delete rtk.filters;
       else rtk.filters = filters;
@@ -253,9 +255,7 @@
       run: async () => {
         await req(`/api/combos/${encodeURIComponent(combo.id)}`, { method: "DELETE" });
         if (strategies[combo.name]) {
-          const updated = { ...strategies };
-          delete updated[combo.name];
-          await persistStrategies(updated);
+          await persistStrategies((updated) => { delete updated[combo.name]; return updated; });
         }
         combos = combos.filter((c) => c.id !== combo.id);
         invalidateModelPickerData();
@@ -278,9 +278,10 @@
           targets.map((c) => req(`/api/combos/${encodeURIComponent(c.id)}`, { method: "DELETE" }))
         );
         const failed = results.filter((r) => r.status === "rejected").length;
-        const updated = { ...strategies };
-        for (const c of targets) delete updated[c.name];
-        await persistStrategies(updated);
+        await persistStrategies((updated) => {
+          for (const c of targets) delete updated[c.name];
+          return updated;
+        });
         const ids = new Set(targets.map((c) => c.id));
         combos = combos.filter((c) => !ids.has(c.id));
         invalidateModelPickerData();
@@ -418,9 +419,11 @@
       else await req("/api/combos", json("POST", payload));
       // Nama berubah: pindahkan entri strategi supaya tidak yatim.
       if (oldName && oldName !== payload.name && strategies[oldName]) {
-        const updated = { ...strategies, [payload.name]: strategies[oldName] };
-        delete updated[oldName];
-        await persistStrategies(updated);
+        await persistStrategies((updated) => {
+          if (updated[oldName]) updated[payload.name] = updated[oldName];
+          delete updated[oldName];
+          return updated;
+        });
       }
       formOpen = false;
       invalidateModelPickerData();
@@ -833,13 +836,15 @@
             />
           </div>
         {/if}
-        <details class="rtk-details">
-          <summary>Filter RTK per combo (55 filter)</summary>
+        <details class="rtk-details" ontoggle={(e) => (openRtk = { ...openRtk, [combo.id]: e.currentTarget.open })}>
+          <summary>Filter RTK per combo</summary>
+          {#if openRtk[combo.id]}
           <RtkFilterPicker
             comboName={combo.name}
             pipeline={strat.pipeline || null}
             onSave={(filters) => saveRtkFilters(combo.name, filters)}
           />
+          {/if}
         </details>
       </section>
     {/each}

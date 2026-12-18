@@ -231,10 +231,13 @@ export async function assertPublicUrlResolved(rawUrl, { strictDns = false } = {}
 
   let addresses;
   try {
-    addresses = await Promise.race([
-      dns.promises.lookup(host, { all: true, verbatim: true }),
-      new Promise((_, reject) => setTimeout(() => reject(new Error("dns timeout")), 3000)),
-    ]);
+    let timer;
+    try {
+      addresses = await Promise.race([
+        dns.promises.lookup(host, { all: true, verbatim: true }),
+        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("dns timeout")), 3000); timer.unref?.(); }),
+      ]);
+    } finally { clearTimeout(timer); }
   } catch {
     // Default fail-open: resolution failure isn't an SSRF signal by itself.
     // strictDns (redirect hop executor) fail-closed: DNS gagal saat cek
@@ -255,7 +258,7 @@ export async function assertPublicUrlResolved(rawUrl, { strictDns = false } = {}
 const CREDENTIAL_HEADERS = ["authorization", "cookie", "x-api-key", "api-key", "x-goog-api-key", "private-token", "x-key", "xi-api-key", "x-subscription-token"];
 // Cross-origin: cabut juga header generik berbau kredensial/identitas sesi
 // (x-custom-token, x-session-*, *-secret, *-key) — daftar tetap saja bocor.
-const CREDENTIAL_HEADER_RE = /(api[-_]?key|auth|token|secret|cookie|credential|session|password)/i;
+const CREDENTIAL_HEADER_RE = /(api[-_]?key|access[-_]?key|private[-_]?key|(^|[-_])key$|token|secret|cookie|credential|session|password|signature|bearer|(^|[-_])jwt($|[-_])|(^|[-_])auth($|[-_])|authorization)/i;
 function stripCredentialHeaders(headers) {
   for (const name of [...headers.keys()]) {
     if (CREDENTIAL_HEADERS.includes(name) || CREDENTIAL_HEADER_RE.test(name) || name === "key") headers.delete(name);
@@ -275,7 +278,7 @@ function assertNoDowngrade(currentUrl, nextUrl) {
 // (fetch's own default following behavior has no bound relevant here since we
 // never let it auto-follow).
 export async function fetchPublic(url, init = {}, { maxRedirects = 5 } = {}) {
-  await assertPublicUrlResolved(url);
+  await assertPublicUrlResolved(url, { strictDns: true });
   let currentUrl = url;
   let currentInit = { ...init, headers: new Headers(init.headers) };
   for (let hop = 0; ; hop++) {

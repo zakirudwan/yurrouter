@@ -185,6 +185,9 @@ export class BaseExecutor {
           if (hop >= 5) { const e = new Error("Blocked URL: too many redirects"); e.nonRetryable = true; throw e; }
           const nextUrl = new URL(location, currentUrl).toString();
           assertHttpUrl(nextUrl);
+          if (new URL(currentUrl).protocol === "https:" && new URL(nextUrl).protocol === "http:" && new URL(nextUrl).origin !== new URL(currentUrl).origin) {
+            const e = new Error("Blocked URL: https to http downgrade redirect"); e.nonRetryable = true; throw e;
+          }
           if (new URL(nextUrl).origin !== configuredOrigin) {
             leftConfigured = true;
             await assertPublicUrlResolved(nextUrl, { strictDns: true });
@@ -196,12 +199,15 @@ export class BaseExecutor {
             currentHeaders = { ...currentHeaders };
             for (const name of Object.keys(currentHeaders)) {
               const lower = name.toLowerCase();
-              if (REDIRECT_CREDENTIAL_HEADERS.includes(lower) || lower.endsWith("-api-key") || lower.includes("token") || lower.includes("secret") || lower.includes("auth") || lower.includes("session") || lower.includes("credential")) delete currentHeaders[name];
+              if (REDIRECT_CREDENTIAL_HEADERS.includes(lower) || /(api[-_]?key|access[-_]?key|private[-_]?key|(^|[-_])key$|token|secret|cookie|credential|session|password|signature|bearer|(^|[-_])jwt($|[-_])|(^|[-_])auth($|[-_])|authorization)/.test(lower)) delete currentHeaders[name];
             }
           }
           if (response.status === 303 || ((response.status === 301 || response.status === 302) && currentMethod === "POST")) {
             currentMethod = "GET";
             currentBody = undefined;
+            for (const name of Object.keys(currentHeaders)) {
+              if (["content-type", "content-length"].includes(name.toLowerCase())) delete currentHeaders[name];
+            }
           }
           currentUrl = nextUrl;
         }
