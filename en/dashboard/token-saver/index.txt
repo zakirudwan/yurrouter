@@ -1,0 +1,71 @@
+1:"$Sreact.fragment"
+2:I[39756,["/yurrouter/_next/static/chunks/ff1a16fafef87110.js","/yurrouter/_next/static/chunks/803a574de9eda7ae.js"],"default"]
+3:I[37457,["/yurrouter/_next/static/chunks/ff1a16fafef87110.js","/yurrouter/_next/static/chunks/803a574de9eda7ae.js"],"default"]
+5:I[97367,["/yurrouter/_next/static/chunks/ff1a16fafef87110.js","/yurrouter/_next/static/chunks/803a574de9eda7ae.js"],"OutletBoundary"]
+6:"$Sreact.suspense"
+8:I[97367,["/yurrouter/_next/static/chunks/ff1a16fafef87110.js","/yurrouter/_next/static/chunks/803a574de9eda7ae.js"],"ViewportBoundary"]
+a:I[97367,["/yurrouter/_next/static/chunks/ff1a16fafef87110.js","/yurrouter/_next/static/chunks/803a574de9eda7ae.js"],"MetadataBoundary"]
+c:I[68027,[],"default"]
+:HL["/yurrouter/_next/static/chunks/5d9dd8222d9c3382.css","style"]
+:HL["/yurrouter/_next/static/media/InterVariable_latin-s.p.c757f81b.woff2","font",{"crossOrigin":"","type":"font/woff2"}]
+0:{"P":null,"b":"c5E6rQKY1RE0pRkz0uVAA","c":["","en","dashboard","token-saver",""],"q":"","i":false,"f":[[["",{"children":[["lang","en","d"],{"children":[["slug","dashboard/token-saver","c"],{"children":["__PAGE__",{}]}]}]},"$undefined","$undefined",true],[["$","$1","c",{"children":[[["$","link","0",{"rel":"stylesheet","href":"/yurrouter/_next/static/chunks/5d9dd8222d9c3382.css","precedence":"next","crossOrigin":"$undefined","nonce":"$undefined"}]],["$","html",null,{"lang":"en","children":["$","body",null,{"className":"inter_cc237f94-module__Gb7Kia__variable bg-[#FDFAF6] text-[#5B6472]","children":["$","$L2",null,{"parallelRouterKey":"children","error":"$undefined","errorStyles":"$undefined","errorScripts":"$undefined","template":["$","$L3",null,{}],"templateStyles":"$undefined","templateScripts":"$undefined","notFound":[[["$","title",null,{"children":"404: This page could not be found."}],["$","div",null,{"style":{"fontFamily":"system-ui,\"Segoe UI\",Roboto,Helvetica,Arial,sans-serif,\"Apple Color Emoji\",\"Segoe UI Emoji\"","height":"100vh","textAlign":"center","display":"flex","flexDirection":"column","alignItems":"center","justifyContent":"center"},"children":["$","div",null,{"children":[["$","style",null,{"dangerouslySetInnerHTML":{"__html":"body{color:#000;background:#fff;margin:0}.next-error-h1{border-right:1px solid rgba(0,0,0,.3)}@media (prefers-color-scheme:dark){body{color:#fff;background:#000}.next-error-h1{border-right:1px solid rgba(255,255,255,.3)}}"}}],["$","h1",null,{"className":"next-error-h1","style":{"display":"inline-block","margin":"0 20px 0 0","padding":"0 23px 0 0","fontSize":24,"fontWeight":500,"verticalAlign":"top","lineHeight":"49px"},"children":404}],["$","div",null,{"style":{"display":"inline-block"},"children":["$","h2",null,{"style":{"fontSize":14,"fontWeight":400,"lineHeight":"49px","margin":0},"children":"This page could not be found."}]}]]}]}]],[]],"forbidden":"$undefined","unauthorized":"$undefined"}]}]}]]}],{"children":[["$","$1","c",{"children":[null,["$","$L2",null,{"parallelRouterKey":"children","error":"$undefined","errorStyles":"$undefined","errorScripts":"$undefined","template":["$","$L3",null,{}],"templateStyles":"$undefined","templateScripts":"$undefined","notFound":"$undefined","forbidden":"$undefined","unauthorized":"$undefined"}]]}],{"children":[["$","$1","c",{"children":[null,["$","$L2",null,{"parallelRouterKey":"children","error":"$undefined","errorStyles":"$undefined","errorScripts":"$undefined","template":["$","$L3",null,{}],"templateStyles":"$undefined","templateScripts":"$undefined","notFound":"$undefined","forbidden":"$undefined","unauthorized":"$undefined"}]]}],{"children":[["$","$1","c",{"children":["$L4",[["$","script","script-0",{"src":"/yurrouter/_next/static/chunks/ff1a16fafef87110.js","async":true,"nonce":"$undefined"}],["$","script","script-1",{"src":"/yurrouter/_next/static/chunks/0b4f9e17b7efec3c.js","async":true,"nonce":"$undefined"}],["$","script","script-2",{"src":"/yurrouter/_next/static/chunks/a7d7473cdaaf00ac.js","async":true,"nonce":"$undefined"}]],["$","$L5",null,{"children":["$","$6",null,{"name":"Next.MetadataOutlet","children":"$@7"}]}]]}],{},null,false,false]},null,false,false]},null,false,false]},null,false,false],["$","$1","h",{"children":[null,["$","$L8",null,{"children":"$L9"}],["$","div",null,{"hidden":true,"children":["$","$La",null,{"children":["$","$6",null,{"name":"Next.Metadata","children":"$Lb"}]}]}],["$","meta",null,{"name":"next-size-adjust","content":""}]]}],false]],"m":"$undefined","G":["$c",[]],"S":true}
+d:I[81956,["/yurrouter/_next/static/chunks/ff1a16fafef87110.js","/yurrouter/_next/static/chunks/0b4f9e17b7efec3c.js","/yurrouter/_next/static/chunks/a7d7473cdaaf00ac.js"],"default"]
+e:I[22982,["/yurrouter/_next/static/chunks/ff1a16fafef87110.js","/yurrouter/_next/static/chunks/0b4f9e17b7efec3c.js","/yurrouter/_next/static/chunks/a7d7473cdaaf00ac.js"],"default"]
+f:T882,# Token Saver
+
+## What it does
+
+Token saving. Its core, **RTK**, is **on by default** and only
+compresses **tool_result** content (git/grep/ls/tree/log output and
+similar) before it reaches the model. User messages, system
+prompts, and error tool results are left untouched by RTK. The
+**compression** savers (RTK, Headroom, GCF, context compression,
+PXPIPE) are **fail-open**: if compression fails or does not shrink
+the text, the original is sent as-is. Prompt-injection features
+(Caveman/Ponytail/custom prompt/REA allow) are not compression —
+when enabled they deliberately change the system prompt.
+
+**Headroom** is an **optional** external compression proxy — RTK
+works without it. Install/start Headroom only if you want that
+extra proxy compression.
+
+## Step by step
+
+1. Click **Token Saver**.
+2. RTK is already on by default; turn it off only when you need
+   tool output verbatim.
+3. (Optional) Install and start the Headroom proxy; adjust the
+   timeout if needed (default 3000 ms).
+4. Caveman/Ponytail/custom prompt only if you actually want an
+   extra style prompt injected.
+5. The PXPIPE section links to the PXPIPE menu for image-based
+   prompt compression.
+6. Watch tokens saved and the estimated rupiah savings.
+
+Per request, a client can bypass all token savers (RTK both
+engines, Headroom, GCF, context compression, Caveman, Ponytail,
+custom prompt, REA allow, PXPIPE) with the header
+`x-yurrouter-token-saver: off` (the legacy alias
+`X-9Router-Token-Saver` is also accepted). Persona, guardrails,
+cache, and the circuit breaker are not token savers and are not
+affected by this header.
+
+## Example
+
+A 500-line `git log` in a tool_result is compressed before the
+model sees it — far fewer input tokens.
+
+## Careful
+
+- Compression can drop detail; for verbatim work, turn it off
+  temporarily or use the bypass header above.
+- **REA allow** (default **off**): strips built-in security-policy
+  paragraphs from the system prompt and injects REA guidance into
+  every request, for every client. This loosens the model's safety
+  guardrails — enable it only if you understand and want that. The
+  bypass header above also turns it off for that request.
+4:["$","$Ld",null,{"headings":[{"level":2,"text":"What it does","id":"what-it-does"},{"level":2,"text":"Step by step","id":"step-by-step"},{"level":2,"text":"Example","id":"example"},{"level":2,"text":"Careful","id":"careful"}],"lang":"en","children":["$","$Le",null,{"content":"$f"}]}]
+9:[["$","meta","0",{"charSet":"utf-8"}],["$","meta","1",{"name":"viewport","content":"width=device-width, initial-scale=1"}]]
+10:I[27201,["/yurrouter/_next/static/chunks/ff1a16fafef87110.js","/yurrouter/_next/static/chunks/803a574de9eda7ae.js"],"IconMark"]
+7:null
+b:[["$","title","0",{"children":"YurRouter Documentation"}],["$","meta","1",{"name":"description","content":"YurRouter 1.10.0 — Smart AI model router - Maximize subscriptions, minimize costs"}],["$","link","2",{"rel":"icon","href":"/yurrouter/icon.svg?icon.c0f67f40.svg","sizes":"any","type":"image/svg+xml"}],["$","$L10","3",{}]]
