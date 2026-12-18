@@ -675,11 +675,6 @@ pub fn proxy_pools_response(
 
 // ===== Batch API routes Rust #3 (docs/rust-api-batch3-spec.md) =====
 
-/// Provider credentialForm "aws" di registry (providerConnection-
-/// Response.usesAwsCredentialForm); golden memverifikasi himpunan
-/// ini dari file registry hidup.
-const AWS_CREDENTIAL_FORM_PROVIDERS: &[&str] = &["bedrock", "bedrock-xai"];
-
 /// Urutan kunci JSON.stringify JS: kunci array-index kanonis
 /// ("0", "1", ..., <2^32-1) naik duluan, sisanya urutan sisip.
 /// Rekursif, seperti stringify.
@@ -763,6 +758,51 @@ fn json_depth(s: &str) -> usize {
     max
 }
 
+/// stripSecretsDeep JS (providerConnectionResponse.js): rekursif,
+/// field secret dibuang, URL proxy diredaksi userinfo, field
+/// non-secret berlabel token dipertahankan.
+pub(crate) fn strip_secrets_deep(v: &Value) -> Value {
+    const NON_SECRET: &[&str] = &["quotaTokenDaily","quotaTokenMonthly","monthlyTokenBudget","requireApiKey","maxTokens","max_tokens","tokenBudget","tokensUsed","copilotTokenExpiresAt","expiresAt","apiKeys","providerConnections","tokenSaver"];
+    const URL_FIELDS: &[&str] = &["connectionProxyUrl","proxyUrl","outboundProxyUrl","vercelRelayUrl","baseUrl","url","azureEndpoint","kimchiEndpoint","resourceUrl"];
+    const SECRET_NAMES: &[&str] = &["apiKey","accessToken","refreshToken","clientSecret","idToken","token","api_key","client_secret","sessionToken","copilotToken","opendesignControlKey","cloudideToken","cookie","password","authorization","connectionProxyUrl","proxyUrl","outboundProxyUrl","webhookSecret","botToken","oidcClientSecret"];
+    fn is_secret(k: &str) -> bool {
+        if SECRET_NAMES.contains(&k) { return true; }
+        let lower = k.to_ascii_lowercase();
+        ["token","secret","password","cookie","apikey","api-key","api_key","authorization","credential","privatekey","controlkey"]
+            .iter().any(|n| lower.contains(n))
+    }
+    fn redact_url(v: &str) -> String {
+        // userinfo di antara // dan @ terakhir sebelum path
+        if let Some(scheme_end) = v.find("://") {
+            let rest = &v[scheme_end + 3..];
+            let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+            if let Some(at) = rest[..authority_end].rfind('@') {
+                return format!("{}***@{}", &v[..scheme_end + 3], &rest[at + 1..]);
+            }
+        }
+        v.to_string()
+    }
+    match v {
+        Value::Array(items) => Value::Array(items.iter().map(strip_secrets_deep).collect()),
+        Value::Object(map) => {
+            let mut out = serde_json::Map::new();
+            for (k, val) in map {
+                if k == "_yurEnc" { continue; }
+                if URL_FIELDS.contains(&k.as_str()) {
+                    if let Value::String(u) = val {
+                        out.insert(k.clone(), Value::String(redact_url(u)));
+                        continue;
+                    }
+                }
+                if is_secret(k) && !NON_SECRET.contains(&k.as_str()) { continue; }
+                out.insert(k.clone(), strip_secrets_deep(val));
+            }
+            Value::Object(out)
+        }
+        other => other.clone(),
+    }
+}
+
 /// rowToConn + toProviderConnectionResponse; enrich nama
 /// kompatibel hanya bila `node_names` Some (route list
 /// GET /api/providers — GET by id batch #14 tanpa enrich,
@@ -822,28 +862,11 @@ fn provider_connection_response(
     } else {
         conn.get("name").cloned().unwrap_or(Value::Null)
     };
-    // toProviderConnectionResponse persis (termasuk sempitnya).
-    let mut safe = serde_json::Map::new();
-    for (k, v) in &conn {
-        if !["apiKey", "accessToken", "refreshToken", "idToken"].contains(&k.as_str()) {
-            safe.insert(k.clone(), v.clone());
-        }
-    }
-    let psd = conn.get("providerSpecificData").cloned();
-    if js_truthy(psd.as_ref()) {
-        let psd = psd.unwrap_or(Value::Null);
-        let opendesign = psd.get("opendesignControlKey").cloned();
-        let aws = provider
-            .as_str()
-            .is_some_and(|p| AWS_CREDENTIAL_FORM_PROVIDERS.contains(&p));
-        if aws || opendesign.is_some() {
-            let mut rest = serde_json::Map::new();
-            spread_into(&mut rest, &psd);
-            rest.remove("sessionToken");
-            rest.remove("opendesignControlKey");
-            safe.insert("providerSpecificData".into(), Value::Object(rest));
-        }
-    }
+    // toProviderConnectionResponse: strip rekursif (JS baru).
+    let mut safe = match strip_secrets_deep(&Value::Object(conn.clone())) {
+        Value::Object(map) => map,
+        _ => serde_json::Map::new(),
+    };
     safe.insert("name".into(), name);
     Some(js_ordered(&Value::Object(safe)))
 }
@@ -1504,8 +1527,9 @@ mod tests {
         let a = &r["connections"][1];
         assert!(a.get("apiKey").is_none());
         assert_eq!(a["encryptionState"], "plaintext");
-        // sessionToken non-aws tanpa opendesign: JS tidak strip.
-        assert_eq!(a["providerSpecificData"]["sessionToken"], "tok");
+        // sessionToken di-strip rekursif (JS baru), proxyPoolId tetap.
+        assert!(a["providerSpecificData"].get("sessionToken").is_none());
+        assert_eq!(a["providerSpecificData"]["proxyPoolId"], "p1");
         // js_ordered: kunci integer duluan.
         let ordered = js_ordered(&json!({"b": 1, "2": 2, "10": 3, "a": 4}));
         assert_eq!(ordered.to_string(), "{\"2\":2,\"10\":3,\"b\":1,\"a\":4}");
@@ -1683,8 +1707,7 @@ mod tests {
             assert!(key_by_id_response(&row).is_none(), "{bad}");
         }
         // Provider by id: kompatibel name null TIDAK di-enrich,
-        // strip top-level, sessionToken openai tetap (JS sempit),
-        // bedrock strip.
+        // strip rekursif semua provider.
         let src = yur_db::conn_crypto::MasterSecretSource {
             env_secret: None,
             data_dir: None,
@@ -1698,10 +1721,10 @@ mod tests {
         assert_eq!(r["connection"]["name"], Value::Null);
         assert_eq!(r["connection"]["priority"], "5");
         assert!(r["connection"].get("apiKey").is_none());
-        assert_eq!(
-            r["connection"]["providerSpecificData"]["sessionToken"],
-            "tok-psd"
-        );
+        assert!(r["connection"]["providerSpecificData"]
+            .get("sessionToken")
+            .is_none());
+        assert_eq!(r["connection"]["providerSpecificData"]["nodeName"], "Node PSD");
         assert!(!r.to_string().contains("sk-rahasia"));
         let mut aws = prow.clone();
         aws["provider"] = json!("bedrock");

@@ -149,6 +149,23 @@ function refDecrypt(data, connectionId, masterSecret = MASTER_SECRET) {
   }
 }
 const AWS_FORM = ["bedrock", "bedrock-xai"];
+const NON_SECRET_FIELDS = new Set(["quotaTokenDaily","quotaTokenMonthly","monthlyTokenBudget","requireApiKey","maxTokens","max_tokens","tokenBudget","tokensUsed","copilotTokenExpiresAt","expiresAt","apiKeys","providerConnections","tokenSaver"]);
+const URL_FIELDS = new Set(["connectionProxyUrl","proxyUrl","outboundProxyUrl","vercelRelayUrl","baseUrl","url","azureEndpoint","kimchiEndpoint","resourceUrl"]);
+function stripSecretsDeepRef(node) {
+  if (Array.isArray(node)) return node.map(stripSecretsDeepRef);
+  if (!node || typeof node !== "object") return node;
+  const out = {};
+  for (const [k, v] of Object.entries(node)) {
+    if (k === "_yurEnc") continue;
+    if (URL_FIELDS.has(k) && typeof v === "string") {
+      try { const u = new URL(v); if (u.username || u.password) { u.username = "***"; u.password = ""; out[k] = u.toString(); continue; } } catch {}
+      out[k] = v; continue;
+    }
+    if (isSecretField(k) && !NON_SECRET_FIELDS.has(k)) continue;
+    out[k] = stripSecretsDeepRef(v);
+  }
+  return out;
+}
 function refProviders(masterSecret = MASTER_SECRET) {
   const parseJson = (str, fb) => {
     if (str == null) return fb;
@@ -173,13 +190,7 @@ function refProviders(masterSecret = MASTER_SECRET) {
   const isCompat = (p) => typeof p === "string" &&
     (p.startsWith("openai-compatible-") || p.startsWith("anthropic-compatible-"));
   return { connections: conns.map((c) => {
-    const { apiKey, accessToken, refreshToken, idToken, ...safe } = c;
-    let out = safe;
-    if (c.providerSpecificData) {
-      const { sessionToken, opendesignControlKey, ...psd } = c.providerSpecificData;
-      if (AWS_FORM.includes(c.provider) || opendesignControlKey !== undefined)
-        out = { ...safe, providerSpecificData: psd };
-    }
+    const out = stripSecretsDeepRef(c);
     const name = isCompat(c.provider)
       ? (c.name || nodeNameMap[c.provider] || c.providerSpecificData?.nodeName || c.provider)
       : c.name;
@@ -4168,14 +4179,7 @@ function refConnPutResponse(id, active) {
   if (state === "error") conn.encryptionError = error || "Gagal dekripsi";
   if (extra.providerSpecificData !== undefined)
     conn.providerSpecificData = { ...extra.providerSpecificData };
-  const { apiKey, accessToken, refreshToken, idToken, ...safe } = conn;
-  if (conn.providerSpecificData) {
-    const { sessionToken, opendesignControlKey, ...psd } =
-      conn.providerSpecificData;
-    if (AWS_FORM.includes(conn.provider) || opendesignControlKey !== undefined)
-      return { connection: { ...safe, providerSpecificData: psd } };
-  }
-  return { connection: safe };
+  return { connection: stripSecretsDeepRef(conn) };
 }
 const insConn12 = db.prepare(
   "INSERT INTO providerConnections VALUES (?,?,?,?,?,?,?,?,?,?)");
@@ -5226,7 +5230,7 @@ check("get-by-id konstanta source JS (envelope/error/tanpa enrich)",
    poolByIdRouteSrc.includes("maskPool(proxyPool)"),
    poolByIdRouteSrc.includes('{ error: "Proxy pool not found" }'),
    poolByIdRouteSrc.includes("boundConnectionCount"),
-   provRespSrc.includes("opendesignControlKey === undefined")],
+   provRespSrc.includes("stripSecretsDeep")],
   Array(10).fill(true));
 function refProviderById(id, masterSecret = MASTER_SECRET) {
   const row = connRowById(id);
@@ -5244,13 +5248,7 @@ function refProviderById(id, masterSecret = MASTER_SECRET) {
     createdAt: row.createdAt, updatedAt: row.updatedAt,
     encryptionState: state };
   if (state === "error") conn.encryptionError = error || "Gagal dekripsi";
-  const { apiKey, accessToken, refreshToken, idToken, ...safe } = conn;
-  if (!conn.providerSpecificData) return safe;
-  const { sessionToken, opendesignControlKey, ...psd } =
-    conn.providerSpecificData;
-  if (!AWS_FORM.includes(conn.provider) && opendesignControlKey === undefined)
-    return safe;
-  return { ...safe, providerSpecificData: psd };
+  return stripSecretsDeepRef(conn);
 }
 function refPoolById(id) {
   const row = poolRowById(id);
@@ -6387,14 +6385,7 @@ function refConnPatchResponse17(id, patch) {
   if (state === "error") conn.encryptionError = error || "Gagal dekripsi";
   if (extra.providerSpecificData !== undefined)
     conn.providerSpecificData = { ...extra.providerSpecificData };
-  const { apiKey, accessToken, refreshToken, idToken, ...safe } = conn;
-  if (conn.providerSpecificData) {
-    const { sessionToken, opendesignControlKey, ...psd } =
-      conn.providerSpecificData;
-    if (AWS_FORM.includes(conn.provider) || opendesignControlKey !== undefined)
-      return { connection: { ...safe, providerSpecificData: psd } };
-  }
-  return { connection: safe };
+  return { connection: stripSecretsDeepRef(conn) };
 }
 const PN_SECRET = "sk-pn-rahasia-17";
 for (let i = 1; i <= 4; i++) {

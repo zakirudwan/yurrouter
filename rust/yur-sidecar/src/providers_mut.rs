@@ -629,16 +629,10 @@ fn canonical_put_response(
     if COLUMN_KEYS.iter().any(|k| extra_obj.contains_key(*k)) {
         return None;
     }
-    // PSD absen atau objek polos tanpa kunci yang
-    // di-strip bersyarat JS (sessionToken bocor di
-    // respons JS non-aws: tidak ditiru, fallback).
+    // PSD non-objek: bentuk respons JS strip rekursif tetap
+    // deterministik, tapi subset ini hanya objek polos.
     match extra_obj.get("providerSpecificData") {
-        None => {}
-        Some(Value::Object(psd)) => {
-            if psd.contains_key("sessionToken") || psd.contains_key("opendesignControlKey") {
-                return None;
-            }
-        }
+        None | Some(Value::Object(_)) => {}
         Some(_) => return None,
     }
     let secrets = scan_secrets(&extra, true)?;
@@ -664,12 +658,10 @@ fn canonical_put_response(
     conn.insert("createdAt".into(), text_or_null(row.get("createdAt"))?);
     conn.insert("updatedAt".into(), json!(now));
     conn.insert("encryptionState".into(), json!(state.as_str()));
-    let mut safe = Map::new();
-    for (k, v) in &conn {
-        if !STRIP_FIELDS.contains(&k.as_str()) {
-            safe.insert(k.clone(), v.clone());
-        }
-    }
+    let safe = match crate::api::strip_secrets_deep(&Value::Object(conn)) {
+        Value::Object(map) => map,
+        _ => Map::new(),
+    };
     let mut body = Map::new();
     body.insert(
         "connection".into(),
@@ -1304,10 +1296,9 @@ mod tests {
             ),
             // clientSecret level atas tidak di-strip respons JS.
             format!("{{\"clientSecret\":\"s3cr3t\",\"_yurEnc\":{envelope}}}"),
-            // PSD null/string/sessionToken.
+            // PSD null/string (sessionToken kini di-strip rekursif).
             "{\"providerSpecificData\":null}".to_string(),
             "{\"providerSpecificData\":\"x\"}".to_string(),
-            "{\"providerSpecificData\":{\"sessionToken\":null}}".to_string(),
             // Data bukan JSON kanonis (spasi, angka 1e2,
             // kunci kolom di extra, __proto__).
             "{ \"testStatus\": \"active\" }".to_string(),
