@@ -908,6 +908,85 @@ impl YurDb {
         Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
+    /// Satu halaman requestDetails untuk GET
+    /// /api/usage/request-details (batch API #21): SQL
+    /// identik getRequestDetails JS — COUNT(*) lalu
+    /// SELECT data saja (kolom lain hanya filter, tidak
+    /// pernah keluar), kondisi urutan repo (provider,
+    /// model, connectionId, status, timestamp >=,
+    /// timestamp <=), ORDER BY timestamp DESC LIMIT ?
+    /// OFFSET ?. Param tanggal sudah ISO kanonis dari
+    /// pemanggil. None = fallback Node: `data` non-TEXT
+    /// (parseJson JS mengembalikan nilai mentah driver)
+    /// atau COUNT bukan integer aman. Err (tabel/kolom
+    /// hilang) juga fallback di pemanggil (500 JS milik
+    /// Node).
+    #[allow(clippy::too_many_arguments)]
+    pub fn request_details_page(
+        &self,
+        provider: Option<&str>,
+        model: Option<&str>,
+        connection_id: Option<&str>,
+        status: Option<&str>,
+        start_iso: Option<&str>,
+        end_iso: Option<&str>,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Option<(i64, Vec<String>)>> {
+        let mut conds: Vec<&str> = Vec::new();
+        let mut params: Vec<&str> = Vec::new();
+        for (cond, value) in [
+            ("provider = ?", provider),
+            ("model = ?", model),
+            ("connectionId = ?", connection_id),
+            ("status = ?", status),
+            ("timestamp >= ?", start_iso),
+            ("timestamp <= ?", end_iso),
+        ] {
+            if let Some(v) = value {
+                conds.push(cond);
+                params.push(v);
+            }
+        }
+        let where_clause = if conds.is_empty() {
+            String::new()
+        } else {
+            format!("WHERE {}", conds.join(" AND "))
+        };
+        let count_sql = format!("SELECT COUNT(*) as c FROM requestDetails {where_clause}");
+        let total: rusqlite::types::Value = self.conn.query_row(
+            &count_sql,
+            rusqlite::params_from_iter(params.iter()),
+            |row| row.get(0),
+        )?;
+        let total = match total {
+            rusqlite::types::Value::Integer(n) if (0..=9_007_199_254_740_991).contains(&n) => n,
+            _ => return Ok(None),
+        };
+        let page_sql = format!(
+            "SELECT data FROM requestDetails {where_clause} \
+             ORDER BY timestamp DESC LIMIT ? OFFSET ?"
+        );
+        let mut stmt = self.conn.prepare(&page_sql)?;
+        let mut bound: Vec<rusqlite::types::Value> = params
+            .iter()
+            .map(|p| rusqlite::types::Value::Text((*p).to_string()))
+            .collect();
+        bound.push(rusqlite::types::Value::Integer(limit));
+        bound.push(rusqlite::types::Value::Integer(offset));
+        let rows = stmt.query_map(rusqlite::params_from_iter(bound.iter()), |row| {
+            row.get::<_, rusqlite::types::Value>(0)
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            match row? {
+                rusqlite::types::Value::Text(data) => out.push(data),
+                _ => return Ok(None),
+            }
+        }
+        Ok(Some((total, out)))
+    }
+
     /// Baris usageHistory untuk GET /api/usage/chart
     /// period today/24h (batch API #19): SQL identik
     /// getChartData JS (tanpa ORDER BY, urutan akumulasi

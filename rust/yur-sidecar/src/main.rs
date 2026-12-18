@@ -23,6 +23,7 @@ mod nodes_pools_mut;
 mod pricing;
 mod pricing_mut;
 mod providers_mut;
+mod request_details;
 mod settings_mut;
 mod templates_mut;
 mod usage;
@@ -199,6 +200,10 @@ async fn main() {
         // Batch API #19: usage chart read-only aman
         // (getChartData murni DB, period divalidasi).
         .route("/api/usage/chart", any(api_route))
+        // Batch API #21: usage request-details read-only
+        // aman (baca DB + redaksi payload persis route
+        // JS); export tetap Node.
+        .route("/api/usage/request-details", any(api_route))
         // Batch API #9: models custom/availability
         // read-only aman (GET saja; mutasi tetap Node).
         .route("/api/models/custom", any(api_route))
@@ -311,6 +316,7 @@ const API_BATCH_PATHS: &[&str] = &[
     "/api/usage/request-logs",
     "/api/usage/providers",
     "/api/usage/chart",
+    "/api/usage/request-details",
     "/api/models/custom",
     "/api/models/availability",
     "/api/models/test",
@@ -352,6 +358,8 @@ fn is_api_batch_path(decoded: &str) -> bool {
         // Subpath models/test: Next yang memutuskan
         // 404/handler, bukan sidecar.
         || lower.starts_with("/api/models/test/")
+        // Subpath usage/request-details: sama.
+        || lower.starts_with("/api/usage/request-details/")
 }
 
 /// /api/keys/<satu segmen> (PUT/DELETE batch #11 +
@@ -751,6 +759,7 @@ const API_BATCH2_PATHS: &[&str] = &[
     "/api/usage/request-logs",
     "/api/usage/providers",
     "/api/usage/chart",
+    "/api/usage/request-details",
     "/api/models/custom",
     "/api/models/availability",
     "/api/models/test",
@@ -1143,6 +1152,60 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
                 match outcome {
                     Some(v) => Batch2::Allow(v, false),
                     None => Batch2::Fallback,
+                }
+            }
+            "/api/usage/request-details" => {
+                // Batch #21 read-only: guard -> validasi
+                // page/pageSize 400 (sebelum DB, persis
+                // route JS) -> filter/tanggal kanonis ->
+                // COUNT + SELECT data SQL identik repo ->
+                // redaksi payload. Nol notify.
+                let raw = request_details::RawQuery {
+                    page: query_param(query.as_deref(), "page"),
+                    page_size: query_param(query.as_deref(), "pageSize"),
+                    provider: query_param(query.as_deref(), "provider"),
+                    model: query_param(query.as_deref(), "model"),
+                    connection_id: query_param(query.as_deref(), "connectionId"),
+                    status: query_param(query.as_deref(), "status"),
+                    start_date: query_param(query.as_deref(), "startDate"),
+                    end_date: query_param(query.as_deref(), "endDate"),
+                };
+                let filter = match request_details::parse_query(&raw) {
+                    request_details::QueryOutcome::Filter(f) => f,
+                    request_details::QueryOutcome::PageError => {
+                        return Batch2::Deny(StatusCode::BAD_REQUEST, "Page must be >= 1");
+                    }
+                    request_details::QueryOutcome::PageSizeError => {
+                        return Batch2::Deny(
+                            StatusCode::BAD_REQUEST,
+                            "PageSize must be between 1 and 100",
+                        );
+                    }
+                    request_details::QueryOutcome::Fallback => return Batch2::Fallback,
+                };
+                let offset = (filter.page - 1) * filter.page_size;
+                match db.request_details_page(
+                    filter.provider.as_deref(),
+                    filter.model.as_deref(),
+                    filter.connection_id.as_deref(),
+                    filter.status.as_deref(),
+                    filter.start_iso.as_deref(),
+                    filter.end_iso.as_deref(),
+                    filter.page_size,
+                    offset,
+                ) {
+                    Ok(Some((total, rows))) => {
+                        match request_details::details_response(
+                            &rows,
+                            total,
+                            filter.page,
+                            filter.page_size,
+                        ) {
+                            Some(v) => Batch2::Allow(v, false),
+                            None => Batch2::Fallback,
+                        }
+                    }
+                    _ => Batch2::Fallback,
                 }
             }
             "/api/models/custom" => {
@@ -3675,13 +3738,14 @@ async fn api_route(
     {
         return proxy(State(state), ConnectInfo(peer), req).await;
     }
-    // Batch #15/#16/#19/#20 GET: header ganda/non-UTF8
+    // Batch #15/#16/#19/#20/#21 GET: header ganda/non-UTF8
     // fallback SEBELUM mode publik (Node menggabung
     // header ganda, x-yur-public ganda bukan "1" di
     // guard JS).
     if path == "/api/key-templates"
         || path == "/api/pricing"
         || path == "/api/usage/chart"
+        || path == "/api/usage/request-details"
         || path == "/api/models/test"
     {
         let headers = req.headers();
@@ -3830,6 +3894,14 @@ mod tests {
         assert!(is_proxy_path("/api/models/test/extra"));
         assert!(!is_proxy_path(r"/api/models/test/..\settings"));
         assert!(!is_proxy_path("/api/models/catalog-sync"));
+        // Batch #21: /api/usage/request-details + subpath
+        // fallback Node; export BUKAN path batch.
+        assert!(is_proxy_path("/api/usage/request-details"));
+        assert!(is_proxy_path("/API/USAGE/REQUEST-DETAILS"));
+        assert!(is_proxy_path("/api/usage/request-details/"));
+        assert!(is_proxy_path("/api/usage/request-details/extra"));
+        assert!(!is_proxy_path(r"/api/usage/request-details/..\settings"));
+        assert!(!is_proxy_path("/api/usage/export"));
         // Batch #13: /api/provider-nodes/:id + proxy-pools/:id sama.
         assert!(is_proxy_path("/api/provider-nodes/abc"));
         assert!(is_proxy_path("/API/PROVIDER-NODES/abc"));

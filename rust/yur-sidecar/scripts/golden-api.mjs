@@ -1,4 +1,4 @@
-// Golden differential batch API #1+#2+#3+#4+#5 + mutasi combos/settings/node-pool/keys/providers/models-alias-disabled/usage-readonly/models-custom-availability/pricing-summary/keys-put-delete/providers-put-delete/nodes-pools-put-delete/get-by-id/key-templates/pricing/providers-priority-name/keys-access-group-template-rules/usage-chart/models-test-get: sidecar Rust hidup
+// Golden differential batch API #1+#2+#3+#4+#5 + mutasi combos/settings/node-pool/keys/providers/models-alias-disabled/usage-readonly/models-custom-availability/pricing-summary/keys-put-delete/providers-put-delete/nodes-pools-put-delete/get-by-id/key-templates/pricing/providers-priority-name/keys-access-group-template-rules/usage-chart/models-test-get/usage-request-details: sidecar Rust hidup
 // lawan referensi JS route (health/version/require-login/auth-status +
 // settings/combos/provider-nodes/proxy-pools berauth + guard +
 // providers dekripsi connCrypto + katalog registry catalog=1 +
@@ -7717,6 +7717,340 @@ try {
     (await rawReq(testWrite.port, "/api/models/test",
       { "x-9r-cli-token": CLI_TOKEN })).json?.fallback, true);
 } finally { testWrite.child.kill(); }
+
+// ===== Batch API #21: usage request-details read-only =====
+// GET /api/usage/request-details (baca DB + redaksi
+// payload). Export tetap Node. Konstanta diekstrak
+// source JS hidup; referensi mereplikasi route +
+// getRequestDetails dengan parseInt/Date/spread/
+// redaksi JS hidup + node:sqlite SQL identik.
+const rdRouteSrc = fs.readFileSync(
+  path.join(repoRoot, "src/app/api/usage/request-details/route.js"), "utf8");
+const rdRepoSrc = fs.readFileSync(
+  path.join(repoRoot, "src/lib/db/repos/requestDetailsRepo.js"), "utf8");
+const rdExportSrc = fs.readFileSync(
+  path.join(repoRoot, "src/lib/yur/logExport.js"), "utf8");
+check("request-details konstanta source JS (route/repo/redaksi)",
+  [rdRouteSrc.includes('parseInt(searchParams.get("page"))'),
+   rdRouteSrc.includes('parseInt(searchParams.get("pageSize"))'),
+   rdRouteSrc.includes('"Page must be >= 1"'),
+   rdRouteSrc.includes('"PageSize must be between 1 and 100"'),
+   rdRouteSrc.includes('["request", "providerRequest", "providerResponse", "response"]'),
+   rdRouteSrc.includes("redacted[key] = { redacted: true }"),
+   rdRepoSrc.includes("SELECT COUNT(*) as c FROM requestDetails"),
+   rdRepoSrc.includes("SELECT data FROM requestDetails"),
+   rdRepoSrc.includes("ORDER BY timestamp DESC LIMIT ? OFFSET ?"),
+   rdRepoSrc.includes("parseJson(r.data, {})"),
+   rdRepoSrc.includes("new Date(filter.startDate).toISOString()"),
+   rdExportSrc.includes('REDACTED_PAYLOAD_KEYS = ["request", "providerRequest", "providerResponse", "response"]')],
+  [true, true, true, true, true, true, true, true, true, true, true, true]);
+// kv di-drop batch #20 + requestDetails di-drop batch
+// #8: buat ulang persis skema + sesi golden.
+db.exec(`
+CREATE TABLE kv (scope TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL,
+  PRIMARY KEY (scope, key));
+INSERT INTO kv VALUES ('yur', 'sessionVersion', '3');
+INSERT INTO kv VALUES ('yur', 'revokedSessions', '{"jti-revoked": 9999999999}');
+CREATE TABLE requestDetails (id TEXT PRIMARY KEY, timestamp TEXT NOT NULL,
+  provider TEXT, model TEXT, connectionId TEXT, status TEXT,
+  data TEXT NOT NULL);
+CREATE INDEX idx_rd_ts ON requestDetails(timestamp DESC);
+CREATE INDEX idx_rd_provider ON requestDetails(provider);
+CREATE INDEX idx_rd_model ON requestDetails(model);
+CREATE INDEX idx_rd_conn ON requestDetails(connectionId);`);
+function refDetails(q = {}) {
+  const pageRaw = parseInt(q.page);
+  const page = Number.isNaN(pageRaw) ? 1 : pageRaw;
+  const pageSizeRaw = parseInt(q.pageSize);
+  const pageSize = Number.isNaN(pageSizeRaw) ? 20 : pageSizeRaw;
+  const conds = [], params = [];
+  if (q.provider) { conds.push("provider = ?"); params.push(q.provider); }
+  if (q.model) { conds.push("model = ?"); params.push(q.model); }
+  if (q.connectionId) { conds.push("connectionId = ?"); params.push(q.connectionId); }
+  if (q.status) { conds.push("status = ?"); params.push(q.status); }
+  if (q.startDate) { conds.push("timestamp >= ?"); params.push(new Date(q.startDate).toISOString()); }
+  if (q.endDate) { conds.push("timestamp <= ?"); params.push(new Date(q.endDate).toISOString()); }
+  const where = conds.length ? `WHERE ${conds.join(" AND ")}` : "";
+  const totalItems = db.prepare(
+    `SELECT COUNT(*) as c FROM requestDetails ${where}`).get(...params).c;
+  const totalPages = Math.ceil(totalItems / pageSize);
+  const rows = db.prepare(
+    `SELECT data FROM requestDetails ${where} ORDER BY timestamp DESC LIMIT ? OFFSET ?`)
+    .all(...params, pageSize, (page - 1) * pageSize);
+  const parseJson = (str, fb = null) => {
+    if (str == null) return fb;
+    if (typeof str !== "string") return str;
+    try { return JSON.parse(str); } catch { return fb; }
+  };
+  const details = rows.map((r) => parseJson(r.data, {})).map((d) => {
+    const redacted = { ...d };
+    for (const key of ["request", "providerRequest", "providerResponse", "response"]) {
+      if (redacted[key] !== undefined) redacted[key] = { redacted: true };
+    }
+    return redacted;
+  });
+  return { details, pagination: { page, pageSize, totalItems, totalPages,
+    hasNext: page < totalPages, hasPrev: page > 1 } };
+}
+setSettings({ password: "$2a$hash" });
+const rdMain = await startSidecar({
+  YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+});
+try {
+  const hitsR = fallbackHits;
+  const notifyR = notifyTotals();
+  const emptyR = await rawReq(rdMain.port, "/api/usage/request-details", auth);
+  check("request-details kosong status+vary+pagination",
+    [emptyR.status, emptyR.headers.vary, emptyR.json],
+    [200, "Origin", refDetails()]);
+  const insRd = db.prepare(`INSERT INTO requestDetails
+    (id, timestamp, provider, model, connectionId, status, data)
+    VALUES (?, ?, ?, ?, ?, ?, ?)`);
+  const recRd = (id, ts, provider, model, conn, status, extra = {}) =>
+    JSON.stringify({ id, timestamp: ts, provider, model, connectionId: conn,
+      status, latency: { total: 120 }, tokens: { prompt_tokens: 10, completion_tokens: 5 },
+      request: { messages: [{ role: "user", content: "RAHASIA-PROMPT" }] },
+      providerRequest: { headers: { authorization: "RAHASIA-KEY" } },
+      providerResponse: { choices: ["RAHASIA-RESP"] },
+      response: { content: "RAHASIA-OUT" }, ...extra });
+  insRd.run("rd1", "2026-12-17T01:00:00.000Z", "ag", "model-a", "c1", "success",
+    recRd("rd1", "2026-12-17T01:00:00.000Z", "ag", "model-a", "c1", "success"));
+  insRd.run("rd2", "2026-12-17T03:00:00.000Z", "openai", "model spasi", "c2", "error",
+    recRd("rd2", "2026-12-17T03:00:00.000Z", "openai", "model spasi", "c2", "error",
+      { response: null }));
+  insRd.run("rd3", "2026-12-17T03:00:00.000Z", "ag", "model-b", "c1", "success",
+    recRd("rd3", "2026-12-17T03:00:00.000Z", "ag", "model-b", "c1", "success"));
+  insRd.run("rd4", "2026-12-18T00:30:00.000Z", "ag", "model-a", "c3", "success",
+    JSON.stringify({ id: "rd4", timestamp: "2026-12-18T00:30:00.000Z",
+      provider: "ag", model: "model-a", status: "success" }));
+  insRd.run("rd5", "2026-12-16T23:00:00.000Z", null, null, null, null,
+    recRd("rd5", "2026-12-16T23:00:00.000Z", null, null, null, null));
+  const allR = await rawReq(rdMain.port, "/api/usage/request-details", auth);
+  check("request-details semua persis referensi + payload tidak bocor",
+    [allR.json, JSON.stringify(allR.json).includes("RAHASIA")],
+    [refDetails(), false]);
+  check("request-details pagination page2/page3 persis referensi",
+    [(await rawReq(rdMain.port,
+       "/api/usage/request-details?page=2&pageSize=2", auth)).json,
+     (await rawReq(rdMain.port,
+       "/api/usage/request-details?page=3&pageSize=2", auth)).json,
+     (await rawReq(rdMain.port,
+       "/api/usage/request-details?page=9&pageSize=2", auth)).json],
+    [refDetails({ page: "2", pageSize: "2" }),
+     refDetails({ page: "3", pageSize: "2" }),
+     refDetails({ page: "9", pageSize: "2" })]);
+  check("request-details parseInt longgar persis JS",
+    [(await rawReq(rdMain.port,
+       "/api/usage/request-details?page=2.9&pageSize=0x2", auth)).json,
+     (await rawReq(rdMain.port,
+       "/api/usage/request-details?page=%20%2B1px&pageSize=1e3", auth)).json,
+     (await rawReq(rdMain.port,
+       "/api/usage/request-details?page=abc&pageSize=", auth)).json],
+    [refDetails({ page: "2.9", pageSize: "0x2" }),
+     refDetails({ page: " +1px", pageSize: "1e3" }),
+     refDetails({ page: "abc", pageSize: "" })]);
+  check("request-details filter provider/model/connection/status",
+    [(await rawReq(rdMain.port,
+       "/api/usage/request-details?provider=ag", auth)).json,
+     (await rawReq(rdMain.port,
+       "/api/usage/request-details?model=model-a&status=success", auth)).json,
+     (await rawReq(rdMain.port,
+       "/api/usage/request-details?connectionId=c1", auth)).json,
+     (await rawReq(rdMain.port,
+       "/api/usage/request-details?provider=tidak-ada", auth)).json],
+    [refDetails({ provider: "ag" }),
+     refDetails({ model: "model-a", status: "success" }),
+     refDetails({ connectionId: "c1" }),
+     refDetails({ provider: "tidak-ada" })]);
+  check("request-details filter kosong/duplikat/encoded/plus",
+    [(await rawReq(rdMain.port,
+       "/api/usage/request-details?provider=&x=1", auth)).json,
+     (await rawReq(rdMain.port,
+       "/api/usage/request-details?provider=ag&provider=openai", auth)).json,
+     (await rawReq(rdMain.port,
+       "/api/usage/request-details?provider=%61g", auth)).json,
+     (await rawReq(rdMain.port,
+       "/api/usage/request-details?model=model+spasi", auth)).json],
+    [refDetails(), refDetails({ provider: "ag" }),
+     refDetails({ provider: "ag" }),
+     refDetails({ model: "model spasi" })]);
+  check("request-details tanggal kanonis + batas inklusif",
+    [(await rawReq(rdMain.port,
+       "/api/usage/request-details?startDate=2026-12-17", auth)).json,
+     (await rawReq(rdMain.port,
+       "/api/usage/request-details?endDate=2026-12-17T03:00:00.000Z", auth)).json,
+     (await rawReq(rdMain.port,
+       "/api/usage/request-details?startDate=2026-12-17T10:00%2B07:00", auth)).json,
+     (await rawReq(rdMain.port,
+       "/api/usage/request-details?startDate=2026-12-17T03:00:00.5Z&endDate=2026-12-18", auth)).json],
+    [refDetails({ startDate: "2026-12-17" }),
+     refDetails({ endDate: "2026-12-17T03:00:00.000Z" }),
+     refDetails({ startDate: "2026-12-17T10:00+07:00" }),
+     refDetails({ startDate: "2026-12-17T03:00:00.5Z", endDate: "2026-12-18" })]);
+  check("request-details CLI token + anon 401 guard duluan (page invalid)",
+    [(await rawReq(rdMain.port, "/api/usage/request-details?provider=ag",
+       { "x-9r-cli-token": CLI_TOKEN })).json,
+     (await rawReq(rdMain.port, "/api/usage/request-details?page=0", {})).status],
+    [refDetails({ provider: "ag" }), 401]);
+  check("request-details 400 page/pageSize urutan JS",
+    [(await rawReq(rdMain.port, "/api/usage/request-details?page=0", auth)).json,
+     (await rawReq(rdMain.port, "/api/usage/request-details?page=-1&pageSize=101", auth)).status,
+     (await rawReq(rdMain.port, "/api/usage/request-details?pageSize=0", auth)).json,
+     (await rawReq(rdMain.port, "/api/usage/request-details?pageSize=0x65", auth)).status],
+    [{ error: "Page must be >= 1" }, 400,
+     { error: "PageSize must be between 1 and 100" }, 400]);
+  check("request-details jalur Rust tanpa fallback + nol notify",
+    [fallbackHits, notifyTotals()], [hitsR, notifyR]);
+  // Data aneh yang dicerminkan persis spread/parseJson JS.
+  const weirdOk = [
+    ["rdw1", "bukan-json"], ["rdw2", '["x","y"]'], ["rdw3", '"ab"'],
+    ["rdw4", "42"], ["rdw5", "null"],
+    ["rdw6", '{"b":1,"2":2,"b":5,"__proto__":{"x":1},"request":"isi"}'],
+  ];
+  weirdOk.forEach(([id, data], i) => insRd.run(id,
+    `2026-12-19T0${i}:00:00.000Z`, "ag", "model-a", "c1", "success", data));
+  check("request-details data aneh cermin spread/parseJson persis referensi",
+    (await rawReq(rdMain.port,
+      "/api/usage/request-details?pageSize=100", auth)).json,
+    refDetails({ pageSize: "100" }));
+  db.exec("DELETE FROM requestDetails WHERE id LIKE 'rdw%'");
+  // Tanggal di luar subset kanonis = fallback Node.
+  for (const [label, q] of [
+    ["longgar", "startDate=12/17/2026"],
+    ["tanpa-zona", "startDate=2026-12-17T10:00"],
+    ["rollover", "startDate=2026-02-30"],
+    ["invalid", "startDate=bukan-tanggal"],
+  ]) {
+    check(`request-details fallback tanggal ${label}`,
+      (await rawReq(rdMain.port,
+        `/api/usage/request-details?${q}`, auth)).json?.fallback, true);
+  }
+  check("request-details fallback page raksasa/digit/filter raksasa",
+    [(await rawReq(rdMain.port,
+       "/api/usage/request-details?page=1000001", auth)).json?.fallback,
+     (await rawReq(rdMain.port,
+       "/api/usage/request-details?page=9999999999999999", auth)).json?.fallback,
+     (await rawReq(rdMain.port,
+       `/api/usage/request-details?provider=${"x".repeat(4001)}`, auth)).json?.fallback,
+     (await rawReq(rdMain.port,
+       "/api/usage/request-details?provider=%FF", auth)).json?.fallback],
+    [true, true, true, true]);
+  const weirdRd = [
+    ["1e999-payload", '{"request":{"n":1e999}}'],
+    ["integer-raksasa", '{"n":9007199254740993}'],
+    ["minus-nol", '{"n":-0.0}'],
+    ["surrogate", '{"error":"\\ud800"}'],
+    ["deep", `{"a":${"[".repeat(101)}1${"]".repeat(101)}}`],
+    ["string-astral", '"😀"'],
+    ["data-raksasa", `"${"x".repeat(1024 * 1024)}"`],
+  ];
+  for (const [label, raw] of weirdRd) {
+    insRd.run("rd-weird", "2026-12-20T00:00:00.000Z", "ag", "model-a",
+      "c1", "success", raw);
+    check(`request-details fallback ${label}`,
+      (await rawReq(rdMain.port, "/api/usage/request-details", auth))
+        .json?.fallback, true);
+    db.exec("DELETE FROM requestDetails WHERE id = 'rd-weird'");
+  }
+  insRd.run("rd-blob", "2026-12-20T00:00:00.000Z", "ag", "model-a",
+    "c1", "success", new Uint8Array([1, 2, 3]));
+  check("request-details fallback data BLOB",
+    (await rawReq(rdMain.port, "/api/usage/request-details", auth))
+      .json?.fallback, true);
+  db.exec("DELETE FROM requestDetails WHERE id = 'rd-blob'");
+  check("request-details pulih Rust sesudah bentuk normal",
+    (await rawReq(rdMain.port, "/api/usage/request-details", auth)).json,
+    refDetails());
+  for (const [label, p, method] of [
+    ["POST", "/api/usage/request-details", "POST"],
+    ["kapital", "/API/USAGE/REQUEST-DETAILS", "GET"],
+    ["slash", "/api/usage/request-details/", "GET"],
+    ["ter-encode", "/api/usage%2Frequest-details", "GET"],
+    ["subpath", "/api/usage/request-details/extra", "GET"],
+  ]) {
+    const r = method === "GET"
+      ? await rawReq(rdMain.port, p, auth)
+      : await rawReqBody(rdMain.port, p, auth, method, {});
+    check(`request-details fallback ${label}`, r.json?.fallback, true);
+  }
+  const hitsHeadR = fallbackHits;
+  const headR = await rawReq(rdMain.port, "/api/usage/request-details", auth, "HEAD");
+  check("request-details fallback HEAD (body kosong, hit fallback)",
+    [headR.status, fallbackHits], [200, hitsHeadR + 1]);
+  const netR = await import("node:net");
+  const hitsDupR = fallbackHits;
+  const dupR = await new Promise((resolve, reject) => {
+    const sock = netR.connect(rdMain.port, "127.0.0.1", () => {
+      sock.write(`GET /api/usage/request-details HTTP/1.1\r\nHost: 127.0.0.1\r\n` +
+        `Cookie: ${auth.cookie}\r\n` +
+        `x-yur-public: 1\r\nx-yur-public: 1\r\nConnection: close\r\n\r\n`);
+    });
+    let buf = "";
+    const timer = setTimeout(() => { sock.destroy(); resolve(buf); }, 5000);
+    sock.on("data", (c) => buf += c);
+    sock.on("end", () => { clearTimeout(timer); resolve(buf); });
+    sock.on("error", (e) => { clearTimeout(timer); reject(e); });
+  });
+  check("request-details fallback header x-yur-public ganda",
+    [dupR.includes("200"), fallbackHits], [true, hitsDupR + 1]);
+  const hitsExp = fallbackHits;
+  check("request-details export tidak didaftarkan (404, nol fallback)",
+    [(await rawReq(rdMain.port,
+       "/api/usage/export?source=request-details&format=json", auth)).status,
+     fallbackHits],
+    [404, hitsExp]);
+  setSettings({ requireLogin: false });
+  check("request-details requireLogin=false lokal 200 + origin asing 401",
+    [(await rawReq(rdMain.port, "/api/usage/request-details",
+       { host: `127.0.0.1:${rdMain.port}` })).status,
+     (await rawReq(rdMain.port, "/api/usage/request-details",
+       { origin: "https://evil.example" })).status],
+    [200, 401]);
+  setSettings({ password: "$2a$hash" });
+  // Fallback persis: 4 tanggal + 4 raksasa/FFFD + 7 data
+  // aneh + 1 BLOB + 5 method/varian + 1 HEAD + 1 header.
+  check("request-details fallback hanya kasus yang dirancang",
+    fallbackHits, hitsR + 23);
+} finally { rdMain.child.kill(); }
+const rdPub = await startSidecar({
+  YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+  YUR_PUBLIC_MODE: "1",
+});
+try {
+  const pubHeaders = { "x-yur-public": "1", ...auth };
+  check("request-details mode publik 404 guard duluan",
+    [(await rawReq(rdPub.port, "/api/usage/request-details", pubHeaders)).status,
+     (await rawReq(rdPub.port, "/api/usage/request-details?page=0", pubHeaders)).status],
+    [404, 404]);
+} finally { rdPub.child.kill(); }
+const rdOff = await startSidecar({
+  DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+});
+try {
+  check("request-details flag mati fallback",
+    (await rawReq(rdOff.port, "/api/usage/request-details", auth)).json?.fallback,
+    true);
+} finally { rdOff.child.kill(); }
+const rdWrite = await startSidecar({
+  YUR_API_RUST: "1", YUR_API_RUST_WRITE: "1", DATA_DIR: dataDir,
+  YUR_VERSION: "1.13.4",
+});
+try {
+  const notifyW = notifyTotals();
+  check("request-details flag tulis GET Rust nol notify + POST fallback",
+    [(await rawReq(rdWrite.port, "/api/usage/request-details", auth)).json,
+     (await rawReqBody(rdWrite.port, "/api/usage/request-details",
+       auth, "POST", {})).json?.fallback,
+     notifyTotals()],
+    [refDetails(), true, notifyW]);
+  db.exec("DROP TABLE requestDetails");
+  check("request-details tabel hilang fallback + page invalid tetap 400",
+    [(await rawReq(rdWrite.port, "/api/usage/request-details",
+       { "x-9r-cli-token": CLI_TOKEN })).json?.fallback,
+     (await rawReq(rdWrite.port, "/api/usage/request-details?page=0",
+       { "x-9r-cli-token": CLI_TOKEN })).status],
+    [true, 400]);
+} finally { rdWrite.child.kill(); }
 
 mock.close();
 db.close();

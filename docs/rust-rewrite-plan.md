@@ -1146,3 +1146,50 @@ final, tes HP, aktivasi produksi (pale-tide/
 hermes-orkut tidak disentuh), push/CI. Sisa 201
 route-method asli belum tersentuh. Kuota 15+15 tidak
 terpenuhi (satu agent).
+
+## Batch API #21 (usage request-details read-only), 18 Des 2026
+Spec docs/rust-usage-request-details-spec.md, di atas
+batch #20 models test GET (a150ecb9, golden
+1242/1242; 201 route-method asli sisa). Satu
+route-method baru GET /api/usage/request-details
+(baca DB murni: writeBuffer belum ter-flush memang
+tidak terlihat JS maupun Rust; payload
+request/providerRequest/providerResponse/response
+diredaksi {redacted:true} persis route JS, posisi
+kunci dipertahankan, kunci absen tidak ditambah,
+kolom selain data tidak di-SELECT) flag YUR_API_RUST
+saja (bukan flag tulis, nol notify termasuk flag
+tulis nyala, export tetap Node tidak didaftarkan),
+guard publik -> auth -> validasi page/pageSize 400
+sebelum DB (anon invalid 401, publik 404, tabel
+hilang invalid tetap 400), header ganda/non-UTF8
+fallback sebelum publik. parseInt tanpa radix
+dicerminkan (whitespace/tanda/0x/prefix digit,
+NaN->1/20), filter provider/model/connectionId/
+status kesetaraan SQL identik repo (COUNT + SELECT
+data ORDER BY timestamp DESC LIMIT/OFFSET, tie =
+query plan sama), start/endDate hanya kanonis
+(date-only UTC, datetime berzona Z/±HH:mm) hasil
+toISOString persis. parseJson(data,{}) invalid->{}
+dan spread bukan-objek (array/string BMP indeks,
+angka/bool/null {}) dicerminkan, urutan kunci
+integer-like + __proto__ own. Subset fallback Node:
+tanggal longgar/rollover/tanpa-zona/invalid (500 JS
+milik Node), page >1jt/digit signifikan raksasa,
+filter >4000 UTF-16/U+FFFD, data BLOB/>1MiB,
+1e999/integer raksasa/-0/surrogate/deep/string
+astral (termasuk di subtree payload teredaksi),
+tabel hilang. Budget-per-key mati, branding tetap,
+Keybit/xiangchipi/Kei mati. Golden lawan JS hidup
+1282/1282, sidecar unit 101/101, yur-db 41+5, fmt+
+clippy -D warnings bersih. Belum: usage lain 7 route
+(stats/history/stream in-memory, export payload,
+[connectionId] jaringan+refresh menulis),
+catalog-sync GET/POST + models/test POST, GET/PUT
+/api/models, PUT providers/keys sisa, OAuth/auth
+mutasi, cli-tools/tunnel/headroom/pxpipe,
+executor/translator penuh, switch penulis DB,
+single binary final, tes HP, aktivasi produksi
+(pale-tide/hermes-orkut tidak disentuh), push/CI.
+Sisa 200 route-method asli belum tersentuh. Kuota
+15+15 tidak terpenuhi (satu agent).
