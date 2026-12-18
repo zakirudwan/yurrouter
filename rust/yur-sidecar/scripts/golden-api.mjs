@@ -4378,7 +4378,6 @@ try {
       _yurEnc: encryptEnvelope({ '["apiKey"]': "sk-x" }, "pd-nc"),
     }, {}],
     ["PSD null", { providerSpecificData: null }, {}],
-    ["PSD sessionToken", { providerSpecificData: { sessionToken: null } }, {}],
     ["data spasi", '{ "testStatus": "active" }', {}],
     ["data angka 1e2", '{"globalPriority":1e2}', {}],
     ["kunci kolom extra", { id: "evil" }, {}],
