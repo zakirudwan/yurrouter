@@ -1,8 +1,9 @@
 //! Writer transaksional WAL untuk create
 //! providerConnections apikey (batch mutasi API Rust #6,
-//! docs/rust-providers-mutation-spec.md) + PUT isActive /
-//! DELETE per id (batch API Rust #12,
-//! docs/rust-providers-put-delete-spec.md).
+//! docs/rust-providers-mutation-spec.md) + PUT
+//! isActive/priority/name / DELETE per id (batch API
+//! Rust #12 + #17, docs/rust-providers-put-delete-spec.md
+//! + docs/rust-providers-priority-name-spec.md).
 //!
 //! Kontrak sama writer sebelumnya: DB READ_WRITE tanpa
 //! CREATE, `journal_mode` wajib `wal` (hanya dibaca),
@@ -61,11 +62,22 @@ pub enum ProvidersDecision {
         status: u16,
         body: Value,
     },
-    /// PUT subset {isActive} batch #12: UPDATE dua kolom
-    /// saja; kolom `data` (envelope) tidak disentuh.
-    UpdateActive {
+    /// PUT subset {isActive?, priority?, name?} batch
+    /// #12+#17: UPDATE hanya kolom patch yang ada +
+    /// `updatedAt`, lalu UPDATE `priority` entri reorder
+    /// (boleh memuat target + sibling; kosong bila tanpa
+    /// priority/provider NULL/sudah urut). Kolom `data`
+    /// (envelope) tidak disentuh. `name`: None = absen,
+    /// Some(None) = null, Some(Some(s)) = teks verbatim.
+    /// `priority` = nilai diminta (respons); nilai DB
+    /// akhir target ditentukan reorder bila ada entri
+    /// untuk target, selain itu nilai diminta verbatim.
+    UpdatePatch {
         id: String,
-        active: bool,
+        name: Option<Option<String>>,
+        priority: Option<i64>,
+        active: Option<bool>,
+        reorder: Vec<(String, i64)>,
         updated_at: String,
         status: u16,
         body: Value,
@@ -240,15 +252,16 @@ impl ProvidersWriter {
         }
     }
 
-    /// Satu PUT isActive / DELETE per id dalam transaksi
-    /// IMMEDIATE (batch #12). Baris target dibaca ulang
-    /// terkunci (`want_data` hanya untuk PUT: DELETE
-    /// tidak men-SELECT kolom `data` target maupun
+    /// Satu PUT patch / DELETE per id dalam transaksi
+    /// IMMEDIATE (batch #12+#17). Baris target dibaca
+    /// ulang terkunci (`want_data` hanya untuk PUT:
+    /// DELETE tidak men-SELECT kolom `data` target maupun
     /// sibling); sibling se-provider (id beda, urutan
     /// rowid persis urutan SELECT JS) dibaca hanya
     /// id/priority/updatedAt. Keputusan pemanggil atas
-    /// baris+sibling itu; paling banyak satu UPDATE dua
-    /// kolom, atau satu DELETE + UPDATE priority reorder.
+    /// baris+sibling itu; paling banyak satu UPDATE kolom
+    /// patch lalu UPDATE priority reorder, atau satu
+    /// DELETE lalu UPDATE priority reorder.
     /// Skema kolom tidak persis, trigger di
     /// providerConnections (tulis Rust vs JS bisa memicu
     /// berbeda), atau id duplikat = Fallback sebelum
@@ -364,9 +377,12 @@ impl ProvidersWriter {
         match decide(rows.first(), &siblings) {
             ProvidersDecision::Fallback => ProvidersWriteOutcome::Fallback,
             ProvidersDecision::Respond(status, body) => ProvidersWriteOutcome::Done(status, body),
-            ProvidersDecision::UpdateActive {
+            ProvidersDecision::UpdatePatch {
                 id: decision_id,
+                name,
+                priority,
                 active,
+                reorder,
                 updated_at,
                 status,
                 body,
@@ -374,15 +390,71 @@ impl ProvidersWriter {
                 if decision_id != id || rows.is_empty() {
                     return ProvidersWriteOutcome::Fallback;
                 }
-                let updated = tx.execute(
-                    "UPDATE providerConnections SET isActive = ?1, updatedAt = ?2 \
-                     WHERE id = ?3",
-                    rusqlite::params![if active { 1 } else { 0 }, updated_at, id],
-                );
-                match updated {
-                    Ok(1) => commit(tx, status, body),
-                    _ => ProvidersWriteOutcome::Fallback,
+                // Validasi reorder sebelum menulis apa pun:
+                // id dikenal (target atau sibling teks) +
+                // unik, target 1..=ukuran pool (sibling+1)
+                // unik (reorderInTx JS menomori 1..N pool
+                // termasuk target).
+                let pool = siblings.len() as i64 + 1;
+                let mut seen_ids: Vec<&str> = Vec::new();
+                let mut seen_targets: Vec<i64> = Vec::new();
+                for (reorder_id, target) in &reorder {
+                    let known = reorder_id == id
+                        || siblings
+                            .iter()
+                            .any(|s| matches!(&s.id, SqlScalar::Text(t) if t == reorder_id));
+                    if !known
+                        || seen_ids.contains(&reorder_id.as_str())
+                        || *target < 1
+                        || *target > pool
+                        || seen_targets.contains(target)
+                    {
+                        return ProvidersWriteOutcome::Fallback;
+                    }
+                    seen_ids.push(reorder_id.as_str());
+                    seen_targets.push(*target);
                 }
+                // Satu UPDATE target: hanya kolom patch yang
+                // ada + updatedAt; `data` tidak disentuh.
+                // Nama kolom dari daftar tetap di sini,
+                // nilai selalu parameter terikat.
+                let mut sets: Vec<&str> = Vec::new();
+                let mut params: Vec<rusqlite::types::Value> = Vec::new();
+                if let Some(name) = name {
+                    sets.push("name = ?");
+                    params.push(match name {
+                        Some(text) => text.into(),
+                        None => rusqlite::types::Value::Null,
+                    });
+                }
+                if let Some(priority) = priority {
+                    sets.push("priority = ?");
+                    params.push(priority.into());
+                }
+                if let Some(active) = active {
+                    sets.push("isActive = ?");
+                    params.push((if active { 1 } else { 0 }).into());
+                }
+                sets.push("updatedAt = ?");
+                params.push(updated_at.into());
+                params.push(id.to_string().into());
+                let sql = format!(
+                    "UPDATE providerConnections SET {} WHERE id = ?",
+                    sets.join(", ")
+                );
+                if tx.execute(&sql, rusqlite::params_from_iter(params.iter())) != Ok(1) {
+                    return ProvidersWriteOutcome::Fallback;
+                }
+                for (reorder_id, target) in &reorder {
+                    let updated = tx.execute(
+                        "UPDATE providerConnections SET priority = ?1 WHERE id = ?2",
+                        rusqlite::params![target, reorder_id],
+                    );
+                    if updated != Ok(1) {
+                        return ProvidersWriteOutcome::Fallback;
+                    }
+                }
+                commit(tx, status, body)
             }
             ProvidersDecision::DeleteConnection {
                 id: decision_id,
@@ -624,7 +696,7 @@ mod tests {
     }
 
     #[test]
-    fn update_active_dua_kolom_data_utuh() {
+    fn update_patch_isactive_saja_data_utuh() {
         let (path, node) = temp_db(true);
         seed_pool(&node);
         let mut writer = ProvidersWriter::open(&path).unwrap();
@@ -633,9 +705,12 @@ mod tests {
                 let row = row.expect("baris ada");
                 assert_eq!(row.get("data"), &SqlScalar::Text("{\"_yurEnc\":{}}".into()));
                 assert_eq!(siblings.len(), 2);
-                ProvidersDecision::UpdateActive {
+                ProvidersDecision::UpdatePatch {
                     id: "c1".into(),
-                    active: false,
+                    name: None,
+                    priority: None,
+                    active: Some(false),
+                    reorder: vec![],
                     updated_at: "2026-12-18T00:00:00.000Z".into(),
                     status: 200,
                     body: serde_json::json!({"ok": true}),
@@ -660,9 +735,12 @@ mod tests {
         );
         // Keputusan id beda / baris tidak ada: fallback.
         assert!(matches!(
-            writer.mutate_id("c1", true, |_, _| ProvidersDecision::UpdateActive {
+            writer.mutate_id("c1", true, |_, _| ProvidersDecision::UpdatePatch {
                 id: "c2".into(),
-                active: true,
+                name: None,
+                priority: None,
+                active: Some(true),
+                reorder: vec![],
                 updated_at: "t".into(),
                 status: 200,
                 body: serde_json::json!({}),
@@ -676,6 +754,99 @@ mod tests {
             }),
             ProvidersWriteOutcome::Done(404, _)
         ));
+    }
+
+    #[test]
+    fn update_patch_name_priority_reorder_pool_data_utuh() {
+        let (path, node) = temp_db(true);
+        seed_pool(&node);
+        let mut writer = ProvidersWriter::open(&path).unwrap();
+        // Patch c2: name null + priority diminta 99 +
+        // reorder pool (c1=1, c3=2, c2=3 ternormalisasi).
+        assert!(matches!(
+            writer.mutate_id("c2", true, |_, siblings| {
+                assert_eq!(siblings.len(), 2);
+                ProvidersDecision::UpdatePatch {
+                    id: "c2".into(),
+                    name: Some(None),
+                    priority: Some(99),
+                    active: None,
+                    reorder: vec![("c3".into(), 2), ("c2".into(), 3)],
+                    updated_at: "2026-12-18T00:00:00.000Z".into(),
+                    status: 200,
+                    body: serde_json::json!({"ok": true}),
+                }
+            }),
+            ProvidersWriteOutcome::Done(200, _)
+        ));
+        let rows: Vec<(String, Option<String>, i64, i64, String)> = node
+            .prepare(
+                "SELECT id, name, priority, isActive, data \
+                 FROM providerConnections ORDER BY rowid",
+            )
+            .unwrap()
+            .query_map([], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+            })
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(
+            rows,
+            [
+                (
+                    "c1".into(),
+                    Some("A".into()),
+                    1,
+                    1,
+                    "{\"_yurEnc\":{}}".into()
+                ),
+                ("c2".into(), None, 3, 1, "{\"_yurEnc\":{}}".into()),
+                (
+                    "c3".into(),
+                    Some("C".into()),
+                    2,
+                    0,
+                    "{\"_yurEnc\":{}}".into()
+                ),
+                ("x1".into(), Some("X".into()), 9, 1, "{}".into()),
+            ]
+        );
+        // Reorder tidak valid (id asing / target di luar
+        // 1..=pool / dobel): fallback sebelum tulis apa
+        // pun, termasuk kolom patch target.
+        for reorder in [
+            vec![("asing".into(), 1)],
+            vec![("c1".into(), 4)],
+            vec![("c1".into(), 1), ("c1".into(), 2)],
+            vec![("c1".into(), 1), ("c2".into(), 1)],
+            vec![("c2".into(), 0)],
+        ] {
+            assert!(matches!(
+                writer.mutate_id("c2", true, |_, _| {
+                    ProvidersDecision::UpdatePatch {
+                        id: "c2".into(),
+                        name: Some(Some("Tidak Boleh".into())),
+                        priority: Some(1),
+                        active: Some(false),
+                        reorder,
+                        updated_at: "t-baru".into(),
+                        status: 200,
+                        body: serde_json::json!({}),
+                    }
+                }),
+                ProvidersWriteOutcome::Fallback
+            ));
+        }
+        let row: (Option<String>, i64, String) = node
+            .query_row(
+                "SELECT name, isActive, updatedAt FROM providerConnections \
+                 WHERE id = 'c2'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(row, (None, 1, "2026-12-18T00:00:00.000Z".into()));
     }
 
     #[test]

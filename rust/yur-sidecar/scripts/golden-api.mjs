@@ -1,4 +1,4 @@
-// Golden differential batch API #1+#2+#3+#4+#5 + mutasi combos/settings/node-pool/keys/providers/models-alias-disabled/usage-readonly/models-custom-availability/pricing-summary/keys-put-delete/providers-put-delete/nodes-pools-put-delete/get-by-id/key-templates/pricing: sidecar Rust hidup
+// Golden differential batch API #1+#2+#3+#4+#5 + mutasi combos/settings/node-pool/keys/providers/models-alias-disabled/usage-readonly/models-custom-availability/pricing-summary/keys-put-delete/providers-put-delete/nodes-pools-put-delete/get-by-id/key-templates/pricing/providers-priority-name: sidecar Rust hidup
 // lawan referensi JS route (health/version/require-login/auth-status +
 // settings/combos/provider-nodes/proxy-pools berauth + guard +
 // providers dekripsi connCrypto + katalog registry catalog=1 +
@@ -4255,9 +4255,8 @@ try {
       { isActive: true })).status, 200);
   // Fallback body/path/method/subroute statis.
   const fallbackBodyPD = [
-    ["priority swap", "/api/providers/pd-put", "PUT", { priority: 1 }],
-    ["name", "/api/providers/pd-put", "PUT",
-      { isActive: false, name: "Baru" }],
+    // {priority}/{name} sukses Rust sejak batch #17,
+    // diuji di seksi providers-pn di akhir file.
     ["apiKey", "/api/providers/pd-put", "PUT",
       { isActive: false, apiKey: "sk-baru" }],
     ["PSD", "/api/providers/pd-put", "PUT",
@@ -6301,6 +6300,351 @@ try {
        .json.fallback],
     [true, true, true]);
 } finally { off16.child.kill(); }
+
+
+
+// ===== Batch API #17: PUT providers priority/name =====
+// Subset PUT diperluas {isActive?, priority?, name?}:
+// priority memicu reorderInTx pool (respons = diminta,
+// DB ternormalisasi 1..N), name tanpa cek unik, nol
+// audit/notify JS untuk ketiganya. Konstanta diekstrak
+// dari source JS hidup; referensi respons ditulis ulang
+// dari baris DB sesudah tulis + nilai patch.
+check("providers-pn konstanta source JS (patch/reorder/merged)",
+  [providersIdRouteSrc.includes("if (name !== undefined) updateData.name = name;"),
+   providersIdRouteSrc.includes("if (priority !== undefined) updateData.priority = priority;"),
+   connectionsRepoSrc.includes("result = merged;"),
+   connectionsRepoSrc.includes("name: name ?? null,"),
+   connectionsRepoSrc.includes("priority: priority ?? null,"),
+   connectionsRepoSrc.includes("isActive: isActive === false ? 0 : 1,")],
+  [true, true, true, true, true, true]);
+function refConnPatchResponse17(id, patch) {
+  const row = connRowById(id);
+  const { data: extra, state, error } = refDecrypt(JSON.parse(row.data), row.id);
+  const conn = { ...extra, id: row.id, provider: row.provider,
+    authType: row.authType,
+    name: "name" in patch ? patch.name : row.name, email: row.email,
+    priority: "priority" in patch ? patch.priority : row.priority,
+    isActive: "isActive" in patch ? patch.isActive : row.isActive === 1,
+    createdAt: row.createdAt, updatedAt: row.updatedAt,
+    encryptionState: state };
+  if (state === "error") conn.encryptionError = error || "Gagal dekripsi";
+  if (extra.providerSpecificData !== undefined)
+    conn.providerSpecificData = { ...extra.providerSpecificData };
+  const { apiKey, accessToken, refreshToken, idToken, ...safe } = conn;
+  if (conn.providerSpecificData) {
+    const { sessionToken, opendesignControlKey, ...psd } =
+      conn.providerSpecificData;
+    if (AWS_FORM.includes(conn.provider) || opendesignControlKey !== undefined)
+      return { connection: { ...safe, providerSpecificData: psd } };
+  }
+  return { connection: safe };
+}
+const PN_SECRET = "sk-pn-rahasia-17";
+for (let i = 1; i <= 4; i++) {
+  seedConn12(`pn-${i}`, "pn-pool", "apikey", `PN ${i}`, null, i, 1,
+    i === 2 ? {
+      testStatus: "unknown",
+      providerSpecificData: { connectionProxyEnabled: false, connectionNoProxy: "" },
+      _yurEnc: encryptEnvelope({ '["apiKey"]': PN_SECRET }, "pn-2"),
+    } : { testStatus: "active" },
+    `2026-12-18T0${i}:00:00.000Z`);
+}
+setSettings({ password: "$2a$hash" });
+const pn17 = await startSidecar({
+  YUR_API_RUST: "1", YUR_API_RUST_WRITE: "1", DATA_DIR: dataDir,
+  YUR_VERSION: "1.13.4", YUR_INTERNAL_INVALIDATE_TOKEN: INVALIDATE_TOKEN,
+});
+try {
+  const hits17 = fallbackHits;
+  const notify17 = connectionInvalidations.length;
+  const dataPn2 = connRowById("pn-2").data;
+  // Priority 0 dashboard: respons 0, DB target 1.
+  const putP0 = await rawReqBody(pn17.port, "/api/providers/pn-2",
+    auth, "PUT", { priority: 0 });
+  check("providers-pn priority 0 respons diminta persis ref JS",
+    [putP0.status, putP0.json, putP0.headers.vary],
+    [200, refConnPatchResponse17("pn-2", { priority: 0 }), "Origin"]);
+  check("providers-pn priority 0 DB pool ternormalisasi 1..N",
+    [1, 2, 3, 4].map((i) => connRowById(`pn-${i}`).priority),
+    [2, 1, 3, 4]);
+  check("providers-pn priority data byte-identik secret aman nol notify",
+    [connRowById("pn-2").data === dataPn2,
+     connSecretOk(connRowById("pn-2"), PN_SECRET),
+     JSON.stringify(putP0.json).includes(PN_SECRET),
+     connectionInvalidations.length, fallbackHits],
+    [true, true, false, notify17, hits17]);
+  // Priority 99: respons 99, DB target terakhir (4).
+  const putP99 = await rawReqBody(pn17.port, "/api/providers/pn-2",
+    auth, "PUT", { priority: 99 });
+  check("providers-pn priority 99 respons 99 DB ternormalisasi",
+    [putP99.status, putP99.json,
+     [1, 2, 3, 4].map((i) => connRowById(`pn-${i}`).priority)],
+    [200, refConnPatchResponse17("pn-2", { priority: 99 }), [1, 4, 2, 3]]);
+  // Name + isActive: priority/data lama utuh.
+  const putName = await rawReqBody(pn17.port, "/api/providers/pn-3",
+    auth, "PUT", { name: "Nama Baru é", isActive: false });
+  check("providers-pn name+isActive persis ref JS kolom lain utuh",
+    [putName.status, putName.json, connRowById("pn-3").name,
+     connRowById("pn-3").isActive, connRowById("pn-3").priority],
+    [200, refConnPatchResponse17("pn-3",
+       { name: "Nama Baru é", isActive: false }),
+     "Nama Baru é", 0, 2]);
+  // Name kosong/null/duplikat: persis JS tanpa cek unik.
+  const putEmpty = await rawReqBody(pn17.port, "/api/providers/pn-1",
+    auth, "PUT", { name: "" });
+  const putNullName = await rawReqBody(pn17.port, "/api/providers/pn-1",
+    auth, "PUT", { name: null });
+  const putDupName = await rawReqBody(pn17.port, "/api/providers/pn-4",
+    auth, "PUT", { name: "Nama Baru é" });
+  check("providers-pn name kosong/null/duplikat sukses persis JS",
+    [[putEmpty.status, putNullName.status, putDupName.status],
+     putNullName.json.connection.name, connRowById("pn-1").name,
+     connRowById("pn-4").name, connRowById("pn-3").name],
+    [[200, 200, 200], null, null, "Nama Baru é", "Nama Baru é"]);
+  // Kombinasi penuh atomik: priority negatif terdepan.
+  const putCombo = await rawReqBody(pn17.port, "/api/providers/pn-4",
+    auth, "PUT", { name: "Combo", priority: -5, isActive: true });
+  check("providers-pn kombinasi name+priority+isActive atomik",
+    [putCombo.status, putCombo.json,
+     [1, 2, 3, 4].map((i) => connRowById(`pn-${i}`).priority),
+     connRowById("pn-4").name, connectionInvalidations.length],
+    [200, refConnPatchResponse17("pn-4",
+       { name: "Combo", priority: -5, isActive: true }),
+     [2, 4, 3, 1], "Combo", notify17]);
+  // Tie priority: sibling masa depan di depan target,
+  // sibling null/epoch di belakang.
+  seedConn12("pn-tie-f", "pn-tie", "apikey", "F", null, 0, 1, {},
+    "2999-01-01T00:00:00.000Z");
+  seedConn12("pn-tie-e", "pn-tie", "apikey", "E", null, 0, 1, {},
+    "2026-12-17T03:00:00.000Z");
+  seedConn12("pn-tie-n", "pn-tie", "apikey", "N", null, null, 1, {}, "");
+  seedConn12("pn-tie-t", "pn-tie", "apikey", "T", null, 9, 1, {});
+  const putTie = await rawReqBody(pn17.port, "/api/providers/pn-tie-t",
+    auth, "PUT", { priority: 0 });
+  check("providers-pn reorder tie masa-depan/null/epoch persis JS",
+    [putTie.status,
+     ["pn-tie-f", "pn-tie-t", "pn-tie-e", "pn-tie-n"]
+       .map((id) => connRowById(id).priority)],
+    [200, [1, 2, 3, 4]]);
+  // Sibling plaintext secret: reorder sukses, data sibling
+  // utuh, secret tidak keluar (data sibling tak di-SELECT).
+  seedConn12("pn-plain-t", "pn-plain", "apikey", "T", null, 2, 1,
+    { testStatus: "active" });
+  seedConn12("pn-plain-s", "pn-plain", "apikey", "S", null, 1, 1,
+    { apiKey: "sk-plain-sibling-17" });
+  const plainSibData = connRowById("pn-plain-s").data;
+  const putPlain = await rawReqBody(pn17.port, "/api/providers/pn-plain-t",
+    auth, "PUT", { priority: 0 });
+  check("providers-pn sibling plaintext reorder sukses secret aman",
+    [putPlain.status, connRowById("pn-plain-t").priority,
+     connRowById("pn-plain-s").priority,
+     connRowById("pn-plain-s").data === plainSibData,
+     JSON.stringify(putPlain.json).includes("sk-plain-sibling-17")],
+    [200, 1, 2, true, false]);
+  // Provider NULL: priority verbatim tanpa reorder.
+  seedConn12("pn-null", null, "apikey", "NullProv", null, 2, 1,
+    { testStatus: "active" });
+  const putNullProv = await rawReqBody(pn17.port, "/api/providers/pn-null",
+    auth, "PUT", { priority: 99, name: "NullProv Baru" });
+  check("providers-pn provider null priority verbatim 99",
+    [putNullProv.status, putNullProv.json.connection.priority,
+     connRowById("pn-null").priority, connRowById("pn-null").name],
+    [200, 99, 99, "NullProv Baru"]);
+  // OAuth rename: token terenkripsi tetap di-strip.
+  seedConn12("pn-oauth", "codex", "oauth", "OAuth PN", "pn@example.com",
+    1, 1, {
+      displayName: "PN OAuth",
+      providerSpecificData: { chatgptAccountId: "ws-pn" },
+      _yurEnc: encryptEnvelope({
+        '["accessToken"]': "at-pn-rahasia",
+        '["refreshToken"]': "rt-pn-rahasia",
+      }, "pn-oauth"),
+    });
+  const putOauthName = await rawReqBody(pn17.port, "/api/providers/pn-oauth",
+    auth, "PUT", { name: "OAuth Baru" });
+  check("providers-pn oauth rename persis ref tanpa token keluar",
+    [putOauthName.status, putOauthName.json,
+     JSON.stringify(putOauthName.json).includes("at-pn-rahasia")],
+    [200, refConnPatchResponse17("pn-oauth", { name: "OAuth Baru" }), false]);
+  // 404 + JSON rusak 500 mendahului 404, nol notify.
+  const put404pn = await rawReqBody(pn17.port, "/api/providers/tidak-ada",
+    auth, "PUT", { priority: 1, name: "X" });
+  const putBad17 = await rawReqBody(pn17.port, "/api/providers/tidak-ada",
+    auth, "PUT", "{rusak");
+  check("providers-pn 404 + JSON rusak 500 nol notify",
+    [[put404pn.status, put404pn.json], [putBad17.status, putBad17.json],
+     connectionInvalidations.length],
+    [[404, { error: "Connection not found" }],
+     [500, { error: "Failed to update connection" }], notify17]);
+  // Guard: CSRF sebelum auth, anon 401.
+  check("providers-pn CSRF priority cross-site sebelum auth",
+    (await rawReqBody(pn17.port, "/api/providers/pn-1",
+      { "sec-fetch-site": "cross-site" }, "PUT",
+      { priority: 1 })).status, 403);
+  check("providers-pn anon name 401",
+    (await rawReqBody(pn17.port, "/api/providers/pn-1", {}, "PUT",
+      { name: "Anon" })).status, 401);
+  // Fallback body di luar subset: DB utuh, nol notify.
+  const beforeFb17 = { ...connRowById("pn-1") };
+  const fallbackBody17 = [
+    ["apiKey+name", { name: "X", apiKey: "sk-baru" }],
+    ["PSD", { name: "X", providerSpecificData: {} }],
+    ["proxyPoolId", { priority: 1, proxyPoolId: null }],
+    ["globalPriority", { globalPriority: 1 }],
+    ["defaultModel", { defaultModel: "m" }],
+    ["testStatus", { name: "X", testStatus: "active" }],
+    ["lastError", { lastError: null }],
+    ["body kosong", {}],
+    ["priority pecahan", { priority: 1.5 }],
+    ["priority string", { priority: "1" }],
+    ["priority null", { priority: null }],
+    ["priority bool", { priority: true }],
+    ["priority >aman", "{\"priority\":9007199254740992}"],
+    ["priority overflow", "{\"priority\":1e999}"],
+    ["name angka", { name: 123 }],
+    ["name kontrol", "{\"name\":\"a\\u0001b\"}"],
+    ["name surrogate", "{\"name\":\"\\ud800\"}"],
+    ["isActive angka+name", { name: "X", isActive: 0 }],
+  ];
+  for (const [label, body] of fallbackBody17) {
+    const r = await rawReqBody(pn17.port, "/api/providers/pn-1",
+      auth, "PUT", body);
+    check(`providers-pn fallback ${label}`, r.json?.fallback, true);
+  }
+  check("providers-pn fallback body DB utuh nol notify",
+    [connRowById("pn-1").name, connRowById("pn-1").priority,
+     connRowById("pn-1").updatedAt === beforeFb17.updatedAt,
+     connectionInvalidations.length],
+    [beforeFb17.name, beforeFb17.priority, true, notify17]);
+  // Sibling junk: priority fallback, name saja sukses.
+  seedConn12("pn-junk-t", "pn-junk", "apikey", "T", null, 1, 1, {});
+  seedConn12("pn-junk-s", "pn-junk", "apikey", "S", null, "1x", 1, {});
+  check("providers-pn sibling junk priority fallback utuh",
+    [(await rawReqBody(pn17.port, "/api/providers/pn-junk-t",
+      auth, "PUT", { priority: 0 })).json?.fallback,
+     connRowById("pn-junk-t").priority],
+    [true, 1]);
+  check("providers-pn sibling junk name saja sukses tanpa reorder",
+    [(await rawReqBody(pn17.port, "/api/providers/pn-junk-t",
+      auth, "PUT", { name: "Tetap Bisa" })).status,
+     connRowById("pn-junk-t").name, connRowById("pn-junk-s").priority],
+    [200, "Tetap Bisa", "1x"]);
+  // isActive lama 2: name saja fallback (JS normalisasi),
+  // ikut isActive sukses tertimpa.
+  seedConn12("pn-act2", "pn-act", "apikey", "A2", null, 1, 2, {});
+  check("providers-pn isActive lama 2 name saja fallback utuh",
+    [(await rawReqBody(pn17.port, "/api/providers/pn-act2",
+      auth, "PUT", { name: "Baru" })).json?.fallback,
+     connRowById("pn-act2").name, connRowById("pn-act2").isActive],
+    [true, "A2", 2]);
+  check("providers-pn isActive lama 2 ikut isActive sukses",
+    [(await rawReqBody(pn17.port, "/api/providers/pn-act2",
+      auth, "PUT", { name: "Baru", isActive: true })).status,
+     connRowById("pn-act2").name, connRowById("pn-act2").isActive],
+    [200, "Baru", 1]);
+  // Target plaintext non-kanonis: name/priority fallback.
+  seedConn12("pn-nc", "pn-nc-pool", "apikey", "NC", null, 1, 1,
+    { apiKey: "sk-plain-target-17" });
+  check("providers-pn target plaintext name+priority fallback utuh",
+    [(await rawReqBody(pn17.port, "/api/providers/pn-nc",
+      auth, "PUT", { name: "Baru" })).json?.fallback,
+     (await rawReqBody(pn17.port, "/api/providers/pn-nc",
+      auth, "PUT", { priority: 0 })).json?.fallback,
+     connRowById("pn-nc").name],
+    [true, true, "NC"]);
+  // Trigger: fallback priority+name.
+  db.exec("CREATE TRIGGER pn_trg AFTER UPDATE ON providerConnections BEGIN SELECT 1; END");
+  check("providers-pn trigger fallback priority+name utuh",
+    [(await rawReqBody(pn17.port, "/api/providers/pn-1",
+      auth, "PUT", { priority: 1, name: "Trig" })).json?.fallback,
+     connRowById("pn-1").name],
+    [true, beforeFb17.name]);
+  db.exec("DROP TRIGGER pn_trg");
+  // Konkurensi swap dashboard: dua 200, pool permutasi.
+  for (let i = 1; i <= 3; i++) {
+    seedConn12(`pn-r${i}`, "pn-race", "apikey", `R${i}`, null, i, 1, {},
+      `2026-12-18T0${i}:00:00.000Z`);
+  }
+  const notifyRace17 = connectionInvalidations.length;
+  const raceSwap17 = await Promise.all([
+    rawReqBody(pn17.port, "/api/providers/pn-r1", auth, "PUT",
+      { priority: 1 }),
+    rawReqBody(pn17.port, "/api/providers/pn-r2", auth, "PUT",
+      { priority: 0 }),
+  ]);
+  check("providers-pn balapan swap priority dua 200 pool 1..N nol notify",
+    [raceSwap17.map((r) => r.status),
+     [1, 2, 3].map((i) => connRowById(`pn-r${i}`).priority)
+       .sort((a, b) => a - b),
+     connectionInvalidations.length],
+    [[200, 200], [1, 2, 3], notifyRace17]);
+  // Konkurensi priority + DELETE sibling: tanpa 500,
+  // pool akhir 1..N, audit deleted tepat satu.
+  for (let i = 1; i <= 3; i++) {
+    seedConn12(`pn-d${i}`, "pn-race-del", "apikey", `D${i}`, null, i, 1, {},
+      `2026-12-18T0${i}:00:00.000Z`);
+  }
+  const raceDel17 = await Promise.all([
+    rawReqBody(pn17.port, "/api/providers/pn-d1", auth, "PUT",
+      { priority: 99 }),
+    rawReqBody(pn17.port, "/api/providers/pn-d2", auth, "DELETE", ""),
+  ]);
+  check("providers-pn balapan priority+DELETE pool 1..N audit satu",
+    [raceDel17.map((r) => r.status),
+     [connRowById("pn-d1").priority, connRowById("pn-d3").priority]
+       .sort((a, b) => a - b),
+     connectionInvalidations.length],
+    [[200, 200], [1, 2], notifyRace17 + 1]);
+} finally { pn17.child.kill(); }
+// Mode publik: 404 tanpa fallback; CSRF duluan; tanpa
+// tanda tetap Rust.
+const pub17 = await startSidecar({
+  YUR_API_RUST: "1", YUR_API_RUST_WRITE: "1", YUR_PUBLIC_MODE: "1",
+  DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+  YUR_INTERNAL_INVALIDATE_TOKEN: INVALIDATE_TOKEN,
+});
+try {
+  const pubHits17 = fallbackHits;
+  check("providers-pn mode publik 404 CSRF duluan tanpa fallback",
+    [(await rawReqBody(pub17.port, "/api/providers/pn-1",
+       { ...auth, "x-yur-public": "1" }, "PUT",
+       { priority: 1 })).status,
+     (await rawReqBody(pub17.port, "/api/providers/pn-1",
+       { "sec-fetch-site": "cross-site", "x-yur-public": "1" }, "PUT",
+       { priority: 1 })).status,
+     fallbackHits],
+    [404, 403, pubHits17]);
+  check("providers-pn mode publik tanpa tanda tetap Rust",
+    (await rawReqBody(pub17.port, "/api/providers/pn-1", auth, "PUT",
+      { name: "Publik OK" })).status, 200);
+} finally { pub17.child.kill(); }
+// Flag tulis mati + token absen: fallback, DB utuh.
+const read17 = await startSidecar({
+  YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+});
+try {
+  check("providers-pn flag tulis mati priority+name fallback utuh",
+    [(await rawReqBody(read17.port, "/api/providers/pn-1", auth, "PUT",
+       { priority: 1 })).json.fallback,
+     (await rawReqBody(read17.port, "/api/providers/pn-1", auth, "PUT",
+       { name: "Mati" })).json.fallback,
+     connRowById("pn-1").name],
+    [true, true, "Publik OK"]);
+} finally { read17.child.kill(); }
+const noToken17 = await startSidecar({
+  YUR_API_RUST: "1", YUR_API_RUST_WRITE: "1", DATA_DIR: dataDir,
+  YUR_VERSION: "1.13.4",
+});
+try {
+  check("providers-pn token absen priority+name fallback utuh",
+    [(await rawReqBody(noToken17.port, "/api/providers/pn-1", auth, "PUT",
+       { priority: 1 })).json.fallback,
+     (await rawReqBody(noToken17.port, "/api/providers/pn-1", auth, "PUT",
+       { name: "Tanpa Token" })).json.fallback,
+     connRowById("pn-1").name],
+    [true, true, "Publik OK"]);
+} finally { noToken17.child.kill(); }
 
 
 mock.close();

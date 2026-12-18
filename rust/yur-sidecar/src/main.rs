@@ -2142,15 +2142,19 @@ async fn providers_mutation(state: AppState, peer: SocketAddr, req: Request) -> 
     finish_mutation(state, peer, parts, bytes, outcome).await
 }
 
-/// Batch API Rust #12: PUT {isActive} + DELETE
-/// /api/providers/:id subset aman di belakang
-/// YUR_API_RUST_WRITE=1
-/// (docs/rust-providers-put-delete-spec.md). Urutan
-/// guard sama persis batch sebelumnya. PUT tidak
-/// menyentuh kolom data/envelope dan tanpa audit JS;
-/// DELETE mencerminkan reorderInTx + audit
-/// connection.deleted via invalidasi. Bentuk/baris
-/// non-kanonis fallback Node sebelum tulis.
+/// Batch API Rust #12+#17: PUT {isActive?, priority?,
+/// name?} + DELETE /api/providers/:id subset aman di
+/// belakang YUR_API_RUST_WRITE=1
+/// (docs/rust-providers-put-delete-spec.md +
+/// docs/rust-providers-priority-name-spec.md). Urutan
+/// guard sama persis batch sebelumnya (CSRF -> publik
+/// -> auth; token invalidasi + upstream loopback gerbang
+/// masuk jalur tulis). PUT tidak menyentuh kolom
+/// data/envelope dan tanpa audit JS (nol notify untuk
+/// ketiga field; priority mencerminkan reorderInTx
+/// pool); DELETE reorderInTx + audit connection.deleted
+/// via invalidasi. Bentuk/baris/sibling non-kanonis
+/// fallback Node sebelum tulis.
 #[derive(Clone)]
 enum ProviderIdKind {
     Put(String),
@@ -2254,10 +2258,10 @@ async fn providers_id_mutation(
         drop(db);
         // Bentuk body PUT (DELETE mengabaikan body persis
         // JS). JSON rusak 500 mendahului cek id persis JS.
-        let active = match &kind_for_task {
+        let patch = match &kind_for_task {
             ProviderIdKind::Delete(_) => None,
             ProviderIdKind::Put(_) => match providers_mut::put_body_shape(&bytes_for_task) {
-                providers_mut::PutShape::Active(active) => Some(active),
+                providers_mut::PutShape::Patch(patch) => Some(patch),
                 providers_mut::PutShape::Malformed => {
                     return MutOutcome::Done(
                         500,
@@ -2285,9 +2289,9 @@ async fn providers_id_mutation(
         let want_data = matches!(kind_for_task, ProviderIdKind::Put(_));
         let mut pending_invalidation = None;
         let outcome = writer.mutate_id(&id, want_data, |row, siblings| {
-            let (decision, invalidation) = match (&kind_for_task, active) {
-                (ProviderIdKind::Put(_), Some(active)) => {
-                    providers_mut::decide_put(row, &id, active, &now, &source)
+            let (decision, invalidation) = match (&kind_for_task, &patch) {
+                (ProviderIdKind::Put(_), Some(patch)) => {
+                    providers_mut::decide_put(row, siblings, &id, patch, &now, &source)
                 }
                 (ProviderIdKind::Delete(_), _) => providers_mut::decide_delete(row, siblings, &id),
                 _ => (yur_db::providers_writer::ProvidersDecision::Fallback, None),

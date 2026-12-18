@@ -964,3 +964,50 @@ final, tes HP, aktivasi produksi (pale-tide/hermes-orkut
 tidak disentuh), push/CI. Sisa 203 route-method asli
 belum tersentuh. Kuota 15+15 tidak terpenuhi (satu
 agent).
+
+## Batch API #17 (PUT providers priority/name), 18 Des 2026
+Spec docs/rust-providers-priority-name-spec.md, di atas
+batch #16 pricing (9b5d8db7, golden 1043/1043; 203
+route-method asli sisa). Bukan route-method baru:
+subset PUT /api/providers/:id diperluas dari
+{isActive} menjadi {isActive?, priority?, name?}
+minimal satu kunci, flag YUR_API_RUST_WRITE yang sama,
+guard CSRF -> publik -> auth, token invalidasi +
+upstream loopback gerbang masuk jalur tulis, fallback
+replay body. Priority memicu reorderInTx pool persis
+JS (target priority diminta + updatedAt now, sibling
+id/priority/updatedAt saja tanpa SELECT data, sort
+stabil priority||0 naik + updatedAt turun, tie
+masa-depan/null/epoch persis; respons priority =
+diminta walau DB ternormalisasi 1..N, provider NULL
+verbatim tanpa reorder; tie penuh target-vs-sibling
+fallback karena posisi rowid target tidak dibaca
+writer). Name string tanpa kontrol/null/kosong/
+duplikat persis JS tanpa cek unik. PUT tanpa audit/
+cache JS = nol notify, kanal invalidasi tidak
+diperluas. Baris target kanonis batch #12 (data/
+envelope utuh byte-per-byte, secret strip empat
+field); isActive absen di patch mewajibkan kolom lama
+0/1 (upsert JS menormalisasi), kolom tertimpa patch
+tidak perlu kanonis; sibling junk hanya menghalangi
+priority, name saja tetap sukses; overflow 1e999
+fallback bukan 500, notasi 2.0/1e2/-0 = integer JS
+yang sama. Writer UpdatePatch: UPDATE kolom patch +
+updatedAt lalu UPDATE priority reorder tervalidasi
+(id dikenal target/sibling, target 1..=pool unik)
+sebelum tulis, COMMIT ambigu retry idempoten.
+Golden lawan JS hidup 1087/1087 (1043-2 kasus fallback
+lama yang dibalik jadi sukses +46 kasus batch ini),
+sidecar unit 91/91, yur-db 39+5, fmt+clippy
+-D warnings bersih. Belum: PUT providers
+apiKey/PSD/proxy/pool/globalPriority/defaultModel/
+testStatus/lastError + PUT keys
+access/grup/templat/aturan/kuota/reset, models
+catalog-sync/test + GET/PUT /api/models, usage lain
+9 route, OAuth/auth mutasi, cli-tools/tunnel/
+headroom/pxpipe, executor/translator penuh, switch
+penulis DB, single binary final, tes HP, aktivasi
+produksi (pale-tide/hermes-orkut tidak disentuh),
+push/CI. Sisa 203 route-method asli belum tersentuh
+(batch ini memperluas subset route yang sudah ada).
+Kuota 15+15 tidak terpenuhi (satu agent).
