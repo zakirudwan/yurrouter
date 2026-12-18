@@ -31,15 +31,38 @@ permissions:
   id-token: write
 
 jobs:
+  prepare:
+    name: Resolve release commit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      commit: ${{ steps.resolve.outputs.commit }}
+      tag: ${{ steps.resolve.outputs.tag }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
+          fetch-depth: 1
+          persist-credentials: false
+          persist-credentials: false
+      - id: resolve
+        env:
+          TAG_NAME: ${{ needs.prepare.outputs.tag }}
+        run: |
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG_NAME" >> "$GITHUB_OUTPUT"
   ci:
     name: CI gate (commit tag yang sama)
+    needs: prepare
     uses: ./.github/workflows/ci.yml
     with:
-      ref: ${{ inputs.tag || github.event.release.tag_name || github.ref }}
+      ref: ${{ needs.prepare.outputs.commit }}
     permissions:
       contents: read
   publish:
-    needs: ci
+    needs: [prepare, ci]
     name: Publish yurrouter to npm
     runs-on: ubuntu-latest
     timeout-minutes: 45

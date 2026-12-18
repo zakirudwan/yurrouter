@@ -29,6 +29,7 @@ const __secret="__RELAY_SECRET__"; const __given=req.headers.get("x-relay-secret
   delete rawHeaders["host"];
 
   const response = await fetch(targetUrl, {
+    redirect: "manual",
     method: req.method,
     headers: rawHeaders,
     body: req.method !== "GET" && req.method !== "HEAD" ? req.body : undefined,

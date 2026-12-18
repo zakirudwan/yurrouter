@@ -95,6 +95,7 @@
                   class="nav-row yr-transition nav-button"
                   class:active
                   title={compact ? item.label : undefined}
+                  aria-label={compact ? item.label : undefined}
                   aria-expanded={open}
                   aria-controls="media-children"
                   style={active ? `background:${menuColorVar(item, true)}` : undefined}
@@ -115,6 +116,7 @@
                       <li>
                         <a class="nav-row yr-transition" class:active={childActive} href={child.href}
                           title={compact ? child.label : undefined}
+                          aria-label={compact ? child.label : undefined}
                           aria-current={childActive ? "page" : undefined} onclick={onNavigate}>
                           <span class="chip" style={`background:${menuColorVar(child, true)};color:${menuColorVar(child)}`}>
                             <Icon name={child.icon} size={16} filled={childActive} />

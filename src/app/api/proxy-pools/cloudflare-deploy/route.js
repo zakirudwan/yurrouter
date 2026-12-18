@@ -20,6 +20,7 @@ export default {
   const __secret="__RELAY_SECRET__"; const __given=request.headers.get("x-relay-secret")||""; if(__secret && !__secret.startsWith("__") && __given!==__secret) return new Response(JSON.stringify({error:"Unauthorized relay"}),{status:401,headers:{"content-type":"application/json"}}); try{const __h=new URL(target).hostname.toLowerCase(); if(__h==="localhost"||__h.endsWith(".local")||/^(127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|0\.|::1|fc|fd|fe80)/.test(__h)) return new Response(JSON.stringify({error:"Private target blocked"}),{status:403,headers:{"content-type":"application/json"}});}catch{return new Response(JSON.stringify({error:"Invalid target"}),{status:400,headers:{"content-type":"application/json"}});}
   const targetUrl = target.replace(/\\/$/, "") + relayPath;
     const newRequestInit = {
+      redirect: "manual",
       method: request.method,
       headers: new Headers(request.headers),
     };

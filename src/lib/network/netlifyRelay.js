@@ -55,6 +55,7 @@ const __secret="__RELAY_SECRET__"; if(__secret && !__secret.startsWith("__") && 
 
   try {
     const upstream = await fetch(targetUrl, {
+      redirect: "manual",
       method: event.httpMethod,
       headers: forwardHeaders,
       body: event.httpMethod !== "GET" && event.httpMethod !== "HEAD" && event.body

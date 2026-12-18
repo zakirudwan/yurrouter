@@ -23,6 +23,7 @@ const __secret="__RELAY_SECRET__"; const __given=request.headers.get("x-relay-se
   newHeaders.delete("host");
 
   const init = {
+    redirect: "manual",
     method: request.method,
     headers: newHeaders,
   };

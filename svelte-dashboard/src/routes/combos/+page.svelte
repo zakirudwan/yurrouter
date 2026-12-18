@@ -171,7 +171,11 @@
   }
   onMount(load);
 
-  async function persistStrategies(updated) {
+  async function persistStrategies(mutator) {
+    // Baca ulang segar sebelum PATCH (sama legacy): tab basi tidak
+    // menimpa config picker/pipeline yang baru disimpan di legacy.
+    const fresh = await fetchSettings();
+    const updated = mutator({ ...(fresh.comboStrategies || {}) });
     await patchSettings({ comboStrategies: updated });
     strategies = updated;
   }
@@ -181,16 +185,17 @@
   async function setStrategy(comboName, patch) {
     notice = "";
     try {
-      const updated = { ...strategies };
-      const next = { ...(updated[comboName] || {}), ...patch };
-      const meaningful = Object.entries(next).some(([k, v]) => {
-        if (v === undefined || v === null || v === "") return false;
-        if (k === "fallbackStrategy" && v === "fallback") return false;
-        return true;
+      await persistStrategies((updated) => {
+        const next = { ...(updated[comboName] || {}), ...patch };
+        const meaningful = Object.entries(next).some(([k, v]) => {
+          if (v === undefined || v === null || v === "") return false;
+          if (k === "fallbackStrategy" && v === "fallback") return false;
+          return true;
+        });
+        if (!meaningful) delete updated[comboName];
+        else updated[comboName] = next;
+        return updated;
       });
-      if (!meaningful) delete updated[comboName];
-      else updated[comboName] = next;
-      await persistStrategies(updated);
     } catch (e) {
       error = e.message || "Gagal menyimpan strategi.";
     }
@@ -200,7 +205,7 @@
     if (!value || !selectedIds.length) return;
     busy = true;
     try {
-      const updated = { ...strategies };
+      await persistStrategies((updated) => {
       for (const combo of combos.filter((c) => selectedIds.includes(c.id))) {
         if (value === "fallback") {
           const rest = { ...(updated[combo.name] || {}) };
@@ -211,7 +216,8 @@
           updated[combo.name] = { ...(updated[combo.name] || {}), fallbackStrategy: value };
         }
       }
-      await persistStrategies(updated);
+      return updated;
+      });
       notice = `Strategi ${selectedIds.length} combo diperbarui.`;
     } catch (e) {
       error = e.message || "Gagal memperbarui strategi massal.";

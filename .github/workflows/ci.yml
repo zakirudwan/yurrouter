@@ -54,8 +54,13 @@ jobs:
           node -e "const a = require('./rust/yur-native/yur-native.linux-x64-gnu.node'); if (a.hello() !== 'hello from yur-native') throw new Error('addon hello mismatch: ' + a.hello());"
       - name: Unit tests
         working-directory: tests
-        run: >-
-          npx vitest run unit/nonstream-sse-error.test.js unit/yur-feature-flags.test.js
+        # Filter ke file yang ada di ref ter-checkout: gate publish
+        # retry tag lama memakai definisi CI baru lawan source lama,
+        # file tes baru belum ada di tag itu (fail-closed tetap:
+        # file yang ada tetap wajib lolos).
+        run: |
+          files=""
+          for f in unit/nonstream-sse-error.test.js unit/yur-feature-flags.test.js
           unit/request-details-redaction.test.js unit/faseb-flag-config.test.js
           unit/sidecar-launcher.test.js unit/standalone-assets.test.js
           unit/cli-build-artifacts.test.js
@@ -81,7 +86,11 @@ jobs:
           unit/rtkKiro.test.js unit/rtkFindWindows.test.js
           unit/yur-fase8.test.js unit/cowork-mcp-ssrf-guard.test.js
           unit/webhook-test-route.test.js unit/base-executor-retry.test.js
-          unit/executor-ssrf-redirect.test.js
+            unit/executor-ssrf-redirect.test.js; do
+            [ -f "$f" ] && files="$files $f"
+          done
+          echo "unit tests:$files"
+          npx vitest run $files
   rust:
     runs-on: ubuntu-latest
     timeout-minutes: 20

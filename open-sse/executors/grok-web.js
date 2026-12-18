@@ -576,9 +576,13 @@ export class GrokWebExecutor extends BaseExecutor {
         }
         const videoDownloadUrl = videoUrl.startsWith("http") ? videoUrl : `https://assets.grok.com/${videoUrl}`;
         await assertPublicUrlResolved(videoDownloadUrl, { strictDns: true });
+        // Cookie sesi hanya ke host Grok; URL absolut dari output
+        // upstream bisa menunjuk host publik penyerang.
+        const videoHost = new URL(videoDownloadUrl).hostname.toLowerCase();
+        const isGrokHost = videoHost === "grok.com" || videoHost.endsWith(".grok.com");
         const dl = await grokTlsFetch(videoDownloadUrl, {
           method: "GET",
-          headers: { "User-Agent": GROK_TLS_USER_AGENT, Referer: "https://grok.com/", Cookie: cookieHeader },
+          headers: { "User-Agent": GROK_TLS_USER_AGENT, Referer: "https://grok.com/", ...(isGrokHost ? { Cookie: cookieHeader } : {}) },
           timeoutMs: 120000,
           signal,
           redirect: "manual",
