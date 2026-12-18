@@ -219,7 +219,7 @@ export async function assertPublicHostResolved(rawUrl) {
   }
 }
 
-export async function assertPublicUrlResolved(rawUrl) {
+export async function assertPublicUrlResolved(rawUrl, { strictDns = false } = {}) {
   const parsed = assertHttpUrl(rawUrl);
   const host = normalizeHost(parsed.hostname);
   if (isBlockedHost(host)) throw new Error("Blocked URL: internal host");
@@ -233,8 +233,10 @@ export async function assertPublicUrlResolved(rawUrl) {
   try {
     addresses = await dns.promises.lookup(host, { all: true, verbatim: true });
   } catch {
-    // Resolution failure isn't an SSRF signal by itself — let the subsequent
-    // fetch() fail with its own (clearer) network error.
+    // Default fail-open: resolution failure isn't an SSRF signal by itself.
+    // strictDns (redirect hop executor) fail-closed: DNS gagal saat cek
+    // tidak boleh lolos lalu resolve privat saat fetch.
+    if (strictDns) throw new Error("Blocked URL: DNS resolution failed");
     return;
   }
   for (const { address, family } of addresses) {

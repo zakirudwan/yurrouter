@@ -31,7 +31,15 @@ permissions:
   id-token: write
 
 jobs:
+  ci:
+    name: CI gate (commit tag yang sama)
+    uses: ./.github/workflows/ci.yml
+    with:
+      ref: ${{ inputs.tag || github.event.release.tag_name || github.ref }}
+    permissions:
+      contents: read
   publish:
+    needs: ci
     name: Publish yurrouter to npm
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -58,7 +66,7 @@ jobs:
       # membawa npm 10, jadi naikkan npm-nya di CI saja.
       - name: Upgrade npm (trusted publishing needs npm >= 11.5.1)
         run: |
-          npm install -g npm@11
+          npm install -g npm@11.21.3
           node --version
           npm --version
 

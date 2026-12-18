@@ -5,6 +5,9 @@ import { dbg } from "../utils/debugLog.js";
 import { ANTHROPIC_API_VERSION, OPENAI_COMPAT_BASE, ANTHROPIC_COMPAT_BASE } from "../providers/shared.js";
 import { resolveOpenAICompatibleApiType } from "../services/provider.js";
 import { planRequestForExecutor } from "./nativePlan.js";
+import { assertHttpUrl, assertPublicUrlResolved } from "../../src/shared/utils/ssrfGuard.js";
+
+const REDIRECT_CREDENTIAL_HEADERS = ["authorization", "cookie", "x-api-key", "api-key", "x-goog-api-key", "private-token", "x-key", "xi-api-key", "x-subscription-token", "key", "x-portkey-api-key", "x-amz-sso-bearer"];
 
 /**
  * BaseExecutor - Base class for provider executors
@@ -154,15 +157,54 @@ export class BaseExecutor {
         const effectiveProxyOptions = forceFreshSocketByUrl[urlIndex]
           ? { ...(proxyOptions || {}), forceFreshSocket: true }
           : proxyOptions;
-        const response = await proxyAwareFetch(url, {
-          method: "POST",
-          headers,
-          body: bodyStr,
-          signal: mergedSignal,
-          // Protocol adapters that need their own transport (opencode's TLS
-          // fingerprint) override the direct path; proxies still take priority.
-          ...(directFetch ? { directFetch } : {}),
-        }, effectiveProxyOptions);
+        // Redirect manual + guard SSRF: baseUrl terkonfigurasi boleh privat
+        // (self-hosted), tapi hop beda origin wajib publik (DNS strict),
+        // kredensial dicabut cross-origin, publik tidak boleh balik ke
+        // origin privat terkonfigurasi. Adapter directFetch yang mengikuti
+        // redirect internal tetap residual terdokumentasi.
+        assertHttpUrl(url);
+        const configuredOrigin = new URL(url).origin;
+        let currentUrl = url;
+        let currentHeaders = { ...headers };
+        let currentMethod = "POST";
+        let currentBody = bodyStr;
+        let leftConfigured = false;
+        let response;
+        for (let hop = 0; ; hop++) {
+          response = await proxyAwareFetch(currentUrl, {
+            method: currentMethod,
+            headers: currentHeaders,
+            body: currentBody,
+            signal: mergedSignal,
+            redirect: "manual",
+            ...(directFetch ? { directFetch } : {}),
+          }, effectiveProxyOptions);
+          const location = [301, 302, 303, 307, 308].includes(response.status)
+            ? response.headers?.get?.("location") : null;
+          if (!location) break;
+          if (hop >= 5) { const e = new Error("Blocked URL: too many redirects"); e.nonRetryable = true; throw e; }
+          const nextUrl = new URL(location, currentUrl).toString();
+          assertHttpUrl(nextUrl);
+          if (new URL(nextUrl).origin !== configuredOrigin) {
+            leftConfigured = true;
+            await assertPublicUrlResolved(nextUrl, { strictDns: true });
+          } else if (leftConfigured) {
+            await assertPublicUrlResolved(nextUrl, { strictDns: true });
+          }
+          await response.body?.cancel?.().catch(() => {});
+          if (new URL(nextUrl).origin !== new URL(currentUrl).origin) {
+            currentHeaders = { ...currentHeaders };
+            for (const name of Object.keys(currentHeaders)) {
+              const lower = name.toLowerCase();
+              if (REDIRECT_CREDENTIAL_HEADERS.includes(lower) || lower.endsWith("-api-key") || lower.includes("token") || lower.includes("secret") || lower.includes("auth") || lower.includes("session") || lower.includes("credential")) delete currentHeaders[name];
+            }
+          }
+          if (response.status === 303 || ((response.status === 301 || response.status === 302) && currentMethod === "POST")) {
+            currentMethod = "GET";
+            currentBody = undefined;
+          }
+          currentUrl = nextUrl;
+        }
         clearTimeout(connectTimer);
         const ct = response.headers?.get?.("content-type") || "";
         const cl = response.headers?.get?.("content-length") || "?";
@@ -189,6 +231,7 @@ export class BaseExecutor {
         dbg("FETCH", `${this.provider.toUpperCase()} ✖ ${error.name}: ${error.message}${isConnectTimeout ? " (connect timeout)" : ""}`);
         // Connect timeout is internal — convert to retryable network error, don't propagate AbortError
         if (error.name === "AbortError" && !isConnectTimeout) throw error;
+        if (error.nonRetryable || String(error.message || "").startsWith("Blocked URL")) throw error;
 
         // Map network/fetch exceptions to 502 retry config; force a fresh socket on retry
         // so a silently-dropped keep-alive socket is never reused from the pool.

@@ -93,3 +93,25 @@ test("resolveV2File memetakan rute + menolak traversal", () => {
   assert.equal(resolveV2File(dir, ["..", "secret"]), null);
   assert.equal(resolveV2File(dir, ["_app", "..", "..", "etc"]), null);
 });
+
+test("Penyedia Media accordion 7 anak, tidak ada href root 404", () => {
+  const all = NAV.flatMap((g) => g.items);
+  const media = all.find((i) => i.legacyHref === "/dashboard/media-providers");
+  assert.ok(media);
+  assert.equal(media.badge, null);
+  assert.deepEqual(media.children.map((c) => c.href), [
+    "/dashboard/media-providers/embedding",
+    "/dashboard/media-providers/image",
+    "/dashboard/media-providers/tts",
+    "/dashboard/media-providers/stt",
+    "/dashboard/media-providers/video",
+    "/dashboard/media-providers/systemone",
+    "/dashboard/media-providers/web",
+  ]);
+  for (const item of all) {
+    for (const node of [item, ...(item.children || [])]) {
+      if (node.children) continue; // induk accordion bukan link
+      assert.notEqual(node.href, "/dashboard/media-providers");
+    }
+  }
+});

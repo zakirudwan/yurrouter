@@ -92,6 +92,14 @@ import arrowForward from "@material-symbols/svg-400/outlined/arrow_forward.svg?r
 import densitySmall from "@material-symbols/svg-400/outlined/density_small.svg?raw";
 import densityMedium from "@material-symbols/svg-400/outlined/density_medium.svg?raw";
 
+import dataArray from "@material-symbols/svg-400/outlined/data_array.svg?raw";
+import brush from "@material-symbols/svg-400/outlined/brush.svg?raw";
+import movie from "@material-symbols/svg-400/outlined/movie.svg?raw";
+import recordVoiceOver from "@material-symbols/svg-400/outlined/record_voice_over.svg?raw";
+import mic from "@material-symbols/svg-400/outlined/mic.svg?raw";
+import psychology from "@material-symbols/svg-400/outlined/psychology.svg?raw";
+import travelExplore from "@material-symbols/svg-400/outlined/travel_explore.svg?raw";
+
 export const ICONS = {
   api, dns, layers, bar_chart: barChart, visibility, visibility_off: visibilityOff,
   data_usage: dataUsage, group, leaderboard, chat, document_scanner: documentScanner,
@@ -108,6 +116,8 @@ export const ICONS = {
   arrow_forward: arrowForward, swap_horiz: swapHoriz, compress,
   density_small: densitySmall, density_medium: densityMedium,
   neurology, search_off: searchOff, info, edit,
+  data_array: dataArray, brush, movie, record_voice_over: recordVoiceOver,
+  mic, psychology, travel_explore: travelExplore,
 };
 
 // emoji_events/expand_more berganti nama di Material Symbols baru

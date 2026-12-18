@@ -122,9 +122,17 @@ jobs:
           console.log(`latest promotion: ${promoteLatest ? "enabled" : "disabled"}`);
           NODE
 
+  ci:
+    name: CI gate (commit tag yang sama)
+    needs: prepare
+    uses: ./.github/workflows/ci.yml
+    with:
+      ref: ${{ needs.prepare.outputs.commit }}
+    permissions:
+      contents: read
   build:
     name: Build ${{ matrix.platform }}
-    needs: prepare
+    needs: [prepare, ci]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     env:

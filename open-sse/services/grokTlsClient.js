@@ -52,7 +52,7 @@ export function isCloudflareChallenge(text) {
  * is buffered (Grok's NDJSON replies are small), so downstream `.body` /
  * `.text()` consumers keep working unchanged.
  */
-export async function grokTlsFetch(url, { method = "GET", headers = {}, body, timeoutMs = 120000, signal } = {}) {
+export async function grokTlsFetch(url, { method = "GET", headers = {}, body, timeoutMs = 120000, signal, redirect } = {}) {
   let session;
   try {
     session = await loadSession();
@@ -65,7 +65,7 @@ export async function grokTlsFetch(url, { method = "GET", headers = {}, body, ti
   const options = {
     method: method.toUpperCase(),
     headers,
-    redirect: "follow",
+    redirect: redirect || "follow",
     timeout: timeoutMs,
   };
   if (body !== undefined) options.body = body;

@@ -111,6 +111,8 @@ export default function PipelineConfigCard() {
   const [error, setError] = useState(null);
   const [notice, setNotice] = useState(null);
   const comboNameRef = useRef("");
+  const [rtkCatalog, setRtkCatalog] = useState(null);
+  const [rtkCatalogError, setRtkCatalogError] = useState(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -138,6 +140,18 @@ export default function PipelineConfigCard() {
   }, []);
 
   useEffect(() => { load(); }, [load]);
+
+  useEffect(() => {
+    let alive = true;
+    fetch("/api/yur/rtk/filters", { cache: "no-store" })
+      .then(async (res) => {
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data?.error || "gagal memuat katalog filter RTK");
+        if (alive) setRtkCatalog(data);
+      })
+      .catch((err) => { if (alive) setRtkCatalogError(err?.message || "gagal memuat katalog filter RTK"); });
+    return () => { alive = false; };
+  }, []);
 
   const pickCombo = (name) => {
     comboNameRef.current = name;
@@ -198,6 +212,25 @@ export default function PipelineConfigCard() {
   }
 
   const [cacheF, guardrailsF, rtkF, personaF, gcfF, webExecF, promptCacheF] = FEATURES;
+  const rtkAllIds = (rtkCatalog?.filters || []).map((f) => f.id);
+  // Set efektif = filters ∩ categories (semantik AND server); tanpa
+  // keduanya = semua. Katalog belum termuat + categories saja: tampilkan
+  // belum tahu (null hanya bila benar-benar semua).
+  const rtkSelected = (() => {
+    if (form.rtkFilters === undefined && form.rtkCategories === undefined) return null;
+    const byFilter = form.rtkFilters === undefined ? null : new Set(form.rtkFilters);
+    const byCategory = form.rtkCategories === undefined ? null
+      : new Set((rtkCatalog?.filters || []).filter((f) => form.rtkCategories.includes(f.category)).map((f) => f.id));
+    if (byFilter && byCategory) return new Set([...byFilter].filter((id) => byCategory.has(id)));
+    return byFilter || byCategory || new Set();
+  })();
+  const toggleRtkFilter = (id) => {
+    const current = rtkSelected === null ? new Set(rtkAllIds) : new Set(rtkSelected);
+    if (current.has(id)) current.delete(id); else current.add(id);
+    // Satu dimensi saja: picker menulis filters, categories dibersihkan
+    // supaya semantik AND tidak membingungkan.
+    patch({ rtkFilters: [...current], rtkCategories: undefined });
+  };
 
   return (
     <Card
@@ -321,6 +354,43 @@ export default function PipelineConfigCard() {
               hint="0 = bawaan filter."
               className="w-full min-w-0 max-w-[240px]"
             />
+          </div>
+          <div className="flex min-w-0 flex-col gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-sm font-medium text-text-main">Filter RTK{rtkCatalog ? ` (${rtkAllIds.length})` : ""}</span>
+              <span className="text-xs text-text-muted">
+                {!rtkCatalog ? "Memuat katalog…" : rtkSelected === null ? "Semua filter aktif" : `${rtkSelected.size} dari ${rtkAllIds.length} aktif`}
+              </span>
+              <button type="button" disabled={!rtkCatalog} className="min-h-[44px] rounded-[10px] bg-surface-2 px-3 text-[13px] font-medium disabled:opacity-50"
+                onClick={() => patch({ rtkFilters: undefined, rtkCategories: undefined })}>Semua</button>
+              <button type="button" disabled={!rtkCatalog} className="min-h-[44px] rounded-[10px] bg-surface-2 px-3 text-[13px] font-medium disabled:opacity-50"
+                onClick={() => patch({ rtkFilters: [], rtkCategories: undefined })}>Tidak ada</button>
+            </div>
+            {form.rtkCategories !== undefined && (
+              <p className="text-[13px] text-amber-600 dark:text-amber-400">
+                Combo ini memakai allowlist kategori dari API; mengubah picker akan menggantinya dengan daftar filter.
+              </p>
+            )}
+            {rtkCatalogError && <p className="text-[13px] text-red-500">{rtkCatalogError}</p>}
+            {!rtkCatalog && !rtkCatalogError && <p className="text-[13px] text-text-muted">Memuat katalog filter…</p>}
+            {rtkCatalog && (rtkCatalog.categories || []).map((cat) => (
+              <fieldset key={cat} className="min-w-0">
+                <legend className="text-xs font-semibold uppercase tracking-wide text-text-muted">{cat}</legend>
+                <div className="mt-1 grid grid-cols-1 gap-1 sm:grid-cols-2">
+                  {rtkCatalog.filters.filter((f) => f.category === cat).map((f) => (
+                    <label key={f.id} className="flex min-h-[44px] min-w-0 items-center gap-2 rounded-[10px] bg-surface-2 px-3 py-2">
+                      <input type="checkbox" className="h-5 w-5 shrink-0"
+                        checked={rtkSelected === null || rtkSelected.has(f.id)}
+                        onChange={() => toggleRtkFilter(f.id)} />
+                      <span className="min-w-0">
+                        <span className="block truncate text-[13px] font-medium text-text-main">{f.label}</span>
+                        <span className="block truncate text-xs text-text-muted">{f.id}</span>
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+            ))}
           </div>
         </Section>
 

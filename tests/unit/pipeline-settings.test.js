@@ -238,3 +238,24 @@ describe("bentuk simpan dibaca chatPipeline", () => {
     expect(on.fairshare).toEqual({ active: true, mode: "enforce", limitTokensPerWindow: 500 });
   });
 });
+
+describe("RTK picker tri-state + preservasi toggle", () => {
+  it("enabled:false mempertahankan filters/categories", () => {
+    const { value, error } = normalizePipeline({
+      rtk: { enabled: false, filters: ["git-log"], categories: ["git"] },
+    });
+    expect(error).toBeNull();
+    expect(value.rtk).toMatchObject({ enabled: false, filters: ["git-log"], categories: ["git"] });
+  });
+
+  it("form toggle off tetap menyimpan pilihan, [] beda dari undefined", () => {
+    const form = pipelineFormFromPipeline({ rtk: { enabled: true, filters: [] } });
+    expect(form.rtkFilters).toEqual([]);
+    form.rtkEnabled = false;
+    const { value } = pipelineFromForm(form);
+    expect(value.rtk).toMatchObject({ enabled: false, filters: [] });
+    const all = pipelineFormFromPipeline({ rtk: { enabled: true } });
+    expect(all.rtkFilters).toBeUndefined();
+    expect(pipelineFromForm(all).value.rtk.filters).toBeUndefined();
+  });
+});

@@ -149,9 +149,11 @@ export function normalizePipeline(raw) {
   }
 
   const rtk = asSection(raw.rtk);
-  if (rtk && rtk.enabled !== false) {
+  if (rtk) {
+    // enabled:false dipertahankan supaya pilihan filter picker tidak
+    // hilang saat toggle dimatikan lalu dinyalakan lagi.
     out.rtk = {
-      enabled: true,
+      enabled: rtk.enabled !== false,
       style: RTK_STYLES.includes(rtk.style) ? rtk.style : null,
       maxLines: Math.trunc(clampNumber(rtk.maxLines, 0, 10000, 0)),
     };
@@ -404,9 +406,9 @@ export function pipelineFromForm(form) {
       outboundSchema: outbound.value,
     };
   }
-  if (f.rtkEnabled) {
+  if (f.rtkEnabled || f.rtkFilters !== undefined || f.rtkCategories !== undefined || f.rtkStyle || Number(f.rtkMaxLines) > 0) {
     raw.rtk = {
-      enabled: true,
+      enabled: Boolean(f.rtkEnabled),
       style: f.rtkStyle || null,
       maxLines: Number(f.rtkMaxLines),
       filters: f.rtkFilters,

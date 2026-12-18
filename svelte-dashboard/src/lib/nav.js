@@ -2,7 +2,7 @@
 // Daftar menu TIDAK disalin di sini — diimpor langsung dari repo induk,
 // sama seperti Sidebar React. Modul itu plain JS tanpa React/DOM memang
 // disiapkan untuk ini (lihat komentar di navigation.js).
-import { NAV_GROUPS, menuColorVar } from "../../../src/shared/navigation.js";
+import { NAV_GROUPS, menuColorVar, buildCommandItems } from "../../../src/shared/navigation.js";
 
 export { menuColorVar };
 
@@ -81,6 +81,15 @@ export const NAV = NAV_GROUPS.map((group) => ({
     legacyHref: item.href,
     migrated: isMigrated(item),
     badge: isMigrated(item) ? "v2" : null,
+    // Media Providers bukan halaman (root legacy 404) — accordion
+    // 7 tujuan media dari sumber tunggal, paritas Sidebar legacy.
+    ...(item.href === "/dashboard/media-providers"
+      ? {
+          children: buildCommandItems()
+            .filter((c) => c.section === "Media")
+            .map((c) => ({ ...c, label: NAV_LABEL_ID[c.label] || c.label, legacyHref: c.href })),
+        }
+      : {}),
   })),
 }));
 

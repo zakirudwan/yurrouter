@@ -13,13 +13,22 @@
 
   let query = $state("");
   let openGroups = $state({ utilitas: true, system: true });
+  let mediaOpen = $state(false);
 
   const searching = $derived(query.trim().length > 0);
   const visibleGroups = $derived(
     NAV.map((group) => ({
       ...group,
       items: searching
-        ? group.items.filter((item) => item.label.toLowerCase().includes(query.trim().toLowerCase()))
+        ? group.items
+            .map((item) => {
+              const q = query.trim().toLowerCase();
+              if (!item.children) return item.label.toLowerCase().includes(q) ? item : null;
+              if (item.label.toLowerCase().includes(q)) return item;
+              const children = item.children.filter((c) => c.label.toLowerCase().includes(q));
+              return children.length ? { ...item, children } : null;
+            })
+            .filter(Boolean)
         : group.items,
     })).filter((group) => group.items.length > 0)
   );
@@ -79,6 +88,44 @@
           {#each group.items as item (item.href + item.label)}
             {@const active = isActive(item, page.url.pathname)}
             <li>
+              {#if item.children}
+                {@const open = searching || mediaOpen}
+                <button
+                  type="button"
+                  class="nav-row yr-transition nav-button"
+                  class:active
+                  title={compact ? item.label : undefined}
+                  aria-expanded={open}
+                  aria-controls="media-children"
+                  style={active ? `background:${menuColorVar(item, true)}` : undefined}
+                  onclick={() => (mediaOpen = !mediaOpen)}
+                >
+                  <span class="chip" style={active ? `background:${menuColorVar(item)};color:#fff` : `background:${menuColorVar(item, true)};color:${menuColorVar(item)}`}>
+                    <Icon name={item.icon} size={17} filled={active} />
+                  </span>
+                  {#if !compact}
+                    <span class="nav-label">{item.label}</span>
+                    <span class="chevron" class:open><Icon name="expand_more" size={16} /></span>
+                  {/if}
+                </button>
+                {#if open}
+                  <ul class="nav-list nav-children" id="media-children">
+                    {#each item.children as child (child.href)}
+                      {@const childActive = isActive(child, page.url.pathname)}
+                      <li>
+                        <a class="nav-row yr-transition" class:active={childActive} href={child.href}
+                          title={compact ? child.label : undefined}
+                          aria-current={childActive ? "page" : undefined} onclick={onNavigate}>
+                          <span class="chip" style={`background:${menuColorVar(child, true)};color:${menuColorVar(child)}`}>
+                            <Icon name={child.icon} size={16} filled={childActive} />
+                          </span>
+                          {#if !compact}<span class="nav-label">{child.label}</span>{/if}
+                        </a>
+                      </li>
+                    {/each}
+                  </ul>
+                {/if}
+              {:else}
               <a
                 class="nav-row yr-transition"
                 class:active
@@ -101,6 +148,7 @@
                   {#if item.badge}<span class="badge">{item.badge}</span>{/if}
                 {/if}
               </a>
+              {/if}
             </li>
           {/each}
         </ul>
@@ -299,6 +347,9 @@
     justify-content: center;
     padding: 5px 0;
   }
+  .nav-button { width: 100%; text-align: left; font: inherit; }
+  .nav-children { margin: 2px 0 4px 18px; }
+  .compact .nav-children { margin-left: 0; }
   .nav-row:hover {
     background: var(--color-surface-2);
     color: var(--color-text-main);

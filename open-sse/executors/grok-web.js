@@ -4,6 +4,7 @@ import { PROVIDERS } from "../config/providers.js";
 import { SSE_DONE, SSE_HEADERS_NO_BUFFER } from "../utils/sseConstants.js";
 import { sseChunk } from "../utils/sse.js";
 import { GROK_TLS_USER_AGENT, GrokTlsUnavailableError, grokTlsFetch, isCloudflareChallenge } from "../services/grokTlsClient.js";
+import { assertPublicUrlResolved } from "../../src/shared/utils/ssrfGuard.js";
 import { buildToolRegistry, buildGrokMessage, mapNativeToolCard, parseClientToolCallMarkup, hasOpenToolCallMarkup } from "./grok-web-tools.js";
 import { buildGrokCookieHeader } from "../utils/webCookieAuth.js";
 
@@ -433,7 +434,7 @@ export class GrokWebExecutor extends BaseExecutor {
     let response;
     try {
       response = await grokTlsFetch(GROK_CHAT_API, {
-        method: "POST", headers, body: JSON.stringify(grokPayload), timeoutMs: 120000, signal,
+        method: "POST", headers, body: JSON.stringify(grokPayload), timeoutMs: 120000, signal, redirect: "manual",
       });
     } catch (err) {
       if (err instanceof GrokTlsUnavailableError) {
@@ -557,7 +558,7 @@ export class GrokWebExecutor extends BaseExecutor {
         };
       const res = await grokTlsFetch(GROK_CHAT_API, {
         method: "POST", headers, body: JSON.stringify(payload),
-        timeoutMs: kind === "video" ? VIDEO_TURN_TIMEOUT_MS : IMAGE_TURN_TIMEOUT_MS, signal,
+        timeoutMs: kind === "video" ? VIDEO_TURN_TIMEOUT_MS : IMAGE_TURN_TIMEOUT_MS, signal, redirect: "manual",
       });
       const text = await res.text();
       if (!res.ok || isCloudflareChallenge(text)) {
@@ -573,11 +574,14 @@ export class GrokWebExecutor extends BaseExecutor {
           log?.warn?.("GROK-WEB", `no video URL in stream, tail: ${text.slice(-300)}`);
           throw new Error("grok returned no video asset — quota may be exhausted (1 video/day) or the prompt was moderated");
         }
-        const dl = await grokTlsFetch(videoUrl.startsWith("http") ? videoUrl : `https://assets.grok.com/${videoUrl}`, {
+        const videoDownloadUrl = videoUrl.startsWith("http") ? videoUrl : `https://assets.grok.com/${videoUrl}`;
+        await assertPublicUrlResolved(videoDownloadUrl, { strictDns: true });
+        const dl = await grokTlsFetch(videoDownloadUrl, {
           method: "GET",
           headers: { "User-Agent": GROK_TLS_USER_AGENT, Referer: "https://grok.com/", Cookie: cookieHeader },
           timeoutMs: 120000,
           signal,
+          redirect: "manual",
         });
         if (!dl.ok) throw new Error(`video download failed: HTTP ${dl.status}`);
         const buf = Buffer.from(await dl.arrayBuffer());
@@ -604,6 +608,7 @@ export class GrokWebExecutor extends BaseExecutor {
         headers: { "User-Agent": GROK_TLS_USER_AGENT, Referer: "https://grok.com/", Cookie: cookieHeader },
         timeoutMs: 60000,
         signal,
+        redirect: "manual",
       });
       if (!dl.ok) throw new Error(`image download failed: HTTP ${dl.status}`);
       const buf = Buffer.from(await dl.arrayBuffer());
