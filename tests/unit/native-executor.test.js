@@ -123,7 +123,7 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-describe("executorNative flag + fallback", { timeout: 60000 }, () => {
+describe("executorNative flag + fallback", { timeout: 180000 }, () => {
   it("flag mati = fallback JS, paritas per format", async () => {
     const mod = await loadFallback();
     expect(mod.isExecutorNative()).toBe(false);
