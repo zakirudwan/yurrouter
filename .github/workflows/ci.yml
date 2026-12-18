@@ -63,34 +63,34 @@ jobs:
         # file yang ada tetap wajib lolos).
         run: |
           files=""
-          for f in unit/nonstream-sse-error.test.js unit/yur-feature-flags.test.js
-          unit/request-details-redaction.test.js unit/faseb-flag-config.test.js
-          unit/sidecar-launcher.test.js unit/standalone-assets.test.js
-          unit/cli-build-artifacts.test.js
-          unit/native-config-fallback.test.js unit/native-config-wiring.test.js
-          unit/native-loader.test.js unit/native-r2.test.js unit/native-r3.test.js
-          unit/native-r4.test.js unit/native-r5.test.js unit/native-sse.test.js
-          unit/native-tokenizer.test.js unit/native-translator.test.js
-          unit/native-executor.test.js
-          unit/native-usage.test.js unit/combo-invalidate.test.js
-          unit/settings-invalidate.test.js unit/provider-node-invalidate.test.js
-          unit/api-key-invalidate.test.js unit/connection-invalidate.test.js
-          unit/rtk-batch-p0.test.js unit/rtk.test.js unit/fase3-rest-rtk.test.js
-          unit/fase4-pipeline-wiring.test.js unit/pipeline-settings.test.js
-          unit/buildOutputFilter.test.js unit/custom-prompt.test.js
-          unit/headroom-chat-core.test.js unit/persona-scoped.test.js
-          unit/dashboard-guard.test.js unit/yur-context-compression.test.js
-          unit/pxpipe.test.js unit/pxpipe-boot.test.js
-          unit/security-scan-reject-fix.test.js unit/yur-masking-scoring.test.js
-          unit/security-audit.test.js unit/ssrf-guard-hardening.test.js
-          unit/search-ssrf-guard.test.js unit/provider-nodes-validate-ssrf.test.js
-          unit/webhook.test.js unit/piiMasking.test.js unit/probe-target.test.js
-          unit/internal-probe-auth.test.js unit/buildOutputFilterAdversarial.test.js
-          unit/rtkKiro.test.js unit/rtkFindWindows.test.js
-          unit/yur-fase8.test.js unit/cowork-mcp-ssrf-guard.test.js
-          unit/webhook-test-route.test.js unit/base-executor-retry.test.js
-            unit/executor-ssrf-redirect.test.js unit/fix-batch-ssrf-scan-rtk-persona.test.js
-            unit/nous-provider-routes.test.js unit/image-fetch-hardening.test.js
+          for f in unit/nonstream-sse-error.test.js unit/yur-feature-flags.test.js \
+          unit/request-details-redaction.test.js unit/faseb-flag-config.test.js \
+          unit/sidecar-launcher.test.js unit/standalone-assets.test.js \
+          unit/cli-build-artifacts.test.js \
+          unit/native-config-fallback.test.js unit/native-config-wiring.test.js \
+          unit/native-loader.test.js unit/native-r2.test.js unit/native-r3.test.js \
+          unit/native-r4.test.js unit/native-r5.test.js unit/native-sse.test.js \
+          unit/native-tokenizer.test.js unit/native-translator.test.js \
+          unit/native-executor.test.js \
+          unit/native-usage.test.js unit/combo-invalidate.test.js \
+          unit/settings-invalidate.test.js unit/provider-node-invalidate.test.js \
+          unit/api-key-invalidate.test.js unit/connection-invalidate.test.js \
+          unit/rtk-batch-p0.test.js unit/rtk.test.js unit/fase3-rest-rtk.test.js \
+          unit/fase4-pipeline-wiring.test.js unit/pipeline-settings.test.js \
+          unit/buildOutputFilter.test.js unit/custom-prompt.test.js \
+          unit/headroom-chat-core.test.js unit/persona-scoped.test.js \
+          unit/dashboard-guard.test.js unit/yur-context-compression.test.js \
+          unit/pxpipe.test.js unit/pxpipe-boot.test.js \
+          unit/security-scan-reject-fix.test.js unit/yur-masking-scoring.test.js \
+          unit/security-audit.test.js unit/ssrf-guard-hardening.test.js \
+          unit/search-ssrf-guard.test.js unit/provider-nodes-validate-ssrf.test.js \
+          unit/webhook.test.js unit/piiMasking.test.js unit/probe-target.test.js \
+          unit/internal-probe-auth.test.js unit/buildOutputFilterAdversarial.test.js \
+          unit/rtkKiro.test.js unit/rtkFindWindows.test.js \
+          unit/yur-fase8.test.js unit/cowork-mcp-ssrf-guard.test.js \
+          unit/webhook-test-route.test.js unit/base-executor-retry.test.js \
+            unit/executor-ssrf-redirect.test.js unit/fix-batch-ssrf-scan-rtk-persona.test.js \
+            unit/nous-provider-routes.test.js unit/image-fetch-hardening.test.js \
             unit/revise-round2-ssrf.test.js; do
             [ -f "$f" ] && files="$files $f"
           done
