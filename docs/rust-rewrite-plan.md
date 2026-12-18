@@ -1347,3 +1347,51 @@ user + alasan. Fallback rate hanya turun; lift/single-binary
 ditolak selama fallback > 0. Ledger angka per batch:
 docs/rust-parity-ledger.md (terakhir 1393/1393 batch24;
 batch25 golden belum jalan = gate belum lolos, tidak aktivasi).
+
+## Batch API #26 (tunnel status via kanal state Node), 18 Des 2026
+Spec docs/rust-tunnel-status-spec.md, di atas batch
+#25 pxpipe/headroom (e76d3fe2; 198 path/307 method
+asli sisa). Satu route-method baru GET
+/api/tunnel/status, flag YUR_API_RUST saja nol
+notify/audit/tulis. Probe proses Node
+(cloudflared PID, cache tailscale loggedIn/running,
+download) lewat kanal state internal baru GET
+/api/yur/internal/tunnel-state token state yang sama
+dengan usage-state (terpisah dari invalidasi; guard
+pengecualian GET+token sesudah CSRF+publik, route
+cek constant-time sebelum probe, 403 generik).
+Snapshot tri-state minimal {v:1,tunnelRunning,
+tailscaleLoggedIn,tailscaleRunning,download}
+boolean-atau-null lazy short-circuit persis manager,
+tanpa URL/shortId/pid/secret/settings; handler murni
+DI pola usageState, probe dari modul tunnel yang
+sama. Rust tunnel_status.rs: header ganda (termasuk
+x-yur-internal-token klien) fallback sebelum publik
+-> publik 404 -> auth 401 (BUKAN local-only) ->
+fetch loopback timeout 5 dtk cap 64 KiB tanpa
+redirect -> assembly settings DB +
+DATA_DIR/tunnel/state.json subset, skew
+null+enabled fallback, urutan kunci persis JS,
+Vary Origin, nol notify/mutasi. Method lain/
+kapital/slash/encode/subpath fallback Node;
+enable/disable/tailscale-* + path internal tidak
+didaftarkan (404 sidecar); token internal klien
+dibuang di proxy(). Budget-per-key mati, branding
+tetap, Keybit/xiangchipi/Kei mati. Golden lawan JS
+hidup 1446/1446 (on/off kombinasi, gating,
+download, guard anon/publik/ganda nol fetch, state
+aneh/skew fallback lalu pulih, state.json aneh,
+konstanta drift manager/route/guard), unit Rust
+tunnel_status 4/4, unit JS tunnel-state+guard+
+usage-state 58/58, fmt+clippy -D warnings bersih,
+eslint bersih. Belum: tunnel lain 6 route
+(enable/disable/tailscale-* spawn/login/install),
+cli-tools/headroom/pxpipe sisa, usage
+stream/export/[connectionId], catalog-sync +
+models/test POST, PUT providers/keys sisa,
+OAuth/auth mutasi, executor/translator penuh,
+switch penulis DB, single binary final, tes HP,
+aktivasi produksi (pale-tide/hermes-orkut tidak
+disentuh), push/CI. Sisa 197 path/306 method asli
+belum tersentuh. Kuota 15+15 tidak terpenuhi (satu
+agent editor).

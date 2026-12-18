@@ -29,6 +29,7 @@ mod pxpipe;
 mod request_details;
 mod settings_mut;
 mod templates_mut;
+mod tunnel_status;
 mod usage;
 mod usage_stats;
 
@@ -72,10 +73,12 @@ struct AppState {
     /// mutasi fallback Node sebelum tulis.
     invalidate_token: Option<String>,
     /// Token kanal state Rust<-Node read-only (usage
-    /// stats/history batch #23): hanya
+    /// stats/history batch #23 + tunnel status batch
+    /// #26): hanya
     /// YUR_INTERNAL_STATE_TOKEN >=32 dari launcher,
     /// terpisah dari token invalidasi. Absen = stats/
-    /// history fallback Node sebelum fetch apa pun.
+    /// history/tunnel-status fallback Node sebelum
+    /// fetch apa pun.
     state_token: Option<String>,
     /// YUR_PUBLIC_MODE=1 (guard batch #2: jalur publik -> 404).
     public_mode: bool,
@@ -258,6 +261,11 @@ async fn main() {
         .route("/api/pxpipe/stats", any(api_route))
         .route("/api/pxpipe/logs", any(api_route))
         .route("/api/headroom/extras", any(api_route))
+        // Batch API #26: GET /api/tunnel/status via
+        // kanal state Node (probe proses); enable/
+        // disable/tailscale-* + path internal tetap
+        // tidak didaftarkan (404 sidecar).
+        .route("/api/tunnel/status", any(api_route))
         // Tahap 6 langkah pertama: dashboard statis ter-embed.
         // /api/* tetap Node (belum di-port); sidecar tidak
         // menyajikan API apa pun dari sini.
@@ -326,6 +334,11 @@ const HOP_HEADERS: &[&str] = &[
     "proxy-authorization",
     "proxy-connection",
     "x-yur-sidecar",
+    // Token kanal internal kiriman klien tidak pernah
+    // diteruskan ke Node (batch #26): klien tidak bisa
+    // mencapai endpoint internal lewat proxy, dan
+    // fallback tidak boleh membawa kredensial internal.
+    "x-yur-internal-token",
 ];
 
 /// Hanya /v1, /v1/ dan /v1/* (sesudah percent-decode), tanpa segmen
@@ -366,6 +379,7 @@ const API_BATCH_PATHS: &[&str] = &[
     "/api/pxpipe/stats",
     "/api/pxpipe/logs",
     "/api/headroom/extras",
+    "/api/tunnel/status",
 ];
 
 /// Path batch persis, atau varian kapital/trailing-slash yang di
@@ -413,6 +427,9 @@ fn is_api_batch_path(decoded: &str) -> bool {
         || lower.starts_with("/api/pxpipe/stats/")
         || lower.starts_with("/api/pxpipe/logs/")
         || lower.starts_with("/api/headroom/extras/")
+        // Subpath tunnel/status: sama. Tunnel lain
+        // (enable/disable/tailscale-*) BUKAN path batch.
+        || lower.starts_with("/api/tunnel/status/")
 }
 
 /// /api/keys/<satu segmen> (PUT/DELETE batch #11 +
@@ -4219,6 +4236,146 @@ async fn usage_stats_route(
     }
 }
 
+/// Batch API #26: GET /api/tunnel/status read-only aman
+/// via kanal state Node (docs/rust-tunnel-status-spec.md).
+/// Flag YUR_API_RUST saja (bukan flag tulis), tanpa
+/// notify/audit/tulis. Urutan: header ganda (termasuk
+/// x-yur-internal-token kiriman klien) fallback sebelum
+/// publik -> mode publik 404 -> auth 401 (BUKAN
+/// local-only: status tidak ada di LOCAL_ONLY_PATHS
+/// dashboardGuard, hanya PROTECTED /api/tunnel) ->
+/// fetch state internal (token state + upstream
+/// loopback saja, timeout 5 dtk, cap 64 KiB, tanpa
+/// redirect) -> assembly settings DB +
+/// DATA_DIR/tunnel/state.json. Gagal/bentuk aneh/skew
+/// di titik mana pun sebelum jawab = fallback proxy
+/// request utuh ke Node (token internal klien dibuang
+/// di proxy()).
+async fn tunnel_status_route(state: AppState, peer: SocketAddr, req: Request) -> Response {
+    if !state.api_rust || state.state_token.is_none() || !upstream_is_loopback_http(&state.upstream)
+    {
+        return proxy(State(state), ConnectInfo(peer), req).await;
+    }
+    let headers = req.headers().clone();
+    let headers_ok = headers.values().all(|v| v.to_str().is_ok())
+        && [
+            "cookie",
+            "x-9r-cli-token",
+            "x-yur-public",
+            "host",
+            "origin",
+            "x-yur-internal-token",
+        ]
+        .iter()
+        .all(|name| headers.get_all(*name).iter().count() <= 1);
+    if !headers_ok {
+        return proxy(State(state), ConnectInfo(peer), req).await;
+    }
+    if state.public_mode && headers.get("x-yur-public").and_then(|v| v.to_str().ok()) == Some("1") {
+        return batch2_deny(StatusCode::NOT_FOUND, "Not found");
+    }
+    let local = is_local_request(peer, &headers);
+    let cookie = headers
+        .get("cookie")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+    let cli_token = headers
+        .get("x-9r-cli-token")
+        .and_then(|v| v.to_str().ok())
+        .filter(|v| !v.is_empty())
+        .map(str::to_string);
+    let db_path = state.db_path.clone();
+    let data_dir = state.data_dir.clone();
+    let headroom_url = state.headroom_url.clone();
+    enum Guarded {
+        Allow(serde_json::Value),
+        Deny,
+        Fallback,
+    }
+    let guarded = tokio::task::spawn_blocking(move || -> Guarded {
+        let Ok(db) = yur_db::YurDb::open_readonly(&db_path) else {
+            return Guarded::Fallback;
+        };
+        let Ok(raw) = db.settings_raw() else {
+            return Guarded::Fallback;
+        };
+        if !raw.is_object() {
+            return Guarded::Fallback;
+        }
+        let merged = api::merge_settings(&raw, &headroom_url);
+        match guard_allows(
+            &db,
+            &merged,
+            cli_token.as_deref(),
+            cookie.as_deref(),
+            local,
+            data_dir.as_deref(),
+        ) {
+            Guard::Allow => Guarded::Allow(merged),
+            Guard::Deny => Guarded::Deny,
+            Guard::Fallback => Guarded::Fallback,
+        }
+    })
+    .await
+    .unwrap_or(Guarded::Fallback);
+    let merged = match guarded {
+        Guarded::Allow(merged) => merged,
+        Guarded::Deny => return batch2_deny(StatusCode::UNAUTHORIZED, "Unauthorized"),
+        Guarded::Fallback => return proxy(State(state), ConnectInfo(peer), req).await,
+    };
+    // Fetch snapshot probe Node: token state hanya ke
+    // upstream loopback (dicek di atas), timeout 5
+    // detik, cap 64 KiB, tanpa redirect (policy client).
+    let Some(state_token) = state.state_token.clone() else {
+        return proxy(State(state), ConnectInfo(peer), req).await;
+    };
+    let state_url = format!(
+        "{}/api/yur/internal/tunnel-state",
+        state.upstream.trim_end_matches('/')
+    );
+    let fetched = async {
+        let resp = state
+            .client
+            .get(&state_url)
+            .header("x-yur-internal-token", &state_token)
+            .timeout(Duration::from_secs(5))
+            .send()
+            .await
+            .ok()?;
+        if !resp.status().is_success() {
+            return None;
+        }
+        let mut body: Vec<u8> = Vec::new();
+        let mut stream = resp.bytes_stream();
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.ok()?;
+            if body.len() + chunk.len() > tunnel_status::STATE_CAP_BYTES {
+                return None;
+            }
+            body.extend_from_slice(&chunk);
+        }
+        tunnel_status::parse_node_state(&body)
+    }
+    .await;
+    let Some(node_state) = fetched else {
+        return proxy(State(state), ConnectInfo(peer), req).await;
+    };
+    let outcome = tokio::task::spawn_blocking(move || {
+        tunnel_status::status_response(&merged, &node_state, pxpipe::data_dir_subset().as_deref())
+    })
+    .await
+    .ok()
+    .flatten();
+    match outcome {
+        Some(v) => {
+            let mut r = json_response(&v);
+            r.headers_mut().insert("vary", "Origin".parse().unwrap());
+            r
+        }
+        None => proxy(State(state), ConnectInfo(peer), req).await,
+    }
+}
+
 /// Path tak dikenal: varian batch -> proxy Node; selain itu 404.
 async fn fallback_route(
     State(state): State<AppState>,
@@ -4242,6 +4399,14 @@ async fn api_route(
 ) -> Response {
     let path = req.uri().path().to_string();
     let method = req.method().clone();
+    if path == "/api/tunnel/status" {
+        // Batch #26: GET saja yang di-port; method lain
+        // tetap Node.
+        if method == axum::http::Method::GET {
+            return tunnel_status_route(state, peer, req).await;
+        }
+        return proxy(State(state), ConnectInfo(peer), req).await;
+    }
     if path == "/api/usage/stats" || path == "/api/usage/history" {
         // Batch #23: GET saja yang di-port; method lain
         // tetap Node.
@@ -4508,12 +4673,27 @@ mod tests {
         assert!(!is_proxy_path("/api/cli-tools/claude-settings"));
         // Batch #25: pxpipe stats/logs + headroom
         // extras persis + varian/subpath fallback;
-        // tunnel/headroom-status/pxpipe-status bukan.
+        // headroom-status/pxpipe-status bukan.
         assert!(is_proxy_path("/api/pxpipe/stats"));
         assert!(is_proxy_path("/API/PXPIPE/LOGS/"));
         assert!(is_proxy_path("/api/headroom/extras/extra"));
         assert!(!is_proxy_path(r"/api/pxpipe/stats\..\settings"));
-        assert!(!is_proxy_path("/api/tunnel/status"));
+        // Batch #26: tunnel/status persis + varian/
+        // subpath fallback Node; enable/disable/
+        // tailscale-* + internal tunnel-state BUKAN
+        // path batch (404 sidecar, klien tidak bisa
+        // mencapai kanal internal).
+        assert!(is_proxy_path("/api/tunnel/status"));
+        assert!(is_proxy_path("/API/TUNNEL/STATUS/"));
+        assert!(is_proxy_path("/api/tunnel/status/extra"));
+        assert!(!is_proxy_path(r"/api/tunnel/status\..\settings"));
+        assert!(!is_proxy_path("/api/tunnel/enable"));
+        assert!(!is_proxy_path("/api/tunnel/disable"));
+        assert!(!is_proxy_path("/api/tunnel/tailscale-enable"));
+        assert!(!is_proxy_path("/api/tunnel/tailscale-disable"));
+        assert!(!is_proxy_path("/api/tunnel/tailscale-check"));
+        assert!(!is_proxy_path("/api/tunnel/tailscale-install"));
+        assert!(!is_proxy_path("/api/yur/internal/tunnel-state"));
         assert!(!is_proxy_path("/api/headroom/status"));
         assert!(!is_proxy_path("/api/pxpipe/status"));
         assert!(!is_proxy_path("/api/usage/stream"));

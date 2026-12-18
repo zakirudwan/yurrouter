@@ -19,6 +19,11 @@ import {
   USAGE_STATE_TOKEN_HEADER,
   isValidUsageStateToken,
 } from "@/lib/yur/usageState.js";
+import {
+  TUNNEL_STATE_PATH,
+  TUNNEL_STATE_TOKEN_HEADER,
+  isValidTunnelStateToken,
+} from "@/lib/yur/tunnelState.js";
 
 const CLI_TOKEN_HEADER = "x-9r-cli-token";
 const CLI_TOKEN_SALT = "9r-cli-auth";
@@ -377,6 +382,20 @@ export async function proxy(request) {
   if (request.method === "GET" &&
       pathname === USAGE_STATE_PATH &&
       isValidUsageStateToken(request.headers.get(USAGE_STATE_TOKEN_HEADER))) {
+    return nextWithVary();
+  }
+
+  // Kanal state Rust<-Node read-only (tunnel status,
+  // spec docs/rust-tunnel-status-spec.md): pengecualian
+  // sempit yang sama sesudah CSRF + mode publik. Hanya
+  // GET path persis + token state per-proses valid
+  // (token yang sama dengan usage-state, terpisah dari
+  // token invalidasi) yang lewat; route memeriksa token
+  // lagi sebelum probe apa pun. Selain itu
+  // deny-by-default di bawah (401 anon).
+  if (request.method === "GET" &&
+      pathname === TUNNEL_STATE_PATH &&
+      isValidTunnelStateToken(request.headers.get(TUNNEL_STATE_TOKEN_HEADER))) {
     return nextWithVary();
   }
 

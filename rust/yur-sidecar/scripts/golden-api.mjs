@@ -1,4 +1,4 @@
-// Golden differential batch API #1+#2+#3+#4+#5 + mutasi combos/settings/node-pool/keys/providers/models-alias-disabled/usage-readonly/models-custom-availability/pricing-summary/keys-put-delete/providers-put-delete/nodes-pools-put-delete/get-by-id/key-templates/pricing/providers-priority-name/keys-access-group-template-rules/usage-chart/models-test-get/usage-request-details/models-list/usage-stats-history/cli-tools-profiles: sidecar Rust hidup
+// Golden differential batch API #1+#2+#3+#4+#5 + mutasi combos/settings/node-pool/keys/providers/models-alias-disabled/usage-readonly/models-custom-availability/pricing-summary/keys-put-delete/providers-put-delete/nodes-pools-put-delete/get-by-id/key-templates/pricing/providers-priority-name/keys-access-group-template-rules/usage-chart/models-test-get/usage-request-details/models-list/usage-stats-history/cli-tools-profiles/tunnel-status: sidecar Rust hidup
 // lawan referensi JS route (health/version/require-login/auth-status +
 // settings/combos/provider-nodes/proxy-pools berauth + guard +
 // providers dekripsi connCrypto + katalog registry catalog=1 +
@@ -379,6 +379,16 @@ const usageStateHits = [];
 let usageStatePayload = { v: 1,
   pending: { byModel: {}, byAccount: {} }, errorProvider: "" };
 let usageStateFail = false;
+// Kanal state tunnel (batch #26): snapshot probe
+// tri-state statis yang bisa diganti per kasus; raw/
+// redirect untuk bentuk aneh di wire.
+const tunnelStateHits = [];
+let tunnelStatePayload = { v: 1, tunnelRunning: null,
+  tailscaleLoggedIn: null, tailscaleRunning: null,
+  download: { downloading: false, progress: 0 } };
+let tunnelStateFail = false;
+let tunnelStateRaw = null;
+let tunnelStateRedirect = false;
 const mock = http.createServer((req, res) => {
   let body = "";
   req.on("data", (c) => body += c);
@@ -464,10 +474,29 @@ const mock = http.createServer((req, res) => {
       res.end(JSON.stringify(ok ? usageStatePayload : { error: "Forbidden" }));
       return;
     }
+    if (req.url === "/api/yur/internal/tunnel-state") {
+      tunnelStateHits.push({
+        token: req.headers["x-yur-internal-token"] || null,
+        cookie: req.headers.cookie || null,
+      });
+      const ok = !tunnelStateFail &&
+        req.headers["x-yur-internal-token"] === STATE_TOKEN;
+      if (ok && tunnelStateRedirect) {
+        res.writeHead(302, { location: "/api/tunnel/status" });
+        res.end();
+        return;
+      }
+      res.writeHead(ok ? 200 : 403, { "content-type": "application/json" });
+      res.end(ok
+        ? (tunnelStateRaw ?? JSON.stringify(tunnelStatePayload))
+        : JSON.stringify({ error: "Forbidden" }));
+      return;
+    }
     fallbackHits++;
     res.writeHead(200, { "content-type": "application/json" });
     res.end(JSON.stringify({ fallback: true, url: req.url,
       cliToken: !!req.headers["x-9r-cli-token"],
+      internalToken: !!req.headers["x-yur-internal-token"],
       public: req.headers["x-yur-public"] || null }));
   });
 });
@@ -9458,6 +9487,438 @@ try {
      notifyTotals()],
     [await refHermes24(), refCodex24(), notifyW24]);
 } finally { cliWrite24.child.kill(); }
+
+
+// ===== Batch API #26: tunnel status via kanal state Node =====
+// GET /api/tunnel/status (getTunnelStatus +
+// getTailscaleStatus + getDownloadStatus; probe proses
+// Node lewat kanal state internal tri-state, assembly
+// settings DB + DATA_DIR/tunnel/state.json di Rust).
+// Konstanta/logika diekstrak source JS hidup;
+// referensi mereplikasi manager + route apa adanya.
+const tunnelStatusRouteSrc = fs.readFileSync(
+  path.join(repoRoot, "src/app/api/tunnel/status/route.js"), "utf8");
+const cfManagerSrc26 = fs.readFileSync(
+  path.join(repoRoot, "src/lib/tunnel/cloudflare/manager.js"), "utf8");
+const tsManagerSrc26 = fs.readFileSync(
+  path.join(repoRoot, "src/lib/tunnel/tailscale/manager.js"), "utf8");
+const cloudflaredSrc26 = fs.readFileSync(
+  path.join(repoRoot, "src/lib/tunnel/cloudflare/cloudflared.js"), "utf8");
+const tunnelSharedStateSrc26 = fs.readFileSync(
+  path.join(repoRoot, "src/lib/tunnel/shared/state.js"), "utf8");
+const tunnelStateSrc26 = fs.readFileSync(
+  path.join(repoRoot, "src/lib/yur/tunnelState.js"), "utf8");
+const tunnelStateRouteSrc26 = fs.readFileSync(
+  path.join(repoRoot, "src/app/api/yur/internal/tunnel-state/route.js"), "utf8");
+const dashboardGuardSrc26 = fs.readFileSync(
+  path.join(repoRoot, "src/dashboardGuard.js"), "utf8");
+check("tunnel-status konstanta source JS (route/manager/state/guard)",
+  [tunnelStatusRouteSrc.includes(
+     'import { getTunnelStatus, getTailscaleStatus, getDownloadStatus } from "@/lib/tunnel";'),
+   tunnelStatusRouteSrc.includes("return NextResponse.json({ ...probes, download });"),
+   cfManagerSrc26.includes("const settingsEnabled = settings.tunnelEnabled === true;"),
+   cfManagerSrc26.includes("const running = settingsEnabled ? isCloudflaredRunning() : false;"),
+   cfManagerSrc26.includes("enabled: settingsEnabled && running,"),
+   cfManagerSrc26.includes("const publicUrl = shortId ? `https://r${shortId}.abc-tunnel.us` : \"\";"),
+   tsManagerSrc26.includes("const settingsEnabled = settings.tailscaleEnabled === true;"),
+   tsManagerSrc26.includes("const loggedIn = settingsEnabled ? isTailscaleLoggedIn() : false;"),
+   tsManagerSrc26.includes("const running = loggedIn ? isTailscaleRunning() : false;"),
+   tsManagerSrc26.includes('const tunnelUrl = settings.tailscaleUrl || "";'),
+   cloudflaredSrc26.includes(
+     "return { downloading: dlState.downloading, progress: dlState.progress };"),
+   tunnelSharedStateSrc26.includes('const STATE_FILE = path.join(TUNNEL_DIR, "state.json");'),
+   tunnelSharedStateSrc26.includes('const TUNNEL_DIR = path.join(DATA_DIR, "tunnel");'),
+   tunnelStateSrc26.includes(
+     'export const TUNNEL_STATE_PATH = "/api/yur/internal/tunnel-state";'),
+   tunnelStateSrc26.includes("settings.tunnelEnabled === true"),
+   tunnelStateSrc26.includes("settings.tailscaleEnabled === true"),
+   tunnelStateRouteSrc26.includes('} from "@/lib/tunnel";'),
+   tunnelStateRouteSrc26.includes('import { getSettings } from "@/lib/localDb";'),
+   dashboardGuardSrc26.includes("pathname === TUNNEL_STATE_PATH"),
+   dashboardGuardSrc26.includes('"/api/tunnel",'),
+   // Status BUKAN local-only (enable/disable/tailscale-* iya).
+   !dashboardGuardSrc26.includes('"/api/tunnel/status",'),
+   DEFAULT_SETTINGS.tunnelEnabled === false &&
+     DEFAULT_SETTINGS.tailscaleEnabled === false &&
+     DEFAULT_SETTINGS.tailscaleUrl === ""],
+  Array(22).fill(true));
+// Referensi assembly manager + route persis, dari
+// settings mentah DB + snapshot kanal + state.json.
+function refTunnel26(rawSettings, snap, stateObj) {
+  const s = { ...DEFAULT_SETTINGS, ...rawSettings };
+  const tEnabled = s.tunnelEnabled === true;
+  const shortId = stateObj?.shortId || "";
+  const tRunning = tEnabled ? snap.tunnelRunning : false;
+  const tunnel = {
+    enabled: tEnabled && tRunning,
+    settingsEnabled: tEnabled,
+    tunnelUrl: stateObj?.tunnelUrl || "",
+    shortId,
+    publicUrl: shortId ? `https://r${shortId}.abc-tunnel.us` : "",
+    running: tRunning,
+  };
+  const tsEnabled = s.tailscaleEnabled === true;
+  const loggedIn = tsEnabled ? snap.tailscaleLoggedIn : false;
+  const tsRunning = loggedIn ? snap.tailscaleRunning : false;
+  const tailscale = {
+    enabled: tsEnabled && tsRunning,
+    settingsEnabled: tsEnabled,
+    tunnelUrl: s.tailscaleUrl || "",
+    running: tsRunning,
+    loggedIn,
+  };
+  return { tunnel, tailscale, download: snap.download };
+}
+const tunnelStateFile26 = path.join(dataDir, "tunnel", "state.json");
+const writeTunnelStateFile26 = (content) => {
+  if (content === null) {
+    fs.rmSync(tunnelStateFile26, { force: true });
+    return;
+  }
+  fs.mkdirSync(path.dirname(tunnelStateFile26), { recursive: true });
+  fs.writeFileSync(tunnelStateFile26,
+    typeof content === "string" ? content : JSON.stringify(content));
+};
+const snap26 = (tunnelRunning, tailscaleLoggedIn, tailscaleRunning,
+  download = { downloading: false, progress: 0 }) =>
+  ({ v: 1, tunnelRunning, tailscaleLoggedIn, tailscaleRunning, download });
+const tunnel26 = await startSidecar({
+  YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+  YUR_INTERNAL_STATE_TOKEN: STATE_TOKEN,
+});
+try {
+  const hits26 = fallbackHits;
+  const notify26 = notifyTotals();
+  const stateHits26 = tunnelStateHits.length;
+  // Off/off tanpa state.json: snapshot null semua.
+  writeTunnelStateFile26(null);
+  let settings26 = { password: "$2a$hash" };
+  setSettings(settings26);
+  tunnelStatePayload = snap26(null, null, null);
+  const off26 = await rawReq(tunnel26.port, "/api/tunnel/status", auth);
+  check("tunnel-status off/off status+vary+persis referensi",
+    [off26.status, off26.headers.vary, off26.json],
+    [200, "Origin", refTunnel26(settings26, tunnelStatePayload, null)]);
+  check("tunnel-status fetch state token benar tanpa cookie klien",
+    tunnelStateHits.slice(stateHits26)
+      .every((h) => h.token === STATE_TOKEN && !h.cookie) &&
+      tunnelStateHits.length > stateHits26,
+    true);
+  // On/on jalan semua + download aktif + state.json.
+  const stateObj26 = { shortId: "abc234",
+    tunnelUrl: "https://x.trycloudflare.com" };
+  writeTunnelStateFile26(stateObj26);
+  settings26 = { password: "$2a$hash", tunnelEnabled: true,
+    tailscaleEnabled: true, tailscaleUrl: "https://host.ts.net" };
+  setSettings(settings26);
+  tunnelStatePayload = snap26(true, true, true,
+    { downloading: true, progress: 42 });
+  const settingsRow26 = db.prepare(
+    "SELECT data FROM settings WHERE id = 1").get().data;
+  const on26 = await rawReq(tunnel26.port, "/api/tunnel/status?x=1", auth);
+  check("tunnel-status on/on + download + query diabaikan persis referensi",
+    [on26.status, on26.json],
+    [200, refTunnel26(settings26, tunnelStatePayload, stateObj26)]);
+  check("tunnel-status nol mutasi settings/state.json + nol notify",
+    [db.prepare("SELECT data FROM settings WHERE id = 1").get().data,
+     fs.readFileSync(tunnelStateFile26, "utf8"), notifyTotals()],
+    [settingsRow26, JSON.stringify(stateObj26), notify26]);
+  // Kombinasi gating lain persis referensi.
+  for (const [label, raw, snap] of [
+    ["tunnel on mati, tailscale belum login",
+      { password: "$2a$hash", tunnelEnabled: true, tailscaleEnabled: true,
+        tailscaleUrl: "https://host.ts.net" },
+      snap26(false, false, null)],
+    ["tunnel off probe true diabaikan, tailscale login tak jalan",
+      { password: "$2a$hash", tunnelEnabled: false, tailscaleEnabled: true },
+      snap26(true, true, false)],
+    ["enabled bukan boolean true = mati",
+      { password: "$2a$hash", tunnelEnabled: "true", tailscaleEnabled: 1 },
+      snap26(null, null, null)],
+    ["download selesai + progress >100 server bohong",
+      { password: "$2a$hash" },
+      snap26(null, null, null, { downloading: true, progress: 150 })],
+  ]) {
+    setSettings(raw);
+    tunnelStatePayload = snap;
+    check(`tunnel-status ${label} persis referensi`,
+      (await rawReq(tunnel26.port, "/api/tunnel/status", auth)).json,
+      refTunnel26(raw, snap, stateObj26));
+  }
+  // Token internal kiriman klien (tunggal) diabaikan:
+  // auth tetap cookie, fetch internal tetap token state.
+  setSettings(settings26);
+  tunnelStatePayload = snap26(true, true, true);
+  const clientToken26 = await rawReq(tunnel26.port, "/api/tunnel/status",
+    { ...auth, "x-yur-internal-token": "token-klien-sampah" });
+  check("tunnel-status token internal klien diabaikan, fetch tetap token state",
+    [clientToken26.status, clientToken26.json,
+     tunnelStateHits.at(-1).token],
+    [200, refTunnel26(settings26, tunnelStatePayload, stateObj26),
+     STATE_TOKEN]);
+  // BUKAN local-only: sesi sah dari host/origin asing
+  // tetap 200 (headroom extras akan 403 di sini).
+  check("tunnel-status auth sesi host asing 200 (bukan local-only) + CLI 200",
+    [(await rawReq(tunnel26.port, "/api/tunnel/status",
+       { ...auth, host: "tunnel.example",
+         origin: "https://evil.example" })).status,
+     (await rawReq(tunnel26.port, "/api/tunnel/status",
+       { "x-9r-cli-token": CLI_TOKEN })).status],
+    [200, 200]);
+  // Guard anon: 401, token state klien bukan auth
+  // dashboard, nol fetch state.
+  const stateHitsAnon26 = tunnelStateHits.length;
+  check("tunnel-status anon 401 + anon bawa token state tetap 401",
+    [(await rawReq(tunnel26.port, "/api/tunnel/status", {})).status,
+     (await rawReq(tunnel26.port, "/api/tunnel/status",
+       { "x-yur-internal-token": STATE_TOKEN })).status,
+     tunnelStateHits.length],
+    [401, 401, stateHitsAnon26]);
+  setSettings({ requireLogin: false });
+  tunnelStatePayload = snap26(null, null, null);
+  check("tunnel-status requireLogin=false lokal 200 + origin asing 401",
+    [(await rawReq(tunnel26.port, "/api/tunnel/status",
+       { host: `127.0.0.1:${tunnel26.port}` })).status,
+     (await rawReq(tunnel26.port, "/api/tunnel/status",
+       { origin: "https://evil.example" })).status],
+    [200, 401]);
+  setSettings(settings26);
+  tunnelStatePayload = snap26(true, true, true);
+  // Header ganda fallback SEBELUM publik/auth/fetch:
+  // token internal ganda + cookie ganda via socket mentah.
+  const net26 = await import("node:net");
+  const rawSocket26 = (lines) => new Promise((resolve, reject) => {
+    const sock = net26.connect(tunnel26.port, "127.0.0.1", () => {
+      sock.write(lines.join("\r\n") + "\r\nConnection: close\r\n\r\n");
+    });
+    let buf = "";
+    const timer = setTimeout(() => { sock.destroy(); resolve(buf); }, 5000);
+    sock.on("data", (c) => buf += c);
+    sock.on("end", () => { clearTimeout(timer); resolve(buf); });
+    sock.on("error", (e) => { clearTimeout(timer); reject(e); });
+  });
+  const hitsDup26 = fallbackHits;
+  const stateHitsDup26 = tunnelStateHits.length;
+  const dupToken26 = await rawSocket26([
+    "GET /api/tunnel/status HTTP/1.1", "Host: 127.0.0.1",
+    `Cookie: ${auth.cookie}`,
+    "x-yur-internal-token: satu", "x-yur-internal-token: dua",
+  ]);
+  const dupCookie26 = await rawSocket26([
+    "GET /api/tunnel/status HTTP/1.1", "Host: 127.0.0.1",
+    `Cookie: ${auth.cookie}`, `Cookie: ${auth.cookie}`,
+  ]);
+  check("tunnel-status fallback header ganda token/cookie + strip token + nol fetch",
+    [dupToken26.includes('"fallback":true'),
+     dupToken26.includes('"internalToken":false'),
+     dupCookie26.includes('"fallback":true'),
+     fallbackHits, tunnelStateHits.length],
+    [true, true, true, hitsDup26 + 2, stateHitsDup26]);
+  // Method/kapital/slash/subpath/encode fallback Node;
+  // token internal klien dibuang di proxy.
+  const hitsVariant26 = fallbackHits;
+  for (const [label, p, method] of [
+    ["POST", "/api/tunnel/status", "POST"],
+    ["kapital", "/API/TUNNEL/STATUS", "GET"],
+    ["slash", "/api/tunnel/status/", "GET"],
+    ["subpath", "/api/tunnel/status/extra", "GET"],
+    ["ter-encode", "/api/tunnel/%73tatus", "GET"],
+  ]) {
+    const headers26 = { ...auth, "x-yur-internal-token": STATE_TOKEN };
+    const r = method === "GET"
+      ? await rawReq(tunnel26.port, p, headers26)
+      : await rawReqBody(tunnel26.port, p, headers26, method, "");
+    check(`tunnel-status fallback ${label} + token internal dibuang`,
+      [r.json?.fallback, r.json?.internalToken], [true, false]);
+  }
+  const head26 = await rawReq(tunnel26.port, "/api/tunnel/status", auth, "HEAD");
+  check("tunnel-status fallback HEAD (body kosong, hit fallback)",
+    [head26.status, fallbackHits], [200, hitsVariant26 + 6]);
+  // Enable/disable/tailscale-* + path internal tidak
+  // didaftarkan: 404 sidecar tanpa fallback/fetch.
+  const hits40426 = fallbackHits;
+  const stateHits40426 = tunnelStateHits.length;
+  const notFound26 = [];
+  for (const [p, method] of [
+    ["/api/yur/internal/tunnel-state", "GET"],
+    ["/api/tunnel/enable", "POST"],
+    ["/api/tunnel/disable", "POST"],
+    ["/api/tunnel/tailscale-enable", "POST"],
+    ["/api/tunnel/tailscale-disable", "POST"],
+    ["/api/tunnel/tailscale-check", "POST"],
+    ["/api/tunnel/tailscale-install", "POST"],
+  ]) {
+    const r = method === "GET"
+      ? await rawReq(tunnel26.port, p, auth)
+      : await rawReqBody(tunnel26.port, p, auth, method, "");
+    notFound26.push(r.status);
+  }
+  check("tunnel enable/disable/tailscale-*/internal 404 sidecar nol fallback/fetch",
+    [notFound26, fallbackHits, tunnelStateHits.length],
+    [Array(7).fill(404), hits40426, stateHits40426]);
+  // State aneh / skew / fetch gagal = fallback utuh,
+  // lalu pulih.
+  const hitsBadState26 = fallbackHits;
+  for (const [label, payload] of [
+    ["versi 2", { ...snap26(true, true, true), v: 2 }],
+    ["kunci ekstra url", { ...snap26(true, true, true),
+      tunnelUrl: "https://bocor.example" }],
+    ["tunnelRunning string", snap26("yes", true, true)],
+    ["loggedIn angka", snap26(true, 1, true)],
+    ["progress negatif", snap26(true, true, true,
+      { downloading: false, progress: -1 })],
+    ["progress pecahan", snap26(true, true, true,
+      { downloading: false, progress: 42.5 })],
+    ["progress string", snap26(true, true, true,
+      { downloading: false, progress: "42" })],
+    ["download hilang", { v: 1, tunnelRunning: true,
+      tailscaleLoggedIn: true, tailscaleRunning: true }],
+    ["skew enabled snapshot null", snap26(null, null, null)],
+    ["skew loggedIn true running null", snap26(true, true, null)],
+  ]) {
+    tunnelStatePayload = payload;
+    check(`tunnel-status fallback state ${label}`,
+      (await rawReq(tunnel26.port, "/api/tunnel/status", auth))
+        .json?.fallback, true);
+  }
+  tunnelStateRaw = '{"v":1,"v":1,"tunnelRunning":true,' +
+    '"tailscaleLoggedIn":true,"tailscaleRunning":true,' +
+    '"download":{"downloading":false,"progress":0}}';
+  check("tunnel-status fallback state kunci duplikat",
+    (await rawReq(tunnel26.port, "/api/tunnel/status", auth))
+      .json?.fallback, true);
+  tunnelStateRaw = JSON.stringify({ ...snap26(true, true, true),
+    pad: "x".repeat(70_000) });
+  check("tunnel-status fallback state >64KiB",
+    (await rawReq(tunnel26.port, "/api/tunnel/status", auth))
+      .json?.fallback, true);
+  tunnelStateRaw = null;
+  tunnelStateRedirect = true;
+  check("tunnel-status fallback state redirect tidak diikuti",
+    (await rawReq(tunnel26.port, "/api/tunnel/status", auth))
+      .json?.fallback, true);
+  tunnelStateRedirect = false;
+  tunnelStateFail = true;
+  check("tunnel-status fallback fetch state gagal",
+    (await rawReq(tunnel26.port, "/api/tunnel/status", auth))
+      .json?.fallback, true);
+  tunnelStateFail = false;
+  tunnelStatePayload = snap26(true, true, true);
+  check("tunnel-status pulih Rust sesudah state normal + fallback hanya yang dirancang",
+    [(await rawReq(tunnel26.port, "/api/tunnel/status", auth)).json,
+     fallbackHits],
+    [refTunnel26(settings26, tunnelStatePayload, stateObj26),
+     hitsBadState26 + 14]);
+  // state.json aneh: korup/bukan-objek/falsy = kosong
+  // persis loadState; duplikat terakhir menang; bentuk
+  // beda tafsir = fallback, lalu pulih.
+  for (const [label, content, stateRef] of [
+    ["korup", "bukan-json", null],
+    ["array", "[1,2]", null],
+    ["falsy", { shortId: false, tunnelUrl: 0 }, { shortId: "", tunnelUrl: "" }],
+    ["duplikat terakhir menang",
+      '{"shortId":"lamaaa","shortId":"baruuu","tunnelUrl":"https://u.example"}',
+      { shortId: "baruuu", tunnelUrl: "https://u.example" }],
+  ]) {
+    writeTunnelStateFile26(content);
+    check(`tunnel-status state.json ${label} persis referensi`,
+      (await rawReq(tunnel26.port, "/api/tunnel/status", auth)).json,
+      refTunnel26(settings26, tunnelStatePayload, stateRef));
+  }
+  const hitsBadFile26 = fallbackHits;
+  for (const [label, content] of [
+    ["shortId angka", { shortId: 123, tunnelUrl: "https://u.example" }],
+    ["tunnelUrl objek", { shortId: "abc234", tunnelUrl: { x: 1 } }],
+    ["lone surrogate", '{"shortId":"\\ud800"}'],
+    ["overflow", '{"shortId":1e999}'],
+    [">64KiB", JSON.stringify({ shortId: "abc234",
+      tunnelUrl: "https://u.example", pad: "x".repeat(70_000) })],
+  ]) {
+    writeTunnelStateFile26(content);
+    check(`tunnel-status fallback state.json ${label}`,
+      (await rawReq(tunnel26.port, "/api/tunnel/status", auth))
+        .json?.fallback, true);
+  }
+  setSettings({ ...settings26, tailscaleUrl: 42 });
+  writeTunnelStateFile26(stateObj26);
+  check("tunnel-status fallback tailscaleUrl settings angka",
+    (await rawReq(tunnel26.port, "/api/tunnel/status", auth))
+      .json?.fallback, true);
+  setSettings(settings26);
+  check("tunnel-status pulih sesudah state.json/settings normal",
+    [(await rawReq(tunnel26.port, "/api/tunnel/status", auth)).json,
+     fallbackHits, notifyTotals()],
+    [refTunnel26(settings26, tunnelStatePayload, stateObj26),
+     hitsBadFile26 + 6, notify26]);
+  check("tunnel-status fallback hanya kasus yang dirancang di main",
+    fallbackHits, hits26 + 2 + 6 + 14 + 6);
+} finally { tunnel26.child.kill(); }
+// Mode publik: 404 sebelum auth/fetch; tanpa tanda
+// publik (loopback admin) tetap Rust.
+const tunnelPub26 = await startSidecar({
+  YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+  YUR_PUBLIC_MODE: "1", YUR_INTERNAL_STATE_TOKEN: STATE_TOKEN,
+});
+try {
+  const stateHitsPub26 = tunnelStateHits.length;
+  const hitsPub26 = fallbackHits;
+  check("tunnel-status mode publik 404 + nol fetch/fallback, loopback tetap 200",
+    [(await rawReq(tunnelPub26.port, "/api/tunnel/status",
+       { "x-yur-public": "1", ...auth })).status,
+     (await rawReq(tunnelPub26.port, "/api/tunnel/status",
+       { "x-yur-public": "1" })).status,
+     tunnelStateHits.length, fallbackHits,
+     (await rawReq(tunnelPub26.port, "/api/tunnel/status", auth)).status],
+    [404, 404, stateHitsPub26, hitsPub26, 200]);
+} finally { tunnelPub26.child.kill(); }
+const tunnelOff26 = await startSidecar({
+  DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+  YUR_INTERNAL_STATE_TOKEN: STATE_TOKEN,
+});
+try {
+  check("tunnel-status flag mati fallback",
+    (await rawReq(tunnelOff26.port, "/api/tunnel/status", auth))
+      .json?.fallback, true);
+} finally { tunnelOff26.child.kill(); }
+const tunnelNoToken26 = await startSidecar({
+  YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+});
+try {
+  const stateHitsNoToken26 = tunnelStateHits.length;
+  check("tunnel-status tanpa token state fallback tanpa fetch",
+    [(await rawReq(tunnelNoToken26.port, "/api/tunnel/status", auth))
+       .json?.fallback,
+     tunnelStateHits.length],
+    [true, stateHitsNoToken26]);
+} finally { tunnelNoToken26.child.kill(); }
+const tunnelWrongToken26 = await startSidecar({
+  YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+  YUR_INTERNAL_STATE_TOKEN: "token-state-salah-0123456789abcdef0123",
+});
+try {
+  check("tunnel-status token state salah fallback (mock 403)",
+    (await rawReq(tunnelWrongToken26.port, "/api/tunnel/status", auth))
+      .json?.fallback, true);
+} finally { tunnelWrongToken26.child.kill(); }
+const tunnelWrite26 = await startSidecar({
+  YUR_API_RUST: "1", YUR_API_RUST_WRITE: "1", DATA_DIR: dataDir,
+  YUR_VERSION: "1.13.4", YUR_INTERNAL_STATE_TOKEN: STATE_TOKEN,
+  YUR_INTERNAL_INVALIDATE_TOKEN: INVALIDATE_TOKEN,
+});
+try {
+  const notifyW26 = notifyTotals();
+  check("tunnel-status flag tulis nyala tetap Rust read-only nol notify",
+    [(await rawReq(tunnelWrite26.port, "/api/tunnel/status", auth)).json,
+     notifyTotals()],
+    [refTunnel26({ password: "$2a$hash", tunnelEnabled: true,
+       tailscaleEnabled: true, tailscaleUrl: "https://host.ts.net" },
+       snap26(true, true, true),
+       { shortId: "abc234", tunnelUrl: "https://x.trycloudflare.com" }),
+     notifyW26]);
+} finally { tunnelWrite26.child.kill(); }
+writeTunnelStateFile26(null);
+setSettings({ password: "$2a$hash" });
+tunnelStatePayload = snap26(null, null, null);
 
 mock.close();
 db.close();
