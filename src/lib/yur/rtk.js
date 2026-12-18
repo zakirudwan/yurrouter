@@ -64,9 +64,15 @@ export const RTK_LIMITS = Object.freeze({
   // json-guard juga refund chars+biaya tetap (sisa 1/32 panjang +
   // 64 untuk parse, tanpa scan pola) agar log sesudah JSON besar
   // tetap kompres. No-change chars+biaya kerja TIDAK direfund —
-  // itu budget kerja nyatanya.
+  // itu budget kerja nyatanya. Round-5: total refund json-guard
+  // per panggilan dibatasi pool ini (dan tidak melebihi
+  // budgetChars): JSON raksasa berurutan tidak bisa refund
+  // selamanya lalu mem-parse tanpa batas; sesudah pool habis,
+  // json-guard membayar chars+biaya kerja penuh seperti
+  // no-change.
   maxToolTextsPerCall: 256,
   workCharsPerText: 8192,
+  maxJsonRefundCharsPerCall: 1_000_000,
   maxCommandChars: 8192,
   maxArgsChars: 8192,
   maxJsonDepth: 100,
@@ -296,28 +302,28 @@ function compileSafe(pat) {
   //   dengan scan \s+ sampai ujung. `^\s+` TIDAK diubah (indent).
   // - `^\s+.*` (go `^\s+.*_test\.go:\d+`) -> `^\s.*`: .* menelan
   //   sisa indent, partisi \s+/.* yang kuadratik hilang.
-  // - `.*` / `.+` -> cap berbatas. Round-4 cap dilonggarkan:
-  //   anchored `^` (satu posisi awal per baris) `.{0,512}` /
-  //   `.{1,512}` = selebar view baris (path eslint >384 tidak lagi
-  //   dibuang; backtrack anchored tetap linear di view 512);
-  //   tak-anchored `.{0,256}` / `.{1,384}` (composer
-  //   `Class .+ not found` FQCN >64 dan `requires .+ but`
-  //   constraint >64 tidak lagi dibuang; pola katalog tak-anchored
+  // - `.*` -> cap berbatas: anchored `^` (satu posisi awal per
+  //   baris) `.{0,512}` = selebar view baris (path eslint >384
+  //   tidak lagi dibuang; backtrack anchored tetap linear di view
+  //   512), tak-anchored `.{0,256}`.
+  // - `.+` / `\S+` sebelum `\s` -> cap 512 (round-5, naik dari
+  //   384/448/256): selebar view baris, jadi segmen sah sepanjang
+  //   apa pun yang masih terlihat view tidak dibuang (composer
+  //   `Class .+ not found` FQCN ~490, `requires .+ but`
+  //   constraint panjang, device df `/dev/...` >448, nama kubectl
+  //   `deployment.apps/...` >256). Pola katalog tak-anchored
   //   semua berprefix literal, jadi posisi awal yang membayar
-  //   backtrack hanya sesudah literal itu).
-  // - `\S+` sebelum `\s` -> anchored `\S{1,448}` (device df
-  //   `/dev/...` >128 tidak dibuang), tak-anchored `\S{1,256}`
-  //   (kubectl deployment.apps/ berulang tanpa spasi: backtrack
-  //   per posisi awal tetap berbatas), `=+` -> `={1,64}` (banner
-  //   pytest; view meruntuhkan run = ke 16).
+  //   backtrack hanya sesudah literal itu, dan view 512 membatasi
+  //   kerja per baris. `=+` -> `={1,64}` (banner pytest; view
+  //   meruntuhkan run = ke 16).
   let safe = String(pat).replaceAll("\\s+at\\s+", "(?:^|\\s)at\\s");
   if (safe.startsWith("\\s+")) safe = `\\s${safe.slice(3)}`;
   safe = safe.replace(/^\^\\s\+\.\*/, "^\\s.*");
   const anchored = safe.startsWith("^");
   safe = safe
     .replaceAll(".*", anchored ? ".{0,512}" : ".{0,256}")
-    .replaceAll(".+", anchored ? ".{1,512}" : ".{1,384}")
-    .replaceAll("\\S+\\s", anchored ? "\\S{1,448}\\s" : "\\S{1,256}\\s")
+    .replaceAll(".+", ".{1,512}")
+    .replaceAll("\\S+\\s", "\\S{1,512}\\s")
     .replaceAll("=+", "={1,64}");
   try { return new RegExp(safe, "im"); } catch { /* pola Go RE2 yang tak valid di JS */ }
   try { return new RegExp(safe); } catch { return null; }
@@ -455,12 +461,17 @@ export function applyRtkFilter(f, text, maxLinesLimit = 0) {
   const moWindow = matchWindow(curr);
   for (const mo of f.matchOutputs) {
     if (!mo.pattern.test(moWindow)) continue;
-    // unless + errorPatterns filter dicek ke TEKS PENUH (scan murah
-    // per baris ber-cap), bukan hanya window kepala: error di ekor
-    // tidak boleh diganti pesan sukses ("vite: build ok" /
-    // "git: switched branch"). errorPatterns jadi unless implisit
-    // untuk matchOutput tanpa unless (mis. git-branch "Already on").
-    const blockers = [...(mo.unless ? [mo.unless] : []), ...f.errorPatterns];
+    // unless + errorPatterns filter + SEVERITY_RE dicek ke TEKS
+    // PENUH (scan murah per baris ber-cap), bukan hanya window
+    // kepala: error di ekor tidak boleh diganti pesan sukses
+    // ("vite: build ok" / "git: switched branch"). errorPatterns
+    // jadi unless implisit untuk matchOutput tanpa unless (mis.
+    // git-branch "Already on"). Round-5: SEVERITY_RE ikut memblokir
+    // karena errorPatterns/unless katalog sempit (git/vite hanya
+    // error|failed, ruff ^[A-Z]\d{3}/error:, prettier [error]) —
+    // baris "fatal: ..." / "Exception ..." sesudah penanda sukses
+    // tidak boleh hilang jadi pesan ringkas.
+    const blockers = [...(mo.unless ? [mo.unless] : []), ...f.errorPatterns, SEVERITY_RE];
     if (blockers.length && matchesAnyLine(blockers, entries)) continue;
     return { text: mo.message, techniques: [...techniques, `${f.id}:match-output`] };
   }
@@ -495,10 +506,26 @@ export function applyRtkFilter(f, text, maxLinesLimit = 0) {
     // Baris whitespace-only dilewati SEBELUM regex: tidak pernah jadi
     // baris diagnostik, dan pola `\s+at\s+` di baris spasi 1024 adalah
     // vektor ReDoS yang dilaporkan reviewer.
+    // Round-5: baris >512 yang gagal di view dicek juga ke
+    // chunk/token (lineMatchesAny, sama seperti blocker) dan ke
+    // EKOR baris: path eslint >512 (`^/.*\.(ts|...)$`) ekornya
+    // (.ts) tidak terlihat view kepala, dan chunk tengah tidak
+    // mulai dengan `/`, jadi kandidat ekor diuji apa adanya plus
+    // dengan karakter pertama baris di depan ekor (anchor ^ pola
+    // path terpenuhi, `.*` cap 512 menelan sisa ekor). False-
+    // positive include = baris ekstra dipertahankan, arah aman.
+    // Hanya baris panjang yang gagal view+severity+blocker yang
+    // membayar cek ini.
+    const includeTail = (e) => {
+      if (e.line.length <= RTK_LIMITS.maxLineCharsForApply) return false;
+      if (lineMatchesAny(f.includePatterns, e.line, e.view)) return true;
+      const tail = matchView(e.line.slice(-RTK_LIMITS.maxLineCharsForApply));
+      return f.includePatterns.some((re) => re.test(tail) || re.test(e.line[0] + tail));
+    };
     const kept = entries.filter((e) =>
       e.hasText &&
       (f.includePatterns.some((re) => testView(re, e.view)) ||
-        testView(SEVERITY_RE, e.view) || isBlocker(e, true)));
+        testView(SEVERITY_RE, e.view) || isBlocker(e, true) || includeTail(e)));
     if (kept.length > 0) { entries = kept; techniques.push(`${f.id}:include`); }
   }
   if (f.collapsePatterns.length) {
@@ -596,32 +623,26 @@ function commandFromArgs(args) {
   return "";
 }
 
-// Daftarkan command tool-call SATU pesan ke peta. Dipanggil SESUDAH
-// pesan itu diproses sebagai hasil (sekuensial): hasil hanya boleh
-// memakai tool_call SEBELUMNYA. Id duplikat TIDAK menimpa entri yang
-// belum terkonsumsi hasil; tapi setelah hasil sebelumnya terkonsumsi
-// (round-3, id reuse sah antar giliran), entri boleh ditimpa command
-// baru. Tanpa command eksplisit di argumen, tidak ada entri (nama
-// tool saja bukan command) — dan round-4: id reuse sesudah
-// terkonsumsi TANPA command terekstrak (mis. df lalu read-file id
-// sama) menghapus entri lama, supaya hasil read-file tidak
-// dikompres memakai command df basi. Duplikat yang belum
-// terkonsumsi tetap entri pertama yang menang.
-function registerCommands(msg, map, consumed) {
+// Daftarkan command tool-call SATU pesan ke antrean FIFO per id
+// (round-5). Dipanggil SESUDAH pesan itu diproses sebagai hasil
+// (sekuensial): hasil hanya boleh memakai tool_call SEBELUMNYA.
+// Id yang sama boleh muncul berkali-kali — se-pesan (tool_calls
+// paralel id sama), antar giliran (id reuse), atau interleave id
+// lain — tiap kemunculan masuk antrean id-nya, dan tiap hasil
+// mengonsumsi KEPALA antrean id itu, jadi hasil ke-n selalu
+// memakai command tool_call ke-n dengan id tersebut. Tool-call
+// tanpa command terekstrak (mis. read-file; nama tool saja bukan
+// command) masuk sebagai sentinel null: hasil pasangannya tidak
+// dikompres memakai command basi dari kemunculan sebelumnya
+// (round-4 df -> read-file id sama), dan antrean tetap sejajar
+// untuk hasil berikutnya.
+function registerCommands(msg, queues) {
   const put = (id, cmd) => {
     if (id == null) return;
     const key = String(id);
-    if (!cmd) {
-      if (consumed.has(key)) {
-        map.delete(key);
-        consumed.delete(key);
-      }
-      return;
-    }
-    if (!map.has(key) || consumed.has(key)) {
-      map.set(key, cmd);
-      consumed.delete(key);
-    }
+    let q = queues.get(key);
+    if (!q) { q = { items: [], head: 0 }; queues.set(key, q); }
+    q.items.push(cmd || null);
   };
   if (Array.isArray(msg.tool_calls)) {
     for (const tc of msg.tool_calls) {
@@ -666,13 +687,29 @@ export function compressToolMessages(messages, opts = {}) {
     ? opts.budgetChars : RTK_LIMITS.maxTotalCharsPerCall;
   const maxTexts = Number.isFinite(opts.maxToolTexts) && opts.maxToolTexts > 0
     ? opts.maxToolTexts : RTK_LIMITS.maxToolTextsPerCall;
-  const commands = new Map();
-  const consumedIds = new Set();
-  const commandFor = (id) => (id != null && commands.get(String(id))) || opts.command || "";
+  const commandQueues = new Map();
+  // Konsumsi kepala antrean FIFO id (round-5): sentinel null /
+  // antrean kosong / id tak dikenal = tanpa command tool-call,
+  // jatuh ke opts.command eksplisit pemanggil bila ada. Pointer
+  // head (bukan shift) supaya konsumsi O(1) walau antrean panjang.
+  const consumeCommand = (id) => {
+    if (id == null) return opts.command || "";
+    const key = String(id);
+    const q = commandQueues.get(key);
+    if (!q || q.head >= q.items.length) return opts.command || "";
+    const cmd = q.items[q.head++];
+    if (q.head >= q.items.length) commandQueues.delete(key);
+    return cmd || opts.command || "";
+  };
   let changedCount = 0;
   let savedChars = 0;
   let spentChars = 0;
   let spentTexts = 0;
+  // Pool refund json-guard (round-5): total refund chars per
+  // panggilan dibatasi, bukan per teks.
+  let jsonRefundPool = Math.min(
+    RTK_LIMITS.maxJsonRefundCharsPerCall, budgetChars,
+  );
   const tryCompress = (text, command) => {
     // Teks mungil (<minTextChars, pasti too-small) dan teks raksasa
     // (>maxTextChars, pasti too-large) tidak menghabiskan budget:
@@ -700,8 +737,15 @@ export function compressToolMessages(messages, opts = {}) {
       // sebagai budget kerja.
       spentTexts--;
       if (r.reason === "json-guard") {
-        spentChars -= text.length + workCharge
-          - Math.ceil(text.length / 32) - 64;
+        // Refund diambil dari pool total (round-5): pool habis =
+        // tidak ada refund lagi, teks JSON berikutnya membayar
+        // penuh dan budgetChars akhirnya menutup pintu.
+        const refund = Math.min(
+          jsonRefundPool,
+          text.length + workCharge - Math.ceil(text.length / 32) - 64,
+        );
+        jsonRefundPool -= refund;
+        spentChars -= refund;
       }
       return null;
     }
@@ -712,18 +756,40 @@ export function compressToolMessages(messages, opts = {}) {
   for (const msg of messages) {
     if (!msg || typeof msg !== "object") { out.push(msg); continue; }
     let next = msg;
+    // Tiap kemunculan hasil di pesan ini mengonsumsi kepala
+    // antrean FIFO id-nya SEKALI, urut kemunculan, termasuk hasil
+    // is_error / di luar budget / pesan yang tidak dikompres:
+    // antrean harus tetap sejajar dengan urutan tool_call.
+    // Konsumsi terjadi sebelum registerCommands pesan ini, jadi
+    // hasil tidak pernah memakai tool_call di pesan yang sama.
+    let roleCommand = null;
+    let fnCommand = null;
+    const blockCommands = new Map();
+    if (msg.role === "tool" && msg.tool_call_id != null) {
+      roleCommand = consumeCommand(msg.tool_call_id);
+    }
+    if (msg.type === "function_call_output" && msg.call_id != null) {
+      fnCommand = consumeCommand(msg.call_id);
+    }
+    if (Array.isArray(msg.content)) {
+      msg.content.forEach((block, i) => {
+        if (block?.type === "tool_result" && block.tool_use_id != null) {
+          blockCommands.set(i, consumeCommand(block.tool_use_id));
+        }
+      });
+    }
     if (!msg.tool_calls && !msg.function_call && !isErrorResult(msg)) {
       if (msg.role === "tool" && typeof msg.content === "string") {
-        const text = tryCompress(msg.content, commandFor(msg.tool_call_id));
+        const text = tryCompress(msg.content, roleCommand ?? (opts.command || ""));
         if (text != null) next = { ...msg, content: text };
       } else if (msg.type === "function_call_output" && typeof msg.output === "string") {
-        const text = tryCompress(msg.output, commandFor(msg.call_id));
+        const text = tryCompress(msg.output, fnCommand ?? (opts.command || ""));
         if (text != null) next = { ...msg, output: text };
       } else if (Array.isArray(msg.content)) {
         let touched = false;
-        const content = msg.content.map((block) => {
+        const content = msg.content.map((block, i) => {
           if (!block || block.type !== "tool_result" || isErrorResult(block)) return block;
-          const command = commandFor(block.tool_use_id);
+          const command = blockCommands.get(i) ?? (opts.command || "");
           if (typeof block.content === "string") {
             const text = tryCompress(block.content, command);
             if (text == null) return block;
@@ -746,20 +812,9 @@ export function compressToolMessages(messages, opts = {}) {
       }
     }
     out.push(next);
-    // Hasil di pesan ini terkonsumsi (termasuk is_error / di luar
-    // budget): id-nya bebas dipakai ulang tool_call berikutnya.
-    if (msg.role === "tool" && msg.tool_call_id != null) consumedIds.add(String(msg.tool_call_id));
-    if (msg.type === "function_call_output" && msg.call_id != null) consumedIds.add(String(msg.call_id));
-    if (Array.isArray(msg.content)) {
-      for (const block of msg.content) {
-        if (block?.type === "tool_result" && block.tool_use_id != null) {
-          consumedIds.add(String(block.tool_use_id));
-        }
-      }
-    }
     // Sekuensial: command pesan ini baru tersedia untuk hasil
     // BERIKUTNYA, bukan hasil di pesan yang sama/sebelumnya.
-    registerCommands(msg, commands, consumedIds);
+    registerCommands(msg, commandQueues);
   }
   return { messages: out, changedCount, savedChars };
 }

@@ -644,3 +644,215 @@ describe("round-4: budget kerja + refund json-guard/no-change", () => {
     expect(r2.messages.at(-1).content).not.toContain("Author:");
   });
 });
+
+describe("round-5: id reuse antrean FIFO per id + sentinel null", () => {
+  const gitLogOut = lines(20, (i) => `commit abcdef12345${i}\nAuthor: Dev <d@e.c>\nDate: today\n\n    subject ${i}`);
+  const call = (id, command) => ({
+    role: "assistant", content: null,
+    tool_calls: [{ id, function: { name: "bash", arguments: JSON.stringify({ command }) } }],
+  });
+  const readCall = (id) => ({
+    role: "assistant", content: null,
+    tool_calls: [{ id, function: { name: "read_file", arguments: JSON.stringify({ path: "/tmp/catatan.txt" }) } }],
+  });
+  const res = (id, content = gitLogOut, extra = {}) =>
+    ({ role: "tool", tool_call_id: id, content, ...extra });
+
+  it("se-pesan: dua tool_call id sama, hasil mengonsumsi kepala antrean berurutan", () => {
+    const msgs = [
+      { role: "assistant", content: null, tool_calls: [
+        { id: "c1", function: { name: "bash", arguments: JSON.stringify({ command: "git diff" }) } },
+        { id: "c1", function: { name: "bash", arguments: JSON.stringify({ command: "git log" }) } },
+      ] },
+      res("c1"), res("c1"),
+    ];
+    const r = compressToolMessages(msgs, ON);
+    // Hasil pertama pasangan git diff (Author utuh), kedua git log.
+    expect(r.messages[1].content).toContain("Author:");
+    expect(r.messages[2].content).not.toContain("Author:");
+  });
+
+  it("sentinel null se-pesan: df lalu read-file id sama, hasil kedua utuh; urutan terbalik juga sejajar", () => {
+    const dfOut = `Filesystem     1K-blocks    Used Available Use% Mounted on\n/dev/sda1 1000000 500000 500000 50% /\ntmpfs 100 0 100 0% /run\n${lines(30, (i) => `filler baris biasa ${i}`)}`;
+    const fileContent = `Filesystem catatan penting baris pertama\n${lines(30, (i) => `isi file penting baris ${i} jangan dibuang`)}`;
+    const dfCall = (id) => ({
+      id, function: { name: "bash", arguments: JSON.stringify({ command: "df -h" }) },
+    });
+    const readTc = (id) => ({
+      id, function: { name: "read_file", arguments: JSON.stringify({ path: "/tmp/catatan.txt" }) },
+    });
+    // [df, read] -> [dfOut terkompres, file utuh]
+    let r = compressToolMessages([
+      { role: "assistant", content: null, tool_calls: [dfCall("c1"), readTc("c1")] },
+      res("c1", dfOut), res("c1", fileContent),
+    ], ON);
+    expect(r.messages[1].content).not.toContain("tmpfs");
+    expect(r.messages[2].content).toBe(fileContent);
+    // [read, df] -> [file utuh, dfOut terkompres]: sentinel di
+    // kepala tidak menggeser pasangan berikutnya.
+    r = compressToolMessages([
+      { role: "assistant", content: null, tool_calls: [readTc("c1"), dfCall("c1")] },
+      res("c1", fileContent), res("c1", dfOut),
+    ], ON);
+    expect(r.messages[1].content).toBe(fileContent);
+    expect(r.messages[2].content).not.toContain("tmpfs");
+    expect(r.changedCount).toBe(1);
+  });
+
+  it("interleave id lain: antrean tiap id tetap urut walau hasil datang berselang", () => {
+    const msgs = [
+      call("c1", "git diff"), call("c2", "git log"),
+      call("c1", "git log"), call("c2", "git diff"),
+      res("c2"), res("c1"), res("c2"), res("c1"),
+    ];
+    const r = compressToolMessages(msgs, ON);
+    // c2#1 git log, c1#1 git diff, c2#2 git diff, c1#2 git log.
+    expect(r.messages.slice(4).map((m) => m.content.includes("Author:")))
+      .toEqual([false, true, true, false]);
+  });
+
+  it("Anthropic se-pesan: dua tool_use id sama + dua tool_result satu pesan", () => {
+    const use = (command) => ({
+      type: "tool_use", id: "t1", name: "bash", input: { command },
+    });
+    const result = () => ({ type: "tool_result", tool_use_id: "t1", content: gitLogOut });
+    const r = compressToolMessages([
+      { role: "assistant", content: [use("git diff"), use("git log")] },
+      { role: "user", content: [result(), result()] },
+    ], ON);
+    expect(r.messages[1].content[0].content).toContain("Author:");
+    expect(r.messages[1].content[1].content).not.toContain("Author:");
+  });
+
+  it("hasil is_error tetap mengonsumsi kepala antrean", () => {
+    const msgs = [
+      call("c1", "git diff"), call("c1", "git log"),
+      res("c1", gitLogOut, { is_error: true }), res("c1"),
+    ];
+    const r = compressToolMessages(msgs, ON);
+    expect(r.messages[2].content).toBe(gitLogOut);
+    // Hasil kedua pasangan git log, bukan git diff yang basi.
+    expect(r.messages[3].content).not.toContain("Author:");
+  });
+
+  it("sentinel antar giliran sesudah antrean kosong tetap null (read-file saja)", () => {
+    const fileContent = `Filesystem catatan penting baris pertama\n${lines(30, (i) => `isi file penting baris ${i} jangan dibuang`)}`;
+    const r = compressToolMessages([readCall("c9"), res("c9", fileContent)], ON);
+    expect(r.messages[1].content).toBe(fileContent);
+    expect(r.changedCount).toBe(0);
+  });
+});
+
+describe("round-5: matchOutput blocker + SEVERITY_RE (fatal/exception)", () => {
+  const filler = lines(30, (i) => `filler baris biasa ${i}`);
+  const cases = [
+    ["git switch main", "Already on 'main'", "git: already on branch"],
+    ["git switch main", "Switched to branch 'main'", "git: switched branch"],
+    ["prettier --check .", "All matched files use Prettier code style!", "prettier: ok"],
+    ["ruff check .", "All checks passed!", "ruff: ok"],
+    ["vite build", "vite v6.0.0\n✓ built in 1.2s", "vite: build ok"],
+  ];
+  it("git/prettier/ruff/vite: fatal/exception sesudah penanda sukses tidak jadi pesan ringkas", () => {
+    for (const [command, head, success] of cases) {
+      for (const tail of ["fatal: proses mati unik", "Exception: boom unik"]) {
+        const r = compressToolOutput(
+          `${head}\n${filler}\n${tail}`, { ...ON, command },
+        );
+        expect(r.text, `${command} ${tail}`).not.toBe(success);
+        expect(r.text, `${command} ${tail}`).toContain(tail);
+      }
+    }
+  });
+  it("sukses bersih tetap pesan ringkas (ruff/prettier/git)", () => {
+    expect(compressToolOutput(
+      `All checks passed!\n${filler}`, { ...ON, command: "ruff check ." },
+    ).text).toBe("ruff: ok");
+    expect(compressToolOutput(
+      `All matched files use Prettier code style!\n${filler}`,
+      { ...ON, command: "prettier --check ." },
+    ).text).toBe("prettier: ok");
+    expect(compressToolOutput(
+      `Already on 'main'\n${filler}`, { ...ON, command: "git switch main" },
+    ).text).toBe("git: already on branch");
+  });
+});
+
+describe("round-5: compileSafe cap .+/\\S+ 512 + eslint path >512 ekor/chunk", () => {
+  const filler = lines(30, (i) => `filler baris biasa ${i}`);
+  it("composer .+ segmen 490 dan kubectl/df \\S+ segmen 470 dipertahankan", () => {
+    const fqcn = `A${"b".repeat(489)}`;
+    expect(fqcn.length).toBe(490);
+    const r1 = compressToolOutput(
+      `Loading composer repositories\n${filler}\nClass ${fqcn} not found`,
+      { ...ON, command: "composer install" },
+    );
+    expect(r1.text).toContain(`Class ${fqcn} not found`);
+    expect(r1.text).not.toContain("filler baris biasa 0");
+    const kname = `n${"a".repeat(469)}`;
+    const r2 = compressToolOutput(
+      `deployment.apps/${kname} created\n${filler}`,
+      { ...ON, command: "kubectl apply -f x.yaml" },
+    );
+    expect(r2.filterId).toBe("kubectl");
+    expect(r2.text).toContain(`deployment.apps/${kname} created`);
+    expect(r2.text).not.toContain("filler baris biasa 0");
+    const dev = `/dev/m${"a".repeat(469)}`;
+    const r3 = compressToolOutput(
+      `Filesystem     1K-blocks    Used Available Use% Mounted on\n${dev}  1000000 500000 500000 50% /\ntmpfs 100 0 100 0% /run\n${filler}`,
+      { ...ON, command: "df -h" },
+    );
+    expect(r3.text).toContain(dev);
+    expect(r3.text).not.toContain("tmpfs");
+  });
+  it("eslint path batas 512/513/700/1200 dipertahankan lewat cek ekor", () => {
+    for (const plen of [512, 513, 700, 1200]) {
+      const path = `/${"verylongdir/".repeat(120).slice(0, plen - 4)}.ts`;
+      expect(path.length).toBe(plen);
+      const r = compressToolOutput(
+        `${path}\n  12:5  error  Unexpected x  no-undef\n${filler}\n✖ 1 problem (1 error)`,
+        { ...ON, command: "eslint ." },
+      );
+      expect(r.text, `path=${plen}`).toContain(path);
+      expect(r.text, `path=${plen}`).not.toContain("filler baris biasa 0");
+    }
+  });
+});
+
+describe("round-5: refund json-guard pool dibatasi total", () => {
+  const bigLog = lines(1000, (i) =>
+    `commit abcdef12345${i}\nAuthor: Dev <d@e.c>\n    subject ${i} ${"kata ".repeat(60)}`);
+  const bigJson = JSON.stringify({ data: "x".repeat(900_000) });
+  const withJson = (n) => [
+    ...Array.from({ length: n }, (_, i) => ({
+      role: "tool", tool_call_id: `j${i}`, content: bigJson,
+    })),
+    { role: "tool", tool_call_id: "g", content: bigLog },
+  ];
+  it("pool total 1.000.000: 1-2 JSON raksasa log besar tetap kompres, 3 JSON pool habis log besar terblokir budget", () => {
+    expect(RTK_LIMITS.maxJsonRefundCharsPerCall).toBe(1_000_000);
+    expect(bigLog.length).toBeGreaterThan(300_000);
+    for (const n of [1, 2]) {
+      const r = compressToolMessages(withJson(n), { ...ON, command: "git log" });
+      expect(r.messages.at(-1).content, `json=${n}`).not.toContain("Author:");
+    }
+    // Refund per JSON ~880rb; pool 1jt habis di JSON kedua,
+    // JSON ketiga membayar penuh sehingga spentChars melewati
+    // sisa budget untuk log besar berikutnya.
+    const r3 = compressToolMessages(withJson(3), { ...ON, command: "git log" });
+    expect(r3.messages.at(-1).content).toContain("Author:");
+    expect(r3.messages.at(-1).content).toBe(bigLog);
+  });
+  it("JSON raksasa berurutan banyak: parse dibatasi, log kecil sesudahnya tetap kompres", () => {
+    const gitLogOut = lines(20, (i) => `commit abcdef12345${i}\nAuthor: Dev <d@e.c>\nDate: today\n\n    subject ${i}`);
+    const msgs = [
+      ...Array.from({ length: 20 }, (_, i) => ({
+        role: "tool", tool_call_id: `j${i}`, content: bigJson,
+      })),
+      { role: "tool", tool_call_id: "g", content: gitLogOut },
+    ];
+    const t0 = Date.now();
+    const r = compressToolMessages(msgs, { ...ON, command: "git log" });
+    expect(Date.now() - t0).toBeLessThan(1000);
+    expect(r.messages.at(-1).content).not.toContain("Author:");
+  }, 30_000);
+});
