@@ -1,4 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const mocks = vi.hoisted(() => ({
   nextResponse: Symbol("next"),
@@ -588,5 +591,35 @@ describe("pxpipe local-only menyamai headroom (behavioral)", () => {
       }));
       expect(response).toBe(mocks.nextResponse);
     }
+  });
+});
+
+describe("round-3: persona Eksklusif redup+catatan + Toggle hit-area/a11y", () => {
+  const ROOT = fileURLToPath(new URL("../../", import.meta.url));
+  const read = (...parts) => readFileSync(join(ROOT, ...parts), "utf8");
+  it("React: Eksklusif redup + catatan perlu stacking ON, tidak disabled oleh stacking", () => {
+    const src = read("src", "app", "(dashboard)", "dashboard", "profile", "PersonaSettingsCard.js");
+    expect(src).toContain("Perlu stacking ON agar Eksklusif berlaku");
+    expect(src).toContain('form.stacking === true ? undefined : "opacity-60"');
+    // Toggle Eksklusif hanya disabled saat loading/saving.
+    const exclusive = src.slice(src.indexOf('label="Eksklusif"'));
+    expect(exclusive.slice(0, 500)).toContain("disabled={loading || saving}");
+    expect(exclusive.slice(0, 500)).not.toMatch(/disabled=\{[^}]*stacking/);
+  });
+  it("Svelte: label switch satu button (tanpa span onclick), disabled label redup, Eksklusif redup+catatan", () => {
+    const src = read("svelte-dashboard", "src", "lib", "components", "PersonaSettingsPanel.svelte");
+    expect(src).toContain("Perlu stacking ON agar Eksklusif berlaku");
+    expect(src).toContain("class:persona-switch-dimmed={form.stacking !== true}");
+    expect(src).not.toMatch(/persona-switch-label"\s+onclick/);
+    expect(src).toContain(".persona-switch-control:disabled");
+    const exclusive = src.slice(src.indexOf("persona-exclusive"));
+    expect(exclusive.slice(0, 900)).toContain("disabled={loading || saving}");
+    expect(exclusive.slice(0, 900)).not.toMatch(/disabled=\{[^}]*stacking/);
+  });
+  it("Toggle: sm hit-area 44x44 dan prop lama aria-label diterima", () => {
+    const src = read("src", "shared", "components", "Toggle.js");
+    expect(src).toContain("before:-inset-x-[6px] before:-inset-y-[14px]");
+    expect(src).toContain('"aria-label": ariaLabelAttr');
+    expect(src).toContain("ariaLabel || ariaLabelAttr || label");
   });
 });

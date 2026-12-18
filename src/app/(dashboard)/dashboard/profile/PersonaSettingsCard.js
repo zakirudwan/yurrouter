@@ -269,13 +269,23 @@ export default function PersonaSettingsCard() {
                   ariaLabel={`Binding ${scope.key} ${binding.key || index + 1} aktif`}
                   disabled={loading || saving}
                 />
-                <Toggle
-                  checked={binding.exclusive === true}
-                  onChange={(v) => patchBinding(scope.key, index, { exclusive: v })}
-                  label="Eksklusif"
-                  ariaLabel={`Binding ${scope.key} ${binding.key || index + 1} eksklusif (hanya berlaku bila stacking ON)`}
-                  disabled={loading || saving}
-                />
+                {/* Eksklusif saat stacking OFF: redup + catatan perlu
+                    stacking ON, tapi TIDAK disabled total — nilai
+                    boleh disiapkan dulu, berlaku saat stacking ON. */}
+                <div className="flex flex-col">
+                  <div className={form.stacking === true ? undefined : "opacity-60"}>
+                    <Toggle
+                      checked={binding.exclusive === true}
+                      onChange={(v) => patchBinding(scope.key, index, { exclusive: v })}
+                      label="Eksklusif"
+                      ariaLabel={`Binding ${scope.key} ${binding.key || index + 1} eksklusif (hanya berlaku bila stacking ON)`}
+                      disabled={loading || saving}
+                    />
+                  </div>
+                  {form.stacking !== true && (
+                    <span className="text-xs text-text-muted">Perlu stacking ON agar Eksklusif berlaku</span>
+                  )}
+                </div>
                 <Button variant="secondary" onClick={() => removeBinding(scope.key, index)} disabled={loading || saving}>
                   Hapus
                 </Button>

@@ -62,6 +62,8 @@ jobs:
           unit/buildOutputFilter.test.js unit/custom-prompt.test.js
           unit/headroom-chat-core.test.js unit/persona-scoped.test.js
           unit/dashboard-guard.test.js unit/yur-context-compression.test.js
+          unit/pxpipe.test.js unit/pxpipe-boot.test.js
+          unit/buildOutputFilterAdversarial.test.js
   rust:
     runs-on: ubuntu-latest
     timeout-minutes: 20

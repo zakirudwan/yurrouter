@@ -11,6 +11,9 @@ export default function Toggle({
   size = "md",
   className,
   ariaLabel,
+  // Prop lama `aria-label` (kebab) tetap diterima sebagai alias
+  // ariaLabel supaya pemanggil lama tidak kehilangan label aksesibel.
+  "aria-label": ariaLabelAttr,
 }) {
   const sizes = {
     sm: { track: "w-8 h-4", thumb: "size-3", translate: "translate-x-4" },
@@ -35,14 +38,17 @@ export default function Toggle({
         type="button"
         role="switch"
         aria-checked={checked}
-        aria-label={ariaLabel || label || undefined}
+        aria-label={ariaLabel || ariaLabelAttr || label || undefined}
         disabled={disabled}
         onClick={handleClick}
         className={cn(
           "relative inline-flex shrink-0 cursor-pointer rounded-full",
-          // Perluas area sentuh vertikal ke >=44px tanpa mengubah
-          // tampilan track.
-          "before:absolute before:inset-x-0 before:-inset-y-[10px] before:content-['']",
+          // Perluas area sentuh ke >=44px tanpa mengubah tampilan
+          // track: sm track 32x16 -> inset 6/14 = 44x44; md 44x24
+          // -> inset-y 10 = 44 tinggi; lg 56x28 -> 48 tinggi.
+          size === "sm"
+            ? "before:absolute before:-inset-x-[6px] before:-inset-y-[14px] before:content-['']"
+            : "before:absolute before:inset-x-0 before:-inset-y-[10px] before:content-['']",
           "transition-colors duration-200 ease-in-out",
           "focus:outline-none focus:ring-2 focus:ring-brand-500/30",
           checked ? "bg-brand-500" : "bg-surface-3",

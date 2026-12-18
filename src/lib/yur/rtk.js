@@ -60,21 +60,83 @@ export const RTK_LIMITS = Object.freeze({
   maxArgsChars: 8192,
   maxJsonDepth: 100,
 });
-const testCapped = (re, line) => re.test(line.length > RTK_LIMITS.maxLineCharsForApply ? line.slice(0, RTK_LIMITS.maxLineCharsForApply) : line);
-// Scan teks penuh yang murah: per baris, cap 512, baris kosong dilewati,
-// berhenti di match pertama. Dipakai untuk matchOutput.unless supaya
-// error di EKOR (di luar match window kepala) tetap terlihat.
-function matchesAnyLine(patterns, lines) {
-  for (const line of lines) {
-    if (!line.trim()) continue;
-    if (patterns.some((re) => testCapped(re, line))) return true;
+// View baris untuk regex (round-3): run whitespace >8 diringkas ke 8
+// spasi (indent trimStart+cap: ^\s+, ^\s{2}, ^\s{4} tetap sama,
+// tapi pola \s+\d+:\d+ eslint / ^\s+.*_test go tidak lagi
+// kuadratik di baris 512 spasi+karakter), run karakter sama >16
+// diringkas ke 16 (y*600+error tetap terlihat; hash {7,40}/[a-f0-9]{12}
+// dan \d{4} tetap terpenuhi), lalu cap 512. Output normal: tidak ada
+// pola katalog yang butuh run >8 whitespace / >16 karakter sama.
+const isWsCode = (c) =>
+  c === 32 || (c >= 9 && c <= 13) || c === 160 || c === 5760 ||
+  (c >= 8192 && c <= 8202) || c === 8232 || c === 8233 || c === 8239 ||
+  c === 8287 || c === 12288 || c === 65279;
+function matchView(line) {
+  if (line.length <= RTK_LIMITS.maxLineCharsForApply) {
+    // Deteksi run manual O(n) satu lintasan (regex backreference per
+    // baris jauh lebih mahal di sweep evil 55 filter).
+    let run = 1;
+    let wsRun = isWsCode(line.charCodeAt(0)) ? 1 : 0;
+    let need = false;
+    for (let i = 1; i < line.length; i++) {
+      run = line[i] === line[i - 1] ? run + 1 : 1;
+      wsRun = isWsCode(line.charCodeAt(i)) ? wsRun + 1 : 0;
+      if (run > 16 || wsRun > 8) { need = true; break; }
+    }
+    if (!need) return line;
+  }
+  return line
+    .replace(/\s{9,}/g, " ".repeat(8))
+    .replace(/(.)\1{16,}/g, (m) => m[0].repeat(16))
+    .slice(0, RTK_LIMITS.maxLineCharsForApply);
+}
+const testView = (re, view) => re.test(view);
+// Scan blocker (unless/errorPatterns) ke teks penuh: per baris view
+// cap, dan baris panjang >512 dipindai chunk overlap (512, langkah
+// 384, overlap 128) supaya error sesudah 600 spasi / y*600 / awalan
+// unik panjang tetap memblokir pesan sukses. Anchor ^ di chunk
+// lanjutan longgar (false-positive blocker = aman: pesan sukses
+// tidak jadi dipakai). Berhenti di match pertama.
+function lineMatchesAny(patterns, line, view = matchView(line)) {
+  if (patterns.some((re) => testView(re, view))) return true;
+  if (line.length > RTK_LIMITS.maxLineCharsForApply) {
+    for (let start = 384; start < line.length; start += 384) {
+      const chunk = matchView(line.slice(start, start + RTK_LIMITS.maxLineCharsForApply));
+      if (patterns.some((re) => testView(re, chunk))) return true;
+    }
+  }
+  // Pola anchored (^...) sesudah pad panjang: ruff `^[A-Z]\\d{3}` di
+  // "y*600 E501 ..." tidak terlihat view/chunk (anchor di tengah
+  // baris). Pindai awal token (sesudah whitespace) untuk pola
+  // anchored saja, suffix cap 128 — test anchored gagal di karakter
+  // awal, jadi tetap murah; hanya baris panjang / ber-indent.
+  const anchored = patterns.filter((re) => re.source.startsWith("^"));
+  if (!anchored.length) return false;
+  if (line.length <= RTK_LIMITS.maxLineCharsForApply && !isWsCode(line.charCodeAt(0))) return false;
+  for (let i = 1; i < line.length; i++) {
+    if (isWsCode(line.charCodeAt(i)) || !isWsCode(line.charCodeAt(i - 1))) continue;
+    const suffix = line.slice(i, i + 128);
+    if (anchored.some((re) => re.test(suffix))) return true;
   }
   return false;
 }
+function matchesAnyLine(patterns, entries) {
+  for (const e of entries) {
+    if (!e.hasText) continue;
+    if (lineMatchesAny(patterns, e.line, e.view)) return true;
+  }
+  return false;
+}
+// Entri baris: view + hasText dihitung SEKALI, dipakai semua tahap
+// (blocker/drop/include/collapse/preserved) — sweep evil 975KB tidak
+// membayar matchView/trim berulang per pola per tahap.
+const toEntries = (lines) => lines.map((line) => ({
+  line, view: matchView(line), hasText: /\S/.test(line),
+}));
 function matchWindow(text) {
   return text.slice(0, RTK_LIMITS.matchWindowChars)
     .split("\n")
-    .map((l) => (l.length > RTK_LIMITS.maxLineCharsForMatch ? l.slice(0, RTK_LIMITS.maxLineCharsForMatch) : l))
+    .map(matchView)
     .join("\n");
 }
 
@@ -91,11 +153,35 @@ export function normalizeFilterCategory(cat) {
 
 function compileSafe(pat) {
   if (!pat) return null;
-  // `\s+at\s+` (vitest/jest includePatterns) backtracking kuadratik di
-  // baris spasi panjang: engine mencoba tiap posisi awal dan \s+
-  // memindai sampai ujung. Satu spasi sebelum "at" cukup untuk stack
-  // trace ("    at fn") maupun "failed at x", dan linear.
-  const safe = String(pat).replaceAll("\\s+at\\s+", "(?:^|\\s)at\\s");
+  // Penulisan ulang non-backtracking umum (round-3, generalisasi dari
+  // `\s+at\s+` vitest/jest): pola katalog apa adanya dari data, tapi
+  // bentuk kuadratiknya di baris spasi/karakter panjang dimatikan
+  // tanpa mengubah hasil match normal (test keberadaan saja):
+  // - `\s+at\s+` -> `(?:^|\s)at\s` (satu spasi sebelum "at" cukup).
+  // - `\s+` di AWAL pola tanpa anchor (eslint `\s+\d+:\d+...`,
+  //   du `\s+total$`) -> `\s`: whitespace terakhir sebelum token
+  //   selalu memenuhi, engine tidak lagi mencoba tiap posisi spasi
+  //   dengan scan \s+ sampai ujung. `^\s+` TIDAK diubah (indent).
+  // - `^\s+.*` (go `^\s+.*_test\.go:\d+`) -> `^\s.*`: .* menelan
+  //   sisa indent, partisi \s+/.* yang kuadratik hilang.
+  // - `.*` / `.+` -> cap berbatas: anchored `^` (satu posisi awal)
+  //   `.{0,384}` / `.{1,192}` (path eslint, _test go); tak-anchored
+  //   (posisi awal bisa berulang tiap token) `.{0,96}` / `.{1,64}`
+  //   (pytest `=+ .*failed`, composer `requires .+ but` — segmen
+  //   normalnya pendek). View baris sendiri sudah cap 512.
+  // - `\S+` sebelum `\s` -> `\S{1,128}` (kubectl deployment.apps/
+  //   berulang tanpa spasi: backtrack \S+ per posisi awal berbatas;
+  //   nama resource/task normal <128), `=+` -> `={1,64}` (banner
+  //   pytest; view meruntuhkan run = ke 16).
+  let safe = String(pat).replaceAll("\\s+at\\s+", "(?:^|\\s)at\\s");
+  if (safe.startsWith("\\s+")) safe = `\\s${safe.slice(3)}`;
+  safe = safe.replace(/^\^\\s\+\.\*/, "^\\s.*");
+  const anchored = safe.startsWith("^");
+  safe = safe
+    .replaceAll(".*", anchored ? ".{0,384}" : ".{0,96}")
+    .replaceAll(".+", anchored ? ".{1,192}" : ".{1,64}")
+    .replaceAll("\\S+\\s", "\\S{1,128}\\s")
+    .replaceAll("=+", "={1,64}");
   try { return new RegExp(safe, "im"); } catch { /* pola Go RE2 yang tak valid di JS */ }
   try { return new RegExp(safe); } catch { return null; }
 }
@@ -211,21 +297,22 @@ export function matchRtkFilter(text, command, opts = {}) {
 }
 
 function preservedDiagnosticLines(middle, kept, f) {
-  const keptSet = new Set(kept);
-  return middle.filter((line) =>
-    line.trim() &&
-    !keptSet.has(line) &&
-    (testCapped(SEVERITY_RE, line) ||
-      f.errorPatterns.some((re) => testCapped(re, line)) ||
-      f.summaryPatterns.some((re) => testCapped(re, line))));
+  const keptSet = new Set(kept.map((e) => e.line));
+  const patterns = [SEVERITY_RE, ...f.errorPatterns, ...f.summaryPatterns];
+  return middle.filter((e) =>
+    e.hasText &&
+    !keptSet.has(e.line) &&
+    // Baris diagnostik panjang: scan chunk overlap yang sama dengan
+    // blocker, error sesudah awalan >512 tetap dipertahankan.
+    lineMatchesAny(patterns, e.line, e.view));
 }
 
 export function applyRtkFilter(f, text, maxLinesLimit = 0) {
   const techniques = [f.id];
   let curr = String(text);
   if (f.stripAnsi) curr = curr.replace(ANSI_RE, "");
-  let lines = curr.split("\n");
-  const origCount = lines.length;
+  let entries = toEntries(curr.split("\n"));
+  const origCount = entries.length;
   // Cap baris per pesan: di luar ini passthrough utuh (fail-open).
   if (origCount > RTK_LIMITS.maxLinesPerMessage) return { text: curr, techniques };
   const moWindow = matchWindow(curr);
@@ -237,43 +324,43 @@ export function applyRtkFilter(f, text, maxLinesLimit = 0) {
     // "git: switched branch"). errorPatterns jadi unless implisit
     // untuk matchOutput tanpa unless (mis. git-branch "Already on").
     const blockers = [...(mo.unless ? [mo.unless] : []), ...f.errorPatterns];
-    if (blockers.length && matchesAnyLine(blockers, lines)) continue;
+    if (blockers.length && matchesAnyLine(blockers, entries)) continue;
     return { text: mo.message, techniques: [...techniques, `${f.id}:match-output`] };
   }
   if (f.dropPatterns.length) {
     // Baris whitespace-only: keputusan drop cukup diuji sekali ke
     // sampel kosong, bukan regex per baris spasi panjang.
-    const dropBlank = f.dropPatterns.some((re) => re.test(" ".repeat(512)) || re.test(""));
-    lines = lines.filter((l) =>
-      l.trim() ? !f.dropPatterns.some((re) => testCapped(re, l)) : !dropBlank);
+    const dropBlank = f.dropPatterns.some((re) => re.test(" ".repeat(64)) || re.test(""));
+    entries = entries.filter((e) =>
+      e.hasText ? !f.dropPatterns.some((re) => testView(re, e.view)) : !dropBlank);
   }
   if (f.includePatterns.length) {
     // Baris whitespace-only dilewati SEBELUM regex: tidak pernah jadi
     // baris diagnostik, dan pola `\s+at\s+` di baris spasi 1024 adalah
     // vektor ReDoS yang dilaporkan reviewer.
-    const kept = lines.filter((l) =>
-      l.trim() &&
-      (f.includePatterns.some((re) => testCapped(re, l)) || testCapped(SEVERITY_RE, l)));
-    if (kept.length > 0) { lines = kept; techniques.push(`${f.id}:include`); }
+    const kept = entries.filter((e) =>
+      e.hasText &&
+      (f.includePatterns.some((re) => testView(re, e.view)) || testView(SEVERITY_RE, e.view)));
+    if (kept.length > 0) { entries = kept; techniques.push(`${f.id}:include`); }
   }
   if (f.collapsePatterns.length) {
     const seen = new Set();
-    lines = lines.filter((l) => {
-      if (!l.trim()) return true; // baris kosong bukan baris collapse
-      if (!f.collapsePatterns.some((re) => testCapped(re, l))) return true;
-      const key = l.trim();
+    entries = entries.filter((e) => {
+      if (!e.hasText) return true; // baris kosong bukan baris collapse
+      if (!f.collapsePatterns.some((re) => testView(re, e.view))) return true;
+      const key = e.line.trim();
       if (seen.has(key)) return false;
       seen.add(key);
       return true;
     });
   }
   if (f.deduplicate) {
-    const d = deduplicateLines(lines.join("\n"));
-    if (d.changed) { lines = d.text.split("\n"); techniques.push(`${f.id}:deduplicate`); }
+    const d = deduplicateLines(entries.map((e) => e.line).join("\n"));
+    if (d.changed) { entries = toEntries(d.text.split("\n")); techniques.push(`${f.id}:deduplicate`); }
   }
   let effMax = f.maxLines;
   if (effMax <= 0 || (maxLinesLimit > 0 && maxLinesLimit < effMax)) effMax = maxLinesLimit;
-  if (effMax > 0 && lines.length > effMax) {
+  if (effMax > 0 && entries.length > effMax) {
     let headCount = f.headLines > 0 ? f.headLines : Math.floor(effMax / 2);
     let tailCount = f.tailLines > 0 ? f.tailLines : Math.floor(effMax / 2);
     // head/tail filter bisa jauh melebihi batas efektif (generic: 120/60
@@ -284,21 +371,22 @@ export function applyRtkFilter(f, text, maxLinesLimit = 0) {
       headCount = Math.max(1, Math.floor(headCount * scale));
       tailCount = Math.max(0, effMax - headCount);
     }
-    if (headCount + tailCount >= lines.length) {
-      headCount = Math.floor(lines.length / 2);
-      tailCount = lines.length - headCount;
+    if (headCount + tailCount >= entries.length) {
+      headCount = Math.floor(entries.length / 2);
+      tailCount = entries.length - headCount;
     }
-    const head = lines.slice(0, headCount);
-    const tail = tailCount > 0 ? lines.slice(lines.length - tailCount) : [];
-    const middle = lines.slice(headCount, lines.length - tailCount);
+    const head = entries.slice(0, headCount);
+    const tail = tailCount > 0 ? entries.slice(entries.length - tailCount) : [];
+    const middle = entries.slice(headCount, entries.length - tailCount);
     const preserved = preservedDiagnosticLines(middle, [...head, ...tail], f);
     const dropped = middle.length - preserved.length;
-    lines = [...head, `... (${dropped} lines truncated by ${f.id})`, ...preserved, ...tail];
+    const marker = `... (${dropped} lines truncated by ${f.id})`;
+    entries = [...head, { line: marker, view: marker, hasText: true }, ...preserved, ...tail];
     techniques.push(`${f.id}:truncate`);
   }
-  let out = lines.join("\n");
+  let out = entries.map((e) => e.line).join("\n");
   if (out.trim() === "" && f.onEmpty) out = f.onEmpty;
-  if (lines.length < origCount) techniques.push(`${f.id}:filter`);
+  if (entries.length < origCount) techniques.push(`${f.id}:filter`);
   return { text: out, techniques };
 }
 
@@ -352,12 +440,19 @@ function commandFromArgs(args) {
 
 // Daftarkan command tool-call SATU pesan ke peta. Dipanggil SESUDAH
 // pesan itu diproses sebagai hasil (sekuensial): hasil hanya boleh
-// memakai tool_call SEBELUMNYA, dan id duplikat tidak menimpa entri
-// pertama. Tanpa command eksplisit di argumen, tidak ada entri (nama
+// memakai tool_call SEBELUMNYA. Id duplikat TIDAK menimpa entri yang
+// belum terkonsumsi hasil; tapi setelah hasil sebelumnya terkonsumsi
+// (round-3, id reuse sah antar giliran), entri boleh ditimpa command
+// baru. Tanpa command eksplisit di argumen, tidak ada entri (nama
 // tool saja bukan command).
-function registerCommands(msg, map) {
+function registerCommands(msg, map, consumed) {
   const put = (id, cmd) => {
-    if (id != null && cmd && !map.has(String(id))) map.set(String(id), cmd);
+    if (id == null || !cmd) return;
+    const key = String(id);
+    if (!map.has(key) || consumed.has(key)) {
+      map.set(key, cmd);
+      consumed.delete(key);
+    }
   };
   if (Array.isArray(msg.tool_calls)) {
     for (const tc of msg.tool_calls) {
@@ -403,12 +498,18 @@ export function compressToolMessages(messages, opts = {}) {
   const maxTexts = Number.isFinite(opts.maxToolTexts) && opts.maxToolTexts > 0
     ? opts.maxToolTexts : RTK_LIMITS.maxToolTextsPerCall;
   const commands = new Map();
+  const consumedIds = new Set();
   const commandFor = (id) => (id != null && commands.get(String(id))) || opts.command || "";
   let changedCount = 0;
   let savedChars = 0;
   let spentChars = 0;
   let spentTexts = 0;
   const tryCompress = (text, command) => {
+    // Teks mungil (<minTextChars, pasti too-small) dan teks raksasa
+    // (>maxTextChars, pasti too-large) tidak menghabiskan budget:
+    // keduanya ditolak tanpa kerja regex, jadi teks besar berikutnya
+    // yang benar-benar bisa dikompres tidak ikut terblokir.
+    if (text.length < RTK_LIMITS.minTextChars || text.length > RTK_LIMITS.maxTextChars) return null;
     if (spentTexts >= maxTexts || spentChars + text.length > budgetChars) return null;
     spentTexts++;
     spentChars += text.length;
@@ -455,9 +556,20 @@ export function compressToolMessages(messages, opts = {}) {
       }
     }
     out.push(next);
+    // Hasil di pesan ini terkonsumsi (termasuk is_error / di luar
+    // budget): id-nya bebas dipakai ulang tool_call berikutnya.
+    if (msg.role === "tool" && msg.tool_call_id != null) consumedIds.add(String(msg.tool_call_id));
+    if (msg.type === "function_call_output" && msg.call_id != null) consumedIds.add(String(msg.call_id));
+    if (Array.isArray(msg.content)) {
+      for (const block of msg.content) {
+        if (block?.type === "tool_result" && block.tool_use_id != null) {
+          consumedIds.add(String(block.tool_use_id));
+        }
+      }
+    }
     // Sekuensial: command pesan ini baru tersedia untuk hasil
     // BERIKUTNYA, bukan hasil di pesan yang sama/sebelumnya.
-    registerCommands(msg, commands);
+    registerCommands(msg, commands, consumedIds);
   }
   return { messages: out, changedCount, savedChars };
 }

@@ -133,19 +133,18 @@
     bawahnya. Persona baru jalan setelah flag Persona dinyalakan di panel
     Fitur di atas.
   </p>
-  <div class="persona-switch-row">
-    <span
-      class="persona-switch-label"
-      onclick={() => { if (!loading && !saving) form.stacking = form.stacking !== true; }}
-    >Tumpuk (stacking) semua scope aktif</span>
-    <button
-      type="button" class="yr-switch persona-switch-btn" role="switch"
-      aria-checked={form.stacking === true}
-      aria-label="Tumpuk (stacking) semua scope aktif"
-      disabled={loading || saving}
-      onclick={() => { form.stacking = form.stacking !== true; }}
-    ></button>
-  </div>
+  <!-- Satu button switch berisi label+visual: label ikut clickable
+       dan keyboard-accessible, tanpa span onclick (warning a11y). -->
+  <button
+    type="button" class="persona-switch-row persona-switch-control" role="switch"
+    aria-checked={form.stacking === true}
+    aria-label="Tumpuk (stacking) semua scope aktif"
+    disabled={loading || saving}
+    onclick={() => { form.stacking = form.stacking !== true; }}
+  >
+    <span class="persona-switch-label">Tumpuk (stacking) semua scope aktif</span>
+    <span class="yr-switch persona-switch-btn" aria-hidden="true"></span>
+  </button>
   <p class="yr-small">
     Tumpuk OFF (default): satu scope prioritas tertinggi saja. Tumpuk ON:
     semua scope aktif disisipkan berurutan. <strong>Eksklusif</strong> pada
@@ -234,33 +233,35 @@
             {/each}
           </select>
         </div>
-        <div class="persona-switch-row">
-          <span
-            class="persona-switch-label"
-            onclick={() => { if (!loading && !saving) binding.enabled = binding.enabled === false; }}
-          >Aktif</span>
+        <button
+          type="button" class="persona-switch-row persona-switch-control" role="switch"
+          aria-checked={binding.enabled !== false}
+          aria-label={`Binding ${scope.key} ${binding.key || index + 1} aktif`}
+          disabled={loading || saving}
+          onclick={() => { binding.enabled = binding.enabled === false; }}
+        >
+          <span class="persona-switch-label">Aktif</span>
+          <span class="yr-switch persona-switch-btn" aria-hidden="true"></span>
+        </button>
+        <!-- Eksklusif saat stacking OFF: redup + catatan perlu
+             stacking ON, tapi TIDAK disabled total — nilai boleh
+             disiapkan dulu, berlaku saat stacking ON. -->
+        <div class="persona-exclusive">
           <button
-            type="button" class="yr-switch persona-switch-btn" role="switch"
-            aria-checked={binding.enabled !== false}
-            aria-label={`Binding ${scope.key} ${binding.key || index + 1} aktif`}
-            disabled={loading || saving}
-            onclick={() => { binding.enabled = binding.enabled === false; }}
-          ></button>
-        </div>
-        <div class="persona-switch-row">
-          <span
-            class="persona-switch-label"
-            title="Eksklusif: hanya persona ini yang dipakai (perlu stacking ON)"
-            onclick={() => { if (!loading && !saving) binding.exclusive = binding.exclusive !== true; }}
-          >Eksklusif</span>
-          <button
-            type="button" class="yr-switch persona-switch-btn" role="switch"
+            type="button" class="persona-switch-row persona-switch-control" role="switch"
+            class:persona-switch-dimmed={form.stacking !== true}
             aria-checked={binding.exclusive === true}
             aria-label={`Binding ${scope.key} ${binding.key || index + 1} eksklusif (hanya berlaku bila stacking ON)`}
             title="Eksklusif: hanya persona ini yang dipakai (perlu stacking ON)"
             disabled={loading || saving}
             onclick={() => { binding.exclusive = binding.exclusive !== true; }}
-          ></button>
+          >
+            <span class="persona-switch-label">Eksklusif</span>
+            <span class="yr-switch persona-switch-btn" aria-hidden="true"></span>
+          </button>
+          {#if form.stacking !== true}
+            <span class="yr-small">Perlu stacking ON agar Eksklusif berlaku</span>
+          {/if}
         </div>
         <button
           type="button" class="yr-btn ghost yr-transition"
@@ -340,6 +341,28 @@
     cursor: pointer;
     padding: 12px 2px;
     user-select: none;
+  }
+  .persona-switch-control {
+    text-align: left;
+    padding: 0;
+  }
+  /* Disabled: label ikut redup bersama switch-nya. */
+  .persona-switch-control:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+  .persona-switch-control[aria-checked="true"] .yr-switch {
+    background: var(--color-brand-500);
+  }
+  .persona-switch-control[aria-checked="true"] .yr-switch::after {
+    transform: translateX(19px);
+  }
+  .persona-switch-dimmed {
+    opacity: 0.55;
+  }
+  .persona-exclusive {
+    display: flex;
+    flex-direction: column;
   }
   .persona-switch-btn::before {
     content: "";

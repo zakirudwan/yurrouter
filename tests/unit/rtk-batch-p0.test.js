@@ -11,6 +11,7 @@ import { isTokenSaverBypassed } from "../../open-sse/config/runtimeConfig.js";
 import {
   compressToolOutput, compressToolMessages, matchRtkFilter,
   rtkFilterCatalog, RTK_LIMITS, isStructuredJson,
+  loadRtkFilters, applyRtkFilter,
 } from "../../src/lib/yur/rtk.js";
 import { smartTruncate } from "../../open-sse/rtk/filters/smartTruncate.js";
 import { resolveContextCompression } from "../../src/lib/yur/contextCompression.js";
@@ -343,5 +344,155 @@ describe("wave-2: autodetect duplikat terpisah + smart-truncate error tengah", (
     expect(out).toContain("lines truncated");
     expect(out.length).toBeLessThan(input.length);
     expect(autoDetectFilter(input)?.filterName).toBe("smart-truncate");
+  });
+});
+
+describe("round-3: ReDoS eslint/go baris spasi 512 + sweep evil 55 filter", () => {
+  // Bentuk baris jahat campuran ~512 char: spasi+karakter (eslint
+  // `\\s+\\d+:\\d+`, go `^\\s+.*_test.go`), run karakter, token
+  // berulang pemicu `.*`/`.+`/`\\S+` (pytest/composer/kubectl).
+  const shapes = [
+    " ".repeat(511) + "x",
+    " ".repeat(500) + "1:2 x",
+    "y".repeat(512),
+    "requires a ".repeat(40),
+    "a/".repeat(256),
+    "1:1 ".repeat(128),
+    "== a ".repeat(100),
+    "X ".repeat(256),
+    "[a".repeat(256),
+    "1".repeat(512),
+    "\t".repeat(511) + "x",
+    "deployment.apps/" + "a".repeat(497),
+    "Class a ".repeat(64),
+    " ".repeat(256) + "at ".repeat(85),
+    "- Installing ".repeat(36),
+    " ".repeat(400) + "error x",
+    " " + "a".repeat(480) + " _test.go:1",
+    "= a ".repeat(128),
+    "test a ... ".repeat(40),
+    "deployment.apps/".repeat(34),
+    " ".repeat(256) + "1:2 " + " ".repeat(200) + "x",
+  ];
+  const evilLines = [];
+  let total = 0;
+  for (let i = 0; total < 975_000; i++) {
+    const line = shapes[i % shapes.length].slice(0, 512);
+    evilLines.push(line);
+    total += line.length + 1;
+  }
+  const evil = evilLines.join("\n");
+
+  it("evil ~975KB eslint + go masing-masing <1dtk, budget 2 pesan <1dtk", () => {
+    expect(evil.length).toBeGreaterThan(975_000);
+    expect(evil.length).toBeLessThan(RTK_LIMITS.maxTextChars);
+    for (const command of ["eslint .", "go test ./..."]) {
+      const t0 = Date.now();
+      const r = compressToolOutput(evil, { ...ON, command });
+      expect(Date.now() - t0, command).toBeLessThan(1000);
+      expect(r.text.length).toBeLessThanOrEqual(evil.length);
+    }
+    const msgs = [0, 1].map((i) => ({ role: "tool", tool_call_id: `e${i}`, content: evil }));
+    const t0 = Date.now();
+    compressToolMessages(msgs, { ...ON, command: "eslint ." });
+    expect(Date.now() - t0).toBeLessThan(1000);
+  }, 30_000);
+
+  it("sweep evil 55 filter: semua <1dtk mendekati cap", () => {
+    const filters = loadRtkFilters();
+    expect(filters).toHaveLength(55);
+    for (const f of filters) {
+      const t0 = Date.now();
+      const r = applyRtkFilter(f, evil);
+      expect(Date.now() - t0, f.id).toBeLessThan(1000);
+      expect(typeof r.text).toBe("string");
+    }
+  }, 60_000);
+
+  it("output normal eslint/go tidak berubah", () => {
+    const es = "/src/a.js\n  12:5  error  Unexpected x  no-undef\n  20:1  warning  y  semi\n"
+      + lines(30, () => "  1:1  error  z  rule")
+      + "\n✖ 32 problems (31 errors, 1 warning)";
+    const rEs = compressToolOutput(es, { ...ON, command: "eslint ." });
+    expect(rEs.filterId).toBe("build-eslint");
+    expect(rEs.text).toContain("  12:5  error  Unexpected x  no-undef");
+    expect(rEs.text).toContain("✖ 32 problems");
+    const go = "--- FAIL: TestX (0.00s)\n    main_test.go:42: want 1 got 2\nFAIL pkg 0.1s\n"
+      + lines(30, () => "=== RUN TestY");
+    const rGo = compressToolOutput(go, { ...ON, command: "go test ./..." });
+    expect(rGo.filterId).toBe("test-go");
+    expect(rGo.text).toContain("    main_test.go:42: want 1 got 2");
+    expect(rGo.text).not.toContain("=== RUN");
+  });
+});
+
+describe("round-3: unless/error blocker baris panjang >512", () => {
+  const cases = [
+    ["vite build", "vite v6.0.0\n✓ built in 1.2s", "error: build gagal", "vite: build ok"],
+    ["git switch main", "Switched to branch 'main'", "error: checkout gagal", "git: switched branch"],
+    ["ruff check .", "All checks passed!", "E501 line too long", "ruff: ok"],
+  ];
+  it("error sesudah 600 spasi / y*600 / awalan unik 600 tetap blokir (vite/git/ruff)", () => {
+    for (const [command, head, tail, success] of cases) {
+      for (const pad of [" ".repeat(600), "y".repeat(600), "z".repeat(300) + "w".repeat(300)]) {
+        const input = `${head}\n${lines(30, (i) => `filler baris biasa ${i}`)}\n${pad} ${tail}`;
+        const r = compressToolOutput(input, { ...ON, command });
+        expect(r.text, `${command} pad=${pad[0]}`).not.toBe(success);
+        expect(r.text).toContain(tail);
+      }
+    }
+  });
+  it("sukses bersih baris panjang tanpa error tetap pesan ringkas", () => {
+    const input = `vite v6.0.0\n✓ built in 1.2s\n${" ".repeat(600)}dist/chunk.js\n`
+      + lines(30, (i) => `dist/chunk-${i}.js 1.0 kB`);
+    expect(compressToolOutput(input, { ...ON, command: "vite build" }).text).toBe("vite: build ok");
+  });
+});
+
+describe("round-3: id reuse sesudah terkonsumsi + budget teks mungil", () => {
+  const gitLogOut = lines(20, (i) => `commit abcdef12345${i}\nAuthor: Dev <d@e.c>\nDate: today\n\n    subject ${i}`);
+  const call = (id, command) => ({
+    role: "assistant", content: null,
+    tool_calls: [{ id, function: { name: "bash", arguments: JSON.stringify({ command }) } }],
+  });
+  it("id sama dipakai ulang antar giliran: command baru menang sesudah hasil pertama", () => {
+    const msgs = [
+      call("c1", "git diff"),
+      { role: "tool", tool_call_id: "c1", content: gitLogOut },
+      call("c1", "git log"),
+      { role: "tool", tool_call_id: "c1", content: gitLogOut },
+    ];
+    const r = compressToolMessages(msgs, ON);
+    // Hasil pertama command git diff (Author utuh), hasil kedua
+    // command git log hasil reuse id (Author dibuang).
+    expect(r.messages[1].content).toContain("Author:");
+    expect(r.messages[3].content).not.toContain("Author:");
+  });
+  it("id reuse Anthropic tool_use/tool_result juga ditimpa sesudah terkonsumsi", () => {
+    const use = (command) => ({
+      role: "assistant",
+      content: [{ type: "tool_use", id: "t1", name: "bash", input: { command } }],
+    });
+    const result = () => ({
+      role: "user",
+      content: [{ type: "tool_result", tool_use_id: "t1", content: gitLogOut }],
+    });
+    const r = compressToolMessages(
+      [use("git diff"), result(), use("git log"), result()], ON,
+    );
+    expect(r.messages[1].content[0].content).toContain("Author:");
+    expect(r.messages[3].content[0].content).not.toContain("Author:");
+  });
+  it("teks mungil tak berubah tidak menghabiskan budget teks/maxTexts", () => {
+    const msgs = [
+      { role: "tool", tool_call_id: "a", content: "ok" },
+      { role: "tool", tool_call_id: "b", content: "x".repeat(50) },
+      { role: "tool", tool_call_id: "c", content: gitLogOut },
+    ];
+    const r = compressToolMessages(msgs, {
+      ...ON, command: "git log", maxToolTexts: 1, budgetChars: gitLogOut.length + 10,
+    });
+    expect(r.changedCount).toBe(1);
+    expect(r.messages[2].content).not.toContain("Author:");
   });
 });
