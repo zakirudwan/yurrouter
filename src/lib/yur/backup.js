@@ -25,6 +25,7 @@ import crypto from "node:crypto";
 import { exportDb, importDb, upsertProviderConnections } from "@/lib/db/index.js";
 import { getAdapter } from "@/lib/db/driver.js";
 import { parseJson, stringifyJson } from "@/lib/db/helpers/jsonCol.js";
+import { stripSecretsDeep } from "@/lib/providerConnectionResponse.js";
 
 export const BACKUP_MAGIC = "YURBACKUP";
 export const BACKUP_VERSION = 1;
@@ -44,11 +45,11 @@ function deriveKey(passphrase, salt) {
   return crypto.scryptSync(passphrase, salt, KEY_LEN, SCRYPT_OPTS);
 }
 
-function stripSecrets(payload) {
-  const out = JSON.parse(JSON.stringify(payload));
-  for (const c of out.providerConnections || []) {
-    for (const f of SECRET_CONNECTION_FIELDS) delete c[f];
-  }
+export function stripSecrets(payload) {
+  const out = stripSecretsDeep(JSON.parse(JSON.stringify(payload)));
+  // keyHash/hash kredensial + envelope tidak boleh ikut konfigurasi-saja.
+  const scrub=(n)=>{if(Array.isArray(n))return n.forEach(scrub);if(n&&typeof n==="object")for(const k of Object.keys(n)){if(/^(keyHash|passwordHash|mitmSudoEncrypted|storageState)$/i.test(k))delete n[k];else scrub(n[k]);}};
+  scrub(out);
   // apiKeys tanpa nilai key: metadata saja (id/nama) supaya import tidak
   // menimpa key yang masih hidup dengan string kosong.
   out.apiKeys = (out.apiKeys || []).map((k) => ({ ...k, key: undefined }));

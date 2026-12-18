@@ -9,6 +9,8 @@ import {
 import { APIKEY_PROVIDERS, AI_PROVIDERS, FREE_TIER_PROVIDERS, WEB_COOKIE_PROVIDERS, getProviderCatalog, isOpenAICompatibleProvider, isAnthropicCompatibleProvider, isCustomEmbeddingProvider } from "@/shared/constants/providers";
 import { normalizeProviderId, normalizeProviderSpecificData } from "@/lib/providerNormalization";
 import { toProviderConnectionResponse } from "@/lib/providerConnectionResponse";
+import { assertPublicUrlResolved } from "@/shared/utils/ssrfGuard.js";
+import { isLocalRequest } from "@/dashboardGuard";
 
 export const dynamic = "force-dynamic";
 
@@ -133,6 +135,10 @@ export async function POST(request) {
     }
 
     let providerSpecificData = normalizeProviderSpecificData(provider, body, body.providerSpecificData);
+    if (!isLocalRequest(request)) {
+      const urls=[providerSpecificData?.baseUrl,providerSpecificData?.url,providerSpecificData?.vercelRelayUrl,providerSpecificData?.connectionProxyUrl,providerSpecificData?.azureEndpoint,providerSpecificData?.kimchiEndpoint,body?.connectionProxyUrl].filter(u=>typeof u==="string"&&u.trim());
+      for (const u of urls) { try { await assertPublicUrlResolved(u.trim()); } catch(e){ return NextResponse.json({error:e.message},{status:400}); } }
+    }
 
     // Compatible LLM nodes support multiple API-key connections (key pool); runtime
     // rotates/fails over via getProviderCredentials. Embedding nodes stay single-connection.

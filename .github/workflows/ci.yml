@@ -63,7 +63,12 @@ jobs:
           unit/headroom-chat-core.test.js unit/persona-scoped.test.js
           unit/dashboard-guard.test.js unit/yur-context-compression.test.js
           unit/pxpipe.test.js unit/pxpipe-boot.test.js
-          unit/buildOutputFilterAdversarial.test.js
+          unit/security-scan-reject-fix.test.js unit/yur-masking-scoring.test.js
+          unit/security-audit.test.js unit/ssrf-guard-hardening.test.js
+          unit/search-ssrf-guard.test.js unit/provider-nodes-validate-ssrf.test.js
+          unit/webhook.test.js unit/piiMasking.test.js unit/probe-target.test.js
+          unit/internal-probe-auth.test.js unit/buildOutputFilterAdversarial.test.js
+          unit/rtkKiro.test.js unit/rtkFindWindows.test.js
   rust:
     runs-on: ubuntu-latest
     timeout-minutes: 20

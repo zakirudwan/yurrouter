@@ -206,6 +206,10 @@ const LOCAL_ONLY_PATHS = [
   "/api/pxpipe/start",
   "/api/pxpipe/restart",
   "/api/pxpipe/stop",
+  "/api/pxpipe/health",
+  "/api/pxpipe/logs",
+  "/api/pxpipe/status",
+  "/api/pxpipe/stats",
 ];
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1"]);

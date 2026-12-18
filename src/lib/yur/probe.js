@@ -16,6 +16,10 @@ import { initTranslators } from "open-sse/translator/index.js";
 import "open-sse/index.js";
 import { getApiKeys } from "@/lib/db/index.js";
 import { ROUTER_USAGE_BUFFER_TOKENS } from "open-sse/utils/usageTracking.js";
+import { AsyncLocalStorage } from "node:async_hooks";
+const pinAls = new AsyncLocalStorage();
+// Pin akun untuk seluruh scan (semua probe di dalam fn memakai akun ini).
+export function withPreferredConnection(connectionId, fn) { return connectionId ? pinAls.run(connectionId, fn) : fn(); }
 
 let translatorsReady = false;
 
@@ -89,6 +93,7 @@ function extractUsage(body) {
  * @returns {Promise<{ok, status, text, usage, latencyMs, model, error, errorStatus}>}
  */
 export async function probeChat({ model, messages, temperature = 0, maxTokens = 64, endpoint = "yur-scan", timeoutMs = 60000, preferredConnectionId = null } = {}) {
+  preferredConnectionId = preferredConnectionId || pinAls.getStore() || null;
   await ensureTranslators();
   const started = Date.now();
   const apiKey = await getInternalApiKey();

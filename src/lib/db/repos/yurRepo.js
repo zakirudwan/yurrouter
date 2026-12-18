@@ -570,6 +570,11 @@ export async function listCostLedger({ startIso, endIso, includeInSavings = null
 
 export async function upsertMaskingStatus({ provider, model, verdict, score }) {
   const db = await getAdapter();
+  // Verdict lemah/gagal tidak menimpa vonis kuat: PALSU hanya bisa
+  // dicabut ASLI (full); belum-terverifikasi tidak menimpa apa pun.
+  const existing = db.get(`SELECT * FROM yurMaskingStatus WHERE provider = ? AND model = ?`, [provider, model]);
+  if (existing && verdict === "belum-terverifikasi") return existing;
+  if (existing?.verdict === "palsu" && verdict !== "asli" && verdict !== "palsu") return existing;
   const now = new Date().toISOString();
   db.run(
     `INSERT INTO yurMaskingStatus(provider, model, verdict, score, lastScanAt, quarantined)

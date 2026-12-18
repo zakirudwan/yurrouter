@@ -286,3 +286,35 @@ export async function fetchPublic(url, init = {}, { maxRedirects = 5 } = {}) {
     currentUrl = nextUrl;
   }
 }
+
+// Fetch ke baseUrl terkonfigurasi admin (boleh self-hosted privat), tapi
+// redirect manual: target beda origin wajib publik (revalidasi DNS) dan
+// header kredensial dicabut cross-origin — key tidak bocor ke host redirect,
+// redirect ke metadata/LAN diblokir. Same-origin redirect tetap boleh.
+export async function fetchConfigured(url, init = {}, { maxRedirects = 5 } = {}) {
+  assertHttpUrl(url);
+  const configuredOrigin = new URL(url).origin;
+  let currentUrl = url;
+  let leftConfigured = false;
+  let currentInit = { ...init, headers: new Headers(init.headers) };
+  for (let hop = 0; ; hop++) {
+    const res = await fetch(currentUrl, { ...currentInit, redirect: "manual" });
+    const location = [301,302,303,307,308].includes(res.status) ? res.headers.get("location") : null;
+    if (!location) return res;
+    if (hop >= maxRedirects) throw new Error("Blocked URL: too many redirects");
+    const nextUrl = new URL(location, currentUrl).toString();
+    assertHttpUrl(nextUrl);
+    if (new URL(nextUrl).origin !== configuredOrigin) { leftConfigured = true; await assertPublicUrlResolved(nextUrl); }
+    else if (leftConfigured) await assertPublicUrlResolved(nextUrl); // publik tidak boleh balik menembak origin privat terkonfigurasi
+    await res.body?.cancel().catch(() => {});
+    const headers = new Headers(currentInit.headers);
+    if (new URL(nextUrl).origin !== new URL(currentUrl).origin) for (const n of CREDENTIAL_HEADERS) headers.delete(n);
+    currentInit = { ...currentInit, headers };
+    const method = (currentInit.method || "GET").toUpperCase();
+    if (res.status === 303 || ((res.status === 301 || res.status === 302) && method === "POST")) {
+      if (method !== "GET" && method !== "HEAD") currentInit.method = "GET";
+      delete currentInit.body; headers.delete("content-type"); headers.delete("content-length");
+    }
+    currentUrl = nextUrl;
+  }
+}

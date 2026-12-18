@@ -32,7 +32,7 @@
 // Ambang benchmark per tier diklaim masih provisional (butuh korpus
 // berlabel untuk kalibrasi ROC) — dicatat sebagai asumsi, bukan fakta.
 
-import { probeChat } from "./probe.js";
+import { probeChat, withPreferredConnection } from "./probe.js";
 import { saveScanResult } from "@/lib/db/index.js";
 import { canonicalProviderModel, classifyUpstreamError, recordModelFailure, recordModelSuccess, splitModelId } from "./modelHealth.js";
 import { freePoolStoreSync, getFreeCatalogEntry } from "@/lib/db/index.js";
@@ -293,7 +293,9 @@ export function aggregateVerdict(tests, { light = false } = {}) {
   }
   // Bukti tipis (1 tes lolos) tidak boleh skor 100/lolos: butuh >=2 tes
   // decisif untuk verdict positif; 1 tes gagal tetap curiga/palsu di bawah.
-  const thinEvidence = decisive.length < 2 && strongFails === 0 && tests.some((t)=>t.result==="pass");
+  const strongPass = tests.filter((t) => t.strong && t.result === "pass").length;
+  // ASLI/lolos wajib >=2 tes KUAT lolos — bukti lemah saja tidak cukup.
+  const thinEvidence = strongPass < 2 && strongFails === 0 && tests.some((t)=>t.result==="pass");
   let weighted = 0;
   let weightSum = 0;
   for (const t of decisive) {
@@ -302,13 +304,13 @@ export function aggregateVerdict(tests, { light = false } = {}) {
   }
   const score = Math.round(weighted / weightSum);
   let verdict;
-  if (strongFails >= 2) verdict = "palsu";
+  if (strongFails >= 2) verdict = light ? "curiga" : "palsu"; // light hanya penyaring, eskalasi ke full
   else if (strongFails >= 1) verdict = "curiga"; // veto: tes kuat gagal = bukan ASLI
   else if (score >= 80) verdict = thinEvidence ? "belum-terverifikasi" : light ? "lolos-ringan" : "asli";
   else if (score >= 50) verdict = "curiga";
   else verdict = "curiga"; // <50 tapi <2 tes kuat gagal -> CURIGA, bukan PALSU
   if (light && verdict === "asli") verdict = "lolos-ringan";
-  return { verdict, score: thinEvidence && score>=80 ? 79 : score, strongFails, thinEvidence };
+  return { verdict, score: thinEvidence && score>=80 ? 79 : score, strongFails, strongPass, thinEvidence };
 }
 
 // ─── Liveness ─────────────────────────────────────────────────────────────
@@ -359,7 +361,7 @@ export async function runLiveness({ provider, model, preferredConnectionId = nul
 
 // ─── Masking ──────────────────────────────────────────────────────────────
 
-export async function runLightScan({ provider, model, claimedModel }) {
+async function runLightScanImpl({ provider, model, claimedModel }) {
   const modelStr = `${provider}/${model}`;
   const claim = claimedModel || modelStr;
   const started = Date.now();
@@ -388,7 +390,7 @@ export async function runLightScan({ provider, model, claimedModel }) {
   return { ...saved, tests, strongFails, thinEvidence, escalated: false };
 }
 
-export async function runFullScan({ provider, model, claimedModel }) {
+async function runFullScanImpl({ provider, model, claimedModel }) {
   const modelStr = `${provider}/${model}`;
   const claim = claimedModel || modelStr;
   const started = Date.now();
@@ -426,13 +428,33 @@ export async function runFullScan({ provider, model, claimedModel }) {
   return { ...saved, tests, strongFails, likelihood };
 }
 
+// Lock per target: scan bersamaan untuk provider/model sama ditolak
+// (bakar kuota + last-writer-wins verdict). Kunci dilepas di finally.
+const scanLocks = new Set();
+async function withScanLock(provider, model, preferredConnectionId, fn) {
+  const key = `${provider}/${model}`;
+  if (scanLocks.has(key)) { const e = new Error(`Scan ${key} sedang berjalan — tunggu selesai.`); e.status = 409; throw e; }
+  scanLocks.add(key);
+  try { return await withPreferredConnection(preferredConnectionId, fn); }
+  finally { scanLocks.delete(key); }
+}
+export function runLightScan({ provider, model, claimedModel, preferredConnectionId = null }) {
+  return withScanLock(provider, model, preferredConnectionId, () => runLightScanImpl({ provider, model, claimedModel }));
+}
+export function runFullScan({ provider, model, claimedModel, preferredConnectionId = null }) {
+  return withScanLock(provider, model, preferredConnectionId, () => runFullScanImpl({ provider, model, claimedModel }));
+}
+export function runOnboardingScan({ provider, model, claimedModel, preferredConnectionId = null }) {
+  return withScanLock(provider, model, preferredConnectionId, () => runOnboardingScanImpl({ provider, model, claimedModel, preferredConnectionId }));
+}
+
 /** Tes Ringan; bila CURIGA otomatis lanjut ke Tes Komplek (alur berjenjang). */
-export async function runMaskingScan({ provider, model, claimedModel }) {
-  const light = await runLightScan({ provider, model, claimedModel });
+export async function runMaskingScan({ provider, model, claimedModel, preferredConnectionId = null }) {
+  const light = await runLightScan({ provider, model, claimedModel, preferredConnectionId });
   if (light.verdict === "lolos-ringan" || (light.verdict === "belum-terverifikasi" && !light.thinEvidence)) {
     return { light, full: null, final: light };
   }
-  const full = await runFullScan({ provider, model, claimedModel });
+  const full = await runFullScan({ provider, model, claimedModel, preferredConnectionId });
   return { light, full, final: full, escalated: true };
 }
 
@@ -442,8 +464,8 @@ export async function runMaskingScan({ provider, model, claimedModel }) {
  * Scan onboarding untuk entri karantina: Tes Komplek penuh.
  * ASLI -> lepas karantina (aktif + routable). CURIGA/PALSU -> tetap karantina.
  */
-export async function runOnboardingScan({ provider, model, claimedModel }) {
-  const full = await runFullScan({ provider, model, claimedModel });
+async function runOnboardingScanImpl({ provider, model, claimedModel, preferredConnectionId = null }) {
+  const full = await runFullScanImpl({ provider, model, claimedModel });
   let released = false;
   let releaseNote = null;
   if (full.verdict === "asli") {

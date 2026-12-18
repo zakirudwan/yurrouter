@@ -19,6 +19,7 @@ import { resolveCommandCodeModels } from "open-sse/services/commandcodeModels.js
 import { getCapabilitiesForModel } from "open-sse/providers/capabilities.js";
 import { getThinkingLevels } from "open-sse/providers/thinkingLevels.js";
 import codexProvider from "open-sse/providers/registry/codex.js";
+import { fetchConfigured } from "@/shared/utils/ssrfGuard.js";
 
 /**
  * Fill in what the provider omitted, in the field names the pickers already read.
@@ -593,7 +594,7 @@ const PROVIDER_MODELS_CONFIG = {
   "ollama-local": {
     customResolver: async (connection) => {
       const url = `${resolveOllamaLocalHost(connection)}/api/tags`;
-      const response = await fetch(url, {
+      const response = await fetchConfigured(url, {
         method: "GET",
         headers: { "Content-Type": "application/json" }
       });
@@ -626,7 +627,7 @@ export async function GET(request, { params }) {
         return NextResponse.json({ error: "No base URL configured for OpenAI compatible provider" }, { status: 400 });
       }
       const url = `${baseUrl.replace(/\/$/, "")}/models`;
-      const response = await fetch(url, {
+      const response = await fetchConfigured(url, {
         method: "GET",
         headers: {
           "Content-Type": "application/json",
@@ -665,7 +666,7 @@ export async function GET(request, { params }) {
       }
 
       const url = `${baseUrl}/models`;
-      const response = await fetch(url, {
+      const response = await fetchConfigured(url, {
         method: "GET",
         headers: {
           "Content-Type": "application/json",
@@ -759,7 +760,7 @@ export async function GET(request, { params }) {
       fetchOptions.body = JSON.stringify(config.body);
     }
 
-    const response = await fetch(url, fetchOptions);
+    const response = await fetchConfigured(url, fetchOptions);
 
     if (!response.ok) {
       const errorText = await response.text();

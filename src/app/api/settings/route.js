@@ -8,6 +8,7 @@ import { normalizeFeatureFlags, flagEnvOverrides, allFlags } from "@/lib/yur/fea
 import bcrypt from "bcryptjs";
 import { cookies } from "next/headers";
 import { revokeAllDashboardSessions, setDashboardAuthCookie } from "@/lib/auth/dashboardSession";
+import { isLocalRequest } from "@/dashboardGuard";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -61,6 +62,11 @@ export async function PATCH(request) {
 
     // Strip protected secrets before any internal handling sets them
     for (const key of PROTECTED_SETTING_KEYS) delete body[key];
+    // PXPIPE spawn/install hanya lokal: remote tidak boleh menyalakan
+    // pxpipeEnabled/pxpipeAutoInstall lewat settings (bypass local-only).
+    if (Object.keys(body).some((k) => k.startsWith("pxpipe")) && !isLocalRequest(request)) {
+      return NextResponse.json({ error: "Pengaturan PXPIPE hanya dari lokal" }, { status: 403 });
+    }
 
     // If updating password, hash it
     if (body.newPassword) {

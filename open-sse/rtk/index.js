@@ -4,6 +4,7 @@ import { RAW_CAP, MIN_COMPRESS_SIZE } from "./constants.js";
 import { autoDetectFilter } from "./autodetect.js";
 import { safeApply } from "./applyFilter.js";
 
+const isErrorShape=(o)=>!!o&&(o.is_error===true||o.is_error==="true"||o.isError===true||/^(error|failed|failure)$/i.test(String(o.status||"")));
 // Compress tool_result content in-place. Returns stats or null if disabled/failed.
 export function compressMessages(body, enabled) {
   if (!enabled) return null;
@@ -28,6 +29,7 @@ export function compressMessages(body, enabled) {
 
       // Shape 4: OpenAI Responses — top-level { type:"function_call_output", output: string | [{type:"input_text", text}] }
       if (msg.type === "function_call_output") {
+        if (isErrorShape(msg)) continue;
         if (typeof msg.output === "string") {
           msg.output = compressText(msg.output, stats, "openai-responses-string");
         } else if (Array.isArray(msg.output)) {
@@ -43,6 +45,7 @@ export function compressMessages(body, enabled) {
 
       // Shape 1: OpenAI tool message — { role:"tool", content: "string" }
       if (msg.role === "tool" && typeof msg.content === "string") {
+        if (isErrorShape(msg)) continue;
         msg.content = compressText(msg.content, stats, "openai-tool");
         continue;
       }
@@ -51,6 +54,7 @@ export function compressMessages(body, enabled) {
 
       // Shape 1b: OpenAI tool message — { role:"tool", content:[{type:"text", text:"..."}] }
       if (msg.role === "tool") {
+        if (isErrorShape(msg)) continue;
         for (let k = 0; k < msg.content.length; k++) {
           const part = msg.content[k];
           if (part && part.type === "text" && typeof part.text === "string") {
@@ -64,7 +68,7 @@ export function compressMessages(body, enabled) {
       for (let j = 0; j < msg.content.length; j++) {
         const block = msg.content[j];
         if (!block || block.type !== "tool_result") continue;
-        if (block.is_error === true) continue; // preserve error traces
+        if (isErrorShape(block)) continue; // preserve error traces
 
         if (typeof block.content === "string") {
           // Shape 2: claude string form
@@ -100,7 +104,7 @@ function compressKiroFormat(body, enabled) {
       if (!Array.isArray(toolResults)) continue;
 
       for (const tr of toolResults) {
-        if (tr.status === "error") continue; // preserve error traces
+        if (isErrorShape(tr)) continue; // preserve error traces
         if (!Array.isArray(tr.content)) continue;
 
         for (const part of tr.content) {
@@ -120,6 +124,14 @@ function compressKiroFormat(body, enabled) {
 function compressText(text, stats, shape) {
   const bytesIn = text.length;
   stats.bytesBefore += bytesIn;
+  // Budget total per panggilan (sejajar mesin B 2M char).
+  stats.budgetUsed = (stats.budgetUsed || 0) + bytesIn;
+  if (stats.budgetUsed > 2_000_000) { stats.bytesAfter += bytesIn; return text; }
+  // Dokumen JSON utuh jangan dirusak per baris.
+  const trimmed = text.trim();
+  if ((trimmed.startsWith("{") && trimmed.endsWith("}")) || (trimmed.startsWith("[") && trimmed.endsWith("]"))) {
+    try { JSON.parse(trimmed); stats.bytesAfter += bytesIn; return text; } catch {}
+  }
 
   if (bytesIn < MIN_COMPRESS_SIZE || bytesIn > RAW_CAP) {
     stats.bytesAfter += bytesIn;

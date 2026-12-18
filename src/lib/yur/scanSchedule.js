@@ -42,7 +42,7 @@ export async function seedSchedulesForActiveModels({ limit = 100 } = {}) {
   const existing = await listScanSchedules().catch(() => []);
   const have = new Set(existing.map((s) => `${s.provider}|${s.model}|${s.kind}`));
   let created = 0;
-  for (const e of (entries || []).slice(0, limit)) {
+  for (const e of (entries || []).slice(0, Math.max(1, Math.min(500, Math.floor(Number(limit)) || 100)))) {
     for (const [kind, days] of [["light", intervals.light], ["full", intervals.full]]) {
       const key = `${e.provider}|${e.model}|${kind}`;
       if (have.has(key)) continue;
@@ -87,6 +87,7 @@ export async function runOneScheduledScan(schedule) {
  * @returns {Promise<{ran: number, results: Array}>}
  */
 export async function runDueScans({ limit = MAX_SCANS_PER_TICK } = {}) {
+  limit = Math.max(1, Math.min(MAX_SCANS_PER_TICK, Math.floor(Number(limit)) || MAX_SCANS_PER_TICK));
   const due = await getDueScanSchedules(new Date().toISOString(), limit).catch(() => []);
   const results = [];
   for (const s of due || []) {

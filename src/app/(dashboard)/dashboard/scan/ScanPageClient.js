@@ -142,9 +142,12 @@ export default function ScanPageClient() {
   const activeModel = useMemo(() => {
     const found = modelOptions.find((m) => m.id === modelId);
     if (found || !modelId) return found || modelOptions[0] || null;
+    // Model live akun lain tidak dihidupkan sebagai sintetis untuk akun ini.
+    const inGroup = (providerGroup?.models || []).find((m) => m.id === modelId);
+    if (inGroup?.connectionIds?.length && connectionId && !inGroup.connectionIds.includes(connectionId)) return modelOptions[0] || null;
     const parsed = parseModelValue(modelId);
     return { id: modelId, requestModel: modelId, name: parsed.label || modelId, providerId: providerId || parsed.provider };
-  }, [modelOptions, modelId, providerId]);
+  }, [modelOptions, modelId, providerId, providerGroup, connectionId]);
 
   // Katalog (id + alias) untuk memetakan alias pilihan pemetik ke id
   // provider pada Select provider di atas.
@@ -189,8 +192,9 @@ export default function ScanPageClient() {
     return i > 0 ? { provider: req.slice(0, i), model: req.slice(i + 1) } : { provider: providerId, model: req };
   }, [manualModel, activeModel, providerId]);
 
-  const runScan = async (action) => {
-    if (!target) { setError("Pilih model dulu."); return; }
+  const runScan = async (action, override = null) => {
+    const scanTarget = override || target;
+    if (!scanTarget) { setError("Pilih model dulu."); return; }
     setRunning(action);
     setError("");
     setOnboardingNote("");
@@ -198,7 +202,7 @@ export default function ScanPageClient() {
       const res = await fetch("/api/yur/scan", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action, provider: target.provider, model: target.model, claimedModel: claimedModel.trim() || undefined, connectionId: connectionId || undefined }),
+        body: JSON.stringify({ action, provider: scanTarget.provider, model: scanTarget.model, claimedModel: (override?.claimedModel || claimedModel).trim() || undefined, connectionId: override ? (override.connectionId || undefined) : (connectionId || undefined) }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || `Scan gagal (${res.status})`);
@@ -274,7 +278,8 @@ export default function ScanPageClient() {
     setProviderId(entry.provider);
     setManualModel(`${entry.provider}/${entry.modelId}`);
     setClaimedModel(`${entry.provider}/${entry.modelId}`);
-    await runScan("onboarding");
+    // Payload eksplisit dari entry — bukan closure target render lama.
+    await runScan("onboarding", { provider: entry.provider, model: entry.modelId, claimedModel: `${entry.provider}/${entry.modelId}` });
   };
 
   return (
