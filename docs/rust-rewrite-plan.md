@@ -1338,3 +1338,12 @@ tes HP, aktivasi produksi (pale-tide/hermes-orkut
 tidak disentuh), push/CI. Sisa 194 route-method
 asli belum tersentuh. Kuota 15+15 tidak terpenuhi
 (satu agent).
+
+## Gate paritas 100% Rust Anything (diterapkan 18 Des 2026, Kabar Feed)
+Rekam perilaku lama dulu, putar ulang lawan port: replay/diff
+wajib 100% sebelum deploy/aktivasi unit mana pun. Mismatch = bug
+port, bukan bug rekaman; known-diffs hanya dengan persetujuan
+user + alasan. Fallback rate hanya turun; lift/single-binary
+ditolak selama fallback > 0. Ledger angka per batch:
+docs/rust-parity-ledger.md (terakhir 1393/1393 batch24;
+batch25 golden belum jalan = gate belum lolos, tidak aktivasi).
