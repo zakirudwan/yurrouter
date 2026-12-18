@@ -762,14 +762,75 @@ fn json_depth(s: &str) -> usize {
 /// field secret dibuang, URL proxy diredaksi userinfo, field
 /// non-secret berlabel token dipertahankan.
 pub(crate) fn strip_secrets_deep(v: &Value) -> Value {
-    const NON_SECRET: &[&str] = &["quotaTokenDaily","quotaTokenMonthly","monthlyTokenBudget","requireApiKey","maxTokens","max_tokens","tokenBudget","tokensUsed","copilotTokenExpiresAt","expiresAt","apiKeys","providerConnections","tokenSaver"];
-    const URL_FIELDS: &[&str] = &["connectionProxyUrl","proxyUrl","outboundProxyUrl","vercelRelayUrl","baseUrl","url","azureEndpoint","kimchiEndpoint","resourceUrl"];
-    const SECRET_NAMES: &[&str] = &["apiKey","accessToken","refreshToken","clientSecret","idToken","token","api_key","client_secret","sessionToken","copilotToken","opendesignControlKey","cloudideToken","cookie","password","authorization","connectionProxyUrl","proxyUrl","outboundProxyUrl","webhookSecret","botToken","oidcClientSecret"];
+    const NON_SECRET: &[&str] = &[
+        "quotaTokenDaily",
+        "quotaTokenMonthly",
+        "monthlyTokenBudget",
+        "requireApiKey",
+        "maxTokens",
+        "max_tokens",
+        "tokenBudget",
+        "tokensUsed",
+        "copilotTokenExpiresAt",
+        "expiresAt",
+        "apiKeys",
+        "providerConnections",
+        "tokenSaver",
+    ];
+    const URL_FIELDS: &[&str] = &[
+        "connectionProxyUrl",
+        "proxyUrl",
+        "outboundProxyUrl",
+        "vercelRelayUrl",
+        "baseUrl",
+        "url",
+        "azureEndpoint",
+        "kimchiEndpoint",
+        "resourceUrl",
+    ];
+    const SECRET_NAMES: &[&str] = &[
+        "apiKey",
+        "accessToken",
+        "refreshToken",
+        "clientSecret",
+        "idToken",
+        "token",
+        "api_key",
+        "client_secret",
+        "sessionToken",
+        "copilotToken",
+        "opendesignControlKey",
+        "cloudideToken",
+        "cookie",
+        "password",
+        "authorization",
+        "connectionProxyUrl",
+        "proxyUrl",
+        "outboundProxyUrl",
+        "webhookSecret",
+        "botToken",
+        "oidcClientSecret",
+    ];
     fn is_secret(k: &str) -> bool {
-        if SECRET_NAMES.contains(&k) { return true; }
+        if SECRET_NAMES.contains(&k) {
+            return true;
+        }
         let lower = k.to_ascii_lowercase();
-        ["token","secret","password","cookie","apikey","api-key","api_key","authorization","credential","privatekey","controlkey"]
-            .iter().any(|n| lower.contains(n))
+        [
+            "token",
+            "secret",
+            "password",
+            "cookie",
+            "apikey",
+            "api-key",
+            "api_key",
+            "authorization",
+            "credential",
+            "privatekey",
+            "controlkey",
+        ]
+        .iter()
+        .any(|n| lower.contains(n))
     }
     fn redact_url(v: &str) -> String {
         // userinfo di antara // dan @ terakhir sebelum path
@@ -787,14 +848,18 @@ pub(crate) fn strip_secrets_deep(v: &Value) -> Value {
         Value::Object(map) => {
             let mut out = serde_json::Map::new();
             for (k, val) in map {
-                if k == "_yurEnc" { continue; }
+                if k == "_yurEnc" {
+                    continue;
+                }
                 if URL_FIELDS.contains(&k.as_str()) {
                     if let Value::String(u) = val {
                         out.insert(k.clone(), Value::String(redact_url(u)));
                         continue;
                     }
                 }
-                if is_secret(k) && !NON_SECRET.contains(&k.as_str()) { continue; }
+                if is_secret(k) && !NON_SECRET.contains(&k.as_str()) {
+                    continue;
+                }
                 out.insert(k.clone(), strip_secrets_deep(val));
             }
             Value::Object(out)
@@ -1724,7 +1789,10 @@ mod tests {
         assert!(r["connection"]["providerSpecificData"]
             .get("sessionToken")
             .is_none());
-        assert_eq!(r["connection"]["providerSpecificData"]["nodeName"], "Node PSD");
+        assert_eq!(
+            r["connection"]["providerSpecificData"]["nodeName"],
+            "Node PSD"
+        );
         assert!(!r.to_string().contains("sk-rahasia"));
         let mut aws = prow.clone();
         aws["provider"] = json!("bedrock");

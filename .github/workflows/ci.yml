@@ -90,7 +90,13 @@ jobs:
             [ -f "$f" ] && files="$files $f"
           done
           echo "unit tests:$files"
-          npx vitest run --maxWorkers=2 --retry=1 $files
+          set +e
+          npx vitest run --maxWorkers=2 --retry=1 $files 2>&1 | tee "$RUNNER_TEMP/vitest.log"
+          code=${PIPESTATUS[0]}
+          if [ "$code" -ne 0 ]; then
+            grep -E "FAIL|AssertionError|Error:|Test timed out" "$RUNNER_TEMP/vitest.log" | head -40 | while IFS= read -r line; do echo "::error::$line"; done
+          fi
+          exit "$code"
   rust:
     runs-on: ubuntu-latest
     timeout-minutes: 20
