@@ -8,7 +8,7 @@ vi.mock("../../open-sse/utils/proxyFetch.js", () => ({
 }));
 
 const { BaseExecutor } = await import("../../open-sse/executors/base.js");
-const { assertPublicUrlResolved } = await import("../../src/shared/utils/ssrfGuard.js");
+const { assertPublicUrlResolved, fetchConfigured } = await import("../../src/shared/utils/ssrfGuard.js");
 
 function res(status, location) {
   return {
@@ -65,5 +65,33 @@ describe("executor redirect SSRF", () => {
   it("strictDns fail-closed untuk hostname tak ter-resolve", async () => {
     await expect(assertPublicUrlResolved("https://nonexistent.invalid.example/", { strictDns: true }))
       .rejects.toThrow(/Blocked URL/);
+  });
+
+  it("fetchConfigured: downgrade https->http cross-origin diblokir", async () => {
+    const orig = globalThis.fetch;
+    globalThis.fetch = async () => new Response(null, { status: 307, headers: { location: "http://93.184.216.35/api" } });
+    try {
+      await expect(fetchConfigured("https://93.184.216.34/api", { headers: { "x-custom-token": "s" } }))
+        .rejects.toThrow(/downgrade/);
+    } finally { globalThis.fetch = orig; }
+  });
+
+  it("fetchConfigured: header generik kredensial dicabut cross-origin", async () => {
+    const orig = globalThis.fetch;
+    const seen = [];
+    globalThis.fetch = async (url, init) => {
+      seen.push(new Headers(init.headers));
+      if (seen.length === 1) return new Response(null, { status: 307, headers: { location: "https://93.184.216.35/api" } });
+      return new Response("ok", { status: 200 });
+    };
+    try {
+      const out = await fetchConfigured("https://93.184.216.34/api", {
+        headers: { "x-custom-token": "s", "x-session-id": "s2", "x-keep": "yes" },
+      });
+      expect(out.status).toBe(200);
+      expect(seen[1].get("x-custom-token")).toBeNull();
+      expect(seen[1].get("x-session-id")).toBeNull();
+      expect(seen[1].get("x-keep")).toBe("yes");
+    } finally { globalThis.fetch = orig; }
   });
 });

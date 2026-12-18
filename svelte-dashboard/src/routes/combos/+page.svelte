@@ -16,6 +16,7 @@
   import Icon from "../../lib/components/Icon.svelte";
   import ConfirmDialog from "../../lib/components/ConfirmDialog.svelte";
   import ModelPicker from "../../lib/components/ModelPicker.svelte";
+  import RtkFilterPicker from "../../lib/components/RtkFilterPicker.svelte";
   import { invalidateModelPickerData } from "../../lib/modelPicker.js";
   import { fetchSettings, patchSettings } from "../../lib/api.js";
   import { fmtNum } from "../../lib/format.js";
@@ -199,6 +200,23 @@
     } catch (e) {
       error = e.message || "Gagal menyimpan strategi.";
     }
+  }
+
+  // Simpan allowlist filter RTK per combo ke pipeline.rtk.filters,
+  // section pipeline lain + strategi lain dipertahankan (baca segar).
+  async function saveRtkFilters(comboName, filters) {
+    await persistStrategies((updated) => {
+      const entry = { ...(updated[comboName] || {}) };
+      const pipeline = { ...(entry.pipeline || {}) };
+      const rtk = { ...(pipeline.rtk || {}), enabled: true };
+      delete rtk.categories;
+      if (filters === undefined) delete rtk.filters;
+      else rtk.filters = filters;
+      pipeline.rtk = rtk;
+      entry.pipeline = pipeline;
+      updated[comboName] = entry;
+      return updated;
+    });
   }
 
   async function bulkSetStrategy(value) {
@@ -815,6 +833,14 @@
             />
           </div>
         {/if}
+        <details class="rtk-details">
+          <summary>Filter RTK per combo (55 filter)</summary>
+          <RtkFilterPicker
+            comboName={combo.name}
+            pipeline={strat.pipeline || null}
+            onSave={(filters) => saveRtkFilters(combo.name, filters)}
+          />
+        </details>
       </section>
     {/each}
   {/if}
@@ -1046,6 +1072,8 @@
   :global(.dark) .warn-text {
     color: #fbbf24;
   }
+  .rtk-details { margin-top: 10px; }
+  .rtk-details summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-size: 13px; font-weight: 600; }
   .small-note {
     font-size: 12px;
     margin: 8px 0 0;

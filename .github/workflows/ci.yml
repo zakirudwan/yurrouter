@@ -90,7 +90,7 @@ jobs:
             [ -f "$f" ] && files="$files $f"
           done
           echo "unit tests:$files"
-          npx vitest run $files
+          npx vitest run --maxWorkers=2 $files
   rust:
     runs-on: ubuntu-latest
     timeout-minutes: 20

@@ -231,7 +231,10 @@ export async function assertPublicUrlResolved(rawUrl, { strictDns = false } = {}
 
   let addresses;
   try {
-    addresses = await dns.promises.lookup(host, { all: true, verbatim: true });
+    addresses = await Promise.race([
+      dns.promises.lookup(host, { all: true, verbatim: true }),
+      new Promise((_, reject) => setTimeout(() => reject(new Error("dns timeout")), 3000)),
+    ]);
   } catch {
     // Default fail-open: resolution failure isn't an SSRF signal by itself.
     // strictDns (redirect hop executor) fail-closed: DNS gagal saat cek
@@ -250,6 +253,20 @@ export async function assertPublicUrlResolved(rawUrl, { strictDns = false } = {}
 // redirect handling must replicate that, or a public URL could 30x a validate
 // probe (Bearer/x-api-key attached) to an attacker host and harvest the key.
 const CREDENTIAL_HEADERS = ["authorization", "cookie", "x-api-key", "api-key", "x-goog-api-key", "private-token", "x-key", "xi-api-key", "x-subscription-token"];
+// Cross-origin: cabut juga header generik berbau kredensial/identitas sesi
+// (x-custom-token, x-session-*, *-secret, *-key) — daftar tetap saja bocor.
+const CREDENTIAL_HEADER_RE = /(api[-_]?key|auth|token|secret|cookie|credential|session|password)/i;
+function stripCredentialHeaders(headers) {
+  for (const name of [...headers.keys()]) {
+    if (CREDENTIAL_HEADERS.includes(name) || CREDENTIAL_HEADER_RE.test(name) || name === "key") headers.delete(name);
+  }
+}
+function assertNoDowngrade(currentUrl, nextUrl) {
+  if (new URL(currentUrl).protocol === "https:" && new URL(nextUrl).protocol === "http:"
+      && new URL(nextUrl).origin !== new URL(currentUrl).origin) {
+    throw new Error("Blocked URL: https to http downgrade redirect");
+  }
+}
 
 // fetch() with SSRF-safe manual redirect handling: each hop's target is
 // re-validated through assertPublicUrlResolved (scheme + literal host + DNS)
@@ -268,13 +285,12 @@ export async function fetchPublic(url, init = {}, { maxRedirects = 5 } = {}) {
     if (!location) return res;
     if (hop >= maxRedirects) throw new Error("Blocked URL: too many redirects");
     const nextUrl = new URL(location, currentUrl).toString();
-    await assertPublicUrlResolved(nextUrl);
+    assertNoDowngrade(currentUrl, nextUrl);
+    await assertPublicUrlResolved(nextUrl, { strictDns: true });
     await res.body?.cancel().catch(() => {});
 
     const headers = new Headers(currentInit.headers);
-    if (new URL(nextUrl).origin !== new URL(currentUrl).origin) {
-      for (const name of CREDENTIAL_HEADERS) headers.delete(name);
-    }
+    if (new URL(nextUrl).origin !== new URL(currentUrl).origin) stripCredentialHeaders(headers);
     currentInit = { ...currentInit, headers };
     // 301/302/303 rewrite POST to GET and drop the body (fetch spec); 307/308
     // preserve method and body.
@@ -306,11 +322,12 @@ export async function fetchConfigured(url, init = {}, { maxRedirects = 5 } = {})
     if (hop >= maxRedirects) throw new Error("Blocked URL: too many redirects");
     const nextUrl = new URL(location, currentUrl).toString();
     assertHttpUrl(nextUrl);
-    if (new URL(nextUrl).origin !== configuredOrigin) { leftConfigured = true; await assertPublicUrlResolved(nextUrl); }
-    else if (leftConfigured) await assertPublicUrlResolved(nextUrl); // publik tidak boleh balik menembak origin privat terkonfigurasi
+    assertNoDowngrade(currentUrl, nextUrl);
+    if (new URL(nextUrl).origin !== configuredOrigin) { leftConfigured = true; await assertPublicUrlResolved(nextUrl, { strictDns: true }); }
+    else if (leftConfigured) await assertPublicUrlResolved(nextUrl, { strictDns: true }); // publik tidak boleh balik menembak origin privat terkonfigurasi
     await res.body?.cancel().catch(() => {});
     const headers = new Headers(currentInit.headers);
-    if (new URL(nextUrl).origin !== new URL(currentUrl).origin) for (const n of CREDENTIAL_HEADERS) headers.delete(n);
+    if (new URL(nextUrl).origin !== new URL(currentUrl).origin) stripCredentialHeaders(headers);
     currentInit = { ...currentInit, headers };
     const method = (currentInit.method || "GET").toUpperCase();
     if (res.status === 303 || ((res.status === 301 || res.status === 302) && method === "POST")) {
