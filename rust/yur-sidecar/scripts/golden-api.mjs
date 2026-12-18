@@ -10144,4 +10144,11 @@ mock.close();
 db.close();
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`golden-api: ${pass}/${pass + fail} pass`);
+// Total korpus dikunci persis: batch baru wajib menaikkan angka ini
+// bersama ledger paritas (docs/rust-parity-ledger.md), bukan diam-diam.
+const EXPECTED_GOLDEN_TOTAL = 1488;
+if (pass + fail !== EXPECTED_GOLDEN_TOTAL) {
+  console.error(`golden-api: total ${pass + fail} != terkunci ${EXPECTED_GOLDEN_TOTAL}`);
+  process.exit(1);
+}
 process.exit(fail ? 1 : 0);

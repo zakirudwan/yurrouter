@@ -57,6 +57,9 @@ jobs:
           unit/native-usage.test.js unit/combo-invalidate.test.js
           unit/settings-invalidate.test.js unit/provider-node-invalidate.test.js
           unit/api-key-invalidate.test.js unit/connection-invalidate.test.js
+          unit/rtk-batch-p0.test.js unit/rtk.test.js unit/fase3-rest-rtk.test.js
+          unit/fase4-pipeline-wiring.test.js unit/pipeline-settings.test.js
+          unit/buildOutputFilter.test.js unit/custom-prompt.test.js
   rust:
     runs-on: ubuntu-latest
     timeout-minutes: 20

@@ -202,6 +202,10 @@ const LOCAL_ONLY_PATHS = [
   "/api/headroom/proxy",
   "/api/headroom/extras",
   "/api/headroom/restart",
+  "/api/pxpipe/install",
+  "/api/pxpipe/start",
+  "/api/pxpipe/restart",
+  "/api/pxpipe/stop",
 ];
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1"]);

@@ -77,6 +77,7 @@ import {
 } from "./responseCache.js";
 import { defaultFairShare } from "./fairshare.js";
 import { compressToolMessages, injectStyleDirective } from "./rtk.js";
+import { isTokenSaverBypassed } from "open-sse/config/runtimeConfig.js";
 import { resolvePersona, resolvePersonaStack } from "./persona.js";
 import { personaSettingsHasBindings } from "./pipelineSettings.js";
 import { compactTabular } from "./gcf.js";
@@ -144,7 +145,14 @@ export function resolvePipelineConfig({
   settings = null,
   env = null,
   flags = null,
+  headers = null,
+  tokenSaverBypassed = null,
 } = {}) {
+  // Header x-yurrouter-token-saver: off (alias x-9router-*) mematikan
+  // RTK mesin B per-request, sama seperti mesin A di chatCore.
+  const saverBypassed = tokenSaverBypassed != null
+    ? Boolean(tokenSaverBypassed)
+    : isTokenSaverBypassed(headers);
   const flagOpts = { flags, env };
   const raw = (comboName && comboStrategies?.[comboName]?.pipeline) || {};
 
@@ -169,7 +177,8 @@ export function resolvePipelineConfig({
 
   const rtkCfg = asConfigObject(raw.rtk);
   const rtk = {
-    active: Boolean(flagOn("rtk", flagOpts) && rtkCfg && rtkCfg.enabled !== false),
+    active: Boolean(flagOn("rtk", flagOpts) && rtkCfg && rtkCfg.enabled !== false && !saverBypassed),
+    bypassed: saverBypassed,
     style: typeof rtkCfg?.style === "string" ? rtkCfg.style : null,
     maxLines: Number.isFinite(rtkCfg?.maxLines) ? rtkCfg.maxLines : 0,
     filters: rtkCfg?.filters || undefined,
@@ -319,9 +328,12 @@ export function createChatPipeline(opts = {}) {
     apiKey = null,
     keyId = null,
     stream = false,
+    headers = null,
+    tokenSaverBypassed = null,
   } = {}) {
     const config = resolvePipelineConfig({
       comboName, comboStrategies, settings, env: opts.env, flags: opts.flags,
+      headers, tokenSaverBypassed,
     });
     if (!config.anyActive) return null;
 

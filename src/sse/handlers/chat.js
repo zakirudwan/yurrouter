@@ -337,6 +337,7 @@ export async function handleChat(request, clientRawRequest = null, opts = null) 
         apiKey,
         keyId: keyAccess?.keyId || (isYurFeatureEnabled("persona") ? (await import("../services/keyAccess.js").then(m=>m.getApiKeyIdentity(request)).catch(()=>null))?.keyId || null : null),
         stream: body.stream === true,
+        headers: clientRawRequest?.headers || null,
       });
     } catch { pipelineCtx = null; /* pipeline gagal dimuat = perilaku lama */ }
   }

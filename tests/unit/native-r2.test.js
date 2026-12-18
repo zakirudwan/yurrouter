@@ -167,6 +167,35 @@ describe("native R2: hash cache, persentil, GCF/RTK, katalog", () => {
     expect(fb.normalizeCommand("git -C /repo diff")).toBe("git diff");
   });
 
+  it("jumlah korpus terkunci persis + golden RTK dedup/normalize eksak (tidak vacuous tanpa addon)", async () => {
+    // Total korpus native-r2 dikunci: kasus baru wajib menaikkan
+    // angka ini sadar, bukan menyusut diam-diam.
+    expect({
+      sha: SHA_CORPUS.length, cache: CACHE_KEY_CORPUS.length,
+      percentile: PERCENTILE_CORPUS.length, p95: P95_CORPUS.length,
+      gcf: GCF_CORPUS.length, dedup: DEDUP_CORPUS.length,
+      command: COMMAND_CORPUS.length, pool: POOL_CORPUS.length,
+    }).toEqual({ sha: 10, cache: 5, percentile: 20, p95: 16, gcf: 16, dedup: 14, command: 13, pool: 7 });
+    // Golden fixture dari JS hidup untuk 2 fungsi native RTK; jalan
+    // juga saat addon absen (fallback), jadi CI tanpa .node tetap
+    // mengunci perilaku, bukan lolos kosong.
+    const fb = await loadFallback();
+    expect(["", "satu", "a\na\nb", "a\na\na\na\nb", "  x\nx\n x ", "\n\n\n",
+      "log\nlog\nlog\nbeda\nlog\nlog"].map((x) => fb.deduplicateLines(x))).toEqual([
+      { text: "", changed: false },
+      { text: "satu", changed: false },
+      { text: "a\na\nb", changed: false },
+      { text: "a\n... (repeated 3 times)\nb", changed: true },
+      { text: "  x\n... (repeated 2 times)", changed: true },
+      { text: "\n... (repeated 3 times)", changed: true },
+      { text: "log\n... (repeated 2 times)\nbeda\nlog\nlog", changed: true },
+    ]);
+    expect(["git -C /repo diff", "git --git-dir=/x log", "  ls -la  ",
+      "git status", "GIT status", "git -c user.name=x commit"]
+      .map((x) => fb.normalizeCommand(x)))
+      .toEqual(["git diff", "git log", "ls -la", "git status", "GIT status", "git commit"]);
+  });
+
   it("korpus identik JS fallback vs Rust native (diff)", async () => {
     const fb = await loadFallback();
     const nat = await loadNative();

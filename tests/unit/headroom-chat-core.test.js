@@ -402,12 +402,15 @@ describe("handleChatCore Headroom diagnostics", () => {
       ponytailLevel: "full",
       pxpipeEnabled: true,
       pxpipeTransform,
+      // Kontrak bypass-all: custom prompt ikut mati saat header off.
+      customPromptEnabled: true,
+      customPrompt: "CUSTOM-PROMPT-HARUS-BYPASS",
       clientRawRequest: {
         endpoint: "/v1/chat/completions",
         body: {},
         headers: {
           accept: "application/json",
-          "x-yurrouter-token-saver": "off",
+          "X-9Router-Token-Saver": " OFF ",
         },
       },
     });

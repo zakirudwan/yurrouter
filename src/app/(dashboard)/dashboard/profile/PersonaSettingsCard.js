@@ -268,6 +268,12 @@ export default function PersonaSettingsCard() {
                   label="Aktif"
                   disabled={loading || saving}
                 />
+                <Toggle
+                  checked={binding.exclusive === true}
+                  onChange={(v) => patchBinding(scope.key, index, { exclusive: v })}
+                  label="Eksklusif"
+                  disabled={loading || saving}
+                />
                 <Button variant="secondary" onClick={() => removeBinding(scope.key, index)} disabled={loading || saving}>
                   Hapus
                 </Button>

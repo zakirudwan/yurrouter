@@ -222,6 +222,14 @@
           onclick={() => { binding.enabled = binding.enabled === false; }}
         ></button>
         <button
+          type="button" class="yr-switch" role="switch"
+          aria-checked={binding.exclusive === true}
+          aria-label={`Binding ${scope.key} ${binding.key || index + 1} eksklusif`}
+          title="Eksklusif: hanya persona ini yang dipakai"
+          disabled={loading || saving}
+          onclick={() => { binding.exclusive = binding.exclusive !== true; }}
+        ></button>
+        <button
           type="button" class="yr-btn ghost yr-transition"
           disabled={loading || saving} onclick={() => removeBinding(scope.key, index)}
         >

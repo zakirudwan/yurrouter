@@ -1,3 +1,9 @@
+# Unreleased
+- RTK fondasi: autodetect read-numbered/smart-truncate hidup lagi (dedup hanya untuk duplikat nyata), build-output masuk registry; mesin per-tool ber-cap ukuran/baris + match window kepala (anti-ReDoS), command tool-call diteruskan ke filter, hasil error dilewatkan utuh.
+- Header bypass `x-yurrouter-token-saver: off` (alias lama `X-9Router-Token-Saver`, trim/case-insensitive) kini mematikan SEMUA token saver termasuk RTK per-combo dan custom prompt.
+- API katalog `GET /api/yur/rtk/filters`; whitelist filter/kategori RTK divalidasi (id tak dikenal = error jelas, `[]` = tidak ada filter aktif); persona `exclusive` tidak hilang saat simpan kartu (+toggle); pxpipe install/start/restart/stop local-only menyamai headroom.
+- Rust: golden dedup/normalize native dikunci + total golden-api persis 1488; belum ada modul 9router-rs yang diadopsi (registry kosong, izin personal via Telegram, bukan MIT).
+
 # v1.13.5 (2026-12-18)
 - Scan lebih simple di HP (langkah provider/akun/model), fix Inferway 401 probe internal, Token Saver v2 kompres pesan user + Install Headroom.
 - Codex antre keepalive tidak menghabiskan cap peek, overload failover ke akun berikutnya.

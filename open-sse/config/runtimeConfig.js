@@ -119,6 +119,28 @@ export const DEFAULT_MAX_TOKENS = 64000;
 export const DEFAULT_MIN_TOKENS = 32000;
 
 export const TOKEN_SAVER_HEADER = "x-yurrouter-token-saver";
+// Alias lama 9Router tetap dihormati.
+export const TOKEN_SAVER_HEADERS = Object.freeze([TOKEN_SAVER_HEADER, "x-9router-token-saver"]);
+
+/**
+ * Per-request opt-out semua token saver: header bernilai "off"
+ * (trim + case-insensitive, nama header case-insensitive).
+ * headers: plain object atau Headers-like dengan .get().
+ */
+export function isTokenSaverBypassed(headers) {
+  if (!headers) return false;
+  const get = typeof headers.get === "function"
+    ? (name) => headers.get(name)
+    : (name) => {
+        for (const [k, v] of Object.entries(headers)) {
+          if (k.toLowerCase() === name) return v;
+        }
+        return undefined;
+      };
+  return TOKEN_SAVER_HEADERS.some(
+    (name) => String(get(name) ?? "").trim().toLowerCase() === "off",
+  );
+}
 
 // Retry config for 429 responses (legacy - kept for backward compatibility)
 export const RETRY_CONFIG = {

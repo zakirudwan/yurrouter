@@ -1,6 +1,8 @@
 # Adopsi implementasi 9router-rs (izin teman)
 
-- Sumber: `zakirkun/9router-rs` @ `84b0671` (clone referensi 18 Des 2026).
+- Sumber: `zakirkun/9router-rs` @ `84b0671` (commit referensi yang
+  dicatat 18 Des 2026; clone-nya TIDAK ada di workspace ini, jadi
+  batch fondasi RTK tidak mengklaim adopsi modul apa pun darinya).
 - Izin: pemilik (teman user) mengizinkan copy via Telegram (dinyatakan user
   18 Des 2026; repo pribadi yang di-share, tanpa file LICENSE). Atribusi
   wajib dicatat di modul yang diadopsi + file ini. Bukti izin tertulis
@@ -24,3 +26,16 @@
    budget-per-key, secret OAuth tertanam, Playwright/TLS impersonation.
 6. Aktivasi produksi hanya sesudah fallback nol + CI hijau + tes
    HP/pale-tide/hermes-orkut. Belum final sampai itu terbukti.
+
+## Registry modul teradopsi
+
+| Modul YurRouter | Sumber 9router-rs | Commit | Tanggal | Golden |
+|---|---|---|---|---|
+| _(kosong — belum ada modul yang diadopsi)_ | | | | |
+
+## Catatan batch fondasi RTK (18 Des 2026)
+- Filter regex RTK TIDAK diport ke Rust batch ini: pola berasal dari
+  data 55 filter (dialek RE2 Go) dan risiko ReDoS/paritas regex JS
+  vs Rust regex belum dibuktikan golden per filter. Fondasi dulu:
+  cap keamanan mesin JS + golden dedup/normalize native existing
+  dikunci tes (native-r2), total golden-api dikunci persis 1488.

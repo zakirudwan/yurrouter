@@ -57,16 +57,26 @@ export function autoDetectFilter(text) {
   // Cursor Glob search list header
   if (SEARCH_LIST_HEADER_RE.test(head)) return searchList;
 
-  // Line-numbered file dump ("  N|content") — fire only if many lines match
-  if (lines.length >= SMART_TRUNCATE_MIN_LINES && isLineNumbered(lines)) {
+  // Total lines from the FULL text: `lines` above is only the
+  // DETECT_WINDOW head (1024 chars), so gating on lines.length made
+  // read-numbered unreachable (>=250 lines cannot fit the window).
+  const totalLines = text.split("\n").length;
+
+  // Line-numbered file dump ("  N|content") — shape from the head
+  // sample, size from the full text.
+  if (totalLines >= SMART_TRUNCATE_MIN_LINES && isLineNumbered(lines)) {
     return readNumbered;
+  }
+
+  // Big unstructured blob: smart-truncate caps it; dedupLog only wins
+  // when real (consecutive) duplicates dominate, otherwise dedup
+  // would swallow the blob and return it almost whole.
+  if (totalLines >= SMART_TRUNCATE_MIN_LINES) {
+    return hasDominantDuplicates(text) ? dedupLog : smartTruncate;
   }
 
   // Fallback: dedupLog for generic multi-line noise with duplicates
   if (nonEmpty.length >= 5) return dedupLog;
-
-  // Last resort: big blob with no structure — smart truncate
-  if (text.split("\n").length >= SMART_TRUNCATE_MIN_LINES) return smartTruncate;
 
   return null;
 }
@@ -98,6 +108,20 @@ function isMostlyPorcelain(head) {
   if (lines.length < 3) return false;
   const hits = lines.filter(l => RE_PORCELAIN.test(l)).length;
   return hits / lines.length >= 0.6;
+}
+
+// Consecutive duplicate non-empty lines >=10% of non-empty lines:
+// dedupLog actually shrinks such input; below that smart-truncate
+// is the honest cap for a big blob.
+function hasDominantDuplicates(text) {
+  let prev = null, nonEmpty = 0, dups = 0;
+  for (const line of text.split("\n")) {
+    if (!line.trim()) continue;
+    nonEmpty++;
+    if (line === prev) dups++;
+    prev = line;
+  }
+  return nonEmpty > 0 && dups / nonEmpty >= 0.1;
 }
 
 function isLineNumbered(lines) {

@@ -3,9 +3,10 @@ YurRouter
 
 YurRouter is a fork of 9Router, extended with features and provider
 catalog entries adopted and adapted from OmniRoute and 9RouterX.
-All upstream projects below are MIT licensed; their copyright and
-permission notices are retained in the license files named here, as
-those licenses require.
+Items 1-4 below are MIT licensed; their copyright and permission
+notices are retained in the license files named here, as those
+licenses require. Item 5 is NOT MIT licensed and has no LICENSE
+file; it is covered only by the personal permission noted there.
 
 1. 9Router (upstream foundation)
    Copyright (c) 2024-2026 decolua and contributors
@@ -41,7 +42,13 @@ masking scan, free pool, and other YurRouter-specific features) are
 distributed under the same MIT terms as the upstream foundation in
 LICENSE, unless a file states otherwise.
 
-5. 9router-rs (Rust implementation reference; modules may be adapted
-   with permission from its author, a friend of the maintainer, given
-   via Telegram on 2026-12-18; see docs/rust-9router-rs-adoption.md)
-   Source: zakirkun/9router-rs. Attribution retained per adapted module.
+5. 9router-rs (Rust implementation reference only — as of this
+   notice NO module from it has been adopted into YurRouter)
+   Source: zakirkun/9router-rs @ 84b0671. The repository is a
+   private/personal project shared by its author, a friend of the
+   maintainer, who gave personal permission to copy via Telegram on
+   2026-12-18; it carries no LICENSE file and is not MIT licensed.
+   If a module is adopted later, attribution (source + commit +
+   permission) must be recorded in that module and in
+   docs/rust-9router-rs-adoption.md, whose adopted-module registry
+   table is currently empty.

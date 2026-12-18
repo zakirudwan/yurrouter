@@ -35,8 +35,10 @@ function makePipeline({ flags = ALL_ON, breakerOpts, now } = {}) {
 /** Upstream palsu: status dari antrean (terakhir diulang), catat body. */
 function fakeUpstream(statuses, content = "halo") {
   const calls = [];
-  const dispatch = async (body) => {
+  const injections = [];
+  const dispatch = async (body, promptInjection) => {
     calls.push(body);
+    injections.push(promptInjection);
     const status = statuses[Math.min(calls.length - 1, statuses.length - 1)];
     const ok = status >= 200 && status < 300;
     return {
@@ -51,7 +53,7 @@ function fakeUpstream(statuses, content = "halo") {
       ),
     };
   };
-  return { dispatch, calls };
+  return { dispatch, calls, injections };
 }
 
 const bodyOf = (extra = {}) => ({
@@ -391,7 +393,13 @@ describe("fase4 pipeline — RTK lalu Persona hanya saat flag + combo on", () =>
       dispatch: up.dispatch,
     });
     const sent = up.calls[0];
-    expect(sent.messages[0]).toEqual({ role: "system", content: "PERSONA-PROMPT" });
+    // Kontrak promptInjection: persona TIDAK disisipkan ke body di
+    // pipeline; ia diteruskan ke dispatch (chatCore yang menyisipkan
+    // wire-aware). Body tetap 3 pesan tanpa system persona.
+    expect(sent.messages).toHaveLength(3);
+    expect(sent.messages.some((m) => m.content === "PERSONA-PROMPT")).toBe(false);
+    expect(up.injections[0].prepend.map((x) => x.text)).toEqual(["PERSONA-PROMPT"]);
+    expect(up.injections[0].scopes).toEqual(["combo"]);
     const toolMsg = sent.messages.find((m) => m.role === "tool");
     expect(toolMsg.content).toContain("truncated by");
     expect(toolMsg.content.length).toBeLessThan(longToolLog.length);
@@ -412,8 +420,11 @@ describe("fase4 pipeline — RTK lalu Persona hanya saat flag + combo on", () =>
     });
     await ctx.tryTarget({ targetKey: "prov/model-a", body }, up.dispatch);
     await ctx.tryTarget({ targetKey: "prov/model-a", body }, up.dispatch);
-    for (const sent of up.calls) {
-      expect(sent.messages.filter((m) => m.content === "PERSONA-PROMPT")).toHaveLength(1);
+    for (const [i, sent] of up.calls.entries()) {
+      // promptInjection tepat satu per percobaan (tidak dobel), body
+      // tidak pernah memuat persona, RTK tidak kompresi dua kali.
+      expect(up.injections[i].prepend.map((x) => x.text)).toEqual(["PERSONA-PROMPT"]);
+      expect(sent.messages.filter((m) => m.content === "PERSONA-PROMPT")).toHaveLength(0);
       expect(sent.messages.find((m) => m.role === "tool").content).toContain("truncated by");
     }
     expect(up.calls[0].messages.find((m) => m.role === "tool").content)

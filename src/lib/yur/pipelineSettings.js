@@ -51,6 +51,30 @@ export const RTK_STYLES = Object.freeze([
   "terse-ultra",
 ]);
 
+// Cerminan id 55 filter mesin B (rtk.js/rtkFilters.json) + kategori
+// ternormalisasi; modul ini tidak mengimpor rtk.js (JSON filter).
+// Tes mengunci cerminan ini persis sama dengan katalog hidup.
+export const RTK_FILTER_IDS = Object.freeze(["git-status", "git-branch", "git-diff", "build-typescript", "test-vitest", "test-cargo", "test-go", "test-jest", "test-pytest", "build-eslint", "terraform-plan", "tofu-plan", "playwright", "build-webpack", "docker-logs", "npm-audit", "build-vite", "docker-build", "golangci-lint", "mypy", "ruff", "shell-grep", "biome", "shell-find", "prettier", "dotnet", "gradle", "kubectl", "make", "systemctl-status", "aws", "nx", "turbo", "gcloud", "rubocop", "rsync", "pip", "poetry-install", "ssh", "uv-sync", "bundle-install", "curl", "error-stacktrace", "gh", "git-log", "json-output", "wget", "ps", "df", "du", "composer", "npm-install", "docker-ps", "shell-ls", "generic-output"]);
+export const RTK_CATEGORIES = Object.freeze(["git", "build", "test", "package", "docker", "system"]);
+// Alias kategori mentah dari data filter -> kategori ternormalisasi.
+const RTK_CATEGORY_ALIASES = { cloud: "docker", infra: "docker", shell: "system", generic: "system" };
+
+function normalizeRtkAllowlist(value, label, known, alias = {}) {
+  if (value === undefined) return { value: undefined, error: null };
+  if (!Array.isArray(value)) return { value: null, error: `${label} RTK harus array` };
+  const out = [];
+  for (const raw of value) {
+    const id = alias[String(raw)] || String(raw);
+    if (!known.includes(id)) {
+      return { value: null, error: `${label} RTK tidak dikenal: "${raw}" (lihat GET /api/yur/rtk/filters)` };
+    }
+    if (!out.includes(id)) out.push(id);
+  }
+  // [] eksplisit dipertahankan: allowlist kosong = tidak ada filter
+  // yang aktif, BUKAN "semua filter".
+  return { value: out, error: null };
+}
+
 function isPlainObject(v) {
   return Boolean(v) && typeof v === "object" && !Array.isArray(v);
 }
@@ -124,8 +148,12 @@ export function normalizePipeline(raw) {
       style: RTK_STYLES.includes(rtk.style) ? rtk.style : null,
       maxLines: Math.trunc(clampNumber(rtk.maxLines, 0, 10000, 0)),
     };
-    if (Array.isArray(rtk.filters)) out.rtk.filters = rtk.filters;
-    if (Array.isArray(rtk.categories)) out.rtk.categories = rtk.categories;
+    const filters = normalizeRtkAllowlist(rtk.filters, "Filter", RTK_FILTER_IDS);
+    if (filters.error) return { value: null, error: filters.error };
+    if (filters.value !== undefined) out.rtk.filters = filters.value;
+    const categories = normalizeRtkAllowlist(rtk.categories, "Kategori", RTK_CATEGORIES, RTK_CATEGORY_ALIASES);
+    if (categories.error) return { value: null, error: categories.error };
+    if (categories.value !== undefined) out.rtk.categories = categories.value;
   }
 
   const persona = asSection(raw.persona);
@@ -411,7 +439,7 @@ export function pipelineFromForm(form) {
 export function personaFormFromSettings(persona) {
   const { value } = normalizePersonaSettings(persona);
   const rows = (scope) => Object.entries(value.bindings[scope])
-    .map(([key, binding]) => ({ key, presetId: binding.presetId, enabled: binding.enabled }));
+    .map(([key, binding]) => ({ key, presetId: binding.presetId, enabled: binding.enabled, ...(binding.exclusive ? { exclusive: true } : {}) }));
   return {
     presets: value.presets.map((preset) => ({ ...preset })),
     bindings: { combo: rows("combo"), provider: rows("provider"), model: rows("model"), apiKey: rows("apiKey"), global: rows("global") },
@@ -537,6 +565,9 @@ export function applyPersonaBinding(persona, scope, key, binding, newPreset = nu
   if (!presets.some((p) => p.id === presetId)) {
     return { value: null, error: `Preset persona "${presetId || "(kosong)"}" tidak ada.` };
   }
-  bindings[scope][bindingKey] = { enabled: binding.enabled !== false, presetId };
+  bindings[scope][bindingKey] = {
+    enabled: binding.enabled !== false, presetId,
+    ...((binding.exclusive ?? bindings[scope][bindingKey]?.exclusive) ? { exclusive: true } : {}),
+  };
   return normalizePersonaSettings({ presets, bindings, globalExcludes: value.globalExcludes, stacking: value.stacking, chatScriptEnabled: value.chatScriptEnabled, scopeEnabled: value.scopeEnabled });
 }

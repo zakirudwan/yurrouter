@@ -163,13 +163,8 @@ describe("PR #1175 - false positive risks", () => {
       "2026-05-16 10:00:15 INFO Connection restored"
     ].join("\n");
     const filter = autoDetectFilter(input);
-    // Document actual behavior — may detect as buildOutput
-    console.log("[generic-error-log] detected:", filter?.filterName || "null");
-    // Whatever the detection, the filter should NOT corrupt the data
-    if (filter === buildOutput) {
-      const out = buildOutput(input);
-      expect(out).toContain("ERROR: Database connection timeout");
-    }
+    expect(filter).toBe(buildOutput);
+    expect(buildOutput(input)).toBe("ERROR: Database connection timeout");
   });
 
   it("generic 'Compiling templates' (non-build context) triggers buildOutput", () => {
@@ -179,13 +174,9 @@ describe("PR #1175 - false positive risks", () => {
       "[INFO]   Compiling assets for production",
       "[INFO] Application ready"
     ].join("\n");
-    const filter = autoDetectFilter(input);
-    console.log("[compiling-templates] detected:", filter?.filterName || "null");
-    if (filter === buildOutput) {
-      const out = buildOutput(input);
-      // Should at least preserve structure (count compiling)
-      expect(out).toContain("Compiled");
-    }
+    // "[INFO] Compiling ..." bukan pola build di awal baris: tidak
+    // terdeteksi filter apa pun (4 baris < ambang dedup).
+    expect(autoDetectFilter(input)).toBeNull();
   });
 
   it("plain text with no patterns falls through (no false positive)", () => {
@@ -194,8 +185,7 @@ describe("PR #1175 - false positive risks", () => {
       "This is a normal message",
       "Nothing special here"
     ].join("\n");
-    const filter = autoDetectFilter(input);
-    expect(filter).not.toBe(buildOutput);
+    expect(autoDetectFilter(input)).toBeNull();
   });
 });
 
