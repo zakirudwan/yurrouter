@@ -55,7 +55,18 @@ export const RTK_LIMITS = Object.freeze({
   maxLineCharsForApply: 512,
   maxLinesPerMessage: 20_000,
   maxTotalCharsPerCall: 2_000_000,
-  maxToolTextsPerCall: 512,
+  // Round-4 budget kerja: maxTexts turun 512->256 (teks yang benar
+  // berubah) dan tiap teks yang diproses membayar biaya kerja
+  // tetap di atas panjangnya: 2x window match (cap
+  // workCharsPerText) untuk scan pola 55 filter + entries, supaya
+  // 400 teks no-match tidak lolos budget chars saja lalu makan
+  // detik. Refund: json-guard/no-change tidak makan kuota teks;
+  // json-guard juga refund chars+biaya tetap (sisa 1/32 panjang +
+  // 64 untuk parse, tanpa scan pola) agar log sesudah JSON besar
+  // tetap kompres. No-change chars+biaya kerja TIDAK direfund —
+  // itu budget kerja nyatanya.
+  maxToolTextsPerCall: 256,
+  workCharsPerText: 8192,
   maxCommandChars: 8192,
   maxArgsChars: 8192,
   maxJsonDepth: 100,
@@ -97,28 +108,149 @@ const testView = (re, view) => re.test(view);
 // unik panjang tetap memblokir pesan sukses. Anchor ^ di chunk
 // lanjutan longgar (false-positive blocker = aman: pesan sukses
 // tidak jadi dipakai). Berhenti di match pertama.
-function lineMatchesAny(patterns, line, view = matchView(line)) {
-  if (patterns.some((re) => testView(re, view))) return true;
+function lineMatchesAny(patterns, line, view = matchView(line), skipViewRe = null) {
+  // skipViewRe: pola yang sudah diuji caller ke view yang sama dan
+  // gagal (SEVERITY di tahap include) — chunk/token tetap diuji.
+  if (patterns.some((re) => re !== skipViewRe && testView(re, view))) return true;
   if (line.length > RTK_LIMITS.maxLineCharsForApply) {
     for (let start = 384; start < line.length; start += 384) {
       const chunk = matchView(line.slice(start, start + RTK_LIMITS.maxLineCharsForApply));
       if (patterns.some((re) => testView(re, chunk))) return true;
     }
   }
-  // Pola anchored (^...) sesudah pad panjang: ruff `^[A-Z]\\d{3}` di
-  // "y*600 E501 ..." tidak terlihat view/chunk (anchor di tengah
+  // Pola anchored (^...) sesudah pad: ruff `^[A-Z]\\d{3}` di
+  // "<pad> E501 ..." tidak terlihat view/chunk (anchor di tengah
   // baris). Pindai awal token (sesudah whitespace) untuk pola
-  // anchored saja, suffix cap 128 — test anchored gagal di karakter
-  // awal, jadi tetap murah; hanya baris panjang / ber-indent.
-  const anchored = patterns.filter((re) => re.source.startsWith("^"));
-  if (!anchored.length) return false;
-  if (line.length <= RTK_LIMITS.maxLineCharsForApply && !isWsCode(line.charCodeAt(0))) return false;
-  for (let i = 1; i < line.length; i++) {
-    if (isWsCode(line.charCodeAt(i)) || !isWsCode(line.charCodeAt(i - 1))) continue;
-    const suffix = line.slice(i, i + 128);
-    if (anchored.some((re) => re.test(suffix))) return true;
+  // anchored saja, suffix cap 128. Round-4: berlaku juga baris
+  // <=512 non-indent (dulu dilewati -> ruff pad unik 480+E501 lolos
+  // sedangkan pad 600 terblokir, tidak konsisten). Supaya tetap
+  // murah di sweep evil, token hanya diuji ke pola yang karakter
+  // awalnya mungkin cocok (anchoredStarters); pola ^\s+ tidak
+  // pernah cocok di awal token (non-whitespace) dan dilewati.
+  const withStarters = anchoredWithStarters(patterns);
+  if (!withStarters.length) return false;
+  // Awal token dicari regex (scan C++), bukan loop per karakter JS:
+  // sweep evil 975KB memanggil ini per baris yang gagal include.
+  const tokenRe = /\s(?=\S)/g;
+  let m;
+  while ((m = tokenRe.exec(line)) !== null) {
+    const i = m.index + 1;
+    const c = line[i];
+    let suffix = null;
+    for (const [re, starters] of withStarters) {
+      if (starters && !starters.has(c)) continue;
+      suffix ??= line.slice(i, i + 128);
+      if (re.test(suffix)) return true;
+    }
   }
   return false;
+}
+const anchoredCache = new WeakMap();
+function anchoredWithStarters(patterns) {
+  if (!anchoredCache.has(patterns)) {
+    anchoredCache.set(patterns, patterns
+      .filter((re) => re.source.startsWith("^"))
+      .map((re) => [re, anchoredStarters(re)]));
+  }
+  return anchoredCache.get(patterns);
+}
+// Karakter awal yang mungkin untuk pola anchored, dari atom pertama
+// sesudah ^ (kelas [A-Z], \d, literal, grup alternatif, \s*/\s+).
+// null = tidak diketahui (uji semua token); Set kosong = tidak
+// pernah cocok di awal token. Flag i: huruf dua kasus dimasukkan.
+const starterCache = new WeakMap();
+function anchoredStarters(re) {
+  if (!starterCache.has(re)) {
+    starterCache.set(re, firstAtomStarters(re.source.slice(1), re.flags.includes("i")));
+  }
+  return starterCache.get(re);
+}
+function addChar(set, ch, ci) {
+  set.add(ch);
+  if (ci) { set.add(ch.toLowerCase()); set.add(ch.toUpperCase()); }
+}
+function firstAtomStarters(src, ci) {
+  if (!src) return null;
+  let set = new Set();
+  let rest = "";
+  const c = src[0];
+  if (c === "\\") {
+    const e = src[1];
+    if (e === "d") { for (const d of "0123456789") set.add(d); rest = src.slice(2); }
+    else if (e === "w") { for (const d of "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") set.add(d); rest = src.slice(2); }
+    else if (e === "s") {
+      // ^\s+ / ^\s{2} / ^\s: awal token non-whitespace, tak cocok.
+      // ^\s* / ^\s{0,..}: lewati atom, starter dari atom berikutnya.
+      const q = src.slice(2);
+      if (q.startsWith("*") || q.startsWith("?") || /^\{0[,\}]/.test(q)) {
+        return firstAtomStarters(q.replace(/^(?:[*?]|\{\d+(?:,\d*)?\})/, ""), ci);
+      }
+      return set; // kosong
+    }
+    else if (e === "b" || e === "B") return firstAtomStarters(src.slice(2), ci);
+    else if (e && !"SwWSdDbB".includes(e)) { addChar(set, e, ci); rest = src.slice(2); }
+    else return null;
+  } else if (c === "[") {
+    const end = src.indexOf("]");
+    if (end < 0 || src[1] === "^") return null;
+    const body = src.slice(1, end);
+    for (let i = 0; i < body.length; i++) {
+      if (body[i] === "\\") {
+        const e = body[++i];
+        if (e === "d") { for (const d of "0123456789") set.add(d); }
+        else if (e === "w") { for (const d of "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") set.add(d); }
+        else if (e) addChar(set, e, ci);
+        else return null;
+      } else if (body[i + 1] === "-" && body[i + 2] && body[i + 2] !== "]") {
+        const lo = body.charCodeAt(i), hi = body.charCodeAt(i + 2);
+        if (hi - lo > 128) return null;
+        for (let k = lo; k <= hi; k++) addChar(set, String.fromCharCode(k), ci);
+        i += 2;
+      } else addChar(set, body[i], ci);
+    }
+    rest = src.slice(end + 1);
+  } else if (c === "(") {
+    // Grup (?:a|b|...) / (a|b): union starter tiap alternatif.
+    const inner = src.startsWith("(?:") ? src.slice(3) : src.slice(1);
+    if (inner.startsWith("?")) return null;
+    let depth = 0, end = -1;
+    for (let i = 0; i < inner.length; i++) {
+      if (inner[i] === "\\") i++;
+      else if (inner[i] === "(") depth++;
+      else if (inner[i] === ")") { if (depth === 0) { end = i; break; } depth--; }
+    }
+    if (end < 0) return null;
+    const alts = [];
+    let d2 = 0, last = 0;
+    const body = inner.slice(0, end);
+    for (let i = 0; i < body.length; i++) {
+      if (body[i] === "\\") i++;
+      else if (body[i] === "(") d2++;
+      else if (body[i] === ")") d2--;
+      else if (body[i] === "|" && d2 === 0) { alts.push(body.slice(last, i)); last = i + 1; }
+    }
+    alts.push(body.slice(last));
+    for (const alt of alts) {
+      const s = firstAtomStarters(alt, ci);
+      if (!s) return null;
+      for (const ch of s) set.add(ch);
+    }
+    rest = inner.slice(end + 1);
+  } else if (c === "$") {
+    return set; // kosong: suffix token tak pernah kosong
+  } else if (".*+?|)^".includes(c)) {
+    return null;
+  } else {
+    addChar(set, c, ci);
+    rest = src.slice(1);
+  }
+  // Atom pertama opsional (* ? {0,..}): starter atom berikutnya ikut.
+  if (rest.startsWith("*") || rest.startsWith("?") || /^\{0[,\}]/.test(rest)) {
+    const next = firstAtomStarters(rest.replace(/^(?:[*?]|\{\d+(?:,\d*)?\})/, ""), ci);
+    if (!next) return null;
+    for (const ch of next) set.add(ch);
+  }
+  return set;
 }
 function matchesAnyLine(patterns, entries) {
   for (const e of entries) {
@@ -164,23 +296,28 @@ function compileSafe(pat) {
   //   dengan scan \s+ sampai ujung. `^\s+` TIDAK diubah (indent).
   // - `^\s+.*` (go `^\s+.*_test\.go:\d+`) -> `^\s.*`: .* menelan
   //   sisa indent, partisi \s+/.* yang kuadratik hilang.
-  // - `.*` / `.+` -> cap berbatas: anchored `^` (satu posisi awal)
-  //   `.{0,384}` / `.{1,192}` (path eslint, _test go); tak-anchored
-  //   (posisi awal bisa berulang tiap token) `.{0,96}` / `.{1,64}`
-  //   (pytest `=+ .*failed`, composer `requires .+ but` — segmen
-  //   normalnya pendek). View baris sendiri sudah cap 512.
-  // - `\S+` sebelum `\s` -> `\S{1,128}` (kubectl deployment.apps/
-  //   berulang tanpa spasi: backtrack \S+ per posisi awal berbatas;
-  //   nama resource/task normal <128), `=+` -> `={1,64}` (banner
+  // - `.*` / `.+` -> cap berbatas. Round-4 cap dilonggarkan:
+  //   anchored `^` (satu posisi awal per baris) `.{0,512}` /
+  //   `.{1,512}` = selebar view baris (path eslint >384 tidak lagi
+  //   dibuang; backtrack anchored tetap linear di view 512);
+  //   tak-anchored `.{0,256}` / `.{1,384}` (composer
+  //   `Class .+ not found` FQCN >64 dan `requires .+ but`
+  //   constraint >64 tidak lagi dibuang; pola katalog tak-anchored
+  //   semua berprefix literal, jadi posisi awal yang membayar
+  //   backtrack hanya sesudah literal itu).
+  // - `\S+` sebelum `\s` -> anchored `\S{1,448}` (device df
+  //   `/dev/...` >128 tidak dibuang), tak-anchored `\S{1,256}`
+  //   (kubectl deployment.apps/ berulang tanpa spasi: backtrack
+  //   per posisi awal tetap berbatas), `=+` -> `={1,64}` (banner
   //   pytest; view meruntuhkan run = ke 16).
   let safe = String(pat).replaceAll("\\s+at\\s+", "(?:^|\\s)at\\s");
   if (safe.startsWith("\\s+")) safe = `\\s${safe.slice(3)}`;
   safe = safe.replace(/^\^\\s\+\.\*/, "^\\s.*");
   const anchored = safe.startsWith("^");
   safe = safe
-    .replaceAll(".*", anchored ? ".{0,384}" : ".{0,96}")
-    .replaceAll(".+", anchored ? ".{1,192}" : ".{1,64}")
-    .replaceAll("\\S+\\s", "\\S{1,128}\\s")
+    .replaceAll(".*", anchored ? ".{0,512}" : ".{0,256}")
+    .replaceAll(".+", anchored ? ".{1,512}" : ".{1,384}")
+    .replaceAll("\\S+\\s", anchored ? "\\S{1,448}\\s" : "\\S{1,256}\\s")
     .replaceAll("=+", "={1,64}");
   try { return new RegExp(safe, "im"); } catch { /* pola Go RE2 yang tak valid di JS */ }
   try { return new RegExp(safe); } catch { return null; }
@@ -327,12 +464,32 @@ export function applyRtkFilter(f, text, maxLinesLimit = 0) {
     if (blockers.length && matchesAnyLine(blockers, entries)) continue;
     return { text: mo.message, techniques: [...techniques, `${f.id}:match-output`] };
   }
+  // Round-4: baris blocker error (errorPatterns filter + SEVERITY)
+  // ditandai sekali dan DIPERTAHANKAN di output, bukan hanya
+  // memblokir pesan ringkas matchOutput. Error sesudah pad unik/
+  // token >500 tidak terlihat view 512, jadi drop/include yang
+  // hanya menguji view membuangnya (vite/git/prettier). Tanda
+  // dihitung malas (hanya baris yang akan dibuang/tidak ter-include)
+  // lewat lineMatchesAny (chunk overlap + token anchored), lalu
+  // di-cache di entri untuk tahap berikutnya.
+  const blockerPatterns = [...f.errorPatterns, SEVERITY_RE];
+  const isBlocker = (e, severityViewChecked = false) => {
+    if (e.blocker === undefined) {
+      e.blocker = e.hasText && lineMatchesAny(
+        blockerPatterns, e.line, e.view,
+        severityViewChecked ? SEVERITY_RE : null,
+      );
+    }
+    return e.blocker;
+  };
   if (f.dropPatterns.length) {
     // Baris whitespace-only: keputusan drop cukup diuji sekali ke
     // sampel kosong, bukan regex per baris spasi panjang.
     const dropBlank = f.dropPatterns.some((re) => re.test(" ".repeat(64)) || re.test(""));
     entries = entries.filter((e) =>
-      e.hasText ? !f.dropPatterns.some((re) => testView(re, e.view)) : !dropBlank);
+      e.hasText
+        ? !f.dropPatterns.some((re) => testView(re, e.view)) || isBlocker(e)
+        : !dropBlank);
   }
   if (f.includePatterns.length) {
     // Baris whitespace-only dilewati SEBELUM regex: tidak pernah jadi
@@ -340,7 +497,8 @@ export function applyRtkFilter(f, text, maxLinesLimit = 0) {
     // vektor ReDoS yang dilaporkan reviewer.
     const kept = entries.filter((e) =>
       e.hasText &&
-      (f.includePatterns.some((re) => testView(re, e.view)) || testView(SEVERITY_RE, e.view)));
+      (f.includePatterns.some((re) => testView(re, e.view)) ||
+        testView(SEVERITY_RE, e.view) || isBlocker(e, true)));
     if (kept.length > 0) { entries = kept; techniques.push(`${f.id}:include`); }
   }
   if (f.collapsePatterns.length) {
@@ -444,11 +602,22 @@ function commandFromArgs(args) {
 // belum terkonsumsi hasil; tapi setelah hasil sebelumnya terkonsumsi
 // (round-3, id reuse sah antar giliran), entri boleh ditimpa command
 // baru. Tanpa command eksplisit di argumen, tidak ada entri (nama
-// tool saja bukan command).
+// tool saja bukan command) — dan round-4: id reuse sesudah
+// terkonsumsi TANPA command terekstrak (mis. df lalu read-file id
+// sama) menghapus entri lama, supaya hasil read-file tidak
+// dikompres memakai command df basi. Duplikat yang belum
+// terkonsumsi tetap entri pertama yang menang.
 function registerCommands(msg, map, consumed) {
   const put = (id, cmd) => {
-    if (id == null || !cmd) return;
+    if (id == null) return;
     const key = String(id);
+    if (!cmd) {
+      if (consumed.has(key)) {
+        map.delete(key);
+        consumed.delete(key);
+      }
+      return;
+    }
     if (!map.has(key) || consumed.has(key)) {
       map.set(key, cmd);
       consumed.delete(key);
@@ -511,10 +680,31 @@ export function compressToolMessages(messages, opts = {}) {
     // yang benar-benar bisa dikompres tidak ikut terblokir.
     if (text.length < RTK_LIMITS.minTextChars || text.length > RTK_LIMITS.maxTextChars) return null;
     if (spentTexts >= maxTexts || spentChars + text.length > budgetChars) return null;
+    // Budget kerja (round-4): biaya tetap per teks dihitung di
+    // spentChars (scan pola/window/entries tidak gratis walau teks
+    // kecil), jadi jumlah teks yang benar-benar diproses berbatas
+    // walau total chars di bawah budget. Cek masuk tetap memakai
+    // text.length saja supaya teks pertama yang muat budgetChars
+    // eksplisit tidak ditolak biaya tetapnya sendiri.
+    const workCharge = Math.min(2 * text.length, RTK_LIMITS.workCharsPerText);
     spentTexts++;
-    spentChars += text.length;
+    spentChars += text.length + workCharge;
     const r = compressToolOutput(text, { ...opts, enabled: true, command });
-    if (!r.changed) return null;
+    if (!r.changed) {
+      // Refund kuota teks untuk json-guard/no-change: keduanya
+      // tidak menghasilkan kompresi, jadi tidak boleh menghabiskan
+      // maxTexts untuk log berikutnya. Json-guard juga refund
+      // chars+biaya tetap (sisa 1/32 panjang + 64 untuk parse,
+      // tanpa scan pola) agar log sesudah JSON besar tetap
+      // kompres; no-change chars+biaya kerja dipertahankan
+      // sebagai budget kerja.
+      spentTexts--;
+      if (r.reason === "json-guard") {
+        spentChars -= text.length + workCharge
+          - Math.ceil(text.length / 32) - 64;
+      }
+      return null;
+    }
     changedCount++; savedChars += r.savedChars;
     return r.text;
   };

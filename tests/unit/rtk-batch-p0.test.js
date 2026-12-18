@@ -496,3 +496,151 @@ describe("round-3: id reuse sesudah terkonsumsi + budget teks mungil", () => {
     expect(r.messages[2].content).not.toContain("Author:");
   });
 });
+
+describe("round-4: baris blocker pad unik/token >500 dipertahankan di output", () => {
+  // Pad unik (tidak ter-collapse matchView) dan pad token: error
+  // sesudah posisi 512 tidak terlihat view include/drop. Blocker
+  // harus ada di OUTPUT, bukan hanya memblokir pesan ringkas.
+  const uniqPad = (n) => {
+    let s = "";
+    for (let i = 0; s.length < n; i++) s += `tok${i}x`;
+    return s.slice(0, n);
+  };
+  const tokenPad = Array.from({ length: 140 }, (_, i) => `w${i}`).join(" ");
+  const cases = [
+    ["vite build", "vite v6.0.0\n✓ built in 1.2s", "error: build gagal unik", "vite: build ok"],
+    ["git switch main", "Switched to branch 'main'", "error: checkout gagal unik", "git: switched branch"],
+    ["prettier --check .", "All matched files use Prettier code style!", "[error] gagal unik", "prettier: ok"],
+  ];
+  it("vite/git/prettier: error sesudah pad unik 600 / token >500 tetap ada", () => {
+    expect(tokenPad.length).toBeGreaterThan(500);
+    for (const [command, head, tail, success] of cases) {
+      for (const pad of [uniqPad(600), tokenPad]) {
+        const input = `${head}\n${lines(30, (i) => `filler baris biasa ${i}`)}\n${pad} ${tail}`;
+        const r = compressToolOutput(input, { ...ON, command });
+        expect(r.text, `${command} pad=${pad.length}`).not.toBe(success);
+        expect(r.text, `${command} pad=${pad.length}`).toContain(tail);
+      }
+    }
+  });
+  it("drop pattern cocok di awalan, error di ekor baris tetap dipertahankan", () => {
+    const input = `vite v6.0.0\n✓ built in 1.2s\n${lines(30, (i) => `dist/chunk-${i}.js 1.0 kB`)}\ntransforming ${uniqPad(600)} error: modul rusak`;
+    const r = compressToolOutput(input, { ...ON, command: "vite build" });
+    expect(r.text).toContain("error: modul rusak");
+  });
+});
+
+describe("round-4: token-scan anchored baris <=512 non-indent (ruff)", () => {
+  const uniqPad = (n) => {
+    let s = "";
+    for (let i = 0; s.length < n; i++) s += `tok${i}x`;
+    return s.slice(0, n);
+  };
+  it("ruff uniq+E501 terblokir konsisten pad 100/300/480/600", () => {
+    for (const padLen of [100, 300, 480, 600]) {
+      const input = `All checks passed!\n${lines(30, (i) => `filler baris biasa ${i}`)}\n${uniqPad(padLen)} E501 line too long unik`;
+      const r = compressToolOutput(input, { ...ON, command: "ruff check ." });
+      expect(r.text, `pad=${padLen}`).not.toBe("ruff: ok");
+      expect(r.text, `pad=${padLen}`).toContain("E501 line too long unik");
+    }
+  });
+});
+
+describe("round-4: compileSafe cap longgar, segmen panjang tidak dibuang", () => {
+  const filler = lines(30, (i) => `filler baris biasa ${i}`);
+  it("composer Class FQCN >64 dan requires constraint >64 dipertahankan", () => {
+    const fqcn = `App\\${"VeryLongNamespaceSegment\\".repeat(6)}MissingClass`;
+    expect(fqcn.length).toBeGreaterThan(64);
+    const r1 = compressToolOutput(
+      `Loading composer repositories\n${filler}\nClass ${fqcn} not found`,
+      { ...ON, command: "composer install" },
+    );
+    expect(r1.text).toContain(`Class ${fqcn} not found`);
+    expect(r1.text).not.toContain("filler baris biasa 0");
+    const constraint = `^${"1.2.3 || ^2.0.0 || ".repeat(8)}3.0.0`;
+    expect(constraint.length).toBeGreaterThan(64);
+    const r2 = compressToolOutput(
+      `Your requirements could not be resolved\n${filler}\n  - root composer.json requires vendor/pkg ${constraint} but it does not match`,
+      { ...ON, command: "composer install" },
+    );
+    expect(r2.text).toContain(`requires vendor/pkg ${constraint} but`);
+    expect(r2.text).not.toContain("filler baris biasa 0");
+  });
+  it("eslint path >384 dan df device >128 dipertahankan", () => {
+    const path = `/${"verylongdir/".repeat(35)}file.ts`;
+    expect(path.length).toBeGreaterThan(384);
+    const r1 = compressToolOutput(
+      `${path}\n  12:5  error  Unexpected x  no-undef\n${filler}\n✖ 1 problem (1 error)`,
+      { ...ON, command: "eslint ." },
+    );
+    expect(r1.text).toContain(path);
+    const dev = `/dev/${"mapper/verylongdevice-".repeat(8)}part1`;
+    expect(dev.length).toBeGreaterThan(128);
+    const r2 = compressToolOutput(
+      `Filesystem     1K-blocks    Used Available Use% Mounted on\n${dev}  1000000 500000 500000 50% /\ntmpfs 100 0 100 0% /run\n${filler}`,
+      { ...ON, command: "df -h" },
+    );
+    expect(r2.text).toContain(dev);
+    expect(r2.text).not.toContain("tmpfs");
+  });
+});
+
+describe("round-4: id reuse tanpa command terekstrak menghapus entri lama", () => {
+  it("df -> read-file id sama: hasil read-file utuh, bukan filter df", () => {
+    const dfOut = `Filesystem     1K-blocks    Used Available Use% Mounted on\n/dev/sda1 1000000 500000 500000 50% /\ntmpfs 100 0 100 0% /run\n${lines(30, (i) => `filler baris biasa ${i}`)}`;
+    const fileContent = `Filesystem catatan penting baris pertama\n${lines(30, (i) => `isi file penting baris ${i} jangan dibuang`)}`;
+    const msgs = [
+      { role: "assistant", content: null, tool_calls: [{ id: "c1", function: { name: "bash", arguments: JSON.stringify({ command: "df -h" }) } }] },
+      { role: "tool", tool_call_id: "c1", content: dfOut },
+      { role: "assistant", content: null, tool_calls: [{ id: "c1", function: { name: "read_file", arguments: JSON.stringify({ path: "/tmp/catatan.txt" }) } }] },
+      { role: "tool", tool_call_id: "c1", content: fileContent },
+    ];
+    const r = compressToolMessages(msgs, ON);
+    expect(r.messages[1].content).not.toContain("tmpfs");
+    expect(r.messages[3].content).toBe(fileContent);
+    expect(r.changedCount).toBe(1);
+  });
+});
+
+describe("round-4: budget kerja + refund json-guard/no-change", () => {
+  const gitLogOut = lines(20, (i) => `commit abcdef12345${i}\nAuthor: Dev <d@e.c>\nDate: today\n\n    subject ${i}`);
+  it("maxTexts turun ke 256", () => {
+    expect(RTK_LIMITS.maxToolTextsPerCall).toBe(256);
+  });
+  it("400 teks no-match tidak makan detik (biaya tetap per teks dihitung)", () => {
+    const msgs = Array.from({ length: 400 }, (_, i) => ({
+      role: "tool", tool_call_id: `n${i}`,
+      content: lines(100, (j) => `plain unique line ${i}-${j} some words here ok`),
+    }));
+    const t0 = Date.now();
+    const r = compressToolMessages(msgs, ON);
+    expect(Date.now() - t0).toBeLessThan(1000);
+    expect(r.changedCount).toBe(0);
+  }, 30_000);
+  it("log sesudah JSON besar tetap kompres (refund json-guard)", () => {
+    const bigJson = JSON.stringify({ data: "x".repeat(900_000) });
+    const msgs = [
+      { role: "tool", tool_call_id: "j", content: bigJson },
+      { role: "tool", tool_call_id: "g", content: gitLogOut },
+    ];
+    const r = compressToolMessages(msgs, { ...ON, command: "git log" });
+    expect(r.messages[0].content).toBe(bigJson);
+    expect(r.messages[1].content).not.toContain("Author:");
+  });
+  it("log sesudah 600 json-guard / 600 no-change tetap kompres (refund kuota teks)", () => {
+    const manyJson = Array.from({ length: 600 }, (_, i) => ({
+      role: "tool", tool_call_id: `j${i}`,
+      content: JSON.stringify({ a: "x".repeat(200), i }),
+    }));
+    manyJson.push({ role: "tool", tool_call_id: "g", content: gitLogOut });
+    const r1 = compressToolMessages(manyJson, { ...ON, command: "git log" });
+    expect(r1.messages.at(-1).content).not.toContain("Author:");
+    const noChange = Array.from({ length: 600 }, (_, i) => ({
+      role: "tool", tool_call_id: `x${i}`,
+      content: lines(10, (j) => `commit abc${i}x${j} subject`),
+    }));
+    noChange.push({ role: "tool", tool_call_id: "g", content: gitLogOut });
+    const r2 = compressToolMessages(noChange, { ...ON, command: "git log" });
+    expect(r2.messages.at(-1).content).not.toContain("Author:");
+  });
+});
