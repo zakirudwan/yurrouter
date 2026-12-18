@@ -1,4 +1,4 @@
-// Golden differential batch API #1+#2+#3+#4+#5 + mutasi combos/settings/node-pool/keys/providers/models-alias-disabled/usage-readonly/models-custom-availability/pricing-summary/keys-put-delete/providers-put-delete/nodes-pools-put-delete/get-by-id/key-templates/pricing/providers-priority-name/keys-access-group-template-rules/usage-chart/models-test-get/usage-request-details/models-list/usage-stats-history/cli-tools-profiles/tunnel-status: sidecar Rust hidup
+// Golden differential batch API #1+#2+#3+#4+#5 + mutasi combos/settings/node-pool/keys/providers/models-alias-disabled/usage-readonly/models-custom-availability/pricing-summary/keys-put-delete/providers-put-delete/nodes-pools-put-delete/get-by-id/key-templates/pricing/providers-priority-name/keys-access-group-template-rules/usage-chart/models-test-get/usage-request-details/models-list/usage-stats-history/cli-tools-profiles/tunnel-status/tags-search-presets: sidecar Rust hidup
 // lawan referensi JS route (health/version/require-login/auth-status +
 // settings/combos/provider-nodes/proxy-pools berauth + guard +
 // providers dekripsi connCrypto + katalog registry catalog=1 +
@@ -9919,6 +9919,129 @@ try {
 writeTunnelStateFile26(null);
 setSettings({ password: "$2a$hash" });
 tunnelStatePayload = snap26(null, null, null);
+
+// ===== Batch #27: tags + search-by-model + combos presets =====
+{
+  const repoRoot27 = path.resolve(here, "../../..");
+  const { PROVIDER_MODELS } = await import(pathToFileURL(path.join(repoRoot27, "open-sse/config/providerModels.js")));
+  const REGISTRY27 = (await import(pathToFileURL(path.join(repoRoot27, "open-sse/providers/registry/index.js")))).default;
+  const { ollamaModels } = await import(pathToFileURL(path.join(repoRoot27, "open-sse/config/ollamaModels.js")));
+  const { CLI_TOOLS } = await import(pathToFileURL(path.join(repoRoot27, "src/shared/constants/cliTools.js")));
+  const CATS27 = ["free", "freeTier", "oauth", "apikey", "webCookie"];
+  const AI27 = {};
+  for (const cat of CATS27) for (const r of REGISTRY27) {
+    if (r.category !== cat) continue;
+    AI27[r.id] = { id: r.id, name: r.display?.name, alias: r.uiAlias || r.alias };
+  }
+  const ALIAS27 = Object.values(AI27).reduce((a, p) => { a[p.alias] = p.id; return a; }, {});
+  const refSearch27 = (raw) => {
+    const q = (raw || "").trim().toLowerCase();
+    if (!q || q.length < 2) return { query: q, providers: [] };
+    const byId = new Map();
+    for (const [alias, models] of Object.entries(PROVIDER_MODELS)) {
+      if (!Array.isArray(models) || !models.length) continue;
+      const matched = [];
+      for (const m of models) {
+        const id = String(m?.id || ""), name = String(m?.name || "");
+        if (id.toLowerCase().includes(q) || name.toLowerCase().includes(q)) {
+          matched.push(id);
+          if (matched.length >= 10) break;
+        }
+      }
+      if (!matched.length) continue;
+      const id = ALIAS27[alias] || alias;
+      byId.set(id, { id, name: AI27[id]?.name || id, matchType: "model", matchedModels: matched });
+    }
+    for (const [id, info] of Object.entries(AI27)) {
+      if (byId.has(id)) continue;
+      if (String(info?.name || "").toLowerCase().includes(q))
+        byId.set(id, { id, name: info.name, matchType: "name", matchedModels: [] });
+    }
+    const providers = [...byId.values()].sort((a, b) =>
+      a.matchType !== b.matchType ? (a.matchType === "model" ? -1 : 1)
+        : a.name.localeCompare(b.name)).slice(0, 100);
+    return { query: q, providers };
+  };
+  const refPresets27 = (source, existing) => {
+    const seen = new Set(); const items = [];
+    const push = (name, models) => {
+      if (!/^[a-zA-Z0-9_.\-]+$/.test(name || "") || seen.has(name) || !models?.length) return;
+      seen.add(name); items.push({ name, models });
+    };
+    const alias = source === "cursor" ? "cu" : "cc";
+    for (const e of PROVIDER_MODELS[alias] || []) if (e?.id) push(e.id, [`${alias}/${e.id}`]);
+    if (source === "claude") {
+      for (const e of CLI_TOOLS.claude?.defaultModels || []) {
+        const name = e.alias || e.id;
+        if (name && e.defaultValue) push(name, [e.defaultValue]);
+      }
+      for (const a of CLI_TOOLS.claude?.modelAliases || []) {
+        if (seen.has(a)) continue;
+        const t = { default: "cc/claude-sonnet-5", opusplan: "cc/claude-opus-5" }[a];
+        if (t) push(a, [t]);
+      }
+    }
+    const out = items.map((i) => ({ ...i, exists: existing.includes(i.name) }));
+    return { source, items: out,
+      toCreate: out.filter((i) => !i.exists).length,
+      toSkip: out.filter((i) => i.exists).length };
+  };
+  const auth27 = { cookie: `auth_token=${TOKENS.plain}` };
+  const s27 = await startSidecar({ YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4" });
+  try {
+    const hits27 = fallbackHits;
+    check("tags persis ollamaModels JS hidup",
+      (await rawReq(s27.port, "/api/tags", auth27)).json, ollamaModels);
+    for (const q of ["claude", "gpt", "qwen", "sonnet", "a", "", "  Claude  ", "zzzzqq"]) {
+      check(`search-by-model q=${JSON.stringify(q)} persis referensi`,
+        (await rawReq(s27.port, `/api/providers/search-by-model?q=${encodeURIComponent(q)}`, auth27)).json,
+        refSearch27(q));
+    }
+    check("search-by-model tanpa q persis referensi",
+      (await rawReq(s27.port, "/api/providers/search-by-model", auth27)).json, refSearch27(""));
+    const existing27 = db.prepare("SELECT name FROM combos").all().map((r) => r.name);
+    for (const src of ["claude", "cursor"]) {
+      check(`combos presets ${src} persis referensi`,
+        (await rawReq(s27.port, `/api/combos/presets?source=${src}`, auth27)).json,
+        refPresets27(src, existing27));
+    }
+    check("combos presets source invalid 400 persis JS",
+      [(await rawReq(s27.port, "/api/combos/presets?source=x", auth27)).status,
+       (await rawReq(s27.port, "/api/combos/presets", auth27)).json],
+      [400, { error: "source must be 'cursor' or 'claude'" }]);
+    check("batch27 anon 401 nol fallback",
+      [(await rawReq(s27.port, "/api/tags")).status,
+       (await rawReq(s27.port, "/api/providers/search-by-model?q=claude")).status,
+       (await rawReq(s27.port, "/api/combos/presets?source=claude")).status,
+       fallbackHits],
+      [401, 401, 401, hits27]);
+    // Varian/method/non-ASCII/preview/health tetap Node (fallback).
+    for (const [label, path27, opts] of [
+      ["tags kapital", "/API/TAGS", auth27],
+      ["tags slash", "/api/tags/", auth27],
+      ["search subpath", "/api/providers/search-by-model/x?q=claude", auth27],
+      ["presets POST", "/api/combos/presets", auth27],
+      ["preview POST tetap Node", "/api/combos/preview", auth27],
+      ["health tetap Node", "/api/combos/health", auth27],
+      ["search non-ascii fallback", "/api/providers/search-by-model?q=claud%C3%A9", auth27],
+    ]) {
+      const method27 = label.includes("POST") ? "POST" : "GET";
+      const r = method27 === "POST"
+        ? await rawReqBody(s27.port, path27, opts, "POST", {})
+        : await rawReq(s27.port, path27, opts);
+      check(`batch27 fallback ${label}`, r.json?.fallback, true);
+    }
+  } finally { s27.child.kill(); }
+  const off27 = await startSidecar({ DATA_DIR: dataDir, YUR_VERSION: "1.13.4" });
+  try {
+    check("batch27 flag mati fallback",
+      [(await rawReq(off27.port, "/api/tags", auth27)).json?.fallback,
+       (await rawReq(off27.port, "/api/providers/search-by-model?q=claude", auth27)).json?.fallback,
+       (await rawReq(off27.port, "/api/combos/presets?source=claude", auth27)).json?.fallback],
+      [true, true, true]);
+  } finally { off27.child.kill(); }
+}
+
 
 mock.close();
 db.close();

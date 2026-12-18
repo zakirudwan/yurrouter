@@ -16,6 +16,7 @@ mod api;
 mod catalog;
 mod cli_profiles;
 mod combos_mut;
+mod combos_search;
 mod embed;
 mod keys_mut;
 mod models_list;
@@ -266,6 +267,12 @@ async fn main() {
         // disable/tailscale-* + path internal tetap
         // tidak didaftarkan (404 sidecar).
         .route("/api/tunnel/status", any(api_route))
+        // Batch API #27: tags + search-by-model + combos
+        // presets GET read-only; preview/health/presets
+        // POST tetap Node.
+        .route("/api/tags", any(api_route))
+        .route("/api/providers/search-by-model", any(api_route))
+        .route("/api/combos/presets", any(api_route))
         // Tahap 6 langkah pertama: dashboard statis ter-embed.
         // /api/* tetap Node (belum di-port); sidecar tidak
         // menyajikan API apa pun dari sini.
@@ -380,6 +387,9 @@ const API_BATCH_PATHS: &[&str] = &[
     "/api/pxpipe/logs",
     "/api/headroom/extras",
     "/api/tunnel/status",
+    "/api/tags",
+    "/api/providers/search-by-model",
+    "/api/combos/presets",
 ];
 
 /// Path batch persis, atau varian kapital/trailing-slash yang di
@@ -430,6 +440,9 @@ fn is_api_batch_path(decoded: &str) -> bool {
         // Subpath tunnel/status: sama. Tunnel lain
         // (enable/disable/tailscale-*) BUKAN path batch.
         || lower.starts_with("/api/tunnel/status/")
+        || lower.starts_with("/api/tags/")
+        || lower.starts_with("/api/providers/search-by-model/")
+        || lower.starts_with("/api/combos/presets/")
 }
 
 /// /api/keys/<satu segmen> (PUT/DELETE batch #11 +
@@ -867,6 +880,9 @@ const API_BATCH2_PATHS: &[&str] = &[
     "/api/pxpipe/stats",
     "/api/pxpipe/logs",
     "/api/headroom/extras",
+    "/api/tags",
+    "/api/providers/search-by-model",
+    "/api/combos/presets",
 ];
 
 /// isLoopbackHostname dashboardGuard (Host/Origin/socket).
@@ -1085,6 +1101,7 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
         env_secret: state.master_secret_env.clone(),
         data_dir: state.data_dir.clone(),
     };
+    let outcome_path = path.clone();
     let outcome = tokio::task::spawn_blocking(move || -> Batch2 {
         let Ok(db) = yur_db::YurDb::open_readonly(&db_path) else {
             return Batch2::Fallback;
@@ -1121,6 +1138,54 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
         // --- handler GET
         let env = |k: &str| std::env::var(k).ok();
         match path.as_str() {
+            "/api/tags" => match combos_search::tags_response() {
+                Some(v) => Batch2::Allow(v, false),
+                None => Batch2::Fallback,
+            },
+            "/api/providers/search-by-model" => {
+                match combos_search::search_response(query_param(query.as_deref(), "q").as_deref())
+                {
+                    Some(v) => Batch2::Allow(v, false),
+                    None => Batch2::Fallback,
+                }
+            }
+            "/api/combos/presets" => {
+                let source = query_param(query.as_deref(), "source");
+                match source.as_deref() {
+                    Some(src @ ("cursor" | "claude")) => {
+                        let Ok(combos) = db.list_combos() else {
+                            return Batch2::Fallback;
+                        };
+                        let existing: std::collections::HashSet<String> = combos
+                            .iter()
+                            .filter_map(|c| c.get("name")?.as_str().map(str::to_string))
+                            .collect();
+                        let cursor_active = if src == "cursor" {
+                            match db.list_provider_connections() {
+                                Ok(Some(rows)) => rows.iter().any(|r| {
+                                    r.get("provider").and_then(|v| v.as_str()) == Some("cursor")
+                                        && r.get("isActive")
+                                            != Some(&serde_json::Value::Bool(false))
+                                        && r.get("isActive")
+                                            .and_then(|v| v.as_i64())
+                                            != Some(0)
+                                }),
+                                _ => return Batch2::Fallback,
+                            }
+                        } else {
+                            false
+                        };
+                        match combos_search::presets_response(src, &existing, cursor_active) {
+                            Some(v) => Batch2::Allow(v, false),
+                            None => Batch2::Fallback,
+                        }
+                    }
+                    _ => Batch2::Deny(
+                        StatusCode::BAD_REQUEST,
+                        "source must be 'cursor' or 'claude'",
+                    ),
+                }
+            }
             "/api/settings" => match api::settings_response(&merged, &env) {
                 Some(v) => Batch2::Allow(v, true),
                 None => Batch2::Fallback,
@@ -1529,6 +1594,16 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
             if no_store {
                 r.headers_mut()
                     .insert("cache-control", "no-store".parse().unwrap());
+            }
+            if outcome_path == "/api/tags" {
+                // CORS persis route JS tags.
+                let h = r.headers_mut();
+                h.insert("access-control-allow-origin", "*".parse().unwrap());
+                h.insert(
+                    "access-control-allow-methods",
+                    "GET, OPTIONS".parse().unwrap(),
+                );
+                h.insert("access-control-allow-headers", "*".parse().unwrap());
             }
             r
         }
@@ -4486,6 +4561,9 @@ async fn api_route(
         || path == "/api/pxpipe/stats"
         || path == "/api/pxpipe/logs"
         || path == "/api/headroom/extras"
+        || path == "/api/tags"
+        || path == "/api/providers/search-by-model"
+        || path == "/api/combos/presets"
     {
         let headers = req.headers();
         let headers_ok = headers.values().all(|v| v.to_str().is_ok())

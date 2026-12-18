@@ -54,9 +54,11 @@ selama fallback > 0 atau ada unit gagal gate.
 | 5871950 | 1373/1373 | 100% |
 | 6f983bd (batch24) | 1393/1393 | 100% |
 | e76d3fe (batch25 pxpipe/headroom) | golden batch ini BELUM jalan | gate BELUM lolos — tidak deploy/aktivasi |
+| bcf7f7c (batch26 tunnel-status) | 1446/1446 | 100% |
+| batch27 tags/search/presets (belum commit) | 1468/1468 | 100% kasus terekam; preview/health/presets-POST tetap fallback Node |
 
 ## Status gate keseluruhan (18 Des 2026)
-- Paritas kasus terekam: 1393/1393 = 100% (batch24).
+- Paritas kasus terekam: 1468/1468 = 100% (batch27; batch25 pxpipe/headroom belum punya kasus golden, gate-nya tetap belum lolos).
 - Fallback rate: BELUM nol — ±192 route-method asli belum tersentuh
   (dari 244 file route.js), executor/translator penuh belum,
   switch penulis DB belum, tunnel state proses Node belum.
