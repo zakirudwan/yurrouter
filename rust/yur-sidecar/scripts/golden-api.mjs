@@ -1,4 +1,4 @@
-// Golden differential batch API #1+#2+#3+#4+#5 + mutasi combos/settings/node-pool/keys/providers/models-alias-disabled/usage-readonly/models-custom-availability/pricing-summary/keys-put-delete/providers-put-delete/nodes-pools-put-delete/get-by-id/key-templates/pricing/providers-priority-name/keys-access-group-template-rules/usage-chart/models-test-get/usage-request-details/models-list/usage-stats-history: sidecar Rust hidup
+// Golden differential batch API #1+#2+#3+#4+#5 + mutasi combos/settings/node-pool/keys/providers/models-alias-disabled/usage-readonly/models-custom-availability/pricing-summary/keys-put-delete/providers-put-delete/nodes-pools-put-delete/get-by-id/key-templates/pricing/providers-priority-name/keys-access-group-template-rules/usage-chart/models-test-get/usage-request-details/models-list/usage-stats-history/cli-tools-profiles: sidecar Rust hidup
 // lawan referensi JS route (health/version/require-login/auth-status +
 // settings/combos/provider-nodes/proxy-pools berauth + guard +
 // providers dekripsi connCrypto + katalog registry catalog=1 +
@@ -9179,6 +9179,285 @@ try {
      (await rawReq(statsTail.port, "/api/usage/stats?period=xxx", auth)).status],
     [true, true, 400]);
 } finally { statsTail.child.kill(); }
+
+// ===== Batch API #24: cli-tools profiles read-only =====
+// GET /api/cli-tools/hermes-profiles +
+// GET /api/cli-tools/codex-profiles (filesystem HOME).
+// Referensi hermes = listProfiles JS hidup diimpor
+// apa adanya; codex = replikasi route (impor route
+// butuh next/server) dengan konstanta source dikunci.
+const hermesRouteSrc24 = fs.readFileSync(
+  path.join(repoRoot, "src/app/api/cli-tools/hermes-profiles/route.js"), "utf8");
+const hermesProfilesSrc24 = fs.readFileSync(
+  path.join(repoRoot, "src/app/api/cli-tools/hermes-settings/hermesProfiles.js"), "utf8");
+const hermesYamlSrc24 = fs.readFileSync(
+  path.join(repoRoot, "src/app/api/cli-tools/hermes-settings/hermesYaml.js"), "utf8");
+const codexRouteSrc24 = fs.readFileSync(
+  path.join(repoRoot, "src/app/api/cli-tools/codex-profiles/route.js"), "utf8");
+const launcherSrc24 = fs.readFileSync(
+  path.join(repoRoot, "scripts/sidecar-launcher.cjs"), "utf8");
+check("cli-profiles konstanta source JS (route/helper/launcher)",
+  [hermesRouteSrc24.includes("const profiles = await listProfiles();"),
+   hermesRouteSrc24.includes('{ error: "Failed to list hermes profiles" }'),
+   hermesProfilesSrc24.includes(
+     'export const PROFILE_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;'),
+   hermesProfilesSrc24.includes(
+     'export const IDENTITY_FILES = ["config.yaml", ".env", "SOUL.md", "profile.yaml", "auth.json", "state.db"];'),
+   hermesProfilesSrc24.includes(".filter((d) => d.isDirectory())"),
+   hermesProfilesSrc24.includes("hasYurRouter: hasYurRouterConfig(model)"),
+   hermesYamlSrc24.includes("export const MODEL_BLOCK_RE ="),
+   hermesYamlSrc24.includes("export const parseAuxRoles ="),
+   codexRouteSrc24.includes('file.endsWith(".config.toml") && file !== "config.toml"'),
+   codexRouteSrc24.includes(String.raw`content.match(/^\s*model\s*=\s*(["'])([^"\n]+)\1/m)`),
+   codexRouteSrc24.includes("profiles.sort((a, b) => a.name.localeCompare(b.name));"),
+   codexRouteSrc24.includes('{ error: "Failed to read profiles" }'),
+   launcherSrc24.includes('"HOME", "USERPROFILE", "APPDATA"')],
+  Array(13).fill(true));
+const { listProfiles: listProfiles24 } = await import(pathToFileURL(
+  path.join(repoRoot, "src/app/api/cli-tools/hermes-settings/hermesProfiles.js")).href);
+const home24 = path.join(tmp, "home24");
+const write24 = (rel, content) => {
+  const file = path.join(home24, rel);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, content);
+  return file;
+};
+const HERMES_DEFAULT_CFG24 =
+  'model:\n  default: "anthropic/claude-sonnet-4-6"\n  provider: "custom"\n' +
+  '  base_url: "http://127.0.0.1:20129/v1"\n  api_key: sk-jangan-bocor-24\n';
+write24(".hermes/config.yaml", HERMES_DEFAULT_CFG24);
+write24(".hermes/profile.yaml", 'display_name: "Default Bot"\n');
+write24(".hermes/profiles/coder/config.yaml",
+  "model:\r\n  provider: openrouter\r\n  default: anthropic/claude-opus-4.7\r\n");
+write24(".hermes/profiles/coder/profile.yaml", "display_name: Coder Bot\n");
+write24(".hermes/profiles/research/SOUL.md", "You are a researcher.");
+write24(".hermes/profiles/bare/out.log", "noise");
+write24(".hermes/profiles/Bad.Name/config.yaml", HERMES_DEFAULT_CFG24);
+write24(".hermes/profiles/default/config.yaml", HERMES_DEFAULT_CFG24);
+write24(".hermes/profiles/envonly/.env", "OPENAI_API_KEY=sk-env-jangan-bocor-24\n");
+write24(".hermes/profiles/auxbot/config.yaml",
+  'model: ""\nauxiliary:\n  vision:\n    provider: custom\n' +
+  "    base_url: http://localhost:20129/v1\ndelegation:\n  provider: openrouter\n" +
+  "  base_url: https://openrouter.ai/api/v1\n");
+fs.symlinkSync(path.join(home24, ".hermes/profiles/coder"),
+  path.join(home24, ".hermes/profiles/linkdir"));
+const CODEX_ALPHA24 = '# codex -p alpha\nmodel = "openai/gpt-5"\nmodel_provider = "yurrouter"\n';
+write24(".codex/config.toml", 'model = "ignored"\n');
+write24(".codex/alpha.config.toml", CODEX_ALPHA24);
+write24(".codex/beta.config.toml", "model = 'single' trailing 'greedy'\n");
+write24(".codex/gamma.config.toml", 'model_provider = "yurrouter"\n');
+write24(".codex/.config.toml", 'model = "empty-name"\n');
+write24(".codex/multi.config.toml", '  model\n=\n"multi-line"\n');
+write24(".codex/comment.config.toml", '# model = "commented"\n');
+fs.mkdirSync(path.join(home24, ".codex/dir.config.toml"));
+fs.symlinkSync(path.join(home24, ".codex/tidak-ada.toml"),
+  path.join(home24, ".codex/broken.config.toml"));
+const refHermes24 = async (home = home24) =>
+  ({ profiles: await listProfiles24(path.join(home, ".hermes")) });
+function refCodex24(home = home24) {
+  const codexDir = path.join(home, ".codex");
+  let files;
+  try { files = fs.readdirSync(codexDir); }
+  catch (err) {
+    if (err.code === "ENOENT") return { profiles: [] };
+    throw err;
+  }
+  const profiles = files
+    .filter((file) => file.endsWith(".config.toml") && file !== "config.toml")
+    .map((file) => {
+      const name = file.replace(/\.config\.toml$/, "");
+      try {
+        const content = fs.readFileSync(path.join(codexDir, file), "utf-8");
+        const match = content.match(/^\s*model\s*=\s*(["'])([^"\n]+)\1/m);
+        return { name, model: match ? match[2] : "", command: `codex -p ${name}` };
+      } catch {
+        return { name, model: "", command: `codex -p ${name}` };
+      }
+    });
+  profiles.sort((a, b) => a.name.localeCompare(b.name));
+  return { profiles };
+}
+setSettings({ password: "$2a$hash" });
+const cli24 = await startSidecar({
+  YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4", HOME: home24,
+});
+try {
+  const hits24 = fallbackHits;
+  const hermesRes24 = await rawReq(cli24.port, "/api/cli-tools/hermes-profiles", auth);
+  check("hermes-profiles kaya persis listProfiles JS hidup + vary",
+    [hermesRes24.json, hermesRes24.headers.vary],
+    [await refHermes24(), "Origin"]);
+  check("hermes-profiles api_key/.env tidak bocor",
+    JSON.stringify(hermesRes24.json).includes("jangan-bocor"), false);
+  check("codex-profiles kaya persis replikasi route JS",
+    (await rawReq(cli24.port, "/api/cli-tools/codex-profiles", auth)).json,
+    refCodex24());
+  check("cli-profiles query diabaikan + CLI token",
+    [(await rawReq(cli24.port, "/api/cli-tools/hermes-profiles?x=1", auth)).json,
+     (await rawReq(cli24.port, "/api/cli-tools/codex-profiles",
+       { "x-9r-cli-token": CLI_TOKEN })).json],
+    [await refHermes24(), refCodex24()]);
+  check("cli-profiles anon 401 guard",
+    [(await rawReq(cli24.port, "/api/cli-tools/hermes-profiles")).status,
+     (await rawReq(cli24.port, "/api/cli-tools/codex-profiles")).status],
+    [401, 401]);
+  check("cli-profiles kaya tanpa fallback", fallbackHits, hits24);
+  // Method/varian/subpath fallback Node (mutasi codex utuh).
+  const hitsVar24 = fallbackHits;
+  const var24 = [];
+  for (const [method, p] of [
+    ["POST", "/api/cli-tools/codex-profiles"],
+    ["DELETE", "/api/cli-tools/codex-profiles"],
+    ["POST", "/api/cli-tools/hermes-profiles"],
+    ["GET", "/API/CLI-TOOLS/HERMES-PROFILES"],
+    ["GET", "/api/cli-tools/codex-profiles/"],
+    ["GET", "/api/cli-tools/%63odex-profiles"],
+    ["GET", "/api/cli-tools/hermes-profiles/extra"],
+  ]) {
+    var24.push((await rawReq(cli24.port, p, auth, method)).json?.fallback);
+  }
+  check("cli-profiles method/varian/subpath fallback",
+    [var24, fallbackHits], [Array(7).fill(true), hitsVar24 + 7]);
+  const hits404_24 = fallbackHits;
+  check("cli-tools lain tidak didaftarkan sidecar 404 tanpa fallback",
+    [(await rawReq(cli24.port, "/api/cli-tools/claude-settings", auth)).status,
+     fallbackHits],
+    [404, hits404_24]);
+  const hitsHead24 = fallbackHits;
+  const head24 = await rawReq(cli24.port, "/api/cli-tools/codex-profiles", auth, "HEAD");
+  check("cli-profiles HEAD fallback (hit fallback)",
+    [head24.status, fallbackHits], [200, hitsHead24 + 1]);
+  const net24 = await import("node:net");
+  const hitsDup24 = fallbackHits;
+  const dup24 = await new Promise((resolve, reject) => {
+    const sock = net24.connect(cli24.port, "127.0.0.1", () => {
+      sock.write("GET /api/cli-tools/hermes-profiles HTTP/1.1\r\nHost: 127.0.0.1\r\n" +
+        `Cookie: ${auth.cookie}\r\nx-yur-public: 1\r\nx-yur-public: 1\r\n` +
+        "Connection: close\r\n\r\n");
+    });
+    let buf = "";
+    const timer = setTimeout(() => { sock.destroy(); resolve(buf); }, 5000);
+    sock.on("data", (c) => buf += c);
+    sock.on("end", () => { clearTimeout(timer); resolve(buf); });
+    sock.on("error", (e) => { clearTimeout(timer); reject(e); });
+  });
+  check("cli-profiles fallback header x-yur-public ganda",
+    [dup24.includes("200"), fallbackHits], [true, hitsDup24 + 1]);
+  setSettings({ requireLogin: false });
+  check("cli-profiles requireLogin=false lokal 200 + origin asing 401",
+    [(await rawReq(cli24.port, "/api/cli-tools/codex-profiles",
+       { host: `127.0.0.1:${cli24.port}` })).status,
+     (await rawReq(cli24.port, "/api/cli-tools/codex-profiles",
+       { origin: "https://evil.example" })).status],
+    [200, 401]);
+  setSettings({ password: "$2a$hash" });
+  // Bentuk aneh fallback satu per satu, lalu pulih.
+  const hitsWeird24 = fallbackHits;
+  const weird24 = [];
+  const hermesCfg24 = path.join(home24, ".hermes/config.yaml");
+  fs.rmSync(hermesCfg24);
+  fs.mkdirSync(hermesCfg24);
+  weird24.push((await rawReq(cli24.port, "/api/cli-tools/hermes-profiles", auth)).json?.fallback);
+  fs.rmdirSync(hermesCfg24);
+  fs.writeFileSync(hermesCfg24, HERMES_DEFAULT_CFG24);
+  const profilesDir24 = path.join(home24, ".hermes/profiles");
+  fs.renameSync(profilesDir24, `${profilesDir24}-simpan`);
+  fs.writeFileSync(profilesDir24, "bukan direktori");
+  weird24.push((await rawReq(cli24.port, "/api/cli-tools/hermes-profiles", auth)).json?.fallback);
+  fs.rmSync(profilesDir24);
+  fs.renameSync(`${profilesDir24}-simpan`, profilesDir24);
+  const codexDir24 = path.join(home24, ".codex");
+  fs.renameSync(codexDir24, `${codexDir24}-simpan`);
+  fs.writeFileSync(codexDir24, "bukan direktori");
+  weird24.push((await rawReq(cli24.port, "/api/cli-tools/codex-profiles", auth)).json?.fallback);
+  fs.rmSync(codexDir24);
+  fs.renameSync(`${codexDir24}-simpan`, codexDir24);
+  const alpha24 = path.join(home24, ".codex/alpha.config.toml");
+  fs.writeFileSync(alpha24, Buffer.from([0x6d, 0x6f, 0x64, 0x65, 0x6c, 0x20, 0x3d, 0x20, 0x22, 0xff, 0x22, 0x0a]));
+  weird24.push((await rawReq(cli24.port, "/api/cli-tools/codex-profiles", auth)).json?.fallback);
+  fs.writeFileSync(alpha24, CODEX_ALPHA24);
+  const coderCfg24 = path.join(home24, ".hermes/profiles/coder/config.yaml");
+  const coderCfgAsli24 = fs.readFileSync(coderCfg24, "utf8");
+  fs.writeFileSync(coderCfg24, "model:\r  default: lone-cr\n");
+  weird24.push((await rawReq(cli24.port, "/api/cli-tools/hermes-profiles", auth)).json?.fallback);
+  fs.writeFileSync(coderCfg24, coderCfgAsli24);
+  write24(".codex/ab.config.toml", 'model = "ab"\n');
+  write24(".codex/a-b.config.toml", 'model = "a-b"\n');
+  weird24.push((await rawReq(cli24.port, "/api/cli-tools/codex-profiles", auth)).json?.fallback);
+  fs.rmSync(path.join(home24, ".codex/ab.config.toml"));
+  fs.rmSync(path.join(home24, ".codex/a-b.config.toml"));
+  write24(".hermes/profiles/A/config.yaml", "");
+  write24(".hermes/profiles/a/config.yaml", "");
+  weird24.push((await rawReq(cli24.port, "/api/cli-tools/hermes-profiles", auth)).json?.fallback);
+  fs.rmSync(path.join(home24, ".hermes/profiles/A"), { recursive: true });
+  fs.rmSync(path.join(home24, ".hermes/profiles/a"), { recursive: true });
+  fs.writeFileSync(alpha24, CODEX_ALPHA24 + `#${"x".repeat(1024 * 1024)}\n`);
+  weird24.push((await rawReq(cli24.port, "/api/cli-tools/codex-profiles", auth)).json?.fallback);
+  fs.writeFileSync(alpha24, CODEX_ALPHA24);
+  check("cli-profiles bentuk aneh fallback (config dir/profiles file/codex file/utf8/lone-cr/sort ambigu x2/cap)",
+    [weird24, fallbackHits], [Array(8).fill(true), hitsWeird24 + 8]);
+  check("cli-profiles pulih Rust sesudah bentuk aneh",
+    [(await rawReq(cli24.port, "/api/cli-tools/hermes-profiles", auth)).json,
+     (await rawReq(cli24.port, "/api/cli-tools/codex-profiles", auth)).json],
+    [await refHermes24(), refCodex24()]);
+} finally { cli24.child.kill(); }
+// Home kosong: hermes [default], codex [].
+const homeEmpty24 = path.join(tmp, "home-empty24");
+fs.mkdirSync(homeEmpty24, { recursive: true });
+const cliEmpty24 = await startSidecar({
+  YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4", HOME: homeEmpty24,
+});
+try {
+  check("cli-profiles home kosong persis JS hidup",
+    [(await rawReq(cliEmpty24.port, "/api/cli-tools/hermes-profiles", auth)).json,
+     (await rawReq(cliEmpty24.port, "/api/cli-tools/codex-profiles", auth)).json],
+    [await refHermes24(homeEmpty24), refCodex24(homeEmpty24)]);
+} finally { cliEmpty24.child.kill(); }
+// HOME relatif/kosong fallback (passwd tidak ditebak).
+for (const badHome24 of ["relative-home", ""]) {
+  const cliBadHome24 = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4", HOME: badHome24,
+  });
+  try {
+    check(`cli-profiles HOME ${JSON.stringify(badHome24)} fallback`,
+      [(await rawReq(cliBadHome24.port, "/api/cli-tools/hermes-profiles", auth)).json?.fallback,
+       (await rawReq(cliBadHome24.port, "/api/cli-tools/codex-profiles", auth)).json?.fallback],
+      [true, true]);
+  } finally { cliBadHome24.child.kill(); }
+}
+const cliPub24 = await startSidecar({
+  YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+  YUR_PUBLIC_MODE: "1", HOME: home24,
+});
+try {
+  const pub24 = { "x-yur-public": "1", ...auth };
+  check("cli-profiles mode publik 404",
+    [(await rawReq(cliPub24.port, "/api/cli-tools/hermes-profiles", pub24)).status,
+     (await rawReq(cliPub24.port, "/api/cli-tools/codex-profiles", pub24)).status],
+    [404, 404]);
+} finally { cliPub24.child.kill(); }
+const cliOff24 = await startSidecar({
+  DATA_DIR: dataDir, YUR_VERSION: "1.13.4", HOME: home24,
+});
+try {
+  check("cli-profiles flag mati fallback",
+    [(await rawReq(cliOff24.port, "/api/cli-tools/hermes-profiles", auth)).json?.fallback,
+     (await rawReq(cliOff24.port, "/api/cli-tools/codex-profiles", auth)).json?.fallback],
+    [true, true]);
+} finally { cliOff24.child.kill(); }
+const cliWrite24 = await startSidecar({
+  YUR_API_RUST: "1", YUR_API_RUST_WRITE: "1", DATA_DIR: dataDir,
+  YUR_VERSION: "1.13.4", HOME: home24,
+  YUR_INTERNAL_INVALIDATE_TOKEN: INVALIDATE_TOKEN,
+});
+try {
+  const notifyW24 = notifyTotals();
+  check("cli-profiles flag tulis nyala tetap Rust read-only nol notify",
+    [(await rawReq(cliWrite24.port, "/api/cli-tools/hermes-profiles", auth)).json,
+     (await rawReq(cliWrite24.port, "/api/cli-tools/codex-profiles", auth)).json,
+     notifyTotals()],
+    [await refHermes24(), refCodex24(), notifyW24]);
+} finally { cliWrite24.child.kill(); }
 
 mock.close();
 db.close();

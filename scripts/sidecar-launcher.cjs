@@ -99,7 +99,11 @@ function startSidecar(env = process.env, spawnFn = spawn, root, options = {}) {
       // flag tulis nyala; kosong = default di kedua sisi.
       if (env.MACHINE_ID_SALT) childEnv.MACHINE_ID_SALT = env.MACHINE_ID_SALT;
     }
-    for (const k of ["DATA_DIR", "JWT_SECRET", "YUR_DB_PATH"]) if (env[k]) childEnv[k] = env[k];
+    // Batch API #24 (cli-tools profiles): home Node
+    // (os.homedir membaca HOME/USERPROFILE; APPDATA
+    // untuk fallback DATA_DIR Windows) hanya saat
+    // flag API nyala.
+    for (const k of ["DATA_DIR", "JWT_SECRET", "YUR_DB_PATH", "HOME", "USERPROFILE", "APPDATA"]) if (env[k]) childEnv[k] = env[k];
     // Batch API #3 (providers + dekripsi connCrypto read-only):
     // master secret env hanya ke anak saat flag nyala, tidak dilog.
     if (env.YUR_MASTER_SECRET) childEnv.YUR_MASTER_SECRET = env.YUR_MASTER_SECRET;

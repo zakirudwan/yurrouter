@@ -1291,3 +1291,50 @@ final, tes HP, aktivasi produksi (pale-tide/
 hermes-orkut tidak disentuh), push/CI. Sisa 196
 route-method asli belum tersentuh. Kuota 15+15 tidak
 terpenuhi (satu agent).
+
+## Batch API #24 (cli-tools profiles read-only), 18 Des 2026
+Spec docs/rust-cli-tools-profiles-spec.md, di atas
+batch #23 usage stats/history (5871950b, golden
+1373/1373; 196 route-method asli sisa). Inventaris
+cli-tools: all-statuses/devin/cowork-registry/
+antigravity-mitm/*-settings GET tidak aman (exec/
+jaringan/state/file konfig berisi secret), yang
+di-port dua route-method GET read-only filesystem:
+hermes-profiles (listProfiles: default + profil
+beridentitas, baca config.yaml+profile.yaml saja,
+.env/auth.json/state.db hanya stat, api_key tidak
+diambil/dikeluarkan) + codex-profiles
+(~/.codex/*.config.toml, regex model persis,
+mutasi POST/DELETE tetap Node), flag YUR_API_RUST
+saja nol notify, guard publik->auth header ganda
+fallback sebelum publik. Launcher meneruskan
+HOME/USERPROFILE/APPDATA hanya saat flag API nyala
+(sebelumnya HOME tidak diteruskan; sekalian
+fallback DATA_DIR Windows). Subset fallback Node:
+HOME non-POSIX/absolut-ternormalisasi (Windows,
+relatif, kosong), sort localeCompare ambigu
+(beda pertama kapital-sama/tanda-baca/non-ASCII;
+nama khas coder/research-bot tetap Rust), UTF-8
+rusak, lone CR/LS/PS, file >1MiB, entri >20rb,
+error baca hermes selain ENOENT + readdir bukan
+direktori (500 JS milik Node), nama codex
+non-UTF8. Parser YAML teks dicerminkan persis
+(blok/sentinel/backtracking kutip kosong/aux
+__proto__ diabaikan/trim+\s JS), symlink profil
+dilewati, identitas/config/codex symlink diikuti.
+Budget-per-key mati, branding tetap,
+Keybit/xiangchipi/Kei mati. Golden lawan JS hidup
+1393/1393 (listProfiles diimpor apa adanya, codex
+replikasi+konstanta source), sidecar unit 114/114,
+unit JS launcher/hermes/codex 26/26, fmt+clippy
+-D warnings bersih, eslint bersih. Belum:
+cli-tools lain (25 GET settings/status/exec/
+jaringan + mutasi), usage stream/export/
+[connectionId], catalog-sync + models/test POST,
+PUT providers/keys sisa, OAuth/auth mutasi,
+tunnel/headroom/pxpipe, executor/translator
+penuh, switch penulis DB, single binary final,
+tes HP, aktivasi produksi (pale-tide/hermes-orkut
+tidak disentuh), push/CI. Sisa 194 route-method
+asli belum tersentuh. Kuota 15+15 tidak terpenuhi
+(satu agent).

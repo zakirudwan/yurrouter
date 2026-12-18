@@ -14,6 +14,7 @@
 
 mod api;
 mod catalog;
+mod cli_profiles;
 mod combos_mut;
 mod embed;
 mod keys_mut;
@@ -245,6 +246,12 @@ async fn main() {
         // mutasi flag tulis, tanpa invalidasi).
         .route("/api/key-templates", any(api_route))
         .route("/api/key-templates/{name}", any(template_name_route))
+        // Batch API #24: cli-tools profiles read-only
+        // aman (filesystem HOME, nol secret keluar);
+        // mutasi codex-profiles + cli-tools lain tetap
+        // Node tidak didaftarkan.
+        .route("/api/cli-tools/hermes-profiles", any(api_route))
+        .route("/api/cli-tools/codex-profiles", any(api_route))
         // Tahap 6 langkah pertama: dashboard statis ter-embed.
         // /api/* tetap Node (belum di-port); sidecar tidak
         // menyajikan API apa pun dari sini.
@@ -348,6 +355,8 @@ const API_BATCH_PATHS: &[&str] = &[
     "/api/models/pricing-summary",
     "/api/key-templates",
     "/api/pricing",
+    "/api/cli-tools/hermes-profiles",
+    "/api/cli-tools/codex-profiles",
 ];
 
 /// Path batch persis, atau varian kapital/trailing-slash yang di
@@ -388,6 +397,9 @@ fn is_api_batch_path(decoded: &str) -> bool {
         // Subpath usage/stats + usage/history: sama.
         || lower.starts_with("/api/usage/stats/")
         || lower.starts_with("/api/usage/history/")
+        // Subpath cli-tools profiles: sama.
+        || lower.starts_with("/api/cli-tools/hermes-profiles/")
+        || lower.starts_with("/api/cli-tools/codex-profiles/")
 }
 
 /// /api/keys/<satu segmen> (PUT/DELETE batch #11 +
@@ -820,6 +832,8 @@ const API_BATCH2_PATHS: &[&str] = &[
     "/api/models/test",
     "/api/key-templates",
     "/api/pricing",
+    "/api/cli-tools/hermes-profiles",
+    "/api/cli-tools/codex-profiles",
 ];
 
 /// isLoopbackHostname dashboardGuard (Host/Origin/socket).
@@ -1327,6 +1341,29 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
                     return Batch2::Fallback;
                 };
                 match models_list::list_response(&alias_rows, &disabled_rows, &custom_rows) {
+                    Some(v) => Batch2::Allow(v, false),
+                    None => Batch2::Fallback,
+                }
+            }
+            "/api/cli-tools/hermes-profiles" => {
+                // Batch #24 read-only: daftar profil
+                // Hermes dari HOME (config/profile saja,
+                // identitas lain hanya stat, api_key
+                // tidak diambil), nol notify.
+                match cli_profiles::home_from_env()
+                    .and_then(|home| cli_profiles::hermes_profiles(&home))
+                {
+                    Some(v) => Batch2::Allow(v, false),
+                    None => Batch2::Fallback,
+                }
+            }
+            "/api/cli-tools/codex-profiles" => {
+                // Batch #24 read-only: daftar profil
+                // Codex ~/.codex/*.config.toml; mutasi
+                // POST/DELETE tetap Node.
+                match cli_profiles::home_from_env()
+                    .and_then(|home| cli_profiles::codex_profiles(&home))
+                {
                     Some(v) => Batch2::Allow(v, false),
                     None => Batch2::Fallback,
                 }
@@ -4166,6 +4203,8 @@ async fn api_route(
         || path == "/api/usage/chart"
         || path == "/api/usage/request-details"
         || path == "/api/models/test"
+        || path == "/api/cli-tools/hermes-profiles"
+        || path == "/api/cli-tools/codex-profiles"
     {
         let headers = req.headers();
         let headers_ok = headers.values().all(|v| v.to_str().is_ok())
@@ -4337,6 +4376,13 @@ mod tests {
         assert!(is_proxy_path("/api/usage/history"));
         assert!(is_proxy_path("/api/usage/history/extra"));
         assert!(!is_proxy_path(r"/api/usage/stats\..\settings"));
+        // Batch #24: cli-tools profiles persis +
+        // varian/subpath fallback, traversal bukan.
+        assert!(is_proxy_path("/api/cli-tools/hermes-profiles"));
+        assert!(is_proxy_path("/API/CLI-TOOLS/HERMES-PROFILES/"));
+        assert!(is_proxy_path("/api/cli-tools/codex-profiles/extra"));
+        assert!(!is_proxy_path(r"/api/cli-tools/codex-profiles\..\settings"));
+        assert!(!is_proxy_path("/api/cli-tools/claude-settings"));
         assert!(!is_proxy_path("/api/usage/stream"));
         assert!(!is_proxy_path("/api/yur/internal/usage-state"));
         // Batch #13: /api/provider-nodes/:id + proxy-pools/:id sama.
