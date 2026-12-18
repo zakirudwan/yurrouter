@@ -25,6 +25,7 @@ mod nodes_pools_mut;
 mod pricing;
 mod pricing_mut;
 mod providers_mut;
+mod pxpipe;
 mod request_details;
 mod settings_mut;
 mod templates_mut;
@@ -252,6 +253,11 @@ async fn main() {
         // Node tidak didaftarkan.
         .route("/api/cli-tools/hermes-profiles", any(api_route))
         .route("/api/cli-tools/codex-profiles", any(api_route))
+        // Batch #25 read-only: pxpipe stats/logs +
+        // headroom extras subset ?log=1 (file DATA_DIR).
+        .route("/api/pxpipe/stats", any(api_route))
+        .route("/api/pxpipe/logs", any(api_route))
+        .route("/api/headroom/extras", any(api_route))
         // Tahap 6 langkah pertama: dashboard statis ter-embed.
         // /api/* tetap Node (belum di-port); sidecar tidak
         // menyajikan API apa pun dari sini.
@@ -357,6 +363,9 @@ const API_BATCH_PATHS: &[&str] = &[
     "/api/pricing",
     "/api/cli-tools/hermes-profiles",
     "/api/cli-tools/codex-profiles",
+    "/api/pxpipe/stats",
+    "/api/pxpipe/logs",
+    "/api/headroom/extras",
 ];
 
 /// Path batch persis, atau varian kapital/trailing-slash yang di
@@ -400,6 +409,10 @@ fn is_api_batch_path(decoded: &str) -> bool {
         // Subpath cli-tools profiles: sama.
         || lower.starts_with("/api/cli-tools/hermes-profiles/")
         || lower.starts_with("/api/cli-tools/codex-profiles/")
+        // Subpath pxpipe stats/logs + headroom extras.
+        || lower.starts_with("/api/pxpipe/stats/")
+        || lower.starts_with("/api/pxpipe/logs/")
+        || lower.starts_with("/api/headroom/extras/")
 }
 
 /// /api/keys/<satu segmen> (PUT/DELETE batch #11 +
@@ -834,6 +847,9 @@ const API_BATCH2_PATHS: &[&str] = &[
     "/api/pricing",
     "/api/cli-tools/hermes-profiles",
     "/api/cli-tools/codex-profiles",
+    "/api/pxpipe/stats",
+    "/api/pxpipe/logs",
+    "/api/headroom/extras",
 ];
 
 /// isLoopbackHostname dashboardGuard (Host/Origin/socket).
@@ -934,6 +950,16 @@ enum Guard {
     Fallback,
 }
 
+/// Detail guard untuk gate LOCAL_ONLY headroom extras
+/// (batch #25): CLI sah lolos di mana pun; auth sesi/
+/// requireLogin hanya lolos lokal murni.
+enum GuardDetail {
+    AllowCli,
+    AllowAuth,
+    Deny,
+    Fallback,
+}
+
 /// Guard auth dashboardGuard (batch #2, dipakai juga mutasi
 /// combos): CLI token / sesi penuh TOTP / requireLogin=false
 /// lokal murni. Tidak pasti -> Fallback (Node memutuskan).
@@ -945,19 +971,36 @@ fn guard_allows(
     local: bool,
     data_dir: Option<&std::path::Path>,
 ) -> Guard {
+    match guard_detail(db, merged, cli_token, cookie, local, data_dir) {
+        GuardDetail::AllowCli | GuardDetail::AllowAuth => Guard::Allow,
+        GuardDetail::Deny => Guard::Deny,
+        GuardDetail::Fallback => Guard::Fallback,
+    }
+}
+
+fn guard_detail(
+    db: &yur_db::YurDb,
+    merged: &serde_json::Value,
+    cli_token: Option<&str>,
+    cookie: Option<&str>,
+    local: bool,
+    data_dir: Option<&std::path::Path>,
+) -> GuardDetail {
     let mut allowed = false;
+    let mut cli_valid = false;
     if let Some(token) = cli_token {
         match expected_cli_token(data_dir) {
-            None => return Guard::Fallback,
+            None => return GuardDetail::Fallback,
             Some(expected) => {
-                allowed = yur_db::constant_time_eq(token.as_bytes(), expected.as_bytes());
+                cli_valid = yur_db::constant_time_eq(token.as_bytes(), expected.as_bytes());
+                allowed = cli_valid;
             }
         }
     }
     if !allowed {
         if let Some(token) = api::auth_token_cookie(cookie) {
             let Some(secret) = jwt_secret(data_dir) else {
-                return Guard::Fallback;
+                return GuardDetail::Fallback;
             };
             let now = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -970,12 +1013,12 @@ fn guard_allows(
                     } else {
                         match db.mfa_enabled() {
                             Ok(mfa) => allowed = !mfa,
-                            Err(_) => return Guard::Fallback,
+                            Err(_) => return GuardDetail::Fallback,
                         }
                     }
                 }
                 Ok(None) => {}
-                Err(_) => return Guard::Fallback,
+                Err(_) => return GuardDetail::Fallback,
             }
         }
     }
@@ -983,9 +1026,13 @@ fn guard_allows(
         allowed = true;
     }
     if !allowed {
-        return Guard::Deny;
+        return GuardDetail::Deny;
     }
-    Guard::Allow
+    if cli_valid {
+        GuardDetail::AllowCli
+    } else {
+        GuardDetail::AllowAuth
+    }
 }
 
 enum Batch2 {
@@ -1032,10 +1079,27 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
             return Batch2::Fallback;
         }
         let merged = api::merge_settings(&raw, &headroom_url);
-        match guard_allows(&db, &merged, cli_token.as_deref(), cookie.as_deref(), local, data_dir.as_deref()) {
-            Guard::Allow => {}
-            Guard::Deny => return Batch2::Deny(StatusCode::UNAUTHORIZED, "Unauthorized"),
-            Guard::Fallback => return Batch2::Fallback,
+        if path == "/api/headroom/extras" {
+            // Batch #25 gate LOCAL_ONLY dashboardGuard
+            // mendahului auth umum: CLI sah, atau lokal
+            // murni + terautentikasi; selain itu 403.
+            match guard_detail(&db, &merged, cli_token.as_deref(), cookie.as_deref(), local, data_dir.as_deref()) {
+                GuardDetail::AllowCli => {}
+                GuardDetail::AllowAuth if local => {}
+                GuardDetail::AllowAuth | GuardDetail::Deny => {
+                    return Batch2::Deny(
+                        StatusCode::FORBIDDEN,
+                        "Local only: CLI token required",
+                    )
+                }
+                GuardDetail::Fallback => return Batch2::Fallback,
+            }
+        } else {
+            match guard_allows(&db, &merged, cli_token.as_deref(), cookie.as_deref(), local, data_dir.as_deref()) {
+                Guard::Allow => {}
+                Guard::Deny => return Batch2::Deny(StatusCode::UNAUTHORIZED, "Unauthorized"),
+                Guard::Fallback => return Batch2::Fallback,
+            }
         }
         // --- handler GET
         let env = |k: &str| std::env::var(k).ok();
@@ -1365,6 +1429,55 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
                     .and_then(|home| cli_profiles::codex_profiles(&home))
                 {
                     Some(v) => Batch2::Allow(v, false),
+                    None => Batch2::Fallback,
+                }
+            }
+            "/api/pxpipe/stats" => {
+                // Batch #25 read-only: agregasi events
+                // file DATA_DIR, nol notify.
+                let limit = pxpipe::parse_limit(
+                    query_param(query.as_deref(), "limit").as_deref(),
+                );
+                let now_ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis() as i64)
+                    .unwrap_or(0);
+                match (
+                    limit,
+                    pxpipe::data_dir_subset(),
+                    usage::local_zone(),
+                ) {
+                    (Some(limit), Some(dir), Some(zone)) => {
+                        match pxpipe::stats_response(&dir, limit, now_ms, zone) {
+                            Some(v) => Batch2::Allow(v, false),
+                            None => Batch2::Fallback,
+                        }
+                    }
+                    _ => Batch2::Fallback,
+                }
+            }
+            "/api/pxpipe/logs" => {
+                let limit = pxpipe::parse_limit(
+                    query_param(query.as_deref(), "limit").as_deref(),
+                );
+                match (limit, pxpipe::data_dir_subset()) {
+                    (Some(limit), Some(dir)) => {
+                        match pxpipe::logs_response(&dir, limit) {
+                            Some(v) => Batch2::Allow(v, false),
+                            None => Batch2::Fallback,
+                        }
+                    }
+                    _ => Batch2::Fallback,
+                }
+            }
+            "/api/headroom/extras" => {
+                // Hanya subset ?log=1 yang sampai sini
+                // (api_route); tanpa log=1 tetap Node.
+                match pxpipe::data_dir_subset() {
+                    Some(dir) => match pxpipe::headroom_log_response(&dir) {
+                        Some(v) => Batch2::Allow(v, false),
+                        None => Batch2::Fallback,
+                    },
                     None => Batch2::Fallback,
                 }
             }
@@ -4205,6 +4318,9 @@ async fn api_route(
         || path == "/api/models/test"
         || path == "/api/cli-tools/hermes-profiles"
         || path == "/api/cli-tools/codex-profiles"
+        || path == "/api/pxpipe/stats"
+        || path == "/api/pxpipe/logs"
+        || path == "/api/headroom/extras"
     {
         let headers = req.headers();
         let headers_ok = headers.values().all(|v| v.to_str().is_ok())
@@ -4254,6 +4370,13 @@ async fn api_route(
             Some(v) => json_response(&api::version(v)),
             None => proxy(State(state), ConnectInfo(peer), req).await,
         };
+    }
+    if path == "/api/headroom/extras"
+        && query_param(req.uri().query(), "log").as_deref() != Some("1")
+    {
+        // Batch #25: extras tanpa log=1 persis tetap
+        // Node (exec python/pip), bukan Rust.
+        return proxy(State(state), ConnectInfo(peer), req).await;
     }
     if API_BATCH2_PATHS.contains(&path.as_str()) {
         return api_batch2(state, peer, req).await;
@@ -4383,6 +4506,16 @@ mod tests {
         assert!(is_proxy_path("/api/cli-tools/codex-profiles/extra"));
         assert!(!is_proxy_path(r"/api/cli-tools/codex-profiles\..\settings"));
         assert!(!is_proxy_path("/api/cli-tools/claude-settings"));
+        // Batch #25: pxpipe stats/logs + headroom
+        // extras persis + varian/subpath fallback;
+        // tunnel/headroom-status/pxpipe-status bukan.
+        assert!(is_proxy_path("/api/pxpipe/stats"));
+        assert!(is_proxy_path("/API/PXPIPE/LOGS/"));
+        assert!(is_proxy_path("/api/headroom/extras/extra"));
+        assert!(!is_proxy_path(r"/api/pxpipe/stats\..\settings"));
+        assert!(!is_proxy_path("/api/tunnel/status"));
+        assert!(!is_proxy_path("/api/headroom/status"));
+        assert!(!is_proxy_path("/api/pxpipe/status"));
         assert!(!is_proxy_path("/api/usage/stream"));
         assert!(!is_proxy_path("/api/yur/internal/usage-state"));
         // Batch #13: /api/provider-nodes/:id + proxy-pools/:id sama.
