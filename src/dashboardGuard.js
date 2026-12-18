@@ -14,6 +14,11 @@ import { KEY_INVALIDATE_PATH } from "@/lib/yur/keyInvalidate.js";
 import { CONNECTION_INVALIDATE_PATH } from "@/lib/yur/connectionInvalidate.js";
 import { PRICING_INVALIDATE_PATH } from "@/lib/yur/pricingInvalidate.js";
 import { MODELS_INVALIDATE_PATH } from "@/lib/yur/modelsInvalidate.js";
+import {
+  USAGE_STATE_PATH,
+  USAGE_STATE_TOKEN_HEADER,
+  isValidUsageStateToken,
+} from "@/lib/yur/usageState.js";
 
 const CLI_TOKEN_HEADER = "x-9r-cli-token";
 const CLI_TOKEN_SALT = "9r-cli-auth";
@@ -360,6 +365,18 @@ export async function proxy(request) {
        pathname === PRICING_INVALIDATE_PATH ||
        pathname === MODELS_INVALIDATE_PATH) &&
       isValidComboInvalidateToken(request.headers.get(COMBO_INVALIDATE_TOKEN_HEADER))) {
+    return nextWithVary();
+  }
+
+  // Kanal state Rust<-Node read-only (usage stats/history,
+  // spec docs/rust-usage-stats-history-spec.md):
+  // pengecualian sempit yang sama sesudah mode publik.
+  // Hanya GET path persis + token state per-proses valid
+  // (terpisah dari token invalidasi) yang lewat; route
+  // memeriksa token lagi. Selain itu deny-by-default.
+  if (request.method === "GET" &&
+      pathname === USAGE_STATE_PATH &&
+      isValidUsageStateToken(request.headers.get(USAGE_STATE_TOKEN_HEADER))) {
     return nextWithVary();
   }
 

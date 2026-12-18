@@ -64,6 +64,20 @@ function startSidecar(env = process.env, spawnFn = spawn, root, options = {}) {
   // anak persis seperti sebelumnya, secret tidak ikut.
   if (env.YUR_API_RUST === "1") {
     childEnv.YUR_API_RUST = "1";
+    // Kanal state Rust<-Node read-only (usage stats/history
+    // batch #23): token per-proses TERPISAH dari token
+    // invalidasi, dibangkitkan saat flag API nyala (bukan
+    // hanya flag tulis). Token operator sah (>=32)
+    // dihormati; selain itu dibangkitkan di sini, disetel
+    // ke env Node ini (route internal membacanya) dan
+    // diteruskan ke anak. Tidak pernah dilog. Flag API
+    // mati: tidak disentuh sama sekali.
+    const operatorStateToken = env.YUR_INTERNAL_STATE_TOKEN;
+    const stateToken = typeof operatorStateToken === "string" && operatorStateToken.length >= 32
+      ? operatorStateToken
+      : crypto.randomBytes(32).toString("hex");
+    process.env.YUR_INTERNAL_STATE_TOKEN = stateToken;
+    childEnv.YUR_INTERNAL_STATE_TOKEN = stateToken;
     // Batch mutasi API Rust #1 (combos POST/PUT/DELETE): flag
     // tulis terpisah, hanya diteruskan di atas YUR_API_RUST=1.
     if (env.YUR_API_RUST_WRITE === "1") {

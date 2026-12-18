@@ -1246,3 +1246,48 @@ final, tes HP, aktivasi produksi (pale-tide/
 hermes-orkut tidak disentuh), push/CI. Sisa 198
 route-method asli belum tersentuh. Kuota 15+15 tidak
 terpenuhi (satu agent).
+
+## Batch API #23 (usage stats/history via kanal state Node), 18 Des 2026
+Spec docs/rust-usage-stats-history-spec.md, di atas
+batch #22 GET/PUT /api/models (e8982a23, golden
+1320/1320; 198 route-method asli sisa). Dua
+route-method baru GET /api/usage/stats (period
+today/24h/7d/30d/60d/all default 7d) + GET
+/api/usage/history (=all, query diabaikan), flag
+YUR_API_RUST saja nol notify/audit/tulis. State
+in-memory Node pending/errorProvider lewat kanal
+state read-only baru GET /api/yur/internal/usage-state
+token per-proses YUR_INTERNAL_STATE_TOKEN terpisah
+dari token invalidasi (launcher hanya saat flag API
+nyala; guard pengecualian GET+token sesudah mode
+publik, route cek lagi; klien via sidecar 404).
+Urutan Rust: header ganda fallback -> publik -> auth
+-> period 400 -> fetch state (loopback saja, timeout
+5 dtk, cap 1 MiB) -> agregasi DB read-only; gagal/
+bentuk aneh = fallback utuh, anon/publik/invalid
+tidak memicu fetch. Agregasi persis getUsageStats:
+recent dedupe, last10Minutes, cabang harian
+usageDaily + overlay lastUsed, cabang live today/24h,
+byProvider/byModel/byAccount/byApiKey (bucket hash,
+mask, lokal gabung)/byEndpoint, urutan integer-like,
+trim/mask/slice UTF-16. apiKeys tidak disentuh
+(rowToKey key:null -> apiKeyMap JS selalu kosong),
+data koneksi/node tidak di-SELECT. Subset fallback:
+state aneh/warisan, BLOB/teks-angka/Inf/raksasa,
+meta aneh, dateKey non-kanonis, timestamp longgar,
+kunci stats warisan, cap baris, TZ rusak (all/
+history/24h tetap Rust). Budget-per-key mati,
+branding tetap, Keybit/xiangchipi/Kei mati. Golden
+lawan JS hidup 1373/1373, sidecar unit 108/108,
+unit JS state/launcher/guard 58/58, fmt+clippy
+-D warnings bersih, eslint bersih. Belum: usage lain
+5 route (stream SSE state, export payload,
+[connectionId] jaringan+refresh menulis),
+catalog-sync GET/POST + models/test POST, PUT
+providers/keys sisa, OAuth/auth mutasi,
+cli-tools/tunnel/headroom/pxpipe, executor/
+translator penuh, switch penulis DB, single binary
+final, tes HP, aktivasi produksi (pale-tide/
+hermes-orkut tidak disentuh), push/CI. Sisa 196
+route-method asli belum tersentuh. Kuota 15+15 tidak
+terpenuhi (satu agent).

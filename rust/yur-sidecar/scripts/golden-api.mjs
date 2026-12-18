@@ -1,4 +1,4 @@
-// Golden differential batch API #1+#2+#3+#4+#5 + mutasi combos/settings/node-pool/keys/providers/models-alias-disabled/usage-readonly/models-custom-availability/pricing-summary/keys-put-delete/providers-put-delete/nodes-pools-put-delete/get-by-id/key-templates/pricing/providers-priority-name/keys-access-group-template-rules/usage-chart/models-test-get/usage-request-details/models-list: sidecar Rust hidup
+// Golden differential batch API #1+#2+#3+#4+#5 + mutasi combos/settings/node-pool/keys/providers/models-alias-disabled/usage-readonly/models-custom-availability/pricing-summary/keys-put-delete/providers-put-delete/nodes-pools-put-delete/get-by-id/key-templates/pricing/providers-priority-name/keys-access-group-template-rules/usage-chart/models-test-get/usage-request-details/models-list/usage-stats-history: sidecar Rust hidup
 // lawan referensi JS route (health/version/require-login/auth-status +
 // settings/combos/provider-nodes/proxy-pools berauth + guard +
 // providers dekripsi connCrypto + katalog registry catalog=1 +
@@ -370,6 +370,15 @@ const connectionInvalidations = [];
 const pricingInvalidations = [];
 const modelsInvalidations = [];
 let invalidateFail = false;
+// Kanal state Rust<-Node (batch #23): mock melayani
+// snapshot pending/errorProvider statis yang bisa
+// diganti per kasus; hit + token dicatat terpisah dari
+// fallback/notify.
+const STATE_TOKEN = "state-token-golden-0123456789abcdef0123";
+const usageStateHits = [];
+let usageStatePayload = { v: 1,
+  pending: { byModel: {}, byAccount: {} }, errorProvider: "" };
+let usageStateFail = false;
 const mock = http.createServer((req, res) => {
   let body = "";
   req.on("data", (c) => body += c);
@@ -444,6 +453,17 @@ const mock = http.createServer((req, res) => {
       res.end(JSON.stringify(invalidateFail ? { error: "mock gagal" } : { ok: true }));
       return;
     }
+    if (req.url === "/api/yur/internal/usage-state") {
+      usageStateHits.push({
+        token: req.headers["x-yur-internal-token"] || null,
+        cookie: req.headers.cookie || null,
+      });
+      const ok = !usageStateFail &&
+        req.headers["x-yur-internal-token"] === STATE_TOKEN;
+      res.writeHead(ok ? 200 : 403, { "content-type": "application/json" });
+      res.end(JSON.stringify(ok ? usageStatePayload : { error: "Forbidden" }));
+      return;
+    }
     fallbackHits++;
     res.writeHead(200, { "content-type": "application/json" });
     res.end(JSON.stringify({ fallback: true, url: req.url,
@@ -460,7 +480,7 @@ async function startSidecar(env) {
   for (const k of Object.keys(clean)) {
     if (k.startsWith("YUR_FEATURE_") || k.startsWith("NEXT_PUBLIC_YUR_FEATURE_") ||
         ["YUR_PUBLIC_MODE", "ENABLE_REQUEST_LOGS", "ENABLE_TRANSLATOR", "HEADROOM_URL",
-         "YUR_API_RUST", "YUR_API_RUST_WRITE", "DATA_DIR", "JWT_SECRET", "YUR_DB_PATH", "YUR_VERSION", "YUR_MASTER_SECRET", "YUR_INTERNAL_INVALIDATE_TOKEN", "MACHINE_ID_SALT", "TZ"].includes(k)) {
+         "YUR_API_RUST", "YUR_API_RUST_WRITE", "DATA_DIR", "JWT_SECRET", "YUR_DB_PATH", "YUR_VERSION", "YUR_MASTER_SECRET", "YUR_INTERNAL_INVALIDATE_TOKEN", "YUR_INTERNAL_STATE_TOKEN", "MACHINE_ID_SALT", "TZ"].includes(k)) {
       delete clean[k];
     }
   }
@@ -8449,6 +8469,716 @@ try {
      (await rawReq(listNoToken.port, "/api/models", auth)).json],
     [true, refModelsList()]);
 } finally { listNoToken.child.kill(); }
+
+
+// ===== Batch API #23: usage stats/history via kanal state Node =====
+// GET /api/usage/stats + /api/usage/history
+// (getUsageStats: agregasi DB + pending/errorProvider
+// in-memory Node lewat kanal state internal). Konstanta
+// diekstrak source JS hidup; referensi mereplikasi
+// getUsageStats dengan Date/node:sqlite/crypto hidup di
+// zona yang sama dengan TZ sidecar + payload state mock.
+const statsRouteSrc = fs.readFileSync(
+  path.join(repoRoot, "src/app/api/usage/stats/route.js"), "utf8");
+const historyRouteSrc = fs.readFileSync(
+  path.join(repoRoot, "src/app/api/usage/history/route.js"), "utf8");
+const usageStateSrc = fs.readFileSync(
+  path.join(repoRoot, "src/lib/yur/usageState.js"), "utf8");
+const apiKeysRepoSrc23 = fs.readFileSync(
+  path.join(repoRoot, "src/lib/db/repos/apiKeysRepo.js"), "utf8");
+check("stats/history konstanta source JS (route/repo/state)",
+  [statsRouteSrc.includes(
+     'const VALID_PERIODS = new Set(["today", "24h", "7d", "30d", "60d", "all"]);'),
+   statsRouteSrc.includes('const period = searchParams.get("period") || "7d";'),
+   statsRouteSrc.includes('{ error: "Invalid period" }'),
+   statsRouteSrc.includes("const stats = await getUsageStats(period);"),
+   historyRouteSrc.includes("const stats = await getUsageStats();"),
+   chartRepoSrc.includes('export async function getUsageStats(period = "all")'),
+   chartRepoSrc.includes("pending: pendingRequests,"),
+   chartRepoSrc.includes(
+     "errorProvider: (Date.now() - lastErrorProvider.ts < 10000) ? lastErrorProvider.provider : \"\","),
+   chartRepoSrc.includes(
+     "SELECT timestamp, provider, model, tokens, status FROM usageHistory ORDER BY id DESC LIMIT 100"),
+   chartRepoSrc.includes(
+     "SELECT timestamp, promptTokens, completionTokens, cost FROM usageHistory WHERE timestamp >= ? AND timestamp <= ?"),
+   chartRepoSrc.includes("const useDailySummary = period !== \"24h\" && period !== \"today\";"),
+   chartRepoSrc.includes("export function getUsageStateSnapshot"),
+   // rowToKey selalu key:null -> apiKeyMap JS selalu
+   // kosong; Rust tidak menyentuh tabel apiKeys.
+   apiKeysRepoSrc23.includes("    key: null,"),
+   usageStateSrc.includes('export const USAGE_STATE_PATH = "/api/yur/internal/usage-state";'),
+   usageStateSrc.includes("process.env.YUR_INTERNAL_STATE_TOKEN")],
+  Array(15).fill(true));
+db.exec(`
+CREATE TABLE usageHistory (id INTEGER PRIMARY KEY AUTOINCREMENT,
+  timestamp TEXT, provider TEXT, model TEXT, connectionId TEXT,
+  apiKey TEXT, endpoint TEXT, promptTokens INTEGER DEFAULT 0,
+  completionTokens INTEGER DEFAULT 0, cost REAL DEFAULT 0,
+  status TEXT, tokens TEXT, meta TEXT);
+CREATE TABLE usageDaily (dateKey TEXT PRIMARY KEY, data TEXT NOT NULL);
+DELETE FROM providerConnections;
+DELETE FROM providerNodes;
+INSERT INTO providerConnections (id, provider, authType, name, email, priority, isActive, data, createdAt, updatedAt) VALUES
+  ('conn-a','openai',NULL,'Akun A','a@example.com',2,1,'{}','2026-12-17T01:00:00.000Z','2026-12-17T01:00:00.000Z'),
+  ('conn-b','n1',NULL,NULL,'b@example.com',1,1,'{}','2026-12-17T01:00:00.000Z','2026-12-17T01:00:00.000Z'),
+  ('conn-c','anthropic',NULL,'','',NULL,1,'{}','2026-12-17T01:00:00.000Z','2026-12-17T01:00:00.000Z');
+INSERT INTO providerNodes VALUES
+  ('n1','openai-compatible','Node Satu','{}','2026-12-17T01:00:00.000Z','2026-12-17T01:00:00.000Z'),
+  ('n2','anthropic-compatible','','{}','2026-12-17T01:00:00.000Z','2026-12-17T01:00:00.000Z');`);
+function refStats(period, tz) {
+  const parseJson = (str, fb) => {
+    if (str == null) return fb;
+    if (typeof str !== "string") return str;
+    try { return JSON.parse(str); } catch { return fb; }
+  };
+  const maskApiKey = (key) => {
+    if (!key || typeof key !== "string") return null;
+    const trimmed = key.trim();
+    if (trimmed.length <= 12) return trimmed.charAt(0) + "***";
+    return trimmed.slice(0, 8) + "***" + trimmed.slice(-4);
+  };
+  const bucketKey = (apiKey, model, provider) =>
+    `${createHash("sha256").update(String(apiKey)).digest("hex").slice(0, 16)}|${model}|${provider || "unknown"}`;
+  const conns = db.prepare(
+    "SELECT id, name, email, priority FROM providerConnections").all();
+  conns.sort((a, b) => (a.priority || 999) - (b.priority || 999));
+  const connectionMap = {};
+  for (const c of conns) connectionMap[c.id] = c.name || c.email || c.id;
+  const providerNodeNameMap = {};
+  for (const n of db.prepare("SELECT id, name FROM providerNodes").all()) {
+    if (n.id && n.name) providerNodeNameMap[n.id] = n.name;
+  }
+  const recentRows = db.prepare(
+    `SELECT timestamp, provider, model, tokens, status
+     FROM usageHistory ORDER BY id DESC LIMIT 100`).all();
+  const seen = new Set();
+  const recentRequests = recentRows
+    .map((r) => {
+      const t = parseJson(r.tokens, {}) || {};
+      return {
+        timestamp: r.timestamp, model: r.model, provider: r.provider || "",
+        promptTokens: t.prompt_tokens || t.input_tokens || 0,
+        completionTokens: t.completion_tokens || t.output_tokens || 0,
+        cachedTokens: t.cached_tokens || t.cache_read_input_tokens || 0,
+        status: r.status || "ok",
+      };
+    })
+    .filter((e) => {
+      if (e.promptTokens === 0 && e.completionTokens === 0) return false;
+      const minute = e.timestamp ? e.timestamp.slice(0, 16) : "";
+      const key = `${e.model}|${e.provider}|${e.promptTokens}|${e.completionTokens}|${minute}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .slice(0, 20);
+  const pending = structuredClone(usageStatePayload.pending);
+  const stats = {
+    totalRequests: 0,
+    totalPromptTokens: 0, totalCompletionTokens: 0, totalCachedTokens: 0, totalCost: 0,
+    byProvider: {}, byModel: {}, byAccount: {}, byApiKey: {}, byEndpoint: {},
+    last10Minutes: [],
+    pending,
+    activeRequests: [],
+    recentRequests,
+    errorProvider: usageStatePayload.errorProvider,
+  };
+  for (const [connectionId, models] of Object.entries(pending.byAccount)) {
+    for (const [modelKey, count] of Object.entries(models)) {
+      if (count > 0) {
+        const accountName = connectionMap[connectionId] || `Account ${connectionId.slice(0, 8)}...`;
+        const match = modelKey.match(/^(.*) \((.*)\)$/);
+        stats.activeRequests.push({
+          model: match ? match[1] : modelKey,
+          provider: match ? match[2] : "unknown",
+          account: accountName, count,
+        });
+      }
+    }
+  }
+  const now = new Date();
+  const currentMinuteStart = new Date(Math.floor(now.getTime() / 60000) * 60000);
+  const tenMinutesAgo = new Date(currentMinuteStart.getTime() - 9 * 60 * 1000);
+  const bucketMap = {};
+  for (let i = 0; i < 10; i++) {
+    const ts = currentMinuteStart.getTime() - (9 - i) * 60 * 1000;
+    bucketMap[ts] = { requests: 0, promptTokens: 0, completionTokens: 0, cost: 0 };
+    stats.last10Minutes.push(bucketMap[ts]);
+  }
+  for (const r of db.prepare(
+    `SELECT timestamp, promptTokens, completionTokens, cost
+     FROM usageHistory WHERE timestamp >= ? AND timestamp <= ?`)
+    .all(tenMinutesAgo.toISOString(), now.toISOString())) {
+    const minuteStart = Math.floor(new Date(r.timestamp).getTime() / 60000) * 60000;
+    if (bucketMap[minuteStart]) {
+      bucketMap[minuteStart].requests++;
+      bucketMap[minuteStart].promptTokens += r.promptTokens || 0;
+      bucketMap[minuteStart].completionTokens += r.completionTokens || 0;
+      bucketMap[minuteStart].cost += r.cost || 0;
+    }
+  }
+  const useDailySummary = period !== "24h" && period !== "today";
+  if (useDailySummary) {
+    const periodDays = { "7d": 7, "30d": 30, "60d": 60 };
+    const maxDays = periodDays[period] || null;
+    let dayRows;
+    if (maxDays == null) {
+      dayRows = db.prepare(
+        "SELECT dateKey, data FROM usageDaily ORDER BY dateKey ASC").all();
+    } else {
+      const p = zonedParts(Date.now(), tz);
+      const cutoffKey = dateKeyFmt(civilAdd(p.year, p.month, p.day, -maxDays + 1));
+      dayRows = db.prepare(
+        "SELECT dateKey, data FROM usageDaily WHERE dateKey >= ? ORDER BY dateKey ASC")
+        .all(cutoffKey);
+    }
+    for (const dr of dayRows) {
+      const dateKey = dr.dateKey;
+      const day = parseJson(dr.data, {});
+      stats.totalPromptTokens += day.promptTokens || 0;
+      stats.totalCompletionTokens += day.completionTokens || 0;
+      stats.totalCachedTokens += day.cachedTokens || 0;
+      stats.totalCost += day.cost || 0;
+      for (const [prov, p] of Object.entries(day.byProvider || {})) {
+        if (!stats.byProvider[prov]) stats.byProvider[prov] = { requests: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, cost: 0 };
+        stats.byProvider[prov].requests += p.requests || 0;
+        stats.byProvider[prov].promptTokens += p.promptTokens || 0;
+        stats.byProvider[prov].completionTokens += p.completionTokens || 0;
+        stats.byProvider[prov].cachedTokens += p.cachedTokens || 0;
+        stats.byProvider[prov].cost += p.cost || 0;
+      }
+      for (const [mk, m] of Object.entries(day.byModel || {})) {
+        const rawModel = m.rawModel || mk.split("|")[0];
+        const provider = m.provider || mk.split("|")[1] || "";
+        const statsKey = provider ? `${rawModel} (${provider})` : rawModel;
+        const providerDisplayName = providerNodeNameMap[provider] || provider;
+        if (!stats.byModel[statsKey]) {
+          stats.byModel[statsKey] = { requests: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, cost: 0, rawModel, provider: providerDisplayName, lastUsed: dateKey };
+        }
+        stats.byModel[statsKey].requests += m.requests || 0;
+        stats.byModel[statsKey].promptTokens += m.promptTokens || 0;
+        stats.byModel[statsKey].completionTokens += m.completionTokens || 0;
+        stats.byModel[statsKey].cachedTokens += m.cachedTokens || 0;
+        stats.byModel[statsKey].cost += m.cost || 0;
+        if (dateKey > (stats.byModel[statsKey].lastUsed || "")) stats.byModel[statsKey].lastUsed = dateKey;
+      }
+      for (const [connId, a] of Object.entries(day.byAccount || {})) {
+        const accountName = connectionMap[connId] || `Account ${connId.slice(0, 8)}...`;
+        const rawModel = a.rawModel || "";
+        const provider = a.provider || "";
+        const providerDisplayName = providerNodeNameMap[provider] || provider;
+        const accountKey = `${rawModel} (${provider} - ${accountName})`;
+        if (!stats.byAccount[accountKey]) {
+          stats.byAccount[accountKey] = { requests: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, cost: 0, rawModel, provider: providerDisplayName, connectionId: connId, accountName, lastUsed: dateKey };
+        }
+        stats.byAccount[accountKey].requests += a.requests || 0;
+        stats.byAccount[accountKey].promptTokens += a.promptTokens || 0;
+        stats.byAccount[accountKey].completionTokens += a.completionTokens || 0;
+        stats.byAccount[accountKey].cachedTokens += a.cachedTokens || 0;
+        stats.byAccount[accountKey].cost += a.cost || 0;
+        if (dateKey > (stats.byAccount[accountKey].lastUsed || "")) stats.byAccount[accountKey].lastUsed = dateKey;
+      }
+      for (const [, ak] of Object.entries(day.byApiKey || {})) {
+        const rawModel = ak.rawModel || "";
+        const provider = ak.provider || "";
+        const providerDisplayName = providerNodeNameMap[provider] || provider;
+        const apiKeyVal = ak.apiKey ? ak.apiKey.trim() : null;
+        const apiKeyMasked = maskApiKey(apiKeyVal);
+        const keyName = apiKeyVal ? (apiKeyMasked || apiKeyVal.slice(0, 8) + "...") : "Local (No API Key)";
+        const apiKeyKey = apiKeyMasked || "local-no-key";
+        const bk = apiKeyVal ? bucketKey(apiKeyVal, rawModel, provider) : "local-no-key";
+        if (!stats.byApiKey[bk]) {
+          stats.byApiKey[bk] = { requests: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, cost: 0, rawModel, provider: providerDisplayName, apiKeyMasked, keyName, apiKeyKey, lastUsed: dateKey };
+        }
+        stats.byApiKey[bk].requests += ak.requests || 0;
+        stats.byApiKey[bk].promptTokens += ak.promptTokens || 0;
+        stats.byApiKey[bk].completionTokens += ak.completionTokens || 0;
+        stats.byApiKey[bk].cachedTokens += ak.cachedTokens || 0;
+        stats.byApiKey[bk].cost += ak.cost || 0;
+        if (dateKey > (stats.byApiKey[bk].lastUsed || "")) stats.byApiKey[bk].lastUsed = dateKey;
+      }
+      for (const [epKey, ep] of Object.entries(day.byEndpoint || {})) {
+        const endpoint = ep.endpoint || epKey.split("|")[0] || "Unknown";
+        const rawModel = ep.rawModel || "";
+        const provider = ep.provider || "";
+        const providerDisplayName = providerNodeNameMap[provider] || provider;
+        if (!stats.byEndpoint[epKey]) {
+          stats.byEndpoint[epKey] = { requests: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, cost: 0, endpoint, rawModel, provider: providerDisplayName, lastUsed: dateKey };
+        }
+        stats.byEndpoint[epKey].requests += ep.requests || 0;
+        stats.byEndpoint[epKey].promptTokens += ep.promptTokens || 0;
+        stats.byEndpoint[epKey].completionTokens += ep.completionTokens || 0;
+        stats.byEndpoint[epKey].cachedTokens += ep.cachedTokens || 0;
+        stats.byEndpoint[epKey].cost += ep.cost || 0;
+        if (dateKey > (stats.byEndpoint[epKey].lastUsed || "")) stats.byEndpoint[epKey].lastUsed = dateKey;
+      }
+    }
+    const overlayCutoff = Math.max(
+      maxDays ? Date.now() - maxDays * 86400000 : 0,
+      Date.now() - 2 * 86400000);
+    for (const e of db.prepare(
+      `SELECT timestamp, provider, model, connectionId, apiKey, endpoint
+       FROM usageHistory WHERE timestamp >= ?`)
+      .all(new Date(overlayCutoff).toISOString())) {
+      const ts = e.timestamp;
+      const modelKey = e.provider ? `${e.model} (${e.provider})` : e.model;
+      if (stats.byModel[modelKey] && new Date(ts) > new Date(stats.byModel[modelKey].lastUsed)) stats.byModel[modelKey].lastUsed = ts;
+      if (e.connectionId) {
+        const accountName = connectionMap[e.connectionId] || `Account ${e.connectionId.slice(0, 8)}...`;
+        const accountKey = `${e.model} (${e.provider} - ${accountName})`;
+        if (stats.byAccount[accountKey] && new Date(ts) > new Date(stats.byAccount[accountKey].lastUsed)) stats.byAccount[accountKey].lastUsed = ts;
+      }
+      const akKey = (e.apiKey && typeof e.apiKey === "string")
+        ? bucketKey(e.apiKey, e.model, e.provider) : "local-no-key";
+      if (stats.byApiKey[akKey] && new Date(ts) > new Date(stats.byApiKey[akKey].lastUsed)) stats.byApiKey[akKey].lastUsed = ts;
+      const endpoint = e.endpoint || "Unknown";
+      const endpointKey = `${endpoint}|${e.model}|${e.provider || "unknown"}`;
+      if (stats.byEndpoint[endpointKey] && new Date(ts) > new Date(stats.byEndpoint[endpointKey].lastUsed)) stats.byEndpoint[endpointKey].lastUsed = ts;
+    }
+  } else {
+    let cutoff;
+    if (period === "today") {
+      const p = zonedParts(Date.now(), tz);
+      cutoff = new Date(zonedMidnightMs(p.year, p.month, p.day, tz)).toISOString();
+    } else {
+      cutoff = new Date(Date.now() - 86400000).toISOString();
+    }
+    for (const r of db.prepare(
+      `SELECT timestamp, provider, model, connectionId, apiKey, endpoint,
+              promptTokens, completionTokens, cost, tokens
+       FROM usageHistory WHERE timestamp >= ?`).all(cutoff)) {
+      const tokens = parseJson(r.tokens, {}) || {};
+      const promptTokens = tokens.prompt_tokens || tokens.input_tokens || r.promptTokens || 0;
+      const completionTokens = tokens.completion_tokens || tokens.output_tokens || r.completionTokens || 0;
+      const cachedTokens = tokens.cached_tokens || tokens.cache_read_input_tokens || 0;
+      const entryCost = r.cost || 0;
+      const providerDisplayName = providerNodeNameMap[r.provider] || r.provider;
+      stats.totalPromptTokens += promptTokens;
+      stats.totalCompletionTokens += completionTokens;
+      stats.totalCachedTokens += cachedTokens;
+      stats.totalCost += entryCost;
+      if (!stats.byProvider[r.provider]) stats.byProvider[r.provider] = { requests: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, cost: 0 };
+      stats.byProvider[r.provider].requests++;
+      stats.byProvider[r.provider].promptTokens += promptTokens;
+      stats.byProvider[r.provider].completionTokens += completionTokens;
+      stats.byProvider[r.provider].cachedTokens += cachedTokens;
+      stats.byProvider[r.provider].cost += entryCost;
+      const modelKey = r.provider ? `${r.model} (${r.provider})` : r.model;
+      if (!stats.byModel[modelKey]) {
+        stats.byModel[modelKey] = { requests: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, cost: 0, rawModel: r.model, provider: providerDisplayName, lastUsed: r.timestamp };
+      }
+      stats.byModel[modelKey].requests++;
+      stats.byModel[modelKey].promptTokens += promptTokens;
+      stats.byModel[modelKey].completionTokens += completionTokens;
+      stats.byModel[modelKey].cachedTokens += cachedTokens;
+      stats.byModel[modelKey].cost += entryCost;
+      if (new Date(r.timestamp) > new Date(stats.byModel[modelKey].lastUsed)) stats.byModel[modelKey].lastUsed = r.timestamp;
+      if (r.connectionId) {
+        const accountName = connectionMap[r.connectionId] || `Account ${r.connectionId.slice(0, 8)}...`;
+        const accountKey = `${r.model} (${r.provider} - ${accountName})`;
+        if (!stats.byAccount[accountKey]) {
+          stats.byAccount[accountKey] = { requests: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, cost: 0, rawModel: r.model, provider: providerDisplayName, connectionId: r.connectionId, accountName, lastUsed: r.timestamp };
+        }
+        stats.byAccount[accountKey].requests++;
+        stats.byAccount[accountKey].promptTokens += promptTokens;
+        stats.byAccount[accountKey].completionTokens += completionTokens;
+        stats.byAccount[accountKey].cachedTokens += cachedTokens;
+        stats.byAccount[accountKey].cost += entryCost;
+        if (new Date(r.timestamp) > new Date(stats.byAccount[accountKey].lastUsed)) stats.byAccount[accountKey].lastUsed = r.timestamp;
+      }
+      if (r.apiKey && typeof r.apiKey === "string") {
+        const apiKeyVal = r.apiKey.trim();
+        const apiKeyMasked = maskApiKey(apiKeyVal);
+        const keyName = apiKeyMasked || r.apiKey.slice(0, 8) + "...";
+        const akKey = bucketKey(r.apiKey, r.model, r.provider);
+        if (!stats.byApiKey[akKey]) {
+          stats.byApiKey[akKey] = { requests: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, cost: 0, rawModel: r.model, provider: providerDisplayName, apiKeyMasked, keyName, apiKeyKey: apiKeyMasked, lastUsed: r.timestamp };
+        }
+        const ake = stats.byApiKey[akKey];
+        ake.requests++; ake.promptTokens += promptTokens; ake.completionTokens += completionTokens; ake.cachedTokens += cachedTokens; ake.cost += entryCost;
+        if (new Date(r.timestamp) > new Date(ake.lastUsed)) ake.lastUsed = r.timestamp;
+      } else {
+        if (!stats.byApiKey["local-no-key"]) {
+          stats.byApiKey["local-no-key"] = { requests: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, cost: 0, rawModel: r.model, provider: providerDisplayName, apiKeyMasked: null, keyName: "Local (No API Key)", apiKeyKey: "local-no-key", lastUsed: r.timestamp };
+        }
+        const ake = stats.byApiKey["local-no-key"];
+        ake.requests++; ake.promptTokens += promptTokens; ake.completionTokens += completionTokens; ake.cachedTokens += cachedTokens; ake.cost += entryCost;
+        if (new Date(r.timestamp) > new Date(ake.lastUsed)) ake.lastUsed = r.timestamp;
+      }
+      const endpoint = r.endpoint || "Unknown";
+      const epKey = `${endpoint}|${r.model}|${r.provider || "unknown"}`;
+      if (!stats.byEndpoint[epKey]) {
+        stats.byEndpoint[epKey] = { requests: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, cost: 0, endpoint, rawModel: r.model, provider: providerDisplayName, lastUsed: r.timestamp };
+      }
+      const epe = stats.byEndpoint[epKey];
+      epe.requests++; epe.promptTokens += promptTokens; epe.completionTokens += completionTokens; epe.cachedTokens += cachedTokens; epe.cost += entryCost;
+      if (new Date(r.timestamp) > new Date(epe.lastUsed)) epe.lastUsed = r.timestamp;
+    }
+  }
+  stats.totalRequests = Object.values(stats.byProvider)
+    .reduce((sum, p) => sum + (p.requests || 0), 0);
+  return stats;
+}
+setSettings({ password: "$2a$hash" });
+const statsJakarta = await startSidecar({
+  YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+  TZ: "Asia/Jakarta", YUR_INTERNAL_STATE_TOKEN: STATE_TOKEN,
+});
+try {
+  const hits23 = fallbackHits;
+  const notify23 = notifyTotals();
+  const stateHits23 = usageStateHits.length;
+  const emptyStats = await rawReq(statsJakarta.port, "/api/usage/stats", auth);
+  check("stats kosong status+vary+default 7d persis referensi",
+    [emptyStats.status, emptyStats.headers.vary, emptyStats.json],
+    [200, "Origin", refStats("7d", "Asia/Jakarta")]);
+  check("history kosong = all + query period diabaikan persis referensi",
+    [(await rawReq(statsJakarta.port, "/api/usage/history", auth)).json,
+     (await rawReq(statsJakarta.port, "/api/usage/history?period=xxx", auth)).json,
+     (await rawReq(statsJakarta.port, "/api/usage/stats?period=today", auth)).json],
+    [refStats("all", "Asia/Jakarta"), refStats("all", "Asia/Jakarta"),
+     refStats("today", "Asia/Jakarta")]);
+  const now23 = Date.now();
+  const iso23 = (ms) => new Date(ms).toISOString();
+  const insStats = db.prepare(
+    `INSERT INTO usageHistory (timestamp, provider, model, connectionId,
+     apiKey, endpoint, promptTokens, completionTokens, cost, status, tokens)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  const RAW_KEY23 = "stats-secret-key-0001";
+  insStats.run(iso23(now23 - 3 * 60000), "openai", "gpt-x", "conn-a", RAW_KEY23,
+    "/v1/chat", 999, 999, 0.5, "ok",
+    JSON.stringify({ prompt_tokens: 10, completion_tokens: 5, cached_tokens: 2 }));
+  // Duplikat menit yang sama: dedupe recentRequests.
+  insStats.run(iso23(now23 - 3 * 60000 + 30000), "openai", "gpt-x", "conn-a", RAW_KEY23,
+    "/v1/chat", 999, 999, 0.5, "ok",
+    JSON.stringify({ prompt_tokens: 10, completion_tokens: 5, cached_tokens: 2 }));
+  insStats.run(iso23(now23 - 12 * 60000), "n1", "model-n", "conn-b", null,
+    null, 7, 3, 0.25, "error", "{}");
+  insStats.run(iso23(now23 - 2 * 3600000), "openai", "gpt-x", "conn-a",
+    `  ${RAW_KEY23}  `, "/v1/chat", 0, 0, 0.1, "ok",
+    JSON.stringify({ input_tokens: 4, output_tokens: 2, cache_read_input_tokens: 1 }));
+  insStats.run(iso23(now23 - 23 * 3600000), "anthropic", "claude", "conn-unknown",
+    "", "/v1/messages", 100, 50, 1, "ok", null);
+  insStats.run(iso23(now23 - 25 * 3600000), "openai", "gpt-old", "conn-a", null,
+    "/v1/chat", 40, 20, 0.4, "ok",
+    JSON.stringify({ prompt_tokens: 40, completion_tokens: 20 }));
+  insStats.run(iso23(now23 + 2 * 3600000), "openai", "gpt-x", "conn-a", RAW_KEY23,
+    "/v1/chat", 1, 1, 0.01, "ok",
+    JSON.stringify({ prompt_tokens: 1, completion_tokens: 1 }));
+  insStats.run(iso23(now23 - 60000), null, null, null, null, null, 0, 0, 0, null,
+    JSON.stringify({ prompt_tokens: 3, completion_tokens: 0 }));
+  insStats.run(iso23(now23 - 4 * 60000), "", "model-kosong", "conn-c", null,
+    "", 0, 0, 0, "",
+    JSON.stringify({ prompt_tokens: 0, input_tokens: 6, completion_tokens: 2 }));
+  const jp23 = zonedParts(now23, "Asia/Jakarta");
+  const insDaily23 = db.prepare(
+    "INSERT INTO usageDaily (dateKey, data) VALUES (?, ?)");
+  const cnt = (requests, promptTokens, completionTokens, cachedTokens, cost, extra = {}) =>
+    ({ requests, promptTokens, completionTokens, cachedTokens, cost, ...extra });
+  for (const [off, data] of [
+    [0, { requests: 3, promptTokens: 20, completionTokens: 10, cachedTokens: 3, cost: 2,
+      byProvider: { openai: cnt(2, 20, 10, 3, 2), "123": cnt(1, 0, 0, 0, 0) },
+      byModel: {
+        "gpt-x|openai": cnt(2, 20, 10, 3, 2, { rawModel: "gpt-x", provider: "openai" }),
+        "model-n|n1": cnt(1, 7, 3, 0, 0.25, { rawModel: "model-n", provider: "n1" }),
+      },
+      byAccount: {
+        "conn-a": cnt(2, 20, 10, 3, 2, { rawModel: "gpt-x", provider: "openai" }),
+        "conn-unknown": cnt(1, 100, 50, 0, 1, { rawModel: "claude", provider: "anthropic" }),
+      },
+      byApiKey: {
+        bucketX: cnt(2, 20, 10, 3, 2, { rawModel: "gpt-x", provider: "openai", apiKey: RAW_KEY23 }),
+        local: cnt(1, 7, 3, 0, 0.25, { rawModel: "model-n", provider: "n1", apiKey: null }),
+      },
+      byEndpoint: {
+        "/v1/chat|gpt-x|openai": cnt(2, 20, 10, 3, 2,
+          { endpoint: "/v1/chat", rawModel: "gpt-x", provider: "openai" }),
+      } }],
+    [-1, { requests: 1, promptTokens: 5, completionTokens: 2, cachedTokens: 0, cost: 0.5,
+      byProvider: { openai: cnt(1, 5, 2, 0, 0.5) },
+      byModel: { "gpt-x|openai": cnt(1, 5, 2, 0, 0.5, { rawModel: "gpt-x", provider: "openai" }) } }],
+    [-2, '"teks"'],
+    [-3, "bukan-json"],
+    [-4, { promptTokens: "", completionTokens: false, cost: null, requests: 0, byProvider: {} }],
+    [-8, { requests: 8, promptTokens: 80, completionTokens: 8, cachedTokens: 0, cost: 0.8,
+      byProvider: { anthropic: cnt(8, 80, 8, 0, 0.8) } }],
+    [-70, { requests: 70, promptTokens: 700, completionTokens: 70, cachedTokens: 0, cost: 7,
+      byProvider: { openai: cnt(70, 700, 70, 0, 7) } }],
+    [1, { requests: 1, promptTokens: 11, completionTokens: 1, cachedTokens: 0, cost: 0.11,
+      byProvider: { openai: cnt(1, 11, 1, 0, 0.11) } }],
+  ]) {
+    insDaily23.run(dateKeyFmt(civilAdd(jp23.year, jp23.month, jp23.day, off)),
+      typeof data === "string" ? data : JSON.stringify(data));
+  }
+  for (const period of ["today", "24h", "7d", "30d", "60d", "all"]) {
+    check(`stats ${period} persis referensi JS hidup Asia/Jakarta`,
+      (await rawReq(statsJakarta.port,
+        `/api/usage/stats?period=${period}`, auth)).json,
+      refStats(period, "Asia/Jakarta"));
+  }
+  check("history kaya = all persis referensi + query varian stats",
+    [(await rawReq(statsJakarta.port, "/api/usage/history", auth)).json,
+     (await rawReq(statsJakarta.port, "/api/usage/stats?period=", auth)).json,
+     (await rawReq(statsJakarta.port, "/api/usage/stats?period=24h&period=7d", auth)).json,
+     (await rawReq(statsJakarta.port, "/api/usage/stats?period=%37d", auth)).json,
+     (await rawReq(statsJakarta.port, "/api/usage/stats?period=7d&x=1",
+       { "x-9r-cli-token": CLI_TOKEN })).status],
+    [refStats("all", "Asia/Jakarta"), refStats("7d", "Asia/Jakarta"),
+     refStats("24h", "Asia/Jakarta"), refStats("7d", "Asia/Jakarta"), 200]);
+  const statsBody23 = JSON.stringify(
+    (await rawReq(statsJakarta.port, "/api/usage/stats?period=24h", auth)).json);
+  check("stats apiKey mentah tidak keluar, mask keluar",
+    [statsBody23.includes(RAW_KEY23), statsBody23.includes("stats-se***0001")],
+    [false, true]);
+  // State pending aktif: regex greedy, count 0 dilewati,
+  // kunci newline tidak match, errorProvider apa adanya.
+  usageStatePayload = { v: 1,
+    pending: {
+      byModel: { "gpt-x (openai)": 2, "a (b) (c)": 1 },
+      byAccount: {
+        "conn-a": { "gpt-x (openai)": 2, "tanpa-paren": 1, "nol (x)": 0 },
+        "conn-asing-123": { "a (b) (c)": 1, "baris\nbaru (x)": 3 },
+      },
+    },
+    errorProvider: "openai" };
+  check("stats pending aktif + activeRequests + errorProvider persis state",
+    (await rawReq(statsJakarta.port, "/api/usage/stats?period=7d", auth)).json,
+    refStats("7d", "Asia/Jakarta"));
+  usageStatePayload = { v: 1,
+    pending: { byModel: {}, byAccount: {} }, errorProvider: "" };
+  const stateHitsBeforeInvalid = usageStateHits.length;
+  for (const q of ["7D", "%zz", "7d+", "tahun", "all%00"]) {
+    const r = await rawReq(statsJakarta.port, `/api/usage/stats?period=${q}`, auth);
+    check(`stats period invalid ${q} 400 persis JS`,
+      [r.status, r.json], [400, { error: "Invalid period" }]);
+  }
+  check("stats anon 401 + anon invalid tetap 401 guard duluan",
+    [(await rawReq(statsJakarta.port, "/api/usage/stats", {})).status,
+     (await rawReq(statsJakarta.port, "/api/usage/stats?period=xxx", {})).status,
+     (await rawReq(statsJakarta.port, "/api/usage/history", {})).status],
+    [401, 401, 401]);
+  check("stats jalur Rust tanpa fallback + nol notify + state token benar",
+    [fallbackHits, notifyTotals(),
+     usageStateHits.slice(stateHits23).every(
+       (h) => h.token === STATE_TOKEN && !h.cookie),
+     usageStateHits.length > stateHits23],
+    [hits23, notify23, true, true]);
+  check("stats invalid/anon tidak memicu fetch state",
+    usageStateHits.length, stateHitsBeforeInvalid);
+  // Bentuk di luar subset: fallback satu per satu.
+  const futureKey23 = (off) =>
+    dateKeyFmt(civilAdd(jp23.year, jp23.month, jp23.day, off));
+  for (const [label, sql, cleanup] of [
+    ["model blob",
+     `INSERT INTO usageHistory (timestamp, provider, model, promptTokens, status)
+      VALUES ('${iso23(now23)}', 'openai', x'00ff', 1, 'ok')`,
+     "DELETE FROM usageHistory WHERE id = (SELECT MAX(id) FROM usageHistory)"],
+    ["timestamp blob",
+     `INSERT INTO usageHistory (timestamp, provider, model, promptTokens, status)
+      VALUES (x'00ff', 'openai', 'm', 1, 'ok')`,
+     "DELETE FROM usageHistory WHERE id = (SELECT MAX(id) FROM usageHistory)"],
+    ["token field string",
+     `INSERT INTO usageHistory (timestamp, provider, model, tokens, status)
+      VALUES ('${iso23(now23)}', 'openai', 'm', '{"prompt_tokens":"5"}', 'ok')`,
+     "DELETE FROM usageHistory WHERE id = (SELECT MAX(id) FROM usageHistory)"],
+    ["daily dateKey non-kanonis",
+     `INSERT INTO usageDaily VALUES ('garbage', '{}')`,
+     "DELETE FROM usageDaily WHERE dateKey = 'garbage'"],
+    ["daily byProvider proto",
+     `INSERT INTO usageDaily VALUES ('${futureKey23(2)}',
+       '{"byProvider":{"__proto__":{"requests":1}}}')`,
+     `DELETE FROM usageDaily WHERE dateKey = '${futureKey23(2)}'`],
+    ["daily entri null",
+     `INSERT INTO usageDaily VALUES ('${futureKey23(3)}',
+       '{"byModel":{"m|p":null}}')`,
+     `DELETE FROM usageDaily WHERE dateKey = '${futureKey23(3)}'`],
+    ["daily field string",
+     `INSERT INTO usageDaily VALUES ('${futureKey23(4)}',
+       '{"promptTokens":"5"}')`,
+     `DELETE FROM usageDaily WHERE dateKey = '${futureKey23(4)}'`],
+  ]) {
+    db.exec(sql);
+    check(`stats all fallback ${label}`,
+      (await rawReq(statsJakarta.port, "/api/usage/stats?period=all", auth))
+        .json?.fallback, true);
+    db.exec(cleanup);
+  }
+  db.exec("UPDATE providerConnections SET priority = '5x' WHERE id = 'conn-a'");
+  check("stats fallback priority koneksi teks",
+    (await rawReq(statsJakarta.port, "/api/usage/stats", auth)).json?.fallback,
+    true);
+  db.exec("UPDATE providerConnections SET priority = 2 WHERE id = 'conn-a'");
+  // State aneh / fetch gagal = fallback utuh.
+  for (const [label, payload] of [
+    ["versi 2", { v: 2, pending: { byModel: {}, byAccount: {} }, errorProvider: "" }],
+    ["pending proto", { v: 1, pending: { byModel: { ["__proto__"]: 1 }, byAccount: {} }, errorProvider: "" }],
+    ["count negatif", { v: 1, pending: { byModel: { m: -1 }, byAccount: {} }, errorProvider: "" }],
+    ["errorProvider angka", { v: 1, pending: { byModel: {}, byAccount: {} }, errorProvider: 3 }],
+  ]) {
+    usageStatePayload = payload;
+    check(`stats fallback state ${label}`,
+      (await rawReq(statsJakarta.port, "/api/usage/stats", auth)).json?.fallback,
+      true);
+  }
+  usageStatePayload = { v: 1,
+    pending: { byModel: {}, byAccount: {} }, errorProvider: "" };
+  usageStateFail = true;
+  check("stats fallback fetch state gagal",
+    (await rawReq(statsJakarta.port, "/api/usage/history", auth)).json?.fallback,
+    true);
+  usageStateFail = false;
+  check("stats pulih Rust sesudah bentuk normal",
+    (await rawReq(statsJakarta.port, "/api/usage/stats?period=all", auth)).json,
+    refStats("all", "Asia/Jakarta"));
+  // Method/kapital/slash/subpath/header ganda fallback;
+  // path internal via sidecar 404 tanpa fallback.
+  for (const [label, p, method] of [
+    ["POST stats", "/api/usage/stats", "POST"],
+    ["POST history", "/api/usage/history", "POST"],
+    ["kapital", "/API/USAGE/STATS", "GET"],
+    ["slash", "/api/usage/stats/", "GET"],
+    ["subpath", "/api/usage/history/extra", "GET"],
+    ["ter-encode", "/api/usage/%73tats", "GET"],
+  ]) {
+    const r = method === "GET"
+      ? await rawReq(statsJakarta.port, p, auth)
+      : await rawReqBody(statsJakarta.port, p, auth, method, "");
+    check(`stats fallback ${label}`, r.json?.fallback, true);
+  }
+  const hitsHead23 = fallbackHits;
+  const head23 = await rawReq(statsJakarta.port, "/api/usage/stats", auth, "HEAD");
+  check("stats fallback HEAD (body kosong, hit fallback)",
+    [head23.status, fallbackHits], [200, hitsHead23 + 1]);
+  const internal23 = await rawReq(
+    statsJakarta.port, "/api/yur/internal/usage-state", auth);
+  check("usage-state via sidecar 404 tanpa fallback",
+    [internal23.status, fallbackHits], [404, hitsHead23 + 1]);
+  const net23 = await import("node:net");
+  const hitsDup23 = fallbackHits;
+  const dupPublic23 = await new Promise((resolve, reject) => {
+    const sock = net23.connect(statsJakarta.port, "127.0.0.1", () => {
+      sock.write(`GET /api/usage/stats HTTP/1.1\r\nHost: 127.0.0.1\r\n` +
+        `Cookie: ${auth.cookie}\r\nx-yur-public: 1\r\nx-yur-public: 1\r\n` +
+        `Connection: close\r\n\r\n`);
+    });
+    let buf = "";
+    const timer = setTimeout(() => { sock.destroy(); resolve(buf); }, 5000);
+    sock.on("data", (c) => buf += c);
+    sock.on("end", () => { clearTimeout(timer); resolve(buf); });
+    sock.on("error", (e) => { clearTimeout(timer); reject(e); });
+  });
+  check("stats fallback header x-yur-public ganda",
+    [dupPublic23.includes("200"), fallbackHits], [true, hitsDup23 + 1]);
+  setSettings({ requireLogin: false });
+  check("stats requireLogin=false lokal 200 + origin asing 401",
+    [(await rawReq(statsJakarta.port, "/api/usage/stats",
+       { host: `127.0.0.1:${statsJakarta.port}` })).status,
+     (await rawReq(statsJakarta.port, "/api/usage/stats",
+       { origin: "https://evil.example" })).status],
+    [200, 401]);
+  setSettings({ password: "$2a$hash" });
+  // Fallback persis kasus yang dirancang: 7 bentuk +
+  // priority + 4 state + fetch gagal + 6 method/varian +
+  // HEAD + header ganda.
+  check("stats fallback hanya kasus yang dirancang",
+    fallbackHits, hits23 + 21);
+} finally { statsJakarta.child.kill(); }
+// Zona rusak: all/history/24h tetap Rust, 7d/today
+// fallback, invalid tetap 400.
+const statsBadTz = await startSidecar({
+  YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+  TZ: "EST5EDT,M3.2.0/2,M11.1.0", YUR_INTERNAL_STATE_TOKEN: STATE_TOKEN,
+});
+try {
+  check("stats TZ rusak all/history/24h Rust + 7d/today fallback + invalid 400",
+    [(await rawReq(statsBadTz.port, "/api/usage/stats?period=all", auth)).json,
+     (await rawReq(statsBadTz.port, "/api/usage/history", auth)).json,
+     (await rawReq(statsBadTz.port, "/api/usage/stats?period=24h", auth)).json,
+     (await rawReq(statsBadTz.port, "/api/usage/stats?period=7d", auth)).json?.fallback,
+     (await rawReq(statsBadTz.port, "/api/usage/stats?period=today", auth)).json?.fallback,
+     (await rawReq(statsBadTz.port, "/api/usage/stats?period=xxx", auth)).status],
+    [refStats("all", "Asia/Jakarta"), refStats("all", "Asia/Jakarta"),
+     refStats("24h", "Asia/Jakarta"), true, true, 400]);
+} finally { statsBadTz.child.kill(); }
+const statsPub = await startSidecar({
+  YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+  YUR_PUBLIC_MODE: "1", TZ: "Asia/Jakarta",
+  YUR_INTERNAL_STATE_TOKEN: STATE_TOKEN,
+});
+try {
+  const pubHeaders23 = { "x-yur-public": "1", ...auth };
+  const stateHitsPub = usageStateHits.length;
+  check("stats mode publik 404 + invalid tetap 404 + tanpa fetch state",
+    [(await rawReq(statsPub.port, "/api/usage/stats", pubHeaders23)).status,
+     (await rawReq(statsPub.port, "/api/usage/stats?period=xxx", pubHeaders23)).status,
+     (await rawReq(statsPub.port, "/api/usage/history", pubHeaders23)).status,
+     usageStateHits.length],
+    [404, 404, 404, stateHitsPub]);
+} finally { statsPub.child.kill(); }
+const statsOff = await startSidecar({
+  DATA_DIR: dataDir, YUR_VERSION: "1.13.4", TZ: "Asia/Jakarta",
+  YUR_INTERNAL_STATE_TOKEN: STATE_TOKEN,
+});
+try {
+  check("stats flag mati fallback",
+    (await rawReq(statsOff.port, "/api/usage/stats", auth)).json?.fallback, true);
+} finally { statsOff.child.kill(); }
+const statsNoToken = await startSidecar({
+  YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+  TZ: "Asia/Jakarta",
+});
+try {
+  const stateHitsNoToken = usageStateHits.length;
+  check("stats tanpa token state fallback tanpa fetch",
+    [(await rawReq(statsNoToken.port, "/api/usage/stats", auth)).json?.fallback,
+     (await rawReq(statsNoToken.port, "/api/usage/history", auth)).json?.fallback,
+     usageStateHits.length],
+    [true, true, stateHitsNoToken]);
+} finally { statsNoToken.child.kill(); }
+const statsWrongToken = await startSidecar({
+  YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+  TZ: "Asia/Jakarta",
+  YUR_INTERNAL_STATE_TOKEN: "token-state-salah-0123456789abcdef0123",
+});
+try {
+  check("stats token state salah fallback (mock 403)",
+    (await rawReq(statsWrongToken.port, "/api/usage/stats", auth)).json?.fallback,
+    true);
+} finally { statsWrongToken.child.kill(); }
+const statsWrite = await startSidecar({
+  YUR_API_RUST: "1", YUR_API_RUST_WRITE: "1", DATA_DIR: dataDir,
+  YUR_VERSION: "1.13.4", TZ: "Asia/Jakarta",
+  YUR_INTERNAL_STATE_TOKEN: STATE_TOKEN,
+  YUR_INTERNAL_INVALIDATE_TOKEN: INVALIDATE_TOKEN,
+});
+try {
+  const notifyW23 = notifyTotals();
+  check("stats flag tulis nyala tetap Rust read-only nol notify",
+    [(await rawReq(statsWrite.port, "/api/usage/stats?period=7d", auth)).json,
+     notifyTotals()],
+    [refStats("7d", "Asia/Jakarta"), notifyW23]);
+} finally { statsWrite.child.kill(); }
+// Tabel hilang terpisah.
+const statsTail = await startSidecar({
+  YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+  TZ: "Asia/Jakarta", YUR_INTERNAL_STATE_TOKEN: STATE_TOKEN,
+});
+try {
+  db.exec("DROP TABLE usageDaily");
+  check("stats daily hilang 7d fallback + today tetap Rust + invalid 400",
+    [(await rawReq(statsTail.port, "/api/usage/stats?period=7d", auth))
+       .json?.fallback,
+     (await rawReq(statsTail.port, "/api/usage/stats?period=today", auth)).json,
+     (await rawReq(statsTail.port, "/api/usage/stats?period=xxx", auth)).status],
+    [true, refStats("today", "Asia/Jakarta"), 400]);
+  db.exec("DROP TABLE usageHistory");
+  check("stats history hilang fallback + invalid tetap 400",
+    [(await rawReq(statsTail.port, "/api/usage/stats?period=today", auth))
+       .json?.fallback,
+     (await rawReq(statsTail.port, "/api/usage/history", auth)).json?.fallback,
+     (await rawReq(statsTail.port, "/api/usage/stats?period=xxx", auth)).status],
+    [true, true, 400]);
+} finally { statsTail.child.kill(); }
 
 mock.close();
 db.close();

@@ -46,6 +46,19 @@ const statsEmitTimers = global._statsEmitTimers;
 
 export const statsEmitter = global._statsEmitter;
 
+// Snapshot state in-memory untuk kanal Rust read-only
+// (docs/rust-usage-stats-history-spec.md): deep copy
+// pendingRequests + errorProvider ter-window persis
+// getUsageStats, tanpa referensi hidup yang bisa diubah
+// pemanggil. Tanpa secret: hanya nama model/provider,
+// id koneksi, dan hitungan pending.
+export function getUsageStateSnapshot(now = Date.now()) {
+  return {
+    pending: JSON.parse(JSON.stringify(pendingRequests)),
+    errorProvider: (now - lastErrorProvider.ts < 10000) ? lastErrorProvider.provider : "",
+  };
+}
+
 function scheduleStatsEvent(event, delayMs = 150) {
   const key = event === "update" ? "update" : "pending";
   if (statsEmitTimers[key]) return;

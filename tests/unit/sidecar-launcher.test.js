@@ -112,6 +112,38 @@ describe("sidecar launcher flag", () => {
       else process.env.YUR_INTERNAL_INVALIDATE_TOKEN = saved;
     }
   });
+  it("token state hanya flag API nyala (bukan flag tulis), operator dihormati", () => {
+    const saved = process.env.YUR_INTERNAL_STATE_TOKEN;
+    try {
+      delete process.env.YUR_INTERNAL_STATE_TOKEN;
+      const base = { YUR_SIDECAR: "1", YUR_SIDECAR_BIN: "/bin/yur-sidecar" };
+      // Flag API mati: tidak dibangkitkan, env Node tidak disentuh.
+      let spawnFn = vi.fn(() => fakeChild());
+      startSidecar({ ...base }, spawnFn);
+      expect(spawnFn.mock.calls[0][2].env.YUR_INTERNAL_STATE_TOKEN).toBeUndefined();
+      expect(process.env.YUR_INTERNAL_STATE_TOKEN).toBeUndefined();
+      __resetStartedForTest();
+      // Flag API nyala tanpa flag tulis: dibangkitkan, sama
+      // di env Node + anak; token invalidasi tetap absen.
+      delete process.env.YUR_INTERNAL_INVALIDATE_TOKEN;
+      spawnFn = vi.fn(() => fakeChild());
+      startSidecar({ ...base, YUR_API_RUST: "1" }, spawnFn);
+      const generated = spawnFn.mock.calls[0][2].env.YUR_INTERNAL_STATE_TOKEN;
+      expect(generated).toMatch(/^[0-9a-f]{64}$/);
+      expect(process.env.YUR_INTERNAL_STATE_TOKEN).toBe(generated);
+      expect(spawnFn.mock.calls[0][2].env.YUR_INTERNAL_INVALIDATE_TOKEN).toBeUndefined();
+      __resetStartedForTest();
+      // Token operator sah dihormati apa adanya.
+      spawnFn = vi.fn(() => fakeChild());
+      const operator = "s".repeat(40);
+      startSidecar({ ...base, YUR_API_RUST: "1", YUR_INTERNAL_STATE_TOKEN: operator }, spawnFn);
+      expect(spawnFn.mock.calls[0][2].env.YUR_INTERNAL_STATE_TOKEN).toBe(operator);
+      expect(process.env.YUR_INTERNAL_STATE_TOKEN).toBe(operator);
+    } finally {
+      if (saved === undefined) delete process.env.YUR_INTERNAL_STATE_TOKEN;
+      else process.env.YUR_INTERNAL_STATE_TOKEN = saved;
+    }
+  });
   it("resolve hormati env", () => {
     expect(resolveSidecarBin({ YUR_SIDECAR_BIN: "/x" })).toBe("/x");
   });

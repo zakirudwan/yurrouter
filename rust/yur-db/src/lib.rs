@@ -242,6 +242,39 @@ pub struct ChartDailyRow {
     pub data: SqlScalar,
 }
 
+/// Baris koneksi untuk usage stats/history (batch API
+/// #23): id/name/email/priority saja. Kolom `data`
+/// (envelope secret) tidak di-SELECT; di rowToConn JS
+/// kolom name/email menimpa hasil dekripsi.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StatsConnectionRow {
+    pub id: SqlScalar,
+    pub name: SqlScalar,
+    pub email: SqlScalar,
+    pub priority: SqlScalar,
+}
+
+/// Satu baris usageHistory untuk usage stats/history
+/// (batch API #23, getUsageStats). Kolom apiKey adalah
+/// hash slice-16 yang memang dibaca JS untuk bucket/mask
+/// (tidak pernah keluar mentah); kolom meta tidak
+/// di-SELECT. Field yang tidak dibaca query tertentu
+/// diisi Null oleh pemanggil query-nya.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StatsHistoryRow {
+    pub timestamp: SqlScalar,
+    pub provider: SqlScalar,
+    pub model: SqlScalar,
+    pub connection_id: SqlScalar,
+    pub api_key: SqlScalar,
+    pub endpoint: SqlScalar,
+    pub prompt_tokens: SqlScalar,
+    pub completion_tokens: SqlScalar,
+    pub cost: SqlScalar,
+    pub status: SqlScalar,
+    pub tokens: SqlScalar,
+}
+
 /// Hasil lookup by id read-only (batch API #14): baris
 /// tunggal terpilih, tidak ada, atau bentuk tak
 /// tercerminkan (duplikat id / BLOB / integer raksasa /
@@ -1069,6 +1102,184 @@ impl YurDb {
             }
         }
         Ok(Some(out))
+    }
+
+    /// Baris koneksi untuk usage stats/history (batch
+    /// API #23): SELECT tanpa ORDER BY persis
+    /// getProviderConnections JS (sort priority di
+    /// pemanggil). None bila > 20.000 baris -> fallback.
+    pub fn stats_connection_rows(&self) -> Result<Option<Vec<StatsConnectionRow>>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, name, email, priority FROM providerConnections")?;
+        let rows = stmt.query_map([], |row| {
+            let get = |i: usize| -> rusqlite::Result<SqlScalar> {
+                Ok(SqlScalar::from_sql(
+                    row.get::<_, rusqlite::types::Value>(i)?,
+                ))
+            };
+            Ok(StatsConnectionRow {
+                id: get(0)?,
+                name: get(1)?,
+                email: get(2)?,
+                priority: get(3)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+            if out.len() > 20_000 {
+                return Ok(None);
+            }
+        }
+        Ok(Some(out))
+    }
+
+    /// Baris node untuk usage stats/history (batch API
+    /// #23): id/name saja (rowToNode JS: kolom name
+    /// menimpa data). None bila > 20.000 baris.
+    pub fn stats_node_rows(&self) -> Result<Option<Vec<NameRow>>> {
+        let mut stmt = self.conn.prepare("SELECT id, name FROM providerNodes")?;
+        let rows = stmt.query_map([], |row| {
+            let get = |i: usize| -> rusqlite::Result<SqlScalar> {
+                Ok(SqlScalar::from_sql(
+                    row.get::<_, rusqlite::types::Value>(i)?,
+                ))
+            };
+            Ok(NameRow {
+                id: get(0)?,
+                name: get(1)?,
+                email: None,
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+            if out.len() > 20_000 {
+                return Ok(None);
+            }
+        }
+        Ok(Some(out))
+    }
+
+    /// Query usageHistory stats/history bersama: SQL +
+    /// kolom persis getUsageStats JS per keperluan,
+    /// cap baris (None = fallback Node yang menanggung).
+    fn stats_history_rows(
+        &self,
+        sql: &str,
+        params: &[&str],
+        cap: usize,
+        cols: &[&str],
+    ) -> Result<Option<Vec<StatsHistoryRow>>> {
+        let mut stmt = self.conn.prepare(sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(params.iter()), |row| {
+            let mut vals: Vec<SqlScalar> = Vec::with_capacity(cols.len());
+            for i in 0..cols.len() {
+                vals.push(SqlScalar::from_sql(
+                    row.get::<_, rusqlite::types::Value>(i)?,
+                ));
+            }
+            let take = |vals: &mut Vec<SqlScalar>, name: &str| -> SqlScalar {
+                match cols.iter().position(|c| *c == name) {
+                    Some(i) => std::mem::replace(&mut vals[i], SqlScalar::Null),
+                    None => SqlScalar::Null,
+                }
+            };
+            Ok(StatsHistoryRow {
+                timestamp: take(&mut vals, "timestamp"),
+                provider: take(&mut vals, "provider"),
+                model: take(&mut vals, "model"),
+                connection_id: take(&mut vals, "connectionId"),
+                api_key: take(&mut vals, "apiKey"),
+                endpoint: take(&mut vals, "endpoint"),
+                prompt_tokens: take(&mut vals, "promptTokens"),
+                completion_tokens: take(&mut vals, "completionTokens"),
+                cost: take(&mut vals, "cost"),
+                status: take(&mut vals, "status"),
+                tokens: take(&mut vals, "tokens"),
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+            if out.len() > cap {
+                return Ok(None);
+            }
+        }
+        Ok(Some(out))
+    }
+
+    /// 100 baris terbaru untuk recentRequests stats.
+    pub fn usage_stats_recent_rows(&self) -> Result<Option<Vec<StatsHistoryRow>>> {
+        self.stats_history_rows(
+            "SELECT timestamp, provider, model, tokens, status \
+             FROM usageHistory ORDER BY id DESC LIMIT 100",
+            &[],
+            100,
+            &["timestamp", "provider", "model", "tokens", "status"],
+        )
+    }
+
+    /// Baris jendela last10Minutes stats (kedua batas
+    /// string ISO persis JS).
+    pub fn usage_stats_last10_rows(
+        &self,
+        since_iso: &str,
+        until_iso: &str,
+    ) -> Result<Option<Vec<StatsHistoryRow>>> {
+        self.stats_history_rows(
+            "SELECT timestamp, promptTokens, completionTokens, cost \
+             FROM usageHistory WHERE timestamp >= ?1 AND timestamp <= ?2",
+            &[since_iso, until_iso],
+            1_000_000,
+            &["timestamp", "promptTokens", "completionTokens", "cost"],
+        )
+    }
+
+    /// Baris overlay lastUsed cabang harian stats.
+    pub fn usage_stats_overlay_rows(
+        &self,
+        since_iso: &str,
+    ) -> Result<Option<Vec<StatsHistoryRow>>> {
+        self.stats_history_rows(
+            "SELECT timestamp, provider, model, connectionId, apiKey, endpoint \
+             FROM usageHistory WHERE timestamp >= ?1",
+            &[since_iso],
+            1_000_000,
+            &[
+                "timestamp",
+                "provider",
+                "model",
+                "connectionId",
+                "apiKey",
+                "endpoint",
+            ],
+        )
+    }
+
+    /// Baris cabang live today/24h stats (tanpa batas
+    /// atas persis JS).
+    pub fn usage_stats_live_rows(&self, since_iso: &str) -> Result<Option<Vec<StatsHistoryRow>>> {
+        self.stats_history_rows(
+            "SELECT timestamp, provider, model, connectionId, apiKey, endpoint, \
+             promptTokens, completionTokens, cost, tokens \
+             FROM usageHistory WHERE timestamp >= ?1",
+            &[since_iso],
+            1_000_000,
+            &[
+                "timestamp",
+                "provider",
+                "model",
+                "connectionId",
+                "apiKey",
+                "endpoint",
+                "promptTokens",
+                "completionTokens",
+                "cost",
+                "tokens",
+            ],
+        )
     }
 
     /// Baris providerConnections untuk GET

@@ -17,7 +17,7 @@ use crate::catalog;
 /// Properti warisan Object.prototype: lookup objek JS atas
 /// kunci ini tanpa own property menghasilkan fungsi/objek
 /// warisan, bukan undefined — tidak dicerminkan.
-const INHERITED_KEYS: &[&str] = &[
+pub(crate) const INHERITED_KEYS: &[&str] = &[
     "__proto__",
     "constructor",
     "toString",
@@ -34,7 +34,7 @@ const INHERITED_KEYS: &[&str] = &[
 
 /// String(number) ECMAScript: desimal terpendek, notasi tetap
 /// 1e-6 <= |x| < 1e21, eksponensial di luar itu, -0 -> "0".
-fn js_number(f: f64) -> String {
+pub(crate) fn js_number(f: f64) -> String {
     if f == 0.0 {
         return "0".into();
     }
@@ -502,7 +502,7 @@ fn provider_upper(v: &SqlScalar) -> Option<String> {
 }
 
 /// Kedalaman nesting JSON di luar string (batas serde).
-fn json_depth(s: &str) -> usize {
+pub(crate) fn json_depth(s: &str) -> usize {
     let mut depth = 0usize;
     let mut max = 0usize;
     let mut in_str = false;
@@ -559,7 +559,7 @@ fn parse_tokens(v: &SqlScalar) -> Option<Option<Map<String, Value>>> {
 /// Escape \\uD800-\\uDFFF tak berpasangan di teks JSON:
 /// JSON.parse JS menerimanya sebagai lone surrogate, serde
 /// menolak (akan terbaca "rusak" -> {} menyimpang) -> fallback.
-fn has_lone_surrogate_escape(s: &str) -> bool {
+pub(crate) fn has_lone_surrogate_escape(s: &str) -> bool {
     let b = s.as_bytes();
     let mut i = 0;
     while i + 6 <= b.len() {
@@ -756,7 +756,7 @@ fn local_civil(epoch_ms: i64, zone: &LocalZone) -> Option<(i64, i64, i64, i64)> 
 /// tengah malam hilang/berulang (transisi DST tepat
 /// tengah malam) atau offset tak tercerminkan — JS
 /// setHours/new Date lokal tidak ditebak di sana.
-fn local_midnight_ms(y: i64, m: i64, d: i64, zone: &LocalZone) -> Option<i64> {
+pub(crate) fn local_midnight_ms(y: i64, m: i64, d: i64, zone: &LocalZone) -> Option<i64> {
     let utc_midnight = days_from_civil(y, m, d).checked_mul(86_400_000)?;
     let mut found: Vec<i64> = Vec::new();
     for probe in [-86_400i64, 0, 86_400] {
@@ -774,18 +774,18 @@ fn local_midnight_ms(y: i64, m: i64, d: i64, zone: &LocalZone) -> Option<i64> {
 
 /// Tanggal sipil lokal hari ini; tahun di luar 2000..2037
 /// = fallback (subset timestamp batch #8).
-fn today_civil(now_ms: i64, zone: &LocalZone) -> Option<(i64, i64, i64)> {
+pub(crate) fn today_civil(now_ms: i64, zone: &LocalZone) -> Option<(i64, i64, i64)> {
     let (y, m, d, _) = local_civil(now_ms, zone)?;
     (2000..=2037).contains(&y).then_some((y, m, d))
 }
 
-fn date_key_of_days(days: i64) -> String {
+pub(crate) fn date_key_of_days(days: i64) -> String {
     let (y, m, d) = civil_from_days(days);
     format!("{y:04}-{m:02}-{d:02}")
 }
 
 /// toISOString JS untuk epoch ms subset chart.
-fn iso_z_ms(epoch_ms: i64) -> String {
+pub(crate) fn iso_z_ms(epoch_ms: i64) -> String {
     let (y, m, d) = civil_from_days(epoch_ms.div_euclid(86_400_000));
     let tod = epoch_ms.rem_euclid(86_400_000);
     format!(
@@ -831,7 +831,7 @@ pub fn chart_daily_cutoff(period: &str, zone: &LocalZone, now_ms: i64) -> Option
 /// NULL/""/-0; integer aman + REAL finite apa adanya;
 /// teks lain/BLOB/Inf/integer raksasa (koersi string /
 /// beda driver node:sqlite vs better-sqlite3) = fallback.
-fn chart_num(v: &SqlScalar) -> Option<f64> {
+pub(crate) fn chart_num(v: &SqlScalar) -> Option<f64> {
     match v {
         SqlScalar::Null => Some(0.0),
         SqlScalar::Text(s) if s.is_empty() => Some(0.0),
@@ -914,7 +914,7 @@ pub fn chart_history_response(
 
 /// Literal angka overflow di luar string JSON (`1e999` =
 /// Infinity di JSON.parse, ditolak serde) = fallback.
-fn has_overflow_number(s: &str) -> bool {
+pub(crate) fn has_overflow_number(s: &str) -> bool {
     let b = s.as_bytes();
     let mut i = 0;
     let mut in_str = false;
@@ -960,7 +960,7 @@ fn has_overflow_number(s: &str) -> bool {
 }
 
 /// Field numerik objek harian: `x || 0` JS subset.
-fn daily_field_num(map: &Map<String, Value>, field: &str) -> Option<f64> {
+pub(crate) fn daily_field_num(map: &Map<String, Value>, field: &str) -> Option<f64> {
     match map.get(field) {
         None | Some(Value::Null) | Some(Value::Bool(false)) => Some(0.0),
         Some(Value::String(s)) if s.is_empty() => Some(0.0),
@@ -999,7 +999,7 @@ fn daily_values(data: &SqlScalar) -> Option<(f64, f64, f64)> {
 }
 
 /// dateKey kanonis YYYY-MM-DD kalender valid -> hari sipil.
-fn canonical_date_key_days(s: &str) -> Option<i64> {
+pub(crate) fn canonical_date_key_days(s: &str) -> Option<i64> {
     let b = s.as_bytes();
     if s.len() != 10 || b[4] != b'-' || b[7] != b'-' || !s.is_ascii() {
         return None;

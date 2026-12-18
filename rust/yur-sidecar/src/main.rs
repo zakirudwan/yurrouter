@@ -28,6 +28,7 @@ mod request_details;
 mod settings_mut;
 mod templates_mut;
 mod usage;
+mod usage_stats;
 
 use axum::{
     body::Body,
@@ -68,6 +69,12 @@ struct AppState {
     /// YUR_INTERNAL_INVALIDATE_TOKEN >=32 dari launcher. Absen =
     /// mutasi fallback Node sebelum tulis.
     invalidate_token: Option<String>,
+    /// Token kanal state Rust<-Node read-only (usage
+    /// stats/history batch #23): hanya
+    /// YUR_INTERNAL_STATE_TOKEN >=32 dari launcher,
+    /// terpisah dari token invalidasi. Absen = stats/
+    /// history fallback Node sebelum fetch apa pun.
+    state_token: Option<String>,
     /// YUR_PUBLIC_MODE=1 (guard batch #2: jalur publik -> 404).
     public_mode: bool,
     /// Default headroomUrl settings (env HEADROOM_URL launcher).
@@ -131,6 +138,9 @@ async fn main() {
         api_rust: std::env::var("YUR_API_RUST").as_deref() == Ok("1"),
         api_rust_write: std::env::var("YUR_API_RUST_WRITE").as_deref() == Ok("1"),
         invalidate_token: std::env::var("YUR_INTERNAL_INVALIDATE_TOKEN")
+            .ok()
+            .filter(|t| t.len() >= 32),
+        state_token: std::env::var("YUR_INTERNAL_STATE_TOKEN")
             .ok()
             .filter(|t| t.len() >= 32),
         public_mode: std::env::var("YUR_PUBLIC_MODE").as_deref() == Ok("1"),
@@ -210,6 +220,12 @@ async fn main() {
         // aman (baca DB + redaksi payload persis route
         // JS); export tetap Node.
         .route("/api/usage/request-details", any(api_route))
+        // Batch API #23: usage stats/history read-only
+        // aman via kanal state Node (pending/
+        // errorProvider); stream/export/[connectionId]
+        // tetap Node tidak didaftarkan.
+        .route("/api/usage/stats", any(api_route))
+        .route("/api/usage/history", any(api_route))
         // Batch API #9: models custom/availability
         // read-only aman (GET saja; mutasi tetap Node).
         .route("/api/models/custom", any(api_route))
@@ -324,6 +340,8 @@ const API_BATCH_PATHS: &[&str] = &[
     "/api/usage/providers",
     "/api/usage/chart",
     "/api/usage/request-details",
+    "/api/usage/stats",
+    "/api/usage/history",
     "/api/models/custom",
     "/api/models/availability",
     "/api/models/test",
@@ -367,6 +385,9 @@ fn is_api_batch_path(decoded: &str) -> bool {
         || lower.starts_with("/api/models/test/")
         // Subpath usage/request-details: sama.
         || lower.starts_with("/api/usage/request-details/")
+        // Subpath usage/stats + usage/history: sama.
+        || lower.starts_with("/api/usage/stats/")
+        || lower.starts_with("/api/usage/history/")
 }
 
 /// /api/keys/<satu segmen> (PUT/DELETE batch #11 +
@@ -792,6 +813,8 @@ const API_BATCH2_PATHS: &[&str] = &[
     "/api/usage/providers",
     "/api/usage/chart",
     "/api/usage/request-details",
+    "/api/usage/stats",
+    "/api/usage/history",
     "/api/models/custom",
     "/api/models/availability",
     "/api/models/test",
@@ -3860,6 +3883,192 @@ async fn template_name_route(
     }
 }
 
+/// Batch API #23: GET /api/usage/stats + /api/usage/history
+/// read-only aman via kanal state Node
+/// (docs/rust-usage-stats-history-spec.md). Flag
+/// YUR_API_RUST saja (bukan flag tulis), tanpa
+/// notify/audit/tulis. Urutan: header ganda fallback ->
+/// mode publik -> auth -> validasi period 400 (stats;
+/// history query diabaikan) -> fetch state internal
+/// (token state + upstream loopback saja) -> agregasi DB
+/// read-only. Gagal/bentuk aneh di titik mana pun sebelum
+/// jawab = fallback proxy request utuh ke Node.
+async fn usage_stats_route(
+    state: AppState,
+    peer: SocketAddr,
+    req: Request,
+    is_history: bool,
+) -> Response {
+    if !state.api_rust || state.state_token.is_none() || !upstream_is_loopback_http(&state.upstream)
+    {
+        return proxy(State(state), ConnectInfo(peer), req).await;
+    }
+    let headers = req.headers().clone();
+    let headers_ok = headers.values().all(|v| v.to_str().is_ok())
+        && ["cookie", "x-9r-cli-token", "x-yur-public", "host", "origin"]
+            .iter()
+            .all(|name| headers.get_all(*name).iter().count() <= 1);
+    if !headers_ok {
+        return proxy(State(state), ConnectInfo(peer), req).await;
+    }
+    if state.public_mode && headers.get("x-yur-public").and_then(|v| v.to_str().ok()) == Some("1") {
+        return batch2_deny(StatusCode::NOT_FOUND, "Not found");
+    }
+    let local = is_local_request(peer, &headers);
+    let cookie = headers
+        .get("cookie")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+    let cli_token = headers
+        .get("x-9r-cli-token")
+        .and_then(|v| v.to_str().ok())
+        .filter(|v| !v.is_empty())
+        .map(str::to_string);
+    let query = req.uri().query().map(str::to_string);
+    let db_path = state.db_path.clone();
+    let data_dir = state.data_dir.clone();
+    let headroom_url = state.headroom_url.clone();
+    enum Guarded {
+        Period(String),
+        Deny(StatusCode, &'static str),
+        Fallback,
+    }
+    let guarded = tokio::task::spawn_blocking(move || -> Guarded {
+        let Ok(db) = yur_db::YurDb::open_readonly(&db_path) else {
+            return Guarded::Fallback;
+        };
+        let Ok(raw) = db.settings_raw() else {
+            return Guarded::Fallback;
+        };
+        if !raw.is_object() {
+            return Guarded::Fallback;
+        }
+        let merged = api::merge_settings(&raw, &headroom_url);
+        match guard_allows(
+            &db,
+            &merged,
+            cli_token.as_deref(),
+            cookie.as_deref(),
+            local,
+            data_dir.as_deref(),
+        ) {
+            Guard::Allow => {}
+            Guard::Deny => return Guarded::Deny(StatusCode::UNAUTHORIZED, "Unauthorized"),
+            Guard::Fallback => return Guarded::Fallback,
+        }
+        if is_history {
+            return Guarded::Period("all".to_string());
+        }
+        let period = query_param(query.as_deref(), "period")
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| "7d".to_string());
+        if !matches!(
+            period.as_str(),
+            "today" | "24h" | "7d" | "30d" | "60d" | "all"
+        ) {
+            return Guarded::Deny(StatusCode::BAD_REQUEST, "Invalid period");
+        }
+        Guarded::Period(period)
+    })
+    .await
+    .unwrap_or(Guarded::Fallback);
+    let period = match guarded {
+        Guarded::Period(p) => p,
+        Guarded::Deny(status, msg) => return batch2_deny(status, msg),
+        Guarded::Fallback => return proxy(State(state), ConnectInfo(peer), req).await,
+    };
+    // Fetch state in-memory Node: token state hanya ke
+    // upstream loopback (dicek di atas), timeout 5 detik,
+    // cap body 1 MiB, tanpa redirect (policy client).
+    let Some(state_token) = state.state_token.clone() else {
+        return proxy(State(state), ConnectInfo(peer), req).await;
+    };
+    let state_url = format!(
+        "{}/api/yur/internal/usage-state",
+        state.upstream.trim_end_matches('/')
+    );
+    let fetched = async {
+        let resp = state
+            .client
+            .get(&state_url)
+            .header("x-yur-internal-token", &state_token)
+            .timeout(Duration::from_secs(5))
+            .send()
+            .await
+            .ok()?;
+        if !resp.status().is_success() {
+            return None;
+        }
+        let mut body: Vec<u8> = Vec::new();
+        let mut stream = resp.bytes_stream();
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.ok()?;
+            if body.len() + chunk.len() > 1024 * 1024 {
+                return None;
+            }
+            body.extend_from_slice(&chunk);
+        }
+        serde_json::from_slice::<serde_json::Value>(&body).ok()
+    }
+    .await;
+    let Some(node_state) = fetched else {
+        return proxy(State(state), ConnectInfo(peer), req).await;
+    };
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    let Some(plan) = usage_stats::stats_plan(&period, usage::local_zone(), now_ms) else {
+        return proxy(State(state), ConnectInfo(peer), req).await;
+    };
+    let db_path = state.db_path.clone();
+    let period_for_task = period.clone();
+    let outcome = tokio::task::spawn_blocking(move || -> Option<serde_json::Value> {
+        let db = yur_db::YurDb::open_readonly(&db_path).ok()?;
+        let connections = db.stats_connection_rows().ok()??;
+        let nodes = db.stats_node_rows().ok()??;
+        let recent = db.usage_stats_recent_rows().ok()??;
+        let last10 = db
+            .usage_stats_last10_rows(&plan.last10_since, &plan.last10_until)
+            .ok()??;
+        let daily = match &plan.daily_cutoff {
+            Some(cutoff) => Some(db.usage_daily_rows(cutoff.as_deref()).ok()??),
+            None => None,
+        };
+        let overlay = match &plan.overlay_since {
+            Some(since) => Some(db.usage_stats_overlay_rows(since).ok()??),
+            None => None,
+        };
+        let live = match &plan.live_since {
+            Some(since) => Some(db.usage_stats_live_rows(since).ok()??),
+            None => None,
+        };
+        usage_stats::stats_response(&usage_stats::StatsInput {
+            period: &period_for_task,
+            now_ms,
+            state: &node_state,
+            connections: &connections,
+            nodes: &nodes,
+            recent: &recent,
+            last10: &last10,
+            daily: daily.as_deref(),
+            overlay: overlay.as_deref(),
+            live: live.as_deref(),
+        })
+    })
+    .await
+    .ok()
+    .flatten();
+    match outcome {
+        Some(v) => {
+            let mut r = json_response(&v);
+            r.headers_mut().insert("vary", "Origin".parse().unwrap());
+            r
+        }
+        None => proxy(State(state), ConnectInfo(peer), req).await,
+    }
+}
+
 /// Path tak dikenal: varian batch -> proxy Node; selain itu 404.
 async fn fallback_route(
     State(state): State<AppState>,
@@ -3883,6 +4092,14 @@ async fn api_route(
 ) -> Response {
     let path = req.uri().path().to_string();
     let method = req.method().clone();
+    if path == "/api/usage/stats" || path == "/api/usage/history" {
+        // Batch #23: GET saja yang di-port; method lain
+        // tetap Node.
+        if method == axum::http::Method::GET {
+            return usage_stats_route(state, peer, req, path == "/api/usage/history").await;
+        }
+        return proxy(State(state), ConnectInfo(peer), req).await;
+    }
     if path == "/api/combos" && method == axum::http::Method::POST {
         return combos_mutation(state, peer, req, MutKind::Create).await;
     }
@@ -4111,6 +4328,17 @@ mod tests {
         assert!(is_proxy_path("/api/usage/request-details/extra"));
         assert!(!is_proxy_path(r"/api/usage/request-details/..\settings"));
         assert!(!is_proxy_path("/api/usage/export"));
+        // Batch #23: usage/stats + usage/history persis +
+        // subpath fallback Node; stream + internal state
+        // BUKAN path batch (klien tidak bisa mencapainya).
+        assert!(is_proxy_path("/api/usage/stats"));
+        assert!(is_proxy_path("/API/USAGE/STATS"));
+        assert!(is_proxy_path("/api/usage/stats/"));
+        assert!(is_proxy_path("/api/usage/history"));
+        assert!(is_proxy_path("/api/usage/history/extra"));
+        assert!(!is_proxy_path(r"/api/usage/stats\..\settings"));
+        assert!(!is_proxy_path("/api/usage/stream"));
+        assert!(!is_proxy_path("/api/yur/internal/usage-state"));
         // Batch #13: /api/provider-nodes/:id + proxy-pools/:id sama.
         assert!(is_proxy_path("/api/provider-nodes/abc"));
         assert!(is_proxy_path("/API/PROVIDER-NODES/abc"));

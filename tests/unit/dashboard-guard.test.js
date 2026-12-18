@@ -519,4 +519,23 @@ describe("dashboard guard kanal invalidasi combos", () => {
     expect((await proxy(internalReq(
       { "x-yur-internal-token": TOKEN, "sec-fetch-site": "cross-site" }, "POST", CP))).status).toBe(403);
   });
+  it("usage-state: GET token state lewat, token invalidasi/method lain 401, publik 404", async () => {
+    const UP = "/api/yur/internal/usage-state";
+    const STATE = "s".repeat(64);
+    process.env.YUR_INTERNAL_STATE_TOKEN = STATE;
+    try {
+      const ok = await proxy(internalReq({ "x-yur-internal-token": STATE }, "GET", UP));
+      expect(ok).toBe(mocks.nextResponse);
+      // Token invalidasi tidak bisa membaca state.
+      expect((await proxy(internalReq({ "x-yur-internal-token": TOKEN }, "GET", UP))).status).toBe(401);
+      expect((await proxy(internalReq({}, "GET", UP))).status).toBe(401);
+      expect((await proxy(internalReq({ "x-yur-internal-token": STATE }, "POST", UP))).status).toBe(401);
+      process.env.YUR_PUBLIC_MODE = "1";
+      expect((await proxy(internalReq(
+        { "x-yur-internal-token": STATE, "x-yur-public": "1" }, "GET", UP))).status).toBe(404);
+      delete process.env.YUR_PUBLIC_MODE;
+    } finally {
+      delete process.env.YUR_INTERNAL_STATE_TOKEN;
+    }
+  });
 });
