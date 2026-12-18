@@ -856,3 +856,162 @@ describe("round-5: refund json-guard pool dibatasi total", () => {
     expect(r.messages.at(-1).content).not.toContain("Author:");
   }, 30_000);
 });
+
+describe("round-6: segmen unik >512 diagnostik kubectl/composer/df (head+tail)", () => {
+  const filler = lines(30, (i) => `filler baris biasa ${i}`);
+  // Segmen unik (bukan run karakter sama yang diruntuhkan
+  // matchView): prefix pola di kepala baris, suffix sesudah segmen
+  // >512 — view/chunk/ekor saja tidak melihat keduanya sekaligus.
+  const uniq = (n) => {
+    let s = "";
+    for (let i = 0; s.length < n; i++) s += `tok${i}x`;
+    return s.slice(0, n);
+  };
+  it("composer Class/requires, kubectl deployment, df device segmen unik 520/600/900 dipertahankan, filler dibuang", () => {
+    for (const n of [520, 600, 900]) {
+      const seg = uniq(n);
+      expect(seg).not.toMatch(/^(.)\1+$/);
+      const r1 = compressToolOutput(
+        `Package operations: 3 installs\n${filler}\nClass ${seg} not found`,
+        { ...ON, command: "composer install" },
+      );
+      expect(r1.text, `composer class ${n}`).toContain(`Class ${seg} not found`);
+      expect(r1.text, `composer class ${n}`).not.toContain("filler baris biasa 0");
+      const r2 = compressToolOutput(
+        `Your requirements could not be resolved\n${filler}\n  - root composer.json requires vendor/pkg ${seg} but it does not match`,
+        { ...ON, command: "composer install" },
+      );
+      expect(r2.text, `composer requires ${n}`).toContain(`requires vendor/pkg ${seg} but`);
+      expect(r2.text, `composer requires ${n}`).not.toContain("filler baris biasa 0");
+      const r3 = compressToolOutput(
+        `deployment.apps/web created\n${filler}\ndeployment.apps/${seg} created`,
+        { ...ON, command: "kubectl apply -f x.yaml" },
+      );
+      expect(r3.filterId).toBe("kubectl");
+      expect(r3.text, `kubectl ${n}`).toContain(`deployment.apps/${seg} created`);
+      expect(r3.text, `kubectl ${n}`).not.toContain("filler baris biasa 0");
+      const r4 = compressToolOutput(
+        `Filesystem     1K-blocks    Used Available Use% Mounted on\n/dev/${seg}  1000000 500000 500000 50% /\ntmpfs 100 0 100 0% /run\n${filler}`,
+        { ...ON, command: "df -h" },
+      );
+      expect(r4.text, `df ${n}`).toContain(`/dev/${seg}`);
+      expect(r4.text, `df ${n}`).not.toContain("tmpfs");
+      expect(r4.text, `df ${n}`).not.toContain("filler baris biasa 0");
+    }
+  });
+});
+
+describe("round-6: SEVERITY blocker warning/denied/killed/segfault/timed out/abort", () => {
+  const filler = lines(30, (i) => `filler baris biasa ${i}`);
+  const tails = [
+    "warning: hati-hati unik",
+    "Permission denied unik",
+    "process killed unik",
+    "segfault at 0x0 unik",
+    "request timed out unik",
+    "abort: dibatalkan unik",
+  ];
+  it("vite/git/prettier/ruff: baris severity baru sesudah penanda sukses tidak jadi pesan ringkas", () => {
+    const cases = [
+      ["vite build", "vite v6.0.0\n✓ built in 1.2s", "vite: build ok"],
+      ["git switch main", "Switched to branch 'main'", "git: switched branch"],
+      ["prettier --check .", "All matched files use Prettier code style!", "prettier: ok"],
+      ["ruff check .", "All checks passed!", "ruff: ok"],
+    ];
+    for (const [command, head, success] of cases) {
+      for (const tail of tails) {
+        const r = compressToolOutput(`${head}\n${filler}\n${tail}`, { ...ON, command });
+        expect(r.text, `${command} ${tail}`).not.toBe(success);
+        expect(r.text, `${command} ${tail}`).toContain(tail);
+      }
+    }
+  });
+  it("sukses bersih tetap pesan ringkas", () => {
+    expect(compressToolOutput(
+      `vite v6.0.0\n✓ built in 1.2s\n${filler}`, { ...ON, command: "vite build" },
+    ).text).toBe("vite: build ok");
+  });
+});
+
+describe("round-6: FIFO hybrid dedup per pesan", () => {
+  const gitLogOut = lines(20, (i) => `commit abcdef12345${i}\nAuthor: Dev <d@e.c>\nDate: today\n\n    subject ${i}`);
+  const dfOut = `Filesystem     1K-blocks    Used Available Use% Mounted on\n/dev/sda1 1000000 500000 500000 50% /\ntmpfs 100 0 100 0% /run\n${lines(30, (i) => `filler baris biasa ${i}`)}`;
+  const fileContent = `Filesystem catatan penting baris pertama\n${lines(30, (i) => `isi file penting baris ${i} jangan dibuang`)}`;
+  it("register hybrid tool_calls+tool_use id sama sekali saja: hasil berikutnya tidak memakai sisa basi", () => {
+    const r = compressToolMessages([
+      { role: "assistant", content: [{ type: "tool_use", id: "c1", name: "bash", input: { command: "df -h" } }],
+        tool_calls: [{ id: "c1", function: { name: "bash", arguments: JSON.stringify({ command: "df -h" }) } }] },
+      { role: "tool", tool_call_id: "c1", content: dfOut },
+      { role: "tool", tool_call_id: "c1", content: fileContent },
+    ], ON);
+    expect(r.messages[1].content).not.toContain("tmpfs");
+    // Tanpa dedup, hasil kedua mengonsumsi duplikat df dan
+    // fileContent terfilter df; dengan dedup antrean kosong.
+    expect(r.messages[2].content).toBe(fileContent);
+  });
+  it("register hybrid sentinel null di-upgrade command representasi berikutnya", () => {
+    const r = compressToolMessages([
+      { role: "assistant", content: [{ type: "tool_use", id: "c1", name: "bash", input: { command: "git log" } }],
+        tool_calls: [{ id: "c1", function: { name: "read_file", arguments: JSON.stringify({ path: "/tmp/x" }) } }] },
+      { role: "tool", tool_call_id: "c1", content: gitLogOut },
+      { role: "tool", tool_call_id: "c1", content: fileContent },
+    ], ON);
+    expect(r.messages[1].content).not.toContain("Author:");
+    expect(r.messages[2].content).toBe(fileContent);
+  });
+  it("konsumsi hybrid role tool + blok tool_result id sama sekali saja", () => {
+    const r = compressToolMessages([
+      { role: "assistant", content: null, tool_calls: [
+        { id: "c1", function: { name: "bash", arguments: JSON.stringify({ command: "git diff" }) } },
+        { id: "c1", function: { name: "bash", arguments: JSON.stringify({ command: "git log" }) } },
+      ] },
+      { role: "tool", tool_call_id: "c1",
+        content: [{ type: "tool_result", tool_use_id: "c1", content: gitLogOut }] },
+      { role: "tool", tool_call_id: "c1", content: gitLogOut },
+    ], ON);
+    // Blok memakai command pertama (git diff, Author utuh) sama
+    // seperti representasi role-nya; hasil berikutnya git log.
+    // Tanpa dedup blok mengonsumsi git log dan hasil berikutnya
+    // kehabisan antrean.
+    expect(r.messages[1].content[0].content).toContain("Author:");
+    expect(r.messages[2].content).not.toContain("Author:");
+  });
+  it("hybrid id berbeda tetap dua-duanya terdaftar", () => {
+    const r = compressToolMessages([
+      { role: "assistant", content: [{ type: "tool_use", id: "c2", name: "bash", input: { command: "git log" } }],
+        tool_calls: [{ id: "c1", function: { name: "bash", arguments: JSON.stringify({ command: "git diff" }) } }] },
+      { role: "tool", tool_call_id: "c1", content: gitLogOut },
+      { role: "tool", tool_call_id: "c2", content: gitLogOut },
+    ], ON);
+    expect(r.messages[1].content).toContain("Author:");
+    expect(r.messages[2].content).not.toContain("Author:");
+  });
+});
+
+describe("round-6: sweep evil unik >512 (scan blocker+include satu lintasan)", () => {
+  it("evil baris unik ~950KB: semua 55 filter <1dtk", () => {
+    const uniq = (n) => {
+      let s = "";
+      for (let i = 0; s.length < n; i++) s += `tok${i}x`;
+      return s.slice(0, n);
+    };
+    const evilLines = [];
+    let total = 0;
+    for (let i = 0; total < 950_000; i++) {
+      const line = `${uniq(700)} w${i} ${uniq(200)}`;
+      evilLines.push(line);
+      total += line.length + 1;
+    }
+    const evil = evilLines.join("\n");
+    expect(evil.length).toBeGreaterThan(950_000);
+    expect(evil.length).toBeLessThan(RTK_LIMITS.maxTextChars);
+    const filters = loadRtkFilters();
+    expect(filters).toHaveLength(55);
+    for (const f of filters) {
+      const t0 = Date.now();
+      const r = applyRtkFilter(f, evil);
+      expect(Date.now() - t0, f.id).toBeLessThan(1000);
+      expect(typeof r.text).toBe("string");
+    }
+  }, 60_000);
+});

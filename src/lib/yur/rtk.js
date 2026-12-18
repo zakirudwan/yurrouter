@@ -35,7 +35,11 @@ export function rtkEnabled(opts = {}) {
 }
 
 const ANSI_RE = /\x1b\[[0-9;]*[a-zA-Z]/g;
-const SEVERITY_RE = /(error|failed|failure|exception|traceback|fail|ts\d{4}|✖|fatal|panic|critical)/i;
+// Round-6: warning/denied/killed/segfault/timed out/abort ikut
+// blocker — baris diagnostik itu tidak boleh hilang jadi pesan
+// ringkas sukses / terbuang include-drop (mis. "Permission denied",
+// "process killed", "request timed out", "abort: ...").
+const SEVERITY_RE = /(error|failed|failure|exception|traceback|fail|ts\d{4}|✖|fatal|panic|critical|warning|denied|killed|segfault|timed[ -]?out|abort)/i;
 
 // Batas keamanan/perf mesin B (audit RTK): pola filter berasal dari
 // data 55 filter; tanpa cap, satu baris 16KB memicu ReDoS shell-grep
@@ -89,67 +93,216 @@ const isWsCode = (c) =>
   (c >= 8192 && c <= 8202) || c === 8232 || c === 8233 || c === 8239 ||
   c === 8287 || c === 12288 || c === 65279;
 function matchView(line) {
-  if (line.length <= RTK_LIMITS.maxLineCharsForApply) {
-    // Deteksi run manual O(n) satu lintasan (regex backreference per
-    // baris jauh lebih mahal di sweep evil 55 filter).
-    let run = 1;
-    let wsRun = isWsCode(line.charCodeAt(0)) ? 1 : 0;
-    let need = false;
-    for (let i = 1; i < line.length; i++) {
-      run = line[i] === line[i - 1] ? run + 1 : 1;
-      wsRun = isWsCode(line.charCodeAt(i)) ? wsRun + 1 : 0;
-      if (run > 16 || wsRun > 8) { need = true; break; }
+  // Deteksi run manual satu lintasan atas 512 karakter pertama
+  // (regex backreference per baris jauh lebih mahal di sweep evil
+  // 55 filter). Round-6: baris >512 tanpa run yang perlu
+  // diringkas di 512 pertama view-nya persis potongan 512 pertama
+  // — peringkasan run sesudah posisi 512 tidak mengubah awalan
+  // 512 hasil — jadi regex collapse tidak lagi memindai seluruh
+  // baris unik panjang (sweep evil unik turun). Run yang perlu
+  // diringkas di dalam 512 pertama tetap jalur collapse penuh
+  // (y*600+error, 600 spasi+error tetap terlihat).
+  const n = Math.min(line.length, RTK_LIMITS.maxLineCharsForApply);
+  let run = 1;
+  let wsRun = isWsCode(line.charCodeAt(0)) ? 1 : 0;
+  for (let i = 1; i < n; i++) {
+    run = line[i] === line[i - 1] ? run + 1 : 1;
+    wsRun = isWsCode(line.charCodeAt(i)) ? wsRun + 1 : 0;
+    if (run > 16 || wsRun > 8) {
+      return line
+        .replace(/\s{9,}/g, " ".repeat(8))
+        .replace(/(.)\1{16,}/g, (m) => m[0].repeat(16))
+        .slice(0, RTK_LIMITS.maxLineCharsForApply);
     }
-    if (!need) return line;
   }
-  return line
-    .replace(/\s{9,}/g, " ".repeat(8))
-    .replace(/(.)\1{16,}/g, (m) => m[0].repeat(16))
-    .slice(0, RTK_LIMITS.maxLineCharsForApply);
+  return line.length <= RTK_LIMITS.maxLineCharsForApply
+    ? line
+    : line.slice(0, RTK_LIMITS.maxLineCharsForApply);
 }
 const testView = (re, view) => re.test(view);
-// Scan blocker (unless/errorPatterns) ke teks penuh: per baris view
-// cap, dan baris panjang >512 dipindai chunk overlap (512, langkah
-// 384, overlap 128) supaya error sesudah 600 spasi / y*600 / awalan
-// unik panjang tetap memblokir pesan sukses. Anchor ^ di chunk
-// lanjutan longgar (false-positive blocker = aman: pesan sukses
-// tidak jadi dipakai). Berhenti di match pertama.
-function lineMatchesAny(patterns, line, view = matchView(line), skipViewRe = null) {
-  // skipViewRe: pola yang sudah diuji caller ke view yang sama dan
-  // gagal (SEVERITY di tahap include) — chunk/token tetap diuji.
-  if (patterns.some((re) => re !== skipViewRe && testView(re, view))) return true;
-  if (line.length > RTK_LIMITS.maxLineCharsForApply) {
-    for (let start = 384; start < line.length; start += 384) {
-      const chunk = matchView(line.slice(start, start + RTK_LIMITS.maxLineCharsForApply));
-      if (patterns.some((re) => testView(re, chunk))) return true;
+// Scan blocker/include ke teks penuh: per baris view cap, dan baris
+// panjang >512 dipindai chunk overlap (512, langkah 384, overlap
+// 128) supaya error sesudah 600 spasi / y*600 / awalan unik panjang
+// tetap memblokir pesan sukses. Anchor ^ di chunk lanjutan longgar
+// (false-positive blocker/include = aman: baris ekstra
+// dipertahankan). Round-6: scan adalah PLAN multi-set satu
+// lintasan — chunk, awal token, dan kandidat head+tail dihitung
+// SEKALI per entri lalu di-cache di entri, dan tahap include
+// menguji set blocker + set include dalam lintasan chunk/token
+// yang sama (dulu isBlocker scan penuh lalu includeTail scan penuh
+// lagi: sweep evil baris unik >512 membayar dua kali). Plan dibuat
+// sekali per tahap/filter, bukan per baris.
+function makeScanPlan(sets) {
+  return {
+    sets,
+    // Kandidat head+tail hanya berguna untuk pola yang bisa
+    // menjembatani segmen panjang (quantifier .{..}/\S{..}/\S+/
+    // \w+/\d+/\s+/kelas karakter +); pola literal lain sudah
+    // terlihat view/chunk/token. Menyaringnya membuat kandidat
+    // murah di sweep evil (composer 4 pola, bukan 17).
+    candidate: sets.map((patterns) => patterns.filter((re) =>
+      /(\.\{|\\S\{|\\S\+|\\w\+|\\d\+|\\s\+|\]\+|\.\*|\.\+)/.test(re.source))),
+    // Pola anchored (^...) sesudah pad: ruff `^[A-Z]\d{3}` di
+    // "<pad> E501 ..." tidak terlihat view/chunk (anchor di tengah
+    // baris). Pindai awal token (sesudah whitespace) untuk pola
+    // anchored saja, suffix cap 128. Round-4: berlaku juga baris
+    // <=512 non-indent. Token hanya diuji ke pola yang karakter
+    // awalnya mungkin cocok (anchoredStarters); starter kosong
+    // (mis. ^\s+) tidak pernah cocok di awal token, dibuang di sini.
+    anchored: sets.flatMap((patterns, idx) =>
+      anchoredWithStarters(patterns)
+        .filter(([, starters]) => !starters || starters.size > 0)
+        .map(([re, starters]) => ({ re, starters, idx }))),
+  };
+}
+function entryChunks(e) {
+  if (!e._chunks) {
+    e._chunks = [];
+    for (let start = 384; start < e.line.length; start += 384) {
+      e._chunks.push(matchView(e.line.slice(start, start + RTK_LIMITS.maxLineCharsForApply)));
     }
   }
-  // Pola anchored (^...) sesudah pad: ruff `^[A-Z]\\d{3}` di
-  // "<pad> E501 ..." tidak terlihat view/chunk (anchor di tengah
-  // baris). Pindai awal token (sesudah whitespace) untuk pola
-  // anchored saja, suffix cap 128. Round-4: berlaku juga baris
-  // <=512 non-indent (dulu dilewati -> ruff pad unik 480+E501 lolos
-  // sedangkan pad 600 terblokir, tidak konsisten). Supaya tetap
-  // murah di sweep evil, token hanya diuji ke pola yang karakter
-  // awalnya mungkin cocok (anchoredStarters); pola ^\s+ tidak
-  // pernah cocok di awal token (non-whitespace) dan dilewati.
-  const withStarters = anchoredWithStarters(patterns);
-  if (!withStarters.length) return false;
-  // Awal token dicari regex (scan C++), bukan loop per karakter JS:
-  // sweep evil 975KB memanggil ini per baris yang gagal include.
-  const tokenRe = /\s(?=\S)/g;
-  let m;
-  while ((m = tokenRe.exec(line)) !== null) {
-    const i = m.index + 1;
-    const c = line[i];
-    let suffix = null;
-    for (const [re, starters] of withStarters) {
-      if (starters && !starters.has(c)) continue;
-      suffix ??= line.slice(i, i + 128);
-      if (re.test(suffix)) return true;
+  return e._chunks;
+}
+function entryTokenStarts(e) {
+  if (!e._tokenStarts) {
+    // Awal token dicari regex (scan C++), bukan loop per karakter
+    // JS, lalu di-cache: scan berikutnya untuk entri yang sama
+    // tidak membayar pencarian token lagi.
+    e._tokenStarts = [];
+    const tokenRe = /\s(?=\S)/g;
+    let m;
+    while ((m = tokenRe.exec(e.line)) !== null) e._tokenStarts.push(m.index + 1);
+  }
+  return e._tokenStarts;
+}
+// Kandidat head+tail gabungan (round-6): segmen UNIK >512 di tengah
+// pola diagnostik (composer `Class <segmen> not found` /
+// `requires <constraint> but`, kubectl
+// `deployment.apps/<segmen> created`, df `^/dev/<segmen>\s+`)
+// tidak terlihat view kepala (suffix belum muncul), chunk tengah
+// (prefix hilang), maupun ekor saja (prefix hilang); run karakter
+// sama lolos karena matchView meruntuhkannya, segmen unik tidak.
+// Gabungan 256 kepala + 256 ekor menjembatani segmen itu: prefix
+// dan suffix pola bertemu lagi dalam kandidat <=512, cap
+// compileSafe .{1,512}/\S{1,512} terpenuhi. Varian matchView ikut
+// diuji bila beda (run panjang di kepala/ekor). False-positive =
+// baris ekstra dipertahankan, arah aman.
+function entryCandidate(e) {
+  if (!e._candidate) {
+    const raw = e.line.slice(0, 256) + e.line.slice(-256);
+    const view = matchView(raw);
+    e._candidate = view === raw ? [raw] : [raw, view];
+  }
+  return e._candidate;
+}
+const SKIP_INCLUDE_VIEW = new Set([1]);
+const CANDIDATE_BOTH_SETS = new Set([0, 1]);
+// Satu lintasan view -> kandidat -> chunk -> token untuk semua set
+// di plan. opts: skipViewRe (pola sudah diuji caller ke view dan
+// gagal, mis. SEVERITY di tahap include — chunk/token tetap
+// diuji), skipViewSets (set sudah diuji caller ke view dan gagal),
+// knownFalseSets (set sudah pasti gagal dari scan sebelumnya),
+// candidateSets (set yang diuji ke kandidat head+tail),
+// stopOnAny (berhenti begitu satu set cocok — tahap include cukup
+// tahu baris dipertahankan). complete=false berarti ada set yang
+// belum pasti (berhenti dini); caller tidak boleh meng-cache
+// false untuk set itu.
+// Cache hasil scan per pola di entri (round-6): scan yang selesai
+// penuh dengan set gagal membuktikan tiap pola di set itu gagal di
+// view+chunk+token, jadi scan berikutnya untuk entri yang sama
+// (matchOutput -> blocker/include -> preserved diagnostik) tidak
+// menguji pola itu lagi. Kandidat head+tail dikecualikan: pola
+// yang gagal view/chunk/token masih bisa cocok di kandidat, jadi
+// fase kandidat selalu menguji pola kandidat yang belum pernah
+// diuji ke kandidat entri ini (e._candidateFalse).
+function lineScan(plan, e, opts = {}) {
+  const results = plan.sets.map(() => false);
+  const cachedFalse = e._scanFalse;
+  const active = plan.sets.map((patterns, idx) =>
+    opts.knownFalseSets?.has(idx)
+      ? []
+      : patterns.filter((re) => !cachedFalse?.has(re)));
+  const done = () => results.every(Boolean) ||
+    (opts.stopOnAny && results.some(Boolean));
+  const finish = () => ({ results, complete: results.every(Boolean) });
+  const resolved = () => results.every((r, idx) => r || active[idx].length === 0);
+  active.forEach((patterns, idx) => {
+    if (opts.skipViewSets?.has(idx)) return;
+    if (patterns.some((re) => re !== opts.skipViewRe && testView(re, e.view))) {
+      results[idx] = true;
+    }
+  });
+  if (done()) return finish();
+  if (opts.candidateSets && e.line.length > RTK_LIMITS.maxLineCharsForApply) {
+    const candActive = plan.candidate.map((patterns, idx) =>
+      opts.candidateSets.has(idx) && !results[idx] &&
+        !opts.knownFalseSets?.has(idx)
+        ? patterns.filter((re) => !e._candidateFalse?.has(re))
+        : []);
+    if (candActive.some((patterns) => patterns.length)) {
+      for (const cand of entryCandidate(e)) {
+        candActive.forEach((patterns, idx) => {
+          if (!results[idx] && patterns.some((re) => re.test(cand))) {
+            results[idx] = true;
+          }
+        });
+        if (done()) return finish();
+      }
+      // Semua kandidat gagal untuk set yang tetap gagal: pola
+      // kandidatnya terbukti gagal di kandidat entri ini.
+      candActive.forEach((patterns, idx) => {
+        if (!results[idx] && patterns.length) {
+          e._candidateFalse ??= new Set();
+          for (const re of patterns) e._candidateFalse.add(re);
+        }
+      });
     }
   }
-  return false;
+  if (resolved()) {
+    // Semua set cocok atau polanya sudah terbukti gagal di scan
+    // sebelumnya (kandidat sudah diuji di atas bila diminta).
+    cacheScanFalse(plan, e, results, opts);
+    return { results, complete: true };
+  }
+  if (e.line.length > RTK_LIMITS.maxLineCharsForApply) {
+    for (const chunk of entryChunks(e)) {
+      active.forEach((patterns, idx) => {
+        if (!results[idx] && patterns.some((re) => testView(re, chunk))) {
+          results[idx] = true;
+        }
+      });
+      if (done()) return finish();
+    }
+  }
+  const anchoredActive = plan.anchored.filter((a) =>
+    !results[a.idx] && active[a.idx].includes(a.re));
+  if (anchoredActive.length) {
+    for (const i of entryTokenStarts(e)) {
+      const c = e.line[i];
+      let suffix = null;
+      for (const a of anchoredActive) {
+        if (results[a.idx]) continue;
+        if (a.starters && !a.starters.has(c)) continue;
+        suffix ??= e.line.slice(i, i + 128);
+        if (a.re.test(suffix)) results[a.idx] = true;
+      }
+      if (done()) return finish();
+    }
+  }
+  cacheScanFalse(plan, e, results, opts);
+  return { results, complete: true };
+}
+// Scan selesai penuh: set yang gagal membuktikan semua polanya
+// gagal view+chunk+token untuk entri ini (view yang di-skip
+// dijamin caller gagal). Set yang cocok tidak di-cache per pola:
+// pola mana yang cocok tidak diketahui (some() berhenti dini).
+function cacheScanFalse(plan, e, results, opts) {
+  plan.sets.forEach((patterns, idx) => {
+    if (results[idx] || opts.knownFalseSets?.has(idx)) return;
+    e._scanFalse ??= new Set();
+    for (const re of patterns) e._scanFalse.add(re);
+  });
 }
 const anchoredCache = new WeakMap();
 function anchoredWithStarters(patterns) {
@@ -259,9 +412,10 @@ function firstAtomStarters(src, ci) {
   return set;
 }
 function matchesAnyLine(patterns, entries) {
+  const plan = makeScanPlan([patterns]);
   for (const e of entries) {
     if (!e.hasText) continue;
-    if (lineMatchesAny(patterns, e.line, e.view)) return true;
+    if (lineScan(plan, e).results[0]) return true;
   }
   return false;
 }
@@ -442,12 +596,14 @@ export function matchRtkFilter(text, command, opts = {}) {
 function preservedDiagnosticLines(middle, kept, f) {
   const keptSet = new Set(kept.map((e) => e.line));
   const patterns = [SEVERITY_RE, ...f.errorPatterns, ...f.summaryPatterns];
+  const plan = makeScanPlan([patterns]);
   return middle.filter((e) =>
     e.hasText &&
     !keptSet.has(e.line) &&
     // Baris diagnostik panjang: scan chunk overlap yang sama dengan
-    // blocker, error sesudah awalan >512 tetap dipertahankan.
-    lineMatchesAny(patterns, e.line, e.view));
+    // blocker (chunk/token dari cache entri), error sesudah awalan
+    // >512 tetap dipertahankan.
+    lineScan(plan, e).results[0]);
 }
 
 export function applyRtkFilter(f, text, maxLinesLimit = 0) {
@@ -481,15 +637,15 @@ export function applyRtkFilter(f, text, maxLinesLimit = 0) {
   // token >500 tidak terlihat view 512, jadi drop/include yang
   // hanya menguji view membuangnya (vite/git/prettier). Tanda
   // dihitung malas (hanya baris yang akan dibuang/tidak ter-include)
-  // lewat lineMatchesAny (chunk overlap + token anchored), lalu
+  // lewat lineScan (chunk overlap + token anchored), lalu
   // di-cache di entri untuk tahap berikutnya.
   const blockerPatterns = [...f.errorPatterns, SEVERITY_RE];
+  const blockerPlan = makeScanPlan([blockerPatterns]);
   const isBlocker = (e, severityViewChecked = false) => {
     if (e.blocker === undefined) {
-      e.blocker = e.hasText && lineMatchesAny(
-        blockerPatterns, e.line, e.view,
-        severityViewChecked ? SEVERITY_RE : null,
-      );
+      e.blocker = e.hasText && lineScan(blockerPlan, e, {
+        skipViewRe: severityViewChecked ? SEVERITY_RE : null,
+      }).results[0];
     }
     return e.blocker;
   };
@@ -506,26 +662,44 @@ export function applyRtkFilter(f, text, maxLinesLimit = 0) {
     // Baris whitespace-only dilewati SEBELUM regex: tidak pernah jadi
     // baris diagnostik, dan pola `\s+at\s+` di baris spasi 1024 adalah
     // vektor ReDoS yang dilaporkan reviewer.
-    // Round-5: baris >512 yang gagal di view dicek juga ke
-    // chunk/token (lineMatchesAny, sama seperti blocker) dan ke
-    // EKOR baris: path eslint >512 (`^/.*\.(ts|...)$`) ekornya
-    // (.ts) tidak terlihat view kepala, dan chunk tengah tidak
-    // mulai dengan `/`, jadi kandidat ekor diuji apa adanya plus
-    // dengan karakter pertama baris di depan ekor (anchor ^ pola
-    // path terpenuhi, `.*` cap 512 menelan sisa ekor). False-
-    // positive include = baris ekstra dipertahankan, arah aman.
-    // Hanya baris panjang yang gagal view+severity+blocker yang
-    // membayar cek ini.
-    const includeTail = (e) => {
-      if (e.line.length <= RTK_LIMITS.maxLineCharsForApply) return false;
-      if (lineMatchesAny(f.includePatterns, e.line, e.view)) return true;
-      const tail = matchView(e.line.slice(-RTK_LIMITS.maxLineCharsForApply));
-      return f.includePatterns.some((re) => re.test(tail) || re.test(e.line[0] + tail));
+    // Round-6: baris >512 yang gagal include+severity di view diuji
+    // SATU lintasan gabungan (set blocker + set include): kandidat
+    // head+tail (segmen unik >512 kubectl/composer/df, path eslint
+    // >512) lalu chunk/token dari cache entri yang sama. Dulu
+    // isBlocker scan chunk/token penuh, lalu includeTail scan
+    // chunk/token penuh lagi + ekor dua kali — sweep evil unik
+    // membayar ganda. Hasil per set di-cache di entri
+    // (e.blocker/e.includeLong) hanya bila pasti; berhenti dini
+    // saat satu set cocok tidak meng-cache false set lainnya.
+    // Baris <=512: cukup isBlocker (token anchored), include view
+    // sudah gagal di predikat.
+    const longPlan = makeScanPlan([blockerPatterns, f.includePatterns]);
+    const longLineKept = (e) => {
+      if (e.blocker || e.includeLong) return true;
+      if (e.line.length <= RTK_LIMITS.maxLineCharsForApply) return isBlocker(e, true);
+      if (e.blocker === false && e.includeLong === false) return false;
+      const knownFalseSets = (e.blocker === false || e.includeLong === false)
+        ? new Set([
+            ...(e.blocker === false ? [0] : []),
+            ...(e.includeLong === false ? [1] : []),
+          ])
+        : null;
+      const { results, complete } = lineScan(longPlan, e, {
+        skipViewRe: SEVERITY_RE,
+        skipViewSets: SKIP_INCLUDE_VIEW,
+        knownFalseSets,
+        candidateSets: CANDIDATE_BOTH_SETS,
+        stopOnAny: true,
+      });
+      if (results[0]) e.blocker = true;
+      if (results[1]) e.includeLong = true;
+      if (complete) { e.blocker = results[0]; e.includeLong = results[1]; }
+      return results[0] || results[1];
     };
     const kept = entries.filter((e) =>
       e.hasText &&
       (f.includePatterns.some((re) => testView(re, e.view)) ||
-        testView(SEVERITY_RE, e.view) || isBlocker(e, true) || includeTail(e)));
+        testView(SEVERITY_RE, e.view) || longLineKept(e)));
     if (kept.length > 0) { entries = kept; techniques.push(`${f.id}:include`); }
   }
   if (f.collapsePatterns.length) {
@@ -636,26 +810,56 @@ function commandFromArgs(args) {
 // dikompres memakai command basi dari kemunculan sebelumnya
 // (round-4 df -> read-file id sama), dan antrean tetap sejajar
 // untuk hasil berikutnya.
+// Round-6 dedup hybrid per pesan: pesan hybrid membawa panggilan
+// yang SAMA dalam dua representasi sekaligus (tool_calls +
+// content tool_use, function_call + type function_call, dst).
+// Kemunculan id yang sama dari SUMBER BERBEDA dalam satu pesan
+// adalah duplikat representasi, didaftarkan sekali saja — kalau
+// tidak, antrean punya sisa basi yang dikonsumsi hasil berikutnya
+// yang tidak berhubungan. Kemunculan dari sumber yang sama
+// (tool_calls paralel id sama, dua blok tool_use id sama) tetap
+// panggilan berbeda dan tetap antre berurutan. Bila representasi
+// pertama sentinel null (argumen tak terekstrak) dan representasi
+// berikutnya membawa command, slot antrean yang sama di-upgrade,
+// bukan ditambah slot baru.
 function registerCommands(msg, queues) {
-  const put = (id, cmd) => {
+  const seen = new Map(); // id -> { sources:Set, slots:[{q,index}] }
+  const put = (id, cmd, source) => {
     if (id == null) return;
     const key = String(id);
+    const val = cmd || null;
+    const prev = seen.get(key);
+    if (prev && !prev.sources.has(source)) {
+      prev.sources.add(source);
+      if (val) {
+        const slot = prev.slots.find((sl) => !sl.q.items[sl.index]);
+        if (slot) slot.q.items[slot.index] = val;
+      }
+      return;
+    }
     let q = queues.get(key);
     if (!q) { q = { items: [], head: 0 }; queues.set(key, q); }
-    q.items.push(cmd || null);
+    const slot = { q, index: q.items.length };
+    q.items.push(val);
+    if (prev) { prev.sources.add(source); prev.slots.push(slot); }
+    else seen.set(key, { sources: new Set([source]), slots: [slot] });
   };
   if (Array.isArray(msg.tool_calls)) {
     for (const tc of msg.tool_calls) {
-      put(tc?.id, commandFromArgs(tc?.function?.arguments ?? tc?.arguments));
+      put(tc?.id, commandFromArgs(tc?.function?.arguments ?? tc?.arguments), "tool_calls");
     }
   }
-  if (msg.function_call) put(msg.id, commandFromArgs(msg.function_call.arguments));
+  if (msg.function_call) {
+    put(msg.id, commandFromArgs(msg.function_call.arguments), "function_call");
+  }
   if (msg.type === "function_call") {
-    put(msg.call_id || msg.id, commandFromArgs(msg.arguments));
+    put(msg.call_id || msg.id, commandFromArgs(msg.arguments), "type_function_call");
   }
   if (Array.isArray(msg.content)) {
     for (const block of msg.content) {
-      if (block?.type === "tool_use" && block.id) put(block.id, commandFromArgs(block.input));
+      if (block?.type === "tool_use" && block.id) {
+        put(block.id, commandFromArgs(block.input), "tool_use");
+      }
     }
   }
 }
@@ -700,6 +904,26 @@ export function compressToolMessages(messages, opts = {}) {
     const cmd = q.items[q.head++];
     if (q.head >= q.items.length) commandQueues.delete(key);
     return cmd || opts.command || "";
+  };
+  // Dedup konsumsi hybrid per pesan (round-6, pasangan dedup
+  // registerCommands): hasil yang sama muncul dalam dua
+  // representasi sekaligus (role tool + blok tool_result,
+  // function_call_output + blok tool_result) mengonsumsi kepala
+  // antrean SEKALI dan kedua representasi memakai command yang
+  // sama. Kemunculan berikutnya dari sumber yang sama (dua blok
+  // tool_result id sama) adalah hasil berbeda: konsumsi lagi.
+  let consumedThisMsg = new Map(); // id -> { command, sources:Set }
+  const consumeHybrid = (source, id) => {
+    if (id == null) return opts.command || "";
+    const key = String(id);
+    const prev = consumedThisMsg.get(key);
+    if (prev && !prev.sources.has(source)) {
+      prev.sources.add(source);
+      return prev.command;
+    }
+    const command = consumeCommand(id);
+    consumedThisMsg.set(key, { command, sources: new Set([source]) });
+    return command;
   };
   let changedCount = 0;
   let savedChars = 0;
@@ -765,16 +989,17 @@ export function compressToolMessages(messages, opts = {}) {
     let roleCommand = null;
     let fnCommand = null;
     const blockCommands = new Map();
+    consumedThisMsg = new Map();
     if (msg.role === "tool" && msg.tool_call_id != null) {
-      roleCommand = consumeCommand(msg.tool_call_id);
+      roleCommand = consumeHybrid("role_tool", msg.tool_call_id);
     }
     if (msg.type === "function_call_output" && msg.call_id != null) {
-      fnCommand = consumeCommand(msg.call_id);
+      fnCommand = consumeHybrid("function_call_output", msg.call_id);
     }
     if (Array.isArray(msg.content)) {
       msg.content.forEach((block, i) => {
         if (block?.type === "tool_result" && block.tool_use_id != null) {
-          blockCommands.set(i, consumeCommand(block.tool_use_id));
+          blockCommands.set(i, consumeHybrid("tool_result", block.tool_use_id));
         }
       });
     }
