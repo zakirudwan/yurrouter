@@ -39,7 +39,7 @@ const ANSI_RE = /\x1b\[[0-9;]*[a-zA-Z]/g;
 // blocker — baris diagnostik itu tidak boleh hilang jadi pesan
 // ringkas sukses / terbuang include-drop (mis. "Permission denied",
 // "process killed", "request timed out", "abort: ...").
-const SEVERITY_RE = /(error|failed|failure|exception|traceback|fail|ts\d{4}|✖|fatal|panic|critical|warning|denied|killed|segfault|timed[ -]?out|abort)/i;
+const SEVERITY_RE = /(error|failed|failure|exception|traceback|fail|ts\d{4}|✖|fatal|panic|critical|warning|warn\b|denied|killed|segfault|sigsegv|segmentation fault|timeout|timed[ -]?out|abort)/i;
 
 // Batas keamanan/perf mesin B (audit RTK): pola filter berasal dari
 // data 55 filter; tanpa cap, satu baris 16KB memicu ReDoS shell-grep
@@ -173,6 +173,17 @@ function entryTokenStarts(e) {
     const tokenRe = /\s(?=\S)/g;
     let m;
     while ((m = tokenRe.exec(e.line)) !== null) e._tokenStarts.push(m.index + 1);
+    // Cap token-padat (reviewer P0): baris 200 token x 1000 baris
+    // membuat fase token 4,5 dtk sinkron. Scan awal token dibatasi
+    // 24 kepala + 24 ekor per baris; pola anchored sesudah pad
+    // panjang tetap terlihat (token diagnostik di kepala/ekor),
+    // chunk scan menutup tengah. Tradeoff: anchored persis di
+    // token tengah baris sangat padat bisa lolos — arahnya hanya
+    // kehilangan baris include, bukan data-loss blocker SEVERITY
+    // (itu diuji view/chunk/kandidat, bukan token).
+    if (e._tokenStarts.length > 48) {
+      e._tokenStarts = [...e._tokenStarts.slice(0, 24), ...e._tokenStarts.slice(-24)];
+    }
   }
   return e._tokenStarts;
 }
@@ -823,26 +834,29 @@ function commandFromArgs(args) {
 // berikutnya membawa command, slot antrean yang sama di-upgrade,
 // bukan ditambah slot baru.
 function registerCommands(msg, queues) {
-  const seen = new Map(); // id -> { sources:Set, slots:[{q,index}] }
+  // Dedup per ORDINAL kemunculan (reviewer P1): kemunculan ke-n id
+  // yang sama dari sumber mana pun adalah representasi panggilan
+  // ke-n; hanya ordinal baru yang menambah slot. Dua panggilan
+  // paralel id sama di dua representasi = 2 slot, bukan 3-4.
+  const seen = new Map(); // id -> { counts:Map, slots:[{q,index}] }
   const put = (id, cmd, source) => {
     if (id == null) return;
     const key = String(id);
     const val = cmd || null;
-    const prev = seen.get(key);
-    if (prev && !prev.sources.has(source)) {
-      prev.sources.add(source);
-      if (val) {
-        const slot = prev.slots.find((sl) => !sl.q.items[sl.index]);
-        if (slot) slot.q.items[slot.index] = val;
-      }
+    let prev = seen.get(key);
+    if (!prev) { prev = { counts: new Map(), slots: [] }; seen.set(key, prev); }
+    const ordinal = prev.counts.get(source) || 0;
+    prev.counts.set(source, ordinal + 1);
+    if (ordinal < prev.slots.length) {
+      const slot = prev.slots[ordinal];
+      if (val && !slot.q.items[slot.index]) slot.q.items[slot.index] = val;
       return;
     }
     let q = queues.get(key);
     if (!q) { q = { items: [], head: 0 }; queues.set(key, q); }
     const slot = { q, index: q.items.length };
     q.items.push(val);
-    if (prev) { prev.sources.add(source); prev.slots.push(slot); }
-    else seen.set(key, { sources: new Set([source]), slots: [slot] });
+    prev.slots.push(slot);
   };
   if (Array.isArray(msg.tool_calls)) {
     for (const tc of msg.tool_calls) {
@@ -912,17 +926,17 @@ export function compressToolMessages(messages, opts = {}) {
   // antrean SEKALI dan kedua representasi memakai command yang
   // sama. Kemunculan berikutnya dari sumber yang sama (dua blok
   // tool_result id sama) adalah hasil berbeda: konsumsi lagi.
-  let consumedThisMsg = new Map(); // id -> { command, sources:Set }
+  let consumedThisMsg = new Map(); // id -> { counts:Map, commands:[] }
   const consumeHybrid = (source, id) => {
     if (id == null) return opts.command || "";
     const key = String(id);
-    const prev = consumedThisMsg.get(key);
-    if (prev && !prev.sources.has(source)) {
-      prev.sources.add(source);
-      return prev.command;
-    }
+    let prev = consumedThisMsg.get(key);
+    if (!prev) { prev = { counts: new Map(), commands: [] }; consumedThisMsg.set(key, prev); }
+    const ordinal = prev.counts.get(source) || 0;
+    prev.counts.set(source, ordinal + 1);
+    if (ordinal < prev.commands.length) return prev.commands[ordinal];
     const command = consumeCommand(id);
-    consumedThisMsg.set(key, { command, sources: new Set([source]) });
+    prev.commands.push(command);
     return command;
   };
   let changedCount = 0;

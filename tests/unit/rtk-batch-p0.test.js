@@ -1015,3 +1015,41 @@ describe("round-6: sweep evil unik >512 (scan blocker+include satu lintasan)", (
     }
   }, 60_000);
 });
+
+describe("reviewer REVISE: SEVERITY sinonim + FIFO paralel + evil token-padat", () => {
+  it("warn/timeout/SIGSEGV/Segmentation fault tidak hilang jadi build ok", () => {
+    for (const diag of ["warn: hati-hati unik", "WARN deprecated unik", "timeout after 30s unik", "SIGSEGV unik", "Segmentation fault unik"]) {
+      const text = ["vite v5 building", "✓ built in 1.2s", "dist/index.html 1 kB", ...Array.from({length:30},(_,i)=>`filler ${i}`), diag].join("\n");
+      const r = compressToolOutput(text, { ...ON, command: "npm run build" });
+      expect(r.text, diag).toContain(diag);
+    }
+  });
+  it("FIFO hybrid 2 panggilan paralel id sama: hasil ketiga tak berhubungan utuh", () => {
+    const gitLogOut2 = lines(40, (i) => `commit abc${i}\nAuthor: A <a@b.c>\nDate: today\n\n    msg ${i}`);
+    const dfOut = lines(40, (i) => `/dev/sda${i} 100G 50G 50G 50% /mnt/${i}`);
+    const fileOut = lines(40, (i) => `isi file baris ${i} penting`);
+    const r = compressToolMessages([
+      { role: "assistant",
+        tool_calls: [
+          { id: "c1", function: { name: "bash", arguments: JSON.stringify({ command: "git log" }) } },
+          { id: "c1", function: { name: "bash", arguments: JSON.stringify({ command: "df -h" }) } },
+        ],
+        content: [
+          { type: "tool_use", id: "c1", name: "bash", input: { command: "git log" } },
+          { type: "tool_use", id: "c1", name: "bash", input: { command: "df -h" } },
+        ] },
+      { role: "tool", tool_call_id: "c1", content: gitLogOut2 },
+      { role: "tool", tool_call_id: "c1", content: dfOut },
+      { role: "tool", tool_call_id: "c1", content: fileOut },
+    ], ON);
+    expect(r.messages[3].content).toBe(fileOut);
+  });
+  it("evil token-padat ~950KB grep <2dtk", () => {
+    const line = Array.from({length:200},(_,i)=>`tok${i}`).join(" ");
+    const evil = Array.from({length:1100},()=>line).join("\n");
+    const t0 = Date.now();
+    const r = compressToolOutput(evil, { ...ON, command: "grep -r match src" });
+    expect(Date.now() - t0).toBeLessThan(2000);
+    expect(typeof r.text).toBe("string");
+  }, 30_000);
+});
