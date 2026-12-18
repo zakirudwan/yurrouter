@@ -112,8 +112,73 @@ impl ModelsKvWriter {
             Ok(Some(_)) => Existing::Unmirrorable,
             Err(_) => return ModelsKvWriteOutcome::Fallback,
         };
+        apply_decision(tx, decide(existing))
+    }
+
+    /// Mutasi kv dengan seluruh baris satu scope dibaca
+    /// di dalam transaksi yang sama (batch #22 PUT
+    /// /api/models: cek duplikat alias atomik, lebih
+    /// kuat dari baca-lalu-tulis JS). SQL identik
+    /// kvStore.getAll tanpa ORDER BY; key/value bukan
+    /// TEXT atau baris melebihi cap = Fallback sebelum
+    /// `decide` dipanggil.
+    pub fn mutate_scope(
+        &mut self,
+        scope: &str,
+        cap: usize,
+        decide: impl FnOnce(&[(String, String)]) -> ModelsKvDecision,
+    ) -> ModelsKvWriteOutcome {
+        let tx = match self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+        {
+            Ok(tx) => tx,
+            Err(_) => return ModelsKvWriteOutcome::Fallback,
+        };
+        if !columns_exact(&tx, "kv", KV_COLUMNS) {
+            return ModelsKvWriteOutcome::Fallback;
+        }
+        let rows = {
+            let Ok(mut stmt) = tx.prepare("SELECT key, value FROM kv WHERE scope = ?1") else {
+                return ModelsKvWriteOutcome::Fallback;
+            };
+            let Ok(mapped) = stmt.query_map([scope], |row| {
+                Ok((
+                    row.get::<_, rusqlite::types::Value>(0)?,
+                    row.get::<_, rusqlite::types::Value>(1)?,
+                ))
+            }) else {
+                return ModelsKvWriteOutcome::Fallback;
+            };
+            let mut out: Vec<(String, String)> = Vec::new();
+            for row in mapped {
+                if out.len() >= cap {
+                    return ModelsKvWriteOutcome::Fallback;
+                }
+                match row {
+                    Ok((
+                        rusqlite::types::Value::Text(key),
+                        rusqlite::types::Value::Text(value),
+                    )) => out.push((key, value)),
+                    _ => return ModelsKvWriteOutcome::Fallback,
+                }
+            }
+            out
+        };
+        apply_decision(tx, decide(&rows))
+    }
+}
+
+/// Eksekusi keputusan pemanggil dalam transaksi:
+/// Fallback/Respond rollback tanpa tulis, Upsert/Delete
+/// satu SQL persis kvStore lalu COMMIT.
+fn apply_decision(
+    tx: rusqlite::Transaction<'_>,
+    decision: ModelsKvDecision,
+) -> ModelsKvWriteOutcome {
+    {
         let (sql, params, status, body): (&str, Vec<rusqlite::types::Value>, u16, Value) =
-            match decide(existing) {
+            match decision {
                 ModelsKvDecision::Fallback => return ModelsKvWriteOutcome::Fallback,
                 ModelsKvDecision::Respond(status, body) => {
                     return ModelsKvWriteOutcome::Done(status, body)
@@ -277,5 +342,52 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM kv", [], |r| r.get(0))
             .unwrap();
         assert_eq!(n, 0);
+    }
+
+    #[test]
+    fn mutate_scope_baca_semua_cap_blob() {
+        let (path, node) = temp_db(true);
+        node.execute_batch(
+            "INSERT INTO kv VALUES('modelAliases', 'p/a', '\"x\"');
+             INSERT INTO kv VALUES('modelAliases', 'p/b', '\"y\"');
+             INSERT INTO kv VALUES('disabledModels', 'p', '[]');",
+        )
+        .unwrap();
+        let mut writer = ModelsKvWriter::open(&path).unwrap();
+        // Seluruh scope terlihat, scope lain tidak.
+        let seen = std::cell::RefCell::new(Vec::new());
+        let outcome = writer.mutate_scope("modelAliases", 10, |rows| {
+            *seen.borrow_mut() = rows.to_vec();
+            upsert("modelAliases", "p/c", "\"z\"")
+        });
+        assert!(matches!(outcome, ModelsKvWriteOutcome::Done(200, _)));
+        assert_eq!(seen.borrow().len(), 2);
+        // Cap kurang dari jumlah baris = fallback, tanpa tulis.
+        assert!(matches!(
+            writer.mutate_scope("modelAliases", 2, |_| upsert(
+                "modelAliases",
+                "p/d",
+                "\"w\""
+            )),
+            ModelsKvWriteOutcome::Fallback
+        ));
+        // Value BLOB di scope = fallback sebelum decide.
+        node.execute(
+            "INSERT INTO kv VALUES('modelAliases', 'p/blob', X'00FF')",
+            [],
+        )
+        .unwrap();
+        assert!(matches!(
+            writer.mutate_scope("modelAliases", 10, |_| panic!("decide tidak dipanggil")),
+            ModelsKvWriteOutcome::Fallback
+        ));
+        let n: i64 = node
+            .query_row(
+                "SELECT COUNT(*) FROM kv WHERE scope='modelAliases'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(n, 4);
     }
 }

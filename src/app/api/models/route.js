@@ -5,6 +5,11 @@ import { AI_MODELS } from "@/shared/constants/models";
 import { getProviderAlias, ALIAS_TO_ID } from "@/shared/constants/providers";
 import { getCapabilitiesForModel } from "open-sse/providers/capabilities.js";
 import { getThinkingLevels } from "open-sse/providers/thinkingLevels.js";
+import {
+  getCachedModelsList,
+  setCachedModelsList,
+  clearModelsListCache,
+} from "@/lib/yur/modelsListCache.js";
 
 // GET /api/models - Get models with aliases
 // Perf: building the 1,808-model list (capability lookup per model) costs
@@ -12,12 +17,11 @@ import { getThinkingLevels } from "open-sse/providers/thinkingLevels.js";
 // models or custom models change, so cache the assembled list briefly (30s)
 // and invalidate on PUT below. Client useModelCaps caches it indefinitely
 // anyway, so a 30s server staleness window is invisible in practice.
-let cachedModels = null;
-let cachedAt = 0;
-const CACHE_TTL_MS = 30_000;
-
+// Cache-nya di modelsListCache (modul bersama route
+// internal models-invalidate, batch API Rust #22).
 export async function GET() {
-  if (cachedModels && Date.now() - cachedAt < CACHE_TTL_MS) {
+  const cachedModels = getCachedModelsList();
+  if (cachedModels) {
     return NextResponse.json({ models: cachedModels });
   }
   try {
@@ -103,8 +107,7 @@ export async function GET() {
       });
     }
 
-    cachedModels = models;
-    cachedAt = Date.now();
+    setCachedModelsList(models);
     return NextResponse.json({ models });
   } catch (error) {
     console.log("Error fetching models:", error);
@@ -135,7 +138,7 @@ export async function PUT(request) {
 
     // Update alias
     await setModelAlias(model, alias);
-    cachedModels = null;
+    clearModelsListCache();
 
     return NextResponse.json({ success: true, model, alias });
   } catch (error) {

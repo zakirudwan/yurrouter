@@ -1,4 +1,4 @@
-// Golden differential batch API #1+#2+#3+#4+#5 + mutasi combos/settings/node-pool/keys/providers/models-alias-disabled/usage-readonly/models-custom-availability/pricing-summary/keys-put-delete/providers-put-delete/nodes-pools-put-delete/get-by-id/key-templates/pricing/providers-priority-name/keys-access-group-template-rules/usage-chart/models-test-get/usage-request-details: sidecar Rust hidup
+// Golden differential batch API #1+#2+#3+#4+#5 + mutasi combos/settings/node-pool/keys/providers/models-alias-disabled/usage-readonly/models-custom-availability/pricing-summary/keys-put-delete/providers-put-delete/nodes-pools-put-delete/get-by-id/key-templates/pricing/providers-priority-name/keys-access-group-template-rules/usage-chart/models-test-get/usage-request-details/models-list: sidecar Rust hidup
 // lawan referensi JS route (health/version/require-login/auth-status +
 // settings/combos/provider-nodes/proxy-pools berauth + guard +
 // providers dekripsi connCrypto + katalog registry catalog=1 +
@@ -368,6 +368,7 @@ const nodeInvalidations = [];
 const keyInvalidations = [];
 const connectionInvalidations = [];
 const pricingInvalidations = [];
+const modelsInvalidations = [];
 let invalidateFail = false;
 const mock = http.createServer((req, res) => {
   let body = "";
@@ -415,6 +416,16 @@ const mock = http.createServer((req, res) => {
     }
     if (req.url === "/api/yur/internal/pricing-invalidate") {
       pricingInvalidations.push({
+        token: req.headers["x-yur-internal-token"] || null,
+        cookie: req.headers.cookie || null,
+        payload: body ? JSON.parse(body) : null,
+      });
+      res.writeHead(invalidateFail ? 500 : 200, { "content-type": "application/json" });
+      res.end(JSON.stringify(invalidateFail ? { error: "mock gagal" } : { ok: true }));
+      return;
+    }
+    if (req.url === "/api/yur/internal/models-invalidate") {
+      modelsInvalidations.push({
         token: req.headers["x-yur-internal-token"] || null,
         cookie: req.headers.cookie || null,
         payload: body ? JSON.parse(body) : null,
@@ -2422,7 +2433,7 @@ function refKvObject(scope, fallback) {
 }
 const notifyTotals = () => [invalidations.length, settingsInvalidations.length,
   nodeInvalidations.length, keyInvalidations.length, connectionInvalidations.length,
-  pricingInvalidations.length];
+  pricingInvalidations.length, modelsInvalidations.length];
 setSettings({ password: "$2a$hash" });
 db.exec(`INSERT INTO kv VALUES
   ('modelAliases', 'b-alias', '"prov/model-b"'),
@@ -8051,6 +8062,393 @@ try {
        { "x-9r-cli-token": CLI_TOKEN })).status],
     [true, 400]);
 } finally { rdWrite.child.kill(); }
+
+
+// ===== Batch API #22: GET/PUT /api/models aman =====
+// Katalog statis ter-embed + alias/disabled/custom kv;
+// custom selamat/file catalog-sync/bentuk aneh fallback
+// Node. Referensi mereplikasi route GET dengan modul
+// katalog/caps/thinking JS HIDUP + node:sqlite getAll,
+// konstanta diekstrak source supaya drift memerahkan.
+const listRouteSrc = fs.readFileSync(
+  path.join(repoRoot, "src/app/api/models/route.js"), "utf8");
+const listCacheSrc = fs.readFileSync(
+  path.join(repoRoot, "src/lib/yur/modelsListCache.js"), "utf8");
+const listGuardSrc = fs.readFileSync(
+  path.join(repoRoot, "src/dashboardGuard.js"), "utf8");
+const catalogOverrideSrc = fs.readFileSync(
+  path.join(repoRoot, "open-sse/providers/catalogOverride.js"), "utf8");
+check("models-list konstanta source JS (route/cache/guard/katalog)",
+  [listRouteSrc.includes("getCachedModelsList()"),
+   listRouteSrc.includes("setModelAlias(model, alias)"),
+   listRouteSrc.includes('"Alias already in use"'),
+   listRouteSrc.includes('"Model and alias required"'),
+   listRouteSrc.includes("clearModelsListCache()"),
+   listCacheSrc.includes("const CACHE_TTL_MS = 30_000;"),
+   listGuardSrc.includes("MODELS_INVALIDATE_PATH"),
+   catalogOverrideSrc.includes('"model-catalog.json"')],
+  [true, true, true, true, true, true, true, true]);
+const { PROVIDER_MODELS: REF_PROVIDER_MODELS } = await import(
+  pathToFileURL(path.join(repoRoot, "open-sse/config/providerModels.js")));
+const { default: REF_REGISTRY } = await import(
+  pathToFileURL(path.join(repoRoot, "open-sse/providers/registry/index.js")));
+const { getCapabilitiesForModel: refCaps } = await import(
+  pathToFileURL(path.join(repoRoot, "open-sse/providers/capabilities.js")));
+const { getThinkingLevels: refThinking } = await import(
+  pathToFileURL(path.join(repoRoot, "open-sse/providers/thinkingLevels.js")));
+const REF_AI_PROVIDERS = {};
+for (const cat of ["free", "freeTier", "oauth", "apikey", "webCookie"]) {
+  for (const r of REF_REGISTRY.filter((x) => x.category === cat)) {
+    REF_AI_PROVIDERS[r.id] = { id: r.id, alias: r.uiAlias || r.alias };
+  }
+}
+const refProviderAlias = (p) => REF_AI_PROVIDERS[p]?.alias || p;
+const REF_ALIAS_TO_ID = Object.values(REF_AI_PROVIDERS).reduce((acc, p) => {
+  acc[p.alias] = p.id;
+  return acc;
+}, {});
+const REF_AI_MODELS = Object.entries(REF_PROVIDER_MODELS).flatMap(([alias, models]) =>
+  models.map((m) => ({ provider: alias, model: m.id, name: m.name,
+    ...((m.kind || m.type) ? { kind: m.kind || m.type } : {}) })));
+function refKvAll(scope, fallback = null) {
+  const out = {};
+  for (const r of db.prepare(
+    "SELECT key, value FROM kv WHERE scope = ?").all(scope)) {
+    try { out[r.key] = JSON.parse(r.value); } catch { out[r.key] = fallback; }
+  }
+  return out;
+}
+function refModelsList() {
+  const modelAliases = refKvAll("modelAliases");
+  const disabled = {};
+  for (const r of db.prepare(
+    "SELECT key, value FROM kv WHERE scope = ?").all("disabledModels")) {
+    try { disabled[r.key] = JSON.parse(r.value); } catch { disabled[r.key] = []; }
+  }
+  const models = REF_AI_MODELS
+    .filter((m) => {
+      const alias = refProviderAlias(m.provider) || m.provider;
+      const list = disabled[alias] || disabled[m.provider] || [];
+      return !list.includes(m.model);
+    })
+    .map((m) => {
+      const fullModel = `${m.provider}/${m.model}`;
+      const providerAlias = refProviderAlias(m.provider) || m.provider;
+      const routedModel = `${providerAlias}/${m.model}`;
+      const c = refCaps(m.provider, m.model);
+      const thinkingLevels = refThinking(m.provider, m.model);
+      return {
+        ...m,
+        fullModel,
+        routedModel,
+        alias: modelAliases[fullModel] || m.model,
+        ...(Array.isArray(thinkingLevels) && thinkingLevels.length > 0
+          ? { thinking_levels: thinkingLevels } : {}),
+        caps: {
+          vision: c.vision, pdf: c.pdf, audioInput: c.audioInput,
+          videoInput: c.videoInput, search: c.search,
+          reasoning: c.reasoning, contextWindow: c.contextWindow,
+          maxOutput: c.maxOutput,
+        },
+      };
+    });
+  const seenFull = new Set(models.map((m) => m.fullModel));
+  const seenRouted = new Set(models.map((m) => m.routedModel));
+  const customModels = Object.values(refKvAll("customModels")).filter((m) => {
+    if (!m?.id || (m.kind || m.type || "llm") !== "llm") return false;
+    if (seenRouted.has(`${m.providerAlias}/${m.id}`)) return false;
+    return !seenFull.has(`${m.providerAlias}/${m.id}`);
+  });
+  for (const m of customModels) {
+    const fullModel = `${m.providerAlias}/${m.id}`;
+    const providerId = REF_ALIAS_TO_ID[m.providerAlias] || m.providerAlias;
+    const c = refCaps(providerId, m.id);
+    const thinkingLevels = refThinking(providerId, m.id);
+    models.push({
+      provider: m.providerAlias,
+      model: m.id,
+      name: m.name || m.id,
+      fullModel,
+      routedModel: fullModel,
+      alias: modelAliases[fullModel] || m.id,
+      ...(Array.isArray(thinkingLevels) && thinkingLevels.length > 0
+        ? { thinking_levels: thinkingLevels } : {}),
+      caps: {
+        vision: c.vision, pdf: c.pdf, audioInput: c.audioInput,
+        videoInput: c.videoInput, search: c.search,
+        reasoning: c.reasoning, contextWindow: c.contextWindow,
+        maxOutput: c.maxOutput,
+        ...(m.caps || {}),
+      },
+    });
+  }
+  return { models };
+}
+// kv di-drop batch #20: buat ulang + sesi.
+db.exec(`CREATE TABLE IF NOT EXISTS kv (scope TEXT NOT NULL,
+  key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (scope, key));
+  INSERT OR REPLACE INTO kv VALUES ('yur', 'sessionVersion', '3');
+  INSERT OR REPLACE INTO kv VALUES
+    ('yur', 'revokedSessions', '{"jti-revoked": 9999999999}');`);
+db.exec("DELETE FROM kv WHERE scope IN ('modelAliases','disabledModels','customModels')");
+setSettings({ password: "$2a$hash" });
+const insKv22 = db.prepare(
+  "INSERT INTO kv (scope, key, value) VALUES (?, ?, ?)");
+const refFirst = REF_AI_MODELS[0];
+const refFirstFull = `${refFirst.provider}/${refFirst.model}`;
+const refDiff = REF_AI_MODELS.find(
+  (m) => refProviderAlias(m.provider) !== m.provider);
+const refDiffPa = refProviderAlias(refDiff.provider);
+const listMain = await startSidecar({
+  HOME: tmp,
+  YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+});
+try {
+  const hitsL = fallbackHits;
+  const notifyL = notifyTotals();
+  const emptyL = await rawReq(listMain.port, "/api/models", auth);
+  check("models-list GET kosong status+vary+persis referensi hidup",
+    [emptyL.status, emptyL.headers.vary, emptyL.json],
+    [200, "Origin", refModelsList()]);
+  check("models-list GET query diabaikan persis referensi",
+    (await rawReq(listMain.port, "/api/models?x=1&providerAlias=ag", auth)).json,
+    refModelsList());
+  insKv22.run("modelAliases", refFirstFull, '"alias-saya"');
+  insKv22.run("modelAliases", "asing/model", "123");
+  insKv22.run("disabledModels", "asing", '"teks"');
+  check("models-list alias relevan + baris asing aneh persis referensi",
+    (await rawReq(listMain.port, "/api/models", auth)).json,
+    refModelsList());
+  // Disabled: [] di providerAlias (truthy) mengalahkan
+  // daftar provider; null lanjut ke provider.
+  insKv22.run("disabledModels", refDiffPa, "[]");
+  insKv22.run("disabledModels", refDiff.provider,
+    JSON.stringify([refDiff.model]));
+  check("models-list disabled [] alias menang persis referensi",
+    (await rawReq(listMain.port, "/api/models", auth)).json,
+    refModelsList());
+  db.prepare("UPDATE kv SET value = 'null' WHERE scope='disabledModels' AND key=?")
+    .run(refDiffPa);
+  check("models-list disabled null alias lanjut provider persis referensi",
+    (await rawReq(listMain.port, "/api/models", auth)).json,
+    refModelsList());
+  db.exec("DELETE FROM kv WHERE scope = 'disabledModels'");
+  insKv22.run("disabledModels", refFirst.provider, "bukan-json");
+  insKv22.run("customModels", "x|y|tts",
+    '{"providerAlias":"x","id":"y","type":"tts"}');
+  insKv22.run("customModels", "x||llm", '{"providerAlias":"x"}');
+  insKv22.run("customModels", "bukan-objek", '"teks"');
+  insKv22.run("customModels", "rusak", "bukan-json");
+  insKv22.run("customModels", "shadow-routed", JSON.stringify({
+    providerAlias: refProviderAlias(refFirst.provider), id: refFirst.model }));
+  insKv22.run("customModels", "shadow-full", JSON.stringify({
+    providerAlias: refFirst.provider, id: refFirst.model, kind: "llm" }));
+  check("models-list disabled invalid + custom terbuang persis referensi",
+    (await rawReq(listMain.port, "/api/models", auth)).json,
+    refModelsList());
+  check("models-list CLI token 200 + anon 401 guard duluan",
+    [(await rawReq(listMain.port, "/api/models",
+       { "x-9r-cli-token": CLI_TOKEN })).status,
+     (await rawReq(listMain.port, "/api/models", {})).status],
+    [200, 401]);
+  check("models-list jalur Rust tanpa fallback + nol notify",
+    [fallbackHits, notifyTotals()], [hitsL, notifyL]);
+  // Fallback yang dirancang: custom selamat/angka,
+  // alias relevan truthy bukan string, disabled
+  // relevan string, __proto__, file catalog-sync.
+  const fallbackCases22 = [
+    ["custom selamat", () => insKv22.run("customModels", "x|baru|llm",
+      '{"providerAlias":"x","id":"baru"}'),
+     () => db.exec("DELETE FROM kv WHERE scope='customModels' AND key='x|baru|llm'")],
+    ["custom id angka", () => insKv22.run("customModels", "x|123|llm",
+      '{"providerAlias":"x","id":123}'),
+     () => db.exec("DELETE FROM kv WHERE scope='customModels' AND key='x|123|llm'")],
+    ["alias relevan 123", () => db.prepare(
+      "UPDATE kv SET value='123' WHERE scope='modelAliases' AND key=?").run(refFirstFull),
+     () => db.prepare(
+      "UPDATE kv SET value='\"alias-saya\"' WHERE scope='modelAliases' AND key=?").run(refFirstFull)],
+    ["disabled relevan teks", () => db.prepare(
+      "UPDATE kv SET value='\"teks\"' WHERE scope='disabledModels' AND key=?").run(refFirst.provider),
+     () => db.prepare(
+      "UPDATE kv SET value='bukan-json' WHERE scope='disabledModels' AND key=?").run(refFirst.provider)],
+    ["proto alias", () => insKv22.run("modelAliases", "__proto__", '{"x":1}'),
+     () => db.exec("DELETE FROM kv WHERE scope='modelAliases' AND key='__proto__'")],
+    ["file catalog-sync", () => fs.writeFileSync(
+      path.join(dataDir, "model-catalog.json"), '{"models":{},"providers":{}}'),
+     () => fs.rmSync(path.join(dataDir, "model-catalog.json"), { force: true })],
+  ];
+  for (const [label, setup, teardown] of fallbackCases22) {
+    setup();
+    check(`models-list fallback ${label}`,
+      (await rawReq(listMain.port, "/api/models", auth)).json?.fallback, true);
+    teardown();
+  }
+  check("models-list pulih Rust sesudah bentuk normal",
+    (await rawReq(listMain.port, "/api/models", auth)).json,
+    refModelsList());
+  for (const [label, p, method] of [
+    ["POST", "/api/models", "POST"],
+    ["kapital", "/API/MODELS", "GET"],
+    ["slash", "/api/models/", "GET"],
+    ["ter-encode", "/api%2Fmodels", "GET"],
+  ]) {
+    const r = method === "GET"
+      ? await rawReq(listMain.port, p, auth)
+      : await rawReqBody(listMain.port, p, auth, method, {});
+    check(`models-list fallback ${label}`, r.json?.fallback, true);
+  }
+  const hitsHeadL = fallbackHits;
+  const headL = await rawReq(listMain.port, "/api/models", auth, "HEAD");
+  check("models-list fallback HEAD (body kosong, hit fallback)",
+    [headL.status, fallbackHits], [200, hitsHeadL + 1]);
+  const netL = await import("node:net");
+  const hitsDupL = fallbackHits;
+  const dupL = await new Promise((resolve, reject) => {
+    const sock = netL.connect(listMain.port, "127.0.0.1", () => {
+      sock.write(`GET /api/models HTTP/1.1\r\nHost: 127.0.0.1\r\n` +
+        `Cookie: ${auth.cookie}\r\n` +
+        `x-yur-public: 1\r\nx-yur-public: 1\r\nConnection: close\r\n\r\n`);
+    });
+    let buf = "";
+    const timer = setTimeout(() => { sock.destroy(); resolve(buf); }, 5000);
+    sock.on("data", (c) => buf += c);
+    sock.on("end", () => { clearTimeout(timer); resolve(buf); });
+    sock.on("error", (e) => { clearTimeout(timer); reject(e); });
+  });
+  check("models-list fallback header x-yur-public ganda",
+    [dupL.includes("200"), fallbackHits], [true, hitsDupL + 1]);
+  const hitsExtraL = fallbackHits;
+  check("models-list subpath tak dikenal 404 sidecar nol fallback",
+    [(await rawReq(listMain.port, "/api/models/extra", auth)).status,
+     fallbackHits],
+    [404, hitsExtraL]);
+  setSettings({ requireLogin: false });
+  check("models-list requireLogin=false lokal 200 + origin asing 401",
+    [(await rawReq(listMain.port, "/api/models",
+       { host: `127.0.0.1:${listMain.port}` })).status,
+     (await rawReq(listMain.port, "/api/models",
+       { origin: "https://evil.example" })).status],
+    [200, 401]);
+  setSettings({ password: "$2a$hash" });
+  // Fallback persis: 6 bentuk + 4 method/varian + HEAD
+  // + header ganda.
+  check("models-list fallback hanya kasus yang dirancang",
+    fallbackHits, hitsL + 12);
+} finally { listMain.child.kill(); }
+const listPub = await startSidecar({
+  HOME: tmp,
+  YUR_API_RUST: "1", YUR_API_RUST_WRITE: "1", DATA_DIR: dataDir,
+  YUR_VERSION: "1.13.4", YUR_PUBLIC_MODE: "1",
+  YUR_INTERNAL_INVALIDATE_TOKEN: INVALIDATE_TOKEN,
+});
+try {
+  const pubHeaders = { "x-yur-public": "1", ...auth };
+  check("models-list mode publik GET+PUT 404 guard duluan",
+    [(await rawReq(listPub.port, "/api/models", pubHeaders)).status,
+     (await rawReqBody(listPub.port, "/api/models", pubHeaders, "PUT",
+       { model: refFirstFull, alias: "x" })).status],
+    [404, 404]);
+} finally { listPub.child.kill(); }
+const listOff = await startSidecar({
+  HOME: tmp,
+  DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+});
+try {
+  check("models-list flag mati GET+PUT fallback",
+    [(await rawReq(listOff.port, "/api/models", auth)).json?.fallback,
+     (await rawReqBody(listOff.port, "/api/models", auth, "PUT",
+       { model: refFirstFull, alias: "x" })).json?.fallback],
+    [true, true]);
+} finally { listOff.child.kill(); }
+const listWrite = await startSidecar({
+  HOME: tmp,
+  YUR_API_RUST: "1", YUR_API_RUST_WRITE: "1", DATA_DIR: dataDir,
+  YUR_VERSION: "1.13.4",
+  YUR_INTERNAL_INVALIDATE_TOKEN: INVALIDATE_TOKEN,
+});
+try {
+  const hitsW = fallbackHits;
+  const notifyW = modelsInvalidations.length;
+  const put1 = await rawReqBody(listWrite.port, "/api/models", auth, "PUT",
+    { model: refFirstFull, alias: "alias-baru" });
+  check("models-list PUT sukses body+DB key=model+notify sekali",
+    [put1.status, put1.json,
+     db.prepare("SELECT value FROM kv WHERE scope='modelAliases' AND key=?")
+       .get(refFirstFull)?.value,
+     modelsInvalidations.length,
+     modelsInvalidations.at(-1).token === INVALIDATE_TOKEN,
+     modelsInvalidations.at(-1).cookie,
+     Object.keys(modelsInvalidations.at(-1).payload),
+     modelsInvalidations.at(-1).payload.type],
+    [200, { success: true, model: refFirstFull, alias: "alias-baru" },
+     '"alias-baru"', notifyW + 1, true, null,
+     ["v", "eventId", "type"], "models.updated"]);
+  check("models-list GET sesudah PUT segar persis referensi + nol notify",
+    [(await rawReq(listWrite.port, "/api/models", auth)).json,
+     modelsInvalidations.length],
+    [refModelsList(), notifyW + 1]);
+  const putSelf = await rawReqBody(listWrite.port, "/api/models", auth, "PUT",
+    { model: refFirstFull, alias: "alias-baru" });
+  const putDup = await rawReqBody(listWrite.port, "/api/models", auth, "PUT",
+    { model: "prov/lain", alias: "alias-baru" });
+  check("models-list PUT timpa sendiri 200 + duplikat 400 tanpa tulis",
+    [putSelf.status, putDup.status, putDup.json,
+     db.prepare("SELECT COUNT(*) AS n FROM kv WHERE scope='modelAliases' AND key='prov/lain'")
+       .get().n,
+     modelsInvalidations.length],
+    [200, 400, { error: "Alias already in use" }, 0, notifyW + 2]);
+  const missingStatuses = [];
+  for (const body of [{}, { model: refFirstFull },
+      { model: "", alias: "a" }, { model: 123, alias: "" },
+      { model: null, alias: false }]) {
+    const r = await rawReqBody(listWrite.port, "/api/models", auth, "PUT", body);
+    missingStatuses.push([r.status, r.json?.error]);
+  }
+  const rusak = await rawReqBody(listWrite.port, "/api/models", auth, "PUT", "{rusak");
+  check("models-list PUT missing 400 + rusak 500 tanpa notify",
+    [missingStatuses, rusak.status, rusak.json,
+     modelsInvalidations.length],
+    [Array(5).fill([400, "Model and alias required"]),
+     500, { error: "Failed to update alias" }, notifyW + 2]);
+  for (const [label, body] of [
+    ["kunci asing", { model: refFirstFull, alias: "a", asing: 1 }],
+    ["model proto", { model: "__proto__", alias: "a" }],
+    ["model angka", { model: 123, alias: "a" }],
+    ["alias angka", { model: refFirstFull, alias: 123 }],
+  ]) {
+    check(`models-list PUT fallback ${label}`,
+      (await rawReqBody(listWrite.port, "/api/models", auth, "PUT", body))
+        .json?.fallback, true);
+  }
+  const csrf = await rawReqBody(listWrite.port, "/api/models",
+    { ...auth, origin: "https://evil.example" }, "PUT",
+    { model: refFirstFull, alias: "csrf" });
+  const anonPut = await rawReqBody(listWrite.port, "/api/models", {}, "PUT",
+    { model: refFirstFull, alias: "anon" });
+  const cliPut = await rawReqBody(listWrite.port, "/api/models",
+    { "x-9r-cli-token": CLI_TOKEN }, "PUT",
+    { model: refFirstFull, alias: "alias-cli" });
+  check("models-list PUT CSRF 403 + anon 401 + CLI token 200",
+    [csrf.status, anonPut.status, cliPut.status, cliPut.json,
+     modelsInvalidations.length],
+    [403, 401, 200,
+     { success: true, model: refFirstFull, alias: "alias-cli" },
+     notifyW + 3]);
+  check("models-list PUT fallback hanya 4 bentuk yang dirancang",
+    fallbackHits, hitsW + 4);
+} finally { listWrite.child.kill(); }
+const listNoToken = await startSidecar({
+  HOME: tmp,
+  YUR_API_RUST: "1", YUR_API_RUST_WRITE: "1", DATA_DIR: dataDir,
+  YUR_VERSION: "1.13.4",
+});
+try {
+  check("models-list PUT tanpa token fallback + GET tetap Rust",
+    [(await rawReqBody(listNoToken.port, "/api/models", auth, "PUT",
+       { model: refFirstFull, alias: "x" })).json?.fallback,
+     (await rawReq(listNoToken.port, "/api/models", auth)).json],
+    [true, refModelsList()]);
+} finally { listNoToken.child.kill(); }
 
 mock.close();
 db.close();

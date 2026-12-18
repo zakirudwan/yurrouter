@@ -17,6 +17,7 @@ mod catalog;
 mod combos_mut;
 mod embed;
 mod keys_mut;
+mod models_list;
 mod models_mut;
 mod models_read;
 mod nodes_pools_mut;
@@ -188,6 +189,11 @@ async fn main() {
         // (flag tulis); batch #14 GET by id read-only
         // (flag API saja); method lain tetap Node.
         .route("/api/keys/{id}", any(key_id_route))
+        // Batch API #22: GET/PUT /api/models (katalog
+        // statis ter-embed + kv; PUT flag tulis + notify
+        // models-invalidate). Subroute models lain yang
+        // belum di-port tetap tidak didaftarkan.
+        .route("/api/models", any(api_route))
         // Batch API #7: models alias/disabled kv murni
         // (GET flag API, mutasi flag tulis, tanpa invalidasi).
         .route("/api/models/alias", any(api_route))
@@ -310,6 +316,7 @@ const API_BATCH_PATHS: &[&str] = &[
     "/api/proxy-pools",
     "/api/providers",
     "/api/keys",
+    "/api/models",
     "/api/models/alias",
     "/api/models/disabled",
     "/api/usage/logs",
@@ -708,6 +715,30 @@ fn resolve_data_dir() -> Option<std::path::PathBuf> {
     }
 }
 
+/// File catalog-sync models.dev mungkin ada? Caps GET
+/// /api/models Node dinamis bila file ini ada (spec
+/// batch #22), jadi Rust fallback. DATA_DIR tak
+/// writable membuat Node jatuh ke direktori home
+/// bawaan (dataDir.js), jadi kedua lokasi dicek;
+/// data_dir tidak diketahui = anggap ada (fallback).
+fn catalog_sync_file_maybe_exists(data_dir: Option<&std::path::Path>) -> bool {
+    let Some(dir) = data_dir else {
+        return true;
+    };
+    if dir.join("model-catalog.json").exists() {
+        return true;
+    }
+    #[cfg(windows)]
+    let home_default = std::env::var("APPDATA")
+        .ok()
+        .map(|d| std::path::PathBuf::from(d).join("yurrouter"));
+    #[cfg(not(windows))]
+    let home_default = std::env::var("HOME")
+        .ok()
+        .map(|d| std::path::PathBuf::from(d).join(".yurrouter"));
+    home_default.is_some_and(|d| d != dir && d.join("model-catalog.json").exists())
+}
+
 /// Secret JWT cermin dashboardSession.loadJwtSecret TANPA membuat
 /// file: env JWT_SECRET (placeholder/<32 -> None = fallback Node,
 /// JS melempar di sana) > DATA_DIR/jwt-secret (trim, >=32).
@@ -753,6 +784,7 @@ const API_BATCH2_PATHS: &[&str] = &[
     "/api/proxy-pools",
     "/api/providers",
     "/api/keys",
+    "/api/models",
     "/api/models/alias",
     "/api/models/disabled",
     "/api/usage/logs",
@@ -1256,6 +1288,26 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
                     _ => Batch2::Fallback,
                 }
             }
+            "/api/models" => {
+                // Batch #22 GET: katalog statis ter-embed
+                // + alias/disabled/custom segar DB (cache
+                // Node 30 detik tidak ditiru, spec). File
+                // catalog-sync ada = caps dinamis Node.
+                if catalog_sync_file_maybe_exists(data_dir.as_deref()) {
+                    return Batch2::Fallback;
+                }
+                let (Ok(Some(alias_rows)), Ok(Some(disabled_rows)), Ok(Some(custom_rows))) = (
+                    db.kv_scope_rows_js_order_capped(models_mut::ALIAS_SCOPE, 20_000),
+                    db.kv_scope_rows_js_order_capped(models_mut::DISABLED_SCOPE, 20_000),
+                    db.kv_scope_rows_js_order_capped(models_read::CUSTOM_SCOPE, 20_000),
+                ) else {
+                    return Batch2::Fallback;
+                };
+                match models_list::list_response(&alias_rows, &disabled_rows, &custom_rows) {
+                    Some(v) => Batch2::Allow(v, false),
+                    None => Batch2::Fallback,
+                }
+            }
             "/api/pricing" => {
                 // Batch #16 GET merged segar DB (cache Node
                 // 5 detik tidak ditiru, spec); SQL identik
@@ -1335,6 +1387,7 @@ enum Notify {
     Key(keys_mut::Invalidation),
     Connection(providers_mut::Invalidation),
     Pricing(pricing_mut::Invalidation),
+    Models(models_list::Invalidation),
 }
 
 impl Notify {
@@ -1346,6 +1399,7 @@ impl Notify {
             Notify::Key(_) => "/api/yur/internal/api-key-invalidate",
             Notify::Connection(_) => "/api/yur/internal/connection-invalidate",
             Notify::Pricing(_) => "/api/yur/internal/pricing-invalidate",
+            Notify::Models(_) => "/api/yur/internal/models-invalidate",
         }
     }
     fn label(&self) -> &'static str {
@@ -1356,6 +1410,7 @@ impl Notify {
             Notify::Key(_) => "api-key",
             Notify::Connection(_) => "connection",
             Notify::Pricing(_) => "pricing",
+            Notify::Models(_) => "models",
         }
     }
     fn payload(&self, event_id: &str) -> serde_json::Value {
@@ -1366,6 +1421,7 @@ impl Notify {
             Notify::Key(inv) => inv.payload(event_id),
             Notify::Connection(inv) => inv.payload(event_id),
             Notify::Pricing(inv) => inv.payload(event_id),
+            Notify::Models(inv) => inv.payload(event_id),
         }
     }
 }
@@ -2894,6 +2950,148 @@ async fn models_mutation(
     finish_mutation(state, peer, parts, bytes, outcome).await
 }
 
+/// Batch API Rust #22: PUT /api/models di belakang
+/// YUR_API_RUST_WRITE=1 + token invalidasi + upstream
+/// loopback (docs/rust-models-list-spec.md). Urutan
+/// guard CSRF -> mode publik -> auth -> bentuk body ->
+/// transaksi cek duplikat + upsert. Notify
+/// models-invalidate sesudah COMMIT hanya pada tulis
+/// sukses, persis `cachedModels = null` JS; 400
+/// missing/duplikat tanpa tulis tanpa notify. Tanpa
+/// kanal itu Node yang menulis.
+async fn models_list_mutation(state: AppState, peer: SocketAddr, req: Request) -> Response {
+    if !state.api_rust
+        || !state.api_rust_write
+        || state.invalidate_token.is_none()
+        || !upstream_is_loopback_http(&state.upstream)
+    {
+        return proxy(State(state), ConnectInfo(peer), req).await;
+    }
+    let headers = req.headers().clone();
+    // Header ganda guard/auth atau nilai non-UTF8:
+    // semantik gabung/latin1 Node tidak dicerminkan.
+    let headers_ok = headers.values().all(|v| v.to_str().is_ok())
+        && [
+            "sec-fetch-site",
+            "origin",
+            "host",
+            "cookie",
+            "x-9r-cli-token",
+            "x-yur-public",
+        ]
+        .iter()
+        .all(|name| headers.get_all(*name).iter().count() <= 1);
+    if !headers_ok {
+        return proxy(State(state), ConnectInfo(peer), req).await;
+    }
+    let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+    if let Some(msg) =
+        combos_mut::csrf_error(header("sec-fetch-site"), header("origin"), header("host"))
+    {
+        return batch2_deny(StatusCode::FORBIDDEN, msg);
+    }
+    if state.public_mode && header("x-yur-public") == Some("1") {
+        return batch2_deny(StatusCode::NOT_FOUND, "Not found");
+    }
+    let declared_len = header("content-length").and_then(|v| v.trim().parse::<u64>().ok());
+    if declared_len.is_some_and(|len| len > MUTATION_BODY_CAP as u64) {
+        return proxy(State(state), ConnectInfo(peer), req).await;
+    }
+    let local = is_local_request(peer, &headers);
+    let cookie = header("cookie").map(str::to_string);
+    let cli_token = header("x-9r-cli-token")
+        .filter(|v| !v.is_empty())
+        .map(str::to_string);
+    let (parts, body) = req.into_parts();
+    let bytes = match axum::body::to_bytes(body, MUTATION_BODY_CAP + 1).await {
+        Ok(bytes) if bytes.len() <= MUTATION_BODY_CAP => bytes,
+        _ => return batch2_deny(StatusCode::PAYLOAD_TOO_LARGE, "Payload too large"),
+    };
+    let db_path = state.db_path.clone();
+    let data_dir = state.data_dir.clone();
+    let headroom_url = state.headroom_url.clone();
+    let bytes_for_task = bytes.clone();
+    let outcome = tokio::task::spawn_blocking(move || -> MutOutcome {
+        let Ok(db) = yur_db::YurDb::open_readonly(&db_path) else {
+            return MutOutcome::Fallback;
+        };
+        let Ok(raw) = db.settings_raw() else {
+            return MutOutcome::Fallback;
+        };
+        if !raw.is_object() {
+            return MutOutcome::Fallback;
+        }
+        let merged = api::merge_settings(&raw, &headroom_url);
+        match guard_allows(
+            &db,
+            &merged,
+            cli_token.as_deref(),
+            cookie.as_deref(),
+            local,
+            data_dir.as_deref(),
+        ) {
+            Guard::Allow => {}
+            Guard::Deny => return MutOutcome::Deny(StatusCode::UNAUTHORIZED, "Unauthorized"),
+            Guard::Fallback => return MutOutcome::Fallback,
+        }
+        drop(db);
+        // Bentuk body: missing 400 + rusak 500
+        // deterministik sebelum DB, persis urutan JS.
+        let fields = match models_list::list_put_shape(&bytes_for_task) {
+            models_mut::BodyShape::Fields(f) => f,
+            models_mut::BodyShape::Malformed => {
+                return MutOutcome::Done(
+                    500,
+                    serde_json::json!({ "error": "Failed to update alias" }),
+                    None,
+                    false,
+                )
+            }
+            models_mut::BodyShape::Fallback => return MutOutcome::Fallback,
+        };
+        if matches!(fields, models_list::ListPut::Missing) {
+            return MutOutcome::Done(
+                400,
+                serde_json::json!({ "error": "Model and alias required" }),
+                None,
+                false,
+            );
+        }
+        let Some(mut writer) = yur_db::models_kv_writer::ModelsKvWriter::open(&db_path) else {
+            return MutOutcome::Fallback;
+        };
+        let mut wrote = false;
+        let outcome = writer.mutate_scope(models_mut::ALIAS_SCOPE, 20_000, |rows| {
+            let decision = models_list::decide_list_put(&fields, rows);
+            wrote = matches!(
+                decision,
+                yur_db::models_kv_writer::ModelsKvDecision::Upsert { .. }
+            );
+            decision
+        });
+        match outcome {
+            yur_db::models_kv_writer::ModelsKvWriteOutcome::Done(status, body) => MutOutcome::Done(
+                status,
+                body,
+                wrote.then_some(Notify::Models(models_list::Invalidation)),
+                false,
+            ),
+            yur_db::models_kv_writer::ModelsKvWriteOutcome::Fallback => MutOutcome::Fallback,
+            // Commit ambigu: tanpa fallback/notify
+            // (upsert idempoten, retry aman — spec).
+            yur_db::models_kv_writer::ModelsKvWriteOutcome::Ambiguous => MutOutcome::Done(
+                500,
+                serde_json::json!({ "error": "Failed to update alias" }),
+                None,
+                false,
+            ),
+        }
+    })
+    .await
+    .unwrap_or(MutOutcome::Fallback);
+    finish_mutation(state, peer, parts, bytes, outcome).await
+}
+
 /// Batch API #10: POST /api/models/pricing-summary
 /// read-only di belakang YUR_API_RUST=1 saja (bukan flag
 /// tulis, tanpa token invalidasi/notify/tulis DB).
@@ -3703,6 +3901,9 @@ async fn api_route(
     if path == "/api/providers" && method == axum::http::Method::POST {
         return providers_mutation(state, peer, req).await;
     }
+    if path == "/api/models" && method == axum::http::Method::PUT {
+        return models_list_mutation(state, peer, req).await;
+    }
     if path == "/api/models/alias" && method == axum::http::Method::PUT {
         return models_mutation(state, peer, req, ModelsKind::AliasPut).await;
     }
@@ -3743,6 +3944,7 @@ async fn api_route(
     // header ganda, x-yur-public ganda bukan "1" di
     // guard JS).
     if path == "/api/key-templates"
+        || path == "/api/models"
         || path == "/api/pricing"
         || path == "/api/usage/chart"
         || path == "/api/usage/request-details"
@@ -3894,6 +4096,13 @@ mod tests {
         assert!(is_proxy_path("/api/models/test/extra"));
         assert!(!is_proxy_path(r"/api/models/test/..\settings"));
         assert!(!is_proxy_path("/api/models/catalog-sync"));
+        // Batch #22: /api/models persis + varian fallback
+        // Node; subpath tak dikenal tetap bukan batch.
+        assert!(is_proxy_path("/api/models"));
+        assert!(is_proxy_path("/API/MODELS"));
+        assert!(is_proxy_path("/api/models/"));
+        assert!(!is_proxy_path("/api/models/extra"));
+        assert!(!is_proxy_path(r"/api/models/..\settings"));
         // Batch #21: /api/usage/request-details + subpath
         // fallback Node; export BUKAN path batch.
         assert!(is_proxy_path("/api/usage/request-details"));
@@ -3950,6 +4159,7 @@ mod tests {
         assert!(!is_proxy_path("/api/yur/internal/api-key-invalidate"));
         assert!(!is_proxy_path("/api/yur/internal/connection-invalidate"));
         assert!(!is_proxy_path("/api/yur/internal/pricing-invalidate"));
+        assert!(!is_proxy_path("/api/yur/internal/models-invalidate"));
     }
 
     #[test]

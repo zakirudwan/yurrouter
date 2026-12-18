@@ -1193,3 +1193,56 @@ single binary final, tes HP, aktivasi produksi
 (pale-tide/hermes-orkut tidak disentuh), push/CI.
 Sisa 200 route-method asli belum tersentuh. Kuota
 15+15 tidak terpenuhi (satu agent).
+
+## Batch API #22 (GET/PUT /api/models), 18 Des 2026
+Spec docs/rust-models-list-spec.md, di atas batch #21
+usage request-details (f7ca557c, golden 1282/1282;
+200 route-method asli sisa). Dua route-method baru:
+GET daftar model + PUT alias. GET flag YUR_API_RUST
+saja: katalog statis 3006 entri (AI_MODELS +
+providerAlias + caps 8 field + thinking_levels)
+ter-embed codegen gen-models-catalog.mjs dari JS
+hidup, saring disabled (rantai || alias->provider,
+[] truthy menang, falsy lanjut, invalid=[]) + alias
+fullModel dari DB segar per request (cache Node 30
+detik tidak ditiru, deviasi lebih segar pola
+pricing), query diabaikan, guard publik->auth header
+ganda fallback sebelum publik. Subset fallback Node:
+file model-catalog.json ada di DATA_DIR/home bawaan
+(caps dinamis catalog-sync), custom model mungkin
+selamat (caps/thinking heuristik arbitrer; yang
+pasti terbuang id falsy/kind bukan llm/shadow
+full-routed daftar tersaring tidak menghalangi),
+__proto__ scope mana pun, bentuk relevan aneh
+(alias truthy bukan string, disabled truthy bukan
+array, escape surrogate/deep/overflow), baris asing
+aneh tidak menghalangi, cap 20rb/scope, tabel
+hilang. PUT flag tulis + token invalidasi + upstream
+loopback: CSRF->publik->auth, subset {model,alias}
+missing/falsy 400 + rusak 500 deterministik sebelum
+DB, cek duplikat alias Object.entries dalam
+transaksi IMMEDIATE (baris __proto__ dilewati,
+model __proto__/asing/angka fallback), upsert
+key=model value=alias (kebalikan route alias),
+notify kanal baru models-invalidate sesudah COMMIT
+hanya tulis sukses membersihkan cache 30 detik Node
+(cache dipindah modul bersama modelsListCache,
+guard pengecualian sempit, payload v1 dedupe,
+400 tanpa notify, COMMIT ambigu 500 tanpa notify).
+Writer kv diperluas mutate_scope baca-scope-dalam-
+transaksi cap+TEXT. Budget-per-key mati, branding
+tetap, Keybit/xiangchipi/Kei mati. Golden lawan JS
+hidup 1320/1320 (referensi modul katalog/caps/
+thinking hidup), sidecar unit 105/105, yur-db 42+5,
+unit invalidasi JS 6/6, fmt+clippy -D warnings
+bersih, eslint bersih. Belum: usage lain 7 route
+(stats/history/stream in-memory, export payload,
+[connectionId] jaringan+refresh menulis),
+catalog-sync GET/POST + models/test POST, PUT
+providers/keys sisa, OAuth/auth mutasi,
+cli-tools/tunnel/headroom/pxpipe, executor/
+translator penuh, switch penulis DB, single binary
+final, tes HP, aktivasi produksi (pale-tide/
+hermes-orkut tidak disentuh), push/CI. Sisa 198
+route-method asli belum tersentuh. Kuota 15+15 tidak
+terpenuhi (satu agent).
