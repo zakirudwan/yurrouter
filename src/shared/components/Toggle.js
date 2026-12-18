@@ -10,6 +10,7 @@ export default function Toggle({
   disabled = false,
   size = "md",
   className,
+  ariaLabel,
 }) {
   const sizes = {
     sm: { track: "w-8 h-4", thumb: "size-3", translate: "translate-x-4" },
@@ -24,7 +25,8 @@ export default function Toggle({
   return (
     <div
       className={cn(
-        "flex items-center gap-3",
+        // Hit-area baris minimal 44px (target sentuh HP).
+        "flex min-h-[44px] items-center gap-3",
         disabled && "opacity-50 cursor-not-allowed",
         className
       )}
@@ -33,10 +35,14 @@ export default function Toggle({
         type="button"
         role="switch"
         aria-checked={checked}
+        aria-label={ariaLabel || label || undefined}
         disabled={disabled}
         onClick={handleClick}
         className={cn(
           "relative inline-flex shrink-0 cursor-pointer rounded-full",
+          // Perluas area sentuh vertikal ke >=44px tanpa mengubah
+          // tampilan track.
+          "before:absolute before:inset-x-0 before:-inset-y-[10px] before:content-['']",
           "transition-colors duration-200 ease-in-out",
           "focus:outline-none focus:ring-2 focus:ring-brand-500/30",
           checked ? "bg-brand-500" : "bg-surface-3",
@@ -55,7 +61,11 @@ export default function Toggle({
         />
       </button>
       {(label || description) && (
-        <div className="flex flex-col">
+        // Label terlihat ikut clickable (bukan hanya switch-nya).
+        <div
+          className={cn("flex flex-col py-2", !disabled && "cursor-pointer")}
+          onClick={handleClick}
+        >
           {label && (
             <span className="text-sm font-medium text-text-main">{label}</span>
           )}

@@ -39,17 +39,38 @@ const SEVERITY_RE = /(error|failed|failure|exception|traceback|fail|ts\d{4}|✖|
 
 // Batas keamanan/perf mesin B (audit RTK): pola filter berasal dari
 // data 55 filter; tanpa cap, satu baris 16KB memicu ReDoS shell-grep
-// (±5,3 dtk terukur). Match pola hanya di window kepala, tiap baris
-// dipotong sebelum regex; teks raksasa/kecil dilewatkan utuh
-// (fail-open, output normal di bawah cap tidak berubah).
+// (±5,3 dtk terukur) dan 900 baris spasi 1024 memicu ReDoS
+// vitest/jest `\s+at\s+` (13,7 dtk terukur reviewer). Match pola
+// hanya di window kepala, tiap baris dipotong sebelum regex, baris
+// whitespace-only dilewati sebelum includePatterns, pola stack-trace
+// ditulis ulang non-backtracking (compileSafe), dan ada budget
+// total per panggilan compressToolMessages. Teks di luar cap
+// dilewatkan utuh (fail-open kompresi; output normal di bawah cap
+// tidak berubah).
 export const RTK_LIMITS = Object.freeze({
   maxTextChars: 1_000_000,
   minTextChars: 100,
   matchWindowChars: 4096,
   maxLineCharsForMatch: 512,
-  maxLineCharsForApply: 1024,
+  maxLineCharsForApply: 512,
+  maxLinesPerMessage: 20_000,
+  maxTotalCharsPerCall: 2_000_000,
+  maxToolTextsPerCall: 512,
+  maxCommandChars: 8192,
+  maxArgsChars: 8192,
+  maxJsonDepth: 100,
 });
 const testCapped = (re, line) => re.test(line.length > RTK_LIMITS.maxLineCharsForApply ? line.slice(0, RTK_LIMITS.maxLineCharsForApply) : line);
+// Scan teks penuh yang murah: per baris, cap 512, baris kosong dilewati,
+// berhenti di match pertama. Dipakai untuk matchOutput.unless supaya
+// error di EKOR (di luar match window kepala) tetap terlihat.
+function matchesAnyLine(patterns, lines) {
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    if (patterns.some((re) => testCapped(re, line))) return true;
+  }
+  return false;
+}
 function matchWindow(text) {
   return text.slice(0, RTK_LIMITS.matchWindowChars)
     .split("\n")
@@ -70,8 +91,13 @@ export function normalizeFilterCategory(cat) {
 
 function compileSafe(pat) {
   if (!pat) return null;
-  try { return new RegExp(pat, "im"); } catch { /* pola Go RE2 yang tak valid di JS */ }
-  try { return new RegExp(pat); } catch { return null; }
+  // `\s+at\s+` (vitest/jest includePatterns) backtracking kuadratik di
+  // baris spasi panjang: engine mencoba tiap posisi awal dan \s+
+  // memindai sampai ujung. Satu spasi sebelum "at" cukup untuk stack
+  // trace ("    at fn") maupun "failed at x", dan linear.
+  const safe = String(pat).replaceAll("\\s+at\\s+", "(?:^|\\s)at\\s");
+  try { return new RegExp(safe, "im"); } catch { /* pola Go RE2 yang tak valid di JS */ }
+  try { return new RegExp(safe); } catch { return null; }
 }
 const compileList = (pats) => (pats || []).map(compileSafe).filter(Boolean);
 
@@ -115,13 +141,34 @@ export function rtkFilterCatalog(opts = {}) {
 
 function isFilterEnabled(f, opts = {}) {
   // Per-combo storage: array allowlists; direct callers: maps {id:bool}.
-  // Both present = AND. Category entries normalized (cloud->docker etc).
+  // Both present = AND. Entries dinormalisasi trim+lowercase (kategori
+  // juga alias cloud->docker dll), konsisten dengan pipelineSettings
+  // dan GET /api/yur/rtk/filters.
   let filterOk = true, categoryOk = true;
-  if (Array.isArray(opts.filters)) filterOk = opts.filters.includes(f.id);
-  else if (opts.filters && Object.prototype.hasOwnProperty.call(opts.filters, f.id)) filterOk = !!opts.filters[f.id];
+  if (Array.isArray(opts.filters)) {
+    filterOk = opts.filters.some((v) => String(v).trim().toLowerCase() === f.id);
+  } else if (opts.filters && Object.prototype.hasOwnProperty.call(opts.filters, f.id)) filterOk = !!opts.filters[f.id];
   if (Array.isArray(opts.categories)) categoryOk = opts.categories.map(normalizeFilterCategory).includes(f.category);
   else if (opts.categories && Object.prototype.hasOwnProperty.call(opts.categories, f.category)) categoryOk = !!opts.categories[f.category];
   return filterOk && categoryOk;
+}
+
+/** Kedalaman nesting kurung JSON (sadar string/escape), berhenti di cap. */
+function jsonDepthExceeds(t, cap) {
+  let depth = 0, inString = false, escaped = false;
+  for (let i = 0; i < t.length; i++) {
+    const ch = t[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') inString = true;
+    else if (ch === "{" || ch === "[") { if (++depth > cap) return true; }
+    else if (ch === "}" || ch === "]") depth = Math.max(0, depth - 1);
+  }
+  return false;
 }
 
 /** Dokumen JSON utuh? (guard utama — jangan rewrite JSON per baris) */
@@ -132,6 +179,9 @@ export function isStructuredJson(text) {
   // Tolak cepat tanpa regex full-text: hanya dokumen yang dibuka dan
   // ditutup kurung JSON yang layak di-parse.
   if (t.length < 2 || (t[0] !== "{" && t[0] !== "[") || (t.at(-1) !== "}" && t.at(-1) !== "]")) return false;
+  // Nesting dalam: perlakukan sebagai JSON terstruktur TANPA parse
+  // penuh (guard saja — teks dilewatkan utuh, tidak di-rewrite).
+  if (jsonDepthExceeds(t, RTK_LIMITS.maxJsonDepth)) return true;
   try { JSON.parse(t); return true; } catch { return false; }
 }
 
@@ -141,7 +191,9 @@ export function matchRtkFilter(text, command, opts = {}) {
   // sekali; jangan parse ulang di sini.
   if (!opts._jsonChecked && isStructuredJson(text)) return null;
   const filters = loadRtkFilters();
-  const cmd = normalizeCommand(command);
+  // Cap command SEBELUM normalize/regex: command raksasa tidak boleh
+  // jadi vektor ReDoS pola commands.
+  const cmd = normalizeCommand(String(command ?? "").slice(0, RTK_LIMITS.maxCommandChars));
   if (cmd) {
     for (const f of filters) {
       if (!isFilterEnabled(f, opts)) continue;
@@ -161,6 +213,7 @@ export function matchRtkFilter(text, command, opts = {}) {
 function preservedDiagnosticLines(middle, kept, f) {
   const keptSet = new Set(kept);
   return middle.filter((line) =>
+    line.trim() &&
     !keptSet.has(line) &&
     (testCapped(SEVERITY_RE, line) ||
       f.errorPatterns.some((re) => testCapped(re, line)) ||
@@ -171,25 +224,42 @@ export function applyRtkFilter(f, text, maxLinesLimit = 0) {
   const techniques = [f.id];
   let curr = String(text);
   if (f.stripAnsi) curr = curr.replace(ANSI_RE, "");
+  let lines = curr.split("\n");
+  const origCount = lines.length;
+  // Cap baris per pesan: di luar ini passthrough utuh (fail-open).
+  if (origCount > RTK_LIMITS.maxLinesPerMessage) return { text: curr, techniques };
   const moWindow = matchWindow(curr);
   for (const mo of f.matchOutputs) {
-    if (mo.pattern.test(moWindow) && !(mo.unless && mo.unless.test(moWindow))) {
-      return { text: mo.message, techniques: [...techniques, `${f.id}:match-output`] };
-    }
+    if (!mo.pattern.test(moWindow)) continue;
+    // unless + errorPatterns filter dicek ke TEKS PENUH (scan murah
+    // per baris ber-cap), bukan hanya window kepala: error di ekor
+    // tidak boleh diganti pesan sukses ("vite: build ok" /
+    // "git: switched branch"). errorPatterns jadi unless implisit
+    // untuk matchOutput tanpa unless (mis. git-branch "Already on").
+    const blockers = [...(mo.unless ? [mo.unless] : []), ...f.errorPatterns];
+    if (blockers.length && matchesAnyLine(blockers, lines)) continue;
+    return { text: mo.message, techniques: [...techniques, `${f.id}:match-output`] };
   }
-  const origCount = curr.split("\n").length;
-  let lines = curr.split("\n");
   if (f.dropPatterns.length) {
-    lines = lines.filter((l) => !f.dropPatterns.some((re) => testCapped(re, l)));
+    // Baris whitespace-only: keputusan drop cukup diuji sekali ke
+    // sampel kosong, bukan regex per baris spasi panjang.
+    const dropBlank = f.dropPatterns.some((re) => re.test(" ".repeat(512)) || re.test(""));
+    lines = lines.filter((l) =>
+      l.trim() ? !f.dropPatterns.some((re) => testCapped(re, l)) : !dropBlank);
   }
   if (f.includePatterns.length) {
+    // Baris whitespace-only dilewati SEBELUM regex: tidak pernah jadi
+    // baris diagnostik, dan pola `\s+at\s+` di baris spasi 1024 adalah
+    // vektor ReDoS yang dilaporkan reviewer.
     const kept = lines.filter((l) =>
-      f.includePatterns.some((re) => testCapped(re, l)) || testCapped(SEVERITY_RE, l));
+      l.trim() &&
+      (f.includePatterns.some((re) => testCapped(re, l)) || testCapped(SEVERITY_RE, l)));
     if (kept.length > 0) { lines = kept; techniques.push(`${f.id}:include`); }
   }
   if (f.collapsePatterns.length) {
     const seen = new Set();
     lines = lines.filter((l) => {
+      if (!l.trim()) return true; // baris kosong bukan baris collapse
       if (!f.collapsePatterns.some((re) => testCapped(re, l))) return true;
       const key = l.trim();
       if (seen.has(key)) return false;
@@ -244,6 +314,12 @@ export function compressToolOutput(text, opts = {}) {
   if (input.length > RTK_LIMITS.maxTextChars) return { ...base, reason: "too-large" };
   if (isStructuredJson(input)) return { ...base, reason: "json-guard" };
   if (input.length < RTK_LIMITS.minTextChars) return { ...base, reason: "too-small" };
+  // Cap baris per pesan (hitung murah, berhenti di cap).
+  let lineCount = 1;
+  for (let i = 0; i < input.length && lineCount <= RTK_LIMITS.maxLinesPerMessage; i++) {
+    if (input.charCodeAt(i) === 10) lineCount++;
+  }
+  if (lineCount > RTK_LIMITS.maxLinesPerMessage) return { ...base, reason: "too-many-lines" };
   const f = matchRtkFilter(input, opts.command || "", { ...opts, _jsonChecked: true });
   if (!f) return { ...base, reason: "no-filter" };
   const { text: out, techniques } = applyRtkFilter(f, input, opts.maxLines || 0);
@@ -257,112 +333,132 @@ export function compressToolOutput(text, opts = {}) {
 
 // Ekstrak command dari argumen tool-call (bash/shell style):
 // {command|cmd|script: "..."} sebagai object atau string JSON.
+// Cap SEBELUM JSON.parse/regex: argumen string >8KB tidak di-parse
+// sama sekali, command dipotong 8KB.
 function commandFromArgs(args) {
   let obj = args;
   if (typeof args === "string") {
+    if (args.length > RTK_LIMITS.maxArgsChars) return "";
     try { obj = JSON.parse(args); } catch { return ""; }
   }
   if (!obj || typeof obj !== "object") return "";
   for (const key of ["command", "cmd", "script"]) {
-    if (typeof obj[key] === "string" && obj[key].trim()) return obj[key];
+    if (typeof obj[key] === "string" && obj[key].trim()) {
+      return obj[key].slice(0, RTK_LIMITS.maxCommandChars);
+    }
   }
   return "";
 }
 
-// Peta tool_call_id/tool_use_id/call_id -> command dari tool_calls
-// sebelumnya, supaya filter command-scoped (55 filter) hidup di jalur
-// pesan, bukan hanya generic/pattern. Tanpa command eksplisit di
-// argumen, tidak ada entri (nama tool saja bukan command).
-function commandMapFromMessages(messages) {
-  const map = new Map();
-  for (const msg of messages) {
-    if (!msg || typeof msg !== "object") continue;
-    if (Array.isArray(msg.tool_calls)) {
-      for (const tc of msg.tool_calls) {
-        const cmd = commandFromArgs(tc?.function?.arguments ?? tc?.arguments);
-        if (tc?.id && cmd) map.set(String(tc.id), cmd);
-      }
-    }
-    if (msg.function_call) {
-      const cmd = commandFromArgs(msg.function_call.arguments);
-      if (msg.id && cmd) map.set(String(msg.id), cmd);
-    }
-    if (msg.type === "function_call") {
-      const cmd = commandFromArgs(msg.arguments);
-      const id = msg.call_id || msg.id;
-      if (id && cmd) map.set(String(id), cmd);
-    }
-    if (Array.isArray(msg.content)) {
-      for (const block of msg.content) {
-        if (block?.type === "tool_use" && block.id) {
-          const cmd = commandFromArgs(block.input);
-          if (cmd) map.set(String(block.id), cmd);
-        }
-      }
+// Daftarkan command tool-call SATU pesan ke peta. Dipanggil SESUDAH
+// pesan itu diproses sebagai hasil (sekuensial): hasil hanya boleh
+// memakai tool_call SEBELUMNYA, dan id duplikat tidak menimpa entri
+// pertama. Tanpa command eksplisit di argumen, tidak ada entri (nama
+// tool saja bukan command).
+function registerCommands(msg, map) {
+  const put = (id, cmd) => {
+    if (id != null && cmd && !map.has(String(id))) map.set(String(id), cmd);
+  };
+  if (Array.isArray(msg.tool_calls)) {
+    for (const tc of msg.tool_calls) {
+      put(tc?.id, commandFromArgs(tc?.function?.arguments ?? tc?.arguments));
     }
   }
-  return map;
+  if (msg.function_call) put(msg.id, commandFromArgs(msg.function_call.arguments));
+  if (msg.type === "function_call") {
+    put(msg.call_id || msg.id, commandFromArgs(msg.arguments));
+  }
+  if (Array.isArray(msg.content)) {
+    for (const block of msg.content) {
+      if (block?.type === "tool_use" && block.id) put(block.id, commandFromArgs(block.input));
+    }
+  }
 }
 
-const isErrorResult = (x) => x?.is_error === true || x?.status === "error";
+// Varian is_error/status dari berbagai client dinormalisasi:
+// true/"true"/1, isError, status error|failed|failure (case bebas),
+// atau field error terisi pada hasil tool.
+function isErrorResult(x) {
+  if (!x || typeof x !== "object") return false;
+  const flag = x.is_error ?? x.isError;
+  if (flag === true || flag === 1 || String(flag).trim().toLowerCase() === "true") return true;
+  const status = String(x.status ?? "").trim().toLowerCase();
+  if (status === "error" || status === "failed" || status === "failure" || status === "errored") return true;
+  return Boolean(x.error);
+}
 
 /**
  * Kompres isi hasil tool di daftar pesan (OpenAI role:"tool" string content,
  * Anthropic blok tool_result teks). Pesan tool_calls/function_call dan isi
  * JSON dilewatkan utuh. Mengembalikan salinan; input tidak dimutasi.
+ * Budget total per panggilan (opts.budgetChars / opts.maxToolTexts
+ * untuk override): teks hasil tool di luar budget dilewatkan utuh.
  */
 export function compressToolMessages(messages, opts = {}) {
   if (!Array.isArray(messages) || !rtkEnabled(opts)) {
     return { messages, changedCount: 0, savedChars: 0 };
   }
-  const commands = commandMapFromMessages(messages);
+  const budgetChars = Number.isFinite(opts.budgetChars) && opts.budgetChars > 0
+    ? opts.budgetChars : RTK_LIMITS.maxTotalCharsPerCall;
+  const maxTexts = Number.isFinite(opts.maxToolTexts) && opts.maxToolTexts > 0
+    ? opts.maxToolTexts : RTK_LIMITS.maxToolTextsPerCall;
+  const commands = new Map();
   const commandFor = (id) => (id != null && commands.get(String(id))) || opts.command || "";
   let changedCount = 0;
   let savedChars = 0;
-  const out = messages.map((msg) => {
-    if (!msg || typeof msg !== "object") return msg;
-    if (msg.tool_calls || msg.function_call) return msg; // guard tool-call
-    if (isErrorResult(msg)) return msg; // error trace utuh
-    if (msg.role === "tool" && typeof msg.content === "string") {
-      const r = compressToolOutput(msg.content, { ...opts, enabled: true, command: commandFor(msg.tool_call_id) });
-      if (!r.changed) return msg;
-      changedCount++; savedChars += r.savedChars;
-      return { ...msg, content: r.text };
+  let spentChars = 0;
+  let spentTexts = 0;
+  const tryCompress = (text, command) => {
+    if (spentTexts >= maxTexts || spentChars + text.length > budgetChars) return null;
+    spentTexts++;
+    spentChars += text.length;
+    const r = compressToolOutput(text, { ...opts, enabled: true, command });
+    if (!r.changed) return null;
+    changedCount++; savedChars += r.savedChars;
+    return r.text;
+  };
+  const out = [];
+  for (const msg of messages) {
+    if (!msg || typeof msg !== "object") { out.push(msg); continue; }
+    let next = msg;
+    if (!msg.tool_calls && !msg.function_call && !isErrorResult(msg)) {
+      if (msg.role === "tool" && typeof msg.content === "string") {
+        const text = tryCompress(msg.content, commandFor(msg.tool_call_id));
+        if (text != null) next = { ...msg, content: text };
+      } else if (msg.type === "function_call_output" && typeof msg.output === "string") {
+        const text = tryCompress(msg.output, commandFor(msg.call_id));
+        if (text != null) next = { ...msg, output: text };
+      } else if (Array.isArray(msg.content)) {
+        let touched = false;
+        const content = msg.content.map((block) => {
+          if (!block || block.type !== "tool_result" || isErrorResult(block)) return block;
+          const command = commandFor(block.tool_use_id);
+          if (typeof block.content === "string") {
+            const text = tryCompress(block.content, command);
+            if (text == null) return block;
+            touched = true;
+            return { ...block, content: text };
+          }
+          if (Array.isArray(block.content)) {
+            const inner = block.content.map((b) => {
+              if (!b || b.type !== "text" || typeof b.text !== "string") return b;
+              const text = tryCompress(b.text, command);
+              if (text == null) return b;
+              touched = true;
+              return { ...b, text };
+            });
+            return { ...block, content: inner };
+          }
+          return block;
+        });
+        if (touched) next = { ...msg, content };
+      }
     }
-    if (msg.type === "function_call_output" && typeof msg.output === "string") {
-      const r = compressToolOutput(msg.output, { ...opts, enabled: true, command: commandFor(msg.call_id) });
-      if (!r.changed) return msg;
-      changedCount++; savedChars += r.savedChars;
-      return { ...msg, output: r.text };
-    }
-    if (Array.isArray(msg.content)) {
-      let touched = false;
-      const content = msg.content.map((block) => {
-        if (!block || block.type !== "tool_result") return block;
-        if (isErrorResult(block)) return block;
-        const command = commandFor(block.tool_use_id);
-        if (typeof block.content === "string") {
-          const r = compressToolOutput(block.content, { ...opts, enabled: true, command });
-          if (!r.changed) return block;
-          touched = true; changedCount++; savedChars += r.savedChars;
-          return { ...block, content: r.text };
-        }
-        if (Array.isArray(block.content)) {
-          const inner = block.content.map((b) => {
-            if (!b || b.type !== "text" || typeof b.text !== "string") return b;
-            const r = compressToolOutput(b.text, { ...opts, enabled: true, command });
-            if (!r.changed) return b;
-            touched = true; changedCount++; savedChars += r.savedChars;
-            return { ...b, text: r.text };
-          });
-          return { ...block, content: inner };
-        }
-        return block;
-      });
-      return touched ? { ...msg, content } : msg;
-    }
-    return msg;
-  });
+    out.push(next);
+    // Sekuensial: command pesan ini baru tersedia untuk hasil
+    // BERIKUTNYA, bukan hasil di pesan yang sama/sebelumnya.
+    registerCommands(msg, commands);
+  }
   return { messages: out, changedCount, savedChars };
 }
 

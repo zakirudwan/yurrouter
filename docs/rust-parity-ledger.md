@@ -63,8 +63,9 @@ selama fallback > 0 atau ada unit gagal gate.
   1488 di script-nya; filter regex RTK sengaja TIDAK diport ke Rust
   batch ini (risiko paritas/ReDoS regex belum bergolden per filter)
   — fondasi cap JS + golden dedup/normalize native existing dulu.
-  Belum ada modul 9router-rs teradopsi (registry di
-  docs/rust-9router-rs-adoption.md kosong).
+  Belum ada modul 9router-rs teradopsi (tabel registry adopsi di
+  docs/rust-9router-rs-adoption.md masih kosong — itu tabel
+  pencatatan, bukan modul kode).
 - Fallback rate: BELUM nol — ±192 route-method asli belum tersentuh
   (dari 244 file route.js), executor/translator penuh belum,
   switch penulis DB belum, tunnel state proses Node belum.

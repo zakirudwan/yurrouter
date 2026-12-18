@@ -167,7 +167,7 @@ describe("PR #1175 - false positive risks", () => {
     expect(buildOutput(input)).toBe("ERROR: Database connection timeout");
   });
 
-  it("generic 'Compiling templates' (non-build context) triggers buildOutput", () => {
+  it("generic '[INFO] Compiling templates' (non-build context) does NOT trigger buildOutput", () => {
     const input = [
       "[INFO] Starting application",
       "[INFO]   Compiling templates for view layer",

@@ -42,8 +42,9 @@ masking scan, free pool, and other YurRouter-specific features) are
 distributed under the same MIT terms as the upstream foundation in
 LICENSE, unless a file states otherwise.
 
-5. 9router-rs (Rust implementation reference only — as of this
-   notice NO module from it has been adopted into YurRouter)
+5. 9router-rs (Rust implementation reference only — as of
+   2026-12-18, the date of this notice, NO module from it has been
+   adopted into YurRouter)
    Source: zakirkun/9router-rs @ 84b0671. The repository is a
    private/personal project shared by its author, a friend of the
    maintainer, who gave personal permission to copy via Telegram on

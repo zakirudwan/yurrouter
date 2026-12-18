@@ -300,6 +300,8 @@ export async function handleChat(request, clientRawRequest = null, opts = null) 
       comboName: modelStr,
       comboStrategies: settings.comboStrategies,
       keyRules: keyAccess?.rules,
+      // Header bypass token-saver mematikan kompresi konteks juga.
+      headers: clientRawRequest?.headers || null,
     });
     if (compression.enabled) {
       const res = compressChatBody(body, compression);

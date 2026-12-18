@@ -178,7 +178,7 @@ export default function PersonaSettingsCard() {
         <Toggle checked={form.stacking===true} onChange={(v)=>setForm(prev=>({...prev,stacking:v}))} label="Tumpuk (stacking) semua scope aktif" disabled={loading||saving} />
         <Toggle checked={form.chatScriptEnabled===true} onChange={(v)=>setForm(prev=>({...prev,chatScriptEnabled:v}))} label="Chat-script (riwayat sisipan)" disabled={loading||saving} />
       </div>
-      <p className="text-xs text-text-muted mb-4">Tumpuk OFF (default): satu scope prioritas tertinggi saja. Tumpuk ON: global → API key → combo → provider → model disisipkan berurutan. Scope yang dimatikan di bawah dilewati di kedua mode.</p>
+      <p className="text-xs text-text-muted mb-4">Tumpuk OFF (default): satu scope prioritas tertinggi saja. Tumpuk ON: global → API key → combo → provider → model disisipkan berurutan. Scope yang dimatikan di bawah dilewati di kedua mode. <strong>Eksklusif</strong> pada binding hanya berlaku bila Tumpuk (stacking) ON: binding eksklusif pertama menghentikan tumpukan dan hanya persona itu yang dipakai; bila Tumpuk OFF, Eksklusif diabaikan.</p>
       <div className="flex flex-col gap-5">
         <div className="flex flex-col gap-3">
           <p className="text-sm font-medium">Preset</p>
@@ -266,12 +266,14 @@ export default function PersonaSettingsCard() {
                   checked={binding.enabled !== false}
                   onChange={(v) => patchBinding(scope.key, index, { enabled: v })}
                   label="Aktif"
+                  ariaLabel={`Binding ${scope.key} ${binding.key || index + 1} aktif`}
                   disabled={loading || saving}
                 />
                 <Toggle
                   checked={binding.exclusive === true}
                   onChange={(v) => patchBinding(scope.key, index, { exclusive: v })}
                   label="Eksklusif"
+                  ariaLabel={`Binding ${scope.key} ${binding.key || index + 1} eksklusif (hanya berlaku bila stacking ON)`}
                   disabled={loading || saving}
                 />
                 <Button variant="secondary" onClick={() => removeBinding(scope.key, index)} disabled={loading || saving}>

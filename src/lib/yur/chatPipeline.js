@@ -149,7 +149,8 @@ export function resolvePipelineConfig({
   tokenSaverBypassed = null,
 } = {}) {
   // Header x-yurrouter-token-saver: off (alias x-9router-*) mematikan
-  // RTK mesin B per-request, sama seperti mesin A di chatCore.
+  // token saver pipeline (RTK mesin B + GCF) per-request, sama
+  // seperti mesin A/REA di chatCore dan kompresi konteks di chat.js.
   const saverBypassed = tokenSaverBypassed != null
     ? Boolean(tokenSaverBypassed)
     : isTokenSaverBypassed(headers);
@@ -218,10 +219,12 @@ export function resolvePipelineConfig({
   // GCF: flag + opt-in combo pipeline.gcf. Hanya memadatkan konten
   // tool-role yang JSON tabular (compactTabular fail-safe: bukan JSON /
   // tidak lebih kecil = teks asli). Headroom eksternal TIDAK di-wire di
-  // sini (spawn proses per request bukan urusan pipeline).
+  // sini (spawn proses per request bukan urusan pipeline). GCF adalah
+  // token saver: header bypass "off" mematikannya juga.
   const gcfCfg = asConfigObject(raw.gcf);
   const gcf = {
-    active: Boolean(flagOn("gcf", flagOpts) && gcfCfg && gcfCfg.enabled !== false),
+    active: Boolean(flagOn("gcf", flagOpts) && gcfCfg && gcfCfg.enabled !== false && !saverBypassed),
+    bypassed: saverBypassed,
   };
 
   // Web Executors: flag + opt-in combo pipeline.webExecutors

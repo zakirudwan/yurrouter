@@ -57,14 +57,21 @@ export const RTK_STYLES = Object.freeze([
 export const RTK_FILTER_IDS = Object.freeze(["git-status", "git-branch", "git-diff", "build-typescript", "test-vitest", "test-cargo", "test-go", "test-jest", "test-pytest", "build-eslint", "terraform-plan", "tofu-plan", "playwright", "build-webpack", "docker-logs", "npm-audit", "build-vite", "docker-build", "golangci-lint", "mypy", "ruff", "shell-grep", "biome", "shell-find", "prettier", "dotnet", "gradle", "kubectl", "make", "systemctl-status", "aws", "nx", "turbo", "gcloud", "rubocop", "rsync", "pip", "poetry-install", "ssh", "uv-sync", "bundle-install", "curl", "error-stacktrace", "gh", "git-log", "json-output", "wget", "ps", "df", "du", "composer", "npm-install", "docker-ps", "shell-ls", "generic-output"]);
 export const RTK_CATEGORIES = Object.freeze(["git", "build", "test", "package", "docker", "system"]);
 // Alias kategori mentah dari data filter -> kategori ternormalisasi.
-const RTK_CATEGORY_ALIASES = { cloud: "docker", infra: "docker", shell: "system", generic: "system" };
+export const RTK_CATEGORY_ALIASES = Object.freeze({ cloud: "docker", infra: "docker", shell: "system", generic: "system" });
 
-function normalizeRtkAllowlist(value, label, known, alias = {}) {
+/**
+ * Normalisasi allowlist filter/kategori RTK: trim + lowercase +
+ * alias kategori + dedupe, id tak dikenal = error. Dipakai settings
+ * (normalizePipeline) DAN query katalog GET /api/yur/rtk/filters
+ * supaya keduanya konsisten persis.
+ */
+export function normalizeRtkAllowlist(value, label, known, alias = {}) {
   if (value === undefined) return { value: undefined, error: null };
   if (!Array.isArray(value)) return { value: null, error: `${label} RTK harus array` };
   const out = [];
   for (const raw of value) {
-    const id = alias[String(raw)] || String(raw);
+    const normalized = String(raw).trim().toLowerCase();
+    const id = alias[normalized] || normalized;
     if (!known.includes(id)) {
       return { value: null, error: `${label} RTK tidak dikenal: "${raw}" (lihat GET /api/yur/rtk/filters)` };
     }

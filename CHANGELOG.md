@@ -1,8 +1,14 @@
 # Unreleased
-- RTK fondasi: autodetect read-numbered/smart-truncate hidup lagi (dedup hanya untuk duplikat nyata), build-output masuk registry; mesin per-tool ber-cap ukuran/baris + match window kepala (anti-ReDoS), command tool-call diteruskan ke filter, hasil error dilewatkan utuh.
-- Header bypass `x-yurrouter-token-saver: off` (alias lama `X-9Router-Token-Saver`, trim/case-insensitive) kini mematikan SEMUA token saver termasuk RTK per-combo dan custom prompt.
-- API katalog `GET /api/yur/rtk/filters`; whitelist filter/kategori RTK divalidasi (id tak dikenal = error jelas, `[]` = tidak ada filter aktif); persona `exclusive` tidak hilang saat simpan kartu (+toggle); pxpipe install/start/restart/stop local-only menyamai headroom.
-- Rust: golden dedup/normalize native dikunci + total golden-api persis 1488; belum ada modul 9router-rs yang diadopsi (registry kosong, izin personal via Telegram, bukan MIT).
+- RTK autodetect: read-numbered/smart-truncate hidup lagi; dedup hanya untuk duplikat berurutan nyata (terpisah baris kosong bukan duplikat); smart-truncate mempertahankan baris error di tengah; build-output masuk registry filter.
+- RTK mesin per-tool: cap ukuran/baris + match window kepala anti-ReDoS (termasuk evil 900 baris spasi vitest/jest), budget total per panggilan, cap command/argumen 8KB sebelum regex/JSON.parse, JSON nesting dalam dijaga tanpa parse penuh.
+- RTK: command tool-call diteruskan ke filter secara sekuensial (hasil hanya memakai tool_call sebelumnya, id duplikat tidak menimpa); hasil error (semua varian is_error/status) dilewatkan utuh; error di ekor tidak diganti pesan sukses match-output.
+- Header bypass `x-yurrouter-token-saver: off` (alias lama `X-9Router-Token-Saver`, trim/case-insensitive) mematikan SEMUA token saver: RTK kedua mesin, Headroom, GCF, kompresi konteks, Caveman, Ponytail, custom prompt, REA allow, PXPIPE. Persona/guardrails/cache/breaker bukan token saver, tidak terpengaruh.
+- REA allow default mati; header bypass di atas juga mematikannya per-request.
+- API katalog `GET /api/yur/rtk/filters`; query filters/categories tak dikenal = 400, trim+lowercase+alias konsisten dengan settings; whitelist RTK divalidasi (`[]` = tidak ada filter aktif).
+- Persona `exclusive` tidak hilang saat simpan kartu; label Aktif/Eksklusif terlihat + clickable di kedua UI dengan hint Eksklusif perlu stacking ON.
+- pxpipe install/start/restart/stop local-only menyamai headroom (tes behavioral 403/allow).
+- Rust: golden dedup/normalize native dikunci + total golden-api persis 1488.
+- Belum ada modul 9router-rs yang diadopsi (tabel registry adopsi kosong; izin personal via Telegram, bukan MIT).
 
 # v1.13.5 (2026-12-18)
 - Scan lebih simple di HP (langkah provider/akun/model), fix Inferway 401 probe internal, Token Saver v2 kompres pesan user + Install Headroom.

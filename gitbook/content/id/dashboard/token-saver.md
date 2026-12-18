@@ -6,8 +6,11 @@ Penghemat token. Bagian utamanya, **RTK**, menyala secara bawaan
 (default ON) dan hanya memampatkan isi **tool_result** (output
 git/grep/ls/tree/log dan sejenisnya) sebelum dikirim ke model.
 Pesan user, system prompt, dan hasil tool yang error tidak
-diutak-atik RTK. Semua saver bersifat **fail-open**: bila kompresi
-gagal atau hasilnya tidak lebih kecil, teks asli dikirim apa adanya.
+diutak-atik RTK. Saver **kompresi** (RTK, Headroom, GCF, kompresi
+konteks, PXPIPE) bersifat **fail-open**: bila kompresi gagal atau
+hasilnya tidak lebih kecil, teks asli dikirim apa adanya. Fitur
+suntik prompt (Caveman/Ponytail/custom prompt/REA allow) bukan
+kompresi — bila dinyalakan, ia memang mengubah system prompt.
 
 **Headroom** adalah proxy kompresi eksternal yang **opsional** —
 RTK tetap jalan tanpa Headroom. Pasang/start Headroom hanya bila
@@ -26,10 +29,12 @@ kamu memang ingin kompresi tambahan lewat proxy itu.
    kompresi prompt sebagai gambar.
 6. Pantau token terhemat dan estimasi hematnya di rupiah.
 
-Per-request, client bisa mematikan semua token saver (RTK, Headroom,
-Caveman, Ponytail, custom prompt, PXPIPE) dengan header
+Per-request, client bisa mematikan semua token saver (RTK kedua
+mesin, Headroom, GCF, kompresi konteks, Caveman, Ponytail, custom
+prompt, REA allow, PXPIPE) dengan header
 `x-yurrouter-token-saver: off` (alias lama `X-9Router-Token-Saver`
-juga diterima).
+juga diterima). Persona, guardrails, cache, dan circuit breaker
+bukan token saver dan tidak terpengaruh header ini.
 
 ## Contoh
 
@@ -40,7 +45,9 @@ model: jawaban tetap relevan, token input turun drastis.
 
 - Kompresi bisa membuang detail; untuk tugas yang butuh teks persis
   kata-per-kata, matikan sementara atau pakai header bypass di atas.
-- **REA allow**: menghapus paragraf security-policy bawaan dari
-  system prompt dan menyuntik panduan REA di tiap request, semua
-  client. Ini melonggarkan pagar keamanan model — nyalakan hanya
-  bila kamu paham dan memang menginginkannya.
+- **REA allow** (default **mati**): menghapus paragraf
+  security-policy bawaan dari system prompt dan menyuntik panduan
+  REA di tiap request, semua client. Ini melonggarkan pagar
+  keamanan model — nyalakan hanya bila kamu paham dan memang
+  menginginkannya. Header bypass di atas juga mematikannya untuk
+  request itu.

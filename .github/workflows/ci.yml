@@ -60,6 +60,8 @@ jobs:
           unit/rtk-batch-p0.test.js unit/rtk.test.js unit/fase3-rest-rtk.test.js
           unit/fase4-pipeline-wiring.test.js unit/pipeline-settings.test.js
           unit/buildOutputFilter.test.js unit/custom-prompt.test.js
+          unit/headroom-chat-core.test.js unit/persona-scoped.test.js
+          unit/dashboard-guard.test.js unit/yur-context-compression.test.js
   rust:
     runs-on: ubuntu-latest
     timeout-minutes: 20

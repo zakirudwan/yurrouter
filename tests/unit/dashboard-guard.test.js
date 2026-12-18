@@ -561,3 +561,32 @@ describe("dashboard guard kanal invalidasi combos", () => {
     }
   });
 });
+
+describe("pxpipe local-only menyamai headroom (behavioral)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    process.env.YURROUTER_PEER_TOKEN = PEER_TOKEN;
+    mocks.getSettings.mockResolvedValue({ requireLogin: true });
+    mocks.validateApiKey.mockResolvedValue(false);
+    mocks.getConsistentMachineId.mockResolvedValue("cli-token");
+    mocks.verifyDashboardAuthToken.mockResolvedValue(false);
+    mocks.getDashboardAuthSession.mockResolvedValue(null);
+  });
+
+  it("remote tanpa CLI token -> 403 untuk install/start/restart/stop", async () => {
+    for (const action of ["install", "start", "restart", "stop"]) {
+      const response = await proxy(request(`/api/pxpipe/${action}`, { host: "router.example.com" }));
+      expect(response.status).toBe(403);
+    }
+  });
+
+  it("CLI token lokal -> lolos gate local-only", async () => {
+    for (const action of ["install", "start", "restart", "stop"]) {
+      const response = await proxy(request(`/api/pxpipe/${action}`, {
+        host: "localhost:20129",
+        "x-9r-cli-token": "cli-token",
+      }));
+      expect(response).toBe(mocks.nextResponse);
+    }
+  });
+});

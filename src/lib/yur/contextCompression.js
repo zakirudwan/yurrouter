@@ -46,6 +46,7 @@
 // dilanjutkan tanpa kompresi (lihat hook di src/sse/handlers/chat.js).
 
 import { estimateTokens, liteTextNative } from "./native.js";
+import { isTokenSaverBypassed } from "open-sse/config/runtimeConfig.js";
 
 export const CONTEXT_COMPRESSION_MODES = ["lite", "dedup", "trim"];
 export const CONTEXT_COMPRESSION_DEFAULT_MODE = "lite";
@@ -83,10 +84,15 @@ function modeLevel(mode) {
  * Resolusi setelan efektif kompresi.
  * Precedence (yang paling spesifik menang): per-combo > per-key > global.
  * Nilai "off" di level mana pun mematikan kompresi untuk request itu.
- * @param {{config?: object|null, comboName?: string|null, comboStrategies?: object|null, keyRules?: object|null}} opts
- * @returns {{enabled: boolean, mode: string, source: "combo"|"key"|"global"|"off"}}
+ * Header bypass token-saver ("off") mengalahkan semuanya: kompresi
+ * konteks adalah token saver, kontraknya bypass SEMUA.
+ * @param {{config?: object|null, comboName?: string|null, comboStrategies?: object|null, keyRules?: object|null, headers?: object|null, tokenSaverBypassed?: boolean|null}} opts
+ * @returns {{enabled: boolean, mode: string, source: "combo"|"key"|"global"|"off"|"bypass"}}
  */
-export function resolveContextCompression({ config = null, comboName = null, comboStrategies = null, keyRules = null } = {}) {
+export function resolveContextCompression({ config = null, comboName = null, comboStrategies = null, keyRules = null, headers = null, tokenSaverBypassed = null } = {}) {
+  const bypassed = tokenSaverBypassed != null
+    ? Boolean(tokenSaverBypassed) : isTokenSaverBypassed(headers);
+  if (bypassed) return { enabled: false, mode: CONTEXT_COMPRESSION_DEFAULT_MODE, source: "bypass" };
   const comboValue = comboName ? comboStrategies?.[comboName]?.contextCompression : undefined;
   if (comboValue === "off") return { enabled: false, mode: CONTEXT_COMPRESSION_DEFAULT_MODE, source: "off" };
   const comboMode = normalizeCompressionMode(comboValue);

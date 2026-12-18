@@ -1,6 +1,10 @@
 // Port of auto_detect_filter (rtk/src/cmds/system/pipe_cmd.rs:132-188) + JS extras
-// Detection order: git-log → git-diff → git-status → build-output → grep → find → tree → ls → search-list
-//                  → read-numbered → dedup-log → smart-truncate → null
+// Detection order (persis urutan kode di bawah):
+//   git-log → git-diff → git-status (header) → build-output →
+//   git-status (porcelain) → grep → find → tree → ls → search-list →
+//   read-numbered (blob besar bernomor) →
+//   blob besar: dedup-log bila duplikat berurutan dominan, selain itu
+//   smart-truncate → dedup-log (fallback >=5 baris) → null
 import { DETECT_WINDOW, READ_NUMBERED_MIN_HIT_RATIO, SMART_TRUNCATE_MIN_LINES } from "./constants.js";
 import { gitDiff } from "./filters/gitDiff.js";
 import { gitStatus } from "./filters/gitStatus.js";
@@ -116,7 +120,10 @@ function isMostlyPorcelain(head) {
 function hasDominantDuplicates(text) {
   let prev = null, nonEmpty = 0, dups = 0;
   for (const line of text.split("\n")) {
-    if (!line.trim()) continue;
+    // Baris kosong memutus keberurutan: duplikat yang terpisah baris
+    // kosong BUKAN duplikat berurutan (dedupLog tidak akan
+    // menyusutkannya), jadi prev direset.
+    if (!line.trim()) { prev = null; continue; }
     nonEmpty++;
     if (line === prev) dups++;
     prev = line;

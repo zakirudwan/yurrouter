@@ -29,6 +29,12 @@
 
 ## Registry modul teradopsi
 
+Registry ini adalah tabel pencatatan adopsi di bawah — bukan modul
+kode bernama "registry". Tabelnya kosong berarti belum ada satu pun
+modul 9router-rs yang diadopsi ke YurRouter per 18 Des 2026; baris
+baru wajib ditambah bersamaan dengan adopsi modul pertama (sumber +
+commit + tanggal + golden), bukan sesudahnya.
+
 | Modul YurRouter | Sumber 9router-rs | Commit | Tanggal | Golden |
 |---|---|---|---|---|
 | _(kosong — belum ada modul yang diadopsi)_ | | | | |

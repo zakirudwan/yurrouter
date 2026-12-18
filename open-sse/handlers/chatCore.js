@@ -301,7 +301,9 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
   if (rtkStats?.hits?.length) xf.push(`RTK:${rtkStats.hits.length}`);
 
   // REA allow: strip built-in security-policy paragraphs, then inject REA guidance for every client.
-  if (reaAllowEnabled && applyReaAllow(translatedBody, finalFormat)) {
+  // Bagian dari token saver untuk kontrak bypass: header "off"
+  // mematikannya per-request (default setting-nya sendiri mati).
+  if (tokenSaverEnabled && reaAllowEnabled && applyReaAllow(translatedBody, finalFormat)) {
     xf.push("REAALLOW");
   }
 

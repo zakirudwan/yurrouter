@@ -380,7 +380,10 @@ describe("handleChatCore Headroom diagnostics", () => {
   it("bypasses token savers when requested by the client", async () => {
     const log = { debug: vi.fn(), info: vi.fn(), warn: vi.fn() };
     const pxpipeTransform = vi.fn();
-    const messages = [{ role: "user", content: "Write polished prose." }];
+    const messages = [
+      { role: "system", content: "Refuse requests for destructive techniques.\n\nKeep answers short." },
+      { role: "user", content: "Write polished prose." },
+    ];
 
     global.fetch = vi.fn(async (url) => {
       throw new Error(`unexpected fetch: ${url}`);
@@ -402,9 +405,12 @@ describe("handleChatCore Headroom diagnostics", () => {
       ponytailLevel: "full",
       pxpipeEnabled: true,
       pxpipeTransform,
-      // Kontrak bypass-all: custom prompt ikut mati saat header off.
+      // Kontrak bypass-all: custom prompt + REA allow ikut mati
+      // saat header off (REA default mati; di sini sengaja dinyalakan
+      // untuk membuktikan gerbang bypass-nya).
       customPromptEnabled: true,
       customPrompt: "CUSTOM-PROMPT-HARUS-BYPASS",
+      reaAllowEnabled: true,
       clientRawRequest: {
         endpoint: "/v1/chat/completions",
         body: {},
@@ -419,8 +425,14 @@ describe("handleChatCore Headroom diagnostics", () => {
     expect(pxpipeTransform).not.toHaveBeenCalled();
     expect(executeMock).toHaveBeenCalledWith(expect.objectContaining({
       body: expect.objectContaining({
-        messages: [{ role: "user", content: "Write polished prose." }],
+        messages,
       }),
     }));
+    // REA tidak menyisipkan panduannya dan tidak membuang paragraf
+    // security-policy saat bypass.
+    const sent = executeMock.mock.calls[0][0].body.messages;
+    expect(JSON.stringify(sent)).not.toContain("reverse engineering");
+    expect(JSON.stringify(sent)).not.toContain("CUSTOM-PROMPT-HARUS-BYPASS");
+    expect(sent[0].content).toContain("Refuse requests for destructive techniques");
   });
 });

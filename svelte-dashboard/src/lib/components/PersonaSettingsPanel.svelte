@@ -133,6 +133,26 @@
     bawahnya. Persona baru jalan setelah flag Persona dinyalakan di panel
     Fitur di atas.
   </p>
+  <div class="persona-switch-row">
+    <span
+      class="persona-switch-label"
+      onclick={() => { if (!loading && !saving) form.stacking = form.stacking !== true; }}
+    >Tumpuk (stacking) semua scope aktif</span>
+    <button
+      type="button" class="yr-switch persona-switch-btn" role="switch"
+      aria-checked={form.stacking === true}
+      aria-label="Tumpuk (stacking) semua scope aktif"
+      disabled={loading || saving}
+      onclick={() => { form.stacking = form.stacking !== true; }}
+    ></button>
+  </div>
+  <p class="yr-small">
+    Tumpuk OFF (default): satu scope prioritas tertinggi saja. Tumpuk ON:
+    semua scope aktif disisipkan berurutan. <strong>Eksklusif</strong> pada
+    binding hanya berlaku bila Tumpuk (stacking) ON: binding eksklusif
+    pertama menghentikan tumpukan dan hanya persona itu yang dipakai;
+    bila Tumpuk OFF, Eksklusif diabaikan.
+  </p>
 
   <h3 class="persona-sub">Preset</h3>
   {#if form.presets.length === 0}
@@ -214,21 +234,34 @@
             {/each}
           </select>
         </div>
-        <button
-          type="button" class="yr-switch" role="switch"
-          aria-checked={binding.enabled !== false}
-          aria-label={`Binding ${scope.key} ${binding.key || index + 1} aktif`}
-          disabled={loading || saving}
-          onclick={() => { binding.enabled = binding.enabled === false; }}
-        ></button>
-        <button
-          type="button" class="yr-switch" role="switch"
-          aria-checked={binding.exclusive === true}
-          aria-label={`Binding ${scope.key} ${binding.key || index + 1} eksklusif`}
-          title="Eksklusif: hanya persona ini yang dipakai"
-          disabled={loading || saving}
-          onclick={() => { binding.exclusive = binding.exclusive !== true; }}
-        ></button>
+        <div class="persona-switch-row">
+          <span
+            class="persona-switch-label"
+            onclick={() => { if (!loading && !saving) binding.enabled = binding.enabled === false; }}
+          >Aktif</span>
+          <button
+            type="button" class="yr-switch persona-switch-btn" role="switch"
+            aria-checked={binding.enabled !== false}
+            aria-label={`Binding ${scope.key} ${binding.key || index + 1} aktif`}
+            disabled={loading || saving}
+            onclick={() => { binding.enabled = binding.enabled === false; }}
+          ></button>
+        </div>
+        <div class="persona-switch-row">
+          <span
+            class="persona-switch-label"
+            title="Eksklusif: hanya persona ini yang dipakai (perlu stacking ON)"
+            onclick={() => { if (!loading && !saving) binding.exclusive = binding.exclusive !== true; }}
+          >Eksklusif</span>
+          <button
+            type="button" class="yr-switch persona-switch-btn" role="switch"
+            aria-checked={binding.exclusive === true}
+            aria-label={`Binding ${scope.key} ${binding.key || index + 1} eksklusif (hanya berlaku bila stacking ON)`}
+            title="Eksklusif: hanya persona ini yang dipakai (perlu stacking ON)"
+            disabled={loading || saving}
+            onclick={() => { binding.exclusive = binding.exclusive !== true; }}
+          ></button>
+        </div>
         <button
           type="button" class="yr-btn ghost yr-transition"
           disabled={loading || saving} onclick={() => removeBinding(scope.key, index)}
@@ -293,6 +326,25 @@
   }
   .persona-binding {
     margin-bottom: 10px;
+  }
+  /* Label switch terlihat + clickable, baris sentuh minimal 44px. */
+  .persona-switch-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+  }
+  .persona-switch-label {
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    padding: 12px 2px;
+    user-select: none;
+  }
+  .persona-switch-btn::before {
+    content: "";
+    position: absolute;
+    inset: -9px -2px;
   }
   .form-note {
     font-size: 13px;
