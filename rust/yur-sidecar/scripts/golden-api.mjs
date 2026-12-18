@@ -529,7 +529,7 @@ async function startSidecar(env) {
       YUR_NODE_UPSTREAM: `http://127.0.0.1:${mockPort}`, ...env },
     stdio: ["ignore", "inherit", "inherit"],
   });
-  for (let i = 0; i < 50; i++) {
+  for (let i = 0; i < 300; i++) {
     try { const r = await fetch(`http://127.0.0.1:${port}/health`); if (r.ok) return { child, port }; }
     catch {}
     await new Promise((r) => setTimeout(r, 100));

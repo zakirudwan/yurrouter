@@ -23,6 +23,9 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  TZ: UTC
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -94,10 +97,17 @@ jobs:
           npx vitest run --maxWorkers=2 --retry=1 $files 2>&1 | tee "$RUNNER_TEMP/vitest.log"
           code=${PIPESTATUS[0]}
           if [ "$code" -ne 0 ]; then
-            sed -r "s/\x1B\[[0-9;]*m//g" "$RUNNER_TEMP/vitest.log" | grep -E "FAIL|AssertionError|timed out|failed|Error" | head -40 | while IFS= read -r line; do echo "::error::$line"; done
-            sed -r "s/\x1B\[[0-9;]*m//g" "$RUNNER_TEMP/vitest.log" | tail -20 | while IFS= read -r line; do echo "::error::tail: $line"; done
+            sed -r "s/\x1B\[[0-9;]*m//g" "$RUNNER_TEMP/vitest.log" | grep -E "^ (FAIL|×)|AssertionError|timed out" | head -8 | while IFS= read -r line; do echo "::error::${line//%/%25}"; done
           fi
           exit "$code"
+      - name: Upload vitest log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vitest-log
+          path: ${{ runner.temp }}/vitest.log
+          retention-days: 7
+          if-no-files-found: ignore
   rust:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -161,7 +171,7 @@ jobs:
           node-version-file: .nvmrc
       - name: Install + build svelte-dashboard
         run: |
-          npm install --prefix svelte-dashboard --ignore-scripts --no-audit --no-fund
+          npm ci --prefix svelte-dashboard --ignore-scripts --no-audit --no-fund
           npm --prefix svelte-dashboard test
           npm run build:v2
           test -f svelte-dashboard/build/index.html
