@@ -43,13 +43,12 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
-          ref: ${{ needs.prepare.outputs.commit }}
+          ref: ${{ inputs.tag || github.event.release.tag_name || github.ref }}
           fetch-depth: 1
-          persist-credentials: false
           persist-credentials: false
       - id: resolve
         env:
-          TAG_NAME: ${{ needs.prepare.outputs.tag }}
+          TAG_NAME: ${{ inputs.tag || github.event.release.tag_name || github.ref_name }}
         run: |
           echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           echo "tag=$TAG_NAME" >> "$GITHUB_OUTPUT"
