@@ -1,6 +1,6 @@
 // Regresi fix batch: SSRF P0-1/P0-2, Scan tipis/kanonik/PALSU,
 // RTK maxLines hard cap, persona stacking.
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import fs from "node:fs";
 import { fetchConfiguredTransport, assertPublicHostResolved } from "../../src/shared/utils/ssrfGuard.js";
 import { proxyAwareFetch, setRawFetchForTests } from "../../open-sse/utils/proxyFetch.js";
@@ -11,6 +11,20 @@ import { gitLog } from "../../open-sse/rtk/filters/gitLog.js";
 import { gitDiff } from "../../open-sse/rtk/filters/gitDiff.js";
 import { resolvePersonaStack } from "../../src/lib/yur/persona.js";
 import { stealthFetch, resetStealthSessionsForTests } from "../../src/lib/yur/tlsStealth.js";
+
+// DNS terkontrol: rebind.example.com publik di lookup pertama, privat
+// berikutnya (rebinding antara validasi awal dan hop same-origin).
+vi.mock("node:dns", () => {
+  let rebindCalls = 0;
+  return { default: { promises: { lookup: async (host) => {
+    if (host.endsWith(".invalid")) throw new Error("ENOTFOUND");
+    if (host === "rebind.example.com") {
+      rebindCalls++;
+      return [{ address: rebindCalls === 1 ? "93.184.216.34" : "127.0.0.1", family: 4 }];
+    }
+    return [{ address: "93.184.216.34", family: 4 }];
+  } } } };
+});
 
 const read = (p) => fs.readFileSync(new URL("../../" + p, import.meta.url), "utf8");
 const redirectRes = (loc) => new Response(null, { status: 302, headers: { location: loc } });
@@ -107,7 +121,7 @@ describe("SSRF P0-2 proxyAwareFetch default redirect error", () => {
     } finally { resetStealthSessionsForTests(); }
     for (const f of ["open-sse/services/opencodeTlsClient.js", "open-sse/services/grokTlsClient.js"]) {
       const s = read(f);
-      expect(s).toContain('?? "error"');
+      expect(s).toContain('includes(redirectRaw) ? redirectRaw : "error"');
       expect(s).not.toContain('|| "follow"');
     }
   });
@@ -225,5 +239,69 @@ describe("Persona stacking: disabled opt-out, legacy posisi combo, keyword", () 
       bindings: { combo: { Hidrogen: { enabled: true, presetId: "k" } } },
     });
     expect(texts(dup)).toEqual(["KEYWORD"]);
+  });
+});
+
+describe("REVISE e55f0426 B1/B2/B3 + stealthFetch normalisasi", () => {
+  it("B1: CI mendaftarkan tes fix-batch + nous", () => {
+    const ci = read(".github/workflows/ci.yml");
+    expect(ci).toContain("unit/fix-batch-ssrf-scan-rtk-persona.test.js");
+    expect(ci).toContain("unit/nous-provider-routes.test.js");
+  });
+  it("B2: requirePublicInitial revalidasi DNS hop same-origin (rebind diblokir)", async () => {
+    let calls = 0;
+    const transport = async () => { calls++; return redirectRes("/next"); };
+    await expect(fetchConfiguredTransport("https://rebind.example.com/a", {},
+      { transport, requirePublicInitial: true })).rejects.toThrow(/Blocked/);
+    expect(calls).toBe(1);
+  });
+  it("B3: caller redirect sah manual+guard eksplisit", () => {
+    const grok = read("open-sse/executors/grok-web.js");
+    expect(grok).toContain("grokAssetDownload");
+    expect(grok).toContain("requirePublicInitial: true");
+    expect(read("open-sse/handlers/imageProviders/_base.js")).toContain("fetchPublic(url)");
+    const fal = read("open-sse/handlers/imageProviders/falAi.js");
+    expect(fal).toContain("fetchPublic(status_url");
+    expect(fal).toContain("fetchPublic(response_url");
+    const uc = read("open-sse/executors/uc-web.js");
+    expect(uc.match(/fetchPublic\(url/g)).toHaveLength(2);
+  });
+  it("stealthFetch normalisasi: fallback menerima redirect error, nilai tak sah -> error", async () => {
+    const seen = [];
+    const fallbackFetch = async (u, i) => { seen.push(i.redirect); return new Response("fb", { status: 200 }); };
+    await stealthFetch("https://api.example.com/v1", { method: "POST", body: "{}" },
+      { enabled: false, fallbackFetch });
+    await stealthFetch("https://api.example.com/v1", { redirect: " FOLLOW " },
+      { enabled: false, fallbackFetch });
+    await stealthFetch("https://api.example.com/v1", { redirect: "bogus" },
+      { enabled: false, fallbackFetch });
+    expect(seen).toEqual(["error", "follow", "error"]);
+  });
+  it("stealthFetch normalisasi header: dedupe case-insensitive, terakhir menang", async () => {
+    let captured;
+    const loadWreq = async () => ({
+      createSession: async () => ({
+        fetch: async (url, opts) => { captured = opts; return new Response("ok", { status: 200 }); },
+        close: async () => {},
+      }),
+    });
+    try {
+      await stealthFetch("https://api.example.com/v1",
+        { headers: { "User-Agent": "pertama", "user-agent": "kedua", "X-Api-Key": "k" } },
+        { enabled: true, loadWreq, fallbackFetch: async () => new Response("fb", { status: 200 }) });
+    } finally { resetStealthSessionsForTests(); }
+    expect(captured.headers["User-Agent"]).toBe("kedua");
+    expect(captured.headers["user-agent"]).toBeUndefined();
+    expect(captured.headers["X-Api-Key"]).toBe("k");
+    expect(captured.redirect).toBe("manual");
+  });
+  it("proxyAwareFetch redirect tak sah dinormalisasi error", async () => {
+    const seen = [];
+    setRawFetchForTests(async (url, init) => { seen.push(init.redirect); return new Response("ok", { status: 200 }); });
+    try {
+      await proxyAwareFetch("https://api.example.com/v1", { redirect: "bogus" });
+      await proxyAwareFetch("https://api.example.com/v1", { redirect: " Manual " });
+    } finally { setRawFetchForTests(null); }
+    expect(seen).toEqual(["error", "manual"]);
   });
 });

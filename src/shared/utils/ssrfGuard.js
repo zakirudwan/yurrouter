@@ -303,7 +303,13 @@ export async function fetchConfiguredTransport(url, init = {}, { transport, maxR
     const nextUrl = new URL(location, currentUrl).toString();
     assertHttpUrl(nextUrl);
     assertNoDowngrade(currentUrl, nextUrl);
-    if (new URL(nextUrl).origin !== configuredOrigin) {
+    if (requirePublicInitial) {
+      // fetchPublic: SEMUA hop direvalidasi DNS strict, termasuk
+      // same-origin — host yang sama bisa rebind ke privat antara
+      // validasi awal dan fetch hop berikutnya (regresi unifikasi
+      // transport: dulu fetchPublic revalidasi tiap hop).
+      await assertPublicUrlResolved(nextUrl, { strictDns: true });
+    } else if (new URL(nextUrl).origin !== configuredOrigin) {
       leftConfigured = true;
       await assertPublicUrlResolved(nextUrl, { strictDns: true });
     } else if (leftConfigured) {

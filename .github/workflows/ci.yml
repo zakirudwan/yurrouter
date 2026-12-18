@@ -89,7 +89,8 @@ jobs:
           unit/rtkKiro.test.js unit/rtkFindWindows.test.js
           unit/yur-fase8.test.js unit/cowork-mcp-ssrf-guard.test.js
           unit/webhook-test-route.test.js unit/base-executor-retry.test.js
-            unit/executor-ssrf-redirect.test.js; do
+            unit/executor-ssrf-redirect.test.js unit/fix-batch-ssrf-scan-rtk-persona.test.js
+            unit/nous-provider-routes.test.js; do
             [ -f "$f" ] && files="$files $f"
           done
           echo "unit tests:$files"

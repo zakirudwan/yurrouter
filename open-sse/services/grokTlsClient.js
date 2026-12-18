@@ -62,7 +62,8 @@ export async function grokTlsFetch(url, { method = "GET", headers = {}, body, ti
     );
   }
 
-  const redirectMode = redirect ?? "error";
+  const redirectRaw = typeof redirect === "string" ? redirect.trim().toLowerCase() : "";
+  const redirectMode = ["follow", "manual", "error"].includes(redirectRaw) ? redirectRaw : "error";
   const options = {
     method: method.toUpperCase(),
     headers,

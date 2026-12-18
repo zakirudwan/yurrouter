@@ -5,6 +5,7 @@
 // token's claims. Ported from OmniRoute's uc persona paths.
 import { BaseExecutor } from "./base.js";
 import { fetchImageAsBase64 } from "../translator/concerns/image.js";
+import { fetchPublic } from "../../src/shared/utils/ssrfGuard.js";
 
 const UC_ORIGIN = "https://uncensored.com";
 const UC_CLERK_FAPI = "https://clerk.uncensored.com";
@@ -281,7 +282,9 @@ async function pollResultUrl(url, { signal, log, intervalMs = POLL_INTERVAL_MS, 
     await new Promise((resolve) => setTimeout(resolve, intervalMs));
     let status = 0;
     try {
-      const res = await fetch(url, { method: "HEAD", headers: { Referer: `${UC_ORIGIN}/` }, signal });
+      // resultUrl dari upstream: poll manual+guard (redirect CDN sah
+      // diikuti, hop privat diblokir), bukan fetch polos.
+      const res = await fetchPublic(url, { method: "HEAD", headers: { Referer: `${UC_ORIGIN}/` }, signal });
       status = res.status;
     } catch {
       status = 0; // transient network — keep polling
@@ -295,7 +298,7 @@ async function pollResultUrl(url, { signal, log, intervalMs = POLL_INTERVAL_MS, 
 }
 
 async function downloadBinary(url, { signal }) {
-  const res = await fetch(url, { headers: { Referer: `${UC_ORIGIN}/` }, signal });
+  const res = await fetchPublic(url, { headers: { Referer: `${UC_ORIGIN}/` }, signal });
   if (!res.ok) throw new Error(`UC result download failed (HTTP ${res.status})`);
   const buffer = Buffer.from(await res.arrayBuffer());
   return { b64: buffer.toString("base64"), mime: (res.headers.get("content-type") || "").split(";")[0] || "application/octet-stream" };

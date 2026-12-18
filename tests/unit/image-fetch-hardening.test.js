@@ -85,6 +85,25 @@ describe("fetchImageAsBase64 hardening", () => {
     expect(await fetchImageAsBase64("https://example.com/big.png", { maxBytes: 100 })).toBeNull();
   });
 
+  it("redirect CDN sah diikuti manual, hop di-pin ulang", async () => {
+    const urls = [];
+    globalThis.fetch = vi.fn(async (url) => {
+      urls.push(url);
+      if (urls.length === 1) return { ok: false, status: 302, headers: { get: () => "https://cdn.example.com/a.png" }, body: { cancel: async () => {} } };
+      return { ok: true, status: 200, headers: { get: () => null }, body: { getReader: () => { let sent = false; return { read: async () => sent ? { done: true } : (sent = true, { done: false, value: new Uint8Array(PNG) }), cancel: async () => {} }; } } };
+    });
+    const r = await fetchImageAsBase64("https://example.com/a.png");
+    expect(r?.mimeType).toBe("image/png");
+    expect(urls).toEqual(["https://example.com/a.png", "https://cdn.example.com/a.png"]);
+  });
+
+  it("redirect ke host privat diblokir di hop berikutnya", async () => {
+    lookupMock.mockImplementation(async (host) => ({ address: host === "internal.example" ? "10.0.0.5" : "93.184.216.34" }));
+    globalThis.fetch = vi.fn(async () => ({ ok: false, status: 302, headers: { get: () => "http://internal.example/x.png" }, body: { cancel: async () => {} } }));
+    expect(await fetchImageAsBase64("https://example.com/a.png")).toBeNull();
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+  });
+
   it("returns null when fetch not ok", async () => {
     mockFetchOnce(PNG, false);
     expect(await fetchImageAsBase64("https://example.com/404.png")).toBeNull();

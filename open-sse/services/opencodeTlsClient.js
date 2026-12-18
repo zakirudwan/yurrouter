@@ -126,7 +126,8 @@ export async function opencodeTlsFetch(url, init = {}, { signal, timeoutMs = DEF
     );
   }
 
-  const redirectMode = init.redirect ?? "error";
+  const redirectRaw = typeof init.redirect === "string" ? init.redirect.trim().toLowerCase() : "";
+  const redirectMode = ["follow", "manual", "error"].includes(redirectRaw) ? redirectRaw : "error";
   const options = {
     method: init.method || "GET",
     headers: init.headers,

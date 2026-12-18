@@ -64,44 +64,63 @@ export async function fetchImageAsBase64(imageUrl, options = {}) {
 
   let url;
   try { url = new URL(imageUrl); } catch { return null; }
-  const pinnedIps = await resolvePinnedIps(url.hostname);
-  if (!pinnedIps) return null;
 
   const controller = new AbortController();
   const timeout = signal ? null : setTimeout(() => controller.abort(), timeoutMs);
   const fetchSignal = signal || controller.signal;
 
-  // Pin connect to the validated IP so no second DNS resolution can rebind (TOCTOU fix).
-  const dispatcher = new Agent({
-    connect: { lookup: (_h, _o, cb) => cb(null, [{ address: pinnedIps[0].address, family: pinnedIps[0].family }]) },
-  });
-
   try {
-    // redirect:"manual" prevents a public URL redirecting to a private one (SSRF bypass).
-    const response = await fetch(imageUrl, { signal: fetchSignal, redirect: "manual", dispatcher });
-    if (!response.ok || !response.body) return null;
+    // Redirect CDN gambar sah diikuti manual maks 5 hop; TIAP hop
+    // di-resolve + di-pin ulang (guard SSRF per hop, anti-rebind) dan
+    // downgrade https->http beda origin ditolak. Manual-tanpa-follow
+    // lama menggagalkan semua gambar ber-redirect.
+    let current = url;
+    for (let hop = 0; ; hop++) {
+      if (current.protocol !== "http:" && current.protocol !== "https:") return null;
+      const pinnedIps = await resolvePinnedIps(current.hostname);
+      if (!pinnedIps) return null;
+      // Pin connect to the validated IP so no second DNS resolution can rebind (TOCTOU fix).
+      const dispatcher = new Agent({
+        connect: { lookup: (_h, _o, cb) => cb(null, [{ address: pinnedIps[0].address, family: pinnedIps[0].family }]) },
+      });
+      try {
+        const response = await fetch(current.toString(), { signal: fetchSignal, redirect: "manual", dispatcher });
+        const location = [301, 302, 303, 307, 308].includes(response.status)
+          ? response.headers?.get?.("location") : null;
+        if (location) {
+          if (hop >= 5) return null;
+          const next = new URL(location, current);
+          if (current.protocol === "https:" && next.protocol === "http:" && next.origin !== current.origin) return null;
+          await response.body?.cancel?.().catch(() => {});
+          current = next;
+          continue;
+        }
+        if (!response.ok || !response.body) return null;
 
-    // Stream-read with a hard byte cap to avoid loading huge payloads into memory.
-    const reader = response.body.getReader();
-    const chunks = [];
-    let total = 0;
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      total += value.length;
-      if (total > maxBytes) { try { await reader.cancel(); } catch { /* ignore */ } return null; }
-      chunks.push(value);
+        // Stream-read with a hard byte cap to avoid loading huge payloads into memory.
+        const reader = response.body.getReader();
+        const chunks = [];
+        let total = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          total += value.length;
+          if (total > maxBytes) { try { await reader.cancel(); } catch { /* ignore */ } return null; }
+          chunks.push(value);
+        }
+
+        const buf = Buffer.concat(chunks.map((c) => Buffer.from(c)));
+        const mimeType = detectImageMime(buf);
+        if (!mimeType) return null; // not a recognized image — reject disguised payloads
+
+        return { url: `data:${mimeType};base64,${buf.toString("base64")}`, mimeType };
+      } finally {
+        dispatcher.close().catch(() => {});
+      }
     }
-
-    const buf = Buffer.concat(chunks.map((c) => Buffer.from(c)));
-    const mimeType = detectImageMime(buf);
-    if (!mimeType) return null; // not a recognized image — reject disguised payloads
-
-    return { url: `data:${mimeType};base64,${buf.toString("base64")}`, mimeType };
   } catch {
     return null;
   } finally {
     if (timeout) clearTimeout(timeout);
-    dispatcher.close().catch(() => {});
   }
 }

@@ -4,11 +4,25 @@ import { PROVIDERS } from "../config/providers.js";
 import { SSE_DONE, SSE_HEADERS_NO_BUFFER } from "../utils/sseConstants.js";
 import { sseChunk } from "../utils/sse.js";
 import { GROK_TLS_USER_AGENT, GrokTlsUnavailableError, grokTlsFetch, isCloudflareChallenge } from "../services/grokTlsClient.js";
-import { assertPublicUrlResolved } from "../../src/shared/utils/ssrfGuard.js";
+import { assertPublicUrlResolved, fetchConfiguredTransport } from "../../src/shared/utils/ssrfGuard.js";
 import { buildToolRegistry, buildGrokMessage, mapNativeToolCard, parseClientToolCallMarkup, hasOpenToolCallMarkup } from "./grok-web-tools.js";
 import { buildGrokCookieHeader } from "../utils/webCookieAuth.js";
 
 const GROK_CHAT_API = PROVIDERS["grok-web"].baseUrl;
+
+// Unduhan asset sah bisa 30x ke CDN bertanda tangan: ikuti manual +
+// guard (requirePublicInitial: semua hop revalidasi DNS strict, cookie
+// dicabut cross-origin oleh guard), bukan manual-tanpa-follow yang
+// menggagalkan unduhan, bukan follow buta yang membocorkan cookie.
+async function grokAssetDownload(url, { headers, timeoutMs, signal }) {
+  return fetchConfiguredTransport(url, { method: "GET", headers, signal }, {
+    requirePublicInitial: true,
+    transport: (u, i) => grokTlsFetch(u, {
+      method: i.method, headers: Object.fromEntries(new Headers(i.headers).entries()),
+      timeoutMs, signal: i.signal, redirect: "manual",
+    }),
+  });
+}
 const IMAGE_TURN_TIMEOUT_MS = 170000;
 
 // Everything routes to grok-4-1-thinking-1129 — the only modelName the
@@ -580,12 +594,10 @@ export class GrokWebExecutor extends BaseExecutor {
         // upstream bisa menunjuk host publik penyerang.
         const videoHost = new URL(videoDownloadUrl).hostname.toLowerCase();
         const isGrokHost = videoHost === "grok.com" || videoHost.endsWith(".grok.com");
-        const dl = await grokTlsFetch(videoDownloadUrl, {
-          method: "GET",
+        const dl = await grokAssetDownload(videoDownloadUrl, {
           headers: { "User-Agent": GROK_TLS_USER_AGENT, Referer: "https://grok.com/", ...(isGrokHost ? { Cookie: cookieHeader } : {}) },
           timeoutMs: 120000,
           signal,
-          redirect: "manual",
         });
         if (!dl.ok) throw new Error(`video download failed: HTTP ${dl.status}`);
         const buf = Buffer.from(await dl.arrayBuffer());
@@ -607,12 +619,10 @@ export class GrokWebExecutor extends BaseExecutor {
       if (!finalChunk) {
         throw new Error("grok returned no completed image chunk — prompt may have been moderated or image generation is unavailable for this account");
       }
-      const dl = await grokTlsFetch(`https://assets.grok.com/${finalChunk.imageUrl}`, {
-        method: "GET",
+      const dl = await grokAssetDownload(`https://assets.grok.com/${finalChunk.imageUrl}`, {
         headers: { "User-Agent": GROK_TLS_USER_AGENT, Referer: "https://grok.com/", Cookie: cookieHeader },
         timeoutMs: 60000,
         signal,
-        redirect: "manual",
       });
       if (!dl.ok) throw new Error(`image download failed: HTTP ${dl.status}`);
       const buf = Buffer.from(await dl.arrayBuffer());

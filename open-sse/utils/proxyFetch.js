@@ -504,7 +504,17 @@ export async function proxyAwareFetch(url, options = {}, proxyOptions = null) {
   // base, fetchConfiguredTransport) atau "follow" untuk URL tetap tanpa
   // kredensial. Provider sah yang 30x di jalur chat tetap jalan lewat
   // manual-follow executor base.
-  options = { ...options, redirect: options?.redirect ?? "error" };
+  // Audit caller (REVISE e55f0426): redirect sah = unduhan/poll URL dari
+  // upstream (grok asset, fal status/response, UC result, image-provider
+  // urlToBase64, fetchImageAsBase64) -> manual+guard fetchPublic/
+  // fetchConfiguredTransport/re-pin per hop. Sisanya endpoint tetap
+  // (token/usage/model/chat executor override) sengaja error: 30x di
+  // sana = misconfig upstream, bukan diikuti. Fetch di konteks halaman
+  // browser (chatgpt/gemini-web page.evaluate) bukan global ini.
+  // Nilai redirect tak sah dinormalisasi ke "error" (fail-closed),
+  // sama seperti stealthFetch/TLS adapter.
+  const redirectMode = typeof options?.redirect === "string" ? options.redirect.trim().toLowerCase() : "";
+  options = { ...options, redirect: ["follow", "manual", "error"].includes(redirectMode) ? redirectMode : "error" };
   // Keep the spoofed Claude Code version current (new models require a minimum CLI version).
   // Refresh in the background: the request uses the version already known, so an
   // unreachable npm registry can never add latency to the chat path.

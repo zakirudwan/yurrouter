@@ -213,11 +213,30 @@ function isReplaySafeBody(body) {
     || ArrayBuffer.isView(body);
 }
 
+// Normalisasi redirect: hanya follow/manual/error yang sah; nilai lain
+// (undefined, typo, case beda) -> "error" fail-closed, bukan auto-follow.
+export function normalizeRedirectMode(value) {
+  const mode = typeof value === "string" ? value.trim().toLowerCase() : "";
+  return ["follow", "manual", "error"].includes(mode) ? mode : "error";
+}
+
 function headersToObject(headers) {
   if (!headers) return {};
-  if (headers instanceof Headers) return Object.fromEntries(headers.entries());
-  if (Array.isArray(headers)) return Object.fromEntries(headers);
-  return { ...headers };
+  const entries = headers instanceof Headers
+    ? [...headers.entries()]
+    : Array.isArray(headers) ? headers : Object.entries(headers);
+  // Dedupe case-insensitive (nilai terakhir menang, casing kunci
+  // pertama dipertahankan — "User-Agent" tetap kanonis untuk wreq):
+  // objek { "User-Agent": a, "user-agent": b } tidak mengirim dua UA.
+  const out = {};
+  const keyByLower = new Map();
+  for (const [k, v] of entries) {
+    if (v === undefined || v === null) continue;
+    const lower = String(k).toLowerCase();
+    if (!keyByLower.has(lower)) keyByLower.set(lower, String(k));
+    out[keyByLower.get(lower)] = String(v);
+  }
+  return out;
 }
 
 /**
@@ -235,6 +254,11 @@ function headersToObject(headers) {
  *    diteruskan hidup (tidak di-buffer).
  */
 export async function stealthFetch(url, init = {}, opts = {}) {
+  // Init ternormalisasi dipakai SEMUA jalur (wreq + fallback): fallback
+  // tidak boleh menerima redirect undefined lalu auto-follow native
+  // sementara jalur wreq error — perilaku harus identik.
+  const redirectMode = normalizeRedirectMode(init?.redirect);
+  const normalizedInit = { ...init, redirect: redirectMode };
   const fallback = typeof opts.fallbackFetch === "function"
     ? opts.fallbackFetch
     : (u, i) => fetch(u, i);
@@ -244,17 +268,17 @@ export async function stealthFetch(url, init = {}, opts = {}) {
 
   if (!tlsStealthEnabled(opts)) {
     notify("fallback", "flag-off");
-    return fallback(url, init);
+    return fallback(url, normalizedInit);
   }
   let parsed;
   try { parsed = new URL(typeof url === "string" ? url : url.toString()); } catch { parsed = null; }
   if (!parsed || parsed.protocol !== "https:") {
     notify("fallback", "non-https");
-    return fallback(url, init);
+    return fallback(url, normalizedInit);
   }
   if (!isReplaySafeBody(init?.body)) {
     notify("fallback", "body-not-replay-safe");
-    return fallback(url, init);
+    return fallback(url, normalizedInit);
   }
   if (init?.signal?.aborted) {
     throw init.signal.reason ?? new DOMException("The operation was aborted", "AbortError");
@@ -270,7 +294,7 @@ export async function stealthFetch(url, init = {}, opts = {}) {
     );
   } catch (error) {
     notify("fallback", `wreq-unavailable: ${error instanceof Error ? error.message : "unknown"}`);
-    return fallback(url, init);
+    return fallback(url, normalizedInit);
   }
 
   const headers = headersToObject(init.headers);
@@ -279,10 +303,9 @@ export async function stealthFetch(url, init = {}, opts = {}) {
     if (!present.has(k.toLowerCase())) headers[k] = v;
   }
 
-  // Default redirect "error" (sama proxyAwareFetch): diterjemahkan ke
-  // manual di transport + throw saat 30x, supaya tidak bergantung
-  // dukungan nilai "error" di wreq-js dan tidak pernah auto-follow.
-  const redirectMode = init.redirect ?? "error";
+  // Redirect "error" diterjemahkan ke manual di transport + throw saat
+  // 30x, supaya tidak bergantung dukungan nilai "error" di wreq-js dan
+  // tidak pernah auto-follow.
   const options = {
     method: (init.method || "GET").toUpperCase(),
     headers,
@@ -298,7 +321,7 @@ export async function stealthFetch(url, init = {}, opts = {}) {
   } catch (error) {
     if (init?.signal?.aborted || error?.name === "AbortError") throw error;
     notify("fallback", `wreq-request-failed: ${error instanceof Error ? error.message : "unknown"}`);
-    return fallback(url, init);
+    return fallback(url, normalizedInit);
   }
 
   if (redirectMode === "error" && [301, 302, 303, 307, 308].includes(res.status)) {
@@ -310,7 +333,7 @@ export async function stealthFetch(url, init = {}, opts = {}) {
     res.headers?.forEach?.((value, key) => { responseHeaders[key] = value; });
   } catch { /* header kosong lebih baik daripada request gagal */ }
   notify("wreq-js", profileName);
-  const noBody = res.status === 204 || res.status === 304;
+  const noBody = [204, 205, 304].includes(res.status);
   return new Response(noBody ? null : (res.body ?? null), {
     status: res.status,
     statusText: res.statusText || "",
