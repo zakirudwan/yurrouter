@@ -73,7 +73,9 @@ describe("SSRF P0-1 fetchConfiguredTransport (relay/proxy test koneksi)", () => 
     expect(read("src/app/api/providers/test-batch/route.js")).toContain("localCaller: isLocalRequest(request)");
     const tu = read("src/app/api/providers/[id]/test/testUtils.js");
     expect(tu).toContain("fetchConfiguredTransport");
-    expect(tu).toContain("if (!localCaller) await assertPublicUrlResolved(url, { strictDns: true })");
+    expect(tu).toContain("const requirePublicInitial = !localCaller;");
+    expect(tu.match(/requirePublicInitial,/g)).toHaveLength(3);
+    expect(tu).toContain("assertPublicUrlResolved(effectiveProxy.vercelRelayUrl, { strictDns: true })");
     expect(read("src/app/api/settings/proxy-test/route.js").match(/strictDns: true/g)).toHaveLength(2);
     const pool = read("src/app/api/proxy-pools/[id]/test/route.js");
     expect(pool).toContain("isLocalRequest(request)");

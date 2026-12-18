@@ -1539,7 +1539,15 @@ function buildFreeRankingsCoreFallback(input) {
     if (e?.status === "active") catalogByKey.set(e.key, e);
   }
   const maskingByKey = new Map();
-  for (const m of input?.maskingRows || []) maskingByKey.set(m.key, m);
+  // Sama seperti freeRankings.js: duplikat kunci -> verdict terberat
+  // menang (palsu > curiga > lolos-ringan > asli > belum-terverifikasi).
+  const VERDICT_SEVERITY = { palsu: 4, curiga: 3, "lolos-ringan": 2, asli: 1, "belum-terverifikasi": 0 };
+  for (const m of input?.maskingRows || []) {
+    const prev = maskingByKey.get(m.key);
+    if (!prev || (VERDICT_SEVERITY[m.verdict] ?? -1) > (VERDICT_SEVERITY[prev.verdict] ?? -1)) {
+      maskingByKey.set(m.key, m);
+    }
+  }
   const quotaStatesByKey = new Map();
   for (const s of input?.quotaStates || []) {
     if (!quotaStatesByKey.has(s.key)) quotaStatesByKey.set(s.key, []);

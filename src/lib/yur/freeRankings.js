@@ -151,7 +151,9 @@ export function buildFreeRankings({ rows, catalog, maskingRows, quotaStates, res
   // Baris duplikat kunci ternormalisasi (alias + kanonik): verdict terberat
   // menang — PALSU tidak boleh kalah oleh baris asli/lolos yang kebetulan
   // diproses terakhir (urutan listMaskingStatus = terbaru dulu).
-  const VERDICT_SEVERITY = { palsu: 4, curiga: 3, "belum-terverifikasi": 2, "lolos-ringan": 1, asli: 0 };
+  // "belum-terverifikasi" = tanpa bukti, paling rendah: tidak boleh
+  // menimpa asli/lolos-ringan yang punya bukti nyata.
+  const VERDICT_SEVERITY = { palsu: 4, curiga: 3, "lolos-ringan": 2, asli: 1, "belum-terverifikasi": 0 };
   for (const m of maskingRows || []) {
     const key = normalizeFreeRankingKey(m.provider, m.model);
     const prev = maskingByKey.get(key);

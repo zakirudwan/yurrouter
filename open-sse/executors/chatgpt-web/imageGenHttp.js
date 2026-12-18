@@ -6,6 +6,7 @@
 
 import { randomUUID } from "node:crypto";
 import { SENTINEL_HEADERS, fetchSentinelHeaders } from "./sentinel.js";
+import { fetchPublic } from "../../../src/shared/utils/ssrfGuard.js";
 
 const MAX_SSE_BYTES = 16 * 1024 * 1024;
 const MAX_CONVERSATION_BYTES = 32 * 1024 * 1024;
@@ -30,12 +31,12 @@ class ChatGptWebImageError extends Error {
   }
 }
 
-function fetchWithTimeout(url, options, timeoutMs, outerSignal) {
+function fetchWithTimeout(url, options, timeoutMs, outerSignal, fetchFn = fetch) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const onAbort = () => controller.abort();
   outerSignal?.addEventListener("abort", onAbort, { once: true });
-  return fetch(url, { ...options, signal: controller.signal }).finally(() => {
+  return fetchFn(url, { ...options, signal: controller.signal }).finally(() => {
     clearTimeout(timer);
     outerSignal?.removeEventListener("abort", onAbort);
   });
@@ -233,8 +234,21 @@ async function pollConversationImages(ctx, conversationId, initial, { signal, lo
   throw new ChatGptWebImageError("ChatGPT image generation timed out", 504);
 }
 
-async function downloadUrl(url, signal) {
-  const res = await fetchWithTimeout(url, {}, DOWNLOAD_TIMEOUT_MS, signal);
+/**
+ * Unduh download_url dari respons upstream: URL tidak tepercaya, jadi
+ * lewat fetchPublic (guard SSRF + revalidasi DNS strict semua hop
+ * redirect), bukan fetch polos auto-follow ke LAN/metadata. URL yang
+ * diblokir/gagal = null supaya id berikutnya tetap dicoba; abort dari
+ * caller diteruskan.
+ */
+export async function downloadUrl(url, signal) {
+  let res;
+  try {
+    res = await fetchWithTimeout(url, {}, DOWNLOAD_TIMEOUT_MS, signal, fetchPublic);
+  } catch (err) {
+    if (signal?.aborted) throw err;
+    return null;
+  }
   if (!res.ok) return null;
   const buffer = Buffer.from(await res.arrayBuffer());
   if (!buffer.length) return null;

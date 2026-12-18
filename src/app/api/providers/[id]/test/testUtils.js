@@ -497,7 +497,7 @@ async function testOAuthConnection(connection, effectiveProxy = null, localCalle
   }
 }
 
-async function fetchWithConnectionProxy(url, options = {}, effectiveProxy = null, localCaller = false) {
+export async function fetchWithConnectionProxy(url, options = {}, effectiveProxy = null, localCaller = false) {
   if (!options.signal) {
     options = { ...options, signal: AbortSignal.timeout(15000) };
   }
@@ -505,11 +505,19 @@ async function fetchWithConnectionProxy(url, options = {}, effectiveProxy = null
   // caller lokal tetap bisa tes self-hosted LAN/localhost. Redirect di
   // semua jalur (langsung/relay/proxy) manual lewat helper: hop beda
   // origin wajib publik + kredensial dicabut cross-origin.
-  if (!localCaller) await assertPublicUrlResolved(url, { strictDns: true });
+  // requirePublicInitial=!localCaller: bukan cuma URL awal — SEMUA hop
+  // (termasuk same-origin) direvalidasi DNS strict, jadi host publik
+  // yang rebind ke privat di hop berikutnya tetap diblokir remote.
+  const requirePublicInitial = !localCaller;
   const { proxyAwareFetch } = await import("open-sse/utils/proxyFetch.js");
   if (effectiveProxy?.vercelRelayUrl) {
+    // Relay URL sendiri adalah target fetch server (proxyAwareFetch
+    // POST ke sana): remote tidak boleh mengarahkannya ke LAN/metadata
+    // walau URL provider-nya publik. Lokal tetap boleh relay LAN.
+    if (!localCaller) await assertPublicUrlResolved(effectiveProxy.vercelRelayUrl, { strictDns: true });
     return fetchConfiguredTransport(url, options, {
       transport: (u, i) => proxyAwareFetch(u, i, { vercelRelayUrl: effectiveProxy.vercelRelayUrl }),
+      requirePublicInitial,
     });
   }
   if (!effectiveProxy?.connectionProxyEnabled || !effectiveProxy?.connectionProxyUrl) {
@@ -517,6 +525,7 @@ async function fetchWithConnectionProxy(url, options = {}, effectiveProxy = null
     // menghormati env proxy) — helper tetap manual-redirect + strip.
     return fetchConfiguredTransport(url, options, {
       transport: (u, i) => fetch(u, i),
+      requirePublicInitial,
     });
   }
   return fetchConfiguredTransport(url, options, {
@@ -525,6 +534,7 @@ async function fetchWithConnectionProxy(url, options = {}, effectiveProxy = null
       connectionProxyUrl: effectiveProxy.connectionProxyUrl,
       connectionNoProxy: effectiveProxy.connectionNoProxy || "",
     }),
+    requirePublicInitial,
   });
 }
 

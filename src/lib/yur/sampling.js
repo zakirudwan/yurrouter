@@ -35,6 +35,19 @@ export function shouldSample(rate) {
 }
 
 /**
+ * Verdict efektif sampling: light tidak pernah berlabel palsu (curiga =
+ * eskalasi), tapi sampling tidak punya eskalasi — 2 tes kuat gagal =
+ * karantina palsu. SATU verdict ini yang disimpan ke scan result,
+ * ditulis ke status masking, dan dikembalikan, supaya statistik
+ * byVerdict tidak menghitung "curiga" untuk model yang dikarantina
+ * sebagai "palsu".
+ */
+export function resolveSamplingVerdict(verdict, strongFails) {
+  const quarantine = verdict === "palsu" || strongFails >= 2;
+  return { quarantine, effectiveVerdict: quarantine ? "palsu" : verdict };
+}
+
+/**
  * Probe ringan untuk satu model (tokenizer + identitas). Hasil disimpan
  * sebagai scan kind "sampling-probe". Bila PALSU → karantina + notifikasi.
  */
@@ -47,15 +60,13 @@ export async function runSamplingProbe({ provider, model, claimedModel } = {}) {
     const identity = await testIdentity(modelStr, claim);
     const tests = [tokenizer, identity];
     const { verdict, score, strongFails } = aggregateVerdict(tests, { light: true });
-    // Light tidak pernah berlabel palsu (curiga = eskalasi), tapi sampling
-    // tidak punya eskalasi: 2 tes kuat gagal = karantina palsu.
-    const quarantine = verdict === "palsu" || strongFails >= 2;
+    const { quarantine, effectiveVerdict } = resolveSamplingVerdict(verdict, strongFails);
     // Status masking ditulis ke kunci kanonik (alias ag -> antigravity,
     // node stub -> id node) — routing membaca kunci kanonik.
     const canon = await canonicalProviderModel(provider, model).catch(() => ({ provider, model }));
     const saved = await saveScanResult({
       provider, model, claimedModel: claim, kind: "sampling-probe",
-      verdict, score, tests, latencyMs: null, error: null,
+      verdict: effectiveVerdict, score, tests, latencyMs: null, error: null,
     });
     if (quarantine) {
       await upsertMaskingStatus({ provider: canon.provider, model: canon.model, verdict: "palsu", score }).catch(() => {});
@@ -67,10 +78,10 @@ export async function runSamplingProbe({ provider, model, claimedModel } = {}) {
       import("./webhookBus.js").then((m) => m.emitYurEvent({
         event: "model.masking", kind: "masking", provider, model, title, message, status: "active", dedupKey,
       })).catch(() => {});
-    } else if (verdict === "lolos-ringan") {
+    } else if (effectiveVerdict === "lolos-ringan") {
       await upsertMaskingStatus({ provider: canon.provider, model: canon.model, verdict: "lolos-ringan", score }).catch(() => {});
     }
-    return { ...saved, tests, verdict: quarantine ? "palsu" : verdict, score, strongFails };
+    return { ...saved, tests, verdict: effectiveVerdict, score, strongFails };
   } catch (e) {
     return { ok: false, error: String(e?.message || e) };
   }

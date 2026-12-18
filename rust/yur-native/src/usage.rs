@@ -3392,10 +3392,30 @@ pub fn build_free_rankings_core(input: &Value) -> Value {
             set_field_in(&mut catalog_by_key, &key, e.clone());
         }
     }
+    // Duplikat kunci: verdict terberat menang, sama seperti
+    // freeRankings.js (palsu > curiga > lolos-ringan > asli >
+    // belum-terverifikasi; verdict tak dikenal paling rendah).
+    fn verdict_severity(v: Option<&str>) -> i32 {
+        match v {
+            Some("palsu") => 4,
+            Some("curiga") => 3,
+            Some("lolos-ringan") => 2,
+            Some("asli") => 1,
+            Some("belum-terverifikasi") => 0,
+            _ => -1,
+        }
+    }
     let mut masking_by_key: Vec<(String, Value)> = Vec::new();
     for m in &masking_rows {
         let key = m.get("key").map(|v| v.to_js_string()).unwrap_or_default();
-        set_field_in(&mut masking_by_key, &key, m.clone());
+        let prev_severity = masking_by_key
+            .iter()
+            .find(|(k, _)| *k == key)
+            .map(|(_, prev)| verdict_severity(prev.get("verdict").and_then(|v| v.as_str())));
+        let severity = verdict_severity(m.get("verdict").and_then(|v| v.as_str()));
+        if prev_severity.is_none_or(|prev| severity > prev) {
+            set_field_in(&mut masking_by_key, &key, m.clone());
+        }
     }
     let quota_by_key = group_rows_by_key(&quota_states);
 
