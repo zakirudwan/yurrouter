@@ -9986,35 +9986,117 @@ tunnelStatePayload = snap26(null, null, null);
       toCreate: out.filter((i) => !i.exists).length,
       toSkip: out.filter((i) => i.exists).length };
   };
+  // Source assert: logika JS asli berubah tanpa Rust/golden
+  // ikut = merah di sini, bukan hijau palsu.
+  const srcTags27 = fs.readFileSync(path.join(repoRoot27, "src/app/api/tags/route.js"), "utf8");
+  const srcSearch27 = fs.readFileSync(path.join(repoRoot27, "src/app/api/providers/search-by-model/route.js"), "utf8");
+  const srcPresets27 = fs.readFileSync(path.join(repoRoot27, "src/app/api/combos/presets/route.js"), "utf8");
+  const srcComboPresets27 = fs.readFileSync(path.join(repoRoot27, "src/lib/comboPresets.js"), "utf8");
+  check("batch27 source assert tags CORS+ollamaModels",
+    srcTags27.includes('"Access-Control-Allow-Origin": "*"') &&
+    srcTags27.includes('"Access-Control-Allow-Methods": "GET, OPTIONS"') &&
+    srcTags27.includes('"Access-Control-Allow-Headers": "*"') &&
+    srcTags27.includes("ollamaModels"), true);
+  check("batch27 source assert search cap+localeCompare",
+    srcSearch27.includes("MAX_MODELS_PER_PROVIDER = 10") &&
+    srcSearch27.includes("MAX_PROVIDERS = 100") &&
+    srcSearch27.includes("a.name.localeCompare(b.name)") &&
+    srcSearch27.includes("ALIAS_TO_ID[alias]") &&
+    srcSearch27.includes('.trim().toLowerCase()') &&
+    srcSearch27.includes("q.length < 2") &&
+    srcSearch27.includes(".slice(0, MAX_PROVIDERS)"), true);
+  check("batch27 source assert presets cursor aktif+source",
+    srcPresets27.includes('c.provider === "cursor" && c.isActive !== false') &&
+    srcPresets27.includes("source must be 'cursor' or 'claude'") &&
+    srcComboPresets27.includes("buildPresetItems") &&
+    srcComboPresets27.includes("cc/claude-sonnet-5") &&
+    srcComboPresets27.includes("cc/claude-opus-5"), true);
   const auth27 = { cookie: `auth_token=${TOKENS.plain}` };
   const s27 = await startSidecar({ YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4" });
   try {
     const hits27 = fallbackHits;
-    check("tags persis ollamaModels JS hidup",
-      (await rawReq(s27.port, "/api/tags", auth27)).json, ollamaModels);
-    for (const q of ["claude", "gpt", "qwen", "sonnet", "a", "", "  Claude  ", "zzzzqq"]) {
+    // Fixture exists/toSkip + cursor nonaktif: combo bernama
+    // preset "default" dan koneksi cursor isActive=0.
+    db.prepare("INSERT INTO combos VALUES ('c27','default',NULL,'[\"cc/claude-sonnet-5\"]','2026-12-18T01:00:00.000Z','2026-12-18T01:00:00.000Z')").run();
+    db.prepare("INSERT INTO providerConnections (id, provider, isActive, data, createdAt, updatedAt) VALUES ('cur27','cursor',0,'{}','2026-12-18T01:00:00.000Z','2026-12-18T01:00:00.000Z')").run();
+    const tags27 = await rawReq(s27.port, "/api/tags", auth27);
+    check("tags persis ollamaModels JS hidup", tags27.json, ollamaModels);
+    check("tags CORS header persis JS + Vary",
+      [tags27.headers["access-control-allow-origin"],
+       tags27.headers["access-control-allow-methods"],
+       tags27.headers["access-control-allow-headers"],
+       tags27.headers["vary"], tags27.headers["content-type"]],
+      ["*", "GET, OPTIONS", "*", "Origin", "application/json"]);
+    for (const q of ["claude", "gpt", "sonnet", "a", "", "  Claude  ", "zzzzqq", "te", "code", "api"]) {
       check(`search-by-model q=${JSON.stringify(q)} persis referensi`,
         (await rawReq(s27.port, `/api/providers/search-by-model?q=${encodeURIComponent(q)}`, auth27)).json,
         refSearch27(q));
     }
     check("search-by-model tanpa q persis referensi",
       (await rawReq(s27.port, "/api/providers/search-by-model", auth27)).json, refSearch27(""));
+    const cap27 = await rawReq(s27.port, "/api/providers/search-by-model?q=te", auth27);
+    check("search cap100 kena + tanpa CORS",
+      [cap27.json.providers.length, refSearch27("te").providers.length,
+       cap27.headers["access-control-allow-origin"] ?? null],
+      [100, 100, null]);
+    const name27 = await rawReq(s27.port, "/api/providers/search-by-model?q=api", auth27);
+    check("search matchType name teruji",
+      name27.json.providers.filter((x) => x.matchType === "name").length > 5, true);
+    // Sorting ambigu tanda baca -> fallback Node utuh.
+    for (const q of ["cloud", "qwen", "open"]) {
+      const r = await rawReq(s27.port, `/api/providers/search-by-model?q=${q}`, auth27);
+      check(`search sorting ambigu q=${q} fallback`, r.json?.fallback, true);
+    }
+    // Query duplikat nilai pertama + ter-encode persis referensi.
+    check("search query duplikat nilai pertama",
+      (await rawReq(s27.port, "/api/providers/search-by-model?q=claude&q=gpt", auth27)).json,
+      refSearch27("claude"));
+    check("search query ter-encode",
+      (await rawReq(s27.port, "/api/providers/search-by-model?q=%20Claude%20", auth27)).json,
+      refSearch27(" Claude "));
     const existing27 = db.prepare("SELECT name FROM combos").all().map((r) => r.name);
     for (const src of ["claude", "cursor"]) {
       check(`combos presets ${src} persis referensi`,
         (await rawReq(s27.port, `/api/combos/presets?source=${src}`, auth27)).json,
         refPresets27(src, existing27));
     }
+    const presets27 = await rawReq(s27.port, "/api/combos/presets?source=claude", auth27);
+    check("presets exists=true + toSkip teruji, tanpa CORS",
+      [presets27.json.items.find((i) => i.name === "default")?.exists,
+       presets27.json.toSkip >= 1,
+       presets27.headers["access-control-allow-origin"] ?? null],
+      [true, true, null]);
+    // Cursor aktif: katalog live Node -> fallback end-to-end.
+    db.prepare("UPDATE providerConnections SET isActive=1 WHERE id='cur27'").run();
+    check("presets cursor aktif fallback",
+      (await rawReq(s27.port, "/api/combos/presets?source=cursor", auth27)).json?.fallback, true);
+    db.prepare("DELETE FROM providerConnections WHERE id='cur27'").run();
     check("combos presets source invalid 400 persis JS",
       [(await rawReq(s27.port, "/api/combos/presets?source=x", auth27)).status,
        (await rawReq(s27.port, "/api/combos/presets", auth27)).json],
       [400, { error: "source must be 'cursor' or 'claude'" }]);
-    check("batch27 anon 401 nol fallback",
-      [(await rawReq(s27.port, "/api/tags")).status,
-       (await rawReq(s27.port, "/api/providers/search-by-model?q=claude")).status,
+    const anonTags27 = await rawReq(s27.port, "/api/tags");
+    check("batch27 anon 401 tanpa CORS",
+      [anonTags27.status, anonTags27.headers["access-control-allow-origin"] ?? null],
+      [401, null]);
+    check("batch27 anon 401 nol fallback + source invalid anon tetap 401",
+      [(await rawReq(s27.port, "/api/providers/search-by-model?q=claude")).status,
        (await rawReq(s27.port, "/api/combos/presets?source=claude")).status,
+       (await rawReq(s27.port, "/api/combos/presets?source=x")).status,
        fallbackHits],
-      [401, 401, 401, hits27]);
+      [401, 401, 401, hits27 + 4]);
+    // Header ganda -> fallback sebelum publik/auth.
+    check("batch27 header ganda fallback",
+      (await rawReq(s27.port, "/api/tags",
+        { ...auth27, "x-9r-cli-token": ["satu", "dua"] })).json?.fallback,
+      true);
+    // OPTIONS/HEAD tags tetap Node (fallback), bukan Rust.
+    for (const m27 of ["OPTIONS", "HEAD"]) {
+      const hitsM27 = fallbackHits;
+      const r = await rawReq(s27.port, "/api/tags", auth27, m27);
+      check(`batch27 tags ${m27} fallback`,
+        [r.json?.fallback ?? null, fallbackHits], [m27 === "HEAD" ? null : true, hitsM27 + 1]);
+    }
     // Varian/method/non-ASCII/preview/health tetap Node (fallback).
     for (const [label, path27, opts] of [
       ["tags kapital", "/API/TAGS", auth27],
@@ -10032,6 +10114,21 @@ tunnelStatePayload = snap26(null, null, null);
       check(`batch27 fallback ${label}`, r.json?.fallback, true);
     }
   } finally { s27.child.kill(); }
+  const pub27 = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4", YUR_PUBLIC_MODE: "1",
+  });
+  try {
+    const pubTags27 = await rawReq(pub27.port, "/api/tags",
+      { "x-yur-public": "1", ...auth27 });
+    check("batch27 mode publik 404 tanpa CORS",
+      [pubTags27.status,
+       (await rawReq(pub27.port, "/api/providers/search-by-model?q=claude",
+         { "x-yur-public": "1", ...auth27 })).status,
+       (await rawReq(pub27.port, "/api/combos/presets?source=claude",
+         { "x-yur-public": "1", ...auth27 })).status,
+       pubTags27.headers["access-control-allow-origin"] ?? null],
+      [404, 404, 404, null]);
+  } finally { pub27.child.kill(); }
   const off27 = await startSidecar({ DATA_DIR: dataDir, YUR_VERSION: "1.13.4" });
   try {
     check("batch27 flag mati fallback",

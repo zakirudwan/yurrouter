@@ -1153,23 +1153,17 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
                 let source = query_param(query.as_deref(), "source");
                 match source.as_deref() {
                     Some(src @ ("cursor" | "claude")) => {
-                        let Ok(combos) = db.list_combos() else {
+                        // Query sempit: nama combo saja; koneksi
+                        // cursor provider+isActive saja (token/data
+                        // tidak ditarik).
+                        let Ok(Some(names)) = db.combo_names() else {
                             return Batch2::Fallback;
                         };
-                        let existing: std::collections::HashSet<String> = combos
-                            .iter()
-                            .filter_map(|c| c.get("name")?.as_str().map(str::to_string))
-                            .collect();
+                        let existing: std::collections::HashSet<String> =
+                            names.into_iter().collect();
                         let cursor_active = if src == "cursor" {
-                            match db.list_provider_connections() {
-                                Ok(Some(rows)) => rows.iter().any(|r| {
-                                    r.get("provider").and_then(|v| v.as_str()) == Some("cursor")
-                                        && r.get("isActive")
-                                            != Some(&serde_json::Value::Bool(false))
-                                        && r.get("isActive")
-                                            .and_then(|v| v.as_i64())
-                                            != Some(0)
-                                }),
+                            match db.cursor_connection_active() {
+                                Ok(Some(active)) => active,
                                 _ => return Batch2::Fallback,
                             }
                         } else {

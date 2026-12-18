@@ -630,6 +630,59 @@ impl YurDb {
         )
     }
 
+    /// Nama combo saja (presets exists; query sempit batch27 fix,
+    /// jangan tarik models/kind). None = bentuk tak pasti (nama
+    /// bukan TEXT) -> fallback Node.
+    pub fn combo_names(&self) -> Result<Option<Vec<String>>> {
+        let mut stmt = self.conn.prepare("SELECT name FROM combos")?;
+        let rows = stmt.query_map([], |row| {
+            let v: rusqlite::types::Value = row.get(0)?;
+            Ok(match v {
+                rusqlite::types::Value::Text(s) => Some(s),
+                _ => None,
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            match row? {
+                Some(s) => out.push(s),
+                None => return Ok(None),
+            }
+        }
+        Ok(Some(out))
+    }
+
+    /// Ada koneksi Cursor aktif? Query sempit provider+isActive
+    /// saja (batch27 fix; data/email/name tidak ditarik, token
+    /// tidak menyeberang). Persis JS: rowToConn mengonversi
+    /// isActive hanya 1/true, route mengecek provider==="cursor"
+    /// && isActive!==false. Jadi aktif hanya Integer(1)/Real(1.0)
+    /// pada provider TEXT persis "cursor"; nilai lain nonaktif.
+    pub fn cursor_connection_active(&self) -> Result<Option<bool>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT provider, isActive FROM providerConnections \
+             WHERE provider = 'cursor'",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            let p: rusqlite::types::Value = row.get(0)?;
+            let a: rusqlite::types::Value = row.get(1)?;
+            Ok((p, a))
+        })?;
+        for row in rows {
+            let (p, a) = row?;
+            // WHERE bisa kena collation NOCASE legacy; cek persis.
+            if !matches!(&p, rusqlite::types::Value::Text(s) if s == "cursor") {
+                continue;
+            }
+            if matches!(a, rusqlite::types::Value::Integer(1))
+                || matches!(a, rusqlite::types::Value::Real(f) if f == 1.0)
+            {
+                return Ok(Some(true));
+            }
+        }
+        Ok(Some(false))
+    }
+
     /// Baris providerNodes mentah (nodesRepo.getProviderNodes tanpa filter).
     pub fn list_provider_nodes(&self) -> Result<Vec<serde_json::Value>> {
         self.rows_as_json(

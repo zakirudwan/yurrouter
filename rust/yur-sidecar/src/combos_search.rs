@@ -19,6 +19,77 @@ pub fn tags_response() -> Option<Value> {
     catalog()?.get("tags").cloned()
 }
 
+/// Kunci integer-like JS Object.entries naik ke depan; katalog
+/// berisi id begitu = urutan tak bisa dicerminkan -> fallback.
+fn integer_like(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) && (s.len() == 1 || !s.starts_with('0'))
+}
+
+/// Bentuk katalog kanonis saja; non-kanonis -> None fallback
+/// Node (codegen juga gagal keras, ini lapis kedua).
+fn canonical_catalog(cat: &Value) -> Option<()> {
+    let providers = cat.get("providers")?.as_array()?;
+    let mut ids = HashSet::new();
+    for p in providers {
+        let id = p.get("id")?.as_str()?;
+        let name = p.get("name")?.as_str()?;
+        if id.is_empty() || name.is_empty() || integer_like(id) || !ids.insert(id) {
+            return None;
+        }
+        match p.get("alias") {
+            Some(Value::Null) => {}
+            Some(Value::String(a))
+                if !a.is_empty() && !matches!(a.as_str(), "undefined" | "null" | "__proto__") => {}
+            _ => return None,
+        }
+    }
+    for entry in cat.get("providerModels")?.as_array()? {
+        let alias = entry.get(0)?.as_str()?;
+        if alias.is_empty()
+            || matches!(
+                alias,
+                "undefined"
+                    | "null"
+                    | "__proto__"
+                    | "constructor"
+                    | "toString"
+                    | "hasOwnProperty"
+                    | "valueOf"
+                    | "__defineGetter__"
+                    | "__defineSetter__"
+                    | "__lookupGetter__"
+                    | "__lookupSetter__"
+                    | "isPrototypeOf"
+                    | "propertyIsEnumerable"
+                    | "toLocaleString"
+            )
+        {
+            return None;
+        }
+        for m in entry.get(1)?.as_array()? {
+            // Model string / id-name non-string = non-kanonis.
+            m.get("id")?.as_str()?;
+            m.get("name")?.as_str()?;
+        }
+    }
+    let tool = cat.get("claudeTool")?;
+    for e in tool.get("defaultModels")?.as_array()? {
+        for k in ["alias", "id", "defaultValue"] {
+            match e.get(k) {
+                Some(Value::Null) => {}
+                Some(Value::String(s)) if !s.is_empty() => {}
+                _ => return None,
+            }
+        }
+    }
+    for a in tool.get("modelAliases")?.as_array()? {
+        if a.as_str().is_none_or(|s| s.is_empty()) {
+            return None;
+        }
+    }
+    Some(())
+}
+
 fn js_trim_lower(s: &str) -> Option<String> {
     if !s.is_ascii() {
         return None;
@@ -33,6 +104,7 @@ pub fn search_response(raw_q: Option<&str>) -> Option<Value> {
         return Some(json!({"query": q, "providers": []}));
     }
     let cat = catalog()?;
+    canonical_catalog(&cat)?;
     let providers = cat.get("providers")?.as_array()?;
     let mut name_by_id: HashMap<&str, Option<&str>> = HashMap::new();
     let mut alias_to_id: HashMap<&str, &str> = HashMap::new();
@@ -104,6 +176,66 @@ pub fn search_response(raw_q: Option<&str>) -> Option<Value> {
     {
         return None;
     }
+    // Sorting ambigu ASCII -> fallback Node utuh:
+    // - karakter di luar [A-Za-z0-9 .-/&()+] (mis. _ ~ @) punya
+    //   bobot ICU yang tak dicerminkan lowercase/strip
+    //   ("A_B" vs "A0" terbalik di JS);
+    // - pasangan lowercase-sama tapi kapital beda ("Foo"/"foo")
+    //   urutan ICU-nya kebalikan tie-break byte Rust;
+    // - pasangan yang urutan lowercase-nya beda dari urutan
+    //   alfanumerik-saja (mis. "AI/ML API" vs "AI21 Labs",
+    //   "QwenCloud" vs "Qwen Cloud").
+    if out.iter().any(|p| {
+        !p["name"].as_str().unwrap_or("").chars().all(|c| {
+            c.is_ascii_alphanumeric() || matches!(c, ' ' | '.' | '-' | '/' | '&' | '(' | ')' | '+')
+        })
+    }) {
+        return None;
+    }
+    let strip = |s: &str| -> String {
+        s.to_lowercase()
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric())
+            .collect()
+    };
+    for i in 0..out.len() {
+        for j in (i + 1)..out.len() {
+            if out[i]["matchType"] != out[j]["matchType"] {
+                continue;
+            }
+            let (na, nb) = (
+                out[i]["name"].as_str().unwrap_or(""),
+                out[j]["name"].as_str().unwrap_or(""),
+            );
+            if na.to_lowercase() == nb.to_lowercase() && na != nb {
+                return None;
+            }
+            // First-diff punct-vs-punct: urutan ICU tanda baca
+            // (space - . ( ) / & +) != urutan byte.
+            {
+                let (la, lb) = (na.to_lowercase(), nb.to_lowercase());
+                let (ba, bb) = (la.as_bytes(), lb.as_bytes());
+                let mut i = 0;
+                while i < ba.len().min(bb.len()) && ba[i] == bb[i] {
+                    i += 1;
+                }
+                if i < ba.len().min(bb.len())
+                    && !ba[i].is_ascii_alphanumeric()
+                    && !bb[i].is_ascii_alphanumeric()
+                {
+                    // Urutan ICU: space - . ( ) / & +
+                    let icu = |c: u8| b" -.()/&+".iter().position(|&x| x == c);
+                    match (icu(ba[i]), icu(bb[i])) {
+                        (Some(x), Some(y)) if x.cmp(&y) == ba[i].cmp(&bb[i]) => {}
+                        _ => return None,
+                    }
+                }
+            }
+            if na.to_lowercase().cmp(&nb.to_lowercase()) != strip(na).cmp(&strip(nb)) {
+                return None;
+            }
+        }
+    }
     out.sort_by(|a, b| {
         let (ma, mb) = (
             a["matchType"].as_str().unwrap_or(""),
@@ -160,6 +292,7 @@ pub fn presets_response(
         return None;
     }
     let cat = catalog()?;
+    canonical_catalog(&cat)?;
     let alias = if source == "cursor" { "cu" } else { "cc" };
     let mut seen = HashSet::new();
     let mut items: Vec<(String, Vec<String>)> = Vec::new();
@@ -245,10 +378,32 @@ mod tests {
     }
 
     #[test]
+    fn search_cap100_dan_sorting_ambigu_fallback() {
+        // q=te: >100 hasil sebelum cap, urutan tak ambigu.
+        let r = search_response(Some("te")).expect("te");
+        assert_eq!(r["providers"].as_array().unwrap().len(), 100);
+        // q=cloud: pasangan ambigu tanda baca -> fallback Node.
+        assert!(search_response(Some("cloud")).is_none());
+        assert!(search_response(Some("qwen")).is_none());
+    }
+
+    #[test]
     fn presets_claude_dan_cursor_fallback() {
         let existing: HashSet<String> = ["default".to_string()].into_iter().collect();
         let r = presets_response("claude", &existing, false).expect("presets");
         assert!(r["items"].as_array().unwrap().len() > 5);
+        let default_item = r["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["name"] == "default")
+            .expect("default preset");
+        assert_eq!(default_item["exists"], true);
+        assert_eq!(r["toSkip"], 1);
+        assert_eq!(
+            r["toCreate"].as_u64().unwrap(),
+            r["items"].as_array().unwrap().len() as u64 - 1
+        );
         assert!(presets_response("cursor", &existing, true).is_none());
         assert!(presets_response("cursor", &existing, false).is_some());
     }
