@@ -1,4 +1,4 @@
-// Golden differential batch API #1+#2+#3+#4+#5 + mutasi combos/settings/node-pool/keys/providers/models-alias-disabled/usage-readonly/models-custom-availability/pricing-summary/keys-put-delete/providers-put-delete/nodes-pools-put-delete/get-by-id/key-templates/pricing/providers-priority-name: sidecar Rust hidup
+// Golden differential batch API #1+#2+#3+#4+#5 + mutasi combos/settings/node-pool/keys/providers/models-alias-disabled/usage-readonly/models-custom-availability/pricing-summary/keys-put-delete/providers-put-delete/nodes-pools-put-delete/get-by-id/key-templates/pricing/providers-priority-name/keys-access-group-template-rules: sidecar Rust hidup
 // lawan referensi JS route (health/version/require-login/auth-status +
 // settings/combos/provider-nodes/proxy-pools berauth + guard +
 // providers dekripsi connCrypto + katalog registry catalog=1 +
@@ -3914,12 +3914,8 @@ try {
       { isActive: false, quotaTokenDaily: 100 }],
     ["kuota null", "/api/keys/kd-put", "PUT",
       { isActive: false, quotaIdrMonthly: null }],
-    ["access", "/api/keys/kd-put", "PUT",
-      { isActive: false, access: { restricted: false, allow: [] } }],
-    ["keyGroup", "/api/keys/kd-put", "PUT",
-      { isActive: false, keyGroup: "g" }],
-    ["routingRules", "/api/keys/kd-put", "PUT",
-      { isActive: false, routingRules: {} }],
+    // access/keyGroup/routingRules kini subset Rust
+    // batch #18 (kasus suksesnya di section batch #18).
     ["resetQuotaUsage", "/api/keys/kd-put", "PUT",
       { isActive: false, resetQuotaUsage: true }],
     ["rpmLimit", "/api/keys/kd-put", "PUT",
@@ -6645,6 +6641,382 @@ try {
      connRowById("pn-1").name],
     [true, true, "Publik OK"]);
 } finally { noToken17.child.kill(); }
+
+// ===== Batch API #18: PUT keys access/grup/templat/aturan =====
+// Subset PUT /api/keys/:id diperluas {isActive?, access?,
+// keyGroup?, keyTemplate?, routingRules?} tanpa
+// budget-per-key (kuota/reset/rpm/tpm tetap fallback
+// Node). Konstanta validasi diekstrak dari source JS
+// hidup (route [id], keyAccess.js + konstanta,
+// keyInvalidate.js) — berubah tanpa port ulang Rust =
+// golden merah. Referensi respons rowToKey batch #11.
+const keyAccessSrc18 = fs.readFileSync(
+  path.join(repoRoot, "src/shared/utils/keyAccess.js"), "utf8");
+const keyAccessConst18 = fs.readFileSync(
+  path.join(repoRoot, "src/shared/constants/keyAccess.js"), "utf8");
+const keyInvalidateSrc18 = fs.readFileSync(
+  path.join(repoRoot, "src/lib/yur/keyInvalidate.js"), "utf8");
+check("keys-access konstanta source JS (validasi/batas/fields)",
+  [keysIdRouteSrc.includes("validateKeyAccessInput(access)"),
+   keysIdRouteSrc.includes('"keyGroup harus berupa string atau null"'),
+   keysIdRouteSrc.includes('"keyTemplate harus berupa string atau null"'),
+   keysIdRouteSrc.includes('templat "${name}" tidak ada'),
+   keysIdRouteSrc.includes("validateRoutingRules(routingRules)"),
+   keyAccessSrc18.includes('"access must be an object { restricted, allow }"'),
+   keyAccessSrc18.includes('"access.restricted must be a boolean"'),
+   keyAccessSrc18.includes('"access.allow must be an array of strings"'),
+   keyAccessConst18.includes("KEY_ACCESS_MAX_ENTRIES = 200"),
+   keyAccessConst18.includes("KEY_ACCESS_MAX_ENTRY_LENGTH = 256"),
+   keyInvalidateSrc18.includes(
+     '"isActive", "access", "keyGroup", "keyTemplate", "routingRules"')],
+  Array(11).fill(true));
+seedTpl("tpl-18", "tpl18", '{"maxPower":5}');
+seedCanonicalKey("k18-main");
+setSettings({ password: "$2a$hash" });
+const k18 = await startSidecar({
+  YUR_API_RUST: "1", YUR_API_RUST_WRITE: "1", DATA_DIR: dataDir,
+  YUR_VERSION: "1.13.4", YUR_INTERNAL_INVALIDATE_TOKEN: INVALIDATE_TOKEN,
+});
+try {
+  const hits18 = fallbackHits;
+  const notify18 = keyInvalidations.length;
+  // Access restricted: trim/dedupe case-insensitive,
+  // ejaan pertama menang; kolom lain (kuota) utuh.
+  const before18 = { ...keyRowById("k18-main") };
+  const access18 = await rawReqBody(k18.port, "/api/keys/k18-main",
+    auth, "PUT", { access: { restricted: true,
+      allow: [" GPT-5 ", "gpt-5", "", "Claude"] } });
+  check("keys-access PUT restricted status+isi ref rowToKey",
+    [access18.status, access18.json],
+    [200, { key: refKeyById("k18-main") }]);
+  const afterAccess18 = { ...keyRowById("k18-main") };
+  check("keys-access kolom allow ternormalisasi + lain utuh",
+    [afterAccess18.accessRestricted, afterAccess18.accessAllow,
+     { ...afterAccess18, accessRestricted: before18.accessRestricted,
+       accessAllow: before18.accessAllow }],
+    [1, '["GPT-5","Claude"]', before18]);
+  check("keys-access invalidasi fields access + token + tanpa secret",
+    [keyInvalidations.length, keyInvalidations.at(-1)?.token,
+     keyInvalidations.at(-1)?.cookie,
+     Object.keys(keyInvalidations.at(-1)?.payload || {}),
+     keyInvalidations.at(-1)?.payload?.type,
+     keyInvalidations.at(-1)?.payload?.id,
+     keyInvalidations.at(-1)?.payload?.fields,
+     JSON.stringify(keyInvalidations.at(-1)?.payload || {})
+       .includes(KD_HASH)],
+    [notify18 + 1, INVALIDATE_TOKEN, null,
+     ["v", "eventId", "type", "id", "fields"], "api_key.updated",
+     "k18-main", ["access"], false]);
+  // Unrestricted: allow yang dikirim dibuang persis JS.
+  const unrestrict18 = await rawReqBody(k18.port, "/api/keys/k18-main",
+    auth, "PUT", { access: { restricted: false, allow: ["gpt-5"] } });
+  check("keys-access unrestricted allow dibuang DB+respons",
+    [unrestrict18.status, unrestrict18.json.key.access,
+     keyRowById("k18-main").accessRestricted,
+     keyRowById("k18-main").accessAllow],
+    [200, { restricted: false, allow: [] }, 0, "[]"]);
+  // Grup trim lalu null.
+  const group18 = await rawReqBody(k18.port, "/api/keys/k18-main",
+    auth, "PUT", { keyGroup: "  grup-b  " });
+  check("keys-access keyGroup trim DB+respons+fields",
+    [group18.status, group18.json.key.keyGroup,
+     keyRowById("k18-main").keyGroup,
+     keyInvalidations.at(-1)?.payload?.fields],
+    [200, "grup-b", "grup-b", ["keyGroup"]]);
+  const groupNull18 = await rawReqBody(k18.port, "/api/keys/k18-main",
+    auth, "PUT", { keyGroup: null });
+  check("keys-access keyGroup null DB+respons",
+    [groupNull18.status, groupNull18.json.key.keyGroup,
+     keyRowById("k18-main").keyGroup],
+    [200, null, null]);
+  // Templat ada lalu "" lepas.
+  const tplPut18 = await rawReqBody(k18.port, "/api/keys/k18-main",
+    auth, "PUT", { keyTemplate: "tpl18" });
+  check("keys-access keyTemplate ada DB+respons+fields",
+    [tplPut18.status, tplPut18.json.key.keyTemplate,
+     keyRowById("k18-main").keyTemplate,
+     keyInvalidations.at(-1)?.payload?.fields],
+    [200, "tpl18", "tpl18", ["keyTemplate"]]);
+  const tplOff18 = await rawReqBody(k18.port, "/api/keys/k18-main",
+    auth, "PUT", { keyTemplate: "" });
+  check("keys-access keyTemplate kosong lepas jadi null",
+    [tplOff18.status, tplOff18.json.key.keyTemplate,
+     keyRowById("k18-main").keyTemplate],
+    [200, null, null]);
+  // Aturan penuh: trim/dedup/floor, field budget dibuang,
+  // urutan field tersimpan persis validateRoutingRules.
+  const rules18 = await rawReqBody(k18.port, "/api/keys/k18-main",
+    auth, "PUT", { routingRules: { chaosMode: "slow",
+      allowCombos: [" b ", "a", "b"], maxPower: 7.9,
+      quotaTokenDaily: 5, budgetUsd: 9 } });
+  check("keys-access routingRules normalisasi DB+respons+fields",
+    [rules18.status, rules18.json, keyRowById("k18-main").routingRules,
+     keyRowById("k18-main").quotaTokenDaily,
+     keyInvalidations.at(-1)?.payload?.fields],
+    [200, { key: refKeyById("k18-main") },
+     '{"allowCombos":["b","a"],"maxPower":7,"chaosMode":"slow"}',
+     1000, ["routingRules"]]);
+  const rulesNull18 = await rawReqBody(k18.port, "/api/keys/k18-main",
+    auth, "PUT", { routingRules: null });
+  check("keys-access routingRules null hapus aturan",
+    [rulesNull18.status, rulesNull18.json.key.routingRules,
+     keyRowById("k18-main").routingRules],
+    [200, null, null]);
+  const rulesEmpty18 = await rawReqBody(k18.port, "/api/keys/k18-main",
+    auth, "PUT", { routingRules: { quotaTokenDaily: 5 } });
+  check("keys-access routingRules hasil kosong jadi null",
+    [rulesEmpty18.status, rulesEmpty18.json.key.routingRules,
+     keyRowById("k18-main").routingRules],
+    [200, null, null]);
+  const rulesList18 = await rawReqBody(k18.port, "/api/keys/k18-main",
+    auth, "PUT", { routingRules: { allowCombos: [] } });
+  check("keys-access routingRules allowCombos kosong dipertahankan",
+    [rulesList18.status, rulesList18.json.key.routingRules,
+     keyRowById("k18-main").routingRules],
+    [200, { allowCombos: [] }, '{"allowCombos":[]}']);
+  // Kombinasi urutan body acak: fields audit urutan rute.
+  const combo18 = await rawReqBody(k18.port, "/api/keys/k18-main",
+    auth, "PUT", { routingRules: { maxPower: 3 }, keyTemplate: "tpl18",
+      keyGroup: "grup-c", access: { restricted: true, allow: ["m1"] },
+      isActive: false });
+  check("keys-access kombinasi semua field + fields urutan rute",
+    [combo18.status, combo18.json, keyInvalidations.at(-1)?.payload?.fields,
+     keyRowById("k18-main").quotaTokenDaily,
+     keyRowById("k18-main").quotaIdrDaily],
+    [200, { key: refKeyById("k18-main") },
+     ["isActive", "access", "keyGroup", "keyTemplate", "routingRules"],
+     1000, 50000]);
+  // Junk di kolom yang ditimpa patch: sukses persis JS.
+  seedCanonicalKey("k18-junk");
+  db.exec(`UPDATE apiKeys SET accessAllow = 'rusak',
+    routingRules = 'rusak', keyGroup = '', isActive = 2
+    WHERE id = 'k18-junk'`);
+  const junk18 = await rawReqBody(k18.port, "/api/keys/k18-junk",
+    auth, "PUT", { isActive: true,
+      access: { restricted: false }, keyGroup: "baru",
+      routingRules: null });
+  check("keys-access junk kolom patch ditimpa sukses",
+    [junk18.status, junk18.json.key.isActive, junk18.json.key.access,
+     junk18.json.key.keyGroup, junk18.json.key.routingRules],
+    [200, true, { restricted: false, allow: [] }, "baru", null]);
+  // Error deterministik + urutan JS; nol notify/fallback.
+  const notifyErr18 = keyInvalidations.length;
+  const hitsErr18 = fallbackHits;
+  const rowErr18 = { ...keyRowById("k18-main") };
+  check("keys-access 404 id mendahului validasi field",
+    await rawReqBody(k18.port, "/api/keys/tidak-ada-18", auth, "PUT",
+      { access: { restricted: "x" }, keyGroup: 7 })
+      .then((r) => [r.status, r.json]),
+    [404, { error: "Key not found" }]);
+  for (const [label, body, status, msg] of [
+    ["access bukan objek", { access: null }, 400,
+      "access must be an object { restricted, allow }"],
+    ["access kunci ekstra urutan JS",
+      { access: { restricted: true, zeta: 1, 2: 1, alpha: 1 } }, 400,
+      "access: unexpected field(s) 2, zeta, alpha"],
+    ["access restricted bukan boolean", { access: {} }, 400,
+      "access.restricted must be a boolean"],
+    ["access allow bukan array",
+      { access: { restricted: true, allow: "m1" } }, 400,
+      "access.allow must be an array of strings"],
+    ["access allow entri bukan string",
+      { access: { restricted: true, allow: [7] } }, 400,
+      "access.allow must be an array of strings"],
+    ["access allow >200",
+      { access: { restricted: true, allow: Array(201).fill("a") } }, 400,
+      "access.allow has more than 200 entries"],
+    ["access allow entri >256",
+      { access: { restricted: true, allow: ["a".repeat(257)] } }, 400,
+      "access.allow entries must be at most 256 characters"],
+    ["keyGroup kosong", { keyGroup: "  " }, 400,
+      "keyGroup harus berupa string atau null"],
+    ["keyGroup angka", { keyGroup: 7 }, 400,
+      "keyGroup harus berupa string atau null"],
+    ["keyTemplate angka", { keyTemplate: 7 }, 400,
+      "keyTemplate harus berupa string atau null"],
+    ["keyTemplate tidak ada", { keyTemplate: "tidak-ada-tpl" }, 404,
+      'templat "tidak-ada-tpl" tidak ada'],
+    ["keyTemplate whitespace tanpa trim", { keyTemplate: " " }, 404,
+      'templat " " tidak ada'],
+    ["templat 404 mendahului aturan invalid",
+      { keyTemplate: "tidak-ada-tpl", routingRules: { maxPower: 99 } },
+      404, 'templat "tidak-ada-tpl" tidak ada'],
+    ["access 400 mendahului templat 404",
+      { access: { restricted: "x" }, keyTemplate: "tidak-ada-tpl" },
+      400, "access.restricted must be a boolean"],
+    ["routingRules bukan objek", { routingRules: "x" }, 400,
+      "aturan routing harus berupa objek"],
+    ["routingRules maxPower 10.9", { routingRules: { maxPower: 10.9 } },
+      400, "maxPower harus 1-10"],
+  ]) {
+    const r = await rawReqBody(k18.port, "/api/keys/k18-main",
+      auth, "PUT", body);
+    check(`keys-access error ${label}`, [r.status, r.json],
+      [status, { error: msg }]);
+  }
+  check("keys-access error nol notify/fallback + DB utuh",
+    [keyInvalidations.length, fallbackHits,
+     { ...keyRowById("k18-main") }],
+    [notifyErr18, hitsErr18, rowErr18]);
+  // Guard: CSRF sebelum auth, anon 401, CLI token lolos.
+  check("keys-access CSRF cross-site sebelum auth",
+    (await rawReqBody(k18.port, "/api/keys/k18-main",
+      { "sec-fetch-site": "cross-site" }, "PUT",
+      { keyGroup: "x" })).status, 403);
+  check("keys-access anon 401",
+    (await rawReqBody(k18.port, "/api/keys/k18-main", {}, "PUT",
+      { keyGroup: "x" })).status, 401);
+  check("keys-access CLI token PUT 200",
+    (await rawReqBody(k18.port, "/api/keys/k18-main",
+      { "x-9r-cli-token": CLI_TOKEN }, "PUT",
+      { keyGroup: "grup-c" })).status, 200);
+  // Fallback: budget-per-key/asing/koersi/overflow/
+  // non-ASCII; DB utuh, nol notify.
+  const notifyFb18 = keyInvalidations.length;
+  const rowFb18 = { ...keyRowById("k18-main") };
+  for (const [label, body] of [
+    ["kuota bersama access",
+      { access: { restricted: false }, quotaTokenDaily: 100 }],
+    ["resetQuotaUsage", { keyGroup: "x", resetQuotaUsage: true }],
+    ["rpmLimit", { keyGroup: "x", rpmLimit: 60 }],
+    ["name", { keyGroup: "x", name: "baru" }],
+    ["body kosong", {}],
+    ["isActive angka", { isActive: 0, keyGroup: "x" }],
+    ["body null", "null"],
+    ["overflow maxPower", '{"routingRules":{"maxPower":1e999}}'],
+    ["access non-ASCII",
+      { access: { restricted: true, allow: ["modél"] } }],
+    ["maxPower string", { routingRules: { maxPower: "5" } }],
+    ["surrogate", '{"keyGroup":"\\ud800"}'],
+  ]) {
+    const r = await rawReqBody(k18.port, "/api/keys/k18-main",
+      auth, "PUT", body);
+    check(`keys-access fallback ${label}`, r.json?.fallback, true);
+  }
+  check("keys-access fallback DB utuh nol notify",
+    [{ ...keyRowById("k18-main") }, keyInvalidations.length],
+    [rowFb18, notifyFb18]);
+  // Non-kanonis di luar patch: fallback, DB utuh.
+  for (const [label, patch, body] of [
+    ["isActive 2 tanpa isActive", { isActive: 2 }, { keyGroup: "x" }],
+    ["accessAllow junk tanpa access", { accessAllow: "rusak" },
+      { keyGroup: "x" }],
+    ["routingRules rusak tanpa aturan", { routingRules: "rusak" },
+      { access: { restricted: false } }],
+    ["kuota teks", { quotaTokenDaily: "1000x" }, { keyGroup: "x" }],
+    ["keyPrefix kosong", { keyPrefix: null }, { keyGroup: "x" }],
+  ]) {
+    seedCanonicalKey("k18-nc");
+    const cols = Object.keys(patch);
+    db.prepare(`UPDATE apiKeys SET ${cols.map((c) => `${c} = ?`).join(", ")} WHERE id = 'k18-nc'`)
+      .run(...cols.map((c) => patch[c]));
+    const r = await rawReqBody(k18.port, "/api/keys/k18-nc",
+      auth, "PUT", body);
+    check(`keys-access fallback non-kanonis ${label}`,
+      [r.json?.fallback, keyRowById("k18-nc").keyGroup],
+      [true, patch.keyGroup ?? "grup-a"]);
+    db.prepare("DELETE FROM apiKeys WHERE id = 'k18-nc'").run();
+  }
+  // Tabel templat hilang: cek templat fallback Node,
+  // patch tanpa templat tetap Rust.
+  db.exec("DROP TABLE keyTemplates");
+  check("keys-access tabel templat hilang fallback + grup tetap Rust",
+    [(await rawReqBody(k18.port, "/api/keys/k18-main", auth, "PUT",
+       { keyTemplate: "tpl18" })).json?.fallback,
+     (await rawReqBody(k18.port, "/api/keys/k18-main", auth, "PUT",
+       { keyGroup: "grup-c" })).status],
+    [true, 200]);
+  db.exec(`CREATE TABLE keyTemplates (id TEXT PRIMARY KEY,
+    name TEXT UNIQUE NOT NULL, rules TEXT,
+    createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL);
+    CREATE INDEX idx_kt_name ON keyTemplates(name)`);
+  seedTpl("tpl-18", "tpl18", '{"maxPower":5}');
+  // Trigger apiKeys (termasuk kapital): fallback.
+  db.exec("CREATE TRIGGER k18_trg AFTER UPDATE ON APIKEYS BEGIN SELECT 1; END");
+  check("keys-access trigger kapital fallback + utuh",
+    [(await rawReqBody(k18.port, "/api/keys/k18-main", auth, "PUT",
+       { keyGroup: "trigger" })).json?.fallback,
+     keyRowById("k18-main").keyGroup],
+    [true, "grup-c"]);
+  db.exec("DROP TRIGGER k18_trg");
+  // Notify gagal: commit tetap, respons 200.
+  const notifyFail18 = keyInvalidations.length;
+  invalidateFail = true;
+  const fail18 = await rawReqBody(k18.port, "/api/keys/k18-main",
+    auth, "PUT", { keyGroup: "grup-notify-gagal" });
+  invalidateFail = false;
+  check("keys-access notify gagal tetap 200 + DB berubah",
+    [fail18.status, keyRowById("k18-main").keyGroup,
+     keyInvalidations.length],
+    [200, "grup-notify-gagal", notifyFail18 + 1]);
+  // Konkurensi field berbeda: dua 200, kedua patch bertahan.
+  const race18 = await Promise.all([
+    rawReqBody(k18.port, "/api/keys/k18-main", auth, "PUT",
+      { access: { restricted: true, allow: ["race"] } }),
+    rawReqBody(k18.port, "/api/keys/k18-main", auth, "PUT",
+      { keyGroup: "grup-race" }),
+  ]);
+  check("keys-access balapan field berbeda dua 200 dua patch bertahan",
+    [race18.map((r) => r.status), keyRowById("k18-main").accessAllow,
+     keyRowById("k18-main").keyGroup],
+    [[200, 200], '["race"]', "grup-race"]);
+  seedCanonicalKey("k18-race");
+  const raceDel18 = await Promise.all([
+    rawReqBody(k18.port, "/api/keys/k18-race", auth, "PUT",
+      { keyGroup: "x" }),
+    rawReqBody(k18.port, "/api/keys/k18-race", auth, "DELETE", ""),
+  ]);
+  check("keys-access balapan PUT+DELETE tanpa 500 baris hilang",
+    [raceDel18.every((r) => [200, 404].includes(r.status)),
+     !!keyRowById("k18-race")],
+    [true, false]);
+  // Fallback persis kasus yang dirancang: 11 body +
+  // 5 non-kanonis + 1 tabel templat hilang + 1 trigger.
+  check("keys-access fallback hanya kasus yang dirancang",
+    fallbackHits, hits18 + 18);
+} finally { k18.child.kill(); }
+// Mode publik: 404 tanpa fallback; CSRF duluan.
+const pub18 = await startSidecar({
+  YUR_API_RUST: "1", YUR_API_RUST_WRITE: "1", YUR_PUBLIC_MODE: "1",
+  DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+  YUR_INTERNAL_INVALIDATE_TOKEN: INVALIDATE_TOKEN,
+});
+try {
+  const pubHits18 = fallbackHits;
+  check("keys-access mode publik 404 CSRF duluan tanpa fallback",
+    [(await rawReqBody(pub18.port, "/api/keys/k18-main",
+       { ...auth, "x-yur-public": "1" }, "PUT",
+       { keyGroup: "x" })).status,
+     (await rawReqBody(pub18.port, "/api/keys/k18-main",
+       { "sec-fetch-site": "cross-site", "x-yur-public": "1" }, "PUT",
+       { keyGroup: "x" })).status,
+     fallbackHits],
+    [404, 403, pubHits18]);
+} finally { pub18.child.kill(); }
+// Flag tulis mati + token absen: fallback, DB utuh.
+const read18 = await startSidecar({
+  YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+});
+try {
+  check("keys-access flag tulis mati fallback utuh",
+    [(await rawReqBody(read18.port, "/api/keys/k18-main", auth, "PUT",
+       { keyGroup: "mati" })).json.fallback,
+     (await rawReqBody(read18.port, "/api/keys/k18-main", auth, "PUT",
+       { access: { restricted: false } })).json.fallback,
+     keyRowById("k18-main").keyGroup],
+    [true, true, "grup-race"]);
+} finally { read18.child.kill(); }
+const noToken18 = await startSidecar({
+  YUR_API_RUST: "1", YUR_API_RUST_WRITE: "1", DATA_DIR: dataDir,
+  YUR_VERSION: "1.13.4",
+});
+try {
+  check("keys-access token absen fallback utuh",
+    [(await rawReqBody(noToken18.port, "/api/keys/k18-main", auth, "PUT",
+       { routingRules: null })).json.fallback,
+     keyRowById("k18-main").routingRules],
+    [true, '{"maxPower":3}']);
+} finally { noToken18.child.kill(); }
 
 
 mock.close();

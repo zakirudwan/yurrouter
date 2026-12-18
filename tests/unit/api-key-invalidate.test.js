@@ -143,8 +143,11 @@ describe("kanal invalidasi api-key Rust->Node", () => {
     };
     const bad = [
       { ...updated, fields: [] },
-      { ...updated, fields: ["access"] },
-      { ...updated, fields: ["isActive", "access"] },
+      // Batch #18: fields subhimpunan terurut rute saja.
+      { ...updated, fields: ["access", "isActive"] },
+      { ...updated, fields: ["keyGroup", "keyGroup"] },
+      { ...updated, fields: ["quotaTokenDaily"] },
+      { ...updated, fields: ["routingRules", "keyTemplate"] },
       { ...updated, fields: "isActive" },
       { ...updated, isActive: false },
       { ...updated, name: "Kunci A" },
@@ -162,6 +165,32 @@ describe("kanal invalidasi api-key Rust->Node", () => {
     }
     expect(validateKeyInvalidatePayload(updated).ok).toBe(true);
     expect(validateKeyInvalidatePayload(deleted).ok).toBe(true);
+    // Batch #18: tiap field tunggal + kombinasi terurut
+    // rute sah, audit fields persis tanpa nilai field.
+    for (const fields of [
+      ["access"], ["keyGroup"], ["keyTemplate"], ["routingRules"],
+      ["isActive", "access", "keyGroup", "keyTemplate", "routingRules"],
+      ["access", "routingRules"],
+    ]) {
+      expect(validateKeyInvalidatePayload({ ...updated, fields }).ok)
+        .toBe(true);
+    }
+    const calls = [];
+    const combo = {
+      ...updated, eventId: "evt-key-0007",
+      fields: ["access", "keyGroup", "routingRules"],
+    };
+    expect(handleKeyInvalidate(
+      { token: TOKEN, bodyText: JSON.stringify(combo) },
+      fakeDeps(calls)
+    )).toEqual({ status: 200, body: { ok: true } });
+    expect(calls).toEqual([
+      ["audit", {
+        type: "api_key.updated",
+        actor: "dashboard",
+        detail: { id: validPayload.id, fields: combo.fields },
+      }],
+    ]);
   });
 
   it("JSON rusak 400, body raksasa 413", () => {

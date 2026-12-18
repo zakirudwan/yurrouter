@@ -1941,12 +1941,14 @@ async fn keys_id_mutation(
             Guard::Fallback => return MutOutcome::Fallback,
         }
         drop(db);
-        // Bentuk body PUT (DELETE mengabaikan body persis
-        // JS). JSON rusak 500 mendahului cek id persis JS.
-        let active = match &kind_for_task {
+        // Bentuk body PUT subset batch #18 (DELETE
+        // mengabaikan body persis JS). JSON rusak 500
+        // mendahului cek id persis JS; validasi field di
+        // decide_put sesudah cek baris (404 mendahului 400).
+        let patch = match &kind_for_task {
             KeyIdKind::Delete(_) => None,
             KeyIdKind::Put(_) => match keys_mut::put_body_shape(&bytes_for_task) {
-                keys_mut::PutShape::Active(active) => Some(active),
+                keys_mut::PutShape::Patch(patch) => Some(patch),
                 keys_mut::PutShape::Malformed => {
                     return MutOutcome::Done(
                         500,
@@ -1962,10 +1964,15 @@ async fn keys_id_mutation(
             return MutOutcome::Fallback;
         };
         let id = kind_for_task.id().to_string();
+        let template_name = patch
+            .as_ref()
+            .and_then(|patch| patch.template_name().map(str::to_string));
         let mut pending_invalidation = None;
-        let outcome = writer.mutate_id(&id, |row| {
-            let (decision, invalidation) = match (&kind_for_task, active) {
-                (KeyIdKind::Put(_), Some(active)) => keys_mut::decide_put(row, &id, active),
+        let outcome = writer.mutate_id(&id, template_name.as_deref(), |row, template_exists| {
+            let (decision, invalidation) = match (&kind_for_task, &patch) {
+                (KeyIdKind::Put(_), Some(patch)) => {
+                    keys_mut::decide_put(row, template_exists, &id, patch)
+                }
                 (KeyIdKind::Delete(_), _) => keys_mut::decide_delete(row, &id),
                 _ => (yur_db::keys_writer::KeysDecision::Fallback, None),
             };

@@ -1,8 +1,11 @@
 // Kanal invalidasi Rust→Node untuk mutasi apiKeys
 // (create docs/rust-keys-mutation-spec.md; PUT isActive
-// + DELETE docs/rust-keys-put-delete-spec.md). Logika
-// murni + injeksi dependensi di sini; route internal
-// mengimpor recordAuditEvent dengan specifier yang sama
+// + DELETE docs/rust-keys-put-delete-spec.md; PUT
+// access/grup/templat/aturan
+// docs/rust-keys-access-group-template-rules-spec.md).
+// Logika murni + injeksi dependensi di sini; route
+// internal mengimpor recordAuditEvent dengan specifier
+// yang sama
 // persis seperti apiKeysRepo supaya ring buffer audit
 // instance-nya sama.
 //
@@ -10,7 +13,7 @@
 // audit api_key.created/updated/deleted (tidak ada cache
 // key: konsumen membaca DB segar per request). Payload
 // tidak pernah membawa plaintext key, hash, machineId,
-// atau nilai isActive.
+// atau nilai field apa pun.
 //
 // Token per-proses yang sama dengan kanal combos/
 // settings/node (YUR_INTERNAL_INVALIDATE_TOKEN dari
@@ -24,8 +27,12 @@ export const KEY_INVALIDATE_MAX_BODY_BYTES = 16384;
 
 const EVENT_ID_RE = /^[A-Za-z0-9-]{8,64}$/;
 // Kunci payload persis per type; fields updated dikunci
-// ke subset batch #11 (["isActive"]) — batch berikutnya
-// yang menambah field wajib memperluas validator ini.
+// ke subhimpunan terurut rute batch #18 (urutan sisip
+// updateData route PUT keys) — batch berikutnya yang
+// menambah field wajib memperluas validator ini.
+const UPDATED_FIELDS = [
+  "isActive", "access", "keyGroup", "keyTemplate", "routingRules",
+];
 const PAYLOAD_KEYS = {
   "api_key.created": ["v", "eventId", "type", "id", "name"],
   "api_key.updated": ["v", "eventId", "type", "id", "fields"],
@@ -53,10 +60,17 @@ export function validateKeyInvalidatePayload(body) {
       (typeof body.name !== "string" || body.name.length < 1 || body.name.length > 4000)) {
     return bad("name tidak valid");
   }
-  if (body.type === "api_key.updated" &&
-      !(Array.isArray(body.fields) && body.fields.length === 1 &&
-        body.fields[0] === "isActive")) {
-    return bad("fields tidak valid");
+  if (body.type === "api_key.updated") {
+    // Subhimpunan tak kosong terurut rute: indeks di
+    // UPDATED_FIELDS naik ketat (tanpa duplikat/asing).
+    const fields = body.fields;
+    const valid = Array.isArray(fields) && fields.length >= 1 &&
+      fields.every((f, i) => {
+        const idx = UPDATED_FIELDS.indexOf(f);
+        return idx >= 0 &&
+          (i === 0 || idx > UPDATED_FIELDS.indexOf(fields[i - 1]));
+      });
+    if (!valid) return bad("fields tidak valid");
   }
   return { ok: true, event: body };
 }

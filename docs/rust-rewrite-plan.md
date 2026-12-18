@@ -1011,3 +1011,54 @@ produksi (pale-tide/hermes-orkut tidak disentuh),
 push/CI. Sisa 203 route-method asli belum tersentuh
 (batch ini memperluas subset route yang sudah ada).
 Kuota 15+15 tidak terpenuhi (satu agent).
+
+## Batch API #18 (PUT keys access/grup/templat/aturan), 18 Des 2026
+Spec docs/rust-keys-access-group-template-rules-spec.md,
+di atas batch #17 providers priority/name (1a1b1fb9,
+golden 1087/1087; 203 route-method asli sisa). Bukan
+route-method baru: subset PUT /api/keys/:id diperluas
+dari {isActive} menjadi {isActive?, access?, keyGroup?,
+keyTemplate?, routingRules?} minimal satu kunci, flag
+YUR_API_RUST_WRITE yang sama, guard CSRF -> publik ->
+auth, token invalidasi gerbang jalur tulis, fallback
+replay body. Budget-per-key tetap mati: kuota/reset/
+rpm/tpm/name/kunci asing fallback Node, kolom kuota/
+rpm/tpm + tabel usage tidak disentuh, kunci budget di
+routingRules dibuang validateRoutingRules persis JS.
+Urutan JS: parse 500 -> 404 id mendahului validasi ->
+access 400 (validateKeyAccessInput persis: kunci
+ekstra urutan Object.keys integer-like, restricted,
+allow tipe/>200/entri trim >256 UTF-16, normalize
+trim/dedupe case-insensitive, unrestricted allow
+dibuang tersimpan "[]"; entri non-ASCII/kontrol
+fallback) -> keyGroup 400/trim/null ("" 400) ->
+keyTemplate 400/404 templat tidak ada ("" lepas,
+tanpa trim, cek keberadaan dalam transaksi IMMEDIATE
+yang sama, tabel hilang/kolom beda fallback) ->
+routingRules validate_rules batch #15 (null/{} hapus,
+allowCombos [] dipertahankan, koersi maxPower +
+kontrol fallback). Baris kanonis hanya kolom di luar
+patch; junk kolom yang ditimpa patch sukses, isActive
+absen mewajibkan kolom lama 0/1. Audit api_key.updated
+fields subhimpunan terurut rute via perluasan kanal
+invalidasi api-key (validator Node menolak kosong/
+duplikat/asing/urutan salah; payload tanpa nilai
+field/secret, key/keyHash tidak di-SELECT). Writer
+UpdatePatch allowlist enam kolom tervalidasi sebelum
+tulis (kuota/secret tidak bisa masuk), trigger
+kapital lower(tbl_name) fallback, COMMIT ambigu retry
+idempoten. Golden lawan JS hidup 1146/1146 (1087-3
+kasus fallback lama yang dibalik jadi sukses +62
+kasus batch ini), sidecar unit 93/93, yur-db 40+5,
+unit invalidasi JS 7/7, fmt+clippy -D warnings
+bersih. Belum: PUT providers
+apiKey/PSD/proxy/pool/globalPriority/defaultModel/
+testStatus/lastError + PUT keys kuota/reset/rpm/tpm,
+models catalog-sync/test + GET/PUT /api/models, usage
+lain 9 route, OAuth/auth mutasi, cli-tools/tunnel/
+headroom/pxpipe, executor/translator penuh, switch
+penulis DB, single binary final, tes HP, aktivasi
+produksi (pale-tide/hermes-orkut tidak disentuh),
+push/CI. Sisa 203 route-method asli belum tersentuh
+(batch ini memperluas subset route yang sudah ada).
+Kuota 15+15 tidak terpenuhi (satu agent).

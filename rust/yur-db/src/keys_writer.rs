@@ -2,7 +2,9 @@
 //! (batch mutasi API Rust #5,
 //! docs/rust-keys-mutation-spec.md) + PUT isActive /
 //! DELETE per id (batch API Rust #11,
-//! docs/rust-keys-put-delete-spec.md).
+//! docs/rust-keys-put-delete-spec.md) + PUT subset
+//! access/grup/templat/aturan (batch API Rust #18,
+//! docs/rust-keys-access-group-template-rules-spec.md).
 //!
 //! Kontrak sama writer sebelumnya: DB READ_WRITE tanpa
 //! CREATE, `journal_mode` wajib `wal` (hanya dibaca),
@@ -45,11 +47,14 @@ pub enum KeysDecision {
         status: u16,
         body: Value,
     },
-    /// PUT subset {isActive} batch #11: UPDATE satu kolom
-    /// saja; kolom lain (termasuk kuota) tidak ditulis.
-    UpdateActive {
+    /// PUT subset batch #11/#18: UPDATE hanya kolom patch
+    /// allowlist (isActive/accessRestricted/accessAllow/
+    /// keyGroup/keyTemplate/routingRules, divalidasi
+    /// writer sebelum tulis); kolom lain (termasuk
+    /// kuota/rpm/tpm) tidak ditulis.
+    UpdatePatch {
         id: String,
-        active: bool,
+        set: Vec<(&'static str, SqlScalar)>,
         status: u16,
         body: Value,
     },
@@ -116,6 +121,10 @@ const ROW_COLUMNS: &[&str] = &[
     "keyPrefix",
     "mustRotate",
 ];
+
+/// Kolom keyTemplates persis schema.js (cek keberadaan
+/// templat PUT batch #18 di transaksi yang sama).
+const TEMPLATE_COLUMNS: &[&str] = &["id", "name", "rules", "createdAt", "updatedAt"];
 
 /// Kolom apiKeyQuotaUsage persis schema.js (cek DELETE).
 const USAGE_COLUMNS: &[&str] = &[
@@ -239,20 +248,26 @@ impl KeysWriter {
         }
     }
 
-    /// Satu PUT isActive / DELETE per id dalam transaksi
-    /// IMMEDIATE (batch #11). Baris dibaca ulang terkunci
-    /// tanpa kolom `key`/`keyHash`; keputusan pemanggil
-    /// atas baris itu; paling banyak satu UPDATE satu
-    /// kolom atau satu DELETE. Skema kolom tidak persis,
-    /// trigger di apiKeys/apiKeyQuotaUsage (UPDATE penuh
-    /// JS vs satu kolom Rust bisa memicu berbeda), id
-    /// duplikat, atau — khusus DELETE — tabel usage
-    /// hilang/kolom beda/baris usage masih ada =
-    /// Fallback sebelum tulis.
+    /// Satu PUT subset / DELETE per id dalam transaksi
+    /// IMMEDIATE (batch #11/#18). Baris dibaca ulang
+    /// terkunci tanpa kolom `key`/`keyHash`; keputusan
+    /// pemanggil atas baris itu; paling banyak satu
+    /// UPDATE kolom patch atau satu DELETE.
+    /// `template_name` (PUT keyTemplate string tak kosong)
+    /// dicek keberadaannya di transaksi yang sama dan
+    /// diteruskan ke keputusan sebagai Some(ada); tabel
+    /// keyTemplates hilang/kolom beda/error = None (tidak
+    /// pasti, pemanggil fallback bila butuh). Skema kolom
+    /// tidak persis, trigger di apiKeys/apiKeyQuotaUsage
+    /// (UPDATE penuh JS vs kolom patch Rust bisa memicu
+    /// berbeda), id duplikat, atau — khusus DELETE —
+    /// tabel usage hilang/kolom beda/baris usage masih
+    /// ada = Fallback sebelum tulis.
     pub fn mutate_id(
         &mut self,
         id: &str,
-        decide: impl FnOnce(Option<&KeyRow>) -> KeysDecision,
+        template_name: Option<&str>,
+        decide: impl FnOnce(Option<&KeyRow>, Option<bool>) -> KeysDecision,
     ) -> KeysWriteOutcome {
         let tx = match self
             .conn
@@ -264,9 +279,11 @@ impl KeysWriter {
         if !columns_exact(&tx, "apiKeys", KEY_COLUMNS) {
             return KeysWriteOutcome::Fallback;
         }
+        // lower(): trigger ON APIKEYS kapital tetap
+        // memicu UPDATE apiKeys di SQLite.
         let triggers: Result<i64, _> = tx.query_row(
             "SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' \
-             AND tbl_name IN ('apiKeys', 'apiKeyQuotaUsage')",
+             AND lower(tbl_name) IN ('apikeys', 'apikeyquotausage')",
             [],
             |r| r.get(0),
         );
@@ -297,6 +314,21 @@ impl KeysWriter {
             // menyentuh semua duplikat, Rust tidak meniru.
             return KeysWriteOutcome::Fallback;
         }
+        // Keberadaan templat di transaksi yang sama
+        // (batch #18): kolom persis + COUNT nama persis;
+        // selain itu None = tidak pasti.
+        let template_exists: Option<bool> = template_name.and_then(|name| {
+            if !columns_exact(&tx, "keyTemplates", TEMPLATE_COLUMNS) {
+                return None;
+            }
+            tx.query_row(
+                "SELECT COUNT(*) FROM keyTemplates WHERE name = ?1",
+                [name],
+                |r| r.get::<_, i64>(0),
+            )
+            .ok()
+            .map(|n| n > 0)
+        });
         // DELETE hanya bila usage nol (diperiksa terkunci
         // di transaksi yang sama; penulis lain terblokir).
         let usage_zero = |tx: &rusqlite::Transaction<'_>| -> bool {
@@ -313,21 +345,58 @@ impl KeysWriter {
             Ok(()) => KeysWriteOutcome::Done(status, body),
             Err(_) => KeysWriteOutcome::Ambiguous,
         };
-        match decide(rows.first()) {
+        match decide(rows.first(), template_exists) {
             KeysDecision::Fallback => KeysWriteOutcome::Fallback,
             KeysDecision::Respond(status, body) => KeysWriteOutcome::Done(status, body),
-            KeysDecision::UpdateActive {
+            KeysDecision::UpdatePatch {
                 id: decision_id,
-                active,
+                set,
                 status,
                 body,
             } => {
-                if decision_id != id {
+                if decision_id != id || rows.is_empty() || set.is_empty() {
                     return KeysWriteOutcome::Fallback;
                 }
+                // Validasi patch sebelum menulis apa pun:
+                // kolom allowlist statis saja (kuota/rpm/
+                // tpm/secret tidak pernah bisa masuk), tanpa
+                // duplikat, tipe persis per kolom.
+                let mut seen: Vec<&str> = Vec::new();
+                let mut params: Vec<rusqlite::types::Value> = Vec::new();
+                for (column, value) in &set {
+                    let valid = matches!(
+                        (*column, value),
+                        ("isActive" | "accessRestricted", SqlScalar::Integer(0 | 1))
+                            | ("accessAllow", SqlScalar::Text(_))
+                            | (
+                                "keyGroup" | "keyTemplate" | "routingRules",
+                                SqlScalar::Text(_) | SqlScalar::Null,
+                            )
+                    );
+                    if !valid || seen.contains(column) {
+                        return KeysWriteOutcome::Fallback;
+                    }
+                    seen.push(column);
+                    params.push(match value {
+                        SqlScalar::Null => rusqlite::types::Value::Null,
+                        SqlScalar::Integer(n) => rusqlite::types::Value::Integer(*n),
+                        SqlScalar::Text(s) => rusqlite::types::Value::Text(s.clone()),
+                        _ => return KeysWriteOutcome::Fallback,
+                    });
+                }
+                let assignments = set
+                    .iter()
+                    .enumerate()
+                    .map(|(i, (column, _))| format!("{column} = ?{}", i + 1))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                params.push(rusqlite::types::Value::Text(id.to_string()));
                 let updated = tx.execute(
-                    "UPDATE apiKeys SET isActive = ?1 WHERE id = ?2",
-                    rusqlite::params![if active { 1 } else { 0 }, id],
+                    &format!(
+                        "UPDATE apiKeys SET {assignments} WHERE id = ?{}",
+                        set.len() + 1
+                    ),
+                    rusqlite::params_from_iter(params.iter()),
                 );
                 match updated {
                     Ok(1) => commit(tx, status, body),
@@ -399,7 +468,10 @@ mod tests {
              requests INTEGER NOT NULL DEFAULT 0,
              unknownCostRequests INTEGER NOT NULL DEFAULT 0,
              updatedAt TEXT NOT NULL,
-             PRIMARY KEY (apiKeyId, periodType, periodKey));",
+             PRIMARY KEY (apiKeyId, periodType, periodKey));
+             CREATE TABLE keyTemplates (id TEXT PRIMARY KEY,
+             name TEXT UNIQUE NOT NULL, rules TEXT,
+             createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL);",
         )
         .unwrap();
         (path, conn)
@@ -531,13 +603,13 @@ mod tests {
         let (path, node) = temp_db(true);
         seed_key(&node, "k1");
         let mut writer = KeysWriter::open(&path).unwrap();
-        let outcome = writer.mutate_id("k1", |row| {
+        let outcome = writer.mutate_id("k1", None, |row, _| {
             let row = row.expect("baris ada");
             assert_eq!(row.get("name"), &SqlScalar::Text("Nama".into()));
             assert_eq!(row.get("quotaTokenDaily"), &SqlScalar::Integer(1000));
-            KeysDecision::UpdateActive {
+            KeysDecision::UpdatePatch {
                 id: "k1".into(),
-                active: false,
+                set: vec![("isActive", SqlScalar::Integer(0))],
                 status: 200,
                 body: serde_json::json!({"key": {"isActive": false}}),
             }
@@ -553,9 +625,9 @@ mod tests {
         assert_eq!((active, quota), (0, 1000));
         // Id keputusan beda dari path: fallback, tidak menulis.
         assert!(matches!(
-            writer.mutate_id("k1", |_| KeysDecision::UpdateActive {
+            writer.mutate_id("k1", None, |_, _| KeysDecision::UpdatePatch {
                 id: "lain".into(),
-                active: true,
+                set: vec![("isActive", SqlScalar::Integer(1))],
                 status: 200,
                 body: serde_json::json!({}),
             }),
@@ -577,7 +649,7 @@ mod tests {
         .unwrap();
         let mut writer = KeysWriter::open(&path).unwrap();
         let delete = |writer: &mut KeysWriter, id: &str| {
-            writer.mutate_id(id, |row| {
+            writer.mutate_id(id, None, |row, _| {
                 if row.is_some() {
                     KeysDecision::DeleteKey {
                         id: id.into(),
@@ -623,13 +695,121 @@ mod tests {
         node.execute_batch("CREATE TRIGGER trg AFTER UPDATE ON apiKeys BEGIN SELECT 1; END;")
             .unwrap();
         assert!(matches!(
-            writer.mutate_id("k2", |_| KeysDecision::UpdateActive {
+            writer.mutate_id("k2", None, |_, _| KeysDecision::UpdatePatch {
                 id: "k2".into(),
-                active: false,
+                set: vec![("isActive", SqlScalar::Integer(0))],
                 status: 200,
                 body: serde_json::json!({}),
             }),
             KeysWriteOutcome::Fallback
         ));
+    }
+
+    #[test]
+    fn update_patch_allowlist_templat_dalam_transaksi() {
+        let (path, node) = temp_db(true);
+        seed_key(&node, "k1");
+        node.execute(
+            "INSERT INTO keyTemplates VALUES \
+             ('t1', 'alpha', '{}', '2026-12-18T00:00:00.000Z', \
+              '2026-12-18T00:00:00.000Z')",
+            [],
+        )
+        .unwrap();
+        let mut writer = KeysWriter::open(&path).unwrap();
+        // Templat ada/tidak ada dibaca terkunci.
+        for (name, expected) in [("alpha", Some(true)), ("beta", Some(false))] {
+            let outcome = writer.mutate_id("k1", Some(name), |_, exists| {
+                assert_eq!(exists, expected);
+                KeysDecision::Respond(200, serde_json::json!({}))
+            });
+            assert!(matches!(outcome, KeysWriteOutcome::Done(200, _)));
+        }
+        // Patch multi-kolom: hanya kolom patch berubah,
+        // kuota utuh.
+        let outcome = writer.mutate_id("k1", Some("alpha"), |_, _| KeysDecision::UpdatePatch {
+            id: "k1".into(),
+            set: vec![
+                ("accessRestricted", SqlScalar::Integer(1)),
+                ("accessAllow", SqlScalar::Text("[\"gpt-5\"]".into())),
+                ("keyGroup", SqlScalar::Text("grup-a".into())),
+                ("keyTemplate", SqlScalar::Text("alpha".into())),
+                ("routingRules", SqlScalar::Null),
+            ],
+            status: 200,
+            body: serde_json::json!({}),
+        });
+        assert!(matches!(outcome, KeysWriteOutcome::Done(200, _)));
+        let row: (i64, String, String, String, i64) = node
+            .query_row(
+                "SELECT accessRestricted, accessAllow, keyGroup, \
+                 keyTemplate, quotaTokenDaily FROM apiKeys WHERE id = 'k1'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            row,
+            (
+                1,
+                "[\"gpt-5\"]".into(),
+                "grup-a".into(),
+                "alpha".into(),
+                1000
+            )
+        );
+        // Patch tidak sah: kolom kuota/secret, duplikat,
+        // tipe salah, kosong — semua fallback tanpa tulis.
+        for set in [
+            vec![("quotaTokenDaily", SqlScalar::Integer(5))],
+            vec![("keyHash", SqlScalar::Text("x".into()))],
+            vec![
+                ("keyGroup", SqlScalar::Text("a".into())),
+                ("keyGroup", SqlScalar::Text("b".into())),
+            ],
+            vec![("isActive", SqlScalar::Integer(2))],
+            vec![("accessAllow", SqlScalar::Null)],
+            vec![("routingRules", SqlScalar::Integer(1))],
+            vec![],
+        ] {
+            assert!(matches!(
+                writer.mutate_id("k1", None, |_, _| KeysDecision::UpdatePatch {
+                    id: "k1".into(),
+                    set,
+                    status: 200,
+                    body: serde_json::json!({}),
+                }),
+                KeysWriteOutcome::Fallback
+            ));
+        }
+        let group: String = node
+            .query_row("SELECT keyGroup FROM apiKeys WHERE id = 'k1'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(group, "grup-a");
+        // Trigger kapital ON APIKEYS: fallback juga.
+        node.execute_batch(
+            "CREATE TRIGGER trg_kapital AFTER UPDATE ON APIKEYS \
+             BEGIN SELECT 1; END;",
+        )
+        .unwrap();
+        assert!(matches!(
+            writer.mutate_id("k1", None, |_, _| KeysDecision::UpdatePatch {
+                id: "k1".into(),
+                set: vec![("keyGroup", SqlScalar::Text("x".into()))],
+                status: 200,
+                body: serde_json::json!({}),
+            }),
+            KeysWriteOutcome::Fallback
+        ));
+        node.execute_batch("DROP TRIGGER trg_kapital").unwrap();
+        // Tabel templat hilang: keberadaan tidak pasti.
+        node.execute_batch("DROP TABLE keyTemplates").unwrap();
+        let outcome = writer.mutate_id("k1", Some("alpha"), |_, exists| {
+            assert_eq!(exists, None);
+            KeysDecision::Fallback
+        });
+        assert!(matches!(outcome, KeysWriteOutcome::Fallback));
     }
 }
