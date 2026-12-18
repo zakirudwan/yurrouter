@@ -1104,3 +1104,45 @@ binary final, tes HP, aktivasi produksi
 (pale-tide/hermes-orkut tidak disentuh), push/CI.
 Sisa 202 route-method asli belum tersentuh. Kuota
 15+15 tidak terpenuhi (satu agent).
+
+## Batch API #20 (models test GET read-only), 18 Des 2026
+Spec docs/rust-models-test-spec.md, di atas batch #19
+usage chart (a7077fc3, golden 1208/1208; 202
+route-method asli sisa). Pilihan kandidat dibedah:
+catalog-sync GET/POST tidak aman (state in-memory
+sync + fetch models.dev + tulis file + invalidasi
+wildcard), models/test POST tidak aman (ping jaringan
++ pin koneksi + tulis record) — ketiganya tetap Node
+utuh, catalog-sync tidak didaftarkan sidecar. Yang
+di-port satu route-method GET /api/models/test
+(providerAlias absen/kosong = semua, terisi = filter
+prefix alias+"/" persis, nilai pertama menang) flag
+YUR_API_RUST saja (bukan flag tulis, nol notify
+termasuk flag tulis nyala, POST ping tetap fallback),
+guard publik -> auth, header ganda/non-UTF8 fallback
+sebelum publik. getAll kv modelTestResults SQL
+identik JS tanpa ORDER BY (urutan query plan sama),
+cap 20rb baris iterasi malas, parseJson invalid ->
+null dicerminkan, value bukan objek/duplikat kunci
+JSON/__proto__ bersarang persis JS, urutan kunci
+integer-like dulu. Subset fallback Node: kunci
+__proto__/duplikat (mengubah objek all sebelum
+filter), kunci/value non-TEXT (BLOB/NULL), value
+1e999/integer raksasa/-0/surrogate/deep >100/>64KiB
+di dalam filter (isi aneh luar prefix tidak
+menghalangi filter, persis JS), kunci/alias >4000
+UTF-16, tabel kv hilang (500 JS milik Node).
+Budget-per-key mati, branding tetap,
+Keybit/xiangchipi/Kei mati. Golden lawan JS hidup
+1242/1242, sidecar unit 98/98, yur-db 41+5, fmt+clippy
+-D warnings bersih. Belum: catalog-sync GET/POST +
+models/test POST, usage lain 8 route (stats/history/
+stream in-memory, export/request-details payload,
+[connectionId] jaringan+refresh menulis), GET/PUT
+/api/models, PUT providers/keys sisa, OAuth/auth
+mutasi, cli-tools/tunnel/headroom/pxpipe, executor/
+translator penuh, switch penulis DB, single binary
+final, tes HP, aktivasi produksi (pale-tide/
+hermes-orkut tidak disentuh), push/CI. Sisa 201
+route-method asli belum tersentuh. Kuota 15+15 tidak
+terpenuhi (satu agent).

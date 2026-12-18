@@ -1,4 +1,4 @@
-// Golden differential batch API #1+#2+#3+#4+#5 + mutasi combos/settings/node-pool/keys/providers/models-alias-disabled/usage-readonly/models-custom-availability/pricing-summary/keys-put-delete/providers-put-delete/nodes-pools-put-delete/get-by-id/key-templates/pricing/providers-priority-name/keys-access-group-template-rules/usage-chart: sidecar Rust hidup
+// Golden differential batch API #1+#2+#3+#4+#5 + mutasi combos/settings/node-pool/keys/providers/models-alias-disabled/usage-readonly/models-custom-availability/pricing-summary/keys-put-delete/providers-put-delete/nodes-pools-put-delete/get-by-id/key-templates/pricing/providers-priority-name/keys-access-group-template-rules/usage-chart/models-test-get: sidecar Rust hidup
 // lawan referensi JS route (health/version/require-login/auth-status +
 // settings/combos/provider-nodes/proxy-pools berauth + guard +
 // providers dekripsi connCrypto + katalog registry catalog=1 +
@@ -7455,6 +7455,268 @@ try {
     [true, 400]);
 } finally { chartTail.child.kill(); }
 
+
+
+// ===== Batch API #20: models test GET read-only aman =====
+// GET /api/models/test (kv modelTestResults murni).
+// POST ping + catalog-sync (state in-memory/jaringan/
+// tulis) tetap Node. Konstanta diekstrak source JS
+// hidup; referensi mereplikasi getModelTestResults
+// dengan node:sqlite + Object.fromEntries hidup.
+const testRouteSrc = fs.readFileSync(
+  path.join(repoRoot, "src/app/api/models/test/route.js"), "utf8");
+const testRepoSrc = fs.readFileSync(
+  path.join(repoRoot, "src/lib/yur/modelTestResults.js"), "utf8");
+const catalogSyncSrc = fs.readFileSync(
+  path.join(repoRoot, "src/app/api/models/catalog-sync/route.js"), "utf8");
+const kvStoreSrc = fs.readFileSync(
+  path.join(repoRoot, "src/lib/db/helpers/kvStore.js"), "utf8");
+check("models-test konstanta source JS (route/repo/kv)",
+  [testRouteSrc.includes('searchParams.get("providerAlias")'),
+   testRouteSrc.includes("getModelTestResults(providerAlias || null)"),
+   testRouteSrc.includes("pingModelByKind("),
+   testRouteSrc.includes("recordModelTestResult(model, result)"),
+   testRepoSrc.includes('makeKv("modelTestResults")'),
+   testRepoSrc.includes("const prefix = `${providerAlias}/`;"),
+   testRepoSrc.includes("Object.fromEntries("),
+   testRepoSrc.includes("model.startsWith(prefix)"),
+   kvStoreSrc.includes("SELECT key, value FROM kv WHERE scope = ?"),
+   catalogSyncSrc.includes("getSyncState()"),
+   catalogSyncSrc.includes("await syncModelCatalog()")],
+  [true, true, true, true, true, true, true, true, true, true, true]);
+function refTestResults(providerAlias) {
+  const parseJson = (str, fb = null) => {
+    if (str == null) return fb;
+    if (typeof str !== "string") return str;
+    try { return JSON.parse(str); } catch { return fb; }
+  };
+  const all = {};
+  for (const r of db.prepare(
+    "SELECT key, value FROM kv WHERE scope = ?").all("modelTestResults")) {
+    all[r.key] = parseJson(r.value);
+  }
+  if (!providerAlias) return { results: all };
+  const prefix = `${providerAlias}/`;
+  return { results: Object.fromEntries(
+    Object.entries(all).filter(([model]) => model.startsWith(prefix))) };
+}
+db.exec("DELETE FROM kv WHERE scope = 'modelTestResults'");
+setSettings({ password: "$2a$hash" });
+const testMain = await startSidecar({
+  YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+});
+try {
+  const hitsT = fallbackHits;
+  const notifyT = notifyTotals();
+  const emptyT = await rawReq(testMain.port, "/api/models/test", auth);
+  check("models-test kosong status+vary+results {}",
+    [emptyT.status, emptyT.headers.vary, emptyT.json,
+     (await rawReq(testMain.port,
+       "/api/models/test?providerAlias=ag", auth)).json],
+    [200, "Origin", { results: {} }, { results: {} }]);
+  const insTest = db.prepare(
+    "INSERT INTO kv (scope, key, value) VALUES ('modelTestResults', ?, ?)");
+  const rec = (ok, extra = {}) => JSON.stringify({
+    ok, inconclusive: false, status: ok ? 200 : 502,
+    latencyMs: ok ? 12.5 : null, error: ok ? null : "gagal",
+    testedAt: "2026-12-18T00:00:00.000Z", ...extra });
+  insTest.run("ag/model-b", rec(true));
+  insTest.run("10", rec(false));
+  insTest.run("agx/model-a", rec(true));
+  insTest.run("2", "bukan-json");
+  insTest.run("ag/model-a", rec(false));
+  insTest.run("tanpa-slash", '"teks"');
+  insTest.run("a b/model-spasi", rec(true));
+  insTest.run("a/b/model-nested", rec(true));
+  insTest.run("constructor", rec(true));
+  insTest.run("toString/model-x", rec(false));
+  insTest.run("", "null");
+  insTest.run("ag/array", "[1,2]");
+  insTest.run("ag/dup", '{"b":1,"2":2,"b":5,"__proto__":{"x":1}}');
+  check("models-test semua persis referensi JS hidup (urutan kunci)",
+    (await rawReq(testMain.port, "/api/models/test", auth)).json,
+    refTestResults(null));
+  check("models-test filter ag persis referensi (bukan agx)",
+    (await rawReq(testMain.port,
+      "/api/models/test?providerAlias=ag", auth)).json,
+    refTestResults("ag"));
+  check("models-test alias kosong/duplikat-pertama/encoded/param-lain",
+    [(await rawReq(testMain.port,
+       "/api/models/test?providerAlias=", auth)).json,
+     (await rawReq(testMain.port,
+       "/api/models/test?providerAlias=ag&providerAlias=agx", auth)).json,
+     (await rawReq(testMain.port,
+       "/api/models/test?providerAlias=%61g", auth)).json,
+     (await rawReq(testMain.port,
+       "/api/models/test?providerAlias=ag&x=1", auth)).json],
+    [refTestResults(null), refTestResults("ag"),
+     refTestResults("ag"), refTestResults("ag")]);
+  check("models-test alias spasi + dan nested %2F persis referensi",
+    [(await rawReq(testMain.port,
+       "/api/models/test?providerAlias=a+b", auth)).json,
+     (await rawReq(testMain.port,
+       "/api/models/test?providerAlias=a%2Fb", auth)).json,
+     (await rawReq(testMain.port,
+       "/api/models/test?providerAlias=tidak-ada", auth)).json],
+    [refTestResults("a b"), refTestResults("a/b"),
+     { results: {} }]);
+  check("models-test CLI token + anon 401 guard duluan",
+    [(await rawReq(testMain.port, "/api/models/test?providerAlias=ag",
+       { "x-9r-cli-token": CLI_TOKEN })).json,
+     (await rawReq(testMain.port, "/api/models/test", {})).status,
+     (await rawReq(testMain.port,
+       "/api/models/test?providerAlias=ag", {})).status],
+    [refTestResults("ag"), 401, 401]);
+  check("models-test jalur Rust tanpa fallback + nol notify",
+    [fallbackHits, notifyTotals()], [hitsT, notifyT]);
+  // Isi aneh di luar prefix tidak mengubah hasil filter
+  // JS (parseJson tidak melempar): filter tetap Rust,
+  // semua fallback karena baris itu ikut keluar.
+  insTest.run("zz/model-z", '{"n":1e999}');
+  check("models-test luar-prefix aneh filter tetap Rust + semua fallback",
+    [(await rawReq(testMain.port,
+       "/api/models/test?providerAlias=ag", auth)).json,
+     (await rawReq(testMain.port, "/api/models/test", auth))
+       .json?.fallback],
+    [refTestResults("ag"), true]);
+  db.exec("DELETE FROM kv WHERE scope = 'modelTestResults' AND key = 'zz/model-z'");
+  // Bentuk aneh di dalam filter = fallback Node.
+  const weirdT = [
+    ["1e999", '{"n":1e999}'],
+    ["integer-raksasa", '{"n":9007199254740993}'],
+    ["minus-nol", '{"n":-0.0}'],
+    ["surrogate-tunggal", '{"error":"\\ud800"}'],
+    ["surrogate-pasangan", '{"error":"\\ud83d\\ude00"}'],
+    ["deep", `{"a":${"[".repeat(101)}1${"]".repeat(101)}}`],
+    ["value-raksasa", `"${"x".repeat(65537)}"`],
+  ];
+  for (const [label, raw] of weirdT) {
+    insTest.run("ag/weird", raw);
+    check(`models-test fallback ${label}`,
+      (await rawReq(testMain.port,
+        "/api/models/test?providerAlias=ag", auth)).json?.fallback, true);
+    db.exec("DELETE FROM kv WHERE scope = 'modelTestResults' AND key = 'ag/weird'");
+  }
+  insTest.run("__proto__", rec(true));
+  check("models-test fallback kunci __proto__ (prototipe JS)",
+    (await rawReq(testMain.port,
+      "/api/models/test?providerAlias=ag", auth)).json?.fallback, true);
+  db.exec("DELETE FROM kv WHERE scope = 'modelTestResults' AND key = '__proto__'");
+  insTest.run("ag/blob", new Uint8Array([1, 2, 3]));
+  check("models-test fallback value BLOB",
+    (await rawReq(testMain.port,
+      "/api/models/test?providerAlias=ag", auth)).json?.fallback, true);
+  db.exec("DELETE FROM kv WHERE scope = 'modelTestResults' AND key = 'ag/blob'");
+  insTest.run(new Uint8Array([0x61, 0x67, 0x2f, 0x62]), rec(true));
+  check("models-test fallback kunci BLOB",
+    (await rawReq(testMain.port,
+      "/api/models/test?providerAlias=ag", auth)).json?.fallback, true);
+  db.exec("DELETE FROM kv WHERE scope = 'modelTestResults' AND typeof(key) = 'blob'");
+  check("models-test pulih Rust sesudah bentuk normal",
+    (await rawReq(testMain.port,
+      "/api/models/test?providerAlias=ag", auth)).json,
+    refTestResults("ag"));
+  // POST ping + varian path/method = fallback Node utuh.
+  for (const [label, p, method] of [
+    ["POST ping", "/api/models/test", "POST"],
+    ["kapital", "/API/MODELS/TEST", "GET"],
+    ["slash", "/api/models/test/", "GET"],
+    ["ter-encode", "/api/models%2Ftest", "GET"],
+    ["subpath", "/api/models/test/extra", "GET"],
+  ]) {
+    const r = method === "GET"
+      ? await rawReq(testMain.port, p, auth)
+      : await rawReqBody(testMain.port, p, auth, method,
+          { model: "ag/model-a", kind: "llm" });
+    check(`models-test fallback ${label}`, r.json?.fallback, true);
+  }
+  const hitsHeadT = fallbackHits;
+  const headT = await rawReq(testMain.port, "/api/models/test", auth, "HEAD");
+  check("models-test fallback HEAD (body kosong, hit fallback)",
+    [headT.status, fallbackHits], [200, hitsHeadT + 1]);
+  // Header x-yur-public ganda: Node menggabung, bukan
+  // "1" — fallback sebelum mode publik (pola chart).
+  const netT = await import("node:net");
+  const hitsDupT = fallbackHits;
+  const dupT = await new Promise((resolve, reject) => {
+    const sock = netT.connect(testMain.port, "127.0.0.1", () => {
+      // write, bukan end: FIN langsung bisa membatalkan
+      // proxy sebelum mock Node menerima fallback.
+      sock.write(`GET /api/models/test HTTP/1.1\r\nHost: 127.0.0.1\r\n` +
+        `Cookie: ${auth.cookie}\r\n` +
+        `x-yur-public: 1\r\nx-yur-public: 1\r\nConnection: close\r\n\r\n`);
+    });
+    let buf = "";
+    const timer = setTimeout(() => { sock.destroy(); resolve(buf); }, 5000);
+    sock.on("data", (c) => buf += c);
+    sock.on("end", () => { clearTimeout(timer); resolve(buf); });
+    sock.on("error", (e) => { clearTimeout(timer); reject(e); });
+  });
+  check("models-test fallback header x-yur-public ganda",
+    [dupT.includes("200"), fallbackHits], [true, hitsDupT + 1]);
+  // catalog-sync tidak didaftarkan sidecar: 404 sidecar,
+  // bukan fallback (route tetap Node langsung).
+  const hitsCat = fallbackHits;
+  check("models-test catalog-sync tidak didaftarkan (404, nol fallback)",
+    [(await rawReq(testMain.port, "/api/models/catalog-sync", auth)).status,
+     (await rawReqBody(testMain.port, "/api/models/catalog-sync",
+       auth, "POST", {})).status,
+     fallbackHits],
+    [404, 404, hitsCat]);
+  setSettings({ requireLogin: false });
+  check("models-test requireLogin=false lokal 200 + origin asing 401",
+    [(await rawReq(testMain.port, "/api/models/test",
+       { host: `127.0.0.1:${testMain.port}` })).status,
+     (await rawReq(testMain.port, "/api/models/test",
+       { origin: "https://evil.example" })).status],
+    [200, 401]);
+  setSettings({ password: "$2a$hash" });
+  // Fallback persis kasus yang dirancang: 1 semua-aneh +
+  // 7 weird + proto + 2 BLOB + 5 method/varian + 1 HEAD
+  // + 1 header ganda.
+  check("models-test fallback hanya kasus yang dirancang",
+    fallbackHits, hitsT + 18);
+} finally { testMain.child.kill(); }
+const testPub = await startSidecar({
+  YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+  YUR_PUBLIC_MODE: "1",
+});
+try {
+  const pubHeaders = { "x-yur-public": "1", ...auth };
+  check("models-test mode publik 404 guard duluan",
+    [(await rawReq(testPub.port, "/api/models/test", pubHeaders)).status,
+     (await rawReq(testPub.port,
+       "/api/models/test?providerAlias=ag", pubHeaders)).status],
+    [404, 404]);
+} finally { testPub.child.kill(); }
+const testOff = await startSidecar({
+  DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+});
+try {
+  check("models-test flag mati fallback",
+    (await rawReq(testOff.port, "/api/models/test", auth)).json?.fallback,
+    true);
+} finally { testOff.child.kill(); }
+const testWrite = await startSidecar({
+  YUR_API_RUST: "1", YUR_API_RUST_WRITE: "1", DATA_DIR: dataDir,
+  YUR_VERSION: "1.13.4",
+});
+try {
+  const notifyW = notifyTotals();
+  check("models-test flag tulis GET Rust nol notify + POST ping fallback",
+    [(await rawReq(testWrite.port,
+       "/api/models/test?providerAlias=ag", auth)).json,
+     (await rawReqBody(testWrite.port, "/api/models/test", auth, "POST",
+       { model: "ag/model-a" })).json?.fallback,
+     notifyTotals()],
+    [refTestResults("ag"), true, notifyW]);
+  // Tabel kv hilang: 500 JS milik Node (CLI token supaya
+  // guard lolos tanpa sesi kv, handler yang fallback).
+  db.exec("DROP TABLE kv");
+  check("models-test tabel kv hilang fallback",
+    (await rawReq(testWrite.port, "/api/models/test",
+      { "x-9r-cli-token": CLI_TOKEN })).json?.fallback, true);
+} finally { testWrite.child.kill(); }
 
 mock.close();
 db.close();

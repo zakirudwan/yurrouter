@@ -203,6 +203,10 @@ async fn main() {
         // read-only aman (GET saja; mutasi tetap Node).
         .route("/api/models/custom", any(api_route))
         .route("/api/models/availability", any(api_route))
+        // Batch API #20: models test GET read-only aman
+        // (kv modelTestResults); POST ping + catalog-sync
+        // state/jaringan/tulis tetap Node.
+        .route("/api/models/test", any(api_route))
         // Batch API #10: models pricing-summary POST
         // read-only aman (flag API saja, bukan flag tulis).
         .route("/api/models/pricing-summary", any(api_route))
@@ -309,6 +313,7 @@ const API_BATCH_PATHS: &[&str] = &[
     "/api/usage/chart",
     "/api/models/custom",
     "/api/models/availability",
+    "/api/models/test",
     "/api/models/pricing-summary",
     "/api/key-templates",
     "/api/pricing",
@@ -344,6 +349,9 @@ fn is_api_batch_path(decoded: &str) -> bool {
         // Subpath pricing (defaults dsb): Next yang
         // memutuskan, bukan sidecar.
         || lower.starts_with("/api/pricing/")
+        // Subpath models/test: Next yang memutuskan
+        // 404/handler, bukan sidecar.
+        || lower.starts_with("/api/models/test/")
 }
 
 /// /api/keys/<satu segmen> (PUT/DELETE batch #11 +
@@ -745,6 +753,7 @@ const API_BATCH2_PATHS: &[&str] = &[
     "/api/usage/chart",
     "/api/models/custom",
     "/api/models/availability",
+    "/api/models/test",
     "/api/key-templates",
     "/api/pricing",
 ];
@@ -1160,6 +1169,23 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
                 match db.availability_connection_rows() {
                     Ok(Some(rows)) => {
                         match models_read::availability_response(&rows, &master_source, now_ms) {
+                            Some(v) => Batch2::Allow(v, false),
+                            None => Batch2::Fallback,
+                        }
+                    }
+                    _ => Batch2::Fallback,
+                }
+            }
+            "/api/models/test" => {
+                // Batch #20 read-only: kv modelTestResults
+                // SQL identik getAll JS (tanpa ORDER BY),
+                // cap 20rb baris; POST ping tetap Node
+                // (api_route hanya GET ke sini), nol notify.
+                let provider = query_param(query.as_deref(), "providerAlias")
+                    .filter(|v| !v.is_empty());
+                match db.kv_scope_rows_js_order_capped(models_read::TEST_RESULTS_SCOPE, 20_000) {
+                    Ok(Some(rows)) => {
+                        match models_read::test_results_response(&rows, provider.as_deref()) {
                             Some(v) => Batch2::Allow(v, false),
                             None => Batch2::Fallback,
                         }
@@ -3649,11 +3675,15 @@ async fn api_route(
     {
         return proxy(State(state), ConnectInfo(peer), req).await;
     }
-    // Batch #15/#16/#19 GET: header ganda/non-UTF8
+    // Batch #15/#16/#19/#20 GET: header ganda/non-UTF8
     // fallback SEBELUM mode publik (Node menggabung
     // header ganda, x-yur-public ganda bukan "1" di
     // guard JS).
-    if path == "/api/key-templates" || path == "/api/pricing" || path == "/api/usage/chart" {
+    if path == "/api/key-templates"
+        || path == "/api/pricing"
+        || path == "/api/usage/chart"
+        || path == "/api/models/test"
+    {
         let headers = req.headers();
         let headers_ok = headers.values().all(|v| v.to_str().is_ok())
             && ["cookie", "x-9r-cli-token", "x-yur-public", "host", "origin"]
@@ -3791,6 +3821,15 @@ mod tests {
         assert!(is_proxy_path("/api/pricing/"));
         assert!(is_proxy_path("/api/pricing/defaults"));
         assert!(!is_proxy_path(r"/api/pricing/..\settings"));
+        // Batch #20: /api/models/test + subpath fallback
+        // Node; catalog-sync BUKAN path batch (state
+        // in-memory Node, tidak didaftarkan).
+        assert!(is_proxy_path("/api/models/test"));
+        assert!(is_proxy_path("/API/MODELS/TEST"));
+        assert!(is_proxy_path("/api/models/test/"));
+        assert!(is_proxy_path("/api/models/test/extra"));
+        assert!(!is_proxy_path(r"/api/models/test/..\settings"));
+        assert!(!is_proxy_path("/api/models/catalog-sync"));
         // Batch #13: /api/provider-nodes/:id + proxy-pools/:id sama.
         assert!(is_proxy_path("/api/provider-nodes/abc"));
         assert!(is_proxy_path("/API/PROVIDER-NODES/abc"));

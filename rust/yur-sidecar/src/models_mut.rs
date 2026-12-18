@@ -56,7 +56,7 @@ pub(crate) fn array_index(key: &str) -> Option<u32> {
 
 /// Objek JSON dengan urutan kunci persis JS: integer-like
 /// menaik dulu, sisanya urutan sisip (baris DB urut key).
-fn js_ordered_object(pairs: Vec<(String, Value)>) -> Value {
+pub(crate) fn js_ordered_object(pairs: Vec<(String, Value)>) -> Value {
     let (mut indexed, rest): (Vec<_>, Vec<_>) = pairs
         .into_iter()
         .partition(|(k, _)| array_index(k).is_some());

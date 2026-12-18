@@ -450,6 +450,18 @@ impl YurDb {
     /// key autoindex PK). Key/value bukan TEXT = Ok(None)
     /// -> fallback Node; Err = DB/skema gagal -> fallback.
     pub fn kv_scope_rows_js_order(&self, scope: &str) -> Result<Option<Vec<(String, String)>>> {
+        self.kv_scope_rows_js_order_capped(scope, usize::MAX)
+    }
+
+    /// Sama seperti `kv_scope_rows_js_order`, tapi berhenti
+    /// (Ok(None) = fallback Node) begitu baris ke-(cap+1)
+    /// terlihat — iterasi malas, scope raksasa tidak dimuat
+    /// utuh (batch API #20 models/test).
+    pub fn kv_scope_rows_js_order_capped(
+        &self,
+        scope: &str,
+        cap: usize,
+    ) -> Result<Option<Vec<(String, String)>>> {
         let mut stmt = self
             .conn
             .prepare("SELECT key, value FROM kv WHERE scope = ?1")?;
@@ -461,6 +473,9 @@ impl YurDb {
         })?;
         let mut out = Vec::new();
         for row in rows {
+            if out.len() >= cap {
+                return Ok(None);
+            }
             match row? {
                 (rusqlite::types::Value::Text(key), rusqlite::types::Value::Text(value)) => {
                     out.push((key, value))
@@ -1255,4 +1270,64 @@ pub fn session_token_claims(
         return None;
     }
     Some(payload)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn kv_db() -> YurDb {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE kv (scope TEXT, key TEXT, value TEXT);
+             INSERT INTO kv VALUES
+               ('modelTestResults', 'ag/a', '{\"ok\":true}'),
+               ('modelTestResults', 'ag/b', '{\"ok\":false}'),
+               ('lain', 'ag/c', '{}');",
+        )
+        .unwrap();
+        YurDb { conn }
+    }
+
+    #[test]
+    fn kv_scope_rows_js_order_capped_batas_dan_tipe() {
+        let db = kv_db();
+        // Cap pas = Some, cap kurang = None (fallback),
+        // scope lain tidak ikut terhitung.
+        assert_eq!(
+            db.kv_scope_rows_js_order_capped("modelTestResults", 2)
+                .unwrap()
+                .map(|rows| rows.len()),
+            Some(2)
+        );
+        assert_eq!(
+            db.kv_scope_rows_js_order_capped("modelTestResults", 1)
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            db.kv_scope_rows_js_order_capped("kosong", 0).unwrap(),
+            Some(vec![])
+        );
+        // NULL/BLOB di key/value = None, bukan koersi.
+        db.conn
+            .execute_batch("INSERT INTO kv VALUES ('modelTestResults', 'ag/null', NULL);")
+            .unwrap();
+        assert_eq!(
+            db.kv_scope_rows_js_order_capped("modelTestResults", 100)
+                .unwrap(),
+            None
+        );
+        db.conn
+            .execute_batch(
+                "DELETE FROM kv WHERE key = 'ag/null';
+                 INSERT INTO kv VALUES ('modelTestResults', x'61672f62', '{}');",
+            )
+            .unwrap();
+        assert_eq!(
+            db.kv_scope_rows_js_order_capped("modelTestResults", 100)
+                .unwrap(),
+            None
+        );
+    }
 }

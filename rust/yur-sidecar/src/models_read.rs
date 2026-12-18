@@ -2,15 +2,18 @@
 //! (docs/rust-models-custom-availability-spec.md): fungsi
 //! murni GET /api/models/custom + GET
 //! /api/models/availability, cermin route + aliasRepo +
-//! connectionsRepo JS. I/O (auth, DB, fallback) di
-//! main.rs; dekripsi envelope reuse batch #3. Tanpa
-//! invalidasi: route/repo JS tanpa audit/cache,
-//! konsumen membaca DB segar. Mutasi kedua route tetap
-//! Node utuh.
+//! connectionsRepo JS. Batch #20
+//! (docs/rust-models-test-spec.md): GET
+//! /api/models/test read-only (POST ping tetap Node).
+//! I/O (auth, DB, fallback) di main.rs; dekripsi
+//! envelope reuse batch #3. Tanpa invalidasi:
+//! route/repo JS tanpa audit/cache, konsumen membaca
+//! DB segar. Mutasi route-route ini tetap Node utuh.
 
 use serde_json::{json, Map, Value};
 
 pub const CUSTOM_SCOPE: &str = "customModels";
+pub const TEST_RESULTS_SCOPE: &str = "modelTestResults";
 const MODEL_LOCK_PREFIX: &str = "modelLock_";
 /// Batas nesting JSON subset (serde berhenti di 128,
 /// JSON.parse JS jauh lebih dalam): lebih = fallback.
@@ -325,6 +328,63 @@ pub fn availability_response(
     Some(Value::Object(out))
 }
 
+/// Batas subset batch #20 (spec): kunci/alias satuan
+/// UTF-16 JS, value byte teks kv.
+const MAX_TEST_TEXT_UTF16: usize = 4000;
+const MAX_TEST_VALUE_BYTES: usize = 65_536;
+
+/// GET /api/models/test: cermin getModelTestResults JS
+/// (getAll kv urutan query + parseJson per baris +
+/// filter prefix `alias + "/"`). Alias absen/kosong =
+/// semua. Bentuk di luar subset spec = None = fallback
+/// Node. Baris luar prefix hanya ikut memeriksa
+/// `__proto__`/duplikat (mengubah objek `all` JS
+/// sebelum filter); isi anehnya tidak mengubah hasil
+/// filter persis JS.
+pub fn test_results_response(
+    rows: &[(String, String)],
+    provider_alias: Option<&str>,
+) -> Option<Value> {
+    let alias = provider_alias.filter(|a| !a.is_empty());
+    if alias.is_some_and(|a| a.encode_utf16().count() > MAX_TEST_TEXT_UTF16) {
+        return None;
+    }
+    let prefix = alias.map(|a| format!("{a}/"));
+    let mut seen = std::collections::HashSet::with_capacity(rows.len());
+    let mut pairs: Vec<(String, Value)> = Vec::new();
+    for (key, raw) in rows {
+        // out["__proto__"] = record mengubah prototipe
+        // objek all JS; duplikat melanggar PK kanonis.
+        if key == "__proto__" || !seen.insert(key.as_str()) {
+            return None;
+        }
+        if let Some(prefix) = &prefix {
+            if !key.starts_with(prefix.as_str()) {
+                continue;
+            }
+        }
+        if key.encode_utf16().count() > MAX_TEST_TEXT_UTF16
+            || raw.len() > MAX_TEST_VALUE_BYTES
+            || json_depth(raw) > MAX_JSON_DEPTH
+            || has_overflow_exponent(raw)
+            || crate::combos_mut::has_surrogate_escape(raw.as_bytes())
+        {
+            return None;
+        }
+        // parseJson JS: teks invalid -> null (bukan
+        // fallback), kecuali bentuk yang JSON.parse
+        // terima tapi serde tolak (overflow/deep/
+        // surrogate, sudah disaring di atas).
+        let value = match serde_json::from_str::<Value>(raw) {
+            Ok(v) if numbers_js_safe(&v, 0) => crate::api::js_ordered(&v),
+            Ok(_) => return None,
+            Err(_) => Value::Null,
+        };
+        pairs.push((key.clone(), value));
+    }
+    Some(json!({ "results": crate::models_mut::js_ordered_object(pairs) }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -504,5 +564,105 @@ mod tests {
             availability_response(&[null_data], &no_master(), now).unwrap(),
             json!({"models": [], "unavailableCount": 0})
         );
+    }
+
+    #[test]
+    fn test_results_semua_filter_dan_urutan_js() {
+        // Urutan query sisip; kunci integer-like menaik
+        // duluan di objek all JS, sisanya urutan sisip.
+        let r = rows(&[
+            (
+                "ag/model-b",
+                r#"{"ok":true,"inconclusive":false,"status":200,"latencyMs":12.5,"error":null,"testedAt":"2026-12-18T00:00:00.000Z"}"#,
+            ),
+            ("10", r#"{"ok":false}"#),
+            ("agx/model-a", r#"{"ok":true}"#),
+            ("2", "bukan-json"),
+            ("ag/model-a", r#"{"ok":false,"error":"gagal"}"#),
+            ("tanpa-slash", r#""teks""#),
+        ]);
+        let all = test_results_response(&r, None).unwrap();
+        assert_eq!(
+            all.to_string(),
+            concat!(
+                r#"{"results":{"2":null,"10":{"ok":false},"#,
+                r#""ag/model-b":{"ok":true,"inconclusive":false,"status":200,"latencyMs":12.5,"error":null,"testedAt":"2026-12-18T00:00:00.000Z"},"#,
+                r#""agx/model-a":{"ok":true},"ag/model-a":{"ok":false,"error":"gagal"},"#,
+                r#""tanpa-slash":"teks"}}"#
+            )
+        );
+        // Alias kosong = semua (providerAlias || null JS);
+        // alias ag hanya prefix ag/, bukan agx/.
+        assert_eq!(test_results_response(&r, Some("")).unwrap(), all);
+        assert_eq!(
+            test_results_response(&r, Some("ag")).unwrap().to_string(),
+            concat!(
+                r#"{"results":{"ag/model-b":{"ok":true,"inconclusive":false,"status":200,"latencyMs":12.5,"error":null,"testedAt":"2026-12-18T00:00:00.000Z"},"#,
+                r#""ag/model-a":{"ok":false,"error":"gagal"}}}"#
+            )
+        );
+        assert_eq!(
+            test_results_response(&r, Some("tidak-ada")).unwrap(),
+            json!({"results": {}})
+        );
+        assert_eq!(
+            test_results_response(&[], None).unwrap(),
+            json!({"results": {}})
+        );
+        // Value bukan objek + duplikat kunci JSON +
+        // __proto__ bersarang dicerminkan persis JS.
+        let r = rows(&[
+            ("ag/a", "[1,2]"),
+            ("ag/b", "123"),
+            ("ag/c", "true"),
+            ("ag/d", "null"),
+            ("ag/e", r#"{"b":1,"2":2,"b":5,"__proto__":{"x":1}}"#),
+        ]);
+        assert_eq!(
+            test_results_response(&r, Some("ag")).unwrap().to_string(),
+            r#"{"results":{"ag/a":[1,2],"ag/b":123,"ag/c":true,"ag/d":null,"ag/e":{"2":2,"b":5,"__proto__":{"x":1}}}}"#
+        );
+    }
+
+    #[test]
+    fn test_results_bentuk_aneh_fallback_dan_luar_prefix() {
+        // Di dalam filter: fallback.
+        for raw in [
+            r#"{"n":9007199254740993}"#,
+            r#"{"n":-0.0}"#,
+            r#"{"n":1e999}"#,
+            "{\"error\":\"\\ud800\"}",
+            "{\"error\":\"\\ud83d\\ude00\"}",
+        ] {
+            assert!(
+                test_results_response(&rows(&[("ag/m", raw)]), Some("ag")).is_none(),
+                "{raw}"
+            );
+        }
+        let deep = format!("{{\"a\":{}1{}}}", "[".repeat(101), "]".repeat(101));
+        assert!(test_results_response(&rows(&[("ag/m", &deep)]), Some("ag")).is_none());
+        let huge = format!("\"{}\"", "x".repeat(65_537));
+        assert!(test_results_response(&rows(&[("ag/m", &huge)]), Some("ag")).is_none());
+        // __proto__/duplikat mengubah objek all sebelum
+        // filter: fallback walau di luar prefix.
+        assert!(test_results_response(
+            &rows(&[("__proto__", r#"{"ok":true}"#), ("ag/m", r#"{"ok":true}"#)]),
+            Some("ag")
+        )
+        .is_none());
+        assert!(test_results_response(
+            &rows(&[("zz/m", r#"{"ok":true}"#), ("zz/m", r#"{"ok":false}"#)]),
+            Some("ag")
+        )
+        .is_none());
+        // Isi aneh di luar prefix tidak mengubah hasil
+        // filter JS: tetap Rust.
+        let r = rows(&[("zz/m", r#"{"n":1e999}"#), ("ag/m", r#"{"ok":true}"#)]);
+        assert_eq!(
+            test_results_response(&r, Some("ag")).unwrap(),
+            json!({"results": {"ag/m": {"ok": true}}})
+        );
+        // Alias raksasa fallback.
+        assert!(test_results_response(&r, Some(&"a".repeat(4001))).is_none());
     }
 }
