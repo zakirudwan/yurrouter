@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { getProxyPoolById, updateProxyPool } from "@/models";
 import { testProxyUrl } from "@/lib/network/proxyTest";
 import { fetch as undiciFetch } from "undici";
+import { isLocalRequest } from "@/dashboardGuard";
+import { assertPublicHostResolved, assertPublicUrlResolved } from "@/shared/utils/ssrfGuard.js";
 
 async function testVercelRelay(relayUrl, timeoutMs = 10000) {
   const controller = new AbortController();
@@ -17,6 +19,7 @@ async function testVercelRelay(relayUrl, timeoutMs = 10000) {
         ...(secret?{"x-relay-secret":secret}:{}),
       },
       signal: controller.signal,
+      redirect: "error",
     });
     return {
       ok: res.ok,
@@ -45,9 +48,24 @@ export async function POST(request, { params }) {
       return NextResponse.json({ error: "Proxy pool not found" }, { status: 404 });
     }
 
-    const result = proxyPool.type === "vercel" || proxyPool.type === "cloudflare" || proxyPool.type === "deno" || proxyPool.type === "netlify"
+    const localCaller = isLocalRequest(request);
+    const isRelay = proxyPool.type === "vercel" || proxyPool.type === "cloudflare" || proxyPool.type === "deno" || proxyPool.type === "netlify";
+    // Caller remote tidak boleh menembak relay/proxy internal tersimpan.
+    if (!localCaller) {
+      try {
+        if (isRelay) {
+          const u = new URL(proxyPool.proxyUrl); u.searchParams.delete("relay_secret");
+          await assertPublicUrlResolved(u.toString(), { strictDns: true });
+        } else {
+          await assertPublicHostResolved(proxyPool.proxyUrl, { strictDns: true });
+        }
+      } catch {
+        return NextResponse.json({ ok: false, error: "URL not allowed" }, { status: 400 });
+      }
+    }
+    const result = isRelay
       ? await testVercelRelay(proxyPool.proxyUrl)
-      : await testProxyUrl({ proxyUrl: proxyPool.proxyUrl });
+      : await testProxyUrl({ proxyUrl: proxyPool.proxyUrl, localCaller });
     const now = new Date().toISOString();
 
     await updateProxyPool(id, {

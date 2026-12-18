@@ -148,7 +148,17 @@ export function buildFreeRankings({ rows, catalog, maskingRows, quotaStates, res
   }
 
   const maskingByKey = new Map();
-  for (const m of maskingRows || []) maskingByKey.set(normalizeFreeRankingKey(m.provider, m.model), m);
+  // Baris duplikat kunci ternormalisasi (alias + kanonik): verdict terberat
+  // menang — PALSU tidak boleh kalah oleh baris asli/lolos yang kebetulan
+  // diproses terakhir (urutan listMaskingStatus = terbaru dulu).
+  const VERDICT_SEVERITY = { palsu: 4, curiga: 3, "belum-terverifikasi": 2, "lolos-ringan": 1, asli: 0 };
+  for (const m of maskingRows || []) {
+    const key = normalizeFreeRankingKey(m.provider, m.model);
+    const prev = maskingByKey.get(key);
+    if (!prev || (VERDICT_SEVERITY[m.verdict] ?? -1) > (VERDICT_SEVERITY[prev.verdict] ?? -1)) {
+      maskingByKey.set(key, m);
+    }
+  }
 
   const quotaStatesByKey = new Map();
   for (const s of quotaStates || []) {

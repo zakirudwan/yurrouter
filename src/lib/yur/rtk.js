@@ -731,25 +731,40 @@ export function applyRtkFilter(f, text, maxLinesLimit = 0) {
   let effMax = f.maxLines;
   if (effMax <= 0 || (maxLinesLimit > 0 && maxLinesLimit < effMax)) effMax = maxLinesLimit;
   if (effMax > 0 && entries.length > effMax) {
+    // Hard cap: total output <= effMax, TERMASUK marker + preserved.
+    // Budget: 1 marker, preserved diagnostik diprioritaskan berikutnya,
+    // head/tail mengisi sisa budget saja.
     let headCount = f.headLines > 0 ? f.headLines : Math.floor(effMax / 2);
     let tailCount = f.tailLines > 0 ? f.tailLines : Math.floor(effMax / 2);
-    // head/tail filter bisa jauh melebihi batas efektif (generic: 120/60
-    // vs maxLines 10) — skalakan proporsional supaya truncasi benar-benar
-    // memotong, bukan menyusun ulang semua baris + marker.
-    if (headCount + tailCount > effMax) {
-      const scale = effMax / (headCount + tailCount);
-      headCount = Math.max(1, Math.floor(headCount * scale));
-      tailCount = Math.max(0, effMax - headCount);
+    const contentBudget = Math.max(0, effMax - 1); // marker selalu 1 baris
+    if (headCount + tailCount > contentBudget) {
+      const scale = contentBudget / (headCount + tailCount);
+      headCount = Math.min(contentBudget, Math.max(contentBudget > 0 ? 1 : 0, Math.floor(headCount * scale)));
+      tailCount = Math.max(0, contentBudget - headCount);
     }
     if (headCount + tailCount >= entries.length) {
       headCount = Math.floor(entries.length / 2);
       tailCount = entries.length - headCount;
     }
-    const head = entries.slice(0, headCount);
-    const tail = tailCount > 0 ? entries.slice(entries.length - tailCount) : [];
+    let head = entries.slice(0, headCount);
+    let tail = tailCount > 0 ? entries.slice(entries.length - tailCount) : [];
     const middle = entries.slice(headCount, entries.length - tailCount);
-    const preserved = preservedDiagnosticLines(middle, [...head, ...tail], f);
-    const dropped = middle.length - preserved.length;
+    const preservedAll = preservedDiagnosticLines(middle, [...head, ...tail], f);
+    const preserved = preservedAll.slice(0, contentBudget);
+    // Sisa budget untuk head/tail setelah preserved: susutkan proporsional.
+    const headTailBudget = contentBudget - preserved.length;
+    if (head.length + tail.length > headTailBudget) {
+      const total = head.length + tail.length;
+      const keepHead = total > 0 ? Math.min(head.length, Math.round(headTailBudget * (head.length / total))) : 0;
+      const keepTail = Math.min(tail.length, headTailBudget - keepHead);
+      head = head.slice(0, keepHead);
+      tail = keepTail > 0 ? tail.slice(tail.length - keepTail) : [];
+      // Sisa slot (pembulatan) kembalikan ke head dulu.
+      const spare = headTailBudget - head.length - tail.length;
+      if (spare > 0 && head.length < headCount) head = entries.slice(0, Math.min(headCount, head.length + spare));
+    }
+    const keptCount = head.length + preserved.length + tail.length;
+    const dropped = entries.length - keptCount;
     const marker = `... (${dropped} lines truncated by ${f.id})`;
     entries = [...head, { line: marker, view: marker, hasText: true }, ...preserved, ...tail];
     techniques.push(`${f.id}:truncate`);

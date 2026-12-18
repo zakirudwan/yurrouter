@@ -214,15 +214,50 @@ export function resolvePersonaStack({presets=[],bindings={},globalExcludes=[],co
     else if(!comboStage.decided && legacyPreset && scopeEnabled?.combo!==false){const lp=normalizePersonaPreset(legacyPreset); if(lp) picked.push({preset:lp,scope:"combo"});}
     else if(!comboStage.decided){const r=resolveScopedPersona({presets,bindings,globalExcludes,comboName,providerId,modelId,keyId,scopes:scopesOn.filter(x=>x!=="combo")}); if(r.preset) picked.push({preset:r.preset,scope:r.scope});}
   } else {
+    // Binding disabled yang cocok = opt-out eksplisit: mengalahkan semua
+    // lapis stacking + legacy + keyword (bukan sekadar scope itu dilewati).
+    for(const scope of PERSONA_STACK_ORDER){ if(scopeEnabled?.[scope]===false) continue;
+      const key=keys[scope]; if(!key) continue;
+      const b=bindings?.[scope]?.[key];
+      if(b && typeof b==="object" && !b.enabled) return empty;
+    }
+    const exclusives=[];
+    let comboBindingPresent=false;
     for(const scope of PERSONA_STACK_ORDER){ if(scopeEnabled?.[scope]===false) continue;
       const key=keys[scope]; if(!key) continue;
       const b=bindings?.[scope]?.[key]; if(!b||typeof b!=="object"||!b.enabled) continue;
+      if(scope==="combo") comboBindingPresent=true;
       const preset=byId.get(b.presetId||"default"); if(!preset) continue;
       if(anyRuleMatches(preset.excludes,ids)) continue;
-      if(b.exclusive){picked.length=0;picked.push({preset,scope});break;}
+      if(b.exclusive){exclusives.push({preset,scope});continue;}
       picked.push({preset,scope});
     }
-    if(legacyPreset && scopeEnabled?.combo!==false && !picked.some(x=>x.scope==="combo") && !picked.length){const lp=normalizePersonaPreset(legacyPreset); if(lp) picked.splice(Math.min(2,picked.length),0,{preset:lp,scope:"combo"});}
+    if(exclusives.length){
+      // Exclusive menang sendiri; bila beberapa, prioritas scope tertinggi.
+      exclusives.sort((a,b)=>PERSONA_SCOPES.indexOf(a.scope)-PERSONA_SCOPES.indexOf(b.scope));
+      picked.length=0; picked.push(exclusives[0]);
+    } else {
+      // Legacy (preset per combo lama) masuk di posisi combo dalam urutan
+      // stack — sesudah global/apiKey, sebelum provider/model — walau
+      // lapis lain sudah terisi. Hanya bila tak ada binding combo.
+      if(legacyPreset && scopeEnabled?.combo!==false && !comboBindingPresent && !picked.some(x=>x.scope==="combo")){
+        const lp=normalizePersonaPreset(legacyPreset);
+        if(lp && !anyRuleMatches(lp.excludes,ids)){
+          const at=picked.findIndex(x=>PERSONA_STACK_ORDER.indexOf(x.scope)>PERSONA_STACK_ORDER.indexOf("combo"));
+          picked.splice(at===-1?picked.length:at,0,{preset:lp,scope:"combo"});
+        }
+      }
+      // Keyword ikut stacking sebagai lapis terakhir (prioritas terendah),
+      // kecuali presetnya sudah terpilih lewat binding/legacy.
+      if(ids.length){
+        const sorted=[...normalized].sort((a,b)=>a.order-b.order||a.id.localeCompare(b.id));
+        for(const preset of sorted){
+          if(picked.some(x=>x.preset.id===preset.id)) continue;
+          if(anyRuleMatches(preset.excludes,ids)) continue;
+          if(anyRuleMatches(preset.keywords,ids)){picked.push({preset,scope:"keyword"});break;}
+        }
+      }
+    }
   }
   const plan={prepend:[],append:[],script:null,scopes:[]}; const seenId=new Set(),seenText=new Set(); let total=0;
   for(const {preset,scope} of picked){

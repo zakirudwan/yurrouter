@@ -126,16 +126,21 @@ export async function opencodeTlsFetch(url, init = {}, { signal, timeoutMs = DEF
     );
   }
 
+  const redirectMode = init.redirect ?? "error";
   const options = {
     method: init.method || "GET",
     headers: init.headers,
-    redirect: init.redirect || "follow",
+    redirect: redirectMode === "error" ? "manual" : redirectMode,
     timeout: timeoutMs,
   };
   if (init.body !== undefined) options.body = init.body;
   if (signal) options.signal = signal;
 
   const res = await session.fetch(url, options);
+  if (redirectMode === "error" && [301, 302, 303, 307, 308].includes(res.status)) {
+    try { await res.body?.cancel?.(); } catch { /* abaikan */ }
+    throw new TypeError("fetch failed: redirect mode is set to error");
+  }
   const headers = {};
   res.headers?.forEach?.((value, key) => {
     headers[key] = value;

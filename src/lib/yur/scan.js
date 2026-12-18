@@ -383,7 +383,7 @@ async function runLightScanImpl({ provider, model, claimedModel }) {
     verdict, score, tests, latencyMs: Date.now() - started, error: null,
   });
   // Fase 8: cerminkan verdict ke status masking (dipakai routing).
-  if (!thinEvidence) try {
+  if (!thinEvidence && verdict !== "belum-terverifikasi") try {
     const canon = await canonicalProviderModel(provider, model);
     await upsertMaskingStatus({ provider: canon.provider, model: canon.model, verdict, score });
   } catch { /* non-fatal */ }
@@ -416,16 +416,18 @@ async function runFullScanImpl({ provider, model, claimedModel }) {
     evidence: `Prior palsu ${Math.round(likelihood.priorFake * 100)}% → posterior palsu ${Math.round(likelihood.posteriorFake * 100)}% (log-LR ${likelihood.logLikelihoodRatio}, ${likelihood.evidenceCount} tes tegas). Nilai LR provisional — butuh korpus berlabel untuk kalibrasi.`,
     likelihood,
   });
-  const { verdict, score, strongFails } = aggregateVerdict(tests);
+  const { verdict, score, strongFails, thinEvidence } = aggregateVerdict(tests);
   const saved = await saveScanResult({
     provider, model, claimedModel: claim, kind: "masking-full",
     verdict, score, tests, latencyMs: Date.now() - started, error: null,
   });
-  try {
+  // Bukti tipis (full tapi <2 tes kuat lolos / belum-terverifikasi)
+  // tidak boleh menimpa status masking lama — sama seperti light.
+  if (!thinEvidence && verdict !== "belum-terverifikasi") try {
     const canon = await canonicalProviderModel(provider, model);
     await upsertMaskingStatus({ provider: canon.provider, model: canon.model, verdict, score });
   } catch { /* non-fatal */ }
-  return { ...saved, tests, strongFails, likelihood };
+  return { ...saved, tests, strongFails, thinEvidence, likelihood };
 }
 
 // Lock per target: scan bersamaan untuk provider/model sama ditolak

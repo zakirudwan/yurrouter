@@ -15,7 +15,7 @@ import {
 } from "open-sse/services/nous.js";
 import { normalizeProviderId } from "@/lib/providerNormalization";
 import { isLocalRequest } from "@/dashboardGuard";
-import { assertHttpUrl, fetchPublic } from "@/shared/utils/ssrfGuard.js";
+import { assertHttpUrl, fetchPublic, fetchConfigured } from "@/shared/utils/ssrfGuard.js";
 
 // Probe a webSearch/webFetch provider using its searchConfig/fetchConfig.
 // Returns true if API key is accepted (status !== 401 && !== 403).
@@ -131,7 +131,7 @@ export async function POST(request) {
     // fetchPublic (SSRF guard + redirect revalidasi), lokal bebas self-hosted.
     const guardedFetch = async (url, options) => {
       assertHttpUrl(url);
-      return isLocalRequest(request) ? fetch(url, options) : fetchPublic(url, options);
+      return isLocalRequest(request) ? fetchConfigured(url, options) : fetchPublic(url, options);
     };
     let isValid = false;
     let error = null;

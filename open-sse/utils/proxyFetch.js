@@ -498,6 +498,13 @@ export function isTlsStealthEnvEnabled(env = process.env) {
 }
 
 export async function proxyAwareFetch(url, options = {}, proxyOptions = null) {
+  // Default redirect "error": upstream 30x tidak pernah diikuti diam-diam
+  // (kredensial custom-header bocor / SSRF ke internal). Pemanggil yang
+  // sah butuh redirect wajib eksplisit: "manual" + guard sendiri (executor
+  // base, fetchConfiguredTransport) atau "follow" untuk URL tetap tanpa
+  // kredensial. Provider sah yang 30x di jalur chat tetap jalan lewat
+  // manual-follow executor base.
+  options = { ...options, redirect: options?.redirect ?? "error" };
   // Keep the spoofed Claude Code version current (new models require a minimum CLI version).
   // Refresh in the background: the request uses the version already known, so an
   // unreachable npm registry can never add latency to the chat path.
@@ -625,8 +632,16 @@ export async function proxyAwareFetch(url, options = {}, proxyOptions = null) {
     try {
       const parsedUrl = new URL(targetUrl);
       const realIP = await resolveRealIP(parsedUrl.hostname);
-      if (realIP) return await createBypassRequest(parsedUrl, realIP, options);
+      if (realIP) {
+        const bypassRes = await createBypassRequest(parsedUrl, realIP, options);
+        if (options.redirect === "error" && [301, 302, 303, 307, 308].includes(bypassRes.status)) {
+          bypassRes.body?.cancel?.().catch(() => {});
+          throw new TypeError("fetch failed: redirect mode is set to error");
+        }
+        return bypassRes;
+      }
     } catch (error) {
+      if (String(error?.message || "").includes("redirect mode is set to error")) throw error;
       console.warn(`[ProxyFetch] MITM bypass failed: ${error.message}`);
     }
   }

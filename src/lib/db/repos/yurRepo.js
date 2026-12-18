@@ -573,7 +573,12 @@ export async function upsertMaskingStatus({ provider, model, verdict, score }) {
   // Verdict lemah/gagal tidak menimpa vonis kuat: PALSU hanya bisa
   // dicabut ASLI (full); belum-terverifikasi tidak menimpa apa pun.
   const existing = db.get(`SELECT * FROM yurMaskingStatus WHERE provider = ? AND model = ?`, [provider, model]);
-  if (existing && verdict === "belum-terverifikasi") return existing;
+  // Bukti tipis ditolak di repo (pertahanan terakhir): belum-terverifikasi
+  // tidak pernah ditulis, bahkan bila belum ada baris; verdict positif
+  // tanpa skor juga tipis; lolos-ringan (lemah) tidak menimpa asli (kuat).
+  if (verdict === "belum-terverifikasi") return existing || null;
+  if ((verdict === "asli" || verdict === "lolos-ringan") && (score === null || score === undefined)) return existing || null;
+  if (existing?.verdict === "asli" && verdict === "lolos-ringan") return existing;
   if (existing?.verdict === "palsu" && verdict !== "asli" && verdict !== "palsu") return existing;
   const now = new Date().toISOString();
   db.run(

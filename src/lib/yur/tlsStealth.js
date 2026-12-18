@@ -279,10 +279,14 @@ export async function stealthFetch(url, init = {}, opts = {}) {
     if (!present.has(k.toLowerCase())) headers[k] = v;
   }
 
+  // Default redirect "error" (sama proxyAwareFetch): diterjemahkan ke
+  // manual di transport + throw saat 30x, supaya tidak bergantung
+  // dukungan nilai "error" di wreq-js dan tidak pernah auto-follow.
+  const redirectMode = init.redirect ?? "error";
   const options = {
     method: (init.method || "GET").toUpperCase(),
     headers,
-    redirect: init.redirect || "follow",
+    redirect: redirectMode === "error" ? "manual" : redirectMode,
   };
   if (init.body !== undefined && init.body !== null) options.body = init.body;
   if (init.signal) options.signal = init.signal;
@@ -297,6 +301,10 @@ export async function stealthFetch(url, init = {}, opts = {}) {
     return fallback(url, init);
   }
 
+  if (redirectMode === "error" && [301, 302, 303, 307, 308].includes(res.status)) {
+    try { await res.body?.cancel?.(); } catch { /* abaikan */ }
+    throw new TypeError("fetch failed: redirect mode is set to error");
+  }
   const responseHeaders = {};
   try {
     res.headers?.forEach?.((value, key) => { responseHeaders[key] = value; });

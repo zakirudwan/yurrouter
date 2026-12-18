@@ -8,6 +8,7 @@ import {
   ANTHROPIC_COMPATIBLE_PREFIX,
 } from "@/shared/constants/providers";
 import { testSingleConnection } from "../[id]/test/testUtils.js";
+import { isLocalRequest } from "@/dashboardGuard";
 
 function getAuthGroup(providerId, connection = null) {
   // Prioritize authType from connection if available
@@ -84,7 +85,7 @@ export async function POST(request) {
     const results = [];
     for (const conn of connectionsToTest) {
       try {
-        const data = await testSingleConnection(conn.id);
+        const data = await testSingleConnection(conn.id, { localCaller: isLocalRequest(request) });
         results.push({
           provider: conn.provider,
           connectionId: conn.id,

@@ -108,7 +108,7 @@ export async function refreshAccessToken(provider, refreshToken, credentials, lo
       Accept: "application/json",
       ...(profile.extraHeaders ? (profile.extraHeaders(credentials, config) || {}) : {}),
     };
-    const response = await fetch(url, { method: "POST", headers, body });
+    const response = await fetch(url, { method: "POST", redirect: "error", headers, body });
 
     if (!response.ok) {
       const errorText = await response.text();
@@ -154,7 +154,7 @@ export async function refreshClineToken(refreshToken, log) {
   return dedupRefresh("cline", refreshToken, async () => {
     try {
       const response = await fetch(PROVIDERS.cline?.refreshUrl, {
-        method: "POST",
+        redirect: "error", method: "POST",
         headers: {
           "Content-Type": "application/json",
           Accept: "application/json",
@@ -205,7 +205,7 @@ export async function refreshGoogleToken(refreshToken, clientId, clientSecret, l
   return dedupRefresh(`google:${clientId}`, refreshToken, async () => {
   try {
     const response = await fetch(OAUTH_ENDPOINTS.google.token, {
-      method: "POST",
+      redirect: "error", method: "POST",
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",
         Accept: "application/json",
@@ -260,7 +260,7 @@ export async function refreshCodexToken(refreshToken, log) {
   return dedupRefresh("codex", refreshToken, async () => {
     try {
       const response = await fetch(OAUTH_ENDPOINTS.openai.token, {
-        method: "POST",
+        redirect: "error", method: "POST",
         headers: {
           "Content-Type": "application/json",
           Accept: "application/json",
@@ -471,6 +471,7 @@ export async function refreshCopilotToken(githubAccessToken, log) {
   return dedupRefresh("copilot", githubAccessToken, async () => {
   try {
     const response = await fetch(PROVIDER_OAUTH["github"]?.copilotTokenUrl, {
+      redirect: "error",
       headers: {
         "Authorization": `token ${githubAccessToken}`,
         "User-Agent": GITHUB_COPILOT.USER_AGENT,
@@ -518,7 +519,7 @@ export async function refreshCodebuddyToken(refreshToken, log) {
   return dedupRefresh("codebuddy-cn", refreshToken, async () => {
     const oauth = PROVIDER_OAUTH["codebuddy-cn"] || {};
     const response = await fetch(oauth.refreshUrl, {
-      method: "POST",
+      redirect: "error", method: "POST",
       headers: {
         "Content-Type": "application/json",
         Accept: "application/json",
@@ -569,7 +570,7 @@ export async function refreshCodebuddyIntlToken(refreshToken, log) {
   return dedupRefresh("codebuddy-intl", refreshToken, async () => {
     const oauth = PROVIDER_OAUTH["codebuddy-intl"] || {};
     const response = await fetch(oauth.refreshUrl, {
-      method: "POST",
+      redirect: "error", method: "POST",
       headers: {
         "Content-Type": "application/json",
         Accept: "application/json",
@@ -629,7 +630,7 @@ export async function refreshTraeToken(refreshToken, credentials, log) {
   return dedupRefresh("trae", refreshToken, async () => {
     try {
       const response = await fetch(url, {
-        method: "POST",
+        redirect: "error", method: "POST",
         headers: {
           "Content-Type": "application/json",
           Accept: "application/json",
@@ -726,7 +727,7 @@ export async function refreshMiniMaxCodeToken(provider, refreshToken, log) {
   return dedupRefresh(provider, refreshToken, async () => {
     try {
       const response = await fetch(tokenUrl, {
-        method: "POST",
+        redirect: "error", method: "POST",
         headers: {
           "Content-Type": "application/x-www-form-urlencoded",
           Accept: "application/json",
@@ -775,7 +776,7 @@ export async function refreshNousToken(refreshToken, log) {
   return dedupRefresh("nous", refreshToken, async () => {
     try {
       const tokenResponse = await fetch("https://portal.nousresearch.com/api/oauth/token", {
-        method: "POST",
+        redirect: "error", method: "POST",
         headers: {
           "Content-Type": "application/x-www-form-urlencoded",
           Accept: "application/json",
@@ -809,7 +810,7 @@ export async function refreshNousToken(refreshToken, log) {
       let agentKeyExpiresAt = null;
       try {
         const agentKeyResponse = await fetch("https://portal.nousresearch.com/api/oauth/agent-key", {
-          method: "POST",
+          redirect: "error", method: "POST",
           headers: {
             "Content-Type": "application/json",
             Accept: "application/json",

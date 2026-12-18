@@ -86,6 +86,12 @@ export function gitDiff(diff, maxLines = 500) {
     result.push("[full diff: rtk git diff --no-compact]");
   }
 
+  // Hard cap maxLines termasuk marker/summary: baris terakhir (penanda
+  // truncasi) dipertahankan, isi tengah yang dibuang.
+  const flat = result.flatMap((l) => String(l).split("\n"));
+  if (maxLines > 0 && flat.length > maxLines) {
+    return [...flat.slice(0, maxLines - 1), flat[flat.length - 1]].join("\n");
+  }
   return result.join("\n");
 }
 

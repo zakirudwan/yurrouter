@@ -129,16 +129,12 @@ describe("Nous route wiring (API key + OAuth)", () => {
   it("uses the same authenticated probe for saved API-key connection tests", async () => {
     global.fetch.mockResolvedValue(makeResponse(200));
 
-    const result = await testSingleConnection("nous-connection");
+    const result = await testSingleConnection("nous-connection", { localCaller: true });
 
     expect(result.valid).toBe(true);
-    expect(global.fetch).toHaveBeenCalledWith(
-      NOUS_CHAT_COMPLETIONS_URL,
-      expect.objectContaining({
-        method: "POST",
-        headers: expect.objectContaining({ Authorization: "Bearer portal-key" }),
-      }),
-    );
+    expect(global.fetch.mock.calls[0][0]).toBe(NOUS_CHAT_COMPLETIONS_URL);
+    expect(global.fetch.mock.calls[0][1].method).toBe("POST");
+    expect(new Headers(global.fetch.mock.calls[0][1].headers).get("authorization")).toBe("Bearer portal-key");
     expect(mocks.updateProviderConnection).toHaveBeenCalledWith(
       "nous-connection",
       expect.objectContaining({ testStatus: "active", lastError: null }),
@@ -158,16 +154,12 @@ describe("Nous route wiring (API key + OAuth)", () => {
     });
     global.fetch.mockResolvedValue(makeResponse(200));
 
-    const result = await testSingleConnection("nous-oauth-conn");
+    const result = await testSingleConnection("nous-oauth-conn", { localCaller: true });
 
     expect(result.valid).toBe(true);
-    expect(global.fetch).toHaveBeenCalledWith(
-      NOUS_CHAT_COMPLETIONS_URL,
-      expect.objectContaining({
-        method: "POST",
-        headers: expect.objectContaining({ Authorization: "Bearer minted-agent-key" }),
-      }),
-    );
+    expect(global.fetch.mock.calls[0][0]).toBe(NOUS_CHAT_COMPLETIONS_URL);
+    expect(global.fetch.mock.calls[0][1].method).toBe("POST");
+    expect(new Headers(global.fetch.mock.calls[0][1].headers).get("authorization")).toBe("Bearer minted-agent-key");
   });
 
   it("lists authenticated text models and filters non-chat catalogue entries", async () => {

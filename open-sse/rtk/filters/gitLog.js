@@ -88,7 +88,12 @@ export function gitLog(text, maxLines = GIT_LOG_MAX_LINES) {
     pushLine(trimmed);
   }
 
-  if (skipped > 0) out.push(`... (${skipped} more lines)`);
+  if (skipped > 0) {
+    // Hard cap maxLines termasuk marker: ganti baris terakhir bila penuh.
+    const marker = `... (${skipped} more lines)`;
+    if (out.length >= maxLines && maxLines > 0) out[out.length - 1] = marker;
+    else if (maxLines > 0) out.push(marker);
+  }
 
   const result = out.join("\n");
   if (!result && input) return input;

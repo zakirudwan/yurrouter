@@ -90,6 +90,7 @@
   let busy = $state(false);
   let copiedName = $state("");
   let openRtk = $state({});
+  let globalRtkEnabled = $state(null);
 
   // Form buat/edit (panel inline).
   let formOpen = $state(false);
@@ -160,6 +161,7 @@
       ]);
       combos = (comboData.combos || []).filter((c) => !c.kind || c.kind === "llm");
       strategies = settings.comboStrategies || {};
+      globalRtkEnabled = settings.featureFlagsEffective?.rtk ?? null;
       capacityRaw = settings.capacityAdapter || {};
       health = healthData && !healthData.error ? healthData : null;
       const alive = new Set(combos.map((c) => c.id));
@@ -210,6 +212,9 @@
       const entry = { ...(updated[comboName] || {}) };
       const pipeline = { ...(entry.pipeline || {}) };
       const rtk = { ...(pipeline.rtk || {}) };
+      // No-op (sudah semua filter, belum ada section): jangan buat section
+      // baru yang menyalakan RTK hanya karena tombol Simpan ditekan.
+      if (filters === undefined && rtk.filters === undefined && rtk.categories === undefined && rtk.enabled === undefined) return updated;
       if (rtk.enabled === undefined) rtk.enabled = true; // pertahankan mati bila sengaja dimatikan
       delete rtk.categories;
       if (filters === undefined) delete rtk.filters;
@@ -842,6 +847,7 @@
           <RtkFilterPicker
             comboName={combo.name}
             pipeline={strat.pipeline || null}
+            {globalRtkEnabled}
             onSave={(filters) => saveRtkFilters(combo.name, filters)}
           />
           {/if}

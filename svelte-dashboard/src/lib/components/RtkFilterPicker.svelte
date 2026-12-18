@@ -4,7 +4,7 @@
   // baca-ulang segar, section pipeline lain tidak tertimpa).
   // Semantik sama legacy: tanpa filters+categories = semua aktif;
   // picker menulis satu dimensi (filters), categories dibersihkan.
-  let { comboName, pipeline = null, onSave } = $props();
+  let { comboName, pipeline = null, globalRtkEnabled = null, onSave } = $props();
 
   let catalog = $state(null);
   let catalogError = $state("");
@@ -31,7 +31,20 @@
   });
   const selected = $derived(draftAll ? null : (draft ?? savedSelected));
   const allIds = $derived((catalog?.filters || []).map((f) => f.id));
-  const dirty = $derived(draftAll || draft !== null);
+  // Dirty = kesetaraan semantik, bukan keberadaan draft: toggle bolak-balik
+  // / klik Semua saat sudah semua / pilih semua manual = tidak dirty,
+  // simpan no-op tidak boleh menyalakan RTK combo.
+  const sameSelection = (a, b) => {
+    const norm = (x) => (x === null || (allIds.length > 0 && x.size === allIds.length && allIds.every((id) => x.has(id))) ? null : x);
+    const na = norm(a), nb = norm(b);
+    if (na === null || nb === null) return na === nb;
+    return na.size === nb.size && [...na].every((id) => nb.has(id));
+  };
+  const dirty = $derived.by(() => {
+    if (!draftAll && draft === null) return false;
+    if (!catalog) return true;
+    return !sameSelection(draftAll ? null : draft, savedSelected);
+  });
   const visible = $derived.by(() => {
     const q = search.trim().toLowerCase();
     const list = catalog?.filters || [];
@@ -83,6 +96,7 @@
     draftAll = false;
   }
   async function save() {
+    if (!dirty) return; // no-op: jangan sentuh config / nyalakan RTK
     saving = true;
     saveError = "";
     notice = "";
@@ -114,6 +128,9 @@
     <button type="button" class="yr-btn ghost small" aria-label={`Tidak ada filter RTK ${comboName}`} disabled={!catalog || saving} onclick={setNone}>Tidak ada</button>
   </div>
 
+  {#if globalRtkEnabled === false}
+    <p class="warn-text">Flag global RTK per combo sedang mati (Profil → Fitur) — filter tersimpan tapi belum berjalan sampai flag dinyalakan.</p>
+  {/if}
   {#if pipeline?.rtk && pipeline.rtk.enabled === false}
     <p class="warn-text">RTK per combo ini sedang mati — menyimpan filter tidak menyalakannya.</p>
   {/if}
@@ -187,7 +204,7 @@
   .rtk-label, .rtk-id { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .rtk-label { font-size: 13px; font-weight: 500; }
   .rtk-id { font-size: 12px; opacity: .7; }
-  .rtk-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .rtk-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; position: sticky; bottom: 0; padding: 8px 0; background: var(--yr-surface, inherit); z-index: 1; }
   .rtk-actions button { min-height: 44px; }
   .warn-text { color: #b45309; font-size: 13px; margin: 0; }
   :global(.dark) .warn-text { color: #fbbf24; }

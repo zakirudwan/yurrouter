@@ -62,16 +62,21 @@ export async function grokTlsFetch(url, { method = "GET", headers = {}, body, ti
     );
   }
 
+  const redirectMode = redirect ?? "error";
   const options = {
     method: method.toUpperCase(),
     headers,
-    redirect: redirect || "follow",
+    redirect: redirectMode === "error" ? "manual" : redirectMode,
     timeout: timeoutMs,
   };
   if (body !== undefined) options.body = body;
   if (signal) options.signal = signal;
 
   const res = await session.fetch(url, options);
+  if (redirectMode === "error" && [301, 302, 303, 307, 308].includes(res.status)) {
+    try { await res.body?.cancel?.(); } catch { /* abaikan */ }
+    throw new TypeError("fetch failed: redirect mode is set to error");
+  }
   // Buffer as ArrayBuffer, never text(): asset downloads are binary JPEGs and
   // UTF-8 decoding would mangle every non-ASCII byte into U+FFFD.
   const buffer = await res.arrayBuffer();

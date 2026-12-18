@@ -10,7 +10,7 @@
 // opsional bila diaktifkan & endpoint mendukung). Kunci API hanya dipakai
 // selama probe, tidak disimpan/dilog/dikembalikan.
 
-import { fetchPublic, assertHttpUrl, assertPublicUrlResolved } from "@/shared/utils/ssrfGuard.js";
+import { fetchPublic, fetchConfigured, assertHttpUrl, assertPublicUrlResolved } from "@/shared/utils/ssrfGuard.js";
 import { familyOfClaim, tokenizerFingerprint } from "./native.js";
 import { mentionedFamilies, tierOfClaim, gradeAnswer, TOKENIZER_PROBE_A, TOKENIZER_PROBE_B } from "./scan.js";
 import { selectBenchmarkQuestions } from "./scanTests2.js";
@@ -44,7 +44,7 @@ export async function runRelayProbe({ baseUrl, apiKey, model, mode = "light", op
   if (!base || !apiKey || !claimed) throw new Error("baseUrl, apiKey, dan model wajib diisi");
   assertHttpUrl(base);
   if (!localCaller) await assertPublicUrlResolved(base);
-  const doFetch = localCaller ? fetch : fetchPublic;
+  const doFetch = localCaller ? fetchConfigured : fetchPublic; // lokal: base privat boleh, redirect tetap manual+strip
   const full = mode === "full";
   const checks = [];
   let requests = 0;

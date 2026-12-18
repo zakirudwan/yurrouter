@@ -16,6 +16,7 @@ import { testTokenizer, scoreTokenizer, testIdentity } from "./scan.js";
 import { aggregateVerdict } from "./scan.js";
 import { saveScanResult, upsertMaskingStatus, createNotification, countSamplingProbes } from "@/lib/db/index.js";
 import { getRoutingConfig } from "./routingConfig.js";
+import { canonicalProviderModel } from "./modelHealth.js";
 
 export async function getSamplingConfig() {
   const cfg = await getRoutingConfig().catch(() => null);
@@ -45,25 +46,31 @@ export async function runSamplingProbe({ provider, model, claimedModel } = {}) {
     const tokenizer = scoreTokenizer(tokenizerRaw, claim);
     const identity = await testIdentity(modelStr, claim);
     const tests = [tokenizer, identity];
-    const { verdict, score } = aggregateVerdict(tests, { light: true });
+    const { verdict, score, strongFails } = aggregateVerdict(tests, { light: true });
+    // Light tidak pernah berlabel palsu (curiga = eskalasi), tapi sampling
+    // tidak punya eskalasi: 2 tes kuat gagal = karantina palsu.
+    const quarantine = verdict === "palsu" || strongFails >= 2;
+    // Status masking ditulis ke kunci kanonik (alias ag -> antigravity,
+    // node stub -> id node) — routing membaca kunci kanonik.
+    const canon = await canonicalProviderModel(provider, model).catch(() => ({ provider, model }));
     const saved = await saveScanResult({
       provider, model, claimedModel: claim, kind: "sampling-probe",
       verdict, score, tests, latencyMs: null, error: null,
     });
-    if (verdict === "palsu") {
-      await upsertMaskingStatus({ provider, model, verdict: "palsu", score }).catch(() => {});
+    if (quarantine) {
+      await upsertMaskingStatus({ provider: canon.provider, model: canon.model, verdict: "palsu", score }).catch(() => {});
       const title = `Sampling menemukan model PALSU: ${provider}/${model}`;
       const message = `Probe acak di traffic nyata menemukan indikasi masking pada ${provider}/${model} (skor ${score ?? "—"}). Model ini dikarantina dari routing sampai pemilik meninjau.`;
-      const dedupKey = `sampling|${provider}|${model}|palsu`;
+      const dedupKey = `sampling|${canon.provider}|${canon.model}|palsu`;
       await createNotification({ kind: "masking", provider, model, title, message, dedupKey }).catch(() => {});
       // Fase D (item 36): event masking ke webhook (fire-and-forget).
       import("./webhookBus.js").then((m) => m.emitYurEvent({
         event: "model.masking", kind: "masking", provider, model, title, message, status: "active", dedupKey,
       })).catch(() => {});
     } else if (verdict === "lolos-ringan") {
-      await upsertMaskingStatus({ provider, model, verdict: "lolos-ringan", score }).catch(() => {});
+      await upsertMaskingStatus({ provider: canon.provider, model: canon.model, verdict: "lolos-ringan", score }).catch(() => {});
     }
-    return { ...saved, tests, verdict, score };
+    return { ...saved, tests, verdict: quarantine ? "palsu" : verdict, score, strongFails };
   } catch (e) {
     return { ok: false, error: String(e?.message || e) };
   }

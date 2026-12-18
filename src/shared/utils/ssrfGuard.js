@@ -202,7 +202,7 @@ export function assertPublicUrl(rawUrl) {
 // pointed at 127.0.0.1) is rejected too, not just IPs typed directly into the URL.
 // Host-only variant for non-http proxy URLs (socks5:// etc.): same
 // private/reserved + DNS checks, without the http/https scheme rule.
-export async function assertPublicHostResolved(rawUrl) {
+export async function assertPublicHostResolved(rawUrl, { strictDns = false } = {}) {
   const parsed = new URL(rawUrl);
   const host = normalizeHost(parsed.hostname);
   if (!host || isBlockedHost(host)) throw new Error("Blocked URL: internal host");
@@ -210,8 +210,17 @@ export async function assertPublicHostResolved(rawUrl) {
   if (ipv4ToInt(bracketless) !== null || bracketless.includes(":")) return;
   let addresses;
   try {
-    addresses = await dns.promises.lookup(host, { all: true, verbatim: true });
-  } catch { return; }
+    let timer;
+    try {
+      addresses = await Promise.race([
+        dns.promises.lookup(host, { all: true, verbatim: true }),
+        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("dns timeout")), 3000); timer.unref?.(); }),
+      ]);
+    } finally { clearTimeout(timer); }
+  } catch {
+    if (strictDns) throw new Error("Blocked URL: DNS resolution failed");
+    return;
+  }
   for (const { address, family } of addresses) {
     if (family === 4 ? isBlockedIpv4(address) : isBlockedIpv6Groups(parseIPv6ToGroups(address) || [])) {
       throw new Error("Blocked URL: hostname resolves to an internal host");
@@ -277,26 +286,34 @@ function assertNoDowngrade(currentUrl, nextUrl) {
 // internal target or a non-http(s) scheme. Bounded to maxRedirects hops
 // (fetch's own default following behavior has no bound relevant here since we
 // never let it auto-follow).
-export async function fetchPublic(url, init = {}, { maxRedirects = 5 } = {}) {
-  await assertPublicUrlResolved(url, { strictDns: true });
+export async function fetchConfiguredTransport(url, init = {}, { transport, maxRedirects = 5, requirePublicInitial = false } = {}) {
+  if (typeof transport !== "function") throw new Error("fetchConfiguredTransport: transport wajib fungsi");
+  assertHttpUrl(url);
+  if (requirePublicInitial) await assertPublicUrlResolved(url, { strictDns: true });
+  const configuredOrigin = new URL(url).origin;
   let currentUrl = url;
+  let leftConfigured = false;
   let currentInit = { ...init, headers: new Headers(init.headers) };
   for (let hop = 0; ; hop++) {
-    const res = await fetch(currentUrl, { ...currentInit, redirect: "manual" });
-    const isRedirect = [301, 302, 303, 307, 308].includes(res.status);
-    const location = isRedirect ? res.headers.get("location") : null;
+    const res = await transport(currentUrl, { ...currentInit, redirect: "manual" });
+    const location = [301, 302, 303, 307, 308].includes(res.status)
+      ? res.headers?.get?.("location") : null;
     if (!location) return res;
     if (hop >= maxRedirects) throw new Error("Blocked URL: too many redirects");
     const nextUrl = new URL(location, currentUrl).toString();
+    assertHttpUrl(nextUrl);
     assertNoDowngrade(currentUrl, nextUrl);
-    await assertPublicUrlResolved(nextUrl, { strictDns: true });
-    await res.body?.cancel().catch(() => {});
-
+    if (new URL(nextUrl).origin !== configuredOrigin) {
+      leftConfigured = true;
+      await assertPublicUrlResolved(nextUrl, { strictDns: true });
+    } else if (leftConfigured) {
+      // Publik tidak boleh balik menembak origin privat terkonfigurasi.
+      await assertPublicUrlResolved(nextUrl, { strictDns: true });
+    }
+    await res.body?.cancel?.().catch(() => {});
     const headers = new Headers(currentInit.headers);
     if (new URL(nextUrl).origin !== new URL(currentUrl).origin) stripCredentialHeaders(headers);
     currentInit = { ...currentInit, headers };
-    // 301/302/303 rewrite POST to GET and drop the body (fetch spec); 307/308
-    // preserve method and body.
     const method = (currentInit.method || "GET").toUpperCase();
     if (res.status === 303 || ((res.status === 301 || res.status === 302) && method === "POST")) {
       if (method !== "GET" && method !== "HEAD") currentInit.method = "GET";
@@ -308,35 +325,21 @@ export async function fetchPublic(url, init = {}, { maxRedirects = 5 } = {}) {
   }
 }
 
+export async function fetchPublic(url, init = {}, { maxRedirects = 5 } = {}) {
+  return fetchConfiguredTransport(url, init, {
+    transport: (u, i) => fetch(u, i),
+    maxRedirects,
+    requirePublicInitial: true,
+  });
+}
+
 // Fetch ke baseUrl terkonfigurasi admin (boleh self-hosted privat), tapi
 // redirect manual: target beda origin wajib publik (revalidasi DNS) dan
 // header kredensial dicabut cross-origin — key tidak bocor ke host redirect,
 // redirect ke metadata/LAN diblokir. Same-origin redirect tetap boleh.
 export async function fetchConfigured(url, init = {}, { maxRedirects = 5 } = {}) {
-  assertHttpUrl(url);
-  const configuredOrigin = new URL(url).origin;
-  let currentUrl = url;
-  let leftConfigured = false;
-  let currentInit = { ...init, headers: new Headers(init.headers) };
-  for (let hop = 0; ; hop++) {
-    const res = await fetch(currentUrl, { ...currentInit, redirect: "manual" });
-    const location = [301,302,303,307,308].includes(res.status) ? res.headers.get("location") : null;
-    if (!location) return res;
-    if (hop >= maxRedirects) throw new Error("Blocked URL: too many redirects");
-    const nextUrl = new URL(location, currentUrl).toString();
-    assertHttpUrl(nextUrl);
-    assertNoDowngrade(currentUrl, nextUrl);
-    if (new URL(nextUrl).origin !== configuredOrigin) { leftConfigured = true; await assertPublicUrlResolved(nextUrl, { strictDns: true }); }
-    else if (leftConfigured) await assertPublicUrlResolved(nextUrl, { strictDns: true }); // publik tidak boleh balik menembak origin privat terkonfigurasi
-    await res.body?.cancel().catch(() => {});
-    const headers = new Headers(currentInit.headers);
-    if (new URL(nextUrl).origin !== new URL(currentUrl).origin) stripCredentialHeaders(headers);
-    currentInit = { ...currentInit, headers };
-    const method = (currentInit.method || "GET").toUpperCase();
-    if (res.status === 303 || ((res.status === 301 || res.status === 302) && method === "POST")) {
-      if (method !== "GET" && method !== "HEAD") currentInit.method = "GET";
-      delete currentInit.body; headers.delete("content-type"); headers.delete("content-length");
-    }
-    currentUrl = nextUrl;
-  }
+  return fetchConfiguredTransport(url, init, {
+    transport: (u, i) => fetch(u, i),
+    maxRedirects,
+  });
 }

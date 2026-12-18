@@ -8,10 +8,11 @@ export async function POST(request) {
     const body = await request.json();
     // Caller remote tidak boleh menembak proxy/target internal (SSRF);
     // caller lokal tetap bisa tes proxy LAN/localhost.
-    if (!isLocalRequest(request)) {
+    const localCaller = isLocalRequest(request);
+    if (!localCaller) {
       try {
-        if (body?.proxyUrl) await assertPublicHostResolved(body.proxyUrl);
-        if (body?.testUrl) await assertPublicUrlResolved(body.testUrl);
+        if (body?.proxyUrl) await assertPublicHostResolved(body.proxyUrl, { strictDns: true });
+        if (body?.testUrl) await assertPublicUrlResolved(body.testUrl, { strictDns: true });
       } catch {
         return NextResponse.json({ ok: false, error: "URL not allowed" }, { status: 400 });
       }
@@ -20,6 +21,7 @@ export async function POST(request) {
       proxyUrl: body?.proxyUrl,
       testUrl: body?.testUrl,
       timeoutMs: body?.timeoutMs,
+      localCaller,
     });
 
     if (result?.ok) {

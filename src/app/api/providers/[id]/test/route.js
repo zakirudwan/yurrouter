@@ -1,11 +1,12 @@
 import { NextResponse } from "next/server";
 import { testSingleConnection } from "./testUtils.js";
+import { isLocalRequest } from "@/dashboardGuard";
 
 // POST /api/providers/[id]/test - Test connection
 export async function POST(request, { params }) {
   try {
     const { id } = await params;
-    const result = await testSingleConnection(id);
+    const result = await testSingleConnection(id, { localCaller: isLocalRequest(request) });
 
     if (result.error === "Connection not found") {
       return NextResponse.json({ error: "Connection not found" }, { status: 404 });

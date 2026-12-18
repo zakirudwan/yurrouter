@@ -1,4 +1,5 @@
 import { ProxyAgent, fetch as undiciFetch } from "undici";
+import { assertPublicUrlResolved } from "@/shared/utils/ssrfGuard.js";
 
 const DEFAULT_TEST_URL = "https://google.com/";
 const DEFAULT_TIMEOUT_MS = 8000;
@@ -25,7 +26,7 @@ function normalizeString(value) {
   return String(value).trim();
 }
 
-export async function testProxyUrl({ proxyUrl, testUrl, timeoutMs } = {}) {
+export async function testProxyUrl({ proxyUrl, testUrl, timeoutMs, localCaller = false } = {}) {
   const normalizedProxyUrl = normalizeString(proxyUrl);
   if (!normalizedProxyUrl) {
     return { ok: false, status: 400, error: "proxyUrl is required" };
@@ -56,20 +57,38 @@ export async function testProxyUrl({ proxyUrl, testUrl, timeoutMs } = {}) {
     const timer = setTimeout(() => controller.abort(), normalizedTimeoutMs);
 
     try {
-      const res = await undiciFetch(normalizedTestUrl, {
-        method: "HEAD",
-        dispatcher,
-        signal: controller.signal,
-        headers: {
-          "User-Agent": "YurRouter",
-        },
-      });
+      // Redirect manual: target hop wajib publik (strict DNS) untuk caller
+      // remote — proxy tidak boleh dipakai memantul ke internal. Caller
+      // lokal boleh tes target LAN. google.com HEAD 301 ke www tetap lolos.
+      let currentUrl = normalizedTestUrl;
+      let res;
+      for (let hop = 0; ; hop++) {
+        if (!localCaller) await assertPublicUrlResolved(currentUrl, { strictDns: true });
+        res = await undiciFetch(currentUrl, {
+          method: "HEAD",
+          dispatcher,
+          signal: controller.signal,
+          redirect: "manual",
+          headers: { "User-Agent": "YurRouter" },
+        });
+        const location = [301, 302, 303, 307, 308].includes(res.status)
+          ? res.headers.get("location") : null;
+        if (!location) break;
+        if (hop >= 5) throw new Error("Blocked URL: too many redirects");
+        const nextUrl = new URL(location, currentUrl).toString();
+        if (new URL(currentUrl).protocol === "https:" && new URL(nextUrl).protocol === "http:"
+            && new URL(nextUrl).origin !== new URL(currentUrl).origin) {
+          throw new Error("Blocked URL: https to http downgrade redirect");
+        }
+        await res.body?.cancel?.().catch(() => {});
+        currentUrl = nextUrl;
+      }
 
       return {
         ok: res.ok,
         status: res.status,
         statusText: res.statusText,
-        url: normalizedTestUrl,
+        url: currentUrl,
         elapsedMs: Date.now() - startedAt,
       };
     } catch (err) {
