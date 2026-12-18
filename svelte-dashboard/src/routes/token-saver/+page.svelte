@@ -53,6 +53,7 @@
 
   let rtkEnabled = $state(true);
   let headroomEnabled = $state(false);
+  let headroomCompressUserMessages = $state(false);
   let headroomUrl = $state("http://localhost:8787");
   let headroomTimeoutMs = $state(3000);
   let headroomStatus = $state({ installed: false, running: false, python: null, loading: true });
@@ -126,6 +127,20 @@
     headroomUrl = url;
     headroomEnabled = next;
     patchSetting({ headroomEnabled: next, headroomUrl: url }, () => (headroomEnabled = !next));
+  }
+  function toggleCompressUser() {
+    const next = !headroomCompressUserMessages;
+    headroomCompressUserMessages = next;
+    patchSetting({ headroomCompressUserMessages: next }, () => (headroomCompressUserMessages = !next));
+  }
+  async function installHeadroom() {
+    extrasBusy = true; extrasError = ""; startLogPolling();
+    try {
+      await req("/api/headroom/extras", json("POST", { extras: [] }));
+      notice = "Headroom terpasang. Klik Start.";
+      await refreshHeadroomStatus();
+    } catch (e) { extrasError = e.message || "Instalasi Headroom gagal."; }
+    finally { stopLogPolling(); extrasBusy = false; }
   }
   async function saveHeadroomUrl() {
     const next = headroomUrl.trim() || "http://localhost:8787";
@@ -360,6 +375,7 @@
       const data = await req("/api/settings");
       rtkEnabled = data.rtkEnabled !== false;
       headroomEnabled = !!data.headroomEnabled;
+      headroomCompressUserMessages = !!data.headroomCompressUserMessages;
       headroomUrl = data.headroomUrl || "http://localhost:8787";
       if (typeof data.headroomTimeoutMs === "number") headroomTimeoutMs = data.headroomTimeoutMs;
       codeAware = data.headroomCodeAware === true;
@@ -468,6 +484,13 @@
       </div>
       <button type="button" class="yr-switch" role="switch" aria-checked={headroomEnabled} aria-label="Kompresi konteks (Headroom)" onclick={toggleHeadroom}></button>
     </div>
+    <div class="yr-toggle-row">
+      <div class="yr-toggle-text">
+        <div class="yr-toggle-title">Kompres juga pesan user</div>
+        <div class="yr-toggle-desc">Headroom ikut mengompres pesan user, bukan hanya konteks/tool.</div>
+      </div>
+      <button type="button" class="yr-switch" role="switch" aria-checked={headroomCompressUserMessages} aria-label="Kompres juga pesan user" onclick={toggleCompressUser}></button>
+    </div>
 
     {#if showHeadroomManage}
       <div class="subpanel">
@@ -517,7 +540,9 @@
           </p>
         {:else}
           <div class="yr-field" style="margin-top:14px">
-            <span class="yr-label">Pasang dulu, lalu klik Start:</span>
+            <span class="yr-label">Belum terpasang:</span>
+            <div class="yr-form-actions"><button type="button" class="yr-btn primary yr-transition" disabled={extrasBusy} onclick={installHeadroom}>{extrasBusy ? "Memasang…" : "Install Headroom"}</button></div>
+            <span class="yr-hint">Atau manual:</span>
             <div class="copy-row">
               <pre class="cmd">pip install "headroom-ai[proxy]"</pre>
               <button type="button" class="yr-btn ghost small yr-transition" onclick={copyPip}>

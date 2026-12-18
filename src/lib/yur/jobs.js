@@ -125,7 +125,7 @@ async function runTtsStep({ model, text, jobDir, timeoutMs = 180000 }) {
     body: JSON.stringify(reqBody),
   });
   const raced = await Promise.race([
-    handleTts(req).then((r) => ({ ok: true, res: r })),
+    handleTts(req, { internal: true }).then((r) => ({ ok: true, res: r })),
     new Promise((resolve) => setTimeout(() => resolve({ ok: false, timeout: true }), timeoutMs)),
   ]);
   if (!raced.ok) {

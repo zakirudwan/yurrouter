@@ -29,7 +29,7 @@ describe("basic-chat header tidak overflow di 390px", () => {
 
 describe("scan select tidak overflow di 390px", () => {
   it("semua grid form 1 kolom minmax(0,1fr) di HP, 2 kolom di sm", () => {
-    expect(scan.match(/grid-cols-1 gap-3 sm:grid-cols-2/g)).toHaveLength(3);
+    expect(scan.match(/grid-cols-1 gap-3 sm:grid-cols-2/g)).toHaveLength(4);
     expect(scan).not.toContain('className="grid gap-3 sm:grid-cols-2"');
     expect(scan).not.toContain('className="mt-3 grid gap-3 sm:grid-cols-2"');
   });

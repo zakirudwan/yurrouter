@@ -11,7 +11,7 @@
 // Timeout: tiap probe/chat dibatasi AbortController supaya route dashboard
 // tidak menggantung bila upstream macet.
 
-import { handleChat } from "@/sse/handlers/chat.js";
+import { handleChat, INTERNAL_CALL } from "@/sse/handlers/chat.js";
 import { initTranslators } from "open-sse/translator/index.js";
 import "open-sse/index.js";
 import { getApiKeys } from "@/lib/db/index.js";
@@ -106,6 +106,7 @@ export async function probeChat({ model, messages, temperature = 0, maxTokens = 
       signal: ctrl.signal,
     });
     const res = await handleChat(req, {
+      [INTERNAL_CALL]: true,
       endpoint,
       body,
       headers: Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), k === "Authorization" ? "Bearer ***" : v])),

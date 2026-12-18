@@ -1,3 +1,8 @@
+# v1.13.5 (2026-12-18)
+- Scan lebih simple di HP (langkah provider/akun/model), fix Inferway 401 probe internal, Token Saver v2 kompres pesan user + Install Headroom.
+- Codex antre keepalive tidak menghabiskan cap peek, overload failover ke akun berikutnya.
+- Rust API batch25-27 read-only flag default mati (pxpipe/headroom/tunnel/tags/search/presets), golden 1488/1488.
+
 # v1.13.4 (2026-12-17)
 - Restorasi Token Saver (Ponytail/custom prompt/REA/Headroom install+compress user), Scan satu tombol provider tersimpan, menu Basic Chat.
 - Fix PXPIPE hormati header bypass, RTK per-combo filter array allowlist AND kategori, Headroom extras local-only, probe tolak baseUrl placeholder.

@@ -41,5 +41,5 @@ export async function POST(request) {
 
   // Jangan baca body di sini: handleChat membaca request.json() sendiri.
   // Membaca/meng-clone dulu berisiko menghabiskan body sebelum handler.
-  return await handleChat(request);
+  return await handleChat(request, null, { internal: true });
 }

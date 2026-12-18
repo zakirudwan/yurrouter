@@ -12,7 +12,7 @@
 // (≈4 karakter/token) dibagi waktu setelah TTFT.
 
 import { getLatencyProfile, upsertLatencyProfile } from "@/lib/db/index.js";
-import { handleChat } from "@/sse/handlers/chat.js";
+import { handleChat, INTERNAL_CALL } from "@/sse/handlers/chat.js";
 import { initTranslators } from "open-sse/translator/index.js";
 import "open-sse/index.js";
 import { getInternalApiKey } from "./probe.js";
@@ -54,6 +54,7 @@ export async function measureLatencyProfile({ model, timeoutMs = 60000 } = {}) {
       signal: ctrl.signal,
     });
     const res = await handleChat(req, {
+      [INTERNAL_CALL]: true,
       endpoint: "yur-latency",
       body,
       headers: Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), k === "Authorization" ? "Bearer ***" : v])),

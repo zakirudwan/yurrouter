@@ -189,7 +189,10 @@ async function maybeRunChaos({ comboName, targets, comboStrategies, keyRules, se
  * Supports: OpenAI, Claude, Gemini, OpenAI Responses API formats
  * Format detection and translation handled by translator
  */
-export async function handleChat(request, clientRawRequest = null) {
+// Penanda panggilan internal in-process (probe/scan dashboard yang sudah
+// login). Symbol tidak bisa dipalsukan lewat JSON/header klien.
+export const INTERNAL_CALL = Symbol("yur-internal-call");
+export async function handleChat(request, clientRawRequest = null, opts = null) {
   const chatStarted = Date.now();
   let body;
   try {
@@ -231,7 +234,7 @@ export async function handleChat(request, clientRawRequest = null) {
 
   // Enforce API key if enabled in settings
   const settings = await getSettings();
-  if (settings.requireApiKey) {
+  if (settings.requireApiKey && !clientRawRequest?.[INTERNAL_CALL] && opts?.internal !== true) {
     if (!apiKey) {
       log.warn("AUTH", "Missing API key (requireApiKey=true)");
       return errorResponse(HTTP_STATUS.UNAUTHORIZED, "Missing API key");

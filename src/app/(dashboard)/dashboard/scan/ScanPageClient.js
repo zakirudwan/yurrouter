@@ -269,13 +269,14 @@ export default function ScanPageClient() {
     <div className="flex min-w-0 flex-col gap-4 px-1 sm:px-0">
       <div>
         <h1 className="text-xl font-semibold text-text-main">Scan</h1>
-        <p className="text-sm text-text-muted">Pilih provider dan model, lalu scan. Liveness memakai probe beneran (1 token). Masking memakai Tes Ringan lalu Tes Komplek bila curiga. Skor + bukti ditampilkan — tidak pernah ada klaim 100%.</p>
+        <p className="text-sm text-text-muted">Pilih provider, akun, model — lalu tekan satu tombol. Hasilnya skor + bukti, tidak pernah klaim 100%.</p>
       </div>
 
       {loadError ? <Card><p className="text-sm text-red-500">{loadError}</p></Card> : null}
       {error ? <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-500">{error}</div> : null}
 
-      <Card>
+      <Card padding="sm">
+        <p className="mb-3 text-sm text-text-muted" aria-live="polite">1 Provider {providerGroup ? "✓" : "— pilih"} · 2 Akun {connectionId ? "✓" : "— pilih"} · 3 Model {target ? "✓" : "— pilih"}</p>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Select
             label="Provider"
@@ -301,7 +302,8 @@ export default function ScanPageClient() {
             className="sm:col-span-2"
           />
         </div>
-        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <details className="mt-3"><summary className="flex min-h-11 cursor-pointer items-center text-sm text-text-muted">Lanjutan (opsional)</summary>
+        <div className="mt-2 grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Input
             label="Model ID manual (opsional — bila tidak ada di daftar)"
             value={manualModel}
@@ -315,24 +317,26 @@ export default function ScanPageClient() {
             placeholder="mis. claude-opus-4"
             hint="Isi nama model sesuai klaim provider. Bila model kecil dilabeli model besar, isi klaim besarnya di sini."
           />
+        </div></details>
+        <div className="mt-4 grid grid-cols-1 gap-2 sm:flex sm:flex-wrap">
+          <Button variant="primary" icon="radar" onClick={() => runScan("liveness")} disabled={!!running || !target} loading={running === "liveness"} className="min-h-11 w-full sm:w-auto">Cek Liveness (1 token)</Button>
+          <Button variant="secondary" icon="fact_check" onClick={() => runScan("masking")} disabled={!!running || !target} loading={running === "masking"} className="min-h-11 w-full sm:w-auto">Tes Masking</Button>
+          <Button variant="outline" icon="shield" onClick={() => runScan("onboarding")} disabled={!!running || !target} loading={running === "onboarding"} className="min-h-11 w-full sm:w-auto">Scan Onboarding</Button>
+          <p className="text-xs text-text-muted sm:basis-full">Tes Masking: ringan dulu, lanjut komplek bila curiga.{!target ? " Pilih model dulu untuk mengaktifkan tombol." : ""}</p>
         </div>
-        <div className="mt-4 flex flex-wrap gap-2">
-          <Button variant="primary" icon="radar" onClick={() => runScan("liveness")} disabled={!!running || !target} loading={running === "liveness"} className="min-h-11">Cek Liveness</Button>
-          <Button variant="secondary" icon="fact_check" onClick={() => runScan("masking")} disabled={!!running || !target} loading={running === "masking"} className="min-h-11">Tes Masking (ringan → komplek bila curiga)</Button>
-          <Button variant="outline" icon="shield" onClick={() => runScan("onboarding")} disabled={!!running || !target} loading={running === "onboarding"} className="min-h-11">Scan Onboarding</Button>
-        </div>
-        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <details className="mt-3"><summary className="flex min-h-11 cursor-pointer items-center text-sm text-text-muted">Banding lintas provider (opsional)</summary>
+        <div className="mt-2 grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Input
-            label="Model referensi terpercaya (untuk banding lintas provider)"
+            label="Model referensi terpercaya"
             value={referenceModel}
             onChange={(e) => setReferenceModel(e.target.value)}
             placeholder="mis. ag/gemini-2.5-flash"
             hint="Prompt yang sama dikirim ke model ini dan ke model yang diuji, lalu jawabannya dibandingkan."
           />
           <div className="flex items-end">
-            <Button variant="outline" onClick={runCrossProvider} disabled={!!running || !target || !referenceModel.trim()} loading={running === "cross-provider"} className="min-h-11">Bandingkan lintas provider</Button>
+            <Button variant="outline" onClick={runCrossProvider} disabled={!!running || !target || !referenceModel.trim()} loading={running === "cross-provider"} className="min-h-11 w-full sm:w-auto">Bandingkan</Button>
           </div>
-        </div>
+        </div></details>
         {crossResult ? (
           <div className="mt-3 rounded-lg border border-border bg-bg p-3 text-sm">
             <p className="text-text-main"><b>Perbandingan lintas provider:</b> {verdictBadge(crossResult.verdict)} kemiripan {crossResult.similarity ?? "—"}</p>
@@ -345,15 +349,15 @@ export default function ScanPageClient() {
         {onboardingNote ? <p className="mt-3 text-sm text-text-muted">{onboardingNote}</p> : null}
       </Card>
 
-      <Card>
-        <h2 className="text-base font-semibold text-text-main">Relay Probe — uji provider ini</h2>
-        <p className="mt-1 text-sm text-text-muted">84 pemeriksaan standar + 2 opsional: identitas model, token, prompt injection, rantai pasok, streaming. Langsung scan provider, akun, dan model yang dipilih di atas — URL dan key tersimpan dipakai di server, tidak perlu ketik ulang. Mode Komplek membakar kuota provider ini (±84 request). Satu sinyal lemah bukan bukti; mismatch kuat butuh beberapa sinyal konsisten.</p>
-        <div className="mt-3 flex flex-wrap items-end gap-3">
+      <Card padding="sm">
+        <h2 className="text-base font-semibold text-text-main">Relay Probe</h2>
+        <p className="mt-1 text-sm text-text-muted">Uji provider/akun/model terpilih di atas. URL + key tersimpan dipakai server, tidak perlu ketik ulang.</p><details className="mt-2"><summary className="flex min-h-11 cursor-pointer items-center text-sm text-text-muted">Detail pemeriksaan</summary><p className="text-sm text-text-muted">84 pemeriksaan + 2 opsional: identitas, token, prompt injection, rantai pasok, streaming. Satu sinyal lemah bukan bukti.</p></details>{probe.mode === "full" ? <p className="mt-2 text-sm text-amber-500">Mode Komplek membakar kuota ±84 request.</p> : null}
+        <div className="mt-3 grid grid-cols-1 gap-3 sm:flex sm:flex-wrap sm:items-end">
           <Select label="Mode" value={probe.mode} onChange={(e) => setProbe({ ...probe, mode: e.target.value })} options={[{ value: "light", label: "Ringan (screening)" }, { value: "full", label: "Komplek (84 + 2 opsional)" }]} />
-          <Button variant="primary" icon="radar" onClick={runProbeSaved} disabled={probeRunning || !connectionId || !target} loading={probeRunning} className="min-h-11">Scan provider ini</Button>
+          <Button variant="primary" icon="radar" onClick={runProbeSaved} disabled={probeRunning || !connectionId || !target} loading={probeRunning} className="min-h-11 w-full sm:w-auto">Scan provider ini</Button>
         </div>
-        {!connectionId ? <p className="mt-2 text-sm text-text-muted">Pilih provider dan akun di atas dulu.</p> : null}
-        <button type="button" onClick={() => setProbeManual((v) => !v)} className="mt-3 text-sm text-text-muted underline">
+        {!connectionId || !target ? <p className="mt-2 text-sm text-text-muted">Pilih provider, akun, dan model di atas dulu.</p> : null}
+        <button type="button" onClick={() => setProbeManual((v) => !v)} className="mt-2 flex min-h-11 items-center text-sm text-text-muted underline">
           {probeManual ? "Sembunyikan mode manual" : "Relay belum tersimpan? Mode manual (lanjutan)"}
         </button>
         {probeManual ? (

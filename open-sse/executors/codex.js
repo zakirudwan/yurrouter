@@ -9,7 +9,7 @@ import { normalizeResponsesInput } from "../translator/formats/responsesApi.js";
 import { fetchImageAsBase64 } from "../translator/concerns/image.js";
 import { getModelUpstreamId, getProviderModels } from "../config/providerModels.js";
 import { getThinkingLevels } from "../providers/thinkingLevels.js";
-import { DEFAULT_RETRY_CONFIG, HTTP_STATUS, resolveRetryEntry } from "../config/runtimeConfig.js";
+import { DEFAULT_RETRY_CONFIG, HTTP_STATUS, resolveRetryEntry, STREAM_FIRST_CHUNK_TIMEOUT_MS } from "../config/runtimeConfig.js";
 import { dbg } from "../utils/debugLog.js";
 import { resolveSessionId } from "../utils/sessionManager.js";
 import { stripCodexUnsupportedPatterns } from "../utils/codexToolSchema.js";
@@ -29,6 +29,34 @@ const CODEX_SSE_USER_OUTPUT_PATTERNS = [
   '"type":"response.function_call_arguments.delta"',
 ];
 const CODEX_SSE_PEEK_BYTES = 256 * 1024;
+// Safety ceiling for held frames (below): generous vs a real queue — 4 MiB of
+// heartbeats/metadata or 100k held frames — but finite, so a stream that only
+// ever repeats held frames cannot grow the retained prefix or hold the peek
+// (and the request) forever. The peek also gives up after the first-chunk
+// timeout, so even a slow drip of held frames is time-bounded. Hitting any
+// ceiling fails open: the stream is released unverified (the pre-existing
+// behaviour once the peek budget is spent), never dropped or errored.
+const CODEX_SSE_PEEK_HELD_BYTES = 4 * 1024 * 1024;
+const CODEX_SSE_PEEK_HELD_FRAMES = 100 * 1000;
+
+// Queued Codex requests emit SSE comment heartbeats (and the response.metadata
+// handshake) before either output or an in-stream overload. Those frames are
+// held in the peek window but must not consume its byte budget: otherwise a
+// long queue exhausts the cap, the peek releases an unverified 200, and the
+// overload behind it can no longer retry or fall over to the next account.
+// Held frames instead count against CODEX_SSE_PEEK_HELD_BYTES/FRAMES above.
+function classifyHeldSseFrame(frame) {
+  const lines = frame.split(/\r\n|\n|\r/).filter((line) => line.length > 0);
+  if (lines.length > 0 && lines.every((line) => line.startsWith(":"))) return "heartbeat";
+  const lower = frame.toLowerCase();
+  const isMetadata = lines.some((line) => /^event:\s*response\.metadata\s*$/i.test(line))
+    || /"type"\s*:\s*"response\.metadata"/.test(lower);
+  if (!isMetadata) return null;
+  const decisive = [...CODEX_SSE_RETRY_PATTERNS, ...CODEX_SSE_ACCOUNT_FALLBACK_PATTERNS, ...CODEX_SSE_USER_OUTPUT_PATTERNS];
+  return decisive.some((pattern) => lower.includes(pattern)) ? null : "metadata";
+}
+
+const SSE_FRAME_DELIMITER = /\r\n\r\n|\n\n|\r\r/;
 const CODEX_MODEL_CAPACITY_MESSAGE = "Selected model is at capacity. Please try a different model.";
 function isCodexResponsesLiteModel(model) {
   const baseId = String(model || "").replace(/\([^()]+\)\s*$/, "");
@@ -336,60 +364,113 @@ export class CodexExecutor extends BaseExecutor {
   // Peek first N bytes of SSE body to detect upstream transient errors.
   // Returns { matched: string|null, message: string|null, accountFallback: boolean, replacementBody: ReadableStream|null }.
   // Caller must use replacementBody when no error matched (original body has been read).
-  async _peekSseTransientError(response, buffersJson = false) {
+  async _peekSseTransientError(response, buffersJson = false, deadlineMs = STREAM_FIRST_CHUNK_TIMEOUT_MS) {
     if (!response || !response.ok || !response.body) return { matched: null, message: null, accountFallback: false, replacementBody: null };
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     const chunks = [];
     let text = "";
+    let pendingFrame = "";
+    let meaningfulBytes = 0;
+    let heldBytes = 0;
+    let heldFrames = 0;
     let matched = null;
     let accountFallback = false;
+    // Overall peek deadline (first-chunk budget): bounds the hang even when
+    // held frames drip in slowly enough to stay under the byte/frame caps.
+    // Clamp: 0/NaN/negative must not disable it. On expiry the still-pending
+    // read is handed to the replacement body so its chunk is not dropped
+    // (same pattern as services/emptyFailover.js peekStreamForContent).
+    const validDeadlineMs = Number.isFinite(deadlineMs) && deadlineMs > 0 ? deadlineMs : STREAM_FIRST_CHUNK_TIMEOUT_MS;
+    const deadlineHit = Symbol("codex-peek-deadline");
+    let deadlineTimer = null;
+    const deadline = new Promise((resolve) => { deadlineTimer = setTimeout(() => resolve(deadlineHit), validDeadlineMs); });
+    let pendingRead = null;
     try {
-      while (text.length < CODEX_SSE_PEEK_BYTES) {
-        const { done, value } = await (buffersJson ? readResponsesJsonChunk(reader) : reader.read());
+      while (meaningfulBytes < CODEX_SSE_PEEK_BYTES) {
+        if (!pendingRead) pendingRead = buffersJson ? readResponsesJsonChunk(reader) : reader.read();
+        const res = await Promise.race([pendingRead, deadline]);
+        if (res === deadlineHit) {
+          // Fail open. Guard against an unhandled rejection if the caller
+          // abandons the replacement body; pull() still observes the result.
+          pendingRead.catch(() => {});
+          dbg("CODEX", `peek deadline ${validDeadlineMs}ms hit with only held frames — releasing stream unverified`);
+          break;
+        }
+        pendingRead = null;
+        const { done, value } = res;
         if (done) break;
-        chunks.push(value);
-        text += decoder.decode(value, { stream: true });
-        const lowerText = text.toLowerCase();
+        const decoded = decoder.decode(value, { stream: true });
+        // Pure heartbeat chunks are dropped instead of replayed: SSE comments
+        // carry no semantics, and retaining a long queue would grow memory.
+        const pureHeartbeat = pendingFrame === ""
+          && /^(?::[^\r\n]*(?:\r\n|\n|\r)|(?:\r\n|\n|\r))+$/.test(decoded)
+          && /(?:\r\n\r\n|\n\n|\r\r)$/.test(decoded);
+        if (!pureHeartbeat) chunks.push(value);
+        meaningfulBytes += decoded.length;
+        pendingFrame += decoded;
+        let delimiter;
+        while ((delimiter = SSE_FRAME_DELIMITER.exec(pendingFrame)) !== null) {
+          const frameEnd = delimiter.index + delimiter[0].length;
+          const frame = pendingFrame.slice(0, delimiter.index);
+          pendingFrame = pendingFrame.slice(frameEnd);
+          if (classifyHeldSseFrame(frame)) {
+            meaningfulBytes -= frameEnd;
+            heldBytes += frameEnd;
+            heldFrames++;
+          } else {
+            text += frame + delimiter[0];
+          }
+        }
+        const lowerText = (text + pendingFrame).toLowerCase();
         const accountHit = CODEX_SSE_ACCOUNT_FALLBACK_PATTERNS.find(p => lowerText.includes(p));
         if (accountHit) { matched = accountHit; accountFallback = true; break; }
         const retryHit = CODEX_SSE_RETRY_PATTERNS.find(p => lowerText.includes(p));
         if (retryHit) { matched = retryHit; break; }
         if (CODEX_SSE_USER_OUTPUT_PATTERNS.some(p => lowerText.includes(p))) break;
+        // Safety ceiling checked only after the decisive-pattern scans above,
+        // so an error/output sharing this chunk is still caught. Retained
+        // prefix stays bounded by held cap + meaningful cap + one chunk.
+        if (heldBytes >= CODEX_SSE_PEEK_HELD_BYTES || heldFrames >= CODEX_SSE_PEEK_HELD_FRAMES) {
+          dbg("CODEX", `peek held-frame ceiling hit (${heldBytes} bytes/${heldFrames} frames) — releasing stream unverified`);
+          break;
+        }
       }
     } catch (e) {
+      pendingRead = null;
       if (e instanceof ResponsesJsonIdleTimeoutError) {
         try { reader.releaseLock(); } catch { /* noop */ }
         return { timeoutError: e };
       }
       dbg("CODEX", `peek read error: ${e.message}`);
+    } finally {
+      clearTimeout(deadlineTimer);
     }
 
     if (matched) {
       try { await reader.cancel(); } catch { /* noop */ }
       try { reader.releaseLock(); } catch { /* noop */ }
-      return { matched, message: extractSseErrorMessage(text, matched), accountFallback, replacementBody: null };
+      return { matched, message: extractSseErrorMessage(text + pendingFrame, matched), accountFallback, replacementBody: null };
     }
 
-    reader.releaseLock();
-
-    // Re-assemble stream: prefix chunks + remaining upstream body
-    const upstream = response.body;
-    let upstreamReader = null;
+    // Re-assemble stream: prefix chunks + remaining upstream body. The peek
+    // reader is kept (not released/re-acquired) so a read still pending at
+    // the deadline resumes here instead of dropping its chunk.
+    let pending = pendingRead;
     const replacementBody = new ReadableStream({
       start(controller) {
         for (const c of chunks) controller.enqueue(c);
-        upstreamReader = upstream.getReader();
       },
       async pull(controller) {
         try {
-          const { done, value } = await upstreamReader.read();
+          const { done, value } = pending ? await pending : await reader.read();
+          pending = null;
           if (done) { controller.close(); return; }
           controller.enqueue(value);
-        } catch (e) { controller.error(e); }
+        } catch (e) { pending = null; controller.error(e); }
       },
       cancel(reason) {
-        try { upstreamReader?.cancel(reason); } catch { /* noop */ }
+        try { reader.cancel(reason); } catch { /* noop */ }
       },
     });
     return { matched: null, message: null, accountFallback: false, replacementBody };
