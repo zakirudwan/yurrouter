@@ -401,9 +401,14 @@ let tunnelStateFail = false;
 let tunnelStateRaw = null;
 let tunnelStateRedirect = false;
 const mock = http.createServer((req, res) => {
-  let body = "";
-  req.on("data", (c) => body += c);
+  // Buffer.concat dulu baru decode: chunk TCP bisa
+  // memecah sekuens UTF-8 multibyte; `body += c` per
+  // chunk mengkorupnya jadi U+FFFD (flaky CI #54
+  // models-list 1,1 MB berisi —/🆓).
+  const parts = [];
+  req.on("data", (c) => parts.push(c));
   req.on("end", () => {
+    const body = Buffer.concat(parts).toString("utf8");
     if (req.url === "/api/yur/internal/settings-invalidate") {
       settingsInvalidations.push({
         token: req.headers["x-yur-internal-token"] || null,
@@ -544,8 +549,17 @@ async function startSidecar(env) {
 
 let pass = 0, fail = 0;
 function check(name, got, want) {
-  const ok = JSON.stringify(got) === JSON.stringify(want);
-  if (ok) pass++; else { fail++; console.log(`FAIL ${name}\n got  ${JSON.stringify(got)}\n want ${JSON.stringify(want)}`); }
+  const g = String(JSON.stringify(got));
+  const w = String(JSON.stringify(want));
+  if (g === w) { pass++; return; }
+  fail++;
+  // Diff pertama di baris FAIL: annotation CI hanya
+  // mengangkat baris itu, log penuh admin-only —
+  // payload raksasa (models-list) tetap terdiagnosis.
+  let i = 0;
+  while (i < g.length && i < w.length && g[i] === w[i]) i++;
+  const snip = (s) => JSON.stringify(s.slice(Math.max(0, i - 40), i + 40));
+  console.log(`FAIL ${name} diff@${i} got=${snip(g)} want=${snip(w)}\n got  ${g}\n want ${w}`);
 }
 
 const SETTINGS_VARIANTS = [
@@ -610,10 +624,17 @@ function refPatchSettings(raw) {
 function rawReq(port, p, headers = {}, method = "GET") {
   return new Promise((resolve, reject) => {
     const r = http.request({ host: "127.0.0.1", port, path: p, method, headers }, (res) => {
-      let body = "";
-      res.on("data", (c) => body += c);
-      res.on("end", () => resolve({ status: res.statusCode, headers: res.headers,
-        json: body ? JSON.parse(body) : null }));
+      // Buffer.concat dulu baru decode (lihat mock):
+      // batas chunk di tengah —/🆓 mengkorup body
+      // per-chunk jadi U+FFFD, JSON tetap parse tapi
+      // beda referensi — flaky tergantung chunking.
+      const parts = [];
+      res.on("data", (c) => parts.push(c));
+      res.on("end", () => {
+        const body = Buffer.concat(parts).toString("utf8");
+        resolve({ status: res.statusCode, headers: res.headers,
+          json: body ? JSON.parse(body) : null });
+      });
     });
     r.on("error", reject);
     r.end();
@@ -1087,10 +1108,13 @@ function rawReqBody(port, p, headers = {}, method = "POST", body = "") {
     const r = http.request({ host: "127.0.0.1", port, path: p, method,
       headers: { "content-type": "application/json",
         "content-length": Buffer.byteLength(payload), ...headers } }, (res) => {
-      let data = "";
-      res.on("data", (c) => data += c);
-      res.on("end", () => resolve({ status: res.statusCode, headers: res.headers,
-        json: data ? JSON.parse(data) : null }));
+      const parts = [];
+      res.on("data", (c) => parts.push(c));
+      res.on("end", () => {
+        const data = Buffer.concat(parts).toString("utf8");
+        resolve({ status: res.statusCode, headers: res.headers,
+          json: data ? JSON.parse(data) : null });
+      });
     });
     r.on("error", reject);
     r.end(payload);
