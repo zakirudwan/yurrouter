@@ -4,7 +4,18 @@
 import { FORMATS } from "../translator/formats.js";
 
 const DEFAULT_TIMEOUT_MS = 15000;
+const MIN_TIMEOUT_MS = 1000;
+const MAX_TIMEOUT_MS = 120000;
 const DEFAULT_MIN_CHARS = 25000;
+
+// Cermin clamp server settingsRepo.clampPxpipeTimeoutMs: pertahanan
+// terakhir bila pemanggil langsung memberi timeout di luar rentang.
+function clampTimeoutMs(value) {
+  if (typeof value !== "number" || !Number.isFinite(value)) return DEFAULT_TIMEOUT_MS;
+  const rounded = Math.round(value);
+  if (rounded <= 0) return DEFAULT_TIMEOUT_MS;
+  return Math.min(MAX_TIMEOUT_MS, Math.max(MIN_TIMEOUT_MS, rounded));
+}
 // pxpipe's own profitability gate assumes ~4 chars/token; reuse it for the
 // estimated before/after numbers surfaced in stats (marked "estimated" in UI).
 const EST_CHARS_PER_TOKEN = 4;
@@ -44,7 +55,7 @@ export async function compressWithPxpipe(body, { enabled, disabledReason, format
 
   try {
     const encoded = new TextEncoder().encode(JSON.stringify(body));
-    const budget = Number(timeoutMs) > 0 ? Number(timeoutMs) : DEFAULT_TIMEOUT_MS;
+    const budget = clampTimeoutMs(timeoutMs);
     // transformAnthropicMessages is local CPU work and can't be aborted; race a
     // timer and discard the result if it loses (input body is never mutated).
     const result = await Promise.race([

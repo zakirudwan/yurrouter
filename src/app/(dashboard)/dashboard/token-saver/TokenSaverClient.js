@@ -90,11 +90,32 @@ export default function TokenSaverClient() {
     patchSetting({ cavemanEnabled: value });
   };
 
-  const handleHeadroomEnabled = (value) => {
+  // Saklar nyata: server start/stop proxy + simpan setting dengan
+  // rollback. Gagal = saklar kembali ke posisi semula + error
+  // ditampilkan, bukan diam-diam enabled tapi proxy mati.
+  const handleHeadroomEnabled = async (value) => {
     const nextUrl = headroomUrl.trim() || "http://localhost:8787";
     setHeadroomUrl(nextUrl);
     setHeadroomEnabled(value);
-    patchSetting({ headroomEnabled: value, headroomUrl: nextUrl });
+    setHeadroomActionError("");
+    setHeadroomActionLoading(true);
+    try {
+      const res = await fetch("/api/headroom/toggle", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled: value, url: nextUrl }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Toggle Headroom gagal");
+      setHeadroomEnabled(data.enabled === true);
+      await refreshHeadroomStatus();
+    } catch (e) {
+      setHeadroomEnabled(!value);
+      setHeadroomActionError(e.message);
+      await refreshHeadroomStatus();
+    } finally {
+      setHeadroomActionLoading(false);
+    }
   };
 
   const handleHeadroomUrlBlur = async () => {
@@ -178,9 +199,15 @@ export default function TokenSaverClient() {
   }, [refreshHeadroomStatus]);
 
   const handleHeadroomStop = useCallback(async () => {
+    setHeadroomActionError("");
     setHeadroomActionLoading(true);
     try {
-      await fetch("/api/headroom/stop", { method: "POST" });
+      const res = await fetch("/api/headroom/stop", { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Failed to stop proxy");
+      await refreshHeadroomStatus();
+    } catch (e) {
+      setHeadroomActionError(e.message);
       await refreshHeadroomStatus();
     } finally {
       setHeadroomActionLoading(false);
@@ -383,15 +410,22 @@ export default function TokenSaverClient() {
   }, [refreshHeadroomStatus]);
 
   const headroomRunning = !!headroomStatus.running;
+  const headroomCircuitBreaker = headroomStatus.circuitBreaker || null;
+  // Jujur: enabled di setting != proxy jalan; breaker terbuka juga
+  // ditampilkan apa adanya, bukan "Running"/"Stopped" generik.
   const headroomStatusLabel = headroomStatus.loading
     ? "Checking…"
-    : headroomRunning
-      ? "Running"
-      : headroomStatus.localUrl !== false && !headroomStatus.installed
-        ? "Not installed"
-        : headroomStatus.localUrl !== false
-          ? "Stopped"
-          : "External";
+    : headroomCircuitBreaker?.state === "OPEN"
+      ? "Circuit breaker terbuka"
+      : headroomRunning
+        ? "Running"
+        : headroomEnabled
+          ? "Aktif, proxy berhenti"
+          : headroomStatus.localUrl !== false && !headroomStatus.installed
+            ? "Not installed"
+            : headroomStatus.localUrl !== false
+              ? "Stopped"
+              : "External";
   const headroomLocalUrl = headroomStatus.localUrl !== false;
   const headroomCanStart = !!headroomStatus.canStart;
   const headroomManaged =
@@ -464,11 +498,25 @@ export default function TokenSaverClient() {
               </button>
             </div>
             <p className="text-sm text-text-muted mt-1">
-              Compress prompts via /v1/compress before routing to the model
+              Compress prompts via /v1/compress before routing to the model.
+              Menyalakan saklar memulai proxy lokal; mematikan menghentikannya.
             </p>
+            {headroomCircuitBreaker?.state === "OPEN" && (
+              <p className="text-xs text-warning mt-1">
+                Circuit breaker Headroom terbuka sesudah {headroomCircuitBreaker.failureCount} kegagalan
+                beruntun — kompresi dilewati sementara
+                {headroomCircuitBreaker.retryAfterMs
+                  ? `, coba lagi dalam ${Math.ceil(headroomCircuitBreaker.retryAfterMs / 1000)} detik`
+                  : ""}.
+              </p>
+            )}
+            {headroomActionError && (
+              <p className="text-xs text-error mt-1">{headroomActionError}</p>
+            )}
           </div>
           <Toggle
             checked={headroomEnabled}
+            disabled={headroomActionLoading}
             onChange={() => handleHeadroomEnabled(!headroomEnabled)}
           />
         </div>

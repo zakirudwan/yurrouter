@@ -2,6 +2,13 @@ import { FORMATS } from "../translator/formats.js";
 import { ROLE, OPENAI_BLOCK, CLAUDE_BLOCK, COMMANDCODE_BLOCK, RESPONSES_ITEM } from "../translator/schema/index.js";
 import { HEADROOM_TOOL_OUTPUT_MAX_DEPTH } from "./constants.js";
 import {
+  headroomBreakerAllow,
+  headroomBreakerRecordFailure,
+  headroomBreakerRecordSuccess,
+  headroomBreakerReleaseProbe,
+  headroomBreakerStatus,
+} from "./headroomBreaker.js";
+import {
   openaiResponsesToOpenAIRequest,
   openaiToOpenAIResponsesRequest,
 } from "../translator/request/openai-responses.js";
@@ -401,7 +408,7 @@ async function callCompress(url, messages, model, timeoutMs, compressUserMessage
 // Compress request body via Headroom proxy. Fail-open: returns null on any error.
 // /v1/compress only understands OpenAI shape, so Claude bodies are translated
 // to OpenAI, compressed, then translated back using YurRouter's own translators.
-export async function compressWithHeadroom(body, { enabled, url, model, format, compressUserMessages, timeoutMs = DEFAULT_TIMEOUT_MS, diagnostics = null } = {}) {
+async function compressWithHeadroomInner(body, { enabled, url, model, format, compressUserMessages, timeoutMs = DEFAULT_TIMEOUT_MS, diagnostics = null } = {}) {
   timeoutMs = normalizeTimeout(timeoutMs);
   if (!enabled) {
     setDiagnostic(diagnostics, "disabled");
@@ -521,6 +528,35 @@ export async function compressWithHeadroom(body, { enabled, url, model, format, 
     setDiagnostic(diagnostics, `unexpected error: ${error?.message || String(error)}`);
     return null;
   }
+}
+
+// Pembungkus circuit breaker Headroom (state terpisah dari breaker
+// provider): proxy mati tidak lagi di-fetch di tiap request.
+// Kegagalan yang dihitung hanya yang menyentuh proxy (transport,
+// HTTP error, respons rusak); bentuk request tidak eligible bukan
+// bukti kesehatan proxy.
+export async function compressWithHeadroom(body, opts = {}) {
+  const diagnostics = opts.diagnostics ?? {};
+  if (!opts.enabled || !opts.url || !body) {
+    return compressWithHeadroomInner(body, { ...opts, diagnostics });
+  }
+  if (!headroomBreakerAllow()) {
+    const { retryAfterMs } = headroomBreakerStatus();
+    setDiagnostic(
+      diagnostics,
+      `circuit breaker Headroom terbuka, kompresi dilewati (coba lagi dalam ${retryAfterMs}ms)`,
+    );
+    return null;
+  }
+  const result = await compressWithHeadroomInner(body, { ...opts, diagnostics });
+  if (result) {
+    headroomBreakerRecordSuccess();
+  } else if (/^(request failed|proxy returned|proxy response|unexpected error)/.test(diagnostics.reason || "")) {
+    headroomBreakerRecordFailure();
+  } else {
+    headroomBreakerReleaseProbe();
+  }
+  return result;
 }
 
 export function formatHeadroomLog(stats) {

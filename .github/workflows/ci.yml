@@ -79,6 +79,8 @@ jobs:
           unit/fase4-pipeline-wiring.test.js unit/pipeline-settings.test.js \
           unit/buildOutputFilter.test.js unit/custom-prompt.test.js \
           unit/headroom-chat-core.test.js unit/persona-scoped.test.js \
+          unit/batch-login-pxpipe-headroom.test.js \
+          unit/headroom-start-restart-health.test.js \
           unit/dashboard-guard.test.js unit/yur-context-compression.test.js \
           unit/pxpipe.test.js unit/pxpipe-boot.test.js \
           unit/security-scan-reject-fix.test.js unit/yur-masking-scoring.test.js \

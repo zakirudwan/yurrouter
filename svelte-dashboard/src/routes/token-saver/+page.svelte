@@ -87,16 +87,23 @@
 
   const headroomRunning = $derived(!!headroomStatus.running);
   const headroomLocalUrl = $derived(headroomStatus.localUrl !== false);
+  const headroomCircuitBreaker = $derived(headroomStatus.circuitBreaker || null);
+  // Jujur: enabled di setting != proxy jalan; breaker terbuka
+  // ditampilkan apa adanya.
   const headroomStatusLabel = $derived(
     headroomStatus.loading
       ? "Memeriksa…"
-      : headroomRunning
-        ? "Berjalan"
-        : headroomLocalUrl && !headroomStatus.installed
-          ? "Belum terpasang"
-          : headroomLocalUrl
-            ? "Berhenti"
-            : "Eksternal"
+      : headroomCircuitBreaker?.state === "OPEN"
+        ? "Circuit breaker terbuka"
+        : headroomRunning
+          ? "Berjalan"
+          : headroomEnabled
+            ? "Aktif, proxy berhenti"
+            : headroomLocalUrl && !headroomStatus.installed
+              ? "Belum terpasang"
+              : headroomLocalUrl
+                ? "Berhenti"
+                : "Eksternal"
   );
   const headroomManaged = $derived(headroomLocalUrl && !!headroomStatus.managedPid);
 
@@ -119,12 +126,26 @@
     rtkEnabled = next;
     patchSetting({ rtkEnabled: next }, () => (rtkEnabled = !next));
   }
-  function toggleHeadroom() {
+  // Saklar nyata: server start/stop proxy + simpan setting dengan
+  // rollback. Gagal = saklar kembali + error tampil.
+  async function toggleHeadroom() {
     const next = !headroomEnabled;
     const url = headroomUrl.trim() || "http://localhost:8787";
     headroomUrl = url;
     headroomEnabled = next;
-    patchSetting({ headroomEnabled: next, headroomUrl: url }, () => (headroomEnabled = !next));
+    headroomBusy = true;
+    error = "";
+    try {
+      const data = await req("/api/headroom/toggle", json("POST", { enabled: next, url }));
+      headroomEnabled = data.enabled === true;
+      await refreshHeadroomStatus();
+    } catch (e) {
+      headroomEnabled = !next;
+      error = e.message || "Toggle Headroom gagal.";
+      await refreshHeadroomStatus();
+    } finally {
+      headroomBusy = false;
+    }
   }
   function toggleCompressUser() {
     const next = !headroomCompressUserMessages;
@@ -474,9 +495,18 @@
             {headroomRunning ? "Kelola" : "Siapkan"}
           </button>
         </div>
-        <div class="yr-toggle-desc">Kompresi prompt lewat /v1/compress sebelum di-routing ke model.</div>
+        <div class="yr-toggle-desc">
+          Kompresi prompt lewat /v1/compress sebelum di-routing ke model.
+          Menyalakan saklar memulai proxy lokal; mematikan menghentikannya.
+          {#if headroomCircuitBreaker?.state === "OPEN"}
+            Circuit breaker Headroom terbuka sesudah {headroomCircuitBreaker.failureCount} kegagalan
+            beruntun — kompresi dilewati sementara{headroomCircuitBreaker.retryAfterMs
+              ? `, coba lagi dalam ${Math.ceil(headroomCircuitBreaker.retryAfterMs / 1000)} detik`
+              : ""}.
+          {/if}
+        </div>
       </div>
-      <button type="button" class="yr-switch" role="switch" aria-checked={headroomEnabled} aria-label="Kompresi konteks (Headroom)" onclick={toggleHeadroom}></button>
+      <button type="button" class="yr-switch" role="switch" aria-checked={headroomEnabled} aria-label="Kompresi konteks (Headroom)" disabled={headroomBusy} onclick={toggleHeadroom}></button>
     </div>
     <div class="yr-toggle-row">
       <div class="yr-toggle-text">

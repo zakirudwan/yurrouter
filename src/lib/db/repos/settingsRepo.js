@@ -6,6 +6,25 @@ import { recordAuditEvent } from "../../yur/securityLog.js";
 const DEFAULT_MITM_ROUTER_BASE = "http://localhost:20129";
 const DEFAULT_HEADROOM_URL = process.env.HEADROOM_URL || "http://localhost:8787";
 
+// pxpipeTimeoutMs: satu-satunya normalisasi server (jalur simpan
+// updateSettings + jalur baca mergeWithDefaults, jadi GET settings,
+// status PXPIPE, chat handler, dan hasil import/backup lama semua
+// melihat nilai yang sama). Di luar 1000–120000 ms di-clamp; nilai
+// bukan angka berhingga / <= 0 jatuh ke default 15000 (pola
+// headroomTimeoutMs di UI: invalid = default, bukan diam-diam lolos).
+export const PXPIPE_TIMEOUT_MIN_MS = 1000;
+export const PXPIPE_TIMEOUT_MAX_MS = 120000;
+export const PXPIPE_TIMEOUT_DEFAULT_MS = 15000;
+
+export function clampPxpipeTimeoutMs(value) {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    return PXPIPE_TIMEOUT_DEFAULT_MS;
+  }
+  const rounded = Math.round(value);
+  if (rounded <= 0) return PXPIPE_TIMEOUT_DEFAULT_MS;
+  return Math.min(PXPIPE_TIMEOUT_MAX_MS, Math.max(PXPIPE_TIMEOUT_MIN_MS, rounded));
+}
+
 const DEFAULT_SETTINGS = {
   cloudEnabled: false,
   tunnelEnabled: false,
@@ -128,6 +147,7 @@ export function mergeWithDefaults(raw) {
       }
     }
   }
+  merged.pxpipeTimeoutMs = clampPxpipeTimeoutMs(merged.pxpipeTimeoutMs);
   if (merged.capacityAdapter && typeof merged.capacityAdapter === "object") {
     for (const capKey of Object.keys(merged.capacityAdapter)) {
       const entry = merged.capacityAdapter[capKey];
@@ -152,12 +172,19 @@ export async function getSettings() {
 
 // Atomic read-merge-write inside transaction (prevents losing concurrent updates)
 export async function updateSettings(updates) {
+  // Normalisasi sebelum tulis: PATCH /api/settings dan pemanggil
+  // internal mana pun tidak bisa menyimpan pxpipeTimeoutMs di luar
+  // 1000–120000 (invalid = default 15000, eksplisit).
+  const normalizedUpdates = { ...(updates || {}) };
+  if (Object.prototype.hasOwnProperty.call(normalizedUpdates, "pxpipeTimeoutMs")) {
+    normalizedUpdates.pxpipeTimeoutMs = clampPxpipeTimeoutMs(normalizedUpdates.pxpipeTimeoutMs);
+  }
   const db = await getAdapter();
   let next;
   db.transaction(function () {
     const row = db.get(`SELECT data FROM settings WHERE id = 1`);
     const current = row ? parseJson(row.data, {}) : {};
-    next = { ...current, ...updates };
+    next = { ...current, ...normalizedUpdates };
     db.run(
       `INSERT INTO settings(id, data) VALUES(1, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data`,
       [stringifyJson(next)],
@@ -166,7 +193,7 @@ export async function updateSettings(updates) {
   const merged = mergeWithDefaults(next);
   setSettingsFlags(merged.featureFlags);
   // Audit field names only — values may carry secrets (OIDC/SAML/tunnel).
-  const auditFields = Object.keys(updates || {}).filter((k) => k !== "providerModelSync");
+  const auditFields = Object.keys(normalizedUpdates).filter((k) => k !== "providerModelSync");
   if (auditFields.length) recordAuditEvent({ type: "settings.updated", actor: "dashboard", detail: { fields: auditFields } });
   return merged;
 }

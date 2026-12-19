@@ -1,8 +1,10 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { compressWithHeadroom, formatHeadroomLog, formatHeadroomSizeLog, isHeadroomPhantomSavings } from "../../open-sse/rtk/headroom.js";
+import { resetHeadroomBreaker } from "../../open-sse/rtk/headroomBreaker.js";
 
 afterEach(() => {
   vi.restoreAllMocks();
+  resetHeadroomBreaker();
 });
 
 describe("compressWithHeadroom", () => {

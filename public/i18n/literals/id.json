@@ -357,8 +357,6 @@
   "DeepSeek TUI uses ~/.deepseek/config.toml for configuration. YurRouter will update the provider to 'openai' mode with your base_url, api_key, and model.": "DeepSeek TUI menggunakan ~/.deepseek/config.toml untuk konfigurasi. YurRouter akan memperbarui penyedia ke mode 'openai' dengan base_url, api_key, dan model Anda.",
   "DeepSeek Terminal Coding Agent (Rust TUI)": "Agen Pemrograman Terminal DeepSeek (Rust TUI)",
   "Default Model": "Model Bawaan",
-  "Default password is": "Kata sandi bawaan adalah",
-  "Default password is 123456": "Kata sandi bawaan adalah 123456",
   "Delete": "Hapus",
   "Delete API Key": "Hapus Kunci API",
   "Delete connection": "Hapus koneksi",

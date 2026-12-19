@@ -206,6 +206,7 @@ const LOCAL_ONLY_PATHS = [
   "/api/headroom/proxy",
   "/api/headroom/extras",
   "/api/headroom/restart",
+  "/api/headroom/toggle",
   "/api/pxpipe/install",
   "/api/pxpipe/start",
   "/api/pxpipe/restart",

@@ -75,6 +75,7 @@ export default function PxpipeClient() {
   const [pxpipeEnabled, setPxpipeEnabled] = useState(true);
   const [pxpipeAutoInstall, setPxpipeAutoInstall] = useState(true);
   const [pxpipeMinChars, setPxpipeMinChars] = useState(25000);
+  const [pxpipeTimeoutMs, setPxpipeTimeoutMs] = useState(15000);
   const [actionLoading, setActionLoading] = useState(false);
   const [actionError, setActionError] = useState("");
 
@@ -91,6 +92,7 @@ export default function PxpipeClient() {
       setPxpipeEnabled(!!statusData.enabled);
       setPxpipeAutoInstall(statusData.autoInstall !== false);
       if (typeof statusData.minChars === "number") setPxpipeMinChars(statusData.minChars);
+      if (typeof statusData.timeoutMs === "number") setPxpipeTimeoutMs(statusData.timeoutMs);
       setStats(await statsRes.json());
       setLogs(await logsRes.json());
       const healthRes = await fetch("/api/pxpipe/health", { method: "POST" });
@@ -147,6 +149,15 @@ export default function PxpipeClient() {
     const next = Math.max(0, Number(pxpipeMinChars) || 25000);
     setPxpipeMinChars(next);
     patchSetting({ pxpipeMinChars: next });
+  };
+
+  const handlePxpipeTimeoutBlur = () => {
+    const raw = Math.round(Number(pxpipeTimeoutMs));
+    const next = Number.isFinite(raw) && raw > 0
+      ? Math.min(120000, Math.max(1000, raw))
+      : 15000;
+    setPxpipeTimeoutMs(next);
+    patchSetting({ pxpipeTimeoutMs: next });
   };
 
   const w = stats?.windows?.[windowId];
@@ -310,6 +321,20 @@ export default function PxpipeClient() {
           />
           <p className="text-xs text-text-muted">
             Requests smaller than this bypass PXPIPE and are sent as-is.
+          </p>
+        </div>
+        <div className="flex flex-col gap-1 mt-4">
+          <p className="text-sm font-medium">Timeout kompresi (ms)</p>
+          <Input
+            value={String(pxpipeTimeoutMs)}
+            onChange={(e) => setPxpipeTimeoutMs(e.target.value)}
+            onBlur={handlePxpipeTimeoutBlur}
+            placeholder="15000"
+            className="font-mono text-sm"
+          />
+          <p className="text-xs text-text-muted">
+            Batas waktu kompresi PXPIPE per request, 1000–120000 ms (bawaan 15000).
+            Lewat batas = request dikirim apa adanya (fail-open).
           </p>
         </div>
         {actionError && (

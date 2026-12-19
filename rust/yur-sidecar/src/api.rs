@@ -243,6 +243,19 @@ const DEFAULT_SETTINGS_JSON: &str = r#"{
         "persona": {"presets": [], "bindings": {"combo": {}, "provider": {}, "model": {}}, "globalExcludes": []}
     }"#;
 
+/// Cermin clampPxpipeTimeoutMs JS: 1000–120000 ms, bukan angka
+/// berhingga / <= 0 = default 15000.
+pub fn clamp_pxpipe_timeout_ms(v: &Value) -> Value {
+    let Some(n) = v.as_f64().filter(|n| n.is_finite()) else {
+        return json!(15000);
+    };
+    let rounded = n.round() as i64;
+    if rounded <= 0 {
+        return json!(15000);
+    }
+    json!(rounded.clamp(1000, 120000))
+}
+
 /// mergeWithDefaults: {...defaults, ...raw} + rename model lama di
 /// capacityAdapter.*.models. Raw wajib objek (pemanggil fallback
 /// Node bila bukan). Kasus outboundProxyEnabled===undefined JS
@@ -254,6 +267,11 @@ pub fn merge_settings(raw: &Value, headroom_url: &str) -> Value {
     };
     for (k, v) in r {
         m.insert(k.clone(), v.clone());
+    }
+    // Jalur baca: nilai lama di DB di luar rentang ter-clamp,
+    // persis mergeWithDefaults JS.
+    if let Some(v) = m.get("pxpipeTimeoutMs").cloned() {
+        m.insert("pxpipeTimeoutMs".into(), clamp_pxpipe_timeout_ms(&v));
     }
     // JS: capacityAdapter typeof object (array ikut) -> tiap entry.
     let entries: Vec<&mut Value> = match m.get_mut("capacityAdapter") {

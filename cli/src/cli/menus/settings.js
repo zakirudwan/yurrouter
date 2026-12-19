@@ -171,9 +171,13 @@ async function toggleRtk(currentlyOn) {
 
 async function toggleHeadroom(currentlyOn) {
   const next = !currentlyOn;
-  const result = await api.updateSettings({ headroomEnabled: next });
+  const result = await api.toggleHeadroom(next);
   if (result.success) {
-    showStatus(`Headroom ${next ? "enabled" : "disabled"}`, "success");
+    const running = result.data?.running;
+    showStatus(
+      `Headroom ${next ? "enabled" : "disabled"} (proxy ${running ? "running" : "stopped"})`,
+      "success",
+    );
   } else {
     showStatus(`Failed: ${result.error}`, "error");
   }

@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { compressWithHeadroom } from "../../open-sse/rtk/headroom.js";
+import { resetHeadroomBreaker } from "../../open-sse/rtk/headroomBreaker.js";
 
 const options = {
   enabled: true, url: "http://headroom:8787", model: "claude-sonnet-4-5", format: "claude",
 };
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); resetHeadroomBreaker(); });
 
 function makeBody() {
   return {

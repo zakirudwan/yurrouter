@@ -1,7 +1,12 @@
 import { NextResponse } from "next/server";
 import { getSettings } from "@/lib/localDb";
 import { startHeadroomProxy } from "@/lib/headroom/process";
-import { DEFAULT_HEADROOM_URL, isLoopbackHeadroomUrl } from "@/lib/headroom/detect";
+import { DEFAULT_HEADROOM_URL, isLoopbackHeadroomUrl, probeProxyRunning } from "@/lib/headroom/detect";
+import {
+  headroomBreakerRecordFailure,
+  headroomBreakerRecordSuccess,
+  headroomBreakerStatus,
+} from "open-sse/rtk/headroomBreaker.js";
 
 export const dynamic = "force-dynamic";
 
@@ -27,9 +32,21 @@ export async function POST() {
       codeAware: settings.headroomCodeAware === true,
       kompress: settings.headroomKompress !== false,
     });
-    return NextResponse.json({ success: true, ...result });
+    // Proses hidup / alreadyRunning bukan bukti URL tujuan
+    // menjawab: breaker success hanya bila /health menjawab,
+    // kalau tidak catch di bawah mencatat failure.
+    if (!(await probeProxyRunning(url))) {
+      const err = new Error(
+        `Proxy Headroom tidak menjawab /health di ${url} sesudah ${"start"} — cek proxy.log / port tujuan, lalu coba lagi.`,
+      );
+      err.code = "PROXY_HEALTH_UNREACHABLE";
+      throw err;
+    }
+    headroomBreakerRecordSuccess();
+    return NextResponse.json({ success: true, running: true, ...result, circuitBreaker: headroomBreakerStatus() });
   } catch (error) {
+    headroomBreakerRecordFailure();
     const status = error.code === "NOT_INSTALLED" ? 400 : 500;
-    return NextResponse.json({ error: error.message, code: error.code || null }, { status });
+    return NextResponse.json({ error: error.message, code: error.code || null, circuitBreaker: headroomBreakerStatus() }, { status });
   }
 }

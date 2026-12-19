@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { compressWithHeadroom } from "../../open-sse/rtk/headroom.js";
+import { resetHeadroomBreaker } from "../../open-sse/rtk/headroomBreaker.js";
 import { openaiToCommandCodeRequest } from "../../open-sse/translator/request/openai-to-commandcode.js";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); resetHeadroomBreaker(); });
 
 const options = {
   enabled: true, url: "http://headroom:8787", model: "test-model", format: "commandcode",

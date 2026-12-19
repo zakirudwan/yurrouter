@@ -4,10 +4,12 @@
 // Responses format contract. body.input must stay Responses-shaped.
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { compressWithHeadroom } from "../../open-sse/rtk/headroom.js";
+import { resetHeadroomBreaker } from "../../open-sse/rtk/headroomBreaker.js";
 
 describe("compressWithHeadroom openai-responses format (#1998)", () => {
   afterEach(() => {
     vi.restoreAllMocks();
+    resetHeadroomBreaker();
   });
 
   it("keeps body.input in Responses format after compressing an openai-responses request", async () => {

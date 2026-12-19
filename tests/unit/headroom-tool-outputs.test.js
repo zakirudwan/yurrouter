@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { compressWithHeadroom } from "../../open-sse/rtk/headroom.js";
+import { resetHeadroomBreaker } from "../../open-sse/rtk/headroomBreaker.js";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); resetHeadroomBreaker(); });
 
 const longText = "search result: file.js matches the requested symbol\n".repeat(100);
 const options = { enabled: true, url: "http://headroom:8787", model: "test-model" };

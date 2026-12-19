@@ -88,6 +88,7 @@
   let notice = $state("");
   let enabled = $state(false);
   let minChars = $state(25000);
+  let pxpipeTimeoutMs = $state(15000);
 
   const w = $derived(stats?.windows?.[windowId] || null);
   const statusLabel = $derived(
@@ -122,6 +123,7 @@
       enabled = statusData?.enabled === true;
       autoInstall = statusData?.autoInstall !== false;
       if (typeof statusData?.minChars === "number") minChars = statusData.minChars;
+      if (typeof statusData?.timeoutMs === "number") pxpipeTimeoutMs = statusData.timeoutMs;
       health = await req("/api/pxpipe/health", { method: "POST" }).catch((e) => ({
         healthy: false,
         checks: [],
@@ -187,6 +189,15 @@
     const next = Math.max(0, Number(minChars) || 25000);
     minChars = next;
     patchSetting({ pxpipeMinChars: next });
+  }
+
+  function savePxpipeTimeout() {
+    const raw = Math.round(Number(pxpipeTimeoutMs));
+    const next = Number.isFinite(raw) && raw > 0
+      ? Math.min(120000, Math.max(1000, raw))
+      : 15000;
+    pxpipeTimeoutMs = next;
+    patchSetting({ pxpipeTimeoutMs: next });
   }
 
   onMount(load);
@@ -356,6 +367,20 @@
           onblur={saveMinChars}
         />
         <span class="yr-hint">Request lebih kecil dari ini bypass PXPIPE dan dikirim apa adanya.</span>
+      </div>
+      <div class="yr-field">
+        <label for="pxpipe-timeout">Timeout kompresi (ms)</label>
+        <input
+          id="pxpipe-timeout"
+          class="yr-input"
+          type="number"
+          min="1000"
+          max="120000"
+          inputmode="numeric"
+          bind:value={pxpipeTimeoutMs}
+          onblur={savePxpipeTimeout}
+        />
+        <span class="yr-hint">Batas waktu kompresi per request, 1000–120000 ms (bawaan 15000). Lewat batas = dikirim apa adanya.</span>
       </div>
     </div>
 

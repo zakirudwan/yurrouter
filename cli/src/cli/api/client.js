@@ -423,6 +423,14 @@ async function updateSettings(data) {
 }
 
 /**
+ * Toggle Headroom nyata: server start/stop proxy + simpan setting
+ * dengan rollback (bukan PATCH headroomEnabled saja).
+ */
+async function toggleHeadroom(enabled) {
+  return makeRequest("POST", "/api/headroom/toggle", { enabled });
+}
+
+/**
  * Reset dashboard password to default (clears stored hash server-side)
  * @returns {Promise<Object>} { success }
  */
@@ -549,6 +557,7 @@ module.exports = {
   // Settings
   getSettings,
   updateSettings,
+  toggleHeadroom,
   resetPassword,
   
   // Tunnel

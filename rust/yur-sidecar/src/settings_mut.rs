@@ -225,6 +225,10 @@ pub fn decide_patch(
                 flags.retain(|name, _| crate::api::flag_env_override(name, env).is_none());
             }
             next.insert(key.clone(), normalized);
+        } else if key == "pxpipeTimeoutMs" {
+            // Jalur simpan Rust tidak melewati clamp JS
+            // (updateSettings): 1000–120000, invalid = 15000.
+            next.insert(key.clone(), crate::api::clamp_pxpipe_timeout_ms(val));
         } else {
             next.insert(key.clone(), val.clone());
         }
@@ -416,6 +420,37 @@ mod tests {
             panic!("harus Write");
         };
         assert_eq!(next_json, "{\"featureFlags\":{}}");
+    }
+
+    #[test]
+    fn decide_pxpipe_timeout_clamp_1000_120000() {
+        // Jalur simpan Rust tidak boleh melewati clamp JS:
+        // 500->1000, 999999->120000, <=0->15000 (default),
+        // nilai sah lolos apa adanya. Respons ikut ter-clamp.
+        for (input, want) in [
+            (500, 1000),
+            (999999, 120000),
+            (0, 15000),
+            (-5, 15000),
+            (15000, 15000),
+        ] {
+            let (decision, _) = decide_patch(
+                SettingsRaw::Missing,
+                &fields(&format!("{{\"pxpipeTimeoutMs\":{input}}}")),
+                "h",
+                &no_env,
+            );
+            let SettingsDecision::Write { next_json, body, .. } = decision else {
+                panic!("harus Write untuk {input}");
+            };
+            assert_eq!(next_json, format!("{{\"pxpipeTimeoutMs\":{want}}}"), "simpan {input}");
+            assert_eq!(body.get("pxpipeTimeoutMs"), Some(&json!(want)), "respons {input}");
+        }
+        // Jalur baca: nilai lama di DB di luar rentang ter-clamp di merge.
+        let merged = crate::api::merge_settings(&json!({"pxpipeTimeoutMs": 999999}), "h");
+        assert_eq!(merged.get("pxpipeTimeoutMs"), Some(&json!(120000)));
+        let merged = crate::api::merge_settings(&json!({"pxpipeTimeoutMs": "x"}), "h");
+        assert_eq!(merged.get("pxpipeTimeoutMs"), Some(&json!(15000)));
     }
 
     #[test]
