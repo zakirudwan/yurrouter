@@ -1144,7 +1144,10 @@ export function calibrateRocThreshold(labeled) {
 
 function xpForLevelFallback(level) {
   if (level <= 1) return 0;
-  return Math.floor(100 * Math.pow(level, 1.5));
+  // n*sqrt(n), bukan Math.pow(n,1.5): pow V8 beda 1 ulp antar
+  // versi (Node22 vs 24 di level raksasa), sqrt IEEE persis sama
+  // dengan Rust. Nilai identik untuk level <= 100000.
+  return Math.floor(100 * level * Math.sqrt(level));
 }
 
 function cumulativeXpForLevelFallback(level) {

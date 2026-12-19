@@ -9,7 +9,10 @@ pub const MAX_SAFE_INTEGER: f64 = 9007199254740991.0;
 /// XP delta naik ke level ini: `floor(100*level^1.5)`, 0 bila
 /// level <= 1 (NaN -> NaN, persis JS).
 pub fn xp_for_level(level: f64) -> f64 {
-    if level <= 1.0 { 0.0 } else { (100.0 * level.powf(1.5)).floor() }
+    // level*sqrt(level), bukan powf: pow beda 1 ulp antar
+    // implementasi (V8 Node22 vs Rust di level raksasa),
+    // sqrt IEEE persis sama dengan JS. Identik <= 100000.
+    if level <= 1.0 { 0.0 } else { (100.0 * level * level.sqrt()).floor() }
 }
 
 /// XP kumulatif mencapai level ini (jumlah delta 2..=level;
