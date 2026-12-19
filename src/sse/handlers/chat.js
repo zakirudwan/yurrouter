@@ -5,7 +5,7 @@ import {
   markAccountUnavailable,
   clearAccountError,
   extractApiKey,
-  isValidApiKey,
+  resolveValidApiKey,
 } from "../services/auth.js";
 import { handleAntigravityQuotaError, clearAntigravityStrikes } from "../services/antigravityQuota.js";
 import { getSettings } from "@/lib/localDb";
@@ -224,7 +224,7 @@ export async function handleChat(request, clientRawRequest = null, opts = null) 
 
   // Log API key (masked)
   const authHeader = request.headers.get("Authorization");
-  const apiKey = extractApiKey(request);
+  let apiKey = extractApiKey(request);
   if (authHeader && apiKey) {
     const masked = log.maskKey(apiKey);
     log.debug("AUTH", `API Key: ${masked}`);
@@ -232,19 +232,26 @@ export async function handleChat(request, clientRawRequest = null, opts = null) 
     log.debug("AUTH", "No API key provided (local mode)");
   }
 
-  // Enforce API key if enabled in settings
+  // Enforce API key if enabled in settings. Semua kandidat key
+  // divalidasi (Bearer > x-api-key > x-goog > ?key): Bearer basi tidak
+  // memblokir x-api-key valid (Claude Code 2.1.353).
   const settings = await getSettings();
+  // Resolve SELALU (walau requireApiKey mati / panggilan internal):
+  // identitas hilir — usage chatCore, hashApiKey shadow/combo/direct,
+  // chaos, fairshare/pipeline, smart — wajib key valid pertama, bukan
+  // kandidat pertama yang bisa basi. Tanpa key valid = null (lokal).
+  const resolvedApiKey = apiKey ? await resolveValidApiKey(request) : null;
   if (settings.requireApiKey && !clientRawRequest?.[INTERNAL_CALL] && opts?.internal !== true) {
     if (!apiKey) {
       log.warn("AUTH", "Missing API key (requireApiKey=true)");
       return errorResponse(HTTP_STATUS.UNAUTHORIZED, "Missing API key");
     }
-    const valid = await isValidApiKey(apiKey);
-    if (!valid) {
+    if (!resolvedApiKey) {
       log.warn("AUTH", "Invalid API key (requireApiKey=true)");
       return errorResponse(HTTP_STATUS.UNAUTHORIZED, "Invalid API key");
     }
   }
+  apiKey = resolvedApiKey?.key || null;
 
   // YurRouter Fase 9 — rate limit /v1 per API key (rpm + tpm estimasi).
   // Dijalankan SETELAH auth (hanya key valid yang di-limit; tanpa key =

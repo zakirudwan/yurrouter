@@ -15,13 +15,29 @@ vi.mock("@/sse/handlers/chat.js", () => ({
 
 vi.mock("@/sse/services/auth.js", () => ({
   getProviderCredentials: mocks.getProviderCredentials,
-  isValidApiKey: mocks.isValidApiKey,
+  extractApiKeyCandidates: (request) => {
+    const a = request.headers.get("Authorization");
+    return [a?.startsWith("Bearer ") ? a.slice(7) : null,
+      request.headers.get("x-api-key"), request.headers.get("x-goog-api-key"),
+      new URL(request.url).searchParams.get("key")].filter(Boolean);
+  },
+  resolveValidApiKey: async (request) => {
+    const a = request.headers.get("Authorization");
+    const candidates = [a?.startsWith("Bearer ") ? a.slice(7) : null,
+      request.headers.get("x-api-key"), request.headers.get("x-goog-api-key"),
+      new URL(request.url).searchParams.get("key")].filter(Boolean);
+    for (const key of candidates) {
+      if (await mocks.isValidApiKey(key)) return { key };
+    }
+    return null;
+  },
   markAccountUnavailable: mocks.markAccountUnavailable,
   clearAccountError: mocks.clearAccountError,
 }));
 
 vi.mock("@/lib/localDb", () => ({
   getSettings: mocks.getSettings,
+  validateApiKey: mocks.isValidApiKey,
 }));
 
 const { GET } = await import("../../src/app/api/v1beta/models/route.js");
@@ -80,7 +96,7 @@ describe("Gemini native v1beta endpoint", () => {
   });
 
   it("lists Gemini TTS models using standard Google model names", async () => {
-    const response = await GET();
+    const response = await GET(new Request("https://router.test/v1beta/models", { headers: { "x-goog-api-key": "client-key" } }));
     const body = await response.json();
     const names = body.models.map((model) => model.name);
 

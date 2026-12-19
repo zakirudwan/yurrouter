@@ -95,6 +95,16 @@ Endpoint yang tersedia: `/v1/chat/completions`, `/v1/responses`, `/v1/messages`,
 
 Untuk Claude Code, OpenCode, Codex, Gemini CLI, dan tool lainnya, atur base URL ke `http://localhost:20129/v1` dan pakai API key dari dashboard.
 
+Khusus Claude Code (terutama 2.1.353 ke atas): sejak versi itu, dengan `ANTHROPIC_BASE_URL` kustom, `ANTHROPIC_AUTH_TOKEN` dikirim sebagai header `Authorization: Bearer`, sedangkan header `x-api-key` hanya diisi dari `ANTHROPIC_API_KEY`. Set **keduanya** dengan nilai API key YurRouter yang sama (setup dari dashboard CLI Tools sudah menulis keduanya):
+
+```bash
+export ANTHROPIC_BASE_URL="http://localhost:20129/v1"
+export ANTHROPIC_AUTH_TOKEN="<api-key-dari-dashboard>"
+export ANTHROPIC_API_KEY="<api-key-dari-dashboard>"
+```
+
+Kalau sesudah upgrade Claude Code muncul `401`: periksa kedua variabel itu — token lama yang basi di salah satunya tidak lagi memblokir yang valid (router memvalidasi semua kandidat key), tapi kalau dua-duanya salah/kosong tetap 401. Samakan nilainya dengan API key aktif di dashboard, lalu restart Claude Code.
+
 ### Dashboard
 
 | Menu | Fungsi |
@@ -233,6 +243,16 @@ curl http://localhost:20129/v1/chat/completions \
 Available endpoints: `/v1/chat/completions`, `/v1/responses`, `/v1/messages`, `/v1/models`, plus `/codex` and `/responses` for the matching tools. Special models: `auto/smart` (smart routing), `auto/free` (free pool only), `auto/image` and `auto/tts` (media).
 
 For Claude Code, OpenCode, Codex, Gemini CLI and other tools, set the base URL to `http://localhost:20129/v1` and use a dashboard API key.
+
+Claude Code specifically (2.1.353 and later): with a custom `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN` is sent as the `Authorization: Bearer` header, while the `x-api-key` header is only filled from `ANTHROPIC_API_KEY`. Set **both** to the same YurRouter API key (the dashboard CLI Tools setup already writes both):
+
+```bash
+export ANTHROPIC_BASE_URL="http://localhost:20129/v1"
+export ANTHROPIC_AUTH_TOKEN="<api-key-from-dashboard>"
+export ANTHROPIC_API_KEY="<api-key-from-dashboard>"
+```
+
+If Claude Code returns `401` after upgrading, check both variables — a stale token in one of them no longer blocks the valid one (the router validates every key candidate), but if both are wrong or empty it stays 401. Set both to an active dashboard API key and restart Claude Code.
 
 ### Dashboard
 

@@ -1,6 +1,6 @@
 import {
   getProviderCredentials, markAccountUnavailable, clearAccountError,
-  extractApiKey, isValidApiKey,
+  extractApiKey, resolveValidApiKey,
 } from "../services/auth.js";
 import { enforceV1RateLimit } from "@/lib/yur/rateLimit.js";
 import { enforceV1KeyQuota } from "@/lib/yur/keyQuota.js";
@@ -59,7 +59,7 @@ export async function handleOcr(request) {
   const settings = await getSettings();
   if (settings.requireApiKey) {
     if (!apiKey) return errorResponse(HTTP_STATUS.UNAUTHORIZED, "Missing API key");
-    if (!(await isValidApiKey(apiKey))) return errorResponse(HTTP_STATUS.UNAUTHORIZED, "Invalid API key");
+    if (!(await resolveValidApiKey(request))) return errorResponse(HTTP_STATUS.UNAUTHORIZED, "Invalid API key");
   }
   const rateLimited = await enforceV1RateLimit(request, { endpoint: "ocr" });
   if (rateLimited) return rateLimited;

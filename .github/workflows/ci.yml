@@ -96,7 +96,8 @@ jobs:
             unit/system-inject.test.js unit/persona-inline-ttl-icon.test.js \
             unit/permanent-model-denied-403.test.js unit/permanent-403-chat-handler.test.js \
             unit/permanent-403-chat-core-e2e.test.js \
-            unit/health-stale-no-credentials.test.js; do
+            unit/health-stale-no-credentials.test.js \
+            unit/api-key-precedence-models-auth.test.js; do
             [ -f "$f" ] && files="$files $f"
           done
           echo "unit tests:$files"

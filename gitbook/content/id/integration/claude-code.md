@@ -18,6 +18,13 @@ Atur environment variables berikut di file konfigurasi shell Anda (`~/.bashrc`, 
 # Base URL for YurRouter
 export ANTHROPIC_BASE_URL="http://localhost:20129/v1"
 
+# API key YurRouter — set KEDUANYA dengan nilai yang sama.
+# Claude Code 2.1.353+: ANTHROPIC_AUTH_TOKEN dikirim sebagai
+# Authorization: Bearer, header x-api-key hanya diisi dari
+# ANTHROPIC_API_KEY.
+export ANTHROPIC_AUTH_TOKEN="<api-key-dari-dashboard>"
+export ANTHROPIC_API_KEY="<api-key-dari-dashboard>"
+
 # Optional: Set default models for aliases
 export ANTHROPIC_DEFAULT_OPUS_MODEL="cc/claude-opus-4-5-20251101"
 export ANTHROPIC_DEFAULT_SONNET_MODEL="cc/claude-sonnet-4-5-20250929"
@@ -75,12 +82,26 @@ Claude Code menyimpan konfigurasinya di `~/.claude/settings.json`. Anda dapat me
 
 ```json
 {
-  "baseUrl": "http://localhost:20129/v1",
-  "defaultModel": "sonnet"
+  "hasCompletedOnboarding": true,
+  "env": {
+    "ANTHROPIC_BASE_URL": "http://localhost:20129/v1",
+    "ANTHROPIC_AUTH_TOKEN": "<api-key-dari-dashboard>",
+    "ANTHROPIC_API_KEY": "<api-key-dari-dashboard>"
+  }
 }
 ```
 
+Setup dari dashboard **CLI Tools** menulis file ini otomatis, termasuk kedua variabel key di atas. Reset di dashboard menghapus `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_API_KEY`, dan mapping model default (`ANTHROPIC_DEFAULT_*_MODEL`).
+
 ## Pemecahan Masalah
+
+### Error 401 sesudah upgrade Claude Code (2.1.353)
+
+Sejak Claude Code 2.1.353, dengan `ANTHROPIC_BASE_URL` kustom header `x-api-key` tidak lagi diisi dari `ANTHROPIC_AUTH_TOKEN` — token itu dikirim sebagai `Authorization: Bearer`, dan `x-api-key` hanya berasal dari `ANTHROPIC_API_KEY`. YurRouter menerima dua-duanya dan memvalidasi semua kandidat key, jadi satu token basi tidak memblokir key valid di variabel sebelahnya. Kalau tetap 401:
+
+1. Pastikan `ANTHROPIC_AUTH_TOKEN` dan `ANTHROPIC_API_KEY` sama-sama terisi API key aktif dari dashboard (samakan nilainya).
+2. Periksa tidak ada nilai lama tertinggal di `~/.claude/settings.json` bagian `env` yang menimpa environment shell.
+3. Restart Claude Code sesudah mengubah variabel.
 
 ### Masalah Koneksi
 

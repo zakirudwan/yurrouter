@@ -1,4 +1,6 @@
 import { PROVIDER_MODELS } from "@/shared/constants/models";
+import { getSettings, validateApiKey } from "@/lib/localDb";
+import { checkRequireApiKey } from "@/lib/yur/apiKeyAuth.js";
 
 /**
  * Handle CORS preflight
@@ -17,8 +19,18 @@ export async function OPTIONS() {
  * GET /v1beta/models - Gemini compatible models list
  * Returns models in Gemini API format
  */
-export async function GET() {
+export async function GET(request) {
   try {
+    // Auth lokal sama dengan GET /v1/models (cermin chat requireApiKey):
+    // tanpa key / semua kandidat salah = 401 walau loopback; operator
+    // mematikan requireApiKey -> lolos tanpa key.
+    const authError = await checkRequireApiKey(request, { getSettings, validate: validateApiKey });
+    if (authError) {
+      return Response.json(
+        { error: { message: authError.message } },
+        { status: authError.status, headers: { "Access-Control-Allow-Origin": "*" } },
+      );
+    }
     const models = [];
     const seen = new Set();
 

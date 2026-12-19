@@ -3,7 +3,7 @@ import {
   markAccountUnavailable,
   clearAccountError,
   extractApiKey,
-  isValidApiKey,
+  resolveValidApiKey,
 } from "../services/auth.js";
 import { enforceV1RateLimit } from "@/lib/yur/rateLimit.js";
 import { enforceV1KeyQuota } from "@/lib/yur/keyQuota.js";
@@ -48,7 +48,7 @@ export async function handleEmbeddings(request) {
   log.request("POST", `${url.pathname} | ${modelStr}`);
 
   // Log API key (masked)
-  const apiKey = extractApiKey(request);
+  let apiKey = extractApiKey(request);
   if (apiKey) {
     log.debug("AUTH", `API Key: ${log.maskKey(apiKey)}`);
   } else {
@@ -57,17 +57,21 @@ export async function handleEmbeddings(request) {
 
   // Enforce API key if enabled in settings
   const settings = await getSettings();
+  // Resolve SELALU (walau requireApiKey mati): identitas usage hilir
+  // wajib key valid pertama, bukan kandidat pertama yang bisa basi.
+  // Tanpa key valid = null (lokal).
+  const resolvedApiKey = apiKey ? await resolveValidApiKey(request) : null;
   if (settings.requireApiKey) {
     if (!apiKey) {
       log.warn("AUTH", "Missing API key (requireApiKey=true)");
       return errorResponse(HTTP_STATUS.UNAUTHORIZED, "Missing API key");
     }
-    const valid = await isValidApiKey(apiKey);
-    if (!valid) {
+    if (!resolvedApiKey) {
       log.warn("AUTH", "Invalid API key (requireApiKey=true)");
       return errorResponse(HTTP_STATUS.UNAUTHORIZED, "Invalid API key");
     }
   }
+  apiKey = resolvedApiKey?.key || null;
   // YurRouter Fase 9 — rate limit /v1 per API key (hanya key valid; tanpa key = mode lokal).
   const rateLimited = await enforceV1RateLimit(request, { endpoint: "embeddings" });
   if (rateLimited) return rateLimited;

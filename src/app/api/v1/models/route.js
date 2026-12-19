@@ -7,7 +7,8 @@ import {
   isAnthropicCompatibleProvider,
   isOpenAICompatibleProvider,
 } from "@/shared/constants/providers";
-import { getProviderConnections, getCombos, getCustomModels, getModelAliases } from "@/lib/localDb";
+import { getProviderConnections, getCombos, getCustomModels, getModelAliases, getSettings, validateApiKey } from "@/lib/localDb";
+import { checkRequireApiKey } from "@/lib/yur/apiKeyAuth.js";
 import { getDisabledModels } from "@/lib/disabledModelsDb";
 import { getKeyAccessContext, filterModelsListForKey } from "@/sse/services/keyAccess.js";
 import { enforceV1RateLimit } from "@/lib/yur/rateLimit.js";
@@ -751,6 +752,17 @@ export async function OPTIONS() {
  */
 export async function GET(request) {
   try {
+    // Auth lokal cermin handler chat: requireApiKey (default true) ->
+    // tanpa key / semua kandidat salah = 401, walau request loopback
+    // (guard remote saja tidak cukup). Operator mematikan requireApiKey
+    // -> lolos tanpa key seperti chat.
+    const authError = await checkRequireApiKey(request, { getSettings, validate: validateApiKey });
+    if (authError) {
+      return Response.json(
+        { error: { message: authError.message, type: "authentication_error" } },
+        { status: authError.status, headers: { "Access-Control-Allow-Origin": "*" } },
+      );
+    }
     // YurRouter Fase 9 — rate limit /v1 per API key (tanpa key = mode lokal).
     const rateLimited = await enforceV1RateLimit(request, { endpoint: "models" });
     if (rateLimited) return rateLimited;

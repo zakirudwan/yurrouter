@@ -165,8 +165,10 @@ export default function ClaudeToolCard({
           }
         }
       });
-      // Restore key from settings.json; ApiKeySelect matches it against saved presets
-      const tokenFromFile = env.ANTHROPIC_AUTH_TOKEN;
+      // Restore key from settings.json; ApiKeySelect matches it against saved presets.
+      // API_KEY dulu: nilai setup terbaru; AUTH_TOKEN lama bisa basi
+      // (file divergen dari setup sebelum rotasi menimpa keduanya).
+      const tokenFromFile = env.ANTHROPIC_API_KEY || env.ANTHROPIC_AUTH_TOKEN;
       if (tokenFromFile) {
         setSelectedApiKey(tokenFromFile);
       }
@@ -209,7 +211,11 @@ export default function ClaudeToolCard({
         || (!cloudEnabled ? "sk_yurrouter" : null);
 
       if (keyToUse) {
+        // Claude Code 2.1.353: AUTH_TOKEN dikirim sebagai Bearer,
+        // x-api-key hanya dari ANTHROPIC_API_KEY — tulis keduanya
+        // dengan nilai sama supaya dua-duanya valid.
         env.ANTHROPIC_AUTH_TOKEN = keyToUse;
+        env.ANTHROPIC_API_KEY = keyToUse;
       }
 
       tool.defaultModels.forEach((model) => {
@@ -279,7 +285,7 @@ export default function ClaudeToolCard({
     const keyToUse = (selectedApiKey && selectedApiKey.trim())
       ? selectedApiKey
       : (!cloudEnabled ? "sk_yurrouter" : "<API_KEY_FROM_DASHBOARD>");
-    const env = { ANTHROPIC_BASE_URL: getEffectiveBaseUrl(), ANTHROPIC_AUTH_TOKEN: keyToUse };
+    const env = { ANTHROPIC_BASE_URL: getEffectiveBaseUrl(), ANTHROPIC_AUTH_TOKEN: keyToUse, ANTHROPIC_API_KEY: keyToUse };
     tool.defaultModels.forEach((model) => {
       const targetModel = modelMappings[model.alias];
       if (targetModel && model.envKey) env[model.envKey] = targetModel;

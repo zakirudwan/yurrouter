@@ -7,6 +7,13 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../../src/app/api/v1/models/route.js", () => ({
   buildModelsList: mocks.buildModelsList,
 }));
+// Auth lokal /v1/models/[...model] cermin requireApiKey: tes lookup ini
+// jalan dengan requireApiKey mati (gate-nya dites di
+// api-key-precedence-models-auth.test.js).
+vi.mock("@/lib/localDb", () => ({
+  getSettings: async () => ({ requireApiKey: false }),
+  validateApiKey: async () => true,
+}));
 
 const { GET } = await import("../../src/app/api/v1/models/[...model]/route.js");
 

@@ -156,8 +156,26 @@ export async function POST(request) {
         : `${env.ANTHROPIC_BASE_URL}/v1`;
     }
 
-    // Keep an existing token (real key or earlier config); only add when absent — Reset clears it.
-    if (currentSettings.env?.ANTHROPIC_AUTH_TOKEN) {
+    // Claude Code 2.1.353: ANTHROPIC_AUTH_TOKEN dikirim sebagai
+    // Authorization: Bearer, header x-api-key hanya diisi dari
+    // ANTHROPIC_API_KEY. Tulis keduanya dengan nilai sama. Key baru yang
+    // dikirim (suppliedKey) MENIMPA AUTH_TOKEN lama juga — rotasi tidak
+    // boleh meninggalkan Bearer basi berdampingan dengan x-api-key baru.
+    // API_KEY diprioritaskan bila keduanya dikirim beda (nilai setup
+    // terbaru), sama seperti restore di ClaudeToolCard.
+    const suppliedKey = env.ANTHROPIC_API_KEY || env.ANTHROPIC_AUTH_TOKEN;
+    if (suppliedKey) {
+      env.ANTHROPIC_AUTH_TOKEN = suppliedKey;
+      env.ANTHROPIC_API_KEY = suppliedKey;
+    } else if (currentSettings.env?.ANTHROPIC_AUTH_TOKEN && !currentSettings.env?.ANTHROPIC_API_KEY) {
+      // Upgrade setup lama (hanya AUTH_TOKEN): lengkapi API_KEY dari
+      // token yang sudah ada supaya x-api-key ikut terkirim.
+      env.ANTHROPIC_API_KEY = currentSettings.env.ANTHROPIC_AUTH_TOKEN;
+    }
+
+    // Tanpa key baru: pertahankan token lama (jangan tertimpa env kosong).
+    // Dengan suppliedKey, AUTH_TOKEN baru di atas menang atas yang lama.
+    if (!suppliedKey && currentSettings.env?.ANTHROPIC_AUTH_TOKEN) {
       delete env.ANTHROPIC_AUTH_TOKEN;
     }
 
@@ -205,6 +223,8 @@ export async function POST(request) {
 const RESET_ENV_KEYS = [
   "ANTHROPIC_BASE_URL",
   "ANTHROPIC_AUTH_TOKEN",
+  "ANTHROPIC_API_KEY",
+  "ANTHROPIC_DEFAULT_FABLE_MODEL",
   "ANTHROPIC_DEFAULT_OPUS_MODEL",
   "ANTHROPIC_DEFAULT_SONNET_MODEL",
   "ANTHROPIC_DEFAULT_HAIKU_MODEL",

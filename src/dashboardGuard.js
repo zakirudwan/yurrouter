@@ -1,5 +1,9 @@
 import { NextResponse } from "next/server";
 import { getSettings, validateApiKey } from "@/lib/localDb";
+import {
+  extractApiKey as extractFirstApiKey,
+  resolveValidApiKey,
+} from "@/lib/yur/apiKeyAuth.js";
 import { getConsistentMachineId } from "@/shared/utils/machineId";
 import { isFullDashboardSession } from "@/lib/auth/mfaSession";
 import { hasTrustedPeerHeaders } from "@/lib/auth/trustedPeer";
@@ -262,20 +266,16 @@ function isPublicLlmApi(pathname) {
   return PUBLIC_PREFIXES.some((p) => path === p || path.startsWith(`${p}/`));
 }
 
+// Kandidat pertama (sinkron, untuk __test__/kompatibilitas); keputusan
+// guard memakai resolveValidApiKey: semua kandidat divalidasi urutan
+// lama, Bearer basi tidak memblokir x-api-key valid. Remote tetap wajib
+// satu key valid — guard tidak dilemahkan.
 function extractApiKey(request) {
-  const authHeader = request.headers.get("Authorization");
-  if (authHeader?.startsWith("Bearer ")) return authHeader.slice(7);
-  const apiKeyHeader = request.headers.get("x-api-key");
-  if (apiKeyHeader) return apiKeyHeader;
-  const googleApiKeyHeader = request.headers.get("x-goog-api-key");
-  if (googleApiKeyHeader) return googleApiKeyHeader;
-  return request.nextUrl.searchParams?.get("key") || null;
+  return extractFirstApiKey(request);
 }
 
 async function hasValidApiKey(request) {
-  const apiKey = extractApiKey(request);
-  if (!apiKey) return false;
-  return await validateApiKey(apiKey);
+  return !!(await resolveValidApiKey(request, { validate: validateApiKey }));
 }
 
 async function canAccessPublicLlmApi(request) {

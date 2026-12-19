@@ -1,5 +1,7 @@
 import { buildModelsList } from "../route.js";
 import { getKeyAccessContext, filterModelsListForKey } from "@/sse/services/keyAccess.js";
+import { getSettings, validateApiKey } from "@/lib/localDb";
+import { checkRequireApiKey } from "@/lib/yur/apiKeyAuth.js";
 
 // URL slug → service kind(s). `web` covers both webSearch and webFetch.
 const KIND_SLUG_MAP = {
@@ -40,6 +42,14 @@ function json(data, options = {}) {
  */
 export async function GET(request, { params }) {
   try {
+    // Auth lokal sama dengan GET /v1/models (cermin chat requireApiKey).
+    const authError = await checkRequireApiKey(request, { getSettings, validate: validateApiKey });
+    if (authError) {
+      return json(
+        { error: { message: authError.message, type: "authentication_error" } },
+        { status: authError.status },
+      );
+    }
     const { model } = await params;
     const path = Array.isArray(model) ? model : [model];
     const identifier = path.filter(Boolean).join("/");

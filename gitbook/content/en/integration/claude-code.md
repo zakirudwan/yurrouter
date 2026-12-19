@@ -18,6 +18,13 @@ Set the following environment variables in your shell configuration file (`~/.ba
 # Base URL for YurRouter
 export ANTHROPIC_BASE_URL="http://localhost:20129/v1"
 
+# YurRouter API key — set BOTH to the same value.
+# Claude Code 2.1.353+: ANTHROPIC_AUTH_TOKEN is sent as
+# Authorization: Bearer, the x-api-key header is only filled
+# from ANTHROPIC_API_KEY.
+export ANTHROPIC_AUTH_TOKEN="<api-key-from-dashboard>"
+export ANTHROPIC_API_KEY="<api-key-from-dashboard>"
+
 # Optional: Set default models for aliases
 export ANTHROPIC_DEFAULT_OPUS_MODEL="cc/claude-opus-4-5-20251101"
 export ANTHROPIC_DEFAULT_SONNET_MODEL="cc/claude-sonnet-4-5-20250929"
@@ -75,12 +82,26 @@ Claude Code stores its configuration in `~/.claude/settings.json`. You can manua
 
 ```json
 {
-  "baseUrl": "http://localhost:20129/v1",
-  "defaultModel": "sonnet"
+  "hasCompletedOnboarding": true,
+  "env": {
+    "ANTHROPIC_BASE_URL": "http://localhost:20129/v1",
+    "ANTHROPIC_AUTH_TOKEN": "<api-key-from-dashboard>",
+    "ANTHROPIC_API_KEY": "<api-key-from-dashboard>"
+  }
 }
 ```
 
+The dashboard **CLI Tools** setup writes this file automatically, including both key variables above. Reset in the dashboard removes `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_API_KEY`, and the default model mappings (`ANTHROPIC_DEFAULT_*_MODEL`).
+
 ## Troubleshooting
+
+### 401 after upgrading Claude Code (2.1.353)
+
+Since Claude Code 2.1.353, with a custom `ANTHROPIC_BASE_URL` the `x-api-key` header is no longer filled from `ANTHROPIC_AUTH_TOKEN` — that token is sent as `Authorization: Bearer`, and `x-api-key` only comes from `ANTHROPIC_API_KEY`. YurRouter accepts both and validates every key candidate, so one stale token does not block the valid key in the other variable. If it still returns 401:
+
+1. Make sure `ANTHROPIC_AUTH_TOKEN` and `ANTHROPIC_API_KEY` both hold an active dashboard API key (set them to the same value).
+2. Check for stale values left in the `env` section of `~/.claude/settings.json` overriding your shell environment.
+3. Restart Claude Code after changing the variables.
 
 ### Connection Issues
 

@@ -23,6 +23,10 @@
 // The check runs before any credential lookup, so a denied request never
 // touches a provider account.
 import { getApiKeyByKey } from "@/lib/db/repos/apiKeysRepo.js";
+import {
+  extractApiKey as extractFirstApiKey,
+  resolveValidApiKey,
+} from "@/lib/yur/apiKeyAuth.js";
 import { getCombos } from "@/lib/db/repos/combosRepo.js";
 import { getModelInfo, getComboModels, getComboExpansion } from "./model.js";
 import { expandComboSteps } from "./comboSteps.js";
@@ -40,32 +44,29 @@ const lower = (s) => String(s).toLowerCase();
 const canonicalModel = (provider, model) => lower(`${provider}/${model}`);
 
 /**
- * The client key, read from the same places and in the same order as the
- * middleware (src/dashboardGuard.js) reads the key it authorizes a remote
- * /v1 call with: Bearer, x-api-key, x-goog-api-key, ?key=. Handlers' own
- * extractApiKey() only reads the first two, so using it here would let a
- * restricted key sent as x-goog-api-key look like "no key" (= unrestricted).
+ * Kandidat key pertama (sinkron), urutan sama dengan middleware:
+ * Bearer, x-api-key, x-goog-api-key, ?key=. Identitas/konteks TIDAK
+ * memakai ini lagi — keduanya lewat resolveValidApiKey supaya Bearer
+ * basi tidak menyembunyikan x-api-key valid yang restricted (dan
+ * sebaliknya Bearer valid tidak ditimpa kandidat sesudahnya).
  */
 export function extractClientApiKey(request) {
-  const headers = request?.headers;
-  if (!headers?.get) return null;
-  const auth = headers.get("Authorization");
-  if (auth?.startsWith("Bearer ")) return auth.slice(7);
-  const xApiKey = headers.get("x-api-key");
-  if (xApiKey) return xApiKey;
-  const googKey = headers.get("x-goog-api-key");
-  if (googKey) return googKey;
-  try {
-    return new URL(request.url).searchParams.get("key") || null;
-  } catch {
-    return null;
-  }
+  return extractFirstApiKey(request);
+}
+
+/** Record key valid pertama (aktif) untuk request ini, atau null. */
+async function resolveValidKeyRecord(request) {
+  const resolved = await resolveValidApiKey(request, { loadRecord: getApiKeyByKey });
+  return resolved?.record || null;
 }
 
 /**
  * Access context for the request's key, or null when the request is
- * unrestricted (no key, unknown key, or a key whose access is unrestricted).
- * Keys are only authenticated elsewhere (middleware / requireApiKey); this only
+ * unrestricted (no valid key, or the valid key's access is unrestricted).
+ * Identitas = key valid pertama dari semua kandidat (Bearer basi tidak
+ * menyembunyikan x-api-key valid; key nonaktif bukan identitas — dengan
+ * requireApiKey menyala ia sudah 401 di lapisan auth). Keys are only
+ * authenticated elsewhere (middleware / requireApiKey); this only
  * decides what an identified key may call.
  *
  * Fase C (item 28+30): ctx membawa `rules` (aturan routing efektif) dan
@@ -80,11 +81,9 @@ export function extractClientApiKey(request) {
  *   dipakai bila key restricted. `allow === null` = target tidak
  *   dibatasi (tapi rules — mis. maxPower — tetap ditegakkan).
  */
-export async function getApiKeyIdentity(request){const k=extractClientApiKey(request);if(!k)return null;const r=await getApiKeyByKey(k);return r?{keyId:r.id,keyName:r.name||r.id}:null;}
+export async function getApiKeyIdentity(request){const r=await resolveValidKeyRecord(request);return r?{keyId:r.id,keyName:r.name||r.id}:null;}
 export async function getKeyAccessContext(request) {
-  const apiKey = extractClientApiKey(request);
-  if (!apiKey) return null;
-  const record = await getApiKeyByKey(apiKey);
+  const record = await resolveValidKeyRecord(request);
   if (!record) return null;
   const legacyRestricted = !!record?.access?.restricted;
   const legacyAllow = record?.access?.allow || [];

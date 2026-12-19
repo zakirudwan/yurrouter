@@ -19,7 +19,7 @@
 import crypto from "node:crypto";
 import { getApiKeyByKey } from "@/lib/db/repos/apiKeysRepo.js";
 import { yurKv, recordRateLimitHit } from "@/lib/db/repos/yurRepo.js";
-import { extractApiKey } from "@/sse/services/auth.js";
+import { resolveValidApiKey } from "@/lib/yur/apiKeyAuth.js";
 import { errorResponse } from "open-sse/utils/error.js";
 import { HTTP_STATUS } from "open-sse/config/runtimeConfig.js";
 
@@ -139,19 +139,18 @@ export function checkRateLimit({ keyHash, estimatedTokens = 0, limits, now = Dat
  * Pencatatan hit 429 fire-and-forget (tidak memblokir response).
  */
 export async function enforceV1RateLimit(request, { endpoint = "v1", estimatedTokens = 0 } = {}) {
-  let apiKey = null;
+  // Identitas = key valid pertama dari semua kandidat (Bearer basi
+  // tidak menggeser hitungan dari x-api-key valid; cache per request
+  // dibagi dengan lapisan auth/keyAccess).
+  let resolved = null;
   try {
-    apiKey = extractApiKey(request);
-  } catch {
-    return null;
-  }
-  if (!apiKey) return null;
-  let record = null;
-  try {
-    record = await getApiKeyByKey(apiKey);
+    resolved = await resolveValidApiKey(request, { loadRecord: getApiKeyByKey });
   } catch {
     return null; // fail-open: DB gagal -> jangan blokir layanan
   }
+  if (!resolved) return null;
+  const apiKey = resolved.key;
+  const record = resolved.record;
   if (!record || record.isActive === false) return null;
   let defaults;
   try {

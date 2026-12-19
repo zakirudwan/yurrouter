@@ -5,6 +5,11 @@ import { pickRotationAccount, refundConsecutiveUse } from "open-sse/services/acc
 import { MAX_RATE_LIMIT_COOLDOWN_MS } from "open-sse/config/errorConfig.js";
 import { resolveProviderId, FREE_PROVIDERS } from "@/shared/constants/providers.js";
 import { getAntigravityQuotaCache, getAntigravityModelQuota } from "./antigravityQuota.js";
+import {
+  extractApiKey as extractFirstApiKey,
+  extractApiKeyCandidates,
+  resolveValidApiKey as resolveValidApiKeyWith,
+} from "@/lib/yur/apiKeyAuth.js";
 import * as log from "../utils/logger.js";
 
 // Mutex to prevent race conditions during account selection
@@ -554,21 +559,23 @@ export async function releaseRateLimitFromUsage(connectionId, usage, readStarted
 }
 
 /**
- * Extract API key from request headers
+ * Kandidat pertama saja (sinkron): Bearer > x-api-key > x-goog-api-key
+ * > ?key=. Hanya untuk log/kompatibilitas — keputusan auth wajib
+ * resolveValidApiKey() supaya Bearer basi tidak memblokir x-api-key
+ * valid (Claude Code 2.1.353, lihat lib/yur/apiKeyAuth.js).
  */
 export function extractApiKey(request) {
-  // Check Authorization header first
-  const authHeader = request.headers.get("Authorization");
-  if (authHeader?.startsWith("Bearer ")) {
-    return authHeader.slice(7);
-  }
+  return extractFirstApiKey(request);
+}
 
-  // Check Anthropic x-api-key header
-  const xApiKey = request.headers.get("x-api-key");
-  if (xApiKey) return xApiKey;
-  const goog = request.headers.get("x-goog-api-key");
-  if (goog) return goog;
-  try { return new URL(request.url).searchParams.get("key") || null; } catch { return null; }
+export { extractApiKeyCandidates };
+
+/**
+ * Key valid pertama dari semua kandidat header/query, atau null.
+ * Cache per request dibagi dengan keyAccess/rateLimit/quota.
+ */
+export async function resolveValidApiKey(request) {
+  return resolveValidApiKeyWith(request, { validate: validateApiKey });
 }
 
 /**

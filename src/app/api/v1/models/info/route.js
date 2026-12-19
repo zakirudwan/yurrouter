@@ -1,6 +1,8 @@
 import { PROVIDER_MODELS } from "open-sse/config/providerModels.js";
 import { AI_PROVIDERS, ALIAS_TO_ID } from "@/shared/constants/providers";
 import { getModelKind } from "@/shared/constants/models";
+import { getSettings, validateApiKey } from "@/lib/localDb";
+import { checkRequireApiKey } from "@/lib/yur/apiKeyAuth.js";
 
 const KIND_ENDPOINT = {
   llm: "/v1/chat/completions",
@@ -84,6 +86,16 @@ export async function OPTIONS() {
 
 // GET /v1/models/info?id={alias}/{modelId} — metadata for a single model
 export async function GET(request) {
+  // Auth lokal sama dengan GET /v1/models (cermin chat requireApiKey),
+  // sebelum lookup apa pun. Catatan: ?key= adalah kandidat API key,
+  // bukan parameter info — id/kind tetap dibaca seperti sebelumnya.
+  const authError = await checkRequireApiKey(request, { getSettings, validate: validateApiKey });
+  if (authError) {
+    return Response.json(
+      { error: { message: authError.message, type: "authentication_error" } },
+      { status: authError.status, headers: { "Access-Control-Allow-Origin": "*" } },
+    );
+  }
   const { searchParams } = new URL(request.url);
   const id = searchParams.get("id");
   const kind = searchParams.get("kind");

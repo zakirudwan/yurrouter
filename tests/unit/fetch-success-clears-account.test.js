@@ -18,6 +18,7 @@ vi.mock("@/sse/services/auth.js", () => ({
   clearAccountError: mocks.clearAccountError,
   extractApiKey: mocks.extractApiKey,
   isValidApiKey: mocks.isValidApiKey,
+  resolveValidApiKey: async () => ((await mocks.isValidApiKey()) ? { key: "sk-test" } : null),
 }));
 
 vi.mock("@/lib/localDb", () => ({

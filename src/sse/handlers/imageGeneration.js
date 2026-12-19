@@ -3,7 +3,7 @@ import {
   markAccountUnavailable,
   clearAccountError,
   extractApiKey,
-  isValidApiKey,
+  resolveValidApiKey,
 } from "../services/auth.js";
 import { enforceV1RateLimit } from "@/lib/yur/rateLimit.js";
 import { enforceV1KeyQuota } from "@/lib/yur/keyQuota.js";
@@ -61,13 +61,17 @@ export async function handleImageGeneration(request) {
   const binaryOutput = url.searchParams.get("response_format") === "binary";
   const modelStr = body.model;
 
-  const apiKey = extractApiKey(request);
+  let apiKey = extractApiKey(request);
   const settings = await getSettings();
+  // Resolve SELALU (walau requireApiKey mati): identitas usage hilir
+  // wajib key valid pertama, bukan kandidat pertama yang bisa basi.
+  // Tanpa key valid = null (lokal).
+  const resolvedApiKey = apiKey ? await resolveValidApiKey(request) : null;
   if (settings.requireApiKey) {
     if (!apiKey) return errorResponse(HTTP_STATUS.UNAUTHORIZED, "Missing API key");
-    const valid = await isValidApiKey(apiKey);
-    if (!valid) return errorResponse(HTTP_STATUS.UNAUTHORIZED, "Invalid API key");
+    if (!resolvedApiKey) return errorResponse(HTTP_STATUS.UNAUTHORIZED, "Invalid API key");
   }
+  apiKey = resolvedApiKey?.key || null;
   // YurRouter Fase 9 — rate limit /v1 per API key (hanya key valid; tanpa key = mode lokal).
   const rateLimited = await enforceV1RateLimit(request, { endpoint: "images" });
   if (rateLimited) return rateLimited;

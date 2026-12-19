@@ -15,6 +15,7 @@ vi.mock("../../src/sse/services/auth.js", () => ({
   markAccountUnavailable: vi.fn(),
   clearAccountError: mocks.clearAccountError,
   extractApiKey: () => "client-key",
+  resolveValidApiKey: async () => ({ key: "client-key" }),
   isValidApiKey: vi.fn(),
 }));
 

@@ -29,6 +29,7 @@ vi.mock("@/sse/services/auth.js", () => ({
   clearAccountError: vi.fn(),
   extractApiKey: (request) => request.headers.get("Authorization")?.slice(7) || null,
   isValidApiKey: async () => true,
+  resolveValidApiKey: async () => ({ key: "sk-test" }),
 }));
 vi.mock("@/sse/services/tokenRefresh.js", () => ({
   checkAndRefreshToken: async (_p, c) => c,

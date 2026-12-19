@@ -4,7 +4,7 @@
 // apiKeyId di tabel apiKeyQuotaUsage; reset = ganti periodKey.
 import { getAdapter } from "@/lib/db/driver.js";
 import { getApiKeyByKey } from "@/lib/db/repos/apiKeysRepo.js";
-import { extractClientApiKey } from "@/sse/services/keyAccess.js";
+import { resolveValidApiKey } from "@/lib/yur/apiKeyAuth.js";
 
 export const QUOTA_FIELDS = ["quotaTokenDaily","quotaTokenMonthly","quotaUsdDailyMicro","quotaUsdMonthlyMicro","quotaIdrDaily","quotaIdrMonthly"];
 export function validateQuotaCaps(input={}) {
@@ -52,8 +52,11 @@ export async function resetQuotaUsage(apiKeyId){
 }
 export async function enforceV1KeyQuota(request,{countRequest=false}={}){
   try{
-    const apiKey=extractClientApiKey(request); if(!apiKey) return null;
-    const record=await getApiKeyByKey(apiKey);
+    // Identitas = key valid pertama semua kandidat (Bearer basi tidak
+    // menggeser kuota dari x-api-key valid), cache per request bersama.
+    const resolved=await resolveValidApiKey(request,{loadRecord:getApiKeyByKey});
+    if(!resolved) return null;
+    const record=resolved.record;
     if(!record||record.isActive===false) return null;
     if(!QUOTA_FIELDS.some(f=>record[f])) return null;
     const usage=await getQuotaUsage(record.id);
