@@ -4403,6 +4403,18 @@ try {
       [r.json?.fallback, connRowById("pd-nc").isActive], [true, 1]);
     db.prepare("DELETE FROM providerConnections WHERE id = 'pd-nc'").run();
   }
+  // PSD sessionToken kini kanonis (strip rekursif JS/Rust):
+  // PUT sukses di Rust, bukan fallback. Kasus ini menggantikan
+  // entri non-kanonis yang dihapus b8f39945, total tetap 1488.
+  seedConn12("pd-nc", "anthropic", "apikey", "NC", null, 1, 1,
+    { providerSpecificData: { sessionToken: null } });
+  const psdToken = await rawReqBody(provIdMut.port,
+    "/api/providers/pd-nc", auth, "PUT", { isActive: false });
+  check("providers-id PSD sessionToken kanonis strip rekursif",
+    [psdToken.status, psdToken.json?.fallback ?? null,
+     connRowById("pd-nc").isActive, psdToken.json],
+    [200, null, 0, refConnPutResponse("pd-nc", false)]);
+  db.prepare("DELETE FROM providerConnections WHERE id = 'pd-nc'").run();
   // DELETE tengah pool: sibling ternomori ulang 1..N.
   for (let i = 1; i <= 4; i++) {
     seedConn12(`pd-pool-${i}`, "pd-pool", "apikey", `Pool ${i}`, null,
