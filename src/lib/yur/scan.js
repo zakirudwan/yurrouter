@@ -339,13 +339,18 @@ export async function runLiveness({ provider, model, preferredConnectionId = nul
     await recordModelSuccess({ provider: canon.provider, model: canon.model, latencyMs, source: "probe", connectionId: preferredConnectionId || undefined });
   } else {
     const kind = classifyUpstreamError({ status: r.errorStatus, message: r.error });
-    status = kind;
-    error = r.errorStatus ? `HTTP ${r.errorStatus}` : (r.error || "error");
-    await recordModelFailure({ provider: canon.provider, model: canon.model, kind, error: { status: r.errorStatus, message: r.error }, latencyMs, source: "probe", connectionId: preferredConnectionId || undefined });
+    const recorded = await recordModelFailure({ provider: canon.provider, model: canon.model, kind, error: { status: r.errorStatus, message: r.error }, latencyMs, source: "probe", connectionId: preferredConnectionId || undefined });
+    // Fix C: recordModelFailure bisa mengonversi auth_failed tanpa API
+    // key jadi no_credentials — status liveness mengikuti baris tercatat.
+    status = recorded?.status || kind;
+    error = status === "no_credentials"
+      ? "tanpa API key — tidak dites"
+      : r.errorStatus ? `HTTP ${r.errorStatus}` : (r.error || "error");
   }
   // Cerminkan ke katalog free-pool bila entri ada (kematian 404 butuh 3x).
+  // no_credentials = tidak dites: katalog tidak ditandai apa pun.
   try {
-    const entry = await getFreeCatalogEntry(canon.provider, canon.model);
+    const entry = status === "no_credentials" ? null : await getFreeCatalogEntry(canon.provider, canon.model);
     if (entry) {
       const store = freePoolStoreSync();
       markLiveness(store, canon.provider, canon.model, r.ok ? "ok" : status === "dead" ? "not_found" : status === "auth_failed" ? "auth" : status === "rate_limited" || status === "quota_exhausted" ? "rate_limited" : "error");

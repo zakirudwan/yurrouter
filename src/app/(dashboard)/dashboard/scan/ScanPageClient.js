@@ -24,6 +24,8 @@ const VERDICT_STYLE = {
   rate_limited: { variant: "warning", label: "RATE LIMIT" },
   quota_exhausted: { variant: "warning", label: "KUOTA HABIS" },
   auth_failed: { variant: "error", label: "AUTH GAGAL" },
+  no_credentials: { variant: "default", label: "TIDAK DITES — TANPA API KEY" },
+  stale: { variant: "default", label: "STALE" },
   error: { variant: "error", label: "ERROR" },
   healthy: { variant: "success", label: "SEHAT" },
   "belum-terverifikasi": { variant: "default", label: "BELUM TERVERIFIKASI" },
@@ -575,9 +577,11 @@ export default function ScanPageClient() {
               <thead><tr className="text-text-muted"><th className="py-2 pr-3">Model</th><th className="py-2 pr-3">Status</th><th className="py-2 pr-3">Gagal beruntun</th><th className="py-2 pr-3">Error terakhir</th><th className="py-2">Dicek</th></tr></thead>
               <tbody>
                 {health.slice(0, 30).map((h) => (
-                  <tr key={`${h.provider}/${h.model}`} className="border-t border-border">
+                  <tr key={`${h.provider}/${h.model}`} className={`border-t border-border${h.stale ? " opacity-60" : ""}`}>
                     <td className="py-2 pr-3 font-mono text-xs text-text-main">{h.provider}/{h.model}</td>
-                    <td className="py-2 pr-3">{verdictBadge(h.status)}</td>
+                    <td className="py-2 pr-3">{h.displayStatus === "stale"
+                      ? <Badge variant="default">STALE · {(VERDICT_STYLE[h.status]?.label || String(h.status || "—").toUpperCase())}</Badge>
+                      : verdictBadge(h.displayStatus || h.status)}</td>
                     <td className="py-2 pr-3 text-text-main">{h.consecutiveFailures || 0}</td>
                     <td className="py-2 pr-3 text-text-muted">{h.lastError || "—"}</td>
                     <td className="py-2 text-text-muted">{fmtTime(h.lastCheckedAt)}</td>
@@ -587,7 +591,7 @@ export default function ScanPageClient() {
             </table>
           </div>
         )}
-        <p className="mt-2 text-xs text-text-muted">Sisa kuota hanya tampil bila provider mengeksposnya — selain itu “tidak diketahui”. (Kolom kuota menyusul dari data free-pool.)</p>
+        <p className="mt-2 text-xs text-text-muted">STALE = hasil cek lama / provider sudah tidak terhubung — bukan merah aktif; waktu cek terakhir ada di kolom Dicek. TIDAK DITES = probe tanpa API key, bukan model mati. Sisa kuota hanya tampil bila provider mengeksposnya — selain itu “tidak diketahui”.</p>
       </Card>
 
       <Card>

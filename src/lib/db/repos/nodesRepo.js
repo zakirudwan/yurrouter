@@ -2,6 +2,7 @@ import { v4 as uuidv4 } from "uuid";
 import { getAdapter } from "../driver.js";
 import { parseJson, stringifyJson } from "../helpers/jsonCol.js";
 import { recordAuditEvent } from "@/lib/yur/securityLog.js";
+import { deleteModelHealthForProviderSync } from "./yurRepo.js";
 
 
 function rowToNode(row) {
@@ -95,6 +96,8 @@ export async function deleteProviderNode(id) {
     removed = rowToNode(row);
     db.run(`DELETE FROM providerNodes WHERE id = ?`, [id]);
     db.run(`DELETE FROM kv WHERE scope = 'customModels' AND key LIKE ?`, [`${id}|%`]);
+    // Health node yang dihapus = yatim, sama seperti koneksi terakhir.
+    deleteModelHealthForProviderSync(db, id);
   });
   if (removed) recordAuditEvent({ type: "provider_node.deleted", actor: "dashboard", detail: { id, name: removed.name } });
   return removed;

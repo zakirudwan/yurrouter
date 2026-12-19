@@ -11,7 +11,8 @@
 // | schedule-toggle.
 
 import { NextResponse } from "next/server";
-import { listScanResults, listModelHealth, listFreeCatalogEntries, listScanSchedules, listLatencyProfiles, listReferenceFingerprints, listMaskingStatus } from "@/lib/db/index.js";
+import { listScanResults, listFreeCatalogEntries, listScanSchedules, listLatencyProfiles, listReferenceFingerprints, listMaskingStatus } from "@/lib/db/index.js";
+import { listAnnotatedModelHealth } from "@/lib/yur/modelHealth.js";
 import { runLiveness, runMaskingScan, runOnboardingScan, releaseQuarantineManual } from "@/lib/yur/scan.js";
 import { getSamplingStats } from "@/lib/yur/sampling.js";
 
@@ -19,9 +20,11 @@ export const dynamic = "force-dynamic";
 
 export async function GET() {
   try {
-    const [results, health, quarantine, schedules, latency, references, masking, sampling] = await Promise.all([
+    const [results, healthAnnotated, quarantine, schedules, latency, references, masking, sampling] = await Promise.all([
       listScanResults({ limit: 50 }),
-      listModelHealth(),
+      // Fix B: health teranotasi stale/orphan + prune yatim konservatif,
+      // bukan baris mentah yang merah aktif selamanya.
+      listAnnotatedModelHealth(),
       listFreeCatalogEntries({ status: "quarantine" }),
       listScanSchedules().catch(() => []),
       listLatencyProfiles().catch(() => []),
@@ -29,7 +32,7 @@ export async function GET() {
       listMaskingStatus().catch(() => []),
       getSamplingStats().catch(() => ({ enabled: true, rate: 0.01, total: 0, byVerdict: {}, days: 30 })),
     ]);
-    return NextResponse.json({ results, health, quarantine, schedules, latency, references, masking, sampling });
+    return NextResponse.json({ results, health: healthAnnotated.rows, healthPruned: healthAnnotated.pruned, quarantine, schedules, latency, references, masking, sampling });
   } catch (e) {
     return NextResponse.json({ error: e?.message || "Gagal memuat scan" }, { status: 500 });
   }

@@ -157,7 +157,7 @@ export async function getLatestEvalResult(provider, model) {
 
 // ─── Model health ─────────────────────────────────────────────────────────
 
-export const HEALTH_STATUSES = ["healthy", "dead", "rate_limited", "quota_exhausted", "auth_failed", "error"];
+export const HEALTH_STATUSES = ["healthy", "dead", "rate_limited", "quota_exhausted", "auth_failed", "error", "no_credentials"];
 export const UNHEALTHY_STATUSES = ["dead", "rate_limited", "quota_exhausted", "auth_failed", "error"];
 
 export async function getModelHealth(provider, model) {
@@ -171,6 +171,26 @@ export async function listModelHealth({ status = null } = {}) {
     ? db.all(`SELECT * FROM yurModelHealth WHERE status = ? ORDER BY lastCheckedAt DESC`, [status])
     : db.all(`SELECT * FROM yurModelHealth ORDER BY lastCheckedAt DESC`);
   return rows;
+}
+
+/** Hapus satu baris health (prune yatim/basi — lihat modelHealth.js). */
+export async function deleteModelHealth(provider, model) {
+  const db = await getAdapter();
+  const info = db.run(`DELETE FROM yurModelHealth WHERE provider = ? AND model = ?`, [provider, model]);
+  return (info.changes ?? 0) > 0;
+}
+
+/**
+ * Bersihkan health + notifikasi aktif satu provider di dalam transaksi
+ * pemanggil (koneksi terakhir / provider-node dihapus). Sinkron: memakai
+ * adapter yang sama dengan transaksi penghapusan, bukan koneksi baru.
+ */
+export function deleteModelHealthForProviderSync(db, provider) {
+  db.run(`DELETE FROM yurModelHealth WHERE provider = ?`, [provider]);
+  db.run(
+    `UPDATE yurNotifications SET status = 'recovered', resolvedAt = ? WHERE provider = ? AND status = 'active'`,
+    [new Date().toISOString(), provider]
+  );
 }
 
 /** Synchronous map provider/model -> health row (dipakai jalur routing). */

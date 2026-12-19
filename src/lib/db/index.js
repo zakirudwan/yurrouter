@@ -82,7 +82,7 @@ export {
   listChatSessions, getChatSession, upsertChatSession, addChatMessage, deleteChatSession,
   saveScanResult, listScanResults, getLatestScanResult, getLatestLivenessVerdicts,
   listEvalResults, getLatestEvalResult,
-  getModelHealth, listModelHealth, getModelHealthMapSync, upsertModelHealth,
+  getModelHealth, listModelHealth, getModelHealthMapSync, upsertModelHealth, deleteModelHealth,
   latencyBucketColumn, buildRollupUpsertSql, upsertHealthRollup, listHealthRollup,
   listNotifications, countActiveNotifications, findActiveNotification,
   createNotification, resolveNotifications, dismissNotification, dismissAllNotifications,

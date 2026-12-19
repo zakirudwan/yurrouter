@@ -7,6 +7,7 @@ import {
   getConnectionSecretsState,
 } from "@/lib/yur/connCrypto.js";
 import { recordAuditEvent } from "@/lib/yur/securityLog.js";
+import { deleteModelHealthForProviderSync } from "./yurRepo.js";
 
 
 const OPTIONAL_FIELDS = [
@@ -306,6 +307,11 @@ export async function deleteProviderConnection(id) {
     if (!row) return;
     db.run(`DELETE FROM providerConnections WHERE id = ?`, [id]);
     reorderInTx(db, row.provider);
+    // Health provider yang koneksi terakhirnya dihapus = yatim: jangan
+    // tampil merah aktif selamanya (bukti 19 Des 2026, sisa scan lama).
+    // Masih ada koneksi lain -> health dipertahankan apa adanya.
+    const remaining = db.get(`SELECT COUNT(*) AS n FROM providerConnections WHERE provider = ?`, [row.provider]);
+    if (!remaining?.n) deleteModelHealthForProviderSync(db, row.provider);
     ok = true;
   });
   if (ok) recordAuditEvent({ type: "connection.deleted", actor: "dashboard", detail: { id } });
@@ -314,8 +320,12 @@ export async function deleteProviderConnection(id) {
 
 export async function deleteProviderConnectionsByProvider(providerId) {
   const db = await getAdapter();
-  const before = db.get(`SELECT COUNT(*) AS n FROM providerConnections WHERE provider = ?`, [providerId]);
-  db.run(`DELETE FROM providerConnections WHERE provider = ?`, [providerId]);
+  let before;
+  db.transaction(() => {
+    before = db.get(`SELECT COUNT(*) AS n FROM providerConnections WHERE provider = ?`, [providerId]);
+    db.run(`DELETE FROM providerConnections WHERE provider = ?`, [providerId]);
+    deleteModelHealthForProviderSync(db, providerId);
+  });
   return before?.n || 0;
 }
 
