@@ -36,7 +36,9 @@ function isBlacklisted(url) {
 }
 
 // Decode body buffer based on content-encoding header
-function decodeBody(buf, encoding, maxOutputLength) {
+const MAX_DECODED_BODY = 32 * 1024 * 1024;
+const MAX_TEE_BYTES = 8 * 1024 * 1024;
+function decodeBody(buf, encoding, maxOutputLength = MAX_DECODED_BODY) {
   if (!buf || buf.length === 0) return buf;
   try {
     const enc = (encoding || "").toLowerCase();
@@ -78,11 +80,14 @@ function createResponseDumper(req, tag = "raw") {
   let status = 0;
   let headers = {};
   const chunks = [];
+  let teeBytes = 0;
   return {
     writeHeader: (s, h) => { status = s; headers = h || {}; },
     writeChunk: (chunk) => {
-      if (chunk == null) return;
-      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      if (chunk == null || teeBytes >= MAX_TEE_BYTES) return;
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      teeBytes += buf.length;
+      chunks.push(buf.subarray(0, Math.max(0, MAX_TEE_BYTES - (teeBytes - buf.length))));
     },
     end: () => {
       try {
@@ -107,7 +112,6 @@ function createResponseDumper(req, tag = "raw") {
 // n9router v0.4.70: decode compressed request body once (agy sends gzip) so
 // model extraction / RTK / project rewrite see plain JSON. Fail-open: on any
 // decode failure or oversized output, return original buffer+headers untouched.
-const MAX_DECODED_BODY = 32 * 1024 * 1024;
 function decodeRequestBody(headers, buf) {
   const enc = String(headers?.["content-encoding"] || "").toLowerCase();
   if (!buf?.length || !/(gzip|br|deflate)/.test(enc)) return { headers, bodyBuffer: buf };
@@ -120,4 +124,4 @@ function decodeRequestBody(headers, buf) {
   return { headers: next, bodyBuffer: decoded };
 }
 
-module.exports = { log, err, dumpRequest, createResponseDumper, clearDumpDir, decodeRequestBody };
+module.exports = { log, err, dumpRequest, createResponseDumper, clearDumpDir, decodeRequestBody, MAX_DECODED_BODY, MAX_TEE_BYTES };

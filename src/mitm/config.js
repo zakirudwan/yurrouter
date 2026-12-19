@@ -163,6 +163,40 @@ const LOG_BLACKLIST_URL_PARTS = [
   "fetchUserInfo",
 ];
 
+// P0 guard: allowlist persis 7 host asal + 5 host ekstra hanya bila flag
+// mitm menyala. SNI dan Host wajib lolos ini sebelum cert dibuat / request
+// diteruskan — host arbitrer tidak lagi passthrough ke upstream mana pun.
+function normalizeMitmHost(host) {
+  return String(host || "").trim().toLowerCase().replace(/\.$/, "").split(":")[0];
+}
+function isAllowedMitmHost(host, env = process.env) {
+  const h = normalizeMitmHost(host);
+  if (!h) return false;
+  if (TARGET_HOSTS.includes(h)) return true;
+  if (!mitmExtraEnabled(env)) return false;
+  return Object.values(EXTRA_TOOL_HOSTS).some((hosts) => hosts.includes(h));
+}
+// Header internal anti-loop tidak boleh diteruskan ke upstream (spoofing).
+function stripInternalHeaders(headers) {
+  const out = {};
+  for (const [k, v] of Object.entries(headers || {})) {
+    if (k.toLowerCase() === "x-request-source") continue;
+    out[k] = v;
+  }
+  return out;
+}
+// Cache berbatas (cert/ALPN): evict tertua, refresh urutan saat ditulis ulang.
+function boundedCacheSet(map, key, value, max = 32) {
+  if (map.has(key)) map.delete(key);
+  map.set(key, value);
+  while (map.size > max) map.delete(map.keys().next().value);
+  return map;
+}
+// Membunuh pemilik port 443 hanya opt-in eksplisit operator.
+function shouldKillPort(env = process.env) {
+  return ["1", "true", "on", "yes"].includes(String(env.YUR_MITM_KILL_PORT || "").trim().toLowerCase());
+}
+
 function getToolForHost(host, env = process.env) {
   const h = (host || "").split(":")[0].toLowerCase();
   if (h === "api.individual.githubcopilot.com") return "copilot";
@@ -221,4 +255,4 @@ function extractModel(url, body) {
   }
 }
 
-module.exports = { IS_DEV, LSOF_BIN, TARGET_HOSTS, EXTRA_TOOL_HOSTS, mitmExtraEnabled, URL_PATTERNS, MODEL_SYNONYMS, MODEL_PATTERNS, MODEL_NO_MAP, LOG_BLACKLIST_URL_PARTS, getToolForHost, isChatRequest, extractModel };
+module.exports = { IS_DEV, LSOF_BIN, TARGET_HOSTS, EXTRA_TOOL_HOSTS, mitmExtraEnabled, normalizeMitmHost, isAllowedMitmHost, stripInternalHeaders, boundedCacheSet, shouldKillPort, URL_PATTERNS, MODEL_SYNONYMS, MODEL_PATTERNS, MODEL_NO_MAP, LOG_BLACKLIST_URL_PARTS, getToolForHost, isChatRequest, extractModel };

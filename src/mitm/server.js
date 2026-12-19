@@ -7,7 +7,8 @@ const dns = require("dns");
 const { promisify } = require("util");
 const { execSync } = require("child_process");
 const { log, err, dumpRequest, createResponseDumper, clearDumpDir, decodeRequestBody } = require("./logger");
-const { IS_DEV, LSOF_BIN, TARGET_HOSTS, URL_PATTERNS, MODEL_SYNONYMS, MODEL_PATTERNS, MODEL_NO_MAP, getToolForHost, isChatRequest, extractModel } = require("./config");
+const { IS_DEV, LSOF_BIN, TARGET_HOSTS, URL_PATTERNS, MODEL_SYNONYMS, MODEL_PATTERNS, MODEL_NO_MAP, getToolForHost, isChatRequest, extractModel, isAllowedMitmHost, stripInternalHeaders, boundedCacheSet, shouldKillPort } = require("./config");
+const { isPrivateIp } = require("../../open-sse/utils/privateIp.js");
 const { DATA_DIR, MITM_DIR } = require("./paths");
 const { generateCert, getCertForDomain } = require("./cert/generate");
 const { getMitmAlias } = require("./dbReader");
@@ -43,6 +44,7 @@ let rootCAPem;
 
 function sniCallback(servername, cb) {
   try {
+    if (!isAllowedMitmHost(servername)) return cb(new Error(`SNI host not allowed: ${servername}`));
     if (certCache.has(servername)) return cb(null, certCache.get(servername));
     const certData = getCertForDomain(servername);
     if (!certData) return cb(new Error(`Failed to generate cert for ${servername}`));
@@ -50,7 +52,7 @@ function sniCallback(servername, cb) {
       key: certData.key,
       cert: `${certData.cert}\n${rootCAPem}`
     });
-    certCache.set(servername, ctx);
+    boundedCacheSet(certCache, servername, ctx, 32);
     cb(null, ctx);
   } catch (e) {
     err(`SNI error for ${servername}: ${e.message}`);
@@ -86,14 +88,27 @@ async function resolveTargetIP(hostname) {
   resolver.setServers(["8.8.8.8"]);
   const resolve4 = promisify(resolver.resolve4.bind(resolver));
   const addresses = await resolve4(hostname);
+  if (!addresses.length || addresses.some((ip) => isPrivateIp(ip))) {
+    throw new Error(`Refusing private/reserved upstream IP for ${hostname}`);
+  }
   cachedTargetIPs[hostname] = { ip: addresses[0], ts: Date.now() };
   return cachedTargetIPs[hostname].ip;
 }
 
+const MAX_BODY_BYTES = 32 * 1024 * 1024;
+const UPSTREAM_TIMEOUT_MS = 120 * 1000;
 function collectBodyRaw(req) {
   return new Promise((resolve, reject) => {
     const chunks = [];
-    req.on("data", chunk => chunks.push(chunk));
+    let total = 0;
+    req.on("data", chunk => {
+      total += chunk.length;
+      if (total > MAX_BODY_BYTES) {
+        const e = new Error("Request body too large"); e.code = "BODY_TOO_LARGE";
+        req.destroy(); reject(e); return;
+      }
+      chunks.push(chunk);
+    });
     req.on("end", () => resolve(Buffer.concat(chunks)));
     req.on("error", reject);
   });
@@ -127,7 +142,8 @@ function getMappedModel(tool, model) {
  * Also tees full stream into a dump file when ENABLE_FILE_LOG is on.
  */
 async function passthrough(req, res, bodyBuffer, onResponse) {
-  const originalHost = (req.headers.host || TARGET_HOSTS[0]).split(":")[0];
+  const originalHost = (req.headers.host || "").split(":")[0].toLowerCase();
+  if (!isAllowedMitmHost(originalHost)) throw new Error(`Host not allowed: ${originalHost}`);
   // Only rewrite host for chat endpoints — daily-cloudcode-pa rejects auth/login requests
   const isChatEndpoint = req.url.includes(":generateContent") || req.url.includes(":streamGenerateContent");
   const targetHost = isChatEndpoint ? (HOST_REWRITE[originalHost] || originalHost) : originalHost;
@@ -138,7 +154,7 @@ async function passthrough(req, res, bodyBuffer, onResponse) {
     ? applyAntigravityIdeVersionOverride(bodyBuffer, req.headers, req.url)
     : { bodyBuffer, headers: req.headers };
   const bodyForForwarding = versionOverride.bodyBuffer;
-  const headersForForwarding = { ...versionOverride.headers, host: targetHost };
+  const headersForForwarding = { ...stripInternalHeaders(versionOverride.headers), host: targetHost };
   if (bodyForForwarding !== bodyBuffer) {
     headersForForwarding["content-length"] = String(bodyForForwarding.length);
   }
@@ -164,10 +180,10 @@ async function negotiateAlpn(host) {
   return new Promise((resolve, reject) => {
     const socket = tls.connect({
       host: ip, port: 443, servername: host,
-      ALPNProtocols: ["h2", "http/1.1"], rejectUnauthorized: false,
+      ALPNProtocols: ["h2", "http/1.1"], rejectUnauthorized: true,
     }, () => {
       const proto = socket.alpnProtocol || "http/1.1";
-      alpnCache.set(host, proto);
+      boundedCacheSet(alpnCache, host, proto, 32);
       log(`🔗 [mitm] ALPN ${host} → ${proto}`);
       socket.end();
       resolve(proto);
@@ -197,7 +213,7 @@ async function passthroughHttp2(req, res, bodyBuffer, headers, targetHost, onRes
     const client = http2.connect(`https://${targetHost}`, {
       createConnection: () => tls.connect({
         host: targetIP, port: 443, servername: targetHost,
-        ALPNProtocols: ["h2"], rejectUnauthorized: false,
+        ALPNProtocols: ["h2"], rejectUnauthorized: true,
       }),
     });
     client.once("error", (e) => {
@@ -210,6 +226,8 @@ async function passthroughHttp2(req, res, bodyBuffer, headers, targetHost, onRes
     });
 
     const stream = client.request(h2Headers, { endStream: bodyBuffer.length === 0 });
+    stream.setTimeout(UPSTREAM_TIMEOUT_MS, () => { try { stream.close(http2.constants.NGHTTP2_CANCEL); } catch {} });
+    req.once("close", () => { if (!res.writableEnded) { try { stream.close(http2.constants.NGHTTP2_CANCEL); } catch {} } });
     if (bodyBuffer.length > 0) stream.end(bodyBuffer);
 
     stream.once("response", (responseHeaders) => {
@@ -224,10 +242,10 @@ async function passthroughHttp2(req, res, bodyBuffer, headers, targetHost, onRes
       res.writeHead(status, outHeaders);
       if (dumper) dumper.writeHeader(status, outHeaders);
 
-      const chunks = [];
+      const chunks = []; let teeBytes = 0;
       stream.on("data", chunk => {
         if (dumper) dumper.writeChunk(chunk);
-        if (onResponse) chunks.push(chunk);
+        if (onResponse && teeBytes < 8*1024*1024) { teeBytes += chunk.length; chunks.push(chunk); }
         res.write(chunk);
       });
       stream.on("end", () => {
@@ -259,7 +277,7 @@ async function passthroughHttps(req, res, bodyBuffer, headers, targetHost, onRes
     method: req.method,
     headers,
     servername: targetHost,
-    rejectUnauthorized: false
+    rejectUnauthorized: true
   }, (forwardRes) => {
     res.writeHead(forwardRes.statusCode, forwardRes.headers);
     if (dumper) dumper.writeHeader(forwardRes.statusCode, forwardRes.headers);
@@ -269,10 +287,10 @@ async function passthroughHttps(req, res, bodyBuffer, headers, targetHost, onRes
       return;
     }
 
-    const chunks = [];
+    const chunks = []; let teeBytes = 0;
     forwardRes.on("data", chunk => {
       if (dumper) dumper.writeChunk(chunk);
-      if (onResponse) chunks.push(chunk);
+      if (onResponse && teeBytes < 8*1024*1024) { teeBytes += chunk.length; chunks.push(chunk); }
       res.write(chunk);
     });
     forwardRes.on("end", () => {
@@ -282,6 +300,8 @@ async function passthroughHttps(req, res, bodyBuffer, headers, targetHost, onRes
     });
   });
 
+  forwardReq.setTimeout(UPSTREAM_TIMEOUT_MS, () => forwardReq.destroy(new Error("Upstream timeout")));
+  req.once("close", () => { if (!res.writableEnded) forwardReq.destroy(new Error("Client aborted")); });
   forwardReq.on("error", (e) => {
     err(`Passthrough error: ${e.message}`);
     if (dumper) { dumper.writeChunk(`\n[ERROR] ${e.message}\n`); dumper.end(); }
@@ -303,6 +323,11 @@ const server = https.createServer(sslOptions, async (req, res) => {
       return;
     }
 
+    if (!isAllowedMitmHost(req.headers.host)) {
+      res.writeHead(403, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: { message: "Host not allowed", type: "mitm_forbidden" } }));
+      return;
+    }
     const rawBody = await collectBodyRaw(req);
     const decodedReq = decodeRequestBody(req.headers, rawBody);
     req.headers = decodedReq.headers;
@@ -343,7 +368,7 @@ const server = https.createServer(sslOptions, async (req, res) => {
     return handlers[tool].intercept(req, res, bodyBuffer, mappedModel, passthrough);
   } catch (e) {
     err(`Unhandled error: ${e.message}`);
-    if (!res.headersSent) res.writeHead(500, { "Content-Type": "application/json" });
+    if (!res.headersSent) res.writeHead(e.code === "BODY_TOO_LARGE" ? 413 : 500, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ error: { message: e.message, type: "mitm_error" } }));
   }
 });
@@ -379,13 +404,15 @@ function killPort(port) {
 }
 
 try {
-  killPort(LOCAL_PORT);
+  if (shouldKillPort()) killPort(LOCAL_PORT);
 } catch (e) {
   err(`Cannot kill process on port ${LOCAL_PORT}: ${e.message}`);
   process.exit(1);
 }
 
-server.listen(LOCAL_PORT, () => log(`🚀 Server ready on :${LOCAL_PORT}`));
+server.headersTimeout = 30 * 1000;
+server.requestTimeout = 180 * 1000;
+server.listen(LOCAL_PORT, "127.0.0.1", () => log(`🚀 Server ready on 127.0.0.1:${LOCAL_PORT}`));
 
 server.on("error", (e) => {
   if (e.code === "EADDRINUSE") err(`Port ${LOCAL_PORT} already in use`);
