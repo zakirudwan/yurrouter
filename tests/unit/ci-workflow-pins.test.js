@@ -1,0 +1,530 @@
+import { describe, it, expect } from "vitest";
+import fs from "fs";
+import os from "os";
+import path from "path";
+import { spawnSync } from "child_process";
+import { fileURLToPath } from "url";
+
+// CI hygiene gate (20 Dec 2026): every external `uses:` in
+// .github/workflows must be pinned to a full 40-hex commit SHA (no
+// floating @v4/@main), the unit-test allowlist in ci.yml must fail
+// loudly when a listed file is missing (tolerated with an explicit
+// ::warning:: only when the explicit workflow_call input
+// publish_gate=true, i.e. a publish-gate retry of an old tag), and
+// non-allowlist unit tests run as 8 deterministic advisory shards
+// that never run on, or block, the publish gate.
+//
+// SEMANTIC NOTE (reviewer P1): inside a reusable (called) workflow,
+// github.event_name is ALWAYS the caller's event (push / release /
+// workflow_dispatch from publish-npm.yml / docker-publish.yml) and
+// NEVER "workflow_call". Discriminating on event_name is therefore
+// dead code; publish_gate is the only discriminator. The tests below
+// simulate caller events x publish_gate instead of regexing text.
+const REPO_ROOT = fileURLToPath(new URL("../..", import.meta.url));
+const readWorkflow = (name) =>
+  fs.readFileSync(path.join(REPO_ROOT, ".github/workflows", name), "utf-8");
+const CI_YML = readWorkflow("ci.yml");
+const PUBLISH_NPM_YML = readWorkflow("publish-npm.yml");
+const DOCKER_PUBLISH_YML = readWorkflow("docker-publish.yml");
+const ALL_WORKFLOWS = fs
+  .readdirSync(path.join(REPO_ROOT, ".github/workflows"))
+  .filter((f) => f.endsWith(".yml") || f.endsWith(".yaml"))
+  .map((f) => [f, readWorkflow(f)]);
+
+// Extract the dedented `run: |` script of the step whose name line
+// contains `stepName`, so tests can EXECUTE the real shell logic
+// under simulated caller-event / publish_gate combinations.
+function extractRunScript(yml, stepName) {
+  const lines = yml.split("\n");
+  const nameIdx = lines.findIndex((l) => l.includes(stepName));
+  if (nameIdx === -1) throw new Error(`step not found: ${stepName}`);
+  const runIdx = lines.findIndex(
+    (l, i) => i > nameIdx && /^\s*run:\s*\|\s*$/.test(l)
+  );
+  if (runIdx === -1) throw new Error(`run block not found: ${stepName}`);
+  const runIndent = lines[runIdx].length - lines[runIdx].trimStart().length;
+  const body = [];
+  for (let i = runIdx + 1; i < lines.length; i++) {
+    const line = lines[i];
+    if (line.trim() === "") {
+      body.push("");
+      continue;
+    }
+    const indent = line.length - line.trimStart().length;
+    if (indent <= runIndent) break;
+    body.push(line.slice(runIndent + 2));
+  }
+  return body.join("\n");
+}
+
+function runShell(script, { cwd, env = {} }) {
+  const res = spawnSync("bash", ["-c", script], {
+    cwd,
+    env: { ...process.env, RUNNER_TEMP: cwd, ...env },
+    encoding: "utf-8",
+    timeout: 30000,
+  });
+  return { status: res.status, out: `${res.stdout || ""}${res.stderr || ""}` };
+}
+
+function tempDir() {
+  return fs.mkdtempSync(path.join(os.tmpdir(), "ci-pins-"));
+}
+
+const SHA = "ea165f8d65b6e75b540449e92b4886f43607fa02";
+
+async function loadPins() {
+  return import("../../scripts/check-workflow-pins.mjs");
+}
+async function loadShard() {
+  return import("../../scripts/ci-advisory-shard.mjs");
+}
+
+describe("check-workflow-pins: floating refs rejected", () => {
+  it("rejects a floating @v4 tag with file:line", async () => {
+    const { checkWorkflowText } = await loadPins();
+    const text = [
+      "jobs:",
+      "  test:",
+      "    steps:",
+      "      - uses: actions/upload-artifact@v4",
+    ].join("\n");
+    const violations = checkWorkflowText(text, "ci.yml");
+    expect(violations).toHaveLength(1);
+    expect(violations[0]).toContain("ci.yml:4");
+    expect(violations[0]).toContain("actions/upload-artifact@v4");
+  });
+
+  it("rejects @main and a missing ref", async () => {
+    const { checkWorkflowText } = await loadPins();
+    const text =
+      "      - uses: actions/checkout@main\n      - uses: actions/setup-node\n";
+    expect(checkWorkflowText(text, "x.yml")).toHaveLength(2);
+  });
+
+  it("accepts a full 40-hex SHA pin (with version comment)", async () => {
+    const { checkWorkflowText } = await loadPins();
+    const text = `      - uses: actions/upload-artifact@${SHA} # v4\n`;
+    expect(checkWorkflowText(text, "ci.yml")).toEqual([]);
+  });
+
+  it("accepts quoted SHA pins and ignores commented-out uses:", async () => {
+    const { checkWorkflowText } = await loadPins();
+    const text = [
+      `      - uses: "actions/checkout@${SHA}" # v5`,
+      `      - uses: 'actions/setup-node@${SHA}'`,
+      "      # - uses: actions/upload-artifact@v4",
+    ].join("\n");
+    expect(checkWorkflowText(text, "ci.yml")).toEqual([]);
+  });
+
+  it("ignores uses: inside a run: block scalar", async () => {
+    const { checkWorkflowText } = await loadPins();
+    const text = [
+      "      - name: echo",
+      "        run: |",
+      "          echo 'uses: actions/upload-artifact@v4'",
+      "          uses: not-a-real-step@v1",
+      `      - uses: actions/checkout@${SHA} # v5`,
+    ].join("\n");
+    expect(checkWorkflowText(text, "ci.yml")).toEqual([]);
+  });
+
+  it("allows local ./ reusable workflows without a SHA", async () => {
+    const { checkWorkflowText } = await loadPins();
+    const text = "    uses: ./.github/workflows/ci.yml\n";
+    expect(checkWorkflowText(text, "publish-npm.yml")).toEqual([]);
+  });
+
+  it("rejects docker:// without a sha256 digest, accepts with digest", async () => {
+    const { checkWorkflowText } = await loadPins();
+    const bad = "      - uses: docker://alpine:3.19\n";
+    expect(checkWorkflowText(bad, "x.yml")).toHaveLength(1);
+    const digest = "a".repeat(64);
+    const good = `      - uses: docker://alpine:3.19@sha256:${digest}\n`;
+    expect(checkWorkflowText(good, "x.yml")).toEqual([]);
+  });
+
+  it("rejects flow-mapping {uses:} bypass, accepts pinned flow", async () => {
+    const { checkWorkflowText } = await loadPins();
+    const bad = [
+      "    steps:",
+      "      - {uses: actions/upload-artifact@v4}",
+      "      - { uses: actions/checkout@main, with: {ref: x} }",
+      '      - {"uses": "actions/setup-node@v6"}',
+    ].join("\n");
+    expect(checkWorkflowText(bad, "x.yml")).toHaveLength(3);
+    const good = `      - {uses: actions/upload-artifact@${SHA}} # v4\n`;
+    expect(checkWorkflowText(good, "x.yml")).toEqual([]);
+    const localFlow = "  ci: {uses: ./.github/workflows/ci.yml}\n";
+    expect(checkWorkflowText(localFlow, "publish-npm.yml")).toEqual([]);
+  });
+
+  it("rejects quoted-key and space-before-colon bypasses", async () => {
+    const { checkWorkflowText } = await loadPins();
+    const bad = [
+      '      - "uses": actions/upload-artifact@v4',
+      "      - 'uses': actions/checkout@main",
+      "      - uses : actions/setup-node@v6",
+      "    uses : ./.github/workflows/ci.yml", // local: allowed
+    ].join("\n");
+    const violations = checkWorkflowText(bad, "x.yml");
+    expect(violations).toHaveLength(3);
+    const good = `      - "uses" : actions/checkout@${SHA} # v5\n`;
+    expect(checkWorkflowText(good, "x.yml")).toEqual([]);
+  });
+
+  it("ignores uses: inside ANY block scalar, not just run:", async () => {
+    const { checkWorkflowText } = await loadPins();
+    const text = [
+      "      - name: docs",
+      "        env:",
+      "          EXAMPLE: |",
+      "            uses: fake/action@v1",
+      "        name: >-",
+      "          uses: also-fake@v2",
+      "      - uses: actions/upload-artifact@v4", // real, after blocks
+    ].join("\n");
+    const violations = checkWorkflowText(text, "x.yml");
+    expect(violations).toHaveLength(1);
+    expect(violations[0]).toContain("actions/upload-artifact@v4");
+  });
+
+  it("accepts uppercase / mixed-case hex SHA and docker digest", async () => {
+    const { checkWorkflowText } = await loadPins();
+    const upper = SHA.toUpperCase();
+    expect(
+      checkWorkflowText(`      - uses: actions/checkout@${upper}\n`, "x.yml")
+    ).toEqual([]);
+    const digest = "AB".repeat(32);
+    expect(
+      checkWorkflowText(
+        `      - uses: docker://alpine:3.19@sha256:${digest}\n`,
+        "x.yml"
+      )
+    ).toEqual([]);
+  });
+
+  it("real repo workflows are clean", async () => {
+    const { checkWorkflowDir } = await loadPins();
+    const violations = checkWorkflowDir(
+      path.join(REPO_ROOT, ".github/workflows")
+    );
+    expect(violations).toEqual([]);
+  });
+});
+
+describe("ci.yml: artifact actions pinned to repo-proven SHAs", () => {
+  it("upload-artifact uses the SHA already used by docker/tray", () => {
+    const hits = CI_YML.match(/actions\/upload-artifact@([0-9a-z]+)/g) || [];
+    expect(hits.length).toBeGreaterThanOrEqual(3);
+    for (const hit of hits) {
+      expect(hit).toBe(
+        "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02"
+      );
+    }
+  });
+
+  it("download-artifact uses the SHA already used by docker-publish", () => {
+    const hits = CI_YML.match(/actions\/download-artifact@([0-9a-z]+)/g) || [];
+    expect(hits.length).toBeGreaterThanOrEqual(1);
+    for (const hit of hits) {
+      expect(hit).toBe(
+        "actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093"
+      );
+    }
+  });
+});
+
+describe("publish_gate discriminator (never github.event_name)", () => {
+  it("no workflow discriminates on event_name ==/!= 'workflow_call'", () => {
+    // In a called workflow github.event_name is the CALLER's event
+    // (push/release/workflow_dispatch), never "workflow_call": any
+    // such comparison is dead code and must not come back.
+    for (const [name, yml] of ALL_WORKFLOWS) {
+      expect(yml, name).not.toMatch(
+        /event_name\s*(==|!=)\s*['"]workflow_call['"]/
+      );
+      expect(yml, name).not.toMatch(
+        /\$\{?EVENT_NAME\}?"?\s*(=|!=)\s*"?workflow_call/
+      );
+      expect(yml, name).not.toMatch(/\[.*workflow_call.*\]/);
+    }
+  });
+
+  it("ci.yml declares publish_gate boolean input, default false", () => {
+    const callIdx = CI_YML.indexOf("workflow_call:");
+    expect(callIdx).toBeGreaterThan(-1);
+    const slice = CI_YML.slice(callIdx, callIdx + 800);
+    expect(slice).toMatch(/publish_gate:/);
+    expect(slice).toMatch(/type:\s*boolean/);
+    expect(slice).toMatch(/default:\s*false/);
+    // Passed to shell via env (boolean input renders "true"/"false"),
+    // never interpolated into run: (script-injection hygiene).
+    const envHits =
+      CI_YML.match(/PUBLISH_GATE:\s*\$\{\{\s*inputs\.publish_gate\s*\}\}/g) ||
+      [];
+    expect(envHits.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("both publish callers pass publish_gate: true to ci.yml", () => {
+    for (const [name, yml] of [
+      ["publish-npm.yml", PUBLISH_NPM_YML],
+      ["docker-publish.yml", DOCKER_PUBLISH_YML],
+    ]) {
+      const usesIdx = yml.indexOf("uses: ./.github/workflows/ci.yml");
+      expect(usesIdx, name).toBeGreaterThan(-1);
+      const withSlice = yml.slice(usesIdx, usesIdx + 300);
+      expect(withSlice, name).toMatch(/publish_gate:\s*true/);
+      expect(withSlice, name).toMatch(/ref:/);
+    }
+  });
+
+  // Simulate the REAL pin-gate shell: script missing in the checked
+  // out ref. Caller events push/release/workflow_dispatch (and even a
+  // hypothetical workflow_call) must NOT matter -- only publish_gate.
+  it("pin gate missing-script: tolerated ONLY when publish_gate=true", () => {
+    const script = extractRunScript(CI_YML, "Workflow pin gate");
+    for (const event of ["push", "release", "workflow_dispatch"]) {
+      const tolerated = runShell(script, {
+        cwd: tempDir(),
+        env: { EVENT_NAME: event, PUBLISH_GATE: "true" },
+      });
+      expect(tolerated.status, `${event}+gate`).toBe(0);
+      expect(tolerated.out).toMatch(/::warning::pin gate script missing/);
+      const strict = runShell(script, {
+        cwd: tempDir(),
+        env: { EVENT_NAME: event, PUBLISH_GATE: "false" },
+      });
+      expect(strict.status, `${event}+no-gate`).toBe(1);
+      expect(strict.out).toMatch(/::error::.*check-workflow-pins/);
+    }
+    // Direct push/PR (publish_gate unset/false) and even a forged
+    // EVENT_NAME=workflow_call without the input stay strict.
+    for (const env of [
+      { EVENT_NAME: "push", PUBLISH_GATE: "" },
+      { EVENT_NAME: "pull_request", PUBLISH_GATE: "false" },
+      { EVENT_NAME: "workflow_call", PUBLISH_GATE: "false" },
+    ]) {
+      const res = runShell(script, { cwd: tempDir(), env });
+      expect(res.status, JSON.stringify(env)).toBe(1);
+    }
+  });
+
+  // Simulate the REAL Unit tests shell up to (not including) vitest:
+  // one allowlist file present, the rest missing (old publish tag).
+  function unitGuardScript() {
+    const full = extractRunScript(CI_YML, "name: Unit tests");
+    const cut = full.indexOf('echo "unit tests:');
+    expect(cut).toBeGreaterThan(-1);
+    return `${full.slice(0, cut)}\necho "GUARD_PASSED files=$files"`;
+  }
+
+  it("allowlist missing: warning ONLY publish_gate=true, else strict", async () => {
+    const { parseAllowlist } = await loadShard();
+    const first = parseAllowlist(CI_YML)[0];
+    const script = unitGuardScript();
+    for (const event of ["push", "release", "workflow_dispatch"]) {
+      const dir = tempDir();
+      fs.mkdirSync(path.join(dir, "unit"), { recursive: true });
+      fs.writeFileSync(path.join(dir, first), "// present\n");
+      const tolerated = runShell(script, {
+        cwd: dir,
+        env: { EVENT_NAME: event, PUBLISH_GATE: "true" },
+      });
+      expect(tolerated.status, `${event}+gate`).toBe(0);
+      expect(tolerated.out).toMatch(/::warning::allowlist file missing/);
+      expect(tolerated.out).toContain("GUARD_PASSED");
+
+      const strict = runShell(script, {
+        cwd: dir,
+        env: { EVENT_NAME: event, PUBLISH_GATE: "false" },
+      });
+      expect(strict.status, `${event}+no-gate`).toBe(1);
+      expect(strict.out).toMatch(/::error::allowlist files missing/);
+      expect(strict.out).not.toContain("GUARD_PASSED");
+    }
+    // Forged workflow_call event without the input: still strict.
+    const dir = tempDir();
+    fs.mkdirSync(path.join(dir, "unit"), { recursive: true });
+    fs.writeFileSync(path.join(dir, first), "// present\n");
+    const forged = runShell(script, {
+      cwd: dir,
+      env: { EVENT_NAME: "workflow_call", PUBLISH_GATE: "false" },
+    });
+    expect(forged.status).toBe(1);
+  });
+
+  it("allowlist ALL missing: explicit empty error even publish_gate", () => {
+    // Empty $files must never reach `vitest run` unfiltered (that
+    // would run the whole suite) -- not even on the publish gate.
+    const script = unitGuardScript();
+    // publish_gate=true: missing tolerated per-file, so the EMPTY
+    // guard is what must stop it. publish_gate=false: strict missing
+    // error fires first. Either way explicit ::error::, exit 1,
+    // vitest never reached.
+    const gated = runShell(script, {
+      cwd: tempDir(),
+      env: { EVENT_NAME: "release", PUBLISH_GATE: "true" },
+    });
+    expect(gated.status).toBe(1);
+    expect(gated.out).toMatch(/::error::.*(empty|no allowlist)/i);
+    expect(gated.out).not.toContain("GUARD_PASSED");
+    const strict = runShell(script, {
+      cwd: tempDir(),
+      env: { EVENT_NAME: "push", PUBLISH_GATE: "false" },
+    });
+    expect(strict.status).toBe(1);
+    expect(strict.out).toMatch(/::error::allowlist files missing/);
+    expect(strict.out).not.toContain("GUARD_PASSED");
+  });
+
+  it("this test file itself is on the allowlist", async () => {
+    const { parseAllowlist } = await loadShard();
+    expect(parseAllowlist(CI_YML)).toContain("unit/ci-workflow-pins.test.js");
+  });
+});
+
+describe("ci.yml: advisory shards are non-blocking, not on publish gate", () => {
+  it("defines advisory-unit-shards with matrix 1..8 + continue-on-error", () => {
+    expect(CI_YML).toMatch(/advisory-unit-shards:/);
+    expect(CI_YML).toMatch(/shard:\s*\[1,\s*2,\s*3,\s*4,\s*5,\s*6,\s*7,\s*8\]/);
+    const jobIdx = CI_YML.indexOf("advisory-unit-shards:");
+    const jobSlice = CI_YML.slice(jobIdx, jobIdx + 600);
+    expect(jobSlice).toMatch(/continue-on-error:\s*true/);
+    expect(jobSlice).toMatch(/timeout-minutes:\s*\d+/);
+  });
+
+  it("advisory runs only when publish_gate is not true (boolean input)", () => {
+    const jobIdx = CI_YML.indexOf("advisory-unit-shards:");
+    const jobSlice = CI_YML.slice(jobIdx, jobIdx + 600);
+    // Boolean reusable-workflow input: compare to boolean true, not
+    // the string 'true'. Push/PR: input defaults false -> runs.
+    // Publish callers pass true -> skipped entirely.
+    expect(jobSlice).toMatch(/if:\s*inputs\.publish_gate\s*!=\s*true/);
+  });
+
+  it("advisory empty shard: explicit error, never unfiltered vitest", () => {
+    // In a bare temp dir the shard script is absent, so $files is
+    // empty: the step must fail explicitly BEFORE cd/vitest.
+    const script = extractRunScript(CI_YML, "Advisory unit tests");
+    const res = runShell(script, { cwd: tempDir(), env: { SHARD: "1" } });
+    expect(res.status).toBe(1);
+    expect(res.out).toMatch(/::error::.*(empty|no advisory)/i);
+  });
+
+  it("advisory artifact name is unique per run attempt (rerun-safe)", () => {
+    expect(CI_YML).toMatch(
+      /name:\s*advisory-shard-\$\{\{\s*matrix\.shard\s*\}\}-log[^\n]*\$\{\{\s*github\.run_attempt\s*\}\}/
+    );
+  });
+
+  it("pin gate step runs in the test job before install", () => {
+    const gateIdx = CI_YML.indexOf("check-workflow-pins.mjs");
+    const installIdx = CI_YML.indexOf("npm ci");
+    expect(gateIdx).toBeGreaterThan(-1);
+    expect(installIdx).toBeGreaterThan(gateIdx);
+  });
+});
+
+describe("ci-advisory-shard: deterministic partition of non-allowlist", () => {
+  const all = Array.from({ length: 40 }, (_, i) =>
+    `unit/t${String(i).padStart(2, "0")}.test.js`
+  );
+  const allowlist = ["unit/t00.test.js", "unit/t01.test.js", "unit/t02.test.js"];
+
+  it("union of 8 shards = non-allowlist, disjoint, deterministic", async () => {
+    const { shardFiles } = await loadShard();
+    const shards = Array.from({ length: 8 }, (_, i) =>
+      shardFiles(all, allowlist, i + 1, 8)
+    );
+    const union = shards.flat();
+    expect(new Set(union).size).toBe(union.length); // disjoint
+    expect([...union].sort()).toEqual(
+      all.filter((f) => !allowlist.includes(f)).sort()
+    );
+    // Deterministic: same input (even shuffled) -> same shards.
+    const shuffled = [...all].reverse();
+    for (let i = 0; i < 8; i++) {
+      expect(shardFiles(shuffled, allowlist, i + 1, 8)).toEqual(shards[i]);
+    }
+    // Balanced round-robin: shard sizes differ by at most 1.
+    const sizes = shards.map((s) => s.length);
+    expect(Math.max(...sizes) - Math.min(...sizes)).toBeLessThanOrEqual(1);
+  });
+
+  it("excludes opt-in live/cloud/benchmark suites (vitest defaults)", async () => {
+    const { shardFiles } = await loadShard();
+    const files = [
+      "unit/a.test.js",
+      "unit/b.live.test.js",
+      "unit/c.cloud.test.js",
+      "unit/db-benchmark.test.js",
+    ];
+    const union = Array.from({ length: 8 }, (_, i) =>
+      shardFiles(files, [], i + 1, 8)
+    ).flat();
+    expect(union).toEqual(["unit/a.test.js"]);
+  });
+
+  it("rejects invalid shard numbers", async () => {
+    const { shardFiles } = await loadShard();
+    for (const bad of [0, 9, -1, 1.5, NaN, "x", undefined]) {
+      expect(() => shardFiles(all, allowlist, bad, 8)).toThrow();
+    }
+    expect(() => shardFiles(all, allowlist, 1, 0)).toThrow();
+  });
+
+  it("CLI: empty shard is an explicit error, not empty stdout success", () => {
+    // Fixture repo where every unit file is allowlisted: shard 1 is
+    // empty and the CLI must exit nonzero saying so (an empty list
+    // reaching vitest would run the whole suite unfiltered).
+    const dir = tempDir();
+    fs.mkdirSync(path.join(dir, "scripts"), { recursive: true });
+    fs.mkdirSync(path.join(dir, ".github/workflows"), { recursive: true });
+    fs.mkdirSync(path.join(dir, "tests/unit"), { recursive: true });
+    fs.copyFileSync(
+      path.join(REPO_ROOT, "scripts/ci-advisory-shard.mjs"),
+      path.join(dir, "scripts/ci-advisory-shard.mjs")
+    );
+    fs.writeFileSync(
+      path.join(dir, ".github/workflows/ci.yml"),
+      "for f in unit/only.test.js; do echo $f; done\n"
+    );
+    fs.writeFileSync(path.join(dir, "tests/unit/only.test.js"), "// x\n");
+    const res = spawnSync(
+      process.execPath,
+      [path.join(dir, "scripts/ci-advisory-shard.mjs"), "1", "8"],
+      { encoding: "utf-8", timeout: 30000 }
+    );
+    expect(res.status).not.toBe(0);
+    expect(`${res.stdout}${res.stderr}`).toMatch(/empty/i);
+  });
+
+  it("real repo: union = non-allowlist minus opt-in, disjoint", async () => {
+    const { parseAllowlist, shardFiles } = await loadShard();
+    const allow = parseAllowlist(CI_YML);
+    expect(allow.length).toBeGreaterThanOrEqual(73);
+    expect(new Set(allow).size).toBe(allow.length); // no duplicates
+    const onDisk = fs
+      .readdirSync(path.join(REPO_ROOT, "tests/unit"))
+      .filter((f) => f.endsWith(".test.js"))
+      .map((f) => `unit/${f}`);
+    // Every allowlist entry exists on this ref (push/PR strictness).
+    for (const f of allow) expect(onDisk).toContain(f);
+    const optIn = (f) =>
+      f.endsWith(".live.test.js") ||
+      f.endsWith(".cloud.test.js") ||
+      f === "unit/db-benchmark.test.js";
+    const expected = onDisk
+      .filter((f) => !allow.includes(f) && !optIn(f))
+      .sort();
+    const shards = Array.from({ length: 8 }, (_, i) =>
+      shardFiles(onDisk, allow, i + 1, 8)
+    );
+    const union = shards.flat();
+    expect(new Set(union).size).toBe(union.length);
+    expect([...union].sort()).toEqual(expected);
+    expect(expected.length).toBeGreaterThan(400);
+  });
+});

@@ -14,6 +14,17 @@ on:
         description: "Ref/commit yang diuji (publish gate: commit tag)"
         required: false
         type: string
+      # Diskriminator publish gate EKSPLISIT. JANGAN pakai
+      # github.event_name: di reusable workflow konteks github milik
+      # caller, event_name selalu push/release/workflow_dispatch
+      # dari publish-npm/docker-publish, TIDAK PERNAH workflow_call.
+      # Hanya caller publish yang mengisi true; push/pull_request
+      # langsung default false = strict penuh.
+      publish_gate:
+        description: "true hanya dari caller publish (publish-npm/docker-publish)"
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -37,6 +48,27 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version-file: .nvmrc
+      # Anti-floating gate: semua uses: eksternal wajib pin SHA 40-hex
+      # (scripts/check-workflow-pins.mjs). Jalan sebelum install berat.
+      # publish_gate=true (retry tag lama dari caller publish): script
+      # belum ada di ref lama -> warning eksplisit + skip (definisi CI
+      # baru lawan source lama). Selain itu (push/pull_request/release/
+      # workflow_dispatch langsung) script hilang = fail strict.
+      # Input lewat env, bukan interpolasi run: (anti script-injection);
+      # boolean input ter-render "true"/"false" di env.
+      - name: Workflow pin gate (anti-floating uses:)
+        env:
+          PUBLISH_GATE: ${{ inputs.publish_gate }}
+        run: |
+          if [ ! -f scripts/check-workflow-pins.mjs ]; then
+            if [ "$PUBLISH_GATE" = "true" ]; then
+              echo "::warning::pin gate script missing in checked-out ref (publish_gate, old publish tag), skipping"
+              exit 0
+            fi
+            echo "::error::scripts/check-workflow-pins.mjs missing (publish_gate=$PUBLISH_GATE)"
+            exit 1
+          fi
+          node scripts/check-workflow-pins.mjs
       - name: Upgrade npm
         run: npm install -g npm@11.21.3
       - name: Hidden-content check
@@ -57,12 +89,19 @@ jobs:
           node -e "const a = require('./rust/yur-native/yur-native.linux-x64-gnu.node'); if (a.hello() !== 'hello from yur-native') throw new Error('addon hello mismatch: ' + a.hello());"
       - name: Unit tests
         working-directory: tests
-        # Filter ke file yang ada di ref ter-checkout: gate publish
+        # Allowlist ketat: file hilang = FAIL eksplisit (daftar
+        # missing) sebelum vitest, tidak diam-diam di-skip.
+        # Satu-satunya toleransi: publish_gate=true (caller publish
         # retry tag lama memakai definisi CI baru lawan source lama,
-        # file tes baru belum ada di tag itu (fail-closed tetap:
-        # file yang ada tetap wajib lolos).
+        # file tes baru belum ada di tag itu) -> ::warning:: eksplisit
+        # per file hilang, file yang ada tetap wajib lolos. Semua
+        # hilang (files kosong) = error juga di publish_gate, jangan
+        # sampai vitest jalan tanpa filter = seluruh suite.
+        env:
+          PUBLISH_GATE: ${{ inputs.publish_gate }}
         run: |
           files=""
+          missing=""
           for f in unit/nonstream-sse-error.test.js unit/yur-feature-flags.test.js \
           unit/request-details-redaction.test.js unit/faseb-flag-config.test.js \
           unit/sidecar-launcher.test.js unit/standalone-assets.test.js \
@@ -101,9 +140,25 @@ jobs:
             unit/permanent-model-denied-403.test.js unit/permanent-403-chat-handler.test.js \
             unit/permanent-403-chat-core-e2e.test.js \
             unit/health-stale-no-credentials.test.js \
-            unit/api-key-precedence-models-auth.test.js; do
-            [ -f "$f" ] && files="$files $f"
+            unit/api-key-precedence-models-auth.test.js \
+            unit/ci-workflow-pins.test.js; do
+            if [ -f "$f" ]; then files="$files $f"; else missing="$missing $f"; fi
           done
+          if [ -n "$missing" ]; then
+            if [ "$PUBLISH_GATE" = "true" ]; then
+              for f in $missing; do
+                echo "::warning::allowlist file missing in checked-out ref (publish_gate, tolerated for old publish tag): $f"
+              done
+            else
+              echo "::error::allowlist files missing (publish_gate=$PUBLISH_GATE):$missing"
+              for f in $missing; do echo "::error::missing allowlist file: $f"; done
+              exit 1
+            fi
+          fi
+          if [ -z "$files" ]; then
+            echo "::error::no allowlist unit test files present (empty files list, publish_gate=$PUBLISH_GATE) -- refusing unfiltered vitest run"
+            exit 1
+          fi
           echo "unit tests:$files"
           set +e
           ./node_modules/.bin/vitest run --maxWorkers=2 --retry=1 $files 2>&1 | tee "$RUNNER_TEMP/vitest.log"
@@ -116,7 +171,7 @@ jobs:
           exit "$code"
       - name: Upload vitest log
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: vitest-log
           path: ${{ runner.temp }}/vitest.log
@@ -193,7 +248,7 @@ jobs:
           npm --prefix svelte-dashboard test
           npm run build:v2
           test -f svelte-dashboard/build/index.html
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: svelte-dashboard-build
           path: svelte-dashboard/build
@@ -225,7 +280,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           ref: ${{ inputs.ref || github.ref }}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: svelte-dashboard-build
           path: svelte-dashboard/build
@@ -251,8 +306,79 @@ jobs:
           ! grep -q "belum ter-embed" /tmp/v2.html
           curl -sf http://127.0.0.1:20131/logo-y.svg | grep -q "2F6BFF"
           echo "embed smoke OK (${{ matrix.target }})"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: yur-sidecar-${{ matrix.target }}
           path: ${{ env.BIN }}
           retention-days: 30
+
+  # Advisory: unit test DI LUAR allowlist job test, terpartisi
+  # deterministik 8 shard (scripts/ci-advisory-shard.mjs membaca
+  # allowlist dari file ini sebagai satu sumber kebenaran).
+  # continue-on-error: kegagalan terlihat (job merah + log artifact)
+  # tapi TIDAK memblokir merge/publish. Hanya bukan publish gate:
+  # if inputs.publish_gate != true (boolean; push/pull_request
+  # default false -> jalan, caller publish true -> skip total,
+  # tidak menunda publish / membakar 8x install+cargo di sana).
+  # Setup meniru job test (install root+tests + build addon native)
+  # supaya kegagalan advisory = kegagalan tes sungguhan, bukan deps/
+  # addon hilang; trade-off-nya 8x install+build paralel di runner
+  # terpisah. Tanpa --retry (sinyal mentah, hemat waktu).
+  advisory-unit-shards:
+    name: Advisory unit shard ${{ matrix.shard }}/8 (non-allowlist, non-blocking)
+    if: inputs.publish_gate != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+      - name: Upgrade npm
+        run: npm install -g npm@11.21.3
+      - name: Install
+        run: |
+          if [ -f package-lock.json ]; then npm ci --ignore-scripts --no-audit --no-fund; else npm install --ignore-scripts --no-audit --no-fund; fi
+          if [ -f tests/package-lock.json ]; then npm ci --prefix tests --ignore-scripts --no-audit --no-fund; else npm install --prefix tests --ignore-scripts --no-audit --no-fund; fi
+      - name: Build yur-native addon (.node)
+        run: |
+          cargo build --locked --release --manifest-path rust/yur-native/Cargo.toml
+          cp rust/yur-native/target/release/libyur_native.so rust/yur-native/yur-native.linux-x64-gnu.node
+          node -e "const a = require('./rust/yur-native/yur-native.linux-x64-gnu.node'); if (a.hello() !== 'hello from yur-native') throw new Error('addon hello mismatch: ' + a.hello());"
+      - name: Advisory unit tests (shard ${{ matrix.shard }}/8)
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          files=$(node scripts/ci-advisory-shard.mjs "$SHARD" 8)
+          if [ -z "$files" ]; then
+            echo "::error::no advisory unit test files for shard $SHARD/8 (empty shard) -- refusing unfiltered vitest run"
+            exit 1
+          fi
+          count=$(printf '%s\n' "$files" | grep -c .)
+          echo "advisory shard $SHARD/8: $count files"
+          printf '%s\n' "$files"
+          cd tests
+          set +e
+          ./node_modules/.bin/vitest run --maxWorkers=2 $files 2>&1 | tee "$RUNNER_TEMP/advisory-shard-$SHARD.log"
+          code=${PIPESTATUS[0]}
+          if [ "$code" -ne 0 ]; then
+            echo "::warning::advisory shard $SHARD/8 failed (exit $code, non-blocking, log in artifact advisory-shard-$SHARD-log-attempt-$GITHUB_RUN_ATTEMPT)"
+          fi
+          exit "$code"
+      - name: Upload advisory shard log
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          # run_attempt: rerun job dalam run sama tidak tabrakan
+          # nama artifact v4 yang immutable.
+          name: advisory-shard-${{ matrix.shard }}-log-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/advisory-shard-${{ matrix.shard }}.log
+          retention-days: 7
+          if-no-files-found: ignore
