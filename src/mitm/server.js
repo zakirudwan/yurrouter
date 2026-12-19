@@ -7,7 +7,7 @@ const dns = require("dns");
 const { promisify } = require("util");
 const { execSync } = require("child_process");
 const { log, err, dumpRequest, createResponseDumper, clearDumpDir, decodeRequestBody } = require("./logger");
-const { IS_DEV, LSOF_BIN, TARGET_HOSTS, URL_PATTERNS, MODEL_SYNONYMS, MODEL_PATTERNS, MODEL_NO_MAP, getToolForHost, isChatRequest, extractModel, isAllowedMitmHost, stripInternalHeaders, boundedCacheSet, shouldKillPort } = require("./config");
+const { IS_DEV, LSOF_BIN, TARGET_HOSTS, URL_PATTERNS, MODEL_SYNONYMS, MODEL_PATTERNS, MODEL_NO_MAP, getToolForHost, isChatRequest, extractModel, isAllowedMitmHost, normalizeMitmHost, sniMatchesHost, MAX_TEE_BYTES, sliceTeeChunk, stripInternalHeaders, boundedCacheSet, shouldKillPort } = require("./config");
 const { isPrivateIp } = require("../../open-sse/utils/privateIp.js");
 const { DATA_DIR, MITM_DIR } = require("./paths");
 const { generateCert, getCertForDomain } = require("./cert/generate");
@@ -45,14 +45,15 @@ let rootCAPem;
 function sniCallback(servername, cb) {
   try {
     if (!isAllowedMitmHost(servername)) return cb(new Error(`SNI host not allowed: ${servername}`));
-    if (certCache.has(servername)) return cb(null, certCache.get(servername));
-    const certData = getCertForDomain(servername);
+    const sni = normalizeMitmHost(servername);
+    if (certCache.has(sni)) return cb(null, certCache.get(sni));
+    const certData = getCertForDomain(sni);
     if (!certData) return cb(new Error(`Failed to generate cert for ${servername}`));
     const ctx = require("tls").createSecureContext({
       key: certData.key,
       cert: `${certData.cert}\n${rootCAPem}`
     });
-    boundedCacheSet(certCache, servername, ctx, 32);
+    boundedCacheSet(certCache, sni, ctx, 32);
     cb(null, ctx);
   } catch (e) {
     err(`SNI error for ${servername}: ${e.message}`);
@@ -142,7 +143,7 @@ function getMappedModel(tool, model) {
  * Also tees full stream into a dump file when ENABLE_FILE_LOG is on.
  */
 async function passthrough(req, res, bodyBuffer, onResponse) {
-  const originalHost = (req.headers.host || "").split(":")[0].toLowerCase();
+  const originalHost = normalizeMitmHost(req.headers.host);
   if (!isAllowedMitmHost(originalHost)) throw new Error(`Host not allowed: ${originalHost}`);
   // Only rewrite host for chat endpoints — daily-cloudcode-pa rejects auth/login requests
   const isChatEndpoint = req.url.includes(":generateContent") || req.url.includes(":streamGenerateContent");
@@ -245,7 +246,7 @@ async function passthroughHttp2(req, res, bodyBuffer, headers, targetHost, onRes
       const chunks = []; let teeBytes = 0;
       stream.on("data", chunk => {
         if (dumper) dumper.writeChunk(chunk);
-        if (onResponse && teeBytes < 8*1024*1024) { teeBytes += chunk.length; chunks.push(chunk); }
+        if (onResponse && teeBytes < MAX_TEE_BYTES) { const part = sliceTeeChunk(chunk, teeBytes); teeBytes += part.length; chunks.push(part); }
         res.write(chunk);
       });
       stream.on("end", () => {
@@ -290,7 +291,7 @@ async function passthroughHttps(req, res, bodyBuffer, headers, targetHost, onRes
     const chunks = []; let teeBytes = 0;
     forwardRes.on("data", chunk => {
       if (dumper) dumper.writeChunk(chunk);
-      if (onResponse && teeBytes < 8*1024*1024) { teeBytes += chunk.length; chunks.push(chunk); }
+      if (onResponse && teeBytes < MAX_TEE_BYTES) { const part = sliceTeeChunk(chunk, teeBytes); teeBytes += part.length; chunks.push(part); }
       res.write(chunk);
     });
     forwardRes.on("end", () => {
@@ -326,6 +327,13 @@ const server = https.createServer(sslOptions, async (req, res) => {
     if (!isAllowedMitmHost(req.headers.host)) {
       res.writeHead(403, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ error: { message: "Host not allowed", type: "mitm_forbidden" } }));
+      return;
+    }
+    // Binding SNI=Host (health-check di atas dikecualikan: tanpa SNI ke
+    // 127.0.0.1). Mismatch/absen = 421 sebelum body dibaca.
+    if (!sniMatchesHost(req.socket.servername, req.headers.host)) {
+      res.writeHead(421, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: { message: "SNI/Host mismatch", type: "mitm_misdirected" } }));
       return;
     }
     const rawBody = await collectBodyRaw(req);

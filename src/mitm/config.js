@@ -167,7 +167,36 @@ const LOG_BLACKLIST_URL_PARTS = [
 // mitm menyala. SNI dan Host wajib lolos ini sebelum cert dibuat / request
 // diteruskan — host arbitrer tidak lagi passthrough ke upstream mana pun.
 function normalizeMitmHost(host) {
-  return String(host || "").trim().toLowerCase().replace(/\.$/, "").split(":")[0];
+  const raw = String(host || "").trim().toLowerCase();
+  if (!raw) return "";
+  const parts = raw.split(":");
+  if (parts.length > 2) return "";
+  if (parts.length === 2) {
+    // Port Host wajib digit saja 1-65535; port ngawur = host tidak valid.
+    if (!/^\d+$/.test(parts[1])) return "";
+    const port = Number(parts[1]);
+    if (port < 1 || port > 65535) return "";
+  }
+  // Trailing dot FQDN dibuang dari bagian hostname (host.:443 == host),
+  // dot ganda tetap tidak cocok allowlist.
+  return parts[0].replace(/\.$/, "");
+}
+// Binding SNI=Host: cert untuk satu host tidak boleh dipakai request host
+// lain (walau sama-sama allowlist). SNI absen/berport = mismatch.
+function sniMatchesHost(sni, host) {
+  if (!sni || String(sni).includes(":")) return false;
+  const a = normalizeMitmHost(sni);
+  const b = normalizeMitmHost(host);
+  return !!a && a === b;
+}
+// Tee response untuk inspeksi dibatasi tepat 8MB: chunk yang menyeberangi
+// cap di-slice, bukan ditelan utuh sampai overshoot.
+const MAX_TEE_BYTES = 8 * 1024 * 1024;
+function sliceTeeChunk(chunk, teeBytes, cap = MAX_TEE_BYTES) {
+  const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk || "");
+  const remaining = cap - teeBytes;
+  if (remaining <= 0) return buf.subarray(0, 0);
+  return buf.length <= remaining ? buf : buf.subarray(0, remaining);
 }
 function isAllowedMitmHost(host, env = process.env) {
   const h = normalizeMitmHost(host);
@@ -198,7 +227,7 @@ function shouldKillPort(env = process.env) {
 }
 
 function getToolForHost(host, env = process.env) {
-  const h = (host || "").split(":")[0].toLowerCase();
+  const h = normalizeMitmHost(host);
   if (h === "api.individual.githubcopilot.com") return "copilot";
   if (h === "daily-cloudcode-pa.googleapis.com" || h === "cloudcode-pa.googleapis.com") return "antigravity";
   if (h === "q.us-east-1.amazonaws.com" || h === "codewhisperer.us-east-1.amazonaws.com" || h === "runtime.us-east-1.kiro.dev") return "kiro";
@@ -255,4 +284,4 @@ function extractModel(url, body) {
   }
 }
 
-module.exports = { IS_DEV, LSOF_BIN, TARGET_HOSTS, EXTRA_TOOL_HOSTS, mitmExtraEnabled, normalizeMitmHost, isAllowedMitmHost, stripInternalHeaders, boundedCacheSet, shouldKillPort, URL_PATTERNS, MODEL_SYNONYMS, MODEL_PATTERNS, MODEL_NO_MAP, LOG_BLACKLIST_URL_PARTS, getToolForHost, isChatRequest, extractModel };
+module.exports = { IS_DEV, LSOF_BIN, TARGET_HOSTS, EXTRA_TOOL_HOSTS, mitmExtraEnabled, normalizeMitmHost, isAllowedMitmHost, sniMatchesHost, MAX_TEE_BYTES, sliceTeeChunk, stripInternalHeaders, boundedCacheSet, shouldKillPort, URL_PATTERNS, MODEL_SYNONYMS, MODEL_PATTERNS, MODEL_NO_MAP, LOG_BLACKLIST_URL_PARTS, getToolForHost, isChatRequest, extractModel };
