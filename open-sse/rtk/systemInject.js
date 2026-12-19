@@ -4,7 +4,7 @@
 
 import { FORMATS } from "../translator/formats.js";
 import { CLAUDE_SYSTEM_PROMPT } from "../config/appConstants.js";
-import { OPENAI_BLOCK, CLAUDE_BLOCK, RESPONSES_ITEM } from "../translator/schema/blocks.js";
+import { OPENAI_BLOCK, CLAUDE_BLOCK, COMMANDCODE_BLOCK, RESPONSES_ITEM } from "../translator/schema/blocks.js";
 import { ROLE } from "../translator/schema/roles.js";
 
 const SEP = "\n\n";
@@ -299,38 +299,146 @@ function injectKiroSystem(body, prompt, position="append") {
   } catch (_) {}
 }
 
-/** Chat-script (fake history) operator opt-in; idempotent exact sequence. */
+/**
+ * Chat-script (fake history) operator opt-in; idempotent exact sequence.
+ * Gerbang format EKSPLISIT (secure review P1-1): dispatch hanya dari
+ * label `format`, tanpa sniffing bentuk body / fallthrough field liar
+ * (body Kiro berlabel openai, input[] berlabel openai, messages[]
+ * berlabel responses/gemini/commandcode, format asing = no-op).
+ * Format sah: OpenAI/Ollama/Cursor messages[], Responses/Codex input[]
+ * (termasuk shorthand role tanpa type, cermin responsesApi.js),
+ * Claude messages[] blok teks, Gemini/Vertex contents[],
+ * Antigravity request.contents[], Kiro conversationState.history,
+ * CommandCode params.messages.
+ * Script mulai user + berakhir assistant; sisipan hanya sah bila turn
+ * asli berikutnya user biasa (bukan tool_result/functionResponse/
+ * tool yatim) atau belum ada — selain itu fail-open tanpa mutasi.
+ * Cap pertahanan di sini juga (P2-2): maks 20 turn, 8000 char/turn,
+ * 64000 total; kelebihan = tolak, bukan trunkasi.
+ */
+const CHAT_SCRIPT_MAX_TURNS = 20;
+const CHAT_SCRIPT_MAX_TURN_CHARS = 8000;
+const CHAT_SCRIPT_MAX_TOTAL_CHARS = 64000;
+
+function hasToolResultBlocks(content) {
+  if (!Array.isArray(content)) return false;
+  return content.some(b => b && typeof b === "object"
+    && (b.type === CLAUDE_BLOCK.TOOL_RESULT || b.type === COMMANDCODE_BLOCK.TOOL_RESULT || b.functionResponse));
+}
+
 export function injectChatScript(body, format, turns) {
   try {
-    if (!body || !Array.isArray(turns) || !turns.length) return false;
-    const norm = turns.map(t=>({role:t.role==="assistant"?"assistant":"user",content:String(t.content||"")})).filter(t=>t.content);
-    if (!norm.length) return false;
-    if (format===FORMATS.CLAUDE && Array.isArray(body.messages)) {
-      const seq=norm.map(t=>({role:t.role,content:[{type:CLAUDE_BLOCK.TEXT,text:t.content}]}));
-      if (JSON.stringify(body.messages.slice(0,seq.length))===JSON.stringify(seq)) return false;
-      body.messages.unshift(...seq); return true;
+    if (!body || typeof body !== "object" || !Array.isArray(turns)) return false;
+    if (turns.length < 2 || turns.length > CHAT_SCRIPT_MAX_TURNS) return false;
+    const norm = [];
+    let total = 0;
+    for (const t of turns) {
+      if (!t || (t.role !== "user" && t.role !== "assistant") || typeof t.content !== "string" || !t.content) return false;
+      if (t.content.length > CHAT_SCRIPT_MAX_TURN_CHARS) return false;
+      total += t.content.length;
+      if (total > CHAT_SCRIPT_MAX_TOTAL_CHARS) return false;
+      norm.push({ role: t.role, content: t.content });
     }
-    if ((format===FORMATS.GEMINI||format===FORMATS.GEMINI_CLI||format===FORMATS.VERTEX||format===FORMATS.ANTIGRAVITY)) {
-      const target=body.request&&typeof body.request==="object"?body.request:body;
-      if(!Array.isArray(target.contents)) return false;
-      const seq=norm.map(t=>({role:t.role==="assistant"?"model":"user",parts:[{text:t.content}]}));
-      if(JSON.stringify(target.contents.slice(0,seq.length))===JSON.stringify(seq)) return false;
-      target.contents.unshift(...seq); return true;
+    if (norm[0].role !== "user" || norm[norm.length - 1].role !== "assistant") return false;
+    for (let i = 1; i < norm.length; i++) if (norm[i].role === norm[i - 1].role) return false;
+    const sameSeq = (arr, seq, idx = 0) =>
+      JSON.stringify(arr.slice(idx, idx + seq.length)) === JSON.stringify(seq);
+
+    switch (format) {
+      case FORMATS.KIRO: {
+        const cs = body.conversationState;
+        if (!cs || typeof cs !== "object") return false;
+        // P2-1: history non-array jangan ditimpa; absent baru dibuat.
+        if (cs.history !== undefined && !Array.isArray(cs.history)) return false;
+        const history = Array.isArray(cs.history) ? cs.history : [];
+        const modelId = cs.currentMessage?.userInputMessage?.modelId
+          || history.find(it => it?.userInputMessage?.modelId)?.userInputMessage?.modelId;
+        const seq = norm.map(t => t.role === "user"
+          ? { userInputMessage: { content: t.content, ...(modelId ? { modelId } : {}) } }
+          : { assistantResponseMessage: { content: t.content } });
+        // Idempotensi toleran suffix/prefix SEP: injectSystemPrompt Kiro
+        // menempel prompt ke user turn pertama (script) pada retry,
+        // jadi content script bisa jadi "script\n\nPROMPT"/"PROMPT\n\nscript".
+        const kiroSame = history.length >= seq.length && seq.every((item, i) => {
+          const got = history[i];
+          if (item.userInputMessage) {
+            const c = got?.userInputMessage?.content;
+            return typeof c === "string"
+              && (c === item.userInputMessage.content
+                || c.startsWith(item.userInputMessage.content + SEP)
+                || c.endsWith(SEP + item.userInputMessage.content));
+          }
+          return got?.assistantResponseMessage?.content === item.assistantResponseMessage.content;
+        });
+        if (kiroSame) return false;
+        const first = history[0];
+        if (first && !first.userInputMessage) return false;
+        if (first?.userInputMessage?.userInputMessageContext?.toolResults?.length) return false;
+        if (!Array.isArray(cs.history)) cs.history = history;
+        cs.history.unshift(...seq);
+        return true;
+      }
+      case FORMATS.CLAUDE: {
+        if (!Array.isArray(body.messages)) return false;
+        const first = body.messages[0];
+        if (first && (first.role !== "user" || hasToolResultBlocks(first.content))) return false;
+        const seq = norm.map(t => ({ role: t.role, content: [{ type: CLAUDE_BLOCK.TEXT, text: t.content }] }));
+        if (sameSeq(body.messages, seq)) return false;
+        body.messages.unshift(...seq); return true;
+      }
+      case FORMATS.GEMINI:
+      case FORMATS.GEMINI_CLI:
+      case FORMATS.VERTEX:
+      case FORMATS.ANTIGRAVITY: {
+        const target = format === FORMATS.ANTIGRAVITY ? body.request : body;
+        if (!target || typeof target !== "object" || !Array.isArray(target.contents)) return false;
+        const first = target.contents[0];
+        if (first && (first.role !== "user" || hasToolResultBlocks(first.parts))) return false;
+        const seq = norm.map(t => ({ role: t.role === "assistant" ? "model" : "user", parts: [{ text: t.content }] }));
+        if (sameSeq(target.contents, seq)) return false;
+        target.contents.unshift(...seq); return true;
+      }
+      case FORMATS.COMMANDCODE: {
+        if (!Array.isArray(body.params?.messages)) return false;
+        const msgs = body.params.messages;
+        const first = msgs[0];
+        if (first && (first.role !== "user" || hasToolResultBlocks(first.content))) return false;
+        const seq = norm.map(t => ({ role: t.role, content: [{ type: OPENAI_BLOCK.TEXT, text: t.content }] }));
+        if (sameSeq(msgs, seq)) return false;
+        msgs.unshift(...seq); return true;
+      }
+      case FORMATS.OPENAI_RESPONSES:
+      case FORMATS.OPENAI_RESPONSE:
+      case FORMATS.CODEX: {
+        if (!Array.isArray(body.input)) return false;
+        if (body.previous_response_id || body.conversation) return false;
+        // Shorthand Droid CLI: item role tanpa type = message
+        // (cermin responsesApi.js convertResponsesApiFormat).
+        const isMsg = it => it && typeof it === "object"
+          && (it.type === RESPONSES_ITEM.MESSAGE || (it.type === undefined && typeof it.role === "string"));
+        let idx = 0;
+        while (idx < body.input.length && isMsg(body.input[idx])
+          && (body.input[idx].role === ROLE.SYSTEM || body.input[idx].role === ROLE.DEVELOPER)) idx++;
+        const next = body.input[idx];
+        if (next && !(isMsg(next) && next.role === "user" && !hasToolResultBlocks(next.content))) return false;
+        const seq = norm.map(t => ({ type: RESPONSES_ITEM.MESSAGE, role: t.role, content: [{ type: t.role === "assistant" ? RESPONSES_ITEM.OUTPUT_TEXT : RESPONSES_ITEM.INPUT_TEXT, text: t.content }] }));
+        if (sameSeq(body.input, seq, idx)) return false;
+        body.input.splice(idx, 0, ...seq); return true;
+      }
+      case FORMATS.OPENAI:
+      case FORMATS.OLLAMA:
+      case FORMATS.CURSOR: {
+        if (!Array.isArray(body.messages)) return false;
+        let idx = 0;
+        while (idx < body.messages.length && (body.messages[idx]?.role === ROLE.SYSTEM || body.messages[idx]?.role === ROLE.DEVELOPER)) idx++;
+        const next = body.messages[idx];
+        if (next && (next.role !== "user" || hasToolResultBlocks(next.content))) return false;
+        const seq = norm.map(t => ({ role: t.role, content: t.content }));
+        if (sameSeq(body.messages, seq, idx)) return false;
+        body.messages.splice(idx, 0, ...seq); return true;
+      }
+      default:
+        return false;
     }
-    if (Array.isArray(body.input)) {
-      if (body.previous_response_id || body.conversation) return false;
-      const seq=norm.map(t=>({type:RESPONSES_ITEM.MESSAGE,role:t.role,content:[{type:t.role==="assistant"?RESPONSES_ITEM.OUTPUT_TEXT||"output_text":RESPONSES_ITEM.INPUT_TEXT,text:t.content}]}));
-      const key=x=>JSON.stringify(x);
-      if(body.input.slice(0,seq.length).map(key).join()===seq.map(key).join()) return false;
-      body.input.unshift(...seq); return true;
-    }
-    if (Array.isArray(body.messages)) {
-      let idx=0; while(idx<body.messages.length && (body.messages[idx]?.role===ROLE.SYSTEM||body.messages[idx]?.role===ROLE.DEVELOPER)) idx++;
-      if(body.messages[idx]?.role==="tool") return false;
-      const seq=norm.map(t=>({role:t.role,content:t.content}));
-      if(JSON.stringify(body.messages.slice(idx,idx+seq.length))===JSON.stringify(seq)) return false;
-      body.messages.splice(idx,0,...seq); return true;
-    }
-    return false;
   } catch (_) { return false; }
 }

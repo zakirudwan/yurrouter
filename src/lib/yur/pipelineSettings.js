@@ -34,12 +34,21 @@
 
 import { parseJsonSchema } from "./guardrails.js";
 import {
+  CHAT_SCRIPT_CAPS,
   PERSONA_SCOPES,
+  normalizeChatScript,
+  ownBinding,
   normalizePersonaPreset,
   normalizePersonaRules,
 } from "./persona.js";
 
 export { PERSONA_SCOPES };
+
+/** Tulis binding sebagai own property walau kunci "__proto__" (P2-4):
+ *  assignment biasa mengubah prototype map, bukan menyimpan binding. */
+function setOwnBinding(map, key, value) {
+  Object.defineProperty(map, key, { value, enumerable: true, writable: true, configurable: true });
+}
 
 // Cerminan STYLE_DIRECTIVES di rtk.js (label saja; teks directive tetap
 // milik rtk.js — modul ini tidak mengimpor rtk.js yang membawa JSON filter).
@@ -266,11 +275,11 @@ function normalizePersonaBindings(raw) {
     for (const [rawKey, rawBinding] of Object.entries(map).slice(0, 200)) {
       const key = String(rawKey || "").trim().slice(0, 256);
       if (!key || !isPlainObject(rawBinding)) continue;
-      bindings[scope][key] = {
+      setOwnBinding(bindings[scope], key, {
         enabled: rawBinding.enabled !== false,
         presetId: String(rawBinding.presetId || "default").trim().slice(0, 128) || "default",
         ...(rawBinding.exclusive ? { exclusive: true } : {}),
-      };
+      });
     }
   }
   return bindings;
@@ -475,7 +484,16 @@ export function personaSettingsFromForm(form) {
     const prompt = String(row.prompt || "").trim();
     let id = String(row.id || "").trim();
     if (!name && !prompt && !id && !row.script) continue; // baris kosong
-    if (!prompt && !(row.mode==="chat-script" && Array.isArray(row.script) && row.script.length)) {
+    if (row.mode === "chat-script") {
+      const script = Array.isArray(row.script) ? row.script : [];
+      const oversize = script.length > CHAT_SCRIPT_CAPS.maxTurns
+        || script.some(t => typeof t?.content === "string" && t.content.trim().length > CHAT_SCRIPT_CAPS.maxTurnChars)
+        || script.reduce((a, t) => a + (typeof t?.content === "string" ? t.content.trim().length : 0), 0) > CHAT_SCRIPT_CAPS.maxTotalChars;
+      if (oversize || !normalizeChatScript(row.script).length) {
+        return { value: null, error: `Preset persona "${name || id || i + 1}": script harus JSON array bergantian user/assistant, mulai user, berakhir assistant, maks 20 turn, maks 8000 char per turn, maks 64000 char total.` };
+      }
+    }
+    if (!prompt && row.mode !== "chat-script") {
       return { value: null, error: `Preset persona "${name || id || i + 1}" belum ada prompt-nya.` };
     }
     if (!id) {
@@ -500,7 +518,7 @@ export function personaSettingsFromForm(form) {
       if (!key) {
         return { value: null, error: `Binding persona ${scope}: kunci (nama ${scope}) belum diisi.` };
       }
-      if (bindings[scope][key]) {
+      if (ownBinding(bindings[scope], key)) {
         return { value: null, error: `Binding persona ${scope} "${key}" dipakai dua kali.` };
       }
       if (!seenIds.has(presetId)) {
@@ -509,7 +527,7 @@ export function personaSettingsFromForm(form) {
           error: `Binding persona ${scope} "${key}" menunjuk preset "${presetId || "(kosong)"}" yang tidak ada.`,
         };
       }
-      bindings[scope][key] = { enabled: r.enabled !== false, presetId, ...(r.exclusive?{exclusive:true}:{}) };
+      setOwnBinding(bindings[scope], key, { enabled: r.enabled !== false, presetId, ...(r.exclusive?{exclusive:true}:{}) });
     }
   }
 
@@ -531,7 +549,7 @@ export function personaSettingsFromForm(form) {
 export function getPersonaBinding(persona, scope, key) {
   if (!PERSONA_SCOPES.includes(scope)) return null;
   const { value } = normalizePersonaSettings(persona);
-  return value.bindings[scope][String(key || "").trim()] || null;
+  return ownBinding(value.bindings[scope], String(key || "").trim()) || null;
 }
 
 /**
@@ -574,9 +592,9 @@ export function applyPersonaBinding(persona, scope, key, binding, newPreset = nu
   if (!presets.some((p) => p.id === presetId)) {
     return { value: null, error: `Preset persona "${presetId || "(kosong)"}" tidak ada.` };
   }
-  bindings[scope][bindingKey] = {
+  setOwnBinding(bindings[scope], bindingKey, {
     enabled: binding.enabled !== false, presetId,
-    ...((binding.exclusive ?? bindings[scope][bindingKey]?.exclusive) ? { exclusive: true } : {}),
-  };
+    ...((binding.exclusive ?? ownBinding(bindings[scope], bindingKey)?.exclusive) ? { exclusive: true } : {}),
+  });
   return normalizePersonaSettings({ presets, bindings, globalExcludes: value.globalExcludes, stacking: value.stacking, chatScriptEnabled: value.chatScriptEnabled, scopeEnabled: value.scopeEnabled });
 }

@@ -34,12 +34,51 @@ export function normalizePersonaRules(list) {
     }));
 }
 
-/** Normalisasi satu preset mentah; null bila prompt kosong. */
+export const CHAT_SCRIPT_CAPS = Object.freeze({ maxTurns: 20, maxTurnChars: 8000, maxTotalChars: 64000 });
+let chatScriptTruncateWarned = false;
+
+/**
+ * Normalisasi script chat-script. Role/content tidak sah = [].
+ * Preset LAMA melebihi cap (dulu slice diam-diam 20/8000): potong-sekali
+ * ke cap + console.warn sekali per proses (tanpa isi script), bukan
+ * hilang diam-diam; hasil ternormalisasi yang tersimpan berikutnya
+ * sudah di dalam cap. Simpan-baru lewat form ditolak eksplisit
+ * (personaSettingsFromForm) — trunkasi hanya jalur migrasi baca.
+ */
 export function normalizeChatScript(raw) {
-  const turns=(Array.isArray(raw)?raw:[]).slice(0,20).map(t=>({role:t?.role==="assistant"?"assistant":"user",content:String(t?.content||"").trim().slice(0,8000)})).filter(t=>t.content);
-  if(!turns.length||turns[0].role!=="user"||turns[turns.length-1].role!=="assistant") return [];
-  for(let i=1;i<turns.length;i++) if(turns[i].role===turns[i-1].role) return [];
+  if (!Array.isArray(raw) || raw.length < 2) return [];
+  const { maxTurns, maxTurnChars, maxTotalChars } = CHAT_SCRIPT_CAPS;
+  let truncated = raw.length > maxTurns;
+  const turns = [];
+  for (const t of raw.slice(0, maxTurns)) {
+    // Ketat: hanya user/assistant + content string. Role lain (system/tool)
+    // dulu diam-diam jadi "user" dan content object jadi "[object Object]".
+    if (!t || typeof t !== "object" || (t.role !== "user" && t.role !== "assistant")) return [];
+    if (typeof t.content !== "string") return [];
+    const trimmed = t.content.trim();
+    if (!trimmed) return [];
+    if (trimmed.length > maxTurnChars) truncated = true;
+    turns.push({ role: t.role, content: trimmed.slice(0, maxTurnChars) });
+  }
+  if (turns[0].role !== "user" || turns[turns.length - 1].role !== "assistant") return [];
+  for (let i = 1; i < turns.length; i++) if (turns[i].role === turns[i - 1].role) return [];
+  // Total >cap: buang pasangan terakhir utuh sampai muat.
+  while (turns.length > 2
+    && turns.reduce((a, t) => a + t.content.length, 0) > maxTotalChars) {
+    turns.splice(-2); truncated = true;
+  }
+  if (truncated && !chatScriptTruncateWarned) {
+    chatScriptTruncateWarned = true;
+    console.warn(`[persona] chat-script preset lama melebihi cap (${maxTurns} turn/${maxTurnChars} char per turn/${maxTotalChars} total) — dipotong sekali ke cap; periksa preset di Profile > Persona`);
+  }
   return turns;
+}
+
+/** Binding hanya dari own property: kunci "__proto__"/"constructor"
+ *  tanpa binding nyata tidak boleh membaca Object.prototype (P2-4). */
+export function ownBinding(map, key) {
+  if (!map || typeof map !== "object" || key == null) return undefined;
+  return Object.prototype.hasOwnProperty.call(map, key) ? map[key] : undefined;
 }
 export function normalizePersonaPreset(raw) {
   if (!raw || typeof raw !== "object") return null;
@@ -94,7 +133,7 @@ export function resolvePersona({ presets = [], bindings = {}, globalExcludes = [
   const byId = new Map(normalized.map((p) => [p.id, p]));
 
   for (const id of ids) {
-    const binding = bindings[id];
+    const binding = ownBinding(bindings, id);
     if (!binding) continue;
     if (!binding.enabled) return null; // binding exact mati = passthrough
     const preset = byId.get(binding.presetId || "default");
@@ -166,7 +205,7 @@ export function resolveScopedPersona({
     if (!wanted.has(scope)) continue;
     const key = keys[scope];
     if (!key) continue;
-    const binding = bindings?.[scope]?.[key];
+    const binding = ownBinding(bindings?.[scope], key);
     if (!binding || typeof binding !== "object") continue;
     if (!binding.enabled) {
       return { preset: null, scope, decided: true, reason: "binding-disabled" };
@@ -218,14 +257,14 @@ export function resolvePersonaStack({presets=[],bindings={},globalExcludes=[],co
     // lapis stacking + legacy + keyword (bukan sekadar scope itu dilewati).
     for(const scope of PERSONA_STACK_ORDER){ if(scopeEnabled?.[scope]===false) continue;
       const key=keys[scope]; if(!key) continue;
-      const b=bindings?.[scope]?.[key];
+      const b=ownBinding(bindings?.[scope],key);
       if(b && typeof b==="object" && !b.enabled) return empty;
     }
     const exclusives=[];
     let comboBindingPresent=false;
     for(const scope of PERSONA_STACK_ORDER){ if(scopeEnabled?.[scope]===false) continue;
       const key=keys[scope]; if(!key) continue;
-      const b=bindings?.[scope]?.[key]; if(!b||typeof b!=="object"||!b.enabled) continue;
+      const b=ownBinding(bindings?.[scope],key); if(!b||typeof b!=="object"||!b.enabled) continue;
       if(scope==="combo") comboBindingPresent=true;
       const preset=byId.get(b.presetId||"default"); if(!preset) continue;
       if(anyRuleMatches(preset.excludes,ids)) continue;
