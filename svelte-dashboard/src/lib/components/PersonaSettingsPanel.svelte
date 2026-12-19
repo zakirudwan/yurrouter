@@ -1,12 +1,13 @@
 <script>
-  // Persona scoped per model/provider/combo — padanan
-  // PersonaSettingsCard legacy di Pengaturan (Profile), di bawah panel
-  // Fitur tempat flag "persona" dinyalakan. Preset ditempel per combo
-  // (semua isinya kena), per provider (semua modelnya kena), atau per
-  // model ("provider/model", hanya model itu). Prioritas
-  // combo > provider > model; binding mati = opt-out yang mengalahkan
-  // scope di bawahnya. Disimpan ke settings.persona lewat
-  // PATCH /api/settings (dinormalisasi server di pipelineSettings.js).
+  // Persona scoped semua scope — padanan PersonaSettingsCard legacy
+  // di Pengaturan (Profile), di bawah panel Fitur tempat flag
+  // "persona" dinyalakan. Preset ditempel per global ("*"), per API
+  // key, per combo (semua isinya kena), per provider (semua modelnya
+  // kena), atau per model ("provider/model", hanya model itu).
+  // Prioritas combo > provider > model > API key > global bila tumpuk
+  // mati; binding mati = opt-out yang mengalahkan scope di bawahnya.
+  // Disimpan ke settings.persona lewat PATCH /api/settings
+  // (dinormalisasi server di pipelineSettings.js).
   import { onMount } from "svelte";
   import Icon from "./Icon.svelte";
   import { fetchSettings, patchSettings } from "../api.js";
@@ -17,24 +18,38 @@
 
   const SCOPES = [
     {
+      key: "global",
+      title: "Global",
+      hint: "Semua request kena. Kunci binding isi *.",
+      label: "Global",
+      placeholder: "*",
+    },
+    {
+      key: "apiKey",
+      title: "Per API key",
+      hint: "Hanya key ini (isi id key dari halaman Endpoint).",
+      label: "Per API key",
+      placeholder: "id API key",
+    },
+    {
       key: "combo",
       title: "Per combo",
       hint: "Semua isi combo ini kena persona-nya. Prioritas tertinggi.",
-      label: "Nama combo",
-      placeholder: "mis. Hidrogen",
+      label: "Per combo",
+      placeholder: "nama combo, mis. Hidrogen",
     },
     {
       key: "provider",
       title: "Per provider",
       hint: "Semua model provider ini kena. Kalah dari binding combo.",
-      label: "Id provider",
-      placeholder: "mis. antigravity",
+      label: "Per provider",
+      placeholder: "id provider, mis. antigravity",
     },
     {
       key: "model",
       title: "Per model",
       hint: "Hanya model ini yang kena. Kalah dari combo dan provider.",
-      label: "Model",
+      label: "Per model",
       placeholder: "provider/model, mis. antigravity/gemini-x",
     },
   ];
@@ -45,6 +60,29 @@
   let loading = $state(true);
   let saving = $state(false);
   let status = $state(null); // { ok, message }
+  // Teks textarea script LOKAL per preset (sejajar form.presets).
+  // Textarea membaca state ini, BUKAN JSON.stringify(preset.script):
+  // pola legacy itu menimpa teks tiap parse berhasil sehingga kursor
+  // lompat. Ketikan hanya menulis state lokal + hasil parse ke
+  // preset.script (JSON rusak disimpan sebagai string mentah supaya
+  // personaSettingsFromForm menolaknya eksplisit saat simpan, sama
+  // seperti legacy). Sinkron dari data eksternal hanya di
+  // syncScriptTexts() sesudah load/save.
+  let scriptTexts = $state([]);
+
+  function syncScriptTexts() {
+    scriptTexts = form.presets.map((preset) =>
+      JSON.stringify(preset.script || [], null, 2)
+    );
+  }
+  function onScriptInput(index, text) {
+    scriptTexts[index] = text;
+    try {
+      form.presets[index].script = JSON.parse(text);
+    } catch {
+      form.presets[index].script = text;
+    }
+  }
 
   const bindingCount = $derived(
     SCOPES.reduce((n, s) => n + form.bindings[s.key].length, 0)
@@ -63,6 +101,7 @@
           .catch(() => null),
       ]);
       form = personaFormFromSettings(settings?.persona);
+      syncScriptTexts();
       flagOn = Boolean(settings?.featureFlagsEffective?.persona);
       comboNames = (combos?.combos || []).map((c) => c.name).filter(Boolean);
     } catch (e) {
@@ -77,10 +116,13 @@
     form.presets = [...form.presets, {
       id: `preset-${form.presets.length + 1}`, name: "", prompt: "",
       keywords: [], excludes: [], kind: "", order: 0,
+      position: "prepend", mode: "system", script: [],
     }];
+    scriptTexts = [...scriptTexts, "[]"];
   }
   function removePreset(index) {
     form.presets = form.presets.filter((_, i) => i !== index);
+    scriptTexts = scriptTexts.filter((_, i) => i !== index);
   }
   function addBinding(scope) {
     form.bindings[scope] = [...form.bindings[scope], {
@@ -102,6 +144,7 @@
     try {
       const data = await patchSettings({ persona: value });
       form = personaFormFromSettings(data?.persona);
+      syncScriptTexts();
       flagOn = Boolean(data?.featureFlagsEffective?.persona);
       status = {
         ok: true,
@@ -117,18 +160,18 @@
   }
 </script>
 
-<section class="yr-panel" aria-label="Persona per model provider combo">
+<section class="yr-panel" aria-label="Prompt Injection / Persona semua scope">
   <div class="yr-panel-head">
     <span class="yr-chip" style="background:var(--yr-menu-settings-soft);color:var(--yr-menu-settings)">
       <Icon name="bolt" size={16} />
     </span>
-    <h2>Persona per model / provider / combo</h2>
+    <h2>Prompt Injection / Persona semua scope</h2>
     <span class="yr-tag">{loading ? "memuat…" : `flag ${flagOn ? "nyala" : "mati"} · ${bindingCount} binding`}</span>
   </div>
   <p class="yr-panel-desc">
     Buat preset prompt, lalu tempel ke combo (semua isinya kena), provider
     (semua modelnya kena), atau model tertentu saja. Bila beberapa scope
-    cocok sekaligus, yang menang: <strong>combo &gt; provider &gt; model</strong>.
+    cocok sekaligus, yang menang: <strong>combo &gt; provider &gt; model &gt; API key &gt; global</strong> bila tumpuk mati.
     Binding yang dimatikan berarti scope itu menolak persona dari scope di
     bawahnya. Persona baru jalan setelah flag Persona dinyalakan di panel
     Fitur di atas.
@@ -145,12 +188,23 @@
     <span class="persona-switch-label">Tumpuk (stacking) semua scope aktif</span>
     <span class="yr-switch persona-switch-btn" aria-hidden="true"></span>
   </button>
+  <button
+    type="button" class="persona-switch-row persona-switch-control" role="switch"
+    aria-checked={form.chatScriptEnabled === true}
+    aria-label="Chat-script (riwayat sisipan)"
+    disabled={loading || saving}
+    onclick={() => { form.chatScriptEnabled = form.chatScriptEnabled !== true; }}
+  >
+    <span class="persona-switch-label">Chat-script (riwayat sisipan)</span>
+    <span class="yr-switch persona-switch-btn" aria-hidden="true"></span>
+  </button>
   <p class="yr-small">
     Tumpuk OFF (default): satu scope prioritas tertinggi saja. Tumpuk ON:
-    semua scope aktif disisipkan berurutan. <strong>Eksklusif</strong> pada
-    binding hanya berlaku bila Tumpuk (stacking) ON: binding eksklusif
-    pertama menghentikan tumpukan dan hanya persona itu yang dipakai;
-    bila Tumpuk OFF, Eksklusif diabaikan.
+    global → API key → combo → provider → model disisipkan berurutan.
+    Scope yang dimatikan di bawah dilewati di kedua mode.
+    <strong>Eksklusif</strong> pada binding hanya berlaku bila Tumpuk
+    (stacking) ON: binding eksklusif pertama menghentikan tumpukan dan
+    hanya persona itu yang dipakai; bila Tumpuk OFF, Eksklusif diabaikan.
   </p>
 
   <h3 class="persona-sub">Preset</h3>
@@ -186,6 +240,41 @@
           disabled={loading || saving}
         ></textarea>
       </div>
+      <div class="persona-row">
+        <div class="yr-field">
+          <label for={`persona-preset-position-${index}`}>Posisi</label>
+          <select
+            id={`persona-preset-position-${index}`} class="yr-select"
+            bind:value={preset.position} disabled={loading || saving}
+          >
+            <option value="prepend">Prepend (depan)</option>
+            <option value="append">Append (belakang)</option>
+          </select>
+        </div>
+        <div class="yr-field">
+          <label for={`persona-preset-mode-${index}`}>Mode</label>
+          <select
+            id={`persona-preset-mode-${index}`} class="yr-select"
+            bind:value={preset.mode} disabled={loading || saving}
+          >
+            <option value="system">System prompt</option>
+            <option value="chat-script">Chat-script</option>
+          </select>
+        </div>
+      </div>
+      {#if preset.mode === "chat-script"}
+        <div class="yr-field">
+          <label for={`persona-preset-script-${index}`}>
+            Script JSON [&#123;"role":"user","content":"..."&#125;,&#123;"role":"assistant","content":"..."&#125;]
+          </label>
+          <textarea
+            id={`persona-preset-script-${index}`} class="yr-textarea" rows="4"
+            value={scriptTexts[index] ?? "[]"}
+            oninput={(e) => onScriptInput(index, e.currentTarget.value)}
+            disabled={loading || saving}
+          ></textarea>
+        </div>
+      {/if}
       <div class="yr-form-actions">
         <button
           type="button" class="yr-btn ghost yr-transition"
@@ -206,8 +295,27 @@
   </div>
 
   {#each SCOPES as scope (scope.key)}
-    <h3 class="persona-sub">{scope.title}</h3>
-    <p class="yr-small">{scope.hint}</p>
+    <div class="persona-scope-head">
+      <div>
+        <h3 class="persona-sub">{scope.title}</h3>
+        <p class="yr-small">{scope.hint}</p>
+      </div>
+      <button
+        type="button" class="persona-switch-row persona-switch-control" role="switch"
+        aria-checked={form.scopeEnabled?.[scope.key] !== false}
+        aria-label={`Scope ${scope.key} aktif`}
+        disabled={loading || saving}
+        onclick={() => {
+          form.scopeEnabled = {
+            ...form.scopeEnabled,
+            [scope.key]: form.scopeEnabled?.[scope.key] === false,
+          };
+        }}
+      >
+        <span class="persona-switch-label">Scope aktif</span>
+        <span class="yr-switch persona-switch-btn" aria-hidden="true"></span>
+      </button>
+    </div>
     {#each form.bindings[scope.key] as binding, index (index)}
       <div class="persona-row persona-binding">
         <div class="yr-field">
@@ -305,6 +413,13 @@
   .persona-sub {
     margin: 16px 0 6px;
     font-size: 14px;
+  }
+  .persona-scope-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+    justify-content: space-between;
   }
   .persona-box {
     border: 1px solid var(--yr-border, rgba(127, 127, 127, 0.25));

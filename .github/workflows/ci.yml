@@ -96,6 +96,7 @@ jobs:
             unit/revise-round2-ssrf.test.js \
             unit/chat-script-formats.test.js unit/mitm-p0-guard.test.js \
             unit/system-inject.test.js unit/persona-inline-ttl-icon.test.js \
+            unit/persona-ui-v2-roundtrip.test.js \
             unit/permanent-model-denied-403.test.js unit/permanent-403-chat-handler.test.js \
             unit/permanent-403-chat-core-e2e.test.js \
             unit/health-stale-no-credentials.test.js \
