@@ -440,11 +440,22 @@ mod tests {
                 "h",
                 &no_env,
             );
-            let SettingsDecision::Write { next_json, body, .. } = decision else {
+            let SettingsDecision::Write {
+                next_json, body, ..
+            } = decision
+            else {
                 panic!("harus Write untuk {input}");
             };
-            assert_eq!(next_json, format!("{{\"pxpipeTimeoutMs\":{want}}}"), "simpan {input}");
-            assert_eq!(body.get("pxpipeTimeoutMs"), Some(&json!(want)), "respons {input}");
+            assert_eq!(
+                next_json,
+                format!("{{\"pxpipeTimeoutMs\":{want}}}"),
+                "simpan {input}"
+            );
+            assert_eq!(
+                body.get("pxpipeTimeoutMs"),
+                Some(&json!(want)),
+                "respons {input}"
+            );
         }
         // Jalur baca: nilai lama di DB di luar rentang ter-clamp di merge.
         let merged = crate::api::merge_settings(&json!({"pxpipeTimeoutMs": 999999}), "h");
