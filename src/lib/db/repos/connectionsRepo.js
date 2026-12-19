@@ -34,6 +34,9 @@ function resetHealthStateOnActivation(existing, patch) {
 
   for (const key of Object.keys(existing || {})) {
     if (key.startsWith(MODEL_LOCK_PREFIX)) normalized[key] = null;
+    // Aktivasi/login ulang/test sukses = config berubah: karantina
+    // permanen model (modelQuarantine_*) ikut direset.
+    if (key.startsWith("modelQuarantine_")) normalized[key] = null;
   }
 
   return normalized;

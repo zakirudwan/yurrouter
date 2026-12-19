@@ -1,5 +1,6 @@
 import { ERROR_TYPES, DEFAULT_ERROR_MESSAGES } from "../config/errorConfig.js";
 import { resolveRetryAfterMs } from "../services/accountRotation.js";
+import { classifyPermanentModelError } from "../services/accountFallback.js";
 
 /**
  * Build OpenAI-compatible error response body
@@ -7,9 +8,9 @@ import { resolveRetryAfterMs } from "../services/accountRotation.js";
  * @param {string} message - Error message
  * @returns {object} Error response object
  */
-export function buildErrorBody(statusCode, message) {
-  const errorInfo = ERROR_TYPES[statusCode] || 
-    (statusCode >= 500 
+export function buildErrorBody(statusCode, message, errorCode = null) {
+  const errorInfo = ERROR_TYPES[statusCode] ||
+    (statusCode >= 500
       ? { type: "server_error", code: "internal_server_error" }
       : { type: "invalid_request_error", code: "" });
 
@@ -17,7 +18,9 @@ export function buildErrorBody(statusCode, message) {
     error: {
       message: message || DEFAULT_ERROR_MESSAGES[statusCode] || "An error occurred",
       type: errorInfo.type,
-      code: errorInfo.code
+      // Kode terstruktur upstream diteruskan apa adanya (mis.
+      // model_not_allowed), bukan diganti kode generik per status.
+      code: typeof errorCode === "string" && errorCode ? errorCode : errorInfo.code
     }
   };
 }
@@ -28,13 +31,26 @@ export function buildErrorBody(statusCode, message) {
  * @param {string} message - Error message
  * @returns {Response} HTTP Response object
  */
-export function errorResponse(statusCode, message, extraHeaders = null) {
-  return new Response(JSON.stringify(buildErrorBody(statusCode, message)), {
+export function errorResponse(statusCode, message, extraHeaders = null, errorCode = null) {
+  // Penolakan permanen: jangan teruskan sinyal "coba lagi nanti"
+  // (retry-after / x-should-retry / anthropic-ratelimit-*-reset) —
+  // itu menyuruh klien mencoba lagi model yang pasti ditolak.
+  // Header ratelimit lain (mis. *-status) tetap diteruskan.
+  let headers = extraHeaders;
+  if (headers && classifyPermanentModelError(statusCode, errorCode)) {
+    headers = { ...headers };
+    for (const key of Object.keys(headers)) {
+      const lower = key.toLowerCase();
+      if (lower === "retry-after" || lower === "x-should-retry"
+        || /^anthropic-ratelimit-.*-reset$/.test(lower)) delete headers[key];
+    }
+  }
+  return new Response(JSON.stringify(buildErrorBody(statusCode, message, errorCode)), {
     status: statusCode,
     headers: {
       "Content-Type": "application/json",
       "Access-Control-Allow-Origin": "*",
-      ...extraHeaders
+      ...headers
     }
   });
 }
@@ -45,17 +61,42 @@ export function errorResponse(statusCode, message, extraHeaders = null) {
  * @param {number} statusCode - HTTP status code
  * @param {string} message - Error message
  */
-export async function writeStreamError(writer, statusCode, message) {
-  const errorBody = buildErrorBody(statusCode, message);
+export async function writeStreamError(writer, statusCode, message, errorCode = null) {
+  const errorBody = buildErrorBody(statusCode, message, errorCode);
   const encoder = new TextEncoder();
   await writer.write(encoder.encode(`data: ${JSON.stringify(errorBody)}\n\n`));
+}
+
+/**
+ * Kode + message terstruktur dari body error upstream JSON:
+ * error.code / code (string saja) dan error.message / message /
+ * error (string). Anti-spoof: teks bebas di dalam message tidak
+ * pernah menjadi kode — klasifikasi permanen hanya dari field
+ * terstruktur ini.
+ */
+function extractStructuredError(bodyText) {
+  try {
+    const json = JSON.parse(bodyText);
+    if (!json || typeof json !== "object") return { code: null, message: null };
+    const errObj = json.error && typeof json.error === "object" ? json.error : null;
+    const rawCode = (errObj ? errObj.code : null) ?? json.code;
+    const rawMessage = (errObj && typeof errObj.message === "string" ? errObj.message : null)
+      ?? (typeof json.message === "string" ? json.message : null)
+      ?? (typeof json.error === "string" ? json.error : null);
+    return {
+      code: typeof rawCode === "string" && rawCode.trim() ? rawCode : null,
+      message: rawMessage || null,
+    };
+  } catch {
+    return { code: null, message: null };
+  }
 }
 
 /**
  * Parse upstream provider error response
  * @param {Response} response - Fetch response from provider
  * @param {object} [executor] - Optional executor with parseError() override for provider-specific parsing
- * @returns {Promise<{statusCode: number, message: string, resetsAtMs?: number}>}
+ * @returns {Promise<{statusCode: number, message: string, errorCode: string|null, resetsAtMs?: number}>}
  */
 export async function parseUpstreamError(response, executor = null) {
   let bodyText = "";
@@ -73,29 +114,37 @@ export async function parseUpstreamError(response, executor = null) {
     : null;
   const retryResetsAtMs = retryAfterMs !== null ? Date.now() + retryAfterMs : undefined;
 
+  const structured = extractStructuredError(bodyText);
+
   // Let executor-specific parser extract provider-specific fields (e.g. codex resetsAtMs)
   if (executor && typeof executor.parseError === "function") {
     try {
       const parsed = executor.parseError(response, bodyText);
       if (parsed && typeof parsed === "object") {
-        const msg = parsed.message || DEFAULT_ERROR_MESSAGES[response.status] || `Upstream error: ${response.status}`;
-        return { statusCode: parsed.status || response.status, message: msg, resetsAtMs: parsed.resetsAtMs ?? retryResetsAtMs, retryAfterMs: parsed.resetsAtMs != null ? parsed.resetsAtMs - Date.now() : retryAfterMs };
+        // REVISE P0: BaseExecutor.parseError (jalur DefaultExecutor,
+        // mis. hdpl) tidak mengembalikan code dan message-nya body
+        // mentah. Kode/message khusus executor menang; bila absen
+        // (atau message masih body mentah), ambil yang terstruktur
+        // dari bodyText — kalau tidak, 403 model_not_allowed lolos
+        // sebagai error generik -> lock 120 detik + bungkus 503.
+        const errorCode = typeof parsed.code === "string" && parsed.code.trim()
+          ? parsed.code : structured.code;
+        const customMessage = typeof parsed.message === "string"
+          && parsed.message && parsed.message !== bodyText
+          ? parsed.message : null;
+        const msg = customMessage || structured.message || parsed.message
+          || DEFAULT_ERROR_MESSAGES[response.status]
+          || `Upstream error: ${response.status}`;
+        return { statusCode: parsed.status || response.status, message: msg, errorCode, resetsAtMs: parsed.resetsAtMs ?? retryResetsAtMs, retryAfterMs: parsed.resetsAtMs != null ? parsed.resetsAtMs - Date.now() : retryAfterMs };
       }
     } catch { /* fall through to default parsing */ }
   }
 
-  let message = "";
-  try {
-    const json = JSON.parse(bodyText);
-    message = json.error?.message || json.message || json.error || bodyText;
-  } catch {
-    message = bodyText;
-  }
+  const finalMessage = structured.message || bodyText
+    || DEFAULT_ERROR_MESSAGES[response.status]
+    || `Upstream error: ${response.status}`;
 
-  const messageStr = typeof message === "string" ? message : JSON.stringify(message);
-  const finalMessage = messageStr || DEFAULT_ERROR_MESSAGES[response.status] || `Upstream error: ${response.status}`;
-
-  return { statusCode: response.status, message: finalMessage, resetsAtMs: retryResetsAtMs, retryAfterMs };
+  return { statusCode: response.status, message: finalMessage, errorCode: structured.code, resetsAtMs: retryResetsAtMs, retryAfterMs };
 }
 
 /**
@@ -105,13 +154,15 @@ export async function parseUpstreamError(response, executor = null) {
  * @param {number} [resetsAtMs] - Optional precise cooldown expiry (ms epoch) for provider-specific quota errors
  * @returns {{ success: false, status: number, error: string, response: Response, resetsAtMs?: number }}
  */
-export function createErrorResult(statusCode, message, resetsAtMs, extraHeaders = null) {
+export function createErrorResult(statusCode, message, resetsAtMs, extraHeaders = null, errorCode = null) {
+  // Strip sinyal retry untuk penolakan permanen ada di errorResponse.
   return {
     success: false,
     status: statusCode,
     error: message,
+    errorCode: typeof errorCode === "string" ? errorCode : null,
     resetsAtMs,
-    response: errorResponse(statusCode, message, extraHeaders)
+    response: errorResponse(statusCode, message, extraHeaders, errorCode)
   };
 }
 

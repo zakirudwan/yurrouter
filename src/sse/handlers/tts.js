@@ -104,6 +104,10 @@ async function handleSingleModelTts(body, modelStr, responseFormat, language, st
     const credentials = await getProviderCredentials(provider, excludeConnectionIds, model, { preferredConnectionId });
 
     if (!credentials || credentials.allRateLimited) {
+      if (credentials?.permanentDenied) {
+        const denied = credentials.permanentDenied;
+        return errorResponse(denied.status, denied.message, null, denied.code);
+      }
       if (credentials?.allRateLimited) {
         const msg = lastError || credentials.lastError || "Unavailable";
         const status = lastStatus || Number(credentials.lastErrorCode) || HTTP_STATUS.SERVICE_UNAVAILABLE;
@@ -126,7 +130,7 @@ async function handleSingleModelTts(body, modelStr, responseFormat, language, st
 
     if (result.success) return result.response;
 
-    const { shouldFallback } = await markAccountUnavailable(credentials.connectionId, result.status, result.error, provider, model);
+    const { shouldFallback } = await markAccountUnavailable(credentials.connectionId, result.status, result.error, provider, model, null, result.errorCode || null);
     if (shouldFallback) {
       excludeConnectionIds.add(credentials.connectionId);
       lastError = result.error;

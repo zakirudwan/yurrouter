@@ -281,7 +281,7 @@ export async function handleNonStreamingResponse({ providerResponse, provider, m
         ? upstreamStatus
         : HTTP_STATUS.BAD_GATEWAY;
       appendLog({ status: `FAILED ${status}` });
-      return createErrorResult(status, parsed.error.message || "Upstream SSE stream failed");
+      return createErrorResult(status, parsed.error.message || "Upstream SSE stream failed", undefined, null, typeof parsed.error.code === "string" ? parsed.error.code : null);
     }
     responseBody = parsed;
   } else {
@@ -319,7 +319,7 @@ export async function handleNonStreamingResponse({ providerResponse, provider, m
       ? bodyError
       : (bodyError?.message || "Upstream returned an error in a 200 response body");
     appendLog({ status: `FAILED ${status}` });
-    return createErrorResult(status, message);
+    return createErrorResult(status, message, undefined, null, typeof bodyError?.code === "string" ? bodyError.code : null);
   }
 
   reqLogger.logProviderResponse(providerResponse.status, providerResponse.statusText, providerResponse.headers, responseBody);

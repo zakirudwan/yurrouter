@@ -112,6 +112,10 @@ export async function handleEmbeddings(request) {
 
     // All accounts unavailable
     if (!credentials || credentials.allRateLimited) {
+      if (credentials?.permanentDenied) {
+        const denied = credentials.permanentDenied;
+        return errorResponse(denied.status, denied.message, null, denied.code);
+      }
       if (credentials?.allRateLimited) {
         const errorMsg = lastError || credentials.lastError || "Unavailable";
         const status = lastStatus || Number(credentials.lastErrorCode) || HTTP_STATUS.SERVICE_UNAVAILABLE;
@@ -163,7 +167,7 @@ export async function handleEmbeddings(request) {
       return result.response;
     }
 
-    const { shouldFallback } = await markAccountUnavailable(credentials.connectionId, result.status, result.error, provider, model);
+    const { shouldFallback } = await markAccountUnavailable(credentials.connectionId, result.status, result.error, provider, model, null, result.errorCode || null);
 
     if (shouldFallback) {
       log.warn("AUTH", `Account ${credentials.connectionName} unavailable (${result.status}), trying fallback`);

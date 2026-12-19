@@ -9,6 +9,8 @@
 // bisa dideteksi mesin: kosong, refusal, JSON tak valid (bila client minta
 // JSON), dan output yang mencurigakan pendeknya.
 
+import { classifyPermanentModelError } from "open-sse/services/accountFallback.js";
+
 const REFUSAL_PATTERNS = [
   /maaf,?\s+(saya|aku)\s+tidak\s+bisa/i,
   /maaf,?\s+(saya|aku)\s+tidak\s+dapat/i,
@@ -86,8 +88,14 @@ export function verifyChatOutput({ json, text, expectsJson = false, promptChars 
 }
 
 /** Klasifikasi kegagalan transport/HTTP ke arah eskalasi (Claude review). */
-export function classifyAttemptFailure({ status = null, timeout = false, verifierFailures = [], errorText = "" } = {}) {
+export function classifyAttemptFailure({ status = null, timeout = false, verifierFailures = [], errorText = "", errorCode = null } = {}) {
   if (timeout) return { kind: "timeout", direction: "up", reason: "timeout upstream" };
+  // Penolakan permanen model (403 + kode terstruktur): kandidat ini
+  // tidak akan pernah melayani model itu — menyamping ke kandidat
+  // lain, bukan stop seperti auth generik.
+  if (classifyPermanentModelError(status, errorCode)) {
+    return { kind: "permanent_model_denied", direction: "sideways", reason: `HTTP 403 ${errorCode}` };
+  }
   if (typeof status === "number") {
     if (status === 429) return { kind: "rate_limited", direction: "sideways", reason: "HTTP 429 rate limit" };
     if (status >= 500) return { kind: "server_error", direction: "sideways", reason: `HTTP ${status} upstream` };

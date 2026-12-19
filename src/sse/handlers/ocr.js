@@ -77,6 +77,10 @@ export async function handleOcr(request) {
       preferredConnectionId: resolvePinnedConnectionId(request.headers, body),
     });
     if (!credentials || credentials.allRateLimited) {
+      if (credentials?.permanentDenied) {
+        const denied = credentials.permanentDenied;
+        return errorResponse(denied.status, denied.message, null, denied.code);
+      }
       if (credentials?.allRateLimited) {
         return unavailableResponse(lastStatus || 503, `[${providerId}] ${lastError || credentials.lastError || "Unavailable"}`,
           credentials.retryAfter, credentials.retryAfterHuman);
@@ -100,7 +104,7 @@ export async function handleOcr(request) {
       if (![401, 403, 429].includes(status)) return errorResponse(status, `[${providerId}] ${e.message}`);
       lastError = e.message; lastStatus = status;
       const { shouldFallback } = await markAccountUnavailable(
-        credentials.connectionId, status, e.message, providerId, lockKey);
+        credentials.connectionId, status, e.message, providerId, lockKey, null, e.errorCode || null);
       if (!shouldFallback) return errorResponse(status, `[${providerId}] ${e.message}`);
       exclude.add(credentials.connectionId);
     }

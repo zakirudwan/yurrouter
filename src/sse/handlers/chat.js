@@ -901,6 +901,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
   const excludeConnectionIds = new Set();
   let lastError = null;
   let lastStatus = null;
+  let lastErrorCode = null;
   let lastHeaders = null;
 
   while (true) {
@@ -908,6 +909,13 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
 
     // All accounts unavailable
     if (!credentials || credentials.allRateLimited) {
+      // Penolakan permanen terkarantina: teruskan 403 + kode apa
+      // adanya, tanpa 503/retry-after, upstream tidak dicoba lagi.
+      if (credentials?.permanentDenied) {
+        const denied = credentials.permanentDenied;
+        log.warn("CHAT", `[${provider}/${model}] permanen ditolak [${denied.status} ${denied.code}] — terkarantina sampai config berubah`);
+        return errorResponse(denied.status, denied.message, null, denied.code);
+      }
       if (credentials?.allRateLimited) {
         const errorMsg = lastError || credentials.lastError || "Unavailable";
         const status = HTTP_STATUS.SERVICE_UNAVAILABLE;
@@ -919,7 +927,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
         return errorResponse(HTTP_STATUS.NOT_FOUND, `No active credentials for provider: ${provider}`);
       }
       log.warn("CHAT", "No more accounts available", { provider });
-      return errorResponse(lastStatus || HTTP_STATUS.SERVICE_UNAVAILABLE, lastError || "All accounts unavailable", lastHeaders);
+      return errorResponse(lastStatus || HTTP_STATUS.SERVICE_UNAVAILABLE, lastError || "All accounts unavailable", lastHeaders, lastErrorCode);
     }
 
     // Account selection shown in the unified "▶" line (acc:...)
@@ -1037,13 +1045,14 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
     // Do not persist a modelLock_* for this path.
     const shouldFallback = provider === "antigravity" && quotaResetMs
       ? true
-      : (await markAccountUnavailable(credentials.connectionId, result.status, result.error, provider, model, resetsAtMs)).shouldFallback;
+      : (await markAccountUnavailable(credentials.connectionId, result.status, result.error, provider, model, resetsAtMs, result.errorCode || null)).shouldFallback;
 
     if (shouldFallback) {
       log.warn("FALLBACK", `⇄ ACC:${credentials.connectionName} UNAVAILABLE (${result.status}) → NEXT ACCOUNT`);
       excludeConnectionIds.add(credentials.connectionId);
       lastError = result.error;
       lastStatus = result.status;
+      lastErrorCode = result.errorCode || null;
       lastHeaders = upstreamResponseHeaders(result.response?.headers);
       continue;
     }

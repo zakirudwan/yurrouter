@@ -1,4 +1,17 @@
-import { ERROR_RULES, BACKOFF_CONFIG, TRANSIENT_COOLDOWN_MS } from "../config/errorConfig.js";
+import { ERROR_RULES, BACKOFF_CONFIG, TRANSIENT_COOLDOWN_MS, PERMANENT_MODEL_ERROR_CODES } from "../config/errorConfig.js";
+
+/**
+ * Klasifikasi penolakan permanen model dari status + kode terstruktur
+ * upstream (error.code). Anti-spoof: teks bebas tidak pernah dipakai —
+ * konten user/model yang menyebut "model_not_allowed" tidak memicu
+ * karantina. @returns {string|null} kode ternormalisasi atau null.
+ */
+export function classifyPermanentModelError(status, errorCode) {
+  if (typeof errorCode !== "string") return null;
+  const code = errorCode.trim().toLowerCase();
+  const codes = PERMANENT_MODEL_ERROR_CODES[status];
+  return codes && codes.includes(code) ? code : null;
+}
 
 /**
  * Calculate exponential backoff cooldown for rate limits (429)
@@ -29,7 +42,17 @@ export function getQuotaCooldown(backoffLevel = 0, baseMs = BACKOFF_CONFIG.base)
  * validation 400 means the credential is healthy but this member cannot serve
  * this request, so combo rotation must still try the next member.
  */
-export function checkFallbackError(status, errorText, backoffLevel = 0, provider = null, baseMs = BACKOFF_CONFIG.base) {
+export function checkFallbackError(status, errorText, backoffLevel = 0, provider = null, baseMs = BACKOFF_CONFIG.base, errorCode = null) {
+  // Penolakan permanen menang atas semua aturan teks/status: tidak ada
+  // cooldown/lock, tapi fallback ke akun/model lain tetap boleh sekali
+  // jalan (paket akun lain bisa saja mengizinkan model ini).
+  const permanentCode = classifyPermanentModelError(status, errorCode);
+  if (permanentCode) {
+    return {
+      shouldFallback: true, cooldownMs: 0, permanent: true,
+      errorCode: permanentCode, modelScoped: true,
+    };
+  }
   const lowerError = errorText
     ? (typeof errorText === "string" ? errorText : JSON.stringify(errorText)).toLowerCase()
     : "";
@@ -97,6 +120,7 @@ const ACCOUNT_CODES = new Set(["invalid_api_key", "account_quota_exceeded", "key
 const MODEL_CODES = new Set([
   "model_rate_limit_exceeded", "model_quota_exceeded", "model_capacity_exhausted",
   "model_not_in_plan", "model_not_supported", "model_not_found", "model_access_denied",
+  "model_not_allowed",
 ]);
 
 function namesRequestedModel(lower, model) {
@@ -257,6 +281,90 @@ export function buildClearModelLocksUpdate(connection) {
   return cleared;
 }
 
+/** Prefix karantina permanen per model pada record koneksi. */
+export const MODEL_QUARANTINE_PREFIX = "modelQuarantine_";
+
+export function getModelQuarantineKey(model) {
+  return `${MODEL_QUARANTINE_PREFIX}${model}`;
+}
+
+// Kunci providerSpecificData yang berubah sendiri (refresh token/proxy)
+// dan bukan perubahan config/paket — dikeluarkan dari fingerprint agar
+// refresh rutin tidak menginvalidasi karantina.
+const VOLATILE_PSD_KEYS = new Set([
+  "copilotToken", "copilotTokenExpiresAt",
+  "connectionProxyEnabled", "connectionProxyUrl", "connectionNoProxy",
+  "connectionProxyPoolId", "proxyPoolId", "vercelRelayUrl", "strictProxy",
+]);
+
+function stableStringify(value) {
+  if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
+  if (Array.isArray(value)) return `[${value.map(stableStringify).join(",")}]`;
+  const keys = Object.keys(value).sort();
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${stableStringify(value[k])}`).join(",")}}`;
+}
+
+/**
+ * Fingerprint config koneksi untuk invalidasi karantina: provider,
+ * authType, apiKey, dan providerSpecificData non-volatile (baseUrl,
+ * provider node, enabledModels, dll). Token OAuth yang berputar tidak
+ * ikut — refresh bukan perubahan paket. Hash non-kriptografis (FNV-1a
+ * ganda): hanya deteksi perubahan, bukan penyimpanan rahasia.
+ * Batas jujur: paket upstream yang berubah TANPA config lokal berubah
+ * tidak terdeteksi; user mengedit/menguji ulang koneksi untuk reset.
+ */
+export function connectionConfigFingerprint(connection) {
+  if (!connection) return "";
+  const psd = { ...(connection.providerSpecificData || {}) };
+  for (const key of VOLATILE_PSD_KEYS) delete psd[key];
+  const material = stableStringify({
+    provider: connection.provider || null,
+    authType: connection.authType || null,
+    apiKey: connection.apiKey || null,
+    providerSpecificData: psd,
+  });
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < material.length; i++) {
+    const c = material.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b) >>> 0;
+  }
+  return `${h1.toString(16)}-${h2.toString(16)}`;
+}
+
+/** Update object untuk mengkarantina model+koneksi (tanpa expiry). */
+export function buildModelQuarantineUpdate(model, { status, code, message, fingerprint }) {
+  return {
+    [getModelQuarantineKey(model)]: {
+      status, code,
+      message: typeof message === "string" ? message.slice(0, 200) : "",
+      fingerprint,
+      at: new Date().toISOString(),
+    },
+  };
+}
+
+/**
+ * Karantina aktif untuk model ini, atau null. Aktif hanya bila
+ * fingerprint config saat ini sama dengan saat penolakan dicatat;
+ * config berubah = karantina gugur dan model boleh dicoba lagi.
+ */
+export function getModelQuarantine(connection, model) {
+  if (!connection || !model) return null;
+  let entry = connection[getModelQuarantineKey(model)];
+  if (typeof entry === "string") {
+    try { entry = JSON.parse(entry); } catch { return null; }
+  }
+  if (!entry || typeof entry !== "object" || !entry.code) return null;
+  if (entry.fingerprint !== connectionConfigFingerprint(connection)) return null;
+  return entry;
+}
+
+export function isModelQuarantined(connection, model) {
+  return getModelQuarantine(connection, model) !== null;
+}
+
 /**
  * Filter available accounts (not in cooldown)
  */
@@ -296,11 +404,11 @@ export function resetAccountState(account) {
  * @param {string} errorText - Error message
  * @returns {object} Updated account with error state
  */
-export function applyErrorState(account, status, errorText) {
+export function applyErrorState(account, status, errorText, errorCode = null) {
   if (!account) return account;
 
   const backoffLevel = account.backoffLevel || 0;
-  const { cooldownMs, newBackoffLevel } = checkFallbackError(status, errorText, backoffLevel);
+  const { cooldownMs, newBackoffLevel } = checkFallbackError(status, errorText, backoffLevel, null, BACKOFF_CONFIG.base, errorCode);
 
   return {
     ...account,

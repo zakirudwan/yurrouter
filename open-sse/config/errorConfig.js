@@ -28,6 +28,24 @@ export const DEFAULT_ERROR_MESSAGES = {
   504: "Gateway timeout"
 };
 
+// Penolakan permanen model (fix A, 19 Des 2026): upstream menolak model
+// ini untuk paket/akun koneksi tersebut (bukti log: hdpl 403
+// model_not_allowed, paket hanya DeepSeek). Bukan gangguan sementara:
+// diteruskan apa adanya ke klien, tanpa cooldown/lock, model+koneksi
+// dikarantina sampai config berubah. Klasifikasi HANYA dari pasangan
+// status + kode terstruktur error.code upstream — tidak pernah dari
+// substring teks bebas (bisa disisipkan konten user/model).
+// model_not_in_plan/model_access_denied adalah kelas yang sama
+// (paket/akses model, sudah model-scoped di classifyErrorScope).
+// GAP eksplisit: model_not_found (404) SENGAJA tidak masuk — belum
+// ada bukti log bahwa itu penolakan paket permanen (bisa typo model
+// atau katalog berubah sesaat; kode itu juga kode generik
+// ERROR_TYPES 404). Perilakunya tetap lock 120 detik. Jangan
+// perluas daftar ini tanpa bukti upstream baru.
+export const PERMANENT_MODEL_ERROR_CODES = {
+  403: ["model_not_allowed", "model_not_in_plan", "model_access_denied"],
+};
+
 // Exponential backoff config for rate limits
 export const BACKOFF_CONFIG = {
   base: 2000,

@@ -154,6 +154,16 @@ const corpus = [
     stickyModel: "b", hasResolver: true, choice: "a", confidence: 1,
   })],
   ["comboFailureDecision transien", (cf) => cf.comboFailureDecision(503, "overloaded")],
+  ["checkFallbackError permanen 403", (cf) => cf.checkFallbackError(
+    403, "model not in your plan", 0, "hdpl", undefined, "model_not_allowed")],
+  ["checkFallbackError spoof teks", (cf) => cf.checkFallbackError(
+    403, "model_not_allowed", 0, "hdpl")],
+  ["comboFailureDecision permanen", (cf) => cf.comboFailureDecision(
+    403, "model not in your plan", "hdpl", "model_not_allowed")],
+  ["comboAllFailedDecision permanen", (cf) => cf.comboAllFailedDecision(
+    "denied", 403, true, null, 0, true)],
+  ["applyErrorStateDecision permanen", (cf) => cf.applyErrorStateDecision(
+    { id: "a", backoffLevel: 1 }, 403, "denied", 10000, "model_not_allowed")],
   ["comboFailureDecision request-scoped", (cf) => cf.comboFailureDecision(400, "bad")],
   ["comboAllFailedDecision", (cf) => cf.comboAllFailedDecision(
     "boom", 500, false, 150000, 0)],

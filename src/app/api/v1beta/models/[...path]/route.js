@@ -258,6 +258,13 @@ async function forwardGeminiNativeRequest(request, body, model, action) {
   while (true) {
     const credentials = await getProviderCredentials("gemini", excludeConnectionIds, modelId, { preferredConnectionId: resolvePinnedConnectionId(request.headers) });
     if (!credentials || credentials.allRateLimited) {
+      if (credentials?.permanentDenied) {
+        const denied = credentials.permanentDenied;
+        return Response.json(
+          { error: { message: denied.message, code: denied.code } },
+          { status: denied.status }
+        );
+      }
       console.log(`[GEMINI_NATIVE] exhausted model=${modelId} status=${lastStatus || Number(credentials?.lastErrorCode) || 503} error=${lastError || credentials?.lastError || "No active credentials for provider: gemini"}`);
       return Response.json(
         { error: { message: lastError || credentials?.lastError || "No active credentials for provider: gemini" } },
@@ -348,12 +355,22 @@ async function forwardGeminiNativeRequest(request, body, model, action) {
     }
 
     const errorText = await upstreamResponse.text();
+    // Kode terstruktur saja (anti-spoof) untuk klasifikasi permanen.
+    let upstreamErrorCode = null;
+    try {
+      const parsed = JSON.parse(errorText);
+      const rawCode = (parsed?.error && typeof parsed.error === "object"
+        ? parsed.error.code : null) ?? parsed?.code;
+      upstreamErrorCode = typeof rawCode === "string" ? rawCode : null;
+    } catch { /* bukan JSON */ }
     const { shouldFallback } = await markAccountUnavailable(
       credentials.connectionId,
       upstreamResponse.status,
       errorText,
       "gemini",
-      modelId
+      modelId,
+      null,
+      upstreamErrorCode
     );
 
     if (shouldFallback) {

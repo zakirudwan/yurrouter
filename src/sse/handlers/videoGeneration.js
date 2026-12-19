@@ -165,6 +165,10 @@ export async function handleVideoCreate(request, action) {
     const credentials = await getProviderCredentials(provider, excludeConnectionIds, model, { preferredConnectionId });
 
     if (!credentials || credentials.allRateLimited) {
+      if (credentials?.permanentDenied) {
+        const denied = credentials.permanentDenied;
+        return errorResponse(denied.status, denied.message, null, denied.code);
+      }
       if (credentials?.allRateLimited) {
         const errorMsg = lastError || credentials.lastError || "Unavailable";
         const status = lastStatus || Number(credentials.lastErrorCode) || HTTP_STATUS.SERVICE_UNAVAILABLE;
@@ -207,7 +211,7 @@ export async function handleVideoCreate(request, action) {
 
     // Record the failure (dashboard shows lastError/errorCode → user sees re-auth is needed)
     const { shouldFallback } = await markAccountUnavailable(
-      credentials.connectionId, result.status, sanitizeSecrets(result.error, refreshedCredentials), provider, model
+      credentials.connectionId, result.status, sanitizeSecrets(result.error, refreshedCredentials), provider, model, null, result.errorCode || null
     );
 
     if (shouldFallback && CREATE_ROTATION_STATUSES.has(result.status)) {
@@ -237,6 +241,10 @@ export async function handleVideoGet(request, requestId) {
 
   const credentials = await getProviderCredentials(provider, null, null, { preferredConnectionId });
   if (!credentials || credentials.allRateLimited) {
+    if (credentials?.permanentDenied) {
+      const denied = credentials.permanentDenied;
+      return errorResponse(denied.status, denied.message, null, denied.code);
+    }
     return errorResponse(HTTP_STATUS.BAD_REQUEST, `No credentials for provider: ${provider}`);
   }
 
@@ -264,7 +272,7 @@ export async function handleVideoGet(request, requestId) {
   }
 
   await markAccountUnavailable(
-    credentials.connectionId, result.status, sanitizeSecrets(result.error, refreshedCredentials), provider, null
+    credentials.connectionId, result.status, sanitizeSecrets(result.error, refreshedCredentials), provider, null, null, result.errorCode || null
   );
   return result.response;
 }

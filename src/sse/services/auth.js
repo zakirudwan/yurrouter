@@ -1,6 +1,6 @@
 import { getProviderConnections, getProviderConnectionById, validateApiKey, updateProviderConnection, getSettings, getProxyPools } from "@/lib/localDb";
 import { resolveConnectionProxyConfig, pickProxyPoolId } from "@/lib/network/connectionProxy";
-import { formatRetryAfter, checkFallbackError, classifyErrorScope, isModelLockActive, buildModelLockUpdate, getEarliestModelLockUntil, MODEL_LOCK_PREFIX, MODEL_LOCK_ALL } from "open-sse/services/accountFallback.js";
+import { formatRetryAfter, checkFallbackError, classifyErrorScope, classifyPermanentModelError, isModelLockActive, buildModelLockUpdate, getEarliestModelLockUntil, MODEL_LOCK_PREFIX, MODEL_LOCK_ALL, MODEL_QUARANTINE_PREFIX, getModelQuarantine, buildModelQuarantineUpdate, connectionConfigFingerprint } from "open-sse/services/accountFallback.js";
 import { pickRotationAccount, refundConsecutiveUse } from "open-sse/services/accountRotation.js";
 import { MAX_RATE_LIMIT_COOLDOWN_MS } from "open-sse/config/errorConfig.js";
 import { resolveProviderId, FREE_PROVIDERS } from "@/shared/constants/providers.js";
@@ -104,6 +104,9 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
     const availableConnections = connections.filter(c => {
       if (excludeSet.has(c.id)) return false;
       if (isModelLockActive(c, model)) return false;
+      // Karantina permanen model+koneksi: jangan coba lagi sampai
+      // config koneksi berubah (fingerprint tidak lagi cocok).
+      if (getModelQuarantine(c, model)) return false;
       const enabled = c.providerSpecificData?.enabledModels;
       if (providerId === "codex" && Array.isArray(enabled) && enabled.length && requestedModel && !enabled.includes(requestedModel)) return false;
       // Antigravity: skip if live quota exhausted for this model
@@ -142,6 +145,34 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
         });
       }
       const earliest = expiries.sort()[0] || null;
+      // Semua koneksi terkarantina permanen untuk model ini (atau tidak
+      // ada lock sementara yang memberi waktu retry): kembalikan
+      // penolakan permanennya apa adanya — bukan 503 + retry-after.
+      // Campuran karantina + lock sementara BUKAN permanen
+      // provider-wide: koneksi yang terkunci sementara masih bisa
+      // melayani model ini setelah lock habis, jadi cabang earliest
+      // di bawah yang menjawab (allRateLimited + retryAfter lock).
+      // Koneksi sehat di campuran sudah terpilih di atas.
+      const quarantined = connections
+        .map(c => getModelQuarantine(c, model))
+        .filter(Boolean);
+      if (quarantined.length > 0
+        && (quarantined.length === connections.length || !earliest)) {
+        const denied = quarantined[0];
+        log.warn("AUTH", `${provider} | model ${model || "all"} terkarantina permanen [${denied.status} ${denied.code}] sampai config berubah`);
+        return {
+          allRateLimited: true,
+          permanentDenied: {
+            status: denied.status || 403,
+            code: denied.code,
+            message: denied.message || "Model not allowed for this connection",
+          },
+          retryAfter: null,
+          retryAfterHuman: "",
+          lastError: denied.message || null,
+          lastErrorCode: denied.status || 403,
+        };
+      }
       if (earliest) {
         const earliestConn = lockedConns[0];
         log.warn("AUTH", `${provider} | all ${connections.length} accounts locked for ${model || "all"} (${formatRetryAfter(earliest)}) | lastError=${earliestConn?.lastError?.slice(0, 50)}`);
@@ -257,11 +288,36 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
  * @param {string|null} model - The specific model that triggered the error
  * @returns {{ shouldFallback: boolean, cooldownMs: number }}
  */
-export async function markAccountUnavailable(connectionId, status, errorText, provider = null, model = null, resetsAtMs = null) {
+export async function markAccountUnavailable(connectionId, status, errorText, provider = null, model = null, resetsAtMs = null, errorCode = null) {
   if (!connectionId || connectionId === "noauth") return { shouldFallback: false, cooldownMs: 0 };
   const connections = await getProviderConnections({ provider });
   const conn = connections.find(c => c.id === connectionId);
   const backoffLevel = conn?.backoffLevel || 0;
+
+  // Penolakan permanen model (403 + kode terstruktur, mis.
+  // model_not_allowed): NOL lock/cooldown, karantina model+koneksi
+  // sampai config berubah. Model saudara di koneksi yang sama tetap
+  // jalan; fallback ke akun/model lain boleh sekali jalan.
+  const permanentCode = classifyPermanentModelError(status, errorCode);
+  if (permanentCode) {
+    const reason = typeof errorText === "string" ? errorText.slice(0, 200) : "Provider error";
+    if (conn && model) {
+      await updateProviderConnection(connectionId, {
+        ...buildModelQuarantineUpdate(model, {
+          status, code: permanentCode, message: reason,
+          fingerprint: connectionConfigFingerprint(conn),
+        }),
+        lastError: reason,
+        errorCode: status,
+        lastErrorAt: new Date().toISOString(),
+      });
+    }
+    log.warn("AUTH", `${conn?.displayName || conn?.name || connectionId.slice(0, 8)} model ${model} terkarantina permanen [${status} ${permanentCode}] sampai config berubah`);
+    return {
+      shouldFallback: true, cooldownMs: 0, permanent: true,
+      errorCode: permanentCode, scope: "model",
+    };
+  }
 
   // GitHub premium-request exhaustion is account-wide until the next UTC month.
   const githubResetAtMs = githubMonthlyResetMs(status, errorText, provider);
@@ -296,7 +352,7 @@ export async function markAccountUnavailable(connectionId, status, errorText, pr
       const raw = Number(override.retryDelayMs);
       if (Number.isFinite(raw) && raw >= 1000 && raw <= 3600000) retryDelayMs = raw;
     } catch { /* settings read is best-effort on the error path */ }
-    ({ shouldFallback, cooldownMs, newBackoffLevel } = checkFallbackError(status, errorText, backoffLevel, resolveProviderId(provider), retryDelayMs));
+    ({ shouldFallback, cooldownMs, newBackoffLevel } = checkFallbackError(status, errorText, backoffLevel, resolveProviderId(provider), retryDelayMs, errorCode));
   }
   if (!shouldFallback) return { shouldFallback: false, cooldownMs: 0 };
 
@@ -357,8 +413,11 @@ export async function clearAccountError(connectionId, currentConnection, model =
   const conn = currentConnection._connection || currentConnection;
   const now = Date.now();
   const allLockKeys = Object.keys(conn).filter(k => k.startsWith("modelLock_"));
+  const allQuarantineKeys = Object.keys(conn)
+    .filter(k => k.startsWith(MODEL_QUARANTINE_PREFIX) && conn[k]);
 
-  if (!conn.testStatus && !conn.lastError && allLockKeys.length === 0) return;
+  if (!conn.testStatus && !conn.lastError && allLockKeys.length === 0
+    && allQuarantineKeys.length === 0) return;
 
   // Keys to clear: current model's lock + all expired locks
   const keysToClear = allLockKeys.filter(k => {
@@ -367,15 +426,22 @@ export async function clearAccountError(connectionId, currentConnection, model =
     const expiry = conn[k];
     return expiry && new Date(expiry).getTime() <= now;   // expired
   });
+  // Model yang baru sukses jelas tidak lagi ditolak permanen.
+  if (model && conn[`${MODEL_QUARANTINE_PREFIX}${model}`]) {
+    keysToClear.push(`${MODEL_QUARANTINE_PREFIX}${model}`);
+  }
 
   if (keysToClear.length === 0 && conn.testStatus !== "unavailable" && !conn.lastError) return;
 
-  // Check if any active locks remain after clearing
-  const remainingActiveLocks = allLockKeys.filter(k => {
-    if (keysToClear.includes(k)) return false;
-    const expiry = conn[k];
-    return expiry && new Date(expiry).getTime() > now;
-  });
+  // Check if any active locks/quarantines remain after clearing
+  const remainingActiveLocks = [
+    ...allLockKeys.filter(k => {
+      if (keysToClear.includes(k)) return false;
+      const expiry = conn[k];
+      return expiry && new Date(expiry).getTime() > now;
+    }),
+    ...allQuarantineKeys.filter(k => !keysToClear.includes(k)),
+  ];
 
   const clearObj = Object.fromEntries(keysToClear.map(k => [k, null]));
 

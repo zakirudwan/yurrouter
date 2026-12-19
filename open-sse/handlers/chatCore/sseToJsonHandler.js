@@ -325,7 +325,9 @@ export async function handleForcedSSEToJson({ providerResponse, sourceFormat, ta
         : HTTP_STATUS.BAD_GATEWAY;
       return createErrorResult(
         status,
-        parsed.error.message || "Upstream SSE stream failed"
+        parsed.error.message || "Upstream SSE stream failed",
+        undefined, null,
+        typeof parsed.error.code === "string" ? parsed.error.code : null
       );
     }
 

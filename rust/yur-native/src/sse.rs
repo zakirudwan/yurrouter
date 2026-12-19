@@ -2104,10 +2104,19 @@ pub fn default_error_message(status_code: f64) -> Option<&'static str> {
     }
 }
 
-/// `buildErrorBody(statusCode, message)`: message kosong/null
-/// jatuh ke pesan default status, lalu "An error occurred".
-pub fn build_error_body(status_code: f64, message: Option<&str>) -> Json {
-    let (kind, code) = error_type_for_status(status_code);
+/// `buildErrorBody(statusCode, message, errorCode)`: message
+/// kosong/null jatuh ke pesan default status, lalu "An error
+/// occurred"; kode terstruktur upstream diteruskan apa adanya.
+pub fn build_error_body(
+    status_code: f64,
+    message: Option<&str>,
+    error_code: Option<&str>,
+) -> Json {
+    let (kind, default_code) = error_type_for_status(status_code);
+    let code = match error_code {
+        Some(code) if !code.is_empty() => code,
+        _ => default_code,
+    };
     let message = match message {
         Some(message) if !message.is_empty() => message.to_owned(),
         _ => default_error_message(status_code)
@@ -2131,8 +2140,9 @@ pub fn build_stream_error_frame(
     status_code: f64,
     message: Option<&str>,
     client_format: Option<&str>,
+    error_code: Option<&str>,
 ) -> String {
-    let body = build_error_body(status_code, message);
+    let body = build_error_body(status_code, message, error_code);
     let error = body.get("error").cloned().unwrap_or(Json::Null);
     if client_format == Some("claude") {
         let frame = Json::obj(vec![
@@ -4454,8 +4464,13 @@ mod napi_wrappers {
     pub fn build_error_body_json_napi(
         status_code: f64,
         message: Option<String>,
+        error_code: Option<String>,
     ) -> String {
-        stringify_json(&build_error_body(status_code, message.as_deref()))
+        stringify_json(&build_error_body(
+            status_code,
+            message.as_deref(),
+            error_code.as_deref(),
+        ))
     }
 
     #[napi(js_name = "buildStreamErrorFrame")]
@@ -4463,11 +4478,13 @@ mod napi_wrappers {
         status_code: f64,
         message: Option<String>,
         client_format: Option<String>,
+        error_code: Option<String>,
     ) -> String {
         build_stream_error_frame(
             status_code,
             message.as_deref(),
             client_format.as_deref(),
+            error_code.as_deref(),
         )
     }
 
@@ -5276,23 +5293,31 @@ mod tests {
     #[test]
     fn error_frames_and_responses_helpers() {
         assert_eq!(
-            stringify_json(&build_error_body(429.0, None)),
+            stringify_json(&build_error_body(429.0, None, None)),
             r#"{"error":{"message":"Rate limit exceeded","type":"rate_limit_error","code":"rate_limit_exceeded"}}"#
         );
         assert_eq!(
-            stringify_json(&build_error_body(418.0, Some(""))),
+            stringify_json(&build_error_body(418.0, Some(""), None)),
             r#"{"error":{"message":"An error occurred","type":"invalid_request_error","code":""}}"#
         );
         assert_eq!(
-            stringify_json(&build_error_body(599.0, Some("boom"))),
+            stringify_json(&build_error_body(599.0, Some("boom"), None)),
             r#"{"error":{"message":"boom","type":"server_error","code":"internal_server_error"}}"#
         );
         assert_eq!(
-            build_stream_error_frame(500.0, Some("boom"), Some("claude")),
+            stringify_json(&build_error_body(
+                403.0,
+                Some("model not in your plan"),
+                Some("model_not_allowed")
+            )),
+            r#"{"error":{"message":"model not in your plan","type":"permission_error","code":"model_not_allowed"}}"#
+        );
+        assert_eq!(
+            build_stream_error_frame(500.0, Some("boom"), Some("claude"), None),
             "event: error\ndata: {\"type\":\"error\",\"error\":{\"message\":\"boom\",\"type\":\"server_error\",\"code\":\"internal_server_error\"}}\n\n"
         );
         assert_eq!(
-            build_stream_error_frame(500.0, Some("boom"), Some("openai")),
+            build_stream_error_frame(500.0, Some("boom"), Some("openai"), None),
             format!(
                 "data: {{\"error\":{{\"message\":\"boom\",\"type\":\"server_error\",\"code\":\"internal_server_error\"}}}}\n\n{}",
                 SSE_DONE

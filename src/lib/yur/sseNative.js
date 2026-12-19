@@ -782,19 +782,19 @@ export function defaultErrorMessage(statusCode) {
   return DEFAULT_ERROR_MESSAGES[statusCode] ?? null;
 }
 
-export function buildErrorBody(statusCode, message = null) {
+export function buildErrorBody(statusCode, message = null, errorCode = null) {
   const errorInfo = errorTypeForStatus(statusCode);
   return {
     error: {
       message: message || DEFAULT_ERROR_MESSAGES[statusCode] || "An error occurred",
       type: errorInfo.type,
-      code: errorInfo.code,
+      code: typeof errorCode === "string" && errorCode ? errorCode : errorInfo.code,
     },
   };
 }
 
-export function buildStreamErrorFrame(statusCode, message = null, clientFormat = null) {
-  const { error } = buildErrorBody(statusCode, message);
+export function buildStreamErrorFrame(statusCode, message = null, clientFormat = null, errorCode = null) {
+  const { error } = buildErrorBody(statusCode, message, errorCode);
   return clientFormat === "claude"
     ? formatSseJs({ type: "error", error }, "claude")
     : formatSseJs({ error }, clientFormat) + SSE_DONE;

@@ -736,6 +736,19 @@ export const TRANSIENT_COOLDOWN_MS = 30 * 1000;
 const MAX_RATE_LIMIT_COOLDOWN_MS = 30 * 60 * 1000;
 const COOLDOWN = { long: 2 * 60 * 1000, short: 5 * 1000 };
 
+// Penolakan permanen model: status + kode terstruktur saja
+// (errorConfig.js PERMANENT_MODEL_ERROR_CODES), anti-spoof teks bebas.
+const PERMANENT_MODEL_ERROR_CODES = {
+  403: ["model_not_allowed", "model_not_in_plan", "model_access_denied"],
+};
+
+function classifyPermanentModelError(status, errorCode) {
+  if (typeof errorCode !== "string") return null;
+  const code = errorCode.trim().toLowerCase();
+  const codes = PERMANENT_MODEL_ERROR_CODES[status];
+  return codes && codes.includes(code) ? code : null;
+}
+
 const ERROR_RULES = [
   { provider: "codex", text: "model is not supported when using codex with a chatgpt account", cooldownMs: MAX_RATE_LIMIT_COOLDOWN_MS },
   { provider: "codebuddy-intl", text: "request illegal", backoff: true },
@@ -779,7 +792,15 @@ function checkFallbackErrorFallback(
   backoffLevel = 0,
   provider = null,
   baseMs = BACKOFF_CONFIG.base,
+  errorCode = null,
 ) {
+  const permanentCode = classifyPermanentModelError(status, errorCode);
+  if (permanentCode) {
+    return {
+      shouldFallback: true, cooldownMs: 0, permanent: true,
+      errorCode: permanentCode, modelScoped: true,
+    };
+  }
   const lowerError = errorText
     ? (typeof errorText === "string" ? errorText : JSON.stringify(errorText)).toLowerCase()
     : "";
@@ -825,11 +846,12 @@ export function checkFallbackError(
   backoffLevel = 0,
   provider = null,
   baseMs = BACKOFF_CONFIG.base,
+  errorCode = null,
 ) {
   return callNative(
     "checkFallbackError",
-    { status, errorText: errorText ?? null, backoffLevel, provider, baseMs },
-    () => checkFallbackErrorFallback(status, errorText, backoffLevel, provider, baseMs),
+    { status, errorText: errorText ?? null, backoffLevel, provider, baseMs, errorCode: errorCode ?? null },
+    () => checkFallbackErrorFallback(status, errorText, backoffLevel, provider, baseMs, errorCode),
   );
 }
 
@@ -963,11 +985,11 @@ export function resetAccountState(account) {
   );
 }
 
-function applyErrorStateDecisionFallback(account, status, errorText, nowMs) {
+function applyErrorStateDecisionFallback(account, status, errorText, nowMs, errorCode = null) {
   if (!account) return { account };
   const backoffLevel = account.backoffLevel || 0;
   const { cooldownMs, newBackoffLevel } = checkFallbackErrorFallback(
-    status, errorText, backoffLevel,
+    status, errorText, backoffLevel, null, BACKOFF_CONFIG.base, errorCode,
   );
   const level = newBackoffLevel ?? backoffLevel;
   return {
@@ -983,11 +1005,11 @@ function applyErrorStateDecisionFallback(account, status, errorText, nowMs) {
   };
 }
 
-export function applyErrorStateDecision(account, status, errorText, nowMs) {
+export function applyErrorStateDecision(account, status, errorText, nowMs, errorCode = null) {
   return callNative(
     "applyErrorStateDecision",
-    { account: account ?? null, status, errorText: errorText ?? null, nowMs },
-    () => applyErrorStateDecisionFallback(account, status, errorText, nowMs),
+    { account: account ?? null, status, errorText: errorText ?? null, nowMs, errorCode: errorCode ?? null },
+    () => applyErrorStateDecisionFallback(account, status, errorText, nowMs, errorCode),
   );
 }
 
@@ -1280,8 +1302,8 @@ export function smartComboDecision(input) {
   return callNative("smartComboDecision", input, () => smartComboDecisionFallback(input));
 }
 
-function comboFailureDecisionFallback(status, errorText, provider) {
-  const decision = checkFallbackErrorFallback(status, errorText, 0, provider);
+function comboFailureDecisionFallback(status, errorText, provider, errorCode = null) {
+  const decision = checkFallbackErrorFallback(status, errorText, 0, provider, BACKOFF_CONFIG.base, errorCode);
   if (!decision.shouldFallback && !decision.requestScoped) {
     return { ...decision, action: "return", waitMs: 0 };
   }
@@ -1295,17 +1317,19 @@ function comboFailureDecisionFallback(status, errorText, provider) {
   return { ...decision, action: "next", waitMs };
 }
 
-export function comboFailureDecision(status, errorText, provider = null) {
+export function comboFailureDecision(status, errorText, provider = null, errorCode = null) {
   return callNative(
     "comboFailureDecision",
-    { status, errorText: errorText ?? null, provider },
-    () => comboFailureDecisionFallback(status, errorText, provider),
+    { status, errorText: errorText ?? null, provider, errorCode: errorCode ?? null },
+    () => comboFailureDecisionFallback(status, errorText, provider, errorCode),
   );
 }
 
 function comboAllFailedDecisionFallback(
   lastError, lastStatus, hasRequestScoped, earliestRetryAfterMs, nowMs,
+  hasPermanent = false,
 ) {
+  if (hasPermanent) return { action: "return-permanent" };
   if (hasRequestScoped) return { action: "return-request-scoped" };
   const allDisabled = lastError && lastError.toLowerCase().includes("no credentials");
   const status = allDisabled ? 503 : (lastStatus || 503);
@@ -1320,6 +1344,7 @@ function comboAllFailedDecisionFallback(
 
 export function comboAllFailedDecision(
   lastError, lastStatus, hasRequestScoped, earliestRetryAfterMs, nowMs,
+  hasPermanent = false,
 ) {
   return callNative(
     "comboAllFailedDecision",
@@ -1329,9 +1354,11 @@ export function comboAllFailedDecision(
       hasRequestScoped: Boolean(hasRequestScoped),
       earliestRetryAfterMs: earliestRetryAfterMs ?? null,
       nowMs,
+      hasPermanent: Boolean(hasPermanent),
     },
     () => comboAllFailedDecisionFallback(
       lastError, lastStatus, hasRequestScoped, earliestRetryAfterMs, nowMs,
+      hasPermanent,
     ),
   );
 }

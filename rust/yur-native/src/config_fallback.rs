@@ -2773,16 +2773,38 @@ pub fn get_quota_cooldown(backoff_level: f64, base_ms: f64) -> f64 {
     }
 }
 
+/// Penolakan permanen model: status + kode terstruktur saja
+/// (errorConfig.js PERMANENT_MODEL_ERROR_CODES), anti-spoof teks bebas.
+pub fn classify_permanent_model_error(status: f64, error_code: Option<&str>) -> Option<&'static str> {
+    let code = error_code?.trim().to_lowercase();
+    if status != 403.0 {
+        return None;
+    }
+    ["model_not_allowed", "model_not_in_plan", "model_access_denied"]
+        .into_iter()
+        .find(|candidate| *candidate == code)
+}
+
 /// checkFallbackError(status, errorText, backoffLevel, provider,
-/// baseMs). errorText JSON apa pun: string apa adanya, selain itu
-/// JSON.stringify lalu lowercase (persis aslinya).
+/// baseMs, errorCode). errorText JSON apa pun: string apa adanya,
+/// selain itu JSON.stringify lalu lowercase (persis aslinya).
 pub fn check_fallback_error(
     status: f64,
     error_text: &Json,
     backoff_level: f64,
     provider: Option<&str>,
     base_ms: f64,
+    error_code: Option<&str>,
 ) -> Json {
+    if let Some(permanent_code) = classify_permanent_model_error(status, error_code) {
+        return obj(vec![
+            ("shouldFallback", Json::Bool(true)),
+            ("cooldownMs", n(0.0)),
+            ("permanent", Json::Bool(true)),
+            ("errorCode", s(permanent_code)),
+            ("modelScoped", Json::Bool(true)),
+        ]);
+    }
     let lower_error = if error_text.truthy() {
         match error_text {
             Json::Str(text) => text.to_lowercase(),
@@ -3035,6 +3057,7 @@ pub fn apply_error_state_decision(
     status: f64,
     error_text: &Json,
     now_ms: f64,
+    error_code: Option<&str>,
 ) -> Json {
     if !account.truthy() {
         return obj(vec![("account", account.clone())]);
@@ -3050,6 +3073,7 @@ pub fn apply_error_state_decision(
         backoff_level,
         None,
         BACKOFF_BASE_MS,
+        error_code,
     );
     let cooldown = decision.get("cooldownMs").and_then(|v| v.as_num()).unwrap_or(0.0);
     let new_level = decision
@@ -3649,8 +3673,16 @@ pub fn combo_failure_decision(
     status: f64,
     error_text: &Json,
     provider: Option<&str>,
+    error_code: Option<&str>,
 ) -> Json {
-    let decision = check_fallback_error(status, error_text, 0.0, provider, BACKOFF_BASE_MS);
+    let decision = check_fallback_error(
+        status,
+        error_text,
+        0.0,
+        provider,
+        BACKOFF_BASE_MS,
+        error_code,
+    );
     let should_fallback = decision
         .get("shouldFallback")
         .map(|v| v.truthy())
@@ -3699,7 +3731,11 @@ pub fn combo_all_failed_decision(
     has_request_scoped: bool,
     earliest_retry_after_ms: Option<f64>,
     now_ms: f64,
+    has_permanent: bool,
 ) -> Json {
+    if has_permanent {
+        return obj(vec![("action", s("return-permanent"))]);
+    }
     if has_request_scoped {
         return obj(vec![("action", s("return-request-scoped"))]);
     }
@@ -4431,6 +4467,7 @@ pub fn eval_op(op: &str, input: &Json) -> Json {
             input_num(input, "backoffLevel", 0.0),
             input_str(input, "provider"),
             input_num(input, "baseMs", BACKOFF_BASE_MS),
+            input_str(input, "errorCode"),
         ),
         "isAccountUnavailable" => Json::Bool(is_account_unavailable(
             input.get("untilMs").and_then(|v| v.as_num()),
@@ -4467,6 +4504,7 @@ pub fn eval_op(op: &str, input: &Json) -> Json {
             input_num(input, "status", 0.0),
             input_json(input, "errorText"),
             input_num(input, "nowMs", 0.0),
+            input_str(input, "errorCode"),
         ),
         // Combo
         "reorderByCapabilities" => reorder_by_capabilities(
@@ -4500,6 +4538,7 @@ pub fn eval_op(op: &str, input: &Json) -> Json {
             input_num(input, "status", 0.0),
             input_json(input, "errorText"),
             input_str(input, "provider"),
+            input_str(input, "errorCode"),
         ),
         "comboAllFailedDecision" => combo_all_failed_decision(
             input_str(input, "lastError"),
@@ -4510,6 +4549,10 @@ pub fn eval_op(op: &str, input: &Json) -> Json {
                 .unwrap_or(false),
             input.get("earliestRetryAfterMs").and_then(|v| v.as_num()),
             input_num(input, "nowMs", 0.0),
+            input
+                .get("hasPermanent")
+                .map(|v| v.truthy())
+                .unwrap_or(false),
         ),
         "extractPanelText" => s(&extract_panel_text(input_json(input, "json"))),
         "flattenToolHistory" => flatten_tool_history(input_json(input, "messages")),
@@ -5038,7 +5081,7 @@ mod tests {
     #[test]
     fn fallback_error_rules() {
         let decide = |status: f64, text: &str, provider: Option<&str>| {
-            check_fallback_error(status, &s(text), 0.0, provider, BACKOFF_BASE_MS)
+            check_fallback_error(status, &s(text), 0.0, provider, BACKOFF_BASE_MS, None)
         };
         // Teks menang atas status.
         let d = decide(400.0, "Rate limit exceeded", None);
@@ -5068,7 +5111,7 @@ mod tests {
         assert_eq!(decide(500.0, "boom", None).get("cooldownMs"), Some(&n(TRANSIENT_COOLDOWN_MS)));
         assert_eq!(decide(503.0, "", None).get("cooldownMs"), Some(&n(TRANSIENT_COOLDOWN_MS)));
         // Level backoff dijepit 15.
-        let d = check_fallback_error(429.0, &s(""), 99.0, None, BACKOFF_BASE_MS);
+        let d = check_fallback_error(429.0, &s(""), 99.0, None, BACKOFF_BASE_MS, None);
         assert_eq!(d.get("newBackoffLevel"), Some(&n(15.0)));
     }
 
@@ -5119,14 +5162,14 @@ mod tests {
         assert_eq!(reset.get("backoffLevel"), Some(&n(0.0)));
         assert_eq!(reset.get("status"), Some(&s("active")));
         assert_eq!(reset.get("rateLimitedUntil"), Some(&Json::Null));
-        let applied = apply_error_state_decision(&account, 429.0, &s("rate limit"), 10_000.0);
+        let applied = apply_error_state_decision(&account, 429.0, &s("rate limit"), 10_000.0, None);
         assert_eq!(applied.get("cooldownMs"), Some(&n(4000.0)));
         assert_eq!(applied.get("newBackoffLevel"), Some(&n(2.0)));
         let out = applied.get("account").unwrap();
         assert_eq!(out.get("rateLimitedUntilMs"), Some(&n(14_000.0)));
         assert_eq!(out.get("status"), Some(&s("error")));
         // 400 request-scoped: cooldown 0 -> tidak dikunci.
-        let applied = apply_error_state_decision(&account, 400.0, &s("bad request"), 10_000.0);
+        let applied = apply_error_state_decision(&account, 400.0, &s("bad request"), 10_000.0, None);
         assert_eq!(applied.get("cooldownMs"), Some(&n(0.0)));
         assert_eq!(
             applied.get("account").unwrap().get("rateLimitedUntilMs"),
@@ -5255,21 +5298,44 @@ mod tests {
 
     #[test]
     fn combo_failure_and_all_failed() {
-        let d = combo_failure_decision(503.0, &s("overloaded"), None);
+        let d = combo_failure_decision(503.0, &s("overloaded"), None, None);
         // Backoff cooldown 2000 <= 5000 + status transien -> tunggu.
         assert_eq!(d.get("action"), Some(&s("next")));
         assert_eq!(d.get("waitMs"), Some(&n(2000.0)));
-        let d = combo_failure_decision(500.0, &s("boom"), None);
+        let d = combo_failure_decision(500.0, &s("boom"), None, None);
         assert_eq!(d.get("waitMs"), Some(&n(0.0)));
-        let d = combo_failure_decision(400.0, &s("bad"), None);
+        let d = combo_failure_decision(400.0, &s("bad"), None, None);
         assert_eq!(d.get("action"), Some(&s("next-request-scoped")));
-        let all = combo_all_failed_decision(Some("no credentials"), Some(401.0), false, None, 0.0);
+        let all = combo_all_failed_decision(Some("no credentials"), Some(401.0), false, None, 0.0, false);
         assert_eq!(all.get("status"), Some(&n(503.0)));
-        let all = combo_all_failed_decision(Some("boom"), Some(500.0), false, Some(150_000.0), 0.0);
+        let all = combo_all_failed_decision(Some("boom"), Some(500.0), false, Some(150_000.0), 0.0, false);
         assert_eq!(all.get("status"), Some(&n(500.0)));
         assert_eq!(all.get("retryHuman"), Some(&s("reset after 2m 30s")));
-        let all = combo_all_failed_decision(Some("bad"), Some(400.0), true, None, 0.0);
+        let all = combo_all_failed_decision(Some("bad"), Some(400.0), true, None, 0.0, false);
         assert_eq!(all.get("action"), Some(&s("return-request-scoped")));
+        // Permanen: 403 + kode terstruktur, cooldown 0, menang di akhir.
+        let d = combo_failure_decision(
+            403.0,
+            &s("model not in your plan"),
+            None,
+            Some("model_not_allowed"),
+        );
+        assert_eq!(d.get("permanent"), Some(&Json::Bool(true)));
+        assert_eq!(d.get("cooldownMs"), Some(&n(0.0)));
+        assert_eq!(d.get("action"), Some(&s("next")));
+        // Spoof teks bebas tanpa kode: bukan permanen, lock lama.
+        let d = combo_failure_decision(403.0, &s("model_not_allowed"), None, None);
+        assert_eq!(d.get("permanent"), None);
+        assert_eq!(d.get("cooldownMs"), Some(&n(COOLDOWN_LONG_MS)));
+        let all = combo_all_failed_decision(
+            Some("denied"),
+            Some(403.0),
+            true,
+            None,
+            0.0,
+            true,
+        );
+        assert_eq!(all.get("action"), Some(&s("return-permanent")));
     }
 
     #[test]

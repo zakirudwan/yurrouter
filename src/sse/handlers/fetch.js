@@ -195,6 +195,10 @@ async function handleSingleProviderFetch(body, providerInput, request, apiKey, s
     const credentials = await getProviderCredentials(providerId, excludeConnectionIds, fetchLockKey, { preferredConnectionId: resolvePinnedConnectionId(request.headers, body) });
 
     if (!credentials || credentials.allRateLimited) {
+      if (credentials?.permanentDenied) {
+        const denied = credentials.permanentDenied;
+        return errorResponse(denied.status, denied.message, null, denied.code);
+      }
       if (credentials?.allRateLimited) {
         const errorMsg = lastError || credentials.lastError || "Unavailable";
         const status = lastStatus || Number(credentials.lastErrorCode) || HTTP_STATUS.SERVICE_UNAVAILABLE;
@@ -244,6 +248,8 @@ async function handleSingleProviderFetch(body, providerInput, request, apiKey, s
       result.error,
       providerId,
       fetchLockKey,
+      null,
+      result.errorCode || null,
     );
 
     if (shouldFallback) {

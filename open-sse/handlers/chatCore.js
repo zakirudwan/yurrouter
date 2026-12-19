@@ -9,6 +9,7 @@ import { createRequestLogger } from "../utils/requestLogger.js";
 import { getModelTargetFormat, getModelSupportedFormats, getModelStrip, getModelUpstreamId, getModelType, PROVIDER_ID_TO_ALIAS } from "../config/providerModels.js";
 import { PROVIDERS } from "../config/providers.js";
 import { createErrorResult, parseUpstreamError, formatProviderError } from "../utils/error.js";
+import { classifyPermanentModelError } from "../services/accountFallback.js";
 import { upstreamResponseHeaders } from "../utils/upstreamHeaders.js";
 import { HTTP_STATUS, isTokenSaverBypassed } from "../config/runtimeConfig.js";
 import { handleBypassRequest } from "../utils/bypassHandler.js";
@@ -457,8 +458,22 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
     return createErrorResult(HTTP_STATUS.BAD_GATEWAY, errMsg);
   }
 
+  // Penolakan permanen model (403 + kode terstruktur, mis.
+  // model_not_allowed) bukan masalah token: refresh tidak mengubah
+  // paket, hanya menambah retry delay sebelum fallback. Intip clone
+  // (body asli utuh untuk parseUpstreamError di bawah); gagal intip
+  // = perilaku lama (refresh tetap dicoba).
+  let permanentDenial = false;
+  if (providerResponse.status === HTTP_STATUS.FORBIDDEN
+    && typeof providerResponse.clone === "function") {
+    try {
+      const peek = await parseUpstreamError(providerResponse.clone(), executor);
+      permanentDenial = !!classifyPermanentModelError(peek.statusCode, peek.errorCode);
+    } catch { permanentDenial = false; }
+  }
+
   // Handle 401/403 - try token refresh (skip for noAuth providers)
-  if (!executor.noAuth && (providerResponse.status === HTTP_STATUS.UNAUTHORIZED || providerResponse.status === HTTP_STATUS.FORBIDDEN)) {
+  if (!permanentDenial && !executor.noAuth && (providerResponse.status === HTTP_STATUS.UNAUTHORIZED || providerResponse.status === HTTP_STATUS.FORBIDDEN)) {
     try {
       // Mutate credentials after each successful refresh: rotating refresh_token
       // providers (xAI/grok-cli) issue a new RT on every refresh; without this,
@@ -509,7 +524,7 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
   // Provider returned error
   if (!providerResponse.ok) {
     trackPendingRequest(model, provider, connectionId, false, true);
-    const { statusCode, message, resetsAtMs } = await parseUpstreamError(providerResponse, executor);
+    const { statusCode, message, errorCode, resetsAtMs } = await parseUpstreamError(providerResponse, executor);
     // Free pool (Fase 4): teach the quota engine from this failure — a 429
     // parks the key until reset, a 404 counts toward the model's death.
     // Fire-and-forget; a pool bookkeeping failure must never break the
@@ -546,7 +561,7 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
       log.errorLine(reqTag, "✗", `ERROR ${statusCode} · ${provider}/${model} · ${Date.now() - requestStartTime}ms${urlStr}\n    ${errMsg}`);
     }
     reqLogger.logError(new Error(message), finalBody || translatedBody);
-    return createErrorResult(statusCode, errMsg, resetsAtMs, upstreamResponseHeaders(providerResponse.headers));
+    return createErrorResult(statusCode, errMsg, resetsAtMs, upstreamResponseHeaders(providerResponse.headers), errorCode);
   }
 
   const sharedCtx = { provider, model, body, stream, translatedBody, finalBody, requestStartTime, connectionId, apiKey, clientRawRequest, onRequestSuccess, pxpipe: pxpipeSummary, reqTag, log, piiUnmask: piiUnmask || null };

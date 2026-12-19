@@ -478,9 +478,13 @@ async function handleComboChatInner({
   let earliestRetryAfter = null;
   let lastStatus = null;
   let requestScopedResult = null;
+  let permanentResult = null;
+  const permanentDeniedModels = new Set();
 
   for (let i = 0; i < rotatedModels.length; i++) {
     const modelStr = rotatedModels[i];
+    // Model yang sudah ditolak permanen di combo ini tidak dicoba lagi.
+    if (permanentDeniedModels.has(modelStr)) continue;
     log.info("COMBO", `Trying model ${i + 1}/${rotatedModels.length}: ${modelStr}`);
 
     try {
@@ -570,10 +574,15 @@ async function handleComboChatInner({
       // Extract error info from response
       let errorText = result.statusText || "";
       let retryAfter = null;
+      let errorCode = null;
       try {
         const errorBody = await result.clone().json();
         errorText = errorBody?.error?.message || errorBody?.error || errorBody?.message || errorText;
         retryAfter = errorBody?.retryAfter || null;
+        // Kode terstruktur saja untuk klasifikasi permanen anti-spoof.
+        const rawCode = (errorBody?.error && typeof errorBody.error === "object"
+          ? errorBody.error.code : null) ?? errorBody?.code;
+        errorCode = typeof rawCode === "string" ? rawCode : null;
       } catch {
         // Ignore JSON parse errors
       }
@@ -590,7 +599,19 @@ async function handleComboChatInner({
 
       // Check if should fallback to next model
       const { provider } = parseModel(modelStr);
-      const { shouldFallback, cooldownMs, requestScoped } = checkFallbackError(result.status, errorText, 0, provider);
+      const { shouldFallback, cooldownMs, requestScoped, permanent } =
+        checkFallbackError(result.status, errorText, 0, provider, undefined, errorCode);
+
+      // Penolakan permanen: fallback ke model lain sekali jalan; bila
+      // semua gagal, respons permanen ini yang dikembalikan apa adanya.
+      if (permanent) {
+        permanentDeniedModels.add(modelStr);
+        if (!permanentResult) permanentResult = result;
+        lastError = errorText || String(result.status);
+        if (!lastStatus) lastStatus = result.status;
+        log.warn("COMBO", `Model ${modelStr} ditolak permanen (${result.status} ${errorCode}), trying next`, { status: result.status });
+        continue;
+      }
 
       if (!shouldFallback && !requestScoped) {
         log.warn("COMBO", `Model ${modelStr} failed (no fallback)`, { status: result.status });
@@ -641,6 +662,10 @@ async function handleComboChatInner({
   // synthesized one reaches the client as a 200 carrying an error object, which
   // reads as an empty success, and it buries the member that named the real cause.
   // This is also what the caller saw before combos advanced on these errors.
+  if (permanentResult) {
+    log.warn("COMBO", `No model served the request; returning the permanent denial (${permanentResult.status})`);
+    return permanentResult;
+  }
   if (requestScopedResult) {
     log.warn("COMBO", `No model served the request; returning the first request-scoped failure (${requestScopedResult.status})`);
     return requestScopedResult;

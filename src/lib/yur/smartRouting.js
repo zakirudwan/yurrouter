@@ -341,8 +341,11 @@ export async function classifySmartRequest({ body, sessionId = null, headers = {
 async function readErrorBody(res) {
   try {
     const data = await res.clone().json();
+    const rawCode = (data?.error && typeof data.error === "object"
+      ? data.error.code : null) ?? data?.code;
     return {
       message: data?.error?.message || data?.error || data?.message || "",
+      code: typeof rawCode === "string" ? rawCode : null,
       status: res.status,
     };
   } catch {
@@ -539,6 +542,7 @@ export async function handleSmartChat({
   let sidewaysUsed = 0;
   let escalationCount = 0;
   let lastError = { message: "semua kandidat gagal", status: 503 };
+  let permanentError = null;
   const attemptTimeoutMs = 120_000;
 
   while (attempts.length < maxAttempts) {
@@ -590,9 +594,10 @@ export async function handleSmartChat({
 
     if (!res.ok) {
       const err = await readErrorBody(res);
-      const f = classifyAttemptFailure({ status: res.status, errorText: err.message });
+      const f = classifyAttemptFailure({ status: res.status, errorText: err.message, errorCode: err.code });
       attempts.push({ model: candidate, tier: group.tier, ok: false, status: res.status, latencyMs: Date.now() - attemptStarted, reason: f.reason });
-      lastError = { message: err.message || `HTTP ${res.status}`, status: res.status };
+      lastError = { message: err.message || `HTTP ${res.status}`, status: res.status, code: err.code || null, permanent: f.kind === "permanent_model_denied" };
+      if (lastError.permanent && !permanentError) permanentError = lastError;
       const moved = advanceAfterFailure({ direction: f.direction, group, escalations, plan });
       if (moved === "stop") {
         // Tidak ada kandidat tersisa (auth/request error atau semua tingkat
@@ -674,6 +679,11 @@ export async function handleSmartChat({
 
   outcome = "all_failed";
   await recordDecision({ attempts });
+  // Penolakan permanen dikembalikan apa adanya (403 + kode), bukan
+  // dibungkus envelope semua-gagal.
+  if (permanentError) {
+    return new Response(JSON.stringify({ error: { message: permanentError.message, code: permanentError.code, attempts } }), { status: permanentError.status, headers: { "Content-Type": "application/json" } });
+  }
   const status = lastError.status && lastError.status >= 400 ? lastError.status : 503;
   return new Response(JSON.stringify({ error: { message: `Smart routing: semua kandidat gagal. Terakhir: ${lastError.message}`, code: "yurrouter_all_failed", attempts } }), { status, headers: { "Content-Type": "application/json" } });
 
