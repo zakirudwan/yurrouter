@@ -17,6 +17,14 @@
   import ConfirmDialog from "../../lib/components/ConfirmDialog.svelte";
   import ModelPicker from "../../lib/components/ModelPicker.svelte";
   import RtkFilterPicker from "../../lib/components/RtkFilterPicker.svelte";
+  import {
+    applyRtkDraft,
+    clearRtkDraftIfSame,
+    draftFromPipeline,
+    isRtkDraftDirty,
+    pruneRtkDrafts,
+    rtkChipLabel,
+  } from "../../lib/rtkDraft.js";
   import { invalidateModelPickerData } from "../../lib/modelPicker.js";
   import { fetchSettings, patchSettings } from "../../lib/api.js";
   import { fmtNum } from "../../lib/format.js";
@@ -91,6 +99,17 @@
   let copiedName = $state("");
   let openRtk = $state({});
   let globalRtkEnabled = $state(null);
+  // Draft RTK per combo.id DIMILIKI parent: picker dihancurkan
+  // {#if openRtk} saat <details> ditutup, draft-nya harus bertahan.
+  let rtkDrafts = $state({});
+  // Katalog filter (dari picker yang pernah dibuka) untuk chip summary
+  // (hitungan efektif filters∩categories) + dirty semantik; kosong =
+  // chip tanpa denominator/katalog.
+  let rtkCatalog = $state([]);
+  const rtkAllIds = $derived(rtkCatalog.map((f) => f.id));
+  // Combo yang simpan RTK-nya sedang berjalan (cegah simpan konkuren
+  // dari picker yang ditutup-dibuka saat save pertama belum selesai).
+  let rtkSaving = $state({});
 
   // Form buat/edit (panel inline).
   let formOpen = $state(false);
@@ -166,6 +185,13 @@
       health = healthData && !healthData.error ? healthData : null;
       const alive = new Set(combos.map((c) => c.id));
       selectedIds = selectedIds.filter((id) => alive.has(id));
+      // Draft RTK basi (sudah tidak dirty vs pipeline segar, mis.
+      // berubah dari legacy/tab lain) dibuang; draft dirty dipertahankan.
+      rtkDrafts = pruneRtkDrafts(
+        rtkDrafts,
+        Object.fromEntries(combos.map((c) => [c.id, strategies[c.name]?.pipeline || null])),
+        rtkAllIds,
+      );
     } catch (e) {
       error = e.message || "Gagal memuat combo.";
       errorStatus = e.status || 0;
@@ -205,25 +231,56 @@
     }
   }
 
-  // Simpan allowlist filter RTK per combo ke pipeline.rtk.filters,
-  // section pipeline lain + strategi lain dipertahankan (baca segar).
-  async function saveRtkFilters(comboName, filters) {
-    await persistStrategies((updated) => {
-      const entry = { ...(updated[comboName] || {}) };
-      const pipeline = { ...(entry.pipeline || {}) };
-      const rtk = { ...(pipeline.rtk || {}) };
-      // No-op (sudah semua filter, belum ada section): jangan buat section
-      // baru yang menyalakan RTK hanya karena tombol Simpan ditekan.
-      if (filters === undefined && rtk.filters === undefined && rtk.categories === undefined && rtk.enabled === undefined) return updated;
-      if (rtk.enabled === undefined) rtk.enabled = true; // pertahankan mati bila sengaja dimatikan
-      delete rtk.categories;
-      if (filters === undefined) delete rtk.filters;
-      else rtk.filters = filters;
-      pipeline.rtk = rtk;
-      entry.pipeline = pipeline;
-      updated[comboName] = entry;
-      return updated;
-    });
+  function setRtkDraft(comboId, next) {
+    // next null = hapus draft (cancel / kembali tidak dirty): jangan
+    // simpan snapshot basi di parent.
+    if (next === null) {
+      const rest = { ...rtkDrafts };
+      delete rest[comboId];
+      rtkDrafts = rest;
+      return;
+    }
+    rtkDrafts = { ...rtkDrafts, [comboId]: next };
+  }
+  function rtkDirty(combo, pipeline) {
+    const draft = rtkDrafts[combo.id];
+    return draft ? isRtkDraftDirty(draft, pipeline || null, rtkAllIds) : false;
+  }
+
+  // Simpan draft RTK gabungan (enabled/style/maxLines/filters) per combo
+  // ke pipeline.rtk; section pipeline lain + strategi lain dipertahankan
+  // (persistStrategies baca-segar). No-op bila tidak dirty terhadap data
+  // segar: jangan buat section/menyalakan RTK hanya karena Simpan
+  // ditekan. categories hanya terhapus bila filter diubah
+  // (applyRtkDraft + filtersTouched). Simpan konkuren per combo
+  // dicegah; sesudah simpan draft dibersihkan hanya bila masih identik
+  // dengan yang disimpan (edit baru saat simpan tidak terhapus).
+  async function saveRtk(comboName, draft) {
+    const combo = combos.find((c) => c.name === comboName);
+    if (combo && rtkSaving[combo.id]) {
+      throw new Error("Penyimpanan RTK combo ini sedang berjalan; tunggu selesai dulu.");
+    }
+    if (combo) rtkSaving = { ...rtkSaving, [combo.id]: true };
+    try {
+      await persistStrategies((updated) => {
+        const entry = { ...(updated[comboName] || {}) };
+        const pipeline = { ...(entry.pipeline || {}) };
+        if (!isRtkDraftDirty(draft, entry.pipeline || null, rtkAllIds)) return updated;
+        pipeline.rtk = applyRtkDraft(pipeline.rtk, draft);
+        entry.pipeline = pipeline;
+        updated[comboName] = entry;
+        return updated;
+      });
+      // Bersihkan hanya bila draft parent masih identik dengan yang
+      // disimpan; edit baru saat simpan berjalan tidak boleh terhapus.
+      if (combo) rtkDrafts = clearRtkDraftIfSame(rtkDrafts, combo.id, draft);
+    } finally {
+      if (combo) {
+        const rest = { ...rtkSaving };
+        delete rest[combo.id];
+        rtkSaving = rest;
+      }
+    }
   }
 
   async function bulkSetStrategy(value) {
@@ -842,13 +899,16 @@
           </div>
         {/if}
         <details class="rtk-details" ontoggle={(e) => (openRtk = { ...openRtk, [combo.id]: e.currentTarget.open })}>
-          <summary>Filter RTK per combo</summary>
+          <summary>RTK per combo <span class="yr-chip">{rtkChipLabel({ pipeline: strat.pipeline || null, draft: rtkDrafts[combo.id] ?? null, globalRtkEnabled, allCount: rtkAllIds.length, catalogFilters: rtkCatalog, dirty: rtkDirty(combo, strat.pipeline) })}</span></summary>
           {#if openRtk[combo.id]}
           <RtkFilterPicker
             comboName={combo.name}
             pipeline={strat.pipeline || null}
             {globalRtkEnabled}
-            onSave={(filters) => saveRtkFilters(combo.name, filters)}
+            draft={rtkDrafts[combo.id] ?? draftFromPipeline(strat.pipeline || null)}
+            onDraft={(next) => setRtkDraft(combo.id, next)}
+            onSave={(draft) => saveRtk(combo.name, draft)}
+            onCatalog={(filters) => (rtkCatalog = filters)}
           />
           {/if}
         </details>

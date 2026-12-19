@@ -1,10 +1,19 @@
 <script>
-  // Picker 55 filter RTK per combo (v2) — katalog GET /api/yur/rtk/filters,
-  // simpan ke pipeline.rtk.filters lewat callback parent (persistStrategies
-  // baca-ulang segar, section pipeline lain tidak tertimpa).
-  // Semantik sama legacy: tanpa filters+categories = semua aktif;
-  // picker menulis satu dimensi (filters), categories dibersihkan.
-  let { comboName, pipeline = null, globalRtkEnabled = null, onSave } = $props();
+  // Picker RTK per combo (v2) — paritas legacy PipelineConfigCard.js:
+  // enabled + style + maxLines + 55 filter (katalog GET
+  // /api/yur/rtk/filters). Draft DIMILIKI parent combos (props draft +
+  // onDraft) supaya bertahan saat <details> ditutup/dibuka; komponen ini
+  // dihancurkan {#if openRtk} tapi draft-nya tidak. Simpan gabungan satu
+  // tombol lewat onSave(draft) -> parent persistStrategies baca-segar +
+  // applyRtkDraft (categories hanya terhapus bila filter diubah).
+  import {
+    RTK_STYLES,
+    clampRtkMaxLines,
+    effectiveRtkSelection,
+    isRtkDraftDirty,
+  } from "../rtkDraft.js";
+
+  let { comboName, pipeline = null, globalRtkEnabled = null, draft, onDraft, onSave, onCatalog = null } = $props();
 
   let catalog = $state(null);
   let catalogError = $state("");
@@ -13,38 +22,18 @@
   let saving = $state(false);
   let saveError = $state("");
   let notice = $state("");
-  // Pilihan lokal (dirty): draft null + draftAll false = ikut tersimpan;
-  // draftAll true = reset ke semua (sentinel terpisah, bukan null).
-  let draft = $state(null);
-  let draftAll = $state(false);
 
-  const savedSelected = $derived.by(() => {
-    const rtk = pipeline?.rtk;
-    if (!rtk || (rtk.filters === undefined && rtk.categories === undefined)) return null;
-    const byFilter = rtk.filters === undefined ? null : new Set(rtk.filters);
-    const byCategory =
-      rtk.categories === undefined
-        ? null
-        : new Set((catalog?.filters || []).filter((f) => rtk.categories.includes(f.category)).map((f) => f.id));
-    if (byFilter && byCategory) return new Set([...byFilter].filter((id) => byCategory.has(id)));
-    return byFilter || byCategory || new Set();
-  });
-  const selected = $derived(draftAll ? null : (draft ?? savedSelected));
   const allIds = $derived((catalog?.filters || []).map((f) => f.id));
-  // Dirty = kesetaraan semantik, bukan keberadaan draft: toggle bolak-balik
-  // / klik Semua saat sudah semua / pilih semua manual = tidak dirty,
-  // simpan no-op tidak boleh menyalakan RTK combo.
-  const sameSelection = (a, b) => {
-    const norm = (x) => (x === null || (allIds.length > 0 && x.size === allIds.length && allIds.every((id) => x.has(id))) ? null : x);
-    const na = norm(a), nb = norm(b);
-    if (na === null || nb === null) return na === nb;
-    return na.size === nb.size && [...na].every((id) => nb.has(id));
-  };
-  const dirty = $derived.by(() => {
-    if (!draftAll && draft === null) return false;
-    if (!catalog) return true;
-    return !sameSelection(draftAll ? null : draft, savedSelected);
-  });
+  // Pilihan tampilan: hanya dari draft bila filter disentuh
+  // (filtersTouched); selain itu turunan tersimpan = intersection
+  // filters∩categories (AND sama backend). Snapshot draft.filters
+  // tidak boleh membypass kategori — toggle dari sini tidak menyalakan
+  // filter yang mati via kategori.
+  const selected = $derived(effectiveRtkSelection(draft, pipeline, catalog?.filters || []));
+  // Dirty semantik (rtkDraft.js): toggle bolak-balik / pilih semua
+  // manual / draft default mati tanpa section = tidak dirty, simpan
+  // no-op tidak boleh membuat section atau menyalakan RTK.
+  const dirty = $derived(isRtkDraftDirty(draft, pipeline, allIds));
   const visible = $derived.by(() => {
     const q = search.trim().toLowerCase();
     const list = catalog?.filters || [];
@@ -65,6 +54,11 @@
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data?.error || `Gagal memuat katalog (${res.status})`);
       catalog = data;
+      // Beri tahu parent katalognya supaya chip di summary bisa jujur
+      // soal jumlah filter + dirty semantik setelah details ditutup.
+      // Sengaja BUKAN onDraft: memuat katalog tidak boleh menulis
+      // snapshot draft (basi terhadap pipeline yang berubah belakangan).
+      onCatalog?.(data.filters || []);
     } catch (e) {
       catalogError = e.message || "Gagal memuat katalog filter RTK.";
     } finally {
@@ -73,40 +67,46 @@
   }
   loadCatalog();
 
+  function patch(part) {
+    notice = "";
+    const next = { ...draft, ...part };
+    // Draft yang kembali tidak dirty (toggle-balik) dibuang dari
+    // parent, bukan disimpan sebagai snapshot basi: pipeline yang
+    // berubah dari luar tidak boleh jadi dirty palsu.
+    onDraft(isRtkDraftDirty(next, pipeline, allIds) ? next : null);
+  }
+  function patchFilters(filters) {
+    // Semua = tanpa allowlist (undefined), bukan daftar penuh eksplisit.
+    const isAll =
+      filters !== undefined &&
+      allIds.length > 0 &&
+      filters.length === allIds.length &&
+      allIds.every((id) => filters.includes(id));
+    patch({ filters: isAll ? undefined : filters, filtersTouched: true });
+  }
   function toggle(id) {
     const current = selected === null ? new Set(allIds) : new Set(selected);
     if (current.has(id)) current.delete(id);
     else current.add(id);
-    draft = current;
-    draftAll = false;
-    notice = "";
-  }
-  function setAll() {
-    draft = null;
-    draftAll = true; // semua = tanpa allowlist
-    notice = "";
-  }
-  function setNone() {
-    draft = new Set();
-    draftAll = false;
-    notice = "";
+    patchFilters([...current]);
   }
   function cancelDraft() {
-    draft = null;
-    draftAll = false;
+    notice = "";
+    saveError = "";
+    // Hapus draft parent sepenuhnya (bukan snapshot saved) supaya
+    // perubahan pipeline dari luar terbaca apa adanya.
+    onDraft(null);
   }
   async function save() {
-    if (!dirty) return; // no-op: jangan sentuh config / nyalakan RTK
+    if (saving || !dirty) return; // no-op/konkuren: jangan sentuh config
     saving = true;
     saveError = "";
     notice = "";
     try {
-      const filters = draftAll ? undefined : [...(draft ?? [])];
-      await onSave(filters);
-      cancelDraft();
-      notice = filters === undefined ? "Semua filter RTK aktif untuk combo ini." : `${filters.length} filter RTK tersimpan.`;
+      await onSave(draft);
+      notice = "RTK tersimpan untuk combo ini.";
     } catch (e) {
-      saveError = e.message || "Gagal menyimpan filter RTK.";
+      saveError = e.message || "Gagal menyimpan RTK.";
     } finally {
       saving = false;
     }
@@ -115,33 +115,87 @@
 
 <div class="rtk-picker">
   <div class="rtk-head">
-    <strong>Filter RTK{catalog ? ` (${allIds.length})` : ""}</strong>
+    <strong>RTK per combo</strong>
     <span class="yr-small" aria-live="polite">
-      {#if loadingCatalog}Memuat katalog…
-      {:else if !catalog}Katalog belum termuat
-      {:else if selected === null}Semua filter aktif
-      {:else}{selected.size} dari {allIds.length} aktif{/if}
+      {draft.enabled ? "Nyala" : "Mati"} ·
+      {#if loadingCatalog}memuat katalog…
+      {:else if !catalog}katalog belum termuat
+      {:else if selected === null}semua filter aktif
+      {:else}{selected.size} dari {allIds.length} filter aktif{/if}
       {#if dirty}· belum tersimpan{/if}
     </span>
-    <span class="yr-spacer"></span>
-    <button type="button" class="yr-btn ghost small" aria-label={`Semua filter RTK ${comboName}`} disabled={!catalog || saving} onclick={setAll}>Semua</button>
-    <button type="button" class="yr-btn ghost small" aria-label={`Tidak ada filter RTK ${comboName}`} disabled={!catalog || saving} onclick={setNone}>Tidak ada</button>
+  </div>
+
+  <div class="rtk-controls">
+    <label class="rtk-toggle">
+      <input
+        type="checkbox"
+        checked={draft.enabled}
+        disabled={saving}
+        aria-label={`RTK aktif ${comboName}`}
+        onchange={(e) => patch({ enabled: e.currentTarget.checked })}
+      />
+      <span>RTK aktif untuk combo ini</span>
+    </label>
+    <label class="rtk-field">
+      <span>Gaya jawaban</span>
+      <select
+        class="yr-select"
+        value={draft.style ?? ""}
+        disabled={saving}
+        aria-label={`Gaya jawaban RTK ${comboName}`}
+        onchange={(e) => patch({ style: e.currentTarget.value || null })}
+      >
+        <option value="">Tanpa directive gaya</option>
+        {#each RTK_STYLES as style (style)}
+          <option value={style}>{style}</option>
+        {/each}
+      </select>
+    </label>
+    <label class="rtk-field">
+      <span>Baris maksimum hasil tool</span>
+      <input
+        class="yr-input"
+        type="number"
+        min="0"
+        max="10000"
+        step="1"
+        value={draft.maxLines}
+        disabled={saving}
+        aria-label={`Baris maksimum hasil tool RTK ${comboName}`}
+        oninput={(e) => patch({ maxLines: clampRtkMaxLines(e.currentTarget.value) })}
+      />
+      <span class="yr-small">0 = bawaan filter.</span>
+    </label>
   </div>
 
   {#if globalRtkEnabled === false}
-    <p class="warn-text">Flag global RTK per combo sedang mati (Profil → Fitur) — filter tersimpan tapi belum berjalan sampai flag dinyalakan.</p>
+    <p class="warn-text">Flag global RTK per combo sedang mati (Profil → Fitur) — pengaturan tersimpan tapi belum berjalan sampai flag dinyalakan.</p>
   {/if}
-  {#if pipeline?.rtk && pipeline.rtk.enabled === false}
-    <p class="warn-text">RTK per combo ini sedang mati — menyimpan filter tidak menyalakannya.</p>
+  {#if !draft.enabled}
+    <p class="warn-text">RTK per combo ini mati — pengaturan di bawah tersimpan tapi tidak berjalan sampai dinyalakan.</p>
   {/if}
-  {#if pipeline?.rtk?.categories !== undefined}
-    <p class="warn-text">Combo ini memakai allowlist kategori dari API; menyimpan picker akan menggantinya dengan daftar filter.</p>
+  {#if pipeline?.rtk?.categories !== undefined && !Array.isArray(pipeline.rtk.categories)}
+    <p class="warn-text">Allowlist kategori tersimpan tidak valid (bukan daftar); kategori hanya terhapus bila filter diubah lalu disimpan.</p>
+  {:else if pipeline?.rtk?.categories !== undefined}
+    {#if draft.filtersTouched}
+      <p class="warn-text">Combo ini memakai allowlist kategori dari API; filter sudah diubah, jadi menyimpan akan mengganti kategori dengan daftar filter.</p>
+    {:else}
+      <p class="warn-text">Combo ini memakai allowlist kategori dari API; kategori dipertahankan selama filter tidak diubah, dan hanya terhapus bila filter diubah lalu disimpan.</p>
+    {/if}
   {/if}
   {#if catalogError}
     <p class="warn-text" role="alert">{catalogError}
       <button type="button" class="yr-btn ghost small" onclick={loadCatalog}>Coba lagi</button>
     </p>
   {/if}
+
+  <div class="rtk-head">
+    <strong>Filter RTK{catalog ? ` (${allIds.length})` : ""}</strong>
+    <span class="yr-spacer"></span>
+    <button type="button" class="yr-btn ghost small" aria-label={`Semua filter RTK ${comboName}`} disabled={!catalog || saving} onclick={() => patchFilters(undefined)}>Semua</button>
+    <button type="button" class="yr-btn ghost small" aria-label={`Tidak ada filter RTK ${comboName}`} disabled={!catalog || saving} onclick={() => patchFilters([])}>Tidak ada</button>
+  </div>
 
   {#if catalog}
     <input
@@ -179,8 +233,8 @@
   {/if}
 
   <div class="rtk-actions">
-    <button type="button" class="yr-btn primary small" aria-label={`Simpan filter RTK ${comboName}`} disabled={saving || !catalog || !dirty} onclick={save}>
-      {saving ? "Menyimpan…" : "Simpan filter RTK"}
+    <button type="button" class="yr-btn primary small" aria-label={`Simpan RTK ${comboName}`} disabled={saving || !dirty} onclick={save}>
+      {saving ? "Menyimpan…" : "Simpan RTK"}
     </button>
     {#if dirty}
       <button type="button" class="yr-btn ghost small" disabled={saving} onclick={cancelDraft}>Batalkan perubahan</button>
@@ -194,6 +248,11 @@
   .rtk-picker { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; min-width: 0; }
   .rtk-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   .rtk-head button { min-height: 44px; }
+  .rtk-controls { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; }
+  .rtk-toggle { display: flex; align-items: center; gap: 8px; min-height: 44px; cursor: pointer; font-size: 13px; font-weight: 500; }
+  .rtk-toggle input { width: 20px; height: 20px; flex-shrink: 0; }
+  .rtk-field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 500; min-width: 0; flex: 1 1 180px; max-width: 280px; }
+  .rtk-field .yr-input, .rtk-field .yr-select { min-height: 44px; }
   fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
   legend { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; opacity: .7; padding: 0; }
   .rtk-grid { display: grid; grid-template-columns: 1fr; gap: 4px; margin-top: 4px; }
