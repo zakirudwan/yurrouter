@@ -43,7 +43,12 @@ export const DEFAULT_ERROR_MESSAGES = {
 // ERROR_TYPES 404). Perilakunya tetap lock 120 detik. Jangan
 // perluas daftar ini tanpa bukti upstream baru.
 export const PERMANENT_MODEL_ERROR_CODES = {
-  403: ["model_not_allowed", "model_not_in_plan", "model_access_denied"],
+  // modelnotenabled = penolakan lokal allowlist/disabledModels
+  // (Batch A, kode terstruktur modelNotEnabled dari auth.js;
+  // classify menormalisasi ke huruf kecil). Kelas yang sama:
+  // permanen sampai config berubah, nol lock, combo boleh coba
+  // kandidat lain sekali, jangan bungkus 503 overloaded.
+  403: ["model_not_allowed", "model_not_in_plan", "model_access_denied", "modelnotenabled"],
 };
 
 // Exponential backoff config for rate limits

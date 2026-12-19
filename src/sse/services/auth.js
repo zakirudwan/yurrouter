@@ -3,6 +3,7 @@ import { resolveConnectionProxyConfig, pickProxyPoolId } from "@/lib/network/con
 import { formatRetryAfter, checkFallbackError, classifyErrorScope, classifyPermanentModelError, isModelLockActive, buildModelLockUpdate, getEarliestModelLockUntil, MODEL_LOCK_PREFIX, MODEL_LOCK_ALL, MODEL_QUARANTINE_PREFIX, getModelQuarantine, buildModelQuarantineUpdate, connectionConfigFingerprint } from "open-sse/services/accountFallback.js";
 import { pickRotationAccount, refundConsecutiveUse } from "open-sse/services/accountRotation.js";
 import { MAX_RATE_LIMIT_COOLDOWN_MS } from "open-sse/config/errorConfig.js";
+import { PROVIDER_ID_TO_ALIAS } from "open-sse/config/providerModels.js";
 import { resolveProviderId, FREE_PROVIDERS } from "@/shared/constants/providers.js";
 import { getAntigravityQuotaCache, getAntigravityModelQuota } from "./antigravityQuota.js";
 import {
@@ -24,6 +25,90 @@ function githubMonthlyResetMs(status, errorText, provider) {
   return Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1);
 }
 
+// Batch A allowlist backend: enabledModels per koneksi ditegakkan di
+// routing (bukan cuma listing) untuk provider compatible/custom dan
+// codex — perluasan dari perilaku asal 9Router yang hanya codex.
+// Semantik asal dipertahankan persis: enabledModels absen atau []
+// = passthrough semua model; hanya daftar non-kosong yang membatasi,
+// dan batasnya PER KONEKSI (tidak digabung antar koneksi provider
+// sama). Cek dilakukan di sini, sesudah resolusi alias model /
+// prefix provider-node / anggota combo ke provider+model final oleh
+// pemanggil, jadi alias tidak bisa mengelabui cek.
+function isAllowlistProvider(providerId) {
+  return providerId === "codex"
+    || providerId.startsWith("openai-compatible-")
+    || providerId.startsWith("anthropic-compatible-")
+    || providerId.startsWith("custom-embedding-");
+}
+
+// Kunci semu handler non-model (search/fetch/ocr memakai
+// `websearch:<provider>` dsb sebagai kunci lock, bukan model).
+// Itu bukan request model: allowlist/disabled tidak berlaku.
+function isSyntheticLockKey(model) {
+  return typeof model === "string"
+    && /^(websearch|webfetch|ocr):/.test(model);
+}
+
+// Normalisasi id model untuk perbandingan allowlist/disabled:
+// buang penanda konteks [1m], suffix thinking "(level)", dan prefix
+// provider/alias/prefix-node bila entri daftar ditulis bentuk
+// "prefix/model" (listing /v1/models melakukan hal yang sama).
+// [1m] dan (level) dibuang bergantian sampai stabil: bentuk sah
+// gabungan "model[1m](high)" maupun "model(high)[1m]" sama-sama
+// ternormalisasi ke "model" (satu urutan saja salah tolak di sisi
+// enabled dan membypass di sisi disabled).
+function normalizeModelIdForAllowlist(value, prefixes = []) {
+  if (typeof value !== "string") return null;
+  let id = value.trim();
+  let previous;
+  do {
+    previous = id;
+    id = id.replace(/\[1m\]$/i, "").trim()
+      .replace(/\([^()]+\)\s*$/, "").trim();
+  } while (id !== previous);
+  for (const prefix of prefixes) {
+    if (prefix && id.startsWith(`${prefix}/`)) {
+      id = id.slice(prefix.length + 1).trim();
+      break;
+    }
+  }
+  return id || null;
+}
+
+function connectionAllowsModel(connection, providerId, model) {
+  if (!model || isSyntheticLockKey(model)) return true;
+  if (!isAllowlistProvider(providerId)) return true;
+  const enabled = connection?.providerSpecificData?.enabledModels;
+  if (!Array.isArray(enabled) || enabled.length === 0) return true;
+  const prefixes = [
+    providerId,
+    PROVIDER_ID_TO_ALIAS[providerId] || null,
+    connection?.providerSpecificData?.prefix,
+  ].filter((p) => typeof p === "string" && p.trim());
+  const allowed = new Set(
+    enabled
+      .map((entry) => normalizeModelIdForAllowlist(entry, prefixes))
+      .filter(Boolean),
+  );
+  const target = normalizeModelIdForAllowlist(model, prefixes);
+  return target !== null && allowed.has(target);
+}
+
+function modelNotEnabledDenied(providerId, model) {
+  return {
+    allRateLimited: true,
+    permanentDenied: {
+      status: 403,
+      code: "modelNotEnabled",
+      message: `Model ${model} is not enabled for provider ${providerId}`,
+    },
+    retryAfter: null,
+    retryAfterHuman: "",
+    lastError: `Model ${model} is not enabled for provider ${providerId}`,
+    lastErrorCode: 403,
+  };
+}
+
 /**
  * Get provider credentials from localDb
  * Filters out unavailable accounts and returns the selected account based on strategy
@@ -37,7 +122,9 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
     ? excludeConnectionIds
     : (excludeConnectionIds ? new Set([excludeConnectionIds]) : new Set());
   const preferredConnectionId = options?.preferredConnectionId || null;
-  const requestedModel = options?.requestedModel || model;
+  // options.requestedModel (varian penanda konteks dari chat.js)
+  // sengaja TIDAK dipakai untuk allowlist: cek memakai model final
+  // hasil resolusi alias/combo, bukan nama yang diminta klien.
   // Acquire mutex to prevent race conditions
   const currentMutex = selectionMutex;
   let resolveMutex;
@@ -48,6 +135,67 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
 
     // Resolve alias to provider ID (e.g., "kc" -> "kilocode")
     const providerId = resolveProviderId(provider);
+
+    // disabledModels (per provider, kunci alias dan/atau providerId
+    // seperti listing) ditegakkan di routing untuk semua provider,
+    // bukan cuma disembunyikan dari /v1/models. Baca gagal =
+    // fail-open persis listing (catch -> {}), bukan blokir semua.
+    if (model && !isSyntheticLockKey(model)) {
+      try {
+        // Dynamic import: mock localDb lama di tes yang belum punya
+        // getDisabledModels meledak saat export diakses — tertangkap
+        // catch di bawah = fail-open, bukan crash routing.
+        const { getDisabledModels } = await import("@/lib/localDb");
+        const disabledByAlias = await getDisabledModels();
+        const alias = PROVIDER_ID_TO_ALIAS[providerId] || null;
+        const prefixes = [providerId, alias]
+          .filter((p) => typeof p === "string" && p.trim());
+        // Prefix node koneksi terpilih ikut jadi kunci dan prefix
+        // yang distrip, persis pola sisi enabled: entri
+        // "myprefix/model-b" di kunci provider dan kunci
+        // "myprefix" sama-sama tertutup. Hanya prefix koneksi
+        // provider ini — id sah ber-slash ("vendor/model") dan
+        // prefix provider lain tidak ikut distrip/ditolak.
+        // Koneksi hanya dibaca bila ada entri disabled; gagal
+        // baca tidak menggugurkan penegakan kunci provider/alias.
+        const hasDisabledEntries = disabledByAlias
+          && typeof disabledByAlias === "object"
+          && Object.values(disabledByAlias)
+            .some((v) => Array.isArray(v) && v.length > 0);
+        if (hasDisabledEntries) {
+          try {
+            const conns = await getProviderConnections(
+              { provider: providerId, isActive: true });
+            for (const c of conns || []) {
+              const prefix = c?.providerSpecificData?.prefix;
+              if (typeof prefix === "string" && prefix.trim()
+                && !prefixes.includes(prefix.trim())) {
+                prefixes.push(prefix.trim());
+              }
+            }
+          } catch {
+            // tetap tegakkan kunci provider/alias di bawah
+          }
+        }
+        const target = normalizeModelIdForAllowlist(model, prefixes);
+        const disabledIds = new Set(
+          prefixes.flatMap((key) =>
+            Array.isArray(disabledByAlias?.[key])
+              ? disabledByAlias[key] : []),
+        );
+        const disabledNormalized = new Set(
+          [...disabledIds]
+            .map((entry) => normalizeModelIdForAllowlist(entry, prefixes))
+            .filter(Boolean),
+        );
+        if (target && disabledNormalized.has(target)) {
+          log.warn("AUTH", `${provider} | model ${model} dinonaktifkan (disabledModels) [403 modelNotEnabled]`);
+          return modelNotEnabledDenied(providerId, model);
+        }
+      } catch {
+        // fail-open: sama seperti listing saat DB tidak terbaca
+      }
+    }
 
     // Inject a virtual connection for no-auth free providers (with optional proxy pool from settings).
     // Deactivated dihormati: bila provider punya baris koneksi tersimpan
@@ -105,15 +253,23 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
     const isAntigravity = providerId === "antigravity";
     const antigravityQuotaCache = isAntigravity && model ? getAntigravityQuotaCache() : null;
 
+    // Allowlist per koneksi: koneksi yang tidak mengizinkan model
+    // final ini tidak pernah dipilih, walau koneksi lain provider
+    // sama mengizinkannya (merge longgar dilarang).
+    const allowlistDeniedIds = new Set(
+      connections
+        .filter((c) => !connectionAllowsModel(c, providerId, model))
+        .map((c) => c.id),
+    );
+
     // Filter out model-locked, excluded, and Antigravity quota-exhausted connections.
     const availableConnections = connections.filter(c => {
       if (excludeSet.has(c.id)) return false;
+      if (allowlistDeniedIds.has(c.id)) return false;
       if (isModelLockActive(c, model)) return false;
       // Karantina permanen model+koneksi: jangan coba lagi sampai
       // config koneksi berubah (fingerprint tidak lagi cocok).
       if (getModelQuarantine(c, model)) return false;
-      const enabled = c.providerSpecificData?.enabledModels;
-      if (providerId === "codex" && Array.isArray(enabled) && enabled.length && requestedModel && !enabled.includes(requestedModel)) return false;
       // Antigravity: skip if live quota exhausted for this model
       if (isAntigravity && model && antigravityQuotaCache) {
         const connQuotas = antigravityQuotaCache.get(c.id);
@@ -138,6 +294,18 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
     });
 
     if (availableConnections.length === 0) {
+      // Semua kandidat yang belum dicoba ditolak allowlist per
+      // koneksi: penolakan permanen terstruktur modelNotEnabled,
+      // bukan null (handler membungkus 404/503) dan tanpa lock.
+      // Campuran allowlist-ditolak + lock sementara pada koneksi
+      // yang MENGIZINKAN model bukan permanen: lock-nya yang
+      // menjawab di bawah.
+      const candidates = connections.filter((c) => !excludeSet.has(c.id));
+      if (candidates.length > 0
+        && candidates.every((c) => allowlistDeniedIds.has(c.id))) {
+        log.warn("AUTH", `${provider} | model ${model} tidak diizinkan allowlist koneksi mana pun [403 modelNotEnabled]`);
+        return modelNotEnabledDenied(providerId, model);
+      }
       // Find earliest persistent lock or lazy Antigravity quota-cache reset for retry timing.
       const lockedConns = connections.filter(c => isModelLockActive(c, model));
       const expiries = lockedConns.map(c => getEarliestModelLockUntil(c)).filter(Boolean);
