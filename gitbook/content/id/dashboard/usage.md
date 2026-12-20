@@ -20,7 +20,7 @@ Kartu **Penghematan Smart Routing** hanya ada di Usage Overview dashboard lama (
 Cara membaca kartu:
 
 1. Buka **Usage** di dashboard lama (legacy), atau dari Usage v2 klik **Detail di dashboard lama**.
-2. Pilih periode kartu: `7d` (7 hari terakhir), `30d` (30 hari terakhir), atau `all` (semua). Nilai periode lain jatuh ke `30d`.
+2. Pilih periode di pemilih periode halaman: kartu ini tidak punya pemilih periode sendiri dan mengikuti pemilih halaman itu, yang bawaannya **Today** (`today`) — `today` bukan periode kartu, jadi kartu jatuh ke `30d` sampai kamu memilih `7d` (7 hari terakhir), `30d` (30 hari terakhir), atau `all` (semua); nilai periode lain juga jatuh ke `30d`.
 3. Baca **Biaya aktual (semua request tercatat)**: biaya aktual dalam USD dan rupiah.
 4. Baca **Hemat vs semua-model-termahal** dan **Hemat vs model default**: selisih baseline dikurangi biaya aktual, dalam USD dan rupiah.
 5. Bila perlu, atur **Model default (baseline kedua)** di kartu itu, lalu simpan.

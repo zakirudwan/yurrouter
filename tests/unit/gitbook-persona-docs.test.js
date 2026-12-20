@@ -105,7 +105,9 @@ describe("D1 persona docs fakta kode", () => {
   it("cap chat-script dari kode + cap prompt/total/preset/binding/globalExcludes muncul", () => {
     for (const md of docs()) {
       for (const v of Object.values(CHAT_SCRIPT_CAPS)) expect(md).toContain(String(v));
-      for (const tok of ["32000", "64000", "50", "200", "100"]) expect(md, tok).toContain(tok);
+      for (const tok of ["32000", "64000", "50", "200", "100"])
+        expect(md, tok).toMatch(new RegExp(`\\b${tok}\\b`));
+      expect(md).toContain("**OFF**");
     }
   });
   it("token fakta scope/urutan/keyword/posisi muncul di dua bahasa", () => {
@@ -138,7 +140,8 @@ describe("D1 persona docs fakta kode", () => {
   it("link internal target sama EN/ID, ada, tanpa /en/ atau /id/", () => {
     const [en, id] = docs();
     expect(links(en)).toEqual(links(id));
-    expect(links(en)).toContain("settings.md");
+    expect(links(en)).toContain("../settings/");
+    for (const target of links(en)) expect(target, target).not.toMatch(/\.md($|#)/);
     for (const target of links(en)) {
       expect(target).not.toMatch(/^\/(en|id)\//);
       expect(target).not.toContain("/en/");
@@ -149,5 +152,32 @@ describe("D1 persona docs fakta kode", () => {
         expect(exists(join("gitbook/content/id/dashboard", clean)), `id ${clean}`).toBe(true);
       }
     }
+  });
+
+  it("legacy per-combo Routing + gerbang keyword binding disebut dua bahasa", () => {
+    const [en, id] = docs();
+    for (const md of [en, id])
+      for (const t of ["legacy", "Routing", "**Preset persona (array JSON)**"])
+        expect(md, t).toContain(t);
+    expect(en).toMatch(/at least one binding/i);
+    expect(id).toMatch(/minimal satu binding/i);
+    expect(en).toContain("below the combo binding");
+    expect(en).toContain("above the provider");
+    expect(en).toContain("combo layer position");
+    expect(id).toContain("di bawah binding combo");
+    expect(id).toContain("di atas provider");
+    expect(id).toContain("posisi lapis combo");
+  });
+  it("opt-out total hanya selama scope-nya aktif; scope mati global tetap terpasang", () => {
+    const [en, id] = docs();
+    expect(en).toContain("while its scope is active");
+    expect(en).toContain("global layer is still applied");
+    expect(id).toContain("selama scope-nya aktif");
+    expect(id).toContain("lapis global tetap terpasang");
+  });
+  it("EN label asli Fitur (feature flag), bukan Features card karangan", () => {
+    const [en] = docs();
+    expect(en).toContain("**Fitur (feature flag)**");
+    expect(en).not.toContain("Features card");
   });
 });

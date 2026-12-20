@@ -11,14 +11,14 @@ belum ada preset sampai kamu mengisi sendiri, dan YurRouter tidak
 menyediakan teks persona siap pakai.
 
 Kartunya bernama **Prompt Injection / Persona semua scope** di halaman
-[Settings](settings.md) (Profil), tepat di bawah kartu Fitur tempat
+[Settings](../settings/) (Profil), tepat di bawah kartu Fitur tempat
 flag-nya dinyalakan.
 
 ## Sebelum mulai: nyalakan flag Persona
 
 Flag `persona` default **OFF** (mati). Persona tidak akan terpasang
 sebelum flag itu kamu nyalakan di kartu Fitur di halaman
-[Settings](settings.md), walaupun preset dan binding sudah tersimpan.
+[Settings](../settings/), walaupun preset dan binding sudah tersimpan.
 Menekan **Simpan persona** hanya menyimpan preset dan binding —
 simpan **tidak** menyalakan flag. Urutan aman: buat preset, tempelkan
 ke scope, tekan **Simpan persona**, lalu nyalakan flag **Persona**
@@ -102,9 +102,12 @@ yang cocok disisipkan berurutan:
 
 Tiga aturan yang sering tertukar:
 
-- **Binding mati yang cocok = opt-out total.** Satu saja binding cocok
-  dengan **Aktif** mati membatalkan semua lapis stacking, termasuk
-  keyword. Ini penolakan eksplisit, bukan sekadar melewati scope itu.
+- **Binding mati yang cocok = opt-out total selama scope-nya aktif.**
+  Satu saja binding cocok dengan **Aktif** mati membatalkan semua lapis
+  stacking, termasuk keyword. Ini penolakan eksplisit, bukan sekadar
+  melewati scope itu. Kalau **Scope aktif** binding itu yang mati, ia
+  tidak meng-opt-out: lapis global tetap terpasang (bila global sendiri
+  nyala) dan kandidat mati itu dibuang sebagai `scope-disabled`.
 - **Eksklusif menang sendiri.** Bila ada binding **Eksklusif** yang
   eligible, yang pertama menurut prioritas scope
   (`combo > provider > model > apiKey > global`) terpasang sendirian
@@ -174,10 +177,21 @@ apiKey dan bukan ke global.
   persona apa pun yang terpasang, dari scope mana pun maupun keyword.
   Maksimal 100 rule `globalExcludes`.
 
-Catatan penting: `keywords`, `excludes`, dan `globalExcludes` **tidak
-diedit dari kartu** Persona. Kartu mempertahankan nilai yang sudah
-ada apa adanya supaya tidak hilang; mengubahnya dilakukan lewat API
-atau config, bukan dari kartu ini.
+Catatan penting: `keywords`, `excludes`, dan `globalExcludes` scoped
+**tidak diedit dari kartu** Persona. Kartu mempertahankan nilai yang
+sudah ada apa adanya supaya tidak hilang; mengubahnya dilakukan lewat
+API atau config, bukan dari kartu ini.
+
+Persona legacy per-combo itu terpisah: di halaman Routing legacy, tiap
+combo bisa membawa preset JSON — termasuk `keywords`-nya — yang diedit
+di **Preset persona (array JSON)** di sana, bukan di kartu Persona.
+Saat stacking mati, preset legacy itu duduk
+di bawah binding combo dan di atas provider dalam prioritas; saat
+stacking nyala, ia mengambil posisi lapis combo. Gerbang keyword:
+preset keyword scoped hanya hidup bila minimal satu binding ada di
+scope mana pun, atau bila persona
+legacy per-combo aktif — config scoped yang isinya keyword saja tanpa
+binding sama sekali tidak akan jalan.
 
 ## Kenapa persona tidak terpasang
 

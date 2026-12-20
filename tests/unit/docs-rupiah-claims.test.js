@@ -49,7 +49,7 @@ describe("D3 anti-klaim Token Saver-rupiah", () => {
   it("token-saver.md dua bahasa: langkah 6 arahkan Usage, Token Saver hanya memampatkan", () => {
     for (const lang of ["en", "id"]) {
       const md = read(`gitbook/content/${lang}/dashboard/token-saver.md`);
-      expect(md, lang).not.toMatch(/rupiah savings|hematnya di rupiah/i);
+      expect(md, lang).not.toMatch(/penghematan rupiah|rupiah savings/i);
       expect(md, lang).toContain("../usage/");
       expect(md, lang).toMatch(/only compresses|hanya memampatkan/i);
     }
@@ -127,6 +127,26 @@ describe("D3 metodologi penghematan di usage.md", () => {
           expect(exists(resolved), `${lang}/${page} -> ${target}`).toBe(true);
         }
       }
+    }
+  });
+
+  it("periode kartu ikut selector halaman Today/today default jatuh 30d, tanpa picker sendiri", () => {
+    const en = read("gitbook/content/en/dashboard/usage.md");
+    const id = read("gitbook/content/id/dashboard/usage.md");
+    expect(en).toContain("Today");
+    expect(en).toContain("`today`");
+    expect(id).toContain("Today");
+    expect(id).toContain("`today`");
+    expect(en).toMatch(/no period picker of its own/i);
+    expect(id).toMatch(/tidak punya pemilih periode sendiri/i);
+  });
+  it("urutan kurs manual < cache < open.er-api.com < stale dua bahasa", () => {
+    for (const lang of ["en", "id"]) {
+      const md = read(`gitbook/content/${lang}/dashboard/usage.md`).toLowerCase();
+      const idx = ["manual", "cache", "open.er-api.com", "stale"].map((k) => md.indexOf(k));
+      for (const i of idx) expect(i, lang).toBeGreaterThanOrEqual(0);
+      expect(idx, lang).toEqual([...idx].sort((a, b) => a - b));
+      expect(new Set(idx).size).toBe(4);
     }
   });
 });

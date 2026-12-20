@@ -12,7 +12,7 @@ ready-made persona text.
 
 The card is titled **Prompt Injection / Persona semua scope**
 (prompt injection / persona for all scopes) on the
-[Settings](settings.md) (Profile) page, directly below the Features
+[Settings](../settings/) (Profile) page, directly below the **Fitur (feature flag)**
 card where its flag is turned on. The dashboard labels below are the
 original Indonesian labels as they appear on screen, with an English
 gloss in parentheses.
@@ -20,12 +20,12 @@ gloss in parentheses.
 ## Before you begin: turn on the Persona flag
 
 The `persona` flag is **OFF** by default. No persona is applied until
-you turn that flag on in the Features card on the
-[Settings](settings.md) page, even if presets and bindings are already
+you turn that flag on in the **Fitur (feature flag)** card on the
+[Settings](../settings/) page, even if presets and bindings are already
 saved. Pressing **Simpan persona** (save persona) only saves presets
 and bindings — saving does **not** turn the flag on. Safe order:
 create a preset, attach it to a scope, press **Simpan persona**
-(save persona), then turn on the **Persona** flag in the Features card
+(save persona), then turn on the **Persona** flag in the **Fitur (feature flag)** card
 above it. Turning the flag off again stops every persona without
 deleting your presets or bindings.
 
@@ -112,10 +112,13 @@ scopes) so every matching layer is inserted in order:
 
 Three rules that are easy to confuse:
 
-- **A matching disabled binding is a total opt-out.** Even one
-  matching binding with **Aktif** (active) off cancels every stacking
-  layer, including keyword. This is an explicit refusal, not merely
-  skipping that scope.
+- **A matching disabled binding is a total opt-out while its scope is active.**
+  Even one matching binding with **Aktif** (active) off cancels every
+  stacking layer, including keyword. This is an explicit refusal, not
+  merely skipping that scope. If that binding's **Scope aktif** (scope
+  active) is off instead, it does not opt out: the
+  global layer is still applied (when global itself is on) and the disabled candidate is
+  dropped as `scope-disabled`.
 - **Exclusive wins alone.** If an eligible **Eksklusif** (exclusive)
   binding exists, the first one by scope priority
   (`combo > provider > model > apiKey > global`) is applied alone and
@@ -184,10 +187,21 @@ apiKey and not against global.
   is applied at all, from any scope or keyword. At most 100
   `globalExcludes` rules.
 
-Important note: `keywords`, `excludes`, and `globalExcludes` are
-**not edited from the Persona card**. The card preserves existing
+Important note: scoped `keywords`, `excludes`, and `globalExcludes`
+are **not edited from the Persona card**. The card preserves existing
 values as they are so they are not lost; changing them is done through
 the API or config, not from this card.
+
+Legacy per-combo persona is separate: on the legacy Routing page, each
+combo can carry a preset JSON — including its `keywords` — edited in
+**Preset persona (array JSON)** (persona preset, JSON array) there, not
+on the Persona card. With stacking off, that legacy preset sits
+below the combo binding and above the provider binding in priority;
+with stacking on, it takes the combo layer position. Keyword gate:
+scoped keyword presets only run when at least one binding exists in
+any scope,
+or when a legacy per-combo persona is active — a keyword-only scoped
+config with no binding at all does not run.
 
 ## Why a persona was not applied
 
@@ -231,7 +245,7 @@ that reason list in the UI or API.
 ## Troubleshooting and safety
 
 - Persona does nothing at all: almost always the **Persona** flag has
-  not been turned on in the Features card. **Simpan persona**
+  not been turned on in the **Fitur (feature flag)** card. **Simpan persona**
   (save persona) does not turn it on.
 - A lower-scope persona never appears: check for a matching
   higher-scope binding that is disabled, missing, or excluded — with

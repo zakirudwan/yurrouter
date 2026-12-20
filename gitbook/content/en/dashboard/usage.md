@@ -18,7 +18,7 @@ The **Penghematan Smart Routing** (smart-routing savings) card only exists on th
 How to read the card:
 
 1. Open **Usage** in the legacy dashboard, or from v2 Usage click **Detail di dashboard lama** (details in the legacy dashboard).
-2. Pick the card period: `7d` (last 7 days), `30d` (last 30 days), or `all` (everything). Any other period value falls back to `30d`.
+2. Pick the period on the page period selector: the card has no period picker of its own and follows that selector, which defaults to **Today** (`today`) — `today` is not a card period, so the card falls back to `30d` until you pick `7d` (last 7 days), `30d` (last 30 days), or `all` (everything); any other period value also falls back to `30d`.
 3. Read **Biaya aktual (semua request tercatat)** (actual cost, all recorded requests): the actual cost in USD and rupiah.
 4. Read **Hemat vs semua-model-termahal** (saved vs the most-expensive model) and **Hemat vs model default** (saved vs the default model): baseline minus actual cost, in USD and rupiah.
 5. If needed, set **Model default (baseline kedua)** (default model, second baseline) on the card, then save.
