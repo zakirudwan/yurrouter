@@ -26,6 +26,13 @@ import { resolveConnectionProxyConfig } from "@/lib/network/connectionProxy";
 import { capabilitiesFromServiceKind, getCapabilitiesForModel, aggregateComboCapabilities } from "open-sse/providers/capabilities.js";
 import { getYurLabels } from "open-sse/providers/yurLabels.js";
 import { getThinkingLevels } from "open-sse/providers/thinkingLevels.js";
+import {
+  normalizeModelIdForAllowlist,
+  stripKnownModelPrefix,
+  hasExplicitEnabledModels,
+  explicitEnabledSet,
+  disabledSetFor,
+} from "@/shared/utils/modelAllowlist.js";
 
 // Qoder shares one live resolver across intl (qoder) and CN (qoder-cn); the
 // credentials carry the provider id so qoderModels picks the right region's
@@ -415,13 +422,18 @@ export async function buildModelsList(kindFilter, options = {}) {
   } catch (e) {
     console.log("Could not fetch disabled models");
   }
-  const isDisabled = (alias, modelId) => Array.isArray(disabledByAlias[alias]) && disabledByAlias[alias].includes(modelId);
-
-  const activeConnectionByProvider = new Map();
+  // Batch B: kelompokkan SEMUA koneksi aktif per provider — listing
+  // adalah union kandidat tiap koneksi, bukan koneksi pertama saja
+  // (routing per koneksi Batch A: model khusus koneksi kedua memang
+  // bisa dilayani, jadi harus tampil; model yang tidak diizinkan
+  // koneksi mana pun tidak boleh tampil).
+  const activeConnectionsByProvider = new Map();
   for (const conn of connections) {
-    if (!activeConnectionByProvider.has(conn.provider)) {
-      activeConnectionByProvider.set(conn.provider, conn);
+    if (!conn?.provider) continue;
+    if (!activeConnectionsByProvider.has(conn.provider)) {
+      activeConnectionsByProvider.set(conn.provider, []);
     }
+    activeConnectionsByProvider.get(conn.provider).push(conn);
   }
 
   // Include no-auth free providers (e.g. opencode, devin-cli,
@@ -444,12 +456,12 @@ export async function buildModelsList(kindFilter, options = {}) {
     }
   }
   for (const [id, provider] of Object.entries(FREE_PROVIDERS || {})) {
-    if (provider?.noAuth && !provider.hidden && !deactivatedProviders.has(id) && !activeConnectionByProvider.has(id)) {
-      activeConnectionByProvider.set(id, {
+    if (provider?.noAuth && !provider.hidden && !deactivatedProviders.has(id) && !activeConnectionsByProvider.has(id)) {
+      activeConnectionsByProvider.set(id, [{
         id: "noauth",
         provider: id,
         isActive: true,
-      });
+      }]);
     }
   }
 
@@ -488,14 +500,17 @@ export async function buildModelsList(kindFilter, options = {}) {
   if (connectionsFetchFailed) {
     // DB unavailable -> return static models, filtered by per-model kind.
     // (Zero active connections is NOT this branch anymore: free no-auth
-    // providers are in activeConnectionByProvider as virtual entries, so
+    // providers are in activeConnectionsByProvider as virtual entries, so
     // a fresh install lists exactly those + combos/custom below.)
     for (const [alias, providerModels] of Object.entries(PROVIDER_MODELS)) {
       const providerId = ALIAS_TO_PROVIDER_ID[alias] || alias;
       if (!providerMatchesKinds(providerId, kindFilter)) continue;
+      const disabledSet = disabledSetFor(
+        disabledByAlias, [providerId, alias]);
       for (const model of providerModels) {
         if (!kindFilter.includes(modelKind(model))) continue;
-        if (isDisabled(alias, model.id) || isDisabled(providerId, model.id)) continue;
+        if (disabledSet.has(
+          normalizeModelIdForAllowlist(model.id, [providerId, alias]))) continue;
         const yur = getYurLabels(alias, model.id);
         models.push({
           id: `${alias}/${model.id}`,
@@ -516,6 +531,11 @@ export async function buildModelsList(kindFilter, options = {}) {
 
       const modelId = String(customModel.id).trim();
       if (!modelId) continue;
+      // Cek disabled yang sama seperti cabang normal, termasuk custom.
+      const customKeys = [providerAlias, ALIAS_TO_PROVIDER_ID[providerAlias]]
+        .filter(Boolean);
+      if (disabledSetFor(disabledByAlias, customKeys).has(
+        normalizeModelIdForAllowlist(modelId, customKeys))) continue;
 
       models.push({
         id: `${providerAlias}/${modelId}`,
@@ -524,82 +544,94 @@ export async function buildModelsList(kindFilter, options = {}) {
       });
     }
   } else {
-    for (const [providerId, conn] of activeConnectionByProvider.entries()) {
+    for (const [providerId, providerConns] of activeConnectionsByProvider.entries()) {
       if (!providerMatchesKinds(providerId, kindFilter)) continue;
 
       const staticAlias = PROVIDER_ID_TO_ALIAS[providerId] || providerId;
       const outputAlias = (
-        conn?.providerSpecificData?.prefix
+        providerConns[0]?.providerSpecificData?.prefix
         || getProviderAlias(providerId)
         || staticAlias
       ).trim();
       const providerModels = PROVIDER_MODELS[staticAlias] || [];
-      const enabledModels = conn?.providerSpecificData?.enabledModels;
-      const hasExplicitEnabledModels =
-        Array.isArray(enabledModels) && enabledModels.length > 0;
       const isCompatibleProvider =
         isOpenAICompatibleProvider(providerId) || isAnthropicCompatibleProvider(providerId);
+      // Prefix dikenal provider ini: kunci disabled sekaligus prefix
+      // yang boleh distrip dari entri/kandidat. Id vendor/model tidak
+      // distrip karena vendor bukan prefix dikenal.
+      const knownPrefixes = [...new Set([
+        providerId, staticAlias, outputAlias,
+        ...providerConns.map((c) => c?.providerSpecificData?.prefix),
+      ].filter((prefix) => typeof prefix === "string" && prefix.trim())
+        .map((prefix) => prefix.trim()))];
+      // Null bila ada koneksi passthrough: custom/alias bebas tampil.
+      // Non-null (semua explicit): custom/alias hanya bila
+      // ternormalisasi ada di union enabled — routing akan menolak
+      // sisanya, listing tidak boleh menjanjikannya.
+      const explicitSet = explicitEnabledSet(providerConns, knownPrefixes);
+      const disabledSet = disabledSetFor(disabledByAlias, knownPrefixes);
 
       // Build kind lookup for static models so we can filter even when only IDs are exposed
       const staticModelKindById = new Map(
         providerModels.map((m) => [m.id, modelKind(m)])
       );
-      let liveModelKindById = new Map();
-      let liveCapabilitiesById = new Map();
+      const liveModelKindById = new Map();
+      const liveCapabilitiesById = new Map();
 
-      let rawModelIds = hasExplicitEnabledModels
-        ? Array.from(
-            new Set(
-              enabledModels.filter(
-                (modelId) => typeof modelId === "string" && modelId.trim() !== "",
-              ),
-            ),
-          )
-        : providerModels.map((model) => model.id);
+      // Kandidat per koneksi, union dedupe urutan pertama:
+      // explicit -> entri enabled (trim + strip prefix dikenal,
+      // suffix verbatim); passthrough -> statis; compatible raw
+      // kosong dan tidak explicit -> dynamic fetch koneksi itu;
+      // live resolver hanya untuk koneksi tidak-explicit. Explicit
+      // semua-invalid menghasilkan nol kandidat dan nol fetch.
+      const modelIds = [];
+      const seenModelIds = new Set();
+      const pushCandidate = (rawId) => {
+        const modelId = stripKnownModelPrefix(rawId, knownPrefixes);
+        if (!modelId || seenModelIds.has(modelId)) return;
+        seenModelIds.add(modelId);
+        modelIds.push(modelId);
+      };
+      for (const conn of providerConns) {
+        const explicit = hasExplicitEnabledModels(conn);
+        let rawModelIds = explicit
+          ? conn.providerSpecificData.enabledModels
+          : providerModels.map((model) => model.id);
 
-      if (isCompatibleProvider && rawModelIds.length === 0 && !skipDynamicFetch) {
-        rawModelIds = await fetchCompatibleModelIds(conn);
-      }
-
-      // Config-driven live catalog override (e.g. Kiro returns dynamic
-      // -thinking/-agentic variants per account). On failure, fall back to
-      // whatever rawModelIds already holds.
-      const liveResolver = LIVE_MODEL_RESOLVERS[providerId];
-      if (liveResolver && !hasExplicitEnabledModels) {
-        try {
-          const live = await liveResolver(conn);
-          if (live?.models?.length) {
-            rawModelIds = live.models.map((m) => m.id);
-            liveModelKindById = new Map(
-              live.models
-                .filter((m) => m?.id)
-                .map((m) => [m.id, modelKind(m)])
-            );
-            liveCapabilitiesById = new Map(
-              live.models
-                .filter((m) => m?.id && m.capabilities)
-                .map((m) => [m.id, m.capabilities])
-            );
-          }
-        } catch (err) {
-          console.log(`Live model fetch failed for ${providerId}: ${err?.message || err}`);
+        if (!explicit && isCompatibleProvider
+          && rawModelIds.length === 0 && !skipDynamicFetch) {
+          rawModelIds = await fetchCompatibleModelIds(conn);
         }
+
+        // Config-driven live catalog override (e.g. Kiro returns dynamic
+        // -thinking/-agentic variants per account). On failure, fall back to
+        // whatever rawModelIds already holds.
+        const liveResolver = LIVE_MODEL_RESOLVERS[providerId];
+        if (liveResolver && !explicit) {
+          try {
+            const live = await liveResolver(conn);
+            if (live?.models?.length) {
+              rawModelIds = live.models.map((m) => m.id);
+              for (const m of live.models) {
+                if (!m?.id) continue;
+                if (!liveModelKindById.has(m.id)) {
+                  liveModelKindById.set(m.id, modelKind(m));
+                }
+                if (m.capabilities && !liveCapabilitiesById.has(m.id)) {
+                  liveCapabilitiesById.set(m.id, m.capabilities);
+                }
+              }
+            }
+          } catch (err) {
+            console.log(`Live model fetch failed for ${providerId}: ${err?.message || err}`);
+          }
+        }
+
+        for (const rawId of rawModelIds) pushCandidate(rawId);
       }
 
-      const modelIds = rawModelIds
-        .map((modelId) => {
-          if (modelId.startsWith(`${outputAlias}/`)) {
-            return modelId.slice(outputAlias.length + 1);
-          }
-          if (modelId.startsWith(`${staticAlias}/`)) {
-            return modelId.slice(staticAlias.length + 1);
-          }
-          if (modelId.startsWith(`${providerId}/`)) {
-            return modelId.slice(providerId.length + 1);
-          }
-          return modelId;
-        })
-        .filter((modelId) => typeof modelId === "string" && modelId.trim() !== "");
+      const inExplicitUnion = (modelId) => explicitSet === null
+        || explicitSet.has(normalizeModelIdForAllowlist(modelId, knownPrefixes));
 
       const customModelKindById = new Map();
       const customModelIds = customModels
@@ -617,30 +649,16 @@ export async function buildModelsList(kindFilter, options = {}) {
           if (modelId) customModelKindById.set(modelId, getModelKind(m) || LLM_KIND);
           return modelId;
         })
-        .filter((modelId) => modelId !== "");
+        .filter((modelId) => modelId !== "" && inExplicitUnion(modelId));
 
       const aliasModelIds = Object.values(modelAliases || {})
         .filter((fullModel) => {
           if (typeof fullModel !== "string" || !fullModel.includes("/")) return false;
-          return (
-            fullModel.startsWith(`${outputAlias}/`) ||
-            fullModel.startsWith(`${staticAlias}/`) ||
-            fullModel.startsWith(`${providerId}/`)
-          );
+          return knownPrefixes.some(
+            (prefix) => fullModel.startsWith(`${prefix}/`));
         })
-        .map((fullModel) => {
-          if (fullModel.startsWith(`${outputAlias}/`)) {
-            return fullModel.slice(outputAlias.length + 1);
-          }
-          if (fullModel.startsWith(`${staticAlias}/`)) {
-            return fullModel.slice(staticAlias.length + 1);
-          }
-          if (fullModel.startsWith(`${providerId}/`)) {
-            return fullModel.slice(providerId.length + 1);
-          }
-          return fullModel;
-        })
-        .filter((modelId) => typeof modelId === "string" && modelId.trim() !== "");
+        .map((fullModel) => stripKnownModelPrefix(fullModel, knownPrefixes))
+        .filter((modelId) => modelId && inExplicitUnion(modelId));
 
       const mergedModelIds = Array.from(new Set([...modelIds, ...customModelIds, ...aliasModelIds]));
 
@@ -652,7 +670,8 @@ export async function buildModelsList(kindFilter, options = {}) {
         // imageToText custom models stay in the LLM list (vision-capable chat models)
         const allowAsLlm = kind === "imageToText" && kindFilter.includes(LLM_KIND);
         if (!kindFilter.includes(kind) && !allowAsLlm) continue;
-        if (isDisabled(outputAlias, modelId) || isDisabled(staticAlias, modelId) || isDisabled(providerId, modelId)) continue;
+        if (disabledSet.has(
+          normalizeModelIdForAllowlist(modelId, knownPrefixes))) continue;
 
         const model = {
           id: `${outputAlias}/${modelId}`,

@@ -1,6 +1,7 @@
-import { PROVIDER_MODELS } from "@/shared/constants/models";
 import { getSettings, validateApiKey } from "@/lib/localDb";
 import { checkRequireApiKey } from "@/lib/yur/apiKeyAuth.js";
+import { buildModelsList } from "../../v1/models/route.js";
+import { getKeyAccessContext, filterModelsListForKey } from "@/sse/services/keyAccess.js";
 
 /**
  * Handle CORS preflight
@@ -18,6 +19,12 @@ export async function OPTIONS() {
 /**
  * GET /v1beta/models - Gemini compatible models list
  * Returns models in Gemini API format
+ *
+ * Batch B: diturunkan dari buildModelsList(["llm"]) +
+ * filterModelsListForKey persis GET /v1/models — hanya model yang
+ * benar-benar routable (union allowlist/disabled per koneksi) yang
+ * tampil, bukan seluruh katalog statis. Duplikat bare gemini
+ * (models/<model> tanpa prefix provider) dipertahankan seperti asal.
  */
 export async function GET(request) {
   try {
@@ -31,10 +38,16 @@ export async function GET(request) {
         { status: authError.status, headers: { "Access-Control-Allow-Origin": "*" } },
       );
     }
+    const skipDynamicFetch =
+      request?.headers?.get("x-9r-internal-models-fetch") === "1";
+    const data = await filterModelsListForKey(
+      await getKeyAccessContext(request),
+      await buildModelsList(["llm"], { skipDynamicFetch })
+    );
+
     const models = [];
     const seen = new Set();
-
-    function addModel({ name, displayName, description, methods = ["generateContent"] }) {
+    const addModel = ({ name, displayName, description, methods }) => {
       if (seen.has(name)) return;
       seen.add(name);
       models.push({
@@ -45,24 +58,27 @@ export async function GET(request) {
         inputTokenLimit: 128000,
         outputTokenLimit: 8192,
       });
-    }
-    
-    for (const [provider, providerModels] of Object.entries(PROVIDER_MODELS)) {
-      for (const model of providerModels) {
-        addModel({
-          name: `models/${provider}/${model.id}`,
-          displayName: model.name || model.id,
-          description: `${provider} model: ${model.name || model.id}`,
-        });
+    };
 
-        if (provider === "gemini") {
-          addModel({
-            name: `models/${model.id}`,
-            displayName: model.name || model.id,
-            description: `Gemini model: ${model.name || model.id}`,
-            methods: ["generateContent", "streamGenerateContent"],
-          });
-        }
+    for (const entry of data) {
+      if (!entry?.id) continue;
+      addModel({
+        name: `models/${entry.id}`,
+        displayName: entry.id,
+        description: `${entry.owned_by || "model"} model: ${entry.id}`,
+        methods: ["generateContent"],
+      });
+      // Bare gemini duplicate seperti asal: klien Gemini memanggil
+      // models/<model> tanpa prefix provider.
+      const slash = entry.id.indexOf("/");
+      if (slash > 0 && entry.id.slice(0, slash) === "gemini") {
+        const bare = entry.id.slice(slash + 1);
+        addModel({
+          name: `models/${bare}`,
+          displayName: bare,
+          description: `Gemini model: ${bare}`,
+          methods: ["generateContent", "streamGenerateContent"],
+        });
       }
     }
 

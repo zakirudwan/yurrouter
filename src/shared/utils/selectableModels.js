@@ -19,6 +19,12 @@ import {
   getProviderAlias,
 } from "@/shared/constants/providers";
 import { getDeactivatedProviderIds } from "@/shared/utils/connectionStatus";
+import {
+  normalizeModelIdForAllowlist,
+  explicitEnabledCandidates,
+  explicitEnabledSet,
+  disabledSetFor,
+} from "@/shared/utils/modelAllowlist.js";
 
 // Provider order: OAuth first, then Free Tier, then API Key (matches dashboard/providers)
 export const PROVIDER_ORDER = [
@@ -354,38 +360,47 @@ export function buildModelGroups({
     }
   });
 
-  // Filter out disabled models per provider (disabled keyed by storage alias OR providerId)
+  // Batch B: disabled + enabled picker mencerminkan routing/listing.
+  // Disabled ternormalisasi dengan kunci alias + providerId +
+  // group.alias (prefix node); enabled hanya menyaring bila SEMUA
+  // koneksi aktif explicit — ada passthrough berarti provider bisa
+  // melayani model apa pun, menyaring akan menyembunyikan model sah.
   Object.entries(groups).forEach(([providerId, group]) => {
     const aliasKey = getProviderAlias(providerId);
-    const disabledIds = new Set([
-      ...(disabledModelsSafe[aliasKey] || []),
-      ...(disabledModelsSafe[providerId] || []),
-    ]);
-    if (disabledIds.size === 0) return;
-    group.models = group.models.filter((m) => !disabledIds.has(m.id));
-    if (group.models.length === 0) delete groups[providerId];
-  });
-
-  // Filter by enabledModels if explicitly configured on any active connection for this provider
-  Object.entries(groups).forEach(([providerId, group]) => {
     const providerConns = filteredActiveProviders.filter((p) => p.provider === providerId);
-    const explicitEnabled = [];
-    for (const conn of providerConns) {
-      if (Array.isArray(conn.providerSpecificData?.enabledModels) && conn.providerSpecificData.enabledModels.length > 0) {
-        explicitEnabled.push(...conn.providerSpecificData.enabledModels);
+    const knownPrefixes = [...new Set([
+      providerId, aliasKey, group.alias,
+      ...providerConns.map((c) => c?.providerSpecificData?.prefix),
+    ].filter((prefix) => typeof prefix === "string" && prefix.trim())
+      .map((prefix) => prefix.trim()))];
+    const disabledSet = disabledSetFor(disabledModelsSafe, knownPrefixes);
+    if (disabledSet.size > 0) {
+      group.models = group.models.filter((m) => !disabledSet.has(
+        normalizeModelIdForAllowlist(m.id, knownPrefixes)));
+    }
+    const enabledSet = explicitEnabledSet(providerConns, knownPrefixes);
+    if (enabledSet !== null) {
+      group.models = group.models.filter((m) =>
+        enabledSet.has(normalizeModelIdForAllowlist(m.id, knownPrefixes))
+        || enabledSet.has(normalizeModelIdForAllowlist(m.value, knownPrefixes)));
+      // Kandidat enabled yang tidak ada di katalog statis/live tetap
+      // bisa dipilih (routing melayaninya) — tambahkan sebagai baris
+      // picker, kecuali picker kind khusus (kind kandidat tak dikenal).
+      if (!kindFilter) {
+        const present = new Set(group.models.map((m) =>
+          normalizeModelIdForAllowlist(m.id, knownPrefixes)));
+        const alias = group.alias || aliasKey || providerId;
+        for (const candidate of explicitEnabledCandidates(providerConns, knownPrefixes) || []) {
+          const normalized = normalizeModelIdForAllowlist(candidate, knownPrefixes);
+          if (!normalized || present.has(normalized) || disabledSet.has(normalized)) continue;
+          present.add(normalized);
+          group.models.push({
+            id: candidate, name: candidate, value: `${alias}/${candidate}`,
+          });
+        }
       }
     }
-    if (explicitEnabled.length > 0) {
-      const enabledSet = new Set(explicitEnabled);
-      const alias = group.alias || getProviderAlias(providerId) || providerId;
-      group.models = group.models.filter((m) =>
-        enabledSet.has(m.id) ||
-        enabledSet.has(m.value) ||
-        enabledSet.has(`${alias}/${m.id}`) ||
-        (m.value && enabledSet.has(m.value.replace(`${alias}/`, "")))
-      );
-      if (group.models.length === 0) delete groups[providerId];
-    }
+    if (group.models.length === 0) delete groups[providerId];
   });
 
   return groups;

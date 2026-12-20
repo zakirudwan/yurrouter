@@ -37,7 +37,8 @@ vi.mock("@/sse/utils/logger.js", () => ({
 }));
 
 const { getProviderCredentials } = await import("../../src/sse/services/auth.js");
-const { checkFallbackError, classifyPermanentModelError } =
+const { checkFallbackError, classifyPermanentModelError,
+  buildModelQuarantineUpdate, connectionConfigFingerprint } =
   await import("../../open-sse/services/accountFallback.js");
 const { handleComboChat, resetComboRotation } =
   await import("../../open-sse/services/combo.js");
@@ -465,5 +466,133 @@ describe("alias tidak mengelabui cek (resolusi final dulu)", { timeout: 20000 },
     });
     const deniedP = await getProviderCredentials(infoP.provider, null, infoP.model);
     expect(deniedP.permanentDenied?.code).toBe("modelNotEnabled");
+  });
+});
+
+// Batch C1 OCR (20 Des 2026): options.enforcementModel opt-in
+// eksplisit — handler OCR meneruskan model asli sebagai
+// enforcementModel sementara kunci lock/karantina/rotasi tetap semu
+// ocr:<provider> (nol migrasi). Tanpa enforcementModel, kunci semu
+// search/fetch/ocr tetap exempt persis Batch A.
+describe("C1 OCR enforcementModel", { timeout: 20000 }, () => {
+  const ocr = (id, psd = {}, extra = {}) => ({
+    ...conn(id, "ocr-space", psd), ...extra,
+  });
+
+  it("disabled gate memakai enforcementModel (tanpa enabledModels)", async () => {
+    state.connections = [ocr("oc1")];
+    state.disabled = { "ocr-space": ["2"] };
+    const denied = await getProviderCredentials(
+      "ocr-space", null, "ocr:ocr-space", { enforcementModel: "2" });
+    expect(denied?.connectionId).toBeUndefined();
+    expect(denied.permanentDenied).toMatchObject({
+      status: 403, code: "modelNotEnabled",
+    });
+    expect(denied.retryAfter ?? null).toBeNull();
+    expect((await getProviderCredentials(
+      "ocr-space", null, "ocr:ocr-space", { enforcementModel: "1" }))
+      .connectionId).toBe("oc1");
+  });
+
+  it("enabled dipaksa walau provider di luar isAllowlistProvider", async () => {
+    state.connections = [ocr("oc1", { enabledModels: ["1"] })];
+    const denied = await getProviderCredentials(
+      "ocr-space", null, "ocr:ocr-space", { enforcementModel: "2" });
+    expect(denied.permanentDenied).toMatchObject({
+      status: 403, code: "modelNotEnabled",
+    });
+    expect((await getProviderCredentials(
+      "ocr-space", null, "ocr:ocr-space", { enforcementModel: "1" }))
+      .connectionId).toBe("oc1");
+  });
+
+  it("anti-merge antar koneksi OCR", async () => {
+    state.connections = [
+      ocr("oc-a", { enabledModels: ["1"] }),
+      ocr("oc-b", { enabledModels: ["2"] }),
+    ];
+    const pinned = await getProviderCredentials(
+      "ocr-space", null, "ocr:ocr-space",
+      { enforcementModel: "2", preferredConnectionId: "oc-a" });
+    expect(pinned.connectionId).toBe("oc-b");
+    const exhausted = await getProviderCredentials(
+      "ocr-space", new Set(["oc-b"]), "ocr:ocr-space",
+      { enforcementModel: "2" });
+    expect(exhausted.permanentDenied?.code).toBe("modelNotEnabled");
+  });
+
+  it("passthrough: enabledModels absen/[] tetap melayani model apa pun", async () => {
+    state.connections = [ocr("oc1", {})];
+    expect((await getProviderCredentials(
+      "ocr-space", null, "ocr:ocr-space", { enforcementModel: "2" }))
+      .connectionId).toBe("oc1");
+    state.connections = [ocr("oc1", { enabledModels: [] })];
+    expect((await getProviderCredentials(
+      "ocr-space", null, "ocr:ocr-space", { enforcementModel: "2" }))
+      .connectionId).toBe("oc1");
+  });
+
+  it("lock/karantina tetap kunci semu ocr:provider, bukan model asli", async () => {
+    const lockUntil = new Date(Date.now() + 60000).toISOString();
+    // Lock model asli saja TIDAK memblokir (nol migrasi kunci).
+    state.connections = [ocr("oc1", {}, { "modelLock_2": lockUntil })];
+    expect((await getProviderCredentials(
+      "ocr-space", null, "ocr:ocr-space", { enforcementModel: "2" }))
+      .connectionId).toBe("oc1");
+    // Lock semu memblokir walau model diizinkan.
+    state.connections = [ocr("oc1", {}, {
+      "modelLock_ocr:ocr-space": lockUntil,
+    })];
+    const locked = await getProviderCredentials(
+      "ocr-space", null, "ocr:ocr-space", { enforcementModel: "2" });
+    expect(locked.allRateLimited).toBe(true);
+    expect(locked.permanentDenied).toBeUndefined();
+    expect(locked.retryAfter).toBe(lockUntil);
+    // Karantina kunci semu juga tetap berlaku.
+    const base = ocr("oc1");
+    state.connections = [{
+      ...base,
+      ...buildModelQuarantineUpdate("ocr:ocr-space", {
+        status: 403, code: "model_not_allowed", message: "no",
+        fingerprint: connectionConfigFingerprint(base),
+      }),
+    }];
+    const quarantined = await getProviderCredentials(
+      "ocr-space", null, "ocr:ocr-space", { enforcementModel: "2" });
+    expect(quarantined.permanentDenied?.code).toBe("model_not_allowed");
+  });
+
+  it("campuran denied + lock semu koneksi pengizim = retryAfter, bukan permanen", async () => {
+    const lockUntil = new Date(Date.now() + 60000).toISOString();
+    state.connections = [
+      ocr("oc-a", { enabledModels: ["1"] }),
+      ocr("oc-b", { enabledModels: ["2"] }, {
+        "modelLock_ocr:ocr-space": lockUntil,
+      }),
+    ];
+    const mixed = await getProviderCredentials(
+      "ocr-space", null, "ocr:ocr-space", { enforcementModel: "2" });
+    expect(mixed.allRateLimited).toBe(true);
+    expect(mixed.permanentDenied).toBeUndefined();
+    expect(mixed.retryAfter).toBe(lockUntil);
+  });
+
+  it("baca disabled gagal = fail-open dengan enforcementModel", async () => {
+    state.connections = [ocr("oc1")];
+    dbMocks.getDisabledModels.mockRejectedValue(new Error("db down"));
+    expect((await getProviderCredentials(
+      "ocr-space", null, "ocr:ocr-space", { enforcementModel: "2" }))
+      .connectionId).toBe("oc1");
+  });
+
+  it("search/fetch tanpa enforcementModel tetap exempt", async () => {
+    state.connections = [ocr("oc1", { enabledModels: ["1"] })];
+    state.disabled = { "ocr-space": ["2"] };
+    for (const lockKey of [
+      "websearch:ocr-space", "webfetch:ocr-space", "ocr:ocr-space",
+    ]) {
+      expect((await getProviderCredentials("ocr-space", null, lockKey))
+        .connectionId).toBe("oc1");
+    }
   });
 });

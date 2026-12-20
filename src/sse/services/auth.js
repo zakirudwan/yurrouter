@@ -5,6 +5,7 @@ import { pickRotationAccount, refundConsecutiveUse } from "open-sse/services/acc
 import { MAX_RATE_LIMIT_COOLDOWN_MS } from "open-sse/config/errorConfig.js";
 import { PROVIDER_ID_TO_ALIAS } from "open-sse/config/providerModels.js";
 import { resolveProviderId, FREE_PROVIDERS } from "@/shared/constants/providers.js";
+import { normalizeModelIdForAllowlist } from "@/shared/utils/modelAllowlist.js";
 import { getAntigravityQuotaCache, getAntigravityModelQuota } from "./antigravityQuota.js";
 import {
   extractApiKey as extractFirstApiKey,
@@ -43,41 +44,25 @@ function isAllowlistProvider(providerId) {
 
 // Kunci semu handler non-model (search/fetch/ocr memakai
 // `websearch:<provider>` dsb sebagai kunci lock, bukan model).
-// Itu bukan request model: allowlist/disabled tidak berlaku.
+// Tanpa options.enforcementModel (Batch C1) itu bukan request
+// model: allowlist/disabled tidak berlaku.
 function isSyntheticLockKey(model) {
   return typeof model === "string"
     && /^(websearch|webfetch|ocr):/.test(model);
 }
 
-// Normalisasi id model untuk perbandingan allowlist/disabled:
-// buang penanda konteks [1m], suffix thinking "(level)", dan prefix
-// provider/alias/prefix-node bila entri daftar ditulis bentuk
-// "prefix/model" (listing /v1/models melakukan hal yang sama).
-// [1m] dan (level) dibuang bergantian sampai stabil: bentuk sah
-// gabungan "model[1m](high)" maupun "model(high)[1m]" sama-sama
-// ternormalisasi ke "model" (satu urutan saja salah tolak di sisi
-// enabled dan membypass di sisi disabled).
-function normalizeModelIdForAllowlist(value, prefixes = []) {
-  if (typeof value !== "string") return null;
-  let id = value.trim();
-  let previous;
-  do {
-    previous = id;
-    id = id.replace(/\[1m\]$/i, "").trim()
-      .replace(/\([^()]+\)\s*$/, "").trim();
-  } while (id !== previous);
-  for (const prefix of prefixes) {
-    if (prefix && id.startsWith(`${prefix}/`)) {
-      id = id.slice(prefix.length + 1).trim();
-      break;
-    }
-  }
-  return id || null;
-}
+// Normalisasi id model: helper bersama modelAllowlist.js (loop
+// [1m]/(level) + strip prefix dikenal) — sama persis untuk routing,
+// listing, dan picker supaya tidak ada bentuk yang lolos di satu
+// permukaan tapi ditolak di permukaan lain.
 
-function connectionAllowsModel(connection, providerId, model) {
+function connectionAllowsModel(connection, providerId, model, force = false) {
   if (!model || isSyntheticLockKey(model)) return true;
-  if (!isAllowlistProvider(providerId)) return true;
+  // force (Batch C1 OCR): pemanggil opt-in eksplisit lewat
+  // options.enforcementModel, jadi enabledModels ditegakkan walau
+  // provider di luar cakupan Batch A. Tanpa force, provider luar
+  // cakupan tetap persis asal (enabledModels diabaikan).
+  if (!force && !isAllowlistProvider(providerId)) return true;
   const enabled = connection?.providerSpecificData?.enabledModels;
   if (!Array.isArray(enabled) || enabled.length === 0) return true;
   const prefixes = [
@@ -127,6 +112,16 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
   // TIDAK PERNAH rotasi ke akun lain. Non-strict (pin OmniRoute)
   // persis perilaku lama.
   const strictPreferredConnectionId = options?.strictPreferredConnectionId || null;
+  // Batch C1 OCR: opt-in eksplisit — model asli yang ditegakkan
+  // allowlist/disabled-nya sementara parameter `model` tetap kunci
+  // semu lock/karantina/rotasi (ocr:<provider>, nol migrasi kunci).
+  // Tanpa enforcementModel, kunci semu search/fetch/ocr tetap exempt.
+  const enforcementModel = typeof options?.enforcementModel === "string"
+    && options.enforcementModel.trim()
+    ? options.enforcementModel.trim()
+    : null;
+  const gateModel = enforcementModel
+    || (model && !isSyntheticLockKey(model) ? model : null);
   const pinnedUnavailable = () => ({
     allRateLimited: true,
     pinnedUnavailable: {
@@ -157,7 +152,7 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
     // seperti listing) ditegakkan di routing untuk semua provider,
     // bukan cuma disembunyikan dari /v1/models. Baca gagal =
     // fail-open persis listing (catch -> {}), bukan blokir semua.
-    if (model && !isSyntheticLockKey(model)) {
+    if (gateModel) {
       try {
         // Dynamic import: mock localDb lama di tes yang belum punya
         // getDisabledModels meledak saat export diakses — tertangkap
@@ -194,7 +189,7 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
             // tetap tegakkan kunci provider/alias di bawah
           }
         }
-        const target = normalizeModelIdForAllowlist(model, prefixes);
+        const target = normalizeModelIdForAllowlist(gateModel, prefixes);
         const disabledIds = new Set(
           prefixes.flatMap((key) =>
             Array.isArray(disabledByAlias?.[key])
@@ -207,8 +202,8 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
         );
         if (target && disabledNormalized.has(target)) {
           if (strictPreferredConnectionId) return pinnedUnavailable();
-          log.warn("AUTH", `${provider} | model ${model} dinonaktifkan (disabledModels) [403 modelNotEnabled]`);
-          return modelNotEnabledDenied(providerId, model);
+          log.warn("AUTH", `${provider} | model ${gateModel} dinonaktifkan (disabledModels) [403 modelNotEnabled]`);
+          return modelNotEnabledDenied(providerId, gateModel);
         }
       } catch {
         // fail-open: sama seperti listing saat DB tidak terbaca
@@ -281,7 +276,8 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
     // sama mengizinkannya (merge longgar dilarang).
     const allowlistDeniedIds = new Set(
       connections
-        .filter((c) => !connectionAllowsModel(c, providerId, model))
+        .filter((c) => !connectionAllowsModel(
+          c, providerId, gateModel, enforcementModel !== null))
         .map((c) => c.id),
     );
 
@@ -332,8 +328,8 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
       const candidates = connections.filter((c) => !excludeSet.has(c.id));
       if (candidates.length > 0
         && candidates.every((c) => allowlistDeniedIds.has(c.id))) {
-        log.warn("AUTH", `${provider} | model ${model} tidak diizinkan allowlist koneksi mana pun [403 modelNotEnabled]`);
-        return modelNotEnabledDenied(providerId, model);
+        log.warn("AUTH", `${provider} | model ${gateModel} tidak diizinkan allowlist koneksi mana pun [403 modelNotEnabled]`);
+        return modelNotEnabledDenied(providerId, gateModel);
       }
       // Find earliest persistent lock or lazy Antigravity quota-cache reset for retry timing.
       const lockedConns = connections.filter(c => isModelLockActive(c, model));

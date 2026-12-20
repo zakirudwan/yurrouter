@@ -73,8 +73,13 @@ export async function handleOcr(request) {
   const exclude = new Set();
   let lastError = null, lastStatus = null;
   while (true) {
+    // Batch C1: model asli ditegakkan allowlist/disabled-nya lewat
+    // enforcementModel; kunci lock/karantina/rotasi tetap semu
+    // ocr:<provider> (nol migrasi). Penolakan permanen di bawah
+    // diteruskan apa adanya — nol upstream, nol lock.
     const credentials = await getProviderCredentials(providerId, exclude, lockKey, {
       preferredConnectionId: resolvePinnedConnectionId(request.headers, body),
+      enforcementModel: model,
     });
     if (!credentials || credentials.allRateLimited) {
       if (credentials?.permanentDenied) {
@@ -94,7 +99,7 @@ export async function handleOcr(request) {
         apiKey: credentials.apiKey || credentials.accessToken,
         document: body.document || {},
       });
-      await clearAccountError(credentials.connectionId, credentials).catch(() => {});
+      await clearAccountError(credentials.connectionId, credentials, lockKey).catch(() => {});
       return Response.json(result);
     } catch (e) {
       const status = e.status || 502;
