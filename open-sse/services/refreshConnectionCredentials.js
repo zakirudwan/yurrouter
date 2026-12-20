@@ -34,6 +34,7 @@
  * (scripts/check-oauth-refresh-gate.mjs).
  */
 
+import { createHash } from "node:crypto";
 import { isUnrecoverableRefreshError } from "./tokenRefresh.js";
 
 /** Flight aktif per kunci koneksi: { promise, force, purpose }. */
@@ -42,8 +43,20 @@ const flights = new Map();
 function flightKey(provider, credentials) {
   const connectionId = credentials?.connectionId || credentials?.id;
   if (connectionId) return `conn:${connectionId}`;
-  // Kunci in-memory saja, tidak pernah dilog (sama seperti jalur lama).
-  return `token:${provider}:${credentials?.refreshToken || ""}`;
+  // Fallback standalone tanpa connectionId: identitas akun dari token
+  // yang dimiliki caller — refreshToken bila ada, selain itu
+  // accessToken (mis. copilot GitHub tanpa RT: kunci konstan lama
+  // membuat dua akun berbagi satu flight dan akun kedua mengadopsi
+  // copilotToken+accessToken akun pertama), terakhir copilotToken.
+  // Hanya hash yang masuk kunci in-memory; token mentah tidak pernah
+  // masuk kunci/log. Pengelompokan sama seperti sebelumnya untuk
+  // pemegang RT yang sama (single-flight per RT tetap).
+  const identity = credentials?.refreshToken
+    || credentials?.accessToken
+    || credentials?.providerSpecificData?.copilotToken
+    || "";
+  const digest = createHash("sha256").update(String(identity)).digest("hex");
+  return `token:${provider}:${digest}`;
 }
 
 function parseMs(value) {

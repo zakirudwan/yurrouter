@@ -309,6 +309,37 @@ describe("oauth refresh models bound (kiro/copilot katalog)", () => {
     expect(mocks.refreshProviderCredentials).toHaveBeenCalledTimes(1);
   });
 
+  it("revisi P1 fallback copilot tanpa RT/id: dua akun bersamaan tidak berbagi flight/token", async () => {
+    mocks.fetchOAuth.mockImplementation(async (url, init) =>
+      ["Bearer cop-baru-A", "Bearer cop-baru-B"].includes(init.headers.Authorization)
+        ? copilotCatalog()
+        : jsonResponse({}, 401));
+    mocks.refreshCopilotToken.mockImplementation(async (accessToken) => {
+      await new Promise((r) => setTimeout(r, 25));
+      return { token: accessToken === "gh-at-A" ? "cop-baru-A" : "cop-baru-B", expiresAt: 1893456000 };
+    });
+    const credsA = { accessToken: "gh-at-A", providerSpecificData: { copilotToken: "cop-lama-A" } };
+    const credsB = { accessToken: "gh-at-B", providerSpecificData: { copilotToken: "cop-lama-B" } };
+    const [a, b] = await Promise.all([
+      resolveCopilotModels(credsA, { log: console, forceRefresh: true }),
+      resolveCopilotModels(credsB, { log: console, forceRefresh: true }),
+    ]);
+    expect(a.models.map((m) => m.id)).toEqual(["gpt-x"]);
+    expect(b.models.map((m) => m.id)).toEqual(["gpt-x"]);
+    // Refresh per akun: masing-masing accessToken GitHub dipakai sekali.
+    expect(mocks.refreshCopilotToken.mock.calls.map((c) => c[0]).sort())
+      .toEqual(["gh-at-A", "gh-at-B"]);
+    // Tidak ada adopsi silang: psd + accessToken tetap milik akun sendiri.
+    expect(credsA.providerSpecificData.copilotToken).toBe("cop-baru-A");
+    expect(credsB.providerSpecificData.copilotToken).toBe("cop-baru-B");
+    expect(credsA.accessToken).toBe("gh-at-A");
+    expect(credsB.accessToken).toBe("gh-at-B");
+    const retryBearers = mocks.fetchOAuth.mock.calls
+      .map((c) => c[1].headers.Authorization)
+      .filter((h) => h.includes("cop-baru"));
+    expect(retryBearers.sort()).toEqual(["Bearer cop-baru-A", "Bearer cop-baru-B"]);
+  });
+
   it("slice6 fallback tanpa suntikan: persist adapter strip existingProviderSpecificData, shape persis", async () => {
     mocks.fetchOAuth
       .mockResolvedValueOnce(jsonResponse({}, 401))
