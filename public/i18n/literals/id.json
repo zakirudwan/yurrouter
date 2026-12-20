@@ -2277,5 +2277,12 @@
   "Lewat dashboard Chat:": "Lewat dasbor Obrolan:",
   "Lihat Combo": "Lihat Kombinasi",
   "Lihat Usage": "Lihat Penggunaan",
-  "Rate limit /v1 (per API key)": "Batas laju /v1 (per kunci API)"
+  "Rate limit /v1 (per API key)": "Batas laju /v1 (per kunci API)",
+  "Login failed": "Login gagal",
+  "New browser profile name (e.g. work, personal):": "Nama profil browser baru (mis. kerja, pribadi):",
+  "A Chrome window opens on a shared browser profile. Log in there — the session is captured automatically. One Google login in a profile makes every other provider a single “Continue with Google” click.": "Jendela Chrome terbuka di profil browser bersama. Login di sana — sesinya tertangkap otomatis. Satu login Google di profil membuat provider lain cukup sekali klik “Continue with Google”.",
+  "Browser profile": "Profil browser",
+  "New profile": "Profil baru",
+  "Connection saved": "Koneksi tersimpan",
+  "Connect Xiaomi MiMo": "Hubungkan Xiaomi MiMo"
 }

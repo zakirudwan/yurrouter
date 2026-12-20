@@ -52,6 +52,7 @@ source/*
 docs/*
 !docs/ARCHITECTURE.md
 !docs/baseline-2026-12-02.md
+!docs/I18N-AUDIT.md
 test/*
 open-sse/test/*
 RM.vn.md

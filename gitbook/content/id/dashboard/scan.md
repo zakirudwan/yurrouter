@@ -1,21 +1,45 @@
 # Scan
 
-## Fungsi
+## Fungsi Scan
 
-Masking scan: menguji apakah model benar sesuai klaimnya. Hasilnya ASLI, CURIGA, atau PALSU.
+Scan menguji apakah model benar sesuai klaimnya (deteksi masking) dan apakah modelnya hidup. Halaman dashboard legacy-nya bernama **Scan**; subjudulnya sendiri bilang hasilnya skor plus bukti dan tidak pernah klaim 100%. Verdict-nya ASLI, CURIGA, dan PALSU, plus badge yang lebih lemah **LOLOS RINGAN — BELUM TERVERIFIKASI**. Hasil scan juga masuk ke routing: entri karantina dan palsu dijauhkan dari traffic normal, seperti dijelaskan di bawah dan di [Routing](../routing/).
 
-## Cara pakai langkah demi langkah
+## Sebelum mulai: biaya dan pilihan
 
-1. Klik menu **Scan**.
-2. Pilih model yang mau diuji.
-3. Jalankan **scan ringan** (~200 token) untuk cek cepat, atau **scan penuh** (~2.000–2.500 token, 10 tes) untuk vonis kuat.
-4. Baca hasil scan terakhir dan kesehatan modelnya.
-5. Entri karantina menunggu scan onboarding sebelum masuk Free Pool.
+Setiap scan membakar kuota sungguhan di akun yang diuji, jadi pilih scan termurah yang menjawab pertanyaanmu. **Cek Liveness (1 token)** hanya membuktikan model menjawab. Scan masking ringan biayanya sekitar ~200 token dan tidak pernah memberi ASLI. Tes Komplek biayanya sekitar 2.000–2.500 token. Angka itu perkiraan, bukan harga tetap: pemakaian sebenarnya tergantung jawaban provider. **Relay Probe** adalah probe integritas terpisah yang lebih berat dan hanya ada di halaman legacy; mode kompleknya memperingatkan bakar kuota ±84 request. Halaman v2 di `/v2/scan` tanpa picker **Akun** dan tanpa **Relay Probe**, jadi pakai halaman legacy bila perlu pin akun tertentu atau menjalankan relay probe.
 
-## Contoh
+## Jalankan scan
 
-Provider mengaku menjual model-kuat murah → scan penuh bilang CURIGA. Kamu tahu sebelum membayar banyak.
+Di halaman legacy, pilih **Provider**, **Akun**, lalu **Model** berurutan; picker akun penting karena daftar model live milik akun sumbernya. Di **Lanjutan (opsional)** kamu bisa mengetik ID model manual dan mengisi **Model yang diklaim (untuk tes masking)** bila provider melabeli model kecil dengan nama model besar — klaim itulah yang dinilai scan. Lalu tekan satu tombol: **Cek Liveness (1 token)**, **Tes Masking**, atau **Scan Onboarding** untuk entri karantina. **Tes Masking** menjalankan scan ringan dulu; scan ringan naik ke Tes Komplek dalam satu lock bila hasil ringannya CURIGA, PALSU, atau bukti belum-terverifikasi yang tipis, dan berhenti lebih awal hanya pada **LOLOS RINGAN — BELUM TERVERIFIKASI** atau bukti belum-terverifikasi yang tidak tipis. Di v2 `/v2/scan` kamu hanya memilih provider dan model, dengan kolom model yang diklaim, dan tiga tombol scan yang sama; di sana tidak ada pin akun.
 
-## Hati-hati
+## Baca verdict dan skor
 
-Scan ringan tidak pernah bisa menyatakan model asli sendirian; untuk keputusan uang, pakai scan penuh.
+Tes Komplek memberi skor 0–100: ASLI pada ≥80, CURIGA pada 50-79, dan PALSU di bawah <50. Dua pengaman menimpa skor mentah. PALSU wajib minimal 2 tes kuat gagal (kemampuan, tokenizer, atau identitas); skor di bawah 50 dengan tes kuat gagal lebih sedikit tetap CURIGA. Dan 1 tes kuat gagal memveto ASLI turun jadi CURIGA walau skornya tinggi. Bukti tipis ditahan: bila tes kuat yang lolos terlalu sedikit, skor ditahan di 79 dan verdict tetap belum-terverifikasi, bukan ASLI. Scan ringan tidak pernah memberi ASLI sama sekali — hasil terbaiknya **LOLOS RINGAN — BELUM TERVERIFIKASI**, artinya "belum ada sinyal masking", bukan "asli". Verdict tersimpan mengikuti precedence asli ≈ palsu > curiga > lolos-ringan > belum-terverifikasi, jadi hasil lemah belakangan tidak pernah menimpa ASLI atau PALSU yang kuat. Baca bukti per tes di bawah skor sebelum bertindak atas verdict, terutama untuk CURIGA.
+
+## Isi Tes Komplek
+
+Tes Komplek menjalankan 9 tes plus satu baris info. Tes berbobotnya: kemampuan 30 · tokenizer 20 · identitas 10 · bocoran prompt 10 · cutoff 15 · refusal 10 · konsistensi 10 · bahasa 10 · latensi 5. Artinya: mini-benchmark kemampuan, sidik tokenizer, interogasi identitas, bocoran system prompt, cutoff pengetahuan, perilaku refusal, konsistensi, Bahasa Indonesia, dan latensi. Hanya tes dengan hasil tegas yang dihitung; bobotnya renormalisasi atas himpunan tegas itu, dan tes tak dapat disimpulkan tidak menghukum maupun membebaskan model. Baris ekstra adalah gabungan bukti likelihood-ratio; nilainya provisional sampai korpus berlabel ada, jadi ia menginformasikan, bukan menggantikan verdict. Penilaian jawaban ketat soal kata: `yakin` bukan `ya`, jawaban angka 346.0 dihitung 346, tapi 3.46 bukan. Soal kemampuan berotasi dari bank soal, jadi scan ulang tidak sekadar memutar soal yang sama.
+
+## Karantina dan penegakan routing
+
+Entri katalog baru menunggu di karantina sampai scan onboarding. **Scan Onboarding** menjalankan Tes Komplek: hasil ASLI melepas karantina secara atomik dalam transaksi yang sama dengan verdict, sedangkan CURIGA atau PALSU membuat entri tetap karantina. Pemilik juga bisa melepas manual dari halaman Scan; lepas manual membuka dua gerbang (katalog dan masking, tercatat released-owner) dan menulis audit, dengan rollback bila tulis audit gagal. Penegakan di routing: request direct ke model PALSU ditolak 403 dengan kode model_masking_quarantine; anggota combo yang PALSU dibuang dari combo; model CURIGA turun prioritas, bukan diblokir. Jalan keluar allowMaskedDirect default false dan hanya ada di konfigurasi routing — tanpa toggle UI — dan probe internal bypass gerbang supaya Scan sendiri tetap bisa menguji model karantina. Jalur media tidak digerbang masking, jadi jangan anggap verdict PALSU sebagai perlindungan di sana. Lihat [Free Pool](../free-pool/) untuk tempat entri karantina menunggu.
+
+## Scan berkala dan sampling
+
+Model terdaftar bisa discan ulang berkala: scan ringan tiap 7 hari dan scan penuh tiap 30 hari. Scheduler tick sekali sejam, menjalankan maks 5 scan jatuh tempo per tick, menunggu 5 menit sesudah boot sebelum tick pertama, dan menunda scan yang sibuk atau kena kapasitas sampai 1 jam alih-alih memajukan interval 7/30 harinya — jadi scan berkala bisa jalan lebih lambat dari jatuh temponya. Terpisah, sampling traffic default nyala dengan rate 0,01: sebagian kecil request chat nyata yang sukses memicu probe ringan dengan prompt tetap, bukan prompt user, dan sampling membakar token seperti probe lain. Matikan lewat kill-switch samplingEnabled atau samplingRate 0; halaman Routing legacy menyediakan toggle sampling. Hasil sampling PALSU atau CURIGA tercatat ikut lock yang sama, dan target sibuk dilewati.
+
+## Kesehatan, notifikasi, latensi, dan referensi
+
+Halaman Scan juga menampilkan kesehatan model (sehat, stale, atau gagal, dari cek liveness dan traffic nyata), notifikasi yang bisa ditutup, profil latensi (time to first token, token per detik, jumlah sampel, drift), dan sidik jari referensi. Sidik jari referensi hanya disimpan dari Tes Komplek ASLI, satu per provider/model, dan scan berikutnya bisa membandingkannya dengan cepat; ketidakcocokan adalah alasan menjalankan Tes Komplek, bukan verdict sendiri. Perbandingan lintas provider mengirim prompt yang sama ke model referensi terpercaya yang kamu sebut eksplisit: kemiripan 0,5 ke atas lolos, di bawah 0,25 sinyal curiga, dan ia tidak pernah memberi PALSU sendirian. Probe lintas provider dan banding referensi tidak ikut lock scan atau pin akun, jadi jalankan saat akun idle bila kuota sempit.
+
+## Pin akun, lock, dan error kapasitas
+
+Di halaman legacy, **Akun** terpilih adalah pin keras: probe hanya jalan di akun itu. Bila tidak ada akun dipin, rotasi normal berlaku; pin invalid ditolak 400 sebelum probe apa pun jalan; akun terpin yang tidak eligible (tidak aktif, excluded, model disabled, atau karantina) gagal 409 pinnedConnectionUnavailable dengan nol rotasi ke akun lain. Scan juga mengambil lock per target dalam satu proses server: memulai scan kedua target sama gagal 409 scanAlreadyRunning alih-alih antre. Batas global 2 scan bersamaan berlaku lintas target; kelebihannya kena 429 scanCapacityExceeded dengan Retry-After: 60, dan antre menunggu ditolak, bukan diparkir. Bila provider/model target tidak bisa diresolve, scan gagal tertutup 503 alih-alih memprobe target tebakan.
+
+## Referensi API Scan
+
+Dashboard memakai endpoint internal `GET /api/yur/scan` dan `POST /api/yur/scan`; ini bukan API publik dan butuh autentikasi dashboard. GET mengembalikan results, health, quarantine, schedules, latency, references, masking, dan sampling. POST menerima field action: liveness, light, full, masking, onboarding, release-quarantine, cross-provider, latency, save-reference, compare-reference, schedule-run, schedule-run-now, schedule-seed, dan schedule-toggle, dengan provider, model, claimedModel, dan connectionId (pin akun) bila relevan. Error mengembalikan pesan error dan, bila diketahui, kode seperti scanAlreadyRunning, scanCapacityExceeded, atau pinnedConnectionUnavailable, dengan HTTP 400 untuk request buruk, 409 untuk konflik lock atau pin, 429 untuk kapasitas (dengan Retry-After: 60), dan 503 bila target tidak bisa diresolve.
+
+## Pemecahan masalah dan Hati-hati
+
+Bila tombol scan tetap disabled, pilih provider, akun, dan model dulu; di v2 cukup provider dan model. 409 biasanya berarti target sama sedang discan atau akun terpin tidak eligible — tunggu, atau pilih akun lain, jangan retry berputar. 429 berarti batas global 2 penuh; hormati Retry-After: 60. CURIGA bukan bukti masking dan PALSU bukan bukti niat; cek bukti per tes, model yang diklaim yang kamu isi, dan apakah provider memang menyajikan varian berbeda. **Hati-hati:** scan membakar kuota akun yang diuji, scan ringan tidak pernah memberi ASLI, dan badge **LOLOS RINGAN — BELUM TERVERIFIKASI** bukan verifikasi — untuk keputusan uang, jalankan Tes Komplek dan baca buktinya. Simpan lepas karantina manual untuk entri yang sudah kamu verifikasi sendiri, karena ia membuka dua gerbang routing sekaligus.

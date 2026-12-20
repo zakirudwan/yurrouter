@@ -1,15 +1,45 @@
 # Scan
 
-## What it does
+## What Scan does
 
-Masking scan: tests whether a model is what it claims — ASLI (genuine), CURIGA (suspect), or PALSU (fake).
+Scan checks whether a model is what it claims to be (masking detection) and whether it is alive. The legacy dashboard page is **Scan**; its own subtitle says the result is a score plus evidence and it never claims 100%. Verdicts are ASLI (genuine), CURIGA (suspect), and PALSU (fake), plus the weaker **LOLOS RINGAN — BELUM TERVERIFIKASI** (passed the light scan, not yet verified) badge. A scan result also feeds routing: quarantined and fake entries are kept out of normal traffic, as explained below and in [Routing](../routing/).
 
-## Step by step
+## Before you begin: cost and choices
 
-1. Click **Scan** and pick a model.
-2. Run a light scan (~200 tokens) or full scan (~2,000–2,500 tokens, 10 tests).
-3. Read the verdict and model health; quarantined entries await onboarding scans.
+Every scan spends real quota on the account being tested, so pick the cheapest scan that answers your question. **Cek Liveness (1 token)** (liveness check) only proves the model answers. The light masking scan costs about ~200 tokens and never returns ASLI. The full scan (Tes Komplek) costs about 2,000–2,500 tokens. These are estimates, not fixed prices: the actual usage depends on the provider's replies. **Relay Probe** is a separate, heavier integrity probe that exists only on the legacy page; its full mode warns that it burns roughly 84 requests. The v2 page at `/v2/scan` has no **Akun** picker and no **Relay Probe**, so use the legacy page when you need to pin a specific account or run the relay probe.
 
-## Example
+## Run a scan
 
-A suspiciously cheap 'strong model' scans CURIGA — you learn before paying much.
+On the legacy page, choose **Provider** (provider), **Akun** (account), and **Model** (model) in that order; the account picker matters because a live model list belongs to the account it came from. Under **Lanjutan (opsional)** (advanced, optional) you can type a manual model ID and set **Model yang diklaim (untuk tes masking)** (claimed model, for the masking test) when the provider labels a small model with a big model's name — the claim is what the scan grades against. Then press one button: **Cek Liveness (1 token)**, **Tes Masking** (masking test), or **Scan Onboarding** (onboarding scan for quarantined entries). **Tes Masking** runs the light scan first; the light scan escalates to the full scan under one lock when the light result is CURIGA, PALSU, or thin unverified evidence, and it stops early only on **LOLOS RINGAN — BELUM TERVERIFIKASI** or on non-thin belum-terverifikasi evidence. On v2 `/v2/scan` you pick provider and model only, with the claimed-model field, and the same three scan buttons; there is no account pinning there.
+
+## Read the verdict and score
+
+A full scan scores 0–100: ASLI at ≥80, CURIGA at 50-79, and PALSU below <50. Two guardrails override the raw score. PALSU requires at least 2 strong tests to fail (capability, tokenizer, or identity); a score under 50 with fewer strong failures stays CURIGA. And one strong test failing vetoes ASLI down to CURIGA even at a high score. Thin evidence is held back: when too few strong tests pass, the score is capped at 79 and the verdict stays belum-terverifikasi instead of ASLI. The light scan never returns ASLI at all — its best outcome is **LOLOS RINGAN — BELUM TERVERIFIKASI**, which means "no masking signal yet", not "genuine". Stored verdicts follow precedence asli ≈ palsu > curiga > lolos-ringan > belum-terverifikasi, so a weak later result never overwrites a strong ASLI or PALSU. Read the per-test evidence under the score before acting on a verdict, especially for CURIGA.
+
+## What the full scan tests
+
+The full scan runs 9 tests plus one information row. The weighted tests are: kemampuan 30 · tokenizer 20 · identitas 10 · bocoran prompt 10 · cutoff 15 · refusal 10 · konsistensi 10 · bahasa 10 · latensi 5. In English: capability mini-benchmark, tokenizer fingerprint, identity interrogation, system-prompt leak, knowledge cutoff, refusal behaviour, consistency, Indonesian language, and latency. Only tests with a decisive result count; their weights are renormalisasi (renormalised) over the decisive set, and an inconclusive test neither punishes nor clears the model. The extra row is the combined likelihood-ratio evidence; its values are provisional until a labelled corpus exists, so it informs but does not replace the verdict. Answer grading is strict about wording: `yakin` is not `ya`, a numeric answer of 346.0 counts as 346, but 3.46 does not. Capability questions rotate from a bank, so repeating a scan does not simply replay the same questions.
+
+## Quarantine and routing enforcement
+
+New catalogue entries wait in quarantine until an onboarding scan. **Scan Onboarding** runs the full scan: an ASLI result releases the quarantine atomically in the same transaction as the verdict, while CURIGA or PALSU keeps the entry quarantined. The owner can also release manually from the Scan page; manual release opens both gates (catalogue and masking, recorded as released-owner) and writes an audit entry, rolling back if the audit write fails. Enforcement in routing: a direct request to a PALSU model is refused with 403 and code model_masking_quarantine; a combo member that is PALSU is dropped from the combo; a CURIGA model is deprioritised rather than blocked. The escape hatch allowMaskedDirect has default false and lives in routing configuration only — there is no UI toggle for it — and internal probes bypass the gate so Scan itself can still test a quarantined model. Media routes are not gated by masking, so do not treat a PALSU verdict as protection there. See [Free Pool](../free-pool/) for where quarantined entries wait.
+
+## Scheduled scans and sampling
+
+Registered models can be rescanned on a schedule: light scans every 7 days and full scans every 30 days. The scheduler ticks once an hour, runs at most 5 due scans per tick, waits 5 minutes after boot before its first tick, and defers a busy or capacity-blocked scan by up to 1 hour instead of advancing its 7/30-day interval — so a scheduled scan can run later than its due time. Separately, traffic sampling is on by default at rate 0.01: a small share of successful real chat requests triggers a light probe with a fixed prompt, never the user's prompt, and sampling spends tokens like any other probe. Turn it off with the kill-switch samplingEnabled or by setting samplingRate to 0; the legacy Routing page exposes the sampling toggle. A sampling result of PALSU or CURIGA is recorded under the same lock, and a busy target is skipped.
+
+## Health, notifications, latency, and references
+
+The Scan page also shows model health (healthy, stale, or failing, from liveness checks and real traffic), notifications you can dismiss, latency profiles (time to first token, tokens per second, sample count, drift), and reference fingerprints. A reference fingerprint is saved only from an ASLI full scan, one per provider/model, and later scans can compare against it quickly; a mismatch is a reason to run the full scan, not a verdict by itself. Cross-provider comparison sends the same prompts to a trusted reference model you name explicitly: similarity at or above 0.5 passes, below 0.25 is a suspect signal, and it never returns PALSU on its own. Cross-provider and reference comparison probes do not take the scan lock or account pin, so run them when the account is idle if quota is tight.
+
+## Pin, lock, and capacity errors
+
+On the legacy page the selected **Akun** is a hard pin: probes run on that account only. If no account is pinned, normal rotation applies; an invalid pin is rejected with 400 before any probe runs; a pinned account that is not eligible (inactive, excluded, disabled model, or quarantined) fails with 409 pinnedConnectionUnavailable and zero rotation to another account. Scans also take a per-target lock inside one server process: starting a second scan of the same target fails with 409 scanAlreadyRunning instead of queueing. A global cap of 2 concurrent scans applies across targets; beyond it you get 429 scanCapacityExceeded with Retry-After: 60, and queued waiting is refused rather than parked. If the target provider/model cannot be resolved, the scan fails closed with 503 instead of probing a guessed target.
+
+## Scan API reference
+
+The dashboard uses an internal endpoint, `GET /api/yur/scan` and `POST /api/yur/scan`; it is not a public API and needs dashboard authentication. GET returns results, health, quarantine, schedules, latency, references, masking, and sampling. POST takes an action field: liveness, light, full, masking, onboarding, release-quarantine, cross-provider, latency, save-reference, compare-reference, schedule-run, schedule-run-now, schedule-seed, and schedule-toggle, with provider, model, claimedModel, and connectionId (the account pin) where relevant. Errors return an error message and, when known, a code such as scanAlreadyRunning, scanCapacityExceeded, or pinnedConnectionUnavailable, with HTTP 400 for a bad request, 409 for a lock or pin conflict, 429 for capacity (with Retry-After: 60), and 503 when the target cannot be resolved.
+
+## Troubleshooting and safety
+
+If a scan button stays disabled, pick provider, account, and model first; on v2, provider and model are enough. A 409 usually means the same target is already scanning or the pinned account is not eligible — wait, or pick another account, instead of retrying in a loop. A 429 means the global cap of 2 is full; honour Retry-After: 60. CURIGA is not proof of masking and PALSU is not proof of intent; check the per-test evidence, the claimed model you entered, and whether the provider simply serves a different variant. **Careful:** scans spend the tested account's quota, the light scan never returns ASLI, and a **LOLOS RINGAN — BELUM TERVERIFIKASI** badge is not verification — for a money decision, run the full scan and read the evidence. Keep manual quarantine release for entries you have verified yourself, because it opens both routing gates at once.

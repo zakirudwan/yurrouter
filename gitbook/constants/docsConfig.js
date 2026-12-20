@@ -113,7 +113,7 @@ const TRANSLATIONS = {
     previewSection: "Dashboard Preview",
     previewDashboard: "Preview Dashboard (clickable)",
     dashboardCore: "Dashboard — Core Menus",
-    dashboardUtilitas: "Dashboard — Utilitas",
+    dashboardUtilitas: "Dashboard — Utilities",
     dashboardSystem: "Dashboard — System",
     providers: "Providers",
     subscription: "Subscription (Maximize)",

@@ -142,6 +142,8 @@ jobs:
             unit/persona-ui-v2-roundtrip.test.js \
             unit/persona-dropped.test.js \
             unit/gitbook-persona-docs.test.js \
+            unit/gitbook-scan-docs.test.js \
+            unit/i18n-parity.test.js \
             unit/docs-rupiah-claims.test.js \
             unit/prompt-injection-quota-security.test.js \
             unit/rtk-picker-v2.test.js \
