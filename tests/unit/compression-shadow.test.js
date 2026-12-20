@@ -360,6 +360,14 @@ describe("flag compressionShadow", () => {
     expect(isEnabled("compressionShadow", {
       env: {}, storage: null, settingsFlags: { compressionShadow: true },
     })).toBe(true);
+    // Cermin Rust sidecar (golden differential settings) wajib sinkron:
+    // flag baru tanpa entri Rust = CI rust merah.
+    const rustApi = fs.readFileSync(
+      new URL("../../rust/yur-sidecar/src/api.rs", import.meta.url), "utf8");
+    const rustFlags = [...rustApi.matchAll(/^\s+"([a-zA-Z0-9]+)",$/gm)]
+      .map((m) => m[1])
+      .filter((name) => FEATURE_FLAGS.includes(name));
+    expect(rustFlags).toEqual([...FEATURE_FLAGS]);
   });
 });
 

@@ -313,6 +313,7 @@ pub const FEATURE_FLAGS: &[&str] = &[
     "sidebarPresets",
     "rustSidecar",
     "svelteDashboard",
+    "compressionShadow",
 ];
 
 fn flag_env_suffix(name: &str) -> String {
