@@ -15,6 +15,8 @@ import {
   providerAllowlistSummary,
   matchingDisabledEntries,
   disabledKeysWithEntries,
+  snapshotDisabledEntries,
+  enabledWarningPrefixes,
   planDisableAll,
   knownDisabledKeys,
   normalizedDuplicateGroups,
@@ -31,6 +33,8 @@ export {
   providerAllowlistSummary,
   matchingDisabledEntries,
   disabledKeysWithEntries,
+  snapshotDisabledEntries,
+  enabledWarningPrefixes,
   planDisableAll,
   knownDisabledKeys,
   normalizedDuplicateGroups,
@@ -46,10 +50,9 @@ export {
 /** Draft awal dari koneksi tersimpan. */
 export function draftFromConnection(connection) {
   const value = connection?.providerSpecificData?.enabledModels;
-  const explicit = Array.isArray(value)
-    ? value.length > 0
-    : value !== undefined && value !== null;
-  if (!explicit) return { mode: "all", text: "" };
+  // Hanya array non-kosong yang explicit; non-array warisan adalah
+  // passthrough backend, draft-nya mode all (peringatan rusak di UI).
+  if (!Array.isArray(value) || value.length === 0) return { mode: "all", text: "" };
   return { mode: "only", text: formatEnabledModelsText(value) };
 }
 
@@ -58,7 +61,12 @@ export function isAllowlistDraftDirty(draft, connection) {
   if (!draft) return false;
   const saved = draftFromConnection(connection);
   if (draft.mode !== saved.mode) return true;
-  if (draft.mode === "all") return false;
+  if (draft.mode === "all") {
+    // Mode all atas non-array warisan = pembersihan tertunda (payload
+    // null), jadi dirty supaya tombol simpan bisa membersihkannya.
+    const stored = connection?.providerSpecificData?.enabledModels;
+    return stored !== undefined && stored !== null && !Array.isArray(stored);
+  }
   const parsed = parseEnabledModelsText(draft.text);
   const original = connection?.providerSpecificData?.enabledModels;
   // Teks invalid/kosong pada mode only selalu dirty (blokir simpan,
@@ -188,4 +196,55 @@ export function disabledPanelRows({ modelIds = [], disabledByAlias = {}, keys = 
     }
   }
   return rows;
+}
+
+/**
+ * Pesan panel disabled tidak andal saat muat disabled/katalog statis
+ * gagal — panel tidak boleh diam-diam tampil kosong/seolah tidak ada
+ * yang terblokir. Kosong bila tidak ada error.
+ */
+export function disabledPanelLoadError(errors) {
+  const list = (Array.isArray(errors) ? errors : [])
+    .filter((e) => typeof e === "string" && e.trim())
+    .map((e) => e.trim());
+  if (!list.length) return "";
+  return `Panel model nonaktif tidak andal: ${list.join("; ")}. `
+    + "Status terblokir yang tampil bisa tidak lengkap — muat ulang halaman.";
+}
+
+/**
+ * Katalog panel disabled v2: model chat (kind llm/absen) dari katalog
+ * statis provider ini + katalog live koneksi yang SUDAH dimuat user.
+ * Ini subset jujur, bukan semua model provider — label UI harus
+ * menyebutnya. Dedupe ternormalisasi, verbatim pertama.
+ */
+export function panelCatalogModelIds({
+  staticModels = [],
+  providerId,
+  alias,
+  liveModelsById = {},
+} = {}) {
+  const isChat = (m) => {
+    const kind = m?.kind || m?.type || "llm";
+    return kind === "llm";
+  };
+  const raw = [
+    ...(Array.isArray(staticModels) ? staticModels : [])
+      .filter((m) => (m?.provider === alias || m?.provider === providerId) && isChat(m))
+      .map((m) => m.model),
+    ...Object.values(liveModelsById || {}).flatMap((st) =>
+      st?.state === "ok" && Array.isArray(st.models)
+        ? st.models.filter(isChat).map((m) => m.id || m.name)
+        : []),
+  ];
+  const seen = new Set();
+  const out = [];
+  for (const id of raw) {
+    if (typeof id !== "string" || !id.trim()) continue;
+    const normalized = normalizeModelIdForAllowlist(id, [providerId, alias]);
+    if (!normalized || seen.has(normalized)) continue;
+    seen.add(normalized);
+    out.push(id.trim());
+  }
+  return out;
 }

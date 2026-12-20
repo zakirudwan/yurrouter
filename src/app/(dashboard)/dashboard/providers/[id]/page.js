@@ -43,6 +43,8 @@ import {
   isModelDisabledForUi,
   matchingDisabledEntries,
   disabledKeysWithEntries,
+  disabledOrphanEntries,
+  snapshotDisabledEntries,
   planDisableAll,
   knownDisabledKeys,
 } from "@/shared/utils/enabledModelsEditor";
@@ -384,17 +386,26 @@ export default function ProviderDetailPage() {
   const isTosAvoid = providerInfo?.tosAvoid === true || providerInfo?.deprecationNotice === RISK_NOTICE;
   const isExcludedFromAuto = providerInfo?.excludedFromAuto === true || isTosAvoid;
 
-  const fetchDisabledModels = useCallback(async () => {
+  // preserveError: refetch sesudah aksi parsial tidak boleh menghapus
+  // error aksi yang baru ditampilkan; muat awal/sukses biasa
+  // membersihkan disabledError lama.
+  const fetchDisabledModels = useCallback(async ({ preserveError = false } = {}) => {
     try {
       // Tanpa alias: peta utuh supaya pencocokan ternormalisasi semua
       // kunci dikenal (providerId/alias/prefix/varian case) jujur.
       const res = await fetch("/api/models/disabled", { cache: "no-store" });
       const data = await res.json().catch(() => null);
-      if (res.ok) setDisabledByAlias(data?.disabled || {});
-      else setDisabledError(data?.error || "Gagal memuat model nonaktif");
+      if (res.ok) {
+        setDisabledByAlias(data?.disabled || {});
+        if (!preserveError) setDisabledError("");
+        return true;
+      }
+      setDisabledError(data?.error || "Gagal memuat model nonaktif");
+      return false;
     } catch (error) {
       console.log("Error fetching disabled models:", error);
       setDisabledError("Gagal memuat model nonaktif");
+      return false;
     }
   }, []);
 
@@ -417,7 +428,7 @@ export default function ProviderDetailPage() {
     } catch (error) {
       setDisabledError(`Gagal menonaktifkan ${modelId}: ${error.message}`);
     } finally {
-      await fetchDisabledModels();
+      await fetchDisabledModels({ preserveError: true });
     }
   };
 
@@ -438,7 +449,7 @@ export default function ProviderDetailPage() {
     if (failures.length) {
       setDisabledError(`Gagal mengaktifkan sebagian ${modelId}: ${failures.join("; ")}`);
     }
-    await fetchDisabledModels();
+    await fetchDisabledModels({ preserveError: true });
   };
 
   const handleDisableAll = async (ids) => {
@@ -471,37 +482,41 @@ export default function ProviderDetailPage() {
         } else {
           setDisabledNotice(`${done} model dinonaktifkan (blokir routing + listing).`);
         }
-        await fetchDisabledModels();
+        await fetchDisabledModels({ preserveError: true });
       }
     });
   };
 
   const handleEnableAll = async () => {
-    const keys = disabledKeysWithEntries(disabledByAlias, disabledKnownKeys);
-    if (!keys.length) return;
+    // Snapshot per-entri saat confirm: hapus hanya entri ini satu per
+    // satu, BUKAN clear-all kunci — entri provider lain yang
+    // prefix-nya tabrakan / ditambah sesudah snapshot tetap utuh.
+    const snapshot = snapshotDisabledEntries(disabledByAlias, disabledKnownKeys);
+    if (!snapshot.length) return;
+    const keys = [...new Set(snapshot.map((entry) => entry.key))];
     setConfirmState({
       title: "Aktifkan semua model?",
-      message: `Aktifkan kembali semua model nonaktif provider ini (${keys.length} kunci: ${keys.join(", ")})?`,
+      message: `Aktifkan kembali ${snapshot.length} entri model nonaktif provider ini (${keys.length} kunci: ${keys.join(", ")})?`,
       onConfirm: async () => {
         setConfirmState(null);
         setDisabledError(""); setDisabledNotice("");
         const failures = [];
-        for (const key of keys) {
+        for (const entry of snapshot) {
           try {
             await disabledRequest(
-              `/api/models/disabled?providerAlias=${encodeURIComponent(key)}`,
+              `/api/models/disabled?providerAlias=${encodeURIComponent(entry.key)}&id=${encodeURIComponent(entry.id)}`,
               { method: "DELETE" },
             );
           } catch (error) {
-            failures.push(`${key}: ${error.message}`);
+            failures.push(`${entry.key}/${entry.id}: ${error.message}`);
           }
         }
         if (failures.length) {
-          setDisabledError(`Aktifkan semua parsial, kunci gagal: ${failures.join("; ")}`);
+          setDisabledError(`Aktifkan semua parsial, entri gagal: ${failures.join("; ")}`);
         } else {
           setDisabledNotice("Semua model provider ini diaktifkan kembali.");
         }
-        await fetchDisabledModels();
+        await fetchDisabledModels({ preserveError: true });
       }
     });
   };
@@ -592,8 +607,10 @@ export default function ProviderDetailPage() {
 
         setProviderNode(node);
       }
+      return connectionsRes.ok;
     } catch (error) {
       console.log("Error fetching connections:", error);
+      return false;
     } finally {
       setLoading(false);
     }
@@ -1495,7 +1512,13 @@ export default function ProviderDetailPage() {
       }
 
       if (res.ok) {
-        await fetchConnections();
+        const refreshed = await fetchConnections();
+        if (!refreshed) {
+          // Tersimpan, refresh gagal: pisah dari error simpan.
+          setAddConnectionWarning(
+            "Koneksi tersimpan, tapi gagal memuat ulang daftar koneksi — muat ulang halaman untuk melihat keadaan terbaru.");
+          return;
+        }
         if (data?.warnings?.length) {
           // Tersimpan + warnings: modal tetap terbuka menampilkan
           // warnings; submit dinonaktifkan di modal supaya tidak
@@ -1526,7 +1549,17 @@ export default function ProviderDetailPage() {
         // Error 400 diteruskan ke modal; modal tetap terbuka.
         return { ok: false, error: data?.error || "Failed to update connection" };
       }
-      await fetchConnections();
+      const refreshed = await fetchConnections();
+      if (!refreshed) {
+        // Tersimpan, refresh gagal: warning terpisah, bukan error simpan.
+        return {
+          ok: true,
+          warnings: [
+            ...(data?.warnings || []),
+            "Koneksi tersimpan, tapi gagal memuat ulang daftar koneksi — muat ulang halaman untuk melihat keadaan terbaru.",
+          ],
+        };
+      }
       if (data?.warnings?.length) return { ok: true, warnings: data.warnings };
       setShowEditModal(false);
       return { ok: true };
@@ -1961,6 +1994,17 @@ export default function ProviderDetailPage() {
           isModelDisabled={isModelDisabled}
           onToggleDisabled={(modelId, disabled) =>
             disabled ? handleDisableModel(modelId) : handleEnableModel(modelId)}
+          orphanDisabled={disabledOrphanEntries(
+            disabledByAlias,
+            disabledKnownKeys,
+            customModels
+              .filter((entry) => entry.providerAlias === providerStorageAlias
+                && (entry.kind || entry.type || "llm") === "llm")
+              .map((entry) => entry.id),
+          )}
+          onEnableModel={handleEnableModel}
+          onEnableAll={handleEnableAll}
+          canEnableAll={disabledStoredKeys.length > 0}
           disabledError={disabledError}
           disabledNotice={disabledNotice}
         />
@@ -2221,26 +2265,16 @@ export default function ProviderDetailPage() {
         {disabledError && <p role="alert" className="text-xs text-red-500">{disabledError}</p>}
         {disabledNotice && <p role="status" className="text-xs text-emerald-600 dark:text-emerald-400">{disabledNotice}</p>}
         {(() => {
-          const catalogIds = new Set(unified.map((m) => normalizeModelIdForAllowlist(m.id, disabledKnownKeys)).filter(Boolean));
-          const orphans = [];
-          const seen = new Set();
-          for (const key of disabledStoredKeys) {
-            for (const id of disabledByAlias[key] || []) {
-              const normalized = normalizeModelIdForAllowlist(id, disabledKnownKeys);
-              if (typeof id !== "string" || !normalized || catalogIds.has(normalized)) continue;
-              if (seen.has(normalized)) continue;
-              seen.add(normalized);
-              orphans.push(id.trim());
-            }
-          }
+          const orphans = disabledOrphanEntries(
+            disabledByAlias, disabledKnownKeys, unified.map((m) => m.id));
           if (!orphans.length) return null;
           return (
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-xs text-text-muted">Nonaktif di luar katalog:</span>
-              {orphans.map((id) => (
+              {orphans.map(({ id, searchFetch }) => (
                 <span key={id} className="inline-flex items-center gap-1 rounded-full bg-red-500/10 pl-3 text-xs text-red-600 dark:text-red-400">
                   <code>{id}</code>
-                  {(id === "search" || id === "fetch") && <span>search/fetch</span>}
+                  {searchFetch && <span>search/fetch</span>}
                   <button type="button" aria-label={`Aktifkan ${id}`}
                     onClick={() => handleEnableModel(id)}
                     className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-full">

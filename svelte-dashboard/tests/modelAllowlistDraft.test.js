@@ -15,6 +15,9 @@ import {
   disabledStorageAlias,
   otherDisabledKeys,
   disabledPanelRows,
+  disabledPanelLoadError,
+  panelCatalogModelIds,
+  snapshotDisabledEntries,
 } from "../src/lib/modelAllowlistDraft.js";
 
 const conn = (enabledModels, extra = {}) => ({
@@ -30,6 +33,16 @@ test("draft awal: explicit = mode only + teks; absen/[] = mode all", () => {
   assert.deepEqual(draftFromConnection(conn([])), { mode: "all", text: "" });
   // Warisan invalid: mode only, teks hanya entri valid (warning di UI).
   assert.deepEqual(draftFromConnection(conn(["a", ""])), { mode: "only", text: "a" });
+  // Non-array = passthrough backend: draft mode all, bukan only kosong.
+  assert.deepEqual(draftFromConnection(conn("rusak")), { mode: "all", text: "" });
+  assert.equal(isAllowlistDraftDirty({ mode: "all", text: "" }, conn("rusak")), true);
+  assert.deepEqual(
+    buildAllowlistPayload({ mode: "all", text: "" }, conn("rusak")),
+    { ok: true, payload: { providerSpecificData: { enabledModels: null } } },
+  );
+  assert.match(allowlistChipLabel(conn("rusak"), null), /passthrough/i);
+  assert.match(allowlistChipLabel(conn("rusak"), null), /rusak|tidak valid/i);
+  assert.doesNotMatch(allowlistChipLabel(conn("rusak"), null), /0 model/);
 });
 
 test("dirty semantik: teks sama persis tidak dirty, urutan/koma beda dirty", () => {
@@ -109,4 +122,42 @@ test("panel rows: katalog + orphan + search/fetch kanonik, disabled ternormalisa
   assert.equal(byId["yatim"].orphan, true);
   assert.equal(byId["yatim"].disabled, true);
   assert.equal(byId["search"].searchFetch, true);
+});
+
+test("load disabled/static gagal: pesan panel tidak andal, bukan diam", () => {
+  assert.equal(disabledPanelLoadError([]), "");
+  assert.match(
+    disabledPanelLoadError(["gagal disabled"]),
+    /tidak andal.*gagal disabled/i,
+  );
+  assert.match(
+    disabledPanelLoadError(["a", "b"]),
+    /tidak andal.*a.*b/i,
+  );
+});
+
+test("katalog panel: hanya kind llm/absen, live yang dimuat ikut, dedupe ternormalisasi", () => {
+  const ids = panelCatalogModelIds({
+    staticModels: [
+      { provider: "cx", model: "gpt-5" },
+      { provider: "cx", model: "embed-1", kind: "embedding" },
+      { provider: "cx", model: "suara", type: "tts" },
+      { provider: "lain", model: "x" },
+      { provider: "codex", model: "GPT-5[1m]" },
+    ],
+    providerId: "codex",
+    alias: "cx",
+    liveModelsById: {
+      c1: { state: "ok", models: [{ id: "live-1" }, { id: "gambar", kind: "image" }] },
+      c2: { state: "error", models: [{ id: "hantu" }] },
+    },
+  });
+  assert.deepEqual(ids, ["gpt-5", "live-1"]);
+});
+
+test("snapshot izinkan-semua v2 per-entri, kunci lain utuh", () => {
+  assert.deepEqual(
+    snapshotDisabledEntries({ cx: ["a", "b"], lain: ["a"] }, ["codex", "cx"]),
+    [{ key: "cx", id: "a" }, { key: "cx", id: "b" }],
+  );
 });

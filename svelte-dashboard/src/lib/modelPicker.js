@@ -452,6 +452,11 @@ const customFingerprint = (models) => JSON.stringify(models ?? []);
 // koneksi (bukan seluruh payload, supaya perubahan tak relevan
 // tidak memicu muat ulang penuh).
 const disabledFingerprint = (disabled) => JSON.stringify(disabled ?? {});
+const nodesFingerprint = (nodes) => JSON.stringify(
+  (Array.isArray(nodes) ? nodes : []).map((n) => [
+    n?.id, n?.name ?? null, n?.prefix ?? null, n?.type ?? null,
+  ]),
+);
 const connectionsFingerprint = (connections) => JSON.stringify(
   (Array.isArray(connections) ? connections : []).map((c) => [
     c?.id, c?.provider, c?.isActive !== false,
@@ -562,11 +567,13 @@ export function loadModelPickerData({ force = false, revalidateCustom = true } =
     let freshCustom;
     let freshDisabled;
     let freshProviders;
+    let freshNodes;
     try {
-      [freshCustom, freshDisabled, freshProviders] = await Promise.all([
+      [freshCustom, freshDisabled, freshProviders, freshNodes] = await Promise.all([
         fetchJson("/api/models/custom"),
         fetchJson("/api/models/disabled"),
         fetchJson("/api/providers?catalog=1"),
+        fetchJson("/api/provider-nodes"),
       ]);
     } catch {
       return cache ?? snapshot;
@@ -579,6 +586,7 @@ export function loadModelPickerData({ force = false, revalidateCustom = true } =
       customFingerprint(models) === customFingerprint(snapshot.customModels)
       && disabledFingerprint(freshDisabled?.disabled) === disabledFingerprint(snapshot.disabledModels)
       && connectionsFingerprint(freshProviders?.connections) === connectionsFingerprint(snapshot.connections)
+      && nodesFingerprint(freshNodes?.nodes) === nodesFingerprint(snapshot.providerNodes)
     ) {
       return snapshot;
     }

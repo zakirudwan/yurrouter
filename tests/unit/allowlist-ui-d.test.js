@@ -15,6 +15,9 @@ import {
   isModelDisabledForUi,
   matchingDisabledEntries,
   disabledKeysWithEntries,
+  disabledOrphanEntries,
+  snapshotDisabledEntries,
+  enabledWarningPrefixes,
   chunkDisabledIds,
   planDisableAll,
   normalizedDuplicateGroups,
@@ -114,7 +117,23 @@ describe("connectionAllowlistSummary label jujur per koneksi", () => {
     const some = connectionAllowlistSummary(conn(["a", ""]), "codex");
     expect(some.kind).toBe("broken");
     expect(some.invalidCount).toBe(1);
-    expect(connectionAllowlistSummary(conn("rusak"), "codex").kind).toBe("broken");
+  });
+  it("non-array warisan = passthrough + peringatan rusak, BUKAN 0 diizinkan", () => {
+    for (const rusak of ["rusak", 123, { a: 1 }, true]) {
+      const r = connectionAllowlistSummary(conn(rusak), "codex");
+      expect(r.kind).toBe("passthrough");
+      expect(r.invalidCount).toBe(1);
+      expect(r.label).toMatch(/passthrough/i);
+      expect(r.label).toMatch(/rusak|tidak valid/i);
+      expect(r.label).not.toMatch(/0 model diizinkan/);
+    }
+    const allInvalid = connectionAllowlistSummary(conn(["", 123]), "codex");
+    expect(allInvalid.kind).toBe("broken");
+    expect(allInvalid.label).toMatch(/0 model diizinkan/);
+    const prov = providerAllowlistSummary([conn("rusak"), conn(["a"])], "codex");
+    expect(prov).toMatchObject({ explicit: 1, passthrough: 1, broken: 1 });
+    expect(prov.label).toMatch(/passthrough/i);
+    expect(prov.label).toMatch(/tidak valid|rusak/i);
   });
 });
 
@@ -160,6 +179,40 @@ describe("disabled UI ternormalisasi semua kunci dikenal", () => {
   });
 });
 
+describe("orphan + snapshot aktifkan-semua (P2-2/P2-4)", () => {
+  const disabled = {
+    "openai-compatible-1": ["lokal", "search", "yatim"],
+    node: ["node/YATIM[1m]", "fetch", "lokal"],
+    lain: ["rahasia"],
+  };
+  const keys = ["openai-compatible-1", "node"];
+  it("orphan: di luar katalog ternormalisasi, search/fetch ditandai, kunci lain tidak ikut", () => {
+    expect(disabledOrphanEntries(disabled, keys, ["lokal", "lain-model"]))
+      .toEqual([
+        { id: "search", searchFetch: true },
+        { id: "yatim", searchFetch: false },
+        { id: "fetch", searchFetch: true },
+      ]);
+    expect(disabledOrphanEntries(disabled, keys, ["search", "fetch", "yatim", "lokal"]))
+      .toEqual([]);
+  });
+  it("snapshot: per-entri verbatim semua kunci dikenal saja, dedupe persis", () => {
+    const snap = snapshotDisabledEntries(
+      { cx: ["a", "a", "b"], Codex: ["a"], lain: ["a"], kosong: [] },
+      ["codex", "cx"],
+    );
+    expect(snap).toEqual([
+      { key: "cx", id: "a" },
+      { key: "cx", id: "b" },
+      { key: "Codex", id: "a" },
+    ]);
+    // Entri yang ditambah SESUDAH snapshot (mis. provider lain yang
+    // prefix-nya tabrakan kunci) tidak ada di snapshot, jadi tidak
+    // ikut terhapus aktifkan-semua.
+    expect(snap).not.toContainEqual({ key: "cx", id: "baru-dari-provider-lain" });
+  });
+});
+
 describe("chunk + plan nonaktifkan-semua", () => {
   it("chunk maksimal 500", () => {
     const ids = Array.from({ length: 1201 }, (_, i) => `m${i}`);
@@ -174,6 +227,30 @@ describe("chunk + plan nonaktifkan-semua", () => {
     );
     expect(plan.ids).toEqual(["o3", "baru"]);
     expect(plan.chunks).toEqual([["o3", "baru"]]);
+  });
+});
+
+describe("summary count + warning prefixes (P3)", () => {
+  const conn = (enabledModels, extra = {}) => ({
+    providerSpecificData: { enabledModels, ...extra },
+  });
+  it("count dedupe ternormalisasi case/suffix/prefix alias+PSD", () => {
+    const r = connectionAllowlistSummary(
+      conn(["gpt-5", "CX/GPT-5[1m]", "node/gpt-5(high)", "o3"], { prefix: "node" }),
+      "codex",
+      ["codex", "cx", "node"],
+    );
+    expect(r.count).toBe(2);
+    expect(r.label).toMatch(/2 model/);
+  });
+  it("enabledWarningPrefixes gabung provider+alias+PSD prefix dedupe", () => {
+    expect(enabledWarningPrefixes({
+      providerId: "openai-compatible-1",
+      alias: "node",
+      connection: { providerSpecificData: { prefix: "Node" } },
+    })).toEqual(["openai-compatible-1", "node"]);
+    expect(enabledWarningPrefixes({ providerId: "codex", alias: "cx" }))
+      .toEqual(["codex", "cx"]);
   });
 });
 
@@ -244,8 +321,10 @@ describe("legacy disabled relabel + ternormalisasi (source)", () => {
     expect(s).toMatch(/fetch\("\/api\/models\/disabled"/);
     expect(s).toMatch(/matchingDisabledEntries/);
     expect(s).toMatch(/planDisableAll/);
-    expect(s).toMatch(/disabledKeysWithEntries/);
+    expect(s).toMatch(/snapshotDisabledEntries/);
     expect(s).toMatch(/disabledError/);
+    // Aktifkan-semua per-entri snapshot, bukan clear-all kunci.
+    expect(s).not.toMatch(/providerAlias=\$\{encodeURIComponent\(key\)\}`/);
     expect(s).toMatch(/search.*fetch|fetch.*search/i);
   });
   it("Compatible/Passthrough section toggle disabled sama", () => {
@@ -255,6 +334,18 @@ describe("legacy disabled relabel + ternormalisasi (source)", () => {
       expect(s, f).toMatch(/onToggleDisabled/);
       expect(s, f).toMatch(/min-h-11/);
     }
+  });
+  it("cabang compatible: chip orphan/search-fetch + Aktifkan semua", () => {
+    const s = page();
+    const compat = s.slice(s.indexOf("if (isCompatible)"), s.indexOf("// Combine hardcoded models"));
+    expect(compat).toMatch(/CompatibleModelsSection/);
+    expect(compat).toMatch(/orphanDisabled|disabledOrphanEntries/);
+    expect(compat).toMatch(/handleEnableAll/);
+    expect(compat).toMatch(/handleEnableModel/);
+    const section = read("src/app/(dashboard)/dashboard/providers/[id]/CompatibleModelsSection.js");
+    expect(section).toMatch(/Aktifkan semua/);
+    expect(section).toMatch(/search\/fetch|searchFetch/);
+    expect(section).toMatch(/onEnableAll/);
   });
   it("handleUpdate/handleSave teruskan error+warnings", () => {
     const s = page();
@@ -277,6 +368,33 @@ describe("v2 editor + panel disabled (source)", () => {
     expect(detail).toMatch(/buildAllowlistPayload/);
     expect(detail).toMatch(/Blokir|Nonaktifkan/);
     expect(detail).toMatch(/enabledModelsCurationWarning/);
+  });
+  it("load disabled/static error tampil panel tidak andal; izinkan-semua snapshot per-entri", () => {
+    const detail = read("svelte-dashboard/src/routes/providers/detail/+page.svelte");
+    expect(detail).toMatch(/disabledPanelLoadError/);
+    expect(detail).not.toMatch(/fetchDisabledModels\(\)\.catch\(\(\) => \(\{\}\)\)/);
+    expect(detail).not.toMatch(/fetchStaticModels\(\)\.catch\(\(\) => \[\]\)/);
+    expect(detail).toMatch(/snapshotDisabledEntries/);
+    expect(detail).not.toMatch(/clearDisabledKey/);
+    expect(detail).toMatch(/panelCatalogModelIds/);
+    expect(detail).toMatch(/yang tampil|subset|katalog statis/i);
+  });
+});
+
+describe("P3 sisa (source)", () => {
+  it("ModelGridCard Blocked 44px + aria-label", () => {
+    const card = read("src/app/(dashboard)/dashboard/providers/[id]/ModelGridCard.js");
+    const blocked = card.slice(card.indexOf('testStatus === "error" && toggleHidden'), card.indexOf("{onSetAlias"));
+    expect(blocked).toMatch(/min-h-11/);
+    expect(blocked).toMatch(/aria-label=/);
+  });
+  it("legacy simpan sukses refresh gagal dipisah dari error simpan", () => {
+    const s = read("src/app/(dashboard)/dashboard/providers/[id]/page.js");
+    expect(s).toMatch(/tersimpan, tapi gagal memuat ulang|refresh gagal/i);
+  });
+  it("v2 simpan sukses refresh gagal dipisah", () => {
+    const s = read("svelte-dashboard/src/routes/providers/detail/+page.svelte");
+    expect(s).toMatch(/tersimpan, tapi gagal memuat ulang/);
   });
 });
 

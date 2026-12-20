@@ -16,6 +16,7 @@ import {
   mergeEnabledModelsIntoPsd,
   normalizedDuplicateGroups,
   defaultModelOutsideList,
+  enabledWarningPrefixes,
 } from "@/shared/utils/enabledModelsEditor";
 import {
   isAllowlistEnforcedProvider,
@@ -88,9 +89,9 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
       setTestResult(null);
       setValidationResult(null);
       const storedEnabled = connection.providerSpecificData?.enabledModels;
-      const explicitEnabled = Array.isArray(storedEnabled)
-        ? storedEnabled.length > 0
-        : storedEnabled !== undefined && storedEnabled !== null;
+      // Non-array warisan = passthrough backend: mode Semua, simpan
+      // membersihkannya eksplisit (payload null).
+      const explicitEnabled = Array.isArray(storedEnabled) && storedEnabled.length > 0;
       setEnabledMode(explicitEnabled ? "only" : "all");
       setEnabledText(formatEnabledModelsText(storedEnabled));
       setSaveError("");
@@ -126,7 +127,11 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
   const storedEnabledModels = connection?.providerSpecificData?.enabledModels;
   const invalidInheritedCount = countInvalidEnabledEntries(storedEnabledModels);
   const parsedEnabled = parseEnabledModelsText(enabledText);
-  const enabledPrefixes = [connection?.provider, connection?.provider ? getProviderAlias(connection.provider) : null].filter(Boolean);
+  const enabledPrefixes = enabledWarningPrefixes({
+    providerId: connection?.provider,
+    alias: connection?.provider ? getProviderAlias(connection.provider) : null,
+    connection,
+  });
   const duplicateGroups = parsedEnabled.ok
     ? normalizedDuplicateGroups(parsedEnabled.value, enabledPrefixes) : [];
   const defaultOutside = enabledMode === "only" && parsedEnabled.ok
@@ -480,8 +485,9 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
           )}
           {invalidInheritedCount > 0 && (
             <p role="alert" className="mt-2 text-xs text-amber-600 dark:text-amber-400">
-              Peringatan: daftar tersimpan punya {invalidInheritedCount} entri tidak valid warisan.
-              Simpan mode Hanya untuk memperbaikinya, atau Semua model untuk membersihkannya.
+              {Array.isArray(storedEnabledModels)
+                ? `Peringatan: daftar tersimpan punya ${invalidInheritedCount} entri tidak valid warisan. Simpan mode Hanya untuk memperbaikinya, atau Semua model untuk membersihkannya.`
+                : "Peringatan: daftar tersimpan rusak (bukan array) sehingga koneksi ini passthrough semua model. Simpan Semua model untuk membersihkannya, atau Hanya model ini untuk membatasi."}
             </p>
           )}
         </fieldset>

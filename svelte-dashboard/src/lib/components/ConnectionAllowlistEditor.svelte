@@ -12,6 +12,7 @@
     isAllowlistEnforcedProvider,
     normalizedDuplicateGroups,
     defaultModelOutsideList,
+    enabledWarningPrefixes,
   } from "../modelAllowlistDraft.js";
 
   let {
@@ -20,23 +21,29 @@
     saving = false,
     error = "",
     warnings = [],
+    warningPrefixes = null,
     onDraft,
     onSave,
     onCancel,
   } = $props();
 
   const effective = $derived(draft ?? draftFromConnection(connection));
-  const dirty = $derived(isAllowlistDraftDirty(draft, connection));
+  // draft null memakai effective supaya non-array warisan (mode all,
+  // pembersihan tertunda) tetap bisa disimpan/dibersihkan.
+  const dirty = $derived(isAllowlistDraftDirty(draft ?? effective, connection));
   const parsed = $derived(parseEnabledModelsText(effective.text));
   const invalidInherited = $derived(
     countInvalidEnabledEntries(connection?.providerSpecificData?.enabledModels),
   );
+  const prefixes = $derived(warningPrefixes?.length
+    ? warningPrefixes
+    : enabledWarningPrefixes({ providerId: connection?.provider, connection }));
   const duplicates = $derived(
-    parsed.ok ? normalizedDuplicateGroups(parsed.value, [connection?.provider]) : [],
+    parsed.ok ? normalizedDuplicateGroups(parsed.value, prefixes) : [],
   );
   const defaultOutside = $derived(
     effective.mode === "only" && parsed.ok
-      && defaultModelOutsideList(connection?.defaultModel, parsed.value, [connection?.provider]),
+      && defaultModelOutsideList(connection?.defaultModel, parsed.value, prefixes),
   );
   const curation = $derived(
     effective.mode === "only" && parsed.ok
@@ -152,8 +159,13 @@
 
   {#if invalidInherited > 0}
     <p role="alert" class="warn">
-      Peringatan: daftar tersimpan punya {invalidInherited} entri tidak valid warisan.
-      Simpan mode Hanya untuk memperbaikinya, atau Semua model untuk membersihkannya.
+      {#if Array.isArray(connection?.providerSpecificData?.enabledModels)}
+        Peringatan: daftar tersimpan punya {invalidInherited} entri tidak valid warisan.
+        Simpan mode Hanya untuk memperbaikinya, atau Semua model untuk membersihkannya.
+      {:else}
+        Peringatan: daftar tersimpan rusak (bukan array) sehingga koneksi ini passthrough
+        semua model. Simpan Semua model untuk membersihkannya, atau Hanya model ini untuk membatasi.
+      {/if}
     </p>
   {/if}
   {#if error}
@@ -175,7 +187,7 @@
     <button
       type="button"
       class="yr-btn ghost yr-transition allowlist-btn"
-      disabled={saving || !dirty}
+      disabled={saving || !draft}
       onclick={() => onCancel?.()}
     >
       Batalkan perubahan

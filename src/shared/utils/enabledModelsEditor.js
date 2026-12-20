@@ -109,7 +109,7 @@ export function mergeEnabledModelsIntoPsd(psd, update) {
  * tetap menegakkan modelnya — teks penuh di banner kurasi), broken
  * (ada entri invalid warisan; semua invalid = 0 model diizinkan).
  */
-export function connectionAllowlistSummary(connection, providerId) {
+export function connectionAllowlistSummary(connection, providerId, prefixes) {
   const value = connection?.providerSpecificData?.enabledModels;
   if (value === undefined || value === null
     || (Array.isArray(value) && value.length === 0)) {
@@ -118,10 +118,25 @@ export function connectionAllowlistSummary(connection, providerId) {
       label: "Semua model (passthrough)",
     };
   }
+  // Non-array warisan: backend hasExplicitEnabledModels hanya array
+  // non-kosong, jadi ini PASSTHROUGH (semua model), bukan 0 diizinkan.
+  // Label tetap memperingatkan daftar rusak supaya dibersihkan di Edit.
+  if (!Array.isArray(value)) {
+    return {
+      kind: "passthrough", count: 0, invalidCount: 1,
+      label: "Semua model (passthrough) — daftar tersimpan rusak (bukan array), perbaiki di Edit",
+    };
+  }
   const invalidCount = countInvalidEnabledEntries(value);
-  const valid = Array.isArray(value)
-    ? value.filter((e) => typeof e === "string" && e.trim()).length
-    : 0;
+  // Hitungan dedupe ternormalisasi: "a", "A[1m]", "cx/a" satu model.
+  const knownPrefixes = Array.isArray(prefixes) && prefixes.length
+    ? prefixes
+    : [providerId, connection?.providerSpecificData?.prefix];
+  const valid = new Set(
+    value
+      .map((e) => normalizeModelIdForAllowlist(e, knownPrefixes))
+      .filter(Boolean),
+  ).size;
   if (invalidCount > 0) {
     return {
       kind: "broken", count: valid, invalidCount,
@@ -152,10 +167,10 @@ export function providerAllowlistSummary(connections, providerId) {
   let passthrough = 0;
   let broken = 0;
   for (const conn of conns) {
-    const kind = connectionAllowlistSummary(conn, providerId).kind;
-    if (kind === "passthrough") passthrough += 1;
-    else if (kind === "broken") { broken += 1; explicit += 1; }
+    const summary = connectionAllowlistSummary(conn, providerId);
+    if (summary.kind === "passthrough") passthrough += 1;
     else explicit += 1;
+    if (summary.invalidCount > 0) broken += 1;
   }
   const parts = [`${explicit} dari ${conns.length} koneksi dibatasi daftar model`];
   if (passthrough > 0 && explicit > 0) {
@@ -228,6 +243,63 @@ export function disabledKeysWithEntries(disabledByAlias, keys) {
     .map(([key]) => key);
 }
 
+/**
+ * Entri disabled di luar katalog (orphan) di bawah kunci dikenal,
+ * dedupe ternormalisasi, urutan kemunculan. search/fetch kanonik
+ * ditandai supaya chip-nya bisa dilabeli. Katalog dibandingkan
+ * ternormalisasi dengan prefix = kunci dikenal.
+ */
+export function disabledOrphanEntries(disabledByAlias, keys, catalogIds = []) {
+  if (!disabledByAlias || typeof disabledByAlias !== "object") return [];
+  const known = new Set(knownDisabledKeys(keys).map((k) => k.toLowerCase()));
+  const catalog = new Set(
+    (Array.isArray(catalogIds) ? catalogIds : [])
+      .map((id) => normalizeModelIdForAllowlist(id, keys))
+      .filter(Boolean),
+  );
+  const seen = new Set();
+  const out = [];
+  for (const [key, entries] of Object.entries(disabledByAlias)) {
+    if (!known.has(key.trim().toLowerCase()) || !Array.isArray(entries)) continue;
+    for (const entry of entries) {
+      if (typeof entry !== "string" || !entry.trim()) continue;
+      const normalized = normalizeModelIdForAllowlist(entry, keys);
+      if (!normalized || catalog.has(normalized) || seen.has(normalized)) continue;
+      seen.add(normalized);
+      out.push({
+        id: entry.trim(),
+        searchFetch: normalized === "search" || normalized === "fetch",
+      });
+    }
+  }
+  return out;
+}
+
+/**
+ * Snapshot per-entri { key, id } verbatim semua kunci dikenal untuk
+ * aktifkan/izinkan-semua. Dihapus satu per satu dari snapshot saat
+ * confirm — BUKAN clear-all kunci: entri yang ditambah sesudah
+ * snapshot (mis. provider lain yang prefix-nya tabrakan dengan kunci
+ * ini) tetap utuh. Dedupe persis key+id.
+ */
+export function snapshotDisabledEntries(disabledByAlias, keys) {
+  if (!disabledByAlias || typeof disabledByAlias !== "object") return [];
+  const known = new Set(knownDisabledKeys(keys).map((k) => k.toLowerCase()));
+  const seen = new Set();
+  const out = [];
+  for (const [key, entries] of Object.entries(disabledByAlias)) {
+    if (!known.has(key.trim().toLowerCase()) || !Array.isArray(entries)) continue;
+    for (const entry of entries) {
+      if (typeof entry !== "string" || !entry.trim()) continue;
+      const dedupeKey = `${key}\0${entry}`;
+      if (seen.has(dedupeKey)) continue;
+      seen.add(dedupeKey);
+      out.push({ key, id: entry });
+    }
+  }
+  return out;
+}
+
 /** Pecah ids jadi chunk <=500 (batas POST /api/models/disabled). */
 export function chunkDisabledIds(ids, size = ENABLED_MODELS_MAX) {
   const list = Array.isArray(ids) ? ids : [];
@@ -276,4 +348,19 @@ export function defaultModelOutsideList(defaultModel, entries, prefixes = []) {
   return !list.some(
     (entry) => normalizeModelIdForAllowlist(entry, prefixes) === normalized,
   );
+}
+
+/**
+ * Prefix dikenal untuk peringatan editor (duplikat ternormalisasi +
+ * defaultModel luar daftar): providerId + alias registry + prefix
+ * node di providerSpecificData koneksi. Dedupe case-insensitive,
+ * urutan pertama, bentuk pertama dipertahankan.
+ */
+export function enabledWarningPrefixes({ providerId, alias, prefix, connection } = {}) {
+  return knownDisabledKeys([
+    providerId,
+    alias,
+    prefix,
+    connection?.providerSpecificData?.prefix,
+  ]);
 }

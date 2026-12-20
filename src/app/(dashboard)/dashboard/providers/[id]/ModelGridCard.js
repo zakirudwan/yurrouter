@@ -89,7 +89,8 @@ export default function ModelGridCard({
             <button
               type="button"
               onClick={() => toggleHidden(true)}
-              className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium text-red-500 hover:bg-red-500/10"
+              className="inline-flex min-h-11 items-center gap-1 rounded-full px-3 text-[11px] font-medium text-red-500 hover:bg-red-500/10"
+              aria-label={`Nonaktifkan ${model.id} (blokir routing + listing)`}
               title={testRecord?.error || "Nonaktifkan model (blokir routing + listing)"}
             >
               <span className="material-symbols-outlined text-[13px]">block</span>

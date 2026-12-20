@@ -20,7 +20,6 @@
     bulkImportAccounts,
     createProviderConnection,
     deleteProviderConnection,
-    clearDisabledKey,
     disableModels,
     enableDisabledEntry,
     fetchCommandCodeAutoImport,
@@ -38,6 +37,7 @@
   import ConnectionAllowlistEditor from "../../../lib/components/ConnectionAllowlistEditor.svelte";
   import {
     allowlistChipLabel,
+    draftFromConnection,
     buildAllowlistPayload,
     clearAllowlistDraftIfSame,
     pruneAllowlistDrafts,
@@ -48,7 +48,10 @@
     isAllowlistEnforcedProvider,
     providerAllowlistSummary,
     matchingDisabledEntries,
-    disabledKeysWithEntries,
+    snapshotDisabledEntries,
+    disabledPanelLoadError,
+    panelCatalogModelIds,
+    enabledWarningPrefixes,
     planDisableAll,
     knownDisabledKeys,
   } from "../../../lib/modelAllowlistDraft.js";
@@ -130,13 +133,10 @@
   const storageAlias = $derived(disabledStorageAlias({
     providerId, alias: entry?.alias, isCompatible,
   }));
-  const catalogModelIds = $derived([...new Set([
-    ...staticModels
-      .filter((m) => m.provider === entry?.alias || m.provider === providerId)
-      .map((m) => m.model),
-    ...Object.values(modelsById).flatMap((st) =>
-      st?.state === "ok" ? st.models.map((m) => m.id || m.name) : []),
-  ].filter(Boolean))]);
+  // Subset jujur: model chat katalog statis + live yang sudah dimuat.
+  const catalogModelIds = $derived(panelCatalogModelIds({
+    staticModels, providerId, alias: entry?.alias, liveModelsById: modelsById,
+  }));
   const panelRows = $derived(disabledPanelRows({
     modelIds: catalogModelIds, disabledByAlias, keys: disabledKnownKeys,
   }));
@@ -173,10 +173,20 @@
         fetchProviderNodes().catch(() => []),
       ]);
       connections = providers.connections;
+      // Error disabled/katalog statis TIDAK ditelan jadi {}/[] diam:
+      // panel ditandai tidak andal lewat disabledError.
+      const loadErrors = [];
       [disabledByAlias, staticModels] = await Promise.all([
-        fetchDisabledModels().catch(() => ({})),
-        fetchStaticModels().catch(() => []),
+        fetchDisabledModels().catch((e) => {
+          loadErrors.push(`gagal memuat model nonaktif (${e.message || "error"})`);
+          return {};
+        }),
+        fetchStaticModels().catch((e) => {
+          loadErrors.push(`gagal memuat katalog statis (${e.message || "error"})`);
+          return [];
+        }),
       ]);
+      disabledError = disabledPanelLoadError(loadErrors);
       entry = providerEntries(providers.catalog, nodes).find((e) => e.id === providerId) || null;
       if (!entry && providerId) {
         // Provider tak ada di katalog terlihat (hidden / node embedding):
@@ -200,11 +210,18 @@
     allowlistDrafts = pruneAllowlistDrafts(allowlistDrafts, byId);
   }
 
-  async function refreshDisabled() {
+  // preserveError: refetch sesudah aksi parsial tidak menghapus error
+  // aksi; sukses biasa membersihkan disabledError lama.
+  async function refreshDisabled({ preserveError = false } = {}) {
     try {
       disabledByAlias = await fetchDisabledModels();
+      if (!preserveError) disabledError = "";
+      return true;
     } catch (e) {
-      disabledError = e.message || "Gagal memuat model nonaktif.";
+      disabledError = disabledPanelLoadError([
+        `gagal memuat ulang model nonaktif (${e.message || "error"})`,
+      ]);
+      return false;
     }
   }
 
@@ -220,8 +237,7 @@
 
   async function saveAllowlist(conn) {
     if (allowlistSaving[conn.id]) return;
-    const draft = allowlistDrafts[conn.id];
-    if (!draft) return;
+    const draft = allowlistDrafts[conn.id] ?? draftFromConnection(conn);
     const built = buildAllowlistPayload(draft, conn);
     if (!built.ok) {
       allowlistErrors = { ...allowlistErrors, [conn.id]: built.error };
@@ -234,18 +250,38 @@
     allowlistSaving = { ...allowlistSaving, [conn.id]: true };
     allowlistErrors = { ...allowlistErrors, [conn.id]: "" };
     allowlistWarnings = { ...allowlistWarnings, [conn.id]: [] };
+    let data;
     try {
-      const data = await updateProviderConnection(conn.id, built.payload);
+      data = await updateProviderConnection(conn.id, built.payload);
+    } catch (e) {
+      // Error simpan jujur, draft dipertahankan.
+      allowlistErrors = { ...allowlistErrors, [conn.id]: e.message || "Gagal menyimpan daftar model." };
+      allowlistSaving = { ...allowlistSaving, [conn.id]: false };
+      return;
+    }
+    // Simpan SUDAH sukses: kegagalan refresh dipisah, bukan error simpan.
+    try {
       await refreshConnections();
+    } catch (e) {
+      allowlistWarnings = {
+        ...allowlistWarnings,
+        [conn.id]: [
+          ...(data?.warnings || []),
+          `Daftar model tersimpan, tapi gagal memuat ulang koneksi (${e.message || "error"}) — muat ulang halaman untuk melihat keadaan terbaru.`,
+        ],
+      };
+      allowlistDrafts = clearAllowlistDraftIfSame(allowlistDrafts, conn.id, draft);
+      notice = "Daftar model koneksi disimpan (refresh gagal).";
+      allowlistSaving = { ...allowlistSaving, [conn.id]: false };
+      return;
+    }
+    try {
       // Draft dipertahankan bila user mengedit lagi saat simpan jalan.
       allowlistDrafts = clearAllowlistDraftIfSame(allowlistDrafts, conn.id, draft);
       if (data?.warnings?.length) {
         allowlistWarnings = { ...allowlistWarnings, [conn.id]: data.warnings };
       }
       notice = "Daftar model koneksi disimpan.";
-    } catch (e) {
-      // Error jujur, draft dipertahankan.
-      allowlistErrors = { ...allowlistErrors, [conn.id]: e.message || "Gagal menyimpan daftar model." };
     } finally {
       allowlistSaving = { ...allowlistSaving, [conn.id]: false };
     }
@@ -277,7 +313,7 @@
       disabledError = e.message || "Gagal mengubah status model.";
     } finally {
       disabledBusy = false;
-      await refreshDisabled();
+      await refreshDisabled({ preserveError: true });
     }
   }
 
@@ -295,7 +331,7 @@
       disabledError = e.message || "Gagal memblokir model.";
     } finally {
       disabledBusy = false;
-      await refreshDisabled();
+      await refreshDisabled({ preserveError: true });
     }
   }
 
@@ -303,8 +339,8 @@
     const plan = planDisableAll(catalogModelIds, disabledByAlias, disabledKnownKeys);
     if (!plan.ids.length) return;
     disabledConfirm = {
-      title: "Blokir semua model?",
-      message: `Blokir ${plan.ids.length} model katalog? Model terblokir tidak bisa routing dan tidak tampil di listing, untuk semua koneksi provider ini.`,
+      title: "Blokir semua model yang tampil?",
+      message: `Blokir ${plan.ids.length} model yang tampil di panel (subset katalog statis + live yang sudah dimuat, bukan semua model provider)? Model terblokir tidak bisa routing dan tidak tampil di listing, untuk semua koneksi provider ini.`,
       confirmLabel: `Blokir ${plan.ids.length} model`,
       run: async () => {
         let done = 0;
@@ -327,22 +363,26 @@
   }
 
   function confirmAllowAll() {
-    const keys = disabledKeysWithEntries(disabledByAlias, disabledKnownKeys);
-    if (!keys.length) return;
+    // Snapshot per-entri saat confirm: hapus hanya entri ini, bukan
+    // clear-all kunci — entri provider lain yang prefix-nya tabrakan /
+    // ditambah sesudah snapshot tetap utuh.
+    const snapshot = snapshotDisabledEntries(disabledByAlias, disabledKnownKeys);
+    if (!snapshot.length) return;
+    const keys = [...new Set(snapshot.map((entry) => entry.key))];
     disabledConfirm = {
       title: "Izinkan semua model?",
-      message: `Izinkan kembali semua model terblokir provider ini (${keys.length} kunci: ${keys.join(", ")})?`,
+      message: `Izinkan kembali ${snapshot.length} entri model terblokir provider ini (${keys.length} kunci: ${keys.join(", ")})?`,
       confirmLabel: "Izinkan semua",
       run: async () => {
         const failures = [];
-        for (const key of keys) {
+        for (const entry of snapshot) {
           try {
-            await clearDisabledKey(key);
+            await enableDisabledEntry(entry.key, entry.id);
           } catch (e) {
-            failures.push(`${key}: ${e.message}`);
+            failures.push(`${entry.key}/${entry.id}: ${e.message}`);
           }
         }
-        if (failures.length) disabledError = `Izinkan semua parsial, kunci gagal: ${failures.join("; ")}`;
+        if (failures.length) disabledError = `Izinkan semua parsial, entri gagal: ${failures.join("; ")}`;
         else disabledNotice = "Semua model provider ini diizinkan kembali.";
       },
     };
@@ -361,7 +401,7 @@
     } finally {
       disabledBusy = false;
       disabledConfirm = null;
-      await refreshDisabled();
+      await refreshDisabled({ preserveError: true });
     }
   }
 
@@ -824,6 +864,9 @@
                 saving={!!allowlistSaving[conn.id]}
                 error={allowlistErrors[conn.id] || ""}
                 warnings={allowlistWarnings[conn.id] || []}
+                warningPrefixes={enabledWarningPrefixes({
+                  providerId, alias: entry?.alias, prefix: entry?.prefix, connection: conn,
+                })}
                 onDraft={(draft) => setAllowlistDraft(conn, draft)}
                 onSave={() => saveAllowlist(conn)}
                 onCancel={() => setAllowlistDraft(conn, null)}
@@ -845,6 +888,8 @@
     <p class="yr-panel-desc">
       Model terblokir tidak bisa routing dan tidak tampil di listing.
       Entri kanonik <code>search</code>/<code>fetch</code> memblokir web search/fetch provider ini.
+      Daftar di bawah adalah subset katalog statis model chat + katalog live yang sudah
+      dimuat per koneksi — bukan semua model provider.
     </p>
     {#if disabledError}
       <p role="alert" class="connection-note bad">{disabledError}</p>
@@ -855,7 +900,7 @@
     <div class="disabled-actions">
       <button type="button" class="yr-btn ghost yr-transition allowlist-btn"
         disabled={disabledBusy || !catalogModelIds.length} onclick={confirmBlockAll}>
-        Blokir semua
+        Blokir semua yang tampil
       </button>
       <button type="button" class="yr-btn ghost yr-transition allowlist-btn"
         disabled={disabledBusy} onclick={confirmAllowAll}>

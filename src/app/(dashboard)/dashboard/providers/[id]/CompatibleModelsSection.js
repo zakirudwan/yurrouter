@@ -88,7 +88,7 @@ function CompatibleModelRow({ modelId, fullModel, copied, onCopy, onDeleteAlias,
   );
 }
 
-export default function CompatibleModelsSection({ providerStorageAlias, providerDisplayAlias, modelAliases, customModels, copied, onCopy, onDeleteAlias, onAddCustomModel, onDeleteCustomModel, connections, isAnthropic, onDeleteAllModels = null, isModelDisabled = null, onToggleDisabled = null, disabledError = "", disabledNotice = "" }) {
+export default function CompatibleModelsSection({ providerStorageAlias, providerDisplayAlias, modelAliases, customModels, copied, onCopy, onDeleteAlias, onAddCustomModel, onDeleteCustomModel, connections, isAnthropic, onDeleteAllModels = null, isModelDisabled = null, onToggleDisabled = null, orphanDisabled = [], onEnableModel = null, onEnableAll = null, canEnableAll = false, disabledError = "", disabledNotice = "" }) {
   const [newModel, setNewModel] = useState("");
   const [adding, setAdding] = useState(false);
   const [importing, setImporting] = useState(false);
@@ -244,6 +244,37 @@ export default function CompatibleModelsSection({ providerStorageAlias, provider
       </p>
       {disabledError && <p role="alert" className="text-xs text-red-500">{disabledError}</p>}
       {disabledNotice && <p role="status" className="text-xs text-emerald-600 dark:text-emerald-400">{disabledNotice}</p>}
+      {onEnableAll && (
+        <div>
+          <button
+            type="button"
+            onClick={onEnableAll}
+            disabled={!canEnableAll}
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-border px-3 text-xs font-medium text-text-main transition-colors hover:bg-black/[0.04] disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-white/[0.05]"
+          >
+            <span className="material-symbols-outlined text-[16px]">visibility</span>
+            Aktifkan semua
+          </button>
+        </div>
+      )}
+      {orphanDisabled.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-xs text-text-muted">Nonaktif di luar katalog:</span>
+          {orphanDisabled.map(({ id, searchFetch }) => (
+            <span key={id} className="inline-flex items-center gap-1 rounded-full bg-red-500/10 pl-3 text-xs text-red-600 dark:text-red-400">
+              <code>{id}</code>
+              {searchFetch && <span>search/fetch</span>}
+              {onEnableModel && (
+                <button type="button" aria-label={`Aktifkan ${id}`}
+                  onClick={() => onEnableModel(id)}
+                  className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-full">
+                  <span className="material-symbols-outlined text-[16px]">visibility</span>
+                </button>
+              )}
+            </span>
+          ))}
+        </div>
+      )}
 
       {allModels.length > 0 && (
         <div className="flex flex-col gap-3">
@@ -286,6 +317,13 @@ CompatibleModelsSection.propTypes = {
   onDeleteAllModels: PropTypes.func,
   isModelDisabled: PropTypes.func,
   onToggleDisabled: PropTypes.func,
+  orphanDisabled: PropTypes.arrayOf(PropTypes.shape({
+    id: PropTypes.string,
+    searchFetch: PropTypes.bool,
+  })),
+  onEnableModel: PropTypes.func,
+  onEnableAll: PropTypes.func,
+  canEnableAll: PropTypes.bool,
   disabledError: PropTypes.string,
   disabledNotice: PropTypes.string,
 };

@@ -81,7 +81,7 @@ function stubFetch(server) {
       },
       "/api/models": { models: [staticModel("zeta")] },
       "/api/combos": { combos: [] },
-      "/api/provider-nodes": { nodes: [] },
+      "/api/provider-nodes": { nodes: server.nodes || [] },
       "/api/models/custom": { models: server.custom },
       "/api/models/disabled": { disabled: server.disabled || {} },
       "/api/models/alias": { aliases: {} },
@@ -264,4 +264,17 @@ test("cache: disabled/enabled berubah di halaman lain -> muat ulang", async () =
     ["m1"],
   );
   assert.ok(counts["/api/models/disabled"] >= 3);
+});
+
+test("cache: provider-nodes berubah (prefix node) -> muat ulang", async () => {
+  const server = { custom: [], failCustom: false, nodes: [] };
+  const counts = stubFetch(server);
+  invalidateModelPickerData();
+  const first = await loadModelPickerData();
+  assert.deepEqual(first.providerNodes, []);
+  server.nodes = [{ id: "openai-compatible-1", name: "Node", prefix: "node" }];
+  const reloaded = await loadModelPickerData();
+  assert.notEqual(reloaded, first);
+  assert.deepEqual(reloaded.providerNodes.map((n) => n.prefix), ["node"]);
+  assert.ok(counts["/api/provider-nodes"] >= 3);
 });

@@ -294,7 +294,7 @@ export function clearSecurityLog() {
 // ─── Allowlist / disabled models (Batch D) ───────────────────────────
 // Endpoint sama legacy: GET peta utuh /api/models/disabled (tanpa
 // alias, pencocokan ternormalisasi semua kunci dikenal di klien),
-// POST {providerAlias, ids<=500}, DELETE per kunci+id / clear per kunci.
+// POST {providerAlias, ids<=500}, DELETE per entri kunci+id (tanpa clear-all kunci).
 
 export async function fetchDisabledModels() {
   const data = await requestJson("/api/models/disabled");
@@ -308,13 +308,6 @@ export function disableModels(providerAlias, ids) {
 export function enableDisabledEntry(providerAlias, id) {
   return requestJson(
     `/api/models/disabled?providerAlias=${encodeURIComponent(providerAlias)}&id=${encodeURIComponent(id)}`,
-    { method: "DELETE" },
-  );
-}
-
-export function clearDisabledKey(providerAlias) {
-  return requestJson(
-    `/api/models/disabled?providerAlias=${encodeURIComponent(providerAlias)}`,
     { method: "DELETE" },
   );
 }
