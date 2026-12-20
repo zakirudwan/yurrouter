@@ -55,7 +55,8 @@ const NAV_STRUCTURE = [
       { key: "Log Keamanan", slug: "dashboard/security-log" },
       { key: "Console Log", slug: "dashboard/console-log" },
       { key: "Translator", slug: "dashboard/translator" },
-      { key: "Settings", slug: "dashboard/settings" }
+      { key: "Settings", slug: "dashboard/settings" },
+      { key: "Persona", slug: "dashboard/persona" }
     ]
   },
   {

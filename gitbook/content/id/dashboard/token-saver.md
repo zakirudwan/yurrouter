@@ -27,7 +27,9 @@ kamu memang ingin kompresi tambahan lewat proxy itu.
    prompt gaya tambahan disisipkan.
 5. Bagian PXPIPE di halaman ini menautkan ke menu PXPIPE untuk
    kompresi prompt sebagai gambar.
-6. Pantau token terhemat dan estimasi hematnya di rupiah.
+6. Untuk melihat biaya dan penghematan smart routing, buka
+   [Usage](../usage/) — Token Saver hanya memampatkan token; ia
+   tidak menghitung penghematan.
 
 Per-request, client bisa mematikan semua token saver (RTK kedua
 mesin, Headroom, GCF, kompresi konteks, Caveman, Ponytail, custom

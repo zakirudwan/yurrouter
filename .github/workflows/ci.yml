@@ -141,6 +141,8 @@ jobs:
             unit/system-inject.test.js unit/persona-inline-ttl-icon.test.js \
             unit/persona-ui-v2-roundtrip.test.js \
             unit/persona-dropped.test.js \
+            unit/gitbook-persona-docs.test.js \
+            unit/docs-rupiah-claims.test.js \
             unit/prompt-injection-quota-security.test.js \
             unit/rtk-picker-v2.test.js \
             unit/permanent-model-denied-403.test.js unit/permanent-403-chat-handler.test.js \

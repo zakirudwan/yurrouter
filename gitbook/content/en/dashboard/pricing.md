@@ -2,7 +2,7 @@
 
 ## What it does
 
-Model price rates behind Usage and Token Saver cost estimates.
+Model price rates behind Usage cost and savings estimates.
 
 ## Step by step
 

@@ -27,7 +27,9 @@ extra proxy compression.
    extra style prompt injected.
 5. The PXPIPE section links to the PXPIPE menu for image-based
    prompt compression.
-6. Watch tokens saved and the estimated rupiah savings.
+6. To see cost and smart-routing savings, open [Usage](../usage/)
+   — Token Saver only compresses tokens; it does not calculate
+   savings.
 
 Per request, a client can bypass all token savers (RTK both
 engines, Headroom, GCF, context compression, Caveman, Ponytail,

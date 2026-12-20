@@ -2,7 +2,7 @@
 
 ## Fungsi
 
-Tarif harga model untuk estimasi biaya di Usage dan Token Saver.
+Tarif harga model untuk estimasi biaya dan penghematan di Usage.
 
 ## Cara pakai langkah demi langkah
 

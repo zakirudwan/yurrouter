@@ -58,7 +58,7 @@ Satu endpoint yang kompatibel dengan OpenAI untuk 300+ provider dan 1.800+ model
 | **Kumpulan gratis** (`auto/free`) | Hanya model 100% gratis. Kuota (request, token, per hari) dilacak per key, feed tidak pernah bisa mengubah endpoint, dan model baru tetap dikarantina sampai lolos verifikasi. |
 | **Masking scan** | Scan ringan (~200 token) dan scan penuh (~2.000–2.500 token) dengan baterai 10 tes, sidik jari tokenizer, dan canary probe. Hasilnya: **ASLI**, **CURIGA**, atau **PALSU**. Scan ringan tidak pernah bisa menyatakan sebuah model asli sendirian. |
 | **Chat & bandingkan** | Ngobrol dengan model apa pun dari dashboard, atau bandingkan 2–3 model sekaligus dengan batas anggaran masing-masing. |
-| **Penghematan, dalam rupiah** | Lihat berapa yang benar-benar dihemat smart routing dibanding dua baseline, dengan biaya asli termasuk kegagalan dan eskalasi. Harga yang tidak diketahui tampil sebagai "—" dan setiap angka diberi label "estimasi" kalau memang estimasi. |
+| **Penghematan, dalam rupiah** | Di menu Usage: lihat berapa yang benar-benar dihemat smart routing dibanding dua baseline, dengan biaya asli termasuk kegagalan dan eskalasi. Harga yang tidak diketahui tampil sebagai "—" dan setiap angka diberi label "estimasi" kalau memang estimasi. |
 | **Rotasi akun** | Round-robin, least-used, atau fill-first antar akun Anda, dengan sticky session dan cooldown yang menghormati `Retry-After`. |
 | **Routing media** | Gambar dan TTS di-routing berdasarkan kemampuan, dengan jalan pintas satu model kalau satu model sudah mencakup semua yang dibutuhkan. |
 | **Mode publik** | Di jalur publik, dashboard menjawab 404; panel admin hanya bisa dijangkau dari loopback atau SSH tunnel. API tetap butuh key. |
@@ -115,8 +115,8 @@ Kalau sesudah upgrade Claude Code muncul `401`: periksa kedua variabel itu — t
 | **Scan** | Masking scan untuk model apa pun |
 | **Routing** | Aturan smart routing, log keputusan, shadow mode |
 | **Free Pool** | Katalog gratis, kuota, karantina |
-| **Usage** | Request, token, biaya |
-| **Token Saver** | Penghematan dalam rupiah |
+| **Usage** | Request, token, biaya, penghematan smart routing dalam rupiah |
+| **Token Saver** | Kompresi token (RTK) |
 | **Settings** | Bahasa, keamanan, backup |
 
 ### Deploy ke publik
@@ -207,7 +207,7 @@ One OpenAI-compatible endpoint for 300+ providers and 1,800+ models — with sma
 | **Free pool** (`auto/free`) | Only 100% free models. Quota (requests, tokens, per day) is tracked per key, the feed can never change an endpoint, and new models stay quarantined until they pass verification. |
 | **Masking scan** | A light scan (~200 tokens) and a full scan (~2,000–2,500 tokens) with a 10-test battery, tokenizer fingerprint and canary probes. Verdicts: **ASLI** (genuine), **CURIGA** (suspicious), **PALSU** (fake). A light scan can never label a model genuine on its own. |
 | **Chat & compare** | Talk to any model from the dashboard, or compare 2–3 models side by side with their own budget cap. |
-| **Savings, in rupiah** | See what smart routing actually saved you against two baselines, with real costs including failures and escalations. Prices that are unknown show as "—" and every figure is labeled "estimasi" when it is one. |
+| **Savings, in rupiah** | In the Usage menu: see what smart routing actually saved you against two baselines, with real costs including failures and escalations. Prices that are unknown show as "—" and every figure is labeled "estimasi" when it is one. |
 | **Account rotation** | Round-robin, least-used, or fill-first across your accounts, with sticky sessions and cooldowns that respect `Retry-After`. |
 | **Media routing** | Image and TTS routed by capability, with a single-model shortcut when one model covers everything the task needs. |
 | **Public mode** | On the public path the dashboard answers 404; the admin panel is only reachable from loopback or an SSH tunnel. The API still needs a key. |
@@ -264,8 +264,8 @@ If Claude Code returns `401` after upgrading, check both variables — a stale t
 | **Scan** | Masking scan for any model |
 | **Routing** | Smart routing rules, decision log, shadow mode |
 | **Free Pool** | The free catalogue, quota, quarantine |
-| **Usage** | Requests, tokens, cost |
-| **Token Saver** | Savings in rupiah |
+| **Usage** | Requests, tokens, cost, smart-routing savings in rupiah |
+| **Token Saver** | Token compression (RTK) |
 | **Settings** | Language, security, backup |
 
 ### Deploy it publicly
