@@ -238,79 +238,354 @@ export function resolveScopedPersona({
  * global->apiKey->combo->provider->model disisipkan berurutan.
  * Plan {prepend,append,script}; preset operator saja, tanpa teks bawaan.
  */
+/** Alasan dropped tertutup (tepat 13) — observabilitas aditif lokal. */
+export const PERSONA_DROPPED_REASONS = Object.freeze([
+  "global-exclude", "scope-disabled", "binding-disabled", "preset-missing",
+  "preset-invalid", "preset-excluded", "exclusive-suppressed", "superseded",
+  "duplicate-preset", "duplicate-text", "chat-script-disabled",
+  "chat-script-slot-taken", "total-cap-exceeded",
+]);
+const DROPPED_CAP = 20;
+const sanitizePresetId = (id) => {
+  if (id == null) return null;
+  const clean = String(id).replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 128);
+  return clean || null;
+};
+const partOf = (preset) => (preset.mode === "chat-script" ? "script" : preset.position);
+
+/**
+ * Agregasi entri dropped identik (count), urutan deterministik stabil
+ * (scope urutan stack, keyword terakhir; lalu source, presetId, reason,
+ * tiebreak part prepend<append<script, byScope urutan stack, byPresetId),
+ * cap 20 entri; droppedTotal = total kandidat sebelum cap.
+ * Entri privacy-safe: hanya {presetId,scope,source,reason,count,part?,
+ * byScope?,byPresetId?} — nol prompt/script/name/keywords/excludes/
+ * binding-key/keyId/hash.
+ */
+function finalizeDropped(candidates) {
+  const scopeRank = (s) => {
+    const i = PERSONA_STACK_ORDER.indexOf(s);
+    return i === -1 ? PERSONA_STACK_ORDER.length : i;
+  };
+  const sourceRank = { binding: 0, legacy: 1, keyword: 2 };
+  const byKey = new Map();
+  let total = 0;
+  for (const c of candidates) {
+    if (!c.reason) continue;
+    total += 1;
+    const entry = {
+      presetId: c.presetId, scope: c.scope, source: c.source,
+      reason: c.reason, count: 1,
+    };
+    if (c.part) entry.part = c.part;
+    if (c.byScope) entry.byScope = c.byScope;
+    if (c.byPresetId) entry.byPresetId = c.byPresetId;
+    const key = JSON.stringify(entry);
+    const existing = byKey.get(key);
+    if (existing) existing.count += 1;
+    else byKey.set(key, entry);
+  }
+  const partRank = { prepend: 0, append: 1, script: 2 };
+  const aggregated = [...byKey.values()].sort((a, b) =>
+    scopeRank(a.scope) - scopeRank(b.scope)
+    || (sourceRank[a.source] ?? 9) - (sourceRank[b.source] ?? 9)
+    || String(a.presetId ?? "").localeCompare(String(b.presetId ?? ""))
+    || a.reason.localeCompare(b.reason)
+    || (partRank[a.part] ?? 3) - (partRank[b.part] ?? 3)
+    || (a.byScope ? scopeRank(a.byScope) : PERSONA_STACK_ORDER.length + 1)
+      - (b.byScope ? scopeRank(b.byScope) : PERSONA_STACK_ORDER.length + 1)
+    || String(a.byPresetId ?? "").localeCompare(String(b.byPresetId ?? "")));
+  return {
+    dropped: aggregated.slice(0, DROPPED_CAP),
+    droppedTotal: total,
+    droppedTruncated: aggregated.length > DROPPED_CAP,
+  };
+}
+
+/**
+ * Preview murni privacy-safe dari plan: applied hanya
+ * {presetId,scope,chars,scriptTurns} tanpa teks; dropped di-whitelist
+ * ulang (plan buatan tangan pun tidak bisa menyelundupkan teks).
+ * Belum ada permukaan API/UI preview — builder + tes saja, tanpa
+ * endpoint tanpa auth.
+ */
+export function buildPersonaPreview(plan) {
+  // Enum tertutup: scope/source/byScope di luar daftar = null/omit,
+  // tidak pernah di-echo (plan buatan tangan tidak bisa menyelundupkan
+  // teks lewat field enum).
+  const scopeOrNull = (v) => ([...PERSONA_SCOPES, "keyword"].includes(v) ? v : null);
+  const sourceOrNull = (v) => (["binding", "legacy", "keyword"].includes(v) ? v : null);
+  const applied = [];
+  for (const x of [...(plan?.prepend || []), ...(plan?.append || [])]) {
+    applied.push({
+      presetId: sanitizePresetId(x?.presetId),
+      scope: scopeOrNull(x?.scope),
+      chars: typeof x?.text === "string" ? x.text.length : 0,
+      scriptTurns: 0,
+    });
+  }
+  if (plan?.script) {
+    const turns = Array.isArray(plan.script.turns) ? plan.script.turns : [];
+    applied.push({
+      presetId: sanitizePresetId(plan.script.presetId),
+      scope: scopeOrNull(plan.script.scope),
+      chars: turns.reduce((a, t) => a + (typeof t?.content === "string" ? t.content.length : 0), 0),
+      scriptTurns: turns.length,
+    });
+  }
+  const dropped = [];
+  for (const e of Array.isArray(plan?.dropped) ? plan.dropped : []) {
+    if (!e || !PERSONA_DROPPED_REASONS.includes(e.reason)) continue;
+    const entry = {
+      // preset-missing: presetId selalu null, id binding menggantung
+      // tidak pernah di-echo (samakan plan asli).
+      presetId: e.reason === "preset-missing" ? null : sanitizePresetId(e.presetId),
+      scope: scopeOrNull(e.scope),
+      source: sourceOrNull(e.source),
+      reason: e.reason,
+      count: Number.isFinite(e.count) && e.count > 0 ? Math.floor(e.count) : 1,
+    };
+    if (["prepend", "append", "script"].includes(e.part)) entry.part = e.part;
+    const byScope = scopeOrNull(e.byScope);
+    if (byScope) entry.byScope = byScope;
+    const byPresetId = sanitizePresetId(e.byPresetId);
+    if (byPresetId) entry.byPresetId = byPresetId;
+    dropped.push(entry);
+    if (dropped.length >= DROPPED_CAP) break;
+  }
+  const droppedTotal = Number.isFinite(plan?.droppedTotal)
+    ? Math.max(0, plan.droppedTotal)
+    : dropped.reduce((a, e) => a + e.count, 0);
+  return {
+    applied,
+    dropped,
+    droppedTotal,
+    droppedTruncated: typeof plan?.droppedTruncated === "boolean"
+      ? plan.droppedTruncated
+      : droppedTotal > dropped.reduce((a, e) => a + e.count, 0),
+  };
+}
+
 export function resolvePersonaStack({presets=[],bindings={},globalExcludes=[],comboName=null,providerId=null,modelId=null,keyId=null,stacking=false,chatScriptEnabled=false,scopeEnabled=null,legacyPreset=null}={}) {
-  const empty={prepend:[],append:[],script:null,scopes:[]};
   const ids=[comboName,modelId,providerId].filter(Boolean).map(String);
-  if(ids.length && anyRuleMatches(normalizePersonaRules(globalExcludes),ids)) return empty;
-  const normalized=(Array.isArray(presets)?presets:[]).map(normalizePersonaPreset).filter(Boolean);
-  const byId=new Map(normalized.map(p=>[p.id,p]));
+  const rawPresets=Array.isArray(presets)?presets:[];
+  const normalized=rawPresets.map(normalizePersonaPreset).filter(Boolean);
+  // Id katalog duplikat: pemenang lama dipertahankan per mode.
+  // OFF lama lewat resolveScopedPersona (normalized ter-sort order/id,
+  // byId dari urutan sorted -> sorted-last/order tertinggi menang);
+  // ON lama byId dari urutan input -> input-last menang. Sort stabil:
+  // order sama -> input terakhir di antara yang sama tetap menang OFF.
+  const byIdSource=stacking?normalized:[...normalized].sort((a,b)=>a.order-b.order||a.id.localeCompare(b.id));
+  const byId=new Map(byIdSource.map(p=>[p.id,p]));
+  const rawById=new Map();
+  for(const raw of rawPresets){
+    if(raw && typeof raw==="object") rawById.set(String(raw.id||"default"),raw);
+  }
   const keys={global:"*",apiKey:keyId,combo:comboName,provider:providerId,model:modelId};
-  const picked=[];
-  if(!stacking){
-    const scopesOn=PERSONA_SCOPES.filter(sc=>scopeEnabled?.[sc]!==false);
-    const comboStage=resolveScopedPersona({presets,bindings,globalExcludes,comboName,providerId,modelId,keyId,scopes:scopesOn.filter(x=>x==="combo"),keywordFallback:false});
-    if(comboStage.preset) picked.push({preset:comboStage.preset,scope:"combo"});
-    else if(!comboStage.decided && legacyPreset && scopeEnabled?.combo!==false){const lp=normalizePersonaPreset(legacyPreset); if(lp) picked.push({preset:lp,scope:"combo"});}
-    else if(!comboStage.decided){const r=resolveScopedPersona({presets,bindings,globalExcludes,comboName,providerId,modelId,keyId,scopes:scopesOn.filter(x=>x!=="combo")}); if(r.preset) picked.push({preset:r.preset,scope:r.scope});}
+  const scopeOff=(scope)=>scopeEnabled?.[scope]===false;
+
+  // Semesta kandidat bounded: binding kunci cocok per scope (termasuk
+  // scope disabled), legacy bila ada, rantai keyword sampai pemenang
+  // pertama tak ter-exclude. Preset katalog tak terkait tidak masuk;
+  // tanpa binding tidak ada noise. Tiap kandidat maks 1 entri, alasan
+  // pertama menurut urutan evaluasi: global-exclude > scope-disabled >
+  // binding-disabled > preset-missing > preset-invalid > preset-excluded
+  // > seleksi (superseded/exclusive-suppressed) > perakitan plan
+  // (duplicate-*/chat-script-*/total-cap-exceeded).
+  const candidates=[];
+  const bindingCands=new Map();
+  for(const scope of PERSONA_SCOPES){
+    const key=keys[scope]; if(!key) continue;
+    const b=ownBinding(bindings?.[scope],key);
+    if(!b||typeof b!=="object") continue;
+    const pid=b.presetId||"default";
+    const preset=byId.get(pid)||null;
+    const invalid=!preset && rawById.has(pid);
+    const cand={
+      scope,source:"binding",binding:b,preset,
+      // preset-missing: presetId null, jangan echo id binding menggantung.
+      presetId:preset||invalid?sanitizePresetId(pid):null,
+      part:preset?partOf(preset):null,reason:null,byScope:null,byPresetId:null,
+    };
+    if(scopeOff(scope)) cand.reason="scope-disabled";
+    else if(!b.enabled) cand.reason="binding-disabled";
+    else if(!preset && !invalid) cand.reason="preset-missing";
+    else if(invalid) cand.reason="preset-invalid";
+    else if(anyRuleMatches(preset.excludes,ids)) cand.reason="preset-excluded";
+    candidates.push(cand); bindingCands.set(scope,cand);
+  }
+  let legacyCand=null;
+  if(legacyPreset){
+    const lp=normalizePersonaPreset(legacyPreset);
+    legacyCand={
+      scope:"combo",source:"legacy",binding:null,preset:lp,
+      presetId:sanitizePresetId(lp?lp.id:(legacyPreset?.id||"default")),
+      part:lp?partOf(lp):null,reason:null,byScope:null,byPresetId:null,
+    };
+    if(scopeOff("combo")) legacyCand.reason="scope-disabled";
+    else if(!lp) legacyCand.reason="preset-invalid";
+    // Asimetri OFF/ON dipertahankan: legacy ter-exclude tetap terpasang
+    // saat stacking OFF (resolvePersona di pipeline sudah menyaring),
+    // dan baru jadi preset-excluded saat stacking ON.
+    else if(stacking && anyRuleMatches(lp.excludes,ids)) legacyCand.reason="preset-excluded";
+    candidates.push(legacyCand);
+  }
+
+  // Rantai keyword: entri katalog urut order/id yang keyword-nya cocok;
+  // yang ter-exclude/invalid sebelum pemenang jadi entri, pemenang
+  // pertama yang valid + tak ter-exclude menghentikan rantai.
+  // skipIds: preset yang sudah terpasang lewat binding/legacy/
+  // exclusive (ON) atau blocker terpilih (OFF) dilewati diam-diam,
+  // rantai lanjut — preset terpasang bukan dropped.
+  const buildKeywordChain=(skipIds=new Set())=>{
+    if(!ids.length) return null;
+    const chain=rawPresets
+      .filter((raw)=>raw && typeof raw==="object")
+      .map((raw,i)=>{
+        const preset=normalizePersonaPreset(raw);
+        return {
+          preset,
+          id:preset?preset.id:String(raw.id||"default"),
+          order:preset?preset.order:(Number(raw.order)||0),
+          keywords:preset?preset.keywords:normalizePersonaRules(raw.keywords),
+          excludes:preset?preset.excludes:normalizePersonaRules(raw.excludes),
+          i,
+        };
+      })
+      .sort((a,b)=>a.order-b.order||a.id.localeCompare(b.id)||a.i-b.i);
+    let winner=null;
+    for(const item of chain){
+      if(!anyRuleMatches(item.keywords,ids)) continue;
+      const cand={
+        scope:"keyword",source:"keyword",binding:null,preset:item.preset,
+        presetId:sanitizePresetId(item.id),
+        part:item.preset?partOf(item.preset):null,
+        reason:null,byScope:null,byPresetId:null,
+      };
+      if(!item.preset){ cand.reason="preset-invalid"; candidates.push(cand); continue; }
+      if(anyRuleMatches(item.excludes,ids)){ cand.reason="preset-excluded"; candidates.push(cand); continue; }
+      if(skipIds.has(item.preset.id)) continue;
+      candidates.push(cand); winner=cand; break;
+    }
+    return winner;
+  };
+
+  const suppress=(cand,reason,by)=>{
+    cand.reason=reason; cand.byScope=by.scope;
+    cand.byPresetId=by.presetId||null;
+  };
+  const eligible=(cand)=>cand && !cand.reason;
+
+  let picked=[];
+  if(ids.length && anyRuleMatches(normalizePersonaRules(globalExcludes),ids)){
+    buildKeywordChain();
+    for(const cand of candidates){
+      cand.reason="global-exclude"; cand.byScope=null; cand.byPresetId=null;
+    }
+  } else if(!stacking){
+    const comboCand=bindingCands.get("combo");
+    let blocker=null;
+    if(comboCand && !scopeOff("combo")){
+      blocker=comboCand;
+      if(eligible(comboCand)) picked=[comboCand];
+    } else if(legacyCand && !scopeOff("combo")){
+      // Legacy hadir = menghalangi fallback, walau invalid (asimetri lama).
+      blocker=legacyCand;
+      if(eligible(legacyCand)) picked=[legacyCand];
+    } else {
+      for(const scope of ["provider","model","apiKey","global"]){
+        const cand=bindingCands.get(scope);
+        if(cand && !scopeOff(scope)){ blocker=cand; break; }
+      }
+      if(blocker && eligible(blocker)) picked=[blocker];
+    }
+    // Samakan ON: preset yang sudah terpasang lewat blocker OFF
+    // dilewati rantai keyword (bukan dropped superseded), rantai
+    // lanjut ke pemenang berikutnya. Blocker tak eligible (disabled/
+    // missing/excluded/invalid) tidak memasang apa pun: keyword
+    // preset sama tetap superseded.
+    const keywordWinner=buildKeywordChain(
+      blocker && eligible(blocker) ? new Set([blocker.preset.id]) : new Set(),
+    );
+    if(blocker){
+      for(const cand of candidates){
+        if(cand!==blocker && eligible(cand)) suppress(cand,"superseded",blocker);
+      }
+    } else if(keywordWinner){
+      picked=[keywordWinner];
+    }
   } else {
     // Binding disabled yang cocok = opt-out eksplisit: mengalahkan semua
     // lapis stacking + legacy + keyword (bukan sekadar scope itu dilewati).
-    for(const scope of PERSONA_STACK_ORDER){ if(scopeEnabled?.[scope]===false) continue;
-      const key=keys[scope]; if(!key) continue;
-      const b=ownBinding(bindings?.[scope],key);
-      if(b && typeof b==="object" && !b.enabled) return empty;
-    }
-    const exclusives=[];
-    let comboBindingPresent=false;
-    for(const scope of PERSONA_STACK_ORDER){ if(scopeEnabled?.[scope]===false) continue;
-      const key=keys[scope]; if(!key) continue;
-      const b=ownBinding(bindings?.[scope],key); if(!b||typeof b!=="object"||!b.enabled) continue;
-      if(scope==="combo") comboBindingPresent=true;
-      const preset=byId.get(b.presetId||"default"); if(!preset) continue;
-      if(anyRuleMatches(preset.excludes,ids)) continue;
-      if(b.exclusive){exclusives.push({preset,scope});continue;}
-      picked.push({preset,scope});
-    }
-    if(exclusives.length){
-      // Exclusive menang sendiri; bila beberapa, prioritas scope tertinggi.
-      exclusives.sort((a,b)=>PERSONA_SCOPES.indexOf(a.scope)-PERSONA_SCOPES.indexOf(b.scope));
-      picked.length=0; picked.push(exclusives[0]);
-    } else {
-      // Legacy (preset per combo lama) masuk di posisi combo dalam urutan
-      // stack — sesudah global/apiKey, sebelum provider/model — walau
-      // lapis lain sudah terisi. Hanya bila tak ada binding combo.
-      if(legacyPreset && scopeEnabled?.combo!==false && !comboBindingPresent && !picked.some(x=>x.scope==="combo")){
-        const lp=normalizePersonaPreset(legacyPreset);
-        if(lp && !anyRuleMatches(lp.excludes,ids)){
-          const at=picked.findIndex(x=>PERSONA_STACK_ORDER.indexOf(x.scope)>PERSONA_STACK_ORDER.indexOf("combo"));
-          picked.splice(at===-1?picked.length:at,0,{preset:lp,scope:"combo"});
-        }
+    const optOuts=PERSONA_SCOPES
+      .map((scope)=>bindingCands.get(scope))
+      .filter((cand)=>cand && cand.reason==="binding-disabled");
+    if(optOuts.length){
+      const blocker=optOuts[0];
+      buildKeywordChain();
+      for(const cand of candidates){
+        if(eligible(cand)) suppress(cand,"superseded",blocker);
       }
-      // Keyword ikut stacking sebagai lapis terakhir (prioritas terendah),
-      // kecuali presetnya sudah terpilih lewat binding/legacy.
-      if(ids.length){
-        const sorted=[...normalized].sort((a,b)=>a.order-b.order||a.id.localeCompare(b.id));
-        for(const preset of sorted){
-          if(picked.some(x=>x.preset.id===preset.id)) continue;
-          if(anyRuleMatches(preset.excludes,ids)) continue;
-          if(anyRuleMatches(preset.keywords,ids)){picked.push({preset,scope:"keyword"});break;}
+    } else {
+      const exclusives=[...bindingCands.values()]
+        .filter((cand)=>eligible(cand) && cand.binding.exclusive)
+        .sort((a,b)=>PERSONA_SCOPES.indexOf(a.scope)-PERSONA_SCOPES.indexOf(b.scope));
+      if(exclusives.length){
+        // Exclusive menang sendiri; bila beberapa, prioritas scope tertinggi.
+        const winner=exclusives[0];
+        picked=[winner];
+        buildKeywordChain(new Set([winner.preset.id]));
+        for(const cand of candidates){
+          if(cand!==winner && eligible(cand)) suppress(cand,"exclusive-suppressed",winner);
         }
+      } else {
+        for(const scope of PERSONA_STACK_ORDER){
+          const cand=bindingCands.get(scope);
+          if(eligible(cand)) picked.push(cand);
+        }
+        // Legacy masuk di posisi combo dalam urutan stack, hanya bila
+        // tak ada binding combo enabled yang cocok.
+        const comboCand=bindingCands.get("combo");
+        const comboBindingPresent=Boolean(comboCand && !scopeOff("combo") && comboCand.binding.enabled);
+        if(legacyCand && eligible(legacyCand)){
+          if(!comboBindingPresent && !picked.some((x)=>x.scope==="combo")){
+            const at=picked.findIndex((x)=>PERSONA_STACK_ORDER.indexOf(x.scope)>PERSONA_STACK_ORDER.indexOf("combo"));
+            picked.splice(at===-1?picked.length:at,0,legacyCand);
+          } else if(comboCand){
+            suppress(legacyCand,"superseded",comboCand);
+          }
+        }
+        const keywordWinner=buildKeywordChain(new Set(picked.map((x)=>x.preset.id)));
+        if(keywordWinner) picked.push(keywordWinner);
       }
     }
   }
-  const plan={prepend:[],append:[],script:null,scopes:[]}; const seenId=new Set(),seenText=new Set(); let total=0;
-  for(const {preset,scope} of picked){
-    if(seenId.has(preset.id)) continue; seenId.add(preset.id);
+
+  const plan={prepend:[],append:[],script:null,scopes:[]};
+  const seenId=new Map(),seenText=new Map(); let total=0,scriptHolder=null;
+  for(const cand of picked){
+    const {preset,scope}=cand;
+    if(seenId.has(preset.id)){
+      suppress(cand,"duplicate-preset",seenId.get(preset.id)); continue;
+    }
+    seenId.set(preset.id,cand);
     if(preset.mode==="chat-script"){
-      if(chatScriptEnabled && !plan.script) {plan.script={presetId:preset.id,scope,turns:preset.script};plan.scopes.push(scope);}
+      if(!chatScriptEnabled){ cand.reason="chat-script-disabled"; continue; }
+      if(plan.script){ suppress(cand,"chat-script-slot-taken",scriptHolder); continue; }
+      plan.script={presetId:preset.id,scope,turns:preset.script};
+      plan.scopes.push(scope); scriptHolder=cand;
       continue;
     }
-    if(!preset.prompt||seenText.has(preset.prompt)) continue;
-    if(total+preset.prompt.length>64000) continue;
-    seenText.add(preset.prompt); total+=preset.prompt.length;
-    plan[preset.position].push({presetId:preset.id,scope,text:preset.prompt}); plan.scopes.push(scope);
+    if(!preset.prompt) continue;
+    if(seenText.has(preset.prompt)){
+      suppress(cand,"duplicate-text",seenText.get(preset.prompt)); continue;
+    }
+    if(total+preset.prompt.length>64000){ cand.reason="total-cap-exceeded"; continue; }
+    seenText.set(preset.prompt,cand); total+=preset.prompt.length;
+    plan[preset.position].push({presetId:preset.id,scope,text:preset.prompt});
+    plan.scopes.push(scope);
   }
-  return plan;
+  return {...plan,...finalizeDropped(candidates)};
 }
 
 /** Sisipkan prompt preset di depan system (OpenAI/Anthropic). Idempoten. */

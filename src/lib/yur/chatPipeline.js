@@ -580,6 +580,10 @@ export function createChatPipeline(opts = {}) {
           const legacyPreset = config.persona.legacyActive ? resolvePersona({presets:config.persona.presets,bindings:config.persona.bindings,globalExcludes:config.persona.globalExcludes,modelIds:[ctx.comboName,targetKey,...modelIds].filter(Boolean)}) : null;
           promptInjection = resolvePersonaStack({presets:config.persona.scoped.presets,bindings:config.persona.scoped.bindings,globalExcludes:config.persona.scoped.globalExcludes,comboName:ctx.comboName&&ctx.comboName!==targetKey?ctx.comboName:null,providerId,modelId:targetKey||null,keyId:ctx.keyId,stacking:config.persona.scoped.stacking,chatScriptEnabled:config.persona.scoped.chatScriptEnabled,scopeEnabled:config.persona.scoped.scopeEnabled,legacyPreset});
           if(promptInjection.scopes.length) emit({type:"persona.applied",targetKey,scopes:promptInjection.scopes,chars:[...promptInjection.prepend,...promptInjection.append].reduce((a,x)=>a+x.text.length,0),scriptTurns:promptInjection.script?.turns.length||0});
+          // Observabilitas dropped: event terpisah, emit walau scopes
+          // kosong, tidak emit bila dropped kosong, nol log per request.
+          // Entri privacy-safe dari resolvePersonaStack (tanpa teks/key).
+          if(promptInjection.dropped?.length) emit({type:"persona.dropped",targetKey,dropped:promptInjection.dropped,droppedTotal:promptInjection.droppedTotal,droppedTruncated:promptInjection.droppedTruncated});
         }
         if (config.promptCache.active) {
           // Transform di atas tidak boleh menghilangkan penanda

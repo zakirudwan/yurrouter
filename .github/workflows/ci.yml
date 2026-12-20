@@ -140,6 +140,8 @@ jobs:
             unit/chat-script-formats.test.js unit/mitm-p0-guard.test.js \
             unit/system-inject.test.js unit/persona-inline-ttl-icon.test.js \
             unit/persona-ui-v2-roundtrip.test.js \
+            unit/persona-dropped.test.js \
+            unit/prompt-injection-quota-security.test.js \
             unit/rtk-picker-v2.test.js \
             unit/permanent-model-denied-403.test.js unit/permanent-403-chat-handler.test.js \
             unit/allowlist-backend-a.test.js \
