@@ -837,7 +837,9 @@ async function proxyAwareFetchInner(url, options = {}, proxyOptions = null) {
     // strictProxy + proxy dimaksud tapi tak ter-resolve: cabang MITM
     // ini egress direct (resolveRealIP + socket) SEBELUM gate akhir,
     // jadi gate yang sama wajib di sini — nol egress direct host MITM.
-    // Strict tanpa intended (Qoder) dan NO_PROXY bypass tetap direct.
+    // Strict tanpa intended (Qoder) dan bypass connectionNoProxy/
+    // noProxy per-koneksi tetap direct; env NO_PROXY saja tidak
+    // membatalkan strict + intended tak ter-resolve (tetap throw).
     if (proxyOptions?.strictProxy === true && !proxyUrl && !connectionBypassed
       && proxyIntendedFromOptions(proxyOptions)) {
       throw configError("[ProxyFetch] Proxy required but none resolved (strictProxy=true)");

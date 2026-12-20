@@ -7,6 +7,7 @@ import { getSettings, getApiKeys, getCombos, getProviderConnections } from "@/li
 import { authorizeTrafficInspector } from "@/lib/yur/trafficInspector";
 import { isEnabled } from "@/lib/yur/featureFlags.js";
 import { isDefaultInitialPassword } from "@/lib/auth/insecureDefaultPassword.js";
+import { ssoPasswordLoginDisabledBy } from "@/lib/auth/ssoPasswordLogin.js";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -35,8 +36,14 @@ export async function GET(request) {
     combos: (combos || []).length,
     loginRequired: settings.requireLogin !== false,
     // Password awal masih default/placeholder (belum ada hash tersimpan):
-    // onboarding belum selesai walau koneksi+key sudah ada.
-    passwordIsDefault: !settings.password && isDefaultInitialPassword(process.env.INITIAL_PASSWORD),
+    // onboarding belum selesai walau koneksi+key sudah ada — KECUALI login
+    // password dimatikan SSO terkonfigurasi (predikat yang sama dengan
+    // route login): password default tidak bisa dipakai siapa pun, jadi
+    // bukan penghalang selamanya. SSO belum terkonfigurasi / mode both
+    // tetap penghalang karena password masih jalur masuk.
+    passwordIsDefault: !settings.password
+      && isDefaultInitialPassword(process.env.INITIAL_PASSWORD)
+      && !ssoPasswordLoginDisabledBy(settings),
   };
   return NextResponse.json({ ...status, complete: status.hasConnection && status.hasKey && status.loginRequired && !status.passwordIsDefault });
 }

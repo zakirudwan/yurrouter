@@ -81,8 +81,15 @@ vi.mock("@/lib/auth/mfaSession", () => ({
   isFullDashboardSession: async () => false,
 }));
 vi.mock("@/lib/auth/mfaState", () => ({ isMfaEnabled: async () => authState.mfaEnabled }));
-vi.mock("@/lib/auth/oidc", () => ({ isOidcConfigured: () => false }));
-vi.mock("@/lib/auth/saml.js", () => ({ isSamlConfigured: () => false }));
+// Predikat konfigurasi setia ke implementasi asli (boundary: modul IdP
+// berat tidak diimpor); login + onboarding memakai predikat yang sama.
+vi.mock("@/lib/auth/oidc", () => ({
+  isOidcConfigured: (s) => !!((s?.oidcIssuerUrl || "").trim()
+    && (s?.oidcClientId || "").trim() && (s?.oidcClientSecret || "").trim()),
+}));
+vi.mock("@/lib/auth/saml.js", () => ({
+  isSamlConfigured: (s) => !!(s?.samlEntryPoint && s?.samlCert),
+}));
 vi.mock("@/lib/auth/loginLimiter", () => ({
   checkLock: () => ({ locked: false }),
   recordFail: () => ({ remainingBeforeLock: 4 }),
@@ -144,7 +151,7 @@ describe("A strict-MITM: strictProxy + proxy dimaksud tak ter-resolve tidak egre
     expect(boundary.socketConnects).toHaveLength(1);
   });
 
-  it("NO_PROXY connection bypass tetap direct walau strict + proxy dimaksud", async () => {
+  it("connectionNoProxy/noProxy per-koneksi bypass tetap direct walau strict + proxy dimaksud", async () => {
     const res = await proxyAwareFetch(
       MITM_URL,
       { method: "POST" },
@@ -157,6 +164,22 @@ describe("A strict-MITM: strictProxy + proxy dimaksud tak ter-resolve tidak egre
     );
     expect(res.status).toBe(200);
     expect(boundary.socketConnects).toHaveLength(1);
+  });
+
+  it("env NO_PROXY saja tidak membatalkan strict + intended tak ter-resolve", async () => {
+    // Beda connectionNoProxy: env NO_PROXY hanya meniadakan proxy env,
+    // bukan keputusan direct per-koneksi -> gate strict tetap throw,
+    // nol egress direct ke host MITM.
+    process.env.NO_PROXY = "cloudcode-pa.googleapis.com";
+    process.env.HTTPS_PROXY = "http://127.0.0.1:7890";
+    const raw = vi.fn(async () => new Response("direct"));
+    setRawFetchForTests(raw);
+    await expect(
+      proxyAwareFetch(MITM_URL, { method: "POST" }, { enabled: true, strictProxy: true }),
+    ).rejects.toMatchObject({ code: "PROXY_CONFIG", nonRetryable: true });
+    expect(boundary.socketConnects).toEqual([]);
+    expect(boundary.dnsLookups).toEqual([]);
+    expect(raw).not.toHaveBeenCalled();
   });
 
   it("non-strict: proxy gagal -> warn + fallback direct MITM", async () => {
@@ -290,6 +313,64 @@ describe("B placeholder password: INITIAL_PASSWORD placeholder tidak boleh login
     body = await (await onboardingGET(new Request("http://localhost/api/yur/onboarding"))).json();
     expect(body.passwordIsDefault).toBe(false);
     expect(body.complete).toBe(true);
+  });
+
+  it("onboarding SSO terkonfigurasi tanpa hash/INITIAL: complete true, login password mati", async () => {
+    delete process.env.INITIAL_PASSWORD;
+    // OIDC terkonfigurasi penuh: login password dimatikan route login,
+    // jadi password default tidak bisa dipakai siapa pun -> bukan
+    // penghalang onboarding selamanya.
+    authState.settings = {
+      requireLogin: true, authMode: "oidc",
+      oidcIssuerUrl: "https://idp.example.com", oidcClientId: "cid", oidcClientSecret: "sec",
+    };
+    let body = await (await onboardingGET(new Request("http://localhost/api/yur/onboarding"))).json();
+    expect(body.passwordIsDefault).toBe(false);
+    expect(body.complete).toBe(true);
+    let res = await login("123456");
+    expect(res.status).toBe(403);
+    expect((await res.json()).error).toContain("OIDC");
+    expect(authState.cookieSets).toEqual([]);
+    expect(authState.pendingSets).toEqual([]);
+
+    // SAML terkonfigurasi (authMode sso + ssoType saml): sama.
+    authState.settings = {
+      requireLogin: true, authMode: "sso", ssoType: "saml",
+      samlEntryPoint: "https://idp.example.com/sso", samlCert: "CERT",
+    };
+    body = await (await onboardingGET(new Request("http://localhost/api/yur/onboarding"))).json();
+    expect(body.passwordIsDefault).toBe(false);
+    expect(body.complete).toBe(true);
+    res = await login("123456");
+    expect(res.status).toBe(403);
+    expect((await res.json()).error).toContain("SAML");
+    expect(authState.cookieSets).toEqual([]);
+  });
+
+  it("onboarding SSO belum terkonfigurasi / mode both: password default tetap penghalang", async () => {
+    delete process.env.INITIAL_PASSWORD;
+    // authMode oidc tapi secret kosong: login password TIDAK dimatikan,
+    // password default masih jalur masuk -> complete false + remote 403.
+    authState.settings = {
+      requireLogin: true, authMode: "oidc",
+      oidcIssuerUrl: "https://idp.example.com", oidcClientId: "cid",
+    };
+    let body = await (await onboardingGET(new Request("http://localhost/api/yur/onboarding"))).json();
+    expect(body.passwordIsDefault).toBe(true);
+    expect(body.complete).toBe(false);
+    const res = await login("123456");
+    expect(res.status).toBe(403);
+    expect((await res.json()).mustChangePassword).toBe(true);
+    expect(authState.cookieSets).toEqual([]);
+
+    // Mode both: password tetap aktif berdampingan OIDC -> tetap default.
+    authState.settings = {
+      requireLogin: true, authMode: "both",
+      oidcIssuerUrl: "https://idp.example.com", oidcClientId: "cid", oidcClientSecret: "sec",
+    };
+    body = await (await onboardingGET(new Request("http://localhost/api/yur/onboarding"))).json();
+    expect(body.passwordIsDefault).toBe(true);
+    expect(body.complete).toBe(false);
   });
 });
 
@@ -432,6 +513,10 @@ describe("E logRedact: query secret lebar, param non-rahasia utuh", () => {
       "signature", "secret", "password", "apiKey", "api_key", "auth", "sig",
       "client_secret", "token", "access_token", "code", "key",
       "Signature", "APIKEY", "Client_Secret",
+      // P3 reviewer: nama secret umum yang masih bocor di query.
+      "x-api-key", "X-Api-Key", "refresh_token", "Refresh_Token",
+      "id_token", "X-Amz-Signature", "x-amz-signature",
+      "clientSecret", "ClientSecret", "passwd", "pwd", "PWD",
     ];
     for (const name of secrets) {
       const out = redactLogString(`GET https://api.example.com/x?${name}=RAHASIA123&page=2`);
@@ -446,7 +531,7 @@ describe("E logRedact: query secret lebar, param non-rahasia utuh", () => {
 
   it("param non-rahasia yang mirip nama secret tetap utuh", async () => {
     const { redactLogString } = await import("../../src/lib/yur/logRedact.js");
-    const url = "https://x.test/?signal=ok&author=andi&monkey=banana&tokenize=1&page=2&q=halo&model=gpt&authentic=1&signaturex=1";
+    const url = "https://x.test/?signal=ok&author=andi&monkey=banana&tokenize=1&page=2&q=halo&model=gpt&authentic=1&signaturex=1&pwdx=1&passwdx=1&clientSecretx=1&refresh_tokenize=1&id_tokenize=1&x-api-keyx=1&x-amz-signaturex=1";
     expect(redactLogString(url)).toBe(url);
   });
 });

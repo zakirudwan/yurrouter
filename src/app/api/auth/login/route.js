@@ -5,8 +5,7 @@ import { cookies } from "next/headers";
 import { setDashboardAuthCookie, createMfaPendingToken } from "@/lib/auth/dashboardSession";
 import { setMfaPendingCookie } from "@/lib/auth/mfaSession";
 import { isMfaEnabled } from "@/lib/auth/mfaState";
-import { isOidcConfigured } from "@/lib/auth/oidc";
-import { isSamlConfigured } from "@/lib/auth/saml.js";
+import { ssoPasswordLoginDisabledBy } from "@/lib/auth/ssoPasswordLogin.js";
 import { checkLock, recordFail, recordSuccess, getClientIp } from "@/lib/auth/loginLimiter";
 import { isLocalRequest } from "@/dashboardGuard";
 import { recordSecurityEvent } from "@/lib/yur/securityLog.js";
@@ -51,14 +50,12 @@ export async function POST(request) {
     // Default password is '123456' if not set
     const storedHash = settings.password;
 
-    if (settings.authMode === "sso" || settings.authMode === "saml" || settings.authMode === "oidc") {
-      const ssoType = settings.ssoType || (settings.authMode === "saml" ? "saml" : "oidc");
-      if (ssoType === "saml" && isSamlConfigured(settings)) {
-        return NextResponse.json({ error: "Password login is disabled. Use SAML SSO sign in." }, { status: 403 });
-      }
-      if (ssoType === "oidc" && isOidcConfigured(settings)) {
-        return NextResponse.json({ error: "Password login is disabled. Use OIDC sign in." }, { status: 403 });
-      }
+    const ssoDisabledBy = ssoPasswordLoginDisabledBy(settings);
+    if (ssoDisabledBy === "saml") {
+      return NextResponse.json({ error: "Password login is disabled. Use SAML SSO sign in." }, { status: 403 });
+    }
+    if (ssoDisabledBy === "oidc") {
+      return NextResponse.json({ error: "Password login is disabled. Use OIDC sign in." }, { status: 403 });
     }
 
     let isValid = false;

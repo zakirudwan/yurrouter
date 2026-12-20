@@ -2,10 +2,10 @@ YurRouter
 =========
 
 YurRouter is a fork of 9Router, extended with features and provider
-catalog entries adopted and adapted from OmniRoute and 9RouterX.
-Items 1-4 below are MIT licensed; their copyright and permission
-notices are retained in the license files named here, as those
-licenses require. Item 5 is NOT MIT licensed and has no LICENSE
+catalog entries adopted and adapted from OmniRoute, 9RouterX, and
+9router-go. Items 1-5 below are MIT licensed; their copyright and
+permission notices are retained in the license files named here, as
+those licenses require. Item 6 is NOT MIT licensed and has no LICENSE
 file; it is covered only by the personal permission noted there.
 
 1. 9Router (upstream foundation)
@@ -30,7 +30,15 @@ file; it is covered only by the personal permission noted there.
    Copyright (c) 2026 Muhammad Dian (yanstd888) — 9RouterX and all modifications
    License: MIT — see LICENSE-9ROUTERX in this repository.
 
-4. PXPIPE (runtime dependency, not bundled)
+4. 9router-go (features adopted/adapted directly from 9router-go,
+   e.g. AWS SigV4 header dedupe/redaction and strict-proxy
+   no-direct-egress at 8e913bac; also the upstream 9RouterX forks)
+   Copyright (c) 2026 Luqmanul Hakim
+   https://github.com/luqman-v1/9router-go
+   License: MIT — its copyright and permission notice is retained in
+   LICENSE-9ROUTERX in this repository.
+
+5. PXPIPE (runtime dependency, not bundled)
    The optional prompt-compression feature loads the npm package
    pxpipe-proxy (https://github.com/teamchong/pxpipe), MIT licensed.
    It is not vendored or redistributed with YurRouter: on first use it is
@@ -42,7 +50,7 @@ masking scan, free pool, and other YurRouter-specific features) are
 distributed under the same MIT terms as the upstream foundation in
 LICENSE, unless a file states otherwise.
 
-5. 9router-rs (Rust implementation reference only — as of
+6. 9router-rs (Rust implementation reference only — as of
    2026-12-18, the date of this notice, NO module from it has been
    adopted into YurRouter)
    Source: zakirkun/9router-rs @ 84b0671. The repository is a
