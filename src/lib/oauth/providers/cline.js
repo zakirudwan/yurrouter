@@ -1,4 +1,5 @@
 import { CLINE_CONFIG } from "../constants/oauth.js";
+import { fetchOAuth } from "../../../shared/utils/ssrfGuard.js";
 
 const cline = {
   config: CLINE_CONFIG,
@@ -30,7 +31,7 @@ const cline = {
         expires_at: tokenData.expiresAt,
       };
     } catch (e) {
-      const response = await fetch(config.tokenExchangeUrl, {
+      const response = await fetchOAuth(config.tokenExchangeUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json" },
         body: JSON.stringify({ grant_type: "authorization_code", code, client_type: "extension", redirect_uri: redirectUri }),

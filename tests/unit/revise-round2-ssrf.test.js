@@ -112,9 +112,12 @@ describe("B2 chatgpt imageGenHttp downloadUrl fetchPublic", () => {
 });
 
 describe("B2 validate lokal fetchConfigured (remote fetchPublic)", () => {
-  it("route validate: lokal fetchConfigured, remote fetchPublic", () => {
-    expect(read("src/app/api/providers/validate/route.js"))
-      .toContain("isLocalRequest(request) ? fetchConfigured(url, options) : fetchPublic(url, options)");
+  it("route validate: lokal fetchConfiguredGuarded, remote fetchPublic (cap+deadline)", () => {
+    const route = read("src/app/api/providers/validate/route.js");
+    expect(route).toContain("isLocalRequest(request)");
+    expect(route).toContain("fetchConfiguredGuarded(url, options, opts)");
+    expect(route).toContain("fetchPublic(url, options, opts)");
+    expect(route).toContain("VALIDATE_MAX_BYTES");
   });
   it("fetchConfigured: base privat lokal boleh, redirect cross-origin privat diblokir", async () => {
     globalThis.fetch = vi.fn(async () => new Response("ok", { status: 200 }));

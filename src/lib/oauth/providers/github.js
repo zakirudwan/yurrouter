@@ -1,10 +1,11 @@
 import { GITHUB_CONFIG } from "../constants/oauth.js";
+import { fetchOAuth } from "../../../shared/utils/ssrfGuard.js";
 
 const github = {
   config: GITHUB_CONFIG,
   flowType: "device_code",
   requestDeviceCode: async (config) => {
-    const response = await fetch(config.deviceCodeUrl, {
+    const response = await fetchOAuth(config.deviceCodeUrl, {
       method: "POST",
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",
@@ -24,7 +25,7 @@ const github = {
     return await response.json();
   },
   pollToken: async (config, deviceCode) => {
-    const response = await fetch(config.tokenUrl, {
+    const response = await fetchOAuth(config.tokenUrl, {
       method: "POST",
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",
@@ -54,7 +55,7 @@ const github = {
   },
   postExchange: async (tokens) => {
     // Get Copilot token using GitHub access token
-    const copilotRes = await fetch(GITHUB_CONFIG.copilotTokenUrl, {
+    const copilotRes = await fetchOAuth(GITHUB_CONFIG.copilotTokenUrl, {
       headers: {
         Authorization: `Bearer ${tokens.access_token}`,
         Accept: "application/json",
@@ -65,7 +66,7 @@ const github = {
     const copilotToken = copilotRes.ok ? await copilotRes.json() : {};
 
     // Get user info from GitHub
-    const userRes = await fetch(GITHUB_CONFIG.userInfoUrl, {
+    const userRes = await fetchOAuth(GITHUB_CONFIG.userInfoUrl, {
       headers: {
         Authorization: `Bearer ${tokens.access_token}`,
         Accept: "application/json",

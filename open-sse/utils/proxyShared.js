@@ -478,7 +478,6 @@ export function guardBodyStream(body, { maxBytes = 0, deadlineMs = 0 } = {}) {
           reader.cancel(deadlineError).catch(() => {});
           try { controller.error(deadlineError); } catch { /* sudah tertutup */ }
         }, deadlineMs);
-        timer.unref?.();
       }
     },
     async pull(controller) {

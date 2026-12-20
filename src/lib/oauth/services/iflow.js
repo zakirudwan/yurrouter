@@ -4,6 +4,7 @@ import { IFLOW_CONFIG } from "../constants/oauth.js";
 import { getServerCredentials } from "../config/index.js";
 import { startLocalServer } from "../utils/server.js";
 import { spinner as createSpinner } from "../utils/ui.js";
+import { fetchOAuth } from "../../../shared/utils/ssrfGuard.js";
 
 /**
  * iFlow OAuth Service
@@ -38,7 +39,7 @@ export class IFlowService {
       `${this.config.clientId}:${this.config.clientSecret}`
     ).toString("base64");
 
-    const response = await fetch(this.config.tokenUrl, {
+    const response = await fetchOAuth(this.config.tokenUrl, {
       method: "POST",
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",
@@ -66,7 +67,7 @@ export class IFlowService {
    * Get user info from iFlow
    */
   async getUserInfo(accessToken) {
-    const response = await fetch(
+    const response = await fetchOAuth(
       `${this.config.userInfoUrl}?accessToken=${encodeURIComponent(accessToken)}`,
       {
         headers: {

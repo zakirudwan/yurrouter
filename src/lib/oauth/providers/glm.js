@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import { GLM_OAUTH_CONFIG } from "../constants/oauth.js";
+import { fetchOAuth } from "../../../shared/utils/ssrfGuard.js";
 
 // Zai GLM Coding OAuth — CLI polling flow (mirrors the official
 // ZCode CLI, apps/zcode-cli packages/adapters/src/auth/cli-oauth.ts +
@@ -25,7 +26,7 @@ const glm = {
   flowType: "device_code",
   requestDeviceCode: async (config) => {
     const pollToken = crypto.randomBytes(32).toString("hex");
-    const response = await fetch(config.cliInitUrl, {
+    const response = await fetchOAuth(config.cliInitUrl, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -66,7 +67,7 @@ const glm = {
       };
     }
 
-    const response = await fetch(`${config.cliPollUrl}/${encodeURIComponent(deviceCode)}`, {
+    const response = await fetchOAuth(`${config.cliPollUrl}/${encodeURIComponent(deviceCode)}`, {
       headers: { Authorization: `Bearer ${pollToken}` },
     });
     if (!response.ok) {
@@ -245,7 +246,7 @@ async function exchangeBusinessToken(config, zaiAccessToken) {
 // Business endpoints answer {code, msg, data}; code 0/200 (or absent) = success.
 // data is returned directly (null when missing).
 async function fetchBusinessJson(url, options, label) {
-  const response = await fetch(url, options);
+  const response = await fetchOAuth(url, options);
   const text = await response.text();
   if (!response.ok) {
     throw new Error(`Z.ai ${label} request failed (HTTP ${response.status}): ${text.slice(0, 200)}`);

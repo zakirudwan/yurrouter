@@ -1,3 +1,4 @@
+import { fetchOAuth } from "../../../shared/utils/ssrfGuard.js";
 // MiniMax Code (mcode) OAuth device flow — shared factory for the two site
 // providers (minimax-code = China, minimax-code-global = international).
 //
@@ -29,12 +30,12 @@ const str = (o, k) => (typeof o?.[k] === "string" && o[k].trim() ? o[k].trim() :
 const pos = (o, k) => (typeof o?.[k] === "number" && Number.isFinite(o[k]) && o[k] > 0 ? o[k] : undefined);
 
 async function postForm(url, fields) {
-  const res = await fetch(url, {
+  const res = await fetchOAuth(url, {
     method: "POST",
     headers: { Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams(fields).toString(),
     signal: AbortSignal.timeout(30000),
-  });
+  }, { timeoutMs: 30000 });
   let body;
   try {
     body = JSON.parse(await res.text());

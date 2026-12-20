@@ -9,6 +9,7 @@ import bcrypt from "bcryptjs";
 import { cookies } from "next/headers";
 import { revokeAllDashboardSessions, setDashboardAuthCookie } from "@/lib/auth/dashboardSession";
 import { isLocalRequest } from "@/dashboardGuard";
+import { SETTINGS_PROTECTED_KEYS, redactSettingsForResponse } from "@/lib/settingsSecrets";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -17,8 +18,8 @@ const SETTINGS_RESPONSE_HEADERS = {
   "Cache-Control": "no-store"
 };
 
-// Secrets must never be mass-assigned from request body (CWE-915)
-const PROTECTED_SETTING_KEYS = ["password", "mitmSudoEncrypted"];
+// Secrets must never be mass-assigned from request body (CWE-915):
+// satu konstanta bersama GET/PATCH/PROTECTED di settingsSecrets.js.
 
 
 // Fase B: UI aktivasi flag butuh tahu flag mana terkunci env (toggle
@@ -33,13 +34,7 @@ function decorateFeatureFlags(safeSettings) {
 export async function GET() {
   try {
     const settings = await getSettings();
-    const { password, oidcClientSecret, webhookSecret, alertTargets, ...safeSettings } = settings;
-    // Fase 3: token bot/secret target alert tidak pernah keluar API.
-    safeSettings.alertTargets = Array.isArray(alertTargets)
-      ? alertTargets.map((t) => { const { botToken, secret, ...rest } = t || {}; return { ...rest, botTokenConfigured: !!botToken, secretConfigured: !!secret }; })
-      : [];
-    safeSettings.oidcConfigured = !!(safeSettings.oidcIssuerUrl && safeSettings.oidcClientId && oidcClientSecret);
-    safeSettings.webhookSecretConfigured = !!webhookSecret;
+    const { safe: safeSettings, hasPassword } = redactSettingsForResponse(settings);
     // Init outbound gagal (legacy socks) fail-closed: terlihat di sini.
     safeSettings.outboundProxyError = getOutboundProxyError();
 
@@ -50,7 +45,7 @@ export async function GET() {
       ...decorateFeatureFlags(safeSettings),
       enableRequestLogs,
       enableTranslator,
-      hasPassword: !!password
+      hasPassword
     }, { headers: SETTINGS_RESPONSE_HEADERS });
   } catch (error) {
     console.log("Error getting settings:", error);
@@ -63,7 +58,7 @@ export async function PATCH(request) {
     const body = await request.json();
 
     // Strip protected secrets before any internal handling sets them
-    for (const key of PROTECTED_SETTING_KEYS) delete body[key];
+    for (const key of SETTINGS_PROTECTED_KEYS) delete body[key];
     // PXPIPE spawn/install hanya lokal: remote tidak boleh menyalakan
     // pxpipeEnabled/pxpipeAutoInstall lewat settings (bypass local-only).
     if (Object.keys(body).some((k) => k.startsWith("pxpipe")) && !isLocalRequest(request)) {
@@ -284,13 +279,7 @@ export async function PATCH(request) {
         .catch((error) => console.warn("[AutoPing] settings update failed:", error.message));
     }
 
-    const { password, oidcClientSecret, webhookSecret, alertTargets, ...safeSettings } = settings;
-    // Fase 3: token bot/secret target alert tidak pernah keluar API.
-    safeSettings.alertTargets = Array.isArray(alertTargets)
-      ? alertTargets.map((t) => { const { botToken, secret, ...rest } = t || {}; return { ...rest, botTokenConfigured: !!botToken, secretConfigured: !!secret }; })
-      : [];
-    safeSettings.oidcConfigured = !!(safeSettings.oidcIssuerUrl && safeSettings.oidcClientId && oidcClientSecret);
-    safeSettings.webhookSecretConfigured = !!webhookSecret;
+    const { safe: safeSettings } = redactSettingsForResponse(settings);
     safeSettings.outboundProxyError = getOutboundProxyError();
     return NextResponse.json(decorateFeatureFlags(safeSettings), { headers: SETTINGS_RESPONSE_HEADERS });
   } catch (error) {

@@ -10,6 +10,7 @@ import { AI_PROVIDERS, resolveProviderId } from "@/shared/constants/providers.js
 import { runOcr, OCR_MAX_BYTES } from "open-sse/handlers/ocrCore.js";
 import { errorResponse, unavailableResponse } from "open-sse/utils/error.js";
 import { HTTP_STATUS } from "open-sse/config/runtimeConfig.js";
+import { proxyOptionsFromCredentials } from "@/shared/utils/ssrfGuard.js";
 import * as log from "../utils/logger.js";
 import { getKeyAccessContext, enforceKeyAccessProvider } from "../services/keyAccess.js";
 
@@ -98,6 +99,8 @@ export async function handleOcr(request) {
         providerId, cfg: provider.ocrConfig, model,
         apiKey: credentials.apiKey || credentials.accessToken,
         document: body.document || {},
+        proxyOptions: proxyOptionsFromCredentials(credentials),
+        signal: request.signal,
       });
       await clearAccountError(credentials.connectionId, credentials, lockKey).catch(() => {});
       return Response.json(result);

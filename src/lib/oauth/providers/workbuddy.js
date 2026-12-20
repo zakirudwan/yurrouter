@@ -1,4 +1,5 @@
 import { WORKBUDDY_CONFIG } from "../constants/oauth.js";
+import { fetchOAuth } from "../../../shared/utils/ssrfGuard.js";
 
 // WorkBuddy (Tencent — www.workbuddy.ai) — custom device-auth flow.
 //   1. POST stateUrl?platform=CLI -> { code: 0, data: { state, authUrl } }
@@ -32,7 +33,7 @@ const workbuddy = {
     // `platform` is read from the QUERY string, not the JSON body — the same
     // convention CodeBuddy uses. Send it both ways so either reader is satisfied.
     const stateUrl = `${config.stateUrl}?platform=${encodeURIComponent(config.platform)}`;
-    const response = await fetch(stateUrl, {
+    const response = await fetchOAuth(stateUrl, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -67,7 +68,7 @@ const workbuddy = {
   pollToken: async (config, deviceCode) => {
     // GET with `state` as a query param (not POST/body) — matches the gateway's
     // /v2/plugin/auth/token?state=... shape.
-    const response = await fetch(`${config.tokenUrl}?state=${encodeURIComponent(deviceCode)}`, {
+    const response = await fetchOAuth(`${config.tokenUrl}?state=${encodeURIComponent(deviceCode)}`, {
       method: "GET",
       headers: {
         Accept: "application/json",

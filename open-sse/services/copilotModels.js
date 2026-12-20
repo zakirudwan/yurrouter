@@ -10,7 +10,7 @@
  * disabled models are filtered out.
  */
 
-import { proxyAwareFetch } from "../utils/proxyFetch.js";
+import { fetchOAuth, CAP_JSON_BYTES } from "../../src/shared/utils/ssrfGuard.js";
 import { GITHUB_COPILOT } from "../config/appConstants.js";
 import { refreshCopilotToken } from "./tokenRefresh.js";
 
@@ -43,12 +43,12 @@ async function fetchCatalogRaw(token, signal) {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
   try {
-    const response = await proxyAwareFetch(MODELS_URL, {
+    const response = await fetchOAuth(MODELS_URL, {
       method: "GET",
       headers: buildHeaders(token),
       cache: "no-store",
       signal: signal || controller.signal,
-    });
+    }, { maxBytes: CAP_JSON_BYTES, timeoutMs: FETCH_TIMEOUT_MS });
     if (!response.ok) {
       const err = new Error(`Copilot /models returned ${response.status}`);
       err.status = response.status;

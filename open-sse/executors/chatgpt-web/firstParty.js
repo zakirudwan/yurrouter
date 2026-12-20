@@ -6,6 +6,8 @@
 // pinned), bridge them onto `window`, and drive the request path through them.
 // The hot path never touches the composer, model picker, or bearer tokens.
 
+import { fetchPublic, CAP_JSON_BYTES } from "../../../src/shared/utils/ssrfGuard.js";
+
 const CHATGPT_ORIGIN = "https://chatgpt.com";
 const CHATGPT_ASSET_PATH_RE =
   /^\/(?:cdn|unauth-mweb|auth-mweb)\/(?:assets|scripts)\/[A-Za-z0-9._-]+\.js$/;
@@ -181,11 +183,8 @@ export function extractChatGptWebFirstPartyAssetReferences(source, parentAssetUr
 }
 
 async function readAssetSource(url) {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), ASSET_FETCH_TIMEOUT_MS);
-  timeout.unref?.();
   try {
-    const response = await fetch(url, { signal: controller.signal });
+    const response = await fetchPublic(url, {}, { maxBytes: MAX_ASSET_SOURCE_BYTES, timeoutMs: ASSET_FETCH_TIMEOUT_MS });
     if (!response.ok) throw new Error("ChatGPT Web first-party asset could not be loaded");
     const declared = Number(response.headers.get("content-length") ?? "0");
     if (Number.isFinite(declared) && declared > MAX_ASSET_SOURCE_BYTES) {
@@ -197,7 +196,7 @@ async function readAssetSource(url) {
     }
     return new TextDecoder().decode(bytes);
   } finally {
-    clearTimeout(timeout);
+    // deadline+cap di fetchPublic
   }
 }
 
@@ -603,7 +602,7 @@ function requireUploadUrl(value) {
 
 async function uploadRegisteredAttachments(registered, signal) {
   for (const item of registered) {
-    const response = await fetch(requireUploadUrl(item.uploadUrl), {
+    const response = await fetchPublic(requireUploadUrl(item.uploadUrl), {
       method: "PUT",
       headers: {
         Accept: "application/json, text/plain, */*",
@@ -613,7 +612,7 @@ async function uploadRegisteredAttachments(registered, signal) {
       },
       body: new Uint8Array(item.attachment.data),
       signal: signal ?? undefined,
-    });
+    }, { maxBytes: CAP_JSON_BYTES, timeoutMs: 120000 });
     if (!response.ok) {
       throw new Error(`ChatGPT Web attachment upload failed with status ${response.status}`);
     }

@@ -44,6 +44,7 @@ vi.mock("@/lib/network/proxyTest", () => ({
 }));
 
 const originalFetch = global.fetch;
+const { setRawFetchForTests } = await import("../../open-sse/utils/proxyFetch.js");
 const { POST: validateProvider } = await import("../../src/app/api/providers/validate/route.js");
 const { testSingleConnection } = await import("../../src/app/api/providers/[id]/test/testUtils.js");
 const { GET: listProviderModels } = await import("../../src/app/api/providers/[id]/models/route.js");
@@ -63,6 +64,9 @@ describe("Nous route wiring (API key + OAuth)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     global.fetch = vi.fn();
+    // SSRF3c: validate/models lewat fetchConfiguredGuarded ->
+    // proxyAwareFetch (rawFetch seam), bukan global fetch.
+    setRawFetchForTests((...args) => global.fetch(...args));
     mocks.resolveConnectionProxyConfig.mockResolvedValue({});
     mocks.testProxyUrl.mockResolvedValue({ ok: true });
     mocks.updateProviderConnection.mockResolvedValue(undefined);
@@ -84,6 +88,7 @@ describe("Nous route wiring (API key + OAuth)", () => {
 
   afterAll(() => {
     global.fetch = originalFetch;
+    setRawFetchForTests(null);
   });
 
   it("validates a new key through chat rather than the public models endpoint", async () => {
@@ -96,13 +101,9 @@ describe("Nous route wiring (API key + OAuth)", () => {
     expect(global.fetch).toHaveBeenCalledTimes(1);
     const [url, options] = global.fetch.mock.calls[0];
     expect(url).toBe(NOUS_CHAT_COMPLETIONS_URL);
-    expect(options).toMatchObject({
-      method: "POST",
-      headers: {
-        Authorization: "Bearer portal-key",
-        "Content-Type": "application/json",
-      },
-    });
+    expect(options.method).toBe("POST");
+    expect(new Headers(options.headers).get("authorization")).toBe("Bearer portal-key");
+    expect(new Headers(options.headers).get("content-type")).toBe("application/json");
     expect(JSON.parse(options.body)).toMatchObject({
       model: NOUS_VALIDATION_MODEL,
       max_tokens: 1,

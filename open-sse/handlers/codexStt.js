@@ -5,6 +5,7 @@ import { proxyAwareFetch } from "../utils/proxyFetch.js";
 import codex from "../providers/registry/codex.js";
 import { convertAudio, readBounded, MAX_AUDIO_BYTES } from "./codexSttAudio.js";
 import { createErrorResult } from "../utils/error.js";
+import { assertPublicUrlResolved, createGuardedLookup } from "../../src/shared/utils/ssrfGuard.js";
 
 let active = 0;
 const failure = (status, message) => Object.assign(new Error(message), { status });
@@ -14,7 +15,7 @@ const cors = { "Access-Control-Allow-Origin": "*", "Cache-Control": "no-store" }
 export function codexHttpFetch(url, { headers, body, signal }) {
   return new Promise((resolve, reject) => {
     signal?.throwIfAborted();
-    const req = https.request(url, { method: "POST", headers, signal }, (res) => {
+    const req = https.request(url, { method: "POST", headers, signal, lookup: createGuardedLookup("public-only") }, (res) => {
       const cleanup = () => signal?.removeEventListener("abort", abort);
       const abort = () => res.destroy(signal.reason || new Error("Aborted"));
       signal?.addEventListener("abort", abort, { once: true });
@@ -40,7 +41,7 @@ export function codexHttpFetch(url, { headers, body, signal }) {
 
 export async function transcribeCodex({ formData, credentials, signal: clientSignal, proxyOptions }) {
   let slot = false;
-  const signal = AbortSignal.any([...(clientSignal ? [clientSignal] : []), AbortSignal.timeout(60000)]);
+  const signal = AbortSignal.any([...(clientSignal ? [clientSignal] : []), AbortSignal.timeout(180000)]);
   try {
     const account = credentials?.providerSpecificData || {};
     const accountId = account.workspaceId || account.chatgptAccountId || account.accountId;
@@ -69,6 +70,7 @@ export async function transcribeCodex({ formData, credentials, signal: clientSig
       Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="audio.wav"\r\nContent-Type: audio/wav\r\n\r\n`),
       Buffer.from(await audio.arrayBuffer()), Buffer.from(`\r\n--${boundary}--\r\n`),
     ]);
+    await assertPublicUrlResolved(codex.sttConfig.baseUrl, { signal });
     const response = await proxyAwareFetch(codex.sttConfig.baseUrl, {
       method: "POST", redirect: "error", signal, body,
       strictTls: true, directFetch: codexHttpFetch,

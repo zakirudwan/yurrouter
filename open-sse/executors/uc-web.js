@@ -5,7 +5,7 @@
 // token's claims. Ported from OmniRoute's uc persona paths.
 import { BaseExecutor } from "./base.js";
 import { fetchImageAsBase64 } from "../translator/concerns/image.js";
-import { fetchPublic } from "../../src/shared/utils/ssrfGuard.js";
+import { fetchPublic, fetchConfiguredGuarded, CAP_JSON_BYTES, CAP_MEDIA_BYTES } from "../../src/shared/utils/ssrfGuard.js";
 
 const UC_ORIGIN = "https://uncensored.com";
 const UC_CLERK_FAPI = "https://clerk.uncensored.com";
@@ -163,10 +163,10 @@ async function resolveClerkSessionId(clientJwt, clerkHeaders, signal) {
   const legacySid = decodeJwt(clientJwt)?.sid;
   if (typeof legacySid === "string" && legacySid) return { sid: legacySid, rotatedClient: "" };
 
-  const res = await fetch(`${UC_CLERK_FAPI}/v1/client?_clerk_js_version=${UC_CLERK_JS_VERSION}`, {
+  const res = await fetchConfiguredGuarded(`${UC_CLERK_FAPI}/v1/client?_clerk_js_version=${UC_CLERK_JS_VERSION}`, {
     headers: clerkHeaders,
     signal,
-  });
+  }, { maxBytes: CAP_JSON_BYTES, timeoutMs: 30000 });
   if (!res.ok) return { sid: "", rotatedClient: "" };
   const rotatedClient = readSetCookie(res, "__client");
   const body = await res.json().catch(() => null);
@@ -203,7 +203,7 @@ async function mintSession(cookieHeader, signal) {
   if (!sid) {
     throw Object.assign(new Error("UC Clerk session not found — the __client cookie has no active session. Log in again via Login via Browser"), { status: 401 });
   }
-  const res = await fetch(`${UC_CLERK_FAPI}/v1/client/sessions/${encodeURIComponent(sid)}/tokens?_clerk_js_version=${UC_CLERK_JS_VERSION}`, {
+  const res = await fetchConfiguredGuarded(`${UC_CLERK_FAPI}/v1/client/sessions/${encodeURIComponent(sid)}/tokens?_clerk_js_version=${UC_CLERK_JS_VERSION}`, {
     method: "POST",
     headers: {
       "Content-Type": "application/x-www-form-urlencoded",
@@ -213,7 +213,7 @@ async function mintSession(cookieHeader, signal) {
     },
     body: "",
     signal,
-  });
+  }, { maxBytes: CAP_JSON_BYTES, timeoutMs: 30000 });
   if (!res.ok) {
     const detail = (await res.text().catch(() => "")).slice(0, 200);
     throw Object.assign(new Error(`UC Clerk token mint failed (HTTP ${res.status}) ${detail}`), { status: res.status });
@@ -284,7 +284,7 @@ async function pollResultUrl(url, { signal, log, intervalMs = POLL_INTERVAL_MS, 
     try {
       // resultUrl dari upstream: poll manual+guard (redirect CDN sah
       // diikuti, hop privat diblokir), bukan fetch polos.
-      const res = await fetchPublic(url, { method: "HEAD", headers: { Referer: `${UC_ORIGIN}/` }, signal });
+      const res = await fetchPublic(url, { method: "HEAD", headers: { Referer: `${UC_ORIGIN}/` }, signal }, { maxBytes: CAP_JSON_BYTES, timeoutMs: Math.max(1000, deadline - Date.now()) });
       status = res.status;
     } catch {
       status = 0; // transient network — keep polling
@@ -298,7 +298,7 @@ async function pollResultUrl(url, { signal, log, intervalMs = POLL_INTERVAL_MS, 
 }
 
 async function downloadBinary(url, { signal }) {
-  const res = await fetchPublic(url, { headers: { Referer: `${UC_ORIGIN}/` }, signal });
+  const res = await fetchPublic(url, { headers: { Referer: `${UC_ORIGIN}/` }, signal }, { maxBytes: CAP_MEDIA_BYTES, timeoutMs: 120000 });
   if (!res.ok) throw new Error(`UC result download failed (HTTP ${res.status})`);
   const buffer = Buffer.from(await res.arrayBuffer());
   return { b64: buffer.toString("base64"), mime: (res.headers.get("content-type") || "").split(";")[0] || "application/octet-stream" };
@@ -373,7 +373,7 @@ export class UcWebExecutor extends BaseExecutor {
         const want = String(resolution || "").toLowerCase();
         body.resolution = spec.resolutions.includes(want) ? want : spec.resolutions[0];
       }
-      const res = await fetch(UC_IMAGE_URL, { method: "POST", headers, body: JSON.stringify(body), signal });
+      const res = await fetchConfiguredGuarded(UC_IMAGE_URL, { method: "POST", headers, body: JSON.stringify(body), signal }, { maxBytes: CAP_JSON_BYTES, timeoutMs: 180000 });
       if (!res.ok) {
         const detail = (await res.text().catch(() => "")).slice(0, 200);
         throw Object.assign(new Error(`UC image request failed (HTTP ${res.status}) ${detail}`), { status: res.status });
@@ -423,12 +423,12 @@ export class UcWebExecutor extends BaseExecutor {
       if (!uid) throw Object.assign(new Error("Could not derive the account uid — re-paste the full Cookie header"), { status: 401 });
       const bytes = await resolveImageBytes(inputImage, signal, log);
       if (!bytes) throw new Error("UC image-to-video could not decode the input image");
-      const signedRes = await fetch(UC_SIGNED_URL, {
+      const signedRes = await fetchConfiguredGuarded(UC_SIGNED_URL, {
         method: "POST",
         headers,
         body: JSON.stringify({ content_type: "image/png", user_identifier: uid }),
         signal,
-      });
+      }, { maxBytes: CAP_JSON_BYTES, timeoutMs: 60000 });
       if (!signedRes.ok) {
         const detail = (await signedRes.text().catch(() => "")).slice(0, 200);
         throw Object.assign(new Error(`UC signed-url request failed (HTTP ${signedRes.status}) ${detail}`), { status: signedRes.status });
@@ -442,13 +442,13 @@ export class UcWebExecutor extends BaseExecutor {
         headers: { "Content-Type": "image/png" },
         body: new Uint8Array(bytes),
         signal,
-      });
+      }, { maxBytes: CAP_JSON_BYTES, timeoutMs: 120000 });
       await putRes.body?.cancel?.().catch(() => {});
       if (!putRes.ok) throw Object.assign(new Error(`UC input-image upload failed (HTTP ${putRes.status})`), { status: putRes.status });
       videoBody.media_blob_name = signed.blob_name;
     }
 
-    const genRes = await fetch(UC_VIDEO_URL, { method: "POST", headers, body: JSON.stringify(videoBody), signal });
+    const genRes = await fetchConfiguredGuarded(UC_VIDEO_URL, { method: "POST", headers, body: JSON.stringify(videoBody), signal }, { maxBytes: CAP_JSON_BYTES, timeoutMs: 180000 });
     if (!genRes.ok) {
       const detail = (await genRes.text().catch(() => "")).slice(0, 200);
       throw Object.assign(new Error(`UC video request failed (HTTP ${genRes.status}) ${detail}`), { status: genRes.status });

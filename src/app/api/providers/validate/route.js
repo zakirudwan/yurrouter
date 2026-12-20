@@ -16,7 +16,7 @@ import {
 } from "open-sse/services/nous.js";
 import { normalizeProviderId } from "@/lib/providerNormalization";
 import { isLocalRequest } from "@/dashboardGuard";
-import { assertHttpUrl, fetchPublic, fetchConfigured } from "@/shared/utils/ssrfGuard.js";
+import { assertHttpUrl, fetchPublic, fetchConfiguredGuarded } from "@/shared/utils/ssrfGuard.js";
 
 // CommandCode Provider API mewajibkan CommandCode-Session-Id stabil
 // per percakapan (23 Des 2026). Probe validate bukan percakapan, jadi
@@ -24,6 +24,21 @@ import { assertHttpUrl, fetchPublic, fetchConfigured } from "@/shared/utils/ssrf
 // dengan probe opencode-go di bawah — dan hanya dipasang bila URL
 // probe cocok predikat Provider API (goat + node custom yang menunjuk
 // api.commandcode.ai/provider/v1); host lain tidak disentuh.
+
+// SSRF3c validate: semua probe kelas B (baseUrl registry/admin,
+// privat sah), cap 1MiB, deadline 8s default (signal pemanggil
+// 8-10s yang sudah ada dihormati), body dibatalkan karena probe
+// hanya membaca status — kecuali Bedrock yang membaca pesan error.
+const VALIDATE_MAX_BYTES = 1024 * 1024;
+async function validateFetch(url, init = {}, { cancelBody = true } = {}) {
+  const res = await fetchConfiguredGuarded(url, init, {
+    maxBytes: VALIDATE_MAX_BYTES,
+    timeoutMs: init?.signal ? 0 : 8000,
+  });
+  if (cancelBody) { try { await res.body?.cancel(); } catch {} }
+  return res;
+}
+
 function withCommandCodeValidateSession(headers, url, apiKey) {
   const session = `validate-${createHash("sha256").update(String(apiKey ?? "")).digest("hex").slice(0, 16)}`;
   return applyCommandCodeProviderSessionHeader({ ...headers }, url, session);
@@ -60,7 +75,7 @@ async function probeWebProvider(provider, apiKey) {
     body = JSON.stringify({ query: "ping", q: "ping", url: "https://example.com" });
   }
 
-  const res = await fetch(url, { method: cfg.method, headers, body, signal: AbortSignal.timeout(8000) });
+  const res = await validateFetch(url, { method: cfg.method, headers, body, signal: AbortSignal.timeout(8000) });
   return res.status !== 401 && res.status !== 403;
 }
 
@@ -82,7 +97,7 @@ async function probeMediaProvider(provider, apiKey, validationModel = "") {
     if (cfg.authHeader === "bearer") h["Authorization"] = `Bearer ${apiKey}`;
     else if (cfg.authHeader === "x-api-key") h["x-api-key"] = apiKey;
     else if (cfg.authHeader === "unstructured-api-key") h["unstructured-api-key"] = apiKey;
-    const r = await fetch(cfg.validateUrl, { headers: h, redirect: "manual", signal: AbortSignal.timeout(8000) });
+    const r = await validateFetch(cfg.validateUrl, { headers: h, redirect: "manual", signal: AbortSignal.timeout(8000) });
     return r.status >= 200 && r.status < 300;
   }
   // No probe config → best-effort accept (validate at usage time)
@@ -105,7 +120,7 @@ async function probeMediaProvider(provider, apiKey, validationModel = "") {
   }
 
   const method = cfg.method || "POST";
-  const res = await fetch(cfg.baseUrl, {
+  const res = await validateFetch(cfg.baseUrl, {
     method,
     headers,
     body: method === "GET" ? undefined : JSON.stringify({ input: "ping", text: "ping", prompt: "ping", model: validationModel || getDefaultModel(provider) || "test" }),
@@ -141,9 +156,14 @@ export async function POST(request) {
 
     // URL dari node DB / providerSpecificData: caller remote lewat
     // fetchPublic (SSRF guard + redirect revalidasi), lokal bebas self-hosted.
-    const guardedFetch = async (url, options) => {
+    const guardedFetch = async (url, options = {}) => {
       assertHttpUrl(url);
-      return isLocalRequest(request) ? fetchConfigured(url, options) : fetchPublic(url, options);
+      const opts = { maxBytes: VALIDATE_MAX_BYTES, timeoutMs: options.signal ? 0 : 8000 };
+      const res = isLocalRequest(request)
+        ? await fetchConfiguredGuarded(url, options, opts)
+        : await fetchPublic(url, options, opts);
+      try { await res.body?.cancel(); } catch {}
+      return res;
     };
     let isValid = false;
     let error = null;
@@ -242,8 +262,8 @@ export async function POST(request) {
         if (!accountId) {
           return NextResponse.json({ valid: false, error: "Missing Account ID" });
         }
-        const url = `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/v1/chat/completions`;
-        const cfRes = await fetch(url, {
+        const url = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/ai/v1/chat/completions`;
+        const cfRes = await validateFetch(url, {
           method: "POST",
           headers: { "Authorization": `Bearer ${apiKey}`, "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -291,7 +311,7 @@ export async function POST(request) {
       // AWS-signed providers (Bedrock) have no bearer key for the generic probes below, which
       // would reject bedrock outright and send bedrock-xai to a literal "{region}" host.
       if (AI_PROVIDERS[provider]?.credentialForm === "aws") {
-        return NextResponse.json(await probeBedrockCredentials({ apiKey, providerSpecificData }, fetch));
+        return NextResponse.json(await probeBedrockCredentials({ apiKey, providerSpecificData }, (u, i) => validateFetch(u, i, { cancelBody: false })));
       }
 
       // Generic probe for webSearch/webFetch providers (config-driven)
@@ -315,7 +335,7 @@ export async function POST(request) {
       switch (provider) {
         case "fal-ai": {
           // Match saved-connection tests: check auth without queueing a paid image.
-          const res = await fetch("https://api.fal.ai/v1/models?limit=1", {
+          const res = await validateFetch("https://api.fal.ai/v1/models?limit=1", {
             headers: { Authorization: `Key ${apiKey}` },
             signal: AbortSignal.timeout(8000),
           });
@@ -329,21 +349,21 @@ export async function POST(request) {
         }
 
         case "openai":
-          const openaiRes = await fetch("https://api.openai.com/v1/models", {
+          const openaiRes = await validateFetch("https://api.openai.com/v1/models", {
             headers: { "Authorization": `Bearer ${apiKey}` },
           });
           isValid = openaiRes.ok;
           break;
 
         case "vercel-ai-gateway":
-          const vercelAiGatewayRes = await fetch("https://ai-gateway.vercel.sh/v1/models", {
+          const vercelAiGatewayRes = await validateFetch("https://ai-gateway.vercel.sh/v1/models", {
             headers: { "Authorization": `Bearer ${apiKey}` },
           });
           isValid = vercelAiGatewayRes.ok;
           break;
 
         case "anthropic":
-          const anthropicRes = await fetch("https://api.anthropic.com/v1/messages", {
+          const anthropicRes = await validateFetch("https://api.anthropic.com/v1/messages", {
             method: "POST",
             headers: {
               "x-api-key": apiKey,
@@ -360,12 +380,12 @@ export async function POST(request) {
           break;
 
         case "gemini":
-          const geminiRes = await fetch(`https://generativelanguage.googleapis.com/v1/models?key=${apiKey}`);
+          const geminiRes = await validateFetch("https://generativelanguage.googleapis.com/v1/models", { headers: { "x-goog-api-key": apiKey } });
           isValid = geminiRes.ok;
           break;
 
         case "openrouter":
-          const openrouterRes = await fetch("https://openrouter.ai/api/v1/models", {
+          const openrouterRes = await validateFetch("https://openrouter.ai/api/v1/models", {
             headers: { "Authorization": `Bearer ${apiKey}` },
           });
           isValid = openrouterRes.ok;
@@ -376,7 +396,7 @@ export async function POST(request) {
           // Nous exposes /models publicly, so a models request cannot validate
           // the Portal key. Use the smallest authenticated inference instead.
           const probe = createNousApiKeyProbe(apiKey);
-          const res = await fetch(probe.url, {
+          const res = await validateFetch(probe.url, {
             ...probe.options,
             signal: AbortSignal.timeout(8000),
           });
@@ -399,7 +419,7 @@ export async function POST(request) {
 
           if (isOpenAiFormat) {
             const testModel = probeModel(getDefaultModel(provider));
-            const res = await fetch(cfg.baseUrl, {
+            const res = await validateFetch(cfg.baseUrl, {
               method: "POST",
               headers: { "Authorization": `Bearer ${apiKey}`, "content-type": "application/json" },
               body: JSON.stringify({ model: testModel, max_tokens: 1, messages: [{ role: "user", content: "test" }] }),
@@ -407,7 +427,7 @@ export async function POST(request) {
             isValid = res.status !== 401 && res.status !== 403;
           } else {
             const testModel = probeModel(getDefaultModel(provider) || "claude-sonnet-4-20250514");
-            const res = await fetch(cfg.baseUrl, {
+            const res = await validateFetch(cfg.baseUrl, {
               method: "POST",
               headers: {
                 "x-api-key": apiKey,
@@ -424,7 +444,7 @@ export async function POST(request) {
         }
         case "volcengine-ark":
         case "byteplus": {
-          const res = await fetch(PROVIDERS[provider]?.baseUrl, {
+          const res = await validateFetch(PROVIDERS[provider]?.baseUrl, {
             method: "POST",
             headers: {
               "Authorization": `Bearer ${apiKey}`,
@@ -488,7 +508,7 @@ export async function POST(request) {
         case "opencode-go": {
           // ponytail: session id derived from key hash so validate looks like a normal session; upgrade path = per-request session from executor
           const sessionId = "validate-" + (await import("node:crypto")).createHash("sha256").update(apiKey).digest("hex").slice(0, 16);
-          const res = await fetch("https://opencode.ai/inference/go/openai/v1/chat/completions", {
+          const res = await validateFetch("https://opencode.ai/inference/go/openai/v1/chat/completions", {
             method: "POST",
             headers: { "Content-Type": "application/json", "Authorization": `Bearer ${apiKey}`, "x-opencode-session": sessionId },
             body: JSON.stringify({
@@ -510,7 +530,7 @@ export async function POST(request) {
             max_tokens: 1,
             stream: false,
           }, false);
-          const res = await fetch(cfg.baseUrl, {
+          const res = await validateFetch(cfg.baseUrl, {
             method: "POST",
             headers: buildCommandCodeHeaders({ apiKey, sessionId: payload.threadId }),
             body: JSON.stringify(payload),
@@ -520,7 +540,7 @@ export async function POST(request) {
         }
 
         case "deepgram": {
-          const res = await fetch("https://api.deepgram.com/v1/projects", {
+          const res = await validateFetch("https://api.deepgram.com/v1/projects", {
             headers: { "Authorization": `Token ${apiKey}` },
           });
           isValid = res.ok;
@@ -528,7 +548,7 @@ export async function POST(request) {
         }
 
         case "blackbox": {
-          const res = await fetch("https://api.blackbox.ai/chat/completions", {
+          const res = await validateFetch("https://api.blackbox.ai/chat/completions", {
             method: "POST",
             headers: {
               "Authorization": `Bearer ${apiKey}`,
@@ -554,9 +574,9 @@ export async function POST(request) {
             isValid = !!(saJson.client_email && saJson.private_key && saJson.project_id);
           } else {
             // Raw key: probe Vertex — 404 means key is valid (model just doesn't exist), 401 means invalid key
-            const probeRes = await fetch(
-              `https://aiplatform.googleapis.com/v1/publishers/google/models/__probe__:generateContent?key=${apiKey}`,
-              { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }
+            const probeRes = await validateFetch(
+              "https://aiplatform.googleapis.com/v1/publishers/google/models/__probe__:generateContent",
+              { method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey }, body: "{}" }
             );
             isValid = probeRes.status !== 401 && probeRes.status !== 403;
           }
@@ -568,9 +588,9 @@ export async function POST(request) {
           if (saJson) {
             isValid = !!(saJson.client_email && saJson.private_key && saJson.project_id);
           } else {
-            const probeRes = await fetch(
-              `https://aiplatform.googleapis.com/v1/publishers/google/models/__probe__:generateContent?key=${apiKey}`,
-              { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }
+            const probeRes = await validateFetch(
+              "https://aiplatform.googleapis.com/v1/publishers/google/models/__probe__:generateContent",
+              { method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey }, body: "{}" }
             );
             isValid = probeRes.status !== 401 && probeRes.status !== 403;
           }
@@ -588,7 +608,7 @@ export async function POST(request) {
           const statsigId = Buffer.from("e:TypeError: Cannot read properties of null (reading 'children')").toString("base64");
           const traceId = randomHex(16);
           const spanId = randomHex(8);
-          const res = await fetch("https://grok.com/rest/app-chat/conversations/new", {
+          const res = await validateFetch("https://grok.com/rest/app-chat/conversations/new", {
             method: "POST",
             headers: {
               Accept: "*/*",
@@ -637,7 +657,7 @@ export async function POST(request) {
             sessionToken = sessionToken.slice("__Secure-next-auth.session-token=".length);
           }
           const tz = typeof Intl !== "undefined" ? Intl.DateTimeFormat().resolvedOptions().timeZone : "UTC";
-          const res = await fetch("https://www.perplexity.ai/rest/sse/perplexity_ask", {
+          const res = await validateFetch("https://www.perplexity.ai/rest/sse/perplexity_ask", {
             method: "POST",
             headers: {
               "Content-Type": "application/json",
@@ -702,7 +722,7 @@ export async function POST(request) {
           const modelsUrl = cfg.baseUrl.replace(/\/chat\/completions$/, "/models").replace(/\/chatbot$/, "/models");
           let probeOk = null;
           try {
-            const probeRes = await fetch(modelsUrl, {
+            const probeRes = await validateFetch(modelsUrl, {
               headers: withCommandCodeValidateSession(headers, modelsUrl, apiKey),
               signal: AbortSignal.timeout(8000),
             });
@@ -715,7 +735,7 @@ export async function POST(request) {
           }
           // Fallback: minimal chat probe
           const defaultModel = probeModel(getDefaultModel(provider) || "test");
-          const chatRes = await fetch(cfg.baseUrl, {
+          const chatRes = await validateFetch(cfg.baseUrl, {
             method: "POST",
             headers: withCommandCodeValidateSession(headers, cfg.baseUrl, apiKey),
             body: JSON.stringify({ model: defaultModel, messages: [{ role: "user", content: "ping" }], max_tokens: 1 }),

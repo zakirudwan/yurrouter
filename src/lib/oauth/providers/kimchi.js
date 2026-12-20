@@ -1,4 +1,5 @@
 import { KIMCHI_CONFIG } from "../constants/oauth.js";
+import { fetchOAuth } from "../../../shared/utils/ssrfGuard.js";
 
 const kimchi = {
   config: KIMCHI_CONFIG,
@@ -18,7 +19,7 @@ const kimchi = {
     }
 
     const validationUrl = config.validationUrl || "https://api.cast.ai/v1/llm/openai/supported-providers";
-    const validationRes = await fetch(validationUrl, {
+    const validationRes = await fetchOAuth(validationUrl, {
       method: "GET",
       headers: {
         Accept: "application/json",
@@ -32,7 +33,7 @@ const kimchi = {
     let userInfo = {};
     if (config.userInfoUrl) {
       try {
-        const userRes = await fetch(config.userInfoUrl, {
+        const userRes = await fetchOAuth(config.userInfoUrl, {
           method: "GET",
           headers: {
             Accept: "application/json",

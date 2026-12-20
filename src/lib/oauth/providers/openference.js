@@ -1,4 +1,5 @@
 import { OPENFERENCE_CONFIG } from "../constants/oauth.js";
+import { fetchOAuth } from "../../../shared/utils/ssrfGuard.js";
 
 // Openference — OIDC authorization_code_pkce against openference.com.
 // Ported for Fase B item 16 from OmniRoute cc595e50
@@ -67,7 +68,7 @@ const openference = {
   },
 
   exchangeToken: async (config, code, redirectUri, codeVerifier) => {
-    const response = await fetch(config.tokenUrl, {
+    const response = await fetchOAuth(config.tokenUrl, {
       method: "POST",
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",
@@ -97,7 +98,7 @@ const openference = {
       Accept: "application/json",
     };
 
-    const userRes = await fetch(userinfoUrl, { headers });
+    const userRes = await fetchOAuth(userinfoUrl, { headers });
     const userInfo = userRes.ok ? await userRes.json() : {};
 
     return { userInfo };

@@ -1,4 +1,5 @@
 import { CLAUDE_CONFIG } from "../constants/oauth.js";
+import { fetchOAuth } from "../../../shared/utils/ssrfGuard.js";
 
 const claude = {
   config: CLAUDE_CONFIG,
@@ -26,7 +27,7 @@ const claude = {
       codeState = parts[1] || "";
     }
 
-    const response = await fetch(config.tokenUrl, {
+    const response = await fetchOAuth(config.tokenUrl, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

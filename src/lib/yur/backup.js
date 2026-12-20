@@ -48,7 +48,7 @@ function deriveKey(passphrase, salt) {
 export function stripSecrets(payload) {
   const out = stripSecretsDeep(JSON.parse(JSON.stringify(payload)));
   // keyHash/hash kredensial + envelope tidak boleh ikut konfigurasi-saja.
-  const scrub=(n)=>{if(Array.isArray(n))return n.forEach(scrub);if(n&&typeof n==="object")for(const k of Object.keys(n)){if(/^(keyHash|passwordHash|mitmSudoEncrypted|storageState)$/i.test(k))delete n[k];else scrub(n[k]);}};
+  const scrub=(n)=>{if(Array.isArray(n))return n.forEach(scrub);if(n&&typeof n==="object")for(const k of Object.keys(n)){if(/^(keyHash|passwordHash|mitmSudoEncrypted|storageState|masterKey|jwtSecret|apiKeySecret|initialPassword)$/i.test(k))delete n[k];else scrub(n[k]);}};
   scrub(out);
   // apiKeys tanpa nilai key: metadata saja (id/nama) supaya import tidak
   // menimpa key yang masih hidup dengan string kosong.

@@ -240,6 +240,7 @@ describe("SSRF3 revise p1", () => {
       }
       return new Response("ok", { status: 200 });
     });
+    setRawFetchForTests((...args) => globalThis.fetch(...args));
     const ex = new UcWebExecutor();
     const err = await ex.generateMedia({
       prompt: "p", kind: "video", model: "wan-2.6", images: ["data:image/png;base64,iVBORw0KGgo="],
@@ -265,6 +266,7 @@ describe("SSRF3 revise p1", () => {
       }
       return new Response("img", { status: 200, headers: { "content-type": "image/png" } });
     });
+    setRawFetchForTests((...args) => globalThis.fetch(...args));
     const ex = new UcWebExecutor();
     const out = await ex.generateMedia({
       prompt: "p", kind: "video", model: "wan-2.6", images: ["data:image/png;base64,iVBORw0KGgo="],

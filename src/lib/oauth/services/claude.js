@@ -2,6 +2,7 @@ import { OAuthService } from "./oauth.js";
 import { CLAUDE_CONFIG } from "../constants/oauth.js";
 import { getServerCredentials } from "../config/index.js";
 import { spinner as createSpinner } from "../utils/ui.js";
+import { fetchOAuth } from "../../../shared/utils/ssrfGuard.js";
 
 /**
  * Claude OAuth Service
@@ -53,7 +54,7 @@ export class ClaudeService extends OAuthService {
       code_verifier: codeVerifier,
     };
 
-    const response = await fetch(CLAUDE_CONFIG.tokenUrl, {
+    const response = await fetchOAuth(CLAUDE_CONFIG.tokenUrl, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

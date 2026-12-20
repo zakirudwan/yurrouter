@@ -4,6 +4,7 @@ import {
   QODER_USERINFO_URL,
 } from "../../qoder/constants.js";
 import crypto from "crypto";
+import { fetchOAuth } from "../../../shared/utils/ssrfGuard.js";
 import { v4 as uuidv4 } from "uuid";
 
 /**
@@ -45,7 +46,7 @@ async function fetchWithTimeout(url, init = {}) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort("timeout"), FETCH_TIMEOUT_MS);
   try {
-    return await fetch(url, { ...init, signal: controller.signal });
+    return await fetchOAuth(url, { ...init, signal: controller.signal }, { timeoutMs: FETCH_TIMEOUT_MS });
   } finally {
     clearTimeout(timer);
   }

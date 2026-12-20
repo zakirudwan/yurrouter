@@ -5,6 +5,7 @@
  */
 import { PROVIDER_MEDIA } from "../../providers/index.js";
 import { ANTIGRAVITY_IDE_USER_AGENT } from "../../providers/shared.js";
+import { fetchConfiguredGuarded, proxyOptionsFromCredentials, CAP_JSON_BYTES } from "../../../src/shared/utils/ssrfGuard.js";
 
 // Default search model + endpoint derive from registry searchViaChat (single source)
 const searchModel = (id) => PROVIDER_MEDIA[id]?.searchViaChat?.defaultModel;
@@ -473,21 +474,17 @@ export async function handleChatSearch({
   const body = cfg.buildBody(query, useModel, credentials);
   const headers = cfg.buildHeaders(token);
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
   let upstreamStart = Date.now();
   let resp;
   try {
-    resp = await fetch(url, {
+    resp = await fetchConfiguredGuarded(url, {
       method: "POST",
       headers,
       body: JSON.stringify(body),
-      signal: controller.signal
-    });
+    }, { proxyOptions: proxyOptionsFromCredentials(credentials), maxBytes: CAP_JSON_BYTES, timeoutMs: REQUEST_TIMEOUT_MS });
   } catch (err) {
-    clearTimeout(timer);
-    if (err?.name === "AbortError") {
+    if (err?.name === "AbortError" || err?.name === "TimeoutError") {
       log?.warn?.(`[chatSearch] timeout provider=${provider}`);
       return { success: false, status: 504, error: "Upstream timeout" };
     }
@@ -498,7 +495,6 @@ export async function handleChatSearch({
       error: `Network error: ${err?.message || "unknown"}`
     };
   }
-  clearTimeout(timer);
   const upstreamLatency = Date.now() - upstreamStart;
 
   let data;

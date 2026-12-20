@@ -1,14 +1,9 @@
 import { AI_PROVIDERS } from "@/shared/constants/providers";
-import { listTtsVoices } from "@/lib/ttsVoices.js";
+import { listTtsVoices, groupDeepgramVoices, groupInworldVoices } from "@/lib/ttsVoices.js";
+import { getProviderConnections } from "@/lib/localDb";
+import { fetchConfiguredGuarded, proxyOptionsFromCredentials } from "@/shared/utils/ssrfGuard.js";
 
-// Provider → internal voices API. Edge/local-device share the generic endpoint.
-const PROVIDER_API = {
-  elevenlabs: (origin) => `${origin}/api/media-providers/tts/elevenlabs/voices`,
-  deepgram: (origin) => `${origin}/api/media-providers/tts/deepgram/voices`,
-  inworld: (origin) => `${origin}/api/media-providers/tts/inworld/voices`,
-  "edge-tts": (origin) => `${origin}/api/media-providers/tts/voices?provider=edge-tts`,
-  "local-device": (origin) => `${origin}/api/media-providers/tts/voices?provider=local-device`,
-};
+const VOICE_PROVIDERS = new Set(["elevenlabs", "deepgram", "inworld", "edge-tts", "local-device"]);
 
 export async function OPTIONS() {
   return new Response(null, {
@@ -20,31 +15,54 @@ export async function OPTIONS() {
 // Returns OpenAI-style list with each voice's full model id ready for /v1/audio/speech
 export async function GET(request) {
   try {
-    const { searchParams, origin } = new URL(request.url);
+    const { searchParams } = new URL(request.url);
     const provider = searchParams.get("provider");
     const lang = searchParams.get("lang");
 
-    if (!provider || !PROVIDER_API[provider]) {
+    if (!provider || !VOICE_PROVIDERS.has(provider)) {
       return Response.json(
         { error: { message: `provider must be one of: ${Object.keys(PROVIDER_API).join(", ")}`, type: "invalid_request_error" } },
         { status: 400, headers: { "Access-Control-Allow-Origin": "*" } },
       );
     }
 
+    // Tanpa self-fetch origin: service/koneksi dibaca langsung,
+    // upstream voices guarded cap 2MiB deadline 30s.
     let data;
     if (provider === "edge-tts" || provider === "local-device") {
-      // The public route has API-key auth; a server self-fetch cannot use that
-      // key to enter the dashboard-protected API. Reuse its service directly.
       data = await listTtsVoices(provider, lang);
     } else {
-      const baseUrl = PROVIDER_API[provider](origin);
-      const url = lang ? `${baseUrl}${baseUrl.includes("?") ? "&" : "?"}lang=${encodeURIComponent(lang)}` : baseUrl;
-      const res = await fetch(url, { cache: "no-store" });
-      data = await res.json();
-      if (!res.ok || data.error) {
+      const connections = await getProviderConnections({ provider, isActive: true });
+      const conn = connections[0];
+      const apiKey = conn?.apiKey;
+      if (!apiKey) {
         return Response.json(
-          { error: { message: data.error || `Upstream ${res.status}`, type: "server_error" } },
-          { status: res.status, headers: { "Access-Control-Allow-Origin": "*" } },
+          { error: { message: `No ${provider} connection found`, type: "server_error" } },
+          { status: 400, headers: { "Access-Control-Allow-Origin": "*" } },
+        );
+      }
+      if (provider === "elevenlabs") {
+        data = await listTtsVoices(provider, lang, apiKey);
+      } else {
+        const upstream = provider === "deepgram"
+          ? { url: "https://api.deepgram.com/v1/models", headers: { Authorization: `Token ${apiKey}` } }
+          : { url: "https://api.inworld.ai/tts/v1/voices", headers: { Authorization: `Basic ${apiKey}` } };
+        const res = await fetchConfiguredGuarded(upstream.url, { headers: upstream.headers },
+          { proxyOptions: proxyOptionsFromCredentials(conn), maxBytes: 2 * 1024 * 1024, timeoutMs: 30000 });
+        if (!res.ok) {
+          const text = await res.text().catch(() => "");
+          return Response.json(
+            { error: { message: `${provider} API ${res.status}: ${text || "Failed"}`, type: "server_error" } },
+            { status: 502, headers: { "Access-Control-Allow-Origin": "*" } },
+          );
+        }
+        const payload = await res.json();
+        data = provider === "deepgram" ? groupDeepgramVoices(payload, lang) : groupInworldVoices(payload, lang);
+      }
+      if (data?.error) {
+        return Response.json(
+          { error: { message: data.error, type: "server_error" } },
+          { status: 502, headers: { "Access-Control-Allow-Origin": "*" } },
         );
       }
     }

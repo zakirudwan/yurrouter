@@ -19,7 +19,7 @@ import { resolveCommandCodeModels } from "open-sse/services/commandcodeModels.js
 import { getCapabilitiesForModel } from "open-sse/providers/capabilities.js";
 import { getThinkingLevels } from "open-sse/providers/thinkingLevels.js";
 import codexProvider from "open-sse/providers/registry/codex.js";
-import { fetchConfigured } from "@/shared/utils/ssrfGuard.js";
+import { fetchConfiguredGuarded, fetchPublic, CAP_JSON_BYTES } from "@/shared/utils/ssrfGuard.js";
 
 /**
  * Fill in what the provider omitted, in the field names the pickers already read.
@@ -245,7 +245,7 @@ const PROVIDER_MODELS_CONFIG = {
   codex: {
     customResolver: buildOAuthResolver({
       refreshFn: (conn) => refreshCodexToken(conn.refreshToken),
-      fetchFn: (token) => fetch(CODEX_MODELS_URL, {
+      fetchFn: (token) => fetchPublic(CODEX_MODELS_URL, {
         method: "GET",
         headers: {
           "Content-Type": "application/json",
@@ -253,7 +253,7 @@ const PROVIDER_MODELS_CONFIG = {
           "Authorization": `Bearer ${token}`,
           "originator": "codex_cli_rs"
         }
-      }),
+      }, { maxBytes: CAP_JSON_BYTES, timeoutMs: 15000 }),
       parseFn: parseCodexModels,
       errorLabel: "Failed to fetch Codex models"
     })
@@ -547,7 +547,7 @@ const PROVIDER_MODELS_CONFIG = {
       fetchFn: (token, conn) => {
         const projectId = conn.projectId || conn.providerSpecificData?.projectId;
         const body = projectId ? { project: projectId } : {};
-        return fetch(GEMINI_CLI_MODELS_URL, {
+        return fetchPublic(GEMINI_CLI_MODELS_URL, {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -556,7 +556,7 @@ const PROVIDER_MODELS_CONFIG = {
             "X-Goog-Api-Client": "google-cloud-sdk vscode_cloudshelleditor/0.1"
           },
           body: JSON.stringify(body)
-        });
+        }, { maxBytes: CAP_JSON_BYTES, timeoutMs: 15000 });
       },
       parseFn: parseGeminiCliModels,
       errorLabel: "Failed to fetch Gemini CLI models"
@@ -597,10 +597,10 @@ const PROVIDER_MODELS_CONFIG = {
   "ollama-local": {
     customResolver: async (connection) => {
       const url = `${resolveOllamaLocalHost(connection)}/api/tags`;
-      const response = await fetchConfigured(url, {
+      const response = await fetchConfiguredGuarded(url, {
         method: "GET",
         headers: { "Content-Type": "application/json" }
-      });
+      }, { maxBytes: CAP_JSON_BYTES, timeoutMs: 15000 });
       if (!response.ok) {
         const errorText = await response.text();
         console.log("Error fetching models from ollama-local:", errorText);
@@ -630,13 +630,13 @@ export async function GET(request, { params }) {
         return NextResponse.json({ error: "No base URL configured for OpenAI compatible provider" }, { status: 400 });
       }
       const url = `${baseUrl.replace(/\/$/, "")}/models`;
-      const response = await fetchConfigured(url, {
+      const response = await fetchConfiguredGuarded(url, {
         method: "GET",
         headers: {
           "Content-Type": "application/json",
           "Authorization": `Bearer ${connection.apiKey}`,
         },
-      });
+      }, { maxBytes: CAP_JSON_BYTES, timeoutMs: 15000 });
 
       if (!response.ok) {
         const errorText = await response.text();
@@ -669,7 +669,7 @@ export async function GET(request, { params }) {
       }
 
       const url = `${baseUrl}/models`;
-      const response = await fetchConfigured(url, {
+      const response = await fetchConfiguredGuarded(url, {
         method: "GET",
         headers: {
           "Content-Type": "application/json",
@@ -677,7 +677,7 @@ export async function GET(request, { params }) {
           "anthropic-version": "2023-06-01",
           "Authorization": `Bearer ${connection.apiKey}`
         },
-      });
+      }, { maxBytes: CAP_JSON_BYTES, timeoutMs: 15000 });
 
       if (!response.ok) {
         const errorText = await response.text();
@@ -743,13 +743,17 @@ export async function GET(request, { params }) {
 
     // Build request URL
     let url = config.url;
-    if (config.authQuery) {
-      url += `?${config.authQuery}=${token}`;
+    // Kunci Gemini lewat header, bukan query (redirect tidak
+    // membawa kredensial di URL); authQuery lain di-encode.
+    const useGoogleKeyHeader = config.authQuery === "key";
+    if (config.authQuery && !useGoogleKeyHeader) {
+      url += `?${config.authQuery}=${encodeURIComponent(token)}`;
     }
 
     // Build headers
     const headers = { ...config.headers };
-    if (config.authHeader && !config.authQuery) {
+    if (useGoogleKeyHeader) headers["x-goog-api-key"] = token;
+    else if (config.authHeader && !config.authQuery) {
       headers[config.authHeader] = (config.authPrefix || "") + token;
     }
 
@@ -763,7 +767,7 @@ export async function GET(request, { params }) {
       fetchOptions.body = JSON.stringify(config.body);
     }
 
-    const response = await fetchConfigured(url, fetchOptions);
+    const response = await fetchConfiguredGuarded(url, fetchOptions, { maxBytes: CAP_JSON_BYTES, timeoutMs: 15000 });
 
     if (!response.ok) {
       const errorText = await response.text();

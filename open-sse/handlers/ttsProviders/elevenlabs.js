@@ -1,3 +1,4 @@
+import { ttsFetch, voicesFetch } from "./_base.js";
 // ElevenLabs TTS — voice id with optional model_id prefix
 import { Buffer } from "node:buffer";
 
@@ -10,7 +11,7 @@ export async function fetchElevenLabsVoices(apiKey) {
   const cached = _voicesCache.get(apiKey);
   if (cached && now - cached.time < VOICES_TTL) return cached.voices;
 
-  const res = await fetch("https://api.elevenlabs.io/v1/voices", {
+  const res = await voicesFetch("https://api.elevenlabs.io/v1/voices", {
     headers: { "xi-api-key": apiKey, "Content-Type": "application/json" },
   });
   if (!res.ok) throw new Error(`ElevenLabs voices fetch failed: ${res.status}`);
@@ -32,7 +33,7 @@ export async function fetchElevenLabsModels(apiKey) {
   const cached = _modelsCache.get(apiKey);
   if (cached && now - cached.time < MODELS_TTL) return cached.models;
 
-  const res = await fetch("https://api.elevenlabs.io/v1/models", { headers: { "xi-api-key": apiKey } });
+  const res = await voicesFetch("https://api.elevenlabs.io/v1/models", { headers: { "xi-api-key": apiKey } });
   if (!res.ok) throw new Error(`ElevenLabs models fetch failed: ${res.status}`);
   const models = (await res.json())
     .filter((m) => m.can_do_text_to_speech && !m.requires_alpha_access)
@@ -84,11 +85,11 @@ export default {
     }
 
     const url = `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}?output_format=${out.param}`;
-    const res = await fetch(url, {
+    const res = await ttsFetch(url, {
       method: "POST",
       headers: { "xi-api-key": credentials.apiKey, "Content-Type": "application/json" },
       body: JSON.stringify(body),
-    });
+    }, credentials);
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
       // 400/404/422 name a bad voice, model or body: the request is at fault, not the key,

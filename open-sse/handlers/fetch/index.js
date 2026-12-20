@@ -1,6 +1,7 @@
 // Web Fetch handler — dispatches to firecrawl, jina-reader, tavily, exa, ollama, tinyfish
 // Returns normalized shape across all providers
 import { HTTP_STATUS } from "../../config/runtimeConfig.js";
+import { fetchConfiguredGuarded, assertPublicUrl, proxyOptionsFromCredentials, CAP_JSON_BYTES } from "../../../src/shared/utils/ssrfGuard.js";
 
 const DEFAULT_TIMEOUT_MS = 15000;
 const DEFAULT_FORMAT = "markdown";
@@ -29,17 +30,17 @@ function sanitizeHeaders(headers) {
   return out;
 }
 
-async function tryFetch(url, init, timeoutMs) {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+// Kelas B adapter (baseUrl registry/admin, Ollama LAN sah) +
+// cap 8MiB + deadline total termasuk body.
+async function tryFetch(url, init, timeoutMs, proxyOptions = null) {
   try {
-    const res = await fetch(url, { ...init, headers: sanitizeHeaders(init.headers), signal: ctrl.signal });
+    const res = await fetchConfiguredGuarded(url,
+      { ...init, headers: sanitizeHeaders(init.headers) },
+      { proxyOptions, maxBytes: CAP_JSON_BYTES, timeoutMs });
     return { ok: true, res };
   } catch (err) {
-    const isAbort = err?.name === "AbortError";
+    const isAbort = err?.name === "AbortError" || err?.name === "TimeoutError";
     return { ok: false, timeout: isAbort, error: err?.message || String(err) };
-  } finally {
-    clearTimeout(timer);
   }
 }
 
@@ -113,19 +114,24 @@ export async function handleFetchCore({ url, format, maxCharacters, provider, pr
   const apiKey = credentials?.apiKey || credentials?.key || credentials?.token || "";
   const costPerQuery = providerConfig?.costPerQuery ?? null;
   const startedAt = Date.now();
+  const proxyOptions = proxyOptionsFromCredentials(credentials);
+  // URL target dari klien: publik literal saja sebelum dikirim
+  // ke provider fetch mana pun (metadata/privat/userinfo tolak).
+  try { assertPublicUrl(url); }
+  catch { return { success: false, status: 400, error: "url must be a public http/https URL" }; }
 
   try {
     if (provider === "firecrawl") {
-      return await runFirecrawl({ url, fmt, timeoutMs, apiKey, maxCharacters, costPerQuery, startedAt });
+      return await runFirecrawl({ url, fmt, timeoutMs, apiKey, maxCharacters, costPerQuery, startedAt , proxyOptions });
     }
     if (provider === "jina-reader") {
-      return await runJina({ url, fmt, timeoutMs, apiKey, maxCharacters, costPerQuery, startedAt });
+      return await runJina({ url, fmt, timeoutMs, apiKey, maxCharacters, costPerQuery, startedAt , proxyOptions });
     }
     if (provider === "tavily") {
-      return await runTavily({ url, fmt, timeoutMs, apiKey, maxCharacters, costPerQuery, startedAt });
+      return await runTavily({ url, fmt, timeoutMs, apiKey, maxCharacters, costPerQuery, startedAt , proxyOptions });
     }
     if (provider === "exa") {
-      return await runExa({ url, fmt, timeoutMs, apiKey, maxCharacters, costPerQuery, startedAt });
+      return await runExa({ url, fmt, timeoutMs, apiKey, maxCharacters, costPerQuery, startedAt , proxyOptions });
     }
     if (provider === "ollama") {
       return await runOllama({
@@ -137,10 +143,11 @@ export async function handleFetchCore({ url, format, maxCharacters, provider, pr
         costPerQuery,
         startedAt,
         baseUrl: providerConfig?.baseUrl,
+        proxyOptions,
       });
     }
     if (provider === "tinyfish") {
-      return await runTinyfish({ url, fmt, timeoutMs, apiKey, maxCharacters, costPerQuery, startedAt, baseUrl: providerConfig?.baseUrl });
+      return await runTinyfish({ url, fmt, timeoutMs, apiKey, maxCharacters, costPerQuery, startedAt, baseUrl: providerConfig?.baseUrl , proxyOptions });
     }
     return { success: false, status: 400, error: `Unsupported provider: ${provider}` };
   } catch (err) {
@@ -149,14 +156,14 @@ export async function handleFetchCore({ url, format, maxCharacters, provider, pr
   }
 }
 
-async function runTinyfish({ url, fmt, timeoutMs, apiKey, maxCharacters, costPerQuery, startedAt, baseUrl }) {
+async function runTinyfish({ url, fmt, timeoutMs, apiKey, maxCharacters, costPerQuery, startedAt, baseUrl , proxyOptions }) {
   if (!["markdown", "html"].includes(fmt)) return { success: false, status: 400, error: `Unsupported TinyFish format: ${fmt}` };
   const upstreamStart = Date.now();
   const r = await tryFetch(baseUrl, {
     method: "POST",
     headers: { "content-type": "application/json", "X-API-Key": apiKey },
     body: JSON.stringify({ urls: [url], format: fmt }),
-  }, timeoutMs);
+  }, timeoutMs, proxyOptions);
   if (!r.ok) return { success: false, status: r.timeout ? 504 : 502, error: r.error };
   const upstreamMs = Date.now() - upstreamStart;
   const { json } = await readJsonOrText(r.res);
@@ -176,7 +183,7 @@ async function runTinyfish({ url, fmt, timeoutMs, apiKey, maxCharacters, costPer
   };
 }
 
-async function runFirecrawl({ url, fmt, timeoutMs, apiKey, maxCharacters, costPerQuery, startedAt }) {
+async function runFirecrawl({ url, fmt, timeoutMs, apiKey, maxCharacters, costPerQuery, startedAt , proxyOptions }) {
   const upstreamStart = Date.now();
   const r = await tryFetch("https://api.firecrawl.dev/v1/scrape", {
     method: "POST",
@@ -185,7 +192,7 @@ async function runFirecrawl({ url, fmt, timeoutMs, apiKey, maxCharacters, costPe
       ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {})
     },
     body: JSON.stringify({ url, formats: [fmt] })
-  }, timeoutMs);
+  }, timeoutMs, proxyOptions);
 
   if (!r.ok) {
     return { success: false, status: r.timeout ? 504 : 502, error: r.error };
@@ -207,7 +214,7 @@ async function runFirecrawl({ url, fmt, timeoutMs, apiKey, maxCharacters, costPe
   };
 }
 
-async function runJina({ url, fmt, timeoutMs, apiKey, maxCharacters, costPerQuery, startedAt }) {
+async function runJina({ url, fmt, timeoutMs, apiKey, maxCharacters, costPerQuery, startedAt , proxyOptions }) {
   const upstreamStart = Date.now();
   const r = await tryFetch("https://r.jina.ai/", {
     method: "POST",
@@ -217,7 +224,7 @@ async function runJina({ url, fmt, timeoutMs, apiKey, maxCharacters, costPerQuer
       ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {})
     },
     body: JSON.stringify({ url })
-  }, timeoutMs);
+  }, timeoutMs, proxyOptions);
 
   if (!r.ok) {
     return { success: false, status: r.timeout ? 504 : 502, error: r.error };
@@ -237,7 +244,7 @@ async function runJina({ url, fmt, timeoutMs, apiKey, maxCharacters, costPerQuer
   };
 }
 
-async function runTavily({ url, fmt, timeoutMs, apiKey, maxCharacters, costPerQuery, startedAt }) {
+async function runTavily({ url, fmt, timeoutMs, apiKey, maxCharacters, costPerQuery, startedAt , proxyOptions }) {
   const upstreamStart = Date.now();
   const r = await tryFetch("https://api.tavily.com/extract", {
     method: "POST",
@@ -246,7 +253,7 @@ async function runTavily({ url, fmt, timeoutMs, apiKey, maxCharacters, costPerQu
       ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {})
     },
     body: JSON.stringify({ urls: [url], extract_depth: "basic", format: fmt })
-  }, timeoutMs);
+  }, timeoutMs, proxyOptions);
 
   if (!r.ok) {
     return { success: false, status: r.timeout ? 504 : 502, error: r.error };
@@ -267,7 +274,7 @@ async function runTavily({ url, fmt, timeoutMs, apiKey, maxCharacters, costPerQu
   };
 }
 
-async function runExa({ url, fmt, timeoutMs, apiKey, maxCharacters, costPerQuery, startedAt }) {
+async function runExa({ url, fmt, timeoutMs, apiKey, maxCharacters, costPerQuery, startedAt , proxyOptions }) {
   const upstreamStart = Date.now();
   const r = await tryFetch("https://api.exa.ai/contents", {
     method: "POST",
@@ -276,7 +283,7 @@ async function runExa({ url, fmt, timeoutMs, apiKey, maxCharacters, costPerQuery
       ...(apiKey ? { "x-api-key": apiKey } : {})
     },
     body: JSON.stringify({ ids: [url], text: true })
-  }, timeoutMs);
+  }, timeoutMs, proxyOptions);
 
   if (!r.ok) {
     return { success: false, status: r.timeout ? 504 : 502, error: r.error };
@@ -306,6 +313,7 @@ async function runOllama({
   costPerQuery,
   startedAt,
   baseUrl,
+  proxyOptions,
 }) {
   const upstreamStart = Date.now();
   const r = await tryFetch(baseUrl, {
@@ -315,7 +323,7 @@ async function runOllama({
       ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {})
     },
     body: JSON.stringify({ url })
-  }, timeoutMs);
+  }, timeoutMs, proxyOptions);
 
   if (!r.ok) {
     return { success: false, status: r.timeout ? 504 : 502, error: r.error };

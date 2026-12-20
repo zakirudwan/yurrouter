@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
-import { createRemoteJWKSet, jwtVerify } from "jose";
+import { createRemoteJWKSet, jwtVerify, customFetch } from "jose";
+import { fetchOAuth } from "@/shared/utils/ssrfGuard.js";
 import { getSettings } from "@/lib/localDb";
 
 export const OIDC_COOKIE_NAMES = {
@@ -76,7 +77,7 @@ export async function fetchOidcDiscovery(issuerUrl) {
   const discoveryUrl = `${trimTrailingSlashes(issuerUrl)}/.well-known/openid-configuration`;
   let res;
   try {
-    res = await fetch(discoveryUrl, { cache: "no-store", signal: AbortSignal.timeout(OIDC_FETCH_TIMEOUT_MS) });
+    res = await fetchOAuth(discoveryUrl, { cache: "no-store", signal: AbortSignal.timeout(OIDC_FETCH_TIMEOUT_MS) }, { mode: "configured", timeoutMs: OIDC_FETCH_TIMEOUT_MS });
   } catch (error) {
     // Jaringan/DNS/timeout — bungkus dengan konteks supaya pesan error di
     // route test/callback jelas tanpa membocorkan stack trace.
@@ -241,12 +242,12 @@ export async function exchangeOidcCode({
     body.set("client_secret", clientSecret);
   }
 
-  const res = await fetch(tokenEndpoint, {
+  const res = await fetchOAuth(tokenEndpoint, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body,
     signal: AbortSignal.timeout(OIDC_FETCH_TIMEOUT_MS),
-  });
+  }, { mode: "configured", timeoutMs: OIDC_FETCH_TIMEOUT_MS });
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -280,12 +281,12 @@ export async function probeOidcClientSecret({
     code_verifier: "__oidc_test_invalid_verifier__",
   });
 
-  const res = await fetch(tokenEndpoint, {
+  const res = await fetchOAuth(tokenEndpoint, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body,
     signal: AbortSignal.timeout(OIDC_FETCH_TIMEOUT_MS),
-  });
+  }, { mode: "configured", timeoutMs: OIDC_FETCH_TIMEOUT_MS });
 
   const data = await res.json().catch(() => ({}));
   const error = (data?.error || "").toLowerCase();
@@ -335,7 +336,14 @@ export async function verifyOidcIdToken({
 }) {
   // JWKS diambil jose lewat fetch internal — batasi juga (±10 dtk) supaya
   // IdP lambat tidak menggantung verifikasi token.
-  const jwks = createRemoteJWKSet(new URL(jwksUri), { timeoutDuration: OIDC_FETCH_TIMEOUT_MS });
+  const jwks = createRemoteJWKSet(new URL(jwksUri), {
+    timeoutDuration: OIDC_FETCH_TIMEOUT_MS,
+    // SSRF3c: JWKS lewat fetchOAuth configured (IdP LAN sah, hop
+    // keluar publik), cap 512KiB, deadline 10s.
+    [customFetch]: (url, options) => fetchOAuth(url, options, {
+      mode: "configured", timeoutMs: OIDC_FETCH_TIMEOUT_MS, maxBytes: 512 * 1024,
+    }),
+  });
   const { payload } = await jwtVerify(idToken, jwks, {
     issuer,
     audience,

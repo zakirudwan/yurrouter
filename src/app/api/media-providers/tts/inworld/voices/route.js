@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getProviderConnections } from "@/lib/localDb";
+import { fetchConfiguredGuarded, proxyOptionsFromCredentials } from "@/shared/utils/ssrfGuard.js";
 
 const langNames = new Intl.DisplayNames(["en"], { type: "language" });
 
@@ -16,9 +17,9 @@ export async function GET(request) {
     const apiKey = connections[0]?.apiKey;
     if (!apiKey) return NextResponse.json({ error: "No Inworld connection found" }, { status: 400 });
 
-    const res = await fetch("https://api.inworld.ai/tts/v1/voices", {
+    const res = await fetchConfiguredGuarded("https://api.inworld.ai/tts/v1/voices", {
       headers: { "Authorization": `Basic ${apiKey}` },
-    });
+    }, { proxyOptions: proxyOptionsFromCredentials(connections[0]), maxBytes: 2 * 1024 * 1024, timeoutMs: 30000 });
     if (!res.ok) {
       const text = await res.text().catch(() => "");
       return NextResponse.json({ error: `Inworld API ${res.status}: ${text || "Failed"}` }, { status: 502 });

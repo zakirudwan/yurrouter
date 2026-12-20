@@ -1,6 +1,9 @@
 import crypto from "crypto";
 import { XAI_CONFIG, XAI_PKCE_VERIFIER_BYTES } from "../constants/xai.js";
 import { validateXaiOAuthEndpoint, decodeXaiIdTokenEmail } from "../providerHelpers.js";
+import { fetchOAuth } from "../../../shared/utils/ssrfGuard.js";
+// SSRF3c xAI: discovery/token hanya https *.x.ai, publik terpin.
+const fetchXaiOAuth = (url, init) => fetchOAuth(url, init, { allowHosts: [".x.ai"], httpsOnly: true });
 
 // Inlined from services/xai.js to keep web route bundle free of `open` (CLI-only) package
 let cachedXaiDiscovery = null;
@@ -8,7 +11,7 @@ let cachedXaiDiscovery = null;
 async function discoverXaiEndpoints() {
   if (cachedXaiDiscovery) return cachedXaiDiscovery;
   try {
-    const res = await fetch(XAI_CONFIG.discoveryUrl, { headers: { Accept: "application/json" } });
+    const res = await fetchXaiOAuth(XAI_CONFIG.discoveryUrl, { headers: { Accept: "application/json" } });
     if (res.ok) {
       const data = await res.json();
       cachedXaiDiscovery = {
@@ -57,7 +60,7 @@ const xai = {
     return `${config.authorizeUrl}?${qs}`;
   },
   exchangeToken: async (config, code, redirectUri, codeVerifier) => {
-    const response = await fetch(config.tokenUrl, {
+    const response = await fetchXaiOAuth(config.tokenUrl, {
       method: "POST",
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",

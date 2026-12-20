@@ -1,4 +1,5 @@
 import { IFLOW_CONFIG } from "../constants/oauth.js";
+import { fetchOAuth } from "../../../shared/utils/ssrfGuard.js";
 
 const iflow = {
   config: IFLOW_CONFIG,
@@ -19,7 +20,7 @@ const iflow = {
       `${config.clientId}:${config.clientSecret}`
     ).toString("base64");
 
-    const response = await fetch(config.tokenUrl, {
+    const response = await fetchOAuth(config.tokenUrl, {
       method: "POST",
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",
@@ -44,7 +45,7 @@ const iflow = {
   },
   postExchange: async (tokens) => {
     // Fetch user info (MUST succeed to get API key)
-    const userInfoRes = await fetch(
+    const userInfoRes = await fetchOAuth(
       `${IFLOW_CONFIG.userInfoUrl}?accessToken=${encodeURIComponent(tokens.access_token)}`,
       {
         headers: {

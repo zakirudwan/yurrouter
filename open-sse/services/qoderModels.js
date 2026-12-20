@@ -24,7 +24,7 @@
 
 import { createHash } from "crypto";
 
-import { proxyAwareFetch } from "../utils/proxyFetch.js";
+import { fetchOAuth, CAP_JSON_BYTES } from "../../src/shared/utils/ssrfGuard.js";
 import { buildCosyHeaders } from "../shared/qoder/cosy.js";
 import {
   QODER_IDE_VERSION,
@@ -69,7 +69,7 @@ const inflight = new Map();
  * This endpoint is plain JSON POST — NOT COSY-signed.
  */
 async function exchangeJobToken(pat, proxyOptions = null, signal = null, region = "intl") {
-  const res = await proxyAwareFetch(
+  const res = await fetchOAuth(
     qoderJobTokenExchangeUrl(region),
     {
       method: "POST",
@@ -83,7 +83,7 @@ async function exchangeJobToken(pat, proxyOptions = null, signal = null, region 
       body: JSON.stringify({ personal_token: pat }),
       signal,
     },
-    proxyOptions,
+    { proxyOptions },
   );
   if (!res.ok) {
     const text = await res.text().catch(() => "");
@@ -108,7 +108,7 @@ async function exchangeJobToken(pat, proxyOptions = null, signal = null, region 
  */
 async function fetchUserIdForJobToken(jobToken, proxyOptions = null, signal = null, region = "intl") {
   try {
-    const res = await proxyAwareFetch(
+    const res = await fetchOAuth(
       qoderUserInfoUrl(region),
       {
         method: "GET",
@@ -119,7 +119,7 @@ async function fetchUserIdForJobToken(jobToken, proxyOptions = null, signal = nu
         },
         signal,
       },
-      proxyOptions,
+      { proxyOptions },
     );
     if (!res.ok) return "";
     const data = await res.json().catch(() => ({}));
@@ -233,14 +233,14 @@ async function fetchQoderCatalogRaw(credentials, signal, proxyOptions = null, re
         signal.addEventListener("abort", abortListener);
       }
     }
-    response = await proxyAwareFetch(
+    response = await fetchOAuth(
       modelListUrl,
       {
         method: "GET",
         headers,
         signal: controller.signal,
       },
-      proxyOptions,
+      { proxyOptions, maxBytes: CAP_JSON_BYTES, timeoutMs: FETCH_TIMEOUT_MS },
     );
   } finally {
     if (timer) clearTimeout(timer);

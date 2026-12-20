@@ -4,6 +4,7 @@ import { refreshTokenByProvider } from "../services/tokenRefresh.js";
 import { refreshConnectionCredentials as coreRefreshConnectionCredentials } from "../services/refreshConnectionCredentials.js";
 import { PROVIDER_MEDIA } from "../providers/index.js";
 import { getVideoAdapter } from "./videoProviders/index.js";
+import { fetchConfiguredGuarded, proxyOptionsFromCredentials, CAP_JSON_BYTES } from "../../src/shared/utils/ssrfGuard.js";
 
 // Upstream fetch deadline for video job submission/polling (the job itself is
 // async upstream — this only bounds the HTTP round-trip, not video rendering).
@@ -119,14 +120,6 @@ function buildHeaders({ token, contentType, idempotencyKey }) {
   return headers;
 }
 
-function combineSignals(signal, timeoutMs) {
-  const timeoutSignal = typeof AbortSignal?.timeout === "function" ? AbortSignal.timeout(timeoutMs) : null;
-  if (signal && timeoutSignal && typeof AbortSignal.any === "function") {
-    return AbortSignal.any([signal, timeoutSignal]);
-  }
-  return signal || timeoutSignal || undefined;
-}
-
 /**
  * Transparent proxy for async video jobs (xAI Grok Imagine shape).
  *
@@ -185,7 +178,6 @@ export async function handleVideoProxyCore({
   }
 
   const adapter = getVideoAdapter(provider);
-  const fetchSignal = combineSignals(signal, timeoutMs);
 
   // Default (xAI shape) request plan; adapters override URL/method/headers/body.
   const defaultPlan = () => {
@@ -212,12 +204,12 @@ export async function handleVideoProxyCore({
       : defaultPlan();
     if (plan.error) return { planError: plan.error };
     return {
-      response: await fetch(plan.url, {
+      response: await fetchConfiguredGuarded(plan.url, {
         method: plan.method,
         headers: plan.headers,
         body: plan.body,
-        signal: fetchSignal,
-      }),
+        signal,
+      }, { proxyOptions: proxyOptionsFromCredentials(credentials), maxBytes: CAP_JSON_BYTES, timeoutMs }),
     };
   };
 

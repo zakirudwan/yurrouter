@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import { KIMI_CONFIG } from "../constants/oauth.js";
+import { fetchOAuth } from "../../../shared/utils/ssrfGuard.js";
 
 // Kimi Code device flow (CLIProxyAPI internal/auth/kimi). Id is `kimi`;
 // `kimi-coding` remains an alias key so old UI/API routes still resolve.
@@ -14,7 +15,7 @@ const kimi = {
       Accept: "application/json",
       ...buildKimiHeaders(deviceId),
     };
-    const response = await fetch(config.deviceCodeUrl, {
+    const response = await fetchOAuth(config.deviceCodeUrl, {
       method: "POST",
       headers,
       body: new URLSearchParams({ client_id: config.clientId }),
@@ -45,7 +46,7 @@ const kimi = {
       Accept: "application/json",
       ...buildKimiHeaders(deviceId),
     };
-    const response = await fetch(config.tokenUrl, {
+    const response = await fetchOAuth(config.tokenUrl, {
       method: "POST",
       headers,
       body: new URLSearchParams({

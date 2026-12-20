@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { createProviderConnection } from "@/models";
 import { isLocalRequest } from "@/dashboardGuard";
-import { assertHttpUrl, assertPublicUrlResolved, fetchPublic } from "@/shared/utils/ssrfGuard.js";
+import { assertHttpUrl, assertPublicUrlResolved, fetchOAuth, CAP_JSON_BYTES } from "@/shared/utils/ssrfGuard.js";
 
 /**
  * POST /api/oauth/xiaomi-mimo/api-key
@@ -47,14 +47,14 @@ export async function POST(request) {
     let modelCount = 0;
     if (key) {
       try {
-        const resp = await (guarded ? fetchPublic : fetch)(`${effectiveBaseUrl}/models`, {
+        const resp = await fetchOAuth(`${effectiveBaseUrl}/models`, {
           method: "GET",
           headers: {
             Authorization: `Bearer ${key}`,
             "X-Mimo-Source": "mimocode-cli",
           },
           signal: AbortSignal.timeout(10000),
-        });
+        }, { mode: guarded ? "public" : "configured", maxBytes: CAP_JSON_BYTES, timeoutMs: 10000 });
         if (resp.ok) {
           const data = await resp.json();
           modelCount = Array.isArray(data?.data) ? data.data.length : 0;

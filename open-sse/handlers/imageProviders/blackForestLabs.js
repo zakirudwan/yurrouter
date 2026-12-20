@@ -1,7 +1,7 @@
 // Black Forest Labs (FLUX) — async submit + polling_url
 import { sleep, nowSec, POLL_INTERVAL_MS, POLL_TIMEOUT_MS } from "./_base.js";
 import { PROVIDER_MEDIA } from "../../providers/index.js";
-import { fetchPublic, assertPublicUrl } from "../../../src/shared/utils/ssrfGuard.js";
+import { fetchPublic, assertPublicUrl, CAP_JSON_BYTES } from "../../../src/shared/utils/ssrfGuard.js";
 import { readBodyTextCapped } from "../../utils/proxyShared.js";
 
 const BASE_URL = PROVIDER_MEDIA["black-forest-labs"]?.imageConfig?.baseUrl;
@@ -23,7 +23,7 @@ export default {
     if (body.image) req.image_prompt = body.image;
     return req;
   },
-  async parseResponse(response, { headers }) {
+  async parseResponse(response, { headers, proxyOptions }) {
     const data = JSON.parse(await readBodyTextCapped(response, 2 * 1024 * 1024, "BFL submit body"));
     const pollingUrl = data.polling_url;
     if (!pollingUrl) throw new Error("BFL: no polling_url returned");
@@ -45,8 +45,7 @@ export default {
       await sleep(POLL_INTERVAL_MS);
       const r = await fetchPublic(pollingUrl, {
         headers: { ...(sameHost ? { "x-key": headers["x-key"] } : {}), "Accept": "application/json" },
-        signal: AbortSignal.timeout(30000),
-      });
+      }, { proxyOptions, maxBytes: CAP_JSON_BYTES, timeoutMs: Math.max(1000, Math.min(30000, deadline - Date.now())) });
       if (!r.ok) { await r.body?.cancel?.().catch(() => {}); throw new Error(`BFL status ${r.status}`); }
       const s = JSON.parse(await readBodyTextCapped(r, 2 * 1024 * 1024, "BFL poll body"));
       if (s.status === "Ready") return s;

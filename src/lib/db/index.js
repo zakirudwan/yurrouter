@@ -5,6 +5,7 @@ import { encryptConnectionData } from "@/lib/yur/connCrypto.js";
 import { getProviderConnections } from "./repos/connectionsRepo.js";
 import { keyAccessFromColumns, keyAccessToColumns, validateKeyAccessInput } from "@/shared/utils/keyAccess.js";
 import { KEY_ACCESS_UNRESTRICTED } from "@/shared/constants/keyAccess.js";
+import { stripForeignSettingsSecrets } from "@/lib/settingsSecrets.js";
 
 // Settings
 export {
@@ -141,7 +142,10 @@ export async function exportDb() {
   });
 
   const out = {
-    settings: await exportSettings(),
+    // 4 kunci secret asing (jwtSecret/apiKeySecret/initialPassword/
+    // masterKey) tidak ikut export; password/oidc/webhook/mitm
+    // tetap supaya restore utuh (backup terenkripsi/password-gated).
+    settings: stripForeignSettingsSecrets(await exportSettings()),
     providerConnections,
     providerNodes: db.all(`SELECT * FROM providerNodes`).map((r) => ({ ...parseJson(r.data, {}), id: r.id, type: r.type, name: r.name, createdAt: r.createdAt, updatedAt: r.updatedAt })),
     proxyPools: db.all(`SELECT * FROM proxyPools`).map((r) => ({ ...parseJson(r.data, {}), id: r.id, isActive: r.isActive === 1, testStatus: r.testStatus, createdAt: r.createdAt, updatedAt: r.updatedAt })),
@@ -200,7 +204,7 @@ export async function importDb(payload) {
 
     // Settings
     if (payload.settings) {
-      db.run(`INSERT INTO settings(id, data) VALUES(1, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data`, [stringifyJson(payload.settings)]);
+      db.run(`INSERT INTO settings(id, data) VALUES(1, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data`, [stringifyJson(stripForeignSettingsSecrets(payload.settings))]);
     }
 
     upsertProviderConnections(db, payload.providerConnections);

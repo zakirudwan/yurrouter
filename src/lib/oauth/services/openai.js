@@ -2,6 +2,7 @@ import { OAuthService } from "./oauth.js";
 import { OPENAI_CONFIG } from "../constants/oauth.js";
 import { getServerCredentials } from "../config/index.js";
 import { spinner as createSpinner } from "../utils/ui.js";
+import { fetchOAuth } from "../../../shared/utils/ssrfGuard.js";
 
 /**
  * OpenAI OAuth Service (Native)
@@ -34,7 +35,7 @@ export class OpenAIService extends OAuthService {
    * Exchange OpenAI authorization code for tokens
    */
   async exchangeOpenAICode(code, redirectUri, codeVerifier) {
-    const response = await fetch(OPENAI_CONFIG.tokenUrl, {
+    const response = await fetchOAuth(OPENAI_CONFIG.tokenUrl, {
       method: "POST",
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",

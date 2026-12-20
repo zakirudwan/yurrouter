@@ -1,5 +1,22 @@
 // Shared TTS helpers
 import { Buffer } from "node:buffer";
+import { fetchConfiguredGuarded, proxyOptionsFromCredentials, CAP_MEDIA_BYTES } from "../../../src/shared/utils/ssrfGuard.js";
+
+// SSRF3c kelas B TTS: baseUrl registry/admin (termasuk coqui/
+// selfhosted/Ollama LAN) guarded, cap audio 32MiB, deadline 120s.
+export function ttsFetch(url, init = {}, credentials = null) {
+  return fetchConfiguredGuarded(url, init, {
+    proxyOptions: credentials?.providerSpecificData ? proxyOptionsFromCredentials(credentials) : (credentials || null),
+    maxBytes: CAP_MEDIA_BYTES, timeoutMs: 120000,
+  });
+}
+// Voices: cap 2MiB, deadline 30s.
+export function voicesFetch(url, init = {}, credentials = null) {
+  return fetchConfiguredGuarded(url, init, {
+    proxyOptions: credentials?.providerSpecificData ? proxyOptionsFromCredentials(credentials) : (credentials || null),
+    maxBytes: 2 * 1024 * 1024, timeoutMs: 30000,
+  });
+}
 
 export const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36";
 

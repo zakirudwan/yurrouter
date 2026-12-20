@@ -598,7 +598,9 @@ function refSettings(raw) {
       }
     }
   }
-  const { password, oidcClientSecret, webhookSecret, alertTargets, ...safe } = merged;
+  const { password, oidcClientSecret, webhookSecret, mitmSudoEncrypted,
+    jwtSecret, apiKeySecret, initialPassword, masterKey,
+    alertTargets, ...safe } = merged;
   safe.alertTargets = Array.isArray(alertTargets)
     ? alertTargets.map((t) => { const { botToken, secret, ...rest } = t || {};
         return { ...rest, botTokenConfigured: !!botToken, secretConfigured: !!secret }; })
@@ -677,6 +679,8 @@ try {
     password: "$2a$hash", oidcIssuerUrl: "https://idp.example",
     oidcClientId: "cid", oidcClientSecret: "rahasia-oidc",
     webhookSecret: "rahasia-webhook", customKey: 42,
+    mitmSudoEncrypted: "rahasia-mitm", jwtSecret: "rahasia-jwt",
+    masterKey: "rahasia-master",
     alertTargets: [
       { type: "telegram", chatId: "9", botToken: "tok-bot" },
       { type: "generic", url: "https://hook.example" }, null],
@@ -1363,6 +1367,8 @@ const setMut = await startSidecar({
 try {
   const RICH_RAW = {
     password: "$2a$hash", oidcClientSecret: "oidc-sec", webhookSecret: "wh-sec",
+    mitmSudoEncrypted: "mitm-sec", jwtSecret: "jwt-sec",
+    masterKey: "master-sec",
     alertTargets: [{ id: "t1", botToken: "bot-sec", secret: "al-sec" }],
     featureFlags: { securityLog: true, bogus: true },
     kunciAsing: { tetap: [1, 2] }, rtkEnabled: true, "2": "kunci-integer",
@@ -1380,9 +1386,12 @@ try {
     patched.json, refPatchSettings({ ...structuredClone(RICH_RAW), ...patch }));
   check("settings PATCH secret tidak keluar",
     [patched.json.password, patched.json.oidcClientSecret,
-     patched.json.webhookSecret, patched.json.alertTargets[0].botToken,
+     patched.json.webhookSecret, patched.json.mitmSudoEncrypted,
+     patched.json.jwtSecret, patched.json.masterKey,
+     patched.json.alertTargets[0].botToken,
      patched.json.hasPassword, patched.json.enableTranslator],
-    [undefined, undefined, undefined, undefined, undefined, undefined]);
+    [undefined, undefined, undefined, undefined, undefined,
+     undefined, undefined, undefined, undefined]);
   check("settings PATCH DB raw mempertahankan asing+secret",
     [settingsRaw().kunciAsing, settingsRaw().password, settingsRaw().rtkEnabled,
      settingsRaw().cavemanLevel],

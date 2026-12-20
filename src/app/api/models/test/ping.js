@@ -4,6 +4,13 @@ import { getModelMeta } from "open-sse/config/providerModels.js";
 import { unwrapClineEnvelope } from "open-sse/shared/clineEnvelope.js";
 import { UPDATER_CONFIG } from "@/shared/constants/config";
 import { getConsistentMachineId } from "@/shared/utils/machineId";
+import { fetchConfiguredGuarded, CAP_JSON_BYTES, CAP_MEDIA_BYTES } from "@/shared/utils/ssrfGuard.js";
+
+// SSRF3c ping: cap streaming saja ditambah (deadline signal lama
+// 15/30s utuh); target self/internal kelas B, metadata diblokir.
+const pingFetch = (url, init) => fetchConfiguredGuarded(url, init, {
+  maxBytes: String(url).includes("/audio/speech") ? CAP_MEDIA_BYTES : CAP_JSON_BYTES,
+});
 
 const CLI_TOKEN_SALT = "9r-cli-auth";
 
@@ -109,7 +116,7 @@ async function pingModelByKindInner(model, kind, baseUrl = `http://127.0.0.1:${p
   const start = Date.now();
 
   if (kind === "embedding") {
-    const res = await fetch(`${baseUrl}/api/v1/embeddings`, {
+    const res = await pingFetch(`${baseUrl}/api/v1/embeddings`, {
       method: "POST",
       headers,
       body: JSON.stringify({ model, input: "test" }),
@@ -132,7 +139,7 @@ async function pingModelByKindInner(model, kind, baseUrl = `http://127.0.0.1:${p
   }
 
   if (kind === "image") {
-    const res = await fetch(`${baseUrl}/api/v1/images/generations`, {
+    const res = await pingFetch(`${baseUrl}/api/v1/images/generations`, {
       method: "POST",
       headers,
       body: JSON.stringify({ model, prompt: "test" }),
@@ -161,7 +168,7 @@ async function pingModelByKindInner(model, kind, baseUrl = `http://127.0.0.1:${p
     form.append("file", sampleAudio, "test.wav");
     form.append("model", model);
 
-    const res = await fetch(`${baseUrl}/api/v1/audio/transcriptions`, {
+    const res = await pingFetch(`${baseUrl}/api/v1/audio/transcriptions`, {
       method: "POST",
       headers: Object.fromEntries(Object.entries(headers).filter(([key]) => key.toLowerCase() !== "content-type")),
       body: form,
@@ -188,7 +195,7 @@ async function pingModelByKindInner(model, kind, baseUrl = `http://127.0.0.1:${p
     // TTS models cannot answer chat completions — probing them there always
     // 400s (Gemini test-all read 0 working while speech worked). Probe the
     // speech endpoint with a one-word input and require actual audio bytes.
-    const res = await fetch(`${baseUrl}/api/v1/audio/speech`, {
+    const res = await pingFetch(`${baseUrl}/api/v1/audio/speech`, {
       method: "POST",
       headers,
       body: JSON.stringify({ model, input: "hi", response_format: "mp3" }),
@@ -219,7 +226,7 @@ async function pingModelByKindInner(model, kind, baseUrl = `http://127.0.0.1:${p
     const meta = resolvedProvider ? (getModelMeta(resolvedProvider, rawModelId) || getModelMeta(rawProvider, rawModelId)) : null;
     const isFieldsShape = meta?.payloadShape === "fields";
 
-    const res = await fetch(`${baseUrl}/api/v1/systemone`, {
+    const res = await pingFetch(`${baseUrl}/api/v1/systemone`, {
       method: "POST",
       headers,
       body: JSON.stringify({
@@ -266,7 +273,7 @@ async function pingModelByKindInner(model, kind, baseUrl = `http://127.0.0.1:${p
     return { ok: true, latencyMs, error: null, status: res.status };
   }
 
-  const res = await fetch(`${baseUrl}/api/v1/chat/completions`, {
+  const res = await pingFetch(`${baseUrl}/api/v1/chat/completions`, {
     method: "POST",
     headers,
     body: JSON.stringify({

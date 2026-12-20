@@ -3,7 +3,7 @@
 // Message contract: target text in `role: assistant` content, style/voice
 // instructions in `role: user` content. Voice is selected via the top-level
 // `audio.voice` field (NOT embedded in the model name).
-import { parseModelVoice } from "./_base.js";
+import { parseModelVoice, ttsFetch } from "./_base.js";
 
 const DEFAULT_MODEL = "mimo-v2.5-tts";
 const DEFAULT_VOICE = "mimo_default";
@@ -11,11 +11,11 @@ const DEFAULT_VOICE = "mimo_default";
 export default {
   synthesize(text, model, credentials, responseFormat, { style, language } = {}) {
     if (!credentials?.apiKey) throw new Error("xiaomi-mimo API key required");
-    return synthesizeMiMo(text, model, credentials.apiKey, style, language);
+    return synthesizeMiMo(text, model, credentials.apiKey, style, language, credentials);
   },
 };
 
-export async function synthesizeMiMo(text, model, apiKey, style, language) {
+export async function synthesizeMiMo(text, model, apiKey, style, language, credentials = null) {
   const { modelId, voiceId } = parseModelVoice(model, DEFAULT_MODEL, DEFAULT_VOICE, [DEFAULT_MODEL]);
 
   // Language and style are soft instructions → prepend as a role:user message.
@@ -28,7 +28,7 @@ export async function synthesizeMiMo(text, model, apiKey, style, language) {
   const messages = [{ role: "assistant", content: text }];
   if (instructions.length) messages.unshift({ role: "user", content: instructions.join(" ") });
 
-  const res = await fetch("https://api.xiaomimimo.com/v1/chat/completions", {
+  const res = await ttsFetch("https://api.xiaomimimo.com/v1/chat/completions", {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -43,7 +43,7 @@ export async function synthesizeMiMo(text, model, apiKey, style, language) {
         voice: voiceId || DEFAULT_VOICE,
       },
     }),
-  });
+  }, credentials);
 
   const rawText = await res.text();
   let data = {};

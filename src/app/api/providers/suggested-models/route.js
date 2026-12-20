@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { FILTERS } from "./filters.js";
-import { fetchPublic } from "@/shared/utils/ssrfGuard.js";
+import { fetchPublic, CAP_JSON_BYTES } from "@/shared/utils/ssrfGuard.js";
 
 export const dynamic = "force-dynamic";
 
@@ -19,7 +19,7 @@ export async function GET(request) {
   }
 
   try {
-    const res = await fetchPublic(url, { signal: AbortSignal.timeout(10000) });
+    const res = await fetchPublic(url, {}, { maxBytes: CAP_JSON_BYTES, timeoutMs: 10000 });
     if (!res.ok) {
       return NextResponse.json({ data: [] });
     }

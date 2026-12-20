@@ -1,4 +1,5 @@
 import { ANTIGRAVITY_CONFIG, getOAuthClientMetadata } from "../constants/oauth.js";
+import { fetchOAuth } from "../../../shared/utils/ssrfGuard.js";
 
 const antigravity = {
   config: ANTIGRAVITY_CONFIG,
@@ -16,7 +17,7 @@ const antigravity = {
     return `${config.authorizeUrl}?${params.toString()}`;
   },
   exchangeToken: async (config, code, redirectUri) => {
-    const response = await fetch(config.tokenUrl, {
+    const response = await fetchOAuth(config.tokenUrl, {
       method: "POST",
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",
@@ -48,7 +49,7 @@ const antigravity = {
     const metadata = getOAuthClientMetadata();
 
     // Fetch user info
-    const userInfoRes = await fetch(`${ANTIGRAVITY_CONFIG.userInfoUrl}?alt=json`, {
+    const userInfoRes = await fetchOAuth(`${ANTIGRAVITY_CONFIG.userInfoUrl}?alt=json`, {
       headers: {
         Authorization: `Bearer ${tokens.access_token}`,
         "x-request-source": "local",
@@ -60,7 +61,7 @@ const antigravity = {
     let projectId = "";
     let tierId = "legacy-tier";
     try {
-      const loadRes = await fetch(ANTIGRAVITY_CONFIG.loadCodeAssistEndpoint, {
+      const loadRes = await fetchOAuth(ANTIGRAVITY_CONFIG.loadCodeAssistEndpoint, {
         method: "POST",
         headers: loadHeaders,
         body: JSON.stringify({ metadata }),
@@ -86,7 +87,7 @@ const antigravity = {
     // Await bounded onboarding, then reload to capture the created project.
     try {
       for (let i = 0; i < (projectId ? 1 : 10); i++) {
-        const onboardRes = await fetch(ANTIGRAVITY_CONFIG.onboardUserEndpoint, {
+        const onboardRes = await fetchOAuth(ANTIGRAVITY_CONFIG.onboardUserEndpoint, {
           method: "POST",
           headers: loadHeaders,
           body: JSON.stringify({ tierId, metadata }),
@@ -101,7 +102,7 @@ const antigravity = {
         if (i < 9) await new Promise(resolve => setTimeout(resolve, 5000));
       }
       if (!projectId) {
-        const reloadRes = await fetch(ANTIGRAVITY_CONFIG.loadCodeAssistEndpoint, {
+        const reloadRes = await fetchOAuth(ANTIGRAVITY_CONFIG.loadCodeAssistEndpoint, {
           method: "POST",
           headers: loadHeaders,
           body: JSON.stringify({ metadata }),

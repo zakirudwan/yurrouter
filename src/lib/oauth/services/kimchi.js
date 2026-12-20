@@ -12,6 +12,7 @@
 import { randomBytes } from "node:crypto";
 import { startLocalServer } from "../utils/server.js";
 import { KIMCHI_CONFIG } from "../constants/oauth.js";
+import { fetchOAuth } from "../../../shared/utils/ssrfGuard.js";
 
 const sessions = new Map(); // state -> { result, close, timeout, done, resolved }
 const SESSION_TTL_MS = 5 * 60 * 1000;
@@ -91,7 +92,7 @@ export class KimchiService {
 
   async fetchProfile(token) {
     try {
-      const res = await fetch(KIMCHI_CONFIG.meUrl, {
+      const res = await fetchOAuth(KIMCHI_CONFIG.meUrl, {
         headers: { Authorization: `Bearer ${token}` },
       });
       if (!res.ok) return {};
@@ -110,7 +111,7 @@ export class KimchiService {
     const timer = setTimeout(() => controller.abort(), 10_000);
     let status = 0;
     try {
-      const res = await fetch(KIMCHI_CONFIG.validationUrl, {
+      const res = await fetchOAuth(KIMCHI_CONFIG.validationUrl, {
         method: "GET",
         headers: {
           Authorization: `Bearer ${token}`,

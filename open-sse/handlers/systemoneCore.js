@@ -1,8 +1,9 @@
 import { createErrorResult, parseUpstreamError, formatProviderError } from "../utils/error.js";
-import { HTTP_STATUS, FETCH_CONNECT_TIMEOUT_MS } from "../config/runtimeConfig.js";
+import { HTTP_STATUS } from "../config/runtimeConfig.js";
 import { PROVIDER_MEDIA } from "../providers/index.js";
 import { getModelMeta, getModelUpstreamId } from "../config/providerModels.js";
 import { generateSessionId } from "../executors/opencode-zen.js";
+import { fetchConfiguredGuarded, proxyOptionsFromCredentials, CAP_JSON_BYTES } from "../../src/shared/utils/ssrfGuard.js";
 
 const OPENCODE_PROVIDERS = new Set(["opencode", "opencode-zen"]);
 
@@ -90,10 +91,10 @@ export async function handleSystemoneCore({
         `Provider '${provider}' requires accountId in providerSpecificData.`
       );
     }
-    targetUrl = targetUrl.replace("{accountId}", accountId);
+    targetUrl = targetUrl.replace("{accountId}", encodeURIComponent(accountId));
   }
   if (targetUrl.includes("{model}")) {
-    targetUrl = targetUrl.replace(/\{model\}/g, model);
+    targetUrl = targetUrl.replace(/\{model\}/g, String(model).split("/").map(encodeURIComponent).join("/"));
   }
 
   // Validate input at the trust boundary; field/question schema details are upstream's job.
@@ -121,14 +122,11 @@ export async function handleSystemoneCore({
 
   let providerResponse;
   try {
-    providerResponse = await fetch(targetUrl, {
+    providerResponse = await fetchConfiguredGuarded(targetUrl, {
       method: "POST",
       headers,
       body: JSON.stringify(requestBody),
-      ...(typeof AbortSignal?.timeout === "function"
-        ? { signal: AbortSignal.timeout(FETCH_CONNECT_TIMEOUT_MS) }
-        : {}),
-    });
+    }, { proxyOptions: proxyOptionsFromCredentials(credentials), maxBytes: CAP_JSON_BYTES, timeoutMs: 60000 });
   } catch (error) {
     const errMsg = formatProviderError(error, provider, model, HTTP_STATUS.BAD_GATEWAY);
     log?.debug?.("SYSTEMONE", `Fetch error: ${errMsg}`);

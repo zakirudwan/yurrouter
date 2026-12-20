@@ -99,9 +99,10 @@ describe("SSRF P0-2 proxyAwareFetch default redirect error", () => {
     } finally { setRawFetchForTests(null); }
     expect(seen).toEqual(["error", "manual", "follow"]);
   });
-  it("refresh/token fetch eksplisit redirect error (11/11)", () => {
+  it("refresh/token fetchOAuth manual-redirect guard (14 situs, 11 redirect error lama)", () => {
     const s = read("open-sse/services/tokenRefresh/providers.js");
-    expect(s.match(/await fetch\(/g)).toHaveLength(11);
+    expect(s.match(/await fetch\(/g)).toBeNull();
+    expect(s.match(/await fetchOAuth\(/g)).toHaveLength(14);
     expect(s.match(/redirect: "error"/g)).toHaveLength(11);
   });
   it("TLS adapter (stealth) default error: 30x throw, manual mengembalikan 30x", async () => {
@@ -250,7 +251,7 @@ describe("REVISE e55f0426 B1/B2/B3 + stealthFetch normalisasi", () => {
     const grok = read("open-sse/executors/grok-web.js");
     expect(grok).toContain("grokAssetDownload");
     expect(grok).toContain("requirePublicInitial: true");
-    expect(read("open-sse/handlers/imageProviders/_base.js")).toContain("fetchPublic(url)");
+    expect(read("open-sse/handlers/imageProviders/_base.js")).toContain("fetchPublic(url, {}");
     const fal = read("open-sse/handlers/imageProviders/falAi.js");
     expect(fal).toContain("fetchPublic(status_url");
     expect(fal).toContain("fetchPublic(response_url");

@@ -1,4 +1,5 @@
 import { GEMINI_CONFIG, getOAuthClientMetadata } from "../constants/oauth.js";
+import { fetchOAuth } from "../../../shared/utils/ssrfGuard.js";
 
 const geminiCli = {
   config: GEMINI_CONFIG,
@@ -16,7 +17,7 @@ const geminiCli = {
     return `${config.authorizeUrl}?${params.toString()}`;
   },
   exchangeToken: async (config, code, redirectUri) => {
-    const response = await fetch(config.tokenUrl, {
+    const response = await fetchOAuth(config.tokenUrl, {
       method: "POST",
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",
@@ -40,7 +41,7 @@ const geminiCli = {
   },
   postExchange: async (tokens) => {
     // Fetch user info
-    const userInfoRes = await fetch(`${GEMINI_CONFIG.userInfoUrl}?alt=json`, {
+    const userInfoRes = await fetchOAuth(`${GEMINI_CONFIG.userInfoUrl}?alt=json`, {
       headers: { Authorization: `Bearer ${tokens.access_token}` },
     });
     const userInfo = userInfoRes.ok ? await userInfoRes.json() : {};
@@ -48,7 +49,7 @@ const geminiCli = {
     // Fetch project ID
     let projectId = "";
     try {
-      const projectRes = await fetch(
+      const projectRes = await fetchOAuth(
         "https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist",
         {
           method: "POST",

@@ -1,4 +1,5 @@
 import { buildKiroIdentityHeaders } from "open-sse/shared/kiroIdentity.js";
+import { fetchOAuth } from "../../shared/utils/ssrfGuard.js";
 
 const BASE64_BLOCK_SIZE = 4;
 
@@ -55,7 +56,7 @@ function extractEmailFromAccessToken(accessToken) {
 export async function fetchKiroProfileArn(accessToken) {
   if (!accessToken) return null;
   try {
-    const response = await fetch("https://codewhisperer.us-east-1.amazonaws.com/ListAvailableProfiles", {
+    const response = await fetchOAuth("https://codewhisperer.us-east-1.amazonaws.com/ListAvailableProfiles", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

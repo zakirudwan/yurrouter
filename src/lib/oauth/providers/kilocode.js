@@ -1,10 +1,11 @@
 import { KILOCODE_CONFIG } from "../constants/oauth.js";
+import { fetchOAuth } from "../../../shared/utils/ssrfGuard.js";
 
 const kilocode = {
   config: KILOCODE_CONFIG,
   flowType: "device_code",
   requestDeviceCode: async (config) => {
-    const response = await fetch(config.initiateUrl, {
+    const response = await fetchOAuth(config.initiateUrl, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
     });
@@ -26,7 +27,7 @@ const kilocode = {
     };
   },
   pollToken: async (config, deviceCode) => {
-    const response = await fetch(`${config.pollUrlBase}/${deviceCode}`);
+    const response = await fetchOAuth(`${config.pollUrlBase}/${deviceCode}`);
     if (response.status === 202) return { ok: false, data: { error: "authorization_pending" } };
     if (response.status === 403) return { ok: false, data: { error: "access_denied", error_description: "Authorization denied by user" } };
     if (response.status === 410) return { ok: false, data: { error: "expired_token", error_description: "Authorization code expired" } };
@@ -36,7 +37,7 @@ const kilocode = {
       // Fetch profile to get orgId for X-Kilocode-OrganizationID header
       let orgId = null;
       try {
-        const profileRes = await fetch(`${config.apiBaseUrl}/api/profile`, {
+        const profileRes = await fetchOAuth(`${config.apiBaseUrl}/api/profile`, {
           headers: { "Authorization": `Bearer ${data.token}` }
         });
         if (profileRes.ok) {

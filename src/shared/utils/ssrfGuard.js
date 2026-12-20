@@ -26,8 +26,9 @@ import { isPrivateIp } from "../../../open-sse/utils/privateIp.js";
 import {
   shouldBypassByNoProxy, isMetadataHost, blockedUrlError,
   connectGuardModeForUrl, createGuardedLookup, guardBodyStream,
+  isLoopbackOrLanHost, isLocalHostname,
 } from "../../../open-sse/utils/proxyShared.js";
-export { isMetadataHost, blockedUrlError, connectGuardModeForUrl, createGuardedLookup, guardBodyStream };
+export { isMetadataHost, blockedUrlError, connectGuardModeForUrl, createGuardedLookup, guardBodyStream, isLoopbackOrLanHost };
 
 const BLOCKED_HOSTNAMES = new Set(["localhost", "ip6-localhost", "ip6-loopback"]);
 const BLOCKED_SUFFIXES = [".internal", ".local", ".localhost"];
@@ -308,6 +309,16 @@ function assertNoEnvProxyOnPinnedHop(rawUrl) {
   }
 }
 
+const CREDENTIAL_QUERY_RE = /(api[-_]?key|access[-_]?token|refresh[-_]?token|id[-_]?token|client[-_]?secret|(^|[-_])code($|[-_])|(^|[-_])token($|[-_])|secret|password|assertion|(^|[-_])key($|[-_])|(^|[-_])auth($|[-_])|signature|credential|session)/i;
+export function stripCredentialQuery(rawUrl) {
+  const parsed = new URL(rawUrl);
+  for (const name of [...parsed.searchParams.keys()]) {
+    if (CREDENTIAL_QUERY_RE.test(name)) parsed.searchParams.delete(name);
+  }
+  parsed.hash = "";
+  return parsed.toString();
+}
+
 // Opsi aditif batch 1b (default = perilaku 1a persis):
 // - preservePostOnRedirect: ikuti hanya 301/302/307/308 dengan method +
 //   body + header content-* utuh (semantik webhook); 303 TIDAK diikuti
@@ -316,7 +327,7 @@ function assertNoEnvProxyOnPinnedHop(rawUrl) {
 //   hostname berubah (lowercase + trailing dot dinormalisasi), bukan tiap
 //   beda origin — upgrade http->https same-host mempertahankan signature
 //   webhook; downgrade https->http tetap diblokir assertNoDowngrade.
-export async function fetchConfiguredTransport(url, init = {}, { transport, maxRedirects = 5, requirePublicInitial = false, pinPublicHops = false, preservePostOnRedirect = false, credentialStripScope = "origin", crossOriginCredentialBody = null } = {}) {
+export async function fetchConfiguredTransport(url, init = {}, { transport, maxRedirects = 5, requirePublicInitial = false, pinPublicHops = false, preservePostOnRedirect = false, credentialStripScope = "origin", crossOriginCredentialBody = null, stripCredentialQueryCrossOrigin = false, initialPublicCheck = null } = {}) {
   if (typeof transport !== "function") throw new Error("fetchConfiguredTransport: transport wajib fungsi");
   assertHttpUrl(url);
   // Pinning tidak bisa dikomposisi dengan dispatcher pemanggil (proxy/TLS
@@ -338,7 +349,12 @@ export async function fetchConfiguredTransport(url, init = {}, { transport, maxR
   // terkonfigurasi (fetchConfigured same-origin) tetap tanpa pin supaya
   // baseUrl privat/lokal admin (mis. Ollama localhost) tidak rusak.
   let pinnedDispatcher = null;
-  if (requirePublicInitial) {
+  // initialPublicCheck "literal": hop awal wajib publik secara
+  // literal saja tanpa resolve lokal (proxy LAN split-horizon yang
+  // me-resolve; metadata/userinfo/skema tetap assertHttpUrl).
+  if (requirePublicInitial && initialPublicCheck === "literal") {
+    assertPublicUrl(url);
+  } else if (requirePublicInitial) {
     if (pinPublicHops) assertNoEnvProxyOnPinnedHop(url);
     const addresses = await resolvePublicUrlAddresses(url, { signal: init.signal || null });
     if (pinPublicHops) pinnedDispatcher = createPinnedDispatcher(addresses);
@@ -431,6 +447,10 @@ export async function fetchConfiguredTransport(url, init = {}, { transport, maxR
         throw err;
       }
     }
+    if (stripCredentialQueryCrossOrigin
+        && new URL(nextUrl).origin !== new URL(currentUrl).origin) {
+      nextUrl = stripCredentialQuery(nextUrl);
+    }
     await res.body?.cancel?.().catch(() => {});
     pinnedDispatcher?.close?.().catch(() => {});
     pinnedDispatcher = nextDispatcher;
@@ -452,28 +472,291 @@ export async function fetchConfiguredTransport(url, init = {}, { transport, maxR
   }
 }
 
-export async function fetchPublic(url, init = {}, { maxRedirects = 5, crossOriginCredentialBody = "reject" } = {}) {
-  return fetchConfiguredTransport(url, init, {
-    transport: (u, i) => fetch(u, i),
-    maxRedirects,
-    requirePublicInitial: true,
-    pinPublicHops: true,
-    crossOriginCredentialBody,
-  });
+// ─── SSRF3c: deadline + cap + transport ter-guard bersama ─────────
+// Deadline total mencakup DNS guard + connect + header + body:
+// signal gabungan (pemanggil + timer) diteruskan ke transport dan
+// sisa waktunya menjadi deadline guardBodyStream respons final.
+function combineDeadlineSignal(callerSignal, timeoutMs) {
+  if (!timeoutMs || !(timeoutMs > 0)) {
+    return { signal: callerSignal || null, deadlineAt: 0, cleanup() {} };
+  }
+  const ctl = new AbortController();
+  const deadlineAt = Date.now() + timeoutMs;
+  const timer = setTimeout(() => {
+    ctl.abort(Object.assign(
+      new Error(`fetch deadline ${timeoutMs}ms exceeded (timeout)`),
+      { name: "TimeoutError", code: "FETCH_DEADLINE", nonRetryable: false },
+    ));
+  }, timeoutMs);
+  // Timer TIDAK di-unref: deadline harus tetap menembak walau
+  // transport tidak memegang handle lain (mock/slowloris DNS).
+  const onCallerAbort = () => ctl.abort(callerSignal.reason);
+  if (callerSignal) {
+    if (callerSignal.aborted) ctl.abort(callerSignal.reason);
+    else callerSignal.addEventListener("abort", onCallerAbort, { once: true });
+  }
+  return {
+    signal: ctl.signal,
+    deadlineAt,
+    cleanup() {
+      clearTimeout(timer);
+      callerSignal?.removeEventListener?.("abort", onCallerAbort);
+    },
+  };
+}
+
+function wrapCapDeadline(res, maxBytes, deadlineAt) {
+  const remaining = deadlineAt ? Math.max(1, deadlineAt - Date.now()) : 0;
+  if (!res?.body || typeof res.body.getReader !== "function" || res.body.locked) return res;
+  if (!(maxBytes > 0) && !remaining) return res;
+  const guarded = guardBodyStream(res.body, { maxBytes: maxBytes || 0, deadlineMs: remaining });
+  if (guarded === res.body) return res;
+  if (typeof Response !== "undefined" && res instanceof Response) {
+    return new Response(guarded, { status: res.status, statusText: res.statusText, headers: res.headers });
+  }
+  return { ...res, body: guarded };
+}
+
+let proxyAwareFetchCache = null;
+async function resolveProxyTransport(transport) {
+  if (typeof transport === "function") return transport;
+  if (!proxyAwareFetchCache) {
+    proxyAwareFetchCache = (await import("../../../open-sse/utils/proxyFetch.js")).proxyAwareFetch;
+  }
+  return proxyAwareFetchCache;
+}
+
+function explicitProxyUrl(proxyOptions) {
+  if (!proxyOptions) return "";
+  const enabled = proxyOptions.enabled === true || proxyOptions.connectionProxyEnabled === true;
+  const raw = String(proxyOptions.url ?? proxyOptions.connectionProxyUrl ?? "").trim();
+  return enabled && raw ? raw : "";
+}
+function proxyIsPublic(proxyUrl) {
+  try {
+    const host = new URL(proxyUrl.includes("://") ? proxyUrl : `http://${proxyUrl}`).hostname;
+    return !isLoopbackOrLanHost(host);
+  } catch { return true; }
+}
+function targetIsHostname(rawUrl) {
+  const host = normalizeHost(new URL(rawUrl).hostname);
+  return !isIP(host.replace(/^\[|\]$/g, ""));
+}
+
+// Proxy publik (env/eksplisit) me-resolve target di sisi proxy:
+// hostname target wajib terbukti publik dari sini dulu, kalau
+// tidak proxy eksternal bisa diarahkan ke nama internal/LAN.
+// Proxy LAN split-horizon dikecualikan (DNS internal sah).
+async function assertPublicForPublicProxy(url, proxyOptions, signal) {
+  const envProxy = activeEnvProxyUrl(url);
+  const explicit = explicitProxyUrl(proxyOptions);
+  const proxyUrl = explicit || envProxy || "";
+  if (!proxyUrl || !proxyIsPublic(proxyUrl)) return;
+  if (!targetIsHostname(url)) return; // literal privat ditolak proxyFetch
+  await assertPublicUrlResolved(url, { signal });
+}
+
+function guardedTransport(baseTransport, configuredOrigin, proxyOptions, { publicOnly = false } = {}) {
+  return (u, i) => baseTransport(u, {
+    ...i,
+    ...(i.dispatcher ? {} : { connectGuard: publicOnly ? "public-only" : connectGuardModeForUrl(u) }),
+    ...(new URL(u).origin !== configuredOrigin ? { directFallback: "error" } : {}),
+  }, proxyOptions);
+}
+
+// Kelas B media/validate: baseUrl registry/admin boleh privat
+// (localhost comfy/sdwebui/coqui/searxng, Ollama LAN), tapi hop
+// awal metadata/userinfo/skema ditolak, hostname non-lokal
+// connectGuard public-only (anti-rebind), redirect keluar origin
+// wajib publik + strip header/query kredensial + 307/308 body
+// kredensial ditolak + downgrade diblokir, cap+deadline total.
+export async function fetchConfiguredGuarded(url, init = {}, {
+  proxyOptions = null, maxBytes = 0, timeoutMs = 0, maxRedirects = 5, transport = null,
+} = {}) {
+  assertHttpUrl(url);
+  const { signal, deadlineAt, cleanup } = combineDeadlineSignal(init.signal, timeoutMs);
+  try {
+    await assertPublicForPublicProxy(url, proxyOptions, signal);
+    const base = await resolveProxyTransport(transport);
+    const res = await fetchConfiguredTransport(url, { ...init, signal }, {
+      transport: guardedTransport(base, new URL(url).origin, proxyOptions),
+      maxRedirects,
+      pinPublicHops: false,
+      crossOriginCredentialBody: "reject",
+      stripCredentialQueryCrossOrigin: true,
+    });
+    return wrapCapDeadline(res, maxBytes, deadlineAt);
+  } finally { cleanup(); }
+}
+
+// Kelas A: URL upstream/klien wajib publik tiap hop terpin.
+// Opsi cap/deadline SSRF3c; proxyOptions eksplisit = lewat
+// proxyAwareFetch connectGuard public-only (proxy me-resolve,
+// assertPublicUrlResolved dulu untuk proxy publik), tanpa pin.
+export async function fetchPublic(url, init = {}, {
+  maxRedirects = 5, crossOriginCredentialBody = "reject",
+  maxBytes = 0, timeoutMs = 0, proxyOptions = null, transport = null,
+} = {}) {
+  assertHttpUrl(url);
+  const { signal, deadlineAt, cleanup } = combineDeadlineSignal(init.signal, timeoutMs);
+  try {
+    let res;
+    if (proxyOptions || transport) {
+      await assertPublicForPublicProxy(url, proxyOptions, signal);
+      const base = await resolveProxyTransport(transport);
+      res = await fetchConfiguredTransport(url, { ...init, signal }, {
+        transport: guardedTransport(base, new URL(url).origin, proxyOptions, { publicOnly: true }),
+        maxRedirects,
+        requirePublicInitial: true,
+        pinPublicHops: false,
+        crossOriginCredentialBody,
+        stripCredentialQueryCrossOrigin: true,
+      });
+    } else {
+      res = await fetchConfiguredTransport(url, { ...init, signal }, {
+        transport: (u, i) => fetch(u, i),
+        maxRedirects,
+        requirePublicInitial: true,
+        pinPublicHops: true,
+        crossOriginCredentialBody,
+        stripCredentialQueryCrossOrigin: true,
+      });
+    }
+    return wrapCapDeadline(res, maxBytes, deadlineAt);
+  } finally { cleanup(); }
 }
 
 // Fetch ke baseUrl terkonfigurasi admin (boleh self-hosted privat), tapi
 // redirect manual: target beda origin wajib publik (revalidasi DNS) dan
 // header kredensial dicabut cross-origin — key tidak bocor ke host redirect,
 // redirect ke metadata/LAN diblokir. Same-origin redirect tetap boleh.
-export async function fetchConfigured(url, init = {}, { maxRedirects = 5, crossOriginCredentialBody = "reject" } = {}) {
-  // Guard body kredensial 307/308 cross-origin AKTIF default juga di
-  // jalur terkonfigurasi (self-hosted same-origin tidak berubah;
-  // redirect keluar origin tidak memutar ulang code/client_secret).
-  return fetchConfiguredTransport(url, init, {
-    transport: (u, i) => fetch(u, i),
-    maxRedirects,
-    pinPublicHops: true,
-    crossOriginCredentialBody,
-  });
+export async function fetchConfigured(url, init = {}, {
+  maxRedirects = 5, crossOriginCredentialBody = "reject",
+  maxBytes = 0, timeoutMs = 0,
+} = {}) {
+  const { signal, deadlineAt, cleanup } = combineDeadlineSignal(init.signal, timeoutMs);
+  try {
+    const res = await fetchConfiguredTransport(url, { ...init, signal }, {
+      transport: (u, i) => fetch(u, i),
+      maxRedirects,
+      pinPublicHops: true,
+      crossOriginCredentialBody,
+      stripCredentialQueryCrossOrigin: true,
+    });
+    return wrapCapDeadline(res, maxBytes, deadlineAt);
+  } finally { cleanup(); }
 }
+
+// ─── SSRF3c OAuth ──────────────────────────────────────────────────
+// Satu pintu fetch OAuth/token: publik terpin, redirect maks 3,
+// strip header+query kredensial cross-origin, 307/308 body
+// kredensial ditolak, downgrade ditolak, timeout 15s default
+// (pemanggil yang sudah 30s meneruskan 30s; OIDC 10s), cap
+// 1MiB default (JWKS 512KiB, katalog 8MiB lewat maxBytes).
+// mode "configured": hop awal LAN/localhost sah (GitLab PAT,
+// MiMo lokal, OIDC discovery custom), hop keluar wajib publik.
+// Proxy eksplisit publik: assertPublicUrlResolved + strip;
+// proxy LAN split-horizon: literal saja; strict tanpa proxy
+// ditolak; NO_PROXY cocok = pin direct.
+export async function fetchOAuth(url, init = {}, {
+  mode = "public", proxyOptions = null, timeoutMs = 15000,
+  maxBytes = 1024 * 1024, maxRedirects = 3, transport = null,
+  allowHosts = null, httpsOnly = false,
+} = {}) {
+  const parsed = assertHttpUrl(url);
+  if (httpsOnly && parsed.protocol !== "https:") {
+    throw blockedUrlError("https required");
+  }
+  if (Array.isArray(allowHosts) && allowHosts.length) {
+    const host = normalizeHost(parsed.hostname);
+    const ok = allowHosts.some((entry) => {
+      const e = String(entry).toLowerCase();
+      return e.startsWith(".") ? host.endsWith(e) || host === e.slice(1) : host === e;
+    });
+    if (!ok) throw blockedUrlError("host not in allowlist");
+  }
+  const explicit = explicitProxyUrl(proxyOptions);
+  const envProxy = activeEnvProxyUrl(url);
+  const noProxyValue = proxyOptions?.noProxy ?? proxyOptions?.connectionNoProxy ?? "";
+  const bypassed = (explicit && noProxyValue && shouldBypassByNoProxy(url, noProxyValue))
+    || (!explicit && !envProxy && (process.env.NO_PROXY || process.env.no_proxy)
+      && shouldBypassByNoProxy(url, process.env.NO_PROXY || process.env.no_proxy));
+  const proxyIntended = !!(explicit || proxyOptions?.proxyPoolId
+    || proxyOptions?.connectionProxyPoolId
+    || proxyOptions?.enabled === true || proxyOptions?.connectionProxyEnabled === true);
+  if (proxyOptions?.strictProxy === true && !explicit && !envProxy
+      && !proxyOptions?.proxyPoolId && !proxyOptions?.connectionProxyPoolId) {
+    throw Object.assign(
+      new Error("[ProxyFetch] Proxy required but none resolved (strictProxy=true)"),
+      { nonRetryable: true, code: "PROXY_CONFIG" },
+    );
+  }
+  const { signal, deadlineAt, cleanup } = combineDeadlineSignal(init.signal, timeoutMs);
+  try {
+    let res;
+    if (mode === "configured") {
+      if (!bypassed && (explicit || envProxy || proxyIntended)) {
+        await assertPublicForPublicProxy(url, proxyOptions, signal);
+        const base = await resolveProxyTransport(transport);
+        res = await fetchConfiguredTransport(url, { ...init, signal }, {
+          transport: guardedTransport(base, parsed.origin, proxyOptions),
+          maxRedirects, pinPublicHops: false,
+          crossOriginCredentialBody: "reject",
+          stripCredentialQueryCrossOrigin: true,
+        });
+      } else {
+        res = await fetchConfiguredTransport(url, { ...init, signal }, {
+          transport: transport
+            ? (u, i) => transport(u, i, proxyOptions)
+            : (u, i) => fetch(u, i),
+          maxRedirects, pinPublicHops: true,
+          crossOriginCredentialBody: "reject",
+          stripCredentialQueryCrossOrigin: true,
+        });
+      }
+      return wrapCapDeadline(res, maxBytes, deadlineAt);
+    }
+    // mode public
+    if (bypassed || (!explicit && !envProxy && !proxyIntended)) {
+      // Pin direct: resolve sekali, connect ke IP tervalidasi.
+      res = await fetchConfiguredTransport(url, { ...init, signal }, {
+        transport: transport
+          ? (u, i) => transport(u, i, bypassed ? null : proxyOptions)
+          : (u, i) => fetch(u, i),
+        maxRedirects, requirePublicInitial: true, pinPublicHops: true,
+        crossOriginCredentialBody: "reject",
+        stripCredentialQueryCrossOrigin: true,
+      });
+    } else {
+      const proxyUrl = explicit || envProxy || "";
+      const lanProxy = proxyUrl && !proxyIsPublic(proxyUrl);
+      if (!lanProxy) await assertPublicForPublicProxy(url, proxyOptions, signal);
+      const base = await resolveProxyTransport(transport);
+      res = await fetchConfiguredTransport(url, { ...init, signal }, {
+        transport: guardedTransport(base, parsed.origin, proxyOptions, { publicOnly: true }),
+        maxRedirects, requirePublicInitial: true, pinPublicHops: false,
+        initialPublicCheck: lanProxy ? "literal" : null,
+        crossOriginCredentialBody: "reject",
+        stripCredentialQueryCrossOrigin: true,
+      });
+    }
+    return wrapCapDeadline(res, maxBytes, deadlineAt);
+  } finally { cleanup(); }
+}
+
+// proxyOptions dari credentials.providerSpecificData (bentuk sama
+// chatCore): media/validate/OAuth meneruskan proxy koneksi yang
+// sama seperti chat, bukan egress direct diam-diam.
+export function proxyOptionsFromCredentials(credentials) {
+  const psd = credentials?.providerSpecificData || {};
+  return {
+    connectionProxyEnabled: psd.connectionProxyEnabled === true,
+    connectionProxyUrl: psd.connectionProxyUrl || "",
+    connectionNoProxy: psd.connectionNoProxy || "",
+    vercelRelayUrl: psd.vercelRelayUrl || "",
+    proxyPoolId: psd.connectionProxyPoolId || null,
+    strictProxy: psd.strictProxy === true,
+  };
+}
+export const CAP_JSON_BYTES = 8 * 1024 * 1024;
+export const CAP_MEDIA_BYTES = 32 * 1024 * 1024;

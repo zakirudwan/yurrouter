@@ -24,7 +24,7 @@ import {
 } from "@/lib/oauth/constants/oauth";
 import { buildClineHeaders } from "@/shared/utils/clineAuth";
 import { hasWebIdentityProbe, fetchWebIdentity } from "open-sse/services/webIdentity.js";
-import { fetchConfiguredTransport, assertPublicUrlResolved, assertPublicHostResolved } from "@/shared/utils/ssrfGuard.js";
+import { fetchConfiguredTransport, assertPublicUrlResolved, assertPublicHostResolved, connectGuardModeForUrl } from "@/shared/utils/ssrfGuard.js";
 import { capBodyStream, readBodyTextCapped } from "open-sse/utils/proxyShared.js";
 
 // Cap body probe bersama (streaming + cancel reader): probe text/json
@@ -484,6 +484,16 @@ export async function fetchWithConnectionProxy(url, options = {}, effectiveProxy
     ...init,
     ...(hopCount++ > 0 ? { directFallback: "error" } : {}),
   });
+  // SSRF3c: transport langsung/proxy eksplisit wajib connectGuard
+  // per hop (pin dispatcher menang bila ada): caller remote
+  // public-only, lokal non-metadata (LAN sah, rebind metadata
+  // tetap diblokir di connect-time).
+  const withConnectGuard = (u, init) => ({
+    ...init,
+    ...(init.dispatcher ? {} : {
+      connectGuard: !localCaller ? "public-only" : connectGuardModeForUrl(u),
+    }),
+  });
   // Caller remote tidak boleh menembak baseUrl privat tersimpan (SSRF);
   // caller lokal tetap bisa tes self-hosted LAN/localhost. Redirect di
   // semua jalur (langsung/relay/proxy) manual lewat helper: hop beda
@@ -519,14 +529,14 @@ export async function fetchWithConnectionProxy(url, options = {}, effectiveProxy
     // dikomposisi (residual resolusi di relay/proxy, literal+DNS
     // classifier tetap jalan di proxyFetch/relay).
     return capResponse(await fetchConfiguredTransport(url, options, {
-      transport: (u, i) => fetch(u, i),
+      transport: (u, i) => fetch(u, withConnectGuard(u, i)),
       requirePublicInitial,
       pinPublicHops: true,
       crossOriginCredentialBody: "reject",
     }));
   }
   return capResponse(await fetchConfiguredTransport(url, options, {
-    transport: (u, i) => proxyAwareFetch(u, withHopFallback(i), {
+    transport: (u, i) => proxyAwareFetch(u, withConnectGuard(u, withHopFallback(i)), {
       connectionProxyEnabled: true,
       connectionProxyUrl: effectiveProxy.connectionProxyUrl,
       connectionNoProxy: effectiveProxy.connectionNoProxy || "",
@@ -680,7 +690,7 @@ async function testApiKeyConnection(connection, effectiveProxy = null, localCall
         return { valid, error: valid ? null : "Invalid API key" };
       }
       case "gemini": {
-        const res = await fetchWithConnectionProxy(`https://generativelanguage.googleapis.com/v1/models?key=${connection.apiKey}`, {}, effectiveProxy, localCaller);
+        const res = await fetchWithConnectionProxy("https://generativelanguage.googleapis.com/v1/models", { headers: { "x-goog-api-key": connection.apiKey } }, effectiveProxy, localCaller);
         return { valid: res.ok, error: res.ok ? null : "Invalid API key" };
       }
       case "openrouter": {

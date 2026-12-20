@@ -81,3 +81,38 @@ export async function listTtsVoices(provider, langFilter = null, apiKey = null) 
 
   return { voices, languages, byLang };
 }
+
+// Grouping murni untuk /v1/audio/voices tanpa self-fetch origin:
+// route publik membaca koneksi + fetch upstream guarded langsung,
+// bentuk {languages,byLang}/{voices} sama route media-providers.
+export function groupDeepgramVoices(data, langFilter = null) {
+  const byLang = {};
+  for (const m of data?.tts || []) {
+    const langs = Array.isArray(m.languages) && m.languages.length
+      ? m.languages : [m.canonical_name?.split("-").pop() || "en"];
+    for (const code of langs) {
+      if (!byLang[code]) byLang[code] = { code, name: langName(code), voices: [] };
+      const voiceId = m.canonical_name || m.name;
+      if (!byLang[code].voices.find((x) => x.id === voiceId)) {
+        byLang[code].voices.push({ id: voiceId, name: m.name || voiceId,
+          gender: m.metadata?.tags?.find((t) => t === "masculine" || t === "feminine") || "", lang: code });
+      }
+    }
+  }
+  const languages = Object.values(byLang).sort((a, b) => a.name.localeCompare(b.name));
+  return langFilter ? { voices: byLang[langFilter]?.voices || [] } : { languages, byLang };
+}
+export function groupInworldVoices(data, langFilter = null) {
+  const byLang = {};
+  for (const v of data?.voices || []) {
+    const langs = Array.isArray(v.languages) && v.languages.length ? v.languages : ["en"];
+    for (const code of langs) {
+      if (!byLang[code]) byLang[code] = { code, name: langName(code), voices: [] };
+      if (!byLang[code].voices.find((x) => x.id === v.voiceId)) {
+        byLang[code].voices.push({ id: v.voiceId, name: v.displayName || v.voiceId, gender: v.gender || "", lang: code });
+      }
+    }
+  }
+  const languages = Object.values(byLang).sort((a, b) => a.name.localeCompare(b.name));
+  return langFilter ? { voices: byLang[langFilter]?.voices || [] } : { languages, byLang };
+}

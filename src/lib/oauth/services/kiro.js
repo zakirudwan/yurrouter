@@ -1,5 +1,6 @@
 import { KIRO_CONFIG, assertValidAwsRegion } from "../constants/oauth.js";
 import { buildKiroIdentityHeaders } from "open-sse/shared/kiroIdentity.js";
+import { fetchOAuth } from "../../../shared/utils/ssrfGuard.js";
 
 /**
  * Kiro OAuth Service
@@ -21,7 +22,7 @@ export class KiroService {
     assertValidAwsRegion(region);
     const endpoint = `https://oidc.${region}.amazonaws.com/client/register`;
 
-    const response = await fetch(endpoint, {
+    const response = await fetchOAuth(endpoint, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -55,7 +56,7 @@ export class KiroService {
     assertValidAwsRegion(region);
     const endpoint = `https://oidc.${region}.amazonaws.com/device_authorization`;
 
-    const response = await fetch(endpoint, {
+    const response = await fetchOAuth(endpoint, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -90,7 +91,7 @@ export class KiroService {
     assertValidAwsRegion(region);
     const endpoint = `https://oidc.${region}.amazonaws.com/token`;
 
-    const response = await fetch(endpoint, {
+    const response = await fetchOAuth(endpoint, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -146,7 +147,7 @@ export class KiroService {
     // Must match the redirect_uri used in buildSocialLoginUrl
     const redirectUri = "kiro://kiro.kiroAgent/authenticate-success";
 
-    const response = await fetch(`${KIRO_AUTH_SERVICE}/oauth/token`, {
+    const response = await fetchOAuth(`${KIRO_AUTH_SERVICE}/oauth/token`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -184,7 +185,7 @@ export class KiroService {
       assertValidAwsRegion(safeRegion);
       const endpoint = `https://oidc.${safeRegion}.amazonaws.com/token`;
 
-      const response = await fetch(endpoint, {
+      const response = await fetchOAuth(endpoint, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -212,7 +213,7 @@ export class KiroService {
     }
 
     // Social auth refresh (Google/GitHub)
-    const response = await fetch(`${KIRO_AUTH_SERVICE}/refreshToken`, {
+    const response = await fetchOAuth(`${KIRO_AUTH_SERVICE}/refreshToken`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -269,7 +270,7 @@ export class KiroService {
     assertValidAwsRegion(region);
     const endpoint = `https://codewhisperer.${region}.amazonaws.com`;
 
-    const response = await fetch(endpoint, {
+    const response = await fetchOAuth(endpoint, {
       method: "POST",
       headers: {
         "Content-Type": "application/x-amz-json-1.0",
@@ -302,7 +303,7 @@ export class KiroService {
     assertValidAwsRegion(region);
     const params = new URLSearchParams({ origin: "AI_EDITOR" });
     const endpoint = `https://q.${region}.amazonaws.com/ListAvailableModels?${params}`;
-    const response = await fetch(endpoint, {
+    const response = await fetchOAuth(endpoint, {
       method: "GET",
       headers: {
         "Authorization": `Bearer ${apiKey}`,
@@ -357,7 +358,7 @@ export class KiroService {
     const endpoint = "https://codewhisperer.us-east-1.amazonaws.com";
     const target = "AmazonCodeWhispererService.ListAvailableModels";
 
-    const response = await fetch(endpoint, {
+    const response = await fetchOAuth(endpoint, {
       method: "POST",
       headers: {
         "Content-Type": "application/x-amz-json-1.0",

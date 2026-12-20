@@ -23,6 +23,7 @@ import { v4 as uuidv4 } from "uuid";
 import { createHash } from "crypto";
 import { refreshKiroToken } from "./tokenRefresh.js";
 import { buildKiroIdentityHeaders } from "../shared/kiroIdentity.js";
+import { fetchOAuth, CAP_JSON_BYTES } from "../../src/shared/utils/ssrfGuard.js";
 
 const DEFAULT_REGION = "us-east-1";
 const FETCH_TIMEOUT_MS = 30_000;
@@ -158,11 +159,11 @@ async function fetchKiroCatalogRaw(credentials, signal) {
 
   let response;
   try {
-    response = await fetch(url, {
+    response = await fetchOAuth(url, {
       method: "GET",
       headers,
       signal: controller.signal
-    });
+    }, { maxBytes: CAP_JSON_BYTES, timeoutMs: FETCH_TIMEOUT_MS });
   } finally {
     clearTimeout(timer);
   }

@@ -1,10 +1,11 @@
 import { NOUS_CONFIG } from "../constants/oauth.js";
+import { fetchOAuth } from "../../../shared/utils/ssrfGuard.js";
 
 const nous = {
   config: NOUS_CONFIG,
   flowType: "device_code",
   requestDeviceCode: async (config) => {
-    const response = await fetch(config.deviceCodeUrl, {
+    const response = await fetchOAuth(config.deviceCodeUrl, {
       method: "POST",
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",
@@ -32,7 +33,7 @@ const nous = {
     };
   },
   pollToken: async (config, deviceCode) => {
-    const response = await fetch(config.tokenUrl, {
+    const response = await fetchOAuth(config.tokenUrl, {
       method: "POST",
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",
@@ -63,7 +64,7 @@ const nous = {
   },
   postExchange: async (tokens) => {
     try {
-      const response = await fetch(NOUS_CONFIG.agentKeyUrl, {
+      const response = await fetchOAuth(NOUS_CONFIG.agentKeyUrl, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",

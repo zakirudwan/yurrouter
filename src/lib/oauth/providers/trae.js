@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import { TRAE_CONFIG } from "../constants/oauth.js";
 import { extractJsonPath } from "./_shared.js";
+import { fetchOAuth } from "../../../shared/utils/ssrfGuard.js";
 
 // ───────────────────────────────────────────────────────────────────────────
 // Trae (ByteDance marscode) OAuth helpers
@@ -27,7 +28,7 @@ async function fetchTraeLoginGuidance(loginTraceId) {
   let lastErr = "no successful response";
   for (const url of TRAE_CONFIG.loginGuidanceUrls) {
     try {
-      const res = await fetch(url, {
+      const res = await fetchOAuth(url, {
         method: "POST",
         headers: {
           Accept: "application/json",
@@ -128,7 +129,7 @@ async function fetchTraeExchangeToken(refreshToken, cloudideToken) {
         "User-Agent": TRAE_CONFIG.userAgent,
       };
       if (cloudideToken) headers["x-cloudide-token"] = cloudideToken;
-      const res = await fetch(url, { method: "POST", headers, body });
+      const res = await fetchOAuth(url, { method: "POST", headers, body });
       const text = await res.text();
       if (!res.ok) { lastErr = `${url} HTTP ${res.status}`; continue; }
       let data; try { data = JSON.parse(text); } catch { lastErr = `${url} invalid JSON`; continue; }
@@ -156,7 +157,7 @@ async function fetchTraeUserInfo(accessToken) {
   for (const origin of traeApiOrigins()) {
     const url = `${origin.replace(/\/$/, "")}${TRAE_CONFIG.getUserInfoPath}`;
     try {
-      const res = await fetch(url, {
+      const res = await fetchOAuth(url, {
         method: "POST",
         headers: {
           Accept: "application/json",

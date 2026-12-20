@@ -1,4 +1,5 @@
 import { MUSE_CONFIG } from "../constants/oauth.js";
+import { fetchOAuth } from "../../../shared/utils/ssrfGuard.js";
 
 // Muse Code subscription — Meta account device code flow to auth.meta.com,
 // then mint the Model API key (LLM|…) the chat transport actually uses.
@@ -9,7 +10,7 @@ const muse = {
   config: MUSE_CONFIG,
   flowType: "device_code",
   requestDeviceCode: async (config) => {
-    const response = await fetch(config.deviceCodeUrl, {
+    const response = await fetchOAuth(config.deviceCodeUrl, {
       method: "POST",
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",
@@ -27,7 +28,7 @@ const muse = {
     return await response.json();
   },
   pollToken: async (config, deviceCode) => {
-    const response = await fetch(config.tokenUrl, {
+    const response = await fetchOAuth(config.tokenUrl, {
       method: "POST",
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",
@@ -60,7 +61,7 @@ const muse = {
     // is one-shot, so retry transient failures here instead of failing the login.
     let response;
     for (let attempt = 0; ; attempt++) {
-      response = await fetch(MUSE_KEY_URL, {
+      response = await fetchOAuth(MUSE_KEY_URL, {
         method: "POST",
         headers: {
           Accept: "application/json",

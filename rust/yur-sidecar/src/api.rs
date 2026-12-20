@@ -392,6 +392,11 @@ fn settings_response_inner(
             "password",
             "oidcClientSecret",
             "webhookSecret",
+            "mitmSudoEncrypted",
+            "jwtSecret",
+            "apiKeySecret",
+            "initialPassword",
+            "masterKey",
             "alertTargets",
         ]
         .contains(&k.as_str())
@@ -1487,6 +1492,10 @@ mod tests {
         let raw = json!({"password": "hash", "oidcClientSecret": "sec",
             "oidcIssuerUrl": "https://idp", "oidcClientId": "cid",
             "webhookSecret": "wh", "custom": 1,
+            "mitmSudoEncrypted": "mitm", "jwtSecret": "jwt",
+            "apiKeySecret": 42, "initialPassword": {"x": 1},
+            "masterKey": "master", "kunciAsing": "tetap",
+            "tokenSaver": {"enabled": true}, "requireApiKey": true,
             "alertTargets": [{"type": "telegram", "botToken": "t", "chatId": "9"}, null],
             "featureFlags": {"persona": true, "bogus": true, "mitm": "yes"},
             "capacityAdapter": {"vision": {"enabled": true, "models": ["oc/mimo-v2.5-free"]}}});
@@ -1505,6 +1514,18 @@ mod tests {
         assert!(r.get("password").is_none());
         assert!(r.get("oidcClientSecret").is_none());
         assert!(r.get("webhookSecret").is_none());
+        for k in [
+            "mitmSudoEncrypted",
+            "jwtSecret",
+            "apiKeySecret",
+            "initialPassword",
+            "masterKey",
+        ] {
+            assert!(r.get(k).is_none(), "{k} bocor");
+        }
+        assert_eq!(r["kunciAsing"], "tetap");
+        assert_eq!(r["tokenSaver"], json!({"enabled": true}));
+        assert_eq!(r["requireApiKey"], true);
         assert_eq!(r["hasPassword"], true);
         assert_eq!(r["oidcConfigured"], true);
         assert_eq!(r["webhookSecretConfigured"], true);

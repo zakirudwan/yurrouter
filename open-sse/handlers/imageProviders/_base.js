@@ -1,5 +1,5 @@
 // Shared helpers for image provider adapters
-import { fetchPublic } from "../../../src/shared/utils/ssrfGuard.js";
+import { fetchPublic, CAP_MEDIA_BYTES } from "../../../src/shared/utils/ssrfGuard.js";
 
 export const POLL_INTERVAL_MS = 1500;
 export const POLL_TIMEOUT_MS = 120000;
@@ -23,7 +23,7 @@ export function sizeToAspectRatio(size) {
 export async function urlToBase64(url) {
   // URL gambar dari upstream: redirect CDN sah diikuti manual+guard
   // (semua hop publik/DNS strict), bukan fetch polos (SSRF/bocor).
-  const res = await fetchPublic(url);
+  const res = await fetchPublic(url, {}, { maxBytes: CAP_MEDIA_BYTES, timeoutMs: 120000 });
   if (!res.ok) throw new Error(`Failed to fetch image: ${res.status}`);
   const buf = await res.arrayBuffer();
   return Buffer.from(buf).toString("base64");

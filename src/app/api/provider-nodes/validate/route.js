@@ -1,17 +1,17 @@
 import { NextResponse } from "next/server";
-import { assertHttpUrl, assertPublicUrlResolved, fetchPublic } from "@/shared/utils/ssrfGuard.js";
+import { assertHttpUrl, assertPublicUrlResolved, fetchPublic, fetchConfiguredGuarded } from "@/shared/utils/ssrfGuard.js";
 import { isLocalRequest } from "@/dashboardGuard";
 
-// Fetch with timeout wrapper. Remote callers go through fetchPublic so every
-// redirect hop is re-validated (scheme + DNS) instead of auto-followed to a
-// possibly-internal target; local callers keep plain fetch for self-hosted nodes.
+// SSRF3c: remote lewat fetchPublic (hop redirect revalidasi +
+// pin), lokal lewat fetchConfiguredGuarded (self-hosted LAN sah,
+// metadata tetap diblokir). Cap 1MiB + deadline total 10s asli
+// (bukan Promise.race yang meninggalkan request jalan).
+const VALIDATE_MAX_BYTES = 1024 * 1024;
 const fetchWithTimeout = (url, options, { timeout = 10000, guarded = false } = {}) => {
-  return Promise.race([
-    guarded ? fetchPublic(url, options) : fetch(url, options),
-    new Promise((_, reject) => 
-      setTimeout(() => reject(new Error("Request timeout")), timeout)
-    )
-  ]);
+  const opts = { maxBytes: VALIDATE_MAX_BYTES, timeoutMs: timeout };
+  return guarded
+    ? fetchPublic(url, options, opts)
+    : fetchConfiguredGuarded(url, options, opts);
 };
 
 // Validate URL format

@@ -31,7 +31,7 @@ vi.mock("@/models", () => ({ getProviderNodeById: nodeMock }));
 vi.mock("@/shared/utils/ssrfGuard.js", async (importOriginal) => {
   const actual = await importOriginal();
   const viaGlobalFetch = (url, options) => globalThis.fetch(url, options);
-  return { ...actual, fetchPublic: viaGlobalFetch, fetchConfigured: viaGlobalFetch };
+  return { ...actual, fetchPublic: viaGlobalFetch, fetchConfigured: viaGlobalFetch, fetchConfiguredGuarded: viaGlobalFetch };
 });
 vi.mock("@/lib/localDb.js", async (importOriginal) => {
   const actual = await importOriginal();

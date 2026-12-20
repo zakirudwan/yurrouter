@@ -1,5 +1,6 @@
 import { CODEX_CONFIG } from "../constants/oauth.js";
 import { extractCodexAccountInfo, extractEmailFromAccessToken } from "../providerHelpers.js";
+import { fetchOAuth } from "../../../shared/utils/ssrfGuard.js";
 
 const codex = {
   config: CODEX_CONFIG,
@@ -23,7 +24,7 @@ const codex = {
     return `${config.authorizeUrl}?${queryString}`;
   },
   exchangeToken: async (config, code, redirectUri, codeVerifier) => {
-    const response = await fetch(config.tokenUrl, {
+    const response = await fetchOAuth(config.tokenUrl, {
       method: "POST",
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",

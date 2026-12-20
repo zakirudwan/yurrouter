@@ -5,7 +5,11 @@
 // Keamanan: cap decode 10MB, allowlist mime, URL hanya ocr-space,
 // poll/result URL wajib same-origin + redirect manual (poll bawa kredensial).
 
+import { fetchConfiguredGuarded, assertPublicUrl } from "../../src/shared/utils/ssrfGuard.js";
+import { readBodyTextCapped } from "../utils/proxyShared.js";
+
 export const OCR_MAX_BYTES = 10 * 1024 * 1024;
+export const OCR_RESPONSE_CAP_BYTES = 20 * 1024 * 1024;
 export const OCR_POLL_MAX_MS = 120_000;
 const MIME_EXT = {
   "application/pdf": "pdf", "image/png": "png", "image/jpeg": "jpg",
@@ -98,15 +102,33 @@ export function parseOcrPages(providerId, payload) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// Respons upstream dibaca dengan cap 20MB sebelum parse JSON.
-export async function readJsonCapped(res, cap = 20 * 1024 * 1024) {
-  const text = await res.text().catch(() => "");
+// Respons upstream dibaca streaming cap 20MiB asli (chunk
+// terdekompresi dihitung, lewat cap reader di-cancel) sebelum parse.
+export async function readJsonCapped(res, cap = OCR_RESPONSE_CAP_BYTES) {
+  let text;
+  try {
+    text = res?.body && typeof res.body.getReader === "function" && !res.body.locked
+      ? await readBodyTextCapped(res, cap, "OCR upstream response")
+      : await res.text();
+  } catch (e) {
+    if (e?.code === "RESPONSE_TOO_LARGE") {
+      throw Object.assign(new Error("OCR upstream response too large"), { status: 502 });
+    }
+    text = "";
+  }
   if (text.length > cap) throw Object.assign(new Error("OCR upstream response too large"), { status: 502 });
   try { return text ? JSON.parse(text) : null; } catch { return null; }
 }
 
 // Jalankan OCR satu provider. fetchImpl bisa diinjeksi untuk tes.
-export async function runOcr({ providerId, cfg, model, apiKey, document, fetchImpl = fetch, pollIntervalMs = 2000 }) {
+export async function runOcr({ providerId, cfg, model, apiKey, document, fetchImpl = null, pollIntervalMs = 2000, proxyOptions = null, signal = null }) {
+  // Default kelas B guarded cap 20MiB; deadline submit 60s poll
+  // sisa 120s. fetchImpl injeksi tes tetap dihormati apa adanya.
+  const doFetch = fetchImpl || ((url, init = {}) => {
+    const { timeoutMs, redirect, ...rest } = init;
+    return fetchConfiguredGuarded(url, { ...rest, signal: signal || rest.signal },
+      { proxyOptions, maxBytes: OCR_RESPONSE_CAP_BYTES, timeoutMs: timeoutMs || 60000 });
+  });
   const docInput = document?.document_url || document?.image_url || document?.url || "";
   if (!docInput || typeof docInput !== "string") {
     throw Object.assign(new Error("Missing document.document_url / image_url"), { status: 400 });
@@ -121,12 +143,16 @@ export async function runOcr({ providerId, cfg, model, apiKey, document, fetchIm
     }
     const u = new URL(docInput);
     if (u.protocol !== "https:") throw Object.assign(new Error("Document URL must be https"), { status: 400 });
+    // Document URL dari klien: publik literal saja (metadata/
+    // privat/userinfo ditolak) sebelum diteruskan ke provider.
+    try { assertPublicUrl(u.toString()); }
+    catch { throw Object.assign(new Error("Document URL must be a public https URL"), { status: 400 }); }
     doc = { url: u.toString() };
   }
   const headers = authHeaders(cfg, apiKey);
-  const submit = await fetchImpl(cfg.baseUrl, {
+  const submit = await doFetch(cfg.baseUrl, {
     method: "POST", headers, body: buildOcrForm(providerId, model, doc),
-    redirect: "manual", signal: AbortSignal.timeout(60_000),
+    redirect: "manual", signal: AbortSignal.timeout(60_000), timeoutMs: 60_000,
   });
   let payload = await readJsonCapped(submit);
   if (!submit.ok && submit.status !== 202) {
@@ -148,7 +174,7 @@ export async function runOcr({ providerId, cfg, model, apiKey, document, fetchIm
     if (!pollUrl) break;
     if (Date.now() > deadline) throw Object.assign(new Error("OCR polling timeout"), { status: 504 });
     await sleep(pollIntervalMs);
-    const res = await fetchImpl(pollUrl, { headers, redirect: "manual", signal: AbortSignal.timeout(30_000) });
+    const res = await doFetch(pollUrl, { headers, redirect: "manual", signal: AbortSignal.timeout(30_000), timeoutMs: Math.max(1000, Math.min(30_000, deadline - Date.now())) });
     if (res.status >= 300 && res.status < 400) {
       throw Object.assign(new Error("OCR poll redirect refused"), { status: 502 });
     }

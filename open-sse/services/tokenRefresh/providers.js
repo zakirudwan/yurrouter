@@ -1,6 +1,7 @@
 import { PROVIDERS, PROVIDER_OAUTH } from "../../config/providers.js";
 import { OAUTH_ENDPOINTS, GITHUB_COPILOT, buildKimiHeaders } from "../../config/appConstants.js";
-import { proxyAwareFetch } from "../../utils/proxyFetch.js";
+import { fetchOAuth, proxyOptionsFromCredentials } from "../../../src/shared/utils/ssrfGuard.js";
+import { assertValidAwsRegion } from "../../../src/lib/oauth/constants/oauth.js";
 import { dedupRefresh } from "./dedup.js";
 import { buildExternalIdpRefreshParams } from "../../../src/lib/oauth/kiroExternalIdp.js";
 import { buildKiroIdentityHeaders } from "../../shared/kiroIdentity.js";
@@ -108,7 +109,7 @@ export async function refreshAccessToken(provider, refreshToken, credentials, lo
       Accept: "application/json",
       ...(profile.extraHeaders ? (profile.extraHeaders(credentials, config) || {}) : {}),
     };
-    const response = await fetch(url, { method: "POST", redirect: "error", headers, body });
+    const response = await fetchOAuth(url, { method: "POST", redirect: "error", headers, body }, { proxyOptions: proxyOptionsFromCredentials(credentials) });
 
     if (!response.ok) {
       const errorText = await response.text();
@@ -153,7 +154,7 @@ export async function refreshClineToken(refreshToken, log) {
 
   return dedupRefresh("cline", refreshToken, async () => {
     try {
-      const response = await fetch(PROVIDERS.cline?.refreshUrl, {
+      const response = await fetchOAuth(PROVIDERS.cline?.refreshUrl, {
         redirect: "error", method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -204,7 +205,7 @@ export async function refreshGoogleToken(refreshToken, clientId, clientSecret, l
   if (!refreshToken) return null;
   return dedupRefresh(`google:${clientId}`, refreshToken, async () => {
   try {
-    const response = await fetch(OAUTH_ENDPOINTS.google.token, {
+    const response = await fetchOAuth(OAUTH_ENDPOINTS.google.token, {
       redirect: "error", method: "POST",
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",
@@ -259,7 +260,7 @@ export async function refreshCodexToken(refreshToken, log) {
   if (!refreshToken) return null;
   return dedupRefresh("codex", refreshToken, async () => {
     try {
-      const response = await fetch(OAUTH_ENDPOINTS.openai.token, {
+      const response = await fetchOAuth(OAUTH_ENDPOINTS.openai.token, {
         redirect: "error", method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -341,14 +342,17 @@ export async function refreshKiroToken(refreshToken, providerSpecificData, log, 
       return null;
     }
 
-    const response = await proxyAwareFetch(refreshRequest.tokenEndpoint, {
+    const response = await fetchOAuth(refreshRequest.tokenEndpoint, {
       method: "POST",
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",
         Accept: "application/json",
       },
       body: refreshRequest.body,
-    }, proxyOptions);
+    }, {
+      proxyOptions, httpsOnly: true,
+      allowHosts: ["login.microsoftonline.com", "login.microsoft.com", "login.windows.net"],
+    });
 
     if (!response.ok) {
       const errorText = await response.text();
@@ -378,10 +382,10 @@ export async function refreshKiroToken(refreshToken, providerSpecificData, log, 
   if (clientId && clientSecret) {
     const isIDC = authMethod === "idc";
     const endpoint = isIDC && region
-      ? `https://oidc.${region}.amazonaws.com/token`
+      ? `https://oidc.${assertValidAwsRegion(region)}.amazonaws.com/token`
       : "https://oidc.us-east-1.amazonaws.com/token";
 
-    const response = await proxyAwareFetch(endpoint, {
+    const response = await fetchOAuth(endpoint, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -393,7 +397,7 @@ export async function refreshKiroToken(refreshToken, providerSpecificData, log, 
         refreshToken: refreshToken,
         grantType: "refresh_token",
       }),
-    }, proxyOptions);
+    }, { proxyOptions });
 
     if (!response.ok) {
       const errorText = await response.text();
@@ -419,7 +423,7 @@ export async function refreshKiroToken(refreshToken, providerSpecificData, log, 
     };
   }
 
-  const response = await proxyAwareFetch(PROVIDERS.kiro.tokenUrl, {
+  const response = await fetchOAuth(PROVIDERS.kiro.tokenUrl, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -429,7 +433,7 @@ export async function refreshKiroToken(refreshToken, providerSpecificData, log, 
     body: JSON.stringify({
       refreshToken: refreshToken,
     }),
-  }, proxyOptions);
+  }, { proxyOptions });
 
   if (!response.ok) {
     const errorText = await response.text();
@@ -470,7 +474,7 @@ export async function refreshCopilotToken(githubAccessToken, log) {
   if (!githubAccessToken) return null;
   return dedupRefresh("copilot", githubAccessToken, async () => {
   try {
-    const response = await fetch(PROVIDER_OAUTH["github"]?.copilotTokenUrl, {
+    const response = await fetchOAuth(PROVIDER_OAUTH["github"]?.copilotTokenUrl, {
       redirect: "error",
       headers: {
         "Authorization": `token ${githubAccessToken}`,
@@ -518,7 +522,7 @@ export async function refreshCodebuddyToken(refreshToken, log) {
   if (!refreshToken) return null;
   return dedupRefresh("codebuddy-cn", refreshToken, async () => {
     const oauth = PROVIDER_OAUTH["codebuddy-cn"] || {};
-    const response = await fetch(oauth.refreshUrl, {
+    const response = await fetchOAuth(oauth.refreshUrl, {
       redirect: "error", method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -569,7 +573,7 @@ export async function refreshCodebuddyIntlToken(refreshToken, log) {
   if (!refreshToken) return null;
   return dedupRefresh("codebuddy-intl", refreshToken, async () => {
     const oauth = PROVIDER_OAUTH["codebuddy-intl"] || {};
-    const response = await fetch(oauth.refreshUrl, {
+    const response = await fetchOAuth(oauth.refreshUrl, {
       redirect: "error", method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -629,7 +633,7 @@ export async function refreshTraeToken(refreshToken, credentials, log) {
 
   return dedupRefresh("trae", refreshToken, async () => {
     try {
-      const response = await fetch(url, {
+      const response = await fetchOAuth(url, {
         redirect: "error", method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -726,7 +730,7 @@ export async function refreshMiniMaxCodeToken(provider, refreshToken, log) {
   if (!tokenUrl || !refreshToken) return null;
   return dedupRefresh(provider, refreshToken, async () => {
     try {
-      const response = await fetch(tokenUrl, {
+      const response = await fetchOAuth(tokenUrl, {
         redirect: "error", method: "POST",
         headers: {
           "Content-Type": "application/x-www-form-urlencoded",
@@ -740,7 +744,7 @@ export async function refreshMiniMaxCodeToken(provider, refreshToken, log) {
           audience: "agent-backend",
         }).toString(),
         signal: AbortSignal.timeout(30000),
-      });
+      }, { timeoutMs: 30000 });
       const data = await response.json().catch(() => null);
       if (!response.ok || (data && typeof data.error === "string" && data.error)) {
         const code = data?.error || `HTTP ${response.status}`;
@@ -775,7 +779,7 @@ export async function refreshNousToken(refreshToken, log) {
   if (!refreshToken) return null;
   return dedupRefresh("nous", refreshToken, async () => {
     try {
-      const tokenResponse = await fetch("https://portal.nousresearch.com/api/oauth/token", {
+      const tokenResponse = await fetchOAuth("https://portal.nousresearch.com/api/oauth/token", {
         redirect: "error", method: "POST",
         headers: {
           "Content-Type": "application/x-www-form-urlencoded",
@@ -788,7 +792,7 @@ export async function refreshNousToken(refreshToken, log) {
           client_id: "hermes-cli",
         }),
         signal: AbortSignal.timeout(30000),
-      });
+      }, { timeoutMs: 30000 });
 
       if (!tokenResponse.ok) {
         const error = await tokenResponse.text().catch(() => "");
@@ -809,7 +813,7 @@ export async function refreshNousToken(refreshToken, log) {
       let agentKeyId = null;
       let agentKeyExpiresAt = null;
       try {
-        const agentKeyResponse = await fetch("https://portal.nousresearch.com/api/oauth/agent-key", {
+        const agentKeyResponse = await fetchOAuth("https://portal.nousresearch.com/api/oauth/agent-key", {
           redirect: "error", method: "POST",
           headers: {
             "Content-Type": "application/json",

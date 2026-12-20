@@ -1,5 +1,5 @@
 import { GITLAB_CONFIG } from "../constants/oauth.js";
-import { fetchConfigured } from "../../../shared/utils/ssrfGuard.js";
+import { fetchOAuth } from "../../../shared/utils/ssrfGuard.js";
 import { readBodyTextCapped } from "../../../../open-sse/utils/proxyShared.js";
 
 // GitLab Duo - Authorization Code Flow with PKCE
@@ -33,10 +33,12 @@ const gitlab = {
       code_verifier: codeVerifier,
     });
     if (clientSecret) body.set("client_secret", clientSecret);
-    // Fetcher ter-thread dari route: remote fetchPublic, lokal
-    // fetchConfigured (GitLab self-hosted LAN tetap sah). Default
-    // fetchConfigured, bukan fetch mentah.
-    const fetcher = typeof meta.fetcher === "function" ? meta.fetcher : fetchConfigured;
+    // Fetcher ter-thread dari route: remote fetchOAuth public,
+    // lokal fetchOAuth configured (GitLab self-hosted LAN sah,
+    // hop keluar publik). Default configured, bukan fetch mentah.
+    const fetcher = typeof meta.fetcher === "function"
+      ? meta.fetcher
+      : (u, i) => fetchOAuth(u, i, { mode: "configured" });
     const response = await fetcher(`${baseUrl}${config.tokenUrlPath}`, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },

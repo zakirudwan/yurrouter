@@ -1,4 +1,5 @@
 import { Buffer } from "node:buffer";
+import { assertPublicUrlResolved } from "../../src/shared/utils/ssrfGuard.js";
 
 // Gemini Live API realtime STT transport.
 //
@@ -91,12 +92,21 @@ function firstNumberField(formData, key, fallback) {
  *   incremental inputTranscription deltas (sttCore shapes verbose_json from them).
  * @throws {GeminiLiveError} with .status for the sttCore error envelope.
  */
-export async function transcribeGeminiLive({ cfg, file, model, token, formData, mimeType }) {
+export async function transcribeGeminiLive({ cfg, file, model, token, formData, mimeType, signal }) {
   const WS = globalThis.WebSocket;
   if (!WS) throw new GeminiLiveError("Gemini Live transport needs global WebSocket (Node >= 22)", 502);
 
   const buf = Buffer.from(await file.arrayBuffer());
   if (!buf.length) throw new GeminiLiveError("Empty audio file", 400);
+  if (buf.length > 32 * 1024 * 1024) throw new GeminiLiveError("Audio exceeds 32 MiB cap", 413);
+  // WS target: metadata/privat ditolak, hostname resolve publik
+  // sebelum dial (key di query hanya ke host publik tervalidasi).
+  {
+    const httpsBase = new URL(cfg.baseUrl);
+    httpsBase.protocol = "https:";
+    await assertPublicUrlResolved(httpsBase.toString(), { signal });
+  }
+  if (signal?.aborted) throw new GeminiLiveError("Aborted", 499);
 
   const instruction = firstStringField(formData, "prompt") || "Transcribe the spoken audio verbatim.";
   const language = firstStringField(formData, "language");
@@ -118,6 +128,7 @@ export async function transcribeGeminiLive({ cfg, file, model, token, formData, 
     let ws = null;
     let generation = 0;       // socket identity: superseded closes never settle
     let sentBytes = 0;        // audio prefix already handed to the live socket
+    let receivedBytes = 0;    // cap frame masuk total 8MiB
     let goAwayReconnects = GOAWAY_RECONNECTS;
 
     const arm = (ms, message) => {
@@ -217,6 +228,11 @@ export async function transcribeGeminiLive({ cfg, file, model, token, formData, 
         },
         onMessage: (ev) => {
           if (settled || gen !== generation) return;
+          receivedBytes += typeof ev?.data === "string" ? ev.data.length : (ev?.data?.byteLength || 0);
+          if (receivedBytes > 8 * 1024 * 1024) {
+            fail(new GeminiLiveError("Gemini Live response exceeds cap of 8388608 bytes (too large)", 502));
+            return;
+          }
           const frame = parseFrame(ev?.data);
           if (!frame) return;
 

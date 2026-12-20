@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { createProviderConnection } from "@/models";
 import { isLocalRequest } from "@/dashboardGuard";
-import { assertHttpUrl, assertPublicUrlResolved, fetchPublic } from "@/shared/utils/ssrfGuard.js";
+import { assertHttpUrl, assertPublicUrlResolved, fetchOAuth } from "@/shared/utils/ssrfGuard.js";
 
 const GITLAB_DEFAULT_BASE = "https://gitlab.com";
 
@@ -35,9 +35,9 @@ export async function POST(request) {
     }
 
     // Verify token by fetching current user
-    const userRes = await (guarded ? fetchPublic : fetch)(`${base}/api/v4/user`, {
+    const userRes = await fetchOAuth(`${base}/api/v4/user`, {
       headers: { "Private-Token": token.trim(), Accept: "application/json" },
-    });
+    }, { mode: guarded ? "public" : "configured" });
 
     if (!userRes.ok) {
       const err = await userRes.text();

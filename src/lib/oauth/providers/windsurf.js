@@ -1,5 +1,6 @@
 import { WINDSURF_CONFIG } from "../constants/oauth.js";
 import { extractJsonPath } from "./_shared.js";
+import { fetchPublic } from "../../../shared/utils/ssrfGuard.js";
 
 // ───────────────────────────────────────────────────────────────────────────
 // Windsurf OAuth helpers
@@ -7,7 +8,10 @@ import { extractJsonPath } from "./_shared.js";
 
 async function windsurfSeatRequest(baseUrl, path, body) {
   const url = `${baseUrl.replace(/\/$/, "")}${path}`;
-  const res = await fetch(url, {
+  // apiServerUrl dari respons RegisterUser: https + publik terpin
+  // saja (SSRF3c), cap 1MiB + deadline 15s.
+  if (new URL(url).protocol !== "https:") throw new Error(`Windsurf ${path} apiServerUrl must use https`);
+  const res = await fetchPublic(url, {
     method: "POST",
     headers: {
       Accept: "application/json",
@@ -15,7 +19,7 @@ async function windsurfSeatRequest(baseUrl, path, body) {
       "User-Agent": WINDSURF_CONFIG.userAgent,
     },
     body: JSON.stringify(body),
-  });
+  }, { maxBytes: 1024 * 1024, timeoutMs: 15000 });
   const text = await res.text();
   if (!res.ok) throw new Error(`Windsurf ${path} HTTP ${res.status}: ${text.slice(0, 200)}`);
   try { return JSON.parse(text); } catch { throw new Error(`Windsurf ${path} invalid JSON`); }

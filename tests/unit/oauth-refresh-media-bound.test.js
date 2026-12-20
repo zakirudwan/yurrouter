@@ -67,6 +67,7 @@ vi.mock("../../open-sse/services/tokenRefresh.js", () => ({
 }));
 
 import { handleEmbeddingsCore } from "../../open-sse/handlers/embeddingsCore.js";
+import { setRawFetchForTests } from "../../open-sse/utils/proxyFetch.js";
 import { handleImageGenerationCore } from "../../open-sse/handlers/imageGenerationCore.js";
 import { handleVideoProxyCore } from "../../open-sse/handlers/videoCore.js";
 
@@ -102,8 +103,11 @@ describe("media core lewat bound gate DB (bukan persist tanpa CAS)", () => {
       idToken: "id-new",
     });
     vi.stubGlobal("fetch", vi.fn());
+    // SSRF3c media core lewat fetchConfiguredGuarded ->
+    // proxyAwareFetch (rawFetch seam) ke mock yang sama.
+    setRawFetchForTests((...args) => globalThis.fetch(...args));
   });
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => { setRawFetchForTests(null); vi.unstubAllGlobals(); });
 
   it("embeddings 401: bound gate dipakai, onCredentialsRefreshed tidak, retry token baru", async () => {
     fetch
@@ -131,7 +135,7 @@ describe("media core lewat bound gate DB (bukan persist tanpa CAS)", () => {
     expect(credentials.accessToken).toBe("at-new");
     expect(credentials.expiresAt).toBe("2026-12-20T05:00:00.000Z");
     expect(credentials.idToken).toBe("id-new");
-    expect(fetch.mock.calls[1][1].headers.Authorization).toBe("Bearer at-new");
+    expect(new Headers(fetch.mock.calls[1][1].headers).get("authorization")).toBe("Bearer at-new");
   });
 
   it("image 401: bound gate dipakai, expiresAt/lastRefreshAt/idToken tidak dibuang", async () => {
@@ -159,7 +163,7 @@ describe("media core lewat bound gate DB (bukan persist tanpa CAS)", () => {
     expect(credentials.expiresAt).toBe("2026-12-20T05:00:00.000Z");
     expect(credentials.lastRefreshAt).toBe("2026-12-20T01:00:00.000Z");
     expect(credentials.idToken).toBe("id-new");
-    expect(fetch.mock.calls[1][1].headers.Authorization).toBe("Bearer at-new");
+    expect(new Headers(fetch.mock.calls[1][1].headers).get("authorization")).toBe("Bearer at-new");
   });
 
   it("video 401: bound gate dipakai, onCredentialsRefreshed tidak, retry token baru", async () => {
@@ -190,6 +194,6 @@ describe("media core lewat bound gate DB (bukan persist tanpa CAS)", () => {
     expect(credentials.expiresAt).toBe("2026-12-20T05:00:00.000Z");
     expect(credentials.lastRefreshAt).toBe("2026-12-20T01:00:00.000Z");
     expect(credentials.idToken).toBe("id-new");
-    expect(fetch.mock.calls[1][1].headers.Authorization).toBe("Bearer at-new");
+    expect(new Headers(fetch.mock.calls[1][1].headers).get("authorization")).toBe("Bearer at-new");
   });
 });

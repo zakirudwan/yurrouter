@@ -1,4 +1,5 @@
 import { resolveOllamaLocalHost } from "../../config/providers.js";
+import { ttsFetch } from "./_base.js";
 import { responseToBase64, throwUpstreamError } from "./_base.js";
 
 const DEFAULT_MODEL = "phonon:multilingual";
@@ -54,17 +55,17 @@ export default {
 
     let res;
     try {
-      res = await fetch(`${host}/v1/audio/speech`, {
+      res = await ttsFetch(`${host}/v1/audio/speech`, {
         method: "POST",
         headers,
         body: JSON.stringify(payload),
-      });
+      }, credentials);
 
       // If requested phonon model 404s, discover installed phonon tags or fallback
       if (!res.ok && res.status === 404 && ttsModel.startsWith("phonon")) {
         let altModel = null;
         try {
-          const tagsRes = await fetch(`${host}/api/tags`).catch(() => null);
+          const tagsRes = await ttsFetch(`${host}/api/tags`, credentials).catch(() => null);
           if (tagsRes && tagsRes.ok) {
             const data = await tagsRes.json().catch(() => ({}));
             const installedModels = (data.models || []).map((m) => m.name || m.model).filter(Boolean);
@@ -78,11 +79,11 @@ export default {
         }
 
         if (altModel) {
-          const retryModelRes = await fetch(`${host}/v1/audio/speech`, {
+          const retryModelRes = await ttsFetch(`${host}/v1/audio/speech`, {
             method: "POST",
             headers,
             body: JSON.stringify({ ...payload, model: altModel }),
-          });
+          }, credentials);
           if (retryModelRes.ok) {
             return responseToBase64(retryModelRes, responseFormat || "wav");
           }
@@ -96,11 +97,11 @@ export default {
       if (!res.ok && res.status === 400 && voice !== DEFAULT_VOICE) {
         const errText = await res.clone().text().catch(() => "");
         if (errText.includes("voice") && errText.includes("not found")) {
-          const retryVoiceRes = await fetch(`${host}/v1/audio/speech`, {
+          const retryVoiceRes = await ttsFetch(`${host}/v1/audio/speech`, {
             method: "POST",
             headers,
             body: JSON.stringify({ ...payload, model: ttsModel, voice: DEFAULT_VOICE }),
-          });
+          }, credentials);
           if (retryVoiceRes.ok) {
             return responseToBase64(retryVoiceRes, responseFormat || "wav");
           }

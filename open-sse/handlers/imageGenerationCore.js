@@ -4,6 +4,7 @@ import { refreshConnectionCredentials as coreRefreshConnectionCredentials } from
 import { getExecutor } from "../executors/index.js";
 import { getImageAdapter } from "./imageProviders/index.js";
 import { urlToBase64 } from "./imageProviders/_base.js";
+import { fetchConfiguredGuarded, proxyOptionsFromCredentials, CAP_MEDIA_BYTES } from "../../src/shared/utils/ssrfGuard.js";
 
 function serializeRequestBody(requestBody) {
   if (typeof FormData !== "undefined" && requestBody instanceof FormData) return requestBody;
@@ -111,11 +112,11 @@ export async function handleImageGenerationCore({
 
   let providerResponse;
   try {
-    providerResponse = await fetch(url, {
+    providerResponse = await fetchConfiguredGuarded(url, {
       method: "POST",
       headers,
       body: serializeRequestBody(requestBody),
-    });
+    }, { proxyOptions: proxyOptionsFromCredentials(credentials), maxBytes: CAP_MEDIA_BYTES, timeoutMs: 180000 });
   } catch (error) {
     const errMsg = formatProviderError(error, provider, model, HTTP_STATUS.BAD_GATEWAY);
     log?.debug?.("IMAGE", `Fetch error: ${errMsg}`);
@@ -158,11 +159,11 @@ export async function handleImageGenerationCore({
         const retryBody = await adapter.buildBody(model, body);
         const retryHeaders = adapter.buildHeaders(credentials, retryBody, model, body);
         const retryUrl = adapter.buildUrl(model, credentials, body);
-        providerResponse = await fetch(retryUrl, {
+        providerResponse = await fetchConfiguredGuarded(retryUrl, {
           method: "POST",
           headers: retryHeaders,
           body: serializeRequestBody(retryBody),
-        });
+        }, { proxyOptions: proxyOptionsFromCredentials(credentials), maxBytes: CAP_MEDIA_BYTES, timeoutMs: 180000 });
       } catch {
         log?.warn?.("TOKEN", `${provider.toUpperCase()} | retry after refresh failed`);
       }
@@ -179,11 +180,11 @@ export async function handleImageGenerationCore({
       log?.warn?.("IMAGE", `${provider.toUpperCase()} | ${model} | retrying with fallback request`);
       try {
         const fallbackHeaders = adapter.buildHeaders(credentials, fallbackBody, model, body);
-        providerResponse = await fetch(url, {
+        providerResponse = await fetchConfiguredGuarded(url, {
           method: "POST",
           headers: fallbackHeaders,
           body: serializeRequestBody(fallbackBody),
-        });
+        }, { proxyOptions: proxyOptionsFromCredentials(credentials), maxBytes: CAP_MEDIA_BYTES, timeoutMs: 180000 });
         requestBody = fallbackBody;
         headers = fallbackHeaders;
       } catch {
@@ -210,6 +211,7 @@ export async function handleImageGenerationCore({
         onRequestSuccess,
         onUsage,
         url,
+        proxyOptions: proxyOptionsFromCredentials(credentials),
         requestBody,
         model,
         body,
