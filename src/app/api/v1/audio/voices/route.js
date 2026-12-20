@@ -21,7 +21,7 @@ export async function GET(request) {
 
     if (!provider || !VOICE_PROVIDERS.has(provider)) {
       return Response.json(
-        { error: { message: `provider must be one of: ${Object.keys(PROVIDER_API).join(", ")}`, type: "invalid_request_error" } },
+        { error: { message: `provider must be one of: ${[...VOICE_PROVIDERS].join(", ")}`, type: "invalid_request_error" } },
         { status: 400, headers: { "Access-Control-Allow-Origin": "*" } },
       );
     }

@@ -6,13 +6,19 @@ vi.mock("next/server", () => ({
 }));
 
 const { POST } = await import("../../src/app/api/providers/validate/route.js");
+const { setRawFetchForTests } = await import("../../open-sse/utils/proxyFetch.js");
 const request = (apiKey = "fal-test-key", provider = "fal-ai") => new Request("http://localhost/api/providers/validate", {
   method: "POST", headers: { "Content-Type": "application/json" },
   body: JSON.stringify({ provider, apiKey }),
 });
 
-beforeEach(() => vi.stubGlobal("fetch", vi.fn()));
-afterEach(() => vi.unstubAllGlobals());
+beforeEach(() => {
+  vi.stubGlobal("fetch", vi.fn());
+  // SSRF3c: validate lewat fetchConfiguredGuarded -> proxyAwareFetch
+  // (rawFetch seam), bukan global fetch; delegasi ke mock yang sama.
+  setRawFetchForTests((...args) => globalThis.fetch(...args));
+});
+afterEach(() => { setRawFetchForTests(null); vi.unstubAllGlobals(); });
 
 describe("Fal API-key validation (#993)", () => {
   it("checks a new key through the model catalog without submitting a generation", async () => {
@@ -24,7 +30,7 @@ describe("Fal API-key validation (#993)", () => {
     const [url, options] = fetch.mock.calls[0];
     expect(url).toBe("https://api.fal.ai/v1/models?limit=1");
     expect(options.method || "GET").toBe("GET");
-    expect(options.headers.Authorization).toBe("Key fal-test-key");
+    expect(new Headers(options.headers).get("authorization")).toBe("Key fal-test-key");
     expect(options.body).toBeUndefined();
     expect(options.signal).toBeInstanceOf(AbortSignal);
   });

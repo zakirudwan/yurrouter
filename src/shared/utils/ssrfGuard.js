@@ -564,6 +564,20 @@ function guardedTransport(baseTransport, configuredOrigin, proxyOptions, { publi
   }, proxyOptions);
 }
 
+// Hop awal configured tanpa proxy (fetchOAuth mode configured +
+// fetchConfigured lama): transport mentah/global fetch tidak punya
+// pin (hop awal boleh privat) dan dulu juga tanpa connectGuard —
+// hostname operator yang rebind ke LAN/metadata lolos. Bungkus
+// per hop: hostname non-lokal public-only, literal privat/
+// localhost non-metadata; hop keluar origin sudah terpin
+// (dispatcher) sehingga guard tidak ditimpa.
+function connectGuardedTransport(baseTransport, proxyOptions = null) {
+  return (u, i) => baseTransport(u, {
+    ...i,
+    ...(i.dispatcher ? {} : { connectGuard: connectGuardModeForUrl(u) }),
+  }, proxyOptions);
+}
+
 // Kelas B media/validate: baseUrl registry/admin boleh privat
 // (localhost comfy/sdwebui/coqui/searxng, Ollama LAN), tapi hop
 // awal metadata/userinfo/skema ditolak, hostname non-lokal
@@ -637,7 +651,7 @@ export async function fetchConfigured(url, init = {}, {
   const { signal, deadlineAt, cleanup } = combineDeadlineSignal(init.signal, timeoutMs);
   try {
     const res = await fetchConfiguredTransport(url, { ...init, signal }, {
-      transport: (u, i) => fetch(u, i),
+      transport: connectGuardedTransport((u, i) => fetch(u, i)),
       maxRedirects,
       pinPublicHops: true,
       crossOriginCredentialBody,
@@ -706,9 +720,8 @@ export async function fetchOAuth(url, init = {}, {
         });
       } else {
         res = await fetchConfiguredTransport(url, { ...init, signal }, {
-          transport: transport
-            ? (u, i) => transport(u, i, proxyOptions)
-            : (u, i) => fetch(u, i),
+          transport: connectGuardedTransport(
+            transport || ((u, i) => fetch(u, i)), proxyOptions),
           maxRedirects, pinPublicHops: true,
           crossOriginCredentialBody: "reject",
           stripCredentialQueryCrossOrigin: true,

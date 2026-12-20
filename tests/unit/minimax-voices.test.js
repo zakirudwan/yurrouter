@@ -6,6 +6,7 @@ vi.mock("../../src/lib/localDb.js", () => ({
 
 import { getProviderConnections } from "../../src/lib/localDb.js";
 import { GET } from "../../src/app/api/media-providers/tts/minimax/voices/route.js";
+import { setRawFetchForTests } from "../../open-sse/utils/proxyFetch.js";
 
 const originalFetch = global.fetch;
 
@@ -13,9 +14,13 @@ describe("MiniMax voices API", () => {
   beforeEach(() => {
     global.fetch = vi.fn();
     vi.clearAllMocks();
+    // SSRF3c: voices lewat fetchConfiguredGuarded -> proxyAwareFetch
+    // (rawFetch seam), bukan global fetch; delegasi ke mock yang sama.
+    setRawFetchForTests((...args) => globalThis.fetch(...args));
   });
 
   afterEach(() => {
+    setRawFetchForTests(null);
     global.fetch = originalFetch;
   });
 
@@ -40,17 +45,13 @@ describe("MiniMax voices API", () => {
 
     expect(response.status).toBe(200);
     expect(getProviderConnections).toHaveBeenCalledWith({ provider: "minimax", isActive: true });
-    expect(global.fetch).toHaveBeenCalledWith(
-      "https://api.minimax.io/v1/get_voice",
-      expect.objectContaining({
-        method: "POST",
-        headers: expect.objectContaining({
-          Authorization: "Bearer test-key",
-          "Content-Type": "application/json",
-        }),
-        body: JSON.stringify({ voice_type: "all" }),
-      })
-    );
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+    const [calledUrl, calledInit] = global.fetch.mock.calls[0];
+    expect(calledUrl).toBe("https://api.minimax.io/v1/get_voice");
+    expect(calledInit.method).toBe("POST");
+    expect(new Headers(calledInit.headers).get("authorization")).toBe("Bearer test-key");
+    expect(new Headers(calledInit.headers).get("content-type")).toBe("application/json");
+    expect(calledInit.body).toBe(JSON.stringify({ voice_type: "all" }));
     expect(body.byLang.English.voices[0].id).toBe("English_expressive_narrator");
     expect(body.byLang["Chinese (Mandarin)"].voices[0].id).toBe("Chinese (Mandarin)_female_beijing");
     expect(body.byLang.Custom.voices[0]).toMatchObject({

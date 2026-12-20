@@ -183,7 +183,10 @@ jobs:
             unit/ssrf3-fix2.test.js \
             unit/ssrf3-fix3.test.js \
             unit/settings-secret-redact.test.js \
-            unit/ssrf3c-guarded.test.js; do
+            unit/ssrf3c-guarded.test.js \
+            unit/audio-voices-internal-auth.test.js \
+            unit/fal-provider-validation.test.js \
+            unit/minimax-voices.test.js; do
             if [ -f "$f" ]; then files="$files $f"; else missing="$missing $f"; fi
           done
           if [ -n "$missing" ]; then

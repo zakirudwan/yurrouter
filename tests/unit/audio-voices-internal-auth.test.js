@@ -109,4 +109,13 @@ describe("public no-auth voice listing (#1551)", () => {
     expect((await res.json()).voices[0]).toMatchObject({ id: "v1", name: "Example", lang: "en" });
     expect(mocks.eleven).toHaveBeenCalledWith("eleven-key");
   });
+
+  it.each(["", "provider=bogus"])("provider kosong/bogus (%s) -> 400 daftar provider, bukan 502", async (query) => {
+    const res = await remoteVoices(query);
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error.type).toBe("invalid_request_error");
+    expect(body.error.message).toBe(
+      "provider must be one of: elevenlabs, deepgram, inworld, edge-tts, local-device");
+  });
 });

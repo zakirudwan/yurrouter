@@ -97,7 +97,6 @@ async function tryDedicatedProvider({ provider, providerConfig, body, credential
   const timeout = Math.min(providerConfig.timeoutMs || 10000, Math.max(remaining, 1000));
   // Kelas B: baseUrl registry/admin (SearXNG localhost sah),
   // cap 8MiB + deadline total termasuk body.
-  const timer = null;
 
   log?.info?.("SEARCH", `${provider.id} | "${params.query.slice(0, 80)}" | type=${params.searchType}`);
 

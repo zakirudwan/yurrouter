@@ -189,3 +189,80 @@ describe("fetchOAuth", () => {
     expect(transport).not.toHaveBeenCalled();
   });
 });
+
+describe("connectGuard hop awal configured (revise P2)", () => {
+  // Transport tes meniru kontrak proxyAwareFetch: connectGuard
+  // diterjemahkan ke guarded lookup; DNS palsu me-rebind hostname
+  // ke alamat `rebind`. Tanpa connectGuard, transport lolos —
+  // persis lubang lama (mutation: cabut bungkus -> tes merah).
+  const honoringTransport = (rebind, calls) => async (u, i, p) => {
+    calls.push([u, i, p]);
+    if (i.connectGuard && !i.dispatcher) {
+      const host = new URL(u).hostname;
+      const isLiteral = /^[0-9.]+$/.test(host) || host.includes(":") || host === "localhost";
+      if (!isLiteral) {
+        const lookup = guard.createGuardedLookup(i.connectGuard,
+          (h, o, cb) => cb(null, [{ address: rebind, family: 4 }]));
+        await new Promise((resolve, reject) =>
+          lookup(host, { all: true }, (err) => (err ? reject(err) : resolve())));
+      }
+    }
+    return new Response("{}", { status: 200 });
+  };
+
+  it("fetchOAuth configured: hostname rebind LAN/metadata diblokir public-only", async () => {
+    for (const rebind of ["192.168.1.50", "169.254.169.254", "10.0.0.9"]) {
+      const calls = [];
+      await expect(guard.fetchOAuth("https://nas.example.test/oauth/token",
+        { method: "POST", body: "grant_type=x" },
+        { transport: honoringTransport(rebind, calls), mode: "configured" }))
+        .rejects.toThrow(/Blocked URL/);
+      expect(calls[0][1].connectGuard).toBe("public-only");
+    }
+  });
+
+  it("fetchOAuth configured: literal LAN + localhost jalan non-metadata; hostname publik jalan", async () => {
+    for (const url of ["http://192.168.1.50:8929/oauth/token", "http://localhost:8929/oauth/token", "http://127.0.0.1:8929/oauth/token"]) {
+      const calls = [];
+      const res = await guard.fetchOAuth(url, { method: "POST", body: "grant_type=x" },
+        { transport: honoringTransport("192.168.1.50", calls), mode: "configured" });
+      expect(res.status).toBe(200);
+      expect(calls[0][1].connectGuard).toBe("non-metadata");
+    }
+    const calls = [];
+    const res = await guard.fetchOAuth("https://auth.example.test/token", {},
+      { transport: honoringTransport("93.184.216.34", calls), mode: "configured" });
+    expect(res.status).toBe(200);
+    expect(calls[0][1].connectGuard).toBe("public-only");
+  });
+
+  it("fetchOAuth configured: connectGuard per hop same-origin, hop keluar terpin", async () => {
+    const calls = [];
+    const transport = async (u, i, p) => {
+      calls.push([u, i, p]);
+      if (calls.length === 1) return new Response(null, { status: 302, headers: { location: "https://nas.example.test/step2" } });
+      if (calls.length === 2) return new Response(null, { status: 302, headers: { location: "https://other.example.test/cb" } });
+      return new Response("{}", { status: 200 });
+    };
+    const res = await guard.fetchOAuth("https://nas.example.test/oauth/token", {},
+      { transport, mode: "configured" });
+    expect(res.status).toBe(200);
+    expect(calls[0][1].connectGuard).toBe("public-only");
+    expect(calls[1][1].connectGuard).toBe("public-only");
+    expect(calls[2][1].dispatcher).toBeTruthy(); // keluar origin: pin publik
+  });
+
+  it("fetchConfigured lama: lubang sama ditutup (hostname public-only, literal/localhost non-metadata)", async () => {
+    const calls = [];
+    globalThis.fetch = honoringTransport("192.168.1.50", calls);
+    await expect(guard.fetchConfigured("https://nas.example.test/v1/models"))
+      .rejects.toThrow(/Blocked URL/);
+    expect(calls[0][1].connectGuard).toBe("public-only");
+    for (const url of ["http://192.168.1.50:11434/api/tags", "http://localhost:11434/api/tags"]) {
+      calls.length = 0;
+      const res = await guard.fetchConfigured(url);
+      expect(res.status).toBe(200);
+      expect(calls[0][1].connectGuard).toBe("non-metadata");
+    }
+  });
+});
