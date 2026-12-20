@@ -4,6 +4,8 @@
 // chatCore log, providerConnectionResponse, headroom proxy — supaya
 // klasifikasinya tidak drift antar salinan.
 import { isPrivateIp } from "./privateIp.js";
+import dns from "node:dns";
+import { isIP } from "node:net";
 
 export const RELAY_SECRET_RE = /^[0-9a-f]{48}$/;
 export const MAX_HEADERS = 128;
@@ -322,7 +324,7 @@ export function stripResponseHeaders(headers, { keepSetCookie = true } = {}) {
 // Hitung chunk terdekompresi (yang terlihat reader), lewat cap ->
 // cancel reader + error. Pola batch 1b.
 export function capBodyStream(body, maxBytes, label = "body") {
-  if (!body || typeof body.getReader !== "function" || !Number.isFinite(maxBytes)) return body;
+  if (!body || typeof body.getReader !== "function" || !Number.isFinite(maxBytes) || body.locked) return body;
   const reader = body.getReader();
   let total = 0;
   return new ReadableStream({
@@ -333,7 +335,7 @@ export function capBodyStream(body, maxBytes, label = "body") {
         total += value?.byteLength ?? value?.length ?? 0;
         if (total > maxBytes) {
           await reader.cancel().catch(() => {});
-          controller.error(new Error(`${label} exceeds cap of ${maxBytes} bytes (too large)`));
+          controller.error(Object.assign(new Error(`${label} exceeds cap of ${maxBytes} bytes (too large)`), { code: "RESPONSE_TOO_LARGE", nonRetryable: true }));
           return;
         }
         controller.enqueue(value);
@@ -361,4 +363,145 @@ export async function readBodyTextCapped(response, maxBytes, label = "response b
   if (!response?.body) return "";
   const bytes = await readBodyBytesCapped(response.body, maxBytes, label);
   return new TextDecoder().decode(bytes);
+}
+
+// ─── SSRF3 connect guard (executor hop awal + proxyFetch direct) ──────
+// Mode "public-only": semua IP connect wajib publik. Mode
+// "non-metadata": privat/lokal terkonfigurasi boleh, metadata tidak
+// pernah. Pola guarded-lookup diadopsi dari OmniRoute (validasi alamat
+// yang sama dengan yang dipakai connect, bukan cek DNS terpisah).
+export function blockedUrlError(message) {
+  return Object.assign(new Error(`Blocked URL: ${message}`), { nonRetryable: true });
+}
+const METADATA_HOSTNAMES = new Set(["metadata.google.internal", "metadata.goog"]);
+export function isMetadataIp(address) {
+  const bytes = ipToBytes(String(address || ""));
+  if (!bytes) return false;
+  // 169.254/16 link-local metadata + Alibaba Cloud 100.100.100.200.
+  const isMetadataV4 = (b) => (b[0] === 169 && b[1] === 254)
+    || (b[0] === 100 && b[1] === 100 && b[2] === 100 && b[3] === 200);
+  if (bytes.length === 4) return isMetadataV4(bytes);
+  // fd00:ec2::254 (AWS IMDS IPv6)
+  if (bytes[0]===0xfd && bytes[1]===0x00 && bytes[2]===0x0e && bytes[3]===0xc2
+      && bytes.slice(4,14).every((x)=>x===0) && bytes[14]===0x02 && bytes[15]===0x54) return true;
+  // IPv4-mapped / NAT64 / 6to4 / v4-compatible: nilai IPv4 tertanam.
+  const embedded = isMetadataV4;
+  if (bytes.slice(0,10).every((x)=>x===0) && bytes[10]===0xff && bytes[11]===0xff) return embedded(bytes.slice(12));
+  if (bytes[0]===0 && bytes[1]===0x64 && bytes[2]===0xff && bytes[3]===0x9b
+      && bytes.slice(4,12).every((x)=>x===0)) return embedded(bytes.slice(12));
+  // NAT64 local-use 64:ff9b:1::/48 (RFC 6052 /48 embedding): IPv4 di
+  // byte 6-9; bentuk ekor byte 12-15 juga ditolak (translator lokal
+  // beda-beda, metadata tidak pernah sah di keduanya).
+  if (bytes[0]===0 && bytes[1]===0x64 && bytes[2]===0xff && bytes[3]===0x9b
+      && bytes[4]===0 && bytes[5]===1) {
+    return embedded(bytes.slice(6,10)) || embedded(bytes.slice(12));
+  }
+  if (bytes[0]===0x20 && bytes[1]===0x02) return embedded(bytes.slice(2,6));
+  if (bytes.slice(0,12).every((x)=>x===0)) return embedded(bytes.slice(12));
+  return false;
+}
+export function isMetadataHost(hostname) {
+  const host = normalizeHostname(hostname);
+  if (METADATA_HOSTNAMES.has(host)) return true;
+  return isIP(host) ? isMetadataIp(host) : false;
+}
+export function isLocalHostname(hostname) {
+  const host = normalizeHostname(hostname);
+  return host === "localhost" || host.endsWith(".localhost")
+    || host.endsWith(".local") || host.endsWith(".internal");
+}
+// Mode guard untuk hop awal terkonfigurasi operator: hostname non-lokal
+// public-only (rebinding ke privat diblokir), lokal/literal privat
+// non-metadata (self-hosted sah). Env opt-in menurunkan hostname
+// operator (mis. NAS LAN bernama publik) ke non-metadata; metadata
+// tetap diblokir di kedua mode.
+export function connectGuardModeForUrl(rawUrl, env = process.env) {
+  let parsed;
+  try { parsed = new URL(rawUrl); } catch { throw blockedUrlError("invalid URL"); }
+  const host = normalizeHostname(parsed.hostname);
+  if (isIP(host) || isLocalHostname(host)) return "non-metadata";
+  if (env?.YUR_ALLOW_PRIVATE_PROVIDER_HOSTNAMES === "1") return "non-metadata";
+  return "public-only";
+}
+// dns.lookup pengganti untuk undici Agent connect.lookup: resolve
+// SEKALI (all:true), validasi SEMUA alamat, callback alamat yang sama.
+// Campuran publik+privat / kosong / malformed = Blocked nonRetryable;
+// error DNS murni diteruskan apa adanya (retryable).
+export function createGuardedLookup(mode, lookupImpl = dns.lookup) {
+  return (hostname, options, callback) => {
+    if (typeof options === "function") { callback = options; options = {}; }
+    const host = normalizeHostname(hostname);
+    if (isMetadataHost(host)) return callback(blockedUrlError("metadata host"));
+    lookupImpl(hostname, { all: true, verbatim: true }, (err, addresses) => {
+      if (err) return callback(err);
+      if (!Array.isArray(addresses) || addresses.length === 0) {
+        return callback(blockedUrlError("DNS resolution failed (empty)"));
+      }
+      for (const entry of addresses) {
+        const address = entry?.address;
+        const family = entry?.family;
+        if (typeof address !== "string" || (family !== 4 && family !== 6) || isIP(address) !== family) {
+          return callback(blockedUrlError("DNS resolution malformed address"));
+        }
+        if (isMetadataIp(address)) return callback(blockedUrlError("hostname resolves to metadata host"));
+        if (mode === "public-only" && isPrivateIp(address)) {
+          return callback(blockedUrlError("hostname resolves to an internal host"));
+        }
+      }
+      const list = options?.family
+        ? addresses.filter((a) => a.family === options.family) : addresses;
+      if (list.length === 0) {
+        return callback(Object.assign(new Error("getaddrinfo ENOTFOUND guarded"), { code: "ENOTFOUND" }));
+      }
+      if (options?.all) return callback(null, list);
+      return callback(null, list[0].address, list[0].family);
+    });
+  };
+}
+// Body guard executor: deadline total (bukan idle) + cap streaming.
+// Lewat salah satu: cancel reader + error berkode, nonRetryable.
+export function guardBodyStream(body, { maxBytes = 0, deadlineMs = 0 } = {}) {
+  if (!body || typeof body.getReader !== "function" || body.locked) return body;
+  if (!(maxBytes > 0) && !(deadlineMs > 0)) return body;
+  const reader = body.getReader();
+  let total = 0;
+  let timer = null;
+  let deadlineError = null;
+  return new ReadableStream({
+    start(controller) {
+      if (deadlineMs > 0) {
+        timer = setTimeout(() => {
+          deadlineError = Object.assign(
+            new Error(`response body deadline ${deadlineMs}ms exceeded`),
+            { code: "RESPONSE_BODY_TIMEOUT", nonRetryable: true },
+          );
+          reader.cancel(deadlineError).catch(() => {});
+          try { controller.error(deadlineError); } catch { /* sudah tertutup */ }
+        }, deadlineMs);
+        timer.unref?.();
+      }
+    },
+    async pull(controller) {
+      try {
+        const { done, value } = await reader.read();
+        if (deadlineError) return;
+        if (done) { clearTimeout(timer); controller.close(); return; }
+        total += value?.byteLength ?? value?.length ?? 0;
+        if (maxBytes > 0 && total > maxBytes) {
+          clearTimeout(timer);
+          await reader.cancel().catch(() => {});
+          controller.error(Object.assign(
+            new Error(`response body exceeds cap of ${maxBytes} bytes (too large)`),
+            { code: "RESPONSE_TOO_LARGE", nonRetryable: true },
+          ));
+          return;
+        }
+        controller.enqueue(value);
+      } catch (err) {
+        clearTimeout(timer);
+        if (!deadlineError) controller.error(err);
+      }
+    },
+    async cancel(reason) { clearTimeout(timer); await reader.cancel(reason).catch(() => {}); },
+  });
 }

@@ -12,6 +12,7 @@
 // fetch and stays subject to the gate rather than failing the request here.
 
 import { loadRuntimeDep } from "./lazyRuntime.js";
+import { createHash } from "node:crypto";
 
 // BoringSSL/Chrome-family cipher list the upstream accepts, in the order Bun
 // sends it. Only the list's hash is compared, so this must stay verbatim.
@@ -79,8 +80,22 @@ async function buildSession(proxyUrl) {
   return Object.assign(session, { __proxyKey: normalizeProxyKey(proxyUrl) });
 }
 
+// Kunci session internal: kredensial ikut sebagai hash (dua password
+// beda tidak berbagi session/auth context), tidak pernah tampil di
+// header/log (normalizeProxyKey tetap host saja untuk display).
+function sessionProxyKey(proxyUrl) {
+  const display = normalizeProxyKey(proxyUrl);
+  try {
+    const parsed = new URL(String(proxyUrl || "").trim());
+    if (!parsed.username && !parsed.password) return display;
+    const hash = createHash("sha256")
+      .update(`${parsed.username}:${parsed.password}`).digest("hex").slice(0, 12);
+    return `${display}:${hash}`;
+  } catch { return display; }
+}
+
 async function loadSession(proxyUrl = "") {
-  const key = normalizeProxyKey(proxyUrl);
+  const key = sessionProxyKey(proxyUrl);
   if (!sessionsByProxy.has(key)) {
     if (sessionsByProxy.size >= SESSIONS_MAX) {
       // Evict oldest: a rotated-out pool identity should not hold connections.
@@ -153,4 +168,4 @@ export async function opencodeTlsFetch(url, init = {}, { signal, timeoutMs = DEF
   return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
 }
 
-export const __test__ = { OPENCODE_CIPHER_LIST, normalizeProxyKey, sessionsByProxy };
+export const __test__ = { OPENCODE_CIPHER_LIST, normalizeProxyKey, sessionProxyKey, sessionsByProxy };

@@ -7,9 +7,10 @@ import { resolveOpenAICompatibleApiType } from "../services/provider.js";
 import { planRequestForExecutor } from "./nativePlan.js";
 import {
   assertHttpUrl, assertPublicUrlResolved, resolvePublicUrlAddresses,
-  createPinnedDispatcher, hasActiveEnvProxy,
+  createPinnedDispatcher, hasActiveEnvProxy, activeEnvProxyUrl, connectGuardModeForUrl,
+  guardBodyStream, blockedUrlError,
 } from "../../src/shared/utils/ssrfGuard.js";
-import { shouldBypassByNoProxy } from "../utils/proxyShared.js";
+import { shouldBypassByNoProxy, isLoopbackOrLanHost } from "../utils/proxyShared.js";
 import {
   applyCommandCodeProviderSessionHeader,
   isCommandCodeProviderApiUrl,
@@ -177,10 +178,11 @@ export class BaseExecutor {
       const connectTimer = setTimeout(() => connectCtrl.abort(new Error("fetch connect timeout")), timeoutMs);
       const mergedSignal = signal ? AbortSignal.any([signal, connectCtrl.signal]) : connectCtrl.signal;
 
+      const safeLogUrl = (() => { try { const u = new URL(url); return `${u.origin}${u.pathname}`; } catch { return "invalid-url"; } })();
       try {
         const bodyStr = JSON.stringify(transformedBody);
         const fetchT0 = Date.now();
-        dbg("FETCH", `${this.provider.toUpperCase()} → ${url} | body=${bodyStr.length}B | connectTimeout=${timeoutMs}ms`);
+dbg("FETCH", `${this.provider.toUpperCase()} → ${safeLogUrl} | body=${bodyStr.length}B | connectTimeout=${timeoutMs}ms`);
         const effectiveProxyOptions = forceFreshSocketByUrl[urlIndex]
           ? { ...(proxyOptions || {}), forceFreshSocket: true }
           : proxyOptions;
@@ -191,6 +193,65 @@ export class BaseExecutor {
         // redirect internal tetap residual terdokumentasi.
         assertHttpUrl(url);
         const configuredOrigin = new URL(url).origin;
+        // SSRF3: hop awal hostname non-lokal guarded lookup connect-time
+        // public-only; lokal/literal privat non-metadata (metadata
+        // sudah diblokir assertHttpUrl di semua jalur termasuk relay).
+        const initialGuardMode = connectGuardModeForUrl(url);
+        let currentGuardMode = initialGuardMode;
+        // Relay publik + hostname awal non-lokal: DNS target dicek di
+        // sini (relay hanya classifier literal); relay lokal/LAN dan
+        // target lokal/literal tetap semantik lama.
+        if (effectiveProxyOptions?.vercelRelayUrl && initialGuardMode === "public-only") {
+          let relayHost = "";
+          try { relayHost = new URL(effectiveProxyOptions.vercelRelayUrl).hostname; } catch { /* proxyFetch yang menolak */ }
+          if (relayHost && !isLoopbackOrLanHost(relayHost)) {
+            await assertPublicUrlResolved(url, { strictDns: true, signal: mergedSignal });
+          }
+        }
+        // Sama untuk connection-proxy PUBLIK: DNS target dicek di sini
+        // (proxy yang me-resolve, hostname rebind ke privat tidak
+        // dikirim ke proxy eksternal). Proxy LAN/loopback =
+        // split-horizon sah, tidak dicek; connectionNoProxy bypass =
+        // direct ter-guard connect-time; target lokal/literal =
+        // semantik lama (proxyFetch menolak literal privat via proxy
+        // publik).
+        if (!effectiveProxyOptions?.vercelRelayUrl && initialGuardMode === "public-only") {
+          const proxyEnabled = effectiveProxyOptions?.connectionProxyEnabled === true
+            || effectiveProxyOptions?.enabled === true;
+          const proxyRaw = effectiveProxyOptions?.connectionProxyUrl
+            || effectiveProxyOptions?.url || "";
+          const noProxy = effectiveProxyOptions?.connectionNoProxy
+            ?? effectiveProxyOptions?.noProxy ?? "";
+          const bypassed = !!(noProxy && shouldBypassByNoProxy(url, noProxy));
+          if (proxyEnabled && proxyRaw && !bypassed) {
+            let proxyHost = "";
+            try {
+              proxyHost = new URL(proxyRaw.includes("://") ? proxyRaw : `http://${proxyRaw}`).hostname;
+            } catch { /* proxyFetch yang menolak */ }
+            if (proxyHost && !isLoopbackOrLanHost(proxyHost)) {
+              await assertPublicUrlResolved(url, { strictDns: true, signal: mergedSignal });
+            }
+          } else if (!(proxyEnabled && proxyRaw && bypassed)) {
+            // Env proxy PUBLIK (tanpa connection-proxy): proxy yang
+            // me-resolve target, sama seperti connection-proxy publik
+            // — hostname awal non-lokal wajib assertPublic sebelum
+            // dikirim ke proxy eksternal. NO_PROXY bypass sudah
+            // membuat activeEnvProxyUrl null; connectionNoProxy
+            // bypass di atas berarti env tidak diterapkan proxyFetch;
+            // env proxy LAN/loopback = split-horizon sah, tidak dicek.
+            const envProxyUrl = activeEnvProxyUrl(url);
+            if (envProxyUrl) {
+              let envProxyHost = "";
+              try {
+                envProxyHost = new URL(
+                  envProxyUrl.includes("://") ? envProxyUrl : `http://${envProxyUrl}`).hostname;
+              } catch { /* proxyFetch yang menolak */ }
+              if (envProxyHost && !isLoopbackOrLanHost(envProxyHost)) {
+                await assertPublicUrlResolved(url, { strictDns: true, signal: mergedSignal });
+              }
+            }
+          }
+        }
         let currentUrl = url;
         let currentHeaders = { ...headers };
         let currentMethod = "POST";
@@ -229,8 +290,11 @@ export class BaseExecutor {
               redirect: "manual",
               ...(directFetch ? { directFetch } : {}),
               ...(pinnedDispatcher ? { dispatcher: pinnedDispatcher } : {}),
-              // Non-streaming: cap response 32MiB opt-in proxyFetch.
-              ...(!stream ? { maxResponseBytes: 32 * 1024 * 1024 } : {}),
+              connectGuard: currentGuardMode,
+              // Hop sesudah keluar origin terkonfigurasi via proxy gagal:
+              // jangan fallback direct tanpa pin (directFallback error).
+              // Hop awal mempertahankan fallback asal (direct ter-guard).
+              ...(leftConfigured ? { directFallback: "error" } : {}),
             }, effectiveProxyOptions);
             const location = [301, 302, 303, 307, 308].includes(response.status)
               ? response.headers?.get?.("location") : null;
@@ -238,11 +302,13 @@ export class BaseExecutor {
             // Semua jalur throw sesudah response diterima wajib cancel
             // body (socket tidak tertahan) + tutup dispatcher terpin.
             try {
-              if (hop >= 5) { const e = new Error("Blocked URL: too many redirects"); e.nonRetryable = true; throw e; }
-              const nextUrl = new URL(location, currentUrl).toString();
+              if (hop >= 5) throw blockedUrlError("too many redirects");
+              let nextUrl;
+              try { nextUrl = new URL(location, currentUrl).toString(); }
+              catch { throw blockedUrlError("URL redirect tidak valid (malformed Location)"); }
               assertHttpUrl(nextUrl);
               if (new URL(currentUrl).protocol === "https:" && new URL(nextUrl).protocol === "http:" && new URL(nextUrl).origin !== new URL(currentUrl).origin) {
-                const e = new Error("Blocked URL: https to http downgrade redirect"); e.nonRetryable = true; throw e;
+                throw blockedUrlError("https to http downgrade redirect");
               }
               let nextRequiresPublic = false;
               if (new URL(nextUrl).origin !== configuredOrigin) {
@@ -253,12 +319,16 @@ export class BaseExecutor {
               }
               let nextDispatcher = null;
               if (nextRequiresPublic) {
+                currentGuardMode = "public-only";
                 if (!viaProxyOrRelayFor(nextUrl) && !directFetch && !hasActiveEnvProxy(nextUrl)) {
-                  const addresses = await resolvePublicUrlAddresses(nextUrl);
+                  const addresses = await resolvePublicUrlAddresses(nextUrl, { signal: mergedSignal });
                   nextDispatcher = createPinnedDispatcher(addresses);
                 } else {
-                  await assertPublicUrlResolved(nextUrl, { strictDns: true });
+                  await assertPublicUrlResolved(nextUrl, { strictDns: true, signal: mergedSignal });
                 }
+              } else {
+                // Same-origin: guard yang sama dengan hop awal.
+                currentGuardMode = initialGuardMode;
               }
               await response.body?.cancel?.().catch(() => {});
               pinnedDispatcher?.close?.().catch(() => {});
@@ -297,6 +367,7 @@ export class BaseExecutor {
         dbg("FETCH", `${this.provider.toUpperCase()} ← ${response.status} | ttft=${Date.now() - fetchT0}ms | ct=${ct} | cl=${cl}`);
 
         if (await tryRetry(urlIndex, response.status, `status ${response.status}`, response)) {
+          await response.body?.cancel?.().catch(() => {});
           // A 502 from an edge is typically a poisoned keep-alive socket — retry fresh.
           if (response.status === HTTP_STATUS.BAD_GATEWAY) forceFreshSocketByUrl[urlIndex] = true;
           urlIndex--;
@@ -304,11 +375,32 @@ export class BaseExecutor {
         }
 
         if (this.shouldRetry(response.status, urlIndex)) {
-          log?.debug?.("RETRY", `${response.status} on ${url}, trying fallback ${urlIndex + 1}`);
+          await response.body?.cancel?.().catch(() => {});
+          log?.debug?.("RETRY", `${response.status} on ${safeLogUrl}, trying fallback ${urlIndex + 1}`);
           lastStatus = response.status;
           continue;
         }
 
+        // Body guard: non-stream deadline total (default 180s), stream
+        // cap (default 128MiB, env 0 = mati). Error berkode + cancel.
+        if (response?.body && typeof response.body.getReader === "function") {
+          const deadlineMs = stream ? 0
+            : (Number(process.env.EXECUTOR_BODY_DEADLINE_MS) > 0
+              ? Number(process.env.EXECUTOR_BODY_DEADLINE_MS) : 180000);
+          const streamCapRaw = process.env.EXECUTOR_STREAM_MAX_BYTES;
+          // Non-stream cap 32MiB kembali (dulu opt-in proxyFetch,
+          // sempat hilang saat deadline ditambah): deadline + cap
+          // dua-duanya aktif. Stream cap env seperti sebelumnya.
+          const maxBytes = !stream ? 32 * 1024 * 1024
+            : (streamCapRaw === "0" ? 0
+              : (Number(streamCapRaw) > 0 ? Number(streamCapRaw) : 128 * 1024 * 1024));
+          const guarded = guardBodyStream(response.body, { maxBytes, deadlineMs });
+          if (guarded !== response.body) {
+            response = response instanceof Response
+              ? new Response(guarded, { status: response.status, statusText: response.statusText, headers: response.headers })
+              : { ...response, body: guarded };
+          }
+        }
         return { response, url, headers, transformedBody };
       } catch (error) {
         clearTimeout(connectTimer);
@@ -317,7 +409,7 @@ export class BaseExecutor {
         dbg("FETCH", `${this.provider.toUpperCase()} ✖ ${error.name}: ${error.message}${isConnectTimeout ? " (connect timeout)" : ""}`);
         // Connect timeout is internal — convert to retryable network error, don't propagate AbortError
         if (error.name === "AbortError" && !isConnectTimeout) throw error;
-        if (error.nonRetryable || String(error.message || "").startsWith("Blocked URL")) throw error;
+        if (error.nonRetryable) throw error;
 
         // Map network/fetch exceptions to 502 retry config; force a fresh socket on retry
         // so a silently-dropped keep-alive socket is never reused from the pool.
@@ -328,7 +420,7 @@ export class BaseExecutor {
         }
 
         if (urlIndex + 1 < fallbackCount) {
-          log?.debug?.("RETRY", `Error on ${url}, trying fallback ${urlIndex + 1}`);
+          log?.debug?.("RETRY", `Error on ${safeLogUrl}, trying fallback ${urlIndex + 1}`);
           continue;
         }
         throw error;

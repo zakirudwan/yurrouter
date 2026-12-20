@@ -124,50 +124,55 @@ describe("AUDIT-003: Proxy URL validation", () => {
   it("should reject URLs with shell metacharacters (newline)", async () => {
     vi.resetModules();
     const { applyOutboundProxyEnv } = await import("../../src/lib/network/outboundProxy.js");
-    applyOutboundProxyEnv({
+    // Fix2: ditolak eksplisit (throw), bukan senyap lalu direct.
+    expect(() => applyOutboundProxyEnv({
       outboundProxyEnabled: true,
       outboundProxyUrl: "http://proxy.example.com:8080\nmalicious",
-    });
+    })).toThrow(/OutboundProxy/);
     expect(process.env.HTTP_PROXY).toBeUndefined();
   });
 
   it("should reject URLs with shell metacharacters (backtick)", async () => {
     vi.resetModules();
     const { applyOutboundProxyEnv } = await import("../../src/lib/network/outboundProxy.js");
-    applyOutboundProxyEnv({
+    // Fix2: ditolak eksplisit (throw), bukan senyap lalu direct.
+    expect(() => applyOutboundProxyEnv({
       outboundProxyEnabled: true,
       outboundProxyUrl: "http://`whoami`.example.com:8080",
-    });
+    })).toThrow(/OutboundProxy/);
     expect(process.env.HTTP_PROXY).toBeUndefined();
   });
 
   it("should reject URLs with shell metacharacters (dollar)", async () => {
     vi.resetModules();
     const { applyOutboundProxyEnv } = await import("../../src/lib/network/outboundProxy.js");
-    applyOutboundProxyEnv({
+    // Fix2: ditolak eksplisit (throw), bukan senyap lalu direct.
+    expect(() => applyOutboundProxyEnv({
       outboundProxyEnabled: true,
       outboundProxyUrl: "http://$(whoami).example.com:8080",
-    });
+    })).toThrow(/OutboundProxy/);
     expect(process.env.HTTP_PROXY).toBeUndefined();
   });
 
   it("should reject non-allowed schemes (file://)", async () => {
     vi.resetModules();
     const { applyOutboundProxyEnv } = await import("../../src/lib/network/outboundProxy.js");
-    applyOutboundProxyEnv({
+    // Fix2: ditolak eksplisit (throw), bukan senyap lalu direct.
+    expect(() => applyOutboundProxyEnv({
       outboundProxyEnabled: true,
       outboundProxyUrl: "file:///etc/passwd",
-    });
+    })).toThrow(/OutboundProxy/);
     expect(process.env.HTTP_PROXY).toBeUndefined();
   });
 
   it("should reject non-allowed schemes (javascript:)", async () => {
     vi.resetModules();
     const { applyOutboundProxyEnv } = await import("../../src/lib/network/outboundProxy.js");
-    applyOutboundProxyEnv({
+    // Fix2: ditolak eksplisit (throw), bukan senyap lalu direct.
+    expect(() => applyOutboundProxyEnv({
       outboundProxyEnabled: true,
       outboundProxyUrl: "javascript:alert(1)",
-    });
+    })).toThrow(/OutboundProxy/);
     expect(process.env.HTTP_PROXY).toBeUndefined();
   });
 });

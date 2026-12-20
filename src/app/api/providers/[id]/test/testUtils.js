@@ -25,6 +25,21 @@ import {
 import { buildClineHeaders } from "@/shared/utils/clineAuth";
 import { hasWebIdentityProbe, fetchWebIdentity } from "open-sse/services/webIdentity.js";
 import { fetchConfiguredTransport, assertPublicUrlResolved, assertPublicHostResolved } from "@/shared/utils/ssrfGuard.js";
+import { capBodyStream, readBodyTextCapped } from "open-sse/utils/proxyShared.js";
+
+// Cap body probe bersama (streaming + cancel reader): probe text/json
+// tidak pernah menelan body tak terbatas dari upstream.
+export const PROBE_MAX_BYTES = 8 * 1024 * 1024;
+export async function readProbeText(res, maxBytes = PROBE_MAX_BYTES) {
+  return readBodyTextCapped(res, maxBytes, "probe response body");
+}
+export async function readProbeJson(res, maxBytes = PROBE_MAX_BYTES) {
+  const text = await readProbeText(res, maxBytes);
+  return text ? JSON.parse(text) : null;
+}
+export async function cancelProbeBody(res) {
+  try { await res?.body?.cancel?.(); } catch { /* abaikan */ }
+}
 import { applyCommandCodeProviderSessionHeader } from "open-sse/shared/commandCodeHeaders.js";
 import { createHash } from "node:crypto";
 
@@ -212,15 +227,15 @@ export function classifyOAuthProbeResult(res, config, bodyText = "") {
   return { valid: true, error: null, soft: false };
 }
 
-async function probeClineAccessToken(accessToken) {
-  const res = await fetch("https://api.cline.bot/api/v1/users/me", {
-    method: "GET", redirect: "error",
+export async function probeClineAccessToken(accessToken, effectiveProxy = null, localCaller = false) {
+  // Jalur guard sama probe lain: timeout 15s, pin direct, proxy/relay
+  // diteruskan, redirect manual + strip kredensial cross-origin.
+  return fetchWithConnectionProxy("https://api.cline.bot/api/v1/users/me", {
+    method: "GET",
     headers: buildClineHeaders(accessToken, {
       Accept: "application/json",
     }),
-  });
-
-  return res;
+  }, effectiveProxy, localCaller);
 }
 
 const CLOUD_CODE_ASSIST_TEST_URL = "https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist";
@@ -262,7 +277,7 @@ async function probeCloudCodeAssistAccess(connection, accessToken, effectiveProx
 
   if (res.ok) return { valid: true, error: null };
 
-  const bodyText = await res.text().catch(() => "");
+  const bodyText = await readProbeText(res).catch(() => "");
   return {
     valid: false,
     error: parseProviderErrorMessage(bodyText, `API returned ${res.status}`),
@@ -365,27 +380,35 @@ async function testOAuthConnection(connection, effectiveProxy = null, localCalle
 
   if (connection.provider === "cline") {
     const tryProbe = async (token) => {
-      const res = await probeClineAccessToken(token);
+      const res = await probeClineAccessToken(token, effectiveProxy, localCaller);
+      await cancelProbeBody(res);
       if (res.ok) return { valid: true, error: null, refreshed, newTokens };
       if (res.status === 401) return { valid: false, error: "Token invalid or revoked", refreshed };
       if (res.status === 403) return { valid: false, error: "Access denied", refreshed };
       return { valid: false, error: `API returned ${res.status}`, refreshed };
     };
 
-    const initial = await tryProbe(accessToken);
-    if (initial.valid || initial.error !== "Token invalid or revoked" || !connection.refreshToken) {
-      return initial;
-    }
+    // Error probe (termasuk Blocked redirect SSRF) = valid false +
+    // pesan error, bukan throw keluar / bukan token-invalid (tidak
+    // memicu refresh): semantik validitas sama cabang generik.
+    try {
+      const initial = await tryProbe(accessToken);
+      if (initial.valid || initial.error !== "Token invalid or revoked" || !connection.refreshToken) {
+        return initial;
+      }
 
-    const tokens = await refreshOAuthToken(connection);
-    if (!tokens?.accessToken) {
-      return { valid: false, error: "Token invalid or revoked", refreshed: false };
-    }
+      const tokens = await refreshOAuthToken(connection);
+      if (!tokens?.accessToken) {
+        return { valid: false, error: "Token invalid or revoked", refreshed: false };
+      }
 
-    refreshed = true;
-    newTokens = tokens;
-    accessToken = tokens.accessToken;
-    return await tryProbe(accessToken);
+      refreshed = true;
+      newTokens = tokens;
+      accessToken = tokens.accessToken;
+      return await tryProbe(accessToken);
+    } catch (err) {
+      return { valid: false, error: err.message, refreshed };
+    }
   }
 
   try {
@@ -396,7 +419,7 @@ async function testOAuthConnection(connection, effectiveProxy = null, localCalle
     const fetchOpts = { method: config.method, headers };
     if (config.body) fetchOpts.body = config.body;
     const res = await fetchWithConnectionProxy(testUrl, fetchOpts, effectiveProxy, localCaller);
-    const bodyText = !res.ok ? await res.text().catch(() => "") : "";
+    const bodyText = !res.ok ? await readProbeText(res).catch(() => "") : (await cancelProbeBody(res), "");
 
     const classified = classifyOAuthProbeResult(res, config, bodyText);
     if (classified.valid) {
@@ -421,7 +444,7 @@ async function testOAuthConnection(connection, effectiveProxy = null, localCalle
         const retryOpts = { method: config.method, headers: retryHeaders };
         if (config.body) retryOpts.body = config.body;
         const retryRes = await fetchWithConnectionProxy(retryUrl, retryOpts, effectiveProxy, localCaller);
-        const retryBody = !retryRes.ok ? await retryRes.text().catch(() => "") : "";
+        const retryBody = !retryRes.ok ? await readProbeText(retryRes).catch(() => "") : (await cancelProbeBody(retryRes), "");
         const retryClassified = classifyOAuthProbeResult(retryRes, config, retryBody);
         if (retryClassified.valid) {
           return {
@@ -446,6 +469,21 @@ export async function fetchWithConnectionProxy(url, options = {}, effectiveProxy
   if (!options.signal) {
     options = { ...options, signal: AbortSignal.timeout(15000) };
   }
+  const maxBytes = Number(options.maxResponseBytes) > 0
+    ? Number(options.maxResponseBytes) : PROBE_MAX_BYTES;
+  const capResponse = (res) => {
+    if (!res?.body || typeof res.body.getReader !== "function") return res;
+    const capped = capBodyStream(res.body, maxBytes, "probe response body");
+    return res instanceof Response
+      ? new Response(capped, { status: res.status, statusText: res.statusText, headers: res.headers })
+      : { ...res, body: capped };
+  };
+  // Hop sesudah yang pertama via proxy tidak fallback direct tanpa pin.
+  let hopCount = 0;
+  const withHopFallback = (init) => ({
+    ...init,
+    ...(hopCount++ > 0 ? { directFallback: "error" } : {}),
+  });
   // Caller remote tidak boleh menembak baseUrl privat tersimpan (SSRF);
   // caller lokal tetap bisa tes self-hosted LAN/localhost. Redirect di
   // semua jalur (langsung/relay/proxy) manual lewat helper: hop beda
@@ -460,10 +498,18 @@ export async function fetchWithConnectionProxy(url, options = {}, effectiveProxy
     // POST ke sana): remote tidak boleh mengarahkannya ke LAN/metadata
     // walau URL provider-nya publik. Lokal tetap boleh relay LAN.
     if (!localCaller) await assertPublicUrlResolved(effectiveProxy.vercelRelayUrl, { strictDns: true });
-    return fetchConfiguredTransport(url, options, {
-      transport: (u, i) => proxyAwareFetch(u, i, { vercelRelayUrl: effectiveProxy.vercelRelayUrl }),
+    return capResponse(await fetchConfiguredTransport(url, options, {
+      transport: (u, i) => proxyAwareFetch(u, withHopFallback(i), { vercelRelayUrl: effectiveProxy.vercelRelayUrl }),
       requirePublicInitial,
-    });
+      crossOriginCredentialBody: "reject",
+    }));
+  }
+  if (effectiveProxy?.strictProxy === true
+      && (effectiveProxy.proxyPoolId || effectiveProxy.connectionProxyPoolId)
+      && !(effectiveProxy.connectionProxyEnabled && effectiveProxy.connectionProxyUrl)) {
+    throw Object.assign(
+      new Error("[ProxyFetch] Proxy required but none resolved (strictProxy=true)"),
+      { nonRetryable: true, code: "PROXY_CONFIG" });
   }
   if (!effectiveProxy?.connectionProxyEnabled || !effectiveProxy?.connectionProxyUrl) {
     // Langsung: global fetch (ter-patch proxyAwareFetch di proses server,
@@ -472,20 +518,24 @@ export async function fetchWithConnectionProxy(url, options = {}, effectiveProxy
     // executor/test jalur direct; via relay/proxy pin tidak bisa
     // dikomposisi (residual resolusi di relay/proxy, literal+DNS
     // classifier tetap jalan di proxyFetch/relay).
-    return fetchConfiguredTransport(url, options, {
+    return capResponse(await fetchConfiguredTransport(url, options, {
       transport: (u, i) => fetch(u, i),
       requirePublicInitial,
       pinPublicHops: true,
-    });
+      crossOriginCredentialBody: "reject",
+    }));
   }
-  return fetchConfiguredTransport(url, options, {
-    transport: (u, i) => proxyAwareFetch(u, i, {
+  return capResponse(await fetchConfiguredTransport(url, options, {
+    transport: (u, i) => proxyAwareFetch(u, withHopFallback(i), {
       connectionProxyEnabled: true,
       connectionProxyUrl: effectiveProxy.connectionProxyUrl,
       connectionNoProxy: effectiveProxy.connectionNoProxy || "",
+      proxyPoolId: effectiveProxy.proxyPoolId || effectiveProxy.connectionProxyPoolId || null,
+      strictProxy: effectiveProxy.strictProxy === true,
     }),
     requirePublicInitial,
-  });
+    crossOriginCredentialBody: "reject",
+  }));
 }
 
 async function testApiKeyConnection(connection, effectiveProxy = null, localCaller = false) {
@@ -555,7 +605,7 @@ async function testApiKeyConnection(connection, effectiveProxy = null, localCall
   // header. An inconclusive probe keeps the connection active so a network
   // hiccup cannot mark a healthy session as broken.
   if (hasWebIdentityProbe(connection.provider)) {
-    const identity = await fetchWebIdentity(connection.provider, connection.apiKey || "");
+    const identity = await fetchWebIdentity(connection.provider, connection.apiKey || "", { effectiveProxy, localCaller });
     if (identity.status === "valid") return { valid: true, error: null };
     if (identity.status === "invalid") return { valid: false, error: identity.error };
     return { valid: true, error: `Could not verify the session: ${identity.error}` };
@@ -839,7 +889,7 @@ async function testApiKeyConnection(connection, effectiveProxy = null, localCall
           },
         }, effectiveProxy, localCaller);
         if (!res.ok) return { valid: false, error: "Invalid session cookie" };
-        const data = await res.json().catch(() => null);
+        const data = await readProbeJson(res).catch(() => null);
         const valid = !!(data && data.user);
         return { valid, error: valid ? null : "Session expired — re-paste cookie" };
       }

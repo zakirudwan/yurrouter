@@ -175,6 +175,7 @@ const LIVE_MODEL_RESOLVERS = {
         connectionProxyUrl: proxy.connectionProxyUrl || "",
         connectionNoProxy: proxy.connectionNoProxy || "",
         vercelRelayUrl: proxy.vercelRelayUrl || "",
+        proxyPoolId: proxy.proxyPoolId || null,
         strictProxy: proxy.strictProxy === true,
       },
       // Bound gate DB (adopsi DB + persist CAS) untuk refresh 401.

@@ -1,5 +1,5 @@
 import { getSettings } from "@/lib/localDb";
-import { applyOutboundProxyEnv } from "@/lib/network/outboundProxy";
+import { applyOutboundProxyEnv, applyOutboundProxyFailClosed } from "@/lib/network/outboundProxy";
 
 let initialized = false;
 
@@ -11,7 +11,11 @@ export async function ensureOutboundProxyInitialized() {
     applyOutboundProxyEnv(settings);
     initialized = true;
   } catch (error) {
-    console.error("[ServerInit] Error initializing outbound proxy:", error);
+    // Legacy socks5h dsb tersimpan enabled: jangan egress direct
+    // senyap sesudah restart — fail-closed (discard proxy) +
+    // error terlihat di settings GET sampai diperbaiki.
+    applyOutboundProxyFailClosed(error);
+    console.error("[ServerInit] Outbound proxy init gagal, fail-closed (bukan direct):", error);
   }
 
   return initialized;

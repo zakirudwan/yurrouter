@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSettings, updateSettings } from "@/lib/localDb";
-import { applyOutboundProxyEnv } from "@/lib/network/outboundProxy";
+import { applyOutboundProxyEnv, validateOutboundProxySettings, getOutboundProxyError } from "@/lib/network/outboundProxy";
 import { resetComboRotation } from "open-sse/services/combo.js";
 import { validateOidcSettingsPatch } from "@/lib/auth/oidc";
 import { normalizeComboStrategies, normalizeFairshare, normalizePersonaSettings } from "@/lib/yur/pipelineSettings";
@@ -40,7 +40,9 @@ export async function GET() {
       : [];
     safeSettings.oidcConfigured = !!(safeSettings.oidcIssuerUrl && safeSettings.oidcClientId && oidcClientSecret);
     safeSettings.webhookSecretConfigured = !!webhookSecret;
-    
+    // Init outbound gagal (legacy socks) fail-closed: terlihat di sini.
+    safeSettings.outboundProxyError = getOutboundProxyError();
+
     const enableRequestLogs = process.env.ENABLE_REQUEST_LOGS === "true";
     const enableTranslator = process.env.ENABLE_TRANSLATOR === "true";
     
@@ -211,6 +213,27 @@ export async function PATCH(request) {
       body.persona = value;
     }
 
+    // Outbound proxy: validasi skema konfigurasi EFEKTIF (patch di
+    // atas tersimpan) SEBELUM disimpan — socks5h/socks4 legacy yang
+    // di-enable atau URL tak didukung saat enabled ditolak 400,
+    // bukan tersimpan lalu throw saat apply/restart berikutnya.
+    if (
+      Object.prototype.hasOwnProperty.call(body, "outboundProxyEnabled") ||
+      Object.prototype.hasOwnProperty.call(body, "outboundProxyUrl") ||
+      Object.prototype.hasOwnProperty.call(body, "outboundNoProxy")
+    ) {
+      const stored = await getSettings();
+      const outboundError = validateOutboundProxySettings({
+        outboundProxyEnabled: Object.prototype.hasOwnProperty.call(body, "outboundProxyEnabled")
+          ? body.outboundProxyEnabled : stored.outboundProxyEnabled,
+        outboundProxyUrl: Object.prototype.hasOwnProperty.call(body, "outboundProxyUrl")
+          ? body.outboundProxyUrl : stored.outboundProxyUrl,
+      });
+      if (outboundError) {
+        return NextResponse.json({ error: outboundError }, { status: 400 });
+      }
+    }
+
     const passwordRotated = !!body.password;
     const settings = await updateSettings(body);
     if (passwordRotated) {
@@ -268,6 +291,7 @@ export async function PATCH(request) {
       : [];
     safeSettings.oidcConfigured = !!(safeSettings.oidcIssuerUrl && safeSettings.oidcClientId && oidcClientSecret);
     safeSettings.webhookSecretConfigured = !!webhookSecret;
+    safeSettings.outboundProxyError = getOutboundProxyError();
     return NextResponse.json(decorateFeatureFlags(safeSettings), { headers: SETTINGS_RESPONSE_HEADERS });
   } catch (error) {
     console.log("Error updating settings:", error);

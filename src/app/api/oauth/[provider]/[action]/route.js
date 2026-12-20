@@ -9,7 +9,7 @@ import {
 } from "@/lib/oauth/providers";
 import { createProviderConnection } from "@/models";
 import { isLocalRequest } from "@/dashboardGuard";
-import { assertHttpUrl, assertPublicUrlResolved } from "@/shared/utils/ssrfGuard.js";
+import { assertHttpUrl, assertPublicUrlResolved, fetchPublic, fetchConfigured } from "@/shared/utils/ssrfGuard.js";
 import { getProviderConnections } from "@/lib/localDb";
 import { requestLease, requestStatus, resolveLeaseEndpoint, resolveMcodeDataDir, AuthLeaseError } from "open-sse/services/minimaxCodeLease.js";
 import { readDesktopPassToken } from "open-sse/shared/mimoAccount.js";
@@ -539,6 +539,12 @@ export async function POST(request, { params }) {
       const tokenData = await exchangeTokens(provider, code, redirectUri, codeVerifier, state, {
         ...(meta || {}),
         ...(systemId ? { systemId } : {}),
+        // GitLab: fetcher guard ter-thread (remote publik terpin,
+        // lokal configured untuk self-hosted); meta body tidak bisa
+        // menimpa fetcher ini.
+        ...(provider === "gitlab"
+          ? { fetcher: isLocalRequest(request) ? fetchConfigured : fetchPublic }
+          : {}),
       });
 
       // Save to database

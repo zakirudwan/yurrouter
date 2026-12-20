@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { maskRelaySecret } from "open-sse/utils/proxyShared.js";
 const maskPool=(pool)=>pool?{...pool,proxyUrl:maskRelaySecret(pool.proxyUrl||"")}:pool;
 
-import { assertPublicUrlResolved } from "@/shared/utils/ssrfGuard.js";
+import { assertPublicHostResolved, assertPublicUrlResolved } from "@/shared/utils/ssrfGuard.js";
 import { isLocalRequest } from "@/dashboardGuard";
 import {
   deleteProxyPool,
@@ -10,6 +10,32 @@ import {
   getProxyPoolById,
   updateProxyPool,
 } from "@/models";
+
+
+function proxyUrlSchemeError(proxyUrl, type) {
+  if (!proxyUrl.includes("://")) return null; // host:port lama
+  let protocol;
+  try { protocol = new URL(proxyUrl).protocol; } catch { return "Proxy URL is invalid"; }
+  const allowed = type && type !== "http"
+    ? ["http:", "https:"]
+    : ["http:", "https:", "socks5:", "socks:"];
+  return allowed.includes(protocol) ? null : `Proxy URL scheme ${protocol} is not allowed`;
+}
+
+
+// Validasi remote URL pool: pool standar (http) adalah URL PROXY,
+// bukan target — userinfo kredensial proxy sah dan skema socks sah,
+// yang divalidasi host-nya publik ter-resolve (metadata/privat tetap
+// ditolak). Pool relay adalah endpoint target: userinfo tetap
+// ditolak + wajib publik penuh.
+async function assertRemotePoolUrlAllowed(proxyUrl, type) {
+  if (type && type !== "http") {
+    await assertPublicUrlResolved(proxyUrl);
+    return;
+  }
+  const withScheme = proxyUrl.includes("://") ? proxyUrl : `http://${proxyUrl}`;
+  await assertPublicHostResolved(withScheme, { strictDns: true });
+}
 
 function normalizeProxyPoolUpdate(body = {}) {
   const updates = {};
@@ -45,6 +71,11 @@ function normalizeProxyPoolUpdate(body = {}) {
   if (Object.prototype.hasOwnProperty.call(body, "type")) {
     const validTypes = ["http", "vercel", "cloudflare", "deno", "netlify"];
     updates.type = validTypes.includes(body?.type) ? body.type : "http";
+  }
+
+  if (updates.proxyUrl) {
+    const schemeError = proxyUrlSchemeError(updates.proxyUrl, updates.type);
+    if (schemeError) return { error: schemeError };
   }
 
   return { updates };
@@ -141,7 +172,22 @@ export async function PUT(request, { params }) {
         return NextResponse.json({ error: restoreError }, { status: 400 });
       }
     }
-    if (normalized.updates.proxyUrl && !isLocalRequest(request)) { try { await assertPublicUrlResolved(normalized.updates.proxyUrl); } catch(e){ return NextResponse.json({error:e.message},{status:400}); } }
+    // Ganti type saja (tanpa proxyUrl baru) tetap memvalidasi URL
+    // EXISTING terhadap tipe efektif: pool http socks5/loopback yang
+    // diganti jadi relay tidak boleh lolos tanpa cek skema/host,
+    // dan sebaliknya. PUT field lain (nama/isActive) tidak
+    // memvalidasi ulang URL lama. Skema dicek juga untuk lokal
+    // (konfigurasi tak sah di mana pun); host publik hanya remote.
+    if (normalized.updates.proxyUrl || normalized.updates.type !== undefined) {
+      const effectiveType = normalized.updates.type ?? existing.type;
+      const effectiveUrl = normalized.updates.proxyUrl ?? existing.proxyUrl;
+      const schemeError = proxyUrlSchemeError(effectiveUrl, effectiveType);
+      if (schemeError) return NextResponse.json({ error: schemeError }, { status: 400 });
+      if (!isLocalRequest(request)) {
+        try { await assertRemotePoolUrlAllowed(effectiveUrl, effectiveType); }
+        catch(e){ return NextResponse.json({error:e.message},{status:400}); }
+      }
+    }
     const updated = await updateProxyPool(id, normalized.updates);
     return NextResponse.json({ proxyPool: maskPool(updated) });
   } catch (error) {

@@ -14,7 +14,7 @@ import {
   shouldBypassByNoProxy as sharedShouldBypassByNoProxy,
   stripRequestHeaders, stripResponseHeaders, assertHeaderCap,
   headerEntries, capBodyStream, isPrivateHostLiteral, isLoopbackOrLanHost,
-  maskRelaySecret,
+  maskRelaySecret, isMetadataHost, blockedUrlError, createGuardedLookup,
 } from "./proxyShared.js";
 import { ensureClaudeCliVersion, applyClaudeCliVersion } from "./claudeCliVersion.js";
 
@@ -29,8 +29,76 @@ const proxyDispatchers = new Map();
 const directDispatchers = new Map();
 
 export function resetDirectDispatchersForTests() {
+  for (const d of [...directDispatchers.values(), ...proxyDispatchers.values()]) {
+    try { d.close?.().catch?.(() => {}); } catch { /* abaikan */ }
+  }
   directDispatchers.clear();
   proxyDispatchers.clear();
+}
+function configError(message) {
+  return Object.assign(new Error(message), { nonRetryable: true, code: "PROXY_CONFIG" });
+}
+export const ALLOWED_PROXY_SCHEMES = ["http:", "https:", "socks5:", "socks:"];
+// Proxy dimaksud operator (pool/koneksi terkonfigurasi), bukan sekadar
+// strictProxy=true ala Qoder (no-replay direct). connectionProxyPoolId
+// = nama field hasil resolveConnectionProxyConfig di providerSpecificData.
+export function proxyIntendedFromOptions(proxyOptions) {
+  return !!(proxyOptions?.proxyPoolId
+    || proxyOptions?.connectionProxyPoolId
+    || proxyOptions?.enabled === true
+    || proxyOptions?.connectionProxyEnabled === true
+    || !!normalizeString(proxyOptions?.url ?? proxyOptions?.connectionProxyUrl));
+}
+// Validasi target sebelum proxy/relay/direct: skema, userinfo, metadata
+// selalu; proxy publik tidak boleh menembak literal privat (kredensial
+// bocor ke proxy eksternal untuk target internal). DNS hostname target
+// TIDAK dicek di sini — proxy yang me-resolve (residual terdokumentasi;
+// hop publik executor/test dicek assertPublicUrlResolved/pin di pemanggil).
+function validateTargetAndProxy(targetUrl, proxyUrl) {
+  let parsed;
+  try { parsed = new URL(targetUrl); } catch { throw blockedUrlError("invalid URL"); }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw blockedUrlError("target scheme only http/https allowed");
+  }
+  if (parsed.username || parsed.password) throw blockedUrlError("userinfo not allowed");
+  if (isMetadataHost(parsed.hostname)) throw blockedUrlError("metadata host");
+  if (!proxyUrl) return parsed;
+  let proxy;
+  try { proxy = new URL(proxyUrl); } catch { throw configError(`[ProxyFetch] Proxy URL tidak terparse: ${safeProxyHost(proxyUrl)}`); }
+  if (!ALLOWED_PROXY_SCHEMES.includes(proxy.protocol)) {
+    throw configError(`[ProxyFetch] Skema proxy ${proxy.protocol} tidak diizinkan (http/https/socks5/socks saja)`);
+  }
+  if (!isLoopbackOrLanHost(proxy.hostname) && isPrivateHostLiteral(parsed.hostname)) {
+    throw blockedUrlError("target privat ditolak lewat proxy publik");
+  }
+  return parsed;
+}
+function stripProxyResponse(res) {
+  if (res instanceof Response) {
+    return new Response(res.body, {
+      status: res.status, statusText: res.statusText,
+      headers: stripResponseHeaders(res.headers),
+    });
+  }
+  return res;
+}
+export function maskProxyError(proxyUrl, error) {
+  let msg = maskRelaySecret(error?.message || String(error));
+  try {
+    const u = new URL(proxyUrl);
+    for (const secret of [u.password, u.username]) {
+      if (!secret) continue;
+      // %zz dsb: decodeURIComponent throw URIError — masking tidak
+      // boleh gagal/throw karenanya, bentuk mentah tetap dimasking.
+      let decoded = secret;
+      try { decoded = decodeURIComponent(secret); } catch { /* mentah */ }
+      msg = msg.split(decoded).join("***").split(secret).join("***");
+    }
+  } catch { /* abaikan */ }
+  return msg;
+}
+function warnProxyFallback(proxyUrl, error) {
+  console.warn(`[ProxyFetch] Proxy ${safeProxyHost(proxyUrl)} failed, falling back to direct: ${maskProxyError(proxyUrl, error)}`);
 }
 
 export function isStaleSocketError(error) {
@@ -314,17 +382,23 @@ function buildConnectOptions(insecure) {
 
 function evictOldest(cacheMap) {
   if (cacheMap.size >= MEMORY_CONFIG.proxyDispatchersMaxSize) {
-    cacheMap.delete(cacheMap.keys().next().value);
+    const oldestKey = cacheMap.keys().next().value;
+    const oldest = cacheMap.get(oldestKey);
+    cacheMap.delete(oldestKey);
+    try { oldest?.close?.().catch?.(() => {}); } catch { /* abaikan */ }
   }
 }
 
-async function getOrCreateDirectAgent(key, insecure, keepAliveTimeout, keepAliveMaxTimeout) {
+async function getOrCreateDirectAgent(key, insecure, keepAliveTimeout, keepAliveMaxTimeout, guardMode = null) {
   const cached = directDispatchers.get(key);
   if (cached) return cached;
   const { Agent } = await import("undici");
   evictOldest(directDispatchers);
   const agent = new Agent({
-    connect: { timeout: 10000, ...buildConnectOptions(insecure) },
+    connect: {
+      timeout: 10000, ...buildConnectOptions(insecure),
+      ...(guardMode ? { lookup: createGuardedLookup(guardMode) } : {}),
+    },
     headersTimeout: 300000,
     bodyTimeout: 360000,
     keepAliveTimeout,
@@ -339,23 +413,24 @@ async function getOrCreateDirectAgent(key, insecure, keepAliveTimeout, keepAlive
  * reusing idle sockets that upstream edges (NVIDIA NIM, Cloudflare) silently
  * dropped without sending a TCP RST.
  */
-export function getDirectDispatcher(insecure = false) {
+export function getDirectDispatcher(insecure = false, guardMode = null) {
   const { keepAliveTimeout, keepAliveMaxTimeout } = resolveKeepAliveTimeouts();
-  const key = `direct::${insecure ? "insecure" : "secure"}::${keepAliveTimeout}::${keepAliveMaxTimeout}`;
-  return getOrCreateDirectAgent(key, insecure, keepAliveTimeout, keepAliveMaxTimeout);
+  const key = `direct::${insecure ? "insecure" : "secure"}::${keepAliveTimeout}::${keepAliveMaxTimeout}::${guardMode || "none"}`;
+  return getOrCreateDirectAgent(key, insecure, keepAliveTimeout, keepAliveMaxTimeout, guardMode);
 }
 
 /**
  * No-keep-alive retry dispatcher (`keepAliveTimeout: 1ms`) — guarantees a fresh
  * TCP/TLS connection after a poisoned pooled socket or a connect timeout.
  */
-export function getFreshRetryDispatcher(insecure = false) {
-  const key = `fresh::${insecure ? "insecure" : "secure"}`;
+export function getFreshRetryDispatcher(insecure = false, guardMode = null) {
+  const key = `fresh::${insecure ? "insecure" : "secure"}::${guardMode || "none"}`;
   return getOrCreateDirectAgent(
     key,
     insecure,
     FRESH_RETRY_KEEPALIVE_TIMEOUT_MS,
-    FRESH_RETRY_KEEPALIVE_TIMEOUT_MS
+    FRESH_RETRY_KEEPALIVE_TIMEOUT_MS,
+    guardMode
   );
 }
 
@@ -364,25 +439,31 @@ export function getFreshRetryDispatcher(insecure = false) {
  * Always returns a dispatcher — the direct path needs the custom Agent too,
  * otherwise the default global agent's ClientHello gets RST-ed by DPI.
  */
-async function getDispatcher(proxyUrl, insecure = false, forceFreshSocket = false) {
+async function getDispatcher(proxyUrl, insecure = false, forceFreshSocket = false, guardMode = null) {
   const normalized = normalizeProxyUrl(proxyUrl);
   if (!normalized) {
-    return forceFreshSocket ? getFreshRetryDispatcher(insecure) : getDirectDispatcher(insecure);
+    return forceFreshSocket
+      ? getFreshRetryDispatcher(insecure, guardMode)
+      : getDirectDispatcher(insecure, guardMode);
+  }
+  // undici ProxyAgent tidak bicara SOCKS: tanpa adapter proxyCapable
+  // ini error konfigurasi eksplisit, bukan fallback direct diam-diam.
+  const scheme = (() => { try { return new URL(normalized).protocol; } catch { return ""; } })();
+  if (scheme === "socks5:" || scheme === "socks:") {
+    throw configError("[ProxyFetch] Proxy SOCKS butuh adapter proxyCapable (undici tidak mendukung SOCKS)");
   }
 
   const key = `${normalized}::${insecure ? "insecure" : "secure"}`;
   if (!proxyDispatchers.has(key)) {
-    // Evict oldest entry if max size reached
-    if (proxyDispatchers.size >= MEMORY_CONFIG.proxyDispatchersMaxSize) {
-      proxyDispatchers.delete(proxyDispatchers.keys().next().value);
-    }
+    evictOldest(proxyDispatchers);
     const { ProxyAgent } = await import("undici");
     const dispatcher = new ProxyAgent({
       uri: normalized,
       connect: { timeout: 10000, ...EYEBALLS_CONNECT },
       headersTimeout: 300000,
       bodyTimeout: 360000,
-      requestTls: { ecdhCurve: TLS_ECDH_CURVE, ...(insecure ? { rejectUnauthorized: false } : {}) },
+      proxyTls: { timeout: 10000, ecdhCurve: TLS_ECDH_CURVE },
+      requestTls: { timeout: 10000, ecdhCurve: TLS_ECDH_CURVE, ...(insecure ? { rejectUnauthorized: false } : {}) },
       // YurRouter local patch (user-approved 22 Nov 2026; re-applied in rebuild
       // Fase 3 — the original lived only in the deleted ~/workspace/9router
       // working tree): never reuse a pooled socket through the egress proxy.
@@ -408,7 +489,7 @@ async function fetchWithTlsFallback(url, options, proxyUrl, forceFreshSocket = f
     // Dispatcher eksplisit (mis. pin SSRF) tidak boleh diganti directFetch:
     // adapter mengabaikan dispatcher, pin gugur diam-diam.
     if (!proxyUrl && options.directFetch && !options.dispatcher) return await options.directFetch(url, options);
-    const dispatcher = options.dispatcher ?? await getDispatcher(proxyUrl, false, forceFreshSocket);
+    const dispatcher = options.dispatcher ?? await getDispatcher(proxyUrl, false, forceFreshSocket, options.connectGuard || null);
     return await rawFetch(url, { ...options, dispatcher });
   } catch (err) {
     // 9RouterX #262: insecure TLS retry opt-in saja, default strict.
@@ -422,8 +503,8 @@ async function fetchWithTlsFallback(url, options, proxyUrl, forceFreshSocket = f
         throw err;
       }
       // ponytail: in-memory insecure agent fallback for self-signed MITM corporate/antivirus certs
-      console.warn(`[ProxyFetch] TLS cert verification failed (${err.cause?.code || err.code}), retrying with insecure TLS: ${url}`);
-      const insecureDispatcher = await getDispatcher(proxyUrl, true, forceFreshSocket);
+      console.warn(`[ProxyFetch] TLS cert verification failed (${err.cause?.code || err.code}), retrying with insecure TLS: ${safeTargetHost(url)}`);
+      const insecureDispatcher = await getDispatcher(proxyUrl, true, forceFreshSocket, options.connectGuard || null);
       return await rawFetch(url, { ...options, dispatcher: insecureDispatcher });
     }
 
@@ -438,7 +519,7 @@ async function fetchWithTlsFallback(url, options, proxyUrl, forceFreshSocket = f
       && isFreshSocketReplayEnabled()
       && isStaleSocketError(err)
     ) {
-      dbg("FETCH", `stale keep-alive socket (${err.cause?.code || err.code || err.message}), retrying on fresh socket: ${url}`);
+      dbg("FETCH", `stale keep-alive socket (${err.cause?.code || err.code || err.message}), retrying on fresh socket: ${safeTargetHost(url)}`);
       return await fetchWithTlsFallback(url, options, proxyUrl, true);
     }
     throw err;
@@ -575,6 +656,9 @@ async function proxyAwareFetchInner(url, options = {}, proxyOptions = null) {
     options = { ...options, headers: applyClaudeCliVersion(options.headers) };
   }
   const targetUrl = typeof url === "string" ? url : url.toString();
+  // Metadata/userinfo/skema ditolak di semua jalur termasuk direct
+  // global fetch; proxy-spesifik divalidasi lagi sesudah proxy resolve.
+  validateTargetAndProxy(targetUrl, null);
 
   // Relay: forward request via relay headers. Sender fail-closed:
   // endpoint publik wajib https (http hanya loopback/LAN), userinfo
@@ -585,37 +669,45 @@ async function proxyAwareFetchInner(url, options = {}, proxyOptions = null) {
   const vercelRelayUrl = normalizeString(proxyOptions?.vercelRelayUrl);
   if (vercelRelayUrl) {
     if (options.redirect === "follow") {
-      throw new Error("[ProxyFetch] redirect follow tidak didukung cabang relay; pakai manual + guard pemanggil");
+      throw configError("[ProxyFetch] redirect follow tidak didukung cabang relay; pakai manual + guard pemanggil");
     }
     if (options.dispatcher) {
-      throw new Error("[ProxyFetch] dispatcher eksplisit tidak bisa dikomposisi dengan relay");
+      throw configError("[ProxyFetch] dispatcher eksplisit tidak bisa dikomposisi dengan relay");
     }
     let relayUrl;
     try { relayUrl = new URL(vercelRelayUrl); } catch {
-      throw new Error(`[ProxyFetch] Relay URL tidak terparse: ${maskRelaySecret(vercelRelayUrl)}`);
+      throw configError(`[ProxyFetch] Relay URL tidak terparse: ${maskRelaySecret(vercelRelayUrl)}`);
     }
     if (relayUrl.username || relayUrl.password) {
-      throw new Error("[ProxyFetch] Relay endpoint userinfo ditolak");
+      throw configError("[ProxyFetch] Relay endpoint userinfo ditolak");
+    }
+    // Endpoint relay sendiri tidak pernah metadata (target sudah
+    // dicek di bawah; endpoint metadata = SSRF ke IMDS via relay).
+    if (isMetadataHost(relayUrl.hostname)) {
+      throw blockedUrlError("metadata host (relay endpoint)");
     }
     const relayIsLocal = isLoopbackOrLanHost(relayUrl.hostname);
     if (relayUrl.protocol === "http:" && !relayIsLocal) {
-      throw new Error("[ProxyFetch] Relay endpoint publik wajib https (http hanya loopback/LAN)");
+      throw configError("[ProxyFetch] Relay endpoint publik wajib https (http hanya loopback/LAN)");
     }
     if (relayUrl.protocol !== "http:" && relayUrl.protocol !== "https:") {
-      throw new Error("[ProxyFetch] Relay endpoint wajib http/https");
+      throw configError("[ProxyFetch] Relay endpoint wajib http/https");
     }
     let parsed;
     try { parsed = new URL(targetUrl); } catch {
-      throw new Error("[ProxyFetch] Relay target URL tidak terparse");
+      throw blockedUrlError("relay target invalid URL");
     }
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-      throw new Error("[ProxyFetch] Relay target scheme wajib http/https");
+      throw blockedUrlError("relay target only http/https allowed");
     }
     if (parsed.username || parsed.password) {
-      throw new Error("[ProxyFetch] Relay target userinfo ditolak eksplisit");
+      throw blockedUrlError("relay target userinfo not allowed");
+    }
+    if (isMetadataHost(parsed.hostname)) {
+      throw blockedUrlError("metadata host (relay)");
     }
     if (!relayIsLocal && isPrivateHostLiteral(parsed.hostname)) {
-      throw new Error("[ProxyFetch] Target privat ditolak lewat relay publik");
+      throw blockedUrlError("target privat ditolak lewat relay publik");
     }
     // Duplikat relay_secret: nilai pertama dipakai, endpoint dibersihkan
     // semua kemunculan. Pool legacy tanpa secret tetap jalan tanpa
@@ -643,8 +735,21 @@ async function proxyAwareFetchInner(url, options = {}, proxyOptions = null) {
   }
 
   const connectionProxyUrl = resolveConnectionProxyUrl(targetUrl, proxyOptions);
-  const envProxyUrl = connectionProxyUrl ? null : normalizeProxyUrl(getEnvProxyUrl(targetUrl));
+  // connectionNoProxy cocok = direct sungguhan: env proxy TIDAK
+  // diterapkan sesudahnya (operator sudah memutuskan bypass).
+  const connectionBypassed = (() => {
+    const enabled = proxyOptions?.enabled === true || proxyOptions?.connectionProxyEnabled === true;
+    const raw = normalizeString(proxyOptions?.url ?? proxyOptions?.connectionProxyUrl);
+    const noProxy = normalizeString(proxyOptions?.noProxy ?? proxyOptions?.connectionNoProxy);
+    return enabled && !!raw && !!noProxy && shouldBypassByNoProxy(targetUrl, noProxy);
+  })();
+  const envProxyUrl = (connectionProxyUrl || connectionBypassed)
+    ? null : normalizeProxyUrl(getEnvProxyUrl(targetUrl));
   const proxyUrl = connectionProxyUrl || envProxyUrl;
+  validateTargetAndProxy(targetUrl, proxyUrl);
+  if (options.redirect === "follow" && proxyUrl) {
+    throw configError("[ProxyFetch] redirect follow tidak didukung via proxy; pakai manual + guard pemanggil");
+  }
   const forceFreshSocket = proxyOptions?.forceFreshSocket === true || options?.forceFreshSocket === true;
 
   // Dispatcher eksplisit (hop terpin SSRF: connect langsung ke IP
@@ -654,7 +759,7 @@ async function proxyAwareFetchInner(url, options = {}, proxyOptions = null) {
   // Tolak eksplisit fail-closed. Jalur tanpa dispatcher (termasuk
   // fetchConfigured lokal) tidak berubah: proxy tetap dipakai.
   if (options?.dispatcher && proxyUrl) {
-    throw new Error(
+    throw configError(
       `[ProxyFetch] Proxy ${safeProxyHost(proxyUrl)} aktif untuk ${safeTargetHost(targetUrl)} `
       + "tetapi request membawa dispatcher eksplisit (pinning); menolak agar tidak egress "
       + "direct diam-diam melewati proxy (set NO_PROXY untuk host ini atau lepas dispatcher)",
@@ -672,7 +777,7 @@ async function proxyAwareFetchInner(url, options = {}, proxyOptions = null) {
       // Reported only after the adapter that holds the tunnel returned.
       const via = res?.headers?.get?.("x-9r-proxy-via");
       dbg("PROXY", `PROXY ROUTING VERIFIED | ${safeTargetHost(targetUrl)} | transport=adapter | proxy=${via || safeProxyHost(proxyUrl)} | status=${res?.status}`);
-      return res;
+      return stripProxyResponse(res);
     } catch (err) {
       if (proxyOptions?.strictProxy === true) {
         throw new Error(`[ProxyFetch] Proxy required but failed (strictProxy=true): ${err.message}`);
@@ -689,6 +794,7 @@ async function proxyAwareFetchInner(url, options = {}, proxyOptions = null) {
   // tetap dihormati bila wreq-js absen atau gagal.
   if (
     isTlsStealthEnvEnabled()
+    && !options?.connectGuard
     && options?.tlsStealth !== false
     && !options?.directFetch
     && !options?.dispatcher
@@ -696,12 +802,8 @@ async function proxyAwareFetchInner(url, options = {}, proxyOptions = null) {
     && !shouldBypassMitmDns(targetUrl)
     // strictProxy + proxy dimaksud tapi tak ter-resolve harus menolak di
     // bawah, bukan lolos direct lewat wreq.
-    && !(proxyOptions?.strictProxy === true && !proxyUrl && (
-      proxyOptions?.proxyPoolId
-      || proxyOptions?.enabled === true
-      || proxyOptions?.connectionProxyEnabled === true
-      || !!normalizeString(proxyOptions?.url ?? proxyOptions?.connectionProxyUrl)
-    ))
+    && !(proxyOptions?.strictProxy === true && !proxyUrl && !connectionBypassed
+      && proxyIntendedFromOptions(proxyOptions))
   ) {
     let stealthFetchFn = null;
     try {
@@ -721,7 +823,8 @@ async function proxyAwareFetchInner(url, options = {}, proxyOptions = null) {
             if (proxyOptions?.strictProxy === true) {
               throw new Error(`[ProxyFetch] Proxy required but failed (strictProxy=true): ${proxyError.message}`);
             }
-            console.warn(`[ProxyFetch] Proxy failed, falling back to direct: ${proxyError.message}`);
+            if (proxyError.nonRetryable || o?.directFallback === "error") throw proxyError;
+            warnProxyFallback(proxyUrl, proxyError);
             return fetchWithTlsFallback(u, o, null, forceFreshSocket);
           }
         },
@@ -743,12 +846,13 @@ async function proxyAwareFetchInner(url, options = {}, proxyOptions = null) {
     if (proxyUrl) {
       // Proxy resolves DNS externally (not affected by /etc/hosts) — use proxy directly
       try {
-        return await fetchWithTlsFallback(url, options, proxyUrl, forceFreshSocket);
+        return stripProxyResponse(await fetchWithTlsFallback(url, options, proxyUrl, forceFreshSocket));
       } catch (proxyError) {
         if (proxyOptions?.strictProxy === true) {
-          throw new Error(`[ProxyFetch] Proxy required but failed (strictProxy=true): ${proxyError.message}`);
+          throw new Error(`[ProxyFetch] Proxy required but failed (strictProxy=true): ${maskProxyError(proxyUrl, proxyError)}`);
         }
-        console.warn(`[ProxyFetch] Proxy failed, falling back to direct bypass: ${proxyError.message}`);
+        if (proxyError.nonRetryable || options.directFallback === "error") throw proxyError;
+        warnProxyFallback(proxyUrl, proxyError);
       }
     }
     // No proxy — manually resolve real IP to bypass DNS spoof
@@ -772,13 +876,22 @@ async function proxyAwareFetchInner(url, options = {}, proxyOptions = null) {
 
   if (proxyUrl) {
     try {
-      return await fetchWithTlsFallback(url, options, proxyUrl, forceFreshSocket);
+      return stripProxyResponse(await fetchWithTlsFallback(url, options, proxyUrl, forceFreshSocket));
     } catch (proxyError) {
-      // If strictProxy is enabled, fail hard instead of falling back to direct
+      // Fallback direct hanya kegagalan jaringan non-strict; error
+      // konfigurasi/validasi (nonRetryable) dan directFallback error
+      // (hop cross-origin tanpa pin) tidak pernah egress direct.
       if (proxyOptions?.strictProxy === true) {
-        throw new Error(`[ProxyFetch] Proxy required but failed (strictProxy=true): ${proxyError.message}`);
+        throw new Error(`[ProxyFetch] Proxy required but failed (strictProxy=true): ${maskProxyError(proxyUrl, proxyError)}`);
       }
-      console.warn(`[ProxyFetch] Proxy failed, falling back to direct: ${proxyError.message}`);
+      if (proxyError.nonRetryable) throw proxyError;
+      if (options.directFallback === "error") {
+        throw Object.assign(
+          new Error(`[ProxyFetch] Proxy ${safeProxyHost(proxyUrl)} failed and direct fallback is disabled for this hop: ${maskProxyError(proxyUrl, proxyError)}`),
+          { nonRetryable: true },
+        );
+      }
+      warnProxyFallback(proxyUrl, proxyError);
       return fetchWithTlsFallback(url, options, null, forceFreshSocket);
     }
   }
@@ -793,12 +906,11 @@ async function proxyAwareFetchInner(url, options = {}, proxyOptions = null) {
   // strictProxy to mean "do not replay this request directly if the proxy
   // fails" (a replayed COSY signature returns 403), not "a proxy is required".
   // With nothing configured they must keep working.
-  const proxyIntended = proxyOptions?.proxyPoolId
-    || proxyOptions?.enabled === true
-    || proxyOptions?.connectionProxyEnabled === true
-    || !!normalizeString(proxyOptions?.url ?? proxyOptions?.connectionProxyUrl);
-  if (proxyOptions?.strictProxy === true && proxyIntended) {
-    throw new Error("[ProxyFetch] Proxy required but none resolved (strictProxy=true)");
+  // connectionNoProxy bypass yang sah = keputusan operator direct
+  // untuk host ini, bukan proxy hilang: strict tidak throw di sana.
+  const proxyIntended = proxyIntendedFromOptions(proxyOptions);
+  if (proxyOptions?.strictProxy === true && proxyIntended && !connectionBypassed) {
+    throw configError("[ProxyFetch] Proxy required but none resolved (strictProxy=true)");
   }
 
   // got-scraping disabled — use native fetch directly

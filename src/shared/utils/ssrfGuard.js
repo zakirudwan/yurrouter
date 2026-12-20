@@ -23,7 +23,11 @@ import dns from "node:dns";
 import { isIP } from "node:net";
 import { Agent } from "undici";
 import { isPrivateIp } from "../../../open-sse/utils/privateIp.js";
-import { shouldBypassByNoProxy } from "../../../open-sse/utils/proxyShared.js";
+import {
+  shouldBypassByNoProxy, isMetadataHost, blockedUrlError,
+  connectGuardModeForUrl, createGuardedLookup, guardBodyStream,
+} from "../../../open-sse/utils/proxyShared.js";
+export { isMetadataHost, blockedUrlError, connectGuardModeForUrl, createGuardedLookup, guardBodyStream };
 
 const BLOCKED_HOSTNAMES = new Set(["localhost", "ip6-localhost", "ip6-loopback"]);
 const BLOCKED_SUFFIXES = [".internal", ".local", ".localhost"];
@@ -52,10 +56,15 @@ function isBlockedHost(host) {
 // that the host checks below were never written to reason about. Exported so
 // callers with a local-host exemption can still enforce the scheme.
 export function assertHttpUrl(rawUrl) {
-  const parsed = new URL(rawUrl);
+  let parsed;
+  try { parsed = new URL(rawUrl); } catch { throw blockedUrlError("invalid URL"); }
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    throw new Error("Blocked URL: only http/https allowed");
+    throw blockedUrlError("only http/https allowed");
   }
+  if (parsed.username || parsed.password) throw blockedUrlError("userinfo not allowed");
+  // Metadata tidak pernah sah sebagai target provider/probe/redirect,
+  // termasuk lewat proxy/relay dan caller lokal.
+  if (isMetadataHost(parsed.hostname)) throw blockedUrlError("metadata host");
   return parsed;
 }
 
@@ -64,7 +73,7 @@ export function assertHttpUrl(rawUrl) {
 export function assertPublicUrl(rawUrl) {
   const parsed = assertHttpUrl(rawUrl);
   const host = normalizeHost(parsed.hostname);
-  if (isBlockedHost(host)) throw new Error("Blocked URL: internal host");
+  if (isBlockedHost(host)) throw blockedUrlError("internal host");
 }
 
 // Async: assertPublicUrl plus DNS resolution of non-literal hostnames, so a
@@ -89,36 +98,45 @@ function isBlockedResolvedAddress(address, family) {
 
 // Resolve host -> daftar alamat publik tervalidasi, atau throw Blocked URL.
 // Literal IP publik dikembalikan apa adanya tanpa DNS.
-async function resolvePublicAddresses(host) {
-  if (!host || isBlockedHost(host)) throw new Error("Blocked URL: internal host");
+async function resolvePublicAddresses(host, signal = null) {
+  if (signal?.aborted) throw signal.reason || new DOMException("Aborted", "AbortError");
+  if (!host || isBlockedHost(host)) throw blockedUrlError("internal host");
   const bracketless = host.replace(/^\[|\]$/g, "");
   const literalFamily = isIP(bracketless);
   if (literalFamily) return [{ address: bracketless, family: literalFamily }];
   let addresses;
   let timer;
   try {
-    addresses = await Promise.race([
+    const racers = [
       dns.promises.lookup(host, { all: true, verbatim: true }),
       new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("dns timeout")), 3000); timer.unref?.(); }),
-    ]);
-  } catch {
+    ];
+    if (signal) racers.push(new Promise((_, reject) => {
+      signal.addEventListener("abort", () => reject(signal.reason || new DOMException("Aborted", "AbortError")), { once: true });
+    }));
+    addresses = await Promise.race(racers);
+  } catch (err) {
+    if (signal?.aborted) throw signal.reason || err;
+    // Error DNS murni retryable (bukan vonis SSRF): pesan tetap
+    // Blocked URL untuk pemanggil lama, tanpa nonRetryable.
     throw new Error("Blocked URL: DNS resolution failed");
   } finally { clearTimeout(timer); }
+  if (signal?.aborted) throw signal.reason || new DOMException("Aborted", "AbortError");
   if (!Array.isArray(addresses) || addresses.length === 0) {
-    throw new Error("Blocked URL: DNS resolution failed");
+    throw blockedUrlError("DNS resolution failed (empty)");
   }
   for (const entry of addresses) {
     if (!entry || typeof entry.address !== "string"
         || isBlockedResolvedAddress(entry.address, entry.family)) {
-      throw new Error("Blocked URL: hostname resolves to an internal host");
+      throw blockedUrlError("hostname resolves to an internal host");
     }
   }
   return addresses.map(({ address, family }) => ({ address, family }));
 }
 
-export async function resolvePublicUrlAddresses(rawUrl) {
+export async function resolvePublicUrlAddresses(rawUrl, { signal = null } = {}) {
   const parsed = assertHttpUrl(rawUrl);
-  return resolvePublicAddresses(normalizeHost(parsed.hostname));
+  return resolvePublicAddresses(normalizeHost(parsed.hostname), signal);
 }
 
 // undici Agent yang connect HANYA ke alamat terpin hasil resolvePublic*:
@@ -127,14 +145,21 @@ export async function resolvePublicUrlAddresses(rawUrl) {
 // Host header, TLS SNI, dan validasi sertifikat tetap ke hostname asli.
 export function createPinnedDispatcher(addresses, { connect } = {}) {
   if (!Array.isArray(addresses) || addresses.length === 0) {
-    throw new Error("Blocked URL: DNS resolution failed");
+    throw blockedUrlError("DNS resolution failed (empty)");
   }
   const pinned = addresses.map(({ address, family }) => ({ address, family }));
   return new Agent({
     headersTimeout: 300000,
     bodyTimeout: 360000,
+    keepAliveTimeout: Number(process.env.FETCH_KEEPALIVE_TIMEOUT_MS) > 0
+      ? Number(process.env.FETCH_KEEPALIVE_TIMEOUT_MS) : 4000,
+    keepAliveMaxTimeout: Number(process.env.FETCH_KEEPALIVE_TIMEOUT_MS) > 0
+      ? Number(process.env.FETCH_KEEPALIVE_TIMEOUT_MS) : 4000,
     connect: {
       timeout: 10000,
+      autoSelectFamily: true,
+      autoSelectFamilyAttemptTimeout: 250,
+      ecdhCurve: process.env.YURROUTER_TLS_ECDH_CURVE || "X25519",
       ...connect,
       lookup: (_hostname, options, callback) => {
         const list = options?.family
@@ -157,8 +182,8 @@ export async function assertPublicHostResolved(rawUrl, { strictDns: _strictDns =
   await resolvePublicAddresses(normalizeHost(parsed.hostname));
 }
 
-export async function assertPublicUrlResolved(rawUrl, { strictDns: _strictDns = true } = {}) {
-  await resolvePublicUrlAddresses(rawUrl);
+export async function assertPublicUrlResolved(rawUrl, { strictDns: _strictDns = true, signal = null } = {}) {
+  await resolvePublicUrlAddresses(rawUrl, { signal });
 }
 
 // Credential headers native fetch() strips on a cross-origin redirect. Manual
@@ -168,6 +193,57 @@ const CREDENTIAL_HEADERS = ["authorization", "cookie", "x-api-key", "api-key", "
 // Cross-origin: cabut juga header generik berbau kredensial/identitas sesi
 // (x-custom-token, x-session-*, *-secret, *-key) — daftar tetap saja bocor.
 const CREDENTIAL_HEADER_RE = /(api[-_]?key|access[-_]?key|private[-_]?key|(^|[-_])key$|token|secret|cookie|credential|session|password|signature|bearer|(^|[-_])jwt($|[-_])|(^|[-_])auth($|[-_])|authorization)/i;
+// Body berkredensial untuk guard 307/308 cross-origin: header
+// kredensial ikut, atau kunci kredensial/OAuth di body — JSON
+// ("code":, "code_verifier":, "grant_type":, client_secret, token
+// dsb) maupun form-encoded (client_secret=/code=/code_verifier=/
+// grant_type= dsb, termasuk URLSearchParams/FormData). Body biner
+// kecil didecode; besar (upload gambar) tidak dipindai teks.
+const CREDENTIAL_BODY_KEYS = [
+  "client_secret", "code", "code_verifier", "grant_type", "api_key",
+  "apikey", "access_token", "refresh_token", "id_token", "password",
+  "personal_token", "private_token", "assertion", "client_assertion",
+  "client-secret", "code-verifier", "grant-type", "api-key",
+];
+async function bodyHasCredential(body) {
+  let text = "";
+  if (typeof body === "string") text = body;
+  else if (body instanceof URLSearchParams) text = body.toString();
+  else if (typeof FormData !== "undefined" && body instanceof FormData) {
+    text = [...body.keys()].map((k) => `${k}=`).join("&");
+  } else if (body instanceof ArrayBuffer || ArrayBuffer.isView(body)) {
+    // Semua view (Uint8Array/Buffer, DataView, TypedArray lain):
+    // DataView berkredensial sama bocornya di replay 307/308.
+    const bytes = body instanceof ArrayBuffer
+      ? new Uint8Array(body)
+      : new Uint8Array(body.buffer, body.byteOffset, body.byteLength);
+    // Residual terdokumentasi: biner >256KiB (upload besar) tidak
+    // didecode/dipindai — pola kredensial di dalamnya tidak memicu
+    // guard body; header kredensial tetap memicu di pemanggil.
+    if (bytes.byteLength > 256 * 1024) return false;
+    text = new TextDecoder().decode(bytes);
+  } else if (typeof Blob !== "undefined" && body instanceof Blob) {
+    if (body.size > 256 * 1024) return false; // residual sama biner besar
+    try { text = await body.text(); } catch { return true; } // gagal baca = fail-closed
+  } else return false;
+  if (!text) return false;
+  // JSON unicode-escape ("client_\u0073ecret", "\u0063ode") adalah
+  // kunci yang sama sesudah parse di penerima: decode sebelum pindai.
+  text = text.replace(/\\u([0-9a-fA-F]{4})/g,
+    (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+  const jsonRe = new RegExp(
+    `"(${CREDENTIAL_BODY_KEYS.join("|")})"\\s*:`, "i");
+  if (jsonRe.test(text)) return true;
+  // Form-encoded: kunci di awal / sesudah &, boleh percent-encoded.
+  for (const pair of text.split("&")) {
+    const eq = pair.indexOf("=");
+    if (eq <= 0) continue;
+    let key = pair.slice(0, eq).replace(/\+/g, " ");
+    try { key = decodeURIComponent(key); } catch { /* kunci mentah */ }
+    if (CREDENTIAL_BODY_KEYS.includes(key.trim().toLowerCase())) return true;
+  }
+  return false;
+}
 function stripCredentialHeaders(headers) {
   for (const name of [...headers.keys()]) {
     if (CREDENTIAL_HEADERS.includes(name) || CREDENTIAL_HEADER_RE.test(name) || name === "key") headers.delete(name);
@@ -176,7 +252,7 @@ function stripCredentialHeaders(headers) {
 function assertNoDowngrade(currentUrl, nextUrl) {
   if (new URL(currentUrl).protocol === "https:" && new URL(nextUrl).protocol === "http:"
       && new URL(nextUrl).origin !== new URL(currentUrl).origin) {
-    throw new Error("Blocked URL: https to http downgrade redirect");
+    throw blockedUrlError("https to http downgrade redirect");
   }
 }
 
@@ -206,6 +282,14 @@ export function hasActiveEnvProxy(rawUrl) {
   return activeEnvProxyVar(rawUrl) !== null;
 }
 
+// Nilai env proxy aktif untuk target (NO_PROXY bypass = null).
+// Hanya untuk keputusan guard pemanggil — jangan di-log (bisa
+// berisi kredensial proxy).
+export function activeEnvProxyUrl(rawUrl) {
+  const name = activeEnvProxyVar(rawUrl);
+  return name ? String(process.env[name] || "").trim() : null;
+}
+
 // Pin connect langsung ke IP tervalidasi tidak bisa dikomposisi dengan env
 // proxy (proxy yang me-resolve + connect): membiarkan hop terpin jalan
 // berarti egress direct diam-diam melewati proxy yang dikonfigurasi admin
@@ -216,8 +300,8 @@ export function hasActiveEnvProxy(rawUrl) {
 function assertNoEnvProxyOnPinnedHop(rawUrl) {
   const envVar = activeEnvProxyVar(rawUrl);
   if (envVar) {
-    throw new Error(
-      `Blocked URL: env proxy ${envVar} aktif untuk host ini dan tidak bisa `
+    throw blockedUrlError(
+      `env proxy ${envVar} aktif untuk host ini dan tidak bisa `
       + "dikomposisi dengan pinning DNS; hop terpin ditolak agar tidak egress "
       + "direct diam-diam (set NO_PROXY untuk host ini atau matikan env proxy)",
     );
@@ -232,7 +316,7 @@ function assertNoEnvProxyOnPinnedHop(rawUrl) {
 //   hostname berubah (lowercase + trailing dot dinormalisasi), bukan tiap
 //   beda origin — upgrade http->https same-host mempertahankan signature
 //   webhook; downgrade https->http tetap diblokir assertNoDowngrade.
-export async function fetchConfiguredTransport(url, init = {}, { transport, maxRedirects = 5, requirePublicInitial = false, pinPublicHops = false, preservePostOnRedirect = false, credentialStripScope = "origin" } = {}) {
+export async function fetchConfiguredTransport(url, init = {}, { transport, maxRedirects = 5, requirePublicInitial = false, pinPublicHops = false, preservePostOnRedirect = false, credentialStripScope = "origin", crossOriginCredentialBody = null } = {}) {
   if (typeof transport !== "function") throw new Error("fetchConfiguredTransport: transport wajib fungsi");
   assertHttpUrl(url);
   // Pinning tidak bisa dikomposisi dengan dispatcher pemanggil (proxy/TLS
@@ -242,13 +326,13 @@ export async function fetchConfiguredTransport(url, init = {}, { transport, maxR
   // di patchedFetch) dan allowInsecureTlsRetry (menukar dispatcher terpin
   // dengan agent insecure tanpa pin saat error sertifikat).
   if (pinPublicHops && init.dispatcher) {
-    throw new Error("Blocked URL: dispatcher pemanggil tidak didukung jalur terpin");
+    throw blockedUrlError("dispatcher pemanggil tidak didukung jalur terpin");
   }
   if (pinPublicHops && init.directFetch) {
-    throw new Error("Blocked URL: directFetch pemanggil tidak didukung jalur terpin");
+    throw blockedUrlError("directFetch pemanggil tidak didukung jalur terpin");
   }
   if (pinPublicHops && init.allowInsecureTlsRetry) {
-    throw new Error("Blocked URL: allowInsecureTlsRetry pemanggil tidak didukung jalur terpin");
+    throw blockedUrlError("allowInsecureTlsRetry pemanggil tidak didukung jalur terpin");
   }
   // Hop yang wajib publik di-resolve+di-pin sebelum connect; hop
   // terkonfigurasi (fetchConfigured same-origin) tetap tanpa pin supaya
@@ -256,7 +340,7 @@ export async function fetchConfiguredTransport(url, init = {}, { transport, maxR
   let pinnedDispatcher = null;
   if (requirePublicInitial) {
     if (pinPublicHops) assertNoEnvProxyOnPinnedHop(url);
-    const addresses = await resolvePublicUrlAddresses(url);
+    const addresses = await resolvePublicUrlAddresses(url, { signal: init.signal || null });
     if (pinPublicHops) pinnedDispatcher = createPinnedDispatcher(addresses);
   }
   const configuredOrigin = new URL(url).origin;
@@ -289,15 +373,36 @@ export async function fetchConfiguredTransport(url, init = {}, { transport, maxR
       // socket tertahan sampai timeout bila hanya dispatcher yang ditutup.
       pinnedDispatcher?.close?.().catch(() => {});
       await res.body?.cancel?.().catch(() => {});
-      throw new Error("Blocked URL: too many redirects");
+      throw blockedUrlError("too many redirects");
     }
     // new URL di dalam try yang sama: Location malformed dari server
     // tujuan tidak boleh bocor melewati close+cancel di bawah.
     let nextUrl;
     try {
-      nextUrl = new URL(location, currentUrl).toString();
+      try { nextUrl = new URL(location, currentUrl).toString(); }
+      catch { throw blockedUrlError("URL redirect tidak valid (malformed Location)"); }
       assertHttpUrl(nextUrl);
       assertNoDowngrade(currentUrl, nextUrl);
+      // 307/308 cross-origin memutar ulang body apa adanya: body
+      // berkredensial (header kredensial ikut / pola kunci di body)
+      // ditolak atau di-drop sesuai opsi guard, tidak bocor ke origin lain.
+      if (crossOriginCredentialBody
+          && (res.status === 307 || res.status === 308)
+          && new URL(nextUrl).origin !== new URL(currentUrl).origin
+          && currentInit.body != null) {
+        const hdrs = new Headers(currentInit.headers);
+        const hasCredHeader = [...hdrs.keys()].some((n) => CREDENTIAL_HEADERS.includes(n) || CREDENTIAL_HEADER_RE.test(n));
+        const bodyHasCred = await bodyHasCredential(currentInit.body);
+        if (hasCredHeader || bodyHasCred) {
+          if (crossOriginCredentialBody === "reject") {
+            throw blockedUrlError("cross-origin redirect would replay credential body");
+          }
+          const dropHeaders = new Headers(currentInit.headers);
+          dropHeaders.delete("content-type");
+          dropHeaders.delete("content-length");
+          currentInit = { ...currentInit, body: undefined, method: "GET", headers: dropHeaders };
+        }
+      }
     } catch (err) {
       pinnedDispatcher?.close?.().catch(() => {});
       await res.body?.cancel?.().catch(() => {});
@@ -318,7 +423,7 @@ export async function fetchConfiguredTransport(url, init = {}, { transport, maxR
     if (nextRequiresPublic) {
       try {
         if (pinPublicHops) assertNoEnvProxyOnPinnedHop(nextUrl);
-        const addresses = await resolvePublicUrlAddresses(nextUrl);
+        const addresses = await resolvePublicUrlAddresses(nextUrl, { signal: currentInit.signal || null });
         if (pinPublicHops) nextDispatcher = createPinnedDispatcher(addresses);
       } catch (err) {
         pinnedDispatcher?.close?.().catch(() => {});
@@ -347,12 +452,13 @@ export async function fetchConfiguredTransport(url, init = {}, { transport, maxR
   }
 }
 
-export async function fetchPublic(url, init = {}, { maxRedirects = 5 } = {}) {
+export async function fetchPublic(url, init = {}, { maxRedirects = 5, crossOriginCredentialBody = "reject" } = {}) {
   return fetchConfiguredTransport(url, init, {
     transport: (u, i) => fetch(u, i),
     maxRedirects,
     requirePublicInitial: true,
     pinPublicHops: true,
+    crossOriginCredentialBody,
   });
 }
 
@@ -360,10 +466,14 @@ export async function fetchPublic(url, init = {}, { maxRedirects = 5 } = {}) {
 // redirect manual: target beda origin wajib publik (revalidasi DNS) dan
 // header kredensial dicabut cross-origin — key tidak bocor ke host redirect,
 // redirect ke metadata/LAN diblokir. Same-origin redirect tetap boleh.
-export async function fetchConfigured(url, init = {}, { maxRedirects = 5 } = {}) {
+export async function fetchConfigured(url, init = {}, { maxRedirects = 5, crossOriginCredentialBody = "reject" } = {}) {
+  // Guard body kredensial 307/308 cross-origin AKTIF default juga di
+  // jalur terkonfigurasi (self-hosted same-origin tidak berubah;
+  // redirect keluar origin tidak memutar ulang code/client_secret).
   return fetchConfiguredTransport(url, init, {
     transport: (u, i) => fetch(u, i),
     maxRedirects,
     pinPublicHops: true,
+    crossOriginCredentialBody,
   });
 }

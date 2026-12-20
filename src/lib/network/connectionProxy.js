@@ -66,13 +66,18 @@ function normalizeLegacyProxy(providerSpecificData = {}) {
 export async function resolveConnectionProxyConfig(
   providerSpecificData = {}
 ) {
+  let poolStrictProxy = false;
+  // proxyPoolId di-hoist: error return wajib mempertahankannya supaya
+  // downstream (auth -> chatCore -> proxyFetch) tetap menghitung
+  // proxy dimaksud (intended), bukan egress direct diam-diam.
+  let proxyPoolId = "";
   try {
     const proxyPoolIdRaw = normalizeString(
       providerSpecificData?.proxyPoolId
     );
 
     // "__none__" means explicitly disabled
-    const proxyPoolId =
+    proxyPoolId =
       proxyPoolIdRaw === "__none__" ? "" : proxyPoolIdRaw;
 
     const legacy = normalizeLegacyProxy(providerSpecificData);
@@ -81,8 +86,6 @@ export async function resolveConnectionProxyConfig(
     // usable (inactive, or saved without a url). Otherwise the unusable-pool
     // path below reports strictProxy:false and the request silently leaves
     // over the direct IP — the leak strict mode exists to prevent (#4333).
-    let poolStrictProxy = false;
-
     /**
      * -----------------------------
      * Proxy Pool Resolution
@@ -186,14 +189,18 @@ export async function resolveConnectionProxyConfig(
     return {
       source: "error",
 
-      proxyPoolId: null,
+      proxyPoolId: proxyPoolId || null,
       proxyPool: null,
 
       connectionProxyEnabled: false,
       connectionProxyUrl: "",
       connectionNoProxy: "",
 
-      strictProxy: false,
+      // Pool dimaksud tapi resolusi error: strict-nya tidak diketahui
+      // (DB gagal sebelum pool terbaca) — fail-closed strict supaya
+      // intended di proxyFetch menolak, bukan egress direct. Tanpa
+      // poolId perilaku lama persis (strict false, Qoder aman).
+      strictProxy: poolStrictProxy || !!proxyPoolId,
     };
   }
 }

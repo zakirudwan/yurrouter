@@ -435,12 +435,15 @@ export class UcWebExecutor extends BaseExecutor {
       }
       const signed = await signedRes.json().catch(() => null);
       if (!signed?.signed_url || !signed?.blob_name) throw new Error("UC signed-url response missing signed_url or blob_name");
-      const putRes = await fetch(signed.signed_url, {
+      // signed_url dari upstream: fetchPublic (pin + redirect guard);
+      // tanpa header kredensial, body gambar sah tetap ter-put.
+      const putRes = await fetchPublic(signed.signed_url, {
         method: "PUT",
         headers: { "Content-Type": "image/png" },
         body: new Uint8Array(bytes),
         signal,
       });
+      await putRes.body?.cancel?.().catch(() => {});
       if (!putRes.ok) throw Object.assign(new Error(`UC input-image upload failed (HTTP ${putRes.status})`), { status: putRes.status });
       videoBody.media_blob_name = signed.blob_name;
     }

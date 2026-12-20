@@ -1,4 +1,6 @@
 import { GITLAB_CONFIG } from "../constants/oauth.js";
+import { fetchConfigured } from "../../../shared/utils/ssrfGuard.js";
+import { readBodyTextCapped } from "../../../../open-sse/utils/proxyShared.js";
 
 // GitLab Duo - Authorization Code Flow with PKCE
 // Supports two login modes via loginMode metadata: "oauth" (default) or "pat"
@@ -31,18 +33,28 @@ const gitlab = {
       code_verifier: codeVerifier,
     });
     if (clientSecret) body.set("client_secret", clientSecret);
-    const response = await fetch(`${baseUrl}${config.tokenUrlPath}`, {
+    // Fetcher ter-thread dari route: remote fetchPublic, lokal
+    // fetchConfigured (GitLab self-hosted LAN tetap sah). Default
+    // fetchConfigured, bukan fetch mentah.
+    const fetcher = typeof meta.fetcher === "function" ? meta.fetcher : fetchConfigured;
+    const response = await fetcher(`${baseUrl}${config.tokenUrlPath}`, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
       body: body.toString(),
+      signal: AbortSignal.timeout(15000),
     });
-    if (!response.ok) throw new Error(`GitLab token exchange failed: ${await response.text()}`);
-    const tokens = await response.json();
+    if (!response.ok) {
+      throw new Error(`GitLab token exchange failed: ${await readBodyTextCapped(response, 1024 * 1024, "GitLab token body").catch(() => "")}`);
+    }
+    const tokens = JSON.parse(await readBodyTextCapped(response, 1024 * 1024, "GitLab token body"));
     // Fetch user info
-    const userRes = await fetch(`${baseUrl}${config.userInfoUrlPath}`, {
+    const userRes = await fetcher(`${baseUrl}${config.userInfoUrlPath}`, {
       headers: { Authorization: `Bearer ${tokens.access_token}` },
+      signal: AbortSignal.timeout(15000),
     });
-    const user = userRes.ok ? await userRes.json() : {};
+    const user = userRes.ok
+      ? JSON.parse(await readBodyTextCapped(userRes, 1024 * 1024, "GitLab user body").catch(() => "{}"))
+      : (await userRes.body?.cancel?.().catch(() => {}), {});
     return { ...tokens, _user: user, _baseUrl: baseUrl, _clientId: clientId };
   },
   mapTokens: (tokens) => ({

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { exportDb, getSettings, importDb } from "@/lib/localDb";
-import { applyOutboundProxyEnv } from "@/lib/network/outboundProxy";
+import { applyOutboundProxyEnv, applyOutboundProxyFailClosed } from "@/lib/network/outboundProxy";
 import { verifyDashboardPassword } from "@/lib/auth/dashboardSession";
 import { getConsistentMachineId } from "@/shared/utils/machineId";
 
@@ -47,7 +47,11 @@ export async function POST(request) {
       const settings = await getSettings();
       applyOutboundProxyEnv(settings);
     } catch (err) {
-      console.warn("[Settings][DatabaseImport] Failed to re-apply outbound proxy env:", err);
+      // Settings hasil import bisa legacy (socks5h enabled): env
+      // lama/direct TIDAK boleh lanjut senyap — fail-closed
+      // discard + error terlihat, sama seperti init restart.
+      applyOutboundProxyFailClosed(err);
+      console.warn("[Settings][DatabaseImport] Failed to re-apply outbound proxy env, fail-closed (bukan direct):", err);
     }
 
     return NextResponse.json({ success: true });

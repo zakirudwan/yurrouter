@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { maskRelaySecret } from "open-sse/utils/proxyShared.js";
 const maskPool=(pool)=>pool?{...pool,proxyUrl:maskRelaySecret(pool.proxyUrl||"")}:pool;
 
-import { assertPublicUrlResolved } from "@/shared/utils/ssrfGuard.js";
+import { assertPublicHostResolved, assertPublicUrlResolved } from "@/shared/utils/ssrfGuard.js";
 import { isLocalRequest } from "@/dashboardGuard";
 import { createProxyPool, getProviderConnections, getProxyPools } from "@/models";
 
@@ -13,6 +13,32 @@ function toBoolean(value) {
 }
 
 const VALID_PROXY_TYPES = ["http", "vercel", "cloudflare", "deno", "netlify"];
+
+
+function proxyUrlSchemeError(proxyUrl, type) {
+  if (!proxyUrl.includes("://")) return null; // host:port lama
+  let protocol;
+  try { protocol = new URL(proxyUrl).protocol; } catch { return "Proxy URL is invalid"; }
+  const allowed = type && type !== "http"
+    ? ["http:", "https:"]
+    : ["http:", "https:", "socks5:", "socks:"];
+  return allowed.includes(protocol) ? null : `Proxy URL scheme ${protocol} is not allowed`;
+}
+
+
+// Validasi remote URL pool: pool standar (http) adalah URL PROXY,
+// bukan target — userinfo kredensial proxy sah dan skema socks sah,
+// yang divalidasi host-nya publik ter-resolve (metadata/privat tetap
+// ditolak). Pool relay adalah endpoint target: userinfo tetap
+// ditolak + wajib publik penuh.
+async function assertRemotePoolUrlAllowed(proxyUrl, type) {
+  if (type && type !== "http") {
+    await assertPublicUrlResolved(proxyUrl);
+    return;
+  }
+  const withScheme = proxyUrl.includes("://") ? proxyUrl : `http://${proxyUrl}`;
+  await assertPublicHostResolved(withScheme, { strictDns: true });
+}
 
 function normalizeProxyPoolInput(body = {}) {
   const name = typeof body?.name === "string" ? body.name.trim() : "";
@@ -29,6 +55,8 @@ function normalizeProxyPoolInput(body = {}) {
   if (!proxyUrl) {
     return { error: "Proxy URL is required" };
   }
+  const schemeError = proxyUrlSchemeError(proxyUrl, type);
+  if (schemeError) return { error: schemeError };
 
   return { name, proxyUrl, noProxy, isActive, strictProxy, type };
 }
@@ -89,7 +117,7 @@ export async function POST(request) {
       return NextResponse.json({ error: normalized.error }, { status: 400 });
     }
 
-    if (!isLocalRequest(request)) { try { await assertPublicUrlResolved(normalized.proxyUrl); } catch(e){ return NextResponse.json({error:e.message},{status:400}); } }
+    if (!isLocalRequest(request)) { try { await assertRemotePoolUrlAllowed(normalized.proxyUrl, normalized.type); } catch(e){ return NextResponse.json({error:e.message},{status:400}); } }
     const proxyPool = await createProxyPool(normalized);
     return NextResponse.json({ proxyPool: maskPool(proxyPool) }, { status: 201 });
   } catch (error) {

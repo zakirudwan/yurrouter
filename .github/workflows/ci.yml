@@ -172,7 +172,13 @@ jobs:
             unit/scan-route-schedule.test.js \
             unit/free-pool-noauth-fallback.test.js \
             unit/ssrf2-relay-proxy.test.js \
-            unit/ssrf2-relay-routes.test.js; do
+            unit/ssrf2-relay-routes.test.js \
+            unit/ssrf3-executor.test.js \
+            unit/ssrf3-proxy-testutils.test.js \
+            unit/ssrf3-testutils-p1.test.js \
+            unit/ssrf3-revise-routes.test.js \
+            unit/ssrf3-fix2.test.js \
+            unit/ssrf3-fix3.test.js; do
             if [ -f "$f" ]; then files="$files $f"; else missing="$missing $f"; fi
           done
           if [ -n "$missing" ]; then
