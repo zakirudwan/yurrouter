@@ -11,6 +11,12 @@ import { injectReasoningContent } from "../utils/reasoningContentInjector.js";
 import { stripUnsupportedParams } from "../translator/concerns/paramSupport.js";
 import { extractClaudeSessionIdFromUserId } from "../utils/claudeCloaking.js";
 import { wantsGeminiLongDecode, withGeminiLongDecode } from "../utils/geminiLongDecode.js";
+import {
+  applyCommandCodeProviderSessionHeader,
+  isCommandCodeProviderApiUrl,
+  normalizeCommandCodeSessionId,
+  resolveCommandCodeProviderSession,
+} from "../shared/commandCodeHeaders.js";
 
 // Auth header descriptors — derived from registry transport.auth, fallback to hardcoded defaults.
 const BEARER = { combined: true, header: "Authorization", scheme: "bearer" };
@@ -102,14 +108,54 @@ export class DefaultExecutor extends BaseExecutor {
     if (new.target === DefaultExecutor) this.yurNativePlanKind = "default";
   }
 
+  // CommandCode Provider API (commandcode-goat + node custom yang
+  // menunjuk api.commandcode.ai/provider/v1): siapkan sesi percakapan
+  // di salinan kredensial request-local, pola opencode-go. Hanya bila
+  // buildUrl cocok predikat; provider lain kredensialnya tidak
+  // disentuh. Idempoten: field yang sudah valid dipertahankan apa
+  // adanya, jadi prepare/execute/retry tidak mengganti sesi.
+  prepareRequestCredentials({ model, stream, body, credentials, providerSessionId, clientTool } = {}) {
+    const sourceCredentials = credentials || {};
+    let url = null;
+    try {
+      url = this.buildUrl(model, stream, 0, sourceCredentials);
+    } catch {
+      return sourceCredentials;
+    }
+    if (!isCommandCodeProviderApiUrl(url)) return sourceCredentials;
+    const prepared = normalizeCommandCodeSessionId(sourceCredentials._commandCodeSession);
+    if (prepared) {
+      return prepared === sourceCredentials._commandCodeSession
+        ? sourceCredentials
+        : { ...sourceCredentials, _commandCodeSession: prepared };
+    }
+    return {
+      ...sourceCredentials,
+      _commandCodeSession: resolveCommandCodeProviderSession({
+        rawHeaders: sourceCredentials.rawHeaders,
+        providerSessionId,
+        body,
+        connectionId: sourceCredentials.connectionId,
+        clientTool,
+      }),
+    };
+  }
+
   // Gemini 4 long decode: a gemini-format request asking for more than one hop's output
   // re-sends the same body with the top-level continuationToken until the model finishes.
   async execute(args) {
-    const result = await super.execute(args);
+    // Eksplisit ke implementasi Default: subkelas spesialis
+    // (opencode-go/zen) meng-override prepareRequestCredentials untuk
+    // sesi mereka sendiri dan sudah menjalankannya sebelum super.
+    const preparedArgs = {
+      ...args,
+      credentials: DefaultExecutor.prototype.prepareRequestCredentials.call(this, args),
+    };
+    const result = await super.execute(preparedArgs);
     if (this.config.format !== "gemini" || !result?.response?.ok) return result;
     if (!wantsGeminiLongDecode(this.provider, args.model, result.transformedBody?.generationConfig)) return result;
     const nextHop = async (continuationToken) =>
-      (await super.execute({ ...args, body: { ...args.body, continuationToken } })).response;
+      (await super.execute({ ...preparedArgs, body: { ...args.body, continuationToken } })).response;
     return withGeminiLongDecode(result, { stream: args.stream, nextHop, signal: args.signal, log: args.log });
   }
 
@@ -299,6 +345,31 @@ export class DefaultExecutor extends BaseExecutor {
     }
 
     if (stream) headers["Accept"] = "text/event-stream";
+
+    // CommandCode Provider API: pasang sesi hanya bila URL tujuan
+    // cocok predikat. URL dari pemanggil (plan/preview translator)
+    // diutamakan; tanpa itu, preview buildUrl (gagal = tanpa header,
+    // error aslinya tetap muncul di jalur execute). Sesi dari field
+    // hasil prepare; preview tanpa prepare diturunkan dari
+    // rawHeaders/body/koneksi. Overlay BaseExecutor adalah otoritas
+    // akhir di wire (menimpa plan Rust/override basi).
+    let effectiveUrl = url;
+    if (!effectiveUrl) {
+      try {
+        effectiveUrl = this.buildUrl(model, stream, 0, credentials);
+      } catch {
+        effectiveUrl = null;
+      }
+    }
+    if (isCommandCodeProviderApiUrl(effectiveUrl)) {
+      const session = normalizeCommandCodeSessionId(credentials?._commandCodeSession)
+        || resolveCommandCodeProviderSession({
+          rawHeaders: credentials?.rawHeaders,
+          body,
+          connectionId: credentials?.connectionId,
+        });
+      applyCommandCodeProviderSessionHeader(headers, effectiveUrl, session);
+    }
     return headers;
   }
 

@@ -6,6 +6,11 @@ import { ANTHROPIC_API_VERSION, OPENAI_COMPAT_BASE, ANTHROPIC_COMPAT_BASE } from
 import { resolveOpenAICompatibleApiType } from "../services/provider.js";
 import { planRequestForExecutor } from "./nativePlan.js";
 import { assertHttpUrl, assertPublicUrlResolved } from "../../src/shared/utils/ssrfGuard.js";
+import {
+  applyCommandCodeProviderSessionHeader,
+  isCommandCodeProviderApiUrl,
+  resolveCommandCodeProviderSession,
+} from "../shared/commandCodeHeaders.js";
 
 const REDIRECT_CREDENTIAL_HEADERS = ["authorization", "cookie", "x-api-key", "api-key", "x-goog-api-key", "private-token", "x-key", "xi-api-key", "x-subscription-token", "key", "x-portkey-api-key", "x-amz-sso-bearer"];
 
@@ -101,7 +106,20 @@ export class BaseExecutor {
     return { status: response.status, message: bodyText || `HTTP ${response.status}` };
   }
 
-  async execute({ model, body, stream, credentials, signal, log, proxyOptions = null, providerOverrides = null, directFetch = null }) {
+  async execute({ model, body, stream, credentials, signal, log, proxyOptions = null, providerOverrides = null, directFetch = null, providerSessionId = null, clientTool = null }) {
+    // Sesi CommandCode Provider API dihitung sekali sebelum loop
+    // retry/fallback, lalu di-overlay per attempt sesudah plan +
+    // providerOverrides (di bawah). Ini menutup plan Rust nativePlan
+    // (tidak kenal header ini), override basi, dan field basi:
+    // nilai wire selalu sesi percakapan ini. URL tidak cocok
+    // predikat tidak disentuh sama sekali.
+    const commandCodeSession = resolveCommandCodeProviderSession({
+      rawHeaders: credentials?.rawHeaders,
+      providerSessionId,
+      body,
+      connectionId: credentials?.connectionId,
+      clientTool,
+    });
     const fallbackCount = this.getFallbackCount();
     let lastError = null;
     let lastStatus = 0;
@@ -141,6 +159,11 @@ export class BaseExecutor {
       const headers = plan.headers;
       // User per-provider override wins over registry headers (blocked names filtered at the API)
       if (providerOverrides?.headers) Object.assign(headers, providerOverrides.headers);
+      // …kecuali sesi CommandCode Provider API: overlay sesudah
+      // override, hanya bila URL attempt ini cocok predikat.
+      if (isCommandCodeProviderApiUrl(url)) {
+        applyCommandCodeProviderSessionHeader(headers, url, commandCodeSession);
+      }
 
       if (!retryAttemptsByUrl[urlIndex]) retryAttemptsByUrl[urlIndex] = 0;
 

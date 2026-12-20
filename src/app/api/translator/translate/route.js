@@ -74,8 +74,12 @@ export async function POST(request) {
 
         const executor = getExecutor(provider);
         const url = executor.buildUrl(model, stream, 0, credentials);
-        const headers = executor.buildHeaders(credentials, stream);
         const finalBody = executor.transformRequest(model, translated, stream, credentials);
+        // url/model/finalBody diteruskan supaya preview header sama
+        // dengan wire: CommandCode alpha x-session-id = threadId body
+        // final, Provider API CommandCode-Session-Id hanya bila URL
+        // cocok predikat.
+        const headers = executor.buildHeaders(credentials, stream, url, model, finalBody);
 
         return NextResponse.json({ success: true, result: { url, headers, body: finalBody } });
       }

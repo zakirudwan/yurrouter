@@ -5,7 +5,8 @@ import { isOpenAICompatibleProvider, isAnthropicCompatibleProvider, isCustomEmbe
 import { getDefaultModel } from "open-sse/config/providerModels.js";
 import { resolveOllamaLocalHost, resolveXiaomiTokenplanBaseUrl, PROVIDERS } from "open-sse/config/providers.js";
 import { openaiToCommandCodeRequest } from "open-sse/translator/request/openai-to-commandcode.js";
-import { buildCommandCodeHeaders } from "open-sse/shared/commandCodeHeaders.js";
+import { buildCommandCodeHeaders, applyCommandCodeProviderSessionHeader } from "open-sse/shared/commandCodeHeaders.js";
+import { createHash } from "node:crypto";
 import { resolveQoderCredentials, resolveQoderModels } from "open-sse/services/qoderModels.js";
 import { probeBedrockCredentials } from "open-sse/executors/bedrock.js";
 import {
@@ -16,6 +17,17 @@ import {
 import { normalizeProviderId } from "@/lib/providerNormalization";
 import { isLocalRequest } from "@/dashboardGuard";
 import { assertHttpUrl, fetchPublic, fetchConfigured } from "@/shared/utils/ssrfGuard.js";
+
+// CommandCode Provider API mewajibkan CommandCode-Session-Id stabil
+// per percakapan (23 Des 2026). Probe validate bukan percakapan, jadi
+// sesinya diturunkan deterministik dari hash kunci — pola yang sama
+// dengan probe opencode-go di bawah — dan hanya dipasang bila URL
+// probe cocok predikat Provider API (goat + node custom yang menunjuk
+// api.commandcode.ai/provider/v1); host lain tidak disentuh.
+function withCommandCodeValidateSession(headers, url, apiKey) {
+  const session = `validate-${createHash("sha256").update(String(apiKey ?? "")).digest("hex").slice(0, 16)}`;
+  return applyCommandCodeProviderSessionHeader({ ...headers }, url, session);
+}
 
 // Probe a webSearch/webFetch provider using its searchConfig/fetchConfig.
 // Returns true if API key is accepted (status !== 401 && !== 403).
@@ -145,7 +157,9 @@ export async function POST(request) {
         }
         const modelsUrl = `${node.baseUrl?.replace(/\/$/, "")}/models`;
         const res = await guardedFetch(modelsUrl, {
-          headers: { "Authorization": `Bearer ${apiKey}` },
+          headers: withCommandCodeValidateSession(
+            { "Authorization": `Bearer ${apiKey}` }, modelsUrl, apiKey,
+          ),
         });
         isValid = res.ok;
         return NextResponse.json({
@@ -201,12 +215,12 @@ export async function POST(request) {
 
         const res = await guardedFetch(messagesUrl, {
           method: "POST",
-          headers: {
+          headers: withCommandCodeValidateSession({
             "x-api-key": apiKey,
             "anthropic-version": "2023-06-01",
             "content-type": "application/json",
             "Authorization": `Bearer ${apiKey}`,
-          },
+          }, messagesUrl, apiKey),
           body: JSON.stringify({
             model,
             max_tokens: 1,
@@ -688,7 +702,10 @@ export async function POST(request) {
           const modelsUrl = cfg.baseUrl.replace(/\/chat\/completions$/, "/models").replace(/\/chatbot$/, "/models");
           let probeOk = null;
           try {
-            const probeRes = await fetch(modelsUrl, { headers, signal: AbortSignal.timeout(8000) });
+            const probeRes = await fetch(modelsUrl, {
+              headers: withCommandCodeValidateSession(headers, modelsUrl, apiKey),
+              signal: AbortSignal.timeout(8000),
+            });
             if (probeRes.status === 401 || probeRes.status === 403) probeOk = false;
             else if (probeRes.ok) probeOk = true;
           } catch { /* fallback to chat */ }
@@ -700,7 +717,7 @@ export async function POST(request) {
           const defaultModel = probeModel(getDefaultModel(provider) || "test");
           const chatRes = await fetch(cfg.baseUrl, {
             method: "POST",
-            headers,
+            headers: withCommandCodeValidateSession(headers, cfg.baseUrl, apiKey),
             body: JSON.stringify({ model: defaultModel, messages: [{ role: "user", content: "ping" }], max_tokens: 1 }),
             signal: AbortSignal.timeout(10000),
           });

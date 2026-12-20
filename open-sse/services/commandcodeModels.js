@@ -8,7 +8,9 @@
  * provider page and GET /v1/models resolve the catalog live.
  */
 
+import { randomUUID } from "node:crypto";
 import commandcodeProvider from "../providers/registry/commandcode.js";
+import { applyCommandCodeProviderSessionHeader } from "../shared/commandCodeHeaders.js";
 
 export const COMMANDCODE_MODELS_URL = "https://api.commandcode.ai/provider/v1/models?view=client";
 
@@ -41,9 +43,17 @@ export function parseCommandCodeModels(data) {
  */
 export async function resolveCommandCodeModels(fetchImpl = fetch) {
   try {
+    // Katalog ada di Provider API (/provider/v1/models) yang
+    // mewajibkan CommandCode-Session-Id; fetch katalog bukan
+    // percakapan, jadi sesi UUID acak baru per fetch.
+    const headers = applyCommandCodeProviderSessionHeader(
+      { ...commandcodeProvider.transport.headers },
+      COMMANDCODE_MODELS_URL,
+      randomUUID(),
+    );
     const response = await fetchImpl(COMMANDCODE_MODELS_URL, {
       method: "GET",
-      headers: { ...commandcodeProvider.transport.headers }
+      headers
     });
     if (!response?.ok) return null;
     const models = parseCommandCodeModels(await response.json());

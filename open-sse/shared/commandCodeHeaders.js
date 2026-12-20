@@ -11,6 +11,7 @@
 
 import { createHash, randomUUID } from "crypto";
 import { PROVIDERS } from "../config/providers.js";
+import { resolveSessionId } from "../utils/sessionManager.js";
 
 // Subset of @sindresorhus/slugify's built-in replacements + the transliterate
 // table entries that Unicode NFD decomposition does not cover.
@@ -54,6 +55,105 @@ export function toCommandCodeSessionUuid(sessionId) {
 
 export const COMMAND_CODE_WORKING_DIR = process.cwd();
 export const COMMAND_CODE_PROJECT_SLUG = slugifyPath(COMMAND_CODE_WORKING_DIR);
+
+/**
+ * Provider API (GOAT/Pro/Max, /provider/v1/*) — beda dari alpha di atas.
+ * Mulai 23 Des 2026 00:00 UTC upstream mewajibkan CommandCode-Session-Id
+ * stabil per percakapan di jalur ini. Header hanya boleh terpasang bila
+ * URL benar-benar Provider API CommandCode: hostname persis
+ * api.commandcode.ai (titik ekor FQDN ditoleransi) dan pathname
+ * /provider/v1 atau di bawahnya. Subdomain, host mirip, userinfo-spoof
+ * (api.commandcode.ai@host-lain), dan jalur alpha tidak cocok.
+ */
+export const COMMANDCODE_SESSION_HEADER = "CommandCode-Session-Id";
+
+export function isCommandCodeProviderApiUrl(url) {
+  if (typeof url !== "string" || !url) return false;
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  const hostname = parsed.hostname.replace(/\.$/, "");
+  if (hostname !== "api.commandcode.ai") return false;
+  return parsed.pathname === "/provider/v1" || parsed.pathname.startsWith("/provider/v1/");
+}
+
+/**
+ * Sesi native yang aman diteruskan apa adanya: sesudah trim tepi,
+ * 1–256 karakter printable ASCII tanpa spasi (0x21–0x7e). Spasi
+ * internal, CRLF, dan non-ASCII ditolak supaya header klien tidak
+ * bisa menyuntik header lain atau pecah di upstream.
+ */
+export function normalizeCommandCodeSessionId(value) {
+  if (typeof value !== "string") return null;
+  const normalized = value.trim();
+  if (!normalized || normalized.length > 256) return null;
+  if (!/^[\x21-\x7e]+$/.test(normalized)) return null;
+  return normalized;
+}
+
+// Header native klien: key case-insensitive, varian valid pertama menang.
+function nativeCommandCodeSession(rawHeaders) {
+  if (!rawHeaders || typeof rawHeaders !== "object") return null;
+  for (const [key, value] of Object.entries(rawHeaders)) {
+    if (key.toLowerCase() !== COMMANDCODE_SESSION_HEADER.toLowerCase()) continue;
+    const normalized = normalizeCommandCodeSessionId(value);
+    if (normalized) return normalized;
+  }
+  return null;
+}
+
+/**
+ * Sesi Provider API untuk satu percakapan: header native klien
+ * diteruskan apa adanya; tanpa itu, UUID deterministik dari seed
+ * percakapan (providerSessionId dari chatCore, atau resolveSessionId
+ * scope commandcode-provider) yang di-scope per clientTool, jadi id
+ * mentah klien/koneksi tidak pernah terkirim ke upstream. Sengaja
+ * TIDAK didaftarkan ke SESSION_HEADER_KEYS global sessionManager:
+ * header ini hanya milik Provider API CommandCode.
+ */
+export function resolveCommandCodeProviderSession({
+  rawHeaders,
+  providerSessionId,
+  body,
+  connectionId,
+  clientTool,
+} = {}) {
+  const native = nativeCommandCodeSession(rawHeaders);
+  if (native) return native;
+  const seed = (typeof providerSessionId === "string" && providerSessionId.trim())
+    ? providerSessionId
+    : resolveSessionId({
+      headers: rawHeaders,
+      body,
+      connectionId,
+      scope: "commandcode-provider",
+    });
+  return toCommandCodeSessionUuid(
+    `commandcode-provider\0${clientTool || "generic"}\0${seed}`,
+  );
+}
+
+/**
+ * Pasang sesi ke headers HANYA bila URL cocok predikat Provider API:
+ * semua varian case header lama (override basi, duplikat) dihapus
+ * dulu, lalu satu key kanonik dipasang. URL tidak cocok = headers
+ * tidak disentuh sama sekali.
+ */
+export function applyCommandCodeProviderSessionHeader(headers, url, sessionId) {
+  if (!headers || typeof headers !== "object") return headers;
+  if (!isCommandCodeProviderApiUrl(url)) return headers;
+  for (const key of Object.keys(headers)) {
+    if (key.toLowerCase() === COMMANDCODE_SESSION_HEADER.toLowerCase()) {
+      delete headers[key];
+    }
+  }
+  const normalized = normalizeCommandCodeSessionId(sessionId);
+  if (normalized) headers[COMMANDCODE_SESSION_HEADER] = normalized;
+  return headers;
+}
 
 export function buildCommandCodeHeaders({ apiKey, sessionId, accept } = {}) {
   const headers = {
