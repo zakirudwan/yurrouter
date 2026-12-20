@@ -156,8 +156,31 @@ async function handleSingleProviderSearch(body, providerInput, request, apiKey, 
     provider_options: body.provider_options
   };
 
-  // No-auth providers (e.g. searxng) bypass credential lookup
+  // Batch C3: searchViaChat (tanpa searchConfig) menegakkan model
+  // registry-nya lewat enforcementModel — klien tidak bisa menyuntik
+  // model (coreBody tersanitasi, defaultModel dari registry).
+  // Dedicated searchConfig hanya digerbangi disabled kanonik
+  // 'search'; enabledModels kurasi tetap exempt.
+  const searchLockKey = `websearch:${providerId}`;
+  const gateOptions = !providerConfig && resolvedProvider.searchViaChat?.defaultModel
+    ? { enforcementModel: resolvedProvider.searchViaChat.defaultModel }
+    : { disabledGateModel: "search" };
+  const credentialOptions = () => ({
+    preferredConnectionId: resolvePinnedConnectionId(request.headers, body),
+    ...gateOptions,
+  });
+
+  // No-auth providers (e.g. searxng) bypass credential lookup, tapi
+  // cek disabled eksplisit dulu: bypass tidak boleh mengakali
+  // disabledModels 'search'. Hanya permanentDenied yang memblokir;
+  // hasil lain (virtual/null) mempertahankan bypass asal.
   if (resolvedProvider.noAuth) {
+    const gate = await getProviderCredentials(
+      providerId, new Set(), searchLockKey, credentialOptions());
+    if (gate?.permanentDenied) {
+      const denied = gate.permanentDenied;
+      return errorResponse(denied.status, denied.message, null, denied.code);
+    }
     log.info("AUTH", `\x1b[32m${providerId} no-auth mode\x1b[0m`);
     const result = await handleSearchCore({
       body: coreBody,
@@ -181,22 +204,23 @@ async function handleSingleProviderSearch(body, providerInput, request, apiKey, 
   // fall back to the linked provider's credentials.
   const fallbackProviderId = resolvedProvider.credentialFallback;
 
-  // Lock scope for this handler. Without it markAccountUnavailable would write
-  // an account-wide `__all` lock, which on the credentialFallback path takes
-  // the shared chat key (e.g. glm) offline for chat as well. Must be passed to
-  // getProviderCredentials too, so the lock is read back under the same key.
-  const searchLockKey = `websearch:${providerId}`;
+  // Lock scope searchLockKey (di atas): tanpa itu markAccountUnavailable
+  // menulis lock akun `__all` yang di jalur credentialFallback ikut
+  // mematikan kunci chat bersama. Kunci sama dibaca getProviderCredentials.
 
   while (true) {
     // Provider that actually owns the connection in use — differs from
     // providerId once we fall back, and error locks must be attributed to it.
     let credentialProviderId = providerId;
-    let credentials = await getProviderCredentials(providerId, excludeConnectionIds, searchLockKey, { preferredConnectionId: resolvePinnedConnectionId(request.headers, body) });
+    let credentials = await getProviderCredentials(providerId, excludeConnectionIds, searchLockKey, credentialOptions());
 
     // Fall back to the related chat provider's credentials when this search
-    // provider has none of its own (one key, chat + search).
+    // provider has none of its own (one key, chat + search). Hanya saat
+    // null: permanentDenied (disabled/allowlist) TIDAK fallback —
+    // disabled di provider asal tetap 403, tidak diakali lewat
+    // provider terkait. Gate yang sama berlaku di provider fallback.
     if (!credentials && fallbackProviderId) {
-      credentials = await getProviderCredentials(fallbackProviderId, excludeConnectionIds, searchLockKey, { preferredConnectionId: resolvePinnedConnectionId(request.headers, body) });
+      credentials = await getProviderCredentials(fallbackProviderId, excludeConnectionIds, searchLockKey, credentialOptions());
       if (credentials) {
         credentialProviderId = fallbackProviderId;
         log.info("AUTH", `\x1b[32m${providerId} reusing ${fallbackProviderId} credentials\x1b[0m`);

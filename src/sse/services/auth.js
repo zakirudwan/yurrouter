@@ -5,7 +5,7 @@ import { pickRotationAccount, refundConsecutiveUse } from "open-sse/services/acc
 import { MAX_RATE_LIMIT_COOLDOWN_MS } from "open-sse/config/errorConfig.js";
 import { PROVIDER_ID_TO_ALIAS } from "open-sse/config/providerModels.js";
 import { resolveProviderId, FREE_PROVIDERS } from "@/shared/constants/providers.js";
-import { normalizeModelIdForAllowlist } from "@/shared/utils/modelAllowlist.js";
+import { normalizeModelIdForAllowlist, isAllowlistEnforcedProvider } from "@/shared/utils/modelAllowlist.js";
 import { getAntigravityQuotaCache, getAntigravityModelQuota } from "./antigravityQuota.js";
 import {
   extractApiKey as extractFirstApiKey,
@@ -36,10 +36,8 @@ function githubMonthlyResetMs(status, errorText, provider) {
 // prefix provider-node / anggota combo ke provider+model final oleh
 // pemanggil, jadi alias tidak bisa mengelabui cek.
 function isAllowlistProvider(providerId) {
-  return providerId === "codex"
-    || providerId.startsWith("openai-compatible-")
-    || providerId.startsWith("anthropic-compatible-")
-    || providerId.startsWith("custom-embedding-");
+  // Lowercase di helper (C3): "OpenAI-Compatible-ABC" tetap scope.
+  return isAllowlistEnforcedProvider(providerId);
 }
 
 // Kunci semu handler non-model (search/fetch/ocr memakai
@@ -122,6 +120,15 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
     : null;
   const gateModel = enforcementModel
     || (model && !isSyntheticLockKey(model) ? model : null);
+  // Batch C3 dedicated search/fetch: disabledGateModel 'search'|'fetch'
+  // hanya menggerbangi disabledModels (entri kanonik 'search'/'fetch'
+  // di bawah kunci provider/alias/prefix). enabledModels tetap exempt:
+  // gateModel null untuk kunci semu, jadi connectionAllowsModel tidak
+  // pernah memaksa daftar kurasi jadi allowlist routing.
+  const disabledGateModel = options?.disabledGateModel === "search"
+    || options?.disabledGateModel === "fetch"
+    ? options.disabledGateModel : null;
+  const disabledTargetModel = disabledGateModel || gateModel;
   const pinnedUnavailable = () => ({
     allRateLimited: true,
     pinnedUnavailable: {
@@ -152,7 +159,7 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
     // seperti listing) ditegakkan di routing untuk semua provider,
     // bukan cuma disembunyikan dari /v1/models. Baca gagal =
     // fail-open persis listing (catch -> {}), bukan blokir semua.
-    if (gateModel) {
+    if (disabledTargetModel) {
       try {
         // Dynamic import: mock localDb lama di tes yang belum punya
         // getDisabledModels meledak saat export diakses — tertangkap
@@ -189,11 +196,14 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
             // tetap tegakkan kunci provider/alias di bawah
           }
         }
-        const target = normalizeModelIdForAllowlist(gateModel, prefixes);
+        const target = normalizeModelIdForAllowlist(disabledTargetModel, prefixes);
+        // Kunci disabled case-insensitive (C3), sama disabledSetFor.
+        const knownLowerKeys = new Set(
+          prefixes.map((key) => key.trim().toLowerCase()));
         const disabledIds = new Set(
-          prefixes.flatMap((key) =>
-            Array.isArray(disabledByAlias?.[key])
-              ? disabledByAlias[key] : []),
+          Object.entries(disabledByAlias || {})
+            .filter(([key]) => knownLowerKeys.has(key.trim().toLowerCase()))
+            .flatMap(([, entries]) => Array.isArray(entries) ? entries : []),
         );
         const disabledNormalized = new Set(
           [...disabledIds]
@@ -201,9 +211,12 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
             .filter(Boolean),
         );
         if (target && disabledNormalized.has(target)) {
-          if (strictPreferredConnectionId) return pinnedUnavailable();
-          log.warn("AUTH", `${provider} | model ${gateModel} dinonaktifkan (disabledModels) [403 modelNotEnabled]`);
-          return modelNotEnabledDenied(providerId, gateModel);
+          if (strictPreferredConnectionId) {
+            log.warn("AUTH", `${provider} | pin strict ${strictPreferredConnectionId} ditolak 409 pinnedConnectionUnavailable: model ${disabledTargetModel} disabled (disabledModels), pin tidak override disabled`);
+            return pinnedUnavailable();
+          }
+          log.warn("AUTH", `${provider} | model ${disabledTargetModel} dinonaktifkan (disabledModels) [403 modelNotEnabled]`);
+          return modelNotEnabledDenied(providerId, disabledTargetModel);
         }
       } catch {
         // fail-open: sama seperti listing saat DB tidak terbaca
@@ -315,8 +328,20 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
     if (strictPreferredConnectionId
       && !availableConnections.some((c) => c.id === strictPreferredConnectionId)) {
       // Excluded / allowlist / lock / karantina / kuota AG: pin
-      // strict tidak eligible — 409, nol rotasi.
+      // strict tidak eligible — 409, nol rotasi. Alasan allowlist
+      // dicatat eksplisit (C3), bukan senyap.
+      const reason = allowlistDeniedIds.has(strictPreferredConnectionId)
+        ? `allowlist enabledModels tidak mengizinkan model ${gateModel}, pin tidak override allowlist`
+        : "koneksi tidak eligible (excluded/lock/karantina/kuota)";
+      log.warn("AUTH", `${provider} | pin strict ${strictPreferredConnectionId} ditolak 409 pinnedConnectionUnavailable: ${reason}`);
       return pinnedUnavailable();
+    }
+    if (preferredConnectionId
+      && allowlistDeniedIds.has(preferredConnectionId)
+      && availableConnections.length > 0) {
+      // Pin non-strict tidak override allowlist: fallback ke koneksi
+      // lain yang mengizinkan, dicatat supaya tidak senyap (C3).
+      log.warn("AUTH", `${provider} | pin non-strict ${preferredConnectionId} fallback karena allowlist enabledModels tidak mengizinkan model ${gateModel}; memakai koneksi lain`);
     }
     if (availableConnections.length === 0) {
       // Semua kandidat yang belum dicoba ditolak allowlist per

@@ -37,6 +37,7 @@ import { getScheduleSlotLabels } from "@/shared/services/quotaPingSchedule";
 import { RISK_NOTICE } from "@/shared/constants/providersDisplay";
 import { useInboxNotificationStore, useNotificationStore } from "@/store/notificationStore";
 import { testAllSummary } from "@/shared/utils/testAllSummary";
+import { isAllowlistEnforcedProvider, enabledModelsCurationWarning } from "@/shared/utils/modelAllowlist";
 
 const ONE_BY_ONE_DELAY_MS = 1000;
 
@@ -348,6 +349,16 @@ export default function ProviderDetailPage() {
   // Fase B item 17 — status ToS avoid + pengecualian dari auto (metadata
   // dari registry; banner risiko generik sudah tampil di atas via
   // providerInfo.deprecated, kartu ini menambah status auto-nya).
+  // Batch C2 + P2: provider non-scope ber-enabledModels = kurasi
+  // listing, tidak memblokir routing chat — tapi searchViaChat/OCR
+  // menegakkan modelnya (teks persis dari helper bersama). Banner
+  // supaya tidak disangka allowlist chat / tidak kaget search-OCR
+  // terblokir. Logika sederhana dari koneksi termuat.
+  const enabledCurationWarning = !isAllowlistEnforcedProvider(providerId)
+    && connections.some((c) => Array.isArray(c?.providerSpecificData?.enabledModels)
+      && c.providerSpecificData.enabledModels.length > 0)
+    ? enabledModelsCurationWarning(providerId, ["x"])
+    : null;
   const isTosAvoid = providerInfo?.tosAvoid === true || providerInfo?.deprecationNotice === RISK_NOTICE;
   const isExcludedFromAuto = providerInfo?.excludedFromAuto === true || isTosAvoid;
 
@@ -2338,6 +2349,13 @@ export default function ProviderDetailPage() {
           </div>
         </div>
       </div>
+
+      {enabledCurationWarning && (
+        <div className="flex items-start gap-2 rounded-lg border border-amber-700/40 bg-amber-950/40 px-3 py-2.5 dark:bg-[#2b1d0e]">
+          <span className="material-symbols-outlined mt-0.5 shrink-0 text-[16px] text-amber-500">warning</span>
+          <p className="text-xs leading-relaxed text-amber-800 dark:text-amber-200">{enabledCurationWarning}</p>
+        </div>
+      )}
 
       {providerInfo.deprecated && !isTosAvoid && (
         <div className="flex items-start gap-2 rounded-lg border border-amber-700/40 bg-amber-950/40 px-3 py-2.5 dark:bg-[#2b1d0e]">

@@ -588,8 +588,9 @@ export async function buildModelsList(kindFilter, options = {}) {
       const seenModelIds = new Set();
       const pushCandidate = (rawId) => {
         const modelId = stripKnownModelPrefix(rawId, knownPrefixes);
-        if (!modelId || seenModelIds.has(modelId)) return;
-        seenModelIds.add(modelId);
+        // Dedupe kandidat case-insensitive, verbatim pertama (C3).
+        if (!modelId || seenModelIds.has(modelId.toLowerCase())) return;
+        seenModelIds.add(modelId.toLowerCase());
         modelIds.push(modelId);
       };
       for (const conn of providerConns) {
@@ -655,12 +656,20 @@ export async function buildModelsList(kindFilter, options = {}) {
         .filter((fullModel) => {
           if (typeof fullModel !== "string" || !fullModel.includes("/")) return false;
           return knownPrefixes.some(
-            (prefix) => fullModel.startsWith(`${prefix}/`));
+            (prefix) => fullModel.toLowerCase()
+              .startsWith(`${prefix.toLowerCase()}/`));
         })
         .map((fullModel) => stripKnownModelPrefix(fullModel, knownPrefixes))
         .filter((modelId) => modelId && inExplicitUnion(modelId));
 
-      const mergedModelIds = Array.from(new Set([...modelIds, ...customModelIds, ...aliasModelIds]));
+      const mergedSeen = new Set();
+      const mergedModelIds = [...modelIds, ...customModelIds, ...aliasModelIds]
+        .filter((modelId) => {
+          const key = modelId.toLowerCase();
+          if (mergedSeen.has(key)) return false;
+          mergedSeen.add(key);
+          return true;
+        });
 
       for (const modelId of mergedModelIds) {
         // Resolve kind: prefer custom/live metadata, then static, then ID heuristics.
@@ -724,7 +733,11 @@ export async function buildModelsList(kindFilter, options = {}) {
 
       // Web search/fetch — provider IS the model, expose as {alias}/search and/or {alias}/fetch with explicit kind
       const providerInfo = AI_PROVIDERS[providerId];
-      if (kindFilter.includes("webSearch") && providerInfo?.searchConfig) {
+      // Batch C3: entri kanonik disabled 'search'/'fetch' menyaring
+      // listing {alias}/search|fetch dengan disabledSet yang sama
+      // seperti routing dedicated.
+      if (kindFilter.includes("webSearch") && providerInfo?.searchConfig
+        && !disabledSet.has("search")) {
         models.push({
           id: `${outputAlias}/search`,
           object: "model",
@@ -732,7 +745,8 @@ export async function buildModelsList(kindFilter, options = {}) {
           owned_by: outputAlias,
         });
       }
-      if (kindFilter.includes("webFetch") && providerInfo?.fetchConfig) {
+      if (kindFilter.includes("webFetch") && providerInfo?.fetchConfig
+        && !disabledSet.has("fetch")) {
         models.push({
           id: `${outputAlias}/fetch`,
           object: "model",

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createProviderConnection } from "@/models";
 import { decodeXaiIdTokenEmail, extractEmailFromAccessToken } from "@/lib/oauth/providerHelpers";
+import { validateEnabledModels } from "@/shared/utils/modelAllowlist.js";
 
 /**
  * POST /api/oauth/grok-cli/bulk-import
@@ -80,11 +81,23 @@ export async function POST(request) {
         expiresAt = new Date(Date.now() + expiresIn * 1000).toISOString();
       }
 
+      // Batch C2: enabledModels item divalidasi; invalid menggagalkan
+      // item ini saja berpesan, item lain lanjut.
+      const rawPsd = raw.providerSpecificData || {};
+      let validatedEnabledModels = null;
+      if (Object.prototype.hasOwnProperty.call(rawPsd, "enabledModels")) {
+        const checked = validateEnabledModels(rawPsd.enabledModels);
+        if (!checked.ok) throw new Error(checked.error);
+        validatedEnabledModels = checked.value;
+      }
+
       const psd = {
         authMethod: "device_code",
         ...(idToken ? { idToken } : {}),
         ...(email ? { email } : {}),
-        ...(raw.providerSpecificData || {}),
+        ...rawPsd,
+        ...(validatedEnabledModels !== null
+          ? { enabledModels: validatedEnabledModels } : {}),
       };
 
       const created = await createProviderConnection({

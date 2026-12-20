@@ -6,6 +6,10 @@ import { getModelInfo } from "@/sse/services/model.js";
 import { getProviderConnections } from "@/lib/localDb.js";
 import { getExecutor } from "open-sse/executors/index.js";
 
+// Exempt allowlist/disabled (Batch C3, terdokumentasi): route ini
+// hanya pratinjau transformasi format + build URL/header, tidak
+// mengirim request upstream. Pengiriman nyata lewat
+// translator/send yang menegakkan getProviderCredentials.
 export async function POST(request) {
   try {
     const { step, body } = await request.json();

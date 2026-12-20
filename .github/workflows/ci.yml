@@ -149,6 +149,10 @@ jobs:
             unit/allowlist-backend-a.test.js \
             unit/allowlist-listing-b.test.js \
             unit/ocr-allowlist-handler.test.js \
+            unit/allowlist-write-validation-c2.test.js \
+            unit/search-fetch-allowlist-handler.test.js \
+            unit/allowlist-c3-case-pin.test.js \
+            unit/translator-send-allowlist.test.js \
             unit/permanent-403-chat-core-e2e.test.js \
             unit/health-stale-no-credentials.test.js \
             unit/api-key-precedence-models-auth.test.js \

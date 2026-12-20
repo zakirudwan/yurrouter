@@ -92,7 +92,7 @@ describe("web fetch account state", () => {
       "jina-reader",
       expect.any(Set),
       "webfetch:jina-reader",
-      { preferredConnectionId: null },
+      { preferredConnectionId: null, disabledGateModel: "fetch" },
     );
     expect(mocks.markAccountUnavailable).not.toHaveBeenCalled();
   });

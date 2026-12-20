@@ -8,6 +8,7 @@ import {
   deleteProviderConnection,
 } from "@/models";
 import { toProviderConnectionResponse, usesAwsCredentialForm } from "@/lib/providerConnectionResponse";
+import { validateEnabledModels, enabledModelsCurationWarning } from "@/shared/utils/modelAllowlist.js";
 
 function normalizeProxyConfig(body = {}) {
   const hasAnyProxyField =
@@ -102,6 +103,21 @@ export async function PUT(request, { params }) {
       return NextResponse.json({ error: "Connection not found" }, { status: 404 });
     }
 
+    // Batch C2: enabledModels divalidasi saat tulis; invalid = 400
+    // dan PSD lama utuh (update tidak dijalankan). null = clear
+    // kunci eksplisit; [] passthrough tersimpan apa adanya.
+    const hasEnabledModels = providerSpecificData
+      && typeof providerSpecificData === "object"
+      && Object.prototype.hasOwnProperty.call(providerSpecificData, "enabledModels");
+    let validatedEnabledModels = null;
+    if (hasEnabledModels && providerSpecificData.enabledModels !== null) {
+      const checked = validateEnabledModels(providerSpecificData.enabledModels);
+      if (!checked.ok) {
+        return NextResponse.json({ error: checked.error }, { status: 400 });
+      }
+      validatedEnabledModels = checked.value;
+    }
+
     if (!isLocalRequest(request)) {
       const urls=[providerSpecificData?.baseUrl, providerSpecificData?.url, providerSpecificData?.vercelRelayUrl, providerSpecificData?.connectionProxyUrl, providerSpecificData?.azureEndpoint, providerSpecificData?.kimchiEndpoint, body?.connectionProxyUrl].filter(u=>typeof u==="string"&&u.trim());
       for (const u of urls) { try { await assertPublicUrlResolved(u.trim()); } catch(e){ return NextResponse.json({error:e.message},{status:400}); } }
@@ -142,10 +158,16 @@ export async function PUT(request, { params }) {
       if (isAwsCredential && incomingProviderSpecificData.sessionToken === "") {
         delete incomingProviderSpecificData.sessionToken;
       }
+      if (hasEnabledModels && validatedEnabledModels !== null) {
+        incomingProviderSpecificData.enabledModels = validatedEnabledModels;
+      }
       updateData.providerSpecificData = {
         ...(existing.providerSpecificData || {}),
         ...incomingProviderSpecificData,
       };
+      if (hasEnabledModels && providerSpecificData.enabledModels === null) {
+        delete updateData.providerSpecificData.enabledModels;
+      }
       if (isAwsCredential && incomingProviderSpecificData.sessionToken === null) {
         delete updateData.providerSpecificData.sessionToken;
       }
@@ -167,7 +189,13 @@ export async function PUT(request, { params }) {
 
     const updated = await updateProviderConnection(id, updateData);
 
-    return NextResponse.json({ connection: toProviderConnectionResponse(updated) });
+    const warning = hasEnabledModels
+      ? enabledModelsCurationWarning(existing.provider, validatedEnabledModels)
+      : null;
+    return NextResponse.json({
+      connection: toProviderConnectionResponse(updated),
+      ...(warning ? { warnings: [warning] } : {}),
+    });
   } catch (error) {
     console.log("Error updating connection:", error);
     return NextResponse.json({ error: "Failed to update connection" }, { status: 500 });

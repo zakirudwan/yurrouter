@@ -161,8 +161,24 @@ async function handleSingleProviderFetch(body, providerInput, request, apiKey, s
     log.info("ROUTING", `Provider: ${providerId}`);
   }
 
-  // No-auth fetch path (kept for parity though no current fetch provider sets noAuth)
+  // Batch C3: dedicated fetch hanya digerbangi disabled kanonik
+  // 'fetch'; enabledModels kurasi tetap exempt.
+  const fetchLockKey = `webfetch:${providerId}`;
+  const credentialOptions = () => ({
+    preferredConnectionId: resolvePinnedConnectionId(request.headers, body),
+    disabledGateModel: "fetch",
+  });
+
+  // No-auth fetch path (kept for parity though no current fetch provider
+  // sets noAuth): cek disabled eksplisit sebelum bypass, hanya
+  // permanentDenied yang memblokir.
   if (resolvedProvider.noAuth) {
+    const gate = await getProviderCredentials(
+      providerId, new Set(), fetchLockKey, credentialOptions());
+    if (gate?.permanentDenied) {
+      const denied = gate.permanentDenied;
+      return errorResponse(denied.status, denied.message, null, denied.code);
+    }
     log.info("AUTH", `\x1b[32m${providerId} no-auth mode\x1b[0m`);
     const result = await handleFetchCore({
       url: targetUrl,
@@ -186,13 +202,11 @@ async function handleSingleProviderFetch(body, providerInput, request, apiKey, s
   let lastError = null;
   let lastStatus = null;
 
-  // Keep web-fetch failures scoped to this capability. Providers such as
-  // Ollama use the same connection for chat and fetch, so an upstream fetch
-  // failure must not take the account offline for LLM requests.
-  const fetchLockKey = `webfetch:${providerId}`;
+  // fetchLockKey (di atas) menjaga kegagalan fetch tetap scoped ke
+  // kapabilitas ini: koneksi bersama chat+fetch tidak ikut offline.
 
   while (true) {
-    const credentials = await getProviderCredentials(providerId, excludeConnectionIds, fetchLockKey, { preferredConnectionId: resolvePinnedConnectionId(request.headers, body) });
+    const credentials = await getProviderCredentials(providerId, excludeConnectionIds, fetchLockKey, credentialOptions());
 
     if (!credentials || credentials.allRateLimited) {
       if (credentials?.permanentDenied) {

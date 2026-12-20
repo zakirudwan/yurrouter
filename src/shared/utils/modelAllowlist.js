@@ -25,13 +25,19 @@ export function normalizeModelIdForAllowlist(value, prefixes = []) {
     id = id.replace(/\[1m\]$/i, "").trim()
       .replace(/\([^()]+\)\s*$/, "").trim();
   } while (id !== previous);
+  // Batch C3: strip prefix case-insensitive, hasil lowercase —
+  // perbandingan allowlist/disabled tidak peka case (divergensi dari
+  // asal exact-match; resolusi provider global tidak diubah).
+  const lowerId = id.toLowerCase();
   for (const prefix of prefixes) {
-    if (prefix && id.startsWith(`${prefix}/`)) {
-      id = id.slice(prefix.length + 1).trim();
+    if (typeof prefix !== "string" || !prefix.trim()) continue;
+    const known = `${prefix.trim().toLowerCase()}/`;
+    if (lowerId.startsWith(known)) {
+      id = id.slice(known.length).trim();
       break;
     }
   }
-  return id || null;
+  return id ? id.toLowerCase() : null;
 }
 
 // Strip HANYA prefix dikenal dari kandidat listing/picker, suffix
@@ -40,9 +46,13 @@ export function normalizeModelIdForAllowlist(value, prefixes = []) {
 export function stripKnownModelPrefix(value, prefixes = []) {
   if (typeof value !== "string") return null;
   let id = value.trim();
+  // Prefix case-insensitive (C3), sisa verbatim persis aslinya.
+  const lowerId = id.toLowerCase();
   for (const prefix of prefixes) {
-    if (prefix && id.startsWith(`${prefix}/`)) {
-      id = id.slice(prefix.length + 1).trim();
+    if (typeof prefix !== "string" || !prefix.trim()) continue;
+    const known = `${prefix.trim().toLowerCase()}/`;
+    if (lowerId.startsWith(known)) {
+      id = id.slice(known.length).trim();
       break;
     }
   }
@@ -82,8 +92,9 @@ export function explicitEnabledCandidates(connections, prefixes = []) {
     const known = prefixesFor(prefixes, conn);
     for (const entry of conn.providerSpecificData.enabledModels) {
       const id = stripKnownModelPrefix(entry, known);
-      if (!id || seen.has(id)) continue;
-      seen.add(id);
+      // Dedupe case-insensitive, verbatim pertama dipertahankan (C3).
+      if (!id || seen.has(id.toLowerCase())) continue;
+      seen.add(id.toLowerCase());
       candidates.push(id);
     }
   }
@@ -115,8 +126,17 @@ export function disabledSetFor(disabledByAlias, keys = [], prefixes = keys) {
     .map((k) => k.trim());
   const knownPrefixes = prefixesFor(prefixes, null);
   const disabled = new Set();
+  // Kunci case-insensitive (C3): "CoDeX"/"CX" sama dengan codex/cx.
+  const entriesByLowerKey = new Map();
+  if (disabledByAlias && typeof disabledByAlias === "object") {
+    for (const [key, entries] of Object.entries(disabledByAlias)) {
+      const lower = key.trim().toLowerCase();
+      if (!entriesByLowerKey.has(lower)) entriesByLowerKey.set(lower, []);
+      if (Array.isArray(entries)) entriesByLowerKey.get(lower).push(...entries);
+    }
+  }
   for (const key of [...new Set(knownKeys)]) {
-    const entries = disabledByAlias?.[key];
+    const entries = entriesByLowerKey.get(key.toLowerCase());
     if (!Array.isArray(entries)) continue;
     for (const entry of entries) {
       const normalized = normalizeModelIdForAllowlist(entry, knownPrefixes);
@@ -124,4 +144,58 @@ export function disabledSetFor(disabledByAlias, keys = [], prefixes = keys) {
     }
   }
   return disabled;
+}
+
+// Batch C2: validasi penulisan enabledModels (dan ids disabledModels
+// yang bentuknya sama). Array, maks 500, tiap entri string non-kosong
+// sesudah trim; simpan verbatim trim saja (case/suffix/prefix tidak
+// diubah), dedupe persis urutan pertama. [] sah (= passthrough asal).
+// Invalid -> { ok:false, error } dan pemanggil menolak 400 tanpa
+// mengubah data lama; tidak ada strip diam-diam.
+export function validateEnabledModels(value) {
+  if (!Array.isArray(value)) {
+    return { ok: false, error: "enabledModels must be an array of model id strings" };
+  }
+  if (value.length > 500) {
+    return { ok: false, error: "enabledModels must contain at most 500 entries" };
+  }
+  const seen = new Set();
+  const result = [];
+  for (const entry of value) {
+    if (typeof entry !== "string" || !entry.trim()) {
+      return { ok: false, error: "enabledModels entries must be non-empty strings" };
+    }
+    const trimmed = entry.trim();
+    if (seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    result.push(trimmed);
+  }
+  return { ok: true, value: result };
+}
+
+// Cakupan enforcement enabledModels routing chat (Batch A): codex +
+// compatible/custom-embedding. Provider lain: enabledModels kurasi
+// listing (Batch B), dipertahankan + tidak distrip (keputusan C2)
+// dan tidak memblokir routing chat — TAPI jalur opt-in
+// enforcementModel tetap menegakkannya: searchViaChat memakai
+// defaultModel registry-nya (C3) dan OCR memakai model OCR yang
+// diminta (C1), jadi model di luar daftar memblokir jalur itu.
+// Warning penulisan/banner harus menyebut pengecualian ini (P2).
+export function isAllowlistEnforcedProvider(providerId) {
+  const id = typeof providerId === "string"
+    ? providerId.trim().toLowerCase() : "";
+  return id === "codex"
+    || id.startsWith("openai-compatible-")
+    || id.startsWith("anthropic-compatible-")
+    || id.startsWith("custom-embedding-");
+}
+
+export function enabledModelsCurationWarning(providerId, enabledModels) {
+  if (isAllowlistEnforcedProvider(providerId)) return null;
+  if (!Array.isArray(enabledModels) || enabledModels.length === 0) return null;
+  return `enabledModels provider ${providerId} kurasi listing dan `
+    + "tidak memblokir routing chat; tapi searchViaChat menegakkan "
+    + "model registry-nya (defaultModel) dan OCR menegakkan model "
+    + "OCR-nya — sertakan model itu di enabledModels bila ingin "
+    + "search/OCR jalan. Gunakan disabledModels untuk memblokir model.";
 }

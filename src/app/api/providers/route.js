@@ -11,6 +11,7 @@ import { normalizeProviderId, normalizeProviderSpecificData } from "@/lib/provid
 import { toProviderConnectionResponse } from "@/lib/providerConnectionResponse";
 import { assertPublicUrlResolved } from "@/shared/utils/ssrfGuard.js";
 import { isLocalRequest } from "@/dashboardGuard";
+import { validateEnabledModels, enabledModelsCurationWarning } from "@/shared/utils/modelAllowlist.js";
 
 export const dynamic = "force-dynamic";
 
@@ -134,6 +135,26 @@ export async function POST(request) {
       return NextResponse.json({ error: "Name is required" }, { status: 400 });
     }
 
+    // Batch C2: enabledModels divalidasi saat tulis (PSD atau field
+    // top-level). Invalid = 400, koneksi tidak tercipta. Sah disimpan
+    // verbatim trim/dedupe; provider non-scope tetap kurasi listing
+    // saja + warning, bukan enforcement baru dan bukan strip.
+    const hasEnabledModels =
+      (body.providerSpecificData && typeof body.providerSpecificData === "object"
+        && Object.prototype.hasOwnProperty.call(body.providerSpecificData, "enabledModels"))
+      || Object.prototype.hasOwnProperty.call(body, "enabledModels");
+    let validatedEnabledModels = null;
+    if (hasEnabledModels) {
+      const rawEnabled = body.providerSpecificData
+        && Object.prototype.hasOwnProperty.call(body.providerSpecificData, "enabledModels")
+        ? body.providerSpecificData.enabledModels : body.enabledModels;
+      const checked = validateEnabledModels(rawEnabled);
+      if (!checked.ok) {
+        return NextResponse.json({ error: checked.error }, { status: 400 });
+      }
+      validatedEnabledModels = checked.value;
+    }
+
     let providerSpecificData = normalizeProviderSpecificData(provider, body, body.providerSpecificData);
     if (!isLocalRequest(request)) {
       const urls=[providerSpecificData?.baseUrl,providerSpecificData?.url,providerSpecificData?.vercelRelayUrl,providerSpecificData?.connectionProxyUrl,providerSpecificData?.azureEndpoint,providerSpecificData?.kimchiEndpoint,body?.connectionProxyUrl].filter(u=>typeof u==="string"&&u.trim());
@@ -152,6 +173,9 @@ export async function POST(request) {
         apiType: node.apiType,
         baseUrl: node.baseUrl,
         nodeName: node.name,
+        // Dulu enabledModels terbuang di cabang node ini.
+        ...(validatedEnabledModels !== null
+          ? { enabledModels: validatedEnabledModels } : {}),
       };
     } else if (isAnthropicCompatibleProvider(provider)) {
       const node = await getProviderNodeById(provider);
@@ -162,6 +186,8 @@ export async function POST(request) {
         prefix: node.prefix,
         baseUrl: node.baseUrl,
         nodeName: node.name,
+        ...(validatedEnabledModels !== null
+          ? { enabledModels: validatedEnabledModels } : {}),
       };
     } else if (isCustomEmbeddingProvider(provider)) {
       const node = await getProviderNodeById(provider);
@@ -172,6 +198,18 @@ export async function POST(request) {
         prefix: node.prefix,
         baseUrl: node.baseUrl,
         nodeName: node.name,
+        ...(validatedEnabledModels !== null
+          ? { enabledModels: validatedEnabledModels } : {}),
+      };
+    }
+
+    if (validatedEnabledModels !== null
+      && !isOpenAICompatibleProvider(provider)
+      && !isAnthropicCompatibleProvider(provider)
+      && !isCustomEmbeddingProvider(provider)) {
+      providerSpecificData = {
+        ...(providerSpecificData || {}),
+        enabledModels: validatedEnabledModels,
       };
     }
 
@@ -202,8 +240,13 @@ export async function POST(request) {
       allowOverwrite: body.id ? true : (body.allowOverwrite === true || body.overwrite === true),
     });
 
+    const warning = enabledModelsCurationWarning(
+      provider, validatedEnabledModels);
     return NextResponse.json(
-      { connection: toProviderConnectionResponse(newConnection) },
+      {
+        connection: toProviderConnectionResponse(newConnection),
+        ...(warning ? { warnings: [warning] } : {}),
+      },
       { status: 201 },
     );
   } catch (error) {

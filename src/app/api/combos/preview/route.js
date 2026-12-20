@@ -16,6 +16,9 @@ import { pickRoutingStrategy, isNewRoutingStrategy } from "@/lib/yur/strategies.
 
 export const dynamic = "force-dynamic";
 
+// Exempt allowlist/disabled (Batch C3, terdokumentasi): pratinjau
+// ekspansi combo saja, tidak memilih kredensial dan tidak mengirim
+// request upstream; penegakan terjadi saat combo benar-benar jalan.
 export async function POST(request) {
   try {
     const body = await request.json();

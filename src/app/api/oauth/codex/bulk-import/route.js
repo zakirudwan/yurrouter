@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createProviderConnection } from "@/models";
 import { extractCodexAccountInfo } from "@/lib/oauth/providers";
+import { validateEnabledModels } from "@/shared/utils/modelAllowlist.js";
 
 /**
  * POST /api/oauth/codex/bulk-import
@@ -73,8 +74,16 @@ export async function POST(request) {
         throw new Error("Missing accessToken");
       }
 
-      // Backfill missing identity fields from JWT claims
+      // Batch C2: enabledModels item divalidasi; invalid menggagalkan
+      // item ini saja berpesan, item lain lanjut.
       const psd = item.providerSpecificData || {};
+      if (Object.prototype.hasOwnProperty.call(psd, "enabledModels")) {
+        const checked = validateEnabledModels(psd.enabledModels);
+        if (!checked.ok) throw new Error(checked.error);
+        psd.enabledModels = checked.value;
+      }
+
+      // Backfill missing identity fields from JWT claims
       const needsEmail = !item.email;
       const needsAccountId = !psd.chatgptAccountId;
       const needsPlanType = !psd.chatgptPlanType;

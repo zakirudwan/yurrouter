@@ -313,3 +313,26 @@ describe("/v1beta/models diturunkan dari listing routable + filter key", { timeo
     expect(names).not.toContain("models/gemini-3.8-flash");
   });
 });
+
+describe("listing search/fetch disabled kanonik (C3)", { timeout: 20000 }, () => {
+  it("{alias}/search|fetch disaring disabledSet yang sama", async () => {
+    state.connections = [
+      conn("tv-a", "tavily"),
+      conn("ex-a", "exa"),
+      conn("fc-a", "firecrawl"),
+    ];
+    state.disabled = { tavily: ["search"], firecrawl: ["fetch"] };
+    const models = await buildModelsList(["webSearch", "webFetch"]);
+    const ids = models.map((m) => m.id);
+    expect(ids).not.toContain("tavily/search");
+    expect(ids).toContain("exa/search");
+    expect(ids).not.toContain("firecrawl/fetch");
+  });
+  it("tanpa disabled: search/fetch tetap tampil", async () => {
+    state.connections = [conn("tv-a", "tavily"), conn("fc-a", "firecrawl")];
+    const ids = (await buildModelsList(["webSearch", "webFetch"]))
+      .map((m) => m.id);
+    expect(ids).toContain("tavily/search");
+    expect(ids).toContain("firecrawl/fetch");
+  });
+});

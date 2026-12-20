@@ -1,6 +1,15 @@
-import { getProviderConnections } from "@/lib/localDb.js";
 import { getExecutor } from "open-sse/index.js";
 import { refreshConnectionCredentials } from "@/sse/services/tokenRefresh.js";
+import { getProviderCredentials } from "@/sse/services/auth.js";
+import { resolveProviderId } from "@/shared/constants/providers.js";
+
+// Batch C3: translator/send menegakkan allowlist/disabled yang sama
+// dengan chat lewat getProviderCredentials(provider, null, model) —
+// bukan lagi koneksi pertama DB (yang mengakali enabledModels,
+// disabledModels, lock, dan rotasi). Beda dengan
+// translator/translate dan combos/preview yang exempt terdokumentasi:
+// keduanya hanya pratinjau transformasi/ekspansi, tidak mengirim
+// request upstream berbayar.
 
 export async function POST(request) {
   try {
@@ -10,26 +19,45 @@ export async function POST(request) {
       return Response.json({ success: false, error: "provider, model, and body required" }, { status: 400 });
     }
 
-    const connections = await getProviderConnections({ provider });
-    const connection = connections.find(c => c.isActive !== false);
-    if (!connection) {
-      return Response.json({ success: false, error: `No active connection for provider: ${provider}` }, { status: 400 });
+    // Alias diresolusi kanonik sekali untuk credentials + executor +
+    // refresh, supaya "cx" dan "codex" berperilaku identik.
+    const providerId = resolveProviderId(provider) || provider;
+    const selected = await getProviderCredentials(providerId, null, model);
+    if (!selected) {
+      return Response.json({ success: false, error: `No active connection for provider: ${providerId}` }, { status: 400 });
+    }
+    if (selected.permanentDenied) {
+      const denied = selected.permanentDenied;
+      return Response.json(
+        { success: false, code: denied.code, error: denied.message },
+        { status: denied.status || 403 },
+      );
+    }
+    if (selected.allRateLimited) {
+      return Response.json(
+        { success: false, error: selected.lastError || "All accounts unavailable" },
+        { status: 503 },
+      );
     }
 
+    // Termasuk koneksi virtual noAuth (id "noauth") apa adanya,
+    // konsisten dengan handler chat.
     const credentials = {
-      apiKey: connection.apiKey,
-      accessToken: connection.accessToken,
-      refreshToken: connection.refreshToken,
-      idToken: connection.idToken,
-      lastRefreshAt: connection.lastRefreshAt,
-      connectionId: connection.id,
-      copilotToken: connection.providerSpecificData?.copilotToken,
-      copilotTokenExpiresAt: connection.providerSpecificData?.copilotTokenExpiresAt,
-      projectId: connection.projectId,
-      providerSpecificData: connection.providerSpecificData
+      apiKey: selected.apiKey,
+      accessToken: selected.accessToken,
+      refreshToken: selected.refreshToken,
+      idToken: selected.idToken,
+      lastRefreshAt: selected.lastRefreshAt,
+      connectionId: selected.connectionId || selected.id,
+      copilotToken: selected.copilotToken
+        || selected.providerSpecificData?.copilotToken,
+      copilotTokenExpiresAt:
+        selected.providerSpecificData?.copilotTokenExpiresAt,
+      projectId: selected.projectId,
+      providerSpecificData: selected.providerSpecificData
     };
 
-    const executor = getExecutor(provider);
+    const executor = getExecutor(providerId);
     const stream = body.stream !== false;
 
     let { response } = await executor.execute({ model, body, stream, credentials });
@@ -37,7 +65,7 @@ export async function POST(request) {
     // Auto-refresh token on 401/403 and retry — lewat pintu tunggal
     // refresh (single-flight + adopsi DB + persist CAS), sama chatCore.
     if (response.status === 401 || response.status === 403) {
-      const refreshOut = await refreshConnectionCredentials(provider, credentials, {
+      const refreshOut = await refreshConnectionCredentials(providerId, credentials, {
         force: true,
         maxRetries: 3,
         refreshFn: (creds) => executor.refreshCredentials(creds, console),

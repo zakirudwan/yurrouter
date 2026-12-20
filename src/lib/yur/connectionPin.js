@@ -10,6 +10,15 @@
 // Pinning is exclusive while that account is available; cooldown,
 // quota exhaustion, inactivity, or a provider mismatch falls back to
 // normal account selection in getProviderCredentials().
+//
+// Allowlist/disabled (Batch C3): a pin never overrides
+// disabledModels or a connection's enabledModels. A non-strict pin
+// whose account is allowlist-denied for the model falls back to
+// another eligible account (logged as a warning in auth.js); a
+// disabled model is denied for every account. The strict internal
+// pin (strictPreferredConnectionId) instead fails 409
+// pinnedConnectionUnavailable with the allowlist/disabled reason
+// logged, and never rotates.
 
 export const CONNECTION_PIN_HEADER = "x-yurrouter-connection";
 export const LEGACY_CONNECTION_PIN_HEADER = "x-connection-id";
