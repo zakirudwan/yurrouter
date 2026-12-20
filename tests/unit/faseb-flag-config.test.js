@@ -61,7 +61,7 @@ describe("faseB flag settings — lapis settings di bawah env", () => {
     expect(flagEnvOverrides({})).toEqual({});
   });
 
-  it("meta UI lengkap untuk 21 flag", () => {
+  it("meta UI lengkap untuk 22 flag", () => {
     for (const name of FEATURE_FLAGS) {
       expect(FEATURE_FLAG_META[name]?.label, name).toBeTruthy();
       expect(FEATURE_FLAG_META[name]?.desc, name).toBeTruthy();

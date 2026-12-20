@@ -32,6 +32,7 @@ import { applyReaAllow } from "../translator/concerns/systemPrompt.js";
 import { compressMessages, formatRtkLog } from "../rtk/index.js";
 import { compressWithHeadroom, formatHeadroomLog, formatHeadroomSizeLog, isHeadroomPhantomSavings } from "../rtk/headroom.js";
 import { compressWithPxpipe } from "../rtk/pxpipe.js";
+import { buildCompressionShadowEvent } from "../rtk/compressionShadow.js";
 import { getCapabilitiesForModel } from "../providers/capabilities.js";
 import { stripUnsupportedModalities } from "../translator/concerns/modality.js";
 import { prefetchRemoteImages } from "../translator/concerns/prefetch.js";
@@ -65,7 +66,7 @@ export function stripContinuityFields(body) {
   return body;
 }
 
-export async function handleChatCore({ body, modelInfo, credentials, log, onCredentialsRefreshed, refreshConnectionCredentials, onRequestSuccess, onDisconnect, clientRawRequest, connectionId, userAgent, apiKey, ccFilterNaming, rtkEnabled, headroomEnabled, headroomUrl, headroomCompressUserMessages, headroomTimeoutMs, cavemanEnabled, cavemanLevel, ponytailEnabled, ponytailLevel, customPromptEnabled, customPrompt, reaAllowEnabled, pxpipeEnabled, pxpipeMinChars, pxpipeTimeoutMs, pxpipeTransform, onPxpipeEvent, sourceFormatOverride, providerThinking, providerOverrides, piiUnmask, promptInjection }) {
+export async function handleChatCore({ body, modelInfo, credentials, log, onCredentialsRefreshed, refreshConnectionCredentials, onRequestSuccess, onDisconnect, clientRawRequest, connectionId, userAgent, apiKey, ccFilterNaming, rtkEnabled, headroomEnabled, headroomUrl, headroomCompressUserMessages, headroomTimeoutMs, cavemanEnabled, cavemanLevel, ponytailEnabled, ponytailLevel, customPromptEnabled, customPrompt, reaAllowEnabled, pxpipeEnabled, pxpipeMinChars, pxpipeTimeoutMs, pxpipeTransform, onPxpipeEvent, compressionShadowEnabled, onCompressionShadowEvent, requestId, attemptSeq, sourceFormatOverride, providerThinking, providerOverrides, piiUnmask, promptInjection }) {
   const { provider, model } = modelInfo;
   const requestStartTime = Date.now();
   // Stable per-session color so all lines of one CLI conversation share a tag
@@ -282,8 +283,28 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
     translatedBody.tools = defaultClaudeToolType(translatedBody.tools);
   }
 
+  // Kompresi shadow U1 (flag default OFF): snapshot char di batas
+  // stage yang sudah ada, emit 1 event/attempt sebelum anchor.
+  // OFF (atau tanpa callback) = nol snapshot/stringify/event,
+  // perilaku identik asal. Stringify gagal = event batal, request
+  // lanjut; callback throw ditelan. Saver asal tidak diubah.
+  const shadowOn = compressionShadowEnabled === true
+    && typeof onCompressionShadowEvent === "function";
+  let shadowBroken = false;
+  const shadowSnapshot = () => {
+    if (!shadowOn || shadowBroken) return 0;
+    try {
+      return JSON.stringify(translatedBody)?.length || 0;
+    } catch {
+      shadowBroken = true;
+      return 0;
+    }
+  };
+  const shadowBaselineChars = shadowSnapshot();
+
   // RTK: compress tool_result content. Skipped when already done pre-translate.
   const rtkStats = preTranslateRtk || compressMessages(translatedBody, tokenSaverEnabled && rtkEnabled);
+  const shadowAfterRtkChars = shadowSnapshot();
 
   // Headroom: optional external proxy compression; fail open if proxy is absent.
   const headroomDiagnostics = {};
@@ -296,6 +317,7 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
       log?.warn?.("HEADROOM", `reported token delta, but messages and outbound JSON shrank <5% | ${formatHeadroomSizeLog(headroomDiagnostics)}`);
     }
   } else if (tokenSaverEnabled && headroomEnabled) log?.warn?.("HEADROOM", `skipped: ${headroomDiagnostics.reason || "compression unavailable"}${headroomDiagnostics.endpoint ? ` (${headroomDiagnostics.endpoint})` : ""}`);
+  const shadowAfterHeadroomChars = shadowSnapshot();
 
   // Token-saver flags accumulator for the single "⚙" log line below.
   const xf = [];
@@ -305,8 +327,10 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
   // REA allow: strip built-in security-policy paragraphs, then inject REA guidance for every client.
   // Bagian dari token saver untuk kontrak bypass: header "off"
   // mematikannya per-request (default setting-nya sendiri mati).
+  let shadowInjectionsApplied = false;
   if (tokenSaverEnabled && reaAllowEnabled && applyReaAllow(translatedBody, finalFormat)) {
     xf.push("REAALLOW");
+    shadowInjectionsApplied = true;
   }
 
   if (promptInjection) {
@@ -314,24 +338,29 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
     for (const x of promptInjection.append||[]) injectSystemPrompt(translatedBody, finalFormat, x.text, {position:"append",createInstructions:true});
     if (promptInjection.script?.turns?.length) injectChatScript(translatedBody, finalFormat, promptInjection.script.turns);
     if (promptInjection.scopes?.length) xf.push(`PERSONA:${promptInjection.scopes.length}scope`);
+    shadowInjectionsApplied = true;
   }
   // Caveman: inject terse-style system prompt
   if (tokenSaverEnabled && cavemanEnabled && cavemanLevel) {
     injectCaveman(translatedBody, finalFormat, cavemanLevel);
     xf.push(`CAVEMAN:${cavemanLevel}`);
+    shadowInjectionsApplied = true;
   }
 
   // Ponytail: inject lazy-senior-dev system prompt
   if (tokenSaverEnabled && ponytailEnabled && ponytailLevel) {
     injectPonytail(translatedBody, finalFormat, ponytailLevel);
     xf.push(`PONYTAIL:${ponytailLevel}`);
+    shadowInjectionsApplied = true;
   }
 
   // Custom prompt: bagian dari token saver — header bypass "off"
   // mematikannya juga (kontrak "bypass all", dikunci tes).
   if (tokenSaverEnabled && customPromptEnabled && injectCustomPrompt(translatedBody, finalFormat, customPrompt)) {
     xf.push(`CUSTOMPROMPT:${customPrompt.trim().length}c`);
+    shadowInjectionsApplied = true;
   }
+  const shadowAfterInjectionsChars = shadowSnapshot();
 
   // PXPIPE: image bulky context (Claude-format bodies only), last saver before dispatch
   let pxpipeSummary = null;
@@ -347,6 +376,37 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
   }
 
   if (xf.length && log?.line) log.line(reqTag, "⚙", xf.join(" · "));
+
+  // Shadow emit: 1x/attempt, sebelum anchor cache (anchor mengubah
+  // body lagi dan bukan stage saver). Cursor: RTK jalan pre-translate,
+  // jadi stage rtk di sini delta 0 (baseline post-translate) — efek
+  // RTK cursor tidak tertangkap U1, dicatat apa adanya.
+  if (shadowOn && !shadowBroken) {
+    try {
+      const shadowAfterPxpipeChars = shadowSnapshot();
+      if (!shadowBroken) {
+        onCompressionShadowEvent(buildCompressionShadowEvent({
+          requestId: requestId || null,
+          attemptSeq: Number.isInteger(attemptSeq) ? attemptSeq : null,
+          provider, model, format: finalFormat,
+          snapshots: {
+            baselineChars: shadowBaselineChars,
+            afterRtkChars: shadowAfterRtkChars,
+            afterHeadroomChars: shadowAfterHeadroomChars,
+            afterInjectionsChars: shadowAfterInjectionsChars,
+            afterPxpipeChars: shadowAfterPxpipeChars,
+          },
+          applied: {
+            rtk: !preTranslateRtk && !!rtkStats?.hits?.length,
+            headroom: !!headroomStats,
+            injections: shadowInjectionsApplied,
+            pxpipe: pxpipeSummary?.applied === true,
+          },
+          pxpipeSummary,
+        }));
+      }
+    } catch { /* shadow tidak boleh merusak request */ }
+  }
 
   // Pin cache breakpoints to the final body — every saver above can reshape
   // system/tools/messages, and a stale anchor costs a full prefix rewrite.
@@ -576,7 +636,7 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
     return createErrorResult(statusCode, errMsg, resetsAtMs, upstreamResponseHeaders(providerResponse.headers), errorCode);
   }
 
-  const sharedCtx = { provider, model, body, stream, translatedBody, finalBody, requestStartTime, connectionId, apiKey, clientRawRequest, onRequestSuccess, pxpipe: pxpipeSummary, reqTag, log, piiUnmask: piiUnmask || null };
+  const sharedCtx = { provider, model, body, stream, translatedBody, finalBody, requestStartTime, connectionId, apiKey, clientRawRequest, onRequestSuccess, pxpipe: pxpipeSummary, reqTag, log, piiUnmask: piiUnmask || null, requestId: requestId || null, attemptSeq: Number.isInteger(attemptSeq) ? attemptSeq : null };
   const appendLog = (extra) => appendRequestLog({ model, provider, connectionId, ...extra }).catch(() => { });
   const trackDone = () => trackPendingRequest(model, provider, connectionId, false);
 

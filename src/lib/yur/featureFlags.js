@@ -53,6 +53,7 @@ export const FEATURE_FLAGS = Object.freeze([
   "sidebarPresets", // preset visibilitas sidebar + onboarding wizard
   "rustSidecar", // Rust sidecar (jalur proxy/cache/tokenizer)
   "svelteDashboard", // dashboard Svelte
+  "compressionShadow", // pengukuran bayangan kompresi U1 (catat saja)
 ]);
 
 const FLAG_SET = new Set(FEATURE_FLAGS);
@@ -80,6 +81,7 @@ export const FEATURE_FLAG_META = Object.freeze({
   sidebarPresets: { label: "Preset sidebar + onboarding", desc: "Preset visibilitas sidebar dan wizard onboarding." },
   rustSidecar: { label: "Rust sidecar", desc: "Jalur proxy/cache/tokenizer via sidecar Rust (bila binary-nya terpasang)." },
   svelteDashboard: { label: "Dashboard Svelte", desc: "Dashboard alternatif Svelte di /v2." },
+  compressionShadow: { label: "Shadow kompresi (U1)", desc: "Catat estimasi per stage token-saver (RTK/headroom/injeksi/pxpipe) ke JSONL untuk gate join usage. Catat saja, tidak mengubah request." },
 });
 
 export const FEATURE_FLAGS_STORAGE_KEY = "yurrouter.featureFlags";
@@ -109,6 +111,7 @@ function publicEnvValue(name) {
     case "sidebarPresets": return process.env.NEXT_PUBLIC_YUR_FEATURE_SIDEBAR_PRESETS;
     case "rustSidecar": return process.env.NEXT_PUBLIC_YUR_FEATURE_RUST_SIDECAR;
     case "svelteDashboard": return process.env.NEXT_PUBLIC_YUR_FEATURE_SVELTE_DASHBOARD;
+    case "compressionShadow": return process.env.NEXT_PUBLIC_YUR_FEATURE_COMPRESSION_SHADOW;
     default: return undefined;
   }
 }

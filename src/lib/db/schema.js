@@ -166,9 +166,15 @@ export const TABLES = {
       status: "TEXT",
       tokens: "TEXT",
       meta: "TEXT",
+      // U1 shadow: kunci join event kompresi <-> usage. Nullable:
+      // baris lama + jalur tanpa requestId tetap NULL (migrasi aditif
+      // via syncSchemaFromTables, tanpa backfill).
+      requestId: "TEXT",
+      attemptSeq: "INTEGER",
     },
     indexes: [
       "CREATE INDEX IF NOT EXISTS idx_uh_ts ON usageHistory(timestamp DESC)",
+      "CREATE INDEX IF NOT EXISTS idx_uh_request ON usageHistory(requestId, attemptSeq)",
       "CREATE INDEX IF NOT EXISTS idx_uh_provider ON usageHistory(provider)",
       "CREATE INDEX IF NOT EXISTS idx_uh_model ON usageHistory(model)",
       "CREATE INDEX IF NOT EXISTS idx_uh_conn ON usageHistory(connectionId)",

@@ -298,6 +298,12 @@ export async function saveRequestUsage(entry) {
 
     // All 3 writes (history insert, daily upsert, lifetime counter) in ONE transaction.
     // better-sqlite3 is sync → no JS yield mid-transaction → no race in same process.
+    // U1 shadow: bila requestId ada, dedup ikut membedakan
+    // requestId+attemptSeq — dua attempt request yang sama (fallback)
+    // dengan timestamp/token identik adalah dua baris sah, bukan
+    // duplikat. Tanpa requestId query dedup persis asal.
+    const hasRequestId = typeof entry.requestId === "string" && entry.requestId.length > 0;
+    const attemptSeq = Number.isInteger(entry.attemptSeq) ? entry.attemptSeq : null;
     db.transaction(() => {
       const existing = db.get(
         `SELECT id, endpoint FROM usageHistory
@@ -308,11 +314,13 @@ export async function saveRequestUsage(entry) {
            AND COALESCE(apiKey, '') = COALESCE(?, '')
            AND promptTokens = ?
            AND completionTokens = ?
+           ${hasRequestId ? "AND COALESCE(requestId, '') = ? AND COALESCE(attemptSeq, -1) = COALESCE(?, -1)" : ""}
          ORDER BY id DESC LIMIT 1`,
         [
           entry.timestamp, entry.provider || null, entry.model || null,
           entry.connectionId || null, entry.apiKey ? createHash("sha256").update(String(entry.apiKey)).digest("hex").slice(0,16) : null,
           promptTokens, completionTokens,
+          ...(hasRequestId ? [entry.requestId, attemptSeq] : []),
         ]
       );
 
@@ -324,12 +332,13 @@ export async function saveRequestUsage(entry) {
       }
 
       db.run(
-        `INSERT INTO usageHistory(timestamp, provider, model, connectionId, apiKey, endpoint, promptTokens, completionTokens, cost, status, tokens, meta) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO usageHistory(timestamp, provider, model, connectionId, apiKey, endpoint, promptTokens, completionTokens, cost, status, tokens, meta, requestId, attemptSeq) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           entry.timestamp, entry.provider || null, entry.model || null,
           entry.connectionId || null, entry.apiKey ? createHash("sha256").update(String(entry.apiKey)).digest("hex").slice(0,16) : null, entry.endpoint || null,
           promptTokens, completionTokens, entry.cost || 0, entry.status || "ok",
           stringifyJson(tokens), stringifyJson({}),
+          hasRequestId ? entry.requestId : null, hasRequestId ? attemptSeq : null,
         ]
       );
 
@@ -386,7 +395,7 @@ export async function getUsageHistory(filter = {}) {
   // YurRouter Fase D (item 37): limit/offset opsional untuk export log
   // (paginasi internal, maks 10.000 baris). Tanpa keduanya = semua baris,
   // seperti perilaku lama.
-  let sql = `SELECT timestamp, provider, model, connectionId, apiKey, endpoint, cost, status, tokens FROM usageHistory ${where} ORDER BY id ASC`;
+  let sql = `SELECT timestamp, provider, model, connectionId, apiKey, endpoint, cost, status, tokens, requestId, attemptSeq FROM usageHistory ${where} ORDER BY id ASC`;
   if (filter.limit != null) {
     sql += ` LIMIT ?`;
     params.push(filter.limit);
@@ -398,6 +407,7 @@ export async function getUsageHistory(filter = {}) {
     timestamp: r.timestamp, provider: r.provider, model: r.model,
     connectionId: r.connectionId, apiKeyMasked: maskApiKey(r.apiKey), endpoint: r.endpoint,
     cost: r.cost, status: r.status, tokens: parseJson(r.tokens, {}),
+    requestId: r.requestId ?? null, attemptSeq: r.attemptSeq ?? null,
   }));
 }
 
@@ -424,7 +434,7 @@ export async function getUsageHistoryPage(filter = {}) {
 
   const totalRow = db.get(`SELECT COUNT(*) AS c FROM usageHistory ${where}`, params);
   const rows = db.all(
-    `SELECT id, timestamp, provider, model, connectionId, apiKey, endpoint, cost, status, tokens FROM usageHistory ${where} ORDER BY id DESC LIMIT ? OFFSET ?`,
+    `SELECT id, timestamp, provider, model, connectionId, apiKey, endpoint, cost, status, tokens, requestId, attemptSeq FROM usageHistory ${where} ORDER BY id DESC LIMIT ? OFFSET ?`,
     [...params, pageSize, offset]
   );
 
@@ -434,6 +444,7 @@ export async function getUsageHistoryPage(filter = {}) {
       timestamp: r.timestamp, provider: r.provider, model: r.model,
       connectionId: r.connectionId, apiKeyMasked: maskApiKey(r.apiKey), endpoint: r.endpoint,
       cost: r.cost, status: r.status, tokens: parseJson(r.tokens, {}),
+      requestId: r.requestId ?? null, attemptSeq: r.attemptSeq ?? null,
     })),
     total: totalRow?.c ?? 0,
     page,

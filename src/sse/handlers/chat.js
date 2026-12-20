@@ -16,6 +16,8 @@ import { DEFAULT_HEADROOM_URL } from "@/lib/headroom/detect";
 import { getTransform as getPxpipeTransform } from "@/lib/pxpipe/loader.js";
 import { ensurePxpipeReady } from "@/lib/pxpipe/boot.js";
 import { appendPxpipeEvent } from "@/lib/pxpipe/events.js";
+import { appendCompressionShadowEvent } from "@/lib/yur/compressionShadowEvents.js";
+import { randomUUID } from "node:crypto";
 import { errorResponse, unavailableResponse } from "open-sse/utils/error.js";
 import { upstreamResponseHeaders } from "open-sse/utils/upstreamHeaders.js";
 import { handleComboChat, handleFusionChat, detectRequiredCapabilities } from "open-sse/services/combo.js";
@@ -276,6 +278,10 @@ async function maybeRunChaos({ comboName, targets, comboStrategies, keyRules, se
 export const INTERNAL_CALL = Symbol("yur-internal-call");
 export async function handleChat(request, clientRawRequest = null, opts = null) {
   const chatStarted = Date.now();
+  // U1 shadow: requestId UUID di-mint SEKALI per request klien;
+  // attemptSeq naik tiap dispatch (combo/fallback/rotasi akun).
+  // Pasangan ini kunci join event shadow <-> usageHistory.
+  const requestCtx = { requestId: randomUUID(), attemptSeq: 0 };
   let body;
   try {
     body = await request.json();
@@ -482,7 +488,7 @@ export async function handleChat(request, clientRawRequest = null, opts = null) 
       // M3: teruskan aturan key yang sudah dimuat (keyAccess.rules) supaya
       // judge + klasifikasi smart memakai konteks key yang benar.
       keyRules: keyAccess?.rules || null,
-      callModel: (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, null, pipelineCtx),
+      callModel: (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, null, pipelineCtx, requestCtx),
     }));
   }
 
@@ -693,7 +699,7 @@ export async function handleChat(request, clientRawRequest = null, opts = null) 
             const { tools, tool_choice, ...cleanBody } = clientRawRequest.body || {};
             cleanRawReq = { ...clientRawRequest, body: cleanBody };
           }
-          return handleSingleModelChat(b, m, cleanRawReq, request, apiKey, null, pipelineCtx).then((res) => recordAttempt(res, m));
+          return handleSingleModelChat(b, m, cleanRawReq, request, apiKey, null, pipelineCtx, requestCtx).then((res) => recordAttempt(res, m));
         },
         log,
         comboName: modelStr,
@@ -738,7 +744,7 @@ export async function handleChat(request, clientRawRequest = null, opts = null) 
     }
     // Fase C (item 20): strategi quota-share — tiap percobaan model
     // mereservasi token pool secara atomik (fail-open bila gagal).
-    let singleHandler = (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, null, pipelineCtx);
+    let singleHandler = (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, null, pipelineCtx, requestCtx);
     if (strategyPick?.strategy === "quota-share" && !strategyPick.disabled) {
       try {
         const { withQuotaReservation } = await import("@/lib/yur/quotaPool.js");
@@ -865,7 +871,7 @@ export async function handleChat(request, clientRawRequest = null, opts = null) 
       body,
       models: soloAugmented,
       handleSingleModel: withCapacityAdapterStripping(
-        (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, null, pipelineCtx).then((res) => {
+        (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, null, pipelineCtx, requestCtx).then((res) => {
           adapterAttempts.push({ model: m, ok: !!res?.ok, status: res?.status ?? null });
           return res;
         }),
@@ -883,7 +889,7 @@ export async function handleChat(request, clientRawRequest = null, opts = null) 
     return adapterFinal;
   }
 
-  const directRes = await handleSingleModelChat(body, modelStr, clientRawRequest, request, apiKey, contextMarker ? `${modelStr.slice(modelStr.indexOf("/") + 1)}[${contextMarker}]` : null, pipelineCtx);
+  const directRes = await handleSingleModelChat(body, modelStr, clientRawRequest, request, apiKey, contextMarker ? `${modelStr.slice(modelStr.indexOf("/") + 1)}[${contextMarker}]` : null, pipelineCtx, requestCtx);
   const directFinal = await finishPipeline(directRes);
   await recordDirectDecision({ res: directFinal }).catch(() => {});
   return directFinal;
@@ -892,7 +898,7 @@ export async function handleChat(request, clientRawRequest = null, opts = null) 
 /**
  * Handle single model chat request
  */
-async function handleSingleModelChat(body, modelStr, clientRawRequest = null, request = null, apiKey = null, requestedModel = null, pipelineCtx = null) {
+async function handleSingleModelChat(body, modelStr, clientRawRequest = null, request = null, apiKey = null, requestedModel = null, pipelineCtx = null, requestCtx = null) {
   const modelInfo = await getModelInfo(modelStr);
 
   // If provider is null, this might be a combo name - check and handle
@@ -964,7 +970,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
               const { tools, tool_choice, ...cleanBody } = clientRawRequest.body || {};
               cleanRawReq = { ...clientRawRequest, body: cleanBody };
             }
-            return handleSingleModelChat(b, m, cleanRawReq, request, apiKey, null, pipelineCtx);
+            return handleSingleModelChat(b, m, cleanRawReq, request, apiKey, null, pipelineCtx, requestCtx);
           },
           log,
           comboName: modelStr,
@@ -993,7 +999,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
         } catch { /* gagal resolusi = urutan apa adanya */ }
       }
       // Fase C (item 20): reservasi kuota juga di jalur nested.
-      let nestedHandler = (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, null, pipelineCtx);
+      let nestedHandler = (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, null, pipelineCtx, requestCtx);
       if (nestedPick?.strategy === "quota-share" && !nestedPick.disabled) {
         try {
           const { withQuotaReservation } = await import("@/lib/yur/quotaPool.js");
@@ -1124,6 +1130,11 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
     // karena keduanya memanggil handleSingleModelChat. Tanpa
     // pipelineCtx (semua flag OFF) dispatch jalan persis seperti lama.
     const dispatchOnce = async (bodyForTarget, promptInjection = null) => handleChatCore({
+      // U1 shadow: attempt baru tiap dispatch; flag default OFF.
+      requestId: requestCtx?.requestId || null,
+      attemptSeq: requestCtx ? ++requestCtx.attemptSeq : null,
+      compressionShadowEnabled: isYurFeatureEnabled("compressionShadow"),
+      onCompressionShadowEvent: appendCompressionShadowEvent,
       promptInjection,
       body: { ...bodyForTarget, preferredConnectionId: undefined, strictPreferredConnectionId: undefined, model: `${provider}/${model}` },
       modelInfo: { provider, model },

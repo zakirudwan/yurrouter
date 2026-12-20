@@ -212,7 +212,8 @@ jobs:
             unit/qoder-stream-errors.test.js \
             unit/cached-token-usage.test.js \
             unit/evals.test.js \
-            unit/extract-usage-cache-shapes.test.js; do
+            unit/extract-usage-cache-shapes.test.js \
+            unit/compression-shadow.test.js; do
             if [ -f "$f" ]; then files="$files $f"; else missing="$missing $f"; fi
           done
           if [ -n "$missing" ]; then
