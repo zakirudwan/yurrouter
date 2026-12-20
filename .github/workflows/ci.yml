@@ -114,6 +114,9 @@ jobs:
         # codex-stt-persisted-refresh TIDAK dipromosi: convertAudio
         # butuh ffmpeg, runner CI tidak punya (503 di #139/#140),
         # hijau lokal saja tidak cukup.
+        # Batch refresh upstream 21 Des 2026: file terakhir daftar
+        # (upstream-refresh-security-20261221) — strict-MITM, placeholder
+        # password, SigV4, cache empty, logRedact.
         env:
           PUBLISH_GATE: ${{ inputs.publish_gate }}
         run: |
@@ -259,7 +262,8 @@ jobs:
             unit/kiro-image-forwarding.test.js \
             unit/codex-stt-ui.test.js \
             unit/codex-stt-app.test.js \
-            unit/codex-image-fetch.test.js; do
+            unit/codex-image-fetch.test.js \
+            unit/upstream-refresh-security-20261221.test.js; do
             if [ -f "$f" ]; then files="$files $f"; else missing="$missing $f"; fi
           done
           if [ -n "$missing" ]; then

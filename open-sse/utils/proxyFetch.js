@@ -834,6 +834,14 @@ async function proxyAwareFetchInner(url, options = {}, proxyOptions = null) {
   // Dispatcher eksplisit (pin SSRF) melewati cabang ini: resolveRealIP via
   // Google DNS + connect IP-nya mengabaikan pin dan tanpa cek privat.
   if (!options?.dispatcher && shouldBypassMitmDns(targetUrl)) {
+    // strictProxy + proxy dimaksud tapi tak ter-resolve: cabang MITM
+    // ini egress direct (resolveRealIP + socket) SEBELUM gate akhir,
+    // jadi gate yang sama wajib di sini — nol egress direct host MITM.
+    // Strict tanpa intended (Qoder) dan NO_PROXY bypass tetap direct.
+    if (proxyOptions?.strictProxy === true && !proxyUrl && !connectionBypassed
+      && proxyIntendedFromOptions(proxyOptions)) {
+      throw configError("[ProxyFetch] Proxy required but none resolved (strictProxy=true)");
+    }
     if (options.redirect === "follow") {
       throw new Error("[ProxyFetch] redirect follow tidak didukung MITM bypass; pakai manual");
     }

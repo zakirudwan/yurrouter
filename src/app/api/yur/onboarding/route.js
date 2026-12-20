@@ -6,6 +6,7 @@ import { NextResponse } from "next/server";
 import { getSettings, getApiKeys, getCombos, getProviderConnections } from "@/lib/db/index.js";
 import { authorizeTrafficInspector } from "@/lib/yur/trafficInspector";
 import { isEnabled } from "@/lib/yur/featureFlags.js";
+import { isDefaultInitialPassword } from "@/lib/auth/insecureDefaultPassword.js";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -33,6 +34,9 @@ export async function GET(request) {
     hasCombo: (combos || []).length > 0,
     combos: (combos || []).length,
     loginRequired: settings.requireLogin !== false,
+    // Password awal masih default/placeholder (belum ada hash tersimpan):
+    // onboarding belum selesai walau koneksi+key sudah ada.
+    passwordIsDefault: !settings.password && isDefaultInitialPassword(process.env.INITIAL_PASSWORD),
   };
-  return NextResponse.json({ ...status, complete: status.hasConnection && status.hasKey && status.loginRequired });
+  return NextResponse.json({ ...status, complete: status.hasConnection && status.hasKey && status.loginRequired && !status.passwordIsDefault });
 }

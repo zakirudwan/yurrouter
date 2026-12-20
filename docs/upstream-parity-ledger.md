@@ -1,0 +1,69 @@
+# Ledger paritas upstream YurRouter
+
+Catatan snapshot upstream, delta yang relevan, dan vonis adopsi selektif
+per batch. Fitur upstream yang berguna dipertahankan apa adanya;
+divergensi hanya bila terbukti perlu (keamanan/identitas/keputusan user)
+dan dicatat di sini. Adopsi = diadaptasi ke arsitektur YurRouter, bukan
+salin-tempel mentah; atribusi lisensi ada di `NOTICE`, `LICENSE-OMNIROUTE`,
+dan `LICENSE-9ROUTERX`.
+
+## Snapshot 21 Desember 2026
+
+Sumber: pantauan upstream 20 Desember 2026 23:57 WIB (git ls-remote +
+GitHub API compare). Clone lokal sebagian tidak ada/basi, jadi snapshot
+di bawah adalah patokan, bukan isi clone.
+
+| Upstream | Snapshot | Catatan clone |
+|---|---|---|
+| 9Router | v0.6.3 | Clone lokal basi di v0.5.123 — jangan jadikan patokan delta |
+| OmniRoute | HEAD `0142b3e6` (tag stabil v3.8.55, cabang release/v3.8.56) | Clone lokal tidak dijamin selevel HEAD |
+| 9RouterX | HEAD `68c4f5ca` (tag v1.10.0) | Clone referensi ada, belum tentu selevel HEAD |
+| 9router-go | HEAD `8e913bac` (stabil v1.9.19; exp jangan diambil sebagai stabil) | Clone lokal tidak ada |
+| n9router | v0.4.70 | Clone lokal tidak ada |
+
+## Delta relevan sejak snapshot sebelumnya
+
+- **OmniRoute** (`0142b3e6`): secret query keluar dari baris info resend,
+  guard URL custom node SystemOne + refuse redirect, first-run wizard saat
+  `INITIAL_PASSWORD` masih placeholder, semantic-cache
+  private/snapshot/model-rewrite, `FIRECRAWL_BASE_URL` loopback/LAN,
+  diagnostik combo skipped-target, anti emergency-fallback probe SSE,
+  Bedrock system fold, sesi/vision Command Code, katalog Kiro per plan.
+- **9RouterX** (`68c4f5ca`): strategi routing free-family, budget windows
+  berjangkar reset kuota provider, tune advisor, push channel
+  Pushover/DingTalk/ServerChan, resilience scheduler, socket handoff
+  restart, MCP library.
+- **9router-go** (`8e913bac`): keamanan AWS SigV4 (dedupe header +
+  redact credential case-insensitive), strict-proxy tidak fallback
+  direct, karantina ban akun Antigravity, `/v1/models` cache-only,
+  perbaikan SSE/tool-name, budget carryover.
+- **9Router** v0.6.3 dan **n9router** v0.4.70: tidak ada delta baru yang
+  dicatat pantauan terakhir.
+
+## Vonis batch 21 Desember 2026 (refresh keamanan)
+
+Diadopsi (diadaptasi, dengan tes perilaku di
+`tests/unit/upstream-refresh-security-20261221.test.js`):
+
+| Item | Asal | Bentuk di YurRouter |
+|---|---|---|
+| Strict-proxy tidak egress direct | 9router-go `8e913bac` | Cabang MITM DNS bypass di `open-sse/utils/proxyFetch.js` menolak `strictProxy` + proxy dimaksud tak ter-resolve sebelum egress direct; strict tanpa intended (Qoder) dan NO_PROXY tetap direct |
+| Placeholder `INITIAL_PASSWORD` | OmniRoute `0142b3e6` | Login remote ditolak 403 `mustChangePassword` bila belum ada hash tersimpan dan `INITIAL_PASSWORD` absen/whitespace/placeholder (`123456`/`CHANGEME`/`change-me`); lokal tetap boleh, hash tersimpan menang, MFA bukan bypass; onboarding melaporkan `passwordIsDefault` dan `complete: false`. Default credential backend tidak diubah — keputusan user masih terbuka |
+| SigV4 dedupe + redact | 9router-go `8e913bac` | Canonical header menggabung duplikat mixed-case dengan koma deterministik; header caller host/date/authorization/token dibuang case-insensitive; `redactSignedHeaders` Bedrock case-insensitive. Signature input bersih identik dengan vector lama |
+| Cache completion kosong | OmniRoute semantic-cache (prinsip) | `isEmptyChatCompletion` di response cache: respons `choices` tanpa isi tidak disimpan/dilayani; tanpa `choices` bukan empty; reasoning/tool_calls/content part bukan empty |
+| Redact secret query di log | OmniRoute `0142b3e6` | Regex query `logRedact` melebar ke `signature`/`secret`/`password`/`apiKey`/`auth`/`sig`/`client_secret`; param non-rahasia tetap utuh |
+
+Ditunda (belum diadopsi batch ini, bukan ditolak permanen):
+
+- SystemOne refuse-redirect (OmniRoute) — butuh pemetaan jalur custom
+  node YurRouter dulu.
+- MCP library (9RouterX) — permukaan besar, batch tersendiri.
+- Socket handoff restart (9RouterX) — menyentuh siklus hidup server.
+- Resilience scheduler (9RouterX) — batch routing tersendiri.
+- Sisa delta OmniRoute/9RouterX/9router-go di atas yang tidak disebut
+  sebagai diadopsi.
+
+Dilarang dihidupkan tanpa keputusan user eksplisit:
+
+- **Budget-per-key** (termasuk bentuk budget windows/carryover upstream)
+  — jangan hidup. Pantauan upstream hanya mencatat keberadaannya.

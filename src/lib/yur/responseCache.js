@@ -108,6 +108,55 @@ export function isCacheableRequest(body, { maxTemperature = RESPONSE_CACHE_DEFAU
   return { cacheable: true, reason: "deterministic non-streaming" };
 }
 
+function hasMeaningfulValue(value) {
+  if (typeof value === "string") return value.trim() !== "";
+  if (Array.isArray(value)) return value.length > 0;
+  if (value && typeof value === "object") return Object.keys(value).length > 0;
+  return value != null && value !== false;
+}
+
+function contentHasValue(content) {
+  if (typeof content === "string") return content.trim() !== "";
+  if (!Array.isArray(content)) return hasMeaningfulValue(content);
+  return content.some((part) => {
+    if (typeof part === "string") return part.trim() !== "";
+    if (!part || typeof part !== "object") return false;
+    // Part teks dinilai dari teksnya; part non-teks (gambar/audio/dsb)
+    // adalah isi walau tanpa field text.
+    if (typeof part.text === "string") return part.text.trim() !== "";
+    return hasMeaningfulValue(part);
+  });
+}
+
+function choiceHasValue(choice) {
+  if (!choice || typeof choice !== "object") return false;
+  if (contentHasValue(choice.text)) return true;
+  const message = choice.message || choice.delta || {};
+  return contentHasValue(message.content)
+    || hasMeaningfulValue(message.reasoning_content)
+    || hasMeaningfulValue(message.reasoning)
+    || hasMeaningfulValue(message.tool_calls)
+    || hasMeaningfulValue(message.function_call)
+    || hasMeaningfulValue(message.refusal)
+    || hasMeaningfulValue(message.audio);
+}
+
+/**
+ * Completion chat yang benar-benar kosong: ada `choices` tapi tidak satu
+ * pun choice berisi content/reasoning/tool_calls/part. Tanpa `choices`
+ * (error, embeddings, bentuk lain) BUKAN empty — jangan buang respons
+ * yang tidak kita pahami bentuknya. Respons kosong tidak boleh masuk
+ * cache: hit berikutnya menyajikan kekosongan yang sama berulang.
+ */
+export function isEmptyChatCompletion(body) {
+  let parsed = body;
+  if (typeof body === "string") {
+    try { parsed = JSON.parse(body); } catch { return false; }
+  }
+  if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.choices)) return false;
+  return !parsed.choices.some(choiceHasValue);
+}
+
 function bodyToText(body) {
   if (body == null) return "";
   if (typeof body === "string") return body;
@@ -186,6 +235,13 @@ export function createResponseCache(opts = {}) {
       misses += 1;
       return null;
     }
+    // Entri kosong warisan (tersimpan sebelum guard store ada) tidak
+    // dilayani: buang + miss, tanpa hit/tokensSaved.
+    if (isEmptyChatCompletion(e.body)) {
+      remove(key);
+      misses += 1;
+      return null;
+    }
     items.delete(key); // pindah ke paling baru
     items.set(key, e);
     e.hitCount += 1;
@@ -198,6 +254,7 @@ export function createResponseCache(opts = {}) {
     if (!enabled() || !key) return false;
     const bodyText = bodyToText(entry.body ?? entry.responseBody);
     if (!bodyText) return false;
+    if (isEmptyChatCompletion(bodyText)) return false;
     const size = Buffer.byteLength(bodyText, "utf8");
     if (size > cfg.maxEntryBytes) return false;
     const t = now();

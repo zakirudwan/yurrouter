@@ -415,13 +415,17 @@ export class BedrockExecutor extends BaseExecutor {
 }
 
 /** Copy of signed headers that is safe to write to a request log. */
-function redactSignedHeaders(headers) {
-  const redacted = {
-    ...headers,
-    Authorization: headers.Authorization.replace(/Signature=[0-9a-f]+/, "Signature=<redacted>"),
-  };
-  if (redacted[AWS_SIGV4.securityTokenHeader]) {
-    redacted[AWS_SIGV4.securityTokenHeader] = "<redacted>";
+export function redactSignedHeaders(headers) {
+  // Case-insensitive: varian "authorization"/"X-Amz-Security-Token"
+  // sama rahasianya; signature + token di-redact penuh.
+  const redacted = { ...headers };
+  for (const name of Object.keys(redacted)) {
+    const key = name.toLowerCase();
+    if (key === "authorization") {
+      redacted[name] = String(redacted[name]).replace(/Signature=[0-9a-f]+/i, "Signature=<redacted>");
+    } else if (key === AWS_SIGV4.securityTokenHeader) {
+      redacted[name] = "<redacted>";
+    }
   }
   return redacted;
 }

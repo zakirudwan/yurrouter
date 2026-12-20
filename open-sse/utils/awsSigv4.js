@@ -62,12 +62,19 @@ function canonicalPath(pathname, doubleEncodePath) {
  * trimmed with internal whitespace runs collapsed, both sorted by name.
  */
 function canonicalizeHeaders(headers) {
-  const entries = Object.entries(headers)
-    .filter(([, value]) => value !== undefined && value !== null)
-    .map(([name, value]) => [
-      name.toLowerCase(),
-      String(value).trim().replace(/\s+/g, " "),
-    ])
+  // Header yang sama beda case ("X-Foo" + "x-foo") adalah SATU header:
+  // gabung nilai dengan koma, urut nilai supaya signature deterministik
+  // terhadap urutan key caller, SignedHeaders memuat nama itu sekali.
+  const grouped = new Map();
+  for (const [name, value] of Object.entries(headers)) {
+    if (value === undefined || value === null) continue;
+    const key = name.toLowerCase();
+    const normalized = String(value).trim().replace(/\s+/g, " ");
+    if (!grouped.has(key)) grouped.set(key, []);
+    grouped.get(key).push(normalized);
+  }
+  const entries = [...grouped.entries()]
+    .map(([name, values]) => [name, values.sort().join(",")])
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
 
   return {
@@ -127,8 +134,31 @@ export function signAwsRequest({
 
   // The signed set always includes host and x-amz-date; a session token must be signed too,
   // otherwise STS/SSO credentials fail with SignatureDoesNotMatch.
+  // Header caller yang dimiliki signer dibuang case-insensitive: varian
+  // "Host"/"X-Amz-Date"/"authorization"/token caller tidak boleh ikut
+  // ditandatangani atau terkirim berdampingan dengan nilai signer.
+  const RESERVED = new Set([
+    "host", "date", AWS_SIGV4.dateHeader, "authorization", AWS_SIGV4.securityTokenHeader,
+  ]);
+  const callerHeaders = {};
+  const seenCaller = new Map(); // lowercase -> key pertama (casing dipertahankan)
+  for (const [name, value] of Object.entries(headers || {})) {
+    const key = name.toLowerCase();
+    if (RESERVED.has(key) || value === undefined || value === null) continue;
+    if (seenCaller.has(key)) {
+      // Duplikat mixed-case digabung persis bentuk canonical-nya supaya
+      // yang terkirim = yang ditandatangani.
+      const first = seenCaller.get(key);
+      callerHeaders[first] = [callerHeaders[first], String(value).trim()]
+        .flatMap((v) => String(v).split(",").map((part) => part.trim()))
+        .sort().join(",");
+    } else {
+      seenCaller.set(key, name);
+      callerHeaders[name] = value;
+    }
+  }
   const headersToSign = {
-    ...headers,
+    ...callerHeaders,
     host: parsed.host,
     [AWS_SIGV4.dateHeader]: amzDate,
     ...(sessionToken ? { [AWS_SIGV4.securityTokenHeader]: sessionToken } : {}),
