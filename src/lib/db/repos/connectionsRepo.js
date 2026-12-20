@@ -299,6 +299,31 @@ export async function updateProviderConnection(id, data) {
   return result;
 }
 
+// CAS persist untuk pintu tunggal refresh OAuth: hanya menulis bila
+// refreshToken di DB masih sama dengan RT yang dipakai refresh
+// (expectedRefreshToken). Kalah CAS = { applied:false, current } dan
+// baris TIDAK disentuh, jadi RT lebih baru dari jalur/proses lain tidak
+// pernah tertimpa hasil refresh yang lebih lama. expected null =
+// koneksi tanpa RT (apiKey/copilot): tulis tanpa syarat RT.
+export async function updateProviderConnectionIfRefreshTokenMatches(id, expectedRefreshToken, data) {
+  const db = await getAdapter();
+  let result;
+  db.transaction(() => {
+    const row = db.get(`SELECT * FROM providerConnections WHERE id = ?`, [id]);
+    if (!row) { result = { applied: false, current: null }; return; }
+    const existing = rowToConn(row);
+    if (expectedRefreshToken != null && (existing.refreshToken || null) !== expectedRefreshToken) {
+      result = { applied: false, current: existing };
+      return;
+    }
+    const normalized = resetHealthStateOnActivation(existing, data);
+    const merged = { ...existing, ...normalized, updatedAt: new Date().toISOString() };
+    upsert(db, merged);
+    result = { applied: true, current: merged };
+  });
+  return result;
+}
+
 export async function deleteProviderConnection(id) {
   const db = await getAdapter();
   let ok = false;

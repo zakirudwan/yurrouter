@@ -1,6 +1,7 @@
 import { createErrorResult } from "../utils/error.js";
 import { HTTP_STATUS } from "../config/runtimeConfig.js";
 import { refreshTokenByProvider } from "../services/tokenRefresh.js";
+import { refreshConnectionCredentials } from "../services/refreshConnectionCredentials.js";
 import { PROVIDER_MEDIA } from "../providers/index.js";
 import { getVideoAdapter } from "./videoProviders/index.js";
 
@@ -240,14 +241,24 @@ export async function handleVideoProxyCore({
   ) {
     let refreshed = null;
     try {
-      refreshed = await refreshTokenByProvider(provider, credentials, log);
+      // Pintu tunggal refresh (single-flight per koneksi).
+      const refreshOut = await refreshConnectionCredentials({
+        provider,
+        credentials,
+        force: true,
+        log,
+        refreshFn: (creds) => refreshTokenByProvider(provider, creds, log),
+        persist: onCredentialsRefreshed
+        ? async ({ updates }) => { await onCredentialsRefreshed(updates); return { applied: true }; }
+        : null,
+      });
+      refreshed = refreshOut?.refreshed ? refreshOut.credentials : null;
     } catch (error) {
       log?.warn?.("TOKEN", `${provider} | video refresh error: ${sanitizeSecrets(error.message, credentials)}`);
     }
     if (refreshed?.accessToken) {
       log?.info?.("TOKEN", `${provider.toUpperCase()} | refreshed for video ${method}`);
       Object.assign(credentials, refreshed);
-      if (onCredentialsRefreshed) await onCredentialsRefreshed(refreshed);
       try {
         await upstream.body?.cancel?.();
       } catch { /* noop */ }

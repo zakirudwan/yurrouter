@@ -1,7 +1,7 @@
 // Ensure proxyFetch is loaded to patch globalThis.fetch
 import "open-sse/index.js";
 
-import { getProviderConnectionById, updateProviderConnection } from "@/lib/localDb";
+import { getProviderConnectionById } from "@/lib/localDb";
 import { getUsageForProvider } from "open-sse/services/usage.js";
 import { isUnrecoverableRefreshError } from "open-sse/services/tokenRefresh.js";
 import { getExecutor } from "open-sse/executors/index.js";
@@ -9,6 +9,7 @@ import { resolveConnectionProxyConfig } from "@/lib/network/connectionProxy";
 import { USAGE_APIKEY_PROVIDERS } from "@/shared/constants/providers";
 import { isLeaseConnection } from "open-sse/services/minimaxCodeLease.js";
 import { releaseRateLimitFromUsage } from "@/sse/services/auth.js";
+import { refreshConnectionCredentials } from "@/sse/services/tokenRefresh.js";
 
 // Detect auth-expired messages returned by usage providers instead of throwing
 const AUTH_EXPIRED_PATTERNS = ["expired", "authentication", "unauthorized", "401", "re-authorize"];
@@ -24,14 +25,7 @@ function isAuthExpiredMessage(usage) {
  * @returns Promise<{ connection, refreshed: boolean }>
  */
 export async function refreshAndUpdateCredentials(connection, force = false, proxyOptions = null) {
-  // Re-read latest tokens: OpenAI rotates the refresh token on every refresh, and
-  // refreshing with a stale snapshot (reuse) revokes the whole session → account logout.
-  const latest = connection.id ? await getProviderConnectionById(connection.id) : null;
-  if (latest) connection = latest;
-
   const executor = getExecutor(connection.provider);
-
-  // Build credentials object from connection
   const credentials = {
     accessToken: connection.accessToken,
     refreshToken: connection.refreshToken,
@@ -40,91 +34,38 @@ export async function refreshAndUpdateCredentials(connection, force = false, pro
     lastRefreshAt: connection.lastRefreshAt,
     connectionId: connection.id,
     providerSpecificData: connection.providerSpecificData,
-    // For GitHub
     copilotToken: connection.providerSpecificData?.copilotToken,
     copilotTokenExpiresAt: connection.providerSpecificData?.copilotTokenExpiresAt,
   };
 
-  // Check if refresh is needed (skip when force=true)
-  const needsRefresh = force || executor.needsRefresh(credentials);
-
-  if (!needsRefresh) {
-    return { connection, refreshed: false };
-  }
-
-  // Use executor's refreshCredentials method (with optional proxy)
-  const refreshResult = await executor.refreshCredentials(credentials, console, proxyOptions);
+  // Pintu tunggal refresh: baca ulang DB + adopsi RT terbaru +
+  // single-flight + persist CAS (dulu: re-read manual + refresh
+  // langsung tanpa lock + update tanpa CAS).
+  const out = await refreshConnectionCredentials(connection.provider, credentials, {
+    force,
+    shouldRefresh: (creds) => executor.needsRefresh(creds),
+    refreshFn: (creds) => executor.refreshCredentials(creds, console, proxyOptions),
+  });
 
   // Refresh token reused/invalidated — token family is revoked; do not continue with the dead token.
-  if (refreshResult && isUnrecoverableRefreshError(refreshResult)) {
+  if (out.error && isUnrecoverableRefreshError({ error: out.error })) {
     throw new Error("Refresh token invalid or reused. Please re-authorize the connection.");
   }
 
-  if (!refreshResult) {
-    // Refresh failed but we still have an accessToken — try with existing token
-    if (connection.accessToken) {
-      return { connection, refreshed: false };
+  if (!out.refreshed) {
+    // Refresh failed/not needed but we still have an accessToken — try with existing token
+    const accessToken = out.credentials?.accessToken || connection.accessToken;
+    if (accessToken) {
+      return {
+        connection: { ...connection, ...out.credentials, id: connection.id },
+        refreshed: false,
+      };
     }
     throw new Error("Failed to refresh credentials. Please re-authorize the connection.");
   }
 
-  // Build update object
-  const now = new Date().toISOString();
-  const updateData = {
-    updatedAt: now,
-  };
-
-  // Update accessToken if present
-  if (refreshResult.accessToken) {
-    updateData.accessToken = refreshResult.accessToken;
-  }
-
-  // Update refreshToken if present
-  if (refreshResult.refreshToken) {
-    updateData.refreshToken = refreshResult.refreshToken;
-  }
-
-  if (refreshResult.idToken) {
-    updateData.idToken = refreshResult.idToken;
-  }
-
-  if (refreshResult.lastRefreshAt) {
-    updateData.lastRefreshAt = refreshResult.lastRefreshAt;
-  }
-
-  // Update token expiry
-  if (refreshResult.expiresIn) {
-    updateData.expiresAt = new Date(Date.now() + refreshResult.expiresIn * 1000).toISOString();
-    updateData.expiresIn = refreshResult.expiresIn;
-  } else if (refreshResult.expiresAt) {
-    updateData.expiresAt = refreshResult.expiresAt;
-  }
-
-  // Handle provider-specific data (copilotToken for GitHub, etc.)
-  const providerSpecificUpdates = {
-    ...(refreshResult.providerSpecificData || {}),
-    ...(refreshResult.copilotToken ? { copilotToken: refreshResult.copilotToken } : {}),
-    ...(refreshResult.copilotTokenExpiresAt ? { copilotTokenExpiresAt: refreshResult.copilotTokenExpiresAt } : {}),
-  };
-  if (Object.keys(providerSpecificUpdates).length > 0) {
-    updateData.providerSpecificData = {
-      ...(connection.providerSpecificData || {}),
-      ...providerSpecificUpdates,
-    };
-  }
-
-  // Update database
-  await updateProviderConnection(connection.id, updateData);
-
-  // Return updated connection
-  const updatedConnection = {
-    ...connection,
-    ...updateData,
-    providerSpecificData: updateData.providerSpecificData || connection.providerSpecificData,
-  };
-
   return {
-    connection: updatedConnection,
+    connection: { ...connection, ...out.credentials, id: connection.id },
     refreshed: true,
   };
 }

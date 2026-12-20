@@ -73,6 +73,10 @@ jobs:
         run: npm install -g npm@11.21.3
       - name: Hidden-content check
         run: node scripts/check-hidden-content.mjs
+      # Pintu tunggal refresh OAuth: jalur refresh langsung di luar
+      # refreshConnectionCredentials = fail (scripts/check-oauth-refresh-gate.mjs).
+      - name: OAuth refresh single-door gate
+        run: node scripts/check-oauth-refresh-gate.mjs
       - name: Install
         run: |
           if [ -f package-lock.json ]; then npm ci --ignore-scripts --no-audit --no-fund; else npm install --ignore-scripts --no-audit --no-fund; fi
@@ -143,6 +147,7 @@ jobs:
             unit/health-stale-no-credentials.test.js \
             unit/api-key-precedence-models-auth.test.js \
             unit/ssrf-pinning-1a.test.js \
+            unit/oauth-refresh-satu-pintu.test.js \
             unit/ci-workflow-pins.test.js; do
             if [ -f "$f" ]; then files="$files $f"; else missing="$missing $f"; fi
           done

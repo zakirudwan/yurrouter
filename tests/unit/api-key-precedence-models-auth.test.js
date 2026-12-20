@@ -74,6 +74,12 @@ vi.mock("@/lib/auth/dashboardSession", () => ({
 vi.mock("@/sse/services/tokenRefresh.js", () => ({
   checkAndRefreshToken: async (_p, c) => c,
   updateProviderCredentials: vi.fn(),
+  refreshConnectionCredentials: async (_p, c, opts) => {
+    const r = await opts.refreshFn(c);
+    return r?.accessToken || r?.copilotToken
+      ? { refreshed: true, credentials: { ...c, ...r } }
+      : { refreshed: false, credentials: c };
+  },
 }));
 vi.mock("open-sse/handlers/chatCore.js", () => ({ handleChatCore: mocks.handleChatCore }));
 vi.mock("open-sse/handlers/embeddingsCore.js", () => ({ handleEmbeddingsCore: mocks.handleEmbeddingsCore }));

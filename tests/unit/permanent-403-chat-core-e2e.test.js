@@ -46,6 +46,14 @@ vi.mock("@/lib/usageDb.js", () => ({
 vi.mock("@/sse/services/tokenRefresh.js", () => ({
   checkAndRefreshToken: async (_p, c) => c,
   updateProviderCredentials: vi.fn(),
+  // Pintu tunggal refresh: stub menjalankan refreshFn apa adanya
+  // (permanent denial tidak boleh sampai memanggilnya sama sekali).
+  refreshConnectionCredentials: async (_p, c, opts) => {
+    const r = await opts.refreshFn(c);
+    return r?.accessToken || r?.copilotToken
+      ? { refreshed: true, credentials: { ...c, ...r } }
+      : { refreshed: false, credentials: c };
+  },
 }));
 vi.mock("../../open-sse/utils/requestLogger.js", () => ({
   createRequestLogger: async () => ({

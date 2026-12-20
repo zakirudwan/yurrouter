@@ -1,6 +1,6 @@
 import { createErrorResult, parseUpstreamError, formatProviderError } from "../utils/error.js";
 import { HTTP_STATUS } from "../config/runtimeConfig.js";
-import { refreshWithRetry } from "../services/tokenRefresh.js";
+import { refreshConnectionCredentials } from "../services/refreshConnectionCredentials.js";
 import { getExecutor } from "../executors/index.js";
 import { getImageAdapter } from "./imageProviders/index.js";
 import { urlToBase64 } from "./imageProviders/_base.js";
@@ -129,16 +129,24 @@ export async function handleImageGenerationCore({
     (providerResponse.status === HTTP_STATUS.UNAUTHORIZED ||
       providerResponse.status === HTTP_STATUS.FORBIDDEN)
   ) {
-    const newCredentials = await refreshWithRetry(
-      () => executor.refreshCredentials(credentials, log),
-      3,
-      log
-    );
+    // Pintu tunggal refresh (single-flight + retry di dalam flight);
+      // persist lewat onCredentialsRefreshed caller.
+      const refreshOut = await refreshConnectionCredentials({
+        provider,
+        credentials,
+        force: true,
+        maxRetries: 3,
+        log,
+        refreshFn: (creds) => executor.refreshCredentials(creds, log),
+        persist: onCredentialsRefreshed
+        ? async ({ updates }) => { await onCredentialsRefreshed(updates); return { applied: true }; }
+        : null,
+      });
+      const newCredentials = refreshOut?.refreshed ? refreshOut.credentials : null;
 
     if (newCredentials?.accessToken || newCredentials?.apiKey) {
       log?.info?.("TOKEN", `${provider.toUpperCase()} | refreshed for image generation`);
       Object.assign(credentials, newCredentials);
-      if (onCredentialsRefreshed) await onCredentialsRefreshed(newCredentials);
 
       try {
         const retryBody = await adapter.buildBody(model, body);

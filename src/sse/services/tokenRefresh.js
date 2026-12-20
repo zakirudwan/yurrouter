@@ -1,7 +1,11 @@
 // Re-export from open-sse with local logger
 import * as log from "../utils/logger.js";
-import { getProviderConnectionById, updateProviderConnection } from "../../lib/localDb.js";
-import { singleFlight } from "open-sse/services/accountRotation.js";
+import {
+  getProviderConnectionById,
+  updateProviderConnection,
+  updateProviderConnectionIfRefreshTokenMatches,
+} from "../../lib/localDb.js";
+import { refreshConnectionCredentials as _refreshConnectionCredentials } from "open-sse/services/refreshConnectionCredentials.js";
 import {
   getProjectIdForConnection,
   invalidateProjectId,
@@ -21,8 +25,7 @@ import {
   formatProviderCredentials as _formatProviderCredentials,
   getAllAccessTokens as _getAllAccessTokens,
   refreshKiroToken as _refreshKiroToken,
-  refreshNousToken as _refreshNousToken,
-  getRefreshLeadMs as _getRefreshLeadMs
+  refreshNousToken as _refreshNousToken
 } from "open-sse/services/tokenRefresh.js";
 import {
   refreshProviderCredentials as _refreshProviderCredentials,
@@ -165,41 +168,45 @@ function _refreshProjectId(provider, connectionId, accessToken) {
  * @param {object} newCredentials
  * @returns {Promise<boolean>}
  */
+function buildCredentialUpdates(newCredentials) {
+  const updates = {};
+
+  if (newCredentials.accessToken)         updates.accessToken  = newCredentials.accessToken;
+  if (newCredentials.refreshToken)        updates.refreshToken = newCredentials.refreshToken;
+  if (newCredentials.apiKey)              updates.apiKey       = newCredentials.apiKey;
+  if (newCredentials.idToken)             updates.idToken = newCredentials.idToken;
+  if (newCredentials.lastRefreshAt)       updates.lastRefreshAt = newCredentials.lastRefreshAt;
+  if (newCredentials.expiresAt)           updates.expiresAt = newCredentials.expiresAt;
+  if (newCredentials.expiresIn) {
+    updates.expiresAt = toExpiresAt(newCredentials.expiresIn);
+    updates.expiresIn = newCredentials.expiresIn;
+  } else if (newCredentials.expiresAt) {
+    const expiresAt = normalizeExpiresAt(newCredentials.expiresAt);
+    if (expiresAt) {
+      updates.expiresAt = expiresAt;
+      updates.expiresIn = Math.max(1, Math.floor((new Date(expiresAt).getTime() - Date.now()) / 1000));
+    }
+  }
+  if (newCredentials.providerSpecificData) {
+    updates.providerSpecificData = {
+      ...(newCredentials.existingProviderSpecificData || {}),
+      ...newCredentials.providerSpecificData,
+    };
+  }
+  if (newCredentials.copilotToken || newCredentials.copilotTokenExpiresAt) {
+    updates.providerSpecificData = {
+      ...(updates.providerSpecificData || newCredentials.existingProviderSpecificData || {}),
+      ...(newCredentials.copilotToken ? { copilotToken: newCredentials.copilotToken } : {}),
+      ...(newCredentials.copilotTokenExpiresAt ? { copilotTokenExpiresAt: newCredentials.copilotTokenExpiresAt } : {}),
+    };
+  }
+  if (newCredentials.projectId)            updates.projectId = newCredentials.projectId;
+  return updates;
+}
+
 export async function updateProviderCredentials(connectionId, newCredentials) {
   try {
-    const updates = {};
-
-    if (newCredentials.accessToken)         updates.accessToken  = newCredentials.accessToken;
-    if (newCredentials.refreshToken)        updates.refreshToken = newCredentials.refreshToken;
-    if (newCredentials.apiKey)              updates.apiKey       = newCredentials.apiKey;
-    if (newCredentials.idToken)             updates.idToken = newCredentials.idToken;
-    if (newCredentials.lastRefreshAt)       updates.lastRefreshAt = newCredentials.lastRefreshAt;
-    if (newCredentials.expiresAt)           updates.expiresAt = newCredentials.expiresAt;
-    if (newCredentials.expiresIn) {
-      updates.expiresAt = toExpiresAt(newCredentials.expiresIn);
-      updates.expiresIn = newCredentials.expiresIn;
-    } else if (newCredentials.expiresAt) {
-      const expiresAt = normalizeExpiresAt(newCredentials.expiresAt);
-      if (expiresAt) {
-        updates.expiresAt = expiresAt;
-        updates.expiresIn = Math.max(1, Math.floor((new Date(expiresAt).getTime() - Date.now()) / 1000));
-      }
-    }
-    if (newCredentials.providerSpecificData) {
-      updates.providerSpecificData = {
-        ...(newCredentials.existingProviderSpecificData || {}),
-        ...newCredentials.providerSpecificData,
-      };
-    }
-    if (newCredentials.copilotToken || newCredentials.copilotTokenExpiresAt) {
-      updates.providerSpecificData = {
-        ...(updates.providerSpecificData || newCredentials.existingProviderSpecificData || {}),
-        ...(newCredentials.copilotToken ? { copilotToken: newCredentials.copilotToken } : {}),
-        ...(newCredentials.copilotTokenExpiresAt ? { copilotTokenExpiresAt: newCredentials.copilotTokenExpiresAt } : {}),
-      };
-    }
-    if (newCredentials.projectId)            updates.projectId = newCredentials.projectId;
-
+    const updates = buildCredentialUpdates(newCredentials);
     const result = await updateProviderConnection(connectionId, updates);
     log.info("TOKEN_REFRESH", "Credentials updated in localDb", {
       connectionId,
@@ -218,30 +225,56 @@ export async function updateProviderCredentials(connectionId, newCredentials) {
 // ─── Local-specific: proactive token refresh ─────────────────────────────────
 
 /**
- * Single-flight key for a refresh: the connection id when known, otherwise
- * provider + refresh token (in-memory map key only, never logged).
+ * Pintu tunggal refresh kredensial koneksi (bound ke localDb):
+ * single-flight per koneksi + adopsi RT terbaru dari DB + retry di
+ * dalam flight + persist CAS. SEMUA jalur refresh koneksi (proaktif,
+ * background, retry 401 chatCore) wajib lewat sini — lihat
+ * open-sse/services/refreshConnectionCredentials.js dan grep-gate
+ * scripts/check-oauth-refresh-gate.mjs.
+ *
  * @param {string} provider
  * @param {object} credentials
- * @returns {string}
+ * @param {object} [options]
+ * @param {(creds: object) => Promise<object|null>} [options.refreshFn]
+ *   refresh sungguhan; default refreshProviderCredentials (oauthCredentialManager).
+ *   chatCore menyuntik executor.refreshCredentials di sini.
+ * @param {boolean} [options.force] abaikan cek jatuh tempo
+ * @param {boolean|Function} [options.shouldRefresh]
+ * @param {number} [options.maxRetries] attempt di dalam flight
+ * @returns {Promise<{credentials: object, refreshed: boolean, adoptedFromDb: boolean, casApplied: boolean|null, error: string|null}>}
  */
-function refreshFlightKey(provider, credentials) {
-  const connectionId = credentials?.connectionId || credentials?.id;
-  if (connectionId) return `conn:${connectionId}`;
-  return `token:${provider}:${credentials?.refreshToken || ""}`;
+export async function refreshConnectionCredentials(provider, credentials, options = {}) {
+  return _refreshConnectionCredentials({
+    provider,
+    credentials,
+    refreshFn: options.refreshFn
+      || ((creds) => _refreshProviderCredentials(provider, creds, log)),
+    loadConnection: (connectionId) => getProviderConnectionById(connectionId),
+    persist: async ({ connectionId, expectedRefreshToken, updates }) => {
+      const result = await updateProviderConnectionIfRefreshTokenMatches(
+        connectionId,
+        expectedRefreshToken,
+        buildCredentialUpdates(updates),
+      );
+      log.info("TOKEN_REFRESH", "Credentials persisted via CAS", {
+        connectionId,
+        applied: result.applied,
+      });
+      return result;
+    },
+    shouldRefresh: options.shouldRefresh,
+    force: options.force === true,
+    maxRetries: options.maxRetries ?? 1,
+    retryDelayMs: options.retryDelayMs,
+    log,
+  });
 }
 
 /**
  * Check whether the provider token (and, for GitHub, the Copilot token) is
- * about to expire and refresh it proactively.
- *
- * Single-flight (Fase 2): concurrent callers refreshing the same
- * connection share one in-flight refresh. Without this, two simultaneous
- * refreshes with a rotating refresh token (OpenAI/Codex-style: every
- * refresh issues a new RT) invalidate each other — the second reuses the
- * already-consumed RT and the session is revoked (invalid_grant).
- * Each waiter receives its own shallow copy of the refreshed credentials,
- * so per-request mutation (e.g. stamping projectId) cannot leak across
- * concurrent callers sharing the flight.
+ * about to expire and refresh it proactively — lewat pintu tunggal
+ * refreshConnectionCredentials (single-flight + adopsi DB + CAS), bukan
+ * lock sendiri lagi.
  *
  * @param {string} provider
  * @param {object} credentials
@@ -250,117 +283,41 @@ function refreshFlightKey(provider, credentials) {
  * @returns {Promise<object>} updated credentials object
  */
 export async function checkAndRefreshToken(provider, credentials, options = {}) {
-  const key = refreshFlightKey(provider, credentials);
-  const shared = await singleFlight(key, () =>
-    checkAndRefreshTokenUnshared(provider, credentials, options)
-  );
-  if (!shared || typeof shared !== "object") return shared;
-  return {
-    ...shared,
-    providerSpecificData: shared.providerSpecificData
-      ? { ...shared.providerSpecificData }
-      : shared.providerSpecificData,
-  };
-}
-
-// ─── Internal: the actual refresh (one flight at a time per connection) ─────
-
-async function checkAndRefreshTokenUnshared(provider, credentials, options = {}) {
-  let creds = { ...credentials };
-  if (!creds.connectionId && creds.id) {
-    creds.connectionId = creds.id;
-  }
-
-  // Adopt latest DB tokens: OpenAI rotates the refresh token on every refresh, and
-  // refreshing with a stale snapshot (reuse) revokes the whole session → account logout.
-  if (creds.connectionId) {
-    const latest = await getProviderConnectionById(creds.connectionId).catch(() => null);
-    const latestRefreshMs = Date.parse(latest?.lastRefreshAt || "");
-    const credsRefreshMs = Date.parse(creds.lastRefreshAt || "");
-    const dbIsNewer = Number.isFinite(latestRefreshMs)
-      && (!Number.isFinite(credsRefreshMs) || latestRefreshMs > credsRefreshMs);
-    if (dbIsNewer && latest.refreshToken && latest.refreshToken !== creds.refreshToken) {
-      creds = {
-        ...creds,
-        refreshToken: latest.refreshToken,
-        accessToken: latest.accessToken || creds.accessToken,
-        expiresAt: latest.expiresAt || latest.tokenExpiresAt || creds.expiresAt,
-        lastRefreshAt: latest.lastRefreshAt || creds.lastRefreshAt,
-      };
-    }
-  }
-
   const force = options?.force === true;
-
-  // ── 1. Regular access-token expiry ────────────────────────────────────────
-  if (force || _shouldRefreshCredentials(provider, creds)) {
-    const expiresAt = creds.expiresAt ? new Date(creds.expiresAt).getTime() : null;
-    const remaining = expiresAt ? expiresAt - Date.now() : null;
-    const refreshLead = _getRefreshLeadMs(provider);
-
-    log.info("TOKEN_REFRESH", "Refreshing provider credentials proactively", {
-      provider,
-      expiresIn: remaining === null ? null : Math.round(remaining / 1000),
-      refreshLeadMs: refreshLead,
-      lastRefreshAt: creds.lastRefreshAt || null,
-    });
-
-    const newCreds = await _refreshProviderCredentials(provider, creds, log);
-    if (newCreds?.accessToken || newCreds?.apiKey || newCreds?.copilotToken) {
-      const mergedCreds = {
-        ...newCreds,
-        existingProviderSpecificData: creds.providerSpecificData,
-      };
-
-      // Persist to DB (non-blocking path continues below)
-      await updateProviderCredentials(creds.connectionId, mergedCreds);
-
-      creds = {
-        ...creds,
-        ...newCreds,
-        expiresAt: newCreds.expiresIn
-          ? toExpiresAt(newCreds.expiresIn)
-          : normalizeExpiresAt(newCreds.expiresAt) || newCreds.expiresAt || creds.expiresAt,
-        providerSpecificData: newCreds.providerSpecificData
-          ? { ...creds.providerSpecificData, ...newCreds.providerSpecificData }
-          : creds.providerSpecificData,
-      };
-
-      // Non-blocking: refresh projectId with the new access token
-      _refreshProjectId(provider, creds.connectionId, creds.accessToken);
-    }
+  const out = await refreshConnectionCredentials(provider, credentials, {
+    force,
+    shouldRefresh: (creds) => _shouldRefreshCredentials(provider, creds),
+  });
+  let creds = out.credentials;
+  if (out.refreshed) {
+    _refreshProjectId(provider, creds.connectionId || creds.id, creds.accessToken);
   }
 
-  // ── 2. GitHub Copilot token expiry ────────────────────────────────────────
+  // GitHub Copilot token expiry — juga lewat pintu yang sama (flight
+  // baru setelah flight access-token selesai, persist CAS yang sama).
   if (provider === "github") {
     const copilotToken = creds.providerSpecificData?.copilotToken;
     const copilotExpiresAt = creds.providerSpecificData?.copilotTokenExpiresAt
       ? creds.providerSpecificData.copilotTokenExpiresAt * 1000
       : 0;
-    const now              = Date.now();
-    const remaining        = copilotExpiresAt - now;
-
+    const remaining = copilotExpiresAt - Date.now();
     if (!copilotToken || remaining < TOKEN_EXPIRY_BUFFER_MS) {
-      log.info("TOKEN_REFRESH", "Copilot token expiring soon or missing, refreshing proactively", {
-        provider,
-        expiresIn: copilotToken ? Math.round(remaining / 1000) : "missing",
+      const copilotOut = await refreshConnectionCredentials(provider, creds, {
+        force: true,
+        refreshFn: async (current) => {
+          const result = await refreshCopilotToken(current.accessToken);
+          if (!result) return null;
+          return {
+            copilotToken: result.token,
+            copilotTokenExpiresAt: result.expiresAt,
+            providerSpecificData: {
+              copilotToken: result.token,
+              copilotTokenExpiresAt: result.expiresAt,
+            },
+          };
+        },
       });
-
-      const copilotTokenResult = await refreshCopilotToken(creds.accessToken);
-      if (copilotTokenResult) {
-        const updatedSpecific = {
-          ...creds.providerSpecificData,
-          copilotToken:          copilotTokenResult.token,
-          copilotTokenExpiresAt: copilotTokenResult.expiresAt,
-        };
-
-        await updateProviderCredentials(creds.connectionId, {
-          providerSpecificData: updatedSpecific,
-        });
-
-        creds.providerSpecificData = updatedSpecific;
-        creds.copilotToken = copilotTokenResult.token;
-      }
+      if (copilotOut.refreshed) creds = copilotOut.credentials;
     }
   }
 

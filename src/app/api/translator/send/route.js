@@ -1,36 +1,6 @@
-import { getProviderConnections, updateProviderConnection } from "@/lib/localDb.js";
+import { getProviderConnections } from "@/lib/localDb.js";
 import { getExecutor } from "open-sse/index.js";
-
-async function persistRefreshedCredentials(connection, newCredentials) {
-  const updateData = {};
-
-  if (newCredentials.accessToken) updateData.accessToken = newCredentials.accessToken;
-  if (newCredentials.refreshToken) updateData.refreshToken = newCredentials.refreshToken;
-  if (newCredentials.idToken) updateData.idToken = newCredentials.idToken;
-  if (newCredentials.lastRefreshAt) updateData.lastRefreshAt = newCredentials.lastRefreshAt;
-  if (newCredentials.expiresIn) {
-    updateData.expiresIn = newCredentials.expiresIn;
-    updateData.expiresAt = new Date(Date.now() + newCredentials.expiresIn * 1000).toISOString();
-  } else if (newCredentials.expiresAt) {
-    updateData.expiresAt = newCredentials.expiresAt;
-  }
-
-  const providerSpecificUpdates = {
-    ...(newCredentials.providerSpecificData || {}),
-    ...(newCredentials.copilotToken ? { copilotToken: newCredentials.copilotToken } : {}),
-    ...(newCredentials.copilotTokenExpiresAt ? { copilotTokenExpiresAt: newCredentials.copilotTokenExpiresAt } : {}),
-  };
-  if (Object.keys(providerSpecificUpdates).length > 0) {
-    updateData.providerSpecificData = {
-      ...(connection.providerSpecificData || {}),
-      ...providerSpecificUpdates,
-    };
-  }
-
-  if (Object.keys(updateData).length > 0) {
-    await updateProviderConnection(connection.id, updateData);
-  }
-}
+import { refreshConnectionCredentials } from "@/sse/services/tokenRefresh.js";
 
 export async function POST(request) {
   try {
@@ -64,12 +34,17 @@ export async function POST(request) {
 
     let { response } = await executor.execute({ model, body, stream, credentials });
 
-    // Auto-refresh token on 401/403 and retry (same as chatCore.js)
+    // Auto-refresh token on 401/403 and retry — lewat pintu tunggal
+    // refresh (single-flight + adopsi DB + persist CAS), sama chatCore.
     if (response.status === 401 || response.status === 403) {
-      const newCredentials = await executor.refreshCredentials(credentials, console);
+      const refreshOut = await refreshConnectionCredentials(provider, credentials, {
+        force: true,
+        maxRetries: 3,
+        refreshFn: (creds) => executor.refreshCredentials(creds, console),
+      });
+      const newCredentials = refreshOut?.refreshed ? refreshOut.credentials : null;
       if (newCredentials?.accessToken || newCredentials?.copilotToken) {
         Object.assign(credentials, newCredentials);
-        await persistRefreshedCredentials(connection, newCredentials);
         ({ response } = await executor.execute({ model, body, stream, credentials }));
       }
     }

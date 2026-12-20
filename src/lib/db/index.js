@@ -15,6 +15,7 @@ export {
 export {
   getProviderConnections, getProviderConnectionById,
   createProviderConnection, updateProviderConnection,
+  updateProviderConnectionIfRefreshTokenMatches,
   deleteProviderConnection, deleteProviderConnectionsByProvider,
   reorderProviderConnections, cleanupProviderConnections,
   getConnectionEncryptionStatus, migrateConnectionSecrets,
