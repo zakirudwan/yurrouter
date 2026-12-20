@@ -307,6 +307,53 @@ describe("buildCompressionShadowEvent", () => {
     expect(kosong.notes).toEqual([]);
     expect(kosong.scope).toBe("post_translate_chatcore");
   });
+
+  it("charset model izinkan []: penanda konteks [1m] tidak jadi null", () => {
+    const ev = buildCompressionShadowEvent(exampleInput({
+      model: "gpt-6-sol[1m]",
+    }));
+    expect(ev.model).toBe("gpt-6-sol[1m]");
+    const ev2 = buildCompressionShadowEvent(exampleInput({
+      model: "anthropic/claude-sonnet-4.5[1m]",
+    }));
+    expect(ev2.model).toBe("anthropic/claude-sonnet-4.5[1m]");
+    // [] bukan celah charset bebas: spasi/HTML tetap ditolak.
+    const rusak = buildCompressionShadowEvent(exampleInput({
+      model: "model[1m] <script>",
+    }));
+    expect(rusak.model).toBeNull();
+  });
+
+  it("pxpipe imaged==original tapi imageTokens hilang: summary_invalid delta 0", () => {
+    // Semua char di-image + token gambar tidak diketahui: sisa teks 0
+    // BUKAN berarti tokensAfter 0 (klaim hemat 100% palsu).
+    for (const pxpipeSummary of [
+      { applied: true, reason: "applied", originalChars: 3400, imagedChars: 3400, imageCount: 2 },
+      { applied: true, reason: "applied", originalChars: 3400, imagedChars: 3400, imageCount: 2, imageTokensEst: null },
+    ]) {
+      const ev = buildCompressionShadowEvent(exampleInput({ pxpipeSummary }));
+      expect(ev.stages.pxpipe.deltaTokensEst).toBe(0);
+      expect(ev.stages.pxpipe.netSavedTokensEst).toBe(0);
+      expect(ev.stages.pxpipe.tokensAfterEst).toBe(ev.stages.pxpipe.tokensBeforeEst);
+      expect(ev.stages.pxpipe.reason).toBe("summary_invalid");
+    }
+    // Dengan imageTokensEst ada, imaged==original sah: after = token gambar.
+    const ok = buildCompressionShadowEvent(exampleInput({
+      pxpipeSummary: {
+        applied: true, reason: "applied", originalChars: 3400,
+        imagedChars: 3400, imageCount: 2, imageTokensEst: 476,
+      },
+    }));
+    expect(ok.stages.pxpipe.tokensAfterEst).toBe(476);
+    expect(ok.stages.pxpipe.reason).toBe("applied");
+  });
+
+  it("notes persona pre-dispatch: enum dikenal, bukan teks bebas", () => {
+    const ev = buildCompressionShadowEvent(exampleInput({
+      notes: ["persona_pre_dispatch_not_measured"],
+    }));
+    expect(ev.notes).toEqual(["persona_pre_dispatch_not_measured"]);
+  });
 });
 
 import { computeCompressionShadowGate } from "../../src/lib/yur/compressionShadowGate.js";
@@ -507,6 +554,40 @@ describe("computeCompressionShadowGate", () => {
     expect(gate.netSavedTokensEstJoined).toBe(197 * 100);
   });
 
+  it("net > baseline ditolak invalid, tidak masuk total (hemat >100% mustahil)", () => {
+    const events = [];
+    const usage = [];
+    for (let i = 0; i < 200; i++) { events.push(gateEvent(i)); usage.push(gateUsage(i)); }
+    events[0] = gateEvent(0, { netSavedTokensEst: 1001 }); // baseline 1000
+    events[1] = gateEvent(1, { baselineTokensEst: 0, netSavedTokensEst: 5 });
+    const gate = computeCompressionShadowGate({ events, usageRows: usage });
+    expect(gate.valid).toBe(false);
+    expect(gate.invalidReasons).toContain("net_exceeds_baseline");
+    expect(gate.accounting.netExceedsBaselineEvents).toBe(2);
+    expect(gate.netSavedTokensEstJoined).toBe(198 * 100);
+    expect(gate.baselineTokensEstJoined).toBe(198 * 1000);
+    // net == baseline (hemat 100%) dan net negatif (overhead) sah.
+    const okEvents = [];
+    const okUsage = [];
+    for (let i = 0; i < 200; i++) { okEvents.push(gateEvent(i)); okUsage.push(gateUsage(i)); }
+    okEvents[0] = gateEvent(0, { netSavedTokensEst: 1000 });
+    okEvents[1] = gateEvent(1, { netSavedTokensEst: -50 });
+    const ok = computeCompressionShadowGate({ events: okEvents, usageRows: okUsage });
+    expect(ok.valid).toBe(true);
+    expect(ok.invalidReasons).toEqual([]);
+  });
+
+  it("gate null/rusak aman: tidak melempar, verdict invalid", () => {
+    for (const input of [null, undefined, 42, "teks", [],
+      { events: null, usageRows: null },
+      { events: "bukan-array", usageRows: { a: 1 } }]) {
+      const gate = computeCompressionShadowGate(input, null);
+      expect(gate.valid).toBe(false);
+      expect(gate.eligible).toBe(0);
+      expect(gate.invalidReasons).toContain("eligible_below_min");
+    }
+  });
+
   it("strata memasukkan orphan dari baris usage", () => {
     const events = [];
     const usage = [];
@@ -609,6 +690,33 @@ describe("sink compressionShadowEvents", () => {
     }
   });
 
+  it("sink tolak array/non-objek; reader limit negatif/rusak aman", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "yur-shadow-"));
+    try {
+      appendCompressionShadowEvent({ requestId: "satu", attemptSeq: 1 }, { dir });
+      appendCompressionShadowEvent({ requestId: "dua", attemptSeq: 1 }, { dir });
+      await vi.waitFor(() => {
+        expect(readCompressionShadowEvents({ dir })).toHaveLength(2);
+      });
+      // Array/primitif/null bukan event: tidak ditulis sama sekali.
+      appendCompressionShadowEvent([{ requestId: "array" }], { dir });
+      appendCompressionShadowEvent("teks", { dir });
+      appendCompressionShadowEvent(42, { dir });
+      appendCompressionShadowEvent(null, { dir });
+      await new Promise((r) => setTimeout(r, 50));
+      expect(readCompressionShadowEvents({ dir }).map((e) => e.requestId).sort())
+        .toEqual(["dua", "satu"]);
+      // Limit negatif/NaN/non-angka diabaikan (semua event), bukan
+      // slice(-limit) yang membuang dari depan; limit positif jalan.
+      expect(readCompressionShadowEvents({ dir, limit: -1 })).toHaveLength(2);
+      expect(readCompressionShadowEvents({ dir, limit: NaN })).toHaveLength(2);
+      expect(readCompressionShadowEvents({ dir, limit: "1" })).toHaveLength(2);
+      expect(readCompressionShadowEvents({ dir, limit: 1 })).toHaveLength(1);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("sink tidak pernah melempar (dir mustahil)", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "yur-shadow-"));
     try {
@@ -701,6 +809,7 @@ describe("chatCore integrasi shadow", () => {
     expect(ev.notes).toEqual([
       "rtk_pipeline_pre_dispatch_not_measured",
       "gcf_pre_dispatch_not_measured",
+      "persona_pre_dispatch_not_measured",
     ]);
     expect(JSON.stringify(ev)).not.toContain("hello shadow");
     await result.response.text();

@@ -384,7 +384,9 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
   // Shadow emit: 1x/attempt, sebelum anchor cache (anchor mengubah
   // body lagi dan bukan stage saver). Blind spot dicatat di notes
   // event: RTK pipeline + GCF jalan pre-dispatch di chatPipeline
-  // (baseline sudah sesudah keduanya); RTK cursor pre-translate.
+  // (baseline sudah sesudah keduanya), persona di-resolve
+  // pre-dispatch (porsinya tercampur stage injections); RTK cursor
+  // pre-translate.
   // Pxpipe: chars sesudah diambil dari summary (compressedBodyChars)
   // bila ada / body tidak berubah bila tidak applied — stringify
   // ulang hanya bila pxpipe applied tapi summary chars rusak.
@@ -421,6 +423,7 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
           notes: [
             "rtk_pipeline_pre_dispatch_not_measured",
             "gcf_pre_dispatch_not_measured",
+            "persona_pre_dispatch_not_measured",
             ...(preTranslateRtk ? ["rtk_cursor_pre_translate_not_measured"] : []),
           ],
         }));

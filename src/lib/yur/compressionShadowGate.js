@@ -32,7 +32,8 @@
 // minJoinRate<95%, cap di atas default) hanya berlaku dengan
 // opts.allowTestThresholds=true eksplisit; tanpa itu di-clamp ke
 // ambang produksi. Event joined dengan net/baseline non-finite
-// (Infinity/NaN/negatif) ditolak: invalid + dikeluarkan dari total.
+// (Infinity/NaN/negatif) atau net > baseline (hemat >100%
+// mustahil) ditolak: invalid + dikeluarkan dari total.
 
 export const COMPRESSION_SHADOW_GATE_DEFAULTS = Object.freeze({
   minEligible: 200,
@@ -57,7 +58,12 @@ function finiteOpt(value, fallback) {
   return typeof value === "number" && Number.isFinite(value) ? value : fallback;
 }
 
-export function computeCompressionShadowGate({ events = [], usageRows = [] } = {}, opts = {}) {
+export function computeCompressionShadowGate(input = {}, opts = {}) {
+  // Input null/primitif/array/bukan-array aman: verdict invalid,
+  // bukan throw (gate dipanggil dari jalur statistik).
+  const src = input && typeof input === "object" && !Array.isArray(input) ? input : {};
+  const events = Array.isArray(src.events) ? src.events : [];
+  const usageRows = Array.isArray(src.usageRows) ? src.usageRows : [];
   const o = opts && typeof opts === "object" ? opts : {};
   const test = o.allowTestThresholds === true;
   const d = COMPRESSION_SHADOW_GATE_DEFAULTS;
@@ -88,7 +94,7 @@ export function computeCompressionShadowGate({ events = [], usageRows = [] } = {
   const eventByKey = new Map();
   let duplicateEvents = 0;
   let keylessEvents = 0;
-  for (const ev of events || []) {
+  for (const ev of events) {
     const key = keyOf(ev);
     if (!key) { keylessEvents++; continue; }
     if (eventByKey.has(key)) { duplicateEvents++; continue; }
@@ -99,7 +105,7 @@ export function computeCompressionShadowGate({ events = [], usageRows = [] } = {
   const usageRequestIds = new Set();
   let duplicateUsageRows = 0;
   let legacyUsageRows = 0;
-  for (const row of usageRows || []) {
+  for (const row of usageRows) {
     const key = keyOf(row);
     if (!key) { legacyUsageRows++; continue; }
     usageRequestIds.add(row.requestId);
@@ -111,6 +117,7 @@ export function computeCompressionShadowGate({ events = [], usageRows = [] } = {
   let missing = 0;
   let noUsage = 0;
   let nonFiniteNetEvents = 0;
+  let netExceedsBaselineEvents = 0;
   let netSavedTokensEstJoined = 0;
   let baselineTokensEstJoined = 0;
   const strata = {};
@@ -139,6 +146,13 @@ export function computeCompressionShadowGate({ events = [], usageRows = [] } = {
         // Ditolak dari total: satu Infinity/NaN tidak boleh
         // meracuni (atau menggelembungkan) angka gate.
         nonFiniteNetEvents++;
+        continue;
+      }
+      if (net > baseline) {
+        // Hemat >100% mustahil (final token negatif): event rusak/
+        // gaming, ditolak dari total + invalid. net == baseline dan
+        // net negatif (overhead) tetap sah.
+        netExceedsBaselineEvents++;
         continue;
       }
       netSavedTokensEstJoined += net;
@@ -192,6 +206,7 @@ export function computeCompressionShadowGate({ events = [], usageRows = [] } = {
     invalidReasons.push("legacy_usage_above_1pct");
   }
   if (nonFiniteNetEvents > 0) invalidReasons.push("non_finite_net");
+  if (netExceedsBaselineEvents > 0) invalidReasons.push("net_exceeds_baseline");
 
   return {
     eligible,
@@ -213,6 +228,7 @@ export function computeCompressionShadowGate({ events = [], usageRows = [] } = {
       duplicateUsageRows,
       keylessEvents,
       nonFiniteNetEvents,
+      netExceedsBaselineEvents,
       keylessRatio,
       duplicateEventRatio,
       duplicateUsageRatio,

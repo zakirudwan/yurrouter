@@ -17,8 +17,10 @@
 // Scope pengukuran = post_translate_chatcore saja. Blind spot yang
 // DICATAT di event (notes enum, bukan teks bebas): RTK pipeline +
 // GCF jalan di chatPipeline SEBELUM dispatch (baseline shadow sudah
-// sesudah keduanya), RTK cursor jalan pre-translate. Efek ketiganya
-// TIDAK tertangkap event ini — jangan baca net sebagai total saver.
+// sesudah keduanya), persona di-resolve pre-dispatch di chatPipeline
+// (injeksinya tercampur stage injections, porsi persona sendiri
+// tidak terpisah), RTK cursor jalan pre-translate. Efeknya TIDAK
+// tertangkap event ini — jangan baca net sebagai total saver.
 
 export const COMPRESSION_SHADOW_ESTIMATOR = "chars4-v1";
 
@@ -49,12 +51,13 @@ function cleanReason(value) {
 
 // Identifier strata/join dibatasi panjang+charset: nilai rusak
 // (terlalu panjang, spasi, karakter kontrol/HTML) jadi null, bukan
-// diteruskan ke JSONL/strata. requestId null = keyless di gate.
+// diteruskan ke JSONL/strata. [] diizinkan untuk penanda konteks
+// model sah seperti "gpt-6-sol[1m]". requestId null = keyless.
 const ID_CAPS = { provider: 64, model: 128, format: 32, requestId: 64 };
 function cleanId(value, cap) {
   return typeof value === "string"
     && value.length >= 1 && value.length <= cap
-    && /^[A-Za-z0-9][A-Za-z0-9._\-/:+@]*$/.test(value)
+    && /^[A-Za-z0-9][A-Za-z0-9._\-/:+@\[\]]*$/.test(value)
     ? value
     : null;
 }
@@ -63,6 +66,7 @@ export const COMPRESSION_SHADOW_SCOPE = "post_translate_chatcore";
 export const COMPRESSION_SHADOW_NOTES = Object.freeze([
   "rtk_pipeline_pre_dispatch_not_measured",
   "gcf_pre_dispatch_not_measured",
+  "persona_pre_dispatch_not_measured",
   "rtk_cursor_pre_translate_not_measured",
 ]);
 const NOTE_SET = new Set(COMPRESSION_SHADOW_NOTES);
@@ -114,7 +118,8 @@ function pxpipeStage(charsBefore, charsAfter, summary) {
       && summary.originalChars > 0
       && typeof summary.imagedChars === "number" && Number.isFinite(summary.imagedChars)
       && summary.imagedChars >= 0 && summary.imagedChars <= summary.originalChars
-      && (summary.imageTokensEst === undefined
+      && ((summary.imageTokensEst === undefined
+          && summary.imagedChars < summary.originalChars)
         || (typeof summary.imageTokensEst === "number"
           && Number.isFinite(summary.imageTokensEst) && summary.imageTokensEst >= 0))
     ) {
