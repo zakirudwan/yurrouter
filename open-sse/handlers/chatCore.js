@@ -285,9 +285,13 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
 
   // Kompresi shadow U1 (flag default OFF): snapshot char di batas
   // stage yang sudah ada, emit 1 event/attempt sebelum anchor.
-  // OFF (atau tanpa callback) = nol snapshot/stringify/event,
-  // perilaku identik asal. Stringify gagal = event batal, request
-  // lanjut; callback throw ditelan. Saver asal tidak diubah.
+  // OFF (atau tanpa callback) = nol snapshot/stringify/event.
+  // KOREKSI klaim: OFF BUKAN perilaku identik asal sepenuhnya —
+  // threading requestId+attemptSeq ke usage (sharedCtx di bawah)
+  // SELALU aktif walau flag OFF, disengaja supaya gate join punya
+  // kunci begitu flag dinyalakan. Saver/body request tidak diubah.
+  // Stringify gagal = event batal, request lanjut; callback throw
+  // ditelan.
   const shadowOn = compressionShadowEnabled === true
     && typeof onCompressionShadowEvent === "function";
   let shadowBroken = false;
@@ -378,12 +382,23 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
   if (xf.length && log?.line) log.line(reqTag, "⚙", xf.join(" · "));
 
   // Shadow emit: 1x/attempt, sebelum anchor cache (anchor mengubah
-  // body lagi dan bukan stage saver). Cursor: RTK jalan pre-translate,
-  // jadi stage rtk di sini delta 0 (baseline post-translate) — efek
-  // RTK cursor tidak tertangkap U1, dicatat apa adanya.
+  // body lagi dan bukan stage saver). Blind spot dicatat di notes
+  // event: RTK pipeline + GCF jalan pre-dispatch di chatPipeline
+  // (baseline sudah sesudah keduanya); RTK cursor pre-translate.
+  // Pxpipe: chars sesudah diambil dari summary (compressedBodyChars)
+  // bila ada / body tidak berubah bila tidak applied — stringify
+  // ulang hanya bila pxpipe applied tapi summary chars rusak.
   if (shadowOn && !shadowBroken) {
     try {
-      const shadowAfterPxpipeChars = shadowSnapshot();
+      const pxApplied = pxpipeSummary?.applied === true;
+      const pxSummaryChars = pxApplied
+        && typeof pxpipeSummary.compressedBodyChars === "number"
+        && Number.isFinite(pxpipeSummary.compressedBodyChars)
+        && pxpipeSummary.compressedBodyChars > 0
+        ? Math.floor(pxpipeSummary.compressedBodyChars)
+        : null;
+      const shadowAfterPxpipeChars = pxSummaryChars
+        ?? (pxApplied ? shadowSnapshot() : shadowAfterInjectionsChars);
       if (!shadowBroken) {
         onCompressionShadowEvent(buildCompressionShadowEvent({
           requestId: requestId || null,
@@ -403,6 +418,11 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
             pxpipe: pxpipeSummary?.applied === true,
           },
           pxpipeSummary,
+          notes: [
+            "rtk_pipeline_pre_dispatch_not_measured",
+            "gcf_pre_dispatch_not_measured",
+            ...(preTranslateRtk ? ["rtk_cursor_pre_translate_not_measured"] : []),
+          ],
         }));
       }
     } catch { /* shadow tidak boleh merusak request */ }

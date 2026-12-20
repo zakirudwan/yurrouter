@@ -281,6 +281,8 @@ export async function handleChat(request, clientRawRequest = null, opts = null) 
   // U1 shadow: requestId UUID di-mint SEKALI per request klien;
   // attemptSeq naik tiap dispatch (combo/fallback/rotasi akun).
   // Pasangan ini kunci join event shadow <-> usageHistory.
+  // SELALU aktif walau flag compressionShadow OFF (hanya snapshot/
+  // event yang mati saat OFF) — disengaja untuk gate join.
   const requestCtx = { requestId: randomUUID(), attemptSeq: 0 };
   let body;
   try {
@@ -1130,7 +1132,8 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
     // karena keduanya memanggil handleSingleModelChat. Tanpa
     // pipelineCtx (semua flag OFF) dispatch jalan persis seperti lama.
     const dispatchOnce = async (bodyForTarget, promptInjection = null) => handleChatCore({
-      // U1 shadow: attempt baru tiap dispatch; flag default OFF.
+      // U1 shadow: attempt baru tiap dispatch; flag default OFF
+      // (threading requestId tetap jalan saat OFF, lihat di atas).
       requestId: requestCtx?.requestId || null,
       attemptSeq: requestCtx ? ++requestCtx.attemptSeq : null,
       compressionShadowEnabled: isYurFeatureEnabled("compressionShadow"),

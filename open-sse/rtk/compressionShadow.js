@@ -11,6 +11,14 @@
 // gross/overhead/net SIGNED tanpa clamp: stage yang membengkakkan
 // body (injeksi prompt, pxpipe rugi) tercatat overhead/net negatif,
 // tidak disembunyikan jadi 0 seperti tokensSavedEst saver asal.
+// Stage applied=false delta-nya 0: perubahan snapshot yang bukan
+// ulah stage itu tidak diklaim sebagai hemat/overhead stage.
+//
+// Scope pengukuran = post_translate_chatcore saja. Blind spot yang
+// DICATAT di event (notes enum, bukan teks bebas): RTK pipeline +
+// GCF jalan di chatPipeline SEBELUM dispatch (baseline shadow sudah
+// sesudah keduanya), RTK cursor jalan pre-translate. Efek ketiganya
+// TIDAK tertangkap event ini — jangan baca net sebagai total saver.
 
 export const COMPRESSION_SHADOW_ESTIMATOR = "chars4-v1";
 
@@ -39,12 +47,40 @@ function cleanReason(value) {
     : null;
 }
 
+// Identifier strata/join dibatasi panjang+charset: nilai rusak
+// (terlalu panjang, spasi, karakter kontrol/HTML) jadi null, bukan
+// diteruskan ke JSONL/strata. requestId null = keyless di gate.
+const ID_CAPS = { provider: 64, model: 128, format: 32, requestId: 64 };
+function cleanId(value, cap) {
+  return typeof value === "string"
+    && value.length >= 1 && value.length <= cap
+    && /^[A-Za-z0-9][A-Za-z0-9._\-/:+@]*$/.test(value)
+    ? value
+    : null;
+}
+
+export const COMPRESSION_SHADOW_SCOPE = "post_translate_chatcore";
+export const COMPRESSION_SHADOW_NOTES = Object.freeze([
+  "rtk_pipeline_pre_dispatch_not_measured",
+  "gcf_pre_dispatch_not_measured",
+  "rtk_cursor_pre_translate_not_measured",
+]);
+const NOTE_SET = new Set(COMPRESSION_SHADOW_NOTES);
+function cleanNotes(value) {
+  if (!Array.isArray(value)) return [];
+  return [...new Set(value.filter((n) => NOTE_SET.has(n)))];
+}
+
 function charStage(applied, charsBefore, charsAfter) {
+  const isApplied = applied === true;
+  // Tidak applied = delta 0; snapshot sesudah dinormalisasi ke
+  // sebelum supaya tidak ada klaim dari perubahan pihak lain.
+  if (!isApplied) charsAfter = charsBefore;
   const tokensBeforeEst = estTokensChars4V1(charsBefore);
   const tokensAfterEst = estTokensChars4V1(charsAfter);
   const deltaTokensEst = tokensAfterEst - tokensBeforeEst;
   return {
-    applied: applied === true,
+    applied: isApplied,
     charsBefore,
     charsAfter,
     deltaChars: charsAfter - charsBefore,
@@ -66,16 +102,32 @@ function pxpipeStage(charsBefore, charsAfter, summary) {
   const tokensBeforeEst = estTokensChars4V1(charsBefore);
   const applied = summary?.applied === true;
   let tokensAfterEst = tokensBeforeEst;
+  let summaryInvalid = false;
   if (applied) {
-    if (typeof summary.tokensAfterEst === "number" && Number.isFinite(summary.tokensAfterEst)) {
-      tokensAfterEst = Math.max(0, Math.round(summary.tokensAfterEst));
+    if (typeof summary.tokensAfterEst === "number"
+      && Number.isFinite(summary.tokensAfterEst) && summary.tokensAfterEst >= 0) {
+      tokensAfterEst = Math.round(summary.tokensAfterEst);
+    } else if (summary.tokensAfterEst !== undefined && summary.tokensAfterEst !== null) {
+      summaryInvalid = true; // ada tapi rusak (negatif/NaN/Infinity)
+    } else if (
+      typeof summary.originalChars === "number" && Number.isFinite(summary.originalChars)
+      && summary.originalChars > 0
+      && typeof summary.imagedChars === "number" && Number.isFinite(summary.imagedChars)
+      && summary.imagedChars >= 0 && summary.imagedChars <= summary.originalChars
+      && (summary.imageTokensEst === undefined
+        || (typeof summary.imageTokensEst === "number"
+          && Number.isFinite(summary.imageTokensEst) && summary.imageTokensEst >= 0))
+    ) {
+      const remainingChars = summary.originalChars - summary.imagedChars;
+      tokensAfterEst = estTokensChars4V1(remainingChars)
+        + cleanCount(summary.imageTokensEst);
     } else {
-      const remainingChars = Math.max(
-        0,
-        cleanChars(summary.originalChars) - cleanChars(summary.imagedChars),
-      );
-      tokensAfterEst = estTokensChars4V1(remainingChars) + cleanCount(summary.imageTokensEst);
+      // Summary applied tapi angka tidak bisa dipercaya: delta 0.
+      // Dulu jalur ini jatuh ke tokensAfter 0 = klaim hemat 100%.
+      summaryInvalid = true;
     }
+  } else {
+    charsAfter = charsBefore;
   }
   const deltaTokensEst = tokensAfterEst - tokensBeforeEst;
   return {
@@ -90,8 +142,8 @@ function pxpipeStage(charsBefore, charsAfter, summary) {
     overheadTokensEst: Math.max(0, deltaTokensEst),
     netSavedTokensEst: deltaTokensEst === 0 ? 0 : -deltaTokensEst,
     charAggregate: false,
-    imageCount: applied ? cleanCount(summary.imageCount) : 0,
-    reason: cleanReason(summary?.reason),
+    imageCount: applied && !summaryInvalid ? cleanCount(summary.imageCount) : 0,
+    reason: summaryInvalid ? "summary_invalid" : cleanReason(summary?.reason),
   };
 }
 
@@ -109,11 +161,17 @@ export function buildCompressionShadowEvent(input = {}) {
   const afterInjectionsChars = cleanChars(snapshots.afterInjectionsChars);
   const afterPxpipeChars = cleanChars(snapshots.afterPxpipeChars);
 
+  // Pxpipe: pakai chars dari summary bila ada (originalChars /
+  // compressedBodyChars, ukuran JSON.stringify yang sama) supaya
+  // chatCore tidak perlu stringify ulang body sesudah pxpipe.
+  const pxSummary = input.pxpipeSummary;
+  const pxCharsBefore = cleanChars(pxSummary?.originalChars) || afterInjectionsChars;
+  const pxCharsAfter = cleanChars(pxSummary?.compressedBodyChars) || afterPxpipeChars;
   const stages = {
     rtk: charStage(applied.rtk, baselineChars, afterRtkChars),
     headroom: charStage(applied.headroom, afterRtkChars, afterHeadroomChars),
     injections: charStage(applied.injections, afterHeadroomChars, afterInjectionsChars),
-    pxpipe: pxpipeStage(afterInjectionsChars, afterPxpipeChars, input.pxpipeSummary),
+    pxpipe: pxpipeStage(pxCharsBefore, pxCharsAfter, pxSummary),
   };
 
   const baselineTokensEst = estTokensChars4V1(baselineChars);
@@ -129,18 +187,20 @@ export function buildCompressionShadowEvent(input = {}) {
   return {
     v: 1,
     ts: typeof input.ts === "number" && Number.isFinite(input.ts) ? input.ts : Date.now(),
-    requestId: typeof input.requestId === "string" && input.requestId ? input.requestId : null,
+    requestId: cleanId(input.requestId, ID_CAPS.requestId),
     attemptSeq: Number.isInteger(input.attemptSeq) && input.attemptSeq > 0
       ? input.attemptSeq
       : null,
-    provider: typeof input.provider === "string" ? input.provider : null,
-    model: typeof input.model === "string" ? input.model : null,
-    format: typeof input.format === "string" ? input.format : null,
+    provider: cleanId(input.provider, ID_CAPS.provider),
+    model: cleanId(input.model, ID_CAPS.model),
+    format: cleanId(input.format, ID_CAPS.format),
+    scope: COMPRESSION_SHADOW_SCOPE,
+    notes: cleanNotes(input.notes),
     estimator: COMPRESSION_SHADOW_ESTIMATOR,
     baselineChars,
     baselineTokensEst,
     stages,
-    finalChars: afterPxpipeChars,
+    finalChars: stages.pxpipe.charsAfter,
     finalTokensEst,
     grossSavedTokensEst,
     overheadTokensEst,

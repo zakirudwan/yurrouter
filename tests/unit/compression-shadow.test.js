@@ -1,7 +1,8 @@
 /**
  * U1 kompresi shadow (21 Des 2026): pengukuran bayangan 4 stage saver
  * (rtk/headroom/injections/pxpipe) + gate join ke usage. Flag default
- * OFF; OFF = perilaku identik, nol snapshot/event. Nol klaim hemat:
+ * OFF; OFF = nol snapshot/event, tapi mint/threading requestId+
+ * attemptSeq ke usage SELALU aktif. Nol klaim hemat:
  * event hanya estimasi chars/4, ground truth tetap usage provider.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -187,8 +188,9 @@ describe("buildCompressionShadowEvent", () => {
     expect(Object.keys(ev).sort()).toEqual([
       "attemptSeq", "baselineChars", "baselineTokensEst", "estimator",
       "finalChars", "finalTokensEst", "format", "grossSavedTokensEst",
-      "model", "netSavedPct", "netSavedTokensEst", "overheadTokensEst",
-      "provider", "requestId", "stages", "ts", "v",
+      "model", "netSavedPct", "netSavedTokensEst", "notes",
+      "overheadTokensEst", "provider", "requestId", "scope", "stages",
+      "ts", "v",
     ]);
     expect(Object.keys(ev.stages).sort()).toEqual([
       "headroom", "injections", "pxpipe", "rtk",
@@ -209,6 +211,101 @@ describe("buildCompressionShadowEvent", () => {
     ]);
     // reason bukan kode aman -> null, bukan teks bebas.
     expect(ev.stages.pxpipe.reason).toBeNull();
+  });
+
+  it("applied=false: delta 0 walau snapshot berubah (tidak diklaim)", () => {
+    const ev = buildCompressionShadowEvent(exampleInput({
+      applied: { rtk: false, headroom: false, injections: false, pxpipe: false },
+      pxpipeSummary: { applied: false, reason: "disabled" },
+    }));
+    for (const stage of Object.values(ev.stages)) {
+      expect(stage.applied).toBe(false);
+      expect(stage.deltaChars).toBe(0);
+      expect(stage.deltaTokensEst).toBe(0);
+      expect(stage.grossSavedTokensEst).toBe(0);
+      expect(stage.overheadTokensEst).toBe(0);
+      expect(stage.netSavedTokensEst).toBe(0);
+      expect(stage.tokensAfterEst).toBe(stage.tokensBeforeEst);
+      expect(stage.charsAfter).toBe(stage.charsBefore);
+    }
+    expect(ev.netSavedTokensEst).toBe(0);
+    // final = token di batas pxpipe (3400ch=850): perubahan snapshot
+    // antar-stage yang tidak teratribusi tidak diklaim, jadi
+    // baseline-final != net pada kasus ini (disengaja).
+    expect(ev.finalTokensEst).toBe(850);
+  });
+
+  it("cap provider/model/format/requestId: panjang+charset, rusak -> null", () => {
+    const ev = buildCompressionShadowEvent(exampleInput({
+      provider: "openai" + "x".repeat(200),
+      model: "model dengan spasi & <script>",
+      format: "claude\nINJECT",
+      requestId: "req id with spaces " + "y".repeat(100),
+    }));
+    expect(ev.provider).toBeNull();
+    expect(ev.model).toBeNull();
+    expect(ev.format).toBeNull();
+    expect(ev.requestId).toBeNull();
+    const ok = buildCompressionShadowEvent(exampleInput({
+      provider: "openai-codex", model: "anthropic/claude-sonnet-4.5:beta",
+      format: "claude", requestId: "550e8400-e29b-41d4-a716-446655440000",
+    }));
+    expect(ok.provider).toBe("openai-codex");
+    expect(ok.model).toBe("anthropic/claude-sonnet-4.5:beta");
+    expect(ok.requestId).toBe("550e8400-e29b-41d4-a716-446655440000");
+  });
+
+  it("pxpipe summary rusak: delta 0, bukan hemat 100%", () => {
+    const rusak = [
+      { applied: true, reason: "applied" },
+      { applied: true, reason: "applied", tokensAfterEst: -50 },
+      { applied: true, reason: "applied", tokensAfterEst: NaN },
+      { applied: true, reason: "applied", tokensAfterEst: Infinity },
+      { applied: true, reason: "applied", originalChars: 100, imagedChars: 99999, imageCount: 1 },
+      { applied: true, reason: "applied", originalChars: 3400, imagedChars: 2400, imageTokensEst: -10 },
+    ];
+    for (const pxpipeSummary of rusak) {
+      const ev = buildCompressionShadowEvent(exampleInput({ pxpipeSummary }));
+      expect(ev.stages.pxpipe.deltaTokensEst).toBe(0);
+      expect(ev.stages.pxpipe.netSavedTokensEst).toBe(0);
+      expect(ev.stages.pxpipe.tokensAfterEst).toBe(ev.stages.pxpipe.tokensBeforeEst);
+      expect(ev.stages.pxpipe.reason).toBe("summary_invalid");
+    }
+    // Fallback sah tanpa tokensAfterEst tetap dihitung dari chars.
+    const ok = buildCompressionShadowEvent(exampleInput({
+      pxpipeSummary: {
+        applied: true, reason: "applied", originalChars: 3400,
+        imagedChars: 2400, imageCount: 2, imageTokensEst: 476,
+      },
+    }));
+    // sisa 1000ch=250tok + 476 = 726, sama contoh utama.
+    expect(ok.stages.pxpipe.tokensAfterEst).toBe(726);
+  });
+
+  it("pxpipe chars dari summary bila ada (snapshot 0 = tidak di-stringify)", () => {
+    const ev = buildCompressionShadowEvent(exampleInput({
+      snapshots: {
+        baselineChars: 4000, afterRtkChars: 3200, afterHeadroomChars: 3000,
+        afterInjectionsChars: 3400, afterPxpipeChars: 0,
+      },
+    }));
+    expect(ev.stages.pxpipe.charsBefore).toBe(3400);
+    expect(ev.stages.pxpipe.charsAfter).toBe(9000);
+    expect(ev.finalChars).toBe(9000);
+  });
+
+  it("scope+notes enum: blind spot pipeline RTK/GCF tercatat, teks bebas dibuang", () => {
+    const ev = buildCompressionShadowEvent(exampleInput({
+      notes: ["rtk_pipeline_pre_dispatch_not_measured", "gcf_pre_dispatch_not_measured", "bebas <script>"],
+    }));
+    expect(ev.scope).toBe("post_translate_chatcore");
+    expect(ev.notes).toEqual([
+      "rtk_pipeline_pre_dispatch_not_measured",
+      "gcf_pre_dispatch_not_measured",
+    ]);
+    const kosong = buildCompressionShadowEvent(exampleInput());
+    expect(kosong.notes).toEqual([]);
+    expect(kosong.scope).toBe("post_translate_chatcore");
   });
 });
 
@@ -324,13 +421,107 @@ describe("computeCompressionShadowGate", () => {
     ];
     const gate = computeCompressionShadowGate(
       { events, usageRows: usage },
-      { minEligible: 1 },
+      { minEligible: 1, allowTestThresholds: true, legacyWindowExplicit: true },
     );
     expect(gate.joined).toBe(1);
     expect(gate.accounting.legacyUsageRows).toBe(1);
     expect(gate.accounting.duplicateEvents).toBe(1);
     expect(gate.accounting.duplicateUsageRows).toBe(1);
+    // Duplikat 50% jauh di atas ambang anti-gaming 1%: invalid.
+    expect(gate.valid).toBe(false);
+    expect(gate.invalidReasons).toContain("duplicate_events_above_1pct");
+    expect(gate.invalidReasons).toContain("duplicate_usage_above_1pct");
+  });
+
+  it("anti-gaming: keyless/duplikat/legacy >1% invalid walau join bersih", () => {
+    const events = [];
+    const usage = [];
+    for (let i = 0; i < 200; i++) { events.push(gateEvent(i)); usage.push(gateUsage(i)); }
+    // 3 keyless dari 203 event = 1.48% > 1%.
+    events.push({ attemptSeq: 1 }, { requestId: null, attemptSeq: 1 }, null);
+    let gate = computeCompressionShadowGate({ events, usageRows: usage });
+    expect(gate.joinRate).toBe(1);
+    expect(gate.valid).toBe(false);
+    expect(gate.invalidReasons).toContain("keyless_events_above_1pct");
+    expect(gate.accounting.keylessEvents).toBe(3);
+
+    // 3 legacy dari 203 usage tanpa jendela eksplisit = invalid;
+    // dengan legacyWindowExplicit (caller menyatakan jendela ts) lolos.
+    const usageLegacy = [...usage,
+      { requestId: null, attemptSeq: null },
+      { requestId: null, attemptSeq: null },
+      { requestId: null, attemptSeq: null }];
+    const cleanEvents = events.slice(0, 200);
+    gate = computeCompressionShadowGate({ events: cleanEvents, usageRows: usageLegacy });
+    expect(gate.valid).toBe(false);
+    expect(gate.invalidReasons).toContain("legacy_usage_above_1pct");
+    gate = computeCompressionShadowGate(
+      { events: cleanEvents, usageRows: usageLegacy },
+      { legacyWindowExplicit: true },
+    );
     expect(gate.valid).toBe(true);
+    // Legacy kecil <=1% tanpa flag tetap lolos (2/202=0.99%).
+    gate = computeCompressionShadowGate({
+      events: cleanEvents,
+      usageRows: [...usage, { requestId: null, attemptSeq: null }, { requestId: null, attemptSeq: null }],
+    });
+    expect(gate.valid).toBe(true);
+  });
+
+  it("opts produksi guard: minEligible <200 tanpa flag test eksplisit ditolak", () => {
+    const events = [gateEvent(1), gateEvent(2)];
+    const usage = [gateUsage(1), gateUsage(2)];
+    // Tanpa allowTestThresholds, minEligible 1 di-clamp ke 200.
+    let gate = computeCompressionShadowGate({ events, usageRows: usage }, { minEligible: 1 });
+    expect(gate.valid).toBe(false);
+    expect(gate.invalidReasons).toContain("eligible_below_min");
+    expect(gate.thresholds.minEligible).toBe(200);
+    // Longgarkan joinRate/noUsage juga tidak bisa tanpa flag test.
+    gate = computeCompressionShadowGate(
+      { events, usageRows: usage },
+      { minEligible: 1, minJoinRate: 0, maxNoUsageRatio: 1 },
+    );
+    expect(gate.thresholds.minJoinRate).toBe(0.95);
+    expect(gate.thresholds.maxNoUsageRatio).toBe(0.40);
+    // Dengan flag test eksplisit ambang kecil berlaku.
+    gate = computeCompressionShadowGate(
+      { events, usageRows: usage },
+      { minEligible: 1, allowTestThresholds: true },
+    );
+    expect(gate.valid).toBe(true);
+    expect(gate.thresholds.minEligible).toBe(1);
+  });
+
+  it("net/baseline Infinity/NaN ditolak, tidak meracuni total", () => {
+    const events = [];
+    const usage = [];
+    for (let i = 0; i < 200; i++) { events.push(gateEvent(i)); usage.push(gateUsage(i)); }
+    events[0] = gateEvent(0, { netSavedTokensEst: Infinity });
+    events[1] = gateEvent(1, { netSavedTokensEst: NaN });
+    events[2] = gateEvent(2, { baselineTokensEst: -5 });
+    const gate = computeCompressionShadowGate({ events, usageRows: usage });
+    expect(gate.valid).toBe(false);
+    expect(gate.invalidReasons).toContain("non_finite_net");
+    expect(gate.accounting.nonFiniteNetEvents).toBe(3);
+    expect(Number.isFinite(gate.netSavedTokensEstJoined)).toBe(true);
+    expect(gate.netSavedTokensEstJoined).toBe(197 * 100);
+  });
+
+  it("strata memasukkan orphan dari baris usage", () => {
+    const events = [];
+    const usage = [];
+    for (let i = 0; i < 190; i++) { events.push(gateEvent(i)); usage.push(gateUsage(i)); }
+    for (let i = 190; i < 200; i++) {
+      usage.push(gateUsage(i, { provider: "anthropic", model: "claude", format: "claude" }));
+    }
+    const gate = computeCompressionShadowGate({ events, usageRows: usage });
+    expect(gate.orphan).toBe(10);
+    expect(gate.strata["anthropic|claude|claude"]).toMatchObject({
+      eligible: 10, joined: 0, orphan: 10, joinRate: 0,
+    });
+    expect(gate.strata["openai|gpt-4o|openai"]).toMatchObject({
+      eligible: 190, joined: 190, orphan: 0,
+    });
   });
 });
 
@@ -396,6 +587,28 @@ describe("sink compressionShadowEvents", () => {
     }
   });
 
+  it("sink ts tidak ditimpa event; reader aman dari baris null/rusak", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "yur-shadow-"));
+    try {
+      const before = Date.now();
+      appendCompressionShadowEvent({ requestId: "ts-test", attemptSeq: 1, ts: 1 }, { dir });
+      await vi.waitFor(() => {
+        expect(readCompressionShadowEvents({ dir })).toHaveLength(1);
+      });
+      const [ev] = readCompressionShadowEvents({ dir });
+      expect(ev.ts).toBeGreaterThanOrEqual(before);
+      // Baris rusak/null/primitif/array dilewati, tidak melempar.
+      fs.appendFileSync(path.join(dir, "events.jsonl"),
+        "null\n123\n\"teks\"\n[1,2]\n{bukan json\n{\"requestId\":\"ok2\",\"ts\":\"bukan-angka\"}\n");
+      const events = readCompressionShadowEvents({ dir, sinceMs: 0 });
+      expect(events.map((e) => e.requestId).sort()).toEqual(["ok2", "ts-test"]);
+      expect(readCompressionShadowEvents(null)).toBeInstanceOf(Array);
+      expect(() => appendCompressionShadowEvent(null, { dir })).not.toThrow();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("sink tidak pernah melempar (dir mustahil)", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "yur-shadow-"));
     try {
@@ -447,7 +660,7 @@ describe("chatCore integrasi shadow", () => {
     };
   }
 
-  it("OFF: nol event, request sukses seperti asal", async () => {
+  it("OFF: nol snapshot/event, TAPI threading requestId ke usage tetap aktif", async () => {
     const onCompressionShadowEvent = vi.fn();
     const result = await handleChatCore(coreOpts({
       compressionShadowEnabled: false, onCompressionShadowEvent,
@@ -455,6 +668,15 @@ describe("chatCore integrasi shadow", () => {
     }));
     expect(result.success).toBe(true);
     expect(onCompressionShadowEvent).not.toHaveBeenCalled();
+    // Klaim jujur: OFF bukan "perilaku identik asal" — mint/threading
+    // requestId+attemptSeq ke usage selalu aktif (disengaja, supaya
+    // gate bisa join begitu flag dinyalakan); saver/request sama.
+    await result.response.text();
+    await vi.waitFor(() => {
+      expect(saveRequestUsageMock).toHaveBeenCalledWith(expect.objectContaining({
+        requestId: "req-off", attemptSeq: 1,
+      }));
+    });
   });
 
   it("ON: emit 1x/attempt, injeksi overhead, requestId threading ke usage", async () => {
@@ -475,6 +697,11 @@ describe("chatCore integrasi shadow", () => {
     expect(ev.stages.injections.applied).toBe(true);
     expect(ev.stages.injections.overheadTokensEst).toBeGreaterThan(0);
     expect(ev.stages.pxpipe.charAggregate).toBe(false);
+    expect(ev.scope).toBe("post_translate_chatcore");
+    expect(ev.notes).toEqual([
+      "rtk_pipeline_pre_dispatch_not_measured",
+      "gcf_pre_dispatch_not_measured",
+    ]);
     expect(JSON.stringify(ev)).not.toContain("hello shadow");
     await result.response.text();
     await vi.waitFor(() => {
@@ -514,13 +741,16 @@ describe("chatCore integrasi shadow", () => {
   });
 });
 
-import { TABLES } from "../../src/lib/db/schema.js";
+import { TABLES, SCHEMA_VERSION } from "../../src/lib/db/schema.js";
 
 describe("migrasi aditif usageHistory + dedup requestId", () => {
   it("schema: kolom requestId+attemptSeq nullable + index", () => {
     expect(TABLES.usageHistory.columns.requestId).toBe("TEXT");
     expect(TABLES.usageHistory.columns.attemptSeq).toBe("INTEGER");
     expect(TABLES.usageHistory.indexes.join(" ")).toContain("idx_uh_request");
+    // Pola repo (schema.js): tiap ubah TABLES wajib bump +1.
+    // U1 menambah kolom+index tanpa bump; REVISE menaikkan 9 -> 10.
+    expect(SCHEMA_VERSION).toBe(10);
   });
 
   it("dedup: attempt sama digabung, attempt beda tidak, legacy persis asal", async () => {

@@ -19,21 +19,26 @@ function filesFor(dir) {
 
 export function appendCompressionShadowEvent(event, opts = {}) {
   try {
-    const dir = opts.dir || COMPRESSION_SHADOW_DIR;
-    const maxBytes = opts.maxBytes || MAX_FILE_BYTES;
+    const o = opts && typeof opts === "object" ? opts : {};
+    const dir = o.dir || COMPRESSION_SHADOW_DIR;
+    const maxBytes = o.maxBytes || MAX_FILE_BYTES;
     const { file, rotated } = filesFor(dir);
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
     try {
       const stat = fs.statSync(file);
       if (stat.size > maxBytes) fs.renameSync(file, rotated);
     } catch { /* belum ada file */ }
-    const line = JSON.stringify({ ts: Date.now(), ...event }) + "\n";
+    // ts sink = waktu append, tidak boleh ditimpa ts dari event
+    // (reader sinceMs mengandalkan ts ini).
+    const safeEvent = event && typeof event === "object" ? event : {};
+    const line = JSON.stringify({ ...safeEvent, ts: Date.now() }) + "\n";
     fs.appendFile(file, line, () => {});
   } catch { /* abaikan: shadow tidak boleh merusak request */ }
 }
 
 export function readCompressionShadowEvents(opts = {}) {
-  const dir = opts.dir || COMPRESSION_SHADOW_DIR;
+  const o = opts && typeof opts === "object" ? opts : {};
+  const dir = o.dir || COMPRESSION_SHADOW_DIR;
   const { file, rotated } = filesFor(dir);
   const events = [];
   for (const f of [rotated, file]) {
@@ -43,12 +48,16 @@ export function readCompressionShadowEvents(opts = {}) {
         if (!line) continue;
         try {
           const ev = JSON.parse(line);
-          if (opts.sinceMs && ev.ts < opts.sinceMs) continue;
+          // Baris null/primitif/array bukan event: lewati, jangan
+          // sampai sort/sinceMs melempar.
+          if (!ev || typeof ev !== "object" || Array.isArray(ev)) continue;
+          if (typeof ev.ts !== "number" || !Number.isFinite(ev.ts)) ev.ts = 0;
+          if (o.sinceMs && ev.ts < o.sinceMs) continue;
           events.push(ev);
         } catch { /* lewati baris rusak */ }
       }
     } catch { /* abaikan */ }
   }
   events.sort((a, b) => a.ts - b.ts);
-  return opts.limit ? events.slice(-opts.limit) : events;
+  return o.limit ? events.slice(-o.limit) : events;
 }

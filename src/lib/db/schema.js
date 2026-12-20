@@ -3,7 +3,9 @@
 // pre-change safety backup in migrate.js: when the stored version is lower,
 // one lightweight DB backup is taken before applying schema changes. Forgetting
 // to bump only skips that backup — it does NOT break the additive auto-sync.
-export const SCHEMA_VERSION = 9;
+// 10: usageHistory.requestId+attemptSeq+idx_uh_request (kompresi
+// shadow U1; bump tertunda dari batch U1, dilunasi REVISE).
+export const SCHEMA_VERSION = 10;
 
 export const PRAGMA_SQL = `
 PRAGMA journal_mode = WAL;
