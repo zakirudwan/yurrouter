@@ -1,11 +1,19 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+// Boundary: upstream lewat fetchConfiguredGuarded/fetchPublic
+// (SSRF guard), bukan fetch global.
+const fetchGuarded = vi.hoisted(() => vi.fn());
+vi.mock("../../src/shared/utils/ssrfGuard.js", async (importOriginal) => ({
+  ...(await importOriginal()),
+  fetchConfiguredGuarded: fetchGuarded,
+  fetchPublic: fetchGuarded,
+  fetchOAuth: fetchGuarded,
+}));
 import { handleTtsCore } from "../../open-sse/handlers/ttsCore.js";
 import { buildTtsProviderModels } from "../../open-sse/config/ttsModels.js";
 
-const originalFetch = global.fetch;
 
 function mockGeminiAudioResponse() {
-  global.fetch.mockResolvedValueOnce(
+  fetchGuarded.mockResolvedValueOnce(
     new Response(
       JSON.stringify({
         candidates: [
@@ -30,11 +38,11 @@ function mockGeminiAudioResponse() {
 
 describe("Gemini TTS", () => {
   beforeEach(() => {
-    global.fetch = vi.fn();
+    fetchGuarded.mockReset();
   });
 
   afterEach(() => {
-    global.fetch = originalFetch;
+    
   });
 
   it("uses the default Gemini TTS model when only a voice is provided", async () => {
@@ -49,11 +57,12 @@ describe("Gemini TTS", () => {
     });
 
     expect(result.success).toBe(true);
-    expect(global.fetch.mock.calls[0][0]).toBe(
-      "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-tts-preview:generateContent?key=test-key"
+    expect(fetchGuarded.mock.calls[0][0]).toBe(
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-tts-preview:generateContent"
     );
 
-    const sent = JSON.parse(global.fetch.mock.calls[0][1].body);
+    expect(fetchGuarded.mock.calls[0][1].headers["x-goog-api-key"]).toBe("test-key");
+    const sent = JSON.parse(fetchGuarded.mock.calls[0][1].body);
     expect(sent.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName).toBe("Zephyr");
     const body = await result.response.json();
     expect(body.format).toBe("wav");
@@ -72,11 +81,12 @@ describe("Gemini TTS", () => {
     });
 
     expect(result.success).toBe(true);
-    expect(global.fetch.mock.calls[0][0]).toBe(
-      "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=test-key"
+    expect(fetchGuarded.mock.calls[0][0]).toBe(
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent"
     );
 
-    const sent = JSON.parse(global.fetch.mock.calls[0][1].body);
+    expect(fetchGuarded.mock.calls[0][1].headers["x-goog-api-key"]).toBe("test-key");
+    const sent = JSON.parse(fetchGuarded.mock.calls[0][1].body);
     expect(sent.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName).toBe("Puck");
   });
 

@@ -13,15 +13,21 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
-vi.mock("open-sse/services/tokenRefresh.js", () => ({
+vi.mock("open-sse/services/tokenRefresh.js", async (importOriginal) => ({
+  ...(await importOriginal()),
   refreshTokenByProvider: vi.fn(),
 }));
 
+// Boundary: upstream video lewat fetchConfiguredGuarded (SSRF guard).
+const fetchGuarded = vi.hoisted(() => vi.fn());
+vi.mock("../../src/shared/utils/ssrfGuard.js", async (importOriginal) => ({
+  ...(await importOriginal()),
+  fetchConfiguredGuarded: fetchGuarded,
+}));
 import { handleVideoProxyCore, getVideoConfig, sanitizeSecrets, VIDEO_ACTIONS } from "open-sse/handlers/videoCore.js";
 import { refreshTokenByProvider } from "open-sse/services/tokenRefresh.js";
 import { PROVIDER_MEDIA, PROVIDER_MODELS } from "open-sse/providers/index.js";
 
-const originalFetch = global.fetch;
 
 const jsonResponse = (body, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -45,13 +51,11 @@ describe("registry wiring", () => {
 
 describe("handleVideoProxyCore", () => {
   beforeEach(() => {
-    global.fetch = vi.fn();
+    fetchGuarded.mockReset();
     refreshTokenByProvider.mockReset();
   });
 
-  afterEach(() => {
-    global.fetch = originalFetch;
-  });
+
 
   it("rejects providers without videoConfig", async () => {
     const result = await handleVideoProxyCore({
@@ -66,7 +70,7 @@ describe("handleVideoProxyCore", () => {
   });
 
   it("forwards a creation POST byte-for-byte and passes request_id through", async () => {
-    global.fetch.mockResolvedValueOnce(jsonResponse({ request_id: "req-123" }));
+    fetchGuarded.mockResolvedValueOnce(jsonResponse({ request_id: "req-123" }));
 
     const raw = '{"model":"grok-imagine-video","prompt":"neon city","duration":8}';
     const result = await handleVideoProxyCore({
@@ -79,7 +83,7 @@ describe("handleVideoProxyCore", () => {
     });
 
     expect(result.success).toBe(true);
-    const [url, init] = global.fetch.mock.calls[0];
+    const [url, init] = fetchGuarded.mock.calls[0];
     expect(url).toBe("https://api.x.ai/v1/videos/generations");
     expect(init.method).toBe("POST");
     expect(init.body).toBe(raw); // byte-exact, no reshaping
@@ -91,7 +95,7 @@ describe("handleVideoProxyCore", () => {
   });
 
   it("forwards multipart bodies untouched with the original boundary header", async () => {
-    global.fetch.mockResolvedValueOnce(jsonResponse({ request_id: "req-mp" }));
+    fetchGuarded.mockResolvedValueOnce(jsonResponse({ request_id: "req-mp" }));
 
     const boundary = "----vitestBoundary42";
     const multipartBody = Buffer.from(
@@ -106,7 +110,7 @@ describe("handleVideoProxyCore", () => {
     });
 
     expect(result.success).toBe(true);
-    const [url, init] = global.fetch.mock.calls[0];
+    const [url, init] = fetchGuarded.mock.calls[0];
     expect(url).toBe("https://api.x.ai/v1/videos/extensions");
     expect(init.body).toBe(multipartBody); // same Buffer, no re-encode
     expect(init.headers["Content-Type"]).toBe(`multipart/form-data; boundary=${boundary}`);
@@ -117,7 +121,7 @@ describe("handleVideoProxyCore", () => {
     ["processing", { status: "processing", progress: 55 }],
     ["done", { status: "done", video: { url: "https://cdn.x.ai/v.mp4", duration: 8 } }],
   ])("passes %s polling payload through verbatim", async (_label, payload) => {
-    global.fetch.mockResolvedValueOnce(jsonResponse(payload));
+    fetchGuarded.mockResolvedValueOnce(jsonResponse(payload));
 
     const result = await handleVideoProxyCore({
       provider: "xai",
@@ -126,7 +130,7 @@ describe("handleVideoProxyCore", () => {
     });
 
     expect(result.success).toBe(true);
-    const [url, init] = global.fetch.mock.calls[0];
+    const [url, init] = fetchGuarded.mock.calls[0];
     expect(url).toBe("https://api.x.ai/v1/videos/req-123");
     expect(init.method).toBe("GET");
     expect(await result.response.json()).toEqual(payload);
@@ -134,7 +138,7 @@ describe("handleVideoProxyCore", () => {
 
   it("passes a failed job (HTTP 200, status failed) through without translating", async () => {
     const payload = { status: "failed", error: { code: "internal_error", message: "render crashed" } };
-    global.fetch.mockResolvedValueOnce(jsonResponse(payload));
+    fetchGuarded.mockResolvedValueOnce(jsonResponse(payload));
 
     const result = await handleVideoProxyCore({
       provider: "xai",
@@ -147,17 +151,17 @@ describe("handleVideoProxyCore", () => {
   });
 
   it("url-encodes the request id when polling", async () => {
-    global.fetch.mockResolvedValueOnce(jsonResponse({ status: "pending" }));
+    fetchGuarded.mockResolvedValueOnce(jsonResponse({ status: "pending" }));
     await handleVideoProxyCore({
       provider: "xai",
       requestId: "id with/slash",
       credentials: { accessToken: "tok" },
     });
-    expect(global.fetch.mock.calls[0][0]).toBe("https://api.x.ai/v1/videos/id%20with%2Fslash");
+    expect(fetchGuarded.mock.calls[0][0]).toBe("https://api.x.ai/v1/videos/id%20with%2Fslash");
   });
 
   it("401 → refreshes once and retries once with the new token", async () => {
-    global.fetch
+    fetchGuarded
       .mockResolvedValueOnce(jsonResponse({ error: "expired" }, 401))
       .mockResolvedValueOnce(jsonResponse({ request_id: "req-after-refresh" }));
     refreshTokenByProvider.mockResolvedValueOnce({ accessToken: "tok-NEW", refreshToken: "ref-NEW" });
@@ -176,14 +180,14 @@ describe("handleVideoProxyCore", () => {
 
     expect(result.success).toBe(true);
     expect(refreshTokenByProvider).toHaveBeenCalledTimes(1);
-    expect(global.fetch).toHaveBeenCalledTimes(2);
-    expect(global.fetch.mock.calls[1][1].headers.Authorization).toBe("Bearer tok-NEW");
+    expect(fetchGuarded).toHaveBeenCalledTimes(2);
+    expect(fetchGuarded.mock.calls[1][1].headers.Authorization).toBe("Bearer tok-NEW");
     expect(onCredentialsRefreshed).toHaveBeenCalledWith(expect.objectContaining({ accessToken: "tok-NEW" }));
     expect(await result.response.json()).toEqual({ request_id: "req-after-refresh" });
   });
 
   it("401 twice → still only one refresh and one retry (no loop)", async () => {
-    global.fetch
+    fetchGuarded
       .mockResolvedValueOnce(jsonResponse({ error: "expired" }, 401))
       .mockResolvedValueOnce(jsonResponse({ error: "still expired" }, 401));
     refreshTokenByProvider.mockResolvedValueOnce({ accessToken: "tok-NEW" });
@@ -198,11 +202,11 @@ describe("handleVideoProxyCore", () => {
     expect(result.success).toBe(false);
     expect(result.status).toBe(401);
     expect(refreshTokenByProvider).toHaveBeenCalledTimes(1);
-    expect(global.fetch).toHaveBeenCalledTimes(2);
+    expect(fetchGuarded).toHaveBeenCalledTimes(2);
   });
 
   it("failed refresh → 401 propagates with a single upstream call (account flagged for re-auth upstream)", async () => {
-    global.fetch.mockResolvedValueOnce(jsonResponse({ error: "expired" }, 401));
+    fetchGuarded.mockResolvedValueOnce(jsonResponse({ error: "expired" }, 401));
     refreshTokenByProvider.mockResolvedValueOnce(null);
 
     const result = await handleVideoProxyCore({
@@ -214,11 +218,11 @@ describe("handleVideoProxyCore", () => {
 
     expect(result.success).toBe(false);
     expect(result.status).toBe(401);
-    expect(global.fetch).toHaveBeenCalledTimes(1);
+    expect(fetchGuarded).toHaveBeenCalledTimes(1);
   });
 
   it("API-key accounts (no refreshToken) never attempt refresh on 401", async () => {
-    global.fetch.mockResolvedValueOnce(jsonResponse({ error: "bad key" }, 401));
+    fetchGuarded.mockResolvedValueOnce(jsonResponse({ error: "bad key" }, 401));
 
     const result = await handleVideoProxyCore({
       provider: "xai",
@@ -229,11 +233,11 @@ describe("handleVideoProxyCore", () => {
 
     expect(result.success).toBe(false);
     expect(refreshTokenByProvider).not.toHaveBeenCalled();
-    expect(global.fetch).toHaveBeenCalledTimes(1);
+    expect(fetchGuarded).toHaveBeenCalledTimes(1);
   });
 
   it("never re-sends a creation POST after a network error", async () => {
-    global.fetch.mockRejectedValueOnce(new Error("socket hang up"));
+    fetchGuarded.mockRejectedValueOnce(new Error("socket hang up"));
 
     const result = await handleVideoProxyCore({
       provider: "xai",
@@ -244,11 +248,11 @@ describe("handleVideoProxyCore", () => {
 
     expect(result.success).toBe(false);
     expect(result.status).toBe(502);
-    expect(global.fetch).toHaveBeenCalledTimes(1);
+    expect(fetchGuarded).toHaveBeenCalledTimes(1);
   });
 
   it("sanitizes bearer tokens and credential values out of upstream errors", async () => {
-    global.fetch.mockResolvedValueOnce(
+    fetchGuarded.mockResolvedValueOnce(
       jsonResponse({ error: "denied for Bearer sk-secret-token-value-123456 (token tok-SECRETSECRET)" }, 403)
     );
 
@@ -268,7 +272,7 @@ describe("handleVideoProxyCore", () => {
   it("maps client aborts to 408 without retrying", async () => {
     const abortError = new Error("This operation was aborted");
     abortError.name = "AbortError";
-    global.fetch.mockRejectedValueOnce(abortError);
+    fetchGuarded.mockRejectedValueOnce(abortError);
 
     const result = await handleVideoProxyCore({
       provider: "xai",
@@ -280,7 +284,7 @@ describe("handleVideoProxyCore", () => {
 
     expect(result.success).toBe(false);
     expect(result.status).toBe(408);
-    expect(global.fetch).toHaveBeenCalledTimes(1);
+    expect(fetchGuarded).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -21,13 +21,22 @@ vi.mock("../../open-sse/executors/index.js", () => ({
 }));
 
 // Also mock tokenRefresh to avoid side effects
-vi.mock("../../open-sse/services/tokenRefresh.js", () => ({
+vi.mock("../../open-sse/services/tokenRefresh.js", async (importOriginal) => ({
+  ...(await importOriginal()),
   refreshWithRetry: vi.fn().mockResolvedValue(null),
 }));
 
 // Mock proxyFetch to avoid proxy-agent imports in test env
 vi.mock("../../open-sse/utils/proxyFetch.js", () => ({
   default: vi.fn(),
+}));
+
+// Boundary: upstream embeddings lewat fetchConfiguredGuarded
+// (SSRF guard), bukan fetch global.
+const fetchGuarded = vi.hoisted(() => vi.fn());
+vi.mock("../../src/shared/utils/ssrfGuard.js", async (importOriginal) => ({
+  ...(await importOriginal()),
+  fetchConfiguredGuarded: fetchGuarded,
 }));
 
 import { handleEmbeddingsCore } from "../../open-sse/handlers/embeddingsCore.js";
@@ -73,6 +82,10 @@ function makeOptions(overrides = {}) {
     log: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
     onCredentialsRefreshed: vi.fn(),
     onRequestSuccess: vi.fn(),
+    // Bound gate suntikan: refresh gagal bersih tanpa retry-delay core.
+    refreshConnectionCredentials: async (_provider, credentials) => ({
+      credentials, refreshed: false, casApplied: null,
+    }),
     ...overrides,
   };
 }
@@ -82,20 +95,20 @@ function makeOptions(overrides = {}) {
 
 describe("buildEmbeddingsBody", () => {
   beforeEach(() => {
-    vi.stubGlobal("fetch", vi.fn());
+    fetchGuarded.mockReset();
   });
   afterEach(() => {
     vi.unstubAllGlobals();
   });
 
   it("single string input — includes model and input, default encoding_format=float", async () => {
-    vi.mocked(fetch).mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
+    fetchGuarded.mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
 
     await handleEmbeddingsCore(makeOptions({
       body: { model: "text-embedding-ada-002", input: "Hello world" },
     }));
 
-    const [, init] = vi.mocked(fetch).mock.calls[0];
+    const [, init] = fetchGuarded.mock.calls[0];
     const sent = JSON.parse(init.body);
     expect(sent.model).toBe("text-embedding-ada-002");
     expect(sent.input).toBe("Hello world");
@@ -103,19 +116,19 @@ describe("buildEmbeddingsBody", () => {
   });
 
   it("array input — passes array as-is", async () => {
-    vi.mocked(fetch).mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
+    fetchGuarded.mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
 
     await handleEmbeddingsCore(makeOptions({
       body: { model: "text-embedding-ada-002", input: ["Hello", "World"] },
     }));
 
-    const [, init] = vi.mocked(fetch).mock.calls[0];
+    const [, init] = fetchGuarded.mock.calls[0];
     const sent = JSON.parse(init.body);
     expect(sent.input).toEqual(["Hello", "World"]);
   });
 
   it("custom encoding_format is forwarded", async () => {
-    vi.mocked(fetch).mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
+    fetchGuarded.mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
 
     await handleEmbeddingsCore(makeOptions({
       body: {
@@ -125,25 +138,25 @@ describe("buildEmbeddingsBody", () => {
       },
     }));
 
-    const [, init] = vi.mocked(fetch).mock.calls[0];
+    const [, init] = fetchGuarded.mock.calls[0];
     const sent = JSON.parse(init.body);
     expect(sent.encoding_format).toBe("base64");
   });
 
   it("no encoding_format in body → defaults to float", async () => {
-    vi.mocked(fetch).mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
+    fetchGuarded.mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
 
     await handleEmbeddingsCore(makeOptions({
       body: { model: "text-embedding-ada-002", input: "test" },
     }));
 
-    const [, init] = vi.mocked(fetch).mock.calls[0];
+    const [, init] = fetchGuarded.mock.calls[0];
     const sent = JSON.parse(init.body);
     expect(sent.encoding_format).toBe("float");
   });
 
   it("gemini single input forwards dimensions as outputDimensionality", async () => {
-    vi.mocked(fetch).mockResolvedValueOnce(makeProviderResponse({
+    fetchGuarded.mockResolvedValueOnce(makeProviderResponse({
       embedding: { values: [0.1, 0.2, 0.3] },
     }));
 
@@ -157,13 +170,13 @@ describe("buildEmbeddingsBody", () => {
       credentials: { apiKey: "gemini-key" },
     }));
 
-    const [, init] = vi.mocked(fetch).mock.calls[0];
+    const [, init] = fetchGuarded.mock.calls[0];
     const sent = JSON.parse(init.body);
     expect(sent.outputDimensionality).toBe(1536);
   });
 
   it("gemini batch input forwards dimensions on each request", async () => {
-    vi.mocked(fetch).mockResolvedValueOnce(makeProviderResponse({
+    fetchGuarded.mockResolvedValueOnce(makeProviderResponse({
       embeddings: [
         { values: [0.1, 0.2, 0.3] },
         { values: [0.4, 0.5, 0.6] },
@@ -180,7 +193,7 @@ describe("buildEmbeddingsBody", () => {
       credentials: { apiKey: "gemini-key" },
     }));
 
-    const [, init] = vi.mocked(fetch).mock.calls[0];
+    const [, init] = fetchGuarded.mock.calls[0];
     const sent = JSON.parse(init.body);
     expect(sent.requests).toHaveLength(2);
     expect(sent.requests[0].outputDimensionality).toBe(1536);
@@ -192,45 +205,45 @@ describe("buildEmbeddingsBody", () => {
 
 describe("buildEmbeddingsUrl", () => {
   beforeEach(() => {
-    vi.stubGlobal("fetch", vi.fn());
+    fetchGuarded.mockReset();
   });
   afterEach(() => {
     vi.unstubAllGlobals();
   });
 
   it("openai → https://api.openai.com/v1/embeddings", async () => {
-    vi.mocked(fetch).mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
+    fetchGuarded.mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
 
     await handleEmbeddingsCore(makeOptions({
       modelInfo: { provider: "openai", model: "text-embedding-ada-002" },
       credentials: { apiKey: "sk-test" },
     }));
 
-    const [url] = vi.mocked(fetch).mock.calls[0];
+    const [url] = fetchGuarded.mock.calls[0];
     expect(url).toBe("https://api.openai.com/v1/embeddings");
   });
 
   it("openrouter → https://openrouter.ai/api/v1/embeddings", async () => {
-    vi.mocked(fetch).mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
+    fetchGuarded.mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
 
     await handleEmbeddingsCore(makeOptions({
       modelInfo: { provider: "openrouter", model: "openai/text-embedding-ada-002" },
       credentials: { apiKey: "sk-or-test" },
     }));
 
-    const [url] = vi.mocked(fetch).mock.calls[0];
+    const [url] = fetchGuarded.mock.calls[0];
     expect(url).toBe("https://openrouter.ai/api/v1/embeddings");
   });
 
   it("vercel-ai-gateway → https://ai-gateway.vercel.sh/v1/embeddings", async () => {
-    vi.mocked(fetch).mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
+    fetchGuarded.mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
 
     await handleEmbeddingsCore(makeOptions({
       modelInfo: { provider: "vercel-ai-gateway", model: "openai/text-embedding-3-small" },
       credentials: { apiKey: "vag-test-key" },
     }));
 
-    const [url, init] = vi.mocked(fetch).mock.calls[0];
+    const [url, init] = fetchGuarded.mock.calls[0];
     const sent = JSON.parse(init.body);
     expect(url).toBe("https://ai-gateway.vercel.sh/v1/embeddings");
     expect(init.headers.Authorization).toBe("Bearer vag-test-key");
@@ -238,7 +251,7 @@ describe("buildEmbeddingsUrl", () => {
   });
 
   it("openai-compatible-* → uses baseUrl from providerSpecificData", async () => {
-    vi.mocked(fetch).mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
+    fetchGuarded.mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
 
     await handleEmbeddingsCore(makeOptions({
       modelInfo: { provider: "openai-compatible-custom", model: "embed-v1" },
@@ -248,12 +261,12 @@ describe("buildEmbeddingsUrl", () => {
       },
     }));
 
-    const [url] = vi.mocked(fetch).mock.calls[0];
+    const [url] = fetchGuarded.mock.calls[0];
     expect(url).toBe("https://custom.ai/v1/embeddings");
   });
 
   it("openai-compatible-* strips trailing slash from baseUrl", async () => {
-    vi.mocked(fetch).mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
+    fetchGuarded.mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
 
     await handleEmbeddingsCore(makeOptions({
       modelInfo: { provider: "openai-compatible-myhost", model: "embed-v1" },
@@ -263,90 +276,95 @@ describe("buildEmbeddingsUrl", () => {
       },
     }));
 
-    const [url] = vi.mocked(fetch).mock.calls[0];
+    const [url] = fetchGuarded.mock.calls[0];
     expect(url).toBe("https://myhost.ai/v1/embeddings");
   });
 
   it("ollama-local default host → http://localhost:11434/v1/embeddings", async () => {
-    vi.mocked(fetch).mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
+    fetchGuarded.mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
 
     await handleEmbeddingsCore(makeOptions({
       modelInfo: { provider: "ollama-local", model: "nomic-embed-text" },
       credentials: {},
     }));
 
-    expect(fetch).toHaveBeenCalledWith(
+    expect(fetchGuarded).toHaveBeenCalledWith(
       "http://localhost:11434/v1/embeddings",
       expect.objectContaining({
         method: "POST",
         body: JSON.stringify({ model: "nomic-embed-text", input: "Hello world", encoding_format: "float" }),
-      })
+      }),
+      expect.objectContaining({ maxBytes: expect.any(Number), timeoutMs: 60000 })
     );
   });
 
   it("ollama-local custom host → respects baseUrl from providerSpecificData", async () => {
-    vi.mocked(fetch).mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
+    fetchGuarded.mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
 
     await handleEmbeddingsCore(makeOptions({
       modelInfo: { provider: "ollama-local", model: "bge-m3" },
       credentials: { providerSpecificData: { baseUrl: "http://192.168.1.100:11434" } },
     }));
 
-    expect(fetch).toHaveBeenCalledWith(
+    expect(fetchGuarded).toHaveBeenCalledWith(
       "http://192.168.1.100:11434/v1/embeddings",
-      expect.anything()
+      expect.anything(),
+      expect.objectContaining({ maxBytes: expect.any(Number) })
     );
   });
 
   it("ollama-local custom host with trailing slashes → strips trailing slashes cleanly", async () => {
-    vi.mocked(fetch).mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
+    fetchGuarded.mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
 
     await handleEmbeddingsCore(makeOptions({
       modelInfo: { provider: "ollama-local", model: "bge-m3" },
       credentials: { providerSpecificData: { baseUrl: "http://192.168.1.100:11434///" } },
     }));
 
-    expect(fetch).toHaveBeenCalledWith(
+    expect(fetchGuarded).toHaveBeenCalledWith(
       "http://192.168.1.100:11434/v1/embeddings",
-      expect.anything()
+      expect.anything(),
+      expect.objectContaining({ maxBytes: expect.any(Number) })
     );
   });
 
   it("ollama-local custom host with /v1 or /v1/embeddings suffix → normalizes without duplication", async () => {
-    vi.mocked(fetch).mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
+    fetchGuarded.mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
 
     await handleEmbeddingsCore(makeOptions({
       modelInfo: { provider: "ollama-local", model: "qwen3-embedding" },
       credentials: { providerSpecificData: { baseUrl: "http://192.168.1.100:11434/v1" } },
     }));
 
-    expect(fetch).toHaveBeenCalledWith(
+    expect(fetchGuarded).toHaveBeenCalledWith(
       "http://192.168.1.100:11434/v1/embeddings",
-      expect.anything()
+      expect.anything(),
+      expect.objectContaining({ maxBytes: expect.any(Number) })
     );
 
-    vi.mocked(fetch).mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
+    fetchGuarded.mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
 
     await handleEmbeddingsCore(makeOptions({
       modelInfo: { provider: "ollama-local", model: "qwen3-embedding" },
       credentials: { providerSpecificData: { baseUrl: "http://192.168.1.100:11434/v1/embeddings" } },
     }));
 
-    expect(fetch).toHaveBeenCalledWith(
+    expect(fetchGuarded).toHaveBeenCalledWith(
       "http://192.168.1.100:11434/v1/embeddings",
-      expect.anything()
+      expect.anything(),
+      expect.objectContaining({ maxBytes: expect.any(Number) })
     );
   });
 
   it("openai-compatible-* without baseUrl → falls back to api.openai.com", async () => {
-    vi.mocked(fetch).mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
+    fetchGuarded.mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
 
     await handleEmbeddingsCore(makeOptions({
       modelInfo: { provider: "openai-compatible-fallback", model: "embed" },
       credentials: { apiKey: "sk-x", providerSpecificData: {} },
     }));
 
-    const [url] = vi.mocked(fetch).mock.calls[0];
+    const [url] = fetchGuarded.mock.calls[0];
     expect(url).toBe("https://api.openai.com/v1/embeddings");
   });
 
@@ -356,7 +374,7 @@ describe("buildEmbeddingsUrl", () => {
       credentials: { apiKey: "token" },
     }));
 
-    expect(vi.mocked(fetch)).not.toHaveBeenCalled();
+    expect(fetchGuarded).not.toHaveBeenCalled();
     expect(result.success).toBe(false);
     expect(result.status).toBe(400);
     expect(result.error).toMatch(/does not support embeddings/i);
@@ -368,7 +386,7 @@ describe("buildEmbeddingsUrl", () => {
       credentials: { apiKey: "ag-token" },
     }));
 
-    expect(vi.mocked(fetch)).not.toHaveBeenCalled();
+    expect(fetchGuarded).not.toHaveBeenCalled();
     expect(result.success).toBe(false);
     expect(result.status).toBe(400);
   });
@@ -378,60 +396,60 @@ describe("buildEmbeddingsUrl", () => {
 
 describe("buildEmbeddingsHeaders", () => {
   beforeEach(() => {
-    vi.stubGlobal("fetch", vi.fn());
+    fetchGuarded.mockReset();
   });
   afterEach(() => {
     vi.unstubAllGlobals();
   });
 
   it("openai → Authorization: Bearer, Content-Type: application/json", async () => {
-    vi.mocked(fetch).mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
+    fetchGuarded.mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
 
     await handleEmbeddingsCore(makeOptions({
       modelInfo: { provider: "openai", model: "text-embedding-ada-002" },
       credentials: { apiKey: "sk-mykey" },
     }));
 
-    const [, init] = vi.mocked(fetch).mock.calls[0];
+    const [, init] = fetchGuarded.mock.calls[0];
     expect(init.headers["Authorization"]).toBe("Bearer sk-mykey");
     expect(init.headers["Content-Type"]).toBe("application/json");
   });
 
   it("openai — uses accessToken when apiKey is absent", async () => {
-    vi.mocked(fetch).mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
+    fetchGuarded.mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
 
     await handleEmbeddingsCore(makeOptions({
       modelInfo: { provider: "openai", model: "text-embedding-ada-002" },
       credentials: { accessToken: "at-mytoken" },
     }));
 
-    const [, init] = vi.mocked(fetch).mock.calls[0];
+    const [, init] = fetchGuarded.mock.calls[0];
     expect(init.headers["Authorization"]).toBe("Bearer at-mytoken");
   });
 
   it("openrouter → adds HTTP-Referer and X-Title headers", async () => {
-    vi.mocked(fetch).mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
+    fetchGuarded.mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
 
     await handleEmbeddingsCore(makeOptions({
       modelInfo: { provider: "openrouter", model: "openai/text-embedding-ada-002" },
       credentials: { apiKey: "sk-or-key" },
     }));
 
-    const [, init] = vi.mocked(fetch).mock.calls[0];
+    const [, init] = fetchGuarded.mock.calls[0];
     expect(init.headers["HTTP-Referer"]).toBeDefined();
     expect(init.headers["X-Title"]).toBeDefined();
     expect(init.headers["Authorization"]).toBe("Bearer sk-or-key");
   });
 
   it("github → Copilot embeddings endpoint with Copilot token and IDE headers", async () => {
-    vi.mocked(fetch).mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
+    fetchGuarded.mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
 
     await handleEmbeddingsCore(makeOptions({
       modelInfo: { provider: "github", model: "text-embedding-3-small" },
       credentials: { accessToken: "gho-oauth", copilotToken: "tid=copilot" },
     }));
 
-    const [url, init] = vi.mocked(fetch).mock.calls[0];
+    const [url, init] = fetchGuarded.mock.calls[0];
     expect(url).toBe("https://api.githubcopilot.com/embeddings");
     expect(init.headers["Authorization"]).toBe("Bearer tid=copilot");
     expect(init.headers["copilot-integration-id"]).toBe("vscode-chat");
@@ -439,7 +457,7 @@ describe("buildEmbeddingsHeaders", () => {
   });
 
   it("openai-compatible-* → Authorization: Bearer only (no extra headers)", async () => {
-    vi.mocked(fetch).mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
+    fetchGuarded.mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
 
     await handleEmbeddingsCore(makeOptions({
       modelInfo: { provider: "openai-compatible-local", model: "nomic-embed" },
@@ -449,32 +467,32 @@ describe("buildEmbeddingsHeaders", () => {
       },
     }));
 
-    const [, init] = vi.mocked(fetch).mock.calls[0];
+    const [, init] = fetchGuarded.mock.calls[0];
     expect(init.headers["Authorization"]).toBe("Bearer local-key");
     expect(init.headers["HTTP-Referer"]).toBeUndefined();
     expect(init.headers["X-Title"]).toBeUndefined();
   });
 
   it("ollama-local → Content-Type only by default, Authorization when apiKey is present", async () => {
-    vi.mocked(fetch).mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
+    fetchGuarded.mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
 
     await handleEmbeddingsCore(makeOptions({
       modelInfo: { provider: "ollama-local", model: "nomic-embed-text" },
       credentials: {},
     }));
 
-    const [, initDefault] = vi.mocked(fetch).mock.calls[0];
+    const [, initDefault] = fetchGuarded.mock.calls[0];
     expect(initDefault.headers["Content-Type"]).toBe("application/json");
     expect(initDefault.headers["Authorization"]).toBeUndefined();
 
-    vi.mocked(fetch).mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
+    fetchGuarded.mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
 
     await handleEmbeddingsCore(makeOptions({
       modelInfo: { provider: "ollama-local", model: "nomic-embed-text" },
       credentials: { apiKey: "ollama-proxy-secret" },
     }));
 
-    const [, initAuth] = vi.mocked(fetch).mock.calls[1];
+    const [, initAuth] = fetchGuarded.mock.calls[1];
     expect(initAuth.headers["Content-Type"]).toBe("application/json");
     expect(initAuth.headers["Authorization"]).toBe("Bearer ollama-proxy-secret");
   });
@@ -523,9 +541,9 @@ describe("handleEmbeddingsCore — input validation", () => {
   });
 
   it("empty string input passes validation", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(
+    fetchGuarded.mockReset(); fetchGuarded.mockResolvedValueOnce(
       makeProviderResponse(VALID_EMBEDDING_RESPONSE)
-    ));
+    );
     const result = await handleEmbeddingsCore(makeOptions({
       body: { model: "text-embedding-ada-002", input: "" },
     }));
@@ -535,14 +553,14 @@ describe("handleEmbeddingsCore — input validation", () => {
   });
 
   it("empty array input passes validation and reaches provider", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(
+    fetchGuarded.mockReset(); fetchGuarded.mockResolvedValueOnce(
       makeProviderResponse(VALID_EMBEDDING_RESPONSE)
-    ));
+    );
     const result = await handleEmbeddingsCore(makeOptions({
       body: { model: "text-embedding-ada-002", input: [] },
     }));
     // Empty array is truthy → passes, fetch is called
-    expect(fetch).toHaveBeenCalledOnce();
+    expect(fetchGuarded).toHaveBeenCalledOnce();
     expect(result.success).toBe(true);
   });
 });
@@ -551,14 +569,14 @@ describe("handleEmbeddingsCore — input validation", () => {
 
 describe("handleEmbeddingsCore — success path", () => {
   beforeEach(() => {
-    vi.stubGlobal("fetch", vi.fn());
+    fetchGuarded.mockReset();
   });
   afterEach(() => {
     vi.unstubAllGlobals();
   });
 
   it("returns success=true with Response on 200", async () => {
-    vi.mocked(fetch).mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
+    fetchGuarded.mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
 
     const result = await handleEmbeddingsCore(makeOptions());
 
@@ -568,7 +586,7 @@ describe("handleEmbeddingsCore — success path", () => {
   });
 
   it("response body is valid OpenAI-format JSON", async () => {
-    vi.mocked(fetch).mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
+    fetchGuarded.mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
 
     const result = await handleEmbeddingsCore(makeOptions());
     const body = await result.response.json();
@@ -580,7 +598,7 @@ describe("handleEmbeddingsCore — success path", () => {
   });
 
   it("response includes CORS header Access-Control-Allow-Origin: *", async () => {
-    vi.mocked(fetch).mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
+    fetchGuarded.mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
 
     const result = await handleEmbeddingsCore(makeOptions());
 
@@ -588,7 +606,7 @@ describe("handleEmbeddingsCore — success path", () => {
   });
 
   it("response Content-Type is application/json", async () => {
-    vi.mocked(fetch).mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
+    fetchGuarded.mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
 
     const result = await handleEmbeddingsCore(makeOptions());
 
@@ -596,7 +614,7 @@ describe("handleEmbeddingsCore — success path", () => {
   });
 
   it("calls onRequestSuccess callback on success", async () => {
-    vi.mocked(fetch).mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
+    fetchGuarded.mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
     const onRequestSuccess = vi.fn();
 
     await handleEmbeddingsCore(makeOptions({ onRequestSuccess }));
@@ -605,7 +623,7 @@ describe("handleEmbeddingsCore — success path", () => {
   });
 
   it("does not call onRequestSuccess on provider error", async () => {
-    vi.mocked(fetch).mockResolvedValueOnce(makeProviderErrorResponse(500, "Server exploded"));
+    fetchGuarded.mockResolvedValueOnce(makeProviderErrorResponse(500, "Server exploded"));
     const onRequestSuccess = vi.fn();
 
     await handleEmbeddingsCore(makeOptions({ onRequestSuccess }));
@@ -615,7 +633,7 @@ describe("handleEmbeddingsCore — success path", () => {
 
   it("provider response with non-standard format is passed through as-is", async () => {
     const nonStandardBody = { embeddings: [[0.1, 0.2]], model: "custom" };
-    vi.mocked(fetch).mockResolvedValueOnce(makeProviderResponse(nonStandardBody));
+    fetchGuarded.mockResolvedValueOnce(makeProviderResponse(nonStandardBody));
 
     const result = await handleEmbeddingsCore(makeOptions());
     const body = await result.response.json();
@@ -628,14 +646,14 @@ describe("handleEmbeddingsCore — success path", () => {
 
 describe("handleEmbeddingsCore — provider error handling", () => {
   beforeEach(() => {
-    vi.stubGlobal("fetch", vi.fn());
+    fetchGuarded.mockReset();
   });
   afterEach(() => {
     vi.unstubAllGlobals();
   });
 
   it("provider 400 → returns success=false with status 400", async () => {
-    vi.mocked(fetch).mockResolvedValueOnce(makeProviderErrorResponse(400, "Bad model"));
+    fetchGuarded.mockResolvedValueOnce(makeProviderErrorResponse(400, "Bad model"));
 
     const result = await handleEmbeddingsCore(makeOptions());
 
@@ -644,7 +662,7 @@ describe("handleEmbeddingsCore — provider error handling", () => {
   });
 
   it("provider 429 → returns success=false with status 429", async () => {
-    vi.mocked(fetch).mockResolvedValueOnce(makeProviderErrorResponse(429, "Rate limit exceeded"));
+    fetchGuarded.mockResolvedValueOnce(makeProviderErrorResponse(429, "Rate limit exceeded"));
 
     const result = await handleEmbeddingsCore(makeOptions());
 
@@ -653,7 +671,7 @@ describe("handleEmbeddingsCore — provider error handling", () => {
   });
 
   it("provider 500 → returns success=false with status 500", async () => {
-    vi.mocked(fetch).mockResolvedValueOnce(makeProviderErrorResponse(500, "Internal error"));
+    fetchGuarded.mockResolvedValueOnce(makeProviderErrorResponse(500, "Internal error"));
 
     const result = await handleEmbeddingsCore(makeOptions());
 
@@ -662,7 +680,7 @@ describe("handleEmbeddingsCore — provider error handling", () => {
   });
 
   it("network error (fetch throws) → returns 502 Bad Gateway", async () => {
-    vi.mocked(fetch).mockRejectedValueOnce(new Error("ECONNREFUSED"));
+    fetchGuarded.mockRejectedValueOnce(new Error("ECONNREFUSED"));
 
     const result = await handleEmbeddingsCore(makeOptions());
 
@@ -672,7 +690,7 @@ describe("handleEmbeddingsCore — provider error handling", () => {
   });
 
   it("invalid JSON from provider → returns 502", async () => {
-    vi.mocked(fetch).mockResolvedValueOnce(
+    fetchGuarded.mockResolvedValueOnce(
       new Response("not json }{", {
         status: 200,
         headers: { "Content-Type": "text/plain" },
@@ -686,7 +704,7 @@ describe("handleEmbeddingsCore — provider error handling", () => {
   });
 
   it("error result response has OpenAI-format error body", async () => {
-    vi.mocked(fetch).mockResolvedValueOnce(makeProviderErrorResponse(400, "Bad model"));
+    fetchGuarded.mockResolvedValueOnce(makeProviderErrorResponse(400, "Bad model"));
 
     const result = await handleEmbeddingsCore(makeOptions());
     const body = await result.response.json();
@@ -700,7 +718,7 @@ describe("handleEmbeddingsCore — provider error handling", () => {
 
 describe("handleEmbeddingsCore — token refresh on 401/403", () => {
   beforeEach(() => {
-    vi.stubGlobal("fetch", vi.fn());
+    fetchGuarded.mockReset();
   });
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -708,14 +726,14 @@ describe("handleEmbeddingsCore — token refresh on 401/403", () => {
 
   it("on 401, attempts retry after refresh; succeeds if refresh gives new token", async () => {
     // First call → 401 from provider
-    vi.mocked(fetch).mockResolvedValueOnce(
+    fetchGuarded.mockResolvedValueOnce(
       new Response(JSON.stringify({ error: "unauthorized" }), {
         status: 401,
         headers: { "Content-Type": "application/json" },
       })
     );
     // Second call (retry) → success
-    vi.mocked(fetch).mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
+    fetchGuarded.mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
 
     // Credentials with a refreshToken so the executor can try to refresh
     const credentials = {
@@ -734,11 +752,11 @@ describe("handleEmbeddingsCore — token refresh on 401/403", () => {
     // The handler may or may not succeed depending on whether the executor
     // can refresh (openai executor likely can't). What we verify is that
     // fetch was called at least once (the initial request).
-    expect(vi.mocked(fetch).mock.calls.length).toBeGreaterThanOrEqual(1);
+    expect(fetchGuarded.mock.calls.length).toBeGreaterThanOrEqual(1);
   });
 
   it("on 401 with no refresh token, falls back gracefully (no crash)", async () => {
-    vi.mocked(fetch).mockResolvedValueOnce(
+    fetchGuarded.mockResolvedValueOnce(
       new Response(JSON.stringify({ error: "unauthorized" }), {
         status: 401,
         headers: { "Content-Type": "application/json" },
@@ -762,7 +780,7 @@ describe("handleEmbeddingsCore — token refresh on 401/403", () => {
 
 describe("handleEmbeddingsCore — input_type", () => {
   beforeEach(() => {
-    vi.stubGlobal("fetch", vi.fn());
+    fetchGuarded.mockReset();
   });
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -775,10 +793,10 @@ describe("handleEmbeddingsCore — input_type", () => {
     ...overrides,
   });
 
-  const sentBody = () => JSON.parse(vi.mocked(fetch).mock.calls[0][1].body);
+  const sentBody = () => JSON.parse(fetchGuarded.mock.calls[0][1].body);
 
   it("injects the default input_type when the client omits it", async () => {
-    vi.mocked(fetch).mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
+    fetchGuarded.mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
 
     await handleEmbeddingsCore(nvidiaOptions());
 
@@ -786,7 +804,7 @@ describe("handleEmbeddingsCore — input_type", () => {
   });
 
   it("keeps a client-supplied input_type", async () => {
-    vi.mocked(fetch).mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
+    fetchGuarded.mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
 
     await handleEmbeddingsCore(nvidiaOptions({
       body: { model: "nvidia/nvidia/nemotron-3.5-embed-8b", input: "Hello world", input_type: "passage" },
@@ -796,7 +814,7 @@ describe("handleEmbeddingsCore — input_type", () => {
   });
 
   it("replaces an invalid input_type with the default", async () => {
-    vi.mocked(fetch).mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
+    fetchGuarded.mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
 
     await handleEmbeddingsCore(nvidiaOptions({
       body: { model: "nvidia/nvidia/nemotron-3.5-embed-8b", input: "Hello world", input_type: "bogus" },
@@ -806,7 +824,7 @@ describe("handleEmbeddingsCore — input_type", () => {
   });
 
   it("replaces an empty input_type with the default", async () => {
-    vi.mocked(fetch).mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
+    fetchGuarded.mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
 
     await handleEmbeddingsCore(nvidiaOptions({
       body: { model: "nvidia/nvidia/nemotron-3.5-embed-8b", input: "Hello world", input_type: "" },
@@ -816,7 +834,7 @@ describe("handleEmbeddingsCore — input_type", () => {
   });
 
   it("omits input_type for models that do not declare it (nvclip)", async () => {
-    vi.mocked(fetch).mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
+    fetchGuarded.mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
 
     await handleEmbeddingsCore(nvidiaOptions({
       body: { model: "nvidia/nvidia/nvclip", input: "Hello world" },
@@ -827,7 +845,7 @@ describe("handleEmbeddingsCore — input_type", () => {
   });
 
   it("omits input_type for providers whose models declare no params", async () => {
-    vi.mocked(fetch).mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
+    fetchGuarded.mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
 
     await handleEmbeddingsCore(makeOptions({
       body: { model: "text-embedding-ada-002", input: "Hello world", input_type: "passage" },

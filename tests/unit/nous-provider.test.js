@@ -1,5 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+// Boundary: OAuth Nous (device-code, postExchange, refresh) lewat
+// fetchOAuth (SSRF guard), bukan fetch global.
+const mocks = vi.hoisted(() => ({ fetchOAuth: vi.fn() }));
+vi.mock("../../src/shared/utils/ssrfGuard.js", async (importOriginal) => ({
+  ...(await importOriginal()),
+  fetchOAuth: mocks.fetchOAuth,
+}));
+
 import REGISTRY from "../../open-sse/providers/registry/index.js";
 import {
   PROVIDERS,
@@ -28,14 +36,13 @@ import {
   normalizeNousModels,
 } from "../../open-sse/services/nous.js";
 
-const originalFetch = global.fetch;
 
 describe("Nous Research provider", () => {
   const entry = REGISTRY.find((candidate) => candidate.id === "nous");
   const sampleFreeModel = "poolside/laguna-s-2.1:free";
 
   afterEach(() => {
-    global.fetch = originalFetch;
+    mocks.fetchOAuth.mockReset();
     vi.restoreAllMocks();
   });
 
@@ -246,7 +253,7 @@ describe("Nous Research provider", () => {
   });
 
   it("supports OAuth Device Code exchange and agent-key minting with fallback", async () => {
-    global.fetch = vi.fn()
+    mocks.fetchOAuth
       .mockResolvedValueOnce(new Response(JSON.stringify({
         device_code: "dev_123",
         user_code: "NOUS-1234",
@@ -288,7 +295,7 @@ describe("Nous Research provider", () => {
   });
 
   it("refreshes Nous OAuth token and mints a fresh agent key", async () => {
-    global.fetch = vi.fn()
+    mocks.fetchOAuth
       .mockResolvedValueOnce(new Response(JSON.stringify({
         access_token: "at_refreshed",
         refresh_token: "rt_refreshed",

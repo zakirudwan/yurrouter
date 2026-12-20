@@ -1,4 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+// Boundary: upstream lewat fetchConfiguredGuarded/fetchPublic
+// (SSRF guard), bukan fetch global.
+const fetchGuarded = vi.hoisted(() => vi.fn());
+vi.mock("../../src/shared/utils/ssrfGuard.js", async (importOriginal) => ({
+  ...(await importOriginal()),
+  fetchConfiguredGuarded: fetchGuarded,
+  fetchPublic: fetchGuarded,
+  fetchOAuth: fetchGuarded,
+}));
 import { getModelsByProviderId, getModelType, isValidModel } from "../../open-sse/config/providerModels.js";
 import { getModelInfoCore } from "../../open-sse/services/model.js";
 import { handleImageGenerationCore } from "../../open-sse/handlers/imageGenerationCore.js";
@@ -38,11 +47,11 @@ describe("Codex GPT-6 image models", () => {
         },
       }],
     ];
-    const fetchMock = vi.fn().mockResolvedValue(new Response(
+    fetchGuarded.mockReset();
+    const fetchMock = fetchGuarded.mockResolvedValue(new Response(
       events.map(([event, data]) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`).join(""),
       { headers: { "Content-Type": "text/event-stream" } },
     ));
-    vi.stubGlobal("fetch", fetchMock);
     const onRequestSuccess = vi.fn();
     const onUsage = vi.fn();
     const modelInfo = await getModelInfoCore(`cx/${model}-image`);

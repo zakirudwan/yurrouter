@@ -24,6 +24,15 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+// Boundary: REST fallback lewat fetchConfiguredGuarded dan cek DNS
+// publik assertPublicUrlResolved (SSRF guard) — keduanya distub di
+// boundary; WebSocket tetap FakeWS. Guard sendiri dites file guard.
+const fetchGuarded = vi.hoisted(() => vi.fn());
+vi.mock("../../src/shared/utils/ssrfGuard.js", async (importOriginal) => ({
+  ...(await importOriginal()),
+  fetchConfiguredGuarded: fetchGuarded,
+  assertPublicUrlResolved: async () => {},
+}));
 import { handleSttCore } from "open-sse/handlers/sttCore.js";
 import { PROVIDER_MODELS } from "open-sse/config/providerModels.js";
 
@@ -114,7 +123,8 @@ function stubWs() {
 // Fetch spy that records calls; handler defaults to "REST must not happen".
 function stubFetch(handler = () => { throw new Error("REST must not be used for live transport"); }) {
   const calls = [];
-  vi.stubGlobal("fetch", async (url, opts) => {
+  fetchGuarded.mockReset();
+  fetchGuarded.mockImplementation(async (url, opts) => {
     calls.push(String(url && url.url ? url.url : url));
     return handler(url, opts);
   });

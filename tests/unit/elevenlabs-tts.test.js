@@ -1,13 +1,18 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+// Boundary: upstream TTS lewat fetchConfiguredGuarded (SSRF guard).
+const fetchGuarded = vi.hoisted(() => vi.fn());
+vi.mock("../../src/shared/utils/ssrfGuard.js", async (importOriginal) => ({
+  ...(await importOriginal()),
+  fetchConfiguredGuarded: fetchGuarded,
+}));
 import { handleTtsCore, fetchElevenLabsModels } from "../../open-sse/handlers/ttsCore.js";
 import { buildTtsProviderModels } from "../../open-sse/config/ttsModels.js";
 import { PROVIDER_MODELS } from "../../open-sse/config/providerModels.js";
 
-const originalFetch = global.fetch;
 const AUDIO = Buffer.alloc(2048, 1);
 
 function mockAudio() {
-  global.fetch.mockResolvedValueOnce(new Response(AUDIO, { status: 200, headers: { "Content-Type": "audio/mpeg" } }));
+  fetchGuarded.mockResolvedValueOnce(new Response(AUDIO, { status: 200, headers: { "Content-Type": "audio/mpeg" } }));
 }
 
 async function synth(extra = {}) {
@@ -19,13 +24,12 @@ async function synth(extra = {}) {
     credentials: { apiKey: "test-key" },
     ...extra,
   });
-  const [url, init] = global.fetch.mock.calls[0];
+  const [url, init] = fetchGuarded.mock.calls[0];
   return { result, url: new URL(url), init, sent: JSON.parse(init.body) };
 }
 
 describe("ElevenLabs TTS", () => {
-  beforeEach(() => { global.fetch = vi.fn(); });
-  afterEach(() => { global.fetch = originalFetch; });
+  beforeEach(() => { fetchGuarded.mockReset(); });
 
   it("offers current models and not deprecated ones", () => {
     const ids = buildTtsProviderModels()["elevenlabs-tts-models"].map((m) => m.id);
@@ -91,7 +95,7 @@ describe("ElevenLabs TTS", () => {
   });
 
   it("surfaces the ElevenLabs error message", async () => {
-    global.fetch.mockResolvedValueOnce(
+    fetchGuarded.mockResolvedValueOnce(
       new Response(JSON.stringify({ detail: { message: "bad voice" } }), { status: 400 })
     );
     const result = await handleTtsCore({
@@ -104,7 +108,7 @@ describe("ElevenLabs TTS", () => {
   it("reads the OpenAI-style voice field when the model carries no voice", async () => {
     const { url } = await synth({ model: "eleven_v4", options: { voice: "voiceABC" } });
     expect(url.pathname).toBe("/v1/text-to-speech/voiceABC");
-    expect(JSON.parse(global.fetch.mock.calls[0][1].body).model_id).toBe("eleven_v4");
+    expect(JSON.parse(fetchGuarded.mock.calls[0][1].body).model_id).toBe("eleven_v4");
   });
 
   it("prefers the voice inside the model string over the voice field", async () => {
@@ -119,10 +123,10 @@ describe("ElevenLabs TTS", () => {
   });
 
   it("reports request faults (bad voice) as 400 and passes other statuses through", async () => {
-    global.fetch.mockResolvedValueOnce(new Response(JSON.stringify({ detail: { message: "voice not found" } }), { status: 404 }));
+    fetchGuarded.mockResolvedValueOnce(new Response(JSON.stringify({ detail: { message: "voice not found" } }), { status: 404 }));
     const bad = await handleTtsCore({ provider: "elevenlabs", model: "eleven_v4/x", input: "Hi", credentials: { apiKey: "k" } });
     expect(bad.status).toBe(400);
-    global.fetch.mockResolvedValueOnce(new Response("{}", { status: 401 }));
+    fetchGuarded.mockResolvedValueOnce(new Response("{}", { status: 401 }));
     const auth = await handleTtsCore({ provider: "elevenlabs", model: "eleven_v4/x", input: "Hi", credentials: { apiKey: "k" } });
     expect(auth.status).toBe(401);
   });
@@ -136,26 +140,25 @@ describe("ElevenLabs live model list", () => {
     { model_id: "eleven_flash_v2_5", can_do_text_to_speech: true },
   ];
 
-  beforeEach(() => { global.fetch = vi.fn(); });
-  afterEach(() => { global.fetch = originalFetch; });
+  beforeEach(() => { fetchGuarded.mockReset(); });
 
   it("keeps usable TTS models, authenticates, and caches per key", async () => {
-    global.fetch.mockResolvedValue(new Response(JSON.stringify(apiModels), { status: 200 }));
+    fetchGuarded.mockResolvedValue(new Response(JSON.stringify(apiModels), { status: 200 }));
     const models = await fetchElevenLabsModels("live-key-1");
     expect(models).toEqual([
       { id: "eleven_v4", name: "Eleven v4", type: "tts" },
       { id: "eleven_flash_v2_5", name: "eleven_flash_v2_5", type: "tts" },
     ]);
-    expect(global.fetch.mock.calls[0][0]).toBe("https://api.elevenlabs.io/v1/models");
-    expect(global.fetch.mock.calls[0][1].headers["xi-api-key"]).toBe("live-key-1");
+    expect(fetchGuarded.mock.calls[0][0]).toBe("https://api.elevenlabs.io/v1/models");
+    expect(fetchGuarded.mock.calls[0][1].headers["xi-api-key"]).toBe("live-key-1");
 
     await fetchElevenLabsModels("live-key-1");
-    expect(global.fetch).toHaveBeenCalledTimes(1);
+    expect(fetchGuarded).toHaveBeenCalledTimes(1);
   });
 
   it("requires a key and throws on upstream errors", async () => {
     await expect(fetchElevenLabsModels("")).rejects.toThrow("API key required");
-    global.fetch.mockResolvedValueOnce(new Response("{}", { status: 401 }));
+    fetchGuarded.mockResolvedValueOnce(new Response("{}", { status: 401 }));
     await expect(fetchElevenLabsModels("bad-key")).rejects.toThrow("401");
   });
 });

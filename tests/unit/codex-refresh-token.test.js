@@ -9,29 +9,31 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
-const originalFetch = global.fetch;
+// Boundary: refresh Codex lewat fetchOAuth (SSRF guard), bukan fetch
+// global — mock di boundary itu, Response asli.
+const mocks = vi.hoisted(() => ({ fetchOAuth: vi.fn() }));
+vi.mock("../../src/shared/utils/ssrfGuard.js", async (importOriginal) => ({
+  ...(await importOriginal()),
+  fetchOAuth: mocks.fetchOAuth,
+}));
 
 describe("Codex Refresh Token", { timeout: 30000 }, () => {
   beforeEach(async () => {
     vi.clearAllMocks();
     vi.resetModules();
-    global.fetch = originalFetch;
-    // Importing tokenRefresh patches global fetch (proxyFetch); do it before
-    // each test installs its mock so the mock is not overwritten.
+    mocks.fetchOAuth.mockReset();
     await import("../../open-sse/services/tokenRefresh.js");
   });
 
-  afterEach(() => {
-    global.fetch = originalFetch;
-  });
-
   function mockFetchWithJson(payload) {
-    const fetchMock = vi.fn().mockResolvedValue({
-      ok: true,
-      json: () => Promise.resolve(payload),
-    });
-    global.fetch = fetchMock;
-    return fetchMock;
+    mocks.fetchOAuth.mockReset();
+    mocks.fetchOAuth.mockResolvedValue(
+      new Response(JSON.stringify(payload), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      })
+    );
+    return mocks.fetchOAuth;
   }
 
   describe("refreshCodexToken", () => {

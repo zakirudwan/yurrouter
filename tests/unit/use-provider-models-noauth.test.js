@@ -36,7 +36,7 @@ describe("buildNoAuthLlmGroups — registry asli, tanpa koneksi", () => {
     const groups = byId(buildNoAuthLlmGroups({ allConnections: [] }));
 
     expect(groups.opencode.models.map((m) => m.requestModel))
-      .toContain("opencode/muse-spark-1.3-contributor-free");
+      .toContain("opencode/big-pickle");
     expect(groups["devin-cli"].models.map((m) => m.requestModel))
       .toContain("devin-cli/swe-1.6");
     expect(groups.pollinations.models.map((m) => m.requestModel))

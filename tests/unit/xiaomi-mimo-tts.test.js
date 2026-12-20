@@ -1,4 +1,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+// Boundary: upstream lewat fetchConfiguredGuarded/fetchPublic
+// (SSRF guard), bukan fetch global.
+const fetchGuarded = vi.hoisted(() => vi.fn());
+vi.mock("../../src/shared/utils/ssrfGuard.js", async (importOriginal) => ({
+  ...(await importOriginal()),
+  fetchConfiguredGuarded: fetchGuarded,
+  fetchPublic: fetchGuarded,
+  fetchOAuth: fetchGuarded,
+}));
 import { handleTtsCore } from "../../open-sse/handlers/ttsCore.js";
 import { buildTtsProviderModels, getTtsVoicesForModel } from "../../open-sse/config/ttsModels.js";
 import { AI_PROVIDERS } from "../../src/shared/constants/providers.js";
@@ -6,10 +15,9 @@ import { getTtsAdapter } from "../../open-sse/handlers/ttsProviders/index.js";
 import { PROVIDER_MODELS } from "../../open-sse/config/providerModels.js";
 import { TTS_PROVIDER_CONFIG } from "../../src/shared/constants/ttsProviders.js";
 
-const originalFetch = global.fetch;
 
 function mockMiMoAudioResponse() {
-  global.fetch.mockResolvedValueOnce(
+  fetchGuarded.mockResolvedValueOnce(
     new Response(
       JSON.stringify({
         choices: [
@@ -32,11 +40,11 @@ function mockMiMoAudioResponse() {
 
 describe("Xiaomi MiMo TTS", () => {
   beforeEach(() => {
-    global.fetch = vi.fn();
+    fetchGuarded.mockReset();
   });
 
   afterEach(() => {
-    global.fetch = originalFetch;
+    
   });
 
   it("posts to chat completions with text as assistant message and voice in audio.voice", async () => {
@@ -51,10 +59,10 @@ describe("Xiaomi MiMo TTS", () => {
     });
 
     expect(result.success).toBe(true);
-    expect(global.fetch.mock.calls[0][0]).toBe("https://api.xiaomimimo.com/v1/chat/completions");
-    expect(global.fetch.mock.calls[0][1].headers.Authorization).toBe("Bearer test-key");
+    expect(fetchGuarded.mock.calls[0][0]).toBe("https://api.xiaomimimo.com/v1/chat/completions");
+    expect(fetchGuarded.mock.calls[0][1].headers.Authorization).toBe("Bearer test-key");
 
-    const sent = JSON.parse(global.fetch.mock.calls[0][1].body);
+    const sent = JSON.parse(fetchGuarded.mock.calls[0][1].body);
     expect(sent.model).toBe("mimo-v2.5-tts");
     expect(sent.stream).toBe(false);
     expect(sent.audio.format).toBe("wav");
@@ -78,7 +86,7 @@ describe("Xiaomi MiMo TTS", () => {
       responseFormat: "json",
     });
 
-    const sent = JSON.parse(global.fetch.mock.calls[0][1].body);
+    const sent = JSON.parse(fetchGuarded.mock.calls[0][1].body);
     expect(sent.model).toBe("mimo-v2.5-tts");
     expect(sent.audio.voice).toBe("mimo_default");
   });
@@ -95,7 +103,7 @@ describe("Xiaomi MiMo TTS", () => {
       responseFormat: "json",
     });
 
-    const sent = JSON.parse(global.fetch.mock.calls[0][1].body);
+    const sent = JSON.parse(fetchGuarded.mock.calls[0][1].body);
     const user = sent.messages.find((m) => m.role === "user");
     expect(user.content).toBe("a calm, warm female voice speaking slowly");
   });
@@ -129,7 +137,7 @@ describe("Xiaomi MiMo TTS", () => {
       responseFormat: "json",
     });
 
-    const sent = JSON.parse(global.fetch.mock.calls[0][1].body);
+    const sent = JSON.parse(fetchGuarded.mock.calls[0][1].body);
     const user = sent.messages.find((m) => m.role === "user");
     expect(user.content).toBe("Speak in English.");
   });

@@ -37,6 +37,9 @@ vi.mock("../../open-sse/utils/error.js", () => ({
 vi.mock("../../src/sse/services/tokenRefresh.js", () => ({
   updateProviderCredentials: vi.fn(),
   checkAndRefreshToken: async (_provider, credentials) => credentials,
+  refreshConnectionCredentials: async (_provider, credentials) => ({
+    credentials, refreshed: false, casApplied: null,
+  }),
 }));
 
 vi.mock("../../open-sse/services/combo.js", () => ({

@@ -8,22 +8,27 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
-const originalFetch = global.fetch;
+// Boundary: refresh produk lewat fetchOAuth (SSRF guard), bukan
+// fetch global — mock di boundary itu, Response asli.
+const mocks = vi.hoisted(() => ({ fetchOAuth: vi.fn() }));
+vi.mock("../../src/shared/utils/ssrfGuard.js", async (importOriginal) => ({
+  ...(await importOriginal()),
+  fetchOAuth: mocks.fetchOAuth,
+}));
 
-function mockFetchOnce(payload, { ok = true, status = 200 } = {}) {
-  const fn = vi.fn().mockResolvedValue({
-    ok,
-    status,
-    json: () => Promise.resolve(payload),
-    text: () => Promise.resolve(JSON.stringify(payload)),
-  });
-  global.fetch = fn;
-  return fn;
+function mockFetchOnce(payload, { status = 200 } = {}) {
+  mocks.fetchOAuth.mockReset();
+  mocks.fetchOAuth.mockResolvedValue(
+    new Response(JSON.stringify(payload), {
+      status,
+      headers: { "Content-Type": "application/json" },
+    })
+  );
+  return mocks.fetchOAuth;
 }
 
 describe("refreshAccessToken — config-driven profiles", { timeout: 30000 }, () => {
-  beforeEach(async () => { vi.clearAllMocks(); vi.resetModules(); global.fetch = originalFetch; await import("open-sse/services/tokenRefresh/providers.js"); });
-  afterEach(() => { global.fetch = originalFetch; });
+  beforeEach(async () => { vi.clearAllMocks(); vi.resetModules(); await import("open-sse/services/tokenRefresh/providers.js"); });
 
   it("iflow: Basic Auth header from clientId:clientSecret, form body keeps client_secret", async () => {
     const fm = mockFetchOnce({ access_token: "if-acc", refresh_token: "if-rot", expires_in: 3600 });
@@ -31,7 +36,9 @@ describe("refreshAccessToken — config-driven profiles", { timeout: 30000 }, ()
 
     await refreshAccessToken("iflow", "if-old", {}, console);
 
-    const [, init] = fm.mock.calls[0];
+    const [url, init, options] = fm.mock.calls[0];
+    expect(url).toBeTruthy();
+    expect(options).toEqual(expect.objectContaining({ proxyOptions: expect.anything() }));
     expect(init.headers["Authorization"]).toMatch(/^Basic /);
     const body = new URLSearchParams(init.body);
     expect(body.get("client_id")).toBeTruthy();
@@ -79,7 +86,7 @@ describe("refreshAccessToken — config-driven profiles", { timeout: 30000 }, ()
   });
 
   it("returns null on non-ok response", async () => {
-    mockFetchOnce({ error: "invalid_grant" }, { ok: false, status: 400 });
+    mockFetchOnce({ error: "invalid_grant" }, { status: 400 });
     const { refreshAccessToken } = await import("open-sse/services/tokenRefresh/providers.js");
     const out = await refreshAccessToken("iflow", "dead", {}, console);
     expect(out).toBeNull();
@@ -103,8 +110,7 @@ describe("refreshAccessToken — config-driven profiles", { timeout: 30000 }, ()
   });
 });
 describe("Cline refresh", () => {
-  beforeEach(async () => { vi.clearAllMocks(); vi.resetModules(); global.fetch = originalFetch; await import("open-sse/services/tokenRefresh.js"); });
-  afterEach(() => { global.fetch = originalFetch; });
+  beforeEach(async () => { vi.clearAllMocks(); vi.resetModules(); await import("open-sse/services/tokenRefresh.js"); });
 
   it("uses the extension JSON refresh contract", async () => {
     const expiresAt = new Date(Date.now() + 3600 * 1000).toISOString();

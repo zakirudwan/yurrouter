@@ -6,6 +6,15 @@
 // resolve under raw vitest, so we mock them and exercise the exported function.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+// Boundary: upstream lewat fetchConfiguredGuarded/fetchPublic
+// (SSRF guard), bukan fetch global.
+const fetchGuarded = vi.hoisted(() => vi.fn());
+vi.mock("../../src/shared/utils/ssrfGuard.js", async (importOriginal) => ({
+  ...(await importOriginal()),
+  fetchConfiguredGuarded: fetchGuarded,
+  fetchPublic: fetchGuarded,
+  fetchOAuth: fetchGuarded,
+}));
 
 // Mock the heavy Next.js-dependent imports BEFORE importing ping.js.
 vi.mock("@/lib/localDb", () => ({ getApiKeys: vi.fn(async () => [{ key: "test-key", isActive: true }]) }));
@@ -18,8 +27,8 @@ describe("pingModelByKind reasoning models (#3010)", () => {
   let fetchMock;
 
   beforeEach(() => {
-    fetchMock = vi.fn();
-    vi.stubGlobal("fetch", fetchMock);
+    fetchGuarded.mockReset();
+    fetchMock = fetchGuarded;
   });
 
   afterEach(() => {
@@ -27,12 +36,9 @@ describe("pingModelByKind reasoning models (#3010)", () => {
   });
 
   function jsonResponse(obj) {
-    return {
-      ok: true,
-      status: 200,
-      text: async () => JSON.stringify(obj),
-      json: async () => obj,
-    };
+    return new Response(JSON.stringify(obj), {
+      status: 200, headers: { "Content-Type": "application/json" },
+    });
   }
 
   it("uses a 1024-token budget for the chat completions probe", async () => {

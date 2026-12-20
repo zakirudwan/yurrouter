@@ -16,6 +16,12 @@
 // NOT pinned: exact JSON key order, region hosts, ElevenLabs account entitlements.
 import { describe, it, expect, vi, afterEach } from "vitest";
 
+// Boundary: upstream STT lewat fetchConfiguredGuarded (SSRF guard).
+const fetchGuarded = vi.hoisted(() => vi.fn());
+vi.mock("../../src/shared/utils/ssrfGuard.js", async (importOriginal) => ({
+  ...(await importOriginal()),
+  fetchConfiguredGuarded: fetchGuarded,
+}));
 import { handleSttCore } from "open-sse/handlers/sttCore.js";
 import { PROVIDER_MODELS } from "open-sse/config/providerModels.js";
 
@@ -51,8 +57,9 @@ function mkFormData(extra = {}) {
 // Capture the outbound multipart body so assertions read the real wire shape.
 function stubFetch(json = TRANSCRIPT, extraFormats = []) {
   const calls = [];
-  vi.stubGlobal("fetch", async (url, opts) => {
-    calls.push({ url: String(url && url.url ? url.url : url), opts });
+  fetchGuarded.mockReset();
+  fetchGuarded.mockImplementation(async (url, opts, options) => {
+    calls.push({ url: String(url && url.url ? url.url : url), opts, options });
     const body = extraFormats.length ? { ...json, additional_formats: extraFormats } : json;
     return new Response(JSON.stringify(body), {
       status: 200,
@@ -95,6 +102,7 @@ describe("ElevenLabs Scribe dispatch", () => {
     expect(calls).toHaveLength(1);
     expect(calls[0].url).toBe("https://api.elevenlabs.io/v1/speech-to-text");
     expect(calls[0].opts.method).toBe("POST");
+    expect(calls[0].options).toEqual(expect.objectContaining({ maxBytes: expect.any(Number) }));
 
     const headers = calls[0].opts.headers;
     expect(headers["xi-api-key"]).toBe("sk-el-TEST");
@@ -147,7 +155,8 @@ describe("ElevenLabs Scribe dispatch", () => {
   });
 
   it("upstream error becomes the gateway error envelope with the vendor message", async () => {
-    vi.stubGlobal("fetch", async () => new Response(
+    fetchGuarded.mockReset();
+    fetchGuarded.mockImplementation(async () => new Response(
       JSON.stringify({ detail: [{ msg: "invalid model_id" }] }),
       { status: 422, headers: { "Content-Type": "application/json" } },
     ));

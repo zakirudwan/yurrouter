@@ -1,4 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+// Boundary: upstream image lewat fetchConfiguredGuarded (SSRF guard).
+const fetchGuarded = vi.hoisted(() => vi.fn());
+vi.mock("../../src/shared/utils/ssrfGuard.js", async (importOriginal) => ({
+  ...(await importOriginal()),
+  fetchConfiguredGuarded: fetchGuarded,
+}));
 import { handleImageGenerationCore } from "../../open-sse/handlers/imageGenerationCore.js";
 import { getExecutor } from "../../open-sse/executors/index.js";
 
@@ -25,11 +31,10 @@ afterEach(() => {
 
 describe("native Codex OAuth image generation", () => {
   it.each(imageModels)("generates %s using existing OAuth credentials without a Responses tool", async (model) => {
-    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({
+    fetchGuarded.mockReset(); const fetchMock = fetchGuarded.mockResolvedValue(jsonResponse({
       ...image,
       usage: { input_tokens: 15, output_tokens: 515, total_tokens: 530 },
     }));
-    vi.stubGlobal("fetch", fetchMock);
     const onUsage = vi.fn();
     const onRequestSuccess = vi.fn();
     const result = await handleImageGenerationCore(request({
@@ -54,7 +59,7 @@ describe("native Codex OAuth image generation", () => {
   });
 
   it("converts native JSON to the client's existing done SSE contract", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse()));
+    fetchGuarded.mockReset(); fetchGuarded.mockResolvedValue(jsonResponse());
     const onRequestSuccess = vi.fn();
     const onUsage = vi.fn();
     const result = await handleImageGenerationCore(request({ streamToClient: true, onRequestSuccess, onUsage }));
@@ -66,7 +71,7 @@ describe("native Codex OAuth image generation", () => {
   });
 
   it("retains binary image output", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse()));
+    fetchGuarded.mockReset(); fetchGuarded.mockResolvedValue(jsonResponse());
     const result = await handleImageGenerationCore(request({ binaryOutput: true }));
     expect(result.success).toBe(true);
     expect(result.response.headers.get("content-type")).toBe("image/png");
@@ -74,10 +79,9 @@ describe("native Codex OAuth image generation", () => {
   });
 
   it("refreshes OAuth and retries the same native endpoint after HTTP 401", async () => {
-    const fetchMock = vi.fn()
+    fetchGuarded.mockReset(); const fetchMock = fetchGuarded
       .mockResolvedValueOnce(Response.json({ error: { message: "Expired token" } }, { status: 401 }))
       .mockResolvedValueOnce(jsonResponse());
-    vi.stubGlobal("fetch", fetchMock);
     vi.spyOn(getExecutor("codex"), "refreshCredentials").mockResolvedValue({ accessToken: "refreshed-oauth-token" });
     const onCredentialsRefreshed = vi.fn();
     const result = await handleImageGenerationCore(request({ onCredentialsRefreshed }));
@@ -87,11 +91,15 @@ describe("native Codex OAuth image generation", () => {
     expect(url).toBe("https://chatgpt.com/backend-api/codex/images/generations");
     expect(options.headers.authorization).toBe("Bearer refreshed-oauth-token");
     expect(JSON.parse(options.body).model).toBe("gpt-image-2.5");
-    expect(onCredentialsRefreshed).toHaveBeenCalledExactlyOnceWith({ accessToken: "refreshed-oauth-token" });
+    expect(onCredentialsRefreshed).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      accessToken: "refreshed-oauth-token",
+      existingProviderSpecificData: { chatgptAccountId: "test-account" },
+      lastRefreshAt: expect.any(String),
+    }));
   });
 
   it("rejects missing native image output without inventing an entitlement error or usage", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse({ data: [] })));
+    fetchGuarded.mockReset(); fetchGuarded.mockResolvedValue(jsonResponse({ data: [] }));
     const onUsage = vi.fn();
     const onRequestSuccess = vi.fn();
     const result = await handleImageGenerationCore(request({ onUsage, onRequestSuccess }));
@@ -103,7 +111,7 @@ describe("native Codex OAuth image generation", () => {
   });
 
   it("reports invalid native JSON clearly", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("invalid JSON")));
+    fetchGuarded.mockReset(); fetchGuarded.mockResolvedValue(new Response("invalid JSON"));
     const result = await handleImageGenerationCore(request());
     expect(result.success).toBe(false);
     expect(await result.response.text()).toContain("Codex Images API returned invalid JSON.");
@@ -121,11 +129,10 @@ describe("legacy Codex image Responses compatibility", () => {
     { quality: "xhigh" },
     { quality: "max" },
   ])("keeps requests outside the verified native output scope on Responses: %o", async (controls) => {
-    const fetchMock = vi.fn().mockResolvedValue(new Response(
+    fetchGuarded.mockReset(); const fetchMock = fetchGuarded.mockResolvedValue(new Response(
       sse("response.output_item.done", { item: { type: "image_generation_call", result: "aW1hZ2U=" } }),
       { headers: { "content-type": "text/event-stream" } },
     ));
-    vi.stubGlobal("fetch", fetchMock);
     const result = await handleImageGenerationCore(request({ body: { prompt: "cat", ...controls } }));
     expect(result.success).toBe(true);
     expect(fetchMock.mock.calls[0][0]).toBe("https://chatgpt.com/backend-api/codex/responses");
@@ -133,8 +140,7 @@ describe("legacy Codex image Responses compatibility", () => {
   });
 
   it.each([...imageModels, "gpt-image-2.6-flare", "gpt-image-2.6-sunburst"])("sends %s reference-image edits to the native Images edits endpoint", async (model) => {
-    const fetchMock = vi.fn().mockResolvedValue(jsonResponse());
-    vi.stubGlobal("fetch", fetchMock);
+    fetchGuarded.mockReset(); const fetchMock = fetchGuarded.mockResolvedValue(jsonResponse());
     const result = await handleImageGenerationCore(request({
       modelInfo: { provider: "codex", model },
       body: { prompt: "Edit this image", images: ["data:image/png;base64,cmVm", "Zm9v"], size: "auto" },
@@ -156,8 +162,7 @@ describe("legacy Codex image Responses compatibility", () => {
   });
 
   it("sends a single image reference to the native edits endpoint", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(jsonResponse());
-    vi.stubGlobal("fetch", fetchMock);
+    fetchGuarded.mockReset(); const fetchMock = fetchGuarded.mockResolvedValue(jsonResponse());
     const result = await handleImageGenerationCore(request({ body: { prompt: "Edit this image", image: "data:image/png;base64,cmVm" } }));
     expect(result.success).toBe(true);
     expect(fetchMock.mock.calls[0][0]).toBe("https://chatgpt.com/backend-api/codex/images/edits");
@@ -169,11 +174,10 @@ describe("legacy Codex image Responses compatibility", () => {
     { size: "1024x1024" },
     { output_format: "webp" },
   ])("keeps reference-image requests outside the native output scope on Responses: %o", async (controls) => {
-    const fetchMock = vi.fn().mockResolvedValue(new Response(
+    fetchGuarded.mockReset(); const fetchMock = fetchGuarded.mockResolvedValue(new Response(
       sse("response.output_item.done", { item: { type: "image_generation_call", result: "aW1hZ2U=" } }),
       { headers: { "content-type": "text/event-stream" } },
     ));
-    vi.stubGlobal("fetch", fetchMock);
     const result = await handleImageGenerationCore(request({ body: { prompt: "Edit this image", image: "data:image/png;base64,cmVm", ...controls } }));
     expect(result.success).toBe(true);
     expect(fetchMock.mock.calls[0][0]).toBe("https://chatgpt.com/backend-api/codex/responses");
@@ -188,7 +192,7 @@ describe("legacy Codex image Responses compatibility", () => {
       start(controller) { controller.enqueue(new TextEncoder().encode(sse(event, data))); },
       cancel() { cancelled = true; },
     });
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(upstream, { headers: { "content-type": "text/event-stream" } })));
+    fetchGuarded.mockReset(); fetchGuarded.mockResolvedValue(new Response(upstream, { headers: { "content-type": "text/event-stream" } }));
     const onRequestSuccess = vi.fn();
     const result = await handleImageGenerationCore(request({
       body: { prompt: "Edit this image", image: "data:image/png;base64,cmVm", size: "1024x1024" },
@@ -203,9 +207,9 @@ describe("legacy Codex image Responses compatibility", () => {
   });
 
   it("accepts a final image included only in response.completed output", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(sse("response.completed", {
+    fetchGuarded.mockReset(); fetchGuarded.mockResolvedValue(new Response(sse("response.completed", {
       response: { output: [{ type: "image_generation_call", result: "aW1hZ2U=" }] },
-    }))));
+    })));
     const result = await handleImageGenerationCore(request({ modelInfo: { provider: "codex", model: "gpt-6-sol-image" } }));
     expect(result.success).toBe(true);
     expect((await result.response.json()).data).toEqual(image.data);
@@ -221,8 +225,7 @@ describe("legacy Codex image Responses compatibility", () => {
   );
 
   it("retries once on the fallback host model when the account rejects gpt-6-sol", async () => {
-    const fetchMock = vi.fn().mockResolvedValueOnce(hostRejected()).mockResolvedValueOnce(imageStream());
-    vi.stubGlobal("fetch", fetchMock);
+    fetchGuarded.mockReset(); const fetchMock = fetchGuarded.mockResolvedValueOnce(hostRejected()).mockResolvedValueOnce(imageStream());
     const result = await handleImageGenerationCore(request({ body: { prompt: "cat", size: "1024x1024" } }));
     expect(result.success).toBe(true);
     expect(fetchMock).toHaveBeenCalledTimes(2);
@@ -233,16 +236,14 @@ describe("legacy Codex image Responses compatibility", () => {
   });
 
   it("does not swap the host of a *-image model requested by name", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(hostRejected());
-    vi.stubGlobal("fetch", fetchMock);
+    fetchGuarded.mockReset(); const fetchMock = fetchGuarded.mockResolvedValue(hostRejected());
     const result = await handleImageGenerationCore(request({ modelInfo: { provider: "codex", model: "gpt-6-sol-image" } }));
     expect(result.success).toBe(false);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("does not retry other upstream 400s", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(Response.json({ detail: "Invalid size." }, { status: 400 }));
-    vi.stubGlobal("fetch", fetchMock);
+    fetchGuarded.mockReset(); const fetchMock = fetchGuarded.mockResolvedValue(Response.json({ detail: "Invalid size." }, { status: 400 }));
     const result = await handleImageGenerationCore(request({ body: { prompt: "cat", size: "1024x1024" } }));
     expect(result.success).toBe(false);
     expect(fetchMock).toHaveBeenCalledTimes(1);

@@ -16,11 +16,16 @@ vi.mock("open-sse/services/tokenRefresh.js", async (importOriginal) => {
   return { ...actual, refreshTokenByProvider: vi.fn(), refreshVertexToken: vi.fn() };
 });
 
+// Boundary: upstream video lewat fetchConfiguredGuarded (SSRF guard).
+const fetchGuarded = vi.hoisted(() => vi.fn());
+vi.mock("../../src/shared/utils/ssrfGuard.js", async (importOriginal) => ({
+  ...(await importOriginal()),
+  fetchConfiguredGuarded: fetchGuarded,
+}));
 import { handleVideoProxyCore, getVideoConfig } from "open-sse/handlers/videoCore.js";
 import { refreshVertexToken } from "open-sse/services/tokenRefresh.js";
 import { PROVIDER_MEDIA, PROVIDER_MODELS } from "open-sse/providers/index.js";
 
-const originalFetch = global.fetch;
 const jsonResponse = (body, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
@@ -46,11 +51,11 @@ describe("registry wiring", () => {
 });
 
 describe("openrouter video adapter", () => {
-  beforeEach(() => { global.fetch = vi.fn(); });
-  afterEach(() => { global.fetch = originalFetch; });
+  beforeEach(() => { fetchGuarded.mockReset(); });
+  
 
   it("POSTs creation to the collection root (no /generations suffix)", async () => {
-    global.fetch.mockResolvedValueOnce(jsonResponse({ id: "job-1", status: "pending" }));
+    fetchGuarded.mockResolvedValueOnce(jsonResponse({ id: "job-1", status: "pending" }));
 
     const raw = '{"model":"google/veo-3.1","prompt":"a paper boat"}';
     const result = await handleVideoProxyCore({
@@ -62,7 +67,7 @@ describe("openrouter video adapter", () => {
     });
 
     expect(result.success).toBe(true);
-    const [url, init] = global.fetch.mock.calls[0];
+    const [url, init] = fetchGuarded.mock.calls[0];
     expect(url).toBe("https://openrouter.ai/api/v1/videos");
     expect(init.method).toBe("POST");
     expect(init.body).toBe(raw); // verbatim
@@ -73,7 +78,7 @@ describe("openrouter video adapter", () => {
 
   it("polls GET /videos/{id} and passes the payload through verbatim", async () => {
     const payload = { id: "job-1", status: "completed", unsigned_urls: ["https://cdn/v.mp4"] };
-    global.fetch.mockResolvedValueOnce(jsonResponse(payload));
+    fetchGuarded.mockResolvedValueOnce(jsonResponse(payload));
 
     const result = await handleVideoProxyCore({
       provider: "openrouter",
@@ -81,7 +86,7 @@ describe("openrouter video adapter", () => {
       credentials: { apiKey: "sk-or-key" },
     });
 
-    const [url, init] = global.fetch.mock.calls[0];
+    const [url, init] = fetchGuarded.mock.calls[0];
     expect(url).toBe("https://openrouter.ai/api/v1/videos/job-1");
     expect(init.method).toBe("GET");
     expect(await result.response.json()).toEqual(payload);
@@ -98,16 +103,16 @@ describe("openrouter video adapter", () => {
 
     expect(result.success).toBe(false);
     expect(result.status).toBe(400);
-    expect(global.fetch).not.toHaveBeenCalled();
+    expect(fetchGuarded).not.toHaveBeenCalled();
   });
 });
 
 describe("vertex (veo) video adapter", () => {
   beforeEach(() => {
-    global.fetch = vi.fn();
+    fetchGuarded.mockReset();
     refreshVertexToken.mockReset();
   });
-  afterEach(() => { global.fetch = originalFetch; });
+  
 
   const saJson = JSON.stringify({
     type: "service_account",
@@ -118,7 +123,7 @@ describe("vertex (veo) video adapter", () => {
 
   it("translates the create body to predictLongRunning and returns a poll-able job id", async () => {
     refreshVertexToken.mockResolvedValueOnce({ accessToken: "vertex-tok" });
-    global.fetch.mockResolvedValueOnce(jsonResponse({ name: OPERATION_NAME }));
+    fetchGuarded.mockResolvedValueOnce(jsonResponse({ name: OPERATION_NAME }));
 
     const result = await handleVideoProxyCore({
       provider: "vertex",
@@ -136,7 +141,7 @@ describe("vertex (veo) video adapter", () => {
     });
 
     expect(result.success).toBe(true);
-    const [url, init] = global.fetch.mock.calls[0];
+    const [url, init] = fetchGuarded.mock.calls[0];
     expect(url).toBe(
       "https://aiplatform.googleapis.com/v1/projects/proj-1/locations/us-central1/publishers/google/models/veo-3.1-generate-preview:predictLongRunning"
     );
@@ -156,7 +161,7 @@ describe("vertex (veo) video adapter", () => {
 
   it("maps a data-URL image onto the Vertex image instance", async () => {
     refreshVertexToken.mockResolvedValueOnce({ accessToken: "vertex-tok" });
-    global.fetch.mockResolvedValueOnce(jsonResponse({ name: OPERATION_NAME }));
+    fetchGuarded.mockResolvedValueOnce(jsonResponse({ name: OPERATION_NAME }));
 
     await handleVideoProxyCore({
       provider: "vertex",
@@ -170,7 +175,7 @@ describe("vertex (veo) video adapter", () => {
       credentials: { apiKey: saJson },
     });
 
-    expect(JSON.parse(global.fetch.mock.calls[0][1].body).instances[0].image).toEqual({
+    expect(JSON.parse(fetchGuarded.mock.calls[0][1].body).instances[0].image).toEqual({
       bytesBase64Encoded: "AAAB",
       mimeType: "image/png",
     });
@@ -178,7 +183,7 @@ describe("vertex (veo) video adapter", () => {
 
   it("polls via fetchPredictOperation and maps a completed operation", async () => {
     refreshVertexToken.mockResolvedValueOnce({ accessToken: "vertex-tok" });
-    global.fetch.mockResolvedValueOnce(
+    fetchGuarded.mockResolvedValueOnce(
       jsonResponse({
         name: OPERATION_NAME,
         done: true,
@@ -192,7 +197,7 @@ describe("vertex (veo) video adapter", () => {
       credentials: { apiKey: saJson },
     });
 
-    const [url, init] = global.fetch.mock.calls[0];
+    const [url, init] = fetchGuarded.mock.calls[0];
     expect(url).toBe(
       "https://aiplatform.googleapis.com/v1/projects/proj-1/locations/us-central1/publishers/google/models/veo-3.1-generate-preview:fetchPredictOperation"
     );
@@ -210,7 +215,7 @@ describe("vertex (veo) video adapter", () => {
 
   it("maps a failed operation to status failed", async () => {
     refreshVertexToken.mockResolvedValueOnce({ accessToken: "vertex-tok" });
-    global.fetch.mockResolvedValueOnce(
+    fetchGuarded.mockResolvedValueOnce(
       jsonResponse({ name: OPERATION_NAME, done: true, error: { code: 3, message: "bad prompt" } })
     );
 
@@ -246,7 +251,7 @@ describe("vertex (veo) video adapter", () => {
     expect(noToken.success).toBe(false);
     expect(noToken.status).toBe(400);
 
-    expect(global.fetch).not.toHaveBeenCalled();
+    expect(fetchGuarded).not.toHaveBeenCalled();
   });
 
   it("rejects an invalid job id without calling upstream", async () => {
@@ -258,7 +263,7 @@ describe("vertex (veo) video adapter", () => {
     });
     expect(result.success).toBe(false);
     expect(result.status).toBe(400);
-    expect(global.fetch).not.toHaveBeenCalled();
+    expect(fetchGuarded).not.toHaveBeenCalled();
   });
 
   // A base64url id decodes to arbitrary bytes, so a crafted one used to splice a
@@ -277,7 +282,7 @@ describe("vertex (veo) video adapter", () => {
     ]) {
       const result = await handleVideoProxyCore({ provider: "vertex", requestId: id, credentials: { apiKey: saJson } });
       expect(result.status).toBe(400);
-      expect(global.fetch).not.toHaveBeenCalled();
+      expect(fetchGuarded).not.toHaveBeenCalled();
     }
   });
 
@@ -291,6 +296,6 @@ describe("vertex (veo) video adapter", () => {
       credentials: { apiKey: saJson },
     });
     expect(result.status).toBe(400);
-    expect(global.fetch).not.toHaveBeenCalled();
+    expect(fetchGuarded).not.toHaveBeenCalled();
   });
 });

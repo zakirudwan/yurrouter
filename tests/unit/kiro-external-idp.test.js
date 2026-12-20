@@ -1,6 +1,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
-const originalFetch = global.fetch;
+// Boundary: refresh external_idp lewat fetchOAuth (SSRF guard,
+// allowHosts Microsoft), bukan proxyAwareFetch/fetch global.
+const mocks = vi.hoisted(() => ({ fetchOAuth: vi.fn() }));
+vi.mock("../../src/shared/utils/ssrfGuard.js", async (importOriginal) => ({
+  ...(await importOriginal()),
+  fetchOAuth: mocks.fetchOAuth,
+}));
 const TEST_CLIENT_ID = "00000000-0000-4000-8000-000000000000";
 const TEST_SCOPE = `api://${TEST_CLIENT_ID}/codewhisperer:conversations offline_access`;
 const TEST_EMAIL = "user@example.com";
@@ -14,29 +20,25 @@ describe("Kiro external_idp (CLIProxyAPI) import and refresh", { timeout: 30000 
   beforeEach(() => {
     vi.clearAllMocks();
     vi.resetModules();
-    global.fetch = originalFetch;
+    mocks.fetchOAuth.mockReset();
   });
 
   afterEach(() => {
     vi.doUnmock("next/server");
     vi.doUnmock("@/models");
     vi.doUnmock("../../open-sse/utils/proxyFetch.js");
-    global.fetch = originalFetch;
   });
 
   it("refreshes Microsoft external_idp tokens with form-encoded OAuth body", async () => {
-    const fetchMock = vi.fn().mockResolvedValue({
-      ok: true,
-      json: () => Promise.resolve({
+    const fetchMock = mocks.fetchOAuth;
+    fetchMock.mockResolvedValue(
+      new Response(JSON.stringify({
         access_token: "new-access-token",
         refresh_token: "rotated-refresh-token",
         expires_in: 3600,
-      }),
-    });
+      }), { status: 200, headers: { "Content-Type": "application/json" } })
+    );
     const { refreshKiroToken } = await import("../../open-sse/services/tokenRefresh.js");
-    // Kiro refresh goes through proxyAwareFetch (undici), not global fetch.
-    const { setRawFetchForTests } = await import("../../open-sse/utils/proxyFetch.js");
-    setRawFetchForTests(fetchMock);
     const result = await refreshKiroToken("old-refresh-token", {
       authMethod: "external_idp",
       clientId: TEST_CLIENT_ID,
@@ -61,7 +63,11 @@ describe("Kiro external_idp (CLIProxyAPI) import and refresh", { timeout: 30000 
     });
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    const [url, init] = fetchMock.mock.calls[0];
+    const [url, init, options] = fetchMock.mock.calls[0];
+    expect(options).toEqual(expect.objectContaining({
+      httpsOnly: true,
+      allowHosts: expect.arrayContaining(["login.microsoftonline.com"]),
+    }));
     expect(url).toBe("https://login.microsoftonline.com/tenant-id/oauth2/v2.0/token");
     expect(init.method).toBe("POST");
     expect(init.headers).toMatchObject({
@@ -79,8 +85,7 @@ describe("Kiro external_idp (CLIProxyAPI) import and refresh", { timeout: 30000 
 
   it("rejects external_idp refresh endpoints outside Microsoft login", async () => {
     const { refreshKiroToken } = await import("../../open-sse/services/tokenRefresh.js");
-    const fetchMock = vi.fn();
-    global.fetch = fetchMock;
+    const fetchMock = mocks.fetchOAuth;
 
     const result = await refreshKiroToken("old-refresh-token", {
       authMethod: "external_idp",

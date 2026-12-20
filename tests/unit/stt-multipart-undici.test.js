@@ -1,4 +1,13 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
+// Boundary: upstream lewat fetchConfiguredGuarded/fetchPublic
+// (SSRF guard), bukan fetch global.
+const fetchGuarded = vi.hoisted(() => vi.fn());
+vi.mock("../../src/shared/utils/ssrfGuard.js", async (importOriginal) => ({
+  ...(await importOriginal()),
+  fetchConfiguredGuarded: fetchGuarded,
+  fetchPublic: fetchGuarded,
+  fetchOAuth: fetchGuarded,
+}));
 import { handleSttCore } from "open-sse/handlers/sttCore.js";
 
 describe("STT multipart FormData", () => {
@@ -8,7 +17,7 @@ describe("STT multipart FormData", () => {
 
   it("builds OpenAI-compatible multipart payload with file and model", async () => {
     let capturedBody = null;
-    vi.stubGlobal("fetch", async (url, opts) => {
+    fetchGuarded.mockReset(); fetchGuarded.mockImplementation(async (url, opts) => {
       capturedBody = opts.body;
       return new Response(JSON.stringify({ text: "transcribed speech" }), {
         status: 200,

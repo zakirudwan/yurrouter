@@ -5,6 +5,14 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 vi.mock("@/lib/localDb", () => ({ getApiKeys: vi.fn(async () => [{ key: "test-key", isActive: true }]) }));
+// Boundary: ping internal lewat fetchConfiguredGuarded (SSRF guard,
+// target self 127.0.0.1 kelas B), bukan fetch global. Error-shape
+// produk: TimeoutError dari boundary -> inconclusive/timeout.
+const fetchGuarded = vi.hoisted(() => vi.fn());
+vi.mock("@/shared/utils/ssrfGuard.js", async (importOriginal) => ({
+  ...(await importOriginal()),
+  fetchConfiguredGuarded: fetchGuarded,
+}));
 vi.mock("@/shared/constants/config", () => ({ UPDATER_CONFIG: { appPort: 20127 } }));
 vi.mock("@/shared/utils/machineId", () => ({ getConsistentMachineId: vi.fn(async () => "cli-token") }));
 
@@ -12,17 +20,13 @@ const { pingModelByKind } = await import("../../src/app/api/models/test/ping.js"
 const { testAllSummary } = await import("@/shared/utils/testAllSummary");
 
 describe("pingModelByKind tts + timeout", () => {
-  let fetchMock;
-  beforeEach(() => { fetchMock = vi.fn(); vi.stubGlobal("fetch", fetchMock); });
-  afterEach(() => { vi.unstubAllGlobals(); });
+  const fetchMock = fetchGuarded;
+  beforeEach(() => { fetchGuarded.mockReset(); });
 
   it("probes a tts model on /audio/speech, not chat completions", async () => {
-    fetchMock.mockResolvedValue({
-      ok: true, status: 200,
-      headers: { get: () => "audio/mpeg" },
-      arrayBuffer: async () => new ArrayBuffer(128),
-      text: async () => "",
-    });
+    fetchMock.mockResolvedValue(new Response(new ArrayBuffer(128), {
+      status: 200, headers: { "Content-Type": "audio/mpeg" },
+    }));
     const result = await pingModelByKind("gemini/gemini-3.1-flash-tts-preview", "tts", "http://127.0.0.1:20127");
     expect(result.ok).toBe(true);
     expect(fetchMock.mock.calls[0][0]).toContain("/api/v1/audio/speech");
@@ -30,12 +34,9 @@ describe("pingModelByKind tts + timeout", () => {
   });
 
   it("infers tts kind from model metadata when caller omits kind", async () => {
-    fetchMock.mockResolvedValue({
-      ok: true, status: 200,
-      headers: { get: () => "audio/mpeg" },
-      arrayBuffer: async () => new ArrayBuffer(64),
-      text: async () => "",
-    });
+    fetchMock.mockResolvedValue(new Response(new ArrayBuffer(64), {
+      status: 200, headers: { "Content-Type": "audio/mpeg" },
+    }));
     const result = await pingModelByKind("gemini/gemini-2.5-flash-preview-tts", "llm", "http://127.0.0.1:20127");
     expect(result.ok).toBe(true);
     expect(fetchMock.mock.calls[0][0]).toContain("/api/v1/audio/speech");
@@ -52,10 +53,10 @@ describe("pingModelByKind tts + timeout", () => {
   });
 
   it("429 stays inconclusive busy, not failure", async () => {
-    fetchMock.mockResolvedValue({
-      ok: false, status: 429,
-      text: async () => JSON.stringify({ error: { message: "rate limit exceeded" } }),
-    });
+    fetchMock.mockResolvedValue(new Response(
+      JSON.stringify({ error: { message: "rate limit exceeded" } }),
+      { status: 429, headers: { "Content-Type": "application/json" } },
+    ));
     const result = await pingModelByKind("gemini/gemini-3.5-flash-lite", "llm", "http://127.0.0.1:20127");
     expect(result.ok).toBeNull();
     expect(result.inconclusive).toBe(true);

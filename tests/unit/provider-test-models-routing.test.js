@@ -1,4 +1,13 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+// Boundary: upstream lewat fetchConfiguredGuarded/fetchPublic
+// (SSRF guard), bukan fetch global.
+const fetchGuarded = vi.hoisted(() => vi.fn());
+vi.mock("../../src/shared/utils/ssrfGuard.js", async (importOriginal) => ({
+  ...(await importOriginal()),
+  fetchConfiguredGuarded: fetchGuarded,
+  fetchPublic: fetchGuarded,
+  fetchOAuth: fetchGuarded,
+}));
 
 const mocks = vi.hoisted(() => ({
   getProviderConnectionById: vi.fn(),
@@ -26,7 +35,6 @@ vi.mock("next/server", () => ({
   },
 }));
 
-const originalFetch = global.fetch;
 
 describe("provider test-models route kind routing", () => {
   beforeEach(() => {
@@ -37,7 +45,7 @@ describe("provider test-models route kind routing", () => {
     });
     mocks.getApiKeys.mockResolvedValue([{ key: "sk-internal", isActive: true }]);
     mocks.getConsistentMachineId.mockResolvedValue("cli-token");
-    global.fetch = vi.fn((url) => {
+    fetchGuarded.mockReset(); fetchGuarded.mockImplementation((url) => {
       if (String(url).includes("/api/v1/images/generations")) {
         return Promise.resolve(new Response(JSON.stringify({
           created: 1,
@@ -57,7 +65,7 @@ describe("provider test-models route kind routing", () => {
   });
 
   afterEach(() => {
-    global.fetch = originalFetch;
+    
   });
 
   it("routes huggingface image models to /api/v1/images/generations", async () => {
@@ -73,11 +81,12 @@ describe("provider test-models route kind routing", () => {
 
     expect(body.provider).toBe("huggingface");
     expect(body.results.some((r) => r.modelId === "black-forest-labs/FLUX.1-schnell" && r.ok)).toBe(true);
-    expect(global.fetch).toHaveBeenCalledWith(
+    expect(fetchGuarded).toHaveBeenCalledWith(
       expect.stringContaining("/api/v1/images/generations"),
       expect.objectContaining({
         method: "POST",
-      })
+      }),
+      expect.objectContaining({ maxBytes: expect.any(Number) })
     );
   });
 });

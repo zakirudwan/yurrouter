@@ -10,18 +10,24 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+// Boundary: upstream image + unduhan sumber lewat
+// fetchConfiguredGuarded/fetchPublic (SSRF guard), bukan fetch global.
+const fetchGuarded = vi.hoisted(() => vi.fn());
+vi.mock("../../src/shared/utils/ssrfGuard.js", async (importOriginal) => ({
+  ...(await importOriginal()),
+  fetchConfiguredGuarded: fetchGuarded,
+  fetchPublic: fetchGuarded,
+}));
 import { handleImageGenerationCore } from "../../open-sse/handlers/imageGenerationCore.js";
 import { CODEX_CLI_VERSION } from "../../open-sse/config/appConstants.js";
 
-const originalFetch = global.fetch;
 
 describe("handleImageGenerationCore", () => {
   beforeEach(() => {
-    global.fetch = vi.fn();
+    fetchGuarded.mockReset();
   });
 
   afterEach(() => {
-    global.fetch = originalFetch;
     vi.useRealTimers();
   });
 
@@ -52,7 +58,7 @@ describe("handleImageGenerationCore", () => {
   });
 
   it("generates image with OpenAI format", async () => {
-    global.fetch.mockResolvedValueOnce(
+    fetchGuarded.mockResolvedValueOnce(
       new Response(
         JSON.stringify({
           created: 1234567890,
@@ -70,7 +76,7 @@ describe("handleImageGenerationCore", () => {
     });
 
     expect(result.success).toBe(true);
-    expect(global.fetch).toHaveBeenCalledWith(
+    expect(fetchGuarded).toHaveBeenCalledWith(
       "https://api.openai.com/v1/images/generations",
       expect.objectContaining({
         method: "POST",
@@ -79,7 +85,8 @@ describe("handleImageGenerationCore", () => {
           Authorization: "Bearer test-key",
         }),
         body: expect.stringContaining('"prompt":"A cute cat"'),
-      })
+      }),
+      expect.objectContaining({ maxBytes: expect.any(Number) })
     );
 
     const responseBody = await result.response.json();
@@ -88,7 +95,7 @@ describe("handleImageGenerationCore", () => {
   });
 
   it("generates image with Gemini format", async () => {
-    global.fetch.mockResolvedValueOnce(
+    fetchGuarded.mockResolvedValueOnce(
       new Response(
         JSON.stringify({
           candidates: [
@@ -114,12 +121,13 @@ describe("handleImageGenerationCore", () => {
     });
 
     expect(result.success).toBe(true);
-    expect(global.fetch).toHaveBeenCalledWith(
+    expect(fetchGuarded).toHaveBeenCalledWith(
       expect.stringContaining("generativelanguage.googleapis.com"),
       expect.objectContaining({
         method: "POST",
         body: expect.stringContaining('"responseModalities":["TEXT","IMAGE"]'),
-      })
+      }),
+      expect.objectContaining({ maxBytes: expect.any(Number) })
     );
 
     const responseBody = await result.response.json();
@@ -128,7 +136,7 @@ describe("handleImageGenerationCore", () => {
   });
 
   it("generates image with Minimax format", async () => {
-    global.fetch.mockResolvedValueOnce(
+    fetchGuarded.mockResolvedValueOnce(
       new Response(
         JSON.stringify({
           created: 1234567890,
@@ -146,20 +154,21 @@ describe("handleImageGenerationCore", () => {
     });
 
     expect(result.success).toBe(true);
-    expect(global.fetch).toHaveBeenCalledWith(
+    expect(fetchGuarded).toHaveBeenCalledWith(
       "https://api.minimaxi.com/v1/images/generations",
       expect.objectContaining({
         method: "POST",
         headers: expect.objectContaining({
           Authorization: "Bearer test-key",
         }),
-      })
+      }),
+      expect.objectContaining({ maxBytes: expect.any(Number) })
     );
   });
 
   it("generates image with NanoBanana format", async () => {
     vi.useFakeTimers();
-    global.fetch
+    fetchGuarded
       .mockResolvedValueOnce(
         new Response(
           JSON.stringify({ code: 200, data: { taskId: "task-123" } }),
@@ -189,19 +198,20 @@ describe("handleImageGenerationCore", () => {
     const result = await pending;
 
     expect(result.success).toBe(true);
-    const fetchCall = global.fetch.mock.calls[0];
+    const fetchCall = fetchGuarded.mock.calls[0];
     const requestBody = JSON.parse(fetchCall[1].body);
     expect(requestBody.type).toBe("TEXTTOIAMGE");
     expect(requestBody.numImages).toBe(2);
     expect(requestBody.image_size).toBe("9:16");
-    expect(global.fetch).toHaveBeenNthCalledWith(
+    expect(fetchGuarded).toHaveBeenNthCalledWith(
       2,
       "https://api.nanobananaapi.ai/api/v1/nanobanana/record-info?taskId=task-123",
       expect.objectContaining({
         headers: expect.objectContaining({
           Authorization: "Bearer test-key",
         }),
-      })
+      }),
+      expect.objectContaining({ maxBytes: expect.any(Number) })
     );
 
     const responseBody = await result.response.json();
@@ -209,7 +219,7 @@ describe("handleImageGenerationCore", () => {
   });
 
   it("generates image with SD WebUI format", async () => {
-    global.fetch.mockResolvedValueOnce(
+    fetchGuarded.mockResolvedValueOnce(
       new Response(
         JSON.stringify({ images: ["base64sdwebui1", "base64sdwebui2"] }),
         { status: 200, headers: { "Content-Type": "application/json" } }
@@ -224,7 +234,7 @@ describe("handleImageGenerationCore", () => {
     });
 
     expect(result.success).toBe(true);
-    const fetchCall = global.fetch.mock.calls[0];
+    const fetchCall = fetchGuarded.mock.calls[0];
     const requestBody = JSON.parse(fetchCall[1].body);
     expect(requestBody.width).toBe(768);
     expect(requestBody.height).toBe(768);
@@ -235,7 +245,7 @@ describe("handleImageGenerationCore", () => {
   });
 
   it("handles OpenRouter with HTTP-Referer header", async () => {
-    global.fetch.mockResolvedValueOnce(
+    fetchGuarded.mockResolvedValueOnce(
       new Response(
         JSON.stringify({
           created: 1234567890,
@@ -253,19 +263,20 @@ describe("handleImageGenerationCore", () => {
     });
 
     expect(result.success).toBe(true);
-    expect(global.fetch).toHaveBeenCalledWith(
+    expect(fetchGuarded).toHaveBeenCalledWith(
       "https://openrouter.ai/api/v1/images/generations",
       expect.objectContaining({
         headers: expect.objectContaining({
           "HTTP-Referer": "https://endpoint-proxy.local",
           "X-Title": "Endpoint Proxy",
         }),
-      })
+      }),
+      expect.objectContaining({ maxBytes: expect.any(Number) })
     );
   });
 
   it("handles Vercel AI Gateway image generation as OpenAI-compatible", async () => {
-    global.fetch.mockResolvedValueOnce(
+    fetchGuarded.mockResolvedValueOnce(
       new Response(
         JSON.stringify({
           created: 1234567890,
@@ -283,7 +294,7 @@ describe("handleImageGenerationCore", () => {
     });
 
     expect(result.success).toBe(true);
-    expect(global.fetch).toHaveBeenCalledWith(
+    expect(fetchGuarded).toHaveBeenCalledWith(
       "https://ai-gateway.vercel.sh/v1/images/generations",
       expect.objectContaining({
         method: "POST",
@@ -292,17 +303,19 @@ describe("handleImageGenerationCore", () => {
           Authorization: "Bearer vag-test-key",
         }),
         body: expect.stringContaining('"model":"openai/gpt-image-1"'),
-      })
+      }),
+      expect.objectContaining({ maxBytes: expect.any(Number) })
     );
   });
 
   it("handles HuggingFace binary response", async () => {
     const imageBuffer = new Uint8Array([0x89, 0x50, 0x4e, 0x47]); // PNG header
-    global.fetch.mockResolvedValueOnce(
+    fetchGuarded.mockResolvedValueOnce(
       new Response(imageBuffer, {
         status: 200,
         headers: { "Content-Type": "image/png" },
-      })
+      }),
+      expect.objectContaining({ maxBytes: expect.any(Number) })
     );
 
     const result = await handleImageGenerationCore({
@@ -318,7 +331,7 @@ describe("handleImageGenerationCore", () => {
   });
 
   it.each(["gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna"])("generates image with Codex %s-image using current Codex version header", async (model) => {
-    global.fetch.mockResolvedValueOnce(
+    fetchGuarded.mockResolvedValueOnce(
       new Response(
         [
           "event: response.output_item.done",
@@ -350,7 +363,7 @@ describe("handleImageGenerationCore", () => {
     });
 
     expect(result.success).toBe(true);
-    expect(global.fetch).toHaveBeenCalledWith(
+    expect(fetchGuarded).toHaveBeenCalledWith(
       "https://chatgpt.com/backend-api/codex/responses",
       expect.objectContaining({
         method: "POST",
@@ -359,10 +372,11 @@ describe("handleImageGenerationCore", () => {
           "chatgpt-account-id": "account-123",
           version: CODEX_CLI_VERSION,
         }),
-      })
+      }),
+      expect.objectContaining({ maxBytes: expect.any(Number) })
     );
 
-    const fetchCall = global.fetch.mock.calls[0];
+    const fetchCall = fetchGuarded.mock.calls[0];
     const requestBody = JSON.parse(fetchCall[1].body);
     expect(requestBody.model).toBe(model);
     expect(requestBody.tools).toEqual([
@@ -380,7 +394,7 @@ describe("handleImageGenerationCore", () => {
   });
 
   it("generates image with Codex gpt-image-2.5 native OAuth endpoint", async () => {
-    global.fetch.mockResolvedValueOnce(Response.json({
+    fetchGuarded.mockResolvedValueOnce(Response.json({
       created: 123,
       data: [{ b64_json: "base64codeximage" }],
     }));
@@ -400,7 +414,7 @@ describe("handleImageGenerationCore", () => {
     });
 
     expect(result.success).toBe(true);
-    const fetchCall = global.fetch.mock.calls[0];
+    const fetchCall = fetchGuarded.mock.calls[0];
     const requestBody = JSON.parse(fetchCall[1].body);
     expect(fetchCall[0]).toBe("https://chatgpt.com/backend-api/codex/images/generations");
     expect(requestBody.model).toBe("gpt-image-2.5");
@@ -413,7 +427,7 @@ describe("handleImageGenerationCore", () => {
   });
 
   it("surfaces Codex image tool failures from response.failed", async () => {
-    global.fetch.mockResolvedValueOnce(
+    fetchGuarded.mockResolvedValueOnce(
       new Response(
         [
           "event: response.image_generation_call.generating",
@@ -443,7 +457,7 @@ describe("handleImageGenerationCore", () => {
   });
 
   it.each(["gpt-image-2.6-flare", "gpt-image-2.6-sunburst"])("routes Codex %s without the unsupported complexity override", async (model) => {
-    global.fetch.mockResolvedValueOnce(new Response([
+    fetchGuarded.mockResolvedValueOnce(new Response([
       "event: response.output_item.done",
       'data: {"item":{"type":"image_generation_call","result":"base64codeximage"}}',
       "",
@@ -464,7 +478,7 @@ describe("handleImageGenerationCore", () => {
     });
 
     expect(result.success).toBe(true);
-    const requestBody = JSON.parse(global.fetch.mock.calls[0][1].body);
+    const requestBody = JSON.parse(fetchGuarded.mock.calls[0][1].body);
     expect(requestBody.model).toBe("gpt-6-sol");
     expect(requestBody.tools).toEqual([{
       type: "image_generation",
@@ -477,7 +491,7 @@ describe("handleImageGenerationCore", () => {
   });
 
   it("generates image with Cloudflare Workers AI JSON response", async () => {
-    global.fetch.mockResolvedValueOnce(
+    fetchGuarded.mockResolvedValueOnce(
       new Response(
         JSON.stringify({
           result: { image: "base64cloudflare" },
@@ -500,7 +514,7 @@ describe("handleImageGenerationCore", () => {
     });
 
     expect(result.success).toBe(true);
-    expect(global.fetch).toHaveBeenCalledWith(
+    expect(fetchGuarded).toHaveBeenCalledWith(
       "https://api.cloudflare.com/client/v4/accounts/cf-account/ai/run/@cf/leonardo/lucid-origin",
       expect.objectContaining({
         method: "POST",
@@ -508,10 +522,11 @@ describe("handleImageGenerationCore", () => {
           "Content-Type": "application/json",
           Authorization: "Bearer cf-token",
         }),
-      })
+      }),
+      expect.objectContaining({ maxBytes: expect.any(Number) })
     );
 
-    const fetchCall = global.fetch.mock.calls[0];
+    const fetchCall = fetchGuarded.mock.calls[0];
     const requestBody = JSON.parse(fetchCall[1].body);
     expect(requestBody.prompt).toBe("A lighthouse");
     expect(requestBody.width).toBe(1024);
@@ -522,7 +537,7 @@ describe("handleImageGenerationCore", () => {
   });
 
   it("uses multipart form data for Cloudflare FLUX.2 models", async () => {
-    global.fetch.mockResolvedValueOnce(
+    fetchGuarded.mockResolvedValueOnce(
       new Response(
         JSON.stringify({
           result: { image: "base64flux2" },
@@ -544,7 +559,7 @@ describe("handleImageGenerationCore", () => {
 
     expect(result.success).toBe(true);
 
-    const fetchCall = global.fetch.mock.calls[0];
+    const fetchCall = fetchGuarded.mock.calls[0];
     expect(fetchCall[1].headers).not.toHaveProperty("Content-Type");
     expect(fetchCall[1].body).toBeInstanceOf(FormData);
     expect(fetchCall[1].body.get("prompt")).toBe("A mountain lake");
@@ -554,7 +569,7 @@ describe("handleImageGenerationCore", () => {
   });
 
   it("resolves Cloudflare img2img and inpainting URL inputs before sending", async () => {
-    global.fetch
+    fetchGuarded
       .mockResolvedValueOnce(new Response(new Uint8Array([1, 2, 3]), { status: 200, headers: { "Content-Type": "image/png" } }))
       .mockResolvedValueOnce(new Response(new Uint8Array([4, 5, 6]), { status: 200, headers: { "Content-Type": "image/png" } }))
       .mockResolvedValueOnce(
@@ -580,10 +595,10 @@ describe("handleImageGenerationCore", () => {
     });
 
     expect(result.success).toBe(true);
-    expect(global.fetch).toHaveBeenNthCalledWith(1, "https://example.com/source.png");
-    expect(global.fetch).toHaveBeenNthCalledWith(2, "https://example.com/mask.png");
+    expect(fetchGuarded).toHaveBeenNthCalledWith(1, "https://example.com/source.png", {}, expect.objectContaining({ maxBytes: expect.any(Number) }));
+    expect(fetchGuarded).toHaveBeenNthCalledWith(2, "https://example.com/mask.png", {}, expect.objectContaining({ maxBytes: expect.any(Number) }));
 
-    const providerCall = global.fetch.mock.calls[2];
+    const providerCall = fetchGuarded.mock.calls[2];
     expect(providerCall[0]).toBe("https://api.cloudflare.com/client/v4/accounts/cf-account/ai/run/@cf/runwayml/stable-diffusion-v1-5-inpainting");
     const requestBody = JSON.parse(providerCall[1].body);
     expect(requestBody.image).toEqual([1, 2, 3]);
@@ -594,7 +609,7 @@ describe("handleImageGenerationCore", () => {
   });
 
   it("handles provider error responses", async () => {
-    global.fetch.mockResolvedValueOnce(
+    fetchGuarded.mockResolvedValueOnce(
       new Response(
         JSON.stringify({ error: { message: "Rate limit exceeded" } }),
         { status: 429, headers: { "Content-Type": "application/json" } }
@@ -614,7 +629,7 @@ describe("handleImageGenerationCore", () => {
   });
 
   it("handles network errors", async () => {
-    global.fetch.mockRejectedValueOnce(new Error("Network timeout"));
+    fetchGuarded.mockRejectedValueOnce(new Error("Network timeout"));
 
     const result = await handleImageGenerationCore({
       body: { prompt: "test" },
@@ -629,7 +644,7 @@ describe("handleImageGenerationCore", () => {
   });
 
   it("calls onRequestSuccess callback on success", async () => {
-    global.fetch.mockResolvedValueOnce(
+    fetchGuarded.mockResolvedValueOnce(
       new Response(
         JSON.stringify({
           created: 1234567890,

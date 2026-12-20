@@ -12,6 +12,13 @@ vi.mock("../../open-sse/utils/proxyFetch.js", async (importOriginal) => ({
   ...(await importOriginal()),
   proxyAwareFetch: (...args) => proxyFetchMock(...args),
 }));
+// Boundary: katalog live + validasi API key/profile lewat fetchOAuth
+// (SSRF guard), bukan fetch global.
+const mocks = vi.hoisted(() => ({ fetchOAuth: vi.fn() }));
+vi.mock("../../src/shared/utils/ssrfGuard.js", async (importOriginal) => ({
+  ...(await importOriginal()),
+  fetchOAuth: mocks.fetchOAuth,
+}));
 
 const { KIRO_IDE_VERSION } = await import("../../open-sse/config/kiroClient.js");
 const { buildKiroIdentityHeaders } = await import("../../open-sse/shared/kiroIdentity.js");
@@ -51,12 +58,15 @@ function expectCurrentIdentity(headers) {
 }
 
 function okJson(body) {
-  return { ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body) };
+  return new Response(JSON.stringify(body), {
+    status: 200, headers: { "Content-Type": "application/json" },
+  });
 }
 
 afterEach(() => {
   vi.unstubAllGlobals();
   proxyFetchMock.mockReset();
+  mocks.fetchOAuth.mockReset();
   clearKiroModelCache();
 });
 
@@ -84,8 +94,8 @@ describe("Kiro client identity (#5613)", () => {
   });
 
   it("sends the identity on the live model catalog", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(okJson({ models: [{ modelId: "auto", modelName: "Auto" }] }));
-    vi.stubGlobal("fetch", fetchMock);
+    const fetchMock = mocks.fetchOAuth;
+    fetchMock.mockImplementation(async () => okJson({ models: [{ modelId: "auto", modelName: "Auto" }] }));
     await resolveKiroModels(credentials, { forceRefresh: true });
     const { ua } = expectCurrentIdentity(fetchMock.mock.calls[0][1].headers);
     expect(ua).toContain("api/codewhispererruntime#1.0.0 m/N,E ");
@@ -99,11 +109,11 @@ describe("Kiro client identity (#5613)", () => {
   });
 
   it("sends the identity on API-key validation, profile and model discovery", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(okJson({
+    const fetchMock = mocks.fetchOAuth;
+    fetchMock.mockImplementation(async () => okJson({
       models: [{ modelId: "auto" }],
       profiles: [{ arn: "arn:aws:codewhisperer:us-east-1:123456789012:profile/ABC" }],
     }));
-    vi.stubGlobal("fetch", fetchMock);
     const service = new KiroService();
     await service.listAvailableApiKeyModels("test-api-key");
     await service.listAvailableProfiles("test-access-token");

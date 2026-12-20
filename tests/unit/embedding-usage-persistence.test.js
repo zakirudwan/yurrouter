@@ -34,6 +34,9 @@ vi.mock("../../src/sse/utils/logger.js", () => ({
 vi.mock("../../src/sse/services/tokenRefresh.js", () => ({
   updateProviderCredentials: vi.fn(),
   checkAndRefreshToken: async (_provider, credentials) => credentials,
+  refreshConnectionCredentials: async (_provider, credentials) => ({
+    credentials, refreshed: false, casApplied: null,
+  }),
 }));
 vi.mock("@/lib/usageDb.js", () => ({ saveRequestUsage: mocks.saveRequestUsage }));
 

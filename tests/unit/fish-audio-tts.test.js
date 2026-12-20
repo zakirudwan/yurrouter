@@ -1,4 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+// Boundary: upstream lewat fetchConfiguredGuarded/fetchPublic
+// (SSRF guard), bukan fetch global.
+const fetchGuarded = vi.hoisted(() => vi.fn());
+vi.mock("../../src/shared/utils/ssrfGuard.js", async (importOriginal) => ({
+  ...(await importOriginal()),
+  fetchConfiguredGuarded: fetchGuarded,
+  fetchPublic: fetchGuarded,
+  fetchOAuth: fetchGuarded,
+}));
 
 import REGISTRY from "../../open-sse/providers/registry/index.js";
 import { PROVIDER_MEDIA } from "../../open-sse/providers/index.js";
@@ -8,12 +17,10 @@ import { AI_PROVIDERS } from "@/shared/constants/providers";
 const AUDIO = new Uint8Array(256).fill(7);
 
 function okResponse() {
-  return {
-    ok: true,
+  return new Response(AUDIO, {
     status: 200,
-    headers: new Headers({ "content-type": "audio/mpeg" }),
-    arrayBuffer: async () => AUDIO.buffer,
-  };
+    headers: { "Content-Type": "audio/mpeg" },
+  });
 }
 
 describe("Fish Audio TTS provider", () => {
@@ -50,8 +57,9 @@ describe("Fish Audio TTS request shape", () => {
   let fetchMock;
 
   beforeEach(() => {
-    fetchMock = vi.fn(async () => okResponse());
-    global.fetch = fetchMock;
+    fetchGuarded.mockReset();
+    fetchGuarded.mockImplementation(async () => okResponse());
+    fetchMock = fetchGuarded;
   });
 
   const callArgs = () => {
@@ -96,11 +104,10 @@ describe("Fish Audio TTS request shape", () => {
   });
 
   it("surfaces the upstream error message", async () => {
-    global.fetch = vi.fn(async () => ({
-      ok: false,
-      status: 402,
-      text: async () => JSON.stringify({ message: "Insufficient credit" }),
-    }));
+    fetchGuarded.mockImplementation(async () => new Response(
+      JSON.stringify({ message: "Insufficient credit" }),
+      { status: 402, headers: { "Content-Type": "application/json" } },
+    ));
 
     await expect(
       handler({ baseUrl: "u", apiKey: "k", text: "t", modelId: "s1", voiceId: "" }),

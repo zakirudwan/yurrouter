@@ -1,4 +1,13 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+// Boundary: upstream lewat fetchConfiguredGuarded/fetchPublic
+// (SSRF guard), bukan fetch global.
+const fetchGuarded = vi.hoisted(() => vi.fn());
+vi.mock("../../src/shared/utils/ssrfGuard.js", async (importOriginal) => ({
+  ...(await importOriginal()),
+  fetchConfiguredGuarded: fetchGuarded,
+  fetchPublic: fetchGuarded,
+  fetchOAuth: fetchGuarded,
+}));
 
 const mocks = vi.hoisted(() => ({
   getApiKeys: vi.fn(),
@@ -24,14 +33,13 @@ vi.mock("next/server", () => ({
   },
 }));
 
-const originalFetch = global.fetch;
 
 describe("model test route kind routing", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.getApiKeys.mockResolvedValue([{ key: "sk-internal", isActive: true }]);
     mocks.getConsistentMachineId.mockResolvedValue("cli-token");
-    global.fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+    fetchGuarded.mockReset(); fetchGuarded.mockResolvedValue(new Response(JSON.stringify({
       created: 1,
       data: [{ b64_json: "abc" }],
     }), {
@@ -41,7 +49,7 @@ describe("model test route kind routing", () => {
   });
 
   afterEach(() => {
-    global.fetch = originalFetch;
+    
   });
 
   it("routes image model tests to /api/v1/images/generations", async () => {
@@ -60,7 +68,7 @@ describe("model test route kind routing", () => {
     const body = await res.json();
 
     expect(body.ok).toBe(true);
-    expect(global.fetch).toHaveBeenCalledWith(
+    expect(fetchGuarded).toHaveBeenCalledWith(
       expect.stringContaining("/api/v1/images/generations"),
       expect.objectContaining({
         method: "POST",
@@ -68,12 +76,13 @@ describe("model test route kind routing", () => {
           model: "hf/black-forest-labs/FLUX.1-schnell",
           prompt: "test",
         }),
-      })
+      }),
+      expect.objectContaining({ maxBytes: expect.any(Number) })
     );
   });
 
   it("routes embedding model tests to /api/v1/embeddings", async () => {
-    global.fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+    fetchGuarded.mockReset(); fetchGuarded.mockResolvedValue(new Response(JSON.stringify({
       data: [{ embedding: [0.1, 0.2] }],
     }), {
       status: 200,
@@ -95,7 +104,7 @@ describe("model test route kind routing", () => {
     const body = await res.json();
 
     expect(body.ok).toBe(true);
-    expect(global.fetch).toHaveBeenCalledWith(
+    expect(fetchGuarded).toHaveBeenCalledWith(
       expect.stringContaining("/api/v1/embeddings"),
       expect.objectContaining({
         method: "POST",
@@ -103,12 +112,13 @@ describe("model test route kind routing", () => {
           model: "voyage/voyage-3-large",
           input: "test",
         }),
-      })
+      }),
+      expect.objectContaining({ maxBytes: expect.any(Number) })
     );
   });
 
   it("fails embedding model tests when provider returns no embedding data", async () => {
-    global.fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+    fetchGuarded.mockReset(); fetchGuarded.mockResolvedValue(new Response(JSON.stringify({
       data: [{ embedding: null }],
     }), {
       status: 200,
@@ -134,7 +144,7 @@ describe("model test route kind routing", () => {
   });
 
   it("routes stt model tests to /api/v1/audio/transcriptions", async () => {
-    global.fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+    fetchGuarded.mockReset(); fetchGuarded.mockResolvedValue(new Response(JSON.stringify({
       text: "test",
     }), {
       status: 200,
@@ -156,17 +166,18 @@ describe("model test route kind routing", () => {
     const body = await res.json();
 
     expect(body.ok).toBe(true);
-    expect(global.fetch).toHaveBeenCalledWith(
+    expect(fetchGuarded).toHaveBeenCalledWith(
       expect.stringContaining("/api/v1/audio/transcriptions"),
       expect.objectContaining({
         method: "POST",
         body: expect.any(FormData),
-      })
+      }),
+      expect.objectContaining({ maxBytes: expect.any(Number) })
     );
   });
 
   it("returns formatted HTTP errors for non-2xx embedding responses", async () => {
-    global.fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+    fetchGuarded.mockReset(); fetchGuarded.mockResolvedValue(new Response(JSON.stringify({
       error: { message: "bad upstream" },
     }), {
       status: 502,

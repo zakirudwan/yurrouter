@@ -105,6 +105,12 @@ jobs:
         # daftar (openai-to-kiro s.d. extract-usage-cache-shapes),
         # bukti shard hijau + rerun 20/20 file 455/455 tes tanpa retry
         # + shuffle hijau. Allowlist 135, advisory 484 (8 shard).
+        # Tranche fix advisory 21 Des 2026 (batch ini): 38 file terakhir
+        # daftar (cli-tools-add-all-active-models s.d. codex-image-fetch)
+        # sesudah fix test-only drift/mock boundary + 9 hijau langsung;
+        # gate tranche rerun+shuffle retry0 maxWorkers2 hijau
+        # (satu rerun awal 1 tes merah beban, 4 run berikut 339/339).
+        # Allowlist 175, advisory 446 (8 shard).
         env:
           PUBLISH_GATE: ${{ inputs.publish_gate }}
         run: |
@@ -213,7 +219,45 @@ jobs:
             unit/cached-token-usage.test.js \
             unit/evals.test.js \
             unit/extract-usage-cache-shapes.test.js \
-            unit/compression-shadow.test.js; do
+            unit/compression-shadow.test.js \
+            unit/cli-tools-add-all-active-models.test.js \
+            unit/codex-image-models.test.js \
+            unit/codex-image-plan-gate.test.js \
+            unit/codex-image-usage-persistence.test.js \
+            unit/codex-native-image-generation.test.js \
+            unit/codex-refresh-token.test.js \
+            unit/codex-stt-persisted-refresh.test.js \
+            unit/elevenlabs-stt.test.js \
+            unit/elevenlabs-tts.test.js \
+            unit/embedding-usage-persistence.test.js \
+            unit/embeddingsCore.test.js \
+            unit/huggingface-image-end-to-end.test.js \
+            unit/kiro-external-idp.test.js \
+            unit/kiro-version-gate-5613.test.js \
+            unit/minimax-tts.test.js \
+            unit/model-test-routing.test.js \
+            unit/ollama-local-embeddings.test.js \
+            unit/ollama-local-tts.test.js \
+            unit/ping-reasoning-models-3010.test.js \
+            unit/ping-tts-timeout-inconclusive.test.js \
+            unit/provider-test-models-routing.test.js \
+            unit/stt-multipart-undici.test.js \
+            unit/token-refresh-generic.test.js \
+            unit/use-provider-models-noauth.test.js \
+            unit/video-providers.test.js \
+            unit/xai-oauth-service.test.js \
+            unit/xai-video-core.test.js \
+            unit/xai-video-handler.test.js \
+            unit/xiaomi-mimo-tts.test.js \
+            unit/tool-result-image-url.test.js \
+            unit/hermes-vision-detection.test.js \
+            unit/prefetch-images.test.js \
+            unit/kenari-deepseek-vision-zed-modal.test.js \
+            unit/codex-stt.test.js \
+            unit/kiro-image-forwarding.test.js \
+            unit/codex-stt-ui.test.js \
+            unit/codex-stt-app.test.js \
+            unit/codex-image-fetch.test.js; do
             if [ -f "$f" ]; then files="$files $f"; else missing="$missing $f"; fi
           done
           if [ -n "$missing" ]; then

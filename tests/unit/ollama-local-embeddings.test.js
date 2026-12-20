@@ -1,4 +1,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+// Boundary: upstream lewat fetchConfiguredGuarded/fetchPublic
+// (SSRF guard), bukan fetch global.
+const fetchGuarded = vi.hoisted(() => vi.fn());
+vi.mock("../../src/shared/utils/ssrfGuard.js", async (importOriginal) => ({
+  ...(await importOriginal()),
+  fetchConfiguredGuarded: fetchGuarded,
+  fetchPublic: fetchGuarded,
+  fetchOAuth: fetchGuarded,
+}));
 import { getEmbeddingAdapter } from "../../open-sse/handlers/embeddingProviders/index.js";
 import { handleEmbeddingsCore } from "../../open-sse/handlers/embeddingsCore.js";
 import { AI_PROVIDERS, getProvidersByKind } from "../../src/shared/constants/providers.js";
@@ -36,7 +45,7 @@ function makeOptions(overrides = {}) {
 
 describe("Ollama Local Embeddings Integration", () => {
   beforeEach(() => {
-    vi.stubGlobal("fetch", vi.fn());
+    fetchGuarded.mockReset();
   });
 
   afterEach(() => {
@@ -87,18 +96,19 @@ describe("Ollama Local Embeddings Integration", () => {
   });
 
   it("routes embeddings to default host http://localhost:11434/v1/embeddings", async () => {
-    vi.mocked(fetch).mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
+    fetchGuarded.mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
 
     const result = await handleEmbeddingsCore(makeOptions());
 
     expect(result.success).toBe(true);
-    expect(fetch).toHaveBeenCalledWith(
+    expect(fetchGuarded).toHaveBeenCalledWith(
       "http://localhost:11434/v1/embeddings",
       expect.objectContaining({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ model: "nomic-embed-text", input: "Hello world", encoding_format: "float" }),
-      })
+      }),
+      expect.objectContaining({ maxBytes: expect.any(Number) })
     );
   });
 
@@ -123,13 +133,13 @@ describe("Ollama Local Embeddings Integration", () => {
   });
 
   it("handles dimensions parameter properly when provided", async () => {
-    vi.mocked(fetch).mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
+    fetchGuarded.mockResolvedValueOnce(makeProviderResponse(VALID_EMBEDDING_RESPONSE));
 
     await handleEmbeddingsCore(makeOptions({
       body: { model: "nomic-embed-text", input: "Hello world", dimensions: 512 },
     }));
 
-    const [, init] = vi.mocked(fetch).mock.calls[0];
+    const [, init] = fetchGuarded.mock.calls[0];
     const sent = JSON.parse(init.body);
     expect(sent.dimensions).toBe(512);
   });

@@ -1,4 +1,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+// Boundary: upstream lewat fetchConfiguredGuarded/fetchPublic
+// (SSRF guard), bukan fetch global.
+const fetchGuarded = vi.hoisted(() => vi.fn());
+vi.mock("../../src/shared/utils/ssrfGuard.js", async (importOriginal) => ({
+  ...(await importOriginal()),
+  fetchConfiguredGuarded: fetchGuarded,
+  fetchPublic: fetchGuarded,
+  fetchOAuth: fetchGuarded,
+}));
 import { handleTtsCore } from "../../open-sse/handlers/ttsCore.js";
 import { buildTtsProviderModels, getTtsVoicesForModel } from "../../open-sse/config/ttsModels.js";
 import { AI_PROVIDERS, getProvidersByKind } from "../../src/shared/constants/providers.js";
@@ -6,10 +15,9 @@ import { getTtsAdapter } from "../../open-sse/handlers/ttsProviders/index.js";
 import { PROVIDER_MODELS } from "../../open-sse/config/providerModels.js";
 import { TTS_PROVIDER_CONFIG } from "../../src/shared/constants/ttsProviders.js";
 
-const originalFetch = global.fetch;
 
 function mockOllamaAudioResponse() {
-  global.fetch.mockResolvedValueOnce(
+  fetchGuarded.mockResolvedValueOnce(
     new Response(
       Buffer.from([0x52, 0x49, 0x46, 0x46, 0x24, 0, 0, 0, 0x57, 0x41, 0x56, 0x45, ...new Array(100).fill(0)]),
       { status: 200, headers: { "Content-Type": "audio/wav" } }
@@ -19,11 +27,11 @@ function mockOllamaAudioResponse() {
 
 describe("Ollama Local TTS", () => {
   beforeEach(() => {
-    global.fetch = vi.fn();
+    fetchGuarded.mockReset();
   });
 
   afterEach(() => {
-    global.fetch = originalFetch;
+    
   });
 
   it("posts to /v1/audio/speech with model, input, voice, and response_format", async () => {
@@ -38,10 +46,10 @@ describe("Ollama Local TTS", () => {
     });
 
     expect(result.success).toBe(true);
-    expect(global.fetch.mock.calls[0][0]).toBe("http://localhost:11434/v1/audio/speech");
-    expect(global.fetch.mock.calls[0][1].method).toBe("POST");
+    expect(fetchGuarded.mock.calls[0][0]).toBe("http://localhost:11434/v1/audio/speech");
+    expect(fetchGuarded.mock.calls[0][1].method).toBe("POST");
 
-    const sent = JSON.parse(global.fetch.mock.calls[0][1].body);
+    const sent = JSON.parse(fetchGuarded.mock.calls[0][1].body);
     expect(sent.model).toBe("phonon");
     expect(sent.voice).toBe("Zoey");
     expect(sent.input).toBe("Hello from Ollama Phonon");
@@ -63,7 +71,7 @@ describe("Ollama Local TTS", () => {
       responseFormat: "mp3",
     });
 
-    const sent = JSON.parse(global.fetch.mock.calls[0][1].body);
+    const sent = JSON.parse(fetchGuarded.mock.calls[0][1].body);
     expect(sent.model).toBe("phonon");
     expect(sent.voice).toBe("default");
     expect(sent.response_format).toBe("wav");
@@ -79,7 +87,7 @@ describe("Ollama Local TTS", () => {
       responseFormat: "wav",
     });
 
-    const sent = JSON.parse(global.fetch.mock.calls[0][1].body);
+    const sent = JSON.parse(fetchGuarded.mock.calls[0][1].body);
     expect(sent.model).toBe("phonon:multilingual");
     expect(sent.voice).toBe("Zoey");
     expect(sent.response_format).toBe("wav");
@@ -101,17 +109,17 @@ describe("Ollama Local TTS", () => {
       responseFormat: "wav",
     });
 
-    expect(global.fetch.mock.calls[0][0]).toBe("http://192.168.1.100:11434/v1/audio/speech");
-    expect(global.fetch.mock.calls[0][1].headers.Authorization).toBe("Bearer custom-token");
+    expect(fetchGuarded.mock.calls[0][0]).toBe("http://192.168.1.100:11434/v1/audio/speech");
+    expect(fetchGuarded.mock.calls[0][1].headers.Authorization).toBe("Bearer custom-token");
 
-    const sent = JSON.parse(global.fetch.mock.calls[0][1].body);
+    const sent = JSON.parse(fetchGuarded.mock.calls[0][1].body);
     expect(sent.voice).toBe("Easton");
   });
 
   it("handles connection failure with informative error message", async () => {
     const error = new Error("fetch failed");
     error.cause = { code: "ECONNREFUSED" };
-    global.fetch.mockRejectedValueOnce(error);
+    fetchGuarded.mockRejectedValueOnce(error);
 
     const result = await handleTtsCore({
       provider: "ollama-local",

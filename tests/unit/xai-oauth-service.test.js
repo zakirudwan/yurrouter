@@ -1,14 +1,26 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+// Boundary: discovery + token exchange xAI lewat fetchOAuth
+// (SSRF guard, allowHosts .x.ai), bukan fetch global.
+const mocks = vi.hoisted(() => ({ fetchOAuth: vi.fn() }));
+vi.mock("../../src/shared/utils/ssrfGuard.js", async (importOriginal) => ({
+  ...(await importOriginal()),
+  fetchOAuth: mocks.fetchOAuth,
+}));
+const fetchMock = mocks.fetchOAuth;
+function jsonOnce(body) {
+  return new Response(JSON.stringify(body), {
+    status: 200, headers: { "Content-Type": "application/json" },
+  });
+}
+
 describe("xai/oauth service", { timeout: 30000 }, () => {
   beforeEach(async () => {
     vi.resetModules();
     vi.restoreAllMocks();
-    // Import first: the provider chain patches global fetch (proxyFetch),
-    // which would overwrite a mock stubbed before the import.
+    mocks.fetchOAuth.mockReset();
     await import("../../src/lib/oauth/providers.js");
     await import("../../src/lib/oauth/services/xai.js");
-    vi.stubGlobal("fetch", vi.fn());
   });
 
   it("validates discovered endpoints are https x.ai URLs", async () => {
@@ -26,22 +38,20 @@ describe("xai/oauth service", { timeout: 30000 }, () => {
   });
 
   it("discovers endpoints without custom user-agent headers", async () => {
-    fetch.mockResolvedValueOnce({
-      ok: true,
-      json: async () => ({
+    fetchMock.mockResolvedValueOnce(jsonOnce({
         authorization_endpoint: "https://auth.x.ai/oauth2/authorize",
         token_endpoint: "https://auth.x.ai/oauth2/token",
-      }),
-    });
+      }));
 
     const { discoverEndpoints } = await import("../../src/lib/oauth/services/xai.js");
     await expect(discoverEndpoints()).resolves.toEqual({
       authorizeUrl: "https://auth.x.ai/oauth2/authorize",
       tokenUrl: "https://auth.x.ai/oauth2/token",
     });
-    expect(fetch).toHaveBeenCalledWith(
+    expect(fetchMock).toHaveBeenCalledWith(
       "https://auth.x.ai/.well-known/openid-configuration",
-      expect.objectContaining({ headers: { Accept: "application/json" } })
+      expect.objectContaining({ headers: { Accept: "application/json" } }),
+      expect.objectContaining({ allowHosts: [".x.ai"], httpsOnly: true })
     );
   });
 
@@ -68,13 +78,10 @@ describe("xai/oauth service", { timeout: 30000 }, () => {
   });
 
   it("generates dashboard auth data with CLIProxyAPI PKCE size and discovered endpoints", async () => {
-    fetch.mockResolvedValueOnce({
-      ok: true,
-      json: async () => ({
+    fetchMock.mockResolvedValueOnce(jsonOnce({
         authorization_endpoint: "https://auth.x.ai/oauth2/authorize-from-discovery",
         token_endpoint: "https://auth.x.ai/oauth2/token-from-discovery",
-      }),
-    });
+      }));
 
     const { generateAuthData } = await import("../../src/lib/oauth/providers.js");
     const data = await generateAuthData("xai", "http://127.0.0.1:56121/callback");
@@ -89,7 +96,6 @@ describe("xai/oauth service", { timeout: 30000 }, () => {
   });
 
   it("exchanges dashboard codes against the discovered xAI token endpoint", async () => {
-    const fetchMock = fetch;
     fetchMock
       .mockResolvedValueOnce({
         ok: true,

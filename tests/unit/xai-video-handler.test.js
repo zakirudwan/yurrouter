@@ -24,6 +24,15 @@ const authMocks = vi.hoisted(() => ({
 const tokenMocks = vi.hoisted(() => ({
   checkAndRefreshToken: vi.fn(async (_p, creds) => creds),
   updateProviderCredentials: vi.fn(async () => {}),
+  refreshConnectionCredentials: vi.fn(async (_p, credentials) => ({
+    credentials, refreshed: false, casApplied: null,
+  })),
+}));
+// Boundary: upstream video lewat fetchConfiguredGuarded (SSRF guard).
+const fetchGuarded = vi.hoisted(() => vi.fn());
+vi.mock("../../src/shared/utils/ssrfGuard.js", async (importOriginal) => ({
+  ...(await importOriginal()),
+  fetchConfiguredGuarded: fetchGuarded,
 }));
 
 vi.mock("@/sse/services/auth.js", () => authMocks);
@@ -39,7 +48,6 @@ vi.mock("@/sse/utils/logger.js", () => ({ info: vi.fn(), warn: vi.fn(), error: v
 
 import { handleVideoCreate, handleVideoGet } from "@/sse/handlers/videoGeneration.js";
 
-const originalFetch = global.fetch;
 
 const jsonResponse = (body, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -60,21 +68,17 @@ const account = (overrides = {}) => ({
 });
 
 beforeEach(() => {
-  global.fetch = vi.fn();
+  fetchGuarded.mockReset();
   authMocks.getProviderCredentials.mockReset();
   authMocks.markAccountUnavailable.mockClear();
   authMocks.clearAccountError.mockClear();
   tokenMocks.checkAndRefreshToken.mockClear();
 });
 
-afterEach(() => {
-  global.fetch = originalFetch;
-});
-
 describe("handleVideoCreate", () => {
   it("strips the xai/ prefix from model before forwarding", async () => {
     authMocks.getProviderCredentials.mockResolvedValueOnce(account());
-    global.fetch.mockResolvedValueOnce(jsonResponse({ request_id: "r1" }));
+    fetchGuarded.mockResolvedValueOnce(jsonResponse({ request_id: "r1" }));
 
     const res = await handleVideoCreate(
       makeRequest({ model: "xai/grok-imagine-video", prompt: "a cat" }),
@@ -82,20 +86,20 @@ describe("handleVideoCreate", () => {
     );
 
     expect(res.status).toBe(200);
-    const forwarded = JSON.parse(global.fetch.mock.calls[0][1].body);
+    const forwarded = JSON.parse(fetchGuarded.mock.calls[0][1].body);
     expect(forwarded.model).toBe("grok-imagine-video");
     expect(forwarded.prompt).toBe("a cat");
   });
 
   it("forwards the original raw JSON bytes when no rewrite is needed", async () => {
     authMocks.getProviderCredentials.mockResolvedValueOnce(account());
-    global.fetch.mockResolvedValueOnce(jsonResponse({ request_id: "r1" }));
+    fetchGuarded.mockResolvedValueOnce(jsonResponse({ request_id: "r1" }));
 
     // Odd spacing survives only if we forward the raw string untouched
     const raw = '{ "model" : "grok-imagine-video",  "prompt" : "spaced" }';
     await handleVideoCreate(makeRequest(raw), "generations");
 
-    expect(global.fetch.mock.calls[0][1].body).toBe(raw);
+    expect(fetchGuarded.mock.calls[0][1].body).toBe(raw);
   });
 
   it("rejects providers without video support", async () => {
@@ -105,12 +109,12 @@ describe("handleVideoCreate", () => {
     );
     expect(res.status).toBe(400);
     expect(await res.text()).toContain("does not support video generation");
-    expect(global.fetch).not.toHaveBeenCalled();
+    expect(fetchGuarded).not.toHaveBeenCalled();
   });
 
   it("returns the serving connection id in x-yurrouter-connection-id", async () => {
     authMocks.getProviderCredentials.mockResolvedValueOnce(account({ connectionId: "conn-77" }));
-    global.fetch.mockResolvedValueOnce(jsonResponse({ request_id: "r1" }));
+    fetchGuarded.mockResolvedValueOnce(jsonResponse({ request_id: "r1" }));
 
     const res = await handleVideoCreate(makeRequest({ prompt: "x" }), "generations");
     expect(res.headers.get("x-yurrouter-connection-id")).toBe("conn-77");
@@ -119,7 +123,7 @@ describe("handleVideoCreate", () => {
 
   it("honors preferred x-connection-id when selecting the account", async () => {
     authMocks.getProviderCredentials.mockResolvedValueOnce(account());
-    global.fetch.mockResolvedValueOnce(jsonResponse({ request_id: "r1" }));
+    fetchGuarded.mockResolvedValueOnce(jsonResponse({ request_id: "r1" }));
 
     await handleVideoCreate(
       makeRequest({ prompt: "x" }, { headers: { "x-connection-id": "conn-9" } }),
@@ -135,7 +139,7 @@ describe("handleVideoCreate", () => {
     authMocks.getProviderCredentials
       .mockResolvedValueOnce(account({ connectionId: "conn-1", refreshToken: null }))
       .mockResolvedValueOnce(account({ connectionId: "conn-2", accessToken: "tok-2", refreshToken: null }));
-    global.fetch
+    fetchGuarded
       .mockResolvedValueOnce(jsonResponse({ error: "unauthorized" }, 401))
       .mockResolvedValueOnce(jsonResponse({ request_id: "r2" }));
 
@@ -144,24 +148,24 @@ describe("handleVideoCreate", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("x-yurrouter-connection-id")).toBe("conn-2");
     expect(authMocks.markAccountUnavailable).toHaveBeenCalledWith(
-      "conn-1", 401, expect.any(String), "xai", null
+      "conn-1", 401, expect.any(String), "xai", null, null, null
     );
   });
 
   it("does NOT rotate accounts on a 500 creation error (job may exist upstream)", async () => {
     authMocks.getProviderCredentials.mockResolvedValueOnce(account({ refreshToken: null }));
-    global.fetch.mockResolvedValueOnce(jsonResponse({ error: "boom" }, 500));
+    fetchGuarded.mockResolvedValueOnce(jsonResponse({ error: "boom" }, 500));
 
     const res = await handleVideoCreate(makeRequest({ prompt: "x" }), "generations");
 
     expect(res.status).toBe(500);
-    expect(global.fetch).toHaveBeenCalledTimes(1);
+    expect(fetchGuarded).toHaveBeenCalledTimes(1);
     expect(authMocks.getProviderCredentials).toHaveBeenCalledTimes(1);
   });
 
   it("forwards multipart bodies byte-exact with default xai provider", async () => {
     authMocks.getProviderCredentials.mockResolvedValueOnce(account());
-    global.fetch.mockResolvedValueOnce(jsonResponse({ request_id: "r-mp" }));
+    fetchGuarded.mockResolvedValueOnce(jsonResponse({ request_id: "r-mp" }));
 
     const boundary = "----handlerBoundary";
     const raw = `--${boundary}\r\nContent-Disposition: form-data; name="prompt"\r\n\r\nedit\r\n--${boundary}--\r\n`;
@@ -174,7 +178,7 @@ describe("handleVideoCreate", () => {
     const res = await handleVideoCreate(req, "edits");
     expect(res.status).toBe(200);
 
-    const [url, init] = global.fetch.mock.calls[0];
+    const [url, init] = fetchGuarded.mock.calls[0];
     expect(url).toBe("https://api.x.ai/v1/videos/edits");
     expect(Buffer.from(init.body).toString()).toBe(raw);
     expect(init.headers["Content-Type"]).toContain(boundary);
@@ -196,7 +200,7 @@ describe("handleVideoCreate", () => {
 describe("handleVideoGet", () => {
   it("polls upstream pinned to the x-connection-id account and passes status through", async () => {
     authMocks.getProviderCredentials.mockResolvedValueOnce(account({ connectionId: "conn-5" }));
-    global.fetch.mockResolvedValueOnce(jsonResponse({ status: "pending", progress: 42 }));
+    fetchGuarded.mockResolvedValueOnce(jsonResponse({ status: "pending", progress: 42 }));
 
     const req = new Request("http://localhost/v1/videos/req-1", {
       headers: { "x-connection-id": "conn-5" },
@@ -208,12 +212,12 @@ describe("handleVideoGet", () => {
     expect(authMocks.getProviderCredentials).toHaveBeenCalledWith(
       "xai", null, null, expect.objectContaining({ preferredConnectionId: "conn-5" })
     );
-    expect(global.fetch.mock.calls[0][0]).toBe("https://api.x.ai/v1/videos/req-1");
+    expect(fetchGuarded.mock.calls[0][0]).toBe("https://api.x.ai/v1/videos/req-1");
   });
 
   it("records the failure when polling hits a terminal auth error", async () => {
     authMocks.getProviderCredentials.mockResolvedValueOnce(account({ refreshToken: null }));
-    global.fetch.mockResolvedValueOnce(jsonResponse({ error: "unauthorized" }, 401));
+    fetchGuarded.mockResolvedValueOnce(jsonResponse({ error: "unauthorized" }, 401));
 
     const res = await handleVideoGet(new Request("http://localhost/v1/videos/req-1"), "req-1");
 

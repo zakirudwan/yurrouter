@@ -1,16 +1,37 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { EventEmitter } from "node:events";
 import { Readable } from "node:stream";
-const mocks = vi.hoisted(() => ({ update: vi.fn(), latest: vi.fn(), fetch: vi.fn(), refresh: vi.fn(), httpsRequest: vi.fn() }));
+const mocks = vi.hoisted(() => ({ update: vi.fn(), cas: vi.fn(), latest: vi.fn(), fetch: vi.fn(), refresh: vi.fn(), httpsRequest: vi.fn() }));
 vi.mock("node:https", () => ({ default: { request: mocks.httpsRequest } }));
 const credentials = {
   connectionId: "offline-connection", authType: "oauth", accessToken: "offline-old-token", refreshToken: "offline-refresh",
   expiresAt: "2000-01-01T00:00:00.000Z", providerSpecificData: { workspaceId: "workspace", customMetadata: "preserve-me" },
 };
-vi.mock("@/lib/localDb", () => ({ getSettings: async () => ({ requireApiKey: true }), getProviderConnectionById: mocks.latest, updateProviderConnection: mocks.update }));
-vi.mock("@/lib/localDb.js", () => ({ getSettings: async () => ({ requireApiKey: true }), getProviderConnectionById: mocks.latest, updateProviderConnection: mocks.update }));
+// Pintu bound asli (checkAndRefreshToken -> refreshConnectionCredentials)
+// persist via CAS localDb; mock hanya boundary DB + isi refreshFn
+// (refreshProviderCredentials).
+vi.mock("@/lib/localDb", () => ({
+  getSettings: async () => ({ requireApiKey: true }),
+  getCustomModels: async () => [],
+  getProviderConnectionById: mocks.latest,
+  updateProviderConnection: mocks.update,
+  updateProviderConnectionIfRefreshTokenMatches: mocks.cas,
+}));
+vi.mock("@/lib/localDb.js", () => ({
+  getSettings: async () => ({ requireApiKey: true }),
+  getCustomModels: async () => [],
+  getProviderConnectionById: mocks.latest,
+  updateProviderConnection: mocks.update,
+  updateProviderConnectionIfRefreshTokenMatches: mocks.cas,
+}));
 vi.mock("@/sse/services/auth.js", () => ({ extractApiKey: () => "offline-key", isValidApiKey: async () => true, resolveValidApiKey: async () => ({ key: "offline-key" }), getProviderCredentials: async () => credentials, clearAccountError: async () => {}, markAccountUnavailable: async () => ({ shouldFallback: false }) }));
 vi.mock("open-sse/utils/proxyFetch.js", () => ({ proxyAwareFetch: (url, options) => options.directFetch(url, options) }));
+// Boundary DNS guard: resolusi publik dicek file guard sendiri;
+// di sini upstream https dimock, jadi assert-nya distub.
+vi.mock("../../src/shared/utils/ssrfGuard.js", async (importOriginal) => ({
+  ...(await importOriginal()),
+  assertPublicUrlResolved: async () => {},
+}));
 vi.mock("@/sse/services/model.js", () => ({ getModelInfo: async () => ({ provider: "codex", model: "transcribe" }) }));
 vi.mock("@/sse/services/keyAccess.js", () => ({ getKeyAccessContext: async () => ({}), enforceKeyAccessResolved: async () => null }));
 vi.mock("@/lib/network/connectionProxy.js", () => ({ resolveConnectionProxyConfig: async () => ({}) }));
@@ -26,7 +47,7 @@ function request() {
   return new Request("http://localhost/v1/audio/transcriptions", { method: "POST", body: form });
 }
 beforeEach(() => {
-  vi.clearAllMocks(); mocks.latest.mockResolvedValue(null); mocks.update.mockResolvedValue({ id: credentials.connectionId });
+  vi.clearAllMocks(); mocks.latest.mockResolvedValue(null); mocks.update.mockResolvedValue({ id: credentials.connectionId }); mocks.cas.mockResolvedValue({ applied: true, current: null });
   mocks.refresh.mockResolvedValue({ accessToken: "offline-refreshed-token", refreshToken: "offline-rotated-refresh", expiresIn: 3600, providerSpecificData: { chatgptAccountId: "account" }, lastRefreshAt: new Date().toISOString() });
   mocks.fetch.mockImplementation(async () => Response.json({ text: "persisted" }));
   mocks.httpsRequest.mockImplementation((_url, options, callback) => {
@@ -42,10 +63,10 @@ beforeEach(() => {
 it("uses the real persisted refresh service before sending expired-account OAuth audio", async () => {
   const response = await POST(request());
   expect(response.status).toBe(200);
-  expect(mocks.update).toHaveBeenCalledWith("offline-connection", expect.objectContaining({ accessToken: "offline-refreshed-token", refreshToken: "offline-rotated-refresh", providerSpecificData: { workspaceId: "workspace", customMetadata: "preserve-me", chatgptAccountId: "account" } }));
+  expect(mocks.cas).toHaveBeenCalledWith("offline-connection", "offline-refresh", expect.objectContaining({ accessToken: "offline-refreshed-token", refreshToken: "offline-rotated-refresh", providerSpecificData: { workspaceId: "workspace", customMetadata: "preserve-me", chatgptAccountId: "account" } }));
   expect(mocks.httpsRequest.mock.calls[0][1].headers.Authorization).toBe("Bearer offline-refreshed-token");
   expect(mocks.httpsRequest.mock.calls[0][1].headers["ChatGPT-Account-Id"]).toBe("workspace");
-  expect(mocks.update.mock.invocationCallOrder[0]).toBeLessThan(mocks.httpsRequest.mock.invocationCallOrder[0]);
+  expect(mocks.cas.mock.invocationCallOrder[0]).toBeLessThan(mocks.httpsRequest.mock.invocationCallOrder[0]);
 });
 it("rejects invalid refreshed tokens before contacting transcription upstream", async () => {
   mocks.refresh.mockResolvedValue({ accessToken: "invalid\r\ncredential", expiresIn: 3600 });
