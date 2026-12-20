@@ -10,7 +10,7 @@ import {
   createPinnedDispatcher, hasActiveEnvProxy, activeEnvProxyUrl, connectGuardModeForUrl,
   guardBodyStream, blockedUrlError,
 } from "../../src/shared/utils/ssrfGuard.js";
-import { shouldBypassByNoProxy, isLoopbackOrLanHost } from "../utils/proxyShared.js";
+import { shouldBypassByNoProxy, isLoopbackOrLanHost, rebuildResponse } from "../utils/proxyShared.js";
 import {
   applyCommandCodeProviderSessionHeader,
   isCommandCodeProviderApiUrl,
@@ -396,9 +396,7 @@ dbg("FETCH", `${this.provider.toUpperCase()} → ${safeLogUrl} | body=${bodyStr.
               : (Number(streamCapRaw) > 0 ? Number(streamCapRaw) : 128 * 1024 * 1024));
           const guarded = guardBodyStream(response.body, { maxBytes, deadlineMs });
           if (guarded !== response.body) {
-            response = response instanceof Response
-              ? new Response(guarded, { status: response.status, statusText: response.statusText, headers: response.headers })
-              : { ...response, body: guarded };
+            response = rebuildResponse(response, guarded);
           }
         }
         return { response, url, headers, transformedBody };

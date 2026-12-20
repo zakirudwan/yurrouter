@@ -19,7 +19,12 @@ const originalFetch = globalThis.fetch;
 beforeEach(() => {
   lookupMock.mockReset();
   lookupMock.mockResolvedValue(PUB);
-  for (const k of ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy", "NO_PROXY", "no_proxy"]) delete process.env[k];
+  for (const k of ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"]) delete process.env[k];
+  // NO_PROXY loopback dipertahankan (setup.js): undici paket berbagi
+  // global dispatcher env-proxy Node; tanpa ini fetch ke server
+  // lokal asli menggantung lewat egress proxy VM.
+  process.env.NO_PROXY = "localhost,127.0.0.1,::1";
+  process.env.no_proxy = process.env.NO_PROXY;
 });
 afterEach(() => { globalThis.fetch = originalFetch; vi.unstubAllEnvs(); });
 
@@ -264,5 +269,167 @@ describe("connectGuard hop awal configured (revise P2)", () => {
       expect(res.status).toBe(200);
       expect(calls[0][1].connectGuard).toBe("non-metadata");
     }
+  });
+});
+
+// ─── P1: Response paket undici BUKAN instanceof Response global ───
+// Transport asli (rawFetch proxyFetch) memakai undici paket, Node
+// global Response salinan lain: instanceof false. Wrap cap/deadline
+// lama jatuh ke spread {...res, body} yang membuang status/ok/
+// headers/json (properti Response ada di prototype, bukan own).
+// Regresi wajib transport undici asli + server lokal asli, bukan
+// mock global Response (mock itu justru menutupi bug ini).
+describe("P1 capped guarded fetch: Response undici paket utuh e2e", () => {
+  async function withLocalServer(fn) {
+    const http = await import("node:http");
+    const server = http.createServer((req, res) => {
+      if (req.url === "/created") {
+        res.writeHead(201, { "content-type": "application/json", "x-marker": "created" });
+        res.end(JSON.stringify({ hello: "world" }));
+      } else if (req.url === "/accepted") {
+        res.writeHead(202, { "content-type": "application/json", "x-marker": "accepted" });
+        res.end(JSON.stringify({ queued: true }));
+      } else if (req.url === "/limited") {
+        res.writeHead(429, { "content-type": "application/json", "x-marker": "limited", "retry-after": "7" });
+        res.end(JSON.stringify({ error: "slow down" }));
+      } else if (req.url === "/no-content") {
+        res.writeHead(204, { "x-marker": "empty" });
+        res.end();
+      } else if (req.url === "/not-modified") {
+        res.writeHead(304, { "x-marker": "cached" });
+        res.end();
+      } else if (req.url === "/big") {
+        res.writeHead(200, { "content-type": "text/plain" });
+        res.end("x".repeat(100));
+      } else { res.writeHead(404); res.end(); }
+    });
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      return await fn(`http://127.0.0.1:${server.address().port}`);
+    } finally {
+      server.closeAllConnections?.();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  }
+  async function undiciTransport() {
+    const { fetch: undiciFetch, Response: UndiciResponse } = await import("undici");
+    // Prasyarat bug: salinan beda dari global. Bila suatu hari sama,
+    // tes ini tetap harus lolos (kontrak, bukan implementasi).
+    expect(UndiciResponse).not.toBe(Response);
+    return (u, i) => undiciFetch(u, i);
+  }
+
+  it("fetchOAuth configured: status+ok+headers+json+url utuh sesudah cap/deadline", async () => {
+    const transport = await undiciTransport();
+    await withLocalServer(async (base) => {
+      const res = await guard.fetchOAuth(`${base}/created`,
+        { method: "POST", body: "grant_type=x" }, { transport, mode: "configured" });
+      expect(res.status).toBe(201);
+      expect(res.ok).toBe(true);
+      expect(res.headers.get("x-marker")).toBe("created");
+      expect(res.url).toBe(`${base}/created`);
+      expect(res.redirected).toBe(false);
+      await expect(res.json()).resolves.toEqual({ hello: "world" });
+      const limited = await guard.fetchOAuth(`${base}/limited`, {}, { transport, mode: "configured" });
+      expect(limited.status).toBe(429);
+      expect(limited.ok).toBe(false);
+      expect(limited.headers.get("retry-after")).toBe("7");
+      await expect(limited.json()).resolves.toEqual({ error: "slow down" });
+    });
+  });
+
+  it("fetchConfiguredGuarded: status+ok+headers+json utuh, cap tetap menggigit", async () => {
+    const transport = await undiciTransport();
+    await withLocalServer(async (base) => {
+      const res = await guard.fetchConfiguredGuarded(`${base}/accepted`, {},
+        { transport, maxBytes: 1024, timeoutMs: 5000 });
+      expect(res.status).toBe(202);
+      expect(res.ok).toBe(true);
+      expect(res.headers.get("x-marker")).toBe("accepted");
+      expect(res.url).toBe(`${base}/accepted`);
+      await expect(res.json()).resolves.toEqual({ queued: true });
+      const big = await guard.fetchConfiguredGuarded(`${base}/big`, {},
+        { transport, maxBytes: 10, timeoutMs: 5000 });
+      expect(big.status).toBe(200);
+      await expect(big.text()).rejects.toThrow(/cap|too large/i);
+    });
+  });
+
+  it("fetchConfigured cap: global fetch = undici paket (patchedFetch produksi)", async () => {
+    globalThis.fetch = await undiciTransport();
+    await withLocalServer(async (base) => {
+      const res = await guard.fetchConfigured(`${base}/created`, {},
+        { maxBytes: 1024, timeoutMs: 5000 });
+      expect(res.status).toBe(201);
+      expect(res.ok).toBe(true);
+      expect(res.headers.get("x-marker")).toBe("created");
+      expect(res.url).toBe(`${base}/created`);
+      await expect(res.json()).resolves.toEqual({ hello: "world" });
+    });
+  });
+
+  it("204/304 null-body: status+headers utuh, tidak throw Response init", async () => {
+    const transport = await undiciTransport();
+    await withLocalServer(async (base) => {
+      const empty = await guard.fetchConfiguredGuarded(`${base}/no-content`, {},
+        { transport, maxBytes: 1024, timeoutMs: 5000 });
+      expect(empty.status).toBe(204);
+      expect(empty.ok).toBe(true);
+      expect(empty.headers.get("x-marker")).toBe("empty");
+      await expect(empty.text()).resolves.toBe("");
+      const cached = await guard.fetchConfiguredGuarded(`${base}/not-modified`, {},
+        { transport, maxBytes: 1024, timeoutMs: 5000 });
+      expect(cached.status).toBe(304);
+      expect(cached.ok).toBe(false);
+      expect(cached.headers.get("x-marker")).toBe("cached");
+    });
+    // Transport duck-typed ber-body stream pada status null-body
+    // (mis. adapter relay): new Response(stream, {status:204})
+    // throw — wrap wajib membuang body, bukan meledak.
+    const { Headers: UndiciHeaders } = await import("undici");
+    for (const status of [204, 304]) {
+      const duck = async (u) => ({
+        status, statusText: status === 204 ? "No Content" : "Not Modified",
+        headers: new UndiciHeaders({ "x-marker": "synthetic" }),
+        body: new ReadableStream({
+          start(c) { c.enqueue(new TextEncoder().encode("x")); c.close(); },
+        }),
+        url: u, redirected: false, type: "basic",
+      });
+      const res = await guard.fetchConfiguredGuarded("http://127.0.0.1:8188/x", {},
+        { transport: duck, maxBytes: 1024, timeoutMs: 5000 });
+      expect(res.status).toBe(status);
+      expect(res.ok).toBe(status === 204);
+      expect(res.headers.get("x-marker")).toBe("synthetic");
+      await expect(res.text()).resolves.toBe("");
+    }
+  });
+
+  it("proxyAwareFetch maxResponseBytes: cap tidak membuang status/headers/json", async () => {
+    const { proxyAwareFetch, setRawFetchForTests } = await import("../../open-sse/utils/proxyFetch.js");
+    setRawFetchForTests(await undiciTransport());
+    try {
+      await withLocalServer(async (base) => {
+        const res = await proxyAwareFetch(`${base}/created`, { maxResponseBytes: 1024 });
+        expect(res.status).toBe(201);
+        expect(res.ok).toBe(true);
+        expect(res.headers.get("x-marker")).toBe("created");
+        await expect(res.json()).resolves.toEqual({ hello: "world" });
+      });
+    } finally { setRawFetchForTests(null); }
+  });
+
+  it("P3 fetchConfigured: env-proxy publik + hostname rebind privat ditolak sebelum transport (paritas fetchOAuth)", async () => {
+    process.env.HTTPS_PROXY = "http://proxy.example.test:8080";
+    lookupMock.mockResolvedValue([{ address: "10.0.0.5", family: 4 }]);
+    globalThis.fetch = vi.fn(async () => new Response("{}"));
+    await expect(guard.fetchConfigured("https://nas.example.test/v1/models",
+      {}, { maxBytes: 1024, timeoutMs: 5000 })).rejects.toThrow(/Blocked URL/);
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+    // Proxy LAN split-horizon: DNS internal sah, tidak di-pre-reject.
+    process.env.HTTPS_PROXY = "http://192.168.1.10:8080";
+    const res = await guard.fetchConfigured("https://nas.example.test/v1/models",
+      {}, { maxBytes: 1024, timeoutMs: 5000 });
+    expect(res.status).toBe(200);
   });
 });

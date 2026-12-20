@@ -504,3 +504,51 @@ export function guardBodyStream(body, { maxBytes = 0, deadlineMs = 0 } = {}) {
     async cancel(reason) { clearTimeout(timer); await reader.cancel(reason).catch(() => {}); },
   });
 }
+
+// Bangun ulang Response dengan body/header baru TANPA syarat
+// instanceof: transport asli memakai undici paket, sedangkan
+// Response global Node salinan undici lain — instanceof false,
+// dan fallback spread {...res, body} membuang status/ok/headers/
+// json (properti Response hidup di prototype, bukan own property).
+// Duck-typing status/statusText/headers; status null-body
+// (204/205/304) wajib body null (Response init throw bila stream),
+// body asal di-cancel supaya socket tidak tertahan. url/
+// redirected/type tidak bisa lewat Response init: dipasang
+// best-effort defineProperty (read-only di prototype).
+const NULL_BODY_STATUSES = new Set([204, 205, 304]);
+export function rebuildResponse(res, body, headers = res?.headers) {
+  const status = Number.isInteger(res?.status) ? res.status : 200;
+  const nullBody = NULL_BODY_STATUSES.has(status);
+  if (nullBody && body && typeof body.cancel === "function") {
+    body.cancel().catch(() => {});
+  }
+  const initBody = nullBody ? null : (body ?? null);
+  // Response init hanya menerima status 200-599; di luar itu
+  // (mis. 101 dari adapter) bangun 200 lalu timpa status/ok.
+  const initStatus = status >= 200 && status <= 599 ? status : 200;
+  let wrapped;
+  try {
+    wrapped = new Response(initBody, {
+      status: initStatus, statusText: res?.statusText || "", headers,
+    });
+  } catch {
+    // statusText/header tak valid menurut konstruktor global:
+    // coba tanpa statusText, lalu header sebagai pasangan entri.
+    try {
+      wrapped = new Response(initBody, { status: initStatus, headers });
+    } catch {
+      const entries = headers && typeof headers.entries === "function"
+        ? [...headers.entries()] : headers;
+      wrapped = new Response(initBody, { status: initStatus, headers: entries });
+    }
+  }
+  const preserve = { status, ok: status >= 200 && status <= 299 };
+  for (const key of ["url", "redirected", "type"]) {
+    if (res?.[key] !== undefined) preserve[key] = res[key];
+  }
+  for (const [key, value] of Object.entries(preserve)) {
+    if (wrapped[key] === value) continue;
+    try { Object.defineProperty(wrapped, key, { value }); } catch { /* read-only */ }
+  }
+  return wrapped;
+}

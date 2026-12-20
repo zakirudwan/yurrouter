@@ -25,7 +25,7 @@ import { Agent } from "undici";
 import { isPrivateIp } from "../../../open-sse/utils/privateIp.js";
 import {
   shouldBypassByNoProxy, isMetadataHost, blockedUrlError,
-  connectGuardModeForUrl, createGuardedLookup, guardBodyStream,
+  connectGuardModeForUrl, createGuardedLookup, guardBodyStream, rebuildResponse,
   isLoopbackOrLanHost, isLocalHostname,
 } from "../../../open-sse/utils/proxyShared.js";
 export { isMetadataHost, blockedUrlError, connectGuardModeForUrl, createGuardedLookup, guardBodyStream, isLoopbackOrLanHost };
@@ -511,10 +511,8 @@ function wrapCapDeadline(res, maxBytes, deadlineAt) {
   if (!(maxBytes > 0) && !remaining) return res;
   const guarded = guardBodyStream(res.body, { maxBytes: maxBytes || 0, deadlineMs: remaining });
   if (guarded === res.body) return res;
-  if (typeof Response !== "undefined" && res instanceof Response) {
-    return new Response(guarded, { status: res.status, statusText: res.statusText, headers: res.headers });
-  }
-  return { ...res, body: guarded };
+  // Tanpa instanceof: Response undici paket != Response global.
+  return rebuildResponse(res, guarded);
 }
 
 let proxyAwareFetchCache = null;
@@ -650,6 +648,13 @@ export async function fetchConfigured(url, init = {}, {
 } = {}) {
   const { signal, deadlineAt, cleanup } = combineDeadlineSignal(init.signal, timeoutMs);
   try {
+    // Paritas fetchOAuth configured/fetchConfiguredGuarded: env-proxy
+    // publik me-resolve hostname di sisi proxy, jadi hostname wajib
+    // terbukti publik dulu (proxy LAN split-horizon + literal
+    // dikecualikan di dalam helper). Residual: global fetch native
+    // tanpa patchedFetch mengabaikan connectGuard/env-proxy —
+    // penegakan mengasumsikan patchedFetch terpasang (produksi).
+    await assertPublicForPublicProxy(url, null, signal);
     const res = await fetchConfiguredTransport(url, { ...init, signal }, {
       transport: connectGuardedTransport((u, i) => fetch(u, i)),
       maxRedirects,

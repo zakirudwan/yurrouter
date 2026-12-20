@@ -25,7 +25,7 @@ import {
 import { buildClineHeaders } from "@/shared/utils/clineAuth";
 import { hasWebIdentityProbe, fetchWebIdentity } from "open-sse/services/webIdentity.js";
 import { fetchConfiguredTransport, assertPublicUrlResolved, assertPublicHostResolved, connectGuardModeForUrl } from "@/shared/utils/ssrfGuard.js";
-import { capBodyStream, readBodyTextCapped } from "open-sse/utils/proxyShared.js";
+import { capBodyStream, readBodyTextCapped, rebuildResponse } from "open-sse/utils/proxyShared.js";
 
 // Cap body probe bersama (streaming + cancel reader): probe text/json
 // tidak pernah menelan body tak terbatas dari upstream.
@@ -474,9 +474,7 @@ export async function fetchWithConnectionProxy(url, options = {}, effectiveProxy
   const capResponse = (res) => {
     if (!res?.body || typeof res.body.getReader !== "function") return res;
     const capped = capBodyStream(res.body, maxBytes, "probe response body");
-    return res instanceof Response
-      ? new Response(capped, { status: res.status, statusText: res.statusText, headers: res.headers })
-      : { ...res, body: capped };
+    return rebuildResponse(res, capped);
   };
   // Hop sesudah yang pertama via proxy tidak fallback direct tanpa pin.
   let hopCount = 0;

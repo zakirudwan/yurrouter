@@ -15,6 +15,7 @@ import {
   stripRequestHeaders, stripResponseHeaders, assertHeaderCap,
   headerEntries, capBodyStream, isPrivateHostLiteral, isLoopbackOrLanHost,
   maskRelaySecret, isMetadataHost, blockedUrlError, createGuardedLookup,
+  rebuildResponse,
 } from "./proxyShared.js";
 import { ensureClaudeCliVersion, applyClaudeCliVersion } from "./claudeCliVersion.js";
 
@@ -74,11 +75,10 @@ function validateTargetAndProxy(targetUrl, proxyUrl) {
   return parsed;
 }
 function stripProxyResponse(res) {
-  if (res instanceof Response) {
-    return new Response(res.body, {
-      status: res.status, statusText: res.statusText,
-      headers: stripResponseHeaders(res.headers),
-    });
+  // Tanpa instanceof (undici paket != global): duck-typing saja,
+  // kalau tidak strip header tidak pernah jalan di transport asli.
+  if (res && Number.isInteger(res.status) && res.headers) {
+    return rebuildResponse(res, res.body ?? null, stripResponseHeaders(res.headers));
   }
   return res;
 }
@@ -613,10 +613,7 @@ export async function proxyAwareFetch(url, options = {}, proxyOptions = null) {
     // Opt-in cap streaming: hitung terdekompresi, lewat cap cancel
     // reader + error saat dibaca (non-streaming/sse-to-json 32MiB).
     const capped = capBodyStream(res.body, maxResponseBytes, "response body");
-    if (res instanceof Response) {
-      return new Response(capped, { status: res.status, statusText: res.statusText, headers: res.headers });
-    }
-    return { ...res, body: capped };
+    return rebuildResponse(res, capped);
   }
   return res;
 }
@@ -725,11 +722,8 @@ async function proxyAwareFetchInner(url, options = {}, proxyOptions = null) {
     // Defense-in-depth lawan relay lama: strip response hop-by-hop +
     // content-length/encoding, set-cookie multi dipertahankan.
     // Body null (30x/204) tetap di-strip, bukan lolos apa adanya.
-    if (res instanceof Response) {
-      return new Response(res.body, {
-        status: res.status, statusText: res.statusText,
-        headers: stripResponseHeaders(res.headers),
-      });
+    if (res && Number.isInteger(res.status) && res.headers) {
+      return rebuildResponse(res, res.body ?? null, stripResponseHeaders(res.headers));
     }
     return res;
   }
