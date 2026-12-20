@@ -151,7 +151,8 @@ jobs:
             unit/oauth-refresh-media-bound.test.js \
             unit/oauth-refresh-testutils-bound.test.js \
             unit/grok-cli-models.test.js \
-            unit/ci-workflow-pins.test.js; do
+            unit/ci-workflow-pins.test.js \
+            unit/scan-verdict-precedence.test.js; do
             if [ -f "$f" ]; then files="$files $f"; else missing="$missing $f"; fi
           done
           if [ -n "$missing" ]; then

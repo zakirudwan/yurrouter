@@ -588,26 +588,47 @@ export async function listCostLedger({ startIso, endIso, includeInSavings = null
 
 // ─── Fase 8 — status masking, jadwal scan, profil latensi, referensi ─────
 
-export async function upsertMaskingStatus({ provider, model, verdict, score }) {
+const MASKING_VERDICTS = new Set(["asli", "palsu", "curiga", "lolos-ringan", "belum-terverifikasi"]);
+
+export async function upsertMaskingStatus(input) {
+  const { provider, model, verdict, score } = input || {};
+  if (typeof provider !== "string" || !provider.trim() || provider.trim() !== provider
+      || typeof model !== "string" || !model.trim() || model.trim() !== model) return null;
   const db = await getAdapter();
-  // Verdict lemah/gagal tidak menimpa vonis kuat: PALSU hanya bisa
-  // dicabut ASLI (full); belum-terverifikasi tidak menimpa apa pun.
-  const existing = db.get(`SELECT * FROM yurMaskingStatus WHERE provider = ? AND model = ?`, [provider, model]);
-  // Bukti tipis ditolak di repo (pertahanan terakhir): belum-terverifikasi
-  // tidak pernah ditulis, bahkan bila belum ada baris; verdict positif
-  // tanpa skor juga tipis; lolos-ringan (lemah) tidak menimpa asli (kuat).
-  if (verdict === "belum-terverifikasi") return existing || null;
-  if ((verdict === "asli" || verdict === "lolos-ringan") && (score === null || score === undefined)) return existing || null;
-  if (existing?.verdict === "asli" && verdict === "lolos-ringan") return existing;
-  if (existing?.verdict === "palsu" && verdict !== "asli" && verdict !== "palsu") return existing;
-  const now = new Date().toISOString();
-  db.run(
-    `INSERT INTO yurMaskingStatus(provider, model, verdict, score, lastScanAt, quarantined)
-     VALUES(?, ?, ?, ?, ?, ?)
-     ON CONFLICT(provider, model) DO UPDATE SET verdict = excluded.verdict, score = excluded.score, lastScanAt = excluded.lastScanAt, quarantined = excluded.quarantined`,
-    [provider, model, verdict, score ?? null, now, verdict === "palsu" ? 1 : 0]
-  );
-  return db.get(`SELECT * FROM yurMaskingStatus WHERE provider = ? AND model = ?`, [provider, model]);
+  // Precedence Scan3 (pertahanan terakhir di repo, atomik satu transaksi):
+  // asli≈palsu > curiga > lolos-ringan > belum-terverifikasi.
+  // - belum-terverifikasi tidak pernah ditulis/menimpa apa pun.
+  // - curiga tidak menimpa asli/palsu (scan ringan 1 tes kuat gagal
+  //   tidak menurunkan vonis kuat; full palsu tetap bisa menimpa asli).
+  // - lolos-ringan hanya diblokir asli/palsu/curiga; baris legacy
+  //   belum-terverifikasi/asing boleh di-upgrade. quarantined=1
+  //   otoritatif: verdict lemah (curiga/lolos) tidak membersihkannya.
+  // - verdict asing + skor invalid ditolak, baris lama utuh.
+  // - verdict positif wajib skor finite 80-100; curiga/palsu skor
+  //   opsional tapi bila ada wajib finite 0-100.
+  let result = null;
+  db.transaction(() => {
+    const existing = db.get(`SELECT * FROM yurMaskingStatus WHERE provider = ? AND model = ?`, [provider, model]);
+    result = existing || null;
+    if (!MASKING_VERDICTS.has(verdict)) return;
+    if (verdict === "belum-terverifikasi") return;
+    const scoreOk = typeof score === "number" && Number.isFinite(score) && score >= 0 && score <= 100;
+    if ((verdict === "asli" || verdict === "lolos-ringan") && (!scoreOk || score < 80)) return;
+    if ((verdict === "curiga" || verdict === "palsu") && score !== null && score !== undefined && !scoreOk) return;
+    const ev = existing?.verdict;
+    if (verdict === "curiga" && (ev === "asli" || ev === "palsu")) return;
+    if (verdict === "lolos-ringan" && (ev === "asli" || ev === "palsu" || ev === "curiga")) return;
+    if ((verdict === "curiga" || verdict === "lolos-ringan") && existing?.quarantined) return;
+    const now = new Date().toISOString();
+    db.run(
+      `INSERT INTO yurMaskingStatus(provider, model, verdict, score, lastScanAt, quarantined)
+       VALUES(?, ?, ?, ?, ?, ?)
+       ON CONFLICT(provider, model) DO UPDATE SET verdict = excluded.verdict, score = excluded.score, lastScanAt = excluded.lastScanAt, quarantined = excluded.quarantined`,
+      [provider, model, verdict, score ?? null, now, verdict === "palsu" ? 1 : 0]
+    );
+    result = db.get(`SELECT * FROM yurMaskingStatus WHERE provider = ? AND model = ?`, [provider, model]);
+  });
+  return result;
 }
 
 export async function getMaskingStatus(provider, model) {

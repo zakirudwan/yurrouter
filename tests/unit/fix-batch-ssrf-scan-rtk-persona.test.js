@@ -144,8 +144,9 @@ describe("Scan: tipis tidak upsert, repo tolak tipis, sampling kanonik, rankings
     const scan = read("src/lib/yur/scan.js");
     expect(scan.match(/!thinEvidence && verdict !== "belum-terverifikasi"/g)).toHaveLength(2);
     const repo = read("src/lib/db/repos/yurRepo.js");
-    expect(repo).toContain('if (verdict === "belum-terverifikasi") return existing || null;');
-    expect(repo).toContain('existing?.verdict === "asli" && verdict === "lolos-ringan"');
+    expect(repo).toContain('if (verdict === "belum-terverifikasi") return;');
+    expect(repo).toContain('verdict === "curiga" && (ev === "asli" || ev === "palsu")');
+    expect(repo).toContain('verdict === "lolos-ringan" && (ev === "asli" || ev === "palsu" || ev === "curiga")');
     const sampling = read("src/lib/yur/sampling.js");
     expect(sampling).toContain("canonicalProviderModel(provider, model)");
     expect(sampling).toContain("provider: canon.provider, model: canon.model");
