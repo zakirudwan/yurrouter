@@ -256,8 +256,18 @@ function nominatedHeaders(entries) {
 
 export function headerEntries(headers) {
   if (!headers) return [];
-  if (headers instanceof Headers) return [...headers.entries()];
   if (Array.isArray(headers)) return headers.map(([k, v]) => [String(k), String(v)]);
+  // Duck-typing, BUKAN instanceof Headers global: transport asli
+  // (rawFetch) memakai Headers paket undici, salinan beda dari global
+  // Node — instanceof false, Object.entries kosong, strip proxy/relay
+  // membuang semua header kecuali set-cookie (location hilang,
+  // redirect manual tidak bisa diikuti). Objek polos berheader
+  // entries/get (nilai string) tidak ikut jalur ini.
+  if (typeof headers.entries === "function" && typeof headers.get === "function") {
+    try {
+      return [...headers.entries()].map(([k, v]) => [String(k), String(v)]);
+    } catch { /* jatuh ke objek polos di bawah */ }
+  }
   return Object.entries(headers).map(([k, v]) => [k, Array.isArray(v) ? v.join(", ") : String(v)]);
 }
 

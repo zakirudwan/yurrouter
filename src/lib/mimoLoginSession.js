@@ -462,8 +462,13 @@ async function socksFetch(url, init, proxyUrl) {
 
   let headers = {};
   const raw = init?.headers;
-  if (raw instanceof Headers) for (const [k, v] of raw) headers[k] = v;
-  else if (raw) headers = { ...raw };
+  // Duck-typing entries()+get(): caller bisa memasang Headers paket
+  // undici yang bukan instanceof Headers global ({...raw} kosong).
+  // Edge-safe: tanpa import proxyShared (node:dns/net).
+  if (Array.isArray(raw)) for (const [k, v] of raw) headers[k] = v;
+  else if (raw && typeof raw.entries === "function" && typeof raw.get === "function") {
+    for (const [k, v] of raw.entries()) headers[k] = v;
+  } else if (raw) headers = { ...raw };
 
   let body = init?.body;
   if (body && typeof body !== "string" && !Buffer.isBuffer(body)) body = Buffer.from(body);

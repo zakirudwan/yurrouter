@@ -73,8 +73,11 @@ export function applyClaudeCliVersion(headers) {
   // Never downgrade a fingerprint to an invalid/placeholder version.
   if (!VERSION_RE.test(v) || cmp(v, "1.0.0") < 0) return headers;
   const fix = (val) => (typeof val === "string" ? val.replace(UA_RE, `claude-cli/${v}`) : val);
-  if (typeof Headers !== "undefined" && headers instanceof Headers) {
-    const out = new Headers(headers);
+  // Duck-typing entries()+get(): caller bisa memasang Headers paket
+  // undici yang bukan instanceof Headers global (Object.entries
+  // kosong -> semua header hilang).
+  if (typeof headers.entries === "function" && typeof headers.get === "function") {
+    const out = new Headers();
     for (const [k, val] of headers.entries()) out.set(k, fix(val));
     return out;
   }

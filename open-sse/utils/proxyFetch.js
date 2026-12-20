@@ -22,7 +22,9 @@ import { ensureClaudeCliVersion, applyClaudeCliVersion } from "./claudeCliVersio
 const CLAUDE_UA_PROBE = /claude-cli\/\d/;
 function hasClaudeCliHeader(headers) {
   if (!headers) return false;
-  const values = headers instanceof Headers ? [...headers.values()] : Array.isArray(headers) ? headers.map((h) => h[1]) : Object.values(headers);
+  // headerEntries duck-typing: caller bisa memasang Headers paket
+  // undici (instanceof Headers global false, values hilang).
+  const values = headerEntries(headers).map(([, v]) => v);
   return values.some((v) => typeof v === "string" && CLAUDE_UA_PROBE.test(v));
 }
 
@@ -154,9 +156,7 @@ async function gotScrapingFetch(url, options) {
 
   const method = (options.method || "GET").toUpperCase();
   const headersInit = options.headers || {};
-  const headers = headersInit instanceof Headers
-    ? Object.fromEntries(headersInit.entries())
-    : { ...headersInit };
+  const headers = Object.fromEntries(headerEntries(headersInit));
 
   return new Promise((resolve, reject) => {
     let settled = false;

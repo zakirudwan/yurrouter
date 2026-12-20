@@ -222,7 +222,10 @@ export function normalizeRedirectMode(value) {
 
 function headersToObject(headers) {
   if (!headers) return {};
-  const entries = headers instanceof Headers
+  // Duck-typing entries()+get(): Headers paket undici bukan
+  // instanceof Headers global (Object.entries kosong).
+  const entries = (!Array.isArray(headers)
+      && typeof headers.entries === "function" && typeof headers.get === "function")
     ? [...headers.entries()]
     : Array.isArray(headers) ? headers : Object.entries(headers);
   // Dedupe case-insensitive (nilai terakhir menang, casing kunci
