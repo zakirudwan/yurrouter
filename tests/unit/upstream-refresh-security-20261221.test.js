@@ -83,10 +83,20 @@ vi.mock("@/lib/auth/mfaSession", () => ({
 vi.mock("@/lib/auth/mfaState", () => ({ isMfaEnabled: async () => authState.mfaEnabled }));
 // Predikat konfigurasi setia ke implementasi asli (boundary: modul IdP
 // berat tidak diimpor); login + onboarding memakai predikat yang sama.
-vi.mock("@/lib/auth/oidc", () => ({
-  isOidcConfigured: (s) => !!((s?.oidcIssuerUrl || "").trim()
-    && (s?.oidcClientId || "").trim() && (s?.oidcClientSecret || "").trim()),
-}));
+vi.mock("@/lib/auth/oidc", () => {
+  const isOidcConfigured = (s) => !!((s?.oidcIssuerUrl || "").trim()
+    && (s?.oidcClientId || "").trim() && (s?.oidcClientSecret || "").trim());
+  return {
+    isOidcConfigured,
+    // Setia implementasi asli: mode SSO-saja yang jenis efektifnya OIDC.
+    isOidcSsoOnlyMode: (s) => {
+      const authMode = s?.authMode;
+      if (authMode !== "sso" && authMode !== "saml" && authMode !== "oidc") return false;
+      const ssoType = s.ssoType || (authMode === "saml" ? "saml" : "oidc");
+      return ssoType === "oidc" && isOidcConfigured(s);
+    },
+  };
+});
 vi.mock("@/lib/auth/saml.js", () => ({
   isSamlConfigured: (s) => !!(s?.samlEntryPoint && s?.samlCert),
 }));
@@ -369,6 +379,79 @@ describe("B placeholder password: INITIAL_PASSWORD placeholder tidak boleh login
       oidcIssuerUrl: "https://idp.example.com", oidcClientId: "cid", oidcClientSecret: "sec",
     };
     body = await (await onboardingGET(new Request("http://localhost/api/yur/onboarding"))).json();
+    expect(body.passwordIsDefault).toBe(true);
+    expect(body.complete).toBe(false);
+  });
+
+  it("matriks authMode×ssoType: password mati hanya bila runtime SSO bisa mulai, onboarding cermin", async () => {
+    delete process.env.INITIAL_PASSWORD;
+    // Runtime OIDC asli (bukan mock): gate start/callback yang sebenarnya.
+    const { getOidcRuntimeConfig } = await vi.importActual("@/lib/auth/oidc");
+    const bothIdp = {
+      requireLogin: true,
+      oidcIssuerUrl: "https://idp.example.com", oidcClientId: "cid", oidcClientSecret: "sec",
+      samlEntryPoint: "https://idp.example.com/sso", samlCert: "CERT",
+    };
+    // [authMode, ssoType, passwordDimatikanOleh, runtimeOidcBisaMulai]
+    // Kombinasi sah lama tak berubah (both+saml & oidc+saml: runtime OIDC
+    // tetap bisa mulai seperti sebelumnya); sso+oidc (kanonis UI),
+    // sso tanpa ssoType, dan stale saml+oidc wajib bisa mulai — kalau
+    // tidak, password mati + SSO tak bisa jalan = lockout.
+    const rows = [
+      ["password", "oidc", null, false],
+      ["password", "saml", null, false],
+      ["both", "oidc", null, true],
+      ["both", "saml", null, true],
+      ["sso", "oidc", "oidc", true],
+      ["sso", "saml", "saml", false],
+      ["sso", undefined, "oidc", true],
+      ["oidc", "oidc", "oidc", true],
+      ["oidc", "saml", "saml", true],
+      ["oidc", undefined, "oidc", true],
+      ["saml", "saml", "saml", false],
+      ["saml", "oidc", "oidc", true],
+      ["saml", undefined, "saml", false],
+    ];
+    for (const [authMode, ssoType, disabledBy, oidcRuntime] of rows) {
+      authState.settings = { ...bothIdp, authMode, ...(ssoType ? { ssoType } : {}) };
+      const label = `${authMode}+${ssoType ?? "(absent)"}`;
+
+      const runtime = await getOidcRuntimeConfig();
+      expect(Boolean(runtime), `${label} runtime OIDC`).toBe(oidcRuntime);
+      if (runtime) expect(runtime.clientId, label).toBe("cid");
+      // Invarian anti-lockout: password dimatikan OIDC -> runtime bisa
+      // mulai; dimatikan SAML -> gate start SAML (entryPoint+cert) lolos.
+      if (disabledBy === "oidc") expect(runtime, label).not.toBeNull();
+      if (disabledBy === "saml") {
+        expect(Boolean(authState.settings.samlEntryPoint && authState.settings.samlCert), label).toBe(true);
+      }
+
+      const res = await login("123456");
+      const loginBody = await res.json();
+      expect(res.status, label).toBe(403);
+      if (disabledBy === "oidc") expect(loginBody.error, label).toContain("OIDC");
+      else if (disabledBy === "saml") expect(loginBody.error, label).toContain("SAML");
+      else expect(loginBody.mustChangePassword, label).toBe(true);
+      expect(authState.cookieSets, label).toEqual([]);
+      expect(authState.pendingSets, label).toEqual([]);
+
+      // Onboarding cermin login: password default penghalang hanya bila
+      // password masih jalur masuk.
+      const body = await (await onboardingGET(new Request("http://localhost/api/yur/onboarding"))).json();
+      expect(body.passwordIsDefault, label).toBe(disabledBy === null);
+      expect(body.complete, label).toBe(disabledBy !== null);
+    }
+
+    // sso+oidc tapi OIDC belum terkonfigurasi: password tetap hidup,
+    // runtime tetap null, onboarding tetap terhalang.
+    authState.settings = {
+      requireLogin: true, authMode: "sso", ssoType: "oidc",
+      oidcIssuerUrl: "https://idp.example.com", oidcClientId: "cid",
+    };
+    expect(await getOidcRuntimeConfig()).toBeNull();
+    const res = await login("123456");
+    expect((await res.json()).mustChangePassword).toBe(true);
+    const body = await (await onboardingGET(new Request("http://localhost/api/yur/onboarding"))).json();
     expect(body.passwordIsDefault).toBe(true);
     expect(body.complete).toBe(false);
   });

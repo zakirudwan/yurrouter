@@ -59,9 +59,28 @@ export function isOidcConfigured(settings) {
   );
 }
 
+// Mode SSO-saja yang jenis efektifnya OIDC dan IdP-nya terkonfigurasi:
+// authMode "sso"/"saml"/"oidc" dengan ssoType efektif "oidc" (ssoType
+// kosong = "oidc", kecuali authMode "saml" = "saml"). Ini predikat yang
+// sama yang mematikan login password (ssoPasswordLogin.js) — satu sumber
+// supaya password tidak pernah mati untuk SSO yang runtime-nya menolak
+// mulai (sso+oidc kanonis UI dan stale saml+oidc dulu lockout: helper
+// mematikan password, gate runtime lama hanya menerima oidc/both).
+export function isOidcSsoOnlyMode(settings) {
+  const authMode = settings?.authMode;
+  if (authMode !== "sso" && authMode !== "saml" && authMode !== "oidc") return false;
+  const ssoType = settings.ssoType || (authMode === "saml" ? "saml" : "oidc");
+  return ssoType === "oidc" && isOidcConfigured(settings);
+}
+
 export async function getOidcRuntimeConfig() {
   const settings = await getSettings();
-  if (!["oidc", "both"].includes(settings.authMode) || !isOidcConfigured(settings)) return null;
+  // "both"/"oidc" lama tetap bisa mulai apa pun ssoType tersimpan
+  // (kombinasi sah tak berubah); mode SSO-saja lain hanya bila jenis
+  // efektifnya OIDC — persis kondisi password dimatikan karenanya.
+  const runtimeEnabled = isOidcConfigured(settings)
+    && (settings.authMode === "both" || settings.authMode === "oidc" || isOidcSsoOnlyMode(settings));
+  if (!runtimeEnabled) return null;
 
   const issuerUrl = trimTrailingSlashes(settings.oidcIssuerUrl);
   return {
