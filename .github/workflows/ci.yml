@@ -101,6 +101,10 @@ jobs:
         # per file hilang, file yang ada tetap wajib lolos. Semua
         # hilang (files kosong) = error juga di publish_gate, jangan
         # sampai vitest jalan tanpa filter = seluruh suite.
+        # Promosi advisory tranche 21 Des 2026: 20 file terakhir di
+        # daftar (openai-to-kiro s.d. extract-usage-cache-shapes),
+        # bukti shard hijau + rerun 20/20 file 455/455 tes tanpa retry
+        # + shuffle hijau. Allowlist 135, advisory 484 (8 shard).
         env:
           PUBLISH_GATE: ${{ inputs.publish_gate }}
         run: |
@@ -187,7 +191,27 @@ jobs:
             unit/ssrf3c-guarded.test.js \
             unit/audio-voices-internal-auth.test.js \
             unit/fal-provider-validation.test.js \
-            unit/minimax-voices.test.js; do
+            unit/minimax-voices.test.js \
+            unit/openai-to-kiro.test.js \
+            unit/cursor-agent-proto.test.js \
+            unit/capabilities.test.js \
+            unit/key-access.test.js \
+            unit/finish-reason-concern.test.js \
+            unit/system-prompt-strip.test.js \
+            unit/trafficInspector.test.js \
+            unit/freeScore.test.js \
+            unit/model-search-filter.test.js \
+            unit/session-manager.test.js \
+            unit/openai-to-commandcode.test.js \
+            unit/combo-smart-router.test.js \
+            unit/chat-default-model.test.js \
+            unit/bulk-add-names.test.js \
+            unit/logExport.test.js \
+            unit/combo-capabilities.test.js \
+            unit/qoder-stream-errors.test.js \
+            unit/cached-token-usage.test.js \
+            unit/evals.test.js \
+            unit/extract-usage-cache-shapes.test.js; do
             if [ -f "$f" ]; then files="$files $f"; else missing="$missing $f"; fi
           done
           if [ -n "$missing" ]; then
