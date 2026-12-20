@@ -1272,10 +1272,10 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
                 Err(_) => Batch2::Fallback,
             },
             "/api/models/disabled" => {
-                // providerAlias absen/kosong = semua (route JS
-                // `if (providerAlias)`), nilai pertama menang.
-                let provider = query_param(query.as_deref(), "providerAlias")
-                    .filter(|v| !v.is_empty());
+                // providerAlias absen/kosong sesudah trim =
+                // semua; selain itu merge varian case
+                // (route JS C3/P3-1), nilai pertama menang.
+                let provider = query_param(query.as_deref(), "providerAlias");
                 match db.kv_scope_rows(models_mut::DISABLED_SCOPE) {
                     Ok(rows) => {
                         match models_mut::disabled_response(&rows, provider.as_deref()) {
@@ -3079,6 +3079,51 @@ async fn models_mutation(
             Guard::Fallback => return MutOutcome::Fallback,
         }
         drop(db);
+        // DELETE disabled C3/P3-1 membaca seluruh scope
+        // (kunci varian case) dalam transaksi yang sama;
+        // >1 kunci berubah = fallback Node multi-op.
+        if matches!(kind, ModelsKind::DisabledDelete) {
+            let provider = query_param(query.as_deref(), "providerAlias");
+            let id = query_param(query.as_deref(), "id");
+            let target = models_mut::disabled_delete_target(provider.as_deref(), id.as_deref());
+            if matches!(target, models_mut::DisabledDelete::Fallback) {
+                return MutOutcome::Fallback;
+            }
+            let Some(mut writer) = yur_db::models_kv_writer::ModelsKvWriter::open(&db_path) else {
+                return MutOutcome::Fallback;
+            };
+            let outcome =
+                writer.mutate_scope(
+                    models_mut::DISABLED_SCOPE,
+                    20_000,
+                    move |rows| match target {
+                        models_mut::DisabledDelete::BadRequest(msg) => {
+                            yur_db::models_kv_writer::ModelsKvDecision::Respond(
+                                400,
+                                serde_json::json!({ "error": msg }),
+                            )
+                        }
+                        models_mut::DisabledDelete::Target { provider, id } => {
+                            models_mut::decide_disabled_delete_scope(rows, &provider, id.as_deref())
+                        }
+                        models_mut::DisabledDelete::Fallback => {
+                            yur_db::models_kv_writer::ModelsKvDecision::Fallback
+                        }
+                    },
+                );
+            return match outcome {
+                yur_db::models_kv_writer::ModelsKvWriteOutcome::Done(status, body) => {
+                    MutOutcome::Done(status, body, None, false)
+                }
+                yur_db::models_kv_writer::ModelsKvWriteOutcome::Fallback => MutOutcome::Fallback,
+                yur_db::models_kv_writer::ModelsKvWriteOutcome::Ambiguous => MutOutcome::Done(
+                    500,
+                    serde_json::json!({ "error": kind.fail_message() }),
+                    None,
+                    false,
+                ),
+            };
+        }
         // Klasifikasi bentuk + target scope/key writer.
         // 400 deterministik tetap lewat writer Respond
         // (rollback, tanpa tulis) supaya satu jalur.
@@ -3139,7 +3184,7 @@ async fn models_mutation(
                 models_mut::BodyShape::Fields(fields) => {
                     let key = match &fields {
                         models_mut::DisabledPost::Text { provider, .. } => provider.clone(),
-                        models_mut::DisabledPost::Missing => String::new(),
+                        models_mut::DisabledPost::Invalid(_) => String::new(),
                     };
                     (
                         models_mut::DISABLED_SCOPE,
@@ -3159,30 +3204,7 @@ async fn models_mutation(
                 }
                 models_mut::BodyShape::Fallback => return MutOutcome::Fallback,
             },
-            ModelsKind::DisabledDelete => {
-                let provider = query_param(query.as_deref(), "providerAlias");
-                let id = query_param(query.as_deref(), "id");
-                match models_mut::disabled_delete_target(provider.as_deref(), id.as_deref()) {
-                    None => (
-                        models_mut::DISABLED_SCOPE,
-                        String::new(),
-                        Box::new(|_| {
-                            yur_db::models_kv_writer::ModelsKvDecision::Respond(
-                                400,
-                                serde_json::json!({ "error": "providerAlias required" }),
-                            )
-                        }),
-                    ),
-                    Some(None) => return MutOutcome::Fallback,
-                    Some(Some((provider, id))) => (
-                        models_mut::DISABLED_SCOPE,
-                        provider.clone(),
-                        Box::new(move |existing| {
-                            models_mut::decide_disabled_delete(&provider, id.as_deref(), existing)
-                        }),
-                    ),
-                }
-            }
+            ModelsKind::DisabledDelete => return MutOutcome::Fallback,
         };
         let Some(mut writer) = yur_db::models_kv_writer::ModelsKvWriter::open(&db_path) else {
             return MutOutcome::Fallback;

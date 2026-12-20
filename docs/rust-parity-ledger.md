@@ -56,11 +56,12 @@ selama fallback > 0 atau ada unit gagal gate.
 | e76d3fe (batch25 pxpipe/headroom) | golden batch ini BELUM jalan | gate BELUM lolos — tidak deploy/aktivasi |
 | bcf7f7c (batch26 tunnel-status) | 1446/1446 | 100% |
 | batch27 tags/search/presets + fix REVISE | 1488/1488 | 100% kasus terekam; preview/health/presets-POST tetap fallback Node |
+| allowlist C2/C3 port disabled Rust (20 Des 2026, belum commit) | 1499/1499 | validasi tulis + trim/case GET/POST/DELETE disabled; DELETE multi-varian tetap fallback Node |
 
 ## Status gate keseluruhan (18 Des 2026)
-- Paritas kasus terekam: 1488/1488 = 100% (batch27 fix REVISE; batch25 pxpipe/headroom belum punya kasus golden, gate-nya tetap belum lolos).
+- Paritas kasus terekam: 1499/1499 = 100% (allowlist C2/C3 port disabled; batch25 pxpipe/headroom belum punya kasus golden, gate-nya tetap belum lolos).
 - Batch fondasi RTK (18 Des 2026): total golden-api dikunci persis
-  1488 di script-nya; filter regex RTK sengaja TIDAK diport ke Rust
+  1499 di script-nya; filter regex RTK sengaja TIDAK diport ke Rust
   batch ini (risiko paritas/ReDoS regex belum bergolden per filter)
   — fondasi cap JS + golden dedup/normalize native existing dulu.
   Belum ada modul 9router-rs teradopsi (tabel registry adopsi di

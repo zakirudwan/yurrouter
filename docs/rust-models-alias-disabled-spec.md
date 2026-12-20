@@ -139,26 +139,27 @@ persis. Query lain diabaikan persis JS.
 
 ### GET /api/models/disabled[?providerAlias=]
 `getDisabledModels()`: SELECT kv scope disabledModels,
-`out[key] = parseJson(value, [])`. Tanpa
-providerAlias (absen/kosong) -> `{disabled: out}`;
-dengan providerAlias -> `{ids: all[providerAlias] ||
-[]}`.
+`out[key] = parseJson(value, [])`. Tanpa providerAlias
+(absen/kosong sesudah trim) -> `{disabled: out}`;
+dengan providerAlias -> ids gabungan semua kunci
+varian case (`matchingKeys`: trim+lowercase, dedupe
+persis urutan baris) — C3/P3-1, 20 Des 2026.
 Subset Rust: semua key teks bukan `__proto__`, semua
 value JSON array-of-string; selain itu fallback.
-Query providerAlias properti warisan Object.prototype
-(`__proto__`, `constructor`, `toString`, `valueOf`,
-`hasOwnProperty`, `isPrototypeOf`,
-`propertyIsEnumerable`, `toLocaleString`,
-`__defineGetter__`, `__defineSetter__`,
-`__lookupGetter__`, `__lookupSetter__`) = fallback
-(JS `all["toString"]` tanpa baris = fungsi warisan
-truthy -> `{ids:{}}`, tidak dicerminkan). Urutan
-kunci disabled persis aturan integer-like JS di atas.
+Provider warisan Object.prototype tanpa baris =
+`{ids: []}` persis JS baru (matchingKeys hanya kunci
+sendiri). Urutan kunci disabled persis aturan
+integer-like JS di atas.
 
 ### POST /api/models/disabled
 Parse JSON (rusak -> 500 `Failed to disable models`)
--> `!providerAlias || !Array.isArray(ids)` -> 400
-`providerAlias and ids[] required` ->
+-> validasi tulis C2 (20 Des 2026): providerAlias
+bukan string non-kosong sesudah trim -> 400
+`providerAlias must be a non-empty string`; ids
+bukan array / >500 entri / entri bukan string
+non-kosong -> 400 pesan `ids ...`
+(validateEnabledModels, `enabledModels`->`ids`).
+Provider + ids di-trim, ids dedupe persis, lalu
 `disableModels`: transaksi baca baris,
 `current = parseJson(value, []) || []`,
 `merged = [...new Set([...current, ...ids])]`
@@ -167,30 +168,32 @@ Parse JSON (rusak -> 500 `Failed to disable models`)
 semua sudah ada: baris tetap di-upsert (baris `[]`
 baru bila belum ada). Respons 200 `{success: true}`.
 Subset Rust: body objek kunci subset
-`{providerAlias, ids}`; providerAlias string tak
-kosong bukan `__proto__` <=4000; ids array <=1000
-string masing-masing <=4000 (kosong sah); baris lama
-absen atau array-of-string; selain itu fallback
-(providerAlias/ids falsy deterministik 400:
-absen/null/`""`/`false`/`0` providerAlias, atau ids
-absen/bukan array — ids falsy bukan array jadi 400
-juga; ids tipe lain bukan array = 400 persis
-`Array.isArray`, termasuk string/objek/angka).
-Baris lama value bukan array-of-string / JSON rusak /
-BLOB = fallback (spread JS atas string/objek tidak
-ditiru).
+`{providerAlias, ids}` (kunci asing = fallback);
+validasi C2 deterministik persis JS; provider
+`__proto__` sesudah trim / teks >4000 UTF-16 =
+fallback; baris lama absen atau array-of-string,
+selain itu fallback (spread JS atas string/objek
+tidak ditiru).
 
 ### DELETE /api/models/disabled?providerAlias=[&id=]
-providerAlias absen/kosong -> 400
-`providerAlias required`. `enableModels(provider,
-id ? [id] : [])`: tanpa id (absen/kosong) DELETE
-baris utuh tanpa membaca; dengan id: baca current,
-filter id keluar, hasil kosong DELETE baris, selain
-itu upsert hasil. Baris absen + id = sukses tanpa
-baris. Respons 200 `{success: true}`. Body diabaikan.
-Subset Rust: providerAlias `__proto__`/>4000, id
->4000 = fallback; baris lama (bila dibaca) bukan
-array-of-string = fallback.
+providerAlias + id di-trim (C2/P3-1). providerAlias
+absen/kosong sesudah trim -> 400
+`providerAlias required`; id hadir tapi kosong
+sesudah trim -> 400 `id must be non-empty` (bukan
+clear-all diam-diam). Kunci cocok = semua varian
+case (trim+lowercase). Tanpa id: hapus semua baris
+cocok tanpa membaca value (tanpa kecocokan tetap
+sukses). Dengan id: di tiap baris cocok, entri
+tersimpan yang trim+lowercase-nya sama dihapus
+verbatim; hasil kosong DELETE baris, selain itu
+upsert hasil; tanpa kecocokan sukses no-op.
+Respons 200 `{success: true}`. Body diabaikan.
+Subset Rust: seluruh scope dibaca dalam transaksi
+`mutate_scope` (cap 20.000 baris); satu op writer —
+bila >1 baris harus berubah = fallback Node
+(multi-op JS); provider `__proto__`/>4000, id
+>4000, baris `__proto__` di scope, atau baris cocok
+(bila dibaca) bukan array-of-string = fallback.
 
 ## Klasifikasi kontrak (api-contract-testing)
 Provider: dua route di belakang dashboardGuard,
