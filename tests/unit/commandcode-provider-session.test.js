@@ -8,10 +8,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
 
-const { fetchMock, nodeMock, connectionsMock } = vi.hoisted(() => ({
+const {
+  fetchMock, nodeMock, connectionsMock,
+  savedConnectionMock, updateConnectionMock, resolveProxyMock, testProxyMock,
+} = vi.hoisted(() => ({
   fetchMock: vi.fn(),
   nodeMock: vi.fn(),
   connectionsMock: vi.fn(),
+  savedConnectionMock: vi.fn(),
+  updateConnectionMock: vi.fn(),
+  resolveProxyMock: vi.fn(),
+  testProxyMock: vi.fn(),
 }));
 
 vi.mock("../../open-sse/utils/proxyFetch.js", () => ({
@@ -28,14 +35,26 @@ vi.mock("@/shared/utils/ssrfGuard.js", async (importOriginal) => {
 });
 vi.mock("@/lib/localDb.js", async (importOriginal) => {
   const actual = await importOriginal();
-  return { ...actual, getProviderConnections: connectionsMock };
+  return {
+    ...actual,
+    getProviderConnections: connectionsMock,
+    getProviderConnectionById: savedConnectionMock,
+    updateProviderConnection: updateConnectionMock,
+  };
 });
+vi.mock("@/lib/network/connectionProxy", () => ({
+  resolveConnectionProxyConfig: resolveProxyMock,
+}));
+vi.mock("@/lib/network/proxyTest", () => ({
+  testProxyUrl: testProxyMock,
+}));
 
 const shared = await import("../../open-sse/shared/commandCodeHeaders.js");
 const { DefaultExecutor } = await import("../../open-sse/executors/default.js");
 const { BaseExecutor } = await import("../../open-sse/executors/base.js");
 const { resolveCommandCodeModels } = await import("../../open-sse/services/commandcodeModels.js");
 const { POST: validatePOST } = await import("../../src/app/api/providers/validate/route.js");
+const { testSingleConnection } = await import("../../src/app/api/providers/[id]/test/testUtils.js");
 const { POST: translatorPOST } = await import("../../src/app/api/translator/translate/route.js");
 
 const HEADER = "CommandCode-Session-Id";
@@ -44,6 +63,9 @@ const GOAT_CHAT = "https://api.commandcode.ai/provider/v1/chat/completions";
 
 function headerValue(headers, name = HEADER) {
   if (!headers || typeof headers !== "object") return undefined;
+  // fetchConfiguredTransport menormalkan headers jadi instance Headers
+  // sebelum transport; jalur executor/validate memberi plain object.
+  if (typeof headers.get === "function") return headers.get(name) ?? undefined;
   const key = Object.keys(headers).find((k) => k.toLowerCase() === name.toLowerCase());
   return key ? headers[key] : undefined;
 }
@@ -87,6 +109,13 @@ beforeEach(() => {
   nodeMock.mockReset();
   connectionsMock.mockReset();
   connectionsMock.mockResolvedValue([{ isActive: true, apiKey: "test-key" }]);
+  savedConnectionMock.mockReset();
+  updateConnectionMock.mockReset();
+  updateConnectionMock.mockResolvedValue(undefined);
+  resolveProxyMock.mockReset();
+  resolveProxyMock.mockResolvedValue({});
+  testProxyMock.mockReset();
+  testProxyMock.mockResolvedValue({ ok: true });
 });
 
 afterEach(() => {
@@ -418,6 +447,82 @@ describe("validate route — probe membawa sesi validate-<hash kunci>", () => {
     for (const [, options] of fetch.mock.calls) {
       expect(headerValue(options.headers)).toBe(expectedSession);
     }
+  });
+});
+
+// P2 reviewer 20 Des 2026: probe saved-connection (testUtils) node custom
+// yang menunjuk Provider API tidak memasang header, jadi koneksi sehat
+// dinyatakan invalid sesudah tenggat 23 Des walau chat jalan. Sesi probe
+// sama dengan validate route: validate-<sha256(apiKey)[:16]>,
+// predikat-gated per URL probe. commandcode-goat di testUtils tetap
+// default "Provider test not supported" (pre-existing, di luar P2 ini).
+describe("saved-connection testUtils — probe custom membawa sesi validate-<hash kunci>", () => {
+  const apiKey = "saved-test-key";
+  const expectedSession = `validate-${createHash("sha256").update(apiKey).digest("hex").slice(0, 16)}`;
+
+  function savedConnection(provider, baseUrl) {
+    savedConnectionMock.mockResolvedValue({
+      id: "saved-connection-1",
+      provider,
+      authType: "apikey",
+      apiKey,
+      providerSpecificData: baseUrl ? { baseUrl } : {},
+    });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ data: [] })));
+  }
+
+  it("node custom openai-compatible tersimpan ke Provider API: probe /models membawa header, status active", async () => {
+    savedConnection("openai-compatible-node1", "https://api.commandcode.ai/provider/v1");
+    const result = await testSingleConnection("saved-connection-1", { localCaller: true });
+    expect(result.valid).toBe(true);
+    expect(fetch.mock.calls).toHaveLength(1);
+    const [url, options] = fetch.mock.calls[0];
+    expect(url).toBe("https://api.commandcode.ai/provider/v1/models");
+    expect(headerValue(options.headers)).toBe(expectedSession);
+    expect(headerValue(options.headers, "Authorization")).toBe(`Bearer ${apiKey}`);
+    expect(updateConnectionMock).toHaveBeenCalledWith(
+      "saved-connection-1",
+      expect.objectContaining({ testStatus: "active", lastError: null }),
+    );
+  });
+
+  it.each([
+    ["host lain", "https://example.com/v1"],
+    ["host spoof mirip Provider API", "https://api.commandcode.ai.evil.example/provider/v1"],
+    ["jalur alpha CommandCode", "https://api.commandcode.ai/alpha"],
+  ])("node custom openai-compatible tersimpan ke %s: tanpa header", async (_label, baseUrl) => {
+    savedConnection("openai-compatible-node1", baseUrl);
+    const result = await testSingleConnection("saved-connection-1", { localCaller: true });
+    expect(result.valid).toBe(true);
+    expect(headerValue(fetch.mock.calls[0][1].headers)).toBeUndefined();
+  });
+
+  it("node custom anthropic-compatible tersimpan ke Provider API: probe /v1/messages membawa header", async () => {
+    savedConnection("anthropic-compatible-node1", "https://api.commandcode.ai/provider");
+    const result = await testSingleConnection("saved-connection-1", { localCaller: true });
+    expect(result.valid).toBe(true);
+    expect(fetch.mock.calls).toHaveLength(1);
+    const [url, options] = fetch.mock.calls[0];
+    expect(url).toBe("https://api.commandcode.ai/provider/v1/messages");
+    expect(options.method).toBe("POST");
+    expect(headerValue(options.headers)).toBe(expectedSession);
+    expect(headerValue(options.headers, "x-api-key")).toBe(apiKey);
+  });
+
+  it("node custom anthropic-compatible tersimpan ke host lain: tanpa header", async () => {
+    savedConnection("anthropic-compatible-node1", "https://example.com");
+    const result = await testSingleConnection("saved-connection-1", { localCaller: true });
+    expect(result.valid).toBe(true);
+    expect(fetch.mock.calls[0][0]).toBe("https://example.com/v1/messages");
+    expect(headerValue(fetch.mock.calls[0][1].headers)).toBeUndefined();
+  });
+
+  it("commandcode-goat tersimpan tetap default not supported, tanpa probe jaringan", async () => {
+    savedConnection("commandcode-goat", null);
+    const result = await testSingleConnection("saved-connection-1", { localCaller: true });
+    expect(result.valid).toBe(false);
+    expect(result.error).toBe("Provider test not supported");
+    expect(fetch.mock.calls).toHaveLength(0);
   });
 });
 
