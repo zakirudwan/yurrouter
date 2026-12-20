@@ -47,6 +47,7 @@ pub mod pii;
 pub mod rtk;
 pub mod sse;
 pub mod stats;
+pub mod system_inject;
 pub mod translator;
 pub mod usage;
 
@@ -814,4 +815,11 @@ pub fn translator_gemini_to_openai_response(input: String) -> Option<String> { t
 #[napi]
 pub fn executor_plan(input: String) -> Option<String> {
     yur_executor::executor_plan_json(&input)
+}
+
+// System-inject: rencana 0/1 op dari proyeksi field (system_inject.rs),
+// JS menerapkan ke referensi asli. None = fallback JS asli.
+#[napi]
+pub fn system_inject_plan(input: String) -> Option<String> {
+    system_inject::system_inject_plan_json(&input)
 }

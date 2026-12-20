@@ -76,3 +76,27 @@ selama fallback > 0 atau ada unit gagal gate.
 - Syarat aktivasi per unit: golden batch itu 100% + reviewer +
   CI hijau. Syarat lift: fallback 0 + semua gate lolos + tes
   HP/Termux + pale-tide + hermes-orkut.
+
+## Batch system-inject (21 Des 2026)
+- Unit: `injectSystemPrompt` (open-sse/rtk/systemInject.js) ->
+  plan Rust 0/1 op (rust/yur-native/src/system_inject.rs) dari
+  proyeksi field napi (tanpa body utuh; content hanya
+  system/developer), JS apply ke referensi asli. Flag
+  YUR_NATIVE_SYSTEM_INJECT=1 persis, default mati/JS asli.
+  Fallback JS asli sekali bila proyeksi/addon/envelope tidak layak
+  (getter/proxy/non-polos/lone-surrogate/cap 1MiB/10000 item);
+  apply throw fail-open tanpa fallback ganda.
+  CLAUDE_SYSTEM_PROMPT dipasok JS di proyeksi.
+- Golden: 375 kasus direkam JS hidup
+  (rust/yur-native/scripts/gen-system-inject-golden.mjs ->
+  fixtures/system-inject-golden.json; dispatch/chat/responses/
+  claude/gemini/kiro/unicode/tool-urutan), replay Rust 375/375 +
+  vitest differential flag on/off identik JSON+identitas
+  (tests/unit/native-system-inject.test.js, masuk allowlist CI).
+- Bench (scripts/bench-system-inject.mjs, warmup sekuensial):
+  L1 plan murni dan L2 penuh (proyeksi+envelope+apply) KALAH gate
+  1.5x lawan JS di semua ukuran (kecil L2 0.18x, sedang 0.16x,
+  besar 0.05x, claude-array 0.01x; angka VM 21 Des 2026).
+  Kesimpulan jujur: TIDAK di-wire default; flag tetap opt-in,
+  default injector JS asli. Envelope JSON memang lebih mahal
+  daripada mutasi JS langsung untuk unit sekecil ini.

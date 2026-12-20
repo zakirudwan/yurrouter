@@ -6,10 +6,25 @@ import { FORMATS } from "../translator/formats.js";
 import { CLAUDE_SYSTEM_PROMPT } from "../config/appConstants.js";
 import { OPENAI_BLOCK, CLAUDE_BLOCK, COMMANDCODE_BLOCK, RESPONSES_ITEM } from "../translator/schema/blocks.js";
 import { ROLE } from "../translator/schema/roles.js";
+import { systemInjectNativeEnabled, tryNativeInject } from "./systemInjectNative.js";
 
 const SEP = "\n\n";
 
+// Pintu publik: DEFAULT injector JS asli di bawah; plan Rust hanya
+// opt-in YUR_NATIVE_SYSTEM_INJECT=1 persis (systemInjectNative.js:
+// proyeksi field -> rencana 0/1 op -> apply ke referensi asli,
+// fallback JS asli sekali bila tidak layak, apply throw fail-open
+// tanpa fallback ganda). Semantik asal tidak berubah.
 export function injectSystemPrompt(body, format, prompt, {position="append",createInstructions=false}={}) {
+  if (systemInjectNativeEnabled()) {
+    tryNativeInject(body, format, prompt, position, createInstructions, () =>
+      injectSystemPromptJs(body, format, prompt, position, createInstructions));
+    return;
+  }
+  injectSystemPromptJs(body, format, prompt, position, createInstructions);
+}
+
+function injectSystemPromptJs(body, format, prompt, position, createInstructions) {
   try {
     if (!body || !prompt) return;
     if (typeof body !== "object") return;

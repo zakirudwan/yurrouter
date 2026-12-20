@@ -142,7 +142,8 @@ jobs:
             unit/nous-provider-routes.test.js unit/image-fetch-hardening.test.js \
             unit/revise-round2-ssrf.test.js \
             unit/chat-script-formats.test.js unit/mitm-p0-guard.test.js \
-            unit/system-inject.test.js unit/persona-inline-ttl-icon.test.js \
+            unit/system-inject.test.js unit/native-system-inject.test.js \
+            unit/persona-inline-ttl-icon.test.js \
             unit/persona-ui-v2-roundtrip.test.js \
             unit/persona-dropped.test.js \
             unit/gitbook-persona-docs.test.js \
