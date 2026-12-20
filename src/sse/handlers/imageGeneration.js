@@ -15,7 +15,7 @@ import { handleImageGenerationCore } from "open-sse/handlers/imageGenerationCore
 import { getImageAdapter } from "open-sse/handlers/imageProviders/index.js";
 import { errorResponse, unavailableResponse } from "open-sse/utils/error.js";
 import { HTTP_STATUS } from "open-sse/config/runtimeConfig.js";
-import { updateProviderCredentials, checkAndRefreshToken } from "../services/tokenRefresh.js";
+import { updateProviderCredentials, checkAndRefreshToken, refreshConnectionCredentials } from "../services/tokenRefresh.js";
 import { handleComboChat } from "open-sse/services/combo.js";
 import * as log from "../utils/logger.js";
 import { saveRequestUsage } from "@/lib/usageDb.js";
@@ -167,11 +167,18 @@ async function handleSingleModelImage(body, modelStr, { wantsStream, binaryOutpu
       credentials: refreshedCredentials,
       streamToClient: wantsStream,
       binaryOutput,
+      // Bound gate DB (adopsi DB + persist CAS) untuk retry 401.
+      refreshConnectionCredentials,
       onCredentialsRefreshed: async (newCreds) => {
         await updateProviderCredentials(credentials.connectionId, {
           accessToken: newCreds.accessToken,
           refreshToken: newCreds.refreshToken,
+          expiresAt: newCreds.expiresAt,
+          expiresIn: newCreds.expiresIn,
+          lastRefreshAt: newCreds.lastRefreshAt,
+          idToken: newCreds.idToken,
           providerSpecificData: newCreds.providerSpecificData,
+          existingProviderSpecificData: credentials.providerSpecificData,
           testStatus: "active"
         });
       },

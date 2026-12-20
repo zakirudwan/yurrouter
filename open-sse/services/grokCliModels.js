@@ -6,6 +6,7 @@ import {
   GROK_CLI_VERSION,
 } from "../config/grokCli.js";
 import { refreshProviderCredentials } from "./oauthCredentialManager.js";
+import { refreshConnectionCredentials as coreRefreshConnectionCredentials } from "./refreshConnectionCredentials.js";
 import { proxyAwareFetch } from "../utils/proxyFetch.js";
 
 const MODELS_URL = `${GROK_CLI_BASE_URL}/models`;
@@ -76,6 +77,7 @@ export async function resolveGrokCliModels(credentials, options = {}) {
     log = console,
     proxyOptions = null,
     onCredentialsRefreshed,
+    refreshConnectionCredentials,
   } = options;
   let accessToken = credentials?.accessToken;
   if (!accessToken) return { models: [], warning: "Grok CLI access token is missing." };
@@ -92,19 +94,30 @@ export async function resolveGrokCliModels(credentials, options = {}) {
   try {
     let response = await request(accessToken);
     if ((response.status === 401 || response.status === 403) && credentials?.refreshToken) {
-      const refreshed = await refreshProviderCredentials(
-        "grok-cli",
-        credentials,
+      // Pintu tunggal refresh: caller src menyuntik bound gate DB
+      // (adopsi DB + persist CAS); tanpa suntikan core pintu tetap
+      // mengunci flight dan persist lewat onCredentialsRefreshed.
+      const refreshGate = refreshConnectionCredentials
+        || ((prov, creds, opts) => coreRefreshConnectionCredentials({
+          provider: prov,
+          credentials: creds,
+          ...opts,
+          persist: onCredentialsRefreshed
+            ? async ({ updates }) => {
+                const { existingProviderSpecificData, ...rest } = updates;
+                await onCredentialsRefreshed(rest);
+                return { applied: true };
+              }
+            : null,
+        }));
+      const refreshOut = await refreshGate("grok-cli", credentials, {
+        force: true,
         log,
-        proxyOptions,
-      );
+        refreshFn: (creds) => refreshProviderCredentials("grok-cli", creds, log, proxyOptions),
+      });
+      const refreshed = refreshOut?.refreshed ? refreshOut.credentials : null;
       if (refreshed?.accessToken) {
         accessToken = refreshed.accessToken;
-        try {
-          await onCredentialsRefreshed?.(refreshed);
-        } catch (error) {
-          log?.warn?.("Grok CLI credential persistence failed", error);
-        }
         response = await request(accessToken);
       }
     }

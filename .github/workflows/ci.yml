@@ -148,6 +148,9 @@ jobs:
             unit/api-key-precedence-models-auth.test.js \
             unit/ssrf-pinning-1a.test.js \
             unit/oauth-refresh-satu-pintu.test.js \
+            unit/oauth-refresh-media-bound.test.js \
+            unit/oauth-refresh-testutils-bound.test.js \
+            unit/grok-cli-models.test.js \
             unit/ci-workflow-pins.test.js; do
             if [ -f "$f" ]; then files="$files $f"; else missing="$missing $f"; fi
           done

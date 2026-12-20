@@ -251,6 +251,9 @@ export async function refreshConnectionCredentials(provider, credentials, option
       || ((creds) => _refreshProviderCredentials(provider, creds, log)),
     loadConnection: (connectionId) => getProviderConnectionById(connectionId),
     persist: async ({ connectionId, expectedRefreshToken, updates }) => {
+      // Tanpa connectionId tidak ada baris DB yang bisa di-CAS:
+      // laporkan tidak teraplikasi apa adanya, jangan karang applied.
+      if (!connectionId) return { applied: false, current: null };
       const result = await updateProviderConnectionIfRefreshTokenMatches(
         connectionId,
         expectedRefreshToken,
@@ -263,6 +266,7 @@ export async function refreshConnectionCredentials(provider, credentials, option
       return result;
     },
     shouldRefresh: options.shouldRefresh,
+    purpose: options.purpose,
     force: options.force === true,
     maxRetries: options.maxRetries ?? 1,
     retryDelayMs: options.retryDelayMs,
@@ -304,6 +308,9 @@ export async function checkAndRefreshToken(provider, credentials, options = {}) 
     if (!copilotToken || remaining < TOKEN_EXPIRY_BUFFER_MS) {
       const copilotOut = await refreshConnectionCredentials(provider, creds, {
         force: true,
+        // Tujuan beda dari flight access-token: waiter copilot yang
+        // gabung flight access tidak boleh pulang tanpa refresh-nya.
+        purpose: "copilot",
         refreshFn: async (current) => {
           const result = await refreshCopilotToken(current.accessToken);
           if (!result) return null;

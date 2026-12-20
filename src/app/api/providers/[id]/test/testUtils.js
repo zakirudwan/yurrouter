@@ -6,8 +6,6 @@ import { getDefaultModel } from "open-sse/config/providerModels.js";
 import { ANTIGRAVITY_IDE_USER_AGENT } from "open-sse/providers/shared.js";
 import { probeBedrockCredentials } from "open-sse/executors/bedrock.js";
 import { resolveOllamaLocalHost, PROVIDERS } from "open-sse/config/providers.js";
-import { proxyAwareFetch } from "open-sse/utils/proxyFetch.js";
-import { buildKiroIdentityHeaders } from "open-sse/shared/kiroIdentity.js";
 import { CODEX_CLI_VERSION } from "open-sse/config/appConstants.js";
 import { GROK_CLI_PAGER_USER_AGENT, GROK_CLI_VERSION } from "open-sse/config/grokCli.js";
 import {
@@ -17,16 +15,10 @@ import {
   getNousApiKeyValidationError,
   isNousApiKeyAccepted,
 } from "open-sse/services/nous.js";
+import { shouldRefreshCredentials } from "open-sse/services/oauthCredentialManager.js";
+import { refreshConnectionCredentials } from "@/sse/services/tokenRefresh.js";
 import {
-  refreshProviderCredentials,
-  shouldRefreshCredentials,
-} from "open-sse/services/oauthCredentialManager.js";
-import {
-  GEMINI_CONFIG,
   ANTIGRAVITY_CONFIG,
-  KIRO_CONFIG,
-  CLAUDE_CONFIG,
-  CLINE_CONFIG,
   KILOCODE_CONFIG,
   KIMCHI_CONFIG,
 } from "@/lib/oauth/constants/oauth";
@@ -265,100 +257,40 @@ async function probeCloudCodeAssistAccess(connection, accessToken, effectiveProx
   };
 }
 
+// Provider yang refresh-nya didukung jalur test manual. Refresh-nya
+// sendiri TIDAK lagi fetch token langsung di sini: semua lewat bound
+// gate refreshConnectionCredentials (single-flight per koneksi +
+// adopsi RT terbaru DB + persist CAS), refreshFn default gate adalah
+// refreshProviderCredentials layer refresh — implementasi per provider
+// yang sama dengan jalur chat (gemini/claude/kiro/cline termasuk).
+const REFRESHABLE_TEST_PROVIDERS = new Set([
+  "gemini-cli", "antigravity", "codex", "grok-cli", "xai", "nous",
+  "claude", "kiro", "cline",
+]);
+
 async function refreshOAuthToken(connection) {
   const provider = connection.provider;
-  const refreshToken = connection.refreshToken;
-  if (!refreshToken) return null;
+  if (!connection.refreshToken) return null;
+  if (!REFRESHABLE_TEST_PROVIDERS.has(provider)) return null;
 
   try {
-    if (provider === "gemini-cli" || provider === "antigravity") {
-      const config = provider === "gemini-cli" ? GEMINI_CONFIG : ANTIGRAVITY_CONFIG;
-      const response = await fetch("https://oauth2.googleapis.com/token", {
-        method: "POST", redirect: "error",
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({
-          client_id: config.clientId,
-          client_secret: config.clientSecret,
-          grant_type: "refresh_token",
-          refresh_token: refreshToken,
-        }),
-      });
-      if (!response.ok) return null;
-      const data = await response.json();
-      return { accessToken: data.access_token, expiresIn: data.expires_in, refreshToken: data.refresh_token || refreshToken };
-    }
-
-    if (provider === "codex" || provider === "grok-cli" || provider === "xai" || provider === "nous") {
-      return await refreshProviderCredentials(provider, connection, console);
-    }
-
-    if (provider === "claude") {
-      // proxyAwareFetch, not bare fetch: the curved dispatcher is required to
-      // survive the DPI that RSTs Node's default ClientHello.
-      const response = await proxyAwareFetch(CLAUDE_CONFIG.tokenUrl, {
-        method: "POST", redirect: "error",
-        headers: { "Content-Type": "application/json", "Accept": "application/json" },
-        body: JSON.stringify({
-          grant_type: "refresh_token",
-          refresh_token: refreshToken,
-          client_id: CLAUDE_CONFIG.clientId,
-        }),
-      });
-      if (!response.ok) return null;
-      const data = await response.json();
-      return { accessToken: data.access_token, expiresIn: data.expires_in, refreshToken: data.refresh_token || refreshToken };
-    }
-
-    if (provider === "kiro") {
-      const psd = connection.providerSpecificData || {};
-      const clientId = psd.clientId || connection.clientId;
-      const clientSecret = psd.clientSecret || connection.clientSecret;
-      const region = psd.region || connection.region;
-      if (clientId && clientSecret) {
-        const endpoint = `https://oidc.${region || "us-east-1"}.amazonaws.com/token`;
-        const response = await fetch(endpoint, {
-          method: "POST", redirect: "error",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ clientId, clientSecret, refreshToken, grantType: "refresh_token" }),
-        });
-        if (!response.ok) return null;
-        const data = await response.json();
-        return { accessToken: data.accessToken, expiresIn: data.expiresIn || 3600, refreshToken: data.refreshToken || refreshToken };
-      }
-      const response = await fetch(KIRO_CONFIG.socialRefreshUrl, {
-        method: "POST", redirect: "error",
-        headers: { "Content-Type": "application/json", ...buildKiroIdentityHeaders({ refreshToken }) },
-        body: JSON.stringify({ refreshToken }),
-      });
-      if (!response.ok) return null;
-      const data = await response.json();
-      return { accessToken: data.accessToken, expiresIn: data.expiresIn || 3600, refreshToken: data.refreshToken || refreshToken };
-    }
-
-    if (provider === "cline") {
-      const response = await fetch(CLINE_CONFIG.refreshUrl, {
-        method: "POST", redirect: "error",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({
-          refreshToken,
-          grantType: "refresh_token",
-          clientType: "extension",
-        }),
-      });
-      if (!response.ok) return null;
-      const payload = await response.json();
-      const data = payload?.data || payload;
-      const expiresIn = data?.expiresAt
-        ? Math.max(1, Math.floor((new Date(data.expiresAt).getTime() - Date.now()) / 1000))
-        : 3600;
-      return {
-        accessToken: data?.accessToken,
-        expiresIn,
-        refreshToken: data?.refreshToken || refreshToken,
-      };
-    }
-
-    return null;
+    const out = await refreshConnectionCredentials(
+      provider,
+      { ...connection, connectionId: connection.id },
+      { force: true },
+    );
+    if (!out?.refreshed || !out.credentials) return null;
+    const creds = out.credentials;
+    return {
+      accessToken: creds.accessToken,
+      refreshToken: creds.refreshToken,
+      apiKey: creds.apiKey,
+      idToken: creds.idToken,
+      expiresAt: creds.expiresAt,
+      expiresIn: creds.expiresIn,
+      lastRefreshAt: creds.lastRefreshAt,
+      providerSpecificData: creds.providerSpecificData,
+    };
   } catch (err) {
     console.log(`Error refreshing ${provider} token:`, err.message);
     return null;
@@ -1041,26 +973,6 @@ export async function testSingleConnection(id, { localCaller = false } = {}) {
         : null
       : new Date().toISOString(),
   };
-
-  if (result.refreshed && result.newTokens) {
-    if (result.newTokens.accessToken) updateData.accessToken = result.newTokens.accessToken;
-    if (result.newTokens.refreshToken) updateData.refreshToken = result.newTokens.refreshToken;
-    if (result.newTokens.apiKey) updateData.apiKey = result.newTokens.apiKey;
-    if (result.newTokens.idToken) updateData.idToken = result.newTokens.idToken;
-    if (result.newTokens.lastRefreshAt) updateData.lastRefreshAt = result.newTokens.lastRefreshAt;
-    if (result.newTokens.expiresIn) updateData.expiresIn = result.newTokens.expiresIn;
-    if (result.newTokens.expiresIn) {
-      updateData.expiresAt = new Date(Date.now() + result.newTokens.expiresIn * 1000).toISOString();
-    } else if (result.newTokens.expiresAt) {
-      updateData.expiresAt = result.newTokens.expiresAt;
-    }
-    if (result.newTokens.providerSpecificData) {
-      updateData.providerSpecificData = {
-        ...(connection.providerSpecificData || {}),
-        ...result.newTokens.providerSpecificData,
-      };
-    }
-  }
 
   await updateProviderConnection(id, updateData);
 

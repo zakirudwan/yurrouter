@@ -1,7 +1,7 @@
 import { createErrorResult, parseUpstreamError, formatProviderError } from "../utils/error.js";
 import { HTTP_STATUS, FETCH_CONNECT_TIMEOUT_MS } from "../config/runtimeConfig.js";
 import { getExecutor } from "../executors/index.js";
-import { refreshConnectionCredentials } from "../services/refreshConnectionCredentials.js";
+import { refreshConnectionCredentials as coreRefreshConnectionCredentials } from "../services/refreshConnectionCredentials.js";
 import { getEmbeddingAdapter } from "./embeddingProviders/index.js";
 import { PROVIDER_ID_TO_ALIAS, getModelParams } from "../config/providerModels.js";
 import { resolveInputType } from "../config/embeddingParams.js";
@@ -29,6 +29,7 @@ export async function handleEmbeddingsCore({
   credentials,
   log,
   onCredentialsRefreshed,
+  refreshConnectionCredentials,
   onRequestSuccess,
 }) {
   const { provider, model } = modelInfo;
@@ -100,20 +101,25 @@ export async function handleEmbeddingsCore({
     (providerResponse.status === HTTP_STATUS.UNAUTHORIZED ||
       providerResponse.status === HTTP_STATUS.FORBIDDEN)
   ) {
-    // Pintu tunggal refresh (single-flight + retry di dalam flight);
-      // persist lewat onCredentialsRefreshed caller.
-      const refreshOut = await refreshConnectionCredentials({
-        provider,
-        credentials,
-        force: true,
-        maxRetries: 3,
-        log,
-        refreshFn: (creds) => executor.refreshCredentials(creds, log),
+    // Pintu tunggal refresh: caller src menyuntik bound gate DB
+    // (adopsi DB + persist CAS); tanpa suntikan core pintu tetap
+    // mengunci flight dan persist lewat onCredentialsRefreshed.
+    const refreshGate = refreshConnectionCredentials
+      || ((prov, creds, opts) => coreRefreshConnectionCredentials({
+        provider: prov,
+        credentials: creds,
+        ...opts,
         persist: onCredentialsRefreshed
-        ? async ({ updates }) => { await onCredentialsRefreshed(updates); return { applied: true }; }
-        : null,
-      });
-      const newCredentials = refreshOut?.refreshed ? refreshOut.credentials : null;
+          ? async ({ updates }) => { await onCredentialsRefreshed(updates); return { applied: true }; }
+          : null,
+      }));
+    const refreshOut = await refreshGate(provider, credentials, {
+      force: true,
+      maxRetries: 3,
+      log,
+      refreshFn: (creds) => executor.refreshCredentials(creds, log),
+    });
+    const newCredentials = refreshOut?.refreshed ? refreshOut.credentials : null;
 
     if (newCredentials?.accessToken || newCredentials?.apiKey) {
       log?.info?.("TOKEN", `${provider.toUpperCase()} | refreshed for embeddings`);

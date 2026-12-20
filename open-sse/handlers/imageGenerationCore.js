@@ -1,6 +1,6 @@
 import { createErrorResult, parseUpstreamError, formatProviderError } from "../utils/error.js";
 import { HTTP_STATUS } from "../config/runtimeConfig.js";
-import { refreshConnectionCredentials } from "../services/refreshConnectionCredentials.js";
+import { refreshConnectionCredentials as coreRefreshConnectionCredentials } from "../services/refreshConnectionCredentials.js";
 import { getExecutor } from "../executors/index.js";
 import { getImageAdapter } from "./imageProviders/index.js";
 import { urlToBase64 } from "./imageProviders/_base.js";
@@ -35,6 +35,7 @@ export async function handleImageGenerationCore({
   streamToClient = false,
   binaryOutput = false,
   onCredentialsRefreshed,
+  refreshConnectionCredentials,
   onRequestSuccess,
   onUsage,
 }) {
@@ -129,20 +130,25 @@ export async function handleImageGenerationCore({
     (providerResponse.status === HTTP_STATUS.UNAUTHORIZED ||
       providerResponse.status === HTTP_STATUS.FORBIDDEN)
   ) {
-    // Pintu tunggal refresh (single-flight + retry di dalam flight);
-      // persist lewat onCredentialsRefreshed caller.
-      const refreshOut = await refreshConnectionCredentials({
-        provider,
-        credentials,
-        force: true,
-        maxRetries: 3,
-        log,
-        refreshFn: (creds) => executor.refreshCredentials(creds, log),
+    // Pintu tunggal refresh: caller src menyuntik bound gate DB
+    // (adopsi DB + persist CAS); tanpa suntikan core pintu tetap
+    // mengunci flight dan persist lewat onCredentialsRefreshed.
+    const refreshGate = refreshConnectionCredentials
+      || ((prov, creds, opts) => coreRefreshConnectionCredentials({
+        provider: prov,
+        credentials: creds,
+        ...opts,
         persist: onCredentialsRefreshed
-        ? async ({ updates }) => { await onCredentialsRefreshed(updates); return { applied: true }; }
-        : null,
-      });
-      const newCredentials = refreshOut?.refreshed ? refreshOut.credentials : null;
+          ? async ({ updates }) => { await onCredentialsRefreshed(updates); return { applied: true }; }
+          : null,
+      }));
+    const refreshOut = await refreshGate(provider, credentials, {
+      force: true,
+      maxRetries: 3,
+      log,
+      refreshFn: (creds) => executor.refreshCredentials(creds, log),
+    });
+    const newCredentials = refreshOut?.refreshed ? refreshOut.credentials : null;
 
     if (newCredentials?.accessToken || newCredentials?.apiKey) {
       log?.info?.("TOKEN", `${provider.toUpperCase()} | refreshed for image generation`);

@@ -11,6 +11,10 @@ import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+// Tes repo CAS nyata di bawah butuh DB throwaway: set DATA_DIR sebelum
+// modul DB mana pun diimpor (impor repo dilakukan dinamis di dalam tes).
+process.env.DATA_DIR = mkdtempSync(join(tmpdir(), "oauth-cas-repo-"));
+
 const load = () => import("../../open-sse/services/refreshConnectionCredentials.js");
 
 const baseCreds = (over = {}) => ({
@@ -263,6 +267,156 @@ describe("refreshConnectionCredentials (satu pintu)", () => {
     expect(b.credentials.accessToken).toBe("at-new");
   });
 
+  // P1 reviewer ea6e9563: loadConnection bound nyata mengembalikan baris
+  // RT lama di antara attempt; adopsi DB lama tidak boleh menimpa RT
+  // rotasi attempt-1 (RT lama sudah terpakai -> invalid_grant), dan CAS
+  // final harus memakai RT DB terakhir yang diketahui (RT rotasi yang
+  // dipersist antara), bukan RT rotasi yang belum ada di DB.
+  it("retry + loadConnection RT lama: RT rotasi tidak ditimpa adopsi DB, persist antara + CAS final", async () => {
+    const { refreshConnectionCredentials } = await load();
+    const used = [];
+    const persists = [];
+    const out = await refreshConnectionCredentials(deps({
+      force: true, maxRetries: 3,
+      loadConnection: async () => ({
+        id: "conn-1", accessToken: "at-old", refreshToken: "rt-old",
+        lastRefreshAt: "2026-12-20T00:00:00.000Z",
+      }),
+      persist: async (arg) => { persists.push(arg); return { applied: true }; },
+      refreshFn: async (creds) => {
+        used.push(creds.refreshToken);
+        if (used.length === 1) return { refreshToken: "rt-rotasi", error: "upstream 500" };
+        return { accessToken: "at-new", refreshToken: "rt-final" };
+      },
+    }));
+    expect(used).toEqual(["rt-old", "rt-rotasi"]);
+    expect(out.refreshed).toBe(true);
+    expect(out.casApplied).toBe(true);
+    expect(out.credentials.refreshToken).toBe("rt-final");
+    // Persist antara: RT rotasi disimpan dengan expected RT DB lama,
+    // lalu CAS final expected = RT rotasi (DB terakhir yang diketahui).
+    expect(persists.map((p) => [p.expectedRefreshToken, p.updates.refreshToken])).toEqual([
+      ["rt-old", "rt-rotasi"],
+      ["rt-rotasi", "rt-final"],
+    ]);
+  });
+
+  it("retry + persist antara throw: RT rotasi tetap dipakai, CAS final expected RT DB terakhir", async () => {
+    const { refreshConnectionCredentials } = await load();
+    const used = [];
+    const persists = [];
+    const out = await refreshConnectionCredentials(deps({
+      force: true, maxRetries: 3,
+      loadConnection: async () => ({
+        id: "conn-1", accessToken: "at-old", refreshToken: "rt-old",
+        lastRefreshAt: "2026-12-20T00:00:00.000Z",
+      }),
+      persist: async (arg) => {
+        persists.push(arg);
+        if (persists.length === 1) throw new Error("db locked");
+        return { applied: true };
+      },
+      refreshFn: async (creds) => {
+        used.push(creds.refreshToken);
+        if (used.length === 1) return { refreshToken: "rt-rotasi", error: "upstream 500" };
+        return { accessToken: "at-new", refreshToken: "rt-final" };
+      },
+    }));
+    expect(used).toEqual(["rt-old", "rt-rotasi"]);
+    expect(out.casApplied).toBe(true);
+    expect(persists.map((p) => [p.expectedRefreshToken, p.updates.refreshToken])).toEqual([
+      ["rt-old", "rt-rotasi"],
+      ["rt-old", "rt-final"],
+    ]);
+  });
+
+  it("caller strictly lebih baru: CAS expected RT DB lama, bukan RT caller yang belum di DB", async () => {
+    const { refreshConnectionCredentials } = await load();
+    let persistArg = null;
+    await refreshConnectionCredentials(deps({
+      force: true,
+      credentials: baseCreds({ lastRefreshAt: "2026-12-20T02:00:00.000Z" }),
+      loadConnection: async () => ({
+        id: "conn-1", accessToken: "at-db", refreshToken: "rt-db-lama",
+        lastRefreshAt: "2026-12-20T01:00:00.000Z",
+      }),
+      persist: async (arg) => { persistArg = arg; return { applied: true }; },
+      refreshFn: async () => ({ accessToken: "at-new", refreshToken: "rt-new" }),
+    }));
+    expect(persistArg.expectedRefreshToken).toBe("rt-db-lama");
+  });
+
+  // P2 reviewer: waiter force beda tujuan (copilot) yang gabung flight
+  // access-token proaktif tidak boleh pulang refreshed tanpa refresh-nya.
+  it("waiter force beda purpose memicu flight berikutnya dengan refreshFn-nya sendiri", async () => {
+    const { refreshConnectionCredentials } = await load();
+    let accessCalls = 0;
+    let copilotCalls = 0;
+    const accessFlight = refreshConnectionCredentials(deps({
+      force: true,
+      refreshFn: async () => {
+        accessCalls++;
+        await new Promise((r) => setTimeout(r, 20));
+        return { accessToken: "at-new", refreshToken: "rt-new" };
+      },
+    }));
+    const copilotWaiter = refreshConnectionCredentials(deps({
+      force: true,
+      purpose: "copilot",
+      credentials: baseCreds({
+        providerSpecificData: { copilotToken: "cp-old" },
+      }),
+      refreshFn: async (creds) => {
+        copilotCalls++;
+        // Flight copilot harus melihat access token hasil flight pertama.
+        expect(creds.accessToken).toBe("at-new");
+        return {
+          copilotToken: "cp-new",
+          providerSpecificData: { copilotToken: "cp-new" },
+        };
+      },
+    }));
+    const [a, b] = await Promise.all([accessFlight, copilotWaiter]);
+    expect(accessCalls).toBe(1);
+    expect(copilotCalls).toBe(1);
+    expect(a.credentials.accessToken).toBe("at-new");
+    expect(b.refreshed).toBe(true);
+    expect(b.credentials.copilotToken).toBe("cp-new");
+    expect(b.credentials.providerSpecificData.copilotToken).toBe("cp-new");
+  });
+
+  // P3 reviewer: CAS kalah dengan lastRefreshAt pemenang di masa lampau
+  // (adoptFromDb menolak) — fallback wajib adopsi expiresAt/psd/idToken
+  // pemenang juga, bukan cuma access/RT/lastRefreshAt.
+  it("CAS kalah timestamp lampau: expiresAt/psd/idToken pemenang ikut diadopsi", async () => {
+    const { refreshConnectionCredentials } = await load();
+    const out = await refreshConnectionCredentials(deps({
+      force: true,
+      persist: async () => ({
+        applied: false,
+        current: {
+          id: "conn-1", accessToken: "at-pemenang", refreshToken: "rt-pemenang",
+          expiresAt: "2026-12-20T05:00:00.000Z",
+          lastRefreshAt: "2026-12-19T00:00:00.000Z",
+          idToken: "id-pemenang",
+          providerSpecificData: { keep: 1, copilotToken: "cp-pemenang" },
+        },
+      }),
+      refreshFn: async () => ({
+        accessToken: "at-kalah", refreshToken: "rt-kalah",
+        expiresAt: "2026-12-20T04:00:00.000Z", idToken: "id-kalah",
+        providerSpecificData: { copilotToken: "cp-kalah" },
+      }),
+    }));
+    expect(out.casApplied).toBe(false);
+    expect(out.credentials.accessToken).toBe("at-pemenang");
+    expect(out.credentials.refreshToken).toBe("rt-pemenang");
+    expect(out.credentials.expiresAt).toBe("2026-12-20T05:00:00.000Z");
+    expect(out.credentials.lastRefreshAt).toBe("2026-12-19T00:00:00.000Z");
+    expect(out.credentials.idToken).toBe("id-pemenang");
+    expect(out.credentials.providerSpecificData.copilotToken).toBe("cp-pemenang");
+  });
+
   it("persist throw tidak menggagalkan refresh, tapi ditandai casApplied false", async () => {
     const { refreshConnectionCredentials } = await load();
     const out = await refreshConnectionCredentials(deps({
@@ -299,5 +453,73 @@ describe("grep-gate jalur refresh langsung", () => {
       expect(String(e.stdout || "") + String(e.stderr || "")).toContain("jahat.js");
     }
     expect(failed).toBe(true);
+  });
+
+  // P3 reviewer: bypass sintaks yang dulu lolos gate.
+  it.each([
+    ["bracket.js", "export const f = (e, c, log) => e[\"refreshCredentials\"](c, log);\n"],
+    ["alias.js", "export const f = (e) => { const g = e.refreshCredentials; return g; };\n"],
+    ["destruktur.js", "export const f = (e) => { const { refreshCredentials: g } = e; return g; };\n"],
+    ["kedua.js", "export const o = { refreshFn: (c) => e.refreshCredentials(c), x: e.refreshCredentials(c) };\n"],
+    ["langsung.ts", "export const f = (e: any, c: any) => e.refreshCredentials(c);\n"],
+    ["grant.js", "export const f = (rt) => fetch(\"https://oauth2.googleapis.com/token\", { method: \"POST\", body: new URLSearchParams({ grant_type: \"refresh_token\", refresh_token: rt }) });\n"],
+  ])("fixture bypass %s ditolak gate", (name, source) => {
+    const root = mkdtempSync(join(tmpdir(), "oauth-gate-"));
+    mkdirSync(join(root, "src", "app"), { recursive: true });
+    writeFileSync(join(root, "src", "app", name), source);
+    let failed = false;
+    try {
+      execFileSync("node", [gate, root], { encoding: "utf8" });
+    } catch (e) {
+      failed = true;
+      expect(String(e.stdout || "") + String(e.stderr || "")).toContain(name);
+    }
+    expect(failed).toBe(true);
+  });
+});
+
+// P3 reviewer: repo CAS sendiri belum punya tes DB nyata (baru mock
+// persist). Karakterisasi kontraknya terhadap DB throwaway sungguhan.
+describe("connectionsRepo CAS nyata (updateProviderConnectionIfRefreshTokenMatches)", () => {
+  it("expected cocok menulis, expected basi kalah tanpa menyentuh baris, expected null tanpa syarat", async () => {
+    const repo = await import("../../src/lib/db/repos/connectionsRepo.js");
+    const conn = await repo.createProviderConnection({
+      provider: "cas-test-provider",
+      authType: "oauth",
+      name: "CAS Tes",
+      accessToken: "at-awal",
+      refreshToken: "rt-awal",
+      providerSpecificData: { keep: 1 },
+    });
+
+    const kalah = await repo.updateProviderConnectionIfRefreshTokenMatches(
+      conn.id, "rt-basi", { accessToken: "at-jahat", refreshToken: "rt-jahat" },
+    );
+    expect(kalah.applied).toBe(false);
+    expect(kalah.current.refreshToken).toBe("rt-awal");
+    const sesudahKalah = await repo.getProviderConnectionById(conn.id);
+    expect(sesudahKalah.accessToken).toBe("at-awal");
+    expect(sesudahKalah.refreshToken).toBe("rt-awal");
+
+    const menang = await repo.updateProviderConnectionIfRefreshTokenMatches(
+      conn.id, "rt-awal",
+      { accessToken: "at-baru", refreshToken: "rt-baru", idToken: "id-baru" },
+    );
+    expect(menang.applied).toBe(true);
+    const sesudahMenang = await repo.getProviderConnectionById(conn.id);
+    expect(sesudahMenang.accessToken).toBe("at-baru");
+    expect(sesudahMenang.refreshToken).toBe("rt-baru");
+    expect(sesudahMenang.idToken).toBe("id-baru");
+
+    const tanpaSyarat = await repo.updateProviderConnectionIfRefreshTokenMatches(
+      conn.id, null, { accessToken: "at-null" },
+    );
+    expect(tanpaSyarat.applied).toBe(true);
+    expect((await repo.getProviderConnectionById(conn.id)).accessToken).toBe("at-null");
+
+    const hilang = await repo.updateProviderConnectionIfRefreshTokenMatches(
+      "id-tidak-ada", "rt-awal", { accessToken: "at-x" },
+    );
+    expect(hilang).toEqual({ applied: false, current: null });
   });
 });

@@ -1,7 +1,7 @@
 import { createErrorResult } from "../utils/error.js";
 import { HTTP_STATUS } from "../config/runtimeConfig.js";
 import { refreshTokenByProvider } from "../services/tokenRefresh.js";
-import { refreshConnectionCredentials } from "../services/refreshConnectionCredentials.js";
+import { refreshConnectionCredentials as coreRefreshConnectionCredentials } from "../services/refreshConnectionCredentials.js";
 import { PROVIDER_MEDIA } from "../providers/index.js";
 import { getVideoAdapter } from "./videoProviders/index.js";
 
@@ -161,6 +161,7 @@ export async function handleVideoProxyCore({
   timeoutMs = VIDEO_FETCH_TIMEOUT_MS,
   log,
   onCredentialsRefreshed,
+  refreshConnectionCredentials,
 }) {
   // Executor-driven providers (browser-automation web providers, e.g.
   // muse-web): the registry marks them with videoConfig.executorDriven and the
@@ -241,16 +242,22 @@ export async function handleVideoProxyCore({
   ) {
     let refreshed = null;
     try {
-      // Pintu tunggal refresh (single-flight per koneksi).
-      const refreshOut = await refreshConnectionCredentials({
-        provider,
-        credentials,
+      // Pintu tunggal refresh: caller src menyuntik bound gate DB
+      // (adopsi DB + persist CAS); tanpa suntikan core pintu tetap
+      // mengunci flight dan persist lewat onCredentialsRefreshed.
+      const refreshGate = refreshConnectionCredentials
+        || ((prov, creds, opts) => coreRefreshConnectionCredentials({
+          provider: prov,
+          credentials: creds,
+          ...opts,
+          persist: onCredentialsRefreshed
+            ? async ({ updates }) => { await onCredentialsRefreshed(updates); return { applied: true }; }
+            : null,
+        }));
+      const refreshOut = await refreshGate(provider, credentials, {
         force: true,
         log,
         refreshFn: (creds) => refreshTokenByProvider(provider, creds, log),
-        persist: onCredentialsRefreshed
-        ? async ({ updates }) => { await onCredentialsRefreshed(updates); return { applied: true }; }
-        : null,
       });
       refreshed = refreshOut?.refreshed ? refreshOut.credentials : null;
     } catch (error) {

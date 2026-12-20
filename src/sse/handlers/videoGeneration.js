@@ -12,7 +12,7 @@ import { getKeyAccessContext, enforceKeyAccessResolved } from "../services/keyAc
 import { handleVideoProxyCore, getVideoConfig, sanitizeSecrets } from "open-sse/handlers/videoCore.js";
 import { errorResponse, unavailableResponse } from "open-sse/utils/error.js";
 import { HTTP_STATUS } from "open-sse/config/runtimeConfig.js";
-import { updateProviderCredentials, checkAndRefreshToken } from "../services/tokenRefresh.js";
+import { updateProviderCredentials, checkAndRefreshToken, refreshConnectionCredentials } from "../services/tokenRefresh.js";
 import { enforceV1RateLimit } from "@/lib/yur/rateLimit.js";
 import { enforceV1KeyQuota } from "@/lib/yur/keyQuota.js";
 
@@ -191,13 +191,20 @@ export async function handleVideoCreate(request, action) {
       credentials: refreshedCredentials,
       signal: request.signal,
       log,
+      // Bound gate DB (adopsi DB + persist CAS) untuk retry 401.
+      refreshConnectionCredentials,
       onCredentialsRefreshed: async (newCreds) => {
         await updateProviderCredentials(credentials.connectionId, {
           accessToken: newCreds.accessToken,
           refreshToken: newCreds.refreshToken,
+          expiresAt: newCreds.expiresAt,
+          expiresIn: newCreds.expiresIn,
+          lastRefreshAt: newCreds.lastRefreshAt,
+          idToken: newCreds.idToken,
           // Executor-driven web providers rotate their cookie credential in place.
           apiKey: newCreds.apiKey,
           providerSpecificData: newCreds.providerSpecificData,
+          existingProviderSpecificData: credentials.providerSpecificData,
           testStatus: "active",
         });
       },
@@ -256,11 +263,18 @@ export async function handleVideoGet(request, requestId) {
     credentials: refreshedCredentials,
     signal: request.signal,
     log,
+    // Bound gate DB (adopsi DB + persist CAS) untuk retry 401.
+    refreshConnectionCredentials,
     onCredentialsRefreshed: async (newCreds) => {
       await updateProviderCredentials(credentials.connectionId, {
         accessToken: newCreds.accessToken,
         refreshToken: newCreds.refreshToken,
+        expiresAt: newCreds.expiresAt,
+        expiresIn: newCreds.expiresIn,
+        lastRefreshAt: newCreds.lastRefreshAt,
+        idToken: newCreds.idToken,
         providerSpecificData: newCreds.providerSpecificData,
+        existingProviderSpecificData: credentials.providerSpecificData,
         testStatus: "active",
       });
     },
