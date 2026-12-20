@@ -97,6 +97,8 @@ describe("Kiro client identity (#5613)", () => {
     const fetchMock = mocks.fetchOAuth;
     fetchMock.mockImplementation(async () => okJson({ models: [{ modelId: "auto", modelName: "Auto" }] }));
     await resolveKiroModels(credentials, { forceRefresh: true });
+    // Options fetchOAuth persis produk: cap JSON + timeout katalog.
+    expect(fetchMock.mock.calls[0][2]).toEqual({ maxBytes: 8 * 1024 * 1024, timeoutMs: 30000 });
     const { ua } = expectCurrentIdentity(fetchMock.mock.calls[0][1].headers);
     expect(ua).toContain("api/codewhispererruntime#1.0.0 m/N,E ");
   });
@@ -120,6 +122,9 @@ describe("Kiro client identity (#5613)", () => {
     await service.listAvailableModels("test-access-token", "arn:aws:codewhisperer:us-east-1:1:profile/A");
     await fetchKiroProfileArn("test-access-token");
     expect(fetchMock).toHaveBeenCalledTimes(4);
+    // Service/helper memanggil fetchOAuth 2-arg: options wajib undefined
+    // (default guard berlaku), bukan options karangan.
+    for (const call of fetchMock.mock.calls) expect(call[2]).toBeUndefined();
     for (const [, init] of fetchMock.mock.calls) {
       expectCurrentIdentity(init.headers);
       expect(JSON.stringify(init.headers["User-Agent"])).not.toContain("test-api-key");

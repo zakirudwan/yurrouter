@@ -15,13 +15,16 @@ function jsonOnce(body) {
 }
 
 describe("xai/oauth service", { timeout: 30000 }, () => {
+  // Hook timeout eksplisit: resetModules + reimport providers/xai berat,
+  // default hookTimeout 10s flaky di bawah beban allowlist (describe
+  // timeout hanya menaikkan testTimeout, bukan hook). Assert tak berubah.
   beforeEach(async () => {
     vi.resetModules();
     vi.restoreAllMocks();
     mocks.fetchOAuth.mockReset();
     await import("../../src/lib/oauth/providers.js");
     await import("../../src/lib/oauth/services/xai.js");
-  });
+  }, 30000);
 
   it("validates discovered endpoints are https x.ai URLs", async () => {
     const { validateOAuthEndpoint } = await import("../../src/lib/oauth/services/xai.js");

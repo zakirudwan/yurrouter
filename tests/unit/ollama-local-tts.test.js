@@ -153,7 +153,20 @@ describe("Ollama Local TTS", () => {
     expect(modelIds).toContain("phonon:40m-pt");
 
     const englishVoices = getTtsVoicesForModel("ollama-local", "phonon:40m-en");
-    expect(englishVoices.length).toBe(38);
+    // Invarian katalog, bukan pin jumlah persis: voice boleh bertambah
+    // tanpa memerahkan tes, tapi daftar tak boleh kosong/duplikat/rusak.
+    expect(Array.isArray(englishVoices)).toBe(true);
+    expect(englishVoices.length).toBeGreaterThan(0);
+    const englishIds = englishVoices.map((v) => v.id);
+    expect(new Set(englishIds).size).toBe(englishIds.length);
+    for (const voice of englishVoices) {
+      expect(typeof voice.id).toBe("string");
+      expect(voice.id.length).toBeGreaterThan(0);
+      expect(typeof voice.name).toBe("string");
+      expect(voice.name.length).toBeGreaterThan(0);
+    }
+    // Model English lain berbagi daftar voice penuh yang sama.
+    expect(getTtsVoicesForModel("ollama-local", "phonon:en").map((v) => v.id)).toEqual(englishIds);
     expect(englishVoices.map((v) => v.id)).toContain("default");
     expect(englishVoices.map((v) => v.id)).toContain("Zoey");
     expect(englishVoices.map((v) => v.id)).toContain("Easton");
