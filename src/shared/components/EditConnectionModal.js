@@ -6,8 +6,21 @@ import Modal from "@/shared/components/Modal";
 import Input from "@/shared/components/Input";
 import Button from "@/shared/components/Button";
 import Badge from "@/shared/components/Badge";
-import { isOpenAICompatibleProvider, isAnthropicCompatibleProvider, AI_PROVIDERS } from "@/shared/constants/providers";
+import { isOpenAICompatibleProvider, isAnthropicCompatibleProvider, AI_PROVIDERS, getProviderAlias } from "@/shared/constants/providers";
 import Select from "@/shared/components/Select";
+import {
+  parseEnabledModelsText,
+  formatEnabledModelsText,
+  countInvalidEnabledEntries,
+  buildEnabledModelsUpdate,
+  mergeEnabledModelsIntoPsd,
+  normalizedDuplicateGroups,
+  defaultModelOutsideList,
+} from "@/shared/utils/enabledModelsEditor";
+import {
+  isAllowlistEnforcedProvider,
+  enabledModelsCurationWarning,
+} from "@/shared/utils/modelAllowlist";
 
 export default function EditConnectionModal({ isOpen, connection, proxyPools, onSave, onClose }) {
   const [formData, setFormData] = useState({
@@ -30,6 +43,12 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
   const [validating, setValidating] = useState(false);
   const [validationResult, setValidationResult] = useState(null);
   const [saving, setSaving] = useState(false);
+  // Batch D: editor enabledModels per koneksi ini saja (anti-merge).
+  const [enabledMode, setEnabledMode] = useState("all");
+  const [enabledText, setEnabledText] = useState("");
+  const [saveError, setSaveError] = useState("");
+  const [saveWarnings, setSaveWarnings] = useState([]);
+  const [savedWithWarnings, setSavedWithWarnings] = useState(false);
 
   useEffect(() => {
     if (connection) {
@@ -68,6 +87,15 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
       }
       setTestResult(null);
       setValidationResult(null);
+      const storedEnabled = connection.providerSpecificData?.enabledModels;
+      const explicitEnabled = Array.isArray(storedEnabled)
+        ? storedEnabled.length > 0
+        : storedEnabled !== undefined && storedEnabled !== null;
+      setEnabledMode(explicitEnabled ? "only" : "all");
+      setEnabledText(formatEnabledModelsText(storedEnabled));
+      setSaveError("");
+      setSaveWarnings([]);
+      setSavedWithWarnings(false);
     }
   }, [connection, isOpen]);
 
@@ -94,6 +122,17 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
     accessKeyId: awsData.accessKeyId.trim(),
     sessionToken: clearAwsSessionToken ? null : awsData.sessionToken.trim(),
   });
+
+  const storedEnabledModels = connection?.providerSpecificData?.enabledModels;
+  const invalidInheritedCount = countInvalidEnabledEntries(storedEnabledModels);
+  const parsedEnabled = parseEnabledModelsText(enabledText);
+  const enabledPrefixes = [connection?.provider, connection?.provider ? getProviderAlias(connection.provider) : null].filter(Boolean);
+  const duplicateGroups = parsedEnabled.ok
+    ? normalizedDuplicateGroups(parsedEnabled.value, enabledPrefixes) : [];
+  const defaultOutside = enabledMode === "only" && parsedEnabled.ok
+    && defaultModelOutsideList(connection?.defaultModel, parsedEnabled.value, enabledPrefixes);
+  const curationWarning = enabledMode === "only" && parsedEnabled.ok
+    ? enabledModelsCurationWarning(connection?.provider, parsedEnabled.value) : null;
 
   const handleTest = async () => {
     if (!connection?.provider) return;
@@ -138,6 +177,12 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
 
   const handleSubmit = async () => {
     if (!connection) return;
+    if (savedWithWarnings) { onClose(); return; }
+    const enabledUpdate = buildEnabledModelsUpdate({
+      mode: enabledMode, text: enabledText, original: storedEnabledModels,
+    });
+    if (!enabledUpdate.ok) { setSaveError(enabledUpdate.error); return; }
+    setSaveError("");
     setSaving(true);
     try {
       const updates = {
@@ -198,8 +243,24 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
       if (providerRegions && region) {
         updates.providerSpecificData = buildRegionSpecificData();
       }
-      
-      await onSave(updates);
+      // Batch D: enabledModels digabung ke PSD cabang mana pun
+      // (Azure/Cloudflare/AWS/region) — omit mempertahankan PSD asal,
+      // value/null hanya menimpa kunci enabledModels.
+      const mergedPsd = mergeEnabledModelsIntoPsd(updates.providerSpecificData, enabledUpdate);
+      if (mergedPsd !== undefined) updates.providerSpecificData = mergedPsd;
+
+      const result = await onSave(updates);
+      if (result && result.ok === false) {
+        // Error 400 server: modal tetap terbuka, draft tidak hilang.
+        setSaveError(result.error || "Gagal menyimpan koneksi");
+        return;
+      }
+      if (result?.warnings?.length) {
+        // Tersimpan + warnings: tampilkan, modal tetap terbuka sampai
+        // user menutup (tombol berubah jadi Tutup, tidak simpan ulang).
+        setSaveWarnings(result.warnings);
+        setSavedWithWarnings(true);
+      }
     } finally {
       setSaving(false);
     }
@@ -347,6 +408,89 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
           />
         )}
 
+        <fieldset className="bg-sidebar/50 p-4 rounded-lg border border-accent/20">
+          <legend className="font-semibold text-sm px-1">Model yang diizinkan (koneksi ini saja)</legend>
+          <p className="text-xs text-text-muted mb-2">
+            {isAllowlistEnforcedProvider(connection.provider)
+              ? "Provider ini menegakkan daftar: model di luar daftar diblokir routing chat untuk koneksi ini."
+              : "Untuk provider ini daftar adalah kurasi listing; searchViaChat/OCR tetap menegakkan modelnya. Gunakan Nonaktifkan model untuk memblokir."}
+          </p>
+          <label className="flex min-h-11 items-center gap-2 text-sm cursor-pointer">
+            <input type="radio" name="enabled-mode" checked={enabledMode === "all"}
+              onChange={() => setEnabledMode("all")} className="h-5 w-5" />
+            Semua model (passthrough)
+          </label>
+          <label className="flex min-h-11 items-center gap-2 text-sm cursor-pointer">
+            <input type="radio" name="enabled-mode" checked={enabledMode === "only"}
+              onChange={() => setEnabledMode("only")} className="h-5 w-5" />
+            Hanya model ini
+          </label>
+          {enabledMode === "only" && (
+            <div className="flex flex-col gap-2">
+              <label htmlFor="enabled-models-text" className="text-xs text-text-muted">
+                Satu model per baris atau pisah koma ({parsedEnabled.count}/500)
+              </label>
+              <textarea
+                id="enabled-models-text"
+                value={enabledText}
+                onChange={(e) => setEnabledText(e.target.value)}
+                rows={5}
+                spellCheck={false}
+                placeholder={"gpt-5\no3"}
+                className="w-full rounded-lg border border-border bg-background px-3 py-2 text-[16px] font-mono focus:border-primary focus:outline-none"
+              />
+              {!parsedEnabled.ok && (
+                <p role="alert" className="text-xs text-red-500">{parsedEnabled.error}</p>
+              )}
+              {parsedEnabled.ok && parsedEnabled.value.length === 0 && (
+                <p role="alert" className="text-xs text-red-500">
+                  Daftar kosong tidak bisa disimpan sebagai Hanya model ini — isi minimal satu model atau pilih Semua model.
+                </p>
+              )}
+              <div className="flex flex-wrap gap-1.5">
+                {(parsedEnabled.ok ? parsedEnabled.value : []).map((entry) => (
+                  <span key={entry} className="inline-flex items-center gap-1 rounded-full bg-black/[0.04] pl-3 text-xs dark:bg-white/[0.06]">
+                    <code className="break-all">{entry}</code>
+                    <button
+                      type="button"
+                      aria-label={`Hapus ${entry}`}
+                      onClick={() => setEnabledText(
+                        parsedEnabled.value.filter((e) => e !== entry).join("\n"))}
+                      className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-full text-text-muted hover:text-red-500"
+                    >
+                      <span className="material-symbols-outlined text-[16px]">close</span>
+                    </button>
+                  </span>
+                ))}
+              </div>
+              {duplicateGroups.length > 0 && (
+                <p role="status" className="text-xs text-amber-600 dark:text-amber-400">
+                  Peringatan: entri duplikat sesudah normalisasi: {duplicateGroups.map((g) => g.join(" = ")).join("; ")}
+                </p>
+              )}
+              {defaultOutside && (
+                <p role="status" className="text-xs text-amber-600 dark:text-amber-400">
+                  Peringatan: model bawaan {connection.defaultModel} di luar daftar ini.
+                </p>
+              )}
+              {curationWarning && (
+                <p role="status" className="text-xs text-amber-600 dark:text-amber-400">{curationWarning}</p>
+              )}
+            </div>
+          )}
+          {invalidInheritedCount > 0 && (
+            <p role="alert" className="mt-2 text-xs text-amber-600 dark:text-amber-400">
+              Peringatan: daftar tersimpan punya {invalidInheritedCount} entri tidak valid warisan.
+              Simpan mode Hanya untuk memperbaikinya, atau Semua model untuk membersihkannya.
+            </p>
+          )}
+        </fieldset>
+
+        {saveError && <p role="alert" className="text-sm text-red-500 break-words">{saveError}</p>}
+        {saveWarnings.map((warning) => (
+          <p key={warning} role="status" className="text-sm text-amber-600 dark:text-amber-400 break-words">{warning}</p>
+        ))}
+
         {!isCompatible && !isAzure && !isCloudflareAi && (
           <div className="flex items-center gap-3">
             <Button onClick={handleTest} variant="secondary" disabled={testing}>
@@ -361,8 +505,8 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
         )}
 
         <div className="flex gap-2">
-          <Button onClick={handleSubmit} fullWidth disabled={saving}>{saving ? "Saving..." : "Save"}</Button>
-          <Button onClick={onClose} variant="ghost" fullWidth>Cancel</Button>
+          <Button onClick={handleSubmit} fullWidth size="lg" disabled={saving}>{saving ? "Saving..." : savedWithWarnings ? "Tutup" : "Save"}</Button>
+          <Button onClick={onClose} variant="ghost" fullWidth size="lg">Cancel</Button>
         </div>
       </div>
     </Modal>
@@ -378,6 +522,7 @@ EditConnectionModal.propTypes = {
     priority: PropTypes.number,
     authType: PropTypes.string,
     provider: PropTypes.string,
+    defaultModel: PropTypes.string,
     providerSpecificData: PropTypes.object,
   }),
   proxyPools: PropTypes.arrayOf(PropTypes.shape({

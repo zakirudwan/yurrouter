@@ -153,6 +153,7 @@ jobs:
             unit/search-fetch-allowlist-handler.test.js \
             unit/allowlist-c3-case-pin.test.js \
             unit/translator-send-allowlist.test.js \
+            unit/allowlist-ui-d.test.js \
             unit/permanent-403-chat-core-e2e.test.js \
             unit/health-stale-no-credentials.test.js \
             unit/api-key-precedence-models-auth.test.js \

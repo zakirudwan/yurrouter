@@ -76,14 +76,14 @@ function stubFetch(server) {
     }
     const payloads = {
       "/api/providers?catalog=1": {
-        connections: [conn("zeta")],
+        connections: server.connections || [conn("zeta")],
         catalog: [entry("zeta")],
       },
       "/api/models": { models: [staticModel("zeta")] },
       "/api/combos": { combos: [] },
       "/api/provider-nodes": { nodes: [] },
       "/api/models/custom": { models: server.custom },
-      "/api/models/disabled": { disabled: {} },
+      "/api/models/disabled": { disabled: server.disabled || {} },
       "/api/models/alias": { aliases: {} },
     };
     assert.ok(path in payloads, `fetch tak terduga: ${path}`);
@@ -105,7 +105,9 @@ test("cache: custom tak berubah -> probe saja; berubah -> muat ulang penuh", asy
   const again = await loadModelPickerData();
   assert.equal(again, first);
   assert.equal(counts["/api/models/custom"], 2);
-  assert.equal(counts["/api/providers?catalog=1"], 1);
+  // Probe Batch D ikut membaca providers (enabled) + disabled.
+  assert.equal(counts["/api/providers?catalog=1"], 2);
+  assert.equal(counts["/api/models/disabled"], 2);
 
   // Model custom ditambah dari halaman lain: muat ulang penuh dan
   // model baru muncul di grup pemilih.
@@ -115,7 +117,7 @@ test("cache: custom tak berubah -> probe saja; berubah -> muat ulang penuh", asy
   ];
   const reloaded = await loadModelPickerData();
   assert.notEqual(reloaded, first);
-  assert.equal(counts["/api/providers?catalog=1"], 2);
+  assert.equal(counts["/api/providers?catalog=1"], 4);
   const values = buildModelGroups(reloaded).groups.flatMap((g) =>
     g.models.map((m) => m.value)
   );
@@ -124,7 +126,7 @@ test("cache: custom tak berubah -> probe saja; berubah -> muat ulang penuh", asy
   // Dihapus dari halaman lain juga terdeteksi.
   server.custom = [{ providerAlias: "zeta", id: "satu" }];
   const afterDelete = await loadModelPickerData();
-  assert.equal(counts["/api/providers?catalog=1"], 3);
+  assert.equal(counts["/api/providers?catalog=1"], 6);
   assert.deepEqual(afterDelete.customModels.map((m) => m.id), ["satu"]);
 });
 
@@ -138,7 +140,9 @@ test("cache: probe custom gagal -> cache lama tetap dipakai", async () => {
   server.custom = [{ providerAlias: "zeta", id: "baru" }];
   const again = await loadModelPickerData();
   assert.equal(again, first);
-  assert.equal(counts["/api/providers?catalog=1"], 1);
+  // Probe paralel Batch D sempat membaca providers, tapi cache lama
+  // tetap dipakai dan tidak ada muat ulang penuh.
+  assert.equal(counts["/api/providers?catalog=1"], 2);
 });
 
 test("cache: revalidateCustom:false memakai cache apa adanya; invalidate memuat penuh", async () => {
@@ -156,4 +160,108 @@ test("cache: revalidateCustom:false memakai cache apa adanya; invalidate memuat 
   assert.notEqual(fresh, first);
   assert.deepEqual(fresh.customModels.map((m) => m.id), ["baru"]);
   assert.equal(counts["/api/providers?catalog=1"], 2);
+});
+
+// ─── Batch D: allowlist picker v2 paritas legacy Batch B ─────────────
+
+const allowConn = (provider, enabledModels, extra = {}) => ({
+  id: `c-${provider}-${Math.random()}`,
+  provider,
+  isActive: true,
+  providerSpecificData: enabledModels === undefined ? {} : { enabledModels },
+  ...extra,
+});
+const codexData = (connections, extra = {}) => ({
+  catalog: [entry("codex", { alias: "cx" })],
+  connections,
+  staticModels: [
+    { provider: "cx", model: "m1", name: "M1" },
+    { provider: "cx", model: "m2", name: "M2" },
+  ],
+  customModels: [],
+  providerNodes: [],
+  combos: [],
+  disabledModels: {},
+  modelAliases: {},
+  ...extra,
+});
+const valuesOf = (data) =>
+  buildModelGroups(data).groups.flatMap((g) => g.models.map((m) => m.value));
+
+test("allowlist: satu koneksi passthrough = anti-merge, semua model tampil", () => {
+  const data = codexData([
+    allowConn("codex", ["m1"]),
+    allowConn("codex", undefined),
+  ]);
+  assert.deepEqual(valuesOf(data).sort(), ["cx/m1", "cx/m2"]);
+});
+
+test("allowlist: semua explicit menyaring case/suffix/prefix + kandidat non-katalog", () => {
+  const data = codexData([
+    allowConn("codex", ["CX/M1[1m]", "baru(high)"]),
+    allowConn("codex", ["m1"]),
+  ]);
+  // Union kandidat kedua koneksi explicit; m2 di luar daftar hilang,
+  // kandidat non-katalog "baru(high)" tetap bisa dipilih verbatim.
+  assert.deepEqual(valuesOf(data).sort(), ["cx/baru(high)", "cx/m1"]);
+});
+
+test("allowlist: disabled ternormalisasi kunci providerId+alias+prefix node", () => {
+  const data = {
+    catalog: [],
+    connections: [allowConn("openai-compatible-1", undefined, {
+      providerSpecificData: { prefix: "node" },
+    })],
+    staticModels: [],
+    customModels: [
+      { providerAlias: "openai-compatible-1", id: "lokal" },
+      { providerAlias: "openai-compatible-1", id: "aman" },
+    ],
+    providerNodes: [{ id: "openai-compatible-1", name: "Node", prefix: "node" }],
+    combos: [],
+    disabledModels: { NODE: ["lokal[1m]"] },
+    modelAliases: {},
+  };
+  assert.deepEqual(valuesOf(data), ["node/aman"]);
+  // Kunci providerId varian case + entri ber-prefix juga menyaring.
+  const byProvider = codexData([allowConn("codex", undefined)], {
+    disabledModels: { Codex: ["cx/M2(high)"] },
+  });
+  assert.deepEqual(valuesOf(byProvider), ["cx/m1"]);
+});
+
+test("allowlist: explicit semua invalid = nol model, placeholder tidak tampil", () => {
+  const data = {
+    catalog: [],
+    connections: [allowConn("openai-compatible-1", ["", 123])],
+    staticModels: [],
+    customModels: [],
+    providerNodes: [{ id: "openai-compatible-1", name: "Node", prefix: "node" }],
+    combos: [],
+    disabledModels: {},
+    modelAliases: {},
+  };
+  assert.deepEqual(buildModelGroups(data).groups, []);
+});
+
+test("cache: disabled/enabled berubah di halaman lain -> muat ulang", async () => {
+  const server = { custom: [], failCustom: false, disabled: {}, connections: [conn("zeta")] };
+  const counts = stubFetch(server);
+  invalidateModelPickerData();
+  const first = await loadModelPickerData();
+  assert.deepEqual(first.disabledModels, {});
+
+  server.disabled = { zeta: ["m1"] };
+  const afterDisabled = await loadModelPickerData();
+  assert.notEqual(afterDisabled, first);
+  assert.deepEqual(afterDisabled.disabledModels, { zeta: ["m1"] });
+
+  server.connections = [allowConn("zeta", ["m1"])];
+  const afterEnabled = await loadModelPickerData();
+  assert.notEqual(afterEnabled, afterDisabled);
+  assert.deepEqual(
+    afterEnabled.connections[0].providerSpecificData.enabledModels,
+    ["m1"],
+  );
+  assert.ok(counts["/api/models/disabled"] >= 3);
 });

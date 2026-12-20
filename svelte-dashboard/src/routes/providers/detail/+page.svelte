@@ -20,7 +20,12 @@
     bulkImportAccounts,
     createProviderConnection,
     deleteProviderConnection,
+    clearDisabledKey,
+    disableModels,
+    enableDisabledEntry,
     fetchCommandCodeAutoImport,
+    fetchDisabledModels,
+    fetchStaticModels,
     fetchConnectionModels,
     fetchProviderNodes,
     fetchProvidersCatalog,
@@ -30,6 +35,23 @@
   } from "../../../lib/api.js";
   import { canBulkAdd, parseAccountsInput, planBulkAdd } from "../../../lib/bulkAdd.js";
   import { canAddApiKey, connectionBadge, credentialLabel, providerEntries } from "../../../lib/providers.js";
+  import ConnectionAllowlistEditor from "../../../lib/components/ConnectionAllowlistEditor.svelte";
+  import {
+    allowlistChipLabel,
+    buildAllowlistPayload,
+    clearAllowlistDraftIfSame,
+    pruneAllowlistDrafts,
+    disabledStorageAlias,
+    otherDisabledKeys,
+    disabledPanelRows,
+    enabledModelsCurationWarning,
+    isAllowlistEnforcedProvider,
+    providerAllowlistSummary,
+    matchingDisabledEntries,
+    disabledKeysWithEntries,
+    planDisableAll,
+    knownDisabledKeys,
+  } from "../../../lib/modelAllowlistDraft.js";
   import { fmtTime } from "../../../lib/format.js";
 
   let loading = $state(true);
@@ -43,6 +65,19 @@
   let testResults = $state({});
   let modelsById = $state({});
   let deleteTarget = $state(null);
+  // Batch D: draft allowlist per conn.id di parent (pola RTK) +
+  // panel disabled per-provider (semua koneksi).
+  let allowlistDrafts = $state({});
+  let allowlistSaving = $state({});
+  let allowlistErrors = $state({});
+  let allowlistWarnings = $state({});
+  let disabledByAlias = $state({});
+  let staticModels = $state([]);
+  let disabledError = $state("");
+  let disabledNotice = $state("");
+  let disabledBusy = $state(false);
+  let blockModelId = $state("");
+  let disabledConfirm = $state(null); // { title, message, confirmLabel, run }
   let deleteBusy = $state(false);
   let deleteError = $state("");
 
@@ -88,6 +123,33 @@
   const isCloudflareAi = $derived(providerId === "cloudflare-ai");
   const isBulkImportable = $derived(providerId === "codex" || providerId === "grok-cli");
   const keyLabel = $derived(credentialLabel(entry));
+  const disabledKnownKeys = $derived(knownDisabledKeys([
+    providerId, entry?.alias, entry?.prefix,
+    ...ownConnections.map((c) => c?.providerSpecificData?.prefix),
+  ]));
+  const storageAlias = $derived(disabledStorageAlias({
+    providerId, alias: entry?.alias, isCompatible,
+  }));
+  const catalogModelIds = $derived([...new Set([
+    ...staticModels
+      .filter((m) => m.provider === entry?.alias || m.provider === providerId)
+      .map((m) => m.model),
+    ...Object.values(modelsById).flatMap((st) =>
+      st?.state === "ok" ? st.models.map((m) => m.id || m.name) : []),
+  ].filter(Boolean))]);
+  const panelRows = $derived(disabledPanelRows({
+    modelIds: catalogModelIds, disabledByAlias, keys: disabledKnownKeys,
+  }));
+  const otherKeys = $derived(otherDisabledKeys(disabledByAlias, disabledKnownKeys, storageAlias));
+  const curationBanner = $derived(
+    !isAllowlistEnforcedProvider(providerId)
+      && ownConnections.some((c) => Array.isArray(c?.providerSpecificData?.enabledModels)
+        && c.providerSpecificData.enabledModels.length > 0)
+      ? enabledModelsCurationWarning(providerId, ["x"]) : null,
+  );
+  const providerSummary = $derived(
+    ownConnections.length ? providerAllowlistSummary(ownConnections, providerId) : null,
+  );
   const bulkPlaceholder = $derived(
     isCloudflareAi
       ? "nama1|sk-key1|acc123456\nnama2|sk-key2|def789012\nsk-key-saja-dinamai-otomatis"
@@ -111,6 +173,10 @@
         fetchProviderNodes().catch(() => []),
       ]);
       connections = providers.connections;
+      [disabledByAlias, staticModels] = await Promise.all([
+        fetchDisabledModels().catch(() => ({})),
+        fetchStaticModels().catch(() => []),
+      ]);
       entry = providerEntries(providers.catalog, nodes).find((e) => e.id === providerId) || null;
       if (!entry && providerId) {
         // Provider tak ada di katalog terlihat (hidden / node embedding):
@@ -128,6 +194,175 @@
   async function refreshConnections() {
     const providers = await fetchProvidersCatalog();
     connections = providers.connections;
+    const byId = Object.fromEntries(
+      connections.filter((c) => c.provider === providerId).map((c) => [c.id, c]),
+    );
+    allowlistDrafts = pruneAllowlistDrafts(allowlistDrafts, byId);
+  }
+
+  async function refreshDisabled() {
+    try {
+      disabledByAlias = await fetchDisabledModels();
+    } catch (e) {
+      disabledError = e.message || "Gagal memuat model nonaktif.";
+    }
+  }
+
+  function setAllowlistDraft(conn, draft) {
+    if (!draft) {
+      const rest = { ...allowlistDrafts };
+      delete rest[conn.id];
+      allowlistDrafts = rest;
+      return;
+    }
+    allowlistDrafts = { ...allowlistDrafts, [conn.id]: draft };
+  }
+
+  async function saveAllowlist(conn) {
+    if (allowlistSaving[conn.id]) return;
+    const draft = allowlistDrafts[conn.id];
+    if (!draft) return;
+    const built = buildAllowlistPayload(draft, conn);
+    if (!built.ok) {
+      allowlistErrors = { ...allowlistErrors, [conn.id]: built.error };
+      return;
+    }
+    if (built.omit) {
+      setAllowlistDraft(conn, null);
+      return;
+    }
+    allowlistSaving = { ...allowlistSaving, [conn.id]: true };
+    allowlistErrors = { ...allowlistErrors, [conn.id]: "" };
+    allowlistWarnings = { ...allowlistWarnings, [conn.id]: [] };
+    try {
+      const data = await updateProviderConnection(conn.id, built.payload);
+      await refreshConnections();
+      // Draft dipertahankan bila user mengedit lagi saat simpan jalan.
+      allowlistDrafts = clearAllowlistDraftIfSame(allowlistDrafts, conn.id, draft);
+      if (data?.warnings?.length) {
+        allowlistWarnings = { ...allowlistWarnings, [conn.id]: data.warnings };
+      }
+      notice = "Daftar model koneksi disimpan.";
+    } catch (e) {
+      // Error jujur, draft dipertahankan.
+      allowlistErrors = { ...allowlistErrors, [conn.id]: e.message || "Gagal menyimpan daftar model." };
+    } finally {
+      allowlistSaving = { ...allowlistSaving, [conn.id]: false };
+    }
+  }
+
+  async function toggleDisabledModel(row) {
+    if (disabledBusy) return;
+    disabledBusy = true;
+    disabledError = "";
+    disabledNotice = "";
+    try {
+      if (row.disabled) {
+        const entries = matchingDisabledEntries(disabledByAlias, disabledKnownKeys, row.id);
+        const failures = [];
+        for (const entry of entries) {
+          try {
+            await enableDisabledEntry(entry.key, entry.id);
+          } catch (e) {
+            failures.push(`${entry.key}/${entry.id}: ${e.message}`);
+          }
+        }
+        if (failures.length) disabledError = `Gagal mengizinkan sebagian: ${failures.join("; ")}`;
+        else disabledNotice = `${row.id} diizinkan kembali.`;
+      } else {
+        await disableModels(storageAlias, [row.id]);
+        disabledNotice = `${row.id} diblokir (routing + listing, semua koneksi provider ini).`;
+      }
+    } catch (e) {
+      disabledError = e.message || "Gagal mengubah status model.";
+    } finally {
+      disabledBusy = false;
+      await refreshDisabled();
+    }
+  }
+
+  async function blockManualModel() {
+    const id = blockModelId.trim();
+    if (!id || disabledBusy) return;
+    disabledBusy = true;
+    disabledError = "";
+    disabledNotice = "";
+    try {
+      await disableModels(storageAlias, [id]);
+      blockModelId = "";
+      disabledNotice = `${id} diblokir (routing + listing, semua koneksi provider ini).`;
+    } catch (e) {
+      disabledError = e.message || "Gagal memblokir model.";
+    } finally {
+      disabledBusy = false;
+      await refreshDisabled();
+    }
+  }
+
+  function confirmBlockAll() {
+    const plan = planDisableAll(catalogModelIds, disabledByAlias, disabledKnownKeys);
+    if (!plan.ids.length) return;
+    disabledConfirm = {
+      title: "Blokir semua model?",
+      message: `Blokir ${plan.ids.length} model katalog? Model terblokir tidak bisa routing dan tidak tampil di listing, untuk semua koneksi provider ini.`,
+      confirmLabel: `Blokir ${plan.ids.length} model`,
+      run: async () => {
+        let done = 0;
+        const failures = [];
+        for (const chunk of plan.chunks) {
+          try {
+            await disableModels(storageAlias, chunk);
+            done += chunk.length;
+          } catch (e) {
+            failures.push(e.message);
+          }
+        }
+        if (failures.length) {
+          disabledError = `Blokir semua parsial: ${done} dari ${plan.ids.length} berhasil (${failures.join("; ")}).`;
+        } else {
+          disabledNotice = `${done} model diblokir.`;
+        }
+      },
+    };
+  }
+
+  function confirmAllowAll() {
+    const keys = disabledKeysWithEntries(disabledByAlias, disabledKnownKeys);
+    if (!keys.length) return;
+    disabledConfirm = {
+      title: "Izinkan semua model?",
+      message: `Izinkan kembali semua model terblokir provider ini (${keys.length} kunci: ${keys.join(", ")})?`,
+      confirmLabel: "Izinkan semua",
+      run: async () => {
+        const failures = [];
+        for (const key of keys) {
+          try {
+            await clearDisabledKey(key);
+          } catch (e) {
+            failures.push(`${key}: ${e.message}`);
+          }
+        }
+        if (failures.length) disabledError = `Izinkan semua parsial, kunci gagal: ${failures.join("; ")}`;
+        else disabledNotice = "Semua model provider ini diizinkan kembali.";
+      },
+    };
+  }
+
+  async function runDisabledConfirm() {
+    const target = disabledConfirm;
+    if (!target || disabledBusy) return;
+    disabledBusy = true;
+    disabledError = "";
+    disabledNotice = "";
+    try {
+      await target.run();
+    } catch (e) {
+      disabledError = e.message || "Gagal menjalankan aksi.";
+    } finally {
+      disabledBusy = false;
+      disabledConfirm = null;
+      await refreshDisabled();
+    }
   }
 
   async function validateKey() {
@@ -472,6 +707,16 @@
     </div>
   {/if}
 
+  {#if providerSummary && providerSummary.explicit > 0}
+    <p role="status" class="connection-note">{providerSummary.label}</p>
+  {/if}
+  {#if curationBanner}
+    <div class="yr-notice warn" role="note">
+      <Icon name="warning" size={16} />
+      <p>{curationBanner}</p>
+    </div>
+  {/if}
+
   <section class="yr-panel" aria-label="Koneksi tersimpan">
     <div class="yr-panel-head">
       <span class="yr-chip" style="background:var(--yr-menu-providers-soft);color:var(--yr-menu-providers)">
@@ -569,6 +814,92 @@
                 </div>
               {/if}
             {/if}
+            <details class="allowlist-details">
+              <summary class="allowlist-summary">
+                Daftar model: {allowlistChipLabel(conn, allowlistDrafts[conn.id] ?? null)}
+              </summary>
+              <ConnectionAllowlistEditor
+                connection={conn}
+                draft={allowlistDrafts[conn.id] ?? null}
+                saving={!!allowlistSaving[conn.id]}
+                error={allowlistErrors[conn.id] || ""}
+                warnings={allowlistWarnings[conn.id] || []}
+                onDraft={(draft) => setAllowlistDraft(conn, draft)}
+                onSave={() => saveAllowlist(conn)}
+                onCancel={() => setAllowlistDraft(conn, null)}
+              />
+            </details>
+          </li>
+        {/each}
+      </ul>
+    {/if}
+  </section>
+
+  <section class="yr-panel" aria-label="Nonaktifkan model">
+    <div class="yr-panel-head">
+      <span class="yr-chip" style="background:var(--yr-menu-providers-soft);color:var(--yr-menu-providers)">
+        <Icon name="block" size={16} />
+      </span>
+      <h2>Nonaktifkan model (semua koneksi provider ini)</h2>
+    </div>
+    <p class="yr-panel-desc">
+      Model terblokir tidak bisa routing dan tidak tampil di listing.
+      Entri kanonik <code>search</code>/<code>fetch</code> memblokir web search/fetch provider ini.
+    </p>
+    {#if disabledError}
+      <p role="alert" class="connection-note bad">{disabledError}</p>
+    {/if}
+    {#if disabledNotice}
+      <p role="status" class="connection-note">{disabledNotice}</p>
+    {/if}
+    <div class="disabled-actions">
+      <button type="button" class="yr-btn ghost yr-transition allowlist-btn"
+        disabled={disabledBusy || !catalogModelIds.length} onclick={confirmBlockAll}>
+        Blokir semua
+      </button>
+      <button type="button" class="yr-btn ghost yr-transition allowlist-btn"
+        disabled={disabledBusy} onclick={confirmAllowAll}>
+        Izinkan semua
+      </button>
+    </div>
+    <div class="disabled-manual">
+      <label for="block-model-id">Blokir model berdasarkan id</label>
+      <input id="block-model-id" class="yr-input allowlist-input" type="text"
+        placeholder="mis. search, fetch, atau id model" bind:value={blockModelId}
+        autocomplete="off" spellcheck="false" />
+      <button type="button" class="yr-btn primary yr-transition allowlist-btn"
+        disabled={disabledBusy || !blockModelId.trim()} onclick={blockManualModel}>
+        Blokir
+      </button>
+    </div>
+    {#if panelRows.length === 0}
+      <p class="yr-panel-desc">Belum ada katalog model untuk provider ini; blokir berdasarkan id di atas.</p>
+    {:else}
+      <ul class="yr-list">
+        {#each panelRows as row (row.id)}
+          <li class="disabled-row">
+            <span class="disabled-id">
+              <code>{row.id}</code>
+              {#if row.orphan}<span class="yr-tag">di luar katalog</span>{/if}
+              {#if row.searchFetch}<span class="yr-tag">search/fetch</span>{/if}
+              {#if row.disabled}<span class="yr-tag">terblokir</span>{/if}
+            </span>
+            <button type="button" class="yr-btn ghost yr-transition allowlist-btn"
+              disabled={disabledBusy}
+              aria-label={row.disabled ? `Izinkan ${row.id}` : `Blokir ${row.id}`}
+              onclick={() => toggleDisabledModel(row)}>
+              {row.disabled ? "Izinkan" : "Blokir"}
+            </button>
+          </li>
+        {/each}
+      </ul>
+    {/if}
+    {#if otherKeys.length}
+      <p class="yr-panel-desc">Kunci lain yang dikenal (read-only, diubah lewat Blokir/Izinkan di atas):</p>
+      <ul class="yr-list">
+        {#each otherKeys as other (other.key)}
+          <li class="disabled-row">
+            <span class="disabled-id"><code>{other.key}</code>: {other.ids.join(", ")}</span>
           </li>
         {/each}
       </ul>
@@ -885,7 +1216,71 @@
   onCancel={() => (deleteTarget = null)}
 />
 
+<ConfirmDialog
+  open={!!disabledConfirm}
+  title={disabledConfirm?.title || ""}
+  message={disabledConfirm?.message || ""}
+  confirmLabel={disabledConfirm?.confirmLabel || "Ya, lanjutkan"}
+  danger
+  busy={disabledBusy}
+  onConfirm={runDisabledConfirm}
+  onCancel={() => (disabledConfirm = null)}
+/>
+
 <style>
+  .allowlist-summary {
+    min-height: 44px;
+    display: flex;
+    align-items: center;
+    cursor: pointer;
+    font-size: 13px;
+    overflow-wrap: anywhere;
+  }
+  .allowlist-btn {
+    min-height: 44px;
+  }
+  .allowlist-input {
+    min-height: 44px;
+    font-size: 16px;
+  }
+  .disabled-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 10px;
+  }
+  .disabled-manual {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: 8px;
+    margin-top: 12px;
+  }
+  .disabled-manual label {
+    width: 100%;
+    font-size: 13px;
+    color: var(--color-text-muted);
+  }
+  .disabled-manual input {
+    flex: 1;
+    min-width: 180px;
+  }
+  .disabled-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding: 6px 0;
+  }
+  .disabled-id {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    overflow-wrap: anywhere;
+    min-width: 0;
+  }
   .connection {
     border-radius: var(--yr-radius-md);
     background: var(--color-bg);

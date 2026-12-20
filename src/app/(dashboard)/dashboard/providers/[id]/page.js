@@ -37,7 +37,15 @@ import { getScheduleSlotLabels } from "@/shared/services/quotaPingSchedule";
 import { RISK_NOTICE } from "@/shared/constants/providersDisplay";
 import { useInboxNotificationStore, useNotificationStore } from "@/store/notificationStore";
 import { testAllSummary } from "@/shared/utils/testAllSummary";
-import { isAllowlistEnforcedProvider, enabledModelsCurationWarning } from "@/shared/utils/modelAllowlist";
+import { isAllowlistEnforcedProvider, enabledModelsCurationWarning, normalizeModelIdForAllowlist } from "@/shared/utils/modelAllowlist";
+import {
+  providerAllowlistSummary,
+  isModelDisabledForUi,
+  matchingDisabledEntries,
+  disabledKeysWithEntries,
+  planDisableAll,
+  knownDisabledKeys,
+} from "@/shared/utils/enabledModelsEditor";
 
 const ONE_BY_ONE_DELAY_MS = 1000;
 
@@ -149,7 +157,10 @@ export default function ProviderDetailPage() {
   // Live-catalog fetch warning/error (surfaced for zed only; cursor behavior unchanged).
   const [liveModelsError, setLiveModelsError] = useState(null);
   const [kiloFreeModels, setKiloFreeModels] = useState([]);
-  const [disabledModelIds, setDisabledModelIds] = useState([]);
+  const [disabledByAlias, setDisabledByAlias] = useState({});
+  const [disabledError, setDisabledError] = useState("");
+  const [disabledNotice, setDisabledNotice] = useState("");
+  const [addConnectionWarning, setAddConnectionWarning] = useState("");
   const [confirmState, setConfirmState] = useState(null);
   const [showAgRiskModal, setShowAgRiskModal] = useState(false);
   const [oneByOneRunning, setOneByOneRunning] = useState(false);
@@ -345,6 +356,17 @@ export default function ProviderDetailPage() {
   const providerDisplayAlias = isCompatible
     ? (providerNode?.prefix || providerId)
     : providerAlias;
+  // Batch D: kunci disabled dikenal provider ini (baca ternormalisasi
+  // semua kunci; tulis selalu providerStorageAlias).
+  const disabledKnownKeys = knownDisabledKeys([
+    providerId, providerAlias, providerDisplayAlias, providerNode?.prefix,
+    ...connections.map((c) => c?.providerSpecificData?.prefix),
+  ]);
+  const isModelDisabled = (modelId) =>
+    isModelDisabledForUi(modelId, disabledByAlias, disabledKnownKeys);
+  const disabledStoredKeys = disabledKeysWithEntries(disabledByAlias, disabledKnownKeys);
+  const allowlistProviderSummary = connections.length > 0
+    ? providerAllowlistSummary(connections, providerId) : null;
 
   // Fase B item 17 — status ToS avoid + pengecualian dari auto (metadata
   // dari registry; banner risiko generik sudah tampil di atas via
@@ -364,64 +386,124 @@ export default function ProviderDetailPage() {
 
   const fetchDisabledModels = useCallback(async () => {
     try {
-      const res = await fetch(`/api/models/disabled?providerAlias=${encodeURIComponent(providerStorageAlias)}`, { cache: "no-store" });
-      const data = await res.json();
-      if (res.ok) setDisabledModelIds(data.ids || []);
+      // Tanpa alias: peta utuh supaya pencocokan ternormalisasi semua
+      // kunci dikenal (providerId/alias/prefix/varian case) jujur.
+      const res = await fetch("/api/models/disabled", { cache: "no-store" });
+      const data = await res.json().catch(() => null);
+      if (res.ok) setDisabledByAlias(data?.disabled || {});
+      else setDisabledError(data?.error || "Gagal memuat model nonaktif");
     } catch (error) {
       console.log("Error fetching disabled models:", error);
+      setDisabledError("Gagal memuat model nonaktif");
     }
-  }, [providerStorageAlias]);
+  }, []);
 
+  const disabledRequest = async (path, options) => {
+    const res = await fetch(path, options);
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(data?.error || `Permintaan gagal (${res.status})`);
+    return data;
+  };
+
+  // Nonaktifkan = blokir routing + listing (bukan sekadar sembunyi).
   const handleDisableModel = async (modelId) => {
+    setDisabledError(""); setDisabledNotice("");
     try {
-      const res = await fetch("/api/models/disabled", {
+      await disabledRequest("/api/models/disabled", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ providerAlias: providerStorageAlias, ids: [modelId] }),
       });
-      if (res.ok) await fetchDisabledModels();
     } catch (error) {
-      console.log("Error disabling model:", error);
+      setDisabledError(`Gagal menonaktifkan ${modelId}: ${error.message}`);
+    } finally {
+      await fetchDisabledModels();
     }
   };
 
   const handleEnableModel = async (modelId) => {
-    try {
-      const res = await fetch(`/api/models/disabled?providerAlias=${encodeURIComponent(providerStorageAlias)}&id=${encodeURIComponent(modelId)}`, { method: "DELETE" });
-      if (res.ok) await fetchDisabledModels();
-    } catch (error) {
-      console.log("Error enabling model:", error);
+    setDisabledError(""); setDisabledNotice("");
+    const entries = matchingDisabledEntries(disabledByAlias, disabledKnownKeys, modelId);
+    const failures = [];
+    for (const entry of entries) {
+      try {
+        await disabledRequest(
+          `/api/models/disabled?providerAlias=${encodeURIComponent(entry.key)}&id=${encodeURIComponent(entry.id)}`,
+          { method: "DELETE" },
+        );
+      } catch (error) {
+        failures.push(`${entry.key}/${entry.id}: ${error.message}`);
+      }
     }
+    if (failures.length) {
+      setDisabledError(`Gagal mengaktifkan sebagian ${modelId}: ${failures.join("; ")}`);
+    }
+    await fetchDisabledModels();
   };
 
   const handleDisableAll = async (ids) => {
-    if (!ids.length) return;
+    const plan = planDisableAll(ids, disabledByAlias, disabledKnownKeys);
+    if (!plan.ids.length) return;
     setConfirmState({
-      title: "Hide all",
-      message: `Hide all ${ids.length} model(s)?`,
+      title: "Nonaktifkan semua model?",
+      message: `Nonaktifkan ${plan.ids.length} model? Model yang dinonaktifkan diblokir dari routing dan listing untuk semua koneksi provider ini.`,
       onConfirm: async () => {
         setConfirmState(null);
-        try {
-          const res = await fetch("/api/models/disabled", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ providerAlias: providerStorageAlias, ids }),
-          });
-          if (res.ok) await fetchDisabledModels();
-        } catch (error) {
-          console.log("Error disabling all models:", error);
+        setDisabledError(""); setDisabledNotice("");
+        let done = 0;
+        const failures = [];
+        for (const chunk of plan.chunks) {
+          try {
+            await disabledRequest("/api/models/disabled", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ providerAlias: providerStorageAlias, ids: chunk }),
+            });
+            done += chunk.length;
+          } catch (error) {
+            failures.push(error.message);
+          }
         }
+        if (failures.length) {
+          setDisabledError(
+            `Nonaktifkan semua parsial: ${done} dari ${plan.ids.length} berhasil, sisanya gagal (${failures.join("; ")}).`,
+          );
+        } else {
+          setDisabledNotice(`${done} model dinonaktifkan (blokir routing + listing).`);
+        }
+        await fetchDisabledModels();
       }
     });
   };
 
   const handleEnableAll = async () => {
-    try {
-      const res = await fetch(`/api/models/disabled?providerAlias=${encodeURIComponent(providerStorageAlias)}`, { method: "DELETE" });
-      if (res.ok) await fetchDisabledModels();
-    } catch (error) {
-      console.log("Error enabling all models:", error);
-    }
+    const keys = disabledKeysWithEntries(disabledByAlias, disabledKnownKeys);
+    if (!keys.length) return;
+    setConfirmState({
+      title: "Aktifkan semua model?",
+      message: `Aktifkan kembali semua model nonaktif provider ini (${keys.length} kunci: ${keys.join(", ")})?`,
+      onConfirm: async () => {
+        setConfirmState(null);
+        setDisabledError(""); setDisabledNotice("");
+        const failures = [];
+        for (const key of keys) {
+          try {
+            await disabledRequest(
+              `/api/models/disabled?providerAlias=${encodeURIComponent(key)}`,
+              { method: "DELETE" },
+            );
+          } catch (error) {
+            failures.push(`${key}: ${error.message}`);
+          }
+        }
+        if (failures.length) {
+          setDisabledError(`Aktifkan semua parsial, kunci gagal: ${failures.join("; ")}`);
+        } else {
+          setDisabledNotice("Semua model provider ini diaktifkan kembali.");
+        }
+        await fetchDisabledModels();
+      }
+    });
   };
 
   // Define callbacks BEFORE the useEffect that uses them
@@ -1397,6 +1479,7 @@ export default function ProviderDetailPage() {
 
   const handleSaveApiKey = async (formData) => {
     setAddConnectionError("");
+    setAddConnectionWarning("");
     try {
       const res = await fetch("/api/providers", {
         method: "POST",
@@ -1413,6 +1496,13 @@ export default function ProviderDetailPage() {
 
       if (res.ok) {
         await fetchConnections();
+        if (data?.warnings?.length) {
+          // Tersimpan + warnings: modal tetap terbuka menampilkan
+          // warnings; submit dinonaktifkan di modal supaya tidak
+          // membuat koneksi duplikat.
+          setAddConnectionWarning(data.warnings.join(" "));
+          return;
+        }
         setShowAddApiKeyModal(false);
         return;
       }
@@ -1431,12 +1521,18 @@ export default function ProviderDetailPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(formData),
       });
-      if (res.ok) {
-        await fetchConnections();
-        setShowEditModal(false);
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        // Error 400 diteruskan ke modal; modal tetap terbuka.
+        return { ok: false, error: data?.error || "Failed to update connection" };
       }
+      await fetchConnections();
+      if (data?.warnings?.length) return { ok: true, warnings: data.warnings };
+      setShowEditModal(false);
+      return { ok: true };
     } catch (error) {
       console.log("Error updating connection:", error);
+      return { ok: false, error: "Failed to update connection" };
     }
   };
 
@@ -1862,6 +1958,11 @@ export default function ProviderDetailPage() {
           connections={connections}
           isAnthropic={isAnthropicCompatible}
           onDeleteAllModels={handleDeleteAllModels}
+          isModelDisabled={isModelDisabled}
+          onToggleDisabled={(modelId, disabled) =>
+            disabled ? handleDisableModel(modelId) : handleEnableModel(modelId)}
+          disabledError={disabledError}
+          disabledNotice={disabledNotice}
         />
       );
     }
@@ -1871,7 +1972,7 @@ export default function ProviderDetailPage() {
       ...models,
       ...kiloFreeModels.filter((fm) => !models.some((m) => m.id === fm.id)),
     ].filter((m) => { const k = getModelKind(m); return !k || k === "llm"; });
-    const disabledSet = new Set(disabledModelIds);
+    const disabledSet = { has: (id) => isModelDisabled(id) };
     const customModelRows = getProviderCustomModelRows({
       customModels,
       modelAliases,
@@ -1938,7 +2039,7 @@ export default function ProviderDetailPage() {
     );
     const canImport = connections.some((conn) => conn.isActive !== false);
     const pillClass = (active) =>
-      `rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
+      `inline-flex min-h-11 items-center rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
         active
           ? "border-[#FFB59E] bg-[#FFB59E] text-black"
           : "border-border bg-black/[0.02] text-text-main hover:border-primary/40 dark:bg-white/[0.03]"
@@ -2018,8 +2119,8 @@ export default function ProviderDetailPage() {
         <div className="flex flex-wrap items-center gap-2">
           {[
             { id: "all", label: "All" },
-            { id: "visible", label: "Visible only" },
-            { id: "hidden", label: "Hidden only" },
+            { id: "visible", label: "Aktif saja" },
+            { id: "hidden", label: "Nonaktif saja" },
           ].map((option) => (
             <button
               key={option.id}
@@ -2069,7 +2170,7 @@ export default function ProviderDetailPage() {
             onChange={(e) => updateModelSyncSetting({ autoHideFailed: e.target.checked })}
             className="h-4 w-4 rounded border-gray-300 text-primary focus:ring-primary"
           />
-          Auto-hide failed models
+          Nonaktifkan otomatis model gagal (blokir routing + listing)
         </label>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -2092,26 +2193,64 @@ export default function ProviderDetailPage() {
           <button
             type="button"
             onClick={() => handleEnableAll()}
-            disabled={disabledModelIds.length === 0}
-            className="inline-flex h-9 items-center gap-1.5 rounded-full border border-border px-3 text-xs font-medium text-text-main transition-colors hover:bg-black/[0.04] disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-white/[0.05]"
+            disabled={disabledStoredKeys.length === 0}
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-border px-3 text-xs font-medium text-text-main transition-colors hover:bg-black/[0.04] disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-white/[0.05]"
           >
             <span className="material-symbols-outlined text-[16px]">visibility</span>
-            Show all
+            Aktifkan semua
           </button>
           <button
             type="button"
             onClick={() => handleDisableAll(filteredUnified.filter((m) => !disabledSet.has(m.id)).map((m) => m.id))}
             disabled={filteredUnified.every((m) => disabledSet.has(m.id))}
-            className="inline-flex h-9 items-center gap-1.5 rounded-full border border-border px-3 text-xs font-medium text-text-main transition-colors hover:bg-black/[0.04] disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-white/[0.05]"
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-border px-3 text-xs font-medium text-text-main transition-colors hover:bg-black/[0.04] disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-white/[0.05]"
           >
             <span className="material-symbols-outlined text-[16px]">visibility_off</span>
-            Hide all
+            Nonaktifkan semua
           </button>
           <span className="ml-auto whitespace-nowrap text-xs text-text-muted">
             {activeCount}/{unified.length} active
           </span>
         </div>
 
+        <p className="text-xs text-text-muted">
+          Nonaktifkan model memblokir routing + listing untuk semua koneksi provider ini.
+          Untuk memblokir web search/fetch provider ini, nonaktifkan entri kanonik
+          <code> search</code> / <code>fetch</code> (tampil sebagai chip di bawah bila sudah nonaktif).
+        </p>
+        {disabledError && <p role="alert" className="text-xs text-red-500">{disabledError}</p>}
+        {disabledNotice && <p role="status" className="text-xs text-emerald-600 dark:text-emerald-400">{disabledNotice}</p>}
+        {(() => {
+          const catalogIds = new Set(unified.map((m) => normalizeModelIdForAllowlist(m.id, disabledKnownKeys)).filter(Boolean));
+          const orphans = [];
+          const seen = new Set();
+          for (const key of disabledStoredKeys) {
+            for (const id of disabledByAlias[key] || []) {
+              const normalized = normalizeModelIdForAllowlist(id, disabledKnownKeys);
+              if (typeof id !== "string" || !normalized || catalogIds.has(normalized)) continue;
+              if (seen.has(normalized)) continue;
+              seen.add(normalized);
+              orphans.push(id.trim());
+            }
+          }
+          if (!orphans.length) return null;
+          return (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-xs text-text-muted">Nonaktif di luar katalog:</span>
+              {orphans.map((id) => (
+                <span key={id} className="inline-flex items-center gap-1 rounded-full bg-red-500/10 pl-3 text-xs text-red-600 dark:text-red-400">
+                  <code>{id}</code>
+                  {(id === "search" || id === "fetch") && <span>search/fetch</span>}
+                  <button type="button" aria-label={`Aktifkan ${id}`}
+                    onClick={() => handleEnableModel(id)}
+                    className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-full">
+                    <span className="material-symbols-outlined text-[16px]">visibility</span>
+                  </button>
+                </span>
+              ))}
+            </div>
+          );
+        })()}
         <div className="flex flex-col gap-2">
           {filteredUnified.map((model) => {
             const record =
@@ -2350,6 +2489,9 @@ export default function ProviderDetailPage() {
         </div>
       </div>
 
+      {allowlistProviderSummary && allowlistProviderSummary.explicit > 0 && (
+        <p role="status" className="text-xs text-text-muted">{allowlistProviderSummary.label}</p>
+      )}
       {enabledCurationWarning && (
         <div className="flex items-start gap-2 rounded-lg border border-amber-700/40 bg-amber-950/40 px-3 py-2.5 dark:bg-[#2b1d0e]">
           <span className="material-symbols-outlined mt-0.5 shrink-0 text-[16px] text-amber-500">warning</span>
@@ -2995,13 +3137,13 @@ export default function ProviderDetailPage() {
                 size="sm"
                 variant="secondary"
                 onClick={() => {
-                  const hidden = disabledModelIds.includes(modelSettingsTarget.id);
+                  const hidden = isModelDisabled(modelSettingsTarget.id);
                   if (hidden) handleEnableModel(modelSettingsTarget.id);
                   else handleDisableModel(modelSettingsTarget.id);
                   setModelSettingsTarget(null);
                 }}
               >
-                {disabledModelIds.includes(modelSettingsTarget.id) ? "Show model" : "Hide model"}
+                {isModelDisabled(modelSettingsTarget.id) ? "Aktifkan model" : "Nonaktifkan model (blokir routing + listing)"}
               </Button>
               {modelSettingsTarget.isCustom && (
                 <Button
@@ -3084,11 +3226,13 @@ export default function ProviderDetailPage() {
         website={providerInfo?.website}
         proxyPools={proxyPools}
         error={addConnectionError}
+        warning={addConnectionWarning}
         existingNames={connections.map((c) => c.name).filter(Boolean)}
         onSave={handleSaveApiKey}
         onBulkDone={fetchConnections}
         onClose={() => {
           setAddConnectionError("");
+          setAddConnectionWarning("");
           setShowAddApiKeyModal(false);
         }}
       />

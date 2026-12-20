@@ -14,6 +14,7 @@ import { getStatusVariant as getConnectionStatusVariant } from "@/shared/utils/c
 import PropTypes from "prop-types";
 import { Badge, Tooltip } from "@/shared/components";
 import CooldownTimer from "./CooldownTimer";
+import { connectionAllowlistSummary } from "@/shared/utils/enabledModelsEditor";
 
 function maskEmail(value) {
   const text = String(value || "").trim();
@@ -315,6 +316,17 @@ export default function ConnectionRow({
             <Badge variant="default" size="sm">
               {authLabel}
             </Badge>
+            {(() => {
+              const summary = connectionAllowlistSummary(connection, connection.provider);
+              return (
+                <Badge
+                  variant={summary.kind === "broken" ? "error" : summary.kind === "passthrough" ? "default" : "primary"}
+                  size="sm"
+                >
+                  {summary.label}
+                </Badge>
+              );
+            })()}
             {isCooldown && connection.isActive !== false && <CooldownTimer until={modelLockUntil} />}
             {connection.lastError && connection.isActive !== false && (
               <span className="max-w-full truncate text-xs text-red-500 sm:max-w-[300px]" title={connection.lastError}>

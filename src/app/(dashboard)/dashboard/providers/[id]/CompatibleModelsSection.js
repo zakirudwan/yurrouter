@@ -6,7 +6,7 @@ import PropTypes from "prop-types";
 import { Button } from "@/shared/components";
 import { getProviderCustomModelRows } from "@/shared/utils/providerCustomModels";
 import { MODEL_TEST_RESULT_TTL_MS, expireModelTestResults } from "./modelTestResults";
-function CompatibleModelRow({ modelId, fullModel, copied, onCopy, onDeleteAlias, onTest, testStatus, isTesting }) {
+function CompatibleModelRow({ modelId, fullModel, copied, onCopy, onDeleteAlias, onTest, testStatus, isTesting, isDisabled = false, onToggleDisabled = null }) {
   const borderColor = testStatus === "ok"
     ? "border-green-500/40"
     : testStatus === "error"
@@ -24,7 +24,7 @@ function CompatibleModelRow({ modelId, fullModel, copied, onCopy, onDeleteAlias,
     : undefined;
 
   return (
-    <div className={`flex items-center gap-3 p-3 rounded-lg border ${borderColor} hover:bg-sidebar/50`}>
+    <div className={`flex items-center gap-3 p-3 rounded-lg border ${borderColor} hover:bg-sidebar/50 ${isDisabled ? "opacity-50" : ""}`}>
       <span
         className="material-symbols-outlined text-base text-text-muted"
         style={iconColor ? { color: iconColor } : undefined}
@@ -66,6 +66,17 @@ function CompatibleModelRow({ modelId, fullModel, copied, onCopy, onDeleteAlias,
           )}
         </div>
       </div>
+      {onToggleDisabled && (
+        <button
+          type="button"
+          onClick={() => onToggleDisabled(!isDisabled)}
+          className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-full text-text-muted hover:text-primary"
+          title={isDisabled ? "Aktifkan model" : "Nonaktifkan model (blokir routing + listing)"}
+          aria-label={isDisabled ? `Aktifkan ${modelId}` : `Nonaktifkan ${modelId} (blokir routing + listing)`}
+        >
+          <span className="material-symbols-outlined text-sm">{isDisabled ? "visibility_off" : "visibility"}</span>
+        </button>
+      )}
       <button
         onClick={onDeleteAlias}
         className="p-1 hover:bg-red-50 rounded text-red-500"
@@ -77,7 +88,7 @@ function CompatibleModelRow({ modelId, fullModel, copied, onCopy, onDeleteAlias,
   );
 }
 
-export default function CompatibleModelsSection({ providerStorageAlias, providerDisplayAlias, modelAliases, customModels, copied, onCopy, onDeleteAlias, onAddCustomModel, onDeleteCustomModel, connections, isAnthropic, onDeleteAllModels = null }) {
+export default function CompatibleModelsSection({ providerStorageAlias, providerDisplayAlias, modelAliases, customModels, copied, onCopy, onDeleteAlias, onAddCustomModel, onDeleteCustomModel, connections, isAnthropic, onDeleteAllModels = null, isModelDisabled = null, onToggleDisabled = null, disabledError = "", disabledNotice = "" }) {
   const [newModel, setNewModel] = useState("");
   const [adding, setAdding] = useState(false);
   const [importing, setImporting] = useState(false);
@@ -227,6 +238,12 @@ export default function CompatibleModelsSection({ providerStorageAlias, provider
           Add a connection to enable importing models.
         </p>
       )}
+      <p className="text-xs text-text-muted">
+        Nonaktifkan model memblokir routing + listing untuk semua koneksi provider ini.
+        Entri kanonik <code>search</code>/<code>fetch</code> memblokir web search/fetch.
+      </p>
+      {disabledError && <p role="alert" className="text-xs text-red-500">{disabledError}</p>}
+      {disabledNotice && <p role="status" className="text-xs text-emerald-600 dark:text-emerald-400">{disabledNotice}</p>}
 
       {allModels.length > 0 && (
         <div className="flex flex-col gap-3">
@@ -241,6 +258,8 @@ export default function CompatibleModelsSection({ providerStorageAlias, provider
               onTest={connections.length > 0 ? () => handleTestModel(id) : undefined}
               testStatus={modelTestResults[id]}
               isTesting={testingModelId === id}
+              isDisabled={isModelDisabled ? isModelDisabled(id) : false}
+              onToggleDisabled={onToggleDisabled ? (disabled) => onToggleDisabled(id, disabled) : null}
             />
           ))}
         </div>
@@ -265,4 +284,8 @@ CompatibleModelsSection.propTypes = {
   })).isRequired,
   isAnthropic: PropTypes.bool,
   onDeleteAllModels: PropTypes.func,
+  isModelDisabled: PropTypes.func,
+  onToggleDisabled: PropTypes.func,
+  disabledError: PropTypes.string,
+  disabledNotice: PropTypes.string,
 };

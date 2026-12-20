@@ -290,3 +290,37 @@ export function fetchSecurityLog(kind, limit = 100) {
 export function clearSecurityLog() {
   return requestJson("/api/yur/security-log", { method: "DELETE" });
 }
+
+// ─── Allowlist / disabled models (Batch D) ───────────────────────────
+// Endpoint sama legacy: GET peta utuh /api/models/disabled (tanpa
+// alias, pencocokan ternormalisasi semua kunci dikenal di klien),
+// POST {providerAlias, ids<=500}, DELETE per kunci+id / clear per kunci.
+
+export async function fetchDisabledModels() {
+  const data = await requestJson("/api/models/disabled");
+  return data?.disabled || {};
+}
+
+export function disableModels(providerAlias, ids) {
+  return requestJson("/api/models/disabled", jsonOptions("POST", { providerAlias, ids }));
+}
+
+export function enableDisabledEntry(providerAlias, id) {
+  return requestJson(
+    `/api/models/disabled?providerAlias=${encodeURIComponent(providerAlias)}&id=${encodeURIComponent(id)}`,
+    { method: "DELETE" },
+  );
+}
+
+export function clearDisabledKey(providerAlias) {
+  return requestJson(
+    `/api/models/disabled?providerAlias=${encodeURIComponent(providerAlias)}`,
+    { method: "DELETE" },
+  );
+}
+
+/** Katalog statis /api/models untuk panel disabled (id per provider). */
+export async function fetchStaticModels() {
+  const data = await requestJson("/api/models");
+  return Array.isArray(data?.models) ? data.models : [];
+}

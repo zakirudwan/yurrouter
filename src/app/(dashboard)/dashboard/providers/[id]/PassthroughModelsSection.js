@@ -6,7 +6,7 @@ import PropTypes from "prop-types";
 import { Button } from "@/shared/components";
 import { getProviderCustomModelRows } from "@/shared/utils/providerCustomModels";
 
-function PassthroughModelRow({ modelId, fullModel, copied, onCopy, onDeleteAlias, onTest, testStatus, isTesting }) {
+function PassthroughModelRow({ modelId, fullModel, copied, onCopy, onDeleteAlias, onTest, testStatus, isTesting, isDisabled = false, onToggleDisabled = null }) {
   const borderColor = testStatus === "ok"
     ? "border-green-500/40"
     : testStatus === "error"
@@ -20,7 +20,7 @@ function PassthroughModelRow({ modelId, fullModel, copied, onCopy, onDeleteAlias
     : undefined;
 
   return (
-    <div className={`flex items-center gap-3 p-3 rounded-lg border ${borderColor} hover:bg-sidebar/50`}>
+    <div className={`flex items-center gap-3 p-3 rounded-lg border ${borderColor} hover:bg-sidebar/50 ${isDisabled ? "opacity-50" : ""}`}>
       <span
         className="material-symbols-outlined text-base text-text-muted"
         style={iconColor ? { color: iconColor } : undefined}
@@ -66,6 +66,17 @@ function PassthroughModelRow({ modelId, fullModel, copied, onCopy, onDeleteAlias
       </div>
 
       {/* Delete button */}
+      {onToggleDisabled && (
+        <button
+          type="button"
+          onClick={() => onToggleDisabled(!isDisabled)}
+          className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-full text-text-muted hover:text-primary"
+          title={isDisabled ? "Aktifkan model" : "Nonaktifkan model (blokir routing + listing)"}
+          aria-label={isDisabled ? `Aktifkan ${modelId}` : `Nonaktifkan ${modelId} (blokir routing + listing)`}
+        >
+          <span className="material-symbols-outlined text-sm">{isDisabled ? "visibility_off" : "visibility"}</span>
+        </button>
+      )}
       <button
         onClick={onDeleteAlias}
         className="p-1 hover:bg-red-50 rounded text-red-500"
@@ -88,7 +99,7 @@ PassthroughModelRow.propTypes = {
   isTesting: PropTypes.bool,
 };
 
-export default function PassthroughModelsSection({ providerAlias, modelAliases, customModels, copied, onCopy, onDeleteAlias, onAddCustomModel, onDeleteCustomModel }) {
+export default function PassthroughModelsSection({ providerAlias, modelAliases, customModels, copied, onCopy, onDeleteAlias, onAddCustomModel, onDeleteCustomModel, isModelDisabled = null, onToggleDisabled = null, disabledError = "", disabledNotice = "" }) {
   const [newModel, setNewModel] = useState("");
   const [adding, setAdding] = useState(false);
 
@@ -144,6 +155,12 @@ export default function PassthroughModelsSection({ providerAlias, modelAliases, 
         </Button>
       </div>
 
+      <p className="text-xs text-text-muted">
+        Nonaktifkan model memblokir routing + listing untuk semua koneksi provider ini.
+        Entri kanonik <code>search</code>/<code>fetch</code> memblokir web search/fetch.
+      </p>
+      {disabledError && <p role="alert" className="text-xs text-red-500">{disabledError}</p>}
+      {disabledNotice && <p role="status" className="text-xs text-emerald-600 dark:text-emerald-400">{disabledNotice}</p>}
       {/* Models list */}
       {allModels.length > 0 && (
         <div className="flex flex-col gap-3">
@@ -155,6 +172,8 @@ export default function PassthroughModelsSection({ providerAlias, modelAliases, 
               copied={copied}
               onCopy={onCopy}
               onDeleteAlias={() => source === "custom" ? onDeleteCustomModel(id) : onDeleteAlias(alias)}
+              isDisabled={isModelDisabled ? isModelDisabled(id) : false}
+              onToggleDisabled={onToggleDisabled ? (disabled) => onToggleDisabled(id, disabled) : null}
             />
           ))}
         </div>
@@ -172,4 +191,8 @@ PassthroughModelsSection.propTypes = {
   onDeleteAlias: PropTypes.func.isRequired,
   onAddCustomModel: PropTypes.func.isRequired,
   onDeleteCustomModel: PropTypes.func.isRequired,
+  isModelDisabled: PropTypes.func,
+  onToggleDisabled: PropTypes.func,
+  disabledError: PropTypes.string,
+  disabledNotice: PropTypes.string,
 };

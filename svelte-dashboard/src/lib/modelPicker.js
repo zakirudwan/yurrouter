@@ -36,6 +36,12 @@ import {
   isOpenAICompatibleProvider,
   isAnthropicCompatibleProvider,
 } from "../../../src/shared/constants/providerMeta.js";
+import {
+  normalizeModelIdForAllowlist,
+  explicitEnabledCandidates,
+  explicitEnabledSet,
+  disabledSetFor,
+} from "../../../src/shared/utils/modelAllowlist.js";
 
 export { parseSearchQuery, matchesSearch };
 
@@ -327,28 +333,41 @@ export function buildModelGroups(data, { kindFilter = null, capFilter = null } =
 
     if (!group || group.models.length === 0) continue;
 
-    // Model dinonaktifkan (kunci alias tampil atau providerId).
-    const disabledIds = new Set([
-      ...(disabledModels[aliasOf(entry)] || []),
-      ...(disabledModels[providerId] || []),
-    ]);
-    if (disabledIds.size) {
-      group.models = group.models.filter((m) => !disabledIds.has(m.id));
+    // Batch D paritas legacy Batch B (selectableModels): disabled
+    // ternormalisasi kunci providerId+alias+group.alias(prefix node)
+    // + prefix koneksi; enabled hanya menyaring bila SEMUA koneksi
+    // aktif explicit (ada passthrough = anti-merge, daftar utuh),
+    // kandidat enabled non-katalog ditambah (picker LLM saja),
+    // explicit semua invalid = nol model (placeholder ikut hilang).
+    const providerConns = activeConnections.filter((c) => c.provider === providerId);
+    const knownPrefixes = [...new Set([
+      providerId, aliasOf(entry), group.alias,
+      ...providerConns.map((c) => c?.providerSpecificData?.prefix),
+    ].filter((prefix) => typeof prefix === "string" && prefix.trim())
+      .map((prefix) => prefix.trim()))];
+    const disabledSet = disabledSetFor(disabledModels, knownPrefixes);
+    if (disabledSet.size > 0) {
+      group.models = group.models.filter((m) => !disabledSet.has(
+        normalizeModelIdForAllowlist(m.id, knownPrefixes)));
     }
-    // enabledModels eksplisit di koneksi membatasi daftar.
-    const explicitEnabled = [];
-    for (const conn of activeConnections.filter((c) => c.provider === providerId)) {
-      const list = conn.providerSpecificData?.enabledModels;
-      if (Array.isArray(list) && list.length) explicitEnabled.push(...list);
-    }
-    if (explicitEnabled.length) {
-      const enabled = new Set(explicitEnabled);
-      group.models = group.models.filter(
-        (m) =>
-          enabled.has(m.id) ||
-          enabled.has(m.value) ||
-          enabled.has(`${group.alias}/${m.id}`)
-      );
+    const enabledSet = explicitEnabledSet(providerConns, knownPrefixes);
+    if (enabledSet !== null) {
+      group.models = group.models.filter((m) =>
+        enabledSet.has(normalizeModelIdForAllowlist(m.id, knownPrefixes))
+        || enabledSet.has(normalizeModelIdForAllowlist(m.value, knownPrefixes)));
+      if (!kindFilter) {
+        const present = new Set(group.models.map((m) =>
+          normalizeModelIdForAllowlist(m.id, knownPrefixes)));
+        const alias = group.alias || aliasOf(entry) || providerId;
+        for (const candidate of explicitEnabledCandidates(providerConns, knownPrefixes) || []) {
+          const normalized = normalizeModelIdForAllowlist(candidate, knownPrefixes);
+          if (!normalized || present.has(normalized) || disabledSet.has(normalized)) continue;
+          present.add(normalized);
+          group.models.push({
+            id: candidate, name: candidate, value: `${alias}/${candidate}`,
+          });
+        }
+      }
     }
     if (capFilter) {
       group.models = group.models.filter((m) => m.caps?.[capFilter] === true);
@@ -427,6 +446,19 @@ let revalidating = null;
 let loadSeq = 0;
 
 const customFingerprint = (models) => JSON.stringify(models ?? []);
+// Batch D: cache juga tidak buta terhadap disabledModels dan
+// enabledModels/isActive koneksi yang diubah dari halaman lain —
+// probe disabled + providers, fingerprint hanya field allowlist
+// koneksi (bukan seluruh payload, supaya perubahan tak relevan
+// tidak memicu muat ulang penuh).
+const disabledFingerprint = (disabled) => JSON.stringify(disabled ?? {});
+const connectionsFingerprint = (connections) => JSON.stringify(
+  (Array.isArray(connections) ? connections : []).map((c) => [
+    c?.id, c?.provider, c?.isActive !== false,
+    c?.providerSpecificData?.enabledModels ?? null,
+    c?.providerSpecificData?.prefix ?? null,
+  ]),
+);
 
 async function fetchJson(path) {
   const res = await fetch(path, { cache: "no-store" });
@@ -527,17 +559,27 @@ export function loadModelPickerData({ force = false, revalidateCustom = true } =
   if (revalidating) return revalidating;
   const snapshot = cache;
   const promise = (async () => {
-    let fresh;
+    let freshCustom;
+    let freshDisabled;
+    let freshProviders;
     try {
-      fresh = await fetchJson("/api/models/custom");
+      [freshCustom, freshDisabled, freshProviders] = await Promise.all([
+        fetchJson("/api/models/custom"),
+        fetchJson("/api/models/disabled"),
+        fetchJson("/api/providers?catalog=1"),
+      ]);
     } catch {
       return cache ?? snapshot;
     }
     // Di-invalidate/diganti selama probe: hormati keadaan terbaru.
     if (!cache) return startLoad();
     if (cache !== snapshot) return cache;
-    const models = Array.isArray(fresh?.models) ? fresh.models : [];
-    if (customFingerprint(models) === customFingerprint(snapshot.customModels)) {
+    const models = Array.isArray(freshCustom?.models) ? freshCustom.models : [];
+    if (
+      customFingerprint(models) === customFingerprint(snapshot.customModels)
+      && disabledFingerprint(freshDisabled?.disabled) === disabledFingerprint(snapshot.disabledModels)
+      && connectionsFingerprint(freshProviders?.connections) === connectionsFingerprint(snapshot.connections)
+    ) {
       return snapshot;
     }
     try {

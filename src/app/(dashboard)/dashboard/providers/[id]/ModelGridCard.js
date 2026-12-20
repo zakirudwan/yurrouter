@@ -90,7 +90,7 @@ export default function ModelGridCard({
               type="button"
               onClick={() => toggleHidden(true)}
               className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium text-red-500 hover:bg-red-500/10"
-              title={testRecord?.error || "Blacklist this model — hide it from the catalog"}
+              title={testRecord?.error || "Nonaktifkan model (blokir routing + listing)"}
             >
               <span className="material-symbols-outlined text-[13px]">block</span>
               Blocked
@@ -151,9 +151,9 @@ export default function ModelGridCard({
             <button
               type="button"
               onClick={() => toggleHidden(!isHidden)}
-              className={iconButtonClass}
-              title={isHidden ? "Show model" : "Hide model"}
-              aria-label={isHidden ? "Show model" : "Hide model"}
+              className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-full text-text-muted transition-colors hover:bg-black/5 hover:text-primary dark:hover:bg-white/5"
+              title={isHidden ? "Aktifkan model" : "Nonaktifkan model (blokir routing + listing)"}
+              aria-label={isHidden ? "Aktifkan model" : "Nonaktifkan model (blokir routing + listing)"}
             >
               <span className="material-symbols-outlined text-sm">
                 {isHidden ? "visibility_off" : "visibility"}
