@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-const maskPool=(pool)=>pool?{...pool,proxyUrl:String(pool.proxyUrl||"").replace(/relay_secret=[^&\s]+/,"relay_secret=***")}:pool;
+import { maskRelaySecret } from "open-sse/utils/proxyShared.js";
+const maskPool=(pool)=>pool?{...pool,proxyUrl:maskRelaySecret(pool.proxyUrl||"")}:pool;
 
 import { assertPublicUrlResolved } from "@/shared/utils/ssrfGuard.js";
 import { isLocalRequest } from "@/dashboardGuard";

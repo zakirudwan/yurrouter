@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-const maskPool=(pool)=>pool?{...pool,proxyUrl:String(pool.proxyUrl||"").replace(/relay_secret=[^&\s]+/,"relay_secret=***")}:pool;
+import { maskRelaySecret } from "open-sse/utils/proxyShared.js";
+const maskPool=(pool)=>pool?{...pool,proxyUrl:maskRelaySecret(pool.proxyUrl||"")}:pool;
 
 import { assertPublicUrlResolved } from "@/shared/utils/ssrfGuard.js";
 import { isLocalRequest } from "@/dashboardGuard";
@@ -87,7 +88,59 @@ export async function PUT(request, { params }) {
       return NextResponse.json({ error: normalized.error }, { status: 400 });
     }
 
-    if (normalized.updates.proxyUrl?.includes("relay_secret=***")) normalized.updates.proxyUrl = existing.proxyUrl;
+    // Masking round-trip simetris: relay_secret=*** DAN userinfo
+    // termasking (***@, hasil maskPool) hanya memulihkan kredensial
+    // lama bila origin+path sama persis; beda host/path, atau tidak
+    // ada kredensial lama untuk dipulihkan, = 400 (kredensial lama
+    // tidak boleh dipindah ke endpoint lain, dan *** tidak boleh
+    // tersimpan sebagai kredensial sungguhan).
+    if (normalized.updates.proxyUrl) {
+      let maskedSecret = /relay(?:%5f|_)secret=\*\*\*/i.test(normalized.updates.proxyUrl);
+      let maskedUserinfo = /\/\/[^/@\s]*\*\*\*[^/@\s]*@/.test(normalized.updates.proxyUrl);
+      let restoreError = null;
+      try {
+        const next = new URL(normalized.updates.proxyUrl);
+        const decode = (v) => { try { return decodeURIComponent(v); } catch { return v; } };
+        maskedUserinfo = decode(next.username) === "***" || decode(next.password) === "***";
+        maskedSecret = maskedSecret
+          || [...next.searchParams.entries()].some(([k, v]) => k.toLowerCase() === "relay_secret" && v === "***");
+        if (maskedSecret || maskedUserinfo) {
+          const prev = new URL(existing.proxyUrl);
+          if (next.origin !== prev.origin || next.pathname !== prev.pathname) {
+            restoreError = "Masked credentials can only be restored for the same origin and path";
+          } else {
+            if (maskedUserinfo) {
+              if (!prev.username && !prev.password) {
+                restoreError = "Masked userinfo has no stored credentials to restore";
+              } else {
+                next.username = prev.username;
+                next.password = prev.password;
+              }
+            }
+            if (!restoreError && maskedSecret) {
+              const oldSecret = prev.searchParams.get("relay_secret");
+              if (!oldSecret) {
+                restoreError = "Masked relay_secret has no stored secret to restore";
+              } else {
+                const rebuilt = new URLSearchParams();
+                for (const [k, v] of next.searchParams.entries()) {
+                  rebuilt.append(k, k.toLowerCase() === "relay_secret" && v === "***" ? oldSecret : v);
+                }
+                next.search = rebuilt.toString();
+              }
+            }
+            if (!restoreError) normalized.updates.proxyUrl = next.toString();
+          }
+        }
+      } catch {
+        if (maskedSecret || maskedUserinfo) {
+          restoreError = "Masked credentials can only be restored for the same origin and path";
+        }
+      }
+      if (restoreError) {
+        return NextResponse.json({ error: restoreError }, { status: 400 });
+      }
+    }
     if (normalized.updates.proxyUrl && !isLocalRequest(request)) { try { await assertPublicUrlResolved(normalized.updates.proxyUrl); } catch(e){ return NextResponse.json({error:e.message},{status:400}); } }
     const updated = await updateProxyPool(id, normalized.updates);
     return NextResponse.json({ proxyPool: maskPool(updated) });

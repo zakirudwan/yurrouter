@@ -14,6 +14,8 @@
 // default endpoint: <site>/.netlify/functions/relay.
 
 import { createHash } from "node:crypto";
+import { buildRelayCode } from "./relayTemplate.js";
+import { assertRelayDeployCode } from "open-sse/utils/proxyShared.js";
 
 export const NETLIFY_API = "https://api.netlify.com/api/v1";
 export const NETLIFY_FUNCTION_NAME = "relay";
@@ -26,73 +28,7 @@ export const NETLIFY_FUNCTION_PATH = "/.netlify/functions/relay";
 // cannot-unmarshal-object-into-Go-struct-field (502).
 // Response shape mirrors the Vercel/Cloudflare/Deno relays: relay headers
 // stripped, status/body passed through.
-export const NETLIFY_RELAY_FUNCTION_CODE = `exports.handler = async (event) => {
-  const headers = {};
-  for (const [k, v] of Object.entries(event.headers || {})) {
-    headers[k.toLowerCase()] = v;
-  }
-
-  const target = headers["x-relay-target"];
-  const relayPath = headers["x-relay-path"] || "/";
-
-  if (!target) {
-    return {
-      statusCode: 400,
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ error: "Missing x-relay-target header" }),
-    };
-  }
-
-const __secret="__RELAY_SECRET__"; if(__secret && !__secret.startsWith("__") && headers["x-relay-secret"]!==__secret) return {statusCode:401,headers:{"content-type":"application/json"},body:JSON.stringify({error:"Unauthorized relay"})}; try{const __h=new URL(target).hostname.toLowerCase(); if(__h==="localhost"||__h.endsWith(".local")||/^(127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|0\.)/.test(__h)) return {statusCode:403,headers:{"content-type":"application/json"},body:JSON.stringify({error:"Private target blocked"})};}catch{return {statusCode:400,headers:{"content-type":"application/json"},body:JSON.stringify({error:"Invalid target"})};}
-  const targetUrl = target.replace(/\\/$/, "") + relayPath;
-  const forwardHeaders = { ...event.headers };
-  for (const k of Object.keys(forwardHeaders)) {
-    const lower = k.toLowerCase();
-    if (lower === "x-relay-target" || lower === "x-relay-path" || lower === "x-relay-secret" || lower === "host") {
-      delete forwardHeaders[k];
-    }
-  }
-
-  try {
-    const upstream = await fetch(targetUrl, {
-      redirect: "manual",
-      method: event.httpMethod,
-      headers: forwardHeaders,
-      body: event.httpMethod !== "GET" && event.httpMethod !== "HEAD" && event.body
-        ? event.isBase64Encoded
-          ? Buffer.from(event.body, "base64")
-          : event.body
-        : undefined,
-    });
-    // Lambda response body must be a string: returning the stream object
-    // fails with cannot-unmarshal-object-into-Go-struct-field (live 502).
-    // So buffer here: text for API payloads (JSON/SSE), base64 for binary.
-    // Tradeoff vs the other relays: SSE arrives buffered, stays valid SSE.
-    const responseHeaders = {};
-    upstream.headers.forEach((value, key) => {
-      responseHeaders[key] = value;
-    });
-    const contentType = upstream.headers.get("content-type") || "";
-    const isText = new RegExp("^(text/|[^;]*json|[^;]*event-stream|[^;]*javascript|[^;]*xml|[^;]*urlencoded)", "i").test(contentType);
-    const rawBody = await upstream.arrayBuffer();
-    const responseBody = isText
-      ? Buffer.from(rawBody).toString("utf8")
-      : Buffer.from(rawBody).toString("base64");
-    return {
-      statusCode: upstream.status,
-      headers: responseHeaders,
-      body: responseBody,
-      isBase64Encoded: !isText,
-    };
-  } catch (error) {
-    return {
-      statusCode: 502,
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ error: error.message || "Relay fetch failed" }),
-    };
-  }
-};
-`;
+export const NETLIFY_RELAY_FUNCTION_CODE = buildRelayCode("netlify");
 export const NETLIFY_INDEX_HTML = `<!doctype html>
 <html><head><meta charset="utf-8"><title>YurRouter Relay</title></head>
 <body><p>YurRouter relay function lives at <code>/.netlify/functions/relay</code>.</p></body></html>
@@ -175,8 +111,12 @@ export function buildStoredZip(files) {
 }
 
 // Zipped single-file bundle Netlify expects for `runtime=js` function uploads.
-export function buildRelayFunctionZip(relaySecret="") {
-  const content = new TextEncoder().encode(NETLIFY_RELAY_FUNCTION_CODE.replaceAll("__RELAY_SECRET__", relaySecret));
+export function buildRelayFunctionZip(relaySecret) {
+  const code = assertRelayDeployCode(
+    NETLIFY_RELAY_FUNCTION_CODE.replaceAll("__RELAY_SECRET__", String(relaySecret || "")),
+    relaySecret,
+  );
+  const content = new TextEncoder().encode(code);
   const zip = buildStoredZip([{ name: `${NETLIFY_FUNCTION_NAME}.js`, data: content }]);
   return { zip, sha256: sha256Hex(zip) };
 }

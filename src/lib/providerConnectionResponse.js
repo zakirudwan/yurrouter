@@ -1,5 +1,6 @@
 import { AI_PROVIDERS } from "@/shared/constants/providers";
 import { isSecretField } from "@/lib/yur/connCrypto.js";
+import { maskRelaySecret } from "open-sse/utils/proxyShared.js";
 
 export function usesAwsCredentialForm(provider) {
   return AI_PROVIDERS[provider]?.credentialForm === "aws";
@@ -7,7 +8,7 @@ export function usesAwsCredentialForm(provider) {
 const PROXY_URL_FIELDS=new Set(["connectionProxyUrl","proxyUrl","outboundProxyUrl","vercelRelayUrl","baseUrl","url","azureEndpoint","kimchiEndpoint","resourceUrl"]);
 // Field non-rahasia yang namanya mengandung token/apiKey (kuota/flag/angka).
 const NON_SECRET_FIELDS=new Set(["quotaTokenDaily","quotaTokenMonthly","monthlyTokenBudget","requireApiKey","maxTokens","max_tokens","tokenBudget","tokensUsed","copilotTokenExpiresAt","expiresAt","apiKeys","providerConnections","tokenSaver"]);
-function redactUrl(v){try{const u=new URL(v);if(u.username||u.password){u.username="***";u.password="";return u.toString();}return v;}catch{return v.replace(/\/\/[^/@\s]+@/,"//***@");}}
+function redactUrl(v){return maskRelaySecret(v);}
 export function stripSecretsDeep(node){
   if(Array.isArray(node)) return node.map(stripSecretsDeep);
   if(!node||typeof node!=="object") return node;

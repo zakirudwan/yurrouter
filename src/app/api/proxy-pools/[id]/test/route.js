@@ -4,6 +4,7 @@ import { testProxyUrl } from "@/lib/network/proxyTest";
 import { fetch as undiciFetch } from "undici";
 import { isLocalRequest } from "@/dashboardGuard";
 import { assertPublicHostResolved, assertPublicUrlResolved } from "@/shared/utils/ssrfGuard.js";
+import { maskRelaySecret, sanitizeRelayError } from "open-sse/utils/proxyShared.js";
 
 async function testVercelRelay(relayUrl, timeoutMs = 10000) {
   const controller = new AbortController();
@@ -31,7 +32,7 @@ async function testVercelRelay(relayUrl, timeoutMs = 10000) {
     return {
       ok: false,
       status: 500,
-      error: err?.name === "AbortError" ? "Relay test timed out" : (err?.message || String(err)),
+      error: err?.name === "AbortError" ? "Relay test timed out" : sanitizeRelayError(err),
     };
   } finally {
     clearTimeout(timer);
@@ -71,7 +72,7 @@ export async function POST(request, { params }) {
     await updateProxyPool(id, {
       testStatus: result.ok ? "active" : "error",
       lastTestedAt: now,
-      lastError: result.ok ? null : (result.error || `Proxy test failed with status ${result.status}`),
+      lastError: result.ok ? null : maskRelaySecret(result.error || `Proxy test failed with status ${result.status}`),
       isActive: result.ok,
     });
 
@@ -79,12 +80,12 @@ export async function POST(request, { params }) {
       ok: result.ok,
       status: result.status,
       statusText: result.statusText || null,
-      error: result.error || null,
+      error: result.error ? maskRelaySecret(result.error) : null,
       elapsedMs: result.elapsedMs || 0,
       testedAt: now,
     });
   } catch (error) {
-    console.log("Error testing proxy pool:", error);
+    console.log("Error testing proxy pool:", sanitizeRelayError(error));
     return NextResponse.json({ error: "Failed to test proxy pool" }, { status: 500 });
   }
 }

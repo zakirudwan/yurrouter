@@ -468,9 +468,14 @@ export async function fetchWithConnectionProxy(url, options = {}, effectiveProxy
   if (!effectiveProxy?.connectionProxyEnabled || !effectiveProxy?.connectionProxyUrl) {
     // Langsung: global fetch (ter-patch proxyAwareFetch di proses server,
     // menghormati env proxy) — helper tetap manual-redirect + strip.
+    // Batch 2: hop wajib publik DIPIN (pinPublicHops) menutup TOCTOU
+    // executor/test jalur direct; via relay/proxy pin tidak bisa
+    // dikomposisi (residual resolusi di relay/proxy, literal+DNS
+    // classifier tetap jalan di proxyFetch/relay).
     return fetchConfiguredTransport(url, options, {
       transport: (u, i) => fetch(u, i),
       requirePublicInitial,
+      pinPublicHops: true,
     });
   }
   return fetchConfiguredTransport(url, options, {

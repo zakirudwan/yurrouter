@@ -103,3 +103,36 @@ describe("executor redirect SSRF", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("REVISE pin executor hormati connectionNoProxy", () => {
+  it("hop cross-origin yang cocok NO_PROXY koneksi = direct dipin; tak cocok = via proxy tanpa pin", async () => {
+    const proxyOptions = {
+      connectionProxyEnabled: true,
+      connectionProxyUrl: "http://127.0.0.1:7890",
+      connectionNoProxy: "93.184.216.35",
+    };
+    const ex = new BaseExecutor("test", { baseUrl: "https://93.184.216.34/api", retry: { 502: { attempts: 0 } } });
+    fetchMock
+      .mockResolvedValueOnce(res(307, "https://93.184.216.35/api"))
+      .mockResolvedValueOnce(res(200));
+    const out = await ex.execute({
+      model: "m", body: {}, stream: false, credentials: { apiKey: "k" }, proxyOptions,
+    });
+    expect(out.response.status).toBe(200);
+    // Hop NO_PROXY direct wajib membawa dispatcher terpin.
+    expect(fetchMock.mock.calls[1][1].dispatcher).toBeTruthy();
+    fetchMock.mock.calls[1][1].dispatcher.close?.().catch?.(() => {});
+
+    fetchMock.mockReset();
+    const ex2 = new BaseExecutor("test", { baseUrl: "https://93.184.216.34/api", retry: { 502: { attempts: 0 } } });
+    fetchMock
+      .mockResolvedValueOnce(res(307, "https://93.184.216.36/api"))
+      .mockResolvedValueOnce(res(200));
+    const out2 = await ex2.execute({
+      model: "m", body: {}, stream: false, credentials: { apiKey: "k" }, proxyOptions,
+    });
+    expect(out2.response.status).toBe(200);
+    // Hop via proxy koneksi: pin tidak dikomposisi (residual terdokumentasi).
+    expect(fetchMock.mock.calls[1][1].dispatcher).toBeFalsy();
+  });
+});

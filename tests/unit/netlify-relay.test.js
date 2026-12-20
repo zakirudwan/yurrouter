@@ -45,21 +45,22 @@ describe("netlifyRelay helpers", () => {
     expect(net.NETLIFY_RELAY_FUNCTION_CODE).not.toMatch(/\bexport\b/);
     expect(net.NETLIFY_RELAY_FUNCTION_CODE).toContain("exports.handler");
 
+    const SECRET = "a".repeat(48);
+    const code = net.NETLIFY_RELAY_FUNCTION_CODE.replaceAll("__RELAY_SECRET__", SECRET);
     const runHandler = (fakeFetch, event) => {
       const sandboxExports = {};
-      new Function("exports", "fetch", "Buffer", net.NETLIFY_RELAY_FUNCTION_CODE)(
+      new Function("exports", "fetch", "Buffer", code)(
         sandboxExports, fakeFetch, Buffer
       );
-      return sandboxExports.handler(event);
+      return sandboxExports.handler({ ...event, headers: { "x-relay-secret": SECRET, ...(event.headers || {}) } });
     };
+    // Auth dicek pertama: tanpa target tapi secret benar -> 400.
     const missing = await runHandler(async () => { throw new Error("no upstream"); }, { headers: {}, httpMethod: "GET" });
     expect(missing.statusCode).toBe(400);
 
     // Text (JSON/SSE) returns utf8 string with isBase64Encoded false.
-    const textFetch = async () => ({
-      status: 200,
-      headers: new Headers({ "content-type": "application/json; charset=utf-8" }),
-      arrayBuffer: async () => new TextEncoder().encode(JSON.stringify({ ok: true })).buffer.slice(0),
+    const textFetch = async () => new Response(JSON.stringify({ ok: true }), {
+      status: 200, headers: { "content-type": "application/json; charset=utf-8" },
     });
     const text = await runHandler(textFetch, {
       headers: { "x-relay-target": "https://api.example.com", "x-relay-path": "/v1/chat" },
@@ -71,10 +72,8 @@ describe("netlifyRelay helpers", () => {
     expect(text.isBase64Encoded).toBe(false);
 
     // SSE stays valid text (buffered, not chunked — Lambda constraint).
-    const sseFetch = async () => ({
-      status: 200,
-      headers: new Headers({ "content-type": "text/event-stream" }),
-      arrayBuffer: async () => new TextEncoder().encode("data: hi\n\n").buffer.slice(0),
+    const sseFetch = async () => new Response("data: hi\n\n", {
+      status: 200, headers: { "content-type": "text/event-stream" },
     });
     const sse = await runHandler(sseFetch, {
       headers: { "x-relay-target": "https://api.example.com", "x-relay-path": "/v1/chat" },
@@ -86,10 +85,8 @@ describe("netlifyRelay helpers", () => {
 
     // Binary returns base64 with the flag set; whole shape stays JSON-serializable.
     const binBytes = Uint8Array.from([137, 80, 78, 71]);
-    const binFetch = async () => ({
-      status: 200,
-      headers: new Headers({ "content-type": "image/png" }),
-      arrayBuffer: async () => binBytes.buffer.slice(0),
+    const binFetch = async () => new Response(binBytes, {
+      status: 200, headers: { "content-type": "image/png" },
     });
     const bin = await runHandler(binFetch, {
       headers: { "x-relay-target": "https://h.test", "x-relay-path": "/bin" },
@@ -107,7 +104,7 @@ describe("netlifyRelay helpers", () => {
   });
 
   it("builds a structurally valid stored zip with matching digests", () => {
-    const { zip, sha256 } = net.buildRelayFunctionZip();
+    const { zip, sha256 } = net.buildRelayFunctionZip("a".repeat(48));
     const { sha1 } = net.buildIndexFile();
     expect(sha256).toHaveLength(64);
     expect(sha1).toHaveLength(40);
@@ -122,7 +119,7 @@ describe("netlifyRelay helpers", () => {
     expect(content.length).toBe(size);
     // CRC32 in header matches recomputation over the stored content.
     expect(view.getUint32(14, true)).toBe(net.crc32(content));
-    expect(Buffer.from(content).toString("utf8")).toBe(net.NETLIFY_RELAY_FUNCTION_CODE.replaceAll("__RELAY_SECRET__",""));
+    expect(Buffer.from(content).toString("utf8")).toBe(net.NETLIFY_RELAY_FUNCTION_CODE.replaceAll("__RELAY_SECRET__","a".repeat(48)));
   });
 
   it("pollDeployReady resolves on ready and throws on error/timeout", async () => {

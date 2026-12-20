@@ -1,47 +1,14 @@
 import { randomBytes } from "node:crypto";
 import { NextResponse } from "next/server";
 import { createProxyPool } from "@/models";
+import { buildRelayCode } from "@/lib/network/relayTemplate.js";
+import { assertRelayDeployCode, maskRelaySecret, sanitizeRelayError } from "open-sse/utils/proxyShared.js";
 
 const VERCEL_API = "https://api.vercel.com";
 
-// Relay function source code deployed to Vercel
-// Forwards requests to target URL specified in x-relay-target header
-const RELAY_FUNCTION_CODE = `
-export const config = { runtime: "edge" };
-
-export default async function handler(req) {
-  const target = req.headers.get("x-relay-target");
-  const relayPath = req.headers.get("x-relay-path") || "/";
-  if (!target) {
-    return new Response(JSON.stringify({ error: "Missing x-relay-target header" }), {
-      status: 400,
-      headers: { "content-type": "application/json" },
-    });
-  }
-
-const __secret="__RELAY_SECRET__"; const __given=req.headers.get("x-relay-secret")||""; if(__secret && !__secret.startsWith("__") && __given!==__secret) return new Response(JSON.stringify({error:"Unauthorized relay"}),{status:401,headers:{"content-type":"application/json"}}); try{const __h=new URL(target).hostname.toLowerCase(); if(__h==="localhost"||__h.endsWith(".local")||/^(127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|0\.|::1|fc|fd|fe80)/.test(__h)) return new Response(JSON.stringify({error:"Private target blocked"}),{status:403,headers:{"content-type":"application/json"}});}catch{return new Response(JSON.stringify({error:"Invalid target"}),{status:400,headers:{"content-type":"application/json"}});}
-  const targetUrl = target.replace(/\\/$/, "") + relayPath;
-
-  const rawHeaders = {};
-  for (const [k, v] of req.headers.entries()) rawHeaders[k] = v;
-  delete rawHeaders["x-relay-target"];
-  delete rawHeaders["x-relay-path"]; delete rawHeaders["x-relay-secret"];
-  delete rawHeaders["host"];
-
-  const response = await fetch(targetUrl, {
-    redirect: "manual",
-    method: req.method,
-    headers: rawHeaders,
-    body: req.method !== "GET" && req.method !== "HEAD" ? req.body : undefined,
-    duplex: "half",
-  });
-
-  return new Response(response.body, {
-    status: response.status,
-    headers: response.headers,
-  });
-}
-`;
+// Relay function: core bersama relayTemplate (auth fail-closed +
+// classifier final URL + strip/cap), paritas 4 platform.
+const RELAY_FUNCTION_CODE = buildRelayCode("vercel");
 
 async function pollDeployment(deploymentId, token, maxMs = 120000) {
   const start = Date.now();
@@ -82,7 +49,7 @@ export async function POST(request) {
         files: [
           {
             file: "api/relay.js",
-            data: RELAY_FUNCTION_CODE.replaceAll("__RELAY_SECRET__", relaySecret),
+            data: assertRelayDeployCode(RELAY_FUNCTION_CODE.replaceAll("__RELAY_SECRET__", relaySecret), relaySecret),
           },
           {
             file: "package.json",
@@ -105,7 +72,7 @@ export async function POST(request) {
     if (!deployRes.ok) {
       const err = await deployRes.json().catch(() => ({}));
       return NextResponse.json(
-        { error: err.error?.message || "Failed to create Vercel deployment" },
+        { error: maskRelaySecret(err.error?.message || "Failed to create Vercel deployment") },
         { status: deployRes.status }
       );
     }
@@ -138,9 +105,9 @@ export async function POST(request) {
       strictProxy: false,
     });
 
-    return NextResponse.json({ proxyPool: {...proxyPool, proxyUrl: String(proxyPool.proxyUrl||"").replace(/relay_secret=[^&\s]+/,"relay_secret=***")}, deployUrl }, { status: 201 });
+    return NextResponse.json({ proxyPool: {...proxyPool, proxyUrl: maskRelaySecret(proxyPool.proxyUrl||"")}, deployUrl }, { status: 201 });
   } catch (error) {
-    console.log("Error deploying Vercel relay:", error);
-    return NextResponse.json({ error: error.message || "Deploy failed" }, { status: 500 });
+    console.log("Error deploying Vercel relay:", sanitizeRelayError(error));
+    return NextResponse.json({ error: sanitizeRelayError(error) || "Deploy failed" }, { status: 500 });
   }
 }

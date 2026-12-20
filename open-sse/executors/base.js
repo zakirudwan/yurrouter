@@ -5,7 +5,11 @@ import { dbg } from "../utils/debugLog.js";
 import { ANTHROPIC_API_VERSION, OPENAI_COMPAT_BASE, ANTHROPIC_COMPAT_BASE } from "../providers/shared.js";
 import { resolveOpenAICompatibleApiType } from "../services/provider.js";
 import { planRequestForExecutor } from "./nativePlan.js";
-import { assertHttpUrl, assertPublicUrlResolved } from "../../src/shared/utils/ssrfGuard.js";
+import {
+  assertHttpUrl, assertPublicUrlResolved, resolvePublicUrlAddresses,
+  createPinnedDispatcher, hasActiveEnvProxy,
+} from "../../src/shared/utils/ssrfGuard.js";
+import { shouldBypassByNoProxy } from "../utils/proxyShared.js";
 import {
   applyCommandCodeProviderSessionHeader,
   isCommandCodeProviderApiUrl,
@@ -193,47 +197,100 @@ export class BaseExecutor {
         let currentBody = bodyStr;
         let leftConfigured = false;
         let response;
-        for (let hop = 0; ; hop++) {
-          response = await proxyAwareFetch(currentUrl, {
-            method: currentMethod,
-            headers: currentHeaders,
-            body: currentBody,
-            signal: mergedSignal,
-            redirect: "manual",
-            ...(directFetch ? { directFetch } : {}),
-          }, effectiveProxyOptions);
-          const location = [301, 302, 303, 307, 308].includes(response.status)
-            ? response.headers?.get?.("location") : null;
-          if (!location) break;
-          if (hop >= 5) { const e = new Error("Blocked URL: too many redirects"); e.nonRetryable = true; throw e; }
-          const nextUrl = new URL(location, currentUrl).toString();
-          assertHttpUrl(nextUrl);
-          if (new URL(currentUrl).protocol === "https:" && new URL(nextUrl).protocol === "http:" && new URL(nextUrl).origin !== new URL(currentUrl).origin) {
-            const e = new Error("Blocked URL: https to http downgrade redirect"); e.nonRetryable = true; throw e;
-          }
-          if (new URL(nextUrl).origin !== configuredOrigin) {
-            leftConfigured = true;
-            await assertPublicUrlResolved(nextUrl, { strictDns: true });
-          } else if (leftConfigured) {
-            await assertPublicUrlResolved(nextUrl, { strictDns: true });
-          }
-          await response.body?.cancel?.().catch(() => {});
-          if (new URL(nextUrl).origin !== new URL(currentUrl).origin) {
-            currentHeaders = { ...currentHeaders };
-            for (const name of Object.keys(currentHeaders)) {
-              const lower = name.toLowerCase();
-              if (REDIRECT_CREDENTIAL_HEADERS.includes(lower) || /(api[-_]?key|access[-_]?key|private[-_]?key|(^|[-_])key$|token|secret|cookie|credential|session|password|signature|bearer|(^|[-_])jwt($|[-_])|(^|[-_])auth($|[-_])|authorization)/.test(lower)) delete currentHeaders[name];
+        // TOCTOU (batch 2): hop yang wajib publik di jalur DIRECT
+        // dipin ke IP tervalidasi (pola fetchConfigured 1a). Via
+        // proxy/relay/directFetch pin tidak bisa dikomposisi: hop
+        // divalidasi literal+DNS (assertPublicUrlResolved) dan
+        // residual resolusi di proxy/relay didokumentasikan — bukan
+        // anti-rebinding di jalur itu. Hop awal terkonfigurasi boleh
+        // privat (self-hosted) dan tidak dipin, sama seperti 1a.
+        // Dinilai PER HOP: hop yang cocok connectionNoProxy egress
+        // DIRECT (proxyFetch melewati proxy koneksi), jadi hop itu
+        // wajib dipin seperti direct biasa — bukan dianggap via proxy.
+        const viaProxyOrRelayFor = (hopUrl) => {
+          if (effectiveProxyOptions?.vercelRelayUrl) return true;
+          const proxyEnabled = effectiveProxyOptions?.connectionProxyEnabled === true
+            || effectiveProxyOptions?.enabled === true;
+          const proxyUrl = effectiveProxyOptions?.connectionProxyUrl
+            || effectiveProxyOptions?.url;
+          if (!proxyEnabled || !proxyUrl) return false;
+          const noProxy = effectiveProxyOptions?.connectionNoProxy
+            ?? effectiveProxyOptions?.noProxy ?? "";
+          return !(noProxy && shouldBypassByNoProxy(hopUrl, noProxy));
+        };
+        let pinnedDispatcher = null;
+        try {
+          for (let hop = 0; ; hop++) {
+            response = await proxyAwareFetch(currentUrl, {
+              method: currentMethod,
+              headers: currentHeaders,
+              body: currentBody,
+              signal: mergedSignal,
+              redirect: "manual",
+              ...(directFetch ? { directFetch } : {}),
+              ...(pinnedDispatcher ? { dispatcher: pinnedDispatcher } : {}),
+              // Non-streaming: cap response 32MiB opt-in proxyFetch.
+              ...(!stream ? { maxResponseBytes: 32 * 1024 * 1024 } : {}),
+            }, effectiveProxyOptions);
+            const location = [301, 302, 303, 307, 308].includes(response.status)
+              ? response.headers?.get?.("location") : null;
+            if (!location) break;
+            // Semua jalur throw sesudah response diterima wajib cancel
+            // body (socket tidak tertahan) + tutup dispatcher terpin.
+            try {
+              if (hop >= 5) { const e = new Error("Blocked URL: too many redirects"); e.nonRetryable = true; throw e; }
+              const nextUrl = new URL(location, currentUrl).toString();
+              assertHttpUrl(nextUrl);
+              if (new URL(currentUrl).protocol === "https:" && new URL(nextUrl).protocol === "http:" && new URL(nextUrl).origin !== new URL(currentUrl).origin) {
+                const e = new Error("Blocked URL: https to http downgrade redirect"); e.nonRetryable = true; throw e;
+              }
+              let nextRequiresPublic = false;
+              if (new URL(nextUrl).origin !== configuredOrigin) {
+                leftConfigured = true;
+                nextRequiresPublic = true;
+              } else if (leftConfigured) {
+                nextRequiresPublic = true;
+              }
+              let nextDispatcher = null;
+              if (nextRequiresPublic) {
+                if (!viaProxyOrRelayFor(nextUrl) && !directFetch && !hasActiveEnvProxy(nextUrl)) {
+                  const addresses = await resolvePublicUrlAddresses(nextUrl);
+                  nextDispatcher = createPinnedDispatcher(addresses);
+                } else {
+                  await assertPublicUrlResolved(nextUrl, { strictDns: true });
+                }
+              }
+              await response.body?.cancel?.().catch(() => {});
+              pinnedDispatcher?.close?.().catch(() => {});
+              pinnedDispatcher = nextDispatcher;
+              if (new URL(nextUrl).origin !== new URL(currentUrl).origin) {
+                currentHeaders = { ...currentHeaders };
+                for (const name of Object.keys(currentHeaders)) {
+                  const lower = name.toLowerCase();
+                  if (REDIRECT_CREDENTIAL_HEADERS.includes(lower) || /(api[-_]?key|access[-_]?key|private[-_]?key|(^|[-_])key$|token|secret|cookie|credential|session|password|signature|bearer|(^|[-_])jwt($|[-_])|(^|[-_])auth($|[-_])|authorization)/.test(lower)) delete currentHeaders[name];
+                }
+              }
+              if (response.status === 303 || ((response.status === 301 || response.status === 302) && currentMethod === "POST")) {
+                currentMethod = "GET";
+                currentBody = undefined;
+                for (const name of Object.keys(currentHeaders)) {
+                  if (["content-type", "content-length"].includes(name.toLowerCase())) delete currentHeaders[name];
+                }
+              }
+              currentUrl = nextUrl;
+            } catch (err) {
+              await response.body?.cancel?.().catch(() => {});
+              pinnedDispatcher?.close?.().catch(() => {});
+              pinnedDispatcher = null;
+              throw err;
             }
           }
-          if (response.status === 303 || ((response.status === 301 || response.status === 302) && currentMethod === "POST")) {
-            currentMethod = "GET";
-            currentBody = undefined;
-            for (const name of Object.keys(currentHeaders)) {
-              if (["content-type", "content-length"].includes(name.toLowerCase())) delete currentHeaders[name];
-            }
-          }
-          currentUrl = nextUrl;
+        } catch (err) {
+          pinnedDispatcher?.close?.().catch(() => {});
+          throw err;
         }
+        // close() undici menunggu body selesai: response final aman.
+        pinnedDispatcher?.close?.().catch(() => {});
         clearTimeout(connectTimer);
         const ct = response.headers?.get?.("content-type") || "";
         const cl = response.headers?.get?.("content-length") || "?";

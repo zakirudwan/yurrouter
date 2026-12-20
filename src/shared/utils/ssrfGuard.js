@@ -20,145 +20,18 @@
 // same address to hex form ("::ffff:7f00:1") — a mismatch, not an oversight.
 
 import dns from "node:dns";
+import { isIP } from "node:net";
 import { Agent } from "undici";
+import { isPrivateIp } from "../../../open-sse/utils/privateIp.js";
+import { shouldBypassByNoProxy } from "../../../open-sse/utils/proxyShared.js";
 
 const BLOCKED_HOSTNAMES = new Set(["localhost", "ip6-localhost", "ip6-loopback"]);
 const BLOCKED_SUFFIXES = [".internal", ".local", ".localhost"];
 
-// Parse dotted IPv4 to 32-bit integer, or null if not a valid IPv4 literal.
-function ipv4ToInt(host) {
-  const parts = host.split(".");
-  if (parts.length !== 4) return null;
-  let value = 0;
-  for (const part of parts) {
-    if (!/^\d{1,3}$/.test(part)) return null;
-    const octet = Number(part);
-    if (octet > 255) return null;
-    value = value * 256 + octet;
-  }
-  return value >>> 0;
-}
-
-// Private/reserved IPv4 ranges as [startInt, maskBits].
-const BLOCKED_V4_RANGES = [
-  [ipv4ToInt("0.0.0.0"), 8],
-  [ipv4ToInt("10.0.0.0"), 8],
-  [ipv4ToInt("100.64.0.0"), 10], // CGNAT — also used by some cloud metadata proxies
-  [ipv4ToInt("127.0.0.0"), 8],
-  [ipv4ToInt("169.254.0.0"), 16], // includes 169.254.169.254 cloud metadata
-  [ipv4ToInt("172.16.0.0"), 12],
-  [ipv4ToInt("192.168.0.0"), 16],
-  [ipv4ToInt("192.0.0.0"), 24],
-  [ipv4ToInt("198.18.0.0"), 15],
-  [ipv4ToInt("240.0.0.0"), 4],
-  [ipv4ToInt("192.0.2.0"), 24], // TEST-NET-1
-  [ipv4ToInt("198.51.100.0"), 24], // TEST-NET-2
-  [ipv4ToInt("203.0.113.0"), 24], // TEST-NET-3
-];
-
-function isBlockedIpv4Int(ip) {
-  return BLOCKED_V4_RANGES.some(([base, bits]) => {
-    const mask = bits === 0 ? 0 : (0xffffffff << (32 - bits)) >>> 0;
-    return (ip & mask) === (base & mask);
-  });
-}
-
-function isBlockedIpv4(host) {
-  const ip = ipv4ToInt(host);
-  if (ip === null) return false;
-  return isBlockedIpv4Int(ip);
-}
-
-function parseHextets(s) {
-  if (s === "") return [];
-  const segs = s.split(":");
-  const out = [];
-  for (const seg of segs) {
-    if (!/^[0-9a-f]{1,4}$/.test(seg)) return null;
-    out.push(parseInt(seg, 16));
-  }
-  return out;
-}
-
-// Parse any textual IPv6 representation (including an embedded dotted-IPv4 tail,
-// "::" compression in any position, and full/partial forms) into 8 16-bit groups.
-// Returns null if the string isn't a valid IPv6 literal. Parsing into groups once
-// and reasoning about the numeric value — rather than pattern-matching the source
-// string — is what makes this immune to "which textual form did the URL parser
-// pick" bugs: "::ffff:127.0.0.1" and "::ffff:7f00:1" produce identical groups.
-function parseIPv6ToGroups(rawHost) {
-  let host = rawHost.toLowerCase();
-
-  const v4TailMatch = host.match(/(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/);
-  let v4Groups = null;
-  if (v4TailMatch) {
-    const v4Int = ipv4ToInt(v4TailMatch[1]);
-    if (v4Int === null) return null;
-    v4Groups = [(v4Int >>> 16) & 0xffff, v4Int & 0xffff];
-    host = host.slice(0, host.length - v4TailMatch[1].length);
-    if (host.endsWith("::")) {
-      // "::" compression marker itself — leave both colons, the removed IPv4
-      // fills the gap it represents.
-    } else if (host.endsWith(":")) {
-      host = host.slice(0, -1); // was just the "prevgroup:ipv4" separator
-    }
-  }
-
-  const doubleColonParts = host.split("::");
-  if (doubleColonParts.length > 2) return null;
-
-  let groups;
-  if (doubleColonParts.length === 2) {
-    const head = parseHextets(doubleColonParts[0]);
-    const tail = parseHextets(doubleColonParts[1]);
-    if (head === null || tail === null) return null;
-    const v4Len = v4Groups ? v4Groups.length : 0;
-    const missing = 8 - head.length - tail.length - v4Len;
-    if (missing < 0) return null;
-    groups = [...head, ...new Array(missing).fill(0), ...tail, ...(v4Groups || [])];
-  } else {
-    const all = parseHextets(host);
-    if (all === null) return null;
-    groups = [...all, ...(v4Groups || [])];
-  }
-  return groups.length === 8 ? groups : null;
-}
-
-function isBlockedIpv6Groups(g) {
-  const isZero = (n) => g[n] === 0;
-  // loopback ::1
-  if ([0, 1, 2, 3, 4, 5, 6].every(isZero) && g[7] === 1) return true;
-  // unspecified ::
-  if (g.every((x) => x === 0)) return true;
-  // multicast ff00::/8 + site-local fec0::/10
-  if ((g[0] & 0xff00) === 0xff00) return true;
-  if ((g[0] & 0xffc0) === 0xfec0) return true;
-  // link-local fe80::/10
-  if ((g[0] & 0xffc0) === 0xfe80) return true;
-  // unique local fc00::/7
-  if ((g[0] & 0xfe00) === 0xfc00) return true;
-  // IPv4-mapped ::ffff:0:0/96 (0:0:0:0:0:ffff:a.b.c.d — the 0xffff marker is
-  // group index 5) and NAT64 well-known prefix 64:ff9b::/96 — both embed a
-  // real IPv4 address in the low 32 bits; check it against the same IPv4
-  // blocklist regardless of which prefix wraps it.
-  const low32 = ((g[6] << 16) | g[7]) >>> 0;
-  if ([0, 1, 2, 3, 4].every(isZero) && g[5] === 0xffff) return isBlockedIpv4Int(low32);
-  if (g[0] === 0x0064 && g[1] === 0xff9b && [2, 3, 4, 5].every(isZero)) return isBlockedIpv4Int(low32);
-  // IPv4-compatible ::a.b.c.d/96 (deprecated, still parseable) — excludes :: and ::1
-  // which already matched above.
-  if ([0, 1, 2, 3, 4, 5].every(isZero) && low32 !== 0 && low32 !== 1) return isBlockedIpv4Int(low32);
-  // NAT64 local-use 64:ff9b:1::/48, 6to4 2002::/16 (embedded v4 di grup 1-2),
-  // doc/discard/special-use — predikat publik = global-unicast saja.
-  if (g[0] === 0x0064 && g[1] === 0xff9b && g[2] === 0x0001) return true;
-  if (g[0] === 0x2002) return isBlockedIpv4Int(((g[1] << 16) | g[2]) >>> 0);
-  if (g[0] === 0x2001 && g[1] === 0x0db8) return true; // 2001:db8::/32
-  if ((g[0] & 0xfff0) === 0x3ff0) return true; // 3fff::/20
-  if (g[0] === 0x0100 && [1, 2, 3].every(isZero)) return true; // 100::/64 discard
-  if (g[0] === 0x2001 && g[1] < 0x0200) return true; // 2001::/23 special
-  if (g[0] === 0x5f00) return true; // 5f00::/16 SRv6
-  return false;
-}
-
+// Satu classifier bersama open-sse/utils/privateIp.js (byte-based,
+// termasuk multicast 224/4) — salinan lokal lama drift (multicast
+// lolos). Aturan hostname (localhost/.internal/.local/.localhost +
+// trailing-dot normalize) tetap di sini.
 function normalizeHost(hostname) {
   // A trailing dot marks an FQDN and is semantically insignificant
   // ("localhost." and "localhost" are the same host) but was being compared
@@ -169,11 +42,8 @@ function normalizeHost(hostname) {
 function isBlockedHost(host) {
   if (BLOCKED_HOSTNAMES.has(host)) return true;
   if (BLOCKED_SUFFIXES.some((s) => host.endsWith(s))) return true;
-  if (isBlockedIpv4(host)) return true;
-  if (host.includes(":")) {
-    const groups = parseIPv6ToGroups(host.replace(/^\[|\]$/g, ""));
-    if (groups && isBlockedIpv6Groups(groups)) return true;
-  }
+  const bracketless = host.replace(/^\[|\]$/g, "");
+  if (isIP(bracketless)) return isPrivateIp(bracketless);
   return false;
 }
 
@@ -213,12 +83,8 @@ export function assertPublicUrl(rawUrl) {
 // sekarang tidak berpengaruh (selalu strict).
 
 function isBlockedResolvedAddress(address, family) {
-  if (family === 4) return ipv4ToInt(address) === null || isBlockedIpv4(address);
-  if (family === 6) {
-    const groups = parseIPv6ToGroups(String(address).toLowerCase());
-    return groups === null || isBlockedIpv6Groups(groups);
-  }
-  return true; // family tak dikenal = malformed, fail-closed
+  if (family !== 4 && family !== 6) return true; // family tak dikenal = malformed
+  return isPrivateIp(String(address).toLowerCase()); // malformed = fail-closed di classifier
 }
 
 // Resolve host -> daftar alamat publik tervalidasi, atau throw Blocked URL.
@@ -226,11 +92,8 @@ function isBlockedResolvedAddress(address, family) {
 async function resolvePublicAddresses(host) {
   if (!host || isBlockedHost(host)) throw new Error("Blocked URL: internal host");
   const bracketless = host.replace(/^\[|\]$/g, "");
-  if (ipv4ToInt(bracketless) !== null) return [{ address: bracketless, family: 4 }];
-  if (bracketless.includes(":")) {
-    if (parseIPv6ToGroups(bracketless) === null) throw new Error("Blocked URL: internal host");
-    return [{ address: bracketless, family: 6 }];
-  }
+  const literalFamily = isIP(bracketless);
+  if (literalFamily) return [{ address: bracketless, family: literalFamily }];
   let addresses;
   let timer;
   try {
@@ -268,7 +131,10 @@ export function createPinnedDispatcher(addresses, { connect } = {}) {
   }
   const pinned = addresses.map(({ address, family }) => ({ address, family }));
   return new Agent({
+    headersTimeout: 300000,
+    bodyTimeout: 360000,
     connect: {
+      timeout: 10000,
       ...connect,
       lookup: (_hostname, options, callback) => {
         const list = options?.family
@@ -328,18 +194,16 @@ function assertNoDowngrade(currentUrl, nextUrl) {
 function activeEnvProxyVar(rawUrl) {
   let parsed;
   try { parsed = new URL(rawUrl); } catch { return null; }
-  const hostname = parsed.hostname.toLowerCase();
   const noProxy = process.env.NO_PROXY || process.env.no_proxy || "";
-  const bypassed = noProxy.split(",").map((p) => p.trim().toLowerCase()).filter(Boolean)
-    .some((pattern) => pattern === "*"
-      || (pattern.startsWith(".")
-        ? hostname.endsWith(pattern) || hostname === pattern.slice(1)
-        : hostname === pattern || hostname.endsWith(`.${pattern}`)));
-  if (bypassed) return null;
+  if (shouldBypassByNoProxy(rawUrl, noProxy)) return null;
   const vars = parsed.protocol === "https:"
     ? ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"]
     : ["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"];
   return vars.find((name) => String(process.env[name] || "").trim()) || null;
+}
+
+export function hasActiveEnvProxy(rawUrl) {
+  return activeEnvProxyVar(rawUrl) !== null;
 }
 
 // Pin connect langsung ke IP tervalidasi tidak bisa dikomposisi dengan env

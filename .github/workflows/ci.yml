@@ -170,7 +170,9 @@ jobs:
             unit/scan-quarantine-atomic.test.js \
             unit/scan-chat-gate.test.js \
             unit/scan-route-schedule.test.js \
-            unit/free-pool-noauth-fallback.test.js; do
+            unit/free-pool-noauth-fallback.test.js \
+            unit/ssrf2-relay-proxy.test.js \
+            unit/ssrf2-relay-routes.test.js; do
             if [ -f "$f" ]; then files="$files $f"; else missing="$missing $f"; fi
           done
           if [ -n "$missing" ]; then

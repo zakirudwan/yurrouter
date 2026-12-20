@@ -10,6 +10,7 @@ import {
   netlifyHeaders,
   pollDeployReady,
 } from "@/lib/network/netlifyRelay.js";
+import { maskRelaySecret, sanitizeRelayError } from "open-sse/utils/proxyShared.js";
 
 function sanitizeSiteName(raw) {
   const name = typeof raw === "string" ? raw.trim().toLowerCase() : "";
@@ -21,7 +22,7 @@ function sanitizeSiteName(raw) {
 
 async function readError(res, fallback) {
   const data = await res.json().catch(() => ({}));
-  return data.message || data.error || fallback;
+  return maskRelaySecret(data.message || data.error || fallback);
 }
 
 // POST /api/proxy-pools/netlify-deploy
@@ -54,7 +55,7 @@ export async function POST(request) {
         siteRes.status === 422
           ? ` Site name "${siteName}" is taken — choose a different name.`
           : "";
-      return NextResponse.json({ error: `${message}.${hint}` }, { status });
+      return NextResponse.json({ error: maskRelaySecret(`${message}.${hint}`) }, { status });
     }
 
     const site = await siteRes.json();
@@ -139,9 +140,9 @@ export async function POST(request) {
       strictProxy: false,
     });
 
-    return NextResponse.json({ proxyPool: {...proxyPool, proxyUrl: String(proxyPool.proxyUrl||"").replace(/relay_secret=[^&\s]+/,"relay_secret=***")}, deployUrl: relayUrl }, { status: 201 });
+    return NextResponse.json({ proxyPool: {...proxyPool, proxyUrl: maskRelaySecret(proxyPool.proxyUrl||"")}, deployUrl: relayUrl }, { status: 201 });
   } catch (error) {
-    console.log("Error deploying Netlify relay:", error);
-    return NextResponse.json({ error: error.message || "Deploy failed" }, { status: 500 });
+    console.log("Error deploying Netlify relay:", sanitizeRelayError(error));
+    return NextResponse.json({ error: sanitizeRelayError(error) || "Deploy failed" }, { status: 500 });
   }
 }

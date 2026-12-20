@@ -2,53 +2,11 @@ import { randomBytes } from "node:crypto";
 import { NextResponse } from "next/server";
 import { createProxyPool } from "@/models";
 import { buildCloudflareWorkerUploadRequest } from "@/lib/cloudflare-worker-upload";
+import { buildRelayCode } from "@/lib/network/relayTemplate.js";
+import { assertRelayDeployCode, maskRelaySecret, sanitizeRelayError } from "open-sse/utils/proxyShared.js";
 
-// Relay worker source code deployed to Cloudflare
-const RELAY_WORKER_CODE = `
-export default {
-  async fetch(request, env, ctx) {
-    const target = request.headers.get("x-relay-target");
-    const relayPath = request.headers.get("x-relay-path") || "/";
-    
-    if (!target) {
-      return new Response(JSON.stringify({ error: "Missing x-relay-target header" }), {
-        status: 400,
-        headers: { "content-type": "application/json" },
-      });
-    }
-
-  const __secret="__RELAY_SECRET__"; const __given=request.headers.get("x-relay-secret")||""; if(__secret && !__secret.startsWith("__") && __given!==__secret) return new Response(JSON.stringify({error:"Unauthorized relay"}),{status:401,headers:{"content-type":"application/json"}}); try{const __h=new URL(target).hostname.toLowerCase(); if(__h==="localhost"||__h.endsWith(".local")||/^(127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|0\.|::1|fc|fd|fe80)/.test(__h)) return new Response(JSON.stringify({error:"Private target blocked"}),{status:403,headers:{"content-type":"application/json"}});}catch{return new Response(JSON.stringify({error:"Invalid target"}),{status:400,headers:{"content-type":"application/json"}});}
-  const targetUrl = target.replace(/\\/$/, "") + relayPath;
-    const newRequestInit = {
-      redirect: "manual",
-      method: request.method,
-      headers: new Headers(request.headers),
-    };
-
-    if (request.method !== "GET" && request.method !== "HEAD") {
-      newRequestInit.body = request.body;
-      newRequestInit.duplex = "half";
-    }
-
-    newRequestInit.headers.delete("x-relay-target");
-    newRequestInit.headers.delete("x-relay-path"); newRequestInit.headers.delete("x-relay-secret");
-    newRequestInit.headers.delete("host");
-
-    try {
-      const response = await fetch(targetUrl, newRequestInit);
-      return new Response(response.body, {
-        status: response.status,
-        headers: response.headers,
-      });
-    } catch (error) {
-      return new Response(JSON.stringify({ error: error.message }), {
-        status: 502,
-        headers: { "content-type": "application/json" },
-      });
-    }
-  },
-};
-`;
+// Relay worker: core bersama relayTemplate, paritas 4 platform.
+const RELAY_WORKER_CODE = buildRelayCode("cloudflare");
 
 // POST /api/proxy-pools/cloudflare-deploy
 export async function POST(request) {
@@ -67,7 +25,7 @@ export async function POST(request) {
 
     const { body: uploadBody, contentType: uploadContentType } = buildCloudflareWorkerUploadRequest({
       scriptName: "index.js",
-      scriptContent: RELAY_WORKER_CODE.replaceAll("__RELAY_SECRET__", relaySecret),
+      scriptContent: assertRelayDeployCode(RELAY_WORKER_CODE.replaceAll("__RELAY_SECRET__", relaySecret), relaySecret),
       bindings: [],
       metadata: {
         compatibility_date: "2024-03-20",
@@ -86,9 +44,9 @@ export async function POST(request) {
 
     if (!uploadRes.ok) {
       const err = await uploadRes.json().catch(() => ({}));
-      console.error("Cloudflare upload error:", err);
+      console.error("Cloudflare upload error:", maskRelaySecret(JSON.stringify(err)));
       return NextResponse.json(
-        { error: err.errors?.[0]?.message || "Failed to upload Worker to Cloudflare" },
+        { error: maskRelaySecret(err.errors?.[0]?.message || "Failed to upload Worker to Cloudflare") },
         { status: uploadRes.status }
       );
     }
@@ -143,9 +101,9 @@ export async function POST(request) {
       strictProxy: false,
     });
 
-    return NextResponse.json({ proxyPool: {...proxyPool, proxyUrl: String(proxyPool.proxyUrl||"").replace(/relay_secret=[^&\s]+/,"relay_secret=***")}, deployUrl }, { status: 201 });
+    return NextResponse.json({ proxyPool: {...proxyPool, proxyUrl: maskRelaySecret(proxyPool.proxyUrl||"")}, deployUrl }, { status: 201 });
   } catch (error) {
-    console.log("Error deploying Cloudflare relay:", error);
-    return NextResponse.json({ error: error.message || "Deploy failed" }, { status: 500 });
+    console.log("Error deploying Cloudflare relay:", sanitizeRelayError(error));
+    return NextResponse.json({ error: sanitizeRelayError(error) || "Deploy failed" }, { status: 500 });
   }
 }

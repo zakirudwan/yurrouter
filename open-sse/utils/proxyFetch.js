@@ -9,6 +9,13 @@ import {
   isFreshSocketReplayEnabled,
 } from "../config/runtimeConfig.js";
 import { dbg } from "./debugLog.js";
+import { isPrivateIp } from "./privateIp.js";
+import {
+  shouldBypassByNoProxy as sharedShouldBypassByNoProxy,
+  stripRequestHeaders, stripResponseHeaders, assertHeaderCap,
+  headerEntries, capBodyStream, isPrivateHostLiteral, isLoopbackOrLanHost,
+  maskRelaySecret,
+} from "./proxyShared.js";
 import { ensureClaudeCliVersion, applyClaudeCliVersion } from "./claudeCliVersion.js";
 
 const CLAUDE_UA_PROBE = /claude-cli\/\d/;
@@ -203,19 +210,23 @@ async function resolveRealIP(hostname) {
   const cached = DNS_CACHE.get(hostname);
   if (cached && Date.now() < cached.expiry) return cached.ip;
 
-  try {
-    const dns = await import("dns");
-    const { promisify } = await import("util");
-    const resolver = new dns.Resolver();
-    resolver.setServers(GOOGLE_DNS_SERVERS);
-    const resolve4 = promisify(resolver.resolve4.bind(resolver));
-    const addresses = await resolve4(hostname);
-    DNS_CACHE.set(hostname, { ip: addresses[0], expiry: Date.now() + MEMORY_CONFIG.dnsCacheTtlMs });
-    return addresses[0];
-  } catch (error) {
-    console.warn(`[ProxyFetch] DNS resolve failed for ${hostname}:`, error.message);
-    return null;
+  const dns = await import("dns");
+  const { promisify } = await import("util");
+  const resolver = new dns.Resolver();
+  resolver.setServers(GOOGLE_DNS_SERVERS);
+  const resolve4 = promisify(resolver.resolve4.bind(resolver));
+  const addresses = await resolve4(hostname);
+  // SEMUA alamat divalidasi: campuran publik+privat = tolak eksplisit
+  // (bukan fallback direct yang me-resolve ulang lewat DNS sistem).
+  if (!Array.isArray(addresses) || addresses.length === 0
+      || addresses.some((ip) => isPrivateIp(ip))) {
+    const err = new Error(`[ProxyFetch] MITM bypass refused: ${hostname} resolves to a private address`);
+    err.code = "MITM_BYPASS_PRIVATE";
+    err.nonRetryable = true;
+    throw err;
   }
+  DNS_CACHE.set(hostname, { ip: addresses[0], expiry: Date.now() + MEMORY_CONFIG.dnsCacheTtlMs });
+  return addresses[0];
 }
 
 /**
@@ -232,19 +243,10 @@ function shouldBypassMitmDns(url) {
   } catch { return false; }
 }
 
-function shouldBypassByNoProxy(targetUrl, noProxyValue) {
-  const noProxy = normalizeString(noProxyValue);
-  if (!noProxy) return false;
-
-  let hostname;
-  try { hostname = new URL(targetUrl).hostname.toLowerCase(); } catch { return false; }
-  const patterns = noProxy.split(",").map((p) => p.trim().toLowerCase()).filter(Boolean);
-
-  return patterns.some((pattern) => {
-    if (pattern === "*") return true;
-    if (pattern.startsWith(".")) return hostname.endsWith(pattern) || hostname === pattern.slice(1);
-    return hostname === pattern || hostname.endsWith(`.${pattern}`);
-  });
+// Satu implementasi NO_PROXY bersama proxyShared (paritas ssrfGuard
+// activeEnvProxyVar): trailing-dot, *././polos, pola berport, CIDR.
+export function shouldBypassByNoProxy(targetUrl, noProxyValue) {
+  return sharedShouldBypassByNoProxy(targetUrl, noProxyValue);
 }
 
 /**
@@ -322,7 +324,9 @@ async function getOrCreateDirectAgent(key, insecure, keepAliveTimeout, keepAlive
   const { Agent } = await import("undici");
   evictOldest(directDispatchers);
   const agent = new Agent({
-    connect: buildConnectOptions(insecure),
+    connect: { timeout: 10000, ...buildConnectOptions(insecure) },
+    headersTimeout: 300000,
+    bodyTimeout: 360000,
     keepAliveTimeout,
     keepAliveMaxTimeout,
   });
@@ -375,7 +379,9 @@ async function getDispatcher(proxyUrl, insecure = false, forceFreshSocket = fals
     const { ProxyAgent } = await import("undici");
     const dispatcher = new ProxyAgent({
       uri: normalized,
-      connect: EYEBALLS_CONNECT,
+      connect: { timeout: 10000, ...EYEBALLS_CONNECT },
+      headersTimeout: 300000,
+      bodyTimeout: 360000,
       requestTls: { ecdhCurve: TLS_ECDH_CURVE, ...(insecure ? { rejectUnauthorized: false } : {}) },
       // YurRouter local patch (user-approved 22 Nov 2026; re-applied in rebuild
       // Fase 3 — the original lived only in the deleted ~/workspace/9router
@@ -445,56 +451,68 @@ async function fetchWithTlsFallback(url, options, proxyUrl, forceFreshSocket = f
 async function createBypassRequest(parsedUrl, realIP, options) {
   const httpsModule = await import("https");
   const netModule = await import("net");
-  // CJS modules expose exports via .default in ESM dynamic import context
   const https = httpsModule.default ?? httpsModule;
   const net = netModule.default ?? netModule;
+  const port = parsedUrl.port ? Number(parsedUrl.port) : HTTPS_PORT;
+  const hostHeader = parsedUrl.port && port !== HTTPS_PORT
+    ? `${parsedUrl.hostname}:${port}` : parsedUrl.hostname;
 
   return new Promise((resolve, reject) => {
     const socket = new net.Socket();
+    let settled = false;
+    const fail = (err) => { if (!settled) { settled = true; reject(err); } };
+    // Socket timeout 60s pra-header, lalu 360s idle sesudah header.
+    socket.setTimeout(60000, () => {
+      socket.destroy(new Error("[ProxyFetch] MITM bypass socket timeout"));
+    });
+    const onAbort = () => {
+      const err = options.signal?.reason || new DOMException("Aborted", "AbortError");
+      socket.destroy(err instanceof Error ? err : new Error("Aborted"));
+      fail(err);
+    };
+    if (options.signal) {
+      if (options.signal.aborted) return onAbort();
+      options.signal.addEventListener("abort", onAbort, { once: true });
+    }
 
-    socket.connect(HTTPS_PORT, realIP, () => {
-      const reqOptions = {
+    socket.connect(port, realIP, () => {
+      const headers = {};
+      for (const [k, v] of headerEntries(options.headers)) headers[k] = v;
+      const req = https.request({
         socket,
-        // SNI + cert hostname are validated against the hostname the caller
-        // asked for, not the IP we connected to. This keeps the DNS-bypass
-        // (avoiding /etc/hosts MITM) while still rejecting on-path attackers
-        // that present a different cert. The MITM_BYPASS_HOSTS targets are
-        // all public-CA-issued (Google / GitHub / AWS / Cursor) so default
-        // verification works without any extra trust store.
         servername: parsedUrl.hostname,
+        host: parsedUrl.hostname,
+        port,
         path: parsedUrl.pathname + parsedUrl.search,
         method: options.method || "POST",
-        headers: {
-          ...options.headers,
-          Host: parsedUrl.hostname,
-        },
-      };
-
-      const req = https.request(reqOptions, (res) => {
-        const response = {
-          ok: res.statusCode >= HTTP_SUCCESS_MIN && res.statusCode < HTTP_SUCCESS_MAX,
+        headers: { ...headers, Host: hostHeader },
+      }, (res) => {
+        socket.setTimeout(360000, () => res.destroy(new Error("[ProxyFetch] MITM bypass idle timeout")));
+        const resHeaders = new Headers();
+        for (const [k, v] of Object.entries(res.headers || {})) {
+          if (Array.isArray(v)) v.forEach((x) => resHeaders.append(k, String(x)));
+          else if (v != null) resHeaders.set(k, String(v));
+        }
+        settled = true;
+        resolve(new Response(Readable.toWeb(res), {
           status: res.statusCode,
-          statusText: res.statusMessage,
-          headers: new Map(Object.entries(res.headers)),
-          body: Readable.toWeb(res),
-          text: async () => {
-            const chunks = [];
-            for await (const chunk of res) chunks.push(chunk);
-            return Buffer.concat(chunks).toString();
-          },
-          json: async () => JSON.parse(await response.text()),
-        };
-        resolve(response);
+          statusText: res.statusMessage || "",
+          headers: resHeaders,
+        }));
       });
-
-      req.on("error", reject);
-      if (options.body) {
-        req.write(typeof options.body === "string" ? options.body : JSON.stringify(options.body));
+      req.on("error", fail);
+      const body = options.body;
+      if (body && typeof body.getReader === "function") {
+        Readable.fromWeb(body).pipe(req);
+      } else if (body != null && body !== "") {
+        req.end(typeof body === "string" || Buffer.isBuffer(body) || body instanceof Uint8Array
+          ? body : JSON.stringify(body));
+      } else {
+        req.end();
       }
-      req.end();
     });
 
-    socket.on("error", reject);
+    socket.on("error", fail);
   });
 }
 
@@ -507,6 +525,22 @@ export function isTlsStealthEnvEnabled(env = process.env) {
 }
 
 export async function proxyAwareFetch(url, options = {}, proxyOptions = null) {
+  const res = await proxyAwareFetchInner(url, options, proxyOptions);
+  const maxResponseBytes = options?.maxResponseBytes ?? proxyOptions?.maxResponseBytes;
+  if (Number.isFinite(maxResponseBytes) && maxResponseBytes > 0 && res?.body
+      && typeof res.body.getReader === "function") {
+    // Opt-in cap streaming: hitung terdekompresi, lewat cap cancel
+    // reader + error saat dibaca (non-streaming/sse-to-json 32MiB).
+    const capped = capBodyStream(res.body, maxResponseBytes, "response body");
+    if (res instanceof Response) {
+      return new Response(capped, { status: res.status, statusText: res.statusText, headers: res.headers });
+    }
+    return { ...res, body: capped };
+  }
+  return res;
+}
+
+async function proxyAwareFetchInner(url, options = {}, proxyOptions = null) {
   // Default redirect "error": upstream 30x tidak pernah diikuti diam-diam
   // (kredensial custom-header bocor / SSRF ke internal). Pemanggil yang
   // sah butuh redirect wajib eksplisit: "manual" + guard sendiri (executor
@@ -524,6 +558,15 @@ export async function proxyAwareFetch(url, options = {}, proxyOptions = null) {
   // sama seperti stealthFetch/TLS adapter.
   const redirectMode = typeof options?.redirect === "string" ? options.redirect.trim().toLowerCase() : "";
   options = { ...options, redirect: ["follow", "manual", "error"].includes(redirectMode) ? redirectMode : "error" };
+  // Strip satu set header request + cap (431 -> throw di sini).
+  // Kredensial provider tetap diteruskan; x-relay-* caller dibuang
+  // sebelum cabang relay memasang miliknya sendiri.
+  if (options.headers) {
+    // Cap SEBELUM strip: header yang akan dibuang tetap membebani parser.
+    assertHeaderCap(headerEntries(options.headers));
+    const stripped = stripRequestHeaders(options.headers);
+    options = { ...options, headers: stripped };
+  }
   // Keep the spoofed Claude Code version current (new models require a minimum CLI version).
   // Refresh in the background: the request uses the version already known, so an
   // unreachable npm registry can never add latency to the chat path.
@@ -533,28 +576,70 @@ export async function proxyAwareFetch(url, options = {}, proxyOptions = null) {
   }
   const targetUrl = typeof url === "string" ? url : url.toString();
 
-  // Vercel relay: forward request via relay headers
+  // Relay: forward request via relay headers. Sender fail-closed:
+  // endpoint publik wajib https (http hanya loopback/LAN), userinfo
+  // endpoint ditolak, redirect follow / dispatcher tidak dikomposisi,
+  // target privat tidak dikirim ke relay publik (kredensial provider
+  // tidak bocor ke relay eksternal untuk target internal). Residual:
+  // DNS target di sisi relay tidak terpin (relay memvalidasi literal).
   const vercelRelayUrl = normalizeString(proxyOptions?.vercelRelayUrl);
   if (vercelRelayUrl) {
-    const parsed = new URL(targetUrl);
-    const baseHeaders = options.headers instanceof Headers
-      ? Object.fromEntries(options.headers.entries())
-      : { ...(options.headers || {}) };
-    let relaySecret=""; let relayEndpoint=vercelRelayUrl; try{const ru=new URL(vercelRelayUrl); relaySecret=ru.searchParams.get("relay_secret")||""; ru.searchParams.delete("relay_secret"); relayEndpoint=ru.toString();}catch{}
-    const relayHeaders = {
-      ...baseHeaders,
-      ...(relaySecret?{"x-relay-secret":relaySecret}:{}),
-      "x-relay-target": `${parsed.protocol}//${parsed.host}`,
-      "x-relay-path": `${parsed.pathname}${parsed.search}`,
-    };
-    // Explicit dispatcher like every other branch: rawFetch without one
-    // inherits the ambient global dispatcher, which under NODE_USE_ENV_PROXY=1
-    // is an EnvHttpProxyAgent captured at process start — relay traffic then
-    // detours through the env proxy (or hangs, for a loopback relay with no
-    // NO_PROXY entry) instead of following this module's own resolution.
-    const dispatcher = options.dispatcher
-      ?? await getDispatcher(normalizeProxyUrl(getEnvProxyUrl(vercelRelayUrl)));
-    return await rawFetch(relayEndpoint, { ...options, headers: relayHeaders, dispatcher });
+    if (options.redirect === "follow") {
+      throw new Error("[ProxyFetch] redirect follow tidak didukung cabang relay; pakai manual + guard pemanggil");
+    }
+    if (options.dispatcher) {
+      throw new Error("[ProxyFetch] dispatcher eksplisit tidak bisa dikomposisi dengan relay");
+    }
+    let relayUrl;
+    try { relayUrl = new URL(vercelRelayUrl); } catch {
+      throw new Error(`[ProxyFetch] Relay URL tidak terparse: ${maskRelaySecret(vercelRelayUrl)}`);
+    }
+    if (relayUrl.username || relayUrl.password) {
+      throw new Error("[ProxyFetch] Relay endpoint userinfo ditolak");
+    }
+    const relayIsLocal = isLoopbackOrLanHost(relayUrl.hostname);
+    if (relayUrl.protocol === "http:" && !relayIsLocal) {
+      throw new Error("[ProxyFetch] Relay endpoint publik wajib https (http hanya loopback/LAN)");
+    }
+    if (relayUrl.protocol !== "http:" && relayUrl.protocol !== "https:") {
+      throw new Error("[ProxyFetch] Relay endpoint wajib http/https");
+    }
+    let parsed;
+    try { parsed = new URL(targetUrl); } catch {
+      throw new Error("[ProxyFetch] Relay target URL tidak terparse");
+    }
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      throw new Error("[ProxyFetch] Relay target scheme wajib http/https");
+    }
+    if (parsed.username || parsed.password) {
+      throw new Error("[ProxyFetch] Relay target userinfo ditolak eksplisit");
+    }
+    if (!relayIsLocal && isPrivateHostLiteral(parsed.hostname)) {
+      throw new Error("[ProxyFetch] Target privat ditolak lewat relay publik");
+    }
+    // Duplikat relay_secret: nilai pertama dipakai, endpoint dibersihkan
+    // semua kemunculan. Pool legacy tanpa secret tetap jalan tanpa
+    // header (kompat relay lama, keputusan sadar).
+    const relaySecret = relayUrl.searchParams.get("relay_secret") || "";
+    relayUrl.searchParams.delete("relay_secret");
+    const relayEndpoint = relayUrl.toString();
+    const relayHeaders = stripRequestHeaders(options.headers);
+    if (relaySecret) relayHeaders.set("x-relay-secret", relaySecret);
+    relayHeaders.set("x-relay-target", `${parsed.protocol}//${parsed.host}`);
+    relayHeaders.set("x-relay-path", `${parsed.pathname}${parsed.search}`);
+    assertHeaderCap([...relayHeaders.entries()]);
+    const dispatcher = await getDispatcher(normalizeProxyUrl(getEnvProxyUrl(relayEndpoint)));
+    const res = await rawFetch(relayEndpoint, { ...options, headers: relayHeaders, dispatcher });
+    // Defense-in-depth lawan relay lama: strip response hop-by-hop +
+    // content-length/encoding, set-cookie multi dipertahankan.
+    // Body null (30x/204) tetap di-strip, bukan lolos apa adanya.
+    if (res instanceof Response) {
+      return new Response(res.body, {
+        status: res.status, statusText: res.statusText,
+        headers: stripResponseHeaders(res.headers),
+      });
+    }
+    return res;
   }
 
   const connectionProxyUrl = resolveConnectionProxyUrl(targetUrl, proxyOptions);
@@ -652,6 +737,9 @@ export async function proxyAwareFetch(url, options = {}, proxyOptions = null) {
   // Dispatcher eksplisit (pin SSRF) melewati cabang ini: resolveRealIP via
   // Google DNS + connect IP-nya mengabaikan pin dan tanpa cek privat.
   if (!options?.dispatcher && shouldBypassMitmDns(targetUrl)) {
+    if (options.redirect === "follow") {
+      throw new Error("[ProxyFetch] redirect follow tidak didukung MITM bypass; pakai manual");
+    }
     if (proxyUrl) {
       // Proxy resolves DNS externally (not affected by /etc/hosts) — use proxy directly
       try {
@@ -677,6 +765,7 @@ export async function proxyAwareFetch(url, options = {}, proxyOptions = null) {
       }
     } catch (error) {
       if (String(error?.message || "").includes("redirect mode is set to error")) throw error;
+      if (error?.code === "MITM_BYPASS_PRIVATE" || options.signal?.aborted) throw error;
       console.warn(`[ProxyFetch] MITM bypass failed: ${error.message}`);
     }
   }

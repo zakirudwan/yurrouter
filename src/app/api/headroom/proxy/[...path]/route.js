@@ -1,22 +1,14 @@
 import { NextResponse } from "next/server";
 import { getSettings } from "@/lib/localDb";
 import { DEFAULT_HEADROOM_URL } from "@/lib/headroom/detect";
+import {
+  stripRequestHeaders, stripResponseHeaders, assertHeaderCap, headerEntries,
+  capBodyStream, readBodyTextCapped,
+} from "open-sse/utils/proxyShared.js";
 
 export const dynamic = "force-dynamic";
 
-const HOP_BY_HOP_HEADERS = new Set([
-  "connection",
-  "keep-alive",
-  "proxy-authenticate",
-  "proxy-authorization",
-  "te",
-  "trailer",
-  "transfer-encoding",
-  "upgrade",
-]);
-
 const DASHBOARD_PREFIX = "/api/headroom/proxy";
-const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1"]);
 
 async function getTargetBase() {
   const settings = await getSettings();
@@ -35,16 +27,16 @@ function buildTargetUrl(base, path, search) {
   return target;
 }
 
-function forwardedHeaders(request, target) {
-  const headers = new Headers(request.headers);
-  for (const header of headers.keys()) {
-    const h=header.toLowerCase(); if (HOP_BY_HOP_HEADERS.has(h) || h.startsWith("x-9r-") || h==="cookie" || h==="authorization") headers.delete(header);
-  }
-  headers.delete("host");
-  // Never leak viewer credentials to a non-loopback Headroom host
-  if (!LOOPBACK_HOSTS.has(target.hostname.replace(/^\[|\]$/g, "").toLowerCase())) {
-    headers.delete("cookie");
-    headers.delete("authorization");
+function forwardedHeaders(request) {
+  // Cap SEBELUM strip (byte UTF-8), lalu strip satu set bersama
+  // (hop-by-hop + nominasi + platform + forwarded); kredensial
+  // dashboard (cookie/authorization) tetap dibuang khusus headroom.
+  assertHeaderCap(headerEntries(request.headers));
+  const headers = stripRequestHeaders(request.headers, {
+    extraStrip: ["cookie", "authorization"],
+  });
+  for (const header of [...headers.keys()]) {
+    if (header.toLowerCase().startsWith("x-9r-")) headers.delete(header);
   }
   return headers;
 }
@@ -63,33 +55,64 @@ async function proxy(request, { params }) {
     const path = (await params).path || [];
     const target = buildTargetUrl(base, path, search);
     const method = request.method;
-    const hasBody = !["GET", "HEAD"].includes(method);
-
-    const response = await fetch(target, {
-      method,
-      headers: forwardedHeaders(request, target),
-      body: hasBody ? request.body : undefined,
-      duplex: hasBody ? "half" : undefined,
-      redirect: "manual",
-    });
-
-    const headers = new Headers(response.headers);
-    for (const header of headers.keys()) {
-      if (HOP_BY_HOP_HEADERS.has(header.toLowerCase())) headers.delete(header);
+    const hasBody = !["GET", "HEAD"].includes(method) && request.body;
+    const declared = Number(request.headers.get("content-length") || 0);
+    if (declared > 64 * 1024 * 1024) {
+      return NextResponse.json({ error: "Request body too large" }, { status: 413 });
     }
+    let headers;
+    try {
+      headers = forwardedHeaders(request);
+    } catch (err) {
+      if (err?.status === 431) {
+        return NextResponse.json({ error: "Request Header Fields Too Large" }, { status: 431 });
+      }
+      throw err;
+    }
+    const flag = { exceeded: false };
+    const body = hasBody
+      ? capBodyStream(request.body, 64 * 1024 * 1024, "request body")
+      : undefined;
+    // capBodyStream menandai lewat error stream; flag dibaca dari
+    // pesan error di catch bawah.
+    let response;
+    try {
+      response = await fetch(target, {
+        method,
+        headers,
+        body,
+        duplex: hasBody ? "half" : undefined,
+        redirect: "manual",
+        signal: AbortSignal.any([request.signal, AbortSignal.timeout(120000)]),
+      });
+    } catch (err) {
+      if (String(err?.message || "").includes("exceeds cap") || flag.exceeded) {
+        return NextResponse.json({ error: "Request body too large" }, { status: 413 });
+      }
+      throw err;
+    }
+
+    // Response: strip hop-by-hop + content-length/encoding, set-cookie
+    // dibuang (headroom bukan relay kredensial provider).
+    const resHeaders = stripResponseHeaders(response.headers, { keepSetCookie: false });
 
     if (path.join("/") === "dashboard") {
       const contentType = response.headers.get("content-type") || "";
       if (contentType.includes("text/html")) {
-        headers.delete("content-length");
-        return new NextResponse(rewriteDashboardHtml(await response.text()), {
+        let html;
+        try {
+          html = await readBodyTextCapped(response, 4 * 1024 * 1024, "headroom HTML");
+        } catch {
+          return NextResponse.json({ error: "Headroom HTML too large" }, { status: 502 });
+        }
+        return new NextResponse(rewriteDashboardHtml(html), {
           status: response.status,
-          headers,
+          headers: resHeaders,
         });
       }
     }
 
-    return new NextResponse(response.body, { status: response.status, headers });
+    return new NextResponse(response.body, { status: response.status, headers: resHeaders });
   } catch (error) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
