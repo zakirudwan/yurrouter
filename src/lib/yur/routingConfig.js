@@ -163,6 +163,10 @@ export const DEFAULT_CONFIG = {
   // ringan. Kill-switch: samplingEnabled=false (atau samplingRate=0).
   samplingEnabled: true,
   samplingRate: 0.01,
+  // Scan2/4: request langsung ke model PALSU/karantina ditolak 403
+  // model_masking_quarantine; pemilik bisa membuka eksplisit di sini.
+  // Probe/scan internal selalu bypass (itu cara memverifikasi ulang).
+  allowMaskedDirect: false,
   // ── YurRouter Fase D (item 29) — eval kualitas model berkala ───────
   // HANYA manual (tombol "Jalankan eval" di halaman Evals) — TIDAK
   // disambungkan ke scanSchedule auto-tick. Default MATI supaya tidak

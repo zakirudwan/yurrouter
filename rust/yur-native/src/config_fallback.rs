@@ -2031,6 +2031,7 @@ const DEFAULT_CONFIG_JSON: &str = r##"{
   "judgeModel": null,
   "samplingEnabled": true,
   "samplingRate": 0.01,
+  "allowMaskedDirect": false,
   "evalEnabled": false,
   "evalBudgetTokens": 2000,
   "evalMaxQuestions": 6,
@@ -2121,6 +2122,7 @@ fn validate_config_field(field: &str, value: &Json) -> Option<String> {
         "judgeEnabled",
         "samplingEnabled",
         "evalEnabled",
+        "allowMaskedDirect",
         // chaosEnabled/contextCompressionEnabled sudah dicek
         // aturan route di depan; tetap di sini untuk validasi penuh.
         "chaosEnabled",

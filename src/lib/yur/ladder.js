@@ -24,7 +24,7 @@ import { listFreeCatalogEntries } from "@/lib/db/index.js";
 import { getModelHealthMapSync, getMaskingStatusMapSync, getProviderConnections, getProviderNodes } from "@/lib/db/index.js";
 import { getPricing } from "@/lib/db/repos/pricingRepo.js";
 import { getCapabilitiesForModel } from "open-sse/providers/capabilities.js";
-import { isRoutable, isMaskingBlocked } from "./modelHealth.js";
+import { isRoutable, isMaskingBlocked, isMaskingSuspect } from "./modelHealth.js";
 import { getRoutingConfig } from "./routingConfig.js";
 import { tierOfPower } from "./scorer.js";
 import REGISTRY from "open-sse/providers/registry/index.js";
@@ -325,6 +325,7 @@ export async function buildTierGroups({
   const groups = [];
   const skippedUnhealthy = [];
   const skippedMasking = [];
+  const suspectMasking = [];
   const skippedExcluded = [];
   let excludedFailOpenAll = false;
   let subscriptionFirstApplied = false;
@@ -380,24 +381,24 @@ export async function buildTierGroups({
       }
       pool = kept;
     }
-    const healthy = [];
+    // Scan2/4 D — Masking dulu: model PALSU/quarantined dibuang dari
+    // pool SEBELUM fail-open kesehatan. Tier yang semua anggotanya
+    // palsu = KOSONG, tidak pernah fail-open ke model palsu.
+    const unmasked = [];
     for (const e of pool) {
+      if (isMaskingBlocked(e.providerCanon || e.provider, e.model, masking)) skippedMasking.push(e.modelStr);
+      else unmasked.push(e);
+    }
+    if (!unmasked.length) continue;
+    const healthy = [];
+    for (const e of unmasked) {
       // Kesehatan dicocokkan di kunci kanonik provider/model (Fase 6):
       // entri "ag/..." memakai providerCanon "antigravity/...".
       if (isRoutable(e.providerCanon || e.provider, e.model, health)) healthy.push(e);
       else skippedUnhealthy.push(e.modelStr);
     }
-    // Fase 8 — Masking: model PALSU dilewati otomatis (karantina). CURIGA
-    // tetap boleh dipakai bila tidak ada alternatif (dicatat sebagai
-    // peringatan oleh pemanggil, bukan diblokir keras).
-    const unmasked = [];
-    for (const e of healthy) {
-      if (isMaskingBlocked(e.providerCanon || e.provider, e.model, masking)) skippedMasking.push(e.modelStr);
-      else unmasked.push(e);
-    }
-    // Bila SEMUA tersaring di tingkat ini, fail-open: coba semua (lebih baik
-    // mencoba daripada menolak mentah-mentah — dicatat di log keputusan).
-    let usable = unmasked.length ? unmasked : healthy.length ? healthy : pool;
+    // Fail-open kesehatan hanya di antara yang BUKAN palsu.
+    let usable = healthy.length ? healthy : unmasked;
     // Fase C (item 24): tegakkan excludedFromAuto di pemilihan otomatis —
     // provider bertanda (tosAvoid / excludedFromAuto, Fase B) tidak ikut
     // tangga smart kecuali pemilik opt-in (allowExcludedFromAuto).
@@ -449,10 +450,20 @@ export async function buildTierGroups({
         if (orderedEntries.map((e) => e.modelStr).join(",") !== before) subscriptionFirstApplied = true;
       }
     }
+    // CURIGA turun prioritas: partisi stabil ke belakang tier +
+    // ditandai di hasil (log/tanda), bukan diblokir keras.
+    const isSuspect = (e) => isMaskingSuspect(e.providerCanon || e.provider, e.model, masking);
+    const suspects = orderedEntries.filter(isSuspect);
+    if (suspects.length) {
+      suspectMasking.push(...suspects.map((e) => e.modelStr));
+      if (suspects.length < orderedEntries.length) {
+        orderedEntries = [...orderedEntries.filter((e) => !isSuspect(e)), ...suspects];
+      }
+    }
     const ordered = orderedEntries.map((e) => e.modelStr);
     if (ordered.length) groups.push({ tier, models: ordered });
   }
-  return { groups, skippedUnhealthy, skippedMasking, skippedExcluded, excludedFailOpen: excludedFailOpenAll, offlineOnly: !!cfg.offlineOnly, subscriptionFirstApplied, total: groups.reduce((n, g) => n + g.models.length, 0) };
+  return { groups, skippedUnhealthy, skippedMasking, suspectMasking, skippedExcluded, excludedFailOpen: excludedFailOpenAll, offlineOnly: !!cfg.offlineOnly, subscriptionFirstApplied, total: groups.reduce((n, g) => n + g.models.length, 0) };
 }
 
 /** Daftar tangga untuk dashboard: entri + status kesehatan + harga. */

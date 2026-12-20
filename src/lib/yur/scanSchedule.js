@@ -8,7 +8,7 @@
 // Fail-open: kegagalan satu scan tidak menghentikan jadwal lainnya, dan
 // scheduler yang mati tidak pernah memblokir request.
 
-import { listScanSchedules, upsertScanSchedule, getDueScanSchedules, updateScanScheduleAfterRun } from "@/lib/db/index.js";
+import { listScanSchedules, upsertScanSchedule, getDueScanSchedules, updateScanScheduleAfterRun, deferScanSchedule } from "@/lib/db/index.js";
 import { getRoutingConfig } from "./routingConfig.js";
 import { runLightScan, runFullScan } from "./scan.js";
 
@@ -69,6 +69,21 @@ export async function runOneScheduledScan(schedule) {
       : await runLightScan({ provider, model, claimedModel });
   } catch (e) {
     error = String(e?.message || e);
+    // Sibuk (lock target 409 / cap global 429) bukan kegagalan scan:
+    // tunda maks 1 jam, JANGAN majukan interval 7/30 hari dan jangan
+    // timpa verdict/skor terakhir.
+    if (e?.status === 409 || e?.status === 429) {
+      const retrySec = Math.min(3600, Math.max(60, Number(e.retryAfterSec) || 900));
+      const updated = await deferScanSchedule({
+        provider, model, kind,
+        nextRunAt: new Date(Date.now() + retrySec * 1000).toISOString(),
+        error,
+      }).catch(() => null);
+      return {
+        schedule, result: null, error, deferred: true,
+        latencyMs: Date.now() - started, updated,
+      };
+    }
   }
   const intervals = await scanIntervals();
   const days = schedule.intervalDays || (kind === "full" ? intervals.full : intervals.light);
@@ -86,18 +101,28 @@ export async function runOneScheduledScan(schedule) {
  * Jalankan semua jadwal yang jatuh tempo (nextRunAt <= sekarang, enabled).
  * @returns {Promise<{ran: number, results: Array}>}
  */
+let dueScansRunning = false;
+
 export async function runDueScans({ limit = MAX_SCANS_PER_TICK } = {}) {
-  limit = Math.max(1, Math.min(MAX_SCANS_PER_TICK, Math.floor(Number(limit)) || MAX_SCANS_PER_TICK));
-  const due = await getDueScanSchedules(new Date().toISOString(), limit).catch(() => []);
-  const results = [];
-  for (const s of due || []) {
-    try {
-      results.push(await runOneScheduledScan(s));
-    } catch (e) {
-      results.push({ schedule: s, result: null, error: String(e?.message || e) });
+  // Reentrancy guard: tick manual + interval bersamaan tidak
+  // menggandakan scan yang sama.
+  if (dueScansRunning) return { ran: 0, results: [], skipped: true };
+  dueScansRunning = true;
+  try {
+    limit = Math.max(1, Math.min(MAX_SCANS_PER_TICK, Math.floor(Number(limit)) || MAX_SCANS_PER_TICK));
+    const due = await getDueScanSchedules(new Date().toISOString(), limit).catch(() => []);
+    const results = [];
+    for (const s of due || []) {
+      try {
+        results.push(await runOneScheduledScan(s));
+      } catch (e) {
+        results.push({ schedule: s, result: null, error: String(e?.message || e) });
+      }
     }
+    return { ran: results.length, results };
+  } finally {
+    dueScansRunning = false;
   }
-  return { ran: results.length, results };
 }
 
 /** Nyalakan scheduler di server (sekali; interval di-unref supaya tidak menahan shutdown). */

@@ -69,7 +69,7 @@ describe("POST /api/dashboard/chat/completions", () => {
     expect(mocks.initTranslators).toHaveBeenCalled();
     // Request yang sama (bukan salinan/clone) yang diterima handleChat.
     expect(mocks.handleChat).toHaveBeenCalledTimes(1);
-    expect(mocks.handleChat).toHaveBeenCalledWith(request);
+    expect(mocks.handleChat).toHaveBeenCalledWith(request, null, { skipApiKeyAuth: true });
     // Respons SSE dikembalikan tanpa diubah.
     expect(res).toBe(sse);
     expect(res.headers.get("Content-Type")).toBe("text/event-stream");

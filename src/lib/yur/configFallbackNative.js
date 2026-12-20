@@ -330,6 +330,10 @@ const DEFAULT_CONFIG = {
   judgeModel: null,
   samplingEnabled: true,
   samplingRate: 0.01,
+  // Scan2/4: request langsung ke model PALSU/karantina ditolak 403
+  // model_masking_quarantine; pemilik bisa membuka eksplisit di sini.
+  // Probe/scan internal selalu bypass (itu cara memverifikasi ulang).
+  allowMaskedDirect: false,
   evalEnabled: false,
   evalBudgetTokens: 2000,
   evalMaxQuestions: 6,
@@ -461,7 +465,7 @@ function validateConfigFieldFallback(field, value) {
     "shadowMode", "autoPromoteEnabled", "allowExcludedFromAuto",
     "routingVariantsEnabled", "intentClassifierEnabled",
     "subscriptionFirstEnabled", "offlineOnly", "keyRoutingRulesEnabled",
-    "judgeEnabled", "samplingEnabled", "evalEnabled",
+    "judgeEnabled", "samplingEnabled", "evalEnabled", "allowMaskedDirect",
     "chaosEnabled", "contextCompressionEnabled",
   ];
   if (boolFields.includes(field)) {

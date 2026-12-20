@@ -14,9 +14,9 @@
 
 import { testTokenizer, scoreTokenizer, testIdentity } from "./scan.js";
 import { aggregateVerdict } from "./scan.js";
-import { saveScanResult, upsertMaskingStatus, createNotification, countSamplingProbes } from "@/lib/db/index.js";
+import { applyScanVerdictAtomic, createNotification, countSamplingProbes } from "@/lib/db/index.js";
 import { getRoutingConfig } from "./routingConfig.js";
-import { canonicalProviderModel } from "./modelHealth.js";
+import { acquireScanSlot, normalizeScanTarget } from "./scanGuard.js";
 
 export async function getSamplingConfig() {
   const cfg = await getRoutingConfig().catch(() => null);
@@ -52,38 +52,61 @@ export function resolveSamplingVerdict(verdict, strongFails) {
  * sebagai scan kind "sampling-probe". Bila PALSU → karantina + notifikasi.
  */
 export async function runSamplingProbe({ provider, model, claimedModel } = {}) {
-  const modelStr = `${provider}/${model}`;
-  const claim = claimedModel || modelStr;
+  let slot;
   try {
+    // Ikut lock kanonik + semaphore scan: target yang sedang
+    // di-scan / cap penuh = sampling dilewati, bukan antre.
+    slot = await acquireScanSlot({ provider, model, kind: "sampling" });
+  } catch (e) {
+    if (e?.status === 409 || e?.status === 429) {
+      return { ok: false, skipped: true, error: String(e?.message || e) };
+    }
+    return { ok: false, error: String(e?.message || e) };
+  }
+  try {
+    const display = normalizeScanTarget(provider, model);
+    const modelStr = `${slot.provider}/${slot.model}`;
+    const claim = claimedModel || modelStr;
     const tokenizerRaw = await testTokenizer(modelStr);
     const tokenizer = scoreTokenizer(tokenizerRaw, claim);
     const identity = await testIdentity(modelStr, claim);
     const tests = [tokenizer, identity];
-    const { verdict, score, strongFails } = aggregateVerdict(tests, { light: true });
+    const { verdict, score, strongFails, thinEvidence } = aggregateVerdict(tests, { light: true });
     const { quarantine, effectiveVerdict } = resolveSamplingVerdict(verdict, strongFails);
-    // Status masking ditulis ke kunci kanonik (alias ag -> antigravity,
-    // node stub -> id node) — routing membaca kunci kanonik.
-    const canon = await canonicalProviderModel(provider, model).catch(() => ({ provider, model }));
-    const saved = await saveScanResult({
-      provider, model, claimedModel: claim, kind: "sampling-probe",
-      verdict: effectiveVerdict, score, tests, latencyMs: null, error: null,
+    // Palsu DAN curiga tercatat ke status masking (precedence repo
+    // menjaga vonis kuat lama); audit + masking satu transaksi.
+    const maskingVerdict = quarantine
+      ? "palsu"
+      : (!thinEvidence && (effectiveVerdict === "curiga" || effectiveVerdict === "lolos-ringan")
+        ? effectiveVerdict
+        : null);
+    const out = await applyScanVerdictAtomic({
+      provider: slot.provider,
+      model: slot.model,
+      verdict: maskingVerdict,
+      score,
+      audit: {
+        provider: display.provider, model: display.model, claimedModel: claim,
+        kind: "sampling-probe", verdict: effectiveVerdict, score, tests,
+        latencyMs: null, error: null,
+      },
     });
+    const saved = out.audit;
     if (quarantine) {
-      await upsertMaskingStatus({ provider: canon.provider, model: canon.model, verdict: "palsu", score }).catch(() => {});
-      const title = `Sampling menemukan model PALSU: ${provider}/${model}`;
-      const message = `Probe acak di traffic nyata menemukan indikasi masking pada ${provider}/${model} (skor ${score ?? "—"}). Model ini dikarantina dari routing sampai pemilik meninjau.`;
-      const dedupKey = `sampling|${canon.provider}|${canon.model}|palsu`;
-      await createNotification({ kind: "masking", provider, model, title, message, dedupKey }).catch(() => {});
+      const title = `Sampling menemukan model PALSU: ${display.provider}/${display.model}`;
+      const message = `Probe acak di traffic nyata menemukan indikasi masking pada ${display.provider}/${display.model} (skor ${score ?? "—"}). Model ini dikarantina dari routing sampai pemilik meninjau.`;
+      const dedupKey = `sampling|${slot.provider}|${slot.model}|palsu`;
+      await createNotification({ kind: "masking", provider: display.provider, model: display.model, title, message, dedupKey }).catch(() => {});
       // Fase D (item 36): event masking ke webhook (fire-and-forget).
       import("./webhookBus.js").then((m) => m.emitYurEvent({
-        event: "model.masking", kind: "masking", provider, model, title, message, status: "active", dedupKey,
+        event: "model.masking", kind: "masking", provider: display.provider, model: display.model, title, message, status: "active", dedupKey,
       })).catch(() => {});
-    } else if (effectiveVerdict === "lolos-ringan") {
-      await upsertMaskingStatus({ provider: canon.provider, model: canon.model, verdict: "lolos-ringan", score }).catch(() => {});
     }
     return { ...saved, tests, verdict: effectiveVerdict, score, strongFails };
   } catch (e) {
     return { ok: false, error: String(e?.message || e) };
+  } finally {
+    slot.release();
   }
 }
 

@@ -590,45 +590,140 @@ export async function listCostLedger({ startIso, endIso, includeInSavings = null
 
 const MASKING_VERDICTS = new Set(["asli", "palsu", "curiga", "lolos-ringan", "belum-terverifikasi"]);
 
+function maskingInputValid(provider, model) {
+  return typeof provider === "string" && provider.trim() && provider.trim() === provider
+    && typeof model === "string" && model.trim() && model.trim() === model;
+}
+
+// Inti precedence Scan3 di dalam transaksi pemanggil. Mengembalikan
+// {applied, row}: applied=false = verdict ditolak precedence/invalid,
+// baris lama utuh.
+function applyMaskingInTx(db, { provider, model, verdict, score }) {
+  const existing = db.get(`SELECT * FROM yurMaskingStatus WHERE provider = ? AND model = ?`, [provider, model]);
+  const reject = { applied: false, row: existing || null };
+  if (!MASKING_VERDICTS.has(verdict)) return reject;
+  if (verdict === "belum-terverifikasi") return reject;
+  const scoreOk = typeof score === "number" && Number.isFinite(score) && score >= 0 && score <= 100;
+  if ((verdict === "asli" || verdict === "lolos-ringan") && (!scoreOk || score < 80)) return reject;
+  if ((verdict === "curiga" || verdict === "palsu") && score !== null && score !== undefined && !scoreOk) return reject;
+  const ev = existing?.verdict;
+  if (verdict === "curiga" && (ev === "asli" || ev === "palsu")) return reject;
+  if (verdict === "lolos-ringan" && (ev === "asli" || ev === "palsu" || ev === "curiga")) return reject;
+  if ((verdict === "curiga" || verdict === "lolos-ringan") && existing?.quarantined) return reject;
+  const now = new Date().toISOString();
+  db.run(
+    `INSERT INTO yurMaskingStatus(provider, model, verdict, score, lastScanAt, quarantined)
+     VALUES(?, ?, ?, ?, ?, ?)
+     ON CONFLICT(provider, model) DO UPDATE SET verdict = excluded.verdict, score = excluded.score, lastScanAt = excluded.lastScanAt, quarantined = excluded.quarantined`,
+    [provider, model, verdict, score ?? null, now, verdict === "palsu" ? 1 : 0]
+  );
+  return {
+    applied: true,
+    row: db.get(`SELECT * FROM yurMaskingStatus WHERE provider = ? AND model = ?`, [provider, model]),
+  };
+}
+
+function insertScanAuditInTx(db, audit) {
+  if (!audit) return null;
+  const now = new Date().toISOString();
+  const info = db.run(
+    `INSERT INTO yurScanResults(provider, model, claimedModel, kind, verdict, score, tests, latencyMs, error, createdAt)
+     VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      audit.provider, audit.model, audit.claimedModel || null, audit.kind,
+      audit.verdict, audit.score ?? null,
+      audit.tests ? stringifyJson(audit.tests) : null,
+      audit.latencyMs ?? null, audit.error || null, now,
+    ]
+  );
+  return db.get(`SELECT * FROM yurScanResults WHERE id = ?`, [info.lastInsertRowid]);
+}
+
 export async function upsertMaskingStatus(input) {
   const { provider, model, verdict, score } = input || {};
-  if (typeof provider !== "string" || !provider.trim() || provider.trim() !== provider
-      || typeof model !== "string" || !model.trim() || model.trim() !== model) return null;
+  if (!maskingInputValid(provider, model)) return null;
   const db = await getAdapter();
   // Precedence Scan3 (pertahanan terakhir di repo, atomik satu transaksi):
   // asli≈palsu > curiga > lolos-ringan > belum-terverifikasi.
-  // - belum-terverifikasi tidak pernah ditulis/menimpa apa pun.
-  // - curiga tidak menimpa asli/palsu (scan ringan 1 tes kuat gagal
-  //   tidak menurunkan vonis kuat; full palsu tetap bisa menimpa asli).
-  // - lolos-ringan hanya diblokir asli/palsu/curiga; baris legacy
-  //   belum-terverifikasi/asing boleh di-upgrade. quarantined=1
-  //   otoritatif: verdict lemah (curiga/lolos) tidak membersihkannya.
-  // - verdict asing + skor invalid ditolak, baris lama utuh.
-  // - verdict positif wajib skor finite 80-100; curiga/palsu skor
-  //   opsional tapi bila ada wajib finite 0-100.
   let result = null;
   db.transaction(() => {
-    const existing = db.get(`SELECT * FROM yurMaskingStatus WHERE provider = ? AND model = ?`, [provider, model]);
-    result = existing || null;
-    if (!MASKING_VERDICTS.has(verdict)) return;
-    if (verdict === "belum-terverifikasi") return;
-    const scoreOk = typeof score === "number" && Number.isFinite(score) && score >= 0 && score <= 100;
-    if ((verdict === "asli" || verdict === "lolos-ringan") && (!scoreOk || score < 80)) return;
-    if ((verdict === "curiga" || verdict === "palsu") && score !== null && score !== undefined && !scoreOk) return;
-    const ev = existing?.verdict;
-    if (verdict === "curiga" && (ev === "asli" || ev === "palsu")) return;
-    if (verdict === "lolos-ringan" && (ev === "asli" || ev === "palsu" || ev === "curiga")) return;
-    if ((verdict === "curiga" || verdict === "lolos-ringan") && existing?.quarantined) return;
-    const now = new Date().toISOString();
-    db.run(
-      `INSERT INTO yurMaskingStatus(provider, model, verdict, score, lastScanAt, quarantined)
-       VALUES(?, ?, ?, ?, ?, ?)
-       ON CONFLICT(provider, model) DO UPDATE SET verdict = excluded.verdict, score = excluded.score, lastScanAt = excluded.lastScanAt, quarantined = excluded.quarantined`,
-      [provider, model, verdict, score ?? null, now, verdict === "palsu" ? 1 : 0]
-    );
-    result = db.get(`SELECT * FROM yurMaskingStatus WHERE provider = ? AND model = ?`, [provider, model]);
+    result = applyMaskingInTx(db, { provider, model, verdict, score }).row;
   });
   return result;
+}
+
+/**
+ * Scan2/4 D — satu transaksi: masking (precedence) + katalog
+ * kondisional + audit scan result. Gagal di mana pun (termasuk
+ * audit) = rollback semuanya, gerbang tidak pernah setengah terbuka.
+ * - catalogRelease: katalog karantina hanya lepas bila masking
+ *   "asli" BENAR-BENAR terterapkan (onboarding).
+ * - manualRelease: keputusan pemilik membuka DUA gerbang
+ *   (katalog karantina + masking palsu/quarantined) + audit;
+ *   tanpa gerbang tertutup = no-op tanpa audit.
+ */
+export async function applyScanVerdictAtomic(input) {
+  const {
+    provider, model, verdict, score,
+    catalogRelease = false, manualRelease = false, audit = null,
+  } = input || {};
+  if (!maskingInputValid(provider, model)) {
+    throw new Error("applyScanVerdictAtomic: provider/model tidak valid");
+  }
+  const db = await getAdapter();
+  let out = {
+    masking: null, maskingApplied: false,
+    catalogReleased: false, released: false, audit: null,
+  };
+  db.transaction(() => {
+    const now = new Date().toISOString();
+    if (manualRelease) {
+      const entry = db.get(
+        `SELECT * FROM freeCatalog WHERE provider = ? AND modelId = ?`, [provider, model]);
+      const masking = db.get(
+        `SELECT * FROM yurMaskingStatus WHERE provider = ? AND model = ?`, [provider, model]);
+      const catalogGate = entry?.status === "quarantine";
+      const maskingGate = !!masking
+        && (masking.verdict === "palsu" || masking.quarantined === 1
+          || masking.quarantined === "1" || masking.quarantined === true);
+      out.masking = masking || null;
+      if (!catalogGate && !maskingGate) return;
+      if (catalogGate) {
+        db.run(
+          `UPDATE freeCatalog SET status = 'active', routable = 1, verifiedAt = ?, updatedAt = ?
+           WHERE provider = ? AND modelId = ? AND status = 'quarantine'`,
+          [now, now, provider, model]);
+        out.catalogReleased = true;
+      }
+      if (maskingGate) {
+        db.run(
+          `UPDATE yurMaskingStatus SET verdict = 'released-owner', score = NULL,
+             lastScanAt = ?, quarantined = 0 WHERE provider = ? AND model = ?`,
+          [now, provider, model]);
+        out.masking = db.get(
+          `SELECT * FROM yurMaskingStatus WHERE provider = ? AND model = ?`, [provider, model]);
+        out.maskingApplied = true;
+      }
+      out.released = true;
+      out.audit = insertScanAuditInTx(db, audit);
+      return;
+    }
+    if (verdict) {
+      const applied = applyMaskingInTx(db, { provider, model, verdict, score });
+      out.masking = applied.row;
+      out.maskingApplied = applied.applied;
+      if (catalogRelease && verdict === "asli" && applied.applied) {
+        const info = db.run(
+          `UPDATE freeCatalog SET status = 'active', routable = 1, verifiedAt = ?, updatedAt = ?
+           WHERE provider = ? AND modelId = ? AND status = 'quarantine'`,
+          [now, now, provider, model]);
+        out.catalogReleased = (info?.changes ?? 0) > 0;
+        out.released = out.catalogReleased;
+      }
+    }
+    out.audit = insertScanAuditInTx(db, audit);
+  });
+  return out;
 }
 
 export async function getMaskingStatus(provider, model) {
@@ -681,6 +776,17 @@ export async function updateScanScheduleAfterRun({ provider, model, kind, verdic
   db.run(
     `UPDATE yurScanSchedule SET lastRunAt = ?, nextRunAt = ?, lastVerdict = ?, lastScore = ?, lastError = ?, updatedAt = ? WHERE provider = ? AND model = ? AND kind = ?`,
     [now, nextRunAt, verdict || null, score ?? null, error || null, now, provider, model, kind]
+  );
+  return db.get(`SELECT * FROM yurScanSchedule WHERE provider = ? AND model = ? AND kind = ?`, [provider, model, kind]);
+}
+
+/** Tunda jadwal (409/429 scan): hanya nextRunAt + error, verdict/skor/lastRunAt utuh. */
+export async function deferScanSchedule({ provider, model, kind, nextRunAt, error }) {
+  const db = await getAdapter();
+  const now = new Date().toISOString();
+  db.run(
+    `UPDATE yurScanSchedule SET nextRunAt = ?, lastError = ?, updatedAt = ? WHERE provider = ? AND model = ? AND kind = ?`,
+    [nextRunAt, error || null, now, provider, model, kind]
   );
   return db.get(`SELECT * FROM yurScanSchedule WHERE provider = ? AND model = ? AND kind = ?`, [provider, model, kind]);
 }

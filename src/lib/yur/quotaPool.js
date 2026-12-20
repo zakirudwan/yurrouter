@@ -23,6 +23,8 @@ import { getAdapter } from "@/lib/db/driver.js";
 import { listFreeQuotaStates, listFreeCatalogEntries } from "@/lib/db/repos/freePoolRepo.js";
 import { canonicalProviderId } from "@/sse/services/comboSteps.js";
 import { collectSignals } from "./scorer.js";
+import { getMaskingStatusMapSync } from "@/lib/db/index.js";
+import { filterMaskedModelStrings } from "./scanGuard.js";
 
 export const QUOTA_RESERVE_TTL_MS = 10 * 60 * 1000;
 
@@ -156,9 +158,15 @@ export async function resolveQuotaSharedMembers(slug) {
   const provider = canonicalProviderId(rawProvider);
   const modelFilter = rest.join("/") || null;
   const entries = await listFreeCatalogEntries({ provider, status: "active" }).catch(() => []);
-  return (entries || [])
+  const members = (entries || [])
     .filter((e) => (e.routable === 1 || e.routable === true) && (!modelFilter || e.modelId === modelFilter))
     .map((e) => `${e.provider}/${e.modelId}`);
+  // Scan2/4 D: anggota palsu/quarantined tidak pernah melayani.
+  try {
+    return filterMaskedModelStrings(members, getMaskingStatusMapSync()).kept;
+  } catch {
+    return members;
+  }
 }
 
 /**

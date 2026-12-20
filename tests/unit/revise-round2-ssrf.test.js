@@ -191,10 +191,4 @@ describe("minor CI image-fetch + sampling verdict konsisten", () => {
     expect(resolveSamplingVerdict("lolos-ringan", 0)).toEqual({ quarantine: false, effectiveVerdict: "lolos-ringan" });
     expect(resolveSamplingVerdict("palsu", 0)).toEqual({ quarantine: true, effectiveVerdict: "palsu" });
   });
-  it("runSamplingProbe menyimpan + mengembalikan verdict efektif yang sama", () => {
-    const s = read("src/lib/yur/sampling.js");
-    expect(s).toContain("verdict: effectiveVerdict, score, tests");
-    expect(s).toContain("return { ...saved, tests, verdict: effectiveVerdict, score, strongFails }");
-    expect(s).not.toContain("verdict: quarantine ?");
-  });
 });

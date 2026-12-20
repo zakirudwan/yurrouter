@@ -19,7 +19,16 @@ import { ROUTER_USAGE_BUFFER_TOKENS } from "open-sse/utils/usageTracking.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 const pinAls = new AsyncLocalStorage();
 // Pin akun untuk seluruh scan (semua probe di dalam fn memakai akun ini).
-export function withPreferredConnection(connectionId, fn) { return connectionId ? pinAls.run(connectionId, fn) : fn(); }
+// Scan2/4: pin scan bersifat STRICT (internal saja) — akun terpin
+// tidak eligible/gagal = berhenti, nol rotasi ke akun lain.
+export function withPreferredConnection(connectionId, fn, { strict = true } = {}) {
+  return connectionId ? pinAls.run({ connectionId, strict }, fn) : fn();
+}
+export function getPreferredConnectionPin() {
+  const store = pinAls.getStore();
+  if (!store) return null;
+  return typeof store === "string" ? { connectionId: store, strict: true } : store;
+}
 
 let translatorsReady = false;
 
@@ -92,13 +101,19 @@ function extractUsage(body) {
  * tetap jalan bila akun pilihan gagal.
  * @returns {Promise<{ok, status, text, usage, latencyMs, model, error, errorStatus}>}
  */
-export async function probeChat({ model, messages, temperature = 0, maxTokens = 64, endpoint = "yur-scan", timeoutMs = 60000, preferredConnectionId = null } = {}) {
-  preferredConnectionId = preferredConnectionId || pinAls.getStore() || null;
+export async function probeChat({ model, messages, temperature = 0, maxTokens = 64, endpoint = "yur-scan", timeoutMs = 60000, preferredConnectionId = null, strictPreferredConnectionId = null } = {}) {
+  const alsPin = getPreferredConnectionPin();
+  preferredConnectionId = preferredConnectionId || alsPin?.connectionId || null;
+  strictPreferredConnectionId = strictPreferredConnectionId
+    || (alsPin?.strict ? alsPin.connectionId : null);
   await ensureTranslators();
   const started = Date.now();
   const apiKey = await getInternalApiKey();
   const body = { model, messages, temperature, max_tokens: maxTokens, stream: false };
   if (preferredConnectionId) body.preferredConnectionId = preferredConnectionId;
+  // Field strict hanya bermakna bersama INTERNAL_CALL di handleChat;
+  // klien eksternal yang mengirimnya diabaikan di sana.
+  if (strictPreferredConnectionId) body.strictPreferredConnectionId = strictPreferredConnectionId;
   const headers = { "Content-Type": "application/json" };
   if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
   const ctrl = new AbortController();
@@ -126,7 +141,17 @@ export async function probeChat({ model, messages, temperature = 0, maxTokens = 
     }
     if (!res.ok || !parsed) {
       const msg = parsed?.error?.message || parsed?.error || parsed?.message || `HTTP ${status}`;
-      return { ok: false, status, text: "", usage: null, latencyMs, model: parsed?.model || null, error: String(msg), errorStatus: status };
+      const errorCode = parsed?.error?.code || null;
+      // Pin strict mati di tengah scan: berhenti keras (409), bukan
+      // verdict inconclusive dari akun yang salah / rotasi diam.
+      if (strictPreferredConnectionId && status === 409
+        && errorCode === "pinnedConnectionUnavailable") {
+        const e = new Error(String(msg));
+        e.status = 409;
+        e.code = errorCode;
+        throw e;
+      }
+      return { ok: false, status, text: "", usage: null, latencyMs, model: parsed?.model || null, error: String(msg), errorStatus: status, errorCode };
     }
     return {
       ok: true,
@@ -139,6 +164,7 @@ export async function probeChat({ model, messages, temperature = 0, maxTokens = 
       errorStatus: null,
     };
   } catch (e) {
+    if (e?.code === "pinnedConnectionUnavailable") throw e;
     const latencyMs = Date.now() - started;
     const aborted = e?.name === "AbortError";
     return {

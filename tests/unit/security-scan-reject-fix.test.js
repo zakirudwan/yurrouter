@@ -51,5 +51,4 @@ describe("gate statis",()=>{
   const read=(p)=>fs.readFileSync(new URL("../../"+p,import.meta.url),"utf8");
   it("export DB validasi nilai CLI token",()=>{const s=read("src/app/api/settings/database/route.js");expect(s).toContain("getConsistentMachineId");expect(s).not.toContain("Boolean(request.headers.get(CLI_TOKEN_HEADER))");});
   it("pxpipe settings + health/logs local-only",()=>{expect(read("src/app/api/settings/route.js")).toContain("Pengaturan PXPIPE hanya dari lokal");const g=read("src/dashboardGuard.js");for(const p of ["/api/pxpipe/health","/api/pxpipe/logs"])expect(g).toContain(p);});
-  it("masking palsu tidak ditimpa lemah",()=>{expect(read("src/lib/db/repos/yurRepo.js")).toContain('ev === "asli" || ev === "palsu"');});
 });

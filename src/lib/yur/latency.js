@@ -15,7 +15,7 @@ import { getLatencyProfile, upsertLatencyProfile } from "@/lib/db/index.js";
 import { handleChat, INTERNAL_CALL } from "@/sse/handlers/chat.js";
 import { initTranslators } from "open-sse/translator/index.js";
 import "open-sse/index.js";
-import { getInternalApiKey } from "./probe.js";
+import { getInternalApiKey, getPreferredConnectionPin } from "./probe.js";
 import { detectLatencyDriftCore, updateLatencyBaseline } from "./native.js";
 
 let translatorsReady = false;
@@ -37,11 +37,20 @@ export const DRIFT_MIN_SAMPLES = 3;
  * Satu pengukuran latensi streaming.
  * @returns {Promise<{ok, ttftMs, tokensPerSec, totalMs, completionChars, error}>}
  */
-export async function measureLatencyProfile({ model, timeoutMs = 60000 } = {}) {
+export async function measureLatencyProfile({ model, timeoutMs = 60000, preferredConnectionId = null } = {}) {
   await ensureTranslators();
   const started = Date.now();
   const apiKey = await getInternalApiKey();
   const body = { model, messages: [{ role: "user", content: LATENCY_PROMPT }], temperature: 0, max_tokens: LATENCY_MAX_TOKENS, stream: true };
+  // Latensi ikut pin scan (strict internal): akun yang diukur harus
+  // akun yang sama dengan probe masking lainnya.
+  const pin = preferredConnectionId
+    ? { connectionId: preferredConnectionId, strict: true }
+    : getPreferredConnectionPin();
+  if (pin?.connectionId) {
+    body.preferredConnectionId = pin.connectionId;
+    if (pin.strict) body.strictPreferredConnectionId = pin.connectionId;
+  }
   const headers = { "Content-Type": "application/json" };
   if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
   const ctrl = new AbortController();
@@ -61,8 +70,15 @@ export async function measureLatencyProfile({ model, timeoutMs = 60000 } = {}) {
     });
     if (!res.ok) {
       let msg = `HTTP ${res.status}`;
-      try { const d = await res.clone().json(); msg = d?.error?.message || d?.error || msg; } catch { /* abaikan */ }
-      return { ok: false, ttftMs: null, tokensPerSec: null, totalMs: Date.now() - started, completionChars: 0, error: String(msg) };
+      let errorCode = null;
+      try { const d = await res.clone().json(); msg = d?.error?.message || d?.error || msg; errorCode = d?.error?.code || null; } catch { /* abaikan */ }
+      if (pin?.strict && res.status === 409 && errorCode === "pinnedConnectionUnavailable") {
+        const e = new Error(String(msg));
+        e.status = 409;
+        e.code = errorCode;
+        throw e;
+      }
+      return { ok: false, ttftMs: null, tokensPerSec: null, totalMs: Date.now() - started, completionChars: 0, error: String(msg), errorCode };
     }
     const reader = res.body?.getReader?.();
     if (!reader) return { ok: false, ttftMs: null, tokensPerSec: null, totalMs: Date.now() - started, completionChars: 0, error: "respons tanpa stream" };
@@ -94,6 +110,7 @@ export async function measureLatencyProfile({ model, timeoutMs = 60000 } = {}) {
       error: null,
     };
   } catch (e) {
+    if (e?.code === "pinnedConnectionUnavailable") throw e;
     return {
       ok: false, ttftMs: null, tokensPerSec: null, totalMs: Date.now() - started,
       completionChars: 0, error: e?.name === "AbortError" ? `timeout after ${timeoutMs}ms` : String(e?.message || e),
@@ -140,8 +157,8 @@ export function detectLatencyDrift(baseline, current) {
  * Ukur, bandingkan dengan baseline, lalu perbarui baseline (rata-rata jalan).
  * @returns {Promise<{measurement, drift, baseline}>}
  */
-export async function measureAndRecordLatency({ provider, model, modelStr }) {
-  const measurement = await measureLatencyProfile({ model: modelStr });
+export async function measureAndRecordLatency({ provider, model, modelStr, preferredConnectionId = null }) {
+  const measurement = await measureLatencyProfile({ model: modelStr, preferredConnectionId });
   const baseline = await getLatencyProfile(provider, model).catch(() => null);
   const drift = detectLatencyDrift(baseline, measurement);
   if (measurement.ok) {
@@ -162,9 +179,9 @@ export async function measureAndRecordLatency({ provider, model, modelStr }) {
 }
 
 /** Entri tes "Profil latensi" untuk Tes Komplek (bobot 5, LEMAH). */
-export async function latencyTestForScan({ provider, model, modelStr }) {
+export async function latencyTestForScan({ provider, model, modelStr, preferredConnectionId = null }) {
   const base = { name: "Profil latensi", weight: 5, strong: false, lrKey: null, tokensUsed: LATENCY_MAX_TOKENS };
-  const { measurement, drift, baseline } = await measureAndRecordLatency({ provider, model, modelStr });
+  const { measurement, drift, baseline } = await measureAndRecordLatency({ provider, model, modelStr, preferredConnectionId });
   if (!measurement.ok) {
     return { ...base, result: "inconclusive", score: null, evidence: `Pengukuran latensi gagal (${measurement.error || "error"}) — bukan bukti apa pun.` };
   }

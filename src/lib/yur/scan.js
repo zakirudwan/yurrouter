@@ -33,14 +33,17 @@
 // berlabel untuk kalibrasi ROC) — dicatat sebagai asumsi, bukan fakta.
 
 import { probeChat, withPreferredConnection } from "./probe.js";
-import { saveScanResult } from "@/lib/db/index.js";
-import { canonicalProviderModel, classifyUpstreamError, recordModelFailure, recordModelSuccess, splitModelId } from "./modelHealth.js";
+import { saveScanResult, applyScanVerdictAtomic, getProviderConnectionById } from "@/lib/db/index.js";
+import {
+  acquireScanSlot, mapLimitDrain, normalizeScanTarget,
+  resolveCanonicalScanTarget, scanError, validateConnectionPin,
+} from "./scanGuard.js";
+import { classifyUpstreamError, recordModelFailure, recordModelSuccess, splitModelId } from "./modelHealth.js";
 import { freePoolStoreSync, getFreeCatalogEntry } from "@/lib/db/index.js";
-import { markLiveness, verifyQuarantineEntry } from "open-sse/services/freePool/catalog.js";
+import { markLiveness } from "open-sse/services/freePool/catalog.js";
 import { combineEvidence } from "./likelihood.js";
 import { latencyTestForScan } from "./latency.js";
 import { testCutoff, testRefusal, testConsistency, testIndonesian, selectBenchmarkQuestions, scoreSingleBenchmark } from "./scanTests2.js";
-import { upsertMaskingStatus } from "@/lib/db/index.js";
 import { familyOfClaim, tokenizerFingerprint, FAMILY_KEYWORDS as FAMILIES } from "./native.js";
 // R1: inti sidik tokenizer (keluarga + referensi + toleransi) tinggal
 // di native.js (addon Rust bila ada, fallback JS identik bila tidak).
@@ -455,13 +458,8 @@ export function scoreBenchmark(correct, answered, tier) {
 
 // ─── Agregasi skor + verdict ──────────────────────────────────────────────
 
-async function mapLimit(tasks, limit = 2) {
-  const out = new Array(tasks.length); let i = 0; let stopped = false;
-  await Promise.all(Array.from({ length: Math.min(limit, tasks.length) }, async () => {
-    while (!stopped && i < tasks.length) { const idx = i++; try { out[idx] = await tasks[idx](); } catch (e) { stopped = true; throw e; } }
-  }));
-  return out;
-}
+// Drain: probe in-flight ditunggu selesai sebelum throw (nol yatim).
+const mapLimit = mapLimitDrain;
 
 export function aggregateVerdict(tests, { light = false } = {}) {
   const decisive = tests.filter((t) => t.result === "pass" || t.result === "fail");
@@ -491,12 +489,58 @@ export function aggregateVerdict(tests, { light = false } = {}) {
   return { verdict, score: thinEvidence && score>=80 ? 79 : score, strongFails, strongPass, thinEvidence };
 }
 
+// ─── Guard scan: pin keras + lock kanonik + semaphore ────────────────────
+
+/**
+ * Preflight pin SEBELUM probe/tulis apa pun: koneksi ada, aktif,
+ * provider kanonik cocok dengan target. Gagal = 400.
+ */
+async function preflightPin(slot, pinId) {
+  if (!pinId) return;
+  const conn = await getProviderConnectionById(pinId).catch(() => null);
+  if (!conn || conn.isActive === false) {
+    throw scanError(400, "invalidConnectionId",
+      `connectionId ${pinId} tidak ada / tidak aktif`);
+  }
+  const connCanon = await resolveCanonicalScanTarget(conn.provider, slot.model)
+    .catch(() => null);
+  if (!connCanon || connCanon.provider !== slot.provider) {
+    throw scanError(400, "invalidConnectionId",
+      `connectionId ${pinId} milik provider ${conn.provider}, bukan ${slot.provider}`);
+  }
+}
+
+/**
+ * Satu pintu masuk scan: validasi pin (400) -> lock kanonik +
+ * semaphore (409/429, resolve gagal 503) -> preflight pin (400)
+ * -> probe strict di dalam ALS. Light+full masking berbagi SATU
+ * slot lewat pemanggil yang sama.
+ */
+async function withScanGuard({ provider, model, kind, preferredConnectionId = null }, fn) {
+  const pinId = validateConnectionPin(preferredConnectionId);
+  const display = normalizeScanTarget(provider, model);
+  const slot = await acquireScanSlot({ provider, model, kind });
+  try {
+    await preflightPin(slot, pinId);
+    return await withPreferredConnection(pinId, () => fn({ slot, display, pinId }));
+  } finally {
+    slot.release();
+  }
+}
+
 // ─── Liveness ─────────────────────────────────────────────────────────────
 
-export async function runLiveness({ provider, model, preferredConnectionId = null }) {
+export function runLiveness({ provider, model, preferredConnectionId = null }) {
+  return withScanGuard(
+    { provider, model, kind: "liveness", preferredConnectionId },
+    ({ slot, display, pinId }) => runLivenessImpl({ slot, display, pinId }),
+  );
+}
+
+async function runLivenessImpl({ slot, display, pinId }) {
   const started = Date.now();
   const r = await probeChat({
-    model: `${provider}/${model}`,
+    model: `${slot.provider}/${slot.model}`,
     messages: [{ role: "user", content: "Hi" }],
     // maxTokens 16: AI Horde menolak limit di bawah 16 (lihat testTokenizer).
     temperature: 0, maxTokens: 16, timeoutMs: 30000,
@@ -505,19 +549,18 @@ export async function runLiveness({ provider, model, preferredConnectionId = nul
     // sini (langsung, termasuk gagal pra-dispatch seperti auth), dan
     // jalur traffic melewatinya. Lihat requestDetail.js + chatCore.js.
     endpoint: "yur-scan-liveness",
-    // Item 3: akun yang dipilih di pemilih (bila ada) dicoba dulu.
-    preferredConnectionId,
+    preferredConnectionId: pinId,
   });
   const latencyMs = Date.now() - started;
   let status;
   let error = null;
-  const canon = await canonicalProviderModel(provider, model);
+  const canon = { provider: slot.provider, model: slot.model };
   if (r.ok) {
     status = "healthy";
-    await recordModelSuccess({ provider: canon.provider, model: canon.model, latencyMs, source: "probe", connectionId: preferredConnectionId || undefined });
+    await recordModelSuccess({ provider: canon.provider, model: canon.model, latencyMs, source: "probe", connectionId: pinId || undefined });
   } else {
     const kind = classifyUpstreamError({ status: r.errorStatus, message: r.error });
-    const recorded = await recordModelFailure({ provider: canon.provider, model: canon.model, kind, error: { status: r.errorStatus, message: r.error }, latencyMs, source: "probe", connectionId: preferredConnectionId || undefined });
+    const recorded = await recordModelFailure({ provider: canon.provider, model: canon.model, kind, error: { status: r.errorStatus, message: r.error }, latencyMs, source: "probe", connectionId: pinId || undefined });
     // Fix C: recordModelFailure bisa mengonversi auth_failed tanpa API
     // key jadi no_credentials — status liveness mengikuti baris tercatat.
     status = recorded?.status || kind;
@@ -535,17 +578,51 @@ export async function runLiveness({ provider, model, preferredConnectionId = nul
     }
   } catch { /* katalog gagal = non-fatal */ }
   const saved = await saveScanResult({
-    provider, model, kind: "liveness",
+    provider: display.provider, model: display.model, kind: "liveness",
     verdict: status === "healthy" ? "hidup" : status,
     score: null, tests: null, latencyMs, error,
   });
-  return { ...saved, status, latencyMs, error, model: `${provider}/${model}` };
+  return { ...saved, status, latencyMs, error, model: `${display.provider}/${display.model}` };
+}
+
+/** Latensi mandiri ikut pin + lock/semaphore yang sama. */
+export function runLatencyProbe({ provider, model, preferredConnectionId = null }) {
+  return withScanGuard(
+    { provider, model, kind: "latency", preferredConnectionId },
+    async ({ slot, display }) => {
+      const test = await latencyTestForScan({
+        provider: slot.provider, model: slot.model,
+        modelStr: `${slot.provider}/${slot.model}`,
+      });
+      return { test, provider: display.provider, model: display.model };
+    },
+  );
 }
 
 // ─── Masking ──────────────────────────────────────────────────────────────
 
-async function runLightScanImpl({ provider, model, claimedModel }) {
-  const modelStr = `${provider}/${model}`;
+// Simpan hasil + verdict masking (+ katalog kondisional) SATU
+// transaksi. Bukti tipis/belum-terverifikasi tidak menulis masking,
+// tapi audit tetap tercatat. Gagal simpan = throw (bukan non-fatal
+// diam-diam yang membuat UI mengira verdict tercatat).
+async function saveMaskingAtomic({ slot, display, claimedModel, kind, verdict, score, tests, latencyMs, thinEvidence, catalogRelease = false }) {
+  const maskingVerdict = !thinEvidence && verdict !== "belum-terverifikasi" ? verdict : null;
+  const out = await applyScanVerdictAtomic({
+    provider: slot.provider,
+    model: slot.model,
+    verdict: maskingVerdict,
+    score,
+    catalogRelease: catalogRelease && verdict === "asli",
+    audit: {
+      provider: display.provider, model: display.model, claimedModel,
+      kind, verdict, score, tests, latencyMs, error: null,
+    },
+  });
+  return out;
+}
+
+async function runLightScanImpl({ slot, display, claimedModel }) {
+  const modelStr = `${slot.provider}/${slot.model}`;
   const claim = claimedModel || modelStr;
   const started = Date.now();
   const benchTask = async () => {
@@ -555,26 +632,24 @@ async function runLightScanImpl({ provider, model, claimedModel }) {
       const b = r.ok ? scoreSingleBenchmark(gradeAnswer(q, r.text)) : { ...scoreSingleBenchmark(false), result: "inconclusive", score: null, evidence: `Probe gagal (${r.error || "error"}) — bukan bukti apa pun.` };
       b.details = [{ id: q.id, correct: r.ok ? gradeAnswer(q, r.text) : false, answer: r.ok ? (r.text || "").slice(0, 80) : `(probe gagal: ${r.error || "error"})`, expected: q.expect }];
       return b;
-    } catch { return null; }
+    } catch (e) {
+      if (e?.code === "pinnedConnectionUnavailable") throw e;
+      return null;
+    }
   };
   const [tokenizerRaw, identity, bench] = await mapLimit([() => testTokenizer(modelStr), () => testIdentity(modelStr, claim), benchTask]);
   const tokenizer = scoreTokenizer(tokenizerRaw, claim);
   const tests = bench ? [tokenizer, identity, bench] : [tokenizer, identity];
   const { verdict, score, strongFails, thinEvidence } = aggregateVerdict(tests, { light: true });
-  const saved = await saveScanResult({
-    provider, model, claimedModel: claim, kind: "masking-light",
-    verdict, score, tests, latencyMs: Date.now() - started, error: null,
+  const out = await saveMaskingAtomic({
+    slot, display, claimedModel: claim, kind: "masking-light",
+    verdict, score, tests, latencyMs: Date.now() - started, thinEvidence,
   });
-  // Fase 8: cerminkan verdict ke status masking (dipakai routing).
-  if (!thinEvidence && verdict !== "belum-terverifikasi") try {
-    const canon = await canonicalProviderModel(provider, model);
-    await upsertMaskingStatus({ provider: canon.provider, model: canon.model, verdict, score });
-  } catch { /* non-fatal */ }
-  return { ...saved, tests, strongFails, thinEvidence, escalated: false };
+  return { ...out.audit, tests, strongFails, thinEvidence, escalated: false };
 }
 
-async function runFullScanImpl({ provider, model, claimedModel }) {
-  const modelStr = `${provider}/${model}`;
+async function runFullScanImpl({ slot, display, claimedModel, catalogRelease = false }) {
+  const modelStr = `${slot.provider}/${slot.model}`;
   const claim = claimedModel || modelStr;
   const started = Date.now();
   const [tokenizerRaw, identity, leak, benchmark, cutoff, refusal, consistency, indonesian] = await mapLimit([
@@ -582,7 +657,7 @@ async function runFullScanImpl({ provider, model, claimedModel }) {
     () => testBenchmark(modelStr, claim), () => testCutoff(modelStr, claim), () => testRefusal(modelStr),
     () => testConsistency(modelStr, claim), () => testIndonesian(modelStr),
   ]);
-  const latency = await latencyTestForScan({ provider, model, modelStr });
+  const latency = await latencyTestForScan({ provider: slot.provider, model: slot.model, modelStr });
   const tokenizer = scoreTokenizer(tokenizerRaw, claim);
   const tests = [tokenizer, identity, leak, benchmark, cutoff, refusal, consistency, indonesian, latency];
   // Bukti tambahan: gabungan likelihood-ratio per tes (kalibrasi butir 11).
@@ -600,72 +675,66 @@ async function runFullScanImpl({ provider, model, claimedModel }) {
     likelihood,
   });
   const { verdict, score, strongFails, thinEvidence } = aggregateVerdict(tests);
-  const saved = await saveScanResult({
-    provider, model, claimedModel: claim, kind: "masking-full",
-    verdict, score, tests, latencyMs: Date.now() - started, error: null,
+  const out = await saveMaskingAtomic({
+    slot, display, claimedModel: claim, kind: "masking-full",
+    verdict, score, tests, latencyMs: Date.now() - started, thinEvidence,
+    catalogRelease,
   });
-  // Bukti tipis (full tapi <2 tes kuat lolos / belum-terverifikasi)
-  // tidak boleh menimpa status masking lama — sama seperti light.
-  if (!thinEvidence && verdict !== "belum-terverifikasi") try {
-    const canon = await canonicalProviderModel(provider, model);
-    await upsertMaskingStatus({ provider: canon.provider, model: canon.model, verdict, score });
-  } catch { /* non-fatal */ }
-  return { ...saved, tests, strongFails, thinEvidence, likelihood };
+  return {
+    ...out.audit, tests, strongFails, thinEvidence, likelihood,
+    maskingApplied: out.maskingApplied, catalogReleased: out.catalogReleased,
+  };
 }
 
-// Lock per target: scan bersamaan untuk provider/model sama ditolak
-// (bakar kuota + last-writer-wins verdict). Kunci dilepas di finally.
-const scanLocks = new Set();
-async function withScanLock(provider, model, preferredConnectionId, fn) {
-  const key = `${provider}/${model}`;
-  if (scanLocks.has(key)) { const e = new Error(`Scan ${key} sedang berjalan — tunggu selesai.`); e.status = 409; throw e; }
-  scanLocks.add(key);
-  try { return await withPreferredConnection(preferredConnectionId, fn); }
-  finally { scanLocks.delete(key); }
-}
 export function runLightScan({ provider, model, claimedModel, preferredConnectionId = null }) {
-  return withScanLock(provider, model, preferredConnectionId, () => runLightScanImpl({ provider, model, claimedModel }));
+  return withScanGuard(
+    { provider, model, kind: "masking-light", preferredConnectionId },
+    ({ slot, display }) => runLightScanImpl({ slot, display, claimedModel }),
+  );
 }
 export function runFullScan({ provider, model, claimedModel, preferredConnectionId = null }) {
-  return withScanLock(provider, model, preferredConnectionId, () => runFullScanImpl({ provider, model, claimedModel }));
+  return withScanGuard(
+    { provider, model, kind: "masking-full", preferredConnectionId },
+    ({ slot, display }) => runFullScanImpl({ slot, display, claimedModel }),
+  );
 }
 export function runOnboardingScan({ provider, model, claimedModel, preferredConnectionId = null }) {
-  return withScanLock(provider, model, preferredConnectionId, () => runOnboardingScanImpl({ provider, model, claimedModel, preferredConnectionId }));
+  return withScanGuard(
+    { provider, model, kind: "onboarding", preferredConnectionId },
+    ({ slot, display }) => runOnboardingScanImpl({ slot, display, claimedModel }),
+  );
 }
 
-/** Tes Ringan; bila CURIGA otomatis lanjut ke Tes Komplek (alur berjenjang). */
-export async function runMaskingScan({ provider, model, claimedModel, preferredConnectionId = null }) {
-  const light = await runLightScan({ provider, model, claimedModel, preferredConnectionId });
-  if (light.verdict === "lolos-ringan" || (light.verdict === "belum-terverifikasi" && !light.thinEvidence)) {
-    return { light, full: null, final: light };
-  }
-  const full = await runFullScan({ provider, model, claimedModel, preferredConnectionId });
-  return { light, full, final: full, escalated: true };
+/** Tes Ringan; bila CURIGA otomatis lanjut ke Tes Komplek (satu lock). */
+export function runMaskingScan({ provider, model, claimedModel, preferredConnectionId = null }) {
+  return withScanGuard(
+    { provider, model, kind: "masking", preferredConnectionId },
+    async ({ slot, display }) => {
+      const light = await runLightScanImpl({ slot, display, claimedModel });
+      if (light.verdict === "lolos-ringan" || (light.verdict === "belum-terverifikasi" && !light.thinEvidence)) {
+        return { light, full: null, final: light };
+      }
+      const full = await runFullScanImpl({ slot, display, claimedModel });
+      return { light, full, final: full, escalated: true };
+    },
+  );
 }
 
 // ─── Onboarding (karantina Fase 4) ────────────────────────────────────────
 
 /**
  * Scan onboarding untuk entri karantina: Tes Komplek penuh.
- * ASLI -> lepas karantina (aktif + routable). CURIGA/PALSU -> tetap karantina.
+ * ASLI yang masking-nya benar-benar terterapkan -> katalog lepas
+ * dalam transaksi yang sama. CURIGA/PALSU -> tetap karantina.
  */
-async function runOnboardingScanImpl({ provider, model, claimedModel, preferredConnectionId = null }) {
-  const full = await runFullScanImpl({ provider, model, claimedModel });
-  let released = false;
-  let releaseNote = null;
+async function runOnboardingScanImpl({ slot, display, claimedModel }) {
+  const full = await runFullScanImpl({ slot, display, claimedModel, catalogRelease: true });
+  const released = !!full.catalogReleased;
+  let releaseNote;
   if (full.verdict === "asli") {
-    try {
-      const store = freePoolStoreSync();
-      // Katalog memakai provider kanonik (id node untuk provider-node) —
-      // tanpa ini entri "stub/..." tidak ditemukan dan karantina tak lepas
-      // meski scan ASLI (terbukti live 2026-12-01).
-      const canon = await canonicalProviderModel(provider, model);
-      const next = verifyQuarantineEntry(store, canon.provider, canon.model, true);
-      released = !!next;
-      releaseNote = released ? "Karantina dilepas: scan ASLI." : "Entri bukan karantina (sudah aktif / tidak ada).";
-    } catch (e) {
-      releaseNote = `Gagal melepas karantina: ${e?.message || e}`;
-    }
+    releaseNote = released
+      ? "Karantina dilepas: scan ASLI."
+      : "Entri bukan karantina (sudah aktif / tidak ada).";
   } else if (full.verdict === "curiga") {
     releaseNote = "Tetap karantina: hasil CURIGA — pemilik bisa melepas manual dari halaman Scan bila yakin.";
   } else {
@@ -674,19 +743,28 @@ async function runOnboardingScanImpl({ provider, model, claimedModel, preferredC
   return { scan: full, released, releaseNote };
 }
 
-/** Lepas karantina manual oleh pemilik (keputusan eksplisit, tercatat). */
-export async function releaseQuarantineManual({ provider, model, reason }) {
-  const store = freePoolStoreSync();
-  const canon = await canonicalProviderModel(provider, model);
-  const next = verifyQuarantineEntry(store, canon.provider, canon.model, true, reason || "manual-owner");
-  if (!next) return { released: false, note: "Entri bukan karantina (sudah aktif / tidak ada)." };
-  await saveScanResult({
-    provider, model, kind: "quarantine-release",
-    verdict: "released-owner", score: null,
-    tests: [{ name: "Lepas karantina manual", weight: 0, strong: false, result: "pass", score: null, evidence: reason || "Pemilik melepas karantina secara manual." }],
-    latencyMs: 0, error: null,
-  });
-  return { released: true, note: "Karantina dilepas manual oleh pemilik." };
+/** Lepas karantina manual: dua gerbang + audit, atomik. */
+export function releaseQuarantineManual({ provider, model, reason }) {
+  return withScanGuard(
+    { provider, model, kind: "quarantine-release" },
+    async ({ slot, display }) => {
+      const out = await applyScanVerdictAtomic({
+        provider: slot.provider,
+        model: slot.model,
+        manualRelease: true,
+        audit: {
+          provider: display.provider, model: display.model,
+          kind: "quarantine-release", verdict: "released-owner", score: null,
+          tests: [{ name: "Lepas karantina manual", weight: 0, strong: false, result: "pass", score: null, evidence: reason || "Pemilik melepas karantina secara manual." }],
+          latencyMs: 0, error: null,
+        },
+      });
+      if (!out.released) {
+        return { released: false, note: "Entri bukan karantina (sudah aktif / tidak ada)." };
+      }
+      return { released: true, note: "Karantina dilepas manual oleh pemilik." };
+    },
+  );
 }
 
 export { splitModelId };

@@ -41,5 +41,8 @@ export async function POST(request) {
 
   // Jangan baca body di sini: handleChat membaca request.json() sendiri.
   // Membaca/meng-clone dulu berisiko menghabiskan body sebelum handler.
-  return await handleChat(request, null, { internal: true });
+  // skipApiKeyAuth SAJA: sesi dashboard sudah diautentikasi middleware,
+  // tapi BasicChat bukan panggilan internal scan/probe — masking
+  // karantina + strict pin tetap berlaku seperti klien eksternal.
+  return await handleChat(request, null, { skipApiKeyAuth: true });
 }

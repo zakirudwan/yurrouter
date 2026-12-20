@@ -35,6 +35,88 @@ import { enforceV1KeyQuota } from "@/lib/yur/keyQuota.js";
 import { maskRequestBody, setMaskContext, getMaskContext } from "@/lib/yur/piiMasking.js";
 import { triggerAutoPromote } from "@/lib/yur/autoPromote.js";
 import { isEnabled as isYurFeatureEnabled } from "@/lib/yur/featureFlags.js";
+import { filterMaskedModelStrings, validateConnectionPin } from "@/lib/yur/scanGuard.js";
+
+// Scan2/4: strict pin hanya panggilan internal (symbol tidak bisa
+// dipalsukan klien). Field strict dari eksternal — termasuk dashboard
+// BasicChat (auth-skip saja, BUKAN internal) — diabaikan/dibuang;
+// pin OmniRoute non-strict (header/preferredConnectionId) tetap lama.
+function strictPinOf(body, clientRawRequest) {
+  if (!clientRawRequest?.[INTERNAL_CALL]) return null;
+  if (body?.strictPreferredConnectionId === null
+    || body?.strictPreferredConnectionId === undefined) return null;
+  return validateConnectionPin(body.strictPreferredConnectionId);
+}
+
+// Enforcement masking KANONIK: string mentah saja bisa dilewati alias
+// model ("fakealias" -> provx/fake-1) dan prefix node ("px/fake-1" ->
+// node-px/fake-1), jadi tiap kandidat diresolusi getModelInfo dulu dan
+// dicek dalam bentuk mentah + kanonik provider/model. Nama combo
+// (provider null) dipertahankan — anggotanya disaring di ekspansi/
+// nested, dan choke point handleSingleModelChat menjaga sisanya.
+// Map tak terbaca = fail-open (perilaku routing lama).
+async function filterMaskedMembers(models) {
+  try {
+    const { getMaskingStatusMapSync } = await import("@/lib/db/index.js");
+    const maskingMap = getMaskingStatusMapSync();
+    const kept = [];
+    const dropped = [];
+    const suspect = [];
+    for (const m of models || []) {
+      const candidates = [m];
+      try {
+        const info = await getModelInfo(m);
+        if (info?.provider && info?.model) candidates.push(`${info.provider}/${info.model}`);
+      } catch { /* resolusi gagal = cek bentuk mentah saja */ }
+      const r = filterMaskedModelStrings(candidates, maskingMap);
+      if (r.dropped.length) dropped.push(m);
+      else {
+        kept.push(m);
+        if (r.suspect.length) suspect.push(m);
+      }
+    }
+    return { kept, dropped, suspect };
+  } catch {
+    return { kept: [...models], dropped: [], suspect: [] };
+  }
+}
+
+/** Cek palsu/quarantined untuk kandidat yang SUDAH kanonik. */
+async function isMaskingBlocked(candidates) {
+  try {
+    const { getMaskingStatusMapSync } = await import("@/lib/db/index.js");
+    return filterMaskedModelStrings(candidates, getMaskingStatusMapSync()).dropped.length > 0;
+  } catch {
+    return false;
+  }
+}
+
+async function allowMaskedDirectEnabled() {
+  try {
+    const { getRoutingConfig } = await import("@/lib/yur/routingConfig.js");
+    return (await getRoutingConfig())?.allowMaskedDirect === true;
+  } catch {
+    return false;
+  }
+}
+
+function maskingQuarantineResponse(modelStr) {
+  return errorResponse(
+    HTTP_STATUS.FORBIDDEN,
+    `Model "${modelStr}" terkarantina masking (palsu) — scan ulang / lepas manual dari halaman Scan`,
+    null,
+    "model_masking_quarantine",
+  );
+}
+
+function pinnedUnavailableResponse() {
+  return errorResponse(
+    409,
+    "Akun terpin tidak tersedia untuk scan ini",
+    null,
+    "pinnedConnectionUnavailable",
+  );
+}
 
 /**
  * Fase C (item 28+30) — saring model menurut aturan routing key
@@ -241,7 +323,7 @@ export async function handleChat(request, clientRawRequest = null, opts = null) 
   // chaos, fairshare/pipeline, smart — wajib key valid pertama, bukan
   // kandidat pertama yang bisa basi. Tanpa key valid = null (lokal).
   const resolvedApiKey = apiKey ? await resolveValidApiKey(request) : null;
-  if (settings.requireApiKey && !clientRawRequest?.[INTERNAL_CALL] && opts?.internal !== true) {
+  if (settings.requireApiKey && !clientRawRequest?.[INTERNAL_CALL] && opts?.skipApiKeyAuth !== true) {
     if (!apiKey) {
       log.warn("AUTH", "Missing API key (requireApiKey=true)");
       return errorResponse(HTTP_STATUS.UNAUTHORIZED, "Missing API key");
@@ -268,6 +350,20 @@ export async function handleChat(request, clientRawRequest = null, opts = null) 
   if (!modelStr) {
     log.warn("CHAT", "Missing model");
     return errorResponse(HTTP_STATUS.BAD_REQUEST, "Missing model");
+  }
+
+  // Internal = HANYA symbol INTERNAL_CALL (probe/scan). Dashboard
+  // BasicChat memakai opts.skipApiKeyAuth: melewati cek API key saja,
+  // masking + strict tetap berlaku seperti klien eksternal.
+  const isInternalCall = !!clientRawRequest?.[INTERNAL_CALL];
+  let strictPinId = null;
+  try {
+    strictPinId = strictPinOf(body, clientRawRequest);
+  } catch (e) {
+    return errorResponse(HTTP_STATUS.BAD_REQUEST, e?.message || "strictPreferredConnectionId tidak valid");
+  }
+  if (!isInternalCall && body && "strictPreferredConnectionId" in body) {
+    body.strictPreferredConnectionId = undefined;
   }
 
   // Per-key access control: a restricted key may call only its listed combos and
@@ -365,6 +461,7 @@ export async function handleChat(request, clientRawRequest = null, opts = null) 
   // aturan + tangga power + eskalasi. Disuntik callModel agar tidak ada
   // import siklik ke handleChat dari modul routing.
   if (modelStr === "auto/smart") {
+    if (strictPinId) return pinnedUnavailableResponse();
     // Fase F (item 32): chaos hook — sesudah auth/resolusi key,
     // sebelum smart routing memanggil model mana pun.
     const chaosResSmart = await maybeRunChaos({
@@ -439,6 +536,7 @@ export async function handleChat(request, clientRawRequest = null, opts = null) 
     comboModels = await getComboModels(modelStr, { isComboAllowed: comboAllowed || undefined });
   }
   if (comboModels) {
+    if (strictPinId) return pinnedUnavailableResponse();
     // Check for combo-specific strategy first, fallback to global
     const comboStrategies = settings.comboStrategies || {};
     const comboSpecificStrategy = comboStrategies[modelStr]?.fallbackStrategy;
@@ -448,8 +546,18 @@ export async function handleChat(request, clientRawRequest = null, opts = null) 
     const comboStrategy = modelStr.startsWith("quotaShared-")
       ? "quota-share"
       : (comboSpecificStrategy || settings.comboStrategy || "fallback");
-    const augmentedModels = await filterAdapterModels(keyAccess, augmentModelsWithCapacityAdapter(comboModels, requiredCapabilities, settings), comboModels);
+    let augmentedModels = await filterAdapterModels(keyAccess, augmentModelsWithCapacityAdapter(comboModels, requiredCapabilities, settings), comboModels);
     const adapterAdded = augmentedModels.filter((m) => !comboModels.includes(m));
+    // Scan2/4 D: anggota combo palsu/quarantined dibuang; semua
+    // palsu = tolak. Probe/scan internal bypass (verifikasi ulang).
+    if (!isInternalCall) {
+      const masked = await filterMaskedMembers(augmentedModels);
+      if (masked.dropped.length) {
+        log.info("CHAT", `Combo "${modelStr}": buang anggota palsu/karantina [${masked.dropped.join(", ")}]`);
+        if (!masked.kept.length) return maskingQuarantineResponse(modelStr);
+        augmentedModels = masked.kept;
+      }
+    }
     // YurRouter Fase 6: lewati anggota combo yang sedang bermasalah
     // (mati / kuota habis / auth gagal / rate limit segar — lihat
     // modelHealth.isRoutable). Fail-open: bila semua tersaring, coba semua.
@@ -728,7 +836,27 @@ export async function handleChat(request, clientRawRequest = null, opts = null) 
     promptChars: JSON.stringify(body?.messages || body?.input || "").length,
   });
   if (chaosResDirect) return chaosResDirect;
-  const soloAugmented = await filterAdapterModels(keyAccess, augmentModelsWithCapacityAdapter([modelStr], requiredCapabilities, settings), [modelStr]);
+  // Scan2/4 D: request langsung model palsu = 403, kecuali config
+  // allowMaskedDirect dibuka pemilik / probe internal.
+  if (!isInternalCall) {
+    const masked = await filterMaskedMembers([modelStr]);
+    if (masked.dropped.length && !(await allowMaskedDirectEnabled())) {
+      return maskingQuarantineResponse(modelStr);
+    }
+  }
+  let soloAugmented = await filterAdapterModels(keyAccess, augmentModelsWithCapacityAdapter([modelStr], requiredCapabilities, settings), [modelStr]);
+  // Scan2/4 D: adapter capacity palsu/quarantined dibuang (model asli
+  // tetap — gerbang direct di atas yang memutuskan nasibnya, termasuk
+  // allowMaskedDirect). Probe internal bypass seperti jalur lain.
+  if (!isInternalCall && soloAugmented.length > 1) {
+    const adapterCandidates = soloAugmented.filter((m) => m !== modelStr);
+    const maskedAdapter = await filterMaskedMembers(adapterCandidates);
+    if (maskedAdapter.dropped.length) {
+      log.info("CHAT", `Capacity adapter: buang adapter palsu/karantina [${maskedAdapter.dropped.join(", ")}]`);
+      soloAugmented = soloAugmented.filter((m) => !maskedAdapter.dropped.includes(m));
+    }
+  }
+  if (strictPinId && soloAugmented.length > 1) return pinnedUnavailableResponse();
   if (soloAugmented.length > 1) {
     const adapterAdded = soloAugmented.filter((m) => m !== modelStr);
     log.info("CHAT", `Capacity adapter for [${[...requiredCapabilities].join(",")}] on "${modelStr}" → trying ${soloAugmented.join(", ")}`);
@@ -788,6 +916,9 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       return errorResponse(HTTP_STATUS.BAD_REQUEST, `Combo "${modelStr}" tidak punya anggota yang bisa dipakai: ${why}`);
     }
     if (comboModels) {
+      let nestedStrictPin = null;
+      try { nestedStrictPin = strictPinOf(body, clientRawRequest); } catch { nestedStrictPin = null; }
+      if (nestedStrictPin) return pinnedUnavailableResponse();
       const chatSettings = await getSettings();
       // Check for combo-specific strategy first, fallback to global
       const comboStrategies = chatSettings.comboStrategies || {};
@@ -800,8 +931,15 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       // Nested combo (a combo member that is itself a combo): the access decision
       // was made on the outer target; only drop adapter models the key may not call.
       const keyAccess = nestedKeyAccess;
-      const augmentedModels = await filterAdapterModels(keyAccess, augmentModelsWithCapacityAdapter(comboModels, requiredCapabilities, chatSettings), comboModels);
+      let augmentedModels = await filterAdapterModels(keyAccess, augmentModelsWithCapacityAdapter(comboModels, requiredCapabilities, chatSettings), comboModels);
       const adapterAdded = augmentedModels.filter((m) => !comboModels.includes(m));
+      if (!clientRawRequest?.[INTERNAL_CALL]) {
+        const masked = await filterMaskedMembers(augmentedModels);
+        if (masked.dropped.length) {
+          if (!masked.kept.length) return maskingQuarantineResponse(modelStr);
+          augmentedModels = masked.kept;
+        }
+      }
       // Fase C (item 28+30): aturan routing key juga di jalur nested.
       let nestedRoutable = augmentedModels;
       if (keyAccess?.rules && (keyAccess.rules.maxPower !== undefined || keyAccess.rules.allowTiers?.length)) {
@@ -896,6 +1034,18 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
 
   const { provider, model } = modelInfo;
 
+  // Scan2/4 D choke point: sesudah resolusi kanonik, SEMUA jalur
+  // (direct alias/prefix, anggota combo/nested, smart, adapter) yang
+  // sampai ke model palsu/quarantined ditolak di sini — filter daftar
+  // di hulu membuang anggota combo lebih dulu supaya fallback jalan,
+  // titik ini pertahanan terakhirnya. Bypass hanya probe internal
+  // (symbol) atau config allowMaskedDirect pemilik.
+  if (!clientRawRequest?.[INTERNAL_CALL]
+    && await isMaskingBlocked([modelStr, `${provider}/${model}`])
+    && !(await allowMaskedDirectEnabled())) {
+    return maskingQuarantineResponse(modelStr);
+  }
+
   // Session identity for account stickiness (Fase 2): the same CLI session
   // keeps the account it already used while that account stays healthy.
   const chatSession = resolveSessionIdentity({ headers: clientRawRequest?.headers, body });
@@ -912,10 +1062,17 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
   let lastHeaders = null;
 
   while (true) {
-    const credentials = await getProviderCredentials(provider, excludeConnectionIds, model, { requestedModel: requestedModel || model, sessionId: chatSessionId, preferredConnectionId: resolvePinnedConnectionId(request?.headers, body) });
+    let strictPinId = null;
+    try { strictPinId = strictPinOf(body, clientRawRequest); } catch { strictPinId = null; }
+    const credentials = await getProviderCredentials(provider, excludeConnectionIds, model, { requestedModel: requestedModel || model, sessionId: chatSessionId, preferredConnectionId: resolvePinnedConnectionId(request?.headers, body), strictPreferredConnectionId: strictPinId });
 
     // All accounts unavailable
     if (!credentials || credentials.allRateLimited) {
+      if (credentials?.pinnedUnavailable) {
+        const denied = credentials.pinnedUnavailable;
+        log.warn("CHAT", `[${provider}/${model}] pin strict tidak tersedia [409 ${denied.code}] — nol rotasi`);
+        return errorResponse(denied.status || 409, denied.message, null, denied.code);
+      }
       // Penolakan permanen terkarantina: teruskan 403 + kode apa
       // adanya, tanpa 503/retry-after, upstream tidak dicoba lagi.
       if (credentials?.permanentDenied) {
@@ -968,7 +1125,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
     // pipelineCtx (semua flag OFF) dispatch jalan persis seperti lama.
     const dispatchOnce = async (bodyForTarget, promptInjection = null) => handleChatCore({
       promptInjection,
-      body: { ...bodyForTarget, preferredConnectionId: undefined, model: `${provider}/${model}` },
+      body: { ...bodyForTarget, preferredConnectionId: undefined, strictPreferredConnectionId: undefined, model: `${provider}/${model}` },
       modelInfo: { provider, model },
       credentials: refreshedCredentials,
       log,
@@ -1058,6 +1215,12 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       ? true
       : (await markAccountUnavailable(credentials.connectionId, result.status, result.error, provider, model, resetsAtMs, result.errorCode || null)).shouldFallback;
 
+    if (shouldFallback && strictPinId) {
+      // Pin strict: upstream gagal = berhenti di akun itu, nol
+      // fallback akun lain (hasil scan harus milik akun terpin).
+      log.warn("FALLBACK", `⇄ ACC:${credentials.connectionName} UNAVAILABLE (${result.status}) — pin strict, tidak rotasi`);
+      return result.response;
+    }
     if (shouldFallback) {
       log.warn("FALLBACK", `⇄ ACC:${credentials.connectionName} UNAVAILABLE (${result.status}) → NEXT ACCOUNT`);
       excludeConnectionIds.add(credentials.connectionId);

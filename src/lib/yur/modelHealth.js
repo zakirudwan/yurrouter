@@ -304,7 +304,9 @@ export function isRoutable(provider, model, healthMap = null) {
 export function isMaskingBlocked(provider, model, maskingMap = null) {
   const row = maskingMap ? maskingMap.get(`${provider}/${model}`) : null;
   if (!row) return false;
-  return row.verdict === "palsu" || row.quarantined === 1;
+  // quarantined legacy "1"/true sama otoritatifnya dengan 1.
+  return row.verdict === "palsu"
+    || row.quarantined === 1 || row.quarantined === "1" || row.quarantined === true;
 }
 
 export function isMaskingSuspect(provider, model, maskingMap = null) {

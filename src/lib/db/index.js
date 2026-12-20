@@ -105,8 +105,8 @@ export {
 
 // YurRouter Fase 8 — status masking, jadwal scan, profil latensi, referensi
 export {
-  upsertMaskingStatus, getMaskingStatus, listMaskingStatus, getMaskingStatusMapSync,
-  listScanSchedules, upsertScanSchedule, getDueScanSchedules, updateScanScheduleAfterRun,
+  upsertMaskingStatus, applyScanVerdictAtomic, getMaskingStatus, listMaskingStatus, getMaskingStatusMapSync,
+  listScanSchedules, upsertScanSchedule, getDueScanSchedules, updateScanScheduleAfterRun, deferScanSchedule,
   getLatencyProfile, listLatencyProfiles, upsertLatencyProfile,
   saveReferenceFingerprint, listReferenceFingerprints, getReferenceFingerprint,
   deleteReferenceFingerprint, countSamplingProbes,

@@ -153,7 +153,12 @@ jobs:
             unit/grok-cli-models.test.js \
             unit/ci-workflow-pins.test.js \
             unit/scan-verdict-precedence.test.js \
-            unit/commandcode-provider-session.test.js; do
+            unit/commandcode-provider-session.test.js \
+            unit/scan-pin-lock-semaphore.test.js \
+            unit/scan-quarantine-atomic.test.js \
+            unit/scan-chat-gate.test.js \
+            unit/scan-route-schedule.test.js \
+            unit/free-pool-noauth-fallback.test.js; do
             if [ -f "$f" ]; then files="$files $f"; else missing="$missing $f"; fi
           done
           if [ -n "$missing" ]; then

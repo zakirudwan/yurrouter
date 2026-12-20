@@ -122,6 +122,23 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
     ? excludeConnectionIds
     : (excludeConnectionIds ? new Set([excludeConnectionIds]) : new Set());
   const preferredConnectionId = options?.preferredConnectionId || null;
+  // Scan2/4 pin keras: strict hanya dari jalur internal scan/probe.
+  // Pin strict yang tidak eligible = 409 pinnedConnectionUnavailable,
+  // TIDAK PERNAH rotasi ke akun lain. Non-strict (pin OmniRoute)
+  // persis perilaku lama.
+  const strictPreferredConnectionId = options?.strictPreferredConnectionId || null;
+  const pinnedUnavailable = () => ({
+    allRateLimited: true,
+    pinnedUnavailable: {
+      status: 409,
+      code: "pinnedConnectionUnavailable",
+      message: `Akun terpin ${strictPreferredConnectionId} tidak tersedia untuk ${provider}/${model || ""}`,
+    },
+    retryAfter: null,
+    retryAfterHuman: "",
+    lastError: "pinnedConnectionUnavailable",
+    lastErrorCode: 409,
+  });
   // options.requestedModel (varian penanda konteks dari chat.js)
   // sengaja TIDAK dipakai untuk allowlist: cek memakai model final
   // hasil resolusi alias/combo, bukan nama yang diminta klien.
@@ -189,6 +206,7 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
             .filter(Boolean),
         );
         if (target && disabledNormalized.has(target)) {
+          if (strictPreferredConnectionId) return pinnedUnavailable();
           log.warn("AUTH", `${provider} | model ${model} dinonaktifkan (disabledModels) [403 modelNotEnabled]`);
           return modelNotEnabledDenied(providerId, model);
         }
@@ -213,6 +231,10 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
       if (noAuthDeactivated) {
         log.warn("AUTH", `${provider} | no-auth provider deactivated (all stored connections inactive), no virtual connection`);
       }
+    }
+    if (strictPreferredConnectionId && FREE_PROVIDERS[providerId]?.noAuth) {
+      // Provider noAuth tidak punya akun nyata untuk dipin.
+      return pinnedUnavailable();
     }
     if (FREE_PROVIDERS[providerId]?.noAuth && !noAuthDeactivated) {
       const settings = await getSettings();
@@ -245,6 +267,7 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
     log.debug("AUTH", `${provider} | total connections: ${connections.length}, excludeIds: ${excludeSet.size > 0 ? [...excludeSet].join(",") : "none"}, model: ${model || "any"}`);
 
     if (connections.length === 0) {
+      if (strictPreferredConnectionId) return pinnedUnavailable();
       log.warn("AUTH", `No credentials for ${provider}`);
       return null;
     }
@@ -293,6 +316,12 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
       }
     });
 
+    if (strictPreferredConnectionId
+      && !availableConnections.some((c) => c.id === strictPreferredConnectionId)) {
+      // Excluded / allowlist / lock / karantina / kuota AG: pin
+      // strict tidak eligible — 409, nol rotasi.
+      return pinnedUnavailable();
+    }
     if (availableConnections.length === 0) {
       // Semua kandidat yang belum dicoba ditolak allowlist per
       // koneksi: penolakan permanen terstruktur modelNotEnabled,
@@ -371,8 +400,11 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
     const strategy = providerOverride.fallbackStrategy || settings.fallbackStrategy || "round-robin";
 
     let connection;
+    if (strictPreferredConnectionId) {
+      connection = availableConnections.find((c) => c.id === strictPreferredConnectionId);
+    }
     // Pin to preferred connection if specified and available
-    if (preferredConnectionId) {
+    if (!connection && preferredConnectionId) {
       connection = availableConnections.find((c) => c.id === preferredConnectionId);
       if (connection) {
         log.info("AUTH", `${provider} | pinned to ${connection.id?.slice(0, 8)} (${connection.name || connection.email || "unnamed"})`);

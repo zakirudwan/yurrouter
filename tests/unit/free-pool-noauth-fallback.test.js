@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
-import fs from "node:fs";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import opencode from "../../open-sse/providers/registry/opencode.js";
+
+process.env.DATA_DIR = mkdtempSync(join(tmpdir(), "free-pool-noauth-"));
 
 describe("free pool no-auth fallback", () => {
   it("does not advertise removed OpenCode contributor models", () => {
@@ -11,10 +15,17 @@ describe("free pool no-auth fallback", () => {
     expect(ids).not.toContain("union-alpha");
   });
 
-  it("keeps auto/free routable without provider connections", () => {
-    const service = fs.readFileSync("../open-sse/services/freePool/service.js", "utf8");
-    expect(service).toContain('"oc/big-pickle"');
-    expect(service).toContain('"pol/openai-fast"');
-    expect(service).toContain("noAuthFallback");
+  it("auto/free tetap routable tanpa koneksi, tapi model palsu dibuang dari fallback", async () => {
+    const yurRepo = await import("../../src/lib/db/repos/yurRepo.js");
+    const { getFreePoolModels } = await import("../../open-sse/services/freePool/service.js");
+    const before = await getFreePoolModels();
+    expect(before).toContain("oc/big-pickle");
+    expect(before).toContain("pol/openai-fast");
+    await yurRepo.upsertMaskingStatus({
+      provider: "opencode", model: "big-pickle", verdict: "palsu", score: 5,
+    });
+    const after = await getFreePoolModels();
+    expect(after).not.toContain("oc/big-pickle");
+    expect(after).toContain("pol/openai-fast");
   });
 });

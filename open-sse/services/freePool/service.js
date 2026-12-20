@@ -172,10 +172,31 @@ export async function getFreePoolModels() {
       "oc/deepseek-v4.1-flash-free",
       "pol/openai-fast",
     ];
-    return [...new Set([...catalogMembers, ...noAuthFallback])];
+    const members = [...new Set([...catalogMembers, ...noAuthFallback])];
+    // Scan2/4 D: palsu/quarantined dibuang dari pool DAN fallback
+    // noAuth; curiga turun ke belakang. Semua palsu = kosong
+    // (nol fail-open ke model palsu).
+    try {
+      const { getMaskingStatusMapSync } = await import("@/lib/db/index.js");
+      const { filterMaskedModelStrings } = await import("@/lib/yur/scanGuard.js");
+      const { kept, suspect } = filterMaskedModelStrings(members, getMaskingStatusMapSync());
+      const suspectSet = new Set(suspect);
+      return [...kept.filter((m) => !suspectSet.has(m)), ...kept.filter((m) => suspectSet.has(m))];
+    } catch {
+      return members;
+    }
   } catch (err) {
     log(`pool resolve failed: ${err?.message || err}`);
-    return ["oc/big-pickle", "pol/openai-fast"];
+    // Fallback darurat tetap menghormati karantina masking bila
+    // map-nya terbaca; hanya bila itu pun gagal, perilaku lama.
+    try {
+      const { getMaskingStatusMapSync } = await import("@/lib/db/index.js");
+      const { filterMaskedModelStrings } = await import("@/lib/yur/scanGuard.js");
+      return filterMaskedModelStrings(
+        ["oc/big-pickle", "pol/openai-fast"], getMaskingStatusMapSync()).kept;
+    } catch {
+      return ["oc/big-pickle", "pol/openai-fast"];
+    }
   }
 }
 

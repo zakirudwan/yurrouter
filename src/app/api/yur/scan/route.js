@@ -46,7 +46,7 @@ export async function POST(request) {
     // Aksi tanpa target model (jadwal).
     if (action === "schedule-run") {
       const { runDueScans } = await import("@/lib/yur/scanSchedule.js");
-      const out = await runDueScans({ limit: Math.max(1, Math.min(20, Math.floor(Number(body.limit)) || 5)) });
+      const out = await runDueScans({ limit: Math.max(1, Math.min(5, Math.floor(Number(body.limit)) || 5)) });
       return NextResponse.json(out);
     }
     if (action === "schedule-seed") {
@@ -79,25 +79,25 @@ export async function POST(request) {
     }
     if (action === "liveness") {
       // Item 3: connectionId (akun terpilih) diteruskan sebagai pin akun.
-      const result = await runLiveness({ provider, model, preferredConnectionId: typeof body.connectionId === "string" && body.connectionId ? body.connectionId : null });
+      const result = await runLiveness({ provider, model, preferredConnectionId: body.connectionId ?? null });
       return NextResponse.json({ result });
     }
     if (action === "light" || action === "full" || action === "masking") {
       if (action === "light") {
         const { runLightScan } = await import("@/lib/yur/scan.js");
-        const result = await runLightScan({ provider, model, claimedModel, preferredConnectionId: typeof body.connectionId === "string" && body.connectionId ? body.connectionId : null });
+        const result = await runLightScan({ provider, model, claimedModel, preferredConnectionId: body.connectionId ?? null });
         return NextResponse.json({ result });
       }
       if (action === "full") {
         const { runFullScan } = await import("@/lib/yur/scan.js");
-        const result = await runFullScan({ provider, model, claimedModel, preferredConnectionId: typeof body.connectionId === "string" && body.connectionId ? body.connectionId : null });
+        const result = await runFullScan({ provider, model, claimedModel, preferredConnectionId: body.connectionId ?? null });
         return NextResponse.json({ result });
       }
-      const out = await runMaskingScan({ provider, model, claimedModel, preferredConnectionId: typeof body.connectionId === "string" && body.connectionId ? body.connectionId : null });
+      const out = await runMaskingScan({ provider, model, claimedModel, preferredConnectionId: body.connectionId ?? null });
       return NextResponse.json(out);
     }
     if (action === "onboarding") {
-      const out = await runOnboardingScan({ provider, model, claimedModel, preferredConnectionId: typeof body.connectionId === "string" && body.connectionId ? body.connectionId : null });
+      const out = await runOnboardingScan({ provider, model, claimedModel, preferredConnectionId: body.connectionId ?? null });
       return NextResponse.json(out);
     }
     if (action === "release-quarantine") {
@@ -117,8 +117,10 @@ export async function POST(request) {
       return NextResponse.json(out);
     }
     if (action === "latency") {
-      const { latencyTestForScan } = await import("@/lib/yur/latency.js");
-      const test = await latencyTestForScan({ provider, model, modelStr: `${provider}/${model}` });
+      const { runLatencyProbe } = await import("@/lib/yur/scan.js");
+      const { test } = await runLatencyProbe({
+        provider, model, preferredConnectionId: body.connectionId ?? null,
+      });
       return NextResponse.json({ test });
     }
     if (action === "save-reference") {
@@ -135,6 +137,13 @@ export async function POST(request) {
     }
     return NextResponse.json({ error: `action tidak dikenal: ${action}` }, { status: 400 });
   } catch (e) {
-    return NextResponse.json({ error: e?.message || "Gagal menjalankan scan" }, { status: e?.status || 500 });
+    const status = e?.status || 500;
+    const headers = status === 429
+      ? { "Retry-After": String(e?.retryAfterSec || 60) }
+      : undefined;
+    return NextResponse.json(
+      { error: e?.message || "Gagal menjalankan scan", code: e?.code || undefined },
+      { status, headers },
+    );
   }
 }
