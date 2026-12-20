@@ -1,30 +1,38 @@
 // YurRouter Fase D (item 36) — pengiriman webhook: SSRF guard + HMAC +
 // retry berbatas + antrean in-memory fire-and-forget.
 //
-// Modul ini SENGAJA murni (tidak mengimpor lapisan DB / settings): semua
-// dependensi luar (fetch, dns.lookup, tidur) bisa di-inject lewat opts,
-// supaya bisa diuji unit tanpa server. Konfigurasi dibaca oleh pemanggil
+// Modul ini SENGAJA murni (tidak mengimpor lapisan DB / settings):
+// dependensi luar (fetch, tidur) bisa di-inject lewat opts, supaya bisa
+// diuji unit tanpa server. Konfigurasi dibaca oleh pemanggil
 // (webhookBus.js) dan diteruskan sebagai argumen.
 //
 // Keamanan:
-// - SSRF: hanya http(s); hostname literal privat ditolak langsung;
-//   hostname biasa di-resolve lewat dns.lookup dan SEMUA hasil resolve
-//   harus publik — satu saja privat -> tolak. Lookup gagal -> tolak
-//   (fail-closed). CATATAN: ada celah TOCTOU klasik (DNS bisa berubah
-//   antara resolve dan fetch); tanpa IP-pinning di fetch, ini diterima
-//   sebagai batasan — guard ini menghentikan SSRF oportunistik ke
-//   127.0.0.1/169.254.169.254/dll, bukan attacker yang menguasai DNS.
+// - SSRF: hanya http(s) tanpa userinfo; SEMUA hop (awal + redirect) wajib
+//   publik dan terpin lewat fetchConfiguredTransport batch 1a/1b
+//   (resolve sekali per hop -> validasi SEMUA IP -> connect ke IP terpin
+//   yang sama), jadi tidak ada celah TOCTOU DNS rebinding antara cek dan
+//   fetch. Tidak ada opt-in privat. Redirect 301/302/307/308 diikuti
+//   manual maks WEBHOOK_MAX_REDIRECTS dengan POST + body utuh; signature
+//   HMAC dicabut hanya bila hostname berubah (upgrade http->https
+//   same-host mempertahankannya); 303 tidak diikuti; downgrade
+//   https->http ditolak. Env proxy aktif untuk host tujuan = hop terpin
+//   ditolak eksplisit oleh guard (pesan menyebut nama variabel, bukan
+//   nilainya) agar tidak egress direct diam-diam.
 // - HMAC-SHA256 atas `${timestamp}.${body}`; secret TIDAK PERNAH ditulis
 //   ke log di mana pun di modul ini.
-// - Retry maks 3 percobaan, backoff eksponensial, timeout 10 dtk per
-//   percobaan, payload dibatasi 64 KiB.
+// - Retry maks 3 percobaan, backoff eksponensial, satu deadline
+//   (AbortSignal.timeout) per percobaan mencakup DNS + semua hop,
+//   payload dibatasi 64 KiB.
 // - Fire-and-forget: enqueueWebhookDelivery tidak pernah melempar dan
-//   tidak pernah memblokir pemanggil; kegagalan kirim hanya dicatat.
+//   tidak pernah memblokir pemanggil; kegagalan kirim dicatat satu baris
+//   (host + error saja, tanpa URL penuh/secret).
 
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { lookup as dnsLookup } from "node:dns";
-import { isIP } from "node:net";
 import { isPrivateIp } from "open-sse/utils/privateIp.js";
+import {
+  fetchConfiguredTransport,
+  resolvePublicUrlAddresses,
+} from "../../shared/utils/ssrfGuard.js";
 
 export { isPrivateIp };
 
@@ -36,22 +44,7 @@ export const WEBHOOK_MAX_REDIRECTS = 5; // redirect manual maks yang diikuti per
 export const WEBHOOK_SIGNATURE_WINDOW_S = 300; // 5 menit
 export const WEBHOOK_BACKOFF_MS = [1000, 2000]; // jeda sebelum percobaan 2 dan 3
 
-function lookupAll(hostname, dnsLookupFn) {
-  return new Promise((resolve, reject) => {
-    dnsLookupFn(hostname, { all: true }, (err, addresses) => {
-      if (err) return reject(err);
-      resolve(addresses || []);
-    });
-  });
-}
-
-/**
- * Validasi URL webhook terhadap SSRF. Melempar Error bila tidak aman.
- * @param {string} urlStr
- * @param {{ lookup?: Function }} opts — lookup dns (di-inject di test).
- */
-export async function assertWebhookUrlSafe(urlStr, opts = {}) {
-  const lookupFn = opts.lookup || dnsLookup;
+function parseWebhookUrl(urlStr) {
   let url;
   try {
     url = new URL(String(urlStr || ""));
@@ -61,28 +54,54 @@ export async function assertWebhookUrlSafe(urlStr, opts = {}) {
   if (url.protocol !== "http:" && url.protocol !== "https:") {
     throw new Error("URL webhook harus http:// atau https://");
   }
-  // url.hostname IPv6 literal membawa kurung siku ("[2606:4700::1111]"):
-  // strip dulu, kalau tidak isIP() gagal dan literal publik jatuh ke jalur
-  // DNS lalu ditolak fail-closed.
-  const host = url.hostname.replace(/^\[(.*)\]$/, "$1");
-  if (!host) throw new Error("URL webhook tanpa hostname");
-  if (isIP(host)) {
-    if (isPrivateIp(host)) throw new Error("URL webhook mengarah ke alamat IP privat/loopback");
-    return url;
+  if (url.username || url.password) {
+    throw new Error("URL webhook tidak boleh mengandung userinfo");
   }
-  // Hostname: resolve dulu, tolak bila ada SATU hasil privat.
-  let addresses;
+  if (!url.hostname) throw new Error("URL webhook tanpa hostname");
+  return url;
+}
+
+// Petakan error guard transport (Inggris, "Blocked URL: ...") ke pesan
+// Indonesia lama modul ini. Env proxy diteruskan apa adanya: pesannya
+// menyebut nama variabel saja (nilai bisa berisi kredensial, tidak bocor).
+function mapGuardError(err, { maxRedirects, timeoutMs } = {}) {
+  const message = String(err?.message || err || "");
+  if (err?.name === "TimeoutError") return timeoutMessage(timeoutMs);
+  if (message.includes("env proxy")) return message;
+  if (message.includes("too many redirects")) {
+    return `terlalu banyak redirect (maks ${maxRedirects ?? WEBHOOK_MAX_REDIRECTS})`;
+  }
+  if (message.includes("downgrade")) return "redirect downgrade https ke http ditolak";
+  if (message.includes("resolves to an internal host")) {
+    return "Hostname webhook resolve ke alamat IP privat/loopback";
+  }
+  if (message.includes("internal host")) {
+    return "URL webhook mengarah ke alamat IP privat/loopback";
+  }
+  if (message.includes("DNS resolution failed")) return "Hostname webhook tidak bisa di-resolve";
+  if (message.includes("only http/https")) return "URL webhook harus http:// atau https://";
+  if (message.includes("Invalid URL")) return "URL redirect tidak valid";
+  return message || "URL webhook tidak aman";
+}
+
+function timeoutMessage(timeoutMs) {
+  const ms = timeoutMs ?? WEBHOOK_TIMEOUT_MS;
+  return ms >= 1000 ? `timeout ${Math.round(ms / 1000)} dtk` : `timeout ${ms} ms`;
+}
+
+/**
+ * Validasi URL webhook terhadap SSRF (resolve + validasi semua IP lewat
+ * guard bersama). Melempar Error berbahasa Indonesia bila tidak aman.
+ * @param {string} urlStr
+ */
+export async function assertWebhookUrlSafe(urlStr) {
+  const url = parseWebhookUrl(urlStr);
   try {
-    addresses = await lookupAll(host, lookupFn);
-  } catch {
-    throw new Error("Hostname webhook tidak bisa di-resolve");
-  }
-  if (!addresses.length) throw new Error("Hostname webhook tidak bisa di-resolve");
-  for (const a of addresses) {
-    const ip = typeof a === "string" ? a : a.address;
-    if (isPrivateIp(ip)) {
-      throw new Error("Hostname webhook resolve ke alamat IP privat/loopback");
-    }
+    await resolvePublicUrlAddresses(url.toString());
+  } catch (e) {
+    // Literal IP / hostname terblokir (localhost, .local) = pesan literal
+    // lama; hostname yang resolve ke privat dibedakan mapGuardError.
+    throw new Error(mapGuardError(e, {}));
   }
   return url;
 }
@@ -118,13 +137,10 @@ export function verifyWebhookSignature(secret, timestamp, body, signature, opts 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /**
- * Satu percobaan kirim (sudah termasuk SSRF guard + HMAC + timeout).
- * H1: fetch memakai `redirect: "manual"` — redirect TIDAK PERNAH diikuti
- * buta oleh fetch. Redirect 301/302/307/308 hanya diikuti secara manual,
- * maks WEBHOOK_MAX_REDIRECTS hop, dan SETIAP URL `Location` divalidasi
- * ulang dengan assertWebhookUrlSafe (SSRF lewat redirect ke 127.0.0.1 /
- * 169.254.169.254 / hostname yang resolve ke privat ditolak sebelum ada
- * koneksi keluar). 303 tidak diikuti (semantiknya pindah ke GET).
+ * Satu percobaan kirim: satu fetchConfiguredTransport terpin (semua hop
+ * wajib publik), satu AbortSignal.timeout untuk seluruh percobaan
+ * (DNS + redirect + header), POST dipertahankan di 301/302/307/308,
+ * 303 final tidak diikuti, signature dicabut hanya cross-hostname.
  * @returns {Promise<{ok: boolean, status?: number, error?: string}>}
  *   ok=true hanya bila HTTP 2xx.
  */
@@ -135,6 +151,12 @@ export async function deliverWebhookOnce(url, payload, opts = {}) {
   if (Buffer.byteLength(body, "utf8") > WEBHOOK_MAX_PAYLOAD_BYTES) {
     return { ok: false, error: "payload melebihi batas 64 KiB" };
   }
+  let parsed;
+  try {
+    parsed = parseWebhookUrl(url);
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
   const timestamp = String(Math.floor(Date.now() / 1000));
   const headers = {
     "Content-Type": "application/json",
@@ -142,42 +164,66 @@ export async function deliverWebhookOnce(url, payload, opts = {}) {
     "User-Agent": "YurRouter-Webhook/1.0",
   };
   if (secret) headers["X-YurRouter-Signature"] = `sha256=${signWebhookPayload(secret, timestamp, body)}`;
-  let currentUrl = url;
   const maxRedirects = opts.maxRedirects ?? WEBHOOK_MAX_REDIRECTS;
-  for (let hop = 0; hop <= maxRedirects; hop++) {
-    try {
-      await assertWebhookUrlSafe(currentUrl, { lookup: opts.lookup });
-    } catch (e) {
-      return { ok: false, error: e?.message || "URL webhook tidak aman" };
+  const timeoutMs = opts.timeoutMs ?? WEBHOOK_TIMEOUT_MS;
+  const signal = AbortSignal.timeout(timeoutMs);
+  // Deadline mencakup fase DNS guard juga: race melawan abort signal,
+  // dan wrapper transport menolak fetch bila deadline sudah lewat saat
+  // DNS baru selesai (tidak ada kiriman telat sesudah timeout dilaporkan).
+  const transport = async (hopUrl, hopInit) => {
+    // Userinfo wajib ditolak di SETIAP hop (pola veoaifree): URL awal
+    // sudah bersih dari parseWebhookUrl, tapi Location redirect bisa
+    // menyisipkan kredensial yang akan terkirim sebagai Basic auth ke
+    // host tujuan. Pesan bersih, tanpa kredensial.
+    const parsedHop = new URL(hopUrl);
+    if (parsedHop.username || parsedHop.password) {
+      throw new Error("URL webhook tidak boleh mengandung userinfo");
     }
-    let res;
-    try {
-      res = await fetchImpl(currentUrl, {
-        method: "POST",
-        headers,
-        body,
-        redirect: "manual",
-        signal: AbortSignal.timeout(opts.timeoutMs ?? WEBHOOK_TIMEOUT_MS),
-      });
-    } catch (e) {
-      return { ok: false, error: e?.name === "TimeoutError" ? "timeout 10 dtk" : String(e?.message || e) };
+    if (signal.aborted) throw signal.reason;
+    return fetchImpl(hopUrl, hopInit);
+  };
+  const attempt = fetchConfiguredTransport(
+    parsed.toString(),
+    { method: "POST", headers, body, signal },
+    {
+      transport,
+      maxRedirects,
+      requirePublicInitial: true,
+      pinPublicHops: true,
+      preservePostOnRedirect: true,
+      credentialStripScope: "host",
+    },
+  );
+  let res;
+  try {
+    res = await Promise.race([
+      attempt,
+      new Promise((_, reject) => {
+        if (signal.aborted) reject(signal.reason);
+        else signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      }),
+    ]);
+  } catch (e) {
+    // Attempt yang masih jalan di latar (DNS lambat) tidak boleh jadi
+    // unhandled rejection / body bocor saat akhirnya selesai.
+    attempt.then(
+      (late) => late?.body?.cancel?.().catch(() => {}),
+      () => {},
+    );
+    if (signal.aborted && (e === signal.reason || e?.name === "TimeoutError")) {
+      return { ok: false, error: timeoutMessage(timeoutMs) };
     }
-    const status = res?.status ?? null;
-    if (status >= 300 && status < 400 && [301, 302, 307, 308].includes(status)) {
-      const location = res?.headers?.get?.("location") || res?.headers?.["location"];
-      if (!location) return { ok: false, status, error: `HTTP ${status} tanpa Location` };
-      if (hop >= maxRedirects) return { ok: false, status, error: `terlalu banyak redirect (maks ${maxRedirects})` };
-      try {
-        currentUrl = new URL(String(location), currentUrl).toString();
-      } catch {
-        return { ok: false, status, error: "URL redirect tidak valid" };
-      }
-      continue; // hop berikutnya: URL baru divalidasi ulang di atas
-    }
-    if (res && res.status >= 200 && res.status < 300) return { ok: true, status: res.status };
-    return { ok: false, status, error: `HTTP ${status ?? "?"}` };
+    return { ok: false, error: mapGuardError(e, { maxRedirects, timeoutMs }) };
   }
-  return { ok: false, error: `terlalu banyak redirect (maks ${maxRedirects})` };
+  const status = res?.status ?? null;
+  // Body final wajib di-cancel: webhook tidak membaca body respons, dan
+  // dispatcher terpin close() menunggu koneksi selesai.
+  await res?.body?.cancel?.().catch(() => {});
+  if (status >= 200 && status < 300) return { ok: true, status };
+  if ([301, 302, 307, 308].includes(status) && !res?.headers?.get?.("location")) {
+    return { ok: false, status, error: `HTTP ${status} tanpa Location` };
+  }
+  return { ok: false, status, error: `HTTP ${status ?? "?"}` };
 }
 
 /**
@@ -208,6 +254,14 @@ export function getWebhookQueueStats() {
   return { queued: queue.length, delivered: deliveredCount, failed: failedCount, dropped: droppedCount };
 }
 
+function warnQueueFailure(job, error) {
+  let host = null;
+  try { host = new URL(String(job?.url || "")).hostname; } catch { /* host saja */ }
+  // Satu baris, host + error saja: URL penuh bisa berisi token di query,
+  // secret tidak pernah ikut.
+  console.warn(`[webhook] pengiriman gagal host=${host} error=${String(error || "tidak diketahui").replace(/\s+/g, " ")}`);
+}
+
 async function runQueueWorker(opts = {}) {
   if (workerRunning) return;
   workerRunning = true;
@@ -217,9 +271,13 @@ async function runQueueWorker(opts = {}) {
       try {
         const res = await deliverWebhookWithRetry(job.url, job.payload, { ...opts, secret: job.secret });
         if (res.ok) deliveredCount += 1;
-        else failedCount += 1;
-      } catch {
+        else {
+          failedCount += 1;
+          warnQueueFailure(job, res.error);
+        }
+      } catch (e) {
         failedCount += 1;
+        warnQueueFailure(job, e?.message || e);
       }
     }
   } finally {

@@ -360,7 +360,15 @@ function assertNoEnvProxyOnPinnedHop(rawUrl) {
   }
 }
 
-export async function fetchConfiguredTransport(url, init = {}, { transport, maxRedirects = 5, requirePublicInitial = false, pinPublicHops = false } = {}) {
+// Opsi aditif batch 1b (default = perilaku 1a persis):
+// - preservePostOnRedirect: ikuti hanya 301/302/307/308 dengan method +
+//   body + header content-* utuh (semantik webhook); 303 TIDAK diikuti
+//   (dikembalikan sebagai respons final, body wajib di-cancel pemanggil).
+// - credentialStripScope "host": header kredensial dicabut hanya bila
+//   hostname berubah (lowercase + trailing dot dinormalisasi), bukan tiap
+//   beda origin — upgrade http->https same-host mempertahankan signature
+//   webhook; downgrade https->http tetap diblokir assertNoDowngrade.
+export async function fetchConfiguredTransport(url, init = {}, { transport, maxRedirects = 5, requirePublicInitial = false, pinPublicHops = false, preservePostOnRedirect = false, credentialStripScope = "origin" } = {}) {
   if (typeof transport !== "function") throw new Error("fetchConfiguredTransport: transport wajib fungsi");
   assertHttpUrl(url);
   // Pinning tidak bisa dikomposisi dengan dispatcher pemanggil (proxy/TLS
@@ -403,7 +411,8 @@ export async function fetchConfiguredTransport(url, init = {}, { transport, maxR
       pinnedDispatcher?.close?.().catch(() => {});
       throw err;
     }
-    const location = [301, 302, 303, 307, 308].includes(res.status)
+    const followStatuses = preservePostOnRedirect ? [301, 302, 307, 308] : [301, 302, 303, 307, 308];
+    const location = followStatuses.includes(res.status)
       ? res.headers?.get?.("location") : null;
     if (!location) {
       // close() undici menunggu koneksi selesai: body yang belum dibaca
@@ -457,10 +466,14 @@ export async function fetchConfiguredTransport(url, init = {}, { transport, maxR
     pinnedDispatcher?.close?.().catch(() => {});
     pinnedDispatcher = nextDispatcher;
     const headers = new Headers(currentInit.headers);
-    if (new URL(nextUrl).origin !== new URL(currentUrl).origin) stripCredentialHeaders(headers);
+    const stripCredentials = credentialStripScope === "host"
+      ? normalizeHost(new URL(nextUrl).hostname) !== normalizeHost(new URL(currentUrl).hostname)
+      : new URL(nextUrl).origin !== new URL(currentUrl).origin;
+    if (stripCredentials) stripCredentialHeaders(headers);
     currentInit = { ...currentInit, headers };
     const method = (currentInit.method || "GET").toUpperCase();
-    if (res.status === 303 || ((res.status === 301 || res.status === 302) && method === "POST")) {
+    if (!preservePostOnRedirect
+        && (res.status === 303 || ((res.status === 301 || res.status === 302) && method === "POST"))) {
       if (method !== "GET" && method !== "HEAD") currentInit.method = "GET";
       delete currentInit.body;
       headers.delete("content-type");

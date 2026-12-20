@@ -2,9 +2,21 @@
 // Rate limited (~6 requests/hour per IP). Video: full-video-generate →
 // final-video-results polling → mp4 artifact download. Image: nano-banana
 // generator returning URLs or raw base64 parts. Ported from OmniRoute.
-import dns from "node:dns";
-import { isIP } from "node:net";
+//
+// Divergensi keamanan dari upstream (batch SSRF 1b): guard sendiri lama
+// (cek DNS lalu fetch terpisah = TOCTOU rebinding; classifier privat bolong
+// untuk ::ffff:7f00:1/NAT64/CGNAT/[::]) diganti transport terpin bersama
+// untuk SEMUA fetch (nonce/ajax/artifact): resolve sekali per hop,
+// validasi semua IP, connect ke IP terpin. Wrapper transport menegakkan
+// https di tiap hop dan cookie per-origin (cookie veoaifree tidak bocor
+// ke host artifact/redirect, Set-Cookie host lain tidak meracuni bucket
+// veoaifree). Deadline 30 dtk + signal pemanggil mencakup DNS sampai
+// body selesai dibaca; body dibaca streaming dengan cap per jenis.
 import { BaseExecutor } from "./base.js";
+import {
+  assertPublicUrl,
+  fetchConfiguredTransport,
+} from "../../src/shared/utils/ssrfGuard.js";
 
 const BASE_URL = "https://veoaifree.com";
 const AJAX_URL = `${BASE_URL}/wp-admin/admin-ajax.php`;
@@ -13,61 +25,96 @@ const USER_AGENT =
 const POLL_INTERVAL_MS = 20000;
 const MAX_POLLS = 30; // 10 minutes
 const FETCH_TIMEOUT_MS = 30000;
+const HTML_MAX_BYTES = 4 * 1024 * 1024;
+const AJAX_MAX_BYTES = 32 * 1024 * 1024;
 const ARTIFACT_MAX_BYTES = 100 * 1024 * 1024;
 const ARTIFACT_MAX_REDIRECTS = 3;
 const ARTIFACT_READY_MAX_ATTEMPTS = 12;
 const ARTIFACT_READY_RETRY_INTERVAL_MS = 5000;
 const RETRYABLE_ARTIFACT_STATUSES = new Set([202, 404, 409, 425]);
-
-function isPrivateAddress(addr) {
-  const raw = String(addr).toLowerCase().replace(/^\[|\]$/g, "");
-  const mapped = raw.startsWith("::ffff:") ? raw.slice(7) : raw;
-  if (mapped.includes(".")) {
-    const [o1, o2] = mapped.split(".").map(Number);
-    return o1 === 0 || o1 === 10 || o1 === 127 || o1 >= 224 ||
-      (o1 === 172 && o2 >= 16 && o2 <= 31) ||
-      (o1 === 192 && o2 === 168) ||
-      (o1 === 169 && o2 === 254);
-  }
-  // IPv6: loopback, unique-local fc00::/7, link-local fe80::/10.
-  return mapped === "::1" || mapped.startsWith("fc") || mapped.startsWith("fd") || mapped.startsWith("fe80") || mapped.startsWith("fe9") || mapped.startsWith("fea") || mapped.startsWith("feb");
-}
-
-async function assertPublicHost(hostname) {
-  const bare = hostname.startsWith("[") && hostname.endsWith("]") ? hostname.slice(1, -1) : hostname;
-  if (isIP(bare)) {
-    if (isPrivateAddress(bare)) throw new Error("artifact host is a blocked address");
-    return;
-  }
-  const resolved = await dns.promises.lookup(bare, { all: true }).catch(() => []);
-  if (!resolved.length) throw new Error("artifact host could not be resolved");
-  for (const { address } of resolved) {
-    if (isPrivateAddress(address)) throw new Error("artifact host resolves to a blocked address");
-  }
-}
+const COOKIE_MAX_ENTRIES_PER_ORIGIN = 64;
+const COOKIE_MAX_BYTES_PER_ORIGIN = 16 * 1024;
+const IMAGE_MAX_PARTS = 16;
+const IMAGE_PART_MAX_CHARS = 16 * 1024 * 1024;
 
 function buildContext(signal) {
-  return { cookieHeader: "", signal };
+  // cookies: Map<origin, Map<name, value>> — bucket per origin, tidak
+  // pernah dicampur antar host.
+  return { cookies: new Map(), signal };
 }
 
-function mergeSetCookies(context, response) {
+function mergeSetCookies(context, origin, response) {
   const setCookies = typeof response.headers.getSetCookie === "function"
     ? response.headers.getSetCookie()
     : (response.headers.get("set-cookie") ? [response.headers.get("set-cookie")] : []);
   if (!setCookies.length) return;
-  const jar = new Map(context.cookieHeader.split(";").filter(Boolean).map((part) => {
-    const eq = part.trim().indexOf("=");
-    return eq > 0 ? [part.trim().slice(0, eq), part.trim().slice(eq + 1)] : null;
-  }).filter(Boolean));
+  let jar = context.cookies.get(origin);
+  if (!jar) {
+    jar = new Map();
+    context.cookies.set(origin, jar);
+  }
   for (const setCookie of setCookies) {
     const pair = setCookie.split(";")[0]?.trim();
     const eq = pair?.indexOf("=");
-    if (eq > 0 && pair.slice(eq + 1)) jar.set(pair.slice(0, eq).trim(), pair.slice(eq + 1));
+    if (!(eq > 0) || !pair.slice(eq + 1)) continue;
+    const name = pair.slice(0, eq).trim();
+    const value = pair.slice(eq + 1);
+    if (!jar.has(name) && jar.size >= COOKIE_MAX_ENTRIES_PER_ORIGIN) continue;
+    const next = new Map(jar);
+    next.set(name, value);
+    const serialized = [...next.entries()].map(([n, v]) => `${n}=${v}`).join("; ");
+    if (Buffer.byteLength(serialized, "utf8") > COOKIE_MAX_BYTES_PER_ORIGIN) continue;
+    jar.set(name, value);
   }
-  context.cookieHeader = [...jar.entries()].map(([name, value]) => `${name}=${value}`).join("; ");
 }
 
-async function sessionFetch(context, url, init = {}) {
+// Baca body streaming dengan cap: content-length di atas cap ditolak
+// sebelum dibaca; chunk terdekompresi dihitung satu-satu, lewat cap
+// reader di-cancel. Abort (deadline/signal pemanggil) memotong bacaan
+// walau stream tidak pernah error sendiri (trickle).
+async function readBodyCapped(response, maxBytes, label, signal) {
+  const contentLength = Number(response.headers.get("content-length"));
+  if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+    await response.body?.cancel?.().catch(() => {});
+    throw new Error(label);
+  }
+  if (!response.body) return Buffer.alloc(0);
+  const reader = response.body.getReader();
+  const chunks = [];
+  let total = 0;
+  let onAbort;
+  const aborted = new Promise((_, reject) => {
+    if (signal?.aborted) reject(signal.reason);
+    else if (signal) {
+      onAbort = () => reject(signal.reason);
+      signal.addEventListener("abort", onAbort, { once: true });
+    }
+  });
+  try {
+    for (;;) {
+      const { done, value } = await Promise.race([reader.read(), aborted]);
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new Error(label);
+      }
+      chunks.push(Buffer.from(value));
+    }
+  } catch (err) {
+    await reader.cancel().catch(() => {});
+    throw err;
+  } finally {
+    if (onAbort) signal.removeEventListener("abort", onAbort);
+    reader.releaseLock?.();
+  }
+  return Buffer.concat(chunks);
+}
+
+// Satu request veoaifree lewat transport terpin. `consume(response)`
+// wajib membaca/men-cancel body dan jalan DI DALAM deadline (timer baru
+// dibersihkan sesudah consume selesai), jadi body trickle ikut terpotong.
+async function sessionFetch(context, url, init, { maxRedirects = 0, consume }) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(new Error("veoaifree request timed out")), FETCH_TIMEOUT_MS);
   const abort = () => controller.abort(context.signal?.reason || new Error("aborted"));
@@ -79,10 +126,55 @@ async function sessionFetch(context, url, init = {}) {
       Referer: `${BASE_URL}/`,
       ...(init.headers || {}),
     };
-    if (context.cookieHeader && headers.Cookie === undefined) headers.Cookie = context.cookieHeader;
-    const response = await fetch(url, { ...init, headers, signal: controller.signal });
-    mergeSetCookies(context, response);
-    return response;
+    // Wrapper per hop: https wajib tiap hop, cookie hanya dari bucket
+    // origin tujuan hop ini, Set-Cookie hanya masuk bucket origin itu.
+    // Dispatcher terpin diteruskan apa adanya.
+    const transport = async (hopUrl, hopInit) => {
+      const parsed = new URL(hopUrl);
+      if (parsed.protocol !== "https:") {
+        throw new Error("veoaifree request URL must use HTTPS");
+      }
+      if (parsed.username || parsed.password) {
+        throw new Error("veoaifree request URL must not contain userinfo");
+      }
+      if (controller.signal.aborted) throw controller.signal.reason;
+      const hopHeaders = new Headers(hopInit.headers);
+      const jar = context.cookies.get(parsed.origin);
+      if (jar && jar.size) {
+        hopHeaders.set("cookie", [...jar.entries()].map(([n, v]) => `${n}=${v}`).join("; "));
+      } else {
+        hopHeaders.delete("cookie");
+      }
+      const response = await fetch(hopUrl, { ...hopInit, headers: hopHeaders });
+      mergeSetCookies(context, parsed.origin, response);
+      return response;
+    };
+    const attempt = fetchConfiguredTransport(
+      url,
+      { ...init, headers, signal: controller.signal },
+      {
+        transport,
+        maxRedirects,
+        requirePublicInitial: true,
+        pinPublicHops: true,
+      },
+    );
+    // Deadline mencakup fase DNS guard juga; wrapper di atas menolak
+    // fetch bila deadline lewat saat DNS baru selesai.
+    const response = await Promise.race([
+      attempt,
+      new Promise((_, reject) => {
+        if (controller.signal.aborted) reject(controller.signal.reason);
+        else controller.signal.addEventListener("abort", () => reject(controller.signal.reason), { once: true });
+      }),
+    ]).catch((err) => {
+      attempt.then(
+        (late) => late?.body?.cancel?.().catch(() => {}),
+        () => {},
+      );
+      throw err;
+    });
+    return await consume(response, controller.signal);
   } finally {
     clearTimeout(timer);
     context.signal?.removeEventListener("abort", abort);
@@ -90,8 +182,12 @@ async function sessionFetch(context, url, init = {}) {
 }
 
 async function fetchNonce(context) {
-  const res = await sessionFetch(context, BASE_URL);
-  const html = await res.text();
+  const html = await sessionFetch(context, BASE_URL, { method: "GET" }, {
+    maxRedirects: 0,
+    consume: async (res, signal) => (await readBodyCapped(
+      res, HTML_MAX_BYTES, "veoaifree page exceeds 4MB limit", signal,
+    )).toString("utf8"),
+  });
   const match = html.match(/nonce":"([a-f0-9]+)"/);
   if (!match) throw new Error("failed to extract CSRF nonce from veoaifree.com (site layout changed or rate limited)");
   return match[1];
@@ -99,12 +195,16 @@ async function fetchNonce(context) {
 
 async function postAjax(context, nonce, params) {
   const body = new URLSearchParams({ action: "veo_video_generator", nonce, ...params });
-  const res = await sessionFetch(context, AJAX_URL, {
+  return sessionFetch(context, AJAX_URL, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded", Origin: BASE_URL },
     body: body.toString(),
+  }, {
+    maxRedirects: 0,
+    consume: async (res, signal) => (await readBodyCapped(
+      res, AJAX_MAX_BYTES, "veoaifree response exceeds 32MB limit", signal,
+    )).toString("utf8"),
   });
-  return res.text();
 }
 
 function mapAspectRatio(size, prefix) {
@@ -115,30 +215,38 @@ function mapAspectRatio(size, prefix) {
 }
 
 async function downloadArtifact(context, artifactUrl) {
-  let currentUrl = artifactUrl;
-  for (let redirect = 0; redirect <= ARTIFACT_MAX_REDIRECTS; redirect++) {
-    const url = new URL(currentUrl);
-    if (url.protocol !== "https:") throw new Error("artifact URL must use HTTPS");
-    await assertPublicHost(url.hostname);
-    const response = await sessionFetch(context, url.toString(), { method: "GET", redirect: "manual" });
-    if (response.status >= 300 && response.status < 400) {
-      const location = response.headers.get("location");
-      if (!location) throw new Error("artifact redirect is missing a destination");
-      currentUrl = new URL(location, url.toString()).toString();
-      continue;
+  const url = new URL(artifactUrl);
+  if (url.protocol !== "https:") throw new Error("artifact URL must use HTTPS");
+  return sessionFetch(context, url.toString(), { method: "GET" }, {
+    maxRedirects: ARTIFACT_MAX_REDIRECTS,
+    consume: async (response, signal) => {
+      if (response.status >= 300 && response.status < 400) {
+        await response.body?.cancel?.().catch(() => {});
+        throw new Error("artifact redirect is missing a destination");
+      }
+      if (RETRYABLE_ARTIFACT_STATUSES.has(response.status)) {
+        await response.body?.cancel?.().catch(() => {});
+        throw Object.assign(new Error("artifact not available yet"), { retryable: true });
+      }
+      if (!response.ok) {
+        await response.body?.cancel?.().catch(() => {});
+        throw new Error(`artifact download failed (HTTP ${response.status})`);
+      }
+      const contentType = (response.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+      if (!["video/mp4", "application/octet-stream"].includes(contentType)) {
+        await response.body?.cancel?.().catch(() => {});
+        throw new Error(`artifact returned unsupported content type (${contentType})`);
+      }
+      const buffer = await readBodyCapped(response, ARTIFACT_MAX_BYTES, "artifact exceeds 100MB limit", signal);
+      if (buffer.length < 12 || buffer.toString("ascii", 4, 8) !== "ftyp") throw new Error("artifact is not a valid MP4 file");
+      return buffer;
+    },
+  }).catch((err) => {
+    if (String(err?.message || "").includes("too many redirects")) {
+      throw new Error("artifact exceeded the redirect limit");
     }
-    if (RETRYABLE_ARTIFACT_STATUSES.has(response.status)) throw Object.assign(new Error("artifact not available yet"), { retryable: true });
-    if (!response.ok) throw new Error(`artifact download failed (HTTP ${response.status})`);
-    const contentType = (response.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
-    if (!["video/mp4", "application/octet-stream"].includes(contentType)) {
-      throw new Error(`artifact returned unsupported content type (${contentType})`);
-    }
-    const buffer = Buffer.from(await response.arrayBuffer());
-    if (buffer.byteLength > ARTIFACT_MAX_BYTES) throw new Error("artifact exceeds 100MB limit");
-    if (buffer.length < 12 || buffer.toString("ascii", 4, 8) !== "ftyp") throw new Error("artifact is not a valid MP4 file");
-    return buffer;
-  }
-  throw new Error("artifact exceeded the redirect limit");
+    throw err;
+  });
 }
 
 async function downloadArtifactWithRetry(context, artifactUrl) {
@@ -153,6 +261,33 @@ async function downloadArtifactWithRetry(context, artifactUrl) {
     }
   }
   throw lastError || new Error("artifact did not become available in time");
+}
+
+// Hasil image dari upstream tidak dipercaya: URL wajib https publik
+// (literal; DNS/pin urusan fetcher hilir yang mengunduhnya), jumlah part
+// dan ukuran base64 dibatasi wajar.
+function parseImageResult(trimmed) {
+  const parts = trimmed.split(",").map((part) => part.trim()).filter(Boolean);
+  if (parts.length > IMAGE_MAX_PARTS) {
+    throw new Error(`veoaifree image result has too many parts (${parts.length})`);
+  }
+  return parts.map((part) => {
+    if (part.length > IMAGE_PART_MAX_CHARS) {
+      throw new Error("veoaifree image result part exceeds size limit");
+    }
+    if (/^https?:\/\//i.test(part)) {
+      let parsed;
+      try {
+        parsed = new URL(part);
+        if (parsed.protocol !== "https:" || parsed.username || parsed.password) throw new Error("not https");
+        assertPublicUrl(part);
+      } catch {
+        throw new Error("veoaifree image result URL must be a public HTTPS URL");
+      }
+      return { url: part };
+    }
+    return { b64: part, mime: "image/png" };
+  });
 }
 
 export class VeoAiFreeWebExecutor extends BaseExecutor {
@@ -186,9 +321,7 @@ export class VeoAiFreeWebExecutor extends BaseExecutor {
       if (!trimmed || trimmed === "0" || trimmed.toLowerCase().includes("error")) {
         throw new Error(`veoaifree image generation failed: ${trimmed.slice(0, 120)}`);
       }
-      return trimmed.split(",").map((part) => part.trim()).filter(Boolean).map((part) => (
-        /^https?:\/\//i.test(part) ? { url: part } : { b64: part, mime: "image/png" }
-      ));
+      return parseImageResult(trimmed);
     }
 
     const genResult = await postAjax(context, nonce, {

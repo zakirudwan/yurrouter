@@ -149,6 +149,8 @@ jobs:
             unit/health-stale-no-credentials.test.js \
             unit/api-key-precedence-models-auth.test.js \
             unit/ssrf-pinning-1a.test.js \
+            unit/webhook-ssrf-pinning-1b.test.js \
+            unit/veoaifree-ssrf-1b.test.js \
             unit/oauth-refresh-satu-pintu.test.js \
             unit/oauth-refresh-media-bound.test.js \
             unit/oauth-refresh-testutils-bound.test.js \

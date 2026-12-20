@@ -283,7 +283,7 @@ export async function dispatchAlerts(eventInput, targets, opts = {}) {
     pending.map(async (target) => {
       try {
         const { url, payload } = alertDeliveryFor(target, event);
-        const res = await deliver(url, payload, { secret: target.secret || "", lookup: opts.lookup, fetchImpl: opts.fetchImpl });
+        const res = await deliver(url, payload, { secret: target.secret || "", fetchImpl: opts.fetchImpl });
         return { type: target.type, ok: res?.ok === true, status: res?.status ?? null, error: res?.ok ? undefined : res?.error };
       } catch (e) {
         return { type: target.type, ok: false, status: null, error: String(e?.message || e) };
