@@ -105,12 +105,15 @@ jobs:
         # daftar (openai-to-kiro s.d. extract-usage-cache-shapes),
         # bukti shard hijau + rerun 20/20 file 455/455 tes tanpa retry
         # + shuffle hijau. Allowlist 135, advisory 484 (8 shard).
-        # Tranche fix advisory 21 Des 2026 (batch ini): 38 file terakhir
+        # Tranche fix advisory 21 Des 2026 (batch ini): 37 file terakhir
         # daftar (cli-tools-add-all-active-models s.d. codex-image-fetch)
         # sesudah fix test-only drift/mock boundary + 9 hijau langsung;
         # gate tranche rerun+shuffle retry0 maxWorkers2 hijau
         # (satu rerun awal 1 tes merah beban, 4 run berikut 339/339).
-        # Allowlist 175, advisory 446 (8 shard).
+        # Allowlist 174, advisory 447 (8 shard).
+        # codex-stt-persisted-refresh TIDAK dipromosi: convertAudio
+        # butuh ffmpeg, runner CI tidak punya (503 di #139/#140),
+        # hijau lokal saja tidak cukup.
         env:
           PUBLISH_GATE: ${{ inputs.publish_gate }}
         run: |
@@ -226,7 +229,6 @@ jobs:
             unit/codex-image-usage-persistence.test.js \
             unit/codex-native-image-generation.test.js \
             unit/codex-refresh-token.test.js \
-            unit/codex-stt-persisted-refresh.test.js \
             unit/elevenlabs-stt.test.js \
             unit/elevenlabs-tts.test.js \
             unit/embedding-usage-persistence.test.js \
