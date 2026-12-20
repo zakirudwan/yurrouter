@@ -12,6 +12,8 @@
 //   refreshProviderCredentials( oauthCredentialManager langsung
 //   refreshTokenByProvider(     provider refresh langsung
 //   refreshWithRetry(           retry di luar flight
+//   refreshKiroToken(           refresh kiro katalog langsung
+//   refreshCopilotToken(        refresh copilot katalog langsung
 //   ["refreshCredentials"](     bracket access
 //   const f = e.refreshCredentials / const { refreshCredentials } = e
 //                               alias/destrukturisasi untuk dipanggil nanti
@@ -52,16 +54,18 @@ const CALL_PATTERNS = [
   /(?<![\w.])refreshProviderCredentials\s*\(/g,
   /(?<![\w.])refreshTokenByProvider\s*\(/g,
   /(?<![\w.])refreshWithRetry\s*\(/g,
-  /\[\s*["'](?:refreshCredentials|refreshProviderCredentials|refreshTokenByProvider|refreshWithRetry)["']\s*\]\s*\(/g,
+  /(?<![\w.])refreshKiroToken\s*\(/g,
+  /(?<![\w.])refreshCopilotToken\s*\(/g,
+  /\[\s*["'](?:refreshCredentials|refreshProviderCredentials|refreshTokenByProvider|refreshWithRetry|refreshKiroToken|refreshCopilotToken)["']\s*\]\s*\(/g,
 ];
 
 const ALIAS_PATTERNS = [
   // const f = e.refreshCredentials; / = refreshProviderCredentials;
-  /=\s*(?:[\w$]+\s*\.\s*)?(?:refreshCredentials|refreshProviderCredentials|refreshTokenByProvider|refreshWithRetry)\s*(?:[;,)\]]|$)/,
+  /=\s*(?:[\w$]+\s*\.\s*)?(?:refreshCredentials|refreshProviderCredentials|refreshTokenByProvider|refreshWithRetry|refreshKiroToken|refreshCopilotToken)\s*(?:[;,)\]]|$)/,
   // const { refreshCredentials } = e / const { refreshCredentials: f } = e
-  /\{\s*[^}]*\b(?:refreshCredentials|refreshProviderCredentials|refreshTokenByProvider|refreshWithRetry)\b[^}]*\}\s*=/,
+  /\{\s*[^}]*\b(?:refreshCredentials|refreshProviderCredentials|refreshTokenByProvider|refreshWithRetry|refreshKiroToken|refreshCopilotToken)\b[^}]*\}\s*=/,
   // const f = e["refreshCredentials"];
-  /\[\s*["'](?:refreshCredentials|refreshProviderCredentials|refreshTokenByProvider|refreshWithRetry)["']\s*\]\s*(?:[;,)\]]|$)/,
+  /\[\s*["'](?:refreshCredentials|refreshProviderCredentials|refreshTokenByProvider|refreshWithRetry|refreshKiroToken|refreshCopilotToken)["']\s*\]\s*(?:[;,)\]]|$)/,
 ];
 
 const DIRECT_TOKEN_PATTERNS = [

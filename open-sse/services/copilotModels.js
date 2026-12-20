@@ -13,6 +13,7 @@
 import { fetchOAuth, CAP_JSON_BYTES } from "../../src/shared/utils/ssrfGuard.js";
 import { GITHUB_COPILOT } from "../config/appConstants.js";
 import { refreshCopilotToken } from "./tokenRefresh.js";
+import { refreshConnectionCredentials as coreRefreshConnectionCredentials } from "./refreshConnectionCredentials.js";
 
 const MODELS_URL = "https://api.githubcopilot.com/models";
 const FETCH_TIMEOUT_MS = 10_000;
@@ -86,9 +87,13 @@ function expandCatalog(raw) {
  * @param {object} [options]
  * @param {boolean} [options.forceRefresh] Bypass the per-credential cache.
  * @param {object}  [options.log] Logger.
- * @param {function} [options.onCredentialsRefreshed] Persist a refreshed
- *   Copilot token back to your store. Called with `{ copilotToken,
- *   copilotTokenExpiresAt }` whenever a 401 triggers a refresh.
+ * @param {function} [options.refreshConnectionCredentials] Bound gate DB
+ *   (adopsi DB + persist CAS) suntikan caller src. CAS expected adalah
+ *   refresh token GitHub di DB (core pintu), bukan copilotToken baru.
+ *   Tanpa suntikan, core pintu mengunci flight + persist lewat
+ *   onCredentialsRefreshed (tanpa CAS standalone).
+ * @param {function} [options.onCredentialsRefreshed] Persist fallback
+ *   standalone saja; tidak dipanggil bila gate bound disuntik.
  * @returns {Promise<{ models: object[] } | null>}
  */
 export async function resolveCopilotModels(credentials, options = {}) {
@@ -112,35 +117,72 @@ export async function resolveCopilotModels(credentials, options = {}) {
     raw = await fetchCatalogRaw(token, options.signal);
   } catch (err) {
     // A 401/403 means the Copilot token is stale — refresh from the GitHub
-    // access token and retry once.
-    if (err && (err.status === 401 || err.status === 403) && credentials.accessToken) {
-      options.log?.info?.("COPILOT_MODELS", `Got ${err.status}; refreshing Copilot token`);
-      const refreshed = await refreshCopilotToken(credentials.accessToken);
-      if (refreshed?.token) {
-        if (typeof options.onCredentialsRefreshed === "function") {
-          try {
-            await options.onCredentialsRefreshed({
-              copilotToken: refreshed.token,
-              copilotTokenExpiresAt: refreshed.expiresAt,
-            });
-          } catch (e) {
-            options.log?.warn?.("COPILOT_MODELS", `onCredentialsRefreshed failed: ${e?.message || e}`);
-          }
-        }
-        try {
-          raw = await fetchCatalogRaw(refreshed.token, options.signal);
-        } catch (err2) {
-          options.log?.warn?.("COPILOT_MODELS", `Retry after refresh failed: ${err2?.message || err2}`);
-          return null;
-        }
-      } else {
-        options.log?.warn?.("COPILOT_MODELS", "Token refresh did not return a token");
-        return null;
-      }
-    } else {
+    // access token lewat pintu tunggal (purpose "copilot": waiter beda
+    // tujuan dari flight access-token tidak berbagi hasil) dan retry.
+    const canRefresh = err && (err.status === 401 || err.status === 403)
+      && (credentials.accessToken || credentials.connectionId || credentials.id);
+    if (!canRefresh) {
       options.log?.warn?.("COPILOT_MODELS", `Live model fetch failed: ${err?.message || err}`);
       return null;
     }
+    options.log?.info?.("COPILOT_MODELS", `Got ${err.status}; refreshing Copilot token via single gate`);
+    const refreshGate = options.refreshConnectionCredentials
+      || ((prov, creds, opts) => coreRefreshConnectionCredentials({
+        provider: prov,
+        credentials: creds,
+        ...opts,
+        persist: options.onCredentialsRefreshed
+          ? async ({ updates }) => {
+              const { existingProviderSpecificData, ...rest } = updates;
+              await options.onCredentialsRefreshed(rest);
+              return { applied: true };
+            }
+          : null,
+      }));
+    let gateCreds = credentials;
+    raw = null;
+    for (let flight = 0; flight < 2; flight++) {
+      let out;
+      try {
+        out = await refreshGate("github", gateCreds, {
+          force: true,
+          purpose: "copilot",
+          log: options.log,
+          refreshFn: (current) => refreshCopilotToken(current.accessToken).then((r) => (r ? { copilotToken: r.token, copilotTokenExpiresAt: r.expiresAt, providerSpecificData: { copilotToken: r.token, copilotTokenExpiresAt: r.expiresAt } } : null)),
+        });
+      } catch (e) {
+        options.log?.warn?.("COPILOT_MODELS", `Token refresh via gate failed: ${e?.message || e}`);
+        return null;
+      }
+      const nextToken = out?.credentials?.providerSpecificData?.copilotToken;
+      if (!out?.refreshed || !nextToken) {
+        options.log?.warn?.("COPILOT_MODELS", "Token refresh did not return a token");
+        return null;
+      }
+      // Mutasi in-place psd supaya caller konsisten dengan token pintu
+      // (hasil refresh atau adopsi pemenang CAS).
+      if (!credentials.providerSpecificData) credentials.providerSpecificData = {};
+      credentials.providerSpecificData.copilotToken = nextToken;
+      const nextExpiry = out.credentials.providerSpecificData.copilotTokenExpiresAt;
+      if (nextExpiry) credentials.providerSpecificData.copilotTokenExpiresAt = nextExpiry;
+      if (out.credentials.accessToken) credentials.accessToken = out.credentials.accessToken;
+      try {
+        raw = await fetchCatalogRaw(nextToken, options.signal);
+        break;
+      } catch (err2) {
+        // CAS kalah (casApplied false) tapi token pemenang pun ditolak
+        // 401/403: SATU flight kedua force purpose sama dari kredensial
+        // pemenang, lalu retry katalog terakhir. Batas 2 flight + 3
+        // fetch katalog. casApplied true + ditolak -> null.
+        if ((err2?.status === 401 || err2?.status === 403) && out.casApplied === false && flight === 0) {
+          gateCreds = out.credentials;
+          continue;
+        }
+        options.log?.warn?.("COPILOT_MODELS", `Retry after refresh failed: ${err2?.message || err2}`);
+        return null;
+      }
+    }
+    if (!raw) return null;
   }
 
   const models = expandCatalog(raw);

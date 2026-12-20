@@ -498,25 +498,19 @@ const PROVIDER_MODELS_CONFIG = {
   kiro: {
     customResolver: async (connection) => {
       const credentials = {
+        connectionId: connection.id,
         accessToken: connection.accessToken,
         refreshToken: connection.refreshToken,
+        expiresAt: connection.expiresAt,
+        lastRefreshAt: connection.lastRefreshAt,
         providerSpecificData: connection.providerSpecificData || {}
       };
       let warning;
       try {
         const result = await resolveKiroModels(credentials, {
           log: console,
-          onCredentialsRefreshed: async (refreshed) => {
-            if (refreshed?.accessToken) {
-              await updateProviderCredentials(connection.id, {
-                accessToken: refreshed.accessToken,
-                refreshToken: refreshed.refreshToken || connection.refreshToken,
-                expiresIn: refreshed.expiresIn,
-              });
-              connection.accessToken = refreshed.accessToken;
-              if (refreshed.refreshToken) connection.refreshToken = refreshed.refreshToken;
-            }
-          }
+          // Bound gate DB (adopsi DB + persist CAS) untuk refresh 401.
+          refreshConnectionCredentials,
         });
         if (result?.models?.length) {
           return {

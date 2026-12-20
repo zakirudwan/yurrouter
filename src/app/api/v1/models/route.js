@@ -116,10 +116,13 @@ const LIVE_MODEL_RESOLVERS = {
   },
   kiro: async (conn) => {
     const result = await resolveKiroModels({
+      connectionId: conn.id,
       accessToken: conn.accessToken,
       refreshToken: conn.refreshToken,
+      expiresAt: conn.expiresAt,
+      lastRefreshAt: conn.lastRefreshAt,
       providerSpecificData: conn.providerSpecificData || {}
-    }, { log: console });
+    }, { log: console, refreshConnectionCredentials });
     return result?.models?.length ? { models: result.models } : null;
   },
   qoder: async (conn) => resolveQoderLiveModels(conn, "qoder"),
@@ -134,18 +137,16 @@ const LIVE_MODEL_RESOLVERS = {
   },
   github: async (conn) => {
     const result = await resolveCopilotModels({
+      connectionId: conn.id,
       accessToken: conn.accessToken,
       refreshToken: conn.refreshToken,
+      expiresAt: conn.expiresAt,
+      lastRefreshAt: conn.lastRefreshAt,
       providerSpecificData: conn.providerSpecificData || {}
     }, {
       log: console,
-      onCredentialsRefreshed: async (refreshed) => {
-        await updateProviderCredentials(conn.id, {
-          copilotToken: refreshed.copilotToken,
-          copilotTokenExpiresAt: refreshed.copilotTokenExpiresAt,
-          existingProviderSpecificData: conn.providerSpecificData || {},
-        });
-      },
+      // Bound gate DB (adopsi DB + persist CAS) untuk refresh 401/403.
+      refreshConnectionCredentials,
     });
     return result?.models?.length ? { models: result.models } : null;
   },

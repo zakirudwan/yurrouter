@@ -21,7 +21,8 @@
 
 import { v4 as uuidv4 } from "uuid";
 import { createHash } from "crypto";
-import { refreshKiroToken } from "./tokenRefresh.js";
+import { refreshProviderCredentials } from "./oauthCredentialManager.js";
+import { refreshConnectionCredentials as coreRefreshConnectionCredentials } from "./refreshConnectionCredentials.js";
 import { buildKiroIdentityHeaders } from "../shared/kiroIdentity.js";
 import { fetchOAuth, CAP_JSON_BYTES } from "../../src/shared/utils/ssrfGuard.js";
 
@@ -209,9 +210,12 @@ function cacheKey(credentials) {
  * @param {object} [options]
  * @param {boolean} [options.forceRefresh] Bypass the per-credential cache.
  * @param {object}  [options.log] Logger.
- * @param {function} [options.onCredentialsRefreshed] Persist refreshed token
- *   back to your credential store. Called with `{ accessToken, refreshToken,
- *   expiresIn }` whenever a 401 triggers a token refresh.
+ * @param {function} [options.refreshConnectionCredentials] Bound gate DB
+ *   (adopsi DB + persist CAS) suntikan caller src. Tanpa suntikan, core
+ *   pintu tetap mengunci flight dan persist lewat onCredentialsRefreshed
+ *   (tanpa CAS standalone — jujur, bukan CAS palsu).
+ * @param {function} [options.onCredentialsRefreshed] Persist fallback
+ *   standalone saja; tidak dipanggil bila gate bound disuntik.
  * @returns {Promise<{ models: object[], rawModels: object[] } | null>}
  */
 export async function resolveKiroModels(credentials, options = {}) {
@@ -233,38 +237,69 @@ export async function resolveKiroModels(credentials, options = {}) {
   try {
     raw = await fetchKiroCatalogRaw(credentials, options.signal);
   } catch (err) {
-    if (err && err.status === 401 && credentials.refreshToken) {
-      options.log?.info?.("KIRO_MODELS", "Got 401 from Kiro; refreshing token");
-      const refreshed = await refreshKiroToken(
-        credentials.refreshToken,
-        credentials.providerSpecificData,
-        options.log
-      );
-      if (refreshed?.accessToken) {
-        const next = { ...credentials, ...refreshed };
-        if (typeof options.onCredentialsRefreshed === "function") {
-          try { await options.onCredentialsRefreshed(refreshed); } catch (e) {
-            options.log?.warn?.("KIRO_MODELS", `onCredentialsRefreshed failed: ${e?.message || e}`);
-          }
-        }
-        try {
-          raw = await fetchKiroCatalogRaw(next, options.signal);
-          // Update the in-memory credential reference too so retry logic uses
-          // the fresh token consistently.
-          credentials.accessToken = next.accessToken;
-          if (next.refreshToken) credentials.refreshToken = next.refreshToken;
-        } catch (err2) {
-          options.log?.warn?.("KIRO_MODELS", `Retry after refresh failed: ${err2?.message || err2}`);
-          return null;
-        }
-      } else {
-        options.log?.warn?.("KIRO_MODELS", "Token refresh did not return accessToken");
-        return null;
-      }
-    } else {
+    const canRefresh = err && err.status === 401
+      && (credentials.refreshToken || credentials.connectionId || credentials.id);
+    if (!canRefresh) {
       options.log?.warn?.("KIRO_MODELS", `ListAvailableModels failed: ${err?.message || err}`);
       return null;
     }
+    options.log?.info?.("KIRO_MODELS", "Got 401 from Kiro; refreshing via single gate");
+    // Pintu tunggal refresh: caller src menyuntik bound gate DB
+    // (adopsi DB + persist CAS); tanpa suntikan core pintu tetap
+    // mengunci flight dan persist lewat onCredentialsRefreshed.
+    const refreshGate = options.refreshConnectionCredentials
+      || ((prov, creds, opts) => coreRefreshConnectionCredentials({
+        provider: prov,
+        credentials: creds,
+        ...opts,
+        persist: options.onCredentialsRefreshed
+          ? async ({ updates }) => {
+              const { existingProviderSpecificData, ...rest } = updates;
+              await options.onCredentialsRefreshed(rest);
+              return { applied: true };
+            }
+          : null,
+      }));
+    let gateCreds = credentials;
+    raw = null;
+    for (let flight = 0; flight < 2; flight++) {
+      let out;
+      try {
+        out = await refreshGate("kiro", gateCreds, {
+          force: true,
+          log: options.log,
+          refreshFn: (creds) => refreshProviderCredentials("kiro", creds, options.log),
+        });
+      } catch (e) {
+        options.log?.warn?.("KIRO_MODELS", `Token refresh via gate failed: ${e?.message || e}`);
+        return null;
+      }
+      if (!out?.refreshed || !out.credentials?.accessToken) {
+        options.log?.warn?.("KIRO_MODELS", "Token refresh did not return accessToken");
+        return null;
+      }
+      // Retry pakai kredensial pintu (hasil refresh atau adopsi
+      // pemenang CAS); mutasi in-place supaya caller konsisten.
+      credentials.accessToken = out.credentials.accessToken;
+      if (out.credentials.refreshToken) credentials.refreshToken = out.credentials.refreshToken;
+      try {
+        raw = await fetchKiroCatalogRaw(out.credentials, options.signal);
+        break;
+      } catch (err2) {
+        // CAS kalah (casApplied false) tapi token pemenang pun ditolak
+        // 401: SATU flight kedua force dari kredensial pemenang, lalu
+        // retry katalog terakhir. Batas 2 flight + 3 fetch katalog.
+        // casApplied true + ditolak = token kita sendiri ditolak,
+        // refresh lagi tidak menolong -> null.
+        if (err2?.status === 401 && out.casApplied === false && flight === 0) {
+          gateCreds = out.credentials;
+          continue;
+        }
+        options.log?.warn?.("KIRO_MODELS", `Retry after refresh failed: ${err2?.message || err2}`);
+        return null;
+      }
+    }
+    if (!raw) return null;
   }
 
   const expanded = [];
