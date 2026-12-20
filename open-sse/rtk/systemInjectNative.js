@@ -6,11 +6,19 @@
 // nativePlan.js). Addon dimuat malas hanya saat flag nyala.
 //
 // Kontrak fallback (fail-open, semantik asal tidak berubah):
-// - Proyeksi hanya membaca field yang dibaca injector asli, lewat
-//   descriptor data milik sendiri: getter, proxy, objek non-polos,
-//   properti warisan, lone surrogate, atau proyeksi melewati cap
-//   1 MiB / 10000 item -> tidak layak -> injector JS asli dijalankan
-//   SEKALI persis seperti tanpa flag.
+// - Proyeksi SADAR-DISPATCH (REVISE P2): hanya cabang terpilih yang
+//   dibaca/diseberangkan, urutan sniff cerminan injector asli (Kiro
+//   tag/keberadaan -> label Claude/Gemini -> instructions string ->
+//   messages[] -> input[] -> input string tag saja). Nilai cabang
+//   tak terpakai tidak menyeberang dan getter/huge/lone-surrogate
+//   di sana tidak memicu fallback; Kiro content hanya target
+//   pertama, Gemini hanya holder+key terpilih, role/type hanya
+//   enum relevan. Field terpilih dibaca lewat descriptor data
+//   milik sendiri: getter, proxy, objek non-polos, properti
+//   warisan (termasuk hole array berproto, REVISE P3), lone
+//   surrogate, atau proyeksi melewati cap 1 MiB / 10000 item ->
+//   tidak layak -> injector JS asli dijalankan SEKALI persis
+//   seperti tanpa flag.
 // - Addon hilang/throw, envelope rusak/tidak dikenal -> fallback JS
 //   asli sekali.
 // - Rencana sah diterapkan sebagai SATU operasi ke referensi asli
@@ -182,7 +190,20 @@ function tagString(read, state) {
 
 function elementAt(arr, i) {
   const desc = Object.getOwnPropertyDescriptor(arr, String(i));
-  if (!desc) return { present: false, value: undefined };
+  if (!desc) {
+    // Hole array: injector asli membaca nilai warisan rantai proto
+    // (Array.prototype[i] hasil polusi) lewat iterasi/findIndex.
+    // Hole berproto tidak boleh diproyeksikan sebagai absent ->
+    // fallback JS asli (REVISE P3).
+    let proto = Object.getPrototypeOf(arr);
+    while (proto) {
+      if (Object.getOwnPropertyDescriptor(proto, String(i))) {
+        throw new Ineligible("hole proto");
+      }
+      proto = Object.getPrototypeOf(proto);
+    }
+    return { present: false, value: undefined };
+  }
   if (!("value" in desc)) throw new Ineligible("getter element");
   return { present: true, value: desc.value };
 }
@@ -230,13 +251,20 @@ function projectMessages(read, state, responses) {
     const msg = el.present ? el.value : undefined;
     if (msg !== null && typeof msg === "object") {
       traversable(msg);
-      const role = tagString(readOwn(msg, "role"), state);
-      const type = responses ? tagString(readOwn(msg, "type"), state) : undefined;
+      // Sniff enum saja: injector hanya membandingkan role dengan
+      // system/developer dan type dengan message; nilai role/type
+      // lain (huge/lone-surrogate sekalipun) tidak menyeberang.
+      const roleRead = readOwn(msg, "role");
+      const role = (roleRead.value === "system" || roleRead.value === "developer")
+        ? { t: "string", v: roleRead.value } : { t: "other" };
+      const type = responses
+        ? (readOwn(msg, "type").value === "message"
+          ? { t: "string", v: "message" } : { t: "other" })
+        : undefined;
       // Proyeksi minimal: content hanya dibaca injector untuk
       // system/developer (responses: hanya type message). Content
       // user/assistant/tool tidak menyeberang sama sekali.
-      const relevant = (role.t === "string" && (role.v === "system" || role.v === "developer"))
-        && (!responses || (type.t === "string" && type.v === "message"));
+      const relevant = role.t === "string" && (!responses || type.t === "string");
       const item = {
         t: "object",
         role,
@@ -298,19 +326,36 @@ function projectGeminiSys(read, state) {
 }
 
 function projectGeminiHolder(obj, state) {
-  const snake = readOwn(obj, "system_instruction");
-  const camel = readOwn(obj, "systemInstruction");
+  // Cerminan injector: key dipilih dari KEPEMILIKAN system_instruction
+  // (hasOwnProperty), bukan keberadaan di rantai proto. Hanya key
+  // terpilih yang dibaca; key lain tidak disentuh sama sekali
+  // (getter/huge/warisan di sana tidak memicu fallback).
+  const hasSnake = !!Object.getOwnPropertyDescriptor(obj, "system_instruction");
+  if (hasSnake) {
+    return {
+      hasSnake: true,
+      snake: projectGeminiSys(readOwn(obj, "system_instruction"), state),
+      camel: { t: "absent" },
+    };
+  }
   return {
-    hasSnake: snake.present,
-    snake: projectGeminiSys(snake, state),
-    camel: projectGeminiSys(camel, state),
+    hasSnake: false,
+    snake: { t: "absent" },
+    camel: projectGeminiSys(readOwn(obj, "systemInstruction"), state),
   };
 }
 
-function projectKiroUser(read, state) {
-  if (!read.present || !read.value) return { t: "absent" };
+/**
+ * Target Kiro pertama (satu-satunya content yang menyeberang).
+ * read = descriptor userInputMessage yang sudah dibaca. Return
+ * proyeksi user, atau null bila bukan target (falsy).
+ */
+function projectKiroTarget(read, state) {
+  if (!read.present || !read.value) return null;
   const value = read.value;
   if (typeof value !== "object") {
+    // Fungsi bisa membawa .content yang dibaca injector -> fallback.
+    // Primitif truthy lain: content injector selalu "".
     if (typeof value === "function") throw new Ineligible("function kiro user");
     return { t: "truthy" };
   }
@@ -318,16 +363,37 @@ function projectKiroUser(read, state) {
   return { t: "object", content: tagString(readOwn(value, "content"), state) };
 }
 
-function projectKiro(read, state) {
-  if (!read.present) return { t: "absent" };
+/**
+ * Sniff Kiro + (bila cabang Kiro terpilih) proyeksi target.
+ * Urutan baca cerminan JS: isKiroBody memindai history sampai
+ * user/assistant truthy pertama lalu currentMessage; injectKiro
+ * memindai sampai user pertama lalu currentMessage. Gabungan
+ * efektif: pindai history, berhenti total di user pertama
+ * (item sesudahnya + currentMessage tidak dibaca), assistant
+ * hanya dibaca sampai sniff terbukti, currentMessage hanya
+ * dibaca bila tidak ada target history. Content hanya target
+ * pertama yang menyeberang.
+ * Return { isKiro, projection } — projection hanya bermakna
+ * untuk cabang Kiro; pemanggil menggantinya tag absent bila
+ * cabang lain terpilih.
+ */
+function sniffKiro(body, format, state) {
+  const read = readOwn(body, "conversationState");
+  if (!read.present) return { isKiro: false, projection: { t: "absent" } };
   const cs = read.value;
   if (cs === null || typeof cs !== "object") {
-    if (typeof cs === "function") throw new Ineligible("function conversationState");
-    return { t: "other" };
+    // Label kiro: injectKiro tetap membaca cs.history pada fungsi
+    // -> fallback. Selain itu cs primitif/fungsi bukan Kiro.
+    if (typeof cs === "function" && format === "kiro") {
+      throw new Ineligible("function conversationState");
+    }
+    return { isKiro: false, projection: { t: "other" } };
   }
   traversable(cs);
   const historyRead = readOwn(cs, "history");
   let history;
+  let isKiro = false;
+  let targetFound = false;
   if (!historyRead.present) {
     history = { t: "absent" };
   } else if (!Array.isArray(historyRead.value)) {
@@ -343,10 +409,18 @@ function projectKiro(read, state) {
       const item = el.present ? el.value : undefined;
       if (item !== null && typeof item === "object") {
         traversable(item);
-        items.push({
-          user: projectKiroUser(readOwn(item, "userInputMessage"), state),
-          assistant: !!readOwn(item, "assistantResponseMessage").value,
-        });
+        const userRead = readOwn(item, "userInputMessage");
+        const target = projectKiroTarget(userRead, state);
+        if (target) {
+          items.push({ user: target, assistant: false });
+          isKiro = true;
+          targetFound = true;
+          break; // item sesudah target + current tidak dibaca JS
+        }
+        // Assistant hanya untuk sniff, dan hanya sampai terbukti.
+        const assistant = isKiro ? false : !!readOwn(item, "assistantResponseMessage").value;
+        if (assistant) isKiro = true;
+        items.push({ user: { t: "absent" }, assistant });
       } else if (typeof item === "function") {
         throw new Ineligible("function kiro item");
       } else {
@@ -355,79 +429,134 @@ function projectKiro(read, state) {
     }
     history = { t: "array", items };
   }
-  const currentRead = readOwn(cs, "currentMessage");
-  let current;
-  if (!currentRead.present || currentRead.value === null
-    || typeof currentRead.value !== "object") {
-    if (typeof currentRead.value === "function") {
-      throw new Ineligible("function currentMessage");
+  let current = { t: "absent" };
+  if (!targetFound) {
+    const currentRead = readOwn(cs, "currentMessage");
+    if (!currentRead.present || currentRead.value === null
+      || typeof currentRead.value !== "object") {
+      if (typeof currentRead.value === "function") {
+        throw new Ineligible("function currentMessage");
+      }
+      current = { t: currentRead.present ? "other" : "absent" };
+    } else {
+      traversable(currentRead.value);
+      const target = projectKiroTarget(
+        readOwn(currentRead.value, "userInputMessage"), state);
+      if (target) isKiro = true;
+      current = { t: "object", user: target ?? { t: "absent" } };
     }
-    current = { t: currentRead.present ? "other" : "absent" };
-  } else {
-    traversable(currentRead.value);
-    current = {
-      t: "object",
-      user: projectKiroUser(readOwn(currentRead.value, "userInputMessage"), state),
-    };
   }
-  return { t: "object", history, current };
+  return { isKiro, projection: { t: "object", history, current } };
 }
 
+const ABSENT = () => ({ t: "absent" });
+
 /**
- * Proyeksi field yang dibaca injector; null bila tidak layak
- * (getter/proxy/non-polos/lone-surrogate/cap). Diekspor untuk
- * generator golden + bench; jalur produksi lewat tryNativeInject.
+ * Proyeksi SADAR-DISPATCH field cabang terpilih; null bila tidak
+ * layak (getter/proxy/non-polos/lone-surrogate/cap di cabang
+ * terpilih). Urutan dispatch cerminan persis injector asli:
+ * Kiro (sniff bentuk / label) -> Claude -> Gemini -> instructions
+ * string -> messages[] -> input[] -> input string (tag saja).
+ * Field tak terpilih = tag absent, nilainya tidak dibaca sama
+ * sekali. Diekspor untuk generator golden + bench; jalur
+ * produksi lewat tryNativeInject.
  */
 export function projectSystemInject(body, format, prompt, position, createInstructions) {
   try {
     if (!body || typeof body !== "object" || typeof prompt !== "string") return null;
-    traversable(body);
     const state = { items: 0, bytes: 0 };
     stringSafe(prompt, state);
-    if (typeof format === "string") stringSafe(format, state);
-    if (typeof position === "string") stringSafe(position, state);
-    stringSafe(CLAUDE_SYSTEM_PROMPT, state);
-    const requestRead = readOwn(body, "request");
-    let request;
-    if (!requestRead.present) {
-      request = { t: "absent" };
-    } else if (requestRead.value === null || typeof requestRead.value !== "object") {
-      // typeof function !== "object": injector asli memakai body.
-      request = { t: "other" };
-    } else {
-      traversable(requestRead.value);
-      request = { t: "object", ...projectGeminiHolder(requestRead.value, state) };
-    }
-    const holder = projectGeminiHolder(body, state);
-    return {
-      v: 1,
-      format: typeof format === "string" ? format : null,
-      prompt,
-      position: typeof position === "string" ? position : null,
-      createInstructions: !!createInstructions,
-      claudeSystemPrompt: CLAUDE_SYSTEM_PROMPT,
-      body: {
-        instructions: tagString(readOwn(body, "instructions"), state),
-        messages: projectMessages(readOwn(body, "messages"), state, false),
-        input: (() => {
-          const read = readOwn(body, "input");
-          if (read.present && typeof read.value === "string") {
-            return { t: "string", v: stringSafe(read.value, state) };
-          }
-          return projectMessages(read, state, true);
-        })(),
-        system: projectClaudeSystem(readOwn(body, "system"), state),
-        request,
-        hasSnake: holder.hasSnake,
-        snake: holder.snake,
-        camel: holder.camel,
-        conversationState: projectKiro(readOwn(body, "conversationState"), state),
-      },
+    // Sniff enum saja: format/position hanya dibandingkan injector
+    // dengan label dikenal; nilai lain tidak menyeberang.
+    const formatTag = ["kiro", "claude", "gemini", "gemini-cli", "vertex", "antigravity"]
+      .includes(format) ? format : null;
+    const positionTag = position === "prepend" ? "prepend" : null;
+    const projectedBody = {
+      instructions: ABSENT(),
+      messages: ABSENT(),
+      input: ABSENT(),
+      system: ABSENT(),
+      request: ABSENT(),
+      hasSnake: false,
+      snake: ABSENT(),
+      camel: ABSENT(),
+      conversationState: ABSENT(),
     };
+    // CLAUDE_SYSTEM_PROMPT hanya menyeberang untuk blok system
+    // Claude terpilih (satu-satunya pemakai di Rust).
+    let claudeSystemPrompt = "";
+    const finish = () => ({
+      v: 1,
+      format: formatTag,
+      prompt,
+      position: positionTag,
+      createInstructions: !!createInstructions,
+      claudeSystemPrompt,
+      body: projectedBody,
+    });
+    // Prompt kosong: injector asli no-op sebelum membaca field apa pun.
+    if (!prompt) return finish();
+    traversable(body);
+
+    const kiro = sniffKiro(body, format, state);
+    if (kiro.isKiro || format === "kiro") {
+      projectedBody.conversationState = kiro.projection;
+      return finish();
+    }
+    if (format === "claude") {
+      const system = projectClaudeSystem(readOwn(body, "system"), state);
+      projectedBody.system = system;
+      if (system.t === "array") {
+        claudeSystemPrompt = stringSafe(CLAUDE_SYSTEM_PROMPT, state);
+      }
+      return finish();
+    }
+    if (format === "gemini" || format === "gemini-cli"
+      || format === "vertex" || format === "antigravity") {
+      // Holder terpilih saja: body.request bila objek, selain itu
+      // body. Sniff request hanya tag/keberadaan.
+      const requestRead = readOwn(body, "request");
+      if (requestRead.present && requestRead.value !== null
+        && typeof requestRead.value === "object") {
+        traversable(requestRead.value);
+        projectedBody.request = { t: "object", ...projectGeminiHolder(requestRead.value, state) };
+      } else {
+        projectedBody.request = requestRead.present ? { t: "other" } : ABSENT();
+        Object.assign(projectedBody, projectGeminiHolder(body, state));
+      }
+      return finish();
+    }
+    const instructionsRead = readOwn(body, "instructions");
+    if (typeof instructionsRead.value === "string") {
+      projectedBody.instructions = {
+        t: "string", v: stringSafe(instructionsRead.value, state),
+      };
+      return finish();
+    }
+    projectedBody.instructions = instructionsRead.present ? { t: "other" } : ABSENT();
+    const messagesRead = readOwn(body, "messages");
+    if (Array.isArray(messagesRead.value)) {
+      projectedBody.messages = projectMessages(messagesRead, state, false);
+      return finish();
+    }
+    projectedBody.messages = messagesRead.present ? { t: "other" } : ABSENT();
+    const inputRead = readOwn(body, "input");
+    if (Array.isArray(inputRead.value)) {
+      projectedBody.input = projectMessages(inputRead, state, true);
+      return finish();
+    }
+    if (typeof inputRead.value === "string") {
+      // Tag saja: nilai input string tidak pernah dipakai injector.
+      projectedBody.input = { t: "string" };
+      return finish();
+    }
+    projectedBody.input = inputRead.present ? { t: "other" } : ABSENT();
+    return finish();
   } catch {
     return null;
   }
 }
+
 
 // ─── Apply ───────────────────────────────────────────────────────────
 

@@ -100,3 +100,20 @@ selama fallback > 0 atau ada unit gagal gate.
   Kesimpulan jujur: TIDAK di-wire default; flag tetap opt-in,
   default injector JS asli. Envelope JSON memang lebih mahal
   daripada mutasi JS langsung untuk unit sekecil ini.
+- REVISE reviewer (21 Des 2026): proyeksi sadar-dispatch (P2) —
+  nilai tak terpakai tidak menyeberang: input string tag saja
+  tanpa nilai, Kiro content hanya target pertama (item sesudah
+  target + currentMessage tidak dibaca), system/gemini/messages/
+  input content hanya cabang terpilih (Gemini hanya holder+key
+  terpilih, snake dari kepemilikan hasOwnProperty), sniff
+  tag/keberadaan/enum (role/type/format/position). Getter/huge/
+  lone-surrogate di cabang tak terpakai tidak lagi memicu
+  fallback. P3: hole array berproto (nilai warisan
+  Array.prototype[i]) -> fallback JS asli; bench nol ukuran
+  gate -> kesimpulan non-gate, tidak klaim lulus. Golden 375
+  diregen dari JS hidup (expected tidak berubah, total byte
+  proyeksi 240523 -> 202783), replay Rust + differential
+  flag on/off + fuzz 20000 kasus mismatch 0. Bench ulang tetap
+  KALAH gate 1.5x di 4/4 ukuran gate (L2 kecil 0.17x, sedang
+  0.06x, besar 0.11x, claude-array 0.05x; VM 21 Des 2026):
+  flag tetap opt-in, default injector JS asli.

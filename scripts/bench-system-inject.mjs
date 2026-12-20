@@ -4,7 +4,8 @@
 // envelope + apply) lawan injector JS asli flag mati.
 // Sekuensial + warmup per jalur; gate jujur 1.5x untuk L2:
 // kalah = flag tetap opt-in, default tidak di-wire (memang begitu).
-// Run singkat (<50ms per pengukuran) dilabeli non-gate.
+// Run singkat (<50ms per pengukuran) dilabeli non-gate; nol ukuran
+// gate = kesimpulan non-gate, tidak pernah klaim lulus (REVISE P3).
 // Jalankan: node scripts/bench-system-inject.mjs [iterasi]
 import { performance } from "node:perf_hooks";
 
@@ -60,7 +61,8 @@ if (!native.isSystemInjectNative()) {
 }
 
 console.log("bench system-inject: L1 plan murni, L2 penuh (proyeksi+envelope+apply), JS asli");
-let allGatePass = true;
+let gateCount = 0;
+let gatePassCount = 0;
 for (const size of SIZES) {
   const iters = Math.max(50, Math.round(size.iters * scale));
   const format = formatOf(size);
@@ -90,7 +92,10 @@ for (const size of SIZES) {
   const ratioL1 = js.nsPerOp / l1.nsPerOp;
   const isGate = js.gate && l2.gate;
   const pass = ratioL2 >= 1.5;
-  if (isGate && !pass) allGatePass = false;
+  if (isGate) {
+    gateCount += 1;
+    if (pass) gatePassCount += 1;
+  }
   console.log(
     `${size.name}: JS ${js.nsPerOp.toFixed(0)}ns/op | L1 ${l1.nsPerOp.toFixed(0)}ns/op (${ratioL1.toFixed(2)}x) `
     + `| L2 ${l2.nsPerOp.toFixed(0)}ns/op (${ratioL2.toFixed(2)}x) `
@@ -98,6 +103,10 @@ for (const size of SIZES) {
     + `| ${isGate ? (pass ? "GATE L2 >=1.5x LULUS" : "GATE L2 >=1.5x KALAH") : "non-gate (run singkat)"}`,
   );
 }
-console.log(allGatePass
-  ? "kesimpulan: L2 lulus gate 1.5x di semua ukuran gate"
-  : "kesimpulan: L2 KALAH gate 1.5x di sebagian/semua ukuran -> flag tetap opt-in, default JS (tidak di-wire default)");
+if (gateCount === 0) {
+  console.log("kesimpulan: non-gate (nol ukuran gate, semua run singkat) -> tidak ada kesimpulan gate; flag tetap opt-in, default JS");
+} else if (gatePassCount === gateCount) {
+  console.log(`kesimpulan: L2 lulus gate 1.5x di semua ${gateCount} ukuran gate`);
+} else {
+  console.log(`kesimpulan: L2 KALAH gate 1.5x di ${gateCount - gatePassCount}/${gateCount} ukuran gate -> flag tetap opt-in, default JS (tidak di-wire default)`);
+}

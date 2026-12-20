@@ -147,16 +147,21 @@ describe("fallback matrix (flag nyala, JS asli sekali, hasil identik)", () => {
     expect(inner.messages[0].content).toBe(`hello\n\n${P}`);
   });
 
-  it("lone surrogate di prompt / content / format", () => {
+  it("lone surrogate di prompt / content terpilih; format asing tag saja", () => {
     const a = { messages: [{ role: "system", content: "hello" }] };
     expectFallback(a, FORMATS.OPENAI, "rusak \uD800 prompt");
     expect(a.messages[0].content).toBe("hello\n\nrusak \uD800 prompt");
     const b = { messages: [{ role: "system", content: "hello \uDC00" }] };
     expectFallback(b, FORMATS.OPENAI, P);
     expect(b.messages[0].content).toBe(`hello \uDC00\n\n${P}`);
+    // Format hanya di-sniff sebagai enum label dikenal (REVISE P2):
+    // nilai asing/lone-surrogate tidak menyeberang, native jalan.
+    process.env.YUR_NATIVE_SYSTEM_INJECT = "1";
     const c = { messages: [{ role: "system", content: "hello" }] };
-    expectFallback(c, "openai\uD800", P);
+    const beforeC = systemInjectNativeStats();
+    injectSystemPrompt(c, "openai\uD800", P);
     expect(c.messages[0].content).toBe(`hello\n\n${P}`);
+    expect(systemInjectNativeStats().native).toBe(beforeC.native + 1);
   });
 
   it("objek non-polos (class instance)", () => {
@@ -261,5 +266,141 @@ describe("apply throw fail-open tanpa fallback ganda", () => {
     expect(() => injectSystemPrompt({ messages: [] }, FORMATS.OPENAI, P, null)).toThrow();
     process.env.YUR_NATIVE_SYSTEM_INJECT = "1";
     expect(() => injectSystemPrompt({ messages: [] }, FORMATS.OPENAI, P, null)).toThrow();
+  });
+});
+
+describe("REVISE P2 proyeksi sadar-dispatch: nilai tak terpakai tidak menyeberang", () => {
+  const projJson = (body, format, opts = {}) => {
+    const pr = projectSystemInject(body, format, opts.prompt ?? P,
+      opts.position ?? "append", opts.createInstructions ?? false);
+    expect(pr, "proyeksi harus layak (native, bukan fallback)").not.toBeNull();
+    return JSON.stringify(pr);
+  };
+
+  it("input string: tag saja, nilai tidak menyeberang", () => {
+    const s = projJson({ input: "RAHASIA_INPUT_STRING" }, "openai", { createInstructions: true });
+    expect(s).not.toContain("RAHASIA_INPUT_STRING");
+    process.env.YUR_NATIVE_SYSTEM_INJECT = "1";
+    const before = systemInjectNativeStats();
+    const body = { input: "halo" };
+    injectSystemPrompt(body, "openai", P, { createInstructions: true });
+    expect(body.instructions).toBe(P);
+    expect(systemInjectNativeStats().native).toBe(before.native + 1);
+  });
+
+  it("kiro: content hanya target pertama, current tidak dibaca", () => {
+    const s = projJson({ conversationState: {
+      history: [
+        { userInputMessage: { content: "TARGET1" } },
+        { userInputMessage: { content: "RAHASIA_KIRO2" } },
+      ],
+      currentMessage: { userInputMessage: { content: "RAHASIA_KIRO_CUR" } },
+    } }, "kiro");
+    expect(s).toContain("TARGET1");
+    expect(s).not.toContain("RAHASIA_KIRO2");
+    expect(s).not.toContain("RAHASIA_KIRO_CUR");
+    // Getter currentMessage tidak disentuh bila target history ada.
+    const cs = { history: [{ userInputMessage: { content: "hi" } }] };
+    Object.defineProperty(cs, "currentMessage", { enumerable: true, get() { throw new Error("tidak boleh dibaca"); } });
+    expect(projJson({ conversationState: cs }, "kiro")).toContain("hi");
+  });
+
+  it("claude/gemini/instructions/messages/input: content hanya cabang terpilih", () => {
+    expect(projJson({
+      system: "sys", messages: [{ role: "system", content: "RAHASIA_MSG" }],
+      input: [{ type: "message", role: "system", content: "RAHASIA_IN" }],
+      systemInstruction: { parts: [{ text: "RAHASIA_GEM" }] },
+    }, "claude")).not.toContain("RAHASIA_");
+    expect(projJson({
+      system_instruction: { parts: [{ text: "SNAKE" }] },
+      systemInstruction: { parts: [{ text: "RAHASIA_CAMEL" }] },
+      messages: [{ role: "system", content: "RAHASIA_MSG" }], system: "RAHASIA_SYS",
+    }, "gemini")).not.toContain("RAHASIA_");
+    expect(projJson({
+      request: { systemInstruction: { parts: [{ text: "REQ" }] } },
+      systemInstruction: { parts: [{ text: "RAHASIA_BODY" }] },
+    }, "antigravity")).not.toContain("RAHASIA_BODY");
+    expect(projJson({
+      instructions: "inst", messages: [{ role: "system", content: "RAHASIA_MSG" }],
+      input: [{ type: "message", role: "system", content: "RAHASIA_IN" }], system: "RAHASIA_SYS",
+    }, "openai")).not.toContain("RAHASIA_");
+    expect(projJson({
+      messages: [{ role: "system", content: "m" }],
+      input: [{ type: "message", role: "system", content: "RAHASIA_IN" }],
+      system: "RAHASIA_SYS", systemInstruction: { parts: [{ text: "RAHASIA_GEM" }] },
+    }, "openai")).not.toContain("RAHASIA_");
+    expect(projJson({
+      messages: "bukan-array",
+      input: [{ type: "message", role: "system", content: "r" }],
+      system: "RAHASIA_SYS", systemInstruction: { parts: [{ text: "RAHASIA_GEM" }] },
+    }, "openai-responses")).not.toContain("RAHASIA_");
+  });
+
+  it("getter/huge/lone-surrogate di cabang tak terpakai tidak memicu fallback", () => {
+    process.env.YUR_NATIVE_SYSTEM_INJECT = "1";
+    const body = { system: "sys" };
+    Object.defineProperty(body, "messages", {
+      enumerable: true,
+      get() { return [{ role: "system", content: "x" }]; },
+    });
+    const before = systemInjectNativeStats();
+    injectSystemPrompt(body, "claude", P);
+    expect(body.system).toBe(`sys\n\n${P}`);
+    expect(systemInjectNativeStats().native).toBe(before.native + 1);
+    expect(systemInjectNativeStats().fallback).toBe(before.fallback);
+    expect(projectSystemInject(
+      { system: "sys", messages: [{ role: "system", content: "x".repeat(2 * 1024 * 1024) }] },
+      "claude", P, "append", false)).not.toBeNull();
+    expect(projectSystemInject(
+      { system: "sys", messages: [{ role: "system", content: "bad \uD800" }] },
+      "claude", P, "append", false)).not.toBeNull();
+    // system_instruction warisan proto diabaikan (hasOwnProperty JS):
+    // camel milik sendiri yang dipakai, native jalan.
+    Object.prototype.system_instruction = { parts: [{ text: "RAHASIA_WARISAN" }] };
+    try {
+      const s2 = projJson({ systemInstruction: { parts: [{ text: "camel" }] } }, "gemini");
+      expect(s2).toContain("camel");
+      expect(s2).not.toContain("RAHASIA_WARISAN");
+    } finally {
+      delete Object.prototype.system_instruction;
+    }
+    // Role/type non-relevan: nilai tidak menyeberang, tidak memicu cap/surrogate.
+    const s = projJson({ messages: [{ role: `user\uD800${"x".repeat(100000)}`, content: "hi" }] }, "openai");
+    expect(s.length).toBeLessThan(10000);
+  });
+});
+
+describe("REVISE P3 hole proto fallback + bench nol gate", () => {
+  it("hole array dengan nilai warisan Array.prototype -> fallback JS asli", () => {
+    process.env.YUR_NATIVE_SYSTEM_INJECT = "1";
+    const protoMsg = { role: "system", content: "proto-hello" };
+    Array.prototype[0] = protoMsg;
+    try {
+      const before = systemInjectNativeStats();
+      const body = { messages: new Array(1) };
+      injectSystemPrompt(body, "openai", P);
+      const after = systemInjectNativeStats();
+      expect(after.fallback).toBe(before.fallback + 1);
+      expect(after.native).toBe(before.native);
+      // JS asli membaca warisan di hole dan memutasinya, tanpa insert own.
+      expect(protoMsg.content).toBe(`proto-hello\n\n${P}`);
+      expect(body.messages.length).toBe(1);
+      expect(Object.prototype.hasOwnProperty.call(body.messages, 0)).toBe(false);
+      // Hole proto di blok Claude juga fallback.
+      expect(projectSystemInject({ system: new Array(1), messages: [] },
+        "claude", P, "append", false)).toBeNull();
+    } finally {
+      delete Array.prototype[0];
+    }
+  });
+
+  it("bench nol ukuran gate: kesimpulan non-gate, bukan lulus", () => {
+    const root = new URL("../../", import.meta.url).pathname;
+    const out = execFileSync(process.execPath,
+      [join(root, "scripts/bench-system-inject.mjs"), "0.001"],
+      { encoding: "utf8", timeout: 60000 });
+    expect(out).toContain("non-gate");
+    expect(out).not.toContain("lulus gate");
+    expect(out).toMatch(/kesimpulan:.*non-gate/);
   });
 });

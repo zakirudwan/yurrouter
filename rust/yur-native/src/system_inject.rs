@@ -13,9 +13,11 @@
 //! Urutan dispatch cerminan persis JS: Kiro (bentuk conversationState
 //! atau label format), lalu Claude, lalu Gemini/Gemini-CLI/Vertex/
 //! Antigravity, lalu instructions string, messages[], input[], dan
-//! input string (+createInstructions). Dedup segmen SEP persis,
-//! cache/identity Claude, snake/camel + request Gemini, user
-//! pertama Kiro.
+//! input string (+createInstructions). Proyeksi sadar-dispatch
+//! (REVISE P2): field tak terpilih tag absent, input string tag
+//! saja tanpa nilai, Kiro content hanya target pertama. Dedup
+//! segmen SEP persis, cache/identity Claude, snake/camel +
+//! request Gemini, user pertama Kiro.
 
 use crate::translator::{parse_json, stringify_json, Json};
 
@@ -569,7 +571,8 @@ pub fn system_inject_plan(projection: &Json) -> Option<Json> {
     if let Some(arr) = items(body.get("input"))? {
         return plan_messages(&ctx, arr, true);
     }
-    if tag_string(body.get("input"))?.is_some() {
+    // Input string: tag saja, nilai tidak menyeberang (REVISE P2).
+    if matches!(tag(body.get("input")), Some(("string", _))) {
         if ctx.create_instructions {
             return Some(Json::obj(vec![
                 ("op", Json::str("setBody")),
@@ -784,6 +787,27 @@ mod tests {
             ok += 1;
         }
         assert_eq!(ok, cases.len());
+    }
+
+    #[test]
+    fn input_string_tag_saja_tanpa_nilai() {
+        // REVISE P2: {t:"string"} tanpa v tetap dispatch input-string.
+        let body = format!(
+            r#"{{"instructions":{ABSENT},"messages":{ABSENT},"input":{{"t":"string"}},"system":{ABSENT},"request":{ABSENT},"hasSnake":false,"snake":{ABSENT},"camel":{ABSENT},"conversationState":{ABSENT}}}"#
+        );
+        let op = plan(&proj(&body, r#""openai""#));
+        assert_eq!(op.get("op").and_then(|v| v.as_str()), Some("none"));
+        let create = proj(&body, r#""openai""#).replace(
+            r#""createInstructions":false"#,
+            r#""createInstructions":true"#,
+        );
+        let op = plan(&create);
+        assert_eq!(op.get("op").and_then(|v| v.as_str()), Some("setBody"));
+        assert_eq!(
+            op.get("field").and_then(|v| v.as_str()),
+            Some("instructions")
+        );
+        assert_eq!(op.get("value").and_then(|v| v.as_str()), Some("P"));
     }
 
     #[test]
