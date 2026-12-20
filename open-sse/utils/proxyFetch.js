@@ -223,8 +223,12 @@ async function resolveRealIP(hostname) {
  */
 function shouldBypassMitmDns(url) {
   try {
-    const hostname = new URL(url).hostname;
-    return MITM_BYPASS_HOSTS.some(host => hostname.includes(host));
+    // Match persis / suffix bertitik saja: includes() menerima host
+    // penyerang "cloudcode-pa.googleapis.com.evil.test" ke cabang yang
+    // me-resolve via Google DNS + connect IP hasil resolve tanpa cek
+    // privat. Trailing dot FQDN dinormalisasi supaya host sah tetap masuk.
+    const hostname = new URL(url).hostname.toLowerCase().replace(/\.+$/, "");
+    return MITM_BYPASS_HOSTS.some(host => hostname === host || hostname.endsWith(`.${host}`));
   } catch { return false; }
 }
 
@@ -395,12 +399,17 @@ async function fetchWithTlsFallback(url, options, proxyUrl, forceFreshSocket = f
   try {
     // Protocol adapters may need Node's HTTP/1 transport on the direct path.
     // Keep proxy/no-proxy resolution and strict-proxy enforcement here.
-    if (!proxyUrl && options.directFetch) return await options.directFetch(url, options);
+    // Dispatcher eksplisit (mis. pin SSRF) tidak boleh diganti directFetch:
+    // adapter mengabaikan dispatcher, pin gugur diam-diam.
+    if (!proxyUrl && options.directFetch && !options.dispatcher) return await options.directFetch(url, options);
     const dispatcher = options.dispatcher ?? await getDispatcher(proxyUrl, false, forceFreshSocket);
     return await rawFetch(url, { ...options, dispatcher });
   } catch (err) {
     // 9RouterX #262: insecure TLS retry opt-in saja, default strict.
-    const allowInsecureRetry = options.allowInsecureTlsRetry === true || process.env.ALLOW_INSECURE_TLS_RETRY === "1" || process.env.ALLOW_INSECURE_TLS_RETRY === "true";
+    // Retry insecure menukar dispatcher dengan agent baru tanpa pin:
+    // dispatcher eksplisit (pin SSRF) tidak pernah diganti, error
+    // sertifikat dilempar apa adanya (fail-closed).
+    const allowInsecureRetry = !options.dispatcher && (options.allowInsecureTlsRetry === true || process.env.ALLOW_INSECURE_TLS_RETRY === "1" || process.env.ALLOW_INSECURE_TLS_RETRY === "true");
     const isStrictSsl = options.strictTls === true || process.env.STRICT_SSL === "true" || process.env.STRICT_SSL === "1";
     if (allowInsecureRetry && !isStrictSsl && isTlsCertError(err)) {
       if (!isBodyReplaySafe(options.body)) {
@@ -553,6 +562,20 @@ export async function proxyAwareFetch(url, options = {}, proxyOptions = null) {
   const proxyUrl = connectionProxyUrl || envProxyUrl;
   const forceFreshSocket = proxyOptions?.forceFreshSocket === true || options?.forceFreshSocket === true;
 
+  // Dispatcher eksplisit (hop terpin SSRF: connect langsung ke IP
+  // tervalidasi) tidak bisa dikomposisi dengan proxy env/koneksi: dulu
+  // dispatcher menang diam-diam di fetchWithTlsFallback dan request
+  // egress direct melewati proxy yang dikonfigurasi (IP asli terekspos).
+  // Tolak eksplisit fail-closed. Jalur tanpa dispatcher (termasuk
+  // fetchConfigured lokal) tidak berubah: proxy tetap dipakai.
+  if (options?.dispatcher && proxyUrl) {
+    throw new Error(
+      `[ProxyFetch] Proxy ${safeProxyHost(proxyUrl)} aktif untuk ${safeTargetHost(targetUrl)} `
+      + "tetapi request membawa dispatcher eksplisit (pinning); menolak agar tidak egress "
+      + "direct diam-diam melewati proxy (set NO_PROXY untuk host ini atau lepas dispatcher)",
+    );
+  }
+
   // Protocol adapters that own their transport (wreq-js TLS impersonation)
   // cannot use an undici dispatcher: they must drive the proxy themselves.
   // Only adapters that declare `proxyCapable` opt in — any other adapter
@@ -625,8 +648,10 @@ export async function proxyAwareFetch(url, options = {}, proxyOptions = null) {
     }
   }
 
-  // MITM DNS bypass: for known MITM-intercepted hosts, resolve real IP to avoid DNS spoof
-  if (shouldBypassMitmDns(targetUrl)) {
+  // MITM DNS bypass: for known MITM-intercepted hosts, resolve real IP to avoid DNS spoof.
+  // Dispatcher eksplisit (pin SSRF) melewati cabang ini: resolveRealIP via
+  // Google DNS + connect IP-nya mengabaikan pin dan tanpa cek privat.
+  if (!options?.dispatcher && shouldBypassMitmDns(targetUrl)) {
     if (proxyUrl) {
       // Proxy resolves DNS externally (not affected by /etc/hosts) — use proxy directly
       try {

@@ -20,6 +20,7 @@
 // same address to hex form ("::ffff:7f00:1") — a mismatch, not an oversight.
 
 import dns from "node:dns";
+import { Agent } from "undici";
 
 const BLOCKED_HOSTNAMES = new Set(["localhost", "ip6-localhost", "ip6-loopback"]);
 const BLOCKED_SUFFIXES = [".internal", ".local", ".localhost"];
@@ -200,65 +201,98 @@ export function assertPublicUrl(rawUrl) {
 // domain that merely *resolves* to a private/loopback/metadata address (wildcard-DNS
 // services like nip.io/sslip.io, or an attacker-controlled domain with an A record
 // pointed at 127.0.0.1) is rejected too, not just IPs typed directly into the URL.
-// Host-only variant for non-http proxy URLs (socks5:// etc.): same
-// private/reserved + DNS checks, without the http/https scheme rule.
-export async function assertPublicHostResolved(rawUrl, { strictDns = false } = {}) {
-  const parsed = new URL(rawUrl);
-  const host = normalizeHost(parsed.hostname);
-  if (!host || isBlockedHost(host)) throw new Error("Blocked URL: internal host");
-  const bracketless = host.replace(/^\[|\]$/g, "");
-  if (ipv4ToInt(bracketless) !== null || bracketless.includes(":")) return;
-  let addresses;
-  try {
-    let timer;
-    try {
-      addresses = await Promise.race([
-        dns.promises.lookup(host, { all: true, verbatim: true }),
-        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("dns timeout")), 3000); timer.unref?.(); }),
-      ]);
-    } finally { clearTimeout(timer); }
-  } catch {
-    if (strictDns) throw new Error("Blocked URL: DNS resolution failed");
-    return;
+//
+// Batch pinning 1a: resolve SEKALI, validasi SEMUA alamat, dan alamat yang
+// sama dipakai connect (createPinnedDispatcher) — cek-lalu-fetch terpisah
+// adalah TOCTOU DNS rebinding (resolver berubah di antara keduanya).
+// Fail-closed total: resolve kosong/error/timeout/alamat malformed = tolak.
+// Dulu default-nya fail-open (strictDns opt-in); entry yang memang boleh
+// privat/lokal sudah melewati guard ini di pemanggil (isLocalRequest /
+// fetchConfigured), jadi menutup fail-open tidak mengubah semantik itu.
+// Parameter strictDns dipertahankan untuk kompatibilitas pemanggil lama,
+// sekarang tidak berpengaruh (selalu strict).
+
+function isBlockedResolvedAddress(address, family) {
+  if (family === 4) return ipv4ToInt(address) === null || isBlockedIpv4(address);
+  if (family === 6) {
+    const groups = parseIPv6ToGroups(String(address).toLowerCase());
+    return groups === null || isBlockedIpv6Groups(groups);
   }
-  for (const { address, family } of addresses) {
-    if (family === 4 ? isBlockedIpv4(address) : isBlockedIpv6Groups(parseIPv6ToGroups(address) || [])) {
-      throw new Error("Blocked URL: hostname resolves to an internal host");
-    }
-  }
+  return true; // family tak dikenal = malformed, fail-closed
 }
 
-export async function assertPublicUrlResolved(rawUrl, { strictDns = false } = {}) {
-  const parsed = assertHttpUrl(rawUrl);
-  const host = normalizeHost(parsed.hostname);
-  if (isBlockedHost(host)) throw new Error("Blocked URL: internal host");
-
-  // Already a literal IPv4/IPv6 address — isBlockedHost above already covered it,
-  // no DNS lookup applies (and dns.lookup would just echo it back anyway).
+// Resolve host -> daftar alamat publik tervalidasi, atau throw Blocked URL.
+// Literal IP publik dikembalikan apa adanya tanpa DNS.
+async function resolvePublicAddresses(host) {
+  if (!host || isBlockedHost(host)) throw new Error("Blocked URL: internal host");
   const bracketless = host.replace(/^\[|\]$/g, "");
-  if (ipv4ToInt(bracketless) !== null || bracketless.includes(":")) return;
-
-  let addresses;
-  try {
-    let timer;
-    try {
-      addresses = await Promise.race([
-        dns.promises.lookup(host, { all: true, verbatim: true }),
-        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("dns timeout")), 3000); timer.unref?.(); }),
-      ]);
-    } finally { clearTimeout(timer); }
-  } catch {
-    // Default fail-open: resolution failure isn't an SSRF signal by itself.
-    // strictDns (redirect hop executor) fail-closed: DNS gagal saat cek
-    // tidak boleh lolos lalu resolve privat saat fetch.
-    if (strictDns) throw new Error("Blocked URL: DNS resolution failed");
-    return;
+  if (ipv4ToInt(bracketless) !== null) return [{ address: bracketless, family: 4 }];
+  if (bracketless.includes(":")) {
+    if (parseIPv6ToGroups(bracketless) === null) throw new Error("Blocked URL: internal host");
+    return [{ address: bracketless, family: 6 }];
   }
-  for (const { address, family } of addresses) {
-    if (family === 4 ? isBlockedIpv4(address) : isBlockedIpv6Groups(parseIPv6ToGroups(address) || [])) {
+  let addresses;
+  let timer;
+  try {
+    addresses = await Promise.race([
+      dns.promises.lookup(host, { all: true, verbatim: true }),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("dns timeout")), 3000); timer.unref?.(); }),
+    ]);
+  } catch {
+    throw new Error("Blocked URL: DNS resolution failed");
+  } finally { clearTimeout(timer); }
+  if (!Array.isArray(addresses) || addresses.length === 0) {
+    throw new Error("Blocked URL: DNS resolution failed");
+  }
+  for (const entry of addresses) {
+    if (!entry || typeof entry.address !== "string"
+        || isBlockedResolvedAddress(entry.address, entry.family)) {
       throw new Error("Blocked URL: hostname resolves to an internal host");
     }
   }
+  return addresses.map(({ address, family }) => ({ address, family }));
+}
+
+export async function resolvePublicUrlAddresses(rawUrl) {
+  const parsed = assertHttpUrl(rawUrl);
+  return resolvePublicAddresses(normalizeHost(parsed.hostname));
+}
+
+// undici Agent yang connect HANYA ke alamat terpin hasil resolvePublic*:
+// lookup di-override mengembalikan alamat tervalidasi, jadi tidak ada
+// resolusi DNS kedua yang bisa di-rebind. URL/hostname tidak diubah, jadi
+// Host header, TLS SNI, dan validasi sertifikat tetap ke hostname asli.
+export function createPinnedDispatcher(addresses, { connect } = {}) {
+  if (!Array.isArray(addresses) || addresses.length === 0) {
+    throw new Error("Blocked URL: DNS resolution failed");
+  }
+  const pinned = addresses.map(({ address, family }) => ({ address, family }));
+  return new Agent({
+    connect: {
+      ...connect,
+      lookup: (_hostname, options, callback) => {
+        const list = options?.family
+          ? pinned.filter((a) => a.family === options.family)
+          : pinned;
+        if (list.length === 0) {
+          return callback(Object.assign(new Error("getaddrinfo ENOTFOUND pinned"), { code: "ENOTFOUND" }));
+        }
+        if (options?.all) return callback(null, list);
+        return callback(null, list[0].address, list[0].family);
+      },
+    },
+  });
+}
+
+// Host-only variant for non-http proxy URLs (socks5:// etc.): same
+// private/reserved + DNS checks, without the http/https scheme rule.
+export async function assertPublicHostResolved(rawUrl, { strictDns: _strictDns = true } = {}) {
+  const parsed = new URL(rawUrl);
+  await resolvePublicAddresses(normalizeHost(parsed.hostname));
+}
+
+export async function assertPublicUrlResolved(rawUrl, { strictDns: _strictDns = true } = {}) {
+  await resolvePublicUrlAddresses(rawUrl);
 }
 
 // Credential headers native fetch() strips on a cross-origin redirect. Manual
@@ -286,37 +320,142 @@ function assertNoDowngrade(currentUrl, nextUrl) {
 // internal target or a non-http(s) scheme. Bounded to maxRedirects hops
 // (fetch's own default following behavior has no bound relevant here since we
 // never let it auto-follow).
-export async function fetchConfiguredTransport(url, init = {}, { transport, maxRedirects = 5, requirePublicInitial = false } = {}) {
+// Env proxy yang aktif untuk target ini, semantik sama dengan
+// getEnvProxyUrl/shouldBypassByNoProxy di open-sse/utils/proxyFetch.js
+// (patchedFetch): NO_PROXY cocok = proxy tidak aktif; https memakai
+// HTTPS_PROXY, http memakai HTTP_PROXY, ALL_PROXY fallback keduanya.
+// Mengembalikan nama variabelnya (bukan nilainya — bisa berisi kredensial).
+function activeEnvProxyVar(rawUrl) {
+  let parsed;
+  try { parsed = new URL(rawUrl); } catch { return null; }
+  const hostname = parsed.hostname.toLowerCase();
+  const noProxy = process.env.NO_PROXY || process.env.no_proxy || "";
+  const bypassed = noProxy.split(",").map((p) => p.trim().toLowerCase()).filter(Boolean)
+    .some((pattern) => pattern === "*"
+      || (pattern.startsWith(".")
+        ? hostname.endsWith(pattern) || hostname === pattern.slice(1)
+        : hostname === pattern || hostname.endsWith(`.${pattern}`)));
+  if (bypassed) return null;
+  const vars = parsed.protocol === "https:"
+    ? ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"]
+    : ["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"];
+  return vars.find((name) => String(process.env[name] || "").trim()) || null;
+}
+
+// Pin connect langsung ke IP tervalidasi tidak bisa dikomposisi dengan env
+// proxy (proxy yang me-resolve + connect): membiarkan hop terpin jalan
+// berarti egress direct diam-diam melewati proxy yang dikonfigurasi admin
+// (IP asli terekspos). Tolak eksplisit fail-closed; admin bisa set
+// NO_PROXY untuk host ini bila direct memang disengaja. Hanya hop terpin:
+// hop terkonfigurasi lokal/tanpa pin tetap menghormati env proxy seperti
+// sebelumnya lewat patchedFetch.
+function assertNoEnvProxyOnPinnedHop(rawUrl) {
+  const envVar = activeEnvProxyVar(rawUrl);
+  if (envVar) {
+    throw new Error(
+      `Blocked URL: env proxy ${envVar} aktif untuk host ini dan tidak bisa `
+      + "dikomposisi dengan pinning DNS; hop terpin ditolak agar tidak egress "
+      + "direct diam-diam (set NO_PROXY untuk host ini atau matikan env proxy)",
+    );
+  }
+}
+
+export async function fetchConfiguredTransport(url, init = {}, { transport, maxRedirects = 5, requirePublicInitial = false, pinPublicHops = false } = {}) {
   if (typeof transport !== "function") throw new Error("fetchConfiguredTransport: transport wajib fungsi");
   assertHttpUrl(url);
-  if (requirePublicInitial) await assertPublicUrlResolved(url, { strictDns: true });
+  // Pinning tidak bisa dikomposisi dengan dispatcher pemanggil (proxy/TLS
+  // khusus): menimpanya diam-diam akan membuang proxy, membiarkannya
+  // membuang pin. Tolak eksplisit; jalur proxy/relay batch terpisah.
+  // Sama untuk directFetch (transport adapter yang mengabaikan dispatcher
+  // di patchedFetch) dan allowInsecureTlsRetry (menukar dispatcher terpin
+  // dengan agent insecure tanpa pin saat error sertifikat).
+  if (pinPublicHops && init.dispatcher) {
+    throw new Error("Blocked URL: dispatcher pemanggil tidak didukung jalur terpin");
+  }
+  if (pinPublicHops && init.directFetch) {
+    throw new Error("Blocked URL: directFetch pemanggil tidak didukung jalur terpin");
+  }
+  if (pinPublicHops && init.allowInsecureTlsRetry) {
+    throw new Error("Blocked URL: allowInsecureTlsRetry pemanggil tidak didukung jalur terpin");
+  }
+  // Hop yang wajib publik di-resolve+di-pin sebelum connect; hop
+  // terkonfigurasi (fetchConfigured same-origin) tetap tanpa pin supaya
+  // baseUrl privat/lokal admin (mis. Ollama localhost) tidak rusak.
+  let pinnedDispatcher = null;
+  if (requirePublicInitial) {
+    if (pinPublicHops) assertNoEnvProxyOnPinnedHop(url);
+    const addresses = await resolvePublicUrlAddresses(url);
+    if (pinPublicHops) pinnedDispatcher = createPinnedDispatcher(addresses);
+  }
   const configuredOrigin = new URL(url).origin;
   let currentUrl = url;
   let leftConfigured = false;
   let currentInit = { ...init, headers: new Headers(init.headers) };
   for (let hop = 0; ; hop++) {
-    const res = await transport(currentUrl, { ...currentInit, redirect: "manual" });
+    let res;
+    try {
+      res = await transport(currentUrl, {
+        ...currentInit,
+        ...(pinnedDispatcher ? { dispatcher: pinnedDispatcher } : {}),
+        redirect: "manual",
+      });
+    } catch (err) {
+      pinnedDispatcher?.close?.().catch(() => {});
+      throw err;
+    }
     const location = [301, 302, 303, 307, 308].includes(res.status)
       ? res.headers?.get?.("location") : null;
-    if (!location) return res;
-    if (hop >= maxRedirects) throw new Error("Blocked URL: too many redirects");
-    const nextUrl = new URL(location, currentUrl).toString();
-    assertHttpUrl(nextUrl);
-    assertNoDowngrade(currentUrl, nextUrl);
-    if (requirePublicInitial) {
-      // fetchPublic: SEMUA hop direvalidasi DNS strict, termasuk
-      // same-origin — host yang sama bisa rebind ke privat antara
-      // validasi awal dan fetch hop berikutnya (regresi unifikasi
-      // transport: dulu fetchPublic revalidasi tiap hop).
-      await assertPublicUrlResolved(nextUrl, { strictDns: true });
-    } else if (new URL(nextUrl).origin !== configuredOrigin) {
+    if (!location) {
+      // close() undici menunggu koneksi selesai: body yang belum dibaca
+      // pemanggil tidak diputus, socket tidak bocor sesudahnya.
+      pinnedDispatcher?.close?.().catch(() => {});
+      return res;
+    }
+    if (hop >= maxRedirects) {
+      // Body wajib di-cancel: close() undici menunggu body tak terbaca,
+      // socket tertahan sampai timeout bila hanya dispatcher yang ditutup.
+      pinnedDispatcher?.close?.().catch(() => {});
+      await res.body?.cancel?.().catch(() => {});
+      throw new Error("Blocked URL: too many redirects");
+    }
+    // new URL di dalam try yang sama: Location malformed dari server
+    // tujuan tidak boleh bocor melewati close+cancel di bawah.
+    let nextUrl;
+    try {
+      nextUrl = new URL(location, currentUrl).toString();
+      assertHttpUrl(nextUrl);
+      assertNoDowngrade(currentUrl, nextUrl);
+    } catch (err) {
+      pinnedDispatcher?.close?.().catch(() => {});
+      await res.body?.cancel?.().catch(() => {});
+      throw err;
+    }
+    // fetchPublic: SEMUA hop wajib publik, termasuk same-origin — host
+    // yang sama bisa rebind ke privat antar hop. fetchConfigured: hanya
+    // hop beda origin / balik sesudah keluar yang wajib publik.
+    let nextRequiresPublic = requirePublicInitial;
+    if (!requirePublicInitial && new URL(nextUrl).origin !== configuredOrigin) {
       leftConfigured = true;
-      await assertPublicUrlResolved(nextUrl, { strictDns: true });
-    } else if (leftConfigured) {
+      nextRequiresPublic = true;
+    } else if (!requirePublicInitial && leftConfigured) {
       // Publik tidak boleh balik menembak origin privat terkonfigurasi.
-      await assertPublicUrlResolved(nextUrl, { strictDns: true });
+      nextRequiresPublic = true;
+    }
+    let nextDispatcher = null;
+    if (nextRequiresPublic) {
+      try {
+        if (pinPublicHops) assertNoEnvProxyOnPinnedHop(nextUrl);
+        const addresses = await resolvePublicUrlAddresses(nextUrl);
+        if (pinPublicHops) nextDispatcher = createPinnedDispatcher(addresses);
+      } catch (err) {
+        pinnedDispatcher?.close?.().catch(() => {});
+        await res.body?.cancel?.().catch(() => {});
+        throw err;
+      }
     }
     await res.body?.cancel?.().catch(() => {});
+    pinnedDispatcher?.close?.().catch(() => {});
+    pinnedDispatcher = nextDispatcher;
     const headers = new Headers(currentInit.headers);
     if (new URL(nextUrl).origin !== new URL(currentUrl).origin) stripCredentialHeaders(headers);
     currentInit = { ...currentInit, headers };
@@ -336,6 +475,7 @@ export async function fetchPublic(url, init = {}, { maxRedirects = 5 } = {}) {
     transport: (u, i) => fetch(u, i),
     maxRedirects,
     requirePublicInitial: true,
+    pinPublicHops: true,
   });
 }
 
@@ -347,5 +487,6 @@ export async function fetchConfigured(url, init = {}, { maxRedirects = 5 } = {})
   return fetchConfiguredTransport(url, init, {
     transport: (u, i) => fetch(u, i),
     maxRedirects,
+    pinPublicHops: true,
   });
 }

@@ -142,6 +142,7 @@ jobs:
             unit/permanent-403-chat-core-e2e.test.js \
             unit/health-stale-no-credentials.test.js \
             unit/api-key-precedence-models-auth.test.js \
+            unit/ssrf-pinning-1a.test.js \
             unit/ci-workflow-pins.test.js; do
             if [ -f "$f" ]; then files="$files $f"; else missing="$missing $f"; fi
           done
