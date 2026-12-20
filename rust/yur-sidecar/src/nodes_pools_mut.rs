@@ -550,30 +550,299 @@ pub fn decide_node_post(
     )
 }
 
-/// maskPool route JS: `relay_secret=[^&\s]+` kemunculan
-/// pertama yang cocok regex -> `relay_secret=***`.
-pub fn mask_relay_secret(proxy_url: &str) -> String {
-    const MARK: &str = "relay_secret=";
-    let mut search_from = 0;
-    while let Some(rel) = proxy_url[search_from..].find(MARK) {
-        let at = search_from + rel;
-        let value_start = at + MARK.len();
-        let rest = &proxy_url[value_start..];
-        let take = rest
-            .char_indices()
-            .find(|(_, c)| *c == '&' || is_js_whitespace(*c))
-            .map(|(i, _)| i)
-            .unwrap_or(rest.len());
-        if take > 0 {
-            return format!(
-                "{}relay_secret=***{}",
-                &proxy_url[..at],
-                &proxy_url[value_start + take..]
-            );
+/// Nama ter-encode pola JS encodedNamePattern: tiap karakter
+/// literal (case-insensitive), %XX, atau double-encoded %25XX.
+/// Return posisi byte sesudah nama bila cocok di `at`.
+fn match_encoded_name(chars: &[(usize, char)], at: usize, name: &str) -> Option<usize> {
+    let mut i = at;
+    for want in name.chars() {
+        let hex = format!("{:02x}", want as u32);
+        let lit = chars.get(i).map(|(_, c)| *c);
+        if lit.is_some_and(|c| c.eq_ignore_ascii_case(&want)) {
+            i += 1;
+            continue;
         }
-        search_from = value_start;
+        // %25XX dulu (lebih panjang), lalu %XX; hex case-insensitive.
+        let pct = |from: usize, digits: &str| -> bool {
+            chars.get(from).is_some_and(|(_, c)| *c == '%')
+                && digits.chars().enumerate().all(|(k, d)| {
+                    chars
+                        .get(from + 1 + k)
+                        .is_some_and(|(_, c)| c.eq_ignore_ascii_case(&d))
+                })
+        };
+        if pct(i, &format!("25{hex}")) {
+            i += 5;
+        } else if pct(i, &hex) {
+            i += 3;
+        } else {
+            return None;
+        }
     }
-    proxy_url.to_string()
+    Some(i)
+}
+
+/// Akhir prefix opsional (\\?["'])? pola JS mulai di `at`:
+/// kandidat dalam urutan backtracking regex.
+fn quote_prefix_ends(chars: &[(usize, char)], at: usize) -> Vec<usize> {
+    let mut ends = Vec::new();
+    let c = chars.get(at).map(|(_, c)| *c);
+    let next = chars.get(at + 1).map(|(_, c)| *c);
+    if c == Some('\\') && matches!(next, Some('"') | Some('\'')) {
+        ends.push(at + 2);
+    }
+    if matches!(c, Some('"') | Some('\'')) {
+        ends.push(at + 1);
+    }
+    ends.push(at);
+    ends
+}
+
+fn skip_js_ws(chars: &[(usize, char)], mut i: usize) -> usize {
+    while chars.get(i).is_some_and(|(_, c)| is_js_whitespace(*c)) {
+        i += 1;
+    }
+    i
+}
+
+/// Satu pola masking tekstual JS: return (akhir prefix yang
+/// dipertahankan, akhir match keseluruhan) bila cocok di `at`.
+/// Nilai di antara keduanya diganti "***".
+fn mask_text_match(chars: &[(usize, char)], at: usize, kind: u8) -> Option<(usize, usize)> {
+    let value_end = |from: usize, ok: &dyn Fn(char) -> bool| -> usize {
+        let mut i = from;
+        while chars.get(i).is_some_and(|(_, c)| ok(*c)) {
+            i += 1;
+        }
+        i
+    };
+    let json_value =
+        |c: char| !is_js_whitespace(c) && !matches!(c, '"' | '\'' | ',' | ';' | '}' | ']' | '\\');
+    match kind {
+        // RELAY_SECRET_JSON_RE
+        0 => {
+            for pre in quote_prefix_ends(chars, at) {
+                let Some(name_end) = match_encoded_name(chars, pre, "relay_secret")
+                    .or_else(|| match_encoded_name(chars, pre, "x-relay-secret"))
+                else {
+                    continue;
+                };
+                for post in quote_prefix_ends(chars, name_end) {
+                    let mut i = skip_js_ws(chars, post);
+                    if chars.get(i).map(|(_, c)| *c) != Some(':') {
+                        continue;
+                    }
+                    i = skip_js_ws(chars, i + 1);
+                    for val_pre in quote_prefix_ends(chars, i) {
+                        let end = value_end(val_pre, &json_value);
+                        if end > val_pre {
+                            return Some((val_pre, end));
+                        }
+                    }
+                }
+            }
+            None
+        }
+        // RELAY_SECRET_HEADER_RE
+        1 => {
+            let name_end = match_encoded_name(chars, at, "x-relay-secret")?;
+            let mut i = skip_js_ws(chars, name_end);
+            if !matches!(chars.get(i).map(|(_, c)| *c), Some(':') | Some('=')) {
+                return None;
+            }
+            i = skip_js_ws(chars, i + 1);
+            for val_pre in quote_prefix_ends(chars, i) {
+                let end = value_end(val_pre, &json_value);
+                if end > val_pre {
+                    return Some((val_pre, end));
+                }
+            }
+            None
+        }
+        // RELAY_SECRET_PARAM_RE (nilai boleh kosong)
+        2 => {
+            let name_end = match_encoded_name(chars, at, "relay_secret")?;
+            if chars.get(name_end).map(|(_, c)| *c) != Some('=') {
+                return None;
+            }
+            let from = name_end + 1;
+            let end = value_end(from, &|c| {
+                c != '&' && c != '#' && c != ';' && !is_js_whitespace(c)
+            });
+            Some((from, end))
+        }
+        // USERINFO_RE: //[^/@\s]+@
+        _ => {
+            if chars.get(at).map(|(_, c)| *c) != Some('/')
+                || chars.get(at + 1).map(|(_, c)| *c) != Some('/')
+            {
+                return None;
+            }
+            let from = at + 2;
+            let end = value_end(from, &|c| c != '/' && c != '@' && !is_js_whitespace(c));
+            if end > from && chars.get(end).map(|(_, c)| *c) == Some('@') {
+                Some((from, end))
+            } else {
+                None
+            }
+        }
+    }
+}
+
+/// maskRelaySecretText JS: JSON, header, param, userinfo —
+/// berurutan, global, nilai diganti "***".
+fn mask_relay_secret_text(raw: &str) -> String {
+    let mut out = raw.to_string();
+    for kind in 0..4u8 {
+        let chars: Vec<(usize, char)> = out.char_indices().collect();
+        let byte_at = |i: usize| chars.get(i).map(|(b, _)| *b).unwrap_or(out.len());
+        let mut next = String::with_capacity(out.len());
+        let mut i = 0;
+        while i < chars.len() {
+            if let Some((keep_end, match_end)) = mask_text_match(&chars, i, kind) {
+                next.push_str(&out[byte_at(i)..byte_at(keep_end)]);
+                next.push_str("***");
+                i = match_end;
+            } else {
+                next.push(chars[i].1);
+                i += 1;
+            }
+        }
+        out = next;
+    }
+    out
+}
+
+/// maskRelaySecret JS (open-sse/utils/proxyShared.js, SSRF2),
+/// dipakai maskPool + redactUrl: userinfo dan SEMUA
+/// relay_secret (case/encoded-name, query/hash/JSON/header)
+/// termasking; URL yang komponennya berubah terserialisasi
+/// ulang persis WHATWG. None = bentuk tak tercermin persis
+/// (cannot-be-a-base ber-relay, setter userinfo ditolak) ->
+/// fallback Node, jangan bocorkan tebakan.
+pub fn mask_relay_secret(value: &str) -> Option<String> {
+    if value.is_empty() {
+        return Some(String::new());
+    }
+    let Ok(mut url) = reqwest::Url::parse(value) else {
+        // Bukan URL utuh: regex tekstual global JS.
+        return Some(mask_relay_secret_text(value));
+    };
+    let pairs: Vec<(String, String)> = url
+        .query_pairs()
+        .map(|(k, v)| (k.into_owned(), v.into_owned()))
+        .collect();
+    let has_relay_key = pairs
+        .iter()
+        .any(|(k, _)| k.eq_ignore_ascii_case("relay_secret"));
+    let fragment = url.fragment().unwrap_or("").to_string();
+    let hash_has_relay = fragment.to_ascii_lowercase().contains("relay");
+    if url.cannot_be_a_base() && (has_relay_key || hash_has_relay) {
+        // JS searchParams/hash tetap bekerja di URL
+        // cannot-be-a-base; url crate menolak mutasinya.
+        return None;
+    }
+    let mut changed = false;
+    if !url.username().is_empty() || url.password().is_some_and(|p| !p.is_empty()) {
+        url.set_username("***").ok()?;
+        url.set_password(None).ok()?;
+        changed = true;
+    }
+    if has_relay_key {
+        url.query_pairs_mut().clear();
+        for (k, v) in &pairs {
+            let v = if k.eq_ignore_ascii_case("relay_secret") {
+                "***"
+            } else {
+                v.as_str()
+            };
+            url.query_pairs_mut().append_pair(k, v);
+        }
+        changed = true;
+    }
+    if hash_has_relay {
+        // Pola param saja atas fragment (JS atas u.hash).
+        let chars: Vec<(usize, char)> = fragment.char_indices().collect();
+        let mut masked = String::with_capacity(fragment.len());
+        let mut i = 0;
+        while i < chars.len() {
+            if let Some((keep_end, match_end)) = mask_text_match(&chars, i, 2) {
+                let byte_at = |j: usize| chars.get(j).map(|(b, _)| *b).unwrap_or(fragment.len());
+                masked.push_str(&fragment[byte_at(i)..byte_at(keep_end)]);
+                masked.push_str("***");
+                i = match_end;
+            } else {
+                masked.push(chars[i].1);
+                i += 1;
+            }
+        }
+        if masked != fragment {
+            url.set_fragment(Some(&masked));
+            changed = true;
+        }
+    }
+    if changed {
+        Some(mask_relay_secret_text(url.as_str()))
+    } else {
+        Some(mask_relay_secret_text(value))
+    }
+}
+
+/// Kredensial termasking pada proxyUrl PUT (route JS):
+/// relay_secret=*** bentuk regex/searchParams apa pun atau
+/// userinfo *** -> fallback Node (restore origin+path sama
+/// atau 400), Rust tidak menyimpan "***" apa adanya.
+pub fn has_masked_credentials(value: &str) -> bool {
+    let lower = value.to_ascii_lowercase();
+    if lower.contains("relay_secret=***") || lower.contains("relay%5fsecret=***") {
+        return true;
+    }
+    // Regex userinfo JS: //[^/@\s]*\*\*\*[^/@\s]*@
+    if let Some(scheme_end) = value.find("//") {
+        let rest = &value[scheme_end + 2..];
+        let authority_end = rest
+            .find(|c: char| c == '/' || is_js_whitespace(c))
+            .unwrap_or(rest.len());
+        if let Some(at) = rest[..authority_end].find('@') {
+            if rest[..at].contains("***") {
+                return true;
+            }
+        }
+    }
+    if let Ok(url) = reqwest::Url::parse(value) {
+        let decode = |v: &str| -> String {
+            let bytes = v.as_bytes();
+            let mut out = Vec::with_capacity(bytes.len());
+            let mut i = 0;
+            while i < bytes.len() {
+                if bytes[i] == b'%'
+                    && i + 2 < bytes.len()
+                    && bytes[i + 1].is_ascii_hexdigit()
+                    && bytes[i + 2].is_ascii_hexdigit()
+                {
+                    let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or("");
+                    if let Ok(b) = u8::from_str_radix(hex, 16) {
+                        out.push(b);
+                        i += 3;
+                        continue;
+                    }
+                }
+                out.push(bytes[i]);
+                i += 1;
+            }
+            String::from_utf8_lossy(&out).into_owned()
+        };
+        if decode(url.username()) == "***" || url.password().is_some_and(|p| decode(p) == "***") {
+            return true;
+        }
+        if url
+            .query_pairs()
+            .any(|(k, v)| k.eq_ignore_ascii_case("relay_secret") && v == "***")
+        {
+            return true;
+        }
+    }
+    false
 }
 
 const VALID_POOL_TYPES: &[&str] = &["http", "vercel", "cloudflare", "deno", "netlify"];
@@ -622,7 +891,10 @@ pub fn decide_pool_post(
     let mut pool = Map::new();
     pool.insert("id".into(), json!(new_uuid));
     pool.insert("name".into(), json!(name));
-    pool.insert("proxyUrl".into(), json!(mask_relay_secret(&proxy_url)));
+    let Some(masked_proxy_url) = mask_relay_secret(&proxy_url) else {
+        return NodesPoolsDecision::Fallback;
+    };
+    pool.insert("proxyUrl".into(), json!(masked_proxy_url));
     pool.insert("noProxy".into(), json!(no_proxy));
     pool.insert("type".into(), json!(pool_type));
     pool.insert("isActive".into(), json!(is_active));
@@ -1007,9 +1279,11 @@ pub fn decide_pool_put(
             }
         },
     };
-    // Restore relay_secret=*** + SSRF non-lokal milik JS.
+    // Restore kredensial termasking (relay_secret=*** /
+    // userinfo ***, bentuk apa pun) = urusan JS
+    // (origin+path sama atau 400); non-lokal = SSRF JS.
     if let Some(url) = &proxy_update {
-        if url.contains("relay_secret=***") || !local {
+        if has_masked_credentials(url) || !local {
             return NodesPoolsIdDecision::Fallback;
         }
     }
@@ -1116,7 +1390,9 @@ pub fn decide_pool_put(
     }
     match pool.get("proxyUrl").and_then(Value::as_str) {
         Some(url) => {
-            let masked = mask_relay_secret(url);
+            let Some(masked) = mask_relay_secret(url) else {
+                return NodesPoolsIdDecision::Fallback;
+            };
             pool.insert("proxyUrl".into(), json!(masked));
         }
         None => {
@@ -1218,6 +1494,80 @@ mod tests {
         // U+0085 bukan whitespace JS: tidak ter-trim.
         assert_eq!(js_trim("\u{0085}halo\u{0085}"), "\u{0085}halo\u{0085}");
         assert_eq!(js_trim(" \t\r\n"), "");
+    }
+
+    #[test]
+    fn mask_relay_secret_ssrf2_persis_js() {
+        // maskRelaySecret JS (proxyShared.js): semua kemunculan,
+        // case/encoded-name, userinfo, hash, JSON/header, dan
+        // normalisasi URL bila komponen berubah.
+        for (input, want) in [
+            (
+                "https://user:pass@relay.example/?relay_secret=abc&relay_secret=def",
+                "https://***@relay.example/?relay_secret=***&relay_secret=***",
+            ),
+            (
+                "https://relay.example/?Relay_Secret=abc&x=1",
+                "https://relay.example/?Relay_Secret=***&x=1",
+            ),
+            (
+                "https://relay.example/?relay%5fsecret=abc",
+                "https://relay.example/?relay_secret=***",
+            ),
+            (
+                "https://relay.example/?relay%255fsecret=abc",
+                "https://relay.example/?relay%255fsecret=***",
+            ),
+            (
+                "https://relay.example/?a=hello%20world&relay_secret=abc#relay_secret=zzz",
+                "https://relay.example/?a=hello+world&relay_secret=***#relay_secret=***",
+            ),
+            (
+                "HTTPS://RELAY.EXAMPLE?relay_secret=abc",
+                "https://relay.example/?relay_secret=***",
+            ),
+            (
+                "https://relay.example/?relay_secret=",
+                "https://relay.example/?relay_secret=***",
+            ),
+            (
+                "https://relay.example/?relay_secret=&relay_secret=abc",
+                "https://relay.example/?relay_secret=***&relay_secret=***",
+            ),
+            (
+                "https://relay.example/?a=~*&relay_secret=abc&b=%2f&c=a+b&d=",
+                "https://relay.example/?a=%7E*&relay_secret=***&b=%2F&c=a+b&d=",
+            ),
+            (
+                "{\"relay_secret\":\"abc\",\"x\":1}",
+                "{\"relay_secret\":\"***\",\"x\":1}",
+            ),
+            ("x-relay-secret: abc123", "x-relay-secret: ***"),
+            ("relay_secret=abc;other=1", "relay_secret=***;other=1"),
+            ("https://relay.example/?a=1", "https://relay.example/?a=1"),
+            ("", ""),
+        ] {
+            assert_eq!(mask_relay_secret(input).as_deref(), Some(want), "{input}");
+        }
+        // Kredensial termasking bentuk apa pun = fallback Node
+        // (restore/400 JS), bukan disimpan Rust apa adanya.
+        for masked in [
+            "https://r.example/?relay_secret=***",
+            "https://r.example/?Relay_Secret=***",
+            "https://r.example/?relay%5fsecret=%2A%2A%2A",
+            "https://***@r.example/",
+            "https://user:***@r.example/",
+            "https://%2A%2A%2A@r.example/",
+        ] {
+            assert!(has_masked_credentials(masked), "{masked}");
+        }
+        for clean in [
+            "https://r.example/?relay_secret=abc",
+            "https://user:pass@r.example/",
+            "https://r.example/p***x",
+        ] {
+            assert!(!has_masked_credentials(clean), "{clean}");
+        }
     }
 
     #[test]
@@ -1492,15 +1842,18 @@ mod tests {
                 None => assert!(matches!(d, NodesPoolsDecision::Fallback)),
             }
         }
-        // Mask regex: kemunculan pertama kosong dilewati.
+        // Mask SSRF2: semua kemunculan, termasuk nilai kosong.
         assert_eq!(
-            mask_relay_secret("https://r/?relay_secret=&relay_secret=abc&x=1"),
-            "https://r/?relay_secret=&relay_secret=***&x=1"
+            mask_relay_secret("https://r/?relay_secret=&relay_secret=abc&x=1").as_deref(),
+            Some("https://r/?relay_secret=***&relay_secret=***&x=1")
         );
-        assert_eq!(mask_relay_secret("https://r/?a=1"), "https://r/?a=1");
         assert_eq!(
-            mask_relay_secret("relay_secret=abc def"),
-            "relay_secret=*** def"
+            mask_relay_secret("https://r/?a=1").as_deref(),
+            Some("https://r/?a=1")
+        );
+        assert_eq!(
+            mask_relay_secret("relay_secret=abc&relay_secret=def").as_deref(),
+            Some("relay_secret=***&relay_secret=***")
         );
     }
 

@@ -11,7 +11,7 @@
   25/25 translator, 38/41 executor (3 deferred Playwright/TLS/subprocess),
   schema decolua v2 — BUKAN schema YurRouter v9.
 - YurRouter Rust saat ini: ±62.522 baris (yur-core/db/executor/native/sidecar),
-  golden terekam 1499/1499, fallback Node belum nol, flag default mati.
+  golden terekam 1512/1512, fallback Node belum nol, flag default mati.
 
 ## Aturan adopsi (minim bug, fitur tidak hilang)
 1. Adopsi per modul/cluster kecil, sesuaikan ke logic/schema YurRouter —
@@ -44,4 +44,4 @@ commit + tanggal + golden), bukan sesudahnya.
   data 55 filter (dialek RE2 Go) dan risiko ReDoS/paritas regex JS
   vs Rust regex belum dibuktikan golden per filter. Fondasi dulu:
   cap keamanan mesin JS + golden dedup/normalize native existing
-  dikunci tes (native-r2), total golden-api dikunci persis 1499.
+  dikunci tes (native-r2), total golden-api dikunci persis 1512.

@@ -617,8 +617,9 @@ pub fn js_date_ms(v: &Value) -> Option<i64> {
 }
 
 /// maskPool: proxyUrl String(pool.proxyUrl || "") dengan
-/// relay_secret=... pertama diganti ***. None = proxyUrl
-/// objek/array (String() JS tidak dicerminkan) -> fallback Node.
+/// maskRelaySecret SSRF2 (userinfo + semua relay_secret);
+/// objek/array (String() JS tidak dicerminkan) atau bentuk
+/// masking tak tercermin -> fallback Node.
 fn mask_pool(pool: &Value) -> Option<Value> {
     let mut map = pool.as_object()?.clone();
     let raw = match map.get("proxyUrl") {
@@ -631,9 +632,7 @@ fn mask_pool(pool: &Value) -> Option<Value> {
         Some(Value::Number(n)) => n.to_string(),
         Some(_) => return None,
     };
-    // Regex JS persis (kemunculan pertama yang cocok,
-    // whitespace JS): reuse mask batch mutasi #4.
-    let masked = crate::nodes_pools_mut::mask_relay_secret(&raw);
+    let masked = crate::nodes_pools_mut::mask_relay_secret(&raw)?;
     map.insert("proxyUrl".into(), json!(masked));
     Some(Value::Object(map))
 }
@@ -777,9 +776,10 @@ fn json_depth(s: &str) -> usize {
 }
 
 /// stripSecretsDeep JS (providerConnectionResponse.js): rekursif,
-/// field secret dibuang, URL proxy diredaksi userinfo, field
-/// non-secret berlabel token dipertahankan.
-pub(crate) fn strip_secrets_deep(v: &Value) -> Value {
+/// field secret dibuang, URL proxy diredaksi maskRelaySecret
+/// SSRF2 (userinfo + relay_secret), field non-secret berlabel
+/// token dipertahankan. None -> fallback Node.
+pub(crate) fn strip_secrets_deep(v: &Value) -> Option<Value> {
     const NON_SECRET: &[&str] = &[
         "quotaTokenDaily",
         "quotaTokenMonthly",
@@ -850,19 +850,16 @@ pub(crate) fn strip_secrets_deep(v: &Value) -> Value {
         .iter()
         .any(|n| lower.contains(n))
     }
-    fn redact_url(v: &str) -> String {
-        // userinfo di antara // dan @ terakhir sebelum path
-        if let Some(scheme_end) = v.find("://") {
-            let rest = &v[scheme_end + 3..];
-            let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-            if let Some(at) = rest[..authority_end].rfind('@') {
-                return format!("{}***@{}", &v[..scheme_end + 3], &rest[at + 1..]);
-            }
-        }
-        v.to_string()
+    fn redact_url(v: &str) -> Option<String> {
+        crate::nodes_pools_mut::mask_relay_secret(v)
     }
-    match v {
-        Value::Array(items) => Value::Array(items.iter().map(strip_secrets_deep).collect()),
+    Some(match v {
+        Value::Array(items) => Value::Array(
+            items
+                .iter()
+                .map(strip_secrets_deep)
+                .collect::<Option<Vec<_>>>()?,
+        ),
         Value::Object(map) => {
             let mut out = serde_json::Map::new();
             for (k, val) in map {
@@ -871,19 +868,19 @@ pub(crate) fn strip_secrets_deep(v: &Value) -> Value {
                 }
                 if URL_FIELDS.contains(&k.as_str()) {
                     if let Value::String(u) = val {
-                        out.insert(k.clone(), Value::String(redact_url(u)));
+                        out.insert(k.clone(), Value::String(redact_url(u)?));
                         continue;
                     }
                 }
                 if is_secret(k) && !NON_SECRET.contains(&k.as_str()) {
                     continue;
                 }
-                out.insert(k.clone(), strip_secrets_deep(val));
+                out.insert(k.clone(), strip_secrets_deep(val)?);
             }
             Value::Object(out)
         }
         other => other.clone(),
-    }
+    })
 }
 
 /// rowToConn + toProviderConnectionResponse; enrich nama
@@ -946,7 +943,7 @@ fn provider_connection_response(
         conn.get("name").cloned().unwrap_or(Value::Null)
     };
     // toProviderConnectionResponse: strip rekursif (JS baru).
-    let mut safe = match strip_secrets_deep(&Value::Object(conn.clone())) {
+    let mut safe = match strip_secrets_deep(&Value::Object(conn.clone()))? {
         Value::Object(map) => map,
         _ => serde_json::Map::new(),
     };
@@ -1560,14 +1557,14 @@ mod tests {
             "http://x/?relay_secret=***&y=1"
         );
         assert_eq!(r["proxyPools"][1]["isActive"], true);
-        // Kemunculan pertama kosong: regex JS memask yang kedua.
+        // SSRF2: semua kemunculan termasking, termasuk kosong.
         let rows2 = vec![json!({"id": "p9", "isActive": 1, "testStatus": null,
             "data": "{\"name\":\"C\",\"proxyUrl\":\"http://x/?relay_secret=&relay_secret=abc&y=1\"}",
             "createdAt": "t", "updatedAt": "2026-12-18T00:00:00.000Z"})];
         let r2 = proxy_pools_response(&rows2, None).unwrap();
         assert_eq!(
             r2["proxyPools"][0]["proxyUrl"],
-            "http://x/?relay_secret=&relay_secret=***&y=1"
+            "http://x/?relay_secret=***&relay_secret=***&y=1"
         );
         assert_eq!(js_date_ms(&json!("1970-01-01T00:00:00.000Z")), Some(0));
         assert_eq!(

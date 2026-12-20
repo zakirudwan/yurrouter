@@ -16,6 +16,10 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+// Referensi masking SSRF2 hidup: maskRelaySecret asli
+// open-sse, bukan salinan regex lama.
+const { maskRelaySecret: refMaskRelaySecret } = await import(
+  new URL("../../../open-sse/utils/proxyShared.js", import.meta.url));
 const bin = process.argv[2] || path.resolve(here, "../target/debug/yur-sidecar");
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "yur-api-golden-"));
 const dataDir = path.join(tmp, "data");
@@ -158,8 +162,7 @@ function stripSecretsDeepRef(node) {
   for (const [k, v] of Object.entries(node)) {
     if (k === "_yurEnc") continue;
     if (URL_FIELDS.has(k) && typeof v === "string") {
-      try { const u = new URL(v); if (u.username || u.password) { u.username = "***"; u.password = ""; out[k] = u.toString(); continue; } } catch {}
-      out[k] = v; continue;
+      out[k] = refMaskRelaySecret(v); continue;
     }
     if (isSecretField(k) && !NON_SECRET_FIELDS.has(k)) continue;
     out[k] = stripSecretsDeepRef(v);
@@ -779,7 +782,10 @@ try {
     }, "enc1") };
   insConn.run("enc1", "openai", "apikey", "Enc Conn", null, 2, 1, JSON.stringify(encData), T, T);
   insConn.run("plain1", "openai", "apikey", "Plain", null, 1, 1,
-    JSON.stringify({ apiKey: "sk-plain-secret", providerSpecificData: { sessionToken: "sess-plain" } }), T, T);
+    JSON.stringify({ apiKey: "sk-plain-secret", providerSpecificData: {
+      sessionToken: "sess-plain",
+      connectionProxyUrl: "https://user:pass@relay.example/?relay_secret=plain-relay&Relay_Secret=plain-relay2",
+    } }), T, T);
   db.prepare("INSERT INTO providerNodes VALUES (?,?,?,?,?,?)").run(
     "openai-compatible-n1", "openai-compatible", "Node Kompat", "{}", T, T);
   insConn.run("compat1", "openai-compatible-n1", "apikey", null, null, 3, 1, "{}", T, T);
@@ -810,6 +816,9 @@ try {
     JSON.stringify(prov.json).includes("sk-enc-secret"), false);
   check("providers apiKey plaintext tidak keluar",
     JSON.stringify(prov.json).includes("sk-plain-secret"), false);
+  check("providers relay_secret+userinfo connectionProxyUrl tidak keluar",
+    [JSON.stringify(prov.json).includes("plain-relay"),
+     JSON.stringify(prov.json).includes("user:pass")], [false, false]);
   check("providers envelope tidak keluar",
     JSON.stringify(prov.json).includes("_yurEnc"), false);
   check("providers anon 401", (await rawReq(port, "/api/providers", {})).status, 401);
@@ -1583,7 +1592,7 @@ const poolRouteSrc = fs.readFileSync(
 const VALID_POOL_TYPES = [...poolRouteSrc
   .match(/VALID_PROXY_TYPES = \[([^\]]+)\]/)[1]
   .matchAll(/"([a-z]+)"/g)].map((m) => m[1]);
-const refMaskPool = (s) => s.replace(/relay_secret=[^&\s]+/, "relay_secret=***");
+const refMaskPool = (s) => refMaskRelaySecret(s);
 const nodeCount = () =>
   db.prepare("SELECT COUNT(*) AS n FROM providerNodes").get().n;
 const poolCount = () =>
@@ -1712,12 +1721,22 @@ try {
        r.json.proxyPool.strictProxy, r.json.proxyPool.noProxy],
       [201, t, false, true, "localhost"]);
   }
-  // Mask kemunculan kedua bila pertama kosong (regex JS).
+  // Mask SSRF2: semua kemunculan, termasuk nilai kosong.
   const poolMask2 = await rawReqBody(npMut.port, "/api/proxy-pools", auth, "POST",
     { name: "Pool Mask", proxyUrl: "https://r.example/?relay_secret=&relay_secret=abc&x=1" });
-  check("pool mask kemunculan kedua",
+  check("pool mask semua kemunculan SSRF2",
     poolMask2.json.proxyPool.proxyUrl,
     refMaskPool("https://r.example/?relay_secret=&relay_secret=abc&x=1"));
+  // Mask SSRF2 kompleks: userinfo + multi + encoded-name
+  // persis maskRelaySecret JS hidup, nol secret keluar.
+  const poolSsrf2Url = "https://user:pass@relay.example/?relay_secret=ssrf2-a&Relay_Secret=ssrf2-b&relay%5fsecret=ssrf2-c#relay_secret=ssrf2-d";
+  const poolSsrf2 = await rawReqBody(npMut.port, "/api/proxy-pools", auth, "POST",
+    { name: "Pool SSRF2", proxyUrl: poolSsrf2Url });
+  check("pool POST mask SSRF2 userinfo/multi/encoded/hash persis JS",
+    [poolSsrf2.status, poolSsrf2.json.proxyPool.proxyUrl,
+     JSON.stringify(poolSsrf2.json).includes("ssrf2-"),
+     JSON.stringify(poolSsrf2.json).includes("user:pass")],
+    [201, refMaskPool(poolSsrf2Url), false, false]);
   // Type invalid -> http, boolean null dicerminkan.
   const poolNull = await rawReqBody(npMut.port, "/api/proxy-pools", auth, "POST",
     { name: "Pool Null", proxyUrl: "http://proxy.example:8080",
@@ -4679,9 +4698,12 @@ check("nodes-pools-id konstanta source JS (error/audit/LIKE/409)",
    poolIdRouteSrc.includes('{ error: "Failed to update proxy pool" }'),
    poolIdRouteSrc.includes('{ error: "Failed to delete proxy pool" }'),
    poolIdRouteSrc.includes('error: "Proxy pool is currently in use"'),
-   poolIdRouteSrc.includes('includes("relay_secret=***")'),
+   poolIdRouteSrc.includes('maskRelaySecret(pool.proxyUrl||"")'),
+   poolIdRouteSrc.includes(
+     "Masked credentials can only be restored for the same origin and path"),
+   poolIdRouteSrc.includes('k.toLowerCase() === "relay_secret" && v === "***"'),
    !poolsRepoSrc13.includes("recordAuditEvent")],
-  Array(15).fill(true));
+  Array(17).fill(true));
 const insNode13 = db.prepare(
   "INSERT INTO providerNodes VALUES (?,?,?,?,?,?)");
 const seedNode13 = (id, type, name, data) => insNode13.run(
@@ -4722,6 +4744,10 @@ seedPool13("pool-min", 1, null, { name: "Pool Min" });
 seedPool13("pool-del", 1, "ok", { name: "Pool Hapus", proxyUrl: "http://p.example", type: "http" });
 seedPool13("pool-bound", 1, "ok", { name: "Pool Terikat", proxyUrl: "http://p.example", type: "http" });
 seedPool13("pool-secret-extra", 1, "ok", { name: "Pool Secret", apiKey: "sk-pool13" });
+const NP_SSRF2_URL = "https://user:pass@relay.example/?relay_secret=np-a&Relay_Secret=np-b&relay%5fsecret=np-c#relay_secret=np-d";
+seedPool13("pool-ssrf2", 1, "ok", {
+  name: "Pool SSRF2", proxyUrl: NP_SSRF2_URL, type: "http",
+});
 setSettings({ password: "$2a$hash" });
 const npIdMut = await startSidecar({
   YUR_API_RUST: "1", YUR_API_RUST_WRITE: "1", DATA_DIR: dataDir,
@@ -4816,6 +4842,13 @@ try {
       "createdAt", "updatedAt"],
      false, "https://relay.example/?relay_secret=***&x=1",
      false, notifyNP13 + 3]);
+  const poolSsrf2Get = await rawReqBody(npIdMut.port,
+    "/api/proxy-pools/pool-ssrf2", auth, "GET", "");
+  check("pools-id GET mask SSRF2 userinfo/multi/encoded/hash persis JS",
+    [poolSsrf2Get.status, poolSsrf2Get.json.proxyPool.proxyUrl,
+     JSON.stringify(poolSsrf2Get.json).includes("np-a"),
+     JSON.stringify(poolSsrf2Get.json).includes("user:pass")],
+    [200, refMaskPool(NP_SSRF2_URL), false, false]);
   check("pools-id PUT toggle data byte-identik kolom lain utuh",
     [poolRowById("pool-put").data === poolBefore13.data,
      poolRowById("pool-put").isActive, poolRowById("pool-put").testStatus],
@@ -4877,6 +4910,13 @@ try {
     // Pool PUT restore relay_secret=*** milik JS.
     ["/api/proxy-pools/pool-put", "PUT",
       { proxyUrl: "https://relay.example/?relay_secret=***&x=1" }, auth],
+    // Pool PUT restore bentuk termasking lain (case/encoded/userinfo).
+    ["/api/proxy-pools/pool-put", "PUT",
+      { proxyUrl: "https://relay.example/?Relay_Secret=***" }, auth],
+    ["/api/proxy-pools/pool-put", "PUT",
+      { proxyUrl: "https://relay.example/?relay%5fsecret=%2A%2A%2A" }, auth],
+    ["/api/proxy-pools/pool-put", "PUT",
+      { proxyUrl: "https://***@relay.example/" }, auth],
     // Pool PUT proxyUrl non-lokal (SSRF JS).
     ["/api/proxy-pools/pool-put", "PUT",
       { proxyUrl: "https://relay.example" },
@@ -5349,8 +5389,10 @@ check("get-by-id konstanta source JS (envelope/error/tanpa enrich)",
    poolByIdRouteSrc.includes("maskPool(proxyPool)"),
    poolByIdRouteSrc.includes('{ error: "Proxy pool not found" }'),
    poolByIdRouteSrc.includes("boundConnectionCount"),
-   provRespSrc.includes("stripSecretsDeep")],
-  Array(10).fill(true));
+   provRespSrc.includes("stripSecretsDeep"),
+   poolByIdRouteSrc.includes('maskRelaySecret(pool.proxyUrl||"")'),
+   provRespSrc.includes("return maskRelaySecret(v);")],
+  Array(12).fill(true));
 function refProviderById(id, masterSecret = MASTER_SECRET) {
   const row = connRowById(id);
   if (!row) return null;
@@ -5380,8 +5422,7 @@ function refPoolById(id) {
   const pool = { ...parseJson(row.data, {}), id: row.id,
     isActive: row.isActive === 1, testStatus: row.testStatus,
     createdAt: row.createdAt, updatedAt: row.updatedAt };
-  return { ...pool, proxyUrl: String(pool.proxyUrl || "")
-    .replace(/relay_secret=[^&\s]+/, "relay_secret=" + "***") };
+  return { ...pool, proxyUrl: refMaskRelaySecret(pool.proxyUrl || "") };
 }
 const T14 = "2026-12-18T02:00:00.000Z";
 const G14_HASH = "g14hash0123456789abcdef0123456789abcdef0123456789abcdef0123456";
@@ -7251,8 +7292,7 @@ const civilAdd = (y, m, d, delta) => {
 };
 const dateKeyFmt = ([y, m, d]) =>
   `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
-function refChart(period, tz) {
-  const now = Date.now();
+function refChart(period, tz, now = Date.now()) {
   const parseJson = (str, fb) => {
     if (str == null) return fb;
     if (typeof str !== "string") return str;
@@ -7339,6 +7379,29 @@ function refChart(period, tz) {
     };
   });
 }
+// Chart 24h label menit = menit "now" Rust saat request;
+// referensi yang dihitung sesudah response bisa beda satu
+// menit bila batas menit lewat di tengah (flaky CI #101
+// POSIX WIB-7 18:55 vs 18:56). Bracket: catat waktu
+// sebelum+sesudah request, terima hanya bila hasil persis
+// referensi pada salah satu now yang sah di dalam bracket
+// (ujung + tiap batas menit di antaranya) — bukan toleransi
+// label bebas: bucket/isi tetap persis, now di luar bracket
+// tetap merah.
+async function checkChart(name, gotFn, wantFn) {
+  const before = Date.now();
+  const got = await gotFn();
+  const after = Date.now();
+  const candidates = [before, after];
+  for (let t = Math.floor(before / 60000) * 60000 + 60000;
+       t <= after && candidates.length < 130; t += 60000) {
+    candidates.push(t + 1);
+  }
+  const wants = candidates.map((t) => wantFn(t));
+  const hit = wants.find(
+    (w) => JSON.stringify(w) === JSON.stringify(got));
+  check(name, got, hit === undefined ? wants[0] : hit);
+}
 setSettings({ password: "$2a$hash" });
 const chartJakarta = await startSidecar({
   YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
@@ -7347,15 +7410,24 @@ const chartJakarta = await startSidecar({
 try {
   const hitsC = fallbackHits;
   const notifyC = notifyTotals();
-  const empty7 = await rawReq(chartJakarta.port, "/api/usage/chart", auth);
-  check("chart kosong status+vary+default 7d persis referensi",
-    [empty7.status, empty7.headers.vary, empty7.json],
-    [200, "Origin", refChart("7d", "Asia/Jakarta")]);
-  check("chart kosong all [] + today/24h nol persis referensi",
-    [(await rawReq(chartJakarta.port, "/api/usage/chart?period=all", auth)).json,
-     (await rawReq(chartJakarta.port, "/api/usage/chart?period=today", auth)).json,
-     (await rawReq(chartJakarta.port, "/api/usage/chart?period=24h", auth)).json],
-    [[], refChart("today", "Asia/Jakarta"), refChart("24h", "Asia/Jakarta")]);
+  await checkChart("chart kosong status+vary+default 7d persis referensi",
+    async () => {
+      const r = await rawReq(chartJakarta.port, "/api/usage/chart", auth);
+      return [r.status, r.headers.vary, r.json];
+    },
+    (now) => [200, "Origin", refChart("7d", "Asia/Jakarta", now)]);
+  await checkChart("chart kosong all [] persis referensi",
+    async () => (await rawReq(chartJakarta.port,
+      "/api/usage/chart?period=all", auth)).json,
+    () => []);
+  await checkChart("chart kosong today nol persis referensi",
+    async () => (await rawReq(chartJakarta.port,
+      "/api/usage/chart?period=today", auth)).json,
+    (now) => refChart("today", "Asia/Jakarta", now));
+  await checkChart("chart kosong 24h nol persis referensi",
+    async () => (await rawReq(chartJakarta.port,
+      "/api/usage/chart?period=24h", auth)).json,
+    (now) => refChart("24h", "Asia/Jakarta", now));
   const nowC = Date.now();
   const insHist = db.prepare(
     `INSERT INTO usageHistory (timestamp, provider, model, apiKey,
@@ -7400,20 +7472,26 @@ try {
       typeof data === "string" ? data : JSON.stringify(data));
   }
   for (const period of ["today", "24h", "7d", "30d", "60d", "all"]) {
-    check(`chart ${period} persis referensi JS hidup Asia/Jakarta`,
-      (await rawReq(chartJakarta.port,
+    await checkChart(`chart ${period} persis referensi JS hidup Asia/Jakarta`,
+      async () => (await rawReq(chartJakarta.port,
         `/api/usage/chart?period=${period}`, auth)).json,
-      refChart(period, "Asia/Jakarta"));
+      (now) => refChart(period, "Asia/Jakarta", now));
   }
-  check("chart period kosong/duplikat-pertama/encoded/CLI",
-    [(await rawReq(chartJakarta.port, "/api/usage/chart?period=", auth)).json,
-     (await rawReq(chartJakarta.port,
-       "/api/usage/chart?period=24h&period=7d", auth)).json,
-     (await rawReq(chartJakarta.port, "/api/usage/chart?period=%37d", auth)).json,
-     (await rawReq(chartJakarta.port, "/api/usage/chart?period=7d&x=1",
-       { "x-9r-cli-token": CLI_TOKEN })).status],
-    [refChart("7d", "Asia/Jakarta"), refChart("24h", "Asia/Jakarta"),
-     refChart("7d", "Asia/Jakarta"), 200]);
+  await checkChart("chart period kosong = default 7d persis referensi",
+    async () => (await rawReq(chartJakarta.port,
+      "/api/usage/chart?period=", auth)).json,
+    (now) => refChart("7d", "Asia/Jakarta", now));
+  await checkChart("chart period duplikat-pertama 24h persis referensi",
+    async () => (await rawReq(chartJakarta.port,
+      "/api/usage/chart?period=24h&period=7d", auth)).json,
+    (now) => refChart("24h", "Asia/Jakarta", now));
+  await checkChart("chart period encoded 7d persis referensi",
+    async () => (await rawReq(chartJakarta.port,
+      "/api/usage/chart?period=%37d", auth)).json,
+    (now) => refChart("7d", "Asia/Jakarta", now));
+  check("chart period CLI token 200",
+    (await rawReq(chartJakarta.port, "/api/usage/chart?period=7d&x=1",
+      { "x-9r-cli-token": CLI_TOKEN })).status, 200);
   const chartTodayBody = JSON.stringify(
     (await rawReq(chartJakarta.port, "/api/usage/chart?period=today", auth)).json);
   const chartWeekBody = JSON.stringify(
@@ -7455,9 +7533,10 @@ try {
         .json?.fallback, true);
     db.prepare("DELETE FROM usageHistory WHERE id = (SELECT MAX(id) FROM usageHistory)").run();
   }
-  check("chart today pulih Rust sesudah bentuk normal",
-    (await rawReq(chartJakarta.port, "/api/usage/chart?period=today", auth)).json,
-    refChart("today", "Asia/Jakarta"));
+  await checkChart("chart today pulih Rust sesudah bentuk normal",
+    async () => (await rawReq(chartJakarta.port,
+      "/api/usage/chart?period=today", auth)).json,
+    (now) => refChart("today", "Asia/Jakarta", now));
   // Bentuk daily di luar subset: fallback satu per satu.
   const futureKey = (off) =>
     dateKeyFmt(civilAdd(jp.year, jp.month, jp.day, off));
@@ -7536,9 +7615,10 @@ for (const [label, tz, refZone] of [
   });
   try {
     for (const period of ["today", "24h", "7d", "all"]) {
-      check(`chart zona ${label} ${period} persis referensi`,
-        (await rawReq(inst.port, `/api/usage/chart?period=${period}`, auth)).json,
-        refChart(period, refZone));
+      await checkChart(`chart zona ${label} ${period} persis referensi`,
+        async () => (await rawReq(inst.port,
+          `/api/usage/chart?period=${period}`, auth)).json,
+        (now) => refChart(period, refZone, now));
     }
   } finally { inst.child.kill(); }
 }
@@ -7577,10 +7657,10 @@ const chartWrite = await startSidecar({
 });
 try {
   const notifyW = notifyTotals();
-  check("chart flag tulis nyala tetap Rust read-only nol notify",
-    [(await rawReq(chartWrite.port, "/api/usage/chart?period=7d", auth)).json,
-     notifyTotals()],
-    [refChart("7d", "Asia/Jakarta"), notifyW]);
+  await checkChart("chart flag tulis nyala tetap Rust read-only nol notify",
+    async () => [(await rawReq(chartWrite.port,
+      "/api/usage/chart?period=7d", auth)).json, notifyTotals()],
+    (now) => [refChart("7d", "Asia/Jakarta", now), notifyW]);
 } finally { chartWrite.child.kill(); }
 // all kosong/masa depan/non-kanonis/diff raksasa + tabel hilang.
 const chartTail = await startSidecar({
@@ -7589,17 +7669,22 @@ const chartTail = await startSidecar({
 });
 try {
   db.exec("DELETE FROM usageDaily");
-  check("chart all daily kosong [] + 7d nol persis referensi",
-    [(await rawReq(chartTail.port, "/api/usage/chart?period=all", auth)).json,
-     (await rawReq(chartTail.port, "/api/usage/chart?period=7d", auth)).json],
-    [[], refChart("7d", "Asia/Jakarta")]);
+  await checkChart("chart all daily kosong [] persis referensi",
+    async () => (await rawReq(chartTail.port,
+      "/api/usage/chart?period=all", auth)).json,
+    () => []);
+  await checkChart("chart 7d daily kosong nol persis referensi",
+    async () => (await rawReq(chartTail.port,
+      "/api/usage/chart?period=7d", auth)).json,
+    (now) => refChart("7d", "Asia/Jakarta", now));
   const jp2 = zonedParts(Date.now(), "Asia/Jakarta");
   db.prepare("INSERT INTO usageDaily VALUES (?, ?)")
     .run(dateKeyFmt(civilAdd(jp2.year, jp2.month, jp2.day, 10)),
       '{"promptTokens":3,"requests":1}');
-  check("chart all earliest masa depan 1 bucket persis referensi",
-    (await rawReq(chartTail.port, "/api/usage/chart?period=all", auth)).json,
-    refChart("all", "Asia/Jakarta"));
+  await checkChart("chart all earliest masa depan 1 bucket persis referensi",
+    async () => (await rawReq(chartTail.port,
+      "/api/usage/chart?period=all", auth)).json,
+    (now) => refChart("all", "Asia/Jakarta", now));
   db.exec("DELETE FROM usageDaily");
   db.exec("INSERT INTO usageDaily VALUES ('garbage', '{}')");
   check("chart all earliest non-kanonis fallback",
@@ -7611,12 +7696,15 @@ try {
     (await rawReq(chartTail.port, "/api/usage/chart?period=all", auth))
       .json?.fallback, true);
   db.exec("DROP TABLE usageDaily");
-  check("chart daily hilang 7d fallback + today tetap Rust + invalid 400",
+  check("chart daily hilang 7d fallback + invalid 400",
     [(await rawReq(chartTail.port, "/api/usage/chart?period=7d", auth))
        .json?.fallback,
-     (await rawReq(chartTail.port, "/api/usage/chart?period=today", auth)).json,
      (await rawReq(chartTail.port, "/api/usage/chart?period=xxx", auth)).status],
-    [true, refChart("today", "Asia/Jakarta"), 400]);
+    [true, 400]);
+  await checkChart("chart daily hilang today tetap Rust persis referensi",
+    async () => (await rawReq(chartTail.port,
+      "/api/usage/chart?period=today", auth)).json,
+    (now) => refChart("today", "Asia/Jakarta", now));
   db.exec("DROP TABLE usageHistory");
   check("chart history hilang today fallback + invalid tetap 400",
     [(await rawReq(chartTail.port, "/api/usage/chart?period=today", auth))
@@ -10256,7 +10344,7 @@ fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`golden-api: ${pass}/${pass + fail} pass`);
 // Total korpus dikunci persis: batch baru wajib menaikkan angka ini
 // bersama ledger paritas (docs/rust-parity-ledger.md), bukan diam-diam.
-const EXPECTED_GOLDEN_TOTAL = 1499;
+const EXPECTED_GOLDEN_TOTAL = 1512;
 if (pass + fail !== EXPECTED_GOLDEN_TOTAL) {
   console.error(`golden-api: total ${pass + fail} != terkunci ${EXPECTED_GOLDEN_TOTAL}`);
   process.exit(1);

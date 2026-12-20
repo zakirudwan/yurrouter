@@ -658,7 +658,7 @@ fn canonical_put_response(
     conn.insert("createdAt".into(), text_or_null(row.get("createdAt"))?);
     conn.insert("updatedAt".into(), json!(now));
     conn.insert("encryptionState".into(), json!(state.as_str()));
-    let safe = match crate::api::strip_secrets_deep(&Value::Object(conn)) {
+    let safe = match crate::api::strip_secrets_deep(&Value::Object(conn))? {
         Value::Object(map) => map,
         _ => Map::new(),
     };
