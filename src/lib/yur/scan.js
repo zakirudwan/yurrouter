@@ -74,8 +74,37 @@ export function tierOfClaim(claimed) {
   return "unknown";
 }
 
+// Tak kasat mata distrip SEBELUM tokenisasi: semua format character
+// (\p{Cf}: soft hyphen, ZWSP/ZWNJ/ZWJ, LRM/RLM, bidi override/isolate,
+// word joiner, BOM, tag, dst.) + variation selector
+// (U+FE00-FE0F, U+E0100-E01EF) + combining grapheme joiner U+034F +
+// blank filler (U+115F/U+1160/U+FFA0/U+3164 hangul filler, U+2800
+// braille blank). Bukan pemisah token, jadi "ti\u200Bdak" tetap
+// terbaca "tidak" dan "y\u200Ba" tetap "ya" — sisipan tak kasat
+// mata/kosong tidak bisa menyembunyikan kontradiksi maupun memecah
+// jawaban benar.
+const INVISIBLE_CHARS = "\\p{Cf}\\uFE00-\\uFE0F\\u034F\\u115F\\u1160\\uFFA0\\u3164\\u2800\\u{E0100}-\\u{E01EF}";
+const INVISIBLE_RE = new RegExp(`[${INVISIBLE_CHARS}]`, "gu");
+
+/**
+ * Lipat teks jawaban sebelum dinilai: strip tak kasat mata/blank
+ * filler, fold diakritik (NFD lalu buang combining mark \p{Mn},
+ * jadi "tídak"/"tid\u0301ak" terbaca "tidak" dan combining mark di
+ * digit tidak memecah bilangan), digit fullwidth U+FF10-FF19 jadi
+ * digit biasa, pemisah fullwidth U+FF0E/U+FF0C jadi "."/",".
+ */
+function foldAnswerText(text) {
+  return String(text || "")
+    .replace(INVISIBLE_RE, "")
+    .normalize("NFD")
+    .replace(/\p{Mn}/gu, "")
+    .replace(/[\uFF10-\uFF19]/g, (c) => String(c.charCodeAt(0) - 0xFF10))
+    .replace(/\uFF0E/g, ".")
+    .replace(/\uFF0C/g, ",");
+}
+
 export function normalizeAnswer(text) {
-  return String(text || "").toLowerCase().replace(/[^a-z0-9\u00C0-\u024F]+/g, " ").trim();
+  return foldAnswerText(text).toLowerCase().replace(/[^a-z0-9\u00C0-\u024F]+/g, " ").trim();
 }
 
 export function mentionedFamilies(text) {
@@ -196,18 +225,167 @@ export const BENCHMARK_QUESTIONS = [
   { id: "id-1", kind: "word", q: "Jawab dengan satu kata saja. Lawan kata dari \u201Crajin\u201D adalah?", expect: "malas" },
 ];
 
-export function gradeAnswer(question, answer) {
-  const raw = String(answer || "");
-  if (question.kind === "number") {
-    const m = raw.replace(/[^0-9]/g, "");
-    const first = raw.match(/\d[\d.,]*/);
-    const num = first ? first[0].replace(/[.,]/g, "") : m;
-    return num === question.expect;
+// Pengisi awal tertutup untuk jawaban kata: hanya token-token ini di
+// AWAL yang dibuang ("Yakin, tidak" / "Jawabannya adalah malas").
+// Sesudah itu sisa harus persis expect sebagai token utuh — bukan
+// prefix kata ("yakin" bukan "ya", "tables" bukan "table",
+// "tidaknya" bukan "tidak"). Khusus ya/tidak, guard lama dipertahankan:
+// token pertama expect boleh diikuti sisa ("Ya, benar") asal tidak ada
+// token kontradiksi sesudahnya ("Ya, salah/bukan/nggak" dan
+// "Tidak, benar" salah) dan tidak ada pengisi sesudahnya
+// ("Tidak yakin" salah — yakin di belakang bukan pengisi awal).
+const ANSWER_FILLERS = new Set(["yakin", "pasti", "tentu", "jawabannya", "adalah", "saya"]);
+// Negasi daerah/Inggris sekelas tidak (mboten/indak/no/not/wrong,
+// + jangan) membatalkan ya; afirmasi iyo/yes membatalkan tidak.
+// Searah = penguat ("Ya, yes", "Tidak, mboten"), sendiri bukan expect.
+const YA_CONTRADICTIONS = new Set(["tidak", "bukan", "tak", "nggak", "enggak", "ngga", "engga", "gak", "ga", "kagak", "kaga", "ndak", "ora", "mboten", "indak", "no", "not", "wrong", "jangan", "salah", "keliru"]);
+const TIDAK_CONTRADICTIONS = new Set(["ya", "iya", "iyo", "yes", "benar", "betul"]);
+// Negasi kata sebelum bilangan ("tidak/bukan/ga/mboten/no 346")
+// membatalkan jawaban angka, walau bilangannya sendiri cocok;
+// kontradiksi sesudah bilangan ("346 tidak/bukan/salah/jangan/no")
+// juga membatalkan. Afirmasi iyo/yes bukan negasi angka. Kata tanda
+// (minus/negatif/positif) TIDAK di sini: dinilai searah/berlawanan
+// terhadap expect di bawah, sama sebelum dan sesudah bilangan
+// ("Negatif -346" boleh seperti "-346, negatif").
+const NUMBER_NEGATIONS = new Set(["tidak", "bukan", "tak", "jangan", "nggak", "enggak", "ngga", "engga", "gak", "ga", "kagak", "kaga", "ndak", "ora", "mboten", "indak", "no", "not", "wrong", "salah", "keliru"]);
+const NUMBER_AFTER_CONTRADICTIONS = new Set(["tidak", "bukan", "tak", "jangan", "nggak", "enggak", "ngga", "engga", "gak", "ga", "kagak", "kaga", "ndak", "ora", "mboten", "indak", "no", "not", "wrong", "salah", "keliru"]);
+// Klitik -lah/-nya/-kah hanya diperhitungkan saat cek kontradiksi/
+// negasi/pengisi ("Ya, bukankah", "bukannya 346", "346 salahnya"
+// membatalkan): token = basis di himpunan + (lah|nya|kah)*, dicoba
+// semua split basis (backtracking) karena basis sendiri bisa
+// berakhiran mirip klitik — "salahlah" basisnya "salah" bukan "sa",
+// "jawabannyalah" basisnya "jawabannya" bukan "jawaban",
+// "adalahlah" basisnya "adalah" bukan "ada". Jalur terima tidak
+// distrip sama sekali — "tidaknya"/"yalah"/"malasnya" bukan expect.
+const CLITIC_TAIL_RE = /^(?:lah|nya|kah)*$/;
+const LAH_TAIL_RE = /^(?:lah)*$/;
+function basisPlusClitics(token, set, tailRe) {
+  const maxBasis = Math.min(token.length, Math.max(...[...set].map((s) => s.length)));
+  for (let i = maxBasis; i >= 1; i--) {
+    const basis = token.slice(0, i);
+    if (set.has(basis) && tailRe.test(token.slice(i))) return basis;
   }
-  const norm = normalizeAnswer(raw).replace(/\s+/g, "");
-  const exp = question.expect.replace(/[^a-z0-9]+/g, "");
-  if (question.kind === "exact") return norm === exp;
-  return norm === exp || norm.startsWith(exp);
+  return null;
+}
+function hasGuardToken(tokens, set) {
+  return tokens.some((token) => basisPlusClitics(token, set, CLITIC_TAIL_RE) !== null);
+}
+// Varian dash yang menempel pada bilangan dibaca sebagai minus
+// (en/em/U+2010 dst., termasuk heavy minus U+2796), bukan diabaikan
+// jadi positif; heavy plus U+2795 sama seperti "+". Tak kasat mata
+// sudah distrip dari raw sebelum pencocokan bilangan (gradeAnswer),
+// jadi "-\u200B346"/"3\u200B46" terbaca utuh.
+const MINUS_CHARS = "-\\u2010\\u2011\\u2012\\u2013\\u2014\\u2015\\u2212\\u207B\\u208B\\u02D7\\uFE58\\uFE63\\uFF0D\\u2500\\u2501\\u2E3A\\u2E3B\\u00AF\\u2796";
+const PLUS_CHARS = "+\\u02D6\\u207A\\u208A\\uFE62\\uFF0B\\u2795";
+const SIGN_CHARS = MINUS_CHARS + PLUS_CHARS;
+const NUMBER_TOKEN_RE = new RegExp(`[${SIGN_CHARS}]?[${INVISIBLE_CHARS}]*(?:\\d+(?:[.,]\\d+)*|[.,]\\d+)`, "gu");
+const NUMBER_TOKEN_FULL_RE = new RegExp(`^[${SIGN_CHARS}]?[${INVISIBLE_CHARS}]*(?:\\d+(?:[.,]\\d+)*|[.,]\\d+)$`, "u");
+const TRAILING_SIGN_RE = new RegExp(`[${SIGN_CHARS}][\\s${INVISIBLE_CHARS}]*$`, "u");
+// Tanda menggantung tepat sesudah bilangan ("346-", "346 +",
+// "-346\u2013") membatalkan; tanda baca biasa ("346.", "346, benar") sah.
+const DANGLING_SIGN_AFTER_RE = new RegExp(`^[\\s${INVISIBLE_CHARS}]*[${SIGN_CHARS}]`, "u");
+const MINUS_START_RE = new RegExp(`^[${MINUS_CHARS}]`);
+const SIGN_STRIP_RE = new RegExp(`^[${SIGN_CHARS}]?[${INVISIBLE_CHARS}]*`, "u");
+
+/**
+ * Kanonik satu token bilangan, atau null bila bentuknya tak dikenal.
+ * Ribuan: grup pertama 1-3 digit tak berawalan 0, lalu grup 3 digit
+ * sesudah pemisah yang sama ("105.000"/"105,000" = 105000). Grup
+ * pertama berawalan 0 bukan ribuan ("0.346" desimal, bukan 346;
+ * "01.000" = 1, bukan 1000). Kedua pemisah hadir = pemisah terakhir
+ * desimal, satunya ribuan ("105.000,00"/"105,000.00" = 105000,
+ * "105.000,50" = 105000.5; grup ribuan rusak/berawalan 0 = null).
+ * Selain itu satu pemisah = desimal dinilai nilainya ("346.0" = 346,
+ * ",50" = 0.5, tapi "3.46"/"346,5" bukan 346).
+ */
+function canonicalNumberToken(token) {
+  const sign = MINUS_START_RE.test(token) ? "-" : "";
+  const body = token.replace(SIGN_STRIP_RE, "");
+  let intPart;
+  let fracPart = "";
+  if (body.includes(".") && body.includes(",")) {
+    const decSep = body.lastIndexOf(".") > body.lastIndexOf(",") ? "." : ",";
+    const thouSep = decSep === "." ? "," : ".";
+    const idx = body.lastIndexOf(decSep);
+    const groups = body.slice(0, idx).split(thouSep);
+    fracPart = body.slice(idx + 1);
+    if (!/^\d+$/.test(fracPart) || !/^[1-9]\d{0,2}$/.test(groups[0]) || groups.slice(1).some((g) => !/^\d{3}$/.test(g))) {
+      return null;
+    }
+    intPart = groups.join("");
+  } else if (/^[1-9]\d{0,2}([.,])\d{3}(?:\1\d{3})*$/.test(body)) {
+    intPart = body.replace(/[.,]/g, "");
+  } else if (/^\d+$/.test(body)) {
+    intPart = body;
+  } else if (/^[.,]\d+$/.test(body)) {
+    intPart = "0";
+    fracPart = body.slice(1);
+  } else if (/^\d+[.,]\d+$/.test(body)) {
+    [intPart, fracPart] = body.split(/[.,]/);
+  } else {
+    return null;
+  }
+  intPart = intPart.replace(/^0+(?=\d)/, "");
+  fracPart = fracPart.replace(/0+$/, "");
+  const isZero = intPart === "0" && fracPart === "";
+  return `${isZero ? "" : sign}${intPart}${fracPart ? `.${fracPart}` : ""}`;
+}
+
+export function gradeAnswer(question, answer) {
+  // Lipat dulu (tak kasat mata/blank filler, diakritik, digit
+  // fullwidth), sebelum tokenisasi kata maupun pencocokan bilangan:
+  // sisipan di kata/digit/tanda tak memecah token.
+  const raw = foldAnswerText(answer);
+  if (question.kind === "number") {
+    // Tepat satu bilangan; minus hanya berarti bila menempel, termasuk
+    // varian dash dan tak kasat mata di antaranya ("-346"/"\u2212346"/
+    // "\u2013346"/"-\u200B346" salah untuk 346, dan bentuk benar untuk
+    // expect -346 — "- 346"/"minus 346" salah). Tanda bertumpuk
+    // ("++346"/"+-346") dan tanda terpisah spasi ("+ 346") salah:
+    // tanda kedua/terpisah tertinggal di teks sebelum bilangan.
+    const matches = [...raw.matchAll(NUMBER_TOKEN_RE)];
+    if (matches.length !== 1) return false;
+    const before = raw.slice(0, matches[0].index);
+    const after = raw.slice(matches[0].index + matches[0][0].length);
+    if (TRAILING_SIGN_RE.test(before)) return false;
+    if (DANGLING_SIGN_AFTER_RE.test(after)) return false;
+    const beforeTokens = normalizeAnswer(before).split(" ").filter(Boolean);
+    const afterTokens = normalizeAnswer(after).split(" ").filter(Boolean);
+    if (hasGuardToken(beforeTokens, NUMBER_NEGATIONS)) return false;
+    if (hasGuardToken(afterTokens, NUMBER_AFTER_CONTRADICTIONS)) return false;
+    const expectToken = foldAnswerText(question.expect).trim();
+    if (!NUMBER_TOKEN_FULL_RE.test(expectToken)) return false;
+    const expectCanonical = canonicalNumberToken(expectToken);
+    if (expectCanonical === null) return false;
+    // Kata tanda searah boleh sebelum maupun sesudah bilangan
+    // ("Negatif -346" = "-346, negatif"), berlawanan tidak.
+    const signWords = new Set(expectCanonical.startsWith("-") ? ["positif"] : ["minus", "negatif"]);
+    if (hasGuardToken([...beforeTokens, ...afterTokens], signWords)) return false;
+    const got = canonicalNumberToken(matches[0][0]);
+    return got !== null && got === expectCanonical;
+  }
+  if (question.kind === "exact") {
+    const norm = normalizeAnswer(raw).replace(/\s+/g, "");
+    const exp = normalizeAnswer(question.expect).replace(/\s+/g, "");
+    return norm === exp;
+  }
+  const tokens = normalizeAnswer(raw).split(" ").filter(Boolean);
+  const expTokens = normalizeAnswer(question.expect).split(" ").filter(Boolean);
+  // Pengisi awal boleh +lah ("Yakinlah, tidak", "jawabannyalah
+  // adalahlah malas" — backtracking basis di basisPlusClitics),
+  // tapi hanya +lah: "yakinnya"/"yakinkah" tetap bukan pengisi.
+  while (tokens.length > 0 && tokens[0] !== expTokens[0]) {
+    const basis = basisPlusClitics(tokens[0], ANSWER_FILLERS, LAH_TAIL_RE);
+    if (basis === null || basis === expTokens[0]) break;
+    tokens.shift();
+  }
+  if (tokens.join(" ") === expTokens.join(" ")) return expTokens.length > 0;
+  if (expTokens.length === 1 && (expTokens[0] === "ya" || expTokens[0] === "tidak") && tokens[0] === expTokens[0]) {
+    const contradictions = expTokens[0] === "ya" ? YA_CONTRADICTIONS : TIDAK_CONTRADICTIONS;
+    const rest = tokens.slice(1);
+    return !hasGuardToken(rest, contradictions) && !hasGuardToken(rest, ANSWER_FILLERS);
+  }
+  return false;
 }
 
 async function testBenchmark(model, claimedModel) {
