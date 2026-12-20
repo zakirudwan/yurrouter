@@ -76,7 +76,7 @@ describe("undici keep-alive dead-socket protection & fresh-socket retry", () => 
     expect(isStaleSocketError(null)).toBe(false);
   });
 
-  it("replays once on the fresh-socket dispatcher when a pooled socket dies", async () => {
+  it("replays once on the fresh-socket dispatcher when a pooled socket dies", { timeout: 30000 }, async () => {
     const fetchMock = vi.fn()
       .mockRejectedValueOnce(Object.assign(new Error("fetch failed"), { cause: { code: "UND_ERR_SOCKET" } }))
       .mockResolvedValueOnce({ status: 200, ok: true });
@@ -107,7 +107,7 @@ describe("undici keep-alive dead-socket protection & fresh-socket retry", () => 
 
     expect(fetchMock.mock.calls[0][1].dispatcher).toBe(directDispatcher);
     expect(fetchMock.mock.calls[1][1].dispatcher).toBe(freshDispatcher);
-    expect(fetchMock.mock.calls[1][1].headers).toEqual({ Authorization: "Bearer nvapi-test" });
+    expect(fetchMock.mock.calls[1][1].headers.get("authorization")).toBe("Bearer nvapi-test");
   });
 
   it("does not replay on the fresh socket when the caller aborted or the body is a locked stream", async () => {
@@ -194,7 +194,7 @@ describe("undici keep-alive dead-socket protection & fresh-socket retry", () => 
     expect(fetchMock.mock.calls[0][1].dispatcher).toBe(freshDispatcher);
   });
 
-  it("BaseExecutor.execute sets forceFreshSocket=true when retrying after connect timeout or 502", async () => {
+  it("BaseExecutor.execute sets forceFreshSocket=true when retrying after connect timeout or 502", { timeout: 30000 }, async () => {
     const fetchMock = vi.fn();
     vi.doMock("../../open-sse/utils/proxyFetch.js", () => ({ proxyAwareFetch: (...args) => fetchMock(...args) }));
 

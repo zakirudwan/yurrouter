@@ -68,7 +68,7 @@ describe("loadLadderEntries — free no-auth tanpa koneksi", () => {
     expect(byProvider("opencode").length).toBeGreaterThan(0);
     expect(byProvider("devin-cli").length).toBeGreaterThan(0);
     expect(byProvider("pollinations").length).toBeGreaterThan(0);
-    expect(entries.map((e) => e.modelStr)).toContain("opencode/muse-spark-1.3-contributor-free");
+    expect(entries.map((e) => e.modelStr)).toContain("opencode/big-pickle"); // drift b6bcc111: muse-spark keluar katalog oc
     expect(entries.map((e) => e.modelStr)).toContain("devin-cli/swe-1.6");
     expect(entries.map((e) => e.modelStr)).toContain("pollinations/openai");
     // Model non-LLM + provider hidden/lokal tidak ikut.
@@ -84,12 +84,12 @@ describe("loadLadderEntries — free no-auth tanpa koneksi", () => {
 
   it("entri katalog free provider no-auth lolos walau tanpa koneksi, tanpa duplikat statis", async () => {
     state.catalog = [{
-      provider: "oc", modelId: "muse-spark-1.3-contributor-free",
+      provider: "oc", modelId: "big-pickle",
       status: "active", routable: 1, power: 9, capabilities: ["chat"],
     }];
     const entries = await loadLadderEntries(CONFIG);
     const matches = entries.filter(
-      (e) => e.model === "muse-spark-1.3-contributor-free"
+      (e) => e.model === "big-pickle"
     );
     expect(matches).toHaveLength(1);
     expect(matches[0].source).toBe("catalog");
@@ -117,7 +117,7 @@ describe("loadLadderEntries — free no-auth tanpa koneksi", () => {
 describe("wildcard combo — semesta free no-auth", () => {
   it("listLiveProviderModels memuat model statis ketiga provider tanpa koneksi", async () => {
     const models = await listLiveProviderModels();
-    expect(models).toContain("opencode/muse-spark-1.3-contributor-free");
+    expect(models).toContain("opencode/big-pickle");
     expect(models).toContain("devin-cli/swe-1.6");
     expect(models).toContain("pollinations/openai");
     expect(models).not.toContain("opencode/jev-1.13-free");
@@ -141,7 +141,7 @@ describe("/v1/models — free no-auth", () => {
   it("tanpa koneksi aktif: hanya free no-auth (+combo/custom), bukan semua provider", async () => {
     const models = await buildModelsList(["llm"]);
     const ids = models.map((m) => m.id);
-    expect(ids).toContain("oc/muse-spark-1.3-contributor-free");
+    expect(ids).toContain("oc/big-pickle");
     expect(ids).toContain("dv/swe-1.6");
     expect(ids).toContain("pol/openai");
     // Hidden mimo-free tidak bocor; provider berbayar tanpa koneksi tidak tampil.

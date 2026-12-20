@@ -1,4 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+// Boundary: lewat fetchConfiguredGuarded (SSRF guard), bukan fetch
+// global — mock di boundary itu, Response asli.
+const mocks = vi.hoisted(() => ({ fetchConfiguredGuarded: vi.fn() }));
+vi.mock("../../src/shared/utils/ssrfGuard.js", async (importOriginal) => ({
+  ...(await importOriginal()),
+  fetchConfiguredGuarded: mocks.fetchConfiguredGuarded,
+}));
 import REGISTRY from "../../open-sse/providers/registry/index.js";
 import { buildSearchRequest } from "../../open-sse/handlers/search/callers.js";
 import { normalizeSearchResponse } from "../../open-sse/handlers/search/normalizers.js";
@@ -9,7 +16,7 @@ import { getProvidersByKind } from "@/shared/constants/providers.js";
 const provider = REGISTRY.find((entry) => entry.id === "tinyfish");
 const url = "https://example.com/article";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => mocks.fetchConfiguredGuarded.mockReset());
 
 describe("TinyFish Search and Fetch", () => {
   it("registers both kinds on one API-key provider", () => {
@@ -44,9 +51,10 @@ describe("TinyFish Search and Fetch", () => {
 
   it("applies offset within TinyFish fixed-size result pages", async () => {
     const entries = Array.from({ length: 10 }, (_, i) => ({ title: `Article ${i}`, url: `${url}/${i}`, snippet: "Preview" }));
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ results: entries, total_results: 10 }), {
+    mocks.fetchConfiguredGuarded.mockReset();
+    mocks.fetchConfiguredGuarded.mockImplementation(async () => new Response(JSON.stringify({ results: entries, total_results: 10 }), {
       headers: { "content-type": "application/json" },
-    })));
+    }));
     const result = await handleSearchCore({
       body: { query: "release", max_results: 2, offset: 3 },
       provider: { id: "tinyfish" }, providerConfig: provider.searchConfig,
@@ -54,7 +62,9 @@ describe("TinyFish Search and Fetch", () => {
     });
     expect(result.success).toBe(true);
     expect(result.data.results.map((entry) => entry.title)).toEqual(["Article 3", "Article 4"]);
-    expect(new URL(vi.mocked(fetch).mock.calls[0][0]).searchParams.get("page")).toBe("0");
+    expect(new URL(mocks.fetchConfiguredGuarded.mock.calls[0][0]).searchParams.get("page")).toBe("0");
+    expect(mocks.fetchConfiguredGuarded.mock.calls[0][2]).toMatchObject({ maxBytes: 8 * 1024 * 1024 });
+    expect(mocks.fetchConfiguredGuarded.mock.calls[0][2].timeoutMs).toBeLessThanOrEqual(10000);
   });
 
   it("rejects offsets that would silently omit requested results", () => {
@@ -64,16 +74,17 @@ describe("TinyFish Search and Fetch", () => {
   });
 
   it("maps fetched content and treats HTTP 200 per-URL errors as failures", async () => {
-    const fetchMock = vi.fn(async () => new Response(JSON.stringify({
+    mocks.fetchConfiguredGuarded.mockReset();
+    const fetchMock = mocks.fetchConfiguredGuarded.mockImplementation(async () => new Response(JSON.stringify({
       results: [{ url, title: "Article", text: "# Article", language: "en" }], errors: [],
     }), { headers: { "content-type": "application/json" } }));
-    vi.stubGlobal("fetch", fetchMock);
     const input = { url, provider: "tinyfish", providerConfig: provider.fetchConfig, credentials: { apiKey: "secret" } };
     const result = await handleFetchCore(input);
     expect(result.data).toMatchObject({ provider: "tinyfish", title: "Article", content: { text: "# Article" }, metadata: { language: "en" } });
     expect(fetchMock.mock.calls[0][0]).toBe(provider.fetchConfig.baseUrl);
     expect(fetchMock.mock.calls[0][1].headers["X-API-Key"]).toBe("secret");
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ urls: [url], format: "markdown" });
+    expect(fetchMock.mock.calls[0][2]).toEqual({ proxyOptions: { connectionProxyEnabled: false, connectionProxyUrl: "", connectionNoProxy: "", vercelRelayUrl: "", proxyPoolId: null, strictProxy: false }, maxBytes: 8 * 1024 * 1024, timeoutMs: 150000 });
 
     fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ results: [], errors: [{ url, error: "bot_blocked" }] }), {
       headers: { "content-type": "application/json" },

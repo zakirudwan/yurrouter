@@ -30,7 +30,7 @@ describe("listFreeNoAuthLlmProviders — registry asli", () => {
       }
     }
     const opencode = providers.find((p) => p.id === "opencode");
-    expect(opencode.models.map((m) => m.id)).toContain("muse-spark-1.3-contributor-free");
+    expect(opencode.models.map((m) => m.id)).toContain("big-pickle"); // drift b6bcc111
     // jev systemone bukan LLM chat.
     expect(opencode.models.map((m) => m.id)).not.toContain("jev-1.13-free");
   });

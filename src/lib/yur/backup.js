@@ -155,7 +155,15 @@ function validatePayload(payload) {
     if (typeof k.id !== "string" || !k.id) throw new Error("apiKeys berisi entri tanpa id");
     // includeSecrets=false menandai key yang dicopot dengan key: undefined —
     // JSON tidak membawa undefined, jadi key yang hilang = dicopot, bukan rusak.
-    if (k.key !== undefined && typeof k.key !== "string") throw new Error("apiKeys berisi key bukan string");
+    // exportDb hashed: key:null + keyHash string (key plaintext tidak disimpan).
+    if (k.keyHash !== undefined && (typeof k.keyHash !== "string" || !k.keyHash)) {
+      throw new Error("apiKeys berisi keyHash bukan string");
+    }
+    if (k.key === null) {
+      if (typeof k.keyHash !== "string" || !k.keyHash) throw new Error("apiKeys berisi key null tanpa keyHash");
+    } else if (k.key !== undefined && typeof k.key !== "string") {
+      throw new Error("apiKeys berisi key bukan string");
+    }
   }
   if (payload.yur) {
     if (payload.yur.freeCatalog !== undefined && !Array.isArray(payload.yur.freeCatalog)) throw new Error("yur.freeCatalog harus array");

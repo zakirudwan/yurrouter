@@ -19,6 +19,12 @@ class StubBase {
 vi.mock("../../open-sse/executors/default.js", () => ({
   DefaultExecutor: StubBase,
 }));
+// Boundary OAuth/refresh MiniMax: fetchOAuth (SSRF guard).
+const mocks = vi.hoisted(() => ({ fetchOAuth: vi.fn() }));
+vi.mock("../../src/shared/utils/ssrfGuard.js", async (importOriginal) => ({
+  ...(await importOriginal()),
+  fetchOAuth: mocks.fetchOAuth,
+}));
 const refreshMiniMaxMock = vi.hoisted(() => vi.fn());
 vi.mock("../../open-sse/services/tokenRefresh.js", () => ({
   refreshMiniMaxCodeToken: refreshMiniMaxMock,
@@ -112,14 +118,13 @@ describe("minimax-code thinking → wire body (claude-adaptive)", () => {
 
 describe("minimax-code OAuth device flow module", () => {
   const provider = createMinimaxCodeProvider({ account: "https://account.minimax.cn" });
-  const originalFetch = globalThis.fetch;
-
-  afterEach(() => { globalThis.fetch = originalFetch; vi.restoreAllMocks(); });
+  afterEach(() => { mocks.fetchOAuth.mockReset(); });
 
   it("requestDeviceCode posts PKCE S256 params and passes the standard shape through", async () => {
     const calls = [];
-    globalThis.fetch = vi.fn(async (url, init) => {
-      calls.push({ url: String(url), init });
+    mocks.fetchOAuth.mockReset();
+    mocks.fetchOAuth.mockImplementation(async (url, init, options) => {
+      calls.push({ url: String(url), init, options });
       return new Response(JSON.stringify({
         device_code: "dev-1",
         user_code: "ABCD-1234",
@@ -140,10 +145,13 @@ describe("minimax-code OAuth device flow module", () => {
     expect(d._minimaxPollByUser).toBe(false);
     expect(d.interval).toBe(5);
     expect(d.expires_in).toBe(300);
+    expect(calls[0].options).toEqual({ timeoutMs: 30000 });
+    expect(calls[0].init.signal).toBeInstanceOf(AbortSignal);
   });
 
   it("falls back to user_code polling when MiniMax omits device_code", async () => {
-    globalThis.fetch = vi.fn(async () => new Response(JSON.stringify({
+    mocks.fetchOAuth.mockReset();
+    mocks.fetchOAuth.mockImplementation(async () => new Response(JSON.stringify({
       user_code: "XYZ-9",
       verification_uri: "https://account.minimax.cn/activate",
       expired_in: Date.now() + 60_000,
@@ -157,23 +165,27 @@ describe("minimax-code OAuth device flow module", () => {
   });
 
   it("pollToken maps MiniMax status envelopes to framework error fields", async () => {
-    globalThis.fetch = vi.fn(async () => new Response(JSON.stringify({ status: "pending" }), { status: 200 }));
+    mocks.fetchOAuth.mockReset();
+    mocks.fetchOAuth.mockImplementation(async () => new Response(JSON.stringify({ status: "pending" }), { status: 200 }));
     let r = await provider.pollToken(provider.config, "dev-1", "verifier", {});
     expect(r.ok).toBe(true);
     expect(r.data.error).toBe("authorization_pending");
 
-    globalThis.fetch = vi.fn(async () => new Response(JSON.stringify({ status: "slow_down" }), { status: 200 }));
+    mocks.fetchOAuth.mockReset();
+    mocks.fetchOAuth.mockImplementation(async () => new Response(JSON.stringify({ status: "slow_down" }), { status: 200 }));
     r = await provider.pollToken(provider.config, "dev-1", "verifier", {});
     expect(r.data.error).toBe("slow_down");
 
-    globalThis.fetch = vi.fn(async () => new Response(JSON.stringify({ error: "authorization_pending" }), { status: 400 }));
+    mocks.fetchOAuth.mockReset();
+    mocks.fetchOAuth.mockImplementation(async () => new Response(JSON.stringify({ error: "authorization_pending" }), { status: 400 }));
     r = await provider.pollToken(provider.config, "dev-1", "verifier", {});
     expect(r.data.error).toBe("authorization_pending");
   });
 
   it("pollToken posts user_code for the variant, device_code otherwise", async () => {
     const bodies = [];
-    globalThis.fetch = vi.fn(async (url, init) => {
+    mocks.fetchOAuth.mockReset();
+    mocks.fetchOAuth.mockImplementation(async (url, init) => {
       bodies.push(new URLSearchParams(init.body));
       return new Response(JSON.stringify({ status: "pending" }), { status: 200 });
     });
@@ -192,9 +204,7 @@ describe("minimax-code OAuth device flow module", () => {
 });
 
 describe("minimax-code refresh handler", () => {
-  const originalFetch = globalThis.fetch;
-
-  afterEach(() => { globalThis.fetch = originalFetch; vi.restoreAllMocks(); });
+  afterEach(() => { mocks.fetchOAuth.mockReset(); });
 
   it("routes both providers through the single-use-token handler", async () => {
     const ex = getExecutor("minimax-code-global");
@@ -206,7 +216,8 @@ describe("minimax-code refresh handler", () => {
 
   it("refreshMiniMaxCodeToken posts the mcode grant and rotates the refresh token", async () => {
     const calls = [];
-    globalThis.fetch = vi.fn(async (url, init) => {
+    mocks.fetchOAuth.mockReset();
+    mocks.fetchOAuth.mockImplementation(async (url, init) => {
       calls.push({ url: String(url), body: new URLSearchParams(init.body) });
       return new Response(JSON.stringify({ access_token: "a2", refresh_token: "r2", expires_in: 3600 }), { status: 200 });
     });
@@ -220,19 +231,22 @@ describe("minimax-code refresh handler", () => {
   });
 
   it("returns invalid_grant (the one sign-out answer) on 400 reuse", async () => {
-    globalThis.fetch = vi.fn(async () => new Response(JSON.stringify({ error: "invalid_grant" }), { status: 400 }));
+    mocks.fetchOAuth.mockReset();
+    mocks.fetchOAuth.mockImplementation(async () => new Response(JSON.stringify({ error: "invalid_grant" }), { status: 400 }));
     const out = await refreshMiniMaxCodeToken("minimax-code", "spent");
     expect(out).toEqual({ error: "invalid_grant" });
   });
 
   it("returns null on transient failures (sign-in stays)", async () => {
-    globalThis.fetch = vi.fn(async () => new Response("boom", { status: 502 }));
+    mocks.fetchOAuth.mockReset();
+    mocks.fetchOAuth.mockImplementation(async () => new Response("boom", { status: 502 }));
     expect(await refreshMiniMaxCodeToken("minimax-code", "r-transient")).toBeNull();
   });
 
   it("dedupes concurrent refreshes of the same refresh token", async () => {
     let hits = 0;
-    globalThis.fetch = vi.fn(async () => {
+    mocks.fetchOAuth.mockReset();
+    mocks.fetchOAuth.mockImplementation(async () => {
       hits++;
       await new Promise((r) => setTimeout(r, 20));
       return new Response(JSON.stringify({ access_token: "a2", refresh_token: "r2", expires_in: 3600 }), { status: 200 });
@@ -247,7 +261,8 @@ describe("minimax-code refresh handler", () => {
 
   it("global site hits account.minimax.io", async () => {
     const calls = [];
-    globalThis.fetch = vi.fn(async (url) => {
+    mocks.fetchOAuth.mockReset();
+    mocks.fetchOAuth.mockImplementation(async (url) => {
       calls.push(String(url));
       return new Response(JSON.stringify({ access_token: "a", refresh_token: "r", expires_in: 60 }), { status: 200 });
     });

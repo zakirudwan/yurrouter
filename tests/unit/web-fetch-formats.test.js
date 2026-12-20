@@ -1,11 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+// Boundary: lewat fetchConfiguredGuarded (SSRF guard), bukan fetch
+// global — mock di boundary itu, Response asli.
+const mocks = vi.hoisted(() => ({ fetchConfiguredGuarded: vi.fn() }));
+vi.mock("../../src/shared/utils/ssrfGuard.js", async (importOriginal) => ({
+  ...(await importOriginal()),
+  fetchConfiguredGuarded: mocks.fetchConfiguredGuarded,
+}));
 import { handleFetchCore } from "../../open-sse/handlers/fetch/index.js";
 import jina from "../../open-sse/providers/registry/jina-reader.js";
 import tavily from "../../open-sse/providers/registry/tavily.js";
 import { checkFallbackError } from "../../open-sse/services/accountFallback.js";
 
-beforeEach(() => vi.stubGlobal("fetch", vi.fn()));
-afterEach(() => vi.unstubAllGlobals());
+const fetch = mocks.fetchConfiguredGuarded;
+beforeEach(() => fetch.mockReset());
+afterEach(() => fetch.mockReset());
 
 function run(provider, format, extra = {}) {
   const config = provider === "jina-reader" ? jina.fetchConfig : tavily.fetchConfig;
@@ -29,6 +37,7 @@ describe("web fetch output formats (#2239)", () => {
     expect(result.success).toBe(true);
     expect(result.data.content).toEqual({ format: format || "markdown", text: content, length: content.length });
     expect(fetch.mock.calls[0][1].headers.authorization).toBe("Bearer test-key");
+    expect(fetch.mock.calls[0][2]).toEqual({ proxyOptions: { connectionProxyEnabled: false, connectionProxyUrl: "", connectionNoProxy: "", vercelRelayUrl: "", proxyPoolId: null, strictProxy: false }, maxBytes: 8 * 1024 * 1024, timeoutMs: 30000 });
   });
 
   it.each(["text", "markdown", undefined])("forwards Tavily format %s", async (format) => {

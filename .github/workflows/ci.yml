@@ -117,6 +117,17 @@ jobs:
         # Batch refresh upstream 21 Des 2026: file terakhir daftar
         # (upstream-refresh-security-20261221) — strict-MITM, placeholder
         # password, SigV4, cache empty, logRedact.
+        # Batch advisory residual 21 Des 2026: 23 file terakhir daftar
+        # (cline-free-models-envelope s.d. gemini-native-endpoint)
+        # sesudah fix SSRF boundary/drift katalog/test-only + 2 bug
+        # produk (backup hashed key, TTS Gemini listing); gate tranche
+        # rerun+shuffle retry0 23/23 file 275/275, minimax+gemini-native
+        # shuffle berulang 3x hermetik, mutation per family killed.
+        # Allowlist 198, advisory 424 (8 shard). Karantina walau hijau:
+        # backupOAuthScope, codebuddy-block-backoff, codex-stt-transport,
+        # executor-const-guard, gemini-36-integration, key-access-handlers,
+        # material-symbols-subset, proxy-keepalive-dead-socket,
+        # qoder-proxy-replay (server/fs/ffmpeg/timer/env/const-pin).
         env:
           PUBLISH_GATE: ${{ inputs.publish_gate }}
         run: |
@@ -263,7 +274,30 @@ jobs:
             unit/codex-stt-ui.test.js \
             unit/codex-stt-app.test.js \
             unit/codex-image-fetch.test.js \
-            unit/upstream-refresh-security-20261221.test.js; do
+            unit/upstream-refresh-security-20261221.test.js \
+            unit/cline-free-models-envelope.test.js \
+            unit/cloudflare-systemone.test.js \
+            unit/free-noauth-routing.test.js \
+            unit/free-noauth-surfaces.test.js \
+            unit/gemini-long-decode.test.js \
+            unit/codex-gpt6-lite.test.js \
+            unit/glm-oauth.test.js \
+            unit/jina-reader-fetch.test.js \
+            unit/kiro-profile-arn.test.js \
+            unit/muse-json-cookies.test.js \
+            unit/nous-attribution.test.js \
+            unit/ollama-systemone.test.js \
+            unit/ollama-web-fetch-provider.test.js \
+            unit/tinyfish-web-provider.test.js \
+            unit/web-fetch-formats.test.js \
+            unit/xquik-search-provider.test.js \
+            unit/qoder-model-catalog.test.js \
+            unit/opencode-muse-spark-thinking.test.js \
+            unit/reasoningContentInjector.test.js \
+            unit/quota-profile-parity.test.js \
+            unit/nace-systemone-provider.test.js \
+            unit/minimax-code.test.js \
+            unit/gemini-native-endpoint.test.js; do
             if [ -f "$f" ]; then files="$files $f"; else missing="$missing $f"; fi
           done
           if [ -n "$missing" ]; then

@@ -5,6 +5,13 @@ import { PassThrough } from "node:stream";
 import https from "node:https";
 import { readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
+// Boundary DNS guard relay lokal: assertPublicUrlResolved distub
+// resolved (guard sendiri dites file guard). KARANTINA: server/fs/ffmpeg.
+const mocks = vi.hoisted(() => ({ assertPublicUrlResolved: vi.fn(async () => {}) }));
+vi.mock("../../src/shared/utils/ssrfGuard.js", async (importOriginal) => ({
+  ...(await importOriginal()),
+  assertPublicUrlResolved: mocks.assertPublicUrlResolved,
+}));
 import { proxyAwareFetch } from "../../open-sse/utils/proxyFetch.js";
 import { transcribeCodex, codexHttpFetch } from "../../open-sse/handlers/codexStt.js";
 import { convertAudio, readBounded } from "../../open-sse/handlers/codexSttAudio.js";
@@ -19,7 +26,7 @@ function form(extra = {}) {
   for (const [k,v] of Object.entries(extra)) f.set(k,v); return f;
 }
 const credentials = { authType: "oauth", accessToken: "test-token", providerSpecificData: { workspaceId: "test-account", baseUrl: "https://untrusted.invalid" } };
-afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); mocks.assertPublicUrlResolved.mockClear(); });
 
 it("converts real stereo 48k WAV to mono24k PCM16 and removes temporary files", async () => {
   const before = (await readdir(tmpdir())).filter((s) => s.startsWith("yurrouter-codex-stt-"));

@@ -1,5 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+const state = vi.hoisted(() => ({
+  connections: [],
+  apiKeys: {},
+}));
 const mocks = vi.hoisted(() => ({
   handleChat: vi.fn(),
   getSettings: vi.fn(),
@@ -38,7 +42,16 @@ vi.mock("@/sse/services/auth.js", () => ({
 vi.mock("@/lib/localDb", () => ({
   getSettings: mocks.getSettings,
   validateApiKey: mocks.isValidApiKey,
+  getProviderConnections: async () => state.connections,
+  getCombos: async () => [],
+  getCustomModels: async () => [],
+  getModelAliases: async () => ({}),
 }));
+vi.mock("@/lib/disabledModelsDb", () => ({ getDisabledModels: async () => ({}) }));
+vi.mock("@/lib/db/repos/apiKeysRepo.js", () => ({
+  getApiKeyByKey: async (k) => state.apiKeys[k] || null,
+}));
+vi.mock("@/lib/db/repos/combosRepo.js", () => ({ getCombos: async () => [] }));
 
 const { GET } = await import("../../src/app/api/v1beta/models/route.js");
 const { POST } = await import("../../src/app/api/v1beta/models/[...path]/route.js");
@@ -75,6 +88,11 @@ function audioBody() {
 describe("Gemini native v1beta endpoint", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    state.connections = [{
+      id: "gemini-conn", provider: "gemini", isActive: true,
+      authType: "apikey", apiKey: "real-gemini-key", providerSpecificData: {},
+    }];
+    state.apiKeys = {};
     mocks.getSettings.mockResolvedValue({ requireApiKey: true });
     mocks.isValidApiKey.mockResolvedValue(true);
     mocks.getProviderCredentials.mockResolvedValue({
@@ -95,14 +113,52 @@ describe("Gemini native v1beta endpoint", () => {
     );
   });
 
-  it("lists Gemini TTS models using standard Google model names", async () => {
-    const response = await GET(new Request("https://router.test/v1beta/models", { headers: { "x-goog-api-key": "client-key" } }));
-    const body = await response.json();
-    const names = body.models.map((model) => model.name);
+  const listNames = async (headers = {}) => {
+    const response = await GET(new Request("https://router.test/v1beta/models", {
+      headers: { "x-goog-api-key": "client-key", "x-9r-internal-models-fetch": "1", ...headers },
+    }));
+    expect(response.status).toBe(200);
+    return (await response.json()).models.map((model) => model.name);
+  };
 
+  it("lists Gemini TTS models using standard Google model names", async () => {
+    const names = await listNames();
     expect(names).toContain("models/gemini-3.1-flash-tts-preview");
     expect(names).toContain("models/gemini-2.5-flash-preview-tts");
     expect(names).toContain("models/gemini-2.5-pro-preview-tts");
+    // Bare duplicate dipertahankan tapi tidak dobel.
+    expect(names.filter((n) => n === "models/gemini-2.5-flash-preview-tts")).toHaveLength(1);
+    expect(new Set(names).size).toBe(names.length);
+  });
+
+  it("tanpa koneksi Gemini, TTS absen dari listing", async () => {
+    state.connections = [];
+    const names = await listNames();
+    expect(names).not.toContain("models/gemini-2.5-flash-preview-tts");
+    expect(names.some((n) => n.includes("preview-tts"))).toBe(false);
+  });
+
+  it("key restricted menyaring TTS yang tidak diizinkan", async () => {
+    state.apiKeys = {
+      "client-key": {
+        id: "k1", name: "restricted", isActive: true,
+        access: { restricted: true, allow: ["gemini/gemini-2.5-flash-preview-tts"] },
+      },
+    };
+    const names = await listNames();
+    expect(names).toContain("models/gemini-2.5-flash-preview-tts");
+    expect(names).not.toContain("models/gemini-2.5-pro-preview-tts");
+    expect(names).not.toContain("models/gemini-3.1-flash-tts-preview");
+  });
+
+  it("TTS non-Gemini tidak bocor ke listing v1beta", async () => {
+    state.connections = [
+      ...state.connections,
+      { id: "openai-conn", provider: "openai", isActive: true, authType: "apikey", apiKey: "sk-x", providerSpecificData: {} },
+    ];
+    const names = await listNames();
+    expect(names.some((n) => /tts/.test(n) && !n.includes("gemini"))).toBe(false);
+    expect(names).toContain("models/gemini-2.5-flash-preview-tts");
   });
 
   it("passes Gemini AUDIO generateContent requests through to Google's native endpoint", async () => {

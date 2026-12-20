@@ -4,6 +4,12 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
+// Boundary loadCodeAssist: fetchOAuth (SSRF guard), 2-arg options undefined.
+const mocks = vi.hoisted(() => ({ fetchOAuth: vi.fn() }));
+vi.mock("../../src/shared/utils/ssrfGuard.js", async (importOriginal) => ({
+  ...(await importOriginal()),
+  fetchOAuth: mocks.fetchOAuth,
+}));
 import { getModelUpstreamId } from "../../open-sse/config/providerModels.js";
 import { AntigravityExecutor } from "../../open-sse/executors/antigravity.js";
 import { applyThinking, stripThinkingSuffix } from "../../open-sse/translator/concerns/thinkingUnified.js";
@@ -21,21 +27,20 @@ const mitmConfig = require("../../src/mitm/config.js");
 const here = dirname(fileURLToPath(import.meta.url));
 
 function cloudCodeResponse(projectId) {
-  return {
-    ok: true,
-    json: async () => ({ cloudaicompanionProject: { id: projectId } }),
-  };
+  return new Response(JSON.stringify({ cloudaicompanionProject: { id: projectId } }), {
+    status: 200, headers: { "Content-Type": "application/json" },
+  });
 }
 
 afterEach(() => {
-  vi.restoreAllMocks();
+  mocks.fetchOAuth.mockReset();
 });
 
 describe("Gemini Cloud Code endpoint isolation", () => {
   it("keeps Gemini CLI on the official cloudcode host", async () => {
     const connectionId = "gemini-cli-endpoint-test";
-    const fetchMock = vi.fn(async () => cloudCodeResponse("gemini-project"));
-    vi.stubGlobal("fetch", fetchMock);
+    mocks.fetchOAuth.mockReset();
+    const fetchMock = mocks.fetchOAuth.mockImplementation(async () => cloudCodeResponse("gemini-project"));
 
     await getProjectIdForConnection(connectionId, "token", "gemini-cli");
 
@@ -43,14 +48,15 @@ describe("Gemini Cloud Code endpoint isolation", () => {
       "https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist",
       expect.objectContaining({ method: "POST" })
     );
+    expect(fetchMock.mock.calls[0]).toHaveLength(2); // fetchOAuth 2-arg, options undefined
     expect(geminiCli.transport.baseUrl).toBe("https://cloudcode-pa.googleapis.com/v1internal");
     removeConnection(connectionId);
   });
 
   it("uses the prod cloudcode host for Antigravity discovery but daily for chat", async () => {
     const connectionId = "antigravity-endpoint-test";
-    const fetchMock = vi.fn(async () => cloudCodeResponse("antigravity-project"));
-    vi.stubGlobal("fetch", fetchMock);
+    mocks.fetchOAuth.mockReset();
+    const fetchMock = mocks.fetchOAuth.mockImplementation(async () => cloudCodeResponse("antigravity-project"));
 
     await getProjectIdForConnection(connectionId, "token", "antigravity");
 
@@ -59,6 +65,7 @@ describe("Gemini Cloud Code endpoint isolation", () => {
       "https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist",
       expect.objectContaining({ method: "POST" })
     );
+    expect(fetchMock.mock.calls[0]).toHaveLength(2); // fetchOAuth 2-arg, options undefined
     // Chat transport still uses the daily host to bypass prod 429.
     expect(antigravity.transport.baseUrls).toEqual(["https://daily-cloudcode-pa.googleapis.com"]);
     removeConnection(connectionId);

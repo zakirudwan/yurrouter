@@ -1,10 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { proxyAwareFetch } from "../../open-sse/utils/proxyFetch.js";
-import { clearQoderCatalog, resolveQoderModels } from "../../open-sse/services/qoderModels.js";
 
-vi.mock("../../open-sse/utils/proxyFetch.js", () => ({
-  proxyAwareFetch: vi.fn(),
+// Boundary: katalog Qoder lewat fetchOAuth (SSRF guard), bukan
+// proxyAwareFetch — mock di boundary itu, Response asli.
+const mocks = vi.hoisted(() => ({ fetchOAuth: vi.fn() }));
+vi.mock("../../src/shared/utils/ssrfGuard.js", async (importOriginal) => ({
+  ...(await importOriginal()),
+  fetchOAuth: mocks.fetchOAuth,
 }));
+import { clearQoderCatalog, resolveQoderModels } from "../../open-sse/services/qoderModels.js";
 
 afterEach(() => {
   clearQoderCatalog();
@@ -19,7 +22,7 @@ describe("Qoder model catalog", () => {
       enable: false,
       max_input_tokens: 200000,
     };
-    proxyAwareFetch.mockResolvedValue(new Response(JSON.stringify({
+    mocks.fetchOAuth.mockResolvedValue(new Response(JSON.stringify({
       chat: [latest, { key: "qfmodel", display_name: "Qwen3.8-Flash", enable: true }],
     }), { status: 200 }));
 
@@ -34,5 +37,12 @@ describe("Qoder model catalog", () => {
       { id: "qfmodel", name: "Qwen3.8-Flash" },
     ]);
     expect(catalog.rawConfigs.get("qmodel_latest")).toEqual(latest);
+    expect(mocks.fetchOAuth).toHaveBeenCalledTimes(1);
+    const [url, init, options] = mocks.fetchOAuth.mock.calls[0];
+    expect(String(url)).toContain("/algo/api/v2/model/list");
+    expect(init.method).toBe("GET");
+    // Header COSY ada (jangan pin nilai tanda tangan).
+    expect(Object.keys(init.headers).some((k) => /cosy/i.test(k))).toBe(true);
+    expect(options).toEqual({ proxyOptions: null, maxBytes: 8 * 1024 * 1024, timeoutMs: 15000 });
   });
 });

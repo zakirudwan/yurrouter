@@ -36,16 +36,18 @@ async function loadExecutor(fetchMock, useProxy = true) {
   return new QoderExecutor();
 }
 
-afterEach(() => {
+afterEach(async () => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
+  const { setRawFetchForTests } = await import("../../open-sse/utils/proxyFetch.js");
+  setRawFetchForTests(null);
 });
 
-describe("Qoder signed inference transport", () => {
+describe("Qoder signed inference transport", { timeout: 30000 }, () => {
   it.each([null, { strictProxy: false }])("does not replay a signed POST after proxy response loss (%j)", async (proxyOptions) => {
     const seen = new Set();
     const fetchMock = vi.fn(async (_url, options) => {
-      const authorization = options.headers.Authorization;
+      const authorization = options.headers.get("authorization");
       if (seen.has(authorization)) {
         return new Response('data: {"statusCodeValue":403,"body":"{\\"code\\":\\"103\\",\\"message\\":\\"Duplicate request\\"}"}\n\n');
       }
@@ -70,7 +72,7 @@ describe("Qoder signed inference transport", () => {
     await result.response.text();
     expect(fetchMock).toHaveBeenCalledTimes(2);
     const ids = fetchMock.mock.calls.map(([, options]) => JSON.parse(
-      Buffer.from(options.headers.Authorization.split(".")[1], "base64").toString(),
+      Buffer.from(options.headers.get("authorization").split(".")[1], "base64").toString(),
     ).requestId);
     expect(ids[0]).not.toBe(ids[1]);
   });

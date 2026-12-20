@@ -1,4 +1,16 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+// Boundary: systemone/ping lewat fetchConfiguredGuarded (SSRF guard),
+// bukan fetch global — mock di boundary itu, dua specifier ke vi.fn
+// sama, Response asli.
+const mocks = vi.hoisted(() => ({ fetchConfiguredGuarded: vi.fn() }));
+vi.mock("../../src/shared/utils/ssrfGuard.js", async (importOriginal) => ({
+  ...(await importOriginal()),
+  fetchConfiguredGuarded: mocks.fetchConfiguredGuarded,
+}));
+vi.mock("@/shared/utils/ssrfGuard.js", async (importOriginal) => ({
+  ...(await importOriginal()),
+  fetchConfiguredGuarded: mocks.fetchConfiguredGuarded,
+}));
 import REGISTRY from "../../open-sse/providers/registry/index.js";
 import { PROVIDER_MEDIA } from "../../open-sse/providers/index.js";
 import { buildSystemoneUrl, handleSystemoneCore } from "../../open-sse/handlers/systemoneCore.js";
@@ -27,7 +39,10 @@ describe("Nace Drex System One provider", () => {
 
   it("lists drex-max and drex-v2.0 as System One models", () => {
     const kinds = Object.fromEntries(entry.models.map((m) => [m.id, m.kind]));
-    expect(kinds).toEqual({ "drex-max": "systemone", "drex-v2.0": "systemone" });
+    expect(kinds).toMatchObject({ "drex-max": "systemone", "drex-v2.0": "systemone" });
+    const ids = entry.models.map((m) => m.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(entry.models.every((m) => m.kind === "systemone")).toBe(true);
   });
 
   it.each([
@@ -41,7 +56,7 @@ describe("Nace Drex System One provider", () => {
 });
 
 describe("handleSystemoneCore for nace", () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => mocks.fetchConfiguredGuarded.mockReset());
 
   // Shape documented at https://console.nace.ai/docs/drex/guides/drex-max: a score answer
   // carries `legend` as an array and every answer carries `confidence`.
@@ -74,10 +89,11 @@ describe("handleSystemoneCore for nace", () => {
   };
 
   async function call(model, credentials) {
-    const fetchMock = vi.fn(async () => new Response(JSON.stringify(upstreamReply), { status: 200 }));
-    vi.stubGlobal("fetch", fetchMock);
+    mocks.fetchConfiguredGuarded.mockReset();
+    const fetchMock = mocks.fetchConfiguredGuarded.mockImplementation(async () => new Response(JSON.stringify(upstreamReply), { status: 200 }));
     const result = await handleSystemoneCore({ body, modelInfo: { provider: "nace", model }, credentials });
-    const [url, init] = fetchMock.mock.calls[0];
+    const [url, init, options] = fetchMock.mock.calls[0];
+    expect(options).toEqual({ proxyOptions: { connectionProxyEnabled: false, connectionProxyUrl: "", connectionNoProxy: "", vercelRelayUrl: "", proxyPoolId: null, strictProxy: false }, maxBytes: 8 * 1024 * 1024, timeoutMs: 60000 });
     return { result, url, headers: init.headers, sent: JSON.parse(init.body) };
   }
 

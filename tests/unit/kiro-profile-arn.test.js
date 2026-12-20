@@ -1,4 +1,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+
+// Boundary: KiroService lewat fetchOAuth (SSRF guard), bukan fetch
+// global — mock di boundary itu, Response asli.
+const mocks = vi.hoisted(() => ({ fetchOAuth: vi.fn() }));
+vi.mock("../../src/shared/utils/ssrfGuard.js", async (importOriginal) => ({
+  ...(await importOriginal()),
+  fetchOAuth: mocks.fetchOAuth,
+}));
 import { KiroService } from "../../src/lib/oauth/services/kiro.js";
 
 /**
@@ -11,14 +19,14 @@ import { KiroService } from "../../src/lib/oauth/services/kiro.js";
  * fetchKiroProfileArn in providers.js and is covered there — not here.
  */
 describe("kiro API-key auth (KiroService.validateApiKey)", () => {
-  beforeEach(() => vi.restoreAllMocks());
-  afterEach(() => vi.restoreAllMocks());
+  beforeEach(() => mocks.fetchOAuth.mockReset());
+  afterEach(() => mocks.fetchOAuth.mockReset());
 
   it("validates an API key against Amazon Q without inventing profileArn", async () => {
-    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue({
-      ok: true,
-      json: async () => ({ models: [{ modelId: "claude-opus-5" }] }),
-    });
+    const fetchMock = mocks.fetchOAuth.mockResolvedValue(new Response(
+      JSON.stringify({ models: [{ modelId: "claude-opus-5" }] }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    ));
 
     const svc = new KiroService();
     const cred = await svc.validateApiKey("  my-secret-key  ");
@@ -31,7 +39,8 @@ describe("kiro API-key auth (KiroService.validateApiKey)", () => {
       authMethod: "api_key",
     });
 
-    const [url, init] = fetchMock.mock.calls[0];
+    const [url, init, options] = fetchMock.mock.calls[0];
+    expect(options).toBeUndefined();
     expect(url).toBe(
       "https://q.us-east-1.amazonaws.com/ListAvailableModels?origin=AI_EDITOR"
     );
@@ -41,18 +50,14 @@ describe("kiro API-key auth (KiroService.validateApiKey)", () => {
   });
 
   it("rejects an empty API key without a network call", async () => {
-    const fetchMock = vi.spyOn(globalThis, "fetch");
+    const fetchMock = mocks.fetchOAuth;
     const svc = new KiroService();
     await expect(svc.validateApiKey("   ")).rejects.toThrow("API key is required");
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("surfaces a validation error when the key is rejected", async () => {
-    vi.spyOn(globalThis, "fetch").mockResolvedValue({
-      ok: false,
-      status: 401,
-      text: async () => "Unauthorized",
-    });
+    mocks.fetchOAuth.mockResolvedValue(new Response("Unauthorized", { status: 401 }));
     const svc = new KiroService();
     await expect(svc.validateApiKey("bad-key")).rejects.toThrow(
       /API key validation failed/
@@ -60,10 +65,10 @@ describe("kiro API-key auth (KiroService.validateApiKey)", () => {
   });
 
   it("rejects a 200 response with an empty model catalog", async () => {
-    vi.spyOn(globalThis, "fetch").mockResolvedValue({
-      ok: true,
-      json: async () => ({ models: [] }),
-    });
+    mocks.fetchOAuth.mockResolvedValue(new Response(
+      JSON.stringify({ models: [] }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    ));
     const svc = new KiroService();
     await expect(svc.validateApiKey("empty-key")).rejects.toThrow(
       /returned no available models/

@@ -10,6 +10,18 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 // Mock the heavy Next.js-dependent imports BEFORE importing ping.js
 // (same pattern as tests/unit/ping-reasoning-models-3010.test.js).
+// Boundary ping: fetchConfiguredGuarded (SSRF guard) — mock di
+// boundary itu (dua specifier ke vi.fn sama), Response asli.
+// Describe models clinepass di bawah tetap global.fetch (jangan disentuh).
+const mocks = vi.hoisted(() => ({ fetchConfiguredGuarded: vi.fn() }));
+vi.mock("../../src/shared/utils/ssrfGuard.js", async (importOriginal) => ({
+  ...(await importOriginal()),
+  fetchConfiguredGuarded: mocks.fetchConfiguredGuarded,
+}));
+vi.mock("@/shared/utils/ssrfGuard.js", async (importOriginal) => ({
+  ...(await importOriginal()),
+  fetchConfiguredGuarded: mocks.fetchConfiguredGuarded,
+}));
 vi.mock("@/lib/localDb", () => ({ getApiKeys: vi.fn(async () => [{ key: "test-key", isActive: true }]) }));
 vi.mock("@/shared/constants/config", () => ({ UPDATER_CONFIG: { appPort: 20127 } }));
 vi.mock("@/shared/utils/machineId", () => ({ getConsistentMachineId: vi.fn(async () => "cli-token") }));
@@ -34,21 +46,19 @@ describe("cline free-models {success,data} envelope", () => {
   let fetchMock;
 
   beforeEach(() => {
-    fetchMock = vi.fn();
-    vi.stubGlobal("fetch", fetchMock);
+    fetchMock = mocks.fetchConfiguredGuarded;
+    fetchMock.mockReset();
   });
 
   afterEach(() => {
-    vi.unstubAllGlobals();
+    fetchMock.mockReset();
   });
 
   function jsonResponse(obj) {
-    return {
-      ok: true,
+    return new Response(JSON.stringify(obj), {
       status: 200,
-      text: async () => JSON.stringify(obj),
-      json: async () => obj,
-    };
+      headers: { "Content-Type": "application/json" },
+    });
   }
 
   it("ping: enveloped success unwraps to ok:true (regression for reported error)", async () => {
@@ -57,6 +67,8 @@ describe("cline free-models {success,data} envelope", () => {
     );
     const result = await pingModelByKind("cl/z-ai/glm-5.3-flash", "llm", "http://127.0.0.1:20127");
     expect(result.ok).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][2]).toEqual({ maxBytes: 8 * 1024 * 1024 });
   });
 
   it("ping: enveloped reasoning-only response still soft-passes with note", async () => {
@@ -80,12 +92,10 @@ describe("cline free-models {success,data} envelope", () => {
 
   it("ping: error envelope passes through without unwrap", async () => {
     const body = { error: "empty response content", success: false };
-    fetchMock.mockResolvedValue({
-      ok: false,
+    fetchMock.mockResolvedValue(new Response(JSON.stringify(body), {
       status: 500,
-      text: async () => JSON.stringify(body),
-      json: async () => body,
-    });
+      headers: { "Content-Type": "application/json" },
+    }));
     const result = await pingModelByKind("cl/z-ai/glm-5.3-flash", "llm", "http://127.0.0.1:20127");
     expect(result.ok).toBe(false);
     expect(result.error).toMatch(/empty response content/);

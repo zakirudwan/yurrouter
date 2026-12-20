@@ -2,6 +2,12 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 // proxyAwareFetch captures globalThis.fetch at import time — mock the module
 // (like kimi-usage.test.js) instead of stubbing global fetch for usage tests.
+// Boundary OAuth GLM: fetchOAuth (SSRF guard), bukan fetch global.
+const mocks = vi.hoisted(() => ({ fetchOAuth: vi.fn() }));
+vi.mock("../../src/shared/utils/ssrfGuard.js", async (importOriginal) => ({
+  ...(await importOriginal()),
+  fetchOAuth: mocks.fetchOAuth,
+}));
 vi.mock("../../open-sse/utils/proxyFetch.js", () => ({
   proxyAwareFetch: vi.fn(),
   default: vi.fn(),
@@ -56,10 +62,10 @@ describe("glm OAuth flow (ZCode CLI poll protocol)", () => {
 
   beforeEach(() => {
     calls = [];
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (url, init = {}) => {
-        const entry = { url: String(url), method: init.method || "GET", init };
+    mocks.fetchOAuth.mockReset();
+    mocks.fetchOAuth.mockImplementation(
+      async (url, init = {}, options) => {
+        const entry = { url: String(url), method: init.method || "GET", init, options };
         calls.push(entry);
         const u = new URL(url);
 
@@ -116,12 +122,12 @@ describe("glm OAuth flow (ZCode CLI poll protocol)", () => {
           return jsonResponse({ code: 200, data: { secretKey: "secret456" } });
         }
         return jsonResponse({ code: 500, msg: `unexpected ${url}` }, 500);
-      }),
+      },
     );
   });
 
   afterEach(() => {
-    vi.unstubAllGlobals();
+    mocks.fetchOAuth.mockReset();
     delete globalThis.__glmPollState;
   });
 
@@ -132,6 +138,7 @@ describe("glm OAuth flow (ZCode CLI poll protocol)", () => {
     expect(device._zcodePollToken).toEqual(expect.any(String));
     expect(calls[0].init.headers.Authorization).toMatch(/^Bearer /);
     expect(JSON.parse(calls[0].init.body)).toEqual({ provider: "zai" });
+    expect(calls[0].options).toBeUndefined(); // fetchOAuth 2-arg
   });
 
   it("maps pending poll state to authorization_pending", async () => {
@@ -159,6 +166,7 @@ describe("glm OAuth flow (ZCode CLI poll protocol)", () => {
     expect(urls).toContain(
       "https://api.z.ai/api/biz/v1/organization/org-1/projects/p-1/api_keys/copy/key123",
     );
+    expect(calls.every((c) => c.options === undefined)).toBe(true);
   });
 
   it("mapTokens stores the plan key + account identity (no refresh token)", () => {

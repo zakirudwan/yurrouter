@@ -135,18 +135,21 @@ describe("Gemini API (generateContent) long decode", () => {
   });
 
   it("leaves single-hop requests untouched", async () => {
-    const upstream = jsonResponse({ candidates: [cand([{ text: "hi" }], { finishReason: "STOP" })] });
-    fetchMock.mockResolvedValueOnce(upstream);
+    fetchMock.mockResolvedValueOnce(jsonResponse({ candidates: [cand([{ text: "hi" }], { finishReason: "STOP" })] }));
     const { response } = await run(false, { maxOutputTokens: 8192 });
-    expect(response).toBe(upstream);
+    // guardBodyStream membungkus body — assert perilaku, bukan identitas.
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toContain("application/json");
+    expect(await response.json()).toEqual({ candidates: [cand([{ text: "hi" }], { finishReason: "STOP" })] });
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("does not loop for models without long decode", async () => {
-    const upstream = jsonResponse({ candidates: [cand([{ text: "x" }], { finishReason: "CONTINUATION", continuationToken: "tok1" })] });
-    fetchMock.mockResolvedValueOnce(upstream);
+    fetchMock.mockResolvedValueOnce(jsonResponse({ candidates: [cand([{ text: "x" }], { finishReason: "CONTINUATION", continuationToken: "tok1" })] }));
     const { response } = await run(false, { maxOutputTokens: LONG }, "gemini-4-argon");
-    expect(response).toBe(upstream);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toContain("application/json");
+    expect(await response.json()).toEqual({ candidates: [cand([{ text: "x" }], { finishReason: "CONTINUATION", continuationToken: "tok1" })] });
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });

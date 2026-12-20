@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { getCapabilitiesForModel } from "../../open-sse/providers/capabilities.js";
-import { PROVIDER_MODELS, getModelTargetFormat } from "../../open-sse/config/providerModels.js";
+import { PROVIDER_MODELS, getModelTargetFormat, getModelSupportedFormats } from "../../open-sse/config/providerModels.js";
 import { getThinkingLevels } from "../../open-sse/providers/thinkingLevels.js";
 import { FORMATS } from "../../open-sse/translator/formats.js";
 import { OpenCodeExecutor } from "../../open-sse/executors/opencode.js";
@@ -18,8 +18,12 @@ const input = [{
 
 describe("OpenCode Free Muse Spark thinking", () => {
   it("advertises reasoning and the requested model limits", () => {
-    expect(PROVIDER_MODELS.oc?.some((model) => model.id === MODEL)).toBe(true);
-    expect(PROVIDER_MODELS.oc?.some((model) => model.id === "muse-spark-1.3-contributor-free")).toBe(true);
+    // Drift b6bcc111: muse-spark/union-alpha keluar katalog oc
+    // (passthroughModels:true — capability pattern muse tetap di bawah),
+    // big-pickle/mimo-v2.6-flash-free masuk. Jangan pin daftar persis.
+    expect(PROVIDER_MODELS.oc?.some((model) => model.id === "big-pickle")).toBe(true);
+    expect(PROVIDER_MODELS.oc?.some((model) => model.id === "mimo-v2.6-flash-free")).toBe(true);
+    expect(PROVIDER_MODELS.oc?.some((model) => model.id === MODEL)).toBe(false);
     for (const m of [MODEL, "muse-spark-1.3-contributor-free", "muse-spark-1.4-contributor-free", "muse-spark-2.0-contributor-free"]) {
       expect(getCapabilitiesForModel(PROVIDER, m)).toMatchObject({
         reasoning: true,
@@ -71,7 +75,8 @@ describe("OpenCode Free Muse Spark thinking", () => {
 
     const executor = new OpenCodeExecutor();
 
-    expect(getModelTargetFormat("oc", "union-alpha")).toBe(FORMATS.CLAUDE);
+    // union-alpha kini di katalog zen (supportedFormats claude), bukan oc.
+    expect(getModelSupportedFormats("ocz", "union-alpha")).toContain(FORMATS.CLAUDE);
     const url = executor.buildUrl("union-alpha");
     expect(url).toBe("https://opencode.ai/inference/v1/messages");
     expect(executor.buildHeaders({}, true, url)).toMatchObject({

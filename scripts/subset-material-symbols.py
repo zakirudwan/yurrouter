@@ -15,7 +15,8 @@ Cara kerja:
      daftar nama: isinya tidak sama dengan font-nya (371 nama GSUB
      tidak ada di sana, termasuk expand_more/done/auto_awesome) —
      itulah sebabnya subset lama kehilangan 62 ikon terpakai.
-  2. Kumpulkan semua string literal di src/**.{js,jsx} DAN
+  2. Kumpulkan semua string literal di src/**.{js,jsx} (kecuali
+     src/app/api/** route handler server, bukan UI) DAN
      open-sse/providers/registry/**.js (display.icon tiap provider
      dirender dashboard, jadi ikon registry wajib ikut) yang cocok
      dengan nama valid di atas, plus teks JSX `>nama_ikon<`. Ini
@@ -118,6 +119,10 @@ def collect_icons(valid_names):
             sys.exit(f"direktori scan tidak ditemukan: {scan_dir}")
         for path in sorted(scan_dir.rglob("*")):
             if path.suffix not in (".js", ".jsx"):
+                continue
+            # src/app/api/** = route handler server, bukan UI: literal
+            # di sana (mis. "preview") bukan ikon dashboard.
+            if (SRC / "app" / "api") in path.parents:
                 continue
             text = path.read_text(errors="ignore")
             for lit in LITERAL_RE.findall(text) + JSX_TEXT_RE.findall(text):

@@ -44,6 +44,30 @@ describe("envelope scope (murni, tanpa DB)", () => {
     expect(scope).toBe("full");
   });
 
+  it("apiKeys hashed key:null+keyHash lolos; legacy string + stripped tetap", { timeout: 30000 }, () => {
+    for (const apiKeys of [
+      [{ id: "k1", key: null, keyHash: "hash-abc" }],
+      [{ id: "k1", key: "sk-legacy" }],
+      [{ id: "k1" }], // stripped: key undefined hilang di JSON
+    ]) {
+      const env = encryptPayload({ apiKeys }, { passphrase: PASSPHRASE });
+      expect(decryptBackup(env, PASSPHRASE).payload.apiKeys).toEqual(apiKeys);
+    }
+  });
+
+  it("apiKeys key null tanpa keyHash / non-string ditolak", { timeout: 30000 }, () => {
+    for (const apiKeys of [
+      [{ id: "k1", key: null }],
+      [{ id: "k1", key: null, keyHash: "" }],
+      [{ id: "k1", key: 123 }],
+      [{ id: "k1", key: null, keyHash: 123 }],
+      [{ id: "k1", key: "sk-x", keyHash: 123 }],
+    ]) {
+      const env = encryptPayload({ apiKeys }, { passphrase: PASSPHRASE });
+      expect(() => decryptBackup(env, PASSPHRASE)).toThrow(/apiKeys/);
+    }
+  });
+
   it("scope tidak dikenal ditolak", async () => {
     const { createBackup } = await import("../../src/lib/yur/backup.js");
     await expect(createBackup({ passphrase: PASSPHRASE, scope: "bogus" })).rejects.toThrow("Scope backup");
@@ -130,5 +154,20 @@ describe("createBackup + restoreBackup scope oauth (DB sementara)", () => {
     );
     await expect(restoreBackup(bad, PASSPHRASE)).rejects.toThrow("non-OAuth");
     expect((await getProviderConnections())).toHaveLength(2);
+  });
+
+  it("roundtrip full hashed: createBackup full -> decrypt + restoreBackup", { timeout: 30000 }, async () => {
+    const { getApiKeys } = await seed();
+    const { createBackup, restoreBackup, decryptBackup: dec } = await import("../../src/lib/yur/backup.js");
+    const env = await createBackup({ passphrase: PASSPHRASE, scope: "full" });
+    const { payload } = dec(env, PASSPHRASE);
+    expect(payload.apiKeys).toHaveLength(1);
+    expect(payload.apiKeys[0].key).toBeNull();
+    expect(typeof payload.apiKeys[0].keyHash).toBe("string");
+    expect(payload.apiKeys[0].keyHash.length).toBeGreaterThan(0);
+    const summary = await restoreBackup(env, PASSPHRASE);
+    expect(summary.scope).toBe("full");
+    expect(summary.apiKeys).toBe(1);
+    expect(await getApiKeys()).toHaveLength(1);
   });
 });

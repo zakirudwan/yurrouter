@@ -25,6 +25,10 @@ export async function OPTIONS() {
  * benar-benar routable (union allowlist/disabled per koneksi) yang
  * tampil, bukan seluruh katalog statis. Duplikat bare gemini
  * (models/<model> tanpa prefix provider) dipertahankan seperti asal.
+ * Model TTS Gemini (kind "tts", id gemini/...) ikut digabung —
+ * klien native memanggilnya lewat generateContent AUDIO di route
+ * yang sama, jadi listing tanpa TTS menyembunyikan model yang sah.
+ * TTS non-Gemini tidak bocor; filter key berlaku untuk keduanya.
  */
 export async function GET(request) {
   try {
@@ -40,10 +44,16 @@ export async function GET(request) {
     }
     const skipDynamicFetch =
       request?.headers?.get("x-9r-internal-models-fetch") === "1";
-    const data = await filterModelsListForKey(
-      await getKeyAccessContext(request),
+    const keyAccess = await getKeyAccessContext(request);
+    const llmData = await filterModelsListForKey(
+      keyAccess,
       await buildModelsList(["llm"], { skipDynamicFetch })
     );
+    const ttsData = (await filterModelsListForKey(
+      keyAccess,
+      await buildModelsList(["tts"], { skipDynamicFetch })
+    )).filter((entry) => entry?.id?.startsWith("gemini/"));
+    const data = [...llmData, ...ttsData];
 
     const models = [];
     const seen = new Set();

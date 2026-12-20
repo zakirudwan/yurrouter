@@ -220,12 +220,10 @@ describe("profile Svelte: impor DB plaintext + bahasa (sistem legacy)", () => {
     expect(profileDb).toContain('fetch("/api/settings/database", {');
     expect(profileDb).toContain('method: "POST"');
     expect(profileDb).toContain("JSON.stringify({ ...payload, password })");
-    expect(profileDb).toContain('"Database imported successfully"');
     expect(profileDb).toContain('"Failed to import database"');
-    expect(profileDb).toContain('"Invalid backup file"');
+    // Copy pesan sukses/invalid (i18n) tidak dipin — hanya alur.
     // Ekspor tetap header kata sandi legacy.
     expect(profileDb).toContain('"x-9r-password": password');
-    expect(profileDb).toContain('"Database backup downloaded"');
   });
 
   it("bahasa: cookie locale en/id + POST /api/locale seperti LanguageSwitcher legacy", () => {

@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+// Boundary: lewat fetchConfiguredGuarded (SSRF guard), bukan fetch
+// global — mock di boundary itu, Response asli.
+const mocks = vi.hoisted(() => ({ fetchConfiguredGuarded: vi.fn() }));
+vi.mock("../../src/shared/utils/ssrfGuard.js", async (importOriginal) => ({
+  ...(await importOriginal()),
+  fetchConfiguredGuarded: mocks.fetchConfiguredGuarded,
+}));
 import REGISTRY from "../../open-sse/providers/registry/index.js";
 import { buildSearchRequest } from "../../open-sse/handlers/search/callers.js";
 import { handleSearchCore } from "../../open-sse/handlers/search/index.js";
@@ -40,9 +47,7 @@ const RESPONSE = {
   next_cursor: "cursor-2",
 };
 
-afterEach(() => {
-  vi.unstubAllGlobals();
-});
+afterEach(() => mocks.fetchConfiguredGuarded.mockReset());
 
 describe("Xquik search provider", () => {
   it("registers a dedicated X search provider with no-charge key validation", () => {
@@ -130,10 +135,11 @@ describe("Xquik search provider", () => {
   });
 
   it("reports Xquik credits without claiming an unknown USD cost", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(RESPONSE), {
+    mocks.fetchConfiguredGuarded.mockReset();
+    mocks.fetchConfiguredGuarded.mockImplementation(async () => new Response(JSON.stringify(RESPONSE), {
       status: 200,
       headers: { "Content-Type": "application/json" },
-    })));
+    }));
 
     const result = await handleSearchCore({
       body: { query: PARAMS.query, max_results: 10, provider_options: PARAMS.providerOptions },
@@ -150,5 +156,8 @@ describe("Xquik search provider", () => {
       provider_credits_used: 1,
     });
     expect(payload.pagination).toEqual({ has_more: true, next_cursor: "cursor-2" });
+    expect(mocks.fetchConfiguredGuarded).toHaveBeenCalledTimes(1);
+    expect(mocks.fetchConfiguredGuarded.mock.calls[0][2]).toMatchObject({ proxyOptions: { connectionProxyEnabled: false, connectionProxyUrl: "", connectionNoProxy: "", vercelRelayUrl: "", proxyPoolId: null, strictProxy: false }, maxBytes: 8 * 1024 * 1024 });
+    expect(mocks.fetchConfiguredGuarded.mock.calls[0][2].timeoutMs).toBeLessThanOrEqual(10000);
   });
 });

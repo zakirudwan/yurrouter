@@ -3,6 +3,13 @@ import { DefaultExecutor } from "open-sse/executors/default.js";
 import { proxyAwareFetch } from "open-sse/utils/proxyFetch.js";
 
 vi.mock("open-sse/utils/proxyFetch.js", () => ({ proxyAwareFetch: vi.fn() }));
+// Boundary DNS guard executor: assertPublicUrlResolved saja distub
+// resolved (guard sendiri dites file guard); transport tetap proxyAwareFetch.
+const mocks = vi.hoisted(() => ({ assertPublicUrlResolved: vi.fn(async () => {}) }));
+vi.mock("../../src/shared/utils/ssrfGuard.js", async (importOriginal) => ({
+  ...(await importOriginal()),
+  assertPublicUrlResolved: mocks.assertPublicUrlResolved,
+}));
 
 const provider = "openai-compatible-chat-nous-test";
 const model = "stepfun/step-5-preview:free";
@@ -127,5 +134,9 @@ describe("Nous API-key attribution", () => {
       headers: expect.objectContaining({ Authorization: `Bearer ${credentials.apiKey}` }),
     }), proxyOptions);
     expect(JSON.parse(proxyAwareFetch.mock.calls[0][1].body).tags).toEqual(expectedTags);
+    expect(mocks.assertPublicUrlResolved).toHaveBeenCalledWith(
+      `${baseUrl}/chat/completions`,
+      expect.objectContaining({ strictDns: true }),
+    );
   });
 });

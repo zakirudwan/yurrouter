@@ -4,6 +4,17 @@ import { acquireBrowserContext } from "open-sse/services/browserPool.js";
 import { fetchWebIdentity } from "open-sse/services/webIdentity.js";
 import { normalizeSessionCookieHeader } from "open-sse/utils/webCookieAuth.js";
 
+// Boundary identity probe: fetchConfiguredTransport (SSRF guard).
+// Override hanya boundary itu: assert options guard, lalu panggil
+// options.transport(url, init) ke stub fetch lama. Renewal tak disentuh.
+const mocks = vi.hoisted(() => ({ transportCalls: [] }));
+vi.mock("../../src/shared/utils/ssrfGuard.js", async (importOriginal) => ({
+  ...(await importOriginal()),
+  fetchConfiguredTransport: async (url, init, options) => {
+    mocks.transportCalls.push({ url: String(url), init, options });
+    return options.transport(url, init);
+  },
+}));
 vi.mock("open-sse/services/browserPool.js", () => ({
   acquireBrowserContext: vi.fn(), releaseBrowserContext: vi.fn(),
 }));
@@ -23,6 +34,7 @@ const exports = [JSON.stringify(cookies), JSON.stringify({ cookies })];
 
 beforeEach(() => {
   vi.resetAllMocks();
+  mocks.transportCalls.length = 0;
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({})));
   acquireBrowserContext.mockRejectedValue(new Error("browser boundary"));
 });
@@ -34,6 +46,12 @@ describe("Muse Web exported cookie inputs (#5582)", () => {
     expect(result.status).toBe("valid");
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(fetch.mock.calls[0][1].headers.Cookie).toBe(header);
+    expect(mocks.transportCalls).toHaveLength(1);
+    const { options } = mocks.transportCalls[0];
+    expect(options.requirePublicInitial).toBe(true);
+    expect(options.pinPublicHops).toBe(true);
+    expect(options.crossOriginCredentialBody).toBe("reject");
+    expect(typeof options.transport).toBe("function");
   });
 
   it.each(exports)("normalizes an exported jar before session renewal: %s", async (raw) => {

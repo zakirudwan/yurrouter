@@ -1,4 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+// Boundary: lewat fetchConfiguredGuarded (SSRF guard), bukan fetch
+// global — mock di boundary itu, Response asli.
+const mocks = vi.hoisted(() => ({ fetchConfiguredGuarded: vi.fn() }));
+vi.mock("../../src/shared/utils/ssrfGuard.js", async (importOriginal) => ({
+  ...(await importOriginal()),
+  fetchConfiguredGuarded: mocks.fetchConfiguredGuarded,
+}));
 import REGISTRY from "../../open-sse/providers/registry/index.js";
 import { PROVIDER_MEDIA } from "../../open-sse/providers/index.js";
 import { buildSystemoneUrl, handleSystemoneCore } from "../../open-sse/handlers/systemoneCore.js";
@@ -42,18 +49,19 @@ describe("Ollama System One providers", () => {
 });
 
 describe("handleSystemoneCore request", () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => mocks.fetchConfiguredGuarded.mockReset());
 
   async function call(provider, model, credentials) {
-    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 }));
-    vi.stubGlobal("fetch", fetchMock);
+    mocks.fetchConfiguredGuarded.mockReset();
+    const fetchMock = mocks.fetchConfiguredGuarded.mockImplementation(async () => new Response(JSON.stringify({ ok: true }), { status: 200 }));
     const result = await handleSystemoneCore({
       body: { state: "s", questions: { q: { type: "noul", instructions: "i" } } },
       modelInfo: { provider, model },
       credentials,
     });
     expect(result.success).toBe(true);
-    const [url, init] = fetchMock.mock.calls[0];
+    const [url, init, options] = fetchMock.mock.calls[0];
+    expect(options).toEqual({ proxyOptions: { connectionProxyEnabled: false, connectionProxyUrl: "", connectionNoProxy: "", vercelRelayUrl: "", proxyPoolId: null, strictProxy: false }, maxBytes: 8 * 1024 * 1024, timeoutMs: 60000 });
     return { url, headers: init.headers, body: JSON.parse(init.body) };
   }
 

@@ -202,6 +202,9 @@ function collectUsedIcons(validNames) {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const path = join(dir, entry.name);
       if (entry.isDirectory()) {
+        // src/app/api/** = route handler server, bukan UI: literal di
+        // sana (mis. "preview") bukan ikon dashboard. Kecualikan scan.
+        if (path === join(ROOT, "src", "app", "api")) continue;
         scan(path);
       } else if (/\.jsx?$/.test(entry.name)) {
         const text = readFileSync(path, "utf8");

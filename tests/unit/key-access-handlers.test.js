@@ -20,7 +20,7 @@ vi.mock("@/lib/localDb", () => ({
   getComboByName: async (name) => fx.combos.find((c) => c.name === name) || null,
   getProviderNodes: async () => [],
   getCombos: async () => fx.combos,
-  getProviderConnections: async () => [],
+  getProviderConnections: async () => [{ id: "conn-openai", provider: "openai", isActive: true, authType: "apikey", apiKey: "sk-upstream", providerSpecificData: {} }],
   getProviderConnectionById: async () => null,
   getCustomModels: async () => [],
   validateApiKey: async (k) => !!fx.keys[k],
@@ -43,6 +43,22 @@ vi.mock("@/sse/services/auth.js", () => ({
 vi.mock("@/sse/services/tokenRefresh.js", () => ({
   checkAndRefreshToken: async (_p, c) => c,
   updateProviderCredentials: vi.fn(),
+  // Bound refresh stub (pintu tunggal refresh): tanpa refresh nyata.
+  refreshConnectionCredentials: async (_p, credentials) => ({ credentials, refreshed: false, casApplied: null }),
+  isUnrecoverableRefreshError: () => false,
+}));
+// Boundary rate-limit/quota: nol DB asli di tes gate akses.
+vi.mock("@/lib/yur/rateLimit.js", () => ({
+  enforceV1RateLimit: async () => null,
+  estimateChatTokens: () => 0,
+}));
+vi.mock("@/lib/yur/keyQuota.js", () => ({
+  enforceV1KeyQuota: async () => null,
+}));
+// Boundary DNS guard: assertPublicUrlResolved saja distub resolved.
+vi.mock("../../src/shared/utils/ssrfGuard.js", async (importOriginal) => ({
+  ...(await importOriginal()),
+  assertPublicUrlResolved: vi.fn(async () => {}),
 }));
 vi.mock("open-sse/handlers/chatCore.js", () => ({ handleChatCore: mocks.handleChatCore }));
 

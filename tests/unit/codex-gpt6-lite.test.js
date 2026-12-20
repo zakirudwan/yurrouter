@@ -224,8 +224,9 @@ describe("Codex GPT-6 Sol/Luna transport", () => {
     const body = JSON.parse(options.body);
     expect(url).toBe("https://chatgpt.com/backend-api/codex/responses");
     expect(options.headers["x-openai-internal-codex-responses-lite"]).toBe("true");
-    expect(options.headers.version).toBe("0.167.1");
-    expect(options.headers["User-Agent"]).toBe("codex_cli_rs/0.167.1");
+    // Invarian versi (jangan pin persis): semver + UA sinkron version.
+    expect(options.headers.version).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(options.headers["User-Agent"]).toBe(`codex_cli_rs/${options.headers.version}`);
     expect(body.model).toBe("gpt-6-luna");
     expect(body.instructions).toBe("");
     expect(body.input[0].type).toBe("additional_tools");

@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+// Boundary: lewat fetchConfiguredGuarded (SSRF guard), bukan fetch
+// global — mock di boundary itu, Response asli.
+const mocks = vi.hoisted(() => ({ fetchConfiguredGuarded: vi.fn() }));
+vi.mock("../../src/shared/utils/ssrfGuard.js", async (importOriginal) => ({
+  ...(await importOriginal()),
+  fetchConfiguredGuarded: mocks.fetchConfiguredGuarded,
+}));
 import REGISTRY from "../../open-sse/providers/registry/index.js";
 import { handleFetchCore } from "../../open-sse/handlers/fetch/index.js";
 import { AI_PROVIDERS, getProvidersByKind } from "@/shared/constants/providers.js";
@@ -9,9 +16,7 @@ const CONFIG = {
   timeoutMs: 30000,
 };
 
-afterEach(() => {
-  vi.unstubAllGlobals();
-});
+afterEach(() => mocks.fetchConfiguredGuarded.mockReset());
 
 describe("Ollama Cloud web fetch provider", () => {
   it("registers web fetch on the existing Ollama Cloud connection", () => {
@@ -32,14 +37,15 @@ describe("Ollama Cloud web fetch provider", () => {
   });
 
   it("calls Ollama with bearer auth and normalizes the response", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
+    mocks.fetchConfiguredGuarded.mockReset();
+    mocks.fetchConfiguredGuarded.mockImplementation(async () => new Response(JSON.stringify({
       title: "Example Domain",
       content: "Hello from Ollama",
       links: ["https://www.iana.org/domains/example"],
     }), {
       status: 200,
       headers: { "Content-Type": "application/json" },
-    })));
+    }));
 
     const result = await handleFetchCore({
       url: "https://example.com",
@@ -51,8 +57,9 @@ describe("Ollama Cloud web fetch provider", () => {
     });
 
     expect(result.success).toBe(true);
-    expect(global.fetch).toHaveBeenCalledTimes(1);
-    const [requestUrl, init] = global.fetch.mock.calls[0];
+    expect(mocks.fetchConfiguredGuarded).toHaveBeenCalledTimes(1);
+    const [requestUrl, init, options] = mocks.fetchConfiguredGuarded.mock.calls[0];
+    expect(options).toEqual({ proxyOptions: { connectionProxyEnabled: false, connectionProxyUrl: "", connectionNoProxy: "", vercelRelayUrl: "", proxyPoolId: null, strictProxy: false }, maxBytes: 8 * 1024 * 1024, timeoutMs: 30000 });
     expect(requestUrl).toBe("https://ollama.com/api/web_fetch");
     expect(init.method).toBe("POST");
     expect(init.headers).toEqual({
@@ -71,10 +78,11 @@ describe("Ollama Cloud web fetch provider", () => {
   });
 
   it("returns the upstream status and error message", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(
+    mocks.fetchConfiguredGuarded.mockReset();
+    mocks.fetchConfiguredGuarded.mockImplementation(async () => new Response(
       JSON.stringify({ error: "invalid API key" }),
       { status: 401, headers: { "Content-Type": "application/json" } },
-    )));
+    ));
 
     const result = await handleFetchCore({
       url: "https://example.com",
@@ -91,10 +99,11 @@ describe("Ollama Cloud web fetch provider", () => {
   });
 
   it("treats an empty successful response as an upstream error", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, {
+    mocks.fetchConfiguredGuarded.mockReset();
+    mocks.fetchConfiguredGuarded.mockImplementation(async () => new Response(null, {
       status: 200,
       headers: { "Content-Type": "application/json" },
-    })));
+    }));
 
     const result = await handleFetchCore({
       url: "https://example.com",

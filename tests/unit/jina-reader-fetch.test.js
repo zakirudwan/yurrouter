@@ -1,19 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+// Boundary: fetch handler lewat fetchConfiguredGuarded (SSRF guard),
+// bukan fetch global — mock di boundary itu, Response asli.
+const mocks = vi.hoisted(() => ({ fetchConfiguredGuarded: vi.fn() }));
+vi.mock("../../src/shared/utils/ssrfGuard.js", async (importOriginal) => ({
+  ...(await importOriginal()),
+  fetchConfiguredGuarded: mocks.fetchConfiguredGuarded,
+}));
 import { handleFetchCore } from "../../open-sse/handlers/fetch/index.js";
 
-const originalFetch = global.fetch;
-
 describe("Jina Reader fetch", () => {
-  beforeEach(() => {
-    global.fetch = vi.fn();
-  });
-
-  afterEach(() => {
-    global.fetch = originalFetch;
-  });
+  beforeEach(() => { mocks.fetchConfiguredGuarded.mockReset(); });
+  afterEach(() => { mocks.fetchConfiguredGuarded.mockReset(); });
 
   it("uses Jina's JSON POST API instead of embedding the URL in the path", async () => {
-    global.fetch.mockResolvedValueOnce(new Response([
+    mocks.fetchConfiguredGuarded.mockResolvedValueOnce(new Response([
       "Title: Example page",
       "",
       "URL Source: https://example.com/article",
@@ -32,9 +33,13 @@ describe("Jina Reader fetch", () => {
 
     expect(result.success).toBe(true);
     expect(result.data.title).toBe("Example page");
-    expect(global.fetch).toHaveBeenCalledTimes(1);
+    expect(mocks.fetchConfiguredGuarded).toHaveBeenCalledTimes(1);
 
-    const [requestUrl, init] = global.fetch.mock.calls[0];
+    const [requestUrl, init, options] = mocks.fetchConfiguredGuarded.mock.calls[0];
+    expect(options).toEqual({
+      proxyOptions: { connectionProxyEnabled: false, connectionProxyUrl: "", connectionNoProxy: "", proxyPoolId: null, strictProxy: false, vercelRelayUrl: "" },
+      maxBytes: 8 * 1024 * 1024, timeoutMs: 30000,
+    });
     expect(requestUrl).toBe("https://r.jina.ai/");
     expect(init.method).toBe("POST");
     expect(init.headers).toEqual({
@@ -46,7 +51,7 @@ describe("Jina Reader fetch", () => {
   });
 
   it("returns the upstream status and error body", async () => {
-    global.fetch.mockResolvedValueOnce(new Response(
+    mocks.fetchConfiguredGuarded.mockResolvedValueOnce(new Response(
       JSON.stringify({ detail: "Payment required" }),
       { status: 402, headers: { "Content-Type": "application/json" } },
     ));

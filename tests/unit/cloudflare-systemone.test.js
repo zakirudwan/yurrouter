@@ -1,4 +1,16 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+// Boundary: systemone/ping lewat fetchConfiguredGuarded (SSRF guard),
+// bukan fetch global — mock di boundary itu, dua specifier ke vi.fn
+// sama, Response asli.
+const mocks = vi.hoisted(() => ({ fetchConfiguredGuarded: vi.fn() }));
+vi.mock("../../src/shared/utils/ssrfGuard.js", async (importOriginal) => ({
+  ...(await importOriginal()),
+  fetchConfiguredGuarded: mocks.fetchConfiguredGuarded,
+}));
+vi.mock("@/shared/utils/ssrfGuard.js", async (importOriginal) => ({
+  ...(await importOriginal()),
+  fetchConfiguredGuarded: mocks.fetchConfiguredGuarded,
+}));
 import cloudflareAi from "../../open-sse/providers/registry/cloudflare-ai.js";
 import { getModelMeta, getModelUpstreamId } from "../../open-sse/config/providerModels.js";
 import { handleSystemoneCore, validateSystemonePayload } from "../../open-sse/handlers/systemoneCore.js";
@@ -39,7 +51,7 @@ describe("cloudflare-ai System One models (#5748)", () => {
 });
 
 describe("handleSystemoneCore for cloudflare-ai decision, extraction, and custom models (#5748)", () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => mocks.fetchConfiguredGuarded.mockReset());
 
   const credentials = {
     apiKey: "cf_test_token",
@@ -47,8 +59,8 @@ describe("handleSystemoneCore for cloudflare-ai decision, extraction, and custom
   };
 
   async function callCf(modelInfo, body, reply = { answers: { urgent: { type: "noul", noul: 0.91 } }, usage: { input_tokens: 42, output_tokens: 0 } }) {
-    const fetchMock = vi.fn(async () => new Response(JSON.stringify(reply), { status: 200 }));
-    vi.stubGlobal("fetch", fetchMock);
+    mocks.fetchConfiguredGuarded.mockReset();
+    const fetchMock = mocks.fetchConfiguredGuarded.mockImplementation(async () => new Response(JSON.stringify(reply), { status: 200 }));
     const result = await handleSystemoneCore({ body, modelInfo, credentials });
     const callEntry = fetchMock.mock.calls[0];
     return {
@@ -57,6 +69,7 @@ describe("handleSystemoneCore for cloudflare-ai decision, extraction, and custom
       url: callEntry?.[0],
       headers: callEntry?.[1]?.headers,
       sent: callEntry ? JSON.parse(callEntry[1].body) : null,
+      options: callEntry?.[2],
     };
   }
 
@@ -71,9 +84,10 @@ describe("handleSystemoneCore for cloudflare-ai decision, extraction, and custom
     };
     const r = await callCf({ provider: "cloudflare-ai", model: fullId }, body);
     expect(r.result.success).toBe(true);
-    expect(r.url).toBe(`https://api.cloudflare.com/client/v4/accounts/acc_12345/ai/run/${fullId}`);
+    expect(r.url).toBe(`https://api.cloudflare.com/client/v4/accounts/acc_12345/ai/run/${fullId.replace("@","%40")}`); // produk encodeURIComponent per segmen model
     expect(r.headers.Authorization).toBe("Bearer cf_test_token");
     expect(r.sent).toEqual({ ...body, model: shortSelector });
+    expect(r.options).toEqual({ proxyOptions: { connectionProxyEnabled: false, connectionProxyUrl: "", connectionNoProxy: "", vercelRelayUrl: "", proxyPoolId: null, strictProxy: false }, maxBytes: 8 * 1024 * 1024, timeoutMs: 60000 });
   });
 
   it("accepts fields payload for @cf/cloudflare/clairic and rejects missing fields", async () => {
@@ -99,7 +113,7 @@ describe("handleSystemoneCore for cloudflare-ai decision, extraction, and custom
       extractionReply
     );
     expect(ok.result.success).toBe(true);
-    expect(ok.url).toBe("https://api.cloudflare.com/client/v4/accounts/acc_12345/ai/run/@cf/cloudflare/clairic");
+    expect(ok.url).toBe("https://api.cloudflare.com/client/v4/accounts/acc_12345/ai/run/%40cf/cloudflare/clairic");
     expect(ok.sent).toEqual({ ...extractionBody, model: "clairic" });
 
     // Missing `fields` on clairic fails closed with 400
@@ -129,7 +143,7 @@ describe("handleSystemoneCore for cloudflare-ai decision, extraction, and custom
       body
     );
     expect(r.result.success).toBe(true);
-    expect(r.url).toBe("https://api.cloudflare.com/client/v4/accounts/acc_12345/ai/run/@cf/cloudflare/clef-custom");
+    expect(r.url).toBe("https://api.cloudflare.com/client/v4/accounts/acc_12345/ai/run/%40cf/cloudflare/clef-custom");
     expect(r.sent.model).toBe("clef-custom");
   });
 });
@@ -183,7 +197,7 @@ describe("aliasRepo.addCustomModel upstreamModelId persistence (#5748)", () => {
 });
 
 describe("pingModelByKind for systemone decision vs extraction models (#5748)", () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => mocks.fetchConfiguredGuarded.mockReset());
 
   it("sends fields probe for @cf/cloudflare/clairic and questions probe for @cf/cloudflare/clef", async () => {
     vi.resetModules();
@@ -192,15 +206,14 @@ describe("pingModelByKind for systemone decision vs extraction models (#5748)", 
 
     const { pingModelByKind } = await import("../../src/app/api/models/test/ping.js");
 
-    const fetchMock = vi.fn(async (_url, init) => {
+    mocks.fetchConfiguredGuarded.mockReset();
+    const fetchMock = mocks.fetchConfiguredGuarded.mockImplementation(async (_url, init) => {
       const sent = JSON.parse(init.body);
       if (sent.fields) {
         return new Response(JSON.stringify({ values: { probe: { value: "double charge", confidence: 0.97 } } }), { status: 200 });
       }
       return new Response(JSON.stringify({ answers: { probe: { type: "noul", noul: 0.95 } } }), { status: 200 });
     });
-    vi.stubGlobal("fetch", fetchMock);
-
     const clairicPing = await pingModelByKind("cf/@cf/cloudflare/clairic", "systemone", "http://127.0.0.1:20127");
     expect(clairicPing.ok).toBe(true);
     const clairicSent = JSON.parse(fetchMock.mock.calls[0][1].body);
@@ -212,6 +225,8 @@ describe("pingModelByKind for systemone decision vs extraction models (#5748)", 
     const clefSent = JSON.parse(fetchMock.mock.calls[1][1].body);
     expect(clefSent.questions).toBeDefined();
     expect(clefSent.fields).toBeUndefined();
+    expect(fetchMock.mock.calls[0][2]).toEqual({ maxBytes: 8 * 1024 * 1024 });
+    expect(fetchMock.mock.calls[1][2]).toEqual({ maxBytes: 8 * 1024 * 1024 });
   });
 });
 
@@ -219,7 +234,8 @@ const answers = { is_urgent: { type: "noul", noul: 0.9477 } };
 const usage = { input_tokens: 162, output_tokens: 0 };
 
 async function call(provider, model, upstreamBody, credentials = {}) {
-  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(upstreamBody), { status: 200 })));
+  mocks.fetchConfiguredGuarded.mockReset();
+  mocks.fetchConfiguredGuarded.mockImplementation(async () => new Response(JSON.stringify(upstreamBody), { status: 200 }));
   const result = await handleSystemoneCore({
     body: { state: "s", questions: { is_urgent: { type: "noul", instructions: "i" } } },
     modelInfo: { provider, model },
@@ -230,7 +246,7 @@ async function call(provider, model, upstreamBody, credentials = {}) {
 }
 
 describe("handleSystemoneCore response envelope", () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => mocks.fetchConfiguredGuarded.mockReset());
 
   it("unwraps Cloudflare's { result } envelope", async () => {
     // Shape returned by api.cloudflare.com/client/v4/accounts/<id>/ai/run/@cf/cloudflare/clef-flash
