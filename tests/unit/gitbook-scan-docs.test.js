@@ -132,6 +132,57 @@ describe("D2 scan docs fakta kode", () => {
     expect(en).toContain("`yakin` is not `ya`");
     expect(id).toContain("`yakin` bukan `ya`");
   });
+  it("P2 rentang skor: PALSU >=2 tes kuat gagal di skor berapa pun, CURIGA bisa <50", () => {
+    const [en, id] = docs();
+    expect(en).toContain("PALSU is not limited to <50");
+    expect(en).toContain("PALSU at any score, including 50-79");
+    expect(en).toContain("CURIGA can also occur below <50");
+    expect(en).not.toContain("PALSU below <50");
+    expect(id).toContain("PALSU tidak terbatas di bawah <50");
+    expect(id).toContain("PALSU pada skor berapa pun, termasuk 50-79");
+    expect(id).toContain("CURIGA juga bisa terjadi di bawah <50");
+    expect(id).not.toContain("PALSU di bawah <50");
+  });
+  it("P3-1 pin inactive 400 invalidConnectionId preflight, 409 hanya excluded/disabled/karantina/allowlist", () => {
+    const [en, id] = docs();
+    expect(en).toContain("a missing or inactive pinned account is rejected in preflight with 400 invalidConnectionId");
+    expect(en).toContain("409 pinnedConnectionUnavailable is only for an excluded, disabled-model, quarantined, or allowlist-denied pin");
+    expect(en).not.toContain("(inactive, excluded");
+    expect(en).not.toContain("pinned account is not eligible");
+    expect(id).toContain("akun terpin yang tidak ada atau tidak aktif ditolak di preflight dengan 400 invalidConnectionId");
+    expect(id).toContain("409 pinnedConnectionUnavailable hanya untuk pin yang excluded, modelnya disabled, karantina, atau ditolak allowlist");
+    expect(id).not.toContain("(tidak aktif, excluded");
+    expect(id).not.toContain("akun terpin tidak eligible");
+  });
+  it("P3-2 eskalasi light tanpa PALSU; label v2 beda dikualifikasi", () => {
+    const [en, id] = docs();
+    for (const md of [en, id]) {
+      expect(md).toContain("**Tes Masking (ringan → komplek bila curiga)**");
+      expect(md).toContain("**Model yang diklaim (tes masking)**");
+    }
+    expect(en).toContain("the light scan never returns PALSU, so PALSU is not an escalation trigger");
+    expect(en).toContain("**Cek Liveness** (without \"(1 token)\")");
+    expect(en).toContain("**Model yang diklaim (tes masking)** (without \"untuk\")");
+    expect(en).not.toContain("CURIGA, PALSU, or thin");
+    expect(en).not.toContain("the same three scan buttons");
+    expect(id).toContain("scan ringan tidak pernah memberi PALSU, jadi PALSU bukan pemicu eskalasi");
+    expect(id).toContain("**Cek Liveness** (tanpa \"(1 token)\")");
+    expect(id).toContain("**Model yang diklaim (tes masking)** (tanpa \"untuk\")");
+    expect(id).not.toContain("CURIGA, PALSU, atau bukti");
+    expect(id).not.toContain("tiga tombol scan yang sama");
+  });
+  it("P3-4 kualifikasi scheduler default config, healthPruned, CURIGA hanya ladder", () => {
+    const [en, id] = docs();
+    for (const md of [en, id])
+      for (const t of ["healthPruned", "scanLightIntervalDays", "scanFullIntervalDays"])
+        expect(md, t).toContain(t);
+    expect(en).toContain("every 30 days by default (config scanLightIntervalDays/scanFullIntervalDays)");
+    expect(en).toContain("a CURIGA model is deprioritised only in the smart-routing ladder, not blocked; an explicit combo keeps its order unchanged");
+    expect(en).not.toContain("deprioritised rather than blocked");
+    expect(id).toContain("tiap 30 hari secara default (config scanLightIntervalDays/scanFullIntervalDays)");
+    expect(id).toContain("model CURIGA turun prioritas hanya di ladder smart-routing, bukan diblokir; combo eksplisit urutannya tidak diubah");
+    expect(id).not.toContain("turun prioritas, bukan diblokir");
+  });
   it("karantina, routing, scheduler, sampling, cross-provider, referensi", () => {
     const [en, id] = docs();
     for (const md of [en, id])

@@ -12,6 +12,9 @@ kamus yang dihapus dalam batch audit ini.
   (Login failed, Browser profile, New profile, Connection saved,
   Connect Xiaomi MiMo, prompt nama profil browser baru, dan kalimat
   WebLoginButton) lalu ditambah, jadi 2286 entri sesudah batch ini.
+  Tes paritas memeriksa literal double-quote, `translate('...')`
+  single-quote (1 yang sudah ada di kamus), dan backtick tanpa ${;
+  template dinamis `${...}` bukan literal statis.
 - 83 value kamus identik dengan key-nya; itu bukan kegagalan (nama
   produk/istilah yang memang sama), jadi tidak diubah.
 - 7 entri membuang satu placeholder `{}` plural di value Bahasa
@@ -46,8 +49,9 @@ kamus yang dihapus dalam batch audit ini.
 ## Gap
 
 - Literal `translate()` baru bisa lolos tanpa entri kamus; tes paritas
-  batch ini menutupnya untuk literal string statis di `src/`, tetapi
-  key dinamis/template tidak tercakup.
+  menutupnya untuk literal string statis di `src/` dalam tiga gaya
+  kutip (double, `translate('...')` single, dan backtick tanpa ${),
+  tetapi key dinamis/template `${...}` tidak tercakup.
 - Dashboard legacy mencampur tiga sumber teks: kamus literal,
   hardcoded Indonesia, dan hardcoded Inggris; belum ada satu bahasa
   sumber yang dinyatakan.

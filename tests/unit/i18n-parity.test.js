@@ -27,6 +27,28 @@ function walkFiles(base, exts) {
   return out;
 }
 
+// Literal statis translate() tiga gaya kutip: double, single, dan
+// backtick tanpa ${ (template dinamis ${...} dilewati, bukan literal).
+function translateLiterals(text) {
+  const out = [];
+  const unescape = (s) =>
+    s.replace(/\\(.)/g, (_, c) => ({ n: "\n", t: "\t", r: "\r" })[c] ?? c);
+  for (const m of text.matchAll(
+    /translate\(\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|`((?:[^`\\]|\\.)*)`)/g,
+  )) {
+    if (m[1] !== undefined) {
+      let lit;
+      try { lit = JSON.parse(`"${m[1]}"`); } catch { lit = m[1]; }
+      out.push(lit);
+    } else if (m[2] !== undefined) {
+      out.push(unescape(m[2]));
+    } else if (!m[3].includes("${")) {
+      out.push(unescape(m[3]));
+    }
+  }
+  return out;
+}
+
 describe("D4 i18n kamus literal ID", () => {
   it("id.json valid: value string non-kosong, nol tabrakan trim", () => {
     const d = dict();
@@ -61,18 +83,31 @@ describe("D4 i18n kamus literal ID", () => {
       "{} model{} with issues",
     ].sort());
   });
-  it("semua literal translate(\"...\") di src/ ada di kamus", () => {
+  it("semua literal translate double/single/backtick-tanpa-${ di src/ ada di kamus", () => {
     const d = dict();
     const missing = new Set();
     for (const file of walkFiles("src", [".js"])) {
       const text = readFileSync(file, "utf-8");
-      for (const m of text.matchAll(/translate\(\s*"((?:[^"\\]|\\.)*)"/g)) {
-        let lit;
-        try { lit = JSON.parse(`"${m[1]}"`); } catch { lit = m[1]; }
+      for (const lit of translateLiterals(text))
         if (!(lit in d)) missing.add(lit);
-      }
     }
     expect([...missing].sort()).toEqual([]);
+  });
+  it("P3-3 extractor translate mencakup double, single, backtick tanpa ${; template ${ dilewati", () => {
+    const src = [
+      'translate("Double quoted")',
+      "translate('Single quoted')",
+      "translate('It\\'s single')",
+      "translate(`Backtick plain`)",
+      "translate(`Template ${name} dynamic`)",
+      "translate(dynamicKey)",
+    ].join("\n");
+    expect(translateLiterals(src)).toEqual([
+      "Double quoted", "Single quoted", "It's single", "Backtick plain",
+    ]);
+    const audit = read("docs/I18N-AUDIT.md");
+    expect(audit).toContain("translate('...')");
+    expect(audit).toContain("backtick tanpa ${");
   });
   it("config LOCALES [en,id], default en, normalizeLocale lain -> en", () => {
     expect(LOCALES).toEqual(["en", "id"]);
