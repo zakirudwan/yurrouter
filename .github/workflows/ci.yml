@@ -164,6 +164,26 @@ jobs:
         # codex-fast-capacity (spyOn BaseExecutor.prototype = mock
         # internal + metode privat _peekSseTransientError + deadline
         # timer nyata 25ms, walau assert perilaku publik 503->200).
+        # Baseline tranche3: allowlist 272 (270 tranche2 + 2 kompresi
+        # U2 compression-corpus/gate-u2; angka 270 di atas historis),
+        # advisory 356 (45x4+44x4), opt-in 3, disk unit 631.
+        # Tranche3 advisory 21 Des 2026: 36 file terakhir daftar
+        # (antigravity-ua-parity s.d. groq-usage, urutan shard/strata)
+        # dari tranche beku 36 (24A murni-logika + 12B mock-boundary,
+        # menyebar 8 shard); RED census 36/36 hijau 280 tes retry0,
+        # nol bug produk, nol karantina (mock B hanya boundary
+        # proxyFetch/usageDb/localDb/fetch stub+unstub, fake timer
+        # direstore, kimchi hanya instanceof wiring bukan mock
+        # prototype/private); fix test-only pin katalog exact ->
+        # invarian (fase3-rest-mitm-tls TLS_PROFILES length 4 ->
+        # arrayContaining nama dikenal + unik/non-kosong; profil
+        # baru hijau, duplikat merah); gate promosi rerun+shuffle
+        # seed 202612215 retry0 36/36 file 280/280, subset B 12 file
+        # shuffle 3 seed 202612215/216/217 84/84 semua, mutation per
+        # family killed (claude-caps, kiro-normalize, translator-sig,
+        # usage-deepseek, refresh-lead, models-kimi; mutasi konstanta
+        # kiro tak tercakup file itu survived, dicatat), revert
+        # produk bersih. Allowlist 308, advisory 320 (8 shard x40).
         env:
           PUBLISH_GATE: ${{ inputs.publish_gate }}
         run: |
@@ -407,7 +427,43 @@ jobs:
             unit/opencode-zen-free-tier.test.js \
             unit/antigravity-ide-version.test.js \
             unit/codebuddy-intl-system-prompt.test.js \
-            unit/cursor-usage.test.js; do
+            unit/cursor-usage.test.js \
+            unit/antigravity-ua-parity.test.js \
+            unit/claude-sonnet-5-5.test.js \
+            unit/cursor-agent-strict-proxy.test.js \
+            unit/antigravity-nonstream-usage-3260.test.js \
+            unit/deepseek-usage.test.js \
+            unit/claude-empty-thinking-block.test.js \
+            unit/kiro-api-key-endpoint-routing.test.js \
+            unit/responses-completed-output.test.js \
+            unit/background-token-refresh.test.js \
+            unit/v1-models-thinking-levels.test.js \
+            unit/navigation.test.js \
+            unit/ollama-request-sampling.test.js \
+            unit/translator-helpers-edge.test.js \
+            unit/claude-forced-sse-json.test.js \
+            unit/cline-free-tier-models.test.js \
+            unit/claude-foreign-server-tool-use.test.js \
+            unit/grok-build-config.test.js \
+            unit/translator-request-normalization.test.js \
+            unit/bedrock-credential-probe.test.js \
+            unit/clinepass-usage.test.js \
+            unit/kimchi-strip-reasoning.test.js \
+            unit/model-name-regex.test.js \
+            unit/multimodal-drop-lock.test.js \
+            unit/commandcode-usage.test.js \
+            unit/fase3-rest-mitm-tls.test.js \
+            unit/opencode-free-deepseek-effort.test.js \
+            unit/stream-tool-call-id.test.js \
+            unit/usage-release-rate-limit.test.js \
+            unit/deepseek-claude-tools.test.js \
+            unit/kiro-model-normalization.test.js \
+            unit/openai-compatible-apitype-resolution.test.js \
+            unit/kimi-code-k31-context.test.js \
+            unit/cli-tray-gate.test.js \
+            unit/combo-caps-resolver.test.js \
+            unit/kiro-model-slots.test.js \
+            unit/groq-usage.test.js; do
             if [ -f "$f" ]; then files="$files $f"; else missing="$missing $f"; fi
           done
           if [ -n "$missing" ]; then

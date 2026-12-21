@@ -52,8 +52,14 @@ describe("fase3 tls stealth: profil + batas Node jujur", () => {
     expect(tlsStealthEnabled({ env: {}, storage: null })).toBe(false);
     expect(createStealthAgent({ env: {}, storage: null })).toBeNull();
   });
-  it("katalog 4 profil ala 9RouterX, default chrome_146/linux", () => {
-    expect(TLS_PROFILES).toHaveLength(4);
+  it("katalog profil ala 9RouterX, default chrome_146/linux", () => {
+    const names = TLS_PROFILES.map((p) => p.name);
+    expect(names).toEqual(expect.arrayContaining([
+      "chrome_124/macos", "chrome_146/linux",
+      "chrome_146/windows", "firefox_151/macos",
+    ]));
+    expect(new Set(names).size).toBe(names.length);
+    for (const name of names) expect(name).toBeTruthy();
     expect(getTlsProfile("chrome_146/linux")?.browser).toBe("chrome");
     expect(getTlsProfile("tidak-ada")).toBeNull();
     expect(tlsOptionsForProfile("tidak-ada")).toBeNull();
