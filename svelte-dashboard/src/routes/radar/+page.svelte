@@ -136,7 +136,7 @@
       </span>
       <h2>Intel</h2>
       <span class="yr-spacer"></span>
-      <a class="yr-btn ghost small yr-transition" href="/v2/free-rankings/">Peringkat lengkap</a>
+      <a class="yr-btn ghost small yr-transition" href="/v2/free-pool/">Pool Gratis lengkap</a>
     </div>
 
     <h3 class="subhead">Model gratis peringkat teratas (24 jam)</h3>

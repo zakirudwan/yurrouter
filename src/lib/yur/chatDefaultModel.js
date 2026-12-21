@@ -134,7 +134,7 @@ export function resolveRestoredModel(modelId, modelIndex, providerGroups) {
 }
 
 /**
- * Validasi model sesi tersimpan halaman Chat (/dashboard/chat).
+ * Validasi model sesi tersimpan halaman Basic Chat (/dashboard/basic-chat).
  *
  * Bentuk id sesi bisa alias ("ag/gemini-4-hydrogen-low"), id provider
  * penuh ("antigravity/claude-opus-4-6-thinking"), atau id live telanjang.

@@ -26,12 +26,9 @@ describe("sumber navigasi tunggal", () => {
     expect(UTILITAS_NAV_ITEMS.map((i) => i.href)).toEqual([
       "/dashboard/traffic",
       "/dashboard/free-pool",
-      "/dashboard/free-rankings",
-      "/dashboard/chat",
       "/dashboard/basic-chat",
       "/dashboard/scan",
       "/dashboard/radar",
-      "/dashboard/evals",
       "/dashboard/gamifikasi",
       "/dashboard/routing",
     ]);

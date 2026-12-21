@@ -204,7 +204,7 @@ export default function FreePoolPage() {
             tombol di kartu Feed katalog).
           </p>
           <div className="flex flex-wrap items-center gap-2">
-            <Link href="/dashboard/chat" className="inline-flex min-h-11 items-center gap-2 rounded-[10px] bg-primary px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-primary-hover">
+            <Link href="/dashboard/basic-chat" className="inline-flex min-h-11 items-center gap-2 rounded-[10px] bg-primary px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-primary-hover">
               Coba auto/free di Chat
             </Link>
             <Link href="/dashboard/scan" className="inline-flex min-h-11 items-center gap-2 rounded-[10px] border border-border bg-surface-2 px-4 py-2 text-sm font-medium text-text-main transition-colors hover:bg-surface">

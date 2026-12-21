@@ -1,4 +1,4 @@
-// Grup B — wiring gate H3 (export, webhooks/test, evals/run) + limiter M9
+// Grup B — wiring gate H3 (export, webhooks/test) + limiter M9
 // (endpoint uji webhook). Gate diuji di level route (bukan hanya lib):
 // tanpa sesi penuh authorizeTrafficInspector 401 → route 401 dan handler
 // di bawahnya tidak jalan. Limiter diuji lewat POST webhooks/test sungguhan
@@ -46,7 +46,6 @@ vi.mock("@/lib/yur/webhookBus.js", () => ({
   WEBHOOK_EVENT_LABELS: { "webhook.test": "Test" },
 }));
 vi.mock("@/lib/yur/webhookDispatch.js", () => ({ deliverWebhookOnce: mocks.deliverWebhookOnce }));
-vi.mock("@/lib/yur/evals.js", () => ({ runEval: mocks.runEval }));
 
 function fakeRequest({ url = "http://127.0.0.1:20129/x", body = {} } = {}) {
   return {
@@ -65,7 +64,6 @@ describe("H3 — gate sesi penuh di route", () => {
   let exportGET;
   let webhookGET;
   let webhookPOST;
-  let evalsPOST;
   let resetWebhookTestLimiter;
 
   beforeEach(async () => {
@@ -75,7 +73,6 @@ describe("H3 — gate sesi penuh di route", () => {
     mocks.deliverWebhookOnce.mockResolvedValue({ ok: true, status: 200 });
     ({ GET: exportGET } = await import("../../src/app/api/usage/export/route.js"));
     ({ GET: webhookGET, POST: webhookPOST, resetWebhookTestLimiter } = await import("../../src/app/api/yur/webhooks/test/route.js"));
-    ({ POST: evalsPOST } = await import("../../src/app/api/yur/evals/run/route.js"));
     resetWebhookTestLimiter();
   });
 
@@ -117,19 +114,6 @@ describe("H3 — gate sesi penuh di route", () => {
     const res = await webhookPOST(fakeRequest());
     expect(res.status).toBe(401);
     expect(mocks.deliverWebhookOnce).not.toHaveBeenCalled();
-  });
-
-  it("evals/run POST tanpa sesi → 401, eval tidak jalan", async () => {
-    mocks.authorize.mockResolvedValue({ status: 401, error: "Unauthorized" });
-    const res = await evalsPOST(fakeRequest({ body: { provider: "ag", model: "m" } }));
-    expect(res.status).toBe(401);
-    expect(mocks.runEval).not.toHaveBeenCalled();
-  });
-
-  it("evals/run POST sesi penuh → runEval jalan", async () => {
-    const res = await evalsPOST(fakeRequest({ body: { provider: "ag", model: "m" } }));
-    expect(res.status).toBe(200);
-    expect(mocks.runEval).toHaveBeenCalledWith({ provider: "ag", model: "m", maxQuestions: undefined });
   });
 });
 

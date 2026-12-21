@@ -159,7 +159,7 @@ export default function RadarClient() {
         subtitle="Model gratis peringkat teratas, provider siap routing (termasuk free no-auth), dan model yang baru discan — dari health matrix & hasil scan lokal"
         icon="leaderboard"
         action={
-          <Link href="/dashboard/free-rankings">
+          <Link href="/dashboard/free-pool">
             <Button variant="secondary">Peringkat lengkap</Button>
           </Link>
         }

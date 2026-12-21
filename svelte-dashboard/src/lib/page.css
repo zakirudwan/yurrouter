@@ -650,3 +650,16 @@
   height: 36px;
   margin-bottom: 8px;
 }
+
+/* StatusLegend + strip ringkasan satu baris (spec tampilan batch 1). */
+.yr-status-legend { display: flex; flex-wrap: wrap; gap: 10px; font-size: 12px; color: var(--color-text-muted); align-items: center; margin-left: auto; }
+.yr-legend-item { display: flex; gap: 6px; align-items: center; }
+.yr-legend-item.ok .yr-dot { color: var(--yr-status-ok-fg); }
+.yr-legend-item.warn .yr-dot { color: var(--yr-status-warn-fg); }
+.yr-legend-item.bad .yr-dot { color: var(--yr-status-bad-fg); }
+.yr-legend-item .yr-dot { width: 8px; height: 8px; }
+.yr-summary-strip { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 14px 0 0; }
+.yr-stat-tonelabel { color: var(--color-text-subtle); }
+@media (max-width: 480px) {
+  .yr-stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

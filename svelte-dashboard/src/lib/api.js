@@ -173,6 +173,32 @@ export function updateProviderConnection(id, patch) {
   return requestJson(`/api/providers/${encodeURIComponent(id)}`, jsonOptions("PUT", patch));
 }
 
+export async function fetchProxyPools() {
+  const { proxyPools } = await requestJson("/api/proxy-pools");
+  return proxyPools.filter((pool) => pool.isActive === true).map(({ id, name }) => ({ id, name }));
+}
+
+// GET katalog koneksi menyertakan providerSpecificData.proxyPoolId.
+// Route proxy-assignments hanya menyediakan POST, termasuk untuk satu akun.
+export async function assignProxyPool(providerId, connectionId, proxyPoolId) {
+  const data = await requestJson("/api/providers/proxy-assignments", jsonOptions("POST", {
+    providerId, connectionIds: [connectionId], mode: proxyPoolId ? "single" : "remove", proxyPoolId: proxyPoolId || null,
+  }));
+  if (data.failed || data.success !== 1) throw new Error("Gagal memperbarui proxy koneksi.");
+}
+
+export function addCustomModel(providerAlias, id, type) {
+  return requestJson("/api/models/custom", jsonOptions("POST", { providerAlias, id, type }));
+}
+
+export function fetchModelSyncSettings(providerId) {
+  return requestJson(`/api/providers/model-sync?providerId=${encodeURIComponent(providerId)}`);
+}
+
+export function syncProviderModels(providerId, action, settings = {}) {
+  return requestJson("/api/providers/model-sync", jsonOptions("POST", { providerId, action, ...settings }));
+}
+
 export function deleteProviderConnection(id) {
   return requestJson(`/api/providers/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
@@ -277,10 +303,6 @@ export function dismissAllNotifications() {
 
 export function fetchRadar() {
   return requestJson("/api/yur/radar");
-}
-
-export function fetchFreeRankings(range) {
-  return requestJson(`/api/yur/free-rankings?range=${encodeURIComponent(range)}`);
 }
 
 export function fetchSecurityLog(kind, limit = 100) {

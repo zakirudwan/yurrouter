@@ -20,7 +20,7 @@ describe("SWEET_COLORS", () => {
     for (const href of [
       "/dashboard/endpoint", "/dashboard/providers", "/dashboard/combos",
       "/dashboard/usage", "/dashboard/quota", "/dashboard/free-pool",
-      "/dashboard/chat", "/dashboard/scan", "/dashboard/routing",
+      "/dashboard/basic-chat", "/dashboard/scan", "/dashboard/routing",
       "/dashboard/token-saver", "/dashboard/cli-tools",
     ]) {
       expect(NAV_COLORS[href]).toMatch(/^#[0-9A-F]{6}$/);

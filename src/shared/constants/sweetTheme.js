@@ -24,7 +24,7 @@ export const NAV_COLORS = {
   "/dashboard/usage": SWEET_COLORS.lavender,
   "/dashboard/quota": SWEET_COLORS.butter,
   "/dashboard/free-pool": SWEET_COLORS.pink,
-  "/dashboard/chat": SWEET_COLORS.blue,
+  "/dashboard/basic-chat": SWEET_COLORS.blue,
   "/dashboard/scan": SWEET_COLORS.mint,
   "/dashboard/routing": SWEET_COLORS.peach,
   "/dashboard/token-saver": SWEET_COLORS.lavender,

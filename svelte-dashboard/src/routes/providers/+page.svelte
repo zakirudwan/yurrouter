@@ -11,6 +11,7 @@
   import Icon from "../../lib/components/Icon.svelte";
   import EmptyState from "../../lib/components/EmptyState.svelte";
   import StatusPill from "../../lib/components/StatusPill.svelte";
+  import StatusLegend from "../../lib/components/StatusLegend.svelte";
   import StatCard from "../../lib/components/StatCard.svelte";
   import { fetchProviderNodes, fetchProvidersCatalog } from "../../lib/api.js";
   import { groupProviders, providerEntries, providersSummary } from "../../lib/providers.js";
@@ -86,6 +87,17 @@
       <p>{error}</p>
     </div>
   {/if}
+
+  <div class="yr-summary-strip">
+    {#if summary.configured > 0 || summary.connections > 0}
+      <StatusPill tone="ok" dot label={`${summary.configured} provider terhubung`} />
+    {/if}
+    {#if summary.error > 0}
+      <StatusPill tone="bad" dot label={`${summary.error} koneksi error`} />
+    {/if}
+    <StatusPill label={`${summary.connections} total koneksi`} />
+    <StatusLegend />
+  </div>
 
   <section class="yr-panel" aria-label="Ringkasan penyedia">
     <div class="yr-stat-grid" style="margin-top:0">
