@@ -1,0 +1,36 @@
+{
+  "v": 1,
+  "seed": 20261221,
+  "counts": {
+    "total": 240,
+    "byCategory": {
+      "git-diff": 14,
+      "git-status": 14,
+      "git-log": 14,
+      "grep": 14,
+      "find": 14,
+      "ls": 14,
+      "tree": 14,
+      "dedup-log": 14,
+      "smart-truncate": 14,
+      "read-numbered": 14,
+      "search-list": 14,
+      "build-output": 14,
+      "is-error-preserved": 16,
+      "noop-small": 12,
+      "json-document": 12,
+      "long-line": 8,
+      "unicode": 8,
+      "crlf": 8,
+      "empty": 8
+    },
+    "byFormat": {
+      "openai": 60,
+      "claude": 60,
+      "kiro": 60,
+      "cursor": 60
+    }
+  },
+  "totalChars": 3166529,
+  "sha256": "1b7a8bdc3455339cfff6e345466f916f5cf6899dceaa8ff386c56b1660959a25"
+}

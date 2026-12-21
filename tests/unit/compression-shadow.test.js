@@ -648,8 +648,10 @@ describe("sink compressionShadowEvents", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "yur-shadow-"));
     try {
       const opts = { dir, maxBytes: 200 };
-      appendCompressionShadowEvent({ requestId: "a", attemptSeq: 1, pad: "x".repeat(150) }, opts);
-      appendCompressionShadowEvent({ requestId: "b", attemptSeq: 1, pad: "y".repeat(150) }, opts);
+      // U2: key asing (dulu "pad") dibuang allowlist sink; beban
+      // rotasi memakai key sah provider.
+      appendCompressionShadowEvent({ requestId: "a", attemptSeq: 1, provider: "x".repeat(150) }, opts);
+      appendCompressionShadowEvent({ requestId: "b", attemptSeq: 1, provider: "y".repeat(150) }, opts);
       // Tunggu appendFile fire-and-forget selesai.
       await vi.waitFor(() => {
         expect(readCompressionShadowEvents(opts).length).toBeGreaterThanOrEqual(1);

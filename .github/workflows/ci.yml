@@ -274,6 +274,8 @@ jobs:
             unit/evals.test.js \
             unit/extract-usage-cache-shapes.test.js \
             unit/compression-shadow.test.js \
+            unit/compression-corpus.test.js \
+            unit/compression-gate-u2.test.js \
             unit/cli-tools-add-all-active-models.test.js \
             unit/codex-image-models.test.js \
             unit/codex-image-plan-gate.test.js \
