@@ -196,15 +196,25 @@ function fontLigatures(path) {
 // melewatkan ikon sah 41-43 karakter di script DAN tes ini.
 const ICON_PATTERNS = [/["'`]([a-z0-9_]{2,64})["'`]/g, />\s*([a-z0-9_]{2,64})\s*</g];
 
+// Direktori server/non-UI yang dikecualikan dari scan ikon, dicerminkan
+// persis di scripts/subset-material-symbols.py (pin paritas di bawah):
+// src/app/api (route handler), src/lib, src/sse, src/mitm (logika
+// server; literal di sana mis. "notes" di compressionShadowEvents
+// bukan ikon dashboard dan tidak boleh memaksa ligature subset).
+const EXCLUDED_DIRS = [
+  join(ROOT, "src", "app", "api"),
+  join(ROOT, "src", "lib"),
+  join(ROOT, "src", "sse"),
+  join(ROOT, "src", "mitm"),
+];
+
 function collectUsedIcons(validNames) {
   const used = new Set();
   const scan = (dir) => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const path = join(dir, entry.name);
       if (entry.isDirectory()) {
-        // src/app/api/** = route handler server, bukan UI: literal di
-        // sana (mis. "preview") bukan ikon dashboard. Kecualikan scan.
-        if (path === join(ROOT, "src", "app", "api")) continue;
+        if (EXCLUDED_DIRS.includes(path)) continue;
         scan(path);
       } else if (/\.jsx?$/.test(entry.name)) {
         const text = readFileSync(path, "utf8");
@@ -277,6 +287,29 @@ describe("subset Material Symbols — ikon terpakai vs ligature subset", () => {
     );
     expect(script).not.toContain("{2,40}");
     expect(script.match(/\{2,64\}/g)?.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("used memuat ikon UI/registry kunci; eksklusi server dicerminkan script", () => {
+    // Jangkar koleksi: expand_less (UI dashboard), assessment
+    // (navigasi), auto_awesome (display.icon registry) wajib tetap
+    // terkumpul sesudah eksklusi direktori server -- eksklusi tidak
+    // boleh menelan ikon sungguhan.
+    for (const name of ["expand_less", "assessment", "auto_awesome"]) {
+      expect(usedIcons.has(name), `ikon ${name} tidak terkumpul`).toBe(true);
+      expect(subsetNames.has(name), `ligature ${name} hilang dari subset`).toBe(true);
+    }
+    // Paritas: script subset mengecualikan 3 direktori server yang
+    // sama (+ src/app/api yang sudah ada), bukan hanya tes ini.
+    const script = readFileSync(
+      join(ROOT, "scripts", "subset-material-symbols.py"),
+      "utf8",
+    );
+    for (const dir of ["lib", "sse", "mitm"]) {
+      expect(script, `script subset belum mengecualikan src/${dir}`).toContain(
+        `SRC / "${dir}"`,
+      );
+    }
+    expect(script).toContain('SRC / "app" / "api"');
   });
 
   it("subset tidak mengarang nama di luar font penuh", () => {

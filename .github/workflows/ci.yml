@@ -202,6 +202,19 @@ jobs:
         # — combo embeddings failover + normalisasi finish_reason
         # stop/end_turn -> tool_calls/tool_use. Allowlist 316,
         # advisory tetap 320 (8 shard x40).
+        # Tranche4 advisory 21 Des 2026: 36 file terakhir daftar
+        # (claude-billing-header-cache s.d. headroom-tool-outputs,
+        # 24A murni-logika urutan shard + 12B mock-boundary) dari
+        # tranche beku 36; RED census 36/36 hijau 307 tes retry0
+        # TZ=UTC, nol bug produk, nol karantina (mock B hanya
+        # boundary proxyFetch/ssrfGuard/fetch stub+unstub, fake
+        # timer direstore, spyOn AbortSignal direstore); gate
+        # promosi rerun+shuffle+subset B shuffle 3 seed + mutation
+        # per family di graphify tranche4. Allowlist 352,
+        # advisory 284 (36x4+35x4). Batch ini juga: instrumentasi
+        # advisory 1 anotasi/shard + ffmpeg kondisional codex-stt;
+        # econnreset-repro + material-symbols-subset difix tapi
+        # TETAP karantina advisory (server socket / fs+font).
         env:
           PUBLISH_GATE: ${{ inputs.publish_gate }}
         run: |
@@ -489,7 +502,43 @@ jobs:
             unit/upstream2-revise-20261221.test.js \
             unit/upstream2-fix2-20261221.test.js \
             unit/embeddings-combo-failover.test.js \
-            unit/finish-reason-tool-calls-20261221.test.js; do
+            unit/finish-reason-tool-calls-20261221.test.js \
+            unit/claude-billing-header-cache.test.js \
+            unit/cline-auth.test.js \
+            unit/codex-auto-review-routing.test.js \
+            unit/claude-trailing-user-turn-source-formats.test.js \
+            unit/cloudflare-ai-registry.test.js \
+            unit/codex-current-provider-base-url.test.js \
+            unit/api-airforce-free-models.test.js \
+            unit/claude-cloaking.test.js \
+            unit/commandcode-executor.test.js \
+            unit/capabilities-opus-context.test.js \
+            unit/codebuddy-channel-headers.test.js \
+            unit/commandcode-headers.test.js \
+            unit/capabilities-service-kind.test.js \
+            unit/codebuddy-cn-bonus-recurring.test.js \
+            unit/codex-profiles.test.js \
+            unit/antigravity-retry-hook.test.js \
+            unit/codebuddy-intl-quota-recurring.test.js \
+            unit/error-scope-model-isolation.test.js \
+            unit/antigravity-hermes-fake-429.test.js \
+            unit/combo-presets.test.js \
+            unit/commandcode-new-models.test.js \
+            unit/antigravity-mitm.test.js \
+            unit/combo-request-scoped-fallback.test.js \
+            unit/deeprelay-provider.test.js \
+            unit/gateway-quota-usage.test.js \
+            unit/headroom.test.js \
+            unit/opencode-go-usage.test.js \
+            unit/nous-provider.test.js \
+            unit/opencode-free-tool-choice.test.js \
+            unit/openai-responses-completion-watchdog.test.js \
+            unit/responses-json-idle-timeout.test.js \
+            unit/kimi-usage.test.js \
+            unit/grok-cli-usage.test.js \
+            unit/headroom-commandcode.test.js \
+            unit/image-generation.test.js \
+            unit/headroom-tool-outputs.test.js; do
             if [ -f "$f" ]; then files="$files $f"; else missing="$missing $f"; fi
           done
           if [ -n "$missing" ]; then
@@ -688,6 +737,27 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version-file: .nvmrc
+      # ffmpeg kondisional advisory saja (21 Des 2026): hanya shard
+      # yang memuat file codex-stt (2 file advisory:
+      # codex-stt-persisted-refresh + codex-stt-transport) yang
+      # install, shard lain tidak bayar apt. Keputusan:
+      # codex-stt-transport karantina permanen (server/fs).
+      # codex-stt-persisted-refresh kandidat promosi berikut bila
+      # hijau CI terbukti dengan ffmpeg ini.
+      # Job test belum install ffmpeg (persisted-refresh belum
+      # promosi batch ini). Tanpa skip-if-absent: shard codex-stt
+      # wajib punya ffmpeg sungguhan, bukan tes yang diam-diam skip.
+      - name: Install ffmpeg (advisory shard codex-stt saja)
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          files=$(node scripts/ci-advisory-shard.mjs "$SHARD" 8 || true)
+          if printf '%s\n' "$files" | grep -q 'codex-stt'; then
+            echo "advisory shard $SHARD/8 memuat codex-stt, install ffmpeg"
+            sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          else
+            echo "advisory shard $SHARD/8 tanpa codex-stt, ffmpeg dilewati"
+          fi
       - name: Upgrade npm
         run: npm install -g npm@11.21.3
       - name: Install
@@ -713,10 +783,22 @@ jobs:
           printf '%s\n' "$files"
           cd tests
           set +e
-          ./node_modules/.bin/vitest run --maxWorkers=2 $files 2>&1 | tee "$RUNNER_TEMP/advisory-shard-$SHARD.log"
+          ./node_modules/.bin/vitest run --maxWorkers=2 --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/advisory-shard-$SHARD.json" $files 2>&1 | tee "$RUNNER_TEMP/advisory-shard-$SHARD.log"
           code=${PIPESTATUS[0]}
-          if [ "$code" -ne 0 ]; then
-            echo "::warning::advisory shard $SHARD/8 failed (exit $code, non-blocking, log in artifact advisory-shard-$SHARD-log-attempt-$GITHUB_RUN_ATTEMPT)"
+          # Tepat 1 anotasi ::error per shard gagal (parser
+          # scripts/ci-advisory-report.mjs, redacted, cap anti-spam
+          # kuota anotasi) + ringkasan markdown ke step summary;
+          # shard lulus hanya ringkasan hitungan. Parser selalu
+          # exit 0 dan dipanggil || true: exit step ini persis kode
+          # vitest. Guard script hilang: job ini skip total saat
+          # publish_gate=true (tag lama tidak pernah menjalankan
+          # parser baru ini), dan checkout advisory ref yang sama
+          # dengan definisi CI ini; guard hanya menjaga exit code
+          # vitest + 1 anotasi fallback bila ref menyimpang.
+          if [ -f ../scripts/ci-advisory-report.mjs ]; then
+            node ../scripts/ci-advisory-report.mjs --shard "$SHARD" --total 8 --exit-code "$code" --json "$RUNNER_TEMP/advisory-shard-$SHARD.json" || true
+          elif [ "$code" -ne 0 ]; then
+            echo "::error title=advisory shard $SHARD/8 FAIL::advisory report script missing in checked-out ref (exit $code) (non-blocking); see log artifact"
           fi
           exit "$code"
       - name: Upload advisory shard log

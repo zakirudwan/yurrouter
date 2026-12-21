@@ -7,8 +7,14 @@
 //      into the exact production string.
 //   B. read-phase reset (stream dies mid-body) → execute() already returned
 //      200, the body read rejects — no retry layer covers this.
-//   C. dead proxy → proxyAwareFetch falls back to direct unless the channel
-//      pins strictProxy, in which case it refuses to leak the direct path.
+//   C. dead intended proxy → proxyAwareFetch refuses the direct retry
+//      even when the channel is not strict (upstream2 intended-proxy
+//      no-direct: a resolved intended proxy that fails must never leak
+//      onto the direct path; the error is masked + nonRetryable).
+//      strictProxy pinned refuses the same way, earlier.
+// Karantina advisory (server socket asli): file ini TIDAK dipromosi
+// ke allowlist; fix ini hanya menyelaraskan ekspektasi C dengan
+// perilaku produk upstream2, bukan mengubah produk.
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import http from "node:http";
 import { BaseExecutor } from "../../open-sse/executors/base.js";
@@ -18,7 +24,9 @@ import { proxyAwareFetch } from "../../open-sse/utils/proxyFetch.js";
 // proxyAwareFetch honors env proxies — keep the dev machine's out of the loop
 const ENV_KEYS = ["HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy"];
 const savedEnv = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
-for (const k of ENV_KEYS) process.env[k] = undefined;
+// delete, bukan assign undefined (assign menulis string "undefined"
+// yang dibaca proxy resolver sebagai URL proxy).
+for (const k of ENV_KEYS) delete process.env[k];
 process.env.NO_PROXY = "*";
 
 function listen(server) {
@@ -40,7 +48,7 @@ function makeExecutor(baseUrl) {
 
 let rstServer, rstUrl, rstHits;
 let midServer, midUrl, midHits;
-let okServer, okUrl;
+let okServer, okUrl, okHits;
 let proxyServer, proxyUrl, proxyHits;
 
 beforeAll(async () => {
@@ -71,7 +79,9 @@ beforeAll(async () => {
   midUrl = `http://127.0.0.1:${midServer.address().port}/v1/messages`;
 
   // healthy upstream for the proxy-fallback scenario
+  okHits = 0;
   okServer = http.createServer((req, res) => {
+    okHits++;
     req.resume();
     req.on("end", () => res.end(JSON.stringify({ ok: true })));
   });
@@ -95,12 +105,16 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  Object.assign(process.env, savedEnv);
+  for (const k of ENV_KEYS) {
+    if (savedEnv[k] === undefined) delete process.env[k];
+    else process.env[k] = savedEnv[k];
+  }
   await Promise.all([rstServer, midServer, okServer, proxyServer].map(close));
 });
 
 describe("A. request-phase ECONNRESET (RST before response headers)", () => {
   it("retries per the 502 retry config, then surfaces the production error string", async () => {
+    const hitsBefore = rstHits;
     const ex = makeExecutor(rstUrl);
     let caught;
     try {
@@ -114,49 +128,64 @@ describe("A. request-phase ECONNRESET (RST before response headers)", () => {
     expect(caught.cause?.code).toBe("ECONNRESET");
     // 1 attempt + 1 immediate stale-socket replay + 3 retries: the transport replays
     // once on a dead keep-alive socket before the executor's 502 retry layer runs.
-    expect(rstHits).toBe(5);
+    expect(rstHits - hitsBefore).toBe(5);
 
     expect(formatProviderError(caught, "claude", BODY.model, 502))
       .toBe("[502]: fetch failed (cause: ECONNRESET: read ECONNRESET)");
   });
 
   it("with retries disabled, fails on the first attempt", async () => {
+    const hitsBefore = rstHits;
     const ex = new BaseExecutor("claude", { baseUrl: rstUrl, retry: { 502: { attempts: 0, delayMs: 0 } } });
     await expect(
       ex.execute({ model: BODY.model, body: BODY, stream: false, credentials: { accessToken: "tok" } }),
     ).rejects.toMatchObject({ message: "fetch failed" });
-    expect(rstHits).toBe(7); // 6 from the case above (3 + its 3 retries) + 1 here
+    // Delta, bukan absolut (urutan tes bisa shuffle): 1 attempt +
+    // 1 stale-socket replay transport, tanpa retry executor.
+    expect(rstHits - hitsBefore).toBe(2);
   });
 });
 
 describe("B. read-phase ECONNRESET (stream dies mid-body)", () => {
   it("is NOT retried — execute() returns 200 and the body read rejects", async () => {
+    const hitsBefore = midHits;
     const ex = makeExecutor(midUrl);
     const result = await ex.execute({ model: BODY.model, body: BODY, stream: true, credentials: { accessToken: "tok" } });
 
     expect(result.response.status).toBe(200); // executor is done — no retry layer left
     await expect(result.response.text()).rejects.toThrow(/terminated|ECONNRESET|aborted/i);
-    expect(midHits).toBe(1); // nothing ever reconnected
+    expect(midHits - hitsBefore).toBe(1); // nothing ever reconnected
   });
 });
 
-describe("C. dead proxy", () => {
-  it("falls back to direct and succeeds when the channel is not strict", async () => {
-    const res = await proxyAwareFetch(okUrl, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(BODY),
-    }, { enabled: true, url: proxyUrl });
-
-    expect(res.status).toBe(200);
-    expect(proxyHits).toBeGreaterThan(0); // the proxy leg really ran and died
+describe("C. dead intended proxy (no direct leak)", () => {
+  it("refuses the direct retry even when the channel is not strict", async () => {
+    const okBefore = okHits;
+    const proxyBefore = proxyHits;
+    let caught;
+    try {
+      await proxyAwareFetch(okUrl, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(BODY),
+      }, { enabled: true, url: proxyUrl });
+    } catch (e) {
+      caught = e;
+    }
+    expect(caught).toBeTruthy();
+    expect(caught.message).toMatch(/direct-retry dilarang/);
+    expect(caught.nonRetryable).toBe(true);
+    expect(okHits - okBefore).toBe(0); // direct path never touched
+    expect(proxyHits - proxyBefore).toBeGreaterThan(0); // proxy leg ran and died
   });
 
   it("refuses the direct fallback when strictProxy is pinned", async () => {
+    const okBefore = okHits;
     await expect(proxyAwareFetch(okUrl, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(BODY),
     }, { enabled: true, url: proxyUrl, strictProxy: true })).rejects.toThrow(/strictProxy/);
+    expect(okHits - okBefore).toBe(0);
   });
 });

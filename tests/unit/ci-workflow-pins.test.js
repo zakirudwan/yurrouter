@@ -590,3 +590,248 @@ describe("darwin-arm64: experimental terpisah, bukan racun gate CI", () => {
     }
   });
 });
+
+describe("ci-advisory-report: 1 anotasi per shard gagal, redacted, non-blocking", () => {
+  async function loadReport() {
+    return import("../../scripts/ci-advisory-report.mjs");
+  }
+  const fixture = () => ({
+    numTotalTests: 5,
+    numPassedTests: 2,
+    numFailedTests: 3,
+    testResults: [
+      {
+        name: "/home/runner/work/yurrouter/tests/unit/zeta.test.js",
+        status: "failed",
+        message: "",
+        assertionResults: [
+          {
+            fullName: "zeta rejects Bearer abcdefghijklmnop",
+            status: "failed",
+            failureMessages: [
+              "\u001b[31mError: api_key=\"sk-proj-1234567890abcdef\" token:8192 user@example.com https://user:pass@host.example/x /home/runner/secret.txt\nsecond line ghp_1234567890abcdefghij",
+            ],
+          },
+          {
+            fullName: "zeta rejects Bearer abcdefghijklmnop",
+            status: "failed",
+            failureMessages: [
+              "\u001b[31mError: api_key=\"sk-proj-1234567890abcdef\" token:8192 user@example.com https://user:pass@host.example/x /home/runner/secret.txt\nsecond line ghp_1234567890abcdefghij",
+            ],
+          },
+        ],
+      },
+      {
+        name: "C:\\work\\tests\\unit\\alpha.test.js",
+        status: "failed",
+        message: "suite boom password=hunter2secret AKIA1234567890ABCDEF",
+        assertionResults: [],
+      },
+      {
+        name: "/etc/passwd",
+        status: "failed",
+        message: "",
+        assertionResults: [
+          {
+            fullName: "outside |pipe| `tick` <tag>",
+            status: "failed",
+            failureMessages: ["xoxb-1234567890-abcdefghij github_pat_1234567890abcdefghij Basic dXNlcjpwYXNz"],
+          },
+        ],
+      },
+    ],
+  });
+
+  it("extractFailures: assertion+suite, dedupe, sort, first line, redacted", async () => {
+    const { extractFailures, normalizePath, redact } = await loadReport();
+    const failures = extractFailures(fixture());
+    expect(failures).toHaveLength(3); // dup zeta collapsed
+    expect(failures.map((f) => f.file)).toEqual([
+      null,
+      "tests/unit/alpha.test.js",
+      "tests/unit/zeta.test.js",
+    ]);
+    const zeta = failures.find((f) => f.file?.endsWith("zeta.test.js"));
+    expect(zeta.message).not.toContain("second line");
+    expect(zeta.message).toContain("token:8192"); // numeric token intact
+    for (const secret of [
+      "sk-proj-1234567890abcdef", "user@example.com", "user:pass@",
+      "/home/runner/secret.txt", "abcdefghijklmnop", "hunter2secret",
+      "AKIA1234567890ABCDEF", "xoxb-1234567890", "github_pat_1234567890",
+      "dXNlcjpwYXNz",
+    ]) {
+      expect(JSON.stringify(failures), secret).not.toContain(secret);
+    }
+    expect(normalizePath("/x/tests/unit/a-b.test.js")).toBe("tests/unit/a-b.test.js");
+    expect(normalizePath("unit/a.test.js")).toBe("tests/unit/a.test.js");
+    expect(normalizePath("/x/src/evil.test.js")).toBeNull();
+    expect(normalizePath("tests/unit/../evil.test.js")).toBeNull();
+    expect(normalizePath("tests/unit/a.test.js:1:2")).toBeNull();
+    expect(redact("'client-secret': 'abc123secret'")).not.toContain("abc123secret");
+    expect(redact("access-token=abc123secret")).not.toContain("abc123secret");
+    expect(redact("token: 8192")).toContain("8192");
+  });
+
+  it("escapeData/escapeProperty sesuai workflow commands", async () => {
+    const { escapeData, escapeProperty } = await loadReport();
+    expect(escapeData("100%\r\nnext")).toBe("100%25%0D%0Anext");
+    expect(escapeProperty("a:b,c%d\re\nf")).toBe("a%3Ab%2Cc%25d%0De%0Af");
+  });
+
+  it("annotation: tepat 1 ::error, title shard, maks 8 entri, cap ~900, overflow", async () => {
+    const { buildAnnotation } = await loadReport();
+    const failures = Array.from({ length: 20 }, (_, i) => ({
+      file: `tests/unit/f${String(i).padStart(2, "0")}.test.js`,
+      test: `test ${i} ${"x".repeat(120)}`,
+      message: "boom",
+    }));
+    const line = buildAnnotation({ shard: 3, total: 8, exitCode: 1, failures });
+    expect(line.match(/::error/g)).toHaveLength(1);
+    expect(line).toContain("title=advisory shard 3/8 FAIL");
+    expect(line).toContain("file=tests/unit/f00.test.js");
+    expect(line).toContain("20 failed test(s) in 20 file(s)");
+    expect(line).toContain("+12 more");
+    expect(line).toContain("(non-blocking)");
+    expect(line.length).toBeLessThanOrEqual(1000);
+    expect(line).not.toContain("\n");
+    // Unsafe first file: no file= property at all.
+    const unsafe = buildAnnotation({
+      shard: 1, total: 8, exitCode: 1,
+      failures: [{ file: null, test: "t", message: "m" }],
+    });
+    expect(unsafe).not.toContain("file=");
+  });
+
+  it("summary: tabel maks 50 baris ter-escape; PASS hitungan nol anotasi", async () => {
+    const { buildSummary } = await loadReport();
+    const failures = Array.from({ length: 80 }, (_, i) => ({
+      file: "tests/unit/a.test.js",
+      test: `t${i} |x| \`y\` <z>`,
+      message: "m | ` < >",
+    }));
+    const fail = buildSummary({ shard: 2, total: 8, exitCode: 1, failures, report: fixture() });
+    expect(fail.split("\n").filter(Boolean).length).toBeLessThanOrEqual(50);
+    expect(fail).toContain("| File | Test | Error |");
+    expect(fail).not.toContain("<z>");
+    expect(fail).not.toContain("`y`");
+    const pass = buildSummary({ shard: 2, total: 8, exitCode: 0, failures: [], report: fixture() });
+    expect(pass).toContain("PASS");
+    expect(pass).toContain("5");
+    expect(pass).not.toContain("::error");
+  });
+
+  function runReportCli(args, cwd) {
+    return spawnSync(
+      process.execPath,
+      [path.join(REPO_ROOT, "scripts/ci-advisory-report.mjs"), ...args],
+      { cwd, encoding: "utf-8", timeout: 30000 }
+    );
+  }
+
+  it("CLI: gagal -> 1 anotasi + summary append, exit selalu 0", () => {
+    const dir = tempDir();
+    const json = path.join(dir, "r.json");
+    const summary = path.join(dir, "summary.md");
+    fs.writeFileSync(json, JSON.stringify(fixture()));
+    fs.writeFileSync(summary, "preexisting\n");
+    const res = runReportCli(
+      ["--shard", "4", "--total", "8", "--exit-code", "1", "--json", json, "--summary", summary],
+      dir
+    );
+    expect(res.status).toBe(0);
+    expect(res.stdout.match(/::error/g)).toHaveLength(1);
+    expect(res.stdout).toContain("title=advisory shard 4/8 FAIL");
+    const md = fs.readFileSync(summary, "utf-8");
+    expect(md).toContain("preexisting");
+    expect(md).toContain("| File | Test | Error |");
+  });
+
+  it("CLI PASS: nol anotasi, summary hitungan, exit 0", () => {
+    const dir = tempDir();
+    const json = path.join(dir, "r.json");
+    const summary = path.join(dir, "summary.md");
+    fs.writeFileSync(json, JSON.stringify({ numTotalTests: 7, numPassedTests: 7, numFailedTests: 0, testResults: [] }));
+    const res = runReportCli(
+      ["--shard", "1", "--total", "8", "--exit-code", "0", "--json", json, "--summary", summary],
+      dir
+    );
+    expect(res.status).toBe(0);
+    expect(res.stdout).not.toContain("::error");
+    expect(fs.readFileSync(summary, "utf-8")).toContain("PASS");
+  });
+
+  it("CLI fallback exit!=0: missing/empty/invalid/oversize/no-failures = 1 ::error, exit 0", () => {
+    const cases = [];
+    const dir = tempDir();
+    cases.push(path.join(dir, "missing.json"));
+    const empty = path.join(dir, "empty.json");
+    fs.writeFileSync(empty, "");
+    cases.push(empty);
+    const invalid = path.join(dir, "invalid.json");
+    fs.writeFileSync(invalid, "{nope");
+    cases.push(invalid);
+    const noFail = path.join(dir, "nofail.json");
+    fs.writeFileSync(noFail, JSON.stringify({ numFailedTests: 0, testResults: [] }));
+    cases.push(noFail);
+    const big = path.join(dir, "big.json");
+    fs.writeFileSync(big, "");
+    fs.truncateSync(big, 32 * 1024 * 1024 + 1);
+    cases.push(big);
+    for (const json of cases) {
+      const res = runReportCli(
+        ["--shard", "5", "--total", "8", "--exit-code", "2", "--json", json, "--summary", path.join(dir, "s.md")],
+        dir
+      );
+      expect(res.status, json).toBe(0);
+      expect(res.stdout.match(/::error/g), json).toHaveLength(1);
+      expect(res.stdout, json).toContain("title=advisory shard 5/8 FAIL");
+      expect(res.stdout, json).toContain("(non-blocking)");
+    }
+  });
+
+  it("wiring ci.yml: reporter json + parser || true + exit code vitest persis", () => {
+    const advIdx = CI_YML.indexOf("advisory-unit-shards:");
+    const adv = CI_YML.slice(advIdx);
+    expect(adv).toContain("--reporter=default --reporter=json");
+    expect(adv).toContain('--outputFile.json="$RUNNER_TEMP/advisory-shard-$SHARD.json"');
+    expect(adv).toContain("ci-advisory-report.mjs");
+    expect(adv).toMatch(/ci-advisory-report\.mjs[^\n]*\|\| true/);
+    // Parser guard: script hilang tidak mengubah exit vitest.
+    expect(adv).toContain("[ -f ../scripts/ci-advisory-report.mjs ]");
+    expect(adv).not.toContain("::warning::advisory shard");
+    const script = extractRunScript(CI_YML, "Advisory unit tests");
+    expect(script.trimEnd().endsWith('exit "$code"')).toBe(true);
+    expect(script).not.toContain("${{");
+    // Nol uses baru di job advisory: checkout + setup-node + upload saja.
+    expect(adv.match(/^\s*(?:- )?uses:/gm)).toHaveLength(3);
+    // publish_gate=true: job advisory skip total -> parser/report
+    // script (belum ada di tag lama) tidak pernah jalan di sana;
+    // checkout advisory ref yang sama dengan definisi CI ini.
+    expect(adv).toMatch(/if:\s*inputs\.publish_gate\s*!=\s*true/);
+    expect(CI_YML.indexOf("ci-advisory-report.mjs")).toBeGreaterThan(advIdx);
+  });
+
+  it("wiring ffmpeg kondisional: hanya advisory, sesudah setup-node sebelum install", () => {
+    const advIdx = CI_YML.indexOf("advisory-unit-shards:");
+    const adv = CI_YML.slice(advIdx);
+    const setupIdx = adv.indexOf("actions/setup-node@");
+    const ffmpegIdx = adv.indexOf("ffmpeg");
+    const installIdx = adv.indexOf("- name: Install\n");
+    expect(setupIdx).toBeGreaterThan(-1);
+    expect(ffmpegIdx).toBeGreaterThan(setupIdx);
+    expect(installIdx).toBeGreaterThan(ffmpegIdx);
+    const script = extractRunScript(CI_YML, "Install ffmpeg");
+    expect(script).toContain('node scripts/ci-advisory-shard.mjs "$SHARD" 8');
+    expect(script).toMatch(/grep[^\n]*codex-stt/);
+    expect(script).toContain("sudo apt-get update -qq");
+    expect(script).toContain("sudo apt-get install -y -qq ffmpeg");
+    expect(script).not.toContain("${{");
+    expect(script).not.toMatch(/skip|command -v ffmpeg/);
+    // Job test (sebelum advisory) tidak ikut install ffmpeg batch ini.
+    expect(CI_YML.slice(0, advIdx)).not.toMatch(/apt-get install[^\n]*ffmpeg/);
+    // Keputusan tercatat: transport karantina permanen, persisted
+    // kandidat promosi berikut bila hijau CI terbukti.
+    expect(adv).toMatch(/codex-stt-transport[^\n]*karantina permanen/);
+    expect(adv).toMatch(/codex-stt-persisted-refresh[^\n]*kandidat promosi/);
+  });
+});

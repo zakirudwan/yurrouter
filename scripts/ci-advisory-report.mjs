@@ -1,0 +1,380 @@
+#!/usr/bin/env node
+// Advisory shard failure report for CI (21 Dec 2026).
+//
+// The advisory-unit-shards job is continue-on-error: a red shard must
+// be visible and diagnosable without spamming the run with one
+// annotation per failed test (GitHub caps annotations per run) and
+// without ever changing the vitest exit code. Vitest runs with the
+// JSON reporter into $RUNNER_TEMP; this zero-dep script turns that
+// report into exactly ONE ::error annotation per failed shard
+// (title=advisory shard N/8 FAIL, at most 8 redacted file:test
+// entries, ~900 chars, +N overflow, marked non-blocking) plus a
+// capped markdown table appended to $GITHUB_STEP_SUMMARY. A passing
+// shard gets only the summary counts, no annotation.
+//
+// Failure text is untrusted (upstream errors, env, paths): every
+// test name/message is redacted (ANSI/control, Bearer/Basic,
+// quoted+bare assignments, known token shapes, email, URL userinfo,
+// absolute paths) before it reaches an annotation or the summary.
+// A purely numeric assignment like token:8192 is a count, not a
+// secret, and stays intact. Only a normalized tests/unit/*.test.js
+// path is ever emitted as the annotation file= property.
+//
+// The CLI ALWAYS exits 0; ci.yml invokes it with `|| true` and then
+// exits with the exact vitest code. If vitest failed but the JSON
+// report is missing/empty/invalid/oversize (>32MiB) or parses to
+// zero failures, the single annotation says so (fallback reason)
+// instead of guessing.
+//
+// Usage: node scripts/ci-advisory-report.mjs --shard N [--total 8]
+//        --exit-code CODE --json PATH [--summary PATH]
+import fs from "fs";
+import path from "path";
+import { fileURLToPath } from "url";
+
+export const MAX_JSON_BYTES = 32 * 1024 * 1024;
+const MAX_ANNOTATION_ENTRIES = 8;
+const MAX_ANNOTATION_CHARS = 900;
+const MAX_SUMMARY_LINES = 50;
+
+const ANSI_RE = /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001b[@-Z\\-_]/g;
+// Control chars except tab (normalized to space below).
+const CONTROL_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;
+
+const ASSIGNMENT_KEYS =
+  "api[-_]?key|access[-_]?token|refresh[-_]?token|auth[-_]?token|client[-_]?secret|password|passwd|secret|token|authorization|cookie|credential";
+
+/**
+ * Redact secrets/PII from untrusted failure text. Order matters:
+ * userinfo and auth schemes first, then assignments (quoted before
+ * bare so a quoted value is consumed whole), then known token
+ * shapes, email, and absolute paths. Numeric assignment values
+ * (token:8192) are counts and are preserved.
+ */
+export function redact(text) {
+  let out = String(text ?? "");
+  out = out.replace(ANSI_RE, "");
+  out = out.replace(CONTROL_RE, "");
+  out = out.replace(/\t/g, " ");
+  // URL userinfo: scheme://user:pass@host -> scheme://<redacted>@host
+  out = out.replace(/([A-Za-z][A-Za-z0-9+.-]*:\/\/)[^\s/@]+(?::[^\s/@]*)?@/g, "$1<redacted>@");
+  // Auth schemes.
+  out = out.replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi, "$1 <redacted>");
+  // Quoted assignment, JSON or plain: "api_key": "v" / password='v'.
+  out = out.replace(
+    new RegExp(
+      `((?:["']?(?:${ASSIGNMENT_KEYS})["']?)\\s*[:=]\\s*)(["'])(?:(?!\\2).)*\\2`,
+      "gi"
+    ),
+    (m, prefix, quote) => {
+      const value = m.slice(prefix.length + 1, -1);
+      return /^\d+$/.test(value) ? m : `${prefix}${quote}<redacted>${quote}`;
+    }
+  );
+  // Bare assignment: token=abc / password: abc (numeric stays).
+  out = out.replace(
+    new RegExp(`((?:${ASSIGNMENT_KEYS})\\s*[:=]\\s*)([^\\s,;}\\])]+)`, "gi"),
+    (m, prefix, value) => (/^\d+$/.test(value) ? m : `${prefix}<redacted>`)
+  );
+  // Known token shapes, wherever they appear bare.
+  out = out.replace(/\bsk-(?:proj-)?[A-Za-z0-9_-]{8,}\b/g, "<redacted>");
+  out = out.replace(/\bghp_[A-Za-z0-9]{8,}\b/g, "<redacted>");
+  out = out.replace(/\bgithub_pat_[A-Za-z0-9_]{8,}\b/g, "<redacted>");
+  out = out.replace(/\bAKIA[0-9A-Z]{16}\b/g, "<redacted>");
+  out = out.replace(/\bxox[baprs]-[A-Za-z0-9-]{8,}\b/g, "<redacted>");
+  // Email addresses.
+  out = out.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "<redacted>");
+  // Absolute paths (POSIX + Windows). Relative tests/unit/... paths
+  // and URLs (preceded by / or a word char) are left alone.
+  out = out.replace(/(?<![\w:/])\/(?:[\w.@-]+\/)+[\w.@-]*/g, "<path>");
+  out = out.replace(/\b[A-Za-z]:\\(?:[\w.@-]+\\)*[\w.@-]*/g, "<path>");
+  return out;
+}
+
+/**
+ * Only tests/unit/<name>.test.js is safe to emit as file=. Accepts
+ * absolute runner paths and unit/<name>.test.js; anything else
+ * (src/, traversal, line:col suffixes, other extensions) is null.
+ */
+export function normalizePath(p) {
+  if (typeof p !== "string") return null;
+  const slash = p.replace(/\\/g, "/");
+  const m = slash.match(/(?:^|\/)tests\/unit\/([A-Za-z0-9._-]+\.test\.js)$/);
+  if (m && !m[1].includes("..")) return `tests/unit/${m[1]}`;
+  const bare = slash.match(/^unit\/([A-Za-z0-9._-]+\.test\.js)$/);
+  if (bare && !bare[1].includes("..")) return `tests/unit/${bare[1]}`;
+  return null;
+}
+
+function firstLine(text) {
+  return redact(String(text ?? "").split(/\r?\n/)[0]).trim();
+}
+
+/**
+ * Extract failures from a vitest JSON report: failed assertions,
+ * plus suite-level failures (file failed with no failed assertion,
+ * e.g. import errors). Deduped, sorted by file/test/message, test
+ * names and first message lines redacted. file is the normalized
+ * tests/unit path or null.
+ */
+export function extractFailures(report) {
+  const failures = [];
+  const results = Array.isArray(report?.testResults) ? report.testResults : [];
+  for (const suite of results) {
+    const file = normalizePath(suite?.name);
+    const assertions = Array.isArray(suite?.assertionResults)
+      ? suite.assertionResults
+      : [];
+    let failedAssertions = 0;
+    for (const a of assertions) {
+      if (a?.status !== "failed") continue;
+      failedAssertions++;
+      failures.push({
+        file,
+        test: firstLine(a.fullName || a.title || "(unnamed test)"),
+        message: firstLine(
+          Array.isArray(a.failureMessages) ? a.failureMessages[0] : ""
+        ),
+      });
+    }
+    if (suite?.status === "failed" && failedAssertions === 0) {
+      failures.push({
+        file,
+        test: "(suite)",
+        message: firstLine(suite.message || "suite failed"),
+      });
+    }
+  }
+  const seen = new Set();
+  const deduped = failures.filter((f) => {
+    const key = `${f.file ?? ""}\0${f.test}\0${f.message}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  deduped.sort((a, b) =>
+    `${a.file ?? ""}\0${a.test}\0${a.message}`.localeCompare(
+      `${b.file ?? ""}\0${b.test}\0${b.message}`
+    )
+  );
+  return deduped;
+}
+
+// GitHub workflow-command escaping: data escapes %/CR/LF, property
+// values additionally escape : and ,.
+export function escapeData(text) {
+  return String(text)
+    .replace(/%/g, "%25")
+    .replace(/\r/g, "%0D")
+    .replace(/\n/g, "%0A");
+}
+export function escapeProperty(text) {
+  return escapeData(text).replace(/:/g, "%3A").replace(/,/g, "%2C");
+}
+
+function truncate(text, max) {
+  const s = String(text);
+  return s.length <= max ? s : `${s.slice(0, Math.max(0, max - 1))}…`;
+}
+
+/**
+ * Exactly one ::error annotation line for a failed shard. With
+ * failures: counts + at most 8 file:test entries + overflow, total
+ * message capped near 900 chars. With fallbackReason (JSON report
+ * unusable): the reason instead. Always marked (non-blocking).
+ */
+export function buildAnnotation({ shard, total = 8, exitCode, failures = [], fallbackReason = null }) {
+  const title = `advisory shard ${shard}/${total} FAIL`;
+  let message;
+  if (fallbackReason) {
+    message =
+      `advisory shard ${shard}/${total} failed (exit ${exitCode}) (non-blocking): ` +
+      `${redact(fallbackReason)}; see log artifact`;
+  } else {
+    const fileCount = new Set(failures.map((f) => f.file ?? "(unknown)")).size;
+    const head =
+      `advisory shard ${shard}/${total} failed (exit ${exitCode}) (non-blocking): ` +
+      `${failures.length} failed test(s) in ${fileCount} file(s): `;
+    const tail =
+      failures.length > MAX_ANNOTATION_ENTRIES
+        ? `; +${failures.length - MAX_ANNOTATION_ENTRIES} more`
+        : "";
+    const shown = failures.slice(0, MAX_ANNOTATION_ENTRIES);
+    // Budget the entries so head + entries + tail stays ~900 chars.
+    const budget = Math.max(
+      0,
+      MAX_ANNOTATION_CHARS - head.length - tail.length
+    );
+    const perEntry = shown.length
+      ? Math.max(24, Math.floor(budget / shown.length) - 2)
+      : 0;
+    const entries = shown.map((f) =>
+      truncate(`${f.file ?? "(unknown file)"}:${f.test}`, perEntry)
+    );
+    message = head + entries.join("; ") + tail;
+    if (message.length > MAX_ANNOTATION_CHARS) {
+      message = truncate(message, MAX_ANNOTATION_CHARS);
+    }
+  }
+  const file = !fallbackReason && failures[0]?.file ? failures[0].file : null;
+  const props = file
+    ? `title=${escapeProperty(title)},file=${escapeProperty(file)}`
+    : `title=${escapeProperty(title)}`;
+  return `::error ${props}::${escapeData(message)}`;
+}
+
+function escapeCell(text) {
+  return redact(String(text ?? ""))
+    .replace(/\r?\n/g, " ")
+    .replace(/\|/g, "\\|")
+    .replace(/`/g, "&#96;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+/**
+ * Markdown for $GITHUB_STEP_SUMMARY (appended by the CLI). PASS:
+ * counts only. FAIL: counts + File|Test|Error table, whole block
+ * capped at 50 lines with an overflow line. Never an annotation.
+ */
+export function buildSummary({ shard, total = 8, exitCode, failures = [], report = null, fallbackReason = null }) {
+  const counts =
+    report && Number.isFinite(report.numTotalTests)
+      ? `${report.numPassedTests ?? "?"} passed, ${report.numFailedTests ?? failures.length} failed, ${report.numTotalTests} total`
+      : `${failures.length} failed test(s) parsed`;
+  if (exitCode === 0) {
+    return [
+      `### Advisory shard ${shard}/${total}: PASS (non-blocking)`,
+      "",
+      counts,
+      "",
+    ].join("\n");
+  }
+  const lines = [
+    `### Advisory shard ${shard}/${total}: FAIL (exit ${exitCode}, non-blocking)`,
+    "",
+    counts,
+    "",
+  ];
+  if (fallbackReason) {
+    lines.push(escapeCell(fallbackReason), "");
+    return lines.join("\n");
+  }
+  lines.push("| File | Test | Error |", "| --- | --- | --- |");
+  // Reserve one line for the overflow note + trailing blank.
+  const maxRows = MAX_SUMMARY_LINES - lines.length - 2;
+  const shown = failures.slice(0, Math.max(0, maxRows));
+  for (const f of shown) {
+    lines.push(
+      `| ${escapeCell(f.file ?? "(unknown file)")} | ${escapeCell(truncate(f.test, 160))} | ${escapeCell(truncate(f.message, 200))} |`
+    );
+  }
+  if (failures.length > shown.length) {
+    lines.push(`+${failures.length - shown.length} more failed test(s) in log artifact`);
+  }
+  lines.push("");
+  return lines.join("\n");
+}
+
+function parseArgs(argv) {
+  const args = { total: 8, exitCode: 0, shard: "?", json: null, summary: null };
+  for (let i = 2; i < argv.length; i++) {
+    const next = argv[i + 1];
+    if (argv[i] === "--shard") args.shard = next, i++;
+    else if (argv[i] === "--total") args.total = Number(next) || 8, i++;
+    else if (argv[i] === "--exit-code") args.exitCode = Number(next) || 0, i++;
+    else if (argv[i] === "--json") args.json = next, i++;
+    else if (argv[i] === "--summary") args.summary = next, i++;
+  }
+  return args;
+}
+
+/**
+ * Read the vitest JSON report, emit at most one annotation to
+ * stdout, append the summary. Returns nothing; never throws for
+ * report problems (they become the fallback annotation when vitest
+ * failed). Caller (CLI) always exits 0.
+ */
+export function runReport({ shard, total, exitCode, json, summary }) {
+  let report = null;
+  let failures = [];
+  let fallbackReason = null;
+  if (!json) {
+    fallbackReason = "vitest JSON report path not given";
+  } else {
+    let stat = null;
+    try {
+      stat = fs.statSync(json);
+    } catch {
+      fallbackReason = "vitest JSON report missing";
+    }
+    if (stat && stat.size === 0) fallbackReason = "vitest JSON report empty";
+    else if (stat && stat.size > MAX_JSON_BYTES) {
+      fallbackReason = "vitest JSON report oversize (>32MiB)";
+    } else if (stat) {
+      try {
+        report = JSON.parse(fs.readFileSync(json, "utf-8"));
+      } catch {
+        fallbackReason = "vitest JSON report invalid";
+      }
+    }
+  }
+  if (report) {
+    failures = extractFailures(report);
+    if (exitCode !== 0 && failures.length === 0) {
+      fallbackReason = "no failures parsed from vitest JSON report";
+    }
+  }
+  if (exitCode === 0) {
+    // Passing shard: summary counts only, never an annotation --
+    // even if the JSON report is unusable.
+    fallbackReason = null;
+    failures = [];
+  } else {
+    console.log(
+      buildAnnotation({ shard, total, exitCode, failures, fallbackReason })
+    );
+  }
+  const summaryPath = summary || process.env.GITHUB_STEP_SUMMARY;
+  if (summaryPath) {
+    try {
+      fs.appendFileSync(
+        summaryPath,
+        buildSummary({ shard, total, exitCode, failures, report, fallbackReason })
+      );
+    } catch {
+      // Summary is best-effort; the annotation already went out and
+      // the CLI must still exit 0.
+    }
+  }
+}
+
+function main(argv) {
+  try {
+    runReport(parseArgs(argv));
+  } catch (err) {
+    // Last-resort single annotation; still exit 0 (ci.yml preserves
+    // the vitest exit code itself).
+    try {
+      const args = parseArgs(argv);
+      if (args.exitCode !== 0) {
+        console.log(
+          buildAnnotation({
+            shard: args.shard,
+            total: args.total,
+            exitCode: args.exitCode,
+            fallbackReason: `advisory report failed: ${err?.message || err}`,
+          })
+        );
+      }
+    } catch {
+      // Nothing safe left to emit.
+    }
+  }
+  return 0;
+}
+
+const isMain =
+  process.argv[1] &&
+  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) process.exit(main(process.argv));

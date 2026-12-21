@@ -16,7 +16,8 @@ Cara kerja:
      tidak ada di sana, termasuk expand_more/done/auto_awesome) —
      itulah sebabnya subset lama kehilangan 62 ikon terpakai.
   2. Kumpulkan semua string literal di src/**.{js,jsx} (kecuali
-     src/app/api/** route handler server, bukan UI) DAN
+     direktori server/non-UI src/app/api/**, src/lib/**, src/sse/**,
+     src/mitm/** -- literal di sana, mis. "notes", bukan ikon) DAN
      open-sse/providers/registry/**.js (display.icon tiap provider
      dirender dashboard, jadi ikon registry wajib ikut) yang cocok
      dengan nama valid di atas, plus teks JSX `>nama_ikon<`. Ini
@@ -60,6 +61,9 @@ ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "src"
 REGISTRY = ROOT / "open-sse" / "providers" / "registry"
 SCAN_DIRS = [SRC, REGISTRY]
+# Direktori server/non-UI yang dikecualikan dari scan ikon, dicerminkan
+# persis di tests/unit/material-symbols-subset.test.js (pin paritas).
+EXCLUDED_DIRS = [SRC / "app" / "api", SRC / "lib", SRC / "sse", SRC / "mitm"]
 FONT_IN = ROOT / "node_modules/material-symbols/material-symbols-outlined.woff2"
 FONT_OUT = SRC / "app/material-symbols-subset.woff2"
 
@@ -120,9 +124,9 @@ def collect_icons(valid_names):
         for path in sorted(scan_dir.rglob("*")):
             if path.suffix not in (".js", ".jsx"):
                 continue
-            # src/app/api/** = route handler server, bukan UI: literal
-            # di sana (mis. "preview") bukan ikon dashboard.
-            if (SRC / "app" / "api") in path.parents:
+            # Direktori server/non-UI (EXCLUDED_DIRS): literal di sana
+            # (mis. "preview"/"notes") bukan ikon dashboard.
+            if any(excluded in path.parents for excluded in EXCLUDED_DIRS):
                 continue
             text = path.read_text(errors="ignore")
             for lit in LITERAL_RE.findall(text) + JSX_TEXT_RE.findall(text):
