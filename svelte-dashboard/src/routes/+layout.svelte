@@ -138,7 +138,7 @@
         title={density === "compact" ? "Tampilan nyaman" : "Tampilan rapat"}
         onclick={toggleDensity}
       >
-        <Icon name={density === "compact" ? "density_medium" : "density_small"} size={19} />
+        <Icon name={density === "compact" ? "view_stream" : "view_agenda"} size={19} />
       </button>
       <button
         type="button"
