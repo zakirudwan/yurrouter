@@ -16,15 +16,21 @@
 // test name/message is sliced to ~600 chars BEFORE redaction (the
 // redact regexes are superlinear on long input, so a 100k message
 // must never reach them whole) and redacted (ANSI/control,
-// Bearer/Basic bare+quoted, quoted+bare assignments incl. *_key,
-// JWT + known token shapes, email, URL userinfo, file: URLs and
-// absolute paths) before it reaches an annotation or the summary.
-// A purely numeric assignment like token:8192 is a count, not a
-// secret, and stays intact. Only a normalized tests/unit/*.test.js
-// path is ever emitted as the annotation file= property. Summary
-// counts are only shown when all three are finite numbers, summary
-// cells escape markdown link/image syntax, and fallback reasons
-// are capped like any other untrusted text.
+// Bearer/Basic bare+quoted with optional [:=] separator and
+// backtick quotes, quoted+bare assignments incl. *_key, generic
+// camelCase *Key and plain key, escaped quotes inside quoted
+// values, JWT + known token shapes, email, URL userinfo, file:
+// URLs incl. file:C:/ and file:relative, and absolute paths)
+// before it reaches an annotation or the summary. A purely
+// numeric assignment like token:8192 is a count, not a secret,
+// and stays intact; monkey=/turkey: (lowercase key inside a word)
+// are not assignments either. Only a normalized
+// tests/unit/*.test.js path is ever emitted as the annotation
+// file= property. Summary counts are only shown when all three
+// are finite numbers, summary cells escape markdown link/image
+// syntax and neutralize www. autolinks, caps apply AFTER
+// escaping (escapeData/escapeCell expansion cannot blow them),
+// and fallback reasons are capped like any other untrusted text.
 //
 // The CLI ALWAYS exits 0; ci.yml invokes it with `|| true` and then
 // exits with the exact vitest code. If vitest failed but the JSON
@@ -52,6 +58,36 @@ const CONTROL_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;
 
 const ASSIGNMENT_KEYS =
   "api[-_]?key|secret[-_]?key|private[-_]?key|access[-_]?key|signing[-_]?key|encryption[-_]?key|master[-_]?key|(?:[A-Za-z][A-Za-z0-9]*[-_])key|access[-_]?token|refresh[-_]?token|auth[-_]?token|client[-_]?secret|password|passwd|secret|token|authorization|cookie|credential";
+// Case-SENSITIVE key patterns (run without the i flag, unlike
+// ASSIGNMENT_KEYS): generic camelCase *Key needs a capital K so
+// monkey/turkey stay intact, and plain key needs a non-word char
+// before it for the same reason ("monkey": ... is not "key": ...).
+const CAMEL_KEY = "[A-Za-z][A-Za-z0-9]*Key";
+const PLAIN_KEY = "(?<![A-Za-z0-9_])[Kk]ey";
+
+/**
+ * Quoted then bare assignment redaction for one key pattern.
+ * Quoted first so a quoted value is consumed whole; an escaped
+ * quote (\\") inside the value does not end it. Purely numeric
+ * values (token:8192) are counts and stay intact.
+ */
+function redactAssignments(out, keys, flags) {
+  out = out.replace(
+    new RegExp(
+      `((?:["']?(?:${keys})["']?)\\s*[:=]\\s*)(["'])(?:\\\\.|(?!\\2).)*\\2`,
+      flags
+    ),
+    (m, prefix, quote) => {
+      const value = m.slice(prefix.length + 1, -1);
+      return /^\d+$/.test(value) ? m : `${prefix}${quote}<redacted>${quote}`;
+    }
+  );
+  out = out.replace(
+    new RegExp(`((?:["']?(?:${keys})["']?)\\s*[:=]\\s*)([^\\s,;}\\])]+)`, flags),
+    (m, prefix, value) => (/^\d+$/.test(value) ? m : `${prefix}<redacted>`)
+  );
+  return out;
+}
 
 /**
  * Redact secrets/PII from untrusted failure text. Order matters:
@@ -65,35 +101,32 @@ export function redact(text) {
   out = out.replace(ANSI_RE, "");
   out = out.replace(CONTROL_RE, "");
   out = out.replace(/\t/g, " ");
-  // file: URLs carry a local path (file:///home/...); the absolute
-  // path rule below cannot see it (preceded by / or :).
-  out = out.replace(/\bfile:\/+(?:[^\s"'`)\]}<>]*)/gi, "<path>");
-  out = out.replace(/\bfile:[A-Za-z]:\\[^\s"'`)\]}<>]*/gi, "<path>");
+  // file: URLs carry a local path in every form (file:///home/...,
+  // file:/home/..., file:C:/Users/..., file:C:\..., and relative
+  // file:relative/dir/...); the absolute path rule below cannot
+  // see them (preceded by / or :).
+  out = out.replace(/\bfile:[^\s"'`)\]}<>]+/gi, "<path>");
   // URL userinfo: scheme://user:pass@host -> scheme://<redacted>@host
   out = out.replace(/([A-Za-z][A-Za-z0-9+.-]*:\/\/)[^\s/@]+(?::[^\s/@]*)?@/g, "$1<redacted>@");
-  // Auth schemes, quoted first (Bearer "v" / Bearer 'v', including
-  // a quote left unterminated by the pre-redact slice), then bare.
+  // Auth schemes, quoted first (Bearer "v" / Bearer 'v' / Bearer
+  // `v`, optional [:=] separator, escaped quotes inside, including
+  // a quote left unterminated by the pre-redact slice), then bare
+  // (Bearer v / Bearer: v / Bearer=v).
   out = out.replace(
-    /\b(Bearer|Basic)\s+(["'])(?:(?!\2)[^\r\n])*(?:\2|(?=\r?\n)|$)/gi,
+    /\b(Bearer|Basic)(?:\s*[:=]\s*|\s*)(["'`])(?:\\.|(?!\2)[^\r\n])*(?:\2|(?=\r?\n)|$)/gi,
     "$1 <redacted>"
   );
-  out = out.replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi, "$1 <redacted>");
-  // Quoted assignment, JSON or plain: "api_key": "v" / password='v'.
   out = out.replace(
-    new RegExp(
-      `((?:["']?(?:${ASSIGNMENT_KEYS})["']?)\\s*[:=]\\s*)(["'])(?:(?!\\2).)*\\2`,
-      "gi"
-    ),
-    (m, prefix, quote) => {
-      const value = m.slice(prefix.length + 1, -1);
-      return /^\d+$/.test(value) ? m : `${prefix}${quote}<redacted>${quote}`;
-    }
+    /\b(Bearer|Basic)(?:\s*[:=]\s*|\s+)[A-Za-z0-9._~+/=-]+/gi,
+    "$1 <redacted>"
   );
-  // Bare assignment: token=abc / password: abc (numeric stays).
-  out = out.replace(
-    new RegExp(`((?:${ASSIGNMENT_KEYS})\\s*[:=]\\s*)([^\\s,;}\\])]+)`, "gi"),
-    (m, prefix, value) => (/^\d+$/.test(value) ? m : `${prefix}<redacted>`)
-  );
+  // Assignments, JSON or plain: "api_key": "v" / password='v' /
+  // token=abc (numeric stays). Known keys case-insensitive, then
+  // generic camelCase *Key and plain key case-sensitive so
+  // monkey=/turkey: are never touched.
+  out = redactAssignments(out, ASSIGNMENT_KEYS, "gi");
+  out = redactAssignments(out, CAMEL_KEY, "g");
+  out = redactAssignments(out, PLAIN_KEY, "g");
   // Known token shapes, wherever they appear bare. JWT: eyJ...
   // header with optional .payload/.signature (a bare eyJ fragment
   // left by the pre-redact slice is redacted too).
@@ -253,14 +286,16 @@ export function buildAnnotation({ shard, total = 8, exitCode, failures = [], fal
   const props = file
     ? `title=${escapeProperty(title)},file=${escapeProperty(file)}`
     : `title=${escapeProperty(title)}`;
-  return `::error ${props}::${escapeData(message)}`;
+  // Cap AFTER escapeData: % expands to %25, so truncating the raw
+  // message first would let a %x600 test name emit ~1800 chars.
+  return `::error ${props}::${truncate(escapeData(message), MAX_ANNOTATION_CHARS)}`;
 }
 
 function escapeCell(text) {
   // Slice before redact (same superlinear-input guard as
   // firstLine); escape table/HTML breaks plus markdown link/image
-  // syntax ([x](url) / ![x](url)) and neutralize :// so a bare
-  // URL in a cell cannot autolink either.
+  // syntax ([x](url) / ![x](url)) and neutralize :// and www. so
+  // a bare URL in a cell cannot autolink either.
   return redact(String(text ?? "").slice(0, MAX_TEXT_CHARS))
     .replace(/\r?\n/g, " ")
     .replace(/\|/g, "\\|")
@@ -269,7 +304,8 @@ function escapeCell(text) {
     .replace(/>/g, "&gt;")
     .replace(/\[/g, "\\[")
     .replace(/\]/g, "\\]")
-    .replace(/:\/\//g, ":&#47;&#47;");
+    .replace(/:\/\//g, ":&#47;&#47;")
+    .replace(/\bwww\./gi, "www&#46;");
 }
 
 /**
@@ -311,8 +347,11 @@ export function buildSummary({ shard, total = 8, exitCode, failures = [], report
   const maxRows = MAX_SUMMARY_LINES - lines.length - 2;
   const shown = failures.slice(0, Math.max(0, maxRows));
   for (const f of shown) {
+    // Cell caps AFTER escapeCell: escapes expand (&#96; is 5 chars
+    // for one backtick), so capping the raw text first would let
+    // a cell emit several times its cap.
     lines.push(
-      `| ${escapeCell(truncate(f.file ?? "(unknown file)", 80))} | ${escapeCell(truncate(f.test, 160))} | ${escapeCell(truncate(f.message, 200))} |`
+      `| ${truncate(escapeCell(f.file ?? "(unknown file)"), 80)} | ${truncate(escapeCell(f.test), 160)} | ${truncate(escapeCell(f.message), 200)} |`
     );
   }
   if (failures.length > shown.length) {

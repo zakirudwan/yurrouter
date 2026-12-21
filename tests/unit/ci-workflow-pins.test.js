@@ -950,6 +950,164 @@ describe("ci-advisory-report: 1 anotasi per shard gagal, redacted, non-blocking"
     expect(sum).not.toContain("https://evil.example");
   });
 
+  it("REVISE2-P2: camelCase *Key + plain key + Bearer/Basic [:=]/backtick + escaped quote absen; monkey/token utuh", async () => {
+    const { extractFailures, buildAnnotation, buildSummary, redact } = await loadReport();
+    const shapes = [
+      // Generik camelCase *Key (K kapital).
+      ["myCustomKey=camelBareSecret123", "camelBareSecret123"],
+      ["fooKey: camelColonSecret123", "camelColonSecret123"],
+      ['"fooKey": "camelJsonSecret123"', "camelJsonSecret123"],
+      ["customKey='camelSingleSecret123'", "camelSingleSecret123"],
+      // Plain key assignment JSON/bare.
+      ['"key": "plainJsonSecret123"', "plainJsonSecret123"],
+      ["key=plainBareSecret123", "plainBareSecret123"],
+      ["key: plainColonSecret123", "plainColonSecret123"],
+      ["'key': 'plainSingleSecret123'", "plainSingleSecret123"],
+      // Bearer/Basic pemisah opsional [:=] + quote backtick.
+      ["Bearer: bearerColonSecret123", "bearerColonSecret123"],
+      ["Bearer=bearerEqSecret123", "bearerEqSecret123"],
+      ["Bearer `bearerTickSecret123`", "bearerTickSecret123"],
+      ["Basic: `basicTickSecret123`", "basicTickSecret123"],
+      ["Bearer:`bearerColonTickSecret123`", "bearerColonTickSecret123"],
+      ['Basic="basicEqQuotedSecret123"', "basicEqQuotedSecret123"],
+      // Escaped quote di dalam quoted value tidak mengakhiri value.
+      ['"password": "a b\\" jsonEscapedSecret123 c"', "jsonEscapedSecret123"],
+      ["api_key='a b\\' singleEscapedSecret123 c'", "singleEscapedSecret123"],
+      ['Bearer "a\\" bearerEscapedSecret123"', "bearerEscapedSecret123"],
+    ];
+    for (const [shape, secret] of shapes) {
+      const failures = extractFailures({
+        testResults: [
+          {
+            name: "/x/tests/unit/a.test.js",
+            status: "failed",
+            assertionResults: [
+              {
+                fullName: `token:8192 monkey=banana123 t ${shape}`,
+                status: "failed",
+                failureMessages: [`token:8192 monkey=banana123 m ${shape}`],
+              },
+            ],
+          },
+        ],
+      });
+      const ann = buildAnnotation({ shard: 1, total: 8, exitCode: 1, failures });
+      const sum = buildSummary({
+        shard: 1, total: 8, exitCode: 1, failures, report: fixture(),
+      });
+      expect(JSON.stringify(failures), shape).not.toContain(secret);
+      expect(ann, shape).not.toContain(secret);
+      expect(sum, shape).not.toContain(secret);
+      // Bukan secret: token numerik + monkey (key huruf kecil di
+      // dalam kata) tetap utuh di semua jalur.
+      expect(failures[0].test, shape).toContain("token:8192");
+      expect(failures[0].test, shape).toContain("monkey=banana123");
+      expect(failures[0].message, shape).toContain("token:8192");
+      expect(failures[0].message, shape).toContain("monkey=banana123");
+      expect(ann, shape).toContain("token:8192");
+      expect(ann, shape).toContain("monkey=banana123");
+      expect(sum, shape).toContain("token:8192");
+      expect(sum, shape).toContain("monkey=banana123");
+    }
+    expect(redact("monkey=banana123 turkey: gobble123")).toContain("monkey=banana123");
+    expect(redact("monkey=banana123 turkey: gobble123")).toContain("turkey: gobble123");
+    expect(redact('"monkey": "banana123"')).toContain("banana123");
+    expect(redact("keyboard: layout123")).toContain("layout123");
+    expect(redact("token:8192")).toContain("token:8192");
+  });
+
+  it("REVISE2-P3: www. autolink netral + file:C:/ + file:relative redact + cap sesudah escape", async () => {
+    const { extractFailures, buildAnnotation, buildSummary } = await loadReport();
+    const shapes = [
+      ["file:C:/Users/runner/winFileSecret123.txt", "winFileSecret123"],
+      ["file:relative/dir/relFileSecret123.txt", "relFileSecret123"],
+      ["file:relativeFileSecret123.txt", "relativeFileSecret123"],
+    ];
+    for (const [shape, secret] of shapes) {
+      const failures = extractFailures({
+        testResults: [
+          {
+            name: "/x/tests/unit/a.test.js",
+            status: "failed",
+            assertionResults: [
+              {
+                fullName: `token:8192 t ${shape}`,
+                status: "failed",
+                failureMessages: [`token:8192 m ${shape}`],
+              },
+            ],
+          },
+        ],
+      });
+      const ann = buildAnnotation({ shard: 1, total: 8, exitCode: 1, failures });
+      const sum = buildSummary({
+        shard: 1, total: 8, exitCode: 1, failures, report: fixture(),
+      });
+      expect(JSON.stringify(failures), shape).not.toContain(secret);
+      expect(ann, shape).not.toContain(secret);
+      expect(sum, shape).not.toContain(secret);
+      expect(ann, shape).toContain("token:8192");
+      expect(sum, shape).toContain("token:8192");
+    }
+    // www. polos di sel summary tidak boleh autolink.
+    const wwwSum = buildSummary({
+      shard: 1, total: 8, exitCode: 1,
+      failures: [
+        {
+          file: "tests/unit/a.test.js",
+          test: "see www.evil.example/x",
+          message: "see WWW.evil2.example/y",
+        },
+      ],
+      report: fixture(),
+    });
+    expect(wwwSum).not.toContain("www.evil.example");
+    expect(wwwSum).not.toContain("WWW.evil2.example");
+    expect(wwwSum).toContain("www&#46;evil.example");
+    // Cap anotasi sesudah escapeData: nama %x600 tidak meledak
+    // jadi %25x600 (~1800 char).
+    const pctFailures = extractFailures({
+      testResults: [
+        {
+          name: "/x/tests/unit/a.test.js",
+          status: "failed",
+          assertionResults: [
+            { fullName: "%".repeat(600), status: "failed", failureMessages: ["boom"] },
+          ],
+        },
+      ],
+    });
+    const pctAnn = buildAnnotation({ shard: 1, total: 8, exitCode: 1, failures: pctFailures });
+    expect(pctAnn.length).toBeLessThanOrEqual(1000);
+    expect(pctAnn.match(/::error/g)).toHaveLength(1);
+    const pctDirect = buildAnnotation({
+      shard: 1, total: 8, exitCode: 1,
+      failures: [{ file: "tests/unit/a.test.js", test: "%".repeat(600), message: "m" }],
+    });
+    expect(pctDirect.length).toBeLessThanOrEqual(1000);
+    const pctFallback = buildAnnotation({
+      shard: 1, total: 8, exitCode: 1, fallbackReason: "%".repeat(600),
+    });
+    expect(pctFallback.length).toBeLessThanOrEqual(1000);
+    // Cap sel summary sesudah escapeCell: escape yang mengembang
+    // (&#96; / &lt; / \[) tidak melewati cap sel 80/160/200.
+    const cellSum = buildSummary({
+      shard: 1, total: 8, exitCode: 1,
+      failures: [
+        { file: "[".repeat(80), test: "`".repeat(160), message: "<".repeat(200) },
+      ],
+      report: fixture(),
+    });
+    const row = cellSum.split("\n").find((l) => l.startsWith("| \\["));
+    expect(row).toBeTruthy();
+    const cells = row.split(" | ").map((c) => c.replace(/^\| /, "").replace(/ \|$/, ""));
+    expect(cells).toHaveLength(3);
+    expect(cells[0].length).toBeLessThanOrEqual(80);
+    expect(cells[1].length).toBeLessThanOrEqual(160);
+    expect(cells[2].length).toBeLessThanOrEqual(200);
+    expect(row.length).toBeLessThanOrEqual(450);
+  });
+
   it("wiring ci.yml: reporter json + parser || true + exit code vitest persis", () => {
     const advIdx = CI_YML.indexOf("advisory-unit-shards:");
     const adv = CI_YML.slice(advIdx);
