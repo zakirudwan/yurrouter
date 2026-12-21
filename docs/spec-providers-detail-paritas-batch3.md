@@ -1,6 +1,4 @@
-# Spec Batch 3 — Paritas Detail Provider v2 (nol fitur hilang)
-
-> Ditulis gentcode (deepseek-v4-pro), Senin 21 Des 2026 malam WIB, branch
+# Spec Batch 3 — Paritas Detail Provider v2 (nol fitur hilang)> Ditulis gentcode (deepseek-v4-pro), Senin 21 Des 2026 malam WIB, branch
 > `gentcode/dashboard-look-v2`. ACC user: port paritas detail provider v2,
 > nol fitur hilang. UI oleh gpt-6.3-astra, verifikasi build/tes gentcode,
 > review deepseek-reasoner.
@@ -74,3 +72,37 @@ tokens.css/accents.css; ubah branding.
 - Hash commit, hasil build + tes, screenshot path, waktu WIB.
 - Nol fitur hilang: setiap baris tabel legacy harus berakhir "ada di v2"
   atau "milik orkut (tercatat)".
+
+---
+
+# Lampiran: Batch 4 — Polesan Premium khas YurRouter (list+plan, belum coding)
+
+> Arah user 21 Des 2026 malam WIB: "bagus banget, nggak pasaran, nggak
+> slop, nggak jelek, tetap keren, warna-warni semua. Naikkan visual
+> premium khas YurRouter." Urutan: batch 3 selesai dulu, lalu ini.
+
+## Arah visual (diusulkan, menunggu ACC rinci)
+1. **Identitas Y**: biru `#2F6BFF` sebagai aktor utama (logo, state aktif,
+   tombol primer, selection, focus ring) — sudah ada, dipertajam.
+2. **Hime pink `#FFA8C5`** sebagai aksen tanda tangan: highlight CTA,
+   momen maskot, chip khusus — bukan teks di atas putih (kontras), pakai
+   pola `-soft` + `--yr-accent-ink` (color-mix) yang sudah ada.
+3. **Pastel per menu tetap warna-warni** (user suka): kohesif lewat
+   border tinted `--yr-accent-border`, shadow lembut `--shadow-warm`,
+   chip rounded penuh — premium tanpa gradien mencolok (arah desain
+   "tanpa hero/gradien" app.css tetap dijaga, kedalaman dari shadow +
+   tint, bukan gradient-rainbow).
+4. **Anti-slop wajib**: baca + pakai skill `design/antislop` dan
+   `design/avoid-ai-design` (Muse) sebelum coding; tidak ada purple
+   gradient/Inter-hero/rounded-bombastik generik.
+5. Bukti: screenshot sebelum/sesudah 1280 + 360 tiap halaman yang
+   disentuh; eval overflow + tombol; review reasoner; build hijau;
+   commit per batch.
+
+## Kandidat permukaan (diurut)
+1. Halaman depan /v2 (kartu fitur) → kartu premium khas Y.
+2. Sidebar (logo chip + item aktif) → identitas Y biru tegas.
+3. Providers list (kartu provider + status) — lanjut batch 1.
+4. Header halaman (eyebrow + accent) seragam premium.
+5. Hime pink masuk di momen brand: footer/maskot/CTA utama.
+

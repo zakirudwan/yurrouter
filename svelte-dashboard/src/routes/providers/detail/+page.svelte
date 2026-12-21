@@ -8,16 +8,19 @@
   // /api/providers/:id, POST /api/providers/:id/test, GET
   // /api/providers/:id/models, POST /api/oauth/{codex,grok-cli}/
   // bulk-import, GET /api/oauth/commandcode/auto-import. OAuth
-  // interaktif, model kustom/alias, proxy pool, dan pengaturan
-  // lanjutan tetap di dashboard lama.
+  // interaktif dan alias tetap di dashboard lama.
   import { onMount } from "svelte";
   import "../../../lib/page.css";
   import Skeleton from "../../../lib/components/Skeleton.svelte";
   import Icon from "../../../lib/components/Icon.svelte";
   import EmptyState from "../../../lib/components/EmptyState.svelte";
   import ConfirmDialog from "../../../lib/components/ConfirmDialog.svelte";
+  import ProviderSettingsPanel from "../../../lib/components/ProviderSettingsPanel.svelte";
+  import ProviderModelsPanel from "../../../lib/components/ProviderModelsPanel.svelte";
   import {
     bulkImportAccounts,
+    assignProxyPool,
+    fetchProxyPools,
     createProviderConnection,
     deleteProviderConnection,
     disableModels,
@@ -83,6 +86,55 @@
   let disabledConfirm = $state(null); // { title, message, confirmLabel, run }
   let deleteBusy = $state(false);
   let deleteError = $state("");
+  let edit = $state(null);
+  let editError = $state("");
+  let updating = $state(false);
+  let pools = $state(null);
+  let poolError = $state("");
+  let proxyDrafts = $state({});
+  let proxyStatus = $state({});
+
+  async function loadPools() {
+    poolError = "";
+    try { pools = await fetchProxyPools(); }
+    catch (e) { poolError = e.message; }
+  }
+
+  function startEdit(conn) {
+    editError = "";
+    edit = {
+      id: conn.id, name: conn.name || conn.displayName || conn.email || "",
+      priority: conn.priority ?? 1, defaultModel: conn.defaultModel || "", isActive: conn.isActive !== false,
+    };
+  }
+
+  async function saveEdit(event) {
+    event.preventDefault();
+    if (updating || !edit) return;
+    const { id, name, priority, defaultModel, isActive } = edit;
+    if (!name.trim()) { editError = "Nama koneksi wajib diisi."; return; }
+    updating = true;
+    editError = notice = "";
+    try {
+      await updateProviderConnection(id, { name: name.trim(), priority, defaultModel: defaultModel.trim(), isActive });
+      edit = null;
+      notice = "Koneksi diperbarui.";
+      await refreshConnections().catch(() => { notice += " Gagal memuat ulang daftar koneksi."; });
+    } catch (e) { editError = e.message; }
+    finally { updating = false; }
+  }
+
+  async function saveProxy(id) {
+    proxyStatus[id] = { busy: true };
+    try {
+      await assignProxyPool(providerId, id, proxyDrafts[id]);
+      proxyStatus[id] = { message: "Proxy disimpan." };
+      await refreshConnections();
+      delete proxyDrafts[id];
+    } catch (e) {
+      proxyStatus[id] = { bad: true, message: proxyStatus[id].busy ? e.message : "Proxy disimpan, gagal memuat ulang koneksi." };
+    }
+  }
 
   // Form tambah koneksi.
   let formName = $state("");
@@ -173,6 +225,7 @@
         fetchProviderNodes().catch(() => []),
       ]);
       connections = providers.connections;
+      void loadPools();
       // Error disabled/katalog statis TIDAK ditelan jadi {}/[] diam:
       // panel ditandai tidak andal lewat disabledError.
       const loadErrors = [];
@@ -796,10 +849,12 @@
               <span class="yr-tag {badge.tone}"><span class="yr-dot"></span>{badge.label}</span>
             </div>
             <div class="connection-actions">
+              <button type="button" class="yr-btn ghost small allowlist-btn" disabled={updating || !!edit || busyId === conn.id}
+                onclick={() => startEdit(conn)}>Edit koneksi</button>
               <button
                 type="button"
                 class="yr-btn ghost small yr-transition"
-                disabled={busyId === conn.id}
+                disabled={busyId === conn.id || edit?.id === conn.id}
                 onclick={() => toggleConnection(conn)}
               >
                 <Icon name={conn.isActive === false ? "play_arrow" : "pause"} size={14} />
@@ -826,7 +881,7 @@
               <button
                 type="button"
                 class="yr-btn danger-ghost small yr-transition"
-                disabled={busyId === conn.id}
+                disabled={busyId === conn.id || edit?.id === conn.id || proxyStatus[conn.id]?.busy}
                 onclick={() => {
                   deleteTarget = conn;
                   deleteError = "";
@@ -835,6 +890,38 @@
                 <Icon name="delete" size={14} /> Hapus
               </button>
             </div>
+            {#if edit?.id === conn.id}
+              <form class="edit-grid" onsubmit={saveEdit}>
+                <label>Nama koneksi<input class="yr-input" required bind:value={edit.name} disabled={updating} /></label>
+                <label>Prioritas<input class="yr-input" type="number" min="1" required bind:value={edit.priority} disabled={updating} /></label>
+                <label>Model bawaan<input class="yr-input" bind:value={edit.defaultModel} disabled={updating} /></label>
+                <label class="check-row"><input type="checkbox" bind:checked={edit.isActive} disabled={updating} /> Aktif</label>
+                <div class="connection-actions">
+                  <button class="yr-btn primary" disabled={updating}>{updating ? "Menyimpan…" : "Simpan"}</button>
+                  <button class="yr-btn ghost" type="button" disabled={updating} onclick={() => edit = null}>Batal</button>
+                </div>
+              </form>
+              {#if editError}<p class="connection-note bad" role="alert">{editError}</p>{/if}
+            {/if}
+            {#if pools}
+              {@const current = conn.providerSpecificData?.proxyPoolId || ""}
+              {@const status = proxyStatus[conn.id]}
+              <div class="connection-actions proxy">
+                <label>Proxy pool
+                  <select class="yr-select" value={proxyDrafts[conn.id] ?? current} disabled={status?.busy || (!pools.length && !current)}
+                    onchange={(e) => { proxyDrafts[conn.id] = e.currentTarget.value; delete proxyStatus[conn.id]; }}>
+                    <option value="">—</option>
+                    {#if current && !pools.some(p => p.id === current)}<option value={current} disabled>Pool tidak tersedia</option>{/if}
+                    {#each pools as pool}<option value={pool.id}>{pool.name || pool.id}</option>{/each}
+                  </select>
+                </label>
+                <button class="yr-btn ghost" disabled={status?.busy || (proxyDrafts[conn.id] ?? current) === current}
+                  onclick={() => saveProxy(conn.id)}>{status?.busy ? "Menyimpan…" : "Simpan proxy"}</button>
+              </div>
+              {#if !pools.length}<p class="connection-note">Belum ada pool aktif.</p>{/if}
+              {#if conn.providerSpecificData?.connectionProxyEnabled}<p class="connection-note">Menyimpan pool akan mengganti proxy manual.</p>{/if}
+              {#if status?.message}<p class="connection-note" class:bad={status.bad} role="status">{status.message}</p>{/if}
+            {/if}
             {#if test && test.state !== "testing"}
               <p class="connection-note" class:bad={test.state === "error"}>{test.message}</p>
             {/if}
@@ -877,6 +964,12 @@
       </ul>
     {/if}
   </section>
+
+  {#if poolError && ownConnections.length}
+    <p class="connection-note bad" role="alert">Proxy pool: {poolError} <button class="yr-btn ghost" onclick={loadPools}>Coba lagi</button></p>
+  {/if}
+  <ProviderSettingsPanel {providerId} connections={ownConnections} />
+  <ProviderModelsPanel {providerId} {storageAlias} {isCompatible} connections={ownConnections} />
 
   <section class="yr-panel" aria-label="Nonaktifkan model">
     <div class="yr-panel-head">
@@ -1273,6 +1366,16 @@
 />
 
 <style>
+  .edit-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+    gap: 12px;
+    margin-top: 12px;
+  }
+  .proxy { align-items: end; }
+  .proxy label { flex: 0 1 270px; }
+  .edit-grid label, .proxy label { min-width: 0; font-size: 13px; }
+  .proxy select { width: 100%; max-width: 100%; }
   .allowlist-summary {
     min-height: 44px;
     display: flex;

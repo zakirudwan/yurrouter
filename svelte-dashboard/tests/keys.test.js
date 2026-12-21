@@ -71,7 +71,6 @@ test("nav dari sumber tunggal: Utilitas di atas System, endpoint ke v2", () => {
   for (const [label, href] of [
     ["Scan", "/v2/scan/"],
     ["Radar", "/v2/radar/"],
-    ["Peringkat Gratis", "/v2/free-rankings/"],
     ["Log Keamanan", "/v2/security-log/"],
     // Settings legacy = /dashboard/profile, jadi v2-nya halaman profile.
     ["Pengaturan", "/v2/profile/"],

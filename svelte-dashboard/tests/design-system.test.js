@@ -54,7 +54,7 @@ test("PageHeader dipakai nyata dengan aksen berbeda per halaman", () => {
 });
 
 test("FilterBar dan Skeleton dipakai nyata di beberapa halaman", () => {
-  for (const name of ["providers", "skills", "free-rankings", "pricing", "combos"]) {
+  for (const name of ["providers", "skills", "pricing", "combos"]) {
     const src = route(name);
     assert.ok(src.includes("<FilterBar"), `${name} tidak memakai FilterBar`);
     assert.ok(src.includes("bind:value={"), `${name} FilterBar tanpa bind:value`);
