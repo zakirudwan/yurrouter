@@ -18,8 +18,12 @@
 // must never reach them whole) and redacted (ANSI/control,
 // Bearer/Basic bare+quoted with optional [:=] separator and
 // backtick quotes, quoted+bare assignments incl. *_key, generic
-// camelCase *Key and plain key, escaped quotes inside quoted
-// values, JWT + known token shapes, email, URL userinfo, file:
+// camelCase *Key and plain key in any case (KEY=/Key=/key=, but
+// MONKEY/TURKEY stay intact), backtick-quoted assignment values,
+// escaped quotes inside quoted values (the quoted-value
+// alternation is disjoint -- \\. vs non-backslash -- so an
+// unterminated value full of backslashes cannot backtrack
+// exponentially), JWT + known token shapes, email, URL userinfo, file:
 // URLs incl. file:C:/ and file:relative, and absolute paths)
 // before it reaches an annotation or the summary. A purely
 // numeric assignment like token:8192 is a count, not a secret,
@@ -63,24 +67,27 @@ const ASSIGNMENT_KEYS =
 // monkey/turkey stay intact, and plain key needs a non-word char
 // before it for the same reason ("monkey": ... is not "key": ...).
 const CAMEL_KEY = "[A-Za-z][A-Za-z0-9]*Key";
-const PLAIN_KEY = "(?<![A-Za-z0-9_])[Kk]ey";
+const PLAIN_KEY = "(?<![A-Za-z0-9_])[Kk][Ee][Yy]";
 
 /**
  * Quoted then bare assignment redaction for one key pattern.
- * Quoted first so a quoted value is consumed whole; an escaped
- * quote (\\") inside the value does not end it. Purely numeric
+ * Quoted first so a quoted value is consumed whole (backtick
+ * quotes included: fooKey=`a b secret c`); an escaped quote
+ * (\\") inside the value does not end it.
+ * The value alternation is DISJOINT (\\. escape pair vs a single
+ * non-backslash char): the overlapping (\\.|(?!\2).)* form
+ * backtracks exponentially on an unterminated value full of
+ * backslashes (password=" + \a x200 hung >25s). Purely numeric
  * values (token:8192) are counts and stay intact.
  */
 function redactAssignments(out, keys, flags) {
   out = out.replace(
     new RegExp(
-      `((?:["']?(?:${keys})["']?)\\s*[:=]\\s*)(["'])(?:\\\\.|(?!\\2).)*\\2`,
+      `((?:["']?(?:${keys})["']?)\\s*[:=]\\s*)(["'\`])((?:\\\\.|(?!\\2)[^\\\\\\r\\n])*)\\2`,
       flags
     ),
-    (m, prefix, quote) => {
-      const value = m.slice(prefix.length + 1, -1);
-      return /^\d+$/.test(value) ? m : `${prefix}${quote}<redacted>${quote}`;
-    }
+    (m, prefix, quote, value) =>
+      /^\d+$/.test(value) ? m : `${prefix}${quote}<redacted>${quote}`
   );
   out = out.replace(
     new RegExp(`((?:["']?(?:${keys})["']?)\\s*[:=]\\s*)([^\\s,;}\\])]+)`, flags),
@@ -113,7 +120,7 @@ export function redact(text) {
   // a quote left unterminated by the pre-redact slice), then bare
   // (Bearer v / Bearer: v / Bearer=v).
   out = out.replace(
-    /\b(Bearer|Basic)(?:\s*[:=]\s*|\s*)(["'`])(?:\\.|(?!\2)[^\r\n])*(?:\2|(?=\r?\n)|$)/gi,
+    /\b(Bearer|Basic)(?:\s*[:=]\s*|\s*)(["'`])(?:\\.|(?!\2)[^\\\r\n])*(?:\2|(?=\r?\n)|$)/gi,
     "$1 <redacted>"
   );
   out = out.replace(
@@ -122,8 +129,9 @@ export function redact(text) {
   );
   // Assignments, JSON or plain: "api_key": "v" / password='v' /
   // token=abc (numeric stays). Known keys case-insensitive, then
-  // generic camelCase *Key and plain key case-sensitive so
-  // monkey=/turkey: are never touched.
+  // generic camelCase *Key (case-sensitive) and plain key in any
+  // case behind a non-word lookbehind, so monkey=/MONKEY=/
+  // turkey:/TURKEY: are never touched.
   out = redactAssignments(out, ASSIGNMENT_KEYS, "gi");
   out = redactAssignments(out, CAMEL_KEY, "g");
   out = redactAssignments(out, PLAIN_KEY, "g");

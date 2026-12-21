@@ -1108,6 +1108,139 @@ describe("ci-advisory-report: 1 anotasi per shard gagal, redacted, non-blocking"
     expect(row.length).toBeLessThanOrEqual(450);
   });
 
+  it("REVISE3-P1: quoted value tak tertutup penuh backslash tidak eksponensial; escaped quote tetap redact", async () => {
+    const { extractFailures, buildAnnotation, buildSummary, redact } = await loadReport();
+    // Alternasi quoted lama (\\.|(?!\2).)* tumpang tindih di
+    // backslash: value tak tertutup \a\a\a... meledak eksponensial
+    // (probe: 25 pasang 3 dtk, 30 pasang >30 dtk) walau sudah
+    // di-slice 600 char. Pin: \a x200 + bentuk ~600 char, jalur
+    // assignment DAN Bearer, selesai <2 dtk semua jalur.
+    const shapes = [
+      `password="${"\\a".repeat(200)}`,
+      `password="${"\\a".repeat(295)}`,
+      `Bearer "${"\\a".repeat(200)}`,
+      `Bearer "${"\\a".repeat(295)}`,
+      `api_key='${"\\a".repeat(200)}`,
+    ];
+    const t0 = Date.now();
+    for (const shape of shapes) {
+      const failures = extractFailures({
+        testResults: [
+          {
+            name: "/x/tests/unit/a.test.js",
+            status: "failed",
+            assertionResults: [
+              { fullName: shape, status: "failed", failureMessages: [shape] },
+            ],
+          },
+        ],
+      });
+      const ann = buildAnnotation({ shard: 1, total: 8, exitCode: 1, failures });
+      const sum = buildSummary({
+        shard: 1, total: 8, exitCode: 1, failures, report: fixture(),
+      });
+      expect(ann.length, shape.slice(0, 20)).toBeLessThanOrEqual(1000);
+      expect(sum.length, shape.slice(0, 20)).toBeLessThanOrEqual(1000);
+      expect(redact(shape), shape.slice(0, 20)).not.toContain("\\a".repeat(50));
+    }
+    expect(Date.now() - t0).toBeLessThan(2000);
+    // Escaped quote di dalam value tetap tidak mengakhiri value
+    // (spasi sesudah \" supaya bare-fallback tidak menutupi).
+    expect(redact('password="a \\" escapedSecret123 b" tail')).not.toContain(
+      "escapedSecret123"
+    );
+    expect(redact('Bearer "a \\" bearerEscaped123 b" tail')).not.toContain(
+      "bearerEscaped123"
+    );
+    expect(redact("api_key='a \\' singleEscaped123 b' tail")).not.toContain(
+      "singleEscaped123"
+    );
+  });
+
+  it("REVISE3-P2: KEY= dan \"KEY\": redact; MONKEY/TURKEY utuh semua jalur", async () => {
+    const { extractFailures, buildAnnotation, buildSummary, redact } = await loadReport();
+    const shapes = [
+      ["KEY=upperKeySecret123", "upperKeySecret123"],
+      ['"KEY": "upperJsonKeySecret123"', "upperJsonKeySecret123"],
+      ["Key=mixedKeySecret123", "mixedKeySecret123"],
+      ["kEy: mixed2KeySecret123", "mixed2KeySecret123"],
+      ["'KEY': 'upperSingleKeySecret123'", "upperSingleKeySecret123"],
+    ];
+    for (const [shape, secret] of shapes) {
+      const failures = extractFailures({
+        testResults: [
+          {
+            name: "/x/tests/unit/a.test.js",
+            status: "failed",
+            assertionResults: [
+              {
+                fullName: `MONKEY=banana123 TURKEY: dinner123 t ${shape}`,
+                status: "failed",
+                failureMessages: [`MONKEY=banana123 TURKEY: dinner123 m ${shape}`],
+              },
+            ],
+          },
+        ],
+      });
+      const ann = buildAnnotation({ shard: 1, total: 8, exitCode: 1, failures });
+      const sum = buildSummary({
+        shard: 1, total: 8, exitCode: 1, failures, report: fixture(),
+      });
+      expect(JSON.stringify(failures), shape).not.toContain(secret);
+      expect(ann, shape).not.toContain(secret);
+      expect(sum, shape).not.toContain(secret);
+      // MONKEY/TURKEY bukan assignment key: utuh di semua jalur.
+      expect(failures[0].test, shape).toContain("MONKEY=banana123");
+      expect(failures[0].test, shape).toContain("TURKEY: dinner123");
+      expect(failures[0].message, shape).toContain("MONKEY=banana123");
+      expect(ann, shape).toContain("MONKEY=banana123");
+      expect(sum, shape).toContain("MONKEY=banana123");
+      expect(sum, shape).toContain("TURKEY: dinner123");
+    }
+    expect(redact("MONKEY=banana123")).toContain("MONKEY=banana123");
+    expect(redact("TURKEY: dinner123")).toContain("TURKEY: dinner123");
+    expect(redact('"MONKEY": "banana123"')).toContain("banana123");
+    expect(redact("KEY=8192")).toContain("8192");
+  });
+
+  it("REVISE3-P3: assignment backtick value berspasi redact utuh semua jalur", async () => {
+    const { extractFailures, buildAnnotation, buildSummary, redact } = await loadReport();
+    const shapes = [
+      ["fooKey=`a b tickSecret123 c`", "tickSecret123"],
+      ["password=`a b tickPassSecret123 c`", "tickPassSecret123"],
+      ['"api_key": `a b tickJsonSecret123 c`', "tickJsonSecret123"],
+      ["KEY=`a b tickUpperSecret123 c`", "tickUpperSecret123"],
+    ];
+    for (const [shape, secret] of shapes) {
+      const failures = extractFailures({
+        testResults: [
+          {
+            name: "/x/tests/unit/a.test.js",
+            status: "failed",
+            assertionResults: [
+              {
+                fullName: `token:8192 t ${shape}`,
+                status: "failed",
+                failureMessages: [`token:8192 m ${shape}`],
+              },
+            ],
+          },
+        ],
+      });
+      const ann = buildAnnotation({ shard: 1, total: 8, exitCode: 1, failures });
+      const sum = buildSummary({
+        shard: 1, total: 8, exitCode: 1, failures, report: fixture(),
+      });
+      expect(JSON.stringify(failures), shape).not.toContain(secret);
+      expect(ann, shape).not.toContain(secret);
+      expect(sum, shape).not.toContain(secret);
+      expect(failures[0].test, shape).toContain("token:8192");
+      expect(ann, shape).toContain("token:8192");
+      expect(sum, shape).toContain("token:8192");
+    }
+    expect(redact("fooKey=`a b tickSecret123 c`")).not.toContain("tickSecret123");
+  });
+
   it("wiring ci.yml: reporter json + parser || true + exit code vitest persis", () => {
     const advIdx = CI_YML.indexOf("advisory-unit-shards:");
     const adv = CI_YML.slice(advIdx);
