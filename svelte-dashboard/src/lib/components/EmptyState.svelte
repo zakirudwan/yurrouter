@@ -9,15 +9,27 @@
   // compact: bantalan rapat untuk kosong di dalam panel.
   import Icon from "./Icon.svelte";
 
-  let { title, desc = "", tone = "", icon = "", accent = "", compact = false, children } = $props();
+  let { title, desc = "", tone = "", icon = "", accent = "", compact = false, mascot = false, children } = $props();
 </script>
 
 <div
   class="yr-empty {tone}"
   class:compact
+  class:mascot
   data-accent={accent || undefined}
   role={tone === "error" ? "alert" : undefined}
 >
+  {#if mascot}
+    <img
+      class="yr-empty-mascot"
+      src="/mascot.webp"
+      alt="Maskot YurRouter"
+      width="48"
+      height="48"
+      loading="lazy"
+      decoding="async"
+    />
+  {/if}
   {#if icon}
     <span class="yr-empty-icon" aria-hidden="true"><Icon name={icon} size={26} /></span>
   {/if}

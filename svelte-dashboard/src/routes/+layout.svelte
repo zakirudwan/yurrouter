@@ -9,6 +9,39 @@
   import { toast } from "../lib/toast.js";
   import { fetchHealth, fetchVersion } from "../lib/api.js";
 
+  // Aksen pastel per menu untuk KONTEN halaman (kartu/panel tinted):
+  // sama dengan map data-accent di accents.css; pathname → id aksen.
+  const ACCENT_BY_PATH = [
+    ["/providers", "providers"],
+    ["/usage", "usage"],
+    ["/combos", "combo"],
+    ["/quota", "quota"],
+    ["/endpoint", "endpoint"],
+    ["/api-keys", "endpoint"],
+    ["/scan", "scan"],
+    ["/radar", "scan"],
+    ["/routing", "routing"],
+    ["/token-saver", "tokensaver"],
+    ["/cli-tools", "cli"],
+    ["/traffic", "traffic"],
+    ["/free-pool", "freepool"],
+    ["/pricing", "pricing"],
+    ["/security-log", "console"],
+    ["/console-log", "console"],
+    ["/translator", "translator"],
+    ["/profile", "settings"],
+    ["/settings", "settings"],
+    ["/gamifikasi", "settings"],
+    ["/skills", "skills"],
+    ["/mitm", "mitm"],
+    ["/pxpipe", "pxpipe"],
+    ["/proxy-pools", "proxy"],
+    ["/media", "media"],
+  ];
+  const pageAccent = $derived(
+    ACCENT_BY_PATH.find(([p]) => page.url.pathname.includes(p))?.[1] || ""
+  );
+
   let { children } = $props();
 
   let compact = $state(false);
@@ -138,7 +171,7 @@
         title={density === "compact" ? "Tampilan nyaman" : "Tampilan rapat"}
         onclick={toggleDensity}
       >
-        <Icon name={density === "compact" ? "density_medium" : "density_small"} size={19} />
+        <Icon name={density === "compact" ? "view_stream" : "view_agenda"} size={19} />
       </button>
       <button
         type="button"
@@ -151,7 +184,7 @@
       </button>
     </header>
 
-    <main class="content">
+    <main class="content" data-accent={pageAccent || undefined}>
       {@render children()}
     </main>
   </div>
