@@ -231,9 +231,23 @@ function parseSetCookie(raw, requestUrl) {
       const host = url.hostname.toLowerCase().replace(/\.+$/, "");
       const isIp = /^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(":");
       const labels = want.split(".").filter(Boolean);
+      // Public suffix pendek dikenal (2 label tapi bukan registrable):
+      // Domain=co.uk/github.io akan menjangkau semua tenant di
+      // bawahnya — tolak, host-only. Daftar pendek yang relevan;
+      // registrable di bawahnya (example.co.uk, foo.github.io) sah.
+      const PUBLIC_SUFFIX_SHORT = new Set([
+        "co.uk", "org.uk", "ac.uk", "gov.uk", "me.uk", "net.uk",
+        "com.au", "net.au", "org.au", "co.nz", "org.nz", "com.br",
+        "com.cn", "com.tw", "com.hk", "com.sg", "co.jp", "co.kr",
+        "co.in", "com.mx", "com.ar", "co.za", "github.io",
+        "gitlab.io", "herokuapp.com", "appspot.com", "netlify.app",
+        "vercel.app", "pages.dev", "workers.dev", "firebaseapp.com",
+        "web.app", "s3.amazonaws.com",
+      ]);
       const suffixOk = isIp
         ? want === host
-        : labels.length >= 2 && (host === want || host.endsWith(`.${want}`));
+        : labels.length >= 2 && !PUBLIC_SUFFIX_SHORT.has(want)
+          && (host === want || host.endsWith(`.${want}`));
       if (suffixOk) cookie.domain = want;
     }
     else if (k === "path" && v) cookie.path = v;

@@ -86,7 +86,10 @@ function stripProxyResponse(res) {
   return res;
 }
 export function maskProxyError(proxyUrl, error) {
-  let msg = maskRelaySecret(error?.message || String(error));
+  // Bare sk-* di pesan error transport ikut ter-mask, bukan hanya
+  // kredensial proxy/relay.
+  let msg = maskRelaySecret(error?.message || String(error))
+    .replace(/\bsk-[A-Za-z0-9_-]{3,}\b/g, "***");
   try {
     const u = new URL(proxyUrl);
     for (const secret of [u.password, u.username]) {
@@ -756,14 +759,26 @@ async function proxyAwareFetchInner(url, options = {}, proxyOptions = null) {
     return enabled && !!raw && !!noProxy && shouldBypassByNoProxy(targetUrl, noProxy);
   })();
   const intendedResolved = !!connectionProxyUrl;
-  // P3-3: strict + proxy dimaksud tak ter-resolve (pool habis/kosong)
-  // = gate menolak WALAU env proxy legacy terpasang — env bukan proxy
-  // dimaksud operator untuk koneksi ini. NO_PROXY env yang cocok juga
-  // tidak membatalkan. connectionNoProxy per-koneksi yang cocok tetap
-  // direct sah (connectionBypassed).
-  if (proxyOptions?.strictProxy === true && !intendedResolved && !connectionBypassed
-      && proxyIntendedFromOptions(proxyOptions)) {
-    throw configError("[ProxyFetch] Proxy required but none resolved (strictProxy=true)");
+  // P3-3 + REVISE P3-6: proxy dimaksud tak ter-resolve (pool
+  // habis/kosong, enabled tanpa URL) = gate menolak WALAU env proxy
+  // legacy terpasang dan walau non-strict — env/direct diam-diam
+  // membocorkan egress yang operator kira lewat proxy koneksi ini.
+  // NO_PROXY env yang cocok juga tidak membatalkan.
+  // Preservasi: env-proxy saja (tanpa intended) fallback lama,
+  // connectionNoProxy cocok direct sah, URL tersimpan tapi
+  // disabled (tanpa pool/enabled) direct sah, strict-tanpa-intended
+  // (Qoder) direct sah. Strict mempertahankan definisi intended
+  // lama yang lebih luas (termasuk url saja).
+  const intendedUnresolved = !intendedResolved && !connectionBypassed && (
+    proxyOptions?.strictProxy === true
+      ? proxyIntendedFromOptions(proxyOptions)
+      : !!(proxyOptions?.proxyPoolId || proxyOptions?.connectionProxyPoolId
+        || proxyOptions?.enabled === true
+        || proxyOptions?.connectionProxyEnabled === true));
+  if (intendedUnresolved) {
+    throw configError(proxyOptions?.strictProxy === true
+      ? "[ProxyFetch] Proxy required but none resolved (strictProxy=true)"
+      : "[ProxyFetch] Proxy dimaksud tidak ter-resolve, direct-retry dilarang");
   }
   const envProxyUrl = (connectionProxyUrl || connectionBypassed)
     ? null : normalizeProxyUrl(getEnvProxyUrl(targetUrl));
@@ -844,7 +859,7 @@ async function proxyAwareFetchInner(url, options = {}, proxyOptions = null) {
             return await fetchWithTlsFallback(u, o, proxyUrl, forceFreshSocket);
           } catch (proxyError) {
             if (proxyOptions?.strictProxy === true) {
-              throw new Error(`[ProxyFetch] Proxy required but failed (strictProxy=true): ${proxyError.message}`);
+              throw new Error(`[ProxyFetch] Proxy required but failed (strictProxy=true): ${maskProxyError(proxyUrl, proxyError)}`);
             }
             if (intendedResolved) throw intendedProxyFailure(proxyUrl, proxyError);
             if (proxyError.nonRetryable || o?.directFallback === "error") throw proxyError;

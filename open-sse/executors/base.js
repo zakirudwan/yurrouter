@@ -11,7 +11,7 @@ import {
   guardBodyStream, blockedUrlError,
 } from "../../src/shared/utils/ssrfGuard.js";
 import { shouldBypassByNoProxy, isLoopbackOrLanHost, rebuildResponse } from "../utils/proxyShared.js";
-import { isCustomNodeProvider, isPreSendError } from "../utils/noReplay.js";
+import { isCustomNodeProvider, isPreSendError, responseAnswered, statusNeedsNoReplay } from "../utils/noReplay.js";
 import {
   applyCommandCodeProviderSessionHeader,
   isCommandCodeProviderApiUrl,
@@ -372,8 +372,14 @@ dbg("FETCH", `${this.provider.toUpperCase()} → ${safeLogUrl} | body=${bodyStr.
         const cl = response.headers?.get?.("content-length") || "?";
         dbg("FETCH", `${this.provider.toUpperCase()} ← ${response.status} | ttft=${Date.now() - fetchT0}ms | ct=${ct} | cl=${cl}`);
 
+        // Custom node: klasifikasi sama chatCore — 408/504 dan 5xx
+        // tanpa jawaban (body kosong, x-request-id saja) nol retry
+        // internal; 5xx terjawab (body/header retry) boleh.
+        const replayAllowed = !customNode
+          || !statusNeedsNoReplay(response.status,
+            response.status >= 500 ? await responseAnswered(response) : true);
         if (await tryRetry(urlIndex, response.status, `status ${response.status}`, response,
-          response.status !== 504 && response.status !== 408)) {
+          replayAllowed)) {
           await response.body?.cancel?.().catch(() => {});
           // A 502 from an edge is typically a poisoned keep-alive socket — retry fresh.
           if (response.status === HTTP_STATUS.BAD_GATEWAY) forceFreshSocketByUrl[urlIndex] = true;
@@ -418,8 +424,12 @@ dbg("FETCH", `${this.provider.toUpperCase()} → ${safeLogUrl} | body=${bodyStr.
 
         // Map network/fetch exceptions to 502 retry config; force a fresh socket on retry
         // so a silently-dropped keep-alive socket is never reused from the pool.
+        // Timer connectCtrl adalah deadline HEADER, bukan fase
+        // connect: request custom mungkin sudah diproses upstream,
+        // jadi nol retry kecuali pra-kirim terbukti kode
+        // (UND_ERR_CONNECT_TIMEOUT dsb via isPreSendError).
         if (await tryRetry(urlIndex, HTTP_STATUS.BAD_GATEWAY, `network "${error.message}"`, null,
-          isPreSendError(error) || isConnectTimeout)) {
+          isPreSendError(error))) {
           forceFreshSocketByUrl[urlIndex] = true;
           urlIndex--;
           continue;

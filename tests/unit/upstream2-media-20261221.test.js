@@ -93,10 +93,15 @@ describe("slice3 grok-web caps", { timeout: 60000 }, () => {
 });
 
 describe("slice3 chatgpt-web downloadUrl cap", { timeout: 60000 }, () => {
-  it(">32MiB content-length bohong -> RESPONSE_TOO_LARGE", async () => {
+  it("REVISE P3-2: >32MiB content-length bohong -> null per kandidat, kandidat berikut lanjut", async () => {
     mocks.fetchPublic.mockResolvedValueOnce(bigStream(CAP + 1, { contentLength: 5 }));
-    const err = await downloadUrl("https://cdn.example.com/x.png").catch((e) => e);
-    expect(err.code).toBe("RESPONSE_TOO_LARGE");
+    expect(await downloadUrl("https://cdn.example.com/x.png")).toBeNull();
+    // Kandidat berikutnya (loop downloadGeneratedImage lanjut saat null).
+    mocks.fetchPublic.mockResolvedValueOnce(new Response(new Uint8Array([1, 2, 3]),
+      { status: 200, headers: { "Content-Type": "image/png" } }));
+    const media = await downloadUrl("https://cdn.example.com/y.png");
+    expect(media.mime).toBe("image/png");
+    expect(Buffer.from(media.b64, "base64")).toEqual(Buffer.from([1, 2, 3]));
   });
   it("tepat 32MiB lulus", async () => {
     mocks.fetchPublic.mockResolvedValueOnce(bigStream(CAP));

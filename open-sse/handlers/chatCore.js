@@ -12,7 +12,7 @@ import { PROVIDERS } from "../config/providers.js";
 import { createErrorResult, parseUpstreamError, formatProviderError } from "../utils/error.js";
 import { classifyPermanentModelError } from "../services/accountFallback.js";
 import { upstreamResponseHeaders } from "../utils/upstreamHeaders.js";
-import { isCustomNodeProvider, isPreSendError, markNoReplay, statusNeedsNoReplay } from "../utils/noReplay.js";
+import { isCustomNodeProvider, isPreSendError, markNoReplay, responseAnswered, statusNeedsNoReplay } from "../utils/noReplay.js";
 import { HTTP_STATUS, isTokenSaverBypassed } from "../config/runtimeConfig.js";
 import { handleBypassRequest } from "../utils/bypassHandler.js";
 import { trackPendingRequest, appendRequestLog, saveRequestDetail } from "@/lib/usageDb.js";
@@ -628,15 +628,10 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
     trackPendingRequest(model, provider, connectionId, false, true);
     // Bukti terjawab untuk klasifikasi no-replay custom node: body
     // non-kosong (intip clone) atau header bukti upstream.
-    let upstreamAnswered = false;
-    if (isCustomNodeProvider(provider)) {
-      const h = providerResponse.headers;
-      upstreamAnswered = !!(h?.get?.("retry-after") || h?.get?.("x-should-retry")
-        || h?.get?.("x-request-id") || h?.get?.("request-id"));
-      if (!upstreamAnswered && typeof providerResponse.clone === "function") {
-        try { upstreamAnswered = (await providerResponse.clone().text()).trim() !== ""; } catch { upstreamAnswered = false; }
-      }
-    }
+    // x-request-id saja bukan bukti terjawab; clone dibaca cap
+    // 64KiB (responseAnswered, sama dengan retry internal base).
+    const upstreamAnswered = isCustomNodeProvider(provider)
+      ? await responseAnswered(providerResponse) : false;
     const { statusCode, message, errorCode, resetsAtMs } = await parseUpstreamError(providerResponse, executor);
     // Free pool (Fase 4): teach the quota engine from this failure — a 429
     // parks the key until reset, a 404 counts toward the model's death.

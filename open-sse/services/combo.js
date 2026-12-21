@@ -1006,8 +1006,11 @@ export async function handleFusionChat({ body, models, handleSingleModel, log, c
     // model yang sama = panggilan upstream kedua untuk jawaban yang
     // sudah ada (biaya + sinyal cache panel hilang). Client streaming
     // butuh bentuk SSE yang panel non-stream tidak punya, jadi di sana
-    // replay sadar dipertahankan.
-    if (body.stream !== true && answers[0].res) return answers[0].res;
+    // replay sadar dipertahankan. Body ber-tools juga replay body
+    // asli: panel jalan tools-stripped, jawabannya tidak bisa
+    // membawa tool_calls yang klien minta.
+    const hasTools = Array.isArray(body.tools) && body.tools.length > 0;
+    if (body.stream !== true && !hasTools && answers[0].res) return answers[0].res;
     return handleSingleModel(body, answers[0].model);
   }
 

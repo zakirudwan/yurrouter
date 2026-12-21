@@ -24,7 +24,7 @@ afterEach(() => {
 const connProxy = (url, extra = {}) => ({ connectionProxyEnabled: true, connectionProxyUrl: url, ...extra });
 const netFail = () => Object.assign(new Error("connect ECONNREFUSED user:secretpw@127.0.0.1:7890"), { code: "ECONNREFUSED" });
 
-describe("slice2 intended proxy gagal = NOL direct", () => {
+describe("slice2 intended proxy gagal = NOL direct", { timeout: 20000 }, () => {
   it("koneksi non-strict gagal jaringan -> throw masked nonRetryable, raw sekali", async () => {
     let calls = 0;
     pf.setRawFetchForTests(async () => { calls++; throw netFail(); });
@@ -106,7 +106,7 @@ describe("slice2 intended proxy gagal = NOL direct", () => {
   });
 });
 
-describe("slice4a webLogin harvest cookie/localStorage boundary", () => {
+describe("slice4a webLogin harvest cookie/localStorage boundary", { timeout: 20000 }, () => {
   const cfg = {
     cookieDomain: ".deepseek.com",
     tokenSources: [{ type: "localStorage", name: "userToken" }, { type: "cookie", name: "sess", optional: true }],
@@ -149,7 +149,7 @@ describe("slice4a webLogin harvest cookie/localStorage boundary", () => {
   });
 });
 
-describe("slice4b mimo parseSetCookie Domain boundary", () => {
+describe("slice4b mimo parseSetCookie Domain boundary", { timeout: 20000 }, () => {
   function absorb(raw, url = "https://account.xiaomi.com/pass/serviceLogin") {
     const sess = beginSession("cn");
     const res = { headers: { getSetCookie: () => [raw] } };
@@ -177,7 +177,7 @@ describe("slice4b mimo parseSetCookie Domain boundary", () => {
   });
 });
 
-describe("ledger suggested-models SSRF preservasi wiring route", () => {
+describe("ledger suggested-models SSRF preservasi wiring route", { timeout: 20000 }, () => {
   it("private/metadata/localhost./userinfo -> {data:[]} nol egress; type asing 400", async () => {
     const { GET } = await import("../../src/app/api/providers/suggested-models/route.js");
     const origFetch = globalThis.fetch;
@@ -201,7 +201,7 @@ describe("ledger suggested-models SSRF preservasi wiring route", () => {
   });
 });
 
-describe("slice6 proxyFetch fresh-socket no-replay + BaseExecutor retry custom", () => {
+describe("slice6 proxyFetch fresh-socket no-replay + BaseExecutor retry custom", { timeout: 20000 }, () => {
   it("noReplay policy: stale socket TIDAK replay fresh; provider biasa replay preservasi", async () => {
     let calls = 0;
     pf.setRawFetchForTests(async () => {

@@ -199,3 +199,41 @@ Vonis kandidat lain pantauan 11:57:
   mode CI. P3-3 diperbaiki batch ini (lihat tabel).
 - **Budget-per-key**: tetap dilarang hidup tanpa keputusan user
   eksplisit.
+
+### Fix REVISE reviewer upstream2 (21 Desember 2026)
+
+- **P2-1 retry internal custom**: 500/502/503 body kosong (termasuk
+  `x-request-id` saja) nol retry internal BaseExecutor — klasifikasi
+  terjawab yang sama dengan chatCore (`responseAnswered`: header
+  `retry-after`/`x-should-retry` atau body clone non-whitespace cap
+  64KiB). Timer header BaseExecutor bukan pra-kirim: custom nol
+  retry kecuali kode pra-kirim terbukti (`UND_ERR_CONNECT_TIMEOUT`
+  dsb). Provider biasa preservasi.
+- **P2-2 error wire**: assignment JSON berkutip (`"api_key": "…"`)
+  ter-redact, bare `sk-*` pendek ter-redact, `errorCode` hanya
+  `^[A-Za-z0-9_.-]{1,64}$` (bentuk `sk-*` pun ditolak) selain itu
+  kode generik per status. Jangan over-redact aman: `token:8192`
+  (limit numerik) dan baris `at capacity…` utuh; stack asli tetap
+  dibuang.
+- **P3-1 fusion degrade**: body ber-`tools` replay body asli ke
+  model yang sama (panel tools-stripped tidak bisa membawa
+  tool_calls); tanpa tools respons panel langsung seperti semula.
+- **P3-2 chatgpt downloadUrl**: >32MiB = `null` per kandidat,
+  loop kandidat lanjut ke id berikut (bukan gagal total).
+- **P3-3 mimo Domain**: public suffix pendek dikenal (`co.uk`,
+  `github.io`, dll daftar pendek di kode) ditolak host-only;
+  registrable di bawahnya (`example.co.uk`, `foo.github.io`) sah.
+  Residual: bukan daftar PSL penuh.
+- **P3-4 stealth strict**: error fallback stealth ter-`maskProxyError`
+  seperti cabang lain; `maskProxyError` juga me-mask bare `sk-*`.
+- **P3-5 tes**: describe `upstream2-proxy-media-cookie` timeout
+  20000; pin bare `sk-*` di tes revise.
+- **P3-6 intended tak ter-resolve non-strict**: pool/enabled tanpa
+  URL ter-resolve = throw nol egress walau non-strict dan walau env
+  proxy terpasang (keputusan: direct/env diam-diam membocorkan
+  egress). Preservasi: env-proxy saja fallback lama,
+  `connectionNoProxy` cocok direct sah, URL tersimpan tapi disabled
+  direct sah, strict-tanpa-intended (Qoder) direct sah.
+  **Anthropic-compatible no-replay diperluas** (sama-sama node
+  baseUrl konfigurasi user lewat BaseExecutor/chatCore/combo latch)
+  dengan tes wiring. Clone answered cap 64KiB di atas.

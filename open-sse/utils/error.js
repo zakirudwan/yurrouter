@@ -12,18 +12,34 @@ import { classifyPermanentModelError } from "../services/accountFallback.js";
 // asli klien selamat (placeholder bukan email saat sanitasi), email
 // + kredensial upstream ter-redact dalam pesan yang sama.
 const ERROR_MESSAGE_CAP = 2000;
+// Kode error wire hanya pola aman; selain itu (termasuk berbentuk
+// kunci sk-*) diganti kode generik per status.
+const ERROR_CODE_RE = /^[A-Za-z0-9_.-]{1,64}$/;
+export function validErrorCode(errorCode) {
+  if (typeof errorCode !== "string" || !ERROR_CODE_RE.test(errorCode)) return null;
+  if (/^sk-/i.test(errorCode)) return null;
+  return errorCode;
+}
 export function sanitizeErrorMessage(message, piiUnmask = null) {
   let out = typeof message === "string" ? message : String(message ?? "");
-  // Ekor stack: baris "at fn (file:line)" dan bentuk sebaris.
-  out = out.replace(/^\s*at\s+.*$/gm, "");
-  out = out.replace(/\s+at\s+[\w$.<>]+\s*\([^)]*\)\s*$/, "");
+  // Ekor stack saja: "at fn (file:line:col)" / "at path:line".
+  // Baris sah "at capacity, try later" tidak ikut terbuang.
+  out = out.replace(/^\s*at\s+(?:[\w$.<>[\]]+\s+)?\([^)]*:\d+(?::\d+)?\)\s*$/gm, "");
+  out = out.replace(/^\s*at\s+(?:[^\s]*\/[^\s]*|node:[^\s]*):\d+(?::\d+)?\s*$/gm, "");
+  out = out.replace(/\s+at\s+[\w$.<>]+\s*\([^)]*:\d+(?::\d+)?\)\s*$/, "");
   out = out.replace(/(https?:\/\/)[^/\s@]+@/gi, "$1[redacted]@");
   out = out.replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi, "$1 [redacted]");
+  // Assignment termasuk JSON berkutip: "api_key": "…" / 'password': '…'.
+  // Nilai numerik murni untuk kunci token persis (token:8192 = limit)
+  // bukan rahasia dan dipertahankan; kunci lain tetap ter-redact.
   out = out.replace(
-    /\b(access_token|refresh_token|client_secret|api[-_]?key|x-api-key|authorization|auth_token|password|passwd|secret|token|pwd)(\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,;]+)/gi,
-    "$1$2[redacted]",
+    /(["']?)\b(access_token|refresh_token|client_secret|api[-_]?key|x-api-key|authorization|auth_token|password|passwd|secret|token|pwd)\1(\s*[:=]\s*)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;}\]]+)/gi,
+    (whole, quote, key, sep, value) => {
+      if (key.toLowerCase() === "token" && /^\d+$/.test(value)) return whole;
+      return `${quote}${key}${quote}${sep}[redacted]`;
+    },
   );
-  out = out.replace(/\bsk-[A-Za-z0-9_-]{12,}\b/g, "[redacted]");
+  out = out.replace(/\bsk-[A-Za-z0-9_-]{3,}\b/g, "[redacted]");
   out = out.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "[redacted-email]");
   out = out.replace(/[A-Za-z]:\\[^\s"']+/g, "[path]");
   out = out.replace(/\/(?:home|Users|var|etc|srv|opt|root|tmp|private|usr\/local)\/[^\s:)"']*/g, "[path]");
@@ -56,9 +72,9 @@ export function buildErrorBody(statusCode, message, errorCode = null, piiUnmask 
     error: {
       message: sanitizeErrorMessage(message, piiUnmask) || DEFAULT_ERROR_MESSAGES[statusCode] || "An error occurred",
       type: errorInfo.type,
-      // Kode terstruktur upstream diteruskan apa adanya (mis.
-      // model_not_allowed), bukan diganti kode generik per status.
-      code: typeof errorCode === "string" && errorCode ? errorCode : errorInfo.code
+      // Kode terstruktur upstream pola aman diteruskan (mis.
+      // model_not_allowed); pola lain/rahasia -> generik per status.
+      code: validErrorCode(errorCode) || errorInfo.code
     }
   };
 }
@@ -75,7 +91,7 @@ export function errorResponse(statusCode, message, extraHeaders = null, errorCod
   // itu menyuruh klien mencoba lagi model yang pasti ditolak.
   // Header ratelimit lain (mis. *-status) tetap diteruskan.
   let headers = extraHeaders;
-  if (headers && classifyPermanentModelError(statusCode, errorCode)) {
+  if (headers && classifyPermanentModelError(statusCode, validErrorCode(errorCode))) {
     headers = { ...headers };
     for (const key of Object.keys(headers)) {
       const lower = key.toLowerCase();
@@ -122,7 +138,7 @@ function extractStructuredError(bodyText) {
       ?? (typeof json.message === "string" ? json.message : null)
       ?? (typeof json.error === "string" ? json.error : null);
     return {
-      code: typeof rawCode === "string" && rawCode.trim() ? rawCode : null,
+      code: validErrorCode(typeof rawCode === "string" ? rawCode.trim() : rawCode),
       message: rawMessage || null,
     };
   } catch {
@@ -165,8 +181,8 @@ export async function parseUpstreamError(response, executor = null) {
         // (atau message masih body mentah), ambil yang terstruktur
         // dari bodyText — kalau tidak, 403 model_not_allowed lolos
         // sebagai error generik -> lock 120 detik + bungkus 503.
-        const errorCode = typeof parsed.code === "string" && parsed.code.trim()
-          ? parsed.code : structured.code;
+        const errorCode = validErrorCode(
+          typeof parsed.code === "string" ? parsed.code.trim() : parsed.code) || structured.code;
         const customMessage = typeof parsed.message === "string"
           && parsed.message && parsed.message !== bodyText
           ? parsed.message : null;
@@ -198,7 +214,7 @@ export function createErrorResult(statusCode, message, resetsAtMs, extraHeaders 
     success: false,
     status: statusCode,
     error: sanitizeErrorMessage(message, piiUnmask),
-    errorCode: typeof errorCode === "string" ? errorCode : null,
+    errorCode: validErrorCode(errorCode),
     resetsAtMs,
     response: errorResponse(statusCode, message, extraHeaders, errorCode, piiUnmask)
   };

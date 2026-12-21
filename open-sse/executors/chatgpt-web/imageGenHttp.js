@@ -252,9 +252,17 @@ export async function downloadUrl(url, signal) {
     return null;
   }
   if (!res.ok) return null;
-  // Cap 32MiB dari stream asli; >cap throw RESPONSE_TOO_LARGE
-  // (bukan null diam-diam) supaya pemanggil tahu media ditolak cap.
-  const buffer = Buffer.from(await readBodyBytesCapped(res.body, CAP_MEDIA_BYTES, "chatgpt image download"));
+  // Cap 32MiB dari stream asli; >cap = null per kandidat supaya
+  // downloadGeneratedImage lanjut ke file/sediment id berikutnya,
+  // bukan menggagalkan seluruh generate karena satu kandidat raksasa.
+  let buffer;
+  try {
+    buffer = Buffer.from(await readBodyBytesCapped(res.body, CAP_MEDIA_BYTES, "chatgpt image download"));
+  } catch (err) {
+    if (signal?.aborted) throw err;
+    if (err?.code === "RESPONSE_TOO_LARGE") return null;
+    throw err;
+  }
   if (!buffer.length) return null;
   return {
     b64: buffer.toString("base64"),
