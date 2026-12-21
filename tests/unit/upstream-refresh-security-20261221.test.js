@@ -263,13 +263,14 @@ describe("B placeholder password: INITIAL_PASSWORD placeholder tidak boleh login
     expect(authState.cookieSets).toHaveLength(1);
   });
 
-  it("hash tersimpan menang atas INITIAL_PASSWORD placeholder", async () => {
+  it("hash placeholder tersimpan TIDAK menang remote (slice1 selektif 21 Des)", async () => {
     const bcrypt = (await import("bcryptjs")).default;
     authState.settings = { requireLogin: true, password: bcrypt.hashSync("123456", 4) };
     process.env.INITIAL_PASSWORD = "CHANGEME";
     const res = await login("123456");
-    expect(res.status).toBe(200);
-    expect(authState.cookieSets).toHaveLength(1);
+    expect(res.status).toBe(403);
+    expect((await res.json()).mustChangePassword).toBe(true);
+    expect(authState.cookieSets).toEqual([]);
   });
 
   it("INITIAL_PASSWORD asli kuat remote -> 200 + cookie", async () => {

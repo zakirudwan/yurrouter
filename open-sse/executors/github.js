@@ -418,14 +418,19 @@ export class GithubExecutor extends BaseExecutor {
     // Always refresh if no copilotToken
     if (!credentials.copilotToken) return true;
 
-    if (credentials.copilotTokenExpiresAt) {
-      // Handle both Unix timestamp (seconds) and ISO string
-      let expiresAtMs = credentials.copilotTokenExpiresAt;
+    const rawCopilotExpiry = credentials.copilotTokenExpiresAt;
+    if (rawCopilotExpiry !== undefined && rawCopilotExpiry !== null
+      && !(typeof rawCopilotExpiry === "string" && rawCopilotExpiry.trim() === "")) {
+      // Handle both Unix timestamp (seconds) and ISO string.
+      // Fail-closed: expiry hadir tapi invalid (sampah/NaN/boolean)
+      // bukan bukti token copilot masih hidup.
+      let expiresAtMs = rawCopilotExpiry;
       if (typeof expiresAtMs === "number" && expiresAtMs < 1e12) {
         expiresAtMs = expiresAtMs * 1000; // Convert seconds to ms
       } else if (typeof expiresAtMs === "string") {
         expiresAtMs = new Date(expiresAtMs).getTime();
       }
+      if (typeof expiresAtMs !== "number" || !Number.isFinite(expiresAtMs)) return true;
       if (expiresAtMs - Date.now() < 5 * 60 * 1000) return true;
     }
     return super.needsRefresh(credentials);

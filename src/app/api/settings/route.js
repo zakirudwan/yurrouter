@@ -10,6 +10,7 @@ import { cookies } from "next/headers";
 import { revokeAllDashboardSessions, setDashboardAuthCookie } from "@/lib/auth/dashboardSession";
 import { isLocalRequest } from "@/dashboardGuard";
 import { SETTINGS_PROTECTED_KEYS, redactSettingsForResponse } from "@/lib/settingsSecrets";
+import { isInsecureDefaultPassword } from "@/lib/auth/insecureDefaultPassword.js";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -67,6 +68,14 @@ export async function PATCH(request) {
 
     // If updating password, hash it
     if (body.newPassword) {
+      // Placeholder publik tidak boleh jadi password tersimpan baru
+      // (jalur takeover yang ditutup login remote): tolak sebelum hash.
+      if (isInsecureDefaultPassword(body.newPassword)) {
+        return NextResponse.json(
+          { error: "Password tidak boleh password default (123456/CHANGEME/change-me). Pilih password lain." },
+          { status: 400 },
+        );
+      }
       const settings = await getSettings();
       const currentHash = settings.password;
 

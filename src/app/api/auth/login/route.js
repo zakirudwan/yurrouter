@@ -9,7 +9,7 @@ import { ssoPasswordLoginDisabledBy } from "@/lib/auth/ssoPasswordLogin.js";
 import { checkLock, recordFail, recordSuccess, getClientIp } from "@/lib/auth/loginLimiter";
 import { isLocalRequest } from "@/dashboardGuard";
 import { recordSecurityEvent } from "@/lib/yur/securityLog.js";
-import { isDefaultInitialPassword } from "@/lib/auth/insecureDefaultPassword.js";
+import { isDefaultInitialPassword, isInsecureDefaultPassword } from "@/lib/auth/insecureDefaultPassword.js";
 
 const RESET_HINT = "Forgot password? Reset to default via YurRouter CLI → Settings → Reset Password to Default.";
 const NO_STORE_HEADERS = { "Cache-Control": "no-store" };
@@ -74,9 +74,15 @@ export async function POST(request) {
       // change before the dashboard is exposed remotely (keeps local UX intact).
       // Placeholder INITIAL_PASSWORD (123456/CHANGEME/change-me, trim +
       // case-insensitive) dan whitespace sama tidak amannya dengan tidak
-      // diset: publik/tertebak. Hash tersimpan menang; lokal tetap boleh.
+      // diset: publik/tertebak. Hash tersimpan TIDAK lagi menang bila
+      // password yang terbukti valid itu sendiri placeholder (9router-go
+      // refuse default-password takeover): operator yang menyimpan
+      // "123456" sebagai password dashboard tetap tidak membuka remote.
+      // Lokal tetap boleh; password kuat remote tetap 200.
       const mustChangePassword =
-        !storedHash && isDefaultInitialPassword(process.env.INITIAL_PASSWORD) && !isLocalRequest(request);
+        ((!storedHash && isDefaultInitialPassword(process.env.INITIAL_PASSWORD))
+          || isInsecureDefaultPassword(password))
+        && !isLocalRequest(request);
 
       if (mustChangePassword) {
         // Do NOT issue a session token: a fresh install's default password is

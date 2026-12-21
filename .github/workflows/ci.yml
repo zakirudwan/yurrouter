@@ -137,6 +137,10 @@ jobs:
         # seed 20261221 retry0 33/33 file 295/295, subset timer/shared
         # shuffle 3x 112/112, mutation per family killed.
         # Allowlist 232, advisory 391 (8 shard). Karantina tranche ini:
+        # Batch upstream selektif 21 Des 2026: 2 file terakhir daftar
+        # (upstream-selektif-20261221 + upstream-selektif-chat-20261221)
+        # — placeholder tersimpan, cache no-store, pool exclusion,
+        # expiry fail-closed. Allowlist 234, advisory 391 (8 shard).
         # combo-empty-failover (timer deadline), web-cookie-validation
         # (replika logika di tes, bukan produk),
         # opencode-executor-proxy-forwarding (flaky timeout rerun,
@@ -344,7 +348,9 @@ jobs:
             unit/alicode-intl-endpoint-2591.test.js \
             unit/huggingface-router-migration.test.js \
             unit/xiaomi-mimo-login-session-security.test.js \
-            unit/headroom-responses-format.test.js; do
+            unit/headroom-responses-format.test.js \
+            unit/upstream-selektif-20261221.test.js \
+            unit/upstream-selektif-chat-20261221.test.js; do
             if [ -f "$f" ]; then files="$files $f"; else missing="$missing $f"; fi
           done
           if [ -n "$missing" ]; then

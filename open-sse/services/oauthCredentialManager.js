@@ -46,7 +46,21 @@ export function shouldRefreshCredentials(provider, credentials, nowMs = Date.now
   if (!credentials) return false;
 
   const expiresAtMs = getCredentialExpiryMs(credentials);
-  if (expiresAtMs !== null && expiresAtMs - nowMs < getRefreshLeadMs(provider)) {
+  if (expiresAtMs !== null && Number.isFinite(expiresAtMs)
+    && expiresAtMs - nowMs < getRefreshLeadMs(provider)) {
+    return true;
+  }
+
+  // Fail-closed expiry (9router-go): expiresAt HADIR tapi tidak bisa
+  // di-parse (sampah/NaN/boolean/object) bukan bukti token masih
+  // hidup — refresh bila ada refreshToken. Absen/kosong tetap false
+  // (provider tanpa expiry), tanpa refreshToken tetap dispatch.
+  const rawExpiresAt = credentials.expiresAt ?? credentials.tokenExpiresAt;
+  const expiryPresent = rawExpiresAt !== undefined && rawExpiresAt !== null
+    && !(typeof rawExpiresAt === "string" && rawExpiresAt.trim() === "");
+  if (expiryPresent && credentials.refreshToken
+    && (expiresAtMs === null || !Number.isFinite(expiresAtMs)
+      || typeof rawExpiresAt === "boolean")) {
     return true;
   }
 

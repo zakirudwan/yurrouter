@@ -104,6 +104,24 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
   const excludeSet = excludeConnectionIds instanceof Set
     ? excludeConnectionIds
     : (excludeConnectionIds ? new Set([excludeConnectionIds]) : new Set());
+  // Exclusion proxy-pool per turn (9RouterX): hanya jalur ROTASI
+  // (no-auth + provider-level keyed) yang menghormatinya. Binding
+  // per-koneksi / single proxyPoolId tidak pernah di-exclude.
+  const excludeProxyPoolSet = options?.excludeProxyPoolIds instanceof Set
+    ? options.excludeProxyPoolIds
+    : (Array.isArray(options?.excludeProxyPoolIds)
+      ? new Set(options.excludeProxyPoolIds) : new Set());
+  // Rotasi habis karena exclusion + pool strict terlibat: jangan
+  // diam-diam direct. Kembalikan id pool strict terakhir (urutan
+  // daftar pool) sebagai intended + strictProxy, tanpa URL, supaya
+  // gate proxyFetch menolak. Non-strict habis = direct seperti lama.
+  const exhaustedStrictPoolId = (allPools, poolIds) => {
+    if (poolIds.length === 0 || excludeProxyPoolSet.size === 0) return null;
+    if (poolIds.some((id) => !excludeProxyPoolSet.has(id))) return null;
+    const strict = (allPools || []).filter(
+      (p) => p?.strictProxy === true && excludeProxyPoolSet.has(p.id));
+    return strict.length > 0 ? strict[strict.length - 1].id : null;
+  };
   const preferredConnectionId = options?.preferredConnectionId || null;
   // Scan2/4 pin keras: strict hanya dari jalur internal scan/probe.
   // Pin strict yang tidak eligible = 409 pinnedConnectionUnavailable,
@@ -249,10 +267,14 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
       const override = (settings.providerStrategies || {})[providerId] || {};
       const strategy = override.rotateStrategy || "none";
       let pickedId = override.proxyPoolId || null;
+      let rotated = false;
+      let exhaustedStrictId = null;
       if (strategy !== "none") {
         const allPools = await getProxyPools({ isActive: true });
         const poolIds = allPools.filter(p => p.proxyUrl).map(p => p.id);
-        pickedId = pickProxyPoolId(poolIds, strategy, providerId);
+        pickedId = pickProxyPoolId(poolIds, strategy, providerId, excludeProxyPoolSet);
+        rotated = pickedId !== null;
+        if (!pickedId) exhaustedStrictId = exhaustedStrictPoolId(allPools, poolIds);
       }
       const resolvedProxy = await resolveConnectionProxyConfig({ proxyPoolId: pickedId || "" });
       return {
@@ -264,9 +286,10 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
           connectionProxyEnabled: resolvedProxy.connectionProxyEnabled,
           connectionProxyUrl: resolvedProxy.connectionProxyUrl,
           connectionNoProxy: resolvedProxy.connectionNoProxy,
-          connectionProxyPoolId: resolvedProxy.proxyPoolId || null,
+          connectionProxyPoolId: resolvedProxy.proxyPoolId || exhaustedStrictId || null,
+          connectionProxyPoolRotated: rotated,
           vercelRelayUrl: resolvedProxy.vercelRelayUrl || "",
-          strictProxy: resolvedProxy.strictProxy === true,
+          strictProxy: resolvedProxy.strictProxy === true || !!exhaustedStrictId,
         },
       };
     }
@@ -459,13 +482,17 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
     const hasOwnProxy =
       proxySpecificData.proxyPoolId ||
       (proxySpecificData.connectionProxyEnabled === true && proxySpecificData.connectionProxyUrl);
+    let proxyPoolRotated = false;
+    let exhaustedStrictId = null;
     if (!hasOwnProxy && (providerOverride.proxyPoolId || providerOverride.rotateStrategy)) {
       let pickedId = providerOverride.proxyPoolId || null;
       const rotateStrategy = providerOverride.rotateStrategy || "none";
       if (rotateStrategy !== "none") {
         const allPools = await getProxyPools({ isActive: true });
         const poolIds = allPools.filter((pool) => pool.proxyUrl).map((pool) => pool.id);
-        pickedId = pickProxyPoolId(poolIds, rotateStrategy, providerId);
+        pickedId = pickProxyPoolId(poolIds, rotateStrategy, providerId, excludeProxyPoolSet);
+        proxyPoolRotated = pickedId !== null;
+        if (!pickedId) exhaustedStrictId = exhaustedStrictPoolId(allPools, poolIds);
       }
       if (pickedId) proxySpecificData = { ...proxySpecificData, proxyPoolId: pickedId };
     }
@@ -488,9 +515,10 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
         connectionProxyEnabled: resolvedProxy.connectionProxyEnabled,
         connectionProxyUrl: resolvedProxy.connectionProxyUrl,
         connectionNoProxy: resolvedProxy.connectionNoProxy,
-        connectionProxyPoolId: resolvedProxy.proxyPoolId || null,
+        connectionProxyPoolId: resolvedProxy.proxyPoolId || exhaustedStrictId || null,
+        connectionProxyPoolRotated: proxyPoolRotated,
         vercelRelayUrl: resolvedProxy.vercelRelayUrl || "",
-        strictProxy: resolvedProxy.strictProxy === true,
+        strictProxy: resolvedProxy.strictProxy === true || !!exhaustedStrictId,
       },
       connectionId: connection.id,
       // Include current status for optimization check

@@ -305,7 +305,9 @@ export async function checkAndRefreshToken(provider, credentials, options = {}) 
       ? creds.providerSpecificData.copilotTokenExpiresAt * 1000
       : 0;
     const remaining = copilotExpiresAt - Date.now();
-    if (!copilotToken || remaining < TOKEN_EXPIRY_BUFFER_MS) {
+    // Fail-closed: expiry sampah -> NaN, bukan bukti token hidup.
+    if (!copilotToken || !Number.isFinite(remaining)
+      || remaining < TOKEN_EXPIRY_BUFFER_MS) {
       const copilotOut = await refreshConnectionCredentials(provider, creds, {
         force: true,
         // Tujuan beda dari flight access-token: waiter copilot yang

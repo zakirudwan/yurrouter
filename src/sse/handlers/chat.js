@@ -1064,6 +1064,9 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
 
   // Try with available accounts (fallback on errors)
   const excludeConnectionIds = new Set();
+  // Exclusion proxy-pool per turn (9RouterX): pool hasil rotasi yang
+  // sudah gagal turn ini tidak dipilih lagi fallback berikutnya.
+  const excludedProxyPoolIds = new Set();
   let lastError = null;
   let lastStatus = null;
   let lastErrorCode = null;
@@ -1072,7 +1075,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
   while (true) {
     let strictPinId = null;
     try { strictPinId = strictPinOf(body, clientRawRequest); } catch { strictPinId = null; }
-    const credentials = await getProviderCredentials(provider, excludeConnectionIds, model, { requestedModel: requestedModel || model, sessionId: chatSessionId, preferredConnectionId: resolvePinnedConnectionId(request?.headers, body), strictPreferredConnectionId: strictPinId });
+    const credentials = await getProviderCredentials(provider, excludeConnectionIds, model, { requestedModel: requestedModel || model, sessionId: chatSessionId, preferredConnectionId: resolvePinnedConnectionId(request?.headers, body), strictPreferredConnectionId: strictPinId, excludeProxyPoolIds: excludedProxyPoolIds });
 
     // All accounts unavailable
     if (!credentials || credentials.allRateLimited) {
@@ -1238,6 +1241,12 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
     if (shouldFallback) {
       log.warn("FALLBACK", `⇄ ACC:${credentials.connectionName} UNAVAILABLE (${result.status}) → NEXT ACCOUNT`);
       excludeConnectionIds.add(credentials.connectionId);
+      // Hanya pool hasil ROTASI yang di-exclude; binding per-koneksi/
+      // single proxyPoolId tetap milik akunnya.
+      if (credentials.providerSpecificData?.connectionProxyPoolRotated === true
+        && credentials.providerSpecificData?.connectionProxyPoolId) {
+        excludedProxyPoolIds.add(credentials.providerSpecificData.connectionProxyPoolId);
+      }
       lastError = result.error;
       lastStatus = result.status;
       lastErrorCode = result.errorCode || null;

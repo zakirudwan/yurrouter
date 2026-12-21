@@ -108,6 +108,91 @@ export function isCacheableRequest(body, { maxTemperature = RESPONSE_CACHE_DEFAU
   return { cacheable: true, reason: "deterministic non-streaming" };
 }
 
+// ─── Direktif cache HTTP (OmniRoute semantic-cache no-store) ─────────
+// Token Cache-Control/Pragma/Vary di-parse per token (koma + parameter
+// ";..."), case-insensitive, cocok PERSIS — substring seperti
+// "x-no-store" tidak memicu. Header diterima sebagai Headers, plain
+// object (kunci case-insensitive), atau array pasangan [nama, nilai];
+// nilai malformed (bukan string/array string) diabaikan.
+function headerValues(headers, name) {
+  if (!headers) return [];
+  const lower = name.toLowerCase();
+  const collect = (value) => {
+    if (typeof value === "string") return [value];
+    if (Array.isArray(value)) return value.filter((v) => typeof v === "string");
+    return [];
+  };
+  if (typeof headers.get === "function") {
+    try { return collect(headers.get(name)); } catch { return []; }
+  }
+  if (Array.isArray(headers)) {
+    const out = [];
+    for (const entry of headers) {
+      if (Array.isArray(entry) && String(entry[0]).toLowerCase() === lower) {
+        out.push(...collect(entry[1]));
+      } else if (entry && typeof entry === "object"
+        && String(entry.name || "").toLowerCase() === lower) {
+        out.push(...collect(entry.value));
+      }
+    }
+    return out;
+  }
+  if (typeof headers === "object") {
+    const out = [];
+    for (const [key, value] of Object.entries(headers)) {
+      if (key.toLowerCase() === lower) out.push(...collect(value));
+    }
+    return out;
+  }
+  return [];
+}
+
+function headerTokens(headers, name) {
+  const tokens = new Set();
+  for (const value of headerValues(headers, name)) {
+    for (const part of value.split(",")) {
+      const token = part.split(/[;=]/)[0].trim().toLowerCase();
+      if (token) tokens.add(token);
+    }
+  }
+  return tokens;
+}
+
+function aliasTrue(headers, name) {
+  return headerValues(headers, name)
+    .some((v) => v.trim().toLowerCase() === "true");
+}
+
+/**
+ * Direktif cache request client:
+ * - no-store (Cache-Control / x-yurrouter-cache-no-store:true):
+ *   skip lookup DAN store.
+ * - no-cache (Cache-Control/Pragma / x-yurrouter-no-cache:true):
+ *   skip lookup saja, store boleh.
+ * noStore mengimplikasikan noCache (lookup ikut skip).
+ */
+export function requestCacheDirectives(headers) {
+  const cc = headerTokens(headers, "cache-control");
+  const pragma = headerTokens(headers, "pragma");
+  const noStore = cc.has("no-store") || aliasTrue(headers, "x-yurrouter-cache-no-store");
+  const noCache = noStore || cc.has("no-cache") || pragma.has("no-cache")
+    || aliasTrue(headers, "x-yurrouter-no-cache");
+  return { noStore, noCache };
+}
+
+/**
+ * Respons tidak boleh masuk cache bersama: Cache-Control
+ * no-store/private, Set-Cookie apa pun, atau Vary: *. Vary lain
+ * diabaikan (kunci cache sudah memuat tenant+model+body).
+ */
+export function responseCacheStoreBlocked(headers) {
+  const cc = headerTokens(headers, "cache-control");
+  if (cc.has("no-store") || cc.has("private")) return true;
+  if (headerValues(headers, "set-cookie").some((v) => v.trim() !== "")) return true;
+  if (headerTokens(headers, "vary").has("*")) return true;
+  return false;
+}
+
 function hasMeaningfulValue(value) {
   if (typeof value === "string") return value.trim() !== "";
   if (Array.isArray(value)) return value.length > 0;

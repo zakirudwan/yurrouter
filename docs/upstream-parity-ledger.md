@@ -67,3 +67,39 @@ Dilarang dihidupkan tanpa keputusan user eksplisit:
 
 - **Budget-per-key** (termasuk bentuk budget windows/carryover upstream)
   — jangan hidup. Pantauan upstream hanya mencatat keberadaannya.
+
+## Vonis batch 21 Desember 2026 (upstream selektif)
+
+Snapshot pantauan 21 Desember 2026 05:57 WIB: OmniRoute v3.8.55
+(HEAD cabang release/v3.8.56 `cab6f8ce`), 9RouterX v1.10.0
+(HEAD `9ec78d1f`), 9router-go v1.9.19 (HEAD `c5a0a6ed`, exp bukan
+stabil). Clone lokal basi/tidak ada, dinyatakan jujur: OmniRoute
+clone `cc595e50`, 9RouterX clone `21fa4c00`, 9router-go tidak ada
+clone — adopsi berdasarkan spec perilaku pantauan, bukan salin kode
+clone. Atribusi lisensi tetap di `NOTICE`/`LICENSE-OMNIROUTE`/
+`LICENSE-9ROUTERX`; bentuk di YurRouter adaptasi arsitektur sendiri.
+
+Diadopsi (tes perilaku
+`tests/unit/upstream-selektif-20261221.test.js` +
+`tests/unit/upstream-selektif-chat-20261221.test.js`):
+
+| Item | Asal | Bentuk di YurRouter |
+|---|---|---|
+| Refuse default-password takeover | 9router-go | Login: password terbukti valid tapi placeholder (`123456`/`CHANGEME`/`change-me`, trim+case-insensitive) dari remote = 403 `mustChangePassword` tanpa cookie/pending-MFA, **walau hash placeholder tersimpan** (celah batch refresh: hash tersimpan menang). Lokal tetap boleh, password kuat remote 200, SSO-disabled tidak berubah, salah password tetap 401+lockout. Settings: `newPassword` placeholder ditolak 400 sebelum hash. Default credential backend `INITIAL_PASSWORD \|\| "123456"` **tidak diubah** (keputusan user) |
+| Semantic-cache no-store | OmniRoute | Request `Cache-Control: no-store` (atau alias `x-yurrouter-cache-no-store: true`) skip lookup+store; `no-cache` (Cache-Control/Pragma/alias `x-yurrouter-no-cache: true`) skip lookup saja, store boleh. Respons `Cache-Control: no-store`/`private`, `Set-Cookie`, `Vary: *` tidak disimpan (Vary lain diabaikan). Hit membawa `Cache-Control: private, no-store`. Parse token persis case-insensitive (koma+parameter, substring tidak memicu), Headers/plain-object/array, malformed diabaikan. Flag/opt-in/tenant/TTL tidak berubah; `finish()` tidak memaksa baca body untuk no-store |
+| Proxy-pool exclusion per turn | 9RouterX | `pickProxyPoolId(..., excludeIds?)` filter sebelum cursor; semua ter-exclude = null, cursor tidak bergerak; tanpa argumen perilaku lama identik; random satu kandidat deterministik. `getProviderCredentials` opsi `excludeProxyPoolIds` ke kedua call-site rotasi (no-auth + provider-level keyed). Binding per-koneksi/single `proxyPoolId` tidak di-exclude. Chat: set exclusion per request, pool hasil rotasi yang gagal masuk set. Rotasi habis + pool strict terlibat = `strictProxy` + intended pool strict terakhir tanpa URL, gate `proxyFetch` menolak (bukan direct diam-diam); non-strict habis = direct seperti lama. Handler non-chat tidak disentuh |
+| Fail-closed expiry | 9router-go | `shouldRefreshCredentials`: `expiresAt` hadir tapi invalid (sampah/NaN/boolean/object) + ada `refreshToken` = refresh; absen/kosong tetap false; tanpa `refreshToken` tetap dispatch. Epoch/ISO valid tidak berubah, single-flight utuh. Copilot sama: `copilotTokenExpiresAt` invalid = `needsRefresh` true (executor github + jalur copilot tokenRefresh) |
+
+Ditunda batch ini (belum diadopsi, bukan ditolak permanen):
+
+- Seal `proxyPools`+settings (9router-go) — batch keamanan tersendiri.
+- ACP registry/auth-allowlist (OmniRoute) — permukaan baru, batch tersendiri.
+- cli-tools local-only — keputusan user, tidak diubah batch ini.
+- Same-account pool retry/health runtime (9RouterX) — exclusion per
+  turn diadopsi, health/retry runtime belum.
+- pinDns anti-SSRF (OmniRoute) — YurRouter sudah punya guard lebih
+  kuat, tidak diduplikasi.
+- Tenant local (OmniRoute semantic-cache) — kunci cache tenant API
+  key yang ada dipertahankan apa adanya.
+- **Budget-per-key** — tetap dilarang hidup tanpa keputusan user
+  eksplisit (lihat bagian di atas).

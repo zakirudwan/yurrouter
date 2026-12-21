@@ -74,6 +74,8 @@ import {
   defaultResponseCache,
   buildResponseCacheKey,
   isCacheableRequest,
+  requestCacheDirectives,
+  responseCacheStoreBlocked,
 } from "./responseCache.js";
 import { defaultFairShare } from "./fairshare.js";
 import { compressToolMessages, injectStyleDirective } from "./rtk.js";
@@ -417,8 +419,16 @@ export function createChatPipeline(opts = {}) {
       if (config.guardrails.mode === "enforce") ctx.blocked = { status: 400, source: "guardrails", error: "Guardrails outbound enforce membutuhkan non-streaming (stream:true ditolak)" };
       else emit({ type: "guardrails.outbound.skipped-stream", mode: config.guardrails.mode });
     }
+    // Direktif cache client (no-store/no-cache + alias x-yurrouter-*):
+    // no-store = skip lookup+store, no-cache = skip lookup saja.
+    // Flag/opt-in/tenant/TTL tidak berubah.
+    ctx.cacheDirectives = config.cache.active
+      ? requestCacheDirectives(headers)
+      : { noStore: false, noCache: false };
+
     // 2) Cache lookup — hanya non-stream + request cacheable.
-    if (config.cache.active && !config.persona.active && !isStream) {
+    if (config.cache.active && !config.persona.active && !isStream
+      && !ctx.cacheDirectives.noStore) {
       try {
         const cacheable = isCacheableRequest(body, { maxTemperature: config.cache.maxTemperature });
         if (cacheable.cacheable) {
@@ -427,7 +437,7 @@ export function createChatPipeline(opts = {}) {
             model: comboName || body?.model || "",
             body,
           });
-          if (ctx.cacheKey) {
+          if (ctx.cacheKey && !ctx.cacheDirectives.noCache) {
             const hit = cache.get(ctx.cacheKey);
             if (hit) {
               ctx.cacheHit = hit;
@@ -490,6 +500,8 @@ export function createChatPipeline(opts = {}) {
           "Content-Type": ctx.cacheHit.contentType || "application/json",
           "Access-Control-Allow-Origin": "*",
           "X-Yur-Cache": "hit",
+          // Hit cache bersama tidak boleh disimpan ulang cache hilir.
+          "Cache-Control": "private, no-store",
         },
       })
       : null);
@@ -673,9 +685,15 @@ export function createChatPipeline(opts = {}) {
     const isStreamResponse = ctx.stream || contentType.includes("text/event-stream");
 
     let usageTokens = 0;
+    // Store dilarang direktif request no-store atau header respons
+    // (no-store/private/Set-Cookie/Vary:*) — dan larangan itu tidak
+    // boleh memaksa baca body hanya untuk cache.
+    const cacheStoreAllowed = config.cache.active && ctx.cacheKey
+      && !ctx.cacheDirectives?.noStore
+      && !responseCacheStoreBlocked(response.headers);
     const needBody = !isStreamResponse && status >= 200 && status < 300
       && ((config.guardrails.active && config.guardrails.outboundSchema)
-        || (config.cache.active && ctx.cacheKey)
+        || cacheStoreAllowed
         || config.fairshare.active
         || config.promptCache.active);
 
@@ -708,7 +726,7 @@ export function createChatPipeline(opts = {}) {
           } catch { /* fail-open */ }
         }
 
-        if (config.cache.active && ctx.cacheKey) {
+        if (cacheStoreAllowed) {
           try {
             const stored = cache.set(ctx.cacheKey, {
               body: text,

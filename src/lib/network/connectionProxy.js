@@ -15,22 +15,33 @@ const rotateState = new Map(); // providerId → { index }
  * random:      uniform random pick
  * none/single: return first entry
  */
-export function pickProxyPoolId(poolIds, strategy, providerId) {
+export function pickProxyPoolId(poolIds, strategy, providerId, excludeIds = null) {
   if (!poolIds || poolIds.length === 0) return null;
-  if (poolIds.length === 1) return poolIds[0];
+  // Exclusion per turn (9RouterX): filter SEBELUM cursor, supaya pool
+  // yang sudah gagal turn ini tidak dipilih lagi. Semua ter-exclude =
+  // null dan cursor tidak bergerak. Tanpa excludeIds perilaku lama
+  // persis (termasuk single-entry tanpa cursor).
+  const excludeSet = excludeIds instanceof Set
+    ? excludeIds
+    : (Array.isArray(excludeIds) && excludeIds.length > 0 ? new Set(excludeIds) : null);
+  const candidates = excludeSet && excludeSet.size > 0
+    ? poolIds.filter((id) => !excludeSet.has(id))
+    : poolIds;
+  if (candidates.length === 0) return null;
+  if (candidates.length === 1) return candidates[0];
 
   if (strategy === "round-robin") {
     const state = rotateState.get(providerId) || { index: -1 };
-    state.index = (state.index + 1) % poolIds.length;
+    state.index = (state.index + 1) % candidates.length;
     rotateState.set(providerId, state);
-    return poolIds[state.index];
+    return candidates[state.index];
   }
 
   if (strategy === "random") {
-    return poolIds[Math.floor(Math.random() * poolIds.length)];
+    return candidates[Math.floor(Math.random() * candidates.length)];
   }
 
-  return poolIds[0]; // "none" or unknown
+  return candidates[0]; // "none" or unknown
 }
 
 /**
