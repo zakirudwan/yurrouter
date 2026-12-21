@@ -88,8 +88,13 @@ describe("SenseNova site split", () => {
     const models = PROVIDER_MODELS[INTL];
     const chat = models.filter((m) => (m.kind || "llm") === "llm").map((m) => m.id);
     const image = models.filter((m) => m.kind === "image").map((m) => m.id);
-    expect(chat).toEqual(["sensenova-6.8-flash", "sensenova-6.8-flash-lite", "sensenova-6.7-flash-lite"]);
-    expect(image).toEqual(["sensenova-u1.5-lite", "sensenova-u1-fast"]);
+    // Invarian, bukan pin katalog exact: model baru yang sah tidak
+    // boleh memerahkan tes; yang dijaga model dikenal hadir + id unik.
+    expect(chat).toEqual(expect.arrayContaining(["sensenova-6.8-flash", "sensenova-6.8-flash-lite", "sensenova-6.7-flash-lite"]));
+    expect(image).toEqual(expect.arrayContaining(["sensenova-u1.5-lite", "sensenova-u1-fast"]));
+    const ids = models.map((m) => m.id);
+    expect(ids.every((id) => typeof id === "string" && id.length > 0)).toBe(true);
+    expect(new Set(ids).size).toBe(ids.length);
   });
 
   it("leaves the China catalog intact", () => {

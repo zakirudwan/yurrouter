@@ -137,18 +137,33 @@ jobs:
         # seed 20261221 retry0 33/33 file 295/295, subset timer/shared
         # shuffle 3x 112/112, mutation per family killed.
         # Allowlist 232, advisory 391 (8 shard). Karantina tranche ini:
-        # Batch upstream selektif 21 Des 2026: 2 file terakhir daftar
-        # (upstream-selektif-20261221 + upstream-selektif-chat-20261221)
-        # — placeholder tersimpan, cache no-store, pool exclusion,
-        # expiry fail-closed. Allowlist 234, advisory 391 (8 shard).
-        # Fix P2 reviewer 21 Des 2026: file terakhir daftar
-        # (upstream-cache-signal-wiring-20261221) — sinyal store-block
-        # upstream lewat chatCore asli ke finish() + boolean expiry.
-        # Allowlist 235, advisory 391 (8 shard).
         # combo-empty-failover (timer deadline), web-cookie-validation
         # (replika logika di tes, bukan produk),
         # opencode-executor-proxy-forwarding (flaky timeout rerun,
         # nested vi.mock + jalur network asli).
+        # Batch upstream selektif 21 Des 2026: 2 file
+        # (upstream-selektif-20261221 + upstream-selektif-chat-20261221)
+        # — placeholder tersimpan, cache no-store, pool exclusion,
+        # expiry fail-closed. Allowlist 234, advisory 391 (8 shard).
+        # Fix P2 reviewer 21 Des 2026: 1 file
+        # (upstream-cache-signal-wiring-20261221) — sinyal store-block
+        # upstream lewat chatCore asli ke finish() + boolean expiry.
+        # Allowlist 235, advisory 391 (8 shard).
+        # Tranche2 advisory 21 Des 2026: 35 file terakhir daftar
+        # (claude-cache-final-tool-results s.d. cursor-usage, urutan
+        # shard/strata) dari tranche beku 36 (24A murni-logika + 12B
+        # mock-boundary, combo-credit-fallback reklas A, menyebar
+        # 8 shard, cap family); RED census 36/36 hijau 285 tes, fix
+        # test-only pin katalog exact -> invarian (sensenova-intl,
+        # fish-audio-tts, gemini-tts; model baru hijau, duplikat
+        # merah); gate promosi rerun+shuffle seed 202612212 retry0
+        # 35/35 file 267/267, subset B/shared shuffle 3x 77/77,
+        # mutation per family (claude/codebuddy/gemini/codex/usage
+        # + A/B/pin dua arah) killed, revert produk bersih.
+        # Allowlist 270, advisory 356 (8 shard). Karantina tranche2:
+        # codex-fast-capacity (spyOn BaseExecutor.prototype = mock
+        # internal + metode privat _peekSseTransientError + deadline
+        # timer nyata 25ms, walau assert perilaku publik 503->200).
         env:
           PUBLISH_GATE: ${{ inputs.publish_gate }}
         run: |
@@ -355,7 +370,42 @@ jobs:
             unit/headroom-responses-format.test.js \
             unit/upstream-selektif-20261221.test.js \
             unit/upstream-selektif-chat-20261221.test.js \
-            unit/upstream-cache-signal-wiring-20261221.test.js; do
+            unit/upstream-cache-signal-wiring-20261221.test.js \
+            unit/claude-cache-final-tool-results.test.js \
+            unit/openai-to-claude-response-tools.test.js \
+            unit/quota-wording-rate-limit.test.js \
+            unit/continuity-strip.test.js \
+            unit/synthetic-usage.test.js \
+            unit/codebuddy-parse-error.test.js \
+            unit/grok-cli-quota-frame.test.js \
+            unit/use-model-caps-alias-fallback.test.js \
+            unit/opendesign-usage.test.js \
+            unit/combo-credit-fallback.test.js \
+            unit/eval-default-model.test.js \
+            unit/param-support.test.js \
+            unit/caveman-prompts.test.js \
+            unit/gemini-nonstream-claude.test.js \
+            unit/kiro-minimal-wire-payload.test.js \
+            unit/provider-models-minimax-m3.test.js \
+            unit/claude-reset-grants.test.js \
+            unit/glm-usage.test.js \
+            unit/minimax-usage.test.js \
+            unit/glm53-thinking-cannot-disable.test.js \
+            unit/sensenova-intl-provider.test.js \
+            unit/cli-tools-pi-model-caps.test.js \
+            unit/headroom-claude-documents.test.js \
+            unit/gpt-6-context-window.test.js \
+            unit/request-detail-token-display.test.js \
+            unit/claude-thinking-stream-boundaries.test.js \
+            unit/gemini-tts.test.js \
+            unit/nvidia-params.test.js \
+            unit/thinking-levels-kiro.test.js \
+            unit/codex-tool-normalization.test.js \
+            unit/fish-audio-tts.test.js \
+            unit/opencode-zen-free-tier.test.js \
+            unit/antigravity-ide-version.test.js \
+            unit/codebuddy-intl-system-prompt.test.js \
+            unit/cursor-usage.test.js; do
             if [ -f "$f" ]; then files="$files $f"; else missing="$missing $f"; fi
           done
           if [ -n "$missing" ]; then

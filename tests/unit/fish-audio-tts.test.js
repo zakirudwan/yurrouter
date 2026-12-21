@@ -39,9 +39,13 @@ describe("Fish Audio TTS provider", () => {
     expect(typeof FORMAT_HANDLERS["fish-audio"]).toBe("function");
   });
 
-  it("exposes the four documented models", () => {
+  it("exposes the documented models", () => {
     const ids = (entry.ttsConfig.models || []).map((m) => m.id);
-    expect(ids).toEqual(["s2.1-pro-free", "s2.1-pro", "s2-pro", "s1"]);
+    // Invarian, bukan pin katalog exact: model baru yang sah tidak
+    // boleh memerahkan tes; yang dijaga model dikenal hadir + id unik.
+    expect(ids).toEqual(expect.arrayContaining(["s2.1-pro-free", "s2.1-pro", "s2-pro", "s1"]));
+    expect(ids.every((id) => typeof id === "string" && id.length > 0)).toBe(true);
+    expect(new Set(ids).size).toBe(ids.length);
   });
 
   it("keeps registry ids and aliases unique", () => {

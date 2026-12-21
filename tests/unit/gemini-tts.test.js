@@ -93,11 +93,16 @@ describe("Gemini TTS", () => {
   it("exposes current Gemini TTS models in the TTS catalog", () => {
     const entries = buildTtsProviderModels();
 
-    expect(entries["gemini-tts-models"].map((model) => model.id)).toEqual([
+    // Invarian, bukan pin katalog exact: model baru yang sah tidak
+    // boleh memerahkan tes; yang dijaga model dikenal hadir + id unik.
+    const ids = entries["gemini-tts-models"].map((model) => model.id);
+    expect(ids).toEqual(expect.arrayContaining([
       "gemini-3.1-flash-tts-preview",
       "gemini-2.5-flash-preview-tts",
       "gemini-2.5-pro-preview-tts",
-    ]);
+    ]));
+    expect(ids.every((id) => typeof id === "string" && id.length > 0)).toBe(true);
+    expect(new Set(ids).size).toBe(ids.length);
     expect(entries["gemini-tts-voices"]).toContainEqual(
       expect.objectContaining({ id: "Zephyr", type: "tts" })
     );
