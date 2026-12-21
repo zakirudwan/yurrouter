@@ -1,0 +1,62 @@
+1:"$Sreact.fragment"
+2:I[81956,["/yurrouter/_next/static/chunks/ff1a16fafef87110.js","/yurrouter/_next/static/chunks/0b4f9e17b7efec3c.js","/yurrouter/_next/static/chunks/0dd9acdd9ba833c5.js"],"default"]
+3:I[22982,["/yurrouter/_next/static/chunks/ff1a16fafef87110.js","/yurrouter/_next/static/chunks/0b4f9e17b7efec3c.js","/yurrouter/_next/static/chunks/0dd9acdd9ba833c5.js"],"default"]
+5:I[97367,["/yurrouter/_next/static/chunks/ff1a16fafef87110.js","/yurrouter/_next/static/chunks/803a574de9eda7ae.js"],"OutletBoundary"]
+6:"$Sreact.suspense"
+4:T8d9,# Token Saver
+
+## What it does
+
+Token saving. Its core, **RTK**, is **on by default** and only
+compresses **tool_result** content (git/grep/ls/tree/log output and
+similar) before it reaches the model. User messages, system
+prompts, and error tool results are left untouched by RTK. The
+**compression** savers (RTK, Headroom, GCF, context compression,
+PXPIPE) are **fail-open**: if compression fails or does not shrink
+the text, the original is sent as-is. Prompt-injection features
+(Caveman/Ponytail/custom prompt/REA allow) are not compression —
+when enabled they deliberately change the system prompt.
+
+**Headroom** is an **optional** external compression proxy — RTK
+works without it. Install/start Headroom only if you want that
+extra proxy compression.
+
+## Step by step
+
+1. Click **Token Saver**.
+2. RTK is already on by default; turn it off only when you need
+   tool output verbatim.
+3. (Optional) Install and start the Headroom proxy; adjust the
+   timeout if needed (default 3000 ms).
+4. Caveman/Ponytail/custom prompt only if you actually want an
+   extra style prompt injected.
+5. The PXPIPE section links to the PXPIPE menu for image-based
+   prompt compression.
+6. To see cost and smart-routing savings, open [Usage](../usage/)
+   — Token Saver only compresses tokens; it does not calculate
+   savings.
+
+Per request, a client can bypass all token savers (RTK both
+engines, Headroom, GCF, context compression, Caveman, Ponytail,
+custom prompt, REA allow, PXPIPE) with the header
+`x-yurrouter-token-saver: off` (the legacy alias
+`X-9Router-Token-Saver` is also accepted). Persona, guardrails,
+cache, and the circuit breaker are not token savers and are not
+affected by this header.
+
+## Example
+
+A 500-line `git log` in a tool_result is compressed before the
+model sees it — far fewer input tokens.
+
+## Careful
+
+- Compression can drop detail; for verbatim work, turn it off
+  temporarily or use the bypass header above.
+- **REA allow** (default **off**): strips built-in security-policy
+  paragraphs from the system prompt and injects REA guidance into
+  every request, for every client. This loosens the model's safety
+  guardrails — enable it only if you understand and want that. The
+  bypass header above also turns it off for that request.
+0:{"buildId":"Y212J7TyIcyEtEUSmy8v_","rsc":["$","$1","c",{"children":[["$","$L2",null,{"headings":[{"level":2,"text":"What it does","id":"what-it-does"},{"level":2,"text":"Step by step","id":"step-by-step"},{"level":2,"text":"Example","id":"example"},{"level":2,"text":"Careful","id":"careful"}],"lang":"en","children":["$","$L3",null,{"content":"$4"}]}],[["$","script","script-0",{"src":"/yurrouter/_next/static/chunks/ff1a16fafef87110.js","async":true}],["$","script","script-1",{"src":"/yurrouter/_next/static/chunks/0b4f9e17b7efec3c.js","async":true}],["$","script","script-2",{"src":"/yurrouter/_next/static/chunks/0dd9acdd9ba833c5.js","async":true}]],["$","$L5",null,{"children":["$","$6",null,{"name":"Next.MetadataOutlet","children":"$@7"}]}]]}],"loading":null,"isPartial":false}
+7:null

@@ -1,0 +1,60 @@
+1:"$Sreact.fragment"
+2:I[39756,["/yurrouter/_next/static/chunks/ff1a16fafef87110.js","/yurrouter/_next/static/chunks/803a574de9eda7ae.js"],"default"]
+3:I[37457,["/yurrouter/_next/static/chunks/ff1a16fafef87110.js","/yurrouter/_next/static/chunks/803a574de9eda7ae.js"],"default"]
+5:I[97367,["/yurrouter/_next/static/chunks/ff1a16fafef87110.js","/yurrouter/_next/static/chunks/803a574de9eda7ae.js"],"OutletBoundary"]
+6:"$Sreact.suspense"
+8:I[97367,["/yurrouter/_next/static/chunks/ff1a16fafef87110.js","/yurrouter/_next/static/chunks/803a574de9eda7ae.js"],"ViewportBoundary"]
+a:I[97367,["/yurrouter/_next/static/chunks/ff1a16fafef87110.js","/yurrouter/_next/static/chunks/803a574de9eda7ae.js"],"MetadataBoundary"]
+c:I[68027,[],"default"]
+:HL["/yurrouter/_next/static/chunks/5d9dd8222d9c3382.css","style"]
+:HL["/yurrouter/_next/static/media/InterVariable_latin-s.p.c757f81b.woff2","font",{"crossOrigin":"","type":"font/woff2"}]
+0:{"P":null,"b":"Y212J7TyIcyEtEUSmy8v_","c":["","en","dashboard","usage",""],"q":"","i":false,"f":[[["",{"children":[["lang","en","d"],{"children":[["slug","dashboard/usage","c"],{"children":["__PAGE__",{}]}]}]},"$undefined","$undefined",true],[["$","$1","c",{"children":[[["$","link","0",{"rel":"stylesheet","href":"/yurrouter/_next/static/chunks/5d9dd8222d9c3382.css","precedence":"next","crossOrigin":"$undefined","nonce":"$undefined"}]],["$","html",null,{"lang":"en","children":["$","body",null,{"className":"inter_cc237f94-module__Gb7Kia__variable bg-[#FDFAF6] text-[#5B6472]","children":["$","$L2",null,{"parallelRouterKey":"children","error":"$undefined","errorStyles":"$undefined","errorScripts":"$undefined","template":["$","$L3",null,{}],"templateStyles":"$undefined","templateScripts":"$undefined","notFound":[[["$","title",null,{"children":"404: This page could not be found."}],["$","div",null,{"style":{"fontFamily":"system-ui,\"Segoe UI\",Roboto,Helvetica,Arial,sans-serif,\"Apple Color Emoji\",\"Segoe UI Emoji\"","height":"100vh","textAlign":"center","display":"flex","flexDirection":"column","alignItems":"center","justifyContent":"center"},"children":["$","div",null,{"children":[["$","style",null,{"dangerouslySetInnerHTML":{"__html":"body{color:#000;background:#fff;margin:0}.next-error-h1{border-right:1px solid rgba(0,0,0,.3)}@media (prefers-color-scheme:dark){body{color:#fff;background:#000}.next-error-h1{border-right:1px solid rgba(255,255,255,.3)}}"}}],["$","h1",null,{"className":"next-error-h1","style":{"display":"inline-block","margin":"0 20px 0 0","padding":"0 23px 0 0","fontSize":24,"fontWeight":500,"verticalAlign":"top","lineHeight":"49px"},"children":404}],["$","div",null,{"style":{"display":"inline-block"},"children":["$","h2",null,{"style":{"fontSize":14,"fontWeight":400,"lineHeight":"49px","margin":0},"children":"This page could not be found."}]}]]}]}]],[]],"forbidden":"$undefined","unauthorized":"$undefined"}]}]}]]}],{"children":[["$","$1","c",{"children":[null,["$","$L2",null,{"parallelRouterKey":"children","error":"$undefined","errorStyles":"$undefined","errorScripts":"$undefined","template":["$","$L3",null,{}],"templateStyles":"$undefined","templateScripts":"$undefined","notFound":"$undefined","forbidden":"$undefined","unauthorized":"$undefined"}]]}],{"children":[["$","$1","c",{"children":[null,["$","$L2",null,{"parallelRouterKey":"children","error":"$undefined","errorStyles":"$undefined","errorScripts":"$undefined","template":["$","$L3",null,{}],"templateStyles":"$undefined","templateScripts":"$undefined","notFound":"$undefined","forbidden":"$undefined","unauthorized":"$undefined"}]]}],{"children":[["$","$1","c",{"children":["$L4",[["$","script","script-0",{"src":"/yurrouter/_next/static/chunks/ff1a16fafef87110.js","async":true,"nonce":"$undefined"}],["$","script","script-1",{"src":"/yurrouter/_next/static/chunks/0b4f9e17b7efec3c.js","async":true,"nonce":"$undefined"}],["$","script","script-2",{"src":"/yurrouter/_next/static/chunks/0dd9acdd9ba833c5.js","async":true,"nonce":"$undefined"}]],["$","$L5",null,{"children":["$","$6",null,{"name":"Next.MetadataOutlet","children":"$@7"}]}]]}],{},null,false,false]},null,false,false]},null,false,false]},null,false,false],["$","$1","h",{"children":[null,["$","$L8",null,{"children":"$L9"}],["$","div",null,{"hidden":true,"children":["$","$La",null,{"children":["$","$6",null,{"name":"Next.Metadata","children":"$Lb"}]}]}],["$","meta",null,{"name":"next-size-adjust","content":""}]]}],false]],"m":"$undefined","G":["$c",[]],"S":true}
+d:I[81956,["/yurrouter/_next/static/chunks/ff1a16fafef87110.js","/yurrouter/_next/static/chunks/0b4f9e17b7efec3c.js","/yurrouter/_next/static/chunks/0dd9acdd9ba833c5.js"],"default"]
+e:I[22982,["/yurrouter/_next/static/chunks/ff1a16fafef87110.js","/yurrouter/_next/static/chunks/0b4f9e17b7efec3c.js","/yurrouter/_next/static/chunks/0dd9acdd9ba833c5.js"],"default"]
+f:Tf13,# Usage
+
+## What it does
+
+Usage records: requests, input/output tokens, and estimated upstream cost per period. This page also carries the **Penghematan Smart Routing** (smart-routing savings) card, which shows smart-routing savings in rupiah.
+
+## Step by step
+
+1. Click **Usage** and pick a period.
+2. Read the token chart, top models, and top providers.
+3. Check recent requests to see which model answered.
+4. Running requests shows in-flight work.
+
+## Penghematan Smart Routing — smart-routing savings in rupiah
+
+The **Penghematan Smart Routing** (smart-routing savings) card only exists on the legacy Usage Overview. The v2 dashboard does not calculate this card; the v2 Usage page links to the legacy dashboard through **Detail di dashboard lama** (details in the legacy dashboard) — open that link to see the card. Token Saver does not calculate rupiah savings; Token Saver only compresses tokens.
+
+How to read the card:
+
+1. Open **Usage** in the legacy dashboard, or from v2 Usage click **Detail di dashboard lama** (details in the legacy dashboard).
+2. Pick the period on the page period selector: the card has no period picker of its own and follows that selector, which defaults to **Today** (`today`) — `today` is not a card period, so the card falls back to `30d` until you pick `7d` (last 7 days), `30d` (last 30 days), or `all` (everything); any other period value also falls back to `30d`.
+3. Read **Biaya aktual (semua request tercatat)** (actual cost, all recorded requests): the actual cost in USD and rupiah.
+4. Read **Hemat vs semua-model-termahal** (saved vs the most-expensive model) and **Hemat vs model default** (saved vs the default model): baseline minus actual cost, in USD and rupiah.
+5. If needed, set **Model default (baseline kedua)** (default model, second baseline) on the card, then save.
+
+How the figures are calculated:
+
+- **Actual cost** is the sum (Σ) of every recorded attempt in the period, including recorded failed attempts, escalations, and the judge. **Compare** results are excluded from savings.
+- **Most-expensive baseline**: the same tokens are repriced at the most-expensive known rates — the most-expensive input rate and the most-expensive output rate are taken separately, so the two can come from different models. This is a rough upper bound, not the price of one real model.
+- **Default-model baseline**: the same tokens are repriced at the rate of the owner-chosen default model. If the default model is not set yet, this baseline shows no figure (shown as not set), not zero.
+- **Savings = baseline − actual cost.** The result can be negative when the actual cost is larger than the baseline; a negative figure is shown as-is, without clamping to zero.
+- Unknown prices are excluded from the sums and counted separately as `unknownRows` — not counted as Rp0. The card shows how many requests had an unknown price.
+- Rates come from Pricing, in USD per 1 million tokens (input and output separately). Every cost figure is estimated (labelled **estimasi**, estimated), not a real provider bill.
+- Rupiah conversion uses one USD→IDR rate for the whole period, and rupiah amounts are rounded to whole rupiah. Rate source order: the owner's manual override first, then a cached rate younger than 6 hours, then the live rate from `open.er-api.com/v6/latest/USD`, then a stale cache if the fetch fails. If there is no rate at all, rupiah shows `—` — the rate is never guessed.
+
+## Example
+
+Costs jumped → top models show the strong model answered 80%. Check Routing/combos next.
+
+## Careful
+
+Cost figures are estimates from Pricing rates; an unknown price shows `—`, never an invented number. Savings can be negative and the most-expensive baseline can mix input/output rates from different models, so read this card as a comparison estimate, not a bill and not a promise of savings.
+4:["$","$Ld",null,{"headings":[{"level":2,"text":"What it does","id":"what-it-does"},{"level":2,"text":"Step by step","id":"step-by-step"},{"level":2,"text":"Penghematan Smart Routing — smart-routing savings in rupiah","id":"penghematan-smart-routing--smart-routing-savings-in-rupiah"},{"level":2,"text":"Example","id":"example"},{"level":2,"text":"Careful","id":"careful"}],"lang":"en","children":["$","$Le",null,{"content":"$f"}]}]
+9:[["$","meta","0",{"charSet":"utf-8"}],["$","meta","1",{"name":"viewport","content":"width=device-width, initial-scale=1"}]]
+10:I[27201,["/yurrouter/_next/static/chunks/ff1a16fafef87110.js","/yurrouter/_next/static/chunks/803a574de9eda7ae.js"],"IconMark"]
+7:null
+b:[["$","title","0",{"children":"YurRouter Documentation"}],["$","meta","1",{"name":"description","content":"YurRouter 1.10.0 — Smart AI model router - Maximize subscriptions, minimize costs"}],["$","link","2",{"rel":"icon","href":"/yurrouter/icon.svg?icon.c0f67f40.svg","sizes":"any","type":"image/svg+xml"}],["$","$L10","3",{}]]
