@@ -4,6 +4,11 @@
 // tercampur statistik pxpipe. Statistik tidak boleh merusak request:
 // semua error ditelan.
 //
+// Hardening REVISE U2: field sah pun disaring charset/cap seperti
+// builder (provider 64/model 128/format 32/requestId 64, scope +
+// estimator enum) — canary di field sah yang melanggar tidak lolos
+// verbatim. Dir/file existing di-chmod best-effort 0700/0600.
+//
 // Hardening U2 (temuan spec C R2): sink dulu menyebar objek apa pun
 // ({...event}) — permukaan bocor prompt/secret bila caller salah.
 // Sekarang allowlist key-set event U1 ditegakkan di sink: key asing
@@ -38,6 +43,17 @@ const NOTE_ENUM = new Set([
   "persona_pre_dispatch_not_measured",
   "rtk_cursor_pre_translate_not_measured",
 ]);
+
+const ID_CAPS = { provider: 64, model: 128, format: 32, requestId: 64 };
+const SCOPE_ENUM = new Set(["post_translate_chatcore"]);
+const ESTIMATOR_ENUM = new Set(["chars4-v1"]);
+
+function cleanIdField(value, cap) {
+  return typeof value === "string"
+    && value.length >= 1 && value.length <= cap
+    && /^[A-Za-z0-9][A-Za-z0-9._\-/:+@\[\]]*$/.test(value)
+    ? value : undefined;
+}
 
 function cleanScalar(value) {
   if (typeof value === "number") return Number.isFinite(value) ? value : undefined;
@@ -85,6 +101,16 @@ export function sanitizeCompressionShadowEvent(event) {
       out.stages = stages;
       continue;
     }
+    if (key in ID_CAPS) {
+      const clean = cleanIdField(value, ID_CAPS[key]);
+      if (clean !== undefined) out[key] = clean;
+      continue;
+    }
+    if (key === "scope" || key === "estimator") {
+      const allowed = key === "scope" ? SCOPE_ENUM : ESTIMATOR_ENUM;
+      if (allowed.has(value)) out[key] = value;
+      continue;
+    }
     const clean = cleanScalar(value);
     if (clean !== undefined) out[key] = clean;
   }
@@ -114,12 +140,16 @@ export function appendCompressionShadowEvent(event, opts = {}) {
     if (Buffer.byteLength(line) > MAX_LINE_BYTES) return;
     if (!fs.existsSync(dir)) {
       fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-      try { fs.chmodSync(dir, 0o700); } catch { /* best effort */ }
     }
+    // Dir/file existing pun dirapikan best-effort; gagal chmod
+    // tidak boleh merusak append/request.
+    try { fs.chmodSync(dir, 0o700); } catch { /* best effort */ }
     try {
       const stat = fs.statSync(file);
       if (stat.size > maxBytes) fs.renameSync(file, rotated);
+      else try { fs.chmodSync(file, 0o600); } catch { /* best effort */ }
     } catch { /* belum ada file */ }
+    try { fs.chmodSync(rotated, 0o600); } catch { /* belum ada */ }
     fs.appendFile(file, line, { mode: 0o600 }, () => {});
   } catch { /* abaikan: shadow tidak boleh merusak request */ }
 }

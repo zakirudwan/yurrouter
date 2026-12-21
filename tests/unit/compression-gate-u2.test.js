@@ -17,7 +17,8 @@ import {
   simulateSessionDedup,
   bootstrapCi,
 } from "../../src/lib/yur/compressionShadowGateU2.js";
-import { appendCompressionShadowEvent, readCompressionShadowEvents }
+import { appendCompressionShadowEvent, readCompressionShadowEvents,
+  sanitizeCompressionShadowEvent }
   from "../../src/lib/yur/compressionShadowEvents.js";
 import { buildCompressionShadowEvent } from "../../open-sse/rtk/compressionShadow.js";
 import {
@@ -422,7 +423,7 @@ describe("CLI offline read-only", () => {
     fs.writeFileSync(path.join(corpusDir, "manifest.json"), JSON.stringify({ v: 1 }));
 
     const out = path.join(dir, "report.json");
-    const ok = runCli(["--events-dir", eventsDir, "--usage", path.join(dir, "usage.json"),
+    const ok = runCli(["--live", "--events-dir", eventsDir, "--usage", path.join(dir, "usage.json"),
       "--corpus", corpusDir, "--out", out]);
     expect(ok.code).toBe(0);
     const report = JSON.parse(fs.readFileSync(out, "utf8"));
@@ -434,23 +435,23 @@ describe("CLI offline read-only", () => {
     const badUsage = path.join(dir, "usage-bad.json");
     fs.writeFileSync(badUsage, JSON.stringify(
       live.usageRows.map((u) => ({ ...u, promptTokens: u.promptTokens / 3 }))));
-    const noGo = runCli(["--events-dir", eventsDir, "--usage", badUsage,
+    const noGo = runCli(["--live", "--events-dir", eventsDir, "--usage", badUsage,
       "--corpus", corpusDir, "--out", path.join(dir, "r2.json")]);
     expect(noGo.code).toBe(2);
 
     // INSUFFICIENT -> exit 3 (events kosong)
     const emptyDir = path.join(dir, "empty"); fs.mkdirSync(emptyDir);
-    const insuff = runCli(["--events-dir", emptyDir, "--usage", path.join(dir, "usage.json"),
+    const insuff = runCli(["--live", "--events-dir", emptyDir, "--usage", path.join(dir, "usage.json"),
       "--out", path.join(dir, "r3.json")]);
     expect(insuff.code).toBe(3);
 
     // legacy-window-explicit tanpa since = error exit 1
-    const legacy = runCli(["--events-dir", eventsDir, "--usage", path.join(dir, "usage.json"),
+    const legacy = runCli(["--live", "--events-dir", eventsDir, "--usage", path.join(dir, "usage.json"),
       "--legacy-window-explicit", "--out", path.join(dir, "r4.json")]);
     expect(legacy.code).toBe(1);
 
     // since tanpa until = error exit 1 (wajib berpasangan)
-    const unpaired = runCli(["--events-dir", eventsDir, "--usage", path.join(dir, "usage.json"),
+    const unpaired = runCli(["--live", "--events-dir", eventsDir, "--usage", path.join(dir, "usage.json"),
       "--since", "2025-12-18T00:00:00Z", "--out", path.join(dir, "r5.json")]);
     expect(unpaired.code).toBe(1);
 
@@ -458,8 +459,243 @@ describe("CLI offline read-only", () => {
     fs.symlinkSync(path.join(dir, "usage.json"), path.join(corpusDir, "sessions-link.json"));
     fs.writeFileSync(path.join(corpusDir, "sessions.json"),
       JSON.stringify({ file: "../usage.json" }));
-    const trav = runCli(["--events-dir", eventsDir, "--usage", path.join(dir, "usage.json"),
+    const trav = runCli(["--live", "--events-dir", eventsDir, "--usage", path.join(dir, "usage.json"),
       "--corpus", corpusDir, "--out", path.join(dir, "r6.json")]);
     expect(trav.code).toBe(1);
+  });
+});
+
+describe("REVISE U2 reviewer P2/P3", () => {
+  it("P2-1 penanda sintetis korpus memaksa synthetic walau caller lupa flag", () => {
+    const scenario = deriveGateScenario(generateCompressionCorpus(), "clean");
+    const r = evaluateCompressionGateU2({ ...scenario, corpusSessions: corpusSessions() });
+    expect(r.synthetic).toBe(true);
+    expect(r.verdict).not.toBe("GO");
+    expect(r.conditionalReasons).toContain("synthetic_corpus_only");
+
+    const live = makeLive({ mutate: (ev, usage, i) => {
+      ev.provider = `prov-sintetis-${i % 3}`; usage.provider = ev.provider;
+    } });
+    const r2 = evaluateCompressionGateU2(
+      { ...live, corpusSessions: corpusSessions() }, { synthetic: false });
+    expect(r2.synthetic).toBe(true);
+    expect(r2.verdict).not.toBe("GO");
+  });
+
+  it("P2-2 L0 span/hari hanya dari eligible (joined/missing/orphan), noUsage nyasar tidak mengangkat", () => {
+    const live = makeLive({ spanHours: 1 });
+    for (let i = 0; i < 10; i++) {
+      live.events.push({ ...live.events[0], requestId: `req-nyasar-${i}`,
+        ts: CORPUS_BASE_TS + 47 * HOUR + i * 1000 });
+    }
+    const r = evaluateCompressionGateU2({ ...live, corpusSessions: corpusSessions() });
+    expect(r.verdict).toBe("INSUFFICIENT_DATA");
+    expect(r.reasons).toContain("span_below_24h");
+    expect(r.layers.l0.spanHours).toBeLessThan(24);
+
+    // Orphan usage = eligible: ts-nya ikut span.
+    const live2 = makeLive({ spanHours: 1 });
+    live2.usageRows.push({ requestId: "req-orphan-jauh", attemptSeq: 1,
+      provider: "prov-0", model: "model-0", format: "openai",
+      promptTokens: 10, ts: CORPUS_BASE_TS + 47 * HOUR });
+    const r2 = evaluateCompressionGateU2({ ...live2, corpusSessions: corpusSessions() });
+    expect(r2.layers.l0.spanHours).toBeGreaterThanOrEqual(24);
+    expect(r2.reasons).not.toContain("span_below_24h");
+  });
+
+  it("P2-3 L4 dedup sesi id+konten, holdout minimum, kontrol negatif minimum, holdout kosong INSUFFICIENT", async () => {
+    const sessions = corpusSessions();
+    const dup = simulateSessionDedup([...sessions, ...sessions.map((s) => ({ ...s }))]);
+    expect(dup.sessions).toBe(sessions.length);
+    expect(dup.duplicateSessionsDropped).toBe(sessions.length);
+    const renamed = simulateSessionDedup([...sessions,
+      ...sessions.map((s, i) => ({ ...s, id: `salinan-${i}` }))]);
+    expect(renamed.sessions).toBe(sessions.length);
+
+    const { createHash } = await import("crypto");
+    const bucket = (id) => createHash("sha256").update(id).digest()[0] % 100;
+    const mkSession = (id, s, negativeControl) => {
+      const text = `hasil alat unik ${s} ` + "y".repeat(2000);
+      return { id, negativeControl, turns: [
+        { kind: "user", text: `sesi ${s}` },
+        { kind: "tool_use", id: `tu-${s}`, text: "alat" },
+        { kind: "tool_result", id: `tu-${s}`, text },
+        { kind: "tool_use", id: `tu2-${s}`, text: "alat" },
+        { kind: "tool_result", id: `tu2-${s}`,
+          text: negativeControl ? `beda ${s} ` + "z".repeat(2000) : text },
+      ] };
+    };
+    // Semua train (holdout kosong): dulu fallback train, sekarang INSUFFICIENT.
+    const trainOnly = [];
+    for (let s = 0; trainOnly.length < 60; s++) {
+      const id = `train-saja-${s}`;
+      if (bucket(id) < 70) trainOnly.push(mkSession(id, s, trainOnly.length >= 54));
+    }
+    const rTrain = evaluateCompressionGateU2({ ...makeLive(), corpusSessions: trainOnly });
+    expect(rTrain.verdict).toBe("INSUFFICIENT_DATA");
+    expect(rTrain.reasons).toContain("corpus_holdout_below_min");
+    expect(rTrain.layers.l4.holdoutSessions).toBe(0);
+    // Agregat holdout kosong = 0, bukan angka train yang menyamar.
+    expect(simulateSessionDedup(trainOnly).aggregateSavedPct).toBe(0);
+    expect(simulateSessionDedup(trainOnly).medianSavedPct).toBe(0);
+
+    // Kontrol negatif <5: INSUFFICIENT walau sesi/holdout cukup.
+    const fewNc = [];
+    let holdoutSeen = 0;
+    for (let s = 0; fewNc.length < 60; s++) {
+      const id = `nc-sedikit-${s}`;
+      if (bucket(id) >= 70) holdoutSeen++;
+      fewNc.push(mkSession(id, 1000 + s, fewNc.length >= 58));
+    }
+    expect(holdoutSeen).toBeGreaterThanOrEqual(10);
+    const rNc = evaluateCompressionGateU2({ ...makeLive(), corpusSessions: fewNc });
+    expect(rNc.verdict).toBe("INSUFFICIENT_DATA");
+    expect(rNc.reasons).toContain("corpus_negative_control_below_min");
+  });
+
+  it("P2-4 L3 request di bawah minimum = INSUFFICIENT", () => {
+    const live = makeLive({ mutate: (ev, usage, i) => {
+      if (i >= 140) { ev.baselineTokensEst = 0; ev.netSavedTokensEst = 0; }
+    } });
+    const r = evaluateCompressionGateU2({ ...live, corpusSessions: corpusSessions() });
+    expect(r.layers.l3.requests).toBe(140);
+    expect(r.verdict).toBe("INSUFFICIENT_DATA");
+    expect(r.reasons).toContain("l3_requests_below_min");
+  });
+
+  it("P3-5 cacheHeavyRatio tidak bisa diturunkan; bootstrap verdict resamples>=1000 seed tetap", () => {
+    const live = makeLive({ mutate: (ev, usage, i) => {
+      if (i < 60) usage.cachedTokens = usage.promptTokens * 0.3;
+    } });
+    const r = evaluateCompressionGateU2(
+      { ...live, corpusSessions: corpusSessions() },
+      { cacheHeavyRatio: 0.1, bootstrapResamples: 10, bootstrapSeed: 999 });
+    expect(r.thresholds.cacheHeavyRatio).toBe(COMPRESSION_GATE_U2_DEFAULTS.cacheHeavyRatio);
+    expect(r.layers.l2.cacheHeavyCount).toBe(0);
+    expect(r.layers.l3.bootstrapCi95.resamples).toBeGreaterThanOrEqual(1000);
+    const def = evaluateCompressionGateU2(
+      { ...live, corpusSessions: corpusSessions() }, { bootstrapResamples: 1000 });
+    expect(r.layers.l3.bootstrapCi95).toEqual(def.layers.l3.bootstrapCi95);
+  });
+
+  it("P3-6 ts raksasa di luar rentang Date disaring, evaluator tidak throw", () => {
+    const live = makeLive({ mutate: (ev, usage, i) => {
+      if (i === 0) ev.ts = 1e20;
+      if (i === 1) ev.ts = Number.MAX_SAFE_INTEGER;
+    } });
+    let r;
+    expect(() => { r = evaluateCompressionGateU2(
+      { ...live, corpusSessions: corpusSessions() }); }).not.toThrow();
+    expect(r.layers.l0.spanHours).toBeLessThan(100);
+    expect(["GO", "CONDITIONAL_GO", "NO_GO", "INSUFFICIENT_DATA"]).toContain(r.verdict);
+  });
+
+  it("P3-7 sink charset/cap provider/model/format/requestId + enum scope/estimator", () => {
+    const clean = sanitizeCompressionShadowEvent({
+      v: 1, requestId: "req sah!", provider: "CANARY PROVIDER!",
+      model: "m".repeat(129), format: "f".repeat(33),
+      scope: "scope-jahat", estimator: "estimator-jahat",
+      baselineTokensEst: 10, netSavedTokensEst: 1,
+    });
+    expect(clean.provider).toBeUndefined();
+    expect(clean.model).toBeUndefined();
+    expect(clean.format).toBeUndefined();
+    expect(clean.requestId).toBeUndefined();
+    expect(clean.scope).toBeUndefined();
+    expect(clean.estimator).toBeUndefined();
+    expect(JSON.stringify(clean)).not.toContain("CANARY");
+    const ok = sanitizeCompressionShadowEvent({
+      v: 1, requestId: "req-1", provider: "prov", model: "gpt-6-sol[1m]",
+      format: "openai", scope: "post_translate_chatcore", estimator: "chars4-v1",
+    });
+    expect(ok.model).toBe("gpt-6-sol[1m]");
+    expect(ok.scope).toBe("post_translate_chatcore");
+    expect(ok.estimator).toBe("chars4-v1");
+  });
+
+  it("P3-7 sink chmod best-effort dir/file existing ke 0700/0600", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "shadow-u2-chmod-"));
+    fs.chmodSync(dir, 0o755);
+    fs.writeFileSync(path.join(dir, "events.jsonl"), "{}\n", { mode: 0o644 });
+    fs.chmodSync(path.join(dir, "events.jsonl"), 0o644);
+    appendCompressionShadowEvent({ v: 1, requestId: "req-chmod", attemptSeq: 1,
+      provider: "prov", model: "m", format: "openai",
+      baselineTokensEst: 10, netSavedTokensEst: 1 }, { dir });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(fs.statSync(dir).mode & 0o777).toBe(0o700);
+    expect(fs.statSync(path.join(dir, "events.jsonl")).mode & 0o777).toBe(0o600);
+    expect(readCompressionShadowEvents({ dir }).some((r) => r.requestId === "req-chmod")).toBe(true);
+  });
+
+  it("P3-8 p10=0 n cukup = spread gagal; finalTokensEst tak konsisten vs baseline-net = NO_GO", () => {
+    const spread = makeLive({ mutate: (ev, usage, i) => {
+      if (i < 30) {
+        ev.netSavedTokensEst = ev.baselineTokensEst;
+        ev.finalTokensEst = 0; usage.promptTokens = 100;
+      }
+    } });
+    const r = evaluateCompressionGateU2({ ...spread, corpusSessions: corpusSessions() });
+    expect(r.layers.l2.p10).toBe(0);
+    expect(r.verdict).toBe("NO_GO");
+    expect(r.reasons).toContain("calibration_spread_above_3x");
+
+    const inconsistent = makeLive({ mutate: (ev, usage, i) => {
+      if (i < 30) { ev.finalTokensEst = 10; usage.promptTokens = 10; }
+    } });
+    const r2 = evaluateCompressionGateU2(
+      { ...inconsistent, corpusSessions: corpusSessions() });
+    expect(r2.verdict).toBe("NO_GO");
+    expect(r2.reasons).toContain("final_tokens_inconsistent");
+    expect(r2.layers.l2.finalInconsistentCount).toBe(30);
+  });
+
+  it("P2-1/P3-6 CLI wajib --synthetic/--live eksplisit, hash mencakup mode+jendela, ts raksasa verdict terstruktur", () => {
+    const runCli = (args) => {
+      try {
+        const stdout = execFileSync("node",
+          [path.join(process.cwd(), "..", "scripts/compression-gate-u2.mjs"), ...args],
+          { encoding: "utf8" });
+        return { code: 0, stdout };
+      } catch (e) {
+        return { code: e.status, stdout: e.stdout || "", stderr: e.stderr || "" };
+      }
+    };
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gate-u2-revise-"));
+    const eventsDir = path.join(dir, "events");
+    const corpusDir = path.join(dir, "corpus");
+    fs.mkdirSync(eventsDir); fs.mkdirSync(corpusDir);
+    const live = makeLive();
+    live.events[0].ts = 1e20;
+    fs.writeFileSync(path.join(eventsDir, "events.jsonl"),
+      live.events.map((e) => JSON.stringify(e)).join("\n") + "\n");
+    fs.writeFileSync(path.join(dir, "usage.json"), JSON.stringify(live.usageRows));
+    fs.writeFileSync(path.join(corpusDir, "sessions.json"), JSON.stringify(corpusSessions()));
+    const base = ["--events-dir", eventsDir, "--usage", path.join(dir, "usage.json"),
+      "--corpus", corpusDir];
+
+    expect(runCli([...base, "--out", path.join(dir, "a.json")]).code).toBe(1);
+    expect(runCli(["--live", "--synthetic", ...base,
+      "--out", path.join(dir, "b.json")]).code).toBe(1);
+
+    const liveOut = path.join(dir, "live.json");
+    const liveRun = runCli(["--live", ...base, "--out", liveOut]);
+    expect(liveRun.code).toBe(0);
+    const liveReport = JSON.parse(fs.readFileSync(liveOut, "utf8"));
+    expect(liveReport.verdict).toBe("GO");
+    expect(liveReport.synthetic).toBe(false);
+
+    const synOut = path.join(dir, "syn.json");
+    expect(runCli(["--synthetic", ...base, "--out", synOut]).code).toBe(0);
+    const synReport = JSON.parse(fs.readFileSync(synOut, "utf8"));
+    expect(synReport.synthetic).toBe(true);
+    expect(synReport.verdict).toBe("CONDITIONAL_GO");
+    expect(synReport.inputHash).not.toBe(liveReport.inputHash);
+
+    const winOut = path.join(dir, "win.json");
+    expect(runCli(["--live", ...base,
+      "--since", "2025-12-18T00:00:00Z", "--until", "2025-12-20T00:00:00Z",
+      "--out", winOut]).code).toBe(0);
+    const winReport = JSON.parse(fs.readFileSync(winOut, "utf8"));
+    expect(winReport.inputHash).not.toBe(liveReport.inputHash);
   });
 });

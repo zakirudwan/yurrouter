@@ -6,8 +6,13 @@
 //   node scripts/compression-gate-u2.mjs \
 //     --events-dir <dir> --usage <usage.json> --corpus <dir> \
 //     [--since <ISO> --until <ISO>] [--legacy-window-explicit] \
-//     [--synthetic] --out report.json
+//     (--synthetic | --live) --out report.json
 //
+// Pilihan --synthetic/--live WAJIB eksplisit tepat satu: tanpa
+// keduanya (atau keduanya) exit 1 — data sintetis tidak boleh
+// menyelinap jadi GO penuh karena flag lupa. Penanda sintetis
+// korpus di data juga memaksa synthetic di evaluator. inputHash
+// mencakup mode + jendela selain byte input.
 // Exit: 0 GO/CONDITIONAL_GO, 2 NO_GO, 3 INSUFFICIENT_DATA, 1 error.
 // --since/--until wajib berpasangan; --legacy-window-explicit hanya
 // sah bersama --since (caller menyatakan jendela eksplisit).
@@ -29,7 +34,7 @@ function fail(message) {
 
 function parseArgs(argv) {
   const args = {};
-  const flags = new Set(["legacy-window-explicit", "synthetic"]);
+  const flags = new Set(["legacy-window-explicit", "synthetic", "live"]);
   const valued = new Set(["events-dir", "usage", "corpus", "since", "until", "out"]);
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -56,6 +61,9 @@ function readCapped(file, label) {
 
 function main() {
   const args = parseArgs(process.argv.slice(2));
+  if (!!args.synthetic === !!args.live) {
+    fail("wajib tepat satu pilihan eksplisit: --synthetic atau --live");
+  }
   const hasSince = !!args.since;
   const hasUntil = !!args.until;
   if (hasSince !== hasUntil) fail("--since dan --until wajib berpasangan");
@@ -142,13 +150,29 @@ function main() {
     accounting.corpusSessions = parsed.length;
   }
 
-  const report = evaluateCompressionGateU2(
-    { events, usageRows, corpusSessions },
-    {
-      sinceMs, untilMs,
-      legacyWindowExplicit: args["legacy-window-explicit"] === true,
+  // Hash mencakup mode + jendela: laporan live vs synthetic atas
+  // byte input sama tidak boleh ber-hash sama.
+  hash.update(`mode:${args.synthetic ? "synthetic" : "live"}\0`);
+  hash.update(`window:${hasSince ? `${args.since}/${args.until}` : "none"}\0`);
+  hash.update(`legacy:${args["legacy-window-explicit"] ? "explicit" : "default"}\0`);
+  let report;
+  try {
+    report = evaluateCompressionGateU2(
+      { events, usageRows, corpusSessions },
+      {
+        sinceMs, untilMs,
+        legacyWindowExplicit: args["legacy-window-explicit"] === true,
+        synthetic: args.synthetic === true,
+      });
+  } catch {
+    // Evaluator tidak boleh throw; bila tetap throw, CLI tetap
+    // mengeluarkan verdict terstruktur, bukan stack trace.
+    report = {
+      v: 1, verdict: "INSUFFICIENT_DATA",
       synthetic: args.synthetic === true,
-    });
+      reasons: ["evaluator_error"], conditionalReasons: [],
+    };
+  }
   const out = {
     ...report,
     inputHash: hash.digest("hex"),

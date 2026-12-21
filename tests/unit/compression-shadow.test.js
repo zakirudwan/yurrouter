@@ -647,9 +647,10 @@ describe("sink compressionShadowEvents", () => {
   it("append JSONL + rotasi 5MB (tmp, maxBytes kecil) + baca balik", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "yur-shadow-"));
     try {
-      const opts = { dir, maxBytes: 200 };
-      // U2: key asing (dulu "pad") dibuang allowlist sink; beban
-      // rotasi memakai key sah provider.
+      const opts = { dir, maxBytes: 10 };
+      // U2: key asing (dulu "pad") dibuang allowlist sink; REVISE
+      // provider >64 cap builder juga dibuang, jadi rotasi diuji
+      // lewat maxBytes kecil, bukan baris raksasa.
       appendCompressionShadowEvent({ requestId: "a", attemptSeq: 1, provider: "x".repeat(150) }, opts);
       appendCompressionShadowEvent({ requestId: "b", attemptSeq: 1, provider: "y".repeat(150) }, opts);
       // Tunggu appendFile fire-and-forget selesai.

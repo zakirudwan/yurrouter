@@ -24,11 +24,13 @@
 //     pasangan tool/is_error dipertahankan, cap kontribusi per sesi.
 //
 // Korpus sintetis saja (tanpa data live) maksimum CONDITIONAL_GO
-// berlabel synthetic — JANGAN klaim GO penuh dari korpus. Provenance
-// live adalah asersi caller (opts.synthetic); gate tidak bisa
-// membuktikan asal data, itu dicatat di notes laporan.
+// berlabel synthetic — JANGAN klaim GO penuh dari korpus. Penanda
+// sintetis korpus sendiri (req-sintetis-/prov-sintetis-/dst dari
+// generator) MEMAKSA synthetic walau caller lupa opts.synthetic;
+// provenance live selebihnya asersi caller, dicatat di notes.
 // Opts pelonggar di-clamp ke ambang produksi TANPA jalan keluar:
-// allowTestThresholds tidak dikenal modul ini (beda dari gate U1).
+// allowTestThresholds tidak membuka ambang verdict (beda gate U1);
+// ia hanya membuka seed/resamples bootstrap untuk tes.
 // Input rusak/null -> verdict terstruktur, bukan throw. Laporan
 // skema tertutup: angka + kode snake_case, nol prompt/secret.
 
@@ -61,6 +63,9 @@ export const COMPRESSION_GATE_U2_DEFAULTS = Object.freeze({
   maxNegativeControlSavedPct: 0.5,
   maxSessionContributionShare: 0.05,
   maxSessionExpansionPct: 0.5,
+  minL3Requests: 150,
+  minCorpusHoldoutSessions: 10,
+  minCorpusNegativeControlSessions: 5,
 });
 
 // Arah clamp: "min" = opts hanya boleh menaikkan, "max" = hanya
@@ -72,13 +77,15 @@ const CLAMP_DIRECTION = {
   minCalibrationN: "min", calibrationMedianMin: "min",
   calibrationMedianMax: "max", maxCalibrationP90P10Ratio: "max",
   maxCalibrationMedianAbsDev: "max", maxFormatBiasRatio: "max",
-  cacheHeavyRatio: "max", maxNegativeShare: "max",
+  cacheHeavyRatio: "min", maxNegativeShare: "max",
   minBootstrapLower: "min", maxTop1Share: "max",
   maxDominantStratumShare: "max", minStrataCount: "min",
   stratumMinEligible: "min", maxPxpipeInvalidRatio: "max",
   minCorpusSessions: "min", minCorpusAggregateSavedPct: "min",
   minCorpusMedianSavedPct: "min", maxNegativeControlSavedPct: "max",
   maxSessionContributionShare: "max", maxSessionExpansionPct: "max",
+  minL3Requests: "min", minCorpusHoldoutSessions: "min",
+  minCorpusNegativeControlSessions: "min",
 };
 
 function resolveThresholds(opts) {
@@ -157,8 +164,39 @@ function sessionTurns(session) {
  */
 export function simulateSessionDedup(corpusSessions, opts = {}) {
   const t = resolveThresholds(opts && typeof opts === "object" ? opts : {});
-  const sessions = (Array.isArray(corpusSessions) ? corpusSessions : [])
+  const rawSessions = (Array.isArray(corpusSessions) ? corpusSessions : [])
     .filter((s) => s && typeof s === "object" && sessionTurns(s));
+  // Dedup sesi: id sama ATAU konten sama (hash turn+flag kontrol)
+  // dihitung sekali — salinan sesi tidak menggelembungkan jumlah
+  // sesi/holdout/kontrol negatif.
+  const seenIds = new Set();
+  const seenContent = new Set();
+  const sessions = [];
+  let duplicateSessionsDropped = 0;
+  // Urut (id, hash konten) dulu: shuffle input = dedup identik.
+  const hashed = rawSessions.map((session) => ({
+    session,
+    contentHash: createHash("sha256").update(JSON.stringify([
+      session.negativeControl === true,
+      sessionTurns(session).map((turn) => [
+        turn?.kind || null, turn?.id || null,
+        typeof turn?.text === "string" ? turn.text : "",
+        turn?.isError === true,
+      ]),
+    ])).digest("hex"),
+  })).sort((a, b) =>
+    String(a.session.id || "").localeCompare(String(b.session.id || ""))
+    || a.contentHash.localeCompare(b.contentHash));
+  for (const { session, contentHash } of hashed) {
+    const id = typeof session.id === "string" && session.id ? session.id : null;
+    if ((id && seenIds.has(id)) || seenContent.has(contentHash)) {
+      duplicateSessionsDropped++;
+      continue;
+    }
+    if (id) seenIds.add(id);
+    seenContent.add(contentHash);
+    sessions.push(session);
+  }
   const perSession = [];
   let duplicateReplacements = 0;
   let firstOccurrencePreserved = true;
@@ -221,7 +259,9 @@ export function simulateSessionDedup(corpusSessions, opts = {}) {
   }
 
   const holdout = perSession.filter((s) => s.holdout);
-  const evalSet = holdout.length ? holdout : perSession;
+  // Holdout kosong TIDAK fallback ke train: evaluator menandai
+  // INSUFFICIENT; agregat dari set kosong = 0.
+  const evalSet = holdout;
   const totalBaseline = evalSet.reduce((s, x) => s + x.baselineChars, 0);
   const totalSaved = evalSet.reduce((s, x) => s + x.savedChars, 0);
   // Cap kontribusi: satu sesi tidak boleh menyumbang lebih dari
@@ -232,14 +272,15 @@ export function simulateSessionDedup(corpusSessions, opts = {}) {
   const cappedSaved = evalSet.reduce(
     (s, x) => s + Math.min(x.savedChars, capChars), 0);
   const savedPcts = evalSet.map((s) => s.savedPct).sort((a, b) => a - b);
-  const ncSet = evalSet.filter((s) => s.negativeControl);
-  const ncAll = perSession.filter((s) => s.negativeControl);
-  const ncUse = ncSet.length ? ncSet : ncAll;
+  // Kontrol negatif dievaluasi dari SEMUA sesi kontrol (lebih
+  // ketat + minimumnya tidak bergantung undian holdout).
+  const ncUse = perSession.filter((s) => s.negativeControl);
   const ncBaseline = ncUse.reduce((s, x) => s + x.baselineChars, 0);
   const ncSaved = ncUse.reduce((s, x) => s + x.savedChars, 0);
 
   return {
     sessions: perSession.length,
+    duplicateSessionsDropped,
     holdoutSessions: holdout.length,
     trainSessions: perSession.length - holdout.length,
     duplicateReplacements,
@@ -301,7 +342,15 @@ export function evaluateCompressionGateU2(input = {}, opts = {}) {
   const usageRows = Array.isArray(src.usageRows) ? src.usageRows : [];
   const corpusSessions = Array.isArray(src.corpusSessions) ? src.corpusSessions : null;
   const t = resolveThresholds(o);
-  const synthetic = o.synthetic === true || (events.length === 0 && !!corpusSessions?.length);
+  // Penanda generator korpus sintetis: data berpenanda ini tidak
+  // pernah boleh jadi GO penuh walau caller mengklaim live.
+  const SYNTHETIC_MARKER = /^(?:req-sintetis-|req-yatim-|prov-sintetis-|model-sintetis-)/;
+  const hasMarker = (row) => !!row && typeof row === "object" && [
+    row.requestId, row.provider, row.model,
+  ].some((v) => typeof v === "string" && SYNTHETIC_MARKER.test(v));
+  const syntheticMarkersDetected = events.some(hasMarker) || usageRows.some(hasMarker);
+  const synthetic = o.synthetic === true || syntheticMarkersDetected
+    || (events.length === 0 && !!corpusSessions?.length);
 
   const reasons = [];            // NO_GO / INSUFFICIENT
   const conditionalReasons = [];
@@ -312,13 +361,52 @@ export function evaluateCompressionGateU2(input = {}, opts = {}) {
     { events, usageRows },
     { legacyWindowExplicit: o.legacyWindowExplicit === true });
 
-  // ---- L0 kecukupan ----
+  // Klasifikasi joined/missing/orphan/noUsage (cermin gate U1):
+  // L0 span/hari/jendela HANYA dari baris eligible — event noUsage
+  // nyasar di masa jauh tidak boleh mengangkat span, ts orphan
+  // usage (eligible) ikut dihitung.
   const keyedEvents = events.filter((ev) => ev && typeof ev === "object"
     && typeof ev.requestId === "string" && ev.requestId
     && Number.isInteger(ev.attemptSeq) && ev.attemptSeq > 0);
-  const tsList = keyedEvents
-    .map((ev) => ev.ts)
-    .filter((ts) => typeof ts === "number" && Number.isFinite(ts) && ts > 0)
+  const usageByKey = new Map();
+  const usageRequestIds = new Set();
+  for (const row of usageRows) {
+    if (!row || typeof row.requestId !== "string" || !row.requestId) continue;
+    if (!Number.isInteger(row.attemptSeq) || row.attemptSeq <= 0) continue;
+    usageRequestIds.add(row.requestId);
+    const key = `${row.requestId}#${row.attemptSeq}`;
+    if (!usageByKey.has(key)) usageByKey.set(key, row);
+  }
+  const joinedPairs = [];
+  const eligibleTsRaw = [];
+  const seenEventKeys = new Set();
+  for (const ev of keyedEvents) {
+    const key = `${ev.requestId}#${ev.attemptSeq}`;
+    if (seenEventKeys.has(key)) continue;
+    seenEventKeys.add(key);
+    const usage = usageByKey.get(key);
+    if (usage) {
+      joinedPairs.push({ ev, usage });
+      eligibleTsRaw.push(ev.ts);
+    } else if (usageRequestIds.has(ev.requestId)) {
+      eligibleTsRaw.push(ev.ts); // missing = eligible
+    }
+    // noUsage: di luar eligible, ts-nya tidak dihitung L0.
+  }
+  for (const [key, row] of usageByKey) {
+    if (seenEventKeys.has(key)) continue;
+    // Orphan = eligible; ts dari ts numerik atau timestamp ISO.
+    eligibleTsRaw.push(typeof row.ts === "number" ? row.ts
+      : typeof row.timestamp === "string" ? Date.parse(row.timestamp) : NaN);
+  }
+
+  // ---- L0 kecukupan ----
+  // ts di luar rentang Date sah (±8.64e15) disaring: toISOString
+  // pada ts raksasa melempar RangeError, evaluator tidak boleh throw.
+  const MAX_DATE_MS = 8_640_000_000_000_000;
+  const tsList = eligibleTsRaw
+    .filter((ts) => typeof ts === "number" && Number.isFinite(ts)
+      && ts > 0 && ts <= MAX_DATE_MS)
     .sort((a, b) => a - b);
   const spanHours = tsList.length >= 2
     ? (tsList[tsList.length - 1] - tsList[0]) / 3600_000 : 0;
@@ -340,24 +428,6 @@ export function evaluateCompressionGateU2(input = {}, opts = {}) {
     if (r === "eligible_below_min") continue; // sudah L0 insufficient
     reasons.push(r);
   }
-
-  // Joined pairs + per-request attempt joined pertama.
-  const usageByKey = new Map();
-  for (const row of usageRows) {
-    if (!row || typeof row.requestId !== "string" || !row.requestId) continue;
-    if (!Number.isInteger(row.attemptSeq) || row.attemptSeq <= 0) continue;
-    const key = `${row.requestId}#${row.attemptSeq}`;
-    if (!usageByKey.has(key)) usageByKey.set(key, row);
-  }
-  const joinedPairs = [];
-  const seenEventKeys = new Set();
-  for (const ev of keyedEvents) {
-    const key = `${ev.requestId}#${ev.attemptSeq}`;
-    if (seenEventKeys.has(key)) continue;
-    seenEventKeys.add(key);
-    const usage = usageByKey.get(key);
-    if (usage) joinedPairs.push({ ev, usage });
-  }
   const retryShare = joinedPairs.length
     ? joinedPairs.filter((p) => p.ev.attemptSeq > 1).length / joinedPairs.length : 0;
   if (retryShare > t.maxRetryShare) conditionalReasons.push("retry_share_above_30pct");
@@ -377,7 +447,21 @@ export function evaluateCompressionGateU2(input = {}, opts = {}) {
   let cacheHeavyCount = 0;
   const cacheHeavyRatios = [];
   const finalSourceCounts = {};
+  // Konsistensi finalTokensEst vs baseline-net bila field ada:
+  // toleransi max(4 token, 2% baseline) per event (pembulatan
+  // estimator); >1% event tercek tak konsisten = NO_GO.
+  let finalCheckedCount = 0;
+  let finalInconsistentCount = 0;
   for (const { ev, usage } of perRequest) {
+    if (typeof ev.finalTokensEst === "number" && Number.isFinite(ev.finalTokensEst)
+      && ev.finalTokensEst >= 0
+      && typeof ev.baselineTokensEst === "number" && Number.isFinite(ev.baselineTokensEst)
+      && typeof ev.netSavedTokensEst === "number" && Number.isFinite(ev.netSavedTokensEst)) {
+      finalCheckedCount++;
+      const expected = ev.baselineTokensEst - ev.netSavedTokensEst;
+      const tolerance = Math.max(4, Math.abs(ev.baselineTokensEst) * 0.02);
+      if (Math.abs(ev.finalTokensEst - expected) > tolerance) finalInconsistentCount++;
+    }
     const prompt = usage.promptTokens;
     if (typeof prompt !== "number" || !Number.isFinite(prompt) || prompt <= 0) continue;
     const fin = finalTokensEstOf(ev);
@@ -405,7 +489,9 @@ export function evaluateCompressionGateU2(input = {}, opts = {}) {
     if (medianRatio < t.calibrationMedianMin || medianRatio > t.calibrationMedianMax) {
       reasons.push("calibration_median_out_of_range");
     }
-    if (p10 !== null && p10 > 0 && p90 / p10 > t.maxCalibrationP90P10Ratio) {
+    // p10=0 dengan p90>0 = spread tak hingga, bukan lolos diam-diam.
+    if (p10 !== null && (p10 === 0 ? p90 > 0
+      : p90 / p10 > t.maxCalibrationP90P10Ratio)) {
       reasons.push("calibration_spread_above_3x");
     }
     if (medianAbsDev !== null && medianAbsDev > t.maxCalibrationMedianAbsDev) {
@@ -420,6 +506,9 @@ export function evaluateCompressionGateU2(input = {}, opts = {}) {
       if (Math.abs(fm / medianRatio - 1) > t.maxFormatBiasRatio) formatBias = true;
     }
     if (formatBias) reasons.push("format_bias_above_30pct");
+  }
+  if (finalCheckedCount > 0 && finalInconsistentCount / finalCheckedCount > 0.01) {
+    reasons.push("final_tokens_inconsistent");
   }
 
   // ---- L3 distribusi per-request ----
@@ -453,7 +542,16 @@ export function evaluateCompressionGateU2(input = {}, opts = {}) {
   const sortedPcts = [...netPcts].sort((a, b) => a - b);
   const shareNegative = netPcts.length ? negativeCount / netPcts.length : 0;
   const aggregateNetPct = baselineTokens > 0 ? netConservativeTokens / baselineTokens : null;
-  const ci = bootstrapCi(netPcts, { seed: o.bootstrapSeed, resamples: o.bootstrapResamples });
+  // Verdict: seed tetap + resamples minimum 1000 — caller tidak
+  // boleh mengutak-atik CI sampai lolos. allowTestThresholds hanya
+  // membuka bootstrap ini, BUKAN ambang verdict.
+  const ci = o.allowTestThresholds === true
+    ? bootstrapCi(netPcts, { seed: o.bootstrapSeed, resamples: o.bootstrapResamples })
+    : bootstrapCi(netPcts, {
+      seed: 20261221,
+      resamples: Math.max(1000,
+        Number.isInteger(o.bootstrapResamples) ? o.bootstrapResamples : 2000),
+    });
   positiveNets.sort((a, b) => b - a);
   const top1Count = Math.max(1, Math.ceil(netPcts.length * 0.01));
   const totalPositive = positiveNets.reduce((s, v) => s + v, 0);
@@ -461,6 +559,7 @@ export function evaluateCompressionGateU2(input = {}, opts = {}) {
     ? positiveNets.slice(0, top1Count).reduce((s, v) => s + v, 0) / totalPositive : 0;
   const pxpipeInvalidRatio = pxpipeApplied > 0 ? pxpipeInvalid / pxpipeApplied : 0;
 
+  if (netPcts.length < t.minL3Requests) insufficient.push("l3_requests_below_min");
   if (netPcts.length) {
     if (aggregateNetPct === null || aggregateNetPct <= 0) reasons.push("net_pct_non_positive");
     if (shareNegative > t.maxNegativeShare) reasons.push("negative_share_above_40pct");
@@ -494,7 +593,15 @@ export function evaluateCompressionGateU2(input = {}, opts = {}) {
   } else {
     l4 = simulateSessionDedup(corpusSessions, o);
     if (l4.sessions < t.minCorpusSessions) insufficient.push("corpus_sessions_below_min");
-    else {
+    if (l4.holdoutSessions < t.minCorpusHoldoutSessions) {
+      insufficient.push("corpus_holdout_below_min");
+    }
+    if (l4.negativeControlSessions < t.minCorpusNegativeControlSessions) {
+      insufficient.push("corpus_negative_control_below_min");
+    }
+    if (l4.sessions >= t.minCorpusSessions
+      && l4.holdoutSessions >= t.minCorpusHoldoutSessions
+      && l4.negativeControlSessions >= t.minCorpusNegativeControlSessions) {
       if (l4.cappedAggregateSavedPct < t.minCorpusAggregateSavedPct) {
         reasons.push("corpus_aggregate_saved_below_5pct");
       }
@@ -530,6 +637,7 @@ export function evaluateCompressionGateU2(input = {}, opts = {}) {
     v: 1,
     verdict,
     synthetic,
+    syntheticMarkersDetected,
     reasons: [...new Set([...insufficient, ...reasons])],
     conditionalReasons: [...new Set(conditionalReasons)],
     scope: "post_translate_chatcore",
@@ -553,6 +661,8 @@ export function evaluateCompressionGateU2(input = {}, opts = {}) {
         medianAbsDev, correctionK, cacheHeavyCount,
         cacheHeavyMedianRatio: median([...cacheHeavyRatios].sort((a, b) => a - b)),
         finalTokensSource: finalSourceCounts,
+        finalCheckedCount, finalInconsistentCount,
+        finalConsistencyTolerance: "max(4,2pct_baseline)",
       },
       l3: {
         requests: netPcts.length,
