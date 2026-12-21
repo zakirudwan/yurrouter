@@ -10,6 +10,7 @@
    mode gelap/terang ikut token -soft (0.16 terang, 0.18 gelap). */
 
 :root {
+  --yr-canvas: #F6F8FD;
   --yr-accent: var(--color-brand-500);
   --yr-accent-soft: var(--color-brand-50);
   --yr-accent-ring: color-mix(in srgb, var(--yr-accent) 38%, transparent);
