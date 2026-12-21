@@ -9,7 +9,7 @@ import { buildStreamErrorBytes } from "../../utils/streamHelpers.js";
 import { buildRequestDetail, extractRequestConfig, saveUsageStats, formatDoneLine } from "./requestDetail.js";
 import { saveRequestDetail } from "@/lib/usageDb.js";
 import { SSE_HEADERS_CORS as SSE_HEADERS } from "../../utils/sseConstants.js";
-import { upstreamResponseHeaders } from "../../utils/upstreamHeaders.js";
+import { upstreamResponseHeaders, markUpstreamSetCookie } from "../../utils/upstreamHeaders.js";
 import { createPiiUnmaskStream } from "@/lib/yur/piiMasking.js";
 
 // Codex returns Responses API SSE → which client format to translate INTO, by request sourceFormat.
@@ -118,9 +118,23 @@ export async function handleStreamingResponse({ providerResponse, provider, mode
     console.error("[RequestDetail] Failed to save streaming request:", err.message);
   });
 
+  // Cache-Control/Vary upstream diteruskan (sinyal store-block cache),
+  // tapi direktif lemah upstream (mis. public) tidak menimpa
+  // no-cache bawaan SSE — hanya no-store/private yang menang.
+  const upstreamHeaders = upstreamResponseHeaders(providerResponse.headers);
+  const upstreamCc = upstreamHeaders["cache-control"] || "";
+  const ccTokens = upstreamCc.split(",").map((t) => t.split(/[;=]/)[0].trim().toLowerCase());
+  const keepSseCacheControl = upstreamCc
+    && !ccTokens.includes("no-store") && !ccTokens.includes("private");
   return {
     success: true,
-    response: new Response(responseBody, { headers: { ...SSE_HEADERS, ...upstreamResponseHeaders(providerResponse.headers) } })
+    response: markUpstreamSetCookie(new Response(responseBody, {
+      headers: {
+        ...SSE_HEADERS,
+        ...upstreamHeaders,
+        ...(keepSseCacheControl ? { "Cache-Control": SSE_HEADERS["Cache-Control"] } : {}),
+      },
+    }), providerResponse.headers),
   };
 }
 

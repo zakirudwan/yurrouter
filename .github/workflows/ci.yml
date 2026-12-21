@@ -141,6 +141,10 @@ jobs:
         # (upstream-selektif-20261221 + upstream-selektif-chat-20261221)
         # — placeholder tersimpan, cache no-store, pool exclusion,
         # expiry fail-closed. Allowlist 234, advisory 391 (8 shard).
+        # Fix P2 reviewer 21 Des 2026: file terakhir daftar
+        # (upstream-cache-signal-wiring-20261221) — sinyal store-block
+        # upstream lewat chatCore asli ke finish() + boolean expiry.
+        # Allowlist 235, advisory 391 (8 shard).
         # combo-empty-failover (timer deadline), web-cookie-validation
         # (replika logika di tes, bukan produk),
         # opencode-executor-proxy-forwarding (flaky timeout rerun,
@@ -350,7 +354,8 @@ jobs:
             unit/xiaomi-mimo-login-session-security.test.js \
             unit/headroom-responses-format.test.js \
             unit/upstream-selektif-20261221.test.js \
-            unit/upstream-selektif-chat-20261221.test.js; do
+            unit/upstream-selektif-chat-20261221.test.js \
+            unit/upstream-cache-signal-wiring-20261221.test.js; do
             if [ -f "$f" ]; then files="$files $f"; else missing="$missing $f"; fi
           done
           if [ -n "$missing" ]; then

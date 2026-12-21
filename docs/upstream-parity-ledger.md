@@ -103,3 +103,52 @@ Ditunda batch ini (belum diadopsi, bukan ditolak permanen):
   key yang ada dipertahankan apa adanya.
 - **Budget-per-key** — tetap dilarang hidup tanpa keputusan user
   eksplisit (lihat bagian di atas).
+
+### Kualifikasi reviewer independen + fix P2 (21 Desember 2026)
+
+Reviewer REVISE 1 P2 + 4 P3 atas batch selektif di atas:
+
+- **P2-1 (diperbaiki)**: baris "Semantic-cache no-store" di atas
+  semula hanya terbukti di helper `responseCacheStoreBlocked` +
+  `finish()` dengan header buatan tes — handler chatCore
+  (non-streaming, SSE→JSON, streaming) men-strip header upstream
+  sebelum `finish()` melihatnya, jadi respons `no-store`/`private`/
+  `Vary: *`/`Set-Cookie` upstream tetap tersimpan di jalur produksi.
+  Fix: `cache-control` + `vary` ikut `upstreamResponseHeaders`
+  (diteruskan ke client; di streaming direktif lemah upstream tidak
+  menimpa `no-cache` bawaan SSE, hanya `no-store`/`private` menang),
+  SSE→JSON kini juga meneruskan header upstream, dan `Set-Cookie`
+  upstream hanya diteruskan sebagai penanda kehadiran internal di
+  objek Response (Symbol `markUpstreamSetCookie`/
+  `hasUpstreamSetCookie`) yang diperiksa `finish()` — nilai cookie
+  tidak pernah bocor ke client. Bukti wiring lewat chatCore asli
+  (mock hanya executor upstream + usageDb):
+  `tests/unit/upstream-cache-signal-wiring-20261221.test.js`.
+  Pelajaran: helper + unit hijau ≠ terbukti; sinyal harus sampai
+  jalur produksi.
+- **P3-1 (kualifikasi jujur, tidak diubah)**: exclusion pool hanya
+  terakumulasi pada fallback akun keyed. Provider no-auth:
+  `markAccountUnavailable("noauth")` mengembalikan
+  `shouldFallback: false`, jadi satu percobaan saja — pool hasil
+  rotasi yang gagal tidak di-exclude dan tidak dicoba ulang pool
+  berikutnya dalam turn yang sama. Set exclusion juga hidup di
+  `handleSingleModelChat`, jadi reset per anggota combo (bukan per
+  request combo utuh). Akumulasi no-auth butuh batas retry eksplisit
+  (tanpa itu loop fallback bisa berputar pada koneksi virtual yang
+  sama) — batch tersendiri, bukan tambalan murah.
+- **P3-2 (diperbaiki)**: expiry boolean tanpa `refreshToken` semula
+  memicu refresh karena `parseTimeMs` memakai `new Date(true)`
+  (epoch+1ms = terlihat kedaluwarsa). `parseTimeMs` kini menolak
+  boolean eksplisit sebagai invalid; dengan `refreshToken` tetap
+  refresh (fail-closed slice 4), tanpa `refreshToken` dispatch apa
+  adanya.
+- **P3-3 (residual dicatat, tidak diubah)**: rotasi habis + pool
+  strict = intended pool strict tanpa URL, gate `proxyFetch`
+  menolak egress direct — kecuali proxy env legacy
+  (`HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`) terpasang: env proxy itu
+  mengisi `proxyUrl` sehingga request egress lewat env proxy, bukan
+  ditolak gate. Env `NO_PROXY` yang cocok mengosongkan env proxy dan
+  gate tetap menolak. Perilaku env legacy dipertahankan apa adanya
+  batch ini.
+- **P3-4 (dicatat saja)**: flaky residual suite allowlist tetap
+  ditangani `--retry=1` mode CI; tidak ada perubahan batch ini.

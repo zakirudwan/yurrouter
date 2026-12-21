@@ -12,6 +12,11 @@ const refreshLocks = new Map();
 
 function parseTimeMs(value) {
   if (value === undefined || value === null || value === "") return null;
+  // Boolean bukan waktu: new Date(true) = epoch+1ms membuat expiry
+  // boolean terlihat kedaluwarsa dan memicu refresh walau tanpa
+  // refreshToken. Invalid eksplisit -> jalur fail-closed slice4
+  // (refresh hanya bila ada refreshToken).
+  if (typeof value === "boolean") return null;
   if (typeof value === "number") {
     return value < 1e12 ? value * 1000 : value;
   }
