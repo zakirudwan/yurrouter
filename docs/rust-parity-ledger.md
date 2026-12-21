@@ -117,3 +117,161 @@ selama fallback > 0 atau ada unit gagal gate.
   KALAH gate 1.5x di 4/4 ukuran gate (L2 kecil 0.17x, sedang
   0.06x, besar 0.11x, claude-array 0.05x; VM 21 Des 2026):
   flag tetap opt-in, default injector JS asli.
+
+## Batch chat-script (21 Des 2026)
+- Unit: `injectChatScript` (open-sse/rtk/systemInject.js) ->
+  plan Rust 0/1 op (rust/yur-native/src/chat_script.rs) dari
+  proyeksi sadar-dispatch per label format, JS apply satu operasi
+  ke referensi asli (identitas utuh, return boolean identik).
+  Flag terpisah YUR_NATIVE_CHAT_SCRIPT=1 persis, default
+  mati/JS asli, addon malas. JS asli utuh di bawah wrapper;
+  semantik asal persis (dispatch label saja, cap 20/8000/64000
+  tolak, alternasi user..assistant, gerbang tool-result,
+  idempotensi exact/Kiro SEP, history Kiro non-array
+  dipertahankan).
+- Privasi: isi turns tidak menyeberang (role enum + panjang
+  content saja; seq dibangun JS dari turns asli saat apply),
+  isi body tidak menyeberang (role/type enum, boolean
+  tool-result/previous_response_id/conversation/modelId-presence,
+  boolean alreadyInjected/idempotent dari perbandingan eksak JS
+  sesudah descriptor-walk data polos). Cabang tak terpilih +
+  ekor sesudah idx+seq tidak dibaca; scan modelId Kiro cermin
+  titik berhenti JS. Fallback JS asli sekali bila proyeksi/
+  addon/envelope/plan tidak layak (getter/proxy/non-polos/
+  warisan proto/hole berproto/cap 1MiB/10000 item hanya yang
+  dipindai; function/String-object HANYA di posisi yang
+  ditraversal — turn/content turns/item — sedangkan role
+  String-object/function pada item body hanya enum "other"
+  sehingga native none identik JS, bukan fallback); apply
+  throw return false fail-open tanpa fallback ganda (Kiro
+  history absent dibuat [] lalu unshift throw -> []
+  tertinggal, sama JS).
+- Golden: 454 kasus direkam JS hidup
+  (rust/yur-native/scripts/gen-chat-script-golden.mjs ->
+  fixtures/chat-script-golden.json; dispatch semua format+asing,
+  tool-gate, cap turns, idempotensi exact/SEP, unicode),
+  replay Rust 454/454 + vitest differential flag on/off identik
+  JSON+identitas+return (tests/unit/native-chat-script.test.js,
+  masuk allowlist CI). Fuzz differential 20000 kasus mismatch 0,
+  native semua (scripts/fuzz-chat-script.mjs). Mutation gerbang
+  tool-result Rust tertangkap golden, revert bersih.
+- Bench (scripts/bench-chat-script.mjs, warmup sekuensial):
+  L2 penuh KALAH gate 1.5x di 3/3 ukuran gate (kecil 0.38x,
+  sedang 0.25x, kiro-history 0.72x; besar non-gate 0.22x;
+  angka VM 21 Des 2026). Kesimpulan jujur: TIDAK di-wire
+  default; flag tetap opt-in, default injector JS asli.
+  Bench nol ukuran gate = kesimpulan non-gate, bukan lulus.
+- REVISE reviewer P2+2P3 (21 Des 2026, belum commit): P2
+  override method array yang dipanggil JS asli kini fallback —
+  turns[Symbol.iterator] (for-of), arr.slice (sameSeq),
+  content.some (gerbang tool-result), history.find (scan
+  modelId Kiro), own maupun polusi Array.prototype (termasuk
+  getter proto + array relevan null-proto), hanya pada array/
+  titik yang benar-benar dipanggil JS (presisi dispatch tetap
+  native); own splice/unshift identik apply native, bukan
+  temuan. P3a scan turns berhenti di penolak per-turn pertama
+  (role asing/content kosong/>8000/total>64000 dkk): ekor
+  getter sesudahnya tidak dibaca (native none), alternasi/
+  awal/akhir tetap sesudah loop penuh. P3b envelope "error"
+  hadir bentuk apa pun (bukan hanya string) -> fallback.
+  Golden 454 diregen JS hidup: expected/result utuh, proyeksi
+  21 kasus turns-invalid terpotong di penolak pertama (byte
+  proyeksi 125217 -> 124524), replay Rust 454/454.
+- FIX2 re-reviewer P2 residual kelas method array (21 Des 2026,
+  belum commit): seq.every Kiro diasert intrinsik hanya bila
+  history.length >= seq.length (polusi every true/false/throw
+  fallback; history pendek/absent tetap native); norm.map
+  diasert intrinsik proto sebelum chatSeq pertama di titik JS
+  memanggilnya (seq malas sesudah gerbang cabang; Kiro sesudah
+  scan modelId) karena native memanggil map 2x vs JS 1x
+  (polusi bergantian/throw panggilan-2 fallback, map JS
+  sekali); dispatch format switch manual menggantikan
+  CHAT_FORMATS.includes (polusi includes tidak mengubah
+  label); ArraySpeciesCreate slice+map: own constructor hadir
+  bentuk apa pun pada array slice, atau resolusi
+  constructor/Symbol.species bukan intrinsik import, ->
+  fallback descriptor-only tanpa memicu getter (tes Claude/
+  Gemini constructor getter throw, species getter throw,
+  Array.prototype.constructor polusi; presisi gerbang gagal
+  tetap native). Selaras kelas sama di system-inject lama:
+  envelope "error" hadir bentuk apa pun -> fallback + tag
+  format switch manual. Golden/fuzz/allowlist/cargo di bawah
+  batch ini; wording ini dibuktikan tes FIX2 di
+  tests/unit/native-chat-script.test.js +
+  native-system-inject.test.js.
+- FIX3 re-reviewer P2 kelas intrinsik (21 Des 2026, belum
+  commit): intrinsik yang dipakai native ditangkap saat
+  import + dicek native code (bukan native = tidak layak,
+  di bawah asumsi bootstrap utuh saat import — batas FIX4
+  di bawah, bukan selamanya tanpa syarat):
+  Array.isArray, JSON.stringify/parse,
+  Object.getOwnPropertyDescriptor/getPrototypeOf/keys, Set
+  (+has/add/delete), types.isProxy, Number.isInteger,
+  String startsWith/endsWith/charCodeAt, Symbol
+  iterator/species; push internal diganti index-assign,
+  Math.min diganti ternary (polusi Math.min tidak lagi
+  mengubah head alreadyInjected jadi duplikat), Object.assign/
+  join/for-of internal dihilangkan. Intrinsik yang dipanggil
+  JS asli diasert descriptor-only persis di titik panggil JS:
+  Array.isArray sesudah body valid sebelum turns (binding
+  global Array ikut dicek), norm.push turn-valid pertama,
+  JSON.stringify di titik sameSeq (binding global JSON ikut
+  dicek), startsWith/endsWith Kiro hanya sesudah exact
+  mismatch (short-circuit). Polusi throw-first/palsu di
+  titik itu -> fallback JS asli sekali yang mengonsumsinya;
+  presisi body/turns invalid, gerbang gagal, Kiro (sameSeq)
+  tetap native counter polusi 0. JSON.parse palsu/throw dan
+  GOPD/GPO/keys/Set/isProxy polusi tidak dikonsumsi native
+  (tangkapan import). Asert intrinsik di apply throw
+  (native-only, sebelum mutasi) -> fallback JS sekali, bukan
+  false tanpa fallback; apply throw mutasi
+  (frozen/sealed/setter) tetap false tanpa fallback ganda.
+  RESIDUAL pre-existing system-inject (BUKAN tuntas, tidak
+  diklaim): method yang dipanggil injector system JS asli —
+  content/history.some, haystack.split(SEP).includes,
+  arr.findIndex, c/sys.parts.push+unshift,
+  Object.prototype.hasOwnProperty.call, startsWith
+  CLAUDE_SYSTEM_PROMPT, Array.isArray titik system — belum
+  diasert di titik panggilnya; tangkapan intrinsik internal
+  FIX3 hanya menutup pemakaian internal bersama, bukan
+  kelas JS-called system-inject. Golden/fuzz/allowlist/
+  cargo di bawah batch ini; wording FIX3 dibuktikan tes
+  FIX3 di tests/unit/native-chat-script.test.js.
+- FIX4 re-reviewer P2 toJSON implisit + P3 Buffer/wording
+  (21 Des 2026, belum commit): JSON.stringify tangkapan
+  import tetap lookup toJSON lewat prototipe, jadi
+  serialisasi proyeksi kini MANUAL tanpa toJSON (descriptor
+  data own + Object.keys tangkapan; primitif lewat stringify
+  tangkapan) di chat-script DAN system-inject lama
+  (kelas sama ditutup sekalian, bukan residual) —
+  Object.prototype.toJSON pengubah proyeksi dan
+  Array.prototype.toJSON throw-first tidak lagi dikonsumsi
+  native, termasuk gerbang gagal/Kiro/turns+body invalid
+  yang di JS asli tidak pernah stringify (tetap native,
+  counter toJSON 0). alreadyInjected mengasert descriptor
+  toJSON Object/Array.prototype persis di titik sameSeq JS
+  (hadir bentuk apa pun termasuk getter -> fallback JS
+  asli sekali yang mengonsumsinya); own toJSON elemen head
+  maupun nested (non-enumerable/getter/pengubah/throw-first)
+  fallback di walkPlain descriptor-only. P3
+  Buffer.byteLength (tangkapan identitas, bukan native
+  code) kini try/catch + validasi number integer rentang
+  UTF-8 [len, 3*len] di kedua titik injector: polusi
+  sebelum import throw/string/NaN/0/negatif/huge ->
+  fallback JS asli sekali, tidak lolos keluar
+  injectChatScript/injectSystemPrompt dan tidak lolos cap;
+  palsu yang mengembalikan angka dalam rentang tidak
+  terdeteksi (cap saja, proyeksi sudah dibatasi state).
+  Wording bootstrap dibatasi jujur: cek "native code"
+  bertumpu pada Function.prototype.toString +
+  String.prototype.indexOf apa adanya saat import dan
+  binding global/prototipe diasumsikan utuh saat import —
+  polusi sebelum import yang memalsukan bootstrap itu
+  (mis. Function.prototype.toString/String.indexOf spoof
+  menerima isArray palsu) adalah RESIDUAL di luar jaminan,
+  bukan "tidak layak selamanya" mutlak. Residual
+  pre-existing system-inject JS-called di FIX3 tetap
+  berlaku apa adanya. Golden/fuzz/allowlist/cargo di
+  bawah batch ini; wording FIX4 dibuktikan tes FIX4 di
+  tests/unit/native-chat-script.test.js +
+  native-system-inject.test.js.

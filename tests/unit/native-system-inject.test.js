@@ -207,6 +207,20 @@ describe("fallback matrix (flag nyala, JS asli sekali, hasil identik)", () => {
     expect(systemInjectPlanJson("bukan json")).toBeNull();
   });
 
+  it("polusi Array.prototype.includes: tag format proyeksi tetap switch", () => {
+    const original = Object.getOwnPropertyDescriptor(Array.prototype, "includes");
+    Object.defineProperty(Array.prototype, "includes", {
+      value: () => false, writable: true, enumerable: false, configurable: true,
+    });
+    try {
+      const proj = projectSystemInject(
+        { system: "sys" }, FORMATS.CLAUDE, P, undefined, false);
+      expect(proj.format).toBe("claude");
+    } finally {
+      Object.defineProperty(Array.prototype, "includes", original);
+    }
+  });
+
   it("addon hilang / throw / envelope sampah: subprocess fallback JS sekali", () => {
     const dir = mkdtempSync(join(tmpdir(), "yur-sysinject-"));
     const script = join(dir, "run.mjs");
@@ -238,7 +252,22 @@ describe("fallback matrix (flag nyala, JS asli sekali, hasil identik)", () => {
     const garbage = run({ YUR_NATIVE_PATH: fakeGarbage });
     expect(garbage.body.messages[0].content).toBe("hello\n\nPROMPT_X");
     expect(garbage.stats).toEqual({ native: 0, fallback: 1 });
-  });
+
+    // Selaras chat-script P3b: "error" hadir bentuk apa pun
+    // (bukan hanya string) = envelope rusak -> fallback, walau
+    // result tampak sah. Plan none palsu tidak boleh menelan
+    // injeksi JS asli.
+    const fakeErrorNonString = join(dir, "fake-error-nonstring.js");
+    writeFileSync(fakeErrorNonString, `module.exports = { hello: () => "hello from yur-native", systemInjectPlan: () => JSON.stringify({ error: JSON.parse(process.env.FAKE_ERROR_JSON), result: { op: "none" } }) };`);
+    for (const fakeErrorJson of ["42", "null", "true", "{}", "[]"]) {
+      const out = run({
+        YUR_NATIVE_PATH: fakeErrorNonString,
+        FAKE_ERROR_JSON: fakeErrorJson,
+      });
+      expect(out.body.messages[0].content, fakeErrorJson).toBe("hello\n\nPROMPT_X");
+      expect(out.stats, fakeErrorJson).toEqual({ native: 0, fallback: 1 });
+    }
+  }, 60000);
 });
 
 describe("apply throw fail-open tanpa fallback ganda", () => {
@@ -402,5 +431,63 @@ describe("REVISE P3 hole proto fallback + bench nol gate", () => {
     expect(out).toContain("non-gate");
     expect(out).not.toContain("lulus gate");
     expect(out).toMatch(/kesimpulan:.*non-gate/);
+  }, 60000);
+});
+
+// FIX4 (kelas sama chat-script): stringify proyeksi
+// system-inject lama wajib tanpa toJSON implisit juga —
+// Object/Array.prototype.toJSON pengubah/throw-first tidak
+// boleh dikonsumsi native; injector JS asli tidak pernah
+// JSON.stringify, jadi jalur native tetap jalan counter 0.
+describe("FIX4 toJSON proyeksi system-inject", () => {
+  function withAdded(obj, key, value, fn) {
+    Object.defineProperty(obj, key, {
+      value, writable: true, enumerable: false, configurable: true,
+    });
+    try {
+      return fn();
+    } finally {
+      delete obj[key];
+    }
+  }
+  function warm() {
+    process.env.YUR_NATIVE_SYSTEM_INJECT = "1";
+    const body = { messages: [{ role: "user", content: "pemanasan" }] };
+    const before = systemInjectNativeStats();
+    injectSystemPrompt(body, FORMATS.OPENAI, P);
+    expect(systemInjectNativeStats().native).toBe(before.native + 1);
+  }
+
+  it("Object.prototype.toJSON pengubah proyeksi: native jalan, counter 0, prompt masuk", () => {
+    warm();
+    const counter = { calls: 0 };
+    const body = { messages: [{ role: "user", content: "hi" }] };
+    const before = systemInjectNativeStats();
+    withAdded(Object.prototype, "toJSON", function (key) {
+      counter.calls += 1;
+      if (key === "body") return {};
+      return this;
+    }, () => injectSystemPrompt(body, FORMATS.OPENAI, P));
+    const after = systemInjectNativeStats();
+    expect(after.native).toBe(before.native + 1);
+    expect(after.fallback).toBe(before.fallback);
+    expect(counter.calls).toBe(0);
+    expect(body.messages[0]).toEqual({ role: "system", content: P });
+  });
+
+  it("Array.prototype.toJSON throw-first: native jalan, counter 0, prompt masuk", () => {
+    warm();
+    const counter = { calls: 0 };
+    const body = { messages: [{ role: "user", content: "hi" }] };
+    const before = systemInjectNativeStats();
+    withAdded(Array.prototype, "toJSON", function () {
+      counter.calls += 1;
+      throw new Error("toJSON throw-first");
+    }, () => injectSystemPrompt(body, FORMATS.OPENAI, P));
+    const after = systemInjectNativeStats();
+    expect(after.native).toBe(before.native + 1);
+    expect(after.fallback).toBe(before.fallback);
+    expect(counter.calls).toBe(0);
+    expect(body.messages[0]).toEqual({ role: "system", content: P });
   });
 });

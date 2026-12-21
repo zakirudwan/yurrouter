@@ -31,6 +31,7 @@
 use napi_derive::napi;
 
 pub mod cache;
+pub mod chat_script;
 pub mod config_fallback;
 pub mod catalog;
 pub mod compress;
@@ -822,4 +823,11 @@ pub fn executor_plan(input: String) -> Option<String> {
 #[napi]
 pub fn system_inject_plan(input: String) -> Option<String> {
     system_inject::system_inject_plan_json(&input)
+}
+
+// Chat-script: rencana 0/1 op dari proyeksi sadar-dispatch
+// (chat_script.rs), isi turns tidak menyeberang. None = fallback.
+#[napi]
+pub fn chat_script_plan(input: String) -> Option<String> {
+    chat_script::chat_script_plan_json(&input)
 }

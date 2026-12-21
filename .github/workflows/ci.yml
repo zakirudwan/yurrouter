@@ -166,6 +166,7 @@ jobs:
             unit/revise-round2-ssrf.test.js \
             unit/chat-script-formats.test.js unit/mitm-p0-guard.test.js \
             unit/system-inject.test.js unit/native-system-inject.test.js \
+            unit/native-chat-script.test.js \
             unit/persona-inline-ttl-icon.test.js \
             unit/persona-ui-v2-roundtrip.test.js \
             unit/persona-dropped.test.js \

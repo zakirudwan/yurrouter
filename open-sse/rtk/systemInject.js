@@ -6,7 +6,12 @@ import { FORMATS } from "../translator/formats.js";
 import { CLAUDE_SYSTEM_PROMPT } from "../config/appConstants.js";
 import { OPENAI_BLOCK, CLAUDE_BLOCK, COMMANDCODE_BLOCK, RESPONSES_ITEM } from "../translator/schema/blocks.js";
 import { ROLE } from "../translator/schema/roles.js";
-import { systemInjectNativeEnabled, tryNativeInject } from "./systemInjectNative.js";
+import {
+  chatScriptNativeEnabled,
+  systemInjectNativeEnabled,
+  tryNativeChatScript,
+  tryNativeInject,
+} from "./systemInjectNative.js";
 
 const SEP = "\n\n";
 
@@ -341,7 +346,21 @@ function hasToolResultBlocks(content) {
     && (b.type === CLAUDE_BLOCK.TOOL_RESULT || b.type === COMMANDCODE_BLOCK.TOOL_RESULT || b.functionResponse));
 }
 
+// Pintu publik chat-script: DEFAULT injector JS asli di bawah; plan
+// Rust hanya opt-in YUR_NATIVE_CHAT_SCRIPT=1 persis per panggilan
+// (systemInjectNative.js: proyeksi sadar-dispatch tanpa isi turns
+// -> rencana 0/1 op -> apply satu operasi ke referensi asli,
+// fallback JS asli sekali bila tidak layak, apply throw return
+// false fail-open tanpa fallback ganda). Return boolean identik.
 export function injectChatScript(body, format, turns) {
+  if (chatScriptNativeEnabled()) {
+    return tryNativeChatScript(body, format, turns, () =>
+      injectChatScriptJs(body, format, turns));
+  }
+  return injectChatScriptJs(body, format, turns);
+}
+
+function injectChatScriptJs(body, format, turns) {
   try {
     if (!body || typeof body !== "object" || !Array.isArray(turns)) return false;
     if (turns.length < 2 || turns.length > CHAT_SCRIPT_MAX_TURNS) return false;
