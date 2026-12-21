@@ -12,10 +12,12 @@ mod antigravity;
 mod gemini_schema;
 mod js;
 mod plan;
+mod retry;
 mod session;
 mod transform;
 
 pub use plan::executor_plan;
+pub use retry::{retry_decision, RetryDecision, DEFAULT_RETRY_DELAY_MS};
 
 /// Envelope JSON-string untuk binding napi (pola translatorNative):
 /// input JSON executor_plan -> `{"result":{url,headers,body}}` atau

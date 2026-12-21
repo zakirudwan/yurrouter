@@ -1,0 +1,294 @@
+{
+  "generatedFrom": "open-sse/config/runtimeConfig.js + base.js tryRetry",
+  "counts": {
+    "cases": 18
+  },
+  "cases": [
+    {
+      "name": "503 default attempt 0",
+      "input": {
+        "customRetry": null,
+        "statusKey": "503",
+        "customNode": false,
+        "replayAllowed": true,
+        "usedAttempts": 0,
+        "hookDelay": "none"
+      },
+      "expected": {
+        "retry": true,
+        "wait_ms": 2000
+      }
+    },
+    {
+      "name": "503 default attempt 3 exhausted",
+      "input": {
+        "customRetry": null,
+        "statusKey": "503",
+        "customNode": false,
+        "replayAllowed": true,
+        "usedAttempts": 3,
+        "hookDelay": "none"
+      },
+      "expected": {
+        "retry": false,
+        "wait_ms": 0
+      }
+    },
+    {
+      "name": "503 default attempt 2 (terakhir sah)",
+      "input": {
+        "customRetry": null,
+        "statusKey": "503",
+        "customNode": false,
+        "replayAllowed": true,
+        "usedAttempts": 2,
+        "hookDelay": "none"
+      },
+      "expected": {
+        "retry": true,
+        "wait_ms": 2000
+      }
+    },
+    {
+      "name": "502 default",
+      "input": {
+        "customRetry": null,
+        "statusKey": "502",
+        "customNode": false,
+        "replayAllowed": true,
+        "usedAttempts": 0,
+        "hookDelay": "none"
+      },
+      "expected": {
+        "retry": true,
+        "wait_ms": 3000
+      }
+    },
+    {
+      "name": "504 default",
+      "input": {
+        "customRetry": null,
+        "statusKey": "504",
+        "customNode": false,
+        "replayAllowed": true,
+        "usedAttempts": 0,
+        "hookDelay": "none"
+      },
+      "expected": {
+        "retry": true,
+        "wait_ms": 3000
+      }
+    },
+    {
+      "name": "429 default attempts 0",
+      "input": {
+        "customRetry": null,
+        "statusKey": "429",
+        "customNode": false,
+        "replayAllowed": true,
+        "usedAttempts": 0,
+        "hookDelay": "none"
+      },
+      "expected": {
+        "retry": false,
+        "wait_ms": 0
+      }
+    },
+    {
+      "name": "status tanpa entry (500)",
+      "input": {
+        "customRetry": null,
+        "statusKey": "500",
+        "customNode": false,
+        "replayAllowed": true,
+        "usedAttempts": 0,
+        "hookDelay": "none"
+      },
+      "expected": {
+        "retry": false,
+        "wait_ms": 0
+      }
+    },
+    {
+      "name": "custom 503 attempts 1",
+      "input": {
+        "customRetry": {
+          "503": {
+            "attempts": 1,
+            "delayMs": 500
+          }
+        },
+        "statusKey": "503",
+        "customNode": false,
+        "replayAllowed": true,
+        "usedAttempts": 0,
+        "hookDelay": "none"
+      },
+      "expected": {
+        "retry": true,
+        "wait_ms": 500
+      }
+    },
+    {
+      "name": "custom 503 attempts 1 exhausted",
+      "input": {
+        "customRetry": {
+          "503": {
+            "attempts": 1,
+            "delayMs": 500
+          }
+        },
+        "statusKey": "503",
+        "customNode": false,
+        "replayAllowed": true,
+        "usedAttempts": 1,
+        "hookDelay": "none"
+      },
+      "expected": {
+        "retry": false,
+        "wait_ms": 0
+      }
+    },
+    {
+      "name": "custom 503 number 2 (backward compat)",
+      "input": {
+        "customRetry": {
+          "503": 2
+        },
+        "statusKey": "503",
+        "customNode": false,
+        "replayAllowed": true,
+        "usedAttempts": 0,
+        "hookDelay": "none"
+      },
+      "expected": {
+        "retry": true,
+        "wait_ms": 2000
+      }
+    },
+    {
+      "name": "custom 429 number 2",
+      "input": {
+        "customRetry": {
+          "429": 2
+        },
+        "statusKey": "429",
+        "customNode": false,
+        "replayAllowed": true,
+        "usedAttempts": 0,
+        "hookDelay": "none"
+      },
+      "expected": {
+        "retry": true,
+        "wait_ms": 2000
+      }
+    },
+    {
+      "name": "custom key null → tanpa retry",
+      "input": {
+        "customRetry": {
+          "503": null
+        },
+        "statusKey": "503",
+        "customNode": false,
+        "replayAllowed": true,
+        "usedAttempts": 0,
+        "hookDelay": "none"
+      },
+      "expected": {
+        "retry": false,
+        "wait_ms": 0
+      }
+    },
+    {
+      "name": "custom node non-replay veto",
+      "input": {
+        "customRetry": null,
+        "statusKey": "503",
+        "customNode": true,
+        "replayAllowed": false,
+        "usedAttempts": 0,
+        "hookDelay": "none"
+      },
+      "expected": {
+        "retry": false,
+        "wait_ms": 0
+      }
+    },
+    {
+      "name": "custom node replay allowed",
+      "input": {
+        "customRetry": null,
+        "statusKey": "503",
+        "customNode": true,
+        "replayAllowed": true,
+        "usedAttempts": 0,
+        "hookDelay": "none"
+      },
+      "expected": {
+        "retry": true,
+        "wait_ms": 2000
+      }
+    },
+    {
+      "name": "hook null → delay bawaan",
+      "input": {
+        "customRetry": null,
+        "statusKey": "503",
+        "customNode": false,
+        "replayAllowed": true,
+        "usedAttempts": 0,
+        "hookDelay": "null"
+      },
+      "expected": {
+        "retry": true,
+        "wait_ms": 2000
+      }
+    },
+    {
+      "name": "hook false → veto",
+      "input": {
+        "customRetry": null,
+        "statusKey": "503",
+        "customNode": false,
+        "replayAllowed": true,
+        "usedAttempts": 0,
+        "hookDelay": false
+      },
+      "expected": {
+        "retry": false,
+        "wait_ms": 0
+      }
+    },
+    {
+      "name": "hook 700 → delay dinamis",
+      "input": {
+        "customRetry": null,
+        "statusKey": "503",
+        "customNode": false,
+        "replayAllowed": true,
+        "usedAttempts": 0,
+        "hookDelay": 700
+      },
+      "expected": {
+        "retry": true,
+        "wait_ms": 700
+      }
+    },
+    {
+      "name": "hook false setelah attempts habis (tak tercapai)",
+      "input": {
+        "customRetry": null,
+        "statusKey": "503",
+        "customNode": false,
+        "replayAllowed": true,
+        "usedAttempts": 3,
+        "hookDelay": false
+      },
+      "expected": {
+        "retry": false,
+        "wait_ms": 0
+      }
+    }
+  ]
+}
