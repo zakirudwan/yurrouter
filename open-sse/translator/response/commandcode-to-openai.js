@@ -34,6 +34,12 @@ function ensureState(state, model) {
     state.toolIndexById = new Map();
     state.openTools = new Set();
     state.openText = false;
+    // Per-step tool tracking: toolIndex snapshot at the last finish-step,
+    // and whether that step itself emitted a tool. A tool from an earlier
+    // step must not flip a later text step's finish to tool_calls (the
+    // upstream already executed it; clients would re-run it).
+    state.stepStartToolIndex = 0;
+    state.lastStepHadTools = false;
     state.finishReason = null;
     state.usage = null;
   }
@@ -152,14 +158,20 @@ export function commandCodeToOpenAIResponse(chunk, state) {
     }
     case "finish-step": {
       state.finishReason = mapFinishReason(event.finishReason);
+      state.lastStepHadTools = state.toolIndex > state.stepStartToolIndex;
+      state.stepStartToolIndex = state.toolIndex;
       if (event.usage) state.usage = event.usage;
       break;
     }
     case "finish": {
       let finishReason = state.finishReason || mapFinishReason(event.finishReason || "stop");
-      // Tool calls were emitted this turn but finish-step still said stop:
-      // normalize to tool_calls. length finishes are never overwritten.
-      if (finishReason === OPENAI_FINISH.STOP && state.toolIndex > 0) {
+      // Normalize stop -> tool_calls only when the LAST step emitted a
+      // tool, or a tool arrived after the last finish-step (including a
+      // consolidated tool-call with no finish-step at all, where the
+      // snapshot is still 0). Tools from earlier steps were already
+      // executed upstream. length finishes are never overwritten.
+      const toolsAfterLastStep = state.toolIndex > state.stepStartToolIndex;
+      if (finishReason === OPENAI_FINISH.STOP && (state.lastStepHadTools || toolsAfterLastStep)) {
         finishReason = OPENAI_FINISH.TOOL_CALLS;
       }
       const finalChunk = makeChunk(state, {}, finishReason);

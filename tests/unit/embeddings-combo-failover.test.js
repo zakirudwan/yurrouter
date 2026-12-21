@@ -62,6 +62,18 @@ vi.mock("../../src/sse/services/tokenRefresh.js", () => ({
 vi.mock("open-sse/handlers/embeddingsCore.js", () => ({
   handleEmbeddingsCore: mocks.handleEmbeddingsCore,
 }));
+// Virtual-combo catalogs (system boundaries): members EXIST, so a handler
+// that wrongly expands a cross-modality virtual name would reach the core.
+vi.mock("@/lib/yur/smartRouting.js", () => ({
+  getColorfulModels: async () => ["openai/emb-a"],
+}));
+vi.mock("open-sse/services/freePool/service.js", () => ({
+  FREE_POOL_COMBO: "auto/free",
+  getFreePoolModels: async () => ["openai/emb-a"],
+}));
+vi.mock("@/lib/yur/quotaPool.js", () => ({
+  resolveQuotaSharedMembers: async () => ["openai/emb-a"],
+}));
 vi.mock("../../src/sse/utils/logger.js", () => ({
   request: vi.fn(), debug: vi.fn(), warn: vi.fn(), error: vi.fn(), info: vi.fn(),
   maskKey: vi.fn(() => "***"),
@@ -99,6 +111,9 @@ const failCore = (status, message) => ({
 
 beforeEach(() => {
   vi.clearAllMocks();
+  fx.combos = [
+    { id: "c1", name: "EmbCombo", models: ["openai/emb-a", "gemini/emb-b"] },
+  ];
   fx.keys = {
     "sk-open": { id: "o", name: "open", isActive: true, access: { restricted: false, allow: [] } },
     "sk-combo": { id: "c", name: "combo", isActive: true, access: { restricted: true, allow: ["EmbCombo"] } },
@@ -263,5 +278,76 @@ describe("combo embeddings failover", () => {
     expect(mocks.handleEmbeddingsCore.mock.calls.map(([arg]) => arg.modelInfo.provider))
       .toEqual(["openai", "gemini"]);
     resetComboRotation("EmbCombo");
+  });
+
+  // Cross-modality virtual combos (auto/image, auto/tts, auto/free,
+  // quotaShared-*) must NOT expand on embeddings even though their catalogs
+  // have members: only a plain combo name (no "/", not quotaShared-*)
+  // enters the combo branch. Single-model path preserves the old 400.
+  it.each(["auto/image", "auto/tts", "auto/free", "quotaShared-openai/emb-a"])(
+    "virtual combo %s is not expanded: single 400, core never called",
+    async (model) => {
+      // Only the would-be combo seat (openai) has credentials in this
+      // fixture world: wrongful expansion reaches the core and returns
+      // 200, the preserved single-model path returns 400.
+      mocks.getProviderCredentials.mockImplementation(async (provider) =>
+        provider === "openai"
+          ? { connectionId: `conn-${provider}`, connectionName: provider, apiKey: "upstream-key" }
+          : null);
+      mocks.handleEmbeddingsCore.mockImplementation(async ({ modelInfo }) => okCore(modelInfo.provider));
+
+      const res = await handleEmbeddings(post({ model, input: "hello" }));
+
+      expect(res.status).toBe(400);
+      expect(mocks.handleEmbeddingsCore).not.toHaveBeenCalled();
+    },
+  );
+
+  it("plain quotaShared-* is not expanded into its chat-pool seats", async () => {
+    mocks.handleEmbeddingsCore.mockImplementation(async ({ modelInfo }) => okCore(modelInfo.provider));
+
+    const res = await handleEmbeddings(post({ model: "quotaShared-openai", input: "hello" }));
+
+    // Preserved single-model alias path (provider inferred from the name),
+    // never the quota-pool seat openai/emb-a.
+    expect(res.status).toBe(200);
+    expect(mocks.handleEmbeddingsCore).toHaveBeenCalledTimes(1);
+    expect(mocks.handleEmbeddingsCore.mock.calls[0][0].modelInfo)
+      .toEqual({ provider: "openai", model: "quotaShared-openai" });
+  });
+
+  it("nested combo-ref to a combo the key may not use is 403 before credentials or core", async () => {
+    fx.combos = [
+      { id: "o1", name: "OuterEmb", models: [{ type: "combo-ref", combo: "InnerEmb" }] },
+      { id: "i1", name: "InnerEmb", models: ["openai/emb-a"] },
+    ];
+    fx.keys["sk-outer"] = {
+      id: "ou", name: "outer", isActive: true, access: { restricted: true, allow: ["OuterEmb"] },
+    };
+    mocks.handleEmbeddingsCore.mockImplementation(async ({ modelInfo }) => okCore(modelInfo.provider));
+
+    const res = await handleEmbeddings(post({ model: "OuterEmb", input: "hello" }, "sk-outer"));
+
+    expect(res.status).toBe(403);
+    expect(mocks.getProviderCredentials).not.toHaveBeenCalled();
+    expect(mocks.handleEmbeddingsCore).not.toHaveBeenCalled();
+  });
+
+  it("nested combo-ref with both combos allowed still fails over", async () => {
+    fx.combos = [
+      { id: "o1", name: "OuterEmb", models: [{ type: "combo-ref", combo: "InnerEmb" }, "gemini/emb-b"] },
+      { id: "i1", name: "InnerEmb", models: ["openai/emb-a"] },
+    ];
+    fx.keys["sk-both"] = {
+      id: "bo", name: "both", isActive: true, access: { restricted: true, allow: ["OuterEmb", "InnerEmb"] },
+    };
+    mocks.handleEmbeddingsCore.mockImplementation(async ({ modelInfo }) =>
+      modelInfo.provider === "openai" ? failCore(429, "rate limited") : okCore(modelInfo.provider));
+
+    const res = await handleEmbeddings(post({ model: "OuterEmb", input: "hello" }, "sk-both"));
+
+    expect(res.status).toBe(200);
+    expect(mocks.handleEmbeddingsCore.mock.calls.map(([arg]) => `${arg.modelInfo.provider}/${arg.modelInfo.model}`))
+      .toEqual(["openai/emb-a", "gemini/emb-b"]);
   });
 });

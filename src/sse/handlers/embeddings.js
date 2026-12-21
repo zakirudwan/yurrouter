@@ -10,7 +10,7 @@ import { enforceV1KeyQuota } from "@/lib/yur/keyQuota.js";
 import { resolvePinnedConnectionId } from "@/lib/yur/connectionPin.js";
 import { getSettings } from "@/lib/localDb";
 import { getModelInfo, getComboModels } from "../services/model.js";
-import { getKeyAccessContext, enforceKeyAccess } from "../services/keyAccess.js";
+import { getKeyAccessContext, enforceKeyAccess, comboAllowedPredicate } from "../services/keyAccess.js";
 import { handleComboChat } from "open-sse/services/combo.js";
 import { handleEmbeddingsCore } from "open-sse/handlers/embeddingsCore.js";
 import { errorResponse, unavailableResponse } from "open-sse/utils/error.js";
@@ -93,7 +93,8 @@ export async function handleEmbeddings(request) {
   // (same gate as TTS/image). An allowed combo grants its members when
   // reached through the combo; a restricted key without the combo is
   // denied before any credential lookup or upstream call.
-  const keyAccessDenied = await enforceKeyAccess(await getKeyAccessContext(request), modelStr);
+  const keyAccessCtx = await getKeyAccessContext(request);
+  const keyAccessDenied = await enforceKeyAccess(keyAccessCtx, modelStr);
   if (keyAccessDenied) return keyAccessDenied;
 
   const ctx = {
@@ -106,7 +107,19 @@ export async function handleEmbeddings(request) {
   // Combo expansion: model may be a combo name → run fallback/round-robin
   // across models (same machinery as TTS/image). Rate limit, quota and
   // auth above run once per request, never per seat.
-  const comboModels = await getComboModels(modelStr);
+  // Only a plain combo name enters this branch: cross-modality virtual
+  // combos (auto/image, auto/tts, auto/free, quotaShared-*) resolve to
+  // chat/media members and must keep the single-model 400 here instead of
+  // expanding into embeddings seats.
+  const isPlainComboName = typeof modelStr === "string"
+    && !modelStr.includes("/")
+    && !modelStr.startsWith("quotaShared-");
+  // Defense-in-depth (chat pattern): nested combo-refs re-check the key's
+  // allow list during expansion, not only at the enforceKeyAccess gate.
+  const comboAllowed = isPlainComboName ? await comboAllowedPredicate(keyAccessCtx) : null;
+  const comboModels = isPlainComboName
+    ? await getComboModels(modelStr, { isComboAllowed: comboAllowed || undefined })
+    : null;
   if (comboModels) {
     const comboStrategies = settings.comboStrategies || {};
     const comboStrategy = comboStrategies[modelStr]?.fallbackStrategy || settings.comboStrategy || "fallback";
@@ -120,6 +133,9 @@ export async function handleEmbeddings(request) {
       comboName: modelStr,
       comboStrategy,
       comboStickyLimit,
+      // Capability auto-switch reorders by chat capabilities (vision/tools);
+      // embeddings seats must keep combo order.
+      autoSwitch: false,
     });
   }
 

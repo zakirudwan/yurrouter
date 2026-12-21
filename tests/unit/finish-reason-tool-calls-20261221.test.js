@@ -259,6 +259,50 @@ describe("commandcode-to-openai finish normalization", () => {
     ]);
     expect(lastFinish(out)).toBe("length");
   });
+
+  // Multi-step: the tool belonged to an earlier step that already finished
+  // as tool-calls (upstream executed it); the final text step must stay
+  // "stop" or clients re-execute the old tool call.
+  it("multi-step tool step then text step -> stop (no re-execution)", () => {
+    const out = feedCommandCode([
+      { type: "tool-input-start", id: "call_1", toolName: "Read" },
+      { type: "tool-input-delta", id: "call_1", delta: "{}" },
+      { type: "finish-step", finishReason: "tool-calls", usage: { inputTokens: 3, outputTokens: 2 } },
+      { type: "text-delta", text: "done" },
+      { type: "finish-step", finishReason: "stop", usage: { inputTokens: 5, outputTokens: 1 } },
+      { type: "finish" },
+    ]);
+    expect(lastFinish(out)).toBe("stop");
+  });
+
+  it("tool emitted after the last finish-step + finish stop -> tool_calls", () => {
+    const out = feedCommandCode([
+      { type: "text-delta", text: "checking" },
+      { type: "finish-step", finishReason: "stop", usage: { inputTokens: 3, outputTokens: 2 } },
+      { type: "tool-call", toolCallId: "call_1", toolName: "Read", input: {} },
+      { type: "finish", finishReason: "stop" },
+    ]);
+    expect(lastFinish(out)).toBe("tool_calls");
+  });
+
+  it("consolidated tool-call without any finish-step + finish stop -> tool_calls", () => {
+    const out = feedCommandCode([
+      { type: "tool-call", toolCallId: "call_1", toolName: "Read", input: {} },
+      { type: "finish", finishReason: "stop" },
+    ]);
+    expect(lastFinish(out)).toBe("tool_calls");
+  });
+
+  it("multi-step tool step then text step length -> length", () => {
+    const out = feedCommandCode([
+      { type: "tool-call", toolCallId: "call_1", toolName: "Read", input: {} },
+      { type: "finish-step", finishReason: "tool-calls", usage: { inputTokens: 3, outputTokens: 2 } },
+      { type: "text-delta", text: "partial" },
+      { type: "finish-step", finishReason: "length", usage: { inputTokens: 5, outputTokens: 9 } },
+      { type: "finish" },
+    ]);
+    expect(lastFinish(out)).toBe("length");
+  });
 });
 
 describe("sseToJson finish normalization", () => {
