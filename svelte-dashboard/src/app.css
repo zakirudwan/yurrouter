@@ -16,9 +16,7 @@ body {
 }
 
 body {
-  /* Kanvas v2 premium: putih kebiruan segar (adaptasi bedah KeiRouter,
-     BUKAN krem Kei; legacy globals.css tidak disentuh). */
-  background: var(--yr-canvas, #F6F8FD);
+  background: var(--color-bg);
   color: var(--color-text-main);
   font-family:
     Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;

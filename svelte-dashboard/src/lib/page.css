@@ -393,30 +393,9 @@
   gap: 10px;
   margin-top: 14px;
 }
-/* Strip metrik menyatu (adaptasi Kei: satu panel, pemisah lembut) —
-   kartu stat tetap putih di atas kanvas kebiruan. */
-.yr-stat-strip {
-  display: flex;
-  flex-wrap: wrap;
-  margin-top: 14px;
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--yr-radius-lg);
-  background: var(--color-surface);
-  box-shadow: var(--shadow-soft);
-}
-.yr-stat-strip .yr-stat {
-  flex: 1 1 150px;
-  min-width: 0;
-  border: 0;
-  border-left: 1px solid var(--color-border-subtle);
-  border-radius: 0;
-}
-.yr-stat-strip .yr-stat:first-child {
-  border-left: 0;
-}
 .yr-stat {
   border-radius: var(--yr-radius-md);
-  background: var(--color-surface);
+  background: var(--color-bg);
   padding: var(--yr-density-stat-y, 12px) var(--yr-density-stat-x, 14px);
   min-width: 0;
 }

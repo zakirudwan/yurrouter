@@ -100,10 +100,10 @@
   </div>
 
   <section class="yr-panel" aria-label="Ringkasan penyedia">
-    <div class="yr-stat-strip" style="margin-top:0">
+    <div class="yr-stat-grid" style="margin-top:0">
       <StatCard value={summary.configured} label="provider terhubung" tone={summary.configured > 0 ? "ok" : ""} />
       <StatCard value={summary.connections} label="total koneksi" />
-      <StatCard value={summary.error} label="koneksi error" tone={summary.error > 0 ? "bad" : ""} toneLabel={summary.error > 0 ? "error" : ""} />
+      <StatCard value={summary.error} label="koneksi error" tone={summary.error > 0 ? "bad" : ""} />
       <StatCard value={summary.catalogTotal} label="penyedia di katalog" />
     </div>
     <FilterBar
@@ -217,7 +217,7 @@
     padding: 13px 14px;
     border: 1px solid var(--color-border-subtle);
     border-radius: var(--yr-radius-md);
-    background: var(--color-surface);
+    background: var(--color-bg);
     min-width: 0;
   }
   .provider-card:hover {
