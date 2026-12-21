@@ -75,34 +75,40 @@ tokens.css/accents.css; ubah branding.
 
 ---
 
-# Lampiran: Batch 4 — Polesan Premium khas YurRouter (list+plan, belum coding)
+# Lampiran: Batch 4 — Polesan Premium khas YurRouter (spec ringkas, ACC arah sudah)
 
-> Arah user 21 Des 2026 malam WIB: "bagus banget, nggak pasaran, nggak
-> slop, nggak jelek, tetap keren, warna-warni semua. Naikkan visual
-> premium khas YurRouter." Urutan: batch 3 selesai dulu, lalu ini.
+> Referensi visual KeiRouter (mydisha/keirouter, Go) — bedah 9 gambar:
+> premium = hierarki disiplin, komponen konsisten, warna kontekstual,
+> flat + border dominan, sidebar berkelompok + status gateway di dasar,
+> header halaman ikon-kotak-pastel + judul + deskripsi + aksi kanan,
+> metrik SATU panel terpisah garis, badge pastel border senada, tab
+> garis bawah, sparkline kecil. Palet Kei krem hangat #F1F0EC + biru
+> aksi — BUKAN ditiru.
 
-## Arah visual (diusulkan, menunggu ACC rinci)
-1. **Identitas Y**: biru `#2F6BFF` sebagai aktor utama (logo, state aktif,
-   tombol primer, selection, focus ring) — sudah ada, dipertajam.
-2. **Hime pink `#FFA8C5`** sebagai aksen tanda tangan: highlight CTA,
-   momen maskot, chip khusus — bukan teks di atas putih (kontras), pakai
-   pola `-soft` + `--yr-accent-ink` (color-mix) yang sudah ada.
-3. **Pastel per menu tetap warna-warni** (user suka): kohesif lewat
-   border tinted `--yr-accent-border`, shadow lembut `--shadow-warm`,
-   chip rounded penuh — premium tanpa gradien mencolok (arah desain
-   "tanpa hero/gradien" app.css tetap dijaga, kedalaman dari shadow +
-   tint, bukan gradient-rainbow).
-4. **Anti-slop wajib**: baca + pakai skill `design/antislop` dan
-   `design/avoid-ai-design` (Muse) sebelum coding; tidak ada purple
-   gradient/Inter-hero/rounded-bombastik generik.
-5. Bukti: screenshot sebelum/sesudah 1280 + 360 tiap halaman yang
-   disentuh; eval overflow + tombol; review reasoner; build hijau;
-   commit per batch.
+## Terjemahan khas YurRouter (jangan jiplak)
+1. Kanvas v2 putih kebiruan #F6F8FD, kartu #FFFFFF, border #E4E9F3,
+   teks #19233B/#60708B — override HANYA v2 (app.css/accents.css);
+   globals.css/tokens.css (generated) TIDAK disentuh.
+2. Biru Y #2F6BFF = warna interaksi utama (tombol primer, tab aktif,
+   fokus, item sidebar aktif di atas pastel per menu).
+3. Hime pink #FFA8C5 = pembeda emosional: maskot mini di panel status
+   gateway dasar sidebar, empty-state ramah, aksen CTA — BUKAN warna
+   status (gagal tetap merah).
+4. Radius kartu 12–16px, border tipis + shadow sangat halus.
+5. Sidebar: item aktif latar pastel + ikon warna + teks tebal +
+   indikator kiri biru; panel status gateway di dasar + mini Hime.
+6. Header halaman dipertajam (pola PageHeader existing).
+7. Varian `.yr-stat-strip` (metrik menyatu satu panel) untuk Providers
+   + home; `.yr-stat-grid` lama tetap untuk halaman lain.
+8. Tab aktif garis bawah biru (yr-mode-btn dipertajam).
+9. Sparkline HANYA dengan data nyata; tanpa data = tanpa sparkline.
+10. Dilarang meniru komposisi banner/mockup/grid promosi/proporsi
+    Kei; layout tetap dekat 9Router.
 
-## Kandidat permukaan (diurut)
-1. Halaman depan /v2 (kartu fitur) → kartu premium khas Y.
-2. Sidebar (logo chip + item aktif) → identitas Y biru tegas.
-3. Providers list (kartu provider + status) — lanjut batch 1.
-4. Header halaman (eyebrow + accent) seragam premium.
-5. Hime pink masuk di momen brand: footer/maskot/CTA utama.
-
+## File batch 4 (v2 saja): app.css, accents.css, page.css,
+Sidebar.svelte, PageHeader.svelte, EmptyState.svelte, home
++page.svelte, providers/+page.svelte (visual kartu saja).
+TIDAK disentuh: globals/tokens, alur orkut, logika data.
+Bukti: screenshot sebelum/sesudah 1280+360, eval overflow, build+tes
+hijau, mutation, review reasoner sekali di akhir, commit gabung,
+push branch, lapor ringkas.
