@@ -149,6 +149,12 @@ export function claudeToOpenAIResponse(chunk, state) {
 
       if (chunk.delta?.stop_reason) {
         state.finishReason = convertStopReason(chunk.delta.stop_reason);
+        // Tool blocks were emitted this turn but upstream still says
+        // end_turn: normalize to tool_calls so clients run the tools.
+        // max_tokens/refusal finishes are never overwritten.
+        if (state.finishReason === OPENAI_FINISH.STOP && state.toolCalls?.size > 0) {
+          state.finishReason = OPENAI_FINISH.TOOL_CALLS;
+        }
         // A refusal produces no content blocks at all. Surface Anthropic's own
         // explanation as the message text so the client shows *why* the turn is
         // empty instead of a blank reply.

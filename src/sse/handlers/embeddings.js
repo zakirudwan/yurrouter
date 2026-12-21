@@ -9,8 +9,9 @@ import { enforceV1RateLimit } from "@/lib/yur/rateLimit.js";
 import { enforceV1KeyQuota } from "@/lib/yur/keyQuota.js";
 import { resolvePinnedConnectionId } from "@/lib/yur/connectionPin.js";
 import { getSettings } from "@/lib/localDb";
-import { getModelInfo } from "../services/model.js";
-import { getKeyAccessContext, enforceKeyAccessResolved } from "../services/keyAccess.js";
+import { getModelInfo, getComboModels } from "../services/model.js";
+import { getKeyAccessContext, enforceKeyAccess } from "../services/keyAccess.js";
+import { handleComboChat } from "open-sse/services/combo.js";
 import { handleEmbeddingsCore } from "open-sse/handlers/embeddingsCore.js";
 import { errorResponse, unavailableResponse } from "open-sse/utils/error.js";
 import { HTTP_STATUS } from "open-sse/config/runtimeConfig.js";
@@ -88,6 +89,45 @@ export async function handleEmbeddings(request) {
     return errorResponse(HTTP_STATUS.BAD_REQUEST, "Missing required field: input");
   }
 
+  // Per-key access control: requested target, before combo expansion
+  // (same gate as TTS/image). An allowed combo grants its members when
+  // reached through the combo; a restricted key without the combo is
+  // denied before any credential lookup or upstream call.
+  const keyAccessDenied = await enforceKeyAccess(await getKeyAccessContext(request), modelStr);
+  if (keyAccessDenied) return keyAccessDenied;
+
+  const ctx = {
+    request,
+    apiKey,
+    url,
+    preferredConnectionId: resolvePinnedConnectionId(request.headers, body),
+  };
+
+  // Combo expansion: model may be a combo name → run fallback/round-robin
+  // across models (same machinery as TTS/image). Rate limit, quota and
+  // auth above run once per request, never per seat.
+  const comboModels = await getComboModels(modelStr);
+  if (comboModels) {
+    const comboStrategies = settings.comboStrategies || {};
+    const comboStrategy = comboStrategies[modelStr]?.fallbackStrategy || settings.comboStrategy || "fallback";
+    const comboStickyLimit = settings.comboStickyRoundRobinLimit;
+    log.info("EMBEDDINGS", `Combo "${modelStr}" with ${comboModels.length} models (strategy: ${comboStrategy}, sticky: ${comboStickyLimit})`);
+    return handleComboChat({
+      body,
+      models: comboModels,
+      handleSingleModel: (b, m) => handleSingleModelEmbeddings(b, m, ctx),
+      log,
+      comboName: modelStr,
+      comboStrategy,
+      comboStickyLimit,
+    });
+  }
+
+  return handleSingleModelEmbeddings(body, modelStr, ctx);
+}
+
+async function handleSingleModelEmbeddings(body, modelStr, ctx) {
+  const { apiKey, url, preferredConnectionId } = ctx;
   const modelInfo = await getModelInfo(modelStr);
   if (!modelInfo.provider) {
     log.warn("EMBEDDINGS", "Invalid model format", { model: modelStr });
@@ -95,10 +135,6 @@ export async function handleEmbeddings(request) {
   }
 
   const { provider, model } = modelInfo;
-
-  // Per-key access control: checked before any credential lookup.
-  const keyAccessDenied = await enforceKeyAccessResolved(await getKeyAccessContext(request), modelStr, provider, model);
-  if (keyAccessDenied) return keyAccessDenied;
 
   if (modelStr !== `${provider}/${model}`) {
     log.info("ROUTING", `${modelStr} → ${provider}/${model}`);
@@ -112,7 +148,7 @@ export async function handleEmbeddings(request) {
   let lastStatus = null;
 
   while (true) {
-    const credentials = await getProviderCredentials(provider, excludeConnectionIds, model, { preferredConnectionId: resolvePinnedConnectionId(request.headers, body) });
+    const credentials = await getProviderCredentials(provider, excludeConnectionIds, model, { preferredConnectionId });
 
     // All accounts unavailable
     if (!credentials || credentials.allRateLimited) {

@@ -70,6 +70,12 @@ export function createSSEStream(options = {}) {
   // tool_call without a string id (#4992).
   const seenToolCallIds = new Map();
 
+  // Choice indexes that actually emitted tool_calls this turn (passthrough).
+  // A finish_reason "stop" on such a choice is normalized to "tool_calls":
+  // clients keying off the finish reason would otherwise never run the
+  // tools. length/content_filter finishes are never overwritten.
+  const seenToolCallChoices = new Set();
+
   // Per-stream decoder with stream:true to correctly handle multi-byte chars split across chunks
   const decoder = new TextDecoder("utf-8", { fatal: false });
 
@@ -259,6 +265,26 @@ export function createSSEStream(options = {}) {
                 continue;
               }
 
+              // Track emitted tool calls per choice (including this chunk,
+              // so tool_calls + finish in one chunk counts) and normalize a
+              // "stop" finish on a tool-emitting choice to "tool_calls".
+              let finishFixed = false;
+              if (Array.isArray(parsed.choices)) {
+                parsed.choices.forEach((choice, pos) => {
+                  const idx = choice?.index ?? pos;
+                  if (Array.isArray(choice?.delta?.tool_calls) && choice.delta.tool_calls.length > 0) {
+                    seenToolCallChoices.add(idx);
+                  }
+                });
+                parsed.choices.forEach((choice, pos) => {
+                  const idx = choice?.index ?? pos;
+                  if (choice?.finish_reason === "stop" && seenToolCallChoices.has(idx)) {
+                    choice.finish_reason = "tool_calls";
+                    finishFixed = true;
+                  }
+                });
+              }
+
               const delta = parsed.choices?.[0]?.delta;
               const content = delta?.content;
               const reasoning = delta?.reasoning_content;
@@ -290,7 +316,7 @@ export function createSSEStream(options = {}) {
                 parsed.usage = filterUsageForFormat(buffered, FORMATS.OPENAI);
                 output = `data: ${JSON.stringify(parsed)}\n`;
                 injectedUsage = true;
-              } else if (idFixed || fieldsInjected || toolCallIdFixed || toolNameRestored) {
+              } else if (idFixed || fieldsInjected || toolCallIdFixed || toolNameRestored || finishFixed) {
                 output = `data: ${JSON.stringify(parsed)}\n`;
                 injectedUsage = true;
               }

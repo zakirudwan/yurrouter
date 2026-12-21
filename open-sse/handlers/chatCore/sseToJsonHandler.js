@@ -169,6 +169,11 @@ export function parseSSEToOpenAIResponse(rawSSE, fallbackModel) {
     }
   }
 
+  // Tool calls were emitted but the stream finish still said stop:
+  // normalize so JSON clients run the tools. length/content_filter
+  // finishes are never overwritten.
+  if (finishReason === "stop" && toolCallMap.size > 0) finishReason = "tool_calls";
+
   const message = { role: "assistant", content: contentParts.join("") || (toolCallMap.size > 0 ? null : "") };
   if (reasoningParts.length > 0) message.reasoning_content = reasoningParts.join("");
   if (toolCallMap.size > 0) {

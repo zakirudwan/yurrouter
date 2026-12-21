@@ -245,14 +245,21 @@ export function openaiToClaudeResponse(chunk, state) {
       });
     }
 
+    // Tool blocks were emitted this turn but upstream still says stop:
+    // normalize to tool_calls (-> tool_use) so clients run the tools.
+    // length/content_filter finishes are never overwritten.
+    const effectiveFinish = choice.finish_reason === "stop" && state.toolCalls?.size > 0
+      ? "tool_calls"
+      : choice.finish_reason;
+
     // Mark finish for later usage injection in stream.js
-    state.finishReason = choice.finish_reason;
+    state.finishReason = effectiveFinish;
 
     // Use tracked usage (will be estimated in stream.js if not valid)
     const finalUsage = state.usage || { input_tokens: 0, output_tokens: 0 };
     results.push({
       type: "message_delta",
-      delta: { stop_reason: convertFinishReason(choice.finish_reason) },
+      delta: { stop_reason: convertFinishReason(effectiveFinish) },
       usage: finalUsage
     });
     results.push({ type: "message_stop" });

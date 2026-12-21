@@ -156,7 +156,12 @@ export function commandCodeToOpenAIResponse(chunk, state) {
       break;
     }
     case "finish": {
-      const finishReason = state.finishReason || mapFinishReason(event.finishReason || "stop");
+      let finishReason = state.finishReason || mapFinishReason(event.finishReason || "stop");
+      // Tool calls were emitted this turn but finish-step still said stop:
+      // normalize to tool_calls. length finishes are never overwritten.
+      if (finishReason === OPENAI_FINISH.STOP && state.toolIndex > 0) {
+        finishReason = OPENAI_FINISH.TOOL_CALLS;
+      }
       const finalChunk = makeChunk(state, {}, finishReason);
       const totalUsage = event.totalUsage || state.usage;
       const usage = toOpenAIUsage(totalUsage, "commandcode");

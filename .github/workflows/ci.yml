@@ -197,6 +197,11 @@ jobs:
         # Fix2 re-reviewer upstream2 21 Des 2026: file terakhir
         # daftar (upstream2-fix2) — deadline responseAnswered drip
         # whitespace + kunci hyphen error wire. Allowlist 314.
+        # Batch Feed 21 Des 2026: 2 file terakhir daftar
+        # (embeddings-combo-failover + finish-reason-tool-calls)
+        # — combo embeddings failover + normalisasi finish_reason
+        # stop/end_turn -> tool_calls/tool_use. Allowlist 316,
+        # advisory tetap 320 (8 shard x40).
         env:
           PUBLISH_GATE: ${{ inputs.publish_gate }}
         run: |
@@ -482,7 +487,9 @@ jobs:
             unit/upstream2-media-20261221.test.js \
             unit/upstream2-account-loop-20261221.test.js \
             unit/upstream2-revise-20261221.test.js \
-            unit/upstream2-fix2-20261221.test.js; do
+            unit/upstream2-fix2-20261221.test.js \
+            unit/embeddings-combo-failover.test.js \
+            unit/finish-reason-tool-calls-20261221.test.js; do
             if [ -f "$f" ]; then files="$files $f"; else missing="$missing $f"; fi
           done
           if [ -n "$missing" ]; then

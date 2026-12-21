@@ -606,6 +606,19 @@ async function handleComboChatInner({
         // Ignore JSON parse errors
       }
 
+      // Seats that answer via unavailableResponse carry retry timing only
+      // in the retry-after header (seconds or HTTP-date), not the body.
+      if (!retryAfter) {
+        const header = result.headers?.get?.("retry-after");
+        if (header) {
+          const secs = Number(header);
+          const when = Number.isFinite(secs) && secs >= 0
+            ? new Date(Date.now() + secs * 1000)
+            : new Date(header);
+          if (!Number.isNaN(when.getTime())) retryAfter = when.toISOString();
+        }
+      }
+
       // Track earliest retryAfter across all combo models
       if (retryAfter && (!earliestRetryAfter || new Date(retryAfter) < new Date(earliestRetryAfter))) {
         earliestRetryAfter = retryAfter;
