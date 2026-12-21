@@ -3,7 +3,9 @@
  */
 
 import { checkFallbackError, formatRetryAfter } from "./accountFallback.js";
-import { unavailableResponse } from "../utils/error.js";
+import { unavailableResponse, sanitizeErrorMessage } from "../utils/error.js";
+import { markCacheStoreBlocked, responseStoreBlockedSignal } from "../utils/upstreamHeaders.js";
+import { hasNoReplay, inheritNoReplay } from "../utils/noReplay.js";
 import { getCapabilitiesForModel } from "../providers/capabilities.js";
 import { parseModel } from "./model.js";
 import { extractTextContent } from "../translator/formats/gemini.js";
@@ -22,11 +24,11 @@ async function peekComboResponse(result, log) {
   const ct = (result.headers.get("content-type") || "").toLowerCase();
   if (!result.body || !ct.includes("text/event-stream")) return null;
   const peeked = await peekStreamForContent(result.body);
-  const response = new Response(reconstructStream(peeked.head, peeked.reader, peeked.pendingRead), {
+  const response = inheritNoReplay(result, new Response(reconstructStream(peeked.head, peeked.reader, peeked.pendingRead), {
     status: result.status,
     statusText: result.statusText,
     headers: result.headers,
-  });
+  }));
   return { outcome: peeked.outcome, finishReason: peeked.finishReason, timedOut: peeked.timedOut, response };
 }
 
@@ -367,6 +369,7 @@ async function handleComboChatInner({
   confidenceThreshold = 0.8,
   resolveSmartChoice = null,
   onWin = null,
+  piiUnmask = null,
 }) {
   // YurRouter Fase C (item 21): beri tahu pemanggil siapa pemenang combo.
   // Fire-and-forget — evaluasi auto-promote tidak boleh memperlambat respons.
@@ -520,6 +523,10 @@ async function handleComboChatInner({
               try {
                 const peekBody = await result.clone().json();
                 if (isZeroContentResponse(peekBody)) {
+                  if (hasNoReplay(result)) {
+                    log.warn("COMBO", `Model ${modelStr} zero-content + no-replay custom node — latch, anggota berikut tidak dicoba`);
+                    return result;
+                  }
                   log.warn("COMBO", `Model ${modelStr} returned HTTP 200 with zero usable content, falling back to next model`);
                   if (comboStrategy === "smart" && sessionId && modelStr === activeStickyModel) {
                     clearStickyComboSession(comboName, sessionId);
@@ -549,6 +556,10 @@ async function handleComboChatInner({
         // empty class (content filter) or the last candidate — in which case return the
         // (empty) response as-is, preserving prior behaviour rather than manufacturing a 5xx.
         const reasonLabel = peeked.finishReason || "no-content";
+        if (hasNoReplay(peeked.response)) {
+          log.warn("COMBO", `Model ${modelStr} empty stream + no-replay custom node — latch, anggota berikut tidak dicoba`);
+          return peeked.response;
+        }
         const isLast = i === rotatedModels.length - 1;
         if (isNoRetryFinish(peeked.finishReason) || isLast) {
           log.warn("COMBO", `Model ${modelStr} returned empty (${reasonLabel}) — ${isNoRetryFinish(peeked.finishReason) ? "no-retry class" : "last candidate"}, returning as-is`);
@@ -564,6 +575,14 @@ async function handleComboChatInner({
         lastError = `empty generation (${reasonLabel})`;
         if (!lastStatus) lastStatus = 502;
         continue;
+      }
+
+      // No-replay latch (custom node ambigu): berhenti di sini —
+      // anggota berikut, capacity-adapter, solo-augmented, dan tunggu
+      // cooldown transient semuanya tidak jalan.
+      if (hasNoReplay(result)) {
+        log.warn("COMBO", `Model ${modelStr} no-replay (${result.status}) — latch, anggota berikut tidak dicoba`);
+        return result;
       }
 
       // If the model that failed was the session-sticky model, clear it so next turns re-evaluate
@@ -682,12 +701,12 @@ async function handleComboChatInner({
   if (earliestRetryAfter) {
     const retryHuman = formatRetryAfter(earliestRetryAfter);
     log.warn("COMBO", `All models failed | ${msg} (${retryHuman})`);
-    return unavailableResponse(status, msg, earliestRetryAfter, retryHuman);
+    return unavailableResponse(status, msg, earliestRetryAfter, retryHuman, null, piiUnmask);
   }
 
   log.warn("COMBO", `All models failed | ${msg}`);
   return new Response(
-    JSON.stringify({ error: { message: msg } }),
+    JSON.stringify({ error: { message: sanitizeErrorMessage(msg, piiUnmask) } }),
     { status, headers: { "Content-Type": "application/json" } }
   );
 }
@@ -963,7 +982,7 @@ export async function handleFusionChat({ body, models, handleSingleModel, log, c
       const json = await res.clone().json();
       const text = extractPanelText(json);
       if (text) {
-        answers.push({ model, text });
+        answers.push({ model, text, res, storeBlocked: responseStoreBlockedSignal(res) });
         log.info("FUSION", `Panel ${model} ok (${text.length} chars)`);
       } else {
         log.warn("FUSION", `Panel ${model} returned empty content`);
@@ -983,13 +1002,25 @@ export async function handleFusionChat({ body, models, handleSingleModel, log, c
   }
   if (answers.length === 1) {
     log.info("FUSION", `Only ${answers[0].model} succeeded — answering directly (no fusion)`);
+    // Respons panel non-stream yang cocok dipakai langsung: replay ke
+    // model yang sama = panggilan upstream kedua untuk jawaban yang
+    // sudah ada (biaya + sinyal cache panel hilang). Client streaming
+    // butuh bentuk SSE yang panel non-stream tidak punya, jadi di sana
+    // replay sadar dipertahankan.
+    if (body.stream !== true && answers[0].res) return answers[0].res;
     return handleSingleModel(body, answers[0].model);
   }
 
   // 4. Judge analyzes + writes one final answer (streams to client if requested).
   const judgeBody = appendUserTurn(body, buildJudgePrompt(answers));
   log.info("FUSION", `Judging ${answers.length} answers with ${judge}`);
-  return handleSingleModel(judgeBody, judge);
+  const judgeRes = await handleSingleModel(judgeBody, judge);
+  // Sinyal store-block agregasi: teks panel yang dipakai + judge.
+  // Panel yang gagal/tidak dipakai tidak menyumbang (tidak di answers).
+  if (answers.some((a) => a.storeBlocked) || responseStoreBlockedSignal(judgeRes)) {
+    markCacheStoreBlocked(judgeRes);
+  }
+  return judgeRes;
 }
 
 export {

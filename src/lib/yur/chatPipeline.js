@@ -80,7 +80,7 @@ import {
 import { defaultFairShare } from "./fairshare.js";
 import { compressToolMessages, injectStyleDirective } from "./rtk.js";
 import { isTokenSaverBypassed } from "open-sse/config/runtimeConfig.js";
-import { hasUpstreamSetCookie } from "open-sse/utils/upstreamHeaders.js";
+import { hasUpstreamSetCookie, hasCacheStoreBlocked } from "open-sse/utils/upstreamHeaders.js";
 import { resolvePersona, resolvePersonaStack } from "./persona.js";
 import { personaSettingsHasBindings } from "./pipelineSettings.js";
 import { compactTabular } from "./gcf.js";
@@ -694,7 +694,10 @@ export function createChatPipeline(opts = {}) {
       && !responseCacheStoreBlocked(response.headers)
       // Set-Cookie upstream tidak diteruskan sebagai header (bocor ke
       // client); kehadirannya ditandai chatCore di objek Response.
-      && !hasUpstreamSetCookie(response);
+      && !hasUpstreamSetCookie(response)
+      // Agregasi fusion: panel/judge store-block ditandai internal di
+      // respons final walau header finalnya sendiri bersih.
+      && !hasCacheStoreBlocked(response);
     const needBody = !isStreamResponse && status >= 200 && status < 300
       && ((config.guardrails.active && config.guardrails.outboundSchema)
         || cacheStoreAllowed

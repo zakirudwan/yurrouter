@@ -222,7 +222,20 @@ function parseSetCookie(raw, requestUrl) {
     const eq = f.indexOf("=");
     const k = (eq >= 0 ? f.slice(0, eq) : f).trim().toLowerCase();
     const v = eq >= 0 ? f.slice(eq + 1).trim() : "";
-    if (k === "domain" && v) cookie.domain = v.replace(/^\./, "");
+    if (k === "domain" && v) {
+      // Domain attr hanya diterima bila suffix sah host request
+      // (dot-boundary) dan bukan TLD telanjang (<2 label); selain itu
+      // host-only. Host IP: hanya Domain persis IP itu. Leading-dot,
+      // case, trailing-dot dinormalisasi.
+      const want = v.trim().replace(/^\./, "").replace(/\.+$/, "").toLowerCase();
+      const host = url.hostname.toLowerCase().replace(/\.+$/, "");
+      const isIp = /^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(":");
+      const labels = want.split(".").filter(Boolean);
+      const suffixOk = isIp
+        ? want === host
+        : labels.length >= 2 && (host === want || host.endsWith(`.${want}`));
+      if (suffixOk) cookie.domain = want;
+    }
     else if (k === "path" && v) cookie.path = v;
     else if (k === "expires") {
       if (/expired/i.test(v)) expired = true;

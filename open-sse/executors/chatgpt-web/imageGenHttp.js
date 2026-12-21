@@ -6,7 +6,8 @@
 
 import { randomUUID } from "node:crypto";
 import { SENTINEL_HEADERS, fetchSentinelHeaders } from "./sentinel.js";
-import { fetchPublic } from "../../../src/shared/utils/ssrfGuard.js";
+import { fetchPublic, CAP_MEDIA_BYTES } from "../../../src/shared/utils/ssrfGuard.js";
+import { readBodyBytesCapped } from "../../utils/proxyShared.js";
 
 const MAX_SSE_BYTES = 16 * 1024 * 1024;
 const MAX_CONVERSATION_BYTES = 32 * 1024 * 1024;
@@ -244,13 +245,16 @@ async function pollConversationImages(ctx, conversationId, initial, { signal, lo
 export async function downloadUrl(url, signal) {
   let res;
   try {
-    res = await fetchWithTimeout(url, {}, DOWNLOAD_TIMEOUT_MS, signal, fetchPublic);
+    res = await fetchWithTimeout(url, {}, DOWNLOAD_TIMEOUT_MS, signal,
+      (u, o) => fetchPublic(u, o, { maxBytes: CAP_MEDIA_BYTES }));
   } catch (err) {
     if (signal?.aborted) throw err;
     return null;
   }
   if (!res.ok) return null;
-  const buffer = Buffer.from(await res.arrayBuffer());
+  // Cap 32MiB dari stream asli; >cap throw RESPONSE_TOO_LARGE
+  // (bukan null diam-diam) supaya pemanggil tahu media ditolak cap.
+  const buffer = Buffer.from(await readBodyBytesCapped(res.body, CAP_MEDIA_BYTES, "chatgpt image download"));
   if (!buffer.length) return null;
   return {
     b64: buffer.toString("base64"),

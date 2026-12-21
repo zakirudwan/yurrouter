@@ -192,14 +192,20 @@ describe("A strict-MITM: strictProxy + proxy dimaksud tak ter-resolve tidak egre
     expect(raw).not.toHaveBeenCalled();
   });
 
-  it("non-strict: proxy gagal -> warn + fallback direct MITM", async () => {
+  it("non-strict intended gagal -> throw NOL direct MITM; env-proxy saja fallback direct", async () => {
+    // Upstream2: ekspektasi lama dibalik untuk proxy per-koneksi
+    // dimaksud — gagal jaringan tidak pernah direct-retry.
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     setRawFetchForTests(async () => { throw new Error("proxy down"); });
-    const res = await proxyAwareFetch(
+    await expect(proxyAwareFetch(
       MITM_URL,
       { method: "POST" },
       { enabled: true, url: "http://127.0.0.1:7890", strictProxy: false },
-    );
+    )).rejects.toMatchObject({ nonRetryable: true });
+    expect(boundary.socketConnects).toHaveLength(0);
+
+    process.env.HTTPS_PROXY = "http://127.0.0.1:7890";
+    const res = await proxyAwareFetch(MITM_URL, { method: "POST" }, null);
     expect(res.status).toBe(200);
     expect(boundary.socketConnects).toHaveLength(1);
     expect(warn.mock.calls.flat().join(" ")).toContain("falling back to direct");

@@ -4,7 +4,8 @@ import { PROVIDERS } from "../config/providers.js";
 import { SSE_DONE, SSE_HEADERS_NO_BUFFER } from "../utils/sseConstants.js";
 import { sseChunk } from "../utils/sse.js";
 import { GROK_TLS_USER_AGENT, GrokTlsUnavailableError, grokTlsFetch, isCloudflareChallenge } from "../services/grokTlsClient.js";
-import { assertPublicUrlResolved, fetchConfiguredTransport } from "../../src/shared/utils/ssrfGuard.js";
+import { assertPublicUrlResolved, fetchConfiguredTransport, CAP_MEDIA_BYTES } from "../../src/shared/utils/ssrfGuard.js";
+import { guardBodyStream, rebuildResponse, readBodyTextCapped } from "../utils/proxyShared.js";
 import { buildToolRegistry, buildGrokMessage, mapNativeToolCard, parseClientToolCallMarkup, hasOpenToolCallMarkup } from "./grok-web-tools.js";
 import { buildGrokCookieHeader } from "../utils/webCookieAuth.js";
 
@@ -15,13 +16,20 @@ const GROK_CHAT_API = PROVIDERS["grok-web"].baseUrl;
 // dicabut cross-origin oleh guard), bukan manual-tanpa-follow yang
 // menggagalkan unduhan, bukan follow buta yang membocorkan cookie.
 async function grokAssetDownload(url, { headers, timeoutMs, signal }) {
-  return fetchConfiguredTransport(url, { method: "GET", headers, signal }, {
+  const res = await fetchConfiguredTransport(url, { method: "GET", headers, signal }, {
     requirePublicInitial: true,
     transport: (u, i) => grokTlsFetch(u, {
       method: i.method, headers: Object.fromEntries(new Headers(i.headers).entries()),
       timeoutMs, signal: i.signal, redirect: "manual",
     }),
   });
+  // Cap media 32MiB streaming: dihitung dari chunk asli (Content-Length
+  // bohong tetap tertangkap), lewat cap reader di-cancel +
+  // RESPONSE_TOO_LARGE saat dibaca pemanggil (arrayBuffer).
+  if (res?.body && typeof res.body.getReader === "function") {
+    return rebuildResponse(res, guardBodyStream(res.body, { maxBytes: CAP_MEDIA_BYTES }));
+  }
+  return res;
 }
 const IMAGE_TURN_TIMEOUT_MS = 170000;
 
@@ -488,15 +496,16 @@ export class GrokWebExecutor extends BaseExecutor {
     const cid = `chatcmpl-grok-${crypto.randomUUID().slice(0, 12)}`;
     const created = Math.floor(Date.now() / 1000);
 
+    const cappedBody = guardBodyStream(response.body, { maxBytes: CAP_MEDIA_BYTES });
     let finalResponse;
     if (stream) {
-      const sseStream = buildStreamingResponse(response.body, model, cid, created, isThinking, signal, toolRegistry);
+      const sseStream = buildStreamingResponse(cappedBody, model, cid, created, isThinking, signal, toolRegistry);
       finalResponse = new Response(sseStream, {
         status: 200,
         headers: { ...SSE_HEADERS_NO_BUFFER },
       });
     } else {
-      finalResponse = await buildNonStreamingResponse(response.body, model, cid, created, isThinking, signal, toolRegistry);
+      finalResponse = await buildNonStreamingResponse(cappedBody, model, cid, created, isThinking, signal, toolRegistry);
     }
     return { response: finalResponse, url: GROK_CHAT_API, headers, transformedBody: grokPayload };
   }
@@ -574,7 +583,7 @@ export class GrokWebExecutor extends BaseExecutor {
         method: "POST", headers, body: JSON.stringify(payload),
         timeoutMs: kind === "video" ? VIDEO_TURN_TIMEOUT_MS : IMAGE_TURN_TIMEOUT_MS, signal, redirect: "manual",
       });
-      const text = await res.text();
+      const text = await readBodyTextCapped(res, CAP_MEDIA_BYTES, "grok media response");
       if (!res.ok || isCloudflareChallenge(text)) {
         throw new Error(
           isCloudflareChallenge(text)

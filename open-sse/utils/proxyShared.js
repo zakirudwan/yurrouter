@@ -4,6 +4,7 @@
 // chatCore log, providerConnectionResponse, headroom proxy — supaya
 // klasifikasinya tidak drift antar salinan.
 import { isPrivateIp } from "./privateIp.js";
+import { inheritNoReplay } from "./noReplay.js";
 import dns from "node:dns";
 import { isIP } from "node:net";
 
@@ -560,5 +561,5 @@ export function rebuildResponse(res, body, headers = res?.headers) {
     if (wrapped[key] === value) continue;
     try { Object.defineProperty(wrapped, key, { value }); } catch { /* read-only */ }
   }
-  return wrapped;
+  return inheritNoReplay(res, wrapped);
 }

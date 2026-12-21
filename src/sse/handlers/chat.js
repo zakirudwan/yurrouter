@@ -20,6 +20,7 @@ import { appendCompressionShadowEvent } from "@/lib/yur/compressionShadowEvents.
 import { randomUUID } from "node:crypto";
 import { errorResponse, unavailableResponse } from "open-sse/utils/error.js";
 import { upstreamResponseHeaders } from "open-sse/utils/upstreamHeaders.js";
+import { hasNoReplay } from "open-sse/utils/noReplay.js";
 import { handleComboChat, handleFusionChat, detectRequiredCapabilities } from "open-sse/services/combo.js";
 import { augmentModelsWithCapacityAdapter, withCapacityAdapterStripping, getActiveAdapterStrategy } from "open-sse/services/capacityAdapter.js";
 import { handleBypassRequest } from "open-sse/utils/bypassHandler.js";
@@ -759,6 +760,7 @@ export async function handleChat(request, clientRawRequest = null, opts = null) 
     const comboRes = await handleComboChat({
       body,
       models: routableModels,
+      piiUnmask: getMaskContext(body) || null,
       handleSingleModel: withCapacityAdapterStripping(
         recordingHandler,
         adapterAdded
@@ -872,6 +874,7 @@ export async function handleChat(request, clientRawRequest = null, opts = null) 
     const adapterRes = await handleComboChat({
       body,
       models: soloAugmented,
+      piiUnmask: getMaskContext(body) || null,
       handleSingleModel: withCapacityAdapterStripping(
         (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, null, pipelineCtx, requestCtx).then((res) => {
           adapterAttempts.push({ model: m, ok: !!res?.ok, status: res?.status ?? null });
@@ -1012,6 +1015,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       return handleComboChat({
         body,
         models: nestedModels,
+        piiUnmask: getMaskContext(body) || null,
         handleSingleModel: withCapacityAdapterStripping(
           nestedHandler,
           adapterAdded
@@ -1095,14 +1099,14 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
         const errorMsg = lastError || credentials.lastError || "Unavailable";
         const status = HTTP_STATUS.SERVICE_UNAVAILABLE;
         log.warn("CHAT", `[${provider}/${model}] ${errorMsg} (${credentials.retryAfterHuman})`);
-        return unavailableResponse(status, `[${provider}/${model}] ${errorMsg}`, credentials.retryAfter, credentials.retryAfterHuman, lastHeaders);
+        return unavailableResponse(status, `[${provider}/${model}] ${errorMsg}`, credentials.retryAfter, credentials.retryAfterHuman, lastHeaders, getMaskContext(body) || null);
       }
       if (excludeConnectionIds.size === 0) {
         log.warn("AUTH", `No active credentials for provider: ${provider}`);
         return errorResponse(HTTP_STATUS.NOT_FOUND, `No active credentials for provider: ${provider}`);
       }
       log.warn("CHAT", "No more accounts available", { provider });
-      return errorResponse(lastStatus || HTTP_STATUS.SERVICE_UNAVAILABLE, lastError || "All accounts unavailable", lastHeaders, lastErrorCode);
+      return errorResponse(lastStatus || HTTP_STATUS.SERVICE_UNAVAILABLE, lastError || "All accounts unavailable", lastHeaders, lastErrorCode, getMaskContext(body) || null);
     }
 
     // Account selection shown in the unified "▶" line (acc:...)
@@ -1214,6 +1218,13 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
     }
 
     if (result.success) return result.response;
+
+    // No-replay custom node ambigu: berhenti tanpa
+    // markAccountUnavailable/cooldown dan tanpa akun berikut.
+    if (hasNoReplay(result.response)) {
+      log.warn("CHAT", `[${provider}/${model}] no-replay (${result.status}) — loop akun berhenti`);
+      return result.response;
+    }
 
     // Antigravity 409/429: refresh live quota to get exact resetAt before locking
     let quotaResetMs = null;

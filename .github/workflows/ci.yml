@@ -184,6 +184,11 @@ jobs:
         # usage-deepseek, refresh-lead, models-kimi; mutasi konstanta
         # kiro tak tercakup file itu survived, dicatat), revert
         # produk bersih. Allowlist 308, advisory 320 (8 shard x40).
+        # Batch upstream2 21 Des 2026: 4 file terakhir daftar
+        # (upstream2-chat/proxy-media-cookie/media/account-loop)
+        # — cache public+fusion, intended-proxy no-direct, media caps,
+        # cookie boundary, error wire, no-replay custom node.
+        # Allowlist 312, advisory 320 (8 shard x40).
         env:
           PUBLISH_GATE: ${{ inputs.publish_gate }}
         run: |
@@ -463,7 +468,11 @@ jobs:
             unit/cli-tray-gate.test.js \
             unit/combo-caps-resolver.test.js \
             unit/kiro-model-slots.test.js \
-            unit/groq-usage.test.js; do
+            unit/groq-usage.test.js \
+            unit/upstream2-chat-20261221.test.js \
+            unit/upstream2-proxy-media-cookie-20261221.test.js \
+            unit/upstream2-media-20261221.test.js \
+            unit/upstream2-account-loop-20261221.test.js; do
             if [ -f "$f" ]; then files="$files $f"; else missing="$missing $f"; fi
           done
           if [ -n "$missing" ]; then

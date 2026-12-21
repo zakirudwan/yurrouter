@@ -18,6 +18,7 @@ import {
   rebuildResponse,
 } from "./proxyShared.js";
 import { ensureClaudeCliVersion, applyClaudeCliVersion } from "./claudeCliVersion.js";
+import { isPreSendError } from "./noReplay.js";
 
 const CLAUDE_UA_PROBE = /claude-cli\/\d/;
 function hasClaudeCliHeader(headers) {
@@ -101,6 +102,20 @@ export function maskProxyError(proxyUrl, error) {
 }
 function warnProxyFallback(proxyUrl, error) {
   console.warn(`[ProxyFetch] Proxy ${safeProxyHost(proxyUrl)} failed, falling back to direct: ${maskProxyError(proxyUrl, error)}`);
+}
+
+// Proxy DIMAKSUD per-koneksi (pool/binding/url/enabled ter-resolve ke
+// connectionProxyUrl) yang gagal jaringan: NOL direct-retry, walau
+// non-strict — operator memasang proxy untuk koneksi ini, egress
+// direct membocorkan IP asli + mengulang request. Env-proxy saja
+// mempertahankan fallback direct lama. Abort/nonRetryable diteruskan
+// apa adanya.
+function intendedProxyFailure(proxyUrl, error) {
+  if (error?.name === "AbortError" || error?.nonRetryable) return error;
+  return Object.assign(
+    new Error(`[ProxyFetch] Proxy dimaksud ${safeProxyHost(proxyUrl)} gagal, direct-retry dilarang: ${maskProxyError(proxyUrl, error)}`),
+    { nonRetryable: true, code: error?.code || "PROXY_FAILED" },
+  );
 }
 
 export function isStaleSocketError(error) {
@@ -511,7 +526,10 @@ async function fetchWithTlsFallback(url, options, proxyUrl, forceFreshSocket = f
     // Stale keep-alive recovery: a pooled socket died before returning headers. Replay
     // once on the fresh-socket dispatcher instead of waiting out the connect timeout.
     if (
-      !proxyUrl
+      // Policy no-replay (custom node): fresh-socket replay tidak
+      // jalan kecuali pra-kirim terbukti (stale-socket bukan bukti).
+      !(options.noReplay === true && !isPreSendError(err))
+      && !proxyUrl
       && !forceFreshSocket
       && !options.directFetch
       && !options.signal?.aborted
@@ -737,6 +755,16 @@ async function proxyAwareFetchInner(url, options = {}, proxyOptions = null) {
     const noProxy = normalizeString(proxyOptions?.noProxy ?? proxyOptions?.connectionNoProxy);
     return enabled && !!raw && !!noProxy && shouldBypassByNoProxy(targetUrl, noProxy);
   })();
+  const intendedResolved = !!connectionProxyUrl;
+  // P3-3: strict + proxy dimaksud tak ter-resolve (pool habis/kosong)
+  // = gate menolak WALAU env proxy legacy terpasang — env bukan proxy
+  // dimaksud operator untuk koneksi ini. NO_PROXY env yang cocok juga
+  // tidak membatalkan. connectionNoProxy per-koneksi yang cocok tetap
+  // direct sah (connectionBypassed).
+  if (proxyOptions?.strictProxy === true && !intendedResolved && !connectionBypassed
+      && proxyIntendedFromOptions(proxyOptions)) {
+    throw configError("[ProxyFetch] Proxy required but none resolved (strictProxy=true)");
+  }
   const envProxyUrl = (connectionProxyUrl || connectionBypassed)
     ? null : normalizeProxyUrl(getEnvProxyUrl(targetUrl));
   const proxyUrl = connectionProxyUrl || envProxyUrl;
@@ -774,9 +802,10 @@ async function proxyAwareFetchInner(url, options = {}, proxyOptions = null) {
       return stripProxyResponse(res);
     } catch (err) {
       if (proxyOptions?.strictProxy === true) {
-        throw new Error(`[ProxyFetch] Proxy required but failed (strictProxy=true): ${err.message}`);
+        throw new Error(`[ProxyFetch] Proxy required but failed (strictProxy=true): ${maskProxyError(proxyUrl, err)}`);
       }
-      throw err;
+      // Adapter tidak pernah direct-retry; intended = masked nonRetryable.
+      throw intendedResolved ? intendedProxyFailure(proxyUrl, err) : err;
     }
   }
 
@@ -796,7 +825,7 @@ async function proxyAwareFetchInner(url, options = {}, proxyOptions = null) {
     && !shouldBypassMitmDns(targetUrl)
     // strictProxy + proxy dimaksud tapi tak ter-resolve harus menolak di
     // bawah, bukan lolos direct lewat wreq.
-    && !(proxyOptions?.strictProxy === true && !proxyUrl && !connectionBypassed
+    && !(proxyOptions?.strictProxy === true && !intendedResolved && !connectionBypassed
       && proxyIntendedFromOptions(proxyOptions))
   ) {
     let stealthFetchFn = null;
@@ -817,6 +846,7 @@ async function proxyAwareFetchInner(url, options = {}, proxyOptions = null) {
             if (proxyOptions?.strictProxy === true) {
               throw new Error(`[ProxyFetch] Proxy required but failed (strictProxy=true): ${proxyError.message}`);
             }
+            if (intendedResolved) throw intendedProxyFailure(proxyUrl, proxyError);
             if (proxyError.nonRetryable || o?.directFallback === "error") throw proxyError;
             warnProxyFallback(proxyUrl, proxyError);
             return fetchWithTlsFallback(u, o, null, forceFreshSocket);
@@ -840,7 +870,7 @@ async function proxyAwareFetchInner(url, options = {}, proxyOptions = null) {
     // Strict tanpa intended (Qoder) dan bypass connectionNoProxy/
     // noProxy per-koneksi tetap direct; env NO_PROXY saja tidak
     // membatalkan strict + intended tak ter-resolve (tetap throw).
-    if (proxyOptions?.strictProxy === true && !proxyUrl && !connectionBypassed
+    if (proxyOptions?.strictProxy === true && !intendedResolved && !connectionBypassed
       && proxyIntendedFromOptions(proxyOptions)) {
       throw configError("[ProxyFetch] Proxy required but none resolved (strictProxy=true)");
     }
@@ -855,6 +885,7 @@ async function proxyAwareFetchInner(url, options = {}, proxyOptions = null) {
         if (proxyOptions?.strictProxy === true) {
           throw new Error(`[ProxyFetch] Proxy required but failed (strictProxy=true): ${maskProxyError(proxyUrl, proxyError)}`);
         }
+        if (intendedResolved) throw intendedProxyFailure(proxyUrl, proxyError);
         if (proxyError.nonRetryable || options.directFallback === "error") throw proxyError;
         warnProxyFallback(proxyUrl, proxyError);
       }
@@ -888,6 +919,7 @@ async function proxyAwareFetchInner(url, options = {}, proxyOptions = null) {
       if (proxyOptions?.strictProxy === true) {
         throw new Error(`[ProxyFetch] Proxy required but failed (strictProxy=true): ${maskProxyError(proxyUrl, proxyError)}`);
       }
+      if (intendedResolved) throw intendedProxyFailure(proxyUrl, proxyError);
       if (proxyError.nonRetryable) throw proxyError;
       if (options.directFallback === "error") {
         throw Object.assign(

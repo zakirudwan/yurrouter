@@ -27,10 +27,19 @@ function profileDir(profileName) {
   return path.join(getWritableDataDir(), "browser-profiles", sanitizeProfileName(profileName));
 }
 
+function normalizeDomain(value) {
+  return String(value || "").trim().replace(/^\./, "").replace(/\.+$/, "").toLowerCase();
+}
+function hostMatchesDomain(cookieDomain, host) {
+  const want = normalizeDomain(cookieDomain);
+  const h = normalizeDomain(host);
+  // cookieDomain kosong = tidak ada domain yang diizinkan: tolak
+  // semua (dulu !want menerima cookie/localStorage host mana pun).
+  if (!want || !h) return false;
+  return h === want || h.endsWith(`.${want}`);
+}
 function matchesDomain(cookieDomain, cookie) {
-  const want = String(cookieDomain || "").replace(/^\./, "").toLowerCase();
-  const host = String(cookie.domain || "").replace(/^\./, "").toLowerCase();
-  return !want || host === want || host.endsWith(`.${want}`);
+  return hostMatchesDomain(cookieDomain, cookie.domain);
 }
 
 /** Direct cookie value, or the joined `.0/.1/…` chunks (NextAuth/Supabase split large values). */
@@ -66,6 +75,13 @@ export async function harvest(context, config) {
     try {
       const url = page.url();
       if (!/^https?:/.test(url)) continue;
+      // localStorage hanya dari halaman yang hostname-nya cocok
+      // dot-boundary dengan cookieDomain config — halaman jahat
+      // evildeepseek.com / deepseek.com.evil.com tidak boleh menyetor
+      // token palsu ke kredensial.
+      let pageHost = "";
+      try { pageHost = new URL(url).hostname; } catch { continue; }
+      if (!hostMatchesDomain(config.cookieDomain, pageHost)) continue;
       const found = await page.evaluate((names) => {
         const out = {};
         for (const name of names) {

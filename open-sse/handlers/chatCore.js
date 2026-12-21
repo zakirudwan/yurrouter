@@ -12,6 +12,7 @@ import { PROVIDERS } from "../config/providers.js";
 import { createErrorResult, parseUpstreamError, formatProviderError } from "../utils/error.js";
 import { classifyPermanentModelError } from "../services/accountFallback.js";
 import { upstreamResponseHeaders } from "../utils/upstreamHeaders.js";
+import { isCustomNodeProvider, isPreSendError, markNoReplay, statusNeedsNoReplay } from "../utils/noReplay.js";
 import { HTTP_STATUS, isTokenSaverBypassed } from "../config/runtimeConfig.js";
 import { handleBypassRequest } from "../utils/bypassHandler.js";
 import { trackPendingRequest, appendRequestLog, saveRequestDetail } from "@/lib/usageDb.js";
@@ -222,7 +223,7 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
     translatedBody = translateRequest(sourceFormat, targetFormat, upstreamModel, body, stream, credentials, provider, reqLogger, stripList, connectionId, clientTool);
     if (!translatedBody) {
       trackPendingRequest(model, provider, connectionId, false, true);
-      return createErrorResult(HTTP_STATUS.BAD_REQUEST, `Failed to translate request for ${sourceFormat} → ${targetFormat}`);
+      return createErrorResult(HTTP_STATUS.BAD_REQUEST, `Failed to translate request for ${sourceFormat} → ${targetFormat}`, undefined, null, null, piiUnmask);
     }
     toolNameMap = translatedBody._toolNameMap;
     delete translatedBody._toolNameMap;
@@ -533,13 +534,19 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
 
     if (error.name === "AbortError") {
       streamController.handleError(error);
-      return createErrorResult(499, "Request aborted");
+      const aborted = createErrorResult(499, "Request aborted", undefined, null, null, piiUnmask);
+      if (isCustomNodeProvider(provider)) markNoReplay(aborted.response);
+      return aborted;
     }
     const errMsg = formatProviderError(error, provider, model, HTTP_STATUS.BAD_GATEWAY);
     if (log?.errorLine) {
       log.errorLine(reqTag, "✗", `ERROR 502 · ${provider}/${model} · ${Date.now() - requestStartTime}ms\n    ${errMsg}${error.stack ? `\n    ${error.stack}` : ""}`);
     }
-    return createErrorResult(HTTP_STATUS.BAD_GATEWAY, errMsg);
+    const failed = createErrorResult(HTTP_STATUS.BAD_GATEWAY, errMsg, undefined, null, null, piiUnmask);
+    // Custom node: kegagalan ambigu sesudah kirim (reset/timeout)
+    // tidak boleh di-replay; pra-kirim terbukti boleh fallback.
+    if (isCustomNodeProvider(provider) && !isPreSendError(error)) markNoReplay(failed.response);
+    return failed;
   }
 
   // Penolakan permanen model (403 + kode terstruktur, mis.
@@ -619,6 +626,17 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
   // Provider returned error
   if (!providerResponse.ok) {
     trackPendingRequest(model, provider, connectionId, false, true);
+    // Bukti terjawab untuk klasifikasi no-replay custom node: body
+    // non-kosong (intip clone) atau header bukti upstream.
+    let upstreamAnswered = false;
+    if (isCustomNodeProvider(provider)) {
+      const h = providerResponse.headers;
+      upstreamAnswered = !!(h?.get?.("retry-after") || h?.get?.("x-should-retry")
+        || h?.get?.("x-request-id") || h?.get?.("request-id"));
+      if (!upstreamAnswered && typeof providerResponse.clone === "function") {
+        try { upstreamAnswered = (await providerResponse.clone().text()).trim() !== ""; } catch { upstreamAnswered = false; }
+      }
+    }
     const { statusCode, message, errorCode, resetsAtMs } = await parseUpstreamError(providerResponse, executor);
     // Free pool (Fase 4): teach the quota engine from this failure — a 429
     // parks the key until reset, a 404 counts toward the model's death.
@@ -656,9 +674,21 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
       log.errorLine(reqTag, "✗", `ERROR ${statusCode} · ${provider}/${model} · ${Date.now() - requestStartTime}ms${urlStr}\n    ${errMsg}`);
     }
     reqLogger.logError(new Error(message), finalBody || translatedBody);
-    return createErrorResult(statusCode, errMsg, resetsAtMs, upstreamResponseHeaders(providerResponse.headers), errorCode);
+    const errorResult = createErrorResult(statusCode, errMsg, resetsAtMs, upstreamResponseHeaders(providerResponse.headers), errorCode, piiUnmask);
+    if (isCustomNodeProvider(provider) && statusNeedsNoReplay(statusCode, upstreamAnswered)) {
+      markNoReplay(errorResult.response);
+    }
+    return errorResult;
   }
 
+  // 2xx custom node: marker dipasang di respons hasil handler —
+  // malformed/stream-kosong/zero-content baru ketahuan di combo
+  // (peek) atau handler (error result); sukses berisi tidak pernah
+  // dikonsultasikan markernya. Provider biasa tidak ditandai.
+  const markCustomNodeResult = (result) => {
+    if (isCustomNodeProvider(provider) && result?.response) markNoReplay(result.response);
+    return result;
+  };
   const sharedCtx = { provider, model, body, stream, translatedBody, finalBody, requestStartTime, connectionId, apiKey, clientRawRequest, onRequestSuccess, pxpipe: pxpipeSummary, reqTag, log, piiUnmask: piiUnmask || null, requestId: requestId || null, attemptSeq: Number.isInteger(attemptSeq) ? attemptSeq : null };
   const appendLog = (extra) => appendRequestLog({ model, provider, connectionId, ...extra }).catch(() => { });
   const trackDone = () => trackPendingRequest(model, provider, connectionId, false);
@@ -669,19 +699,19 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
   // this path — handleForcedSSEToJson returns null when the body is not SSE.
   if (!clientRequestedStreaming && (providerRequiresStreaming || providerResponseFormat === FORMATS.OPENAI_RESPONSES)) {
     const result = await handleForcedSSEToJson({ ...sharedCtx, providerResponse, sourceFormat, targetFormat: providerResponseFormat, customToolNames, toolNameMap, trackDone, appendLog });
-    if (result) { streamController.handleComplete(); return result; }
+    if (result) { streamController.handleComplete(); return markCustomNodeResult(result); }
   }
 
   // True non-streaming response
   if (!stream) {
     const result = await handleNonStreamingResponse({ ...sharedCtx, providerResponse, sourceFormat, targetFormat: providerResponseFormat, reqLogger, toolNameMap, customToolNames, trackDone, appendLog });
     streamController.handleComplete();
-    return result;
+    return markCustomNodeResult(result);
   }
 
   // Streaming response
   const { onStreamComplete, streamDetailId } = buildOnStreamComplete({ ...sharedCtx });
-  return handleStreamingResponse({ ...sharedCtx, providerResponse, sourceFormat, targetFormat: providerResponseFormat, userAgent, reqLogger, toolNameMap, customToolNames, streamController, onStreamComplete, streamDetailId, credentials });
+  return markCustomNodeResult(await handleStreamingResponse({ ...sharedCtx, providerResponse, sourceFormat, targetFormat: providerResponseFormat, userAgent, reqLogger, toolNameMap, customToolNames, streamController, onStreamComplete, streamDetailId, credentials }));
 }
 
 export function isTokenExpiringSoon(expiresAt, bufferMs = 5 * 60 * 1000) {

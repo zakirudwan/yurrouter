@@ -152,3 +152,50 @@ Reviewer REVISE 1 P2 + 4 P3 atas batch selektif di atas:
   batch ini.
 - **P3-4 (dicatat saja)**: flaky residual suite allowlist tetap
   ditangani `--retry=1` mode CI; tidak ada perubahan batch ini.
+
+## Vonis batch 21 Desember 2026 (upstream2, pantauan 11:57 WIB)
+
+Snapshot pantauan 21 Desember 2026 11:57 WIB: 9Router v0.6.3
+`44e0aa4f`, OmniRoute v3.8.55 (HEAD release/v3.8.56 `d226e351`),
+n9router v0.4.70 `13f858a4`, 9RouterX v1.10.0 (HEAD `9ec78d1f`),
+9router-go v1.9.19 (exp v1.9.20-exp.9, HEAD `650c18e3` — exp bukan
+stabil), Hermes v1.0.8, Ares v5.5.7. Clone lokal basi/tidak ada,
+dinyatakan jujur: OmniRoute clone `cc595e50`, 9router-go tidak ada
+clone — adopsi selektif perilaku dari spec pantauan, bukan salin
+mentah kode clone. Nol publish, Hermes tidak disentuh,
+**budget-per-key tetap dilarang hidup**.
+
+Diadopsi (tes wiring
+`tests/unit/upstream2-chat-20261221.test.js`,
+`upstream2-proxy-media-cookie-20261221.test.js`,
+`upstream2-media-20261221.test.js`,
+`upstream2-account-loop-20261221.test.js`):
+
+| Item | Asal | Bentuk di YurRouter |
+|---|---|---|
+| Cache-Control public sanitasi + fusion sinyal | OmniRoute semantic-cache | `public`/`s-maxage` upstream disanitasi client-facing jadi `private, no-store` di `upstreamResponseHeaders`; sinyal internal `finish()` tetap blokir store. `no-store`/`private`/`Vary: *`/`Set-Cookie`/`retry-after`/ratelimit dipertahankan; streaming direktif lemah (termasuk public) tidak menimpa `no-cache` SSE. Fusion: store-block diagregasi dari semua panel yang teksnya dipakai + judge, penanda internal di respons final sebelum `finish()`; panel gagal tidak menyumbang; degrade 1 jawaban non-stream memakai respons panel langsung (nol replay model sama), client streaming tetap replay sadar karena panel non-stream tidak berbentuk SSE |
+| No direct-retry proxy dimaksud | 9router-go | Proxy per-koneksi ter-resolve (pool/binding/url/enabled) gagal jaringan non-strict = throw masked `nonRetryable`, NOL direct, konsisten cabang utama/stealth/MITM; adapter tidak direct-retry (masked nonRetryable), relay preservasi. Env-proxy saja mempertahankan fallback direct lama. `connectionNoProxy` cocok = direct sah. Tes lama `ssrf3-proxy-testutils` ekspektasi koneksi dibalik, jalur env dipertahankan. **P3-3 diperbaiki**: strict + intended tak ter-resolve + env proxy = gate menolak (env bukan proxy dimaksud), `NO_PROXY` cocok tetap menolak — perubahan perilaku dari residual batch selektif. Abort/nonRetryable/body-stream diteruskan tanpa direct |
+| Media read caps 32MiB | 9router-go | `CAP_MEDIA_BYTES` 32MiB streaming cancel: grok-web `grokAssetDownload` image+video + chat stream (+ NDJSON media), chatgpt-web `imageGenHttp.downloadUrl` (`maxBytes` + `readBodyBytesCapped`), cursor `makeFetchRequest` (`maxResponseBytes`/`guardBodyStream`). Content-Length bohong tertangkap dari chunk asli, tepat 32MiB lulus, >cap `RESPONSE_TOO_LARGE`. **Veo artifact 100MiB keputusan lama tidak diubah**. Residual: blob di konteks halaman browser (page-context) di luar cap ini |
+| Cookie domain boundary | 9router-go | (a) `webLogin.harvest()`: localStorage hanya halaman yang hostname-nya cocok dot-boundary `config.cookieDomain`; `cookieDomain` kosong = tolak semua cookie+localStorage; `evildeepseek.com`/`deepseek.com.evil.com` ditolak, `chat.deepseek.com`/`.deepseek.com` diterima. (b) `mimoLoginSession.parseSetCookie`: atribut `Domain` hanya diterima bila suffix sah host request dan ≥2 label (bukan TLD telanjang), selain itu host-only; leading-dot/case/trailing-dot dinormalisasi, host IP hanya Domain persis |
+| Error wire bersih | OmniRoute responses-WS masking/internal-error (prinsip) | Sanitasi titik tunggal `buildErrorBody`/`errorResponse`/`writeStreamError` + `createErrorResult` chatCore + combo `unavailableResponse`/envelope `lastError`: redact userinfo URL kredensial, assignment token/api-key/password/authorization, Bearer/Basic, `sk-*`, email upstream, path filesystem, ekor stack; cap 2000 char. Status/kode/`retry-after`/pesan normal `model_not_allowed` utuh. PII: placeholder echo di-unmask kembali, URUTAN sanitasi dulu baru unmask (email klien selamat, kredensial+email upstream ter-redact pesan sama) |
+| No-replay custom node | OmniRoute no-replay fallback stop (selektif) | Hanya `openai-compatible-*`: marker internal WeakSet di Response + inherit (rekonstruksi peek empty-failover, `rebuildResponse`), tidak pernah di wire, klien tidak bisa memalsu lewat header/body. Replay boleh: 4xx terjawab kecuali 408, 5xx body/header upstream, pra-kirim `ECONNREFUSED`/`ENOTFOUND`/`EAI_AGAIN`/`ENETUNREACH`/connect-timeout, 401 refresh-retry. Dilarang: 408/504 ambigu, 5xx tanpa jawaban, reset/abort/timeout sesudah kirim, 2xx malformed/stream kosong/zero-content. Combo latch: anggota berikut + capacity-adapter global/solo-augmented (keduanya lewat `handleComboChat`) + tunggu cooldown transient berhenti. Loop akun `chat.js` berhenti tanpa `markAccountUnavailable`/cooldown. Retry internal BaseExecutor custom digerbang kelas yang sama; fresh-socket `proxyFetch` tidak jalan pada policy no-replay kecuali pra-kirim terbukti; provider biasa preservasi. Residual: handler non-chat dan panel fusion (paralel, bukan replay berurutan) di luar latch ini |
+
+Vonis kandidat lain pantauan 11:57:
+
+- **Suggested-models SSRF (9router-go)**: YurRouter sudah lebih kuat
+  (`fetchPublic` pin DNS semua hop + cap JSON) — tidak diduplikasi;
+  tes wiring route preservasi ditambah: private/metadata/
+  `localhost.`/userinfo → `{data:[]}` nol egress, type asing 400.
+- **OAuth late-refresh CAS (OmniRoute)**: sudah lebih kuat (pintu
+  tunggal refresh single-flight + CAS persist) — tidak diduplikasi.
+- **Responses-WS (OmniRoute)**: tidak ada permukaan WebSocket
+  responses di YurRouter — ditunda sampai permukaan itu ada.
+- **Google AI Ultra (OmniRoute)**: ditunda — impersonasi, tanpa
+  akun/spec; jalur Google yang ada sudah tercakup.
+- **No-replay wholesale combo umum**: keputusan user — hanya custom
+  node slice 6 di atas, combo/provider biasa tetap fallback.
+- **P3-1 residual** (exclusion pool no-auth tidak terakumulasi):
+  tetap residual batch tersendiri. **P3-4** flaky: tetap `--retry=1`
+  mode CI. P3-3 diperbaiki batch ini (lihat tabel).
+- **Budget-per-key**: tetap dilarang hidup tanpa keputusan user
+  eksplisit.

@@ -86,7 +86,9 @@ describe("proxyFetch validasi target/skema", () => {
     const res = await pf.proxyAwareFetch("https://api.example.com/", { redirect: "follow" });
     expect(res.status).toBe(200);
   });
-  it("fallback direct hanya kegagalan jaringan non-strict; directFallback error = throw nonRetryable", async () => {
+  it("fallback direct hanya env-proxy; proxy koneksi dimaksud gagal = NOL direct; directFallback error = throw nonRetryable", async () => {
+    // Upstream2: ekspektasi lama dibalik untuk proxy per-koneksi —
+    // intended gagal jaringan tidak pernah direct-retry walau non-strict.
     let calls = 0;
     pf.setRawFetchForTests(async () => {
       calls++;
@@ -94,8 +96,16 @@ describe("proxyFetch validasi target/skema", () => {
       return new Response("direct-ok");
     });
     vi.spyOn(console, "warn").mockImplementation(() => {});
-    const res = await pf.proxyAwareFetch("https://api.example.com/", {}, connProxy("http://user:secretpw@127.0.0.1:7890"));
+    const connErr = await pf.proxyAwareFetch("https://api.example.com/", {}, connProxy("http://user:secretpw@127.0.0.1:7890")).catch((e) => e);
+    expect(connErr.nonRetryable).toBe(true); expect(calls).toBe(1);
+    expect(connErr.message).not.toContain("secretpw");
+
+    // Env-proxy saja: fallback direct lama dipertahankan.
+    process.env.HTTPS_PROXY = "http://127.0.0.1:7890";
+    calls = 0;
+    const res = await pf.proxyAwareFetch("https://api.example.com/", {});
     expect(await res.text()).toBe("direct-ok"); expect(calls).toBe(2);
+    delete process.env.HTTPS_PROXY;
 
     calls = 0;
     const err = await pf.proxyAwareFetch("https://api.example.com/",
@@ -111,7 +121,10 @@ describe("proxyFetch validasi target/skema", () => {
     });
     const warns = [];
     vi.spyOn(console, "warn").mockImplementation((...a) => warns.push(a.join(" ")));
-    await pf.proxyAwareFetch("https://api.example.com/", {}, connProxy("http://user:secretpw@127.0.0.1:7890"));
+    // Fallback direct kini hanya jalur env-proxy (intended koneksi = throw).
+    process.env.HTTPS_PROXY = "http://user:secretpw@127.0.0.1:7890";
+    await pf.proxyAwareFetch("https://api.example.com/", {});
+    delete process.env.HTTPS_PROXY;
     expect(warns.join("\n")).not.toContain("secretpw");
     expect(warns.join("\n")).not.toContain("abcdef0123456789");
     expect(warns.join("\n")).toContain("127.0.0.1:7890");
@@ -366,8 +379,10 @@ describe("SSRF3 revise metadata/relay/strict/mask", () => {
     // fallback, jadi maskProxyError diuji sebagai fungsi publik.
     expect(pf.maskProxyError("http://user:%zzpass@127.0.0.1:7890",
       new Error("gagal user %zzpass di proxy"))).toBe("gagal *** *** di proxy");
-    const res = await pf.proxyAwareFetch("https://api.example.com/", {},
-      connProxy("http://user:%25zzpass@127.0.0.1:7890"));
+    // Fallback direct hanya env-proxy sejak upstream2 (intended = throw).
+    process.env.HTTPS_PROXY = "http://user:%25zzpass@127.0.0.1:7890";
+    const res = await pf.proxyAwareFetch("https://api.example.com/", {});
+    delete process.env.HTTPS_PROXY;
     expect(res.status).toBe(200);
     expect(warns.join("\n")).not.toContain("%zzpass");
     expect(warns.join("\n")).toContain("***");

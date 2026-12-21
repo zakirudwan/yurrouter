@@ -122,7 +122,10 @@ export async function handleStreamingResponse({ providerResponse, provider, mode
   // tapi direktif lemah upstream (mis. public) tidak menimpa
   // no-cache bawaan SSE — hanya no-store/private yang menang.
   const upstreamHeaders = upstreamResponseHeaders(providerResponse.headers);
-  const upstreamCc = upstreamHeaders["cache-control"] || "";
+  // Nilai cc upstream ASLI yang menentukan lemah/kuat: public sudah
+  // disanitasi jadi private,no-store di upstreamHeaders, tapi sebagai
+  // direktif lemah ia tetap tidak menimpa no-cache bawaan SSE.
+  const upstreamCc = providerResponse.headers?.get?.("cache-control") || "";
   const ccTokens = upstreamCc.split(",").map((t) => t.split(/[;=]/)[0].trim().toLowerCase());
   const keepSseCacheControl = upstreamCc
     && !ccTokens.includes("no-store") && !ccTokens.includes("private");

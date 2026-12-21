@@ -11,6 +11,7 @@ import {
   guardBodyStream, blockedUrlError,
 } from "../../src/shared/utils/ssrfGuard.js";
 import { shouldBypassByNoProxy, isLoopbackOrLanHost, rebuildResponse } from "../utils/proxyShared.js";
+import { isCustomNodeProvider, isPreSendError } from "../utils/noReplay.js";
 import {
   applyCommandCodeProviderSessionHeader,
   isCommandCodeProviderApiUrl,
@@ -136,7 +137,11 @@ export class BaseExecutor {
 
     // Schedule retry via retryConfig[statusKey]. Returns true when caller should `urlIndex--; continue`
     // response (optional) lets a subclass hook compute a dynamic delay (e.g. antigravity Retry-After).
-    const tryRetry = async (urlIndex, statusKey, reason, response = null) => {
+    const customNode = isCustomNodeProvider(this.provider);
+    const tryRetry = async (urlIndex, statusKey, reason, response = null, replayAllowed = true) => {
+      // Custom node: retry internal hanya kelas replay-boleh
+      // (5xx terjawab selain 504 / pra-kirim) — ambigu nol replay.
+      if (customNode && !replayAllowed) return false;
       const { attempts, delayMs } = resolveRetryEntry(retryConfig[statusKey]);
       if (attempts <= 0 || retryAttemptsByUrl[urlIndex] >= attempts) return false;
       // Hook: subclass may derive delay from the response (headers/body). null → skip retry, use fallback.
@@ -291,6 +296,7 @@ dbg("FETCH", `${this.provider.toUpperCase()} → ${safeLogUrl} | body=${bodyStr.
               ...(directFetch ? { directFetch } : {}),
               ...(pinnedDispatcher ? { dispatcher: pinnedDispatcher } : {}),
               connectGuard: currentGuardMode,
+              ...(customNode ? { noReplay: true } : {}),
               // Hop sesudah keluar origin terkonfigurasi via proxy gagal:
               // jangan fallback direct tanpa pin (directFallback error).
               // Hop awal mempertahankan fallback asal (direct ter-guard).
@@ -366,7 +372,8 @@ dbg("FETCH", `${this.provider.toUpperCase()} → ${safeLogUrl} | body=${bodyStr.
         const cl = response.headers?.get?.("content-length") || "?";
         dbg("FETCH", `${this.provider.toUpperCase()} ← ${response.status} | ttft=${Date.now() - fetchT0}ms | ct=${ct} | cl=${cl}`);
 
-        if (await tryRetry(urlIndex, response.status, `status ${response.status}`, response)) {
+        if (await tryRetry(urlIndex, response.status, `status ${response.status}`, response,
+          response.status !== 504 && response.status !== 408)) {
           await response.body?.cancel?.().catch(() => {});
           // A 502 from an edge is typically a poisoned keep-alive socket — retry fresh.
           if (response.status === HTTP_STATUS.BAD_GATEWAY) forceFreshSocketByUrl[urlIndex] = true;
@@ -374,7 +381,7 @@ dbg("FETCH", `${this.provider.toUpperCase()} → ${safeLogUrl} | body=${bodyStr.
           continue;
         }
 
-        if (this.shouldRetry(response.status, urlIndex)) {
+        if (!customNode && this.shouldRetry(response.status, urlIndex)) {
           await response.body?.cancel?.().catch(() => {});
           log?.debug?.("RETRY", `${response.status} on ${safeLogUrl}, trying fallback ${urlIndex + 1}`);
           lastStatus = response.status;
@@ -411,13 +418,14 @@ dbg("FETCH", `${this.provider.toUpperCase()} → ${safeLogUrl} | body=${bodyStr.
 
         // Map network/fetch exceptions to 502 retry config; force a fresh socket on retry
         // so a silently-dropped keep-alive socket is never reused from the pool.
-        if (await tryRetry(urlIndex, HTTP_STATUS.BAD_GATEWAY, `network "${error.message}"`)) {
+        if (await tryRetry(urlIndex, HTTP_STATUS.BAD_GATEWAY, `network "${error.message}"`, null,
+          isPreSendError(error) || isConnectTimeout)) {
           forceFreshSocketByUrl[urlIndex] = true;
           urlIndex--;
           continue;
         }
 
-        if (urlIndex + 1 < fallbackCount) {
+        if (!customNode && urlIndex + 1 < fallbackCount) {
           log?.debug?.("RETRY", `Error on ${safeLogUrl}, trying fallback ${urlIndex + 1}`);
           continue;
         }

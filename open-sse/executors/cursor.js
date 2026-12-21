@@ -466,7 +466,10 @@ export class CursorExecutor extends BaseExecutor {
       method: "POST",
       headers,
       body,
-      signal
+      signal,
+      // Cap media/respons 32MiB (CAP_MEDIA_BYTES) streaming: lewat cap
+      // arrayBuffer di bawah throw RESPONSE_TOO_LARGE, reader cancel.
+      maxResponseBytes: 32 * 1024 * 1024,
     }, proxyOptions);
 
     return {

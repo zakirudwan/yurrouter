@@ -2,13 +2,51 @@ import { ERROR_TYPES, DEFAULT_ERROR_MESSAGES } from "../config/errorConfig.js";
 import { resolveRetryAfterMs } from "../services/accountRotation.js";
 import { classifyPermanentModelError } from "../services/accountFallback.js";
 
+// ─── Error wire bersih (upstream2) ────────────────────────────────
+// Titik tunggal sanitasi pesan error yang sampai ke client: redact
+// userinfo URL kredensial, assignment token/api-key/password/
+// authorization, Bearer/Basic, kunci sk-*, email upstream, path
+// filesystem, ekor stack; cap panjang. Status/kode/retry-after dan
+// pesan normal (model_not_allowed, token limit) utuh.
+// URUTAN: sanitasi DULU, baru unmask placeholder PII klien — email
+// asli klien selamat (placeholder bukan email saat sanitasi), email
+// + kredensial upstream ter-redact dalam pesan yang sama.
+const ERROR_MESSAGE_CAP = 2000;
+export function sanitizeErrorMessage(message, piiUnmask = null) {
+  let out = typeof message === "string" ? message : String(message ?? "");
+  // Ekor stack: baris "at fn (file:line)" dan bentuk sebaris.
+  out = out.replace(/^\s*at\s+.*$/gm, "");
+  out = out.replace(/\s+at\s+[\w$.<>]+\s*\([^)]*\)\s*$/, "");
+  out = out.replace(/(https?:\/\/)[^/\s@]+@/gi, "$1[redacted]@");
+  out = out.replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi, "$1 [redacted]");
+  out = out.replace(
+    /\b(access_token|refresh_token|client_secret|api[-_]?key|x-api-key|authorization|auth_token|password|passwd|secret|token|pwd)(\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,;]+)/gi,
+    "$1$2[redacted]",
+  );
+  out = out.replace(/\bsk-[A-Za-z0-9_-]{12,}\b/g, "[redacted]");
+  out = out.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "[redacted-email]");
+  out = out.replace(/[A-Za-z]:\\[^\s"']+/g, "[path]");
+  out = out.replace(/\/(?:home|Users|var|etc|srv|opt|root|tmp|private|usr\/local)\/[^\s:)"']*/g, "[path]");
+  out = out.replace(/\n{3,}/g, "\n\n").trim();
+  if (out.length > ERROR_MESSAGE_CAP) out = `${out.slice(0, ERROR_MESSAGE_CAP)}…`;
+  // Unmask SESUDAH sanitasi (lihat urutan di atas).
+  const map = piiUnmask?.map;
+  if (map && typeof map.entries === "function" && map.size) {
+    const entries = [...map.entries()].sort((a, b) => b[0].length - a[0].length);
+    for (const [placeholder, original] of entries) {
+      if (out.includes(placeholder)) out = out.split(placeholder).join(String(original));
+    }
+  }
+  return out;
+}
+
 /**
  * Build OpenAI-compatible error response body
  * @param {number} statusCode - HTTP status code
  * @param {string} message - Error message
  * @returns {object} Error response object
  */
-export function buildErrorBody(statusCode, message, errorCode = null) {
+export function buildErrorBody(statusCode, message, errorCode = null, piiUnmask = null) {
   const errorInfo = ERROR_TYPES[statusCode] ||
     (statusCode >= 500
       ? { type: "server_error", code: "internal_server_error" }
@@ -16,7 +54,7 @@ export function buildErrorBody(statusCode, message, errorCode = null) {
 
   return {
     error: {
-      message: message || DEFAULT_ERROR_MESSAGES[statusCode] || "An error occurred",
+      message: sanitizeErrorMessage(message, piiUnmask) || DEFAULT_ERROR_MESSAGES[statusCode] || "An error occurred",
       type: errorInfo.type,
       // Kode terstruktur upstream diteruskan apa adanya (mis.
       // model_not_allowed), bukan diganti kode generik per status.
@@ -31,7 +69,7 @@ export function buildErrorBody(statusCode, message, errorCode = null) {
  * @param {string} message - Error message
  * @returns {Response} HTTP Response object
  */
-export function errorResponse(statusCode, message, extraHeaders = null, errorCode = null) {
+export function errorResponse(statusCode, message, extraHeaders = null, errorCode = null, piiUnmask = null) {
   // Penolakan permanen: jangan teruskan sinyal "coba lagi nanti"
   // (retry-after / x-should-retry / anthropic-ratelimit-*-reset) —
   // itu menyuruh klien mencoba lagi model yang pasti ditolak.
@@ -45,7 +83,7 @@ export function errorResponse(statusCode, message, extraHeaders = null, errorCod
         || /^anthropic-ratelimit-.*-reset$/.test(lower)) delete headers[key];
     }
   }
-  return new Response(JSON.stringify(buildErrorBody(statusCode, message, errorCode)), {
+  return new Response(JSON.stringify(buildErrorBody(statusCode, message, errorCode, piiUnmask)), {
     status: statusCode,
     headers: {
       "Content-Type": "application/json",
@@ -61,8 +99,8 @@ export function errorResponse(statusCode, message, extraHeaders = null, errorCod
  * @param {number} statusCode - HTTP status code
  * @param {string} message - Error message
  */
-export async function writeStreamError(writer, statusCode, message, errorCode = null) {
-  const errorBody = buildErrorBody(statusCode, message, errorCode);
+export async function writeStreamError(writer, statusCode, message, errorCode = null, piiUnmask = null) {
+  const errorBody = buildErrorBody(statusCode, message, errorCode, piiUnmask);
   const encoder = new TextEncoder();
   await writer.write(encoder.encode(`data: ${JSON.stringify(errorBody)}\n\n`));
 }
@@ -154,15 +192,15 @@ export async function parseUpstreamError(response, executor = null) {
  * @param {number} [resetsAtMs] - Optional precise cooldown expiry (ms epoch) for provider-specific quota errors
  * @returns {{ success: false, status: number, error: string, response: Response, resetsAtMs?: number }}
  */
-export function createErrorResult(statusCode, message, resetsAtMs, extraHeaders = null, errorCode = null) {
+export function createErrorResult(statusCode, message, resetsAtMs, extraHeaders = null, errorCode = null, piiUnmask = null) {
   // Strip sinyal retry untuk penolakan permanen ada di errorResponse.
   return {
     success: false,
     status: statusCode,
-    error: message,
+    error: sanitizeErrorMessage(message, piiUnmask),
     errorCode: typeof errorCode === "string" ? errorCode : null,
     resetsAtMs,
-    response: errorResponse(statusCode, message, extraHeaders, errorCode)
+    response: errorResponse(statusCode, message, extraHeaders, errorCode, piiUnmask)
   };
 }
 
@@ -174,9 +212,9 @@ export function createErrorResult(statusCode, message, resetsAtMs, extraHeaders 
  * @param {string} retryAfterHuman - Human-readable retry info e.g. "reset after 30s"
  * @returns {Response}
  */
-export function unavailableResponse(statusCode, message, retryAfter, retryAfterHuman, extraHeaders = null) {
+export function unavailableResponse(statusCode, message, retryAfter, retryAfterHuman, extraHeaders = null, piiUnmask = null) {
   const retryAfterSec = Math.max(Math.ceil((new Date(retryAfter).getTime() - Date.now()) / 1000), 1);
-  const msg = `${message} (${retryAfterHuman})`;
+  const msg = `${sanitizeErrorMessage(message, piiUnmask)} (${retryAfterHuman})`;
   return new Response(
     JSON.stringify({ error: { message: msg } }),
     {
