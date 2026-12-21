@@ -69,6 +69,13 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
   const [isLocalhost, setIsLocalhost] = useState(false);
   const [placeholderUrl, setPlaceholderUrl] = useState("/callback?code=...");
   const callbackProcessedRef = useRef(false);
+  // State (OAuth `state`) the callback claim belongs to: the claim is
+  // reset only when a NEW flow state arrives, never on authData
+  // identity churn (parent re-renders) mid-flow.
+  const callbackStateRef = useRef(null);
+  // Bumped after a failed manual paste so poll-status restarts even if
+  // its in-flight tick was suppressed by the manual claim.
+  const [pollNonce, setPollNonce] = useState(0);
 
   // Detect if running on localhost (client-side only)
   useEffect(() => {
@@ -76,7 +83,11 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
       setIsLocalhost(
         window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1"
       );
-      setPlaceholderUrl(`${window.location.origin}/callback?code=...`);
+      // Placeholder = redirect_uri sungguhan (localhost:appPort), bukan
+      // origin dashboard: di dashboard remote URL callback yang disalin
+      // user memang berawalan http://localhost:<appPort>/callback.
+      const appPort = window.location.port || (window.location.protocol === "https:" ? "443" : "80");
+      setPlaceholderUrl(`http://localhost:${appPort}/callback?code=...`);
     }
   }, []);
 
@@ -499,6 +510,8 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
     setPasteToken("");
     setIdeStatus(null);
     pollingAbortRef.current = false;
+    callbackProcessedRef.current = false;
+    callbackStateRef.current = null;
     flowRef.current = { proxyStarted: false, proxyProvider: null, stopSent: false };
     // Best-effort IDE detection for paste-token providers (Trae/Windsurf)
     if (PASTE_TOKEN_PROVIDERS[provider]) {
@@ -548,6 +561,7 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
         if (cancelled || callbackProcessedRef.current) return;
         if (data.status === "done") {
           callbackProcessedRef.current = true;
+          stopOwnedProxy();
           setStep("success");
           onSuccessRef.current?.();
           return;
@@ -571,12 +585,18 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
     };
     setTimeout(tick, POLL_INTERVAL_MS);
     return () => { cancelled = true; };
-  }, [authData]);
+  }, [authData, pollNonce, stopOwnedProxy]);
 
   // Listen for OAuth callback via multiple methods
   useEffect(() => {
     if (!authData) return;
-    callbackProcessedRef.current = false; // Reset when authData changes
+    // Reset the once-only claim only for a new flow state; authData
+    // identity churn (parent re-render, oauthMeta) must not re-arm a
+    // callback that manual paste / poll already claimed.
+    if (callbackStateRef.current !== authData.state) {
+      callbackStateRef.current = authData.state;
+      callbackProcessedRef.current = false;
+    }
 
     // Handler for callback data - only process once
     const handleCallback = async (data) => {
@@ -599,10 +619,19 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
 
     // Method 1: postMessage from popup
     const handleMessage = (event) => {
-      // Allow messages from same origin or localhost (any port)
-      const isLocalhost = event.origin.includes("localhost") || event.origin.includes("127.0.0.1");
+      // Allow messages from same origin or loopback (any port).
+      // Parse the hostname exactly: a substring check would also
+      // accept https://localhost.evil.example.
+      let originHostname = null;
+      try {
+        originHostname = new URL(event.origin).hostname;
+      } catch {
+        return;
+      }
+      const isLoopbackOrigin =
+        originHostname === "localhost" || originHostname === "127.0.0.1";
       const isSameOrigin = event.origin === window.location.origin;
-      if (!isLocalhost && !isSameOrigin) return;
+      if (!isLoopbackOrigin && !isSameOrigin) return;
       
       if (event.data?.type === "oauth_callback") {
         handleCallback(event.data.data);
@@ -677,23 +706,44 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
 
       const input = callbackUrl.trim();
 
-      // Trae/Windsurf/Zed proxy flow fallback (popup blocked): paste the full callback URL
-      if (PROXY_OAUTH_PROVIDERS.has(provider) && input) {
-        const res = await fetch(`/api/oauth/${provider}/exchange`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            code: input,
-            state: authData?.state,
-            // Zed manual fallback needs the same attempt material as the
-            // automatic path (redirectUri + RSA verifier + system_id).
-            ...(authData?.redirectUri ? { redirectUri: authData.redirectUri } : {}),
-            ...(authData?.codeVerifier ? { codeVerifier: authData.codeVerifier } : {}),
-            ...(authData?.systemId ? { systemId: authData.systemId } : {}),
-          }),
-        });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error);
+      // Trae/Windsurf/Zed proxy flow: paste the full callback URL.
+      // Visible during waiting too (remote dashboard: the browser is
+      // sent to a 127.0.0.1 callback on the user's own machine, which
+      // fails to load — the URL from the address bar is pasted here),
+      // not only when the popup was blocked.
+      if (PROXY_OAUTH_PROVIDERS.has(provider)) {
+        if (!input) return;
+        // Claim completion synchronously, before any await: a
+        // poll-status "done" racing this paste (either order) must
+        // not double-exchange / double-succeed / double-stop.
+        if (callbackProcessedRef.current) return;
+        callbackProcessedRef.current = true;
+        try {
+          const res = await fetch(`/api/oauth/${provider}/exchange`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              code: input,
+              state: authData?.state,
+              // Zed manual fallback needs the same attempt material as the
+              // automatic path (redirectUri + RSA verifier + system_id).
+              ...(authData?.redirectUri ? { redirectUri: authData.redirectUri } : {}),
+              ...(authData?.codeVerifier ? { codeVerifier: authData.codeVerifier } : {}),
+              ...(authData?.systemId ? { systemId: authData.systemId } : {}),
+            }),
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error);
+        } catch (err) {
+          // Wrong URL etc: inline error, stay on waiting/input, and
+          // release the claim + restart polling so the automatic
+          // callback can still complete the flow.
+          callbackProcessedRef.current = false;
+          setError(err.message);
+          setPollNonce((n) => n + 1);
+          return;
+        }
+        stopOwnedProxy();
         setStep("success");
         onSuccessRef.current?.();
         return;
@@ -786,7 +836,7 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
               </div>
             )}
 
-            {authMode === "browser" && (
+            {authMode === "browser" && (step === "waiting" || step === "input") && (
               <>
                 {step === "waiting" && (
                   <div className="flex items-center gap-2 px-3 py-2 border border-border rounded-lg bg-sidebar/50">
@@ -794,23 +844,34 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
                     <span className="text-sm">Waiting for browser authorization…</span>
                   </div>
                 )}
-                {step === "input" && (
-                  <div className="space-y-3">
-                    <p className="text-sm text-text-muted">
-                      Popup was blocked. After authorizing in the browser, paste the full callback URL here:
-                    </p>
-                    <Input
-                      value={callbackUrl}
-                      onChange={(e) => setCallbackUrl(e.target.value)}
-                      placeholder="http://127.0.0.1:.../callback?..."
-                      className="font-mono text-xs"
-                    />
-                    <div className="flex gap-2">
-                      <Button onClick={handleManualSubmit} fullWidth disabled={!callbackUrl}>Connect</Button>
-                      <Button onClick={handleClose} variant="ghost" fullWidth>Cancel</Button>
-                    </div>
+                {/* Paste callback selalu terlihat selama waiting/input:
+                    dashboard remote mengarahkan browser user ke callback
+                    127.0.0.1 mesinnya sendiri yang gagal dimuat. */}
+                <div className="space-y-3">
+                  <p className="text-sm text-text-muted">
+                    {step === "input"
+                      ? "Popup was blocked. After authorizing in the browser, paste the full callback URL here:"
+                      : "Or paste the callback URL manually:"}
+                  </p>
+                  <p className="text-xs text-text-muted">
+                    Remote dashboard? After authorizing, your browser may try to open a
+                    127.0.0.1 callback page that fails to load — that is expected. Copy
+                    the full URL from the address bar and paste it here.
+                  </p>
+                  {error && (
+                    <p role="alert" className="text-sm text-red-600">{error}</p>
+                  )}
+                  <Input
+                    value={callbackUrl}
+                    onChange={(e) => setCallbackUrl(e.target.value)}
+                    placeholder="http://127.0.0.1:.../callback?..."
+                    className="font-mono text-xs"
+                  />
+                  <div className="flex gap-2">
+                    <Button onClick={handleManualSubmit} fullWidth disabled={!callbackUrl}>Connect</Button>
+                    <Button onClick={handleClose} variant="ghost" fullWidth>Cancel</Button>
                   </div>
-                )}
+                </div>
               </>
             )}
 
@@ -885,6 +946,13 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
                       ? "After authorization, copy the full callback URL or token from your browser."
                     : "After authorization, copy the full URL from your browser."}
                 </p>
+                {!isLocalhost && (
+                  <p className="text-xs text-text-muted mb-2">
+                    Remote dashboard? The localhost callback page may fail to load in
+                    your browser — that is expected. Copy the full URL from the
+                    address bar and paste it here.
+                  </p>
+                )}
                 <Input
                   value={callbackUrl}
                   onChange={(e) => setCallbackUrl(e.target.value)}

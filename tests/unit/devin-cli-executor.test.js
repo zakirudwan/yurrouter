@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { EventEmitter } from "node:events";
 import os from "node:os";
 
@@ -131,6 +131,25 @@ async function runExecute(credentials = {}) {
 }
 
 describe("DevinCliExecutor ACP session/new", () => {
+  // Hermetik terhadap env ambient (CI runner bisa punya XDG_CONFIG_HOME
+  // dkk): executor mewarisi process.env ke subprocess, jadi default
+  // yang dites harus undefined sungguhan, bukan warisan mesin.
+  beforeEach(() => {
+    for (const name of [
+      "XDG_CONFIG_HOME",
+      "DEVIN_MCP_SERVERS",
+      "DEVIN_PERMISSION_MODE",
+      "CLI_DEVIN_AGENT_TYPE",
+      "CLI_DEVIN_ALLOW_FULL_AGENT",
+      "WINDSURF_API_KEY",
+    ]) {
+      vi.stubEnv(name, undefined);
+    }
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it("sends session/new with mcpServers as an array", async () => {
     const { child } = await runExecute();
     const writes = child.writes.map((w) => JSON.parse(w.trim()));
@@ -404,6 +423,15 @@ describe("DevinCliExecutor ACP session/new", () => {
   it("does not set XDG_CONFIG_HOME when DEVIN_MCP_SERVERS is absent", async () => {
     const { child } = await runExecute();
     expect(child.opts.env.XDG_CONFIG_HOME).toBeUndefined();
+  });
+
+  it("inherits an ambient XDG_CONFIG_HOME untouched without MCP servers", async () => {
+    // Pin dua arah: undefined -> undefined (tes di atas), sentinel ->
+    // sentinel terwarisi apa adanya. Executor tidak boleh menghapus
+    // XDG_CONFIG_HOME user; hanya menimpanya saat MCP config dibuat.
+    vi.stubEnv("XDG_CONFIG_HOME", "/sentinel/xdg-config");
+    const { child } = await runExecute();
+    expect(child.opts.env.XDG_CONFIG_HOME).toBe("/sentinel/xdg-config");
   });
 
   it("exposes body.tools as an MCP server (sets XDG_CONFIG_HOME + writes script)", async () => {

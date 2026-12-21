@@ -69,6 +69,32 @@ jobs:
             exit 1
           fi
           node scripts/check-workflow-pins.mjs
+      # codex-stt-persisted-refresh dipromosi ke allowlist (21 Des
+      # 2026, hijau CI terbukti shard advisory ber-ffmpeg): convertAudio
+      # butuh ffmpeg sungguhan di job test. Install hanya bila file
+      # exact itu ada di allowlist (parseAllowlist ci.yml, satu sumber
+      # kebenaran) — bukan grep longgar, bukan skip-if-absent.
+      # publish_gate=true (tag lama): parser script belum ada di ref
+      # lama -> warning eksplisit + skip; selain itu script hilang =
+      # fail strict, pola Workflow pin gate di atas.
+      - name: ffmpeg kondisional (allowlist codex-stt-persisted-refresh)
+        env:
+          PUBLISH_GATE: ${{ inputs.publish_gate }}
+        run: |
+          if [ ! -f scripts/ci-advisory-shard.mjs ]; then
+            if [ "$PUBLISH_GATE" = "true" ]; then
+              echo "::warning::allowlist parser script missing in checked-out ref (publish_gate, old publish tag), skipping ffmpeg install"
+              exit 0
+            fi
+            echo "::error::scripts/ci-advisory-shard.mjs missing (publish_gate=$PUBLISH_GATE)"
+            exit 1
+          fi
+          if node --input-type=module -e "import fs from 'node:fs'; import { parseAllowlist } from './scripts/ci-advisory-shard.mjs'; const allow = parseAllowlist(fs.readFileSync('.github/workflows/ci.yml', 'utf8')); process.exit(allow.includes('unit/codex-stt-persisted-refresh.test.js') ? 0 : 1);"; then
+            echo "allowlist memuat codex-stt-persisted-refresh, install ffmpeg"
+            sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          else
+            echo "allowlist tanpa codex-stt-persisted-refresh, ffmpeg dilewati"
+          fi
       - name: Upgrade npm
         run: npm install -g npm@11.21.3
       - name: Hidden-content check
@@ -215,6 +241,15 @@ jobs:
         # advisory 1 anotasi/shard + ffmpeg kondisional codex-stt;
         # econnreset-repro + material-symbols-subset difix tapi
         # TETAP karantina advisory (server socket / fs+font).
+        # Batch advisory merah + OAuth remote 21 Des 2026: 2 file
+        # terakhir daftar — codex-stt-persisted-refresh dipromosi
+        # (hijau CI shard ber-ffmpeg terbukti; ffmpeg job test kini
+        # kondisional exact-allowlist) + oauth-modal-remote-callback
+        # baru (render jsdom, fake timer; rerun+shuffle deterministik
+        # hijau, masuk allowlist). Fix hermetik advisory cli-connect/
+        # devin-cli-executor (stub env) + v2-route (pin config, assert
+        # HTML di dashboard-build) TETAP advisory batch ini.
+        # Allowlist 354, advisory 283 (36x3+35x5), disk unit 640.
         env:
           PUBLISH_GATE: ${{ inputs.publish_gate }}
         run: |
@@ -538,7 +573,9 @@ jobs:
             unit/grok-cli-usage.test.js \
             unit/headroom-commandcode.test.js \
             unit/image-generation.test.js \
-            unit/headroom-tool-outputs.test.js; do
+            unit/headroom-tool-outputs.test.js \
+            unit/codex-stt-persisted-refresh.test.js \
+            unit/oauth-modal-remote-callback.test.js; do
             if [ -f "$f" ]; then files="$files $f"; else missing="$missing $f"; fi
           done
           if [ -n "$missing" ]; then
@@ -645,6 +682,13 @@ jobs:
           npm --prefix svelte-dashboard test
           npm run build:v2
           test -f svelte-dashboard/build/index.html
+          # Aset absolut /v2/_app/... (paths.relative=false): output
+          # HTML sungguhan di-assert di sini, satu-satunya job yang
+          # membangun v2; tes unit v2-route memin config ter-track.
+          grep -q '"/v2/_app/' svelte-dashboard/build/index.html
+          grep -q '"/v2/_app/' svelte-dashboard/build/api-keys/index.html
+          ! grep -Eq '"(\./|\.\./)_app/' svelte-dashboard/build/index.html
+          ! grep -Eq '"(\./|\.\./)_app/' svelte-dashboard/build/api-keys/index.html
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: svelte-dashboard-build
@@ -737,16 +781,13 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version-file: .nvmrc
-      # ffmpeg kondisional advisory saja (21 Des 2026): hanya shard
-      # yang memuat file codex-stt (2 file advisory:
-      # codex-stt-persisted-refresh + codex-stt-transport) yang
-      # install, shard lain tidak bayar apt. Keputusan:
-      # codex-stt-transport karantina permanen (server/fs).
-      # codex-stt-persisted-refresh kandidat promosi berikut bila
-      # hijau CI terbukti dengan ffmpeg ini.
-      # Job test belum install ffmpeg (persisted-refresh belum
-      # promosi batch ini). Tanpa skip-if-absent: shard codex-stt
-      # wajib punya ffmpeg sungguhan, bukan tes yang diam-diam skip.
+      # ffmpeg kondisional advisory (21 Des 2026): hanya shard yang
+      # memuat file codex-stt yang install, shard lain tidak bayar
+      # apt. codex-stt-persisted-refresh sudah dipromosi ke allowlist
+      # job test (ffmpeg di sana kondisional exact-allowlist);
+      # codex-stt-transport karantina permanen (server/fs) tetap
+      # advisory. Tanpa skip-if-absent: shard codex-stt wajib punya
+      # ffmpeg sungguhan, bukan tes yang diam-diam skip.
       - name: Install ffmpeg (advisory shard codex-stt saja)
         env:
           SHARD: ${{ matrix.shard }}

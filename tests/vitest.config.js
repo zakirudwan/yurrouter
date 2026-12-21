@@ -1,10 +1,28 @@
 import { defineConfig } from "vitest/config";
+import { transformWithOxc } from "vite";
 import { resolve } from "path";
 import { fileURLToPath } from "url";
 
 const __dirname = fileURLToPath(new URL(".", import.meta.url));
 
+// Komponen dashboard ditulis JSX di file .js (Next yang mentransform
+// di produksi). Tes render (oauth-modal-remote-callback) mengimpor
+// komponen asli, jadi transform JSX sempit hanya untuk
+// src/shared/components/*.js — file lain tidak disentuh plugin ini.
+const sharedComponentsJsx = {
+  name: "yurrouter-shared-components-jsx",
+  enforce: "pre",
+  async transform(code, id) {
+    const filepath = id.split("?")[0];
+    if (!/\/src\/shared\/components\/[^/]+\.js$/.test(filepath)) return null;
+    return transformWithOxc(code, filepath.replace(/\.js$/, ".jsx"), {
+      jsx: { runtime: "automatic" },
+    });
+  },
+};
+
 export default defineConfig({
+  plugins: [sharedComponentsJsx],
   test: {
     environment: "node",
     globals: true,

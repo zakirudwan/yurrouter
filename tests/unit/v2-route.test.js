@@ -43,15 +43,16 @@ describe("resolveV2File", () => {
 });
 
 describe("aset build v2 absolut", () => {
-  it("index + sub-rute memakai /v2/_app/... bukan relatif", () => {
-    for (const rel of ["index.html", path.join("api-keys", "index.html")]) {
-      const html = readFileSync(
-        path.join(REPO, "svelte-dashboard", "build", rel),
-        "utf8"
-      );
-      expect(html).toContain('"/v2/_app/');
-      expect(html).not.toMatch(/"(?:\.\/|\.\.\/)_app\//);
-    }
+  it("vite.config ter-anchor paths base /v2 relative false", () => {
+    // Pin config ter-track, BUKAN artifact build/index.html (gitignored,
+    // absen di CI advisory -> ENOENT). Output HTML sungguhan di-assert
+    // job dashboard-build ci.yml sesudah build:v2. Tanpa skip-if-absent:
+    // config hilang/berubah = merah.
+    const cfg = readFileSync(
+      path.join(REPO, "svelte-dashboard", "vite.config.js"),
+      "utf8"
+    );
+    expect(cfg).toMatch(/paths:\s*\{\s*base:\s*"\/v2",\s*relative:\s*false\s*\}/);
   });
 });
 

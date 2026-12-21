@@ -181,6 +181,15 @@ describe("connect tool writers", () => {
     expect(after).toContain("theme: dark");
   });
 
+  it("crush honours an explicit XDG_CONFIG_HOME over ~/.config", async () => {
+    const xdg = path.join(home, "xdg-config");
+    vi.stubEnv("XDG_CONFIG_HOME", xdg);
+    const expected = path.join(xdg, "crush", "crush.json");
+    expect(await tool("crush").apply(CTX)).toEqual([expected]);
+    expect(fs.readFileSync(expected, "utf8")).toContain(CTX.apiKey);
+    expect(fs.existsSync(path.join(home, ".config", "crush", "crush.json"))).toBe(false);
+  });
+
   it("cline uses base URL without /v1 and reset reports both files", async () => {
     await tool("cline").apply(CTX);
     const state = readJson(path.join(home, ".cline", "data", "globalState.json"));
@@ -195,9 +204,15 @@ describe("connect run()", () => {
     home = fs.mkdtempSync(path.join(os.tmpdir(), "9r-connect-run-"));
     vi.spyOn(os, "homedir").mockReturnValue(home);
     vi.spyOn(console, "log").mockImplementation(() => {});
+    // Ambient XDG_CONFIG_HOME (CI runner) mengarahkan crush/opencode
+    // keluar temp home -> tes baca path home gagal. Kosongkan seperti
+    // describe writers; DATA_DIR juga supaya savedEnvPath hermetik.
+    vi.stubEnv("XDG_CONFIG_HOME", "");
+    vi.stubEnv("DATA_DIR", "");
   });
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllEnvs();
     fs.rmSync(home, { recursive: true, force: true });
   });
 

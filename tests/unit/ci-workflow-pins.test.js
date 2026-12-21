@@ -1263,7 +1263,7 @@ describe("ci-advisory-report: 1 anotasi per shard gagal, redacted, non-blocking"
     expect(CI_YML.indexOf("ci-advisory-report.mjs")).toBeGreaterThan(advIdx);
   });
 
-  it("wiring ffmpeg kondisional: hanya advisory, sesudah setup-node sebelum install", () => {
+  it("wiring ffmpeg kondisional advisory: sesudah setup-node sebelum install", () => {
     const advIdx = CI_YML.indexOf("advisory-unit-shards:");
     const adv = CI_YML.slice(advIdx);
     const setupIdx = adv.indexOf("actions/setup-node@");
@@ -1279,11 +1279,72 @@ describe("ci-advisory-report: 1 anotasi per shard gagal, redacted, non-blocking"
     expect(script).toContain("sudo apt-get install -y -qq ffmpeg");
     expect(script).not.toContain("${{");
     expect(script).not.toMatch(/skip|command -v ffmpeg/);
-    // Job test (sebelum advisory) tidak ikut install ffmpeg batch ini.
-    expect(CI_YML.slice(0, advIdx)).not.toMatch(/apt-get install[^\n]*ffmpeg/);
-    // Keputusan tercatat: transport karantina permanen, persisted
-    // kandidat promosi berikut bila hijau CI terbukti.
+    // Keputusan tercatat: transport karantina permanen advisory,
+    // persisted-refresh sudah dipromosi ke allowlist job test.
     expect(adv).toMatch(/codex-stt-transport[^\n]*karantina permanen/);
-    expect(adv).toMatch(/codex-stt-persisted-refresh[^\n]*kandidat promosi/);
+    expect(adv).not.toMatch(/kandidat promosi/);
+  });
+
+  it("wiring ffmpeg job test: promosi codex-stt-persisted-refresh exact allowlist", async () => {
+    const { parseAllowlist } = await loadShard();
+    expect(parseAllowlist(CI_YML)).toContain(
+      "unit/codex-stt-persisted-refresh.test.js"
+    );
+    const testJob = CI_YML.slice(
+      CI_YML.indexOf("\n  test:"),
+      CI_YML.indexOf("\n  rust:")
+    );
+    const pinGateIdx = testJob.indexOf("- name: Workflow pin gate");
+    const ffmpegIdx = testJob.indexOf(
+      "- name: ffmpeg kondisional (allowlist codex-stt-persisted-refresh)"
+    );
+    const installIdx = testJob.indexOf("- name: Install\n");
+    expect(pinGateIdx).toBeGreaterThan(-1);
+    expect(ffmpegIdx).toBeGreaterThan(pinGateIdx);
+    expect(installIdx).toBeGreaterThan(ffmpegIdx);
+    // env PUBLISH_GATE di step, bukan interpolasi di run.
+    const stepBlock = testJob.slice(ffmpegIdx, testJob.indexOf("run: |", ffmpegIdx));
+    expect(stepBlock).toContain("PUBLISH_GATE: ${{ inputs.publish_gate }}");
+    const script = extractRunScript(CI_YML, "ffmpeg kondisional");
+    // Guard script hilang: publish_gate warning-skip, selain itu error.
+    expect(script).toContain("[ ! -f scripts/ci-advisory-shard.mjs ]");
+    expect(script).toMatch(/PUBLISH_GATE[^\n]*true[\s\S]*::warning::[^\n]*publish_gate/);
+    expect(script).toContain(
+      "::error::scripts/ci-advisory-shard.mjs missing (publish_gate=$PUBLISH_GATE)"
+    );
+    // Deteksi exact filename lewat parseAllowlist, bukan grep longgar.
+    expect(script).toContain("parseAllowlist");
+    expect(script).toContain("'unit/codex-stt-persisted-refresh.test.js'");
+    expect(script).not.toMatch(/grep[^\n]*codex-stt/);
+    // apt identik step advisory.
+    expect(script).toContain(
+      "sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg"
+    );
+    expect(script).not.toContain("${{");
+    // Tanpa skip-if-absent ffmpeg: install sungguhan atau tidak sama
+    // sekali berdasar allowlist, bukan command -v.
+    expect(script).not.toContain("command -v ffmpeg");
+  });
+
+  it("wiring dashboard-build: assert output HTML /v2/_app sesudah build:v2", () => {
+    const job = CI_YML.slice(
+      CI_YML.indexOf("\n  dashboard-build:"),
+      CI_YML.indexOf("\n  rust-binaries:")
+    );
+    const script = extractRunScript(CI_YML, "Install + build svelte-dashboard");
+    const buildIdx = script.indexOf("npm run build:v2");
+    expect(buildIdx).toBeGreaterThan(-1);
+    for (const html of [
+      "svelte-dashboard/build/index.html",
+      "svelte-dashboard/build/api-keys/index.html",
+    ]) {
+      const absIdx = script.indexOf(`grep -q '"/v2/_app/' ${html}`);
+      const relIdx = script.indexOf(`! grep -Eq '"(\\./|\\.\\./)_app/' ${html}`);
+      expect(absIdx, html).toBeGreaterThan(buildIdx);
+      expect(relIdx, html).toBeGreaterThan(buildIdx);
+    }
+    expect(script).not.toContain("${{");
+    // Nol uses baru di job dashboard-build: checkout+setup-node+upload.
+    expect(job.match(/^\s*(?:- )?uses:/gm)).toHaveLength(3);
   });
 });
