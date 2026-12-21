@@ -28,7 +28,6 @@ const AREA_BY_PATH = [
   ["/dashboard/usage", "area-usage"],
   ["/dashboard/profile", "area-settings"],
   ["/dashboard/token-saver", "area-saver"],
-  ["/dashboard/chat", "area-saver"],
   ["/dashboard/basic-chat", "area-saver"],
   ["/dashboard/scan", "area-scan"],
 ];
@@ -114,13 +113,6 @@ const getPageInfo = (pathname, byId = {}) => {
     };
   if (pathname.includes("/basic-chat"))
     return { title: "Basic Chat", description: "Chat sederhana satu model", icon: "chat", breadcrumbs: [] };
-  if (pathname.includes("/chat"))
-    return {
-      title: "Chat",
-      description: "Chat langsung ke satu model, atau bandingkan 2-3 model",
-      icon: "chat",
-      breadcrumbs: [],
-    };
   if (pathname.includes("/scan"))
     return {
       title: "Scan",

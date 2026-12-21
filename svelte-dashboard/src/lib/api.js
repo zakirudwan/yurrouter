@@ -279,10 +279,6 @@ export function fetchRadar() {
   return requestJson("/api/yur/radar");
 }
 
-export function fetchFreeRankings(range) {
-  return requestJson(`/api/yur/free-rankings?range=${encodeURIComponent(range)}`);
-}
-
 export function fetchSecurityLog(kind, limit = 100) {
   return requestJson(`/api/yur/security-log?kind=${encodeURIComponent(kind)}&limit=${limit}`);
 }

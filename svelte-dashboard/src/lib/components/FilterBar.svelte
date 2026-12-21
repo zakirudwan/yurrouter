@@ -1,6 +1,6 @@
 <script>
   // Bilah filter bersama v2 — pengganti div.yr-search ad-hoc yang
-  // disalin di providers/skills/free-rankings/pricing/combos.
+  // disalin di providers/skills/pricing/combos.
   // value: kata pencarian (bind:value). children: filter tambahan
   // (yr-modes, checkbox, select) di kanan pencarian.
   // count/total: "12 dari 40" tampil bila keduanya diberikan dan

@@ -81,16 +81,6 @@
     </span>
   </a>
 
-  <a class="card yr-transition" href="/v2/free-rankings/">
-    <span class="chip" style="background:var(--yr-menu-quota-soft);color:var(--yr-menu-quota)">
-      <Icon name="leaderboard" size={20} />
-    </span>
-    <span class="card-text">
-      <span class="card-title">Peringkat Gratis <span class="badge">v2</span></span>
-      <span class="card-desc">Skor kesehatan model gratis per rentang waktu.</span>
-    </span>
-  </a>
-
   <a class="card yr-transition" href="/v2/security-log/">
     <span class="chip" style="background:var(--yr-menu-console-soft);color:var(--yr-menu-console)">
       <Icon name="shield_lock" size={20} />

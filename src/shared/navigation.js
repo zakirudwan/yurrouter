@@ -23,14 +23,11 @@ export const NAV_ITEMS = [
   { href: "/dashboard/traffic", label: "Traffic Inspector", icon: "visibility", colorToken: "utilitas", group: "utilitas" },
   { href: "/dashboard/quota", label: "Quota Tracker", icon: "data_usage", colorToken: "quota", group: "core" },
   { href: "/dashboard/free-pool", label: "Free Pool", icon: "group", colorToken: "freepool", group: "utilitas" },
-  { href: "/dashboard/free-rankings", label: "Peringkat Gratis", icon: "leaderboard", colorToken: "quota", group: "utilitas" },
-  { href: "/dashboard/chat", label: "Chat", icon: "chat", colorToken: "chat", group: "utilitas" },
   { href: "/dashboard/basic-chat", label: "Basic Chat", icon: "chat", colorToken: "chat", group: "utilitas" },
   // "scan_search" tidak ada di font Material Symbols terpasang; teks
   // ligature mentahnya dulu meluber keluar chip ikon (item 7).
   { href: "/dashboard/scan", label: "Scan", icon: "document_scanner", colorToken: "scan", group: "utilitas" },
   { href: "/dashboard/radar", label: "Radar", icon: "radar", colorToken: "scan", group: "utilitas" },
-  { href: "/dashboard/evals", label: "Evals", icon: "assessment", colorToken: "combo", group: "utilitas" },
   { href: "/dashboard/gamifikasi", label: "Gamifikasi", icon: "emoji_events", colorToken: "settings", group: "utilitas" },
   { href: "/dashboard/routing", label: "Routing", icon: "route", colorToken: "routing", group: "utilitas" },
   { href: "/dashboard/token-saver", label: "Token Saver", icon: "savings", colorToken: "tokensaver", group: "core" },

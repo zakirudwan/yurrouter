@@ -307,7 +307,7 @@
       snapshot FreeLLMAPI (harian) + cek live tiap provider (6 jam sekali, tombol di kartu Feed katalog).
     </p>
     <div class="yr-form-actions">
-      <a class="yr-btn primary yr-transition" href="/dashboard/chat">Coba auto/free di Chat</a>
+      <a class="yr-btn primary yr-transition" href="/dashboard/basic-chat">Coba auto/free di Basic Chat</a>
       <a class="yr-btn ghost yr-transition" href="/v2/scan/">Buka halaman Scan</a>
     </div>
     <pre class="example">{`POST /v1/chat/completions
