@@ -76,6 +76,20 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
   // Bumped after a failed manual paste so poll-status restarts even if
   // its in-flight tick was suppressed by the manual claim.
   const [pollNonce, setPollNonce] = useState(0);
+  // Reset klaim callback HANYA saat state flow baru tiba, sinkron di
+  // effect mana pun yang jalan duluan. Wajib dipanggil poll effect
+  // SEBELUM gerbang klaimnya: urutan effect poll -> listener, jadi
+  // reset yang hanya ada di listener membuat poll effect authData
+  // baru (Try Again sesudah poll error pengklaim) melihat klaim lama,
+  // return tanpa jadwal, dan poll mati permanen (listener reset
+  // sesudahnya tidak me-restart poll). Identity churn authData
+  // dengan state sama tidak me-reset (klaim flow berjalan utuh).
+  const resetClaimForState = useCallback((state) => {
+    if (callbackStateRef.current !== state) {
+      callbackStateRef.current = state;
+      callbackProcessedRef.current = false;
+    }
+  }, []);
 
   // Detect if running on localhost (client-side only)
   useEffect(() => {
@@ -546,6 +560,7 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
           ? authData.proxyProvider
           : null;
     if (!pollProvider || !authData?.state) return;
+    resetClaimForState(authData.state);
     if (callbackProcessedRef.current) return;
     let cancelled = false;
     const POLL_INTERVAL_MS = 1500;
@@ -585,18 +600,16 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
     };
     setTimeout(tick, POLL_INTERVAL_MS);
     return () => { cancelled = true; };
-  }, [authData, pollNonce, stopOwnedProxy]);
+  }, [authData, pollNonce, stopOwnedProxy, resetClaimForState]);
 
   // Listen for OAuth callback via multiple methods
   useEffect(() => {
     if (!authData) return;
     // Reset the once-only claim only for a new flow state; authData
     // identity churn (parent re-render, oauthMeta) must not re-arm a
-    // callback that manual paste / poll already claimed.
-    if (callbackStateRef.current !== authData.state) {
-      callbackStateRef.current = authData.state;
-      callbackProcessedRef.current = false;
-    }
+    // callback that manual paste / poll already claimed. (Poll effect
+    // di atas memanggil reset yang sama lebih dulu; idempoten.)
+    resetClaimForState(authData.state);
 
     // Handler for callback data - only process once
     const handleCallback = async (data) => {
@@ -681,7 +694,7 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
       window.removeEventListener("storage", handleStorage);
       if (channel) channel.close();
     };
-  }, [authData, exchangeTokens]);
+  }, [authData, exchangeTokens, resetClaimForState]);
 
   // Handle manual URL input
   const handleManualSubmit = async () => {
@@ -692,13 +705,24 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
       if (authMode === "paste-token" && PASTE_TOKEN_PROVIDERS[provider]) {
         const token = pasteToken.trim();
         if (!token) throw new Error("Missing token");
-        const res = await fetch(`/api/oauth/${provider}/exchange`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ code: token }),
-        });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error);
+        // Klaim sinkron yang sama dengan paste callback: dobel klik
+        // selagi exchange pending / poll browser-flow done yang balapan
+        // tidak boleh exchange/onSuccess dua kali. Gagal -> klaim
+        // dilepas supaya paste ulang (tab paste-token) tetap bisa.
+        if (callbackProcessedRef.current) return;
+        callbackProcessedRef.current = true;
+        try {
+          const res = await fetch(`/api/oauth/${provider}/exchange`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ code: token }),
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || "Authentication failed");
+        } catch (err) {
+          callbackProcessedRef.current = false;
+          throw err;
+        }
         setStep("success");
         onSuccessRef.current?.();
         return;
@@ -733,13 +757,14 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
             }),
           });
           const data = await res.json();
-          if (!res.ok) throw new Error(data.error);
+          if (!res.ok) throw new Error(data.error || "Authentication failed");
         } catch (err) {
           // Wrong URL etc: inline error, stay on waiting/input, and
           // release the claim + restart polling so the automatic
-          // callback can still complete the flow.
+          // callback can still complete the flow. Pesan kosong dari
+          // server tidak boleh jadi alert kosong/tidak terlihat.
           callbackProcessedRef.current = false;
-          setError(err.message);
+          setError(err.message || "Authentication failed");
           setPollNonce((n) => n + 1);
           return;
         }
@@ -787,7 +812,7 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
 
       await exchangeTokens(token || code, state);
     } catch (err) {
-      setError(err.message);
+      setError(err.message || "Authentication failed");
       setStep("error");
     }
   };

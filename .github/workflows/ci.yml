@@ -89,11 +89,21 @@ jobs:
             echo "::error::scripts/ci-advisory-shard.mjs missing (publish_gate=$PUBLISH_GATE)"
             exit 1
           fi
-          if node --input-type=module -e "import fs from 'node:fs'; import { parseAllowlist } from './scripts/ci-advisory-shard.mjs'; const allow = parseAllowlist(fs.readFileSync('.github/workflows/ci.yml', 'utf8')); process.exit(allow.includes('unit/codex-stt-persisted-refresh.test.js') ? 0 : 1);"; then
+          # Exit code node membedakan tiga keadaan: 0 = exact file di
+          # allowlist (install), 1 = tidak di allowlist (skip sah),
+          # 3 = parseAllowlist/import/read gagal (gagal strict, bukan
+          # skip diam yang menyembunyikan parser rusak). Import di
+          # dalam try supaya kegagalan import ikut exit 3, bukan 1.
+          rc=0
+          node --input-type=module -e "try { const fs = (await import('node:fs')).default; const { parseAllowlist } = await import('./scripts/ci-advisory-shard.mjs'); const allow = parseAllowlist(fs.readFileSync('.github/workflows/ci.yml', 'utf8')); process.exit(allow.includes('unit/codex-stt-persisted-refresh.test.js') ? 0 : 1); } catch { process.exit(3); }" || rc=$?
+          if [ "$rc" -eq 0 ]; then
             echo "allowlist memuat codex-stt-persisted-refresh, install ffmpeg"
             sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
-          else
+          elif [ "$rc" -eq 1 ]; then
             echo "allowlist tanpa codex-stt-persisted-refresh, ffmpeg dilewati"
+          else
+            echo "::error::parseAllowlist gagal (node exit $rc), keputusan ffmpeg tidak bisa diambil"
+            exit 1
           fi
       - name: Upgrade npm
         run: npm install -g npm@11.21.3
@@ -685,10 +695,13 @@ jobs:
           # Aset absolut /v2/_app/... (paths.relative=false): output
           # HTML sungguhan di-assert di sini, satu-satunya job yang
           # membangun v2; tes unit v2-route memin config ter-track.
-          grep -q '"/v2/_app/' svelte-dashboard/build/index.html
-          grep -q '"/v2/_app/' svelte-dashboard/build/api-keys/index.html
-          ! grep -Eq '"(\./|\.\./)_app/' svelte-dashboard/build/index.html
-          ! grep -Eq '"(\./|\.\./)_app/' svelte-dashboard/build/api-keys/index.html
+          # Kutip ganda dan tunggal sama-sama di-assert: output HTML
+          # bisa memakai salah satu, grep kutip-ganda-saja buta pada
+          # atribut berkutip tunggal.
+          grep -Eq "[\"']/v2/_app/" svelte-dashboard/build/index.html
+          grep -Eq "[\"']/v2/_app/" svelte-dashboard/build/api-keys/index.html
+          ! grep -Eq "[\"'](\./|\.\./)_app/" svelte-dashboard/build/index.html
+          ! grep -Eq "[\"'](\./|\.\./)_app/" svelte-dashboard/build/api-keys/index.html
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: svelte-dashboard-build

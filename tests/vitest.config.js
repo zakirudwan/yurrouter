@@ -9,12 +9,20 @@ const __dirname = fileURLToPath(new URL(".", import.meta.url));
 // di produksi). Tes render (oauth-modal-remote-callback) mengimpor
 // komponen asli, jadi transform JSX sempit hanya untuk
 // src/shared/components/*.js — file lain tidak disentuh plugin ini.
+// Ter-anchor ke path repo ini: regex path longgar ikut menangkap
+// src/shared/components milik checkout/worktree lain yang kebetulan
+// terimpor; prefix absolut dari __dirname membatasinya persis ke
+// <repo>/src/shared/components/*.js (satu level, bukan subdir).
+const sharedComponentsPrefix =
+  resolve(__dirname, "../src/shared/components") + "/";
 const sharedComponentsJsx = {
   name: "yurrouter-shared-components-jsx",
   enforce: "pre",
   async transform(code, id) {
     const filepath = id.split("?")[0];
-    if (!/\/src\/shared\/components\/[^/]+\.js$/.test(filepath)) return null;
+    if (!filepath.startsWith(sharedComponentsPrefix)) return null;
+    const rest = filepath.slice(sharedComponentsPrefix.length);
+    if (rest.includes("/") || !rest.endsWith(".js")) return null;
     return transformWithOxc(code, filepath.replace(/\.js$/, ".jsx"), {
       jsx: { runtime: "automatic" },
     });

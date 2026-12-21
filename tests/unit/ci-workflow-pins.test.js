@@ -1324,6 +1324,51 @@ describe("ci-advisory-report: 1 anotasi per shard gagal, redacted, non-blocking"
     // Tanpa skip-if-absent ffmpeg: install sungguhan atau tidak sama
     // sekali berdasar allowlist, bukan command -v.
     expect(script).not.toContain("command -v ffmpeg");
+    // Parse error != tidak-di-allowlist: node exit 3 khusus untuk
+    // kegagalan parse/import, shell membedakannya dari exit 1
+    // (tidak di allowlist -> skip) dan gagal strict selain itu.
+    expect(script).toContain("process.exit(3)");
+    expect(script).toContain("|| rc=$?");
+    expect(script).toMatch(/::error::[^\n]*parseAllowlist/);
+  });
+
+  it("ffmpeg job test dieksekusi: allowlist install, tanpa allowlist skip, parse error gagal strict", () => {
+    const script = extractRunScript(CI_YML, "ffmpeg kondisional");
+    const runCase = (shardModule) => {
+      const dir = tempDir();
+      fs.mkdirSync(path.join(dir, "scripts"), { recursive: true });
+      fs.mkdirSync(path.join(dir, ".github/workflows"), { recursive: true });
+      fs.mkdirSync(path.join(dir, "bin"), { recursive: true });
+      fs.writeFileSync(path.join(dir, "scripts/ci-advisory-shard.mjs"), shardModule);
+      fs.writeFileSync(path.join(dir, ".github/workflows/ci.yml"), "dummy\n");
+      const sudoLog = path.join(dir, "sudo.log");
+      fs.writeFileSync(
+        path.join(dir, "bin/sudo"),
+        `#!/bin/sh\necho "$@" >> ${JSON.stringify(sudoLog)}\n`,
+        { mode: 0o755 }
+      );
+      const res = runShell(script, {
+        cwd: dir,
+        env: { PATH: `${path.join(dir, "bin")}:${process.env.PATH}` },
+      });
+      return { ...res, sudo: fs.existsSync(sudoLog) ? fs.readFileSync(sudoLog, "utf-8") : "" };
+    };
+    const inAllow = runCase(
+      "export const parseAllowlist = () => ['unit/codex-stt-persisted-refresh.test.js'];\n"
+    );
+    expect(inAllow.status).toBe(0);
+    expect(inAllow.sudo).toContain("apt-get install -y -qq ffmpeg");
+    const notInAllow = runCase("export const parseAllowlist = () => [];\n");
+    expect(notInAllow.status).toBe(0);
+    expect(notInAllow.sudo).toBe("");
+    expect(notInAllow.out).toContain("ffmpeg dilewati");
+    const parseError = runCase(
+      "export const parseAllowlist = () => { throw new Error('parse boom'); };\n"
+    );
+    expect(parseError.status).toBe(1);
+    expect(parseError.sudo).toBe("");
+    expect(parseError.out).toMatch(/::error::[^\n]*parseAllowlist/);
+    expect(parseError.out).not.toContain("ffmpeg dilewati");
   });
 
   it("wiring dashboard-build: assert output HTML /v2/_app sesudah build:v2", () => {
@@ -1338,13 +1383,40 @@ describe("ci-advisory-report: 1 anotasi per shard gagal, redacted, non-blocking"
       "svelte-dashboard/build/index.html",
       "svelte-dashboard/build/api-keys/index.html",
     ]) {
-      const absIdx = script.indexOf(`grep -q '"/v2/_app/' ${html}`);
-      const relIdx = script.indexOf(`! grep -Eq '"(\\./|\\.\\./)_app/' ${html}`);
+      // Kutip ganda DAN tunggal: HTML hasil build bisa memakai
+      // salah satu; assert tidak boleh lolos buta pada kutip tunggal.
+      const absIdx = script.indexOf(`grep -Eq "[\\"']/v2/_app/" ${html}`);
+      const relIdx = script.indexOf(`! grep -Eq "[\\"'](\\./|\\.\\./)_app/" ${html}`);
       expect(absIdx, html).toBeGreaterThan(buildIdx);
       expect(relIdx, html).toBeGreaterThan(buildIdx);
     }
     expect(script).not.toContain("${{");
     // Nol uses baru di job dashboard-build: checkout+setup-node+upload.
     expect(job.match(/^\s*(?:- )?uses:/gm)).toHaveLength(3);
+  });
+
+  it("plugin oxc ter-anchor path repo + engines tests selaras jsdom/.nvmrc", () => {
+    const vitestConfig = fs.readFileSync(
+      path.join(REPO_ROOT, "tests/vitest.config.js"),
+      "utf-8"
+    );
+    // Transform JSX hanya file di <repo>/src/shared/components/*.js:
+    // prefix absolut dari __dirname, bukan regex path longgar yang
+    // ikut menangkap src/shared/components milik repo/worktree lain.
+    expect(vitestConfig).toContain(
+      'resolve(__dirname, "../src/shared/components")'
+    );
+    expect(vitestConfig).toContain("startsWith(sharedComponentsPrefix)");
+    expect(vitestConfig).not.toMatch(/shared\\\/components/);
+    const testsPkg = JSON.parse(
+      fs.readFileSync(path.join(REPO_ROOT, "tests/package.json"), "utf-8")
+    );
+    // jsdom ^31.3.0 engines ^22.22.2 || ^24.15.0 || >=26.0.0;
+    // .nvmrc 22.23.4 masuk rentang itu. engines tests tidak boleh
+    // lebih longgar (>=18 lama mengizinkan node yang jsdom tolak).
+    expect(testsPkg.engines.node).toBe("^22.22.2 || ^24.15.0 || >=26.0.0");
+    expect(
+      fs.readFileSync(path.join(REPO_ROOT, ".nvmrc"), "utf-8").trim()
+    ).toBe("22.23.4");
   });
 });

@@ -83,6 +83,7 @@ async function renderModal(provider, handlers = {}) {
   const onSuccess = vi.fn();
   const onClose = vi.fn();
   let pollCalls = 0;
+  let authorizeCalls = 0;
   const fetchMock = vi.fn(async (url, opts) => {
     const u = String(url);
     if (u.includes("/ide-status")) return jsonRes({ installed: true });
@@ -93,10 +94,11 @@ async function renderModal(provider, handlers = {}) {
       });
     }
     if (u.includes("/authorize")) {
+      authorizeCalls += 1;
       return jsonRes({
         authUrl: `https://provider.example/${provider}/auth`,
-        state: "state-1",
-        codeVerifier: "verifier-1",
+        state: `state-${authorizeCalls}`,
+        codeVerifier: `verifier-${authorizeCalls}`,
       });
     }
     if (u.includes("/register-session")) return jsonRes({ success: true });
@@ -295,6 +297,33 @@ describe("OAuthModal proxy waiting paste callback (remote)", () => {
     expect(callsTo("/stop-proxy")).toHaveLength(1);
   });
 
+  it("poll error -> Try Again -> poll done: poll hidup lagi, sukses tepat sekali", async () => {
+    const { container, onSuccess, callsTo } = await renderModal("trae", {
+      poll: (call) =>
+        call === 1
+          ? jsonRes({ status: "error", error: "proxy boom" })
+          : jsonRes({ status: "done" }),
+    });
+    await flush(1500);
+    expect(container.textContent).toContain("Connection Failed");
+    expect(container.textContent).toContain("proxy boom");
+    expect(onSuccess).not.toHaveBeenCalled();
+
+    await click(buttonByText(container, "Try Again"));
+    // Flow baru (state-2): poll-status wajib jalan lagi walau klaim
+    // callback flow lama (error) masih terpasang saat effect poll
+    // pertama kali jalan untuk authData baru.
+    await flush(1500);
+    expect(callsTo("/poll-status").length).toBeGreaterThanOrEqual(2);
+    expect(String(callsTo("/poll-status")[1][0])).toContain("state=state-2");
+    expect(container.textContent).toContain("Connected Successfully!");
+    expect(onSuccess).toHaveBeenCalledTimes(1);
+    expect(callsTo("/exchange")).toHaveLength(0);
+    expect(callsTo("/stop-proxy")).toHaveLength(1);
+    await flush(4500);
+    expect(onSuccess).toHaveBeenCalledTimes(1);
+  });
+
   it("paste-token tab utuh: token langsung exchange sukses", async () => {
     const { container, onSuccess, callsTo } = await renderModal("trae");
     const tab = [...container.querySelectorAll("button")].find((b) =>
@@ -312,6 +341,50 @@ describe("OAuthModal proxy waiting paste callback (remote)", () => {
     expect(exchanges).toHaveLength(1);
     expect(JSON.parse(exchanges[0][1].body)).toEqual({ code: "jwt-token-123" });
     expect(onSuccess).toHaveBeenCalledTimes(1);
+  });
+
+  it("paste-token dobel klik + poll done saat exchange pending: exchange/onSuccess sekali", async () => {
+    const exchangeGate = deferred();
+    const { container, onSuccess, callsTo } = await renderModal("trae", {
+      poll: () => jsonRes({ status: "done" }),
+      exchange: () => exchangeGate.promise,
+    });
+    const tab = [...container.querySelectorAll("button")].find((b) =>
+      b.textContent.includes("Paste token")
+    );
+    await click(tab);
+    const input = [...container.querySelectorAll("input")].find((i) =>
+      (i.placeholder || "").includes("Cloud-IDE-JWT")
+    );
+    await setInputValue(input, "jwt-token-123");
+    await click(buttonByText(container, "Connect"));
+    // Klik kedua selagi exchange pending tidak boleh exchange kedua.
+    await click(buttonByText(container, "Connect"));
+    expect(callsTo("/exchange")).toHaveLength(1);
+    // Poll browser-flow done di tengah: klaim paste-token menahan
+    // onSuccess ganda.
+    await flush(1500);
+    expect(onSuccess).not.toHaveBeenCalled();
+    exchangeGate.resolve(jsonRes({ success: true }));
+    await flush(0);
+    expect(container.textContent).toContain("Connected Successfully!");
+    expect(callsTo("/exchange")).toHaveLength(1);
+    expect(onSuccess).toHaveBeenCalledTimes(1);
+  });
+
+  it("paste callback error tanpa pesan: alert fallback tidak kosong, waiting tetap", async () => {
+    const { container, onSuccess } = await renderModal("trae", {
+      exchange: () => jsonRes({}, { ok: false, status: 400 }),
+    });
+    await setInputValue(pasteInput(container), CALLBACK_URL);
+    await click(buttonByText(container, "Connect"));
+    const alert = container.querySelector('[role="alert"]');
+    expect(alert, "alert error inline").toBeTruthy();
+    expect(alert.textContent.trim().length).toBeGreaterThan(0);
+    expect(container.textContent).toContain(
+      "Waiting for browser authorization"
+    );
+    expect(onSuccess).not.toHaveBeenCalled();
   });
 });
 
