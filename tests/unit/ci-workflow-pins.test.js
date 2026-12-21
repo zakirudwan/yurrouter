@@ -525,6 +525,12 @@ describe("ci-advisory-shard: deterministic partition of non-allowlist", () => {
     const union = shards.flat();
     expect(new Set(union).size).toBe(union.length);
     expect([...union].sort()).toEqual(expected);
-    expect(expected.length).toBeGreaterThan(400);
+    // Invariant, not a count pin: advisory shrinks as tranches promote
+    // files to the allowlist (424 -> 391 on 21 Dec 2026), so only the
+    // partition identity and non-emptiness are asserted.
+    expect(expected.length).toBe(
+      onDisk.length - allow.length - onDisk.filter(optIn).length
+    );
+    expect(expected.length).toBeGreaterThan(0);
   });
 });

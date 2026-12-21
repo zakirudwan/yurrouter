@@ -7,7 +7,11 @@ import { compressWithHeadroom } from "../../open-sse/rtk/headroom.js";
 import { resetHeadroomBreaker } from "../../open-sse/rtk/headroomBreaker.js";
 
 describe("compressWithHeadroom openai-responses format (#1998)", () => {
+  const originalFetch = global.fetch;
   afterEach(() => {
+    // global.fetch is assigned directly below; restoreAllMocks does not
+    // undo that assignment, so restore it explicitly (no cross-file leak).
+    global.fetch = originalFetch;
     vi.restoreAllMocks();
     resetHeadroomBreaker();
   });

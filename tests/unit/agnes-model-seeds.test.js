@@ -8,12 +8,20 @@ import agnes from "../../open-sse/providers/registry/agnes.js";
 
 describe("agnes registry model seeds", () => {
   it("declares the four 2.5/3.0 models", () => {
-    expect(agnes.models.map((m) => m.id)).toEqual([
+    // Invariant, not an exact catalogue pin: seed ids stay present and
+    // unique, but a newer seed model must not break this test.
+    const ids = agnes.models.map((m) => m.id);
+    expect(ids).toEqual(expect.arrayContaining([
       "agnes-2.5-flash",
       "agnes-2.5-pro",
       "agnes-2.5-pro-beta",
       "agnes-3.0-flash",
-    ]);
+    ]));
+    expect(new Set(ids).size).toBe(ids.length);
+    for (const id of ids) {
+      expect(typeof id).toBe("string");
+      expect(id.length).toBeGreaterThan(0);
+    }
   });
 
   it("gives every model a display name", () => {

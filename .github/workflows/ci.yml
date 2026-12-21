@@ -123,11 +123,24 @@ jobs:
         # produk (backup hashed key, TTS Gemini listing); gate tranche
         # rerun+shuffle retry0 23/23 file 275/275, minimax+gemini-native
         # shuffle berulang 3x hermetik, mutation per family killed.
-        # Allowlist 198, advisory 424 (8 shard). Karantina walau hijau:
+        # Allowlist 199, advisory 424 (8 shard x53). Karantina walau hijau:
         # backupOAuthScope, codebuddy-block-backoff, codex-stt-transport,
         # executor-const-guard, gemini-36-integration, key-access-handlers,
         # material-symbols-subset, proxy-keepalive-dead-socket,
         # qoder-proxy-replay (server/fs/ffmpeg/timer/env/const-pin).
+        # Tranche advisory 21 Des 2026: 33 file terakhir daftar
+        # (account-fallback-4xx s.d. headroom-responses-format, urutan
+        # shard/strata) dari tranche beku 36 (24A murni-logika + 12B
+        # mock-boundary, menyebar 8 shard, cap family maks 3); RED
+        # census 36/36 hijau 379 tes, fix test-only agnes pin->invarian
+        # + headroom restore global.fetch; gate promosi rerun+shuffle
+        # seed 20261221 retry0 33/33 file 295/295, subset timer/shared
+        # shuffle 3x 112/112, mutation per family killed.
+        # Allowlist 232, advisory 391 (8 shard). Karantina tranche ini:
+        # combo-empty-failover (timer deadline), web-cookie-validation
+        # (replika logika di tes, bukan produk),
+        # opencode-executor-proxy-forwarding (flaky timeout rerun,
+        # nested vi.mock + jalur network asli).
         env:
           PUBLISH_GATE: ${{ inputs.publish_gate }}
         run: |
@@ -298,7 +311,40 @@ jobs:
             unit/quota-profile-parity.test.js \
             unit/nace-systemone-provider.test.js \
             unit/minimax-code.test.js \
-            unit/gemini-native-endpoint.test.js; do
+            unit/gemini-native-endpoint.test.js \
+            unit/account-fallback-4xx.test.js \
+            unit/grok-cli-oauth-probe.test.js \
+            unit/xiaomi-mimo-oauth-proxy.test.js \
+            unit/antigravity-thought-signature-family.test.js \
+            unit/usage-route-lease.test.js \
+            unit/antigravity-billing-header-rewrite.test.js \
+            unit/glm53-context-window.test.js \
+            unit/upstream-2026-12-13.test.js \
+            unit/aws-sigv4.test.js \
+            unit/opencode-fingerprint-passthrough-restore.test.js \
+            unit/yur-routing.test.js \
+            unit/antigravity-quota-gemini-3.6.test.js \
+            unit/capabilities-sonnet-5-5.test.js \
+            unit/openai-compatible-gpt6-max-effort.test.js \
+            unit/yur-chaos.test.js \
+            unit/gemini-usage-projectid.test.js \
+            unit/agnes-model-seeds.test.js \
+            unit/grok-4.7-context-window.test.js \
+            unit/wreq-runtime.test.js \
+            unit/zed-completions-wire.test.js \
+            unit/alibaba-token-plan-provider.test.js \
+            unit/hf-model-routing.test.js \
+            unit/yur-model-health.test.js \
+            unit/ollama-nonstream-claude.test.js \
+            unit/alicode-cache-control-2069.test.js \
+            unit/free-pool-quota.test.js \
+            unit/xiaomi-mimo-executor.test.js \
+            unit/cursor-auto-model.test.js \
+            unit/opencode-go-transport-routing.test.js \
+            unit/alicode-intl-endpoint-2591.test.js \
+            unit/huggingface-router-migration.test.js \
+            unit/xiaomi-mimo-login-session-security.test.js \
+            unit/headroom-responses-format.test.js; do
             if [ -f "$f" ]; then files="$files $f"; else missing="$missing $f"; fi
           done
           if [ -n "$missing" ]; then
