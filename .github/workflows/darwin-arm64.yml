@@ -1,0 +1,93 @@
+name: Binary darwin-arm64 (experimental, non-blocking)
+
+# darwin-arm64 experimental sejak 19 Des 2026 (e7b404a1): kapasitas
+# runner macOS arm64 terbatas, kegagalannya tidak boleh memblokir
+# gate CI/publish. Di dalam ci.yml continue-on-error TIDAK menelan
+# cancelled "not acquired by Runner" -- conclusion run CI tetap
+# failure walau job test hijau (#177-#182, 21 Des 2026; label
+# macos-latest yang sama hijau #168-#176 hari yang sama, jadi ini
+# kapasitas pool, bukan label usang). Workflow terpisah ini
+# memulihkan semantik asal: tetap dicoba tiap push, hasil
+# gagal/cancelled terlihat apa adanya di sini, TIDAK memblokir CI
+# dan TIDAK boleh diklaim darwin terbukti bila tidak jalan.
+# Publish tidak mengonsumsi artifact ini (cek publish-npm.yml /
+# docker-publish.yml: nol referensi yur-sidecar-darwin).
+#
+# Label macos-15 (arm64, bentuk sama dengan macos-latest=macos-26)
+# = pool berbeda dari yang gagal acquire 6x beruntun + versi
+# eksplisit, bukan floating latest. Didukung s.d. Nov 2027.
+on:
+  push:
+    branches: [rebuild, main, master]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: darwin-arm64-${{ github.ref }}
+  cancel-in-progress: false
+  queue: max
+
+permissions:
+  contents: read
+
+env:
+  TZ: UTC
+
+jobs:
+  dashboard-build:
+    name: Build dashboard statis (untuk embed binary)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+      - name: Install + build svelte-dashboard
+        run: |
+          npm ci --prefix svelte-dashboard --ignore-scripts --no-audit --no-fund
+          npm --prefix svelte-dashboard test
+          npm run build:v2
+          test -f svelte-dashboard/build/index.html
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: svelte-dashboard-build
+          path: svelte-dashboard/build
+          retention-days: 7
+
+  darwin-arm64:
+    name: Binary yur-sidecar (darwin-arm64)
+    needs: dashboard-build
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: svelte-dashboard-build
+          path: svelte-dashboard/build
+      - name: Build yur-sidecar release (dashboard ter-embed)
+        shell: bash
+        run: |
+          cargo build --locked --release --manifest-path rust/yur-sidecar/Cargo.toml
+          BIN=rust/yur-sidecar/target/release/yur-sidecar
+          test -f "$BIN"
+          ls -lh "$BIN"
+          echo "BIN=$BIN" >> "$GITHUB_ENV"
+      - name: Smoke embed /v2 + health (bukan placeholder)
+        shell: bash
+        run: |
+          YUR_SIDECAR=1 YUR_SIDECAR_PORT=20131 "$BIN" &
+          PID=$!
+          trap "kill $PID" EXIT
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:20131/health && break || sleep 0.5; done
+          curl -sf http://127.0.0.1:20131/v2 -o /tmp/v2.html
+          grep -q "<title>YurRouter</title>" /tmp/v2.html
+          ! grep -q "belum ter-embed" /tmp/v2.html
+          curl -sf http://127.0.0.1:20131/logo-y.svg | grep -q "2F6BFF"
+          echo "embed smoke OK (darwin-arm64)"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: yur-sidecar-darwin-arm64
+          path: ${{ env.BIN }}
+          retention-days: 30

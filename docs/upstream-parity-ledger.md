@@ -237,3 +237,28 @@ Vonis kandidat lain pantauan 11:57:
   **Anthropic-compatible no-replay diperluas** (sama-sama node
   baseUrl konfigurasi user lewat BaseExecutor/chatCore/combo latch)
   dengan tes wiring. Clone answered cap 64KiB di atas.
+
+## Keputusan CI darwin-arm64 (21 Desember 2026)
+
+- Bukti: CI #168-#176 hijau dengan label `macos-latest` yang sama,
+  lalu #177-#182 failure HANYA job Binary darwin-arm64 cancelled
+  "not acquired by Runner" (job test hijau). Akar = kapasitas pool
+  macOS arm64 (`macos-latest` = macos-26), bukan label usang.
+- Asal-usul: darwin experimental + continue-on-error sejak
+  e7b404a1 (19 Des 2026) memang dimaksudkan non-blocking, tapi
+  cancelled not-acquired tidak ditelan continue-on-error sehingga
+  conclusion run tetap failure. Retrigger kosong 2x bukan fix.
+- Keputusan (bukan pelemahan diam-diam): darwin dipindah ke
+  workflow terpisah `.github/workflows/darwin-arm64.yml`, dicoba
+  tiap push rebuild/main/master + PR + workflow_dispatch, label
+  `macos-15` (arm64, pool berbeda, versi eksplisit, didukung s.d.
+  Nov 2027), build + smoke embed + artifact sama seperti semula.
+  Matrix `rust-binaries` ci.yml tersisa linux-x64-gnu,
+  linux-arm64-gnu, win32-x64 — ketiganya tetap blocking penuh
+  tanpa continue-on-error. Publish tidak mengonsumsi artifact
+  darwin (nol referensi di publish-npm/docker-publish), jadi gate
+  publish tidak kehilangan apa pun yang sebelumnya blocking.
+- Kejujuran status: darwin hanya "terbukti" bila workflow
+  darwin-arm64 sendiri hijau; CI hijau saja tidak membuktikan
+  darwin. Bila pool macos-15 pun tidak ter-acquire, kegagalannya
+  terlihat di workflow itu, bukan menyembunyikan/memblokir CI.

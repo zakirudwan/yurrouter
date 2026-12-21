@@ -534,3 +534,59 @@ describe("ci-advisory-shard: deterministic partition of non-allowlist", () => {
     expect(expected.length).toBeGreaterThan(0);
   });
 });
+
+describe("darwin-arm64: experimental terpisah, bukan racun gate CI", () => {
+  // 19 Dec 2026 (e7b404a1): darwin-arm64 dinyatakan experimental
+  // continue-on-error karena kapasitas runner macOS arm64. Tapi
+  // cancelled "not acquired by Runner" TIDAK ditelan
+  // continue-on-error: conclusion run CI tetap failure walau job
+  // test hijau (#177-#182, 21 Dec 2026, label macos-latest yang
+  // sama hijau #168-#176 hari yang sama = kapasitas, bukan label
+  // usang). Fix akar: darwin dicoba di workflow sendiri yang
+  // sungguh non-blocking; matrix CI sisanya tetap blocking.
+  it("ci.yml rust-binaries: 3 target blocking, tanpa darwin/macos", () => {
+    const idx = CI_YML.indexOf("rust-binaries:");
+    expect(idx).toBeGreaterThan(-1);
+    const end = CI_YML.indexOf("advisory-unit-shards:", idx);
+    const job = CI_YML.slice(idx, end)
+      .split("\n")
+      .filter((l) => !l.trimStart().startsWith("#"))
+      .join("\n");
+    for (const target of ["linux-x64-gnu", "linux-arm64-gnu", "win32-x64"]) {
+      expect(job).toContain(`target: ${target}`);
+    }
+    expect(job).not.toMatch(/darwin/);
+    expect(job).not.toMatch(/macos/);
+    expect(job).not.toMatch(/experimental/);
+    expect(job).not.toMatch(/continue-on-error/);
+    expect(job).toMatch(/needs:\s*dashboard-build/);
+    expect(job).toMatch(/fail-fast:\s*false/);
+  });
+
+  it("workflow darwin sendiri: macos-15 arm64, dicoba tiap push", () => {
+    const p = path.join(REPO_ROOT, ".github/workflows/darwin-arm64.yml");
+    expect(fs.existsSync(p), "darwin-arm64.yml exists").toBe(true);
+    const yml = fs
+      .readFileSync(p, "utf-8")
+      .split("\n")
+      .filter((l) => !l.trimStart().startsWith("#"))
+      .join("\n");
+    // macos-15 = arm64 (sama bentuk dgn macos-latest=macos-26),
+    // pool berbeda dari yang gagal acquire 6x beruntun; label
+    // versi eksplisit, bukan floating latest.
+    expect(yml).toMatch(/runs-on:\s*macos-15\s*$/m);
+    expect(yml).not.toMatch(/macos-latest/);
+    expect(yml).toMatch(/branches:\s*\[rebuild, main, master\]/);
+    expect(yml).toMatch(/workflow_dispatch:/);
+    expect(yml).toMatch(/needs:\s*dashboard-build/);
+    expect(yml).toMatch(/name:\s*yur-sidecar-darwin-arm64/);
+    expect(yml).toMatch(/cargo build --locked --release/);
+    expect(yml).toMatch(/embed smoke OK \(darwin-arm64\)/);
+    // Non-blocking sungguhan = workflow terpisah dari gate CI/
+    // publish; tidak ada caller publish yang memanggilnya.
+    for (const caller of [PUBLISH_NPM_YML, DOCKER_PUBLISH_YML]) {
+      expect(caller).not.toMatch(/darwin-arm64\.yml/);
+      expect(caller).not.toMatch(/yur-sidecar-darwin/);
+    }
+  });
+});

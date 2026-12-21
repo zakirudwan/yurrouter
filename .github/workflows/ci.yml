@@ -597,11 +597,13 @@ jobs:
   rust-binaries:
     name: Binary yur-sidecar (${{ matrix.target }})
     needs: dashboard-build
-    # darwin-arm64: runner macOS arm64 kapasitas terbatas (job
-    # cancelled "not acquired by Runner" 19 Des 2026); kegagalan
-    # kapasitas tidak memblokir gate, tapi job tetap dicoba dan
-    # hasil cancelled TIDAK boleh diklaim darwin terbukti.
-    continue-on-error: ${{ matrix.experimental || false }}
+    # darwin-arm64 TIDAK di matrix ini: experimental sejak 19 Des
+    # 2026 (e7b404a1), tapi cancelled "not acquired by Runner"
+    # tidak ditelan continue-on-error -- conclusion run tetap
+    # failure walau job test hijau (#177-#182, 21 Des 2026).
+    # Dicoba di workflow terpisah darwin-arm64.yml (non-blocking
+    # sungguhan, hasil terlihat apa adanya); tiga target di sini
+    # tetap blocking penuh. Lihat docs/upstream-parity-ledger.md.
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -612,9 +614,6 @@ jobs:
             target: linux-x64-gnu
           - os: ubuntu-24.04-arm
             target: linux-arm64-gnu
-          - os: macos-latest
-            target: darwin-arm64
-            experimental: true
           - os: windows-latest
             target: win32-x64
     steps:
