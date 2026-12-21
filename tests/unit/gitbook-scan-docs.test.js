@@ -143,16 +143,38 @@ describe("D2 scan docs fakta kode", () => {
     expect(id).toContain("CURIGA juga bisa terjadi di bawah <50");
     expect(id).not.toContain("PALSU di bawah <50");
   });
-  it("P3-1 pin inactive 400 invalidConnectionId preflight, 409 hanya excluded/disabled/karantina/allowlist", () => {
+  it("residual 409: pin inactive 400 preflight; 409 hanya scanAlreadyRunning/pinnedConnectionUnavailable, pemicu pin lengkap, nol excluded", () => {
     const [en, id] = docs();
     expect(en).toContain("a missing or inactive pinned account is rejected in preflight with 400 invalidConnectionId");
-    expect(en).toContain("409 pinnedConnectionUnavailable is only for an excluded, disabled-model, quarantined, or allowlist-denied pin");
-    expect(en).not.toContain("(inactive, excluded");
-    expect(en).not.toContain("pinned account is not eligible");
+    expect(en).toContain("409 pinnedConnectionUnavailable means the pinned account is not eligible for that model right now, with zero rotation to another account");
+    for (const t of ["disabledModels", "enabledModels", "model-lock cooldown (modelLock)",
+      "permanent quarantine until the connection config changes (not the masking quarantine",
+      "no-auth provider with no real account to pin",
+      "Antigravity's cached quota for the model is 0% until its reset time",
+      "the next probe gets 409 pinnedConnectionUnavailable and the whole scan aborts with zero rotation",
+      "deactivated or deleted after preflight",
+      "An upstream 409 on its own is just a failed probe, not a scan 409",
+      "invalidConnectionId, invalidScanTarget, scanAlreadyRunning, pinnedConnectionUnavailable, scanCapacityExceeded, and scanTargetUnresolved",
+      "HTTP 400 for a bad request, 409 with only the two codes scanAlreadyRunning and pinnedConnectionUnavailable, 429 for capacity (with Retry-After: 60), and 503",
+      "wait for the running scan, the model-lock cooldown, or the Antigravity quota reset",
+    ]) expect(en, t).toContain(t);
+    expect(en).not.toContain("excluded");
+    expect(en).not.toContain("is only for an excluded");
     expect(id).toContain("akun terpin yang tidak ada atau tidak aktif ditolak di preflight dengan 400 invalidConnectionId");
-    expect(id).toContain("409 pinnedConnectionUnavailable hanya untuk pin yang excluded, modelnya disabled, karantina, atau ditolak allowlist");
-    expect(id).not.toContain("(tidak aktif, excluded");
-    expect(id).not.toContain("akun terpin tidak eligible");
+    expect(id).toContain("409 pinnedConnectionUnavailable berarti akun terpin sedang tidak eligible untuk model itu, dengan nol rotasi ke akun lain");
+    for (const t of ["disabledModels", "enabledModels", "model-lock cooldown (modelLock)",
+      "karantina permanen sampai config koneksi berubah (bukan karantina masking",
+      "provider no-auth tanpa akun nyata untuk dipin",
+      "kuota Antigravity ter-cache untuk model itu 0% sampai waktu resetnya",
+      "probe berikutnya kena 409 pinnedConnectionUnavailable dan seluruh scan abort dengan nol rotasi",
+      "dinonaktifkan atau dihapus sesudah preflight",
+      "409 dari upstream sendirian hanya probe gagal, bukan 409 scan",
+      "invalidConnectionId, invalidScanTarget, scanAlreadyRunning, pinnedConnectionUnavailable, scanCapacityExceeded, dan scanTargetUnresolved",
+      "HTTP 400 untuk request buruk, 409 hanya dengan dua kode scanAlreadyRunning dan pinnedConnectionUnavailable, 429 untuk kapasitas (dengan Retry-After: 60), dan 503",
+      "tunggu scan yang berjalan, cooldown model-lock, atau reset kuota Antigravity",
+    ]) expect(id, t).toContain(t);
+    expect(id).not.toContain("excluded");
+    expect(id).not.toContain("hanya untuk pin yang excluded");
   });
   it("P3-2 eskalasi light tanpa PALSU; label v2 beda dikualifikasi", () => {
     const [en, id] = docs();
@@ -251,12 +273,16 @@ describe("D2 scan docs fakta kode", () => {
     const [en, id] = docs();
     expect(links(en)).toEqual(links(id));
     expect(links(en).length).toBeGreaterThan(0);
+    const cfg = read("gitbook/constants/docsConfig.js");
+    const navSet = new Set(
+      [...cfg.matchAll(/slug:\s*"([^"]*)"/g)].map((m) => m[1]));
     for (const target of links(en)) {
       expect(target, target).toMatch(/^\.\.\/[a-z-]+\/$/);
       expect(target).not.toMatch(/\.md($|#)/);
       const slug = target.replace("../", "").replace(/\/$/, "");
       expect(exists(`gitbook/content/en/dashboard/${slug}.md`), slug).toBe(true);
       expect(exists(`gitbook/content/id/dashboard/${slug}.md`), slug).toBe(true);
+      expect(navSet.has(`dashboard/${slug}`), `nav dashboard/${slug}`).toBe(true);
     }
   });
 });

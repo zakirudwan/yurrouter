@@ -108,6 +108,7 @@ describe("D3 metodologi penghematan di usage.md", () => {
     expect(slugs("id")).toEqual(slugs("en"));
     const cfg = read("gitbook/constants/docsConfig.js");
     const navSlugs = [...cfg.matchAll(/slug:\s*"([^"]*)"/g)].map((m) => m[1]);
+    expect(navSlugs.filter((slug) => slug === "dashboard/usage")).toHaveLength(1);
     for (const slug of navSlugs) {
       if (slug === "" || slug === "preview") continue; // index + preview clickable, tanpa file md
       expect(exists(`gitbook/content/en/${slug}.md`), `en ${slug}`).toBe(true);

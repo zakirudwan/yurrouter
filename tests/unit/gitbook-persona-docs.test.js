@@ -5,7 +5,7 @@
  */
 import { describe, it, expect } from "vitest";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
-import { join, dirname, resolve } from "node:path";
+import { join, dirname, resolve, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   PERSONA_DROPPED_REASONS,
@@ -142,15 +142,21 @@ describe("D1 persona docs fakta kode", () => {
     expect(links(en)).toEqual(links(id));
     expect(links(en)).toContain("../settings/");
     for (const target of links(en)) expect(target, target).not.toMatch(/\.md($|#)/);
+    const cfg = read("gitbook/constants/docsConfig.js");
+    const navSlugs = [...cfg.matchAll(/slug:\s*"([^"]*)"/g)].map((m) => m[1]);
+    const navSet = new Set(navSlugs);
+    expect(navSlugs.filter((slug) => slug === "dashboard/settings")).toHaveLength(1);
     for (const target of links(en)) {
       expect(target).not.toMatch(/^\/(en|id)\//);
       expect(target).not.toContain("/en/");
       expect(target).not.toContain("/id/");
-      const clean = target.split("#")[0];
-      if (clean.endsWith(".md")) {
-        expect(exists(join("gitbook/content/en/dashboard", clean)), `en ${clean}`).toBe(true);
-        expect(exists(join("gitbook/content/id/dashboard", clean)), `id ${clean}`).toBe(true);
-      }
+      expect(target, target).toMatch(/^\.\.\/[a-z0-9-]+\/(#.*)?$/);
+      const resolved = posix.normalize(
+        posix.join("dashboard/persona", target.split("#")[0])).replace(/\/$/, "");
+      expect(resolved, target).toBe("dashboard/settings");
+      expect(navSet.has(resolved), `nav ${resolved}`).toBe(true);
+      expect(exists(`gitbook/content/en/${resolved}.md`), `en ${resolved}`).toBe(true);
+      expect(exists(`gitbook/content/id/${resolved}.md`), `id ${resolved}`).toBe(true);
     }
   });
 
