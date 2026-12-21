@@ -71,45 +71,69 @@ export function statusNeedsNoReplay(status, answered) {
 }
 
 const ANSWERED_CLONE_CAP_BYTES = 64 * 1024;
+// Deadline klasifikasi: 503 drip whitespace custom node tidak boleh
+// menggantung retry/chatCore selamanya. Timeout = TIDAK terjawab
+// (fail-safe no-replay: ambigu, jangan replay).
+const ANSWERED_DEADLINE_MS = 1500;
 
 /**
  * Bukti upstream menjawab: header retry-after/x-should-retry, atau
  * body clone non-whitespace dalam cap 64KiB pertama. Clone dibaca
  * streaming per chunk dan dibatalkan begitu bukti ketemu / cap
- * lewat — body error raksasa tidak pernah dibuffer utuh hanya
- * untuk klasifikasi. Respons asli tidak disentuh.
+ * lewat / deadline 1,5s habis — body error raksasa / drip
+ * whitespace tidak pernah menggantung klasifikasi. Respons asli
+ * tidak disentuh.
  */
-export async function responseAnswered(response) {
+export async function responseAnswered(response, deadlineMs = ANSWERED_DEADLINE_MS) {
   const h = response?.headers;
   if (h?.get?.("retry-after") || h?.get?.("x-should-retry")) return true;
   if (typeof response?.clone !== "function") return false;
   let clone;
   try { clone = response.clone(); } catch { return false; }
   const reader = clone?.body?.getReader?.();
-  if (!reader) {
-    try { return (await clone.text()).trim() !== ""; } catch { return false; }
-  }
-  let seen = 0;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) return false;
-      if (!value?.length) continue;
-      const room = ANSWERED_CLONE_CAP_BYTES - seen;
-      if (room <= 0) return false;
-      const slice = value.subarray(0, room);
-      for (const byte of slice) {
-        // Non-whitespace ASCII / byte UTF-8 multibyte = isi.
-        if (byte > 0x20) return true;
-      }
-      seen += slice.length;
-      if (seen >= ANSWERED_CLONE_CAP_BYTES) return false;
+  const work = (async () => {
+    if (!reader) {
+      try { return (await clone.text()).trim() !== ""; } catch { return false; }
     }
+    let seen = 0;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) return false;
+        if (!value?.length) continue;
+        const room = ANSWERED_CLONE_CAP_BYTES - seen;
+        if (room <= 0) return false;
+        const slice = value.subarray(0, room);
+        for (const byte of slice) {
+          // Non-whitespace ASCII / byte UTF-8 multibyte = isi.
+          if (byte > 0x20) return true;
+        }
+        seen += slice.length;
+        if (seen >= ANSWERED_CLONE_CAP_BYTES) return false;
+      }
+    } catch {
+      return false;
+    }
+  })();
+  let timer;
+  try {
+    return await Promise.race([
+      work,
+      new Promise((resolve) => {
+        timer = setTimeout(() => resolve(false), deadlineMs);
+        timer.unref?.();
+      }),
+    ]);
   } catch {
     return false;
   } finally {
+    clearTimeout(timer);
     // JANGAN await cancel: cabang tee clone yang dibatalkan saat
     // respons asli belum dibaca bisa tidak pernah settle (Node).
-    try { reader.cancel().catch(() => {}); } catch { /* abaikan */ }
+    // Fire-and-forget juga saat deadline menang.
+    try { reader?.cancel().catch(() => {}); } catch { /* abaikan */ }
+    if (!reader) {
+      try { clone?.body?.cancel?.().catch(() => {}); } catch { /* abaikan */ }
+    }
   }
 }

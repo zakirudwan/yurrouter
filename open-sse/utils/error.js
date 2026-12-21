@@ -33,7 +33,7 @@ export function sanitizeErrorMessage(message, piiUnmask = null) {
   // Nilai numerik murni untuk kunci token persis (token:8192 = limit)
   // bukan rahasia dan dipertahankan; kunci lain tetap ter-redact.
   out = out.replace(
-    /(["']?)\b(access_token|refresh_token|client_secret|api[-_]?key|x-api-key|authorization|auth_token|password|passwd|secret|token|pwd)\1(\s*[:=]\s*)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;}\]]+)/gi,
+    /(["']?)\b(access[-_]token|refresh[-_]token|client[-_]secret|api[-_]?key|x-api-key|authorization|auth[-_]token|password|passwd|secret|token|pwd)\1(\s*[:=]\s*)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;}\]]+)/gi,
     (whole, quote, key, sep, value) => {
       if (key.toLowerCase() === "token" && /^\d+$/.test(value)) return whole;
       return `${quote}${key}${quote}${sep}[redacted]`;
