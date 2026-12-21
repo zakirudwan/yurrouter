@@ -789,6 +789,167 @@ describe("ci-advisory-report: 1 anotasi per shard gagal, redacted, non-blocking"
     }
   });
 
+  it("REVISE-P1: nama/pesan/suite 100k slice sebelum redact, cepat + cap semua jalur", async () => {
+    const { extractFailures, buildAnnotation, buildSummary } = await loadReport();
+    const longQuote = `password="${"a".repeat(100000)}`;
+    const plain = "x".repeat(100000);
+    const t0 = Date.now();
+    const failures = extractFailures({
+      testResults: [
+        {
+          name: "/x/tests/unit/a.test.js",
+          status: "failed",
+          assertionResults: [
+            { fullName: longQuote, status: "failed", failureMessages: [plain] },
+          ],
+        },
+        {
+          name: "/x/tests/unit/b.test.js",
+          status: "failed",
+          message: longQuote,
+          assertionResults: [],
+        },
+      ],
+    });
+    // Jalur langsung buildAnnotation/buildSummary juga tidak boleh
+    // me-redact teks 100k utuh (file/test/message/fallbackReason).
+    const ann = buildAnnotation({
+      shard: 1, total: 8, exitCode: 1,
+      failures: [{ file: "tests/unit/a.test.js", test: plain, message: plain }],
+    });
+    const sum = buildSummary({
+      shard: 1, total: 8, exitCode: 1,
+      failures: [{ file: plain, test: plain, message: longQuote }],
+      report: fixture(),
+    });
+    const elapsed = Date.now() - t0;
+    expect(elapsed).toBeLessThan(2000);
+    expect(failures).toHaveLength(2);
+    for (const f of failures) {
+      expect(f.test.length).toBeLessThanOrEqual(650);
+      expect(f.message.length).toBeLessThanOrEqual(650);
+    }
+    expect(JSON.stringify(failures)).not.toContain("a".repeat(700));
+    expect(JSON.stringify(failures)).not.toContain("x".repeat(700));
+    expect(ann.length).toBeLessThanOrEqual(1000);
+    for (const line of sum.split("\n")) {
+      expect(line.length).toBeLessThanOrEqual(700);
+    }
+  });
+
+  it("REVISE-P2: Bearer/Basic berkutip, JWT polos, sufiks _key, file: path absen di anotasi+summary", async () => {
+    const { extractFailures, buildAnnotation, buildSummary, redact } = await loadReport();
+    const jwt =
+      "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJVadQssw5c";
+    const shapes = [
+      ['Bearer "bearerquotedsecret123"', "bearerquotedsecret123"],
+      ["Bearer 'bearersinglequoted123'", "bearersinglequoted123"],
+      ['Basic "basicquotedsecret123"', "basicquotedsecret123"],
+      [`jwt ${jwt}`, "SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJVadQssw5c"],
+      [`jwt ${jwt}`, "eyJzdWIiOiIxMjM0NTY3ODkwIn0"],
+      ["secret_key=secretkeyvalue123", "secretkeyvalue123"],
+      ["private_key: privatekeyvalue123", "privatekeyvalue123"],
+      ['access_key="accesskeyvalue123"', "accesskeyvalue123"],
+      ['"secret_key": "jsonsecretkey123"', "jsonsecretkey123"],
+      ["signing_key=signingkeyvalue123", "signingkeyvalue123"],
+      ["file:///home/runner/filesecret.txt", "filesecret"],
+      ["file:/home/runner/filesecret2.txt", "filesecret2"],
+    ];
+    for (const [shape, secret] of shapes) {
+      const failures = extractFailures({
+        testResults: [
+          {
+            name: "/x/tests/unit/a.test.js",
+            status: "failed",
+            assertionResults: [
+              {
+                fullName: `token:8192 t ${shape}`,
+                status: "failed",
+                failureMessages: [`token:8192 m ${shape}`],
+              },
+            ],
+          },
+        ],
+      });
+      const ann = buildAnnotation({ shard: 1, total: 8, exitCode: 1, failures });
+      const sum = buildSummary({
+        shard: 1, total: 8, exitCode: 1, failures, report: fixture(),
+      });
+      expect(JSON.stringify(failures), shape).not.toContain(secret);
+      expect(ann, shape).not.toContain(secret);
+      expect(sum, shape).not.toContain(secret);
+      // Numerik bukan secret: token:8192 tetap utuh di semua jalur.
+      expect(failures[0].test, shape).toContain("token:8192");
+      expect(failures[0].message, shape).toContain("token:8192");
+      expect(ann, shape).toContain("token:8192");
+      expect(sum, shape).toContain("token:8192");
+    }
+    expect(redact("token:8192")).toContain("token:8192");
+    expect(redact("secret_key:8192")).toContain("8192");
+  });
+
+  it("REVISE-P3a: counts summary finite semua angka + link/image markdown ter-escape di sel", async () => {
+    const { buildSummary } = await loadReport();
+    const failures = [
+      {
+        file: "tests/unit/a.test.js",
+        test: "[click](https://evil.example) ![img](https://evil.example/i.png)",
+        message: "[x](https://evil.example) ![y](https://evil.example/j.png)",
+      },
+    ];
+    const badReports = [
+      { numTotalTests: 5, numPassedTests: "[p](https://evil.example)", numFailedTests: 1 },
+      { numTotalTests: 5, numPassedTests: 4, numFailedTests: Infinity },
+      { numTotalTests: NaN, numPassedTests: 4, numFailedTests: 1 },
+      { numTotalTests: "5", numPassedTests: "4", numFailedTests: "1" },
+      { numTotalTests: 5, numPassedTests: 4 },
+      { numTotalTests: 5, numPassedTests: null, numFailedTests: 1 },
+    ];
+    for (const report of badReports) {
+      const sum = buildSummary({ shard: 1, total: 8, exitCode: 1, failures, report });
+      expect(sum).not.toContain("Infinity");
+      expect(sum).not.toContain("NaN");
+      expect(sum).not.toContain("[p](");
+      expect(sum).toContain("1 failed test(s) parsed");
+      // Link/image markdown di sel tidak boleh jadi link/image aktif,
+      // dan URL polosnya tidak boleh autolink.
+      expect(sum).not.toContain("[click](");
+      expect(sum).not.toContain("![img](");
+      expect(sum).not.toContain("[x](");
+      expect(sum).not.toContain("![y](");
+      expect(sum).not.toContain("https://evil.example");
+      expect(sum).toContain("\\[click\\]");
+    }
+    const passBad = buildSummary({
+      shard: 1, total: 8, exitCode: 0, failures: [],
+      report: { numTotalTests: 5, numPassedTests: "[p](https://evil.example)", numFailedTests: 0 },
+    });
+    expect(passBad).toContain("PASS");
+    expect(passBad).not.toContain("evil.example");
+    // Counts valid tetap ditampilkan persis.
+    const ok = buildSummary({ shard: 1, total: 8, exitCode: 1, failures, report: fixture() });
+    expect(ok).toContain("2 passed, 3 failed, 5 total");
+  });
+
+  it("REVISE-P3b: fallbackReason di-cap + ter-redact di anotasi+summary", async () => {
+    const { buildAnnotation, buildSummary } = await loadReport();
+    const reason =
+      `Bearer "fallbacksecret123" [click](https://evil.example) ${"y".repeat(100000)}`;
+    const t0 = Date.now();
+    const ann = buildAnnotation({ shard: 1, total: 8, exitCode: 1, fallbackReason: reason });
+    const sum = buildSummary({ shard: 1, total: 8, exitCode: 1, fallbackReason: reason });
+    expect(Date.now() - t0).toBeLessThan(2000);
+    expect(ann.length).toBeLessThanOrEqual(1000);
+    expect(ann).not.toContain("fallbacksecret123");
+    expect(ann).not.toContain("y".repeat(700));
+    expect(ann.match(/::error/g)).toHaveLength(1);
+    expect(sum.length).toBeLessThanOrEqual(1000);
+    expect(sum).not.toContain("fallbacksecret123");
+    expect(sum).not.toContain("y".repeat(700));
+    expect(sum).not.toContain("[click](");
+    expect(sum).not.toContain("https://evil.example");
+  });
+
   it("wiring ci.yml: reporter json + parser || true + exit code vitest persis", () => {
     const advIdx = CI_YML.indexOf("advisory-unit-shards:");
     const adv = CI_YML.slice(advIdx);

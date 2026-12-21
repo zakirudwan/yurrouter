@@ -13,12 +13,18 @@
 // shard gets only the summary counts, no annotation.
 //
 // Failure text is untrusted (upstream errors, env, paths): every
-// test name/message is redacted (ANSI/control, Bearer/Basic,
-// quoted+bare assignments, known token shapes, email, URL userinfo,
+// test name/message is sliced to ~600 chars BEFORE redaction (the
+// redact regexes are superlinear on long input, so a 100k message
+// must never reach them whole) and redacted (ANSI/control,
+// Bearer/Basic bare+quoted, quoted+bare assignments incl. *_key,
+// JWT + known token shapes, email, URL userinfo, file: URLs and
 // absolute paths) before it reaches an annotation or the summary.
 // A purely numeric assignment like token:8192 is a count, not a
 // secret, and stays intact. Only a normalized tests/unit/*.test.js
-// path is ever emitted as the annotation file= property.
+// path is ever emitted as the annotation file= property. Summary
+// counts are only shown when all three are finite numbers, summary
+// cells escape markdown link/image syntax, and fallback reasons
+// are capped like any other untrusted text.
 //
 // The CLI ALWAYS exits 0; ci.yml invokes it with `|| true` and then
 // exits with the exact vitest code. If vitest failed but the JSON
@@ -36,13 +42,16 @@ export const MAX_JSON_BYTES = 32 * 1024 * 1024;
 const MAX_ANNOTATION_ENTRIES = 8;
 const MAX_ANNOTATION_CHARS = 900;
 const MAX_SUMMARY_LINES = 50;
+// Untrusted text cap applied BEFORE redact() on every path (test
+// name, message, suite message, summary cell, fallback reason).
+const MAX_TEXT_CHARS = 600;
 
 const ANSI_RE = /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001b[@-Z\\-_]/g;
 // Control chars except tab (normalized to space below).
 const CONTROL_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;
 
 const ASSIGNMENT_KEYS =
-  "api[-_]?key|access[-_]?token|refresh[-_]?token|auth[-_]?token|client[-_]?secret|password|passwd|secret|token|authorization|cookie|credential";
+  "api[-_]?key|secret[-_]?key|private[-_]?key|access[-_]?key|signing[-_]?key|encryption[-_]?key|master[-_]?key|(?:[A-Za-z][A-Za-z0-9]*[-_])key|access[-_]?token|refresh[-_]?token|auth[-_]?token|client[-_]?secret|password|passwd|secret|token|authorization|cookie|credential";
 
 /**
  * Redact secrets/PII from untrusted failure text. Order matters:
@@ -56,9 +65,18 @@ export function redact(text) {
   out = out.replace(ANSI_RE, "");
   out = out.replace(CONTROL_RE, "");
   out = out.replace(/\t/g, " ");
+  // file: URLs carry a local path (file:///home/...); the absolute
+  // path rule below cannot see it (preceded by / or :).
+  out = out.replace(/\bfile:\/+(?:[^\s"'`)\]}<>]*)/gi, "<path>");
+  out = out.replace(/\bfile:[A-Za-z]:\\[^\s"'`)\]}<>]*/gi, "<path>");
   // URL userinfo: scheme://user:pass@host -> scheme://<redacted>@host
   out = out.replace(/([A-Za-z][A-Za-z0-9+.-]*:\/\/)[^\s/@]+(?::[^\s/@]*)?@/g, "$1<redacted>@");
-  // Auth schemes.
+  // Auth schemes, quoted first (Bearer "v" / Bearer 'v', including
+  // a quote left unterminated by the pre-redact slice), then bare.
+  out = out.replace(
+    /\b(Bearer|Basic)\s+(["'])(?:(?!\2)[^\r\n])*(?:\2|(?=\r?\n)|$)/gi,
+    "$1 <redacted>"
+  );
   out = out.replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi, "$1 <redacted>");
   // Quoted assignment, JSON or plain: "api_key": "v" / password='v'.
   out = out.replace(
@@ -76,7 +94,10 @@ export function redact(text) {
     new RegExp(`((?:${ASSIGNMENT_KEYS})\\s*[:=]\\s*)([^\\s,;}\\])]+)`, "gi"),
     (m, prefix, value) => (/^\d+$/.test(value) ? m : `${prefix}<redacted>`)
   );
-  // Known token shapes, wherever they appear bare.
+  // Known token shapes, wherever they appear bare. JWT: eyJ...
+  // header with optional .payload/.signature (a bare eyJ fragment
+  // left by the pre-redact slice is redacted too).
+  out = out.replace(/\beyJ[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]{4,}){0,2}\b/g, "<redacted>");
   out = out.replace(/\bsk-(?:proj-)?[A-Za-z0-9_-]{8,}\b/g, "<redacted>");
   out = out.replace(/\bghp_[A-Za-z0-9]{8,}\b/g, "<redacted>");
   out = out.replace(/\bgithub_pat_[A-Za-z0-9_]{8,}\b/g, "<redacted>");
@@ -107,7 +128,13 @@ export function normalizePath(p) {
 }
 
 function firstLine(text) {
-  return redact(String(text ?? "").split(/\r?\n/)[0]).trim();
+  // Slice BEFORE redact: redact() is superlinear on long input
+  // (quoted-assignment / email scans), so a 100k first line must
+  // never reach it whole. Slicing first also bounds the split.
+  // The post-redact slice caps expansion (<redacted> replacements).
+  return redact(String(text ?? "").slice(0, MAX_TEXT_CHARS).split(/\r?\n/)[0])
+    .trim()
+    .slice(0, MAX_TEXT_CHARS);
 }
 
 /**
@@ -187,9 +214,11 @@ export function buildAnnotation({ shard, total = 8, exitCode, failures = [], fal
   const title = `advisory shard ${shard}/${total} FAIL`;
   let message;
   if (fallbackReason) {
-    message =
+    message = truncate(
       `advisory shard ${shard}/${total} failed (exit ${exitCode}) (non-blocking): ` +
-      `${redact(fallbackReason)}; see log artifact`;
+        `${redact(String(fallbackReason).slice(0, MAX_TEXT_CHARS))}; see log artifact`,
+      MAX_ANNOTATION_CHARS
+    );
   } else {
     const fileCount = new Set(failures.map((f) => f.file ?? "(unknown)")).size;
     const head =
@@ -209,7 +238,11 @@ export function buildAnnotation({ shard, total = 8, exitCode, failures = [], fal
       ? Math.max(24, Math.floor(budget / shown.length) - 2)
       : 0;
     const entries = shown.map((f) =>
-      truncate(`${f.file ?? "(unknown file)"}:${f.test}`, perEntry)
+      truncate(
+        `${String(f.file ?? "(unknown file)").slice(0, MAX_TEXT_CHARS)}:` +
+          `${String(f.test ?? "").slice(0, MAX_TEXT_CHARS)}`,
+        perEntry
+      )
     );
     message = head + entries.join("; ") + tail;
     if (message.length > MAX_ANNOTATION_CHARS) {
@@ -224,12 +257,19 @@ export function buildAnnotation({ shard, total = 8, exitCode, failures = [], fal
 }
 
 function escapeCell(text) {
-  return redact(String(text ?? ""))
+  // Slice before redact (same superlinear-input guard as
+  // firstLine); escape table/HTML breaks plus markdown link/image
+  // syntax ([x](url) / ![x](url)) and neutralize :// so a bare
+  // URL in a cell cannot autolink either.
+  return redact(String(text ?? "").slice(0, MAX_TEXT_CHARS))
     .replace(/\r?\n/g, " ")
     .replace(/\|/g, "\\|")
     .replace(/`/g, "&#96;")
     .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;");
+    .replace(/>/g, "&gt;")
+    .replace(/\[/g, "\\[")
+    .replace(/\]/g, "\\]")
+    .replace(/:\/\//g, ":&#47;&#47;");
 }
 
 /**
@@ -238,9 +278,15 @@ function escapeCell(text) {
  * capped at 50 lines with an overflow line. Never an annotation.
  */
 export function buildSummary({ shard, total = 8, exitCode, failures = [], report = null, fallbackReason = null }) {
+  // Counts are untrusted JSON too: only show them when ALL three
+  // are finite non-negative numbers, else fall back to the parsed
+  // failure count (a string/Infinity count must not reach markdown).
   const counts =
-    report && Number.isFinite(report.numTotalTests)
-      ? `${report.numPassedTests ?? "?"} passed, ${report.numFailedTests ?? failures.length} failed, ${report.numTotalTests} total`
+    report &&
+    [report.numTotalTests, report.numPassedTests, report.numFailedTests].every(
+      (n) => Number.isFinite(n) && n >= 0
+    )
+      ? `${report.numPassedTests} passed, ${report.numFailedTests} failed, ${report.numTotalTests} total`
       : `${failures.length} failed test(s) parsed`;
   if (exitCode === 0) {
     return [
@@ -257,7 +303,7 @@ export function buildSummary({ shard, total = 8, exitCode, failures = [], report
     "",
   ];
   if (fallbackReason) {
-    lines.push(escapeCell(fallbackReason), "");
+    lines.push(truncate(escapeCell(fallbackReason), MAX_TEXT_CHARS), "");
     return lines.join("\n");
   }
   lines.push("| File | Test | Error |", "| --- | --- | --- |");
@@ -266,7 +312,7 @@ export function buildSummary({ shard, total = 8, exitCode, failures = [], report
   const shown = failures.slice(0, Math.max(0, maxRows));
   for (const f of shown) {
     lines.push(
-      `| ${escapeCell(f.file ?? "(unknown file)")} | ${escapeCell(truncate(f.test, 160))} | ${escapeCell(truncate(f.message, 200))} |`
+      `| ${escapeCell(truncate(f.file ?? "(unknown file)", 80))} | ${escapeCell(truncate(f.test, 160))} | ${escapeCell(truncate(f.message, 200))} |`
     );
   }
   if (failures.length > shown.length) {
