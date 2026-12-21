@@ -76,9 +76,9 @@
 }
 
 .yr-panel {
-  border: 1px solid var(--yr-accent-border);
+  border: 1px solid var(--color-border-subtle);
   border-radius: var(--yr-radius-lg);
-  background: color-mix(in srgb, var(--yr-accent-soft) 38%, var(--color-surface));
+  background: var(--color-surface);
   box-shadow: var(--shadow-soft);
   padding: var(--yr-density-panel-y, 16px) var(--yr-density-panel-x, 18px);
   margin-bottom: var(--yr-density-gap, 16px);
@@ -399,9 +399,9 @@
   display: flex;
   flex-wrap: wrap;
   margin-top: 14px;
-  border: 1px solid var(--yr-accent-border);
+  border: 1px solid var(--color-border-subtle);
   border-radius: var(--yr-radius-lg);
-  background: color-mix(in srgb, var(--yr-accent-soft) 38%, var(--color-surface));
+  background: var(--color-surface);
   box-shadow: var(--shadow-soft);
 }
 .yr-stat-strip .yr-stat {
@@ -410,27 +410,13 @@
   border: 0;
   border-left: 1px solid var(--color-border-subtle);
   border-radius: 0;
-  background: transparent;
 }
 .yr-stat-strip .yr-stat:first-child {
   border-left: 0;
 }
-/* Varian maskot (Hime) EmptyState — pembeda emosional khas YurRouter. */
-.yr-empty.mascot {
-  padding-top: 26px;
-}
-.yr-empty-mascot {
-  width: 48px;
-  height: 48px;
-  border-radius: 50%;
-  background: var(--color-sweet-pink-soft);
-  padding: 4px;
-  object-fit: contain;
-  margin-bottom: 8px;
-}
 .yr-stat {
   border-radius: var(--yr-radius-md);
-  background: color-mix(in srgb, var(--yr-accent-soft) 30%, var(--color-surface));
+  background: var(--color-surface);
   padding: var(--yr-density-stat-y, 12px) var(--yr-density-stat-x, 14px);
   min-width: 0;
 }

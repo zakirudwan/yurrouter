@@ -144,7 +144,6 @@
       icon="search_off"
       accent="providers"
       compact
-      mascot
       desc={query
         ? `Tidak ada hasil untuk “${query}”. Coba kata lain atau matikan filter terhubung.`
         : "Belum ada provider terhubung. Matikan filter untuk melihat katalognya."}
@@ -216,9 +215,9 @@
     flex-direction: column;
     gap: 4px;
     padding: 13px 14px;
-    border: 1px solid var(--yr-accent-border);
+    border: 1px solid var(--color-border-subtle);
     border-radius: var(--yr-radius-md);
-    background: color-mix(in srgb, var(--yr-accent-soft) 45%, var(--color-surface));
+    background: var(--color-surface);
     min-width: 0;
   }
   .provider-card:hover {
