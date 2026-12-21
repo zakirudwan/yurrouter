@@ -156,7 +156,8 @@ function validatePayload(payload) {
     // includeSecrets=false menandai key yang dicopot dengan key: undefined —
     // JSON tidak membawa undefined, jadi key yang hilang = dicopot, bukan rusak.
     // exportDb hashed: key:null + keyHash string (key plaintext tidak disimpan).
-    if (k.keyHash !== undefined && (typeof k.keyHash !== "string" || !k.keyHash)) {
+    // exportDb legacy: key plaintext + keyHash:null (+ keyPrefix:null).
+    if (k.keyHash !== undefined && k.keyHash !== null && (typeof k.keyHash !== "string" || !k.keyHash)) {
       throw new Error("apiKeys berisi keyHash bukan string");
     }
     if (k.key === null) {

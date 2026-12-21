@@ -158,6 +158,7 @@ describe("Xquik search provider", () => {
     expect(payload.pagination).toEqual({ has_more: true, next_cursor: "cursor-2" });
     expect(mocks.fetchConfiguredGuarded).toHaveBeenCalledTimes(1);
     expect(mocks.fetchConfiguredGuarded.mock.calls[0][2]).toMatchObject({ proxyOptions: { connectionProxyEnabled: false, connectionProxyUrl: "", connectionNoProxy: "", vercelRelayUrl: "", proxyPoolId: null, strictProxy: false }, maxBytes: 8 * 1024 * 1024 });
+    expect(mocks.fetchConfiguredGuarded.mock.calls[0][2].timeoutMs).toBeGreaterThan(0);
     expect(mocks.fetchConfiguredGuarded.mock.calls[0][2].timeoutMs).toBeLessThanOrEqual(10000);
   });
 });

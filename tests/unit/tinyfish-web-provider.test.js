@@ -64,6 +64,7 @@ describe("TinyFish Search and Fetch", () => {
     expect(result.data.results.map((entry) => entry.title)).toEqual(["Article 3", "Article 4"]);
     expect(new URL(mocks.fetchConfiguredGuarded.mock.calls[0][0]).searchParams.get("page")).toBe("0");
     expect(mocks.fetchConfiguredGuarded.mock.calls[0][2]).toMatchObject({ maxBytes: 8 * 1024 * 1024 });
+    expect(mocks.fetchConfiguredGuarded.mock.calls[0][2].timeoutMs).toBeGreaterThan(0);
     expect(mocks.fetchConfiguredGuarded.mock.calls[0][2].timeoutMs).toBeLessThanOrEqual(10000);
   });
 

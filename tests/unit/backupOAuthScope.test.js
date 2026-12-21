@@ -48,6 +48,8 @@ describe("envelope scope (murni, tanpa DB)", () => {
     for (const apiKeys of [
       [{ id: "k1", key: null, keyHash: "hash-abc" }],
       [{ id: "k1", key: "sk-legacy" }],
+      // Bentuk ekspor persis exportDb untuk key legacy belum ter-hash.
+      [{ id: "k1", key: "sk-legacy", keyHash: null, keyPrefix: null }],
       [{ id: "k1" }], // stripped: key undefined hilang di JSON
     ]) {
       const env = encryptPayload({ apiKeys }, { passphrase: PASSPHRASE });
@@ -62,6 +64,7 @@ describe("envelope scope (murni, tanpa DB)", () => {
       [{ id: "k1", key: 123 }],
       [{ id: "k1", key: null, keyHash: 123 }],
       [{ id: "k1", key: "sk-x", keyHash: 123 }],
+      [{ id: "k1", key: "sk-x", keyHash: "" }],
     ]) {
       const env = encryptPayload({ apiKeys }, { passphrase: PASSPHRASE });
       expect(() => decryptBackup(env, PASSPHRASE)).toThrow(/apiKeys/);
@@ -169,5 +172,22 @@ describe("createBackup + restoreBackup scope oauth (DB sementara)", () => {
     expect(summary.scope).toBe("full");
     expect(summary.apiKeys).toBe(1);
     expect(await getApiKeys()).toHaveLength(1);
+  });
+
+  it("roundtrip full legacy: key plaintext + keyHash null lolos restore", { timeout: 30000 }, async () => {
+    const { key } = await seed();
+    const { getAdapter } = await import("@/lib/db/driver.js");
+    const db = await getAdapter();
+    db.run(`UPDATE apiKeys SET key = ?, keyHash = NULL, keyPrefix = NULL, mustRotate = 0 WHERE id = ?`, ["sk-legacy", key.id]);
+    const { createBackup, restoreBackup, decryptBackup: dec } = await import("../../src/lib/yur/backup.js");
+    const env = await createBackup({ passphrase: PASSPHRASE, scope: "full" });
+    const { payload } = dec(env, PASSPHRASE);
+    expect(payload.apiKeys).toHaveLength(1);
+    expect(payload.apiKeys[0]).toMatchObject({ key: "sk-legacy", keyHash: null, keyPrefix: null });
+    const summary = await restoreBackup(env, PASSPHRASE);
+    expect(summary.scope).toBe("full");
+    expect(summary.apiKeys).toBe(1);
+    const again = dec(await createBackup({ passphrase: PASSPHRASE, scope: "full" }), PASSPHRASE).payload;
+    expect(again.apiKeys[0]).toMatchObject({ key: "sk-legacy", keyHash: null, keyPrefix: null });
   });
 });
