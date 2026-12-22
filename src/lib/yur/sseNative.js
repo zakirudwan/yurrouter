@@ -108,16 +108,22 @@ export function isSseNative() {
     && typeof addon.parseSseTextJson === "function";
 }
 
-/** Alasan native tidak dipakai (null bila native aktif). Diagnostik. */
+/** Alasan native tidak dipakai (null bila native aktif). Diagnostik:
+ *  error muat addon lebih dulu (sebab sebenarnya), lalu status opt-in. */
 export function sseNativeLoadError() {
-  if (!nativeEnabled()) return "dimatikan via YUR_NATIVE_SSE=0";
-  return loadError;
+  if (loadError) return loadError;
+  if (!nativeEnabled()) return "native opt-in mati (default fallback); set YUR_NATIVE_SSE=1 untuk native";
+  return null;
 }
 
-// Flag per panggilan supaya YUR_NATIVE_SSE=0 langsung berlaku
-// (dan bisa dibuktikan tes tanpa reload modul).
+// Opt-in persis: hanya YUR_NATIVE_SSE=1 yang menyalakan. Bench 22 Des
+// 2026 (VM ini): addon parseSseTextJson KALAH ~1,3–1,5x dari
+// parseSseTextJs pada 57–126 KiB (napi+JSON envelope ikut dihitung) —
+// gate 1,5x tidak lolos, jadi default MATI sesuai aturan PRD "kalah
+// bench = tidak di-wire default" (sebelumnya default ON untuk ≥64 KiB,
+// divergensi diperbaiki; ambang 64 KiB tetap berlaku bila di-opt-in).
 function nativeEnabled() {
-  return process.env.YUR_NATIVE_SSE !== "0";
+  return process.env.YUR_NATIVE_SSE === "1";
 }
 
 function nativeFn(name) {
