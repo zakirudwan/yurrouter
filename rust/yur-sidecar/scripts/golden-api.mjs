@@ -10346,6 +10346,318 @@ tunnelStatePayload = snap26(null, null, null);
   } finally { off27.child.kill(); }
 }
 
+// ===== Batch #28: pxpipe/headroom (batch #25) + batas route belum di-port =====
+{
+  const repoRoot28 = path.resolve(here, "../../..");
+  const logsRouteSrc28 = fs.readFileSync(
+    path.join(repoRoot28, "src/app/api/pxpipe/logs/route.js"), "utf8");
+  const statsRouteSrc28 = fs.readFileSync(
+    path.join(repoRoot28, "src/app/api/pxpipe/stats/route.js"), "utf8");
+  const extrasRouteSrc28 = fs.readFileSync(
+    path.join(repoRoot28, "src/app/api/headroom/extras/route.js"), "utf8");
+  const eventsSrc28 = fs.readFileSync(
+    path.join(repoRoot28, "src/lib/pxpipe/events.js"), "utf8");
+  const installSrc28 = fs.readFileSync(
+    path.join(repoRoot28, "src/lib/pxpipe/install.js"), "utf8");
+  const headroomProcSrc28 = fs.readFileSync(
+    path.join(repoRoot28, "src/lib/headroom/process.js"), "utf8");
+  // Source assert: konstanta/logika JS asli berubah tanpa Rust/golden
+  // ikut = merah di sini, bukan hijau palsu.
+  check("batch28 source assert pxpipe/headroom logs+stats",
+    [logsRouteSrc28.includes(
+       'const limit = Math.min(Number(searchParams.get("limit")) || 100, 500);'),
+     logsRouteSrc28.includes("installLog: getInstallLogTail(),"),
+     logsRouteSrc28.includes("events: readPxpipeEvents({ limit }).reverse(),"),
+     statsRouteSrc28.includes(
+       'const recentLimit = Math.min(Number(searchParams.get("limit")) || 100, 500);'),
+     statsRouteSrc28.includes("return NextResponse.json(getPxpipeStats({ recentLimit }));"),
+     extrasRouteSrc28.includes(
+       'if (new URL(req.url).searchParams.get("log") === "1") {'),
+     extrasRouteSrc28.includes("return NextResponse.json({ log: getInstallLogTail() });"),
+     eventsSrc28.includes('const EVENTS_FILE = path.join(PXPIPE_DIR, "events.jsonl");'),
+     eventsSrc28.includes('const ROTATED_FILE = path.join(PXPIPE_DIR, "events.jsonl.1");'),
+     eventsSrc28.includes("const MAX_FILE_BYTES = 5 * 1024 * 1024;"),
+     eventsSrc28.includes("for (const file of [ROTATED_FILE, EVENTS_FILE])"),
+     eventsSrc28.includes(
+       'ev.reason === "transform_error" || ev.reason === "timeout"'),
+     eventsSrc28.includes("export function getPxpipeStats({ timelineDays = 30, recentLimit = 100 } = {})"),
+     eventsSrc28.includes("ev.ts >= startOfToday"),
+     eventsSrc28.includes("ev.ts >= startOfToday - DAY_MS"),
+     eventsSrc28.includes("ev.ts >= now - 7 * DAY_MS"),
+     eventsSrc28.includes("ev.ts >= now - 30 * DAY_MS"),
+     eventsSrc28.includes("events.slice(-limit)"),
+     installSrc28.includes("export function getInstallLogTail(maxLines = 200) {"),
+     headroomProcSrc28.includes("export function getInstallLogTail(maxLines = 15) {")],
+    Array(20).fill(true));
+
+  const p28Dir = path.join(dataDir, "pxpipe");
+  const h28Dir = path.join(dataDir, "headroom");
+  fs.mkdirSync(p28Dir, { recursive: true });
+  fs.mkdirSync(h28Dir, { recursive: true });
+  const TZ28 = "Asia/Jakarta";
+  const DAY28 = 86400000;
+  const now28 = Date.now();
+  const parts28 = zonedParts(now28, TZ28);
+  const todayStart28 = zonedMidnightMs(parts28.year, parts28.month, parts28.day, TZ28);
+  // Jam 02:00 lokal: kunci tanggal UTC event jatuh di bucket lokal yang sama.
+  const at28 = (daysAgo) => todayStart28 - daysAgo * DAY28 + 2 * 3600000;
+  const line28 = (o) => JSON.stringify(o);
+  const eventsRotated28 = [
+    line28({ ts: at28(40), applied: true, tokensBeforeEst: 200,
+      tokensAfterEst: 100, tokensSavedEst: 100, imageCount: 1,
+      durationMs: 10, tag: "rot-40d" }),
+    line28({ ts: at28(8), applied: false, reason: "skipped", tag: "rot-8d" }),
+  ];
+  const eventsMain28 = [
+    "bukan-json",
+    line28({ ts: at28(3), applied: true, tokensBeforeEst: 250,
+      tokensAfterEst: 100, tokensSavedEst: 150, imageCount: 0,
+      durationMs: 40, tag: "main-3d" }),
+    line28({ ts: at28(1), applied: true, tokensBeforeEst: 500,
+      tokensAfterEst: 250, tokensSavedEst: 250, imageCount: 1,
+      durationMs: 50, tag: "main-yest" }),
+    line28({ ts: at28(0) + 1000, applied: true, tokensBeforeEst: 1000,
+      tokensAfterEst: 400, tokensSavedEst: 600, imageCount: 2,
+      durationMs: 120, tag: "main-today-applied" }),
+    line28({ ts: at28(0) + 2000, applied: false, reason: "transform_error",
+      durationMs: 30, tag: "main-today-error" }),
+    line28({ ts: at28(0) + 3000, applied: false, reason: "timeout",
+      durationMs: 20, tag: "main-today-timeout" }),
+    line28({ ts: at28(0) + 4000, applied: false, reason: "bypass",
+      tag: "main-today-bypass" }),
+  ];
+  fs.writeFileSync(path.join(p28Dir, "events.jsonl.1"),
+    eventsRotated28.join("\n") + "\n");
+  fs.writeFileSync(path.join(p28Dir, "events.jsonl"),
+    eventsMain28.join("\n") + "\n");
+  const pxLog28 = Array.from({ length: 205 }, (_, i) => `px-${i + 1}`);
+  fs.writeFileSync(path.join(p28Dir, "install.log"),
+    pxLog28.join("\r\n") + "\r\n");
+  const hrLog28 = Array.from({ length: 20 }, (_, i) => `hr-${i + 1}`);
+  fs.writeFileSync(path.join(h28Dir, "install.log"),
+    hrLog28.join("\n") + "\n");
+
+  const readEvents28 = () => {
+    const events = [];
+    for (const name of ["events.jsonl.1", "events.jsonl"]) {
+      const text = fs.readFileSync(path.join(p28Dir, name), "utf8");
+      for (const line of text.split("\n")) {
+        if (!line) continue;
+        try {
+          const ev = JSON.parse(line);
+          if (ev && typeof ev === "object") events.push(ev);
+        } catch {}
+      }
+    }
+    events.sort((a, b) => a.ts - b.ts);
+    return events;
+  };
+  const refLimit28 = (raw) => Math.min(Number(raw) || 100, 500);
+  const refLogs28 = (rawLimit) => ({
+    installLog: pxLog28.slice(-200).join("\n"),
+    events: readEvents28().slice(-refLimit28(rawLimit)).reverse(),
+  });
+  const emptyTotals28 = () => ({ requests: 0, compressed: 0, bypassed: 0,
+    errors: 0, tokensBeforeEst: 0, tokensAfterEst: 0, tokensSavedEst: 0,
+    savedPct: 0, imagesGenerated: 0, compressionTimeMs: 0, avgCompressionMs: 0 });
+  const accumulate28 = (t, ev) => {
+    t.requests++;
+    if (ev.applied) {
+      t.compressed++;
+      t.tokensBeforeEst += ev.tokensBeforeEst || 0;
+      t.tokensAfterEst += ev.tokensAfterEst || 0;
+      t.tokensSavedEst += ev.tokensSavedEst || 0;
+      t.imagesGenerated += ev.imageCount || 0;
+      t.compressionTimeMs += ev.durationMs || 0;
+    } else if (ev.reason === "transform_error" || ev.reason === "timeout") {
+      t.errors++;
+    } else {
+      t.bypassed++;
+    }
+  };
+  const finalize28 = (t) => {
+    t.savedPct = t.tokensBeforeEst > 0
+      ? +((t.tokensSavedEst / t.tokensBeforeEst) * 100).toFixed(2) : 0;
+    t.avgCompressionMs = t.compressed > 0
+      ? Math.round(t.compressionTimeMs / t.compressed) : 0;
+    return t;
+  };
+  function refStats28(nowMs, recentLimit) {
+    const events = readEvents28();
+    const p = zonedParts(nowMs, TZ28);
+    const startOfToday = zonedMidnightMs(p.year, p.month, p.day, TZ28);
+    const windows = { all: emptyTotals28(), today: emptyTotals28(),
+      yesterday: emptyTotals28(), last7d: emptyTotals28(),
+      last30d: emptyTotals28() };
+    const timeline = new Map();
+    for (let i = 29; i >= 0; i--) {
+      const key = new Date(startOfToday - i * DAY28).toISOString().slice(0, 10);
+      timeline.set(key, { date: key, tokensSavedEst: 0, compressed: 0, requests: 0 });
+    }
+    for (const ev of events) {
+      accumulate28(windows.all, ev);
+      if (ev.ts >= startOfToday) accumulate28(windows.today, ev);
+      else if (ev.ts >= startOfToday - DAY28) accumulate28(windows.yesterday, ev);
+      if (ev.ts >= nowMs - 7 * DAY28) accumulate28(windows.last7d, ev);
+      if (ev.ts >= nowMs - 30 * DAY28) accumulate28(windows.last30d, ev);
+      const key = new Date(ev.ts).toISOString().slice(0, 10);
+      const bucket = timeline.get(key);
+      if (bucket) {
+        bucket.requests++;
+        if (ev.applied) {
+          bucket.compressed++;
+          bucket.tokensSavedEst += ev.tokensSavedEst || 0;
+        }
+      }
+    }
+    for (const w of Object.values(windows)) finalize28(w);
+    return { windows, timeline: [...timeline.values()],
+      recent: events.slice(-recentLimit).reverse() };
+  }
+
+  const auth28 = { cookie: `auth_token=${TOKENS.plain}` };
+  const s28 = await startSidecar({ YUR_API_RUST: "1", DATA_DIR: dataDir,
+    YUR_VERSION: "1.13.4", TZ: TZ28 });
+  try {
+    const hits28 = fallbackHits;
+    const logs28 = await rawReq(s28.port, "/api/pxpipe/logs", auth28);
+    check("pxpipe logs default persis referensi + header",
+      [logs28.status, logs28.headers.vary, logs28.json],
+      [200, "Origin", refLogs28(null)]);
+    check("pxpipe logs limit=2 persis referensi",
+      (await rawReq(s28.port, "/api/pxpipe/logs?limit=2", auth28)).json,
+      refLogs28("2"));
+    check("pxpipe logs limit=-1 (slice positif) persis referensi",
+      (await rawReq(s28.port, "/api/pxpipe/logs?limit=-1", auth28)).json,
+      refLogs28("-1"));
+    const logsBad28 = await rawReq(s28.port, "/api/pxpipe/logs?limit=abc", auth28);
+    check("pxpipe logs limit=abc fallback Node",
+      [logsBad28.status, logsBad28.json?.fallback, logsBad28.json?.url],
+      [200, true, "/api/pxpipe/logs?limit=abc"]);
+    check("pxpipe logs tanpa fallback (limit valid)",
+      fallbackHits, hits28 + 1);
+
+    const stats28 = await rawReq(s28.port, "/api/pxpipe/stats", auth28);
+    check("pxpipe stats default persis referensi + header",
+      [stats28.status, stats28.headers.vary, stats28.json],
+      [200, "Origin", refStats28(Date.now(), 100)]);
+    check("pxpipe stats ringkasan window (today/yesterday/7d/30d/all)",
+      ["all", "today", "yesterday", "last7d", "last30d"].map((k) => {
+        const w = stats28.json.windows[k];
+        return [k, w.requests, w.compressed, w.bypassed, w.errors,
+          w.tokensSavedEst, w.savedPct, w.avgCompressionMs];
+      }),
+      [["all", 8, 4, 2, 2, 1100, 56.41, 55],
+       ["today", 4, 1, 1, 2, 600, 60, 120],
+       ["yesterday", 1, 1, 0, 0, 250, 50, 50],
+       ["last7d", 6, 3, 1, 2, 1000, 57.14, 70],
+       ["last30d", 7, 3, 2, 2, 1000, 57.14, 70]]);
+    const todayKey28 = new Date(todayStart28).toISOString().slice(0, 10);
+    const yestKey28 = new Date(todayStart28 - DAY28).toISOString().slice(0, 10);
+    check("pxpipe stats timeline 30 hari + bucket lokal",
+      [stats28.json.timeline.length,
+       stats28.json.timeline.find((b) => b.date === todayKey28),
+       stats28.json.timeline.find((b) => b.date === yestKey28)],
+      [30,
+       { date: todayKey28, tokensSavedEst: 600, compressed: 1, requests: 4 },
+       { date: yestKey28, tokensSavedEst: 250, compressed: 1, requests: 1 }]);
+    check("pxpipe stats limit=2 persis referensi",
+      (await rawReq(s28.port, "/api/pxpipe/stats?limit=2", auth28)).json,
+      refStats28(Date.now(), 2));
+    check("pxpipe stats limit=0 (|| 100) & limit=999 (cap 500) jumlah recent",
+      [(await rawReq(s28.port, "/api/pxpipe/stats?limit=0", auth28)).json.recent.length,
+       (await rawReq(s28.port, "/api/pxpipe/stats?limit=999", auth28)).json.recent.length],
+      [8, 8]);
+    check("pxpipe stats limit=2.7 truncate persis referensi",
+      (await rawReq(s28.port, "/api/pxpipe/stats?limit=2.7", auth28)).json,
+      refStats28(Date.now(), refLimit28("2.7")));
+    const statsBad28 = await rawReq(s28.port, "/api/pxpipe/stats?limit=abc", auth28);
+    check("pxpipe stats limit=abc fallback Node",
+      [statsBad28.status, statsBad28.json?.fallback, statsBad28.json?.url],
+      [200, true, "/api/pxpipe/stats?limit=abc"]);
+
+    const hr28 = await rawReq(s28.port, "/api/headroom/extras?log=1", auth28);
+    check("headroom extras log=1 persis referensi + header",
+      [hr28.status, hr28.headers.vary, hr28.json],
+      [200, "Origin", { log: hrLog28.slice(-15).join("\n") }]);
+    const hrAnon28 = await rawReq(s28.port, "/api/headroom/extras?log=1");
+    check("headroom extras log=1 anon 403 lokal-only",
+      [hrAnon28.status, hrAnon28.json, hrAnon28.headers.vary],
+      [403, { error: "Local only: CLI token required" }, "Origin"]);
+    for (const [label, p] of [
+      ["log=01", "/api/headroom/extras?log=01"],
+      ["tanpa log", "/api/headroom/extras"],
+    ]) {
+      const r = await rawReq(s28.port, p, auth28);
+      check(`headroom extras ${label} fallback Node`,
+        [r.status, r.json?.fallback, r.json?.url], [200, true, p]);
+    }
+    check("pxpipe/headroom total fallback sesuai kasus non-subset",
+      fallbackHits, hits28 + 4);
+
+    // Route yang belum di-port ke Rust: 404 sidecar (bukan diproxy ke Node),
+    // dan tidak mengubah fallbackHits.
+    const hitsBoundary28 = fallbackHits;
+    for (const [label, method, p] of [
+      ["GET /api/yur/routing/config", "GET", "/api/yur/routing/config"],
+      ["PUT /api/yur/routing/config", "PUT", "/api/yur/routing/config"],
+      ["GET /api/yur/health", "GET", "/api/yur/health"],
+      ["GET /api/auth/mfa/status", "GET", "/api/auth/mfa/status"],
+      ["GET /api/cli-tools/claude-settings", "GET", "/api/cli-tools/claude-settings"],
+      ["POST /api/yur/probe", "POST", "/api/yur/probe"],
+    ]) {
+      const r = await rawReq(s28.port, p, auth28, method);
+      check(`route belum di-port ${label} 404 sidecar tanpa proxy Node`,
+        [r.status, r.json, fallbackHits],
+        [404, { error: { message: "not found", type: "sidecar_error" } },
+         hitsBoundary28]);
+    }
+
+    // Varian path/method di luar subset Rust -> fallback Node utuh.
+    for (const [label, method, p] of [
+      ["GET /api/health/", "GET", "/api/health/"],
+      ["GET /API/HEALTH", "GET", "/API/HEALTH"],
+      ["POST /api/version", "POST", "/api/version"],
+      ["PUT /api/settings?x=1", "PUT", "/api/settings?x=1"],
+      ["DELETE /api/combos", "DELETE", "/api/combos"],
+      ["OPTIONS /api/settings", "OPTIONS", "/api/settings"],
+    ]) {
+      const hits = fallbackHits;
+      const r = await rawReq(s28.port, p, auth28, method);
+      check(`route varian/method ${label} fallback Node`,
+        [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+        [200, true, p, hits + 1]);
+    }
+  } finally { s28.child.kill(); }
+
+  const pub28 = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    YUR_PUBLIC_MODE: "1", TZ: TZ28, YUR_INTERNAL_STATE_TOKEN: STATE_TOKEN,
+  });
+  try {
+    const pubHeaders28 = { "x-yur-public": "1", ...auth28 };
+    const pubTunnel28 = await rawReq(pub28.port, "/api/tunnel/status", pubHeaders28);
+    check("mode publik tunnel/status 404",
+      [pubTunnel28.status, pubTunnel28.json, pubTunnel28.headers.vary],
+      [404, { error: "Not found" }, "Origin"]);
+    const pubUsage28 = await rawReq(pub28.port, "/api/usage/stats", pubHeaders28);
+    check("mode publik usage/stats 404",
+      [pubUsage28.status, pubUsage28.json, pubUsage28.headers.vary],
+      [404, { error: "Not found" }, "Origin"]);
+    const pubPx28 = await rawReq(pub28.port, "/api/pxpipe/stats", pubHeaders28);
+    check("mode publik pxpipe/stats 404",
+      [pubPx28.status, pubPx28.json], [404, { error: "Not found" }]);
+    const pubOpt28 = await rawReq(pub28.port, "/api/health",
+      { "x-yur-public": "1" }, "OPTIONS");
+    check("mode publik health OPTIONS tetap 204 CORS",
+      [pubOpt28.status,
+       pubOpt28.headers["access-control-allow-origin"],
+       pubOpt28.headers["access-control-allow-methods"],
+       pubOpt28.headers["access-control-allow-headers"]],
+      [204, "*", "GET, OPTIONS", "Content-Type"]);
+  } finally { pub28.child.kill(); }
+}
+
 
 mock.close();
 db.close();
@@ -10353,7 +10665,7 @@ fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`golden-api: ${pass}/${pass + fail} pass`);
 // Total korpus dikunci persis: batch baru wajib menaikkan angka ini
 // bersama ledger paritas (docs/rust-parity-ledger.md), bukan diam-diam.
-const EXPECTED_GOLDEN_TOTAL = 1512;
+const EXPECTED_GOLDEN_TOTAL = 1546;
 if (pass + fail !== EXPECTED_GOLDEN_TOTAL) {
   console.error(`golden-api: total ${pass + fail} != terkunci ${EXPECTED_GOLDEN_TOTAL}`);
   process.exit(1);
