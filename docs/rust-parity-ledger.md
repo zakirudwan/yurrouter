@@ -302,3 +302,9 @@ selama fallback > 0 atau ada unit gagal gate.
 - Prosedur: build instrumented (-Cprofile-generate) → profil dari integration-bench real-node (23 profraw) → llvm-profdata → build -Cprofile-use → bench ulang.
 - Hasil: sidecar total median 3,43 ms vs baseline 3,39 ms (~0%; p95 fluktuatif) — **klaim "+59% throughput proxy" TIDAK terbukti** di workload ini.
 - Catatan jujur: dua check skrip (traversal %2e%2e + nonV1) flaky 401 antar run (auth guard menolak sebelum path-404; backslash selalu 404) — BUKAN regresi kode sidecar (binary normal + PGO sama), order-guard/keadaan run; skrip belum dinormalisasi. PGO sidecar = tidak direkomendasikan; profil trafik produksi nyata belum dicoba.
+
+## Bench usage native 22 Des 2026 — kalah, tetap opt-in (benar)
+
+- `usageCalculateCostFromTokens` (addon, kontrak JSON per call): Rust 708k ops/s vs JS 5,81jt = **kalah 8,2x** (napi+JSON stringify/parse mendominasi panggilan kecil).
+- Differential per-call IDENTIK (Object.is true, 4 bentuk input) — tidak ada mismatch angka.
+- Status: unit ini SUDAH opt-in default mati (YUR_NATIVE_USAGE=1) — sesuai aturan "kalah bench = tidak di-wire default". Tidak ada perubahan kode.
