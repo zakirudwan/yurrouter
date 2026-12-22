@@ -4,7 +4,22 @@ use yur_core::backoff::{
     check_fallback_error, classify_error_scope, get_quota_cooldown, ErrorScope,
 };
 use yur_core::combo::{ComboRotation, Strategy};
-use yur_core::credential::{filter_available, model_lock_key, Account};
+use yur_core::credential::{
+    earliest_rate_limited_until, filter_available, is_model_lock_active, model_lock_key, Account,
+};
+
+fn account_ids<'a>(list: Vec<&'a Account>) -> Vec<&'a str> {
+    list.iter().map(|a| a.id.as_str()).collect()
+}
+
+fn print_ids(case: &str, ids: &[&str]) {
+    let out = ids
+        .iter()
+        .map(|m| format!("\"{m}\""))
+        .collect::<Vec<_>>()
+        .join(",");
+    println!("{{\"case\":\"{case}\",\"out\":[{out}]}}");
+}
 
 fn main() {
     for level in [0u32, 1, 2, 3, 5, 9, 15, 20] {
@@ -198,5 +213,189 @@ fn main() {
     println!(
         "{{\"case\":\"lockkey-all\",\"out\":\"{}\"}}",
         model_lock_key(None)
+    );
+
+    // --- Perluasan golden: credential filter + model lock ---
+    let ids = account_ids;
+    print_ids(
+        "filter-no-exclude",
+        &ids(filter_available(&accounts, None, now)),
+    );
+    print_ids(
+        "filter-empty-exclude",
+        &ids(filter_available(&accounts, Some(""), now)),
+    );
+    print_ids(
+        "filter-exclude-missing",
+        &ids(filter_available(&accounts, Some("zzz"), now)),
+    );
+
+    // Batas tepat now: until <= now dianggap tersedia (JS: until > now).
+    let boundary = vec![
+        Account {
+            id: "b1".into(),
+            rate_limited_until_ms: Some(now),
+        },
+        Account {
+            id: "b2".into(),
+            rate_limited_until_ms: Some(now + 1),
+        },
+        Account {
+            id: "b3".into(),
+            rate_limited_until_ms: None,
+        },
+        Account {
+            id: "b4".into(),
+            rate_limited_until_ms: Some(now - 1_000),
+        },
+    ];
+    print_ids(
+        "filter-boundary",
+        &ids(filter_available(&boundary, None, now)),
+    );
+
+    // Akun error/inactive tetap lolos: JS filterAvailableAccounts hanya
+    // memeriksa excludeId + rateLimitedUntil, bukan status/isActive.
+    let inactive = vec![
+        Account {
+            id: "i1".into(),
+            rate_limited_until_ms: None,
+        },
+        Account {
+            id: "i2".into(),
+            rate_limited_until_ms: Some(now + 60_000),
+        },
+        Account {
+            id: "i3".into(),
+            rate_limited_until_ms: Some(now - 1),
+        },
+        Account {
+            id: "i4".into(),
+            rate_limited_until_ms: None,
+        },
+    ];
+    print_ids(
+        "filter-inactive-mixed",
+        &ids(filter_available(&inactive, None, now)),
+    );
+
+    // Bentuk model key: kosong, slash/model id, spasi, prefix modelLock_.
+    println!(
+        "{{\"case\":\"lockkey-empty\",\"out\":\"{}\"}}",
+        model_lock_key(Some(""))
+    );
+    println!(
+        "{{\"case\":\"lockkey-slash\",\"out\":\"{}\"}}",
+        model_lock_key(Some("openai/gpt-4o"))
+    );
+    println!(
+        "{{\"case\":\"lockkey-space\",\"out\":\"{}\"}}",
+        model_lock_key(Some(" "))
+    );
+    println!(
+        "{{\"case\":\"lockkey-prefix\",\"out\":\"{}\"}}",
+        model_lock_key(Some("modelLock_x"))
+    );
+
+    let fields = |pairs: &[(&str, Option<i64>)]| -> Vec<(String, Option<i64>)> {
+        pairs.iter().map(|(k, v)| ((*k).to_string(), *v)).collect()
+    };
+
+    let active = fields(&[("modelLock_gpt-x", Some(now + 60_000))]);
+    let expired = fields(&[("modelLock_gpt-x", Some(now - 1))]);
+    let null_lock = fields(&[("modelLock_gpt-x", None)]);
+    let boundary_lock = fields(&[("modelLock_gpt-x", Some(now))]);
+    let all_active = fields(&[("modelLock___all", Some(now + 60_000))]);
+    let all_expired = fields(&[("modelLock___all", Some(now - 1))]);
+    let sibling = fields(&[("modelLock_other", Some(now + 60_000))]);
+    let expired_model_active_all = fields(&[
+        ("modelLock_gpt-x", Some(now - 1)),
+        ("modelLock___all", Some(now + 60_000)),
+    ]);
+    let null_model_active_all = fields(&[
+        ("modelLock_gpt-x", None),
+        ("modelLock___all", Some(now + 60_000)),
+    ]);
+
+    println!(
+        "{{\"case\":\"lock-active\",\"out\":{}}}",
+        is_model_lock_active(&active, Some("gpt-x"), now)
+    );
+    println!(
+        "{{\"case\":\"lock-expired\",\"out\":{}}}",
+        is_model_lock_active(&expired, Some("gpt-x"), now)
+    );
+    println!(
+        "{{\"case\":\"lock-null\",\"out\":{}}}",
+        is_model_lock_active(&null_lock, Some("gpt-x"), now)
+    );
+    println!(
+        "{{\"case\":\"lock-boundary\",\"out\":{}}}",
+        is_model_lock_active(&boundary_lock, Some("gpt-x"), now)
+    );
+    println!(
+        "{{\"case\":\"lock-all-fallback\",\"out\":{}}}",
+        is_model_lock_active(&all_active, Some("gpt-x"), now)
+    );
+    println!(
+        "{{\"case\":\"lock-all-expired\",\"out\":{}}}",
+        is_model_lock_active(&all_expired, Some("gpt-x"), now)
+    );
+    println!(
+        "{{\"case\":\"lock-sibling\",\"out\":{}}}",
+        is_model_lock_active(&sibling, Some("gpt-x"), now)
+    );
+    println!(
+        "{{\"case\":\"lock-expired-model-vs-active-all\",\"out\":{}}}",
+        is_model_lock_active(&expired_model_active_all, Some("gpt-x"), now)
+    );
+    println!(
+        "{{\"case\":\"lock-null-model-vs-active-all\",\"out\":{}}}",
+        is_model_lock_active(&null_model_active_all, Some("gpt-x"), now)
+    );
+    println!(
+        "{{\"case\":\"lock-all-model-null\",\"out\":{}}}",
+        is_model_lock_active(&all_active, None, now)
+    );
+
+    let eaccounts = vec![
+        Account {
+            id: "e1".into(),
+            rate_limited_until_ms: Some(now + 60_000),
+        },
+        Account {
+            id: "e2".into(),
+            rate_limited_until_ms: Some(now - 1),
+        },
+        Account {
+            id: "e3".into(),
+            rate_limited_until_ms: Some(now + 5_000),
+        },
+        Account {
+            id: "e4".into(),
+            rate_limited_until_ms: None,
+        },
+    ];
+    println!(
+        "{{\"case\":\"earliest\",\"out\":{}}}",
+        earliest_rate_limited_until(&eaccounts, now)
+            .map(|t| (t - now).to_string())
+            .unwrap_or_else(|| "null".into())
+    );
+    let earliest_none = vec![
+        Account {
+            id: "n1".into(),
+            rate_limited_until_ms: Some(now - 1),
+        },
+        Account {
+            id: "n2".into(),
+            rate_limited_until_ms: None,
+        },
+    ];
+    println!(
+        "{{\"case\":\"earliest-none\",\"out\":{}}}",
+        earliest_rate_limited_until(&earliest_none, now)
+            .map(|t| (t - now).to_string())
+            .unwrap_or_else(|| "null".into())
     );
 }

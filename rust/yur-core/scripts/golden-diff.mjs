@@ -1,8 +1,10 @@
 // Golden differential: JS (live) vs Rust yur-core example output.
 // Usage: node scripts/golden-diff.mjs <rust-golden-output.txt>
 import { readFileSync } from "node:fs";
-import { getQuotaCooldown, checkFallbackError, classifyErrorScope, filterAvailableAccounts, getModelLockKey }
-  from "../../../open-sse/services/accountFallback.js";
+import {
+  getQuotaCooldown, checkFallbackError, classifyErrorScope, filterAvailableAccounts,
+  getModelLockKey, isModelLockActive, getEarliestRateLimitedUntil, MODEL_LOCK_ALL,
+} from "../../../open-sse/services/accountFallback.js";
 import { getRotatedModels, resetComboRotation } from "../../../open-sse/services/combo.js";
 
 const js = [];
@@ -81,6 +83,76 @@ accounts[1].rateLimitedUntil = new Date(realNow - 1).toISOString();
 js.push({ case: "filter", out: filterAvailableAccounts(accounts, "a3").map((a) => a.id) });
 js.push({ case: "lockkey", out: getModelLockKey("gpt-x") });
 js.push({ case: "lockkey-all", out: getModelLockKey(null) });
+
+// --- Perluasan golden: credential filter + model lock ---
+const ids = (list) => list.map((a) => a.id);
+js.push({ case: "filter-no-exclude", out: ids(filterAvailableAccounts(accounts, null)) });
+js.push({ case: "filter-empty-exclude", out: ids(filterAvailableAccounts(accounts, "")) });
+js.push({ case: "filter-exclude-missing", out: ids(filterAvailableAccounts(accounts, "zzz")) });
+
+const boundary = [
+  { id: "b1", rateLimitedUntil: new Date(realNow).toISOString() },
+  { id: "b2", rateLimitedUntil: new Date(realNow + 1).toISOString() },
+  { id: "b3", rateLimitedUntil: null },
+  { id: "b4", rateLimitedUntil: new Date(realNow - 1_000).toISOString() },
+];
+js.push({ case: "filter-boundary", out: ids(filterAvailableAccounts(boundary, null)) });
+
+const inactive = [
+  { id: "i1", rateLimitedUntil: null, isActive: false, status: "error" },
+  { id: "i2", rateLimitedUntil: new Date(realNow + 60_000).toISOString() },
+  { id: "i3", rateLimitedUntil: new Date(realNow - 1).toISOString(), status: "error" },
+  { id: "i4", rateLimitedUntil: null },
+];
+js.push({ case: "filter-inactive-mixed", out: ids(filterAvailableAccounts(inactive, null)) });
+
+js.push({ case: "lockkey-empty", out: getModelLockKey("") });
+js.push({ case: "lockkey-slash", out: getModelLockKey("openai/gpt-4o") });
+js.push({ case: "lockkey-space", out: getModelLockKey(" ") });
+js.push({ case: "lockkey-prefix", out: getModelLockKey("modelLock_x") });
+
+const iso = (offset) => new Date(realNow + offset).toISOString();
+const activeConn = { [getModelLockKey("gpt-x")]: iso(60_000) };
+const expiredConn = { [getModelLockKey("gpt-x")]: iso(-1) };
+const nullConn = { [getModelLockKey("gpt-x")]: null };
+const boundaryConn = { [getModelLockKey("gpt-x")]: iso(0) };
+const allActiveConn = { [MODEL_LOCK_ALL]: iso(60_000) };
+const allExpiredConn = { [MODEL_LOCK_ALL]: iso(-1) };
+const siblingConn = { [getModelLockKey("other")]: iso(60_000) };
+const expiredModelActiveAllConn = {
+  [getModelLockKey("gpt-x")]: iso(-1),
+  [MODEL_LOCK_ALL]: iso(60_000),
+};
+const nullModelActiveAllConn = {
+  [getModelLockKey("gpt-x")]: null,
+  [MODEL_LOCK_ALL]: iso(60_000),
+};
+
+js.push({ case: "lock-active", out: isModelLockActive(activeConn, "gpt-x") });
+js.push({ case: "lock-expired", out: isModelLockActive(expiredConn, "gpt-x") });
+js.push({ case: "lock-null", out: isModelLockActive(nullConn, "gpt-x") });
+js.push({ case: "lock-boundary", out: isModelLockActive(boundaryConn, "gpt-x") });
+js.push({ case: "lock-all-fallback", out: isModelLockActive(allActiveConn, "gpt-x") });
+js.push({ case: "lock-all-expired", out: isModelLockActive(allExpiredConn, "gpt-x") });
+js.push({ case: "lock-sibling", out: isModelLockActive(siblingConn, "gpt-x") });
+js.push({ case: "lock-expired-model-vs-active-all", out: isModelLockActive(expiredModelActiveAllConn, "gpt-x") });
+js.push({ case: "lock-null-model-vs-active-all", out: isModelLockActive(nullModelActiveAllConn, "gpt-x") });
+js.push({ case: "lock-all-model-null", out: isModelLockActive(allActiveConn, null) });
+
+const eaccounts = [
+  { id: "e1", rateLimitedUntil: iso(60_000) },
+  { id: "e2", rateLimitedUntil: iso(-1) },
+  { id: "e3", rateLimitedUntil: iso(5_000) },
+  { id: "e4", rateLimitedUntil: null },
+];
+const earliest = getEarliestRateLimitedUntil(eaccounts);
+js.push({ case: "earliest", out: earliest ? new Date(earliest).getTime() - realNow : null });
+const earliestNoneAccounts = [
+  { id: "n1", rateLimitedUntil: iso(-1) },
+  { id: "n2", rateLimitedUntil: null },
+];
+const earliestNone = getEarliestRateLimitedUntil(earliestNoneAccounts);
+js.push({ case: "earliest-none", out: earliestNone ? new Date(earliestNone).getTime() - realNow : null });
 
 const rust = readFileSync(process.argv[2], "utf8").trim().split("\n").map((l) => JSON.parse(l));
 let fail = 0;
