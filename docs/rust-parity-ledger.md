@@ -287,3 +287,12 @@ selama fallback > 0 atau ada unit gagal gate.
 | `943d22fb` (rust-core-combo-bench) | golden credential filter/model-lock | 72→93, 0 mismatch | filter 15,5x; lock 3,9x | hijau |
 | `cd760386` (rust-sse-optin) | SSE parseSseText default | — | KALAH 1,33–1,48x (57–126 KiB) → **default jadi opt-in YUR_NATIVE_SSE=1** (aturan kalah-bench) | hijau |
 | PGO (belum commit, pengukuran) | yur-core bench | — | +13–15% (profil mikro; sidecar belum) | layak bersyarat |
+
+## Bench sidecar 22 Des 2026 (scripts/sidecar-integration-bench.mjs --real-node, 60 pasang interleaved)
+
+- Hop sidecar: TTFT delta median **+0,32 ms** (mean +0,54; p95 +2,91) — Node lokal cepat, hop lebih kecil dari angka mock lama (+2 ms).
+- Latency total: direct median 2,95 ms vs sidecar 3,39 ms.
+- RSS: sidecar **7,5→8,5 MB** vs Node **188→310 MB** (hemat ~35x) — menangnya di RSS/isolation, bukan latency (sesuai desain).
+- Guard matrix: noKey/invalid/spoof-401 kedua jalur true; SSE valid true.
+- Burst20: direct 51,4 ms vs sidecar 70,7 ms wall.
+- Aktivasi produksi TETAP belum (default mati fail-open); menunggu bukti + keputusan user.
