@@ -1520,6 +1520,36 @@ impl YurDb {
         Ok(Some(out))
     }
 
+    /// Baris yurNotifications urut id DESC untuk GET
+    /// /api/yur/notifications (batch API #30): SQL identik
+    /// listNotifications({limit}) JS, SELECT * supaya urutan kolom
+    /// sama dengan driver JS. None bila ada BLOB/integer di luar
+    /// safe JS/REAL non-finite -> pemanggil fallback Node.
+    pub fn list_notifications(&self, limit: i64) -> Result<Option<Vec<serde_json::Value>>> {
+        self.rows_as_json_checked(
+            "SELECT * FROM yurNotifications ORDER BY id DESC LIMIT ?",
+            &[&limit],
+        )
+    }
+
+    /// countActiveNotifications JS: `SELECT COUNT(*) AS c FROM
+    /// yurNotifications WHERE status = 'active'` lalu `?.c ?? 0`.
+    /// None bila hasil bukan integer >= 0 yang aman di JS;
+    /// tabel/kolom hilang (Err) juga fallback di pemanggil.
+    pub fn count_active_notifications(&self) -> Result<Option<i64>> {
+        let count: rusqlite::types::Value = self.conn.query_row(
+            "SELECT COUNT(*) AS c FROM yurNotifications WHERE status = 'active'",
+            [],
+            |row| row.get(0),
+        )?;
+        match count {
+            rusqlite::types::Value::Integer(n) if (0..=9_007_199_254_740_991).contains(&n) => {
+                Ok(Some(n))
+            }
+            _ => Ok(None),
+        }
+    }
+
     /// Hash password dashboard dari settings.data JSON (localDb
     /// getSettings().password), None bila belum diset.
     pub fn dashboard_password_hash(&self) -> Result<Option<String>> {
@@ -1764,5 +1794,95 @@ mod tests {
                 .unwrap(),
             None
         );
+    }
+
+    #[test]
+    fn notifications_list_dan_count_active() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE yurNotifications (
+               id INTEGER PRIMARY KEY AUTOINCREMENT,
+               kind TEXT NOT NULL,
+               provider TEXT,
+               model TEXT,
+               title TEXT NOT NULL,
+               message TEXT NOT NULL,
+               status TEXT NOT NULL DEFAULT 'active',
+               dedupKey TEXT,
+               createdAt TEXT NOT NULL,
+               resolvedAt TEXT
+             );
+             INSERT INTO yurNotifications
+               (kind, provider, model, title, message, status, dedupKey, createdAt, resolvedAt)
+               VALUES ('info', 'p', 'm', 'satu', 'm1', 'active', NULL, 't1', NULL);
+             INSERT INTO yurNotifications
+               (kind, provider, model, title, message, status, dedupKey, createdAt, resolvedAt)
+               VALUES ('error', NULL, NULL, 'dua', 'm2', 'recovered', NULL, 't2', 't3');
+             INSERT INTO yurNotifications
+               (kind, provider, model, title, message, status, dedupKey, createdAt, resolvedAt)
+               VALUES ('warning', 'q', NULL, 'tiga', 'm3', 'active', 'd', 't4', NULL);",
+        )
+        .unwrap();
+        let db = YurDb { conn };
+
+        let rows = db.list_notifications(100).unwrap().unwrap();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0]["id"], 3);
+        assert_eq!(rows[1]["id"], 2);
+        assert_eq!(rows[2]["id"], 1);
+        // Urutan kolom SELECT * = urutan schema.
+        let keys: Vec<&str> = rows[0]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            keys,
+            [
+                "id",
+                "kind",
+                "provider",
+                "model",
+                "title",
+                "message",
+                "status",
+                "dedupKey",
+                "createdAt",
+                "resolvedAt",
+            ]
+        );
+        assert_eq!(db.list_notifications(1).unwrap().unwrap().len(), 1);
+        assert_eq!(db.list_notifications(0).unwrap().unwrap().len(), 0);
+        assert_eq!(db.count_active_notifications().unwrap(), Some(2));
+
+        // BLOB -> None (fallback Node), bukan dikoersi.
+        db.conn
+            .execute_batch(
+                "INSERT INTO yurNotifications
+                   (kind, provider, model, title, message, status, dedupKey, createdAt, resolvedAt)
+                   VALUES ('info', NULL, NULL, x'00', 'm', 'active', NULL, 't5', NULL);",
+            )
+            .unwrap();
+        assert_eq!(db.list_notifications(100).unwrap(), None);
+        assert_eq!(db.count_active_notifications().unwrap(), Some(3));
+
+        // Integer di luar safe JS -> None.
+        db.conn
+            .execute_batch(
+                "DELETE FROM yurNotifications WHERE id = 4;
+                 INSERT INTO yurNotifications
+                   (id, kind, provider, model, title, message, status, dedupKey, createdAt, resolvedAt)
+                   VALUES (9223372036854775807, 'info', NULL, NULL, 'x', 'm', 'active', NULL, 't6', NULL);",
+            )
+            .unwrap();
+        assert_eq!(db.list_notifications(100).unwrap(), None);
+
+        // Tabel hilang -> Err (pemanggil fallback Node).
+        let missing = YurDb {
+            conn: Connection::open_in_memory().unwrap(),
+        };
+        assert!(missing.list_notifications(100).is_err());
+        assert!(missing.count_active_notifications().is_err());
     }
 }

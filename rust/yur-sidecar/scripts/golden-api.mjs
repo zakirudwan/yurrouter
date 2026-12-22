@@ -11408,13 +11408,331 @@ CREATE TABLE yurHealthRollup (
   } finally { pub29.child.kill(); }
 }
 
+// ===== Batch API #30: yur/notifications + yur/rtk/filters read-only =====
+// GET /api/yur/notifications (yurNotifications: list limit 100 id DESC +
+// count active) + GET /api/yur/rtk/filters (katalog 55 filter live JS +
+// validasi allowlist filters/categories). Referensi notifikasi dari DB,
+// referensi filter dari modul JS hidup (rtk.js + pipelineSettings.js).
+{
+  const net = await import("node:net");
+  const repoRoot30 = path.resolve(here, "../../..");
+  const notifRouteSrc30 = fs.readFileSync(
+    path.join(repoRoot30, "src/app/api/yur/notifications/route.js"), "utf8");
+  const rtkRouteSrc30 = fs.readFileSync(
+    path.join(repoRoot30, "src/app/api/yur/rtk/filters/route.js"), "utf8");
+  check("batch30 source assert notifications + rtk filters",
+    [notifRouteSrc30.includes("listNotifications({ limit: 100 })"),
+     notifRouteSrc30.includes("countActiveNotifications()"),
+     notifRouteSrc30.includes("return NextResponse.json({ notifications, unreadCount });"),
+     notifRouteSrc30.includes('const CLIENT_KINDS = new Set(["success", "error", "warning", "info"]);'),
+     rtkRouteSrc30.includes("if (value === null) return undefined;"),
+     rtkRouteSrc30.includes('if (value === "") return [];'),
+     rtkRouteSrc30.includes('parseList(searchParams.get("filters")), "Filter", RTK_FILTER_IDS,'),
+     rtkRouteSrc30.includes('parseList(searchParams.get("categories")), "Kategori", RTK_CATEGORIES, RTK_CATEGORY_ALIASES,'),
+     rtkRouteSrc30.includes("categories: [...new Set(filters.map((f) => f.category))].sort(),"),
+     rtkRouteSrc30.includes('"Gagal memuat katalog filter RTK"')],
+    Array(10).fill(true));
+
+  // Tabel yurNotifications sesuai schema.js + 103 baris (lebih dari limit
+  // 100) dengan status campuran active/recovered/dismissed.
+  db.exec(`
+CREATE TABLE yurNotifications (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind TEXT NOT NULL,
+  provider TEXT,
+  model TEXT,
+  title TEXT NOT NULL,
+  message TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'active',
+  dedupKey TEXT,
+  createdAt TEXT NOT NULL,
+  resolvedAt TEXT
+);
+CREATE INDEX idx_yn_status ON yurNotifications(status);
+CREATE INDEX idx_yn_dedup ON yurNotifications(dedupKey);
+`);
+  const insNotif30 = db.prepare(`INSERT INTO yurNotifications
+    (kind, provider, model, title, message, status, dedupKey, createdAt, resolvedAt)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  for (let i = 1; i <= 103; i++) {
+    const status = i % 5 === 0 ? "recovered" : i % 7 === 0 ? "dismissed" : "active";
+    insNotif30.run(
+      ["info", "error", "warning", "success"][i % 4],
+      i % 3 === 0 ? "prov-a" : null,
+      i % 4 === 0 ? "model-x" : null,
+      `Notif ${i}`, `Pesan ${i}`, status,
+      i % 6 === 0 ? `dedup-${i}` : null,
+      `2026-12-20T00:${String(i % 60).padStart(2, "0")}:00.000Z`,
+      status === "active" ? null : "2026-12-21T00:00:00.000Z");
+  }
+  const refNotif30 = () => ({
+    notifications: db.prepare(
+      "SELECT * FROM yurNotifications ORDER BY id DESC LIMIT ?").all(100),
+    unreadCount: db.prepare(
+      "SELECT COUNT(*) AS c FROM yurNotifications WHERE status = 'active'").get()?.c ?? 0,
+  });
+
+  const rtkMod30 = await import(pathToFileURL(
+    path.join(repoRoot30, "src/lib/yur/rtk.js")).href);
+  const psMod30 = await import(pathToFileURL(
+    path.join(repoRoot30, "src/lib/yur/pipelineSettings.js")).href);
+  const parseList30 = (value) => {
+    if (value === null) return undefined;
+    if (value === "") return [];
+    return value.split(",").map((v) => v.trim()).filter(Boolean);
+  };
+  const refRtk30 = (p) => {
+    const { searchParams } = new URL(`http://127.0.0.1${p}`);
+    const filtersAllow = psMod30.normalizeRtkAllowlist(
+      parseList30(searchParams.get("filters")), "Filter", psMod30.RTK_FILTER_IDS);
+    if (filtersAllow.error) return { status: 400, body: { error: filtersAllow.error } };
+    const categoriesAllow = psMod30.normalizeRtkAllowlist(
+      parseList30(searchParams.get("categories")), "Kategori",
+      psMod30.RTK_CATEGORIES, psMod30.RTK_CATEGORY_ALIASES);
+    if (categoriesAllow.error) return { status: 400, body: { error: categoriesAllow.error } };
+    const filters = rtkMod30.rtkFilterCatalog({
+      filters: filtersAllow.value, categories: categoriesAllow.value });
+    return { status: 200, body: {
+      total: filters.length,
+      categories: [...new Set(filters.map((f) => f.category))].sort(),
+      filters,
+    } };
+  };
+
+  const cli30 = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+  });
+  try {
+    // ---- notifications ----
+    const notif30 = await rawReq(cli30.port, "/api/yur/notifications", auth);
+    check("notifications persis referensi + urutan kunci",
+      [notif30.status, notif30.headers.vary,
+       Object.keys(notif30.json || {}), notif30.json],
+      [200, "Origin", ["notifications", "unreadCount"], refNotif30()]);
+    check("notifications limit 100 + id DESC + unreadCount active",
+      [notif30.json.notifications.length,
+       notif30.json.notifications[0].id,
+       notif30.json.notifications[99].id,
+       notif30.json.notifications.some((n) => n.id === 1),
+       notif30.json.unreadCount],
+      [100, 103, 4, false, refNotif30().unreadCount]);
+
+    const notifCli30 = await rawReq(cli30.port, "/api/yur/notifications",
+      { "x-9r-cli-token": CLI_TOKEN });
+    check("notifications CLI token",
+      [notifCli30.status, notifCli30.json], [200, refNotif30()]);
+
+    for (const p of ["/api/yur/notifications", "/api/yur/rtk/filters",
+      "/api/yur/rtk/filters?filters=bad"]) {
+      const r = await rawReq(cli30.port, p);
+      check(`batch30 anon 401 ${p}`, [r.status, r.json, r.headers.vary],
+        [401, { error: "Unauthorized" }, "Origin"]);
+    }
+
+    // BLOB -> fallback Node; pulih sesudah dihapus.
+    {
+      const hits = fallbackHits;
+      db.prepare(`INSERT INTO yurNotifications
+        (kind, provider, model, title, message, status, dedupKey, createdAt, resolvedAt)
+        VALUES ('info', NULL, NULL, 'blob', x'00', 'active', NULL,
+          '2026-12-21T00:00:00.000Z', NULL)`).run();
+      const r = await rawReq(cli30.port, "/api/yur/notifications", auth);
+      check("notifications BLOB fallback Node",
+        [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+        [200, true, "/api/yur/notifications", hits + 1]);
+      db.prepare("DELETE FROM yurNotifications WHERE typeof(message) = 'blob'").run();
+      const ok = await rawReq(cli30.port, "/api/yur/notifications", auth);
+      check("notifications pulih sesudah BLOB",
+        [ok.status, ok.json], [200, refNotif30()]);
+    }
+
+    // Varian/ method notifications fallback Node utuh.
+    for (const [label, method, p] of [
+      ["POST method", "POST", "/api/yur/notifications"],
+      ["PUT method", "PUT", "/api/yur/notifications"],
+      ["DELETE method", "DELETE", "/api/yur/notifications"],
+      ["kapital", "GET", "/API/YUR/NOTIFICATIONS"],
+      ["trailing slash", "GET", "/api/yur/notifications/"],
+      ["subpath", "GET", "/api/yur/notifications/extra"],
+      ["persen-encode", "GET", "/api/yur/%6eotifications"],
+    ]) {
+      const hits = fallbackHits;
+      const r = await rawReq(cli30.port, p, auth, method);
+      check(`notifications varian ${label} fallback Node`,
+        [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+        [200, true, p, hits + 1]);
+    }
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli30.port, "/api/yur/notifications", auth, "HEAD");
+      check("notifications HEAD fallback Node",
+        [r.status, fallbackHits], [200, hits + 1]);
+    }
+    {
+      const hits = fallbackHits;
+      const buf = await new Promise((resolve, reject) => {
+        const sock = net.connect(cli30.port, "127.0.0.1", () => {
+          sock.write("GET /api/yur/notifications HTTP/1.1\r\n" +
+            "Host: 127.0.0.1\r\n" +
+            `Cookie: ${auth.cookie}\r\nx-yur-public: 1\r\n` +
+            "x-yur-public: 1\r\nConnection: close\r\n\r\n");
+        });
+        let data = "";
+        const timer = setTimeout(() => { sock.destroy(); resolve(data); }, 5000);
+        sock.on("data", (c) => data += c);
+        sock.on("end", () => { clearTimeout(timer); resolve(data); });
+        sock.on("error", (e) => { clearTimeout(timer); reject(e); });
+      });
+      check("notifications header x-yur-public ganda fallback",
+        [buf.includes('"fallback":true'), fallbackHits],
+        [true, hits + 1]);
+    }
+
+    // Tabel hilang -> fallback Node (500 route JS tidak ditiru).
+    {
+      const hits = fallbackHits;
+      db.exec("DROP TABLE yurNotifications");
+      const r = await rawReq(cli30.port, "/api/yur/notifications", auth);
+      check("notifications tabel hilang fallback Node",
+        [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+        [200, true, "/api/yur/notifications", hits + 1]);
+    }
+
+    // ---- rtk filters ----
+    const rtkDef30 = await rawReq(cli30.port, "/api/yur/rtk/filters", auth);
+    check("rtk filters default bentuk + urutan kunci",
+      [rtkDef30.status, rtkDef30.headers.vary,
+       Object.keys(rtkDef30.json || {}),
+       rtkDef30.json.total,
+       rtkDef30.json.categories,
+       rtkDef30.json.filters.length,
+       Object.keys(rtkDef30.json.filters?.[0] || {}),
+       rtkDef30.json.filters.every((f) => f.enabled === true)],
+      [200, "Origin", ["total", "categories", "filters"], 55,
+       ["build", "docker", "git", "package", "system", "test"], 55,
+       ["id", "label", "category", "description", "priority", "enabled"], true]);
+
+    const rtkCli30 = await rawReq(cli30.port, "/api/yur/rtk/filters",
+      { "x-9r-cli-token": CLI_TOKEN });
+    check("rtk filters CLI token",
+      [rtkCli30.status, rtkCli30.json], [200, refRtk30("/api/yur/rtk/filters").body]);
+
+    const rtkSel30 = await rawReq(cli30.port,
+      "/api/yur/rtk/filters?filters=git-status,build-typescript", auth);
+    check("rtk filters hanya filter terpilih enabled",
+      [rtkSel30.status,
+       rtkSel30.json.filters.filter((f) => f.enabled).map((f) => f.id)],
+      [200, ["git-status", "build-typescript"]]);
+
+    const rtkAlias30 = await rawReq(cli30.port,
+      "/api/yur/rtk/filters?categories=cloud", auth);
+    check("rtk filters alias cloud -> docker",
+      [rtkAlias30.status,
+       rtkAlias30.json.filters.filter((f) => f.enabled)
+         .every((f) => f.category === "docker"),
+       rtkAlias30.json.filters.some((f) => f.enabled && f.category === "docker")],
+      [200, true, true]);
+
+    const rtkBad30 = await rawReq(cli30.port,
+      "/api/yur/rtk/filters?filters=toString", auth);
+    check("rtk filters 400 pesan persis",
+      [rtkBad30.status, rtkBad30.headers.vary, rtkBad30.json],
+      [400, "Origin",
+       { error: 'Filter RTK tidak dikenal: "toString" (lihat GET /api/yur/rtk/filters)' }]);
+
+    for (const [label, p] of [
+      ["default", "/api/yur/rtk/filters"],
+      ["filters valid", "/api/yur/rtk/filters?filters=git-status,build-typescript"],
+      ["filters trim/lower/dedupe",
+        "/api/yur/rtk/filters?filters=%20GIT-STATUS%20,git-status,test-vitest"],
+      ["filters plus first-match",
+        "/api/yur/rtk/filters?filters=git-status+&filters=build-typescript"],
+      ["categories alias", "/api/yur/rtk/filters?categories=cloud,git"],
+      ["categories alias 2",
+        "/api/yur/rtk/filters?categories=INFRA,%20shell"],
+      ["AND", "/api/yur/rtk/filters?filters=git-status,docker-logs&categories=docker"],
+      ["filters kosong", "/api/yur/rtk/filters?filters="],
+      ["categories kosong", "/api/yur/rtk/filters?categories="],
+      ["kedua kosong", "/api/yur/rtk/filters?filters=&categories="],
+      ["query asing", "/api/yur/rtk/filters?x=1&y=2"],
+      ["400 filter", "/api/yur/rtk/filters?filters=%20NOPE%20"],
+      ["400 kategori", "/api/yur/rtk/filters?categories=nope"],
+      ["400 filter dulu", "/api/yur/rtk/filters?filters=bad1&categories=bad2"],
+      ["400 toString", "/api/yur/rtk/filters?filters=toString"],
+    ]) {
+      const r = await rawReq(cli30.port, p, auth);
+      const ref = refRtk30(p);
+      check(`rtk filters ${label} persis referensi`,
+        [r.status, r.headers.vary, r.json],
+        [ref.status, "Origin", ref.body]);
+    }
+
+    // Varian/method rtk filters fallback Node utuh.
+    for (const [label, method, p] of [
+      ["POST method", "POST", "/api/yur/rtk/filters"],
+      ["PUT method", "PUT", "/api/yur/rtk/filters"],
+      ["DELETE method", "DELETE", "/api/yur/rtk/filters"],
+      ["kapital", "GET", "/API/YUR/RTK/FILTERS"],
+      ["trailing slash", "GET", "/api/yur/rtk/filters/"],
+      ["subpath", "GET", "/api/yur/rtk/filters/extra"],
+      ["persen-encode", "GET", "/api/yur/rtk/%66ilters"],
+    ]) {
+      const hits = fallbackHits;
+      const r = await rawReq(cli30.port, p, auth, method);
+      check(`rtk filters varian ${label} fallback Node`,
+        [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+        [200, true, p, hits + 1]);
+    }
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli30.port, "/api/yur/rtk/filters", auth, "HEAD");
+      check("rtk filters HEAD fallback Node",
+        [r.status, fallbackHits], [200, hits + 1]);
+    }
+    {
+      const hits = fallbackHits;
+      const buf = await new Promise((resolve, reject) => {
+        const sock = net.connect(cli30.port, "127.0.0.1", () => {
+          sock.write("GET /api/yur/rtk/filters HTTP/1.1\r\n" +
+            "Host: 127.0.0.1\r\n" +
+            `Cookie: ${auth.cookie}\r\nx-yur-public: 1\r\n` +
+            "x-yur-public: 1\r\nConnection: close\r\n\r\n");
+        });
+        let data = "";
+        const timer = setTimeout(() => { sock.destroy(); resolve(data); }, 5000);
+        sock.on("data", (c) => data += c);
+        sock.on("end", () => { clearTimeout(timer); resolve(data); });
+        sock.on("error", (e) => { clearTimeout(timer); reject(e); });
+      });
+      check("rtk filters header x-yur-public ganda fallback",
+        [buf.includes('"fallback":true'), fallbackHits],
+        [true, hits + 1]);
+    }
+  } finally { cli30.child.kill(); }
+
+  // Mode publik: kedua route 404 sebelum handler.
+  const pub30 = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    YUR_PUBLIC_MODE: "1",
+  });
+  try {
+    const pubHeaders30 = { "x-yur-public": "1", ...auth };
+    for (const p of ["/api/yur/notifications", "/api/yur/rtk/filters"]) {
+      const r = await rawReq(pub30.port, p, pubHeaders30);
+      check(`mode publik ${p} 30 404`,
+        [r.status, r.json, r.headers.vary],
+        [404, { error: "Not found" }, "Origin"]);
+    }
+  } finally { pub30.child.kill(); }
+}
+
 mock.close();
 db.close();
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`golden-api: ${pass}/${pass + fail} pass`);
 // Total korpus dikunci persis: batch baru wajib menaikkan angka ini
 // bersama ledger paritas (docs/rust-parity-ledger.md), bukan diam-diam.
-const EXPECTED_GOLDEN_TOTAL = 1614;
+const EXPECTED_GOLDEN_TOTAL = 1664;
 if (pass + fail !== EXPECTED_GOLDEN_TOTAL) {
   console.error(`golden-api: total ${pass + fail} != terkunci ${EXPECTED_GOLDEN_TOTAL}`);
   process.exit(1);

@@ -59,9 +59,10 @@ selama fallback > 0 atau ada unit gagal gate.
 | allowlist C2/C3 port disabled Rust (20 Des 2026, belum commit) | 1499/1499 | validasi tulis + trim/case GET/POST/DELETE disabled; DELETE multi-varian tetap fallback Node |
 | SSRF2 masking port Rust + chart bracket (20 Des 2026, belum commit) | 1512/1512 | maskRelaySecret persis JS (userinfo/multi/case/encoded/hash/JSON/header) di maskPool+redactUrl, restore termasking bentuk apa pun fallback Node; chart referensi di-bracket now sebelum/sesudah request |
 | Batch #29 yur/health + claude-settings read-only (22 Des 2026, belum commit) | 1614/1614 | 100% kasus terekam; non-GET/varian path/header publik ganda/baris tidak pasti/HOME relatif/file >1MiB/non-UTF8/tabel hilang fallback Node |
+| Batch #30 yur/notifications + rtk/filters read-only (22 Des 2026, belum commit) | 1664/1664 | 100% kasus terekam; non-GET/varian path/header publik ganda/BLOB/integer di luar safe JS/tabel hilang fallback Node |
 
 ## Status gate keseluruhan (22 Des 2026)
-- Paritas kasus terekam: 1614/1614 = 100% (batch29 yur/health + claude-settings; batch25 pxpipe/headroom belum punya kasus golden, gate-nya tetap belum lolos).
+- Paritas kasus terekam: 1664/1664 = 100% (batch30 yur/notifications + rtk/filters; batch25 pxpipe/headroom belum punya kasus golden, gate-nya tetap belum lolos).
 - Batch #29 (22 Des 2026): dua route-method GET read-only baru di
   sidecar Rust, flag `YUR_API_RUST` saja, nol mutasi/notify:
   - `GET /api/yur/health` — `yurHealthRollup` lewat
@@ -114,9 +115,64 @@ selama fallback > 0 atau ada unit gagal gate.
     rust/yur-sidecar/Cargo.toml` -> 137 passed;
     `cargo test --release --manifest-path
     rust/yur-db/Cargo.toml` -> 42 + 5 passed.
-- Batch fondasi RTK (18 Des 2026): total golden-api dikunci persis
-  1614 di script-nya; filter regex RTK sengaja TIDAK diport ke Rust
-  batch ini (risiko paritas/ReDoS regex belum bergolden per filter)
+- Batch #30 (22 Des 2026): dua route-method GET read-only baru di
+  sidecar Rust, flag `YUR_API_RUST` saja, nol mutasi/notify:
+  - `GET /api/yur/notifications` — `yurNotifications` lewat
+    `YurDb::list_notifications(100)` (SQL `SELECT * FROM
+    yurNotifications ORDER BY id DESC LIMIT ?` dengan ikatan 100)
+    dan `YurDb::count_active_notifications()` (SQL `SELECT COUNT(*)
+    AS c FROM yurNotifications WHERE status = 'active'`). Respons
+    JSON urutan kunci persis `{ notifications, unreadCount }`.
+    `SELECT *` dipertahankan supaya urutan kolom sama dengan driver
+    JS; BLOB, integer di luar safe JS (`|x| > 2^53-1`), REAL
+    non-finite, tabel hilang, atau error DB -> fallback Node utuh.
+    POST (dismiss/dismiss-all/create) tetap Node.
+  - `GET /api/yur/rtk/filters` — katalog 55 filter RTK
+    ter-embed dari codegen `scripts/gen-rtk-filters-catalog.mjs`
+    (sumber langsung `rtkFilterCatalog()` + `RTK_FILTER_IDS` +
+    `RTK_CATEGORIES` + `RTK_CATEGORY_ALIASES` di JS hidup, urutan
+    priority desc lalu `id.localeCompare`). Query `filters` dan
+    `categories` dibaca first-match (`+` -> spasi, persen-decode),
+    `parseList` (absen = undefined, `""` = `[]`, lainnya split koma
+    + trim JS + buang kosong), validasi `filters` dulu lalu
+    `categories`. Normalisasi trim + lowercase, alias `cloud`/
+    `infra` -> `docker`, `shell`/`generic` -> `system`, dedupe
+    urutan pertama; id/kategori tak dikenal -> 400 pesan persis
+    `Filter RTK tidak dikenal: "<raw>" (lihat GET
+    /api/yur/rtk/filters)` / `Kategori RTK tidak dikenal: "<raw>"
+    (lihat GET /api/yur/rtk/filters)` (kunci warisan seperti
+    `toString` juga 400). Absen = semua lolos, `""` = tidak ada yang
+    lolos, filters+categories = AND. Respons selalu 55 filter
+    katalog dengan urutan kunci item `{ id, label, category,
+    description, priority, enabled }`, `total: 55`, `categories`
+    unik terurut ASCII `["build","docker","git","package",
+    "system","test"]`. Katalog gagal parse/validasi -> fallback Node.
+  - Guard: keduanya guard `/api/*` biasa (anon 401
+    `{"error":"Unauthorized"}` + `Vary: Origin`, CLI token/sesi/
+    requireLogin=false lokal lolos), mode publik
+    `x-yur-public: 1` -> 404 `{"error":"Not found"}` sebelum
+    handler. Hanya GET; POST/PUT/DELETE/HEAD, kapital, trailing
+    slash, subpath, persen-encode, header `x-yur-public` ganda ->
+    fallback Node.
+  - Bukti run (22 Des 2026):
+    `cargo fmt --manifest-path rust/yur-sidecar/Cargo.toml --
+    --check` -> EXIT 0;
+    `cargo clippy --release --manifest-path
+    rust/yur-sidecar/Cargo.toml --all-targets -- -D warnings` ->
+    EXIT 0;
+    `cargo build --release --manifest-path
+    rust/yur-sidecar/Cargo.toml` -> EXIT 0;
+    `node rust/yur-sidecar/scripts/golden-api.mjs
+    rust/yur-sidecar/target/release/yur-sidecar` -> EXIT 0
+    `golden-api: 1664/1664 pass` (total dikunci 1664);
+    `cargo test --release --manifest-path
+    rust/yur-sidecar/Cargo.toml` -> 148 passed;
+    `cargo test --release --manifest-path
+    rust/yur-db/Cargo.toml` -> 43 + 5 passed.
+- Batch fondasi RTK (18 Des 2026): total golden-api dikunci persis di
+  script-nya (1664 sesudah batch #30); filter regex RTK sengaja TIDAK
+  diport ke Rust batch ini
+  (risiko paritas/ReDoS regex belum bergolden per filter)
   — fondasi cap JS + golden dedup/normalize native existing dulu.
   Belum ada modul 9router-rs teradopsi (tabel registry adopsi di
   docs/rust-9router-rs-adoption.md masih kosong — itu tabel

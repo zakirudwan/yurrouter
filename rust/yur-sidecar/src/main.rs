@@ -25,11 +25,13 @@ mod models_list;
 mod models_mut;
 mod models_read;
 mod nodes_pools_mut;
+mod notifications;
 mod pricing;
 mod pricing_mut;
 mod providers_mut;
 mod pxpipe;
 mod request_details;
+mod rtk_filters;
 mod settings_mut;
 mod templates_mut;
 mod tunnel_status;
@@ -266,6 +268,11 @@ async fn main() {
         // Batch API #29: GET /api/yur/health read-only
         // (yurHealthRollup -> matrix / stats model).
         .route("/api/yur/health", any(api_route))
+        // Batch API #30: GET /api/yur/notifications +
+        // GET /api/yur/rtk/filters read-only; mutasi
+        // POST/dst tetap Node tidak didaftarkan.
+        .route("/api/yur/notifications", any(api_route))
+        .route("/api/yur/rtk/filters", any(api_route))
         // Batch #25 read-only: pxpipe stats/logs +
         // headroom extras subset ?log=1 (file DATA_DIR).
         .route("/api/pxpipe/stats", any(api_route))
@@ -394,6 +401,8 @@ const API_BATCH_PATHS: &[&str] = &[
     "/api/cli-tools/codex-profiles",
     "/api/cli-tools/claude-settings",
     "/api/yur/health",
+    "/api/yur/notifications",
+    "/api/yur/rtk/filters",
     "/api/pxpipe/stats",
     "/api/pxpipe/logs",
     "/api/headroom/extras",
@@ -445,8 +454,10 @@ fn is_api_batch_path(decoded: &str) -> bool {
         || lower.starts_with("/api/cli-tools/hermes-profiles/")
         || lower.starts_with("/api/cli-tools/codex-profiles/")
         || lower.starts_with("/api/cli-tools/claude-settings/")
-        // Subpath yur/health: sama.
+        // Subpath yur/health + notifications + rtk/filters: sama.
         || lower.starts_with("/api/yur/health/")
+        || lower.starts_with("/api/yur/notifications/")
+        || lower.starts_with("/api/yur/rtk/filters/")
         // Subpath pxpipe stats/logs + headroom extras.
         || lower.starts_with("/api/pxpipe/stats/")
         || lower.starts_with("/api/pxpipe/logs/")
@@ -893,6 +904,8 @@ const API_BATCH2_PATHS: &[&str] = &[
     "/api/cli-tools/codex-profiles",
     "/api/cli-tools/claude-settings",
     "/api/yur/health",
+    "/api/yur/notifications",
+    "/api/yur/rtk/filters",
     "/api/pxpipe/stats",
     "/api/pxpipe/logs",
     "/api/headroom/extras",
@@ -982,7 +995,7 @@ fn expected_cli_token(data_dir: Option<&std::path::Path>) -> Option<String> {
     Some(hash[..16].to_string())
 }
 
-fn query_param(query: Option<&str>, key: &str) -> Option<String> {
+pub(crate) fn query_param(query: Option<&str>, key: &str) -> Option<String> {
     for pair in query?.split('&') {
         let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
         let decode = |s: &str| percent_decode(&s.replace('+', " "));
@@ -1087,6 +1100,7 @@ fn guard_detail(
 enum Batch2 {
     Allow(serde_json::Value, bool), // (body, cache-control no-store)
     Deny(StatusCode, &'static str),
+    DenyString(StatusCode, String),
     Fallback,
 }
 
@@ -1578,6 +1592,32 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
                     None => Batch2::Fallback,
                 }
             }
+            "/api/yur/notifications" => {
+                // Batch #30 read-only: listNotifications({limit:100}) +
+                // countActiveNotifications(); error/bentuk tak tercerminkan
+                // -> fallback Node utuh.
+                match (
+                    db.list_notifications(100),
+                    db.count_active_notifications(),
+                ) {
+                    (Ok(Some(rows)), Ok(Some(count))) => Batch2::Allow(
+                        notifications::notifications_response(rows, count),
+                        false,
+                    ),
+                    _ => Batch2::Fallback,
+                }
+            }
+            "/api/yur/rtk/filters" => {
+                // Batch #30 read-only: katalog 55 filter RTK + validasi
+                // allowlist filters/categories (400 dinamis).
+                match rtk_filters::route_response(query.as_deref()) {
+                    rtk_filters::RouteOutcome::Ok(v) => Batch2::Allow(v, false),
+                    rtk_filters::RouteOutcome::BadRequest(msg) => {
+                        Batch2::DenyString(StatusCode::BAD_REQUEST, msg)
+                    }
+                    rtk_filters::RouteOutcome::Fallback => Batch2::Fallback,
+                }
+            }
             "/api/pxpipe/stats" => {
                 // Batch #25 read-only: agregasi events
                 // file DATA_DIR, nol notify.
@@ -1672,6 +1712,7 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
             r
         }
         Batch2::Deny(status, msg) => batch2_deny(status, msg),
+        Batch2::DenyString(status, msg) => batch2_deny(status, &msg),
         Batch2::Fallback => proxy(State(state), ConnectInfo(peer), req).await,
     }
 }
@@ -3693,6 +3734,7 @@ async fn by_id_read(state: AppState, peer: SocketAddr, req: Request, kind: ByIdK
             r
         }
         Batch2::Deny(status, msg) => batch2_deny(status, msg),
+        Batch2::DenyString(status, msg) => batch2_deny(status, &msg),
         Batch2::Fallback => proxy(State(state), ConnectInfo(peer), req).await,
     }
 }
@@ -4646,6 +4688,8 @@ async fn api_route(
         || path == "/api/cli-tools/codex-profiles"
         || path == "/api/cli-tools/claude-settings"
         || path == "/api/yur/health"
+        || path == "/api/yur/notifications"
+        || path == "/api/yur/rtk/filters"
         || path == "/api/pxpipe/stats"
         || path == "/api/pxpipe/logs"
         || path == "/api/headroom/extras"
@@ -4850,6 +4894,24 @@ mod tests {
         assert!(is_proxy_path("/api/yur/health/extra"));
         assert!(!is_proxy_path(r"/api/yur/health\..\settings"));
         assert!(!is_proxy_path("/api/yur/routing/config"));
+        // Batch #30: notifications + rtk/filters persis +
+        // varian/subpath fallback, traversal bukan; tetangga tetap bukan.
+        assert!(is_proxy_path("/api/yur/notifications"));
+        assert!(is_proxy_path("/API/YUR/NOTIFICATIONS/"));
+        assert!(is_proxy_path("/api/yur/notifications/extra"));
+        assert!(!is_proxy_path(r"/api/yur/notifications\..\settings"));
+        assert!(!is_proxy_path(&percent_decode(
+            "/api/yur/notifications/%2e%2e/settings"
+        )));
+        assert!(is_proxy_path("/api/yur/rtk/filters"));
+        assert!(is_proxy_path("/API/YUR/RTK/FILTERS/"));
+        assert!(is_proxy_path("/api/yur/rtk/filters/extra"));
+        assert!(!is_proxy_path(r"/api/yur/rtk/filters\..\settings"));
+        assert!(!is_proxy_path(&percent_decode(
+            "/api/yur/rtk/filters/%2e%2e/settings"
+        )));
+        assert!(!is_proxy_path("/api/yur/rtk/other"));
+        assert!(!is_proxy_path("/api/yur/notifications-other"));
         // Batch #25: pxpipe stats/logs + headroom
         // extras persis + varian/subpath fallback;
         // headroom-status/pxpipe-status bukan.
