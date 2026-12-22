@@ -308,3 +308,12 @@ selama fallback > 0 atau ada unit gagal gate.
 - `usageCalculateCostFromTokens` (addon, kontrak JSON per call): Rust 708k ops/s vs JS 5,81jt = **kalah 8,2x** (napi+JSON stringify/parse mendominasi panggilan kecil).
 - Differential per-call IDENTIK (Object.is true, 4 bentuk input) — tidak ada mismatch angka.
 - Status: unit ini SUDAH opt-in default mati (YUR_NATIVE_USAGE=1) — sesuai aturan "kalah bench = tidak di-wire default". Tidak ada perubahan kode.
+
+## Inventaris route sidecar 22 Des 2026 (audit gentcode, setelah batch #28)
+
+- JS total: 246 path route (src/app/api/**/route.js). Rust sidecar: 44 path `.route()` di src/ (metrik path, bukan route-method; bandingkan dengan angka PRD ±66/388 route-method — metrik beda, tidak dibandingkan langsung).
+- Tanpa padanan Rust: 211 path, diklasifikasi:
+  - **By design bukan port**: `/v1/*` (23 — sidecar mem-proxy streaming, bukan route port), `oauth/*` (21 — refresh OAuth tetap Node), `auth/*` (16 — tahap 5 DB/auth, Node satu-satunya penulis; dilarang sebelum paritas).
+  - **Kandidat port read-only (antre)**: `cli-tools/*-settings` GET (25; codex/hermes-profiles sudah), `yur/*` subset baca (health matrix = baca SQLite via yur-db, menengah), `tunnel/status`, `proxy-pools` GET, `translator/*` info.
+  - **Sudah port di batch #28**: pxpipe logs/stats, headroom/extras.
+- Aksi: antre port per batch kecil (mulai cli-tools settings GET) sesudah kuota model Subq reset (error kuota 22 Des 16:17 WIB, reset 00:00 WIB — tidak retry membabi buta).
