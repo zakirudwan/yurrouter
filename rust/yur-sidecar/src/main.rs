@@ -19,6 +19,7 @@ mod cli_profiles;
 mod combos_mut;
 mod combos_search;
 mod embed;
+mod evals;
 mod health;
 mod keys_mut;
 mod models_list;
@@ -31,6 +32,7 @@ mod pricing_mut;
 mod providers_mut;
 mod pxpipe;
 mod request_details;
+mod routing_config;
 mod rtk_filters;
 mod settings_mut;
 mod templates_mut;
@@ -273,6 +275,11 @@ async fn main() {
         // POST/dst tetap Node tidak didaftarkan.
         .route("/api/yur/notifications", any(api_route))
         .route("/api/yur/rtk/filters", any(api_route))
+        // Batch API #31: GET /api/yur/routing/config +
+        // GET /api/yur/evals read-only; PUT routing/config
+        // dan method lain tetap Node lewat proxy.
+        .route("/api/yur/routing/config", any(api_route))
+        .route("/api/yur/evals", any(api_route))
         // Batch #25 read-only: pxpipe stats/logs +
         // headroom extras subset ?log=1 (file DATA_DIR).
         .route("/api/pxpipe/stats", any(api_route))
@@ -403,6 +410,8 @@ const API_BATCH_PATHS: &[&str] = &[
     "/api/yur/health",
     "/api/yur/notifications",
     "/api/yur/rtk/filters",
+    "/api/yur/routing/config",
+    "/api/yur/evals",
     "/api/pxpipe/stats",
     "/api/pxpipe/logs",
     "/api/headroom/extras",
@@ -454,10 +463,13 @@ fn is_api_batch_path(decoded: &str) -> bool {
         || lower.starts_with("/api/cli-tools/hermes-profiles/")
         || lower.starts_with("/api/cli-tools/codex-profiles/")
         || lower.starts_with("/api/cli-tools/claude-settings/")
-        // Subpath yur/health + notifications + rtk/filters: sama.
+        // Subpath yur/health + notifications + rtk/filters +
+        // routing/config + evals: sama.
         || lower.starts_with("/api/yur/health/")
         || lower.starts_with("/api/yur/notifications/")
         || lower.starts_with("/api/yur/rtk/filters/")
+        || lower.starts_with("/api/yur/routing/config/")
+        || lower.starts_with("/api/yur/evals/")
         // Subpath pxpipe stats/logs + headroom extras.
         || lower.starts_with("/api/pxpipe/stats/")
         || lower.starts_with("/api/pxpipe/logs/")
@@ -906,6 +918,8 @@ const API_BATCH2_PATHS: &[&str] = &[
     "/api/yur/health",
     "/api/yur/notifications",
     "/api/yur/rtk/filters",
+    "/api/yur/routing/config",
+    "/api/yur/evals",
     "/api/pxpipe/stats",
     "/api/pxpipe/logs",
     "/api/headroom/extras",
@@ -1616,6 +1630,47 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
                         Batch2::DenyString(StatusCode::BAD_REQUEST, msg)
                     }
                     rtk_filters::RouteOutcome::Fallback => Batch2::Fallback,
+                }
+            }
+            "/api/yur/routing/config" => {
+                // Batch #31 read-only: kv yur/routing:config ->
+                // mergeRoutingConfig(default) -> { config }.
+                match routing_config::stored_kv(&db) {
+                    Ok(stored) => match routing_config::config_response(stored) {
+                        Some(v) => Batch2::Allow(v, false),
+                        None => Batch2::Fallback,
+                    },
+                    Err(_) => Batch2::Fallback,
+                }
+            }
+            "/api/yur/evals" => {
+                // Batch #31 read-only: listEvalResults (filter
+                // provider/model, limit Math clamp) + getEvalConfig
+                // dari routing config -> { results, config }.
+                let provider =
+                    query_param(query.as_deref(), "provider").filter(|v| !v.is_empty());
+                let model = query_param(query.as_deref(), "model").filter(|v| !v.is_empty());
+                let limit = match evals::parse_limit(
+                    query_param(query.as_deref(), "limit").as_deref(),
+                ) {
+                    Some(l) => l,
+                    None => return Batch2::Fallback,
+                };
+                let rows = match db.list_eval_result_rows(
+                    provider.as_deref(),
+                    model.as_deref(),
+                    limit,
+                ) {
+                    Ok(Some(rows)) => rows,
+                    _ => return Batch2::Fallback,
+                };
+                let stored = match routing_config::stored_kv(&db) {
+                    Ok(stored) => stored,
+                    Err(_) => return Batch2::Fallback,
+                };
+                match evals::evals_response(rows, stored) {
+                    Some(v) => Batch2::Allow(v, false),
+                    None => Batch2::Fallback,
                 }
             }
             "/api/pxpipe/stats" => {
@@ -4690,6 +4745,8 @@ async fn api_route(
         || path == "/api/yur/health"
         || path == "/api/yur/notifications"
         || path == "/api/yur/rtk/filters"
+        || path == "/api/yur/routing/config"
+        || path == "/api/yur/evals"
         || path == "/api/pxpipe/stats"
         || path == "/api/pxpipe/logs"
         || path == "/api/headroom/extras"
@@ -4893,7 +4950,6 @@ mod tests {
         assert!(is_proxy_path("/API/YUR/HEALTH/"));
         assert!(is_proxy_path("/api/yur/health/extra"));
         assert!(!is_proxy_path(r"/api/yur/health\..\settings"));
-        assert!(!is_proxy_path("/api/yur/routing/config"));
         // Batch #30: notifications + rtk/filters persis +
         // varian/subpath fallback, traversal bukan; tetangga tetap bukan.
         assert!(is_proxy_path("/api/yur/notifications"));
@@ -4912,6 +4968,22 @@ mod tests {
         )));
         assert!(!is_proxy_path("/api/yur/rtk/other"));
         assert!(!is_proxy_path("/api/yur/notifications-other"));
+        // Batch #31: routing/config + evals persis +
+        // varian/subpath fallback, traversal bukan; tetangga
+        // (mis. routing/labels) tetap bukan path batch.
+        assert!(is_proxy_path("/api/yur/routing/config"));
+        assert!(is_proxy_path("/API/YUR/ROUTING/CONFIG/"));
+        assert!(is_proxy_path("/api/yur/routing/config/extra"));
+        assert!(!is_proxy_path(r"/api/yur/routing/config\..\settings"));
+        assert!(is_proxy_path("/api/yur/evals"));
+        assert!(is_proxy_path("/API/YUR/EVALS/"));
+        assert!(is_proxy_path("/api/yur/evals/extra"));
+        assert!(!is_proxy_path(r"/api/yur/evals\..\settings"));
+        assert!(!is_proxy_path(&percent_decode(
+            "/api/yur/evals/%2e%2e/settings"
+        )));
+        assert!(!is_proxy_path("/api/yur/routing/labels"));
+        assert!(!is_proxy_path("/api/yur/evals-other"));
         // Batch #25: pxpipe stats/logs + headroom
         // extras persis + varian/subpath fallback;
         // headroom-status/pxpipe-status bukan.

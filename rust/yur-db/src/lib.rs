@@ -486,6 +486,22 @@ impl YurDb {
         Ok(raw.and_then(|v| serde_json::from_str(&v).ok()))
     }
 
+    /// Nilai kv mentah apa adanya (batch API #31 routing config):
+    /// None = baris tidak ada; Some(SqlScalar) = tipe/nilai SQLite
+    /// asli supaya pemanggil bisa membedakan TEXT JSON rusak,
+    /// NULL, angka, dan BLOB tanpa menebak. SQL identik kvStore.get.
+    pub fn kv_get_scalar(&self, scope: &str, key: &str) -> Result<Option<SqlScalar>> {
+        let raw: Option<rusqlite::types::Value> = self
+            .conn
+            .query_row(
+                "SELECT value FROM kv WHERE scope = ?1 AND key = ?2",
+                rusqlite::params![scope, key],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(raw.map(SqlScalar::from_sql))
+    }
+
     /// Semua baris kv satu scope urut key (batch API #7:
     /// aliasKv.getAll / getDisabledModels JS tanpa ORDER BY;
     /// indeks PK (scope,key) memberi urutan key BINARY yang
@@ -1520,6 +1536,35 @@ impl YurDb {
         Ok(Some(out))
     }
 
+    /// Baris yurScanResults kind='eval' untuk GET /api/yur/evals
+    /// (batch API #31): SQL identik listEvalResults JS —
+    /// `SELECT * FROM yurScanResults WHERE kind = 'eval'` + filter
+    /// provider/model opsional `AND provider = ?` / `AND model = ?`
+    /// + `ORDER BY id DESC LIMIT ?`. None bila ada BLOB, integer di
+    /// luar safe JS, atau REAL non-finite (pemanggil fallback Node).
+    pub fn list_eval_result_rows(
+        &self,
+        provider: Option<&str>,
+        model: Option<&str>,
+        limit: i64,
+    ) -> Result<Option<Vec<serde_json::Value>>> {
+        let mut sql = String::from("SELECT * FROM yurScanResults WHERE kind = 'eval'");
+        let mut params: Vec<rusqlite::types::Value> = Vec::new();
+        if let Some(provider) = provider {
+            sql.push_str(" AND provider = ?");
+            params.push(rusqlite::types::Value::Text(provider.to_string()));
+        }
+        if let Some(model) = model {
+            sql.push_str(" AND model = ?");
+            params.push(rusqlite::types::Value::Text(model.to_string()));
+        }
+        sql.push_str(" ORDER BY id DESC LIMIT ?");
+        params.push(rusqlite::types::Value::Integer(limit));
+        let bound: Vec<&dyn rusqlite::ToSql> =
+            params.iter().map(|v| v as &dyn rusqlite::ToSql).collect();
+        self.rows_as_json_checked(&sql, &bound)
+    }
+
     /// Baris yurNotifications urut id DESC untuk GET
     /// /api/yur/notifications (batch API #30): SQL identik
     /// listNotifications({limit}) JS, SELECT * supaya urutan kolom
@@ -1884,5 +1929,131 @@ mod tests {
         };
         assert!(missing.list_notifications(100).is_err());
         assert!(missing.count_active_notifications().is_err());
+    }
+
+    #[test]
+    fn kv_get_scalar_mentah_dan_eval_result_rows() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE kv (scope TEXT, key TEXT, value TEXT);
+             INSERT INTO kv VALUES ('yur', 'routing:config', '{\"lightMax\":11}');
+             INSERT INTO kv VALUES ('yur', 'nul', NULL);
+             INSERT INTO kv VALUES ('yur', 'blob', x'00');
+             INSERT INTO kv VALUES ('yur', 'angka', 123);
+             CREATE TABLE yurScanResults (
+               id INTEGER PRIMARY KEY AUTOINCREMENT,
+               provider TEXT NOT NULL,
+               model TEXT NOT NULL,
+               claimedModel TEXT,
+               kind TEXT NOT NULL,
+               verdict TEXT NOT NULL,
+               score INTEGER,
+               tests TEXT,
+               latencyMs INTEGER,
+               error TEXT,
+               createdAt TEXT NOT NULL
+             );
+             INSERT INTO yurScanResults
+               (provider, model, claimedModel, kind, verdict, score, tests, latencyMs, error, createdAt)
+               VALUES
+               ('prov-a', 'model-1', NULL, 'eval', 'pass', 80, '[{\"q\":1}]', 100, NULL, 't1'),
+               ('prov-a', 'model-1', NULL, 'liveness', 'fail', 10, '{}', 50, 'x', 't2'),
+               ('prov-b', 'model-1', NULL, 'eval', 'fail', 20, '{rusak', 70, 'e', 't3'),
+               ('prov-a', 'model-2', NULL, 'eval', 'pass', 90, NULL, 30, NULL, 't4');",
+        )
+        .unwrap();
+        let db = YurDb { conn };
+
+        assert_eq!(
+            db.kv_get_scalar("yur", "routing:config").unwrap(),
+            Some(SqlScalar::Text("{\"lightMax\":11}".into()))
+        );
+        assert_eq!(
+            db.kv_get_scalar("yur", "nul").unwrap(),
+            Some(SqlScalar::Null)
+        );
+        assert_eq!(
+            db.kv_get_scalar("yur", "blob").unwrap(),
+            Some(SqlScalar::Blob)
+        );
+        assert_eq!(
+            db.kv_get_scalar("yur", "angka").unwrap(),
+            Some(SqlScalar::Text("123".into()))
+        );
+        assert_eq!(db.kv_get_scalar("yur", "hilang").unwrap(), None);
+
+        let all = db.list_eval_result_rows(None, None, 50).unwrap().unwrap();
+        assert_eq!(all.len(), 3);
+        assert_eq!(all[0]["id"], 4);
+        assert_eq!(all[1]["id"], 3);
+        assert_eq!(all[2]["id"], 1);
+        // SELECT * urutan kolom schema.
+        let keys: Vec<&str> = all[0]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            keys,
+            [
+                "id",
+                "provider",
+                "model",
+                "claimedModel",
+                "kind",
+                "verdict",
+                "score",
+                "tests",
+                "latencyMs",
+                "error",
+                "createdAt",
+            ]
+        );
+        let filtered = db
+            .list_eval_result_rows(Some("prov-a"), Some("model-1"), 50)
+            .unwrap()
+            .unwrap();
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0]["id"], 1);
+        assert!(db
+            .list_eval_result_rows(None, None, 1)
+            .unwrap()
+            .unwrap()
+            .first()
+            .is_some_and(|r| r["id"] == 4));
+        assert_eq!(
+            db.list_eval_result_rows(Some("tidak-ada"), None, 50)
+                .unwrap()
+                .unwrap()
+                .len(),
+            0
+        );
+
+        // BLOB di kolom mana pun -> None (fallback Node).
+        db.conn
+            .execute_batch(
+                "INSERT INTO yurScanResults
+                   (provider, model, claimedModel, kind, verdict, score, tests, latencyMs, error, createdAt)
+                   VALUES ('p', 'm', NULL, 'eval', 'x', 1, x'00', 1, NULL, 't5');",
+            )
+            .unwrap();
+        assert_eq!(db.list_eval_result_rows(None, None, 50).unwrap(), None);
+
+        // Integer di luar safe JS -> None.
+        db.conn
+            .execute_batch(
+                "DELETE FROM yurScanResults WHERE typeof(tests) = 'blob';
+                 UPDATE yurScanResults SET id = 9223372036854775807 WHERE id = 4;",
+            )
+            .unwrap();
+        assert_eq!(db.list_eval_result_rows(None, None, 50).unwrap(), None);
+
+        // Tabel hilang -> Err.
+        let missing = YurDb {
+            conn: Connection::open_in_memory().unwrap(),
+        };
+        assert!(missing.kv_get_scalar("yur", "x").is_err());
+        assert!(missing.list_eval_result_rows(None, None, 50).is_err());
     }
 }

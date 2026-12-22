@@ -133,7 +133,7 @@ fn js_ws(c: char) -> bool {
 /// (mis. "1_000", "0x") = None, bukan ditebak NaN,
 /// kecuali huruf murni yang pasti NaN ditangani
 /// pemanggil? Tidak: semua tak dikenal = fallback.
-fn js_number(s: &str) -> Option<f64> {
+pub(crate) fn js_number(s: &str) -> Option<f64> {
     let t = s.trim_matches(js_ws);
     if t.is_empty() {
         return Some(0.0);

@@ -10599,8 +10599,8 @@ tunnelStatePayload = snap26(null, null, null);
     // dan tidak mengubah fallbackHits.
     const hitsBoundary28 = fallbackHits;
     for (const [label, method, p] of [
-      ["GET /api/yur/routing/config", "GET", "/api/yur/routing/config"],
-      ["PUT /api/yur/routing/config", "PUT", "/api/yur/routing/config"],
+      ["GET /api/yur/routing/labels", "GET", "/api/yur/routing/labels"],
+      ["GET /api/yur/security/rate-limit", "GET", "/api/yur/security/rate-limit"],
       ["GET /api/auth/mfa/status", "GET", "/api/auth/mfa/status"],
       ["POST /api/yur/probe", "POST", "/api/yur/probe"],
     ]) {
@@ -11726,13 +11726,447 @@ CREATE INDEX idx_yn_dedup ON yurNotifications(dedupKey);
   } finally { pub30.child.kill(); }
 }
 
+// ===== Batch API #31: yur/routing/config + yur/evals read-only =====
+// GET /api/yur/routing/config (kv yur/routing:config -> mergeRoutingConfig
+// di atas DEFAULT_CONFIG, respons { config }) + GET /api/yur/evals
+// (yurScanResults kind='eval' filter provider/model + limit Math clamp,
+// respons { results, config } dengan getEvalConfig dari routing config).
+// Referensi pakai modul JS hidup (configFallbackNative, jsonCol).
+{
+  const net = await import("node:net");
+  const repoRoot31 = path.resolve(here, "../../..");
+  const routingRouteSrc31 = fs.readFileSync(
+    path.join(repoRoot31, "src/app/api/yur/routing/config/route.js"), "utf8");
+  const routingCfgSrc31 = fs.readFileSync(
+    path.join(repoRoot31, "src/lib/yur/routingConfig.js"), "utf8");
+  const evalsRouteSrc31 = fs.readFileSync(
+    path.join(repoRoot31, "src/app/api/yur/evals/route.js"), "utf8");
+  const evalsSrc31 = fs.readFileSync(
+    path.join(repoRoot31, "src/lib/yur/evals.js"), "utf8");
+  const yurRepoSrc31 = fs.readFileSync(
+    path.join(repoRoot31, "src/lib/db/repos/yurRepo.js"), "utf8");
+  check("batch31 source assert routing/config + evals",
+    [routingRouteSrc31.includes("return NextResponse.json({ config: await getRoutingConfig() });"),
+     routingRouteSrc31.includes('"Gagal memuat konfigurasi routing"'),
+     routingCfgSrc31.includes("const stored = await yurKv.get(ROUTING_CONFIG_KEY, null);"),
+     routingCfgSrc31.includes("return mergeRoutingConfig(stored);"),
+     routingCfgSrc31.includes("return defaultRoutingConfig();"),
+     evalsRouteSrc31.includes('const provider = searchParams.get("provider") || undefined;'),
+     evalsRouteSrc31.includes('const model = searchParams.get("model") || undefined;'),
+     evalsRouteSrc31.includes("const limit = Math.max(1, Math.min(200, Number(searchParams.get(\"limit\")) || 50));"),
+     evalsRouteSrc31.includes("return NextResponse.json({ results, config });"),
+     evalsRouteSrc31.includes('"Gagal memuat eval"'),
+     evalsSrc31.includes("evalEnabled: cfg?.evalEnabled === true,"),
+     evalsSrc31.includes("evalBudgetTokens: Number(cfg?.evalBudgetTokens) || 2000,"),
+     evalsSrc31.includes("evalMaxQuestions: Number(cfg?.evalMaxQuestions) || 6,"),
+     yurRepoSrc31.includes("SELECT * FROM yurScanResults WHERE ${where.join(\" AND \")} ORDER BY id DESC LIMIT ?"),
+     yurRepoSrc31.includes("return rows.map((r) => ({ ...r, tests: parseJson(r.tests, null) }));")],
+    Array(15).fill(true));
+
+  const { defaultRoutingConfig: defaultRoutingConfig31,
+    mergeRoutingConfig: mergeRoutingConfig31 } = await import(pathToFileURL(
+      path.join(repoRoot31, "src/lib/yur/configFallbackNative.js")).href);
+  const { parseJson: parseJson31 } = await import(pathToFileURL(
+    path.join(repoRoot31, "src/lib/db/helpers/jsonCol.js")).href);
+  // Pastikan codegen JSON Rust masih sama dengan DEFAULT_CONFIG JS hidup.
+  check("batch31 defaultRoutingConfig JS = codegen routing_config_default.json",
+    JSON.parse(fs.readFileSync(path.join(
+      repoRoot31, "rust/yur-sidecar/src/routing_config_default.json"), "utf8")),
+    defaultRoutingConfig31());
+
+  const storedRouting31 = () => {
+    const row = db.prepare(
+      "SELECT value FROM kv WHERE scope = 'yur' AND key = 'routing:config'").get();
+    return row ? parseJson31(row.value, null) : null;
+  };
+  const refRoutingConfig31 = () => ({
+    config: mergeRoutingConfig31(storedRouting31()),
+  });
+  const setRouting31 = (raw) => {
+    db.prepare("DELETE FROM kv WHERE scope = 'yur' AND key = 'routing:config'").run();
+    if (raw !== null) {
+      db.prepare("INSERT INTO kv VALUES ('yur', 'routing:config', ?)").run(raw);
+    }
+  };
+  const refEvalConfig31 = () => {
+    const cfg = mergeRoutingConfig31(storedRouting31());
+    return {
+      evalEnabled: cfg?.evalEnabled === true,
+      evalBudgetTokens: Number(cfg?.evalBudgetTokens) || 2000,
+      evalMaxQuestions: Number(cfg?.evalMaxQuestions) || 6,
+    };
+  };
+  const refEvals31 = (p) => {
+    const { searchParams } = new URL(`http://127.0.0.1${p}`);
+    const provider = searchParams.get("provider") || undefined;
+    const model = searchParams.get("model") || undefined;
+    const limit = Math.max(1, Math.min(200, Number(searchParams.get("limit")) || 50));
+    const where = ["kind = 'eval'"];
+    const params = [];
+    if (provider) { where.push("provider = ?"); params.push(provider); }
+    if (model) { where.push("model = ?"); params.push(model); }
+    params.push(limit);
+    const rows = db.prepare(
+      `SELECT * FROM yurScanResults WHERE ${where.join(" AND ")} ORDER BY id DESC LIMIT ?`
+    ).all(...params);
+    return {
+      results: rows.map((r) => ({ ...r, tests: parseJson31(r.tests, null) })),
+      config: refEvalConfig31(),
+    };
+  };
+
+  db.exec(`
+CREATE TABLE yurScanResults (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  provider TEXT NOT NULL,
+  model TEXT NOT NULL,
+  claimedModel TEXT,
+  kind TEXT NOT NULL,
+  verdict TEXT NOT NULL,
+  score INTEGER,
+  tests TEXT,
+  latencyMs INTEGER,
+  error TEXT,
+  createdAt TEXT NOT NULL
+);
+CREATE INDEX idx_ysr_model ON yurScanResults(provider, model);
+CREATE INDEX idx_ysr_created ON yurScanResults(createdAt DESC);
+`);
+  const insEval31 = db.prepare(`INSERT INTO yurScanResults
+    (provider, model, claimedModel, kind, verdict, score, tests, latencyMs, error, createdAt)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  insEval31.run("prov-a", "model-1", null, "eval", "pass", 80,
+    '[{"q":"2+2","a":"4"}]', 120, null, "2026-12-20T00:01:00.000Z");
+  insEval31.run("prov-a", "model-1", null, "liveness", "pass", 99,
+    '{}', 10, null, "2026-12-20T00:02:00.000Z");
+  insEval31.run("prov-b", "model-1", "claimed-x", "eval", "fail", 20,
+    "{rusak", 70, "boom", "2026-12-20T00:03:00.000Z");
+  insEval31.run("prov-a", "model-2", null, "eval", "pass", 90,
+    null, 30, null, "2026-12-20T00:04:00.000Z");
+  insEval31.run("prov-c", "model-3", null, "eval", "warn", 55,
+    '{"b":1,"2":2}', 50, null, "2026-12-20T00:05:00.000Z");
+  insEval31.run("prov-c", "model-3", null, "eval", "pass", 60,
+    "123", 40, null, "2026-12-20T00:06:00.000Z");
+  insEval31.run("prov-a", "model-2", null, "eval", "pass", 70,
+    "null", 20, null, "2026-12-20T00:07:00.000Z");
+  insEval31.run("prov-b", "model-2", null, "eval", "fail", 10,
+    '"teks"', 10, "err", "2026-12-20T00:08:00.000Z");
+  insEval31.run("prov-b", "model-1", "claimed-y", "eval", "pass", 85,
+    '[1,2,3]', 110, null, "2026-12-20T00:09:00.000Z");
+
+  const cli31 = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+  });
+  try {
+    // ---- routing/config default ----
+    const rcDef31 = await rawReq(cli31.port, "/api/yur/routing/config", auth);
+    check("routing config default persis referensi",
+      [rcDef31.status, rcDef31.headers.vary,
+       Object.keys(rcDef31.json || {}), rcDef31.json],
+      [200, "Origin", ["config"], refRoutingConfig31()]);
+    check("routing config default 53 kunci urutan JS",
+      [Object.keys(rcDef31.json.config).length,
+       Object.keys(rcDef31.json.config).slice(0, 3),
+       rcDef31.json.config.lightMax, rcDef31.json.config.heavyMin,
+       rcDef31.json.config.evalEnabled, rcDef31.json.config.evalBudgetTokens,
+       rcDef31.json.config.evalMaxQuestions,
+       rcDef31.json.config.samplingRate,
+       Object.keys(rcDef31.json.config).slice(-3)],
+      [53, ["lightMax", "heavyMin", "heavyKeywords"], 40, 70, false, 2000, 6, 0.01,
+       ["chaosEnabled", "contextCompressionEnabled", "contextCompressionMode"]]);
+    const rcCli31 = await rawReq(cli31.port, "/api/yur/routing/config",
+      { "x-9r-cli-token": CLI_TOKEN });
+    check("routing config CLI token",
+      [rcCli31.status, rcCli31.json], [200, refRoutingConfig31()]);
+
+    // ---- evals default ----
+    const evDef31 = await rawReq(cli31.port, "/api/yur/evals", auth);
+    check("evals default persis referensi",
+      [evDef31.status, evDef31.headers.vary,
+       Object.keys(evDef31.json || {}), evDef31.json],
+      [200, "Origin", ["results", "config"], refEvals31("/api/yur/evals")]);
+    check("evals default hasil 8 (kind eval saja), id DESC, tests ter-parse",
+      [evDef31.json.results.length,
+       evDef31.json.results.map((r) => r.id),
+       Object.keys(evDef31.json.results[0]),
+       evDef31.json.results.map((r) => r.tests),
+       evDef31.json.config],
+      [8, [9, 8, 7, 6, 5, 4, 3, 1],
+       ["id", "provider", "model", "claimedModel", "kind", "verdict",
+        "score", "tests", "latencyMs", "error", "createdAt"],
+       [[1, 2, 3], "teks", null, 123, { "2": 2, b: 1 }, null, null,
+        [{ q: "2+2", a: "4" }]],
+       { evalEnabled: false, evalBudgetTokens: 2000, evalMaxQuestions: 6 }]);
+
+    for (const [label, p] of [
+      ["provider only", "/api/yur/evals?provider=prov-a"],
+      ["model only", "/api/yur/evals?model=model-1"],
+      ["provider+model", "/api/yur/evals?provider=prov-b&model=model-1"],
+      ["provider tak ada", "/api/yur/evals?provider=prov-z"],
+      ["provider kosong", "/api/yur/evals?provider="],
+      ["provider+model kosong", "/api/yur/evals?provider=&model="],
+      ["persen-encode", "/api/yur/evals?provider=prov%2Da&model=model%2D1"],
+      ["plus jadi spasi", "/api/yur/evals?provider=prov+a"],
+      ["limit 2", "/api/yur/evals?limit=2"],
+      ["limit 0 -> 50", "/api/yur/evals?limit=0"],
+      ["limit negatif -> 1", "/api/yur/evals?limit=-5"],
+      ["limit >200 -> 200", "/api/yur/evals?limit=201"],
+      ["limit kosong -> 50", "/api/yur/evals?limit="],
+      ["limit 5.0", "/api/yur/evals?limit=5.0"],
+      ["limit 0x2", "/api/yur/evals?limit=0x2"],
+      ["limit spasi", "/api/yur/evals?limit=%203%20"],
+      ["limit Infinity", "/api/yur/evals?limit=Infinity"],
+      ["limit -Infinity", "/api/yur/evals?limit=-Infinity"],
+      ["limit 1e999", "/api/yur/evals?limit=1e999"],
+      ["limit pertama menang", "/api/yur/evals?limit=2&limit=5"],
+    ]) {
+      const r = await rawReq(cli31.port, p, auth);
+      check(`evals ${label} persis referensi`,
+        [r.status, r.headers.vary, r.json],
+        [200, "Origin", refEvals31(p)]);
+    }
+
+    for (const [label, p] of [
+      ["limit=abc", "/api/yur/evals?limit=abc"],
+      ["limit=2.7", "/api/yur/evals?limit=2.7"],
+      ["limit=NaN", "/api/yur/evals?limit=NaN"],
+    ]) {
+      const hits = fallbackHits;
+      const r = await rawReq(cli31.port, p, auth);
+      check(`evals ${label} fallback Node`,
+        [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+        [200, true, p, hits + 1]);
+    }
+
+    const evCli31 = await rawReq(cli31.port, "/api/yur/evals",
+      { "x-9r-cli-token": CLI_TOKEN });
+    check("evals CLI token",
+      [evCli31.status, evCli31.json], [200, refEvals31("/api/yur/evals")]);
+
+    // ---- stored routing config merge ----
+    const storedObj31 = {
+      lightMax: 11, evalEnabled: true, evalBudgetTokens: "5000",
+      evalMaxQuestions: "3", baru: "x", nested: { b: 1, "2": 2 },
+      "10": "a", "2": "b",
+    };
+    setRouting31(JSON.stringify(storedObj31));
+    const rcMerge31 = await rawReq(cli31.port, "/api/yur/routing/config", auth);
+    check("routing config merge objek persis referensi",
+      [rcMerge31.status, rcMerge31.headers.vary, rcMerge31.json],
+      [200, "Origin", refRoutingConfig31()]);
+    check("routing config merge override, kunci baru ekor, integer dulu",
+      [Object.keys(rcMerge31.json.config).slice(0, 4),
+       rcMerge31.json.config.lightMax,
+       rcMerge31.json.config.evalEnabled,
+       rcMerge31.json.config.evalBudgetTokens,
+       rcMerge31.json.config.evalMaxQuestions,
+       rcMerge31.json.config.baru,
+       Object.keys(rcMerge31.json.config).slice(-2),
+       rcMerge31.json.config.nested],
+      [["2", "10", "lightMax", "heavyMin"], 11, true, "5000", "3", "x",
+       ["baru", "nested"], { "2": 2, b: 1 }]);
+
+    const evStored31 = await rawReq(cli31.port, "/api/yur/evals", auth);
+    check("evals config dari routing config tersimpan persis referensi",
+      [evStored31.status, evStored31.json],
+      [200, refEvals31("/api/yur/evals")]);
+    check("evals config tersimpan string -> Number",
+      evStored31.json.config,
+      { evalEnabled: true, evalBudgetTokens: 5000, evalMaxQuestions: 3 });
+
+    for (const [label, raw] of [
+      ["JSON null -> default", "null"],
+      ["JSON string -> default", "\"teks\""],
+      ["JSON number -> default", "123"],
+      ["JSON bool -> default", "false"],
+      ["JSON rusak -> default", "{rusak"],
+      ["array kosong -> default", "[]"],
+    ]) {
+      setRouting31(raw);
+      const r = await rawReq(cli31.port, "/api/yur/routing/config", auth);
+      check(`routing config ${label}`,
+        [r.status, r.headers.vary, r.json],
+        [200, "Origin", refRoutingConfig31()]);
+    }
+
+    setRouting31("[9,null]");
+    const rcArr31 = await rawReq(cli31.port, "/api/yur/routing/config", auth);
+    check("routing config array spread persis referensi",
+      [rcArr31.status, rcArr31.json],
+      [200, refRoutingConfig31()]);
+    check("routing config array kunci 0/1 dulu",
+      [Object.keys(rcArr31.json.config).slice(0, 3),
+       rcArr31.json.config["0"], rcArr31.json.config["1"]],
+      [["0", "1", "lightMax"], 9, null]);
+
+    // SQLite INTEGER di kolom kv.value (tanpa NOT NULL)
+    db.prepare("DELETE FROM kv WHERE scope = 'yur' AND key = 'routing:config'").run();
+    db.prepare("INSERT INTO kv VALUES ('yur', 'routing:config', 123)").run();
+    const rcInt31 = await rawReq(cli31.port, "/api/yur/routing/config", auth);
+    check("routing config SQL integer -> default",
+      [rcInt31.status, rcInt31.json],
+      [200, refRoutingConfig31()]);
+
+    // BLOB -> fallback Node; pulih sesudah dihapus.
+    db.prepare("DELETE FROM kv WHERE scope = 'yur' AND key = 'routing:config'").run();
+    db.prepare("INSERT INTO kv VALUES ('yur', 'routing:config', x'00')").run();
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli31.port, "/api/yur/routing/config", auth);
+      check("routing config BLOB fallback Node",
+        [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+        [200, true, "/api/yur/routing/config", hits + 1]);
+    }
+    setRouting31(null);
+    const rcRecover31 = await rawReq(cli31.port, "/api/yur/routing/config", auth);
+    check("routing config pulih sesudah BLOB",
+      [rcRecover31.status, rcRecover31.json],
+      [200, refRoutingConfig31()]);
+
+    // Angka yang format serde beda dari JSON.stringify JS -> fallback.
+    setRouting31('{"x":1.0}');
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli31.port, "/api/yur/routing/config", auth);
+      check("routing config angka 1.0 fallback Node",
+        [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+        [200, true, "/api/yur/routing/config", hits + 1]);
+    }
+
+    // getEvalConfig: koersi Number + || default + strict true.
+    for (const [label, raw, wantConfig] of [
+      ["evalEnabled=1 bukan true",
+        '{"evalEnabled":1,"evalBudgetTokens":0,"evalMaxQuestions":"abc"}',
+        { evalEnabled: false, evalBudgetTokens: 2000, evalMaxQuestions: 6 }],
+      ["evalBudgetTokens Infinity -> null",
+        '{"evalEnabled":"true","evalBudgetTokens":"Infinity","evalMaxQuestions":-2}',
+        { evalEnabled: false, evalBudgetTokens: null, evalMaxQuestions: -2 }],
+      ["evalBudgetTokens true -> 1",
+        '{"evalBudgetTokens":true,"evalMaxQuestions":"2.5"}',
+        { evalEnabled: false, evalBudgetTokens: 1, evalMaxQuestions: 2.5 }],
+    ]) {
+      setRouting31(raw);
+      const r = await rawReq(cli31.port, "/api/yur/evals", auth);
+      check(`evals config ${label} persis referensi`,
+        [r.status, r.headers.vary, r.json],
+        [200, "Origin", refEvals31("/api/yur/evals")]);
+      check(`evals config ${label} nilai`, r.json?.config, wantConfig);
+    }
+
+    // Array di evalBudgetTokens: routing/config 200 echo, evals fallback.
+    setRouting31('{"evalBudgetTokens":[1]}');
+    const rcArrEval31 = await rawReq(cli31.port, "/api/yur/routing/config", auth);
+    check("routing config evalBudgetTokens array tetap 200",
+      [rcArrEval31.status, rcArrEval31.json?.config?.evalBudgetTokens],
+      [200, [1]]);
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli31.port, "/api/yur/evals", auth);
+      check("evals config evalBudgetTokens array fallback Node",
+        [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+        [200, true, "/api/yur/evals", hits + 1]);
+    }
+    setRouting31(null);
+
+    // ---- guard ----
+    for (const p of ["/api/yur/routing/config", "/api/yur/evals"]) {
+      const r = await rawReq(cli31.port, p);
+      check(`batch31 anon 401 ${p}`,
+        [r.status, r.json, r.headers.vary],
+        [401, { error: "Unauthorized" }, "Origin"]);
+    }
+
+    for (const [route, base, enc] of [
+      ["routing/config", "/api/yur/routing/config", "/api/yur/%72outing/config"],
+      ["evals", "/api/yur/evals", "/api/yur/%65vals"],
+    ]) {
+      for (const [label, method, p] of [
+        ["POST method", "POST", base],
+        ["PUT method", "PUT", base],
+        ["DELETE method", "DELETE", base],
+        ["kapital", "GET", base.toUpperCase()],
+        ["trailing slash", "GET", `${base}/`],
+        ["subpath", "GET", `${base}/extra`],
+        ["persen-encode", "GET", enc],
+      ]) {
+        const hits = fallbackHits;
+        const r = await rawReq(cli31.port, p, auth, method);
+        check(`${route} varian ${label} fallback Node`,
+          [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+          [200, true, p, hits + 1]);
+      }
+      {
+        const hits = fallbackHits;
+        const r = await rawReq(cli31.port, base, auth, "HEAD");
+        check(`${route} HEAD fallback Node`,
+          [r.status, fallbackHits], [200, hits + 1]);
+      }
+      {
+        const hits = fallbackHits;
+        const buf = await new Promise((resolve, reject) => {
+          const sock = net.connect(cli31.port, "127.0.0.1", () => {
+            sock.write(`GET ${base} HTTP/1.1\r\n` +
+              "Host: 127.0.0.1\r\n" +
+              `Cookie: ${auth.cookie}\r\nx-yur-public: 1\r\n` +
+              "x-yur-public: 1\r\nConnection: close\r\n\r\n");
+          });
+          let data = "";
+          const timer = setTimeout(() => { sock.destroy(); resolve(data); }, 5000);
+          sock.on("data", (c) => data += c);
+          sock.on("end", () => { clearTimeout(timer); resolve(data); });
+          sock.on("error", (e) => { clearTimeout(timer); reject(e); });
+        });
+        check(`${route} header x-yur-public ganda fallback`,
+          [buf.includes('"fallback":true'), fallbackHits],
+          [true, hits + 1]);
+      }
+    }
+
+    // Tabel hilang -> fallback Node utuh.
+    db.exec("DROP TABLE kv");
+    for (const [label, p] of [
+      ["routing config", "/api/yur/routing/config"],
+      ["evals", "/api/yur/evals"],
+    ]) {
+      const hits = fallbackHits;
+      const r = await rawReq(cli31.port, p, auth);
+      check(`${label} tabel kv hilang fallback Node`,
+        [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+        [200, true, p, hits + 1]);
+    }
+    db.exec("DROP TABLE yurScanResults");
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli31.port, "/api/yur/evals", auth);
+      check("evals tabel yurScanResults hilang fallback Node",
+        [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+        [200, true, "/api/yur/evals", hits + 1]);
+    }
+  } finally { cli31.child.kill(); }
+
+  // Mode publik: kedua route 404 sebelum handler.
+  const pub31 = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    YUR_PUBLIC_MODE: "1",
+  });
+  try {
+    const pubHeaders31 = { "x-yur-public": "1", ...auth };
+    for (const p of ["/api/yur/routing/config", "/api/yur/evals"]) {
+      const r = await rawReq(pub31.port, p, pubHeaders31);
+      check(`mode publik ${p} 31 404`,
+        [r.status, r.json, r.headers.vary],
+        [404, { error: "Not found" }, "Origin"]);
+    }
+  } finally { pub31.child.kill(); }
+}
+
 mock.close();
 db.close();
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`golden-api: ${pass}/${pass + fail} pass`);
 // Total korpus dikunci persis: batch baru wajib menaikkan angka ini
 // bersama ledger paritas (docs/rust-parity-ledger.md), bukan diam-diam.
-const EXPECTED_GOLDEN_TOTAL = 1664;
+const EXPECTED_GOLDEN_TOTAL = 1744;
 if (pass + fail !== EXPECTED_GOLDEN_TOTAL) {
   console.error(`golden-api: total ${pass + fail} != terkunci ${EXPECTED_GOLDEN_TOTAL}`);
   process.exit(1);
