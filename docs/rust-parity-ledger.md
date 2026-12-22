@@ -275,3 +275,15 @@ selama fallback > 0 atau ada unit gagal gate.
   bawah batch ini; wording FIX4 dibuktikan tes FIX4 di
   tests/unit/native-chat-script.test.js +
   native-system-inject.test.js.
+
+## Batch gentcode 22 Des 2026 (branch terpisah, belum merge)
+
+| Commit | Unit | Golden/Paritas | Bench (vs JS) | Status |
+|---|---|---|---|---|
+| `1367407c` (rust-retry-decision) | retry decision murni | 18/18 golden dari JS hidup | 38,0jt vs 0,8jt ops/s (~47x) | hijau, belum wire |
+| `a88141a4` (rust-core-combo-bench) | rotated_models → Vec<&str> | golden diff 72/72 identik | 12,6jt vs 5,6jt (2,26x) | hijau, belum wire |
+| `a88141a4` | executor_plan (buildUrl+transform+headers) | (golden 242 ada) | 404k vs 158k (2,55x) | hijau, belum wire |
+| `0a4db4e9` (rust-retry-decision) | golden executor massal | 224→242 (auth registry, baseUrl edge, tool_calls inject) | — | hijau |
+| `943d22fb` (rust-core-combo-bench) | golden credential filter/model-lock | 72→93, 0 mismatch | filter 15,5x; lock 3,9x | hijau |
+| `cd760386` (rust-sse-optin) | SSE parseSseText default | — | KALAH 1,33–1,48x (57–126 KiB) → **default jadi opt-in YUR_NATIVE_SSE=1** (aturan kalah-bench) | hijau |
+| PGO (belum commit, pengukuran) | yur-core bench | — | +13–15% (profil mikro; sidecar belum) | layak bersyarat |
