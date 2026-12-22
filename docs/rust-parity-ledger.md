@@ -296,3 +296,9 @@ selama fallback > 0 atau ada unit gagal gate.
 - Guard matrix: noKey/invalid/spoof-401 kedua jalur true; SSE valid true.
 - Burst20: direct 51,4 ms vs sidecar 70,7 ms wall.
 - Aktivasi produksi TETAP belum (default mati fail-open); menunggu bukti + keputusan user.
+
+## PGO sidecar 22 Des 2026 — TIDAK layak (bukti)
+
+- Prosedur: build instrumented (-Cprofile-generate) → profil dari integration-bench real-node (23 profraw) → llvm-profdata → build -Cprofile-use → bench ulang.
+- Hasil: sidecar total median 3,43 ms vs baseline 3,39 ms (~0%; p95 fluktuatif) — **klaim "+59% throughput proxy" TIDAK terbukti** di workload ini.
+- Catatan jujur: dua check skrip (traversal %2e%2e + nonV1) flaky 401 antar run (auth guard menolak sebelum path-404; backslash selalu 404) — BUKAN regresi kode sidecar (binary normal + PGO sama), order-guard/keadaan run; skrip belum dinormalisasi. PGO sidecar = tidak direkomendasikan; profil trafik produksi nyata belum dicoba.
