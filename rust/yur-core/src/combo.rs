@@ -56,29 +56,34 @@ impl ComboRotation {
     }
 
     /// JS getRotatedModels. sticky_limit as string mirrors JS parseInt path.
-    pub fn rotated_models(
+    /// Mengembalikan REFERENSI (bukan clone String): benchmark menunjukkan
+    /// clone per elemen membuat Rust kalah dari JS (string = referensi di JS).
+    /// Output berurutan identik; pemakai butuh owned bisa collect sendiri.
+    pub fn rotated_models<'a>(
         &mut self,
-        models: &[String],
+        models: &'a [String],
         combo_name: Option<&str>,
         strategy: Strategy,
         sticky_limit: Option<&str>,
-    ) -> Vec<String> {
+    ) -> Vec<&'a str> {
         if models.len() <= 1 || strategy != Strategy::RoundRobin {
-            return models.to_vec();
+            return models.iter().map(String::as_str).collect();
         }
-        let key = match combo_name {
-            Some(n) if !n.is_empty() => n.to_string(),
-            _ => "__default__".to_string(),
-        };
+        let key = combo_name.filter(|n| !n.is_empty()).unwrap_or("__default__");
         let limit = normalize_sticky_limit(sticky_limit);
-        let state = self.state.get(&key).copied().unwrap_or_default();
+        let state = self.state.get(key).copied().unwrap_or_default();
         let current_index = state.index % models.len();
-        let mut rotated: Vec<String> = models[current_index..].to_vec();
-        rotated.extend_from_slice(&models[..current_index]);
+        let mut rotated: Vec<&str> = Vec::with_capacity(models.len());
+        for model in &models[current_index..] {
+            rotated.push(model.as_str());
+        }
+        for model in &models[..current_index] {
+            rotated.push(model.as_str());
+        }
         let next_use = state.consecutive_use_count + 1;
         if next_use >= limit {
             self.state.insert(
-                key,
+                key.to_string(),
                 RotationState {
                     index: (current_index + 1) % models.len(),
                     consecutive_use_count: 0,
@@ -86,7 +91,7 @@ impl ComboRotation {
             );
         } else {
             self.state.insert(
-                key,
+                key.to_string(),
                 RotationState {
                     index: current_index,
                     consecutive_use_count: next_use,
