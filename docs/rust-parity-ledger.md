@@ -275,3 +275,9 @@ selama fallback > 0 atau ada unit gagal gate.
   bawah batch ini; wording FIX4 dibuktikan tes FIX4 di
   tests/unit/native-chat-script.test.js +
   native-system-inject.test.js.
+
+## Bench usage native 22 Des 2026 — kalah, tetap opt-in (benar)
+
+- `usageCalculateCostFromTokens` (addon, kontrak JSON per call): Rust 708k ops/s vs JS 5,81jt = **kalah 8,2x** (napi+JSON stringify/parse mendominasi panggilan kecil).
+- Differential per-call IDENTIK (Object.is true, 4 bentuk input) — tidak ada mismatch angka.
+- Status: unit ini SUDAH opt-in default mati (YUR_NATIVE_USAGE=1) — sesuai aturan "kalah bench = tidak di-wire default". Tidak ada perubahan kode.
