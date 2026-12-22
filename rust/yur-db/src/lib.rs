@@ -215,6 +215,31 @@ pub struct UsageLogRow {
     pub tokens: SqlScalar,
 }
 
+/// Satu baris yurHealthRollup untuk GET /api/yur/health
+/// (batch API #29, healthCollector.js). Kolom disimpan sebagai
+/// SqlScalar supaya pemanggil bisa menolak koersi JS yang tidak
+/// pasti -> fallback Node.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HealthRollupRow {
+    pub provider: SqlScalar,
+    pub model: SqlScalar,
+    pub source: SqlScalar,
+    pub bucket_hour: SqlScalar,
+    pub requests: SqlScalar,
+    pub successes: SqlScalar,
+    pub failures: SqlScalar,
+    pub latency_sum_ms: SqlScalar,
+    pub latency_count: SqlScalar,
+    pub lat_lt_500: SqlScalar,
+    pub lat_lt_1000: SqlScalar,
+    pub lat_lt_2000: SqlScalar,
+    pub lat_lt_5000: SqlScalar,
+    pub lat_lt_15000: SqlScalar,
+    pub lat_gte_15000: SqlScalar,
+    pub last_error: SqlScalar,
+    pub last_status: SqlScalar,
+}
+
 /// Baris id/name(/email) untuk pemetaan nama usage.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NameRow {
@@ -1426,6 +1451,73 @@ impl YurDb {
              FROM keyTemplates WHERE name = ?1 LIMIT 2",
             name,
         )
+    }
+
+    /// Baris yurHealthRollup untuk GET /api/yur/health
+    /// (batch API #29): SQL identik listHealthRollup JS
+    /// (provider/model opsional, bucketHour >= ?, ORDER BY
+    /// bucketHour ASC). None bila > 1.000.000 baris; Err
+    /// (tabel/kolom hilang) juga fallback di pemanggil.
+    pub fn health_rollup_rows(
+        &self,
+        provider: Option<&str>,
+        model: Option<&str>,
+        since_bucket_hour: i64,
+    ) -> Result<Option<Vec<HealthRollupRow>>> {
+        let mut conds: Vec<&str> = Vec::new();
+        let mut params: Vec<rusqlite::types::Value> = Vec::new();
+        if let Some(p) = provider {
+            conds.push("provider = ?");
+            params.push(rusqlite::types::Value::Text(p.to_string()));
+        }
+        if let Some(m) = model {
+            conds.push("model = ?");
+            params.push(rusqlite::types::Value::Text(m.to_string()));
+        }
+        conds.push("bucketHour >= ?");
+        params.push(rusqlite::types::Value::Integer(since_bucket_hour));
+        let sql = format!(
+            "SELECT provider, model, source, bucketHour, requests, successes, failures, \
+             latencySumMs, latencyCount, latLt500, latLt1000, latLt2000, latLt5000, \
+             latLt15000, latGte15000, lastError, lastStatus \
+             FROM yurHealthRollup WHERE {} ORDER BY bucketHour ASC",
+            conds.join(" AND ")
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(params.iter()), |row| {
+            let get = |i: usize| -> rusqlite::Result<SqlScalar> {
+                Ok(SqlScalar::from_sql(
+                    row.get::<_, rusqlite::types::Value>(i)?,
+                ))
+            };
+            Ok(HealthRollupRow {
+                provider: get(0)?,
+                model: get(1)?,
+                source: get(2)?,
+                bucket_hour: get(3)?,
+                requests: get(4)?,
+                successes: get(5)?,
+                failures: get(6)?,
+                latency_sum_ms: get(7)?,
+                latency_count: get(8)?,
+                lat_lt_500: get(9)?,
+                lat_lt_1000: get(10)?,
+                lat_lt_2000: get(11)?,
+                lat_lt_5000: get(12)?,
+                lat_lt_15000: get(13)?,
+                lat_gte_15000: get(14)?,
+                last_error: get(15)?,
+                last_status: get(16)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+            if out.len() > 1_000_000 {
+                return Ok(None);
+            }
+        }
+        Ok(Some(out))
     }
 
     /// Hash password dashboard dari settings.data JSON (localDb

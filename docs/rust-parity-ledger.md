@@ -58,11 +58,64 @@ selama fallback > 0 atau ada unit gagal gate.
 | batch27 tags/search/presets + fix REVISE | 1488/1488 | 100% kasus terekam; preview/health/presets-POST tetap fallback Node |
 | allowlist C2/C3 port disabled Rust (20 Des 2026, belum commit) | 1499/1499 | validasi tulis + trim/case GET/POST/DELETE disabled; DELETE multi-varian tetap fallback Node |
 | SSRF2 masking port Rust + chart bracket (20 Des 2026, belum commit) | 1512/1512 | maskRelaySecret persis JS (userinfo/multi/case/encoded/hash/JSON/header) di maskPool+redactUrl, restore termasking bentuk apa pun fallback Node; chart referensi di-bracket now sebelum/sesudah request |
+| Batch #29 yur/health + claude-settings read-only (22 Des 2026, belum commit) | 1614/1614 | 100% kasus terekam; non-GET/varian path/header publik ganda/baris tidak pasti/HOME relatif/file >1MiB/non-UTF8/tabel hilang fallback Node |
 
-## Status gate keseluruhan (18 Des 2026)
-- Paritas kasus terekam: 1512/1512 = 100% (SSRF2 masking port Rust; batch25 pxpipe/headroom belum punya kasus golden, gate-nya tetap belum lolos).
+## Status gate keseluruhan (22 Des 2026)
+- Paritas kasus terekam: 1614/1614 = 100% (batch29 yur/health + claude-settings; batch25 pxpipe/headroom belum punya kasus golden, gate-nya tetap belum lolos).
+- Batch #29 (22 Des 2026): dua route-method GET read-only baru di
+  sidecar Rust, flag `YUR_API_RUST` saja, nol mutasi/notify:
+  - `GET /api/yur/health` — `yurHealthRollup` lewat
+    `YurDb::health_rollup_rows` (SQL sama dengan `listHealthRollup`,
+    cap 1.000.000 baris). `range` dari `HEALTH_RANGES`
+    (`1h|24h|7d|30d`, default `24h`, query `URLSearchParams.get`
+    first-match + `+`->spasi), `provider`+`model` -> stats model,
+    selain itu matrix provider+model. Baris `source === "chaos"`
+    dilewati sebelum kolom lain dibaca (persis JS). Agregasi
+    requests/successes/failures/latencySum/latencyCount/6 bucket
+    latensi/lastError pertama/lastStatus terakhir/first+last
+    bucketHour, successRate=successes/requests, avg=Math.round,
+    p95 bucket max [500,1000,2000,5000,15000,15000] target
+    ceil(0.95*latencyCount), klasifikasi idle/error/degraded
+    (<95%)/healthy, skor provider
+    `1 - errorModels/total*0.5 - degradedModels/total*0.2`
+    clamp 0..1, sort skor terkecil lalu requests terbesar, urutan
+    kunci JSON persis JS, `checkedAt` ISO UTC ms diambil setelah query.
+    `range` kunci warisan (`toString`, `__proto__`) -> fallback
+    Node; nilai baris tidak numerik/overflow/di luar safe integer,
+    tabel hilang, header `x-yur-public` ganda -> fallback Node.
+  - `GET /api/cli-tools/claude-settings` — deteksi
+    `which claude` lewat `/bin/sh`, fallback `fs.access`
+    `~/.claude/settings.json`; tidak terpasang ->
+    `{installed:false, settings:null, message:"Claude CLI is not
+    installed"}`. Terpasang: baca `settings.json` dan
+    `~/.claude.json` cap 1 MiB UTF-8, strip trailing comma regex
+    JS `/,(\s*[}\]])/g` lalu JSON.parse (regex JS dipakai apa
+    adanya termasuk di dalam string; parse/read error ->
+    `null`), `hasYurRouter = !!settings?.env?.ANTHROPIC_BASE_URL`,
+    `exaMcpEnabled = !!claudeJson?.mcpServers?.exa`, `settingsPath`
+    absolut; urutan kunci `installed, settings, hasYurRouter,
+    exaMcpEnabled, settingsPath`. HOME relatif/lebih dari 1 MiB,
+    UTF-8 rusak, direktori, angka overflow (`1e999`) -> fallback
+    Node.
+  - Guard: keduanya guard `/api/*` biasa (anon 401
+    `{"error":"Unauthorized"}` + `Vary: Origin`, CLI token/sesi/
+    requireLogin=false lokal lolos), mode publik
+    `x-yur-public: 1` -> 404 `{"error":"Not found"}` sebelum
+    handler. Hanya GET; POST/DELETE/PUT/HEAD, kapital, trailing
+    slash, subpath, persen-encode -> fallback Node (mutasi
+    claude-settings tetap Node).
+  - Bukti run (22 Des 2026):
+    `cargo build --release --manifest-path
+    rust/yur-sidecar/Cargo.toml` -> EXIT 0;
+    `node rust/yur-sidecar/scripts/golden-api.mjs
+    rust/yur-sidecar/target/release/yur-sidecar` -> EXIT 0
+    `golden-api: 1614/1614 pass` (total dikunci 1614);
+    `cargo test --release --manifest-path
+    rust/yur-sidecar/Cargo.toml` -> 137 passed;
+    `cargo test --release --manifest-path
+    rust/yur-db/Cargo.toml` -> 42 + 5 passed.
 - Batch fondasi RTK (18 Des 2026): total golden-api dikunci persis
-  1512 di script-nya; filter regex RTK sengaja TIDAK diport ke Rust
+  1614 di script-nya; filter regex RTK sengaja TIDAK diport ke Rust
   batch ini (risiko paritas/ReDoS regex belum bergolden per filter)
   — fondasi cap JS + golden dedup/normalize native existing dulu.
   Belum ada modul 9router-rs teradopsi (tabel registry adopsi di

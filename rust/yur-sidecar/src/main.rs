@@ -14,10 +14,12 @@
 
 mod api;
 mod catalog;
+mod claude_settings;
 mod cli_profiles;
 mod combos_mut;
 mod combos_search;
 mod embed;
+mod health;
 mod keys_mut;
 mod models_list;
 mod models_mut;
@@ -257,6 +259,13 @@ async fn main() {
         // Node tidak didaftarkan.
         .route("/api/cli-tools/hermes-profiles", any(api_route))
         .route("/api/cli-tools/codex-profiles", any(api_route))
+        // Batch API #29: GET /api/cli-tools/claude-settings
+        // read-only (HOME settings.json + .claude.json);
+        // mutasi POST/DELETE tetap Node tidak didaftarkan.
+        .route("/api/cli-tools/claude-settings", any(api_route))
+        // Batch API #29: GET /api/yur/health read-only
+        // (yurHealthRollup -> matrix / stats model).
+        .route("/api/yur/health", any(api_route))
         // Batch #25 read-only: pxpipe stats/logs +
         // headroom extras subset ?log=1 (file DATA_DIR).
         .route("/api/pxpipe/stats", any(api_route))
@@ -383,6 +392,8 @@ const API_BATCH_PATHS: &[&str] = &[
     "/api/pricing",
     "/api/cli-tools/hermes-profiles",
     "/api/cli-tools/codex-profiles",
+    "/api/cli-tools/claude-settings",
+    "/api/yur/health",
     "/api/pxpipe/stats",
     "/api/pxpipe/logs",
     "/api/headroom/extras",
@@ -430,9 +441,12 @@ fn is_api_batch_path(decoded: &str) -> bool {
         // Subpath usage/stats + usage/history: sama.
         || lower.starts_with("/api/usage/stats/")
         || lower.starts_with("/api/usage/history/")
-        // Subpath cli-tools profiles: sama.
+        // Subpath cli-tools profiles + claude-settings: sama.
         || lower.starts_with("/api/cli-tools/hermes-profiles/")
         || lower.starts_with("/api/cli-tools/codex-profiles/")
+        || lower.starts_with("/api/cli-tools/claude-settings/")
+        // Subpath yur/health: sama.
+        || lower.starts_with("/api/yur/health/")
         // Subpath pxpipe stats/logs + headroom extras.
         || lower.starts_with("/api/pxpipe/stats/")
         || lower.starts_with("/api/pxpipe/logs/")
@@ -877,6 +891,8 @@ const API_BATCH2_PATHS: &[&str] = &[
     "/api/pricing",
     "/api/cli-tools/hermes-profiles",
     "/api/cli-tools/codex-profiles",
+    "/api/cli-tools/claude-settings",
+    "/api/yur/health",
     "/api/pxpipe/stats",
     "/api/pxpipe/logs",
     "/api/headroom/extras",
@@ -1504,6 +1520,60 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
                 match cli_profiles::home_from_env()
                     .and_then(|home| cli_profiles::codex_profiles(&home))
                 {
+                    Some(v) => Batch2::Allow(v, false),
+                    None => Batch2::Fallback,
+                }
+            }
+            "/api/cli-tools/claude-settings" => {
+                // Batch #29 read-only: GET status/isi
+                // ~/.claude/settings.json + ~/.claude.json
+                // dari HOME; mutasi POST/DELETE tetap Node.
+                match claude_settings::route_response() {
+                    Some(v) => Batch2::Allow(v, false),
+                    None => Batch2::Fallback,
+                }
+            }
+            "/api/yur/health" => {
+                // Batch #29 read-only: yurHealthRollup ->
+                // matrix per provider atau statistik satu
+                // provider+model. Range/urutan/angka tidak
+                // pasti -> fallback Node utuh.
+                let range_raw = query_param(query.as_deref(), "range");
+                let Some((range, range_ms)) = health::select_range(range_raw.as_deref()) else {
+                    return Batch2::Fallback;
+                };
+                let provider =
+                    query_param(query.as_deref(), "provider").filter(|v| !v.is_empty());
+                let model = query_param(query.as_deref(), "model").filter(|v| !v.is_empty());
+                let since_ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis() as i64)
+                    .unwrap_or(0);
+                let since = health::since_bucket_hour(range_ms, since_ms);
+                let (q_provider, q_model) = match (&provider, &model) {
+                    (Some(p), Some(m)) => (Some(p.as_str()), Some(m.as_str())),
+                    _ => (None, None),
+                };
+                let Ok(Some(rows)) = db.health_rollup_rows(q_provider, q_model, since) else {
+                    return Batch2::Fallback;
+                };
+                let Some(parsed) = health::parse_rows(&rows) else {
+                    return Batch2::Fallback;
+                };
+                let result = match (q_provider, q_model) {
+                    (Some(p), Some(m)) => health::stats_response(p, m, range, &parsed),
+                    _ => {
+                        // checkedAt diambil sesudah query seperti JS
+                        // (new Date().toISOString() di akhir
+                        // getHealthMatrix).
+                        let checked_ms = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|d| d.as_millis() as i64)
+                            .unwrap_or(0);
+                        health::matrix_response(&parsed, range, checked_ms)
+                    }
+                };
+                match result {
                     Some(v) => Batch2::Allow(v, false),
                     None => Batch2::Fallback,
                 }
@@ -4574,6 +4644,8 @@ async fn api_route(
         || path == "/api/models/test"
         || path == "/api/cli-tools/hermes-profiles"
         || path == "/api/cli-tools/codex-profiles"
+        || path == "/api/cli-tools/claude-settings"
+        || path == "/api/yur/health"
         || path == "/api/pxpipe/stats"
         || path == "/api/pxpipe/logs"
         || path == "/api/headroom/extras"
@@ -4764,7 +4836,20 @@ mod tests {
         assert!(is_proxy_path("/API/CLI-TOOLS/HERMES-PROFILES/"));
         assert!(is_proxy_path("/api/cli-tools/codex-profiles/extra"));
         assert!(!is_proxy_path(r"/api/cli-tools/codex-profiles\..\settings"));
-        assert!(!is_proxy_path("/api/cli-tools/claude-settings"));
+        assert!(!is_proxy_path("/api/cli-tools/cline-settings"));
+        // Batch #29: claude-settings + yur/health persis +
+        // varian/subpath fallback, traversal bukan.
+        assert!(is_proxy_path("/api/cli-tools/claude-settings"));
+        assert!(is_proxy_path("/API/CLI-TOOLS/CLAUDE-SETTINGS/"));
+        assert!(is_proxy_path("/api/cli-tools/claude-settings/extra"));
+        assert!(!is_proxy_path(
+            r"/api/cli-tools/claude-settings\..\settings"
+        ));
+        assert!(is_proxy_path("/api/yur/health"));
+        assert!(is_proxy_path("/API/YUR/HEALTH/"));
+        assert!(is_proxy_path("/api/yur/health/extra"));
+        assert!(!is_proxy_path(r"/api/yur/health\..\settings"));
+        assert!(!is_proxy_path("/api/yur/routing/config"));
         // Batch #25: pxpipe stats/logs + headroom
         // extras persis + varian/subpath fallback;
         // headroom-status/pxpipe-status bukan.
