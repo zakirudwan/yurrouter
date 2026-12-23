@@ -34,6 +34,9 @@ const VOLATILE_HEADERS = new Set([
   "x-conversation-id",
   "x-conversation-request-id",
   "x-conversation-message-id",
+  // commandcode-goat: UUID sesi Provider API (buildHeaders tanpa seed/body
+  // memakai randomUUID per panggilan; jalur nyata memakai seed percakapan).
+  "commandcode-session-id",
 ]);
 
 // Sanitize headers: strip tokens + dynamic time fields (kimi X-Msh-Device-Id) so snapshots stay stable.
