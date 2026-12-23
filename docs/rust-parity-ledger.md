@@ -516,8 +516,44 @@ selama fallback > 0 atau ada unit gagal gate.
   tests/unit/native-chat-script.test.js +
   native-system-inject.test.js.
 
+## Batch gentcode 22 Des 2026 (branch terpisah, belum merge)
+
+| Commit | Unit | Golden/Paritas | Bench (vs JS) | Status |
+|---|---|---|---|---|
+| `1367407c` (rust-retry-decision) | retry decision murni | 18/18 golden dari JS hidup | 38,0jt vs 0,8jt ops/s (~47x) | hijau, belum wire |
+| `a88141a4` (rust-core-combo-bench) | rotated_models → Vec<&str> | golden diff 72/72 identik | 12,6jt vs 5,6jt (2,26x) | hijau, belum wire |
+| `a88141a4` | executor_plan (buildUrl+transform+headers) | (golden 242 ada) | 404k vs 158k (2,55x) | hijau, belum wire |
+| `0a4db4e9` (rust-retry-decision) | golden executor massal | 224→242 (auth registry, baseUrl edge, tool_calls inject) | — | hijau |
+| `943d22fb` (rust-core-combo-bench) | golden credential filter/model-lock | 72→93, 0 mismatch | filter 15,5x; lock 3,9x | hijau |
+| `cd760386` (rust-sse-optin) | SSE parseSseText default | — | KALAH 1,33–1,48x (57–126 KiB) → **default jadi opt-in YUR_NATIVE_SSE=1** (aturan kalah-bench) | hijau |
+| PGO (belum commit, pengukuran) | yur-core bench | — | +13–15% (profil mikro; sidecar belum) | layak bersyarat |
+
+## Bench sidecar 22 Des 2026 (scripts/sidecar-integration-bench.mjs --real-node, 60 pasang interleaved)
+
+- Hop sidecar: TTFT delta median **+0,32 ms** (mean +0,54; p95 +2,91) — Node lokal cepat, hop lebih kecil dari angka mock lama (+2 ms).
+- Latency total: direct median 2,95 ms vs sidecar 3,39 ms.
+- RSS: sidecar **7,5→8,5 MB** vs Node **188→310 MB** (hemat ~35x) — menangnya di RSS/isolation, bukan latency (sesuai desain).
+- Guard matrix: noKey/invalid/spoof-401 kedua jalur true; SSE valid true.
+- Burst20: direct 51,4 ms vs sidecar 70,7 ms wall.
+- Aktivasi produksi TETAP belum (default mati fail-open); menunggu bukti + keputusan user.
+
+## PGO sidecar 22 Des 2026 — TIDAK layak (bukti)
+
+- Prosedur: build instrumented (-Cprofile-generate) → profil dari integration-bench real-node (23 profraw) → llvm-profdata → build -Cprofile-use → bench ulang.
+- Hasil: sidecar total median 3,43 ms vs baseline 3,39 ms (~0%; p95 fluktuatif) — **klaim "+59% throughput proxy" TIDAK terbukti** di workload ini.
+- Catatan jujur: dua check skrip (traversal %2e%2e + nonV1) flaky 401 antar run (auth guard menolak sebelum path-404; backslash selalu 404) — BUKAN regresi kode sidecar (binary normal + PGO sama), order-guard/keadaan run; skrip belum dinormalisasi. PGO sidecar = tidak direkomendasikan; profil trafik produksi nyata belum dicoba.
+
 ## Bench usage native 22 Des 2026 — kalah, tetap opt-in (benar)
 
 - `usageCalculateCostFromTokens` (addon, kontrak JSON per call): Rust 708k ops/s vs JS 5,81jt = **kalah 8,2x** (napi+JSON stringify/parse mendominasi panggilan kecil).
 - Differential per-call IDENTIK (Object.is true, 4 bentuk input) — tidak ada mismatch angka.
 - Status: unit ini SUDAH opt-in default mati (YUR_NATIVE_USAGE=1) — sesuai aturan "kalah bench = tidak di-wire default". Tidak ada perubahan kode.
+
+## Inventaris route sidecar 22 Des 2026 (audit gentcode, setelah batch #28)
+
+- JS total: 246 path route (src/app/api/**/route.js). Rust sidecar: 44 path `.route()` di src/ (metrik path, bukan route-method; bandingkan dengan angka PRD ±66/388 route-method — metrik beda, tidak dibandingkan langsung).
+- Tanpa padanan Rust: 211 path, diklasifikasi:
+  - **By design bukan port**: `/v1/*` (23 — sidecar mem-proxy streaming, bukan route port), `oauth/*` (21 — refresh OAuth tetap Node), `auth/*` (16 — tahap 5 DB/auth, Node satu-satunya penulis; dilarang sebelum paritas).
+  - **Kandidat port read-only (antre)**: `cli-tools/*-settings` GET (25; codex/hermes-profiles sudah), `yur/*` subset baca (health matrix = baca SQLite via yur-db, menengah), `tunnel/status`, `proxy-pools` GET, `translator/*` info.
+  - **Sudah port di batch #28**: pxpipe logs/stats, headroom/extras.
+- Aksi: antre port per batch kecil (mulai cli-tools settings GET) sesudah kuota model Subq reset (error kuota 22 Des 16:17 WIB, reset 00:00 WIB — tidak retry membabi buta).
