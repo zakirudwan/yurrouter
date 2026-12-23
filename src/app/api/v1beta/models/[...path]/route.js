@@ -9,7 +9,7 @@ import {
 import { getSettings } from "@/lib/localDb";
 import { resolvePinnedConnectionId } from "@/lib/yur/connectionPin.js";
 import { PROVIDER_MODELS } from "@/shared/constants/models";
-import { GEMINI_NATIVE_TTS_FETCH_TIMEOUT_MS } from "open-sse/config/runtimeConfig.js";
+import { GEMINI_NATIVE_TTS_FETCH_TIMEOUT_MS, MAX_MODEL_NAME_LENGTH } from "open-sse/config/runtimeConfig.js";
 import { initTranslators } from "open-sse/translator/index.js";
 import { getKeyAccessContext, enforceKeyAccessResolved } from "@/sse/services/keyAccess.js";
 
@@ -229,10 +229,17 @@ function getSafeGeminiNativeErrorText(error) {
 }
 
 async function forwardGeminiNativeRequest(request, body, model, action) {
+  const modelId = normalizeGeminiNativeModel(model);
+  if (modelId.length > MAX_MODEL_NAME_LENGTH) {
+    return Response.json(
+      { error: { message: `model: Expected at most ${MAX_MODEL_NAME_LENGTH} characters` } },
+      { status: 400 }
+    );
+  }
+
   const authError = await validateGeminiNativeClientKey(request);
   if (authError) return authError;
 
-  const modelId = normalizeGeminiNativeModel(model);
   if (!GEMINI_NATIVE_MODEL_PATTERN.test(modelId)) {
     return Response.json({ error: { message: "Invalid model" } }, { status: 400 });
   }

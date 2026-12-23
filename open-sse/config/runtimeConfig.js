@@ -1,4 +1,8 @@
 // HTTP status codes
+// Batas panjang nama model (adaptasi OmniRoute 0a6415cf89): nama raksasa
+// ditolak 400 di semua pintu masuk chat/native sebelum auth/DB/upstream.
+export const MAX_MODEL_NAME_LENGTH = 512;
+
 export const HTTP_STATUS = {
   BAD_REQUEST: 400,
   UNAUTHORIZED: 401,
