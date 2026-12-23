@@ -11923,7 +11923,7 @@
           "baseUrl": "https://api.openai.com/v1/chat/completions"
         },
         "credentials": {
-          "apiKey": 1e-07
+          "apiKey": 1e-7
         },
         "body": {
           "model": "m",
@@ -14301,7 +14301,7 @@
         "credentials": {
           "apiKey": "sk-kimi",
           "providerSpecificData": {
-            "deviceId": "﻿ dev-9 ﻿"
+            "deviceId": "\uFEFF\u00A0dev-9\u00A0\uFEFF"
           }
         },
         "body": {
@@ -17553,7 +17553,7 @@
           "accessToken": "ag-token",
           "projectId": "proj-1",
           "rawHeaders": {
-            "x-session-id": "﻿ sess-9 ﻿"
+            "x-session-id": "\uFEFF\u00A0sess-9\u00A0\uFEFF"
           }
         },
         "body": {
@@ -18538,7 +18538,7 @@
                 "type": "object",
                 "description": "x\by\fz\u0001é",
                 "big": 1e+21,
-                "small": 1e-07
+                "small": 1e-7
               }
             }
           }
