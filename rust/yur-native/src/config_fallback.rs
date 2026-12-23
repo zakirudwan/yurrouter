@@ -1894,6 +1894,42 @@ fn validate_node(
     }
 }
 
+/// Sama persis dengan extractOutboundContent di guardrails.js:
+/// Chat Completions `choices[0].message.content`, lalu Responses API
+/// `output[]` (content string / part output_text|text) dan `output_text`
+/// top-level. Mengembalikan (teks, path).
+fn extract_outbound_content(body: &Json) -> Option<(String, String)> {
+    if let Some(Json::Str(text)) = body
+        .get("choices")
+        .and_then(|c| c.index("0"))
+        .and_then(|c| c.get("message"))
+        .and_then(|m| m.get("content"))
+    {
+        return Some((text.clone(), "$.choices[0].message.content".to_string()));
+    }
+    if let Some(Json::Arr(items)) = body.get("output") {
+        for (i, item) in items.iter().enumerate() {
+            if let Some(Json::Str(text)) = item.get("content") {
+                return Some((text.clone(), format!("$.output[{}].content", i)));
+            }
+            if let Some(Json::Arr(parts)) = item.get("content") {
+                for (j, part) in parts.iter().enumerate() {
+                    let pt = part.get("type").and_then(|t| t.as_str());
+                    if pt == Some("output_text") || pt == Some("text") {
+                        if let Some(Json::Str(text)) = part.get("text") {
+                            return Some((text.clone(), format!("$.output[{}].content[{}].text", i, j)));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if let Some(Json::Str(text)) = body.get("output_text") {
+        return Some((text.clone(), "$.output_text".to_string()));
+    }
+    None
+}
+
 /// Inti `createGuardrails().checkInbound/checkOutbound` dengan
 /// gerbang enabled sudah diputuskan JS (flag dibaca di sana).
 /// `direction`: "inbound" | "outbound"; `target`: "body" | "content".
@@ -1913,12 +1949,12 @@ pub fn check_guardrails(
     }
     let mut value = body.clone();
     if direction == "outbound" && target == "content" {
-        let content = body
-            .get("choices")
-            .and_then(|c| c.index("0"))
-            .and_then(|c| c.get("message"))
-            .and_then(|m| m.get("content"));
-        let Some(Json::Str(text)) = content else {
+        let Some((text, content_path)) = extract_outbound_content(body) else {
+            let path = if body.get("output").map(|v| v.as_arr().is_some()).unwrap_or(false) {
+                "$.output[0].content[0].text"
+            } else {
+                "$.choices[0].message.content"
+            };
             return obj(vec![
                 ("valid", Json::Bool(false)),
                 ("skipped", Json::Bool(false)),
@@ -1926,13 +1962,13 @@ pub fn check_guardrails(
                 (
                     "errors",
                     Json::Arr(vec![obj(vec![
-                        ("path", s("$.choices[0].message.content")),
+                        ("path", s(path)),
                         ("message", s("content tidak ada / bukan string")),
                     ])]),
                 ),
             ]);
         };
-        match parse_json(text) {
+        match parse_json(&text) {
             Ok(parsed) => value = parsed,
             Err(_) => {
                 return obj(vec![
@@ -1942,7 +1978,7 @@ pub fn check_guardrails(
                     (
                         "errors",
                         Json::Arr(vec![obj(vec![
-                            ("path", s("$.choices[0].message.content")),
+                            ("path", Json::Str(content_path)),
                             ("message", s("content bukan JSON valid")),
                         ])]),
                     ),

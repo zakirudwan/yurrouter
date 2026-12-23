@@ -254,13 +254,17 @@ export function maskJsonString(jsonStr, customPatterns, ctx) {
   }
 }
 
+const TEXT_PART_TYPES = new Set(["text", "input_text", "output_text", "summary_text", "reasoning_text"]);
+
 function maskTextParts(parts, customPatterns, ctx) {
   if (!Array.isArray(parts)) return;
   for (const part of parts) {
     if (!part || typeof part !== "object") continue;
     // tool_result / tool_use / image / audio: jangan sentuh.
-    if (part.type === "text" || part.type === "input_text") {
+    if (TEXT_PART_TYPES.has(part.type)) {
       if (typeof part.text === "string") part.text = maskTextWithContext(part.text, customPatterns, ctx);
+    } else if (part.type === "refusal" && typeof part.refusal === "string") {
+      part.refusal = maskTextWithContext(part.refusal, customPatterns, ctx);
     }
   }
 }
@@ -292,12 +296,41 @@ export function maskRequestBody(body, customPatternsInput) {
           if (typeof args === "string") tc.function.arguments = maskJsonString(args, customPatterns, ctx);
         }
       }
+      if (typeof msg.refusal === "string") {
+        msg.refusal = maskTextWithContext(msg.refusal, customPatterns, ctx);
+      }
     }
-    // Responses API: input[] (message items) + instructions.
-    if (Array.isArray(body.input)) {
+    // Responses API: input string atau input[] (message / function_call /
+    // custom_tool_call / reasoning items) + instructions.
+    if (typeof body.input === "string") {
+      body.input = maskTextWithContext(body.input, customPatterns, ctx);
+    } else if (Array.isArray(body.input)) {
       for (const item of body.input) {
-        if (!item || typeof item !== "object" || item.type === "function_call_output") continue;
-        if (item.type === "message" && Array.isArray(item.content)) maskTextParts(item.content, customPatterns, ctx);
+        if (!item || typeof item !== "object") continue;
+        // Isi output tool harus verbatim (analog role:"tool" di Chat Completions).
+        if (item.type === "function_call_output") continue;
+        const itemType = item.type || (item.role ? "message" : null);
+        if (itemType === "message") {
+          if (typeof item.content === "string") {
+            item.content = maskTextWithContext(item.content, customPatterns, ctx);
+          } else if (Array.isArray(item.content)) {
+            maskTextParts(item.content, customPatterns, ctx);
+          }
+          if (typeof item.refusal === "string") {
+            item.refusal = maskTextWithContext(item.refusal, customPatterns, ctx);
+          }
+        } else if (itemType === "function_call") {
+          if (typeof item.arguments === "string") {
+            item.arguments = maskJsonString(item.arguments, customPatterns, ctx);
+          }
+        } else if (itemType === "custom_tool_call") {
+          if (typeof item.input === "string") {
+            item.input = maskTextWithContext(item.input, customPatterns, ctx);
+          }
+        } else if (itemType === "reasoning") {
+          if (Array.isArray(item.summary)) maskTextParts(item.summary, customPatterns, ctx);
+          if (Array.isArray(item.content)) maskTextParts(item.content, customPatterns, ctx);
+        }
       }
     }
     if (typeof body.instructions === "string") {
@@ -364,8 +397,17 @@ export function unmaskText(text, ctx) {
  * jadi tail-hold level-byte tidak pernah melihat placeholder utuh. Fungsi
  * ini mem-parse tiap event, meng-unmask string kontennya
  * (OpenAI choices[].delta.content / reasoning_content / message.content,
- * Claude delta.text / content_block.text), dan menahan fragmen placeholder
- * yang terbelah antar-event (pending) sampai potongan berikutnya tiba.
+ * Claude delta.text / content_block.text, dan event SSE Responses API:
+ * response.output_text.delta/done, response.content_part.done,
+ * response.output_item.done, response.completed, reasoning_summary_text,
+ * refusal, function_call_arguments, custom_tool_call_input), dan menahan
+ * fragmen placeholder yang terbelah antar-event (pending per channel) sampai
+ * potongan berikutnya tiba.
+ *
+ * Event "delta" bersambung (fragmen placeholder ditahan per channel);
+ * event "done"/"completed" berisi teks lengkap sehingga menggantikan delta
+ * dan membersihkan pending channel itu. Channel berbeda (output_text vs
+ * reasoning_summary vs refusal vs arguments) tidak saling mencemari pending.
  *
  * Event yang tidak dikenali / JSON rusak dilewatkan apa adanya (fail-open).
  * Log requestDetails tidak lewat sini (accumulatedContent di stream.js
@@ -381,11 +423,13 @@ export function createPiiUnmaskStream(ctx) {
   const encoder = new TextEncoder();
   const placeholders = [...ctx.map.keys()];
   let eventBuf = "";
-  let pending = ""; // fragmen placeholder dari konten event sebelumnya
+  // Fragmen placeholder tertahan per channel (delta bersambung).
+  const pendingByChannel = new Map();
   let sawDone = false;
-  // Template event konten terakhir (payload + path field) — dipakai bila
-  // stream tutup tanpa [DONE] sementara pending masih tersisa.
-  let lastContentEvent = null;
+  // Template event konten terakhir PER channel (payload + path) — dipakai
+  // bila stream tutup tanpa [DONE] sementara fragmen placeholder masih
+  // tertahan. Per channel supaya pending channel lain tidak ikut hilang.
+  const lastContentEvents = new Map();
 
   const holdLen = (text) => {
     if (!placeholders.length) return 0;
@@ -397,35 +441,152 @@ export function createPiiUnmaskStream(ctx) {
     return 0;
   };
 
-  // Unmask satu string konten; kembalikan bagian aman, tahan suffix yang
-  // merupakan awal placeholder untuk konten berikutnya.
-  const unmaskContent = (content) => {
+  // Untuk string DELTA bersambung: gabungkan fragmen channel yang sama,
+  // unmask, tahan suffix yang mungkin awal placeholder.
+  const unmaskDelta = (channel, content) => {
     if (!placeholders.length) return content;
+    const pending = pendingByChannel.get(channel) || "";
     const unmasked = unmaskText(pending + content, ctx);
     const hold = holdLen(unmasked);
-    pending = hold ? unmasked.slice(unmasked.length - hold) : "";
+    if (hold) pendingByChannel.set(channel, unmasked.slice(unmasked.length - hold));
+    else pendingByChannel.delete(channel);
     return hold ? unmasked.slice(0, unmasked.length - hold) : unmasked;
   };
 
-  // Terapkan unmaskContent ke semua field konten yang dikenal di satu event
-  // JSON. Mengembalikan true bila ada field yang berubah (perlu serialisasi
-  // ulang); false = event dilewatkan apa adanya (format asli terjaga).
+  // Untuk string LENGKAP (done/completed): teks penuh menggantikan delta,
+  // jadi fragmen tertahan di channel itu dibuang; tidak perlu tail-hold.
+  const unmaskComplete = (channel, text) => {
+    if (!placeholders.length) return text;
+    pendingByChannel.delete(channel);
+    return unmaskText(text, ctx);
+  };
+
+  // Terapkan unmask ke field konten yang dikenal di satu event JSON.
+  // Mengembalikan true bila ada field yang berubah (perlu serialisasi ulang);
+  // false = event dilewatkan apa adanya (format asli terjaga).
   const unmaskEventJson = (obj) => {
     let touched = false;
-    const apply = (str) => {
-      const out = unmaskContent(str);
-      if (out !== str) touched = true;
-      return out;
+    const applyDelta = (channel, holder, key) => {
+      if (!holder || typeof holder[key] !== "string") return;
+      const out = unmaskDelta(channel, holder[key]);
+      if (out !== holder[key]) { holder[key] = out; touched = true; }
     };
+    const applyComplete = (channel, holder, key) => {
+      if (!holder || typeof holder[key] !== "string") return;
+      const out = unmaskComplete(channel, holder[key]);
+      if (out !== holder[key]) { holder[key] = out; touched = true; }
+    };
+    const applyParts = (parts) => {
+      if (!Array.isArray(parts)) return;
+      for (const part of parts) {
+        if (!part || typeof part !== "object") continue;
+        const channel = part.type === "summary_text"
+          ? "reasoning_summary"
+          : part.type === "reasoning_text"
+            ? "reasoning_text"
+            : part.type === "refusal" ? "refusal" : "output_text";
+        if (typeof part.text === "string") {
+          const out = unmaskComplete(channel, part.text);
+          if (out !== part.text) { part.text = out; touched = true; }
+        }
+        if (typeof part.refusal === "string") {
+          const out = unmaskComplete("refusal", part.refusal);
+          if (out !== part.refusal) { part.refusal = out; touched = true; }
+        }
+      }
+    };
+    const applyItem = (item) => {
+      if (!item || typeof item !== "object") return;
+      if (Array.isArray(item.content)) applyParts(item.content);
+      else if (typeof item.content === "string") {
+        const channel = item.type === "reasoning" ? "reasoning_summary" : "output_text";
+        const out = unmaskComplete(channel, item.content);
+        if (out !== item.content) { item.content = out; touched = true; }
+      }
+      if (Array.isArray(item.summary)) applyParts(item.summary);
+      if (typeof item.refusal === "string") {
+        const out = unmaskComplete("refusal", item.refusal);
+        if (out !== item.refusal) { item.refusal = out; touched = true; }
+      }
+      if (item.type === "function_call" && typeof item.arguments === "string") {
+        const out = unmaskComplete("function_call_arguments", item.arguments);
+        if (out !== item.arguments) { item.arguments = out; touched = true; }
+      }
+      if (item.type === "custom_tool_call" && typeof item.input === "string") {
+        const out = unmaskComplete("custom_tool_call_input", item.input);
+        if (out !== item.input) { item.input = out; touched = true; }
+      }
+    };
+
+    // Chat Completions / Claude (perilaku lama).
     if (Array.isArray(obj.choices)) {
       for (const ch of obj.choices) {
-        if (ch?.delta && typeof ch.delta.content === "string") ch.delta.content = apply(ch.delta.content);
-        if (ch?.delta && typeof ch.delta.reasoning_content === "string") ch.delta.reasoning_content = apply(ch.delta.reasoning_content);
-        if (ch?.message && typeof ch.message.content === "string") ch.message.content = apply(ch.message.content);
+        if (ch?.delta && typeof ch.delta.content === "string") applyDelta("main", ch.delta, "content");
+        if (ch?.delta && typeof ch.delta.reasoning_content === "string") applyDelta("main", ch.delta, "reasoning_content");
+        if (ch?.message && typeof ch.message.content === "string") applyComplete("main", ch.message, "content");
+        if (ch?.message && typeof ch.message.refusal === "string") applyComplete("refusal", ch.message, "refusal");
       }
     }
-    if (obj?.delta && typeof obj.delta.text === "string") obj.delta.text = apply(obj.delta.text);
-    if (obj?.content_block && typeof obj.content_block.text === "string") obj.content_block.text = apply(obj.content_block.text);
+    if (obj?.delta && typeof obj.delta.text === "string") applyDelta("main", obj.delta, "text");
+    if (obj?.content_block && typeof obj.content_block.text === "string") applyComplete("main", obj.content_block, "text");
+
+    // Responses API.
+    const type = typeof obj?.type === "string" ? obj.type : "";
+    if (type.startsWith("response.")) {
+      if (obj.response && typeof obj.response === "object") {
+        // response.completed / incomplete / failed: objek Response penuh.
+        if (Array.isArray(obj.response.output)) {
+          for (const item of obj.response.output) applyItem(item);
+        }
+        if (typeof obj.response.output_text === "string") applyComplete("output_text", obj.response, "output_text");
+        if (typeof obj.response.refusal === "string") applyComplete("refusal", obj.response, "refusal");
+      }
+      if (obj.item) applyItem(obj.item);
+      if (obj.part) applyParts([obj.part]);
+      switch (type) {
+        case "response.output_text.delta":
+          applyDelta("output_text", obj, "delta");
+          break;
+        case "response.output_text.done":
+          applyComplete("output_text", obj, "text");
+          break;
+        case "response.reasoning_summary_text.delta":
+          applyDelta("reasoning_summary", obj, "delta");
+          break;
+        case "response.reasoning_summary_text.done":
+          applyComplete("reasoning_summary", obj, "text");
+          break;
+        case "response.reasoning_text.delta":
+          applyDelta("reasoning_text", obj, "delta");
+          break;
+        case "response.reasoning_text.done":
+          applyComplete("reasoning_text", obj, "text");
+          break;
+        case "response.refusal.delta":
+          applyDelta("refusal", obj, "delta");
+          break;
+        case "response.refusal.done":
+          applyComplete("refusal", obj, "refusal");
+          applyComplete("refusal", obj, "text");
+          break;
+        case "response.function_call_arguments.delta":
+          applyDelta("function_call_arguments", obj, "delta");
+          break;
+        case "response.function_call_arguments.done":
+          applyComplete("function_call_arguments", obj, "arguments");
+          break;
+        case "response.custom_tool_call_input.delta":
+          applyDelta("custom_tool_call_input", obj, "delta");
+          break;
+        case "response.custom_tool_call_input.done":
+          applyComplete("custom_tool_call_input", obj, "input");
+          break;
+        default:
+          if (typeof obj.delta === "string" && type.endsWith(".delta")) {
+            applyDelta("output_text", obj, "delta");
+          }
+      }
+    }
     return touched;
   };
 
@@ -440,9 +601,9 @@ export function createPiiUnmaskStream(ctx) {
       try { parsed = JSON.parse(payload); } catch { return line; }
       if (!unmaskEventJson(parsed)) return line;
       changed = true;
-      // Simpan template untuk flush: field konten pertama yang dikenal.
-      const path = findFirstContentPath(parsed);
-      if (path) lastContentEvent = { payload, path };
+      // Simpan template per channel untuk flush: field konten pertama yang dikenal.
+      const target = findContentTarget(parsed);
+      if (target) lastContentEvents.set(target.channel, { payload, path: target.path });
       return `data: ${JSON.stringify(parsed)}`;
     });
     return changed ? outLines.join("\n") : eventText;
@@ -467,36 +628,54 @@ export function createPiiUnmaskStream(ctx) {
         if (out) controller.enqueue(encoder.encode(out));
         eventBuf = "";
       }
-      if (pending && !sawDone && lastContentEvent) {
+      if (!sawDone) {
         // Stream tutup tanpa [DONE] sementara fragmen placeholder tertahan:
-        // kirim sebagai satu event konten terakhir dalam bentuk event yang
-        // sama (klien menggabungkannya ke pesan; tidak ada event palsu
+        // kirim pending SEMUA channel sebagai event konten terakhir masing-
+        // masing (klien menggabungkannya ke pesan; tidak ada event palsu
         // setelah [DONE]).
-        const p = pending;
-        pending = "";
-        try {
-          const parsed = JSON.parse(lastContentEvent.payload);
-          setByPath(parsed, lastContentEvent.path, p);
-          controller.enqueue(encoder.encode(`data: ${JSON.stringify(parsed)}\n\n`));
-        } catch { /* fragmen hilang — lebih baik daripada crash */ }
+        for (const [channel, p] of [...pendingByChannel.entries()]) {
+          pendingByChannel.delete(channel);
+          const template = lastContentEvents.get(channel);
+          if (!p || !template) continue;
+          try {
+            const parsed = JSON.parse(template.payload);
+            setByPath(parsed, template.path, p);
+            controller.enqueue(encoder.encode(`data: ${JSON.stringify(parsed)}\n\n`));
+          } catch { /* fragmen hilang — lebih baik daripada crash */ }
+        }
       }
     },
   });
 }
 
-// Path field konten pertama yang dikenal di event JSON, mis.
-// ["choices", 0, "delta", "content"] atau ["delta", "text"].
-function findFirstContentPath(obj) {
+// Path field konten pertama yang dikenal + channel pending-nya, mis.
+// { path: ["choices", 0, "delta", "content"], channel: "main" } atau
+// { path: ["delta"], channel: "output_text" }.
+function findContentTarget(obj) {
   if (Array.isArray(obj.choices)) {
     for (let i = 0; i < obj.choices.length; i += 1) {
       const ch = obj.choices[i];
-      if (ch?.delta && typeof ch.delta.content === "string") return ["choices", i, "delta", "content"];
-      if (ch?.delta && typeof ch.delta.reasoning_content === "string") return ["choices", i, "delta", "reasoning_content"];
-      if (ch?.message && typeof ch.message.content === "string") return ["choices", i, "message", "content"];
+      if (ch?.delta && typeof ch.delta.content === "string") return { path: ["choices", i, "delta", "content"], channel: "main" };
+      if (ch?.delta && typeof ch.delta.reasoning_content === "string") return { path: ["choices", i, "delta", "reasoning_content"], channel: "main" };
+      if (ch?.message && typeof ch.message.content === "string") return { path: ["choices", i, "message", "content"], channel: "main" };
     }
   }
-  if (obj?.delta && typeof obj.delta.text === "string") return ["delta", "text"];
-  if (obj?.content_block && typeof obj.content_block.text === "string") return ["content_block", "text"];
+  if (obj?.delta && typeof obj.delta.text === "string") return { path: ["delta", "text"], channel: "main" };
+  if (obj?.content_block && typeof obj.content_block.text === "string") return { path: ["content_block", "text"], channel: "main" };
+  if (obj && typeof obj.type === "string" && obj.type.startsWith("response.") && typeof obj.delta === "string") {
+    const channel = obj.type === "response.reasoning_summary_text.delta"
+      ? "reasoning_summary"
+      : obj.type === "response.reasoning_text.delta"
+        ? "reasoning_text"
+        : obj.type === "response.refusal.delta"
+          ? "refusal"
+          : obj.type === "response.function_call_arguments.delta"
+            ? "function_call_arguments"
+            : obj.type === "response.custom_tool_call_input.delta"
+              ? "custom_tool_call_input"
+              : "output_text";
+    return { path: ["delta"], channel };
+  }
   return null;
 }
 

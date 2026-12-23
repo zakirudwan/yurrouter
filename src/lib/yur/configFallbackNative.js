@@ -1775,31 +1775,60 @@ export function validateJsonSchema(schema, value) {
   );
 }
 
+// Sama persis dengan extractOutboundContent di guardrails.js: Chat Completions
+// `choices[0].message.content`, lalu Responses API `output[]` dan
+// `output_text` top-level.
+function extractOutboundContentFallback(body) {
+  const chat = body?.choices?.[0]?.message?.content;
+  if (typeof chat === "string") return { text: chat, path: "$.choices[0].message.content" };
+  if (body && typeof body === "object" && Array.isArray(body.output)) {
+    for (let i = 0; i < body.output.length; i += 1) {
+      const item = body.output[i];
+      if (!item || typeof item !== "object") continue;
+      if (typeof item.content === "string") return { text: item.content, path: `$.output[${i}].content` };
+      if (Array.isArray(item.content)) {
+        for (let j = 0; j < item.content.length; j += 1) {
+          const part = item.content[j];
+          if (!part || typeof part !== "object") continue;
+          if ((part.type === "output_text" || part.type === "text") && typeof part.text === "string") {
+            return { text: part.text, path: `$.output[${i}].content[${j}].text` };
+          }
+        }
+      }
+    }
+  }
+  if (typeof body?.output_text === "string") return { text: body.output_text, path: "$.output_text" };
+  return null;
+}
+
 function checkGuardrailsFallback(direction, enabled, schema, body, target) {
   if (!enabled || !schema) return { valid: true, skipped: true, errors: [] };
   let value = body;
   if (direction === "outbound" && target === "content") {
-    const content = body?.choices?.[0]?.message?.content;
-    if (typeof content !== "string") {
+    const extracted = extractOutboundContentFallback(body);
+    if (!extracted) {
+      const path = Array.isArray(body?.output)
+        ? "$.output[0].content[0].text"
+        : "$.choices[0].message.content";
       return {
         valid: false,
         skipped: false,
         direction: "outbound",
         errors: [{
-          path: "$.choices[0].message.content",
+          path,
           message: "content tidak ada / bukan string",
         }],
       };
     }
     try {
-      value = JSON.parse(content);
+      value = JSON.parse(extracted.text);
     } catch {
       return {
         valid: false,
         skipped: false,
         direction: "outbound",
         errors: [{
-          path: "$.choices[0].message.content",
+          path: extracted.path,
           message: "content bukan JSON valid",
         }],
       };

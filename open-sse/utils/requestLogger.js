@@ -69,25 +69,59 @@ function writeJsonFile(sessionPath, filename, data) {
   }
 }
 
-// Mask sensitive data in headers (DISABLED - keep full token for testing)
-function maskSensitiveHeaders(headers) {
-  if (!headers) return {};
-  return { ...headers };
-  
-  // Old masking code (disabled):
-  // const masked = { ...headers };
-  // const sensitiveKeys = ["authorization", "x-api-key", "cookie", "token"];
-  // 
-  // for (const key of Object.keys(masked)) {
-  //   const lowerKey = key.toLowerCase();
-  //   if (sensitiveKeys.some(sk => lowerKey.includes(sk))) {
-  //     const value = masked[key];
-  //     if (value && value.length > 20) {
-  //       masked[key] = value.slice(0, 10) + "..." + value.slice(-5);
-  //     }
-  //   }
-  // }
-  // return masked;
+// Pola nama header/param yang nilainya tidak boleh masuk log plaintext.
+const SENSITIVE_HEADER_PARTS = [
+  "authorization",
+  "x-api-key",
+  "api-key",
+  "api_key",
+  "cookie",
+  "token",
+  "secret",
+  "password",
+  "credential",
+  "session",
+];
+
+const REDACTED = "[REDACTED]";
+
+function isSensitiveHeaderName(name) {
+  const lower = String(name || "").toLowerCase();
+  return SENSITIVE_HEADER_PARTS.some((part) => lower.includes(part));
+}
+
+// Pola parameter URL sensitif: key/api-key/token/secret/password/signature/auth
+// sebagai segmen utuh (tidak menangkap "monkey" atau "keyword").
+const SENSITIVE_URL_PARAM_RE = /(^|[-_.])(key|api[-_]?key|token|access[-_]?token|refresh[-_]?token|id[-_]?token|secret|client[-_]?secret|password|passwd|signature|sig|auth|authorization|credential|session)([-_.]|$)/i;
+
+// Mask nilai header sensitif untuk log opt-in; header aman dipertahankan.
+export function maskSensitiveHeaders(headers) {
+  if (!headers || typeof headers !== "object") return {};
+  const masked = {};
+  for (const [key, value] of Object.entries(headers)) {
+    masked[key] = isSensitiveHeaderName(key) ? REDACTED : value;
+  }
+  return masked;
+}
+
+// Mask secret pada URL: userinfo (user:pass@), query string, dan fragment
+// yang berbentuk parameter (mis. ?key=AIza..., #access_token=...), tanpa
+// mengubah parameter non-sensitif atau path.
+export function maskSensitiveUrl(url) {
+  if (typeof url !== "string" || !url) return url;
+  const noUserinfo = url
+    .replace(/^([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)([^/?#@]*)@/, `$1${REDACTED}@`)
+    .replace(/^(\/\/)([^/?#@]*)@/, `$1${REDACTED}@`);
+  return noUserinfo.replace(/([?&#])([^=&#]+)=([^&#]*)/g, (match, sep, rawKey) => {
+    let key = rawKey;
+    try {
+      key = decodeURIComponent(rawKey);
+    } catch {
+      // biarkan key mentah bila bukan percent-encoding valid
+    }
+    if (!SENSITIVE_URL_PARAM_RE.test(key)) return match;
+    return `${sep}${rawKey}=${REDACTED}`;
+  });
 }
 
 // No-op logger when logging is disabled
@@ -130,7 +164,7 @@ export async function createRequestLogger(sourceFormat, targetFormat, model) {
     logClientRawRequest(endpoint, body, headers = {}) {
       writeJsonFile(sessionPath, "1_req_client.json", {
         timestamp: new Date().toISOString(),
-        endpoint,
+        endpoint: maskSensitiveUrl(endpoint),
         headers: maskSensitiveHeaders(headers),
         body
       });
@@ -157,7 +191,7 @@ export async function createRequestLogger(sourceFormat, targetFormat, model) {
     logTargetRequest(url, headers, body) {
       writeJsonFile(sessionPath, "4_req_target.json", {
         timestamp: new Date().toISOString(),
-        url,
+        url: maskSensitiveUrl(url),
         headers: maskSensitiveHeaders(headers),
         body
       });
@@ -170,7 +204,9 @@ export async function createRequestLogger(sourceFormat, targetFormat, model) {
         timestamp: new Date().toISOString(),
         status,
         statusText,
-        headers: headers ? (typeof headers.entries === "function" ? Object.fromEntries(headers.entries()) : headers) : {},
+        headers: maskSensitiveHeaders(
+          headers ? (typeof headers.entries === "function" ? Object.fromEntries(headers.entries()) : headers) : {}
+        ),
         body
       });
     },
@@ -247,7 +283,7 @@ export function logError(provider, { error, url, model, requestBody }) {
       type: "error",
       provider,
       model,
-      url,
+      url: maskSensitiveUrl(url),
       error: error?.message || String(error),
       stack: error?.stack,
       requestBody
