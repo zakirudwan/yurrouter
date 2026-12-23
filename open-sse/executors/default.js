@@ -32,6 +32,19 @@ function setAuth(headers, spec, token) {
   headers[spec.header] = spec.scheme === "bearer" ? `Bearer ${token}` : token;
 }
 
+// Anthropic resmi hanya bila baseUrl kosong (default) atau hostname-nya
+// PERSIS api.anthropic.com — cukup mengandalkan substring "api.anthropic.com"
+// bisa tertipu domain seperti api.anthropic.com.evil.example atau string di
+// path/query/fragment.
+function isOfficialAnthropicBaseUrl(baseUrl) {
+  if (!baseUrl) return true;
+  try {
+    return new URL(baseUrl).hostname.toLowerCase() === "api.anthropic.com";
+  } catch {
+    return false;
+  }
+}
+
 // Resolve auth onto headers from a descriptor.
 function applyAuth(headers, desc, credentials) {
   // Keyless opsional (mis. Kilo Gateway anonim): tanpa kredensial asli,
@@ -322,7 +335,7 @@ export class DefaultExecutor extends BaseExecutor {
     // Strip first-party Claude Code identity headers for non-Anthropic anthropic-compatible upstreams
     if (this.provider?.startsWith?.("anthropic-compatible-")) {
       const baseUrl = credentials?.providerSpecificData?.baseUrl || "";
-      const isOfficialAnthropic = baseUrl === "" || baseUrl.includes("api.anthropic.com");
+      const isOfficialAnthropic = isOfficialAnthropicBaseUrl(baseUrl);
       if (!isOfficialAnthropic) {
         // Some third-party Anthropic-compatible gateways require Bearer auth in
         // addition to x-api-key. Send both (x-api-key already set above) so

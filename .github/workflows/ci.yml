@@ -418,6 +418,7 @@ jobs:
             unit/piiMasking-responses.test.js \
             unit/guardrails-responses.test.js \
             unit/request-logger-masking.test.js \
+            unit/claude-header-forwarding.test.js \
             unit/gemini-long-decode.test.js \
             unit/codex-gpt6-lite.test.js \
             unit/glm-oauth.test.js \
