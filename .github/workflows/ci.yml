@@ -34,7 +34,6 @@ concurrency:
   # tetap memakai group lama dan antre tanpa saling cancel.
   group: ci-${{ (github.event_name == 'pull_request' && startsWith(github.head_ref, 'gentcode/') && github.head_ref) || (github.event_name == 'push' && startsWith(github.ref_name, 'gentcode/') && github.ref_name) || github.ref }}
   cancel-in-progress: ${{ (github.event_name == 'pull_request' && startsWith(github.head_ref, 'gentcode/')) || (github.event_name == 'push' && startsWith(github.ref_name, 'gentcode/')) }}
-  queue: max
 
 permissions:
   contents: read
