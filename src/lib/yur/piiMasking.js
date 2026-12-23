@@ -13,8 +13,10 @@
 // nomor kartu (validasi Luhn), NPWP, + daftar kustom user (nama/alamat,
 // literal — bukan NER). Yang TIDAK di-mask: role, type blok, nama/id tool,
 // tool_call_id, kunci JSON, UUID, URL/base64 gambar, definisi tool,
-// dan isi tool_result (output tool harus verbatim supaya parsing JSON
-// model/klien tidak rusak).
+// dan isi tool_result Chat Completions (role:"tool" tetap verbatim supaya
+// parsing JSON model/klien tidak rusak). Output tool Responses API
+// (item `*_output`, `mcp_call`, `file_search_call`, `code_interpreter_call`)
+// IKUT di-mask karena formatnya item terpisah dan tidak lewat `content`.
 //
 // Semua fungsi fail-open: error apa pun → teks dikembalikan apa adanya.
 
@@ -269,6 +271,95 @@ function maskTextParts(parts, customPatterns, ctx) {
   }
 }
 
+// --- Output tool Responses API (adaptasi OmniRoute responsesToolOutput.ts) ---
+// Item `*_output` menyimpan hasil di `output`; hosted tool calls di field
+// khusus. Semua string teks di dalamnya di-mask, kecuali nilai opaque
+// (media/base64) dan nama part pendek pada kunci `type`.
+const HOSTED_RESULT_FIELDS = {
+  mcp_call: ["output", "error"],
+  file_search_call: ["results"],
+  code_interpreter_call: ["outputs"],
+};
+const MAX_TOOL_OUTPUT_DEPTH = 100_000;
+const MIN_BLOB_LENGTH = 256;
+const BASE64_DATA_URL = /^data:[^,]*;base64,/i;
+const NOT_BLOB = /[^A-Za-z0-9+/=]/;
+const PART_NAME = /^[A-Za-z0-9][A-Za-z0-9_.+/-]{0,63}$/;
+
+// Label field (image_url/data/...) tidak menentukan: yang menentukan isinya.
+// String panjang yang seluruhnya base64 → dianggap blob opaque dan dilewati;
+// nilai pendek berlabel media tetap dianggap teks dan di-mask.
+function isOpaqueValue(value) {
+  if (typeof value !== "string" || !value) return false;
+  if (BASE64_DATA_URL.test(value)) return true;
+  if (value.length < MIN_BLOB_LENGTH) return false;
+  const compact = value.replace(/\s+/g, "");
+  if (compact.length < MIN_BLOB_LENGTH) return false;
+  return !NOT_BLOB.test(compact);
+}
+
+function maskToolString(value, customPatterns, ctx) {
+  if (typeof value !== "string" || isOpaqueValue(value)) return value;
+  return maskTextWithContext(value, customPatterns, ctx);
+}
+
+function maskResponsesToolValue(root, customPatterns, ctx) {
+  if (typeof root === "string") return maskToolString(root, customPatterns, ctx);
+  if (!root || typeof root !== "object") return root;
+  const visited = new WeakSet();
+  const queue = [{ node: root, depth: 0 }];
+  for (let qi = 0; qi < queue.length; qi += 1) {
+    const { node, depth } = queue[qi];
+    if (depth > MAX_TOOL_OUTPUT_DEPTH || visited.has(node)) continue;
+    visited.add(node);
+    if (Array.isArray(node)) {
+      for (let i = 0; i < node.length; i += 1) {
+        const v = node[i];
+        if (typeof v === "string") {
+          node[i] = maskToolString(v, customPatterns, ctx);
+        } else if (v && typeof v === "object") {
+          queue.push({ node: v, depth: depth + 1 });
+        }
+      }
+      continue;
+    }
+    for (const [key, v] of Object.entries(node)) {
+      if (typeof v === "string") {
+        if (key === "type" && PART_NAME.test(v)) continue;
+        node[key] = maskToolString(v, customPatterns, ctx);
+      } else if (v && typeof v === "object") {
+        queue.push({ node: v, depth: depth + 1 });
+      }
+    }
+  }
+  return root;
+}
+
+// custom_tool_call_output kadang berupa wrapper JSON `{"output": "..."}`.
+// Bila valid dan punya `output` string, mask objek hasil parse lalu serialisasi
+// ulang; bila rusak, mask string aslinya (fail-open).
+function maskCustomToolOutput(output, customPatterns, ctx) {
+  if (typeof output !== "string") return maskResponsesToolValue(output, customPatterns, ctx);
+  if (output.trimStart().startsWith("{")) {
+    try {
+      const parsed = JSON.parse(output);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && typeof parsed.output === "string") {
+        const before = JSON.stringify(parsed);
+        const masked = maskResponsesToolValue(parsed, customPatterns, ctx);
+        const after = JSON.stringify(masked);
+        // Tidak ada PII → kembalikan string asli (jangan ubah format).
+        return after === before ? output : after;
+      }
+    } catch { /* wrapper rusak → mask string asli */ }
+  }
+  return maskResponsesToolValue(output, customPatterns, ctx);
+}
+
+function toolOutputFields(item) {
+  if (typeof item?.type === "string" && item.type.endsWith("_output")) return ["output"];
+  return HOSTED_RESULT_FIELDS[item?.type] || null;
+}
+
 /**
  * Mask body request IN-PLACE (mutasi — seperti RTK). Mengembalikan konteks
  * (peta placeholder) bila ada yang ter-mask, atau null bila tidak ada.
@@ -301,14 +392,12 @@ export function maskRequestBody(body, customPatternsInput) {
       }
     }
     // Responses API: input string atau input[] (message / function_call /
-    // custom_tool_call / reasoning items) + instructions.
+    // custom_tool_call / reasoning / tool output items) + instructions.
     if (typeof body.input === "string") {
       body.input = maskTextWithContext(body.input, customPatterns, ctx);
     } else if (Array.isArray(body.input)) {
       for (const item of body.input) {
         if (!item || typeof item !== "object") continue;
-        // Isi output tool harus verbatim (analog role:"tool" di Chat Completions).
-        if (item.type === "function_call_output") continue;
         const itemType = item.type || (item.role ? "message" : null);
         if (itemType === "message") {
           if (typeof item.content === "string") {
@@ -330,6 +419,18 @@ export function maskRequestBody(body, customPatternsInput) {
         } else if (itemType === "reasoning") {
           if (Array.isArray(item.summary)) maskTextParts(item.summary, customPatterns, ctx);
           if (Array.isArray(item.content)) maskTextParts(item.content, customPatterns, ctx);
+        }
+        const outputFields = toolOutputFields(item);
+        if (outputFields) {
+          for (const field of outputFields) {
+            if (!(field in item)) continue;
+            const value = item[field];
+            if (itemType === "custom_tool_call_output" && field === "output") {
+              item[field] = maskCustomToolOutput(value, customPatterns, ctx);
+            } else if (typeof value === "string" || (value && typeof value === "object")) {
+              item[field] = maskResponsesToolValue(value, customPatterns, ctx);
+            }
+          }
         }
       }
     }

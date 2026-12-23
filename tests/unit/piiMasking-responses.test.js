@@ -76,7 +76,7 @@ describe("maskRequestBody — Responses API", () => {
     expect(body.input[1].arguments).toBe("{bukan json a@b.com");
   });
 
-  it("custom_tool_call.input di-mask; function_call_output tidak disentuh (verbatim)", () => {
+  it("custom_tool_call.input dan function_call_output sama-sama di-mask", () => {
     const body = {
       input: [
         { type: "custom_tool_call", call_id: "c1", name: "exec", input: "kirim ke a@b.com" },
@@ -86,7 +86,7 @@ describe("maskRequestBody — Responses API", () => {
     const ctx = maskRequestBody(body);
     expect(ctx).not.toBeNull();
     expect(body.input[0].input).toBe("kirim ke [EMAIL_1]");
-    expect(body.input[1].output).toBe("hasil tool a@b.com");
+    expect(body.input[1].output).toBe("hasil tool [EMAIL_1]");
   });
 
   it("refusal part + reasoning summary di-mask", () => {

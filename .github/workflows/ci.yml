@@ -416,6 +416,7 @@ jobs:
             unit/free-noauth-surfaces.test.js \
             unit/kilo-gateway-noauth.test.js \
             unit/piiMasking-responses.test.js \
+            unit/piiMasking-responses-tool-output.test.js \
             unit/guardrails-responses.test.js \
             unit/request-logger-masking.test.js \
             unit/claude-header-forwarding.test.js \
