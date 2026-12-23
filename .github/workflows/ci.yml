@@ -4,7 +4,7 @@ name: CI
 # run tidak saling cancel. Tanpa secrets, tanpa publish.
 on:
   push:
-    branches: [rebuild, main, master]
+    branches: [rebuild, main, master, "gentcode/**"]
   pull_request:
   # Gerbang publish: publish-npm/docker memanggil workflow ini untuk
   # commit tag yang sama; publish hanya jalan bila semua job hijau.
