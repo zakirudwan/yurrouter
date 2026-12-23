@@ -34,6 +34,14 @@ function setAuth(headers, spec, token) {
 
 // Resolve auth onto headers from a descriptor.
 function applyAuth(headers, desc, credentials) {
+  // Keyless opsional (mis. Kilo Gateway anonim): tanpa kredensial asli,
+  // jangan kirim "Bearer public"/"Bearer undefined" — upstream menolaknya.
+  // Kredensial asli (bila ada) tetap dikirim untuk tier berbayar.
+  const token = credentials?.apiKey || credentials?.accessToken;
+  if (desc.optional && (!token || token === "public" || token === "anonymous")) {
+    if (desc.anthropicVersion && !headers["anthropic-version"]) headers["anthropic-version"] = ANTHROPIC_API_VERSION;
+    return;
+  }
   if (desc.combined) {
     // combined providers always set the header (legacy behavior, incl. noAuth → "Bearer undefined")
     setAuth(headers, desc, credentials.apiKey || credentials.accessToken);

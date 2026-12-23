@@ -305,9 +305,14 @@ export default function ProviderDetailPage() {
       }
     : (OAUTH_PROVIDERS[providerId] || APIKEY_PROVIDERS[providerId] || FREE_PROVIDERS[providerId] || FREE_TIER_PROVIDERS[providerId] || WEB_COOKIE_PROVIDERS[providerId]);
   const authModes = providerInfo?.authModes || [];
-  const isOAuth = !!OAUTH_PROVIDERS[providerId] || !!FREE_PROVIDERS[providerId] || authModes.includes("oauth");
-  const supportsApiKeyAuth = !!APIKEY_PROVIDERS[providerId] || authModes.includes("apikey");
   const isFreeNoAuth = !!FREE_PROVIDERS[providerId]?.noAuth;
+  // optionalAuth (mis. Kilo Gateway): gratis tanpa key, tapi API key opsional
+  // untuk tier berbayar tetap bisa ditambah. Klasifikasi OAuth tidak boleh
+  // membajak tombol tambah koneksi provider yang hanya mendukung apiKey.
+  const isOptionalAuth = isFreeNoAuth && FREE_PROVIDERS[providerId]?.optionalAuth === true;
+  const isOAuth = (!!OAUTH_PROVIDERS[providerId] || !!FREE_PROVIDERS[providerId] || authModes.includes("oauth"))
+    && !(isOptionalAuth && !authModes.includes("oauth"));
+  const supportsApiKeyAuth = !!APIKEY_PROVIDERS[providerId] || authModes.includes("apikey");
   const staticModels = getModelsByProviderId(providerId);
   const models = LIVE_MODEL_CATALOG_PROVIDERS.has(providerId) && liveModels.length > 0
     ? liveModels
@@ -546,9 +551,9 @@ export default function ProviderDetailPage() {
     }
   }, []);
 
-  // Fetch free models from Kilo API for kilocode provider
+  // Fetch free models from Kilo API for kilocode and keyless kilo-gateway
   useEffect(() => {
-    if (providerId !== "kilocode") return;
+    if (providerId !== "kilocode" && providerId !== "kilo-gateway") return;
     fetch("/api/providers/kilo/free-models")
       .then((res) => res.json())
       .then((data) => { if (data.models?.length) setKiloFreeModels(data.models); })
@@ -2683,9 +2688,8 @@ export default function ProviderDetailPage() {
       )}
 
       {/* Connections */}
-      {isFreeNoAuth ? (
-        <NoAuthProxyCard providerId={providerId} />
-      ) : (
+      {isFreeNoAuth && <NoAuthProxyCard providerId={providerId} />}
+      {(!isFreeNoAuth || isOptionalAuth) && (
         <Card>
           <div className="mb-4 flex flex-col gap-3">
             <div className="flex min-w-0 flex-wrap items-center gap-2">

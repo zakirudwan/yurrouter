@@ -248,21 +248,33 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
     // menemukan koneksi aktif lalu mengembalikan null. Tanpa baris
     // koneksi sama sekali tetap virtual (itulah kasus normalnya), dan
     // baris aktif sebagian juga tetap virtual seperti sebelumnya.
-    // Cek baris tersimpan hanya untuk kasus no-auth ini.
+    // Kecuali provider optionalAuth (mis. Kilo Gateway: API key opsional):
+    // koneksi API key aktif milik user menang atas koneksi virtual; virtual
+    // hanya fallback bila tidak ada koneksi aktif. Cek baris tersimpan hanya
+    // untuk kasus no-auth ini.
+    const noAuthEntry = FREE_PROVIDERS[providerId];
     let noAuthDeactivated = false;
-    if (FREE_PROVIDERS[providerId]?.noAuth) {
+    let noAuthUsesVirtual = false;
+    if (noAuthEntry?.noAuth) {
       const stored = await getProviderConnections({ provider: providerId });
       noAuthDeactivated =
         stored.length > 0 && stored.every((c) => c?.isActive === false);
       if (noAuthDeactivated) {
         log.warn("AUTH", `${provider} | no-auth provider deactivated (all stored connections inactive), no virtual connection`);
       }
+      const hasActiveStored = stored.some((c) => c?.isActive !== false);
+      noAuthUsesVirtual = !noAuthDeactivated
+        && (noAuthEntry.optionalAuth !== true || !hasActiveStored);
     }
-    if (strictPreferredConnectionId && FREE_PROVIDERS[providerId]?.noAuth) {
-      // Provider noAuth tidak punya akun nyata untuk dipin.
+    if (noAuthEntry?.noAuth && noAuthEntry.optionalAuth !== true && strictPreferredConnectionId) {
+      // Provider noAuth murni tidak punya akun nyata untuk dipin.
       return pinnedUnavailable();
     }
-    if (FREE_PROVIDERS[providerId]?.noAuth && !noAuthDeactivated) {
+    if (noAuthUsesVirtual) {
+      if (strictPreferredConnectionId) {
+        // optionalAuth tanpa koneksi user aktif: jangan diam-diam pakai koneksi virtual.
+        return pinnedUnavailable();
+      }
       const settings = await getSettings();
       const override = (settings.providerStrategies || {})[providerId] || {};
       const strategy = override.rotateStrategy || "none";

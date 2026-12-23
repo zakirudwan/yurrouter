@@ -1,5 +1,5 @@
 /**
- * Provider free no-auth LLM (opencode, devin-cli, pollinations) di
+ * Provider free no-auth LLM (opencode, devin-cli, pollinations, kilo-gateway) di
  * permukaan statistik: helper server freeNoAuth.js, universe
  * free-rankings, dan Radar.
  *
@@ -20,9 +20,9 @@ import { buildFreeRankings } from "@/lib/yur/freeRankings.js";
 import { buildRadarData } from "@/lib/yur/radar.js";
 
 describe("listFreeNoAuthLlmProviders — registry asli", () => {
-  it("tanpa koneksi: tepat opencode, devin-cli, pollinations + model LLM statis", () => {
+  it("tanpa koneksi: tepat opencode, devin-cli, pollinations, kilo-gateway + model LLM statis", () => {
     const providers = listFreeNoAuthLlmProviders({ allConnections: [] });
-    expect(providers.map((p) => p.id).sort()).toEqual(["devin-cli", "opencode", "pollinations"]);
+    expect(providers.map((p) => p.id).sort()).toEqual(["devin-cli", "kilo-gateway", "opencode", "pollinations"]);
     for (const p of providers) {
       expect(p.models.length, p.id).toBeGreaterThan(0);
       for (const m of p.models) {
@@ -72,7 +72,7 @@ describe("listFreeNoAuthLlmProviders — registry asli", () => {
   it("withFreeNoAuthProviders menggabung tanpa mengubah input", () => {
     const live = new Set(["antigravity"]);
     const merged = withFreeNoAuthProviders(live, [{ provider: "opencode", isActive: false }]);
-    expect([...merged].sort()).toEqual(["antigravity", "devin-cli", "pollinations"]);
+    expect([...merged].sort()).toEqual(["antigravity", "devin-cli", "kilo-gateway", "pollinations"]);
     expect([...live]).toEqual(["antigravity"]);
   });
 

@@ -20,8 +20,8 @@ fn golden_massal_per_format() {
     // per-format di bawah) hanya bersama kasus baru yang disengaja.
     assert_eq!(
         cases.len(),
-        224,
-        "golden harus persis 224 kasus, dapat {}",
+        226,
+        "golden harus persis 226 kasus, dapat {}",
         cases.len()
     );
     let mut counts = std::collections::BTreeMap::new();
@@ -68,7 +68,7 @@ fn golden_massal_per_format() {
         ("antigravity".to_string(), 69),
         ("claude".to_string(), 35),
         ("gemini".to_string(), 14),
-        ("openai".to_string(), 106),
+        ("openai".to_string(), 108),
     ]
     .into_iter()
     .collect();

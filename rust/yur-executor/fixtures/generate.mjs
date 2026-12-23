@@ -80,6 +80,9 @@ add("openai", "kimi-runtime-oauth-not-repointed", { provider: "kimi", model: "ki
 add("openai", "codebuddy-hooks-via-runtime-transport", { provider: "openai", model: "glm-5", stream: true, credentials: { accessToken: "cb-token", runtimeTransport: { baseUrl: "https://copilot.tencent.com/v2/chat/completions", headers: { "X-Product": "SaaS" }, auth: { combined: true, header: "Authorization", scheme: "bearer", hooks: ["codebuddyHeaders"] } } }, body: oaBody(), normalizeUuids: true });
 add("openai", "kilocode-org", { provider: "kilocode", model: "m1", stream: false, credentials: { apiKey: "sk-k", providerSpecificData: { orgId: "org-7" } }, body: oaBody() });
 add("openai", "kilocode-no-org", { provider: "kilocode", model: "m1", stream: false, credentials: { apiKey: "sk-k" }, body: oaBody() });
+// Kilo Gateway: transport.auth.optional — virtual "public" tidak mengirim Authorization, API key asli tetap dikirim.
+add("openai", "kilo-gateway-keyless-no-auth", { provider: "kilo-gateway", model: "kilo-auto/free", stream: true, credentials: { accessToken: "public" }, body: oaBody() });
+add("openai", "kilo-gateway-api-key-optional", { provider: "kilo-gateway", model: "kilo-auto/free", stream: true, credentials: { apiKey: "sk-kilo" }, body: oaBody() });
 add("openai", "muse-oauth-version-header", { provider: "muse", model: "muse-1", stream: false, credentials: { accessToken: "at-muse" }, body: oaBody() });
 add("openai", "muse-apikey-no-version-header", { provider: "muse", model: "muse-1", stream: false, credentials: { apiKey: "sk-muse", accessToken: "at-muse" }, body: oaBody() });
 add("openai", "cline-hook-jwt", { provider: "cline", model: "m1", stream: true, credentials: { accessToken: "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig" }, body: oaBody(), captureHost: true });

@@ -1093,6 +1093,7 @@
   "kilo-gateway": {
     "baseUrl": "https://api.kilo.ai/api/gateway/chat/completions",
     "validateUrl": "https://api.kilo.ai/api/gateway/models",
+    "noAuth": true,
     "format": "openai"
   },
   "llm7": {
