@@ -1,7 +1,8 @@
 name: CI
 
 # Adaptasi selektif OmniRoute: antrean install/build/test terlindungi,
-# run tidak saling cancel. Tanpa secrets, tanpa publish.
+# run tidak saling cancel (kecuali duplikat push/pull_request branch gentcode/**).
+# Tanpa secrets, tanpa publish.
 on:
   push:
     branches: [rebuild, main, master, "gentcode/**"]
@@ -27,8 +28,12 @@ on:
         default: false
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: false
+  # Push gentcode/** dan pull_request-nya memicu dua ref berbeda
+  # (refs/heads/... vs refs/pull/N/merge). Satukan group per nama branch
+  # hanya untuk gentcode/** supaya duplikat itu saling menggantikan; ref lain
+  # tetap memakai group lama dan antre tanpa saling cancel.
+  group: ci-${{ (github.event_name == 'pull_request' && startsWith(github.head_ref, 'gentcode/') && github.head_ref) || (github.event_name == 'push' && startsWith(github.ref_name, 'gentcode/') && github.ref_name) || github.ref }}
+  cancel-in-progress: ${{ (github.event_name == 'pull_request' && startsWith(github.head_ref, 'gentcode/')) || (github.event_name == 'push' && startsWith(github.ref_name, 'gentcode/')) }}
   queue: max
 
 permissions:
