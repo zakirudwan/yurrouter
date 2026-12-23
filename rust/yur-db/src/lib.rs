@@ -1539,8 +1539,8 @@ impl YurDb {
     /// Baris yurScanResults kind='eval' untuk GET /api/yur/evals
     /// (batch API #31): SQL identik listEvalResults JS —
     /// `SELECT * FROM yurScanResults WHERE kind = 'eval'` + filter
-    /// provider/model opsional `AND provider = ?` / `AND model = ?`
-    /// + `ORDER BY id DESC LIMIT ?`. None bila ada BLOB, integer di
+    /// provider/model opsional `AND provider = ?` / `AND model = ?`,
+    /// lalu `ORDER BY id DESC LIMIT ?`. None bila ada BLOB, integer di
     /// luar safe JS, atau REAL non-finite (pemanggil fallback Node).
     pub fn list_eval_result_rows(
         &self,
@@ -1563,6 +1563,115 @@ impl YurDb {
         let bound: Vec<&dyn rusqlite::ToSql> =
             params.iter().map(|v| v as &dyn rusqlite::ToSql).collect();
         self.rows_as_json_checked(&sql, &bound)
+    }
+
+    /// Baris yurRoutingLog untuk GET /api/yur/routing/decisions
+    /// (batch API #32): SQL identik `listRoutingDecisions({
+    /// mode, limit })` JS — `SELECT * FROM yurRoutingLog` +
+    /// `WHERE mode = ?` bila mode truthy + `ORDER BY id DESC
+    /// LIMIT ?`. SELECT * supaya urutan kolom sama dengan driver
+    /// JS. None bila ada BLOB, integer di luar safe JS, atau
+    /// REAL non-finite -> pemanggil fallback Node.
+    pub fn list_routing_decisions(
+        &self,
+        mode: Option<&str>,
+        limit: i64,
+    ) -> Result<Option<Vec<serde_json::Value>>> {
+        let mut sql = String::from("SELECT * FROM yurRoutingLog");
+        let mut params: Vec<rusqlite::types::Value> = Vec::new();
+        if let Some(mode) = mode {
+            sql.push_str(" WHERE mode = ?");
+            params.push(rusqlite::types::Value::Text(mode.to_string()));
+        }
+        sql.push_str(" ORDER BY id DESC LIMIT ?");
+        params.push(rusqlite::types::Value::Integer(limit));
+        let bound: Vec<&dyn rusqlite::ToSql> =
+            params.iter().map(|v| v as &dyn rusqlite::ToSql).collect();
+        self.rows_as_json_checked(&sql, &bound)
+    }
+
+    /// Satu baris yurRoutingLog by id untuk GET
+    /// /api/yur/routing/decisions?id= (batch API #32). SQL
+    /// `SELECT * FROM yurRoutingLog WHERE id = ?` dengan ikatan
+    /// angka JS (REAL/INTEGER affinity SQLite sama dengan driver
+    /// Node).
+    pub fn routing_decision_row(&self, id: f64) -> Result<ByIdRow> {
+        let Some(mut rows) =
+            self.rows_as_json_checked("SELECT * FROM yurRoutingLog WHERE id = ?", &[&id])?
+        else {
+            return Ok(ByIdRow::Fallback);
+        };
+        Ok(match rows.len() {
+            0 => ByIdRow::NotFound,
+            1 => ByIdRow::Found(rows.remove(0)),
+            _ => ByIdRow::Fallback,
+        })
+    }
+
+    /// `countRoutingDecisions({ mode })` JS untuk GET
+    /// /api/yur/routing/decisions (batch API #32): `SELECT
+    /// COUNT(*) AS c FROM yurRoutingLog` (+ `WHERE mode = ?`).
+    /// None bila hasil bukan integer >= 0 yang aman di JS.
+    pub fn count_routing_decisions(&self, mode: Option<&str>) -> Result<Option<i64>> {
+        let count: rusqlite::types::Value = match mode {
+            Some(mode) => self.conn.query_row(
+                "SELECT COUNT(*) AS c FROM yurRoutingLog WHERE mode = ?",
+                [mode],
+                |row| row.get(0),
+            )?,
+            None => self
+                .conn
+                .query_row("SELECT COUNT(*) AS c FROM yurRoutingLog", [], |row| {
+                    row.get(0)
+                })?,
+        };
+        match count {
+            rusqlite::types::Value::Integer(n) if (0..=9_007_199_254_740_991).contains(&n) => {
+                Ok(Some(n))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// Daftar sesi chat untuk GET /api/yur/chat (batch API #32):
+    /// SQL identik `listChatSessions(50)` JS — `SELECT s.*,
+    /// (SELECT COUNT(*) FROM yurChatMessages m WHERE m.sessionId
+    /// = s.id) AS messageCount FROM yurChatSessions s ORDER BY
+    /// s.updatedAt DESC LIMIT ?`. None bila ada nilai tak
+    /// tercerminkan -> pemanggil fallback Node.
+    pub fn list_chat_sessions(&self, limit: i64) -> Result<Option<Vec<serde_json::Value>>> {
+        self.rows_as_json_checked(
+            "SELECT s.*, (SELECT COUNT(*) FROM yurChatMessages m \
+             WHERE m.sessionId = s.id) AS messageCount \
+             FROM yurChatSessions s ORDER BY s.updatedAt DESC LIMIT ?",
+            &[&limit],
+        )
+    }
+
+    /// Satu sesi chat by id untuk GET /api/yur/chat?sessionId=
+    /// (batch API #32): SQL `SELECT * FROM yurChatSessions WHERE
+    /// id = ?`.
+    pub fn chat_session_row(&self, id: &str) -> Result<ByIdRow> {
+        let Some(mut rows) =
+            self.rows_as_json_checked("SELECT * FROM yurChatSessions WHERE id = ?", &[&id])?
+        else {
+            return Ok(ByIdRow::Fallback);
+        };
+        Ok(match rows.len() {
+            0 => ByIdRow::NotFound,
+            1 => ByIdRow::Found(rows.remove(0)),
+            _ => ByIdRow::Fallback,
+        })
+    }
+
+    /// Pesan-pesan satu sesi chat untuk GET
+    /// /api/yur/chat?sessionId= (batch API #32): SQL `SELECT *
+    /// FROM yurChatMessages WHERE sessionId = ? ORDER BY id ASC`.
+    pub fn chat_messages(&self, session_id: &str) -> Result<Option<Vec<serde_json::Value>>> {
+        self.rows_as_json_checked(
+            "SELECT * FROM yurChatMessages WHERE sessionId = ? ORDER BY id ASC",
+            &[&session_id],
+        )
     }
 
     /// Baris yurNotifications urut id DESC untuk GET
@@ -2055,5 +2164,174 @@ mod tests {
         };
         assert!(missing.kv_get_scalar("yur", "x").is_err());
         assert!(missing.list_eval_result_rows(None, None, 50).is_err());
+    }
+
+    #[test]
+    fn routing_decisions_dan_chat_rows() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE yurRoutingLog (
+               id INTEGER PRIMARY KEY AUTOINCREMENT,
+               createdAt TEXT NOT NULL,
+               mode TEXT NOT NULL DEFAULT 'live',
+               sessionId TEXT,
+               apiKeyHash TEXT,
+               promptChars INTEGER,
+               score INTEGER,
+               tier TEXT,
+               strategy TEXT,
+               reasons TEXT,
+               steps TEXT,
+               chosenModel TEXT,
+               actualModel TEXT,
+               candidates TEXT,
+               escalations TEXT,
+               outcome TEXT,
+               latencyMs INTEGER,
+               costMicroUsd INTEGER,
+               shadowDiffers INTEGER DEFAULT 0,
+               judge TEXT
+             );
+             INSERT INTO yurRoutingLog
+               (createdAt, mode, reasons, steps, candidates, escalations, judge, outcome)
+               VALUES
+               ('t1', 'live', '[\"a\"]', NULL, '{rusak', '123', NULL, 'ok'),
+               ('t2', 'shadow', NULL, '{\"2\":2,\"b\":1}', '[1]', NULL, '{\"x\":true}', 'fail'),
+               ('t3', 'live', '\"teks\"', 'true', 'null', '[]', 'null', 'ok');
+             CREATE TABLE yurChatSessions (
+               id TEXT PRIMARY KEY,
+               title TEXT,
+               provider TEXT,
+               model TEXT,
+               createdAt TEXT NOT NULL,
+               updatedAt TEXT NOT NULL
+             );
+             CREATE TABLE yurChatMessages (
+               id INTEGER PRIMARY KEY AUTOINCREMENT,
+               sessionId TEXT NOT NULL,
+               role TEXT NOT NULL,
+               content TEXT NOT NULL,
+               model TEXT,
+               latencyMs INTEGER,
+               promptTokens INTEGER,
+               completionTokens INTEGER,
+               createdAt TEXT NOT NULL
+             );
+             INSERT INTO yurChatSessions VALUES
+               ('s1', 'Satu', 'p', 'm', 't1', 't3'),
+               ('s2', NULL, NULL, NULL, 't1', 't2');
+             INSERT INTO yurChatMessages
+               (sessionId, role, content, createdAt)
+               VALUES ('s1', 'user', 'hi', 't1'),
+                      ('s1', 'assistant', 'hello', 't2'),
+                      ('s2', 'user', 'x', 't3');",
+        )
+        .unwrap();
+        let db = YurDb { conn };
+
+        let live = db
+            .list_routing_decisions(Some("live"), 100)
+            .unwrap()
+            .unwrap();
+        assert_eq!(live.len(), 2);
+        assert_eq!(live[0]["id"], 3);
+        assert_eq!(live[1]["id"], 1);
+        assert_eq!(live[0]["reasons"], "\"teks\"");
+        let all = db.list_routing_decisions(None, 2).unwrap().unwrap();
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[0]["id"], 3);
+        assert_eq!(all[1]["id"], 2);
+        assert_eq!(all[1]["steps"], "{\"2\":2,\"b\":1}");
+
+        assert_eq!(db.count_routing_decisions(None).unwrap(), Some(3));
+        assert_eq!(db.count_routing_decisions(Some("live")).unwrap(), Some(2));
+        assert_eq!(db.count_routing_decisions(Some("shadow")).unwrap(), Some(1));
+        assert_eq!(db.count_routing_decisions(Some("x")).unwrap(), Some(0));
+
+        assert_eq!(
+            db.routing_decision_row(2.0).unwrap(),
+            ByIdRow::Found(serde_json::json!({
+                "id": 2,
+                "createdAt": "t2",
+                "mode": "shadow",
+                "sessionId": null,
+                "apiKeyHash": null,
+                "promptChars": null,
+                "score": null,
+                "tier": null,
+                "strategy": null,
+                "reasons": null,
+                "steps": "{\"2\":2,\"b\":1}",
+                "chosenModel": null,
+                "actualModel": null,
+                "candidates": "[1]",
+                "escalations": null,
+                "outcome": "fail",
+                "latencyMs": null,
+                "costMicroUsd": null,
+                "shadowDiffers": 0,
+                "judge": "{\"x\":true}",
+            }))
+        );
+        assert_eq!(db.routing_decision_row(99.0).unwrap(), ByIdRow::NotFound);
+
+        let chats = db.list_chat_sessions(50).unwrap().unwrap();
+        assert_eq!(chats.len(), 2);
+        assert_eq!(chats[0]["id"], "s1");
+        assert_eq!(chats[0]["messageCount"], 2);
+        assert_eq!(chats[1]["id"], "s2");
+        assert_eq!(chats[1]["messageCount"], 1);
+        let keys: Vec<&str> = chats[0]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            keys,
+            [
+                "id",
+                "title",
+                "provider",
+                "model",
+                "createdAt",
+                "updatedAt",
+                "messageCount"
+            ]
+        );
+        assert_eq!(
+            db.chat_session_row("s1").unwrap(),
+            ByIdRow::Found(serde_json::json!({
+                "id": "s1", "title": "Satu", "provider": "p",
+                "model": "m", "createdAt": "t1", "updatedAt": "t3",
+            }))
+        );
+        assert_eq!(db.chat_session_row("x").unwrap(), ByIdRow::NotFound);
+        let msgs = db.chat_messages("s1").unwrap().unwrap();
+        assert_eq!(msgs.len(), 2);
+        assert_eq!(msgs[0]["role"], "user");
+        assert_eq!(msgs[1]["content"], "hello");
+
+        // BLOB -> fallback.
+        db.conn
+            .execute_batch("UPDATE yurChatMessages SET content = x'00' WHERE id = 1;")
+            .unwrap();
+        assert_eq!(db.chat_messages("s1").unwrap(), None);
+        db.conn
+            .execute_batch("UPDATE yurRoutingLog SET reasons = x'00' WHERE id = 1;")
+            .unwrap();
+        assert_eq!(db.list_routing_decisions(None, 10).unwrap(), None);
+        assert_eq!(db.routing_decision_row(1.0).unwrap(), ByIdRow::Fallback);
+
+        // Tabel hilang -> Err.
+        let missing = YurDb {
+            conn: Connection::open_in_memory().unwrap(),
+        };
+        assert!(missing.list_routing_decisions(None, 10).is_err());
+        assert!(missing.count_routing_decisions(None).is_err());
+        assert!(missing.routing_decision_row(1.0).is_err());
+        assert!(missing.list_chat_sessions(50).is_err());
+        assert!(missing.chat_session_row("s1").is_err());
+        assert!(missing.chat_messages("s1").is_err());
     }
 }

@@ -12134,6 +12134,14 @@ CREATE INDEX idx_ysr_created ON yurScanResults(createdAt DESC);
         [r.status, r.json?.fallback, r.json?.url, fallbackHits],
         [200, true, p, hits + 1]);
     }
+    // Kembalikan kv sesudah tes drop: guard sesi (session_claims)
+    // membaca kv, tanpa ini semua batch sesudah #31 fallback.
+    db.exec(`
+CREATE TABLE kv (scope TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL,
+  PRIMARY KEY (scope, key));
+INSERT INTO kv VALUES ('yur', 'sessionVersion', '3');
+INSERT INTO kv VALUES ('yur', 'revokedSessions', '{"jti-revoked": 9999999999}');
+`);
     db.exec("DROP TABLE yurScanResults");
     {
       const hits = fallbackHits;
@@ -12160,13 +12168,592 @@ CREATE INDEX idx_ysr_created ON yurScanResults(createdAt DESC);
   } finally { pub31.child.kill(); }
 }
 
+// ===== Batch API #32: yur/routing/decisions + yur/chat read-only =====
+// GET /api/yur/routing/decisions (yurRoutingLog list/count atau detail by id,
+// parseJson kolom JSON) + GET /api/yur/chat (yurChatSessions + yurChatMessages
+// daftar limit 50 atau detail + messages). Referensi pakai node:sqlite lokal
+// dan modul jsonCol hidup.
+{
+  const net = await import("node:net");
+  const repoRoot32 = path.resolve(here, "../../..");
+  const decisionsRouteSrc32 = fs.readFileSync(
+    path.join(repoRoot32, "src/app/api/yur/routing/decisions/route.js"), "utf8");
+  const chatRouteSrc32 = fs.readFileSync(
+    path.join(repoRoot32, "src/app/api/yur/chat/route.js"), "utf8");
+  const yurRepoSrc32 = fs.readFileSync(
+    path.join(repoRoot32, "src/lib/db/repos/yurRepo.js"), "utf8");
+  const jsonColSrc32 = fs.readFileSync(
+    path.join(repoRoot32, "src/lib/db/helpers/jsonCol.js"), "utf8");
+  check("batch32 source assert routing/decisions + chat",
+    [decisionsRouteSrc32.includes('const id = searchParams.get("id");'),
+     decisionsRouteSrc32.includes('if (!row) return NextResponse.json({ error: "keputusan tidak ditemukan" }, { status: 404 });'),
+     decisionsRouteSrc32.includes("return NextResponse.json({ decision: row });"),
+     decisionsRouteSrc32.includes('const mode = searchParams.get("mode") || null;'),
+     decisionsRouteSrc32.includes("const limit = Math.max(1, Math.min(500, Number(searchParams.get(\"limit\")) || 100));"),
+     decisionsRouteSrc32.includes("return NextResponse.json({ decisions, total, liveCount, shadowCount });"),
+     decisionsRouteSrc32.includes('"Gagal memuat log routing"'),
+     chatRouteSrc32.includes('const sessionId = searchParams.get("sessionId");'),
+     chatRouteSrc32.includes('if (!session) return NextResponse.json({ error: "Sesi tidak ditemukan" }, { status: 404 });'),
+     chatRouteSrc32.includes("return NextResponse.json({ session });"),
+     chatRouteSrc32.includes("const sessions = await listChatSessions(50);"),
+     chatRouteSrc32.includes("return NextResponse.json({ sessions });"),
+     chatRouteSrc32.includes('"Gagal memuat chat"'),
+     yurRepoSrc32.includes('SELECT * FROM yurRoutingLog${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY id DESC LIMIT ?${offsetClause}'),
+     yurRepoSrc32.includes("reasons: parseJson(r.reasons, []),"),
+     yurRepoSrc32.includes("judge: parseJson(r.judge, null),"),
+     yurRepoSrc32.includes("SELECT * FROM yurRoutingLog WHERE id = ?"),
+     yurRepoSrc32.includes("SELECT COUNT(*) AS c FROM yurRoutingLog WHERE mode = ?"),
+     yurRepoSrc32.includes("FROM yurChatSessions s ORDER BY s.updatedAt DESC LIMIT ?"),
+     yurRepoSrc32.includes("SELECT * FROM yurChatMessages WHERE sessionId = ? ORDER BY id ASC"),
+     jsonColSrc32.includes("export function parseJson(str, fallback = null)"),
+     jsonColSrc32.includes("try { return JSON.parse(str); } catch { return fallback; }")],
+    Array(22).fill(true));
+
+  const { parseJson: parseJson32 } = await import(pathToFileURL(
+    path.join(repoRoot32, "src/lib/db/helpers/jsonCol.js")).href);
+  const stripNul32 = (s) => s.includes("\0") ? s.replace(/\0/g, "") : s;
+
+  db.exec(`
+CREATE TABLE yurRoutingLog (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  createdAt TEXT NOT NULL,
+  mode TEXT NOT NULL DEFAULT 'live',
+  sessionId TEXT,
+  apiKeyHash TEXT,
+  promptChars INTEGER,
+  score INTEGER,
+  tier TEXT,
+  strategy TEXT,
+  reasons TEXT,
+  steps TEXT,
+  chosenModel TEXT,
+  actualModel TEXT,
+  candidates TEXT,
+  escalations TEXT,
+  outcome TEXT,
+  latencyMs INTEGER,
+  costMicroUsd INTEGER,
+  shadowDiffers INTEGER DEFAULT 0,
+  judge TEXT
+);
+CREATE INDEX idx_yrl_created ON yurRoutingLog(createdAt DESC);
+CREATE INDEX idx_yrl_mode ON yurRoutingLog(mode);
+CREATE TABLE yurChatSessions (
+  id TEXT PRIMARY KEY,
+  title TEXT,
+  provider TEXT,
+  model TEXT,
+  createdAt TEXT NOT NULL,
+  updatedAt TEXT NOT NULL
+);
+CREATE TABLE yurChatMessages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  sessionId TEXT NOT NULL,
+  role TEXT NOT NULL,
+  content TEXT NOT NULL,
+  model TEXT,
+  latencyMs INTEGER,
+  promptTokens INTEGER,
+  completionTokens INTEGER,
+  createdAt TEXT NOT NULL
+);
+CREATE INDEX idx_ycm_session ON yurChatMessages(sessionId, id);
+`);
+  const insDec32 = db.prepare(`INSERT INTO yurRoutingLog
+    (createdAt, mode, sessionId, apiKeyHash, promptChars, score, tier, strategy,
+     reasons, steps, chosenModel, actualModel, candidates, escalations, outcome,
+     latencyMs, costMicroUsd, shadowDiffers, judge)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  insDec32.run("2026-12-20T00:01:00.000Z", "live", "s1", "h1", 120, 80, "ringan", "direct",
+    '["skor"]', '[{"x":1}]', "prov-a/m1", "prov-a/m1", '"teks"', null, "ok",
+    50, 10, 0, '{"model":"j","tier":"abu","2":1,"a":true}');
+  insDec32.run("2026-12-20T00:02:00.000Z", "live", null, null, null, 70, "sedang", "ladder",
+    '123', 'null', "prov-a/m2", "prov-b/m3", '{rusak', 'true', "ok",
+    80, 20, 0, null);
+  insDec32.run("2026-12-20T00:03:00.000Z", "shadow", "s2", "h2", 30, 60, "berat", "smart",
+    '{"b":1,"2":2}', '[]', "prov-b/m1", null, '{}', '"str"', "fail",
+    90, 0, 1, '[]');
+  insDec32.run("2026-12-20T00:04:00.000Z", "live", null, null, 10, 50, "ringan", "direct",
+    null, null, "prov-a/m1", "prov-a/m1", null, null, "ok",
+    10, 5, 0, null);
+  insDec32.run("2026-12-20T00:05:00.000Z", "chaos", null, "h3", 0, 0, null, "chaos:slow",
+    '[1,2]', '"x"', null, "prov-c/m9", 'false', '0', "error",
+    999, 100, 0, '0');
+  insDec32.run("2026-12-20T00:06:00.000Z", "shadow", null, null, 5, 65, "sedang", "smart",
+    'null', 'null', "prov-a/m2", "prov-a/m2", 'null', 'null', "ok",
+    40, 8, 1, 'null');
+  insDec32.run("2026-12-20T00:07:00.000Z", "live", "s3", "h4", 200, 75, "berat", "ladder",
+    '[{"nested":{"z":1,"1":2}}]', '{"a":[1,2]}', "prov-b/m2", "prov-b/m2",
+    '[{"c":3}]', '[{"e":4}]', "ok", 60, 15, 0, '{"raw":"x"}');
+
+  const refDecisionRow32 = (r) => ({
+    ...r,
+    reasons: parseJson32(r.reasons, []),
+    steps: parseJson32(r.steps, []),
+    candidates: parseJson32(r.candidates, []),
+    escalations: parseJson32(r.escalations, []),
+    judge: parseJson32(r.judge, null),
+  });
+  const countDec32 = (mode) => mode
+    ? db.prepare("SELECT COUNT(*) AS c FROM yurRoutingLog WHERE mode = ?")
+        .get(stripNul32(mode)).c
+    : db.prepare("SELECT COUNT(*) AS c FROM yurRoutingLog").get().c;
+  const refDecisions32 = (p) => {
+    const { searchParams } = new URL(`http://127.0.0.1${p}`);
+    const mode = searchParams.get("mode") || null;
+    const limit = Math.max(1, Math.min(500, Number(searchParams.get("limit")) || 100));
+    const rows = mode
+      ? db.prepare("SELECT * FROM yurRoutingLog WHERE mode = ? ORDER BY id DESC LIMIT ?")
+          .all(stripNul32(mode), limit)
+      : db.prepare("SELECT * FROM yurRoutingLog ORDER BY id DESC LIMIT ?").all(limit);
+    return {
+      decisions: rows.map(refDecisionRow32),
+      total: countDec32(null),
+      liveCount: countDec32("live"),
+      shadowCount: countDec32("shadow"),
+    };
+  };
+  const refDecisionDetail32 = (rawId) => {
+    const r = db.prepare("SELECT * FROM yurRoutingLog WHERE id = ?").get(Number(rawId));
+    return r ? { decision: refDecisionRow32(r) }
+      : { error: "keputusan tidak ditemukan" };
+  };
+
+  const insSess32 = db.prepare(`INSERT INTO yurChatSessions
+    (id, title, provider, model, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?)`);
+  insSess32.run("s1", "Sesi satu 🚀", "prov-a", "m1",
+    "2026-12-19T01:00:00.000Z", "2026-12-20T05:00:00.000Z");
+  insSess32.run("s2", null, null, null,
+    "2026-12-19T02:00:00.000Z", "2026-12-20T01:00:00.000Z");
+  insSess32.run("s3", "Sesi tiga", "prov-b", null,
+    "2026-12-19T03:00:00.000Z", "2026-12-20T03:00:00.000Z");
+  for (let i = 1; i <= 50; i++) {
+    insSess32.run(`g${String(i).padStart(2, "0")}`, `Sesi ${i}`, null, "m-x",
+      "2026-12-18T00:00:00.000Z",
+      `2026-12-18T00:${String(i).padStart(2, "0")}:00.000Z`);
+  }
+  const insMsg32 = db.prepare(`INSERT INTO yurChatMessages
+    (sessionId, role, content, model, latencyMs, promptTokens, completionTokens, createdAt)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
+  insMsg32.run("s1", "user", "Halo 🚀\nbaris 2", "m1", null, null, null,
+    "2026-12-20T04:00:00.000Z");
+  insMsg32.run("s1", "assistant", "Hai!", "m1", 120, 10, 5,
+    "2026-12-20T04:00:01.000Z");
+  insMsg32.run("s1", "system", "Sistem", "m1", 0, 0, 0,
+    "2026-12-20T04:00:02.000Z");
+  insMsg32.run("s3", "user", "Tanya", "m1", 50, 3, 2,
+    "2026-12-20T03:00:01.000Z");
+  insMsg32.run("g01", "user", "x", null, 1, 1, 1,
+    "2026-12-18T00:01:01.000Z");
+  insMsg32.run("g01", "assistant", "y", null, 2, 2, 2,
+    "2026-12-18T00:01:02.000Z");
+
+  const refSessions32 = () => ({
+    sessions: db.prepare(
+      `SELECT s.*, (SELECT COUNT(*) FROM yurChatMessages m WHERE m.sessionId = s.id) AS messageCount
+       FROM yurChatSessions s ORDER BY s.updatedAt DESC LIMIT ?`).all(50),
+  });
+  const refChatDetail32 = (idRaw) => {
+    const id = stripNul32(idRaw);
+    const session = db.prepare("SELECT * FROM yurChatSessions WHERE id = ?").get(id);
+    if (!session) return { error: "Sesi tidak ditemukan" };
+    session.messages = db.prepare(
+      "SELECT * FROM yurChatMessages WHERE sessionId = ? ORDER BY id ASC").all(id);
+    return { session };
+  };
+
+  const cli32 = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+  });
+  try {
+    // ---- routing/decisions daftar default ----
+    const decDef32 = await rawReq(cli32.port, "/api/yur/routing/decisions", auth);
+    check("routing decisions default persis referensi",
+      [decDef32.status, decDef32.headers.vary,
+       Object.keys(decDef32.json || {}), decDef32.json],
+      [200, "Origin", ["decisions", "total", "liveCount", "shadowCount"],
+       refDecisions32("/api/yur/routing/decisions")]);
+    check("routing decisions default 7 baris id DESC + urutan kolom + parseJson",
+      [decDef32.json.decisions.length,
+       decDef32.json.decisions.map((r) => r.id),
+       Object.keys(decDef32.json.decisions[0]),
+       decDef32.json.decisions.map((r) => r.reasons),
+       decDef32.json.decisions.map((r) => r.steps),
+       decDef32.json.decisions.map((r) => r.candidates),
+       decDef32.json.decisions.map((r) => r.escalations),
+       decDef32.json.decisions.map((r) => r.judge),
+       decDef32.json.total, decDef32.json.liveCount, decDef32.json.shadowCount],
+      [7, [7, 6, 5, 4, 3, 2, 1],
+       ["id", "createdAt", "mode", "sessionId", "apiKeyHash", "promptChars",
+        "score", "tier", "strategy", "reasons", "steps", "chosenModel",
+        "actualModel", "candidates", "escalations", "outcome", "latencyMs",
+        "costMicroUsd", "shadowDiffers", "judge"],
+       [[{ nested: { "1": 2, z: 1 } }], null, [1, 2], [],
+        { "2": 2, b: 1 }, 123, ["skor"]],
+       [{ a: [1, 2] }, null, "x", [], [], null, [{ x: 1 }]],
+       [[{ c: 3 }], null, false, [], {}, [], "teks"],
+       [[{ e: 4 }], null, 0, [], "str", true, []],
+       [{ raw: "x" }, null, 0, null, [], null,
+        { "2": 1, model: "j", tier: "abu", a: true }],
+       7, 4, 2]);
+
+    // ---- routing/decisions detail by id ----
+    for (const [label, idRaw] of [
+      ["id 7", "7"], ["id 1", "1"], ["id 0x2", "0x2"], ["id 1.0", "1.0"],
+      ["id 1e0", "1e0"], ["id 01", "01"], ["id spasi", "%201%20"],
+    ]) {
+      const p = `/api/yur/routing/decisions?id=${idRaw}`;
+      const r = await rawReq(cli32.port, p, auth);
+      check(`routing decisions detail ${label} persis referensi`,
+        [r.status, r.headers.vary, r.json],
+        [200, "Origin", refDecisionDetail32(
+          new URL(`http://127.0.0.1${p}`).searchParams.get("id"))]);
+    }
+    for (const [label, p] of [
+      ["id 0", "/api/yur/routing/decisions?id=0"],
+      ["id 999", "/api/yur/routing/decisions?id=999"],
+      ["id 1.5", "/api/yur/routing/decisions?id=1.5"],
+      ["id 1e3", "/api/yur/routing/decisions?id=1e3"],
+      ["id spasi", "/api/yur/routing/decisions?id=%20%20"],
+    ]) {
+      const r = await rawReq(cli32.port, p, auth);
+      check(`routing decisions detail ${label} 404`,
+        [r.status, r.headers.vary, r.json],
+        [404, "Origin", { error: "keputusan tidak ditemukan" }]);
+    }
+    {
+      const r = await rawReq(cli32.port,
+        "/api/yur/routing/decisions?id=3&mode=live&limit=1", auth);
+      check("routing decisions id menang atas mode/limit",
+        [r.status, r.json], [200, refDecisionDetail32("3")]);
+    }
+    {
+      const r = await rawReq(cli32.port,
+        "/api/yur/routing/decisions?id=&mode=shadow", auth);
+      check("routing decisions id kosong -> daftar mode shadow",
+        [r.status, r.json],
+        [200, refDecisions32("/api/yur/routing/decisions?id=&mode=shadow")]);
+    }
+    {
+      const r = await rawReq(cli32.port,
+        "/api/yur/routing/decisions?id=1&id=2", auth);
+      check("routing decisions id duplikat pakai pertama",
+        [r.status, r.json?.decision?.id], [200, 1]);
+    }
+
+    // ---- routing/decisions filter mode + limit ----
+    for (const [label, p] of [
+      ["mode live", "/api/yur/routing/decisions?mode=live"],
+      ["mode shadow", "/api/yur/routing/decisions?mode=shadow"],
+      ["mode chaos", "/api/yur/routing/decisions?mode=chaos"],
+      ["mode tak ada", "/api/yur/routing/decisions?mode=entah"],
+      ["mode kosong", "/api/yur/routing/decisions?mode="],
+      ["mode persen-encode", "/api/yur/routing/decisions?mode=li%76e"],
+      ["mode plus jadi spasi", "/api/yur/routing/decisions?mode=li+ve"],
+      ["mode NUL strip", "/api/yur/routing/decisions?mode=live%00"],
+      ["mode duplikat pertama", "/api/yur/routing/decisions?mode=shadow&mode=live"],
+      ["limit 2", "/api/yur/routing/decisions?limit=2"],
+      ["limit 0 -> 100", "/api/yur/routing/decisions?limit=0"],
+      ["limit -5 -> 1", "/api/yur/routing/decisions?limit=-5"],
+      ["limit 501 -> 500", "/api/yur/routing/decisions?limit=501"],
+      ["limit kosong -> 100", "/api/yur/routing/decisions?limit="],
+      ["limit 5.0", "/api/yur/routing/decisions?limit=5.0"],
+      ["limit 0x2", "/api/yur/routing/decisions?limit=0x2"],
+      ["limit spasi", "/api/yur/routing/decisions?limit=%203%20"],
+      ["limit Infinity", "/api/yur/routing/decisions?limit=Infinity"],
+      ["limit -Infinity", "/api/yur/routing/decisions?limit=-Infinity"],
+      ["limit 1e999", "/api/yur/routing/decisions?limit=1e999"],
+      ["limit pertama menang", "/api/yur/routing/decisions?limit=2&limit=5"],
+      ["mode+limit", "/api/yur/routing/decisions?mode=live&limit=2"],
+    ]) {
+      const r = await rawReq(cli32.port, p, auth);
+      check(`routing decisions ${label} persis referensi`,
+        [r.status, r.headers.vary, r.json],
+        [200, "Origin", refDecisions32(p)]);
+    }
+    for (const [label, p] of [
+      ["limit=abc", "/api/yur/routing/decisions?limit=abc"],
+      ["limit=2.7", "/api/yur/routing/decisions?limit=2.7"],
+      ["limit=NaN", "/api/yur/routing/decisions?limit=NaN"],
+      ["id=abc", "/api/yur/routing/decisions?id=abc"],
+      ["id=Infinity", "/api/yur/routing/decisions?id=Infinity"],
+    ]) {
+      const hits = fallbackHits;
+      const r = await rawReq(cli32.port, p, auth);
+      check(`routing decisions ${label} fallback Node`,
+        [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+        [200, true, p, hits + 1]);
+    }
+    db.prepare(`INSERT INTO yurRoutingLog (createdAt, mode, reasons)
+      VALUES ('2026-12-20T00:08:00.000Z', 'live', '{"x":1e20}')`).run();
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli32.port, "/api/yur/routing/decisions", auth);
+      check("routing decisions JSON angka format serde beda fallback",
+        [r.status, r.json?.fallback, fallbackHits], [200, true, hits + 1]);
+    }
+    db.prepare("UPDATE yurRoutingLog SET reasons = x'00' WHERE id = 8").run();
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli32.port, "/api/yur/routing/decisions?id=8", auth);
+      check("routing decisions BLOB reasons fallback",
+        [r.status, r.json?.fallback, fallbackHits], [200, true, hits + 1]);
+    }
+    db.prepare("DELETE FROM yurRoutingLog WHERE id = 8").run();
+    db.prepare("UPDATE yurRoutingLog SET latencyMs = 1e20 WHERE id = 1").run();
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli32.port, "/api/yur/routing/decisions", auth);
+      check("routing decisions REAL non-JSON 1e20 daftar fallback",
+        [r.status, r.json?.fallback, fallbackHits], [200, true, hits + 1]);
+    }
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli32.port, "/api/yur/routing/decisions?id=1", auth);
+      check("routing decisions REAL non-JSON 1e20 detail fallback",
+        [r.status, r.json?.fallback, fallbackHits], [200, true, hits + 1]);
+    }
+    db.prepare("UPDATE yurRoutingLog SET latencyMs = 50 WHERE id = 1").run();
+
+    // ---- chat daftar + detail ----
+    const chatList32 = await rawReq(cli32.port, "/api/yur/chat", auth);
+    check("chat daftar default persis referensi",
+      [chatList32.status, chatList32.headers.vary,
+       Object.keys(chatList32.json || {}), chatList32.json],
+      [200, "Origin", ["sessions"], refSessions32()]);
+    check("chat daftar limit 50, updatedAt DESC, messageCount, urutan kolom",
+      [chatList32.json.sessions.length,
+       chatList32.json.sessions.slice(0, 4).map((s) => [s.id, s.messageCount]),
+       chatList32.json.sessions.map((s) => s.id).slice(-2),
+       Object.keys(chatList32.json.sessions[0]),
+       "messages" in chatList32.json.sessions[0]],
+      [50, [["s1", 3], ["s3", 1], ["s2", 0], ["g50", 0]],
+       ["g05", "g04"],
+       ["id", "title", "provider", "model", "createdAt", "updatedAt", "messageCount"],
+       false]);
+    {
+      const r = await rawReq(cli32.port, "/api/yur/chat?sessionId=s1", auth);
+      check("chat detail s1 urutan kolom + messages id ASC",
+        [Object.keys(r.json.session),
+         r.json.session.messages.map((m) => m.id),
+         r.json.session.messages.map((m) => m.content),
+         r.json.session.messages.map((m) => m.role),
+         r.json.session.title],
+        [["id", "title", "provider", "model", "createdAt", "updatedAt", "messages"],
+         [1, 2, 3],
+         ["Halo 🚀\nbaris 2", "Hai!", "Sistem"],
+         ["user", "assistant", "system"],
+         "Sesi satu 🚀"]);
+    }
+    {
+      const r = await rawReq(cli32.port, "/api/yur/chat?sessionId=s2", auth);
+      check("chat detail s2 tanpa pesan -> messages []",
+        [r.status, r.json.session.messages], [200, []]);
+    }
+    for (const [label, p] of [
+      ["s1", "/api/yur/chat?sessionId=s1"],
+      ["s2", "/api/yur/chat?sessionId=s2"],
+      ["s3", "/api/yur/chat?sessionId=s3"],
+      ["g01", "/api/yur/chat?sessionId=g01"],
+      ["persen-encode", "/api/yur/chat?sessionId=s%31"],
+      ["NUL strip", "/api/yur/chat?sessionId=s1%00"],
+    ]) {
+      const r = await rawReq(cli32.port, p, auth);
+      const id = new URL(`http://127.0.0.1${p}`).searchParams.get("sessionId");
+      check(`chat detail ${label} persis referensi`,
+        [r.status, r.headers.vary, r.json],
+        [200, "Origin", refChatDetail32(id)]);
+    }
+    for (const [label, p] of [
+      ["tidak ada", "/api/yur/chat?sessionId=nope"],
+      ["spasi", "/api/yur/chat?sessionId=s+1"],
+      ["kapital", "/api/yur/chat?sessionId=S1"],
+    ]) {
+      const r = await rawReq(cli32.port, p, auth);
+      check(`chat detail ${label} 404`,
+        [r.status, r.headers.vary, r.json],
+        [404, "Origin", { error: "Sesi tidak ditemukan" }]);
+    }
+    {
+      const r = await rawReq(cli32.port, "/api/yur/chat?sessionId=", auth);
+      check("chat sessionId kosong -> daftar",
+        [r.status, r.json], [200, refSessions32()]);
+    }
+    {
+      const r = await rawReq(cli32.port, "/api/yur/chat?sessionId=s1&sessionId=s2", auth);
+      check("chat sessionId duplikat pakai pertama",
+        [r.status, r.json?.session?.id], [200, "s1"]);
+    }
+    {
+      const r = await rawReq(cli32.port, "/api/yur/chat?sessionId=s1&limit=1", auth);
+      check("chat parameter lain diabaikan",
+        [r.status, r.json?.session?.id], [200, "s1"]);
+    }
+
+    // ---- CLI token ----
+    {
+      const r = await rawReq(cli32.port, "/api/yur/routing/decisions",
+        { "x-9r-cli-token": CLI_TOKEN });
+      check("routing decisions CLI token",
+        [r.status, r.json],
+        [200, refDecisions32("/api/yur/routing/decisions")]);
+    }
+    {
+      const r = await rawReq(cli32.port, "/api/yur/chat",
+        { "x-9r-cli-token": CLI_TOKEN });
+      check("chat CLI token",
+        [r.status, r.json], [200, refSessions32()]);
+    }
+
+    // ---- nilai tak tercerminkan -> fallback Node utuh ----
+    db.prepare("UPDATE yurChatMessages SET latencyMs = 1e20 WHERE sessionId = 's1' AND role = 'user'").run();
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli32.port, "/api/yur/chat?sessionId=s1", auth);
+      check("chat detail angka 1e20 fallback",
+        [r.status, r.json?.fallback, fallbackHits], [200, true, hits + 1]);
+    }
+    db.prepare("UPDATE yurChatMessages SET latencyMs = NULL WHERE sessionId = 's1' AND role = 'user'").run();
+    db.prepare("UPDATE yurChatMessages SET content = x'00' WHERE sessionId = 'g01' AND role = 'assistant'").run();
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli32.port, "/api/yur/chat?sessionId=g01", auth);
+      check("chat detail BLOB content fallback",
+        [r.status, r.json?.fallback, fallbackHits], [200, true, hits + 1]);
+    }
+    db.prepare("UPDATE yurChatMessages SET content = 'y' WHERE sessionId = 'g01' AND role = 'assistant'").run();
+    db.prepare("UPDATE yurChatMessages SET latencyMs = 9223372036854775807 WHERE sessionId = 's3'").run();
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli32.port, "/api/yur/chat?sessionId=s3", auth);
+      check("chat detail integer raksasa fallback",
+        [r.status, r.json?.fallback, fallbackHits], [200, true, hits + 1]);
+    }
+    db.prepare("UPDATE yurChatMessages SET latencyMs = 50 WHERE sessionId = 's3'").run();
+    db.prepare("UPDATE yurChatSessions SET title = x'00' WHERE id = 's2'").run();
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli32.port, "/api/yur/chat", auth);
+      check("chat daftar BLOB title fallback",
+        [r.status, r.json?.fallback, fallbackHits], [200, true, hits + 1]);
+    }
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli32.port, "/api/yur/chat?sessionId=s2", auth);
+      check("chat detail BLOB title fallback",
+        [r.status, r.json?.fallback, fallbackHits], [200, true, hits + 1]);
+    }
+    db.prepare("UPDATE yurChatSessions SET title = NULL WHERE id = 's2'").run();
+
+    // ---- guard ----
+    for (const p of ["/api/yur/routing/decisions", "/api/yur/chat"]) {
+      const r = await rawReq(cli32.port, p);
+      check(`batch32 anon 401 ${p}`,
+        [r.status, r.json, r.headers.vary],
+        [401, { error: "Unauthorized" }, "Origin"]);
+    }
+    for (const [route, base, enc] of [
+      ["routing/decisions", "/api/yur/routing/decisions", "/api/yur/%72outing/decisions"],
+      ["chat", "/api/yur/chat", "/api/yur/%63hat"],
+    ]) {
+      for (const [label, method, p] of [
+        ["POST method", "POST", base],
+        ["PUT method", "PUT", base],
+        ["DELETE method", "DELETE", base],
+        ["kapital", "GET", base.toUpperCase()],
+        ["trailing slash", "GET", `${base}/`],
+        ["subpath", "GET", `${base}/extra`],
+        ["persen-encode", "GET", enc],
+      ]) {
+        const hits = fallbackHits;
+        const r = await rawReq(cli32.port, p, auth, method);
+        check(`${route} varian ${label} fallback Node`,
+          [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+          [200, true, p, hits + 1]);
+      }
+      {
+        const hits = fallbackHits;
+        const r = await rawReq(cli32.port, base, auth, "HEAD");
+        check(`${route} HEAD fallback Node`,
+          [r.status, fallbackHits], [200, hits + 1]);
+      }
+      {
+        const hits = fallbackHits;
+        const buf = await new Promise((resolve, reject) => {
+          const sock = net.connect(cli32.port, "127.0.0.1", () => {
+            sock.write(`GET ${base} HTTP/1.1\r\n` +
+              "Host: 127.0.0.1\r\n" +
+              `Cookie: ${auth.cookie}\r\nx-yur-public: 1\r\n` +
+              "x-yur-public: 1\r\nConnection: close\r\n\r\n");
+          });
+          let data = "";
+          const timer = setTimeout(() => { sock.destroy(); resolve(data); }, 5000);
+          sock.on("data", (c) => data += c);
+          sock.on("end", () => { clearTimeout(timer); resolve(data); });
+          sock.on("error", (e) => { clearTimeout(timer); reject(e); });
+        });
+        check(`${route} header x-yur-public ganda fallback`,
+          [buf.includes('"fallback":true'), fallbackHits],
+          [true, hits + 1]);
+      }
+    }
+
+    // ---- tabel hilang -> fallback Node utuh ----
+    db.exec("DROP TABLE yurRoutingLog");
+    for (const [label, p] of [
+      ["daftar", "/api/yur/routing/decisions"],
+      ["detail", "/api/yur/routing/decisions?id=1"],
+    ]) {
+      const hits = fallbackHits;
+      const r = await rawReq(cli32.port, p, auth);
+      check(`routing decisions tabel hilang ${label} fallback Node`,
+        [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+        [200, true, p, hits + 1]);
+    }
+    db.exec("DROP TABLE yurChatMessages");
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli32.port, "/api/yur/chat", auth);
+      check("chat tabel yurChatMessages hilang fallback Node",
+        [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+        [200, true, "/api/yur/chat", hits + 1]);
+    }
+    db.exec("DROP TABLE yurChatSessions");
+    for (const [label, p] of [
+      ["daftar", "/api/yur/chat"],
+      ["detail", "/api/yur/chat?sessionId=s1"],
+    ]) {
+      const hits = fallbackHits;
+      const r = await rawReq(cli32.port, p, auth);
+      check(`chat tabel hilang ${label} fallback Node`,
+        [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+        [200, true, p, hits + 1]);
+    }
+  } finally { cli32.child.kill(); }
+
+  // Mode publik: kedua route 404 sebelum handler.
+  const pub32 = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    YUR_PUBLIC_MODE: "1",
+  });
+  try {
+    const pubHeaders32 = { "x-yur-public": "1", ...auth };
+    for (const p of ["/api/yur/routing/decisions", "/api/yur/chat"]) {
+      const r = await rawReq(pub32.port, p, pubHeaders32);
+      check(`mode publik ${p} 32 404`,
+        [r.status, r.json, r.headers.vary],
+        [404, { error: "Not found" }, "Origin"]);
+    }
+  } finally { pub32.child.kill(); }
+}
+
 mock.close();
 db.close();
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`golden-api: ${pass}/${pass + fail} pass`);
 // Total korpus dikunci persis: batch baru wajib menaikkan angka ini
 // bersama ledger paritas (docs/rust-parity-ledger.md), bukan diam-diam.
-const EXPECTED_GOLDEN_TOTAL = 1744;
+const EXPECTED_GOLDEN_TOTAL = 1843;
 if (pass + fail !== EXPECTED_GOLDEN_TOTAL) {
   console.error(`golden-api: total ${pass + fail} != terkunci ${EXPECTED_GOLDEN_TOTAL}`);
   process.exit(1);

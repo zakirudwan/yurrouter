@@ -14,6 +14,7 @@
 
 mod api;
 mod catalog;
+mod chat;
 mod claude_settings;
 mod cli_profiles;
 mod combos_mut;
@@ -33,6 +34,7 @@ mod providers_mut;
 mod pxpipe;
 mod request_details;
 mod routing_config;
+mod routing_decisions;
 mod rtk_filters;
 mod settings_mut;
 mod templates_mut;
@@ -280,6 +282,11 @@ async fn main() {
         // dan method lain tetap Node lewat proxy.
         .route("/api/yur/routing/config", any(api_route))
         .route("/api/yur/evals", any(api_route))
+        // Batch API #32: GET /api/yur/routing/decisions +
+        // GET /api/yur/chat read-only; POST/DELETE chat dan
+        // method lain tetap Node lewat proxy.
+        .route("/api/yur/routing/decisions", any(api_route))
+        .route("/api/yur/chat", any(api_route))
         // Batch #25 read-only: pxpipe stats/logs +
         // headroom extras subset ?log=1 (file DATA_DIR).
         .route("/api/pxpipe/stats", any(api_route))
@@ -412,6 +419,8 @@ const API_BATCH_PATHS: &[&str] = &[
     "/api/yur/rtk/filters",
     "/api/yur/routing/config",
     "/api/yur/evals",
+    "/api/yur/routing/decisions",
+    "/api/yur/chat",
     "/api/pxpipe/stats",
     "/api/pxpipe/logs",
     "/api/headroom/extras",
@@ -470,6 +479,8 @@ fn is_api_batch_path(decoded: &str) -> bool {
         || lower.starts_with("/api/yur/rtk/filters/")
         || lower.starts_with("/api/yur/routing/config/")
         || lower.starts_with("/api/yur/evals/")
+        || lower.starts_with("/api/yur/routing/decisions/")
+        || lower.starts_with("/api/yur/chat/")
         // Subpath pxpipe stats/logs + headroom extras.
         || lower.starts_with("/api/pxpipe/stats/")
         || lower.starts_with("/api/pxpipe/logs/")
@@ -794,8 +805,9 @@ fn percent_decode(s: &str) -> String {
     let mut i = 0;
     while i < b.len() {
         if b[i] == b'%' && i + 2 < b.len() {
-            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
-                out.push(v);
+            let hex = |c: u8| (c as char).to_digit(16);
+            if let (Some(h), Some(l)) = (hex(b[i + 1]), hex(b[i + 2])) {
+                out.push((h * 16 + l) as u8);
                 i += 3;
                 continue;
             }
@@ -920,6 +932,8 @@ const API_BATCH2_PATHS: &[&str] = &[
     "/api/yur/rtk/filters",
     "/api/yur/routing/config",
     "/api/yur/evals",
+    "/api/yur/routing/decisions",
+    "/api/yur/chat",
     "/api/pxpipe/stats",
     "/api/pxpipe/logs",
     "/api/headroom/extras",
@@ -1007,6 +1021,19 @@ fn expected_cli_token(data_dir: Option<&std::path::Path>) -> Option<String> {
     }
     let hash = yur_db::hash_api_key(&format!("{raw}9r-cli-auth{secret}"));
     Some(hash[..16].to_string())
+}
+
+/// Strip byte NUL dari parameter string sebelum diikat ke
+/// SQLite, meniru `withNullByteSafeParams`/`stripNullBytes`
+/// di src/lib/db/driver.js (nilai non-string bukan urusan
+/// helper ini). Dipakai batch #32 untuk `mode` dan
+/// `sessionId`.
+pub(crate) fn strip_nul(s: &str) -> String {
+    if s.contains('\0') {
+        s.replace('\0', "")
+    } else {
+        s.to_string()
+    }
 }
 
 pub(crate) fn query_param(query: Option<&str>, key: &str) -> Option<String> {
@@ -1671,6 +1698,80 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
                 match evals::evals_response(rows, stored) {
                     Some(v) => Batch2::Allow(v, false),
                     None => Batch2::Fallback,
+                }
+            }
+            "/api/yur/routing/decisions" => {
+                // Batch #32 read-only: yurRoutingLog list/count atau
+                // satu baris by id; parseJson kolom JSON persis JS.
+                let id_raw = query_param(query.as_deref(), "id").filter(|v| !v.is_empty());
+                if let Some(id) = id_raw {
+                    let Some(num) = routing_decisions::parse_id(&id) else {
+                        return Batch2::Fallback;
+                    };
+                    match routing_decisions::lookup_outcome(db.routing_decision_row(num)) {
+                        Ok(Some(row)) => match routing_decisions::decision_response(row) {
+                            Some(v) => Batch2::Allow(v, false),
+                            None => Batch2::Fallback,
+                        },
+                        Ok(None) => {
+                            Batch2::Deny(StatusCode::NOT_FOUND, "keputusan tidak ditemukan")
+                        }
+                        Err(()) => Batch2::Fallback,
+                    }
+                } else {
+                    let mode = query_param(query.as_deref(), "mode")
+                        .filter(|v| !v.is_empty())
+                        .map(|v| strip_nul(&v));
+                    let Some(limit) = routing_decisions::parse_limit(
+                        query_param(query.as_deref(), "limit").as_deref(),
+                    ) else {
+                        return Batch2::Fallback;
+                    };
+                    match (
+                        db.list_routing_decisions(mode.as_deref(), limit),
+                        db.count_routing_decisions(None),
+                        db.count_routing_decisions(Some("live")),
+                        db.count_routing_decisions(Some("shadow")),
+                    ) {
+                        (Ok(Some(rows)), Ok(Some(total)), Ok(Some(live)), Ok(Some(shadow))) => {
+                            match routing_decisions::decisions_response(
+                                rows, total, live, shadow,
+                            ) {
+                                Some(v) => Batch2::Allow(v, false),
+                                None => Batch2::Fallback,
+                            }
+                        }
+                        _ => Batch2::Fallback,
+                    }
+                }
+            }
+            "/api/yur/chat" => {
+                // Batch #32 read-only: daftar sesi chat atau satu
+                // sesi + messages; POST/DELETE tetap Node.
+                match query_param(query.as_deref(), "sessionId")
+                    .filter(|v| !v.is_empty())
+                    .map(|v| strip_nul(&v))
+                {
+                    Some(id) => match db.chat_session_row(&id) {
+                        Ok(yur_db::ByIdRow::Found(session)) => match db.chat_messages(&id) {
+                            Ok(Some(messages)) => match chat::session_response(session, messages) {
+                                Some(v) => Batch2::Allow(v, false),
+                                None => Batch2::Fallback,
+                            },
+                            _ => Batch2::Fallback,
+                        },
+                        Ok(yur_db::ByIdRow::NotFound) => {
+                            Batch2::Deny(StatusCode::NOT_FOUND, "Sesi tidak ditemukan")
+                        }
+                        _ => Batch2::Fallback,
+                    },
+                    None => match db.list_chat_sessions(50) {
+                        Ok(Some(rows)) => match chat::sessions_response(rows) {
+                            Some(v) => Batch2::Allow(v, false),
+                            None => Batch2::Fallback,
+                        },
+                        _ => Batch2::Fallback,
+                    },
                 }
             }
             "/api/pxpipe/stats" => {
@@ -4747,6 +4848,8 @@ async fn api_route(
         || path == "/api/yur/rtk/filters"
         || path == "/api/yur/routing/config"
         || path == "/api/yur/evals"
+        || path == "/api/yur/routing/decisions"
+        || path == "/api/yur/chat"
         || path == "/api/pxpipe/stats"
         || path == "/api/pxpipe/logs"
         || path == "/api/headroom/extras"
@@ -4861,7 +4964,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn percent_decode_byte_aman_non_ascii() {
+        assert_eq!(percent_decode("%C3%A9"), "é");
+        assert_eq!(percent_decode("%aé"), "%aé");
+        assert_eq!(percent_decode("%zz"), "%zz");
+        assert_eq!(percent_decode("%"), "%");
+        assert_eq!(percent_decode("%a"), "%a");
+        assert_eq!(percent_decode("/api/yur/%63hat"), "/api/yur/chat");
+        assert_eq!(percent_decode("a+b"), "a+b");
+    }
+
+    #[test]
     fn proxy_path_exact_v1() {
+        assert_eq!(strip_nul("a\0b\0"), "ab");
+        assert_eq!(strip_nul("polos"), "polos");
+        assert_eq!(strip_nul("\0"), "");
         assert!(is_proxy_path("/v1"));
         assert!(is_proxy_path("/v1/"));
         assert!(is_proxy_path("/v1/chat/completions"));
@@ -4984,6 +5101,21 @@ mod tests {
         )));
         assert!(!is_proxy_path("/api/yur/routing/labels"));
         assert!(!is_proxy_path("/api/yur/evals-other"));
+        // Batch #32: routing/decisions + chat persis +
+        // varian/subpath fallback, traversal bukan; tiang
+        // tetangga tetap bukan path batch.
+        assert!(is_proxy_path("/api/yur/routing/decisions"));
+        assert!(is_proxy_path("/API/YUR/ROUTING/DECISIONS/"));
+        assert!(is_proxy_path("/api/yur/routing/decisions/extra"));
+        assert!(!is_proxy_path(r"/api/yur/routing/decisions\..\settings"));
+        assert!(is_proxy_path("/api/yur/chat"));
+        assert!(is_proxy_path("/API/YUR/CHAT/"));
+        assert!(is_proxy_path("/api/yur/chat/extra"));
+        assert!(!is_proxy_path(r"/api/yur/chat\..\settings"));
+        assert!(!is_proxy_path(&percent_decode(
+            "/api/yur/chat/%2e%2e/settings"
+        )));
+        assert!(!is_proxy_path("/api/yur/chat-other"));
         // Batch #25: pxpipe stats/logs + headroom
         // extras persis + varian/subpath fallback;
         // headroom-status/pxpipe-status bukan.

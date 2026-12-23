@@ -61,9 +61,10 @@ selama fallback > 0 atau ada unit gagal gate.
 | Batch #29 yur/health + claude-settings read-only (22 Des 2026, belum commit) | 1614/1614 | 100% kasus terekam; non-GET/varian path/header publik ganda/baris tidak pasti/HOME relatif/file >1MiB/non-UTF8/tabel hilang fallback Node |
 | Batch #30 yur/notifications + rtk/filters read-only (22 Des 2026, belum commit) | 1664/1664 | 100% kasus terekam; non-GET/varian path/header publik ganda/BLOB/integer di luar safe JS/tabel hilang fallback Node |
 | Batch #31 yur/routing/config + yur/evals read-only (22 Des 2026, belum commit) | 1744/1744 | 100% kasus terekam; non-GET/varian path/header publik ganda/BLOB/angka tak seformat JS/array di evalBudgetTokens/tabel hilang fallback Node |
+| Batch #32 yur/routing/decisions + yur/chat read-only (23 Des 2026, belum commit) | 1843/1843 | 100% kasus terekam; non-GET/varian path/header publik ganda/BLOB/integer di luar safe JS/REAL non-JSON tak seformat JS/JSON rusak/tabel hilang fallback Node. Paritas (bukan hot path); bench c=8: 1,9x routing-list & 1,8x chat-list vs Node, RSS ~27 MB vs ~557 MB; c=1 routing-list lebih lambat dari Node — tetap opt-in `YUR_API_RUST` |
 
-## Status gate keseluruhan (22 Des 2026)
-- Paritas kasus terekam: 1744/1744 = 100% (batch31 yur/routing/config + yur/evals; batch25 pxpipe/headroom belum punya kasus golden, gate-nya tetap belum lolos).
+## Status gate keseluruhan (23 Des 2026)
+- Paritas kasus terekam: 1843/1843 = 100% (batch32 yur/routing/decisions + yur/chat; batch25 pxpipe/headroom belum punya kasus golden, gate-nya tetap belum lolos).
 - Batch #29 (22 Des 2026): dua route-method GET read-only baru di
   sidecar Rust, flag `YUR_API_RUST` saja, nol mutasi/notify:
   - `GET /api/yur/health` — `yurHealthRollup` lewat
@@ -231,8 +232,76 @@ selama fallback > 0 atau ada unit gagal gate.
     rust/yur-sidecar/Cargo.toml` -> 161 passed;
     `cargo test --release --manifest-path
     rust/yur-db/Cargo.toml` -> 44 + 5 passed.
+- Batch #32 (23 Des 2026): dua route-method GET read-only baru di
+  sidecar Rust, flag `YUR_API_RUST` saja, nol mutasi/notify. Ini
+  route dashboard (paritas), BUKAN hot path `/v1`:
+  - `GET /api/yur/routing/decisions` — mirror `route.js` GET +
+    `yurRepo.js` `listRoutingDecisions`/`getRoutingDecision`/
+    `countRoutingDecisions`: `?id=` truthy -> `{ decision }` atau 404
+    `{"error":"keputusan tidak ditemukan"}`; tanpa id -> `mode` dan
+    `limit = Math.max(1, Math.min(500, Number(param) || 100))`,
+    respons `{ decisions, total, liveCount, shadowCount }`. Tiap baris
+    `parseJson` untuk `reasons`/`steps`/`candidates`/`escalations`
+    (default `[]`) dan `judge` (default `null`) di posisi kunci lama,
+    lalu seluruh baris divalidasi `json_js_stringify_safe` (termasuk
+    kolom non-JSON seperti `latencyMs`/`costMicroUsd`). Bentuk tak pasti
+    (BLOB, integer di luar safe JS, REAL non-JSON tak seformat JS,
+    JSON overflow/surrogate/terlalu dalam, `limit=abc`/`NaN`/fraksi)
+    -> fallback Node utuh.
+  - `GET /api/yur/chat` — mirror `route.js` GET + `listChatSessions`/
+    `getChatSession`: tanpa `sessionId` -> `listChatSessions(50)` dengan
+    `messageCount` di ekor, respons `{ sessions }`; `sessionId` truthy ->
+    `{ session }` berisi `messages` `ORDER BY id ASC` atau 404
+    `{"error":"Sesi tidak ditemukan"}`. Nilai baris tak tercerminkan ->
+    fallback Node utuh.
+  - Guard: guard `/api/*` biasa (anon 401 `{"error":"Unauthorized"}` +
+    `Vary: Origin`, CLI token/sesi/requireLogin=false lokal lolos), mode
+    publik `x-yur-public: 1` -> 404 `{"error":"Not found"}` sebelum
+    handler. Hanya GET; POST/PUT/DELETE/HEAD, kapital, trailing slash,
+    subpath, persen-encode, header `x-yur-public` ganda -> fallback
+    Node. Tabel `yurRoutingLog`/`yurChatSessions`/`yurChatMessages`
+    hilang -> fallback Node.
+  - Bench A/B (23 Des 2026, fixture SQLite 2000 keputusan routing + 100
+    sesi + 500 pesan, 3 run, warmup 30 req, fixture & payload identik,
+    HTTP hop penuh untuk Rust; baseline Node = Next production server di
+    `custom-server.js`, respons byte-identik sha256 untuk ketiga endpoint).
+    Median 3 run:
+    | Skenario | Node rps / p50 / p95 / p99 / RSS puncak | Rust rps / p50 / p95 / p99 / RSS puncak | Delta |
+    |---|---|---|---|
+    | routing-list (100 baris, 46.622 B) c=1 | 485,6 / 1,94 / 2,65 / 4,45 ms / 499 MB | 370,9 / 2,60 / 3,64 / 5,11 ms / 26 MB | 0,76x (Rust lebih lambat) |
+    | routing-list c=8 | 527,7 / 12,86 / 26,01 / 31,63 ms / 557 MB | 1018,0 / 7,62 / 13,17 / 15,94 ms / 27 MB | **1,93x rps**, p95 0,51x, RSS ~1/20 |
+    | chat-list (11.464 B) c=1 | 777,8 / 1,06 / 2,04 / 3,00 ms / 558 MB | 1062,4 / 0,92 / 1,20 / 1,43 ms / 27 MB | 1,37x |
+    | chat-list c=8 | 1015,0 / 6,70 / 13,42 / 16,20 ms / 573 MB | 1842,5 / 4,21 / 7,05 / 9,01 ms / 27 MB | **1,82x rps**, p95 0,53x, RSS ~1/21 |
+    | routing-detail c=1 | 1042,3 / 0,92 / 1,09 / 1,63 ms / 573 MB | 1284,9 / 0,72 / 1,25 / 1,46 ms / 27 MB | 1,23x |
+    Keputusan wire: tetap **opt-in / default-off** (`YUR_API_RUST`) —
+    menang >1,5x pada beban konkuren (c=8) dengan memori jauh lebih
+    kecil, tetapi kalah di routing-list c=1 (0,76x), jadi bukan kandidat
+    default-on. Script bench: `/tmp/opencode/bench32-run.mjs` (tidak
+    dikomit).
+  - Bukti run (23 Des 2026):
+    `cargo fmt --manifest-path rust/yur-db/Cargo.toml -- --check` dan
+    `rust/yur-sidecar/Cargo.toml -- --check` -> EXIT 0;
+    `cargo clippy --offline --locked --all-targets --manifest-path
+    rust/yur-db/Cargo.toml -- -D warnings` dan `rust/yur-sidecar/
+    Cargo.toml -- -D warnings` -> EXIT 0;
+    `cargo test --offline --locked --manifest-path
+    rust/yur-db/Cargo.toml` -> 45 + 5 passed;
+    `cargo test --offline --locked --manifest-path
+    rust/yur-sidecar/Cargo.toml` -> 168 passed;
+    `cargo build --offline --locked --manifest-path
+    rust/yur-sidecar/Cargo.toml` -> EXIT 0;
+    `node rust/yur-db/scripts/golden-diff.mjs` -> EXIT 0
+    `golden-diff: 6 keys + 8 tokens, semua keputusan Rust == JS`;
+    `node rust/yur-sidecar/scripts/golden-api.mjs
+    rust/yur-sidecar/target/debug/yur-sidecar` -> EXIT 0
+    `golden-api: 1843/1843 pass` (total dikunci 1843).
+  - Reviewer independen: sesi `ses_d5dcf9846ffd0MzDJTHat9SJ6v` (verdict
+    REVISI); temuan wajib sudah diperbaiki: validasi row utuh di
+    `map_decision`, panic `percent_decode` pada byte non-ASCII sesudah
+    `%` (pakai byte-based hex decode + test), kasus golden REAL non-JSON
+    `latencyMs=1e20` daftar+detail, komentar test Batch #32, ledger ini.
 - Batch fondasi RTK (18 Des 2026): total golden-api dikunci persis di
-  script-nya (1744 sesudah batch #31); filter regex RTK sengaja TIDAK
+  script-nya (1843 sesudah batch #32); filter regex RTK sengaja TIDAK
   diport ke Rust batch ini
   (risiko paritas/ReDoS regex belum bergolden per filter)
   — fondasi cap JS + golden dedup/normalize native existing dulu.
