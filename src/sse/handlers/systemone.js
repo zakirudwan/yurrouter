@@ -176,6 +176,13 @@ export async function handleSystemone(request) {
       return result.response;
     }
 
+    // Error request-scoped nonRetryable (mis. Blocked URL: redirect refused):
+    // kembalikan respons apa adanya tanpa mengunci akun atau mencoba akun lain.
+    if (result.nonRetryable) {
+      log.warn("SYSTEMONE", `[${provider}/${model}] ${result.error} (non-retryable)`);
+      return result.response;
+    }
+
     const { shouldFallback } = await markAccountUnavailable(credentials.connectionId, result.status, result.error, provider, model, null, result.errorCode || null);
 
     if (shouldFallback) {

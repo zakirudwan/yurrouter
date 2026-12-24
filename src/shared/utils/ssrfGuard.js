@@ -327,7 +327,10 @@ export function stripCredentialQuery(rawUrl) {
 //   hostname berubah (lowercase + trailing dot dinormalisasi), bukan tiap
 //   beda origin — upgrade http->https same-host mempertahankan signature
 //   webhook; downgrade https->http tetap diblokir assertNoDowngrade.
-export async function fetchConfiguredTransport(url, init = {}, { transport, maxRedirects = 5, requirePublicInitial = false, pinPublicHops = false, preservePostOnRedirect = false, credentialStripScope = "origin", crossOriginCredentialBody = null, stripCredentialQueryCrossOrigin = false, initialPublicCheck = null } = {}) {
+// - refuseRedirects: tolak setiap respons redirect (301/302/303/307/308
+//   ber-Location) pada hop pertama tanpa mengikuti; body di-cancel dan
+//   error Blocked URL dilempar. Default false (perilaku lama).
+export async function fetchConfiguredTransport(url, init = {}, { transport, maxRedirects = 5, requirePublicInitial = false, pinPublicHops = false, preservePostOnRedirect = false, credentialStripScope = "origin", crossOriginCredentialBody = null, stripCredentialQueryCrossOrigin = false, initialPublicCheck = null, refuseRedirects = false } = {}) {
   if (typeof transport !== "function") throw new Error("fetchConfiguredTransport: transport wajib fungsi");
   assertHttpUrl(url);
   // Pinning tidak bisa dikomposisi dengan dispatcher pemanggil (proxy/TLS
@@ -383,6 +386,11 @@ export async function fetchConfiguredTransport(url, init = {}, { transport, maxR
       // pemanggil tidak diputus, socket tidak bocor sesudahnya.
       pinnedDispatcher?.close?.().catch(() => {});
       return res;
+    }
+    if (refuseRedirects) {
+      pinnedDispatcher?.close?.().catch(() => {});
+      await res.body?.cancel?.().catch(() => {});
+      throw blockedUrlError("redirect refused");
     }
     if (hop >= maxRedirects) {
       // Body wajib di-cancel: close() undici menunggu body tak terbaca,
@@ -584,6 +592,7 @@ function connectGuardedTransport(baseTransport, proxyOptions = null) {
 // kredensial ditolak + downgrade diblokir, cap+deadline total.
 export async function fetchConfiguredGuarded(url, init = {}, {
   proxyOptions = null, maxBytes = 0, timeoutMs = 0, maxRedirects = 5, transport = null,
+  refuseRedirects = false,
 } = {}) {
   assertHttpUrl(url);
   const { signal, deadlineAt, cleanup } = combineDeadlineSignal(init.signal, timeoutMs);
@@ -596,6 +605,7 @@ export async function fetchConfiguredGuarded(url, init = {}, {
       pinPublicHops: false,
       crossOriginCredentialBody: "reject",
       stripCredentialQueryCrossOrigin: true,
+      refuseRedirects,
     });
     return wrapCapDeadline(res, maxBytes, deadlineAt);
   } finally { cleanup(); }

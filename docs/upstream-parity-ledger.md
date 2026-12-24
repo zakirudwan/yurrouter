@@ -56,7 +56,8 @@ Diadopsi (diadaptasi, dengan tes perilaku di
 Ditunda (belum diadopsi batch ini, bukan ditolak permanen):
 
 - SystemOne refuse-redirect (OmniRoute) — butuh pemetaan jalur custom
-  node YurRouter dulu.
+  node YurRouter dulu. **Diselesaikan 24 Des 2026** (lihat bagian
+  "Vonis batch 24 Desember 2026 (SystemOne refuse-redirect)").
 - MCP library (9RouterX) — permukaan besar, batch tersendiri.
 - Socket handoff restart (9RouterX) — menyentuh siklus hidup server.
 - Resilience scheduler (9RouterX) — batch routing tersendiri.
@@ -286,3 +287,23 @@ Ditunda (menunggu keputusan user, bukan ditolak permanen):
   provider.
 - **Budget-per-key/quota enforcement** — tetap dilarang hidup tanpa
   keputusan eksplisit user (lihat bagian di atas).
+
+## Vonis batch 24 Desember 2026 (SystemOne refuse-redirect)
+
+Referensi: delta OmniRoute `0142b3e6` "guard URL custom node SystemOne +
+refuse redirect". Pemetaan jalur: satu-satunya panggilan upstream System One
+ada di `open-sse/handlers/systemoneCore.js` (`handleSystemoneCore`), dipakai
+`src/sse/handlers/systemone.js` (POST `/v1/systemone`) dan
+`src/sse/services/systemoneRouter.js` (combo smart router); URL dibentuk dari
+`credentials.providerSpecificData.baseUrl` override atau
+`PROVIDER_MEDIA[provider].systemoneConfig.baseUrl`. Ping kind `systemone`
+menembak endpoint lokal YurRouter sendiri sehingga berakhir di core yang sama.
+
+| Item | Asal | Bentuk di YurRouter |
+|---|---|---|
+| SystemOne refuse-redirect | OmniRoute `0142b3e6` | `fetchConfiguredTransport`/`fetchConfiguredGuarded` punya opsi aditif `refuseRedirects` (default `false` = perilaku lama). Bila `true`, setiap respons `301/302/303/307/308` ber-`Location` pada hop pertama di-cancel body-nya dan dilempar `blockedUrlError("redirect refused")` (`Blocked URL: redirect refused`, `nonRetryable: true`) tanpa hop kedua — same-origin, cross-origin, maupun downgrade `https → http`. `handleSystemoneCore` meneruskan `refuseRedirects: true`, sehingga override `providerSpecificData.baseUrl` (custom node) dan baseUrl registry sama-sama menolak redirect; error dipetakan ke HTTP 502 lewat jalur `catch` lama dan membawa `nonRetryable: true`, sehingga `handleSystemone` mengembalikan respons langsung tanpa `markAccountUnavailable` (tanpa lock akun) dan tanpa retry akun lain. Guard URL yang sudah ada (metadata/userinfo/skema, `connectGuard`, validasi hop, strip kredensial cross-origin, tolak body kredensial 307/308, blokir downgrade) tetap utuh. Combo smart router fail-open `null` karena memakai core yang sama. Spec: `docs/systemone-refuse-redirect-spec.md` |
+
+Tetap ditunda (bukan ditolak permanen): Seal `proxyPools`+settings
+(9router-go) — memerlukan mirror dekripsi di Rust sidecar untuk `settings_raw`/
+`settings_json`/`proxy_pools` (sidecar membaca kolom SQLite yang sama), jadi
+batch keamanan tersendiri dengan pengujian Rust terpisah.
