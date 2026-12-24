@@ -49,6 +49,14 @@ const REDACTED = [
   ["Route /custom/app.js?x=1", "Route <path>?x=1"],
   ["GET /v1/models", "GET /v1/models"],
   ["Route /v1/chat/completions", "Route /v1/chat/completions"],
+  // Path absolut setelah tanda baca/flag tetap ter-redact; path relatif & URL utuh.
+  ["Cannot find module '@/home/user/secret'", "Cannot find module '@<path>'"],
+  ["path#/home/user/secret", "path#<path>"],
+  ["open -I/home/user/include", "open -I<path>"],
+  ["x@/home/user/secret", "x@<path>"],
+  ["error file@/home/user/secret", "error file@<path>"],
+  ["user@C:\\\\Users\\\\secret", "user@<path>"],
+  ["https://example.com/v1/models", "https://example.com/v1/models"],
 ];
 
 const STACKS = [
@@ -61,6 +69,11 @@ const STACKS = [
   ["boom\n    at foo/bar.py:1:2", "boom"],
   ["Error: x\n at node:internal/timers:123", "Error: x"],
   ["Error: x\n at foo/bar.py:12", "Error: x"],
+  // Path langsung / label@ tanpa :line adalah prosa, bukan stack frame.
+  ["at /home/user/notes.txt was not found", "at /home/user/notes.txt was not found"],
+  ["Failed at /home/user/secret to open file", "Failed at /home/user/secret to open file"],
+  ["error file@/home/user/secret", "error file@/home/user/secret"],
+  ["user@C:\\\\Users\\\\secret", "user@C:\\\\Users\\\\secret"],
 ];
 
 describe("errorPathRedaction (adaptasi OmniRoute)", () => {
@@ -98,9 +111,29 @@ describe("errorPathRedaction (adaptasi OmniRoute)", () => {
     expect(results).toEqual([
       150_000, 150_000, 337_491, 192_856, 6,
       150_000, 150_000, 150_000,
-      150_000, 147_948, 150_000,
+      150_000, 150_000, 150_000,
     ]);
     expect(performance.now() - start).toBeLessThan(10_000);
+  });
+
+  it("scanner frame stack pada input berulang tetap linear-time (tanpa indexOf O(n^2))", () => {
+    const medianMs = (text) => {
+      const samples = [];
+      for (let i = 0; i < 3; i++) {
+        const start = performance.now();
+        sanitizeErrorMessage(text);
+        samples.push(performance.now() - start);
+      }
+      samples.sort((a, b) => a - b);
+      return samples[1];
+    };
+    for (const unit of [" at ", "word "]) {
+      const smallMs = medianMs(unit.repeat(37_500));   // 150.000 char
+      const bigMs = medianMs(unit.repeat(150_000));   // 600.000 char (4x)
+      // Linear ± noise: 4x input ≈ 4x waktu. Kuadratik lama ≈ 10-16x.
+      expect(bigMs).toBeLessThan(smallMs * 8 + 50);
+      expect(bigMs).toBeLessThan(5000);
+    }
   });
 
 });
@@ -117,6 +150,29 @@ describe("sanitizeErrorMessage memakai redaksi path linear-time", { timeout: 600
   it("pesan error dengan baris berikutnya tidak ditelan redaksi path", () => {
     expect(sanitizeErrorMessage("read /home/a/notes\nnext line")).toBe("read <path>\nnext line");
     expect(sanitizeErrorMessage("Error: boom\nat foo (/home/a/app.ts:1:2)")).toBe("Error: boom");
+  });
+
+  it("prosa berisi path/email-like tetap dipertahankan dan path-nya ter-redact", () => {
+    expect(sanitizeErrorMessage("at /home/user/notes.txt was not found"))
+      .toBe("at <path> was not found");
+    // Path root dikenal tetap fail-closed sampai akhir baris (kontrak span path).
+    expect(sanitizeErrorMessage("Failed at /home/user/secret to open file"))
+      .toBe("Failed at <path>");
+    expect(sanitizeErrorMessage("error file@/home/user/secret"))
+      .toBe("error file@<path>");
+    expect(sanitizeErrorMessage("user@C:\\\\Users\\\\secret"))
+      .toBe("user@<path>");
+    expect(sanitizeErrorMessage("Cannot find module '@/home/user/secret'"))
+      .toBe("Cannot find module '@<path>'");
+    expect(sanitizeErrorMessage("path#/home/user/secret")).toBe("path#<path>");
+    expect(sanitizeErrorMessage("open -I/home/user/include")).toBe("open -I<path>");
+  });
+
+  it("marker kredensial sebelum path utuh dan tidak menyisakan kurung siku", () => {
+    expect(sanitizeErrorMessage("/etc/passwd:1:2")).toBe("<path>");
+    expect(redactErrorPaths("/srv/app:[redacted]")).toBe("<path>");
+    expect(sanitizeErrorMessage("TLS failed at /srv/app access_token=[redacted]"))
+      .not.toContain("/srv/app");
   });
 
   it("pesan panjang 150.000 karakter selesai cepat dan tetap dibatasi 2000 karakter", () => {

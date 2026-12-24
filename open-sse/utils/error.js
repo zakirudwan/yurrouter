@@ -122,7 +122,7 @@ export function sanitizeErrorMessage(message, piiUnmask = null) {
  * @param {string} message - Error message
  * @returns {object} Error response object
  */
-export function buildErrorBody(statusCode, message, errorCode = null, piiUnmask = null) {
+function buildSanitizedErrorBody(statusCode, sanitizedMessage, errorCode = null) {
   const errorInfo = ERROR_TYPES[statusCode] ||
     (statusCode >= 500
       ? { type: "server_error", code: "internal_server_error" }
@@ -130,13 +130,16 @@ export function buildErrorBody(statusCode, message, errorCode = null, piiUnmask 
 
   return {
     error: {
-      message: sanitizeErrorMessage(message, piiUnmask) || DEFAULT_ERROR_MESSAGES[statusCode] || "An error occurred",
+      message: sanitizedMessage || DEFAULT_ERROR_MESSAGES[statusCode] || "An error occurred",
       type: errorInfo.type,
       // Kode terstruktur upstream pola aman diteruskan (mis.
       // model_not_allowed); pola lain/rahasia -> generik per status.
       code: validErrorCode(errorCode) || errorInfo.code
     }
   };
+}
+export function buildErrorBody(statusCode, message, errorCode = null, piiUnmask = null) {
+  return buildSanitizedErrorBody(statusCode, sanitizeErrorMessage(message, piiUnmask), errorCode);
 }
 
 /**
@@ -145,7 +148,7 @@ export function buildErrorBody(statusCode, message, errorCode = null, piiUnmask 
  * @param {string} message - Error message
  * @returns {Response} HTTP Response object
  */
-export function errorResponse(statusCode, message, extraHeaders = null, errorCode = null, piiUnmask = null) {
+function errorResponseFromSanitized(statusCode, sanitizedMessage, extraHeaders = null, errorCode = null) {
   // Penolakan permanen: jangan teruskan sinyal "coba lagi nanti"
   // (retry-after / x-should-retry / anthropic-ratelimit-*-reset) —
   // itu menyuruh klien mencoba lagi model yang pasti ditolak.
@@ -159,7 +162,7 @@ export function errorResponse(statusCode, message, extraHeaders = null, errorCod
         || /^anthropic-ratelimit-.*-reset$/.test(lower)) delete headers[key];
     }
   }
-  return new Response(JSON.stringify(buildErrorBody(statusCode, message, errorCode, piiUnmask)), {
+  return new Response(JSON.stringify(buildSanitizedErrorBody(statusCode, sanitizedMessage, errorCode)), {
     status: statusCode,
     headers: {
       "Content-Type": "application/json",
@@ -167,6 +170,14 @@ export function errorResponse(statusCode, message, extraHeaders = null, errorCod
       ...headers
     }
   });
+}
+export function errorResponse(statusCode, message, extraHeaders = null, errorCode = null, piiUnmask = null) {
+  return errorResponseFromSanitized(
+    statusCode,
+    sanitizeErrorMessage(message, piiUnmask),
+    extraHeaders,
+    errorCode
+  );
 }
 
 /**
@@ -270,13 +281,15 @@ export async function parseUpstreamError(response, executor = null) {
  */
 export function createErrorResult(statusCode, message, resetsAtMs, extraHeaders = null, errorCode = null, piiUnmask = null) {
   // Strip sinyal retry untuk penolakan permanen ada di errorResponse.
+  // Sanitasi sekali saja: hasil yang sama dipakai untuk field error dan body.
+  const sanitized = sanitizeErrorMessage(message, piiUnmask);
   return {
     success: false,
     status: statusCode,
-    error: sanitizeErrorMessage(message, piiUnmask),
+    error: sanitized,
     errorCode: validErrorCode(errorCode),
     resetsAtMs,
-    response: errorResponse(statusCode, message, extraHeaders, errorCode, piiUnmask)
+    response: errorResponseFromSanitized(statusCode, sanitized, extraHeaders, errorCode)
   };
 }
 

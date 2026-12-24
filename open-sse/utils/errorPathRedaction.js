@@ -137,6 +137,32 @@ function isAsciiLetter(code) {
 function isAsciiAlphaNumeric(code) {
     return isAsciiDigit(code) || isAsciiLetter(code);
 }
+// Path absolut boleh didahului tanda baca (mis. `@/home/u`, `path#/home/u`,
+// `open 'x'=/home/u`, `_/home/u`) atau flag compiler pendek (`-I/home/u`).
+// Karakter alfanumerik biasa sebelum `/` tetap penanda path relatif
+// (`a/b/c`) dan tidak dijadikan boundary.
+function isShortFlagPrefixBefore(value, index) {
+    let start = index;
+    while (start > 0 && index - start < 3 && isAsciiLetter(value.charCodeAt(start - 1)))
+        start--;
+    if (start === index || value.charCodeAt(start - 1) !== 0x2d)
+        return false;
+    if (start === 1)
+        return true;
+    const before = value[start - 2];
+    return isWhitespace(before) || LEADING_PATH_PUNCTUATION.includes(before);
+}
+function isPathSpanBoundaryAt(value, index) {
+    if (index === 0)
+        return true;
+    const previous = value[index - 1];
+    if (isWhitespace(previous))
+        return true;
+    const previousCode = value.charCodeAt(index - 1);
+    if (previousCode !== 0x2f && previousCode !== 0x5c && !isAsciiAlphaNumeric(previousCode))
+        return true;
+    return isShortFlagPrefixBefore(value, index);
+}
 function hasHttpUrlSchemeBefore(value, slashIndex) {
     for (const scheme of ["http:", "https:"]) {
         const schemeStart = slashIndex - scheme.length;
@@ -269,6 +295,23 @@ function findPathQuote(value, start, quote, takeFirst) {
     }
     return value.length;
 }
+function findQuotedAbsolutePathStart(value, start, quote) {
+    if (isSyntacticallyAbsolutePathAt(value, start))
+        return start;
+    // Tanda baca di awal kutipan (`'@/home/u/secret'`, `'#/srv/x'`) bukan
+    // bagian dari path; cari awal path absolut setelahnya tanpa melintasi
+    // karakter alfanumerik/whitespace/kutip.
+    for (let index = start; index < value.length && index - start < 16; index++) {
+        const ch = value[index];
+        if (ch === quote || isWhitespace(ch))
+            return -1;
+        if (isAsciiAlphaNumeric(value.charCodeAt(index)))
+            return -1;
+        if (isSyntacticallyAbsolutePathAt(value, index + 1))
+            return index + 1;
+    }
+    return -1;
+}
 function redactQuotedAbsolutePaths(value) {
     const parts = [];
     let copyStart = 0;
@@ -280,12 +323,13 @@ function redactQuotedAbsolutePaths(value) {
             continue;
         }
         const candidateStart = index + 1;
-        if (!isSyntacticallyAbsolutePathAt(value, candidateStart)) {
+        const pathStart = findQuotedAbsolutePathStart(value, candidateStart, quote);
+        if (pathStart < 0) {
             index++;
             continue;
         }
         const isShieldedRoute = hasRouteContextBefore(value, index) &&
-            isRouteShieldedPosixPathAt(value, candidateStart);
+            isRouteShieldedPosixPathAt(value, pathStart);
         // Route/API contexts use their first closing quote so a later quoted
         // filesystem path is still scanned independently. Filesystem candidates
         // take the last matching quote on the line: POSIX filenames may themselves
@@ -298,7 +342,7 @@ function redactQuotedAbsolutePaths(value) {
             index = closingQuote + 1;
             continue;
         }
-        parts.push(value.slice(copyStart, candidateStart), "<path>");
+        parts.push(value.slice(copyStart, pathStart), "<path>");
         copyStart = closingQuote;
         if (closingQuote >= value.length)
             break;
@@ -452,8 +496,16 @@ function createFilesystemSeparatorSearch(value) {
     };
 }
 function trimPathSpanEnd(value, start, end) {
-    while (end > start && PATH_SPAN_END_PUNCTUATION.includes(value[end - 1]))
+    while (end > start && PATH_SPAN_END_PUNCTUATION.includes(value[end - 1])) {
+        // Jangan memotong `]` milik marker `[redacted]` yang sudah ditulis pass
+        // kredensial; kalau dipotong, sisa `]` bocor setelah `<path>`.
+        if (value[end - 1] === "]" &&
+            end - start >= REDACTION_MARKER.length &&
+            value.slice(end - REDACTION_MARKER.length, end).toUpperCase() === REDACTION_MARKER) {
+            break;
+        }
         end--;
+    }
     return end;
 }
 function isClearProseBoundaryToken(value, start, end) {
@@ -602,16 +654,7 @@ function redactUnquotedAbsolutePathSpans(value) {
     while (index < value.length) {
         const previous = index > 0 ? value[index - 1] : "";
         const followsQuote = previous === "'" || previous === '"' || previous === "`";
-        const hasCommonBoundary = index === 0 ||
-            isWhitespace(previous) ||
-            LEADING_PATH_PUNCTUATION.includes(previous) ||
-            previous === "=" ||
-            previous === ":" ||
-            previous === "," ||
-            previous === ";" ||
-            previous === "." ||
-            previous === ">" ||
-            previous === "|";
+        const hasCommonBoundary = isPathSpanBoundaryAt(value, index);
         // First, because the checks below read the rest of the token.
         if (!hasCommonBoundary) {
             index++;
@@ -822,6 +865,11 @@ function isAggregateIndexLocationAt(value, start) {
         index++;
     return value.charCodeAt(index) === 0x29;
 }
+function isRecognizedStackLocationWithLineAt(value, start, tokenEnd = findTrimmedTokenEnd(value, start)) {
+    if (!isRecognizedStackPathAt(value, start, tokenEnd))
+        return false;
+    return findNumericLineSuffixStart(value.slice(start, tokenEnd)) >= 0;
+}
 function looksLikeStackFrameAt(value, atIndex, allowDirectPath) {
     if (value.slice(atIndex, atIndex + 2).toLowerCase() !== "at")
         return false;
@@ -831,24 +879,40 @@ function looksLikeStackFrameAt(value, atIndex, allowDirectPath) {
     while (labelStart < value.length && isWhitespace(value[labelStart]))
         labelStart++;
     labelStart = skipAsyncStackPrefix(value, labelStart);
-    if (allowDirectPath && isRecognizedStackPathAt(value, labelStart))
+    if (allowDirectPath && isRecognizedStackLocationWithLineAt(value, labelStart))
         return true;
-    const openParen = value.indexOf("(", labelStart);
-    if (openParen < 0 || openParen - labelStart > 256)
+    // Scan `(` hanya dalam jendela 256 karakter setelah label (linear-time).
+    const openParenLimit = Math.min(value.length, labelStart + 257);
+    let openParen = -1;
+    for (let index = labelStart; index < openParenLimit; index++) {
+        if (value.charCodeAt(index) === 0x28) {
+            openParen = index;
+            break;
+        }
+    }
+    if (openParen < 0)
         return false;
     let pathStart = openParen + 1;
     while (pathStart < value.length && isWhitespace(value[pathStart]))
         pathStart++;
     return (isStackFrameLabel(value, labelStart, openParen) &&
-        (isRecognizedStackPathAt(value, pathStart) ||
+        (isRecognizedStackLocationWithLineAt(value, pathStart) ||
             (allowDirectPath && isAggregateIndexLocationAt(value, pathStart))));
 }
 function looksLikeAtSignStackFrameAt(value, frameStart, tokenEnd = findTrimmedTokenEnd(value, frameStart)) {
-    const atSign = value.indexOf("@", frameStart);
-    if (atSign <= frameStart || atSign >= tokenEnd || atSign - frameStart > 256)
+    // Scan `@` hanya dalam jendela 256 karakter dan di dalam token (linear-time).
+    const atSignLimit = Math.min(tokenEnd, frameStart + 257);
+    let atSign = -1;
+    for (let index = frameStart + 1; index < atSignLimit; index++) {
+        if (value.charCodeAt(index) === 0x40) {
+            atSign = index;
+            break;
+        }
+    }
+    if (atSign < 0)
         return false;
     return (isStackFrameLabel(value, frameStart, atSign) &&
-        isRecognizedStackPathAt(value, atSign + 1, tokenEnd));
+        isRecognizedStackLocationWithLineAt(value, atSign + 1, tokenEnd));
 }
 function findSerializedStackFrameStart(value) {
     let tokenEnd = -1;
