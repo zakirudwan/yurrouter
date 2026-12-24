@@ -262,3 +262,27 @@ Vonis kandidat lain pantauan 11:57:
   darwin-arm64 sendiri hijau; CI hijau saja tidak membuktikan
   darwin. Bila pool macos-15 pun tidak ter-acquire, kegagalannya
   terlihat di workflow itu, bukan menyembunyikan/memblokir CI.
+
+## Vonis batch 24 Desember 2026 (9Router v0.6.5 selektif)
+
+Referensi: 9Router v0.6.5 (CHANGELOG 2026-12-22, `docs/usage-by-key.md`,
+`src/app/api/usage/*`, `src/lib/db/repos/usageRepo.js`,
+`src/lib/modelCatalog/sync.js`, `src/shared/utils/selectableModels.js`)
+dibandingkan v0.6.3. Diadopsi selektif, diadaptasi ke storage dan pool
+YurRouter (bukan salin-tempel mentah):
+
+| Item | Asal | Bentuk di YurRouter |
+|---|---|---|
+| Usage-by-key (`feat(usage): add usage-by-key report and fail-closed keyId sidecar fallback`, commit `20d1517f481677063a188c7bd4b09a94d8516ef5`) | 9Router v0.6.5 `docs/usage-by-key.md`, `usageQuery.js`, `keys/route.js`, `usageRepo.js` | `GET /api/usage/keys?period=...` (semua key configured termasuk disabled/unused, default `7d`, period `today\|24h\|7d\|30d\|60d\|all`, urut `createdAt,id`, key terhapus/keyless/daily-only dikecualikan) + `GET /api/usage/stats?keyId=...` (filter totals/breakdown/recent/last10 dari `usageHistory`; `pending`/`activeRequests`/`errorProvider` dikosongkan; tanpa `keyId` identik). Validasi period lalu keyId (`Invalid period`/`Invalid keyId` 400, `Unknown keyId` 404). Join memakai prefix hash 16 karakter (`apiKeyUsageHash`/`getApiKeyUsageTargets` di `apiKeysRepo.js`), bukan `apiKeys.key` mentah; raw key/full hash/potongan hash tidak keluar respons. Rust sidecar fail-closed: `keyId` hadir dalam bentuk apa pun → proxy utuh ke Node sebelum fetch state; `/api/usage/keys` di-guard lalu fallback Node. Spec: `docs/usage-by-key-spec.md` |
+| Refresh katalog provider 6 jam | 9Router v0.6.5 `modelCatalog/sync.js` (`PROVIDER_SYNC_MS=6h`, `MAX_CONCURRENT_SYNCS=4`, `SYNC_SCAN_MS=60s`, pool `pending`/`retryAfter`/`lastFailed`/`queue`/`running`) + `selectCatalogAccount` | `src/lib/yur/providerModelSync.js`: auto-sync tetap opt-in `autoSync === true`; due per provider 6 jam, scan 60 detik, maks 4 sync paralel dengan antrean FIFO, dedupe `pending` per provider, `retryAfter` 60 detik (tanpa akun tersedia) / 30 menit (gagal), pemilihan akun tersedia (setara `filterAvailableAccounts` + `getEarliestModelLockUntil` yang dievaluasi terhadap jam injeksi: tolak nonaktif/`testStatus` error-expired-failed-invalid/rate-limit/model lock/OAuth kedaluwarsa tanpa refresh token atau apiKey, prioritaskan `active`/`success`, rotasi via `lastFailed`), fallback ke katalog tersimpan saat gagal (model lama tidak dihapus, `lastSyncedAt` tidak mundur, `lastSyncError` diisi ≤300 karakter), update settings diserialisasi. Spec: `docs/provider-catalog-refresh-spec.md` |
+
+Ditunda (menunggu keputusan user, bukan ditolak permanen):
+
+- **Label privasi/fallback non-sensitif Kilo** — belum ada sistem label
+  privasi/tier di repo dan tidak ada file repo yang menyatakan Kilo
+  melatih/meretensi data; klasifikasi resmi harus keputusan owner.
+- **Auto-on refresh katalog provider** — default tetap opt-in
+  (`autoSync === true`) sampai user memutuskan menyalakan untuk semua
+  provider.
+- **Budget-per-key/quota enforcement** — tetap dilarang hidup tanpa
+  keputusan eksplisit user (lihat bagian di atas).
