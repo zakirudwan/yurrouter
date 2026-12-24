@@ -2,6 +2,35 @@ import { v4 as uuidv4 } from "uuid";
 import { createHash, randomBytes } from "node:crypto";
 const QUOTA=["quotaTokenDaily","quotaTokenMonthly","quotaUsdDailyMicro","quotaUsdMonthlyMicro","quotaIdrDaily","quotaIdrMonthly"];
 export const hashApiKeyValue=(k)=>createHash("sha256").update(String(k)).digest("hex");
+
+// Prefix 16 karakter SHA-256 yang disimpan di usageHistory.apiKey
+// (lihat saveRequestUsage/aggregateEntryToDay di usageRepo.js).
+// Internal saja: raw key dan hash penuh tidak boleh keluar ke route.
+export function apiKeyUsageHash(row) {
+  if (!row) return null;
+  if (row.keyHash && typeof row.keyHash === "string") return row.keyHash.slice(0, 16);
+  const key = row.key;
+  if (!key || typeof key !== "string") return null;
+  if (key.startsWith("hash:")) {
+    const raw = key.slice(5);
+    return raw ? raw.slice(0, 16) : null;
+  }
+  return hashApiKeyValue(key).slice(0, 16);
+}
+
+// Tujuan agregasi usage-by-key: id/nama publik + prefix hash untuk
+// mencocokkan usageHistory.apiKey. Raw key/full keyHash tidak pernah
+// dikembalikan ke pemanggil.
+export async function getApiKeyUsageTargets() {
+  const db = await getAdapter();
+  const rows = db.all(`SELECT id, name, createdAt, key, keyHash FROM apiKeys ORDER BY createdAt ASC, id ASC`);
+  return rows.map((row) => ({
+    id: row.id,
+    name: row.name,
+    createdAt: row.createdAt,
+    keyHashPrefix: apiKeyUsageHash(row),
+  }));
+}
 import { getAdapter } from "../driver.js";
 import { keyAccessFromColumns, keyAccessToColumns } from "@/shared/utils/keyAccess.js";
 import { KEY_ACCESS_UNRESTRICTED } from "@/shared/constants/keyAccess.js";

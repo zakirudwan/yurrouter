@@ -8718,33 +8718,47 @@ const statsRouteSrc = fs.readFileSync(
   path.join(repoRoot, "src/app/api/usage/stats/route.js"), "utf8");
 const historyRouteSrc = fs.readFileSync(
   path.join(repoRoot, "src/app/api/usage/history/route.js"), "utf8");
+const usageQuerySrc = fs.readFileSync(
+  path.join(repoRoot, "src/app/api/usage/usageQuery.js"), "utf8");
+const keysRouteSrc = fs.readFileSync(
+  path.join(repoRoot, "src/app/api/usage/keys/route.js"), "utf8");
 const usageStateSrc = fs.readFileSync(
   path.join(repoRoot, "src/lib/yur/usageState.js"), "utf8");
 const apiKeysRepoSrc23 = fs.readFileSync(
   path.join(repoRoot, "src/lib/db/repos/apiKeysRepo.js"), "utf8");
-check("stats/history konstanta source JS (route/repo/state)",
-  [statsRouteSrc.includes(
+check("stats/history/keys konstanta source JS (route/query/repo/state)",
+  [usageQuerySrc.includes(
      'const VALID_PERIODS = new Set(["today", "24h", "7d", "30d", "60d", "all"]);'),
-   statsRouteSrc.includes('const period = searchParams.get("period") || "7d";'),
-   statsRouteSrc.includes('{ error: "Invalid period" }'),
-   statsRouteSrc.includes("const stats = await getUsageStats(period);"),
+   usageQuerySrc.includes('const period = params.get("period") || "7d";'),
+   usageQuerySrc.includes('{ error: "Invalid period" }'),
+   usageQuerySrc.includes('{ error: "Invalid keyId" }'),
+   statsRouteSrc.includes("const { period, keyId, error } = parseUsageQuery(request);"),
+   statsRouteSrc.includes('{ error: "Unknown keyId" }'),
+   statsRouteSrc.includes("const stats = await getUsageStats(period, keyId);"),
+   keysRouteSrc.includes("const result = await getKeyUsage(period, keyId);"),
+   keysRouteSrc.includes('{ error: "Unknown keyId" }'),
    historyRouteSrc.includes("const stats = await getUsageStats();"),
-   chartRepoSrc.includes('export async function getUsageStats(period = "all")'),
-   chartRepoSrc.includes("pending: pendingRequests,"),
+   chartRepoSrc.includes('export function usageStart(period)'),
+   chartRepoSrc.includes('export async function getKeyUsage(period = "7d", keyId = null)'),
+   chartRepoSrc.includes('export async function getUsageStats(period = "all", keyId = null)'),
+   chartRepoSrc.includes("const pending = selected ? { byAccount: {}, byModel: {} } : pendingRequests;"),
+   chartRepoSrc.includes("pending: pending,"),
    chartRepoSrc.includes(
-     "errorProvider: (Date.now() - lastErrorProvider.ts < 10000) ? lastErrorProvider.provider : \"\","),
+     "errorProvider: !selected && (Date.now() - lastErrorProvider.ts < 10000) ? lastErrorProvider.provider : \"\","),
    chartRepoSrc.includes(
-     "SELECT timestamp, provider, model, tokens, status FROM usageHistory ORDER BY id DESC LIMIT 100"),
+     'SELECT timestamp, provider, model, tokens, status FROM usageHistory ${selected ? "WHERE apiKey = ?" : ""} ORDER BY id DESC LIMIT 100'),
    chartRepoSrc.includes(
-     "SELECT timestamp, promptTokens, completionTokens, cost FROM usageHistory WHERE timestamp >= ? AND timestamp <= ?"),
-   chartRepoSrc.includes("const useDailySummary = period !== \"24h\" && period !== \"today\";"),
+     'SELECT timestamp, promptTokens, completionTokens, cost FROM usageHistory WHERE timestamp >= ? AND timestamp <= ? ${selected ? "AND apiKey = ?" : ""}'),
+   chartRepoSrc.includes("const useDailySummary = !selected && period !== \"24h\" && period !== \"today\";"),
    chartRepoSrc.includes("export function getUsageStateSnapshot"),
    // rowToKey selalu key:null -> apiKeyMap JS selalu
    // kosong; Rust tidak menyentuh tabel apiKeys.
    apiKeysRepoSrc23.includes("    key: null,"),
+   apiKeysRepoSrc23.includes("export function apiKeyUsageHash(row)"),
+   apiKeysRepoSrc23.includes("export async function getApiKeyUsageTargets()"),
    usageStateSrc.includes('export const USAGE_STATE_PATH = "/api/yur/internal/usage-state";'),
    usageStateSrc.includes("process.env.YUR_INTERNAL_STATE_TOKEN")],
-  Array(15).fill(true));
+  Array(25).fill(true));
 db.exec(`
 CREATE TABLE usageHistory (id INTEGER PRIMARY KEY AUTOINCREMENT,
   timestamp TEXT, provider TEXT, model TEXT, connectionId TEXT,
@@ -9188,11 +9202,18 @@ try {
     check(`stats period invalid ${q} 400 persis JS`,
       [r.status, r.json], [400, { error: "Invalid period" }]);
   }
-  check("stats anon 401 + anon invalid tetap 401 guard duluan",
+  check("stats anon 401 + anon invalid + usage/keys anon 401 guard duluan",
     [(await rawReq(statsJakarta.port, "/api/usage/stats", {})).status,
      (await rawReq(statsJakarta.port, "/api/usage/stats?period=xxx", {})).status,
-     (await rawReq(statsJakarta.port, "/api/usage/history", {})).status],
-    [401, 401, 401]);
+     (await rawReq(statsJakarta.port, "/api/usage/history", {})).status,
+     (await rawReq(statsJakarta.port, "/api/usage/keys", {})).status],
+    [401, 401, 401, 401]);
+  const hitsAnonKey23 = fallbackHits;
+  check("stats/history anon keyId tetap 401 tanpa fallback",
+    [(await rawReq(statsJakarta.port, "/api/usage/stats?keyId=a", {})).status,
+     (await rawReq(statsJakarta.port, "/api/usage/history?keyId=a", {})).status,
+     fallbackHits],
+    [401, 401, hitsAnonKey23]);
   check("stats jalur Rust tanpa fallback + nol notify + state token benar",
     [fallbackHits, notifyTotals(),
      usageStateHits.slice(stateHits23).every(
@@ -9201,6 +9222,38 @@ try {
     [hits23, notify23, true, true]);
   check("stats invalid/anon tidak memicu fetch state",
     usageStateHits.length, stateHitsBeforeInvalid);
+
+  // Batch usage-by-key: keyId hadir (kosong/berulang/ter-encode,
+  // period invalid sekalipun) = fallback utuh ke Node tanpa fetch
+  // state, supaya Rust tidak pernah membalas stats global.
+  const stateHitsKeyId = usageStateHits.length;
+  const hitsKeyId = fallbackHits;
+  const keyIdQueries = [
+    "/api/usage/stats?keyId=",
+    "/api/usage/stats?keyId=a",
+    "/api/usage/stats?period=7d&keyId=a&keyId=b",
+    "/api/usage/stats?period=7d&%6BeyId=abc",
+    "/api/usage/stats?period=xxx&keyId=a",
+    "/api/usage/history?keyId=a",
+  ];
+  const keyIdBodies = [];
+  for (const p of keyIdQueries) {
+    keyIdBodies.push((await rawReq(statsJakarta.port, p, auth)).json);
+  }
+  check("stats/history keyId hadir selalu fallback utuh ke Node tanpa fetch state",
+    [keyIdBodies.every((j, i) => j?.fallback === true && j.url === keyIdQueries[i]),
+     fallbackHits, usageStateHits.length],
+    [true, hitsKeyId + keyIdQueries.length, stateHitsKeyId]);
+  const keysHits = fallbackHits;
+  const keysAuth23 = await rawReq(statsJakarta.port, "/api/usage/keys", auth);
+  const keysQuery23 = await rawReq(
+    statsJakarta.port, "/api/usage/keys?keyId=", auth);
+  check("usage/keys auth fallback utuh ke Node tanpa parse di Rust",
+    [keysAuth23.status, keysAuth23.json?.fallback, keysAuth23.json?.url,
+     keysQuery23.json?.fallback, keysQuery23.json?.url,
+     fallbackHits, usageStateHits.length],
+    [200, true, "/api/usage/keys", true, "/api/usage/keys?keyId=",
+     keysHits + 2, stateHitsKeyId]);
   // Bentuk di luar subset: fallback satu per satu.
   const futureKey23 = (off) =>
     dateKeyFmt(civilAdd(jp23.year, jp23.month, jp23.day, off));
@@ -9315,9 +9368,9 @@ try {
   setSettings({ password: "$2a$hash" });
   // Fallback persis kasus yang dirancang: 7 bentuk +
   // priority + 4 state + fetch gagal + 6 method/varian +
-  // HEAD + header ganda.
+  // HEAD + header ganda + 6 query keyId + 2 usage/keys.
   check("stats fallback hanya kasus yang dirancang",
-    fallbackHits, hits23 + 21);
+    fallbackHits, hits23 + 29);
 } finally { statsJakarta.child.kill(); }
 // Zona rusak: all/history/24h tetap Rust, 7d/today
 // fallback, invalid tetap 400.
@@ -9344,12 +9397,14 @@ const statsPub = await startSidecar({
 try {
   const pubHeaders23 = { "x-yur-public": "1", ...auth };
   const stateHitsPub = usageStateHits.length;
-  check("stats mode publik 404 + invalid tetap 404 + tanpa fetch state",
+  check("stats mode publik 404 + invalid + keyId + usage/keys tetap 404 + tanpa fetch state",
     [(await rawReq(statsPub.port, "/api/usage/stats", pubHeaders23)).status,
      (await rawReq(statsPub.port, "/api/usage/stats?period=xxx", pubHeaders23)).status,
+     (await rawReq(statsPub.port, "/api/usage/stats?keyId=a", pubHeaders23)).status,
      (await rawReq(statsPub.port, "/api/usage/history", pubHeaders23)).status,
+     (await rawReq(statsPub.port, "/api/usage/keys", pubHeaders23)).status,
      usageStateHits.length],
-    [404, 404, 404, stateHitsPub]);
+    [404, 404, 404, 404, 404, stateHitsPub]);
 } finally { statsPub.child.kill(); }
 const statsOff = await startSidecar({
   DATA_DIR: dataDir, YUR_VERSION: "1.13.4", TZ: "Asia/Jakarta",
@@ -12753,7 +12808,7 @@ fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`golden-api: ${pass}/${pass + fail} pass`);
 // Total korpus dikunci persis: batch baru wajib menaikkan angka ini
 // bersama ledger paritas (docs/rust-parity-ledger.md), bukan diam-diam.
-const EXPECTED_GOLDEN_TOTAL = 1843;
+const EXPECTED_GOLDEN_TOTAL = 1846;
 if (pass + fail !== EXPECTED_GOLDEN_TOTAL) {
   console.error(`golden-api: total ${pass + fail} != terkunci ${EXPECTED_GOLDEN_TOTAL}`);
   process.exit(1);

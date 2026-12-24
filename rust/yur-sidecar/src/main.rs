@@ -240,6 +240,10 @@ async fn main() {
         // tetap Node tidak didaftarkan.
         .route("/api/usage/stats", any(api_route))
         .route("/api/usage/history", any(api_route))
+        // Batch usage-by-key: laporan per key read-only.
+        // Guard auth/publik di Rust, agregasi tetap Node
+        // (fallback utuh) supaya format dan hash key tunggal.
+        .route("/api/usage/keys", any(api_route))
         // Batch API #9: models custom/availability
         // read-only aman (GET saja; mutasi tetap Node).
         .route("/api/models/custom", any(api_route))
@@ -405,6 +409,7 @@ const API_BATCH_PATHS: &[&str] = &[
     "/api/usage/request-details",
     "/api/usage/stats",
     "/api/usage/history",
+    "/api/usage/keys",
     "/api/models/custom",
     "/api/models/availability",
     "/api/models/test",
@@ -465,9 +470,10 @@ fn is_api_batch_path(decoded: &str) -> bool {
         || lower.starts_with("/api/models/test/")
         // Subpath usage/request-details: sama.
         || lower.starts_with("/api/usage/request-details/")
-        // Subpath usage/stats + usage/history: sama.
+        // Subpath usage/stats + usage/history + usage/keys: sama.
         || lower.starts_with("/api/usage/stats/")
         || lower.starts_with("/api/usage/history/")
+        || lower.starts_with("/api/usage/keys/")
         // Subpath cli-tools profiles + claude-settings: sama.
         || lower.starts_with("/api/cli-tools/hermes-profiles/")
         || lower.starts_with("/api/cli-tools/codex-profiles/")
@@ -919,6 +925,7 @@ const API_BATCH2_PATHS: &[&str] = &[
     "/api/usage/request-details",
     "/api/usage/stats",
     "/api/usage/history",
+    "/api/usage/keys",
     "/api/models/custom",
     "/api/models/availability",
     "/api/models/test",
@@ -1045,6 +1052,24 @@ pub(crate) fn query_param(query: Option<&str>, key: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// apakah query memuat parameter `key` (kunci di-percent-decode
+/// seperti query_param; nilai apa pun termasuk kosong/diulang).
+/// Dipakai usage stats/history: kehadiran keyId memaksa fallback
+/// utuh ke Node supaya Rust tidak pernah membalas stats global.
+pub(crate) fn query_has_param(query: Option<&str>, key: &str) -> bool {
+    let Some(query) = query else {
+        return false;
+    };
+    for pair in query.split('&') {
+        let (k, _) = pair.split_once('=').unwrap_or((pair, ""));
+        let decode = |s: &str| percent_decode(&s.replace('+', " "));
+        if decode(k) == key {
+            return true;
+        }
+    }
+    false
 }
 
 enum Guard {
@@ -4482,6 +4507,12 @@ async fn usage_stats_route(
             Guard::Deny => return Guarded::Deny(StatusCode::UNAUTHORIZED, "Unauthorized"),
             Guard::Fallback => return Guarded::Fallback,
         }
+        // Filter per key belum di-port ke Rust: keyId hadir
+        // (kosong/berulang/ter-encode sekalipun) = fallback
+        // utuh ke Node, jangan pernah balas stats global.
+        if query_has_param(query.as_deref(), "keyId") {
+            return Guarded::Fallback;
+        }
         if is_history {
             return Guarded::Period("all".to_string());
         }
@@ -4839,6 +4870,7 @@ async fn api_route(
         || path == "/api/pricing"
         || path == "/api/usage/chart"
         || path == "/api/usage/request-details"
+        || path == "/api/usage/keys"
         || path == "/api/models/test"
         || path == "/api/cli-tools/hermes-profiles"
         || path == "/api/cli-tools/codex-profiles"
@@ -4975,6 +5007,19 @@ mod tests {
     }
 
     #[test]
+    fn query_has_param_detects_key_id_variants() {
+        assert!(!query_has_param(None, "keyId"));
+        assert!(!query_has_param(Some("period=7d"), "keyId"));
+        assert!(query_has_param(Some("keyId=a"), "keyId"));
+        assert!(query_has_param(Some("keyId="), "keyId"));
+        assert!(query_has_param(Some("keyId"), "keyId"));
+        assert!(query_has_param(Some("keyId=a&keyId=b"), "keyId"));
+        assert!(query_has_param(Some("period=7d&%6BeyId=a"), "keyId"));
+        assert!(query_has_param(Some("period=7d&keyId%5B%5D=a"), "keyId[]"));
+        assert!(!query_has_param(Some("period=7d&keyPrefix=a"), "keyId"));
+    }
+
+    #[test]
     fn proxy_path_exact_v1() {
         assert_eq!(strip_nul("a\0b\0"), "ab");
         assert_eq!(strip_nul("polos"), "polos");
@@ -5048,6 +5093,13 @@ mod tests {
         assert!(is_proxy_path("/api/usage/history"));
         assert!(is_proxy_path("/api/usage/history/extra"));
         assert!(!is_proxy_path(r"/api/usage/stats\..\settings"));
+        // Batch usage-by-key: /api/usage/keys persis + varian/
+        // subpath fallback Node; traversal bukan.
+        assert!(is_proxy_path("/api/usage/keys"));
+        assert!(is_proxy_path("/API/USAGE/KEYS"));
+        assert!(is_proxy_path("/api/usage/keys/"));
+        assert!(is_proxy_path("/api/usage/keys/extra"));
+        assert!(!is_proxy_path(r"/api/usage/keys\..\settings"));
         // Batch #24: cli-tools profiles persis +
         // varian/subpath fallback, traversal bukan.
         assert!(is_proxy_path("/api/cli-tools/hermes-profiles"));

@@ -478,10 +478,63 @@ function loadDaysInRange(adapter, maxDays) {
   return adapter.all(`SELECT dateKey, data FROM usageDaily WHERE dateKey >= ? ORDER BY dateKey ASC`, [cutoffKey]);
 }
 
-export async function getUsageStats(period = "all") {
+// Identik usageStart 9Router v0.6.5: hari kalender lokal untuk
+// today/7d/30d/60d, rolling untuk 24h, tanpa batas untuk all.
+export function usageStart(period) {
+  if (period === "all") return "";
+  if (period === "24h") return new Date(Date.now() - PERIOD_MS["24h"]).toISOString();
+  const days = { today: 1, "7d": 7, "30d": 30, "60d": 60 }[period];
+  const start = new Date();
+  start.setHours(0, 0, 0, 0);
+  start.setDate(start.getDate() - days + 1);
+  return start.toISOString();
+}
+
+// Laporan usage per API key terkonfigurasi (termasuk disabled/
+// unused). usageHistory.apiKey menyimpan prefix hash 16 karakter;
+// key terhapus, trafik tanpa key, dan usageDaily tanpa history
+// yang cocok tidak ikut karena hanya key di apiKeys yang dipetakan.
+export async function getKeyUsage(period = "7d", keyId = null) {
+  const db = await getAdapter();
+  const { getApiKeyUsageTargets } = await import("./apiKeysRepo.js");
+  const targets = await getApiKeyUsageTargets();
+  const selected = keyId === null ? targets : targets.filter((t) => t.id === keyId);
+  if (keyId !== null && (!selected.length || !selected[0].keyHashPrefix)) return [];
+
+  const since = usageStart(period);
+  const rows = db.all(
+    `SELECT apiKey, COUNT(*) AS requests,
+            COALESCE(SUM(promptTokens), 0) AS promptTokens,
+            COALESCE(SUM(completionTokens), 0) AS completionTokens,
+            COALESCE(SUM(cost), 0) AS cost, MAX(timestamp) AS lastUsed
+     FROM usageHistory WHERE timestamp >= ? AND apiKey IS NOT NULL
+     GROUP BY apiKey`,
+    [since]
+  );
+  const byHash = new Map();
+  for (const row of rows) {
+    if (row.apiKey && typeof row.apiKey === "string") {
+      byHash.set(row.apiKey.trim(), row);
+    }
+  }
+  return selected.map((target) => {
+    const row = target.keyHashPrefix ? byHash.get(target.keyHashPrefix) : null;
+    return {
+      keyId: target.id,
+      keyName: target.name,
+      requests: row?.requests ?? 0,
+      promptTokens: row?.promptTokens ?? 0,
+      completionTokens: row?.completionTokens ?? 0,
+      cost: row?.cost ?? 0,
+      lastUsed: row?.lastUsed ?? null,
+    };
+  });
+}
+
+export async function getUsageStats(period = "all", keyId = null) {
   const db = await getAdapter();
 
-  const [{ getProviderConnections }, { getApiKeys }, { getProviderNodes }] = await Promise.all([
+  const [{ getProviderConnections }, { getApiKeys, getApiKeyUsageTargets }, { getProviderNodes }] = await Promise.all([
     import("./connectionsRepo.js"),
     import("./apiKeysRepo.js"),
     import("./nodesRepo.js"),
@@ -505,8 +558,22 @@ export async function getUsageStats(period = "all") {
     if (k.key) apiKeyMap[k.key.trim()] = { name: k.name, id: k.id, createdAt: k.createdAt };
   }
 
+  let selected = null;
+  if (keyId !== null) {
+    const usageTargets = await getApiKeyUsageTargets();
+    selected = usageTargets.find((t) => t.id === keyId) || null;
+    if (!selected?.keyHashPrefix) return null;
+  }
+  const keyParams = selected ? [selected.keyHashPrefix] : [];
+  // Sinyal live (pending/active/error) global: tidak bisa
+  // diatribusikan ke satu key.
+  const pending = selected ? { byAccount: {}, byModel: {} } : pendingRequests;
+
   // recentRequests from live history (last 100 entries enough for 20 deduped)
-  const recentRows = db.all(`SELECT timestamp, provider, model, tokens, status FROM usageHistory ORDER BY id DESC LIMIT 100`);
+  const recentRows = db.all(
+    `SELECT timestamp, provider, model, tokens, status FROM usageHistory ${selected ? "WHERE apiKey = ?" : ""} ORDER BY id DESC LIMIT 100`,
+    keyParams
+  );
   const seen = new Set();
   const recentRequests = recentRows
     .map((r) => {
@@ -534,14 +601,14 @@ export async function getUsageStats(period = "all") {
     totalPromptTokens: 0, totalCompletionTokens: 0, totalCachedTokens: 0, totalCost: 0,
     byProvider: {}, byModel: {}, byAccount: {}, byApiKey: {}, byEndpoint: {},
     last10Minutes: [],
-    pending: pendingRequests,
+    pending: pending,
     activeRequests: [],
     recentRequests,
-    errorProvider: (Date.now() - lastErrorProvider.ts < 10000) ? lastErrorProvider.provider : "",
+    errorProvider: !selected && (Date.now() - lastErrorProvider.ts < 10000) ? lastErrorProvider.provider : "",
   };
 
   // Active requests
-  for (const [connectionId, models] of Object.entries(pendingRequests.byAccount)) {
+  for (const [connectionId, models] of Object.entries(pending.byAccount)) {
     for (const [modelKey, count] of Object.entries(models)) {
       if (count > 0) {
         const accountName = connectionMap[connectionId] || `Account ${connectionId.slice(0, 8)}...`;
@@ -566,8 +633,8 @@ export async function getUsageStats(period = "all") {
     stats.last10Minutes.push(bucketMap[ts]);
   }
   const recent10 = db.all(
-    `SELECT timestamp, promptTokens, completionTokens, cost FROM usageHistory WHERE timestamp >= ? AND timestamp <= ?`,
-    [tenMinutesAgo.toISOString(), now.toISOString()]
+    `SELECT timestamp, promptTokens, completionTokens, cost FROM usageHistory WHERE timestamp >= ? AND timestamp <= ? ${selected ? "AND apiKey = ?" : ""}`,
+    [tenMinutesAgo.toISOString(), now.toISOString(), ...keyParams]
   );
   for (const r of recent10) {
     const tt = new Date(r.timestamp).getTime();
@@ -580,7 +647,7 @@ export async function getUsageStats(period = "all") {
     }
   }
 
-  const useDailySummary = period !== "24h" && period !== "today";
+  const useDailySummary = !selected && period !== "24h" && period !== "today";
 
   if (useDailySummary) {
     const periodDays = { "7d": 7, "30d": 30, "60d": 60 };
@@ -711,9 +778,13 @@ export async function getUsageStats(period = "all") {
       if (stats.byEndpoint[endpointKey] && new Date(ts) > new Date(stats.byEndpoint[endpointKey].lastUsed)) stats.byEndpoint[endpointKey].lastUsed = ts;
     }
   } else {
-    // 24h / today: live history
+    // 24h / today (atau semua period saat terfilter per key): live history.
+    // Saat terfilter, cutoff mengikuti usageStart(period) karena rollup
+    // usageDaily tidak bisa diatribusikan ke satu key.
     let cutoff;
-    if (period === "today") {
+    if (selected) {
+      cutoff = usageStart(period);
+    } else if (period === "today") {
       const startOfDay = new Date();
       startOfDay.setHours(0, 0, 0, 0);
       cutoff = startOfDay.toISOString();
@@ -721,8 +792,8 @@ export async function getUsageStats(period = "all") {
       cutoff = new Date(Date.now() - PERIOD_MS["24h"]).toISOString();
     }
     const filtered = db.all(
-      `SELECT timestamp, provider, model, connectionId, apiKey, endpoint, promptTokens, completionTokens, cost, tokens FROM usageHistory WHERE timestamp >= ?`,
-      [cutoff]
+      `SELECT timestamp, provider, model, connectionId, apiKey, endpoint, promptTokens, completionTokens, cost, tokens FROM usageHistory WHERE timestamp >= ? ${selected ? "AND apiKey = ?" : ""}`,
+      [cutoff, ...keyParams]
     );
 
     for (const r of filtered) {
@@ -773,12 +844,18 @@ export async function getUsageStats(period = "all") {
       if (r.apiKey && typeof r.apiKey === "string") {
         const apiKeyVal = r.apiKey.trim();
         const keyInfo = apiKeyMap[apiKeyVal];
-        const apiKeyMasked = maskApiKey(apiKeyVal);
-        const keyName = keyInfo?.name || apiKeyMasked || r.apiKey.slice(0, 8) + "...";
+        // Laporan terfilter: nama publik key + tanpa potongan hash apa pun.
+        const apiKeyMasked = selected ? null : maskApiKey(apiKeyVal);
+        const keyName = selected
+          ? selected.name
+          : (keyInfo?.name || apiKeyMasked || r.apiKey.slice(0, 8) + "...");
         // Key by a hash of the full api key (same bucket as the daily rollup
         // + lastUsed overlay) — masking collided keys sharing a prefix, and
         // the raw key must not appear in stats served to the dashboard.
-        const akKey = apiKeyBucketKey(r.apiKey, r.model, r.provider);
+        // Laporan terfilter memakai ID publik key, bukan hash.
+        const akKey = selected
+          ? `${selected.id}|${r.model}|${r.provider || "unknown"}`
+          : apiKeyBucketKey(r.apiKey, r.model, r.provider);
         if (!stats.byApiKey[akKey]) {
           stats.byApiKey[akKey] = { requests: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, cost: 0, rawModel: r.model, provider: providerDisplayName, apiKeyMasked, keyName, apiKeyKey: apiKeyMasked, lastUsed: r.timestamp };
         }
