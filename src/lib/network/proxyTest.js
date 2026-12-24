@@ -26,13 +26,14 @@ function normalizeString(value) {
   return String(value).trim();
 }
 
-export async function testProxyUrl({ proxyUrl, testUrl, timeoutMs, localCaller = false } = {}) {
+export async function testProxyUrl({ proxyUrl, testUrl, timeoutMs, localCaller = false, method = "HEAD" } = {}) {
   const normalizedProxyUrl = normalizeString(proxyUrl);
   if (!normalizedProxyUrl) {
     return { ok: false, status: 400, error: "proxyUrl is required" };
   }
 
   const normalizedTestUrl = normalizeString(testUrl) || DEFAULT_TEST_URL;
+  const normalizedMethod = String(method).trim().toUpperCase() === "GET" ? "GET" : "HEAD";
   const timeoutMsRaw = Number(timeoutMs);
   const normalizedTimeoutMs =
     Number.isFinite(timeoutMsRaw) && timeoutMsRaw > 0
@@ -65,7 +66,7 @@ export async function testProxyUrl({ proxyUrl, testUrl, timeoutMs, localCaller =
       for (let hop = 0; ; hop++) {
         if (!localCaller) await assertPublicUrlResolved(currentUrl, { strictDns: true });
         res = await undiciFetch(currentUrl, {
-          method: "HEAD",
+          method: normalizedMethod,
           dispatcher,
           signal: controller.signal,
           redirect: "manual",
@@ -84,6 +85,7 @@ export async function testProxyUrl({ proxyUrl, testUrl, timeoutMs, localCaller =
         currentUrl = nextUrl;
       }
 
+      await res.body?.cancel?.().catch(() => {});
       return {
         ok: res.ok,
         status: res.status,
