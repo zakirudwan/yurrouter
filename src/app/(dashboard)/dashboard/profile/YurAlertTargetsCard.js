@@ -1,8 +1,9 @@
 // YurRouter Fase B — kartu target alert multi-target + scanner latar
 // di Settings (Profile). Backend sudah ada (alerts.js + webhookBus +
 // /api/yur/alerts); kartu ini UI-nya: daftar target
-// telegram/discord/slack/generic (URL atau bot token + chat ID, pilihan
-// event, aktif/nonaktif), tombol uji, dan toggle scanner berkala +
+// telegram/discord/slack/generic/pushover/dingtalk/serverchan (URL atau
+// bot token + chat ID, pilihan event, aktif/nonaktif), tombol uji, dan
+// toggle scanner berkala +
 // scan manual. Disimpan ke settings.alertTargets /
 // settings.alertScannerEnabled lewat PATCH /api/settings. Token/secret
 // tidak pernah ditampilkan (API hanya mengirim flag *Configured);
@@ -20,7 +21,36 @@ const TYPE_OPTIONS = [
   { value: "discord", label: "Discord" },
   { value: "slack", label: "Slack" },
   { value: "generic", label: "Webhook generik" },
+  { value: "pushover", label: "Pushover" },
+  { value: "dingtalk", label: "DingTalk" },
+  { value: "serverchan", label: "ServerChan" },
 ];
+
+const URL_FIELD_META = {
+  pushover: {
+    label: "URL Pushover (token & user di query)",
+    placeholder: "https://api.pushover.net/1/messages.json?token=…&user=…",
+    hint: "Token dan user dibaca dari query URL lalu dikirim di body form; API menampilkan keduanya teredaksi.",
+  },
+  dingtalk: {
+    label: "URL robot DingTalk",
+    placeholder: "https://oapi.dingtalk.com/robot/send?access_token=…",
+    hint: "Mode bertanda tangan (加签) memakai parameter secret di query URL dan dihitung otomatis.",
+  },
+  serverchan: {
+    label: "URL ServerChan (SendKey di path)",
+    placeholder: "https://sctapi.ftqq.com/SCT….send",
+    hint: "SendKey ada di path URL; judul dan isi dikirim sebagai query title/desp.",
+  },
+};
+
+function urlFieldMeta(type) {
+  return URL_FIELD_META[type] || {
+    label: "URL webhook (http/https)",
+    placeholder: "https://…",
+    hint: "",
+  };
+}
 
 const EVENT_OPTIONS = [
   { value: "model.dead", label: "Model mati (404)" },
@@ -48,7 +78,8 @@ const emptyForm = {
 
 function targetLabel(t) {
   if (t.type === "telegram") return `Telegram · chat ${t.chatId || "?"}`;
-  return `${t.type} · ${t.url || "?"}`;
+  const label = TYPE_OPTIONS.find((o) => o.value === t.type)?.label || t.type;
+  return `${label} · ${t.url || "?"}`;
 }
 
 export default function YurAlertTargetsCard() {
@@ -85,7 +116,15 @@ export default function YurAlertTargetsCard() {
     }
   }, []);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    // Defer ke microtask: load() memperbarui state sesudah fetch; hindari
+    // setState sinkron di body effect (react-hooks/set-state-in-effect).
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) load();
+    });
+    return () => { active = false; };
+  }, [load]);
 
   const patchSettings = async (body) => {
     const res = await fetch("/api/settings", {
@@ -336,12 +375,22 @@ export default function YurAlertTargetsCard() {
                 />
               </>
             ) : (
-              <Input
-                label="URL webhook (http/https)"
-                placeholder="https://…"
-                value={form.url}
-                onChange={(e) => setForm((prev) => ({ ...prev, url: e.target.value }))}
-              />
+              <>
+                <Input
+                  label={urlFieldMeta(form.type).label}
+                  placeholder={urlFieldMeta(form.type).placeholder}
+                  value={form.url}
+                  onChange={(e) => setForm((prev) => ({ ...prev, url: e.target.value }))}
+                />
+                {urlFieldMeta(form.type).hint && (
+                  <p className="text-[11px] text-text-muted">{urlFieldMeta(form.type).hint}</p>
+                )}
+                {editing >= 0 && String(targets[editing]?.url || "").includes("***") && (
+                  <p className="text-[11px] text-text-muted">
+                    URL di atas adalah bentuk teredaksi — kredensial tersimpan dipertahankan otomatis saat disimpan. Isi URL lengkap baru untuk mengganti kredensial.
+                  </p>
+                )}
+              </>
             )}
             <Input
               label="Secret HMAC (opsional)"

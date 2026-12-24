@@ -307,3 +307,12 @@ Tetap ditunda (bukan ditolak permanen): Seal `proxyPools`+settings
 (9router-go) — memerlukan mirror dekripsi di Rust sidecar untuk `settings_raw`/
 `settings_json`/`proxy_pools` (sidecar membaca kolom SQLite yang sama), jadi
 batch keamanan tersendiri dengan pengujian Rust terpisah.
+
+## Vonis batch 25 Desember 2026 (push channel 9RouterX)
+
+Referensi: 9RouterX commit `cd4f7a418a2c2e5e56125b9003b43b6f32bf0faf` —
+penambah adapter push Pushover, DingTalk, dan ServerChan (MIT).
+
+| Item | Asal | Bentuk di YurRouter |
+|---|---|---|
+| Push channel Pushover/DingTalk/ServerChan | 9RouterX `cd4f7a4` | Tipe target alert baru `pushover`, `dingtalk`, `serverchan` di `ALERT_TARGET_TYPES` (`src/lib/yur/alerts.js`). Pushover: `POST` form-urlencoded ke URL tanpa param `token`/`user` (keduanya pindah ke body bersama `title`/`message`, clip 250/1024 byte). DingTalk: `POST` JSON `{msgtype:"text",text:{content}}` (clip 4096 byte); bila query URL punya `secret`, param dihapus lalu ditambah `timestamp` (ms) + `sign` base64 HMAC-SHA256 `timestamp+"\n"+secret`. ServerChan: `POST` query `title`/`desp` (clip 32 byte/32 KiB), body kosong tanpa `Content-Type`. Semua tetap lewat `deliverWebhookOnce` (SSRF guard terpin per hop, redirect manual, timeout); `deliverWebhookOnce` dapat opsi aditif `contentType` (undefined=JSON lama, string=header itu, null=tanpa header). Redaksi `src/lib/yur/alertTargetSecrets.js` menyembunyikan kredensial URL push di `GET /api/yur/alerts` + `GET/PATCH /api/settings` dengan mask ber-hash 8 hex (fail-closed untuk URL malformed, userinfo diredaksi/ditolak), dan `mergeAlertTargets` mewarisi/memulihkan URL/secret asli saat edit/toggle (termasuk edit parsial URL teredaksi). Redirect cross-origin yang memutar ulang body kredensial ditolak guard; body kosong ServerChan tidak mengirim `Content-Type`. UI `YurAlertTargetsCard` menampilkan tipe baru + hint URL. Spec: `docs/push-channels-spec.md`; tes: `tests/unit/push-channels-20261225.test.js` + `tests/unit/push-channels-routes.test.js` (32 tes). |

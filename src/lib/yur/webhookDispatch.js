@@ -23,6 +23,13 @@
 // - Retry maks 3 percobaan, backoff eksponensial, satu deadline
 //   (AbortSignal.timeout) per percobaan mencakup DNS + semua hop,
 //   payload dibatasi 64 KiB.
+// - Opsi contentType (alert push channel): undefined = application/json
+//   (perilaku lama), string = Content-Type itu, null = tanpa Content-Type.
+//   Saat contentType null + body kosong, property body tidak dikirim sama
+//   sekali agar runtime tidak menambahkan Content-Type otomatis.
+//   Opsi crossOriginCredentialBody diteruskan ke guard (mis. "reject" untuk
+//   push channel yang membawa token di body/header).
+//   Signature HMAC tetap atas body string yang dikirim.
 // - Fire-and-forget: enqueueWebhookDelivery tidak pernah melempar dan
 //   tidak pernah memblokir pemanggil; kegagalan kirim dicatat satu baris
 //   (host + error saja, tanpa URL penuh/secret).
@@ -70,6 +77,9 @@ function mapGuardError(err, { maxRedirects, timeoutMs } = {}) {
   if (message.includes("env proxy")) return message;
   if (message.includes("too many redirects")) {
     return `terlalu banyak redirect (maks ${maxRedirects ?? WEBHOOK_MAX_REDIRECTS})`;
+  }
+  if (message.includes("replay credential body")) {
+    return "redirect cross-origin akan memutar ulang body kredensial";
   }
   if (message.includes("downgrade")) return "redirect downgrade https ke http ditolak";
   if (message.includes("resolves to an internal host")) {
@@ -158,8 +168,9 @@ export async function deliverWebhookOnce(url, payload, opts = {}) {
     return { ok: false, error: e.message };
   }
   const timestamp = String(Math.floor(Date.now() / 1000));
+  const contentType = opts.contentType === undefined ? "application/json" : opts.contentType;
   const headers = {
-    "Content-Type": "application/json",
+    ...(contentType ? { "Content-Type": contentType } : {}),
     "X-YurRouter-Timestamp": timestamp,
     "User-Agent": "YurRouter-Webhook/1.0",
   };
@@ -182,9 +193,13 @@ export async function deliverWebhookOnce(url, payload, opts = {}) {
     if (signal.aborted) throw signal.reason;
     return fetchImpl(hopUrl, hopInit);
   };
+  // contentType null + body kosong (ServerChan): jangan kirim property body
+  // sama sekali — undici menambahkan `Content-Type: text/plain` otomatis
+  // untuk body string (termasuk string kosong).
+  const omitBody = contentType === null && body === "";
   const attempt = fetchConfiguredTransport(
     parsed.toString(),
-    { method: "POST", headers, body, signal },
+    { method: "POST", headers, ...(omitBody ? {} : { body }), signal },
     {
       transport,
       maxRedirects,
@@ -192,6 +207,7 @@ export async function deliverWebhookOnce(url, payload, opts = {}) {
       pinPublicHops: true,
       preservePostOnRedirect: true,
       credentialStripScope: "host",
+      crossOriginCredentialBody: opts.crossOriginCredentialBody ?? null,
     },
   );
   let res;
@@ -269,7 +285,14 @@ async function runQueueWorker(opts = {}) {
     while (queue.length > 0) {
       const job = queue.shift();
       try {
-        const res = await deliverWebhookWithRetry(job.url, job.payload, { ...opts, secret: job.secret });
+        const res = await deliverWebhookWithRetry(job.url, job.payload, {
+          ...opts,
+          secret: job.secret,
+          ...(job.contentType !== undefined ? { contentType: job.contentType } : {}),
+          ...(job.crossOriginCredentialBody !== undefined
+            ? { crossOriginCredentialBody: job.crossOriginCredentialBody }
+            : {}),
+        });
         if (res.ok) deliveredCount += 1;
         else {
           failedCount += 1;
@@ -303,7 +326,13 @@ export function enqueueWebhookDelivery(url, payload, opts = {}) {
         droppedUrlHost: (() => { try { return new URL(String(droppedJob?.url || "")).hostname; } catch { return null; } })(),
       });
     }
-    queue.push({ url, payload, secret: opts.secret || "" });
+    queue.push({
+      url,
+      payload,
+      secret: opts.secret || "",
+      contentType: opts.contentType,
+      crossOriginCredentialBody: opts.crossOriginCredentialBody,
+    });
     // Worker jalan di background; jangan await — pemanggil tidak boleh blokir.
     runQueueWorker(opts).catch(() => {});
     return { queued: true };

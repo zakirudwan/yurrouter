@@ -2,23 +2,40 @@
 //
 // Port perilaku dari 9RouterX (MIT) internal/telegram, internal/webhooks,
 // internal/notifications/scanner.go — implementasi ulang, bukan salin kode.
-// Target: telegram / discord / slack / generic, fan-out ke banyak target,
-// dedupe 1 notifikasi per tipe event per menit (dibagi semua target),
-// scanner berkala: kunci kedaluwarsa, lonjakan error, update tersedia.
+// Target: telegram / discord / slack / generic / pushover / dingtalk /
+// serverchan, fan-out ke banyak target, dedupe 1 notifikasi per tipe event
+// per menit (dibagi semua target), scanner berkala: kunci kedaluwarsa,
+// lonjakan error, update tersedia. Pushover/DingTalk/ServerChan diadaptasi
+// dari 9RouterX (MIT) commit cd4f7a4.
 //
 // Digate flag `telegramAlerts` (default OFF). Pengiriman memakai ulang
 // deliverWebhookOnce (SSRF guard + redirect manual + timeout) dari
 // webhookDispatch.js — tidak ada jalur fetch baru yang tanpa guard.
-// Token bot Telegram TIDAK PERNAH ditulis ke log / dikembalikan API
-// (lihat redactAlertTarget).
+// Token bot Telegram dan kredensial URL target push TIDAK PERNAH ditulis
+// ke log / dikembalikan API (lihat alertTargetSecrets.js).
 
+import { createHmac } from "node:crypto";
 import { isEnabled } from "./featureFlags.js";
 import { deliverWebhookOnce } from "./webhookDispatch.js";
+import {
+  redactAlertTargetForResponse, restoreAlertTargetUrl,
+  alertRedactionMark, hasAlertRedactionMarker,
+} from "./alertTargetSecrets.js";
 
-export const ALERT_TARGET_TYPES = ["telegram", "discord", "slack", "generic"];
+export const ALERT_TARGET_TYPES = [
+  "telegram", "discord", "slack", "generic",
+  "pushover", "dingtalk", "serverchan",
+];
 export const ALERT_DEDUPE_WINDOW_MS = 60_000;
 export const ALERT_SCAN_INTERVAL_MS = 5 * 60_000;
 export const ALERT_ERROR_SPIKE_MIN = 10; // error/jam/provider (ambang 9RouterX)
+
+// Batas panjang pesan per channel (byte UTF-8, mengikuti adapter 9RouterX).
+export const PUSHOVER_MAX_TITLE_BYTES = 250;
+export const PUSHOVER_MAX_MESSAGE_BYTES = 1024;
+export const DINGTALK_MAX_CONTENT_BYTES = 4096;
+export const SERVERCHAN_MAX_TITLE_BYTES = 32;
+export const SERVERCHAN_MAX_DESP_BYTES = 32 * 1024;
 
 // Bentuk token bot Telegram: id numerik, ":", >=35 char [A-Za-z0-9_-].
 const BOT_TOKEN_RE = /^\d+:[A-Za-z0-9_-]{35,}$/;
@@ -57,10 +74,44 @@ export function normalizeAlertEvent(input = {}) {
   };
 }
 
+/** Potong teks ke maksimum byte UTF-8 tanpa memutus code point. */
+export function clipAlertText(value, maxBytes) {
+  const text = String(value ?? "");
+  if (Buffer.byteLength(text, "utf8") <= maxBytes) return text;
+  let out = "";
+  let bytes = 0;
+  for (const ch of text) {
+    const n = Buffer.byteLength(ch, "utf8");
+    if (bytes + n > maxBytes) break;
+    out += ch;
+    bytes += n;
+  }
+  return out;
+}
+
+function alertPushText(event) {
+  return event.body ? `${event.title}\n${event.body}` : event.title;
+}
+
 /** Payload per tipe target (murni — diuji unit). */
 export function buildAlertPayload(targetType, eventInput) {
   const event = normalizeAlertEvent(eventInput);
   switch (targetType) {
+    case "pushover":
+      return {
+        title: clipAlertText(event.title, PUSHOVER_MAX_TITLE_BYTES),
+        message: clipAlertText(alertPushText(event), PUSHOVER_MAX_MESSAGE_BYTES),
+      };
+    case "dingtalk":
+      return {
+        msgtype: "text",
+        text: { content: clipAlertText(alertPushText(event), DINGTALK_MAX_CONTENT_BYTES) },
+      };
+    case "serverchan":
+      return {
+        title: clipAlertText(event.title, SERVERCHAN_MAX_TITLE_BYTES),
+        desp: clipAlertText(alertPushText(event), SERVERCHAN_MAX_DESP_BYTES),
+      };
     case "discord": {
       const content = `**${event.title}**${event.body ? `\n${event.body}` : ""}`;
       return { content: content.slice(0, 2000) };
@@ -113,6 +164,47 @@ export function parseTelegramTargetUrl(raw) {
 }
 
 /**
+ * Parse URL target Pushover: endpoint pesan dengan token + user aplikasi di
+ * query. Keduanya diambil lalu dihapus dari URL tujuan (dikirim di body form,
+ * mengikuti adapter 9RouterX).
+ * @returns {{token: string, user: string, destination: string} | null}
+ */
+export function parsePushoverTargetUrl(raw) {
+  let url;
+  try {
+    url = new URL(String(raw || "").trim());
+  } catch {
+    return null;
+  }
+  const token = url.searchParams.get("token") || "";
+  const user = url.searchParams.get("user") || "";
+  if (!token || !user) return null;
+  url.searchParams.delete("token");
+  url.searchParams.delete("user");
+  return { token, user, destination: url.toString() };
+}
+
+/**
+ * URL robot DingTalk mode bertanda tangan (加签): parameter `secret` diambil
+ * dari query, lalu `timestamp` (ms) + `sign` =
+ * base64(HMAC-SHA256(secret, "${timestamp}\n${secret}")) ditambahkan.
+ * Tanpa `secret`, URL dikembalikan apa adanya.
+ */
+export function dingTalkSignedUrl(raw, nowMs = Date.now()) {
+  const url = new URL(String(raw || "").trim());
+  const secret = url.searchParams.get("secret") || "";
+  if (!secret) return url.toString();
+  url.searchParams.delete("secret");
+  const timestamp = String(Math.trunc(nowMs));
+  const sign = createHmac("sha256", secret)
+    .update(`${timestamp}\n${secret}`, "utf8")
+    .digest("base64");
+  url.searchParams.set("timestamp", timestamp);
+  url.searchParams.set("sign", sign);
+  return url.toString();
+}
+
+/**
  * Normalisasi + validasi satu target dari settings.
  * Bentuk diterima: {type, url, enabled?, events?, secret?} atau untuk
  * telegram {type:"telegram", botToken, chatId, ...}.
@@ -144,6 +236,12 @@ export function normalizeAlertTarget(raw) {
     return null;
   }
   if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") return null;
+  // Userinfo ditolak (konsisten dengan parseWebhookUrl di webhookDispatch).
+  if (parsedUrl.username || parsedUrl.password) return null;
+  // Placeholder redaksi tidak boleh pernah tersimpan sebagai kredensial.
+  if (["pushover", "dingtalk", "serverchan"].includes(type) && hasAlertRedactionMarker(url)) {
+    return null;
+  }
   return { ...base, url };
 }
 
@@ -154,16 +252,11 @@ export function alertTargetMatches(target, eventType) {
   return events.includes(eventType);
 }
 
-/** Salinan target aman ditampilkan: token/secret tidak pernah keluar. */
+/** Salinan target aman ditampilkan: token/secret/kredensial URL tidak keluar. */
 export function redactAlertTarget(target) {
   const t = normalizeAlertTarget(target);
   if (!t) return null;
-  const { secret, botToken, ...rest } = t;
-  return {
-    ...rest,
-    secretConfigured: Boolean(secret),
-    ...(t.type === "telegram" ? { botTokenConfigured: Boolean(botToken) } : {}),
-  };
+  return redactAlertTargetForResponse(t);
 }
 
 /**
@@ -179,10 +272,21 @@ export function mergeAlertTargets(incoming, stored) {
   const storedList = (Array.isArray(stored) ? stored : [])
     .map((t) => normalizeAlertTarget(t))
     .filter(Boolean);
-  const findStored = (raw) => storedList.find((t) => t.type === String(raw?.type || "generic").toLowerCase()
-    && (t.type === "telegram"
-      ? t.chatId === String(raw?.chatId || "")
-      : t.url === String(raw?.url || "").trim()));
+  const findStored = (raw) => {
+    const type = String(raw?.type || "generic").toLowerCase();
+    const incomingUrl = String(raw?.url || "").trim();
+    return storedList.find((t) => {
+      if (t.type !== type) return false;
+      if (t.type === "telegram") return t.chatId === String(raw?.chatId || "");
+      if (!incomingUrl) return false;
+      if (t.url === incomingUrl) return true;
+      if (redactAlertTargetForResponse(t).url === incomingUrl) return true;
+      // Edit parsial URL teredaksi: marker hash asli target ini masih ada
+      // di URL masuk (mis. user menambah query `&sound=`).
+      return hasAlertRedactionMarker(incomingUrl)
+        && incomingUrl.includes(alertRedactionMark(t.url));
+    });
+  };
   const out = [];
   for (const raw of Array.isArray(incoming) ? incoming : []) {
     if (!raw || typeof raw !== "object") continue;
@@ -191,6 +295,17 @@ export function mergeAlertTargets(incoming, stored) {
     if (prev) {
       if (!merged.botToken && raw.botTokenConfigured) merged.botToken = prev.botToken;
       if (!merged.secret && raw.secretConfigured) merged.secret = prev.secret;
+      // URL dari UI bisa berupa bentuk teredaksi (persis atau diedit
+      // sebagian): pulihkan kredensial dari URL tersimpan supaya
+      // token/SendKey tidak tertimpa placeholder.
+      const incomingUrl = String(merged.url || "").trim();
+      if (prev.type !== "telegram" && prev.url) {
+        if (!incomingUrl) merged.url = prev.url;
+        else {
+          const restored = restoreAlertTargetUrl(prev.type, incomingUrl, prev.url);
+          if (!hasAlertRedactionMarker(restored)) merged.url = restored;
+        }
+      }
     }
     delete merged.botTokenConfigured;
     delete merged.secretConfigured;
@@ -246,13 +361,54 @@ export function createAlertDeduper(windowMs = ALERT_DEDUPE_WINDOW_MS) {
 const defaultDeduper = createAlertDeduper();
 export const resetAlertDedupe = () => defaultDeduper.reset();
 
-/** URL + payload kirim untuk satu target (murni). */
-export function alertDeliveryFor(target, eventInput) {
+/**
+ * URL + payload + opsi kirim untuk satu target (murni).
+ * Opsi `contentType` diteruskan ke deliverWebhookOnce: string = header itu,
+ * null = tanpa header Content-Type (ServerChan mengirim data di query).
+ */
+export function alertDeliveryFor(target, eventInput, nowMs = Date.now()) {
   const event = normalizeAlertEvent(eventInput);
   if (target.type === "telegram") {
     return {
       url: `https://api.telegram.org/bot${target.botToken}/sendMessage`,
       payload: { chat_id: target.chatId, ...buildAlertPayload("telegram", event) },
+    };
+  }
+  if (target.type === "pushover") {
+    const parsed = parsePushoverTargetUrl(target.url);
+    if (!parsed) throw new Error("Pushover butuh parameter token dan user di URL");
+    const body = buildAlertPayload("pushover", event);
+    const form = new URLSearchParams({
+      token: parsed.token,
+      user: parsed.user,
+      title: body.title,
+      message: body.message,
+    });
+    return {
+      url: parsed.destination,
+      payload: form.toString(),
+      options: {
+        contentType: "application/x-www-form-urlencoded",
+        crossOriginCredentialBody: "reject",
+      },
+    };
+  }
+  if (target.type === "dingtalk") {
+    return {
+      url: dingTalkSignedUrl(target.url, nowMs),
+      payload: buildAlertPayload("dingtalk", event),
+      options: { crossOriginCredentialBody: "reject" },
+    };
+  }
+  if (target.type === "serverchan") {
+    const url = new URL(String(target.url || "").trim());
+    const body = buildAlertPayload("serverchan", event);
+    url.searchParams.set("title", body.title);
+    url.searchParams.set("desp", body.desp);
+    return {
+      url: url.toString(),
+      payload: "",
+      options: { contentType: null, crossOriginCredentialBody: "reject" },
     };
   }
   return { url: target.url, payload: buildAlertPayload(target.type, event) };
@@ -282,8 +438,12 @@ export async function dispatchAlerts(eventInput, targets, opts = {}) {
   const results = await Promise.all(
     pending.map(async (target) => {
       try {
-        const { url, payload } = alertDeliveryFor(target, event);
-        const res = await deliver(url, payload, { secret: target.secret || "", fetchImpl: opts.fetchImpl });
+        const { url, payload, options } = alertDeliveryFor(target, event, opts.now ?? Date.now());
+        const res = await deliver(url, payload, {
+          secret: target.secret || "",
+          fetchImpl: opts.fetchImpl,
+          ...(options || {}),
+        });
         return { type: target.type, ok: res?.ok === true, status: res?.status ?? null, error: res?.ok ? undefined : res?.error };
       } catch (e) {
         return { type: target.type, ok: false, status: null, error: String(e?.message || e) };

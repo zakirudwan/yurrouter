@@ -205,6 +205,7 @@ const CREDENTIAL_BODY_KEYS = [
   "apikey", "access_token", "refresh_token", "id_token", "password",
   "personal_token", "private_token", "assertion", "client_assertion",
   "client-secret", "code-verifier", "grant-type", "api-key",
+  "token", "user", "secret",
 ];
 async function bodyHasCredential(body) {
   let text = "";
@@ -407,13 +408,20 @@ export async function fetchConfiguredTransport(url, init = {}, { transport, maxR
       catch { throw blockedUrlError("URL redirect tidak valid (malformed Location)"); }
       assertHttpUrl(nextUrl);
       assertNoDowngrade(currentUrl, nextUrl);
-      // 307/308 cross-origin memutar ulang body apa adanya: body
-      // berkredensial (header kredensial ikut / pola kunci di body)
-      // ditolak atau di-drop sesuai opsi guard, tidak bocor ke origin lain.
+      // Redirect cross-origin yang memutar ulang body (307/308, atau
+      // 301/302/303 yang body-nya dipertahankan karena
+      // preservePostOnRedirect / method non-POST): body berkredensial
+      // (header kredensial ikut / pola kunci di body) ditolak atau
+      // di-drop sesuai opsi guard, tidak bocor ke origin lain.
+      const redirectMethod = (currentInit.method || "GET").toUpperCase();
+      const bodyWillReplay = currentInit.body != null && (
+        preservePostOnRedirect
+        || !(res.status === 303
+          || ((res.status === 301 || res.status === 302) && redirectMethod === "POST"))
+      );
       if (crossOriginCredentialBody
-          && (res.status === 307 || res.status === 308)
-          && new URL(nextUrl).origin !== new URL(currentUrl).origin
-          && currentInit.body != null) {
+          && bodyWillReplay
+          && new URL(nextUrl).origin !== new URL(currentUrl).origin) {
         const hdrs = new Headers(currentInit.headers);
         const hasCredHeader = [...hdrs.keys()].some((n) => CREDENTIAL_HEADERS.includes(n) || CREDENTIAL_HEADER_RE.test(n));
         const bodyHasCred = await bodyHasCredential(currentInit.body);
