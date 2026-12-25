@@ -19,6 +19,7 @@ mod catalog;
 mod chat;
 mod claude_settings;
 mod cli_profiles;
+mod cli_settings;
 mod combos_mut;
 mod combos_search;
 mod embed;
@@ -276,6 +277,11 @@ async fn main() {
         // read-only (HOME settings.json + .claude.json);
         // mutasi POST/DELETE tetap Node tidak didaftarkan.
         .route("/api/cli-tools/claude-settings", any(api_route))
+        // Batch API #36: GET /api/cli-tools/kilo-settings +
+        // GET /api/cli-tools/cline-settings read-only; mutasi
+        // POST/DELETE tetap Node lewat proxy.
+        .route("/api/cli-tools/kilo-settings", any(api_route))
+        .route("/api/cli-tools/cline-settings", any(api_route))
         // Batch API #29: GET /api/yur/health read-only
         // (yurHealthRollup -> matrix / stats model).
         .route("/api/yur/health", any(api_route))
@@ -433,6 +439,8 @@ const API_BATCH_PATHS: &[&str] = &[
     "/api/cli-tools/hermes-profiles",
     "/api/cli-tools/codex-profiles",
     "/api/cli-tools/claude-settings",
+    "/api/cli-tools/kilo-settings",
+    "/api/cli-tools/cline-settings",
     "/api/yur/health",
     "/api/yur/notifications",
     "/api/yur/rtk/filters",
@@ -491,10 +499,12 @@ fn is_api_batch_path(decoded: &str) -> bool {
         || lower.starts_with("/api/usage/stats/")
         || lower.starts_with("/api/usage/history/")
         || lower.starts_with("/api/usage/keys/")
-        // Subpath cli-tools profiles + claude-settings: sama.
+        // Subpath cli-tools profiles + claude/kilo/cline-settings: sama.
         || lower.starts_with("/api/cli-tools/hermes-profiles/")
         || lower.starts_with("/api/cli-tools/codex-profiles/")
         || lower.starts_with("/api/cli-tools/claude-settings/")
+        || lower.starts_with("/api/cli-tools/kilo-settings/")
+        || lower.starts_with("/api/cli-tools/cline-settings/")
         // Subpath yur/health + notifications + rtk/filters +
         // routing/config + evals: sama.
         || lower.starts_with("/api/yur/health/")
@@ -954,6 +964,8 @@ const API_BATCH2_PATHS: &[&str] = &[
     "/api/cli-tools/hermes-profiles",
     "/api/cli-tools/codex-profiles",
     "/api/cli-tools/claude-settings",
+    "/api/cli-tools/kilo-settings",
+    "/api/cli-tools/cline-settings",
     "/api/yur/health",
     "/api/yur/notifications",
     "/api/yur/rtk/filters",
@@ -1692,6 +1704,24 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
                 // ~/.claude/settings.json + ~/.claude.json
                 // dari HOME; mutasi POST/DELETE tetap Node.
                 match claude_settings::route_response() {
+                    Some(v) => Batch2::Allow(v, false),
+                    None => Batch2::Fallback,
+                }
+            }
+            "/api/cli-tools/kilo-settings" => {
+                // Batch #36 read-only: GET status/isi
+                // ~/.local/share/kilo/auth.json dari HOME;
+                // mutasi POST/DELETE tetap Node.
+                match cli_settings::kilo_route_response() {
+                    Some(v) => Batch2::Allow(v, false),
+                    None => Batch2::Fallback,
+                }
+            }
+            "/api/cli-tools/cline-settings" => {
+                // Batch #36 read-only: GET status/isi
+                // ~/.cline/data/globalState.json dari HOME;
+                // mutasi POST/DELETE tetap Node.
+                match cli_settings::cline_route_response() {
                     Some(v) => Batch2::Allow(v, false),
                     None => Batch2::Fallback,
                 }
@@ -4998,6 +5028,8 @@ async fn api_route(
         || path == "/api/cli-tools/hermes-profiles"
         || path == "/api/cli-tools/codex-profiles"
         || path == "/api/cli-tools/claude-settings"
+        || path == "/api/cli-tools/kilo-settings"
+        || path == "/api/cli-tools/cline-settings"
         || path == "/api/yur/health"
         || path == "/api/yur/notifications"
         || path == "/api/yur/rtk/filters"
@@ -5232,7 +5264,20 @@ mod tests {
         assert!(is_proxy_path("/API/CLI-TOOLS/HERMES-PROFILES/"));
         assert!(is_proxy_path("/api/cli-tools/codex-profiles/extra"));
         assert!(!is_proxy_path(r"/api/cli-tools/codex-profiles\..\settings"));
-        assert!(!is_proxy_path("/api/cli-tools/cline-settings"));
+        // Batch #36: kilo-settings + cline-settings persis +
+        // varian/subpath fallback, traversal bukan.
+        assert!(is_proxy_path("/api/cli-tools/kilo-settings"));
+        assert!(is_proxy_path("/API/CLI-TOOLS/KILO-SETTINGS/"));
+        assert!(is_proxy_path("/api/cli-tools/kilo-settings/extra"));
+        assert!(!is_proxy_path(r"/api/cli-tools/kilo-settings\..\settings"));
+        assert!(is_proxy_path("/api/cli-tools/cline-settings"));
+        assert!(is_proxy_path("/API/CLI-TOOLS/CLINE-SETTINGS/"));
+        assert!(is_proxy_path("/api/cli-tools/cline-settings/extra"));
+        assert!(!is_proxy_path(r"/api/cli-tools/cline-settings\..\settings"));
+        assert!(!is_proxy_path("/api/cli-tools/kilo-settings-other"));
+        assert!(!is_proxy_path(&percent_decode(
+            "/api/cli-tools/cline-settings/%2e%2e/settings"
+        )));
         // Batch #29: claude-settings + yur/health persis +
         // varian/subpath fallback, traversal bukan.
         assert!(is_proxy_path("/api/cli-tools/claude-settings"));
