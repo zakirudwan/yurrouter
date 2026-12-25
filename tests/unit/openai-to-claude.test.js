@@ -277,4 +277,173 @@ describe("openaiToClaudeResponse", () => {
       limit: 120
     });
   });
+
+  describe("id-less streaming tool-call deltas", () => {
+    const run = (chunks) => {
+      const state = { toolCalls: new Map() };
+      const events = chunks.flatMap(chunk => openaiToClaudeResponse(chunk, state) || []);
+      return { state, events };
+    };
+
+    it("registers the tool_use block with a minted id when the first delta has name but no id", () => {
+      const args = JSON.stringify({ city: "Jakarta" });
+      const { state, events } = run([{
+        id: "chatcmpl-test",
+        model: "llama-local",
+        choices: [{
+          finish_reason: "tool_calls",
+          delta: {
+            tool_calls: [{
+              index: 0,
+              function: { name: "get_weather", arguments: args }
+            }]
+          }
+        }]
+      }]);
+
+      const start = events.find(e => e.type === "content_block_start");
+      expect(start).toBeDefined();
+      expect(start.content_block.type).toBe("tool_use");
+      expect(start.content_block.name).toBe("get_weather");
+      expect(start.content_block.id).toMatch(/^[a-zA-Z0-9_-]+$/);
+      expect(start.content_block.input).toEqual({});
+      expect(state.toolCalls.get(0).id).toBe(start.content_block.id);
+
+      const inputDelta = events.find(e => e.delta?.type === "input_json_delta");
+      expect(inputDelta).toBeDefined();
+      expect(inputDelta.index).toBe(start.index);
+      expect(inputDelta.delta.partial_json).toBe(args);
+
+      expect(events.some(e => e.type === "content_block_stop" && e.index === start.index)).toBe(true);
+      const messageDelta = events.find(e => e.type === "message_delta");
+      expect(messageDelta.delta.stop_reason).toBe("tool_use");
+    });
+
+    it("buffers arguments from later id-less deltas into the registered block", () => {
+      const { events } = run([
+        {
+          id: "chatcmpl-test",
+          model: "llama-local",
+          choices: [{
+            finish_reason: null,
+            delta: {
+              tool_calls: [{
+                index: 0,
+                function: { name: "search", arguments: '{"q":' }
+              }]
+            }
+          }]
+        },
+        {
+          id: "chatcmpl-test",
+          model: "llama-local",
+          choices: [{
+            finish_reason: "stop",
+            delta: {
+              tool_calls: [{
+                index: 0,
+                function: { arguments: '"x"}' }
+              }]
+            }
+          }]
+        }
+      ]);
+
+      const starts = events.filter(e => e.type === "content_block_start");
+      expect(starts).toHaveLength(1);
+      const inputDeltas = events.filter(e => e.delta?.type === "input_json_delta");
+      expect(inputDeltas).toHaveLength(1);
+      expect(inputDeltas[0].delta.partial_json).toBe('{"q":"x"}');
+      expect(inputDeltas[0].index).toBe(starts[0].index);
+      expect(events.find(e => e.type === "message_delta").delta.stop_reason).toBe("tool_use");
+    });
+
+    it("drops arguments-only deltas for an index that has neither registration nor a name", () => {
+      const { state, events } = run([{
+        id: "chatcmpl-test",
+        model: "llama-local",
+        choices: [{
+          finish_reason: "tool_calls",
+          delta: {
+            tool_calls: [{
+              index: 0,
+              function: { arguments: '{"orphan":true}' }
+            }]
+          }
+        }]
+      }]);
+
+      expect(events.some(e => e.type === "content_block_start")).toBe(false);
+      expect(events.some(e => e.delta?.type === "input_json_delta")).toBe(false);
+      expect(state.toolCalls.size).toBe(0);
+    });
+
+    it("mints distinct valid ids for multiple id-less tool calls in one chunk", () => {
+      const { state, events } = run([{
+        id: "chatcmpl-test",
+        model: "llama-local",
+        choices: [{
+          finish_reason: "tool_calls",
+          delta: {
+            tool_calls: [
+              { index: 0, function: { name: "read_file", arguments: '{"path":"a"}' } },
+              { index: 1, function: { name: "write_file", arguments: '{"path":"b"}' } }
+            ]
+          }
+        }]
+      }]);
+
+      const starts = events.filter(e => e.type === "content_block_start");
+      expect(starts).toHaveLength(2);
+      expect(starts.map(s => s.content_block.name)).toEqual(["read_file", "write_file"]);
+      for (const start of starts) {
+        expect(start.content_block.id).toMatch(/^[a-zA-Z0-9_-]+$/);
+      }
+      expect(starts[0].content_block.id).not.toBe(starts[1].content_block.id);
+      expect(state.toolCalls.get(0).id).toBe(starts[0].content_block.id);
+      expect(state.toolCalls.get(1).id).toBe(starts[1].content_block.id);
+
+      const inputDeltas = events.filter(e => e.delta?.type === "input_json_delta");
+      expect(inputDeltas).toHaveLength(2);
+      expect(inputDeltas.find(d => d.index === starts[0].index).delta.partial_json).toBe('{"path":"a"}');
+      expect(inputDeltas.find(d => d.index === starts[1].index).delta.partial_json).toBe('{"path":"b"}');
+    });
+
+    it("strips the legacy proxy_ prefix from an id-less tool name and preserves caller ids", () => {
+      const idless = run([{
+        id: "chatcmpl-test",
+        model: "llama-local",
+        choices: [{
+          finish_reason: "tool_calls",
+          delta: {
+            tool_calls: [{
+              index: 0,
+              function: { name: "proxy_Read", arguments: '{"file_path":"/tmp/a.txt","pages":""}' }
+            }]
+          }
+        }]
+      }]);
+      const start = idless.events.find(e => e.type === "content_block_start");
+      expect(start.content_block.name).toBe("Read");
+      expect(JSON.parse(idless.events.find(e => e.delta?.type === "input_json_delta").delta.partial_json))
+        .toEqual({ file_path: "/tmp/a.txt" });
+
+      const withId = run([{
+        id: "chatcmpl-test",
+        model: "gpt-test",
+        choices: [{
+          finish_reason: "tool_calls",
+          delta: {
+            tool_calls: [{
+              index: 0,
+              id: "call_upstream_id",
+              function: { name: "lookup", arguments: "{}" }
+            }]
+          }
+        }]
+      }]);
+      expect(withId.events.find(e => e.type === "content_block_start").content_block.id)
+        .toBe("call_upstream_id");
+    });
+  });
 });
