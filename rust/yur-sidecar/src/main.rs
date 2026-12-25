@@ -310,6 +310,9 @@ async fn main() {
         // mutasi tetap Node lewat proxy.
         .route("/api/cli-tools/codex-settings", any(api_route))
         .route("/api/cli-tools/deepseek-tui-settings", any(api_route))
+        // Batch API #44: GET /api/cli-tools/hermes-settings
+        // read-only; mutasi POST/DELETE tetap Node lewat proxy.
+        .route("/api/cli-tools/hermes-settings", any(api_route))
         // Batch API #43: GET /api/cli-tools/grok-build-settings
         // read-only; mutasi POST/DELETE tetap Node lewat proxy.
         .route("/api/cli-tools/grok-build-settings", any(api_route))
@@ -484,6 +487,7 @@ const API_BATCH_PATHS: &[&str] = &[
     "/api/cli-tools/codex-settings",
     "/api/cli-tools/deepseek-tui-settings",
     "/api/cli-tools/grok-build-settings",
+    "/api/cli-tools/hermes-settings",
     "/api/yur/health",
     "/api/yur/notifications",
     "/api/yur/rtk/filters",
@@ -542,7 +546,7 @@ fn is_api_batch_path(decoded: &str) -> bool {
         || lower.starts_with("/api/usage/stats/")
         || lower.starts_with("/api/usage/history/")
         || lower.starts_with("/api/usage/keys/")
-        // Subpath cli-tools profiles + claude/kilo/cline/droid/opencode/copilot/omp/smelt/crush/pi/devin/openclaw/codex/deepseek-tui/grok-build-settings: sama.
+        // Subpath cli-tools profiles + claude/kilo/cline/droid/opencode/copilot/omp/smelt/crush/pi/devin/openclaw/codex/deepseek-tui/grok-build/hermes-settings: sama.
         || lower.starts_with("/api/cli-tools/hermes-profiles/")
         || lower.starts_with("/api/cli-tools/codex-profiles/")
         || lower.starts_with("/api/cli-tools/claude-settings/")
@@ -560,6 +564,7 @@ fn is_api_batch_path(decoded: &str) -> bool {
         || lower.starts_with("/api/cli-tools/codex-settings/")
         || lower.starts_with("/api/cli-tools/deepseek-tui-settings/")
         || lower.starts_with("/api/cli-tools/grok-build-settings/")
+        || lower.starts_with("/api/cli-tools/hermes-settings/")
         // Subpath yur/health + notifications + rtk/filters +
         // routing/config + evals: sama.
         || lower.starts_with("/api/yur/health/")
@@ -1033,6 +1038,7 @@ const API_BATCH2_PATHS: &[&str] = &[
     "/api/cli-tools/codex-settings",
     "/api/cli-tools/deepseek-tui-settings",
     "/api/cli-tools/grok-build-settings",
+    "/api/cli-tools/hermes-settings",
     "/api/yur/health",
     "/api/yur/notifications",
     "/api/yur/rtk/filters",
@@ -1899,6 +1905,25 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
                 match cli_settings::grok_build_route_response() {
                     Some(v) => Batch2::Allow(v, false),
                     None => Batch2::Fallback,
+                }
+            }
+            "/api/cli-tools/hermes-settings" => {
+                // Batch #44 read-only: GET ~/.hermes/config.yaml
+                // (model/delegation/auxiliary/stt) + ?profile=
+                // via hermesYaml/hermesProfiles JS; mutasi
+                // POST/DELETE tetap Node.
+                match cli_profiles::hermes_settings_route_response(
+                    query.as_deref(),
+                    claude_settings::cli_found("hermes"),
+                ) {
+                    cli_profiles::HermesSettingsOutcome::Ok(v) => Batch2::Allow(v, false),
+                    cli_profiles::HermesSettingsOutcome::BadRequest(msg) => {
+                        Batch2::DenyString(StatusCode::BAD_REQUEST, msg)
+                    }
+                    cli_profiles::HermesSettingsOutcome::NotFound(msg) => {
+                        Batch2::DenyString(StatusCode::NOT_FOUND, msg)
+                    }
+                    cli_profiles::HermesSettingsOutcome::Fallback => Batch2::Fallback,
                 }
             }
             "/api/yur/health" => {
@@ -5217,6 +5242,7 @@ async fn api_route(
         || path == "/api/cli-tools/codex-settings"
         || path == "/api/cli-tools/deepseek-tui-settings"
         || path == "/api/cli-tools/grok-build-settings"
+        || path == "/api/cli-tools/hermes-settings"
         || path == "/api/yur/health"
         || path == "/api/yur/notifications"
         || path == "/api/yur/rtk/filters"
@@ -5580,6 +5606,18 @@ mod tests {
         assert!(!is_proxy_path("/api/cli-tools/grok-build-settings-other"));
         assert!(!is_proxy_path(&percent_decode(
             "/api/cli-tools/grok-build-settings/%2e%2e/settings"
+        )));
+        // Batch #44: hermes-settings persis + varian/subpath
+        // fallback, traversal bukan.
+        assert!(is_proxy_path("/api/cli-tools/hermes-settings"));
+        assert!(is_proxy_path("/API/CLI-TOOLS/HERMES-SETTINGS/"));
+        assert!(is_proxy_path("/api/cli-tools/hermes-settings/extra"));
+        assert!(!is_proxy_path(
+            r"/api/cli-tools/hermes-settings\..\settings"
+        ));
+        assert!(!is_proxy_path("/api/cli-tools/hermes-settings-other"));
+        assert!(!is_proxy_path(&percent_decode(
+            "/api/cli-tools/hermes-settings/%2e%2e/settings"
         )));
         // Batch #29: claude-settings + yur/health persis +
         // varian/subpath fallback, traversal bukan.

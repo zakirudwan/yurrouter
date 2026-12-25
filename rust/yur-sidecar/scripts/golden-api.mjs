@@ -17663,13 +17663,461 @@ CREATE TABLE yurRoutingLog (
   } finally { pub43.child.kill(); }
 }
 
+// ===== Batch API #44: cli-tools hermes-settings read-only =====
+// GET /api/cli-tools/hermes-settings (HOME/.hermes/config.yaml atau
+// HOME/.hermes/profiles/<name>/config.yaml, ?profile=). Referensi parser
+// memakai src/app/api/cli-tools/hermes-settings/hermesYaml.js dan
+// hermesProfiles.js hidup; route GET direplikasi persis.
+{
+  const net = await import("node:net");
+  const repoRoot44 = path.resolve(here, "../../..");
+  const routeSrc44 = fs.readFileSync(
+    path.join(repoRoot44, "src/app/api/cli-tools/hermes-settings/route.js"), "utf8");
+  const yamlSrc44 = fs.readFileSync(
+    path.join(repoRoot44, "src/app/api/cli-tools/hermes-settings/hermesYaml.js"), "utf8");
+  const profilesSrc44 = fs.readFileSync(
+    path.join(repoRoot44, "src/app/api/cli-tools/hermes-settings/hermesProfiles.js"), "utf8");
+  check("batch44 source assert route hermes-settings",
+    [routeSrc44.includes('const command = isWindows ? "where hermes" : "which hermes";'),
+     routeSrc44.includes('await fs.access(resolveHermesHome(null).configPath);'),
+     routeSrc44.includes('return NextResponse.json({ installed: false, settings: null, message: "Hermes Agent is not installed" });'),
+     routeSrc44.includes('return NextResponse.json({ error }, { status: 400 });'),
+     routeSrc44.includes('return NextResponse.json({ error: `Hermes profile "${home.name}" not found` }, { status: 404 });'),
+     routeSrc44.includes('return NextResponse.json({ error: "Failed to check hermes settings" }, { status: 500 });')],
+    [true, true, true, true, true, true]);
+  check("batch44 source assert hermesYaml/hermesProfiles",
+    [yamlSrc44.includes('export const hasYurRouterConfig = (modelCfg) => {'),
+     yamlSrc44.includes('return modelCfg.provider === "custom" && /localhost|127\\.0\\.0\\.1|0\\.0\\.0\\.0/.test(modelCfg.base_url);'),
+     yamlSrc44.includes('cfg?.provider === "openai" && !!cfg?.base_url && cfg?.api_key === STT_API_KEY_REF;'),
+     profilesSrc44.includes('export const PROFILE_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;'),
+     profilesSrc44.includes('throw new Error("Invalid Hermes profile name (letters, digits, - and _ only, max 64 chars)");'),
+     profilesSrc44.includes('throw new Error("Invalid Hermes profile path");')],
+    [true, true, true, true, true, true]);
+
+  const {
+    parseModelBlock: parseModel44,
+    parseDelegationBlock: parseDelegation44,
+    parseAuxRoles: parseAuxRoles44,
+    parseSttBlock: parseStt44,
+    hasYurRouterConfig: hasYur44,
+    isYurRouterStt: isYurStt44,
+  } = await import(new URL(
+    "../../../src/app/api/cli-tools/hermes-settings/hermesYaml.js", import.meta.url));
+  const { resolveHermesHome: resolveHermesHome44 } = await import(new URL(
+    "../../../src/app/api/cli-tools/hermes-settings/hermesProfiles.js", import.meta.url));
+
+  const binFake44 = path.join(tmp, "bin44-fake");
+  const binEmpty44 = path.join(tmp, "bin44-empty");
+  fs.mkdirSync(binFake44, { recursive: true });
+  fs.mkdirSync(binEmpty44, { recursive: true });
+  fs.writeFileSync(path.join(binFake44, "hermes"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  const PATH44_INSTALLED = `${binFake44}:/usr/bin:/bin`;
+  const PATH44_NOT = `${binEmpty44}:/usr/bin:/bin`;
+  const home44 = path.join(tmp, "home44");
+  const home44b = path.join(tmp, "home44b");
+  const h44 = "/api/cli-tools/hermes-settings";
+  const write44 = (file, content) => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, content);
+  };
+  const refHermes44 = (home, profileParam, whichOk) => {
+    const defaultConfig = path.join(home, ".hermes", "config.yaml");
+    let installed = whichOk;
+    if (!installed) {
+      try { fs.accessSync(defaultConfig); installed = true; } catch { /* absen */ }
+    }
+    if (!installed) {
+      return { status: 200, body: {
+        installed: false, settings: null, message: "Hermes Agent is not installed" } };
+    }
+    let homeInfo;
+    try {
+      homeInfo = resolveHermesHome44(profileParam, path.join(home, ".hermes"));
+    } catch (error) {
+      return { status: 400, body: { error: error.message } };
+    }
+    if (!homeInfo.isDefault) {
+      let isDir = false;
+      try { isDir = fs.statSync(homeInfo.dir).isDirectory(); } catch { /* absen */ }
+      if (!isDir) {
+        return { status: 404,
+          body: { error: `Hermes profile "${homeInfo.name}" not found` } };
+      }
+    }
+    let yaml;
+    try {
+      yaml = fs.readFileSync(homeInfo.configPath, "utf-8");
+    } catch (error) {
+      if (error.code === "ENOENT") yaml = "";
+      else return { status: 500, body: { error: "Failed to check hermes settings" } };
+    }
+    const model = parseModel44(yaml);
+    const delegation = parseDelegation44(yaml);
+    const auxiliary = parseAuxRoles44(yaml);
+    const stt = parseStt44(yaml);
+    return { status: 200, body: {
+      installed: true,
+      profile: {
+        name: homeInfo.name, dir: homeInfo.dir, isDefault: homeInfo.isDefault,
+      },
+      settings: { model, delegation, auxiliary, stt },
+      hasYurRouter: hasYur44(model) || hasYur44(delegation)
+        || Object.values(auxiliary).some(hasYur44),
+      hasYurRouterStt: isYurStt44(stt),
+      configPath: homeInfo.configPath,
+    } };
+  };
+  const HERMES44 = [
+    "model:",
+    '  default: "openai/gpt"',
+    '  provider: "custom"',
+    '  base_url: "http://localhost:20129/v1"',
+    "  api_key: ${OPENAI_API_KEY}",
+    "",
+    "delegation:",
+    '  model: "openai/mini"',
+    '  provider: "custom"',
+    '  base_url: "http://127.0.0.1:20129/v1"',
+    "",
+    "auxiliary:",
+    "  10:",
+    '    model: "openai/ten"',
+    "    provider: custom",
+    '    base_url: "http://0.0.0.0:20129/v1"',
+    "  2:",
+    '    model: "openai/two"',
+    "    provider: other",
+    '    base_url: "http://example.com/v1"',
+    "  vision:",
+    '    model: "openai/vision"',
+    "    provider: custom",
+    '    base_url: "http://localhost:20129/v1"',
+    "  __proto__:",
+    "    provider: custom",
+    '    base_url: "http://localhost:20129/v1"',
+    "  vision:",
+    '    model: "openai/vision2"',
+    "    provider: other",
+    '    base_url: "http://example.com/2"',
+    "",
+    "stt:",
+    '  enabled: "true"',
+    '  provider: "openai"',
+    "  openai:",
+    '    model: "groq/whisper-large-v3"',
+    '    base_url: "http://127.0.0.1:20129/v1"',
+    "    api_key: ${OPENAI_API_KEY}",
+    "",
+  ].join("\n");
+  const defaultConfig44 = path.join(home44, ".hermes", "config.yaml");
+  const coderConfig44 = path.join(home44, ".hermes", "profiles", "coder", "config.yaml");
+  write44(defaultConfig44, HERMES44);
+  write44(coderConfig44, "model:\n  default: \"coder/model\"\n  provider: custom\n"
+    + "  base_url: \"http://127.0.0.1:20129/v1\"\nstt:\n  provider: openai\n");
+  fs.mkdirSync(path.join(home44, ".hermes", "profiles", "emptyprofile"),
+    { recursive: true });
+  write44(path.join(home44, ".hermes", "profiles", "notdir"), "x");
+
+  const cli44 = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    HOME: home44, PATH: PATH44_INSTALLED,
+  });
+  try {
+    const rDefault44 = await rawReq(cli44.port, h44, auth);
+    check("hermes-settings default persis referensi + urutan kunci",
+      [rDefault44.status, rDefault44.headers.vary,
+       Object.keys(rDefault44.json || {}),
+       Object.keys(rDefault44.json?.profile || {}),
+       Object.keys(rDefault44.json?.settings || {}),
+       rDefault44.json],
+      [200, "Origin",
+       ["installed", "profile", "settings", "hasYurRouter", "hasYurRouterStt", "configPath"],
+       ["name", "dir", "isDefault"],
+       ["model", "delegation", "auxiliary", "stt"],
+       refHermes44(home44, null, true).body]);
+    check("hermes-settings urutan kunci settings JS",
+      [Object.keys(rDefault44.json?.settings?.model || {}),
+       Object.keys(rDefault44.json?.settings?.delegation || {}),
+       Object.keys(rDefault44.json?.settings?.auxiliary || {}),
+       Object.keys(rDefault44.json?.settings?.stt || {})],
+      [["default", "provider", "base_url", "api_key"],
+       ["model", "provider", "base_url"],
+       ["2", "10", "vision"],
+       ["enabled", "provider", "model", "base_url", "api_key"]]);
+    check("hermes-settings body byte-identik JSON.stringify referensi",
+      rDefault44.body, JSON.stringify(refHermes44(home44, null, true).body));
+    check("hermes-settings query lain diabaikan",
+      (await rawReq(cli44.port, `${h44}?x=1`, auth)).json,
+      refHermes44(home44, null, true).body);
+    check("hermes-settings profile kosong = default",
+      (await rawReq(cli44.port, `${h44}?profile=`, auth)).json,
+      refHermes44(home44, "", true).body);
+    check("hermes-settings profile default = default",
+      (await rawReq(cli44.port, `${h44}?profile=default`, auth)).json,
+      refHermes44(home44, "default", true).body);
+    check("hermes-settings profile coder bernama",
+      (await rawReq(cli44.port, `${h44}?profile=coder`, auth)).json,
+      refHermes44(home44, "coder", true).body);
+    check("hermes-settings profile coder plus spasi ter-trim",
+      (await rawReq(cli44.port, `${h44}?profile=+coder+`, auth)).json,
+      refHermes44(home44, " coder ", true).body);
+    check("hermes-settings profile ter-encode",
+      (await rawReq(cli44.port, `${h44}?profile=%20coder%20`, auth)).json,
+      refHermes44(home44, " coder ", true).body);
+    check("hermes-settings profile duplikat = yang pertama",
+      (await rawReq(cli44.port, `${h44}?profile=coder&profile=bad+name`, auth)).json,
+      refHermes44(home44, "coder", true).body);
+    check("hermes-settings profil dir ada tanpa config.yaml -> ENOENT",
+      (await rawReq(cli44.port, `${h44}?profile=emptyprofile`, auth)).json,
+      refHermes44(home44, "emptyprofile", true).body);
+    {
+      const rNotFound = await rawReq(cli44.port, `${h44}?profile=notdir`, auth);
+      check("hermes-settings profil bukan direktori 404 + vary",
+        [rNotFound.status, rNotFound.json, rNotFound.headers.vary],
+        [404, { error: 'Hermes profile "notdir" not found' }, "Origin"]);
+    }
+    {
+      const rMissing = await rawReq(cli44.port, `${h44}?profile=hilang`, auth);
+      check("hermes-settings profil tidak ada 404",
+        [rMissing.status, rMissing.json],
+        [404, { error: 'Hermes profile "hilang" not found' }]);
+    }
+    check("hermes-settings nama 64 char lolos nama lalu 404",
+      (await rawReq(cli44.port, `${h44}?profile=${"a".repeat(64)}`, auth)).status, 404);
+    check("hermes-settings nama 65 char 400",
+      (await rawReq(cli44.port, `${h44}?profile=${"a".repeat(65)}`, auth)).status, 400);
+    for (const [label, prof] of [
+      ["spasi", "bad+name"],
+      ["slash", "a%2Fb"],
+      ["traversal", "..%2Fx"],
+      ["underscore depan", "__proto__"],
+      ["DEFAULT case-insensitive ditolak", "DEFAULT"],
+    ]) {
+      const rBad = await rawReq(cli44.port, `${h44}?profile=${prof}`, auth);
+      check(`hermes-settings profil invalid ${label} 400`, [rBad.status, rBad.json],
+        [400, { error: "Invalid Hermes profile name (letters, digits, - and _ only, max 64 chars)" }]);
+    }
+    check("hermes-settings CLI token",
+      (await rawReq(cli44.port, h44, { "x-9r-cli-token": CLI_TOKEN })).json,
+      refHermes44(home44, null, true).body);
+    {
+      const rAnon = await rawReq(cli44.port, h44);
+      check("hermes-settings anon 401 + vary",
+        [rAnon.status, rAnon.json, rAnon.headers.vary],
+        [401, { error: "Unauthorized" }, "Origin"]);
+    }
+    setSettings({ requireLogin: false });
+    check("hermes-settings requireLogin=false lokal 200 + origin asing 401",
+      [(await rawReq(cli44.port, h44,
+         { host: `127.0.0.1:${cli44.port}` })).status,
+       (await rawReq(cli44.port, h44,
+         { origin: "https://evil.example" })).status],
+      [200, 401]);
+    setSettings({ password: "$2a$hash" });
+
+    // Varian isi config.yaml yang tetap dijawab Rust.
+    for (const [label, content] of [
+      ["empty", ""],
+      ["model scalar sentinel", 'model: ""\n'],
+      ["model kosong tanpa newline", "model:"],
+      ["hanya provider top-level", "provider: custom\nbase_url: http://localhost:20129/v1\n"],
+      ["aux only yurrouter",
+        "auxiliary:\n  vision:\n    provider: custom\n"
+        + "    base_url: http://localhost:20129/v1\n"],
+      ["delegation only yurrouter",
+        "delegation:\n  model: m\n  provider: custom\n"
+        + "  base_url: http://0.0.0.0:20129/v1\n"],
+      ["stt bukan yurrouter (api key lain)",
+        "stt:\n  provider: openai\n  openai:\n"
+        + "    base_url: http://127.0.0.1:20129/v1\n    api_key: k\n"],
+      ["stt yurrouter tanpa enabled",
+        "stt:\n  provider: openai\n  openai:\n"
+        + "    base_url: http://127.0.0.1:20129/v1\n"
+        + "    api_key: ${OPENAI_API_KEY}\n"],
+      ["stt valueless openai lalu baris lain",
+        "stt:\n  provider: openai\n  openai:\n"
+        + "    model: \"m\"\n    base_url: \"http://127.0.0.1:20129/v1\"\n"
+        + "    api_key: \"${OPENAI_API_KEY}\"\n  language: id\n"],
+      ["stt direct kosong tidak menimpa?",
+        "stt:\n  enabled:\n  provider: openai\n  openai:\n"
+        + "    base_url: http://127.0.0.1:20129/v1\n    api_key: ${OPENAI_API_KEY}\n"],
+      ["aux urutan integer + duplikat",
+        "auxiliary:\n  10:\n    provider: custom\n    base_url: http://localhost:1/v1\n"
+        + "  vision:\n    provider: custom\n    base_url: http://localhost:2/v1\n"
+        + "  2:\n    provider: other\n    base_url: http://x/v1\n"
+        + "  10:\n    model: dup\n    provider: other\n    base_url: http://x/v2\n"
+        + "  __proto__:\n    provider: custom\n    base_url: http://localhost:3/v1\n"],
+      ["CRLF penuh", HERMES44.replace(/\n/g, "\r\n")],
+      ["tanpa newline akhir", HERMES44.replace(/\n$/, "")],
+    ]) {
+      write44(defaultConfig44, content);
+      const r = await rawReq(cli44.port, h44, auth);
+      const ref = refHermes44(home44, null, true);
+      check(`hermes-settings varian ${label} persis referensi`,
+        [r.status, r.json], [ref.status, ref.body]);
+    }
+
+    // Fallback Node utuh: file > 1 MiB, non-UTF8, direktori, lone CR, U+2028/U+2029.
+    const hitsFallback44 = fallbackHits;
+    for (const [label, prepare] of [
+      ["file >1MiB", () => {
+        write44(defaultConfig44, "model:\n  default: " + "a".repeat(1024 * 1024));
+      }],
+      ["non-UTF8", () => { write44(defaultConfig44, Buffer.from([0xff, 0xfe])); }],
+      ["config.yaml direktori", () => {
+        fs.rmSync(defaultConfig44, { recursive: true, force: true });
+        fs.mkdirSync(defaultConfig44, { recursive: true });
+      }],
+      ["lone CR", () => { write44(defaultConfig44, "model:\r  provider: custom"); }],
+      ["U+2028", () => {
+        write44(defaultConfig44, "model:\n  provider: custom\u2028");
+      }],
+      ["U+2029", () => {
+        write44(defaultConfig44, "model:\n  provider: custom\u2029");
+      }],
+    ]) {
+      fs.rmSync(defaultConfig44, { recursive: true, force: true });
+      prepare();
+      const hits = fallbackHits;
+      const r = await rawReq(cli44.port, h44, auth);
+      check(`hermes-settings ${label} fallback Node`,
+        [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+        [200, true, h44, hits + 1]);
+    }
+    check("hermes-settings jumlah fallback tepat",
+      fallbackHits, hitsFallback44 + 6);
+    fs.rmSync(defaultConfig44, { recursive: true, force: true });
+    write44(defaultConfig44, HERMES44);
+    {
+      const rRecover44 = await rawReq(cli44.port, h44, auth);
+      check("hermes-settings pulih sesudah fallback",
+        [rRecover44.status, rRecover44.json],
+        [200, refHermes44(home44, null, true).body]);
+    }
+  } finally { cli44.child.kill(); }
+
+  // Tanpa binary di PATH: deteksi via ~/.hermes/config.yaml.
+  const cli44b = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    HOME: home44b, PATH: PATH44_NOT,
+  });
+  try {
+    const cfg44b = path.join(home44b, ".hermes", "config.yaml");
+    {
+      const rNone = await rawReq(cli44b.port, h44, auth);
+      check("hermes-settings tidak terpasang persis referensi + urutan kunci",
+        [rNone.status, rNone.headers.vary, Object.keys(rNone.json || {}), rNone.json],
+        [200, "Origin", ["installed", "settings", "message"],
+         refHermes44(home44b, null, false).body]);
+    }
+    write44(cfg44b, "model:\n  provider: custom\n  base_url: http://localhost:20129/v1\n");
+    {
+      const rFile = await rawReq(cli44b.port, h44, auth);
+      check("hermes-settings config.yaml saja -> terpasang",
+        [rFile.status, rFile.json], [200, refHermes44(home44b, null, false).body]);
+    }
+    fs.rmSync(cfg44b, { recursive: true, force: true });
+    {
+      const rGone = await rawReq(cli44b.port, h44, auth);
+      check("hermes-settings config dihapus -> tidak terpasang lagi",
+        [rGone.status, rGone.json], [200, refHermes44(home44b, null, false).body]);
+    }
+    fs.mkdirSync(cfg44b, { recursive: true });
+    {
+      const hits = fallbackHits;
+      const rDir = await rawReq(cli44b.port, h44, auth);
+      check("hermes-settings config.yaml direktori saja -> terpasang lalu fallback",
+        [rDir.status, rDir.json?.fallback, rDir.json?.url, fallbackHits],
+        [200, true, h44, hits + 1]);
+    }
+  } finally { cli44b.child.kill(); }
+
+  // HOME relatif -> fallback Node.
+  const cli44rel = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    HOME: "relative-home44", PATH: PATH44_NOT,
+  });
+  try {
+    const hits = fallbackHits;
+    const r = await rawReq(cli44rel.port, h44, auth);
+    check("hermes-settings HOME relatif fallback Node",
+      [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+      [200, true, h44, hits + 1]);
+  } finally { cli44rel.child.kill(); }
+
+  // Varian method/path/HEAD/header ganda: fallback Node.
+  const cli44c = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    HOME: home44, PATH: PATH44_INSTALLED,
+  });
+  try {
+    const base = "hermes-settings";
+    const encoded = "/api/cli-tools/%68ermes-settings";
+    for (const [desc, method, p] of [
+      ["POST method", "POST", `/api/cli-tools/${base}`],
+      ["DELETE method", "DELETE", `/api/cli-tools/${base}`],
+      ["PUT method", "PUT", `/api/cli-tools/${base}`],
+      ["kapital", "GET", `/API/CLI-TOOLS/${base.toUpperCase()}`],
+      ["trailing slash", "GET", `/api/cli-tools/${base}/`],
+      ["subpath", "GET", `/api/cli-tools/${base}/extra`],
+      ["persen-encode", "GET", encoded],
+    ]) {
+      const hits = fallbackHits;
+      const r = await rawReq(cli44c.port, p, auth, method);
+      check(`hermes-settings varian ${desc} fallback Node`,
+        [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+        [200, true, p, hits + 1]);
+    }
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli44c.port, `/api/cli-tools/${base}`, auth, "HEAD");
+      check("hermes-settings HEAD fallback Node",
+        [r.status, fallbackHits], [200, hits + 1]);
+    }
+    {
+      const hits = fallbackHits;
+      const buf = await new Promise((resolve, reject) => {
+        const sock = net.connect(cli44c.port, "127.0.0.1", () => {
+          sock.write(`GET /api/cli-tools/${base} HTTP/1.1\r\n` +
+            "Host: 127.0.0.1\r\n" +
+            `Cookie: ${auth.cookie}\r\nx-yur-public: 1\r\n` +
+            "x-yur-public: 1\r\nConnection: close\r\n\r\n");
+        });
+        let data = "";
+        const timer = setTimeout(() => {
+          sock.destroy(); resolve(data);
+        }, 5000);
+        sock.on("data", (c) => data += c);
+        sock.on("end", () => { clearTimeout(timer); resolve(data); });
+        sock.on("error", (e) => { clearTimeout(timer); reject(e); });
+      });
+      check("hermes-settings header x-yur-public ganda fallback",
+        [buf.includes('"fallback":true'), fallbackHits],
+        [true, hits + 1]);
+    }
+  } finally { cli44c.child.kill(); }
+
+  // Mode publik: route 404 sebelum handler.
+  const pub44 = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    YUR_PUBLIC_MODE: "1", HOME: home44, PATH: PATH44_INSTALLED,
+  });
+  try {
+    const pubHeaders44 = { "x-yur-public": "1", ...auth };
+    const r = await rawReq(pub44.port, h44, pubHeaders44);
+    check("mode publik hermes-settings 44 404",
+      [r.status, r.json, r.headers.vary],
+      [404, { error: "Not found" }, "Origin"]);
+  } finally { pub44.child.kill(); }
+}
+
 mock.close();
 db.close();
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`golden-api: ${pass}/${pass + fail} pass`);
 // Total korpus dikunci persis: batch baru wajib menaikkan angka ini
 // bersama ledger paritas (docs/rust-parity-ledger.md), bukan diam-diam.
-const EXPECTED_GOLDEN_TOTAL = 2710;
+const EXPECTED_GOLDEN_TOTAL = 2771;
 if (pass + fail !== EXPECTED_GOLDEN_TOTAL) {
   console.error(`golden-api: total ${pass + fail} != terkunci ${EXPECTED_GOLDEN_TOTAL}`);
   process.exit(1);
