@@ -22,6 +22,7 @@ mod cli_profiles;
 mod cli_settings;
 mod combos_mut;
 mod combos_search;
+mod cowork_settings;
 mod embed;
 mod evals;
 mod health;
@@ -310,6 +311,9 @@ async fn main() {
         // mutasi tetap Node lewat proxy.
         .route("/api/cli-tools/codex-settings", any(api_route))
         .route("/api/cli-tools/deepseek-tui-settings", any(api_route))
+        // Batch API #45: GET /api/cli-tools/cowork-settings
+        // read-only; mutasi POST/DELETE tetap Node lewat proxy.
+        .route("/api/cli-tools/cowork-settings", any(api_route))
         // Batch API #44: GET /api/cli-tools/hermes-settings
         // read-only; mutasi POST/DELETE tetap Node lewat proxy.
         .route("/api/cli-tools/hermes-settings", any(api_route))
@@ -488,6 +492,7 @@ const API_BATCH_PATHS: &[&str] = &[
     "/api/cli-tools/deepseek-tui-settings",
     "/api/cli-tools/grok-build-settings",
     "/api/cli-tools/hermes-settings",
+    "/api/cli-tools/cowork-settings",
     "/api/yur/health",
     "/api/yur/notifications",
     "/api/yur/rtk/filters",
@@ -546,7 +551,7 @@ fn is_api_batch_path(decoded: &str) -> bool {
         || lower.starts_with("/api/usage/stats/")
         || lower.starts_with("/api/usage/history/")
         || lower.starts_with("/api/usage/keys/")
-        // Subpath cli-tools profiles + claude/kilo/cline/droid/opencode/copilot/omp/smelt/crush/pi/devin/openclaw/codex/deepseek-tui/grok-build/hermes-settings: sama.
+        // Subpath cli-tools profiles + claude/kilo/cline/droid/opencode/copilot/omp/smelt/crush/pi/devin/openclaw/codex/deepseek-tui/grok-build/hermes/cowork-settings: sama.
         || lower.starts_with("/api/cli-tools/hermes-profiles/")
         || lower.starts_with("/api/cli-tools/codex-profiles/")
         || lower.starts_with("/api/cli-tools/claude-settings/")
@@ -565,6 +570,7 @@ fn is_api_batch_path(decoded: &str) -> bool {
         || lower.starts_with("/api/cli-tools/deepseek-tui-settings/")
         || lower.starts_with("/api/cli-tools/grok-build-settings/")
         || lower.starts_with("/api/cli-tools/hermes-settings/")
+        || lower.starts_with("/api/cli-tools/cowork-settings/")
         // Subpath yur/health + notifications + rtk/filters +
         // routing/config + evals: sama.
         || lower.starts_with("/api/yur/health/")
@@ -1021,6 +1027,7 @@ const API_BATCH2_PATHS: &[&str] = &[
     "/api/models/test",
     "/api/key-templates",
     "/api/pricing",
+    "/api/cli-tools/cowork-settings",
     "/api/cli-tools/hermes-profiles",
     "/api/cli-tools/codex-profiles",
     "/api/cli-tools/claude-settings",
@@ -1186,9 +1193,10 @@ enum Guard {
     Fallback,
 }
 
-/// Detail guard untuk gate LOCAL_ONLY headroom extras
-/// (batch #25): CLI sah lolos di mana pun; auth sesi/
-/// requireLogin hanya lolos lokal murni.
+/// Detail guard untuk gate LOCAL_ONLY dashboardGuard
+/// (batch #25 headroom extras, batch #45 cowork-settings):
+/// CLI sah lolos di mana pun; auth sesi/requireLogin hanya
+/// lolos lokal murni.
 enum GuardDetail {
     AllowCli,
     AllowAuth,
@@ -1377,8 +1385,9 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
             return Batch2::Fallback;
         }
         let merged = api::merge_settings(&raw, &headroom_url);
-        if path == "/api/headroom/extras" {
-            // Batch #25 gate LOCAL_ONLY dashboardGuard
+        if path == "/api/headroom/extras" || path == "/api/cli-tools/cowork-settings" {
+            // Gate LOCAL_ONLY dashboardGuard (batch #25
+            // headroom extras, batch #45 cowork-settings)
             // mendahului auth umum: CLI sah, atau lokal
             // murni + terautentikasi; selain itu 403.
             match guard_detail(&db, &merged, cli_token.as_deref(), cookie.as_deref(), local, data_dir.as_deref()) {
@@ -1903,6 +1912,15 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
                 // parseGrokBuildConfig); mutasi POST/DELETE
                 // tetap Node.
                 match cli_settings::grok_build_route_response() {
+                    Some(v) => Batch2::Allow(v, false),
+                    None => Batch2::Fallback,
+                }
+            }
+            "/api/cli-tools/cowork-settings" => {
+                // Batch #45 read-only: GET status/isi Claude Desktop
+                // (Cowork) config JSONC via cowork_settings.rs;
+                // mutasi POST/DELETE tetap Node.
+                match cowork_settings::cowork_route_response() {
                     Some(v) => Batch2::Allow(v, false),
                     None => Batch2::Fallback,
                 }
@@ -5243,6 +5261,7 @@ async fn api_route(
         || path == "/api/cli-tools/deepseek-tui-settings"
         || path == "/api/cli-tools/grok-build-settings"
         || path == "/api/cli-tools/hermes-settings"
+        || path == "/api/cli-tools/cowork-settings"
         || path == "/api/yur/health"
         || path == "/api/yur/notifications"
         || path == "/api/yur/rtk/filters"
@@ -5606,6 +5625,18 @@ mod tests {
         assert!(!is_proxy_path("/api/cli-tools/grok-build-settings-other"));
         assert!(!is_proxy_path(&percent_decode(
             "/api/cli-tools/grok-build-settings/%2e%2e/settings"
+        )));
+        // Batch #45: cowork-settings persis + varian/subpath
+        // fallback, traversal bukan.
+        assert!(is_proxy_path("/api/cli-tools/cowork-settings"));
+        assert!(is_proxy_path("/API/CLI-TOOLS/COWORK-SETTINGS/"));
+        assert!(is_proxy_path("/api/cli-tools/cowork-settings/extra"));
+        assert!(!is_proxy_path(
+            r"/api/cli-tools/cowork-settings\..\settings"
+        ));
+        assert!(!is_proxy_path("/api/cli-tools/cowork-settings-other"));
+        assert!(!is_proxy_path(&percent_decode(
+            "/api/cli-tools/cowork-settings/%2e%2e/settings"
         )));
         // Batch #44: hermes-settings persis + varian/subpath
         // fallback, traversal bukan.

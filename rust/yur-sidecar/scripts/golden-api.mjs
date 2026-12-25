@@ -18111,13 +18111,450 @@ CREATE TABLE yurRoutingLog (
   } finally { pub44.child.kill(); }
 }
 
+// ===== Batch API #45: cli-tools cowork-settings read-only =====
+// GET /api/cli-tools/cowork-settings (HOME/.config/Claude-3p atau
+// HOME/.config/Claude; configLibrary/_meta.json + <appliedId>.json JSONC).
+// Referensi memakai src/shared/constants/coworkPlugins.js hidup; route GET
+// direplikasi persis.
+{
+  const net = await import("node:net");
+  const repoRoot45 = path.resolve(here, "../../..");
+  const routeSrc45 = fs.readFileSync(
+    path.join(repoRoot45, "src/app/api/cli-tools/cowork-settings/route.js"), "utf8");
+  const plugSrc45 = fs.readFileSync(
+    path.join(repoRoot45, "src/shared/constants/coworkPlugins.js"), "utf8");
+  check("batch45 source assert route cowork-settings",
+    [routeSrc45.includes('const PROVIDER = "gateway";'),
+     routeSrc45.includes('return NextResponse.json({ installed: false, config: null, message: "Claude Desktop (Cowork mode) not detected" });'),
+     routeSrc45.includes('const configPath = appliedId ? path.join(configDir, `${appliedId}.json`) : null;'),
+     routeSrc45.includes('const hasYurRouter = !!(config?.inferenceProvider === PROVIDER && baseUrl);'),
+     routeSrc45.includes('const stdioNames = new Set(LOCAL_STDIO_PLUGINS.map((p) => p.name));'),
+     routeSrc45.includes('return NextResponse.json({ error: "Failed to read cowork settings" }, { status: 500 });')],
+    [true, true, true, true, true, true]);
+  check("batch45 source assert coworkPlugins",
+    [plugSrc45.includes('function buildManagedMcpServers(plugins) {'),
+     plugSrc45.includes('module.exports = { DEFAULT_PLUGINS, LOCAL_STDIO_PLUGINS, buildManagedMcpServers };'),
+     plugSrc45.includes('name: "exa"'),
+     plugSrc45.includes('name: "tavily"'),
+     plugSrc45.includes('name: "browsermcp"')],
+    [true, true, true, true, true]);
+
+  const {
+    DEFAULT_PLUGINS: DEFAULT_PLUGINS45,
+    LOCAL_STDIO_PLUGINS: LOCAL_STDIO_PLUGINS45,
+  } = await import(new URL("../../../src/shared/constants/coworkPlugins.js", import.meta.url));
+
+  const h45 = "/api/cli-tools/cowork-settings";
+  const write45 = (file, content) => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, content);
+  };
+  const readJson45 = (filePath) => {
+    try {
+      const content = fs.readFileSync(filePath, "utf-8");
+      const stripped = content.replace(/,(\s*[}\]])/g, "$1");
+      return JSON.parse(stripped);
+    } catch { return null; }
+  };
+  const refCowork45 = (home) => {
+    const roots = [
+      path.join(home, ".config", "Claude-3p"),
+      path.join(home, ".config", "Claude"),
+    ];
+    let installed = false;
+    for (const dir of roots) {
+      try { fs.accessSync(dir); installed = true; break; } catch { /* next */ }
+    }
+    if (!installed) {
+      return { status: 200, body: {
+        installed: false, config: null,
+        message: "Claude Desktop (Cowork mode) not detected" } };
+    }
+    const root = roots.find((dir) => {
+      try { fs.accessSync(path.join(dir, "configLibrary")); return true; } catch { return false; }
+    }) || roots[0];
+    const configDir = path.join(root, "configLibrary");
+    const meta = readJson45(path.join(configDir, "_meta.json"));
+    const appliedId = meta?.appliedId || null;
+    const configPath = appliedId ? path.join(configDir, `${appliedId}.json`) : null;
+    const config = configPath ? readJson45(configPath) : null;
+    const baseUrl = config?.inferenceGatewayBaseUrl || null;
+    const models = Array.isArray(config?.inferenceModels)
+      ? config.inferenceModels.map((m) => (typeof m === "string" ? m : m?.name)).filter(Boolean)
+      : [];
+    const managedMcp = Array.isArray(config?.managedMcpServers)
+      ? config.managedMcpServers : [];
+    const hasYurRouter = !!(config?.inferenceProvider === "gateway" && baseUrl);
+    const stdioNames = new Set(LOCAL_STDIO_PLUGINS45.map((p) => p.name));
+    const activeLocalNames = managedMcp
+      .filter((m) => stdioNames.has(m.name) && typeof m.url === "string"
+        && m.url.includes("/api/mcp/"))
+      .map((m) => m.name);
+    const activeCustomPlugins = managedMcp
+      .filter((m) => m.custom || (!stdioNames.has(m.name)
+        && typeof m.url === "string" && m.url.includes("/api/mcp/")))
+      .map((m) => ({ name: m.name, url: m.url, transport: m.transport, custom: true }));
+    return { status: 200, body: {
+      installed: true,
+      config,
+      hasYurRouter,
+      configPath,
+      cowork: {
+        appliedId,
+        baseUrl,
+        models,
+        provider: config?.inferenceProvider || null,
+        plugins: managedMcp
+          .filter((m) => !m.custom && !(stdioNames.has(m.name)
+            && typeof m.url === "string" && m.url.includes("/api/mcp/")))
+          .map((m) => {
+            const keys = m.toolPolicy ? Object.keys(m.toolPolicy) : [];
+            const prefix = `${m.name}-`;
+            const bare = new Set();
+            for (const k of keys) {
+              let t = k;
+              while (t.startsWith(prefix)) t = t.slice(prefix.length);
+              bare.add(t);
+            }
+            const def = DEFAULT_PLUGINS45.find((d) => d.name === m.name);
+            const toolNames = def && Array.isArray(def.toolNames)
+              ? def.toolNames : Array.from(bare);
+            return { name: m.name, url: m.url, transport: m.transport,
+              oauth: !!m.oauth, toolNames };
+          }),
+        localPlugins: activeLocalNames,
+        customPlugins: activeCustomPlugins,
+      },
+      defaultPlugins: DEFAULT_PLUGINS45,
+      localStdioPlugins: LOCAL_STDIO_PLUGINS45,
+    } };
+  };
+
+  const COWORK45_CONFIG = `{
+  "2": "dua",
+  "1": "satu",
+  "inferenceProvider": "gateway",
+  "inferenceGatewayBaseUrl": "http://localhost:20129/v1",
+  "inferenceModels": ["model-a", {"name": "model-b"}, {"name": ""}, {"name": null},
+    {"name": false}, {"name": 0}, {"name": 5}, {"name": ["x"]}, {"name": {"a": 1}}, 5, null, {}, []],
+  "managedMcpServers": [
+    {"name": "browsermcp", "url": "http://localhost:20129/api/mcp/browsermcp/sse",
+     "transport": "sse", "toolPolicy": {"browsermcp-browser_click": "allow"}},
+    {"name": "custom-one", "url": "http://localhost:20129/api/mcp/custom-one/sse",
+     "custom": true},
+    {"name": "custom-two", "url": "https://example.invalid/mcp", "transport": "http", "custom": 1},
+    {"name": "other", "url": "http://localhost:20129/api/mcp/other/sse", "transport": "sse"},
+    {"name": "exa", "url": "https://mcp.exa.ai/mcp", "transport": "http", "oauth": 0,
+     "toolPolicy": {"exa-web_search_exa": "allow", "exa-exa-web_search_exa": "allow"}},
+    {"name": "tavily", "url": "https://mcp.tavily.com/mcp", "oauth": "yes"},
+    {"name": "acme", "url": "https://acme.invalid/mcp", "oauth": 1,
+     "toolPolicy": {"10": "allow", "2": "allow", "acme-foo": "allow",
+       "acme-acme-foo": "allow", "acme-10": "allow", "bar": "allow"}},
+    {"url": "https://noname.invalid/mcp", "transport": "http",
+     "toolPolicy": {"undefined-x": "allow"}}
+  ],
+  "nested": {"10": "a", "2": "b", "z": [1, {"2": "c", "1": "d"}]},
+}`;
+  const home45 = path.join(tmp, "home45");
+  const cfgDir45 = path.join(home45, ".config", "Claude-3p", "configLibrary");
+  const meta45 = path.join(cfgDir45, "_meta.json");
+  const cfg45 = path.join(cfgDir45, "id-1.json");
+  write45(meta45, '{"appliedId": "id-1",}');
+  write45(cfg45, COWORK45_CONFIG);
+  const home45none = path.join(tmp, "home45none");
+  fs.mkdirSync(home45none, { recursive: true });
+
+  const cli45 = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4", HOME: home45,
+  });
+  try {
+    const rDefault45 = await rawReq(cli45.port, h45, auth);
+    const refDefault45 = refCowork45(home45);
+    check("cowork-settings kompleks persis referensi + urutan kunci",
+      [rDefault45.status, rDefault45.headers.vary,
+       Object.keys(rDefault45.json || {}),
+       Object.keys(rDefault45.json?.cowork || {}),
+       rDefault45.json],
+      [200, "Origin",
+       ["installed", "config", "hasYurRouter", "configPath", "cowork",
+        "defaultPlugins", "localStdioPlugins"],
+       ["appliedId", "baseUrl", "models", "provider", "plugins",
+        "localPlugins", "customPlugins"],
+       refDefault45.body]);
+    check("cowork-settings plugins urutan dan nama",
+      [(rDefault45.json?.cowork?.plugins || []).map((p) => p.name),
+       (rDefault45.json?.cowork?.plugins || []).map((p) => p.toolNames)],
+      [["other", "exa", "tavily", "acme", undefined],
+       [[], ["web_search_exa", "web_fetch_exa"],
+        ["tavily_search", "tavily_extract", "tavily_crawl", "tavily_map"],
+        ["2", "10", "foo", "bar"],
+        ["x"]]]);
+    check("cowork-settings customPlugins dan localPlugins",
+      [rDefault45.json?.cowork?.customPlugins, rDefault45.json?.cowork?.localPlugins],
+      [[
+        { name: "custom-one", url: "http://localhost:20129/api/mcp/custom-one/sse", custom: true },
+        { name: "custom-two", url: "https://example.invalid/mcp", transport: "http", custom: true },
+        { name: "other", url: "http://localhost:20129/api/mcp/other/sse", transport: "sse", custom: true },
+      ], ["browsermcp"]]);
+    check("cowork-settings models filter(Boolean) mempertahankan nilai truthy",
+      rDefault45.json?.cowork?.models,
+      ["model-a", "model-b", 5, ["x"], { a: 1 }]);
+    check("cowork-settings urutan kunci config integer + nested",
+      [Object.keys(rDefault45.json?.config || {}),
+       Object.keys(rDefault45.json?.config?.nested || {}),
+       Object.keys(rDefault45.json?.config?.nested?.z?.[1] || {})],
+      [["1", "2", "inferenceProvider", "inferenceGatewayBaseUrl",
+        "inferenceModels", "managedMcpServers", "nested"],
+       ["2", "10", "z"], ["1", "2"]]);
+    check("cowork-settings body byte-identik JSON.stringify referensi",
+      rDefault45.body, JSON.stringify(refDefault45.body));
+    {
+      const rQuery = await rawReq(cli45.port, `${h45}?x=1`, auth);
+      check("cowork-settings query diabaikan",
+        [rQuery.status, rQuery.json], [200, refCowork45(home45).body]);
+    }
+    check("cowork-settings CLI token",
+      (await rawReq(cli45.port, h45, { "x-9r-cli-token": CLI_TOKEN })).json,
+      refCowork45(home45).body);
+    {
+      const rAnon = await rawReq(cli45.port, h45);
+      check("cowork-settings anon 403 lokal-only + vary",
+        [rAnon.status, rAnon.json, rAnon.headers.vary],
+        [403, { error: "Local only: CLI token required" }, "Origin"]);
+    }
+    {
+      const remote = { ...auth, "x-forwarded-for": "203.0.113.9" };
+      const rRemote = await rawReq(cli45.port, h45, remote);
+      check("cowork-settings sesi valid non-lokal 403 lokal-only",
+        [rRemote.status, rRemote.json, rRemote.headers.vary],
+        [403, { error: "Local only: CLI token required" }, "Origin"]);
+      const rCliRemote = await rawReq(cli45.port, h45,
+        { "x-9r-cli-token": CLI_TOKEN, "x-forwarded-for": "203.0.113.9" });
+      check("cowork-settings CLI token non-lokal diizinkan",
+        [rCliRemote.status, rCliRemote.json],
+        [200, refCowork45(home45).body]);
+    }
+    setSettings({ requireLogin: false });
+    check("cowork-settings requireLogin=false lokal 200 + origin asing/non-lokal 403",
+      [(await rawReq(cli45.port, h45, { host: `127.0.0.1:${cli45.port}` })).status,
+       (await rawReq(cli45.port, h45, { origin: "https://evil.example" })).status,
+       (await rawReq(cli45.port, h45, { "x-forwarded-for": "203.0.113.9" })).status],
+      [200, 403, 403]);
+    setSettings({ password: "$2a$hash" });
+
+    // Variasi file: config hilang, JSON rusak, meta rusak / tanpa appliedId.
+    fs.rmSync(cfg45);
+    {
+      const r = await rawReq(cli45.port, h45, auth);
+      check("cowork-settings config hilang -> config null configPath tetap",
+        [r.status, r.json], [200, refCowork45(home45).body]);
+    }
+    write45(cfg45, "{rusak");
+    {
+      const r = await rawReq(cli45.port, h45, auth);
+      check("cowork-settings config JSON rusak -> config null",
+        [r.status, r.json], [200, refCowork45(home45).body]);
+    }
+    write45(cfg45, COWORK45_CONFIG);
+    write45(meta45, "{rusak");
+    {
+      const r = await rawReq(cli45.port, h45, auth);
+      check("cowork-settings meta JSON rusak -> appliedId null",
+        [r.status, r.json], [200, refCowork45(home45).body]);
+    }
+    write45(meta45, '{"appliedId": ""}');
+    {
+      const r = await rawReq(cli45.port, h45, auth);
+      check("cowork-settings meta appliedId kosong -> null",
+        [r.status, r.json], [200, refCowork45(home45).body]);
+    }
+    write45(meta45, '{"appliedId": "id-1",}');
+
+    // Fallback Node utuh: numerik tidak aman, non-string appliedId,
+    // > 1 MiB, non-UTF8, direktori.
+    const hitsFallback45 = fallbackHits;
+    for (const [label, prepare, cleanup] of [
+      ["config angka 1.0", () => write45(cfg45, '{"inferenceProvider": "gateway", "n": 1.0}'),
+        () => write45(cfg45, COWORK45_CONFIG)],
+      ["config angka -0", () => write45(cfg45, '{"inferenceProvider": "gateway", "n": -0}'),
+        () => write45(cfg45, COWORK45_CONFIG)],
+      ["appliedId angka", () => write45(meta45, '{"appliedId": 123}'),
+        () => write45(meta45, '{"appliedId": "id-1",}')],
+      ["config >1MiB", () => write45(cfg45, '{"x": "' + "a".repeat(1024 * 1024) + '"}'),
+        () => write45(cfg45, COWORK45_CONFIG)],
+      ["config non-UTF8", () => write45(cfg45, Buffer.from([0xff, 0xfe])),
+        () => write45(cfg45, COWORK45_CONFIG)],
+      ["config direktori", () => {
+        fs.rmSync(cfg45, { recursive: true, force: true });
+        fs.mkdirSync(cfg45, { recursive: true });
+      }, () => {
+        fs.rmSync(cfg45, { recursive: true, force: true });
+        write45(cfg45, COWORK45_CONFIG);
+      }],
+    ]) {
+      prepare();
+      const hits = fallbackHits;
+      const r = await rawReq(cli45.port, h45, auth);
+      cleanup();
+      check(`cowork-settings ${label} fallback Node`,
+        [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+        [200, true, h45, hits + 1]);
+    }
+    check("cowork-settings jumlah fallback tepat",
+      fallbackHits, hitsFallback45 + 6);
+    {
+      const rRecover = await rawReq(cli45.port, h45, auth);
+      check("cowork-settings pulih sesudah fallback",
+        [rRecover.status, rRecover.json], [200, refCowork45(home45).body]);
+    }
+
+    // Varian method/path/HEAD/header ganda: fallback Node.
+    const base45 = "cowork-settings";
+    const encoded45 = "/api/cli-tools/%63owork-settings";
+    for (const [desc, method, p] of [
+      ["POST method", "POST", `/api/cli-tools/${base45}`],
+      ["DELETE method", "DELETE", `/api/cli-tools/${base45}`],
+      ["PUT method", "PUT", `/api/cli-tools/${base45}`],
+      ["kapital", "GET", `/API/CLI-TOOLS/${base45.toUpperCase()}`],
+      ["trailing slash", "GET", `/api/cli-tools/${base45}/`],
+      ["subpath", "GET", `/api/cli-tools/${base45}/extra`],
+      ["persen-encode", "GET", encoded45],
+    ]) {
+      const hits = fallbackHits;
+      const r = await rawReq(cli45.port, p, auth, method);
+      check(`cowork-settings varian ${desc} fallback Node`,
+        [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+        [200, true, p, hits + 1]);
+    }
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli45.port, h45, auth, "HEAD");
+      check("cowork-settings HEAD fallback Node",
+        [r.status, fallbackHits], [200, hits + 1]);
+    }
+    {
+      const hits = fallbackHits;
+      const buf = await new Promise((resolve, reject) => {
+        const sock = net.connect(cli45.port, "127.0.0.1", () => {
+          sock.write(`GET ${h45} HTTP/1.1\r\n` +
+            "Host: 127.0.0.1\r\n" +
+            `Cookie: ${auth.cookie}\r\nx-yur-public: 1\r\n` +
+            "x-yur-public: 1\r\nConnection: close\r\n\r\n");
+        });
+        let data = "";
+        const timer = setTimeout(() => { sock.destroy(); resolve(data); }, 5000);
+        sock.on("data", (c) => data += c);
+        sock.on("end", () => { clearTimeout(timer); resolve(data); });
+        sock.on("error", (e) => { clearTimeout(timer); reject(e); });
+      });
+      check("cowork-settings header x-yur-public ganda fallback",
+        [buf.includes('"fallback":true'), fallbackHits], [true, hits + 1]);
+    }
+  } finally { cli45.child.kill(); }
+
+  // Root cadangan: Claude-3p ada tanpa configLibrary, Claude punya.
+  const home45b = path.join(tmp, "home45b");
+  fs.mkdirSync(path.join(home45b, ".config", "Claude-3p"), { recursive: true });
+  const cfgDir45b = path.join(home45b, ".config", "Claude", "configLibrary");
+  write45(path.join(cfgDir45b, "_meta.json"), '{"appliedId": "abc"}');
+  write45(path.join(cfgDir45b, "abc.json"),
+    '{"inferenceProvider": "other", "inferenceGatewayBaseUrl": "", "inferenceModels": []}');
+  const cli45b = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4", HOME: home45b,
+  });
+  try {
+    const r = await rawReq(cli45b.port, h45, auth);
+    check("cowork-settings root cadangan Claude",
+      [r.status, r.json?.configPath, r.json],
+      [200, path.join(cfgDir45b, "abc.json"), refCowork45(home45b).body]);
+  } finally { cli45b.child.kill(); }
+
+  // Terpasang (Claude ada) tapi tanpa configLibrary di root mana pun.
+  const home45c = path.join(tmp, "home45c");
+  fs.mkdirSync(path.join(home45c, ".config", "Claude"), { recursive: true });
+  // Root kandidat Claude berupa file: root[0] (Claude-3p) tetap dipakai
+  // dan hasilnya sama dengan referensi.
+  const home45file = path.join(tmp, "home45file");
+  write45(path.join(home45file, ".config", "Claude"), "bukan dir");
+  // Root kandidat pertama (Claude-3p) berupa file -> path <file>/configLibrary
+  // ENOTDIR -> fallback aman.
+  const home45file2 = path.join(tmp, "home45file2");
+  write45(path.join(home45file2, ".config", "Claude-3p"), "bukan dir");
+
+  // Tidak terpasang.
+  const cli45c = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4", HOME: home45none,
+  });
+  try {
+    const rNone = await rawReq(cli45c.port, h45, auth);
+    check("cowork-settings tidak terpasang persis referensi + urutan kunci",
+      [rNone.status, rNone.headers.vary, Object.keys(rNone.json || {}), rNone.json],
+      [200, "Origin", ["installed", "config", "message"], refCowork45(home45none).body]);
+  } finally { cli45c.child.kill(); }
+
+  const cli45d = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4", HOME: home45c,
+  });
+  try {
+    const r = await rawReq(cli45d.port, h45, auth);
+    check("cowork-settings terpasang tanpa configLibrary",
+      [r.status, r.json], [200, refCowork45(home45c).body]);
+  } finally { cli45d.child.kill(); }
+
+  const cli45e = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4", HOME: home45file,
+  });
+  try {
+    const r = await rawReq(cli45e.port, h45, auth);
+    check("cowork-settings root Claude file persis referensi",
+      [r.status, r.json], [200, refCowork45(home45file).body]);
+  } finally { cli45e.child.kill(); }
+
+  const cli45f = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4", HOME: home45file2,
+  });
+  try {
+    const hits = fallbackHits;
+    const r = await rawReq(cli45f.port, h45, auth);
+    check("cowork-settings root Claude-3p file ENOTDIR fallback Node",
+      [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+      [200, true, h45, hits + 1]);
+  } finally { cli45f.child.kill(); }
+
+  // HOME relatif -> fallback Node.
+  const cli45rel = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    HOME: "relative-home45",
+  });
+  try {
+    const hits = fallbackHits;
+    const r = await rawReq(cli45rel.port, h45, auth);
+    check("cowork-settings HOME relatif fallback Node",
+      [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+      [200, true, h45, hits + 1]);
+  } finally { cli45rel.child.kill(); }
+
+  // Mode publik: route 404 sebelum handler.
+  const pub45 = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    YUR_PUBLIC_MODE: "1", HOME: home45,
+  });
+  try {
+    const pubHeaders45 = { "x-yur-public": "1", ...auth };
+    const r = await rawReq(pub45.port, h45, pubHeaders45);
+    check("mode publik cowork-settings 45 404",
+      [r.status, r.json, r.headers.vary],
+      [404, { error: "Not found" }, "Origin"]);
+  } finally { pub45.child.kill(); }
+}
+
 mock.close();
 db.close();
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`golden-api: ${pass}/${pass + fail} pass`);
 // Total korpus dikunci persis: batch baru wajib menaikkan angka ini
 // bersama ledger paritas (docs/rust-parity-ledger.md), bukan diam-diam.
-const EXPECTED_GOLDEN_TOTAL = 2771;
+const EXPECTED_GOLDEN_TOTAL = 2813;
 if (pass + fail !== EXPECTED_GOLDEN_TOTAL) {
   console.error(`golden-api: total ${pass + fail} != terkunci ${EXPECTED_GOLDEN_TOTAL}`);
   process.exit(1);
