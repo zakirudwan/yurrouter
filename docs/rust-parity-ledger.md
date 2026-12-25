@@ -61,7 +61,7 @@ selama fallback > 0 atau ada unit gagal gate.
 | Batch #29 yur/health + claude-settings read-only (22 Des 2026, belum commit) | 1614/1614 | 100% kasus terekam; non-GET/varian path/header publik ganda/baris tidak pasti/HOME relatif/file >1MiB/non-UTF8/tabel hilang fallback Node |
 | Batch #30 yur/notifications + rtk/filters read-only (22 Des 2026, belum commit) | 1664/1664 | 100% kasus terekam; non-GET/varian path/header publik ganda/BLOB/integer di luar safe JS/tabel hilang fallback Node |
 | Batch #31 yur/routing/config + yur/evals read-only (22 Des 2026, belum commit) | 1744/1744 | 100% kasus terekam; non-GET/varian path/header publik ganda/BLOB/angka tak seformat JS/array di evalBudgetTokens/tabel hilang fallback Node |
-| Batch #32 yur/routing/decisions + yur/chat read-only (23 Des 2026, belum commit) | 1843/1843 | 100% kasus terekam; non-GET/varian path/header publik ganda/BLOB/integer di luar safe JS/REAL non-JSON tak seformat JS/JSON rusak/tabel hilang fallback Node. Paritas (bukan hot path); bench c=8: 1,9x routing-list & 1,8x chat-list vs Node, RSS ~27 MB vs ~557 MB; c=1 routing-list lebih lambat dari Node — tetap opt-in `YUR_API_RUST` |
+| Batch #32 yur/routing/decisions + yur/chat read-only (23 Des 2026, belum commit) | 1843/1843 | 100% kasus terekam; non-GET/varian path/header publik ganda/BLOB/integer di luar safe JS/REAL non-JSON tak seformat JS/JSON rusak/tabel hilang fallback Node. Paritas (bukan hot path); bench 25 Des (5 run, N=1000/2000): c=8 1,68x routing-list & 1,67x chat-list vs Node, p95 0,54–0,55x, RSS puncak ~31,5 MB vs ~658 MB; c=1 routing-list 0,83x (lebih lambat) — tetap opt-in `YUR_API_RUST` |
 
 ## Status gate keseluruhan (23 Des 2026)
 - Paritas kasus terekam: 1843/1843 = 100% (batch32 yur/routing/decisions + yur/chat; batch25 pxpipe/headroom belum punya kasus golden, gate-nya tetap belum lolos).
@@ -265,7 +265,7 @@ selama fallback > 0 atau ada unit gagal gate.
     sesi + 500 pesan, 3 run, warmup 30 req, fixture & payload identik,
     HTTP hop penuh untuk Rust; baseline Node = Next production server di
     `custom-server.js`, respons byte-identik sha256 untuk ketiga endpoint).
-    Median 3 run:
+    Median 3 run (script `/tmp/opencode/bench32-run.mjs`, tidak dikomit):
     | Skenario | Node rps / p50 / p95 / p99 / RSS puncak | Rust rps / p50 / p95 / p99 / RSS puncak | Delta |
     |---|---|---|---|
     | routing-list (100 baris, 46.622 B) c=1 | 485,6 / 1,94 / 2,65 / 4,45 ms / 499 MB | 370,9 / 2,60 / 3,64 / 5,11 ms / 26 MB | 0,76x (Rust lebih lambat) |
@@ -273,11 +273,36 @@ selama fallback > 0 atau ada unit gagal gate.
     | chat-list (11.464 B) c=1 | 777,8 / 1,06 / 2,04 / 3,00 ms / 558 MB | 1062,4 / 0,92 / 1,20 / 1,43 ms / 27 MB | 1,37x |
     | chat-list c=8 | 1015,0 / 6,70 / 13,42 / 16,20 ms / 573 MB | 1842,5 / 4,21 / 7,05 / 9,01 ms / 27 MB | **1,82x rps**, p95 0,53x, RSS ~1/21 |
     | routing-detail c=1 | 1042,3 / 0,92 / 1,09 / 1,63 ms / 573 MB | 1284,9 / 0,72 / 1,25 / 1,46 ms / 27 MB | 1,23x |
+  - Bench ulang (25 Des 2026, script dikomit
+    `rust/yur-sidecar/scripts/bench-batch32.mjs`, fixture
+    `rust/yur-sidecar/scripts/bench-batch32-fixture.mjs`, hasil mentah
+    `rust/yur-sidecar/scripts/bench-batch32-results-20261225.json`):
+    fixture sama (2000 keputusan routing + 100 sesi + 500 pesan,
+    `requireLogin=false`), 5 round interleaved (urutan Node/Rust berganti
+    tiap round), warmup 50 req/skenario, N=1000 (c=1) dan N=2000 (c=8)
+    per round per target, HTTP hop penuh untuk Rust (klien -> sidecar
+    `YUR_API_RUST=1` -> SQLite) dan Node = Next production server di
+    `custom-server.js` pada DB yang sama; respons byte-identik sha256
+    (`routing-list` 46.622 B `00ab1c84…`, `chat-list` 11.464 B
+    `3896c60d…`, `routing-detail` 477 B `cc8cfd48…`). Mesin 4 vCPU,
+    16 GB; RSS = puncak `VmHWM` proses. Median 5 run:
+    | Skenario | Node rps / p50 / p95 / p99 / CPU per req / RSS puncak | Rust rps / p50 / p95 / p99 / CPU per req / RSS puncak | Delta (Rust vs Node) |
+    |---|---|---|---|
+    | routing-list (100 baris, 46.622 B) c=1 | 399,1 / 2,09 / 4,05 / 6,11 ms / 2,310 ms / 658,0 MB | 329,7 / 2,72 / 4,89 / 6,25 ms / 2,770 ms / 31,5 MB | 0,83x rps (Rust lebih lambat), p95 1,21x, RSS ~1/20,9 |
+    | routing-list c=8 | 529,1 / 13,13 / 27,54 / 34,81 ms / 2,150 ms / 658,4 MB | 890,7 / 8,62 / 14,97 / 18,86 ms / 3,070 ms / 31,5 MB | **1,68x rps**, p95 0,54x, p99 0,54x, RSS ~1/20,9 |
+    | chat-list (11.464 B) c=1 | 884,3 / 1,04 / 1,54 / 2,43 ms / 1,110 ms / 658,0 MB | 974,2 / 0,99 / 1,44 / 1,91 ms / 0,920 ms / 31,5 MB | 1,10x rps, p95 0,94x, p99 0,78x, CPU 0,83x |
+    | chat-list c=8 | 938,8 / 7,68 / 14,88 / 17,77 ms / 1,125 ms / 658,1 MB | 1567,2 / 4,98 / 8,21 / 10,79 ms / 1,655 ms / 31,5 MB | **1,67x rps**, p95 0,55x, p99 0,61x, RSS ~1/20,9 |
+    | routing-detail c=1 | 1104,5 / 0,83 / 1,29 / 1,98 ms / 0,900 ms / 658,0 MB | 1280,6 / 0,72 / 1,05 / 1,44 ms / 0,680 ms / 31,5 MB | 1,16x rps, p95 0,82x, p99 0,73x |
+    CPU per req = CPU proses server (`utime+stime` `/proc/<pid>/stat`) /
+    jumlah request. Rust memakai CPU/req lebih tinggi di c=8 (tokio paralel,
+    4 vCPU) tetapi throughput lebih tinggi; Node terbatas ~1 core
+    JavaScript. Sebelum run ini benchmark sempat dijalankan saat 2 sisa
+    proses `jest-worker` dari build gagal masih membakar ~1,2 core; proses
+    itu dimatikan dan run di atas diulang dari server bersih (tidak
+    dipakai).
     Keputusan wire: tetap **opt-in / default-off** (`YUR_API_RUST`) —
-    menang >1,5x pada beban konkuren (c=8) dengan memori jauh lebih
-    kecil, tetapi kalah di routing-list c=1 (0,76x), jadi bukan kandidat
-    default-on. Script bench: `/tmp/opencode/bench32-run.mjs` (tidak
-    dikomit).
+    menang ~1,7x pada beban konkuren (c=8) dengan memori ~1/21, tetapi
+    kalah di routing-list c=1 (0,83x), jadi bukan kandidat default-on.
   - Bukti run (23 Des 2026):
     `cargo fmt --manifest-path rust/yur-db/Cargo.toml -- --check` dan
     `rust/yur-sidecar/Cargo.toml -- --check` -> EXIT 0;
