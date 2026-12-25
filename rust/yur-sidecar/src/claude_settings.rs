@@ -83,11 +83,11 @@ fn nested_truthy(v: &Value, keys: &[&str]) -> bool {
 }
 
 #[cfg(not(windows))]
-fn claude_cli_found() -> bool {
-    // execAsync("which claude") di POSIX memakai /bin/sh -c.
+pub(crate) fn cli_found(bin: &str) -> bool {
+    // execAsync("which <bin>") di POSIX memakai /bin/sh -c.
     Command::new("/bin/sh")
         .arg("-c")
-        .arg("which claude")
+        .arg(format!("which {bin}"))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -97,14 +97,14 @@ fn claude_cli_found() -> bool {
 }
 
 #[cfg(windows)]
-fn claude_cli_found() -> bool {
+pub(crate) fn cli_found(_bin: &str) -> bool {
     false
 }
 
 /// `checkClaudeInstalled`: which/where sukses, atau file settings
 /// bisa diakses (F_OK).
 pub fn check_claude_installed(settings_path: &Path) -> bool {
-    if claude_cli_found() {
+    if cli_found("claude") {
         return true;
     }
     std::fs::metadata(settings_path).is_ok()

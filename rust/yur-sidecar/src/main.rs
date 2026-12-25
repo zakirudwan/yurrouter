@@ -282,6 +282,11 @@ async fn main() {
         // POST/DELETE tetap Node lewat proxy.
         .route("/api/cli-tools/kilo-settings", any(api_route))
         .route("/api/cli-tools/cline-settings", any(api_route))
+        // Batch API #37: GET /api/cli-tools/droid-settings +
+        // GET /api/cli-tools/opencode-settings read-only; mutasi
+        // POST/DELETE tetap Node lewat proxy.
+        .route("/api/cli-tools/droid-settings", any(api_route))
+        .route("/api/cli-tools/opencode-settings", any(api_route))
         // Batch API #29: GET /api/yur/health read-only
         // (yurHealthRollup -> matrix / stats model).
         .route("/api/yur/health", any(api_route))
@@ -441,6 +446,8 @@ const API_BATCH_PATHS: &[&str] = &[
     "/api/cli-tools/claude-settings",
     "/api/cli-tools/kilo-settings",
     "/api/cli-tools/cline-settings",
+    "/api/cli-tools/droid-settings",
+    "/api/cli-tools/opencode-settings",
     "/api/yur/health",
     "/api/yur/notifications",
     "/api/yur/rtk/filters",
@@ -499,12 +506,14 @@ fn is_api_batch_path(decoded: &str) -> bool {
         || lower.starts_with("/api/usage/stats/")
         || lower.starts_with("/api/usage/history/")
         || lower.starts_with("/api/usage/keys/")
-        // Subpath cli-tools profiles + claude/kilo/cline-settings: sama.
+        // Subpath cli-tools profiles + claude/kilo/cline/droid/opencode-settings: sama.
         || lower.starts_with("/api/cli-tools/hermes-profiles/")
         || lower.starts_with("/api/cli-tools/codex-profiles/")
         || lower.starts_with("/api/cli-tools/claude-settings/")
         || lower.starts_with("/api/cli-tools/kilo-settings/")
         || lower.starts_with("/api/cli-tools/cline-settings/")
+        || lower.starts_with("/api/cli-tools/droid-settings/")
+        || lower.starts_with("/api/cli-tools/opencode-settings/")
         // Subpath yur/health + notifications + rtk/filters +
         // routing/config + evals: sama.
         || lower.starts_with("/api/yur/health/")
@@ -966,6 +975,8 @@ const API_BATCH2_PATHS: &[&str] = &[
     "/api/cli-tools/claude-settings",
     "/api/cli-tools/kilo-settings",
     "/api/cli-tools/cline-settings",
+    "/api/cli-tools/droid-settings",
+    "/api/cli-tools/opencode-settings",
     "/api/yur/health",
     "/api/yur/notifications",
     "/api/yur/rtk/filters",
@@ -1722,6 +1733,24 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
                 // ~/.cline/data/globalState.json dari HOME;
                 // mutasi POST/DELETE tetap Node.
                 match cli_settings::cline_route_response() {
+                    Some(v) => Batch2::Allow(v, false),
+                    None => Batch2::Fallback,
+                }
+            }
+            "/api/cli-tools/droid-settings" => {
+                // Batch #37 read-only: GET status/isi
+                // ~/.factory/settings.json dari HOME; mutasi
+                // POST/DELETE tetap Node.
+                match cli_settings::droid_route_response() {
+                    Some(v) => Batch2::Allow(v, false),
+                    None => Batch2::Fallback,
+                }
+            }
+            "/api/cli-tools/opencode-settings" => {
+                // Batch #37 read-only: GET status/isi
+                // ~/.config/opencode/opencode.json dari HOME;
+                // mutasi POST/DELETE tetap Node.
+                match cli_settings::opencode_route_response() {
                     Some(v) => Batch2::Allow(v, false),
                     None => Batch2::Fallback,
                 }
@@ -5030,6 +5059,8 @@ async fn api_route(
         || path == "/api/cli-tools/claude-settings"
         || path == "/api/cli-tools/kilo-settings"
         || path == "/api/cli-tools/cline-settings"
+        || path == "/api/cli-tools/droid-settings"
+        || path == "/api/cli-tools/opencode-settings"
         || path == "/api/yur/health"
         || path == "/api/yur/notifications"
         || path == "/api/yur/rtk/filters"
@@ -5277,6 +5308,22 @@ mod tests {
         assert!(!is_proxy_path("/api/cli-tools/kilo-settings-other"));
         assert!(!is_proxy_path(&percent_decode(
             "/api/cli-tools/cline-settings/%2e%2e/settings"
+        )));
+        // Batch #37: droid-settings + opencode-settings persis +
+        // varian/subpath fallback, traversal bukan.
+        assert!(is_proxy_path("/api/cli-tools/droid-settings"));
+        assert!(is_proxy_path("/API/CLI-TOOLS/DROID-SETTINGS/"));
+        assert!(is_proxy_path("/api/cli-tools/droid-settings/extra"));
+        assert!(!is_proxy_path(r"/api/cli-tools/droid-settings\..\settings"));
+        assert!(is_proxy_path("/api/cli-tools/opencode-settings"));
+        assert!(is_proxy_path("/API/CLI-TOOLS/OPENCODE-SETTINGS/"));
+        assert!(is_proxy_path("/api/cli-tools/opencode-settings/extra"));
+        assert!(!is_proxy_path(
+            r"/api/cli-tools/opencode-settings\..\settings"
+        ));
+        assert!(!is_proxy_path("/api/cli-tools/opencode-settings-other"));
+        assert!(!is_proxy_path(&percent_decode(
+            "/api/cli-tools/droid-settings/%2e%2e/settings"
         )));
         // Batch #29: claude-settings + yur/health persis +
         // varian/subpath fallback, traversal bukan.

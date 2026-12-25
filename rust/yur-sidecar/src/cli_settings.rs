@@ -13,53 +13,46 @@
 //!   settings:null, message }`. Field yang undefined di JS (properti
 //!   tidak ada / globalState primitif) tidak ikut keluar.
 //!
+//! Batch API #37: GET /api/cli-tools/droid-settings dan
+//! GET /api/cli-tools/opencode-settings read-only
+//! (docs/rust-parity-ledger.md). Cermin route GET masing-masing +
+//! helper `checkInstalled` / `readSettings` / `readConfig` /
+//! `hasYurRouterConfig`:
+//! - Droid: `~/.factory/settings.json` (JSONC trailing comma),
+//!   respons `{ installed, settings, hasYurRouter, settingsPath }`
+//!   atau `{ installed:false, settings:null, message }`.
+//!   `hasYurRouter` = `customModels.some(m => m.id?.startsWith(
+//!   "custom:YurRouter"))`.
+//! - OpenCode: `~/.config/opencode/opencode.json` (JSONC trailing
+//!   comma), respons `{ installed, config, hasYurRouter, configPath,
+//!   opencode: { models, activeModel, baseURL } }` atau
+//!   `{ installed:false, config:null, message }`.
+//!   `opencode.models` = `Object.keys(provider.yurrouter.models ||
+//!   {})`, `activeModel` = `config.model` tanpa prefix `yurrouter/`
+//!   bila berprefix, `baseURL` = `provider.yurrouter.options.baseURL
+//!   || null`.
+//!
 //! Mutasi POST/DELETE tetap Node. Apa pun di luar subset pasti
 //! (file >1 MiB, non-UTF8, direktori, angka yang representasi
-//! serde-nya beda dari JSON.stringify JS, baseUrl truthy non-string)
-//! -> None = fallback Node utuh.
+//! serde-nya beda dari JSON.stringify JS, baseUrl/baseURL truthy
+//! non-string pada kilo, config.model truthy non-string pada
+//! opencode, nilai yang membuat helper hasYurRouter JS melempar
+//! TypeError) -> None = fallback Node utuh.
 
 use serde_json::{json, Map, Value};
 use std::path::Path;
-use std::process::{Command, Stdio};
 
-use crate::api::{js_ordered, js_truthy};
-use crate::claude_settings::read_jsonc;
+use crate::api::{js_ordered, js_truthy, json_index_key};
+use crate::claude_settings::{cli_found, read_jsonc};
 use crate::cli_profiles::home_from_env;
 
 const KILO_NOT_INSTALLED: &str = "Kilo Code CLI is not installed";
 const CLINE_NOT_INSTALLED: &str = "Cline CLI is not installed";
-
-#[cfg(not(windows))]
-fn which_found(bin: &str) -> bool {
-    Command::new("/bin/sh")
-        .arg("-c")
-        .arg(format!("which {bin}"))
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
-}
-
-#[cfg(windows)]
-fn which_found(_bin: &str) -> bool {
-    false
-}
+const DROID_NOT_INSTALLED: &str = "Factory Droid CLI is not installed";
+const OPENCODE_NOT_INSTALLED: &str = "OpenCode CLI is not installed";
 
 fn path_exists(path: &Path) -> bool {
     std::fs::metadata(path).is_ok()
-}
-
-/// Kunci array-index kanonis JS (`0`..`2^32-2`, tanpa nol di depan).
-fn index_key(k: &str) -> Option<u32> {
-    if k.is_empty() || (k.len() > 1 && k.starts_with('0')) {
-        return None;
-    }
-    if !k.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    k.parse::<u32>().ok().filter(|n| *n < u32::MAX)
 }
 
 /// `Object.keys(value)` persis JS untuk nilai JSON:
@@ -73,7 +66,7 @@ pub fn object_keys(v: &Value) -> Vec<String> {
             let mut indexed: Vec<(u32, &str)> = Vec::new();
             let mut rest: Vec<&str> = Vec::new();
             for k in map.keys() {
-                match index_key(k) {
+                match json_index_key(k) {
                     Some(n) => indexed.push((n, k)),
                     None => rest.push(k),
                 }
@@ -233,12 +226,180 @@ pub fn cline_settings_response(home: &Path, which_ok: bool) -> Option<Value> {
 
 pub fn kilo_route_response() -> Option<Value> {
     let home = home_from_env()?;
-    kilo_settings_response(&home, which_found("kilo"))
+    kilo_settings_response(&home, cli_found("kilo"))
 }
 
 pub fn cline_route_response() -> Option<Value> {
     let home = home_from_env()?;
-    cline_settings_response(&home, which_found("cline"))
+    cline_settings_response(&home, cli_found("cline"))
+}
+
+/// `hasYurRouterConfig(settings)` route droid-settings. Err(()) =
+/// `customModels` truthy non-array atau elemen/id yang membuat
+/// `.some(m => m.id?.startsWith(...))` JS melempar TypeError.
+fn droid_has_yur(settings: Option<&Value>) -> Result<bool, ()> {
+    let Some(settings) = settings else {
+        return Ok(false);
+    };
+    let Value::Object(map) = settings else {
+        return Ok(false);
+    };
+    let Some(custom_models) = map.get("customModels") else {
+        return Ok(false);
+    };
+    if !js_truthy(Some(custom_models)) {
+        return Ok(false);
+    }
+    let Value::Array(items) = custom_models else {
+        return Err(());
+    };
+    for item in items {
+        match item {
+            // `m.id` pada null/undefined melempar TypeError.
+            Value::Null => return Err(()),
+            Value::Object(entry) => {
+                match entry.get("id") {
+                    None | Some(Value::Null) => {}
+                    Some(Value::String(id)) => {
+                        if id.starts_with("custom:YurRouter") {
+                            return Ok(true);
+                        }
+                    }
+                    // id non-null non-string: `.startsWith` bukan
+                    // fungsi (atau id primitif non-string) -> TypeError.
+                    Some(_) => return Err(()),
+                }
+            }
+            // Primitif lain: `m.id` undefined -> optional chain false.
+            _ => {}
+        }
+    }
+    Ok(false)
+}
+
+/// `config?.provider?.["yurrouter"]` persis untuk nilai JSON.
+fn opencode_provider(config: Option<&Value>) -> Option<&Value> {
+    let Value::Object(map) = config? else {
+        return None;
+    };
+    let Some(Value::Object(provider)) = map.get("provider") else {
+        return None;
+    };
+    provider.get("yurrouter")
+}
+
+/// GET /api/cli-tools/droid-settings dengan `installed` hasil which/fs.
+pub fn droid_settings_response(home: &Path, which_ok: bool) -> Option<Value> {
+    let settings_path = home.join(".factory").join("settings.json");
+    let installed = which_ok || path_exists(&settings_path);
+    if !installed {
+        let mut out = Map::new();
+        out.insert("installed".into(), json!(false));
+        out.insert("settings".into(), Value::Null);
+        out.insert("message".into(), json!(DROID_NOT_INSTALLED));
+        return Some(Value::Object(out));
+    }
+    let settings = read_jsonc(&settings_path)?;
+    let has_yur = droid_has_yur(settings.as_ref()).ok()?;
+    let settings_path = settings_path.to_str()?;
+    let mut out = Map::new();
+    out.insert("installed".into(), json!(true));
+    out.insert(
+        "settings".into(),
+        match &settings {
+            Some(v) => js_ordered(v),
+            None => Value::Null,
+        },
+    );
+    out.insert("hasYurRouter".into(), json!(has_yur));
+    out.insert("settingsPath".into(), json!(settings_path));
+    Some(Value::Object(out))
+}
+
+/// GET /api/cli-tools/opencode-settings dengan `installed` hasil which/fs.
+pub fn opencode_settings_response(home: &Path, which_ok: bool) -> Option<Value> {
+    let config_path = home.join(".config").join("opencode").join("opencode.json");
+    let installed = which_ok || path_exists(&config_path);
+    if !installed {
+        let mut out = Map::new();
+        out.insert("installed".into(), json!(false));
+        out.insert("config".into(), Value::Null);
+        out.insert("message".into(), json!(OPENCODE_NOT_INSTALLED));
+        return Some(Value::Object(out));
+    }
+    let config = read_jsonc(&config_path)?;
+    let has_yur = match &config {
+        Some(Value::Object(map)) => match map.get("provider") {
+            Some(provider) if js_truthy(Some(provider)) => {
+                matches!(provider.get("yurrouter"), Some(v) if js_truthy(Some(v)))
+            }
+            _ => false,
+        },
+        _ => false,
+    };
+    let provider_config = opencode_provider(config.as_ref());
+    let model_map = provider_config
+        .and_then(|p| p.as_object())
+        .and_then(|p| p.get("models"))
+        .filter(|v| js_truthy(Some(v)));
+    let models = match model_map {
+        Some(v) => object_keys(v),
+        None => Vec::new(),
+    };
+    // `config?.model?.startsWith("yurrouter/")`: non-null non-string
+    // membuat JS melempar TypeError -> fallback.
+    let active_model = match &config {
+        Some(Value::Object(map)) => match map.get("model") {
+            None | Some(Value::Null) => Value::Null,
+            Some(Value::String(s)) => {
+                if let Some(rest) = s.strip_prefix("yurrouter/") {
+                    json!(rest)
+                } else {
+                    Value::Null
+                }
+            }
+            Some(_) => return None,
+        },
+        _ => Value::Null,
+    };
+    let base_url = provider_config
+        .and_then(|p| p.as_object())
+        .and_then(|p| p.get("options"))
+        .and_then(|o| o.as_object())
+        .and_then(|o| o.get("baseURL"))
+        .filter(|v| js_truthy(Some(v)));
+    let base_url = match base_url {
+        Some(v) => js_ordered(v),
+        None => Value::Null,
+    };
+    let config_path = config_path.to_str()?;
+    let mut opencode = Map::new();
+    opencode.insert("models".into(), json!(models));
+    opencode.insert("activeModel".into(), active_model);
+    opencode.insert("baseURL".into(), base_url);
+    let mut out = Map::new();
+    out.insert("installed".into(), json!(true));
+    out.insert(
+        "config".into(),
+        match &config {
+            Some(v) => js_ordered(v),
+            None => Value::Null,
+        },
+    );
+    out.insert("hasYurRouter".into(), json!(has_yur));
+    out.insert("configPath".into(), json!(config_path));
+    out.insert("opencode".into(), Value::Object(opencode));
+    Some(Value::Object(out))
+}
+
+pub fn droid_route_response() -> Option<Value> {
+    let home = home_from_env()?;
+    droid_settings_response(&home, cli_found("droid"))
+}
+
+pub fn opencode_route_response() -> Option<Value> {
+    let home = home_from_env()?;
+    opencode_settings_response(&home, cli_found("opencode"))
 }
 
 #[cfg(test)]
@@ -382,6 +543,117 @@ mod tests {
             r#"{"2":2,"b":1,"a":3}"#
         );
         assert_eq!(v["settings"]["planModeApiProvider"], json!(7));
+        std::fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
+    fn droid_has_yur_varian_dan_type_error() {
+        assert_eq!(droid_has_yur(None), Ok(false));
+        assert_eq!(droid_has_yur(Some(&json!(null))), Ok(false));
+        assert_eq!(droid_has_yur(Some(&json!("abc"))), Ok(false));
+        assert_eq!(droid_has_yur(Some(&json!({}))), Ok(false));
+        assert_eq!(
+            droid_has_yur(Some(&json!({"customModels": null}))),
+            Ok(false)
+        );
+        assert_eq!(droid_has_yur(Some(&json!({"customModels": []}))), Ok(false));
+        assert_eq!(
+            droid_has_yur(Some(
+                &json!({"customModels": [{"id": "custom:YurRouter-0"}]})
+            )),
+            Ok(true)
+        );
+        assert_eq!(
+            droid_has_yur(Some(&json!({"customModels": [{"id": "lain"}]}))),
+            Ok(false)
+        );
+        // id string kosong punya .startsWith -> false, bukan error.
+        assert_eq!(
+            droid_has_yur(Some(&json!({"customModels": [{"id": ""}]}))),
+            Ok(false)
+        );
+        // Elemen null / id non-string / customModels non-array: JS melempar.
+        assert_eq!(
+            droid_has_yur(Some(&json!({"customModels": [null]}))),
+            Err(())
+        );
+        assert_eq!(
+            droid_has_yur(Some(&json!({"customModels": [{"id": 5}]}))),
+            Err(())
+        );
+        assert_eq!(
+            droid_has_yur(Some(&json!({"customModels": [{"id": false}]}))),
+            Err(())
+        );
+        assert_eq!(droid_has_yur(Some(&json!({"customModels": "x"}))), Err(()));
+    }
+
+    #[test]
+    fn opencode_derived_fields_dan_fallback() {
+        let home = std::env::temp_dir().join(format!("yur-oc-test-{}", std::process::id()));
+        let dir = home.join(".config").join("opencode");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("opencode.json");
+        std::fs::write(
+            &file,
+            r#"{"provider":{"yurrouter":{"models":{"10":1,"2":2,"b":3},"options":{"baseURL":"http://localhost:20129/v1"}}},"model":"yurrouter/m1","nested":{"b":1,"2":2,"a":3},}"#,
+        )
+        .unwrap();
+        let v = opencode_settings_response(&home, true).unwrap();
+        assert_eq!(v["opencode"]["models"], json!(["2", "10", "b"]));
+        assert_eq!(v["opencode"]["activeModel"], json!("m1"));
+        assert_eq!(v["opencode"]["baseURL"], json!("http://localhost:20129/v1"));
+        assert_eq!(
+            serde_json::to_string(&v["config"]["nested"]).unwrap(),
+            r#"{"2":2,"b":1,"a":3}"#
+        );
+        assert_eq!(v["hasYurRouter"], json!(true));
+
+        // models string -> Object.keys per code unit UTF-16.
+        std::fs::write(
+            &file,
+            r#"{"provider":{"yurrouter":{"models":"a😀","options":{"baseURL":0}}}}"#,
+        )
+        .unwrap();
+        let v = opencode_settings_response(&home, true).unwrap();
+        assert_eq!(v["opencode"]["models"], json!(["0", "1", "2"]));
+        assert_eq!(v["opencode"]["activeModel"], Value::Null);
+        assert_eq!(v["opencode"]["baseURL"], Value::Null);
+        assert_eq!(v["hasYurRouter"], json!(true));
+
+        // provider non-objek -> default, bukan error.
+        std::fs::write(&file, r#"{"provider":"x"}"#).unwrap();
+        let v = opencode_settings_response(&home, true).unwrap();
+        assert_eq!(v["opencode"]["models"], json!([]));
+        assert_eq!(v["hasYurRouter"], json!(false));
+
+        // model non-string truthy -> JS TypeError -> fallback.
+        std::fs::write(&file, r#"{"model":42}"#).unwrap();
+        assert_eq!(opencode_settings_response(&home, true), None);
+        // angka serde beda JS -> fallback.
+        std::fs::write(&file, r#"{"x":1e20}"#).unwrap();
+        assert_eq!(opencode_settings_response(&home, true), None);
+        std::fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
+    fn droid_settings_output_dan_fallback() {
+        let home = std::env::temp_dir().join(format!("yur-droid-test-{}", std::process::id()));
+        let dir = home.join(".factory");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("settings.json");
+        std::fs::write(
+            &file,
+            r#"{"customModels":[{"id":"custom:YurRouter-0","nested":{"b":1,"2":2,"a":3}}],"theme":"dark",}"#,
+        )
+        .unwrap();
+        let v = droid_settings_response(&home, false).unwrap();
+        assert_eq!(v["installed"], json!(true));
+        assert_eq!(v["hasYurRouter"], json!(true));
+        assert_eq!(
+            serde_json::to_string(&v["settings"]["customModels"][0]["nested"]).unwrap(),
+            r#"{"2":2,"b":1,"a":3}"#
+        );
         std::fs::remove_dir_all(&home).ok();
     }
 

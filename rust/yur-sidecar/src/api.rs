@@ -698,7 +698,7 @@ pub fn proxy_pools_response(
 
 // ===== Batch API routes Rust #3 (docs/rust-api-batch3-spec.md) =====
 
-fn json_index_key(k: &str) -> Option<u32> {
+pub(crate) fn json_index_key(k: &str) -> Option<u32> {
     if k.is_empty() || (k.len() > 1 && k.starts_with('0')) {
         return None;
     }
