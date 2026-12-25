@@ -638,7 +638,7 @@ function rawReq(port, p, headers = {}, method = "GET") {
       res.on("end", () => {
         const body = Buffer.concat(parts).toString("utf8");
         resolve({ status: res.statusCode, headers: res.headers,
-          json: body ? JSON.parse(body) : null });
+          body, json: body ? JSON.parse(body) : null });
       });
     });
     r.on("error", reject);
@@ -15781,13 +15781,553 @@ CREATE TABLE yurRoutingLog (
   } finally { pub39.child.kill(); }
 }
 
+
+// ===== Batch API #40: cli-tools crush-settings + pi-settings read-only =====
+// GET /api/cli-tools/crush-settings (($XDG_CONFIG_HOME || HOME/.config)/
+// crush/crush.json JSON polos) + GET /api/cli-tools/pi-settings
+// (HOME/.pi/agent/models.json fallback HOME/.pi/models.json JSON polos).
+// Referensi route JS direplikasi persis; konstanta dikunci source assert.
+{
+  const net = await import("node:net");
+  const repoRoot40 = path.resolve(here, "../../..");
+  const crushRouteSrc40 = fs.readFileSync(
+    path.join(repoRoot40, "src/app/api/cli-tools/crush-settings/route.js"), "utf8");
+  const piRouteSrc40 = fs.readFileSync(
+    path.join(repoRoot40, "src/app/api/cli-tools/pi-settings/route.js"), "utf8");
+  check("batch40 source assert crush settings",
+    [crushRouteSrc40.includes('const getCrushConfigPath = () => {'),
+     crushRouteSrc40.includes('const configDir = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config");'),
+     crushRouteSrc40.includes('message: "Crush CLI is not installed",'),
+     crushRouteSrc40.includes('return JSON.parse(content);'),
+     crushRouteSrc40.includes('const p = settings.providers["yurrouter"];'),
+     crushRouteSrc40.includes('if (p && p.base_url) return true;'),
+     crushRouteSrc40.includes('if (prov.base_url && prov.base_url.includes("20129")) return true;'),
+     crushRouteSrc40.includes('hasYurRouter: hasYurRouterConfig(config),'),
+     crushRouteSrc40.includes('configPath: getCrushConfigPath(),')],
+    [true, true, true, true, true, true, true, true, true]);
+  check("batch40 source assert pi settings",
+    [piRouteSrc40.includes('const agentPath = path.join(os.homedir(), ".pi", "agent", "models.json");'),
+     piRouteSrc40.includes('const rootPath = path.join(os.homedir(), ".pi", "models.json");'),
+     piRouteSrc40.includes('message: "Pi CLI is not installed",'),
+     piRouteSrc40.includes('return JSON.parse(content);'),
+     piRouteSrc40.includes('const p = settings.providers["yurrouter"];'),
+     piRouteSrc40.includes('if (p && p.baseUrl) return true;'),
+     piRouteSrc40.includes('if (prov.baseUrl && prov.baseUrl.includes("20129")) return true;'),
+     piRouteSrc40.includes('const config = await readConfig();'),
+     piRouteSrc40.includes('const configPath = await resolveModelsJsonPath();'),
+     piRouteSrc40.includes('hasYurRouter: hasYurRouterConfig(config),'),
+     piRouteSrc40.includes('configPath,')],
+    [true, true, true, true, true, true, true, true, true, true, true]);
+
+  const binFake40 = path.join(tmp, "bin40-fake");
+  const binEmpty40 = path.join(tmp, "bin40-empty");
+  fs.mkdirSync(binFake40, { recursive: true });
+  fs.mkdirSync(binEmpty40, { recursive: true });
+  for (const name of ["crush", "pi"]) {
+    fs.writeFileSync(path.join(binFake40, name),
+      "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  }
+  const PATH40_INSTALLED = `${binFake40}:/usr/bin:/bin`;
+  const PATH40_NOT = `${binEmpty40}:/usr/bin:/bin`;
+  const home40 = path.join(tmp, "home40");
+  const xdg40 = path.join(home40, "xdg");
+  const home40b = path.join(tmp, "home40b");
+  const xdg40b = path.join(home40b, "xdg");
+  const home40c = path.join(tmp, "home40c");
+  const write40 = (file, content) => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, content);
+  };
+  const crushPath40 = path.join(xdg40, "crush", "crush.json");
+  const crushDefaultPath40 = path.join(home40, ".config", "crush", "crush.json");
+  const piAgent40 = path.join(home40, ".pi", "agent", "models.json");
+  const piRoot40 = path.join(home40, ".pi", "models.json");
+
+  const refHasYur40 = (config, baseKey) => {
+    if (!config || !config.providers) return false;
+    const p = config.providers["yurrouter"];
+    if (p && p[baseKey]) return true;
+    for (const prov of Object.values(config.providers)) {
+      if (prov[baseKey] && prov[baseKey].includes("20129")) return true;
+    }
+    return false;
+  };
+  const refCrush40 = (home, whichOk, xdg) => {
+    const configDir = xdg || path.join(home, ".config");
+    const cp = path.join(configDir, "crush", "crush.json");
+    let installed = whichOk;
+    if (!installed) {
+      try { fs.accessSync(cp); installed = true; } catch { installed = false; }
+    }
+    if (!installed) {
+      return { installed: false, config: null, message: "Crush CLI is not installed" };
+    }
+    let config = null;
+    try { config = JSON.parse(fs.readFileSync(cp, "utf-8")); } catch { config = null; }
+    return {
+      installed: true, config, hasYurRouter: refHasYur40(config, "base_url"),
+      configPath: cp,
+    };
+  };
+  const refPi40 = (home, whichOk) => {
+    const agent = path.join(home, ".pi", "agent", "models.json");
+    const root = path.join(home, ".pi", "models.json");
+    const resolve = () => {
+      try { fs.accessSync(agent); return agent; } catch {
+        try { fs.accessSync(root); return root; } catch { return agent; }
+      }
+    };
+    let installed = whichOk;
+    if (!installed) {
+      try { fs.accessSync(agent); installed = true; } catch {
+        try { fs.accessSync(root); installed = true; } catch { installed = false; }
+      }
+    }
+    if (!installed) {
+      return { installed: false, config: null, message: "Pi CLI is not installed" };
+    }
+    let config = null;
+    try { config = JSON.parse(fs.readFileSync(resolve(), "utf-8")); } catch { config = null; }
+    const configPath = resolve();
+    return {
+      installed: true, config, hasYurRouter: refHasYur40(config, "baseUrl"),
+      configPath,
+    };
+  };
+
+  const CRUSH40_JSON = '{"10":"ten","2":"two","providers":{"yurrouter":{"base_url":"http://localhost:20129/v1"},"openai":{"type":"openai-compat"}},"nested":{"b":1,"2":2,"a":3}}';
+  const PI40_JSON = '{"10":"ten","2":"two","providers":{"yurrouter":{"baseUrl":"http://localhost:20129/v1"},"other":{"baseUrl":"https://api.example/v1"}},"nested":{"b":1,"2":2,"a":3}}';
+  write40(crushPath40, CRUSH40_JSON);
+  // Decoy di path default memastikan XDG_CONFIG_HOME menang.
+  write40(crushDefaultPath40, '{"providers":{"decoy":{"base_url":"http://x"}}}');
+  write40(piAgent40, PI40_JSON);
+
+  const cli40 = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    HOME: home40, PATH: PATH40_INSTALLED, XDG_CONFIG_HOME: xdg40,
+  });
+  const h40Crush = "/api/cli-tools/crush-settings";
+  const h40Pi = "/api/cli-tools/pi-settings";
+  try {
+    const hitsCli40 = fallbackHits;
+    const resCrush = await rawReq(cli40.port, h40Crush, auth);
+    check("crush-settings terpasang persis referensi + urutan kunci",
+      [resCrush.status, resCrush.headers.vary,
+       Object.keys(resCrush.json || {}), resCrush.json],
+      [200, "Origin", ["installed", "config", "hasYurRouter", "configPath"],
+       refCrush40(home40, true, xdg40)]);
+    const resPi = await rawReq(cli40.port, h40Pi, auth);
+    check("pi-settings terpasang persis referensi + urutan kunci",
+      [resPi.status, resPi.headers.vary,
+       Object.keys(resPi.json || {}), resPi.json],
+      [200, "Origin", ["installed", "config", "hasYurRouter", "configPath"],
+       refPi40(home40, true)]);
+    check("crush-settings urutan kunci config + nested JS",
+      [Object.keys(resCrush.json?.config || {}),
+       Object.keys(resCrush.json?.config?.nested || {})],
+      [["2", "10", "providers", "nested"], ["2", "b", "a"]]);
+    check("pi-settings urutan kunci config + nested JS",
+      [Object.keys(resPi.json?.config || {}),
+       Object.keys(resPi.json?.config?.nested || {})],
+      [["2", "10", "providers", "nested"], ["2", "b", "a"]]);
+    check("crush-settings body byte-identik JSON.stringify referensi",
+      resCrush.body, JSON.stringify(refCrush40(home40, true, xdg40)));
+    check("pi-settings body byte-identik JSON.stringify referensi",
+      resPi.body, JSON.stringify(refPi40(home40, true)));
+    check("crush-settings query diabaikan",
+      (await rawReq(cli40.port, `${h40Crush}?x=1`, auth)).json,
+      refCrush40(home40, true, xdg40));
+    check("pi-settings query diabaikan",
+      (await rawReq(cli40.port, `${h40Pi}?x=1`, auth)).json,
+      refPi40(home40, true));
+    check("crush-settings CLI token",
+      (await rawReq(cli40.port, h40Crush,
+        { "x-9r-cli-token": CLI_TOKEN })).json,
+      refCrush40(home40, true, xdg40));
+    check("pi-settings CLI token",
+      (await rawReq(cli40.port, h40Pi,
+        { "x-9r-cli-token": CLI_TOKEN })).json,
+      refPi40(home40, true));
+    for (const [label, p] of [["crush", h40Crush], ["pi", h40Pi]]) {
+      const r = await rawReq(cli40.port, p);
+      check(`${label}-settings anon 401 + vary`,
+        [r.status, r.json, r.headers.vary],
+        [401, { error: "Unauthorized" }, "Origin"]);
+    }
+    setSettings({ requireLogin: false });
+    check("crush/pi requireLogin=false lokal 200 + origin asing 401",
+      [(await rawReq(cli40.port, h40Crush,
+         { host: `127.0.0.1:${cli40.port}` })).status,
+       (await rawReq(cli40.port, h40Crush,
+         { origin: "https://evil.example" })).status,
+       (await rawReq(cli40.port, h40Pi,
+         { host: `127.0.0.1:${cli40.port}` })).status,
+       (await rawReq(cli40.port, h40Pi,
+         { origin: "https://evil.example" })).status],
+      [200, 401, 200, 401]);
+    setSettings({ password: "$2a$hash" });
+
+    // Varian isi Crush config.json yang tetap dijawab Rust.
+    for (const [label, body] of [
+      ["providers array base_url 20129", '{"providers":[{"base_url":"http://localhost:20129/v1"}]}'],
+      ["providers array tanpa keyword", '{"providers":[{"base_url":"http://localhost:20128/v1"}]}'],
+      ["providers string", '{"providers":"abc"}'],
+      ["providers number", '{"providers":5}'],
+      ["providers boolean", '{"providers":true}'],
+      ["providers empty string", '{"providers":""}'],
+      ["providers urutan indeks true dulu", '{"providers":{"a":null,"1":{"base_url":"http://localhost:20129/v1"}}}'],
+      ["yurrouter shortcut sebelum null", '{"providers":{"yurrouter":{"base_url":"http://x"},"a":null}}'],
+      ["yurrouter base_url angka", '{"providers":{"yurrouter":{"base_url":123}}}'],
+      ["yurrouter base_url boolean", '{"providers":{"yurrouter":{"base_url":true}}}'],
+      ["base_url kosong", '{"providers":{"a":{"base_url":""}}}'],
+      ["base_url 20128", '{"providers":{"a":{"base_url":"http://localhost:20128/v1"}}}'],
+      ["base_url case beda", '{"providers":{"a":{"base_url":"http://LOCALHOST:20129/v1"}}}'],
+      ["array", "[1,2]"],
+      ["string", '"abc"'],
+      ["angka", "5"],
+      ["boolean", "true"],
+      ["null", "null"],
+      ["trailing comma", '{"providers":{"yurrouter":{"base_url":"http://x"}},}'],
+      ["rusak", "{rusak"],
+      ["kosong", ""],
+    ]) {
+      write40(crushPath40, body);
+      const r = await rawReq(cli40.port, h40Crush, auth);
+      check(`crush-settings ${label} sesuai referensi`,
+        [r.status, r.json], [200, refCrush40(home40, true, xdg40)]);
+    }
+    fs.rmSync(crushPath40);
+    check("crush-settings config hilang (which sukses) sesuai referensi",
+      (await rawReq(cli40.port, h40Crush, auth)).json,
+      refCrush40(home40, true, xdg40));
+
+    // Varian isi Pi models.json yang tetap dijawab Rust.
+    for (const [label, body] of [
+      ["providers array baseUrl 20129", '{"providers":[{"baseUrl":"http://localhost:20129/v1"}]}'],
+      ["providers array tanpa keyword", '{"providers":[{"baseUrl":"http://localhost:20128/v1"}]}'],
+      ["providers string", '{"providers":"abc"}'],
+      ["providers number", '{"providers":5}'],
+      ["providers boolean", '{"providers":true}'],
+      ["providers empty string", '{"providers":""}'],
+      ["providers urutan indeks true dulu", '{"providers":{"a":null,"1":{"baseUrl":"http://localhost:20129/v1"}}}'],
+      ["yurrouter shortcut sebelum null", '{"providers":{"yurrouter":{"baseUrl":"http://x"},"a":null}}'],
+      ["yurrouter baseUrl angka", '{"providers":{"yurrouter":{"baseUrl":123}}}'],
+      ["yurrouter baseUrl boolean", '{"providers":{"yurrouter":{"baseUrl":true}}}'],
+      ["baseUrl kosong", '{"providers":{"a":{"baseUrl":""}}}'],
+      ["baseUrl 20128", '{"providers":{"a":{"baseUrl":"http://localhost:20128/v1"}}}'],
+      ["baseUrl case beda", '{"providers":{"a":{"baseUrl":"http://LOCALHOST:20129/v1"}}}'],
+      ["array", "[1,2]"],
+      ["string", '"abc"'],
+      ["angka", "5"],
+      ["boolean", "true"],
+      ["null", "null"],
+      ["trailing comma", '{"providers":{"yurrouter":{"baseUrl":"http://x"}},}'],
+      ["rusak", "{rusak"],
+      ["kosong", ""],
+    ]) {
+      write40(piAgent40, body);
+      const r = await rawReq(cli40.port, h40Pi, auth);
+      check(`pi-settings ${label} sesuai referensi`,
+        [r.status, r.json], [200, refPi40(home40, true)]);
+    }
+    fs.rmSync(piAgent40);
+    check("pi-settings agent hilang (which sukses) sesuai referensi",
+      (await rawReq(cli40.port, h40Pi, auth)).json,
+      refPi40(home40, true));
+
+    check("crush/pi nol fallback kasus subset awal",
+      fallbackHits, hitsCli40);
+
+    // Resolusi path Pi: root dipakai bila agent hilang, lalu agent menang lagi.
+    write40(piRoot40, '{"providers":{"root":{"baseUrl":"http://localhost:20129/v1"}}}');
+    {
+      const r = await rawReq(cli40.port, h40Pi, auth);
+      check("pi-settings root models.json dipakai bila agent hilang",
+        [r.status, r.json], [200, refPi40(home40, true)]);
+    }
+    write40(piAgent40, '{"providers":{"agent":{"baseUrl":"http://localhost:20128/v1"}}}');
+    {
+      const r = await rawReq(cli40.port, h40Pi, auth);
+      check("pi-settings agent models.json menang atas root",
+        [r.status, r.json], [200, refPi40(home40, true)]);
+    }
+    fs.rmSync(piRoot40);
+    write40(piAgent40, PI40_JSON);
+
+    // Fallback Crush: angka/eksponen/integer tak aman/surrogate/kedalaman/
+    // provider null/base_url non-string/>1 MiB/non-UTF8/direktori.
+    for (const [label, body] of [
+      ["1e999", '[{"x":1e999}]'],
+      ["9e308", '{"providers":{"yurrouter":{"base_url":"http://x"}},"x":9e308}'],
+      ["integer 310 digit", `{"x":${"9".repeat(310)}}`],
+      ["1.0", '{"x":1.0}'],
+      ["1e20", '{"x":1e20}'],
+      ["-0", '{"x":-0}'],
+      ["integer tak aman", '{"x":9007199254740992}'],
+      ["surrogate tunggal", '{"x":"\\ud800"}'],
+      ["kedalaman >100", `${"[".repeat(120)}0${"]".repeat(120)}`],
+      ["providers berisi null", '{"providers":{"a":null}}'],
+      ["providers urutan indeks null dulu", '{"providers":{"a":{"base_url":"http://localhost:20129/v1"},"1":null}}'],
+      ["providers array berisi null", '{"providers":[null]}'],
+      ["provider base_url angka", '{"providers":{"a":{"base_url":1}}}'],
+      ["provider base_url array", '{"providers":{"a":{"base_url":["20129"]}}}'],
+    ]) {
+      write40(crushPath40, body);
+      const hits = fallbackHits;
+      const r = await rawReq(cli40.port, h40Crush, auth);
+      check(`crush-settings ${label} fallback Node`,
+        [r.status, r.json?.fallback, fallbackHits],
+        [200, true, hits + 1]);
+    }
+    write40(crushPath40, " ".repeat(1024 * 1024 + 10));
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli40.port, h40Crush, auth);
+      check("crush-settings file >1 MiB fallback Node",
+        [r.status, r.json?.fallback, fallbackHits],
+        [200, true, hits + 1]);
+    }
+    write40(crushPath40, Buffer.from([0xff, 0xfe, 0x00]));
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli40.port, h40Crush, auth);
+      check("crush-settings non-UTF8 fallback Node",
+        [r.status, r.json?.fallback, fallbackHits],
+        [200, true, hits + 1]);
+    }
+    fs.rmSync(crushPath40);
+    fs.mkdirSync(crushPath40, { recursive: true });
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli40.port, h40Crush, auth);
+      check("crush-settings direktori fallback Node",
+        [r.status, r.json?.fallback, fallbackHits],
+        [200, true, hits + 1]);
+    }
+    fs.rmdirSync(crushPath40);
+    write40(crushPath40, CRUSH40_JSON);
+
+    // Fallback Pi: setara, dengan kunci baseUrl.
+    for (const [label, body] of [
+      ["1e999", '[{"x":1e999}]'],
+      ["9e308", '{"providers":{"yurrouter":{"baseUrl":"http://x"}},"x":9e308}'],
+      ["integer 310 digit", `{"x":${"9".repeat(310)}}`],
+      ["1.0", '{"x":1.0}'],
+      ["1e20", '{"x":1e20}'],
+      ["-0", '{"x":-0}'],
+      ["integer tak aman", '{"x":9007199254740992}'],
+      ["surrogate tunggal", '{"x":"\\ud800"}'],
+      ["kedalaman >100", `${"[".repeat(120)}0${"]".repeat(120)}`],
+      ["providers berisi null", '{"providers":{"a":null}}'],
+      ["providers urutan indeks null dulu", '{"providers":{"a":{"baseUrl":"http://localhost:20129/v1"},"1":null}}'],
+      ["providers array berisi null", '{"providers":[null]}'],
+      ["provider baseUrl angka", '{"providers":{"a":{"baseUrl":1}}}'],
+      ["provider baseUrl array", '{"providers":{"a":{"baseUrl":["20129"]}}}'],
+    ]) {
+      write40(piAgent40, body);
+      const hits = fallbackHits;
+      const r = await rawReq(cli40.port, h40Pi, auth);
+      check(`pi-settings ${label} fallback Node`,
+        [r.status, r.json?.fallback, fallbackHits],
+        [200, true, hits + 1]);
+    }
+    write40(piAgent40, " ".repeat(1024 * 1024 + 10));
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli40.port, h40Pi, auth);
+      check("pi-settings file >1 MiB fallback Node",
+        [r.status, r.json?.fallback, fallbackHits],
+        [200, true, hits + 1]);
+    }
+    write40(piAgent40, Buffer.from([0xff, 0xfe, 0x00]));
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli40.port, h40Pi, auth);
+      check("pi-settings non-UTF8 fallback Node",
+        [r.status, r.json?.fallback, fallbackHits],
+        [200, true, hits + 1]);
+    }
+    fs.rmSync(piAgent40);
+    fs.mkdirSync(piAgent40, { recursive: true });
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli40.port, h40Pi, auth);
+      check("pi-settings direktori fallback Node",
+        [r.status, r.json?.fallback, fallbackHits],
+        [200, true, hits + 1]);
+    }
+    fs.rmdirSync(piAgent40);
+    write40(piAgent40, PI40_JSON);
+
+    check("crush-settings pulih sesudah fallback",
+      (await rawReq(cli40.port, h40Crush, auth)).json,
+      refCrush40(home40, true, xdg40));
+    check("pi-settings pulih sesudah fallback",
+      (await rawReq(cli40.port, h40Pi, auth)).json,
+      refPi40(home40, true));
+  } finally { cli40.child.kill(); }
+
+  // Tanpa binary di PATH: fs.access file menentukan + resolusi root/agent Pi.
+  const crush40b = path.join(xdg40b, "crush", "crush.json");
+  const piAgent40b = path.join(home40b, ".pi", "agent", "models.json");
+  const piRoot40b = path.join(home40b, ".pi", "models.json");
+  const cli40b = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    HOME: home40b, PATH: PATH40_NOT, XDG_CONFIG_HOME: xdg40b,
+  });
+  try {
+    for (const [label, p, ref] of [
+      ["crush", h40Crush, () => refCrush40(home40b, false, xdg40b)],
+      ["pi", h40Pi, () => refPi40(home40b, false)],
+    ]) {
+      const r = await rawReq(cli40b.port, p, auth);
+      check(`${label}-settings tidak terpasang persis referensi + urutan kunci`,
+        [r.status, r.headers.vary, Object.keys(r.json || {}), r.json],
+        [200, "Origin", ["installed", "config", "message"], ref()]);
+    }
+    write40(crush40b, CRUSH40_JSON);
+    check("crush-settings config.json saja -> terpasang",
+      (await rawReq(cli40b.port, h40Crush, auth)).json,
+      refCrush40(home40b, false, xdg40b));
+    write40(piRoot40b, '{"providers":{"a":{"baseUrl":"http://localhost:20129/v1"}}}');
+    check("pi-settings root models.json saja -> terpasang",
+      (await rawReq(cli40b.port, h40Pi, auth)).json,
+      refPi40(home40b, false));
+    write40(piAgent40b, '{"providers":{"a":{"baseUrl":"http://localhost:20128/v1"}}}');
+    check("pi-settings agent + root -> agent dipakai",
+      (await rawReq(cli40b.port, h40Pi, auth)).json,
+      refPi40(home40b, false));
+    fs.rmSync(crush40b);
+    fs.rmSync(piAgent40b);
+    fs.rmSync(piRoot40b);
+    check("crush-settings file dihapus -> tidak terpasang lagi",
+      (await rawReq(cli40b.port, h40Crush, auth)).json,
+      refCrush40(home40b, false, xdg40b));
+    check("pi-settings file dihapus -> tidak terpasang lagi",
+      (await rawReq(cli40b.port, h40Pi, auth)).json,
+      refPi40(home40b, false));
+  } finally { cli40b.child.kill(); }
+
+  // XDG_CONFIG_HOME kosong -> HOME/.config.
+  const crush40c = path.join(home40c, ".config", "crush", "crush.json");
+  write40(crush40c, CRUSH40_JSON);
+  const cli40c = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    HOME: home40c, PATH: PATH40_NOT, XDG_CONFIG_HOME: "",
+  });
+  try {
+    check("crush-settings XDG_CONFIG_HOME kosong -> HOME/.config",
+      (await rawReq(cli40c.port, h40Crush, auth)).json,
+      refCrush40(home40c, false, ""));
+  } finally { cli40c.child.kill(); }
+
+  // HOME relatif -> fallback Node.
+  const cli40d = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    HOME: "relative-home40", PATH: PATH40_NOT,
+  });
+  try {
+    for (const p of [h40Crush, h40Pi]) {
+      const hits = fallbackHits;
+      const r = await rawReq(cli40d.port, p, auth);
+      check(`${p} HOME relatif fallback Node`,
+        [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+        [200, true, p, hits + 1]);
+    }
+  } finally { cli40d.child.kill(); }
+
+  // Method/varian/subpath fallback Node utuh (mutasi POST/DELETE tetap Node).
+  const cli40e = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    HOME: home40, PATH: PATH40_INSTALLED, XDG_CONFIG_HOME: xdg40,
+  });
+  try {
+    for (const base of ["crush-settings", "pi-settings"]) {
+      for (const [label, method, p] of [
+        ["POST method", "POST", `/api/cli-tools/${base}`],
+        ["DELETE method", "DELETE", `/api/cli-tools/${base}`],
+        ["PUT method", "PUT", `/api/cli-tools/${base}`],
+        ["kapital", "GET", `/API/CLI-TOOLS/${base.toUpperCase()}`],
+        ["trailing slash", "GET", `/api/cli-tools/${base}/`],
+        ["subpath", "GET", `/api/cli-tools/${base}/extra`],
+        ["persen-encode", "GET", base === "crush-settings"
+          ? "/api/cli-tools/%63rush-settings"
+          : "/api/cli-tools/%70i-settings"],
+      ]) {
+        const hits = fallbackHits;
+        const r = await rawReq(cli40e.port, p, auth, method);
+        check(`${base} varian ${label} fallback Node`,
+          [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+          [200, true, p, hits + 1]);
+      }
+      {
+        const hits = fallbackHits;
+        const r = await rawReq(cli40e.port,
+          `/api/cli-tools/${base}`, auth, "HEAD");
+        check(`${base} HEAD fallback Node`,
+          [r.status, fallbackHits], [200, hits + 1]);
+      }
+      {
+        const hits = fallbackHits;
+        const buf = await new Promise((resolve, reject) => {
+          const sock = net.connect(cli40e.port, "127.0.0.1", () => {
+            sock.write(`GET /api/cli-tools/${base} HTTP/1.1\r\n` +
+              "Host: 127.0.0.1\r\n" +
+              `Cookie: ${auth.cookie}\r\nx-yur-public: 1\r\n` +
+              "x-yur-public: 1\r\nConnection: close\r\n\r\n");
+          });
+          let data = "";
+          const timer = setTimeout(() => {
+            sock.destroy(); resolve(data);
+          }, 5000);
+          sock.on("data", (c) => data += c);
+          sock.on("end", () => { clearTimeout(timer); resolve(data); });
+          sock.on("error", (e) => { clearTimeout(timer); reject(e); });
+        });
+        check(`${base} header x-yur-public ganda fallback`,
+          [buf.includes('"fallback":true'), fallbackHits],
+          [true, hits + 1]);
+      }
+    }
+  } finally { cli40e.child.kill(); }
+
+  // XDG relatif/non-normal -> fallback Node (configPath string pasti beda).
+  const cli40f = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    HOME: home40, PATH: PATH40_INSTALLED, XDG_CONFIG_HOME: "relative-xdg40",
+  });
+  try {
+    const hits = fallbackHits;
+    const r = await rawReq(cli40f.port, h40Crush, auth);
+    check("crush-settings XDG relatif fallback Node",
+      [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+      [200, true, h40Crush, hits + 1]);
+  } finally { cli40f.child.kill(); }
+
+  // Mode publik: kedua route 404 sebelum handler.
+  const pub40 = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    YUR_PUBLIC_MODE: "1", HOME: home40, PATH: PATH40_INSTALLED,
+    XDG_CONFIG_HOME: xdg40,
+  });
+  try {
+    const pubHeaders40 = { "x-yur-public": "1", ...auth };
+    for (const p of [h40Crush, h40Pi]) {
+      const r = await rawReq(pub40.port, p, pubHeaders40);
+      check(`mode publik ${p} 40 404`,
+        [r.status, r.json, r.headers.vary],
+        [404, { error: "Not found" }, "Origin"]);
+    }
+  } finally { pub40.child.kill(); }
+}
+
 mock.close();
 db.close();
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`golden-api: ${pass}/${pass + fail} pass`);
 // Total korpus dikunci persis: batch baru wajib menaikkan angka ini
 // bersama ledger paritas (docs/rust-parity-ledger.md), bukan diam-diam.
-const EXPECTED_GOLDEN_TOTAL = 2288;
+const EXPECTED_GOLDEN_TOTAL = 2417;
 if (pass + fail !== EXPECTED_GOLDEN_TOTAL) {
   console.error(`golden-api: total ${pass + fail} != terkunci ${EXPECTED_GOLDEN_TOTAL}`);
   process.exit(1);

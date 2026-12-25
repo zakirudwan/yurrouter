@@ -63,6 +63,23 @@
 //!   hasYurRouter, configPath }` atau `{ installed:false,
 //!   config:null, message }`.
 //!
+//! Batch API #40: GET /api/cli-tools/crush-settings dan
+//! GET /api/cli-tools/pi-settings read-only
+//! (docs/rust-cli-tools-crush-pi-spec.md). Cermin route GET
+//! masing-masing:
+//! - Crush: `($XDG_CONFIG_HOME || ~/.config)/crush/crush.json`
+//!   JSON polos; terpasang bila `which crush` atau file ada.
+//!   `hasYurRouter` = `providers.yurrouter.base_url` truthy atau salah
+//!   satu `Object.values(providers)` punya `base_url` string mengandung
+//!   `"20129"`. Respons `{ installed, config, hasYurRouter,
+//!   configPath }` atau `{ installed:false, config:null, message }`.
+//! - Pi: `~/.pi/agent/models.json` (fallback `~/.pi/models.json`)
+//!   JSON polos; terpasang bila `which pi` atau salah satu file ada;
+//!   `configPath` memilih agent bila ada, lalu root, lalu agent.
+//!   `hasYurRouter` sama dengan Crush memakai `baseUrl`. Respons
+//!   `{ installed, config, hasYurRouter, configPath }` atau
+//!   `{ installed:false, config:null, message }`.
+//!
 //! Mutasi POST/DELETE tetap Node. Apa pun di luar subset pasti
 //! (file >1 MiB, non-UTF8, direktori, angka yang representasi
 //! serde-nya beda dari JSON.stringify JS, baseUrl/baseURL truthy
@@ -84,6 +101,8 @@ const DROID_NOT_INSTALLED: &str = "Factory Droid CLI is not installed";
 const OPENCODE_NOT_INSTALLED: &str = "OpenCode CLI is not installed";
 const OMP_NOT_INSTALLED: &str = "Oh My Pi is not installed";
 const SMELT_NOT_INSTALLED: &str = "Smelt CLI is not installed";
+const CRUSH_NOT_INSTALLED: &str = "Crush CLI is not installed";
+const PI_NOT_INSTALLED: &str = "Pi CLI is not installed";
 
 fn path_exists(path: &Path) -> bool {
     std::fs::metadata(path).is_ok()
@@ -625,6 +644,212 @@ pub fn omp_route_response() -> Option<Value> {
 pub fn smelt_route_response() -> Option<Value> {
     let home = home_from_env()?;
     smelt_settings_response(&home, cli_found("smelt"))
+}
+
+/// `getCrushConfigPath()`: `(XDG_CONFIG_HOME || ~/.config)/crush/crush.json`.
+/// Nilai XDG kosong/tidak ada memakai `~/.config` (operator `||` JS).
+pub fn crush_config_path(home: &Path, xdg_config_home: Option<&str>) -> PathBuf {
+    let config_dir = match xdg_config_home {
+        Some(v) if !v.is_empty() => PathBuf::from(v),
+        _ => home.join(".config"),
+    };
+    config_dir.join("crush").join("crush.json")
+}
+
+/// Path absolut ternormalisasi (bentuk yang `path.join` Node hasilkan
+/// tanpa mengubah string). Relatif/./../slash ganda -> fallback Node
+/// karena representasi string configPath bisa berbeda.
+fn valid_config_dir(dir: &str) -> bool {
+    dir.starts_with('/')
+        && (dir.len() == 1 || !dir.ends_with('/'))
+        && !dir.contains("//")
+        && !dir.contains("/./")
+        && !dir.contains("/../")
+        && !dir.ends_with("/.")
+        && !dir.ends_with("/..")
+}
+
+/// Baca `XDG_CONFIG_HOME` untuk route Crush. Outer `None` = env
+/// non-UTF8/relatif/tidak ternormalisasi (tidak dicerminkan persis ->
+/// fallback Node); inner `None` = kosong/tidak ada -> `$HOME/.config`.
+fn xdg_config_home_from(value: Result<String, std::env::VarError>) -> Option<Option<String>> {
+    match value {
+        Ok(v) if v.is_empty() => Some(None),
+        Ok(v) if valid_config_dir(&v) => Some(Some(v)),
+        Ok(_) | Err(std::env::VarError::NotUnicode(_)) => None,
+        Err(std::env::VarError::NotPresent) => Some(None),
+    }
+}
+
+fn xdg_config_home_env() -> Option<Option<String>> {
+    xdg_config_home_from(std::env::var("XDG_CONFIG_HOME"))
+}
+
+/// `hasYurRouterConfig` route Crush/Pi: shortcut
+/// `providers.yurrouter[base_url|baseUrl]` truthy, lalu iterasi
+/// `Object.values(providers)` dan cek `.includes("20129")`.
+/// `None` = JS melempar TypeError / semantik `.includes` tidak
+/// dicerminkan -> fallback Node utuh.
+fn has_yur_provider(config: Option<&Value>, base_key: &str) -> Option<bool> {
+    let Some(Value::Object(settings)) = config else {
+        return Some(false);
+    };
+    let Some(providers) = settings.get("providers").filter(|v| js_truthy(Some(v))) else {
+        return Some(false);
+    };
+    if let Value::Object(map) = providers {
+        if let Some(Value::Object(pobj)) = map.get("yurrouter").filter(|v| js_truthy(Some(v))) {
+            if pobj.get(base_key).is_some_and(|v| js_truthy(Some(v))) {
+                return Some(true);
+            }
+        }
+    }
+    let values: Vec<&Value> = match providers {
+        Value::Object(map) => {
+            // Object.values JS: kunci array-index (uint32 selain
+            // 2^32-1) menaik dulu, sisanya urutan sisip.
+            let mut indexed: Vec<(u32, &Value)> = Vec::new();
+            let mut rest: Vec<&Value> = Vec::new();
+            for (k, v) in map {
+                match json_index_key(k) {
+                    Some(n) => indexed.push((n, v)),
+                    None => rest.push(v),
+                }
+            }
+            indexed.sort_by_key(|(n, _)| *n);
+            indexed.into_iter().map(|(_, v)| v).chain(rest).collect()
+        }
+        Value::Array(items) => items.iter().collect(),
+        // Object.values(string) = karakter; properti base_url/baseUrl
+        // pada primitif string selalu undefined (aman, false).
+        Value::String(_) => return Some(false),
+        // Object.values(number/boolean) = [].
+        _ => return Some(false),
+    };
+    for prov in values {
+        match prov {
+            // `prov.base_url` / `prov.baseUrl` pada null melempar TypeError.
+            Value::Null => return None,
+            Value::Object(map) => {
+                if let Some(v) = map.get(base_key).filter(|v| js_truthy(Some(v))) {
+                    match v {
+                        Value::String(s) => {
+                            if s.contains("20129") {
+                                return Some(true);
+                            }
+                        }
+                        // .includes pada truthy non-string: number/boolean/
+                        // object melempar; array punya semantik equality
+                        // sendiri. Keduanya fallback Node utuh.
+                        _ => return None,
+                    }
+                }
+            }
+            // Primitif lain: properti base_url/baseUrl undefined.
+            _ => {}
+        }
+    }
+    Some(false)
+}
+
+/// GET /api/cli-tools/crush-settings dengan `checkCrushInstalled`
+/// (which atau configPath ada) + `readConfig` JSON polos.
+pub fn crush_settings_response(
+    home: &Path,
+    which_ok: bool,
+    xdg_config_home: Option<&str>,
+) -> Option<Value> {
+    let config_path = crush_config_path(home, xdg_config_home);
+    let installed = which_ok || path_exists(&config_path);
+    let mut out = Map::new();
+    if !installed {
+        out.insert("installed".into(), json!(false));
+        out.insert("config".into(), Value::Null);
+        out.insert("message".into(), json!(CRUSH_NOT_INSTALLED));
+        return Some(Value::Object(out));
+    }
+    let config = read_json_plain(&config_path)?;
+    let has_yur = has_yur_provider(config.as_ref(), "base_url")?;
+    let config_path = config_path.to_str()?;
+    out.insert("installed".into(), json!(true));
+    out.insert(
+        "config".into(),
+        match &config {
+            Some(v) => js_ordered(v),
+            None => Value::Null,
+        },
+    );
+    out.insert("hasYurRouter".into(), json!(has_yur));
+    out.insert("configPath".into(), json!(config_path));
+    Some(Value::Object(out))
+}
+
+pub fn crush_route_response() -> Option<Value> {
+    let home = home_from_env()?;
+    let xdg = xdg_config_home_env()?;
+    crush_settings_response(&home, cli_found("crush"), xdg.as_deref())
+}
+
+/// `getPiModelsJsonPath()`: `~/.pi/agent/models.json`.
+pub fn pi_agent_models_path(home: &Path) -> PathBuf {
+    home.join(".pi").join("agent").join("models.json")
+}
+
+/// Fallback root `~/.pi/models.json`.
+pub fn pi_root_models_path(home: &Path) -> PathBuf {
+    home.join(".pi").join("models.json")
+}
+
+/// `resolveModelsJsonPath()`: agent bila ada, lalu root bila ada,
+/// else agent (default).
+pub fn pi_resolve_models_path(home: &Path) -> PathBuf {
+    let agent = pi_agent_models_path(home);
+    if path_exists(&agent) {
+        return agent;
+    }
+    let root = pi_root_models_path(home);
+    if path_exists(&root) {
+        return root;
+    }
+    agent
+}
+
+/// GET /api/cli-tools/pi-settings dengan `checkPiInstalled`
+/// (which atau agent/root models.json ada) + `readConfig` JSON polos.
+/// Resolusi path dipanggil dua kali seperti route JS: untuk readConfig
+/// dan untuk configPath.
+pub fn pi_settings_response(home: &Path, which_ok: bool) -> Option<Value> {
+    let agent = pi_agent_models_path(home);
+    let root = pi_root_models_path(home);
+    let installed = which_ok || path_exists(&agent) || path_exists(&root);
+    let mut out = Map::new();
+    if !installed {
+        out.insert("installed".into(), json!(false));
+        out.insert("config".into(), Value::Null);
+        out.insert("message".into(), json!(PI_NOT_INSTALLED));
+        return Some(Value::Object(out));
+    }
+    let read_path = pi_resolve_models_path(home);
+    let config = read_json_plain(&read_path)?;
+    let has_yur = has_yur_provider(config.as_ref(), "baseUrl")?;
+    let config_path = pi_resolve_models_path(home);
+    let config_path = config_path.to_str()?;
+    out.insert("installed".into(), json!(true));
+    out.insert(
+        "config".into(),
+        match &config {
+            Some(v) => js_ordered(v),
+            None => Value::Null,
+        },
+    );
+    out.insert("hasYurRouter".into(), json!(has_yur));
+    out.insert("configPath".into(), json!(config_path));
+    Some(Value::Object(out))
+}
+
+pub fn pi_route_response() -> Option<Value> {
+    let home = home_from_env()?;
+    pi_settings_response(&home, cli_found("pi"))
 }
 
 #[cfg(test)]
@@ -1178,6 +1403,281 @@ mod tests {
         std::fs::create_dir_all(&file).unwrap();
         assert_eq!(smelt_settings_response(&home, false), None);
 
+        std::fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
+    fn crush_path_dan_has_yur_provider() {
+        let home = Path::new("/home/u");
+        assert_eq!(
+            crush_config_path(home, None),
+            PathBuf::from("/home/u/.config/crush/crush.json")
+        );
+        assert_eq!(
+            crush_config_path(home, Some("")),
+            PathBuf::from("/home/u/.config/crush/crush.json")
+        );
+        assert_eq!(
+            crush_config_path(home, Some("/xdg")),
+            PathBuf::from("/xdg/crush/crush.json")
+        );
+        assert_eq!(
+            xdg_config_home_from(Ok("/xdg".into())),
+            Some(Some("/xdg".into()))
+        );
+        assert_eq!(xdg_config_home_from(Ok(String::new())), Some(None));
+        assert_eq!(xdg_config_home_from(Ok("/".into())), Some(Some("/".into())));
+        for bad in [
+            "relative",
+            "/tmp/../x",
+            "/tmp//x",
+            "/tmp/x/",
+            "/tmp/.",
+            "/tmp/..",
+        ] {
+            assert_eq!(xdg_config_home_from(Ok(bad.into())), None, "{bad}");
+        }
+        assert_eq!(
+            xdg_config_home_from(Err(std::env::VarError::NotPresent)),
+            Some(None)
+        );
+        assert_eq!(
+            xdg_config_home_from(Err(std::env::VarError::NotUnicode(
+                std::ffi::OsString::from("x")
+            ))),
+            None
+        );
+
+        assert_eq!(has_yur_provider(None, "base_url"), Some(false));
+        assert_eq!(
+            has_yur_provider(Some(&json!({"providers": {}})), "base_url"),
+            Some(false)
+        );
+        assert_eq!(
+            has_yur_provider(
+                Some(&json!({"providers": {"yurrouter": {"base_url": 123}}})),
+                "base_url"
+            ),
+            Some(true)
+        );
+        assert_eq!(
+            has_yur_provider(
+                Some(&json!({"providers": {"a": {"base_url": "http://localhost:20129/v1"}}})),
+                "base_url"
+            ),
+            Some(true)
+        );
+        assert_eq!(
+            has_yur_provider(
+                Some(&json!({"providers": {"yurrouter": {"baseUrl": "http://x"}}})),
+                "baseUrl"
+            ),
+            Some(true)
+        );
+        assert_eq!(
+            has_yur_provider(
+                Some(&json!({"providers": {"a": {"base_url": "http://localhost:20128"}}})),
+                "base_url"
+            ),
+            Some(false)
+        );
+        // providers string/angka/boolean truthy -> Object.values aman, false.
+        for providers in [json!("abc"), json!(5), json!(true)] {
+            assert_eq!(
+                has_yur_provider(Some(&json!({"providers": providers})), "base_url"),
+                Some(false)
+            );
+        }
+        // Elemen null -> JS TypeError -> fallback.
+        assert_eq!(
+            has_yur_provider(
+                Some(&json!({"providers": {"a": null, "b": {"base_url": "20129"}}})),
+                "base_url"
+            ),
+            None
+        );
+        assert_eq!(
+            has_yur_provider(Some(&json!({"providers": [null]})), "base_url"),
+            None
+        );
+        // Object.values JS mendahulukan kunci integer-like: null di "1"
+        // dilihat sebelum true di "a" -> fallback.
+        assert_eq!(
+            has_yur_provider(
+                Some(&json!({"providers": {
+                    "a": {"base_url": "http://localhost:20129/v1"},
+                    "1": null
+                }})),
+                "base_url"
+            ),
+            None
+        );
+        // Sebaliknya true di "1" short-circuit sebelum null di "a".
+        assert_eq!(
+            has_yur_provider(
+                Some(&json!({"providers": {
+                    "a": null,
+                    "1": {"base_url": "http://localhost:20129/v1"}
+                }})),
+                "base_url"
+            ),
+            Some(true)
+        );
+        // Shortcut yurrouter dievaluasi sebelum loop sehingga null di
+        // provider lain tidak sempat memicu TypeError.
+        assert_eq!(
+            has_yur_provider(
+                Some(&json!({"providers": {"yurrouter": {"base_url": "http://x"}, "a": null}})),
+                "base_url"
+            ),
+            Some(true)
+        );
+        // Truthy non-string pada elemen iterasi -> fallback.
+        for bad in [json!(1), json!(true), json!({"x": 1}), json!(["20129"])] {
+            assert_eq!(
+                has_yur_provider(
+                    Some(&json!({"providers": {"a": {"base_url": bad}}})),
+                    "base_url"
+                ),
+                None
+            );
+        }
+        // Shortcut yurrouter true tanpa memanggil .includes.
+        assert_eq!(
+            has_yur_provider(
+                Some(&json!({"providers": {"yurrouter": {"base_url": {"x": 1}}}})),
+                "base_url"
+            ),
+            Some(true)
+        );
+    }
+
+    #[test]
+    fn crush_settings_output_dan_fallback() {
+        let home = std::env::temp_dir().join(format!("yur-crush-test-{}", std::process::id()));
+        let xdg = home.join("xdg");
+        let file = xdg.join("crush").join("crush.json");
+        let v = crush_settings_response(&home, false, Some(xdg.to_str().unwrap())).unwrap();
+        assert_eq!(
+            serde_json::to_string(&v).unwrap(),
+            r#"{"installed":false,"config":null,"message":"Crush CLI is not installed"}"#
+        );
+
+        // which true tanpa file -> config null, path XDG.
+        let v = crush_settings_response(&home, true, Some(xdg.to_str().unwrap())).unwrap();
+        assert_eq!(v["config"], Value::Null);
+        assert_eq!(v["hasYurRouter"], json!(false));
+        assert_eq!(v["configPath"], json!(file.to_str().unwrap()));
+
+        // XDG kosong -> $HOME/.config.
+        let v = crush_settings_response(&home, true, Some("")).unwrap();
+        assert_eq!(
+            v["configPath"],
+            json!(home.join(".config/crush/crush.json").to_str().unwrap())
+        );
+
+        // File ada tanpa which -> terpasang; urutan kunci + urutan kunci JS.
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(
+            &file,
+            r#"{"10":"ten","2":"two","providers":{"yurrouter":{"base_url":"http://x"}}}"#,
+        )
+        .unwrap();
+        let v = crush_settings_response(&home, false, Some(xdg.to_str().unwrap())).unwrap();
+        assert_eq!(
+            serde_json::to_string(&v).unwrap(),
+            format!(
+                r#"{{"installed":true,"config":{{"2":"two","10":"ten","providers":{{"yurrouter":{{"base_url":"http://x"}}}}}},"hasYurRouter":true,"configPath":"{}"}}"#,
+                file.to_str().unwrap()
+            )
+        );
+
+        // JSON rusak -> config null.
+        std::fs::write(&file, "{rusak").unwrap();
+        let v = crush_settings_response(&home, false, Some(xdg.to_str().unwrap())).unwrap();
+        assert_eq!(v["config"], Value::Null);
+        assert_eq!(v["hasYurRouter"], json!(false));
+
+        // Fallback: angka beda format, null di providers, non-UTF8.
+        std::fs::write(&file, r#"{"x":1.0}"#).unwrap();
+        assert_eq!(
+            crush_settings_response(&home, false, Some(xdg.to_str().unwrap())),
+            None
+        );
+        std::fs::write(&file, r#"{"providers":{"a":null}}"#).unwrap();
+        assert_eq!(
+            crush_settings_response(&home, false, Some(xdg.to_str().unwrap())),
+            None
+        );
+        std::fs::write(&file, [0xff, 0xfe]).unwrap();
+        assert_eq!(
+            crush_settings_response(&home, false, Some(xdg.to_str().unwrap())),
+            None
+        );
+        std::fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
+    fn pi_settings_output_dan_resolusi_path() {
+        let home = std::env::temp_dir().join(format!("yur-pi-test-{}", std::process::id()));
+        let agent = pi_agent_models_path(&home);
+        let root = pi_root_models_path(&home);
+        assert_eq!(pi_resolve_models_path(&home), agent);
+
+        let v = pi_settings_response(&home, false).unwrap();
+        assert_eq!(
+            serde_json::to_string(&v).unwrap(),
+            r#"{"installed":false,"config":null,"message":"Pi CLI is not installed"}"#
+        );
+        // which true tanpa file -> config null, path default agent.
+        let v = pi_settings_response(&home, true).unwrap();
+        assert_eq!(v["config"], Value::Null);
+        assert_eq!(v["hasYurRouter"], json!(false));
+        assert_eq!(v["configPath"], json!(agent.to_str().unwrap()));
+
+        // root ada saja -> installed, configPath root.
+        std::fs::create_dir_all(root.parent().unwrap()).unwrap();
+        std::fs::write(
+            &root,
+            r#"{"providers":{"a":{"baseUrl":"http://localhost:20129/v1"}}}"#,
+        )
+        .unwrap();
+        assert_eq!(pi_resolve_models_path(&home), root);
+        let v = pi_settings_response(&home, false).unwrap();
+        assert_eq!(v["installed"], json!(true));
+        assert_eq!(v["hasYurRouter"], json!(true));
+        assert_eq!(v["configPath"], json!(root.to_str().unwrap()));
+
+        // agent ada -> agent menang atas root.
+        std::fs::create_dir_all(agent.parent().unwrap()).unwrap();
+        std::fs::write(
+            &agent,
+            r#"{"providers":{"yurrouter":{"baseUrl":"http://x"}}}"#,
+        )
+        .unwrap();
+        assert_eq!(pi_resolve_models_path(&home), agent);
+        let v = pi_settings_response(&home, false).unwrap();
+        assert_eq!(v["hasYurRouter"], json!(true));
+        assert_eq!(v["configPath"], json!(agent.to_str().unwrap()));
+        assert_eq!(
+            serde_json::to_string(&v).unwrap(),
+            format!(
+                r#"{{"installed":true,"config":{{"providers":{{"yurrouter":{{"baseUrl":"http://x"}}}}}},"hasYurRouter":true,"configPath":"{}"}}"#,
+                agent.to_str().unwrap()
+            )
+        );
+
+        // JSON rusak -> config null; fallback non-string/angka/non-UTF8.
+        std::fs::write(&agent, "{rusak").unwrap();
+        let v = pi_settings_response(&home, false).unwrap();
+        assert_eq!(v["config"], Value::Null);
+        assert_eq!(v["hasYurRouter"], json!(false));
+        std::fs::write(&agent, r#"{"providers":{"a":{"baseUrl":1}}}"#).unwrap();
+        assert_eq!(pi_settings_response(&home, false), None);
+        std::fs::write(&agent, r#"{"x":1.0}"#).unwrap();
+        assert_eq!(pi_settings_response(&home, false), None);
+        std::fs::write(&agent, [0xff, 0xfe]).unwrap();
+        assert_eq!(pi_settings_response(&home, false), None);
         std::fs::remove_dir_all(&home).ok();
     }
 

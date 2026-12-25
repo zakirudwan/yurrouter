@@ -295,6 +295,11 @@ async fn main() {
         // POST/DELETE tetap Node lewat proxy.
         .route("/api/cli-tools/omp-settings", any(api_route))
         .route("/api/cli-tools/smelt-settings", any(api_route))
+        // Batch API #40: GET /api/cli-tools/crush-settings +
+        // GET /api/cli-tools/pi-settings read-only; mutasi
+        // POST/DELETE tetap Node lewat proxy.
+        .route("/api/cli-tools/crush-settings", any(api_route))
+        .route("/api/cli-tools/pi-settings", any(api_route))
         // Batch API #29: GET /api/yur/health read-only
         // (yurHealthRollup -> matrix / stats model).
         .route("/api/yur/health", any(api_route))
@@ -459,6 +464,8 @@ const API_BATCH_PATHS: &[&str] = &[
     "/api/cli-tools/copilot-settings",
     "/api/cli-tools/omp-settings",
     "/api/cli-tools/smelt-settings",
+    "/api/cli-tools/crush-settings",
+    "/api/cli-tools/pi-settings",
     "/api/yur/health",
     "/api/yur/notifications",
     "/api/yur/rtk/filters",
@@ -517,7 +524,7 @@ fn is_api_batch_path(decoded: &str) -> bool {
         || lower.starts_with("/api/usage/stats/")
         || lower.starts_with("/api/usage/history/")
         || lower.starts_with("/api/usage/keys/")
-        // Subpath cli-tools profiles + claude/kilo/cline/droid/opencode/copilot/omp/smelt-settings: sama.
+        // Subpath cli-tools profiles + claude/kilo/cline/droid/opencode/copilot/omp/smelt/crush/pi-settings: sama.
         || lower.starts_with("/api/cli-tools/hermes-profiles/")
         || lower.starts_with("/api/cli-tools/codex-profiles/")
         || lower.starts_with("/api/cli-tools/claude-settings/")
@@ -528,6 +535,8 @@ fn is_api_batch_path(decoded: &str) -> bool {
         || lower.starts_with("/api/cli-tools/copilot-settings/")
         || lower.starts_with("/api/cli-tools/omp-settings/")
         || lower.starts_with("/api/cli-tools/smelt-settings/")
+        || lower.starts_with("/api/cli-tools/crush-settings/")
+        || lower.starts_with("/api/cli-tools/pi-settings/")
         // Subpath yur/health + notifications + rtk/filters +
         // routing/config + evals: sama.
         || lower.starts_with("/api/yur/health/")
@@ -994,6 +1003,8 @@ const API_BATCH2_PATHS: &[&str] = &[
     "/api/cli-tools/copilot-settings",
     "/api/cli-tools/omp-settings",
     "/api/cli-tools/smelt-settings",
+    "/api/cli-tools/crush-settings",
+    "/api/cli-tools/pi-settings",
     "/api/yur/health",
     "/api/yur/notifications",
     "/api/yur/rtk/filters",
@@ -1795,6 +1806,24 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
                 // ~/.smelt/config.json dari HOME; mutasi
                 // POST/DELETE tetap Node.
                 match cli_settings::smelt_route_response() {
+                    Some(v) => Batch2::Allow(v, false),
+                    None => Batch2::Fallback,
+                }
+            }
+            "/api/cli-tools/crush-settings" => {
+                // Batch #40 read-only: GET status/isi
+                // ($XDG_CONFIG_HOME || ~/.config)/crush/crush.json;
+                // mutasi POST/DELETE tetap Node.
+                match cli_settings::crush_route_response() {
+                    Some(v) => Batch2::Allow(v, false),
+                    None => Batch2::Fallback,
+                }
+            }
+            "/api/cli-tools/pi-settings" => {
+                // Batch #40 read-only: GET status/isi
+                // ~/.pi/agent/models.json (fallback ~/.pi/models.json);
+                // mutasi POST/DELETE tetap Node.
+                match cli_settings::pi_route_response() {
                     Some(v) => Batch2::Allow(v, false),
                     None => Batch2::Fallback,
                 }
@@ -5108,6 +5137,8 @@ async fn api_route(
         || path == "/api/cli-tools/copilot-settings"
         || path == "/api/cli-tools/omp-settings"
         || path == "/api/cli-tools/smelt-settings"
+        || path == "/api/cli-tools/crush-settings"
+        || path == "/api/cli-tools/pi-settings"
         || path == "/api/yur/health"
         || path == "/api/yur/notifications"
         || path == "/api/yur/rtk/filters"
@@ -5401,6 +5432,24 @@ mod tests {
         assert!(!is_proxy_path("/api/cli-tools/smelt-settings-other"));
         assert!(!is_proxy_path(&percent_decode(
             "/api/cli-tools/smelt-settings/%2e%2e/settings"
+        )));
+        // Batch #40: crush-settings + pi-settings persis +
+        // varian/subpath fallback, traversal bukan.
+        assert!(is_proxy_path("/api/cli-tools/crush-settings"));
+        assert!(is_proxy_path("/API/CLI-TOOLS/CRUSH-SETTINGS/"));
+        assert!(is_proxy_path("/api/cli-tools/crush-settings/extra"));
+        assert!(!is_proxy_path(r"/api/cli-tools/crush-settings\..\settings"));
+        assert!(!is_proxy_path("/api/cli-tools/crush-settings-other"));
+        assert!(!is_proxy_path(&percent_decode(
+            "/api/cli-tools/crush-settings/%2e%2e/settings"
+        )));
+        assert!(is_proxy_path("/api/cli-tools/pi-settings"));
+        assert!(is_proxy_path("/API/CLI-TOOLS/PI-SETTINGS/"));
+        assert!(is_proxy_path("/api/cli-tools/pi-settings/extra"));
+        assert!(!is_proxy_path(r"/api/cli-tools/pi-settings\..\settings"));
+        assert!(!is_proxy_path("/api/cli-tools/pi-settings-other"));
+        assert!(!is_proxy_path(&percent_decode(
+            "/api/cli-tools/pi-settings/%2e%2e/settings"
         )));
         // Batch #29: claude-settings + yur/health persis +
         // varian/subpath fallback, traversal bukan.
