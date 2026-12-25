@@ -112,6 +112,27 @@
 //!   Respons `{ installed, settings, hasYurRouter, configPath }`
 //!   atau `{ installed:false, settings:null, message }`.
 //!
+//! Batch API #43: GET /api/cli-tools/grok-build-settings read-only
+//! (docs/rust-cli-tools-grok-build-spec.md). Cermin route GET
+//! `src/app/api/cli-tools/grok-build-settings/route.js` +
+//! `src/lib/grokBuildConfig.js` (`parseGrokBuildConfig`):
+//! - `~/.grok/config.toml`; terpasang bila `which grok` atau
+//!   `~/.grok/bin/grok` atau `~/.grok/config.toml` ada. ENOENT ->
+//!   teks `""`; error baca lain -> 500 JS (fallback Node).
+//! - Parser regex JS: `sectionRegExp` `^\[section\][ \t]*\r?\n
+//!   ((?:(?!\[)[^\r\n]*\r?\n?)*)` flag m, field
+//!   `^[ \t]*key[ \t]*=[ \t]*"([^"]*)"` flag m, number
+//!   `^[ \t]*context_window[ \t]*=[ \t]*([0-9]+(?:\.[0-9]+)?)`
+//!   flag m. Section/field pertama yang cocok menang.
+//! - Settings: `{ model, default, subagentModels, subagentMappings }`
+//!   dengan model `{ model, base_url, name, api_key, api_backend,
+//!   context_window, raw }` atau null. `hasYurRouter` =
+//!   Boolean(settings?.model?.base_url).
+//! - Lone CR / U+2028 / U+2029, >1 MiB, non-UTF8, direktori, error
+//!   baca selain ENOENT, atau angka context_window yang format
+//!   JSON.stringify-nya tidak tercermin serde -> None = fallback
+//!   Node utuh.
+//!
 //! Mutasi POST/DELETE tetap Node. Apa pun di luar subset pasti
 //! (file >1 MiB, non-UTF8, direktori, angka yang representasi
 //! serde-nya beda dari JSON.stringify JS, baseUrl/baseURL truthy
@@ -127,7 +148,8 @@ use std::process::Stdio;
 
 use crate::api::{js_ordered, js_truthy, json_index_key};
 use crate::claude_settings::{cli_found, read_json_plain, read_jsonc};
-use crate::cli_profiles::{home_from_env, js_ws, read_text_capped_raw, ReadText};
+use crate::cli_profiles::{home_from_env, js_ws, read_text_capped_raw, text_shape_ok, ReadText};
+use crate::routing_config::json_js_stringify_safe;
 
 const KILO_NOT_INSTALLED: &str = "Kilo Code CLI is not installed";
 const CLINE_NOT_INSTALLED: &str = "Cline CLI is not installed";
@@ -143,6 +165,8 @@ const DEVIN_INSTALLED: &str = "Devin CLI detected. Make sure `devin auth login` 
 const OPENCLAW_NOT_INSTALLED: &str = "Open Claw CLI is not installed";
 const CODEX_NOT_INSTALLED: &str = "Codex CLI is not installed";
 const DEEPSEEK_NOT_INSTALLED: &str = "DeepSeek TUI is not installed";
+const GROK_BUILD_NOT_INSTALLED: &str = "Grok Build is not installed";
+const GROK_SUBAGENT_TYPES: [&str; 3] = ["general-purpose", "explore", "plan"];
 
 fn path_exists(path: &Path) -> bool {
     std::fs::metadata(path).is_ok()
@@ -1466,6 +1490,311 @@ pub fn deepseek_route_response() -> Option<Value> {
     deepseek_settings_response(&home, cli_found("deepseek"))
 }
 
+/// `getGrokConfigPath()` route grok-build-settings:
+/// `~/.grok/config.toml`.
+pub fn grok_build_config_path(home: &Path) -> PathBuf {
+    home.join(".grok").join("config.toml")
+}
+
+/// Posisi awal baris menurut `^` flag `m` JS untuk teks ASCII-newline
+/// (lone CR / LS / PS sudah ditolak sebelum parser).
+fn grok_line_start(text: &str, i: usize) -> bool {
+    i == 0 || matches!(text.as_bytes().get(i - 1), Some(b'\n' | b'\r'))
+}
+
+/// `toml.match(sectionRegExp(section))` untuk
+/// `^\[<section>\][ \t]*\r?\n((?:(?!\[)[^\r\n]*\r?\n?)*)` flag m:
+/// mengembalikan capture group 1 (body) match pertama.
+fn find_grok_section<'a>(toml: &'a str, section: &str) -> Option<&'a str> {
+    let bytes = toml.as_bytes();
+    let len = bytes.len();
+    let mut i = 0;
+    while i < len {
+        if !grok_line_start(toml, i) || bytes[i] != b'[' {
+            i += 1;
+            continue;
+        }
+        let sec_start = i + 1;
+        let sec_end = sec_start + section.len();
+        if sec_end < len
+            && &bytes[sec_start..sec_end] == section.as_bytes()
+            && bytes[sec_end] == b']'
+        {
+            let mut j = sec_end + 1;
+            while j < len && (bytes[j] == b' ' || bytes[j] == b'\t') {
+                j += 1;
+            }
+            let body_start = if j < len && bytes[j] == b'\r' {
+                if j + 1 < len && bytes[j + 1] == b'\n' {
+                    Some(j + 2)
+                } else {
+                    None
+                }
+            } else if j < len && bytes[j] == b'\n' {
+                Some(j + 1)
+            } else {
+                None
+            };
+            if let Some(body_start) = body_start {
+                let mut p = body_start;
+                while p < len && bytes[p] != b'[' {
+                    while p < len && bytes[p] != b'\r' && bytes[p] != b'\n' {
+                        p += 1;
+                    }
+                    if p < len && bytes[p] == b'\r' {
+                        p += 1;
+                    }
+                    if p < len && bytes[p] == b'\n' {
+                        p += 1;
+                    }
+                }
+                return Some(&toml[body_start..p]);
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+/// `body.match(/^[ \t]*<key>[ \t]*=[ \t]*"([^"]*)"/m)` -> capture
+/// pertama (string di antara kutip, boleh lintas baris).
+fn find_grok_field<'a>(body: &'a str, key: &str) -> Option<&'a str> {
+    let bytes = body.as_bytes();
+    let len = bytes.len();
+    let key_bytes = key.as_bytes();
+    let mut i = 0;
+    while i < len {
+        if !grok_line_start(body, i) {
+            i += 1;
+            continue;
+        }
+        let mut j = i;
+        while j < len && (bytes[j] == b' ' || bytes[j] == b'\t') {
+            j += 1;
+        }
+        let key_end = j + key_bytes.len();
+        if key_end <= len && &bytes[j..key_end] == key_bytes {
+            j = key_end;
+            while j < len && (bytes[j] == b' ' || bytes[j] == b'\t') {
+                j += 1;
+            }
+            if j < len && bytes[j] == b'=' {
+                j += 1;
+                while j < len && (bytes[j] == b' ' || bytes[j] == b'\t') {
+                    j += 1;
+                }
+                if j < len && bytes[j] == b'"' {
+                    let content_start = j + 1;
+                    if let Some(rel) = body[content_start..].find('"') {
+                        return Some(&body[content_start..content_start + rel]);
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+/// `body.match(/^[ \t]*<key>[ \t]*=[ \t]*([0-9]+(?:\.[0-9]+)?)/m)`
+/// -> capture angka desimal pertama (tanpa konversi Number).
+fn find_grok_number<'a>(body: &'a str, key: &str) -> Option<&'a str> {
+    let bytes = body.as_bytes();
+    let len = bytes.len();
+    let key_bytes = key.as_bytes();
+    let mut i = 0;
+    while i < len {
+        if !grok_line_start(body, i) {
+            i += 1;
+            continue;
+        }
+        let mut j = i;
+        while j < len && (bytes[j] == b' ' || bytes[j] == b'\t') {
+            j += 1;
+        }
+        let key_end = j + key_bytes.len();
+        if key_end <= len && &bytes[j..key_end] == key_bytes {
+            j = key_end;
+            while j < len && (bytes[j] == b' ' || bytes[j] == b'\t') {
+                j += 1;
+            }
+            if j < len && bytes[j] == b'=' {
+                j += 1;
+                while j < len && (bytes[j] == b' ' || bytes[j] == b'\t') {
+                    j += 1;
+                }
+                let start = j;
+                while j < len && bytes[j].is_ascii_digit() {
+                    j += 1;
+                }
+                if j > start {
+                    if j + 1 < len && bytes[j] == b'.' && bytes[j + 1].is_ascii_digit() {
+                        j += 1;
+                        while j < len && bytes[j].is_ascii_digit() {
+                            j += 1;
+                        }
+                    }
+                    return Some(&body[start..j]);
+                }
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+fn grok_get_field(toml: &str, section: &str, key: &str) -> Option<String> {
+    find_grok_section(toml, section)
+        .and_then(|body| find_grok_field(body, key))
+        .map(str::to_string)
+}
+
+fn grok_get_number(toml: &str, section: &str, key: &str) -> Option<String> {
+    find_grok_section(toml, section)
+        .and_then(|body| find_grok_number(body, key))
+        .map(str::to_string)
+}
+
+fn grok_opt_string(v: Option<String>) -> Value {
+    match v {
+        Some(s) => Value::String(s),
+        None => Value::Null,
+    }
+}
+
+/// `context_window` JS: `Number.isFinite(n) && n > 0 ? n : null`;
+/// angka yang format JSON.stringify-nya beda dengan serde -> Err
+/// (fallback Node).
+fn grok_context_window(raw: Option<&str>) -> Result<Value, ()> {
+    let Some(text) = raw else {
+        return Ok(Value::Null);
+    };
+    let n: f64 = text.parse().map_err(|_| ())?;
+    if !n.is_finite() || n <= 0.0 {
+        return Ok(Value::Null);
+    }
+    if n.fract() == 0.0 && n.abs() <= 9_007_199_254_740_991.0 {
+        return Ok(Value::from(n as i64));
+    }
+    let v = serde_json::Number::from_f64(n)
+        .map(Value::Number)
+        .ok_or(())?;
+    if !json_js_stringify_safe(&v) {
+        return Err(());
+    }
+    Ok(v)
+}
+
+/// `parseModelSection(toml, slot)`: null bila section tidak ada.
+fn parse_grok_model_section(toml: &str, slot: &str) -> Result<Option<Value>, ()> {
+    let section = format!("model.{slot}");
+    let Some(body) = find_grok_section(toml, &section) else {
+        return Ok(None);
+    };
+    let context_window =
+        grok_context_window(grok_get_number(toml, &section, "context_window").as_deref())?;
+    let mut out = Map::new();
+    out.insert(
+        "model".into(),
+        grok_opt_string(grok_get_field(toml, &section, "model")),
+    );
+    out.insert(
+        "base_url".into(),
+        grok_opt_string(grok_get_field(toml, &section, "base_url")),
+    );
+    out.insert(
+        "name".into(),
+        grok_opt_string(grok_get_field(toml, &section, "name")),
+    );
+    out.insert(
+        "api_key".into(),
+        grok_opt_string(grok_get_field(toml, &section, "api_key")),
+    );
+    out.insert(
+        "api_backend".into(),
+        grok_opt_string(grok_get_field(toml, &section, "api_backend")),
+    );
+    out.insert("context_window".into(), context_window);
+    out.insert("raw".into(), Value::String(body.to_string()));
+    Ok(Some(Value::Object(out)))
+}
+
+/// `parseGrokBuildConfig(toml)`.
+pub fn parse_grok_build_config(toml: &str) -> Option<Value> {
+    let mut subagent_models = Map::new();
+    let mut subagent_mappings = Map::new();
+    for ty in GROK_SUBAGENT_TYPES {
+        let mapping = grok_get_field(toml, "subagents.models", ty);
+        let slot = format!("yurrouter-{ty}");
+        let model = match mapping.as_deref() {
+            Some(m) if m == slot => match parse_grok_model_section(toml, m) {
+                Ok(Some(v)) => v,
+                Ok(None) => Value::Null,
+                Err(()) => return None,
+            },
+            _ => Value::Null,
+        };
+        subagent_mappings.insert(ty.to_string(), grok_opt_string(mapping));
+        subagent_models.insert(ty.to_string(), model);
+    }
+    let model = match parse_grok_model_section(toml, "yurrouter") {
+        Ok(Some(v)) => v,
+        Ok(None) => Value::Null,
+        Err(()) => return None,
+    };
+    let default = grok_opt_string(grok_get_field(toml, "models", "default"));
+    let mut out = Map::new();
+    out.insert("model".into(), model);
+    out.insert("default".into(), default);
+    out.insert("subagentModels".into(), Value::Object(subagent_models));
+    out.insert("subagentMappings".into(), Value::Object(subagent_mappings));
+    Some(Value::Object(out))
+}
+
+/// `hasYurRouterConfig(settings)` grok-build-settings:
+/// `Boolean(settings?.model?.base_url)`.
+pub fn grok_build_has_yur(settings: &Value) -> bool {
+    settings
+        .get("model")
+        .and_then(|m| m.get("base_url"))
+        .and_then(Value::as_str)
+        .is_some_and(|s| !s.is_empty())
+}
+
+/// GET /api/cli-tools/grok-build-settings.
+pub fn grok_build_settings_response(home: &Path, which_ok: bool) -> Option<Value> {
+    let config_path = grok_build_config_path(home);
+    let bin_path = home.join(".grok").join("bin").join("grok");
+    let installed = which_ok || path_exists(&bin_path) || path_exists(&config_path);
+    let mut out = Map::new();
+    if !installed {
+        out.insert("installed".into(), json!(false));
+        out.insert("settings".into(), Value::Null);
+        out.insert("message".into(), json!(GROK_BUILD_NOT_INSTALLED));
+        return Some(Value::Object(out));
+    }
+    // readConfigToml: ENOENT -> ""; error baca lain -> fallback Node
+    // (JS melempar lalu route menjawab 500).
+    let toml = match read_text_capped_raw(&config_path) {
+        ReadText::Missing => String::new(),
+        ReadText::Text(text) if text_shape_ok(&text) => text,
+        ReadText::Text(_) | ReadText::Fallback => return None,
+    };
+    let settings = parse_grok_build_config(&toml)?;
+    let has_yur = grok_build_has_yur(&settings);
+    let config_path = config_path.to_str()?;
+    out.insert("installed".into(), json!(true));
+    out.insert("settings".into(), settings);
+    out.insert("hasYurRouter".into(), json!(has_yur));
+    out.insert("configPath".into(), json!(config_path));
+    Some(Value::Object(out))
+}
+
+pub fn grok_build_route_response() -> Option<Value> {
+    let home = home_from_env()?;
+    grok_build_settings_response(&home, cli_found("grok"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2658,6 +2987,112 @@ mod tests {
         std::fs::remove_file(&config_path).unwrap();
         std::fs::create_dir_all(&config_path).unwrap();
         assert_eq!(deepseek_settings_response(&home, false), None);
+        std::fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
+    fn grok_build_parser_dan_output() {
+        let home = std::env::temp_dir().join(format!("yur-grok-test-{}", std::process::id()));
+        let config_path = grok_build_config_path(&home);
+        let _ = std::fs::remove_dir_all(&home);
+
+        let v = grok_build_settings_response(&home, false).unwrap();
+        assert_eq!(
+            serde_json::to_string(&v).unwrap(),
+            r#"{"installed":false,"settings":null,"message":"Grok Build is not installed"}"#
+        );
+
+        // which true tanpa file -> teks "" -> semua null.
+        let v = grok_build_settings_response(&home, true).unwrap();
+        assert_eq!(
+            serde_json::to_string(&v).unwrap(),
+            format!(
+                r#"{{"installed":true,"settings":{{"model":null,"default":null,"subagentModels":{{"general-purpose":null,"explore":null,"plan":null}},"subagentMappings":{{"general-purpose":null,"explore":null,"plan":null}}}},"hasYurRouter":false,"configPath":"{}"}}"#,
+                config_path.to_str().unwrap()
+            )
+        );
+
+        std::fs::create_dir_all(config_path.parent().unwrap()).unwrap();
+        let toml = "[models]\r\ndefault = \"yurrouter\"\r\n[model.yurrouter]\r\nmodel = \"openai/gpt\"\r\nbase_url = \"http://localhost:20129/v1\"\r\ncontext_window = 128000.0\r\napi_backend = \"chat_completions\"\r\n[subagents.models]\r\ngeneral-purpose = \"yurrouter-general-purpose\"\r\nexplore = \"lain\"\r\n[model.yurrouter-general-purpose]\r\nmodel = \"openai/mini\"\r\nbase_url = \"http://127.0.0.1:20129/v1\"\r\n";
+        std::fs::write(&config_path, toml).unwrap();
+        let v = grok_build_settings_response(&home, false).unwrap();
+        assert_eq!(
+            serde_json::to_string(&v).unwrap(),
+            format!(
+                r#"{{"installed":true,"settings":{{"model":{{"model":"openai/gpt","base_url":"http://localhost:20129/v1","name":null,"api_key":null,"api_backend":"chat_completions","context_window":128000,"raw":"model = \"openai/gpt\"\r\nbase_url = \"http://localhost:20129/v1\"\r\ncontext_window = 128000.0\r\napi_backend = \"chat_completions\"\r\n"}},"default":"yurrouter","subagentModels":{{"general-purpose":{{"model":"openai/mini","base_url":"http://127.0.0.1:20129/v1","name":null,"api_key":null,"api_backend":null,"context_window":null,"raw":"model = \"openai/mini\"\r\nbase_url = \"http://127.0.0.1:20129/v1\"\r\n"}},"explore":null,"plan":null}},"subagentMappings":{{"general-purpose":"yurrouter-general-purpose","explore":"lain","plan":null}}}},"hasYurRouter":true,"configPath":"{}"}}"#,
+                config_path.to_str().unwrap()
+            )
+        );
+
+        // Nilai context_window dibulatkan Number JS & null bila <= 0/Infinity.
+        assert_eq!(grok_context_window(Some("1.50")).unwrap(), json!(1.5));
+        assert_eq!(grok_context_window(Some("0")).unwrap(), Value::Null);
+        assert_eq!(grok_context_window(None).unwrap(), Value::Null);
+        assert_eq!(
+            grok_context_window(Some(&"9".repeat(400))).unwrap(),
+            Value::Null
+        );
+        // 1e21 -> format serde sama dengan JSON.stringify JS ("1e+21").
+        assert_eq!(
+            grok_context_window(Some("1000000000000000000000")).unwrap(),
+            json!(1e21)
+        );
+
+        // Section pertama menang; `[` di tengah baris bukan batas section;
+        // field boleh lintas baris sampai kutip penutup.
+        let parsed = parse_grok_build_config(
+            "[model.yurrouter]\nmodel = \"first\"\n[model.yurrouter]\nmodel = \"second\"\n",
+        )
+        .unwrap();
+        assert_eq!(parsed["model"]["model"], json!("first"));
+        // `[^"]*` JS boleh lintas baris: kutip penutup pertama menang.
+        let parsed = parse_grok_build_config(
+            "[model.yurrouter]\nbase_url = \"a\"\nname = \"unterminated\nname = \"ok\"\n",
+        )
+        .unwrap();
+        assert_eq!(parsed["model"]["name"], json!("unterminated\nname = "));
+        let parsed = parse_grok_build_config(
+            "x = \"[model.yurrouter]\"\n[model.yurrouter]\nbase_url = \"b\"\n",
+        )
+        .unwrap();
+        assert_eq!(parsed["model"]["base_url"], json!("b"));
+        let parsed = parse_grok_build_config(
+            "[model.yurrouter]\nmodel = \"a[b\"\nbase_url = \"http://x\"\n[other]\n",
+        )
+        .unwrap();
+        assert_eq!(parsed["model"]["model"], json!("a[b"));
+        assert_eq!(
+            parsed["model"]["raw"],
+            json!("model = \"a[b\"\nbase_url = \"http://x\"\n")
+        );
+
+        // Lone CR / U+2028 / non-UTF8 / direktori -> fallback Node.
+        for raw in [
+            "[model.yurrouter]\rbase_url = \"x\"",
+            "[model.yurrouter]\nbase_url = \"x\"\u{2028}",
+            "[model.yurrouter]\nbase_url = \"x\"\u{2029}",
+        ] {
+            std::fs::write(&config_path, raw).unwrap();
+            assert_eq!(
+                grok_build_settings_response(&home, false),
+                None,
+                "raw={raw:?}"
+            );
+        }
+        std::fs::write(&config_path, [0xff, 0xfe]).unwrap();
+        assert_eq!(grok_build_settings_response(&home, false), None);
+        std::fs::remove_file(&config_path).unwrap();
+        std::fs::create_dir_all(&config_path).unwrap();
+        assert_eq!(grok_build_settings_response(&home, false), None);
+
+        // Deteksi via ~/.grok/bin/grok (bukan only config).
+        std::fs::remove_dir_all(&config_path).unwrap();
+        let bin_path = home.join(".grok").join("bin").join("grok");
+        std::fs::create_dir_all(bin_path.parent().unwrap()).unwrap();
+        std::fs::write(&bin_path, "#!/bin/sh\nexit 0\n").unwrap();
+        let v = grok_build_settings_response(&home, false).unwrap();
+        assert_eq!(v["installed"], json!(true));
+        assert_eq!(v["hasYurRouter"], json!(false));
         std::fs::remove_dir_all(&home).ok();
     }
 }

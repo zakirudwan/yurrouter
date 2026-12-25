@@ -310,6 +310,9 @@ async fn main() {
         // mutasi tetap Node lewat proxy.
         .route("/api/cli-tools/codex-settings", any(api_route))
         .route("/api/cli-tools/deepseek-tui-settings", any(api_route))
+        // Batch API #43: GET /api/cli-tools/grok-build-settings
+        // read-only; mutasi POST/DELETE tetap Node lewat proxy.
+        .route("/api/cli-tools/grok-build-settings", any(api_route))
         // Batch API #29: GET /api/yur/health read-only
         // (yurHealthRollup -> matrix / stats model).
         .route("/api/yur/health", any(api_route))
@@ -480,6 +483,7 @@ const API_BATCH_PATHS: &[&str] = &[
     "/api/cli-tools/openclaw-settings",
     "/api/cli-tools/codex-settings",
     "/api/cli-tools/deepseek-tui-settings",
+    "/api/cli-tools/grok-build-settings",
     "/api/yur/health",
     "/api/yur/notifications",
     "/api/yur/rtk/filters",
@@ -538,7 +542,7 @@ fn is_api_batch_path(decoded: &str) -> bool {
         || lower.starts_with("/api/usage/stats/")
         || lower.starts_with("/api/usage/history/")
         || lower.starts_with("/api/usage/keys/")
-        // Subpath cli-tools profiles + claude/kilo/cline/droid/opencode/copilot/omp/smelt/crush/pi/devin/openclaw/codex/deepseek-tui-settings: sama.
+        // Subpath cli-tools profiles + claude/kilo/cline/droid/opencode/copilot/omp/smelt/crush/pi/devin/openclaw/codex/deepseek-tui/grok-build-settings: sama.
         || lower.starts_with("/api/cli-tools/hermes-profiles/")
         || lower.starts_with("/api/cli-tools/codex-profiles/")
         || lower.starts_with("/api/cli-tools/claude-settings/")
@@ -555,6 +559,7 @@ fn is_api_batch_path(decoded: &str) -> bool {
         || lower.starts_with("/api/cli-tools/openclaw-settings/")
         || lower.starts_with("/api/cli-tools/codex-settings/")
         || lower.starts_with("/api/cli-tools/deepseek-tui-settings/")
+        || lower.starts_with("/api/cli-tools/grok-build-settings/")
         // Subpath yur/health + notifications + rtk/filters +
         // routing/config + evals: sama.
         || lower.starts_with("/api/yur/health/")
@@ -1027,6 +1032,7 @@ const API_BATCH2_PATHS: &[&str] = &[
     "/api/cli-tools/openclaw-settings",
     "/api/cli-tools/codex-settings",
     "/api/cli-tools/deepseek-tui-settings",
+    "/api/cli-tools/grok-build-settings",
     "/api/yur/health",
     "/api/yur/notifications",
     "/api/yur/rtk/filters",
@@ -1881,6 +1887,16 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
                 // ~/.deepseek/config.toml (parser TOML line-based
                 // JS); mutasi POST/DELETE tetap Node.
                 match cli_settings::deepseek_route_response() {
+                    Some(v) => Batch2::Allow(v, false),
+                    None => Batch2::Fallback,
+                }
+            }
+            "/api/cli-tools/grok-build-settings" => {
+                // Batch #43 read-only: GET status/isi
+                // ~/.grok/config.toml (parser regex JS
+                // parseGrokBuildConfig); mutasi POST/DELETE
+                // tetap Node.
+                match cli_settings::grok_build_route_response() {
                     Some(v) => Batch2::Allow(v, false),
                     None => Batch2::Fallback,
                 }
@@ -5200,6 +5216,7 @@ async fn api_route(
         || path == "/api/cli-tools/openclaw-settings"
         || path == "/api/cli-tools/codex-settings"
         || path == "/api/cli-tools/deepseek-tui-settings"
+        || path == "/api/cli-tools/grok-build-settings"
         || path == "/api/yur/health"
         || path == "/api/yur/notifications"
         || path == "/api/yur/rtk/filters"
@@ -5551,6 +5568,18 @@ mod tests {
         assert!(!is_proxy_path("/api/cli-tools/deepseek-tui-settings-other"));
         assert!(!is_proxy_path(&percent_decode(
             "/api/cli-tools/deepseek-tui-settings/%2e%2e/settings"
+        )));
+        // Batch #43: grok-build-settings persis + varian/subpath
+        // fallback, traversal bukan.
+        assert!(is_proxy_path("/api/cli-tools/grok-build-settings"));
+        assert!(is_proxy_path("/API/CLI-TOOLS/GROK-BUILD-SETTINGS/"));
+        assert!(is_proxy_path("/api/cli-tools/grok-build-settings/extra"));
+        assert!(!is_proxy_path(
+            r"/api/cli-tools/grok-build-settings\..\settings"
+        ));
+        assert!(!is_proxy_path("/api/cli-tools/grok-build-settings-other"));
+        assert!(!is_proxy_path(&percent_decode(
+            "/api/cli-tools/grok-build-settings/%2e%2e/settings"
         )));
         // Batch #29: claude-settings + yur/health persis +
         // varian/subpath fallback, traversal bukan.

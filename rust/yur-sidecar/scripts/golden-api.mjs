@@ -17304,13 +17304,372 @@ CREATE TABLE yurRoutingLog (
   } finally { pub42.child.kill(); }
 }
 
+// ===== Batch API #43: cli-tools grok-build-settings read-only =====
+// GET /api/cli-tools/grok-build-settings (HOME/.grok/config.toml,
+// parser regex parseGrokBuildConfig). Referensi parse memakai
+// src/lib/grokBuildConfig.js hidup; route GET direplikasi persis.
+{
+  const net = await import("node:net");
+  const repoRoot43 = path.resolve(here, "../../..");
+  const routeSrc43 = fs.readFileSync(
+    path.join(repoRoot43, "src/app/api/cli-tools/grok-build-settings/route.js"), "utf8");
+  const libSrc43 = fs.readFileSync(
+    path.join(repoRoot43, "src/lib/grokBuildConfig.js"), "utf8");
+  check("batch43 source assert route grok-build-settings",
+    [routeSrc43.includes('const getGrokDir = () => path.join(os.homedir(), ".grok");'),
+     routeSrc43.includes('const getGrokConfigPath = () => path.join(getGrokDir(), "config.toml");'),
+     routeSrc43.includes('const getGrokBinPath = () => path.join(getGrokDir(), "bin", "grok");'),
+     routeSrc43.includes('await execAsync(isWindows ? "where grok" : "which grok", { windowsHide: true });'),
+     routeSrc43.includes('if (error.code === "ENOENT") return "";'),
+     routeSrc43.includes('const hasYurRouterConfig = (settings) => Boolean(settings?.model?.base_url);'),
+     routeSrc43.includes('message: "Grok Build is not installed",'),
+     routeSrc43.includes('return NextResponse.json({ error: "Failed to check grok-build settings" }, { status: 500 });')],
+    [true, true, true, true, true, true, true, true]);
+  check("batch43 source assert parser grokBuildConfig",
+    [libSrc43.includes('export const GROK_MAIN_MODEL_SLOT = "yurrouter";'),
+     libSrc43.includes('export const GROK_SUBAGENT_TYPES = ["general-purpose", "explore", "plan"];'),
+     libSrc43.includes('const sectionRegExp = (section) =>'),
+     libSrc43.includes('^\\\\[${escapeRegExp(section)}\\\\][ \\\\t]*\\\\r?\\\\n((?:(?!\\\\[)[^\\\\r\\\\n]*\\\\r?\\\\n?)*)'),
+     libSrc43.includes('^[ \\\\t]*${escapeRegExp(key)}[ \\\\t]*=[ \\\\t]*"([^"]*)"'),
+     libSrc43.includes('^[ \\\\t]*${escapeRegExp(key)}[ \\\\t]*=[ \\\\t]*([0-9]+(?:\\\\.[0-9]+)?)'),
+     libSrc43.includes('const SUBAGENT_MODELS_SECTION = "subagents.models";'),
+     libSrc43.includes('sectionRegExp(`model.${slot}`)')],
+    [true, true, true, true, true, true, true, true]);
+
+  const { parseGrokBuildConfig: refParseGrok43 } = await import(
+    new URL("../../../src/lib/grokBuildConfig.js", import.meta.url));
+  const binFake43 = path.join(tmp, "bin43-fake");
+  const binEmpty43 = path.join(tmp, "bin43-empty");
+  fs.mkdirSync(binFake43, { recursive: true });
+  fs.mkdirSync(binEmpty43, { recursive: true });
+  fs.writeFileSync(path.join(binFake43, "grok"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  const PATH43_INSTALLED = `${binFake43}:/usr/bin:/bin`;
+  const PATH43_NOT = `${binEmpty43}:/usr/bin:/bin`;
+  const home43 = path.join(tmp, "home43");
+  const home43b = path.join(tmp, "home43b");
+  const h43 = "/api/cli-tools/grok-build-settings";
+  const grokPath43 = path.join(home43, ".grok", "config.toml");
+  const write43 = (file, content) => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, content);
+  };
+  const refGrok43 = (home, whichOk) => {
+    const cp = path.join(home, ".grok", "config.toml");
+    const bp = path.join(home, ".grok", "bin", "grok");
+    let installed = whichOk;
+    if (!installed) {
+      for (const candidate of [bp, cp]) {
+        try { fs.accessSync(candidate); installed = true; break; } catch { /* try next */ }
+      }
+    }
+    if (!installed) {
+      return { installed: false, settings: null, message: "Grok Build is not installed" };
+    }
+    let toml;
+    try {
+      toml = fs.readFileSync(cp, "utf-8");
+    } catch (error) {
+      if (error.code === "ENOENT") toml = "";
+      else throw error;
+    }
+    const settings = refParseGrok43(toml);
+    return {
+      installed: true,
+      settings,
+      hasYurRouter: Boolean(settings?.model?.base_url),
+      configPath: cp,
+    };
+  };
+  const GROK43 = [
+    "# YurRouter grok config",
+    "[models]",
+    'default = "yurrouter"',
+    "",
+    "[subagents.models]",
+    'general-purpose = "yurrouter-general-purpose"',
+    'explore = "lain"',
+    'plan = "yurrouter-plan"',
+    "",
+    "[model.yurrouter]",
+    'model = "openai/gpt"',
+    'base_url = "http://localhost:20129/v1"',
+    'name = "YurRouter"',
+    'api_key = "sk-x"',
+    'api_backend = "chat_completions"',
+    "context_window = 128000",
+    "",
+    "[model.yurrouter-general-purpose]",
+    'model = "openai/mini"',
+    'base_url = "http://127.0.0.1:1/v1"',
+    "context_window = 32000.5",
+    "",
+    "[model.yurrouter-plan]",
+    'model = "openai/plan"',
+    'base_url = ""',
+    "",
+  ].join("\n");
+  write43(grokPath43, GROK43);
+
+  const cli43 = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    HOME: home43, PATH: PATH43_INSTALLED,
+  });
+  try {
+    const rGrok43 = await rawReq(cli43.port, h43, auth);
+    check("grok-build-settings terpasang persis referensi + urutan kunci",
+      [rGrok43.status, rGrok43.headers.vary,
+       Object.keys(rGrok43.json || {}), rGrok43.json],
+      [200, "Origin",
+       ["installed", "settings", "hasYurRouter", "configPath"],
+       refGrok43(home43, true)]);
+    check("grok-build-settings urutan kunci settings JS",
+      [Object.keys(rGrok43.json?.settings || {}),
+       Object.keys(rGrok43.json?.settings?.model || {}),
+       Object.keys(rGrok43.json?.settings?.subagentModels || {}),
+       Object.keys(rGrok43.json?.settings?.subagentMappings || {})],
+      [["model", "default", "subagentModels", "subagentMappings"],
+       ["model", "base_url", "name", "api_key", "api_backend", "context_window", "raw"],
+       ["general-purpose", "explore", "plan"],
+       ["general-purpose", "explore", "plan"]]);
+    check("grok-build-settings body byte-identik JSON.stringify referensi",
+      rGrok43.body, JSON.stringify(refGrok43(home43, true)));
+    check("grok-build-settings query diabaikan",
+      (await rawReq(cli43.port, `${h43}?x=1`, auth)).json,
+      refGrok43(home43, true));
+    check("grok-build-settings CLI token",
+      (await rawReq(cli43.port, h43, { "x-9r-cli-token": CLI_TOKEN })).json,
+      refGrok43(home43, true));
+    {
+      const rAnon = await rawReq(cli43.port, h43);
+      check("grok-build-settings anon 401 + vary",
+        [rAnon.status, rAnon.json, rAnon.headers.vary],
+        [401, { error: "Unauthorized" }, "Origin"]);
+    }
+    setSettings({ requireLogin: false });
+    check("grok-build-settings requireLogin=false lokal 200 + origin asing 401",
+      [(await rawReq(cli43.port, h43,
+         { host: `127.0.0.1:${cli43.port}` })).status,
+       (await rawReq(cli43.port, h43,
+         { origin: "https://evil.example" })).status],
+      [200, 401]);
+    setSettings({ password: "$2a$hash" });
+
+    // Varian isi config.toml yang tetap dijawab Rust (subset pasti).
+    for (const [label, content] of [
+      ["empty", ""],
+      ["tanpa section", 'model = "x"\nbase_url = "y"\n'],
+      ["section EOF tanpa newline", '[model.yurrouter]'],
+      ["header trailing spasi-tab", '[model.yurrouter] \t\nbase_url = "http://x"\n'],
+      ["header trailing komentar", '[model.yurrouter] # c\nbase_url = "http://x"\n'],
+      ["duplikat section", '[model.yurrouter]\nmodel = "first"\nbase_url = "http://first"\n'
+        + '[model.yurrouter]\nmodel = "second"\nbase_url = "http://second"\n'],
+      ["kurung siku di tengah nilai", '[model.yurrouter]\nmodel = "a[b"\nbase_url = "http://x"\n'
+        + '[other]\nmodel = "z"\n'],
+      ["nilai lintas baris", '[model.yurrouter]\nmodel = "line1\nline2"\nbase_url = "http://x"\n'],
+      ["kutip belum ditutup", '[model.yurrouter]\nname = "unterminated\nname = "ok"\n'
+        + 'base_url = "http://x"\n'],
+      ["prefix key model_x", '[model.yurrouter]\nmodel_x = "no"\nmodel = "yes"\n'
+        + 'base_url = "http://x"\n'],
+      ["indentasi tab spasi", '[model.yurrouter]\n\t  base_url = "http://x"\n   model\t=\t"m"\n'],
+      ["single quote tidak cocok", "[model.yurrouter]\nmodel = 'm'\nbase_url = 'http://x'\n"],
+      ["komentar sesudah nilai", '[model.yurrouter]\nname = "a" # komentar\nbase_url = "http://x"\n'],
+      ["baris kurung siku malformed menghentikan body",
+        '[model.yurrouter]\nmodel = "m"\n[not real\nbase_url = "http://x"\n'],
+      ["CRLF", '[models]\r\ndefault = "yurrouter"\r\n[model.yurrouter]\r\nmodel = "m"\r\n'
+        + 'base_url = "http://x"\r\ncontext_window = 128000.0\r\n'],
+      ["BOM sebelum section", '\uFEFF[model.yurrouter]\nbase_url = "http://x"\n'],
+      ["context_window 00128", '[model.yurrouter]\nbase_url = "http://x"\n'
+        + 'context_window = 00128\n'],
+      ["context_window desimal", '[model.yurrouter]\nbase_url = "http://x"\n'
+        + 'context_window = 128.50\n'],
+      ["context_window nol", '[model.yurrouter]\nbase_url = "http://x"\ncontext_window = 0\n'],
+      ["context_window nol desimal", '[model.yurrouter]\nbase_url = "http://x"\n'
+        + 'context_window = 0.0\n'],
+      ["context_window 1e3", '[model.yurrouter]\nbase_url = "http://x"\ncontext_window = 1e3\n'],
+      ["context_window negatif", '[model.yurrouter]\nbase_url = "http://x"\n'
+        + 'context_window = -5\n'],
+      ["context_window titik depan", '[model.yurrouter]\nbase_url = "http://x"\n'
+        + 'context_window = .5\n'],
+      ["context_window titik akhir", '[model.yurrouter]\nbase_url = "http://x"\n'
+        + 'context_window = 128.\n'],
+      ["context_window overflow", '[model.yurrouter]\nbase_url = "http://x"\n'
+        + `context_window = ${"9".repeat(400)}\n`],
+      ["context_window max safe", '[model.yurrouter]\nbase_url = "http://x"\n'
+        + 'context_window = 9007199254740991\n'],
+      ["context_window 1e21 aman", '[model.yurrouter]\nbase_url = "http://x"\n'
+        + 'context_window = 1000000000000000000000\n'],
+      ["unicode dan backslash", '[model.yurrouter]\nname = "héllo 世界"\n'
+        + 'api_key = "a\\b"\nbase_url = "http://x"\n'],
+      ["section lain sebelum model", '[models]\ndefault = "x"\n[other]\nfoo = "bar"\n'
+        + '[model.yurrouter]\nbase_url = "http://x"\n'],
+      ["subagent mapping non-slot", '[subagents.models]\ngeneral-purpose = "custom-slot"\n'
+        + 'explore = "yurrouter-explore"\nplan = "yurrouter-plan"\n'
+        + '[model.custom-slot]\nbase_url = "http://should-not"\n'
+        + '[model.yurrouter-explore]\nbase_url = "http://explore"\n'
+        + '[model.yurrouter-plan]\nbase_url = "http://plan"\n'],
+      ["model.yurrouterX bukan yurrouter", '[model.yurrouterX]\nbase_url = "http://x"\n'],
+    ]) {
+      write43(grokPath43, content);
+      const r = await rawReq(cli43.port, h43, auth);
+      const ref = refGrok43(home43, true);
+      check(`grok-build-settings ${label} sesuai referensi`,
+        [r.status, r.json, r.body],
+        [200, ref, JSON.stringify(ref)]);
+    }
+
+    // Fallback: pola yang tidak dicerminkan aman -> proxy Node.
+    const hitsFallback43 = fallbackHits;
+    for (const [label, content] of [
+      ["lone CR", '[model.yurrouter]\rbase_url = "http://x"'],
+      ["U+2028", '[model.yurrouter]\nbase_url = "http://x"\u2028'],
+      ["U+2029", '[model.yurrouter]\nbase_url = "http://x"\u2029'],
+      ["context_window 1e20", '[model.yurrouter]\nbase_url = "http://x"\n'
+        + 'context_window = 100000000000000000000\n'],
+    ]) {
+      write43(grokPath43, content);
+      const hits = fallbackHits;
+      const r = await rawReq(cli43.port, h43, auth);
+      check(`grok-build-settings ${label} fallback Node`,
+        [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+        [200, true, h43, hits + 1]);
+    }
+    for (const [label, prepare] of [
+      ["file >1 MiB", () => write43(grokPath43, " ".repeat(1024 * 1024 + 10))],
+      ["non-UTF8", () => write43(grokPath43, Buffer.from([0xff, 0xfe, 0x00]))],
+      ["direktori", () => { fs.rmSync(grokPath43, { force: true });
+        fs.mkdirSync(grokPath43, { recursive: true }); }],
+    ]) {
+      prepare();
+      const hits = fallbackHits;
+      const r = await rawReq(cli43.port, h43, auth);
+      check(`grok-build-settings ${label} fallback Node`,
+        [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+        [200, true, h43, hits + 1]);
+    }
+    check("grok-build-settings jumlah fallback tepat",
+      fallbackHits, hitsFallback43 + 4 + 3);
+    fs.rmSync(grokPath43, { recursive: true, force: true });
+    write43(grokPath43, GROK43);
+    const rRecover43 = await rawReq(cli43.port, h43, auth);
+    check("grok-build-settings pulih sesudah fallback",
+      [rRecover43.status, rRecover43.json],
+      [200, refGrok43(home43, true)]);
+  } finally { cli43.child.kill(); }
+
+  // Tanpa binary di PATH: deteksi via ~/.grok/bin/grok atau config.
+  const cli43b = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    HOME: home43b, PATH: PATH43_NOT,
+  });
+  try {
+    const grokPath43b = path.join(home43b, ".grok", "config.toml");
+    const grokBin43b = path.join(home43b, ".grok", "bin", "grok");
+    const rNone = await rawReq(cli43b.port, h43, auth);
+    check("grok-build-settings tidak terpasang persis referensi + urutan kunci",
+      [rNone.status, rNone.headers.vary, Object.keys(rNone.json || {}), rNone.json],
+      [200, "Origin", ["installed", "settings", "message"],
+       refGrok43(home43b, false)]);
+    write43(grokBin43b, "#!/bin/sh\nexit 0\n");
+    const rBinOnly = await rawReq(cli43b.port, h43, auth);
+    check("grok-build-settings bin saja -> terpasang, config ENOENT",
+      [rBinOnly.status, rBinOnly.json], [200, refGrok43(home43b, false)]);
+    fs.rmSync(grokBin43b);
+    write43(grokPath43b, '[model.yurrouter]\nbase_url = "http://127.0.0.1:1/v1"\n');
+    const rFileOnly = await rawReq(cli43b.port, h43, auth);
+    check("grok-build-settings file saja -> terpasang",
+      [rFileOnly.status, rFileOnly.json], [200, refGrok43(home43b, false)]);
+    fs.rmSync(grokPath43b);
+    const rGone = await rawReq(cli43b.port, h43, auth);
+    check("grok-build-settings file dihapus -> tidak terpasang lagi",
+      [rGone.status, rGone.json], [200, refGrok43(home43b, false)]);
+  } finally { cli43b.child.kill(); }
+
+  // HOME relatif -> fallback Node.
+  const cli43rel = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    HOME: "relative-home43", PATH: PATH43_NOT,
+  });
+  try {
+    const hits = fallbackHits;
+    const r = await rawReq(cli43rel.port, h43, auth);
+    check("grok-build-settings HOME relatif fallback Node",
+      [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+      [200, true, h43, hits + 1]);
+  } finally { cli43rel.child.kill(); }
+
+  // Varian method/path/HEAD/header ganda: fallback Node.
+  const cli43c = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    HOME: home43, PATH: PATH43_INSTALLED,
+  });
+  try {
+    const base = "grok-build-settings";
+    const encoded = "/api/cli-tools/%67rok-build-settings";
+    for (const [desc, method, p] of [
+      ["POST method", "POST", `/api/cli-tools/${base}`],
+      ["DELETE method", "DELETE", `/api/cli-tools/${base}`],
+      ["PUT method", "PUT", `/api/cli-tools/${base}`],
+      ["kapital", "GET", `/API/CLI-TOOLS/${base.toUpperCase()}`],
+      ["trailing slash", "GET", `/api/cli-tools/${base}/`],
+      ["subpath", "GET", `/api/cli-tools/${base}/extra`],
+      ["persen-encode", "GET", encoded],
+    ]) {
+      const hits = fallbackHits;
+      const r = await rawReq(cli43c.port, p, auth, method);
+      check(`grok-build-settings varian ${desc} fallback Node`,
+        [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+        [200, true, p, hits + 1]);
+    }
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli43c.port, `/api/cli-tools/${base}`, auth, "HEAD");
+      check("grok-build-settings HEAD fallback Node",
+        [r.status, fallbackHits], [200, hits + 1]);
+    }
+    {
+      const hits = fallbackHits;
+      const buf = await new Promise((resolve, reject) => {
+        const sock = net.connect(cli43c.port, "127.0.0.1", () => {
+          sock.write(`GET /api/cli-tools/${base} HTTP/1.1\r\n` +
+            "Host: 127.0.0.1\r\n" +
+            `Cookie: ${auth.cookie}\r\nx-yur-public: 1\r\n` +
+            "x-yur-public: 1\r\nConnection: close\r\n\r\n");
+        });
+        let data = "";
+        const timer = setTimeout(() => {
+          sock.destroy(); resolve(data);
+        }, 5000);
+        sock.on("data", (c) => data += c);
+        sock.on("end", () => { clearTimeout(timer); resolve(data); });
+        sock.on("error", (e) => { clearTimeout(timer); reject(e); });
+      });
+      check("grok-build-settings header x-yur-public ganda fallback",
+        [buf.includes('"fallback":true'), fallbackHits],
+        [true, hits + 1]);
+    }
+  } finally { cli43c.child.kill(); }
+
+  // Mode publik: route 404 sebelum handler.
+  const pub43 = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    YUR_PUBLIC_MODE: "1", HOME: home43, PATH: PATH43_INSTALLED,
+  });
+  try {
+    const pubHeaders43 = { "x-yur-public": "1", ...auth };
+    const r = await rawReq(pub43.port, h43, pubHeaders43);
+    check("mode publik grok-build-settings 43 404",
+      [r.status, r.json, r.headers.vary],
+      [404, { error: "Not found" }, "Origin"]);
+  } finally { pub43.child.kill(); }
+}
+
 mock.close();
 db.close();
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`golden-api: ${pass}/${pass + fail} pass`);
 // Total korpus dikunci persis: batch baru wajib menaikkan angka ini
 // bersama ledger paritas (docs/rust-parity-ledger.md), bukan diam-diam.
-const EXPECTED_GOLDEN_TOTAL = 2646;
+const EXPECTED_GOLDEN_TOTAL = 2710;
 if (pass + fail !== EXPECTED_GOLDEN_TOTAL) {
   console.error(`golden-api: total ${pass + fail} != terkunci ${EXPECTED_GOLDEN_TOTAL}`);
   process.exit(1);
