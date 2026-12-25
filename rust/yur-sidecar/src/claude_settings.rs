@@ -67,6 +67,29 @@ pub(crate) fn read_jsonc(path: &Path) -> Option<Option<Value>> {
     }
 }
 
+/// Baca JSON polos (tanpa strip trailing comma): `JSON.parse`
+/// persis. `Some(None)` = file hilang / JSON rusak -> JS catch
+/// mengembalikan null; `Some(Some(v))` = nilai; `None` =
+/// fallback Node (cap/UTF-8/direktori/angka/eksponen/kedalaman/
+/// surrogate). Angka wajib lolos `json_js_stringify_safe`.
+pub(crate) fn read_json_plain(path: &Path) -> Option<Option<Value>> {
+    match read_text_capped_raw(path) {
+        ReadText::Missing => Some(None),
+        ReadText::Fallback => None,
+        ReadText::Text(text) => match parse_js_json(&text) {
+            None => None,
+            Some(None) => Some(None),
+            Some(Some(v)) => {
+                if json_js_stringify_safe(&v) {
+                    Some(Some(v))
+                } else {
+                    None
+                }
+            }
+        },
+    }
+}
+
 /// Akses properti berantai `obj?.a?.b` lalu `!!` (truthiness JS).
 fn nested_truthy(v: &Value, keys: &[&str]) -> bool {
     let mut cur = v;
@@ -173,6 +196,31 @@ mod tests {
         );
         // Tanpa koma di depan bracket: tidak berubah.
         assert_eq!(strip_trailing_commas(r#"{"a":1}"#), r#"{"a":1}"#);
+    }
+
+    #[test]
+    fn read_json_plain_kontrak_dan_number_out_of_range() {
+        let dir = std::env::temp_dir().join(format!("yur-rjp-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("config.json");
+        assert_eq!(read_json_plain(&file), Some(None));
+        for body in [
+            r#"{"x":9e308}"#.to_string(),
+            format!(r#"{{"x":{}}}"#, "9".repeat(310)),
+            r#"{"x":1.0}"#.to_string(),
+            r#"{"x":-0}"#.to_string(),
+        ] {
+            std::fs::write(&file, &body).unwrap();
+            assert_eq!(read_json_plain(&file), None, "{body}");
+        }
+        std::fs::write(&file, r#"{"2":"b","1":"a"}"#).unwrap();
+        assert_eq!(
+            serde_json::to_string(&read_json_plain(&file).unwrap().unwrap()).unwrap(),
+            r#"{"2":"b","1":"a"}"#
+        );
+        std::fs::write(&file, "{rusak").unwrap();
+        assert_eq!(read_json_plain(&file), Some(None));
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

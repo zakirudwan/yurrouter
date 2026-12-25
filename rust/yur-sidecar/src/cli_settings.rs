@@ -47,6 +47,22 @@
 //! - `currentModel` / `currentUrl` = `entry?.models?.[0]?.id|url ||
 //!   null` (truthy; falsy -> null).
 //!
+//! Batch API #39: GET /api/cli-tools/omp-settings dan
+//! GET /api/cli-tools/smelt-settings read-only
+//! (docs/rust-cli-tools-omp-smelt-spec.md). Cermin route GET
+//! masing-masing:
+//! - OMP: `~/.omp/agent/models.yml` teks mentah; terpasang bila
+//!   `which omp` atau `agent.db`/`models.yml` ada. `hasYurRouter`
+//!   = isi mengandung `yurrouter:` atau `localhost:20129`.
+//!   Respons terpasang `{ installed, hasYurRouter, configPath }`
+//!   atau `{ installed:false, config:null, message }`.
+//! - Smelt: `~/.smelt/config.json` JSON polos (bukan JSONC);
+//!   terpasang bila `which smelt` atau file ada. `hasYurRouter` =
+//!   `_managedBy === "yurrouter"` atau `baseUrl` string non-kosong
+//!   mengandung `20129`. Respons `{ installed, config,
+//!   hasYurRouter, configPath }` atau `{ installed:false,
+//!   config:null, message }`.
+//!
 //! Mutasi POST/DELETE tetap Node. Apa pun di luar subset pasti
 //! (file >1 MiB, non-UTF8, direktori, angka yang representasi
 //! serde-nya beda dari JSON.stringify JS, baseUrl/baseURL truthy
@@ -59,13 +75,15 @@ use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 
 use crate::api::{js_ordered, js_truthy, json_index_key};
-use crate::claude_settings::{cli_found, read_jsonc};
-use crate::cli_profiles::home_from_env;
+use crate::claude_settings::{cli_found, read_json_plain, read_jsonc};
+use crate::cli_profiles::{home_from_env, read_text_capped_raw, ReadText};
 
 const KILO_NOT_INSTALLED: &str = "Kilo Code CLI is not installed";
 const CLINE_NOT_INSTALLED: &str = "Cline CLI is not installed";
 const DROID_NOT_INSTALLED: &str = "Factory Droid CLI is not installed";
 const OPENCODE_NOT_INSTALLED: &str = "OpenCode CLI is not installed";
+const OMP_NOT_INSTALLED: &str = "Oh My Pi is not installed";
+const SMELT_NOT_INSTALLED: &str = "Smelt CLI is not installed";
 
 fn path_exists(path: &Path) -> bool {
     std::fs::metadata(path).is_ok()
@@ -512,6 +530,103 @@ pub fn copilot_route_response() -> Option<Value> {
     copilot_settings_response(&home)
 }
 
+/// `getOmpDir()` route omp-settings: `~/.omp/agent`.
+pub fn omp_agent_dir(home: &Path) -> PathBuf {
+    home.join(".omp").join("agent")
+}
+
+/// GET /api/cli-tools/omp-settings dengan `checkOmpInstalled`
+/// (which, agent.db, models.yml) + `hasYurRouterInYml` dari isi
+/// mentah models.yml.
+pub fn omp_settings_response(home: &Path, which_ok: bool) -> Option<Value> {
+    let dir = omp_agent_dir(home);
+    let db_path = dir.join("agent.db");
+    let yml_path = dir.join("models.yml");
+    let installed = which_ok || path_exists(&db_path) || path_exists(&yml_path);
+    let mut out = Map::new();
+    if !installed {
+        out.insert("installed".into(), json!(false));
+        out.insert("config".into(), Value::Null);
+        out.insert("message".into(), json!(OMP_NOT_INSTALLED));
+        return Some(Value::Object(out));
+    }
+    // readModelsYml: fs.readFile; error apa pun -> "". Hanya
+    // ENOENT yang dipetakan langsung; kasus lain (cap/UTF-8/
+    // direktori/error baca) -> fallback Node utuh.
+    let content = match read_text_capped_raw(&yml_path) {
+        ReadText::Text(text) => text,
+        ReadText::Missing => String::new(),
+        ReadText::Fallback => return None,
+    };
+    let has_yur = content.contains("yurrouter:") || content.contains("localhost:20129");
+    let yml_path = yml_path.to_str()?;
+    out.insert("installed".into(), json!(true));
+    out.insert("hasYurRouter".into(), json!(has_yur));
+    out.insert("configPath".into(), json!(yml_path));
+    Some(Value::Object(out))
+}
+
+/// `getSmeltConfigPath()` route smelt-settings:
+/// `~/.smelt/config.json`.
+pub fn smelt_config_path(home: &Path) -> PathBuf {
+    home.join(".smelt").join("config.json")
+}
+
+/// `hasYurRouterConfig(settings)` route smelt: hanya object yang
+/// bisa true; `_managedBy === "yurrouter"` atau `baseUrl` string
+/// non-kosong mengandung `"20129"`.
+pub fn smelt_has_yur(config: Option<&Value>) -> bool {
+    let Some(Value::Object(map)) = config else {
+        return false;
+    };
+    if matches!(map.get("_managedBy"), Some(Value::String(s)) if s == "yurrouter") {
+        return true;
+    }
+    matches!(
+        map.get("baseUrl"),
+        Some(Value::String(s)) if !s.is_empty() && s.contains("20129")
+    )
+}
+
+/// GET /api/cli-tools/smelt-settings dengan `checkSmeltInstalled`
+/// (which atau configPath ada) + `readConfig` JSON polos
+/// (JSON.parse; gagal/hilang -> null).
+pub fn smelt_settings_response(home: &Path, which_ok: bool) -> Option<Value> {
+    let config_path = smelt_config_path(home);
+    let installed = which_ok || path_exists(&config_path);
+    let mut out = Map::new();
+    if !installed {
+        out.insert("installed".into(), json!(false));
+        out.insert("config".into(), Value::Null);
+        out.insert("message".into(), json!(SMELT_NOT_INSTALLED));
+        return Some(Value::Object(out));
+    }
+    let config = read_json_plain(&config_path)?;
+    let has_yur = smelt_has_yur(config.as_ref());
+    let config_path = config_path.to_str()?;
+    out.insert("installed".into(), json!(true));
+    out.insert(
+        "config".into(),
+        match &config {
+            Some(v) => js_ordered(v),
+            None => Value::Null,
+        },
+    );
+    out.insert("hasYurRouter".into(), json!(has_yur));
+    out.insert("configPath".into(), json!(config_path));
+    Some(Value::Object(out))
+}
+
+pub fn omp_route_response() -> Option<Value> {
+    let home = home_from_env()?;
+    omp_settings_response(&home, cli_found("omp"))
+}
+
+pub fn smelt_route_response() -> Option<Value> {
+    let home = home_from_env()?;
+    smelt_settings_response(&home, cli_found("smelt"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -882,6 +997,186 @@ mod tests {
         // angka format serde beda JS -> fallback.
         std::fs::write(&file, r#"[{"name":"YurRouter","x":1.0}]"#).unwrap();
         assert_eq!(copilot_settings_response(&home), None);
+
+        std::fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
+    fn omp_settings_output_dan_fallback() {
+        let home = std::env::temp_dir().join(format!("yur-omp-test-{}", std::process::id()));
+        let dir = omp_agent_dir(&home);
+        let yml = dir.join("models.yml");
+
+        // Tidak terpasang: which false, agent.db/models.yml tidak ada.
+        let v = omp_settings_response(&home, false).unwrap();
+        assert_eq!(
+            serde_json::to_string(&v).unwrap(),
+            r#"{"installed":false,"config":null,"message":"Oh My Pi is not installed"}"#
+        );
+
+        // which true tanpa file: terpasang, hasYurRouter false.
+        let v = omp_settings_response(&home, true).unwrap();
+        assert_eq!(
+            serde_json::to_string(&v).unwrap(),
+            format!(
+                r#"{{"installed":true,"hasYurRouter":false,"configPath":"{}"}}"#,
+                yml.to_str().unwrap()
+            )
+        );
+
+        // agent.db ada -> terpasang.
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("agent.db"), b"").unwrap();
+        let v = omp_settings_response(&home, false).unwrap();
+        assert_eq!(v["installed"], json!(true));
+        std::fs::remove_file(dir.join("agent.db")).unwrap();
+
+        // models.yml ada -> terpasang; substring match persis.
+        std::fs::write(&yml, b"providers:\n  yurrouter:\n    baseUrl: http://x\n").unwrap();
+        let v = omp_settings_response(&home, false).unwrap();
+        assert_eq!(v["installed"], json!(true));
+        assert_eq!(v["hasYurRouter"], json!(true));
+        assert_eq!(v["configPath"], json!(yml.to_str().unwrap()));
+
+        std::fs::write(
+            &yml,
+            b"providers:\n  local:\n    url: http://localhost:20129/v1\n",
+        )
+        .unwrap();
+        assert_eq!(
+            omp_settings_response(&home, false).unwrap()["hasYurRouter"],
+            json!(true)
+        );
+        // Case-sensitive dan tidak cocok substring lain.
+        std::fs::write(
+            &yml,
+            b"providers:\n  YurRouter:\n    url: http://localhost:2012\n",
+        )
+        .unwrap();
+        assert_eq!(
+            omp_settings_response(&home, false).unwrap()["hasYurRouter"],
+            json!(false)
+        );
+        std::fs::write(&yml, b"").unwrap();
+        assert_eq!(
+            omp_settings_response(&home, false).unwrap()["hasYurRouter"],
+            json!(false)
+        );
+
+        // Non-UTF8 -> fallback.
+        std::fs::write(&yml, [0xff, 0xfe, 0x00]).unwrap();
+        assert_eq!(omp_settings_response(&home, false), None);
+
+        // Direktori di path models.yml -> fallback.
+        std::fs::remove_file(&yml).unwrap();
+        std::fs::create_dir_all(&yml).unwrap();
+        assert_eq!(omp_settings_response(&home, false), None);
+
+        std::fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
+    fn smelt_has_yur_varian() {
+        assert!(!smelt_has_yur(None));
+        assert!(!smelt_has_yur(Some(&json!(null))));
+        assert!(!smelt_has_yur(Some(&json!([]))));
+        assert!(!smelt_has_yur(Some(&json!("abc"))));
+        assert!(!smelt_has_yur(Some(&json!(true))));
+        assert!(!smelt_has_yur(Some(&json!({}))));
+        assert!(smelt_has_yur(Some(&json!({ "_managedBy": "yurrouter" }))));
+        assert!(!smelt_has_yur(Some(&json!({ "_managedBy": "YurRouter" }))));
+        assert!(smelt_has_yur(Some(
+            &json!({ "_managedBy": "yurrouter", "baseUrl": 1 })
+        )));
+        assert!(!smelt_has_yur(Some(&json!({ "baseUrl": 20129 }))));
+        assert!(!smelt_has_yur(Some(&json!({ "baseUrl": "" }))));
+        assert!(!smelt_has_yur(Some(
+            &json!({ "baseUrl": "http://localhost:20128/v1" })
+        )));
+        assert!(smelt_has_yur(Some(
+            &json!({ "baseUrl": "http://localhost:20129/v1" })
+        )));
+        assert!(smelt_has_yur(Some(&json!({ "baseUrl": "x20129y" }))));
+    }
+
+    #[test]
+    fn smelt_settings_output_dan_fallback() {
+        let home = std::env::temp_dir().join(format!("yur-smelt-test-{}", std::process::id()));
+        let file = smelt_config_path(&home);
+        let dir = file.parent().unwrap();
+
+        // Tidak terpasang.
+        let v = smelt_settings_response(&home, false).unwrap();
+        assert_eq!(
+            serde_json::to_string(&v).unwrap(),
+            r#"{"installed":false,"config":null,"message":"Smelt CLI is not installed"}"#
+        );
+
+        // which true, file hilang -> config null, installed true.
+        let v = smelt_settings_response(&home, true).unwrap();
+        assert_eq!(
+            serde_json::to_string(&v).unwrap(),
+            format!(
+                r#"{{"installed":true,"config":null,"hasYurRouter":false,"configPath":"{}"}}"#,
+                file.to_str().unwrap()
+            )
+        );
+
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(
+            &file,
+            r#"{"10":"x","2":"y","_managedBy":"yurrouter","nested":{"b":1,"2":2,"a":3}}"#,
+        )
+        .unwrap();
+        let v = smelt_settings_response(&home, false).unwrap();
+        assert_eq!(
+            serde_json::to_string(&v).unwrap(),
+            format!(
+                r#"{{"installed":true,"config":{{"2":"y","10":"x","_managedBy":"yurrouter","nested":{{"2":2,"b":1,"a":3}}}},"hasYurRouter":true,"configPath":"{}"}}"#,
+                file.to_str().unwrap()
+            )
+        );
+
+        // baseUrl string mengandung 20129.
+        std::fs::write(&file, r#"{"baseUrl":"http://localhost:20129/v1"}"#).unwrap();
+        assert_eq!(
+            smelt_settings_response(&home, false).unwrap()["hasYurRouter"],
+            json!(true)
+        );
+
+        // Trailing comma: JSON.parse gagal -> config null (TIDAK
+        // di-strip seperti route JSONC).
+        std::fs::write(&file, r#"{"_managedBy":"yurrouter",}"#).unwrap();
+        let v = smelt_settings_response(&home, false).unwrap();
+        assert_eq!(v["config"], Value::Null);
+        assert_eq!(v["hasYurRouter"], json!(false));
+
+        // Non-objek valid: config dipertahankan, hasYurRouter false.
+        for (body, expected_has) in [
+            ("[1,2]", false),
+            (r#""abc""#, false),
+            ("5", false),
+            ("true", false),
+            ("null", false),
+        ] {
+            std::fs::write(&file, body).unwrap();
+            let v = smelt_settings_response(&home, false).unwrap();
+            assert_eq!(v["hasYurRouter"], json!(expected_has));
+        }
+
+        // Angka format serde beda JS -> fallback.
+        std::fs::write(&file, r#"{"x":1.0}"#).unwrap();
+        assert_eq!(smelt_settings_response(&home, false), None);
+        // Integer tak aman -> fallback.
+        std::fs::write(&file, r#"{"x":9007199254740992}"#).unwrap();
+        assert_eq!(smelt_settings_response(&home, false), None);
+        // Non-UTF8 -> fallback.
+        std::fs::write(&file, [0xff, 0xfe]).unwrap();
+        assert_eq!(smelt_settings_response(&home, false), None);
+        // Direktori di path config -> fallback.
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir_all(&file).unwrap();
+        assert_eq!(smelt_settings_response(&home, false), None);
 
         std::fs::remove_dir_all(&home).ok();
     }

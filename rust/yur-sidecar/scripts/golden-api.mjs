@@ -15361,13 +15361,433 @@ CREATE TABLE yurRoutingLog (
   } finally { pub38.child.kill(); }
 }
 
+// ===== Batch API #39: cli-tools omp-settings + smelt-settings read-only =====
+// GET /api/cli-tools/omp-settings (HOME/.omp/agent/models.yml, which omp /
+// agent.db / models.yml) + GET /api/cli-tools/smelt-settings
+// (HOME/.smelt/config.json JSON polos, which smelt / file). Referensi route JS
+// direplikasi persis; konstanta dikunci source assert.
+{
+  const net = await import("node:net");
+  const repoRoot39 = path.resolve(here, "../../..");
+  const ompRouteSrc39 = fs.readFileSync(
+    path.join(repoRoot39, "src/app/api/cli-tools/omp-settings/route.js"), "utf8");
+  const smeltRouteSrc39 = fs.readFileSync(
+    path.join(repoRoot39, "src/app/api/cli-tools/smelt-settings/route.js"), "utf8");
+  check("batch39 source assert omp settings",
+    [ompRouteSrc39.includes('const getOmpDir = () => path.join(os.homedir(), ".omp", "agent");'),
+     ompRouteSrc39.includes('const getOmpDbPath = () => path.join(getOmpDir(), "agent.db");'),
+     ompRouteSrc39.includes('const getOmpModelsYmlPath = () => path.join(getOmpDir(), "models.yml");'),
+     ompRouteSrc39.includes('message: "Oh My Pi is not installed",'),
+     ompRouteSrc39.includes('return content.includes("yurrouter:") || content.includes("localhost:20129");'),
+     ompRouteSrc39.includes('configPath: getOmpModelsYmlPath(),'),
+     ompRouteSrc39.includes('installed: true,')],
+    [true, true, true, true, true, true, true]);
+  check("batch39 source assert smelt settings",
+    [smeltRouteSrc39.includes('const getSmeltConfigPath = () => path.join(os.homedir(), ".smelt", "config.json");'),
+     smeltRouteSrc39.includes('message: "Smelt CLI is not installed",'),
+     smeltRouteSrc39.includes('const content = await fs.readFile(getSmeltConfigPath(), "utf-8");'),
+     smeltRouteSrc39.includes('return JSON.parse(content);'),
+     smeltRouteSrc39.includes('settings._managedBy === "yurrouter" ||'),
+     smeltRouteSrc39.includes('(typeof settings.baseUrl === "string" && settings.baseUrl.length > 0 && settings.baseUrl.includes("20129"))'),
+     smeltRouteSrc39.includes('hasYurRouter: hasYurRouterConfig(config),'),
+     smeltRouteSrc39.includes('configPath: getSmeltConfigPath(),')],
+    [true, true, true, true, true, true, true, true]);
+
+  const binFake39 = path.join(tmp, "bin39-fake");
+  const binEmpty39 = path.join(tmp, "bin39-empty");
+  fs.mkdirSync(binFake39, { recursive: true });
+  fs.mkdirSync(binEmpty39, { recursive: true });
+  for (const name of ["omp", "smelt"]) {
+    fs.writeFileSync(path.join(binFake39, name),
+      "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  }
+  const PATH39_INSTALLED = `${binFake39}:/usr/bin:/bin`;
+  const PATH39_NOT = `${binEmpty39}:/usr/bin:/bin`;
+  const home39 = path.join(tmp, "home39");
+  const home39b = path.join(tmp, "home39b");
+  const write39 = (file, content) => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, content);
+  };
+  const ompYml39 = path.join(home39, ".omp", "agent", "models.yml");
+  const smeltPath39 = path.join(home39, ".smelt", "config.json");
+
+  const refOmp39 = (home, whichOk) => {
+    const dir = path.join(home, ".omp", "agent");
+    const dbp = path.join(dir, "agent.db");
+    const ymlp = path.join(dir, "models.yml");
+    let installed = whichOk;
+    if (!installed) {
+      try { fs.accessSync(dbp); installed = true; }
+      catch {
+        try { fs.accessSync(ymlp); installed = true; }
+        catch { installed = false; }
+      }
+    }
+    if (!installed) {
+      return { installed: false, config: null, message: "Oh My Pi is not installed" };
+    }
+    let content = "";
+    try { content = fs.readFileSync(ymlp, "utf-8"); } catch { content = ""; }
+    const hasYurRouter = (() => {
+      if (!content) return false;
+      return content.includes("yurrouter:") || content.includes("localhost:20129");
+    })();
+    return { installed: true, hasYurRouter, configPath: ymlp };
+  };
+  const refSmelt39 = (home, whichOk) => {
+    const cp = path.join(home, ".smelt", "config.json");
+    let installed = whichOk;
+    if (!installed) {
+      try { fs.accessSync(cp); installed = true; }
+      catch { installed = false; }
+    }
+    if (!installed) {
+      return { installed: false, config: null, message: "Smelt CLI is not installed" };
+    }
+    let config = null;
+    try { config = JSON.parse(fs.readFileSync(cp, "utf-8")); }
+    catch { config = null; }
+    const hasYurRouter = (() => {
+      if (!config) return false;
+      return config._managedBy === "yurrouter" ||
+        (typeof config.baseUrl === "string" && config.baseUrl.length > 0 &&
+         config.baseUrl.includes("20129"));
+    })();
+    return { installed: true, config, hasYurRouter, configPath: cp };
+  };
+
+  const OMP39_YML = "providers:\n  yurrouter:\n    baseUrl: http://localhost:20129/v1\n  other:\n    baseUrl: http://example.invalid/v1\n";
+  const SMELT39_JSON = '{"10":"ten","2":"two","_managedBy":"other","baseUrl":"http://localhost:20129/v1","nested":{"b":1,"2":2,"a":3}}';
+  write39(ompYml39, OMP39_YML);
+  write39(smeltPath39, SMELT39_JSON);
+
+  const cli39 = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    HOME: home39, PATH: PATH39_INSTALLED,
+  });
+  const h39Omp = "/api/cli-tools/omp-settings";
+  const h39Smelt = "/api/cli-tools/smelt-settings";
+  try {
+    const hitsCli39 = fallbackHits;
+    const resOmp = await rawReq(cli39.port, h39Omp, auth);
+    check("omp-settings terpasang persis referensi + urutan kunci",
+      [resOmp.status, resOmp.headers.vary,
+       Object.keys(resOmp.json || {}), resOmp.json],
+      [200, "Origin", ["installed", "hasYurRouter", "configPath"],
+       refOmp39(home39, true)]);
+    const resSmelt = await rawReq(cli39.port, h39Smelt, auth);
+    check("smelt-settings terpasang persis referensi + urutan kunci",
+      [resSmelt.status, resSmelt.headers.vary,
+       Object.keys(resSmelt.json || {}), resSmelt.json],
+      [200, "Origin", ["installed", "config", "hasYurRouter", "configPath"],
+       refSmelt39(home39, true)]);
+    check("smelt-settings urutan kunci config + nested JS",
+      [Object.keys(resSmelt.json?.config || {}),
+       Object.keys(resSmelt.json?.config?.nested || {})],
+      [["2", "10", "_managedBy", "baseUrl", "nested"],
+       ["2", "b", "a"]]);
+    check("omp-settings query diabaikan",
+      (await rawReq(cli39.port, `${h39Omp}?x=1`, auth)).json,
+      refOmp39(home39, true));
+    check("smelt-settings query diabaikan",
+      (await rawReq(cli39.port, `${h39Smelt}?x=1`, auth)).json,
+      refSmelt39(home39, true));
+    check("omp-settings CLI token",
+      (await rawReq(cli39.port, h39Omp,
+        { "x-9r-cli-token": CLI_TOKEN })).json,
+      refOmp39(home39, true));
+    check("smelt-settings CLI token",
+      (await rawReq(cli39.port, h39Smelt,
+        { "x-9r-cli-token": CLI_TOKEN })).json,
+      refSmelt39(home39, true));
+    for (const [label, p, ref] of [
+      ["omp", h39Omp, refOmp39], ["smelt", h39Smelt, refSmelt39],
+    ]) {
+      const r = await rawReq(cli39.port, p);
+      check(`${label}-settings anon 401 + vary`,
+        [r.status, r.json, r.headers.vary],
+        [401, { error: "Unauthorized" }, "Origin"]);
+    }
+    setSettings({ requireLogin: false });
+    check("omp/smelt requireLogin=false lokal 200 + origin asing 401",
+      [(await rawReq(cli39.port, h39Omp,
+         { host: `127.0.0.1:${cli39.port}` })).status,
+       (await rawReq(cli39.port, h39Omp,
+         { origin: "https://evil.example" })).status,
+       (await rawReq(cli39.port, h39Smelt,
+         { host: `127.0.0.1:${cli39.port}` })).status,
+       (await rawReq(cli39.port, h39Smelt,
+         { origin: "https://evil.example" })).status],
+      [200, 401, 200, 401]);
+    setSettings({ password: "$2a$hash" });
+
+    // Varian isi OMP models.yml yang tetap dijawab Rust.
+    for (const [label, body] of [
+      ["yurrouter: saja", "providers:\n  yurrouter:\n    baseUrl: http://x/v1\n"],
+      ["localhost:20129 saja", "url: http://localhost:20129/v1\n"],
+      ["tanpa keyword", "providers:\n  openai:\n    baseUrl: http://example.invalid/v1\n"],
+      ["case beda", "providers:\n  YurRouter:\n    url: http://LOCALHOST:20129\n"],
+      ["kosong", ""],
+    ]) {
+      write39(ompYml39, body);
+      const r = await rawReq(cli39.port, h39Omp, auth);
+      check(`omp-settings ${label} sesuai referensi`,
+        [r.status, r.json], [200, refOmp39(home39, true)]);
+    }
+    fs.rmSync(ompYml39);
+    check("omp-settings models.yml hilang (which sukses) sesuai referensi",
+      (await rawReq(cli39.port, h39Omp, auth)).json,
+      refOmp39(home39, true));
+
+    // Varian isi Smelt config.json yang tetap dijawab Rust.
+    for (const [label, body] of [
+      ["_managedBy yurrouter", '{"_managedBy":"yurrouter"}'],
+      ["_managedBy case beda", '{"_managedBy":"YurRouter","baseUrl":"x"}'],
+      ["baseUrl angka", '{"baseUrl":20129}'],
+      ["baseUrl kosong", '{"baseUrl":""}'],
+      ["baseUrl 20128", '{"baseUrl":"http://localhost:20128/v1"}'],
+      ["baseUrl 20129", '{"baseUrl":"http://localhost:20129/v1"}'],
+      ["float aman 1e21", '{"x":1e21}'],
+      ["array", "[1,2]"],
+      ["string", '"abc"'],
+      ["angka", "5"],
+      ["boolean", "true"],
+      ["null", "null"],
+      ["trailing comma", '{"_managedBy":"yurrouter",}'],
+      ["rusak", "{rusak"],
+      ["kosong", ""],
+    ]) {
+      write39(smeltPath39, body);
+      const r = await rawReq(cli39.port, h39Smelt, auth);
+      check(`smelt-settings ${label} sesuai referensi`,
+        [r.status, r.json], [200, refSmelt39(home39, true)]);
+    }
+    fs.rmSync(smeltPath39);
+    check("smelt-settings config hilang (which sukses) sesuai referensi",
+      (await rawReq(cli39.port, h39Smelt, auth)).json,
+      refSmelt39(home39, true));
+
+    check("omp/smelt nol fallback kasus subset awal",
+      fallbackHits, hitsCli39);
+
+    // Fallback OMP: file >1 MiB, non-UTF8, direktori.
+    write39(ompYml39, " ".repeat(1024 * 1024 + 10));
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli39.port, h39Omp, auth);
+      check("omp-settings file >1 MiB fallback Node",
+        [r.status, r.json?.fallback, fallbackHits],
+        [200, true, hits + 1]);
+    }
+    fs.writeFileSync(ompYml39, Buffer.from([0xff, 0xfe, 0x00]));
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli39.port, h39Omp, auth);
+      check("omp-settings non-UTF8 fallback Node",
+        [r.status, r.json?.fallback, fallbackHits],
+        [200, true, hits + 1]);
+    }
+    fs.rmSync(ompYml39);
+    fs.mkdirSync(ompYml39, { recursive: true });
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli39.port, h39Omp, auth);
+      check("omp-settings direktori fallback Node",
+        [r.status, r.json?.fallback, fallbackHits],
+        [200, true, hits + 1]);
+    }
+    fs.rmdirSync(ompYml39);
+    write39(ompYml39, OMP39_YML);
+
+    // Fallback Smelt: angka/eksponen/integer tak aman/surrogate/kedalaman/
+    // >1 MiB/non-UTF8/direktori.
+    for (const [label, body] of [
+      ["1e999", '[{"x":1e999}]'],
+      ["9e308", '{"_managedBy":"yurrouter","x":9e308}'],
+      ["integer 310 digit", `{"x":${"9".repeat(310)}}`],
+      ["1.0", '{"x":1.0}'],
+      ["1e20", '{"x":1e20}'],
+      ["-0", '{"x":-0}'],
+      ["integer tak aman", '{"x":9007199254740992}'],
+      ["surrogate tunggal", '{"x":"\\ud800"}'],
+      ["kedalaman >100", `${"[".repeat(120)}0${"]".repeat(120)}`],
+    ]) {
+      write39(smeltPath39, body);
+      const hits = fallbackHits;
+      const r = await rawReq(cli39.port, h39Smelt, auth);
+      check(`smelt-settings ${label} fallback Node`,
+        [r.status, r.json?.fallback, fallbackHits],
+        [200, true, hits + 1]);
+    }
+    write39(smeltPath39, " ".repeat(1024 * 1024 + 10));
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli39.port, h39Smelt, auth);
+      check("smelt-settings file >1 MiB fallback Node",
+        [r.status, r.json?.fallback, fallbackHits],
+        [200, true, hits + 1]);
+    }
+    fs.writeFileSync(smeltPath39, Buffer.from([0xff, 0xfe, 0x00]));
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli39.port, h39Smelt, auth);
+      check("smelt-settings non-UTF8 fallback Node",
+        [r.status, r.json?.fallback, fallbackHits],
+        [200, true, hits + 1]);
+    }
+    fs.rmSync(smeltPath39);
+    fs.mkdirSync(smeltPath39, { recursive: true });
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli39.port, h39Smelt, auth);
+      check("smelt-settings direktori fallback Node",
+        [r.status, r.json?.fallback, fallbackHits],
+        [200, true, hits + 1]);
+    }
+    fs.rmdirSync(smeltPath39);
+    write39(smeltPath39, SMELT39_JSON);
+    check("omp-settings pulih sesudah fallback",
+      (await rawReq(cli39.port, h39Omp, auth)).json,
+      refOmp39(home39, true));
+    check("smelt-settings pulih sesudah fallback",
+      (await rawReq(cli39.port, h39Smelt, auth)).json,
+      refSmelt39(home39, true));
+  } finally { cli39.child.kill(); }
+
+  // Tanpa binary di PATH: fs.access file menentukan.
+  const cli39b = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    HOME: home39b, PATH: PATH39_NOT,
+  });
+  try {
+    for (const [label, p, ref, keys] of [
+      ["omp", h39Omp, refOmp39, ["installed", "config", "message"]],
+      ["smelt", h39Smelt, refSmelt39, ["installed", "config", "message"]],
+    ]) {
+      const r = await rawReq(cli39b.port, p, auth);
+      check(`${label}-settings tidak terpasang persis referensi + urutan kunci`,
+        [r.status, r.headers.vary, Object.keys(r.json || {}), r.json],
+        [200, "Origin", keys, ref(home39b, false)]);
+    }
+    // agent.db saja -> OMP terpasang; models.yml hilang -> hasYurRouter false.
+    const ompDb39b = path.join(home39b, ".omp", "agent", "agent.db");
+    write39(ompDb39b, "");
+    check("omp-settings agent.db saja -> terpasang",
+      (await rawReq(cli39b.port, h39Omp, auth)).json,
+      refOmp39(home39b, false));
+    fs.rmSync(ompDb39b);
+    write39(path.join(home39b, ".omp", "agent", "models.yml"), OMP39_YML);
+    check("omp-settings models.yml saja -> terpasang",
+      (await rawReq(cli39b.port, h39Omp, auth)).json,
+      refOmp39(home39b, false));
+    write39(path.join(home39b, ".smelt", "config.json"), SMELT39_JSON);
+    check("smelt-settings config.json saja -> terpasang",
+      (await rawReq(cli39b.port, h39Smelt, auth)).json,
+      refSmelt39(home39b, false));
+    fs.rmSync(path.join(home39b, ".omp", "agent", "models.yml"));
+    fs.rmSync(path.join(home39b, ".smelt", "config.json"));
+    check("omp-settings file dihapus -> tidak terpasang lagi",
+      (await rawReq(cli39b.port, h39Omp, auth)).json,
+      refOmp39(home39b, false));
+    check("smelt-settings file dihapus -> tidak terpasang lagi",
+      (await rawReq(cli39b.port, h39Smelt, auth)).json,
+      refSmelt39(home39b, false));
+  } finally { cli39b.child.kill(); }
+
+  // HOME relatif -> fallback Node.
+  const cli39c = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    HOME: "relative-home39", PATH: PATH39_NOT,
+  });
+  try {
+    for (const p of [h39Omp, h39Smelt]) {
+      const hits = fallbackHits;
+      const r = await rawReq(cli39c.port, p, auth);
+      check(`${p} HOME relatif fallback Node`,
+        [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+        [200, true, p, hits + 1]);
+    }
+  } finally { cli39c.child.kill(); }
+
+  // Method/varian/subpath fallback Node utuh (mutasi POST/DELETE tetap Node).
+  const cli39d = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    HOME: home39, PATH: PATH39_INSTALLED,
+  });
+  try {
+    for (const base of ["omp-settings", "smelt-settings"]) {
+      for (const [label, method, p] of [
+        ["POST method", "POST", `/api/cli-tools/${base}`],
+        ["DELETE method", "DELETE", `/api/cli-tools/${base}`],
+        ["PUT method", "PUT", `/api/cli-tools/${base}`],
+        ["kapital", "GET", `/API/CLI-TOOLS/${base.toUpperCase()}`],
+        ["trailing slash", "GET", `/api/cli-tools/${base}/`],
+        ["subpath", "GET", `/api/cli-tools/${base}/extra`],
+        ["persen-encode", "GET", base === "omp-settings"
+          ? "/api/cli-tools/%6fmp-settings"
+          : "/api/cli-tools/%73melt-settings"],
+      ]) {
+        const hits = fallbackHits;
+        const r = await rawReq(cli39d.port, p, auth, method);
+        check(`${base} varian ${label} fallback Node`,
+          [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+          [200, true, p, hits + 1]);
+      }
+      {
+        const hits = fallbackHits;
+        const r = await rawReq(cli39d.port,
+          `/api/cli-tools/${base}`, auth, "HEAD");
+        check(`${base} HEAD fallback Node`,
+          [r.status, fallbackHits], [200, hits + 1]);
+      }
+      {
+        const hits = fallbackHits;
+        const buf = await new Promise((resolve, reject) => {
+          const sock = net.connect(cli39d.port, "127.0.0.1", () => {
+            sock.write(`GET /api/cli-tools/${base} HTTP/1.1\r\n` +
+              "Host: 127.0.0.1\r\n" +
+              `Cookie: ${auth.cookie}\r\nx-yur-public: 1\r\n` +
+              "x-yur-public: 1\r\nConnection: close\r\n\r\n");
+          });
+          let data = "";
+          const timer = setTimeout(() => {
+            sock.destroy(); resolve(data);
+          }, 5000);
+          sock.on("data", (c) => data += c);
+          sock.on("end", () => { clearTimeout(timer); resolve(data); });
+          sock.on("error", (e) => { clearTimeout(timer); reject(e); });
+        });
+        check(`${base} header x-yur-public ganda fallback`,
+          [buf.includes('"fallback":true'), fallbackHits],
+          [true, hits + 1]);
+      }
+    }
+  } finally { cli39d.child.kill(); }
+
+  // Mode publik: kedua route 404 sebelum handler.
+  const pub39 = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    YUR_PUBLIC_MODE: "1", HOME: home39, PATH: PATH39_INSTALLED,
+  });
+  try {
+    const pubHeaders39 = { "x-yur-public": "1", ...auth };
+    for (const p of [h39Omp, h39Smelt]) {
+      const r = await rawReq(pub39.port, p, pubHeaders39);
+      check(`mode publik ${p} 39 404`,
+        [r.status, r.json, r.headers.vary],
+        [404, { error: "Not found" }, "Origin"]);
+    }
+  } finally { pub39.child.kill(); }
+}
+
 mock.close();
 db.close();
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`golden-api: ${pass}/${pass + fail} pass`);
 // Total korpus dikunci persis: batch baru wajib menaikkan angka ini
 // bersama ledger paritas (docs/rust-parity-ledger.md), bukan diam-diam.
-const EXPECTED_GOLDEN_TOTAL = 2207;
+const EXPECTED_GOLDEN_TOTAL = 2288;
 if (pass + fail !== EXPECTED_GOLDEN_TOTAL) {
   console.error(`golden-api: total ${pass + fail} != terkunci ${EXPECTED_GOLDEN_TOTAL}`);
   process.exit(1);

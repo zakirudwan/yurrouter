@@ -290,6 +290,11 @@ async fn main() {
         // Batch API #38: GET /api/cli-tools/copilot-settings
         // read-only; mutasi POST/DELETE tetap Node lewat proxy.
         .route("/api/cli-tools/copilot-settings", any(api_route))
+        // Batch API #39: GET /api/cli-tools/omp-settings +
+        // GET /api/cli-tools/smelt-settings read-only; mutasi
+        // POST/DELETE tetap Node lewat proxy.
+        .route("/api/cli-tools/omp-settings", any(api_route))
+        .route("/api/cli-tools/smelt-settings", any(api_route))
         // Batch API #29: GET /api/yur/health read-only
         // (yurHealthRollup -> matrix / stats model).
         .route("/api/yur/health", any(api_route))
@@ -452,6 +457,8 @@ const API_BATCH_PATHS: &[&str] = &[
     "/api/cli-tools/droid-settings",
     "/api/cli-tools/opencode-settings",
     "/api/cli-tools/copilot-settings",
+    "/api/cli-tools/omp-settings",
+    "/api/cli-tools/smelt-settings",
     "/api/yur/health",
     "/api/yur/notifications",
     "/api/yur/rtk/filters",
@@ -510,7 +517,7 @@ fn is_api_batch_path(decoded: &str) -> bool {
         || lower.starts_with("/api/usage/stats/")
         || lower.starts_with("/api/usage/history/")
         || lower.starts_with("/api/usage/keys/")
-        // Subpath cli-tools profiles + claude/kilo/cline/droid/opencode/copilot-settings: sama.
+        // Subpath cli-tools profiles + claude/kilo/cline/droid/opencode/copilot/omp/smelt-settings: sama.
         || lower.starts_with("/api/cli-tools/hermes-profiles/")
         || lower.starts_with("/api/cli-tools/codex-profiles/")
         || lower.starts_with("/api/cli-tools/claude-settings/")
@@ -519,6 +526,8 @@ fn is_api_batch_path(decoded: &str) -> bool {
         || lower.starts_with("/api/cli-tools/droid-settings/")
         || lower.starts_with("/api/cli-tools/opencode-settings/")
         || lower.starts_with("/api/cli-tools/copilot-settings/")
+        || lower.starts_with("/api/cli-tools/omp-settings/")
+        || lower.starts_with("/api/cli-tools/smelt-settings/")
         // Subpath yur/health + notifications + rtk/filters +
         // routing/config + evals: sama.
         || lower.starts_with("/api/yur/health/")
@@ -983,6 +992,8 @@ const API_BATCH2_PATHS: &[&str] = &[
     "/api/cli-tools/droid-settings",
     "/api/cli-tools/opencode-settings",
     "/api/cli-tools/copilot-settings",
+    "/api/cli-tools/omp-settings",
+    "/api/cli-tools/smelt-settings",
     "/api/yur/health",
     "/api/yur/notifications",
     "/api/yur/rtk/filters",
@@ -1766,6 +1777,24 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
                 // ~/.config/Code/User/chatLanguageModels.json (atau
                 // path darwin) dari HOME; mutasi POST/DELETE tetap Node.
                 match cli_settings::copilot_route_response() {
+                    Some(v) => Batch2::Allow(v, false),
+                    None => Batch2::Fallback,
+                }
+            }
+            "/api/cli-tools/omp-settings" => {
+                // Batch #39 read-only: GET status/isi
+                // ~/.omp/agent/models.yml dari HOME; mutasi
+                // POST/DELETE tetap Node.
+                match cli_settings::omp_route_response() {
+                    Some(v) => Batch2::Allow(v, false),
+                    None => Batch2::Fallback,
+                }
+            }
+            "/api/cli-tools/smelt-settings" => {
+                // Batch #39 read-only: GET status/isi
+                // ~/.smelt/config.json dari HOME; mutasi
+                // POST/DELETE tetap Node.
+                match cli_settings::smelt_route_response() {
                     Some(v) => Batch2::Allow(v, false),
                     None => Batch2::Fallback,
                 }
@@ -5077,6 +5106,8 @@ async fn api_route(
         || path == "/api/cli-tools/droid-settings"
         || path == "/api/cli-tools/opencode-settings"
         || path == "/api/cli-tools/copilot-settings"
+        || path == "/api/cli-tools/omp-settings"
+        || path == "/api/cli-tools/smelt-settings"
         || path == "/api/yur/health"
         || path == "/api/yur/notifications"
         || path == "/api/yur/rtk/filters"
@@ -5352,6 +5383,24 @@ mod tests {
         assert!(!is_proxy_path("/api/cli-tools/copilot-settings-other"));
         assert!(!is_proxy_path(&percent_decode(
             "/api/cli-tools/copilot-settings/%2e%2e/settings"
+        )));
+        // Batch #39: omp-settings + smelt-settings persis +
+        // varian/subpath fallback, traversal bukan.
+        assert!(is_proxy_path("/api/cli-tools/omp-settings"));
+        assert!(is_proxy_path("/API/CLI-TOOLS/OMP-SETTINGS/"));
+        assert!(is_proxy_path("/api/cli-tools/omp-settings/extra"));
+        assert!(!is_proxy_path(r"/api/cli-tools/omp-settings\..\settings"));
+        assert!(!is_proxy_path("/api/cli-tools/omp-settings-other"));
+        assert!(!is_proxy_path(&percent_decode(
+            "/api/cli-tools/omp-settings/%2e%2e/settings"
+        )));
+        assert!(is_proxy_path("/api/cli-tools/smelt-settings"));
+        assert!(is_proxy_path("/API/CLI-TOOLS/SMELT-SETTINGS/"));
+        assert!(is_proxy_path("/api/cli-tools/smelt-settings/extra"));
+        assert!(!is_proxy_path(r"/api/cli-tools/smelt-settings\..\settings"));
+        assert!(!is_proxy_path("/api/cli-tools/smelt-settings-other"));
+        assert!(!is_proxy_path(&percent_decode(
+            "/api/cli-tools/smelt-settings/%2e%2e/settings"
         )));
         // Batch #29: claude-settings + yur/health persis +
         // varian/subpath fallback, traversal bukan.

@@ -82,8 +82,18 @@ pub(crate) fn parse_js_json(raw: &str) -> Option<Option<Value>> {
     }
     match serde_json::from_str::<Value>(raw) {
         Ok(v) => Some(Some(v)),
-        Err(_) if has_surrogate_escape(raw) => None,
-        Err(_) => Some(None),
+        Err(e) => {
+            // `9e308` (di bawah ambang exp >= 309) lolos
+            // has_overflow_exponent tapi overflow f64 di serde.
+            // JS menerimanya sebagai Infinity (lalu
+            // JSON.stringify -> null), jadi bukan JSON rusak:
+            // fallback Node utuh.
+            if has_surrogate_escape(raw) || e.to_string().contains("number out of range") {
+                None
+            } else {
+                Some(None)
+            }
+        }
     }
 }
 
@@ -510,6 +520,20 @@ mod tests {
             vec![("p".into(), "bukan-json".into())]
         )
         .is_some());
+    }
+
+    #[test]
+    fn parse_js_json_number_out_of_range_fallback() {
+        assert_eq!(
+            parse_js_json(r#"{"_managedBy":"yurrouter","x":9e308}"#),
+            None
+        );
+        assert_eq!(
+            parse_js_json(&format!(r#"{{"x":{}}}"#, "9".repeat(310))),
+            None
+        );
+        assert!(parse_js_json(r#"{"x":1e308}"#).unwrap().is_some());
+        assert!(parse_js_json(r#"{"x":1e21}"#).unwrap().is_some());
     }
 
     #[test]
