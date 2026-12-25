@@ -13,6 +13,7 @@
 #![forbid(unsafe_code)]
 
 mod api;
+mod auto_promote;
 mod auto_tune;
 mod catalog;
 mod chat;
@@ -300,6 +301,10 @@ async fn main() {
         // (yurRoutingLog live 30 hari + riwayat auto-tune); POST
         // apply tetap Node lewat proxy.
         .route("/api/yur/routing/autotune", any(api_route))
+        // Batch API #35: GET /api/yur/routing/autopromote read-only
+        // (routing:config -> status + promosi aktif belum kedaluwarsa);
+        // POST evaluasi tetap Node lewat proxy.
+        .route("/api/yur/routing/autopromote", any(api_route))
         // Batch #25 read-only: pxpipe stats/logs +
         // headroom extras subset ?log=1 (file DATA_DIR).
         .route("/api/pxpipe/stats", any(api_route))
@@ -437,6 +442,7 @@ const API_BATCH_PATHS: &[&str] = &[
     "/api/yur/chat",
     "/api/yur/route-explain",
     "/api/yur/routing/autotune",
+    "/api/yur/routing/autopromote",
     "/api/pxpipe/stats",
     "/api/pxpipe/logs",
     "/api/headroom/extras",
@@ -500,6 +506,7 @@ fn is_api_batch_path(decoded: &str) -> bool {
         || lower.starts_with("/api/yur/chat/")
         || lower.starts_with("/api/yur/route-explain/")
         || lower.starts_with("/api/yur/routing/autotune/")
+        || lower.starts_with("/api/yur/routing/autopromote/")
         // Subpath pxpipe stats/logs + headroom extras.
         || lower.starts_with("/api/pxpipe/stats/")
         || lower.starts_with("/api/pxpipe/logs/")
@@ -956,6 +963,7 @@ const API_BATCH2_PATHS: &[&str] = &[
     "/api/yur/chat",
     "/api/yur/route-explain",
     "/api/yur/routing/autotune",
+    "/api/yur/routing/autopromote",
     "/api/pxpipe/stats",
     "/api/pxpipe/logs",
     "/api/headroom/extras",
@@ -1900,6 +1908,18 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
                 match auto_tune::route_response(&db, now_ms) {
                     auto_tune::RouteOutcome::Ok(v) => Batch2::Allow(v, false),
                     auto_tune::RouteOutcome::Fallback => Batch2::Fallback,
+                }
+            }
+            "/api/yur/routing/autopromote" => {
+                // Batch #35 read-only: status auto-promote + promosi aktif
+                // yang belum kedaluwarsa (TTL); POST evaluasi tetap Node.
+                let now_ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis() as i64)
+                    .unwrap_or(0);
+                match auto_promote::route_response(&db, now_ms) {
+                    auto_promote::RouteOutcome::Ok(v) => Batch2::Allow(v, false),
+                    auto_promote::RouteOutcome::Fallback => Batch2::Fallback,
                 }
             }
             "/api/pxpipe/stats" => {
@@ -4987,6 +5007,7 @@ async fn api_route(
         || path == "/api/yur/chat"
         || path == "/api/yur/route-explain"
         || path == "/api/yur/routing/autotune"
+        || path == "/api/yur/routing/autopromote"
         || path == "/api/pxpipe/stats"
         || path == "/api/pxpipe/logs"
         || path == "/api/headroom/extras"
@@ -5274,7 +5295,7 @@ mod tests {
         )));
         assert!(!is_proxy_path("/api/yur/chat-other"));
         // Batch #34: routing/autotune persis + varian/subpath fallback,
-        // traversal bukan; tetangga (mis. routing/autopromote) tetap bukan.
+        // traversal bukan.
         assert!(is_proxy_path("/api/yur/routing/autotune"));
         assert!(is_proxy_path("/API/YUR/ROUTING/AUTOTUNE/"));
         assert!(is_proxy_path("/api/yur/routing/autotune/extra"));
@@ -5282,8 +5303,17 @@ mod tests {
         assert!(!is_proxy_path(&percent_decode(
             "/api/yur/routing/autotune/%2e%2e/settings"
         )));
-        assert!(!is_proxy_path("/api/yur/routing/autopromote"));
         assert!(!is_proxy_path("/api/yur/routing/autotune-other"));
+        // Batch #35: routing/autopromote persis + varian/subpath fallback,
+        // traversal bukan; tetangga tetap bukan.
+        assert!(is_proxy_path("/api/yur/routing/autopromote"));
+        assert!(is_proxy_path("/API/YUR/ROUTING/AUTOPROMOTE/"));
+        assert!(is_proxy_path("/api/yur/routing/autopromote/extra"));
+        assert!(!is_proxy_path(r"/api/yur/routing/autopromote\..\settings"));
+        assert!(!is_proxy_path(&percent_decode(
+            "/api/yur/routing/autopromote/%2e%2e/settings"
+        )));
+        assert!(!is_proxy_path("/api/yur/routing/autopromote-other"));
         // Batch #25: pxpipe stats/logs + headroom
         // extras persis + varian/subpath fallback;
         // headroom-status/pxpipe-status bukan.

@@ -15,7 +15,7 @@
 use serde_json::{Map, Value};
 use yur_db::SqlScalar;
 
-use crate::api::js_ordered;
+use crate::api::js_ordered_mut;
 
 const DEFAULT_RAW: &str = include_str!("routing_config_default.json");
 const ROUTING_SCOPE: &str = "yur";
@@ -23,7 +23,10 @@ const ROUTING_KEY: &str = "routing:config";
 const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 
 pub(crate) fn default_config() -> Option<Value> {
-    serde_json::from_str(DEFAULT_RAW).ok()
+    static DEFAULT: std::sync::OnceLock<Option<Value>> = std::sync::OnceLock::new();
+    DEFAULT
+        .get_or_init(|| serde_json::from_str(DEFAULT_RAW).ok())
+        .clone()
 }
 
 /// Angka JSON yang keluar persis sama sesudah JSON.parse +
@@ -114,11 +117,12 @@ pub fn merged_config(stored: Option<SqlScalar>) -> Option<Value> {
         // null/string/number/bool: mergeRoutingConfig JS -> default.
         _ => {}
     }
-    let value = Value::Object(out);
+    let mut value = Value::Object(out);
     if !json_js_stringify_safe(&value) {
         return None;
     }
-    Some(js_ordered(&value))
+    js_ordered_mut(&mut value);
+    Some(value)
 }
 
 /// Bentuk respons GET /api/yur/routing/config: `{ config }`.
