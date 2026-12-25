@@ -12802,13 +12802,467 @@ CREATE INDEX idx_ycm_session ON yurChatMessages(sessionId, id);
   } finally { pub32.child.kill(); }
 }
 
+// ===== Batch API #33: yur/route-explain read-only =====
+// GET /api/yur/route-explain?id=<decisionId> — penjelasan satu keputusan
+// routing dari yurRoutingLog + health 24h model terpilih
+// (actualModel || chosenModel). Referensi memakai node:sqlite lokal dan
+// salinan aturan routeExplain.js hidup.
+{
+  const net = await import("node:net");
+  const repoRoot33 = path.resolve(here, "../../..");
+  const routeExplainSrc33 = fs.readFileSync(
+    path.join(repoRoot33, "src/lib/yur/routeExplain.js"), "utf8");
+  const routeSrc33 = fs.readFileSync(
+    path.join(repoRoot33, "src/app/api/yur/route-explain/route.js"), "utf8");
+  check("batch33 source assert route-explain",
+    [routeSrc33.includes('if (!id || Number.isNaN(Number(id))) {'),
+     routeSrc33.includes('return NextResponse.json({ error: "Parameter id (decisionId) wajib" }, { status: 400 });'),
+     routeSrc33.includes('if (!explanation) {'),
+     routeSrc33.includes('return NextResponse.json({ error: "Keputusan routing tidak ditemukan" }, { status: 404 });'),
+     routeExplainSrc33.includes('const chosen = row.actualModel || row.chosenModel;'),
+     routeExplainSrc33.includes('health = await getHealthStats({ provider, model: rest.join("/"), range: "24h" });'),
+     routeExplainSrc33.includes("const complete = !!row.strategy"),
+     routeExplainSrc33.includes("export const ROUTE_EXPLAIN_VERSION = 1;")],
+    Array(8).fill(true));
+
+  db.exec(`
+CREATE TABLE yurRoutingLog (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  createdAt TEXT NOT NULL,
+  mode TEXT NOT NULL DEFAULT 'live',
+  sessionId TEXT,
+  apiKeyHash TEXT,
+  promptChars INTEGER,
+  score INTEGER,
+  tier TEXT,
+  strategy TEXT,
+  reasons TEXT,
+  steps TEXT,
+  chosenModel TEXT,
+  actualModel TEXT,
+  candidates TEXT,
+  escalations TEXT,
+  outcome TEXT,
+  latencyMs INTEGER,
+  costMicroUsd INTEGER,
+  shadowDiffers INTEGER DEFAULT 0,
+  judge TEXT
+);
+CREATE TABLE yurHealthRollup (
+  provider TEXT NOT NULL,
+  model TEXT NOT NULL,
+  connectionId TEXT NOT NULL DEFAULT '',
+  bucketHour INTEGER NOT NULL,
+  source TEXT DEFAULT 'traffic',
+  requests INTEGER NOT NULL DEFAULT 0,
+  successes INTEGER NOT NULL DEFAULT 0,
+  failures INTEGER NOT NULL DEFAULT 0,
+  latencySumMs INTEGER NOT NULL DEFAULT 0,
+  latencyCount INTEGER NOT NULL DEFAULT 0,
+  latLt500 INTEGER NOT NULL DEFAULT 0,
+  latLt1000 INTEGER NOT NULL DEFAULT 0,
+  latLt2000 INTEGER NOT NULL DEFAULT 0,
+  latLt5000 INTEGER NOT NULL DEFAULT 0,
+  latLt15000 INTEGER NOT NULL DEFAULT 0,
+  latGte15000 INTEGER NOT NULL DEFAULT 0,
+  lastError TEXT,
+  lastStatus TEXT,
+  updatedAt TEXT NOT NULL DEFAULT '2026-01-01T00:00:00.000Z',
+  PRIMARY KEY (provider, model, connectionId, bucketHour, source)
+);`);
+  const hour33 = Math.floor(Date.now() / 3600000);
+  const insHealth33 = db.prepare(`INSERT INTO yurHealthRollup
+    (provider, model, connectionId, bucketHour, source, requests, successes,
+     failures, latencySumMs, latencyCount, latLt500, latLt1000, latLt2000,
+     latLt5000, latLt15000, latGte15000, lastError, lastStatus)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+  const hrow33 = (provider, model, bucketHour, source, requests, successes,
+    latencySumMs, latencyCount, latLt500, latLt1000, latLt2000, lastStatus) =>
+    insHealth33.run(provider, model, "", bucketHour, source, requests, successes,
+      requests - successes, latencySumMs, latencyCount, latLt500, latLt1000,
+      latLt2000, 0, 0, 0, null, lastStatus);
+  hrow33("provA", "m1", hour33 - 1, "traffic", 10, 10, 1000, 10, 10, 0, 0, "ok");
+  hrow33("provA", "m1", hour33 - 2, "traffic", 5, 4, 500, 5, 0, 5, 0, "ok");
+  hrow33("provB", "m2/sub", hour33 - 1, "traffic", 4, 4, 200, 4, 0, 0, 4, "ok");
+  hrow33("provB", "m2/sub", hour33, "chaos", 99, 0, 999, 99, 99, 0, 0, "error");
+  hrow33("provB", "m2/sub", hour33 - 50, "traffic", 100, 100, 1000, 100, 100, 0, 0, "ok");
+  hrow33("provD", "m7", hour33 - 1, "traffic", 3, 0, 300, 3, 3, 0, 0, "error");
+  hrow33("provE", "m8", hour33 - 1, "chaos", 7, 7, 700, 7, 7, 0, 0, "ok");
+
+  const insDec33 = db.prepare(`INSERT INTO yurRoutingLog
+    (id, createdAt, mode, sessionId, apiKeyHash, promptChars, score, tier, strategy,
+     reasons, steps, chosenModel, actualModel, candidates, escalations, outcome,
+     latencyMs, costMicroUsd, shadowDiffers, judge)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  insDec33.run(1, "2026-12-20T00:01:00.000Z", "live", "s1", "h1", 120, 80,
+    "ringan", "direct", '["skor"]', '[{"step":1}]', "provA/m1", "provA/m1",
+    '[{"model":"provA/m1","tier":"ringan","reason":"dipilih"},{"model":"provA/m2","tier":"sedang","reason":"mahal"},{"model":"provA/m3","tier":"berat","whyNot":"lambat"}]',
+    null, "ok", 50, 10, 0, '{"model":"j","tier":"abu","cached":0}');
+  insDec33.run(2, "2026-12-20T00:02:00.000Z", "shadow", null, null, null, null,
+    null, null, '[1, null, true, ["a", "b"], {"x":1}]', 'null',
+    "provX/mX", "provB/m2/sub",
+    '[{"model":"provX/mX","reason":"x"},{"model":"provB/m2/sub","reason":"y"}]',
+    null, null, null, null, 0, '"teks"');
+  insDec33.run(3, "2026-12-20T00:03:00.000Z", "live", null, null, null, null,
+    "berat", null, '"bukan-array"', '[]', "tidak-ada-slash", null,
+    '{"bukan":"array"}', '[{"from":"a","to":"b"}, null]', "fail", 80, 20, 0, 'false');
+  insDec33.run(4, "2026-12-20T00:04:00.000Z", "combo", null, null, null, null,
+    null, "manual", '["ok"]', '[]', "provA/m1", null,
+    '[]', '[]', "ok", 30, 5, 0, '{"model":"j2","cached":true}');
+  insDec33.run(5, "2026-12-20T00:05:00.000Z", "combo", null, null, null, null,
+    null, null, '[]', '[]', "/m", null,
+    '[]', '[]', "ok", 10, 1, 0, null);
+  insDec33.run(6, "2026-12-20T00:06:00.000Z", "shadow", null, null, null, null,
+    null, null, '[]', '[]', "provC/", null,
+    '[]', '[]', "ok", 10, 1, 0, null);
+  insDec33.run(7, "2026-12-20T00:07:00.000Z", "live", null, null, null, null,
+    null, null, '[]', '[]', "provD/m7", null,
+    '[{"model":""},{"model":null},{"model":"provD/m7"},{"model":"provD/m8","reason":""},{"model":"provD/m9","reason":null,"whyNot":"x"}]',
+    '[]', "ok", 10, 1, 0, null);
+  insDec33.run(8, "2026-12-20T00:08:00.000Z", "live", null, null, null, null,
+    null, "skor-strategi", '["x"]', '[]', "provE/m8", null,
+    '[]', '[]', "ok", 10, 1, 0, null);
+
+  const parseJson33 = (str, fb) => {
+    if (str == null) return fb;
+    if (typeof str !== "string") return str;
+    try { return JSON.parse(str); } catch { return fb; }
+  };
+  const dbRow33 = (idNum) => {
+    const r = db.prepare("SELECT * FROM yurRoutingLog WHERE id = ?").get(idNum);
+    if (!r) return null;
+    return {
+      ...r,
+      reasons: parseJson33(r.reasons, []),
+      steps: parseJson33(r.steps, []),
+      candidates: parseJson33(r.candidates, []),
+      escalations: parseJson33(r.escalations, []),
+      judge: parseJson33(r.judge, null),
+    };
+  };
+  const healthStats33 = (provider, model) => {
+    if (!provider || !model) return null;
+    const since = Math.floor((Date.now() - 86400000) / 3600000);
+    const rows = db.prepare(
+      "SELECT * FROM yurHealthRollup WHERE provider = ? AND model = ? AND bucketHour >= ? ORDER BY bucketHour ASC"
+    ).all(provider, model, since);
+    const stats = {
+      requests: 0, successes: 0, failures: 0, successRate: null,
+      avgLatencyMs: null, p95LatencyMs: null, latencyCount: 0,
+      lastError: null, lastStatus: null, firstBucketHour: null,
+      lastBucketHour: null,
+    };
+    const buckets = {
+      latLt500: 0, latLt1000: 0, latLt2000: 0,
+      latLt5000: 0, latLt15000: 0, latGte15000: 0,
+    };
+    let latencySum = 0;
+    for (const r of rows) {
+      if (r?.source === "chaos") continue;
+      stats.requests += Number(r.requests || 0);
+      stats.successes += Number(r.successes || 0);
+      stats.failures += Number(r.failures || 0);
+      latencySum += Number(r.latencySumMs || 0);
+      stats.latencyCount += Number(r.latencyCount || 0);
+      for (const col of Object.keys(buckets)) buckets[col] += Number(r[col] || 0);
+      if (r.lastError && !stats.lastError) stats.lastError = r.lastError;
+      if (r.lastStatus) stats.lastStatus = r.lastStatus;
+      if (r.bucketHour !== null && r.bucketHour !== undefined) {
+        if (stats.firstBucketHour === null || r.bucketHour < stats.firstBucketHour) stats.firstBucketHour = r.bucketHour;
+        if (stats.lastBucketHour === null || r.bucketHour > stats.lastBucketHour) stats.lastBucketHour = r.bucketHour;
+      }
+    }
+    if (stats.requests > 0) stats.successRate = stats.successes / stats.requests;
+    if (stats.latencyCount > 0) stats.avgLatencyMs = Math.round(latencySum / stats.latencyCount);
+    if (!(stats.latencyCount <= 0)) {
+      const target = Math.ceil(0.95 * stats.latencyCount);
+      const maxes = [500, 1000, 2000, 5000, 15000, 15000];
+      const cols = Object.keys(buckets);
+      let cum = 0;
+      for (let i = 0; i < cols.length; i++) {
+        cum += buckets[cols[i]];
+        if (cum >= target) { stats.p95LatencyMs = maxes[i]; break; }
+      }
+    }
+    let status;
+    if (stats.requests === 0) status = "idle";
+    else if (stats.lastStatus === "error" ||
+      (typeof stats.lastStatus === "number" && (stats.lastStatus < 200 || stats.lastStatus >= 400))) status = "error";
+    else {
+      const sr = Math.round((stats.successes / stats.requests) * 100);
+      status = sr < 95 ? "degraded" : "healthy";
+    }
+    return {
+      status,
+      successRate: stats.successRate,
+      p95LatencyMs: stats.p95LatencyMs,
+      requests: stats.requests,
+    };
+  };
+  const refExplain33 = (idRaw) => {
+    if (!idRaw || Number.isNaN(Number(idRaw))) {
+      return { status: 400, body: { error: "Parameter id (decisionId) wajib" } };
+    }
+    const row = dbRow33(Number(idRaw));
+    if (!row) return { status: 404, body: { error: "Keputusan routing tidak ditemukan" } };
+    let health = null;
+    const chosenH = row.actualModel || row.chosenModel;
+    if (chosenH && chosenH.includes("/")) {
+      const [provider, ...rest] = chosenH.split("/");
+      health = healthStats33(provider, rest.join("/"));
+    }
+    const reasons = (Array.isArray(row.reasons) ? row.reasons : [])
+      .map((text) => ({ text: String(text) }));
+    const escalations = Array.isArray(row.escalations) ? row.escalations : [];
+    const storedSteps = Array.isArray(row.steps) ? row.steps : [];
+    const steps = [
+      ...storedSteps,
+      ...escalations.map((e) => ({
+        type: "escalation",
+        from: e?.from ?? null,
+        to: e?.to ?? null,
+        reason: e?.reason ?? null,
+        at: e?.at ?? null,
+      })),
+      {
+        type: "chosen",
+        model: row.actualModel || row.chosenModel || null,
+        outcome: row.outcome ?? null,
+        latencyMs: row.latencyMs ?? null,
+      },
+    ];
+    const chosen = row.chosenModel || null;
+    const alternatives = (Array.isArray(row.candidates) ? row.candidates : [])
+      .filter((c) => c?.model && c.model !== chosen)
+      .map((c) => ({ model: c.model, tier: c.tier ?? null, whyNot: c.reason ?? c.whyNot ?? null }));
+    const strategy = row.strategy || (row.mode === "shadow" ? "shadow" : row.mode === "combo" ? "combo" : (row.tier ? "smart-ladder" : "unknown"));
+    const complete = !!row.strategy && reasons.length > 0 && alternatives.every((a) => a.whyNot);
+    const judge = row.judge
+      ? { model: row.judge.model ?? null, tier: row.judge.tier ?? null, cached: !!row.judge.cached }
+      : null;
+    const note = complete
+      ? (row.mode === "shadow"
+        ? "Bayangan (yang AKAN dipilih smart routing bila request itu lewat auto/smart) — direkam langsung saat memilih. Health = kondisi 24 jam terakhir, bukan snapshot saat keputusan."
+        : "Direkam langsung strategi saat memilih (Fase C). Health = kondisi 24 jam terakhir, bukan snapshot saat keputusan.")
+      : "Rekonstruksi post-hoc dari yurRoutingLog (baris lama tanpa strategy eksplisit dan/atau tanpa whyNot alternatif). Health = kondisi 24 jam terakhir, bukan snapshot saat keputusan.";
+    return {
+      status: 200,
+      body: {
+        version: 1, complete, decisionId: row.id ?? null,
+        createdAt: row.createdAt ?? null, mode: row.mode ?? "live",
+        strategy, tier: row.tier ?? null, score: row.score ?? null,
+        promptChars: row.promptChars ?? null, chosenModel: row.chosenModel || null,
+        actualModel: row.actualModel ?? null, reasons, steps, alternatives,
+        outcome: row.outcome ?? null, latencyMs: row.latencyMs ?? null,
+        costMicroUsd: row.costMicroUsd ?? null, judge, health, note,
+      },
+    };
+  };
+
+  const cli33 = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+  });
+  try {
+    // ---- 400: id kosong / NaN ----
+    for (const [label, p] of [
+      ["tanpa id", "/api/yur/route-explain"],
+      ["id kosong", "/api/yur/route-explain?id="],
+      ["id abc", "/api/yur/route-explain?id=abc"],
+      ["id NaN", "/api/yur/route-explain?id=NaN"],
+      ["id NUL", "/api/yur/route-explain?id=1%00"],
+    ]) {
+      const r = await rawReq(cli33.port, p, auth);
+      check(`route-explain ${label} 400`,
+        [r.status, r.headers.vary, r.json],
+        [400, "Origin", { error: "Parameter id (decisionId) wajib" }]);
+    }
+
+    // ---- 200: paritas penuh incl urutan kunci ----
+    for (const [label, idRaw, refId] of [
+      ["id 1", "1", "1"],
+      ["id 2", "2", "2"],
+      ["id 3", "3", "3"],
+      ["id 4", "4", "4"],
+      ["id 5", "5", "5"],
+      ["id 6", "6", "6"],
+      ["id 7", "7", "7"],
+      ["id 8", "8", "8"],
+      ["id 0x2", "0x2", "2"],
+      ["id 1.0", "1.0", "1"],
+      ["id 1e0", "1e0", "1"],
+      ["id 01", "01", "1"],
+      ["id spasi", "%201%20", "1"],
+      ["id duplikat", "1&id=2", "1"],
+    ]) {
+      const p = `/api/yur/route-explain?id=${idRaw}`;
+      const ref = refExplain33(refId);
+      const r = await rawReq(cli33.port, p, auth);
+      check(`route-explain ${label} persis referensi`,
+        [r.status, r.headers.vary, r.json],
+        [ref.status, "Origin", ref.body]);
+    }
+    {
+      const r = await rawReq(cli33.port, "/api/yur/route-explain?id=1", auth);
+      check("route-explain urutan kunci respons",
+        Object.keys(r.json || {}),
+        ["version", "complete", "decisionId", "createdAt", "mode", "strategy",
+         "tier", "score", "promptChars", "chosenModel", "actualModel",
+         "reasons", "steps", "alternatives", "outcome", "latencyMs",
+         "costMicroUsd", "judge", "health", "note"]);
+      const r2 = await rawReq(cli33.port, "/api/yur/route-explain?id=2", auth);
+      check("route-explain model dengan slash ganda + reasons koersi",
+        [r2.json?.health, r2.json?.steps, r2.json?.reasons, r2.json?.judge],
+        [refExplain33("2").body.health, refExplain33("2").body.steps,
+         [{ text: "1" }, { text: "null" }, { text: "true" },
+          { text: "a,b" }, { text: "[object Object]" }],
+         { model: null, tier: null, cached: false }]);
+    }
+
+    // ---- 404: baris tidak ada ----
+    for (const [label, p] of [
+      ["id 0", "/api/yur/route-explain?id=0"],
+      ["id 999", "/api/yur/route-explain?id=999"],
+      ["id 1.5", "/api/yur/route-explain?id=1.5"],
+      ["id 1e3", "/api/yur/route-explain?id=1e3"],
+      ["id -1", "/api/yur/route-explain?id=-1"],
+      ["id spasi kosong", "/api/yur/route-explain?id=%20%20"],
+    ]) {
+      const r = await rawReq(cli33.port, p, auth);
+      check(`route-explain ${label} 404`,
+        [r.status, r.headers.vary, r.json],
+        [404, "Origin", { error: "Keputusan routing tidak ditemukan" }]);
+    }
+
+    // ---- fallback Node: id non-finite/raksasa ----
+    for (const [label, p] of [
+      ["id Infinity", "/api/yur/route-explain?id=Infinity"],
+      ["id 1e999", "/api/yur/route-explain?id=1e999"],
+      ["id 9007199254740992", "/api/yur/route-explain?id=9007199254740992"],
+    ]) {
+      const hits = fallbackHits;
+      const r = await rawReq(cli33.port, p, auth);
+      check(`route-explain ${label} fallback Node`,
+        [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+        [200, true, p, hits + 1]);
+    }
+
+    // ---- fallback Node: nilai JSON tak tercerminkan / BLOB ----
+    db.prepare(`INSERT INTO yurRoutingLog (id, createdAt, mode, reasons)
+      VALUES (9, '2026-12-20T00:09:00.000Z', 'live', '{"x":1.0}')`).run();
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli33.port, "/api/yur/route-explain?id=9", auth);
+      check("route-explain JSON angka format serde beda fallback",
+        [r.status, r.json?.fallback, fallbackHits], [200, true, hits + 1]);
+    }
+    db.prepare("UPDATE yurRoutingLog SET reasons = x'00' WHERE id = 9").run();
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli33.port, "/api/yur/route-explain?id=9", auth);
+      check("route-explain BLOB reasons fallback",
+        [r.status, r.json?.fallback, fallbackHits], [200, true, hits + 1]);
+    }
+    db.prepare("DELETE FROM yurRoutingLog WHERE id = 9").run();
+
+    // ---- CLI token + guard ----
+    {
+      const r = await rawReq(cli33.port, "/api/yur/route-explain?id=1",
+        { "x-9r-cli-token": CLI_TOKEN });
+      check("route-explain CLI token",
+        [r.status, r.json], [200, refExplain33("1").body]);
+    }
+    {
+      const r = await rawReq(cli33.port, "/api/yur/route-explain?id=1");
+      check("batch33 anon 401",
+        [r.status, r.json, r.headers.vary],
+        [401, { error: "Unauthorized" }, "Origin"]);
+    }
+    for (const [label, method, p] of [
+      ["POST method", "POST", "/api/yur/route-explain?id=1"],
+      ["PUT method", "PUT", "/api/yur/route-explain?id=1"],
+      ["DELETE method", "DELETE", "/api/yur/route-explain?id=1"],
+      ["kapital", "GET", "/API/YUR/ROUTE-EXPLAIN?id=1"],
+      ["trailing slash", "GET", "/api/yur/route-explain/?id=1"],
+      ["subpath", "GET", "/api/yur/route-explain/extra?id=1"],
+      ["persen-encode", "GET", "/api/yur/route%2Dexplain?id=1"],
+    ]) {
+      const hits = fallbackHits;
+      const r = await rawReq(cli33.port, p, auth, method);
+      check(`route-explain varian ${label} fallback Node`,
+        [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+        [200, true, p, hits + 1]);
+    }
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli33.port, "/api/yur/route-explain?id=1", auth, "HEAD");
+      check("route-explain HEAD fallback Node",
+        [r.status, fallbackHits], [200, hits + 1]);
+    }
+    {
+      const hits = fallbackHits;
+      const buf = await new Promise((resolve, reject) => {
+        const sock = net.connect(cli33.port, "127.0.0.1", () => {
+          sock.write("GET /api/yur/route-explain?id=1 HTTP/1.1\r\n" +
+            "Host: 127.0.0.1\r\n" +
+            `Cookie: ${auth.cookie}\r\nx-yur-public: 1\r\n` +
+            "x-yur-public: 1\r\nConnection: close\r\n\r\n");
+        });
+        let data = "";
+        const timer = setTimeout(() => { sock.destroy(); resolve(data); }, 5000);
+        sock.on("data", (c) => data += c);
+        sock.on("end", () => { clearTimeout(timer); resolve(data); });
+        sock.on("error", (e) => { clearTimeout(timer); reject(e); });
+      });
+      check("route-explain header x-yur-public ganda fallback",
+        [buf.includes('"fallback":true'), fallbackHits],
+        [true, hits + 1]);
+    }
+
+    // ---- tabel hilang -> fallback Node utuh ----
+    db.exec("DROP TABLE yurHealthRollup");
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli33.port, "/api/yur/route-explain?id=1", auth);
+      check("route-explain tabel yurHealthRollup hilang fallback Node",
+        [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+        [200, true, "/api/yur/route-explain?id=1", hits + 1]);
+    }
+    {
+      const r = await rawReq(cli33.port, "/api/yur/route-explain?id=3", auth);
+      check("route-explain tanpa health tetap jalan saat yurHealthRollup hilang",
+        [r.status, r.json], [200, refExplain33("3").body]);
+    }
+    db.exec("DROP TABLE yurRoutingLog");
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli33.port, "/api/yur/route-explain?id=1", auth);
+      check("route-explain tabel yurRoutingLog hilang fallback Node",
+        [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+        [200, true, "/api/yur/route-explain?id=1", hits + 1]);
+    }
+  } finally { cli33.child.kill(); }
+
+  // Mode publik: 404 sebelum handler.
+  const pub33 = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    YUR_PUBLIC_MODE: "1",
+  });
+  try {
+    const pubHeaders33 = { "x-yur-public": "1", ...auth };
+    const r = await rawReq(pub33.port, "/api/yur/route-explain?id=1", pubHeaders33);
+    check("mode publik /api/yur/route-explain 33 404",
+      [r.status, r.json, r.headers.vary],
+      [404, { error: "Not found" }, "Origin"]);
+  } finally { pub33.child.kill(); }
+}
+
 mock.close();
 db.close();
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`golden-api: ${pass}/${pass + fail} pass`);
 // Total korpus dikunci persis: batch baru wajib menaikkan angka ini
 // bersama ledger paritas (docs/rust-parity-ledger.md), bukan diam-diam.
-const EXPECTED_GOLDEN_TOTAL = 1846;
+const EXPECTED_GOLDEN_TOTAL = 1894;
 if (pass + fail !== EXPECTED_GOLDEN_TOTAL) {
   console.error(`golden-api: total ${pass + fail} != terkunci ${EXPECTED_GOLDEN_TOTAL}`);
   process.exit(1);

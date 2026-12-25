@@ -370,6 +370,32 @@ pub fn stats_response(provider: &str, model: &str, range: &str, rows: &[Row]) ->
     Some(Value::Object(map))
 }
 
+/// Ringkasan health untuk GET /api/yur/route-explain: `{ status,
+/// successRate, p95LatencyMs, requests }` dengan urutan kunci persis
+/// objek literal di `explainFromRoutingLog` (routeExplain.js).
+pub fn route_explain_health(rows: &[Row]) -> Option<Value> {
+    let stats = aggregate_rollup_rows(rows)?;
+    let status = classify_model_health(&stats);
+    let mut map = Map::new();
+    map.insert("status".into(), json!(status));
+    map.insert(
+        "successRate".into(),
+        match stats.success_rate {
+            Some(v) => js_num(v)?,
+            None => Value::Null,
+        },
+    );
+    map.insert(
+        "p95LatencyMs".into(),
+        match stats.p95_latency_ms {
+            Some(v) => json!(v),
+            None => Value::Null,
+        },
+    );
+    map.insert("requests".into(), js_num(stats.requests)?);
+    Some(Value::Object(map))
+}
+
 struct ModelGroup<'a> {
     key: String,
     provider: String,

@@ -33,6 +33,7 @@ mod pricing_mut;
 mod providers_mut;
 mod pxpipe;
 mod request_details;
+mod route_explain;
 mod routing_config;
 mod routing_decisions;
 mod rtk_filters;
@@ -291,6 +292,9 @@ async fn main() {
         // method lain tetap Node lewat proxy.
         .route("/api/yur/routing/decisions", any(api_route))
         .route("/api/yur/chat", any(api_route))
+        // Batch API #33: GET /api/yur/route-explain read-only
+        // (yurRoutingLog + health 24h -> penjelasan routing).
+        .route("/api/yur/route-explain", any(api_route))
         // Batch #25 read-only: pxpipe stats/logs +
         // headroom extras subset ?log=1 (file DATA_DIR).
         .route("/api/pxpipe/stats", any(api_route))
@@ -426,6 +430,7 @@ const API_BATCH_PATHS: &[&str] = &[
     "/api/yur/evals",
     "/api/yur/routing/decisions",
     "/api/yur/chat",
+    "/api/yur/route-explain",
     "/api/pxpipe/stats",
     "/api/pxpipe/logs",
     "/api/headroom/extras",
@@ -487,6 +492,7 @@ fn is_api_batch_path(decoded: &str) -> bool {
         || lower.starts_with("/api/yur/evals/")
         || lower.starts_with("/api/yur/routing/decisions/")
         || lower.starts_with("/api/yur/chat/")
+        || lower.starts_with("/api/yur/route-explain/")
         // Subpath pxpipe stats/logs + headroom extras.
         || lower.starts_with("/api/pxpipe/stats/")
         || lower.starts_with("/api/pxpipe/logs/")
@@ -941,6 +947,7 @@ const API_BATCH2_PATHS: &[&str] = &[
     "/api/yur/evals",
     "/api/yur/routing/decisions",
     "/api/yur/chat",
+    "/api/yur/route-explain",
     "/api/pxpipe/stats",
     "/api/pxpipe/logs",
     "/api/headroom/extras",
@@ -1855,6 +1862,24 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
                         },
                         _ => Batch2::Fallback,
                     },
+                }
+            }
+            "/api/yur/route-explain" => {
+                // Batch #33 read-only: yurRoutingLog by id + health
+                // 24h model terpilih -> penjelasan routing.
+                let now_ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis() as i64)
+                    .unwrap_or(0);
+                match route_explain::route_response(&db, query.as_deref(), now_ms) {
+                    route_explain::RouteOutcome::Ok(v) => Batch2::Allow(v, false),
+                    route_explain::RouteOutcome::BadRequest(msg) => {
+                        Batch2::DenyString(StatusCode::BAD_REQUEST, msg.to_string())
+                    }
+                    route_explain::RouteOutcome::NotFound(msg) => {
+                        Batch2::DenyString(StatusCode::NOT_FOUND, msg.to_string())
+                    }
+                    route_explain::RouteOutcome::Fallback => Batch2::Fallback,
                 }
             }
             "/api/pxpipe/stats" => {
@@ -4940,6 +4965,7 @@ async fn api_route(
         || path == "/api/yur/evals"
         || path == "/api/yur/routing/decisions"
         || path == "/api/yur/chat"
+        || path == "/api/yur/route-explain"
         || path == "/api/pxpipe/stats"
         || path == "/api/pxpipe/logs"
         || path == "/api/headroom/extras"
