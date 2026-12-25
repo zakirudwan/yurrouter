@@ -1,6 +1,7 @@
 import { ERROR_TYPES, DEFAULT_ERROR_MESSAGES } from "../config/errorConfig.js";
 import { resolveRetryAfterMs } from "../services/accountRotation.js";
 import { classifyPermanentModelError } from "../services/accountFallback.js";
+import { isComboSkipReason } from "../services/comboDecisionTrace.js";
 import { redactErrorPaths, stripRecognizedErrorStackTail } from "./errorPathRedaction.js";
 
 // ─── Error wire bersih (upstream2) ────────────────────────────────
@@ -142,6 +143,132 @@ export function buildErrorBody(statusCode, message, errorCode = null, piiUnmask 
   return buildSanitizedErrorBody(statusCode, sanitizeErrorMessage(message, piiUnmask), errorCode);
 }
 
+// ─── Diagnostik combo (skipped targets) ───────────────────────────
+// Adaptasi OmniRoute open-sse/utils/error.ts (MIT License, Copyright (c) 2026
+// Cheaper Inference - Diego Souza; lihat LICENSE-OMNIROUTE). Diagnostik adalah
+// batas containment rahasia: hanya field allowlisted + string yang sudah
+// disanitasi yang boleh keluar ke body error klien.
+function clampDiagStr(value, max = 128) {
+  if (typeof value !== "string") return "";
+  return sanitizeErrorMessage(value).slice(0, max);
+}
+
+function toDiagCount(value) {
+  return Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
+}
+
+/**
+ * Proyeksi allowlist diagnostik combo. Alasan skip di luar
+ * COMBO_SKIP_REASONS dibuang; target/string dijepit dan disanitasi.
+ * @param {object} diagnostics
+ * @returns {{comboName: string, strategy: string|null, poolSize: number, attempted: number, attemptOrder: Array<{target: string, status: number|null}>, terminalReason: string, skippedTargets?: Array<{reason: string, targets: string[]}>}}
+ */
+export function sanitizeComboDiagnostics(diagnostics) {
+  const d = diagnostics && typeof diagnostics === "object" ? diagnostics : {};
+  const out = {
+    comboName: clampDiagStr(d.comboName, 128),
+    strategy: d.strategy == null ? null : clampDiagStr(String(d.strategy), 64),
+    poolSize: toDiagCount(d.poolSize),
+    attempted: toDiagCount(d.attempted),
+    attemptOrder: (Array.isArray(d.attemptOrder) ? d.attemptOrder : [])
+      .slice(0, 64)
+      .map((a) => ({
+        target: clampDiagStr(a?.target, 128),
+        status: Number.isInteger(a?.status) ? a.status : null,
+      })),
+    terminalReason: clampDiagStr(d.terminalReason, 200),
+  };
+  if (Array.isArray(d.skippedTargets) && d.skippedTargets.length > 0) {
+    const groups = [];
+    for (const g of d.skippedTargets.slice(0, 32)) {
+      if (!isComboSkipReason(g?.reason)) continue;
+      const targets = (Array.isArray(g?.targets) ? g.targets : [])
+        .slice(0, 32)
+        .map((t) => clampDiagStr(t, 128))
+        .filter(Boolean);
+      if (targets.length > 0) groups.push({ reason: g.reason, targets });
+    }
+    if (groups.length > 0) out.skippedTargets = groups;
+  }
+  return out;
+}
+
+function stripRetryHeadersForPermanent(statusCode, headers, errorCode) {
+  if (!headers || !classifyPermanentModelError(statusCode, validErrorCode(errorCode))) return headers;
+  const copy = { ...headers };
+  for (const key of Object.keys(copy)) {
+    const lower = key.toLowerCase();
+    if (lower === "retry-after" || lower === "x-should-retry"
+      || /^anthropic-ratelimit-.*-reset$/.test(lower)) delete copy[key];
+  }
+  return copy;
+}
+
+/**
+ * Error response standar + field `diagnostics` tersanitasi di body
+ * (field tambahan, backward-compatible dengan parser error OpenAI-style).
+ * @param {number} statusCode
+ * @param {string} message
+ * @param {object} diagnostics
+ * @param {object|null} extraHeaders
+ * @param {string|null} errorCode
+ * @param {Map|null} piiUnmask
+ * @returns {Response}
+ */
+export function errorResponseWithComboDiagnostics(
+  statusCode,
+  message,
+  diagnostics,
+  extraHeaders = null,
+  errorCode = null,
+  piiUnmask = null
+) {
+  const safe = sanitizeComboDiagnostics(diagnostics);
+  const body = buildSanitizedErrorBody(statusCode, sanitizeErrorMessage(message, piiUnmask), errorCode);
+  body.diagnostics = safe;
+  const headers = stripRetryHeadersForPermanent(statusCode, extraHeaders, errorCode);
+  return new Response(JSON.stringify(body), {
+    status: statusCode,
+    headers: {
+      "Content-Type": "application/json",
+      "Access-Control-Allow-Origin": "*",
+      ...headers
+    }
+  });
+}
+
+/**
+ * Tempelkan `diagnostics` ke respons error JSON yang sudah jadi (mis. respons
+ * anggota combo yang dikembalikan apa adanya). Status dan header asli
+ * dipertahankan; respons 2xx atau non-JSON dikembalikan tanpa perubahan.
+ * Fail-open: gagal parse = respons asli.
+ * @param {Response} response
+ * @param {object} diagnostics
+ * @returns {Promise<Response>}
+ */
+export async function attachComboDiagnostics(response, diagnostics) {
+  try {
+    if (!response || response.ok) return response;
+    const contentType = response.headers?.get?.("content-type") || "";
+    if (!contentType.toLowerCase().includes("application/json")) return response;
+    const body = await response.clone().json();
+    if (!body || typeof body !== "object" || Array.isArray(body)) return response;
+    const headers = new Headers(response.headers);
+    headers.delete("content-length");
+    headers.delete("content-encoding");
+    return new Response(JSON.stringify({
+      ...body,
+      diagnostics: sanitizeComboDiagnostics(diagnostics),
+    }), {
+      status: response.status,
+      statusText: response.statusText,
+      headers,
+    });
+  } catch {
+    return response;
+  }
+}
+
 /**
  * Create error Response object (for non-streaming)
  * @param {number} statusCode - HTTP status code
@@ -153,15 +280,7 @@ function errorResponseFromSanitized(statusCode, sanitizedMessage, extraHeaders =
   // (retry-after / x-should-retry / anthropic-ratelimit-*-reset) —
   // itu menyuruh klien mencoba lagi model yang pasti ditolak.
   // Header ratelimit lain (mis. *-status) tetap diteruskan.
-  let headers = extraHeaders;
-  if (headers && classifyPermanentModelError(statusCode, validErrorCode(errorCode))) {
-    headers = { ...headers };
-    for (const key of Object.keys(headers)) {
-      const lower = key.toLowerCase();
-      if (lower === "retry-after" || lower === "x-should-retry"
-        || /^anthropic-ratelimit-.*-reset$/.test(lower)) delete headers[key];
-    }
-  }
+  const headers = stripRetryHeadersForPermanent(statusCode, extraHeaders, errorCode);
   return new Response(JSON.stringify(buildSanitizedErrorBody(statusCode, sanitizedMessage, errorCode)), {
     status: statusCode,
     headers: {
