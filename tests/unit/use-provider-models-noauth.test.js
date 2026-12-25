@@ -135,6 +135,7 @@ describe("mergeNoAuthLlmGroups — keputusan error pemilih", () => {
         { provider: "opencode", isActive: false },
         { provider: "devin-cli", isActive: false },
         { provider: "pollinations", isActive: false },
+        { provider: "kilo-gateway", isActive: false },
       ],
       hasConnections: false,
     });

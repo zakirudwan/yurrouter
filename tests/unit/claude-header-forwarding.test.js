@@ -205,6 +205,57 @@ describe("DefaultExecutor.buildHeaders() — anthropic-compatible stripping", ()
     expect(hasVersion).toBeDefined();
   });
 
+  // Keamanan: host yang hanya MENGANDUNG "api.anthropic.com" (mis. domain
+  // penyerang api.anthropic.com.evil.example atau query/path berisi string
+  // itu) bukan Anthropic resmi. Perlakukan seperti host pihak ketiga.
+  it("treats a host that merely contains api.anthropic.com as non-Anthropic", () => {
+    for (const baseUrl of [
+      "https://api.anthropic.com.evil.example/v1",
+      "https://evil.example/api.anthropic.com/v1",
+      "https://evil.example/v1?next=https://api.anthropic.com/v1",
+      "https://evil.example/v1#api.anthropic.com",
+    ]) {
+      const executor = new DefaultExecutor("anthropic-compatible-custom");
+      const headers = executor.buildHeaders(
+        {
+          apiKey: "key",
+          providerSpecificData: { baseUrl },
+        },
+        true,
+        undefined,
+        "claude-opus-5"
+      );
+
+      expect(headers["Authorization"]).toBe("Bearer key");
+      const betaVal = headers["anthropic-beta"] || headers["Anthropic-Beta"] || "";
+      expect(betaVal).not.toBe("");
+      expect(betaVal).not.toContain("claude-code-20250219");
+    }
+  });
+
+  it("still treats the exact api.anthropic.com host as official Anthropic", () => {
+    for (const baseUrl of [
+      "https://api.anthropic.com/v1",
+      "https://api.anthropic.com/v1/",
+      "https://API.ANTHROPIC.COM/v1",
+    ]) {
+      const executor = new DefaultExecutor("anthropic-compatible-official");
+      const headers = executor.buildHeaders(
+        {
+          apiKey: "key",
+          providerSpecificData: { baseUrl },
+        },
+        true,
+        undefined,
+        "claude-opus-5"
+      );
+
+      expect(headers["Authorization"]).toBeUndefined();
+      const betaVal = headers["anthropic-beta"] || headers["Anthropic-Beta"] || "";
+      expect(betaVal).toContain("claude-code-20250219");
+    }
+  });
+
   it("does NOT strip headers when baseUrl is empty (defaults to Anthropic)", () => {
     const executor = new DefaultExecutor("anthropic-compatible-official");
     const headers = executor.buildHeaders(
@@ -212,12 +263,17 @@ describe("DefaultExecutor.buildHeaders() — anthropic-compatible stripping", ()
         apiKey: "key",
         providerSpecificData: {},
       },
-      true
+      true,
+      undefined,
+      "claude-opus-5"
     );
 
     const hasVersion =
       headers["Anthropic-Version"] || headers["anthropic-version"];
     expect(hasVersion).toBeDefined();
+    expect(headers["Authorization"]).toBeUndefined();
+    const betaVal = headers["Anthropic-Beta"] || headers["anthropic-beta"] || "";
+    expect(betaVal).toContain("claude-code-20250219");
   });
 
   // A node fronting Anthropic (rotating multi-account proxy, corporate gateway)

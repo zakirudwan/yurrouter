@@ -215,6 +215,31 @@ pub struct UsageLogRow {
     pub tokens: SqlScalar,
 }
 
+/// Satu baris yurHealthRollup untuk GET /api/yur/health
+/// (batch API #29, healthCollector.js). Kolom disimpan sebagai
+/// SqlScalar supaya pemanggil bisa menolak koersi JS yang tidak
+/// pasti -> fallback Node.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HealthRollupRow {
+    pub provider: SqlScalar,
+    pub model: SqlScalar,
+    pub source: SqlScalar,
+    pub bucket_hour: SqlScalar,
+    pub requests: SqlScalar,
+    pub successes: SqlScalar,
+    pub failures: SqlScalar,
+    pub latency_sum_ms: SqlScalar,
+    pub latency_count: SqlScalar,
+    pub lat_lt_500: SqlScalar,
+    pub lat_lt_1000: SqlScalar,
+    pub lat_lt_2000: SqlScalar,
+    pub lat_lt_5000: SqlScalar,
+    pub lat_lt_15000: SqlScalar,
+    pub lat_gte_15000: SqlScalar,
+    pub last_error: SqlScalar,
+    pub last_status: SqlScalar,
+}
+
 /// Baris id/name(/email) untuk pemetaan nama usage.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NameRow {
@@ -459,6 +484,22 @@ impl YurDb {
             )
             .optional()?;
         Ok(raw.and_then(|v| serde_json::from_str(&v).ok()))
+    }
+
+    /// Nilai kv mentah apa adanya (batch API #31 routing config):
+    /// None = baris tidak ada; Some(SqlScalar) = tipe/nilai SQLite
+    /// asli supaya pemanggil bisa membedakan TEXT JSON rusak,
+    /// NULL, angka, dan BLOB tanpa menebak. SQL identik kvStore.get.
+    pub fn kv_get_scalar(&self, scope: &str, key: &str) -> Result<Option<SqlScalar>> {
+        let raw: Option<rusqlite::types::Value> = self
+            .conn
+            .query_row(
+                "SELECT value FROM kv WHERE scope = ?1 AND key = ?2",
+                rusqlite::params![scope, key],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(raw.map(SqlScalar::from_sql))
     }
 
     /// Semua baris kv satu scope urut key (batch API #7:
@@ -1428,6 +1469,241 @@ impl YurDb {
         )
     }
 
+    /// Baris yurHealthRollup untuk GET /api/yur/health
+    /// (batch API #29): SQL identik listHealthRollup JS
+    /// (provider/model opsional, bucketHour >= ?, ORDER BY
+    /// bucketHour ASC). None bila > 1.000.000 baris; Err
+    /// (tabel/kolom hilang) juga fallback di pemanggil.
+    pub fn health_rollup_rows(
+        &self,
+        provider: Option<&str>,
+        model: Option<&str>,
+        since_bucket_hour: i64,
+    ) -> Result<Option<Vec<HealthRollupRow>>> {
+        let mut conds: Vec<&str> = Vec::new();
+        let mut params: Vec<rusqlite::types::Value> = Vec::new();
+        if let Some(p) = provider {
+            conds.push("provider = ?");
+            params.push(rusqlite::types::Value::Text(p.to_string()));
+        }
+        if let Some(m) = model {
+            conds.push("model = ?");
+            params.push(rusqlite::types::Value::Text(m.to_string()));
+        }
+        conds.push("bucketHour >= ?");
+        params.push(rusqlite::types::Value::Integer(since_bucket_hour));
+        let sql = format!(
+            "SELECT provider, model, source, bucketHour, requests, successes, failures, \
+             latencySumMs, latencyCount, latLt500, latLt1000, latLt2000, latLt5000, \
+             latLt15000, latGte15000, lastError, lastStatus \
+             FROM yurHealthRollup WHERE {} ORDER BY bucketHour ASC",
+            conds.join(" AND ")
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(params.iter()), |row| {
+            let get = |i: usize| -> rusqlite::Result<SqlScalar> {
+                Ok(SqlScalar::from_sql(
+                    row.get::<_, rusqlite::types::Value>(i)?,
+                ))
+            };
+            Ok(HealthRollupRow {
+                provider: get(0)?,
+                model: get(1)?,
+                source: get(2)?,
+                bucket_hour: get(3)?,
+                requests: get(4)?,
+                successes: get(5)?,
+                failures: get(6)?,
+                latency_sum_ms: get(7)?,
+                latency_count: get(8)?,
+                lat_lt_500: get(9)?,
+                lat_lt_1000: get(10)?,
+                lat_lt_2000: get(11)?,
+                lat_lt_5000: get(12)?,
+                lat_lt_15000: get(13)?,
+                lat_gte_15000: get(14)?,
+                last_error: get(15)?,
+                last_status: get(16)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+            if out.len() > 1_000_000 {
+                return Ok(None);
+            }
+        }
+        Ok(Some(out))
+    }
+
+    /// Baris yurScanResults kind='eval' untuk GET /api/yur/evals
+    /// (batch API #31): SQL identik listEvalResults JS —
+    /// `SELECT * FROM yurScanResults WHERE kind = 'eval'` + filter
+    /// provider/model opsional `AND provider = ?` / `AND model = ?`,
+    /// lalu `ORDER BY id DESC LIMIT ?`. None bila ada BLOB, integer di
+    /// luar safe JS, atau REAL non-finite (pemanggil fallback Node).
+    pub fn list_eval_result_rows(
+        &self,
+        provider: Option<&str>,
+        model: Option<&str>,
+        limit: i64,
+    ) -> Result<Option<Vec<serde_json::Value>>> {
+        let mut sql = String::from("SELECT * FROM yurScanResults WHERE kind = 'eval'");
+        let mut params: Vec<rusqlite::types::Value> = Vec::new();
+        if let Some(provider) = provider {
+            sql.push_str(" AND provider = ?");
+            params.push(rusqlite::types::Value::Text(provider.to_string()));
+        }
+        if let Some(model) = model {
+            sql.push_str(" AND model = ?");
+            params.push(rusqlite::types::Value::Text(model.to_string()));
+        }
+        sql.push_str(" ORDER BY id DESC LIMIT ?");
+        params.push(rusqlite::types::Value::Integer(limit));
+        let bound: Vec<&dyn rusqlite::ToSql> =
+            params.iter().map(|v| v as &dyn rusqlite::ToSql).collect();
+        self.rows_as_json_checked(&sql, &bound)
+    }
+
+    /// Baris yurRoutingLog untuk GET /api/yur/routing/decisions
+    /// (batch API #32): SQL identik `listRoutingDecisions({
+    /// mode, limit })` JS — `SELECT * FROM yurRoutingLog` +
+    /// `WHERE mode = ?` bila mode truthy + `ORDER BY id DESC
+    /// LIMIT ?`. SELECT * supaya urutan kolom sama dengan driver
+    /// JS. None bila ada BLOB, integer di luar safe JS, atau
+    /// REAL non-finite -> pemanggil fallback Node.
+    pub fn list_routing_decisions(
+        &self,
+        mode: Option<&str>,
+        limit: i64,
+    ) -> Result<Option<Vec<serde_json::Value>>> {
+        let mut sql = String::from("SELECT * FROM yurRoutingLog");
+        let mut params: Vec<rusqlite::types::Value> = Vec::new();
+        if let Some(mode) = mode {
+            sql.push_str(" WHERE mode = ?");
+            params.push(rusqlite::types::Value::Text(mode.to_string()));
+        }
+        sql.push_str(" ORDER BY id DESC LIMIT ?");
+        params.push(rusqlite::types::Value::Integer(limit));
+        let bound: Vec<&dyn rusqlite::ToSql> =
+            params.iter().map(|v| v as &dyn rusqlite::ToSql).collect();
+        self.rows_as_json_checked(&sql, &bound)
+    }
+
+    /// Satu baris yurRoutingLog by id untuk GET
+    /// /api/yur/routing/decisions?id= (batch API #32). SQL
+    /// `SELECT * FROM yurRoutingLog WHERE id = ?` dengan ikatan
+    /// angka JS (REAL/INTEGER affinity SQLite sama dengan driver
+    /// Node).
+    pub fn routing_decision_row(&self, id: f64) -> Result<ByIdRow> {
+        let Some(mut rows) =
+            self.rows_as_json_checked("SELECT * FROM yurRoutingLog WHERE id = ?", &[&id])?
+        else {
+            return Ok(ByIdRow::Fallback);
+        };
+        Ok(match rows.len() {
+            0 => ByIdRow::NotFound,
+            1 => ByIdRow::Found(rows.remove(0)),
+            _ => ByIdRow::Fallback,
+        })
+    }
+
+    /// `countRoutingDecisions({ mode })` JS untuk GET
+    /// /api/yur/routing/decisions (batch API #32): `SELECT
+    /// COUNT(*) AS c FROM yurRoutingLog` (+ `WHERE mode = ?`).
+    /// None bila hasil bukan integer >= 0 yang aman di JS.
+    pub fn count_routing_decisions(&self, mode: Option<&str>) -> Result<Option<i64>> {
+        let count: rusqlite::types::Value = match mode {
+            Some(mode) => self.conn.query_row(
+                "SELECT COUNT(*) AS c FROM yurRoutingLog WHERE mode = ?",
+                [mode],
+                |row| row.get(0),
+            )?,
+            None => self
+                .conn
+                .query_row("SELECT COUNT(*) AS c FROM yurRoutingLog", [], |row| {
+                    row.get(0)
+                })?,
+        };
+        match count {
+            rusqlite::types::Value::Integer(n) if (0..=9_007_199_254_740_991).contains(&n) => {
+                Ok(Some(n))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// Daftar sesi chat untuk GET /api/yur/chat (batch API #32):
+    /// SQL identik `listChatSessions(50)` JS — `SELECT s.*,
+    /// (SELECT COUNT(*) FROM yurChatMessages m WHERE m.sessionId
+    /// = s.id) AS messageCount FROM yurChatSessions s ORDER BY
+    /// s.updatedAt DESC LIMIT ?`. None bila ada nilai tak
+    /// tercerminkan -> pemanggil fallback Node.
+    pub fn list_chat_sessions(&self, limit: i64) -> Result<Option<Vec<serde_json::Value>>> {
+        self.rows_as_json_checked(
+            "SELECT s.*, (SELECT COUNT(*) FROM yurChatMessages m \
+             WHERE m.sessionId = s.id) AS messageCount \
+             FROM yurChatSessions s ORDER BY s.updatedAt DESC LIMIT ?",
+            &[&limit],
+        )
+    }
+
+    /// Satu sesi chat by id untuk GET /api/yur/chat?sessionId=
+    /// (batch API #32): SQL `SELECT * FROM yurChatSessions WHERE
+    /// id = ?`.
+    pub fn chat_session_row(&self, id: &str) -> Result<ByIdRow> {
+        let Some(mut rows) =
+            self.rows_as_json_checked("SELECT * FROM yurChatSessions WHERE id = ?", &[&id])?
+        else {
+            return Ok(ByIdRow::Fallback);
+        };
+        Ok(match rows.len() {
+            0 => ByIdRow::NotFound,
+            1 => ByIdRow::Found(rows.remove(0)),
+            _ => ByIdRow::Fallback,
+        })
+    }
+
+    /// Pesan-pesan satu sesi chat untuk GET
+    /// /api/yur/chat?sessionId= (batch API #32): SQL `SELECT *
+    /// FROM yurChatMessages WHERE sessionId = ? ORDER BY id ASC`.
+    pub fn chat_messages(&self, session_id: &str) -> Result<Option<Vec<serde_json::Value>>> {
+        self.rows_as_json_checked(
+            "SELECT * FROM yurChatMessages WHERE sessionId = ? ORDER BY id ASC",
+            &[&session_id],
+        )
+    }
+
+    /// Baris yurNotifications urut id DESC untuk GET
+    /// /api/yur/notifications (batch API #30): SQL identik
+    /// listNotifications({limit}) JS, SELECT * supaya urutan kolom
+    /// sama dengan driver JS. None bila ada BLOB/integer di luar
+    /// safe JS/REAL non-finite -> pemanggil fallback Node.
+    pub fn list_notifications(&self, limit: i64) -> Result<Option<Vec<serde_json::Value>>> {
+        self.rows_as_json_checked(
+            "SELECT * FROM yurNotifications ORDER BY id DESC LIMIT ?",
+            &[&limit],
+        )
+    }
+
+    /// countActiveNotifications JS: `SELECT COUNT(*) AS c FROM
+    /// yurNotifications WHERE status = 'active'` lalu `?.c ?? 0`.
+    /// None bila hasil bukan integer >= 0 yang aman di JS;
+    /// tabel/kolom hilang (Err) juga fallback di pemanggil.
+    pub fn count_active_notifications(&self) -> Result<Option<i64>> {
+        let count: rusqlite::types::Value = self.conn.query_row(
+            "SELECT COUNT(*) AS c FROM yurNotifications WHERE status = 'active'",
+            [],
+            |row| row.get(0),
+        )?;
+        match count {
+            rusqlite::types::Value::Integer(n) if (0..=9_007_199_254_740_991).contains(&n) => {
+                Ok(Some(n))
+            }
+            _ => Ok(None),
+        }
+    }
+
     /// Hash password dashboard dari settings.data JSON (localDb
     /// getSettings().password), None bila belum diset.
     pub fn dashboard_password_hash(&self) -> Result<Option<String>> {
@@ -1672,5 +1948,390 @@ mod tests {
                 .unwrap(),
             None
         );
+    }
+
+    #[test]
+    fn notifications_list_dan_count_active() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE yurNotifications (
+               id INTEGER PRIMARY KEY AUTOINCREMENT,
+               kind TEXT NOT NULL,
+               provider TEXT,
+               model TEXT,
+               title TEXT NOT NULL,
+               message TEXT NOT NULL,
+               status TEXT NOT NULL DEFAULT 'active',
+               dedupKey TEXT,
+               createdAt TEXT NOT NULL,
+               resolvedAt TEXT
+             );
+             INSERT INTO yurNotifications
+               (kind, provider, model, title, message, status, dedupKey, createdAt, resolvedAt)
+               VALUES ('info', 'p', 'm', 'satu', 'm1', 'active', NULL, 't1', NULL);
+             INSERT INTO yurNotifications
+               (kind, provider, model, title, message, status, dedupKey, createdAt, resolvedAt)
+               VALUES ('error', NULL, NULL, 'dua', 'm2', 'recovered', NULL, 't2', 't3');
+             INSERT INTO yurNotifications
+               (kind, provider, model, title, message, status, dedupKey, createdAt, resolvedAt)
+               VALUES ('warning', 'q', NULL, 'tiga', 'm3', 'active', 'd', 't4', NULL);",
+        )
+        .unwrap();
+        let db = YurDb { conn };
+
+        let rows = db.list_notifications(100).unwrap().unwrap();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0]["id"], 3);
+        assert_eq!(rows[1]["id"], 2);
+        assert_eq!(rows[2]["id"], 1);
+        // Urutan kolom SELECT * = urutan schema.
+        let keys: Vec<&str> = rows[0]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            keys,
+            [
+                "id",
+                "kind",
+                "provider",
+                "model",
+                "title",
+                "message",
+                "status",
+                "dedupKey",
+                "createdAt",
+                "resolvedAt",
+            ]
+        );
+        assert_eq!(db.list_notifications(1).unwrap().unwrap().len(), 1);
+        assert_eq!(db.list_notifications(0).unwrap().unwrap().len(), 0);
+        assert_eq!(db.count_active_notifications().unwrap(), Some(2));
+
+        // BLOB -> None (fallback Node), bukan dikoersi.
+        db.conn
+            .execute_batch(
+                "INSERT INTO yurNotifications
+                   (kind, provider, model, title, message, status, dedupKey, createdAt, resolvedAt)
+                   VALUES ('info', NULL, NULL, x'00', 'm', 'active', NULL, 't5', NULL);",
+            )
+            .unwrap();
+        assert_eq!(db.list_notifications(100).unwrap(), None);
+        assert_eq!(db.count_active_notifications().unwrap(), Some(3));
+
+        // Integer di luar safe JS -> None.
+        db.conn
+            .execute_batch(
+                "DELETE FROM yurNotifications WHERE id = 4;
+                 INSERT INTO yurNotifications
+                   (id, kind, provider, model, title, message, status, dedupKey, createdAt, resolvedAt)
+                   VALUES (9223372036854775807, 'info', NULL, NULL, 'x', 'm', 'active', NULL, 't6', NULL);",
+            )
+            .unwrap();
+        assert_eq!(db.list_notifications(100).unwrap(), None);
+
+        // Tabel hilang -> Err (pemanggil fallback Node).
+        let missing = YurDb {
+            conn: Connection::open_in_memory().unwrap(),
+        };
+        assert!(missing.list_notifications(100).is_err());
+        assert!(missing.count_active_notifications().is_err());
+    }
+
+    #[test]
+    fn kv_get_scalar_mentah_dan_eval_result_rows() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE kv (scope TEXT, key TEXT, value TEXT);
+             INSERT INTO kv VALUES ('yur', 'routing:config', '{\"lightMax\":11}');
+             INSERT INTO kv VALUES ('yur', 'nul', NULL);
+             INSERT INTO kv VALUES ('yur', 'blob', x'00');
+             INSERT INTO kv VALUES ('yur', 'angka', 123);
+             CREATE TABLE yurScanResults (
+               id INTEGER PRIMARY KEY AUTOINCREMENT,
+               provider TEXT NOT NULL,
+               model TEXT NOT NULL,
+               claimedModel TEXT,
+               kind TEXT NOT NULL,
+               verdict TEXT NOT NULL,
+               score INTEGER,
+               tests TEXT,
+               latencyMs INTEGER,
+               error TEXT,
+               createdAt TEXT NOT NULL
+             );
+             INSERT INTO yurScanResults
+               (provider, model, claimedModel, kind, verdict, score, tests, latencyMs, error, createdAt)
+               VALUES
+               ('prov-a', 'model-1', NULL, 'eval', 'pass', 80, '[{\"q\":1}]', 100, NULL, 't1'),
+               ('prov-a', 'model-1', NULL, 'liveness', 'fail', 10, '{}', 50, 'x', 't2'),
+               ('prov-b', 'model-1', NULL, 'eval', 'fail', 20, '{rusak', 70, 'e', 't3'),
+               ('prov-a', 'model-2', NULL, 'eval', 'pass', 90, NULL, 30, NULL, 't4');",
+        )
+        .unwrap();
+        let db = YurDb { conn };
+
+        assert_eq!(
+            db.kv_get_scalar("yur", "routing:config").unwrap(),
+            Some(SqlScalar::Text("{\"lightMax\":11}".into()))
+        );
+        assert_eq!(
+            db.kv_get_scalar("yur", "nul").unwrap(),
+            Some(SqlScalar::Null)
+        );
+        assert_eq!(
+            db.kv_get_scalar("yur", "blob").unwrap(),
+            Some(SqlScalar::Blob)
+        );
+        assert_eq!(
+            db.kv_get_scalar("yur", "angka").unwrap(),
+            Some(SqlScalar::Text("123".into()))
+        );
+        assert_eq!(db.kv_get_scalar("yur", "hilang").unwrap(), None);
+
+        let all = db.list_eval_result_rows(None, None, 50).unwrap().unwrap();
+        assert_eq!(all.len(), 3);
+        assert_eq!(all[0]["id"], 4);
+        assert_eq!(all[1]["id"], 3);
+        assert_eq!(all[2]["id"], 1);
+        // SELECT * urutan kolom schema.
+        let keys: Vec<&str> = all[0]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            keys,
+            [
+                "id",
+                "provider",
+                "model",
+                "claimedModel",
+                "kind",
+                "verdict",
+                "score",
+                "tests",
+                "latencyMs",
+                "error",
+                "createdAt",
+            ]
+        );
+        let filtered = db
+            .list_eval_result_rows(Some("prov-a"), Some("model-1"), 50)
+            .unwrap()
+            .unwrap();
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0]["id"], 1);
+        assert!(db
+            .list_eval_result_rows(None, None, 1)
+            .unwrap()
+            .unwrap()
+            .first()
+            .is_some_and(|r| r["id"] == 4));
+        assert_eq!(
+            db.list_eval_result_rows(Some("tidak-ada"), None, 50)
+                .unwrap()
+                .unwrap()
+                .len(),
+            0
+        );
+
+        // BLOB di kolom mana pun -> None (fallback Node).
+        db.conn
+            .execute_batch(
+                "INSERT INTO yurScanResults
+                   (provider, model, claimedModel, kind, verdict, score, tests, latencyMs, error, createdAt)
+                   VALUES ('p', 'm', NULL, 'eval', 'x', 1, x'00', 1, NULL, 't5');",
+            )
+            .unwrap();
+        assert_eq!(db.list_eval_result_rows(None, None, 50).unwrap(), None);
+
+        // Integer di luar safe JS -> None.
+        db.conn
+            .execute_batch(
+                "DELETE FROM yurScanResults WHERE typeof(tests) = 'blob';
+                 UPDATE yurScanResults SET id = 9223372036854775807 WHERE id = 4;",
+            )
+            .unwrap();
+        assert_eq!(db.list_eval_result_rows(None, None, 50).unwrap(), None);
+
+        // Tabel hilang -> Err.
+        let missing = YurDb {
+            conn: Connection::open_in_memory().unwrap(),
+        };
+        assert!(missing.kv_get_scalar("yur", "x").is_err());
+        assert!(missing.list_eval_result_rows(None, None, 50).is_err());
+    }
+
+    #[test]
+    fn routing_decisions_dan_chat_rows() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE yurRoutingLog (
+               id INTEGER PRIMARY KEY AUTOINCREMENT,
+               createdAt TEXT NOT NULL,
+               mode TEXT NOT NULL DEFAULT 'live',
+               sessionId TEXT,
+               apiKeyHash TEXT,
+               promptChars INTEGER,
+               score INTEGER,
+               tier TEXT,
+               strategy TEXT,
+               reasons TEXT,
+               steps TEXT,
+               chosenModel TEXT,
+               actualModel TEXT,
+               candidates TEXT,
+               escalations TEXT,
+               outcome TEXT,
+               latencyMs INTEGER,
+               costMicroUsd INTEGER,
+               shadowDiffers INTEGER DEFAULT 0,
+               judge TEXT
+             );
+             INSERT INTO yurRoutingLog
+               (createdAt, mode, reasons, steps, candidates, escalations, judge, outcome)
+               VALUES
+               ('t1', 'live', '[\"a\"]', NULL, '{rusak', '123', NULL, 'ok'),
+               ('t2', 'shadow', NULL, '{\"2\":2,\"b\":1}', '[1]', NULL, '{\"x\":true}', 'fail'),
+               ('t3', 'live', '\"teks\"', 'true', 'null', '[]', 'null', 'ok');
+             CREATE TABLE yurChatSessions (
+               id TEXT PRIMARY KEY,
+               title TEXT,
+               provider TEXT,
+               model TEXT,
+               createdAt TEXT NOT NULL,
+               updatedAt TEXT NOT NULL
+             );
+             CREATE TABLE yurChatMessages (
+               id INTEGER PRIMARY KEY AUTOINCREMENT,
+               sessionId TEXT NOT NULL,
+               role TEXT NOT NULL,
+               content TEXT NOT NULL,
+               model TEXT,
+               latencyMs INTEGER,
+               promptTokens INTEGER,
+               completionTokens INTEGER,
+               createdAt TEXT NOT NULL
+             );
+             INSERT INTO yurChatSessions VALUES
+               ('s1', 'Satu', 'p', 'm', 't1', 't3'),
+               ('s2', NULL, NULL, NULL, 't1', 't2');
+             INSERT INTO yurChatMessages
+               (sessionId, role, content, createdAt)
+               VALUES ('s1', 'user', 'hi', 't1'),
+                      ('s1', 'assistant', 'hello', 't2'),
+                      ('s2', 'user', 'x', 't3');",
+        )
+        .unwrap();
+        let db = YurDb { conn };
+
+        let live = db
+            .list_routing_decisions(Some("live"), 100)
+            .unwrap()
+            .unwrap();
+        assert_eq!(live.len(), 2);
+        assert_eq!(live[0]["id"], 3);
+        assert_eq!(live[1]["id"], 1);
+        assert_eq!(live[0]["reasons"], "\"teks\"");
+        let all = db.list_routing_decisions(None, 2).unwrap().unwrap();
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[0]["id"], 3);
+        assert_eq!(all[1]["id"], 2);
+        assert_eq!(all[1]["steps"], "{\"2\":2,\"b\":1}");
+
+        assert_eq!(db.count_routing_decisions(None).unwrap(), Some(3));
+        assert_eq!(db.count_routing_decisions(Some("live")).unwrap(), Some(2));
+        assert_eq!(db.count_routing_decisions(Some("shadow")).unwrap(), Some(1));
+        assert_eq!(db.count_routing_decisions(Some("x")).unwrap(), Some(0));
+
+        assert_eq!(
+            db.routing_decision_row(2.0).unwrap(),
+            ByIdRow::Found(serde_json::json!({
+                "id": 2,
+                "createdAt": "t2",
+                "mode": "shadow",
+                "sessionId": null,
+                "apiKeyHash": null,
+                "promptChars": null,
+                "score": null,
+                "tier": null,
+                "strategy": null,
+                "reasons": null,
+                "steps": "{\"2\":2,\"b\":1}",
+                "chosenModel": null,
+                "actualModel": null,
+                "candidates": "[1]",
+                "escalations": null,
+                "outcome": "fail",
+                "latencyMs": null,
+                "costMicroUsd": null,
+                "shadowDiffers": 0,
+                "judge": "{\"x\":true}",
+            }))
+        );
+        assert_eq!(db.routing_decision_row(99.0).unwrap(), ByIdRow::NotFound);
+
+        let chats = db.list_chat_sessions(50).unwrap().unwrap();
+        assert_eq!(chats.len(), 2);
+        assert_eq!(chats[0]["id"], "s1");
+        assert_eq!(chats[0]["messageCount"], 2);
+        assert_eq!(chats[1]["id"], "s2");
+        assert_eq!(chats[1]["messageCount"], 1);
+        let keys: Vec<&str> = chats[0]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            keys,
+            [
+                "id",
+                "title",
+                "provider",
+                "model",
+                "createdAt",
+                "updatedAt",
+                "messageCount"
+            ]
+        );
+        assert_eq!(
+            db.chat_session_row("s1").unwrap(),
+            ByIdRow::Found(serde_json::json!({
+                "id": "s1", "title": "Satu", "provider": "p",
+                "model": "m", "createdAt": "t1", "updatedAt": "t3",
+            }))
+        );
+        assert_eq!(db.chat_session_row("x").unwrap(), ByIdRow::NotFound);
+        let msgs = db.chat_messages("s1").unwrap().unwrap();
+        assert_eq!(msgs.len(), 2);
+        assert_eq!(msgs[0]["role"], "user");
+        assert_eq!(msgs[1]["content"], "hello");
+
+        // BLOB -> fallback.
+        db.conn
+            .execute_batch("UPDATE yurChatMessages SET content = x'00' WHERE id = 1;")
+            .unwrap();
+        assert_eq!(db.chat_messages("s1").unwrap(), None);
+        db.conn
+            .execute_batch("UPDATE yurRoutingLog SET reasons = x'00' WHERE id = 1;")
+            .unwrap();
+        assert_eq!(db.list_routing_decisions(None, 10).unwrap(), None);
+        assert_eq!(db.routing_decision_row(1.0).unwrap(), ByIdRow::Fallback);
+
+        // Tabel hilang -> Err.
+        let missing = YurDb {
+            conn: Connection::open_in_memory().unwrap(),
+        };
+        assert!(missing.list_routing_decisions(None, 10).is_err());
+        assert!(missing.count_routing_decisions(None).is_err());
+        assert!(missing.routing_decision_row(1.0).is_err());
+        assert!(missing.list_chat_sessions(50).is_err());
+        assert!(missing.chat_session_row("s1").is_err());
+        assert!(missing.chat_messages("s1").is_err());
     }
 }

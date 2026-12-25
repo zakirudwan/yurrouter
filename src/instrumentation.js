@@ -33,6 +33,11 @@ export async function register() {
     const { startScanScheduler } = await import("@/lib/yur/scanSchedule.js");
     try { startScanScheduler(); } catch (err) { console.log("[yur-scan-schedule] boot start failed:", err?.message || err); }
 
+    // Proxy pool health sweeper (default OFF): probes active proxy pools on a
+    // timer when PROXY_HEALTH_SWEEPER is enabled. Fail-open.
+    const { startProxyHealthSweeper } = await import("@/lib/network/proxyHealthSweeper.js");
+    try { startProxyHealthSweeper(); } catch { console.log("[proxy-health] boot start failed"); }
+
     // PXPIPE: pasang (bila pxpipeAutoInstall) + muat modul transform saat
     // boot supaya pipeline langsung aktif tanpa klik Start manual.
     // Fire-and-forget + fail-open — npm install bisa makan menit dan tidak

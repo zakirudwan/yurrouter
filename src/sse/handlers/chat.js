@@ -24,7 +24,7 @@ import { hasNoReplay } from "open-sse/utils/noReplay.js";
 import { handleComboChat, handleFusionChat, detectRequiredCapabilities } from "open-sse/services/combo.js";
 import { augmentModelsWithCapacityAdapter, withCapacityAdapterStripping, getActiveAdapterStrategy } from "open-sse/services/capacityAdapter.js";
 import { handleBypassRequest } from "open-sse/utils/bypassHandler.js";
-import { HTTP_STATUS } from "open-sse/config/runtimeConfig.js";
+import { HTTP_STATUS, MAX_MODEL_NAME_LENGTH } from "open-sse/config/runtimeConfig.js";
 import { detectFormatByEndpoint } from "open-sse/translator/formats.js";
 import { resolveSessionIdentity } from "open-sse/utils/sessionManager.js";
 import * as log from "../utils/logger.js";
@@ -291,6 +291,22 @@ export async function handleChat(request, clientRawRequest = null, opts = null) 
   } catch {
     log.warn("CHAT", "Invalid JSON body");
     return errorResponse(HTTP_STATUS.BAD_REQUEST, "Invalid JSON body");
+  }
+
+  // Tolak model non-string dan nama model > 512 karakter dari body.model atau
+  // header X-Route-Model sebelum auth/DB/upstream (adaptasi OmniRoute 0a6415cf89).
+  const rawModel = body?.model;
+  if (rawModel !== undefined && rawModel !== null && typeof rawModel !== "string") {
+    log.warn("CHAT", "Rejecting request with a non-string model");
+    return errorResponse(HTTP_STATUS.BAD_REQUEST, "model: Expected a string");
+  }
+  const requestedNames = [rawModel, request.headers.get("x-route-model")];
+  if (requestedNames.some((name) => typeof name === "string" && name.length > MAX_MODEL_NAME_LENGTH)) {
+    log.warn("CHAT", "Rejecting request with a model name that is too long");
+    return errorResponse(
+      HTTP_STATUS.BAD_REQUEST,
+      `model: Expected at most ${MAX_MODEL_NAME_LENGTH} characters`,
+    );
   }
 
   // Build clientRawRequest for logging (if not provided)

@@ -1,3 +1,5 @@
+import { redactAlertTargetForResponse } from "@/lib/yur/alertTargetSecrets.js";
+
 // Satu daftar secret settings eksplisit (9RouterX #389 selektif):
 // GET/PATCH /api/settings omit total kedelapan dari respons;
 // PATCH write-protect enam di antaranya (oidcClientSecret +
@@ -27,10 +29,7 @@ export function redactSettingsForResponse(settings) {
   for (const key of SETTINGS_SECRET_KEYS) delete safe[key];
   delete safe.alertTargets;
   safe.alertTargets = Array.isArray(alertTargets)
-    ? alertTargets.map((t) => {
-        const { botToken, secret, ...rest } = t || {};
-        return { ...rest, botTokenConfigured: !!botToken, secretConfigured: !!secret };
-      })
+    ? alertTargets.map((t) => redactAlertTargetForResponse(t, { includeBotTokenFlag: true }))
     : [];
   safe.oidcConfigured = !!(safe.oidcIssuerUrl && safe.oidcClientId && oidcClientSecret);
   safe.webhookSecretConfigured = !!webhookSecret;

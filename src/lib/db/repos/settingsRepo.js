@@ -100,9 +100,9 @@ const DEFAULT_SETTINGS = {
   // Fase B: aktivasi flag fitur dari Settings (toggle per fitur).
   // Kosong = semua flag OFF; env YUR_FEATURE_* tetap menang bila terpasang.
   featureFlags: {},
-  // Fase B: target alert multi-target (telegram/discord/slack/generic)
-  // + scanner latar berkala. Keduanya hanya jalan bila flag
-  // telegramAlerts menyala; token/secret tidak pernah keluar API.
+  // Fase B: target alert multi-target (telegram/discord/slack/generic/
+  // pushover/dingtalk/serverchan) + scanner latar berkala. Keduanya hanya
+  // jalan bila flag telegramAlerts menyala; token/secret tidak pernah keluar API.
   alertTargets: [],
   alertScannerEnabled: false,
   // REA allow: replace built-in security-policy paragraphs with REA guidance.

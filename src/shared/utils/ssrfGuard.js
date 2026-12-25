@@ -205,6 +205,7 @@ const CREDENTIAL_BODY_KEYS = [
   "apikey", "access_token", "refresh_token", "id_token", "password",
   "personal_token", "private_token", "assertion", "client_assertion",
   "client-secret", "code-verifier", "grant-type", "api-key",
+  "token", "user", "secret",
 ];
 async function bodyHasCredential(body) {
   let text = "";
@@ -327,7 +328,10 @@ export function stripCredentialQuery(rawUrl) {
 //   hostname berubah (lowercase + trailing dot dinormalisasi), bukan tiap
 //   beda origin — upgrade http->https same-host mempertahankan signature
 //   webhook; downgrade https->http tetap diblokir assertNoDowngrade.
-export async function fetchConfiguredTransport(url, init = {}, { transport, maxRedirects = 5, requirePublicInitial = false, pinPublicHops = false, preservePostOnRedirect = false, credentialStripScope = "origin", crossOriginCredentialBody = null, stripCredentialQueryCrossOrigin = false, initialPublicCheck = null } = {}) {
+// - refuseRedirects: tolak setiap respons redirect (301/302/303/307/308
+//   ber-Location) pada hop pertama tanpa mengikuti; body di-cancel dan
+//   error Blocked URL dilempar. Default false (perilaku lama).
+export async function fetchConfiguredTransport(url, init = {}, { transport, maxRedirects = 5, requirePublicInitial = false, pinPublicHops = false, preservePostOnRedirect = false, credentialStripScope = "origin", crossOriginCredentialBody = null, stripCredentialQueryCrossOrigin = false, initialPublicCheck = null, refuseRedirects = false } = {}) {
   if (typeof transport !== "function") throw new Error("fetchConfiguredTransport: transport wajib fungsi");
   assertHttpUrl(url);
   // Pinning tidak bisa dikomposisi dengan dispatcher pemanggil (proxy/TLS
@@ -384,6 +388,11 @@ export async function fetchConfiguredTransport(url, init = {}, { transport, maxR
       pinnedDispatcher?.close?.().catch(() => {});
       return res;
     }
+    if (refuseRedirects) {
+      pinnedDispatcher?.close?.().catch(() => {});
+      await res.body?.cancel?.().catch(() => {});
+      throw blockedUrlError("redirect refused", "redirect_refused");
+    }
     if (hop >= maxRedirects) {
       // Body wajib di-cancel: close() undici menunggu body tak terbaca,
       // socket tertahan sampai timeout bila hanya dispatcher yang ditutup.
@@ -399,13 +408,20 @@ export async function fetchConfiguredTransport(url, init = {}, { transport, maxR
       catch { throw blockedUrlError("URL redirect tidak valid (malformed Location)"); }
       assertHttpUrl(nextUrl);
       assertNoDowngrade(currentUrl, nextUrl);
-      // 307/308 cross-origin memutar ulang body apa adanya: body
-      // berkredensial (header kredensial ikut / pola kunci di body)
-      // ditolak atau di-drop sesuai opsi guard, tidak bocor ke origin lain.
+      // Redirect cross-origin yang memutar ulang body (307/308, atau
+      // 301/302/303 yang body-nya dipertahankan karena
+      // preservePostOnRedirect / method non-POST): body berkredensial
+      // (header kredensial ikut / pola kunci di body) ditolak atau
+      // di-drop sesuai opsi guard, tidak bocor ke origin lain.
+      const redirectMethod = (currentInit.method || "GET").toUpperCase();
+      const bodyWillReplay = currentInit.body != null && (
+        preservePostOnRedirect
+        || !(res.status === 303
+          || ((res.status === 301 || res.status === 302) && redirectMethod === "POST"))
+      );
       if (crossOriginCredentialBody
-          && (res.status === 307 || res.status === 308)
-          && new URL(nextUrl).origin !== new URL(currentUrl).origin
-          && currentInit.body != null) {
+          && bodyWillReplay
+          && new URL(nextUrl).origin !== new URL(currentUrl).origin) {
         const hdrs = new Headers(currentInit.headers);
         const hasCredHeader = [...hdrs.keys()].some((n) => CREDENTIAL_HEADERS.includes(n) || CREDENTIAL_HEADER_RE.test(n));
         const bodyHasCred = await bodyHasCredential(currentInit.body);
@@ -584,6 +600,7 @@ function connectGuardedTransport(baseTransport, proxyOptions = null) {
 // kredensial ditolak + downgrade diblokir, cap+deadline total.
 export async function fetchConfiguredGuarded(url, init = {}, {
   proxyOptions = null, maxBytes = 0, timeoutMs = 0, maxRedirects = 5, transport = null,
+  refuseRedirects = false,
 } = {}) {
   assertHttpUrl(url);
   const { signal, deadlineAt, cleanup } = combineDeadlineSignal(init.signal, timeoutMs);
@@ -596,6 +613,7 @@ export async function fetchConfiguredGuarded(url, init = {}, {
       pinPublicHops: false,
       crossOriginCredentialBody: "reject",
       stripCredentialQueryCrossOrigin: true,
+      refuseRedirects,
     });
     return wrapCapDeadline(res, maxBytes, deadlineAt);
   } finally { cleanup(); }

@@ -710,7 +710,7 @@ export async function POST(request) {
           if (!cfg || cfg.format !== "openai" || !cfg.baseUrl) {
             return NextResponse.json({ error: "Provider validation not supported" }, { status: 400 });
           }
-          if (cfg.noAuth) {
+          if (cfg.noAuth && !(apiKey && AI_PROVIDERS[provider]?.optionalAuth)) {
             isValid = true;
             break;
           }

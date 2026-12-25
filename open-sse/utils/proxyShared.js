@@ -381,8 +381,11 @@ export async function readBodyTextCapped(response, maxBytes, label = "response b
 // "non-metadata": privat/lokal terkonfigurasi boleh, metadata tidak
 // pernah. Pola guarded-lookup diadopsi dari OmniRoute (validasi alamat
 // yang sama dengan yang dipakai connect, bukan cek DNS terpisah).
-export function blockedUrlError(message) {
-  return Object.assign(new Error(`Blocked URL: ${message}`), { nonRetryable: true });
+export function blockedUrlError(message, code = null) {
+  return Object.assign(new Error(`Blocked URL: ${message}`), {
+    nonRetryable: true,
+    ...(code ? { code } : {}),
+  });
 }
 const METADATA_HOSTNAMES = new Set(["metadata.google.internal", "metadata.goog"]);
 export function isMetadataIp(address) {

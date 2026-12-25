@@ -87,7 +87,7 @@ describe("handleSystemoneCore for cloudflare-ai decision, extraction, and custom
     expect(r.url).toBe(`https://api.cloudflare.com/client/v4/accounts/acc_12345/ai/run/${fullId.replace("@","%40")}`); // produk encodeURIComponent per segmen model
     expect(r.headers.Authorization).toBe("Bearer cf_test_token");
     expect(r.sent).toEqual({ ...body, model: shortSelector });
-    expect(r.options).toEqual({ proxyOptions: { connectionProxyEnabled: false, connectionProxyUrl: "", connectionNoProxy: "", vercelRelayUrl: "", proxyPoolId: null, strictProxy: false }, maxBytes: 8 * 1024 * 1024, timeoutMs: 60000 });
+    expect(r.options).toEqual({ proxyOptions: { connectionProxyEnabled: false, connectionProxyUrl: "", connectionNoProxy: "", vercelRelayUrl: "", proxyPoolId: null, strictProxy: false }, maxBytes: 8 * 1024 * 1024, timeoutMs: 60000, refuseRedirects: true });
   });
 
   it("accepts fields payload for @cf/cloudflare/clairic and rejects missing fields", async () => {

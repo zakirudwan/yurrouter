@@ -831,6 +831,7 @@ describe("sseNative wiring: YUR_NATIVE_SSE + throw + caller", () => {
       "sentinel",
       `parseSseTextJson: () => JSON.stringify([{ kind: "sentinel" }])`,
     );
+    vi.stubEnv("YUR_NATIVE_SSE", "1");
     const mod = await import("../../src/lib/yur/sseNative.js");
     const helpers = await import("../../open-sse/utils/streamHelpers.js");
     expect(mod.isSseNative()).toBe(true);
@@ -844,17 +845,18 @@ describe("sseNative wiring: YUR_NATIVE_SSE + throw + caller", () => {
     );
 
     vi.stubEnv("YUR_NATIVE_SSE", "0");
-    // isSseNative menghormati kill-switch, bukan cuma delegasinya.
+    // isSseNative menghormati opt-in: nilai selain "1" = fallback.
     expect(mod.isSseNative()).toBe(false);
-    expect(mod.sseNativeLoadError()).toMatch(/YUR_NATIVE_SSE=0/);
+    expect(mod.sseNativeLoadError()).toMatch(/YUR_NATIVE_SSE=1/);
     expect(mod.parseSseText(bigText)).toEqual(mod.parseSseTextJs(bigText));
     expect(helpers.formatSSE({ a: 1 }, "openai")).toBe('data: {"a":1}\n\n');
 
-    // Flag dicabut: SSE kembali default-native (ambang tetap 64 KiB).
+    // Flag dicabut: default TETAP fallback (opt-in persis; ambang 64 KiB
+    // tetap berlaku hanya bila di-opt-in lewat YUR_NATIVE_SSE=1).
     delete process.env.YUR_NATIVE_SSE;
     expect(mod.SSE_NATIVE_MIN_BYTES).toBe(65536);
-    expect(mod.isSseNative()).toBe(true);
-    expect(mod.parseSseText(bigText)).toEqual([{ kind: "sentinel" }]);
+    expect(mod.isSseNative()).toBe(false);
+    expect(mod.parseSseText(bigText)).toEqual(mod.parseSseTextJs(bigText));
   });
 
   it("native throw -> fallback JS, hasil identik, tidak bocor", async () => {

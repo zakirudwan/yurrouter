@@ -8718,33 +8718,47 @@ const statsRouteSrc = fs.readFileSync(
   path.join(repoRoot, "src/app/api/usage/stats/route.js"), "utf8");
 const historyRouteSrc = fs.readFileSync(
   path.join(repoRoot, "src/app/api/usage/history/route.js"), "utf8");
+const usageQuerySrc = fs.readFileSync(
+  path.join(repoRoot, "src/app/api/usage/usageQuery.js"), "utf8");
+const keysRouteSrc = fs.readFileSync(
+  path.join(repoRoot, "src/app/api/usage/keys/route.js"), "utf8");
 const usageStateSrc = fs.readFileSync(
   path.join(repoRoot, "src/lib/yur/usageState.js"), "utf8");
 const apiKeysRepoSrc23 = fs.readFileSync(
   path.join(repoRoot, "src/lib/db/repos/apiKeysRepo.js"), "utf8");
-check("stats/history konstanta source JS (route/repo/state)",
-  [statsRouteSrc.includes(
+check("stats/history/keys konstanta source JS (route/query/repo/state)",
+  [usageQuerySrc.includes(
      'const VALID_PERIODS = new Set(["today", "24h", "7d", "30d", "60d", "all"]);'),
-   statsRouteSrc.includes('const period = searchParams.get("period") || "7d";'),
-   statsRouteSrc.includes('{ error: "Invalid period" }'),
-   statsRouteSrc.includes("const stats = await getUsageStats(period);"),
+   usageQuerySrc.includes('const period = params.get("period") || "7d";'),
+   usageQuerySrc.includes('{ error: "Invalid period" }'),
+   usageQuerySrc.includes('{ error: "Invalid keyId" }'),
+   statsRouteSrc.includes("const { period, keyId, error } = parseUsageQuery(request);"),
+   statsRouteSrc.includes('{ error: "Unknown keyId" }'),
+   statsRouteSrc.includes("const stats = await getUsageStats(period, keyId);"),
+   keysRouteSrc.includes("const result = await getKeyUsage(period, keyId);"),
+   keysRouteSrc.includes('{ error: "Unknown keyId" }'),
    historyRouteSrc.includes("const stats = await getUsageStats();"),
-   chartRepoSrc.includes('export async function getUsageStats(period = "all")'),
-   chartRepoSrc.includes("pending: pendingRequests,"),
+   chartRepoSrc.includes('export function usageStart(period)'),
+   chartRepoSrc.includes('export async function getKeyUsage(period = "7d", keyId = null)'),
+   chartRepoSrc.includes('export async function getUsageStats(period = "all", keyId = null)'),
+   chartRepoSrc.includes("const pending = selected ? { byAccount: {}, byModel: {} } : pendingRequests;"),
+   chartRepoSrc.includes("pending: pending,"),
    chartRepoSrc.includes(
-     "errorProvider: (Date.now() - lastErrorProvider.ts < 10000) ? lastErrorProvider.provider : \"\","),
+     "errorProvider: !selected && (Date.now() - lastErrorProvider.ts < 10000) ? lastErrorProvider.provider : \"\","),
    chartRepoSrc.includes(
-     "SELECT timestamp, provider, model, tokens, status FROM usageHistory ORDER BY id DESC LIMIT 100"),
+     'SELECT timestamp, provider, model, tokens, status FROM usageHistory ${selected ? "WHERE apiKey = ?" : ""} ORDER BY id DESC LIMIT 100'),
    chartRepoSrc.includes(
-     "SELECT timestamp, promptTokens, completionTokens, cost FROM usageHistory WHERE timestamp >= ? AND timestamp <= ?"),
-   chartRepoSrc.includes("const useDailySummary = period !== \"24h\" && period !== \"today\";"),
+     'SELECT timestamp, promptTokens, completionTokens, cost FROM usageHistory WHERE timestamp >= ? AND timestamp <= ? ${selected ? "AND apiKey = ?" : ""}'),
+   chartRepoSrc.includes("const useDailySummary = !selected && period !== \"24h\" && period !== \"today\";"),
    chartRepoSrc.includes("export function getUsageStateSnapshot"),
    // rowToKey selalu key:null -> apiKeyMap JS selalu
    // kosong; Rust tidak menyentuh tabel apiKeys.
    apiKeysRepoSrc23.includes("    key: null,"),
+   apiKeysRepoSrc23.includes("export function apiKeyUsageHash(row)"),
+   apiKeysRepoSrc23.includes("export async function getApiKeyUsageTargets()"),
    usageStateSrc.includes('export const USAGE_STATE_PATH = "/api/yur/internal/usage-state";'),
    usageStateSrc.includes("process.env.YUR_INTERNAL_STATE_TOKEN")],
-  Array(15).fill(true));
+  Array(25).fill(true));
 db.exec(`
 CREATE TABLE usageHistory (id INTEGER PRIMARY KEY AUTOINCREMENT,
   timestamp TEXT, provider TEXT, model TEXT, connectionId TEXT,
@@ -9188,11 +9202,18 @@ try {
     check(`stats period invalid ${q} 400 persis JS`,
       [r.status, r.json], [400, { error: "Invalid period" }]);
   }
-  check("stats anon 401 + anon invalid tetap 401 guard duluan",
+  check("stats anon 401 + anon invalid + usage/keys anon 401 guard duluan",
     [(await rawReq(statsJakarta.port, "/api/usage/stats", {})).status,
      (await rawReq(statsJakarta.port, "/api/usage/stats?period=xxx", {})).status,
-     (await rawReq(statsJakarta.port, "/api/usage/history", {})).status],
-    [401, 401, 401]);
+     (await rawReq(statsJakarta.port, "/api/usage/history", {})).status,
+     (await rawReq(statsJakarta.port, "/api/usage/keys", {})).status],
+    [401, 401, 401, 401]);
+  const hitsAnonKey23 = fallbackHits;
+  check("stats/history anon keyId tetap 401 tanpa fallback",
+    [(await rawReq(statsJakarta.port, "/api/usage/stats?keyId=a", {})).status,
+     (await rawReq(statsJakarta.port, "/api/usage/history?keyId=a", {})).status,
+     fallbackHits],
+    [401, 401, hitsAnonKey23]);
   check("stats jalur Rust tanpa fallback + nol notify + state token benar",
     [fallbackHits, notifyTotals(),
      usageStateHits.slice(stateHits23).every(
@@ -9201,6 +9222,38 @@ try {
     [hits23, notify23, true, true]);
   check("stats invalid/anon tidak memicu fetch state",
     usageStateHits.length, stateHitsBeforeInvalid);
+
+  // Batch usage-by-key: keyId hadir (kosong/berulang/ter-encode,
+  // period invalid sekalipun) = fallback utuh ke Node tanpa fetch
+  // state, supaya Rust tidak pernah membalas stats global.
+  const stateHitsKeyId = usageStateHits.length;
+  const hitsKeyId = fallbackHits;
+  const keyIdQueries = [
+    "/api/usage/stats?keyId=",
+    "/api/usage/stats?keyId=a",
+    "/api/usage/stats?period=7d&keyId=a&keyId=b",
+    "/api/usage/stats?period=7d&%6BeyId=abc",
+    "/api/usage/stats?period=xxx&keyId=a",
+    "/api/usage/history?keyId=a",
+  ];
+  const keyIdBodies = [];
+  for (const p of keyIdQueries) {
+    keyIdBodies.push((await rawReq(statsJakarta.port, p, auth)).json);
+  }
+  check("stats/history keyId hadir selalu fallback utuh ke Node tanpa fetch state",
+    [keyIdBodies.every((j, i) => j?.fallback === true && j.url === keyIdQueries[i]),
+     fallbackHits, usageStateHits.length],
+    [true, hitsKeyId + keyIdQueries.length, stateHitsKeyId]);
+  const keysHits = fallbackHits;
+  const keysAuth23 = await rawReq(statsJakarta.port, "/api/usage/keys", auth);
+  const keysQuery23 = await rawReq(
+    statsJakarta.port, "/api/usage/keys?keyId=", auth);
+  check("usage/keys auth fallback utuh ke Node tanpa parse di Rust",
+    [keysAuth23.status, keysAuth23.json?.fallback, keysAuth23.json?.url,
+     keysQuery23.json?.fallback, keysQuery23.json?.url,
+     fallbackHits, usageStateHits.length],
+    [200, true, "/api/usage/keys", true, "/api/usage/keys?keyId=",
+     keysHits + 2, stateHitsKeyId]);
   // Bentuk di luar subset: fallback satu per satu.
   const futureKey23 = (off) =>
     dateKeyFmt(civilAdd(jp23.year, jp23.month, jp23.day, off));
@@ -9315,9 +9368,9 @@ try {
   setSettings({ password: "$2a$hash" });
   // Fallback persis kasus yang dirancang: 7 bentuk +
   // priority + 4 state + fetch gagal + 6 method/varian +
-  // HEAD + header ganda.
+  // HEAD + header ganda + 6 query keyId + 2 usage/keys.
   check("stats fallback hanya kasus yang dirancang",
-    fallbackHits, hits23 + 21);
+    fallbackHits, hits23 + 29);
 } finally { statsJakarta.child.kill(); }
 // Zona rusak: all/history/24h tetap Rust, 7d/today
 // fallback, invalid tetap 400.
@@ -9344,12 +9397,14 @@ const statsPub = await startSidecar({
 try {
   const pubHeaders23 = { "x-yur-public": "1", ...auth };
   const stateHitsPub = usageStateHits.length;
-  check("stats mode publik 404 + invalid tetap 404 + tanpa fetch state",
+  check("stats mode publik 404 + invalid + keyId + usage/keys tetap 404 + tanpa fetch state",
     [(await rawReq(statsPub.port, "/api/usage/stats", pubHeaders23)).status,
      (await rawReq(statsPub.port, "/api/usage/stats?period=xxx", pubHeaders23)).status,
+     (await rawReq(statsPub.port, "/api/usage/stats?keyId=a", pubHeaders23)).status,
      (await rawReq(statsPub.port, "/api/usage/history", pubHeaders23)).status,
+     (await rawReq(statsPub.port, "/api/usage/keys", pubHeaders23)).status,
      usageStateHits.length],
-    [404, 404, 404, stateHitsPub]);
+    [404, 404, 404, 404, 404, stateHitsPub]);
 } finally { statsPub.child.kill(); }
 const statsOff = await startSidecar({
   DATA_DIR: dataDir, YUR_VERSION: "1.13.4", TZ: "Asia/Jakarta",
@@ -9556,7 +9611,7 @@ try {
     [var24, fallbackHits], [Array(7).fill(true), hitsVar24 + 7]);
   const hits404_24 = fallbackHits;
   check("cli-tools lain tidak didaftarkan sidecar 404 tanpa fallback",
-    [(await rawReq(cli24.port, "/api/cli-tools/claude-settings", auth)).status,
+    [(await rawReq(cli24.port, "/api/cli-tools/cline-settings", auth)).status,
      fallbackHits],
     [404, hits404_24]);
   const hitsHead24 = fallbackHits;
@@ -10346,6 +10401,2406 @@ tunnelStatePayload = snap26(null, null, null);
   } finally { off27.child.kill(); }
 }
 
+// ===== Batch #28: pxpipe/headroom (batch #25) + batas route belum di-port =====
+{
+  const repoRoot28 = path.resolve(here, "../../..");
+  const logsRouteSrc28 = fs.readFileSync(
+    path.join(repoRoot28, "src/app/api/pxpipe/logs/route.js"), "utf8");
+  const statsRouteSrc28 = fs.readFileSync(
+    path.join(repoRoot28, "src/app/api/pxpipe/stats/route.js"), "utf8");
+  const extrasRouteSrc28 = fs.readFileSync(
+    path.join(repoRoot28, "src/app/api/headroom/extras/route.js"), "utf8");
+  const eventsSrc28 = fs.readFileSync(
+    path.join(repoRoot28, "src/lib/pxpipe/events.js"), "utf8");
+  const installSrc28 = fs.readFileSync(
+    path.join(repoRoot28, "src/lib/pxpipe/install.js"), "utf8");
+  const headroomProcSrc28 = fs.readFileSync(
+    path.join(repoRoot28, "src/lib/headroom/process.js"), "utf8");
+  // Source assert: konstanta/logika JS asli berubah tanpa Rust/golden
+  // ikut = merah di sini, bukan hijau palsu.
+  check("batch28 source assert pxpipe/headroom logs+stats",
+    [logsRouteSrc28.includes(
+       'const limit = Math.min(Number(searchParams.get("limit")) || 100, 500);'),
+     logsRouteSrc28.includes("installLog: getInstallLogTail(),"),
+     logsRouteSrc28.includes("events: readPxpipeEvents({ limit }).reverse(),"),
+     statsRouteSrc28.includes(
+       'const recentLimit = Math.min(Number(searchParams.get("limit")) || 100, 500);'),
+     statsRouteSrc28.includes("return NextResponse.json(getPxpipeStats({ recentLimit }));"),
+     extrasRouteSrc28.includes(
+       'if (new URL(req.url).searchParams.get("log") === "1") {'),
+     extrasRouteSrc28.includes("return NextResponse.json({ log: getInstallLogTail() });"),
+     eventsSrc28.includes('const EVENTS_FILE = path.join(PXPIPE_DIR, "events.jsonl");'),
+     eventsSrc28.includes('const ROTATED_FILE = path.join(PXPIPE_DIR, "events.jsonl.1");'),
+     eventsSrc28.includes("const MAX_FILE_BYTES = 5 * 1024 * 1024;"),
+     eventsSrc28.includes("for (const file of [ROTATED_FILE, EVENTS_FILE])"),
+     eventsSrc28.includes(
+       'ev.reason === "transform_error" || ev.reason === "timeout"'),
+     eventsSrc28.includes("export function getPxpipeStats({ timelineDays = 30, recentLimit = 100 } = {})"),
+     eventsSrc28.includes("ev.ts >= startOfToday"),
+     eventsSrc28.includes("ev.ts >= startOfToday - DAY_MS"),
+     eventsSrc28.includes("ev.ts >= now - 7 * DAY_MS"),
+     eventsSrc28.includes("ev.ts >= now - 30 * DAY_MS"),
+     eventsSrc28.includes("events.slice(-limit)"),
+     installSrc28.includes("export function getInstallLogTail(maxLines = 200) {"),
+     headroomProcSrc28.includes("export function getInstallLogTail(maxLines = 15) {")],
+    Array(20).fill(true));
+
+  const p28Dir = path.join(dataDir, "pxpipe");
+  const h28Dir = path.join(dataDir, "headroom");
+  fs.mkdirSync(p28Dir, { recursive: true });
+  fs.mkdirSync(h28Dir, { recursive: true });
+  const TZ28 = "Asia/Jakarta";
+  const DAY28 = 86400000;
+  const now28 = Date.now();
+  const parts28 = zonedParts(now28, TZ28);
+  const todayStart28 = zonedMidnightMs(parts28.year, parts28.month, parts28.day, TZ28);
+  // Jam 02:00 lokal: kunci tanggal UTC event jatuh di bucket lokal yang sama.
+  const at28 = (daysAgo) => todayStart28 - daysAgo * DAY28 + 2 * 3600000;
+  const line28 = (o) => JSON.stringify(o);
+  const eventsRotated28 = [
+    line28({ ts: at28(40), applied: true, tokensBeforeEst: 200,
+      tokensAfterEst: 100, tokensSavedEst: 100, imageCount: 1,
+      durationMs: 10, tag: "rot-40d" }),
+    line28({ ts: at28(8), applied: false, reason: "skipped", tag: "rot-8d" }),
+  ];
+  const eventsMain28 = [
+    "bukan-json",
+    line28({ ts: at28(3), applied: true, tokensBeforeEst: 250,
+      tokensAfterEst: 100, tokensSavedEst: 150, imageCount: 0,
+      durationMs: 40, tag: "main-3d" }),
+    line28({ ts: at28(1), applied: true, tokensBeforeEst: 500,
+      tokensAfterEst: 250, tokensSavedEst: 250, imageCount: 1,
+      durationMs: 50, tag: "main-yest" }),
+    line28({ ts: at28(0) + 1000, applied: true, tokensBeforeEst: 1000,
+      tokensAfterEst: 400, tokensSavedEst: 600, imageCount: 2,
+      durationMs: 120, tag: "main-today-applied" }),
+    line28({ ts: at28(0) + 2000, applied: false, reason: "transform_error",
+      durationMs: 30, tag: "main-today-error" }),
+    line28({ ts: at28(0) + 3000, applied: false, reason: "timeout",
+      durationMs: 20, tag: "main-today-timeout" }),
+    line28({ ts: at28(0) + 4000, applied: false, reason: "bypass",
+      tag: "main-today-bypass" }),
+  ];
+  fs.writeFileSync(path.join(p28Dir, "events.jsonl.1"),
+    eventsRotated28.join("\n") + "\n");
+  fs.writeFileSync(path.join(p28Dir, "events.jsonl"),
+    eventsMain28.join("\n") + "\n");
+  const pxLog28 = Array.from({ length: 205 }, (_, i) => `px-${i + 1}`);
+  fs.writeFileSync(path.join(p28Dir, "install.log"),
+    pxLog28.join("\r\n") + "\r\n");
+  const hrLog28 = Array.from({ length: 20 }, (_, i) => `hr-${i + 1}`);
+  fs.writeFileSync(path.join(h28Dir, "install.log"),
+    hrLog28.join("\n") + "\n");
+
+  const readEvents28 = () => {
+    const events = [];
+    for (const name of ["events.jsonl.1", "events.jsonl"]) {
+      const text = fs.readFileSync(path.join(p28Dir, name), "utf8");
+      for (const line of text.split("\n")) {
+        if (!line) continue;
+        try {
+          const ev = JSON.parse(line);
+          if (ev && typeof ev === "object") events.push(ev);
+        } catch {}
+      }
+    }
+    events.sort((a, b) => a.ts - b.ts);
+    return events;
+  };
+  const refLimit28 = (raw) => Math.min(Number(raw) || 100, 500);
+  const refLogs28 = (rawLimit) => ({
+    installLog: pxLog28.slice(-200).join("\n"),
+    events: readEvents28().slice(-refLimit28(rawLimit)).reverse(),
+  });
+  const emptyTotals28 = () => ({ requests: 0, compressed: 0, bypassed: 0,
+    errors: 0, tokensBeforeEst: 0, tokensAfterEst: 0, tokensSavedEst: 0,
+    savedPct: 0, imagesGenerated: 0, compressionTimeMs: 0, avgCompressionMs: 0 });
+  const accumulate28 = (t, ev) => {
+    t.requests++;
+    if (ev.applied) {
+      t.compressed++;
+      t.tokensBeforeEst += ev.tokensBeforeEst || 0;
+      t.tokensAfterEst += ev.tokensAfterEst || 0;
+      t.tokensSavedEst += ev.tokensSavedEst || 0;
+      t.imagesGenerated += ev.imageCount || 0;
+      t.compressionTimeMs += ev.durationMs || 0;
+    } else if (ev.reason === "transform_error" || ev.reason === "timeout") {
+      t.errors++;
+    } else {
+      t.bypassed++;
+    }
+  };
+  const finalize28 = (t) => {
+    t.savedPct = t.tokensBeforeEst > 0
+      ? +((t.tokensSavedEst / t.tokensBeforeEst) * 100).toFixed(2) : 0;
+    t.avgCompressionMs = t.compressed > 0
+      ? Math.round(t.compressionTimeMs / t.compressed) : 0;
+    return t;
+  };
+  function refStats28(nowMs, recentLimit) {
+    const events = readEvents28();
+    const p = zonedParts(nowMs, TZ28);
+    const startOfToday = zonedMidnightMs(p.year, p.month, p.day, TZ28);
+    const windows = { all: emptyTotals28(), today: emptyTotals28(),
+      yesterday: emptyTotals28(), last7d: emptyTotals28(),
+      last30d: emptyTotals28() };
+    const timeline = new Map();
+    for (let i = 29; i >= 0; i--) {
+      const key = new Date(startOfToday - i * DAY28).toISOString().slice(0, 10);
+      timeline.set(key, { date: key, tokensSavedEst: 0, compressed: 0, requests: 0 });
+    }
+    for (const ev of events) {
+      accumulate28(windows.all, ev);
+      if (ev.ts >= startOfToday) accumulate28(windows.today, ev);
+      else if (ev.ts >= startOfToday - DAY28) accumulate28(windows.yesterday, ev);
+      if (ev.ts >= nowMs - 7 * DAY28) accumulate28(windows.last7d, ev);
+      if (ev.ts >= nowMs - 30 * DAY28) accumulate28(windows.last30d, ev);
+      const key = new Date(ev.ts).toISOString().slice(0, 10);
+      const bucket = timeline.get(key);
+      if (bucket) {
+        bucket.requests++;
+        if (ev.applied) {
+          bucket.compressed++;
+          bucket.tokensSavedEst += ev.tokensSavedEst || 0;
+        }
+      }
+    }
+    for (const w of Object.values(windows)) finalize28(w);
+    return { windows, timeline: [...timeline.values()],
+      recent: events.slice(-recentLimit).reverse() };
+  }
+
+  const auth28 = { cookie: `auth_token=${TOKENS.plain}` };
+  const s28 = await startSidecar({ YUR_API_RUST: "1", DATA_DIR: dataDir,
+    YUR_VERSION: "1.13.4", TZ: TZ28 });
+  try {
+    const hits28 = fallbackHits;
+    const logs28 = await rawReq(s28.port, "/api/pxpipe/logs", auth28);
+    check("pxpipe logs default persis referensi + header",
+      [logs28.status, logs28.headers.vary, logs28.json],
+      [200, "Origin", refLogs28(null)]);
+    check("pxpipe logs limit=2 persis referensi",
+      (await rawReq(s28.port, "/api/pxpipe/logs?limit=2", auth28)).json,
+      refLogs28("2"));
+    check("pxpipe logs limit=-1 (slice positif) persis referensi",
+      (await rawReq(s28.port, "/api/pxpipe/logs?limit=-1", auth28)).json,
+      refLogs28("-1"));
+    const logsBad28 = await rawReq(s28.port, "/api/pxpipe/logs?limit=abc", auth28);
+    check("pxpipe logs limit=abc fallback Node",
+      [logsBad28.status, logsBad28.json?.fallback, logsBad28.json?.url],
+      [200, true, "/api/pxpipe/logs?limit=abc"]);
+    check("pxpipe logs tanpa fallback (limit valid)",
+      fallbackHits, hits28 + 1);
+
+    const stats28 = await rawReq(s28.port, "/api/pxpipe/stats", auth28);
+    check("pxpipe stats default persis referensi + header",
+      [stats28.status, stats28.headers.vary, stats28.json],
+      [200, "Origin", refStats28(Date.now(), 100)]);
+    check("pxpipe stats ringkasan window (today/yesterday/7d/30d/all)",
+      ["all", "today", "yesterday", "last7d", "last30d"].map((k) => {
+        const w = stats28.json.windows[k];
+        return [k, w.requests, w.compressed, w.bypassed, w.errors,
+          w.tokensSavedEst, w.savedPct, w.avgCompressionMs];
+      }),
+      [["all", 8, 4, 2, 2, 1100, 56.41, 55],
+       ["today", 4, 1, 1, 2, 600, 60, 120],
+       ["yesterday", 1, 1, 0, 0, 250, 50, 50],
+       ["last7d", 6, 3, 1, 2, 1000, 57.14, 70],
+       ["last30d", 7, 3, 2, 2, 1000, 57.14, 70]]);
+    const todayKey28 = new Date(todayStart28).toISOString().slice(0, 10);
+    const yestKey28 = new Date(todayStart28 - DAY28).toISOString().slice(0, 10);
+    check("pxpipe stats timeline 30 hari + bucket lokal",
+      [stats28.json.timeline.length,
+       stats28.json.timeline.find((b) => b.date === todayKey28),
+       stats28.json.timeline.find((b) => b.date === yestKey28)],
+      [30,
+       { date: todayKey28, tokensSavedEst: 600, compressed: 1, requests: 4 },
+       { date: yestKey28, tokensSavedEst: 250, compressed: 1, requests: 1 }]);
+    check("pxpipe stats limit=2 persis referensi",
+      (await rawReq(s28.port, "/api/pxpipe/stats?limit=2", auth28)).json,
+      refStats28(Date.now(), 2));
+    check("pxpipe stats limit=0 (|| 100) & limit=999 (cap 500) jumlah recent",
+      [(await rawReq(s28.port, "/api/pxpipe/stats?limit=0", auth28)).json.recent.length,
+       (await rawReq(s28.port, "/api/pxpipe/stats?limit=999", auth28)).json.recent.length],
+      [8, 8]);
+    check("pxpipe stats limit=2.7 truncate persis referensi",
+      (await rawReq(s28.port, "/api/pxpipe/stats?limit=2.7", auth28)).json,
+      refStats28(Date.now(), refLimit28("2.7")));
+    const statsBad28 = await rawReq(s28.port, "/api/pxpipe/stats?limit=abc", auth28);
+    check("pxpipe stats limit=abc fallback Node",
+      [statsBad28.status, statsBad28.json?.fallback, statsBad28.json?.url],
+      [200, true, "/api/pxpipe/stats?limit=abc"]);
+
+    const hr28 = await rawReq(s28.port, "/api/headroom/extras?log=1", auth28);
+    check("headroom extras log=1 persis referensi + header",
+      [hr28.status, hr28.headers.vary, hr28.json],
+      [200, "Origin", { log: hrLog28.slice(-15).join("\n") }]);
+    const hrAnon28 = await rawReq(s28.port, "/api/headroom/extras?log=1");
+    check("headroom extras log=1 anon 403 lokal-only",
+      [hrAnon28.status, hrAnon28.json, hrAnon28.headers.vary],
+      [403, { error: "Local only: CLI token required" }, "Origin"]);
+    for (const [label, p] of [
+      ["log=01", "/api/headroom/extras?log=01"],
+      ["tanpa log", "/api/headroom/extras"],
+    ]) {
+      const r = await rawReq(s28.port, p, auth28);
+      check(`headroom extras ${label} fallback Node`,
+        [r.status, r.json?.fallback, r.json?.url], [200, true, p]);
+    }
+    check("pxpipe/headroom total fallback sesuai kasus non-subset",
+      fallbackHits, hits28 + 4);
+
+    // Route yang belum di-port ke Rust: 404 sidecar (bukan diproxy ke Node),
+    // dan tidak mengubah fallbackHits.
+    const hitsBoundary28 = fallbackHits;
+    for (const [label, method, p] of [
+      ["GET /api/yur/routing/labels", "GET", "/api/yur/routing/labels"],
+      ["GET /api/yur/security/rate-limit", "GET", "/api/yur/security/rate-limit"],
+      ["GET /api/auth/mfa/status", "GET", "/api/auth/mfa/status"],
+      ["POST /api/yur/probe", "POST", "/api/yur/probe"],
+    ]) {
+      const r = await rawReq(s28.port, p, auth28, method);
+      check(`route belum di-port ${label} 404 sidecar tanpa proxy Node`,
+        [r.status, r.json, fallbackHits],
+        [404, { error: { message: "not found", type: "sidecar_error" } },
+         hitsBoundary28]);
+    }
+
+    // Varian path/method di luar subset Rust -> fallback Node utuh.
+    for (const [label, method, p] of [
+      ["GET /api/health/", "GET", "/api/health/"],
+      ["GET /API/HEALTH", "GET", "/API/HEALTH"],
+      ["POST /api/version", "POST", "/api/version"],
+      ["PUT /api/settings?x=1", "PUT", "/api/settings?x=1"],
+      ["DELETE /api/combos", "DELETE", "/api/combos"],
+      ["OPTIONS /api/settings", "OPTIONS", "/api/settings"],
+    ]) {
+      const hits = fallbackHits;
+      const r = await rawReq(s28.port, p, auth28, method);
+      check(`route varian/method ${label} fallback Node`,
+        [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+        [200, true, p, hits + 1]);
+    }
+  } finally { s28.child.kill(); }
+
+  const pub28 = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    YUR_PUBLIC_MODE: "1", TZ: TZ28, YUR_INTERNAL_STATE_TOKEN: STATE_TOKEN,
+  });
+  try {
+    const pubHeaders28 = { "x-yur-public": "1", ...auth28 };
+    const pubTunnel28 = await rawReq(pub28.port, "/api/tunnel/status", pubHeaders28);
+    check("mode publik tunnel/status 404",
+      [pubTunnel28.status, pubTunnel28.json, pubTunnel28.headers.vary],
+      [404, { error: "Not found" }, "Origin"]);
+    const pubUsage28 = await rawReq(pub28.port, "/api/usage/stats", pubHeaders28);
+    check("mode publik usage/stats 404",
+      [pubUsage28.status, pubUsage28.json, pubUsage28.headers.vary],
+      [404, { error: "Not found" }, "Origin"]);
+    const pubPx28 = await rawReq(pub28.port, "/api/pxpipe/stats", pubHeaders28);
+    check("mode publik pxpipe/stats 404",
+      [pubPx28.status, pubPx28.json], [404, { error: "Not found" }]);
+    const pubOpt28 = await rawReq(pub28.port, "/api/health",
+      { "x-yur-public": "1" }, "OPTIONS");
+    check("mode publik health OPTIONS tetap 204 CORS",
+      [pubOpt28.status,
+       pubOpt28.headers["access-control-allow-origin"],
+       pubOpt28.headers["access-control-allow-methods"],
+       pubOpt28.headers["access-control-allow-headers"]],
+      [204, "*", "GET, OPTIONS", "Content-Type"]);
+  } finally { pub28.child.kill(); }
+}
+
+// ===== Batch API #29: yur/health + claude-settings read-only =====
+// GET /api/yur/health (yurHealthRollup -> matrix / stats model)
+// + GET /api/cli-tools/claude-settings (HOME settings.json +
+// .claude.json, deteksi `which claude` / fs.access). Referensi
+// route + collector JS direplikasi persis dengan isi file hidup;
+// konstanta/logika JS dikunci source assert di bawah.
+{
+  const net = await import("node:net");
+  const repoRoot29 = path.resolve(here, "../../..");
+  const healthRouteSrc29 = fs.readFileSync(
+    path.join(repoRoot29, "src/app/api/yur/health/route.js"), "utf8");
+  const healthCollectorSrc29 = fs.readFileSync(
+    path.join(repoRoot29, "src/lib/yur/healthCollector.js"), "utf8");
+  const claudeRouteSrc29 = fs.readFileSync(
+    path.join(repoRoot29, "src/app/api/cli-tools/claude-settings/route.js"), "utf8");
+  check("batch29 source assert health + claude-settings",
+    [healthRouteSrc29.includes(
+       'const range = HEALTH_RANGES[params.get("range")] ? params.get("range") : "24h";'),
+     healthRouteSrc29.includes('const provider = params.get("provider") || null;'),
+     healthRouteSrc29.includes('const model = params.get("model") || null;'),
+     healthRouteSrc29.includes("if (provider && model) {"),
+     healthRouteSrc29.includes(
+       'return NextResponse.json({ error: e?.message || "Gagal memuat health matrix" }, { status: 500 });'),
+     healthCollectorSrc29.includes("export const HEALTH_RANGES = {"),
+     healthCollectorSrc29.includes('if (r?.source === "chaos") continue;'),
+     healthCollectorSrc29.includes(
+       'for (const r of rows.filter((r) => r?.source !== "chaos"))'),
+     healthCollectorSrc29.includes(
+       "const score = Math.max(0, Math.min(1, 1 - (errorModels / total) * 0.5 - (degradedModels / total) * 0.2));"),
+     healthCollectorSrc29.includes(
+       "providers.sort((a, b) => a.score - b.score || b.requests - a.requests);"),
+     healthCollectorSrc29.includes(
+       'const stats = aggregateRollupRows(rows.filter((r) => r?.source !== "chaos"));'),
+     claudeRouteSrc29.includes('content.replace(/,(\\s*[}\\]])/g, "$1")'),
+     claudeRouteSrc29.includes('command = isWindows ? "where claude" : "which claude";'),
+     claudeRouteSrc29.includes("await fs.access(getClaudeSettingsPath());"),
+     claudeRouteSrc29.includes("const hasYurRouter = !!(settings?.env?.ANTHROPIC_BASE_URL);"),
+     claudeRouteSrc29.includes("exaMcpEnabled: !!claudeJson?.mcpServers?.exa,"),
+     claudeRouteSrc29.includes("settingsPath: getClaudeSettingsPath(),")],
+    Array(17).fill(true));
+
+  // ---- Referensi healthCollector.js (fungsi hidup yang sama) ----
+  const HEALTH_RANGES29 = { "1h": 3600000, "24h": 86400000,
+    "7d": 604800000, "30d": 2592000000 };
+  const LATENCY_COLS29 = ["latLt500", "latLt1000", "latLt2000",
+    "latLt5000", "latLt15000", "latGte15000"];
+  const LATENCY_MAX29 = [500, 1000, 2000, 5000, 15000, 15000];
+  const refAggregate29 = (rows) => {
+    const out = { requests: 0, successes: 0, failures: 0, successRate: null,
+      avgLatencyMs: null, p95LatencyMs: null, latencyCount: 0,
+      lastError: null, lastStatus: null, firstBucketHour: null,
+      lastBucketHour: null };
+    let latencySum = 0;
+    const buckets = Object.fromEntries(LATENCY_COLS29.map((c) => [c, 0]));
+    for (const r of rows || []) {
+      if (r?.source === "chaos") continue;
+      out.requests += Number(r.requests || 0);
+      out.successes += Number(r.successes || 0);
+      out.failures += Number(r.failures || 0);
+      latencySum += Number(r.latencySumMs || 0);
+      out.latencyCount += Number(r.latencyCount || 0);
+      for (const c of LATENCY_COLS29) buckets[c] += Number(r[c] || 0);
+      if (r.lastError && !out.lastError) out.lastError = r.lastError;
+      if (r.lastStatus) out.lastStatus = r.lastStatus;
+      if (r.bucketHour !== null && r.bucketHour !== undefined) {
+        if (out.firstBucketHour === null ||
+            r.bucketHour < out.firstBucketHour) out.firstBucketHour = r.bucketHour;
+        if (out.lastBucketHour === null ||
+            r.bucketHour > out.lastBucketHour) out.lastBucketHour = r.bucketHour;
+      }
+    }
+    if (out.requests > 0) out.successRate = out.successes / out.requests;
+    if (out.latencyCount > 0) {
+      out.avgLatencyMs = Math.round(latencySum / out.latencyCount);
+    }
+    if (out.latencyCount > 0) {
+      const target = Math.ceil(0.95 * out.latencyCount);
+      let cumulative = 0;
+      for (let i = 0; i < LATENCY_COLS29.length; i++) {
+        cumulative += buckets[LATENCY_COLS29[i]];
+        if (cumulative >= target) { out.p95LatencyMs = LATENCY_MAX29[i]; break; }
+      }
+    }
+    return out;
+  };
+  const refClassify29 = (stats) => {
+    if (stats.requests === 0) return "idle";
+    if (stats.lastStatus === "error" ||
+        (typeof stats.lastStatus === "number" &&
+         (stats.lastStatus < 200 || stats.lastStatus >= 400))) return "error";
+    const sr = stats.requests > 0
+      ? Math.round((stats.successes / stats.requests) * 100) : null;
+    if (sr !== null && sr < 95) return "degraded";
+    return "healthy";
+  };
+  const refSinceHour29 = (range) => Math.floor(
+    (Date.now() - (HEALTH_RANGES29[range] ?? HEALTH_RANGES29["24h"])) / 3600000);
+
+  // Tabel + data yurHealthRollup (skema sama dengan migrations).
+  db.exec(`
+CREATE TABLE yurHealthRollup (
+  provider TEXT NOT NULL,
+  model TEXT NOT NULL,
+  connectionId TEXT NOT NULL DEFAULT '',
+  bucketHour INTEGER NOT NULL,
+  source TEXT DEFAULT 'traffic',
+  requests INTEGER NOT NULL DEFAULT 0,
+  successes INTEGER NOT NULL DEFAULT 0,
+  failures INTEGER NOT NULL DEFAULT 0,
+  latencySumMs INTEGER NOT NULL DEFAULT 0,
+  latencyCount INTEGER NOT NULL DEFAULT 0,
+  latLt500 INTEGER NOT NULL DEFAULT 0,
+  latLt1000 INTEGER NOT NULL DEFAULT 0,
+  latLt2000 INTEGER NOT NULL DEFAULT 0,
+  latLt5000 INTEGER NOT NULL DEFAULT 0,
+  latLt15000 INTEGER NOT NULL DEFAULT 0,
+  latGte15000 INTEGER NOT NULL DEFAULT 0,
+  lastError TEXT,
+  lastStatus TEXT,
+  updatedAt TEXT NOT NULL DEFAULT '2026-01-01T00:00:00.000Z',
+  PRIMARY KEY (provider, model, connectionId, bucketHour, source)
+);`);
+  const insHealth29 = db.prepare(`INSERT INTO yurHealthRollup
+    (provider, model, connectionId, bucketHour, source, requests, successes,
+     failures, latencySumMs, latencyCount, latLt500, latLt1000, latLt2000,
+     latLt5000, latLt15000, latGte15000, lastError, lastStatus)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+  const healthRows29 = [];
+  const pushHealth29 = (o) => {
+    const row = {
+      provider: o.provider, model: o.model, connectionId: "",
+      bucketHour: o.bucketHour, source: o.source ?? "traffic",
+      requests: o.requests ?? 0, successes: o.successes ?? 0,
+      failures: o.failures ?? 0, latencySumMs: o.latencySumMs ?? 0,
+      latencyCount: o.latencyCount ?? 0,
+      latLt500: o.latLt500 ?? 0, latLt1000: o.latLt1000 ?? 0,
+      latLt2000: o.latLt2000 ?? 0, latLt5000: o.latLt5000 ?? 0,
+      latLt15000: o.latLt15000 ?? 0, latGte15000: o.latGte15000 ?? 0,
+      lastError: o.lastError ?? null, lastStatus: o.lastStatus ?? null,
+    };
+    healthRows29.push(row);
+    insHealth29.run(row.provider, row.model, row.connectionId,
+      row.bucketHour, row.source, row.requests, row.successes, row.failures,
+      row.latencySumMs, row.latencyCount, row.latLt500, row.latLt1000,
+      row.latLt2000, row.latLt5000, row.latLt15000, row.latGte15000,
+      row.lastError, row.lastStatus);
+    return row;
+  };
+  const hour29 = Math.floor(Date.now() / 3600000);
+  pushHealth29({ provider: "provA", model: "m1", source: "traffic",
+    bucketHour: hour29 - 1, requests: 12, successes: 12, failures: 0,
+    latencySumMs: 1200, latencyCount: 12, latLt500: 12, lastStatus: "ok" });
+  pushHealth29({ provider: "provA", model: "m2", source: "traffic",
+    bucketHour: hour29, requests: 8, successes: 6, failures: 2,
+    latencySumMs: 400, latencyCount: 8, latLt1000: 4, latLt2000: 4,
+    lastError: "boom", lastStatus: "ok" });
+  pushHealth29({ provider: "provB", model: "m3", source: "probe",
+    bucketHour: hour29 - 2, requests: 4, successes: 1, failures: 3,
+    latencySumMs: 1600, latencyCount: 4, latLt5000: 4,
+    lastError: "err", lastStatus: "error" });
+  pushHealth29({ provider: "provC", model: "m4", source: "traffic",
+    bucketHour: hour29, requests: 30, successes: 30, failures: 0,
+    latencySumMs: 3000, latencyCount: 30, latLt500: 30, lastStatus: "ok" });
+  pushHealth29({ provider: "provC", model: "m5", source: "probe",
+    bucketHour: hour29 - 3, requests: 2, successes: 2, failures: 0,
+    latencySumMs: 200, latencyCount: 2, latLt500: 2, lastStatus: "ok" });
+  pushHealth29({ provider: "provD", model: "m6", source: "traffic",
+    bucketHour: hour29 - 4, requests: 2, successes: 2, failures: 0,
+    latencySumMs: 200, latencyCount: 2, latLt500: 2,
+    lastError: "olderr", lastStatus: "ok" });
+  pushHealth29({ provider: "provD", model: "m6", source: "traffic",
+    bucketHour: hour29 - 3, requests: 3, successes: 3, failures: 0,
+    latencySumMs: 300, latencyCount: 3, latLt500: 3,
+    lastError: "newerr", lastStatus: "ok" });
+  pushHealth29({ provider: "provNull", model: "mNull", source: null,
+    bucketHour: hour29 - 5, requests: 2, successes: 2, failures: 0,
+    latencySumMs: 200, latencyCount: 2, latLt500: 2, lastStatus: "ok" });
+  pushHealth29({ provider: "provOld", model: "mOld", source: "traffic",
+    bucketHour: hour29 - 40, requests: 3, successes: 3, failures: 0,
+    latencySumMs: 600, latencyCount: 3, latLt1000: 3, lastStatus: "ok" });
+  // Baris chaos: dilewati sebelum kolom lain dibaca (termasuk
+  // nilai aneh yang akan fallback kalau bukan chaos).
+  pushHealth29({ provider: "provA", model: "mChaos", source: "chaos",
+    bucketHour: hour29, requests: 5, successes: 0, failures: 5,
+    latencySumMs: 999, latencyCount: 5, latLt500: 5,
+    lastError: "chaoserr", lastStatus: "error" });
+  pushHealth29({ provider: "provChaosOnly", model: "mX", source: "chaos",
+    bucketHour: hour29, requests: 9, successes: 9, failures: 0,
+    latencySumMs: 900, latencyCount: 9, latLt500: 9, lastStatus: "ok" });
+  pushHealth29({ provider: "provChaosBad", model: "mX", source: "chaos",
+    bucketHour: hour29, requests: "abc", successes: 0, failures: 0,
+    latencyCount: 0, lastStatus: "error" });
+
+  const rowsInRange29 = (range, provider = null, model = null) => {
+    const since = refSinceHour29(range);
+    return healthRows29
+      .filter((r) => (provider === null || r.provider === provider) &&
+        (model === null || r.model === model) && r.bucketHour >= since)
+      .slice().sort((a, b) => a.bucketHour - b.bucketHour);
+  };
+  const refStats29 = (provider, model, range) => {
+    const stats = refAggregate29(rowsInRange29(range, provider, model));
+    return { provider, model, range, status: refClassify29(stats), ...stats };
+  };
+  const refMatrix29 = (range) => {
+    const byProvider = new Map();
+    for (const r of rowsInRange29(range).filter((r) => r?.source !== "chaos")) {
+      if (!byProvider.has(r.provider)) byProvider.set(r.provider, new Map());
+      const models = byProvider.get(r.provider);
+      const key = `${r.provider}/${r.model}`;
+      if (!models.has(key)) {
+        models.set(key, { provider: r.provider, model: r.model, rows: [] });
+      }
+      models.get(key).rows.push(r);
+    }
+    const providers = [];
+    let healthyCount = 0, degradedCount = 0, downCount = 0, modelCount = 0;
+    for (const [providerId, models] of byProvider) {
+      const modelRows = [];
+      let errorModels = 0, degradedModels = 0, requests = 0, successes = 0;
+      for (const m of models.values()) {
+        const stats = refAggregate29(m.rows);
+        const status = refClassify29(stats);
+        if (status === "error") errorModels++;
+        else if (status === "degraded") degradedModels++;
+        requests += stats.requests;
+        successes += stats.successes;
+        modelCount++;
+        modelRows.push({ provider: m.provider, model: m.model, status, ...stats });
+      }
+      const total = modelRows.length || 1;
+      const score = Math.max(0, Math.min(1,
+        1 - (errorModels / total) * 0.5 - (degradedModels / total) * 0.2));
+      const state = errorModels > 0 && errorModels === total ? "down"
+        : errorModels > 0 || degradedModels > 0 ? "degraded" : "healthy";
+      if (state === "healthy") healthyCount++;
+      else if (state === "degraded") degradedCount++;
+      else downCount++;
+      providers.push({ provider: providerId, state,
+        score: Math.round(score * 100) / 100, requests,
+        successRate: requests > 0 ? successes / requests : null,
+        models: modelRows.sort((a, b) => b.requests - a.requests) });
+    }
+    providers.sort((a, b) => a.score - b.score || b.requests - a.requests);
+    return { checkedAt: "<iso>", range,
+      summary: { providerCount: providers.length, modelCount,
+        healthyCount, degradedCount, downCount }, providers };
+  };
+  const isIso29 = (s) => typeof s === "string" &&
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(s);
+  const norm29 = (body) => {
+    if (!body || typeof body !== "object") return body;
+    const out = {};
+    for (const [k, v] of Object.entries(body)) {
+      out[k] = k === "checkedAt" ? "<iso>" : v;
+    }
+    return out;
+  };
+  const healthMatrixReq29 = async (port, url, headers = auth) => {
+    const r = await rawReq(port, url, headers);
+    return [r.status, r.headers.vary, Object.keys(r.json || {}),
+      isIso29(r.json?.checkedAt), norm29(r.json)];
+  };
+
+  setSettings({ password: "$2a$hash" });
+  const healthSidecar29 = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+  });
+  try {
+    const hitsHealth29 = fallbackHits;
+    check("health matrix default 24h persis referensi",
+      await healthMatrixReq29(healthSidecar29.port, "/api/yur/health"),
+      [200, "Origin",
+       ["checkedAt", "range", "summary", "providers"], true,
+       refMatrix29("24h")]);
+    for (const [label, url, range] of [
+      ["range=1h", "/api/yur/health?range=1h", "1h"],
+      ["range=7d", "/api/yur/health?range=7d", "7d"],
+      ["range=30d", "/api/yur/health?range=30d", "30d"],
+      ["range invalid -> 24h", "/api/yur/health?range=2h", "24h"],
+      ["range kosong -> 24h", "/api/yur/health?range=", "24h"],
+      ["range ganda first wins", "/api/yur/health?range=1h&range=7d", "1h"],
+      ["provider saja -> matrix", "/api/yur/health?provider=provA", "24h"],
+      ["model saja -> matrix", "/api/yur/health?model=m1", "24h"],
+      ["provider+model kosong -> matrix",
+       "/api/yur/health?provider=&model=", "24h"],
+    ]) {
+      check(`health matrix ${label}`, await healthMatrixReq29(
+        healthSidecar29.port, url),
+        [200, "Origin",
+         ["checkedAt", "range", "summary", "providers"], true,
+         refMatrix29(range)]);
+    }
+    check("health matrix provider chaos-only tidak muncul",
+      (await rawReq(healthSidecar29.port, "/api/yur/health", auth))
+        .json.providers.map((p) => p.provider),
+      refMatrix29("24h").providers.map((p) => p.provider));
+    for (const [label, provider, model, range, url] of [
+      ["provA/m1 healthy", "provA", "m1", "24h",
+       "/api/yur/health?provider=provA&model=m1"],
+      ["provA/m2 degraded", "provA", "m2", "24h",
+       "/api/yur/health?provider=provA&model=m2"],
+      ["provB/m3 error", "provB", "m3", "24h",
+       "/api/yur/health?provider=provB&model=m3"],
+      ["provD/m6 agregat 2 baris", "provD", "m6", "24h",
+       "/api/yur/health?provider=provD&model=m6"],
+      ["provA/mChaos hanya chaos -> idle", "provA", "mChaos", "24h",
+       "/api/yur/health?provider=provA&model=mChaos"],
+      ["model tidak ada -> idle", "nope", "nope", "24h",
+       "/api/yur/health?provider=nope&model=nope"],
+      ["provOld/mOld 24h kosong -> idle", "provOld", "mOld", "24h",
+       "/api/yur/health?provider=provOld&model=mOld&range=24h"],
+      ["provOld/mOld 7d masuk", "provOld", "mOld", "7d",
+       "/api/yur/health?provider=provOld&model=mOld&range=7d"],
+      ["provider persen-decode", "provA", "m1", "24h",
+       "/api/yur/health?provider=prov%41&model=m1"],
+      ["provider ganda first wins", "provA", "m1", "24h",
+       "/api/yur/health?provider=provA&provider=provB&model=m1"],
+    ]) {
+      const r = await rawReq(healthSidecar29.port, url, auth);
+      check(`health stats ${label}`,
+        [r.status, r.headers.vary, Object.keys(r.json || {}), r.json],
+        [200, "Origin",
+         ["provider", "model", "range", "status", "requests", "successes",
+          "failures", "successRate", "avgLatencyMs", "p95LatencyMs",
+          "latencyCount", "lastError", "lastStatus", "firstBucketHour",
+          "lastBucketHour"],
+         refStats29(provider, model, range)]);
+    }
+    check("health matrix+stats CLI token persis",
+      [await healthMatrixReq29(healthSidecar29.port, "/api/yur/health",
+         { "x-9r-cli-token": CLI_TOKEN }),
+       (await rawReq(healthSidecar29.port,
+         "/api/yur/health?provider=provA&model=m1",
+         { "x-9r-cli-token": CLI_TOKEN })).json],
+      [[200, "Origin",
+        ["checkedAt", "range", "summary", "providers"], true,
+        refMatrix29("24h")],
+       refStats29("provA", "m1", "24h")]);
+    const anonHealth29 = await rawReq(healthSidecar29.port,
+      "/api/yur/health");
+    check("health anon 401 guard + vary",
+      [anonHealth29.status, anonHealth29.json, anonHealth29.headers.vary],
+      [401, { error: "Unauthorized" }, "Origin"]);
+    const badTokenHealth29 = await rawReq(healthSidecar29.port,
+      "/api/yur/health", { "x-9r-cli-token": "0000000000000000" });
+    check("health token salah 401",
+      [badTokenHealth29.status, badTokenHealth29.json],
+      [401, { error: "Unauthorized" }]);
+    check("health nol fallback untuk kasus subset", fallbackHits, hitsHealth29);
+
+    // Query range warisan Object.prototype -> fallback Node.
+    const hitsProto29 = fallbackHits;
+    const protoHealth29 = await rawReq(healthSidecar29.port,
+      "/api/yur/health?range=toString", auth);
+    check("health range=toString fallback Node",
+      [protoHealth29.status, protoHealth29.json?.fallback,
+       protoHealth29.json?.url, fallbackHits],
+      [200, true, "/api/yur/health?range=toString", hitsProto29 + 1]);
+
+    // Baris dengan nilai tidak pasti -> fallback Node, lalu pulih.
+    const hitsBad29 = fallbackHits;
+    db.prepare(`INSERT INTO yurHealthRollup
+      (provider, model, connectionId, bucketHour, source, requests, successes,
+       failures, latencySumMs, latencyCount, latLt500, latLt1000, latLt2000,
+       latLt5000, latLt15000, latGte15000, lastError, lastStatus)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      .run("provBad", "mBad", "", hour29, "traffic", "abc", 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, null, "ok");
+    const badMatrix29 = await rawReq(healthSidecar29.port,
+      "/api/yur/health", auth);
+    const badStats29 = await rawReq(healthSidecar29.port,
+      "/api/yur/health?provider=provBad&model=mBad", auth);
+    db.prepare("DELETE FROM yurHealthRollup WHERE provider='provBad'")
+      .run();
+    check("health baris non-numerik fallback Node lalu pulih",
+      [badMatrix29.json?.fallback, badStats29.json?.fallback,
+       (await rawReq(healthSidecar29.port, "/api/yur/health", auth))
+         .json?.providers?.length,
+       fallbackHits],
+      [true, true, refMatrix29("24h").providers.length, hitsBad29 + 2]);
+
+    // Method/varian/subpath fallback Node utuh.
+    for (const [label, method, p] of [
+      ["POST method", "POST", "/api/yur/health"],
+      ["DELETE method", "DELETE", "/api/yur/health"],
+      ["kapital", "GET", "/API/YUR/HEALTH"],
+      ["trailing slash", "GET", "/api/yur/health/"],
+      ["subpath", "GET", "/api/yur/health/extra"],
+    ]) {
+      const hits = fallbackHits;
+      const r = await rawReq(healthSidecar29.port, p, auth, method);
+      check(`health varian ${label} fallback Node`,
+        [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+        [200, true, p, hits + 1]);
+    }
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(healthSidecar29.port, "/api/yur/health",
+        auth, "HEAD");
+      check("health HEAD fallback Node",
+        [r.status, fallbackHits], [200, hits + 1]);
+    }
+    // Header x-yur-public ganda -> fallback sebelum mode publik.
+    {
+      const hits = fallbackHits;
+      const buf = await new Promise((resolve, reject) => {
+        const sock = net.connect(healthSidecar29.port, "127.0.0.1", () => {
+          sock.write("GET /api/yur/health HTTP/1.1\r\nHost: 127.0.0.1\r\n" +
+            `Cookie: ${auth.cookie}\r\nx-yur-public: 1\r\nx-yur-public: 1\r\n` +
+            "Connection: close\r\n\r\n");
+        });
+        let data = "";
+        const timer = setTimeout(() => { sock.destroy(); resolve(data); }, 5000);
+        sock.on("data", (c) => data += c);
+        sock.on("end", () => { clearTimeout(timer); resolve(data); });
+        sock.on("error", (e) => { clearTimeout(timer); reject(e); });
+      });
+      check("health header x-yur-public ganda fallback",
+        [buf.includes('"fallback":true'), fallbackHits],
+        [true, hits + 1]);
+    }
+    // Tabel hilang -> fallback Node.
+    db.exec("DROP TABLE yurHealthRollup");
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(healthSidecar29.port, "/api/yur/health", auth);
+      check("health tabel hilang fallback Node",
+        [r.status, r.json?.fallback, fallbackHits],
+        [200, true, hits + 1]);
+    }
+  } finally { healthSidecar29.child.kill(); }
+
+  // ---- claude-settings ----
+  const binFake29 = path.join(tmp, "bin29-fake");
+  const binEmpty29 = path.join(tmp, "bin29-empty");
+  fs.mkdirSync(binFake29, { recursive: true });
+  fs.mkdirSync(binEmpty29, { recursive: true });
+  fs.writeFileSync(path.join(binFake29, "claude"),
+    "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  const PATH29_INSTALLED = `${binFake29}:/usr/bin:/bin`;
+  const PATH29_NOT = `${binEmpty29}:/usr/bin:/bin`;
+  const home29 = path.join(tmp, "home29");
+  const home29b = path.join(tmp, "home29b");
+  const settings29 = path.join(home29, ".claude", "settings.json");
+  const claudeJson29 = path.join(home29, ".claude.json");
+  const write29 = (file, content) => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, content);
+  };
+  const SETTINGS29_JSONC = `{
+  "env": {
+    "ANTHROPIC_BASE_URL": "http://127.0.0.1:20128/v1",
+    "ANTHROPIC_AUTH_TOKEN": "sk-test-29",
+  },
+  "permissions": {
+    "allow": ["Bash", "Read",],
+  },
+  "number": 12.5,
+}`;
+  const CLAUDE_JSON29_JSONC = `{
+  "mcpServers": {
+    "exa": { "type": "http", "url": "https://mcp.exa.ai/mcp", },
+    "other": { "type": "stdio" },
+  },
+  "projects": { "/home/boxd/proj": { "allowedTools": ["Bash",], }, },
+}`;
+  write29(settings29, SETTINGS29_JSONC);
+  write29(claudeJson29, CLAUDE_JSON29_JSONC);
+  const refClaude29 = (home, whichOk) => {
+    const settingsPath = path.join(home, ".claude", "settings.json");
+    let installed = whichOk;
+    if (!installed) {
+      try { fs.accessSync(settingsPath); installed = true; }
+      catch { installed = false; }
+    }
+    if (!installed) {
+      return { installed: false, settings: null,
+        message: "Claude CLI is not installed" };
+    }
+    let settings = null;
+    try {
+      settings = JSON.parse(fs.readFileSync(settingsPath, "utf-8")
+        .replace(/,(\s*[}\]])/g, "$1"));
+    } catch { settings = null; }
+    let claudeJson = null;
+    try {
+      claudeJson = JSON.parse(fs.readFileSync(
+        path.join(home, ".claude.json"), "utf-8")
+        .replace(/,(\s*[}\]])/g, "$1"));
+    } catch { claudeJson = null; }
+    return { installed: true, settings,
+      hasYurRouter: !!(settings?.env?.ANTHROPIC_BASE_URL),
+      exaMcpEnabled: !!claudeJson?.mcpServers?.exa,
+      settingsPath };
+  };
+  const cli29 = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    HOME: home29, PATH: PATH29_INSTALLED,
+  });
+  try {
+    const hitsCli29 = fallbackHits;
+    const cli29Res = await rawReq(cli29.port,
+      "/api/cli-tools/claude-settings", auth);
+    check("claude-settings JSONC terpasang persis referensi + urutan kunci",
+      [cli29Res.status, cli29Res.headers.vary,
+       Object.keys(cli29Res.json || {}), cli29Res.json],
+      [200, "Origin",
+       ["installed", "settings", "hasYurRouter", "exaMcpEnabled",
+        "settingsPath"],
+       refClaude29(home29, true)]);
+    check("claude-settings query diabaikan",
+      (await rawReq(cli29.port,
+        "/api/cli-tools/claude-settings?x=1", auth)).json,
+      refClaude29(home29, true));
+    check("claude-settings CLI token",
+      (await rawReq(cli29.port, "/api/cli-tools/claude-settings",
+        { "x-9r-cli-token": CLI_TOKEN })).json,
+      refClaude29(home29, true));
+    check("claude-settings anon 401 + vary",
+      await (async () => {
+        const r = await rawReq(cli29.port,
+          "/api/cli-tools/claude-settings");
+        return [r.status, r.json, r.headers.vary];
+      })(),
+      [401, { error: "Unauthorized" }, "Origin"]);
+    setSettings({ requireLogin: false });
+    check("claude-settings requireLogin=false lokal 200 + origin asing 401",
+      [(await rawReq(cli29.port, "/api/cli-tools/claude-settings",
+         { host: `127.0.0.1:${cli29.port}` })).status,
+       (await rawReq(cli29.port, "/api/cli-tools/claude-settings",
+         { origin: "https://evil.example" })).status],
+      [200, 401]);
+    setSettings({ password: "$2a$hash" });
+    // ANTHROPIC_BASE_URL kosong -> hasYurRouter false.
+    write29(settings29,
+      '{"env":{"ANTHROPIC_BASE_URL":""},"z":1}');
+    check("claude-settings ANTHROPIC_BASE_URL kosong -> false",
+      (await rawReq(cli29.port,
+        "/api/cli-tools/claude-settings", auth)).json,
+      refClaude29(home29, true));
+    // Regex trailing comma bekerja juga di dalam string (persis JS).
+    write29(settings29,
+      '{"a":"x,}","env":{"ANTHROPIC_BASE_URL":"u"}}');
+    const regexRes29 = await rawReq(cli29.port,
+      "/api/cli-tools/claude-settings", auth);
+    check("claude-settings regex koma dalam string persis JS",
+      [regexRes29.json, regexRes29.json?.settings?.a],
+      [refClaude29(home29, true), "x}"]);
+    // JSON rusak -> settings null, bukan 500.
+    write29(settings29, "{rusak");
+    check("claude-settings JSON rusak -> settings null",
+      (await rawReq(cli29.port,
+        "/api/cli-tools/claude-settings", auth)).json,
+      refClaude29(home29, true));
+    // Settings hilang tapi which sukses -> installed true.
+    fs.rmSync(settings29);
+    check("claude-settings settings hilang tapi installed true",
+      (await rawReq(cli29.port,
+        "/api/cli-tools/claude-settings", auth)).json,
+      refClaude29(home29, true));
+    // ~/.claude.json rusak/hilang -> exaMcpEnabled false.
+    fs.rmSync(claudeJson29);
+    write29(settings29, SETTINGS29_JSONC);
+    check("claude-settings .claude.json hilang -> exaMcpEnabled false",
+      (await rawReq(cli29.port,
+        "/api/cli-tools/claude-settings", auth)).json,
+      refClaude29(home29, true));
+    write29(claudeJson29, '{"mcpServers":{"exa":0}}');
+    check("claude-settings exa falsy -> false",
+      (await rawReq(cli29.port,
+        "/api/cli-tools/claude-settings", auth)).json,
+      refClaude29(home29, true));
+    write29(claudeJson29, CLAUDE_JSON29_JSONC);
+    check("claude-settings nol fallback kasus subset",
+      fallbackHits, hitsCli29);
+
+    // Bentuk file di luar subset -> fallback Node, lalu pulih.
+    const big29 = '{"pad":"' + "a".repeat(1024 * 1024) + '"}';
+    write29(settings29, big29);
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli29.port,
+        "/api/cli-tools/claude-settings", auth);
+      check("claude-settings settings >1MiB fallback Node",
+        [r.status, r.json?.fallback, fallbackHits],
+        [200, true, hits + 1]);
+    }
+    write29(settings29, Buffer.concat([Buffer.from('{"x":"'),
+      Buffer.from([0xff, 0xfe]), Buffer.from('"}')]));
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli29.port,
+        "/api/cli-tools/claude-settings", auth);
+      check("claude-settings settings non-UTF8 fallback Node",
+        [r.status, r.json?.fallback, fallbackHits],
+        [200, true, hits + 1]);
+    }
+    fs.rmSync(settings29);
+    fs.mkdirSync(settings29, { recursive: true });
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli29.port,
+        "/api/cli-tools/claude-settings", auth);
+      check("claude-settings settings direktori fallback Node",
+        [r.status, r.json?.fallback, fallbackHits],
+        [200, true, hits + 1]);
+    }
+    fs.rmdirSync(settings29);
+    write29(settings29, SETTINGS29_JSONC);
+    write29(settings29, '{"x":1e999}');
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli29.port,
+        "/api/cli-tools/claude-settings", auth);
+      check("claude-settings settings 1e999 fallback Node",
+        [r.status, r.json?.fallback, fallbackHits],
+        [200, true, hits + 1]);
+    }
+    write29(settings29, SETTINGS29_JSONC);
+    write29(claudeJson29, big29);
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli29.port,
+        "/api/cli-tools/claude-settings", auth);
+      check("claude-settings .claude.json >1MiB fallback Node",
+        [r.status, r.json?.fallback, fallbackHits],
+        [200, true, hits + 1]);
+    }
+    write29(claudeJson29, CLAUDE_JSON29_JSONC);
+    check("claude-settings pulih sesudah fallback",
+      (await rawReq(cli29.port,
+        "/api/cli-tools/claude-settings", auth)).json,
+      refClaude29(home29, true));
+  } finally { cli29.child.kill(); }
+
+  // Tanpa `claude` di PATH: fs.access settingsPath menentukan.
+  const cli29b = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    HOME: home29b, PATH: PATH29_NOT,
+  });
+  try {
+    const notInstalled29 = await rawReq(cli29b.port,
+      "/api/cli-tools/claude-settings", auth);
+    check("claude-settings tidak terpasang persis referensi + urutan kunci",
+      [notInstalled29.status, notInstalled29.headers.vary,
+       Object.keys(notInstalled29.json || {}), notInstalled29.json],
+      [200, "Origin", ["installed", "settings", "message"],
+       refClaude29(home29b, false)]);
+    const settings29b = path.join(home29b, ".claude", "settings.json");
+    write29(settings29b, SETTINGS29_JSONC);
+    check("claude-settings tanpa which tapi file settings ada -> installed",
+      (await rawReq(cli29b.port,
+        "/api/cli-tools/claude-settings", auth)).json,
+      refClaude29(home29b, false));
+    write29(path.join(home29b, ".claude.json"), CLAUDE_JSON29_JSONC);
+    check("claude-settings fs.access + exaMcpEnabled true",
+      (await rawReq(cli29b.port,
+        "/api/cli-tools/claude-settings", auth)).json,
+      refClaude29(home29b, false));
+    fs.rmSync(settings29b);
+    check("claude-settings file dihapus -> tidak terpasang lagi",
+      (await rawReq(cli29b.port,
+        "/api/cli-tools/claude-settings", auth)).json,
+      refClaude29(home29b, false));
+  } finally { cli29b.child.kill(); }
+
+  // HOME relatif (bukan absolut ternormalisasi) -> fallback Node.
+  const cli29c = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    HOME: "relative-home29", PATH: PATH29_NOT,
+  });
+  try {
+    const hits = fallbackHits;
+    const r = await rawReq(cli29c.port,
+      "/api/cli-tools/claude-settings", auth);
+    check("claude-settings HOME relatif fallback Node",
+      [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+      [200, true, "/api/cli-tools/claude-settings", hits + 1]);
+  } finally { cli29c.child.kill(); }
+
+  // Method/varian/subpath claude-settings fallback Node utuh
+  // (mutasi POST/DELETE tetap Node).
+  {
+    const cli29d = await startSidecar({
+      YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+      HOME: home29, PATH: PATH29_INSTALLED,
+    });
+    try {
+      for (const [label, method, p] of [
+        ["POST method", "POST", "/api/cli-tools/claude-settings"],
+        ["DELETE method", "DELETE", "/api/cli-tools/claude-settings"],
+        ["PUT method", "PUT", "/api/cli-tools/claude-settings"],
+        ["kapital", "GET", "/API/CLI-TOOLS/CLAUDE-SETTINGS"],
+        ["trailing slash", "GET", "/api/cli-tools/claude-settings/"],
+        ["subpath", "GET", "/api/cli-tools/claude-settings/extra"],
+        ["persen-encode", "GET", "/api/cli-tools/%63laude-settings"],
+      ]) {
+        const hits = fallbackHits;
+        const r = await rawReq(cli29d.port, p, auth, method);
+        check(`claude-settings varian ${label} fallback Node`,
+          [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+          [200, true, p, hits + 1]);
+      }
+      {
+        const hits = fallbackHits;
+        const r = await rawReq(cli29d.port,
+          "/api/cli-tools/claude-settings", auth, "HEAD");
+        check("claude-settings HEAD fallback Node",
+          [r.status, fallbackHits], [200, hits + 1]);
+      }
+      {
+        const hits = fallbackHits;
+        const buf = await new Promise((resolve, reject) => {
+          const sock = net.connect(cli29d.port, "127.0.0.1", () => {
+            sock.write("GET /api/cli-tools/claude-settings HTTP/1.1\r\n" +
+              "Host: 127.0.0.1\r\n" +
+              `Cookie: ${auth.cookie}\r\nx-yur-public: 1\r\n` +
+              "x-yur-public: 1\r\nConnection: close\r\n\r\n");
+          });
+          let data = "";
+          const timer = setTimeout(() => {
+            sock.destroy(); resolve(data);
+          }, 5000);
+          sock.on("data", (c) => data += c);
+          sock.on("end", () => { clearTimeout(timer); resolve(data); });
+          sock.on("error", (e) => { clearTimeout(timer); reject(e); });
+        });
+        check("claude-settings header x-yur-public ganda fallback",
+          [buf.includes('"fallback":true'), fallbackHits],
+          [true, hits + 1]);
+      }
+    } finally { cli29d.child.kill(); }
+  }
+
+  // Mode publik: kedua route 404 sebelum handler.
+  const pub29 = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    YUR_PUBLIC_MODE: "1", HOME: home29, PATH: PATH29_INSTALLED,
+  });
+  try {
+    const pubHeaders29 = { "x-yur-public": "1", ...auth };
+    for (const p of ["/api/yur/health",
+      "/api/cli-tools/claude-settings"]) {
+      const r = await rawReq(pub29.port, p, pubHeaders29);
+      check(`mode publik ${p} 404`,
+        [r.status, r.json, r.headers.vary],
+        [404, { error: "Not found" }, "Origin"]);
+    }
+  } finally { pub29.child.kill(); }
+}
+
+// ===== Batch API #30: yur/notifications + yur/rtk/filters read-only =====
+// GET /api/yur/notifications (yurNotifications: list limit 100 id DESC +
+// count active) + GET /api/yur/rtk/filters (katalog 55 filter live JS +
+// validasi allowlist filters/categories). Referensi notifikasi dari DB,
+// referensi filter dari modul JS hidup (rtk.js + pipelineSettings.js).
+{
+  const net = await import("node:net");
+  const repoRoot30 = path.resolve(here, "../../..");
+  const notifRouteSrc30 = fs.readFileSync(
+    path.join(repoRoot30, "src/app/api/yur/notifications/route.js"), "utf8");
+  const rtkRouteSrc30 = fs.readFileSync(
+    path.join(repoRoot30, "src/app/api/yur/rtk/filters/route.js"), "utf8");
+  check("batch30 source assert notifications + rtk filters",
+    [notifRouteSrc30.includes("listNotifications({ limit: 100 })"),
+     notifRouteSrc30.includes("countActiveNotifications()"),
+     notifRouteSrc30.includes("return NextResponse.json({ notifications, unreadCount });"),
+     notifRouteSrc30.includes('const CLIENT_KINDS = new Set(["success", "error", "warning", "info"]);'),
+     rtkRouteSrc30.includes("if (value === null) return undefined;"),
+     rtkRouteSrc30.includes('if (value === "") return [];'),
+     rtkRouteSrc30.includes('parseList(searchParams.get("filters")), "Filter", RTK_FILTER_IDS,'),
+     rtkRouteSrc30.includes('parseList(searchParams.get("categories")), "Kategori", RTK_CATEGORIES, RTK_CATEGORY_ALIASES,'),
+     rtkRouteSrc30.includes("categories: [...new Set(filters.map((f) => f.category))].sort(),"),
+     rtkRouteSrc30.includes('"Gagal memuat katalog filter RTK"')],
+    Array(10).fill(true));
+
+  // Tabel yurNotifications sesuai schema.js + 103 baris (lebih dari limit
+  // 100) dengan status campuran active/recovered/dismissed.
+  db.exec(`
+CREATE TABLE yurNotifications (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind TEXT NOT NULL,
+  provider TEXT,
+  model TEXT,
+  title TEXT NOT NULL,
+  message TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'active',
+  dedupKey TEXT,
+  createdAt TEXT NOT NULL,
+  resolvedAt TEXT
+);
+CREATE INDEX idx_yn_status ON yurNotifications(status);
+CREATE INDEX idx_yn_dedup ON yurNotifications(dedupKey);
+`);
+  const insNotif30 = db.prepare(`INSERT INTO yurNotifications
+    (kind, provider, model, title, message, status, dedupKey, createdAt, resolvedAt)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  for (let i = 1; i <= 103; i++) {
+    const status = i % 5 === 0 ? "recovered" : i % 7 === 0 ? "dismissed" : "active";
+    insNotif30.run(
+      ["info", "error", "warning", "success"][i % 4],
+      i % 3 === 0 ? "prov-a" : null,
+      i % 4 === 0 ? "model-x" : null,
+      `Notif ${i}`, `Pesan ${i}`, status,
+      i % 6 === 0 ? `dedup-${i}` : null,
+      `2026-12-20T00:${String(i % 60).padStart(2, "0")}:00.000Z`,
+      status === "active" ? null : "2026-12-21T00:00:00.000Z");
+  }
+  const refNotif30 = () => ({
+    notifications: db.prepare(
+      "SELECT * FROM yurNotifications ORDER BY id DESC LIMIT ?").all(100),
+    unreadCount: db.prepare(
+      "SELECT COUNT(*) AS c FROM yurNotifications WHERE status = 'active'").get()?.c ?? 0,
+  });
+
+  const rtkMod30 = await import(pathToFileURL(
+    path.join(repoRoot30, "src/lib/yur/rtk.js")).href);
+  const psMod30 = await import(pathToFileURL(
+    path.join(repoRoot30, "src/lib/yur/pipelineSettings.js")).href);
+  const parseList30 = (value) => {
+    if (value === null) return undefined;
+    if (value === "") return [];
+    return value.split(",").map((v) => v.trim()).filter(Boolean);
+  };
+  const refRtk30 = (p) => {
+    const { searchParams } = new URL(`http://127.0.0.1${p}`);
+    const filtersAllow = psMod30.normalizeRtkAllowlist(
+      parseList30(searchParams.get("filters")), "Filter", psMod30.RTK_FILTER_IDS);
+    if (filtersAllow.error) return { status: 400, body: { error: filtersAllow.error } };
+    const categoriesAllow = psMod30.normalizeRtkAllowlist(
+      parseList30(searchParams.get("categories")), "Kategori",
+      psMod30.RTK_CATEGORIES, psMod30.RTK_CATEGORY_ALIASES);
+    if (categoriesAllow.error) return { status: 400, body: { error: categoriesAllow.error } };
+    const filters = rtkMod30.rtkFilterCatalog({
+      filters: filtersAllow.value, categories: categoriesAllow.value });
+    return { status: 200, body: {
+      total: filters.length,
+      categories: [...new Set(filters.map((f) => f.category))].sort(),
+      filters,
+    } };
+  };
+
+  const cli30 = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+  });
+  try {
+    // ---- notifications ----
+    const notif30 = await rawReq(cli30.port, "/api/yur/notifications", auth);
+    check("notifications persis referensi + urutan kunci",
+      [notif30.status, notif30.headers.vary,
+       Object.keys(notif30.json || {}), notif30.json],
+      [200, "Origin", ["notifications", "unreadCount"], refNotif30()]);
+    check("notifications limit 100 + id DESC + unreadCount active",
+      [notif30.json.notifications.length,
+       notif30.json.notifications[0].id,
+       notif30.json.notifications[99].id,
+       notif30.json.notifications.some((n) => n.id === 1),
+       notif30.json.unreadCount],
+      [100, 103, 4, false, refNotif30().unreadCount]);
+
+    const notifCli30 = await rawReq(cli30.port, "/api/yur/notifications",
+      { "x-9r-cli-token": CLI_TOKEN });
+    check("notifications CLI token",
+      [notifCli30.status, notifCli30.json], [200, refNotif30()]);
+
+    for (const p of ["/api/yur/notifications", "/api/yur/rtk/filters",
+      "/api/yur/rtk/filters?filters=bad"]) {
+      const r = await rawReq(cli30.port, p);
+      check(`batch30 anon 401 ${p}`, [r.status, r.json, r.headers.vary],
+        [401, { error: "Unauthorized" }, "Origin"]);
+    }
+
+    // BLOB -> fallback Node; pulih sesudah dihapus.
+    {
+      const hits = fallbackHits;
+      db.prepare(`INSERT INTO yurNotifications
+        (kind, provider, model, title, message, status, dedupKey, createdAt, resolvedAt)
+        VALUES ('info', NULL, NULL, 'blob', x'00', 'active', NULL,
+          '2026-12-21T00:00:00.000Z', NULL)`).run();
+      const r = await rawReq(cli30.port, "/api/yur/notifications", auth);
+      check("notifications BLOB fallback Node",
+        [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+        [200, true, "/api/yur/notifications", hits + 1]);
+      db.prepare("DELETE FROM yurNotifications WHERE typeof(message) = 'blob'").run();
+      const ok = await rawReq(cli30.port, "/api/yur/notifications", auth);
+      check("notifications pulih sesudah BLOB",
+        [ok.status, ok.json], [200, refNotif30()]);
+    }
+
+    // Varian/ method notifications fallback Node utuh.
+    for (const [label, method, p] of [
+      ["POST method", "POST", "/api/yur/notifications"],
+      ["PUT method", "PUT", "/api/yur/notifications"],
+      ["DELETE method", "DELETE", "/api/yur/notifications"],
+      ["kapital", "GET", "/API/YUR/NOTIFICATIONS"],
+      ["trailing slash", "GET", "/api/yur/notifications/"],
+      ["subpath", "GET", "/api/yur/notifications/extra"],
+      ["persen-encode", "GET", "/api/yur/%6eotifications"],
+    ]) {
+      const hits = fallbackHits;
+      const r = await rawReq(cli30.port, p, auth, method);
+      check(`notifications varian ${label} fallback Node`,
+        [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+        [200, true, p, hits + 1]);
+    }
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli30.port, "/api/yur/notifications", auth, "HEAD");
+      check("notifications HEAD fallback Node",
+        [r.status, fallbackHits], [200, hits + 1]);
+    }
+    {
+      const hits = fallbackHits;
+      const buf = await new Promise((resolve, reject) => {
+        const sock = net.connect(cli30.port, "127.0.0.1", () => {
+          sock.write("GET /api/yur/notifications HTTP/1.1\r\n" +
+            "Host: 127.0.0.1\r\n" +
+            `Cookie: ${auth.cookie}\r\nx-yur-public: 1\r\n` +
+            "x-yur-public: 1\r\nConnection: close\r\n\r\n");
+        });
+        let data = "";
+        const timer = setTimeout(() => { sock.destroy(); resolve(data); }, 5000);
+        sock.on("data", (c) => data += c);
+        sock.on("end", () => { clearTimeout(timer); resolve(data); });
+        sock.on("error", (e) => { clearTimeout(timer); reject(e); });
+      });
+      check("notifications header x-yur-public ganda fallback",
+        [buf.includes('"fallback":true'), fallbackHits],
+        [true, hits + 1]);
+    }
+
+    // Tabel hilang -> fallback Node (500 route JS tidak ditiru).
+    {
+      const hits = fallbackHits;
+      db.exec("DROP TABLE yurNotifications");
+      const r = await rawReq(cli30.port, "/api/yur/notifications", auth);
+      check("notifications tabel hilang fallback Node",
+        [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+        [200, true, "/api/yur/notifications", hits + 1]);
+    }
+
+    // ---- rtk filters ----
+    const rtkDef30 = await rawReq(cli30.port, "/api/yur/rtk/filters", auth);
+    check("rtk filters default bentuk + urutan kunci",
+      [rtkDef30.status, rtkDef30.headers.vary,
+       Object.keys(rtkDef30.json || {}),
+       rtkDef30.json.total,
+       rtkDef30.json.categories,
+       rtkDef30.json.filters.length,
+       Object.keys(rtkDef30.json.filters?.[0] || {}),
+       rtkDef30.json.filters.every((f) => f.enabled === true)],
+      [200, "Origin", ["total", "categories", "filters"], 55,
+       ["build", "docker", "git", "package", "system", "test"], 55,
+       ["id", "label", "category", "description", "priority", "enabled"], true]);
+
+    const rtkCli30 = await rawReq(cli30.port, "/api/yur/rtk/filters",
+      { "x-9r-cli-token": CLI_TOKEN });
+    check("rtk filters CLI token",
+      [rtkCli30.status, rtkCli30.json], [200, refRtk30("/api/yur/rtk/filters").body]);
+
+    const rtkSel30 = await rawReq(cli30.port,
+      "/api/yur/rtk/filters?filters=git-status,build-typescript", auth);
+    check("rtk filters hanya filter terpilih enabled",
+      [rtkSel30.status,
+       rtkSel30.json.filters.filter((f) => f.enabled).map((f) => f.id)],
+      [200, ["git-status", "build-typescript"]]);
+
+    const rtkAlias30 = await rawReq(cli30.port,
+      "/api/yur/rtk/filters?categories=cloud", auth);
+    check("rtk filters alias cloud -> docker",
+      [rtkAlias30.status,
+       rtkAlias30.json.filters.filter((f) => f.enabled)
+         .every((f) => f.category === "docker"),
+       rtkAlias30.json.filters.some((f) => f.enabled && f.category === "docker")],
+      [200, true, true]);
+
+    const rtkBad30 = await rawReq(cli30.port,
+      "/api/yur/rtk/filters?filters=toString", auth);
+    check("rtk filters 400 pesan persis",
+      [rtkBad30.status, rtkBad30.headers.vary, rtkBad30.json],
+      [400, "Origin",
+       { error: 'Filter RTK tidak dikenal: "toString" (lihat GET /api/yur/rtk/filters)' }]);
+
+    for (const [label, p] of [
+      ["default", "/api/yur/rtk/filters"],
+      ["filters valid", "/api/yur/rtk/filters?filters=git-status,build-typescript"],
+      ["filters trim/lower/dedupe",
+        "/api/yur/rtk/filters?filters=%20GIT-STATUS%20,git-status,test-vitest"],
+      ["filters plus first-match",
+        "/api/yur/rtk/filters?filters=git-status+&filters=build-typescript"],
+      ["categories alias", "/api/yur/rtk/filters?categories=cloud,git"],
+      ["categories alias 2",
+        "/api/yur/rtk/filters?categories=INFRA,%20shell"],
+      ["AND", "/api/yur/rtk/filters?filters=git-status,docker-logs&categories=docker"],
+      ["filters kosong", "/api/yur/rtk/filters?filters="],
+      ["categories kosong", "/api/yur/rtk/filters?categories="],
+      ["kedua kosong", "/api/yur/rtk/filters?filters=&categories="],
+      ["query asing", "/api/yur/rtk/filters?x=1&y=2"],
+      ["400 filter", "/api/yur/rtk/filters?filters=%20NOPE%20"],
+      ["400 kategori", "/api/yur/rtk/filters?categories=nope"],
+      ["400 filter dulu", "/api/yur/rtk/filters?filters=bad1&categories=bad2"],
+      ["400 toString", "/api/yur/rtk/filters?filters=toString"],
+    ]) {
+      const r = await rawReq(cli30.port, p, auth);
+      const ref = refRtk30(p);
+      check(`rtk filters ${label} persis referensi`,
+        [r.status, r.headers.vary, r.json],
+        [ref.status, "Origin", ref.body]);
+    }
+
+    // Varian/method rtk filters fallback Node utuh.
+    for (const [label, method, p] of [
+      ["POST method", "POST", "/api/yur/rtk/filters"],
+      ["PUT method", "PUT", "/api/yur/rtk/filters"],
+      ["DELETE method", "DELETE", "/api/yur/rtk/filters"],
+      ["kapital", "GET", "/API/YUR/RTK/FILTERS"],
+      ["trailing slash", "GET", "/api/yur/rtk/filters/"],
+      ["subpath", "GET", "/api/yur/rtk/filters/extra"],
+      ["persen-encode", "GET", "/api/yur/rtk/%66ilters"],
+    ]) {
+      const hits = fallbackHits;
+      const r = await rawReq(cli30.port, p, auth, method);
+      check(`rtk filters varian ${label} fallback Node`,
+        [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+        [200, true, p, hits + 1]);
+    }
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli30.port, "/api/yur/rtk/filters", auth, "HEAD");
+      check("rtk filters HEAD fallback Node",
+        [r.status, fallbackHits], [200, hits + 1]);
+    }
+    {
+      const hits = fallbackHits;
+      const buf = await new Promise((resolve, reject) => {
+        const sock = net.connect(cli30.port, "127.0.0.1", () => {
+          sock.write("GET /api/yur/rtk/filters HTTP/1.1\r\n" +
+            "Host: 127.0.0.1\r\n" +
+            `Cookie: ${auth.cookie}\r\nx-yur-public: 1\r\n` +
+            "x-yur-public: 1\r\nConnection: close\r\n\r\n");
+        });
+        let data = "";
+        const timer = setTimeout(() => { sock.destroy(); resolve(data); }, 5000);
+        sock.on("data", (c) => data += c);
+        sock.on("end", () => { clearTimeout(timer); resolve(data); });
+        sock.on("error", (e) => { clearTimeout(timer); reject(e); });
+      });
+      check("rtk filters header x-yur-public ganda fallback",
+        [buf.includes('"fallback":true'), fallbackHits],
+        [true, hits + 1]);
+    }
+  } finally { cli30.child.kill(); }
+
+  // Mode publik: kedua route 404 sebelum handler.
+  const pub30 = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    YUR_PUBLIC_MODE: "1",
+  });
+  try {
+    const pubHeaders30 = { "x-yur-public": "1", ...auth };
+    for (const p of ["/api/yur/notifications", "/api/yur/rtk/filters"]) {
+      const r = await rawReq(pub30.port, p, pubHeaders30);
+      check(`mode publik ${p} 30 404`,
+        [r.status, r.json, r.headers.vary],
+        [404, { error: "Not found" }, "Origin"]);
+    }
+  } finally { pub30.child.kill(); }
+}
+
+// ===== Batch API #31: yur/routing/config + yur/evals read-only =====
+// GET /api/yur/routing/config (kv yur/routing:config -> mergeRoutingConfig
+// di atas DEFAULT_CONFIG, respons { config }) + GET /api/yur/evals
+// (yurScanResults kind='eval' filter provider/model + limit Math clamp,
+// respons { results, config } dengan getEvalConfig dari routing config).
+// Referensi pakai modul JS hidup (configFallbackNative, jsonCol).
+{
+  const net = await import("node:net");
+  const repoRoot31 = path.resolve(here, "../../..");
+  const routingRouteSrc31 = fs.readFileSync(
+    path.join(repoRoot31, "src/app/api/yur/routing/config/route.js"), "utf8");
+  const routingCfgSrc31 = fs.readFileSync(
+    path.join(repoRoot31, "src/lib/yur/routingConfig.js"), "utf8");
+  const evalsRouteSrc31 = fs.readFileSync(
+    path.join(repoRoot31, "src/app/api/yur/evals/route.js"), "utf8");
+  const evalsSrc31 = fs.readFileSync(
+    path.join(repoRoot31, "src/lib/yur/evals.js"), "utf8");
+  const yurRepoSrc31 = fs.readFileSync(
+    path.join(repoRoot31, "src/lib/db/repos/yurRepo.js"), "utf8");
+  check("batch31 source assert routing/config + evals",
+    [routingRouteSrc31.includes("return NextResponse.json({ config: await getRoutingConfig() });"),
+     routingRouteSrc31.includes('"Gagal memuat konfigurasi routing"'),
+     routingCfgSrc31.includes("const stored = await yurKv.get(ROUTING_CONFIG_KEY, null);"),
+     routingCfgSrc31.includes("return mergeRoutingConfig(stored);"),
+     routingCfgSrc31.includes("return defaultRoutingConfig();"),
+     evalsRouteSrc31.includes('const provider = searchParams.get("provider") || undefined;'),
+     evalsRouteSrc31.includes('const model = searchParams.get("model") || undefined;'),
+     evalsRouteSrc31.includes("const limit = Math.max(1, Math.min(200, Number(searchParams.get(\"limit\")) || 50));"),
+     evalsRouteSrc31.includes("return NextResponse.json({ results, config });"),
+     evalsRouteSrc31.includes('"Gagal memuat eval"'),
+     evalsSrc31.includes("evalEnabled: cfg?.evalEnabled === true,"),
+     evalsSrc31.includes("evalBudgetTokens: Number(cfg?.evalBudgetTokens) || 2000,"),
+     evalsSrc31.includes("evalMaxQuestions: Number(cfg?.evalMaxQuestions) || 6,"),
+     yurRepoSrc31.includes("SELECT * FROM yurScanResults WHERE ${where.join(\" AND \")} ORDER BY id DESC LIMIT ?"),
+     yurRepoSrc31.includes("return rows.map((r) => ({ ...r, tests: parseJson(r.tests, null) }));")],
+    Array(15).fill(true));
+
+  const { defaultRoutingConfig: defaultRoutingConfig31,
+    mergeRoutingConfig: mergeRoutingConfig31 } = await import(pathToFileURL(
+      path.join(repoRoot31, "src/lib/yur/configFallbackNative.js")).href);
+  const { parseJson: parseJson31 } = await import(pathToFileURL(
+    path.join(repoRoot31, "src/lib/db/helpers/jsonCol.js")).href);
+  // Pastikan codegen JSON Rust masih sama dengan DEFAULT_CONFIG JS hidup.
+  check("batch31 defaultRoutingConfig JS = codegen routing_config_default.json",
+    JSON.parse(fs.readFileSync(path.join(
+      repoRoot31, "rust/yur-sidecar/src/routing_config_default.json"), "utf8")),
+    defaultRoutingConfig31());
+
+  const storedRouting31 = () => {
+    const row = db.prepare(
+      "SELECT value FROM kv WHERE scope = 'yur' AND key = 'routing:config'").get();
+    return row ? parseJson31(row.value, null) : null;
+  };
+  const refRoutingConfig31 = () => ({
+    config: mergeRoutingConfig31(storedRouting31()),
+  });
+  const setRouting31 = (raw) => {
+    db.prepare("DELETE FROM kv WHERE scope = 'yur' AND key = 'routing:config'").run();
+    if (raw !== null) {
+      db.prepare("INSERT INTO kv VALUES ('yur', 'routing:config', ?)").run(raw);
+    }
+  };
+  const refEvalConfig31 = () => {
+    const cfg = mergeRoutingConfig31(storedRouting31());
+    return {
+      evalEnabled: cfg?.evalEnabled === true,
+      evalBudgetTokens: Number(cfg?.evalBudgetTokens) || 2000,
+      evalMaxQuestions: Number(cfg?.evalMaxQuestions) || 6,
+    };
+  };
+  const refEvals31 = (p) => {
+    const { searchParams } = new URL(`http://127.0.0.1${p}`);
+    const provider = searchParams.get("provider") || undefined;
+    const model = searchParams.get("model") || undefined;
+    const limit = Math.max(1, Math.min(200, Number(searchParams.get("limit")) || 50));
+    const where = ["kind = 'eval'"];
+    const params = [];
+    if (provider) { where.push("provider = ?"); params.push(provider); }
+    if (model) { where.push("model = ?"); params.push(model); }
+    params.push(limit);
+    const rows = db.prepare(
+      `SELECT * FROM yurScanResults WHERE ${where.join(" AND ")} ORDER BY id DESC LIMIT ?`
+    ).all(...params);
+    return {
+      results: rows.map((r) => ({ ...r, tests: parseJson31(r.tests, null) })),
+      config: refEvalConfig31(),
+    };
+  };
+
+  db.exec(`
+CREATE TABLE yurScanResults (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  provider TEXT NOT NULL,
+  model TEXT NOT NULL,
+  claimedModel TEXT,
+  kind TEXT NOT NULL,
+  verdict TEXT NOT NULL,
+  score INTEGER,
+  tests TEXT,
+  latencyMs INTEGER,
+  error TEXT,
+  createdAt TEXT NOT NULL
+);
+CREATE INDEX idx_ysr_model ON yurScanResults(provider, model);
+CREATE INDEX idx_ysr_created ON yurScanResults(createdAt DESC);
+`);
+  const insEval31 = db.prepare(`INSERT INTO yurScanResults
+    (provider, model, claimedModel, kind, verdict, score, tests, latencyMs, error, createdAt)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  insEval31.run("prov-a", "model-1", null, "eval", "pass", 80,
+    '[{"q":"2+2","a":"4"}]', 120, null, "2026-12-20T00:01:00.000Z");
+  insEval31.run("prov-a", "model-1", null, "liveness", "pass", 99,
+    '{}', 10, null, "2026-12-20T00:02:00.000Z");
+  insEval31.run("prov-b", "model-1", "claimed-x", "eval", "fail", 20,
+    "{rusak", 70, "boom", "2026-12-20T00:03:00.000Z");
+  insEval31.run("prov-a", "model-2", null, "eval", "pass", 90,
+    null, 30, null, "2026-12-20T00:04:00.000Z");
+  insEval31.run("prov-c", "model-3", null, "eval", "warn", 55,
+    '{"b":1,"2":2}', 50, null, "2026-12-20T00:05:00.000Z");
+  insEval31.run("prov-c", "model-3", null, "eval", "pass", 60,
+    "123", 40, null, "2026-12-20T00:06:00.000Z");
+  insEval31.run("prov-a", "model-2", null, "eval", "pass", 70,
+    "null", 20, null, "2026-12-20T00:07:00.000Z");
+  insEval31.run("prov-b", "model-2", null, "eval", "fail", 10,
+    '"teks"', 10, "err", "2026-12-20T00:08:00.000Z");
+  insEval31.run("prov-b", "model-1", "claimed-y", "eval", "pass", 85,
+    '[1,2,3]', 110, null, "2026-12-20T00:09:00.000Z");
+
+  const cli31 = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+  });
+  try {
+    // ---- routing/config default ----
+    const rcDef31 = await rawReq(cli31.port, "/api/yur/routing/config", auth);
+    check("routing config default persis referensi",
+      [rcDef31.status, rcDef31.headers.vary,
+       Object.keys(rcDef31.json || {}), rcDef31.json],
+      [200, "Origin", ["config"], refRoutingConfig31()]);
+    check("routing config default 53 kunci urutan JS",
+      [Object.keys(rcDef31.json.config).length,
+       Object.keys(rcDef31.json.config).slice(0, 3),
+       rcDef31.json.config.lightMax, rcDef31.json.config.heavyMin,
+       rcDef31.json.config.evalEnabled, rcDef31.json.config.evalBudgetTokens,
+       rcDef31.json.config.evalMaxQuestions,
+       rcDef31.json.config.samplingRate,
+       Object.keys(rcDef31.json.config).slice(-3)],
+      [53, ["lightMax", "heavyMin", "heavyKeywords"], 40, 70, false, 2000, 6, 0.01,
+       ["chaosEnabled", "contextCompressionEnabled", "contextCompressionMode"]]);
+    const rcCli31 = await rawReq(cli31.port, "/api/yur/routing/config",
+      { "x-9r-cli-token": CLI_TOKEN });
+    check("routing config CLI token",
+      [rcCli31.status, rcCli31.json], [200, refRoutingConfig31()]);
+
+    // ---- evals default ----
+    const evDef31 = await rawReq(cli31.port, "/api/yur/evals", auth);
+    check("evals default persis referensi",
+      [evDef31.status, evDef31.headers.vary,
+       Object.keys(evDef31.json || {}), evDef31.json],
+      [200, "Origin", ["results", "config"], refEvals31("/api/yur/evals")]);
+    check("evals default hasil 8 (kind eval saja), id DESC, tests ter-parse",
+      [evDef31.json.results.length,
+       evDef31.json.results.map((r) => r.id),
+       Object.keys(evDef31.json.results[0]),
+       evDef31.json.results.map((r) => r.tests),
+       evDef31.json.config],
+      [8, [9, 8, 7, 6, 5, 4, 3, 1],
+       ["id", "provider", "model", "claimedModel", "kind", "verdict",
+        "score", "tests", "latencyMs", "error", "createdAt"],
+       [[1, 2, 3], "teks", null, 123, { "2": 2, b: 1 }, null, null,
+        [{ q: "2+2", a: "4" }]],
+       { evalEnabled: false, evalBudgetTokens: 2000, evalMaxQuestions: 6 }]);
+
+    for (const [label, p] of [
+      ["provider only", "/api/yur/evals?provider=prov-a"],
+      ["model only", "/api/yur/evals?model=model-1"],
+      ["provider+model", "/api/yur/evals?provider=prov-b&model=model-1"],
+      ["provider tak ada", "/api/yur/evals?provider=prov-z"],
+      ["provider kosong", "/api/yur/evals?provider="],
+      ["provider+model kosong", "/api/yur/evals?provider=&model="],
+      ["persen-encode", "/api/yur/evals?provider=prov%2Da&model=model%2D1"],
+      ["plus jadi spasi", "/api/yur/evals?provider=prov+a"],
+      ["limit 2", "/api/yur/evals?limit=2"],
+      ["limit 0 -> 50", "/api/yur/evals?limit=0"],
+      ["limit negatif -> 1", "/api/yur/evals?limit=-5"],
+      ["limit >200 -> 200", "/api/yur/evals?limit=201"],
+      ["limit kosong -> 50", "/api/yur/evals?limit="],
+      ["limit 5.0", "/api/yur/evals?limit=5.0"],
+      ["limit 0x2", "/api/yur/evals?limit=0x2"],
+      ["limit spasi", "/api/yur/evals?limit=%203%20"],
+      ["limit Infinity", "/api/yur/evals?limit=Infinity"],
+      ["limit -Infinity", "/api/yur/evals?limit=-Infinity"],
+      ["limit 1e999", "/api/yur/evals?limit=1e999"],
+      ["limit pertama menang", "/api/yur/evals?limit=2&limit=5"],
+    ]) {
+      const r = await rawReq(cli31.port, p, auth);
+      check(`evals ${label} persis referensi`,
+        [r.status, r.headers.vary, r.json],
+        [200, "Origin", refEvals31(p)]);
+    }
+
+    for (const [label, p] of [
+      ["limit=abc", "/api/yur/evals?limit=abc"],
+      ["limit=2.7", "/api/yur/evals?limit=2.7"],
+      ["limit=NaN", "/api/yur/evals?limit=NaN"],
+    ]) {
+      const hits = fallbackHits;
+      const r = await rawReq(cli31.port, p, auth);
+      check(`evals ${label} fallback Node`,
+        [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+        [200, true, p, hits + 1]);
+    }
+
+    const evCli31 = await rawReq(cli31.port, "/api/yur/evals",
+      { "x-9r-cli-token": CLI_TOKEN });
+    check("evals CLI token",
+      [evCli31.status, evCli31.json], [200, refEvals31("/api/yur/evals")]);
+
+    // ---- stored routing config merge ----
+    const storedObj31 = {
+      lightMax: 11, evalEnabled: true, evalBudgetTokens: "5000",
+      evalMaxQuestions: "3", baru: "x", nested: { b: 1, "2": 2 },
+      "10": "a", "2": "b",
+    };
+    setRouting31(JSON.stringify(storedObj31));
+    const rcMerge31 = await rawReq(cli31.port, "/api/yur/routing/config", auth);
+    check("routing config merge objek persis referensi",
+      [rcMerge31.status, rcMerge31.headers.vary, rcMerge31.json],
+      [200, "Origin", refRoutingConfig31()]);
+    check("routing config merge override, kunci baru ekor, integer dulu",
+      [Object.keys(rcMerge31.json.config).slice(0, 4),
+       rcMerge31.json.config.lightMax,
+       rcMerge31.json.config.evalEnabled,
+       rcMerge31.json.config.evalBudgetTokens,
+       rcMerge31.json.config.evalMaxQuestions,
+       rcMerge31.json.config.baru,
+       Object.keys(rcMerge31.json.config).slice(-2),
+       rcMerge31.json.config.nested],
+      [["2", "10", "lightMax", "heavyMin"], 11, true, "5000", "3", "x",
+       ["baru", "nested"], { "2": 2, b: 1 }]);
+
+    const evStored31 = await rawReq(cli31.port, "/api/yur/evals", auth);
+    check("evals config dari routing config tersimpan persis referensi",
+      [evStored31.status, evStored31.json],
+      [200, refEvals31("/api/yur/evals")]);
+    check("evals config tersimpan string -> Number",
+      evStored31.json.config,
+      { evalEnabled: true, evalBudgetTokens: 5000, evalMaxQuestions: 3 });
+
+    for (const [label, raw] of [
+      ["JSON null -> default", "null"],
+      ["JSON string -> default", "\"teks\""],
+      ["JSON number -> default", "123"],
+      ["JSON bool -> default", "false"],
+      ["JSON rusak -> default", "{rusak"],
+      ["array kosong -> default", "[]"],
+    ]) {
+      setRouting31(raw);
+      const r = await rawReq(cli31.port, "/api/yur/routing/config", auth);
+      check(`routing config ${label}`,
+        [r.status, r.headers.vary, r.json],
+        [200, "Origin", refRoutingConfig31()]);
+    }
+
+    setRouting31("[9,null]");
+    const rcArr31 = await rawReq(cli31.port, "/api/yur/routing/config", auth);
+    check("routing config array spread persis referensi",
+      [rcArr31.status, rcArr31.json],
+      [200, refRoutingConfig31()]);
+    check("routing config array kunci 0/1 dulu",
+      [Object.keys(rcArr31.json.config).slice(0, 3),
+       rcArr31.json.config["0"], rcArr31.json.config["1"]],
+      [["0", "1", "lightMax"], 9, null]);
+
+    // SQLite INTEGER di kolom kv.value (tanpa NOT NULL)
+    db.prepare("DELETE FROM kv WHERE scope = 'yur' AND key = 'routing:config'").run();
+    db.prepare("INSERT INTO kv VALUES ('yur', 'routing:config', 123)").run();
+    const rcInt31 = await rawReq(cli31.port, "/api/yur/routing/config", auth);
+    check("routing config SQL integer -> default",
+      [rcInt31.status, rcInt31.json],
+      [200, refRoutingConfig31()]);
+
+    // BLOB -> fallback Node; pulih sesudah dihapus.
+    db.prepare("DELETE FROM kv WHERE scope = 'yur' AND key = 'routing:config'").run();
+    db.prepare("INSERT INTO kv VALUES ('yur', 'routing:config', x'00')").run();
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli31.port, "/api/yur/routing/config", auth);
+      check("routing config BLOB fallback Node",
+        [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+        [200, true, "/api/yur/routing/config", hits + 1]);
+    }
+    setRouting31(null);
+    const rcRecover31 = await rawReq(cli31.port, "/api/yur/routing/config", auth);
+    check("routing config pulih sesudah BLOB",
+      [rcRecover31.status, rcRecover31.json],
+      [200, refRoutingConfig31()]);
+
+    // Angka yang format serde beda dari JSON.stringify JS -> fallback.
+    setRouting31('{"x":1.0}');
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli31.port, "/api/yur/routing/config", auth);
+      check("routing config angka 1.0 fallback Node",
+        [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+        [200, true, "/api/yur/routing/config", hits + 1]);
+    }
+
+    // getEvalConfig: koersi Number + || default + strict true.
+    for (const [label, raw, wantConfig] of [
+      ["evalEnabled=1 bukan true",
+        '{"evalEnabled":1,"evalBudgetTokens":0,"evalMaxQuestions":"abc"}',
+        { evalEnabled: false, evalBudgetTokens: 2000, evalMaxQuestions: 6 }],
+      ["evalBudgetTokens Infinity -> null",
+        '{"evalEnabled":"true","evalBudgetTokens":"Infinity","evalMaxQuestions":-2}',
+        { evalEnabled: false, evalBudgetTokens: null, evalMaxQuestions: -2 }],
+      ["evalBudgetTokens true -> 1",
+        '{"evalBudgetTokens":true,"evalMaxQuestions":"2.5"}',
+        { evalEnabled: false, evalBudgetTokens: 1, evalMaxQuestions: 2.5 }],
+    ]) {
+      setRouting31(raw);
+      const r = await rawReq(cli31.port, "/api/yur/evals", auth);
+      check(`evals config ${label} persis referensi`,
+        [r.status, r.headers.vary, r.json],
+        [200, "Origin", refEvals31("/api/yur/evals")]);
+      check(`evals config ${label} nilai`, r.json?.config, wantConfig);
+    }
+
+    // Array di evalBudgetTokens: routing/config 200 echo, evals fallback.
+    setRouting31('{"evalBudgetTokens":[1]}');
+    const rcArrEval31 = await rawReq(cli31.port, "/api/yur/routing/config", auth);
+    check("routing config evalBudgetTokens array tetap 200",
+      [rcArrEval31.status, rcArrEval31.json?.config?.evalBudgetTokens],
+      [200, [1]]);
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli31.port, "/api/yur/evals", auth);
+      check("evals config evalBudgetTokens array fallback Node",
+        [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+        [200, true, "/api/yur/evals", hits + 1]);
+    }
+    setRouting31(null);
+
+    // ---- guard ----
+    for (const p of ["/api/yur/routing/config", "/api/yur/evals"]) {
+      const r = await rawReq(cli31.port, p);
+      check(`batch31 anon 401 ${p}`,
+        [r.status, r.json, r.headers.vary],
+        [401, { error: "Unauthorized" }, "Origin"]);
+    }
+
+    for (const [route, base, enc] of [
+      ["routing/config", "/api/yur/routing/config", "/api/yur/%72outing/config"],
+      ["evals", "/api/yur/evals", "/api/yur/%65vals"],
+    ]) {
+      for (const [label, method, p] of [
+        ["POST method", "POST", base],
+        ["PUT method", "PUT", base],
+        ["DELETE method", "DELETE", base],
+        ["kapital", "GET", base.toUpperCase()],
+        ["trailing slash", "GET", `${base}/`],
+        ["subpath", "GET", `${base}/extra`],
+        ["persen-encode", "GET", enc],
+      ]) {
+        const hits = fallbackHits;
+        const r = await rawReq(cli31.port, p, auth, method);
+        check(`${route} varian ${label} fallback Node`,
+          [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+          [200, true, p, hits + 1]);
+      }
+      {
+        const hits = fallbackHits;
+        const r = await rawReq(cli31.port, base, auth, "HEAD");
+        check(`${route} HEAD fallback Node`,
+          [r.status, fallbackHits], [200, hits + 1]);
+      }
+      {
+        const hits = fallbackHits;
+        const buf = await new Promise((resolve, reject) => {
+          const sock = net.connect(cli31.port, "127.0.0.1", () => {
+            sock.write(`GET ${base} HTTP/1.1\r\n` +
+              "Host: 127.0.0.1\r\n" +
+              `Cookie: ${auth.cookie}\r\nx-yur-public: 1\r\n` +
+              "x-yur-public: 1\r\nConnection: close\r\n\r\n");
+          });
+          let data = "";
+          const timer = setTimeout(() => { sock.destroy(); resolve(data); }, 5000);
+          sock.on("data", (c) => data += c);
+          sock.on("end", () => { clearTimeout(timer); resolve(data); });
+          sock.on("error", (e) => { clearTimeout(timer); reject(e); });
+        });
+        check(`${route} header x-yur-public ganda fallback`,
+          [buf.includes('"fallback":true'), fallbackHits],
+          [true, hits + 1]);
+      }
+    }
+
+    // Tabel hilang -> fallback Node utuh.
+    db.exec("DROP TABLE kv");
+    for (const [label, p] of [
+      ["routing config", "/api/yur/routing/config"],
+      ["evals", "/api/yur/evals"],
+    ]) {
+      const hits = fallbackHits;
+      const r = await rawReq(cli31.port, p, auth);
+      check(`${label} tabel kv hilang fallback Node`,
+        [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+        [200, true, p, hits + 1]);
+    }
+    // Kembalikan kv sesudah tes drop: guard sesi (session_claims)
+    // membaca kv, tanpa ini semua batch sesudah #31 fallback.
+    db.exec(`
+CREATE TABLE kv (scope TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL,
+  PRIMARY KEY (scope, key));
+INSERT INTO kv VALUES ('yur', 'sessionVersion', '3');
+INSERT INTO kv VALUES ('yur', 'revokedSessions', '{"jti-revoked": 9999999999}');
+`);
+    db.exec("DROP TABLE yurScanResults");
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli31.port, "/api/yur/evals", auth);
+      check("evals tabel yurScanResults hilang fallback Node",
+        [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+        [200, true, "/api/yur/evals", hits + 1]);
+    }
+  } finally { cli31.child.kill(); }
+
+  // Mode publik: kedua route 404 sebelum handler.
+  const pub31 = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    YUR_PUBLIC_MODE: "1",
+  });
+  try {
+    const pubHeaders31 = { "x-yur-public": "1", ...auth };
+    for (const p of ["/api/yur/routing/config", "/api/yur/evals"]) {
+      const r = await rawReq(pub31.port, p, pubHeaders31);
+      check(`mode publik ${p} 31 404`,
+        [r.status, r.json, r.headers.vary],
+        [404, { error: "Not found" }, "Origin"]);
+    }
+  } finally { pub31.child.kill(); }
+}
+
+// ===== Batch API #32: yur/routing/decisions + yur/chat read-only =====
+// GET /api/yur/routing/decisions (yurRoutingLog list/count atau detail by id,
+// parseJson kolom JSON) + GET /api/yur/chat (yurChatSessions + yurChatMessages
+// daftar limit 50 atau detail + messages). Referensi pakai node:sqlite lokal
+// dan modul jsonCol hidup.
+{
+  const net = await import("node:net");
+  const repoRoot32 = path.resolve(here, "../../..");
+  const decisionsRouteSrc32 = fs.readFileSync(
+    path.join(repoRoot32, "src/app/api/yur/routing/decisions/route.js"), "utf8");
+  const chatRouteSrc32 = fs.readFileSync(
+    path.join(repoRoot32, "src/app/api/yur/chat/route.js"), "utf8");
+  const yurRepoSrc32 = fs.readFileSync(
+    path.join(repoRoot32, "src/lib/db/repos/yurRepo.js"), "utf8");
+  const jsonColSrc32 = fs.readFileSync(
+    path.join(repoRoot32, "src/lib/db/helpers/jsonCol.js"), "utf8");
+  check("batch32 source assert routing/decisions + chat",
+    [decisionsRouteSrc32.includes('const id = searchParams.get("id");'),
+     decisionsRouteSrc32.includes('if (!row) return NextResponse.json({ error: "keputusan tidak ditemukan" }, { status: 404 });'),
+     decisionsRouteSrc32.includes("return NextResponse.json({ decision: row });"),
+     decisionsRouteSrc32.includes('const mode = searchParams.get("mode") || null;'),
+     decisionsRouteSrc32.includes("const limit = Math.max(1, Math.min(500, Number(searchParams.get(\"limit\")) || 100));"),
+     decisionsRouteSrc32.includes("return NextResponse.json({ decisions, total, liveCount, shadowCount });"),
+     decisionsRouteSrc32.includes('"Gagal memuat log routing"'),
+     chatRouteSrc32.includes('const sessionId = searchParams.get("sessionId");'),
+     chatRouteSrc32.includes('if (!session) return NextResponse.json({ error: "Sesi tidak ditemukan" }, { status: 404 });'),
+     chatRouteSrc32.includes("return NextResponse.json({ session });"),
+     chatRouteSrc32.includes("const sessions = await listChatSessions(50);"),
+     chatRouteSrc32.includes("return NextResponse.json({ sessions });"),
+     chatRouteSrc32.includes('"Gagal memuat chat"'),
+     yurRepoSrc32.includes('SELECT * FROM yurRoutingLog${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY id DESC LIMIT ?${offsetClause}'),
+     yurRepoSrc32.includes("reasons: parseJson(r.reasons, []),"),
+     yurRepoSrc32.includes("judge: parseJson(r.judge, null),"),
+     yurRepoSrc32.includes("SELECT * FROM yurRoutingLog WHERE id = ?"),
+     yurRepoSrc32.includes("SELECT COUNT(*) AS c FROM yurRoutingLog WHERE mode = ?"),
+     yurRepoSrc32.includes("FROM yurChatSessions s ORDER BY s.updatedAt DESC LIMIT ?"),
+     yurRepoSrc32.includes("SELECT * FROM yurChatMessages WHERE sessionId = ? ORDER BY id ASC"),
+     jsonColSrc32.includes("export function parseJson(str, fallback = null)"),
+     jsonColSrc32.includes("try { return JSON.parse(str); } catch { return fallback; }")],
+    Array(22).fill(true));
+
+  const { parseJson: parseJson32 } = await import(pathToFileURL(
+    path.join(repoRoot32, "src/lib/db/helpers/jsonCol.js")).href);
+  const stripNul32 = (s) => s.includes("\0") ? s.replace(/\0/g, "") : s;
+
+  db.exec(`
+CREATE TABLE yurRoutingLog (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  createdAt TEXT NOT NULL,
+  mode TEXT NOT NULL DEFAULT 'live',
+  sessionId TEXT,
+  apiKeyHash TEXT,
+  promptChars INTEGER,
+  score INTEGER,
+  tier TEXT,
+  strategy TEXT,
+  reasons TEXT,
+  steps TEXT,
+  chosenModel TEXT,
+  actualModel TEXT,
+  candidates TEXT,
+  escalations TEXT,
+  outcome TEXT,
+  latencyMs INTEGER,
+  costMicroUsd INTEGER,
+  shadowDiffers INTEGER DEFAULT 0,
+  judge TEXT
+);
+CREATE INDEX idx_yrl_created ON yurRoutingLog(createdAt DESC);
+CREATE INDEX idx_yrl_mode ON yurRoutingLog(mode);
+CREATE TABLE yurChatSessions (
+  id TEXT PRIMARY KEY,
+  title TEXT,
+  provider TEXT,
+  model TEXT,
+  createdAt TEXT NOT NULL,
+  updatedAt TEXT NOT NULL
+);
+CREATE TABLE yurChatMessages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  sessionId TEXT NOT NULL,
+  role TEXT NOT NULL,
+  content TEXT NOT NULL,
+  model TEXT,
+  latencyMs INTEGER,
+  promptTokens INTEGER,
+  completionTokens INTEGER,
+  createdAt TEXT NOT NULL
+);
+CREATE INDEX idx_ycm_session ON yurChatMessages(sessionId, id);
+`);
+  const insDec32 = db.prepare(`INSERT INTO yurRoutingLog
+    (createdAt, mode, sessionId, apiKeyHash, promptChars, score, tier, strategy,
+     reasons, steps, chosenModel, actualModel, candidates, escalations, outcome,
+     latencyMs, costMicroUsd, shadowDiffers, judge)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  insDec32.run("2026-12-20T00:01:00.000Z", "live", "s1", "h1", 120, 80, "ringan", "direct",
+    '["skor"]', '[{"x":1}]', "prov-a/m1", "prov-a/m1", '"teks"', null, "ok",
+    50, 10, 0, '{"model":"j","tier":"abu","2":1,"a":true}');
+  insDec32.run("2026-12-20T00:02:00.000Z", "live", null, null, null, 70, "sedang", "ladder",
+    '123', 'null', "prov-a/m2", "prov-b/m3", '{rusak', 'true', "ok",
+    80, 20, 0, null);
+  insDec32.run("2026-12-20T00:03:00.000Z", "shadow", "s2", "h2", 30, 60, "berat", "smart",
+    '{"b":1,"2":2}', '[]', "prov-b/m1", null, '{}', '"str"', "fail",
+    90, 0, 1, '[]');
+  insDec32.run("2026-12-20T00:04:00.000Z", "live", null, null, 10, 50, "ringan", "direct",
+    null, null, "prov-a/m1", "prov-a/m1", null, null, "ok",
+    10, 5, 0, null);
+  insDec32.run("2026-12-20T00:05:00.000Z", "chaos", null, "h3", 0, 0, null, "chaos:slow",
+    '[1,2]', '"x"', null, "prov-c/m9", 'false', '0', "error",
+    999, 100, 0, '0');
+  insDec32.run("2026-12-20T00:06:00.000Z", "shadow", null, null, 5, 65, "sedang", "smart",
+    'null', 'null', "prov-a/m2", "prov-a/m2", 'null', 'null', "ok",
+    40, 8, 1, 'null');
+  insDec32.run("2026-12-20T00:07:00.000Z", "live", "s3", "h4", 200, 75, "berat", "ladder",
+    '[{"nested":{"z":1,"1":2}}]', '{"a":[1,2]}', "prov-b/m2", "prov-b/m2",
+    '[{"c":3}]', '[{"e":4}]', "ok", 60, 15, 0, '{"raw":"x"}');
+
+  const refDecisionRow32 = (r) => ({
+    ...r,
+    reasons: parseJson32(r.reasons, []),
+    steps: parseJson32(r.steps, []),
+    candidates: parseJson32(r.candidates, []),
+    escalations: parseJson32(r.escalations, []),
+    judge: parseJson32(r.judge, null),
+  });
+  const countDec32 = (mode) => mode
+    ? db.prepare("SELECT COUNT(*) AS c FROM yurRoutingLog WHERE mode = ?")
+        .get(stripNul32(mode)).c
+    : db.prepare("SELECT COUNT(*) AS c FROM yurRoutingLog").get().c;
+  const refDecisions32 = (p) => {
+    const { searchParams } = new URL(`http://127.0.0.1${p}`);
+    const mode = searchParams.get("mode") || null;
+    const limit = Math.max(1, Math.min(500, Number(searchParams.get("limit")) || 100));
+    const rows = mode
+      ? db.prepare("SELECT * FROM yurRoutingLog WHERE mode = ? ORDER BY id DESC LIMIT ?")
+          .all(stripNul32(mode), limit)
+      : db.prepare("SELECT * FROM yurRoutingLog ORDER BY id DESC LIMIT ?").all(limit);
+    return {
+      decisions: rows.map(refDecisionRow32),
+      total: countDec32(null),
+      liveCount: countDec32("live"),
+      shadowCount: countDec32("shadow"),
+    };
+  };
+  const refDecisionDetail32 = (rawId) => {
+    const r = db.prepare("SELECT * FROM yurRoutingLog WHERE id = ?").get(Number(rawId));
+    return r ? { decision: refDecisionRow32(r) }
+      : { error: "keputusan tidak ditemukan" };
+  };
+
+  const insSess32 = db.prepare(`INSERT INTO yurChatSessions
+    (id, title, provider, model, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?)`);
+  insSess32.run("s1", "Sesi satu 🚀", "prov-a", "m1",
+    "2026-12-19T01:00:00.000Z", "2026-12-20T05:00:00.000Z");
+  insSess32.run("s2", null, null, null,
+    "2026-12-19T02:00:00.000Z", "2026-12-20T01:00:00.000Z");
+  insSess32.run("s3", "Sesi tiga", "prov-b", null,
+    "2026-12-19T03:00:00.000Z", "2026-12-20T03:00:00.000Z");
+  for (let i = 1; i <= 50; i++) {
+    insSess32.run(`g${String(i).padStart(2, "0")}`, `Sesi ${i}`, null, "m-x",
+      "2026-12-18T00:00:00.000Z",
+      `2026-12-18T00:${String(i).padStart(2, "0")}:00.000Z`);
+  }
+  const insMsg32 = db.prepare(`INSERT INTO yurChatMessages
+    (sessionId, role, content, model, latencyMs, promptTokens, completionTokens, createdAt)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
+  insMsg32.run("s1", "user", "Halo 🚀\nbaris 2", "m1", null, null, null,
+    "2026-12-20T04:00:00.000Z");
+  insMsg32.run("s1", "assistant", "Hai!", "m1", 120, 10, 5,
+    "2026-12-20T04:00:01.000Z");
+  insMsg32.run("s1", "system", "Sistem", "m1", 0, 0, 0,
+    "2026-12-20T04:00:02.000Z");
+  insMsg32.run("s3", "user", "Tanya", "m1", 50, 3, 2,
+    "2026-12-20T03:00:01.000Z");
+  insMsg32.run("g01", "user", "x", null, 1, 1, 1,
+    "2026-12-18T00:01:01.000Z");
+  insMsg32.run("g01", "assistant", "y", null, 2, 2, 2,
+    "2026-12-18T00:01:02.000Z");
+
+  const refSessions32 = () => ({
+    sessions: db.prepare(
+      `SELECT s.*, (SELECT COUNT(*) FROM yurChatMessages m WHERE m.sessionId = s.id) AS messageCount
+       FROM yurChatSessions s ORDER BY s.updatedAt DESC LIMIT ?`).all(50),
+  });
+  const refChatDetail32 = (idRaw) => {
+    const id = stripNul32(idRaw);
+    const session = db.prepare("SELECT * FROM yurChatSessions WHERE id = ?").get(id);
+    if (!session) return { error: "Sesi tidak ditemukan" };
+    session.messages = db.prepare(
+      "SELECT * FROM yurChatMessages WHERE sessionId = ? ORDER BY id ASC").all(id);
+    return { session };
+  };
+
+  const cli32 = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+  });
+  try {
+    // ---- routing/decisions daftar default ----
+    const decDef32 = await rawReq(cli32.port, "/api/yur/routing/decisions", auth);
+    check("routing decisions default persis referensi",
+      [decDef32.status, decDef32.headers.vary,
+       Object.keys(decDef32.json || {}), decDef32.json],
+      [200, "Origin", ["decisions", "total", "liveCount", "shadowCount"],
+       refDecisions32("/api/yur/routing/decisions")]);
+    check("routing decisions default 7 baris id DESC + urutan kolom + parseJson",
+      [decDef32.json.decisions.length,
+       decDef32.json.decisions.map((r) => r.id),
+       Object.keys(decDef32.json.decisions[0]),
+       decDef32.json.decisions.map((r) => r.reasons),
+       decDef32.json.decisions.map((r) => r.steps),
+       decDef32.json.decisions.map((r) => r.candidates),
+       decDef32.json.decisions.map((r) => r.escalations),
+       decDef32.json.decisions.map((r) => r.judge),
+       decDef32.json.total, decDef32.json.liveCount, decDef32.json.shadowCount],
+      [7, [7, 6, 5, 4, 3, 2, 1],
+       ["id", "createdAt", "mode", "sessionId", "apiKeyHash", "promptChars",
+        "score", "tier", "strategy", "reasons", "steps", "chosenModel",
+        "actualModel", "candidates", "escalations", "outcome", "latencyMs",
+        "costMicroUsd", "shadowDiffers", "judge"],
+       [[{ nested: { "1": 2, z: 1 } }], null, [1, 2], [],
+        { "2": 2, b: 1 }, 123, ["skor"]],
+       [{ a: [1, 2] }, null, "x", [], [], null, [{ x: 1 }]],
+       [[{ c: 3 }], null, false, [], {}, [], "teks"],
+       [[{ e: 4 }], null, 0, [], "str", true, []],
+       [{ raw: "x" }, null, 0, null, [], null,
+        { "2": 1, model: "j", tier: "abu", a: true }],
+       7, 4, 2]);
+
+    // ---- routing/decisions detail by id ----
+    for (const [label, idRaw] of [
+      ["id 7", "7"], ["id 1", "1"], ["id 0x2", "0x2"], ["id 1.0", "1.0"],
+      ["id 1e0", "1e0"], ["id 01", "01"], ["id spasi", "%201%20"],
+    ]) {
+      const p = `/api/yur/routing/decisions?id=${idRaw}`;
+      const r = await rawReq(cli32.port, p, auth);
+      check(`routing decisions detail ${label} persis referensi`,
+        [r.status, r.headers.vary, r.json],
+        [200, "Origin", refDecisionDetail32(
+          new URL(`http://127.0.0.1${p}`).searchParams.get("id"))]);
+    }
+    for (const [label, p] of [
+      ["id 0", "/api/yur/routing/decisions?id=0"],
+      ["id 999", "/api/yur/routing/decisions?id=999"],
+      ["id 1.5", "/api/yur/routing/decisions?id=1.5"],
+      ["id 1e3", "/api/yur/routing/decisions?id=1e3"],
+      ["id spasi", "/api/yur/routing/decisions?id=%20%20"],
+    ]) {
+      const r = await rawReq(cli32.port, p, auth);
+      check(`routing decisions detail ${label} 404`,
+        [r.status, r.headers.vary, r.json],
+        [404, "Origin", { error: "keputusan tidak ditemukan" }]);
+    }
+    {
+      const r = await rawReq(cli32.port,
+        "/api/yur/routing/decisions?id=3&mode=live&limit=1", auth);
+      check("routing decisions id menang atas mode/limit",
+        [r.status, r.json], [200, refDecisionDetail32("3")]);
+    }
+    {
+      const r = await rawReq(cli32.port,
+        "/api/yur/routing/decisions?id=&mode=shadow", auth);
+      check("routing decisions id kosong -> daftar mode shadow",
+        [r.status, r.json],
+        [200, refDecisions32("/api/yur/routing/decisions?id=&mode=shadow")]);
+    }
+    {
+      const r = await rawReq(cli32.port,
+        "/api/yur/routing/decisions?id=1&id=2", auth);
+      check("routing decisions id duplikat pakai pertama",
+        [r.status, r.json?.decision?.id], [200, 1]);
+    }
+
+    // ---- routing/decisions filter mode + limit ----
+    for (const [label, p] of [
+      ["mode live", "/api/yur/routing/decisions?mode=live"],
+      ["mode shadow", "/api/yur/routing/decisions?mode=shadow"],
+      ["mode chaos", "/api/yur/routing/decisions?mode=chaos"],
+      ["mode tak ada", "/api/yur/routing/decisions?mode=entah"],
+      ["mode kosong", "/api/yur/routing/decisions?mode="],
+      ["mode persen-encode", "/api/yur/routing/decisions?mode=li%76e"],
+      ["mode plus jadi spasi", "/api/yur/routing/decisions?mode=li+ve"],
+      ["mode NUL strip", "/api/yur/routing/decisions?mode=live%00"],
+      ["mode duplikat pertama", "/api/yur/routing/decisions?mode=shadow&mode=live"],
+      ["limit 2", "/api/yur/routing/decisions?limit=2"],
+      ["limit 0 -> 100", "/api/yur/routing/decisions?limit=0"],
+      ["limit -5 -> 1", "/api/yur/routing/decisions?limit=-5"],
+      ["limit 501 -> 500", "/api/yur/routing/decisions?limit=501"],
+      ["limit kosong -> 100", "/api/yur/routing/decisions?limit="],
+      ["limit 5.0", "/api/yur/routing/decisions?limit=5.0"],
+      ["limit 0x2", "/api/yur/routing/decisions?limit=0x2"],
+      ["limit spasi", "/api/yur/routing/decisions?limit=%203%20"],
+      ["limit Infinity", "/api/yur/routing/decisions?limit=Infinity"],
+      ["limit -Infinity", "/api/yur/routing/decisions?limit=-Infinity"],
+      ["limit 1e999", "/api/yur/routing/decisions?limit=1e999"],
+      ["limit pertama menang", "/api/yur/routing/decisions?limit=2&limit=5"],
+      ["mode+limit", "/api/yur/routing/decisions?mode=live&limit=2"],
+    ]) {
+      const r = await rawReq(cli32.port, p, auth);
+      check(`routing decisions ${label} persis referensi`,
+        [r.status, r.headers.vary, r.json],
+        [200, "Origin", refDecisions32(p)]);
+    }
+    for (const [label, p] of [
+      ["limit=abc", "/api/yur/routing/decisions?limit=abc"],
+      ["limit=2.7", "/api/yur/routing/decisions?limit=2.7"],
+      ["limit=NaN", "/api/yur/routing/decisions?limit=NaN"],
+      ["id=abc", "/api/yur/routing/decisions?id=abc"],
+      ["id=Infinity", "/api/yur/routing/decisions?id=Infinity"],
+    ]) {
+      const hits = fallbackHits;
+      const r = await rawReq(cli32.port, p, auth);
+      check(`routing decisions ${label} fallback Node`,
+        [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+        [200, true, p, hits + 1]);
+    }
+    db.prepare(`INSERT INTO yurRoutingLog (createdAt, mode, reasons)
+      VALUES ('2026-12-20T00:08:00.000Z', 'live', '{"x":1e20}')`).run();
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli32.port, "/api/yur/routing/decisions", auth);
+      check("routing decisions JSON angka format serde beda fallback",
+        [r.status, r.json?.fallback, fallbackHits], [200, true, hits + 1]);
+    }
+    db.prepare("UPDATE yurRoutingLog SET reasons = x'00' WHERE id = 8").run();
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli32.port, "/api/yur/routing/decisions?id=8", auth);
+      check("routing decisions BLOB reasons fallback",
+        [r.status, r.json?.fallback, fallbackHits], [200, true, hits + 1]);
+    }
+    db.prepare("DELETE FROM yurRoutingLog WHERE id = 8").run();
+    db.prepare("UPDATE yurRoutingLog SET latencyMs = 1e20 WHERE id = 1").run();
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli32.port, "/api/yur/routing/decisions", auth);
+      check("routing decisions REAL non-JSON 1e20 daftar fallback",
+        [r.status, r.json?.fallback, fallbackHits], [200, true, hits + 1]);
+    }
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli32.port, "/api/yur/routing/decisions?id=1", auth);
+      check("routing decisions REAL non-JSON 1e20 detail fallback",
+        [r.status, r.json?.fallback, fallbackHits], [200, true, hits + 1]);
+    }
+    db.prepare("UPDATE yurRoutingLog SET latencyMs = 50 WHERE id = 1").run();
+
+    // ---- chat daftar + detail ----
+    const chatList32 = await rawReq(cli32.port, "/api/yur/chat", auth);
+    check("chat daftar default persis referensi",
+      [chatList32.status, chatList32.headers.vary,
+       Object.keys(chatList32.json || {}), chatList32.json],
+      [200, "Origin", ["sessions"], refSessions32()]);
+    check("chat daftar limit 50, updatedAt DESC, messageCount, urutan kolom",
+      [chatList32.json.sessions.length,
+       chatList32.json.sessions.slice(0, 4).map((s) => [s.id, s.messageCount]),
+       chatList32.json.sessions.map((s) => s.id).slice(-2),
+       Object.keys(chatList32.json.sessions[0]),
+       "messages" in chatList32.json.sessions[0]],
+      [50, [["s1", 3], ["s3", 1], ["s2", 0], ["g50", 0]],
+       ["g05", "g04"],
+       ["id", "title", "provider", "model", "createdAt", "updatedAt", "messageCount"],
+       false]);
+    {
+      const r = await rawReq(cli32.port, "/api/yur/chat?sessionId=s1", auth);
+      check("chat detail s1 urutan kolom + messages id ASC",
+        [Object.keys(r.json.session),
+         r.json.session.messages.map((m) => m.id),
+         r.json.session.messages.map((m) => m.content),
+         r.json.session.messages.map((m) => m.role),
+         r.json.session.title],
+        [["id", "title", "provider", "model", "createdAt", "updatedAt", "messages"],
+         [1, 2, 3],
+         ["Halo 🚀\nbaris 2", "Hai!", "Sistem"],
+         ["user", "assistant", "system"],
+         "Sesi satu 🚀"]);
+    }
+    {
+      const r = await rawReq(cli32.port, "/api/yur/chat?sessionId=s2", auth);
+      check("chat detail s2 tanpa pesan -> messages []",
+        [r.status, r.json.session.messages], [200, []]);
+    }
+    for (const [label, p] of [
+      ["s1", "/api/yur/chat?sessionId=s1"],
+      ["s2", "/api/yur/chat?sessionId=s2"],
+      ["s3", "/api/yur/chat?sessionId=s3"],
+      ["g01", "/api/yur/chat?sessionId=g01"],
+      ["persen-encode", "/api/yur/chat?sessionId=s%31"],
+      ["NUL strip", "/api/yur/chat?sessionId=s1%00"],
+    ]) {
+      const r = await rawReq(cli32.port, p, auth);
+      const id = new URL(`http://127.0.0.1${p}`).searchParams.get("sessionId");
+      check(`chat detail ${label} persis referensi`,
+        [r.status, r.headers.vary, r.json],
+        [200, "Origin", refChatDetail32(id)]);
+    }
+    for (const [label, p] of [
+      ["tidak ada", "/api/yur/chat?sessionId=nope"],
+      ["spasi", "/api/yur/chat?sessionId=s+1"],
+      ["kapital", "/api/yur/chat?sessionId=S1"],
+    ]) {
+      const r = await rawReq(cli32.port, p, auth);
+      check(`chat detail ${label} 404`,
+        [r.status, r.headers.vary, r.json],
+        [404, "Origin", { error: "Sesi tidak ditemukan" }]);
+    }
+    {
+      const r = await rawReq(cli32.port, "/api/yur/chat?sessionId=", auth);
+      check("chat sessionId kosong -> daftar",
+        [r.status, r.json], [200, refSessions32()]);
+    }
+    {
+      const r = await rawReq(cli32.port, "/api/yur/chat?sessionId=s1&sessionId=s2", auth);
+      check("chat sessionId duplikat pakai pertama",
+        [r.status, r.json?.session?.id], [200, "s1"]);
+    }
+    {
+      const r = await rawReq(cli32.port, "/api/yur/chat?sessionId=s1&limit=1", auth);
+      check("chat parameter lain diabaikan",
+        [r.status, r.json?.session?.id], [200, "s1"]);
+    }
+
+    // ---- CLI token ----
+    {
+      const r = await rawReq(cli32.port, "/api/yur/routing/decisions",
+        { "x-9r-cli-token": CLI_TOKEN });
+      check("routing decisions CLI token",
+        [r.status, r.json],
+        [200, refDecisions32("/api/yur/routing/decisions")]);
+    }
+    {
+      const r = await rawReq(cli32.port, "/api/yur/chat",
+        { "x-9r-cli-token": CLI_TOKEN });
+      check("chat CLI token",
+        [r.status, r.json], [200, refSessions32()]);
+    }
+
+    // ---- nilai tak tercerminkan -> fallback Node utuh ----
+    db.prepare("UPDATE yurChatMessages SET latencyMs = 1e20 WHERE sessionId = 's1' AND role = 'user'").run();
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli32.port, "/api/yur/chat?sessionId=s1", auth);
+      check("chat detail angka 1e20 fallback",
+        [r.status, r.json?.fallback, fallbackHits], [200, true, hits + 1]);
+    }
+    db.prepare("UPDATE yurChatMessages SET latencyMs = NULL WHERE sessionId = 's1' AND role = 'user'").run();
+    db.prepare("UPDATE yurChatMessages SET content = x'00' WHERE sessionId = 'g01' AND role = 'assistant'").run();
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli32.port, "/api/yur/chat?sessionId=g01", auth);
+      check("chat detail BLOB content fallback",
+        [r.status, r.json?.fallback, fallbackHits], [200, true, hits + 1]);
+    }
+    db.prepare("UPDATE yurChatMessages SET content = 'y' WHERE sessionId = 'g01' AND role = 'assistant'").run();
+    db.prepare("UPDATE yurChatMessages SET latencyMs = 9223372036854775807 WHERE sessionId = 's3'").run();
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli32.port, "/api/yur/chat?sessionId=s3", auth);
+      check("chat detail integer raksasa fallback",
+        [r.status, r.json?.fallback, fallbackHits], [200, true, hits + 1]);
+    }
+    db.prepare("UPDATE yurChatMessages SET latencyMs = 50 WHERE sessionId = 's3'").run();
+    db.prepare("UPDATE yurChatSessions SET title = x'00' WHERE id = 's2'").run();
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli32.port, "/api/yur/chat", auth);
+      check("chat daftar BLOB title fallback",
+        [r.status, r.json?.fallback, fallbackHits], [200, true, hits + 1]);
+    }
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli32.port, "/api/yur/chat?sessionId=s2", auth);
+      check("chat detail BLOB title fallback",
+        [r.status, r.json?.fallback, fallbackHits], [200, true, hits + 1]);
+    }
+    db.prepare("UPDATE yurChatSessions SET title = NULL WHERE id = 's2'").run();
+
+    // ---- guard ----
+    for (const p of ["/api/yur/routing/decisions", "/api/yur/chat"]) {
+      const r = await rawReq(cli32.port, p);
+      check(`batch32 anon 401 ${p}`,
+        [r.status, r.json, r.headers.vary],
+        [401, { error: "Unauthorized" }, "Origin"]);
+    }
+    for (const [route, base, enc] of [
+      ["routing/decisions", "/api/yur/routing/decisions", "/api/yur/%72outing/decisions"],
+      ["chat", "/api/yur/chat", "/api/yur/%63hat"],
+    ]) {
+      for (const [label, method, p] of [
+        ["POST method", "POST", base],
+        ["PUT method", "PUT", base],
+        ["DELETE method", "DELETE", base],
+        ["kapital", "GET", base.toUpperCase()],
+        ["trailing slash", "GET", `${base}/`],
+        ["subpath", "GET", `${base}/extra`],
+        ["persen-encode", "GET", enc],
+      ]) {
+        const hits = fallbackHits;
+        const r = await rawReq(cli32.port, p, auth, method);
+        check(`${route} varian ${label} fallback Node`,
+          [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+          [200, true, p, hits + 1]);
+      }
+      {
+        const hits = fallbackHits;
+        const r = await rawReq(cli32.port, base, auth, "HEAD");
+        check(`${route} HEAD fallback Node`,
+          [r.status, fallbackHits], [200, hits + 1]);
+      }
+      {
+        const hits = fallbackHits;
+        const buf = await new Promise((resolve, reject) => {
+          const sock = net.connect(cli32.port, "127.0.0.1", () => {
+            sock.write(`GET ${base} HTTP/1.1\r\n` +
+              "Host: 127.0.0.1\r\n" +
+              `Cookie: ${auth.cookie}\r\nx-yur-public: 1\r\n` +
+              "x-yur-public: 1\r\nConnection: close\r\n\r\n");
+          });
+          let data = "";
+          const timer = setTimeout(() => { sock.destroy(); resolve(data); }, 5000);
+          sock.on("data", (c) => data += c);
+          sock.on("end", () => { clearTimeout(timer); resolve(data); });
+          sock.on("error", (e) => { clearTimeout(timer); reject(e); });
+        });
+        check(`${route} header x-yur-public ganda fallback`,
+          [buf.includes('"fallback":true'), fallbackHits],
+          [true, hits + 1]);
+      }
+    }
+
+    // ---- tabel hilang -> fallback Node utuh ----
+    db.exec("DROP TABLE yurRoutingLog");
+    for (const [label, p] of [
+      ["daftar", "/api/yur/routing/decisions"],
+      ["detail", "/api/yur/routing/decisions?id=1"],
+    ]) {
+      const hits = fallbackHits;
+      const r = await rawReq(cli32.port, p, auth);
+      check(`routing decisions tabel hilang ${label} fallback Node`,
+        [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+        [200, true, p, hits + 1]);
+    }
+    db.exec("DROP TABLE yurChatMessages");
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli32.port, "/api/yur/chat", auth);
+      check("chat tabel yurChatMessages hilang fallback Node",
+        [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+        [200, true, "/api/yur/chat", hits + 1]);
+    }
+    db.exec("DROP TABLE yurChatSessions");
+    for (const [label, p] of [
+      ["daftar", "/api/yur/chat"],
+      ["detail", "/api/yur/chat?sessionId=s1"],
+    ]) {
+      const hits = fallbackHits;
+      const r = await rawReq(cli32.port, p, auth);
+      check(`chat tabel hilang ${label} fallback Node`,
+        [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+        [200, true, p, hits + 1]);
+    }
+  } finally { cli32.child.kill(); }
+
+  // Mode publik: kedua route 404 sebelum handler.
+  const pub32 = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    YUR_PUBLIC_MODE: "1",
+  });
+  try {
+    const pubHeaders32 = { "x-yur-public": "1", ...auth };
+    for (const p of ["/api/yur/routing/decisions", "/api/yur/chat"]) {
+      const r = await rawReq(pub32.port, p, pubHeaders32);
+      check(`mode publik ${p} 32 404`,
+        [r.status, r.json, r.headers.vary],
+        [404, { error: "Not found" }, "Origin"]);
+    }
+  } finally { pub32.child.kill(); }
+}
 
 mock.close();
 db.close();
@@ -10353,7 +12808,7 @@ fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`golden-api: ${pass}/${pass + fail} pass`);
 // Total korpus dikunci persis: batch baru wajib menaikkan angka ini
 // bersama ledger paritas (docs/rust-parity-ledger.md), bukan diam-diam.
-const EXPECTED_GOLDEN_TOTAL = 1512;
+const EXPECTED_GOLDEN_TOTAL = 1846;
 if (pass + fail !== EXPECTED_GOLDEN_TOTAL) {
   console.error(`golden-api: total ${pass + fail} != terkunci ${EXPECTED_GOLDEN_TOTAL}`);
   process.exit(1);

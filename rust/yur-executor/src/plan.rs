@@ -394,6 +394,26 @@ fn set_auth(
 fn apply_auth(headers: &mut HeaderMap, desc: &Value, credentials: &Value) -> Result<(), String> {
     let api_key = get(Some(credentials), "apiKey").filter(|v| is_truthy(Some(v)));
     let access_token = get(Some(credentials), "accessToken").filter(|v| is_truthy(Some(v)));
+    // Paritas dengan open-sse/executors/default.js applyAuth: keyless opsional
+    // (mis. Kilo Gateway anonim) tidak boleh mengirim "Bearer public" /
+    // "Bearer anonymous" / "Bearer undefined" — upstream menolaknya. Kredensial
+    // asli tetap dikirim untuk tier berbayar.
+    if is_truthy(get(Some(desc), "optional")) {
+        let token = api_key.as_ref().or(access_token.as_ref());
+        let is_placeholder = match token {
+            None => true,
+            Some(Value::String(s)) => s == "public" || s == "anonymous",
+            _ => false,
+        };
+        if is_placeholder {
+            if is_truthy(get(Some(desc), "anthropicVersion"))
+                && !headers.truthy("anthropic-version")
+            {
+                headers.set_str("anthropic-version", Some(ANTHROPIC_API_VERSION.to_string()));
+            }
+            return Ok(());
+        }
+    }
     if is_truthy(get(Some(desc), "combined")) {
         set_auth(headers, Some(desc), api_key.or(access_token))?;
     } else if let Some(key) = api_key {

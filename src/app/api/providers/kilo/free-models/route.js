@@ -35,6 +35,7 @@ export async function GET() {
         name: m.name,
         isFree: true,
         context_length: m.context_length || 0,
+        contextLength: m.context_length || 0,
       }));
 
     cachedModels = freeModels;

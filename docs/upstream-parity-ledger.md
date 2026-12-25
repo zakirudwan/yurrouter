@@ -56,7 +56,8 @@ Diadopsi (diadaptasi, dengan tes perilaku di
 Ditunda (belum diadopsi batch ini, bukan ditolak permanen):
 
 - SystemOne refuse-redirect (OmniRoute) — butuh pemetaan jalur custom
-  node YurRouter dulu.
+  node YurRouter dulu. **Diselesaikan 24 Des 2026** (lihat bagian
+  "Vonis batch 24 Desember 2026 (SystemOne refuse-redirect)").
 - MCP library (9RouterX) — permukaan besar, batch tersendiri.
 - Socket handoff restart (9RouterX) — menyentuh siklus hidup server.
 - Resilience scheduler (9RouterX) — batch routing tersendiri.
@@ -262,3 +263,65 @@ Vonis kandidat lain pantauan 11:57:
   darwin-arm64 sendiri hijau; CI hijau saja tidak membuktikan
   darwin. Bila pool macos-15 pun tidak ter-acquire, kegagalannya
   terlihat di workflow itu, bukan menyembunyikan/memblokir CI.
+
+## Vonis batch 24 Desember 2026 (9Router v0.6.5 selektif)
+
+Referensi: 9Router v0.6.5 (CHANGELOG 2026-12-22, `docs/usage-by-key.md`,
+`src/app/api/usage/*`, `src/lib/db/repos/usageRepo.js`,
+`src/lib/modelCatalog/sync.js`, `src/shared/utils/selectableModels.js`)
+dibandingkan v0.6.3. Diadopsi selektif, diadaptasi ke storage dan pool
+YurRouter (bukan salin-tempel mentah):
+
+| Item | Asal | Bentuk di YurRouter |
+|---|---|---|
+| Usage-by-key (`feat(usage): add usage-by-key report and fail-closed keyId sidecar fallback`, commit `20d1517f481677063a188c7bd4b09a94d8516ef5`) | 9Router v0.6.5 `docs/usage-by-key.md`, `usageQuery.js`, `keys/route.js`, `usageRepo.js` | `GET /api/usage/keys?period=...` (semua key configured termasuk disabled/unused, default `7d`, period `today\|24h\|7d\|30d\|60d\|all`, urut `createdAt,id`, key terhapus/keyless/daily-only dikecualikan) + `GET /api/usage/stats?keyId=...` (filter totals/breakdown/recent/last10 dari `usageHistory`; `pending`/`activeRequests`/`errorProvider` dikosongkan; tanpa `keyId` identik). Validasi period lalu keyId (`Invalid period`/`Invalid keyId` 400, `Unknown keyId` 404). Join memakai prefix hash 16 karakter (`apiKeyUsageHash`/`getApiKeyUsageTargets` di `apiKeysRepo.js`), bukan `apiKeys.key` mentah; raw key/full hash/potongan hash tidak keluar respons. Rust sidecar fail-closed: `keyId` hadir dalam bentuk apa pun → proxy utuh ke Node sebelum fetch state; `/api/usage/keys` di-guard lalu fallback Node. Spec: `docs/usage-by-key-spec.md` |
+| Refresh katalog provider 6 jam | 9Router v0.6.5 `modelCatalog/sync.js` (`PROVIDER_SYNC_MS=6h`, `MAX_CONCURRENT_SYNCS=4`, `SYNC_SCAN_MS=60s`, pool `pending`/`retryAfter`/`lastFailed`/`queue`/`running`) + `selectCatalogAccount` | `src/lib/yur/providerModelSync.js`: auto-sync tetap opt-in `autoSync === true`; due per provider 6 jam, scan 60 detik, maks 4 sync paralel dengan antrean FIFO, dedupe `pending` per provider, `retryAfter` 60 detik (tanpa akun tersedia) / 30 menit (gagal), pemilihan akun tersedia (setara `filterAvailableAccounts` + `getEarliestModelLockUntil` yang dievaluasi terhadap jam injeksi: tolak nonaktif/`testStatus` error-expired-failed-invalid/rate-limit/model lock/OAuth kedaluwarsa tanpa refresh token atau apiKey, prioritaskan `active`/`success`, rotasi via `lastFailed`), fallback ke katalog tersimpan saat gagal (model lama tidak dihapus, `lastSyncedAt` tidak mundur, `lastSyncError` diisi ≤300 karakter), update settings diserialisasi. Spec: `docs/provider-catalog-refresh-spec.md` |
+
+Ditunda (menunggu keputusan user, bukan ditolak permanen):
+
+- **Label privasi/fallback non-sensitif Kilo** — belum ada sistem label
+  privasi/tier di repo dan tidak ada file repo yang menyatakan Kilo
+  melatih/meretensi data; klasifikasi resmi harus keputusan owner.
+- **Auto-on refresh katalog provider** — default tetap opt-in
+  (`autoSync === true`) sampai user memutuskan menyalakan untuk semua
+  provider.
+- **Budget-per-key/quota enforcement** — tetap dilarang hidup tanpa
+  keputusan eksplisit user (lihat bagian di atas).
+
+## Vonis batch 24 Desember 2026 (SystemOne refuse-redirect)
+
+Referensi: delta OmniRoute `0142b3e6` "guard URL custom node SystemOne +
+refuse redirect". Pemetaan jalur: satu-satunya panggilan upstream System One
+ada di `open-sse/handlers/systemoneCore.js` (`handleSystemoneCore`), dipakai
+`src/sse/handlers/systemone.js` (POST `/v1/systemone`) dan
+`src/sse/services/systemoneRouter.js` (combo smart router); URL dibentuk dari
+`credentials.providerSpecificData.baseUrl` override atau
+`PROVIDER_MEDIA[provider].systemoneConfig.baseUrl`. Ping kind `systemone`
+menembak endpoint lokal YurRouter sendiri sehingga berakhir di core yang sama.
+
+| Item | Asal | Bentuk di YurRouter |
+|---|---|---|
+| SystemOne refuse-redirect | OmniRoute `0142b3e6` | `fetchConfiguredTransport`/`fetchConfiguredGuarded` punya opsi aditif `refuseRedirects` (default `false` = perilaku lama). Bila `true`, setiap respons `301/302/303/307/308` ber-`Location` pada hop pertama di-cancel body-nya dan dilempar `blockedUrlError("redirect refused", "redirect_refused")` (`Blocked URL: redirect refused`, `code: "redirect_refused"`, `nonRetryable: true`) tanpa hop kedua — same-origin, cross-origin, maupun downgrade `https → http`. `handleSystemoneCore` meneruskan `refuseRedirects: true`, sehingga override `providerSpecificData.baseUrl` (custom node) dan baseUrl registry sama-sama menolak redirect; error dipetakan ke HTTP 502 lewat jalur `catch` lama dengan `error.code` diteruskan (`redirect_refused`) dan membawa `nonRetryable: true`, sehingga `handleSystemone` mengembalikan respons langsung tanpa `markAccountUnavailable` (tanpa lock akun) dan tanpa retry akun lain. Guard URL yang sudah ada (metadata/userinfo/skema, `connectGuard`, validasi hop, strip kredensial cross-origin, tolak body kredensial 307/308, blokir downgrade) tetap utuh. Combo smart router fail-open `null` karena memakai core yang sama. Spec: `docs/systemone-refuse-redirect-spec.md` |
+
+Tetap ditunda (bukan ditolak permanen): Seal `proxyPools`+settings
+(9router-go) — memerlukan mirror dekripsi di Rust sidecar untuk `settings_raw`/
+`settings_json`/`proxy_pools` (sidecar membaca kolom SQLite yang sama), jadi
+batch keamanan tersendiri dengan pengujian Rust terpisah.
+
+## Vonis batch 25 Desember 2026 (push channel 9RouterX)
+
+Referensi: 9RouterX commit `cd4f7a418a2c2e5e56125b9003b43b6f32bf0faf` —
+penambah adapter push Pushover, DingTalk, dan ServerChan (MIT).
+
+| Item | Asal | Bentuk di YurRouter |
+|---|---|---|
+| Push channel Pushover/DingTalk/ServerChan | 9RouterX `cd4f7a4` | Tipe target alert baru `pushover`, `dingtalk`, `serverchan` di `ALERT_TARGET_TYPES` (`src/lib/yur/alerts.js`). Pushover: `POST` form-urlencoded ke URL tanpa param `token`/`user` (keduanya pindah ke body bersama `title`/`message`, clip 250/1024 byte). DingTalk: `POST` JSON `{msgtype:"text",text:{content}}` (clip 4096 byte); bila query URL punya `secret`, param dihapus lalu ditambah `timestamp` (ms) + `sign` base64 HMAC-SHA256 `timestamp+"\n"+secret`. ServerChan: `POST` query `title`/`desp` (clip 32 byte/32 KiB), body kosong tanpa `Content-Type`. Semua tetap lewat `deliverWebhookOnce` (SSRF guard terpin per hop, redirect manual, timeout); `deliverWebhookOnce` dapat opsi aditif `contentType` (undefined=JSON lama, string=header itu, null=tanpa header). Redaksi `src/lib/yur/alertTargetSecrets.js` menyembunyikan kredensial URL push di `GET /api/yur/alerts` + `GET/PATCH /api/settings` dengan mask ber-hash 8 hex (fail-closed untuk URL malformed, userinfo diredaksi/ditolak), dan `mergeAlertTargets` mewarisi/memulihkan URL/secret asli saat edit/toggle (termasuk edit parsial URL teredaksi). Redirect cross-origin yang memutar ulang body kredensial ditolak guard; body kosong ServerChan tidak mengirim `Content-Type`. UI `YurAlertTargetsCard` menampilkan tipe baru + hint URL. Spec: `docs/push-channels-spec.md`; tes: `tests/unit/push-channels-20261225.test.js` + `tests/unit/push-channels-routes.test.js` (32 tes). |
+
+## Vonis batch 25 Desember 2026 (proxy health sweeper 9RouterX)
+
+Referensi: 9RouterX commit `204e6d5d55ba2de8168b4c0b6b8c3c8c69cadb4d` —
+"feat(proxy-pools): sweep pool health behind PROXY_HEALTH_SWEEPER" (MIT).
+
+| Item | Asal | Bentuk di YurRouter |
+|---|---|---|
+| Proxy pool health sweeper | 9RouterX `204e6d5` | `src/lib/network/proxyHealthSweeper.js` (baru): env `PROXY_HEALTH_SWEEPER` default OFF (hanya `1`/`true`/`yes`/`on`), `PROXY_HEALTH_INTERVAL` default `30m` (durasi gaya Go; invalid/≤0/<1ms/>batas timer Node → default), `PROXY_HEALTH_THRESHOLD` default `3`. Wiring boot Node di `src/instrumentation.js` (fail-open), didokumentasikan di `.env.example`. Sweep hanya pool `isActive === true`, `autoHealth !== false`, dan `proxyUrl` non-kosong; maksimum 8 worker probe paralel, timeout 12 detik. Probe standar memakai `testProxyUrl` dengan opsi aditif `method: "GET"` (`HEAD` tetap default untuk route lama) ke `https://www.google.com/generate_204` lalu fallback `https://cloudflare.com/cdn-cgi/trace`; probe relay (`vercel`/`cloudflare`/`deno`/`netlify`) memakai header `x-relay-target`/`x-relay-path`/`x-relay-secret` tanpa `relay_secret` di URL dan `redirect: "error"`. Sukses mereset `testStatus: "active"`, `lastError: null`, `healthFailures: 0` (no-op bila sudah sehat, tanpa churn `updatedAt`); gagal menaikkan `healthFailures`, menulis `testStatus: "error"`, `lastTestedAt`, `lastError` termasking `maskRelaySecret`, dan menonaktifkan pool (`isActive: false`) tepat saat mencapai threshold. Error list/probe/update ditangkap; log hanya jumlah/id, tanpa URL/secret. Field `healthFailures`/`autoHealth` hidup di JSON `proxyPools.data` yang diteruskan Rust sidecar apa adanya (tanpa perubahan Rust; `autoHealth` dibaca dari baris tersimpan/import — tidak ada jalur tulis API/UI). Sebelum menulis, sweep membaca ulang daftar pool dan melewati pool yang snapshot-nya berubah selama probe; update `null` (baris hilang) tidak dihitung. Spec: `docs/proxy-health-sweeper-spec.md`; tes: `tests/unit/proxy-health-sweeper.test.js`, `tests/unit/proxy-health-sweeper-db.test.js`, `tests/unit/proxy-test-method.test.js` (26 tes). |

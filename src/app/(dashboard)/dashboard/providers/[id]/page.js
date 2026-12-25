@@ -305,9 +305,14 @@ export default function ProviderDetailPage() {
       }
     : (OAUTH_PROVIDERS[providerId] || APIKEY_PROVIDERS[providerId] || FREE_PROVIDERS[providerId] || FREE_TIER_PROVIDERS[providerId] || WEB_COOKIE_PROVIDERS[providerId]);
   const authModes = providerInfo?.authModes || [];
-  const isOAuth = !!OAUTH_PROVIDERS[providerId] || !!FREE_PROVIDERS[providerId] || authModes.includes("oauth");
-  const supportsApiKeyAuth = !!APIKEY_PROVIDERS[providerId] || authModes.includes("apikey");
   const isFreeNoAuth = !!FREE_PROVIDERS[providerId]?.noAuth;
+  // optionalAuth (mis. Kilo Gateway): gratis tanpa key, tapi API key opsional
+  // untuk tier berbayar tetap bisa ditambah. Klasifikasi OAuth tidak boleh
+  // membajak tombol tambah koneksi provider yang hanya mendukung apiKey.
+  const isOptionalAuth = isFreeNoAuth && FREE_PROVIDERS[providerId]?.optionalAuth === true;
+  const isOAuth = (!!OAUTH_PROVIDERS[providerId] || !!FREE_PROVIDERS[providerId] || authModes.includes("oauth"))
+    && !(isOptionalAuth && !authModes.includes("oauth"));
+  const supportsApiKeyAuth = !!APIKEY_PROVIDERS[providerId] || authModes.includes("apikey");
   const staticModels = getModelsByProviderId(providerId);
   const models = LIVE_MODEL_CATALOG_PROVIDERS.has(providerId) && liveModels.length > 0
     ? liveModels
@@ -546,9 +551,9 @@ export default function ProviderDetailPage() {
     }
   }, []);
 
-  // Fetch free models from Kilo API for kilocode provider
+  // Fetch free models from Kilo API for kilocode and keyless kilo-gateway
   useEffect(() => {
-    if (providerId !== "kilocode") return;
+    if (providerId !== "kilocode" && providerId !== "kilo-gateway") return;
     fetch("/api/providers/kilo/free-models")
       .then((res) => res.json())
       .then((data) => { if (data.models?.length) setKiloFreeModels(data.models); })
@@ -2127,7 +2132,7 @@ export default function ProviderDetailPage() {
             onClick={() => updateModelSyncSetting({ autoSync: modelSyncSettings.autoSync !== true })}
             disabled={!canImport}
             aria-pressed={modelSyncSettings.autoSync === true}
-            title="Automatically refresh the model list periodically"
+            title="Automatically refresh the model list every 6 hours using an available account"
             className="flex h-10 items-center justify-center gap-2 rounded-full border border-border bg-black/[0.02] px-3 text-sm font-medium text-text-main transition-colors hover:bg-black/[0.05] disabled:cursor-not-allowed disabled:opacity-50 dark:bg-white/[0.03] dark:hover:bg-white/[0.06]"
           >
             <span className={`material-symbols-outlined text-[20px] ${modelSyncSettings.autoSync === true ? "text-emerald-500" : "text-text-muted"}`}>
@@ -2683,9 +2688,8 @@ export default function ProviderDetailPage() {
       )}
 
       {/* Connections */}
-      {isFreeNoAuth ? (
-        <NoAuthProxyCard providerId={providerId} />
-      ) : (
+      {isFreeNoAuth && <NoAuthProxyCard providerId={providerId} />}
+      {(!isFreeNoAuth || isOptionalAuth) && (
         <Card>
           <div className="mb-4 flex flex-col gap-3">
             <div className="flex min-w-0 flex-wrap items-center gap-2">

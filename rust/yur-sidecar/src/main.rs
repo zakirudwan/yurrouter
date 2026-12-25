@@ -14,20 +14,28 @@
 
 mod api;
 mod catalog;
+mod chat;
+mod claude_settings;
 mod cli_profiles;
 mod combos_mut;
 mod combos_search;
 mod embed;
+mod evals;
+mod health;
 mod keys_mut;
 mod models_list;
 mod models_mut;
 mod models_read;
 mod nodes_pools_mut;
+mod notifications;
 mod pricing;
 mod pricing_mut;
 mod providers_mut;
 mod pxpipe;
 mod request_details;
+mod routing_config;
+mod routing_decisions;
+mod rtk_filters;
 mod settings_mut;
 mod templates_mut;
 mod tunnel_status;
@@ -232,6 +240,10 @@ async fn main() {
         // tetap Node tidak didaftarkan.
         .route("/api/usage/stats", any(api_route))
         .route("/api/usage/history", any(api_route))
+        // Batch usage-by-key: laporan per key read-only.
+        // Guard auth/publik di Rust, agregasi tetap Node
+        // (fallback utuh) supaya format dan hash key tunggal.
+        .route("/api/usage/keys", any(api_route))
         // Batch API #9: models custom/availability
         // read-only aman (GET saja; mutasi tetap Node).
         .route("/api/models/custom", any(api_route))
@@ -257,6 +269,28 @@ async fn main() {
         // Node tidak didaftarkan.
         .route("/api/cli-tools/hermes-profiles", any(api_route))
         .route("/api/cli-tools/codex-profiles", any(api_route))
+        // Batch API #29: GET /api/cli-tools/claude-settings
+        // read-only (HOME settings.json + .claude.json);
+        // mutasi POST/DELETE tetap Node tidak didaftarkan.
+        .route("/api/cli-tools/claude-settings", any(api_route))
+        // Batch API #29: GET /api/yur/health read-only
+        // (yurHealthRollup -> matrix / stats model).
+        .route("/api/yur/health", any(api_route))
+        // Batch API #30: GET /api/yur/notifications +
+        // GET /api/yur/rtk/filters read-only; mutasi
+        // POST/dst tetap Node tidak didaftarkan.
+        .route("/api/yur/notifications", any(api_route))
+        .route("/api/yur/rtk/filters", any(api_route))
+        // Batch API #31: GET /api/yur/routing/config +
+        // GET /api/yur/evals read-only; PUT routing/config
+        // dan method lain tetap Node lewat proxy.
+        .route("/api/yur/routing/config", any(api_route))
+        .route("/api/yur/evals", any(api_route))
+        // Batch API #32: GET /api/yur/routing/decisions +
+        // GET /api/yur/chat read-only; POST/DELETE chat dan
+        // method lain tetap Node lewat proxy.
+        .route("/api/yur/routing/decisions", any(api_route))
+        .route("/api/yur/chat", any(api_route))
         // Batch #25 read-only: pxpipe stats/logs +
         // headroom extras subset ?log=1 (file DATA_DIR).
         .route("/api/pxpipe/stats", any(api_route))
@@ -375,6 +409,7 @@ const API_BATCH_PATHS: &[&str] = &[
     "/api/usage/request-details",
     "/api/usage/stats",
     "/api/usage/history",
+    "/api/usage/keys",
     "/api/models/custom",
     "/api/models/availability",
     "/api/models/test",
@@ -383,6 +418,14 @@ const API_BATCH_PATHS: &[&str] = &[
     "/api/pricing",
     "/api/cli-tools/hermes-profiles",
     "/api/cli-tools/codex-profiles",
+    "/api/cli-tools/claude-settings",
+    "/api/yur/health",
+    "/api/yur/notifications",
+    "/api/yur/rtk/filters",
+    "/api/yur/routing/config",
+    "/api/yur/evals",
+    "/api/yur/routing/decisions",
+    "/api/yur/chat",
     "/api/pxpipe/stats",
     "/api/pxpipe/logs",
     "/api/headroom/extras",
@@ -427,12 +470,23 @@ fn is_api_batch_path(decoded: &str) -> bool {
         || lower.starts_with("/api/models/test/")
         // Subpath usage/request-details: sama.
         || lower.starts_with("/api/usage/request-details/")
-        // Subpath usage/stats + usage/history: sama.
+        // Subpath usage/stats + usage/history + usage/keys: sama.
         || lower.starts_with("/api/usage/stats/")
         || lower.starts_with("/api/usage/history/")
-        // Subpath cli-tools profiles: sama.
+        || lower.starts_with("/api/usage/keys/")
+        // Subpath cli-tools profiles + claude-settings: sama.
         || lower.starts_with("/api/cli-tools/hermes-profiles/")
         || lower.starts_with("/api/cli-tools/codex-profiles/")
+        || lower.starts_with("/api/cli-tools/claude-settings/")
+        // Subpath yur/health + notifications + rtk/filters +
+        // routing/config + evals: sama.
+        || lower.starts_with("/api/yur/health/")
+        || lower.starts_with("/api/yur/notifications/")
+        || lower.starts_with("/api/yur/rtk/filters/")
+        || lower.starts_with("/api/yur/routing/config/")
+        || lower.starts_with("/api/yur/evals/")
+        || lower.starts_with("/api/yur/routing/decisions/")
+        || lower.starts_with("/api/yur/chat/")
         // Subpath pxpipe stats/logs + headroom extras.
         || lower.starts_with("/api/pxpipe/stats/")
         || lower.starts_with("/api/pxpipe/logs/")
@@ -757,8 +811,9 @@ fn percent_decode(s: &str) -> String {
     let mut i = 0;
     while i < b.len() {
         if b[i] == b'%' && i + 2 < b.len() {
-            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
-                out.push(v);
+            let hex = |c: u8| (c as char).to_digit(16);
+            if let (Some(h), Some(l)) = (hex(b[i + 1]), hex(b[i + 2])) {
+                out.push((h * 16 + l) as u8);
                 i += 3;
                 continue;
             }
@@ -870,6 +925,7 @@ const API_BATCH2_PATHS: &[&str] = &[
     "/api/usage/request-details",
     "/api/usage/stats",
     "/api/usage/history",
+    "/api/usage/keys",
     "/api/models/custom",
     "/api/models/availability",
     "/api/models/test",
@@ -877,6 +933,14 @@ const API_BATCH2_PATHS: &[&str] = &[
     "/api/pricing",
     "/api/cli-tools/hermes-profiles",
     "/api/cli-tools/codex-profiles",
+    "/api/cli-tools/claude-settings",
+    "/api/yur/health",
+    "/api/yur/notifications",
+    "/api/yur/rtk/filters",
+    "/api/yur/routing/config",
+    "/api/yur/evals",
+    "/api/yur/routing/decisions",
+    "/api/yur/chat",
     "/api/pxpipe/stats",
     "/api/pxpipe/logs",
     "/api/headroom/extras",
@@ -966,7 +1030,20 @@ fn expected_cli_token(data_dir: Option<&std::path::Path>) -> Option<String> {
     Some(hash[..16].to_string())
 }
 
-fn query_param(query: Option<&str>, key: &str) -> Option<String> {
+/// Strip byte NUL dari parameter string sebelum diikat ke
+/// SQLite, meniru `withNullByteSafeParams`/`stripNullBytes`
+/// di src/lib/db/driver.js (nilai non-string bukan urusan
+/// helper ini). Dipakai batch #32 untuk `mode` dan
+/// `sessionId`.
+pub(crate) fn strip_nul(s: &str) -> String {
+    if s.contains('\0') {
+        s.replace('\0', "")
+    } else {
+        s.to_string()
+    }
+}
+
+pub(crate) fn query_param(query: Option<&str>, key: &str) -> Option<String> {
     for pair in query?.split('&') {
         let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
         let decode = |s: &str| percent_decode(&s.replace('+', " "));
@@ -975,6 +1052,24 @@ fn query_param(query: Option<&str>, key: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// apakah query memuat parameter `key` (kunci di-percent-decode
+/// seperti query_param; nilai apa pun termasuk kosong/diulang).
+/// Dipakai usage stats/history: kehadiran keyId memaksa fallback
+/// utuh ke Node supaya Rust tidak pernah membalas stats global.
+pub(crate) fn query_has_param(query: Option<&str>, key: &str) -> bool {
+    let Some(query) = query else {
+        return false;
+    };
+    for pair in query.split('&') {
+        let (k, _) = pair.split_once('=').unwrap_or((pair, ""));
+        let decode = |s: &str| percent_decode(&s.replace('+', " "));
+        if decode(k) == key {
+            return true;
+        }
+    }
+    false
 }
 
 enum Guard {
@@ -1071,6 +1166,7 @@ fn guard_detail(
 enum Batch2 {
     Allow(serde_json::Value, bool), // (body, cache-control no-store)
     Deny(StatusCode, &'static str),
+    DenyString(StatusCode, String),
     Fallback,
 }
 
@@ -1508,6 +1604,201 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
                     None => Batch2::Fallback,
                 }
             }
+            "/api/cli-tools/claude-settings" => {
+                // Batch #29 read-only: GET status/isi
+                // ~/.claude/settings.json + ~/.claude.json
+                // dari HOME; mutasi POST/DELETE tetap Node.
+                match claude_settings::route_response() {
+                    Some(v) => Batch2::Allow(v, false),
+                    None => Batch2::Fallback,
+                }
+            }
+            "/api/yur/health" => {
+                // Batch #29 read-only: yurHealthRollup ->
+                // matrix per provider atau statistik satu
+                // provider+model. Range/urutan/angka tidak
+                // pasti -> fallback Node utuh.
+                let range_raw = query_param(query.as_deref(), "range");
+                let Some((range, range_ms)) = health::select_range(range_raw.as_deref()) else {
+                    return Batch2::Fallback;
+                };
+                let provider =
+                    query_param(query.as_deref(), "provider").filter(|v| !v.is_empty());
+                let model = query_param(query.as_deref(), "model").filter(|v| !v.is_empty());
+                let since_ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis() as i64)
+                    .unwrap_or(0);
+                let since = health::since_bucket_hour(range_ms, since_ms);
+                let (q_provider, q_model) = match (&provider, &model) {
+                    (Some(p), Some(m)) => (Some(p.as_str()), Some(m.as_str())),
+                    _ => (None, None),
+                };
+                let Ok(Some(rows)) = db.health_rollup_rows(q_provider, q_model, since) else {
+                    return Batch2::Fallback;
+                };
+                let Some(parsed) = health::parse_rows(&rows) else {
+                    return Batch2::Fallback;
+                };
+                let result = match (q_provider, q_model) {
+                    (Some(p), Some(m)) => health::stats_response(p, m, range, &parsed),
+                    _ => {
+                        // checkedAt diambil sesudah query seperti JS
+                        // (new Date().toISOString() di akhir
+                        // getHealthMatrix).
+                        let checked_ms = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|d| d.as_millis() as i64)
+                            .unwrap_or(0);
+                        health::matrix_response(&parsed, range, checked_ms)
+                    }
+                };
+                match result {
+                    Some(v) => Batch2::Allow(v, false),
+                    None => Batch2::Fallback,
+                }
+            }
+            "/api/yur/notifications" => {
+                // Batch #30 read-only: listNotifications({limit:100}) +
+                // countActiveNotifications(); error/bentuk tak tercerminkan
+                // -> fallback Node utuh.
+                match (
+                    db.list_notifications(100),
+                    db.count_active_notifications(),
+                ) {
+                    (Ok(Some(rows)), Ok(Some(count))) => Batch2::Allow(
+                        notifications::notifications_response(rows, count),
+                        false,
+                    ),
+                    _ => Batch2::Fallback,
+                }
+            }
+            "/api/yur/rtk/filters" => {
+                // Batch #30 read-only: katalog 55 filter RTK + validasi
+                // allowlist filters/categories (400 dinamis).
+                match rtk_filters::route_response(query.as_deref()) {
+                    rtk_filters::RouteOutcome::Ok(v) => Batch2::Allow(v, false),
+                    rtk_filters::RouteOutcome::BadRequest(msg) => {
+                        Batch2::DenyString(StatusCode::BAD_REQUEST, msg)
+                    }
+                    rtk_filters::RouteOutcome::Fallback => Batch2::Fallback,
+                }
+            }
+            "/api/yur/routing/config" => {
+                // Batch #31 read-only: kv yur/routing:config ->
+                // mergeRoutingConfig(default) -> { config }.
+                match routing_config::stored_kv(&db) {
+                    Ok(stored) => match routing_config::config_response(stored) {
+                        Some(v) => Batch2::Allow(v, false),
+                        None => Batch2::Fallback,
+                    },
+                    Err(_) => Batch2::Fallback,
+                }
+            }
+            "/api/yur/evals" => {
+                // Batch #31 read-only: listEvalResults (filter
+                // provider/model, limit Math clamp) + getEvalConfig
+                // dari routing config -> { results, config }.
+                let provider =
+                    query_param(query.as_deref(), "provider").filter(|v| !v.is_empty());
+                let model = query_param(query.as_deref(), "model").filter(|v| !v.is_empty());
+                let limit = match evals::parse_limit(
+                    query_param(query.as_deref(), "limit").as_deref(),
+                ) {
+                    Some(l) => l,
+                    None => return Batch2::Fallback,
+                };
+                let rows = match db.list_eval_result_rows(
+                    provider.as_deref(),
+                    model.as_deref(),
+                    limit,
+                ) {
+                    Ok(Some(rows)) => rows,
+                    _ => return Batch2::Fallback,
+                };
+                let stored = match routing_config::stored_kv(&db) {
+                    Ok(stored) => stored,
+                    Err(_) => return Batch2::Fallback,
+                };
+                match evals::evals_response(rows, stored) {
+                    Some(v) => Batch2::Allow(v, false),
+                    None => Batch2::Fallback,
+                }
+            }
+            "/api/yur/routing/decisions" => {
+                // Batch #32 read-only: yurRoutingLog list/count atau
+                // satu baris by id; parseJson kolom JSON persis JS.
+                let id_raw = query_param(query.as_deref(), "id").filter(|v| !v.is_empty());
+                if let Some(id) = id_raw {
+                    let Some(num) = routing_decisions::parse_id(&id) else {
+                        return Batch2::Fallback;
+                    };
+                    match routing_decisions::lookup_outcome(db.routing_decision_row(num)) {
+                        Ok(Some(row)) => match routing_decisions::decision_response(row) {
+                            Some(v) => Batch2::Allow(v, false),
+                            None => Batch2::Fallback,
+                        },
+                        Ok(None) => {
+                            Batch2::Deny(StatusCode::NOT_FOUND, "keputusan tidak ditemukan")
+                        }
+                        Err(()) => Batch2::Fallback,
+                    }
+                } else {
+                    let mode = query_param(query.as_deref(), "mode")
+                        .filter(|v| !v.is_empty())
+                        .map(|v| strip_nul(&v));
+                    let Some(limit) = routing_decisions::parse_limit(
+                        query_param(query.as_deref(), "limit").as_deref(),
+                    ) else {
+                        return Batch2::Fallback;
+                    };
+                    match (
+                        db.list_routing_decisions(mode.as_deref(), limit),
+                        db.count_routing_decisions(None),
+                        db.count_routing_decisions(Some("live")),
+                        db.count_routing_decisions(Some("shadow")),
+                    ) {
+                        (Ok(Some(rows)), Ok(Some(total)), Ok(Some(live)), Ok(Some(shadow))) => {
+                            match routing_decisions::decisions_response(
+                                rows, total, live, shadow,
+                            ) {
+                                Some(v) => Batch2::Allow(v, false),
+                                None => Batch2::Fallback,
+                            }
+                        }
+                        _ => Batch2::Fallback,
+                    }
+                }
+            }
+            "/api/yur/chat" => {
+                // Batch #32 read-only: daftar sesi chat atau satu
+                // sesi + messages; POST/DELETE tetap Node.
+                match query_param(query.as_deref(), "sessionId")
+                    .filter(|v| !v.is_empty())
+                    .map(|v| strip_nul(&v))
+                {
+                    Some(id) => match db.chat_session_row(&id) {
+                        Ok(yur_db::ByIdRow::Found(session)) => match db.chat_messages(&id) {
+                            Ok(Some(messages)) => match chat::session_response(session, messages) {
+                                Some(v) => Batch2::Allow(v, false),
+                                None => Batch2::Fallback,
+                            },
+                            _ => Batch2::Fallback,
+                        },
+                        Ok(yur_db::ByIdRow::NotFound) => {
+                            Batch2::Deny(StatusCode::NOT_FOUND, "Sesi tidak ditemukan")
+                        }
+                        _ => Batch2::Fallback,
+                    },
+                    None => match db.list_chat_sessions(50) {
+                        Ok(Some(rows)) => match chat::sessions_response(rows) {
+                            Some(v) => Batch2::Allow(v, false),
+                            None => Batch2::Fallback,
+                        },
+                        _ => Batch2::Fallback,
+                    },
+                }
+            }
             "/api/pxpipe/stats" => {
                 // Batch #25 read-only: agregasi events
                 // file DATA_DIR, nol notify.
@@ -1602,6 +1893,7 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
             r
         }
         Batch2::Deny(status, msg) => batch2_deny(status, msg),
+        Batch2::DenyString(status, msg) => batch2_deny(status, &msg),
         Batch2::Fallback => proxy(State(state), ConnectInfo(peer), req).await,
     }
 }
@@ -3623,6 +3915,7 @@ async fn by_id_read(state: AppState, peer: SocketAddr, req: Request, kind: ByIdK
             r
         }
         Batch2::Deny(status, msg) => batch2_deny(status, msg),
+        Batch2::DenyString(status, msg) => batch2_deny(status, &msg),
         Batch2::Fallback => proxy(State(state), ConnectInfo(peer), req).await,
     }
 }
@@ -4214,6 +4507,12 @@ async fn usage_stats_route(
             Guard::Deny => return Guarded::Deny(StatusCode::UNAUTHORIZED, "Unauthorized"),
             Guard::Fallback => return Guarded::Fallback,
         }
+        // Filter per key belum di-port ke Rust: keyId hadir
+        // (kosong/berulang/ter-encode sekalipun) = fallback
+        // utuh ke Node, jangan pernah balas stats global.
+        if query_has_param(query.as_deref(), "keyId") {
+            return Guarded::Fallback;
+        }
         if is_history {
             return Guarded::Period("all".to_string());
         }
@@ -4571,9 +4870,18 @@ async fn api_route(
         || path == "/api/pricing"
         || path == "/api/usage/chart"
         || path == "/api/usage/request-details"
+        || path == "/api/usage/keys"
         || path == "/api/models/test"
         || path == "/api/cli-tools/hermes-profiles"
         || path == "/api/cli-tools/codex-profiles"
+        || path == "/api/cli-tools/claude-settings"
+        || path == "/api/yur/health"
+        || path == "/api/yur/notifications"
+        || path == "/api/yur/rtk/filters"
+        || path == "/api/yur/routing/config"
+        || path == "/api/yur/evals"
+        || path == "/api/yur/routing/decisions"
+        || path == "/api/yur/chat"
         || path == "/api/pxpipe/stats"
         || path == "/api/pxpipe/logs"
         || path == "/api/headroom/extras"
@@ -4688,7 +4996,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn percent_decode_byte_aman_non_ascii() {
+        assert_eq!(percent_decode("%C3%A9"), "é");
+        assert_eq!(percent_decode("%aé"), "%aé");
+        assert_eq!(percent_decode("%zz"), "%zz");
+        assert_eq!(percent_decode("%"), "%");
+        assert_eq!(percent_decode("%a"), "%a");
+        assert_eq!(percent_decode("/api/yur/%63hat"), "/api/yur/chat");
+        assert_eq!(percent_decode("a+b"), "a+b");
+    }
+
+    #[test]
+    fn query_has_param_detects_key_id_variants() {
+        assert!(!query_has_param(None, "keyId"));
+        assert!(!query_has_param(Some("period=7d"), "keyId"));
+        assert!(query_has_param(Some("keyId=a"), "keyId"));
+        assert!(query_has_param(Some("keyId="), "keyId"));
+        assert!(query_has_param(Some("keyId"), "keyId"));
+        assert!(query_has_param(Some("keyId=a&keyId=b"), "keyId"));
+        assert!(query_has_param(Some("period=7d&%6BeyId=a"), "keyId"));
+        assert!(query_has_param(Some("period=7d&keyId%5B%5D=a"), "keyId[]"));
+        assert!(!query_has_param(Some("period=7d&keyPrefix=a"), "keyId"));
+    }
+
+    #[test]
     fn proxy_path_exact_v1() {
+        assert_eq!(strip_nul("a\0b\0"), "ab");
+        assert_eq!(strip_nul("polos"), "polos");
+        assert_eq!(strip_nul("\0"), "");
         assert!(is_proxy_path("/v1"));
         assert!(is_proxy_path("/v1/"));
         assert!(is_proxy_path("/v1/chat/completions"));
@@ -4758,13 +5093,81 @@ mod tests {
         assert!(is_proxy_path("/api/usage/history"));
         assert!(is_proxy_path("/api/usage/history/extra"));
         assert!(!is_proxy_path(r"/api/usage/stats\..\settings"));
+        // Batch usage-by-key: /api/usage/keys persis + varian/
+        // subpath fallback Node; traversal bukan.
+        assert!(is_proxy_path("/api/usage/keys"));
+        assert!(is_proxy_path("/API/USAGE/KEYS"));
+        assert!(is_proxy_path("/api/usage/keys/"));
+        assert!(is_proxy_path("/api/usage/keys/extra"));
+        assert!(!is_proxy_path(r"/api/usage/keys\..\settings"));
         // Batch #24: cli-tools profiles persis +
         // varian/subpath fallback, traversal bukan.
         assert!(is_proxy_path("/api/cli-tools/hermes-profiles"));
         assert!(is_proxy_path("/API/CLI-TOOLS/HERMES-PROFILES/"));
         assert!(is_proxy_path("/api/cli-tools/codex-profiles/extra"));
         assert!(!is_proxy_path(r"/api/cli-tools/codex-profiles\..\settings"));
-        assert!(!is_proxy_path("/api/cli-tools/claude-settings"));
+        assert!(!is_proxy_path("/api/cli-tools/cline-settings"));
+        // Batch #29: claude-settings + yur/health persis +
+        // varian/subpath fallback, traversal bukan.
+        assert!(is_proxy_path("/api/cli-tools/claude-settings"));
+        assert!(is_proxy_path("/API/CLI-TOOLS/CLAUDE-SETTINGS/"));
+        assert!(is_proxy_path("/api/cli-tools/claude-settings/extra"));
+        assert!(!is_proxy_path(
+            r"/api/cli-tools/claude-settings\..\settings"
+        ));
+        assert!(is_proxy_path("/api/yur/health"));
+        assert!(is_proxy_path("/API/YUR/HEALTH/"));
+        assert!(is_proxy_path("/api/yur/health/extra"));
+        assert!(!is_proxy_path(r"/api/yur/health\..\settings"));
+        // Batch #30: notifications + rtk/filters persis +
+        // varian/subpath fallback, traversal bukan; tetangga tetap bukan.
+        assert!(is_proxy_path("/api/yur/notifications"));
+        assert!(is_proxy_path("/API/YUR/NOTIFICATIONS/"));
+        assert!(is_proxy_path("/api/yur/notifications/extra"));
+        assert!(!is_proxy_path(r"/api/yur/notifications\..\settings"));
+        assert!(!is_proxy_path(&percent_decode(
+            "/api/yur/notifications/%2e%2e/settings"
+        )));
+        assert!(is_proxy_path("/api/yur/rtk/filters"));
+        assert!(is_proxy_path("/API/YUR/RTK/FILTERS/"));
+        assert!(is_proxy_path("/api/yur/rtk/filters/extra"));
+        assert!(!is_proxy_path(r"/api/yur/rtk/filters\..\settings"));
+        assert!(!is_proxy_path(&percent_decode(
+            "/api/yur/rtk/filters/%2e%2e/settings"
+        )));
+        assert!(!is_proxy_path("/api/yur/rtk/other"));
+        assert!(!is_proxy_path("/api/yur/notifications-other"));
+        // Batch #31: routing/config + evals persis +
+        // varian/subpath fallback, traversal bukan; tetangga
+        // (mis. routing/labels) tetap bukan path batch.
+        assert!(is_proxy_path("/api/yur/routing/config"));
+        assert!(is_proxy_path("/API/YUR/ROUTING/CONFIG/"));
+        assert!(is_proxy_path("/api/yur/routing/config/extra"));
+        assert!(!is_proxy_path(r"/api/yur/routing/config\..\settings"));
+        assert!(is_proxy_path("/api/yur/evals"));
+        assert!(is_proxy_path("/API/YUR/EVALS/"));
+        assert!(is_proxy_path("/api/yur/evals/extra"));
+        assert!(!is_proxy_path(r"/api/yur/evals\..\settings"));
+        assert!(!is_proxy_path(&percent_decode(
+            "/api/yur/evals/%2e%2e/settings"
+        )));
+        assert!(!is_proxy_path("/api/yur/routing/labels"));
+        assert!(!is_proxy_path("/api/yur/evals-other"));
+        // Batch #32: routing/decisions + chat persis +
+        // varian/subpath fallback, traversal bukan; tiang
+        // tetangga tetap bukan path batch.
+        assert!(is_proxy_path("/api/yur/routing/decisions"));
+        assert!(is_proxy_path("/API/YUR/ROUTING/DECISIONS/"));
+        assert!(is_proxy_path("/api/yur/routing/decisions/extra"));
+        assert!(!is_proxy_path(r"/api/yur/routing/decisions\..\settings"));
+        assert!(is_proxy_path("/api/yur/chat"));
+        assert!(is_proxy_path("/API/YUR/CHAT/"));
+        assert!(is_proxy_path("/api/yur/chat/extra"));
+        assert!(!is_proxy_path(r"/api/yur/chat\..\settings"));
+        assert!(!is_proxy_path(&percent_decode(
+            "/api/yur/chat/%2e%2e/settings"
+        )));
+        assert!(!is_proxy_path("/api/yur/chat-other"));
         // Batch #25: pxpipe stats/logs + headroom
         // extras persis + varian/subpath fallback;
         // headroom-status/pxpipe-status bukan.

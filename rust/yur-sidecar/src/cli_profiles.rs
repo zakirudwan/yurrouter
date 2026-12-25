@@ -49,7 +49,7 @@ fn valid_home(home: &str) -> bool {
 }
 
 /// Whitespace JS (`\s` + trim): White_Space + FEFF.
-fn js_ws(c: char) -> bool {
+pub(crate) fn js_ws(c: char) -> bool {
     matches!(
         c,
         '\t' | '\n' | '\u{000b}' | '\u{000c}' | '\r' | ' ' | '\u{00a0}' | '\u{1680}' | '\u{2000}'
@@ -78,7 +78,7 @@ fn is_enoent(e: &std::io::Error) -> bool {
     }
 }
 
-enum ReadText {
+pub(crate) enum ReadText {
     Text(String),
     Missing,
     /// Error baca selain ENOENT / cap / UTF-8 rusak /
@@ -86,10 +86,10 @@ enum ReadText {
     Fallback,
 }
 
-/// Baca file teks cap 1 MiB. Direktori = error baca
-/// (Fallback untuk hermes; codex memetakannya ke
-/// model "" sendiri lewat read_codex_file).
-fn read_text_capped(path: &Path) -> ReadText {
+/// Baca file teks cap 1 MiB tanpa cek bentuk baris
+/// (dipakai batch #29 JSONC: regex trailing comma JS
+/// bekerja atas karakter apa pun, termasuk CR tunggal).
+pub(crate) fn read_text_capped_raw(path: &Path) -> ReadText {
     let meta = match std::fs::metadata(path) {
         Ok(m) => m,
         Err(e) if is_enoent(&e) => return ReadText::Missing,
@@ -108,11 +108,22 @@ fn read_text_capped(path: &Path) -> ReadText {
     match read {
         Ok(_) if buf.len() as u64 > MAX_FILE_BYTES => ReadText::Fallback,
         Ok(_) => match String::from_utf8(buf) {
-            Ok(text) if text_shape_ok(&text) => ReadText::Text(text),
+            Ok(text) => ReadText::Text(text),
             _ => ReadText::Fallback,
         },
         Err(e) if is_enoent(&e) => ReadText::Missing,
         Err(_) => ReadText::Fallback,
+    }
+}
+
+/// Baca file teks cap 1 MiB. Direktori = error baca
+/// (Fallback untuk hermes; codex memetakannya ke
+/// model "" sendiri lewat read_codex_file).
+fn read_text_capped(path: &Path) -> ReadText {
+    match read_text_capped_raw(path) {
+        ReadText::Text(text) if text_shape_ok(&text) => ReadText::Text(text),
+        ReadText::Text(_) => ReadText::Fallback,
+        other => other,
     }
 }
 

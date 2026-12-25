@@ -126,11 +126,22 @@ export async function handleSystemoneCore({
       method: "POST",
       headers,
       body: JSON.stringify(requestBody),
-    }, { proxyOptions: proxyOptionsFromCredentials(credentials), maxBytes: CAP_JSON_BYTES, timeoutMs: 60000 });
+    }, {
+      proxyOptions: proxyOptionsFromCredentials(credentials),
+      maxBytes: CAP_JSON_BYTES,
+      timeoutMs: 60000,
+      // System One tidak punya alasan sah untuk redirect: tolak di hop
+      // pertama agar header Authorization/body tidak pernah dibawa ke
+      // target redirect (termasuk same-origin/downgrade).
+      refuseRedirects: true,
+    });
   } catch (error) {
     const errMsg = formatProviderError(error, provider, model, HTTP_STATUS.BAD_GATEWAY);
     log?.debug?.("SYSTEMONE", `Fetch error: ${errMsg}`);
-    return createErrorResult(HTTP_STATUS.BAD_GATEWAY, errMsg);
+    const result = createErrorResult(HTTP_STATUS.BAD_GATEWAY, errMsg, undefined, null, error?.code);
+    // Guard URL (mis. redirect refused) menandai nonRetryable: handler pemanggil
+    // tidak boleh mengunci akun atau mencoba akun lain untuk error request-scoped ini.
+    return error?.nonRetryable ? { ...result, nonRetryable: true } : result;
   }
 
   if (!providerResponse.ok) {

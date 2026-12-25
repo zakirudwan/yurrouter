@@ -263,11 +263,39 @@ function resolveEnabled(opts) {
   return () => isGuardrailsEnabled(opts.flagOpts || {});
 }
 
+// Teks jawaban yang divalidasi untuk target "content":
+// Chat Completions `choices[0].message.content`, lalu Responses API
+// `output[]` (content string atau part output_text/text) dan
+// `output_text` top-level (bila ada). Mengembalikan { text, path }.
+function extractOutboundContent(responseBody) {
+  const chat = responseBody?.choices?.[0]?.message?.content;
+  if (typeof chat === "string") return { text: chat, path: "$.choices[0].message.content" };
+  if (responseBody && typeof responseBody === "object" && Array.isArray(responseBody.output)) {
+    for (let i = 0; i < responseBody.output.length; i += 1) {
+      const item = responseBody.output[i];
+      if (!item || typeof item !== "object") continue;
+      if (typeof item.content === "string") return { text: item.content, path: `$.output[${i}].content` };
+      if (Array.isArray(item.content)) {
+        for (let j = 0; j < item.content.length; j += 1) {
+          const part = item.content[j];
+          if (!part || typeof part !== "object") continue;
+          if ((part.type === "output_text" || part.type === "text") && typeof part.text === "string") {
+            return { text: part.text, path: `$.output[${i}].content[${j}].text` };
+          }
+        }
+      }
+    }
+  }
+  if (typeof responseBody?.output_text === "string") return { text: responseBody.output_text, path: "$.output_text" };
+  return null;
+}
+
 /**
  * Guardrails per kebijakan: schema inbound (request) + outbound
  * (response). Flag mati → semua lolos dengan skipped:true.
- * checkOutbound dengan target "content" memvalidasi JSON di dalam
- * choices[0].message.content (respons chat completion); default "body"
+ * checkOutbound dengan target "content" memvalidasi JSON di dalam teks
+ * jawaban: choices[0].message.content (Chat Completions) atau
+ * output[].content[].text / output_text (Responses API); default "body"
  * memvalidasi body respons apa adanya. Streaming tidak divalidasi di
  * sini — byte sudah terlanjur terkirim sebelum jawaban utuh ada.
  */
@@ -286,19 +314,22 @@ export function createGuardrails(opts = {}) {
     if (!enabled() || !schema) return { valid: true, skipped: true, errors: [] };
     let value = responseBody;
     if (target === "content") {
-      const content = responseBody?.choices?.[0]?.message?.content;
-      if (typeof content !== "string") {
+      const extracted = extractOutboundContent(responseBody);
+      if (!extracted) {
+        const path = Array.isArray(responseBody?.output)
+          ? "$.output[0].content[0].text"
+          : "$.choices[0].message.content";
         return {
           valid: false, skipped: false, direction: "outbound",
-          errors: [{ path: "$.choices[0].message.content", message: "content tidak ada / bukan string" }],
+          errors: [{ path, message: "content tidak ada / bukan string" }],
         };
       }
       try {
-        value = JSON.parse(content);
+        value = JSON.parse(extracted.text);
       } catch {
         return {
           valid: false, skipped: false, direction: "outbound",
-          errors: [{ path: "$.choices[0].message.content", message: "content bukan JSON valid" }],
+          errors: [{ path: extracted.path, message: "content bukan JSON valid" }],
         };
       }
     }

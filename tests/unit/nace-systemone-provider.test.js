@@ -93,7 +93,7 @@ describe("handleSystemoneCore for nace", () => {
     const fetchMock = mocks.fetchConfiguredGuarded.mockImplementation(async () => new Response(JSON.stringify(upstreamReply), { status: 200 }));
     const result = await handleSystemoneCore({ body, modelInfo: { provider: "nace", model }, credentials });
     const [url, init, options] = fetchMock.mock.calls[0];
-    expect(options).toEqual({ proxyOptions: { connectionProxyEnabled: false, connectionProxyUrl: "", connectionNoProxy: "", vercelRelayUrl: "", proxyPoolId: null, strictProxy: false }, maxBytes: 8 * 1024 * 1024, timeoutMs: 60000 });
+    expect(options).toEqual({ proxyOptions: { connectionProxyEnabled: false, connectionProxyUrl: "", connectionNoProxy: "", vercelRelayUrl: "", proxyPoolId: null, strictProxy: false }, maxBytes: 8 * 1024 * 1024, timeoutMs: 60000, refuseRedirects: true });
     return { result, url, headers: init.headers, sent: JSON.parse(init.body) };
   }
 

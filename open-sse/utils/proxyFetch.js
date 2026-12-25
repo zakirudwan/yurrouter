@@ -388,14 +388,38 @@ function resolveConnectionProxyUrl(targetUrl, proxyOptions) {
 // list; a single curve rewrites the fingerprint enough to pass. Empirically:
 // default agent = ECONNRESET 100%, X25519 = through 100%.
 const TLS_ECDH_CURVE = process.env.YURROUTER_TLS_ECDH_CURVE || "X25519";
+// Fallback khusus api.anthropic.com saat DPI/upstream menolak ClientHello
+// dengan ERR_SSL_WRONG_CURVE: retry SEKALI dengan daftar kurva lengkap.
+// Default global tetap X25519 (tidak diubah).
+const TLS_CURVE_FALLBACK = "X25519:prime256v1:secp384r1";
+const TLS_CURVE_FALLBACK_HOSTS = new Set(["api.anthropic.com"]);
+const TLS_WRONG_CURVE_CODE = "ERR_SSL_WRONG_CURVE";
 
 // autoSelectFamilyAttemptTimeout = happy eyeballs (RFC 8305): race both address
 // families, fall over in 250ms — replaces the old global ipv4first flag, which fixed
 // one broken-family network by breaking the other (see claude-code#20240).
 // requestTls must stay TLS-options-only (connect-level options belong in `connect`).
 const EYEBALLS_CONNECT = { autoSelectFamily: true, autoSelectFamilyAttemptTimeout: 250 };
-function buildConnectOptions(insecure) {
-  return { ...EYEBALLS_CONNECT, ecdhCurve: TLS_ECDH_CURVE, ...(insecure ? { rejectUnauthorized: false } : {}) };
+function buildConnectOptions(insecure, curve = TLS_ECDH_CURVE) {
+  return { ...EYEBALLS_CONNECT, ecdhCurve: curve, ...(insecure ? { rejectUnauthorized: false } : {}) };
+}
+
+// Deteksi rekursif ERR_SSL_WRONG_CURVE (undici membungkus cause berlapis).
+export function isWrongCurveError(error) {
+  let cur = error;
+  for (let depth = 0; depth < 8 && cur && typeof cur === "object"; depth++) {
+    if (cur.code === TLS_WRONG_CURVE_CODE) return true;
+    cur = cur.cause;
+  }
+  return false;
+}
+
+function isCurveFallbackHost(url) {
+  try {
+    return TLS_CURVE_FALLBACK_HOSTS.has(new URL(url).hostname);
+  } catch {
+    return false;
+  }
 }
 
 function evictOldest(cacheMap) {
@@ -407,14 +431,14 @@ function evictOldest(cacheMap) {
   }
 }
 
-async function getOrCreateDirectAgent(key, insecure, keepAliveTimeout, keepAliveMaxTimeout, guardMode = null) {
+async function getOrCreateDirectAgent(key, insecure, keepAliveTimeout, keepAliveMaxTimeout, guardMode = null, curve = TLS_ECDH_CURVE) {
   const cached = directDispatchers.get(key);
   if (cached) return cached;
   const { Agent } = await import("undici");
   evictOldest(directDispatchers);
   const agent = new Agent({
     connect: {
-      timeout: 10000, ...buildConnectOptions(insecure),
+      timeout: 10000, ...buildConnectOptions(insecure, curve),
       ...(guardMode ? { lookup: createGuardedLookup(guardMode) } : {}),
     },
     headersTimeout: 300000,
@@ -431,24 +455,25 @@ async function getOrCreateDirectAgent(key, insecure, keepAliveTimeout, keepAlive
  * reusing idle sockets that upstream edges (NVIDIA NIM, Cloudflare) silently
  * dropped without sending a TCP RST.
  */
-export function getDirectDispatcher(insecure = false, guardMode = null) {
+export function getDirectDispatcher(insecure = false, guardMode = null, curve = TLS_ECDH_CURVE) {
   const { keepAliveTimeout, keepAliveMaxTimeout } = resolveKeepAliveTimeouts();
-  const key = `direct::${insecure ? "insecure" : "secure"}::${keepAliveTimeout}::${keepAliveMaxTimeout}::${guardMode || "none"}`;
-  return getOrCreateDirectAgent(key, insecure, keepAliveTimeout, keepAliveMaxTimeout, guardMode);
+  const key = `direct::${insecure ? "insecure" : "secure"}::${keepAliveTimeout}::${keepAliveMaxTimeout}::${guardMode || "none"}::${curve}`;
+  return getOrCreateDirectAgent(key, insecure, keepAliveTimeout, keepAliveMaxTimeout, guardMode, curve);
 }
 
 /**
  * No-keep-alive retry dispatcher (`keepAliveTimeout: 1ms`) — guarantees a fresh
  * TCP/TLS connection after a poisoned pooled socket or a connect timeout.
  */
-export function getFreshRetryDispatcher(insecure = false, guardMode = null) {
-  const key = `fresh::${insecure ? "insecure" : "secure"}::${guardMode || "none"}`;
+export function getFreshRetryDispatcher(insecure = false, guardMode = null, curve = TLS_ECDH_CURVE) {
+  const key = `fresh::${insecure ? "insecure" : "secure"}::${guardMode || "none"}::${curve}`;
   return getOrCreateDirectAgent(
     key,
     insecure,
     FRESH_RETRY_KEEPALIVE_TIMEOUT_MS,
     FRESH_RETRY_KEEPALIVE_TIMEOUT_MS,
-    guardMode
+    guardMode,
+    curve
   );
 }
 
@@ -457,12 +482,12 @@ export function getFreshRetryDispatcher(insecure = false, guardMode = null) {
  * Always returns a dispatcher — the direct path needs the custom Agent too,
  * otherwise the default global agent's ClientHello gets RST-ed by DPI.
  */
-async function getDispatcher(proxyUrl, insecure = false, forceFreshSocket = false, guardMode = null) {
+async function getDispatcher(proxyUrl, insecure = false, forceFreshSocket = false, guardMode = null, curve = TLS_ECDH_CURVE) {
   const normalized = normalizeProxyUrl(proxyUrl);
   if (!normalized) {
     return forceFreshSocket
-      ? getFreshRetryDispatcher(insecure, guardMode)
-      : getDirectDispatcher(insecure, guardMode);
+      ? getFreshRetryDispatcher(insecure, guardMode, curve)
+      : getDirectDispatcher(insecure, guardMode, curve);
   }
   // undici ProxyAgent tidak bicara SOCKS: tanpa adapter proxyCapable
   // ini error konfigurasi eksplisit, bukan fallback direct diam-diam.
@@ -471,7 +496,7 @@ async function getDispatcher(proxyUrl, insecure = false, forceFreshSocket = fals
     throw configError("[ProxyFetch] Proxy SOCKS butuh adapter proxyCapable (undici tidak mendukung SOCKS)");
   }
 
-  const key = `${normalized}::${insecure ? "insecure" : "secure"}`;
+  const key = `${normalized}::${insecure ? "insecure" : "secure"}::${curve}`;
   if (!proxyDispatchers.has(key)) {
     evictOldest(proxyDispatchers);
     const { ProxyAgent } = await import("undici");
@@ -480,8 +505,8 @@ async function getDispatcher(proxyUrl, insecure = false, forceFreshSocket = fals
       connect: { timeout: 10000, ...EYEBALLS_CONNECT },
       headersTimeout: 300000,
       bodyTimeout: 360000,
-      proxyTls: { timeout: 10000, ecdhCurve: TLS_ECDH_CURVE },
-      requestTls: { timeout: 10000, ecdhCurve: TLS_ECDH_CURVE, ...(insecure ? { rejectUnauthorized: false } : {}) },
+      proxyTls: { timeout: 10000, ecdhCurve: curve },
+      requestTls: { timeout: 10000, ecdhCurve: curve, ...(insecure ? { rejectUnauthorized: false } : {}) },
       // YurRouter local patch (user-approved 22 Nov 2026; re-applied in rebuild
       // Fase 3 — the original lived only in the deleted ~/workspace/9router
       // working tree): never reuse a pooled socket through the egress proxy.
@@ -500,14 +525,15 @@ function isBodyReplaySafe(body) {
   return !(body && typeof body.getReader === "function" && body.locked);
 }
 
-async function fetchWithTlsFallback(url, options, proxyUrl, forceFreshSocket = false) {
+async function fetchWithTlsFallback(url, options, proxyUrl, forceFreshSocket = false, tlsState = null) {
+  const curve = tlsState?.curveFallback ? TLS_CURVE_FALLBACK : TLS_ECDH_CURVE;
   try {
     // Protocol adapters may need Node's HTTP/1 transport on the direct path.
     // Keep proxy/no-proxy resolution and strict-proxy enforcement here.
     // Dispatcher eksplisit (mis. pin SSRF) tidak boleh diganti directFetch:
     // adapter mengabaikan dispatcher, pin gugur diam-diam.
     if (!proxyUrl && options.directFetch && !options.dispatcher) return await options.directFetch(url, options);
-    const dispatcher = options.dispatcher ?? await getDispatcher(proxyUrl, false, forceFreshSocket, options.connectGuard || null);
+    const dispatcher = options.dispatcher ?? await getDispatcher(proxyUrl, false, forceFreshSocket, options.connectGuard || null, curve);
     return await rawFetch(url, { ...options, dispatcher });
   } catch (err) {
     // 9RouterX #262: insecure TLS retry opt-in saja, default strict.
@@ -522,8 +548,25 @@ async function fetchWithTlsFallback(url, options, proxyUrl, forceFreshSocket = f
       }
       // ponytail: in-memory insecure agent fallback for self-signed MITM corporate/antivirus certs
       console.warn(`[ProxyFetch] TLS cert verification failed (${err.cause?.code || err.code}), retrying with insecure TLS: ${safeTargetHost(url)}`);
-      const insecureDispatcher = await getDispatcher(proxyUrl, true, forceFreshSocket, options.connectGuard || null);
+      const insecureDispatcher = await getDispatcher(proxyUrl, true, forceFreshSocket, options.connectGuard || null, curve);
       return await rawFetch(url, { ...options, dispatcher: insecureDispatcher });
+    }
+
+    // DPI/upstream menolak ClientHello dengan ERR_SSL_WRONG_CURVE untuk
+    // api.anthropic.com: retry SEKALI dengan daftar kurva lengkap, hanya
+    // untuk host persis, body replayable, tanpa dispatcher eksplisit.
+    if (
+      !options.dispatcher
+      && !options.signal?.aborted
+      && isBodyReplaySafe(options.body)
+      && !tlsState?.curveFallback
+      && isCurveFallbackHost(url)
+      && isWrongCurveError(err)
+    ) {
+      if (!tlsState) tlsState = { curveFallback: false };
+      tlsState.curveFallback = true;
+      console.warn(`[ProxyFetch] TLS wrong curve (${err.cause?.code || err.code}), retrying with fallback curves: ${safeTargetHost(url)}`);
+      return await fetchWithTlsFallback(url, options, proxyUrl, forceFreshSocket, tlsState);
     }
 
     // Stale keep-alive recovery: a pooled socket died before returning headers. Replay
@@ -541,7 +584,7 @@ async function fetchWithTlsFallback(url, options, proxyUrl, forceFreshSocket = f
       && isStaleSocketError(err)
     ) {
       dbg("FETCH", `stale keep-alive socket (${err.cause?.code || err.code || err.message}), retrying on fresh socket: ${safeTargetHost(url)}`);
-      return await fetchWithTlsFallback(url, options, proxyUrl, true);
+      return await fetchWithTlsFallback(url, options, proxyUrl, true, tlsState);
     }
     throw err;
   }
@@ -788,6 +831,9 @@ async function proxyAwareFetchInner(url, options = {}, proxyOptions = null) {
     throw configError("[ProxyFetch] redirect follow tidak didukung via proxy; pakai manual + guard pemanggil");
   }
   const forceFreshSocket = proxyOptions?.forceFreshSocket === true || options?.forceFreshSocket === true;
+  // State TLS per request (bukan global): fallback kurva hanya sekali untuk
+  // host api.anthropic.com dan tidak mengubah default X25519 request lain.
+  const tlsState = { curveFallback: false };
 
   // Dispatcher eksplisit (hop terpin SSRF: connect langsung ke IP
   // tervalidasi) tidak bisa dikomposisi dengan proxy env/koneksi: dulu
@@ -854,9 +900,9 @@ async function proxyAwareFetchInner(url, options = {}, proxyOptions = null) {
         // Fallback meniru jalur biasa persis: proxy dulu, gagal +
         // strictProxy = throw, gagal tanpa strict = direct.
         fallbackFetch: async (u, o) => {
-          if (!proxyUrl) return fetchWithTlsFallback(u, o, null, forceFreshSocket);
+          if (!proxyUrl) return fetchWithTlsFallback(u, o, null, forceFreshSocket, tlsState);
           try {
-            return await fetchWithTlsFallback(u, o, proxyUrl, forceFreshSocket);
+            return await fetchWithTlsFallback(u, o, proxyUrl, forceFreshSocket, tlsState);
           } catch (proxyError) {
             if (proxyOptions?.strictProxy === true) {
               throw new Error(`[ProxyFetch] Proxy required but failed (strictProxy=true): ${maskProxyError(proxyUrl, proxyError)}`);
@@ -864,7 +910,7 @@ async function proxyAwareFetchInner(url, options = {}, proxyOptions = null) {
             if (intendedResolved) throw intendedProxyFailure(proxyUrl, proxyError);
             if (proxyError.nonRetryable || o?.directFallback === "error") throw proxyError;
             warnProxyFallback(proxyUrl, proxyError);
-            return fetchWithTlsFallback(u, o, null, forceFreshSocket);
+            return fetchWithTlsFallback(u, o, null, forceFreshSocket, tlsState);
           }
         },
         onTransport: (transport, reason) => dbg(
@@ -895,7 +941,7 @@ async function proxyAwareFetchInner(url, options = {}, proxyOptions = null) {
     if (proxyUrl) {
       // Proxy resolves DNS externally (not affected by /etc/hosts) — use proxy directly
       try {
-        return stripProxyResponse(await fetchWithTlsFallback(url, options, proxyUrl, forceFreshSocket));
+        return stripProxyResponse(await fetchWithTlsFallback(url, options, proxyUrl, forceFreshSocket, tlsState));
       } catch (proxyError) {
         if (proxyOptions?.strictProxy === true) {
           throw new Error(`[ProxyFetch] Proxy required but failed (strictProxy=true): ${maskProxyError(proxyUrl, proxyError)}`);
@@ -926,7 +972,7 @@ async function proxyAwareFetchInner(url, options = {}, proxyOptions = null) {
 
   if (proxyUrl) {
     try {
-      return stripProxyResponse(await fetchWithTlsFallback(url, options, proxyUrl, forceFreshSocket));
+      return stripProxyResponse(await fetchWithTlsFallback(url, options, proxyUrl, forceFreshSocket, tlsState));
     } catch (proxyError) {
       // Fallback direct hanya kegagalan jaringan non-strict; error
       // konfigurasi/validasi (nonRetryable) dan directFallback error
@@ -943,7 +989,7 @@ async function proxyAwareFetchInner(url, options = {}, proxyOptions = null) {
         );
       }
       warnProxyFallback(proxyUrl, proxyError);
-      return fetchWithTlsFallback(url, options, null, forceFreshSocket);
+      return fetchWithTlsFallback(url, options, null, forceFreshSocket, tlsState);
     }
   }
 
@@ -966,7 +1012,7 @@ async function proxyAwareFetchInner(url, options = {}, proxyOptions = null) {
 
   // got-scraping disabled — use native fetch directly
   // (Re-enable per-host by wrapping with tryGotScrapingFetch when needed)
-  return fetchWithTlsFallback(url, options, null, forceFreshSocket);
+  return fetchWithTlsFallback(url, options, null, forceFreshSocket, tlsState);
 }
 
 /**

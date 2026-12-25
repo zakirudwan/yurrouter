@@ -181,6 +181,18 @@ describe("Gemini native v1beta endpoint", () => {
     expect(options.headers.Authorization).toBeUndefined();
   });
 
+  it("rejects a native TTS model name longer than 512 characters before credentials/fetch", async () => {
+    const longModel = "m".repeat(513);
+    const response = await POST(makeGeminiRequest(`${longModel}:generateContent`, audioBody()), {
+      params: Promise.resolve({ path: [`${longModel}:generateContent`] }),
+    });
+
+    expect(response.status).toBe(400);
+    expect((await response.json()).error.message).toContain("model: Expected at most 512 characters");
+    expect(mocks.getProviderCredentials).not.toHaveBeenCalled();
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
   it("accepts Google-style client keys without forwarding them upstream", async () => {
     const request = makeGeminiRequest(
       "gemini-2.5-flash-preview-tts:generateContent?key=query-router-key",

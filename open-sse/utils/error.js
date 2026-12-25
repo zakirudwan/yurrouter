@@ -1,6 +1,7 @@
 import { ERROR_TYPES, DEFAULT_ERROR_MESSAGES } from "../config/errorConfig.js";
 import { resolveRetryAfterMs } from "../services/accountRotation.js";
 import { classifyPermanentModelError } from "../services/accountFallback.js";
+import { redactErrorPaths, stripRecognizedErrorStackTail } from "./errorPathRedaction.js";
 
 // ─── Error wire bersih (upstream2) ────────────────────────────────
 // Titik tunggal sanitasi pesan error yang sampai ke client: redact
@@ -20,13 +21,70 @@ export function validErrorCode(errorCode) {
   if (/^sk-/i.test(errorCode)) return null;
   return errorCode;
 }
+function isEmailLocalChar(code) {
+  return (code >= 0x30 && code <= 0x39) ||
+    (code >= 0x41 && code <= 0x5a) ||
+    (code >= 0x61 && code <= 0x7a) ||
+    code === 0x2e || code === 0x5f || code === 0x25 || code === 0x2b || code === 0x2d;
+}
+function isEmailDomainChar(code) {
+  return (code >= 0x30 && code <= 0x39) ||
+    (code >= 0x41 && code <= 0x5a) ||
+    (code >= 0x61 && code <= 0x7a) ||
+    code === 0x2e || code === 0x2d;
+}
+function isAsciiLetter(code) {
+  return (code >= 0x41 && code <= 0x5a) || (code >= 0x61 && code <= 0x7a);
+}
+// Pencocokan email O(n): regex `[A-Za-z0-9._%+-]+@...` backtracking
+// kuadratik pada 150k karakter tanpa `@` (event loop tertahan ~20 detik).
+// Dipindai sekali kiri-kanan dari setiap `@`; hasil sama untuk email sah.
+function redactEmailAddresses(text) {
+  let out = "";
+  let copyStart = 0;
+  let index = 0;
+  while (index < text.length) {
+    if (text.charCodeAt(index) !== 0x40) {
+      index++;
+      continue;
+    }
+    let localStart = index;
+    while (localStart > copyStart && isEmailLocalChar(text.charCodeAt(localStart - 1))) localStart--;
+    if (localStart === index) {
+      index++;
+      continue;
+    }
+    let matchEnd = -1;
+    let cursor = index + 1;
+    while (cursor < text.length && isEmailDomainChar(text.charCodeAt(cursor))) {
+      if (text.charCodeAt(cursor) === 0x2e && cursor > index + 1) {
+        let letterEnd = cursor + 1;
+        while (letterEnd < text.length && isAsciiLetter(text.charCodeAt(letterEnd))) letterEnd++;
+        if (letterEnd - (cursor + 1) >= 2) matchEnd = letterEnd;
+      }
+      cursor++;
+    }
+    if (matchEnd < 0) {
+      index++;
+      continue;
+    }
+    out += text.slice(copyStart, localStart) + "[redacted-email]";
+    copyStart = matchEnd;
+    index = matchEnd;
+  }
+  return out + text.slice(copyStart);
+}
 export function sanitizeErrorMessage(message, piiUnmask = null) {
   let out = typeof message === "string" ? message : String(message ?? "");
   // Ekor stack saja: "at fn (file:line:col)" / "at path:line".
   // Baris sah "at capacity, try later" tidak ikut terbuang.
-  out = out.replace(/^\s*at\s+(?:[\w$.<>[\]]+\s+)?\([^)]*:\d+(?::\d+)?\)\s*$/gm, "");
-  out = out.replace(/^\s*at\s+(?:[^\s]*\/[^\s]*|node:[^\s]*):\d+(?::\d+)?\s*$/gm, "");
-  out = out.replace(/\s+at\s+[\w$.<>]+\s*\([^)]*:\d+(?::\d+)?\)\s*$/, "");
+  // Pengenalan frame linear-time (errorPathRedaction) supaya teks error
+  // sangat panjang tidak memicu backtracking regex.
+  out = out.split("\n").map((line) => {
+    const kept = stripRecognizedErrorStackTail(line);
+    if (kept === line) return line;
+    return kept.trim() === "" ? null : kept;
+  }).filter((line) => line !== null).join("\n");
   out = out.replace(/(https?:\/\/)[^/\s@]+@/gi, "$1[redacted]@");
   out = out.replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi, "$1 [redacted]");
   // Assignment termasuk JSON berkutip: "api_key": "…" / 'password': '…'.
@@ -40,9 +98,11 @@ export function sanitizeErrorMessage(message, piiUnmask = null) {
     },
   );
   out = out.replace(/\bsk-[A-Za-z0-9_-]{3,}\b/g, "[redacted]");
-  out = out.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "[redacted-email]");
-  out = out.replace(/[A-Za-z]:\\[^\s"']+/g, "[path]");
-  out = out.replace(/\/(?:home|Users|var|etc|srv|opt|root|tmp|private|usr\/local)\/[^\s:)"']*/g, "[path]");
+  out = redactEmailAddresses(out);
+  // Path absolut diganti linear-time; URL dan rute API dipertahankan
+  // (redactErrorPaths upstream OmniRoute bfdfdba58a). Marker path mengikuti
+  // upstream: "<path>".
+  out = redactErrorPaths(out);
   out = out.replace(/\n{3,}/g, "\n\n").trim();
   if (out.length > ERROR_MESSAGE_CAP) out = `${out.slice(0, ERROR_MESSAGE_CAP)}…`;
   // Unmask SESUDAH sanitasi (lihat urutan di atas).
@@ -62,7 +122,7 @@ export function sanitizeErrorMessage(message, piiUnmask = null) {
  * @param {string} message - Error message
  * @returns {object} Error response object
  */
-export function buildErrorBody(statusCode, message, errorCode = null, piiUnmask = null) {
+function buildSanitizedErrorBody(statusCode, sanitizedMessage, errorCode = null) {
   const errorInfo = ERROR_TYPES[statusCode] ||
     (statusCode >= 500
       ? { type: "server_error", code: "internal_server_error" }
@@ -70,13 +130,16 @@ export function buildErrorBody(statusCode, message, errorCode = null, piiUnmask 
 
   return {
     error: {
-      message: sanitizeErrorMessage(message, piiUnmask) || DEFAULT_ERROR_MESSAGES[statusCode] || "An error occurred",
+      message: sanitizedMessage || DEFAULT_ERROR_MESSAGES[statusCode] || "An error occurred",
       type: errorInfo.type,
       // Kode terstruktur upstream pola aman diteruskan (mis.
       // model_not_allowed); pola lain/rahasia -> generik per status.
       code: validErrorCode(errorCode) || errorInfo.code
     }
   };
+}
+export function buildErrorBody(statusCode, message, errorCode = null, piiUnmask = null) {
+  return buildSanitizedErrorBody(statusCode, sanitizeErrorMessage(message, piiUnmask), errorCode);
 }
 
 /**
@@ -85,7 +148,7 @@ export function buildErrorBody(statusCode, message, errorCode = null, piiUnmask 
  * @param {string} message - Error message
  * @returns {Response} HTTP Response object
  */
-export function errorResponse(statusCode, message, extraHeaders = null, errorCode = null, piiUnmask = null) {
+function errorResponseFromSanitized(statusCode, sanitizedMessage, extraHeaders = null, errorCode = null) {
   // Penolakan permanen: jangan teruskan sinyal "coba lagi nanti"
   // (retry-after / x-should-retry / anthropic-ratelimit-*-reset) —
   // itu menyuruh klien mencoba lagi model yang pasti ditolak.
@@ -99,7 +162,7 @@ export function errorResponse(statusCode, message, extraHeaders = null, errorCod
         || /^anthropic-ratelimit-.*-reset$/.test(lower)) delete headers[key];
     }
   }
-  return new Response(JSON.stringify(buildErrorBody(statusCode, message, errorCode, piiUnmask)), {
+  return new Response(JSON.stringify(buildSanitizedErrorBody(statusCode, sanitizedMessage, errorCode)), {
     status: statusCode,
     headers: {
       "Content-Type": "application/json",
@@ -107,6 +170,14 @@ export function errorResponse(statusCode, message, extraHeaders = null, errorCod
       ...headers
     }
   });
+}
+export function errorResponse(statusCode, message, extraHeaders = null, errorCode = null, piiUnmask = null) {
+  return errorResponseFromSanitized(
+    statusCode,
+    sanitizeErrorMessage(message, piiUnmask),
+    extraHeaders,
+    errorCode
+  );
 }
 
 /**
@@ -210,13 +281,15 @@ export async function parseUpstreamError(response, executor = null) {
  */
 export function createErrorResult(statusCode, message, resetsAtMs, extraHeaders = null, errorCode = null, piiUnmask = null) {
   // Strip sinyal retry untuk penolakan permanen ada di errorResponse.
+  // Sanitasi sekali saja: hasil yang sama dipakai untuk field error dan body.
+  const sanitized = sanitizeErrorMessage(message, piiUnmask);
   return {
     success: false,
     status: statusCode,
-    error: sanitizeErrorMessage(message, piiUnmask),
+    error: sanitized,
     errorCode: validErrorCode(errorCode),
     resetsAtMs,
-    response: errorResponse(statusCode, message, extraHeaders, errorCode, piiUnmask)
+    response: errorResponseFromSanitized(statusCode, sanitized, extraHeaders, errorCode)
   };
 }
 

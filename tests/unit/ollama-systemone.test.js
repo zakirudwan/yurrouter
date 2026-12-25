@@ -61,7 +61,7 @@ describe("handleSystemoneCore request", () => {
     });
     expect(result.success).toBe(true);
     const [url, init, options] = fetchMock.mock.calls[0];
-    expect(options).toEqual({ proxyOptions: { connectionProxyEnabled: false, connectionProxyUrl: "", connectionNoProxy: "", vercelRelayUrl: "", proxyPoolId: null, strictProxy: false }, maxBytes: 8 * 1024 * 1024, timeoutMs: 60000 });
+    expect(options).toEqual({ proxyOptions: { connectionProxyEnabled: false, connectionProxyUrl: "", connectionNoProxy: "", vercelRelayUrl: "", proxyPoolId: null, strictProxy: false }, maxBytes: 8 * 1024 * 1024, timeoutMs: 60000, refuseRedirects: true });
     return { url, headers: init.headers, body: JSON.parse(init.body) };
   }
 
