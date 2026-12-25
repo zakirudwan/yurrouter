@@ -496,7 +496,7 @@ const PROVIDER_MODELS_CONFIG = {
 
   // Custom resolvers (non-OpenAI-shaped APIs / token-refresh flows)
   kiro: {
-    customResolver: async (connection) => {
+    customResolver: async (connection, options = {}) => {
       const credentials = {
         connectionId: connection.id,
         accessToken: connection.accessToken,
@@ -509,6 +509,7 @@ const PROVIDER_MODELS_CONFIG = {
       try {
         const result = await resolveKiroModels(credentials, {
           log: console,
+          forceRefresh: options.forceRefresh === true,
           // Bound gate DB (adopsi DB + persist CAS) untuk refresh 401.
           refreshConnectionCredentials,
         });
@@ -519,8 +520,10 @@ const PROVIDER_MODELS_CONFIG = {
               name: m.name,
               upstreamModelId: m.upstreamModelId,
               contextLength: m.contextLength,
+              outputTokenLimit: m.outputTokenLimit,
               rateMultiplier: m.rateMultiplier,
               capabilities: m.capabilities,
+              promptCaching: m.promptCaching,
               description: m.description
             }))
           };
@@ -717,7 +720,10 @@ export async function GET(request, { params }) {
 
     // Config-driven custom resolver path (OAuth refresh, non-OpenAI shape, etc.)
     if (typeof config.customResolver === "function") {
-      const result = await config.customResolver(connection);
+      const forceRefresh = request?.url
+        ? new URL(request.url).searchParams.get("refresh") === "true"
+        : false;
+      const result = await config.customResolver(connection, { forceRefresh });
       if (result.error) {
         return NextResponse.json({ error: result.error }, { status: result.status || 500 });
       }
