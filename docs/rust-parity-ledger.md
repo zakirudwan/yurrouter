@@ -63,9 +63,10 @@ selama fallback > 0 atau ada unit gagal gate.
 | Batch #31 yur/routing/config + yur/evals read-only (22 Des 2026, belum commit) | 1744/1744 | 100% kasus terekam; non-GET/varian path/header publik ganda/BLOB/angka tak seformat JS/array di evalBudgetTokens/tabel hilang fallback Node |
 | Batch #32 yur/routing/decisions + yur/chat read-only (23 Des 2026, belum commit) | 1843/1843 | 100% kasus terekam; non-GET/varian path/header publik ganda/BLOB/integer di luar safe JS/REAL non-JSON tak seformat JS/JSON rusak/tabel hilang fallback Node. Paritas (bukan hot path); bench 25 Des baseline (5 run, N=1000/2000): c=8 1,68x routing-list & 1,67x chat-list vs Node, p95 0,54–0,55x, RSS puncak ~31,5 MB vs ~658 MB; c=1 routing-list 0,83x (lebih lambat). Setelah optimasi 25 Des (reuse koneksi SQLite read-only per thread, prepared-statement cache, count agregat 1 query, `js_ordered_mut` in-place): semua skenario menang 1,24x–5,22x rps vs Node, p95 0,21–0,96x, CPU/req 0,17–0,85x, RSS puncak ~52–54 MB vs ~669 MB — tetap opt-in `YUR_API_RUST` |
 | Batch #33 yur/route-explain read-only (25 Des 2026, belum commit) | 1894/1894 | 100% kasus terekam; non-GET/varian path/header publik ganda/id non-finite/raksasa/BLOB/angka tak seformat JS/tabel hilang fallback Node. Bench 25 Des (5 run, N=1000/2000, HTTP hop penuh): route-explain c=1 3,61x rps, c=8 10,35x rps, 404 c=1 4,07x, p95 0,11–0,35x, CPU/req 0,14–0,18x, RSS puncak ~14,6–14,8 MB vs ~608–611 MB — tetap opt-in `YUR_API_RUST` |
+| Batch #34 yur/routing/autotune read-only (25 Des 2026, belum commit) | 1932/1932 | 100% kasus terekam; non-GET/varian path/header publik ganda/BLOB/integer di luar safe JS/REAL/teks non-UTF8 di kolom mana pun/tabel hilang fallback Node; error baca konfigurasi/baris/riwayat mengikuti `.catch` JS (default/[]). Bench 25 Des (5 run, N=500/1000, HTTP hop penuh): autotune c=1 4,24x rps, c=8 9,46x rps, p95 0,08–0,31x, CPU/req 0,21–0,37x, RSS puncak ~81,1 MB vs ~558,7 MB — tetap opt-in `YUR_API_RUST` |
 
 ## Status gate keseluruhan (25 Des 2026)
-- Paritas kasus terekam: 1894/1894 = 100% (batch33 yur/route-explain; batch25 pxpipe/headroom belum punya kasus golden, gate-nya tetap belum lolos).
+- Paritas kasus terekam: 1932/1932 = 100% (batch34 yur/routing/autotune; batch25 pxpipe/headroom belum punya kasus golden, gate-nya tetap belum lolos).
 - Batch #29 (22 Des 2026): dua route-method GET read-only baru di
   sidecar Rust, flag `YUR_API_RUST` saja, nol mutasi/notify:
   - `GET /api/yur/health` — `yurHealthRollup` lewat
@@ -461,8 +462,84 @@ selama fallback > 0 atau ada unit gagal gate.
     15.572 KB / HWM 15.572 KB. Keputusan wire tetap **opt-in /
     default-off** (`YUR_API_RUST`); default-on menunggu keputusan
     eksplisit user.
+- Batch #34 (25 Des 2026): satu route GET read-only baru di sidecar
+  Rust, flag `YUR_API_RUST` saja, nol mutasi/notify:
+  - `GET /api/yur/routing/autotune` — mirror
+    `src/app/api/yur/routing/autotune/route.js` GET
+    (`Promise.all([getAutoTuneAnalysis(), getAutoTuneHistory()])` ->
+    `{ ...analysis, history }`) + `src/lib/yur/autoTune.js`. POST
+    (`apply:true`) tetap Node. SQL baris identik JS:
+    `SELECT * FROM yurRoutingLog WHERE mode = ? AND createdAt >= ? ORDER BY id
+    DESC LIMIT ?` dengan `["live", now-30*24*60*60*1000 ISO, 5000]`;
+    `YurDb::autotune_rows_since` memindai seluruh kolom (BLOB,
+    integer `|x| > 2^53-1`, REAL apa pun, teks non-UTF8 -> `None` =
+    fallback Node utuh) tetapi hanya mengalokasikan `tier`,
+    `escalations`, `outcome`. `getRoutingConfig` memakai
+    `routing_config::merged_config` (baris `kv` scope `yur` key
+    `routing:config`); `getAutoTuneHistory` membaca `autotune:history`
+    dengan `parseJson(value, [])`; error DB pada ketiganya diikuti
+    `.catch` JS (config default, rows `[]`, history `[]`). Perhitungan
+    persis JS: `minSamples`/`step`/`lightMax`/`heavyMin` di-Number,
+    `perTierMin = 20`, hanya tier `light`/`medium`/`heavy`, eskalasi
+    dari panjang array `escalations`, gagal untuk outcome
+    `all_failed`/`no_candidate`, rate dibulatkan
+    `Math.round(x/n*1000)/1000`, ambang 0,05/0,1/0,3, batas 20/90/±15,
+    dua kondisi light lalu dua kondisi medium, sort stabil
+    `severity` desc, note 3 varian. Urutan kunci respons:
+    `samples`, `perTier{light,medium,heavy{n,escalated,failed,escalationRate,failureRate}}`,
+    `proposals[{field,from,to,reason,severity}]`, `note`, `days`,
+    `mode`, `current{lightMax,heavyMin}` (nilai config mentah),
+    `history`. Guard `/api/*` biasa (anon 401 + `Vary: Origin`, CLI
+    token/sesi/requireLogin=false lolos), mode publik `x-yur-public: 1`
+    -> 404 sebelum handler; non-GET/HEAD/varian path/header publik
+    ganda -> fallback Node.
+  - `rust/yur-sidecar/src/auto_tune.rs` (baru): `analyze_decisions`,
+    `route_response`, `RouteOutcome`, format angka JS, unit test.
+  - `rust/yur-db/src/lib.rs`: `AutoTuneRow`, `SqlScalar`,
+    `YurDb::autotune_rows_since` + tes DB (filter mode/since/limit,
+    BLOB, integer besar, REAL, tabel hilang).
+  - `rust/yur-sidecar/src/main.rs`: route `/api/yur/routing/autotune`,
+    allowlist `API_BATCH_PATHS` / `is_api_batch_path` /
+    `API_BATCH2_PATHS`, cek header publik ganda, handler `api_batch2`.
+  - `rust/yur-sidecar/scripts/golden-api.mjs`: Batch API #34 menguji
+    `yurRoutingLog` + `kv` terhadap referensi JS hidup; total dikunci
+    naik 1894 -> 1932 (+38 check, semuanya LOLOS).
+  - Verifikasi: `cargo fmt --manifest-path
+    rust/yur-sidecar/Cargo.toml -- --check` -> EXIT 0; `cargo clippy
+    --offline --all-targets -- -D warnings` untuk `rust/yur-db` dan
+    `rust/yur-sidecar` -> EXIT 0; `cargo test --offline` `rust/yur-db`
+    -> 45 + 5 passed; `cargo test --offline` `rust/yur-sidecar` ->
+    183 passed, 0 failed; `cargo build --release --offline` -> EXIT 0;
+    `node rust/yur-sidecar/scripts/golden-api.mjs
+    rust/yur-sidecar/target/release/yur-sidecar` -> EXIT 0
+    `golden-api: 1932/1932 pass`.
+  - Parity SHA-256 Node vs Rust (DB fixture bench, port 20245/20246,
+    5000 baris `yurRoutingLog` live 30 hari + 5 riwayat): respons 1553
+    B `61f748556d285723d3598d25db175e6175419c659c61f8301d38160c58310c45`
+    — identik byte-per-byte.
+  - Bench A/B (25 Des 2026, script
+    `rust/yur-sidecar/scripts/bench-batch34.mjs`, fixture
+    `rust/yur-sidecar/scripts/bench-batch34-fixture.mjs`, hasil mentah
+    `rust/yur-sidecar/scripts/bench-batch34-results-20261225.json`):
+    fixture 5000 baris `yurRoutingLog` (2000 light / 2000 medium /
+    1000 heavy, JSON `reasons`/`steps`/`candidates`/`escalations`/
+    `judge` realistis) + `routing:config` + 5 entri
+    `autotune:history`; 5 round interleaved, warmup 50 req/skenario,
+    N=500 (c=1) / N=1000 (c=8) per round per target, Node = Next
+    production server di `custom-server.js` port 20245 PID 911939,
+    Rust = sidecar `YUR_API_RUST=1` port 20246 PID 911942 pada DB yang
+    sama, HTTP hop penuh, respons byte-identik sha256. Median 5 run
+    (RSS = `VmHWM` proses):
+    | Skenario | Node rps / p50 / p95 / p99 / CPU per req / RSS puncak | Rust rps / p50 / p95 / p99 / CPU per req / RSS puncak | Delta (Rust vs Node) |
+    |---|---|---|---|
+    | autotune (1553 B) c=1 | 25,7 / 37,93 / 44,39 / 49,72 ms / 40,620 ms / 558,7 MB | 109,1 / 8,23 / 13,83 / 22,04 ms / 8,680 ms / 81,1 MB | **4,24x rps**, p95 0,31x, p99 0,44x, CPU 0,21x, RSS ~1/6,9 |
+    | autotune c=8 | 25,8 / 270,84 / 540,99 / 587,59 ms / 40,680 ms / 558,8 MB | 243,8 / 32,69 / 45,44 / 51,63 ms / 15,210 ms / 81,1 MB | **9,46x rps**, p95 0,08x, p99 0,09x, CPU 0,37x, RSS ~1/6,9 |
+    `finalStats`: Node RSS 573.048 KB / HWM 573.048 KB; Rust RSS
+    75.792 KB / HWM 83.156 KB. Keputusan wire tetap **opt-in /
+    default-off** (`YUR_API_RUST`); default-on menunggu keputusan
+    eksplisit user.
 - Batch fondasi RTK (18 Des 2026): total golden-api dikunci persis di
-  script-nya (1843 sesudah batch #32, 1894 sesudah batch #33); filter regex RTK sengaja TIDAK
+  script-nya (1843 sesudah batch #32, 1894 sesudah batch #33, 1932 sesudah batch #34); filter regex RTK sengaja TIDAK
   diport ke Rust batch ini
   (risiko paritas/ReDoS regex belum bergolden per filter)
   — fondasi cap JS + golden dedup/normalize native existing dulu.
