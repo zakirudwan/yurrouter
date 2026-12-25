@@ -93,6 +93,25 @@
 //!   `settings.agents.list` diperkaya `model` (normalisasi
 //!   `{primary}`) dan `currentModel` dari `models.json` per-agent.
 //!
+//! Batch API #42: GET /api/cli-tools/codex-settings dan
+//! GET /api/cli-tools/deepseek-tui-settings read-only
+//! (docs/rust-cli-tools-codex-deepseek-spec.md). Cermin route GET
+//! masing-masing:
+//! - Codex: `~/.codex/config.toml`; terpasang bila `which codex`
+//!   atau file ada. GET hanya membaca isi mentah sebagai string
+//!   (tanpa parse TOML); `hasYurRouter` = substring
+//!   `model_provider = "yurrouter"` atau
+//!   `[model_providers.yurrouter]`. Respons `{ installed, config,
+//!   hasYurRouter, configPath }` atau `{ installed:false,
+//!   config:null, message }`.
+//! - DeepSeek TUI: `~/.deepseek/config.toml`; terpasang bila
+//!   `which deepseek` atau file ada. Parser TOML line-based JS
+//!   (`[section]`, `key = "value"`, `key = value`);
+//!   `hasYurRouter` = `provider === "openai"` dan
+//!   `providers.openai.base_url` cocok `/localhost|127\.0\.0\.1|0\.0\.0\.0/`.
+//!   Respons `{ installed, settings, hasYurRouter, configPath }`
+//!   atau `{ installed:false, settings:null, message }`.
+//!
 //! Mutasi POST/DELETE tetap Node. Apa pun di luar subset pasti
 //! (file >1 MiB, non-UTF8, direktori, angka yang representasi
 //! serde-nya beda dari JSON.stringify JS, baseUrl/baseURL truthy
@@ -122,6 +141,8 @@ const DEVIN_NOT_INSTALLED: &str =
     "Devin CLI is not installed. Install it from https://cli.devin.ai and run `devin auth login`.";
 const DEVIN_INSTALLED: &str = "Devin CLI detected. Make sure `devin auth login` has been run.";
 const OPENCLAW_NOT_INSTALLED: &str = "Open Claw CLI is not installed";
+const CODEX_NOT_INSTALLED: &str = "Codex CLI is not installed";
+const DEEPSEEK_NOT_INSTALLED: &str = "DeepSeek TUI is not installed";
 
 fn path_exists(path: &Path) -> bool {
     std::fs::metadata(path).is_ok()
@@ -1177,6 +1198,274 @@ pub fn openclaw_route_response() -> Option<Value> {
     openclaw_settings_response(&home, cli_found("openclaw"))
 }
 
+/// `getCodexConfigPath()` route codex-settings:
+/// `~/.codex/config.toml`.
+pub fn codex_config_path(home: &Path) -> PathBuf {
+    home.join(".codex").join("config.toml")
+}
+
+/// `hasYurRouterConfig(config)` route codex-settings: config berupa
+/// string mentah isi file; falsy (null / "") -> false.
+pub fn codex_has_yur(config: Option<&str>) -> bool {
+    match config {
+        Some(s) if !s.is_empty() => {
+            s.contains("model_provider = \"yurrouter\"")
+                || s.contains("[model_providers.yurrouter]")
+        }
+        _ => false,
+    }
+}
+
+/// GET /api/cli-tools/codex-settings.
+pub fn codex_settings_response(home: &Path, which_ok: bool) -> Option<Value> {
+    let config_path = codex_config_path(home);
+    let installed = which_ok || path_exists(&config_path);
+    let mut out = Map::new();
+    if !installed {
+        out.insert("installed".into(), json!(false));
+        out.insert("config".into(), Value::Null);
+        out.insert("message".into(), json!(CODEX_NOT_INSTALLED));
+        return Some(Value::Object(out));
+    }
+    // readConfig: ENOENT -> null; error baca lain -> fallback Node
+    // (JS melempar lalu route menjawab 500).
+    let config: Option<String> = match read_text_capped_raw(&config_path) {
+        ReadText::Missing => None,
+        ReadText::Text(text) => Some(text),
+        ReadText::Fallback => return None,
+    };
+    let has_yur = codex_has_yur(config.as_deref());
+    let config_path = config_path.to_str()?;
+    out.insert("installed".into(), json!(true));
+    out.insert(
+        "config".into(),
+        match config {
+            Some(s) => Value::String(s),
+            None => Value::Null,
+        },
+    );
+    out.insert("hasYurRouter".into(), json!(has_yur));
+    out.insert("configPath".into(), json!(config_path));
+    Some(Value::Object(out))
+}
+
+pub fn codex_route_response() -> Option<Value> {
+    let home = home_from_env()?;
+    codex_settings_response(&home, cli_found("codex"))
+}
+
+/// `getDeepSeekConfigPath()` route deepseek-tui-settings:
+/// `~/.deepseek/config.toml`.
+pub fn deepseek_config_path(home: &Path) -> PathBuf {
+    home.join(".deepseek").join("config.toml")
+}
+
+/// Properti own `Object.prototype` di JS. Section header dengan nama
+/// ini menyalin referensi warisan (function/object) lalu assignment
+/// berikutnya memutasi prototipe/global, bukan own property ->
+/// fallback Node.
+const OBJECT_PROTO_NAMES: &[&str] = &[
+    "constructor",
+    "__defineGetter__",
+    "__defineSetter__",
+    "hasOwnProperty",
+    "__lookupGetter__",
+    "__lookupSetter__",
+    "isPrototypeOf",
+    "propertyIsEnumerable",
+    "toString",
+    "valueOf",
+    "__proto__",
+    "toLocaleString",
+];
+
+fn is_js_word_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
+}
+
+/// Cocokkan `/^(\w+)\s*=\s*"([^"]*)"$/` pada baris yang sudah
+/// di-trim. Mengembalikan (key, value).
+fn match_quoted_assignment(line: &str) -> Option<(String, String)> {
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() && is_js_word_byte(bytes[i]) {
+        i += 1;
+    }
+    if i == 0 {
+        return None;
+    }
+    let key = &line[..i];
+    let rest = line[i..].trim_start_matches(js_ws);
+    let rest = rest.strip_prefix('=')?;
+    let rest = rest.trim_start_matches(js_ws);
+    let inner = rest.strip_prefix('"')?.strip_suffix('"')?;
+    if inner.contains('"') {
+        return None;
+    }
+    Some((key.to_string(), inner.to_string()))
+}
+
+/// Cocokkan `/^(\w+)\s*=\s*(.+)$/` pada baris yang sudah di-trim.
+fn match_unquoted_assignment(line: &str) -> Option<(String, String)> {
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() && is_js_word_byte(bytes[i]) {
+        i += 1;
+    }
+    if i == 0 {
+        return None;
+    }
+    let key = &line[..i];
+    let rest = line[i..].trim_start_matches(js_ws);
+    let rest = rest.strip_prefix('=')?;
+    let rest = rest.trim_start_matches(js_ws);
+    if rest.is_empty() {
+        return None;
+    }
+    Some((key.to_string(), rest.trim_matches(js_ws).to_string()))
+}
+
+/// Cocokkan `/^\[([^\]]+)\]$/` pada baris yang sudah di-trim.
+fn match_section_header(line: &str) -> Option<&str> {
+    let inner = line.strip_prefix('[')?.strip_suffix(']')?;
+    if inner.is_empty() || inner.contains(']') {
+        return None;
+    }
+    Some(inner)
+}
+
+/// Lone CR / U+2028 / U+2029: terminator baris JS yang membuat
+/// `^`/`$`/`.` regex parser berbeda dari split baris biasa ->
+/// fallback Node.
+fn has_unsupported_line_terminator(text: &str) -> bool {
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\r' && chars.peek() != Some(&'\n') {
+            return true;
+        }
+        if c == '\u{2028}' || c == '\u{2029}' {
+            return true;
+        }
+    }
+    false
+}
+
+/// `parseToml(content)` route deepseek-tui-settings persis:
+/// `[section]`, `key = "value"`, `key = value`. None = fallback Node.
+pub fn parse_deepseek_toml(content: &str) -> Option<Value> {
+    if has_unsupported_line_terminator(content) {
+        return None;
+    }
+    let mut result = Map::new();
+    // None = root; Some(key) = section object yang sedang aktif.
+    let mut current: Option<String> = None;
+    // Section header yang menimpa nilai string truthy: assignment
+    // berikutnya pada primitive melempar TypeError (strict mode).
+    let mut current_primitive = false;
+    for raw_line in content.split('\n') {
+        let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+        let trimmed = line.trim_matches(js_ws);
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        if let Some(name) = match_section_header(trimmed) {
+            if OBJECT_PROTO_NAMES.contains(&name) {
+                return None;
+            }
+            let is_object = matches!(result.get(name), Some(Value::Object(_)));
+            let is_falsy = match result.get(name) {
+                None | Some(Value::Null) => true,
+                Some(Value::Bool(b)) => !*b,
+                Some(Value::String(s)) => s.is_empty(),
+                Some(Value::Number(n)) => n.as_f64() == Some(0.0),
+                Some(_) => false,
+            };
+            if !is_object && is_falsy {
+                result.insert(name.to_string(), Value::Object(Map::new()));
+            }
+            if matches!(result.get(name), Some(Value::Object(_))) {
+                current = Some(name.to_string());
+                current_primitive = false;
+            } else {
+                current = None;
+                current_primitive = true;
+            }
+            continue;
+        }
+        let assignment = match match_quoted_assignment(trimmed) {
+            Some(pair) => Some(pair),
+            None => match_unquoted_assignment(trimmed),
+        };
+        if let Some((key, value)) = assignment {
+            if key == "__proto__" || current_primitive {
+                return None;
+            }
+            let target = match current.as_deref() {
+                None => &mut result,
+                Some(name) => match result.get_mut(name) {
+                    Some(Value::Object(map)) => map,
+                    _ => return None,
+                },
+            };
+            target.insert(key, Value::String(value));
+        }
+    }
+    Some(Value::Object(result))
+}
+
+/// `hasYurRouterConfig(config)` route deepseek-tui-settings.
+pub fn deepseek_has_yur(settings: &Value) -> bool {
+    let Value::Object(map) = settings else {
+        return false;
+    };
+    if !matches!(map.get("provider"), Some(Value::String(s)) if s == "openai") {
+        return false;
+    }
+    let Some(Value::Object(section)) = map.get("providers.openai") else {
+        return false;
+    };
+    let Some(Value::String(base_url)) = section.get("base_url") else {
+        return false;
+    };
+    if base_url.is_empty() {
+        return false;
+    }
+    base_url.contains("localhost") || base_url.contains("127.0.0.1") || base_url.contains("0.0.0.0")
+}
+
+/// GET /api/cli-tools/deepseek-tui-settings.
+pub fn deepseek_settings_response(home: &Path, which_ok: bool) -> Option<Value> {
+    let config_path = deepseek_config_path(home);
+    let installed = which_ok || path_exists(&config_path);
+    let mut out = Map::new();
+    if !installed {
+        out.insert("installed".into(), json!(false));
+        out.insert("settings".into(), Value::Null);
+        out.insert("message".into(), json!(DEEPSEEK_NOT_INSTALLED));
+        return Some(Value::Object(out));
+    }
+    // readConfigToml: ENOENT -> ""; error baca lain -> fallback Node
+    // (JS melempar lalu route menjawab 500).
+    let text = match read_text_capped_raw(&config_path) {
+        ReadText::Missing => String::new(),
+        ReadText::Text(text) => text,
+        ReadText::Fallback => return None,
+    };
+    let settings = parse_deepseek_toml(&text)?;
+    let has_yur = deepseek_has_yur(&settings);
+    let config_path = config_path.to_str()?;
+    out.insert("installed".into(), json!(true));
+    out.insert("settings".into(), js_ordered(&settings));
+    out.insert("hasYurRouter".into(), json!(has_yur));
+    out.insert("configPath".into(), json!(config_path));
+    Some(Value::Object(out))
+}
+
+pub fn deepseek_route_response() -> Option<Value> {
+    let home = home_from_env()?;
+    deepseek_settings_response(&home, cli_found("deepseek"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2184,6 +2473,191 @@ mod tests {
         );
         assert_eq!(settings["planModeApiProvider"], Value::Null);
         assert_eq!(v["hasYurRouter"], json!(true));
+        std::fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
+    fn codex_settings_output_dan_raw_config() {
+        let home = std::env::temp_dir().join(format!("yur-codex-test-{}", std::process::id()));
+        let config_path = codex_config_path(&home);
+        let _ = std::fs::remove_dir_all(&home);
+
+        let v = codex_settings_response(&home, false).unwrap();
+        assert_eq!(
+            serde_json::to_string(&v).unwrap(),
+            r#"{"installed":false,"config":null,"message":"Codex CLI is not installed"}"#
+        );
+
+        // which true tanpa file -> config null, hasYurRouter false.
+        let v = codex_settings_response(&home, true).unwrap();
+        assert_eq!(
+            serde_json::to_string(&v).unwrap(),
+            format!(
+                r#"{{"installed":true,"config":null,"hasYurRouter":false,"configPath":"{}"}}"#,
+                config_path.to_str().unwrap()
+            )
+        );
+
+        std::fs::create_dir_all(config_path.parent().unwrap()).unwrap();
+        // String kosong -> config "", hasYurRouter false (falsy di JS).
+        std::fs::write(&config_path, "").unwrap();
+        let v = codex_settings_response(&home, false).unwrap();
+        assert_eq!(v["installed"], json!(true));
+        assert_eq!(v["config"], json!(""));
+        assert_eq!(v["hasYurRouter"], json!(false));
+
+        // Substring check pada isi mentah, bukan parse TOML.
+        std::fs::write(
+            &config_path,
+            "model = \"m\"\nmodel_provider = \"yurrouter\"\n",
+        )
+        .unwrap();
+        let v = codex_settings_response(&home, false).unwrap();
+        assert_eq!(v["hasYurRouter"], json!(true));
+        assert_eq!(
+            v["config"],
+            json!("model = \"m\"\nmodel_provider = \"yurrouter\"\n")
+        );
+
+        std::fs::write(&config_path, "[model_providers.yurrouter]\nname = \"x\"\n").unwrap();
+        let v = codex_settings_response(&home, false).unwrap();
+        assert_eq!(v["hasYurRouter"], json!(true));
+
+        // File dihapus -> tidak terpasang lagi bila which false.
+        std::fs::remove_file(&config_path).unwrap();
+        let v = codex_settings_response(&home, false).unwrap();
+        assert_eq!(v["installed"], json!(false));
+
+        // Error baca (direktori) / non-UTF8 -> fallback Node.
+        std::fs::create_dir_all(&config_path).unwrap();
+        assert_eq!(codex_settings_response(&home, false), None);
+        std::fs::remove_dir_all(&config_path).unwrap();
+        std::fs::write(&config_path, [0xff, 0xfe]).unwrap();
+        assert_eq!(codex_settings_response(&home, false), None);
+        std::fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
+    fn deepseek_tui_parser_dan_output() {
+        let home = std::env::temp_dir().join(format!("yur-deepseek-test-{}", std::process::id()));
+        let config_path = deepseek_config_path(&home);
+        let _ = std::fs::remove_dir_all(&home);
+
+        let v = deepseek_settings_response(&home, false).unwrap();
+        assert_eq!(
+            serde_json::to_string(&v).unwrap(),
+            r#"{"installed":false,"settings":null,"message":"DeepSeek TUI is not installed"}"#
+        );
+
+        // which true tanpa file -> settings {}.
+        let v = deepseek_settings_response(&home, true).unwrap();
+        assert_eq!(
+            serde_json::to_string(&v).unwrap(),
+            format!(
+                r#"{{"installed":true,"settings":{{}},"hasYurRouter":false,"configPath":"{}"}}"#,
+                config_path.to_str().unwrap()
+            )
+        );
+
+        std::fs::create_dir_all(config_path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &config_path,
+            "# comment\r\nprovider = \"openai\"\r\n\r\n[providers.openai]\r\nbase_url = \"http://localhost:20129/v1\"\r\napi_key = \"k\"\r\nignored line\r\n[providers.openai]\r\nmodel = \"m\"\r\n",
+        )
+        .unwrap();
+        let v = deepseek_settings_response(&home, false).unwrap();
+        assert_eq!(v["installed"], json!(true));
+        assert_eq!(v["hasYurRouter"], json!(true));
+        assert_eq!(
+            serde_json::to_string(&v).unwrap(),
+            format!(
+                r#"{{"installed":true,"settings":{{"provider":"openai","providers.openai":{{"base_url":"http://localhost:20129/v1","api_key":"k","model":"m"}}}},"hasYurRouter":true,"configPath":"{}"}}"#,
+                config_path.to_str().unwrap()
+            )
+        );
+
+        // Urutan kunci integer-like JS + nilai unquoted + spasi NBSP/BOM.
+        let parsed =
+            parse_deepseek_toml("\u{feff} 10 = \"ten\"\n2 = two\nkey = \"a b\"\nsection = \"x\"\n")
+                .unwrap();
+        assert_eq!(
+            serde_json::to_string(&js_ordered(&parsed)).unwrap(),
+            r#"{"2":"two","10":"ten","key":"a b","section":"x"}"#
+        );
+
+        // Varian hasYurRouter.
+        for (raw, expect) in [
+            (
+                "provider = \"openai\"\n[providers.openai]\nbase_url = \"http://127.0.0.1:1\"\n",
+                true,
+            ),
+            (
+                "provider = \"openai\"\n[providers.openai]\nbase_url = \"http://0.0.0.0:1\"\n",
+                true,
+            ),
+            (
+                "provider = \"openai\"\n[providers.openai]\nbase_url = \"http://example.com\"\n",
+                false,
+            ),
+            (
+                "provider = \"deepseek\"\n[providers.openai]\nbase_url = \"http://localhost:1\"\n",
+                false,
+            ),
+            (
+                "provider = \"openai\"\n[providers.openai]\nbase_url = \"\"\n",
+                false,
+            ),
+            (
+                "provider = \"openai\"\n[providers.openai]\nbase_url = local\n",
+                false,
+            ),
+            (
+                "provider = \"openai\"\n[providers.openai]\nbase_url = false\n",
+                false,
+            ),
+            (
+                "provider = \"openai\"\n[providers.openai]\nbase_url = 1\n",
+                false,
+            ),
+            (
+                "provider = \"openai\"\n[providers.openai]\nother = \"x\"\n",
+                false,
+            ),
+            (
+                "[providers.openai]\nbase_url = \"http://localhost\"\n",
+                false,
+            ),
+        ] {
+            std::fs::write(&config_path, raw).unwrap();
+            let v = deepseek_settings_response(&home, false).unwrap();
+            assert_eq!(v["hasYurRouter"], json!(expect), "raw={raw}");
+        }
+
+        // Key/section prototipe, lone CR, U+2028, non-UTF8, direktori -> fallback.
+        for raw in [
+            "__proto__ = \"x\"",
+            "[constructor]\nx = \"1\"",
+            "[toString]\na = \"x\"",
+            "provider = \"openai\"\r[providers.openai]",
+            "provider = \"openai\"\u{2028}provider = \"x\"",
+            // Section menimpa string truthy lalu assignment -> TypeError JS.
+            "section = \"x\"\n[section]\na = \"y\"",
+        ] {
+            std::fs::write(&config_path, raw).unwrap();
+            assert_eq!(
+                deepseek_settings_response(&home, false),
+                None,
+                "raw={raw:?}"
+            );
+        }
+        // Section menimpa string truthy TANPA assignment sesudahnya: tidak melempar.
+        let parsed = parse_deepseek_toml("section = \"x\"\n[section]\n").unwrap();
+        assert_eq!(parsed["section"], json!("x"));
+        std::fs::write(&config_path, [0xff, 0xfe]).unwrap();
+        assert_eq!(deepseek_settings_response(&home, false), None);
+        std::fs::remove_file(&config_path).unwrap();
+        std::fs::create_dir_all(&config_path).unwrap();
+        assert_eq!(deepseek_settings_response(&home, false), None);
         std::fs::remove_dir_all(&home).ok();
     }
 }

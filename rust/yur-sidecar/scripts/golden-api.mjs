@@ -16809,13 +16809,508 @@ CREATE TABLE yurRoutingLog (
   } finally { pub41.child.kill(); }
 }
 
+// ===== Batch API #42: cli-tools codex-settings + deepseek-tui-settings read-only =====
+// GET /api/cli-tools/codex-settings (HOME/.codex/config.toml, raw string) +
+// GET /api/cli-tools/deepseek-tui-settings (HOME/.deepseek/config.toml,
+// parser TOML line-based). Referensi route JS direplikasi persis;
+// konstanta dikunci source assert.
+{
+  const net = await import("node:net");
+  const repoRoot42 = path.resolve(here, "../../..");
+  const codexRouteSrc42 = fs.readFileSync(
+    path.join(repoRoot42, "src/app/api/cli-tools/codex-settings/route.js"), "utf8");
+  const deepseekRouteSrc42 = fs.readFileSync(
+    path.join(repoRoot42, "src/app/api/cli-tools/deepseek-tui-settings/route.js"), "utf8");
+  check("batch42 source assert codex settings",
+    [codexRouteSrc42.includes('const getCodexConfigPath = () => path.join(getCodexDir(), "config.toml");'),
+     codexRouteSrc42.includes('const command = isWindows ? "where codex" : "which codex";'),
+     codexRouteSrc42.includes('if (error.code === "ENOENT") return null;'),
+     codexRouteSrc42.includes('if (!config) return false;'),
+     codexRouteSrc42.includes('return config.includes("model_provider = \\"yurrouter\\"") || config.includes("[model_providers.yurrouter]");'),
+     codexRouteSrc42.includes('message: "Codex CLI is not installed",'),
+     codexRouteSrc42.includes('return NextResponse.json({ error: "Failed to check codex settings" }, { status: 500 });')],
+    [true, true, true, true, true, true, true]);
+  check("batch42 source assert deepseek-tui settings",
+    [deepseekRouteSrc42.includes('const getDeepSeekConfigPath = () => path.join(getDeepSeekDir(), "config.toml");'),
+     deepseekRouteSrc42.includes('const command = isWindows ? "where deepseek" : "which deepseek";'),
+     deepseekRouteSrc42.includes('const lines = content.split(/\\r?\\n/);'),
+     deepseekRouteSrc42.includes('const sectionMatch = trimmed.match(/^\\[([^\\]]+)\\]$/);'),
+     deepseekRouteSrc42.includes('const keyValueMatch = trimmed.match(/^(\\w+)\\s*=\\s*"([^"]*)"$/);'),
+     deepseekRouteSrc42.includes('const unquotedMatch = trimmed.match(/^(\\w+)\\s*=\\s*(.+)$/);'),
+     deepseekRouteSrc42.includes('if (error.code === "ENOENT") return "";'),
+     deepseekRouteSrc42.includes('if (provider !== "openai") return false;'),
+     deepseekRouteSrc42.includes('if (!openaiSection?.base_url) return false;'),
+     deepseekRouteSrc42.includes('return /localhost|127\\.0\\.0\\.1|0\\.0\\.0\\.0/.test(openaiSection.base_url);'),
+     deepseekRouteSrc42.includes('message: "DeepSeek TUI is not installed"'),
+     deepseekRouteSrc42.includes('return NextResponse.json({ error: "Failed to check deepseek-tui settings" }, { status: 500 });')],
+    [true, true, true, true, true, true, true, true, true, true, true, true]);
+
+  const binFake42 = path.join(tmp, "bin42-fake");
+  const binEmpty42 = path.join(tmp, "bin42-empty");
+  fs.mkdirSync(binFake42, { recursive: true });
+  fs.mkdirSync(binEmpty42, { recursive: true });
+  for (const name of ["codex", "deepseek"]) {
+    fs.writeFileSync(path.join(binFake42, name),
+      "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  }
+  const PATH42_INSTALLED = `${binFake42}:/usr/bin:/bin`;
+  const PATH42_NOT = `${binEmpty42}:/usr/bin:/bin`;
+  const home42 = path.join(tmp, "home42");
+  const home42b = path.join(tmp, "home42b");
+  const write42 = (file, content) => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, content);
+  };
+  const codexPath42 = path.join(home42, ".codex", "config.toml");
+  const deepseekPath42 = path.join(home42, ".deepseek", "config.toml");
+
+  const refHasYurCodex42 = (config) => {
+    if (!config) return false;
+    return config.includes('model_provider = "yurrouter"')
+      || config.includes("[model_providers.yurrouter]");
+  };
+  const refCodex42 = (home, whichOk) => {
+    const cp = path.join(home, ".codex", "config.toml");
+    let installed = whichOk;
+    if (!installed) {
+      try { fs.accessSync(cp); installed = true; } catch { installed = false; }
+    }
+    if (!installed) {
+      return { installed: false, config: null, message: "Codex CLI is not installed" };
+    }
+    let config;
+    try {
+      config = fs.readFileSync(cp, "utf-8");
+    } catch (error) {
+      if (error.code === "ENOENT") config = null;
+      else throw error;
+    }
+    return {
+      installed: true,
+      config,
+      hasYurRouter: refHasYurCodex42(config),
+      configPath: cp,
+    };
+  };
+  const parseToml42 = (content) => {
+    const result = {};
+    let currentSection = result;
+    const lines = content.split(/\r?\n/);
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith("#")) continue;
+      const sectionMatch = trimmed.match(/^\[([^\]]+)\]$/);
+      if (sectionMatch) {
+        const sectionName = sectionMatch[1];
+        if (!result[sectionName]) result[sectionName] = {};
+        currentSection = result[sectionName];
+        continue;
+      }
+      const keyValueMatch = trimmed.match(/^(\w+)\s*=\s*"([^"]*)"$/);
+      if (keyValueMatch) {
+        currentSection[keyValueMatch[1]] = keyValueMatch[2];
+        continue;
+      }
+      const unquotedMatch = trimmed.match(/^(\w+)\s*=\s*(.+)$/);
+      if (unquotedMatch) {
+        currentSection[unquotedMatch[1]] = unquotedMatch[2].trim();
+      }
+    }
+    return result;
+  };
+  const refHasYurDeepseek42 = (config) => {
+    if (!config) return false;
+    const provider = config.provider;
+    if (provider !== "openai") return false;
+    const openaiSection = config["providers.openai"];
+    if (!openaiSection?.base_url) return false;
+    return /localhost|127\.0\.0\.1|0\.0\.0\.0/.test(openaiSection.base_url);
+  };
+  const refDeepseek42 = (home, whichOk) => {
+    const cp = path.join(home, ".deepseek", "config.toml");
+    let installed = whichOk;
+    if (!installed) {
+      try { fs.accessSync(cp); installed = true; } catch { installed = false; }
+    }
+    if (!installed) {
+      return { installed: false, settings: null, message: "DeepSeek TUI is not installed" };
+    }
+    let toml;
+    try {
+      toml = fs.readFileSync(cp, "utf-8");
+    } catch (error) {
+      if (error.code === "ENOENT") toml = "";
+      else throw error;
+    }
+    const config = parseToml42(toml);
+    return {
+      installed: true,
+      settings: config,
+      hasYurRouter: refHasYurDeepseek42(config),
+      configPath: cp,
+    };
+  };
+
+  const CODEX42 = "model = \"gpt-5\"\n"
+    + "model_provider = \"yurrouter\"\n"
+    + "[model_providers.yurrouter]\n"
+    + "name = \"YurRouter\"\n"
+    + "base_url = \"http://localhost:20129/v1\"\n";
+  const DEEPSEEK42 = "# YurRouter config\n"
+    + "provider = \"openai\"\n"
+    + "extra = unquoted value\n"
+    + "10 = \"ten\"\n"
+    + "2 = \"two\"\n"
+    + "\n"
+    + "[providers.openai]\n"
+    + "base_url = \"http://localhost:20129/v1\"\n"
+    + "api_key = \"sk-test\"\n"
+    + "model = \"deepseek-chat\"\n"
+    + "unknown line\n"
+    + "\n"
+    + "[providers.openai]\n"
+    + "temperature = 0.7\n";
+  write42(codexPath42, CODEX42);
+  write42(deepseekPath42, DEEPSEEK42);
+
+  const h42Codex = "/api/cli-tools/codex-settings";
+  const h42Deepseek = "/api/cli-tools/deepseek-tui-settings";
+  const cli42 = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    HOME: home42, PATH: PATH42_INSTALLED,
+  });
+  try {
+    const hitsCli42 = fallbackHits;
+    const rCodex = await rawReq(cli42.port, h42Codex, auth);
+    check("codex-settings terpasang persis referensi + urutan kunci",
+      [rCodex.status, rCodex.headers.vary,
+       Object.keys(rCodex.json || {}), rCodex.json],
+      [200, "Origin", ["installed", "config", "hasYurRouter", "configPath"],
+       refCodex42(home42, true)]);
+    const rDeepseek = await rawReq(cli42.port, h42Deepseek, auth);
+    check("deepseek-tui-settings terpasang persis referensi + urutan kunci",
+      [rDeepseek.status, rDeepseek.headers.vary,
+       Object.keys(rDeepseek.json || {}), rDeepseek.json],
+      [200, "Origin", ["installed", "settings", "hasYurRouter", "configPath"],
+       refDeepseek42(home42, true)]);
+    check("deepseek-tui-settings urutan kunci settings JS",
+      [Object.keys(rDeepseek.json?.settings || {}),
+       Object.keys(rDeepseek.json?.settings?.["providers.openai"] || {})],
+      [["2", "10", "provider", "extra", "providers.openai"],
+       ["base_url", "api_key", "model", "temperature"]]);
+    check("codex-settings body byte-identik JSON.stringify referensi",
+      rCodex.body, JSON.stringify(refCodex42(home42, true)));
+    check("deepseek-tui-settings body byte-identik JSON.stringify referensi",
+      rDeepseek.body, JSON.stringify(refDeepseek42(home42, true)));
+    check("codex-settings query diabaikan",
+      (await rawReq(cli42.port, `${h42Codex}?x=1`, auth)).json,
+      refCodex42(home42, true));
+    check("deepseek-tui-settings query diabaikan",
+      (await rawReq(cli42.port, `${h42Deepseek}?x=1`, auth)).json,
+      refDeepseek42(home42, true));
+    check("codex-settings CLI token",
+      (await rawReq(cli42.port, h42Codex,
+        { "x-9r-cli-token": CLI_TOKEN })).json,
+      refCodex42(home42, true));
+    check("deepseek-tui-settings CLI token",
+      (await rawReq(cli42.port, h42Deepseek,
+        { "x-9r-cli-token": CLI_TOKEN })).json,
+      refDeepseek42(home42, true));
+    for (const [label, p] of [["codex", h42Codex], ["deepseek", h42Deepseek]]) {
+      const r = await rawReq(cli42.port, p);
+      check(`${label}-settings anon 401 + vary`,
+        [r.status, r.json, r.headers.vary],
+        [401, { error: "Unauthorized" }, "Origin"]);
+    }
+    setSettings({ requireLogin: false });
+    check("codex/deepseek requireLogin=false lokal 200 + origin asing 401",
+      [(await rawReq(cli42.port, h42Codex,
+         { host: `127.0.0.1:${cli42.port}` })).status,
+       (await rawReq(cli42.port, h42Codex,
+         { origin: "https://evil.example" })).status,
+       (await rawReq(cli42.port, h42Deepseek,
+         { host: `127.0.0.1:${cli42.port}` })).status,
+       (await rawReq(cli42.port, h42Deepseek,
+         { origin: "https://evil.example" })).status],
+      [200, 401, 200, 401]);
+    setSettings({ password: "$2a$hash" });
+
+    // Varian isi codex config.toml yang tetap dijawab Rust (raw string).
+    for (const [label, content] of [
+      ["file hilang", null],
+      ["empty", ""],
+      ["model_provider saja", 'model_provider = "yurrouter"'],
+      ["section saja", "[model_providers.yurrouter]"],
+      ["substring di tengah", 'x = "pre model_provider = \\"yurrouter\\" post"'],
+      ["single quote", "model_provider = 'yurrouter'"],
+      ["spasi beda", 'model_provider  =  "yurrouter"'],
+      ["CRLF", 'model = "m"\r\nmodel_provider = "yurrouter"\r\n'],
+      ["BOM + unicode", '\uFEFFmodel = "h\u00e9llo \ud83c\udd93"\n'],
+      ["U+2028 di nilai", 'note = "a\u2028b"\nmodel = "m"'],
+      ["JSON-like", '{"model_provider": "yurrouter"}'],
+      ["section di komentar", '# [model_providers.yurrouter]\nmodel = "m"'],
+    ]) {
+      if (content === null) fs.rmSync(codexPath42);
+      else write42(codexPath42, content);
+      const r = await rawReq(cli42.port, h42Codex, auth);
+      const ref = refCodex42(home42, true);
+      check(`codex-settings ${label} sesuai referensi`,
+        [r.status, r.json, r.body],
+        [200, ref, JSON.stringify(ref)]);
+    }
+    write42(codexPath42, CODEX42);
+    check("codex-settings pulih sesudah varian",
+      (await rawReq(cli42.port, h42Codex, auth)).json,
+      refCodex42(home42, true));
+
+    // Fallback codex: >1 MiB, non-UTF8, direktori.
+    for (const [label, prepare] of [
+      ["file >1 MiB", () => write42(codexPath42, " ".repeat(1024 * 1024 + 10))],
+      ["non-UTF8", () => { fs.rmSync(codexPath42, { force: true });
+        write42(codexPath42, Buffer.from([0xff, 0xfe, 0x00])); }],
+      ["direktori", () => { fs.rmSync(codexPath42, { force: true });
+        fs.mkdirSync(codexPath42, { recursive: true }); }],
+    ]) {
+      prepare();
+      const hits = fallbackHits;
+      const r = await rawReq(cli42.port, h42Codex, auth);
+      check(`codex-settings ${label} fallback Node`,
+        [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+        [200, true, h42Codex, hits + 1]);
+    }
+    fs.rmSync(codexPath42, { recursive: true, force: true });
+    write42(codexPath42, CODEX42);
+    check("codex-settings pulih sesudah fallback",
+      (await rawReq(cli42.port, h42Codex, auth)).json,
+      refCodex42(home42, true));
+
+    // Varian isi deepseek config.toml yang tetap dijawab Rust.
+    for (const [label, content] of [
+      ["file hilang", null],
+      ["empty", ""],
+      ["komentar dan kosong", "# c\n\n   \n# d"],
+      ["root saja", 'provider = "openai"'],
+      ["quoted dengan spasi", 'k = "a b"'],
+      ["quoted berisi sama-dengan", 'k = "a=b"'],
+      ["unquoted berisi sama-dengan", 'k = a=b'],
+      ["quoted plus komentar", 'k = "a" # komentar'],
+      ["quote di tengah", 'k = "a\\"b"'],
+      ["key non-ASCII diabaikan", '\u00e9 = "x"\nprovider = "openai"'],
+      ["key konstruktor own", 'constructor = "x"'],
+      ["integer-like root dan section",
+        '10 = "ten"\n2 = "two"\n[s10]\nb = "b"\n2 = "two"\n[s2]\na = "a"\n10 = "ten"'],
+      ["duplikat section", '[s]\na = "1"\n[s]\nb = "2"'],
+      ["section string tanpa assignment", 'section = "x"\n[section]\n'],
+      ["section string kosong ditimpa object",
+        'section = ""\n[section]\na = "y"'],
+      ["duplikat key urutan tetap", 'a = "1"\nb = "2"\na = "3"'],
+      ["section string lalu section lain",
+        'section = "x"\n[section]\n[other]\na = "y"'],
+      ["baris bertitik diabaikan",
+        'providers.openai = "x"\n[providers.openai]\n'],
+      ["malformed diabaikan",
+        '= "x"\nkey =\nbad line\nprovider = "openai"'],
+      ["BOM + NBSP + CRLF",
+        '\uFEFF\u00A0provider\u00A0=\u00A0"openai"\u00A0\r\n[providers.openai]\r\nbase_url = "http://localhost:20129/v1"\r\n'],
+      ["trailing newline ganda", 'provider = "openai"\n\n'],
+    ]) {
+      if (content === null) fs.rmSync(deepseekPath42);
+      else write42(deepseekPath42, content);
+      const r = await rawReq(cli42.port, h42Deepseek, auth);
+      const ref = refDeepseek42(home42, true);
+      check(`deepseek-tui-settings ${label} sesuai referensi`,
+        [r.status, r.json, r.body],
+        [200, ref, JSON.stringify(ref)]);
+    }
+
+    // Varian hasYurRouter deepseek-tui.
+    for (const [label, content] of [
+      ["localhost", 'provider = "openai"\n[providers.openai]\nbase_url = "http://localhost:20129/v1"'],
+      ["127.0.0.1", 'provider = "openai"\n[providers.openai]\nbase_url = "http://127.0.0.1:20129/v1"'],
+      ["0.0.0.0", 'provider = "openai"\n[providers.openai]\nbase_url = "http://0.0.0.0:20129/v1"'],
+      ["host remote", 'provider = "openai"\n[providers.openai]\nbase_url = "https://api.example/v1"'],
+      ["LOCALHOST kapital", 'provider = "openai"\n[providers.openai]\nbase_url = "http://LOCALHOST:1"'],
+      ["substring localhost", 'provider = "openai"\n[providers.openai]\nbase_url = "http://mylocalhost.example"'],
+      ["base_url kosong", 'provider = "openai"\n[providers.openai]\nbase_url = ""'],
+      ["provider deepseek", 'provider = "deepseek"\n[providers.openai]\nbase_url = "http://localhost:1"'],
+      ["provider hilang", '[providers.openai]\nbase_url = "http://localhost:1"'],
+      ["provider unquoted openai", 'provider = openai\n[providers.openai]\nbase_url = "http://localhost:1"'],
+      ["base_url unquoted 127", 'provider = "openai"\n[providers.openai]\nbase_url = 127.0.0.1:20129'],
+      ["base_url unquoted 0", 'provider = "openai"\n[providers.openai]\nbase_url = 0.0.0.0:1'],
+      ["base_url unquoted local", 'provider = "openai"\n[providers.openai]\nbase_url = local'],
+      ["section openai string", 'provider = "openai"\nproviders.openai = "x"\n[providers.openai]\n'],
+      ["section openai angka-like", 'provider = "openai"\n[providers.openai]\nbase_url = 1'],
+    ]) {
+      write42(deepseekPath42, content);
+      const r = await rawReq(cli42.port, h42Deepseek, auth);
+      const ref = refDeepseek42(home42, true);
+      check(`deepseek-tui-settings hasYur ${label} sesuai referensi`,
+        [r.status, r.json?.hasYurRouter, r.json, r.body],
+        [200, ref.hasYurRouter, ref, JSON.stringify(ref)]);
+    }
+
+    // Fallback deepseek: parser tidak aman / >1 MiB / non-UTF8 / direktori.
+    for (const [label, content] of [
+      ["key __proto__", '__proto__ = "x"'],
+      ["section constructor", '[constructor]\na = "x"'],
+      ["section toString", '[toString]\na = "x"'],
+      ["section __proto__", '[__proto__]\na = "x"'],
+      ["lone CR", 'provider = "openai"\r[providers.openai]'],
+      ["U+2028", 'provider = "openai"\u2028provider = "x"'],
+      ["U+2029", 'provider = "openai"\u2029provider = "x"'],
+      ["section menimpa string lalu assignment",
+        'section = "x"\n[section]\na = "y"'],
+    ]) {
+      write42(deepseekPath42, content);
+      const hits = fallbackHits;
+      const r = await rawReq(cli42.port, h42Deepseek, auth);
+      check(`deepseek-tui-settings ${label} fallback Node`,
+        [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+        [200, true, h42Deepseek, hits + 1]);
+    }
+    for (const [label, prepare] of [
+      ["file >1 MiB", () => write42(deepseekPath42, " ".repeat(1024 * 1024 + 10))],
+      ["non-UTF8", () => write42(deepseekPath42, Buffer.from([0xff, 0xfe, 0x00]))],
+      ["direktori", () => { fs.rmSync(deepseekPath42, { force: true });
+        fs.mkdirSync(deepseekPath42, { recursive: true }); }],
+    ]) {
+      prepare();
+      const hits = fallbackHits;
+      const r = await rawReq(cli42.port, h42Deepseek, auth);
+      check(`deepseek-tui-settings ${label} fallback Node`,
+        [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+        [200, true, h42Deepseek, hits + 1]);
+    }
+    fs.rmSync(deepseekPath42, { recursive: true, force: true });
+    write42(deepseekPath42, DEEPSEEK42);
+    check("deepseek-tui-settings pulih sesudah fallback",
+      (await rawReq(cli42.port, h42Deepseek, auth)).json,
+      refDeepseek42(home42, true));
+    check("codex/deepseek nol fallback kasus subset awal",
+      fallbackHits,
+      hitsCli42 + 3 + 8 + 3);
+  } finally { cli42.child.kill(); }
+
+  // Tanpa binary di PATH: deteksi via file config.
+  const cli42b = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    HOME: home42b, PATH: PATH42_NOT,
+  });
+  try {
+    const codexPath42b = path.join(home42b, ".codex", "config.toml");
+    const deepseekPath42b = path.join(home42b, ".deepseek", "config.toml");
+    for (const [label, p, keys, ref] of [
+      ["codex", h42Codex, ["installed", "config", "message"],
+        () => refCodex42(home42b, false)],
+      ["deepseek", h42Deepseek, ["installed", "settings", "message"],
+        () => refDeepseek42(home42b, false)],
+    ]) {
+      const r = await rawReq(cli42b.port, p, auth);
+      check(`${label}-settings tidak terpasang persis referensi + urutan kunci`,
+        [r.status, r.headers.vary, Object.keys(r.json || {}), r.json],
+        [200, "Origin", keys, ref()]);
+    }
+    write42(codexPath42b, "model_provider = \"yurrouter\"\n");
+    const cOnly = await rawReq(cli42b.port, h42Codex, auth);
+    check("codex-settings file saja -> terpasang",
+      [cOnly.status, cOnly.json], [200, refCodex42(home42b, false)]);
+    check("deepseek-tui-settings tetap belum terpasang",
+      (await rawReq(cli42b.port, h42Deepseek, auth)).json,
+      refDeepseek42(home42b, false));
+    write42(deepseekPath42b, "provider = \"openai\"\n[providers.openai]\nbase_url = \"http://127.0.0.1:1\"\n");
+    const dOnly = await rawReq(cli42b.port, h42Deepseek, auth);
+    check("deepseek-tui-settings file saja -> terpasang",
+      [dOnly.status, dOnly.json], [200, refDeepseek42(home42b, false)]);
+    fs.rmSync(codexPath42b);
+    check("codex-settings file dihapus -> tidak terpasang lagi",
+      (await rawReq(cli42b.port, h42Codex, auth)).json,
+      refCodex42(home42b, false));
+    fs.rmSync(deepseekPath42b);
+    check("deepseek-tui-settings file dihapus -> tidak terpasang lagi",
+      (await rawReq(cli42b.port, h42Deepseek, auth)).json,
+      refDeepseek42(home42b, false));
+  } finally { cli42b.child.kill(); }
+
+  // Varian method/path/HEAD/header ganda: fallback Node.
+  const cli42c = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    HOME: home42, PATH: PATH42_INSTALLED,
+  });
+  try {
+    for (const [base, label, encoded] of [
+      ["codex-settings", "codex", "/api/cli-tools/%63odex-settings"],
+      ["deepseek-tui-settings", "deepseek",
+        "/api/cli-tools/%64eepseek-tui-settings"],
+    ]) {
+      for (const [desc, method, p] of [
+        ["POST method", "POST", `/api/cli-tools/${base}`],
+        ["DELETE method", "DELETE", `/api/cli-tools/${base}`],
+        ["PUT method", "PUT", `/api/cli-tools/${base}`],
+        ["kapital", "GET", `/API/CLI-TOOLS/${base.toUpperCase()}`],
+        ["trailing slash", "GET", `/api/cli-tools/${base}/`],
+        ["subpath", "GET", `/api/cli-tools/${base}/extra`],
+        ["persen-encode", "GET", encoded],
+      ]) {
+        const hits = fallbackHits;
+        const r = await rawReq(cli42c.port, p, auth, method);
+        check(`${label}-settings varian ${desc} fallback Node`,
+          [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+          [200, true, p, hits + 1]);
+      }
+      {
+        const hits = fallbackHits;
+        const r = await rawReq(cli42c.port,
+          `/api/cli-tools/${base}`, auth, "HEAD");
+        check(`${label}-settings HEAD fallback Node`,
+          [r.status, fallbackHits], [200, hits + 1]);
+      }
+      {
+        const hits = fallbackHits;
+        const buf = await new Promise((resolve, reject) => {
+          const sock = net.connect(cli42c.port, "127.0.0.1", () => {
+            sock.write(`GET /api/cli-tools/${base} HTTP/1.1\r\n` +
+              "Host: 127.0.0.1\r\n" +
+              `Cookie: ${auth.cookie}\r\nx-yur-public: 1\r\n` +
+              "x-yur-public: 1\r\nConnection: close\r\n\r\n");
+          });
+          let data = "";
+          const timer = setTimeout(() => {
+            sock.destroy(); resolve(data);
+          }, 5000);
+          sock.on("data", (c) => data += c);
+          sock.on("end", () => { clearTimeout(timer); resolve(data); });
+          sock.on("error", (e) => { clearTimeout(timer); reject(e); });
+        });
+        check(`${label}-settings header x-yur-public ganda fallback`,
+          [buf.includes('"fallback":true'), fallbackHits],
+          [true, hits + 1]);
+      }
+    }
+  } finally { cli42c.child.kill(); }
+
+  // Mode publik: kedua route 404 sebelum handler.
+  const pub42 = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    YUR_PUBLIC_MODE: "1", HOME: home42, PATH: PATH42_INSTALLED,
+  });
+  try {
+    const pubHeaders42 = { "x-yur-public": "1", ...auth };
+    for (const p of [h42Codex, h42Deepseek]) {
+      const r = await rawReq(pub42.port, p, pubHeaders42);
+      check(`mode publik ${p} 42 404`,
+        [r.status, r.json, r.headers.vary],
+        [404, { error: "Not found" }, "Origin"]);
+    }
+  } finally { pub42.child.kill(); }
+}
+
 mock.close();
 db.close();
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`golden-api: ${pass}/${pass + fail} pass`);
 // Total korpus dikunci persis: batch baru wajib menaikkan angka ini
 // bersama ledger paritas (docs/rust-parity-ledger.md), bukan diam-diam.
-const EXPECTED_GOLDEN_TOTAL = 2539;
+const EXPECTED_GOLDEN_TOTAL = 2646;
 if (pass + fail !== EXPECTED_GOLDEN_TOTAL) {
   console.error(`golden-api: total ${pass + fail} != terkunci ${EXPECTED_GOLDEN_TOTAL}`);
   process.exit(1);
