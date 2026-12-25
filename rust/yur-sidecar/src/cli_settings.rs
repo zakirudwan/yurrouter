@@ -32,15 +32,31 @@
 //!   bila berprefix, `baseURL` = `provider.yurrouter.options.baseURL
 //!   || null`.
 //!
+//! Batch API #38: GET /api/cli-tools/copilot-settings read-only
+//! (docs/rust-parity-ledger.md). Cermin route GET
+//! `src/app/api/cli-tools/copilot-settings/route.js`:
+//! - Path per OS: `~/.config/Code/User/chatLanguageModels.json`
+//!   (POSIX non-darwin), `~/Library/Application Support/Code/User/
+//!   chatLanguageModels.json` (darwin); Windows -> fallback lewat
+//!   `home_from_env()`.
+//! - Baca JSONC trailing comma (`read_jsonc`), gagal/hilang =
+//!   `null`. Selalu `installed:true`.
+//! - `hasYurRouter` = config array dan `entry.name === "YurRouter"`;
+//!   elemen array `null` sebelum entri cocok membuat JS melempar
+//!   TypeError -> fallback Node.
+//! - `currentModel` / `currentUrl` = `entry?.models?.[0]?.id|url ||
+//!   null` (truthy; falsy -> null).
+//!
 //! Mutasi POST/DELETE tetap Node. Apa pun di luar subset pasti
 //! (file >1 MiB, non-UTF8, direktori, angka yang representasi
 //! serde-nya beda dari JSON.stringify JS, baseUrl/baseURL truthy
 //! non-string pada kilo, config.model truthy non-string pada
-//! opencode, nilai yang membuat helper hasYurRouter JS melempar
-//! TypeError) -> None = fallback Node utuh.
+//! opencode, elemen null pada array copilot, nilai yang membuat
+//! helper hasYurRouter JS melempar TypeError) -> None = fallback
+//! Node utuh.
 
 use serde_json::{json, Map, Value};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::api::{js_ordered, js_truthy, json_index_key};
 use crate::claude_settings::{cli_found, read_jsonc};
@@ -402,6 +418,100 @@ pub fn opencode_route_response() -> Option<Value> {
     opencode_settings_response(&home, cli_found("opencode"))
 }
 
+/// `getConfigPath()` route copilot-settings per platform.
+/// Windows tidak pernah sampai sini (home_from_env -> None).
+pub fn copilot_config_path(home: &Path) -> PathBuf {
+    if cfg!(target_os = "macos") {
+        home.join("Library")
+            .join("Application Support")
+            .join("Code")
+            .join("User")
+            .join("chatLanguageModels.json")
+    } else {
+        home.join(".config")
+            .join("Code")
+            .join("User")
+            .join("chatLanguageModels.json")
+    }
+}
+
+/// `getYurRouterEntry` + `hasYurRouterConfig` route copilot:
+/// scan kiri-ke-kanan sampai entri pertama `name === "YurRouter"`.
+/// Err(()) = elemen array `null` membuat `.name` JS melempar
+/// TypeError (respons 500 route JS -> fallback Node).
+fn copilot_yur_entry(config: Option<&Value>) -> Result<Option<&Value>, ()> {
+    let Some(Value::Array(items)) = config else {
+        return Ok(None);
+    };
+    for item in items {
+        match item {
+            // `entry.name` pada null/undefined melempar TypeError.
+            Value::Null => return Err(()),
+            Value::Object(map) => {
+                if matches!(map.get("name"), Some(Value::String(s)) if s == "YurRouter") {
+                    return Ok(Some(item));
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(None)
+}
+
+/// `entry?.models?.[0]?.id|url`: hanya elemen object yang punya
+/// properti id/url; truthy dipakai, falsy -> null.
+fn copilot_first_model(entry: Option<&Value>) -> Option<&Map<String, Value>> {
+    let Value::Object(map) = entry? else {
+        return None;
+    };
+    let first = match map.get("models")? {
+        Value::Array(items) => items.first()?,
+        Value::Object(models) => models.get("0")?,
+        _ => return None,
+    };
+    first.as_object()
+}
+
+/// GET /api/cli-tools/copilot-settings dengan `readConfig` JSONC
+/// (strip trailing comma lalu JSON.parse; gagal/hilang -> null).
+pub fn copilot_settings_response(home: &Path) -> Option<Value> {
+    let config_path = copilot_config_path(home);
+    let config = read_jsonc(&config_path)?;
+    let entry = copilot_yur_entry(config.as_ref()).ok()?;
+    let has_yur = entry.is_some();
+    let first = copilot_first_model(entry);
+    let current_model = first
+        .and_then(|m| m.get("id"))
+        .filter(|v| js_truthy(Some(v)))
+        .map(js_ordered)
+        .unwrap_or(Value::Null);
+    let current_url = first
+        .and_then(|m| m.get("url"))
+        .filter(|v| js_truthy(Some(v)))
+        .map(js_ordered)
+        .unwrap_or(Value::Null);
+    let config_path = config_path.to_str()?;
+    let mut out = Map::new();
+    out.insert("installed".into(), json!(true));
+    out.insert(
+        "config".into(),
+        match &config {
+            Some(v) => js_ordered(v),
+            None => Value::Null,
+        },
+    );
+    out.insert("hasYurRouter".into(), json!(has_yur));
+    out.insert("configPath".into(), json!(config_path));
+    out.insert("currentModel".into(), current_model);
+    out.insert("currentUrl".into(), current_url);
+    Some(Value::Object(out))
+}
+
+pub fn copilot_route_response() -> Option<Value> {
+    let home = home_from_env()?;
+    copilot_settings_response(&home)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -654,6 +764,125 @@ mod tests {
             serde_json::to_string(&v["settings"]["customModels"][0]["nested"]).unwrap(),
             r#"{"2":2,"b":1,"a":3}"#
         );
+        std::fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
+    fn copilot_yur_entry_varian_dan_type_error() {
+        assert_eq!(copilot_yur_entry(None), Ok(None));
+        assert_eq!(copilot_yur_entry(Some(&json!(null))), Ok(None));
+        assert_eq!(copilot_yur_entry(Some(&json!({}))), Ok(None));
+        assert_eq!(copilot_yur_entry(Some(&json!([]))), Ok(None));
+        assert_eq!(
+            copilot_yur_entry(Some(&json!([{"name": "Other"}]))),
+            Ok(None)
+        );
+        assert_eq!(
+            copilot_yur_entry(Some(&json!([
+                null,
+                {"name": "YurRouter"}
+            ]))),
+            Err(())
+        );
+        // find/some short-circuit pada entri cocok sebelum elemen null.
+        assert_eq!(
+            copilot_yur_entry(Some(&json!([
+                {"name": "YurRouter"},
+                null
+            ]))),
+            Ok(Some(&json!({"name": "YurRouter"})))
+        );
+        assert_eq!(
+            copilot_yur_entry(Some(&json!([
+                "x",
+                1,
+                false,
+                {"name": "YurRouter"}
+            ]))),
+            Ok(Some(&json!({"name": "YurRouter"})))
+        );
+    }
+
+    #[test]
+    fn copilot_settings_output_dan_fallback() {
+        let home = std::env::temp_dir().join(format!("yur-copilot-test-{}", std::process::id()));
+        let file = copilot_config_path(&home);
+        let dir = file.parent().unwrap();
+
+        // File hilang: config null, installed selalu true.
+        let v = copilot_settings_response(&home).unwrap();
+        assert_eq!(
+            serde_json::to_string(&v).unwrap(),
+            format!(
+                r#"{{"installed":true,"config":null,"hasYurRouter":false,"configPath":"{}","currentModel":null,"currentUrl":null}}"#,
+                file.to_str().unwrap()
+            )
+        );
+
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(
+            &file,
+            r#"[{"name":"Other","models":[{"id":"x","url":"u"}]},{"name":"YurRouter","models":[{"id":"m1","url":"http://localhost:20129/chat/completions","nested":{"b":1,"2":2,"a":3}}],"10":"x","2":"y"},]"#,
+        )
+        .unwrap();
+        let v = copilot_settings_response(&home).unwrap();
+        assert_eq!(v["installed"], json!(true));
+        assert_eq!(v["hasYurRouter"], json!(true));
+        assert_eq!(v["currentModel"], json!("m1"));
+        assert_eq!(
+            v["currentUrl"],
+            json!("http://localhost:20129/chat/completions")
+        );
+        assert_eq!(
+            serde_json::to_string(&v["config"][1]).unwrap(),
+            r#"{"2":"y","10":"x","name":"YurRouter","models":[{"id":"m1","url":"http://localhost:20129/chat/completions","nested":{"2":2,"b":1,"a":3}}]}"#
+        );
+
+        // models array elemen non-object / id falsy -> null.
+        std::fs::write(
+            &file,
+            r#"[{"name":"YurRouter","models":[{"id":"","url":false}]}]"#,
+        )
+        .unwrap();
+        let v = copilot_settings_response(&home).unwrap();
+        assert_eq!(v["hasYurRouter"], json!(true));
+        assert_eq!(v["currentModel"], Value::Null);
+        assert_eq!(v["currentUrl"], Value::Null);
+        std::fs::write(&file, r#"[{"name":"YurRouter","models":["x",1]}]"#).unwrap();
+        let v = copilot_settings_response(&home).unwrap();
+        assert_eq!(v["currentModel"], Value::Null);
+        assert_eq!(v["currentUrl"], Value::Null);
+
+        // models object dengan kunci "0".
+        std::fs::write(
+            &file,
+            r#"[{"name":"YurRouter","models":{"0":{"id":"m0","url":"u0"}}}]"#,
+        )
+        .unwrap();
+        let v = copilot_settings_response(&home).unwrap();
+        assert_eq!(v["currentModel"], json!("m0"));
+        assert_eq!(v["currentUrl"], json!("u0"));
+
+        // config bukan array -> hasYurRouter false, current null.
+        std::fs::write(&file, r#"{"name":"YurRouter"}"#).unwrap();
+        let v = copilot_settings_response(&home).unwrap();
+        assert_eq!(v["hasYurRouter"], json!(false));
+        assert_eq!(v["currentModel"], Value::Null);
+
+        // elemen null sebelum entri cocok -> JS TypeError -> fallback.
+        std::fs::write(&file, r#"[null,{"name":"YurRouter"}]"#).unwrap();
+        assert_eq!(copilot_settings_response(&home), None);
+
+        // JSON rusak -> config null (bukan fallback).
+        std::fs::write(&file, "{rusak").unwrap();
+        let v = copilot_settings_response(&home).unwrap();
+        assert_eq!(v["config"], Value::Null);
+        assert_eq!(v["hasYurRouter"], json!(false));
+
+        // angka format serde beda JS -> fallback.
+        std::fs::write(&file, r#"[{"name":"YurRouter","x":1.0}]"#).unwrap();
+        assert_eq!(copilot_settings_response(&home), None);
+
         std::fs::remove_dir_all(&home).ok();
     }
 
