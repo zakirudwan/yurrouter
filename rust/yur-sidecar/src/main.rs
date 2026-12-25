@@ -305,6 +305,11 @@ async fn main() {
         // tetap Node lewat proxy.
         .route("/api/cli-tools/devin-settings", any(api_route))
         .route("/api/cli-tools/openclaw-settings", any(api_route))
+        // Batch API #42: GET /api/cli-tools/codex-settings +
+        // GET /api/cli-tools/deepseek-tui-settings read-only;
+        // mutasi tetap Node lewat proxy.
+        .route("/api/cli-tools/codex-settings", any(api_route))
+        .route("/api/cli-tools/deepseek-tui-settings", any(api_route))
         // Batch API #29: GET /api/yur/health read-only
         // (yurHealthRollup -> matrix / stats model).
         .route("/api/yur/health", any(api_route))
@@ -473,6 +478,8 @@ const API_BATCH_PATHS: &[&str] = &[
     "/api/cli-tools/pi-settings",
     "/api/cli-tools/devin-settings",
     "/api/cli-tools/openclaw-settings",
+    "/api/cli-tools/codex-settings",
+    "/api/cli-tools/deepseek-tui-settings",
     "/api/yur/health",
     "/api/yur/notifications",
     "/api/yur/rtk/filters",
@@ -531,7 +538,7 @@ fn is_api_batch_path(decoded: &str) -> bool {
         || lower.starts_with("/api/usage/stats/")
         || lower.starts_with("/api/usage/history/")
         || lower.starts_with("/api/usage/keys/")
-        // Subpath cli-tools profiles + claude/kilo/cline/droid/opencode/copilot/omp/smelt/crush/pi/devin/openclaw-settings: sama.
+        // Subpath cli-tools profiles + claude/kilo/cline/droid/opencode/copilot/omp/smelt/crush/pi/devin/openclaw/codex/deepseek-tui-settings: sama.
         || lower.starts_with("/api/cli-tools/hermes-profiles/")
         || lower.starts_with("/api/cli-tools/codex-profiles/")
         || lower.starts_with("/api/cli-tools/claude-settings/")
@@ -546,6 +553,8 @@ fn is_api_batch_path(decoded: &str) -> bool {
         || lower.starts_with("/api/cli-tools/pi-settings/")
         || lower.starts_with("/api/cli-tools/devin-settings/")
         || lower.starts_with("/api/cli-tools/openclaw-settings/")
+        || lower.starts_with("/api/cli-tools/codex-settings/")
+        || lower.starts_with("/api/cli-tools/deepseek-tui-settings/")
         // Subpath yur/health + notifications + rtk/filters +
         // routing/config + evals: sama.
         || lower.starts_with("/api/yur/health/")
@@ -1016,6 +1025,8 @@ const API_BATCH2_PATHS: &[&str] = &[
     "/api/cli-tools/pi-settings",
     "/api/cli-tools/devin-settings",
     "/api/cli-tools/openclaw-settings",
+    "/api/cli-tools/codex-settings",
+    "/api/cli-tools/deepseek-tui-settings",
     "/api/yur/health",
     "/api/yur/notifications",
     "/api/yur/rtk/filters",
@@ -1852,6 +1863,24 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
                 // ~/.openclaw/openclaw.json + models.json
                 // per-agent; mutasi POST/DELETE tetap Node.
                 match cli_settings::openclaw_route_response() {
+                    Some(v) => Batch2::Allow(v, false),
+                    None => Batch2::Fallback,
+                }
+            }
+            "/api/cli-tools/codex-settings" => {
+                // Batch #42 read-only: GET status/isi mentah
+                // ~/.codex/config.toml dari HOME; mutasi
+                // POST/DELETE tetap Node.
+                match cli_settings::codex_route_response() {
+                    Some(v) => Batch2::Allow(v, false),
+                    None => Batch2::Fallback,
+                }
+            }
+            "/api/cli-tools/deepseek-tui-settings" => {
+                // Batch #42 read-only: GET status/isi
+                // ~/.deepseek/config.toml (parser TOML line-based
+                // JS); mutasi POST/DELETE tetap Node.
+                match cli_settings::deepseek_route_response() {
                     Some(v) => Batch2::Allow(v, false),
                     None => Batch2::Fallback,
                 }
@@ -5169,6 +5198,8 @@ async fn api_route(
         || path == "/api/cli-tools/pi-settings"
         || path == "/api/cli-tools/devin-settings"
         || path == "/api/cli-tools/openclaw-settings"
+        || path == "/api/cli-tools/codex-settings"
+        || path == "/api/cli-tools/deepseek-tui-settings"
         || path == "/api/yur/health"
         || path == "/api/yur/notifications"
         || path == "/api/yur/rtk/filters"
@@ -5500,6 +5531,26 @@ mod tests {
         assert!(!is_proxy_path("/api/cli-tools/openclaw-settings-other"));
         assert!(!is_proxy_path(&percent_decode(
             "/api/cli-tools/openclaw-settings/%2e%2e/settings"
+        )));
+        // Batch #42: codex-settings + deepseek-tui-settings persis +
+        // varian/subpath fallback, traversal bukan.
+        assert!(is_proxy_path("/api/cli-tools/codex-settings"));
+        assert!(is_proxy_path("/API/CLI-TOOLS/CODEX-SETTINGS/"));
+        assert!(is_proxy_path("/api/cli-tools/codex-settings/extra"));
+        assert!(!is_proxy_path(r"/api/cli-tools/codex-settings\..\settings"));
+        assert!(!is_proxy_path("/api/cli-tools/codex-settings-other"));
+        assert!(!is_proxy_path(&percent_decode(
+            "/api/cli-tools/codex-settings/%2e%2e/settings"
+        )));
+        assert!(is_proxy_path("/api/cli-tools/deepseek-tui-settings"));
+        assert!(is_proxy_path("/API/CLI-TOOLS/DEEPSEEK-TUI-SETTINGS/"));
+        assert!(is_proxy_path("/api/cli-tools/deepseek-tui-settings/extra"));
+        assert!(!is_proxy_path(
+            r"/api/cli-tools/deepseek-tui-settings\..\settings"
+        ));
+        assert!(!is_proxy_path("/api/cli-tools/deepseek-tui-settings-other"));
+        assert!(!is_proxy_path(&percent_decode(
+            "/api/cli-tools/deepseek-tui-settings/%2e%2e/settings"
         )));
         // Batch #29: claude-settings + yur/health persis +
         // varian/subpath fallback, traversal bukan.
