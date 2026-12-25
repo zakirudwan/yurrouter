@@ -14562,13 +14562,515 @@ CREATE TABLE yurRoutingLog (
   } finally { pub36.child.kill(); }
 }
 
+// ===== Batch API #37: cli-tools droid-settings + opencode-settings read-only =====
+// GET /api/cli-tools/droid-settings (HOME/.factory/settings.json)
+// + GET /api/cli-tools/opencode-settings (HOME/.config/opencode/opencode.json),
+// deteksi `which droid|opencode` / fs.access. Referensi route JS direplikasi
+// persis; konstanta dikunci source assert.
+{
+  const net = await import("node:net");
+  const repoRoot37 = path.resolve(here, "../../..");
+  const droidRouteSrc37 = fs.readFileSync(
+    path.join(repoRoot37, "src/app/api/cli-tools/droid-settings/route.js"), "utf8");
+  const opencodeRouteSrc37 = fs.readFileSync(
+    path.join(repoRoot37, "src/app/api/cli-tools/opencode-settings/route.js"), "utf8");
+  check("batch37 source assert droid + opencode settings",
+    [droidRouteSrc37.includes('const getDroidDir = () => path.join(os.homedir(), ".factory");'),
+     droidRouteSrc37.includes('message: "Factory Droid CLI is not installed"'),
+     droidRouteSrc37.includes('return settings.customModels.some(m => m.id?.startsWith("custom:YurRouter"));'),
+     droidRouteSrc37.includes('settingsPath: getDroidSettingsPath()'),
+     opencodeRouteSrc37.includes('const getConfigDir = () => path.join(os.homedir(), ".config", "opencode");'),
+     opencodeRouteSrc37.includes('message: "OpenCode CLI is not installed"'),
+     opencodeRouteSrc37.includes('return !!config.provider["yurrouter"];'),
+     opencodeRouteSrc37.includes('models: Object.keys(modelMap)'),
+     opencodeRouteSrc37.includes('activeModel: config?.model?.startsWith("yurrouter/") ? config.model.replace(/^yurrouter\\//, "") : null'),
+     opencodeRouteSrc37.includes('baseURL: providerConfig?.options?.baseURL || null')],
+    [true, true, true, true, true, true, true, true, true, true]);
+
+  const binFake37 = path.join(tmp, "bin37-fake");
+  const binEmpty37 = path.join(tmp, "bin37-empty");
+  fs.mkdirSync(binFake37, { recursive: true });
+  fs.mkdirSync(binEmpty37, { recursive: true });
+  for (const name of ["droid", "opencode"]) {
+    fs.writeFileSync(path.join(binFake37, name),
+      "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  }
+  const PATH37_INSTALLED = `${binFake37}:/usr/bin:/bin`;
+  const PATH37_NOT = `${binEmpty37}:/usr/bin:/bin`;
+  const home37 = path.join(tmp, "home37");
+  const home37b = path.join(tmp, "home37b");
+  const write37 = (file, content) => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, content);
+  };
+
+  const droidSettingsPath = path.join(home37, ".factory", "settings.json");
+  const opencodeConfigPath = path.join(home37, ".config", "opencode", "opencode.json");
+  const DROID37_JSONC = `{
+  "customModels": [
+    { "id": "custom:YurRouter-0", "model": "m-37",
+      "nested": { "b": 1, "2": 2, "a": 3 }, },
+  ],
+  "theme": "dark",
+}`;
+  const OPENCODE37_JSONC = `{
+  "provider": {
+    "yurrouter": {
+      "models": { "10": {}, "2": {}, "m1": {} },
+      "options": { "baseURL": "http://localhost:20129/v1", },
+    },
+  },
+  "model": "yurrouter/m1",
+  "editor": { "b": 1, "2": 2, "a": 3 },
+}`;
+  write37(droidSettingsPath, DROID37_JSONC);
+  write37(opencodeConfigPath, OPENCODE37_JSONC);
+
+  const readJsonRef37 = (file) => {
+    try {
+      return JSON.parse(fs.readFileSync(file, "utf-8")
+        .replace(/,(\s*[}\]])/g, "$1"));
+    } catch { return null; }
+  };
+  const refDroid37 = (home, whichOk) => {
+    const p = path.join(home, ".factory", "settings.json");
+    let installed = whichOk;
+    if (!installed) {
+      try { fs.accessSync(p); installed = true; }
+      catch { installed = false; }
+    }
+    if (!installed) {
+      return { installed: false, settings: null,
+        message: "Factory Droid CLI is not installed" };
+    }
+    const settings = readJsonRef37(p);
+    const hasYurRouterConfig = (settings) => {
+      if (!settings || !settings.customModels) return false;
+      return settings.customModels.some(m => m.id?.startsWith("custom:YurRouter"));
+    };
+    return {
+      installed: true,
+      settings,
+      hasYurRouter: hasYurRouterConfig(settings),
+      settingsPath: p,
+    };
+  };
+  const refOpencode37 = (home, whichOk) => {
+    const p = path.join(home, ".config", "opencode", "opencode.json");
+    let installed = whichOk;
+    if (!installed) {
+      try { fs.accessSync(p); installed = true; }
+      catch { installed = false; }
+    }
+    if (!installed) {
+      return { installed: false, config: null,
+        message: "OpenCode CLI is not installed" };
+    }
+    const config = readJsonRef37(p);
+    const providerConfig = config?.provider?.["yurrouter"];
+    const modelMap = providerConfig?.models || {};
+    return {
+      installed: true,
+      config,
+      hasYurRouter: (() => {
+        if (!config?.provider) return false;
+        return !!config.provider["yurrouter"];
+      })(),
+      configPath: p,
+      opencode: {
+        models: Object.keys(modelMap),
+        activeModel: config?.model?.startsWith("yurrouter/")
+          ? config.model.replace(/^yurrouter\//, "") : null,
+        baseURL: providerConfig?.options?.baseURL || null,
+      },
+    };
+  };
+
+  const cli37 = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    HOME: home37, PATH: PATH37_INSTALLED,
+  });
+  try {
+    const hitsCli37 = fallbackHits;
+    const droidRes37 = await rawReq(cli37.port,
+      "/api/cli-tools/droid-settings", auth);
+    check("droid-settings JSONC terpasang persis referensi + urutan kunci",
+      [droidRes37.status, droidRes37.headers.vary,
+       Object.keys(droidRes37.json || {}), droidRes37.json],
+      [200, "Origin",
+       ["installed", "settings", "hasYurRouter", "settingsPath"],
+       refDroid37(home37, true)]);
+    const ocRes37 = await rawReq(cli37.port,
+      "/api/cli-tools/opencode-settings", auth);
+    check("opencode-settings JSONC terpasang persis referensi + urutan kunci",
+      [ocRes37.status, ocRes37.headers.vary,
+       Object.keys(ocRes37.json || {}),
+       Object.keys(ocRes37.json?.opencode || {}), ocRes37.json],
+      [200, "Origin",
+       ["installed", "config", "hasYurRouter", "configPath", "opencode"],
+       ["models", "activeModel", "baseURL"],
+       refOpencode37(home37, true)]);
+    check("droid-settings query diabaikan",
+      (await rawReq(cli37.port,
+        "/api/cli-tools/droid-settings?x=1", auth)).json,
+      refDroid37(home37, true));
+    check("opencode-settings query diabaikan",
+      (await rawReq(cli37.port,
+        "/api/cli-tools/opencode-settings?x=1", auth)).json,
+      refOpencode37(home37, true));
+    check("droid-settings CLI token",
+      (await rawReq(cli37.port, "/api/cli-tools/droid-settings",
+        { "x-9r-cli-token": CLI_TOKEN })).json,
+      refDroid37(home37, true));
+    check("opencode-settings CLI token",
+      (await rawReq(cli37.port, "/api/cli-tools/opencode-settings",
+        { "x-9r-cli-token": CLI_TOKEN })).json,
+      refOpencode37(home37, true));
+    for (const p of ["/api/cli-tools/droid-settings",
+      "/api/cli-tools/opencode-settings"]) {
+      const r = await rawReq(cli37.port, p);
+      check(`${p} anon 401 + vary`,
+        [r.status, r.json, r.headers.vary],
+        [401, { error: "Unauthorized" }, "Origin"]);
+    }
+    setSettings({ requireLogin: false });
+    check("droid/opencode requireLogin=false lokal 200 + origin asing 401",
+      [(await rawReq(cli37.port, "/api/cli-tools/droid-settings",
+         { host: `127.0.0.1:${cli37.port}` })).status,
+       (await rawReq(cli37.port, "/api/cli-tools/opencode-settings",
+         { host: `127.0.0.1:${cli37.port}` })).status,
+       (await rawReq(cli37.port, "/api/cli-tools/droid-settings",
+         { origin: "https://evil.example" })).status,
+       (await rawReq(cli37.port, "/api/cli-tools/opencode-settings",
+         { origin: "https://evil.example" })).status],
+      [200, 200, 401, 401]);
+    setSettings({ password: "$2a$hash" });
+
+    // Droid: varian hasYurRouter dan tipe.
+    for (const [label, body] of [
+      ["customModels hilang", '{"theme":"dark"}'],
+      ["customModels null", '{"customModels":null}'],
+      ["customModels kosong", '{"customModels":[]}'],
+      ["id lain", '{"customModels":[{"id":"custom:X"}]}'],
+      ["id kosong", '{"customModels":[{"id":""}]}'],
+      ["item primitif", '{"customModels":["abc",1,false]}'],
+      ["short-circuit id cocok lalu null",
+        '{"customModels":[{"id":"custom:YurRouter"},null]}'],
+    ]) {
+      write37(droidSettingsPath, body);
+      const r = await rawReq(cli37.port, "/api/cli-tools/droid-settings", auth);
+      check(`droid-settings ${label} sesuai referensi`,
+        [r.status, r.json], [200, refDroid37(home37, true)]);
+    }
+    check("droid/opencode nol fallback kasus subset awal",
+      fallbackHits, hitsCli37);
+    for (const [label, body] of [
+      ["customModels non-array", '{"customModels":"x"}'],
+      ["elemen null", '{"customModels":[null]}'],
+      ["id angka", '{"customModels":[{"id":5}]}'],
+      ["id boolean", '{"customModels":[{"id":false}]}'],
+      ["id objek", '{"customModels":[{"id":{}}]}'],
+    ]) {
+      write37(droidSettingsPath, body);
+      const hits = fallbackHits;
+      const r = await rawReq(cli37.port,
+        "/api/cli-tools/droid-settings", auth);
+      check(`droid-settings ${label} fallback Node`,
+        [r.status, r.json?.fallback, fallbackHits],
+        [200, true, hits + 1]);
+    }
+    write37(droidSettingsPath, "{rusak");
+    check("droid-settings JSON rusak -> settings null",
+      (await rawReq(cli37.port,
+        "/api/cli-tools/droid-settings", auth)).json,
+      refDroid37(home37, true));
+    fs.rmSync(droidSettingsPath);
+    check("droid-settings file hilang tapi which sukses -> installed",
+      (await rawReq(cli37.port,
+        "/api/cli-tools/droid-settings", auth)).json,
+      refDroid37(home37, true));
+    write37(droidSettingsPath, '"abc"');
+    check("droid-settings settings primitif -> hasYurRouter false",
+      (await rawReq(cli37.port,
+        "/api/cli-tools/droid-settings", auth)).json,
+      refDroid37(home37, true));
+    write37(droidSettingsPath, DROID37_JSONC);
+
+    // OpenCode: varian provider/models/activeModel/baseURL.
+    for (const [label, body] of [
+      ["urutan indeks models",
+        '{"provider":{"yurrouter":{"models":{"10":1,"2":2,"b":3}}}}'],
+      ["models string UTF-16",
+        '{"provider":{"yurrouter":{"models":"a😀"}}}'],
+      ["models array", '{"provider":{"yurrouter":{"models":["a","b"]}}}'],
+      ["models null -> kosong",
+        '{"provider":{"yurrouter":{"models":null}}}'],
+      ["baseURL angka aman",
+        '{"provider":{"yurrouter":{"options":{"baseURL":123}}}}'],
+      ["baseURL objek urut",
+        '{"provider":{"yurrouter":{"options":{"baseURL":{"b":1,"2":2,"a":3}}}}}'],
+      ["baseURL kosong -> null",
+        '{"provider":{"yurrouter":{"options":{"baseURL":""}}}}'],
+      ["baseURL false -> null",
+        '{"provider":{"yurrouter":{"options":{"baseURL":false}}}}'],
+      ["yurrouter null -> default",
+        '{"provider":{"yurrouter":null}}'],
+      ["yurrouter false -> default",
+        '{"provider":{"yurrouter":false}}'],
+      ["yurrouter 0 -> default", '{"provider":{"yurrouter":0}}'],
+      ["yurrouter array -> default",
+        '{"provider":{"yurrouter":[]}}'],
+      ["models angka -> kosong",
+        '{"provider":{"yurrouter":{"models":5}}}'],
+      ["models boolean -> kosong",
+        '{"provider":{"yurrouter":{"models":true}}}'],
+      ["provider string -> default", '{"provider":"x"}'],
+      ["provider array -> default", '{"provider":[1,2]}'],
+      ["activeModel prefix", '{"model":"yurrouter/a/b"}'],
+      ["activeModel kosong -> null", '{"model":""}'],
+      ["activeModel null -> null", '{"model":null}'],
+      ["config array -> default", '[1,2]'],
+    ]) {
+      write37(opencodeConfigPath, body);
+      const r = await rawReq(cli37.port,
+        "/api/cli-tools/opencode-settings", auth);
+      check(`opencode-settings ${label} sesuai referensi`,
+        [r.status, r.json], [200, refOpencode37(home37, true)]);
+    }
+    for (const [label, body] of [
+      ["activeModel angka", '{"model":42}'],
+      ["activeModel nol", '{"model":0}'],
+      ["activeModel boolean", '{"model":true}'],
+      ["activeModel false", '{"model":false}'],
+      ["activeModel objek", '{"model":{"x":1}}'],
+      ["activeModel array", '{"model":["yurrouter/x"]}'],
+    ]) {
+      write37(opencodeConfigPath, body);
+      const hits = fallbackHits;
+      const r = await rawReq(cli37.port,
+        "/api/cli-tools/opencode-settings", auth);
+      check(`opencode-settings ${label} fallback Node`,
+        [r.status, r.json?.fallback, fallbackHits],
+        [200, true, hits + 1]);
+    }
+    write37(opencodeConfigPath, "{rusak");
+    check("opencode-settings JSON rusak -> config null",
+      (await rawReq(cli37.port,
+        "/api/cli-tools/opencode-settings", auth)).json,
+      refOpencode37(home37, true));
+    fs.rmSync(opencodeConfigPath);
+    check("opencode-settings file hilang tapi which sukses -> installed",
+      (await rawReq(cli37.port,
+        "/api/cli-tools/opencode-settings", auth)).json,
+      refOpencode37(home37, true));
+    write37(opencodeConfigPath, '"abc"');
+    check("opencode-settings config primitif -> default",
+      (await rawReq(cli37.port,
+        "/api/cli-tools/opencode-settings", auth)).json,
+      refOpencode37(home37, true));
+    write37(opencodeConfigPath, OPENCODE37_JSONC);
+    check("opencode-settings nol fallback tambahan sesudah kasus fallback",
+      fallbackHits, hitsCli37 + 11);
+
+    // Bentuk file di luar subset -> fallback Node, lalu pulih.
+    const big37 = '{"pad":"' + "a".repeat(1024 * 1024) + '"}';
+    for (const [label, target, route] of [
+      ["droid settings", droidSettingsPath, "/api/cli-tools/droid-settings"],
+      ["opencode config", opencodeConfigPath, "/api/cli-tools/opencode-settings"],
+    ]) {
+      write37(target, big37);
+      {
+        const hits = fallbackHits;
+        const r = await rawReq(cli37.port, route, auth);
+        check(`${label} >1MiB fallback Node`,
+          [r.status, r.json?.fallback, fallbackHits],
+          [200, true, hits + 1]);
+      }
+      write37(target, Buffer.concat([Buffer.from('{"x":"'),
+        Buffer.from([0xff, 0xfe]), Buffer.from('"}')]));
+      {
+        const hits = fallbackHits;
+        const r = await rawReq(cli37.port, route, auth);
+        check(`${label} non-UTF8 fallback Node`,
+          [r.status, r.json?.fallback, fallbackHits],
+          [200, true, hits + 1]);
+      }
+      fs.rmSync(target);
+      fs.mkdirSync(target, { recursive: true });
+      {
+        const hits = fallbackHits;
+        const r = await rawReq(cli37.port, route, auth);
+        check(`${label} direktori fallback Node`,
+          [r.status, r.json?.fallback, fallbackHits],
+          [200, true, hits + 1]);
+      }
+      fs.rmdirSync(target);
+      for (const [labelNum, rawNum] of [
+        ["1e999", '{"x":1e999}'],
+        ["1.0", '{"x":1.0}'],
+        ["1e20", '{"x":1e20}'],
+        ["integer tak aman", '{"x":9007199254740992}'],
+        ["surrogate tunggal", '{"x":"\\ud800"}'],
+        ["kedalaman >100", `${"[".repeat(120)}0${"]".repeat(120)}`],
+      ]) {
+        write37(target, rawNum);
+        {
+          const hits = fallbackHits;
+          const r = await rawReq(cli37.port, route, auth);
+          check(`${label} ${labelNum} fallback Node`,
+            [r.status, r.json?.fallback, fallbackHits],
+            [200, true, hits + 1]);
+        }
+      }
+      write37(target,
+        target === droidSettingsPath ? DROID37_JSONC : OPENCODE37_JSONC);
+    }
+    check("droid-settings pulih sesudah fallback",
+      (await rawReq(cli37.port,
+        "/api/cli-tools/droid-settings", auth)).json,
+      refDroid37(home37, true));
+    check("opencode-settings pulih sesudah fallback",
+      (await rawReq(cli37.port,
+        "/api/cli-tools/opencode-settings", auth)).json,
+      refOpencode37(home37, true));
+  } finally { cli37.child.kill(); }
+
+  // Tanpa binary di PATH: fs.access file menentukan.
+  const cli37b = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    HOME: home37b, PATH: PATH37_NOT,
+  });
+  try {
+    for (const [label, p, ref] of [
+      ["droid", "/api/cli-tools/droid-settings", refDroid37],
+      ["opencode", "/api/cli-tools/opencode-settings", refOpencode37],
+    ]) {
+      const notInstalled = await rawReq(cli37b.port, p, auth);
+      check(`${label}-settings tidak terpasang persis referensi + urutan kunci`,
+        [notInstalled.status, notInstalled.headers.vary,
+         Object.keys(notInstalled.json || {}), notInstalled.json],
+        [200, "Origin", ["installed", label === "droid" ? "settings" : "config", "message"],
+         ref(home37b, false)]);
+    }
+    write37(path.join(home37b, ".factory", "settings.json"),
+      DROID37_JSONC);
+    write37(path.join(home37b, ".config", "opencode", "opencode.json"),
+      OPENCODE37_JSONC);
+    check("droid-settings tanpa which tapi file ada -> installed",
+      (await rawReq(cli37b.port,
+        "/api/cli-tools/droid-settings", auth)).json,
+      refDroid37(home37b, false));
+    check("opencode-settings tanpa which tapi file ada -> installed",
+      (await rawReq(cli37b.port,
+        "/api/cli-tools/opencode-settings", auth)).json,
+      refOpencode37(home37b, false));
+    fs.rmSync(path.join(home37b, ".factory", "settings.json"));
+    fs.rmSync(path.join(home37b, ".config", "opencode", "opencode.json"));
+    check("droid-settings file dihapus -> tidak terpasang lagi",
+      (await rawReq(cli37b.port,
+        "/api/cli-tools/droid-settings", auth)).json,
+      refDroid37(home37b, false));
+    check("opencode-settings file dihapus -> tidak terpasang lagi",
+      (await rawReq(cli37b.port,
+        "/api/cli-tools/opencode-settings", auth)).json,
+      refOpencode37(home37b, false));
+  } finally { cli37b.child.kill(); }
+
+  // HOME relatif -> fallback Node.
+  const cli37c = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    HOME: "relative-home37", PATH: PATH37_NOT,
+  });
+  try {
+    for (const p of ["/api/cli-tools/droid-settings",
+      "/api/cli-tools/opencode-settings"]) {
+      const hits = fallbackHits;
+      const r = await rawReq(cli37c.port, p, auth);
+      check(`${p} HOME relatif fallback Node`,
+        [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+        [200, true, p, hits + 1]);
+    }
+  } finally { cli37c.child.kill(); }
+
+  // Method/varian/subpath fallback Node utuh (mutasi POST/DELETE tetap Node).
+  const cli37d = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    HOME: home37, PATH: PATH37_INSTALLED,
+  });
+  try {
+    for (const base of ["droid-settings", "opencode-settings"]) {
+      for (const [label, method, p] of [
+        ["POST method", "POST", `/api/cli-tools/${base}`],
+        ["DELETE method", "DELETE", `/api/cli-tools/${base}`],
+        ["PUT method", "PUT", `/api/cli-tools/${base}`],
+        ["kapital", "GET", `/API/CLI-TOOLS/${base.toUpperCase()}`],
+        ["trailing slash", "GET", `/api/cli-tools/${base}/`],
+        ["subpath", "GET", `/api/cli-tools/${base}/extra`],
+        ["persen-encode", "GET", base === "droid-settings"
+          ? "/api/cli-tools/%64roid-settings"
+          : "/api/cli-tools/%6fpencode-settings"],
+      ]) {
+        const hits = fallbackHits;
+        const r = await rawReq(cli37d.port, p, auth, method);
+        check(`${base} varian ${label} fallback Node`,
+          [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+          [200, true, p, hits + 1]);
+      }
+      {
+        const hits = fallbackHits;
+        const r = await rawReq(cli37d.port,
+          `/api/cli-tools/${base}`, auth, "HEAD");
+        check(`${base} HEAD fallback Node`,
+          [r.status, fallbackHits], [200, hits + 1]);
+      }
+      {
+        const hits = fallbackHits;
+        const buf = await new Promise((resolve, reject) => {
+          const sock = net.connect(cli37d.port, "127.0.0.1", () => {
+            sock.write(`GET /api/cli-tools/${base} HTTP/1.1\r\n` +
+              "Host: 127.0.0.1\r\n" +
+              `Cookie: ${auth.cookie}\r\nx-yur-public: 1\r\n` +
+              "x-yur-public: 1\r\nConnection: close\r\n\r\n");
+          });
+          let data = "";
+          const timer = setTimeout(() => {
+            sock.destroy(); resolve(data);
+          }, 5000);
+          sock.on("data", (c) => data += c);
+          sock.on("end", () => { clearTimeout(timer); resolve(data); });
+          sock.on("error", (e) => { clearTimeout(timer); reject(e); });
+        });
+        check(`${base} header x-yur-public ganda fallback`,
+          [buf.includes('"fallback":true'), fallbackHits],
+          [true, hits + 1]);
+      }
+    }
+  } finally { cli37d.child.kill(); }
+
+  // Mode publik: kedua route 404 sebelum handler.
+  const pub37 = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    YUR_PUBLIC_MODE: "1", HOME: home37, PATH: PATH37_INSTALLED,
+  });
+  try {
+    const pubHeaders37 = { "x-yur-public": "1", ...auth };
+    for (const p of ["/api/cli-tools/droid-settings",
+      "/api/cli-tools/opencode-settings"]) {
+      const r = await rawReq(pub37.port, p, pubHeaders37);
+      check(`mode publik ${p} 37 404`,
+        [r.status, r.json, r.headers.vary],
+        [404, { error: "Not found" }, "Origin"]);
+    }
+  } finally { pub37.child.kill(); }
+}
+
 mock.close();
 db.close();
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`golden-api: ${pass}/${pass + fail} pass`);
 // Total korpus dikunci persis: batch baru wajib menaikkan angka ini
 // bersama ledger paritas (docs/rust-parity-ledger.md), bukan diam-diam.
-const EXPECTED_GOLDEN_TOTAL = 2050;
+const EXPECTED_GOLDEN_TOTAL = 2154;
 if (pass + fail !== EXPECTED_GOLDEN_TOTAL) {
   console.error(`golden-api: total ${pass + fail} != terkunci ${EXPECTED_GOLDEN_TOTAL}`);
   process.exit(1);
