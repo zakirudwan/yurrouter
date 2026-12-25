@@ -80,6 +80,19 @@
 //!   `{ installed, config, hasYurRouter, configPath }` atau
 //!   `{ installed:false, config:null, message }`.
 //!
+//! Batch API #41: GET /api/cli-tools/devin-settings dan
+//! GET /api/cli-tools/openclaw-settings read-only
+//! (docs/rust-cli-tools-devin-openclaw-spec.md). Cermin route GET
+//! masing-masing:
+//! - Devin: deteksi `which devin` atau kandidat path
+//!   installer POSIX, lalu `devin --version` (baris pertama trim
+//!   atau null). Tanpa file config.
+//! - OpenClaw: `~/.openclaw/openclaw.json` JSONC; terpasang bila
+//!   `which openclaw` atau file ada. `hasYurRouter` =
+//!   `settings.models.providers.yurrouter` truthy. `agents` dari
+//!   `settings.agents.list` diperkaya `model` (normalisasi
+//!   `{primary}`) dan `currentModel` dari `models.json` per-agent.
+//!
 //! Mutasi POST/DELETE tetap Node. Apa pun di luar subset pasti
 //! (file >1 MiB, non-UTF8, direktori, angka yang representasi
 //! serde-nya beda dari JSON.stringify JS, baseUrl/baseURL truthy
@@ -89,11 +102,13 @@
 //! Node utuh.
 
 use serde_json::{json, Map, Value};
+use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 
 use crate::api::{js_ordered, js_truthy, json_index_key};
 use crate::claude_settings::{cli_found, read_json_plain, read_jsonc};
-use crate::cli_profiles::{home_from_env, read_text_capped_raw, ReadText};
+use crate::cli_profiles::{home_from_env, js_ws, read_text_capped_raw, ReadText};
 
 const KILO_NOT_INSTALLED: &str = "Kilo Code CLI is not installed";
 const CLINE_NOT_INSTALLED: &str = "Cline CLI is not installed";
@@ -103,6 +118,10 @@ const OMP_NOT_INSTALLED: &str = "Oh My Pi is not installed";
 const SMELT_NOT_INSTALLED: &str = "Smelt CLI is not installed";
 const CRUSH_NOT_INSTALLED: &str = "Crush CLI is not installed";
 const PI_NOT_INSTALLED: &str = "Pi CLI is not installed";
+const DEVIN_NOT_INSTALLED: &str =
+    "Devin CLI is not installed. Install it from https://cli.devin.ai and run `devin auth login`.";
+const DEVIN_INSTALLED: &str = "Devin CLI detected. Make sure `devin auth login` has been run.";
+const OPENCLAW_NOT_INSTALLED: &str = "Open Claw CLI is not installed";
 
 fn path_exists(path: &Path) -> bool {
     std::fs::metadata(path).is_ok()
@@ -850,6 +869,312 @@ pub fn pi_settings_response(home: &Path, which_ok: bool) -> Option<Value> {
 pub fn pi_route_response() -> Option<Value> {
     let home = home_from_env()?;
     pi_settings_response(&home, cli_found("pi"))
+}
+
+/// `candidateDevinPaths()` route devin-settings di POSIX.
+pub fn devin_candidate_paths(home: &Path) -> Vec<PathBuf> {
+    vec![
+        home.join(".local/share/devin/bin/devin"),
+        home.join(".devin/bin/devin"),
+        home.join(".local/bin/devin"),
+        PathBuf::from("/opt/homebrew/bin/devin"),
+        PathBuf::from("/usr/local/bin/devin"),
+        PathBuf::from("/usr/bin/devin"),
+    ]
+}
+
+/// `checkDevinInstalled()`: `which devin` lalu fs.access kandidat.
+/// `source` = "path" atau path kandidat petama yang bisa diakses.
+pub fn check_devin_installed(home: &Path, which_ok: bool) -> (bool, Option<String>) {
+    if which_ok {
+        return (true, Some("path".to_string()));
+    }
+    for candidate in devin_candidate_paths(home) {
+        if path_exists(&candidate) {
+            return (true, candidate.to_str().map(str::to_string));
+        }
+    }
+    (false, None)
+}
+
+/// `stdout.trim().split("\n")[0] || null` route devin-settings.
+pub fn parse_devin_version(stdout: &str) -> Option<String> {
+    let trimmed = stdout.trim_matches(js_ws);
+    let first = trimmed.split('\n').next().unwrap_or("");
+    if first.is_empty() {
+        None
+    } else {
+        Some(first.to_string())
+    }
+}
+
+/// Batas `execAsync` Node (maxBuffer default 1 MiB) per stream.
+const EXEC_MAX_BUFFER: usize = 1024 * 1024;
+
+fn kill_pid(pid: u32) {
+    // SIGKILL lewat shell builtin (crate ini melarang unsafe);
+    // hanya dipanggil saat output melewati maxBuffer (meniru exec
+    // Node yang reject + kill child).
+    let _ = std::process::Command::new("/bin/sh")
+        .arg("-c")
+        .arg("kill -9 \"$1\"")
+        .arg("sh")
+        .arg(pid.to_string())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+/// Baca stream sampai EOF dengan batas `EXEC_MAX_BUFFER`; bila
+/// melewati batas, kill child dan berhenti membaca.
+fn read_bounded<R: Read>(mut reader: R, pid: u32) -> Option<Vec<u8>> {
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 8192];
+    loop {
+        match reader.read(&mut chunk) {
+            Ok(0) => return Some(buf),
+            Ok(n) => {
+                if buf.len() + n > EXEC_MAX_BUFFER {
+                    kill_pid(pid);
+                    return None;
+                }
+                buf.extend_from_slice(&chunk[..n]);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return None,
+        }
+    }
+}
+
+fn read_devin_version() -> Option<String> {
+    let mut child = std::process::Command::new("/bin/sh")
+        .arg("-c")
+        .arg("devin --version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .ok()?;
+    let pid = child.id();
+    let stdout = child.stdout.take()?;
+    let stderr = child.stderr.take()?;
+    let out_handle = std::thread::spawn(move || read_bounded(stdout, pid));
+    let err_handle = std::thread::spawn(move || read_bounded(stderr, pid));
+    let status = child.wait().ok();
+    let stdout = out_handle.join().ok().flatten()?;
+    let stderr = err_handle.join().ok().flatten();
+    // execAsync Node menolak bila exit non-zero atau stdout/stderr
+    // melebihi maxBuffer -> JS catch mengembalikan null.
+    if !status.is_some_and(|s| s.success()) || stderr.is_none() {
+        return None;
+    }
+    let stdout = String::from_utf8_lossy(&stdout);
+    parse_devin_version(&stdout)
+}
+
+fn devin_response_value(
+    installed: bool,
+    source: Option<String>,
+    version: Option<String>,
+) -> Option<Value> {
+    let mut out = Map::new();
+    if !installed {
+        out.insert("installed".into(), json!(false));
+        out.insert("message".into(), json!(DEVIN_NOT_INSTALLED));
+        out.insert("installUrl".into(), json!("https://cli.devin.ai"));
+        return Some(Value::Object(out));
+    }
+    let source = source?;
+    let version = match version {
+        Some(v) => json!(v),
+        None => Value::Null,
+    };
+    out.insert("installed".into(), json!(true));
+    out.insert("source".into(), json!(source));
+    out.insert("version".into(), version);
+    out.insert("message".into(), json!(DEVIN_INSTALLED));
+    Some(Value::Object(out))
+}
+
+/// GET /api/cli-tools/devin-settings. `read_version` dipisah untuk
+/// unit test; route memakai `read_devin_version` (shell).
+pub fn devin_settings_response_with_version<F: FnOnce() -> Option<String>>(
+    home: &Path,
+    which_ok: bool,
+    read_version: F,
+) -> Option<Value> {
+    let (installed, source) = check_devin_installed(home, which_ok);
+    let version = if installed { read_version() } else { None };
+    devin_response_value(installed, source, version)
+}
+
+pub fn devin_route_response() -> Option<Value> {
+    let home = home_from_env()?;
+    devin_settings_response_with_version(&home, cli_found("devin"), read_devin_version)
+}
+
+/// `getOpenClawSettingsPath()`: `~/.openclaw/openclaw.json`.
+pub fn openclaw_settings_path(home: &Path) -> PathBuf {
+    home.join(".openclaw").join("openclaw.json")
+}
+
+/// `hasYurRouterConfig(settings)` route openclaw:
+/// `!!settings?.models?.providers?.["yurrouter"]` dengan guard JS
+/// persis. Primitif/array tidak punya properti bernama ini -> false.
+fn openclaw_has_yur(settings: Option<&Value>) -> bool {
+    let Some(Value::Object(s)) = settings else {
+        return false;
+    };
+    let Some(models) = s.get("models").filter(|v| js_truthy(Some(v))) else {
+        return false;
+    };
+    let Value::Object(models) = models else {
+        return false;
+    };
+    let Some(providers) = models.get("providers").filter(|v| js_truthy(Some(v))) else {
+        return false;
+    };
+    let Value::Object(providers) = providers else {
+        return false;
+    };
+    providers
+        .get("yurrouter")
+        .is_some_and(|v| js_truthy(Some(v)))
+}
+
+/// `resolveAgentModel(m)`: string -> string; object truthy (termasuk
+/// array) -> `m.primary ?? ""`; selain itu `""`.
+fn resolve_agent_model(m: Option<&Value>) -> Value {
+    match m {
+        Some(Value::String(s)) => json!(s),
+        Some(Value::Object(map)) => match map.get("primary") {
+            None | Some(Value::Null) => json!(""),
+            Some(v) => js_ordered(v),
+        },
+        _ => json!(""),
+    }
+}
+
+/// `readAgentModel(agentDir)`:
+/// `data?.providers?.["yurrouter"]?.models?.[0]?.id || null`.
+/// Outer `None` = fallback Node (path relatif/ANE atau file butuh
+/// fallback); outer `Some(None)` = JS mengembalikan null.
+fn openclaw_agent_model(agent_dir: &Value) -> Option<Option<Value>> {
+    // path.join pada non-string melempar di dalam try/catch JS ->
+    // readAgentModel mengembalikan null, bukan 500.
+    let Value::String(dir) = agent_dir else {
+        return Some(None);
+    };
+    if !valid_config_dir(dir) {
+        return None;
+    }
+    let models_path = Path::new(dir).join("models.json");
+    let data = read_json_plain(&models_path)?;
+    let Some(data) = data else {
+        return Some(None);
+    };
+    let models = match &data {
+        Value::Object(map) => match map.get("providers") {
+            Some(Value::Object(providers)) => match providers.get("yurrouter") {
+                Some(Value::Object(y)) => y.get("models"),
+                _ => None,
+            },
+            _ => None,
+        },
+        _ => None,
+    };
+    let Some(models) = models else {
+        return Some(None);
+    };
+    let first = match models {
+        Value::Array(items) => items.first(),
+        Value::Object(map) => map.get("0"),
+        _ => None,
+    };
+    let id = match first {
+        Some(Value::Object(map)) => map.get("id").filter(|v| js_truthy(Some(v))),
+        _ => None,
+    };
+    Some(id.map(js_ordered))
+}
+
+/// GET /api/cli-tools/openclaw-settings dengan `checkOpenClawInstalled`
+/// (which atau settings ada), `readSettings` JSONC, lalu enrich agents.
+pub fn openclaw_settings_response(home: &Path, which_ok: bool) -> Option<Value> {
+    let settings_path = openclaw_settings_path(home);
+    let installed = which_ok || path_exists(&settings_path);
+    let mut out = Map::new();
+    if !installed {
+        out.insert("installed".into(), json!(false));
+        out.insert("settings".into(), Value::Null);
+        out.insert("message".into(), json!(OPENCLAW_NOT_INSTALLED));
+        return Some(Value::Object(out));
+    }
+    let settings = read_jsonc(&settings_path)?;
+
+    // `settings?.agents?.list || []`: hanya array truthy yang bisa
+    // di-map; list truthy non-array -> TypeError -> fallback Node.
+    let agent_list: Option<&Vec<Value>> = match settings.as_ref() {
+        Some(Value::Object(map)) => match map.get("agents") {
+            Some(Value::Object(agents)) => match agents.get("list") {
+                Some(v) if js_truthy(Some(v)) => match v {
+                    Value::Array(items) => Some(items),
+                    _ => return None,
+                },
+                _ => None,
+            },
+            _ => None,
+        },
+        _ => None,
+    };
+
+    let mut agents = Vec::new();
+    if let Some(list) = agent_list {
+        for agent in list {
+            let Value::Object(agent_map) = agent else {
+                // `agent.agentDir` pada null/undefined melempar
+                // TypeError; primitif/array punya bentuk spread yang
+                // berbeda -> fallback Node utuh.
+                return None;
+            };
+            let current_model = match agent_map.get("agentDir") {
+                Some(v) if js_truthy(Some(v)) => match openclaw_agent_model(v)? {
+                    Some(v) => v,
+                    None => Value::Null,
+                },
+                _ => Value::Null,
+            };
+            let model = resolve_agent_model(agent_map.get("model"));
+            let mut enriched = match js_ordered(agent) {
+                Value::Object(map) => map,
+                _ => return None,
+            };
+            enriched.insert("model".into(), model);
+            enriched.insert("currentModel".into(), current_model);
+            agents.push(Value::Object(enriched));
+        }
+    }
+
+    let has_yur = openclaw_has_yur(settings.as_ref());
+    let settings_path = settings_path.to_str()?;
+    out.insert("installed".into(), json!(true));
+    out.insert(
+        "settings".into(),
+        match &settings {
+            Some(v) => js_ordered(v),
+            None => Value::Null,
+        },
+    );
+    out.insert("agents".into(), Value::Array(agents));
+    out.insert("hasYurRouter".into(), json!(has_yur));
+    out.insert("settingsPath".into(), json!(settings_path));
+    Some(Value::Object(out))
+}
+
+pub fn openclaw_route_response() -> Option<Value> {
+    let home = home_from_env()?;
+    openclaw_settings_response(&home, cli_found("openclaw"))
 }
 
 #[cfg(test)]
@@ -1678,6 +2003,165 @@ mod tests {
         assert_eq!(pi_settings_response(&home, false), None);
         std::fs::write(&agent, [0xff, 0xfe]).unwrap();
         assert_eq!(pi_settings_response(&home, false), None);
+        std::fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
+    fn read_bounded_batas_1_mib() {
+        // PID 0: kill(0, SIGKILL) tidak boleh dipanggil pada kasus ini
+        // karena data tepat di batas / di bawah batas.
+        let data = vec![b'x'; EXEC_MAX_BUFFER];
+        let ok = read_bounded(&data[..], 0);
+        assert_eq!(ok.map(|v| v.len()), Some(EXEC_MAX_BUFFER));
+
+        let data = vec![b'x'; EXEC_MAX_BUFFER + 1];
+        // PID positif yang jauh di atas pid_max: kill gagal ESRCH.
+        assert_eq!(read_bounded(&data[..], 2_000_000_000), None);
+    }
+
+    #[test]
+    fn devin_settings_output_dan_kandidat() {
+        let home = std::env::temp_dir().join(format!("yur-devin-test-{}", std::process::id()));
+        let candidates = devin_candidate_paths(&home);
+        assert_eq!(candidates[0], home.join(".local/share/devin/bin/devin"));
+        assert_eq!(candidates[1], home.join(".devin/bin/devin"));
+        assert_eq!(candidates[3], PathBuf::from("/opt/homebrew/bin/devin"));
+
+        let v = devin_settings_response_with_version(&home, false, || Some("x".into())).unwrap();
+        assert_eq!(
+            serde_json::to_string(&v).unwrap(),
+            r#"{"installed":false,"message":"Devin CLI is not installed. Install it from https://cli.devin.ai and run `devin auth login`.","installUrl":"https://cli.devin.ai"}"#
+        );
+
+        let v = devin_settings_response_with_version(&home, true, || Some("1.2.3".into())).unwrap();
+        assert_eq!(
+            serde_json::to_string(&v).unwrap(),
+            r#"{"installed":true,"source":"path","version":"1.2.3","message":"Devin CLI detected. Make sure `devin auth login` has been run."}"#
+        );
+
+        let v = devin_settings_response_with_version(&home, true, || None).unwrap();
+        assert_eq!(v["version"], Value::Null);
+
+        // Kandidat file pertama yang ada menjadi source.
+        let candidate = home.join(".local/share/devin/bin/devin");
+        std::fs::create_dir_all(candidate.parent().unwrap()).unwrap();
+        std::fs::write(&candidate, b"#!/bin/sh\nexit 0\n").unwrap();
+        let v = devin_settings_response_with_version(&home, false, || Some("v9".into())).unwrap();
+        assert_eq!(v["source"], json!(candidate.to_str().unwrap()));
+        assert_eq!(v["version"], json!("v9"));
+
+        assert_eq!(
+            parse_devin_version("  v1\r\nv2 \n"),
+            Some("v1\r".to_string())
+        );
+        assert_eq!(parse_devin_version(" v1 \n second"), Some("v1 ".into()));
+        assert_eq!(parse_devin_version(" \n\t "), None);
+        std::fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
+    fn openclaw_settings_output_dan_agent() {
+        let home = std::env::temp_dir().join(format!("yur-openclaw-test-{}", std::process::id()));
+        let settings_path = openclaw_settings_path(&home);
+        let agent_dir = home.join("agent-one");
+        let agent_models = agent_dir.join("models.json");
+
+        let v = openclaw_settings_response(&home, false).unwrap();
+        assert_eq!(
+            serde_json::to_string(&v).unwrap(),
+            r#"{"installed":false,"settings":null,"message":"Open Claw CLI is not installed"}"#
+        );
+
+        // which true tanpa file -> settings null, agents [].
+        let v = openclaw_settings_response(&home, true).unwrap();
+        assert_eq!(
+            serde_json::to_string(&v).unwrap(),
+            format!(
+                r#"{{"installed":true,"settings":null,"agents":[],"hasYurRouter":false,"settingsPath":"{}"}}"#,
+                settings_path.to_str().unwrap()
+            )
+        );
+
+        std::fs::create_dir_all(&agent_dir).unwrap();
+        std::fs::write(
+            &agent_models,
+            r#"{"providers":{"yurrouter":{"models":[{"id":"local/id","nested":{"b":1,"2":2,"a":3}}]}}}"#,
+        )
+        .unwrap();
+        std::fs::create_dir_all(settings_path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &settings_path,
+            format!(
+                r#"{{
+                  "10":"ten",
+                  "2":"two",
+                  "models":{{"providers":{{"yurrouter":{{"baseUrl":"http://localhost:20129/v1"}},}},}},
+                  "agents":{{"list":[
+                    {{"id":"a","model":{{"primary":"yurrouter/m","fallbacks":[]}},"agentDir":"{}"}},
+                    {{"id":"b","model":"yurrouter/plain"}},
+                    {{"id":"c","model":42,"agentDir":7}},
+                  ]}},
+                }}"#,
+                agent_dir.to_str().unwrap()
+            ),
+        )
+        .unwrap();
+        let v = openclaw_settings_response(&home, false).unwrap();
+        assert_eq!(
+            serde_json::to_string(&v).unwrap(),
+            format!(
+                r#"{{"installed":true,"settings":{{"2":"two","10":"ten","models":{{"providers":{{"yurrouter":{{"baseUrl":"http://localhost:20129/v1"}}}}}},"agents":{{"list":[{{"id":"a","model":{{"primary":"yurrouter/m","fallbacks":[]}},"agentDir":"{}"}},{{"id":"b","model":"yurrouter/plain"}},{{"id":"c","model":42,"agentDir":7}}]}}}},"agents":[{{"id":"a","model":"yurrouter/m","agentDir":"{}","currentModel":"local/id"}},{{"id":"b","model":"yurrouter/plain","currentModel":null}},{{"id":"c","model":"","agentDir":7,"currentModel":null}}],"hasYurRouter":true,"settingsPath":"{}"}}"#,
+                agent_dir.to_str().unwrap(),
+                agent_dir.to_str().unwrap(),
+                settings_path.to_str().unwrap()
+            )
+        );
+
+        // models.json rusak -> currentModel null, bukan error.
+        std::fs::write(&agent_models, "{rusak").unwrap();
+        std::fs::write(
+            &settings_path,
+            format!(
+                r#"{{"agents":{{"list":[{{"id":"a","agentDir":"{}"}}]}}}}"#,
+                agent_dir.to_str().unwrap()
+            ),
+        )
+        .unwrap();
+        let v = openclaw_settings_response(&home, false).unwrap();
+        assert_eq!(v["agents"][0]["model"], json!(""));
+        assert_eq!(v["agents"][0]["currentModel"], Value::Null);
+
+        // model primary null/dari array -> ""; primary 0 dipertahankan.
+        std::fs::write(
+            &settings_path,
+            r#"{"agents":{"list":[{"id":"a","model":{"primary":null}},{"id":"b","model":{"primary":0}},{"id":"c","model":["x"]}]}}"#,
+        )
+        .unwrap();
+        let v = openclaw_settings_response(&home, false).unwrap();
+        assert_eq!(v["agents"][0]["model"], json!(""));
+        assert_eq!(v["agents"][1]["model"], json!(0));
+        assert_eq!(v["agents"][2]["model"], json!(""));
+
+        // JSON rusak -> settings null, agents [].
+        std::fs::write(&settings_path, "{rusak").unwrap();
+        let v = openclaw_settings_response(&home, false).unwrap();
+        assert_eq!(v["settings"], Value::Null);
+        assert_eq!(v["agents"], json!([]));
+
+        // Fallback: list truthy bukan array, elemen null, agentDir relatif.
+        for raw in [
+            r#"{"agents":{"list":{"0":{"id":"a"}}}}"#,
+            r#"{"agents":{"list":[null]}}"#,
+            r#"{"agents":{"list":["x"]}}"#,
+            r#"{"agents":{"list":[{"id":"a","agentDir":"relative/dir"}]}}"#,
+        ] {
+            std::fs::write(&settings_path, raw).unwrap();
+            assert_eq!(openclaw_settings_response(&home, false), None, "raw={raw}");
+        }
+        std::fs::write(&settings_path, r#"{"x":1.0}"#).unwrap();
+        assert_eq!(openclaw_settings_response(&home, false), None);
+        std::fs::write(&settings_path, [0xff, 0xfe]).unwrap();
+        assert_eq!(openclaw_settings_response(&home, false), None);
         std::fs::remove_dir_all(&home).ok();
     }
 
