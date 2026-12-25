@@ -130,7 +130,7 @@ fn read_text_capped(path: &Path) -> ReadText {
 /// Lone CR / LS / PS mengubah semantik regex JS
 /// (`.` dan `^` berhenti di sana) -> fallback.
 /// CRLF normal aman.
-fn text_shape_ok(text: &str) -> bool {
+pub(crate) fn text_shape_ok(text: &str) -> bool {
     let bytes = text.as_bytes();
     for (i, b) in bytes.iter().enumerate() {
         if *b == b'\r' && bytes.get(i + 1) != Some(&b'\n') {
