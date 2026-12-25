@@ -22,13 +22,14 @@
 use serde_json::{Map, Value};
 use yur_db::ByIdRow;
 
-use crate::api::js_ordered;
+use crate::api::js_ordered_mut;
 use crate::pxpipe::js_number;
 use crate::routing_config::{json_js_stringify_safe, parse_stored_json};
 
 const DEFAULT_LIMIT: f64 = 100.0;
 const MAX_LIMIT: f64 = 500.0;
 const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
+const JSON_KEYS: [&str; 5] = ["reasons", "steps", "candidates", "escalations", "judge"];
 
 /// `Math.max(1, Math.min(500, Number(param) || 100))` subset
 /// integer. None = tidak dicerminkan pasti (mis. fraksi `2.7` yang
@@ -66,24 +67,26 @@ pub fn parse_id(v: &str) -> Option<f64> {
 /// - non-string -> nilai apa adanya
 ///
 /// Hasil harus bisa di-stringify serde persis JSON.stringify JS.
-fn parse_col(v: Option<&Value>, fallback: Value) -> Option<Value> {
+fn parse_col(v: Option<Value>, fallback: Value) -> Option<Value> {
     match v {
         None | Some(Value::Null) => Some(fallback),
-        Some(Value::String(s)) => match parse_stored_json(s) {
+        Some(Value::String(s)) => match parse_stored_json(&s) {
             Err(()) => None,
             Ok(None) => Some(fallback),
-            Ok(Some(parsed)) => {
+            Ok(Some(mut parsed)) => {
                 if !json_js_stringify_safe(&parsed) {
                     return None;
                 }
-                Some(js_ordered(&parsed))
+                js_ordered_mut(&mut parsed);
+                Some(parsed)
             }
         },
-        Some(other) => {
-            if !json_js_stringify_safe(other) {
+        Some(mut other) => {
+            if !json_js_stringify_safe(&other) {
                 return None;
             }
-            Some(js_ordered(other))
+            js_ordered_mut(&mut other);
+            Some(other)
         }
     }
 }
@@ -105,20 +108,25 @@ pub fn map_decision(mut row: Value) -> Option<Value> {
         ("escalations", Value::Array(Vec::new())),
         ("judge", Value::Null),
     ] {
-        let parsed = {
-            let obj = row.as_object()?;
-            parse_col(obj.get(key), fallback)?
-        };
+        let raw = row.as_object_mut()?.get_mut(key).map(std::mem::take);
+        let parsed = parse_col(raw, fallback)?;
         let obj = row.as_object_mut()?;
         obj.insert(key.to_string(), parsed);
     }
     // Seluruh baris (termasuk kolom non-JSON seperti latencyMs /
     // costMicroUsd) harus bisa di-stringify serde persis
     // JSON.stringify JS; kalau tidak -> fallback Node utuh.
-    if !json_js_stringify_safe(&row) {
-        return None;
+    // Kolom JSON sudah divalidasi parse_col, jadi tidak dijalan ulang.
+    {
+        let obj = row.as_object()?;
+        for (key, value) in obj {
+            if !JSON_KEYS.contains(&key.as_str()) && !json_js_stringify_safe(value) {
+                return None;
+            }
+        }
     }
-    Some(js_ordered(&row))
+    js_ordered_mut(&mut row);
+    Some(row)
 }
 
 /// Respons daftar

@@ -649,7 +649,7 @@ impl YurDb {
         sql: &str,
         params: &[&dyn rusqlite::ToSql],
     ) -> Result<Vec<serde_json::Value>> {
-        let mut stmt = self.conn.prepare(sql)?;
+        let mut stmt = self.conn.prepare_cached(sql)?;
         let cols: Vec<String> = stmt.column_names().iter().map(|s| s.to_string()).collect();
         let rows = stmt.query_map(params, |row| {
             let mut obj = serde_json::Map::new();
@@ -840,7 +840,7 @@ impl YurDb {
         sql: &str,
         params: &[&dyn rusqlite::ToSql],
     ) -> Result<Option<Vec<serde_json::Value>>> {
-        let mut stmt = self.conn.prepare(sql)?;
+        let mut stmt = self.conn.prepare_cached(sql)?;
         let cols: Vec<String> = stmt.column_names().iter().map(|s| s.to_string()).collect();
         let rows = stmt.query_map(params, |row| {
             let mut obj = serde_json::Map::new();
@@ -1633,6 +1633,34 @@ impl YurDb {
         }
     }
 
+    /// Tiga hitungan GET /api/yur/routing/decisions sekaligus
+    /// (total, live, shadow) — hasil identik dengan tiga panggilan
+    /// `count_routing_decisions` tetapi satu scan tabel (Batch #32
+    /// perf). None bila ada nilai bukan integer >= 0 yang aman di JS.
+    pub fn routing_decision_counts(&self) -> Result<Option<(i64, i64, i64)>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT COUNT(*) AS c, \
+             COALESCE(SUM(CASE WHEN mode = 'live' THEN 1 ELSE 0 END), 0), \
+             COALESCE(SUM(CASE WHEN mode = 'shadow' THEN 1 ELSE 0 END), 0) \
+             FROM yurRoutingLog",
+        )?;
+        let (total, live, shadow): (
+            rusqlite::types::Value,
+            rusqlite::types::Value,
+            rusqlite::types::Value,
+        ) = stmt.query_row([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+        let safe = |v: rusqlite::types::Value| match v {
+            rusqlite::types::Value::Integer(n) if (0..=9_007_199_254_740_991).contains(&n) => {
+                Some(n)
+            }
+            _ => None,
+        };
+        match (safe(total), safe(live), safe(shadow)) {
+            (Some(total), Some(live), Some(shadow)) => Ok(Some((total, live, shadow))),
+            _ => Ok(None),
+        }
+    }
+
     /// Daftar sesi chat untuk GET /api/yur/chat (batch API #32):
     /// SQL identik `listChatSessions(50)` JS — `SELECT s.*,
     /// (SELECT COUNT(*) FROM yurChatMessages m WHERE m.sessionId
@@ -2247,6 +2275,7 @@ mod tests {
         assert_eq!(db.count_routing_decisions(Some("live")).unwrap(), Some(2));
         assert_eq!(db.count_routing_decisions(Some("shadow")).unwrap(), Some(1));
         assert_eq!(db.count_routing_decisions(Some("x")).unwrap(), Some(0));
+        assert_eq!(db.routing_decision_counts().unwrap(), Some((3, 2, 1)));
 
         assert_eq!(
             db.routing_decision_row(2.0).unwrap(),
@@ -2329,9 +2358,20 @@ mod tests {
         };
         assert!(missing.list_routing_decisions(None, 10).is_err());
         assert!(missing.count_routing_decisions(None).is_err());
+        assert!(missing.routing_decision_counts().is_err());
         assert!(missing.routing_decision_row(1.0).is_err());
         assert!(missing.list_chat_sessions(50).is_err());
         assert!(missing.chat_session_row("s1").is_err());
         assert!(missing.chat_messages("s1").is_err());
+
+        // Tabel kosong: hitungan gabungan tetap 0, bukan NULL.
+        let empty = YurDb {
+            conn: Connection::open_in_memory().unwrap(),
+        };
+        empty
+            .conn
+            .execute_batch("CREATE TABLE yurRoutingLog (id INTEGER PRIMARY KEY, mode TEXT);")
+            .unwrap();
+        assert_eq!(empty.routing_decision_counts().unwrap(), Some((0, 0, 0)));
     }
 }

@@ -18,7 +18,7 @@
 
 use serde_json::{Map, Value};
 
-use crate::api::js_ordered;
+use crate::api::js_ordered_mut;
 use crate::routing_config::json_js_stringify_safe;
 
 /// Daftar sesi `{ sessions }` dengan urutan kunci baris `SELECT *`
@@ -26,11 +26,12 @@ use crate::routing_config::json_js_stringify_safe;
 pub fn sessions_response(rows: Vec<Value>) -> Option<Value> {
     let sessions = rows
         .into_iter()
-        .map(|row| {
+        .map(|mut row| {
             if !json_js_stringify_safe(&row) {
                 return None;
             }
-            Some(js_ordered(&row))
+            js_ordered_mut(&mut row);
+            Some(row)
         })
         .collect::<Option<Vec<_>>>()?;
     let mut out = Map::new();
@@ -47,11 +48,12 @@ pub fn session_response(mut session: Value, messages: Vec<Value>) -> Option<Valu
     }
     let messages = messages
         .into_iter()
-        .map(|row| {
+        .map(|mut row| {
             if !json_js_stringify_safe(&row) {
                 return None;
             }
-            Some(js_ordered(&row))
+            js_ordered_mut(&mut row);
+            Some(row)
         })
         .collect::<Option<Vec<_>>>()?;
     session
@@ -61,7 +63,8 @@ pub fn session_response(mut session: Value, messages: Vec<Value>) -> Option<Valu
         return None;
     }
     let mut out = Map::new();
-    out.insert("session".into(), js_ordered(&session));
+    js_ordered_mut(&mut session);
+    out.insert("session".into(), session);
     Some(Value::Object(out))
 }
 

@@ -1163,6 +1163,70 @@ fn guard_detail(
     }
 }
 
+/// Koneksi read-only (Batch #32 perf) dipakai ulang per thread
+/// supaya tiap request tidak membuka SQLite + menjalankan PRAGMA +
+/// memuat ulang skema. Aman untuk WAL: tiap query tetap transaksi
+/// baca baru sehingga melihat commit terbaru dari Node. Kunci cache
+/// menyertakan (path, dev, ino) supaya file DB yang diganti/di-restore
+/// tidak memakai koneksi lama.
+struct CachedReadDb {
+    key: (std::path::PathBuf, u64, u64),
+    db: std::rc::Rc<yur_db::YurDb>,
+}
+
+thread_local! {
+    static READONLY_DB_CACHE: std::cell::RefCell<Vec<CachedReadDb>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn db_identity(path: &std::path::Path) -> Option<(std::path::PathBuf, u64, u64)> {
+    let meta = std::fs::metadata(path).ok()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Some((path.to_path_buf(), meta.dev(), meta.ino()))
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        Some((
+            path.to_path_buf(),
+            meta.volume_serial_number().unwrap_or(0) as u64,
+            meta.file_index().unwrap_or(0),
+        ))
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = meta;
+        Some((path.to_path_buf(), 0, 0))
+    }
+}
+
+fn cached_readonly_db(path: &std::path::Path) -> Option<std::rc::Rc<yur_db::YurDb>> {
+    let key = db_identity(path)?;
+    let cached = READONLY_DB_CACHE.with(|cell| {
+        cell.borrow()
+            .iter()
+            .find(|c| c.key == key)
+            .map(|c| std::rc::Rc::clone(&c.db))
+    });
+    if let Some(db) = cached {
+        return Some(db);
+    }
+    let db = std::rc::Rc::new(yur_db::YurDb::open_readonly(path).ok()?);
+    READONLY_DB_CACHE.with(|cell| {
+        let mut cache = cell.borrow_mut();
+        if cache.len() >= 4 {
+            cache.remove(0);
+        }
+        cache.push(CachedReadDb {
+            key,
+            db: std::rc::Rc::clone(&db),
+        });
+    });
+    Some(db)
+}
+
 enum Batch2 {
     Allow(serde_json::Value, bool), // (body, cache-control no-store)
     Deny(StatusCode, &'static str),
@@ -1199,7 +1263,7 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
     };
     let outcome_path = path.clone();
     let outcome = tokio::task::spawn_blocking(move || -> Batch2 {
-        let Ok(db) = yur_db::YurDb::open_readonly(&db_path) else {
+        let Some(db) = cached_readonly_db(&db_path) else {
             return Batch2::Fallback;
         };
         let Ok(raw) = db.settings_raw() else {
@@ -1754,11 +1818,9 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
                     };
                     match (
                         db.list_routing_decisions(mode.as_deref(), limit),
-                        db.count_routing_decisions(None),
-                        db.count_routing_decisions(Some("live")),
-                        db.count_routing_decisions(Some("shadow")),
+                        db.routing_decision_counts(),
                     ) {
-                        (Ok(Some(rows)), Ok(Some(total)), Ok(Some(live)), Ok(Some(shadow))) => {
+                        (Ok(Some(rows)), Ok(Some((total, live, shadow)))) => {
                             match routing_decisions::decisions_response(
                                 rows, total, live, shadow,
                             ) {

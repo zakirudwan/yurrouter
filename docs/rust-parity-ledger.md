@@ -61,7 +61,7 @@ selama fallback > 0 atau ada unit gagal gate.
 | Batch #29 yur/health + claude-settings read-only (22 Des 2026, belum commit) | 1614/1614 | 100% kasus terekam; non-GET/varian path/header publik ganda/baris tidak pasti/HOME relatif/file >1MiB/non-UTF8/tabel hilang fallback Node |
 | Batch #30 yur/notifications + rtk/filters read-only (22 Des 2026, belum commit) | 1664/1664 | 100% kasus terekam; non-GET/varian path/header publik ganda/BLOB/integer di luar safe JS/tabel hilang fallback Node |
 | Batch #31 yur/routing/config + yur/evals read-only (22 Des 2026, belum commit) | 1744/1744 | 100% kasus terekam; non-GET/varian path/header publik ganda/BLOB/angka tak seformat JS/array di evalBudgetTokens/tabel hilang fallback Node |
-| Batch #32 yur/routing/decisions + yur/chat read-only (23 Des 2026, belum commit) | 1843/1843 | 100% kasus terekam; non-GET/varian path/header publik ganda/BLOB/integer di luar safe JS/REAL non-JSON tak seformat JS/JSON rusak/tabel hilang fallback Node. Paritas (bukan hot path); bench 25 Des (5 run, N=1000/2000): c=8 1,68x routing-list & 1,67x chat-list vs Node, p95 0,54–0,55x, RSS puncak ~31,5 MB vs ~658 MB; c=1 routing-list 0,83x (lebih lambat) — tetap opt-in `YUR_API_RUST` |
+| Batch #32 yur/routing/decisions + yur/chat read-only (23 Des 2026, belum commit) | 1843/1843 | 100% kasus terekam; non-GET/varian path/header publik ganda/BLOB/integer di luar safe JS/REAL non-JSON tak seformat JS/JSON rusak/tabel hilang fallback Node. Paritas (bukan hot path); bench 25 Des baseline (5 run, N=1000/2000): c=8 1,68x routing-list & 1,67x chat-list vs Node, p95 0,54–0,55x, RSS puncak ~31,5 MB vs ~658 MB; c=1 routing-list 0,83x (lebih lambat). Setelah optimasi 25 Des (reuse koneksi SQLite read-only per thread, prepared-statement cache, count agregat 1 query, `js_ordered_mut` in-place): semua skenario menang 1,24x–5,22x rps vs Node, p95 0,21–0,96x, CPU/req 0,17–0,85x, RSS puncak ~52–54 MB vs ~669 MB — tetap opt-in `YUR_API_RUST` |
 
 ## Status gate keseluruhan (23 Des 2026)
 - Paritas kasus terekam: 1843/1843 = 100% (batch32 yur/routing/decisions + yur/chat; batch25 pxpipe/headroom belum punya kasus golden, gate-nya tetap belum lolos).
@@ -303,6 +303,64 @@ selama fallback > 0 atau ada unit gagal gate.
     Keputusan wire: tetap **opt-in / default-off** (`YUR_API_RUST`) —
     menang ~1,7x pada beban konkuren (c=8) dengan memori ~1/21, tetapi
     kalah di routing-list c=1 (0,83x), jadi bukan kandidat default-on.
+  - Optimasi Batch #32 (25 Des 2026): setelah profiling baseline
+    (strace 200 request routing-list: 23.475 syscall, di antaranya 600
+    `openat`, 6.400 `fcntl`, 5.000 `pread64`, 3.200 `fstat`, 1.600
+    `pwrite64`, 1.600 `newfstatat`, 200 `ftruncate`, 200 `mmap`/`munmap`
+    karena koneksi SQLite dibuka+ditutup tiap request), perubahan:
+    - `rust/yur-sidecar/src/main.rs`: `cached_readonly_db` dengan cache
+      thread-local (`READONLY_DB_CACHE`, maks 4) berkunci
+      `(PathBuf, dev, ino)` di Unix (`volume_serial_number`+`file_index`
+      di Windows), dipakai `api_batch2`; tiap query tetap transaksi baca
+      baru di WAL sehingga melihat commit terbaru Node dan file DB yang
+      diganti/di-restore (inode baru) tidak memakai koneksi lama.
+    - `rust/yur-db/src/lib.rs`: `prepare_cached` di `rows_as_json` dan
+      `rows_as_json_checked`; `routing_decision_counts()` menggabungkan
+      tiga `count_routing_decisions` menjadi satu query agregat
+      (`COUNT(*)`, `SUM(CASE ...)` `live`/`shadow` dengan `COALESCE 0`,
+      hasil sama persis); test unit ditambah untuk hitungan gabungan dan
+      tabel kosong.
+    - `rust/yur-sidecar/src/api.rs`: `js_ordered_mut` in-place (tanpa
+      clone kunci/nilai bila objek tidak punya kunci array-index),
+      `js_ordered` mendelegasikan ke sana; test kesetaraan output
+      ditambah.
+    - `rust/yur-sidecar/src/routing_decisions.rs`: `parse_col` memakai
+      nilai milik sendiri + `js_ordered_mut`; `map_decision` hanya
+      memvalidasi kolom non-JSON karena kolom JSON sudah divalidasi
+      `parse_col` (tidak ada validasi/clone ganda).
+    - `rust/yur-sidecar/src/chat.rs`: `sessions_response` dan
+      `session_response` memakai `js_ordered_mut`.
+    - Verifikasi: `cargo test --offline` `rust/yur-db` -> 5 passed
+      (doc-test 0); `cargo test --offline` `rust/yur-sidecar` -> 170
+      passed; `cargo build --release --offline` -> EXIT 0;
+      `node rust/yur-sidecar/scripts/golden-api.mjs
+      rust/yur-sidecar/target/release/yur-sidecar` -> EXIT 0
+      `golden-api: 1846/1846 pass`; `cargo fmt --check` -> EXIT 0;
+      `cargo clippy --offline --all-targets ... -- -D warnings` untuk
+      `rust/yur-db` dan `rust/yur-sidecar` -> EXIT 0. Respons tetap
+      byte-identik: `routing-list` 46.622 B `00ab1c84…`, `chat-list`
+      11.464 B `3896c60d…`, `routing-detail?id=3000` 477 B `cc8cfd48…`.
+    - Bench ulang 25 Des 2026 (fixture & script sama, salinan DB fixture
+      disiapkan ulang, 5 round interleaved, warmup 50, N=1000 c=1 /
+      N=2000 c=8 per round per target, Node `custom-server.js` port
+      20238 PID 860998 vs sidecar `YUR_API_RUST=1` port 20239 PID
+      861045, hasil mentah
+      `rust/yur-sidecar/scripts/bench-batch32-results-20261225-optimized.json`):
+      median 5 run:
+      | Skenario | Node rps / p50 / p95 / p99 / CPU per req / RSS puncak | Rust rps / p50 / p95 / p99 / CPU per req / RSS puncak | Delta Rust vs Node | Rust baru vs baseline 25 Des |
+      |---|---|---|---|---|
+      | routing-list (100 baris, 46.622 B) c=1 | 530,1 / 1,80 / 2,12 / 4,96 ms / 1,990 ms / 668,5 MB | 656,9 / 1,39 / 2,03 / 3,12 ms / 1,330 ms / 52,5 MB | **1,24x rps**, p95 0,96x, p99 0,63x, CPU 0,67x, RSS 12,7x lebih rendah | **1,99x rps**, p95 0,41x, CPU 0,48x |
+      | routing-list c=8 | 569,9 / 12,01 / 23,89 / 28,49 ms / 1,905 ms / 668,5 MB | 1438,9 / 4,88 / 10,69 / 13,34 ms / 1,610 ms / 54,3 MB | **2,52x rps**, p95 0,45x, p99 0,47x, CPU 0,85x, RSS 12,3x lebih rendah | **1,62x rps**, p95 0,71x, CPU 0,52x |
+      | chat-list (11.464 B) c=1 | 1036,4 / 0,91 / 1,04 / 1,30 ms / 0,970 ms / 668,5 MB | 1946,3 / 0,48 / 0,70 / 0,88 ms / 0,380 ms / 54,3 MB | **1,88x rps**, p95 0,67x, p99 0,67x, CPU 0,39x, RSS 12,3x lebih rendah | **2,00x rps**, p95 0,48x, CPU 0,41x |
+      | chat-list c=8 | 1127,0 / 5,82 / 11,69 / 17,59 ms / 1,025 ms / 669,3 MB | 5886,2 / 1,27 / 2,47 / 4,18 ms / 0,340 ms / 54,3 MB | **5,22x rps**, p95 0,21x, p99 0,24x, CPU 0,33x, RSS 12,3x lebih rendah | **3,76x rps**, p95 0,30x, CPU 0,21x |
+      | routing-detail c=1 | 1153,6 / 0,81 / 0,96 / 1,16 ms / 0,870 ms / 669,3 MB | 4418,9 / 0,22 / 0,28 / 0,36 ms / 0,150 ms / 54,3 MB | **3,83x rps**, p95 0,29x, p99 0,31x, CPU 0,17x, RSS 12,3x lebih rendah | **3,45x rps**, p95 0,26x, CPU 0,22x |
+      `finalStats`: Node RSS 692.340 KB / HWM 692.340 KB; Rust RSS
+      52.420 KB / HWM 56.432 KB. Angka Node sedikit berbeda dari baseline
+      karena beban VM; delta memakai run interleaved yang sama. RSS Rust
+      naik dari 31,5 MB karena koneksi SQLite read-only dipertahankan per
+      thread, tetapi tetap ~1/12 Node. Keputusan wire di commit ini tetap
+      **opt-in / default-off** (`YUR_API_RUST`); default-on menunggu
+      keputusan eksplisit user.
   - Bukti run (23 Des 2026):
     `cargo fmt --manifest-path rust/yur-db/Cargo.toml -- --check` dan
     `rust/yur-sidecar/Cargo.toml -- --check` -> EXIT 0;
