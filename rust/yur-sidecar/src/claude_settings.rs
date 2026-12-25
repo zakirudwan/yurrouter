@@ -14,8 +14,8 @@ use std::process::{Command, Stdio};
 
 use crate::api::{js_ordered, js_truthy};
 use crate::cli_profiles::{home_from_env, js_ws, read_text_capped_raw, ReadText};
-use crate::models_read::numbers_js_safe;
 use crate::pricing::parse_js_json;
+use crate::routing_config::json_js_stringify_safe;
 
 const NOT_INSTALLED_MESSAGE: &str = "Claude CLI is not installed";
 
@@ -43,7 +43,10 @@ pub fn strip_trailing_commas(text: &str) -> String {
 /// Baca JSONC: hasil `Some(None)` = JS catch mengembalikan null
 /// (file hilang / JSON rusak); `Some(Some(v))` = nilai; `None` =
 /// fallback Node (cap/UTF-8/angka/eksponen/kedalaman/surrogate).
-fn read_jsonc(path: &Path) -> Option<Option<Value>> {
+/// Angka wajib lolos `json_js_stringify_safe` (representasi serde
+/// sama persis dengan JSON.stringify JS, mis. `1.0`, `1e20`,
+/// `0.000001` ditolak -> fallback).
+pub(crate) fn read_jsonc(path: &Path) -> Option<Option<Value>> {
     match read_text_capped_raw(path) {
         ReadText::Missing => Some(None),
         ReadText::Fallback => None,
@@ -53,7 +56,7 @@ fn read_jsonc(path: &Path) -> Option<Option<Value>> {
                 None => None,
                 Some(None) => Some(None),
                 Some(Some(v)) => {
-                    if numbers_js_safe(&v, 0) {
+                    if json_js_stringify_safe(&v) {
                         Some(Some(v))
                     } else {
                         None

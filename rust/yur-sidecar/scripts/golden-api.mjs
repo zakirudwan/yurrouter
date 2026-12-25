@@ -9611,7 +9611,7 @@ try {
     [var24, fallbackHits], [Array(7).fill(true), hitsVar24 + 7]);
   const hits404_24 = fallbackHits;
   check("cli-tools lain tidak didaftarkan sidecar 404 tanpa fallback",
-    [(await rawReq(cli24.port, "/api/cli-tools/cline-settings", auth)).status,
+    [(await rawReq(cli24.port, "/api/cli-tools/devin-settings", auth)).status,
      fallbackHits],
     [404, hits404_24]);
   const hitsHead24 = fallbackHits;
@@ -14019,13 +14019,556 @@ CREATE TABLE yurRoutingLog (
   } finally { pub35.child.kill(); }
 }
 
+// ===== Batch API #36: cli-tools kilo-settings + cline-settings read-only =====
+// GET /api/cli-tools/kilo-settings (HOME/.local/share/kilo/auth.json)
+// + GET /api/cli-tools/cline-settings (HOME/.cline/data/globalState.json),
+// deteksi `which kilo|cline` / fs.access. Referensi route JS direplikasi
+// persis; konstanta dikunci source assert.
+{
+  const net = await import("node:net");
+  const repoRoot36 = path.resolve(here, "../../..");
+  const kiloRouteSrc36 = fs.readFileSync(
+    path.join(repoRoot36, "src/app/api/cli-tools/kilo-settings/route.js"), "utf8");
+  const clineRouteSrc36 = fs.readFileSync(
+    path.join(repoRoot36, "src/app/api/cli-tools/cline-settings/route.js"), "utf8");
+  check("batch36 source assert kilo + cline settings",
+    [kiloRouteSrc36.includes('const getAuthPath = () => path.join(getDataDir(), "auth.json");'),
+     kiloRouteSrc36.includes('message: "Kilo Code CLI is not installed"'),
+     kiloRouteSrc36.includes('const entry = auth["openai-compatible"] || auth["yurrouter"];'),
+     kiloRouteSrc36.includes('const baseUrl = entry.baseUrl || entry.baseURL || "";'),
+     kiloRouteSrc36.includes('settings: { auth: auth ? Object.keys(auth) : [] }'),
+     clineRouteSrc36.includes('const getGlobalStatePath = () => path.join(getDataDir(), "globalState.json");'),
+     clineRouteSrc36.includes('message: "Cline CLI is not installed"'),
+     clineRouteSrc36.includes('globalState.actModeApiProvider === "openai" || globalState.planModeApiProvider === "openai"'),
+     clineRouteSrc36.includes('const baseUrl = globalState.openAiBaseUrl || "";'),
+     clineRouteSrc36.includes('globalStatePath: getGlobalStatePath()')],
+    [true, true, true, true, true, true, true, true, true, true]);
+
+  const binFake36 = path.join(tmp, "bin36-fake");
+  const binEmpty36 = path.join(tmp, "bin36-empty");
+  fs.mkdirSync(binFake36, { recursive: true });
+  fs.mkdirSync(binEmpty36, { recursive: true });
+  for (const name of ["kilo", "cline"]) {
+    fs.writeFileSync(path.join(binFake36, name),
+      "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  }
+  const PATH36_INSTALLED = `${binFake36}:/usr/bin:/bin`;
+  const PATH36_NOT = `${binEmpty36}:/usr/bin:/bin`;
+  const home36 = path.join(tmp, "home36");
+  const home36b = path.join(tmp, "home36b");
+  const write36 = (file, content) => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, content);
+  };
+
+  const kiloAuthPath = path.join(home36, ".local", "share", "kilo", "auth.json");
+  const clineGlobalPath = path.join(home36, ".cline", "data", "globalState.json");
+  const KILO36_JSONC = `{
+  "10": "idx",
+  "2": "idx2",
+  "openai-compatible": {
+    "baseUrl": "http://localhost:20129/v1",
+    "apiKey": "sk-test-36",
+  },
+  "yurrouter": { "baseURL": "https://api.example/v1", },
+}`;
+  const CLINE36_JSONC = `{
+  "openAiModelId": "model-36",
+  "actModeApiProvider": "openai",
+  "planModeApiProvider": "anthropic",
+  "openAiBaseUrl": "http://127.0.0.1:20129",
+  "other": 1,
+}`;
+  write36(kiloAuthPath, KILO36_JSONC);
+  write36(clineGlobalPath, CLINE36_JSONC);
+
+  const readJsonRef36 = (file) => {
+    try {
+      return JSON.parse(fs.readFileSync(file, "utf-8")
+        .replace(/,(\s*[}\]])/g, "$1"));
+    } catch { return null; }
+  };
+  const refKilo36 = (home, whichOk) => {
+    const authPath = path.join(home, ".local", "share", "kilo", "auth.json");
+    let installed = whichOk;
+    if (!installed) {
+      try { fs.accessSync(authPath); installed = true; }
+      catch { installed = false; }
+    }
+    if (!installed) {
+      return { installed: false, settings: null,
+        message: "Kilo Code CLI is not installed" };
+    }
+    const auth = readJsonRef36(authPath);
+    const hasYurRouterConfig = (auth) => {
+      if (!auth) return false;
+      const entry = auth["openai-compatible"] || auth["yurrouter"];
+      if (!entry) return false;
+      const baseUrl = entry.baseUrl || entry.baseURL || "";
+      return baseUrl.includes("localhost") ||
+        baseUrl.includes("127.0.0.1") || baseUrl.includes("yurrouter");
+    };
+    return {
+      installed: true,
+      settings: { auth: auth ? Object.keys(auth) : [] },
+      hasYurRouter: hasYurRouterConfig(auth),
+      authPath,
+    };
+  };
+  const refCline36 = (home, whichOk) => {
+    const globalStatePath = path.join(home, ".cline", "data", "globalState.json");
+    let installed = whichOk;
+    if (!installed) {
+      try { fs.accessSync(globalStatePath); installed = true; }
+      catch { installed = false; }
+    }
+    if (!installed) {
+      return { installed: false, settings: null,
+        message: "Cline CLI is not installed" };
+    }
+    const globalState = readJsonRef36(globalStatePath);
+    const hasYurRouterConfig = (globalState) => {
+      if (!globalState) return false;
+      const isOpenAi = globalState.actModeApiProvider === "openai" ||
+        globalState.planModeApiProvider === "openai";
+      const baseUrl = globalState.openAiBaseUrl || "";
+      return isOpenAi && (baseUrl.includes("localhost") ||
+        baseUrl.includes("127.0.0.1") || baseUrl.includes("yurrouter"));
+    };
+    return {
+      installed: true,
+      settings: {
+        actModeApiProvider: globalState?.actModeApiProvider,
+        planModeApiProvider: globalState?.planModeApiProvider,
+        openAiBaseUrl: globalState?.openAiBaseUrl,
+        openAiModelId: globalState?.openAiModelId,
+      },
+      hasYurRouter: hasYurRouterConfig(globalState),
+      globalStatePath,
+    };
+  };
+
+  const cli36 = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    HOME: home36, PATH: PATH36_INSTALLED,
+  });
+  try {
+    const hitsCli36 = fallbackHits;
+    const kiloRes36 = await rawReq(cli36.port,
+      "/api/cli-tools/kilo-settings", auth);
+    check("kilo-settings JSONC terpasang persis referensi + urutan kunci",
+      [kiloRes36.status, kiloRes36.headers.vary,
+       Object.keys(kiloRes36.json || {}), kiloRes36.json],
+      [200, "Origin",
+       ["installed", "settings", "hasYurRouter", "authPath"],
+       refKilo36(home36, true)]);
+    const clineRes36 = await rawReq(cli36.port,
+      "/api/cli-tools/cline-settings", auth);
+    check("cline-settings JSONC terpasang persis referensi + urutan kunci",
+      [clineRes36.status, clineRes36.headers.vary,
+       Object.keys(clineRes36.json || {}),
+       Object.keys(clineRes36.json?.settings || {}), clineRes36.json],
+      [200, "Origin",
+       ["installed", "settings", "hasYurRouter", "globalStatePath"],
+       ["actModeApiProvider", "planModeApiProvider", "openAiBaseUrl",
+        "openAiModelId"],
+       refCline36(home36, true)]);
+    check("kilo-settings query diabaikan",
+      (await rawReq(cli36.port,
+        "/api/cli-tools/kilo-settings?x=1", auth)).json,
+      refKilo36(home36, true));
+    check("cline-settings query diabaikan",
+      (await rawReq(cli36.port,
+        "/api/cli-tools/cline-settings?x=1", auth)).json,
+      refCline36(home36, true));
+    check("kilo-settings CLI token",
+      (await rawReq(cli36.port, "/api/cli-tools/kilo-settings",
+        { "x-9r-cli-token": CLI_TOKEN })).json,
+      refKilo36(home36, true));
+    check("cline-settings CLI token",
+      (await rawReq(cli36.port, "/api/cli-tools/cline-settings",
+        { "x-9r-cli-token": CLI_TOKEN })).json,
+      refCline36(home36, true));
+    for (const p of ["/api/cli-tools/kilo-settings",
+      "/api/cli-tools/cline-settings"]) {
+      const r = await rawReq(cli36.port, p);
+      check(`${p} anon 401 + vary`,
+        [r.status, r.json, r.headers.vary],
+        [401, { error: "Unauthorized" }, "Origin"]);
+    }
+    setSettings({ requireLogin: false });
+    check("kilo/cline requireLogin=false lokal 200 + origin asing 401",
+      [(await rawReq(cli36.port, "/api/cli-tools/kilo-settings",
+         { host: `127.0.0.1:${cli36.port}` })).status,
+       (await rawReq(cli36.port, "/api/cli-tools/cline-settings",
+         { host: `127.0.0.1:${cli36.port}` })).status,
+       (await rawReq(cli36.port, "/api/cli-tools/kilo-settings",
+         { origin: "https://evil.example" })).status,
+       (await rawReq(cli36.port, "/api/cli-tools/cline-settings",
+         { origin: "https://evil.example" })).status],
+      [200, 200, 401, 401]);
+    setSettings({ password: "$2a$hash" });
+
+    // Kilo: hasYurRouter varian.
+    write36(kiloAuthPath,
+      '{"openai-compatible":false,"yurrouter":{"baseURL":"http://127.0.0.1:20129/v1"}}');
+    check("kilo-settings yurrouter baseURL 127.0.0.1 -> true",
+      (await rawReq(cli36.port,
+        "/api/cli-tools/kilo-settings", auth)).json,
+      refKilo36(home36, true));
+    write36(kiloAuthPath,
+      '{"openai-compatible":{"baseUrl":"","baseURL":"https://x/yurrouter"}}');
+    check("kilo-settings baseUrl kosong fallback baseURL yurrouter -> true",
+      (await rawReq(cli36.port,
+        "/api/cli-tools/kilo-settings", auth)).json,
+      refKilo36(home36, true));
+    write36(kiloAuthPath,
+      '{"openai-compatible":{"baseUrl":"https://api.example/v1"}}');
+    check("kilo-settings baseUrl remote -> false",
+      (await rawReq(cli36.port,
+        "/api/cli-tools/kilo-settings", auth)).json,
+      refKilo36(home36, true));
+    write36(kiloAuthPath, '{"openai-compatible":"x"}');
+    check("kilo-settings entry truthy non-object -> false",
+      (await rawReq(cli36.port,
+        "/api/cli-tools/kilo-settings", auth)).json,
+      refKilo36(home36, true));
+    check("kilo/cline nol fallback kasus subset",
+      fallbackHits, hitsCli36);
+    write36(kiloAuthPath,
+      '{"openai-compatible":{"baseUrl":42}}');
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli36.port,
+        "/api/cli-tools/kilo-settings", auth);
+      check("kilo-settings baseUrl truthy non-string fallback Node",
+        [r.status, r.json?.fallback, fallbackHits],
+        [200, true, hits + 1]);
+    }
+    write36(kiloAuthPath, "{rusak");
+    check("kilo-settings JSON rusak -> auth kosong",
+      (await rawReq(cli36.port,
+        "/api/cli-tools/kilo-settings", auth)).json,
+      refKilo36(home36, true));
+    fs.rmSync(kiloAuthPath);
+    check("kilo-settings auth hilang tapi which sukses -> installed",
+      (await rawReq(cli36.port,
+        "/api/cli-tools/kilo-settings", auth)).json,
+      refKilo36(home36, true));
+    write36(kiloAuthPath, '"abc"');
+    check("kilo-settings auth string -> Object.keys indeks",
+      (await rawReq(cli36.port,
+        "/api/cli-tools/kilo-settings", auth)).json,
+      refKilo36(home36, true));
+    write36(kiloAuthPath, "[1,2]");
+    check("kilo-settings auth array -> Object.keys indeks",
+      (await rawReq(cli36.port,
+        "/api/cli-tools/kilo-settings", auth)).json,
+      refKilo36(home36, true));
+
+    // Cline: varian hasYurRouter dan properti undefined/null.
+    write36(clineGlobalPath,
+      '{"planModeApiProvider":"openai","openAiBaseUrl":"https://my.yurrouter.dev"}');
+    check("cline-settings planMode openai + yurrouter -> true",
+      (await rawReq(cli36.port,
+        "/api/cli-tools/cline-settings", auth)).json,
+      refCline36(home36, true));
+    write36(clineGlobalPath,
+      '{"planModeApiProvider":"openai","openAiBaseUrl":""}');
+    check("cline-settings openAiBaseUrl kosong -> false",
+      (await rawReq(cli36.port,
+        "/api/cli-tools/cline-settings", auth)).json,
+      refCline36(home36, true));
+    write36(clineGlobalPath,
+      '{"actModeApiProvider":"anthropic","openAiBaseUrl":{"x":1}}');
+    check("cline-settings non-openai short-circuit baseUrl non-string",
+      (await rawReq(cli36.port,
+        "/api/cli-tools/cline-settings", auth)).json,
+      refCline36(home36, true));
+    write36(clineGlobalPath,
+      '{"actModeApiProvider":"openai","openAiBaseUrl":123}');
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli36.port,
+        "/api/cli-tools/cline-settings", auth);
+      check("cline-settings openAiBaseUrl truthy non-string fallback Node",
+        [r.status, r.json?.fallback, fallbackHits],
+        [200, true, hits + 1]);
+    }
+    write36(clineGlobalPath,
+      '{"actModeApiProvider":"openai","planModeApiProvider":null,"openAiBaseUrl":"http://localhost:1"}');
+    check("cline-settings null ikut, properti hilang tidak ikut",
+      (await rawReq(cli36.port,
+        "/api/cli-tools/cline-settings", auth)).json,
+      refCline36(home36, true));
+    write36(clineGlobalPath,
+      '{"actModeApiProvider":"openai","openAiBaseUrl":"http://localhost:1","openAiModelId":{"b":1,"2":2,"a":3},"planModeApiProvider":7}');
+    check("cline-settings angka aman + urutan kunci objek bersarang",
+      (await rawReq(cli36.port,
+        "/api/cli-tools/cline-settings", auth)).json,
+      refCline36(home36, true));
+    write36(clineGlobalPath,
+      '{"actModeApiProvider":"openai","openAiBaseUrl":["localhost"]}');
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli36.port,
+        "/api/cli-tools/cline-settings", auth);
+      check("cline-settings openAiBaseUrl array fallback Node",
+        [r.status, r.json?.fallback, fallbackHits],
+        [200, true, hits + 1]);
+    }
+    write36(clineGlobalPath, "{rusak");
+    check("cline-settings JSON rusak -> settings kosong",
+      (await rawReq(cli36.port,
+        "/api/cli-tools/cline-settings", auth)).json,
+      refCline36(home36, true));
+    write36(clineGlobalPath, '"xyz"');
+    check("cline-settings globalState primitif -> settings kosong",
+      (await rawReq(cli36.port,
+        "/api/cli-tools/cline-settings", auth)).json,
+      refCline36(home36, true));
+    fs.rmSync(clineGlobalPath);
+    check("cline-settings globalState hilang tapi which sukses -> installed",
+      (await rawReq(cli36.port,
+        "/api/cli-tools/cline-settings", auth)).json,
+      refCline36(home36, true));
+    write36(kiloAuthPath, KILO36_JSONC);
+    write36(clineGlobalPath, CLINE36_JSONC);
+
+    // Bentuk file di luar subset -> fallback Node, lalu pulih.
+    const big36 = '{"pad":"' + "a".repeat(1024 * 1024) + '"}';
+    for (const [label, target] of [
+      ["kilo auth", kiloAuthPath], ["cline globalState", clineGlobalPath],
+    ]) {
+      write36(target, big36);
+      {
+        const hits = fallbackHits;
+        const p = target === kiloAuthPath
+          ? "/api/cli-tools/kilo-settings"
+          : "/api/cli-tools/cline-settings";
+        const r = await rawReq(cli36.port, p, auth);
+        check(`${label} >1MiB fallback Node`,
+          [r.status, r.json?.fallback, fallbackHits],
+          [200, true, hits + 1]);
+      }
+      write36(target, Buffer.concat([Buffer.from('{"x":"'),
+        Buffer.from([0xff, 0xfe]), Buffer.from('"}')]));
+      {
+        const hits = fallbackHits;
+        const p = target === kiloAuthPath
+          ? "/api/cli-tools/kilo-settings"
+          : "/api/cli-tools/cline-settings";
+        const r = await rawReq(cli36.port, p, auth);
+        check(`${label} non-UTF8 fallback Node`,
+          [r.status, r.json?.fallback, fallbackHits],
+          [200, true, hits + 1]);
+      }
+      fs.rmSync(target);
+      fs.mkdirSync(target, { recursive: true });
+      {
+        const hits = fallbackHits;
+        const p = target === kiloAuthPath
+          ? "/api/cli-tools/kilo-settings"
+          : "/api/cli-tools/cline-settings";
+        const r = await rawReq(cli36.port, p, auth);
+        check(`${label} direktori fallback Node`,
+          [r.status, r.json?.fallback, fallbackHits],
+          [200, true, hits + 1]);
+      }
+      fs.rmdirSync(target);
+      write36(target, '{"x":1e999}');
+      {
+        const hits = fallbackHits;
+        const p = target === kiloAuthPath
+          ? "/api/cli-tools/kilo-settings"
+          : "/api/cli-tools/cline-settings";
+        const r = await rawReq(cli36.port, p, auth);
+        check(`${label} 1e999 fallback Node`,
+          [r.status, r.json?.fallback, fallbackHits],
+          [200, true, hits + 1]);
+      }
+      for (const num of ["1.0", "1e20"]) {
+        write36(target, `{"x":${num}}`);
+        {
+          const hits = fallbackHits;
+          const p = target === kiloAuthPath
+            ? "/api/cli-tools/kilo-settings"
+            : "/api/cli-tools/cline-settings";
+          const r = await rawReq(cli36.port, p, auth);
+          check(`${label} ${num} format serde beda JS fallback Node`,
+            [r.status, r.json?.fallback, fallbackHits],
+            [200, true, hits + 1]);
+        }
+      }
+      for (const [labelRaw, raw] of [
+        ["integer tak aman", "9007199254740992"],
+        ["surrogate tunggal", "\\ud800"],
+        ["kedalaman >100", `${"[".repeat(120)}0${"]".repeat(120)}`],
+      ]) {
+        const content = labelRaw === "kedalaman >100"
+          ? raw
+          : `{"x":${labelRaw === "integer tak aman" ? raw : `"${raw}"`}}`;
+        write36(target, content);
+        {
+          const hits = fallbackHits;
+          const p = target === kiloAuthPath
+            ? "/api/cli-tools/kilo-settings"
+            : "/api/cli-tools/cline-settings";
+          const r = await rawReq(cli36.port, p, auth);
+          check(`${label} ${labelRaw} fallback Node`,
+            [r.status, r.json?.fallback, fallbackHits],
+            [200, true, hits + 1]);
+        }
+      }
+      write36(target,
+        target === kiloAuthPath ? KILO36_JSONC : CLINE36_JSONC);
+    }
+    check("kilo-settings pulih sesudah fallback",
+      (await rawReq(cli36.port,
+        "/api/cli-tools/kilo-settings", auth)).json,
+      refKilo36(home36, true));
+    check("cline-settings pulih sesudah fallback",
+      (await rawReq(cli36.port,
+        "/api/cli-tools/cline-settings", auth)).json,
+      refCline36(home36, true));
+  } finally { cli36.child.kill(); }
+
+  // Tanpa binary di PATH: fs.access file menentukan.
+  const cli36b = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    HOME: home36b, PATH: PATH36_NOT,
+  });
+  try {
+    for (const [label, p, ref] of [
+      ["kilo", "/api/cli-tools/kilo-settings", refKilo36],
+      ["cline", "/api/cli-tools/cline-settings", refCline36],
+    ]) {
+      const notInstalled = await rawReq(cli36b.port, p, auth);
+      check(`${label}-settings tidak terpasang persis referensi + urutan kunci`,
+        [notInstalled.status, notInstalled.headers.vary,
+         Object.keys(notInstalled.json || {}), notInstalled.json],
+        [200, "Origin", ["installed", "settings", "message"],
+         ref(home36b, false)]);
+    }
+    write36(path.join(home36b, ".local", "share", "kilo", "auth.json"),
+      KILO36_JSONC);
+    write36(path.join(home36b, ".cline", "data", "globalState.json"),
+      CLINE36_JSONC);
+    check("kilo-settings tanpa which tapi file ada -> installed",
+      (await rawReq(cli36b.port,
+        "/api/cli-tools/kilo-settings", auth)).json,
+      refKilo36(home36b, false));
+    check("cline-settings tanpa which tapi file ada -> installed",
+      (await rawReq(cli36b.port,
+        "/api/cli-tools/cline-settings", auth)).json,
+      refCline36(home36b, false));
+    fs.rmSync(path.join(home36b, ".local", "share", "kilo", "auth.json"));
+    fs.rmSync(path.join(home36b, ".cline", "data", "globalState.json"));
+    check("kilo-settings file dihapus -> tidak terpasang lagi",
+      (await rawReq(cli36b.port,
+        "/api/cli-tools/kilo-settings", auth)).json,
+      refKilo36(home36b, false));
+    check("cline-settings file dihapus -> tidak terpasang lagi",
+      (await rawReq(cli36b.port,
+        "/api/cli-tools/cline-settings", auth)).json,
+      refCline36(home36b, false));
+  } finally { cli36b.child.kill(); }
+
+  // HOME relatif -> fallback Node.
+  const cli36c = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    HOME: "relative-home36", PATH: PATH36_NOT,
+  });
+  try {
+    for (const p of ["/api/cli-tools/kilo-settings",
+      "/api/cli-tools/cline-settings"]) {
+      const hits = fallbackHits;
+      const r = await rawReq(cli36c.port, p, auth);
+      check(`${p} HOME relatif fallback Node`,
+        [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+        [200, true, p, hits + 1]);
+    }
+  } finally { cli36c.child.kill(); }
+
+  // Method/varian/subpath fallback Node utuh (mutasi POST/DELETE tetap Node).
+  const cli36d = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    HOME: home36, PATH: PATH36_INSTALLED,
+  });
+  try {
+    for (const base of ["kilo-settings", "cline-settings"]) {
+      for (const [label, method, p] of [
+        ["POST method", "POST", `/api/cli-tools/${base}`],
+        ["DELETE method", "DELETE", `/api/cli-tools/${base}`],
+        ["PUT method", "PUT", `/api/cli-tools/${base}`],
+        ["kapital", "GET", `/API/CLI-TOOLS/${base.toUpperCase()}`],
+        ["trailing slash", "GET", `/api/cli-tools/${base}/`],
+        ["subpath", "GET", `/api/cli-tools/${base}/extra`],
+        ["persen-encode", "GET", base === "kilo-settings"
+          ? "/api/cli-tools/%6bilo-settings"
+          : "/api/cli-tools/%63line-settings"],
+      ]) {
+        const hits = fallbackHits;
+        const r = await rawReq(cli36d.port, p, auth, method);
+        check(`${base} varian ${label} fallback Node`,
+          [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+          [200, true, p, hits + 1]);
+      }
+      {
+        const hits = fallbackHits;
+        const r = await rawReq(cli36d.port,
+          `/api/cli-tools/${base}`, auth, "HEAD");
+        check(`${base} HEAD fallback Node`,
+          [r.status, fallbackHits], [200, hits + 1]);
+      }
+      {
+        const hits = fallbackHits;
+        const buf = await new Promise((resolve, reject) => {
+          const sock = net.connect(cli36d.port, "127.0.0.1", () => {
+            sock.write(`GET /api/cli-tools/${base} HTTP/1.1\r\n` +
+              "Host: 127.0.0.1\r\n" +
+              `Cookie: ${auth.cookie}\r\nx-yur-public: 1\r\n` +
+              "x-yur-public: 1\r\nConnection: close\r\n\r\n");
+          });
+          let data = "";
+          const timer = setTimeout(() => {
+            sock.destroy(); resolve(data);
+          }, 5000);
+          sock.on("data", (c) => data += c);
+          sock.on("end", () => { clearTimeout(timer); resolve(data); });
+          sock.on("error", (e) => { clearTimeout(timer); reject(e); });
+        });
+        check(`${base} header x-yur-public ganda fallback`,
+          [buf.includes('"fallback":true'), fallbackHits],
+          [true, hits + 1]);
+      }
+    }
+  } finally { cli36d.child.kill(); }
+
+  // Mode publik: kedua route 404 sebelum handler.
+  const pub36 = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    YUR_PUBLIC_MODE: "1", HOME: home36, PATH: PATH36_INSTALLED,
+  });
+  try {
+    const pubHeaders36 = { "x-yur-public": "1", ...auth };
+    for (const p of ["/api/cli-tools/kilo-settings",
+      "/api/cli-tools/cline-settings"]) {
+      const r = await rawReq(pub36.port, p, pubHeaders36);
+      check(`mode publik ${p} 36 404`,
+        [r.status, r.json, r.headers.vary],
+        [404, { error: "Not found" }, "Origin"]);
+    }
+  } finally { pub36.child.kill(); }
+}
+
 mock.close();
 db.close();
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`golden-api: ${pass}/${pass + fail} pass`);
 // Total korpus dikunci persis: batch baru wajib menaikkan angka ini
 // bersama ledger paritas (docs/rust-parity-ledger.md), bukan diam-diam.
-const EXPECTED_GOLDEN_TOTAL = 1972;
+const EXPECTED_GOLDEN_TOTAL = 2050;
 if (pass + fail !== EXPECTED_GOLDEN_TOTAL) {
   console.error(`golden-api: total ${pass + fail} != terkunci ${EXPECTED_GOLDEN_TOTAL}`);
   process.exit(1);

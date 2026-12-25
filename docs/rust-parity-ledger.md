@@ -65,9 +65,10 @@ selama fallback > 0 atau ada unit gagal gate.
 | Batch #33 yur/route-explain read-only (25 Des 2026, belum commit) | 1894/1894 | 100% kasus terekam; non-GET/varian path/header publik ganda/id non-finite/raksasa/BLOB/angka tak seformat JS/tabel hilang fallback Node. Bench 25 Des (5 run, N=1000/2000, HTTP hop penuh): route-explain c=1 3,61x rps, c=8 10,35x rps, 404 c=1 4,07x, p95 0,11–0,35x, CPU/req 0,14–0,18x, RSS puncak ~14,6–14,8 MB vs ~608–611 MB — tetap opt-in `YUR_API_RUST` |
 | Batch #34 yur/routing/autotune read-only (25 Des 2026, belum commit) | 1932/1932 | 100% kasus terekam; non-GET/varian path/header publik ganda/BLOB/integer di luar safe JS/REAL/teks non-UTF8 di kolom mana pun/tabel hilang fallback Node; error baca konfigurasi/baris/riwayat mengikuti `.catch` JS (default/[]). Bench 25 Des (5 run, N=500/1000, HTTP hop penuh): autotune c=1 4,24x rps, c=8 9,46x rps, p95 0,08–0,31x, CPU/req 0,21–0,37x, RSS puncak ~81,1 MB vs ~558,7 MB — tetap opt-in `YUR_API_RUST` |
 | Batch #35 yur/routing/autopromote read-only (25 Des 2026, belum commit) | 1972/1972 | 100% kasus terekam; non-GET/varian path/header publik ganda/HEAD/token CLI/anon 401/mode publik 404; config rusak/non-objek/array/SQL integer -> default dan primitif `powerOverridesAuto` -> `{}` sesuai JS; BLOB, angka tak aman, `promotedAt` non-ISO atau non-string truthy, TTL non-numerik/array, `powerOverridesAuto` array fallback Node. Cache hasil `merged_config` per teks mentah `routing:config` (SELECT tetap tiap request, invalidasi otomatis saat teks berubah). Bench 25 Des (5 run, N=3000/3000, HTTP hop penuh): autopromote c=1 1,78x rps, c=8 6,41x rps, p95 0,17–0,71x, CPU/req 0,32–0,45x, RSS puncak ~24,4 MB vs ~636,1 MB — tetap opt-in `YUR_API_RUST` |
+| Batch #36 cli-tools kilo-settings + cline-settings read-only (25 Des 2026, belum commit) | 2050/2050 | 100% kasus terekam; non-GET/varian path/header publik ganda/HEAD/token CLI/anon 401/mode publik 404; JSONC trailing comma regex JS, `which` lalu `fs.access`, `Object.keys` urutan indeks JS, `hasYurRouter` varian, `settings` cline null ikut/undefined hilang; >1 MiB/non-UTF8/direktori/1e999/angka format serde beda JS (`1.0`, `1e20`)/integer tak aman/surrogate/kedalaman >100/baseUrl truthy non-string/array/HOME relatif fallback Node. Bench 25 Des (5 run, N=2000/3000, HTTP hop penuh): kilo-settings c=1 5,18x rps, c=8 17,06x rps; cline-settings c=1 4,95x rps, c=8 17,80x rps; p95 0,06–0,19x, CPU/req 0,07–0,09x, RSS puncak ~15,6 MB vs ~565,1 MB — tetap opt-in `YUR_API_RUST` |
 
 ## Status gate keseluruhan (25 Des 2026)
-- Paritas kasus terekam: 1972/1972 = 100% (batch35 yur/routing/autopromote; batch25 pxpipe/headroom belum punya kasus golden, gate-nya tetap belum lolos).
+- Paritas kasus terekam: 2050/2050 = 100% (batch36 cli-tools kilo-settings + cline-settings; batch25 pxpipe/headroom belum punya kasus golden, gate-nya tetap belum lolos).
 - Batch #29 (22 Des 2026): dua route-method GET read-only baru di
   sidecar Rust, flag `YUR_API_RUST` saja, nol mutasi/notify:
   - `GET /api/yur/health` — `yurHealthRollup` lewat
@@ -614,8 +615,116 @@ selama fallback > 0 atau ada unit gagal gate.
     25.104 KB / HWM 25.836 KB. Keputusan wire tetap **opt-in /
     default-off** (`YUR_API_RUST`); default-on menunggu keputusan
     eksplisit user.
+- Batch #36 (25 Des 2026): dua route GET read-only baru di sidecar
+  Rust, flag `YUR_API_RUST` saja, nol mutasi/notify:
+  - `GET /api/cli-tools/kilo-settings` — mirror
+    `src/app/api/cli-tools/kilo-settings/route.js` GET
+    (`checkInstalled`, `readJson`, `hasYurRouterConfig`). Deteksi
+    terpasang: `which kilo` (`/bin/sh -c`) sukses ATAU `fs.access`
+    `~/.local/share/kilo/auth.json`. Tidak terpasang ->
+    `{ installed:false, settings:null, message:"Kilo Code CLI is
+    not installed" }`. Terpasang: baca `auth.json` cap 1 MiB UTF-8,
+    strip trailing comma regex JS `/,(\s*[}\]])/g` lalu JSON.parse
+    (parse/read error -> `null`); respons urutan kunci `installed`,
+    `settings: { auth: Object.keys(auth) }` (urutan indeks array
+    kanonis JS dulu, lalu sisip; array/string memakai indeks UTF-16;
+    null/boolean/number kosong), `hasYurRouter`, `authPath`.
+    `hasYurRouter`: entry `auth["openai-compatible"] ||
+    auth["yurrouter"]`; `baseUrl = entry.baseUrl || entry.baseURL ||
+    ""`; contains `localhost` / `127.0.0.1` / `yurrouter`.
+  - `GET /api/cli-tools/cline-settings` — mirror
+    `src/app/api/cli-tools/cline-settings/route.js` GET. Deteksi
+    terpasang: `which cline` sukses ATAU `fs.access`
+    `~/.cline/data/globalState.json`. Tidak terpasang ->
+    `{ installed:false, settings:null, message:"Cline CLI is not
+    installed" }`. Terpasang: baca `globalState.json` JSONC; respons
+    urutan kunci `installed`, `settings` berisi
+    `actModeApiProvider`, `planModeApiProvider`, `openAiBaseUrl`,
+    `openAiModelId` (properti tidak ada/`undefined` tidak keluar,
+    `null` ikut keluar), `hasYurRouter`, `globalStatePath`.
+    `hasYurRouter`: `(actModeApiProvider === "openai" ||
+    planModeApiProvider === "openai") &&
+    (openAiBaseUrl || "").includes(localhost|127.0.0.1|yurrouter)`;
+    non-openai short-circuit (baseUrl non-string tidak dievaluasi).
+  - Kasus tak tercerminkan -> fallback Node utuh: file >1 MiB,
+    non-UTF8, direktori, angka overflow (`1e999`) / tak aman /
+    format serde beda dari `JSON.stringify` JS (`1.0`, `1e20`,
+    `0.000001`), surrogate tunggal, kedalaman >100, HOME relatif, atau
+    `baseUrl` truthy non-string saat dievaluasi (number/object/bool
+    membuat JS melempar TypeError; array sebenarnya punya `.includes`
+    tapi tetap fallback konservatif). Mutasi POST/DELETE tetap Node.
+  - `rust/yur-sidecar/src/cli_settings.rs` (baru):
+    `kilo_settings_response`, `cline_settings_response`,
+    `kilo_route_response`, `cline_route_response`, `object_keys`,
+    `kilo_has_yur`, `cline_has_yur` + unit test.
+    `claude_settings::read_jsonc` dijadikan `pub(crate)` dan dipakai
+    ulang (strip JSONC, cap 1 MiB, UTF-8, `parse_js_json`,
+    `numbers_js_safe`).
+  - `rust/yur-sidecar/src/main.rs`: route
+    `/api/cli-tools/kilo-settings` +
+    `/api/cli-tools/cline-settings`, allowlist `API_BATCH_PATHS` /
+    `API_BATCH2_PATHS` / `is_api_batch_path` / `is_proxy_path`, cek
+    header publik ganda, handler `api_batch2`. Test lama yang memakai
+    `/api/cli-tools/cline-settings` sebagai contoh route tak
+    terdaftar diganti `/api/cli-tools/devin-settings`.
+  - `rust/yur-sidecar/scripts/golden-api.mjs`: Batch API #36 menambah
+    78 check (source assert, JSONC + urutan kunci, query/CLI
+    token/anon 401/requireLogin=false + origin asing, varian
+    `hasYurRouter`, entry truthy non-object, angka aman + urutan kunci
+    objek bersarang, JSON rusak, file hilang, non-objek, null vs
+    undefined, fallback >1 MiB/non-UTF8/direktori/1e999/`1.0`/`1e20`/
+    integer tak aman/surrogate/kedalaman >100/baseUrl array, tanpa
+    `which` via fs.access, HOME relatif, POST/DELETE/PUT/kapital/
+    trailing slash/subpath/persen-encode/HEAD/header publik ganda,
+    mode publik 404); total dikunci naik 1972 -> 2050, semuanya
+    LOLOS.
+  - Verifikasi: `cargo fmt -- --check` -> EXIT 0; `cargo clippy
+    --offline --all-targets -- -D warnings` -> EXIT 0; `cargo test
+    --offline` -> 196 passed, 0 failed; `cargo build --offline
+    --release` -> EXIT 0; `node
+    rust/yur-sidecar/scripts/golden-api.mjs
+    rust/yur-sidecar/target/release/yur-sidecar` -> EXIT 0
+    `golden-api: 2050/2050 pass`.
+  - Parity SHA-256 Node vs Rust (HOME fixture bench, port 20265/20266,
+    64 kunci auth.json + 124 kunci globalState):
+    - kilo-settings 1000 B
+      `68ab62effa7395464fb8b020410b38d45a350d99f42113e0a2897f4659f3f455`
+    - cline-settings 256 B
+      `0966f7b66ff545cc33b04293741de6128bed90a22733f66397fe103dfd1463bc`
+    — keduanya identik byte-per-byte.
+  - Bench A/B (25 Des 2026, script
+    `rust/yur-sidecar/scripts/bench-batch36.mjs`, fixture
+    `rust/yur-sidecar/scripts/bench-batch36-fixture.mjs`, hasil mentah
+    `rust/yur-sidecar/scripts/bench-batch36-results-20261225.json`):
+    fixture `settings.requireLogin=false`, `auth.json` 64 kunci (JSONC
+    trailing comma, kunci indeks `"2"`/`"10"`, `openai-compatible`
+    baseUrl localhost, 60 provider + `yurrouter`), `globalState.json`
+    124 kunci (4 field respons + 120 field ekstra), fake binary
+    `kilo`/`cline` di PATH; 5 round interleaved, warmup 100
+    req/skenario, N=2000 (c=1) / N=3000 (c=8) per round per target,
+    Node = Next production server `custom-server.js` port 20265 PID
+    928972, Rust = sidecar `YUR_API_RUST=1` port 20266 PID 929133
+    dengan DATA_DIR/HOME/PATH sama, HTTP hop penuh, respons
+    byte-identik sha256. Median 5 run (RSS = `VmHWM` proses):
+    | Skenario | Node rps / p50 / p95 / p99 / CPU per req / RSS puncak | Rust rps / p50 / p95 / p99 / CPU per req / RSS puncak | Delta (Rust vs Node) |
+    |---|---|---|---|
+    | kilo-settings (1000 B) c=1 | 112,2 / 8,64 / 12,61 / 14,37 ms / 4,905 ms / 565,1 MB | 581,6 / 1,63 / 2,32 / 2,64 ms / 0,420 ms / 15,6 MB | **5,18x rps**, p95 0,18x, p99 0,18x, CPU 0,09x, RSS ~1/36,2 |
+    | kilo-settings c=8 | 129,0 / 59,69 / 92,28 / 109,87 ms / 4,863 ms / 565,1 MB | 2201,3 / 3,48 / 5,59 / 6,79 ms / 0,383 ms / 15,6 MB | **17,06x rps**, p95 0,06x, p99 0,06x, CPU 0,08x, RSS ~1/36,2 |
+    | cline-settings (256 B) c=1 | 112,4 / 8,51 / 13,41 / 15,28 ms / 5,075 ms / 565,1 MB | 556,2 / 1,68 / 2,58 / 2,92 ms / 0,435 ms / 15,6 MB | **4,95x rps**, p95 0,19x, p99 0,19x, CPU 0,09x, RSS ~1/36,2 |
+    | cline-settings c=8 | 121,9 / 62,91 / 94,79 / 112,90 ms / 5,097 ms / 565,1 MB | 2169,9 / 3,54 / 5,61 / 7,09 ms / 0,377 ms / 15,6 MB | **17,80x rps**, p95 0,06x, p99 0,06x, CPU 0,07x, RSS ~1/36,2 |
+    `finalStats`: Node RSS 611.536 KB / HWM 611.536 KB; Rust RSS
+    16.112 KB / HWM 16.332 KB. Reviewer independen (subagent
+    read-only): tidak ada temuan blocking; dua temuan medium/low
+    diperbaiki sebelum commit (format angka serde vs JS lewat
+    `json_js_stringify_safe`, urutan kunci objek bersarang lewat
+    `js_ordered`, plus golden batas fallback tambahan). Catatan
+    metodologi benches: CPU dihitung dari `/proc/<pid>/stat` proses
+    utama (tidak termasuk CPU child `which`), dan parity SHA-256
+    dihitung sebelum pengukuran (saat pengukuran dicek ukuran body).
+    Keputusan wire tetap **opt-in / default-off** (`YUR_API_RUST`);
+    default-on menunggu keputusan eksplisit user.
 - Batch fondasi RTK (18 Des 2026): total golden-api dikunci persis di
-  script-nya (1843 sesudah batch #32, 1894 sesudah batch #33, 1932 sesudah batch #34, 1972 sesudah batch #35); filter regex RTK sengaja TIDAK
+  script-nya (1843 sesudah batch #32, 1894 sesudah batch #33, 1932 sesudah batch #34, 1972 sesudah batch #35, 2037 sesudah batch #36); filter regex RTK sengaja TIDAK
   diport ke Rust batch ini
   (risiko paritas/ReDoS regex belum bergolden per filter)
   — fondasi cap JS + golden dedup/normalize native existing dulu.
