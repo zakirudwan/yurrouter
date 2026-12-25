@@ -3,7 +3,17 @@
  */
 
 import { checkFallbackError, formatRetryAfter } from "./accountFallback.js";
-import { unavailableResponse, sanitizeErrorMessage } from "../utils/error.js";
+import {
+  unavailableResponse,
+  sanitizeErrorMessage,
+  errorResponseWithComboDiagnostics,
+  attachComboDiagnostics,
+} from "../utils/error.js";
+import {
+  getComboTrace,
+  recordComboDecision,
+  summarizeSkippedTargets,
+} from "./comboDecisionTrace.js";
 import { markCacheStoreBlocked, responseStoreBlockedSignal } from "../utils/upstreamHeaders.js";
 import { hasNoReplay, inheritNoReplay } from "../utils/noReplay.js";
 import { getCapabilitiesForModel } from "../providers/capabilities.js";
@@ -352,6 +362,8 @@ export function isZeroContentResponse(data) {
  * @param {number} [options.confidenceThreshold=0.8] - Minimum confidence required for model switch (0-1)
  * @param {Function|null} [options.resolveSmartChoice=null] - Smart router resolver callback: (body, models) => Promise<{ choice, probabilities, confidence } | null>
  * @param {Function|null} [options.onWin=null] - Combo-winner hook (YurRouter Fase C item 21): called fire-and-forget when one model succeeds — ({ comboName, model, attempts }) => void|Promise<void>. Never awaited; must not throw into the response path.
+ * @param {string|null} [options.comboTraceId=null] - Id jejak keputusan combo (comboDecisionTrace): bila diisi, error terminal membawa field `diagnostics` (termasuk skippedTargets dari trace).
+ * @param {boolean} [options.comboDiagnostics=false] - Paksa sertakan `diagnostics` di error terminal walau tidak ada trace (mis. combo tanpa target ter-skip).
  * @returns {Promise<Response>}
  */
 async function handleComboChatInner({
@@ -370,6 +382,8 @@ async function handleComboChatInner({
   resolveSmartChoice = null,
   onWin = null,
   piiUnmask = null,
+  comboTraceId = null,
+  comboDiagnostics = false,
 }) {
   // YurRouter Fase C (item 21): beri tahu pemanggil siapa pemenang combo.
   // Fire-and-forget — evaluasi auto-promote tidak boleh memperlambat respons.
@@ -483,15 +497,40 @@ async function handleComboChatInner({
   let requestScopedResult = null;
   let permanentResult = null;
   const permanentDeniedModels = new Set();
+  const attemptOrder = [];
+  const diagnosticsEnabled = Boolean(comboTraceId) || comboDiagnostics === true;
+  const buildComboDiagnostics = (terminalReason) => {
+    const trace = comboTraceId ? getComboTrace(comboTraceId) : null;
+    return {
+      comboName: comboName || null,
+      strategy: comboStrategy || null,
+      poolSize: rotatedModels.length,
+      attempted: attemptOrder.length,
+      attemptOrder,
+      terminalReason,
+      skippedTargets: summarizeSkippedTargets(trace),
+    };
+  };
 
   for (let i = 0; i < rotatedModels.length; i++) {
     const modelStr = rotatedModels[i];
     // Model yang sudah ditolak permanen di combo ini tidak dicoba lagi.
     if (permanentDeniedModels.has(modelStr)) continue;
     log.info("COMBO", `Trying model ${i + 1}/${rotatedModels.length}: ${modelStr}`);
+    if (comboTraceId) {
+      recordComboDecision(comboTraceId, {
+        step: `dispatch:${i}:${modelStr}`,
+        target: modelStr,
+        decision: "dispatched",
+      });
+    }
 
     try {
       const result = await handleSingleModel(body, modelStr);
+      attemptOrder.push({
+        target: modelStr,
+        status: Number.isInteger(result?.status) ? result.status : null,
+      });
       
       // Success (2xx). A 2xx is necessary but NOT sufficient: Gemini aborts (e.g.
       // MALFORMED_FUNCTION_CALL) still return 200 and stream empty content, which would
@@ -582,7 +621,8 @@ async function handleComboChatInner({
       // cooldown transient semuanya tidak jalan.
       if (hasNoReplay(result)) {
         log.warn("COMBO", `Model ${modelStr} no-replay (${result.status}) — latch, anggota berikut tidak dicoba`);
-        return result;
+        if (!diagnosticsEnabled) return result;
+        return await attachComboDiagnostics(result, buildComboDiagnostics("no_replay"));
       }
 
       // If the model that failed was the session-sticky model, clear it so next turns re-evaluate
@@ -647,7 +687,8 @@ async function handleComboChatInner({
 
       if (!shouldFallback && !requestScoped) {
         log.warn("COMBO", `Model ${modelStr} failed (no fallback)`, { status: result.status });
-        return result;
+        if (!diagnosticsEnabled) return result;
+        return await attachComboDiagnostics(result, buildComboDiagnostics("no_fallback"));
       }
 
       // A request-scoped 4xx (validation failure, unsupported parameter, context
@@ -683,6 +724,7 @@ async function handleComboChatInner({
       if (comboStrategy === "smart" && sessionId && modelStr === activeStickyModel) {
         clearStickyComboSession(comboName, sessionId);
       }
+      attemptOrder.push({ target: modelStr, status: null });
       lastError = error.message || String(error);
       if (!lastStatus) lastStatus = 500;
       log.warn("COMBO", `Model ${modelStr} threw error, trying next`, { error: lastError });
@@ -696,11 +738,13 @@ async function handleComboChatInner({
   // This is also what the caller saw before combos advanced on these errors.
   if (permanentResult) {
     log.warn("COMBO", `No model served the request; returning the permanent denial (${permanentResult.status})`);
-    return permanentResult;
+    if (!diagnosticsEnabled) return permanentResult;
+    return await attachComboDiagnostics(permanentResult, buildComboDiagnostics("permanent_denied"));
   }
   if (requestScopedResult) {
     log.warn("COMBO", `No model served the request; returning the first request-scoped failure (${requestScopedResult.status})`);
-    return requestScopedResult;
+    if (!diagnosticsEnabled) return requestScopedResult;
+    return await attachComboDiagnostics(requestScopedResult, buildComboDiagnostics("request_scoped"));
   }
 
   // All models failed
@@ -710,14 +754,20 @@ async function handleComboChatInner({
   const allDisabled = lastError && lastError.toLowerCase().includes("no credentials");
   const status = allDisabled ? 503 : (lastStatus || 503);
   const msg = lastError || "All combo models unavailable";
+  const terminalDiagnostics = diagnosticsEnabled ? buildComboDiagnostics("all_failed") : null;
 
   if (earliestRetryAfter) {
     const retryHuman = formatRetryAfter(earliestRetryAfter);
     log.warn("COMBO", `All models failed | ${msg} (${retryHuman})`);
-    return unavailableResponse(status, msg, earliestRetryAfter, retryHuman, null, piiUnmask);
+    const retryRes = unavailableResponse(status, msg, earliestRetryAfter, retryHuman, null, piiUnmask);
+    if (!terminalDiagnostics) return retryRes;
+    return await attachComboDiagnostics(retryRes, terminalDiagnostics);
   }
 
   log.warn("COMBO", `All models failed | ${msg}`);
+  if (terminalDiagnostics) {
+    return errorResponseWithComboDiagnostics(status, msg, terminalDiagnostics, null, null, piiUnmask);
+  }
   return new Response(
     JSON.stringify({ error: { message: sanitizeErrorMessage(msg, piiUnmask) } }),
     { status, headers: { "Content-Type": "application/json" } }

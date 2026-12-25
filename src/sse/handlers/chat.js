@@ -18,7 +18,15 @@ import { ensurePxpipeReady } from "@/lib/pxpipe/boot.js";
 import { appendPxpipeEvent } from "@/lib/pxpipe/events.js";
 import { appendCompressionShadowEvent } from "@/lib/yur/compressionShadowEvents.js";
 import { randomUUID } from "node:crypto";
-import { errorResponse, unavailableResponse } from "open-sse/utils/error.js";
+import { errorResponse, unavailableResponse, errorResponseWithComboDiagnostics, attachComboDiagnostics } from "open-sse/utils/error.js";
+import {
+  createComboInvocationId,
+  startComboTrace,
+  recordSkippedTargets,
+  getComboTrace,
+  deleteComboTrace,
+  summarizeSkippedTargets,
+} from "open-sse/services/comboDecisionTrace.js";
 import { upstreamResponseHeaders } from "open-sse/utils/upstreamHeaders.js";
 import { hasNoReplay } from "open-sse/utils/noReplay.js";
 import { handleComboChat, handleFusionChat, detectRequiredCapabilities } from "open-sse/services/combo.js";
@@ -103,13 +111,42 @@ async function allowMaskedDirectEnabled() {
   }
 }
 
-function maskingQuarantineResponse(modelStr) {
+function maskingQuarantineResponse(modelStr, diagnostics = null) {
+  const message = `Model "${modelStr}" terkarantina masking (palsu) — scan ulang / lepas manual dari halaman Scan`;
+  if (diagnostics) {
+    return errorResponseWithComboDiagnostics(
+      HTTP_STATUS.FORBIDDEN,
+      message,
+      diagnostics,
+      null,
+      "model_masking_quarantine",
+    );
+  }
   return errorResponse(
     HTTP_STATUS.FORBIDDEN,
-    `Model "${modelStr}" terkarantina masking (palsu) — scan ulang / lepas manual dari halaman Scan`,
+    message,
     null,
     "model_masking_quarantine",
   );
+}
+
+/**
+ * Diagnostik terminal combo untuk target yang dilewati SEBELUM dispatch
+ * (masking/key rule) — melengkapi jejak comboDecisionTrace tanpa mengubah
+ * bentuk error yang sudah ada.
+ */
+function preDispatchComboDiagnostics(traceId, { comboName, strategy, poolSize, terminalReason, attemptOrder = [] }) {
+  const trace = traceId ? getComboTrace(traceId) : null;
+  const attempts = Array.isArray(attemptOrder) ? attemptOrder : [];
+  return {
+    comboName: comboName || null,
+    strategy: strategy || null,
+    poolSize: Number.isFinite(poolSize) ? poolSize : 0,
+    attempted: attempts.length,
+    attemptOrder: attempts,
+    terminalReason,
+    skippedTargets: summarizeSkippedTargets(trace),
+  };
 }
 
 function pinnedUnavailableResponse() {
@@ -571,6 +608,16 @@ export async function handleChat(request, clientRawRequest = null, opts = null) 
     const comboStrategy = modelStr.startsWith("quotaShared-")
       ? "quota-share"
       : (comboSpecificStrategy || settings.comboStrategy || "fallback");
+    // Jejak keputusan combo: hanya dibuat bila ada target yang dibuang
+    // sebelum dispatch (jalur normal tanpa skip = nol alokasi trace).
+    let comboTraceId = null;
+    const ensureComboTrace = () => {
+      if (!comboTraceId) {
+        comboTraceId = createComboInvocationId();
+        startComboTrace(comboTraceId, { strategy: comboStrategy, comboName: modelStr });
+      }
+      return comboTraceId;
+    };
     let augmentedModels = await filterAdapterModels(keyAccess, augmentModelsWithCapacityAdapter(comboModels, requiredCapabilities, settings), comboModels);
     const adapterAdded = augmentedModels.filter((m) => !comboModels.includes(m));
     // Scan2/4 D: anggota combo palsu/quarantined dibuang; semua
@@ -579,7 +626,17 @@ export async function handleChat(request, clientRawRequest = null, opts = null) 
       const masked = await filterMaskedMembers(augmentedModels);
       if (masked.dropped.length) {
         log.info("CHAT", `Combo "${modelStr}": buang anggota palsu/karantina [${masked.dropped.join(", ")}]`);
-        if (!masked.kept.length) return maskingQuarantineResponse(modelStr);
+        recordSkippedTargets(ensureComboTrace(), "masking_quarantine", masked.dropped);
+        if (!masked.kept.length) {
+          const diagnostics = preDispatchComboDiagnostics(comboTraceId, {
+            comboName: modelStr,
+            strategy: comboStrategy,
+            poolSize: comboModels.length,
+            terminalReason: "all_targets_skipped",
+          });
+          deleteComboTrace(comboTraceId);
+          return maskingQuarantineResponse(modelStr, diagnostics);
+        }
         augmentedModels = masked.kept;
       }
     }
@@ -594,6 +651,7 @@ export async function handleChat(request, clientRawRequest = null, opts = null) 
       healthSkipped = augmentedModels.filter((m) => !routableModels.includes(m));
       if (healthSkipped.length) {
         log.info("CHAT", `Combo "${modelStr}": lewati model bermasalah [${healthSkipped.join(", ")}]`);
+        recordSkippedTargets(ensureComboTrace(), "availability", healthSkipped);
         // Fase D (item 36): SEMUA anggota combo tidak sehat -> combo
         // bermasalah (routing fail-open ke semua anggota). Satu event.
         if (healthSkipped.length >= augmentedModels.length && augmentedModels.length > 0) {
@@ -617,9 +675,21 @@ export async function handleChat(request, clientRawRequest = null, opts = null) 
       keyRuleDropped = dropped;
       if (dropped.length) {
         log.info("CHAT", `Combo "${modelStr}": aturan key "${keyAccess.keyName}" membuang [${dropped.map((d) => `${d.model} (${d.reason})`).join(", ")}]`);
+        recordSkippedTargets(ensureComboTrace(), "key_rule", dropped.map((d) => d.model));
       }
       if (!kept.length) {
-        return errorResponse(HTTP_STATUS.FORBIDDEN, `Key "${keyAccess.keyName}" tidak boleh memakai anggota combo "${modelStr}" (${dropped.map((d) => d.reason).join("; ")})`);
+        const diagnostics = preDispatchComboDiagnostics(comboTraceId, {
+          comboName: modelStr,
+          strategy: comboStrategy,
+          poolSize: comboModels.length,
+          terminalReason: "all_targets_skipped",
+        });
+        deleteComboTrace(comboTraceId);
+        return errorResponseWithComboDiagnostics(
+          HTTP_STATUS.FORBIDDEN,
+          `Key "${keyAccess.keyName}" tidak boleh memakai anggota combo "${modelStr}" (${dropped.map((d) => d.reason).join("; ")})`,
+          diagnostics,
+        );
       }
       routableModels = kept;
     }
@@ -727,6 +797,18 @@ export async function handleChat(request, clientRawRequest = null, opts = null) 
       });
       const fusionFinal = await finishPipeline(fusionRes);
       await recordComboDecision(fusionFinal).catch(() => {});
+      if (!fusionFinal.ok) {
+        const diagnostics = preDispatchComboDiagnostics(comboTraceId, {
+          comboName: modelStr,
+          strategy: comboStrategy,
+          poolSize: routableModels.length,
+          attemptOrder: comboAttempts.map((a) => ({ target: a.model, status: a.status })),
+          terminalReason: "all_failed",
+        });
+        deleteComboTrace(comboTraceId);
+        return await attachComboDiagnostics(fusionFinal, diagnostics);
+      }
+      deleteComboTrace(comboTraceId);
       return fusionFinal;
     }
 
@@ -797,10 +879,13 @@ export async function handleChat(request, clientRawRequest = null, opts = null) 
             log,
           })
         : null,
+      comboTraceId,
+      comboDiagnostics: true,
       // Fase C (item 21): pemenang combo memicu evaluasi auto-promote
       // (fire-and-forget, di-throttle di autoPromote.js).
       onWin: (win) => { comboWinner = win.model || win.modelStr || comboWinner; triggerAutoPromote(win.comboName); },
     });
+    deleteComboTrace(comboTraceId);
     const comboFinal = await finishPipeline(comboRes);
     await recordComboDecision(comboFinal).catch(() => {});
     return comboFinal;
@@ -958,12 +1043,30 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       // Nested combo (a combo member that is itself a combo): the access decision
       // was made on the outer target; only drop adapter models the key may not call.
       const keyAccess = nestedKeyAccess;
+      let nestedTraceId = null;
+      const ensureNestedTrace = () => {
+        if (!nestedTraceId) {
+          nestedTraceId = createComboInvocationId();
+          startComboTrace(nestedTraceId, { strategy: comboStrategy, comboName: modelStr });
+        }
+        return nestedTraceId;
+      };
       let augmentedModels = await filterAdapterModels(keyAccess, augmentModelsWithCapacityAdapter(comboModels, requiredCapabilities, chatSettings), comboModels);
       const adapterAdded = augmentedModels.filter((m) => !comboModels.includes(m));
       if (!clientRawRequest?.[INTERNAL_CALL]) {
         const masked = await filterMaskedMembers(augmentedModels);
         if (masked.dropped.length) {
-          if (!masked.kept.length) return maskingQuarantineResponse(modelStr);
+          recordSkippedTargets(ensureNestedTrace(), "masking_quarantine", masked.dropped);
+          if (!masked.kept.length) {
+            const diagnostics = preDispatchComboDiagnostics(nestedTraceId, {
+              comboName: modelStr,
+              strategy: comboStrategy,
+              poolSize: comboModels.length,
+              terminalReason: "all_targets_skipped",
+            });
+            deleteComboTrace(nestedTraceId);
+            return maskingQuarantineResponse(modelStr, diagnostics);
+          }
           augmentedModels = masked.kept;
         }
       }
@@ -973,16 +1076,28 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
         const { kept, dropped } = await filterModelsByKeyRules(augmentedModels, keyAccess.rules);
         if (dropped.length) {
           log.info("CHAT", `Combo "${modelStr}" (nested): aturan key "${keyAccess.keyName}" membuang [${dropped.map((d) => `${d.model} (${d.reason})`).join(", ")}]`);
+          recordSkippedTargets(ensureNestedTrace(), "key_rule", dropped.map((d) => d.model));
         }
         if (!kept.length) {
-          return errorResponse(HTTP_STATUS.FORBIDDEN, `Key "${keyAccess.keyName}" tidak boleh memakai anggota combo "${modelStr}" (${dropped.map((d) => d.reason).join("; ")})`);
+          const diagnostics = preDispatchComboDiagnostics(nestedTraceId, {
+            comboName: modelStr,
+            strategy: comboStrategy,
+            poolSize: comboModels.length,
+            terminalReason: "all_targets_skipped",
+          });
+          deleteComboTrace(nestedTraceId);
+          return errorResponseWithComboDiagnostics(
+            HTTP_STATUS.FORBIDDEN,
+            `Key "${keyAccess.keyName}" tidak boleh memakai anggota combo "${modelStr}" (${dropped.map((d) => d.reason).join("; ")})`,
+            diagnostics,
+          );
         }
         nestedRoutable = kept;
       }
 
       if (comboStrategy === "fusion") {
         log.info("CHAT", `Combo "${modelStr}" with ${nestedRoutable.length} models (strategy: fusion)`);
-        return handleFusionChat({
+        const nestedFusionRes = await handleFusionChat({
           body,
           models: nestedRoutable,
           handleSingleModel: (b, m, isPanel) => {
@@ -998,6 +1113,18 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
           judgeModel: comboStrategies[modelStr]?.judgeModel,
           tuning: comboStrategies[modelStr]?.fusionTuning,
         });
+        if (!nestedFusionRes.ok) {
+          const diagnostics = preDispatchComboDiagnostics(nestedTraceId, {
+            comboName: modelStr,
+            strategy: comboStrategy,
+            poolSize: nestedRoutable.length,
+            terminalReason: "all_failed",
+          });
+          deleteComboTrace(nestedTraceId);
+          return await attachComboDiagnostics(nestedFusionRes, diagnostics);
+        }
+        deleteComboTrace(nestedTraceId);
+        return nestedFusionRes;
       }
 
       const comboStickyLimit = chatSettings.comboStickyRoundRobinLimit;
@@ -1028,7 +1155,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
         } catch { /* lanjut tanpa reservasi */ }
       }
       log.info("CHAT", `Combo "${modelStr}" with ${nestedModels.length} models (strategy: ${nestedEffectiveStrategy}, sticky: ${comboStickyLimit})`);
-      return handleComboChat({
+      const nestedComboRes = await handleComboChat({
         body,
         models: nestedModels,
         piiUnmask: getMaskContext(body) || null,
@@ -1052,9 +1179,13 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
               log,
             })
           : null,
+        comboTraceId: nestedTraceId,
+        comboDiagnostics: true,
         // Fase C (item 21): pemenang combo (nested) juga memicu evaluasi.
         onWin: (win) => triggerAutoPromote(win.comboName),
       });
+      deleteComboTrace(nestedTraceId);
+      return nestedComboRes;
     }
     log.warn("CHAT", "Invalid model format", { model: modelStr });
     return errorResponse(HTTP_STATUS.BAD_REQUEST, "Invalid model format");
