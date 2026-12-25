@@ -310,10 +310,12 @@ selama fallback > 0 atau ada unit gagal gate.
     karena koneksi SQLite dibuka+ditutup tiap request), perubahan:
     - `rust/yur-sidecar/src/main.rs`: `cached_readonly_db` dengan cache
       thread-local (`READONLY_DB_CACHE`, maks 4) berkunci
-      `(PathBuf, dev, ino)` di Unix (`volume_serial_number`+`file_index`
-      di Windows), dipakai `api_batch2`; tiap query tetap transaksi baca
-      baru di WAL sehingga melihat commit terbaru Node dan file DB yang
-      diganti/di-restore (inode baru) tidak memakai koneksi lama.
+      `(PathBuf, dev, ino)` di Unix saja (non-Unix, termasuk Windows,
+      tetap membuka koneksi read-only per request karena API identitas
+      file stabilnya belum tersedia di Rust stable), dipakai
+      `api_batch2`; tiap query tetap transaksi baca baru di WAL sehingga
+      melihat commit terbaru Node dan file DB yang diganti/di-restore
+      (inode baru) tidak memakai koneksi lama.
     - `rust/yur-db/src/lib.rs`: `prepare_cached` di `rows_as_json` dan
       `rows_as_json_checked`; `routing_decision_counts()` menggabungkan
       tiga `count_routing_decisions` menjadi satu query agregat

@@ -1168,40 +1168,29 @@ fn guard_detail(
 /// memuat ulang skema. Aman untuk WAL: tiap query tetap transaksi
 /// baca baru sehingga melihat commit terbaru dari Node. Kunci cache
 /// menyertakan (path, dev, ino) supaya file DB yang diganti/di-restore
-/// tidak memakai koneksi lama.
+/// tidak memakai koneksi lama. Hanya Unix: identitas file stabil di
+/// Windows (`volume_serial_number`/`file_index`) masih nightly-only,
+/// jadi non-Unix tetap membuka koneksi per request seperti perilaku lama.
+#[cfg(unix)]
 struct CachedReadDb {
     key: (std::path::PathBuf, u64, u64),
     db: std::rc::Rc<yur_db::YurDb>,
 }
 
+#[cfg(unix)]
 thread_local! {
     static READONLY_DB_CACHE: std::cell::RefCell<Vec<CachedReadDb>> =
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
+#[cfg(unix)]
 fn db_identity(path: &std::path::Path) -> Option<(std::path::PathBuf, u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
     let meta = std::fs::metadata(path).ok()?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        Some((path.to_path_buf(), meta.dev(), meta.ino()))
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        Some((
-            path.to_path_buf(),
-            meta.volume_serial_number().unwrap_or(0) as u64,
-            meta.file_index().unwrap_or(0),
-        ))
-    }
-    #[cfg(not(any(unix, windows)))]
-    {
-        let _ = meta;
-        Some((path.to_path_buf(), 0, 0))
-    }
+    Some((path.to_path_buf(), meta.dev(), meta.ino()))
 }
 
+#[cfg(unix)]
 fn cached_readonly_db(path: &std::path::Path) -> Option<std::rc::Rc<yur_db::YurDb>> {
     let key = db_identity(path)?;
     let cached = READONLY_DB_CACHE.with(|cell| {
@@ -1225,6 +1214,13 @@ fn cached_readonly_db(path: &std::path::Path) -> Option<std::rc::Rc<yur_db::YurD
         });
     });
     Some(db)
+}
+
+#[cfg(not(unix))]
+fn cached_readonly_db(path: &std::path::Path) -> Option<std::rc::Rc<yur_db::YurDb>> {
+    yur_db::YurDb::open_readonly(path)
+        .ok()
+        .map(std::rc::Rc::new)
 }
 
 enum Batch2 {
