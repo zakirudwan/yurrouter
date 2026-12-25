@@ -62,9 +62,10 @@ selama fallback > 0 atau ada unit gagal gate.
 | Batch #30 yur/notifications + rtk/filters read-only (22 Des 2026, belum commit) | 1664/1664 | 100% kasus terekam; non-GET/varian path/header publik ganda/BLOB/integer di luar safe JS/tabel hilang fallback Node |
 | Batch #31 yur/routing/config + yur/evals read-only (22 Des 2026, belum commit) | 1744/1744 | 100% kasus terekam; non-GET/varian path/header publik ganda/BLOB/angka tak seformat JS/array di evalBudgetTokens/tabel hilang fallback Node |
 | Batch #32 yur/routing/decisions + yur/chat read-only (23 Des 2026, belum commit) | 1843/1843 | 100% kasus terekam; non-GET/varian path/header publik ganda/BLOB/integer di luar safe JS/REAL non-JSON tak seformat JS/JSON rusak/tabel hilang fallback Node. Paritas (bukan hot path); bench 25 Des baseline (5 run, N=1000/2000): c=8 1,68x routing-list & 1,67x chat-list vs Node, p95 0,54–0,55x, RSS puncak ~31,5 MB vs ~658 MB; c=1 routing-list 0,83x (lebih lambat). Setelah optimasi 25 Des (reuse koneksi SQLite read-only per thread, prepared-statement cache, count agregat 1 query, `js_ordered_mut` in-place): semua skenario menang 1,24x–5,22x rps vs Node, p95 0,21–0,96x, CPU/req 0,17–0,85x, RSS puncak ~52–54 MB vs ~669 MB — tetap opt-in `YUR_API_RUST` |
+| Batch #33 yur/route-explain read-only (25 Des 2026, belum commit) | 1894/1894 | 100% kasus terekam; non-GET/varian path/header publik ganda/id non-finite/raksasa/BLOB/angka tak seformat JS/tabel hilang fallback Node. Bench 25 Des (5 run, N=1000/2000, HTTP hop penuh): route-explain c=1 3,61x rps, c=8 10,35x rps, 404 c=1 4,07x, p95 0,11–0,35x, CPU/req 0,14–0,18x, RSS puncak ~14,6–14,8 MB vs ~608–611 MB — tetap opt-in `YUR_API_RUST` |
 
-## Status gate keseluruhan (23 Des 2026)
-- Paritas kasus terekam: 1843/1843 = 100% (batch32 yur/routing/decisions + yur/chat; batch25 pxpipe/headroom belum punya kasus golden, gate-nya tetap belum lolos).
+## Status gate keseluruhan (25 Des 2026)
+- Paritas kasus terekam: 1894/1894 = 100% (batch33 yur/route-explain; batch25 pxpipe/headroom belum punya kasus golden, gate-nya tetap belum lolos).
 - Batch #29 (22 Des 2026): dua route-method GET read-only baru di
   sidecar Rust, flag `YUR_API_RUST` saja, nol mutasi/notify:
   - `GET /api/yur/health` — `yurHealthRollup` lewat
@@ -385,8 +386,83 @@ selama fallback > 0 atau ada unit gagal gate.
     `map_decision`, panic `percent_decode` pada byte non-ASCII sesudah
     `%` (pakai byte-based hex decode + test), kasus golden REAL non-JSON
     `latencyMs=1e20` daftar+detail, komentar test Batch #32, ledger ini.
+- Batch #33 (25 Des 2026): satu route GET read-only baru di sidecar
+  Rust, flag `YUR_API_RUST` saja, nol mutasi/notify:
+  - `GET /api/yur/route-explain?id=` — mirror
+    `src/app/api/yur/route-explain/route.js` + `src/lib/yur/routeExplain.js`
+    (`getRouteExplanation`/`explainFromRoutingLog`) +
+    `getHealthStats` 24h (`healthCollector.js`). `id` kosong atau
+    `Number(id)` NaN -> 400 `{"error":"Parameter id (decisionId) wajib"}`;
+    baris `yurRoutingLog` tidak ada -> 404
+    `{"error":"Keputusan routing tidak ditemukan"}`; selain itu 200 objek
+    penjelasan dengan urutan kunci persis JS: `version` (1), `complete`,
+    `decisionId`, `createdAt`, `mode`, `strategy` (eksplisit atau turunan
+    shadow/combo/smart-ladder/unknown), `tier`, `score`, `promptChars`,
+    `chosenModel`, `actualModel`, `reasons` (`{text}` dari `String(text)`
+    JS), `steps` (stored + eskalasi `{type:"escalation",from,to,reason,at}`
+    + `{type:"chosen",model,outcome,latencyMs}`), `alternatives`
+    (`candidates` dengan `model` truthy dan `model !== chosenModel`,
+    `{model,tier,whyNot}`), `outcome`, `latencyMs`, `costMicroUsd`,
+    `judge` (`{model,tier,cached}` atau null), `health` (`{status,
+    successRate,p95LatencyMs,requests}` 24h model terpilih
+    `actualModel || chosenModel` bila `provider/model`, provider & model
+    tidak kosong; baris `source === "chaos"` diabaikan; selain itu null),
+    `note` (3 varian sesuai `complete` dan `mode === "shadow"`).
+    Nilai tak tercerminkan (id Infinity/raksasa, BLOB, angka format
+    serde beda, tabel hilang) -> fallback Node utuh. Guard `/api/*`
+    biasa (anon 401 + `Vary: Origin`, CLI token/sesi/requireLogin=false
+    lolos), mode publik `x-yur-public: 1` -> 404 sebelum handler;
+    non-GET/HEAD/varian path/header publik ganda -> fallback Node.
+  - `rust/yur-sidecar/src/route_explain.rs` (baru): `route_response`,
+    `health_lookup`, `explain_from_routing_log`, unit test; memakai
+    `routing_decisions::lookup_outcome`/`map_decision`,
+    `health::route_explain_health` (baru di `health.rs`), `crate::strip_nul`
+    sebelum bind SQLite (perbandingan/strategy tetap nilai asli),
+    `crate::query_param` dan `pxpipe::js_number`.
+  - `rust/yur-sidecar/src/main.rs`: route `/api/yur/route-explain`,
+    allowlist `API_BATCH_PATHS` / `is_api_batch_path` /
+    `API_BATCH2_PATHS`, cek header publik ganda, handler `api_batch2`.
+  - `rust/yur-sidecar/scripts/golden-api.mjs`: Batch API #33 menguji
+    tabel `yurRoutingLog` + `yurHealthRollup` terhadap referensi JS
+    hidup; total dikunci naik 1846 -> 1894 (+47 check, semuanya LOLOS).
+  - Verifikasi: `cargo fmt --manifest-path rust/yur-sidecar/Cargo.toml --
+    --check` -> EXIT 0; `cargo clippy --offline --all-targets --
+    -D warnings` untuk `rust/yur-db` dan `rust/yur-sidecar` -> EXIT 0;
+    `cargo test --offline` `rust/yur-db` -> EXIT 0; `cargo test
+    --offline` `rust/yur-sidecar` -> 173 passed, 0 failed; `cargo build
+    --release --offline` -> EXIT 0; `node
+    rust/yur-sidecar/scripts/golden-api.mjs
+    rust/yur-sidecar/target/release/yur-sidecar` -> EXIT 0
+    `golden-api: 1894/1894 pass`.
+  - Parity SHA-256 Node vs Rust (DB fixture bench, port 20243/20244):
+    `/api/yur/route-explain?id=1500` 838 B
+    `7f360a1c991845ee…`; `id=2000` `631f7daff9ff6d41…`;
+    `id=99999` 404 45 B `35685eac60b62e3d…`; `id=1`
+    `670e612a33ba20d2…`; `id=abc` 400 `3f86d3951e7dea86…` — semua
+    identik.
+  - Bench A/B (25 Des 2026, script
+    `rust/yur-sidecar/scripts/bench-batch33.mjs`, fixture
+    `rust/yur-sidecar/scripts/bench-batch33-fixture.mjs`, hasil mentah
+    `rust/yur-sidecar/scripts/bench-batch33-results-20261225.json`):
+    fixture 2000 baris `yurRoutingLog` + 364 baris `yurHealthRollup`
+    (7 provider x 13 model x 4 bucket, termasuk bucket chaos), 5 round
+    interleaved, warmup 50 req/skenario, N=1000 (c=1) / N=2000 (c=8)
+    per round per target, Node = Next production server di
+    `custom-server.js` port 20243 PID 895086, Rust = sidecar
+    `YUR_API_RUST=1` port 20244 PID 895089 pada DB yang sama, HTTP hop
+    penuh, respons byte-identik sha256. Median 5 run (RSS = `VmHWM`
+    proses):
+    | Skenario | Node rps / p50 / p95 / p99 / CPU per req / RSS puncak | Rust rps / p50 / p95 / p99 / CPU per req / RSS puncak | Delta (Rust vs Node) |
+    |---|---|---|---|
+    | route-explain (838 B) c=1 | 911,1 / 0,97 / 1,24 / 1,93 ms / 1,250 ms / 607,5 MB | 3290,8 / 0,30 / 0,43 / 0,51 ms / 0,230 ms / 14,6 MB | **3,61x rps**, p95 0,35x, p99 0,26x, CPU 0,18x, RSS ~1/41,6 |
+    | route-explain c=8 | 1090,9 / 6,11 / 12,27 / 18,35 ms / 1,230 ms / 610,5 MB | 11288,5 / 0,63 / 1,32 / 1,92 ms / 0,190 ms / 14,8 MB | **10,35x rps**, p95 0,11x, p99 0,10x, CPU 0,15x, RSS ~1/41,3 |
+    | route-explain 404 (45 B) c=1 | 1248,2 / 0,75 / 0,91 / 1,63 ms / 0,900 ms / 611,0 MB | 5075,0 / 0,20 / 0,24 / 0,29 ms / 0,130 ms / 14,8 MB | **4,07x rps**, p95 0,26x, p99 0,18x, CPU 0,14x, RSS ~1/41,3 |
+    `finalStats`: Node RSS 672.256 KB / HWM 672.768 KB; Rust RSS
+    15.572 KB / HWM 15.572 KB. Keputusan wire tetap **opt-in /
+    default-off** (`YUR_API_RUST`); default-on menunggu keputusan
+    eksplisit user.
 - Batch fondasi RTK (18 Des 2026): total golden-api dikunci persis di
-  script-nya (1843 sesudah batch #32); filter regex RTK sengaja TIDAK
+  script-nya (1843 sesudah batch #32, 1894 sesudah batch #33); filter regex RTK sengaja TIDAK
   diport ke Rust batch ini
   (risiko paritas/ReDoS regex belum bergolden per filter)
   — fondasi cap JS + golden dedup/normalize native existing dulu.
