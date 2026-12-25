@@ -287,6 +287,9 @@ async fn main() {
         // POST/DELETE tetap Node lewat proxy.
         .route("/api/cli-tools/droid-settings", any(api_route))
         .route("/api/cli-tools/opencode-settings", any(api_route))
+        // Batch API #38: GET /api/cli-tools/copilot-settings
+        // read-only; mutasi POST/DELETE tetap Node lewat proxy.
+        .route("/api/cli-tools/copilot-settings", any(api_route))
         // Batch API #29: GET /api/yur/health read-only
         // (yurHealthRollup -> matrix / stats model).
         .route("/api/yur/health", any(api_route))
@@ -448,6 +451,7 @@ const API_BATCH_PATHS: &[&str] = &[
     "/api/cli-tools/cline-settings",
     "/api/cli-tools/droid-settings",
     "/api/cli-tools/opencode-settings",
+    "/api/cli-tools/copilot-settings",
     "/api/yur/health",
     "/api/yur/notifications",
     "/api/yur/rtk/filters",
@@ -506,7 +510,7 @@ fn is_api_batch_path(decoded: &str) -> bool {
         || lower.starts_with("/api/usage/stats/")
         || lower.starts_with("/api/usage/history/")
         || lower.starts_with("/api/usage/keys/")
-        // Subpath cli-tools profiles + claude/kilo/cline/droid/opencode-settings: sama.
+        // Subpath cli-tools profiles + claude/kilo/cline/droid/opencode/copilot-settings: sama.
         || lower.starts_with("/api/cli-tools/hermes-profiles/")
         || lower.starts_with("/api/cli-tools/codex-profiles/")
         || lower.starts_with("/api/cli-tools/claude-settings/")
@@ -514,6 +518,7 @@ fn is_api_batch_path(decoded: &str) -> bool {
         || lower.starts_with("/api/cli-tools/cline-settings/")
         || lower.starts_with("/api/cli-tools/droid-settings/")
         || lower.starts_with("/api/cli-tools/opencode-settings/")
+        || lower.starts_with("/api/cli-tools/copilot-settings/")
         // Subpath yur/health + notifications + rtk/filters +
         // routing/config + evals: sama.
         || lower.starts_with("/api/yur/health/")
@@ -977,6 +982,7 @@ const API_BATCH2_PATHS: &[&str] = &[
     "/api/cli-tools/cline-settings",
     "/api/cli-tools/droid-settings",
     "/api/cli-tools/opencode-settings",
+    "/api/cli-tools/copilot-settings",
     "/api/yur/health",
     "/api/yur/notifications",
     "/api/yur/rtk/filters",
@@ -1751,6 +1757,15 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
                 // ~/.config/opencode/opencode.json dari HOME;
                 // mutasi POST/DELETE tetap Node.
                 match cli_settings::opencode_route_response() {
+                    Some(v) => Batch2::Allow(v, false),
+                    None => Batch2::Fallback,
+                }
+            }
+            "/api/cli-tools/copilot-settings" => {
+                // Batch #38 read-only: GET isi
+                // ~/.config/Code/User/chatLanguageModels.json (atau
+                // path darwin) dari HOME; mutasi POST/DELETE tetap Node.
+                match cli_settings::copilot_route_response() {
                     Some(v) => Batch2::Allow(v, false),
                     None => Batch2::Fallback,
                 }
@@ -5061,6 +5076,7 @@ async fn api_route(
         || path == "/api/cli-tools/cline-settings"
         || path == "/api/cli-tools/droid-settings"
         || path == "/api/cli-tools/opencode-settings"
+        || path == "/api/cli-tools/copilot-settings"
         || path == "/api/yur/health"
         || path == "/api/yur/notifications"
         || path == "/api/yur/rtk/filters"
@@ -5324,6 +5340,18 @@ mod tests {
         assert!(!is_proxy_path("/api/cli-tools/opencode-settings-other"));
         assert!(!is_proxy_path(&percent_decode(
             "/api/cli-tools/droid-settings/%2e%2e/settings"
+        )));
+        // Batch #38: copilot-settings persis + varian/subpath
+        // fallback, traversal bukan.
+        assert!(is_proxy_path("/api/cli-tools/copilot-settings"));
+        assert!(is_proxy_path("/API/CLI-TOOLS/COPILOT-SETTINGS/"));
+        assert!(is_proxy_path("/api/cli-tools/copilot-settings/extra"));
+        assert!(!is_proxy_path(
+            r"/api/cli-tools/copilot-settings\..\settings"
+        ));
+        assert!(!is_proxy_path("/api/cli-tools/copilot-settings-other"));
+        assert!(!is_proxy_path(&percent_decode(
+            "/api/cli-tools/copilot-settings/%2e%2e/settings"
         )));
         // Batch #29: claude-settings + yur/health persis +
         // varian/subpath fallback, traversal bukan.

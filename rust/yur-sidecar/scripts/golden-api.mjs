@@ -15064,13 +15064,310 @@ CREATE TABLE yurRoutingLog (
   } finally { pub37.child.kill(); }
 }
 
+// ===== Batch API #38: cli-tools copilot-settings read-only =====
+// GET /api/cli-tools/copilot-settings
+// (HOME/.config/Code/User/chatLanguageModels.json; darwin
+// HOME/Library/Application Support/Code/User/chatLanguageModels.json),
+// JSONC trailing comma, selalu installed:true. Referensi route JS
+// direplikasi persis; konstanta dikunci source assert.
+{
+  const net = await import("node:net");
+  const repoRoot38 = path.resolve(here, "../../..");
+  const copilotRouteSrc38 = fs.readFileSync(
+    path.join(repoRoot38, "src/app/api/cli-tools/copilot-settings/route.js"), "utf8");
+  check("batch38 source assert copilot settings",
+    [copilotRouteSrc38.includes('return path.join(home, ".config", "Code", "User", "chatLanguageModels.json");'),
+     copilotRouteSrc38.includes('return path.join(home, "Library", "Application Support", "Code", "User", "chatLanguageModels.json");'),
+     copilotRouteSrc38.includes('const stripped = content.replace(/,(\\s*[}\\]])/g, "$1");'),
+     copilotRouteSrc38.includes('return JSON.parse(stripped);'),
+     copilotRouteSrc38.includes('return config.some((entry) => entry.name === "YurRouter");'),
+     copilotRouteSrc38.includes('return config.find((entry) => entry.name === "YurRouter") || null;'),
+     copilotRouteSrc38.includes('installed: true,'),
+     copilotRouteSrc38.includes('currentModel: entry?.models?.[0]?.id || null,'),
+     copilotRouteSrc38.includes('currentUrl: entry?.models?.[0]?.url || null,')],
+    [true, true, true, true, true, true, true, true, true]);
+
+  const PATH38 = "/usr/bin:/bin";
+  const home38 = path.join(tmp, "home38");
+  const copilotRel38 = process.platform === "darwin"
+    ? ["Library", "Application Support", "Code", "User", "chatLanguageModels.json"]
+    : [".config", "Code", "User", "chatLanguageModels.json"];
+  const copilotPath38 = path.join(home38, ...copilotRel38);
+  const write38 = (file, content) => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, content);
+  };
+  const COPILOT38_JSONC = `[
+  { "name": "Other", "models": [{ "id": "other-model", "url": "http://other" }], },
+  {
+    "10": "index-ten",
+    "2": "index-two",
+    "name": "YurRouter",
+    "models": [
+      { "id": "yurrouter/auto", "url": "http://localhost:20129/v1/chat/completions",
+        "nested": { "b": 1, "2": 2, "a": 3 }, },
+    ],
+  },
+]`;
+  const readCopilotRef38 = (file) => {
+    try {
+      return JSON.parse(fs.readFileSync(file, "utf-8")
+        .replace(/,(\s*[}\]])/g, "$1"));
+    } catch { return null; }
+  };
+  const refCopilot38 = (home) => {
+    const p = path.join(home, ...copilotRel38);
+    const config = readCopilotRef38(p);
+    const getYurRouterEntry = (cfg) => {
+      if (!Array.isArray(cfg)) return null;
+      return cfg.find((entry) => entry.name === "YurRouter") || null;
+    };
+    const entry = getYurRouterEntry(config);
+    return {
+      installed: true,
+      config,
+      hasYurRouter: (() => {
+        if (!Array.isArray(config)) return false;
+        return config.some((entry) => entry.name === "YurRouter");
+      })(),
+      configPath: p,
+      currentModel: entry?.models?.[0]?.id || null,
+      currentUrl: entry?.models?.[0]?.url || null,
+    };
+  };
+
+  write38(copilotPath38, COPILOT38_JSONC);
+  const cli38 = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    HOME: home38, PATH: PATH38,
+  });
+  try {
+    const hitsCli38 = fallbackHits;
+    const res38 = await rawReq(cli38.port,
+      "/api/cli-tools/copilot-settings", auth);
+    check("copilot-settings JSONC terpasang persis referensi + urutan kunci",
+      [res38.status, res38.headers.vary,
+       Object.keys(res38.json || {}), res38.json],
+      [200, "Origin",
+       ["installed", "config", "hasYurRouter", "configPath", "currentModel", "currentUrl"],
+       refCopilot38(home38)]);
+    check("copilot-settings nested urutan kunci JS",
+      Object.keys(res38.json?.config?.[1] || {}),
+      ["2", "10", "name", "models"]);
+    check("copilot-settings query diabaikan",
+      (await rawReq(cli38.port,
+        "/api/cli-tools/copilot-settings?x=1", auth)).json,
+      refCopilot38(home38));
+    check("copilot-settings CLI token",
+      (await rawReq(cli38.port, "/api/cli-tools/copilot-settings",
+        { "x-9r-cli-token": CLI_TOKEN })).json,
+      refCopilot38(home38));
+    {
+      const r = await rawReq(cli38.port, "/api/cli-tools/copilot-settings");
+      check("copilot-settings anon 401 + vary",
+        [r.status, r.json, r.headers.vary],
+        [401, { error: "Unauthorized" }, "Origin"]);
+    }
+    setSettings({ requireLogin: false });
+    check("copilot-settings requireLogin=false lokal 200 + origin asing 401",
+      [(await rawReq(cli38.port, "/api/cli-tools/copilot-settings",
+         { host: `127.0.0.1:${cli38.port}` })).status,
+       (await rawReq(cli38.port, "/api/cli-tools/copilot-settings",
+         { origin: "https://evil.example" })).status],
+      [200, 401]);
+    setSettings({ password: "$2a$hash" });
+
+    // Varian isi yang tetap dijawab Rust (tanpa fallback).
+    for (const [label, body] of [
+      ["array kosong", "[]"],
+      ["objek bukan array", '{"name":"YurRouter"}'],
+      ["string", '"abc"'],
+      ["null", "null"],
+      ["YurRouter tanpa models", '[{"name":"YurRouter"}]'],
+      ["models array kosong", '[{"name":"YurRouter","models":[]}]'],
+      ["models array elemen non-objek", '[{"name":"YurRouter","models":["x",1]}]'],
+      ["id dan url falsy", '[{"name":"YurRouter","models":[{"id":"","url":false}]}]'],
+      ["id dan url null", '[{"name":"YurRouter","models":[{"id":null,"url":0}]}]'],
+      ["models objek kunci 0",
+        '[{"name":"YurRouter","models":{"0":{"id":"m0","url":"u0"}}}]'],
+      ["id truthy non-string",
+        '[{"name":"YurRouter","models":[{"id":42,"url":true}]}]'],
+      ["elemen primitif sebelum cocok",
+        '["x",1,false,{"name":"YurRouter","models":[{"id":"m1"}]}]'],
+      ["entri cocok lalu null (short-circuit)",
+        '[{"name":"YurRouter","models":[{"id":"m2"}]},null]'],
+      ["nama lain semua", '[{"name":"Other"},{"name":"yurrouter"}]'],
+      ["name null", '[{"name":null}]'],
+      ["name angka", '[{"name":42}]'],
+      ["models string", '[{"name":"YurRouter","models":"abc"}]'],
+      ["models angka", '[{"name":"YurRouter","models":5}]'],
+      ["models boolean", '[{"name":"YurRouter","models":true}]'],
+    ]) {
+      write38(copilotPath38, body);
+      const r = await rawReq(cli38.port, "/api/cli-tools/copilot-settings", auth);
+      check(`copilot-settings ${label} sesuai referensi`,
+        [r.status, r.json], [200, refCopilot38(home38)]);
+    }
+    check("copilot-settings nol fallback kasus subset awal",
+      fallbackHits, hitsCli38);
+
+    // JSON rusak -> config null (bukan fallback).
+    write38(copilotPath38, "{rusak");
+    check("copilot-settings JSON rusak -> config null",
+      [await rawReq(cli38.port, "/api/cli-tools/copilot-settings", auth)
+        .then(r => r.status), fallbackHits],
+      [200, hitsCli38]);
+    // File hilang -> config null, installed tetap true.
+    fs.rmSync(copilotPath38);
+    {
+      const r = await rawReq(cli38.port, "/api/cli-tools/copilot-settings", auth);
+      check("copilot-settings file hilang -> config null installed true",
+        [r.status, r.json], [200, refCopilot38(home38)]);
+    }
+
+    // Kasus di luar subset pasti -> fallback Node utuh.
+    for (const [label, rawBody] of [
+      ["elemen null saja", '[null]'],
+      ["elemen null sebelum cocok", '[null,{"name":"YurRouter"}]'],
+      ["elemen null setelah non-cocok", '[{"name":"Other"},null]'],
+      ["1e999", '[{"name":"YurRouter","x":1e999}]'],
+      ["1.0", '[{"name":"YurRouter","x":1.0}]'],
+      ["1e20", '[{"name":"YurRouter","x":1e20}]'],
+      ["integer tak aman", '[{"name":"YurRouter","x":9007199254740992}]'],
+      ["surrogate tunggal", '[{"name":"YurRouter","x":"\\ud800"}]'],
+      ["kedalaman >100", `${"[".repeat(120)}0${"]".repeat(120)}`],
+    ]) {
+      write38(copilotPath38, rawBody);
+      const hits = fallbackHits;
+      const r = await rawReq(cli38.port, "/api/cli-tools/copilot-settings", auth);
+      check(`copilot-settings ${label} fallback Node`,
+        [r.status, r.json?.fallback, fallbackHits],
+        [200, true, hits + 1]);
+    }
+    write38(copilotPath38, COPILOT38_JSONC);
+    check("copilot-settings pulih sesudah fallback",
+      (await rawReq(cli38.port, "/api/cli-tools/copilot-settings", auth)).json,
+      refCopilot38(home38));
+
+    // File >1 MiB -> fallback.
+    write38(copilotPath38, " ".repeat(1024 * 1024 + 10));
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli38.port, "/api/cli-tools/copilot-settings", auth);
+      check("copilot-settings file >1 MiB fallback Node",
+        [r.status, r.json?.fallback, fallbackHits],
+        [200, true, hits + 1]);
+    }
+    // Non-UTF8 -> fallback.
+    fs.writeFileSync(copilotPath38, Buffer.from([0xff, 0xfe, 0x00]));
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli38.port, "/api/cli-tools/copilot-settings", auth);
+      check("copilot-settings non-UTF8 fallback Node",
+        [r.status, r.json?.fallback, fallbackHits],
+        [200, true, hits + 1]);
+    }
+    // Direktori di path config -> fallback.
+    fs.rmSync(copilotPath38);
+    fs.mkdirSync(copilotPath38, { recursive: true });
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli38.port, "/api/cli-tools/copilot-settings", auth);
+      check("copilot-settings direktori fallback Node",
+        [r.status, r.json?.fallback, fallbackHits],
+        [200, true, hits + 1]);
+    }
+    fs.rmdirSync(copilotPath38);
+    write38(copilotPath38, COPILOT38_JSONC);
+  } finally { cli38.child.kill(); }
+
+  // HOME relatif -> fallback Node.
+  const cli38b = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    HOME: "relative-home38", PATH: PATH38,
+  });
+  try {
+    const hits = fallbackHits;
+    const r = await rawReq(cli38b.port,
+      "/api/cli-tools/copilot-settings", auth);
+    check("/api/cli-tools/copilot-settings HOME relatif fallback Node",
+      [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+      [200, true, "/api/cli-tools/copilot-settings", hits + 1]);
+  } finally { cli38b.child.kill(); }
+
+  // Method/varian/subpath fallback Node utuh (mutasi POST/DELETE tetap Node).
+  const cli38c = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    HOME: home38, PATH: PATH38,
+  });
+  try {
+    for (const [label, method, p] of [
+      ["POST method", "POST", "/api/cli-tools/copilot-settings"],
+      ["DELETE method", "DELETE", "/api/cli-tools/copilot-settings"],
+      ["PUT method", "PUT", "/api/cli-tools/copilot-settings"],
+      ["kapital", "GET", "/API/CLI-TOOLS/COPILOT-SETTINGS"],
+      ["trailing slash", "GET", "/api/cli-tools/copilot-settings/"],
+      ["subpath", "GET", "/api/cli-tools/copilot-settings/extra"],
+      ["persen-encode", "GET", "/api/cli-tools/%63opilot-settings"],
+    ]) {
+      const hits = fallbackHits;
+      const r = await rawReq(cli38c.port, p, auth, method);
+      check(`copilot-settings varian ${label} fallback Node`,
+        [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+        [200, true, p, hits + 1]);
+    }
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli38c.port,
+        "/api/cli-tools/copilot-settings", auth, "HEAD");
+      check("copilot-settings HEAD fallback Node",
+        [r.status, fallbackHits], [200, hits + 1]);
+    }
+    {
+      const hits = fallbackHits;
+      const buf = await new Promise((resolve, reject) => {
+        const sock = net.connect(cli38c.port, "127.0.0.1", () => {
+          sock.write("GET /api/cli-tools/copilot-settings HTTP/1.1\r\n" +
+            "Host: 127.0.0.1\r\n" +
+            `Cookie: ${auth.cookie}\r\nx-yur-public: 1\r\n` +
+            "x-yur-public: 1\r\nConnection: close\r\n\r\n");
+        });
+        let data = "";
+        const timer = setTimeout(() => {
+          sock.destroy(); resolve(data);
+        }, 5000);
+        sock.on("data", (c) => data += c);
+        sock.on("end", () => { clearTimeout(timer); resolve(data); });
+        sock.on("error", (e) => { clearTimeout(timer); reject(e); });
+      });
+      check("copilot-settings header x-yur-public ganda fallback",
+        [buf.includes('"fallback":true'), fallbackHits],
+        [true, hits + 1]);
+    }
+  } finally { cli38c.child.kill(); }
+
+  // Mode publik: route 404 sebelum handler.
+  const pub38 = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    YUR_PUBLIC_MODE: "1", HOME: home38, PATH: PATH38,
+  });
+  try {
+    const pubHeaders38 = { "x-yur-public": "1", ...auth };
+    const r = await rawReq(pub38.port,
+      "/api/cli-tools/copilot-settings", pubHeaders38);
+    check("mode publik /api/cli-tools/copilot-settings 38 404",
+      [r.status, r.json, r.headers.vary],
+      [404, { error: "Not found" }, "Origin"]);
+  } finally { pub38.child.kill(); }
+}
+
 mock.close();
 db.close();
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`golden-api: ${pass}/${pass + fail} pass`);
 // Total korpus dikunci persis: batch baru wajib menaikkan angka ini
 // bersama ledger paritas (docs/rust-parity-ledger.md), bukan diam-diam.
-const EXPECTED_GOLDEN_TOTAL = 2154;
+const EXPECTED_GOLDEN_TOTAL = 2207;
 if (pass + fail !== EXPECTED_GOLDEN_TOTAL) {
   console.error(`golden-api: total ${pass + fail} != terkunci ${EXPECTED_GOLDEN_TOTAL}`);
   process.exit(1);
