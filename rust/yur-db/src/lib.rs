@@ -201,6 +201,16 @@ impl SqlScalar {
     }
 }
 
+/// Kolom yurRoutingLog yang memengaruhi GET /api/yur/routing/autotune
+/// (batch API #34). Kolom lain tetap divalidasi tipenya saat scan, tapi
+/// tidak dialokasikan/diparse supaya query 5000 baris tetap ringan.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AutoTuneRow {
+    pub tier: SqlScalar,
+    pub escalations: SqlScalar,
+    pub outcome: SqlScalar,
+}
+
 /// Satu baris usageHistory untuk log usage (tanpa apiKey).
 #[derive(Debug, Clone, PartialEq)]
 pub struct UsageLogRow {
@@ -1590,6 +1600,81 @@ impl YurDb {
         self.rows_as_json_checked(&sql, &bound)
     }
 
+    /// Baris yurRoutingLog untuk GET /api/yur/routing/autotune (batch API
+    /// #34): SQL identik `listRoutingDecisions({ mode: "live", limit: 5000,
+    /// since })` JS — `SELECT * FROM yurRoutingLog WHERE mode = ? AND
+    /// createdAt >= ? ORDER BY id DESC LIMIT ?`, tapi hanya kolom yang
+    /// memengaruhi analisis (`tier`, `escalations`, `outcome`) yang
+    /// dialokasikan. Semua kolom tetap divalidasi: BLOB, integer di luar
+    /// safe JS, REAL apa pun (format JSON.stringify bisa beda), teks non-UTF8
+    /// -> None = pemanggil fallback Node utuh.
+    pub fn autotune_rows_since(
+        &self,
+        mode: &str,
+        since: &str,
+        limit: i64,
+    ) -> Result<Option<Vec<AutoTuneRow>>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT * FROM yurRoutingLog WHERE mode = ? AND createdAt >= ? ORDER BY id DESC LIMIT ?",
+        )?;
+        let cols: Vec<String> = stmt.column_names().iter().map(|s| s.to_string()).collect();
+        let (Some(tier_i), Some(esc_i), Some(out_i)) = (
+            cols.iter().position(|c| c == "tier"),
+            cols.iter().position(|c| c == "escalations"),
+            cols.iter().position(|c| c == "outcome"),
+        ) else {
+            return Ok(None);
+        };
+        let mut rows = stmt.query(rusqlite::params![mode, since, limit])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            let mut unsafe_value = false;
+            for i in 0..cols.len() {
+                match row.get_ref(i)? {
+                    rusqlite::types::ValueRef::Blob(_) => unsafe_value = true,
+                    rusqlite::types::ValueRef::Integer(n)
+                        if n.unsigned_abs() > 9_007_199_254_740_991 =>
+                    {
+                        unsafe_value = true
+                    }
+                    // REAL tidak dipakai kolom autotune yang sah; menolak
+                    // semuanya menghindari beda format angka JSON.stringify.
+                    rusqlite::types::ValueRef::Real(_) => unsafe_value = true,
+                    rusqlite::types::ValueRef::Text(bytes)
+                        if std::str::from_utf8(bytes).is_err() =>
+                    {
+                        unsafe_value = true
+                    }
+                    _ => {}
+                }
+            }
+            if unsafe_value {
+                return Ok(None);
+            }
+            let scalar = |idx: usize| -> Option<SqlScalar> {
+                match row.get_ref(idx).ok()? {
+                    rusqlite::types::ValueRef::Null => Some(SqlScalar::Null),
+                    rusqlite::types::ValueRef::Integer(n) => Some(SqlScalar::Integer(n)),
+                    rusqlite::types::ValueRef::Text(bytes) => std::str::from_utf8(bytes)
+                        .ok()
+                        .map(|s| SqlScalar::Text(s.to_string())),
+                    _ => None,
+                }
+            };
+            let (Some(tier), Some(escalations), Some(outcome)) =
+                (scalar(tier_i), scalar(esc_i), scalar(out_i))
+            else {
+                return Ok(None);
+            };
+            out.push(AutoTuneRow {
+                tier,
+                escalations,
+                outcome,
+            });
+        }
+        Ok(Some(out))
+    }
+
     /// Satu baris yurRoutingLog by id untuk GET
     /// /api/yur/routing/decisions?id= (batch API #32). SQL
     /// `SELECT * FROM yurRoutingLog WHERE id = ?` dengan ikatan
@@ -2271,6 +2356,20 @@ mod tests {
         assert_eq!(all[1]["id"], 2);
         assert_eq!(all[1]["steps"], "{\"2\":2,\"b\":1}");
 
+        // Batch #34: filter mode + createdAt >= since + LIMIT, hanya kolom
+        // yang memengaruhi auto-tune yang dialokasikan.
+        let since_live = db.autotune_rows_since("live", "t2", 5000).unwrap().unwrap();
+        assert_eq!(
+            since_live,
+            vec![AutoTuneRow {
+                tier: SqlScalar::Null,
+                escalations: SqlScalar::Text("[]".into()),
+                outcome: SqlScalar::Text("ok".into()),
+            }]
+        );
+        let since_all = db.autotune_rows_since("live", "t0", 1).unwrap().unwrap();
+        assert_eq!(since_all, since_live);
+
         assert_eq!(db.count_routing_decisions(None).unwrap(), Some(3));
         assert_eq!(db.count_routing_decisions(Some("live")).unwrap(), Some(2));
         assert_eq!(db.count_routing_decisions(Some("shadow")).unwrap(), Some(1));
@@ -2350,13 +2449,21 @@ mod tests {
             .execute_batch("UPDATE yurRoutingLog SET reasons = x'00' WHERE id = 1;")
             .unwrap();
         assert_eq!(db.list_routing_decisions(None, 10).unwrap(), None);
+        assert_eq!(db.autotune_rows_since("live", "t0", 10).unwrap(), None);
         assert_eq!(db.routing_decision_row(1.0).unwrap(), ByIdRow::Fallback);
+
+        // REAL di kolom mana pun -> fallback (format angka JS bisa beda).
+        db.conn
+            .execute_batch("UPDATE yurRoutingLog SET reasons = '[]', latencyMs = 1.5 WHERE id = 1;")
+            .unwrap();
+        assert_eq!(db.autotune_rows_since("live", "t0", 10).unwrap(), None);
 
         // Tabel hilang -> Err.
         let missing = YurDb {
             conn: Connection::open_in_memory().unwrap(),
         };
         assert!(missing.list_routing_decisions(None, 10).is_err());
+        assert!(missing.autotune_rows_since("live", "t0", 10).is_err());
         assert!(missing.count_routing_decisions(None).is_err());
         assert!(missing.routing_decision_counts().is_err());
         assert!(missing.routing_decision_row(1.0).is_err());

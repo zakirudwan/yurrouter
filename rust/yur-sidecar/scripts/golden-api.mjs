@@ -13256,13 +13256,431 @@ CREATE TABLE yurHealthRollup (
   } finally { pub33.child.kill(); }
 }
 
+// ===== Batch API #34: yur/routing/autotune read-only =====
+// GET /api/yur/routing/autotune — analisis yurRoutingLog live 30 hari +
+// usulan ambang lightMax/heavyMin + riwayat kv autotune:history. POST
+// {apply:true} tetap Node. Referensi memakai modul JS hidup
+// (configFallbackNative, jsonCol) dan salinan analyzeDecisions persis.
+{
+  const net = await import("node:net");
+  const repoRoot34 = path.resolve(here, "../../..");
+  const autoTuneRouteSrc34 = fs.readFileSync(
+    path.join(repoRoot34, "src/app/api/yur/routing/autotune/route.js"), "utf8");
+  const autoTuneSrc34 = fs.readFileSync(
+    path.join(repoRoot34, "src/lib/yur/autoTune.js"), "utf8");
+  const yurRepoSrc34 = fs.readFileSync(
+    path.join(repoRoot34, "src/lib/db/repos/yurRepo.js"), "utf8");
+  const kvStoreSrc34 = fs.readFileSync(
+    path.join(repoRoot34, "src/lib/db/helpers/kvStore.js"), "utf8");
+  check("batch34 source assert routing/autotune",
+    [autoTuneRouteSrc34.includes("const [analysis, history] = await Promise.all([getAutoTuneAnalysis(), getAutoTuneHistory()]);"),
+     autoTuneRouteSrc34.includes("return NextResponse.json({ ...analysis, history });"),
+     autoTuneRouteSrc34.includes('"Gagal menganalisis log routing"'),
+     autoTuneSrc34.includes("const minSamples = Number(config.autoTuneMinSamples ?? 50);"),
+     autoTuneSrc34.includes("const rows = await listRoutingDecisions({ mode: \"live\", limit: 5000, since }).catch(() => []);"),
+     autoTuneSrc34.includes("return { ...analysis, days, mode: cfg.autoTuneMode || \"suggest\", current: { lightMax: cfg.lightMax, heavyMin: cfg.heavyMin } };"),
+     autoTuneSrc34.includes("return (await yurKv.get(AUTOTUNE_HISTORY_KEY, [])) || [];"),
+     autoTuneSrc34.includes("Sampel belum cukup (${samples}/${minSamples} keputusan live) — auto-tune tidak mengusulkan apa pun."),
+     autoTuneSrc34.includes("proposals.sort((a, b) => b.severity - a.severity);"),
+     yurRepoSrc34.includes("if (mode) { where.push(\"mode = ?\"); params.push(mode); }"),
+     yurRepoSrc34.includes("if (since) { where.push(\"createdAt >= ?\"); params.push(since); }"),
+     kvStoreSrc34.includes("return row ? parseJson(row.value, fallback) : fallback;")],
+    Array(12).fill(true));
+
+  const { mergeRoutingConfig: mergeRoutingConfig34 } = await import(pathToFileURL(
+    path.join(repoRoot34, "src/lib/yur/configFallbackNative.js")).href);
+  const { parseJson: parseJson34 } = await import(pathToFileURL(
+    path.join(repoRoot34, "src/lib/db/helpers/jsonCol.js")).href);
+
+  db.exec(`
+CREATE TABLE yurRoutingLog (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  createdAt TEXT NOT NULL,
+  mode TEXT NOT NULL DEFAULT 'live',
+  sessionId TEXT,
+  apiKeyHash TEXT,
+  promptChars INTEGER,
+  score INTEGER,
+  tier TEXT,
+  strategy TEXT,
+  reasons TEXT,
+  steps TEXT,
+  chosenModel TEXT,
+  actualModel TEXT,
+  candidates TEXT,
+  escalations TEXT,
+  outcome TEXT,
+  latencyMs INTEGER,
+  costMicroUsd INTEGER,
+  shadowDiffers INTEGER DEFAULT 0,
+  judge TEXT
+);`);
+  const ins34 = db.prepare(`INSERT INTO yurRoutingLog
+    (id, createdAt, mode, tier, reasons, escalations, outcome, latencyMs)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
+  const now34 = Date.now();
+  const recent34 = (i) => new Date(now34 - 86400000 - i * 1000).toISOString();
+  let id34 = 0;
+  const add34 = (createdAt, mode, tier, reasons, escalations, outcome) =>
+    ins34.run(++id34, createdAt, mode, tier, reasons, escalations, outcome, 10);
+  // light 40: 20 eskalasi (0.5), 2 gagal (0.05); sebagian escalations
+  // non-array/JSON rusak harus dianggap tidak eskalasi.
+  for (let i = 0; i < 40; i++) {
+    const esc = i < 20 ? '[{"from":"light","to":"medium"}]'
+      : i === 20 ? "{rusak"
+      : i === 21 ? '{"a":1}'
+      : i === 22 ? '"x"'
+      : "[]";
+    const outcome = i === 38 ? "all_failed" : i === 39 ? "no_candidate" : "ok";
+    add34(recent34(i), "live", "light", "[]", esc, outcome);
+  }
+  // medium 30: 3 eskalasi (0.1), 1 gagal (0.033).
+  for (let i = 0; i < 30; i++) {
+    add34(recent34(40 + i), "live", "medium", "[]",
+      i < 3 ? '[{"from":"medium","to":"heavy"}]' : "[]",
+      i === 0 ? "all_failed" : "ok");
+  }
+  // heavy 20: 2 eskalasi (0.1), 0 gagal.
+  for (let i = 0; i < 20; i++) {
+    add34(recent34(70 + i), "live", "heavy", "[]",
+      i < 2 ? '[{"from":"heavy","to":"heavy"}]' : "[]", "ok");
+  }
+  // tier asing / NULL tetap dihitung samples, tidak di perTier.
+  for (let i = 0; i < 5; i++) {
+    add34(recent34(90 + i), "live", i % 2 ? "ringan" : null, "[]",
+      '[{"x":1}]', "ok");
+  }
+  // shadow terbaru + live lama di luar 30 hari tidak ikut.
+  add34(recent34(95), "shadow", "light", "[]", '[{"from":"light"}]', "all_failed");
+  add34(new Date(now34 - 60 * 86400000).toISOString(), "live", "light",
+    "[]", '[{"from":"light"}]', "all_failed");
+
+  const history34 = [
+    { field: "lightMax", from: 40, to: 35,
+      reason: "80% request ringan naik tingkat (ambang 30%) — skor aturan meremehkan tugas.",
+      at: "2026-12-24T10:00:00.000Z", samples: 95 },
+  ];
+  const setKv34 = (key, raw) => {
+    db.prepare("DELETE FROM kv WHERE scope = 'yur' AND key = ?").run(key);
+    if (raw !== null) {
+      db.prepare("INSERT INTO kv VALUES ('yur', ?, ?)").run(key, raw);
+    }
+  };
+  setKv34("routing:config", null);
+  setKv34("autotune:history", JSON.stringify(history34));
+
+  const analyze34 = (rows, config = {}) => {
+    const minSamples = Number(config.autoTuneMinSamples ?? 50);
+    const perTierMin = 20;
+    const step = Number(config.autoTuneMaxStep ?? 5);
+    const lightMax = Number(config.lightMax ?? 40);
+    const heavyMin = Number(config.heavyMin ?? 70);
+    const stats = {
+      light: { n: 0, escalated: 0, failed: 0 },
+      medium: { n: 0, escalated: 0, failed: 0 },
+      heavy: { n: 0, escalated: 0, failed: 0 },
+    };
+    for (const r of rows || []) {
+      const tier = r.tier;
+      if (!stats[tier]) continue;
+      stats[tier].n++;
+      const esc = Array.isArray(r.escalations) ? r.escalations : [];
+      if (esc.length > 0) stats[tier].escalated++;
+      if (r.outcome === "all_failed" || r.outcome === "no_candidate") stats[tier].failed++;
+    }
+    const perTier = {};
+    for (const [tier, s] of Object.entries(stats)) {
+      perTier[tier] = {
+        ...s,
+        escalationRate: s.n ? Math.round((s.escalated / s.n) * 1000) / 1000 : null,
+        failureRate: s.n ? Math.round((s.failed / s.n) * 1000) / 1000 : null,
+      };
+    }
+    const samples = rows?.length ?? 0;
+    const proposals = [];
+    if (samples < minSamples) {
+      return { samples, perTier, proposals, note: `Sampel belum cukup (${samples}/${minSamples} keputusan live) — auto-tune tidak mengusulkan apa pun.` };
+    }
+    if (perTier.light.n >= perTierMin && perTier.light.escalationRate > 0.3) {
+      proposals.push({
+        field: "lightMax", from: lightMax, to: Math.max(20, lightMax - step),
+        reason: `${Math.round(perTier.light.escalationRate * 100)}% request ringan naik tingkat (ambang ${0.3 * 100}%) — skor aturan meremehkan tugas.`,
+        severity: perTier.light.escalationRate - 0.3,
+      });
+    } else if (perTier.light.n >= perTierMin && perTier.light.escalationRate !== null && perTier.light.escalationRate < 0.05 && perTier.light.failureRate < 0.1) {
+      proposals.push({
+        field: "lightMax", from: lightMax, to: Math.min(heavyMin - 15, lightMax + step),
+        reason: `Hanya ${Math.round(perTier.light.escalationRate * 100)}% request ringan naik tingkat dan gagal <10% — ambang ringan bisa dinaikkan (lebih hemat).`,
+        severity: 0.05 - perTier.light.escalationRate,
+      });
+    }
+    if (perTier.medium.n >= perTierMin && perTier.medium.escalationRate > 0.3) {
+      proposals.push({
+        field: "heavyMin", from: heavyMin, to: Math.max(lightMax + 15, heavyMin - step),
+        reason: `${Math.round(perTier.medium.escalationRate * 100)}% request menengah naik ke berat — skor aturan meremehkan tugas menengah.`,
+        severity: perTier.medium.escalationRate - 0.3,
+      });
+    } else if (perTier.medium.n >= perTierMin && perTier.medium.escalationRate !== null && perTier.medium.escalationRate < 0.05 && perTier.medium.failureRate < 0.1) {
+      proposals.push({
+        field: "heavyMin", from: heavyMin, to: Math.min(90, heavyMin + step),
+        reason: `Hanya ${Math.round(perTier.medium.escalationRate * 100)}% request menengah naik ke berat dan gagal <10% — ambang berat bisa dinaikkan (lebih hemat).`,
+        severity: 0.05 - perTier.medium.escalationRate,
+      });
+    }
+    proposals.sort((a, b) => b.severity - a.severity);
+    return { samples, perTier, proposals, note: proposals.length ? "Ada usulan penyesuaian (maks 1 diterapkan per run)." : "Tidak ada usulan — rasio eskalasi dalam batas wajar." };
+  };
+  const storedRouting34 = () => {
+    try {
+      const row = db.prepare(
+        "SELECT value FROM kv WHERE scope = 'yur' AND key = 'routing:config'").get();
+      return row ? parseJson34(row.value, null) : null;
+    } catch {
+      return null;
+    }
+  };
+  const storedHistory34 = () => {
+    try {
+      const row = db.prepare(
+        "SELECT value FROM kv WHERE scope = 'yur' AND key = 'autotune:history'").get();
+      return (row ? parseJson34(row.value, []) : []) || [];
+    } catch {
+      return [];
+    }
+  };
+  const refAutoTune34 = () => {
+    const cfg = mergeRoutingConfig34(storedRouting34());
+    const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
+    let rows;
+    try {
+      rows = db.prepare(
+        "SELECT * FROM yurRoutingLog WHERE mode = ? AND createdAt >= ? ORDER BY id DESC LIMIT ?"
+      ).all("live", since, 5000).map((r) => ({
+        ...r,
+        reasons: parseJson34(r.reasons, []),
+        steps: parseJson34(r.steps, []),
+        candidates: parseJson34(r.candidates, []),
+        escalations: parseJson34(r.escalations, []),
+        judge: parseJson34(r.judge, null),
+      }));
+    } catch {
+      rows = [];
+    }
+    const analysis = analyze34(rows, cfg);
+    return { ...analysis, days: 30, mode: cfg.autoTuneMode || "suggest",
+      current: { lightMax: cfg.lightMax, heavyMin: cfg.heavyMin },
+      history: storedHistory34() };
+  };
+
+  const cli34 = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+  });
+  try {
+    // ---- default config + history ada: paritas penuh incl urutan kunci ----
+    const def34 = await rawReq(cli34.port, "/api/yur/routing/autotune", auth);
+    check("autotune default persis referensi",
+      [def34.status, def34.headers.vary,
+       Object.keys(def34.json || {}), def34.json],
+      [200, "Origin",
+       ["samples", "perTier", "proposals", "note", "days", "mode", "current", "history"],
+       refAutoTune34()]);
+    check("autotune default angka, usulan, riwayat",
+      [def34.json.samples, def34.json.perTier.light, def34.json.perTier.medium,
+       def34.json.perTier.heavy, def34.json.proposals, def34.json.note,
+       def34.json.days, def34.json.mode, def34.json.current, def34.json.history],
+      [95,
+       { n: 40, escalated: 20, failed: 2, escalationRate: 0.5, failureRate: 0.05 },
+       { n: 30, escalated: 3, failed: 1, escalationRate: 0.1, failureRate: 0.033 },
+       { n: 20, escalated: 2, failed: 0, escalationRate: 0.1, failureRate: 0 },
+       [{ field: "lightMax", from: 40, to: 35,
+          reason: "50% request ringan naik tingkat (ambang 30%) — skor aturan meremehkan tugas.",
+          severity: 0.2 }],
+       "Ada usulan penyesuaian (maks 1 diterapkan per run).",
+       30, "suggest", { lightMax: 40, heavyMin: 70 }, history34]);
+
+    // ---- config angka string, mode kosong, current mentah ----
+    setKv34("routing:config", JSON.stringify({
+      lightMax: "35", heavyMin: 80, autoTuneMode: "",
+      autoTuneMinSamples: 10, autoTuneMaxStep: "2",
+    }));
+    {
+      const r = await rawReq(cli34.port, "/api/yur/routing/autotune", auth);
+      check("autotune config string + mode kosong persis referensi",
+        [r.status, r.json], [200, refAutoTune34()]);
+      check("autotune current mentah string, mode suggest, usulan 35 -> 33",
+        [r.json.current, r.json.mode, r.json.proposals[0].from,
+         r.json.proposals[0].to, r.json.proposals[0].severity],
+        [{ lightMax: "35", heavyMin: 80 }, "suggest", 35, 33, 0.2]);
+    }
+
+    // ---- sampel kurang (minSamples 1000) + lightMax null mentah ----
+    setKv34("routing:config", JSON.stringify({
+      autoTuneMinSamples: 1000, lightMax: null,
+    }));
+    {
+      const r = await rawReq(cli34.port, "/api/yur/routing/autotune", auth);
+      check("autotune sampel kurang persis referensi",
+        [r.status, r.json], [200, refAutoTune34()]);
+      check("autotune sampel kurang note + current null + mode default",
+        [r.json.proposals, r.json.note, r.json.current, r.json.mode],
+        [[], "Sampel belum cukup (95/1000 keputusan live) — auto-tune tidak mengusulkan apa pun.",
+         { lightMax: null, heavyMin: 70 }, "suggest"]);
+    }
+
+    // ---- rasio rendah: naikkan lightMax & heavyMin, urutan stabil ----
+    db.prepare("UPDATE yurRoutingLog SET escalations = '[]' WHERE tier IN ('light','medium')").run();
+    setKv34("routing:config", JSON.stringify({ autoTuneMinSamples: 0 }));
+    {
+      const r = await rawReq(cli34.port, "/api/yur/routing/autotune", auth);
+      check("autotune rasio rendah persis referensi",
+        [r.status, r.json], [200, refAutoTune34()]);
+      check("autotune dua usulan naik urutan lightMax lalu heavyMin",
+        [r.json.proposals.map((p) => [p.field, p.from, p.to, p.severity]),
+         r.json.proposals.map((p) => p.reason)],
+        [[["lightMax", 40, 45, 0.05], ["heavyMin", 70, 75, 0.05]],
+         ["Hanya 0% request ringan naik tingkat dan gagal <10% — ambang ringan bisa dinaikkan (lebih hemat).",
+          "Hanya 0% request menengah naik ke berat dan gagal <10% — ambang berat bisa dinaikkan (lebih hemat)."]]);
+    }
+    setKv34("routing:config", null);
+
+    // ---- riwayat: hilang / rusak / falsy / truthy non-array ----
+    for (const [label, raw, want] of [
+      ["hilang", null, []],
+      ["JSON rusak", "{rusak", []],
+      ["null", "null", []],
+      ["nol", "0", []],
+      ["string kosong", '""', []],
+      ["array kosong", "[]", []],
+      ["angka truthy", "5", 5],
+      ["string truthy", '"teks"', "teks"],
+      ["objek", '{"2":2,"b":1}', { 2: 2, b: 1 }],
+      ["array", '[{"field":"heavyMin"}]', [{ field: "heavyMin" }]],
+    ]) {
+      setKv34("autotune:history", raw);
+      const r = await rawReq(cli34.port, "/api/yur/routing/autotune", auth);
+      check(`autotune history ${label}`,
+        [r.status, r.json.history], [200, want]);
+    }
+    setKv34("autotune:history", JSON.stringify(history34));
+    {
+      const r = await rawReq(cli34.port, "/api/yur/routing/autotune", auth);
+      check("autotune history pulih persis referensi",
+        [r.status, r.json], [200, refAutoTune34()]);
+    }
+
+    // ---- nilai tak tercerminkan -> fallback Node utuh ----
+    const fallbackCases34 = [
+      ["history angka 1.0", () => {
+        setKv34("autotune:history", "[1.0]");
+      }, () => setKv34("autotune:history", JSON.stringify(history34))],
+      ["config BLOB", () => {
+        db.prepare("INSERT OR REPLACE INTO kv (scope, key, value) VALUES ('yur', 'routing:config', x'00')").run();
+      }, () => setKv34("routing:config", null)],
+      ["baris reasons BLOB", () => {
+        db.prepare("UPDATE yurRoutingLog SET reasons = x'00' WHERE id = 1").run();
+      }, () => db.prepare("UPDATE yurRoutingLog SET reasons = '[]' WHERE id = 1").run()],
+      ["baris latencyMs 1e20", () => {
+        db.prepare("UPDATE yurRoutingLog SET latencyMs = 1e20 WHERE id = 1").run();
+      }, () => db.prepare("UPDATE yurRoutingLog SET latencyMs = 10 WHERE id = 1").run()],
+      ["escalations JSON 1.0", () => {
+        db.prepare("UPDATE yurRoutingLog SET escalations = '{\"x\":1.0}' WHERE id = 1").run();
+      }, () => db.prepare("UPDATE yurRoutingLog SET escalations = '[]' WHERE id = 1").run()],
+    ];
+    for (const [label, breakFn, restoreFn] of fallbackCases34) {
+      breakFn();
+      const hits = fallbackHits;
+      const r = await rawReq(cli34.port, "/api/yur/routing/autotune", auth);
+      check(`autotune ${label} fallback Node`,
+        [r.status, r.json?.fallback, fallbackHits], [200, true, hits + 1]);
+      restoreFn();
+    }
+
+    // ---- CLI token + guard ----
+    {
+      const r = await rawReq(cli34.port, "/api/yur/routing/autotune",
+        { "x-9r-cli-token": CLI_TOKEN });
+      check("autotune CLI token",
+        [r.status, r.json], [200, refAutoTune34()]);
+    }
+    {
+      const r = await rawReq(cli34.port, "/api/yur/routing/autotune");
+      check("batch34 anon 401",
+        [r.status, r.json, r.headers.vary],
+        [401, { error: "Unauthorized" }, "Origin"]);
+    }
+    for (const [label, method, p] of [
+      ["POST method", "POST", "/api/yur/routing/autotune"],
+      ["PUT method", "PUT", "/api/yur/routing/autotune"],
+      ["DELETE method", "DELETE", "/api/yur/routing/autotune"],
+      ["kapital", "GET", "/API/YUR/ROUTING/AUTOTUNE"],
+      ["trailing slash", "GET", "/api/yur/routing/autotune/"],
+      ["subpath", "GET", "/api/yur/routing/autotune/extra"],
+      ["persen-encode", "GET", "/api/yur/routing/autotun%65"],
+    ]) {
+      const hits = fallbackHits;
+      const r = await rawReq(cli34.port, p, auth, method);
+      check(`autotune varian ${label} fallback Node`,
+        [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+        [200, true, p, hits + 1]);
+    }
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli34.port, "/api/yur/routing/autotune", auth, "HEAD");
+      check("autotune HEAD fallback Node",
+        [r.status, fallbackHits], [200, hits + 1]);
+    }
+    {
+      const hits = fallbackHits;
+      const buf = await new Promise((resolve, reject) => {
+        const sock = net.connect(cli34.port, "127.0.0.1", () => {
+          sock.write("GET /api/yur/routing/autotune HTTP/1.1\r\n" +
+            "Host: 127.0.0.1\r\n" +
+            `Cookie: ${auth.cookie}\r\nx-yur-public: 1\r\n` +
+            "x-yur-public: 1\r\nConnection: close\r\n\r\n");
+        });
+        let data = "";
+        const timer = setTimeout(() => { sock.destroy(); resolve(data); }, 5000);
+        sock.on("data", (c) => data += c);
+        sock.on("end", () => { clearTimeout(timer); resolve(data); });
+        sock.on("error", (e) => { clearTimeout(timer); reject(e); });
+      });
+      check("autotune header x-yur-public ganda fallback",
+        [buf.includes('"fallback":true'), fallbackHits],
+        [true, hits + 1]);
+    }
+
+    // ---- tabel yurRoutingLog hilang -> catch JS [] (200, bukan fallback) ----
+    db.exec("DROP TABLE yurRoutingLog");
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli34.port, "/api/yur/routing/autotune", auth);
+      check("autotune tabel yurRoutingLog hilang -> 200 samples 0 (catch JS)",
+        [r.status, r.json?.fallback, r.json?.url, fallbackHits, r.json],
+        [200, undefined, undefined, hits, refAutoTune34()]);
+    }
+  } finally { cli34.child.kill(); }
+
+  // Mode publik: 404 sebelum handler.
+  const pub34 = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    YUR_PUBLIC_MODE: "1",
+  });
+  try {
+    const pubHeaders34 = { "x-yur-public": "1", ...auth };
+    const r = await rawReq(pub34.port, "/api/yur/routing/autotune", pubHeaders34);
+    check("mode publik /api/yur/routing/autotune 34 404",
+      [r.status, r.json, r.headers.vary],
+      [404, { error: "Not found" }, "Origin"]);
+  } finally { pub34.child.kill(); }
+}
+
 mock.close();
 db.close();
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`golden-api: ${pass}/${pass + fail} pass`);
 // Total korpus dikunci persis: batch baru wajib menaikkan angka ini
 // bersama ledger paritas (docs/rust-parity-ledger.md), bukan diam-diam.
-const EXPECTED_GOLDEN_TOTAL = 1894;
+const EXPECTED_GOLDEN_TOTAL = 1932;
 if (pass + fail !== EXPECTED_GOLDEN_TOTAL) {
   console.error(`golden-api: total ${pass + fail} != terkunci ${EXPECTED_GOLDEN_TOTAL}`);
   process.exit(1);
