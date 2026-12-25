@@ -698,42 +698,63 @@ pub fn proxy_pools_response(
 
 // ===== Batch API routes Rust #3 (docs/rust-api-batch3-spec.md) =====
 
+fn json_index_key(k: &str) -> Option<u32> {
+    if k.is_empty() || (k.len() > 1 && k.starts_with('0')) {
+        return None;
+    }
+    if !k.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    k.parse::<u32>().ok().filter(|n| *n < u32::MAX)
+}
+
+/// Versi in-place dari `js_ordered` untuk Value yang sudah dimiliki
+/// pemanggil: tidak mengkloning kunci/nilai saat objek tidak punya
+/// kunci array-index (kasus umum baris DB), hanya mengurutkan ulang
+/// objek yang memerlukan (Batch #32 perf: hapus clone ganda per baris).
+pub fn js_ordered_mut(v: &mut Value) {
+    match v {
+        Value::Object(map) => {
+            if map.keys().any(|k| json_index_key(k).is_some()) {
+                let old = std::mem::take(map);
+                let mut indexed: Vec<(u32, String, Value)> = Vec::new();
+                let mut rest: Vec<(String, Value)> = Vec::new();
+                for (k, mut val) in old {
+                    js_ordered_mut(&mut val);
+                    match json_index_key(&k) {
+                        Some(n) => indexed.push((n, k, val)),
+                        None => rest.push((k, val)),
+                    }
+                }
+                indexed.sort_by_key(|(n, _, _)| *n);
+                for (_, k, val) in indexed {
+                    map.insert(k, val);
+                }
+                for (k, val) in rest {
+                    map.insert(k, val);
+                }
+            } else {
+                for val in map.values_mut() {
+                    js_ordered_mut(val);
+                }
+            }
+        }
+        Value::Array(items) => {
+            for item in items.iter_mut() {
+                js_ordered_mut(item);
+            }
+        }
+        _ => {}
+    }
+}
+
 /// Urutan kunci JSON.stringify JS: kunci array-index kanonis
 /// ("0", "1", ..., <2^32-1) naik duluan, sisanya urutan sisip.
 /// Rekursif, seperti stringify.
 pub fn js_ordered(v: &Value) -> Value {
-    match v {
-        Value::Object(map) => {
-            let is_index = |k: &str| -> Option<u32> {
-                if k.is_empty() || (k.len() > 1 && k.starts_with('0')) {
-                    return None;
-                }
-                if !k.bytes().all(|b| b.is_ascii_digit()) {
-                    return None;
-                }
-                k.parse::<u32>().ok().filter(|n| *n < u32::MAX)
-            };
-            let mut indexed: Vec<(u32, &String, &Value)> = Vec::new();
-            let mut rest: Vec<(&String, &Value)> = Vec::new();
-            for (k, val) in map {
-                match is_index(k) {
-                    Some(n) => indexed.push((n, k, val)),
-                    None => rest.push((k, val)),
-                }
-            }
-            indexed.sort_by_key(|(n, _, _)| *n);
-            let mut out = serde_json::Map::new();
-            for (_, k, val) in indexed {
-                out.insert(k.clone(), js_ordered(val));
-            }
-            for (k, val) in rest {
-                out.insert(k.clone(), js_ordered(val));
-            }
-            Value::Object(out)
-        }
-        Value::Array(items) => Value::Array(items.iter().map(js_ordered).collect()),
-        other => other.clone(),
-    }
+    let mut out = v.clone();
+    js_ordered_mut(&mut out);
+    out
 }
 
 /// parseJson(row.data, {}) connectionsRepo.
@@ -1635,6 +1656,21 @@ mod tests {
         // js_ordered: kunci integer duluan.
         let ordered = js_ordered(&json!({"b": 1, "2": 2, "10": 3, "a": 4}));
         assert_eq!(ordered.to_string(), "{\"2\":2,\"10\":3,\"b\":1,\"a\":4}");
+    }
+
+    #[test]
+    fn js_ordered_mut_sama_dengan_js_ordered() {
+        for raw in [
+            r#"{"b":1,"2":2,"10":3,"a":4}"#,
+            r#"{"nested":{"z":0,"1":{"y":1,"0":2}},"arr":[{"b":1,"0":2},"x"],"n":1.5}"#,
+            r#"{"id":7,"mode":"live","data":null}"#,
+        ] {
+            let v: Value = serde_json::from_str(raw).unwrap();
+            let mut mutated = v.clone();
+            js_ordered_mut(&mut mutated);
+            assert_eq!(mutated, js_ordered(&v), "{raw}");
+            assert_eq!(mutated.to_string(), js_ordered(&v).to_string(), "{raw}");
+        }
     }
 
     #[test]
