@@ -8,6 +8,7 @@
 //! luar subset pasti -> None = fallback Node utuh
 //! (termasuk 500 route JS).
 
+use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -265,14 +266,22 @@ fn has_yur_router(cfg: &ProviderBase) -> bool {
     }
 }
 
+/// Satu entri `parseAuxRoles` JS: `{ model, provider, base_url }`.
+struct AuxRole {
+    role: String,
+    model: Option<String>,
+    provider: Option<String>,
+    base_url: Option<String>,
+}
+
 /// parseAuxRoles: peran tepat 2 spasi + badan
-/// indentasi >=4/kosong; duplikat ditimpa;
-/// `__proto__` tidak masuk Object.values JS.
-fn parse_aux_roles(all: &[Line]) -> Vec<ProviderBase> {
+/// indentasi >=4/kosong; duplikat ditimpa; `__proto__`
+/// tidak masuk Object.values/Object.entries JS.
+fn parse_aux_entries(all: &[Line]) -> Vec<AuxRole> {
     let Some(body) = block_body(all, "auxiliary") else {
         return Vec::new();
     };
-    let mut roles: Vec<(String, ProviderBase)> = Vec::new();
+    let mut roles: Vec<AuxRole> = Vec::new();
     let mut i = 0;
     while i < body.len() {
         let line = body[i];
@@ -294,19 +303,35 @@ fn parse_aux_roles(all: &[Line]) -> Vec<ProviderBase> {
             j += 1;
         }
         if role != "__proto__" {
-            let cfg = ProviderBase {
-                provider: parse_kv(&sub, "provider"),
-                base_url: parse_kv(&sub, "base_url"),
-            };
-            if let Some(slot) = roles.iter_mut().find(|(name, _)| *name == role) {
-                slot.1 = cfg;
+            let model = parse_kv(&sub, "model");
+            let provider = parse_kv(&sub, "provider");
+            let base_url = parse_kv(&sub, "base_url");
+            if let Some(slot) = roles.iter_mut().find(|r| r.role == role) {
+                slot.model = model;
+                slot.provider = provider;
+                slot.base_url = base_url;
             } else {
-                roles.push((role, cfg));
+                roles.push(AuxRole {
+                    role,
+                    model,
+                    provider,
+                    base_url,
+                });
             }
         }
         i = j.max(i + 1);
     }
-    roles.into_iter().map(|(_, cfg)| cfg).collect()
+    roles
+}
+
+fn parse_aux_roles(all: &[Line]) -> Vec<ProviderBase> {
+    parse_aux_entries(all)
+        .into_iter()
+        .map(|entry| ProviderBase {
+            provider: entry.provider,
+            base_url: entry.base_url,
+        })
+        .collect()
 }
 
 fn parse_aux_role_header(line: &str) -> Option<String> {
@@ -503,6 +528,385 @@ pub fn hermes_profiles(home: &Path) -> Option<serde_json::Value> {
         entries.push(hermes_entry(&name, &dir, &display, false)?);
     }
     Some(serde_json::json!({ "profiles": entries }))
+}
+
+// ── Batch #44: GET /api/cli-tools/hermes-settings read-only ──────────────
+//
+// Mirror route GET `src/app/api/cli-tools/hermes-settings/route.js`,
+// `hermesYaml.js` (parseModelBlock, parseDelegationBlock, parseAuxRoles,
+// parseSttBlock, hasYurRouterConfig, isYurRouterStt) dan `hermesProfiles.js`
+// (resolveHermesHome). Hanya baca config.yaml di bawah HOME; POST/DELETE
+// tetap Node. Error baca selain ENOENT / >1 MiB / non-UTF8 / lone CR /
+// U+2028 / U+2029 -> Fallback Node utuh.
+
+/// Hasil GET hermes-settings: 400/404 dinamis dari resolveHermesHome /
+/// profil tidak ada, selain itu fallback Node utuh.
+pub enum HermesSettingsOutcome {
+    Ok(serde_json::Value),
+    BadRequest(String),
+    NotFound(String),
+    Fallback,
+}
+
+struct SttCfg {
+    enabled: Option<String>,
+    provider: Option<String>,
+    model: Option<String>,
+    base_url: Option<String>,
+    api_key: Option<String>,
+}
+
+struct HermesHome {
+    name: String,
+    dir: PathBuf,
+    dir_display: String,
+    is_default: bool,
+    config_path: PathBuf,
+    config_path_display: String,
+}
+
+/// `stripYamlQuotes` JS:
+/// `value.replace(/^[ \t]*["']|["'][ \t]*$/g, "").trim()`.
+fn js_strip_yaml_quotes(value: &str) -> String {
+    let bytes = value.as_bytes();
+    let leading = bytes
+        .iter()
+        .take_while(|b| **b == b' ' || **b == b'\t')
+        .count();
+    let start = if leading < bytes.len() && (bytes[leading] == b'"' || bytes[leading] == b'\'') {
+        leading + 1
+    } else {
+        0
+    };
+    let rest = &value[start..];
+    let rest_bytes = rest.as_bytes();
+    let trailing = rest_bytes
+        .iter()
+        .rev()
+        .take_while(|b| **b == b' ' || **b == b'\t')
+        .count();
+    let content_end = rest_bytes.len() - trailing;
+    let cut_end = if content_end > 0
+        && (rest_bytes[content_end - 1] == b'"' || rest_bytes[content_end - 1] == b'\'')
+    {
+        content_end - 1
+    } else {
+        rest_bytes.len()
+    };
+    js_trim(&rest[..cut_end]).to_string()
+}
+
+/// `^  ([A-Za-z0-9_]+):[ \t]*(.*)$` mulai dari `key_start`.
+fn parse_stt_kv(line: &str, key_start: usize) -> Option<(String, String)> {
+    let rest = line.get(key_start..)?;
+    let key_len = rest
+        .bytes()
+        .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_')
+        .count();
+    if key_len == 0 {
+        return None;
+    }
+    let after = rest[key_len..].strip_prefix(':')?;
+    let spaces = after
+        .bytes()
+        .take_while(|b| *b == b' ' || *b == b'\t')
+        .count();
+    Some((rest[..key_len].to_string(), after[spaces..].to_string()))
+}
+
+/// `/^  \S/` JS.
+fn stt_direct_line(line: &str) -> bool {
+    let Some(rest) = line.strip_prefix("  ") else {
+        return false;
+    };
+    rest.chars().next().is_some_and(|c| !js_ws(c))
+}
+
+/// `/^ {4,}\S/` JS.
+fn stt_sub_line(line: &str) -> bool {
+    let spaces = line.bytes().take_while(|b| *b == b' ').count();
+    spaces >= 4
+        && line
+            .get(spaces..)
+            .and_then(|rest| rest.chars().next())
+            .is_some_and(|c| !js_ws(c))
+}
+
+/// `parseSttBlock(yaml)` JS: `{ enabled, provider, model, base_url, api_key }`
+/// atau None bila tidak ada blok `stt:` top-level.
+fn parse_stt_block(all: &[Line]) -> Option<SttCfg> {
+    let body = block_body(all, "stt")?;
+    let mut direct: HashMap<String, String> = HashMap::new();
+    let mut openai: HashMap<String, String> = HashMap::new();
+    let mut current: Option<String> = None;
+    for line in body {
+        let content = line.content;
+        if stt_direct_line(content) {
+            current = None;
+            if let Some((key, value)) = parse_stt_kv(content, 2) {
+                if !value.is_empty() {
+                    direct.insert(key, js_strip_yaml_quotes(&value));
+                } else {
+                    current = Some(key);
+                }
+            }
+        } else if current.as_deref() == Some("openai") && stt_sub_line(content) {
+            let spaces = content.bytes().take_while(|b| *b == b' ').count();
+            if let Some((key, value)) = parse_stt_kv(content, spaces) {
+                if !value.is_empty() {
+                    openai.insert(key, js_strip_yaml_quotes(&value));
+                }
+            }
+        }
+    }
+    Some(SttCfg {
+        enabled: direct.get("enabled").cloned(),
+        provider: direct.get("provider").cloned(),
+        model: openai.get("model").cloned(),
+        base_url: openai.get("base_url").cloned(),
+        api_key: openai.get("api_key").cloned(),
+    })
+}
+
+/// `isYurRouterStt(cfg)` JS.
+fn is_yur_router_stt(cfg: &SttCfg) -> bool {
+    cfg.provider.as_deref() == Some("openai")
+        && cfg.base_url.as_deref().is_some_and(|s| !s.is_empty())
+        && cfg.api_key.as_deref() == Some("${OPENAI_API_KEY}")
+}
+
+fn dir_exists(dir: &Path) -> bool {
+    std::fs::metadata(dir).map(|m| m.is_dir()).unwrap_or(false)
+}
+
+fn resolve_hermes_settings_home(home: &Path, profile: Option<&str>) -> Result<HermesHome, String> {
+    let home_str = home.to_str().ok_or_else(String::new)?;
+    let base_dir = home.join(".hermes");
+    let base_display = if home_str == "/" {
+        "/.hermes".to_string()
+    } else {
+        format!("{home_str}/.hermes")
+    };
+    let name = profile.map(js_trim).unwrap_or("");
+    if name.is_empty() || name == "default" {
+        return Ok(HermesHome {
+            name: "default".to_string(),
+            dir: base_dir.clone(),
+            dir_display: base_display.clone(),
+            is_default: true,
+            config_path: base_dir.join("config.yaml"),
+            config_path_display: format!("{base_display}/config.yaml"),
+        });
+    }
+    if !valid_hermes_name(name) {
+        return Err(
+            "Invalid Hermes profile name (letters, digits, - and _ only, max 64 chars)".to_string(),
+        );
+    }
+    let dir = base_dir.join("profiles").join(name);
+    let dir_display = format!("{base_display}/profiles/{name}");
+    let config_path_display = format!("{dir_display}/config.yaml");
+    Ok(HermesHome {
+        name: name.to_string(),
+        dir: dir.clone(),
+        dir_display,
+        is_default: false,
+        config_path: dir.join("config.yaml"),
+        config_path_display,
+    })
+}
+
+fn opt_string(value: Option<String>) -> serde_json::Value {
+    match value {
+        Some(s) => serde_json::Value::String(s),
+        None => serde_json::Value::Null,
+    }
+}
+
+fn model_block_value(body: &[&Line]) -> serde_json::Value {
+    let mut map = serde_json::Map::new();
+    map.insert("default".to_string(), opt_string(parse_kv(body, "default")));
+    map.insert(
+        "provider".to_string(),
+        opt_string(parse_kv(body, "provider")),
+    );
+    map.insert(
+        "base_url".to_string(),
+        opt_string(parse_kv(body, "base_url")),
+    );
+    map.insert("api_key".to_string(), opt_string(parse_kv(body, "api_key")));
+    serde_json::Value::Object(map)
+}
+
+fn delegation_block_value(body: &[&Line]) -> serde_json::Value {
+    let mut map = serde_json::Map::new();
+    map.insert("model".to_string(), opt_string(parse_kv(body, "model")));
+    map.insert(
+        "provider".to_string(),
+        opt_string(parse_kv(body, "provider")),
+    );
+    map.insert(
+        "base_url".to_string(),
+        opt_string(parse_kv(body, "base_url")),
+    );
+    serde_json::Value::Object(map)
+}
+
+fn aux_role_value(entry: &AuxRole) -> serde_json::Value {
+    let mut map = serde_json::Map::new();
+    map.insert("model".to_string(), opt_string(entry.model.clone()));
+    map.insert("provider".to_string(), opt_string(entry.provider.clone()));
+    map.insert("base_url".to_string(), opt_string(entry.base_url.clone()));
+    serde_json::Value::Object(map)
+}
+
+fn stt_value(cfg: &SttCfg) -> serde_json::Value {
+    let mut map = serde_json::Map::new();
+    map.insert("enabled".to_string(), opt_string(cfg.enabled.clone()));
+    map.insert("provider".to_string(), opt_string(cfg.provider.clone()));
+    map.insert("model".to_string(), opt_string(cfg.model.clone()));
+    map.insert("base_url".to_string(), opt_string(cfg.base_url.clone()));
+    map.insert("api_key".to_string(), opt_string(cfg.api_key.clone()));
+    serde_json::Value::Object(map)
+}
+
+/// GET /api/cli-tools/hermes-settings (handler murni; `profile` = nilai
+/// query `?profile=` mentah atau None).
+pub fn hermes_settings_response(
+    home: &Path,
+    profile: Option<&str>,
+    which_ok: bool,
+) -> HermesSettingsOutcome {
+    let default_config = home.join(".hermes").join("config.yaml");
+    if !(which_ok || std::fs::metadata(&default_config).is_ok()) {
+        let mut out = serde_json::Map::new();
+        out.insert("installed".to_string(), serde_json::json!(false));
+        out.insert("settings".to_string(), serde_json::Value::Null);
+        out.insert(
+            "message".to_string(),
+            serde_json::json!("Hermes Agent is not installed"),
+        );
+        return HermesSettingsOutcome::Ok(serde_json::Value::Object(out));
+    }
+
+    let resolved = match resolve_hermes_settings_home(home, profile) {
+        Ok(home) => home,
+        Err(msg) if msg.is_empty() => return HermesSettingsOutcome::Fallback,
+        Err(msg) => return HermesSettingsOutcome::BadRequest(msg),
+    };
+    if !resolved.is_default && !dir_exists(&resolved.dir) {
+        return HermesSettingsOutcome::NotFound(format!(
+            "Hermes profile \"{}\" not found",
+            resolved.name
+        ));
+    }
+
+    let yaml = match read_text_capped(&resolved.config_path) {
+        ReadText::Text(text) => text,
+        ReadText::Missing => String::new(),
+        ReadText::Fallback => return HermesSettingsOutcome::Fallback,
+    };
+    let all = lines(&yaml);
+
+    let (model_value, model_cfg) = match block_body(&all, "model") {
+        Some(body) => {
+            let cfg = ProviderBase {
+                provider: parse_kv(&body, "provider"),
+                base_url: parse_kv(&body, "base_url"),
+            };
+            (model_block_value(&body), cfg)
+        }
+        None => (
+            serde_json::Value::Null,
+            ProviderBase {
+                provider: None,
+                base_url: None,
+            },
+        ),
+    };
+    let (delegation_value, delegation_cfg) = match block_body(&all, "delegation") {
+        Some(body) => {
+            let cfg = ProviderBase {
+                provider: parse_kv(&body, "provider"),
+                base_url: parse_kv(&body, "base_url"),
+            };
+            (delegation_block_value(&body), cfg)
+        }
+        None => (
+            serde_json::Value::Null,
+            ProviderBase {
+                provider: None,
+                base_url: None,
+            },
+        ),
+    };
+    let aux_entries = parse_aux_entries(&all);
+    let mut aux_map = serde_json::Map::new();
+    for entry in &aux_entries {
+        aux_map.insert(entry.role.clone(), aux_role_value(entry));
+    }
+    let auxiliary = crate::api::js_ordered(&serde_json::Value::Object(aux_map));
+    let has_yur = has_yur_router(&model_cfg)
+        || has_yur_router(&delegation_cfg)
+        || aux_entries.iter().any(|entry| {
+            has_yur_router(&ProviderBase {
+                provider: entry.provider.clone(),
+                base_url: entry.base_url.clone(),
+            })
+        });
+    let stt_cfg = parse_stt_block(&all);
+    let has_yur_stt = stt_cfg.as_ref().is_some_and(is_yur_router_stt);
+    let stt_json = match &stt_cfg {
+        Some(cfg) => stt_value(cfg),
+        None => serde_json::Value::Null,
+    };
+
+    let mut settings = serde_json::Map::new();
+    settings.insert("model".to_string(), model_value);
+    settings.insert("delegation".to_string(), delegation_value);
+    settings.insert("auxiliary".to_string(), auxiliary);
+    settings.insert("stt".to_string(), stt_json);
+
+    let mut profile_map = serde_json::Map::new();
+    profile_map.insert("name".to_string(), serde_json::Value::String(resolved.name));
+    profile_map.insert(
+        "dir".to_string(),
+        serde_json::Value::String(resolved.dir_display),
+    );
+    profile_map.insert(
+        "isDefault".to_string(),
+        serde_json::Value::Bool(resolved.is_default),
+    );
+
+    let mut out = serde_json::Map::new();
+    out.insert("installed".to_string(), serde_json::json!(true));
+    out.insert(
+        "profile".to_string(),
+        serde_json::Value::Object(profile_map),
+    );
+    out.insert("settings".to_string(), serde_json::Value::Object(settings));
+    out.insert("hasYurRouter".to_string(), serde_json::json!(has_yur));
+    out.insert(
+        "hasYurRouterStt".to_string(),
+        serde_json::json!(has_yur_stt),
+    );
+    out.insert(
+        "configPath".to_string(),
+        serde_json::Value::String(resolved.config_path_display),
+    );
+    HermesSettingsOutcome::Ok(serde_json::Value::Object(out))
+}
+
+/// Route GET hermes-settings: ambil HOME + query `profile`, cek `which hermes`.
+pub fn hermes_settings_route_response(
+    query: Option<&str>,
+    which_ok: bool,
+) -> HermesSettingsOutcome {
+    let Some(home) = home_from_env() else {
+        return HermesSettingsOutcome::Fallback;
+    };
+    let profile = crate::query_param(query, "profile");
+    hermes_settings_response(&home, profile.as_deref(), which_ok)
 }
 
 /// Regex codex `/^\s*model\s*=\s*(["'])([^"\n]+)\1/m`.
@@ -743,5 +1147,147 @@ mod tests {
             Some("")
         );
         assert_eq!(parse_display_name("display_name:\n"), None);
+    }
+
+    #[test]
+    fn hermes_settings_parser_dan_output() {
+        // stripYamlQuotes persis regex JS.
+        assert_eq!(js_strip_yaml_quotes("  \"abc\"  "), "abc");
+        assert_eq!(js_strip_yaml_quotes("abc\"  "), "abc");
+        assert_eq!(js_strip_yaml_quotes("  \"abc"), "abc");
+        assert_eq!(js_strip_yaml_quotes("\"abc"), "abc");
+        assert_eq!(js_strip_yaml_quotes("\"\"abc"), "\"abc");
+        assert_eq!(js_strip_yaml_quotes("\"  "), "");
+        assert_eq!(js_strip_yaml_quotes("'a\"b'"), "a\"b");
+
+        let home =
+            std::env::temp_dir().join(format!("yur-hermes-settings-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let config_path = home.join(".hermes").join("config.yaml");
+        std::fs::create_dir_all(config_path.parent().unwrap()).unwrap();
+        let yaml = [
+            "model:",
+            "  default: \"openai/gpt\"",
+            "  provider: \"custom\"",
+            "  base_url: \"http://localhost:20129/v1\"",
+            "  api_key: ${OPENAI_API_KEY}",
+            "",
+            "delegation:",
+            "  model: \"openai/mini\"",
+            "  provider: \"custom\"",
+            "  base_url: \"http://127.0.0.1:20129/v1\"",
+            "",
+            "auxiliary:",
+            "  10:",
+            "    provider: custom",
+            "    model: \"openai/a\"",
+            "    base_url: \"http://0.0.0.0:20129/v1\"",
+            "  2:",
+            "    model: 'm2'",
+            "    provider: other",
+            "    base_url: \"http://example.com\"",
+            "  __proto__:",
+            "    provider: custom",
+            "    base_url: \"http://localhost:1/v1\"",
+            "",
+            "stt:",
+            "  enabled: \"true\"",
+            "  provider: openai",
+            "  openai:",
+            "    model: \"groq/whisper-large-v3\"",
+            "    base_url: \"http://127.0.0.1:20129/v1\"",
+            "    api_key: ${OPENAI_API_KEY}",
+            "",
+        ]
+        .join("\n");
+        std::fs::write(&config_path, &yaml).unwrap();
+
+        let HermesSettingsOutcome::Ok(v) = hermes_settings_response(&home, None, false) else {
+            panic!("harus Ok");
+        };
+        assert_eq!(
+            serde_json::to_string(&v).unwrap(),
+            format!(
+                r#"{{"installed":true,"profile":{{"name":"default","dir":"{0}/.hermes","isDefault":true}},"settings":{{"model":{{"default":"openai/gpt","provider":"custom","base_url":"http://localhost:20129/v1","api_key":"${{OPENAI_API_KEY}}"}},"delegation":{{"model":"openai/mini","provider":"custom","base_url":"http://127.0.0.1:20129/v1"}},"auxiliary":{{"2":{{"model":"m2","provider":"other","base_url":"http://example.com"}},"10":{{"model":"openai/a","provider":"custom","base_url":"http://0.0.0.0:20129/v1"}}}},"stt":{{"enabled":"true","provider":"openai","model":"groq/whisper-large-v3","base_url":"http://127.0.0.1:20129/v1","api_key":"${{OPENAI_API_KEY}}"}}}},"hasYurRouter":true,"hasYurRouterStt":true,"configPath":"{0}/.hermes/config.yaml"}}"#,
+                home.to_str().unwrap()
+            )
+        );
+
+        // Profil bernama: dir ada -> ok; tidak ada -> 404; nama invalid -> 400.
+        let profile_dir = home.join(".hermes").join("profiles").join("coder");
+        std::fs::create_dir_all(&profile_dir).unwrap();
+        let HermesSettingsOutcome::Ok(v) = hermes_settings_response(&home, Some(" coder "), false)
+        else {
+            panic!("harus Ok");
+        };
+        assert_eq!(v["profile"]["name"], serde_json::json!("coder"));
+        assert_eq!(v["profile"]["isDefault"], serde_json::json!(false));
+        assert_eq!(v["settings"]["model"], serde_json::Value::Null);
+        match hermes_settings_response(&home, Some("hilang"), false) {
+            HermesSettingsOutcome::NotFound(msg) => {
+                assert_eq!(msg, "Hermes profile \"hilang\" not found")
+            }
+            _ => panic!("harus NotFound"),
+        }
+        match hermes_settings_response(&home, Some("bad name"), false) {
+            HermesSettingsOutcome::BadRequest(msg) => assert_eq!(
+                msg,
+                "Invalid Hermes profile name (letters, digits, - and _ only, max 64 chars)"
+            ),
+            _ => panic!("harus BadRequest"),
+        }
+        let HermesSettingsOutcome::Ok(v) = hermes_settings_response(&home, Some("  "), false)
+        else {
+            panic!("harus Ok");
+        };
+        assert_eq!(v["profile"]["name"], serde_json::json!("default"));
+
+        // STT varian: provider non-openai / api_key lain -> false; blok absen -> null.
+        let stt = parse_stt_block(&lines(
+            "stt:\n  provider: \"openai\"\n  openai:\n    base_url: x\n    api_key: k\n",
+        ))
+        .unwrap();
+        assert!(!is_yur_router_stt(&stt));
+        assert!(parse_stt_block(&lines("model: \"\"\n")).is_none());
+        assert!(is_yur_router_stt(
+            &parse_stt_block(&lines(
+                "stt:\n  provider: openai\n  openai:\n    base_url: http://127.0.0.1:20129/v1\n    api_key: \"${OPENAI_API_KEY}\"\n"
+            ))
+            .unwrap()
+        ));
+
+        // Tidak terpasang -> { installed:false, settings:null, message }.
+        std::fs::remove_file(&config_path).unwrap();
+        let HermesSettingsOutcome::Ok(v) = hermes_settings_response(&home, None, false) else {
+            panic!("harus Ok");
+        };
+        assert_eq!(
+            serde_json::to_string(&v).unwrap(),
+            r#"{"installed":false,"settings":null,"message":"Hermes Agent is not installed"}"#
+        );
+        // Lone CR / U+2028 / non-UTF8 / direktori -> fallback Node.
+        for raw in [
+            "model:\r  provider: custom",
+            "model:\n  provider: custom\u{2028}",
+            "model:\n  provider: custom\u{2029}",
+        ] {
+            std::fs::write(&config_path, raw).unwrap();
+            assert!(matches!(
+                hermes_settings_response(&home, None, true),
+                HermesSettingsOutcome::Fallback
+            ));
+        }
+        std::fs::write(&config_path, [0xff, 0xfe]).unwrap();
+        assert!(matches!(
+            hermes_settings_response(&home, None, true),
+            HermesSettingsOutcome::Fallback
+        ));
+        std::fs::remove_file(&config_path).unwrap();
+        std::fs::create_dir_all(&config_path).unwrap();
+        assert!(matches!(
+            hermes_settings_response(&home, None, true),
+            HermesSettingsOutcome::Fallback
+        ));
+        std::fs::remove_dir_all(&home).ok();
     }
 }
