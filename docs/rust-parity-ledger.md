@@ -64,9 +64,10 @@ selama fallback > 0 atau ada unit gagal gate.
 | Batch #32 yur/routing/decisions + yur/chat read-only (23 Des 2026, belum commit) | 1843/1843 | 100% kasus terekam; non-GET/varian path/header publik ganda/BLOB/integer di luar safe JS/REAL non-JSON tak seformat JS/JSON rusak/tabel hilang fallback Node. Paritas (bukan hot path); bench 25 Des baseline (5 run, N=1000/2000): c=8 1,68x routing-list & 1,67x chat-list vs Node, p95 0,54–0,55x, RSS puncak ~31,5 MB vs ~658 MB; c=1 routing-list 0,83x (lebih lambat). Setelah optimasi 25 Des (reuse koneksi SQLite read-only per thread, prepared-statement cache, count agregat 1 query, `js_ordered_mut` in-place): semua skenario menang 1,24x–5,22x rps vs Node, p95 0,21–0,96x, CPU/req 0,17–0,85x, RSS puncak ~52–54 MB vs ~669 MB — tetap opt-in `YUR_API_RUST` |
 | Batch #33 yur/route-explain read-only (25 Des 2026, belum commit) | 1894/1894 | 100% kasus terekam; non-GET/varian path/header publik ganda/id non-finite/raksasa/BLOB/angka tak seformat JS/tabel hilang fallback Node. Bench 25 Des (5 run, N=1000/2000, HTTP hop penuh): route-explain c=1 3,61x rps, c=8 10,35x rps, 404 c=1 4,07x, p95 0,11–0,35x, CPU/req 0,14–0,18x, RSS puncak ~14,6–14,8 MB vs ~608–611 MB — tetap opt-in `YUR_API_RUST` |
 | Batch #34 yur/routing/autotune read-only (25 Des 2026, belum commit) | 1932/1932 | 100% kasus terekam; non-GET/varian path/header publik ganda/BLOB/integer di luar safe JS/REAL/teks non-UTF8 di kolom mana pun/tabel hilang fallback Node; error baca konfigurasi/baris/riwayat mengikuti `.catch` JS (default/[]). Bench 25 Des (5 run, N=500/1000, HTTP hop penuh): autotune c=1 4,24x rps, c=8 9,46x rps, p95 0,08–0,31x, CPU/req 0,21–0,37x, RSS puncak ~81,1 MB vs ~558,7 MB — tetap opt-in `YUR_API_RUST` |
+| Batch #35 yur/routing/autopromote read-only (25 Des 2026, belum commit) | 1972/1972 | 100% kasus terekam; non-GET/varian path/header publik ganda/HEAD/token CLI/anon 401/mode publik 404; config rusak/non-objek/array/SQL integer -> default dan primitif `powerOverridesAuto` -> `{}` sesuai JS; BLOB, angka tak aman, `promotedAt` non-ISO atau non-string truthy, TTL non-numerik/array, `powerOverridesAuto` array fallback Node. Cache hasil `merged_config` per teks mentah `routing:config` (SELECT tetap tiap request, invalidasi otomatis saat teks berubah). Bench 25 Des (5 run, N=3000/3000, HTTP hop penuh): autopromote c=1 1,78x rps, c=8 6,41x rps, p95 0,17–0,71x, CPU/req 0,32–0,45x, RSS puncak ~24,4 MB vs ~636,1 MB — tetap opt-in `YUR_API_RUST` |
 
 ## Status gate keseluruhan (25 Des 2026)
-- Paritas kasus terekam: 1932/1932 = 100% (batch34 yur/routing/autotune; batch25 pxpipe/headroom belum punya kasus golden, gate-nya tetap belum lolos).
+- Paritas kasus terekam: 1972/1972 = 100% (batch35 yur/routing/autopromote; batch25 pxpipe/headroom belum punya kasus golden, gate-nya tetap belum lolos).
 - Batch #29 (22 Des 2026): dua route-method GET read-only baru di
   sidecar Rust, flag `YUR_API_RUST` saja, nol mutasi/notify:
   - `GET /api/yur/health` — `yurHealthRollup` lewat
@@ -538,8 +539,83 @@ selama fallback > 0 atau ada unit gagal gate.
     75.792 KB / HWM 83.156 KB. Keputusan wire tetap **opt-in /
     default-off** (`YUR_API_RUST`); default-on menunggu keputusan
     eksplisit user.
+- Batch #35 (25 Des 2026): satu route GET read-only baru di sidecar
+  Rust, flag `YUR_API_RUST` saja, nol mutasi/notify:
+  - `GET /api/yur/routing/autopromote` — mirror
+    `src/app/api/yur/routing/autopromote/route.js` GET
+    (`{ enabled, minWins, minRequests, minSuccessRate, cooldownMs,
+    ttlMs, promotions }`) + `src/lib/yur/autoPromote.js`
+    (`pruneExpiredAutoOverrides`, `isExpired`) +
+    `src/lib/yur/routingConfig.js` (`getRoutingConfig`). POST tetap
+    Node.
+  - Konfigurasi dibaca dari `kv` scope `yur` key `routing:config`
+    lewat `routing_config::merged_config` di atas default
+    `routing_config_default.json`; error baca / config rusak /
+    non-objek / array / SQL integer mengikuti `getRoutingConfig` +
+    `mergeRoutingConfig` JS (default utuh). Nilai `??` persis JS:
+    `autoPromoteTtlMs ?? 86400000`, `autoPromoteMinWins ?? 3`,
+    `autoPromoteMinRequests ?? 5`,
+    `autoPromoteMinSuccessRate ?? 0.9`,
+    `autoPromoteCooldownMs ?? 3600000`, `enabled =
+    !!autoPromoteEnabled`. Prune memakai `Date.parse(promotedAt || "")`
+    subset ISO pasti (`usage::parse_iso_ms`) dan perbandingan ketat
+    `now - at > ttlMs`; entri falsy/non-objek atau tanpa `promotedAt`
+    valid dibuang, urutan kunci (termasuk integer-like) ikut
+    `JSON.stringify` JS. `powerOverridesAuto` primitif menghasilkan
+    `{}` persis `Object.entries` JS. Nilai tak tercerminkan (config
+    BLOB, angka tak aman/tak seformat JS, `promotedAt` non-ISO atau
+    non-string truthy, TTL non-numerik/array, `powerOverridesAuto`
+    array) -> fallback Node utuh.
+  - `rust/yur-sidecar/src/auto_promote.rs` (baru): `promote_response`,
+    `route_response`, `RouteOutcome`, prune/expiry + unit test. Cache
+    hasil `merged_config` per teks mentah `routing:config` (SELECT
+    tetap dijalankan tiap request; cache dipakai hanya bila teks mentah
+    sama persis dan hasil valid). `routing_config.rs` memakai
+    `js_ordered_mut` in-place dan `default_config` ter-cache.
+  - `rust/yur-sidecar/src/main.rs`: route
+    `/api/yur/routing/autopromote`, allowlist `API_BATCH_PATHS` /
+    `API_BATCH2_PATHS` / `is_api_batch_path` / `is_proxy_path`, cek
+    header publik ganda, handler `api_batch2`.
+  - `rust/yur-sidecar/scripts/golden-api.mjs`: Batch API #35 menguji
+    config default/penuh/nullish/TTL string/TTL 0/primitif/config
+    rusak/non-objek/SQL integer + 7 kasus fallback + guard/auth +
+    varian path/metode; total dikunci naik 1932 -> 1972 (+40 check,
+    semuanya LOLOS).
+  - Verifikasi: `cargo fmt -- --check` -> EXIT 0; `cargo clippy
+    --offline --all-targets -- -D warnings` -> EXIT 0; `cargo test
+    --offline` -> 190 passed, 0 failed; `cargo build --offline
+    --release` -> EXIT 0; `node
+    rust/yur-sidecar/scripts/golden-api.mjs
+    rust/yur-sidecar/target/release/yur-sidecar` -> EXIT 0
+    `golden-api: 1972/1972 pass`.
+  - Parity SHA-256 Node vs Rust (DB fixture bench, port 20255/20256,
+    300 entri `powerOverridesAuto`: 180 fresh + 120 expired/acak):
+    respons 37082 B
+    `1c4c7a9f6a04047c01ffc5c2a34c94f655d2d2d03f53356fcf70fa61c9ec9744`
+    — identik byte-per-byte.
+  - Bench A/B (25 Des 2026, script
+    `rust/yur-sidecar/scripts/bench-batch35.mjs`, fixture
+    `rust/yur-sidecar/scripts/bench-batch35-fixture.mjs`, hasil mentah
+    `rust/yur-sidecar/scripts/bench-batch35-results-20261225.json`):
+    fixture `routing:config` dengan `autoPromoteEnabled=true`,
+    parameter hysteresis realistis, 300 entri `powerOverridesAuto`
+    (180 fresh dalam TTL 24 jam, 120 kedaluwarsa/rusak), `settings.
+    requireLogin=false`; 5 round interleaved, warmup 100
+    req/skenario, N=3000 (c=1) / N=3000 (c=8) per round per target,
+    Node = Next production server di `custom-server.js` port 20255
+    PID 921896, Rust = sidecar `YUR_API_RUST=1` port 20256 PID
+    921898 pada DB yang sama, HTTP hop penuh, respons byte-identik
+    sha256. Median 5 run (RSS = `VmHWM` proses):
+    | Skenario | Node rps / p50 / p95 / p99 / CPU per req / RSS puncak | Rust rps / p50 / p95 / p99 / CPU per req / RSS puncak | Delta (Rust vs Node) |
+    |---|---|---|---|
+    | autopromote (37082 B) c=1 | 754,6 / 1,26 / 1,50 / 3,61 ms / 1,357 ms / 636,1 MB | 1345,4 / 0,72 / 1,06 / 1,23 ms / 0,610 ms / 24,4 MB | **1,78x rps**, p95 0,71x, p99 0,34x, CPU 0,45x, RSS ~1/26,1 |
+    | autopromote c=8 | 819,5 / 8,11 / 16,38 / 19,78 ms / 1,383 ms / 636,1 MB | 5254,9 / 1,36 / 2,80 / 3,77 ms / 0,437 ms / 24,4 MB | **6,41x rps**, p95 0,17x, p99 0,19x, CPU 0,32x, RSS ~1/26,1 |
+    `finalStats`: Node RSS 648.748 KB / HWM 651.356 KB; Rust RSS
+    25.104 KB / HWM 25.836 KB. Keputusan wire tetap **opt-in /
+    default-off** (`YUR_API_RUST`); default-on menunggu keputusan
+    eksplisit user.
 - Batch fondasi RTK (18 Des 2026): total golden-api dikunci persis di
-  script-nya (1843 sesudah batch #32, 1894 sesudah batch #33, 1932 sesudah batch #34); filter regex RTK sengaja TIDAK
+  script-nya (1843 sesudah batch #32, 1894 sesudah batch #33, 1932 sesudah batch #34, 1972 sesudah batch #35); filter regex RTK sengaja TIDAK
   diport ke Rust batch ini
   (risiko paritas/ReDoS regex belum bergolden per filter)
   — fondasi cap JS + golden dedup/normalize native existing dulu.

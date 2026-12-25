@@ -13674,13 +13674,358 @@ CREATE TABLE yurRoutingLog (
   } finally { pub34.child.kill(); }
 }
 
+// ===== Batch API #35: yur/routing/autopromote read-only =====
+// GET /api/yur/routing/autopromote — status flag + parameter hysteresis +
+// promosi aktif yang belum kedaluwarsa dari kv yur/routing:config. POST
+// evaluasi tetap Node. Referensi memakai modul JS hidup
+// (configFallbackNative, jsonCol) + salinan isExpired/
+// pruneExpiredAutoOverrides persis dari src/lib/yur/autoPromote.js.
+{
+  const net = await import("node:net");
+  const repoRoot35 = path.resolve(here, "../../..");
+  const autoPromoteRouteSrc35 = fs.readFileSync(
+    path.join(repoRoot35, "src/app/api/yur/routing/autopromote/route.js"), "utf8");
+  const autoPromoteSrc35 = fs.readFileSync(
+    path.join(repoRoot35, "src/lib/yur/autoPromote.js"), "utf8");
+  const routingCfgSrc35 = fs.readFileSync(
+    path.join(repoRoot35, "src/lib/yur/routingConfig.js"), "utf8");
+  check("batch35 source assert routing/autopromote",
+    [autoPromoteRouteSrc35.includes("const cfg = await getRoutingConfig();"),
+     autoPromoteRouteSrc35.includes("const ttlMs = cfg.autoPromoteTtlMs ?? 24 * 3600_000;"),
+     autoPromoteRouteSrc35.includes("const promotions = pruneExpiredAutoOverrides(cfg.powerOverridesAuto || {}, ttlMs);"),
+     autoPromoteRouteSrc35.includes("enabled: !!cfg.autoPromoteEnabled,"),
+     autoPromoteRouteSrc35.includes("minWins: cfg.autoPromoteMinWins ?? 3,"),
+     autoPromoteRouteSrc35.includes("minRequests: cfg.autoPromoteMinRequests ?? 5,"),
+     autoPromoteRouteSrc35.includes("minSuccessRate: cfg.autoPromoteMinSuccessRate ?? 0.9,"),
+     autoPromoteRouteSrc35.includes("cooldownMs: cfg.autoPromoteCooldownMs ?? 3600_000,"),
+     autoPromoteRouteSrc35.includes("ttlMs,"),
+     autoPromoteRouteSrc35.includes("promotions,"),
+     autoPromoteRouteSrc35.includes('return NextResponse.json({ error: e?.message || "Gagal memuat status auto-promote" }, { status: 500 });'),
+     autoPromoteSrc35.includes("function isExpired(entry, ttlMs, now) {"),
+     autoPromoteSrc35.includes('const at = Date.parse(entry.promotedAt || "");'),
+     autoPromoteSrc35.includes("if (!Number.isFinite(at)) return true;"),
+     autoPromoteSrc35.includes("return now - at > ttlMs;"),
+     autoPromoteSrc35.includes("export function pruneExpiredAutoOverrides(powerOverridesAuto = {}, ttlMs, now = Date.now()) {"),
+     autoPromoteSrc35.includes("if (!isExpired(v, ttlMs, now)) out[k] = v;"),
+     routingCfgSrc35.includes("const stored = await yurKv.get(ROUTING_CONFIG_KEY, null);"),
+     routingCfgSrc35.includes("return mergeRoutingConfig(stored);"),
+     routingCfgSrc35.includes("return defaultRoutingConfig();")],
+    Array(20).fill(true));
+
+  const { mergeRoutingConfig: mergeRoutingConfig35 } = await import(pathToFileURL(
+    path.join(repoRoot35, "src/lib/yur/configFallbackNative.js")).href);
+  const { parseJson: parseJson35 } = await import(pathToFileURL(
+    path.join(repoRoot35, "src/lib/db/helpers/jsonCol.js")).href);
+
+  const storedRouting35 = () => {
+    try {
+      const row = db.prepare(
+        "SELECT value FROM kv WHERE scope = 'yur' AND key = 'routing:config'").get();
+      return row ? parseJson35(row.value, null) : null;
+    } catch {
+      return null;
+    }
+  };
+  const isExpired35 = (entry, ttlMs, now) => {
+    if (!entry || typeof entry !== "object") return true;
+    const at = Date.parse(entry.promotedAt || "");
+    if (!Number.isFinite(at)) return true;
+    return now - at > ttlMs;
+  };
+  const pruneExpiredAutoOverrides35 = (powerOverridesAuto = {}, ttlMs, now = Date.now()) => {
+    const out = {};
+    for (const [k, v] of Object.entries(powerOverridesAuto || {})) {
+      if (!isExpired35(v, ttlMs, now)) out[k] = v;
+    }
+    return out;
+  };
+  const refAutoPromote35 = (now = Date.now()) => {
+    const cfg = mergeRoutingConfig35(storedRouting35());
+    const ttlMs = cfg.autoPromoteTtlMs ?? 24 * 3600_000;
+    const promotions = pruneExpiredAutoOverrides35(cfg.powerOverridesAuto || {}, ttlMs, now);
+    return {
+      enabled: !!cfg.autoPromoteEnabled,
+      minWins: cfg.autoPromoteMinWins ?? 3,
+      minRequests: cfg.autoPromoteMinRequests ?? 5,
+      minSuccessRate: cfg.autoPromoteMinSuccessRate ?? 0.9,
+      cooldownMs: cfg.autoPromoteCooldownMs ?? 3600_000,
+      ttlMs,
+      promotions,
+    };
+  };
+  const setKv35 = (raw) => {
+    db.prepare("DELETE FROM kv WHERE scope = 'yur' AND key = 'routing:config'").run();
+    if (raw !== null) {
+      db.prepare("INSERT INTO kv VALUES ('yur', 'routing:config', ?)").run(raw);
+    }
+  };
+  const now35 = Date.now();
+  const iso35 = (ms) => new Date(ms).toISOString();
+
+  const cli35 = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+  });
+  try {
+    // ---- default config: semua nilai default + promotions kosong ----
+    setKv35(null);
+    const def35 = await rawReq(cli35.port, "/api/yur/routing/autopromote", auth);
+    check("autopromote default persis referensi",
+      [def35.status, def35.headers.vary,
+       Object.keys(def35.json || {}), def35.json],
+      [200, "Origin",
+       ["enabled", "minWins", "minRequests", "minSuccessRate", "cooldownMs", "ttlMs", "promotions"],
+       refAutoPromote35()]);
+    check("autopromote default nilai",
+      [def35.json.enabled, def35.json.minWins, def35.json.minRequests,
+       def35.json.minSuccessRate, def35.json.cooldownMs, def35.json.ttlMs,
+       def35.json.promotions],
+      [false, 3, 5, 0.9, 3600000, 86400000, {}]);
+
+    // ---- config penuh: promosi fresh/expired + entri non-objek/rusak,
+    // urutan kunci integer-like ikut JS ----
+    const cfgPromo35 = {
+      autoPromoteEnabled: true,
+      autoPromoteMinWins: 4,
+      autoPromoteMinRequests: 10,
+      autoPromoteMinSuccessRate: 0.75,
+      autoPromoteCooldownMs: 120000,
+      autoPromoteTtlMs: 3600000,
+      powerOverridesAuto: {
+        "provider/model-a": { power: 10, source: "auto-promote", combo: "c1",
+          promotedAt: iso35(now35 - 60000), wins: 5, reason: "juara" },
+        "10": { power: 9, combo: "c-num10",
+          promotedAt: iso35(now35 - 120000), wins: 6 },
+        "provider/model-old": { power: 4, combo: "c-old",
+          promotedAt: iso35(now35 - 3600000 - 60000), wins: 9 },
+        "2": { power: 8, combo: "c-num2",
+          promotedAt: iso35(now35 - 3540000), wins: 7 },
+        "provider/model-missing": { power: 5 },
+        "provider/model-empty": { power: 5, promotedAt: "" },
+        "provider/model-zero": { power: 5, promotedAt: 0 },
+        "provider/model-false": { power: 5, promotedAt: false },
+        "provider/model-null": { power: 5, promotedAt: null },
+        "provider/model-string": "bukan-objek",
+        "provider/model-number": 42,
+        "provider/model-array": [],
+        "provider/model-nullentry": null,
+      },
+    };
+    setKv35(JSON.stringify(cfgPromo35));
+    {
+      const r = await rawReq(cli35.port, "/api/yur/routing/autopromote", auth);
+      check("autopromote config penuh persis referensi",
+        [r.status, r.json], [200, refAutoPromote35()]);
+      check("autopromote promosi tersisa + urutan kunci JS",
+        [Object.keys(r.json.promotions), r.json.promotions,
+         r.json.enabled, r.json.minWins, r.json.minRequests,
+         r.json.minSuccessRate, r.json.cooldownMs, r.json.ttlMs],
+        [["2", "10", "provider/model-a"],
+         { "2": cfgPromo35.powerOverridesAuto["2"],
+           "10": cfgPromo35.powerOverridesAuto["10"],
+           "provider/model-a": cfgPromo35.powerOverridesAuto["provider/model-a"] },
+         true, 4, 10, 0.75, 120000, 3600000]);
+    }
+
+    // ---- nullish fields: null -> default, 0/false/string dipertahankan ----
+    setKv35(JSON.stringify({
+      autoPromoteEnabled: "ya",
+      autoPromoteMinWins: null,
+      autoPromoteMinRequests: 0,
+      autoPromoteMinSuccessRate: null,
+      autoPromoteCooldownMs: false,
+      autoPromoteTtlMs: null,
+      powerOverridesAuto: null,
+    }));
+    {
+      const r = await rawReq(cli35.port, "/api/yur/routing/autopromote", auth);
+      check("autopromote nullish persis referensi",
+        [r.status, r.json], [200, refAutoPromote35()]);
+      check("autopromote nullish nilai",
+        [r.json.enabled, r.json.minWins, r.json.minRequests,
+         r.json.minSuccessRate, r.json.cooldownMs, r.json.ttlMs,
+         r.json.promotions],
+        [true, 3, 0, 0.9, false, 86400000, {}]);
+    }
+
+    // ---- TTL string: respons tetap string, prune pakai Number(TTL) ----
+    setKv35(JSON.stringify({
+      autoPromoteTtlMs: "5000",
+      powerOverridesAuto: {
+        fresh: { power: 10, promotedAt: iso35(now35 - 1000) },
+        expired: { power: 4, promotedAt: iso35(now35 - 6000) },
+      },
+    }));
+    {
+      const r = await rawReq(cli35.port, "/api/yur/routing/autopromote", auth);
+      check("autopromote TTL string persis referensi",
+        [r.status, r.json], [200, refAutoPromote35()]);
+      check("autopromote TTL string nilai + prune",
+        [r.json.ttlMs, Object.keys(r.json.promotions)],
+        ["5000", ["fresh"]]);
+    }
+
+    // ---- TTL 0: promotedAt masa depan (now - at negatif) tetap aktif ----
+    setKv35(JSON.stringify({
+      autoPromoteTtlMs: 0,
+      powerOverridesAuto: {
+        future: { power: 10, promotedAt: iso35(now35 + 60000) },
+        past: { power: 4, promotedAt: iso35(now35 - 1000) },
+      },
+    }));
+    {
+      const r = await rawReq(cli35.port, "/api/yur/routing/autopromote", auth);
+      check("autopromote TTL 0 persis referensi",
+        [r.status, r.json], [200, refAutoPromote35()]);
+      check("autopromote TTL 0 nilai + prune",
+        [r.json.ttlMs, Object.keys(r.json.promotions)], [0, ["future"]]);
+    }
+
+    // ---- powerOverridesAuto primitif: Object.entries -> tidak ada yang lolos ----
+    for (const [label, value] of [
+      ["null", null],
+      ["false", false],
+      ["nol", 0],
+      ["string kosong", ""],
+      ["string", "abcdef"],
+    ]) {
+      setKv35(JSON.stringify({ powerOverridesAuto: value }));
+      const r = await rawReq(cli35.port, "/api/yur/routing/autopromote", auth);
+      check(`autopromote powerOverridesAuto ${label}`,
+        [r.status, r.json.promotions], [200, {}]);
+    }
+
+    // ---- config rusak/non-objek -> default; array spread tetap sebanding ----
+    for (const [label, raw] of [
+      ["JSON rusak", "{rusak"],
+      ["array", "[9,null]"],
+      ["string", '"cfg"'],
+      ["null", "null"],
+    ]) {
+      setKv35(raw);
+      const r = await rawReq(cli35.port, "/api/yur/routing/autopromote", auth);
+      check(`autopromote config ${label} persis referensi`,
+        [r.status, r.json], [200, refAutoPromote35()]);
+    }
+    db.prepare("DELETE FROM kv WHERE scope = 'yur' AND key = 'routing:config'").run();
+    db.prepare("INSERT INTO kv VALUES ('yur', 'routing:config', 123)").run();
+    {
+      const r = await rawReq(cli35.port, "/api/yur/routing/autopromote", auth);
+      check("autopromote config SQL integer -> default persis referensi",
+        [r.status, r.json], [200, refAutoPromote35()]);
+    }
+
+    // ---- nilai tak tercerminkan -> fallback Node utuh ----
+    const fallbackCases35 = [
+      ["config BLOB", () => {
+        db.prepare("DELETE FROM kv WHERE scope = 'yur' AND key = 'routing:config'").run();
+        db.prepare("INSERT INTO kv VALUES ('yur', 'routing:config', x'00')").run();
+      }, () => setKv35(null)],
+      ["powerOverridesAuto array", () => {
+        setKv35(JSON.stringify({ powerOverridesAuto: [{ power: 10, promotedAt: iso35(now35) }] }));
+      }, () => setKv35(null)],
+      ["TTL non-numerik", () => {
+        setKv35(JSON.stringify({ autoPromoteTtlMs: "abc" }));
+      }, () => setKv35(null)],
+      ["TTL array", () => {
+        setKv35(JSON.stringify({ autoPromoteTtlMs: [1] }));
+      }, () => setKv35(null)],
+      ["TTL angka 1.0", () => {
+        setKv35('{"autoPromoteTtlMs":1.0}');
+      }, () => setKv35(null)],
+      ["promotedAt angka", () => {
+        setKv35(JSON.stringify({ powerOverridesAuto: { m: { promotedAt: 1700000000000 } } }));
+      }, () => setKv35(null)],
+      ["promotedAt non-ISO", () => {
+        setKv35(JSON.stringify({ powerOverridesAuto: { m: { promotedAt: "bukan-tanggal" } } }));
+      }, () => setKv35(null)],
+    ];
+    for (const [label, breakFn, restoreFn] of fallbackCases35) {
+      breakFn();
+      const hits = fallbackHits;
+      const r = await rawReq(cli35.port, "/api/yur/routing/autopromote", auth);
+      check(`autopromote ${label} fallback Node`,
+        [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+        [200, true, "/api/yur/routing/autopromote", hits + 1]);
+      restoreFn();
+    }
+
+    // ---- CLI token + guard ----
+    {
+      const r = await rawReq(cli35.port, "/api/yur/routing/autopromote",
+        { "x-9r-cli-token": CLI_TOKEN });
+      check("autopromote CLI token",
+        [r.status, r.json], [200, refAutoPromote35()]);
+    }
+    {
+      const r = await rawReq(cli35.port, "/api/yur/routing/autopromote");
+      check("batch35 anon 401",
+        [r.status, r.json, r.headers.vary],
+        [401, { error: "Unauthorized" }, "Origin"]);
+    }
+    for (const [label, method, p] of [
+      ["POST method", "POST", "/api/yur/routing/autopromote"],
+      ["PUT method", "PUT", "/api/yur/routing/autopromote"],
+      ["DELETE method", "DELETE", "/api/yur/routing/autopromote"],
+      ["kapital", "GET", "/API/YUR/ROUTING/AUTOPROMOTE"],
+      ["trailing slash", "GET", "/api/yur/routing/autopromote/"],
+      ["subpath", "GET", "/api/yur/routing/autopromote/extra"],
+      ["persen-encode", "GET", "/api/yur/routing/autopromot%65"],
+    ]) {
+      const hits = fallbackHits;
+      const r = await rawReq(cli35.port, p, auth, method);
+      check(`autopromote varian ${label} fallback Node`,
+        [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+        [200, true, p, hits + 1]);
+    }
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli35.port, "/api/yur/routing/autopromote", auth, "HEAD");
+      check("autopromote HEAD fallback Node",
+        [r.status, fallbackHits], [200, hits + 1]);
+    }
+    {
+      const hits = fallbackHits;
+      const buf = await new Promise((resolve, reject) => {
+        const sock = net.connect(cli35.port, "127.0.0.1", () => {
+          sock.write("GET /api/yur/routing/autopromote HTTP/1.1\r\n" +
+            "Host: 127.0.0.1\r\n" +
+            `Cookie: ${auth.cookie}\r\nx-yur-public: 1\r\n` +
+            "x-yur-public: 1\r\nConnection: close\r\n\r\n");
+        });
+        let data = "";
+        const timer = setTimeout(() => { sock.destroy(); resolve(data); }, 5000);
+        sock.on("data", (c) => data += c);
+        sock.on("end", () => { clearTimeout(timer); resolve(data); });
+        sock.on("error", (e) => { clearTimeout(timer); reject(e); });
+      });
+      check("autopromote header x-yur-public ganda fallback",
+        [buf.includes('"fallback":true'), fallbackHits],
+        [true, hits + 1]);
+    }
+    setKv35(null);
+  } finally { cli35.child.kill(); }
+
+  // Mode publik: 404 sebelum handler.
+  const pub35 = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    YUR_PUBLIC_MODE: "1",
+  });
+  try {
+    const pubHeaders35 = { "x-yur-public": "1", ...auth };
+    const r = await rawReq(pub35.port, "/api/yur/routing/autopromote", pubHeaders35);
+    check("mode publik /api/yur/routing/autopromote 35 404",
+      [r.status, r.json, r.headers.vary],
+      [404, { error: "Not found" }, "Origin"]);
+  } finally { pub35.child.kill(); }
+}
+
 mock.close();
 db.close();
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`golden-api: ${pass}/${pass + fail} pass`);
 // Total korpus dikunci persis: batch baru wajib menaikkan angka ini
 // bersama ledger paritas (docs/rust-parity-ledger.md), bukan diam-diam.
-const EXPECTED_GOLDEN_TOTAL = 1932;
+const EXPECTED_GOLDEN_TOTAL = 1972;
 if (pass + fail !== EXPECTED_GOLDEN_TOTAL) {
   console.error(`golden-api: total ${pass + fail} != terkunci ${EXPECTED_GOLDEN_TOTAL}`);
   process.exit(1);
