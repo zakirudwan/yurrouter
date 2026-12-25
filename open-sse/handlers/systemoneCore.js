@@ -138,7 +138,7 @@ export async function handleSystemoneCore({
   } catch (error) {
     const errMsg = formatProviderError(error, provider, model, HTTP_STATUS.BAD_GATEWAY);
     log?.debug?.("SYSTEMONE", `Fetch error: ${errMsg}`);
-    const result = createErrorResult(HTTP_STATUS.BAD_GATEWAY, errMsg);
+    const result = createErrorResult(HTTP_STATUS.BAD_GATEWAY, errMsg, undefined, null, error?.code);
     // Guard URL (mis. redirect refused) menandai nonRetryable: handler pemanggil
     // tidak boleh mengunci akun atau mencoba akun lain untuk error request-scoped ini.
     return error?.nonRetryable ? { ...result, nonRetryable: true } : result;

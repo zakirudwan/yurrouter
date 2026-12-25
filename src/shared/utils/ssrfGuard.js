@@ -391,7 +391,7 @@ export async function fetchConfiguredTransport(url, init = {}, { transport, maxR
     if (refuseRedirects) {
       pinnedDispatcher?.close?.().catch(() => {});
       await res.body?.cancel?.().catch(() => {});
-      throw blockedUrlError("redirect refused");
+      throw blockedUrlError("redirect refused", "redirect_refused");
     }
     if (hop >= maxRedirects) {
       // Body wajib di-cancel: close() undici menunggu body tak terbaca,

@@ -65,8 +65,9 @@ self-hosted seperti Ollama Local):
   `301, 302, 307, 308`), bila `refuseRedirects` bernilai `true`:
   - menutup pinned dispatcher bila ada;
   - membatalkan body respons redirect (`res.body.cancel()`);
-  - melempar `blockedUrlError("redirect refused")` — pesan
-    `Blocked URL: redirect refused`, `nonRetryable: true`;
+  - melempar `blockedUrlError("redirect refused", "redirect_refused")` —
+    pesan `Blocked URL: redirect refused`, `code: "redirect_refused"`,
+    `nonRetryable: true`;
   - tidak pernah melakukan hop kedua.
 - `fetchConfiguredGuarded(..., { refuseRedirects = false })` meneruskan opsi
   ke `fetchConfiguredTransport`.
@@ -77,8 +78,9 @@ self-hosted seperti Ollama Local):
 
 - Memanggil `fetchConfiguredGuarded` dengan `refuseRedirects: true`.
 - Error fetch yang dilempar guard masuk jalur `catch` yang sudah ada →
-  `formatProviderError` → `createErrorResult(HTTP_STATUS.BAD_GATEWAY, …)`
-  (HTTP 502). Bila `error.nonRetryable === true` (seperti
+  `formatProviderError` → `createErrorResult(HTTP_STATUS.BAD_GATEWAY, …,
+  error.code)` (HTTP 502, `error.code` menjadi `redirect_refused` untuk
+  penolakan redirect). Bila `error.nonRetryable === true` (seperti
   `blockedUrlError`), hasil error membawa `nonRetryable: true`.
 
 ### `src/sse/handlers/systemone.js`
@@ -116,6 +118,8 @@ self-hosted seperti Ollama Local):
     tidak ditolak oleh opsi ini.
 12. Pesan error/body tidak memuat token Authorization maupun URL target
     redirect.
+13. Wire error membawa `error.code: "redirect_refused"` (handler, core, dan
+    guard error `.code`), sementara error blocked URL lain tidak berubah.
 
 ## Rencana tes
 

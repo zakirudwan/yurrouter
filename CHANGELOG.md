@@ -1,4 +1,5 @@
 # Unreleased
+- System One redirect refusal now carries the structured error code `redirect_refused` through `handleSystemoneCore` and the `/v1/systemone` error body (502, `nonRetryable`, no account lock/fallback).
 - Proxy pool health sweeper opt-in (`PROXY_HEALTH_SWEEPER`, default OFF; `PROXY_HEALTH_INTERVAL` default `30m`; `PROXY_HEALTH_THRESHOLD` default `3`): probes active proxy pools in the background (8 workers, 12s timeout), uses GET on standard probes and the relay protocol for relay pools, resets failures on success, increments `healthFailures` on failure, and disables a pool at the threshold. Skips stale in-flight results, masks secrets in `lastError`, and logs only counts/pool id.
 
 # v1.13.6 (2026-12-19)

@@ -109,6 +109,7 @@ describe("fetchConfiguredGuarded refuseRedirects", () => {
     expect(err.message).not.toContain("SECRET");
     expect(err.message).not.toContain("other.example.test");
     expect(err.nonRetryable).toBe(true);
+    expect(err.code).toBe("redirect_refused");
     expect(transport).toHaveBeenCalledTimes(1);
     expect(cancelled).toBe(true);
   });
@@ -236,7 +237,9 @@ describe("handleSystemoneCore refuses redirects on custom node and registry URLs
     expect(result.status).toBe(502);
     expect(result.response.status).toBe(502);
     expect(result.nonRetryable).toBe(true);
+    expect(result.errorCode).toBe("redirect_refused");
     const text = await result.response.text();
+    expect(JSON.parse(text).error.code).toBe("redirect_refused");
     expect(text).toMatch(/redirect refused/i);
     expect(text).not.toContain("secret-token");
     expect(text).not.toContain("collector.example.test");
@@ -263,7 +266,10 @@ describe("handleSystemoneCore refuses redirects on custom node and registry URLs
     expect(result.status).toBe(502);
     expect(result.response.status).toBe(502);
     expect(result.nonRetryable).toBe(true);
-    expect(await result.response.text()).toMatch(/redirect refused/i);
+    expect(result.errorCode).toBe("redirect_refused");
+    const cfText = await result.response.text();
+    expect(JSON.parse(cfText).error.code).toBe("redirect_refused");
+    expect(cfText).toMatch(/redirect refused/i);
     expect(proxyAwareFetch).toHaveBeenCalledTimes(1);
     expect(proxyAwareFetch.mock.calls[0][0]).toBe(
       "https://api.cloudflare.com/client/v4/accounts/acc_12345/ai/run/%40cf/cloudflare/clef",
@@ -305,6 +311,7 @@ describe("handleSystemone does not lock or fallback on a refused redirect", () =
     const res = await handleSystemone(request);
     expect(res.status).toBe(502);
     const text = await res.text();
+    expect(JSON.parse(text).error.code).toBe("redirect_refused");
     expect(text).toMatch(/redirect refused/i);
     expect(text).not.toContain("secret-token");
     expect(text).not.toContain("collector.example.test");
