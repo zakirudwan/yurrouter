@@ -300,6 +300,11 @@ async fn main() {
         // POST/DELETE tetap Node lewat proxy.
         .route("/api/cli-tools/crush-settings", any(api_route))
         .route("/api/cli-tools/pi-settings", any(api_route))
+        // Batch API #41: GET /api/cli-tools/devin-settings +
+        // GET /api/cli-tools/openclaw-settings read-only; mutasi
+        // tetap Node lewat proxy.
+        .route("/api/cli-tools/devin-settings", any(api_route))
+        .route("/api/cli-tools/openclaw-settings", any(api_route))
         // Batch API #29: GET /api/yur/health read-only
         // (yurHealthRollup -> matrix / stats model).
         .route("/api/yur/health", any(api_route))
@@ -466,6 +471,8 @@ const API_BATCH_PATHS: &[&str] = &[
     "/api/cli-tools/smelt-settings",
     "/api/cli-tools/crush-settings",
     "/api/cli-tools/pi-settings",
+    "/api/cli-tools/devin-settings",
+    "/api/cli-tools/openclaw-settings",
     "/api/yur/health",
     "/api/yur/notifications",
     "/api/yur/rtk/filters",
@@ -524,7 +531,7 @@ fn is_api_batch_path(decoded: &str) -> bool {
         || lower.starts_with("/api/usage/stats/")
         || lower.starts_with("/api/usage/history/")
         || lower.starts_with("/api/usage/keys/")
-        // Subpath cli-tools profiles + claude/kilo/cline/droid/opencode/copilot/omp/smelt/crush/pi-settings: sama.
+        // Subpath cli-tools profiles + claude/kilo/cline/droid/opencode/copilot/omp/smelt/crush/pi/devin/openclaw-settings: sama.
         || lower.starts_with("/api/cli-tools/hermes-profiles/")
         || lower.starts_with("/api/cli-tools/codex-profiles/")
         || lower.starts_with("/api/cli-tools/claude-settings/")
@@ -537,6 +544,8 @@ fn is_api_batch_path(decoded: &str) -> bool {
         || lower.starts_with("/api/cli-tools/smelt-settings/")
         || lower.starts_with("/api/cli-tools/crush-settings/")
         || lower.starts_with("/api/cli-tools/pi-settings/")
+        || lower.starts_with("/api/cli-tools/devin-settings/")
+        || lower.starts_with("/api/cli-tools/openclaw-settings/")
         // Subpath yur/health + notifications + rtk/filters +
         // routing/config + evals: sama.
         || lower.starts_with("/api/yur/health/")
@@ -1005,6 +1014,8 @@ const API_BATCH2_PATHS: &[&str] = &[
     "/api/cli-tools/smelt-settings",
     "/api/cli-tools/crush-settings",
     "/api/cli-tools/pi-settings",
+    "/api/cli-tools/devin-settings",
+    "/api/cli-tools/openclaw-settings",
     "/api/yur/health",
     "/api/yur/notifications",
     "/api/yur/rtk/filters",
@@ -1824,6 +1835,23 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
                 // ~/.pi/agent/models.json (fallback ~/.pi/models.json);
                 // mutasi POST/DELETE tetap Node.
                 match cli_settings::pi_route_response() {
+                    Some(v) => Batch2::Allow(v, false),
+                    None => Batch2::Fallback,
+                }
+            }
+            "/api/cli-tools/devin-settings" => {
+                // Batch #41 read-only: deteksi binary/version
+                // Devin CLI; mutasi tidak ada, method lain tetap Node.
+                match cli_settings::devin_route_response() {
+                    Some(v) => Batch2::Allow(v, false),
+                    None => Batch2::Fallback,
+                }
+            }
+            "/api/cli-tools/openclaw-settings" => {
+                // Batch #41 read-only: GET status/isi
+                // ~/.openclaw/openclaw.json + models.json
+                // per-agent; mutasi POST/DELETE tetap Node.
+                match cli_settings::openclaw_route_response() {
                     Some(v) => Batch2::Allow(v, false),
                     None => Batch2::Fallback,
                 }
@@ -5139,6 +5167,8 @@ async fn api_route(
         || path == "/api/cli-tools/smelt-settings"
         || path == "/api/cli-tools/crush-settings"
         || path == "/api/cli-tools/pi-settings"
+        || path == "/api/cli-tools/devin-settings"
+        || path == "/api/cli-tools/openclaw-settings"
         || path == "/api/yur/health"
         || path == "/api/yur/notifications"
         || path == "/api/yur/rtk/filters"
@@ -5450,6 +5480,26 @@ mod tests {
         assert!(!is_proxy_path("/api/cli-tools/pi-settings-other"));
         assert!(!is_proxy_path(&percent_decode(
             "/api/cli-tools/pi-settings/%2e%2e/settings"
+        )));
+        // Batch #41: devin-settings + openclaw-settings persis +
+        // varian/subpath fallback, traversal bukan.
+        assert!(is_proxy_path("/api/cli-tools/devin-settings"));
+        assert!(is_proxy_path("/API/CLI-TOOLS/DEVIN-SETTINGS/"));
+        assert!(is_proxy_path("/api/cli-tools/devin-settings/extra"));
+        assert!(!is_proxy_path(r"/api/cli-tools/devin-settings\..\settings"));
+        assert!(!is_proxy_path("/api/cli-tools/devin-settings-other"));
+        assert!(!is_proxy_path(&percent_decode(
+            "/api/cli-tools/devin-settings/%2e%2e/settings"
+        )));
+        assert!(is_proxy_path("/api/cli-tools/openclaw-settings"));
+        assert!(is_proxy_path("/API/CLI-TOOLS/OPENCLAW-SETTINGS/"));
+        assert!(is_proxy_path("/api/cli-tools/openclaw-settings/extra"));
+        assert!(!is_proxy_path(
+            r"/api/cli-tools/openclaw-settings\..\settings"
+        ));
+        assert!(!is_proxy_path("/api/cli-tools/openclaw-settings-other"));
+        assert!(!is_proxy_path(&percent_decode(
+            "/api/cli-tools/openclaw-settings/%2e%2e/settings"
         )));
         // Batch #29: claude-settings + yur/health persis +
         // varian/subpath fallback, traversal bukan.

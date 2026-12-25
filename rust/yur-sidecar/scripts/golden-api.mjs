@@ -9611,7 +9611,7 @@ try {
     [var24, fallbackHits], [Array(7).fill(true), hitsVar24 + 7]);
   const hits404_24 = fallbackHits;
   check("cli-tools lain tidak didaftarkan sidecar 404 tanpa fallback",
-    [(await rawReq(cli24.port, "/api/cli-tools/devin-settings", auth)).status,
+    [(await rawReq(cli24.port, "/api/cli-tools/unregistered-settings", auth)).status,
      fallbackHits],
     [404, hits404_24]);
   const hitsHead24 = fallbackHits;
@@ -16321,13 +16321,501 @@ CREATE TABLE yurRoutingLog (
   } finally { pub40.child.kill(); }
 }
 
+// ===== Batch API #41: cli-tools devin-settings + openclaw-settings read-only =====
+// GET /api/cli-tools/devin-settings (which/candidate path + `devin --version`)
+// + GET /api/cli-tools/openclaw-settings (HOME/.openclaw/openclaw.json JSONC,
+// enrich agents[].currentModel dari models.json per-agent). Referensi route JS
+// direplikasi persis; konstanta dikunci source assert.
+{
+  const net = await import("node:net");
+  const { spawnSync } = await import("node:child_process");
+  const repoRoot41 = path.resolve(here, "../../..");
+  const devinRouteSrc41 = fs.readFileSync(
+    path.join(repoRoot41, "src/app/api/cli-tools/devin-settings/route.js"), "utf8");
+  const openclawRouteSrc41 = fs.readFileSync(
+    path.join(repoRoot41, "src/app/api/cli-tools/openclaw-settings/route.js"), "utf8");
+  check("batch41 source assert devin settings",
+    [devinRouteSrc41.includes('const command = isWindows ? "where devin" : "which devin";'),
+     devinRouteSrc41.includes('return { installed: true, source: "path" };'),
+     devinRouteSrc41.includes('message: "Devin CLI is not installed. Install it from https://cli.devin.ai and run `devin auth login`.",'),
+     devinRouteSrc41.includes('installUrl: "https://cli.devin.ai",'),
+     devinRouteSrc41.includes('const { stdout } = await execAsync("devin --version", { windowsHide: true });'),
+     devinRouteSrc41.includes('return stdout.trim().split("\\n")[0] || null;'),
+     devinRouteSrc41.includes('message: "Devin CLI detected. Make sure `devin auth login` has been run.",')],
+    [true, true, true, true, true, true, true]);
+  check("batch41 source assert openclaw settings",
+    [openclawRouteSrc41.includes('const getOpenClawSettingsPath = () => path.join(getOpenClawDir(), "openclaw.json");'),
+     openclawRouteSrc41.includes('message: "Open Claw CLI is not installed",'),
+     openclawRouteSrc41.includes('const stripped = content.replace(/,(\\s*[}\\]])/g, "$1");'),
+     openclawRouteSrc41.includes('if (!settings || !settings.models || !settings.models.providers) return false;'),
+     openclawRouteSrc41.includes('return !!settings.models.providers["yurrouter"];'),
+     openclawRouteSrc41.includes('const models = data?.providers?.["yurrouter"]?.models;'),
+     openclawRouteSrc41.includes('return models?.[0]?.id || null;'),
+     openclawRouteSrc41.includes('const agentList = settings?.agents?.list || [];'),
+     openclawRouteSrc41.includes('return { ...agent, model: resolveAgentModel(agent.model), currentModel: agentModel };'),
+     openclawRouteSrc41.includes('settingsPath: getOpenClawSettingsPath(),')],
+    [true, true, true, true, true, true, true, true, true, true]);
+
+  const binFake41 = path.join(tmp, "bin41-fake");
+  const binEmpty41 = path.join(tmp, "bin41-empty");
+  fs.mkdirSync(binFake41, { recursive: true });
+  fs.mkdirSync(binEmpty41, { recursive: true });
+  const fakeDevin41 = path.join(binFake41, "devin");
+  fs.writeFileSync(fakeDevin41,
+    "#!/bin/sh\nprintf '  v1.2.3  \\nsecond line\\n'\n", { mode: 0o755 });
+  fs.writeFileSync(path.join(binFake41, "openclaw"),
+    "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  const PATH41_INSTALLED = `${binFake41}:/usr/bin:/bin`;
+  const PATH41_NOT = `${binEmpty41}:/usr/bin:/bin`;
+  const home41 = path.join(tmp, "home41");
+  const home41b = path.join(tmp, "home41b");
+  const write41 = (file, content) => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, content);
+  };
+  const openclawSettings41 = path.join(home41, ".openclaw", "openclaw.json");
+  const agentDir41 = path.join(home41, "agent-a");
+  const agentDir41b = path.join(home41, "agent-b");
+  write41(path.join(agentDir41, "models.json"),
+    '{"providers":{"yurrouter":{"models":[{"id":"local/a"},{"id":"other"}]}}}');
+  write41(path.join(agentDir41b, "models.json"),
+    '{"providers":{"yurrouter":{"models":[{"id":""},{"id":"fallback"}]}}}');
+  const OPENCLAW41_JSON = JSON.stringify({
+    "10": "ten",
+    "2": "two",
+    models: {
+      providers: {
+        yurrouter: { baseUrl: "http://localhost:20129/v1" },
+        openai: { baseUrl: "https://api.example/v1" },
+      },
+    },
+    agents: {
+      list: [
+        { id: "a", model: { primary: "yurrouter/m", fallbacks: ["x"] }, agentDir: agentDir41, nested: { b: 1, "2": 2, a: 3 } },
+        { id: "b", model: "yurrouter/plain", agentDir: agentDir41b },
+        { id: "c", model: null },
+      ],
+    },
+  });
+  write41(openclawSettings41, OPENCLAW41_JSON);
+
+  const refDevin41 = (whichOk, sourceCandidate, pathEnv) => {
+    if (!whichOk && !sourceCandidate) {
+      return {
+        installed: false,
+        message: "Devin CLI is not installed. Install it from https://cli.devin.ai and run `devin auth login`.",
+        installUrl: "https://cli.devin.ai",
+      };
+    }
+    const r = spawnSync("/bin/sh", ["-c", "devin --version"], {
+      env: { ...process.env, PATH: pathEnv }, encoding: "utf8",
+    });
+    const version = r.status === 0
+      ? (r.stdout.trim().split("\n")[0] || null)
+      : null;
+    return {
+      installed: true,
+      source: whichOk ? "path" : sourceCandidate,
+      version,
+      message: "Devin CLI detected. Make sure `devin auth login` has been run.",
+    };
+  };
+  const refOpenclaw41 = (home, whichOk) => {
+    const sp = path.join(home, ".openclaw", "openclaw.json");
+    let installed = whichOk;
+    if (!installed) {
+      try { fs.accessSync(sp); installed = true; } catch { installed = false; }
+    }
+    if (!installed) {
+      return { installed: false, settings: null, message: "Open Claw CLI is not installed" };
+    }
+    const readSettings = () => {
+      try {
+        const content = fs.readFileSync(sp, "utf-8");
+        return JSON.parse(content.replace(/,(\s*[}\]])/g, "$1"));
+      } catch { return null; }
+    };
+    const settings = readSettings();
+    const readAgentModel = (agentDir) => {
+      try {
+        const modelsPath = path.join(agentDir, "models.json");
+        const data = JSON.parse(fs.readFileSync(modelsPath, "utf-8"));
+        const models = data?.providers?.["yurrouter"]?.models;
+        return models?.[0]?.id || null;
+      } catch { return null; }
+    };
+    const resolveAgentModel = (m) => {
+      if (typeof m === "string") return m;
+      if (m && typeof m === "object") return m.primary ?? "";
+      return "";
+    };
+    const agentList = settings?.agents?.list || [];
+    const agents = agentList.map((agent) => {
+      const agentModel = agent.agentDir ? readAgentModel(agent.agentDir) : null;
+      return { ...agent, model: resolveAgentModel(agent.model), currentModel: agentModel };
+    });
+    let hasYurRouter = false;
+    if (settings && settings.models && settings.models.providers) {
+      hasYurRouter = !!settings.models.providers["yurrouter"];
+    }
+    return {
+      installed: true, settings, agents, hasYurRouter,
+      settingsPath: sp,
+    };
+  };
+
+  const h41Devin = "/api/cli-tools/devin-settings";
+  const h41Openclaw = "/api/cli-tools/openclaw-settings";
+  const cli41 = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    HOME: home41, PATH: PATH41_INSTALLED,
+  });
+  try {
+    const rDevin = await rawReq(cli41.port, h41Devin, auth);
+    check("devin-settings terpasang persis referensi + urutan kunci",
+      [rDevin.status, rDevin.headers.vary,
+       Object.keys(rDevin.json || {}), rDevin.json],
+      [200, "Origin", ["installed", "source", "version", "message"],
+       refDevin41(true, null, PATH41_INSTALLED)]);
+    const rOpenclaw = await rawReq(cli41.port, h41Openclaw, auth);
+    check("openclaw-settings terpasang persis referensi + urutan kunci",
+      [rOpenclaw.status, rOpenclaw.headers.vary,
+       Object.keys(rOpenclaw.json || {}), rOpenclaw.json],
+      [200, "Origin", ["installed", "settings", "agents", "hasYurRouter", "settingsPath"],
+       refOpenclaw41(home41, true)]);
+    check("openclaw-settings agent enriched + urutan kunci",
+      [rOpenclaw.json?.agents?.map((a) => [a.id, a.model, a.currentModel]),
+       Object.keys(rOpenclaw.json?.settings || {}),
+       Object.keys(rOpenclaw.json?.agents?.[0]?.nested || {})],
+      [[["a", "yurrouter/m", "local/a"], ["b", "yurrouter/plain", null],
+        ["c", "", null]],
+      ["2", "10", "models", "agents"], ["2", "b", "a"]]);
+    check("devin-settings body byte-identik JSON.stringify referensi",
+      rDevin.body, JSON.stringify(refDevin41(true, null, PATH41_INSTALLED)));
+    check("openclaw-settings body byte-identik JSON.stringify referensi",
+      rOpenclaw.body, JSON.stringify(refOpenclaw41(home41, true)));
+    check("devin-settings query diabaikan",
+      (await rawReq(cli41.port, `${h41Devin}?x=1`, auth)).json,
+      refDevin41(true, null, PATH41_INSTALLED));
+    check("openclaw-settings query diabaikan",
+      (await rawReq(cli41.port, `${h41Openclaw}?x=1`, auth)).json,
+      refOpenclaw41(home41, true));
+    check("devin-settings CLI token",
+      (await rawReq(cli41.port, h41Devin,
+        { "x-9r-cli-token": CLI_TOKEN })).json,
+      refDevin41(true, null, PATH41_INSTALLED));
+    check("openclaw-settings CLI token",
+      (await rawReq(cli41.port, h41Openclaw,
+        { "x-9r-cli-token": CLI_TOKEN })).json,
+      refOpenclaw41(home41, true));
+    for (const [label, p] of [["devin", h41Devin], ["openclaw", h41Openclaw]]) {
+      const r = await rawReq(cli41.port, p);
+      check(`${label}-settings anon 401 + vary`,
+        [r.status, r.json, r.headers.vary],
+        [401, { error: "Unauthorized" }, "Origin"]);
+    }
+    setSettings({ requireLogin: false });
+    check("devin/openclaw requireLogin=false lokal 200 + origin asing 401",
+      [(await rawReq(cli41.port, h41Devin,
+         { host: `127.0.0.1:${cli41.port}` })).status,
+       (await rawReq(cli41.port, h41Devin,
+         { origin: "https://evil.example" })).status,
+       (await rawReq(cli41.port, h41Openclaw,
+         { host: `127.0.0.1:${cli41.port}` })).status,
+       (await rawReq(cli41.port, h41Openclaw,
+         { origin: "https://evil.example" })).status],
+      [200, 401, 200, 401]);
+    setSettings({ password: "$2a$hash" });
+
+    // Variasi output `devin --version`.
+    for (const [label, script] of [
+      ["baris pertama + spasi", "#!/bin/sh\nprintf '  v1.2.3  \\nsecond\\n'\n"],
+      ["baris ganda awal", "#!/bin/sh\nprintf '\\n\\nv2\\n'\n"],
+      ["spasi sebelum newline dipertahankan", "#!/bin/sh\nprintf '  v1 \\n second\\n'\n"],
+      ["kosong", "#!/bin/sh\nprintf '   \\n\\t'\n"],
+      ["exit non-zero", "#!/bin/sh\necho v3\nexit 3\n"],
+      ["hanya newline", "#!/bin/sh\nprintf '\\n'\n"],
+    ]) {
+      fs.writeFileSync(fakeDevin41, script, { mode: 0o755 });
+      const r = await rawReq(cli41.port, h41Devin, auth);
+      check(`devin-settings version ${label} sesuai referensi`,
+        [r.status, r.json], [200, refDevin41(true, null, PATH41_INSTALLED)]);
+    }
+    fs.writeFileSync(fakeDevin41,
+      "#!/bin/sh\nprintf '  v1.2.3  \\nsecond line\\n'\n", { mode: 0o755 });
+
+    // Variasi settings OpenClaw yang tetap dijawab Rust.
+    for (const [label, body] of [
+      ["JSONC trailing comma", '{"models":{"providers":{"yurrouter":{"baseUrl":"http://x",},},},}'],
+      ["models null", '{"models":null}'],
+      ["models string", '{"models":"abc"}'],
+      ["models string dengan providers", '{"models":{"providers":null}}'],
+      ["providers string", '{"models":{"providers":"abc"}}'],
+      ["providers array", '{"models":{"providers":[1]}}'],
+      ["yurrouter null", '{"models":{"providers":{"yurrouter":null}}}'],
+      ["yurrouter kosong", '{"models":{"providers":{"yurrouter":{}}}}'],
+      ["yurrouter false", '{"models":{"providers":{"yurrouter":false}}}'],
+      ["yurrouter string kosong", '{"models":{"providers":{"yurrouter":""}}}'],
+      ["yurrouter angka", '{"models":{"providers":{"yurrouter":7}}}'],
+      ["models array", '{"models":[{"providers":{"yurrouter":1}}]}'],
+      ["settings array", '[1,2]'],
+      ["settings string", '"abc"'],
+      ["settings number", "5"],
+      ["settings boolean", "true"],
+      ["settings null", "null"],
+      ["trailing comma parser rusak", "{rusak"],
+      ["komentar tidak didukung", '{"x":1 // komentar\n}'],
+      ["kosong", ""],
+      ["agents list kosong", '{"agents":{"list":[]}}'],
+      ["agents list falsy", '{"agents":{"list":null}}'],
+      ["agents string", '{"agents":"abc"}'],
+      ["agent model primary null", '{"agents":{"list":[{"id":"a","model":{"primary":null}}]}}'],
+      ["agent model primary angka", '{"agents":{"list":[{"id":"a","model":{"primary":0}}]}}'],
+      ["agent model array", '{"agents":{"list":[{"id":"a","model":["x"]}]}}'],
+      ["agent model angka", '{"agents":{"list":[{"id":"a","model":42}]}}'],
+      ["agentDir angka", '{"agents":{"list":[{"id":"a","agentDir":7}]}}'],
+      ["agentDir boolean", '{"agents":{"list":[{"id":"a","agentDir":true}]}}'],
+      ["agentDir kosong", '{"agents":{"list":[{"id":"a","agentDir":""}]}}'],
+      ["agentDir hilang", '{"agents":{"list":[{"id":"a"}]}}'],
+      ["agent tanpa model", '{"agents":{"list":[{"id":"a"}]}}'],
+    ]) {
+      write41(openclawSettings41, body);
+      const r = await rawReq(cli41.port, h41Openclaw, auth);
+      check(`openclaw-settings ${label} sesuai referensi`,
+        [r.status, r.json], [200, refOpenclaw41(home41, true)]);
+    }
+
+    // Varian models.json per-agent.
+    for (const [label, body] of [
+      ["models.json rusak", "{rusak"],
+      ["models.json null", "null"],
+      ["providers null", '{"providers":null}'],
+      ["providers string", '{"providers":"abc"}'],
+      ["yurrouter null", '{"providers":{"yurrouter":null}}'],
+      ["models string", '{"providers":{"yurrouter":{"models":"abc"}}}'],
+      ["models kosong", '{"providers":{"yurrouter":{"models":[]}}}'],
+      ["first null", '{"providers":{"yurrouter":{"models":[null,{"id":"x"}]}}}'],
+      ["first string", '{"providers":{"yurrouter":{"models":["x"]}}}'],
+      ["first id kosong", '{"providers":{"yurrouter":{"models":[{"id":""}]}}}'],
+      ["first id nol", '{"providers":{"yurrouter":{"models":[{"id":0}]}}}'],
+      ["first id false", '{"providers":{"yurrouter":{"models":[{"id":false}]}}}'],
+      ["first id object", '{"providers":{"yurrouter":{"models":[{"id":{"10":"x","2":"y"}}]}}}'],
+      ["models object key 0", '{"providers":{"yurrouter":{"models":{"0":{"id":"obj"}}}}}'],
+      ["models array", '{"providers":{"yurrouter":{"models":[{"id":"ok"},{"id":"two"}]}}}'],
+    ]) {
+      write41(path.join(agentDir41, "models.json"), body);
+      const r = await rawReq(cli41.port, h41Openclaw, auth);
+      check(`openclaw-settings agent models ${label} sesuai referensi`,
+        [r.status, r.json], [200, refOpenclaw41(home41, true)]);
+    }
+    write41(path.join(agentDir41, "models.json"),
+      '{"providers":{"yurrouter":{"models":[{"id":"local/a"}]}}}');
+
+    // Kasus fallback OpenClaw: JSON tak terrepresentasi / error JS / file besar.
+    for (const [label, body] of [
+      ["1e999", '[{"x":1e999}]'],
+      ["9e308", '{"x":9e308}'],
+      ["integer 310 digit", `{"x":${"9".repeat(310)}}`],
+      ["1.0", '{"x":1.0}'],
+      ["1e20", '{"x":1e20}'],
+      ["-0", '{"x":-0}'],
+      ["integer tak aman", '{"x":9007199254740992}'],
+      ["surrogate tunggal", '{"x":"\\ud800"}'],
+      ["kedalaman >100", `${"[".repeat(120)}0${"]".repeat(120)}`],
+      ["agents list string", '{"agents":{"list":"abc"}}'],
+      ["agents list object", '{"agents":{"list":{"0":{"id":"a"}}}}'],
+      ["agents list angka", '{"agents":{"list":1}}'],
+      ["agent null", '{"agents":{"list":[null]}}'],
+      ["agent string", '{"agents":{"list":["x"]}}'],
+      ["agent array", '{"agents":{"list":[[]]}}'],
+      ["agentDir relatif", '{"agents":{"list":[{"id":"a","agentDir":"relative-dir"}]}}'],
+      ["agentDir tidak ternormalisasi", '{"agents":{"list":[{"id":"a","agentDir":"/tmp//x/../y"}]}}'],
+      ["agentDir file NUL", '{"agents":{"list":[{"id":"a","agentDir":"/tmp/a\\u0000b"}]}}'],
+    ]) {
+      write41(openclawSettings41, body);
+      const hits = fallbackHits;
+      const r = await rawReq(cli41.port, h41Openclaw, auth);
+      check(`openclaw-settings ${label} fallback Node`,
+        [r.status, r.json?.fallback, fallbackHits],
+        [200, true, hits + 1]);
+    }
+    write41(openclawSettings41, " ".repeat(1024 * 1024 + 10));
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli41.port, h41Openclaw, auth);
+      check("openclaw-settings file >1 MiB fallback Node",
+        [r.status, r.json?.fallback, fallbackHits],
+        [200, true, hits + 1]);
+    }
+    write41(openclawSettings41, Buffer.from([0xff, 0xfe, 0x00]));
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli41.port, h41Openclaw, auth);
+      check("openclaw-settings non-UTF8 fallback Node",
+        [r.status, r.json?.fallback, fallbackHits],
+        [200, true, hits + 1]);
+    }
+    fs.rmSync(openclawSettings41);
+    fs.mkdirSync(openclawSettings41, { recursive: true });
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli41.port, h41Openclaw, auth);
+      check("openclaw-settings direktori fallback Node",
+        [r.status, r.json?.fallback, fallbackHits],
+        [200, true, hits + 1]);
+    }
+    fs.rmdirSync(openclawSettings41);
+
+    // Fallback models.json per-agent: >1 MiB, non-UTF8, angka beda format.
+    for (const [label, content] of [
+      ["models.json >1 MiB", " ".repeat(1024 * 1024 + 10)],
+      ["models.json non-UTF8", Buffer.from([0xff, 0xfe, 0x00])],
+      ["models.json 1.0", '{"x":1.0}'],
+      ["models.json 9e308", '{"x":9e308}'],
+    ]) {
+      write41(openclawSettings41,
+        JSON.stringify({ agents: { list: [{ id: "a", agentDir: agentDir41 }] } }));
+      write41(path.join(agentDir41, "models.json"), content);
+      const hits = fallbackHits;
+      const r = await rawReq(cli41.port, h41Openclaw, auth);
+      check(`openclaw-settings ${label} fallback Node`,
+        [r.status, r.json?.fallback, fallbackHits],
+        [200, true, hits + 1]);
+    }
+    write41(openclawSettings41, OPENCLAW41_JSON);
+    write41(path.join(agentDir41, "models.json"),
+      '{"providers":{"yurrouter":{"models":[{"id":"local/a"}]}}}');
+    check("devin-settings pulih sesudah variasi",
+      (await rawReq(cli41.port, h41Devin, auth)).json,
+      refDevin41(true, null, PATH41_INSTALLED));
+    check("openclaw-settings pulih sesudah fallback",
+      (await rawReq(cli41.port, h41Openclaw, auth)).json,
+      refOpenclaw41(home41, true));
+  } finally { cli41.child.kill(); }
+
+  // Tanpa binary di PATH: deteksi via kandidat / settings file.
+  const candidate41 = path.join(home41b, ".local/share/devin/bin/devin");
+  const candidate41b = path.join(home41b, ".devin/bin/devin");
+  const settings41b = path.join(home41b, ".openclaw", "openclaw.json");
+  const cli41b = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    HOME: home41b, PATH: PATH41_NOT,
+  });
+  try {
+    const hitsNot41 = fallbackHits;
+    for (const [label, p, keys, ref] of [
+      ["devin", h41Devin, ["installed", "message", "installUrl"],
+        () => refDevin41(false, null, PATH41_NOT)],
+      ["openclaw", h41Openclaw, ["installed", "settings", "message"],
+        () => refOpenclaw41(home41b, false)],
+    ]) {
+      const r = await rawReq(cli41b.port, p, auth);
+      check(`${label}-settings tidak terpasang persis referensi + urutan kunci`,
+        [r.status, r.headers.vary, Object.keys(r.json || {}), r.json],
+        [200, "Origin", keys, ref()]);
+    }
+    check("devin/openclaw tidak terpasang tanpa fallback",
+      fallbackHits, hitsNot41);
+    // Dua kandidat ada: urutan pertama (.local/share) menang.
+    write41(candidate41b, "#!/bin/sh\necho v-second\n");
+    write41(candidate41, "#!/bin/sh\necho v-first\n");
+    const d = await rawReq(cli41b.port, h41Devin, auth);
+    check("devin-settings kandidat pertama ada -> source kandidat pertama",
+      [d.status, d.json], [200, refDevin41(false, candidate41, PATH41_NOT)]);
+    write41(settings41b, OPENCLAW41_JSON);
+    const o = await rawReq(cli41b.port, h41Openclaw, auth);
+    check("openclaw-settings settings file saja -> terpasang",
+      [o.status, o.json], [200, refOpenclaw41(home41b, false)]);
+    fs.rmSync(candidate41);
+    fs.rmSync(settings41b);
+    check("devin-settings kandidat kedua dipakai bila pertama hilang",
+      (await rawReq(cli41b.port, h41Devin, auth)).json,
+      refDevin41(false, candidate41b, PATH41_NOT));
+    fs.rmSync(candidate41b);
+    check("devin-settings file dihapus -> tidak terpasang lagi",
+      (await rawReq(cli41b.port, h41Devin, auth)).json,
+      refDevin41(false, null, PATH41_NOT));
+    check("openclaw-settings file dihapus -> tidak terpasang lagi",
+      (await rawReq(cli41b.port, h41Openclaw, auth)).json,
+      refOpenclaw41(home41b, false));
+  } finally { cli41b.child.kill(); }
+
+  // Varian method/path/HEAD/header ganda: fallback Node.
+  const cli41c = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    HOME: home41, PATH: PATH41_INSTALLED,
+  });
+  try {
+    for (const [base, label] of [["devin-settings", "devin"], ["openclaw-settings", "openclaw"]]) {
+      for (const [desc, method, p] of [
+        ["POST method", "POST", `/api/cli-tools/${base}`],
+        ["DELETE method", "DELETE", `/api/cli-tools/${base}`],
+        ["PUT method", "PUT", `/api/cli-tools/${base}`],
+        ["kapital", "GET", `/API/CLI-TOOLS/${base.toUpperCase()}`],
+        ["trailing slash", "GET", `/api/cli-tools/${base}/`],
+        ["subpath", "GET", `/api/cli-tools/${base}/extra`],
+        ["persen-encode", "GET", `/api/cli-tools/%${base.charCodeAt(0).toString(16)}${base.slice(1)}`],
+      ]) {
+        const hits = fallbackHits;
+        const r = await rawReq(cli41c.port, p, auth, method);
+        check(`${label}-settings varian ${desc} fallback Node`,
+          [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+          [200, true, p, hits + 1]);
+      }
+      {
+        const hits = fallbackHits;
+        const r = await rawReq(cli41c.port,
+          `/api/cli-tools/${base}`, auth, "HEAD");
+        check(`${label}-settings HEAD fallback Node`,
+          [r.status, fallbackHits], [200, hits + 1]);
+      }
+      {
+        const hits = fallbackHits;
+        const buf = await new Promise((resolve, reject) => {
+          const sock = net.connect(cli41c.port, "127.0.0.1", () => {
+            sock.write(`GET /api/cli-tools/${base} HTTP/1.1\r\n` +
+              "Host: 127.0.0.1\r\n" +
+              `Cookie: ${auth.cookie}\r\nx-yur-public: 1\r\n` +
+              "x-yur-public: 1\r\nConnection: close\r\n\r\n");
+          });
+          let data = "";
+          const timer = setTimeout(() => {
+            sock.destroy(); resolve(data);
+          }, 5000);
+          sock.on("data", (c) => data += c);
+          sock.on("end", () => { clearTimeout(timer); resolve(data); });
+          sock.on("error", (e) => { clearTimeout(timer); reject(e); });
+        });
+        check(`${label}-settings header x-yur-public ganda fallback`,
+          [buf.includes('"fallback":true'), fallbackHits],
+          [true, hits + 1]);
+      }
+    }
+  } finally { cli41c.child.kill(); }
+
+  // Mode publik: kedua route 404 sebelum handler.
+  const pub41 = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    YUR_PUBLIC_MODE: "1", HOME: home41, PATH: PATH41_INSTALLED,
+  });
+  try {
+    const pubHeaders41 = { "x-yur-public": "1", ...auth };
+    for (const p of [h41Devin, h41Openclaw]) {
+      const r = await rawReq(pub41.port, p, pubHeaders41);
+      check(`mode publik ${p} 41 404`,
+        [r.status, r.json, r.headers.vary],
+        [404, { error: "Not found" }, "Origin"]);
+    }
+  } finally { pub41.child.kill(); }
+}
+
 mock.close();
 db.close();
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`golden-api: ${pass}/${pass + fail} pass`);
 // Total korpus dikunci persis: batch baru wajib menaikkan angka ini
 // bersama ledger paritas (docs/rust-parity-ledger.md), bukan diam-diam.
-const EXPECTED_GOLDEN_TOTAL = 2417;
+const EXPECTED_GOLDEN_TOTAL = 2539;
 if (pass + fail !== EXPECTED_GOLDEN_TOTAL) {
   console.error(`golden-api: total ${pass + fail} != terkunci ${EXPECTED_GOLDEN_TOTAL}`);
   process.exit(1);
