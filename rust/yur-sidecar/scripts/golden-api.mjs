@@ -10674,7 +10674,7 @@ tunnelStatePayload = snap26(null, null, null);
     const hitsBoundary28 = fallbackHits;
     for (const [label, method, p] of [
       ["GET /api/yur/security/rate-limit", "GET", "/api/yur/security/rate-limit"],
-      ["GET /api/auth/mfa/status", "GET", "/api/auth/mfa/status"],
+      ["GET /api/auth/mfa/setup", "GET", "/api/auth/mfa/setup"],
       ["POST /api/yur/probe", "POST", "/api/yur/probe"],
     ]) {
       const r = await rawReq(s28.port, p, auth28, method);
@@ -22093,6 +22093,780 @@ extra = { nested = [true, { k = "v" }], num = 1.0 }
   }
 }
 
+// ===== Batch API #52: antigravity-mitm alias + mfa status + free-pool quota =====
+// GET /api/cli-tools/antigravity-mitm/alias = LOCAL_ONLY, kv scope
+// mitmAlias (?tool= -> mitmKv.get || {}, tanpa tool -> getAll out[key] =
+// parseJson(value) default null). GET /api/auth/mfa/status = kv
+// dashboardMfa/state -> 3 field status + Cache-Control: no-store (secret
+// tidak pernah keluar). GET /api/free-pool/quota = freeCatalog + freeQuota
+// + providerConnections aktif, roll window menit/hari UTC, exhausted.
+// Referensi memakai route.js asli lewat jiti di child process dengan
+// DATA_DIR khusus; status, body byte, Vary, Cache-Control, dan urutan
+// kunci dibandingkan persis.
+{
+  const net52 = await import("node:net");
+  const dataDir52 = path.join(tmp, "data52");
+  fs.mkdirSync(path.join(dataDir52, "db"), { recursive: true });
+  fs.writeFileSync(path.join(dataDir52, "jwt-secret"), SECRET + "\n");
+  fs.writeFileSync(path.join(dataDir52, "machine-id"), "golden52-machine\n");
+  fs.mkdirSync(path.join(dataDir52, "auth"), { recursive: true });
+  fs.writeFileSync(path.join(dataDir52, "auth", "cli-secret"),
+    "golden52-cli-secret\n");
+  const CLI_TOKEN52 = createHash("sha256")
+    .update("golden52-machine" + "9r-cli-auth" + "golden52-cli-secret")
+    .digest("hex").substring(0, 16);
+
+  const freeCols52 = [
+    "provider", "modelId", "displayName", "source", "status", "sizeLabel",
+    "intelligenceRank", "speedRank", "rpmLimit", "rpdLimit", "tpmLimit",
+    "tpdLimit", "monthlyTokenBudget", "contextWindow", "capabilities",
+    "power", "powerSource", "routable", "fetchedAt", "verifiedAt",
+    "observedModelId", "observedAt", "consecutiveFailures", "lastError",
+    "lastSeenAt", "overrideJson", "createdAt", "updatedAt",
+  ];
+  const db52 = new DatabaseSync(path.join(dataDir52, "db", "data.sqlite"));
+  db52.exec("PRAGMA busy_timeout = 5000;");
+  db52.exec(`
+    PRAGMA journal_mode = WAL;
+    CREATE TABLE _meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    INSERT INTO _meta VALUES ('schemaVersion', '9');
+    CREATE TABLE settings (id INTEGER PRIMARY KEY CHECK (id = 1), data TEXT NOT NULL);
+    INSERT INTO settings VALUES (1, '{"requireLogin":true}');
+    CREATE TABLE kv (scope TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL,
+      PRIMARY KEY (scope, key));
+    INSERT INTO kv VALUES ('yur', 'sessionVersion', '3');
+    INSERT INTO kv VALUES ('yur', 'revokedSessions', '{}');
+    CREATE TABLE freeCatalog (
+      provider TEXT NOT NULL, modelId TEXT NOT NULL, displayName TEXT,
+      source TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'active',
+      sizeLabel TEXT, intelligenceRank INTEGER, speedRank INTEGER,
+      rpmLimit INTEGER, rpdLimit INTEGER, tpmLimit INTEGER, tpdLimit INTEGER,
+      monthlyTokenBudget TEXT, contextWindow INTEGER, capabilities TEXT,
+      power INTEGER, powerSource TEXT, routable INTEGER DEFAULT 0,
+      fetchedAt TEXT, verifiedAt TEXT, observedModelId TEXT, observedAt TEXT,
+      consecutiveFailures INTEGER DEFAULT 0, lastError TEXT, lastSeenAt TEXT,
+      overrideJson TEXT, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL,
+      PRIMARY KEY (provider, modelId)
+    );
+    CREATE TABLE freeQuota (
+      connectionId TEXT NOT NULL, provider TEXT NOT NULL, modelId TEXT NOT NULL,
+      rpmUsed INTEGER DEFAULT 0, rpmWindowStart INTEGER DEFAULT 0,
+      rpdUsed INTEGER DEFAULT 0, rpdWindowStart INTEGER DEFAULT 0,
+      tpmUsed INTEGER DEFAULT 0, tpmWindowStart INTEGER DEFAULT 0,
+      tpdUsed INTEGER DEFAULT 0, tpdWindowStart INTEGER DEFAULT 0,
+      learnedRpm INTEGER, learnedRpd INTEGER, learnedTpm INTEGER,
+      learnedTpd INTEGER, exhaustedUntil INTEGER, last429At INTEGER,
+      updatedAt TEXT NOT NULL,
+      PRIMARY KEY (connectionId, provider, modelId)
+    );
+    CREATE TABLE providerConnections (
+      id TEXT PRIMARY KEY, provider TEXT, authType TEXT, name TEXT, email TEXT,
+      priority INTEGER, isActive INTEGER DEFAULT 1, data TEXT NOT NULL,
+      createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL
+    );
+  `);
+
+  const FUT52 = 4102444800000; // 2100-01-01T00:00:00Z
+  const setSettings52 = (obj) =>
+    db52.prepare("INSERT OR REPLACE INTO settings VALUES (1, ?)").run(JSON.stringify(obj));
+  const setKv52 = (scope, key, value) =>
+    db52.prepare("INSERT OR REPLACE INTO kv VALUES (?, ?, ?)").run(scope, key, value);
+  const delKv52 = (scope, key) =>
+    db52.prepare("DELETE FROM kv WHERE scope = ? AND key = ?").run(scope, key);
+
+  const insertFree52 = db52.prepare(
+    `INSERT INTO freeCatalog(${freeCols52.join(", ")}) VALUES (${freeCols52.map(() => "?").join(", ")})`);
+  const freeRow52 = (extra) => ({
+    provider: "openai", modelId: "m", displayName: null, source: "seed",
+    status: "active", sizeLabel: null, intelligenceRank: null, speedRank: null,
+    rpmLimit: null, rpdLimit: null, tpmLimit: null, tpdLimit: null,
+    monthlyTokenBudget: null, contextWindow: null, capabilities: '["chat"]',
+    power: null, powerSource: null, routable: 0, fetchedAt: null, verifiedAt: null,
+    observedModelId: null, observedAt: null, consecutiveFailures: 0,
+    lastError: null, lastSeenAt: null, overrideJson: null,
+    createdAt: "2026-12-17T01:00:00.000Z", updatedAt: "2026-12-17T01:00:00.000Z",
+    ...extra,
+  });
+  const quotaCols52 = [
+    "connectionId", "provider", "modelId",
+    "rpmUsed", "rpmWindowStart", "rpdUsed", "rpdWindowStart",
+    "tpmUsed", "tpmWindowStart", "tpdUsed", "tpdWindowStart",
+    "learnedRpm", "learnedRpd", "learnedTpm", "learnedTpd",
+    "exhaustedUntil", "last429At", "updatedAt",
+  ];
+  const insertQuota52 = db52.prepare(
+    `INSERT INTO freeQuota(${quotaCols52.join(", ")}) VALUES (${quotaCols52.map(() => "?").join(", ")})`);
+  const quotaRow52 = (provider, modelId, extra) => ({
+    connectionId: "c2", provider, modelId,
+    rpmUsed: 0, rpmWindowStart: 0, rpdUsed: 0, rpdWindowStart: 0,
+    tpmUsed: 0, tpmWindowStart: 0, tpdUsed: 0, tpdWindowStart: 0,
+    learnedRpm: null, learnedRpd: null, learnedTpm: null, learnedTpd: null,
+    exhaustedUntil: null, last429At: null,
+    updatedAt: "2026-12-26T01:00:00.000Z", ...extra,
+  });
+  const insertConn52 = db52.prepare(
+    `INSERT INTO providerConnections (id, provider, authType, name, email, priority,
+       isActive, data, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+
+  const seedMitm52 = () => {
+    db52.prepare("DELETE FROM kv WHERE scope = 'mitmAlias'").run();
+    for (const [k, v] of [
+      ["antigravity", '{"claude":"claude-3","2":"two","10":"ten","b":"beta"}'],
+      ["cursor", '{"a":"m"}'],
+      ["rusak", "bukan-json"],
+      ["kosong-null", "null"],
+      ["teks", '"halo"'],
+      ["angka", "42"],
+      ["array", "[1,2]"],
+      ["2", '{"x":1}'],
+      ["10", '{"y":2}'],
+    ]) setKv52("mitmAlias", k, v);
+  };
+  const seedMfa52 = (raw = '{"enabled":true,"secretEnc":{"iv":"x","data":"y"},' +
+    '"backupCodeHashes":["h1","h2"],"enabledAt":"2026-01-02T03:04:05.000Z"}') => {
+    if (raw === null) delKv52("dashboardMfa", "state");
+    else setKv52("dashboardMfa", "state", raw);
+  };
+  const seedFree52 = () => {
+    db52.exec("DELETE FROM freeCatalog");
+    for (const r of [
+      freeRow52({
+        provider: "alpha", modelId: "a1", displayName: "Alpha 1",
+        source: "seed", status: "disabled", tpmLimit: 6,
+        capabilities: '["chat"]', routable: 0,
+      }),
+      freeRow52({
+        provider: "anthropic", modelId: "claude-free", displayName: "Claude Free",
+        source: "snapshot", status: "active", contextWindow: 200000,
+        capabilities: '{"z":1,"10":2,"2":3}', power: 80, routable: 1,
+        fetchedAt: "2026-12-20T01:00:00.000Z",
+        verifiedAt: "2026-12-21T01:00:00.000Z",
+        observedModelId: "claude-free",
+        observedAt: "2026-12-22T01:00:00.000Z", consecutiveFailures: 3,
+      }),
+      freeRow52({
+        provider: "beta", modelId: "b1", displayName: "Beta 1",
+        source: "seed", status: "active", tpdLimit: 4,
+        capabilities: "[]", routable: 1, consecutiveFailures: 3,
+        lastError: "boom", lastSeenAt: "2026-12-25T01:00:00.000Z",
+      }),
+      freeRow52({
+        provider: "gamma", modelId: "g1", displayName: null,
+        source: "live", status: "quarantine", capabilities: null,
+        routable: 0, consecutiveFailures: null,
+      }),
+      freeRow52({
+        provider: "openai", modelId: "gpt-free", displayName: "GPT Free",
+        source: "seed", status: "active", rpmLimit: 10, rpdLimit: 100,
+        tpmLimit: 1000, tpdLimit: 10000, contextWindow: 128000,
+        capabilities: '["chat","vision"]', power: 85, routable: 1,
+        fetchedAt: "2026-12-20T00:00:00.000Z",
+        verifiedAt: "2026-12-21T00:00:00.000Z",
+        observedModelId: "gpt-free",
+        observedAt: "2026-12-22T00:00:00.000Z", consecutiveFailures: 0,
+      }),
+      freeRow52({
+        provider: "openai", modelId: "gpt-mini", displayName: "GPT Mini",
+        source: "live", status: "active", rpmLimit: 5, rpdLimit: 20,
+        capabilities: "rusak", routable: 0, consecutiveFailures: null,
+      }),
+      freeRow52({
+        provider: "zeta", modelId: "z1", displayName: "Zeta 1",
+        source: "seed", status: "active",
+        capabilities: '{"z":1,"10":2,"2":3}', routable: 1,
+        consecutiveFailures: 1,
+      }),
+    ]) insertFree52.run(...freeCols52.map((c) => r[c] ?? null));
+  };
+  const seedQuota52 = () => {
+    db52.exec("DELETE FROM freeQuota");
+    db52.exec("DELETE FROM providerConnections");
+    for (const [id, provider, priority, isActive] of [
+      ["c1", "openai", 2, 1],
+      ["c2", "openai", 1, 1],
+      ["c3", "openai", 0, 1],
+      ["c4", "anthropic", 5, 1],
+      ["c5", "zeta", null, 1],
+      ["c6", "beta", 1, 0],
+    ]) {
+      insertConn52.run(id, provider, null, null, null, priority, isActive, "{}",
+        "2026-12-26T01:00:00.000Z", "2026-12-26T01:00:00.000Z");
+    }
+    for (const q of [
+      quotaRow52("alpha", "a1", {
+        connectionId: "c-none", rpmWindowStart: FUT52,
+        tpmUsed: 6, tpmWindowStart: FUT52, learnedTpm: 0,
+      }),
+      quotaRow52("anthropic", "claude-free", {
+        connectionId: "c4", rpmUsed: 1, rpmWindowStart: FUT52,
+        rpdUsed: 5, rpdWindowStart: FUT52, learnedRpd: 1,
+        tpdUsed: 9, tpdWindowStart: FUT52, exhaustedUntil: FUT52,
+      }),
+      quotaRow52("beta", "b1", {
+        connectionId: "c6", rpdWindowStart: FUT52,
+        tpdUsed: 4, tpdWindowStart: FUT52,
+      }),
+      quotaRow52("openai", "gpt-free", {
+        connectionId: "c2", rpmUsed: 3, rpmWindowStart: FUT52,
+        rpdUsed: 4, rpdWindowStart: FUT52, tpmUsed: 5, tpmWindowStart: FUT52,
+        tpdUsed: 6, tpdWindowStart: FUT52, learnedRpm: 3, learnedRpd: 50,
+        learnedTpm: null, learnedTpd: 0, exhaustedUntil: 0,
+      }),
+      quotaRow52("openai", "gpt-mini", {
+        connectionId: "c2", rpmUsed: 9, rpmWindowStart: 0,
+        tpmUsed: 7, tpmWindowStart: 0, rpdUsed: 8, rpdWindowStart: 0,
+        tpdUsed: 6, tpdWindowStart: 0, learnedRpd: 20,
+      }),
+      quotaRow52("zeta", "z1", {
+        connectionId: "c5", rpdUsed: 7, rpdWindowStart: FUT52, learnedRpd: 7,
+      }),
+    ]) insertQuota52.run(...quotaCols52.map((c) => q[c] ?? null));
+  };
+  seedMitm52();
+  seedMfa52();
+  seedFree52();
+  seedQuota52();
+
+  const refScript52 = path.join(tmp, "mitm-mfa-freepool-ref52.mjs");
+  fs.writeFileSync(refScript52, [
+    'import readline from "node:readline";',
+    'const repo = process.env.GOLDEN_REPO;',
+    'const dataDir = process.env.GOLDEN_DATA_DIR;',
+    'process.env.DATA_DIR = dataDir;',
+    'console.log = (...a) => console.error(...a);',
+    'console.info = (...a) => console.error(...a);',
+    'const { createJiti } = await import(repo + "/node_modules/jiti/lib/jiti.mjs");',
+    'const jiti = createJiti(repo + "/package.json", { alias: { "@": repo + "/src", "open-sse": repo + "/open-sse" }, interopDefault: true });',
+    'const aliasMod = await jiti.import(repo + "/src/app/api/cli-tools/antigravity-mitm/alias/route.js");',
+    'const mfaMod = await jiti.import(repo + "/src/app/api/auth/mfa/status/route.js");',
+    'const quotaMod = await jiti.import(repo + "/src/app/api/free-pool/quota/route.js");',
+    'const rl = readline.createInterface({ input: process.stdin });',
+    'const out = (obj) => process.stdout.write("@@MMF@@" + JSON.stringify(obj) + "\\n");',
+    'for await (const line of rl) {',
+    '  if (!line.trim()) continue;',
+    '  const msg = JSON.parse(line);',
+    '  try {',
+    '    const req = new Request("http://localhost" + msg.path);',
+    '    const p = new URL(req.url).pathname;',
+    '    const mod = p === "/api/cli-tools/antigravity-mitm/alias" ? aliasMod : p === "/api/auth/mfa/status" ? mfaMod : quotaMod;',
+    '    const res = await mod.GET(req);',
+    '    const body = await res.text();',
+    '    out({ status: res.status, body, vary: res.headers.get("vary"), cc: res.headers.get("cache-control") });',
+    '  } catch (e) {',
+    '    out({ error: String((e && e.stack) || e) });',
+    '  }',
+    '}',
+  ].join("\n"));
+
+  const refChild52 = spawn(process.execPath, [refScript52], {
+    env: { ...process.env, GOLDEN_REPO: repoRoot, GOLDEN_DATA_DIR: dataDir52 },
+    stdio: ["pipe", "pipe", "inherit"],
+  });
+  let refBuf52 = "";
+  const refWaiters52 = [];
+  refChild52.stdout.on("data", (chunk) => {
+    refBuf52 += chunk.toString("utf8");
+    let idx;
+    while ((idx = refBuf52.indexOf("\n")) >= 0) {
+      const line = refBuf52.slice(0, idx);
+      refBuf52 = refBuf52.slice(idx + 1);
+      const marker = line.indexOf("@@MMF@@");
+      if (marker < 0) continue;
+      const waiter = refWaiters52.shift();
+      if (waiter) waiter(JSON.parse(line.slice(marker + 7)));
+    }
+  });
+  refChild52.on("exit", (code) => {
+    for (const w of refWaiters52.splice(0)) w({ exitError: `ref52 exit ${code}` });
+  });
+  const refCall52 = (p) => new Promise((resolve, reject) => {
+    refWaiters52.push((reply) => {
+      if (reply && reply.exitError) reject(new Error(reply.exitError));
+      else if (reply && reply.error) reject(new Error(reply.error));
+      else resolve(reply);
+    });
+    refChild52.stdin.write(JSON.stringify({ path: p }) + "\n");
+  });
+  const rawSocketReq52 = (port, requestLine, headersLines) => new Promise((resolve, reject) => {
+    const sock = net52.connect(port, "127.0.0.1", () => {
+      sock.write(requestLine + "\r\n" + headersLines.join("\r\n") +
+        "\r\nConnection: close\r\n\r\n");
+    });
+    let data = "";
+    const timer = setTimeout(() => { sock.destroy(); resolve(data); }, 5000);
+    sock.on("data", (c) => data += c);
+    sock.on("end", () => { clearTimeout(timer); resolve(data); });
+    sock.on("error", (e) => { clearTimeout(timer); reject(e); });
+  });
+
+  const MITM52 = "/api/cli-tools/antigravity-mitm/alias";
+  const MFA52 = "/api/auth/mfa/status";
+  const QUOTA52 = "/api/free-pool/quota";
+  const auth52 = { cookie: `auth_token=${TOKENS.totp}` };
+  const cliAuth52 = { "x-9r-cli-token": CLI_TOKEN52 };
+
+  try {
+    const warm52 = await refCall52(QUOTA52);
+    check("batch52 referensi JS hidup 200", warm52.status, 200);
+
+    const s52 = await startSidecar({
+      YUR_API_RUST: "1", DATA_DIR: dataDir52, YUR_VERSION: "1.13.4",
+    });
+    try {
+      const matchRef52 = async (name, p, headers = auth52) => {
+        const ref = await refCall52(p);
+        const r = await rawReq(s52.port, p, headers);
+        check(name, [r.status, r.body, r.headers.vary],
+          [ref.status, ref.body, "Origin"]);
+        return r;
+      };
+      const matchRef52Full = async (name, p, headers = auth52) => {
+        const ref = await refCall52(p);
+        const r = await rawReq(s52.port, p, headers);
+        check(name, [r.status, r.body, r.headers.vary, r.headers["cache-control"]],
+          [ref.status, ref.body, "Origin", ref.cc]);
+        return r;
+      };
+      const expectFallback52 = async (name, p, headers = auth52, method = "GET") => {
+        const before = fallbackHits;
+        const r = await rawReq(s52.port, p, headers, method);
+        check(name, [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+          [200, true, p, before + 1]);
+        return r;
+      };
+
+      // --- MITM alias: GET read-only ---
+      const aliasAll = await matchRef52("batch52 mitm alias getAll", MITM52);
+      check("batch52 mitm alias getAll urutan kunci",
+        Object.keys(aliasAll.json.aliases),
+        ["2", "10", "antigravity", "cursor", "rusak", "kosong-null",
+         "teks", "angka", "array"]);
+      check("batch52 mitm alias getAll rusak null + urutan nested",
+        [aliasAll.json.aliases.rusak,
+         Object.keys(aliasAll.json.aliases.antigravity)],
+        [null, ["2", "10", "claude", "b"]]);
+      for (const [label, q] of [
+        ["tool objek", "?tool=antigravity"],
+        ["tool objek lain", "?tool=cursor"],
+        ["tool JSON rusak", "?tool=rusak"],
+        ["tool JSON null", "?tool=kosong-null"],
+        ["tool JSON string", "?tool=teks"],
+        ["tool JSON angka", "?tool=angka"],
+        ["tool JSON array", "?tool=array"],
+        ["tool tidak ada", "?tool=tidak-ada"],
+        ["tool kosong = getAll", "?tool="],
+        ["tool NUL strip", "?tool=antigravity%00"],
+        ["tool NUL saja", "?tool=%00"],
+        ["tool duplikat pertama", "?tool=antigravity&tool=cursor"],
+        ["tool plus = spasi", "?tool=antigravity+"],
+        ["tool query asing", "?tool=antigravity&x=1"],
+        ["tanpa tool query asing", "?x=1"],
+      ]) {
+        await matchRef52(`batch52 mitm alias ${label}`, MITM52 + q);
+      }
+      {
+        const r = await rawReq(s52.port, MITM52 + "?tool=antigravity", auth52);
+        check("batch52 mitm alias body tool persis",
+          r.json, { aliases: { "2": "two", "10": "ten", claude: "claude-3", b: "beta" } });
+      }
+
+      // --- Guard LOCAL_ONLY MITM alias ---
+      {
+        const anon = await rawReq(s52.port, MITM52, {});
+        check("batch52 mitm alias anon 403 lokal-only",
+          [anon.status, anon.json, anon.headers.vary],
+          [403, { error: "Local only: CLI token required" }, "Origin"]);
+        const nonLocal = await rawReq(s52.port, MITM52,
+          { ...auth52, "x-forwarded-for": "203.0.113.9" });
+        check("batch52 mitm alias sesi non-lokal 403 lokal-only",
+          [nonLocal.status, nonLocal.json, nonLocal.headers.vary],
+          [403, { error: "Local only: CLI token required" }, "Origin"]);
+        const noTotp = await rawReq(s52.port, MITM52,
+          { cookie: `auth_token=${TOKENS.plain}` });
+        check("batch52 mitm alias token tanpa totp saat MFA aktif 403 lokal-only",
+          [noTotp.status, noTotp.json],
+          [403, { error: "Local only: CLI token required" }]);
+        const cliRemote = await rawReq(s52.port, MITM52,
+          { ...cliAuth52, "x-forwarded-for": "203.0.113.9" });
+        const refCli = await refCall52(MITM52);
+        check("batch52 mitm alias CLI token non-lokal 200",
+          [cliRemote.status, cliRemote.body],
+          [refCli.status, refCli.body]);
+        setSettings52({ requireLogin: false });
+        const localAnon = await rawReq(s52.port, MITM52,
+          { host: `127.0.0.1:${s52.port}` });
+        check("batch52 mitm alias requireLogin=false lokal 200",
+          [localAnon.status, localAnon.body],
+          [refCli.status, refCli.body]);
+        const evilOrigin = await rawReq(s52.port, MITM52,
+          { origin: "https://evil.example" });
+        check("batch52 mitm alias origin asing 403",
+          evilOrigin.status, 403);
+        const remoteNoAuth = await rawReq(s52.port, MITM52,
+          { "x-forwarded-for": "203.0.113.9" });
+        check("batch52 mitm alias requireLogin=false non-lokal 403",
+          remoteNoAuth.status, 403);
+        setSettings52({ requireLogin: true });
+        await matchRef52("batch52 mitm alias pulih sesudah guard", MITM52);
+      }
+
+      // --- MITM alias: fallback Node ---
+      for (const [label, key, value] of [
+        ["BLOB tool", "blob", new Uint8Array([0, 255])],
+        ["BLOB getAll", "blob", new Uint8Array([0, 255])],
+        ["float 1.0 tool", "float", '{"a":1.0}'],
+        ["float 1.0 getAll", "float", '{"a":1.0}'],
+        ["unsafe integer tool", "unsafe", "9007199254740993"],
+        ["unsafe integer getAll", "unsafe", "9007199254740993"],
+      ]) {
+        setKv52("mitmAlias", key, value);
+        const p = label.endsWith("getAll") ? MITM52 : `${MITM52}?tool=${key}`;
+        await expectFallback52(`batch52 mitm alias ${label} fallback Node`, p);
+        delKv52("mitmAlias", key);
+      }
+      setKv52("mitmAlias", "constructor", '{"a":1}');
+      await expectFallback52("batch52 mitm alias getAll kunci warisan fallback Node",
+        MITM52);
+      await matchRef52("batch52 mitm alias tool constructor tetap dilayani",
+        MITM52 + "?tool=constructor");
+      delKv52("mitmAlias", "constructor");
+      setKv52("mitmAlias", "__proto__", '{"a":1}');
+      await expectFallback52("batch52 mitm alias getAll kunci __proto__ fallback Node",
+        MITM52);
+      await matchRef52("batch52 mitm alias tool __proto__ tetap dilayani",
+        MITM52 + "?tool=__proto__");
+      delKv52("mitmAlias", "__proto__");
+      seedMitm52();
+      await matchRef52("batch52 mitm alias pulih sesudah fallback", MITM52);
+      await matchRef52("batch52 mitm alias tool pulih sesudah fallback",
+        MITM52 + "?tool=antigravity");
+
+      // --- MITM alias: method/path/header varian ---
+      for (const method of ["POST", "PUT", "DELETE", "PATCH"]) {
+        await expectFallback52(`batch52 mitm alias ${method} fallback Node`,
+          MITM52, auth52, method);
+      }
+      {
+        const before = fallbackHits;
+        const r = await rawReq(s52.port, MITM52, auth52, "HEAD");
+        check("batch52 mitm alias HEAD fallback Node",
+          [r.status, fallbackHits], [200, before + 1]);
+      }
+      for (const [desc, p] of [
+        ["kapital", "/API/CLI-TOOLS/ANTIGRAVITY-MITM/ALIAS"],
+        ["trailing slash", "/api/cli-tools/antigravity-mitm/alias/"],
+        ["subpath", "/api/cli-tools/antigravity-mitm/alias/extra"],
+        ["persen-encode", "/api/cli-tools/antigravity-mitm/%61lias"],
+      ]) {
+        await expectFallback52(`batch52 mitm alias varian ${desc} fallback Node`,
+          p, auth52);
+      }
+      {
+        const before = fallbackHits;
+        const buf = await rawSocketReq52(s52.port,
+          `GET ${MITM52} HTTP/1.1`,
+          ["Host: 127.0.0.1", `Cookie: ${auth52.cookie}`,
+           `Cookie: ${auth52.cookie}`]);
+        check("batch52 mitm alias header cookie ganda fallback Node",
+          [buf.includes('"fallback":true'), fallbackHits], [true, before + 1]);
+      }
+      {
+        const before = fallbackHits;
+        const buf = await rawSocketReq52(s52.port,
+          `GET ${MITM52} HTTP/1.1`,
+          ["Host: 127.0.0.1", "X-9r-Cli-Token: a", "X-9r-Cli-Token: b"]);
+        check("batch52 mitm alias header cli ganda fallback Node",
+          [buf.includes('"fallback":true'), fallbackHits], [true, before + 1]);
+      }
+
+      // --- MFA status ---
+      {
+        const r = await matchRef52Full("batch52 mfa status state lengkap", MFA52);
+        check("batch52 mfa status tanpa secretEnc",
+          r.json, { enabled: true, backupCodesRemaining: 2,
+            enabledAt: "2026-01-02T03:04:05.000Z" });
+        check("batch52 mfa status body tidak memuat secret",
+          r.body.includes("secretEnc"), false);
+        check("batch52 mfa status cache-control no-store",
+          r.headers["cache-control"], "no-store");
+      }
+      // Guard: MFA aktif -> token tanpa totpVerified ditolak.
+      {
+        const anon = await rawReq(s52.port, MFA52, {});
+        check("batch52 mfa status anon 401",
+          [anon.status, anon.json, anon.headers.vary],
+          [401, { error: "Unauthorized" }, "Origin"]);
+        const noTotp = await rawReq(s52.port, MFA52,
+          { cookie: `auth_token=${TOKENS.plain}` });
+        check("batch52 mfa status token tanpa totp 401",
+          [noTotp.status, noTotp.json],
+          [401, { error: "Unauthorized" }]);
+        const cli = await rawReq(s52.port, MFA52, cliAuth52);
+        const ref = await refCall52(MFA52);
+        check("batch52 mfa status CLI token 200",
+          [cli.status, cli.body, cli.headers["cache-control"]],
+          [ref.status, ref.body, "no-store"]);
+      }
+      for (const [label, raw] of [
+        ["JSON rusak", "bukan-json"],
+        ["JSON null", "null"],
+        ["JSON string", '"halo"'],
+        ["JSON angka", "5"],
+        ["JSON true", "true"],
+        ["JSON array", "[1,2]"],
+        ["JSON kosong", ""],
+        ["enabled array + backup string + enabledAt kosong",
+          '{"enabled":[],"backupCodeHashes":"x","enabledAt":""}'],
+        ["enabled 0 + backup array + enabledAt null",
+          '{"enabled":0,"backupCodeHashes":["a","b"],"enabledAt":null}'],
+        ["enabled false + backup 1 + enabledAt angka",
+          '{"enabled":false,"backupCodeHashes":["a"],"enabledAt":123}'],
+        ["tanpa secretEnc dan backup",
+          '{"enabled":true,"secretEnc":{"s":1},"enabledAt":"x"}'],
+      ]) {
+        seedMfa52(raw);
+        await matchRef52Full(`batch52 mfa status ${label}`, MFA52);
+      }
+      seedMfa52(null);
+      await matchRef52Full("batch52 mfa status tanpa baris", MFA52);
+      for (const [label, value] of [
+        ["BLOB", new Uint8Array([0, 255])],
+        ["enabledAt float 1.0", '{"enabledAt":1.0}'],
+        ["enabledAt 1e-6", '{"enabledAt":1e-6}'],
+      ]) {
+        setKv52("dashboardMfa", "state", value);
+        await expectFallback52(`batch52 mfa status ${label} fallback Node`, MFA52);
+      }
+      seedMfa52();
+      await matchRef52Full("batch52 mfa status pulih sesudah fallback", MFA52);
+      // Method/path/header varian MFA.
+      for (const method of ["POST", "PUT", "DELETE", "PATCH"]) {
+        await expectFallback52(`batch52 mfa status ${method} fallback Node`,
+          MFA52, auth52, method);
+      }
+      {
+        const before = fallbackHits;
+        const r = await rawReq(s52.port, MFA52, auth52, "HEAD");
+        check("batch52 mfa status HEAD fallback Node",
+          [r.status, fallbackHits], [200, before + 1]);
+      }
+      for (const [desc, p] of [
+        ["kapital", "/API/AUTH/MFA/STATUS"],
+        ["trailing slash", "/api/auth/mfa/status/"],
+        ["subpath", "/api/auth/mfa/status/extra"],
+        ["persen-encode", "/api/auth/mfa/%73tatus"],
+      ]) {
+        await expectFallback52(`batch52 mfa status varian ${desc} fallback Node`,
+          p, auth52);
+      }
+      {
+        const before = fallbackHits;
+        const buf = await rawSocketReq52(s52.port,
+          `GET ${MFA52} HTTP/1.1`,
+          ["Host: 127.0.0.1", `Cookie: ${auth52.cookie}`,
+           `Cookie: ${auth52.cookie}`]);
+        check("batch52 mfa status header cookie ganda fallback Node",
+          [buf.includes('"fallback":true'), fallbackHits], [true, before + 1]);
+      }
+
+      // --- Free-pool quota ---
+      {
+        const r = await matchRef52("batch52 quota seed campuran", QUOTA52);
+        check("batch52 quota urutan kunci respons + row",
+          [Object.keys(r.json), Object.keys(r.json.rows[0])],
+          [["rows", "total"],
+           ["provider", "modelId", "displayName", "status", "source",
+            "routable", "connected", "connectionId", "limits", "learned",
+            "used", "exhausted", "exhaustedReason", "resetAtMs",
+            "contextWindow", "capabilities", "power", "fetchedAt",
+            "verifiedAt", "observedModelId", "observedAt",
+            "consecutiveFailures", "lastError", "lastSeenAt"]]);
+        check("batch52 quota total + urutan provider/modelId",
+          [r.json.total, r.json.rows.map((x) => `${x.provider}/${x.modelId}`)],
+          [7, ["alpha/a1", "anthropic/claude-free", "beta/b1", "gamma/g1",
+               "openai/gpt-free", "openai/gpt-mini", "zeta/z1"]]);
+        const byKey = Object.fromEntries(
+          r.json.rows.map((x) => [`${x.provider}/${x.modelId}`, x]));
+        check("batch52 quota tpm exhausted catalog (learned 0 diabaikan)",
+          [byKey["alpha/a1"].exhausted, byKey["alpha/a1"].exhaustedReason,
+           byKey["alpha/a1"].resetAtMs, byKey["alpha/a1"].connected,
+           byKey["alpha/a1"].connectionId],
+          [true, "tpm", FUT52 + 60000, false, null]);
+        check("batch52 quota cooldown menang",
+          [byKey["anthropic/claude-free"].exhausted,
+           byKey["anthropic/claude-free"].exhaustedReason,
+           byKey["anthropic/claude-free"].resetAtMs,
+           byKey["anthropic/claude-free"].connectionId],
+          [true, "cooldown", FUT52, "c4"]);
+        check("batch52 quota tpd catalog exhausted + koneksi nonaktif",
+          [byKey["beta/b1"].exhausted, byKey["beta/b1"].exhaustedReason,
+           byKey["beta/b1"].connectionId, byKey["beta/b1"].connected],
+          [true, "tpd", null, false]);
+        check("batch52 quota default tanpa baris kuota",
+          [byKey["gamma/g1"].used, byKey["gamma/g1"].learned,
+           byKey["gamma/g1"].limits, byKey["gamma/g1"].exhausted,
+           byKey["gamma/g1"].capabilities,
+           byKey["gamma/g1"].consecutiveFailures],
+          [{ rpm: 0, rpd: 0, tpm: 0, tpd: 0 },
+           { rpm: null, rpd: null, tpm: null, tpd: null },
+           { rpm: null, rpd: null, tpm: null, tpd: null }, false,
+           ["chat"], 0]);
+        check("batch52 quota rpm learned menang + connection priority",
+          [byKey["openai/gpt-free"].exhausted,
+           byKey["openai/gpt-free"].exhaustedReason,
+           byKey["openai/gpt-free"].resetAtMs,
+           byKey["openai/gpt-free"].limits.rpm,
+           byKey["openai/gpt-free"].learned.rpm,
+           byKey["openai/gpt-free"].connectionId],
+          [true, "rpm", FUT52 + 60000, 10, 3, "c2"]);
+        check("batch52 quota roll window -> used 0, learned tetap",
+          [byKey["openai/gpt-mini"].used,
+           byKey["openai/gpt-mini"].learned.rpd,
+           byKey["openai/gpt-mini"].exhausted,
+           byKey["openai/gpt-mini"].capabilities],
+          [{ rpm: 0, rpd: 0, tpm: 0, tpd: 0 }, 20, false, ["chat"]]);
+        check("batch52 quota rpd learned exhausted",
+          [byKey["zeta/z1"].exhausted, byKey["zeta/z1"].exhaustedReason,
+           byKey["zeta/z1"].resetAtMs, byKey["zeta/z1"].connectionId],
+          [true, "rpd", Math.floor(Date.now() / 86400000) * 86400000 + 86400000,
+           "c5"]);
+        // Katalog kosong.
+        db52.exec("DELETE FROM freeCatalog");
+        const empty = await matchRef52("batch52 quota katalog kosong", QUOTA52);
+        check("batch52 quota katalog kosong body",
+          [empty.status, empty.json], [200, { rows: [], total: 0 }]);
+        seedFree52();
+        // Limit katalog 0 = unknown (tidak dianggap 0 menghabiskan).
+        db52.exec("UPDATE freeCatalog SET rpmLimit = 0 WHERE provider = 'gamma' AND modelId = 'g1'");
+        db52.exec(`INSERT INTO freeQuota VALUES ('c2','gamma','g1',0,${FUT52},0,0,0,0,0,0,NULL,NULL,NULL,NULL,NULL,NULL,'2026-12-26T01:00:00.000Z')`);
+        {
+          const r0 = await matchRef52("batch52 quota limit katalog 0 = unknown",
+            QUOTA52);
+          const gamma = r0.json.rows.find((x) => x.provider === "gamma");
+          check("batch52 quota limit katalog 0 tidak exhausted",
+            [gamma.limits.rpm, gamma.exhausted, gamma.exhaustedReason],
+            [0, false, null]);
+        }
+        seedFree52();
+        seedQuota52();
+        // exhaustedUntil di masa lalu -> bukan cooldown.
+        db52.prepare("UPDATE freeQuota SET exhaustedUntil = 1 WHERE provider = 'zeta' AND modelId = 'z1'").run();
+        await matchRef52("batch52 quota exhaustedUntil lampau", QUOTA52);
+        seedQuota52();
+
+        // Fallback Node.
+        db52.exec("UPDATE freeCatalog SET displayName = X'00FF' WHERE provider = 'openai' AND modelId = 'gpt-free'");
+        await expectFallback52("batch52 quota BLOB displayName fallback Node", QUOTA52);
+        seedFree52();
+        db52.exec("UPDATE freeCatalog SET rpmLimit = 9007199254740993 WHERE provider = 'openai' AND modelId = 'gpt-free'");
+        await expectFallback52("batch52 quota unsafe integer fallback Node", QUOTA52);
+        seedFree52();
+        db52.exec(`UPDATE freeCatalog SET capabilities = '{"n":1.0}' WHERE provider = 'openai' AND modelId = 'gpt-free'`);
+        await expectFallback52("batch52 quota capabilities float 1.0 fallback Node", QUOTA52);
+        seedFree52();
+        db52.exec("UPDATE providerConnections SET priority = 'x' WHERE id = 'c2'");
+        await expectFallback52("batch52 quota priority string fallback Node", QUOTA52);
+        seedQuota52();
+        db52.exec("UPDATE freeQuota SET rpmUsed = 1e-6 WHERE provider = 'openai' AND modelId = 'gpt-free'");
+        await expectFallback52("batch52 quota REAL 1e-6 fallback Node", QUOTA52);
+        seedQuota52();
+        db52.exec("UPDATE freeQuota SET rpmUsed = 1e300 WHERE provider = 'openai' AND modelId = 'gpt-free'");
+        {
+          const big = await matchRef52("batch52 quota REAL 1e300 sama JS", QUOTA52);
+          const gpt = big.json.rows.find((x) => x.provider === "openai" &&
+            x.modelId === "gpt-free");
+          check("batch52 quota REAL 1e300 nilai dipertahankan",
+            gpt.used.rpm, 1e300);
+        }
+        seedQuota52();
+        db52.exec("UPDATE freeQuota SET rpmUsed = X'00FF' WHERE provider = 'openai' AND modelId = 'gpt-free'");
+        await expectFallback52("batch52 quota BLOB rpmUsed fallback Node", QUOTA52);
+        seedQuota52();
+        await matchRef52("batch52 quota pulih sesudah fallback", QUOTA52);
+
+        // Guard quota.
+        {
+          const anon = await rawReq(s52.port, QUOTA52, {});
+          check("batch52 quota anon 401",
+            [anon.status, anon.json], [401, { error: "Unauthorized" }]);
+          const noTotp = await rawReq(s52.port, QUOTA52,
+            { cookie: `auth_token=${TOKENS.plain}` });
+          check("batch52 quota token tanpa totp 401",
+            [noTotp.status, noTotp.json], [401, { error: "Unauthorized" }]);
+        }
+
+        // Method/path/header varian quota.
+        for (const method of ["POST", "PUT", "DELETE", "PATCH"]) {
+          await expectFallback52(`batch52 quota ${method} fallback Node`,
+            QUOTA52, auth52, method);
+        }
+        {
+          const before = fallbackHits;
+          const r = await rawReq(s52.port, QUOTA52, auth52, "HEAD");
+          check("batch52 quota HEAD fallback Node",
+            [r.status, fallbackHits], [200, before + 1]);
+        }
+        for (const [desc, p] of [
+          ["kapital", "/API/FREE-POOL/QUOTA"],
+          ["trailing slash", "/api/free-pool/quota/"],
+          ["subpath", "/api/free-pool/quota/extra"],
+          ["persen-encode", "/api/free-pool/%71uota"],
+        ]) {
+          await expectFallback52(`batch52 quota varian ${desc} fallback Node`,
+            p, auth52);
+        }
+        {
+          const before = fallbackHits;
+          const buf = await rawSocketReq52(s52.port,
+            `GET ${QUOTA52} HTTP/1.1`,
+            ["Host: 127.0.0.1", `Cookie: ${auth52.cookie}`,
+             `Cookie: ${auth52.cookie}`]);
+          check("batch52 quota header cookie ganda fallback Node",
+            [buf.includes('"fallback":true'), fallbackHits], [true, before + 1]);
+        }
+        for (const p of [
+          "/api/cli-tools/antigravity-mitm/alias/%2e%2e/settings",
+          "/api/auth/mfa/status/%2e%2e/settings",
+          "/api/free-pool/quota/%2e%2e/settings",
+        ]) {
+          const r = await rawReq(s52.port, p, auth52);
+          check(`batch52 traversal ${p} ditolak 404 (tidak proxy)`,
+            [r.status, r.json],
+            [404, { error: { message: "sidecar only proxies /v1/*", type: "sidecar_error" } }]);
+        }
+      }
+    } finally { s52.child.kill(); }
+
+    // --- Mode publik: 404 bila ditandai proxy publik; tanpa header normal ---
+    seedMitm52();
+    seedMfa52();
+    seedFree52();
+    seedQuota52();
+    const pub52 = await startSidecar({
+      YUR_API_RUST: "1", DATA_DIR: dataDir52, YUR_VERSION: "1.13.4",
+      YUR_PUBLIC_MODE: "1",
+    });
+    try {
+      for (const p of [MITM52, MFA52, QUOTA52]) {
+        const r = await rawReq(pub52.port, p, { "x-yur-public": "1", ...auth52 });
+        check(`batch52 mode publik ${p} 404`,
+          [r.status, r.json, r.headers.vary],
+          [404, { error: "Not found" }, "Origin"]);
+      }
+      for (const p of [MITM52, MFA52, QUOTA52]) {
+        const ref = await refCall52(p);
+        const r = await rawReq(pub52.port, p, auth52);
+        check(`batch52 mode publik tanpa header ${p} normal`,
+          [r.status, r.body, r.headers.vary],
+          [ref.status, ref.body, "Origin"]);
+      }
+    } finally { pub52.child.kill(); }
+  } finally {
+    refChild52.kill();
+    db52.close();
+  }
+}
+
 
 mock.close();
 db.close();
@@ -22100,7 +22874,7 @@ fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`golden-api: ${pass}/${pass + fail} pass`);
 // Total korpus dikunci persis: batch baru wajib menaikkan angka ini
 // bersama ledger paritas (docs/rust-parity-ledger.md), bukan diam-diam.
-const EXPECTED_GOLDEN_TOTAL = 3396;
+const EXPECTED_GOLDEN_TOTAL = 3525;
 if (pass + fail !== EXPECTED_GOLDEN_TOTAL) {
   console.error(`golden-api: total ${pass + fail} != terkunci ${EXPECTED_GOLDEN_TOTAL}`);
   process.exit(1);

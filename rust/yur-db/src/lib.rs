@@ -1901,6 +1901,34 @@ impl YurDb {
         }
     }
 
+    /// Baris `freeQuota` untuk GET /api/free-pool/quota (batch API
+    /// #52). Mirror `listFreeQuotaStates` di
+    /// `src/lib/db/repos/freePoolRepo.js`:
+    /// `SELECT * FROM freeQuota ORDER BY provider ASC, modelId ASC`.
+    /// `SELECT *` menjaga urutan kolom/rencana query sama dengan
+    /// driver JS. None bila ada BLOB / integer di luar safe JS /
+    /// REAL non-finite -> pemanggil fallback Node.
+    pub fn list_free_quota_rows(&self) -> Result<Option<Vec<serde_json::Value>>> {
+        self.rows_as_json_checked(
+            "SELECT * FROM freeQuota ORDER BY provider ASC, modelId ASC",
+            &[],
+        )
+    }
+
+    /// Baris `providerConnections` aktif untuk
+    /// `getProviderConnections({ isActive: true })` (batch API #52
+    /// free-pool quota). SQL identik:
+    /// `SELECT * FROM providerConnections WHERE isActive = ?` dengan
+    /// parameter 1. `SELECT *` menjaga rencana query/urutan baris
+    /// sama dengan driver JS. None bila ada BLOB / integer di luar
+    /// safe JS / REAL non-finite -> pemanggil fallback Node.
+    pub fn list_active_provider_connections(&self) -> Result<Option<Vec<serde_json::Value>>> {
+        self.rows_as_json_checked(
+            "SELECT * FROM providerConnections WHERE isActive = ?",
+            &[&1i64],
+        )
+    }
+
     /// Baris `yurCapabilityLabels` untuk GET /api/yur/routing/labels
     /// (batch API #51). Mirror `listCapabilityLabels` di
     /// `src/lib/db/repos/yurRepo.js`:

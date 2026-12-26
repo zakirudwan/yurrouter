@@ -29,6 +29,7 @@ mod evals;
 mod free_pool;
 mod health;
 mod keys_mut;
+mod mitm_mfa_freepool;
 mod models_list;
 mod models_mut;
 mod models_read;
@@ -208,6 +209,13 @@ async fn main() {
         // path tetap Node lewat proxy.
         .route("/api/yur/routing/labels", any(api_route))
         .route("/api/yur/routing/jobs", any(api_route))
+        // Batch API #52: GET /api/cli-tools/antigravity-mitm/alias
+        // (LOCAL_ONLY; PUT tetap Node) + GET /api/auth/mfa/status +
+        // GET /api/free-pool/quota read-only. Method lain/varian
+        // path tetap Node lewat proxy.
+        .route("/api/cli-tools/antigravity-mitm/alias", any(api_route))
+        .route("/api/auth/mfa/status", any(api_route))
+        .route("/api/free-pool/quota", any(api_route))
         .route("/api/settings/require-login", any(api_route))
         .route("/api/auth/status", any(api_route))
         // Batch API #2 berauth read-only (flag sama; selain GET
@@ -538,6 +546,7 @@ const API_BATCH_PATHS: &[&str] = &[
     "/api/yur/onboarding",
     "/api/free-pool/catalog",
     "/api/free-pool/sync",
+    "/api/free-pool/quota",
     "/api/yur/rtk/filters",
     "/api/yur/routing/config",
     "/api/yur/evals",
@@ -548,6 +557,8 @@ const API_BATCH_PATHS: &[&str] = &[
     "/api/yur/routing/autopromote",
     "/api/yur/routing/labels",
     "/api/yur/routing/jobs",
+    "/api/cli-tools/antigravity-mitm/alias",
+    "/api/auth/mfa/status",
     "/api/pxpipe/stats",
     "/api/pxpipe/logs",
     "/api/headroom/extras",
@@ -628,6 +639,9 @@ fn is_api_batch_path(decoded: &str) -> bool {
         || lower.starts_with("/api/yur/onboarding/")
         || lower.starts_with("/api/free-pool/catalog/")
         || lower.starts_with("/api/free-pool/sync/")
+        || lower.starts_with("/api/free-pool/quota/")
+        || lower.starts_with("/api/cli-tools/antigravity-mitm/alias/")
+        || lower.starts_with("/api/auth/mfa/status/")
         || lower.starts_with("/api/yur/rtk/filters/")
         || lower.starts_with("/api/yur/routing/config/")
         || lower.starts_with("/api/yur/evals/")
@@ -1113,6 +1127,7 @@ const API_BATCH2_PATHS: &[&str] = &[
     "/api/yur/onboarding",
     "/api/free-pool/catalog",
     "/api/free-pool/sync",
+    "/api/free-pool/quota",
     "/api/yur/rtk/filters",
     "/api/yur/routing/config",
     "/api/yur/evals",
@@ -1123,6 +1138,8 @@ const API_BATCH2_PATHS: &[&str] = &[
     "/api/yur/routing/autopromote",
     "/api/yur/routing/labels",
     "/api/yur/routing/jobs",
+    "/api/cli-tools/antigravity-mitm/alias",
+    "/api/auth/mfa/status",
     "/api/pxpipe/stats",
     "/api/pxpipe/logs",
     "/api/headroom/extras",
@@ -1497,7 +1514,10 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
             return Batch2::Fallback;
         }
         let merged = api::merge_settings(&raw, &headroom_url);
-        if path == "/api/headroom/extras" || path == "/api/cli-tools/cowork-settings" {
+        if path == "/api/headroom/extras"
+            || path == "/api/cli-tools/cowork-settings"
+            || path == "/api/cli-tools/antigravity-mitm/alias"
+        {
             // Gate LOCAL_ONLY dashboardGuard (batch #25
             // headroom extras, batch #45 cowork-settings)
             // mendahului auth umum: CLI sah, atau lokal
@@ -1576,6 +1596,78 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
                     ),
                     false,
                 )
+            }
+            "/api/cli-tools/antigravity-mitm/alias" => {
+                // Batch #52 read-only (LOCAL_ONLY): ?tool= truthy ->
+                // mitmKv.get(tool) || {}, tanpa tool -> getAll urut
+                // kvStore JS. PUT tetap Node.
+                match query_param(query.as_deref(), "tool").filter(|s| !s.is_empty()) {
+                    Some(tool) => {
+                        let key = strip_nul(&tool);
+                        match db.kv_get_scalar("mitmAlias", &key) {
+                            Ok(stored) => match
+                                mitm_mfa_freepool::mitm_alias_tool_response(stored.as_ref())
+                            {
+                                Some(v) => Batch2::Allow(v, false),
+                                None => Batch2::Fallback,
+                            },
+                            Err(_) => Batch2::Fallback,
+                        }
+                    }
+                    None => match db.kv_scope_rows_js_order("mitmAlias") {
+                        Ok(Some(rows)) => match
+                            mitm_mfa_freepool::mitm_alias_all_response(&rows)
+                        {
+                            Some(v) => Batch2::Allow(v, false),
+                            None => Batch2::Fallback,
+                        },
+                        _ => Batch2::Fallback,
+                    },
+                }
+            }
+            "/api/auth/mfa/status" => {
+                // Batch #52 read-only: kv dashboardMfa/state -> tiga
+                // field status (enabled/backupCodesRemaining/enabledAt),
+                // Cache-Control: no-store, tanpa secret.
+                match db.kv_get_scalar("dashboardMfa", "state") {
+                    Ok(stored) => match
+                        mitm_mfa_freepool::mfa_status_response(stored.as_ref())
+                    {
+                        Some(v) => Batch2::Allow(v, true),
+                        None => Batch2::Fallback,
+                    },
+                    Err(_) => Batch2::Fallback,
+                }
+            }
+            "/api/free-pool/quota" => {
+                // Batch #52 read-only: freeCatalog + freeQuota +
+                // koneksi aktif per provider, roll window kuota,
+                // exhausted per (provider, model).
+                let catalog = match db.list_free_catalog_entries(None, None) {
+                    Ok(Some(rows)) => rows,
+                    _ => return Batch2::Fallback,
+                };
+                let quota = match db.list_free_quota_rows() {
+                    Ok(Some(rows)) => rows,
+                    _ => return Batch2::Fallback,
+                };
+                let connections = match db.list_active_provider_connections() {
+                    Ok(Some(rows)) => rows,
+                    _ => return Batch2::Fallback,
+                };
+                let now_ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis() as i64)
+                    .unwrap_or(0);
+                match mitm_mfa_freepool::quota_response(
+                    &catalog,
+                    &quota,
+                    &connections,
+                    now_ms,
+                ) {
+                    Some(v) => Batch2::Allow(v, false),
+                    None => Batch2::Fallback,
+                }
             }
             "/api/free-pool/catalog" => {
                 // Batch #50 read-only: mode summary menghitung rollup per
@@ -5582,6 +5674,9 @@ async fn api_route(
         || path == "/api/yur/onboarding"
         || path == "/api/free-pool/catalog"
         || path == "/api/free-pool/sync"
+        || path == "/api/free-pool/quota"
+        || path == "/api/cli-tools/antigravity-mitm/alias"
+        || path == "/api/auth/mfa/status"
         || path == "/api/key-templates"
         || path == "/api/models"
         || path == "/api/pricing"
@@ -6129,6 +6224,27 @@ mod tests {
         assert!(!is_proxy_path(r"/api/yur/routing/jobs\..\settings"));
         assert!(!is_proxy_path("/api/yur/routing/labels-other"));
         assert!(!is_proxy_path("/api/yur/routing/jobs-other"));
+        // Batch #52: mitm alias + mfa status + free-pool quota
+        // persis + varian/subpath fallback, traversal bukan.
+        assert!(is_proxy_path("/api/cli-tools/antigravity-mitm/alias"));
+        assert!(is_proxy_path("/API/CLI-TOOLS/ANTIGRAVITY-MITM/ALIAS/"));
+        assert!(is_proxy_path("/api/cli-tools/antigravity-mitm/alias/extra"));
+        assert!(!is_proxy_path(
+            r"/api/cli-tools/antigravity-mitm/alias\..\settings"
+        ));
+        assert!(is_proxy_path("/api/auth/mfa/status"));
+        assert!(is_proxy_path("/API/AUTH/MFA/STATUS/"));
+        assert!(is_proxy_path("/api/auth/mfa/status/extra"));
+        assert!(!is_proxy_path(r"/api/auth/mfa/status\..\settings"));
+        assert!(is_proxy_path("/api/free-pool/quota"));
+        assert!(is_proxy_path("/API/FREE-POOL/QUOTA/"));
+        assert!(is_proxy_path("/api/free-pool/quota/extra"));
+        assert!(!is_proxy_path(r"/api/free-pool/quota\..\settings"));
+        assert!(!is_proxy_path(
+            "/api/cli-tools/antigravity-mitm/alias-other"
+        ));
+        assert!(!is_proxy_path("/api/auth/mfa/status-other"));
+        assert!(!is_proxy_path("/api/free-pool/quota-other"));
         // Batch #32: routing/decisions + chat persis +
         // varian/subpath fallback, traversal bukan; tiang
         // tetangga tetap bukan path batch.
