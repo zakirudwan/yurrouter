@@ -61,14 +61,14 @@ fn non_empty_trimmed(v: Option<&str>) -> bool {
 }
 
 /// Cermin isOidcConfigured (oidc.js).
-fn oidc_configured(settings: &Value) -> bool {
+pub(crate) fn oidc_configured(settings: &Value) -> bool {
     !trim_trailing_slashes(s(settings, "oidcIssuerUrl")).is_empty()
         && non_empty_trimmed(s(settings, "oidcClientId"))
         && non_empty_trimmed(s(settings, "oidcClientSecret"))
 }
 
 /// Cermin isSamlConfigured (saml.js): Boolean(entryPoint && cert).
-fn saml_configured(settings: &Value) -> bool {
+pub(crate) fn saml_configured(settings: &Value) -> bool {
     let truthy = |k: &str| match settings.get(k) {
         Some(Value::String(v)) => !v.is_empty(),
         Some(Value::Bool(b)) => *b,
@@ -368,6 +368,23 @@ pub fn normalize_feature_flags(raw: Option<&Value>) -> Value {
         }
     }
     Value::Object(out)
+}
+
+/// isEnabled(name) di server (featureFlags.js): env override
+/// (NEXT_PUBLIC_YUR_FEATURE_* lalu YUR_FEATURE_*) menang atas
+/// settings.featureFlags yang dinormalisasi (hanya boolean),
+/// default OFF. localStorage hanya ada di client.
+pub fn flag_enabled(name: &str, merged: &Value, env: &dyn Fn(&str) -> Option<String>) -> bool {
+    if !FEATURE_FLAGS.contains(&name) {
+        return false;
+    }
+    if let Some(from_env) = flag_env_override(name, env) {
+        return from_env;
+    }
+    normalize_feature_flags(merged.get("featureFlags"))
+        .get(name)
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
 }
 
 /// GET /api/settings persis route.js. None = bentuk yang tidak
@@ -1462,6 +1479,61 @@ pub fn pool_by_id_response(row: &Value) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn flag_enabled_env_precedence() {
+        use std::collections::HashMap;
+        let settings = json!({"featureFlags": {"sidebarPresets": true}});
+        let env_map = |pairs: &[(&str, &str)]| {
+            let mut m = HashMap::new();
+            for (k, v) in pairs {
+                m.insert((*k).to_string(), (*v).to_string());
+            }
+            move |k: &str| m.get(k).cloned()
+        };
+        let no_env = env_map(&[]);
+        assert!(flag_enabled("sidebarPresets", &settings, &no_env));
+        assert!(!flag_enabled(
+            "sidebarPresets",
+            &json!({"featureFlags": {"sidebarPresets": false}}),
+            &no_env
+        ));
+        assert!(!flag_enabled(
+            "sidebarPresets",
+            &json!({"featureFlags": {"sidebarPresets": "true"}}),
+            &no_env
+        ));
+        assert!(!flag_enabled(
+            "unknownFlag",
+            &json!({"featureFlags": {"unknownFlag": true}}),
+            &no_env
+        ));
+        // YUR_FEATURE_* menang atas settings, NEXT_PUBLIC_* menang atas YUR_FEATURE_*
+        assert!(!flag_enabled(
+            "sidebarPresets",
+            &settings,
+            &env_map(&[("YUR_FEATURE_SIDEBAR_PRESETS", "0")])
+        ));
+        assert!(flag_enabled(
+            "sidebarPresets",
+            &json!({"featureFlags": {"sidebarPresets": false}}),
+            &env_map(&[("YUR_FEATURE_SIDEBAR_PRESETS", " YES ")])
+        ));
+        assert!(!flag_enabled(
+            "sidebarPresets",
+            &settings,
+            &env_map(&[
+                ("YUR_FEATURE_SIDEBAR_PRESETS", "1"),
+                ("NEXT_PUBLIC_YUR_FEATURE_SIDEBAR_PRESETS", "off"),
+            ])
+        ));
+        // nilai env tak dikenal diabaikan -> jatuh ke settings
+        assert!(flag_enabled(
+            "sidebarPresets",
+            &settings,
+            &env_map(&[("YUR_FEATURE_SIDEBAR_PRESETS", "mungkin")])
+        ));
+    }
 
     #[test]
     fn require_login_defaults() {

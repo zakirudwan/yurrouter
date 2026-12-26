@@ -528,7 +528,7 @@ async function startSidecar(env, opts = {}) {
   for (const k of Object.keys(clean)) {
     if (k.startsWith("YUR_FEATURE_") || k.startsWith("NEXT_PUBLIC_YUR_FEATURE_") ||
         ["YUR_PUBLIC_MODE", "ENABLE_REQUEST_LOGS", "ENABLE_TRANSLATOR", "HEADROOM_URL",
-         "YUR_API_RUST", "YUR_API_RUST_WRITE", "DATA_DIR", "JWT_SECRET", "YUR_DB_PATH", "YUR_VERSION", "YUR_MASTER_SECRET", "YUR_INTERNAL_INVALIDATE_TOKEN", "YUR_INTERNAL_STATE_TOKEN", "MACHINE_ID_SALT", "TZ",
+         "YUR_API_RUST", "YUR_API_RUST_WRITE", "DATA_DIR", "JWT_SECRET", "YUR_DB_PATH", "YUR_VERSION", "YUR_MASTER_SECRET", "YUR_INTERNAL_INVALIDATE_TOKEN", "YUR_INTERNAL_STATE_TOKEN", "MACHINE_ID_SALT", "TZ", "INITIAL_PASSWORD",
          // Hermetik: proxy egress mesin dev/CI tidak boleh
          // membelokkan fallback sidecar ke mock upstream lokal
          // (providers anon/catalog jadi 200/502 palsu).
@@ -628,6 +628,22 @@ function refPatchSettings(raw) {
     refSettings(structuredClone(raw));
   return rest;
 }
+// Request mentah tanpa JSON.parse (route teks seperti /api/init).
+function rawReqText(port, p, headers = {}, method = "GET") {
+  return new Promise((resolve, reject) => {
+    const r = http.request({ host: "127.0.0.1", port, path: p, method, headers }, (res) => {
+      const parts = [];
+      res.on("data", (c) => parts.push(c));
+      res.on("end", () => {
+        resolve({ status: res.statusCode, headers: res.headers,
+          body: Buffer.concat(parts).toString("utf8") });
+      });
+    });
+    r.on("error", reject);
+    r.end();
+  });
+}
+
 // Request mentah (fetch melarang Host/Origin bebas).
 function rawReq(port, p, headers = {}, method = "GET") {
   return new Promise((resolve, reject) => {
@@ -20108,13 +20124,687 @@ extra = { nested = [true, { k = "v" }], num = 1.0 }
   } finally { pub48.child.kill(); }
 }
 
+// ===== Batch API #49: init + yur/onboarding read-only =====
+// GET /api/init = teks statis "Initialized" (publik, tanpa auth).
+// GET /api/yur/onboarding = guard route authorizeTrafficInspector
+// (sesi cookie penuh, BUKAN CLI/local) + flag sidebarPresets +
+// hitungan DB read-only. Referensi onboarding memakai route.js asli
+// lewat jiti di child process dengan DATA_DIR khusus (tidak berbagi
+// modul DB dengan golden batch lain), env per request.
+{
+  const net = await import("node:net");
+  const initRouteSrc49 = fs.readFileSync(
+    path.join(repoRoot, "src/app/api/init/route.js"), "utf8");
+  const onbRouteSrc49 = fs.readFileSync(
+    path.join(repoRoot, "src/app/api/yur/onboarding/route.js"), "utf8");
+  const trafficSrc49 = fs.readFileSync(
+    path.join(repoRoot, "src/lib/yur/trafficInspector.js"), "utf8");
+  const guardSrc49 = fs.readFileSync(
+    path.join(repoRoot, "src/dashboardGuard.js"), "utf8");
+  const flagOffMatch49 = onbRouteSrc49.match(/error: "(Onboarding nonaktif[^"]*)"/);
+  const flagOffMsg49 = flagOffMatch49 ? flagOffMatch49[1] : "";
+  const unauthMatch49 = trafficSrc49.match(/error: "(Unauthorized)"/);
+  const unauthMsg49 = unauthMatch49 ? unauthMatch49[1] : "";
+  const mfaMatch49 = trafficSrc49.match(/error: "(MFA diperlukan[^"]*)"/);
+  const mfaMsg49 = mfaMatch49 ? mfaMatch49[1] : "";
+  const publicPathsMatch49 = guardSrc49.match(
+    /const PUBLIC_API_PATHS = \[([\s\S]*?)\];/);
+  const publicPaths49 = publicPathsMatch49
+    ? [...publicPathsMatch49[1].matchAll(/"([^"]+)"/g)].map((m) => m[1])
+    : [];
+  const srcChecks49 = [
+    initRouteSrc49.includes('return new Response("Initialized", { status: 200 });'),
+    publicPaths49.includes("/api/health"),
+    publicPaths49.includes("/api/init"),
+    publicPaths49.includes("/api/version"),
+    guardSrc49.includes('const PUBLIC_MODE_PATHS = ["/api/health", "/api/version"];'),
+    onbRouteSrc49.includes("authorizeTrafficInspector(request)"),
+    onbRouteSrc49.includes('isEnabled("sidebarPresets")'),
+    onbRouteSrc49.includes("isDefaultInitialPassword(process.env.INITIAL_PASSWORD)"),
+    onbRouteSrc49.includes("!ssoPasswordLoginDisabledBy(settings)"),
+    onbRouteSrc49.includes("k.isActive === true"),
+    onbRouteSrc49.includes("c.isActive === true || c.isActive === 1"),
+    onbRouteSrc49.includes("hasConnection: activeConns > 0"),
+    onbRouteSrc49.includes("complete: status.hasConnection && status.hasKey && status.loginRequired && !status.passwordIsDefault"),
+    FEATURE_FLAGS.includes("sidebarPresets"),
+    unauthMsg49 === "Unauthorized",
+    mfaMsg49 === "MFA diperlukan: selesaikan verifikasi TOTP dulu",
+    flagOffMsg49 === "Onboarding nonaktif (flag sidebarPresets)",
+  ];
+  check("batch49 source assert init/onboarding",
+    srcChecks49, Array(srcChecks49.length).fill(true));
+
+  const dataDir49 = path.join(tmp, "data49");
+  fs.mkdirSync(path.join(dataDir49, "db"), { recursive: true });
+  fs.writeFileSync(path.join(dataDir49, "jwt-secret"), SECRET + "\n");
+  fs.writeFileSync(path.join(dataDir49, "machine-id"), "golden49-machine\n");
+  fs.mkdirSync(path.join(dataDir49, "auth"), { recursive: true });
+  fs.writeFileSync(path.join(dataDir49, "auth", "cli-secret"),
+    "golden49-cli-secret\n");
+  const CLI_TOKEN49 = createHash("sha256")
+    .update("golden49-machine" + "9r-cli-auth" + "golden49-cli-secret")
+    .digest("hex").substring(0, 16);
+  {
+    const seed49 = new DatabaseSync(path.join(dataDir49, "db", "data.sqlite"));
+    seed49.exec(`
+      PRAGMA journal_mode = WAL;
+      CREATE TABLE _meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      INSERT INTO _meta VALUES ('schemaVersion', '9');
+      CREATE TABLE settings (id INTEGER PRIMARY KEY CHECK (id = 1), data TEXT NOT NULL);
+      CREATE TABLE apiKeys (id TEXT PRIMARY KEY, key TEXT UNIQUE NOT NULL, name TEXT,
+        machineId TEXT, isActive INTEGER DEFAULT 1, createdAt TEXT NOT NULL,
+        accessRestricted INTEGER DEFAULT 0, accessAllow TEXT, rpmLimit INTEGER,
+        tpmLimit INTEGER, keyGroup TEXT, keyTemplate TEXT, routingRules TEXT,
+        quotaTokenDaily INTEGER, quotaTokenMonthly INTEGER,
+        quotaUsdDailyMicro INTEGER, quotaUsdMonthlyMicro INTEGER,
+        quotaIdrDaily INTEGER, quotaIdrMonthly INTEGER,
+        keyHash TEXT, keyPrefix TEXT, mustRotate INTEGER DEFAULT 0);
+      CREATE TABLE kv (scope TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL,
+        PRIMARY KEY (scope, key));
+      INSERT INTO kv VALUES ('yur', 'sessionVersion', '3');
+      INSERT INTO kv VALUES ('yur', 'revokedSessions', '{"jti-revoked": 9999999999}');
+      CREATE TABLE combos (id TEXT PRIMARY KEY, name TEXT UNIQUE NOT NULL, kind TEXT,
+        models TEXT NOT NULL, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL);
+      CREATE TABLE providerConnections (id TEXT PRIMARY KEY, provider TEXT NOT NULL,
+        authType TEXT NOT NULL, name TEXT, email TEXT, priority INTEGER,
+        isActive INTEGER DEFAULT 1, data TEXT NOT NULL, createdAt TEXT NOT NULL,
+        updatedAt TEXT NOT NULL);
+      INSERT INTO settings VALUES (1,
+        '{"requireLogin":true,"featureFlags":{"sidebarPresets":true}}');
+      INSERT INTO apiKeys (id, key, name, isActive, createdAt) VALUES
+        ('k1', 'hash:aaaa', 'Key Satu', 1, '2026-12-17T01:00:00.000Z'),
+        ('k2', 'hash:bbbb', 'Key Dua', 0, '2026-12-17T02:00:00.000Z'),
+        ('k3', 'hash:cccc', 'Key Tiga', 1, '2026-12-17T03:00:00.000Z');
+      INSERT INTO combos VALUES
+        ('c1','combo-1',NULL,'["m1"]','2026-12-17T01:00:00.000Z','2026-12-17T01:00:00.000Z'),
+        ('c2','combo-2',NULL,'["m2"]','2026-12-17T02:00:00.000Z','2026-12-17T02:00:00.000Z');
+      INSERT INTO providerConnections (id, provider, authType, isActive, data, createdAt, updatedAt) VALUES
+        ('p1','openai','apikey',1,'{}','2026-12-17T01:00:00.000Z','2026-12-17T01:00:00.000Z'),
+        ('p2','openai','apikey',0,'{}','2026-12-17T02:00:00.000Z','2026-12-17T02:00:00.000Z'),
+        ('p3','openai','apikey',1,'{}','2026-12-17T03:00:00.000Z','2026-12-17T03:00:00.000Z');
+    `);
+    seed49.close();
+  }
+
+  const refScript49 = path.join(tmp, "onboarding-ref49.mjs");
+  fs.writeFileSync(refScript49, [
+    'import readline from "node:readline";',
+    'const repo = process.env.GOLDEN_REPO;',
+    'const dataDir = process.env.GOLDEN_DATA_DIR;',
+    'process.env.DATA_DIR = dataDir;',
+    'const ENV_KEYS = ["INITIAL_PASSWORD", "YUR_FEATURE_SIDEBAR_PRESETS", "NEXT_PUBLIC_YUR_FEATURE_SIDEBAR_PRESETS"];',
+    'for (const k of ENV_KEYS) delete process.env[k];',
+    'console.log = (...a) => console.error(...a);',
+    'console.info = (...a) => console.error(...a);',
+    'const { createJiti } = await import(repo + "/node_modules/jiti/lib/jiti.mjs");',
+    'const jiti = createJiti(repo + "/package.json", { alias: { "@": repo + "/src", "open-sse": repo + "/open-sse" }, interopDefault: true });',
+    'const mod = await jiti.import(repo + "/src/app/api/yur/onboarding/route.js");',
+    'const rl = readline.createInterface({ input: process.stdin });',
+    'const out = (obj) => process.stdout.write("@@ONB@@" + JSON.stringify(obj) + "\\n");',
+    'for await (const line of rl) {',
+    '  if (!line.trim()) continue;',
+    '  const msg = JSON.parse(line);',
+    '  const saved = {};',
+    '  for (const k of ENV_KEYS) saved[k] = Object.prototype.hasOwnProperty.call(process.env, k) ? process.env[k] : undefined;',
+    '  for (const k of ENV_KEYS) { const v = msg.env ? msg.env[k] : undefined; if (v === undefined) delete process.env[k]; else process.env[k] = v; }',
+    '  try {',
+    '    const headers = {};',
+    '    if (msg.cookie) headers.cookie = msg.cookie;',
+    '    const req = new Request("http://localhost/api/yur/onboarding", { headers });',
+    '    req.cookies = { get: (name) => { const header = req.headers.get("cookie") || ""; for (const part of header.split(";")) { const eq = part.indexOf("="); if (eq < 0) continue; if (part.slice(0, eq).trim() === name) return { value: part.slice(eq + 1).trim() }; } return undefined; } };',
+    '    const res = await mod.GET(req);',
+    '    const body = await res.text();',
+    '    out({ status: res.status, body, ct: res.headers.get("content-type"), vary: res.headers.get("vary") });',
+    '  } catch (e) {',
+    '    out({ error: String((e && e.stack) || e) });',
+    '  } finally {',
+    '    for (const k of ENV_KEYS) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }',
+    '  }',
+    '}',
+  ].join("\n"));
+
+  const cleanRef49 = { ...process.env };
+  for (const k of Object.keys(cleanRef49)) {
+    if (k === "INITIAL_PASSWORD" || k === "DATA_DIR" || k === "JWT_SECRET" ||
+        k.startsWith("YUR_FEATURE_") || k.startsWith("NEXT_PUBLIC_YUR_FEATURE_")) {
+      delete cleanRef49[k];
+    }
+  }
+  const refChild49 = spawn(process.execPath, [refScript49], {
+    env: { ...cleanRef49, GOLDEN_REPO: repoRoot, GOLDEN_DATA_DIR: dataDir49 },
+    stdio: ["pipe", "pipe", "inherit"],
+  });
+  let refBuf49 = "";
+  const refWaiters49 = [];
+  refChild49.stdout.on("data", (chunk) => {
+    refBuf49 += chunk.toString("utf8");
+    let idx;
+    while ((idx = refBuf49.indexOf("\n")) >= 0) {
+      const line = refBuf49.slice(0, idx);
+      refBuf49 = refBuf49.slice(idx + 1);
+      const marker = line.indexOf("@@ONB@@");
+      if (marker < 0) continue;
+      const waiter = refWaiters49.shift();
+      if (waiter) waiter(JSON.parse(line.slice(marker + 7)));
+    }
+  });
+  refChild49.on("exit", (code) => {
+    for (const w of refWaiters49.splice(0)) w({ exitError: `ref49 exit ${code}` });
+  });
+  const refCall49 = (msg) => new Promise((resolve, reject) => {
+    refWaiters49.push((reply) => {
+      if (reply && reply.exitError) reject(new Error(reply.exitError));
+      else if (reply && reply.error) reject(new Error(reply.error));
+      else resolve(reply);
+    });
+    refChild49.stdin.write(JSON.stringify(msg) + "\n");
+  });
+  const refOnb49 = (opts = {}) => refCall49({
+    cookie: opts.cookie ? `auth_token=${opts.cookie}` : null,
+    env: {
+      INITIAL_PASSWORD: opts.initialPassword,
+      YUR_FEATURE_SIDEBAR_PRESETS: opts.featureEnv,
+      NEXT_PUBLIC_YUR_FEATURE_SIDEBAR_PRESETS: opts.publicFeatureEnv,
+    },
+  });
+  const rawSocketReq49 = (port, requestLine, headersLines) => new Promise((resolve, reject) => {
+    const sock = net.connect(port, "127.0.0.1", () => {
+      sock.write(requestLine + "\r\n" + headersLines.join("\r\n") +
+        "\r\nConnection: close\r\n\r\n");
+    });
+    let data = "";
+    const timer = setTimeout(() => { sock.destroy(); resolve(data); }, 5000);
+    sock.on("data", (c) => data += c);
+    sock.on("end", () => { clearTimeout(timer); resolve(data); });
+    sock.on("error", (e) => { clearTimeout(timer); reject(e); });
+  });
+
+  try {
+    const warm49 = await refOnb49({
+      cookie: TOKENS.plain, initialPassword: "rahasia-kuat",
+    });
+    const warmJson49 = JSON.parse(warm49.body);
+    check("batch49 referensi JS hidup 200",
+      [warm49.status, warmJson49.activeConns, warmJson49.activeKeys, warmJson49.combos],
+      [200, 2, 2, 2]);
+
+    const db49 = new DatabaseSync(path.join(dataDir49, "db", "data.sqlite"));
+    db49.exec("PRAGMA busy_timeout = 5000;");
+    const setSettings49 = (obj) =>
+      db49.prepare("INSERT OR REPLACE INTO settings VALUES (1, ?)")
+        .run(JSON.stringify(obj));
+    const baseSettings49 = () =>
+      ({ requireLogin: true, featureFlags: { sidebarPresets: true } });
+    const auth49 = { cookie: `auth_token=${TOKENS.plain}` };
+    const totpAuth49 = { cookie: `auth_token=${TOKENS.totp}` };
+    const cliAuth49 = { "x-9r-cli-token": CLI_TOKEN49 };
+    const rust49 = (port, p = "/api/yur/onboarding", headers = auth49, method = "GET") =>
+      rawReq(port, p, headers, method);
+    const matchRef49 = async (name, refOpts, rustPromise) => {
+      const ref = await refOnb49(refOpts);
+      const r = await rustPromise;
+      check(name, [r.status, r.body, r.headers.vary],
+        [ref.status, ref.body, "Origin"]);
+      return r;
+    };
+    const seedCombos49 = () => {
+      db49.prepare("DELETE FROM combos").run();
+      db49.prepare("INSERT INTO combos VALUES (?,?,?,?,?,?)")
+        .run("c1", "combo-1", null, '["m1"]',
+          "2026-12-17T01:00:00.000Z", "2026-12-17T01:00:00.000Z");
+      db49.prepare("INSERT INTO combos VALUES (?,?,?,?,?,?)")
+        .run("c2", "combo-2", null, '["m2"]',
+          "2026-12-17T02:00:00.000Z", "2026-12-17T02:00:00.000Z");
+    };
+    setSettings49(baseSettings49());
+    try {
+      const cli49 = await startSidecar({
+        YUR_API_RUST: "1", DATA_DIR: dataDir49, YUR_VERSION: "1.13.4",
+        INITIAL_PASSWORD: "rahasia-kuat",
+      });
+      try {
+        const hits49 = fallbackHits;
+
+        // --- /api/init (teks statis 200, publik, tanpa auth) ---
+        for (const [label, p, headers] of [
+          ["GET polos", "/api/init", {}],
+          ["GET query", "/api/init?x=1", {}],
+          ["GET cookie", "/api/init", auth49],
+        ]) {
+          const r = await rawReqText(cli49.port, p, headers);
+          check(`batch49 init ${label}`,
+            [r.status, r.body, r.headers["content-type"], r.headers.vary],
+            [200, "Initialized", "text/plain;charset=UTF-8", "Origin"]);
+        }
+        check("batch49 init jalur Rust tanpa fallback", fallbackHits, hits49);
+
+        // --- /api/yur/onboarding: guard route + body persis referensi ---
+        await matchRef49("batch49 onboarding anon 401",
+          { cookie: null, initialPassword: "rahasia-kuat" },
+          rust49(cli49.port, "/api/yur/onboarding", {}));
+        for (const [label, tok] of [
+          ["tanpa token", null],
+          ["garbage", TOKENS.garbage],
+          ["revoked", TOKENS.revoked],
+          ["expired", TOKENS.expired],
+          ["wrong-sv", TOKENS.wrongSv],
+          ["mfa-pending", TOKENS.mfa],
+        ]) {
+          const headers = tok ? { cookie: `auth_token=${tok}` } : {};
+          await matchRef49(`batch49 onboarding ${label} 401`,
+            { cookie: tok, initialPassword: "rahasia-kuat" },
+            rust49(cli49.port, "/api/yur/onboarding", headers));
+        }
+        const baseR49 = await matchRef49("batch49 onboarding sesi penuh 200",
+          { cookie: TOKENS.plain, initialPassword: "rahasia-kuat" },
+          rust49(cli49.port));
+        check("batch49 onboarding urutan kunci + nilai",
+          [Object.keys(baseR49.json), baseR49.json,
+           baseR49.headers["content-type"], baseR49.headers.vary],
+          [
+            ["hasConnection", "activeConns", "hasKey", "activeKeys",
+             "hasCombo", "combos", "loginRequired", "passwordIsDefault",
+             "complete"],
+            { hasConnection: true, activeConns: 2, hasKey: true,
+              activeKeys: 2, hasCombo: true, combos: 2,
+              loginRequired: true, passwordIsDefault: false, complete: true },
+            "application/json", "Origin",
+          ]);
+        check("batch49 onboarding tidak bocorkan rahasia",
+          baseR49.body.includes("rahasia-kuat") || baseR49.body.includes("hash:"),
+          false);
+        await matchRef49("batch49 onboarding query diabaikan",
+          { cookie: TOKENS.plain, initialPassword: "rahasia-kuat" },
+          rust49(cli49.port, "/api/yur/onboarding?x=1"));
+
+        // Hitungan aktif: hanya isActive 1/true; nol -> has* false + complete false.
+        db49.prepare("UPDATE providerConnections SET isActive = 0").run();
+        try {
+          const r = await matchRef49("batch49 tanpa koneksi aktif",
+            { cookie: TOKENS.plain, initialPassword: "rahasia-kuat" },
+            rust49(cli49.port));
+          check("batch49 tanpa koneksi aktif = hasConnection false",
+            [r.json.hasConnection, r.json.activeConns, r.json.complete],
+            [false, 0, false]);
+        } finally {
+          db49.prepare("UPDATE providerConnections SET isActive = 1 WHERE id IN ('p1','p3')").run();
+        }
+        db49.prepare("UPDATE apiKeys SET isActive = 0").run();
+        try {
+          const r = await matchRef49("batch49 tanpa key aktif",
+            { cookie: TOKENS.plain, initialPassword: "rahasia-kuat" },
+            rust49(cli49.port));
+          check("batch49 tanpa key aktif = hasKey false",
+            [r.json.hasKey, r.json.activeKeys, r.json.complete],
+            [false, 0, false]);
+        } finally {
+          db49.prepare("UPDATE apiKeys SET isActive = 1 WHERE id IN ('k1','k3')").run();
+        }
+        db49.prepare("DELETE FROM combos").run();
+        try {
+          const r = await matchRef49("batch49 tanpa combo",
+            { cookie: TOKENS.plain, initialPassword: "rahasia-kuat" },
+            rust49(cli49.port));
+          check("batch49 tanpa combo = hasCombo false",
+            [r.json.hasCombo, r.json.combos], [false, 0]);
+        } finally { seedCombos49(); }
+        // Nilai isActive aneh (teks/bukan 1) tidak dihitung aktif.
+        db49.prepare("UPDATE apiKeys SET isActive = 'abc' WHERE id = 'k1'").run();
+        db49.prepare("UPDATE providerConnections SET isActive = 2 WHERE id = 'p1'").run();
+        try {
+          const r = await matchRef49("batch49 isActive tipe aneh bukan aktif",
+            { cookie: TOKENS.plain, initialPassword: "rahasia-kuat" },
+            rust49(cli49.port));
+          check("batch49 isActive aneh hanya k3/p3 aktif",
+            [r.json.activeConns, r.json.activeKeys], [1, 1]);
+        } finally {
+          db49.prepare("UPDATE apiKeys SET isActive = 1 WHERE id = 'k1'").run();
+          db49.prepare("UPDATE providerConnections SET isActive = 1 WHERE id = 'p1'").run();
+        }
+
+        // Flag sidebarPresets: settings false/missing/non-boolean -> 503.
+        for (const [label, s] of [
+          ["false", { requireLogin: true, featureFlags: { sidebarPresets: false } }],
+          ["missing", { requireLogin: true }],
+          ["non-boolean", { requireLogin: true, featureFlags: { sidebarPresets: "true" } }],
+        ]) {
+          setSettings49(s);
+          try {
+            const r = await matchRef49(`batch49 flag ${label} 503`,
+              { cookie: TOKENS.plain, initialPassword: "rahasia-kuat" },
+              rust49(cli49.port));
+            check(`batch49 flag ${label} pesan persis`,
+              [r.status, r.json], [503, { error: flagOffMsg49 }]);
+          } finally { setSettings49(baseSettings49()); }
+        }
+        // Settings JSON rusak = {} (sama getSettings readRaw) -> flag default off 503.
+        db49.prepare("INSERT OR REPLACE INTO settings VALUES (1, ?)").run("bukan-json");
+        try {
+          await matchRef49("batch49 settings JSON rusak -> flag off 503",
+            { cookie: TOKENS.plain, initialPassword: "rahasia-kuat" },
+            rust49(cli49.port));
+        } finally { setSettings49(baseSettings49()); }
+
+        // requireLogin=false + cookie valid: 200, loginRequired false, complete false.
+        setSettings49({ requireLogin: false, featureFlags: { sidebarPresets: true } });
+        try {
+          const r = await matchRef49("batch49 requireLogin=false cookie 200",
+            { cookie: TOKENS.plain, initialPassword: "rahasia-kuat" },
+            rust49(cli49.port));
+          check("batch49 loginRequired=false -> complete false",
+            [r.json.loginRequired, r.json.complete], [false, false]);
+        } finally { setSettings49(baseSettings49()); }
+
+        // MFA aktif: middleware menolak token plain (401); route 403 hanya
+        // untuk token yang lolos middleware lewat CLI / lokal requireLogin=false.
+        db49.prepare("INSERT OR REPLACE INTO kv VALUES ('dashboardMfa','state',?)")
+          .run(JSON.stringify({ enabled: true }));
+        try {
+          const refMfaPlain = await refOnb49({
+            cookie: TOKENS.plain, initialPassword: "rahasia-kuat",
+          });
+          const rMfaPlain = await rust49(cli49.port);
+          check("batch49 MFA plain cookie guard 401 + route JS 403",
+            [rMfaPlain.status, rMfaPlain.json, rMfaPlain.headers.vary,
+             refMfaPlain.status, JSON.parse(refMfaPlain.body)],
+            [401, { error: unauthMsg49 }, "Origin",
+             403, { error: mfaMsg49 }]);
+          await matchRef49("batch49 MFA token totpVerified 200",
+            { cookie: TOKENS.totp, initialPassword: "rahasia-kuat" },
+            rust49(cli49.port, "/api/yur/onboarding", totpAuth49));
+          await matchRef49("batch49 MFA CLI token + plain cookie -> route 403",
+            { cookie: TOKENS.plain, initialPassword: "rahasia-kuat" },
+            rust49(cli49.port, "/api/yur/onboarding", { ...cliAuth49, ...auth49 }));
+          await matchRef49("batch49 MFA CLI token saja -> route 401",
+            { cookie: null, initialPassword: "rahasia-kuat" },
+            rust49(cli49.port, "/api/yur/onboarding", cliAuth49));
+          setSettings49({ requireLogin: false, featureFlags: { sidebarPresets: true } });
+          try {
+            await matchRef49("batch49 MFA lokal requireLogin=false + plain cookie -> route 403",
+              { cookie: TOKENS.plain, initialPassword: "rahasia-kuat" },
+              rust49(cli49.port, "/api/yur/onboarding",
+                { cookie: `auth_token=${TOKENS.plain}`, host: `127.0.0.1:${cli49.port}` }));
+            await matchRef49("batch49 requireLogin=false lokal anon -> route 401",
+              { cookie: null, initialPassword: "rahasia-kuat" },
+              rust49(cli49.port, "/api/yur/onboarding",
+                { host: `127.0.0.1:${cli49.port}` }));
+          } finally { setSettings49(baseSettings49()); }
+        } finally {
+          db49.prepare("DELETE FROM kv WHERE scope='dashboardMfa'").run();
+        }
+
+        // CLI token: middleware boleh, gate route tetap butuh cookie.
+        await matchRef49("batch49 CLI token saja tetap 401 (gate route)",
+          { cookie: null, initialPassword: "rahasia-kuat" },
+          rust49(cli49.port, "/api/yur/onboarding", cliAuth49));
+        await matchRef49("batch49 CLI token salah 401",
+          { cookie: null, initialPassword: "rahasia-kuat" },
+          rust49(cli49.port, "/api/yur/onboarding",
+            { "x-9r-cli-token": "0000000000000000" }));
+        await matchRef49("batch49 CLI token + cookie valid 200",
+          { cookie: TOKENS.plain, initialPassword: "rahasia-kuat" },
+          rust49(cli49.port, "/api/yur/onboarding", { ...cliAuth49, ...auth49 }));
+
+        // INITIAL_PASSWORD default/placeholder + settings.password + SSO.
+        const defaultPass49 = await startSidecar({
+          YUR_API_RUST: "1", DATA_DIR: dataDir49, YUR_VERSION: "1.13.4",
+        });
+        try {
+          const rDef = await matchRef49("batch49 INITIAL_PASSWORD absen -> default true",
+            { cookie: TOKENS.plain },
+            rust49(defaultPass49.port));
+          check("batch49 password default blokir complete",
+            [rDef.json.passwordIsDefault, rDef.json.complete], [true, false]);
+
+          setSettings49({ requireLogin: true, password: "$2a$hash",
+            featureFlags: { sidebarPresets: true } });
+          try {
+            const rStored = await matchRef49("batch49 settings.password tersimpan -> default false",
+              { cookie: TOKENS.plain },
+              rust49(defaultPass49.port));
+            check("batch49 password tersimpan -> complete true",
+              [rStored.json.passwordIsDefault, rStored.json.complete], [false, true]);
+          } finally { setSettings49(baseSettings49()); }
+
+          setSettings49({ requireLogin: true, authMode: "oidc", ssoType: "oidc",
+            oidcIssuerUrl: "https://idp.example///", oidcClientId: " cid ",
+            oidcClientSecret: "sec", featureFlags: { sidebarPresets: true } });
+          try {
+            const r = await matchRef49("batch49 SSO OIDC -> passwordIsDefault false",
+              { cookie: TOKENS.plain },
+              rust49(defaultPass49.port));
+            check("batch49 SSO OIDC lengkapi onboarding", r.json.complete, true);
+          } finally { setSettings49(baseSettings49()); }
+
+          setSettings49({ requireLogin: true, authMode: "sso", ssoType: "",
+            samlEntryPoint: "https://idp.example/saml", samlCert: "CERT",
+            featureFlags: { sidebarPresets: true } });
+          try {
+            await matchRef49("batch49 SSO sso+ssoType kosong+SAML saja -> tetap default",
+              { cookie: TOKENS.plain },
+              rust49(defaultPass49.port));
+          } finally { setSettings49(baseSettings49()); }
+
+          setSettings49({ requireLogin: true, authMode: "saml", ssoType: "",
+            samlEntryPoint: "https://idp.example/saml", samlCert: "CERT",
+            featureFlags: { sidebarPresets: true } });
+          try {
+            await matchRef49("batch49 SSO SAML -> passwordIsDefault false",
+              { cookie: TOKENS.plain },
+              rust49(defaultPass49.port));
+          } finally { setSettings49(baseSettings49()); }
+
+          setSettings49({ requireLogin: true, authMode: "both", ssoType: "oidc",
+            oidcIssuerUrl: "https://idp.example", oidcClientId: "cid",
+            oidcClientSecret: "sec", featureFlags: { sidebarPresets: true } });
+          try {
+            await matchRef49("batch49 SSO both -> tetap default",
+              { cookie: TOKENS.plain },
+              rust49(defaultPass49.port));
+          } finally { setSettings49(baseSettings49()); }
+
+          // Field SSO non-string: Rust tidak menebak koersi -> fallback Node.
+          setSettings49({ requireLogin: true, authMode: "oidc", ssoType: 1,
+            oidcIssuerUrl: "https://idp.example", oidcClientId: "cid",
+            oidcClientSecret: "sec", featureFlags: { sidebarPresets: true } });
+          try {
+            const before = fallbackHits;
+            const rFb = await rust49(defaultPass49.port);
+            check("batch49 SSO field non-string fallback Node",
+              [rFb.status, rFb.json?.fallback, rFb.json?.url, fallbackHits],
+              [200, true, "/api/yur/onboarding", before + 1]);
+          } finally { setSettings49(baseSettings49()); }
+        } finally { defaultPass49.child.kill(); }
+
+        for (const [label, val, expectDefault] of [
+          ["123456", "123456", true],
+          ["change-me", " change-me ", true],
+          ["changeme kapital", "ChangeMe", true],
+          ["string kosong", "", true],
+          ["bukan placeholder", "1234567", false],
+        ]) {
+          const extra49 = await startSidecar({
+            YUR_API_RUST: "1", DATA_DIR: dataDir49, YUR_VERSION: "1.13.4",
+            INITIAL_PASSWORD: val,
+          });
+          try {
+            const ref = await refOnb49({
+              cookie: TOKENS.plain, initialPassword: val,
+            });
+            const r = await rust49(extra49.port);
+            check(`batch49 INITIAL_PASSWORD ${label} default=${expectDefault}`,
+              [r.status, r.body, r.headers.vary, JSON.parse(r.body).passwordIsDefault],
+              [ref.status, ref.body, "Origin", expectDefault]);
+          } finally { extra49.child.kill(); }
+        }
+
+        // Env feature flag override menang atas settings.
+        const envOff49 = await startSidecar({
+          YUR_API_RUST: "1", DATA_DIR: dataDir49, YUR_VERSION: "1.13.4",
+          INITIAL_PASSWORD: "rahasia-kuat", YUR_FEATURE_SIDEBAR_PRESETS: "0",
+        });
+        try {
+          await matchRef49("batch49 env YUR_FEATURE_SIDEBAR_PRESETS=0 menang atas settings true",
+            { cookie: TOKENS.plain, initialPassword: "rahasia-kuat", featureEnv: "0" },
+            rust49(envOff49.port));
+        } finally { envOff49.child.kill(); }
+
+        setSettings49({ requireLogin: true, featureFlags: { sidebarPresets: false } });
+        try {
+          const envOn49 = await startSidecar({
+            YUR_API_RUST: "1", DATA_DIR: dataDir49, YUR_VERSION: "1.13.4",
+            INITIAL_PASSWORD: "rahasia-kuat", NEXT_PUBLIC_YUR_FEATURE_SIDEBAR_PRESETS: "1",
+          });
+          try {
+            await matchRef49("batch49 env NEXT_PUBLIC_...=1 menang atas settings false",
+              { cookie: TOKENS.plain, initialPassword: "rahasia-kuat", publicFeatureEnv: "1" },
+              rust49(envOn49.port));
+          } finally { envOn49.child.kill(); }
+        } finally { setSettings49(baseSettings49()); }
+
+        const envUnknown49 = await startSidecar({
+          YUR_API_RUST: "1", DATA_DIR: dataDir49, YUR_VERSION: "1.13.4",
+          INITIAL_PASSWORD: "rahasia-kuat", YUR_FEATURE_SIDEBAR_PRESETS: "mungkin",
+        });
+        try {
+          await matchRef49("batch49 env tak dikenal jatuh ke settings",
+            { cookie: TOKENS.plain, initialPassword: "rahasia-kuat", featureEnv: "mungkin" },
+            rust49(envUnknown49.port));
+        } finally { envUnknown49.child.kill(); }
+
+        // Bentuk DB ambigu (BLOB) -> fallback Node, lalu pulih.
+        db49.prepare("UPDATE apiKeys SET name = ? WHERE id = 'k1'")
+          .run(new Uint8Array([0, 255]));
+        try {
+          const before = fallbackHits;
+          const r = await rust49(cli49.port);
+          check("batch49 apiKeys BLOB fallback Node",
+            [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+            [200, true, "/api/yur/onboarding", before + 1]);
+        } finally {
+          db49.prepare("UPDATE apiKeys SET name = 'Key Satu' WHERE id = 'k1'").run();
+        }
+        await matchRef49("batch49 pulih sesudah fallback BLOB",
+          { cookie: TOKENS.plain, initialPassword: "rahasia-kuat" },
+          rust49(cli49.port));
+        // Settings non-objek (array) -> fallback Node (JS spread array).
+        db49.prepare("INSERT OR REPLACE INTO settings VALUES (1, ?)").run("[]");
+        try {
+          const before = fallbackHits;
+          const r = await rust49(cli49.port);
+          check("batch49 settings non-objek fallback Node",
+            [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+            [200, true, "/api/yur/onboarding", before + 1]);
+        } finally { setSettings49(baseSettings49()); }
+
+        // Varian method/path/header ganda/HEAD -> fallback Node.
+        for (const [desc, method, p] of [
+          ["POST", "POST", "/api/yur/onboarding"],
+          ["PUT", "PUT", "/api/yur/onboarding"],
+          ["DELETE", "DELETE", "/api/yur/onboarding"],
+          ["PATCH", "PATCH", "/api/yur/onboarding"],
+          ["kapital", "GET", "/API/YUR/ONBOARDING"],
+          ["trailing slash", "GET", "/api/yur/onboarding/"],
+          ["subpath", "GET", "/api/yur/onboarding/extra"],
+          ["persen-encode", "GET", "/api/yur/%6fnboarding"],
+        ]) {
+          const before = fallbackHits;
+          const r = await rawReq(cli49.port, p, auth49, method);
+          check(`batch49 onboarding varian ${desc} fallback Node`,
+            [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+            [200, true, p, before + 1]);
+        }
+        {
+          const before = fallbackHits;
+          const r = await rawReq(cli49.port, "/api/yur/onboarding", auth49, "HEAD");
+          check("batch49 onboarding HEAD fallback Node",
+            [r.status, fallbackHits], [200, before + 1]);
+        }
+        for (const [desc, method, p] of [
+          ["POST", "POST", "/api/init"],
+          ["PUT", "PUT", "/api/init"],
+          ["DELETE", "DELETE", "/api/init"],
+          ["kapital", "GET", "/API/INIT"],
+          ["trailing slash", "GET", "/api/init/"],
+          ["subpath", "GET", "/api/init/extra"],
+          ["persen-encode", "GET", "/api/%69nit"],
+        ]) {
+          const before = fallbackHits;
+          const r = await rawReq(cli49.port, p, {}, method);
+          check(`batch49 init varian ${desc} fallback Node`,
+            [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+            [200, true, p, before + 1]);
+        }
+        {
+          const before = fallbackHits;
+          const r = await rawReq(cli49.port, "/api/init", {}, "HEAD");
+          check("batch49 init HEAD fallback Node",
+            [r.status, fallbackHits], [200, before + 1]);
+        }
+        {
+          const before = fallbackHits;
+          const buf = await rawSocketReq49(cli49.port,
+            "GET /api/yur/onboarding HTTP/1.1",
+            ["Host: 127.0.0.1", `Cookie: ${auth49.cookie}`, `Cookie: ${auth49.cookie}`]);
+          check("batch49 onboarding header cookie ganda fallback Node",
+            [buf.includes('"fallback":true'), fallbackHits], [true, before + 1]);
+        }
+        {
+          const before = fallbackHits;
+          const buf = await rawSocketReq49(cli49.port,
+            "GET /api/init HTTP/1.1",
+            ["Host: 127.0.0.1", "x-yur-public: 1", "x-yur-public: 1"]);
+          check("batch49 init header x-yur-public ganda fallback Node",
+            [buf.includes('"fallback":true'), fallbackHits], [true, before + 1]);
+        }
+        for (const [label, p] of [
+          ["init", "/api/init/%2e%2e/settings"],
+          ["onboarding", "/api/yur/onboarding/%2e%2e/settings"],
+        ]) {
+          const r = await rawReq(cli49.port, p, auth49);
+          check(`batch49 ${label} traversal ditolak 404 (tidak proxy)`,
+            [r.status, r.json],
+            [404, { error: { message: "sidecar only proxies /v1/*", type: "sidecar_error" } }]);
+        }
+      } finally { cli49.child.kill(); }
+
+      // Mode publik: init + onboarding 404 bila ditandai proxy publik;
+      // tanpa header tetap perilaku normal.
+      const pub49 = await startSidecar({
+        YUR_API_RUST: "1", DATA_DIR: dataDir49, YUR_VERSION: "1.13.4",
+        INITIAL_PASSWORD: "rahasia-kuat", YUR_PUBLIC_MODE: "1",
+      });
+      try {
+        setSettings49(baseSettings49());
+        const rInitPub = await rawReqText(pub49.port, "/api/init", { "x-yur-public": "1" });
+        check("batch49 init mode publik 404",
+          [rInitPub.status, rInitPub.body, rInitPub.headers.vary],
+          [404, '{"error":"Not found"}', "Origin"]);
+        const rInitPriv = await rawReqText(pub49.port, "/api/init", {});
+        check("batch49 init mode publik tanpa header tetap 200",
+          [rInitPriv.status, rInitPriv.body], [200, "Initialized"]);
+        const rOnbPub = await rawReq(pub49.port, "/api/yur/onboarding",
+          { "x-yur-public": "1", ...auth49 });
+        check("batch49 onboarding mode publik 404",
+          [rOnbPub.status, rOnbPub.json, rOnbPub.headers.vary],
+          [404, { error: "Not found" }, "Origin"]);
+        await matchRef49("batch49 onboarding mode publik tanpa header normal",
+          { cookie: TOKENS.plain, initialPassword: "rahasia-kuat" },
+          rust49(pub49.port));
+      } finally { pub49.child.kill(); }
+    } finally { db49.close(); }
+  } finally {
+    refChild49.kill();
+  }
+}
+
 mock.close();
 db.close();
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`golden-api: ${pass}/${pass + fail} pass`);
 // Total korpus dikunci persis: batch baru wajib menaikkan angka ini
 // bersama ledger paritas (docs/rust-parity-ledger.md), bukan diam-diam.
-const EXPECTED_GOLDEN_TOTAL = 3074;
+const EXPECTED_GOLDEN_TOTAL = 3163;
 if (pass + fail !== EXPECTED_GOLDEN_TOTAL) {
   console.error(`golden-api: total ${pass + fail} != terkunci ${EXPECTED_GOLDEN_TOTAL}`);
   process.exit(1);
