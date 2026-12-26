@@ -104,7 +104,7 @@ fn utf16_slice(s: &str, start: usize, end: Option<usize>) -> Option<String> {
 }
 
 /// trim JS: White_Space + Line_Terminator + FEFF.
-fn js_trim(s: &str) -> String {
+pub(crate) fn js_trim(s: &str) -> String {
     s.trim_matches(|c: char| {
         matches!(
             c,
@@ -123,13 +123,18 @@ fn js_trim(s: &str) -> String {
 
 /// maskApiKey JS. Luar None = fallback (potongan
 /// membelah surrogate), dalam None = null JS.
-fn mask_api_key(key: Option<&str>) -> Option<Option<String>> {
+/// `""`/None -> null; string non-kosong yang setelah trim kosong
+/// (mis. `"   "`) -> `"***"` (JS: `"".charAt(0) + "***"`).
+pub(crate) fn mask_api_key(key: Option<&str>) -> Option<Option<String>> {
     let Some(key) = key else {
         return Some(None);
     };
+    if key.is_empty() {
+        return Some(None);
+    }
     let trimmed = js_trim(key);
     if trimmed.is_empty() {
-        return Some(None);
+        return Some(Some("***".to_string()));
     }
     let len16 = trimmed.encode_utf16().count();
     if len16 <= 12 {
@@ -1193,6 +1198,9 @@ mod tests {
     #[test]
     fn mask_dan_trim_js() {
         assert_eq!(mask_api_key(None), Some(None));
+        assert_eq!(mask_api_key(Some("")), Some(None));
+        assert_eq!(mask_api_key(Some("   ")), Some(Some("***".into())));
+        assert_eq!(mask_api_key(Some("\u{00a0}")), Some(Some("***".into())));
         assert_eq!(mask_api_key(Some("  abc  ")), Some(Some("a***".into())));
         assert_eq!(
             mask_api_key(Some("1234567890123")),

@@ -16,6 +16,7 @@ mod all_statuses;
 mod api;
 mod auto_promote;
 mod auto_tune;
+mod batch54;
 mod catalog;
 mod chat;
 mod claude_settings;
@@ -246,6 +247,14 @@ async fn main() {
         // Batch API #53: GET /api/providers/model-sync read-only.
         // Method lain/varian path tetap Node lewat proxy.
         .route("/api/providers/model-sync", any(api_route))
+        // Batch API #54: GET /api/usage/export + GET
+        // /api/auth/saml/metadata + GET /api/providers/web-login
+        // + GET /api/yur/fx-rate read-only. Method lain/varian
+        // path tetap Node lewat proxy.
+        .route("/api/usage/export", any(api_route))
+        .route("/api/auth/saml/metadata", any(api_route))
+        .route("/api/yur/fx-rate", any(api_route))
+        .route("/api/providers/web-login", any(api_route))
         // Batch API #12: PUT {isActive} + DELETE
         // providers/:id (flag tulis); batch #14 GET by id
         // read-only (flag API); statis/method lain Node.
@@ -276,12 +285,12 @@ async fn main() {
         .route("/api/usage/chart", any(api_route))
         // Batch API #21: usage request-details read-only
         // aman (baca DB + redaksi payload persis route
-        // JS); export tetap Node.
+        // JS).
         .route("/api/usage/request-details", any(api_route))
         // Batch API #23: usage stats/history read-only
         // aman via kanal state Node (pending/
-        // errorProvider); stream/export/[connectionId]
-        // tetap Node tidak didaftarkan.
+        // errorProvider); stream/[connectionId] tetap
+        // Node tidak didaftarkan. Export = batch #54.
         .route("/api/usage/stats", any(api_route))
         .route("/api/usage/history", any(api_route))
         // Batch usage-by-key: laporan per key read-only.
@@ -511,6 +520,7 @@ const API_BATCH_PATHS: &[&str] = &[
     "/api/proxy-pools",
     "/api/providers",
     "/api/providers/model-sync",
+    "/api/providers/web-login",
     "/api/keys",
     "/api/models",
     "/api/models/alias",
@@ -520,6 +530,9 @@ const API_BATCH_PATHS: &[&str] = &[
     "/api/usage/providers",
     "/api/usage/chart",
     "/api/usage/request-details",
+    "/api/usage/export",
+    "/api/auth/saml/metadata",
+    "/api/yur/fx-rate",
     "/api/usage/stats",
     "/api/usage/history",
     "/api/usage/keys",
@@ -618,6 +631,11 @@ fn is_api_batch_path(decoded: &str) -> bool {
         || lower.starts_with("/api/models/test/")
         // Subpath usage/request-details: sama.
         || lower.starts_with("/api/usage/request-details/")
+        // Batch #54: export + saml metadata + web-login + fx-rate.
+        || lower.starts_with("/api/usage/export/")
+        || lower.starts_with("/api/auth/saml/metadata/")
+        || lower.starts_with("/api/providers/web-login/")
+        || lower.starts_with("/api/yur/fx-rate/")
         // Subpath usage/stats + usage/history + usage/keys: sama.
         || lower.starts_with("/api/usage/stats/")
         || lower.starts_with("/api/usage/history/")
@@ -1099,6 +1117,7 @@ const API_BATCH2_PATHS: &[&str] = &[
     "/api/proxy-pools",
     "/api/providers",
     "/api/providers/model-sync",
+    "/api/providers/web-login",
     "/api/keys",
     "/api/models",
     "/api/models/alias",
@@ -1108,6 +1127,8 @@ const API_BATCH2_PATHS: &[&str] = &[
     "/api/usage/providers",
     "/api/usage/chart",
     "/api/usage/request-details",
+    "/api/usage/export",
+    "/api/yur/fx-rate",
     "/api/usage/stats",
     "/api/usage/history",
     "/api/usage/keys",
@@ -1490,6 +1511,9 @@ fn cached_readonly_db(path: &std::path::Path) -> Option<std::rc::Rc<yur_db::YurD
 enum Batch2 {
     Allow(serde_json::Value, bool), // (body, cache-control no-store)
     Reply(StatusCode, serde_json::Value),
+    /// Respons mentah (body + header tambahan; dipakai export
+    /// CSV/JSON batch #54). Vary: Origin selalu ditambahkan.
+    Raw(StatusCode, String, Vec<(&'static str, String)>),
     Deny(StatusCode, &'static str),
     DenyString(StatusCode, String),
     Fallback,
@@ -1616,6 +1640,84 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
                     ),
                     false,
                 )
+            }
+            "/api/usage/export" => {
+                // Batch #54 read-only: gate sesi penuh MFA-aware
+                // authorizeTrafficInspector, lalu export CSV/JSON
+                // streaming per 500 baris (maks 10.000 baris).
+                match route_session_full(&db, cookie.as_deref(), data_dir.as_deref()) {
+                    RouteSession::Full => {}
+                    RouteSession::Unauthorized => {
+                        return Batch2::Deny(StatusCode::UNAUTHORIZED, onboarding::AUTH_REQUIRED)
+                    }
+                    RouteSession::MfaRequired => {
+                        return Batch2::Deny(StatusCode::FORBIDDEN, onboarding::MFA_REQUIRED)
+                    }
+                    RouteSession::Fallback => return Batch2::Fallback,
+                }
+                let raw = batch54::RawExportQuery::from_query(query.as_deref());
+                let params = match batch54::parse_export_params(&raw) {
+                    batch54::ExportRequest::Run(params) => *params,
+                    batch54::ExportRequest::BadRequest(msg) => {
+                        return Batch2::Reply(
+                            StatusCode::BAD_REQUEST,
+                            serde_json::json!({ "error": msg }),
+                        )
+                    }
+                    batch54::ExportRequest::Fallback => return Batch2::Fallback,
+                };
+                let now_ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis() as i64)
+                    .unwrap_or(0);
+                match batch54::run_export(&db, &params, now_ms) {
+                    Some(resp) => Batch2::Raw(
+                        StatusCode::OK,
+                        resp.body,
+                        vec![
+                            ("content-type", resp.content_type.to_string()),
+                            ("content-disposition", resp.content_disposition),
+                            ("cache-control", "no-store".to_string()),
+                            ("x-export-limit", resp.export_limit.to_string()),
+                        ],
+                    ),
+                    None => Batch2::Fallback,
+                }
+            }
+            "/api/providers/web-login" => {
+                // Batch #54 read-only: tanpa ?provider (atau kosong) ->
+                // daftar provider + profil browser. ?provider=... (status
+                // sesi, bisa menyimpan koneksi) tetap Node.
+                let provider = query_param(query.as_deref(), "provider");
+                if provider.as_deref().is_some_and(|p| !p.is_empty()) {
+                    return Batch2::Fallback;
+                }
+                match batch54::web_login_list_response() {
+                    Some(v) => Batch2::Allow(v, false),
+                    None => Batch2::Fallback,
+                }
+            }
+            "/api/yur/fx-rate" => {
+                // Batch #54 read-only: jalur pasti-tanpa-jaringan saja
+                // (override manual atau cache segar). Fetch live/tulis
+                // cache tetap Node.
+                let now_ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis() as i64)
+                    .unwrap_or(0);
+                let (Ok(ov), Ok(cache)) = (
+                    db.kv_get_json("yur", "fxRateOverride"),
+                    db.kv_get_json("yur", "fxRateUsdIdr"),
+                ) else {
+                    return Batch2::Fallback;
+                };
+                let Some(rate) = api::fx_rate(ov.as_ref(), cache.as_ref(), now_ms) else {
+                    return Batch2::Fallback;
+                };
+                match batch54::finalize_fx(rate) {
+                    Some(v) => Batch2::Allow(v, false),
+                    None => Batch2::Fallback,
+                }
             }
             "/api/providers/model-sync" => {
                 // Batch #53 read-only: providerId wajib; settings dari
@@ -2814,6 +2916,18 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
             let mut r = json_response(&v);
             *r.status_mut() = status;
             r.headers_mut().insert("vary", "Origin".parse().unwrap());
+            r
+        }
+        Batch2::Raw(status, body, headers) => {
+            let mut r = Response::new(Body::from(body));
+            *r.status_mut() = status;
+            let h = r.headers_mut();
+            for (name, value) in headers {
+                if let Ok(v) = value.parse::<axum::http::HeaderValue>() {
+                    h.insert(name, v);
+                }
+            }
+            h.insert("vary", "Origin".parse().unwrap());
             r
         }
         Batch2::Deny(status, msg) => batch2_deny(status, msg),
@@ -4844,6 +4958,18 @@ async fn by_id_read(state: AppState, peer: SocketAddr, req: Request, kind: ByIdK
             r.headers_mut().insert("vary", "Origin".parse().unwrap());
             r
         }
+        Batch2::Raw(status, body, headers) => {
+            let mut r = Response::new(Body::from(body));
+            *r.status_mut() = status;
+            let h = r.headers_mut();
+            for (name, value) in headers {
+                if let Ok(v) = value.parse::<axum::http::HeaderValue>() {
+                    h.insert(name, v);
+                }
+            }
+            h.insert("vary", "Origin".parse().unwrap());
+            r
+        }
         Batch2::Deny(status, msg) => batch2_deny(status, msg),
         Batch2::DenyString(status, msg) => batch2_deny(status, &msg),
         Batch2::Fallback => proxy(State(state), ConnectInfo(peer), req).await,
@@ -5807,6 +5933,10 @@ async fn api_route(
         || path == "/api/pricing"
         || path == "/api/usage/chart"
         || path == "/api/usage/request-details"
+        || path == "/api/usage/export"
+        || path == "/api/auth/saml/metadata"
+        || path == "/api/providers/web-login"
+        || path == "/api/yur/fx-rate"
         || path == "/api/usage/keys"
         || path == "/api/models/test"
         || path == "/api/cli-tools/hermes-profiles"
@@ -5914,6 +6044,33 @@ async fn api_route(
         h.insert("content-type", "text/plain;charset=UTF-8".parse().unwrap());
         h.insert("vary", "Origin".parse().unwrap());
         return r;
+    }
+    if path == "/api/auth/saml/metadata" && method == axum::http::Method::GET {
+        // Batch #54: metadata SAML publik (PUBLIC_API_PATHS
+        // prefix /api/auth/saml). Hanya 404 saml_not_configured
+        // yang di-port; configured tetap Node
+        // (generateSamlMetadata). Method selain GET tetap
+        // Node (405/OPTIONS ditentukan upstream).
+        let db_path = state.db_path.clone();
+        let headroom_url = state.headroom_url.clone();
+        let not_configured = tokio::task::spawn_blocking(move || -> Option<bool> {
+            let db = cached_readonly_db(&db_path)?;
+            let raw = db.settings_raw().ok()?;
+            batch54::saml_not_configured(&raw, &headroom_url)
+        })
+        .await
+        .ok()
+        .flatten();
+        if not_configured == Some(true) {
+            let mut r = Response::new(Body::from(batch54::SAML_NOT_CONFIGURED_BODY));
+            *r.status_mut() = StatusCode::NOT_FOUND;
+            let h = r.headers_mut();
+            h.insert("content-type", "application/xml".parse().unwrap());
+            h.insert("cache-control", "no-cache".parse().unwrap());
+            h.insert("vary", "Origin".parse().unwrap());
+            return r;
+        }
+        return proxy(State(state), ConnectInfo(peer), req).await;
     }
     if path == "/api/headroom/extras"
         && query_param(req.uri().query(), "log").as_deref() != Some("1")
@@ -6054,13 +6211,23 @@ mod tests {
         assert!(!is_proxy_path("/api/models/extra"));
         assert!(!is_proxy_path(r"/api/models/..\settings"));
         // Batch #21: /api/usage/request-details + subpath
-        // fallback Node; export BUKAN path batch.
+        // fallback Node; export = batch #54.
         assert!(is_proxy_path("/api/usage/request-details"));
         assert!(is_proxy_path("/API/USAGE/REQUEST-DETAILS"));
         assert!(is_proxy_path("/api/usage/request-details/"));
         assert!(is_proxy_path("/api/usage/request-details/extra"));
         assert!(!is_proxy_path(r"/api/usage/request-details/..\settings"));
-        assert!(!is_proxy_path("/api/usage/export"));
+        // Batch #54: export + saml metadata + web-login + fx-rate.
+        assert!(is_proxy_path("/api/usage/export"));
+        assert!(is_proxy_path("/API/USAGE/EXPORT"));
+        assert!(is_proxy_path("/api/usage/export/"));
+        assert!(is_proxy_path("/api/auth/saml/metadata"));
+        assert!(is_proxy_path("/api/auth/saml/metadata/"));
+        assert!(is_proxy_path("/api/providers/web-login"));
+        assert!(is_proxy_path("/api/providers/web-login/"));
+        assert!(is_proxy_path("/api/yur/fx-rate"));
+        assert!(is_proxy_path("/API/YUR/FX-RATE/"));
+        assert!(!is_proxy_path(r"/api/usage/export/..\settings"));
         // Batch #23: usage/stats + usage/history persis +
         // subpath fallback Node; stream + internal state
         // BUKAN path batch (klien tidak bisa mencapainya).

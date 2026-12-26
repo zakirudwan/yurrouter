@@ -856,18 +856,37 @@ impl YurDb {
             let mut obj = serde_json::Map::new();
             let mut bad = false;
             for (i, col) in cols.iter().enumerate() {
-                let v: rusqlite::types::Value = row.get(i)?;
-                match &v {
-                    rusqlite::types::Value::Blob(_) => bad = true,
-                    rusqlite::types::Value::Integer(n)
-                        if n.unsigned_abs() > 9_007_199_254_740_991 =>
-                    {
-                        bad = true;
+                let json_v = match row.get_ref(i)? {
+                    rusqlite::types::ValueRef::Null => serde_json::Value::Null,
+                    rusqlite::types::ValueRef::Integer(n) => {
+                        if n.unsigned_abs() > 9_007_199_254_740_991 {
+                            bad = true;
+                        }
+                        serde_json::json!(n)
                     }
-                    rusqlite::types::Value::Real(f) if !f.is_finite() => bad = true,
-                    _ => {}
-                }
-                obj.insert(col.clone(), sql_value_to_json(v));
+                    rusqlite::types::ValueRef::Real(f) => {
+                        if !f.is_finite() {
+                            bad = true;
+                        }
+                        serde_json::Number::from_f64(f)
+                            .map(serde_json::Value::Number)
+                            .unwrap_or(serde_json::Value::Null)
+                    }
+                    // Teks non-UTF8: driver JS punya perilaku sendiri
+                    // (UTF-8 lossy / error); tidak dicerminkan -> fallback.
+                    rusqlite::types::ValueRef::Text(bytes) => match std::str::from_utf8(bytes) {
+                        Ok(s) => serde_json::Value::String(s.to_string()),
+                        Err(_) => {
+                            bad = true;
+                            serde_json::Value::Null
+                        }
+                    },
+                    rusqlite::types::ValueRef::Blob(_) => {
+                        bad = true;
+                        serde_json::Value::Null
+                    }
+                };
+                obj.insert(col.clone(), json_v);
             }
             Ok((bad, serde_json::Value::Object(obj)))
         })?;
@@ -1615,6 +1634,125 @@ impl YurDb {
         }
         sql.push_str(" ORDER BY id DESC LIMIT ?");
         params.push(rusqlite::types::Value::Integer(limit));
+        let bound: Vec<&dyn rusqlite::ToSql> =
+            params.iter().map(|v| v as &dyn rusqlite::ToSql).collect();
+        self.rows_as_json_checked(&sql, &bound)
+    }
+
+    /// Baris usageHistory untuk GET /api/usage/export (batch #54) —
+    /// cermin `getUsageHistory({...filters, limit, offset})` di
+    /// `src/lib/db/repos/usageRepo.js`: SELECT kolom yang sama +
+    /// WHERE urutan provider, model, connectionId, status,
+    /// timestamp >= ?, timestamp <= ? + ORDER BY id ASC LIMIT ?
+    /// (+ OFFSET ? bila offset truthy). None bila ada BLOB,
+    /// integer di luar safe JS, REAL non-finite, atau teks non-UTF8
+    /// -> pemanggil fallback Node.
+    #[allow(clippy::too_many_arguments)]
+    pub fn usage_history_export_page(
+        &self,
+        provider: Option<&str>,
+        model: Option<&str>,
+        connection_id: Option<&str>,
+        status: Option<&str>,
+        start_iso: Option<&str>,
+        end_iso: Option<&str>,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Option<Vec<serde_json::Value>>> {
+        let mut conds: Vec<&str> = Vec::new();
+        let mut params: Vec<rusqlite::types::Value> = Vec::new();
+        for (cond, value) in [
+            ("provider = ?", provider),
+            ("model = ?", model),
+            ("connectionId = ?", connection_id),
+            ("status = ?", status),
+            ("timestamp >= ?", start_iso),
+            ("timestamp <= ?", end_iso),
+        ] {
+            if let Some(v) = value {
+                conds.push(cond);
+                params.push(rusqlite::types::Value::Text(v.to_string()));
+            }
+        }
+        let mut sql = String::from(
+            "SELECT timestamp, provider, model, connectionId, apiKey, endpoint, \
+             cost, status, tokens, requestId, attemptSeq FROM usageHistory",
+        );
+        if !conds.is_empty() {
+            sql.push_str(&format!(" WHERE {}", conds.join(" AND ")));
+        }
+        sql.push_str(" ORDER BY id ASC LIMIT ?");
+        params.push(rusqlite::types::Value::Integer(limit));
+        if offset != 0 {
+            sql.push_str(" OFFSET ?");
+            params.push(rusqlite::types::Value::Integer(offset));
+        }
+        let bound: Vec<&dyn rusqlite::ToSql> =
+            params.iter().map(|v| v as &dyn rusqlite::ToSql).collect();
+        self.rows_as_json_checked(&sql, &bound)
+    }
+
+    /// Baris yurRoutingLog untuk GET /api/usage/export sumber
+    /// `routing` (batch #54) — cermin `listRoutingDecisions({
+    /// mode, limit, offset, since, until, provider, model,
+    /// status })` di `src/lib/db/repos/yurRepo.js`: SELECT * +
+    /// WHERE urutan mode, createdAt >= ?, createdAt <= ?,
+    /// (chosenModel LIKE ? OR actualModel LIKE ?),
+    /// (chosenModel = ? OR actualModel = ?), outcome = ? +
+    /// ORDER BY id DESC LIMIT ? (+ OFFSET ? bila offset truthy).
+    /// None bila ada BLOB, integer di luar safe JS, REAL
+    /// non-finite, atau teks non-UTF8 -> fallback Node.
+    #[allow(clippy::too_many_arguments)]
+    pub fn routing_log_export_page(
+        &self,
+        mode: Option<&str>,
+        since: Option<&str>,
+        until: Option<&str>,
+        provider: Option<&str>,
+        model: Option<&str>,
+        status: Option<&str>,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Option<Vec<serde_json::Value>>> {
+        let mut conds: Vec<&str> = Vec::new();
+        let mut params: Vec<rusqlite::types::Value> = Vec::new();
+        if let Some(v) = mode {
+            conds.push("mode = ?");
+            params.push(rusqlite::types::Value::Text(v.to_string()));
+        }
+        if let Some(v) = since {
+            conds.push("createdAt >= ?");
+            params.push(rusqlite::types::Value::Text(v.to_string()));
+        }
+        if let Some(v) = until {
+            conds.push("createdAt <= ?");
+            params.push(rusqlite::types::Value::Text(v.to_string()));
+        }
+        if let Some(v) = provider {
+            conds.push("(chosenModel LIKE ? OR actualModel LIKE ?)");
+            let pattern = format!("{v}/%");
+            params.push(rusqlite::types::Value::Text(pattern.clone()));
+            params.push(rusqlite::types::Value::Text(pattern));
+        }
+        if let Some(v) = model {
+            conds.push("(chosenModel = ? OR actualModel = ?)");
+            params.push(rusqlite::types::Value::Text(v.to_string()));
+            params.push(rusqlite::types::Value::Text(v.to_string()));
+        }
+        if let Some(v) = status {
+            conds.push("outcome = ?");
+            params.push(rusqlite::types::Value::Text(v.to_string()));
+        }
+        let mut sql = String::from("SELECT * FROM yurRoutingLog");
+        if !conds.is_empty() {
+            sql.push_str(&format!(" WHERE {}", conds.join(" AND ")));
+        }
+        sql.push_str(" ORDER BY id DESC LIMIT ?");
+        params.push(rusqlite::types::Value::Integer(limit));
+        if offset != 0 {
+            sql.push_str(" OFFSET ?");
+            params.push(rusqlite::types::Value::Integer(offset));
+        }
         let bound: Vec<&dyn rusqlite::ToSql> =
             params.iter().map(|v| v as &dyn rusqlite::ToSql).collect();
         self.rows_as_json_checked(&sql, &bound)
@@ -2648,5 +2786,153 @@ mod tests {
             .execute_batch("CREATE TABLE yurRoutingLog (id INTEGER PRIMARY KEY, mode TEXT);")
             .unwrap();
         assert_eq!(empty.routing_decision_counts().unwrap(), Some((0, 0, 0)));
+    }
+
+    #[test]
+    fn export_usage_dan_routing_page() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE usageHistory (
+               id INTEGER PRIMARY KEY AUTOINCREMENT,
+               timestamp TEXT, provider TEXT, model TEXT, connectionId TEXT,
+               apiKey TEXT, endpoint TEXT, cost REAL, status TEXT,
+               tokens TEXT, requestId TEXT, attemptSeq INTEGER
+             );
+             INSERT INTO usageHistory
+               (timestamp, provider, model, connectionId, apiKey, endpoint, cost, status, tokens, requestId, attemptSeq)
+               VALUES
+               ('2026-01-01T00:00:00.000Z', 'openai', 'gpt', 'c1', 'sk-raw', '/v1/chat', 0.5, 'ok', '{\"prompt_tokens\":2}', 'r1', 1),
+               ('2026-01-02T00:00:00.000Z', 'anthropic', 'claude', 'c2', NULL, '/v1/chat', 0, 'error', NULL, NULL, NULL),
+               ('2026-01-03T00:00:00.000Z', 'openai', 'gpt', 'c1', 'sk-raw2', '/v1/chat', 0.25, 'ok', '{}', 'r3', 2);
+             CREATE TABLE yurRoutingLog (
+               id INTEGER PRIMARY KEY AUTOINCREMENT,
+               createdAt TEXT, mode TEXT, chosenModel TEXT, actualModel TEXT,
+               outcome TEXT, shadowDiffers INTEGER, reasons TEXT, judge TEXT
+             );
+             INSERT INTO yurRoutingLog
+               (createdAt, mode, chosenModel, actualModel, outcome, shadowDiffers, reasons, judge)
+               VALUES
+               ('2026-01-01T00:00:00.000Z', 'live', 'openai/gpt', 'anthropic/claude', 'ok', 0, '[]', NULL),
+               ('2026-01-02T00:00:00.000Z', 'shadow', 'anthropic/claude', 'anthropic/claude', 'error', 1, '[1]', '{\"a\":1}'),
+               ('2026-01-03T00:00:00.000Z', 'live', 'openai/gpt-4', 'openai/gpt', 'ok', 1, '[]', NULL);",
+        )
+        .unwrap();
+        let db = YurDb { conn };
+
+        let all = db
+            .usage_history_export_page(None, None, None, None, None, None, 10, 0)
+            .unwrap()
+            .unwrap();
+        assert_eq!(all.len(), 3);
+        assert_eq!(all[0]["apiKey"], "sk-raw");
+        assert_eq!(all[1]["apiKey"], serde_json::Value::Null);
+        // Urutan kolom SELECT = urutan getUsageHistory JS.
+        let keys: Vec<&str> = all[0]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            keys,
+            [
+                "timestamp",
+                "provider",
+                "model",
+                "connectionId",
+                "apiKey",
+                "endpoint",
+                "cost",
+                "status",
+                "tokens",
+                "requestId",
+                "attemptSeq"
+            ]
+        );
+        // Filter + urutan WHERE + LIMIT/OFFSET.
+        let filtered = db
+            .usage_history_export_page(
+                Some("openai"),
+                Some("gpt"),
+                Some("c1"),
+                Some("ok"),
+                Some("2026-01-01T00:00:00.000Z"),
+                Some("2026-01-02T00:00:00.000Z"),
+                10,
+                0,
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0]["timestamp"], "2026-01-01T00:00:00.000Z");
+        let page = db
+            .usage_history_export_page(None, None, None, None, None, None, 1, 1)
+            .unwrap()
+            .unwrap();
+        assert_eq!(page.len(), 1);
+        assert_eq!(page[0]["provider"], "anthropic");
+        let page2 = db
+            .usage_history_export_page(None, None, None, None, None, None, 1, 2)
+            .unwrap()
+            .unwrap();
+        assert_eq!(page2[0]["requestId"], "r3");
+
+        // Routing: id DESC + semua filter.
+        let routing = db
+            .routing_log_export_page(None, None, None, None, None, None, 10, 0)
+            .unwrap()
+            .unwrap();
+        assert_eq!(routing.len(), 3);
+        assert_eq!(routing[0]["id"], 3);
+        let rfiltered = db
+            .routing_log_export_page(
+                Some("live"),
+                Some("2026-01-01T00:00:00.000Z"),
+                Some("2026-01-03T00:00:00.000Z"),
+                Some("openai"),
+                Some("openai/gpt"),
+                Some("ok"),
+                10,
+                0,
+            )
+            .unwrap()
+            .unwrap();
+        // id=3 (openai/gpt-4 vs openai/gpt) dan id=1 cocok keduanya.
+        assert_eq!(rfiltered.len(), 2);
+        assert_eq!(rfiltered[0]["id"], 3);
+        assert_eq!(rfiltered[1]["id"], 1);
+        let rpage = db
+            .routing_log_export_page(None, None, None, None, None, None, 1, 1)
+            .unwrap()
+            .unwrap();
+        assert_eq!(rpage[0]["id"], 2);
+
+        // Tipe tidak aman -> None.
+        db.conn
+            .execute_batch("UPDATE usageHistory SET tokens = x'00' WHERE id = 1;")
+            .unwrap();
+        assert_eq!(
+            db.usage_history_export_page(None, None, None, None, None, None, 10, 0)
+                .unwrap(),
+            None
+        );
+        db.conn
+            .execute_batch("UPDATE usageHistory SET tokens = CAST(x'FF' AS TEXT) WHERE id = 1;")
+            .unwrap();
+        assert_eq!(
+            db.usage_history_export_page(None, None, None, None, None, None, 10, 0)
+                .unwrap(),
+            None
+        );
+        db.conn
+            .execute_batch(
+                "UPDATE yurRoutingLog SET shadowDiffers = 9007199254740992 WHERE id = 1;",
+            )
+            .unwrap();
+        assert_eq!(
+            db.routing_log_export_page(None, None, None, None, None, None, 10, 0)
+                .unwrap(),
+            None
+        );
     }
 }

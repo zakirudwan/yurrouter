@@ -569,13 +569,20 @@ pub fn js_date_ms(v: &Value) -> Option<i64> {
     if b.len() < 10 || b[4] != b'-' || b[7] != b'-' {
         return None;
     }
-    let num = |a: usize, z: usize| s.get(a..z)?.parse::<i64>().ok();
+    let num = |a: usize, z: usize| -> Option<i64> {
+        let part = s.get(a..z)?;
+        if part.is_empty() || !part.bytes().all(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        part.parse::<i64>().ok()
+    };
     let (y, mo, d) = (num(0, 4)?, num(5, 7)?, num(8, 10)?);
     if !(1..=12).contains(&mo) || !(1..=31).contains(&d) {
         return None;
     }
     let (mut hh, mut mi, mut ss, mut ms) = (0i64, 0i64, 0i64, 0i64);
     let mut idx = 10;
+    let mut frac_nonzero = false;
     if idx < b.len() {
         if b[idx] != b'T' && b[idx] != b' ' {
             return None;
@@ -587,11 +594,16 @@ pub fn js_date_ms(v: &Value) -> Option<i64> {
         }
         mi = num(idx + 3, idx + 5)?;
         idx += 5;
+        let mut has_seconds = false;
         if b.get(idx) == Some(&b':') {
             ss = num(idx + 1, idx + 3)?;
             idx += 3;
+            has_seconds = true;
         }
         if b.get(idx) == Some(&b'.') {
+            if !has_seconds {
+                return None;
+            }
             let start = idx + 1;
             let mut end = start;
             while end < b.len() && b[end].is_ascii_digit() {
@@ -601,6 +613,7 @@ pub fn js_date_ms(v: &Value) -> Option<i64> {
             if frac.is_empty() {
                 return None;
             }
+            frac_nonzero = frac.bytes().any(|c| c != b'0');
             let mut padded = frac.to_string();
             while padded.len() < 3 {
                 padded.push('0');
@@ -616,22 +629,37 @@ pub fn js_date_ms(v: &Value) -> Option<i64> {
             b'+' | b'-' => {
                 let sign = if b[idx] == b'-' { -1 } else { 1 };
                 let rest = &s[idx + 1..];
+                let digits = |part: &str| -> Option<i64> {
+                    if part.is_empty() || !part.bytes().all(|c| c.is_ascii_digit()) {
+                        return None;
+                    }
+                    part.parse::<i64>().ok()
+                };
                 let (oh, om) = if let Some((h, m)) = rest.split_once(':') {
-                    (h.parse::<i64>().ok()?, m.parse::<i64>().ok()?)
+                    if h.len() != 2 || m.len() != 2 {
+                        return None;
+                    }
+                    (digits(h)?, digits(m)?)
                 } else if rest.len() == 4 {
-                    (rest[..2].parse().ok()?, rest[2..].parse().ok()?)
+                    (digits(&rest[..2])?, digits(&rest[2..])?)
                 } else if rest.len() == 2 {
-                    (rest.parse().ok()?, 0)
+                    (digits(rest)?, 0)
                 } else {
                     return None;
                 };
+                if !(0..=23).contains(&oh) || !(0..=59).contains(&om) {
+                    return None;
+                }
                 offset_ms = sign * (oh * 60 + om) * 60_000;
                 idx = b.len();
             }
             _ => return None,
         }
     }
-    if idx != b.len() || hh > 24 || mi > 59 || ss > 60 {
+    if idx != b.len() || hh > 24 || mi > 59 || ss > 59 {
+        return None;
+    }
+    if hh == 24 && (mi != 0 || ss != 0 || ms != 0 || frac_nonzero) {
         return None;
     }
     // Days from civil (Howard Hinnant), tanpa crate tanggal.
@@ -1694,6 +1722,33 @@ mod tests {
             js_date_ms(&json!("2026-12-18T01:00:00.000Z"))
         );
         assert_eq!(js_date_ms(&json!("bukan tanggal")), None);
+        // Batas Date.parse JS: jam 24 hanya 24:00:00.000, offset
+        // ±HH:MM dalam 00..23 : 00..59, detik 60 ditolak.
+        assert_eq!(
+            js_date_ms(&json!("2026-12-20T24:00:00.000Z")),
+            js_date_ms(&json!("2026-12-21T00:00:00.000Z"))
+        );
+        for bad in [
+            "2026-12-20T24:00:00.001Z",
+            "2026-12-20T24:30:00Z",
+            "2026-12-20T10:20:30+24:00",
+            "2026-12-20T10:20:30+00:60",
+            "2026-12-20T10:20:60Z",
+            "2026-12-20T10:20:30+1:20",
+            "2026-12-20T10:20:30-1:20",
+            "2026-12-20T+1:20:00Z",
+            "2026-12-20T10:20.5Z",
+            "2026-12-20T10:20.000Z",
+            "2026-12-20T24:00.000Z",
+            "2026-12-20T24:00:00.0001Z",
+        ] {
+            assert_eq!(js_date_ms(&json!(bad)), None, "{bad}");
+        }
+        assert_eq!(
+            js_date_ms(&json!("2026-12-20T24:00:00.0000Z")),
+            js_date_ms(&json!("2026-12-21T00:00:00.000Z"))
+        );
+        assert!(js_date_ms(&json!("2026-12-20T10:20:30+23:59")).is_some());
     }
     #[test]
     fn providers_strip_sort_and_compatible_name() {
@@ -1818,6 +1873,24 @@ mod tests {
             now
         )
         .is_none());
+        // setAt yang ditolak Date.parse JS (jam 24 non-nol, offset
+        // tidak valid) -> fallback Node, bukan fetchedAt karangan.
+        for bad in [
+            "2026-12-20T24:30:00Z",
+            "2026-12-20T24:00:01Z",
+            "2026-12-20T24:00:00.500Z",
+            "2026-12-20T10:20:30+24:00",
+            "2026-12-20T10:20:30+00:60",
+            "2026-12-20T10:20:60Z",
+            "2026-12-20T10:20.5Z",
+            "2026-12-20T24:00.000Z",
+            "2026-12-20T24:00:00.0001Z",
+        ] {
+            assert!(
+                fx_rate(Some(&json!({"rate": 1, "setAt": bad})), Some(&cache), now).is_none(),
+                "{bad}"
+            );
+        }
     }
 
     #[test]

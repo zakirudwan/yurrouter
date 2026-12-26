@@ -8006,7 +8006,7 @@ try {
 
 // ===== Batch API #21: usage request-details read-only =====
 // GET /api/usage/request-details (baca DB + redaksi
-// payload). Export tetap Node. Konstanta diekstrak
+// payload). Export kini batch #54. Konstanta diekstrak
 // source JS hidup; referensi mereplikasi route +
 // getRequestDetails dengan parseInt/Date/spread/
 // redaksi JS hidup + node:sqlite SQL identik.
@@ -8280,11 +8280,11 @@ try {
   check("request-details fallback header x-yur-public ganda",
     [dupR.includes("200"), fallbackHits], [true, hitsDupR + 1]);
   const hitsExp = fallbackHits;
-  check("request-details export tidak didaftarkan (404, nol fallback)",
+  check("request-details export batch54 dilayani Rust tanpa fallback",
     [(await rawReq(rdMain.port,
        "/api/usage/export?source=request-details&format=json", auth)).status,
      fallbackHits],
-    [404, hitsExp]);
+    [200, hitsExp]);
   setSettings({ requireLogin: false });
   check("request-details requireLogin=false lokal 200 + origin asing 401",
     [(await rawReq(rdMain.port, "/api/usage/request-details",
@@ -23771,13 +23771,930 @@ extra = { nested = [true, { k = "v" }], num = 1.0 }
 }
 
 
+// ===== Batch API #54: usage export + SAML metadata + web-login + fx-rate =====
+// GET /api/usage/export (CSV/JSON, 3 sumber, gate sesi penuh MFA-aware
+// authorizeTrafficInspector), GET /api/auth/saml/metadata (publik; hanya 404
+// saml_not_configured yang di-port), GET /api/providers/web-login (daftar
+// provider + profil browser; tanpa ?provider), GET /api/yur/fx-rate (override
+// manual / cache kv segar saja; fetch live tetap Node). Referensi memakai
+// route.js asli lewat jiti di child process dengan DATA_DIR khusus; status,
+// body byte, Content-Type, Content-Disposition, Cache-Control, X-Export-Limit,
+// dan Vary dibandingkan persis.
+{
+  const net54 = await import("node:net");
+  const dataDir54 = path.join(tmp, "data54");
+  fs.mkdirSync(path.join(dataDir54, "db"), { recursive: true });
+  fs.writeFileSync(path.join(dataDir54, "jwt-secret"), SECRET + "\n");
+  fs.writeFileSync(path.join(dataDir54, "machine-id"), "golden54-machine\n");
+  fs.mkdirSync(path.join(dataDir54, "auth"), { recursive: true });
+  fs.writeFileSync(path.join(dataDir54, "auth", "cli-secret"),
+    "golden54-cli-secret\n");
+  const profilesDir54 = path.join(dataDir54, "browser-profiles");
+  fs.mkdirSync(profilesDir54, { recursive: true });
+  for (const d of ["default", "B", "a", "é-profile", "z-profile",
+    "web-login", "10", "2"]) {
+    fs.mkdirSync(path.join(profilesDir54, d), { recursive: true });
+  }
+  fs.writeFileSync(path.join(profilesDir54, "file.txt"), "x");
+
+  const CLI_TOKEN54 = createHash("sha256")
+    .update("golden54-machine" + "9r-cli-auth" + "golden54-cli-secret")
+    .digest("hex").substring(0, 16);
+
+  const db54 = new DatabaseSync(path.join(dataDir54, "db", "data.sqlite"));
+  db54.exec("PRAGMA busy_timeout = 5000;");
+  db54.exec(`
+    PRAGMA journal_mode = WAL;
+    CREATE TABLE _meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    INSERT INTO _meta VALUES ('schemaVersion', '10');
+    INSERT INTO _meta VALUES ('backupSchemaVersion', '10');
+    CREATE TABLE settings (id INTEGER PRIMARY KEY CHECK (id = 1), data TEXT NOT NULL);
+    INSERT INTO settings VALUES (1, '{"requireLogin":true}');
+    CREATE TABLE kv (scope TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL,
+      PRIMARY KEY (scope, key));
+    INSERT INTO kv VALUES ('yur', 'sessionVersion', '3');
+    INSERT INTO kv VALUES ('yur', 'revokedSessions', '{}');
+    CREATE TABLE usageHistory (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      timestamp TEXT NOT NULL,
+      provider TEXT,
+      model TEXT,
+      connectionId TEXT,
+      apiKey TEXT,
+      endpoint TEXT,
+      promptTokens INTEGER DEFAULT 0,
+      completionTokens INTEGER DEFAULT 0,
+      cost REAL DEFAULT 0,
+      status TEXT,
+      tokens TEXT,
+      meta TEXT,
+      requestId TEXT,
+      attemptSeq INTEGER);
+    CREATE TABLE requestDetails (
+      id TEXT PRIMARY KEY,
+      timestamp TEXT NOT NULL,
+      provider TEXT,
+      model TEXT,
+      connectionId TEXT,
+      status TEXT,
+      data TEXT NOT NULL);
+    CREATE TABLE yurRoutingLog (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      createdAt TEXT NOT NULL,
+      mode TEXT NOT NULL DEFAULT 'live',
+      sessionId TEXT,
+      apiKeyHash TEXT,
+      promptChars INTEGER,
+      score INTEGER,
+      tier TEXT,
+      strategy TEXT,
+      reasons TEXT,
+      steps TEXT,
+      chosenModel TEXT,
+      actualModel TEXT,
+      candidates TEXT,
+      escalations TEXT,
+      outcome TEXT,
+      latencyMs INTEGER,
+      costMicroUsd INTEGER,
+      shadowDiffers INTEGER DEFAULT 0,
+      judge TEXT);
+  `);
+
+  const setSettings54 = (obj) =>
+    db54.prepare("INSERT OR REPLACE INTO settings VALUES (1, ?)")
+      .run(JSON.stringify(obj));
+  const setKv54 = (scope, key, value) =>
+    db54.prepare("INSERT OR REPLACE INTO kv VALUES (?, ?, ?)")
+      .run(scope, key, value);
+  const delKv54 = (scope, key) =>
+    db54.prepare("DELETE FROM kv WHERE scope = ? AND key = ?").run(scope, key);
+
+  const insUsage54 = db54.prepare(`INSERT INTO usageHistory
+    (timestamp, provider, model, connectionId, apiKey, endpoint, cost, status,
+     tokens) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  const insRouting54 = db54.prepare(`INSERT INTO yurRoutingLog
+    (createdAt, mode, sessionId, apiKeyHash, promptChars, score, tier,
+     strategy, reasons, steps, chosenModel, actualModel, candidates,
+     escalations, outcome, latencyMs, costMicroUsd, shadowDiffers, judge)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  const insRd54 = db54.prepare(`INSERT INTO requestDetails
+    (id, timestamp, provider, model, connectionId, status, data)
+    VALUES (?, ?, ?, ?, ?, ?, ?)`);
+
+  const clearUsage54 = () => {
+    db54.exec("DELETE FROM usageHistory;");
+    try { db54.exec("DELETE FROM sqlite_sequence WHERE name = 'usageHistory'"); }
+    catch {}
+  };
+  const clearRouting54 = () => {
+    db54.exec("DELETE FROM yurRoutingLog;");
+    try { db54.exec("DELETE FROM sqlite_sequence WHERE name = 'yurRoutingLog'"); }
+    catch {}
+  };
+
+  const seedBase54 = () => {
+    clearUsage54();
+    for (const row of [
+      ["2026-12-20T00:00:00.000Z", "openai", "gpt-4o", "conn-1",
+        "sk-1234567890abcdef", "/v1/chat/completions", 0.001234, "success",
+        '{"prompt_tokens":10,"completion_tokens":5}'],
+      ["2026-12-20T01:00:00.000Z", "anthropic", "claude-3", null,
+        null, null, null, "error",
+        '{"input_tokens":7,"output_tokens":9}'],
+      ["2026-12-20T02:00:00.000Z", "=cmd|calc", "+SUM(A1)", null,
+        "sk-rahasia-panjang-sekali", null, null, "@x", null],
+      ["2026-12-20T03:00:00.000Z", 'comma,quote"provider',
+        "line\nbreak", "conn,4", "sk-abcdefghijklmnop", null, 0,
+        "  =1+2",
+        '{"prompt_tokens":0,"completion_tokens":null,"input_tokens":3,"output_tokens":4}'],
+      ["2026-12-21T00:00:00.000Z", "openai", "gpt-4o-mini", "conn-1",
+        "sk-zzzzzzzzzzzzzzzz", null, 12.5, "success", "bukan-json"],
+      ["2026-12-21T01:00:00.000Z", "-minus", "%persen", "conn-6",
+        "   sk-spasi-panjang-sekali   ", "=nod", 1, "|pipe",
+        '{"prompt_tokens":null,"input_tokens":null,"completion_tokens":3}'],
+      ["2026-12-21T02:00:00.000Z", "openai", "gpt-4o", "conn-7",
+        "   abc   ", "", -0.5, "success",
+        '{"prompt_tokens":1.5,"completion_tokens":2.5}'],
+      ["2026-12-21T03:00:00.000Z", "openai", "gpt-4o", "conn-8",
+        "   ", null, 0, "success",
+        '{"prompt_tokens":1,"completion_tokens":1}'],
+    ]) insUsage54.run(...row);
+
+    clearRouting54();
+    for (const row of [
+      ["2026-12-20T00:00:00.000Z", "smart", "sess-1", "hash-1", 123, 80,
+        "mid", "smart-ladder", '["a","b"]', '[{"step":1}]',
+        "openai/gpt-4o", "openai/gpt-4o-mini", '["openai/gpt-4o"]', "[]",
+        "fallback", 42, 1000, 1,
+        '{"model":"j","tier":"x","cached":false}'],
+      ["2026-12-20T01:00:00.000Z", "live", null, "hash-2", 0, null, null,
+        null, "rusak", null, "anthropic/claude-3", null,
+        '{"not":"array"}', "null", "success", null, 0, 0, null],
+      ["2026-12-20T02:00:00.000Z", "smart", "sess,3", null, 5, 0, "low",
+        "direct", '["a,b","c\\"d"]', "[]", "openai/gpt-4o",
+        "openai/gpt-4o", "[]", "[]", "success", 5, 0, 0,
+        '{"note":"quoted \\"x\\""}'],
+      ["2026-12-19T00:00:00.000Z", "smart", null, "hash-4", 1, 1, "low",
+        "direct", "[]", "[]", null, null, "[]", "[]", "error", 1, 0, 0,
+        "null"],
+      ["2026-12-20T03:00:00.000Z", "smart", "sess-5", "hash-5", 2, 2,
+        "low", "direct", "[]", "[]", "google/gemini", "google/gemini",
+        "[]", "[]", "success", 3, 0, 2, null],
+    ]) insRouting54.run(...row);
+
+    db54.exec("DELETE FROM requestDetails;");
+    for (const row of [
+      ["rd-1", "2026-12-20T00:00:00.000Z", "openai", "gpt-4o", "conn-1",
+        "success", JSON.stringify({
+          id: "rd-1", timestamp: "2026-12-20T00:00:00.000Z",
+          provider: "openai", model: "gpt-4o", connectionId: "conn-1",
+          status: "success",
+          tokens: { prompt_tokens: 12, completion_tokens: 6 },
+          latency: 123.4,
+          request: { prompt: "rahasia-request" },
+          providerRequest: { body: "rahasia-provider-request" },
+          providerResponse: { raw: "rahasia-provider-response" },
+          response: { text: "rahasia-response" },
+          apiKey: "sk-rahasia-tidak-boleh-keluar",
+        })],
+      ["rd-2", "2026-12-20T01:00:00.000Z", "anthropic", "claude-3",
+        "conn-2", "error", "bukan-json"],
+      ["rd-3", "2026-12-20T02:00:00.000Z", "anthropic", "claude-3",
+        "conn-2", "error", '["x","y"]'],
+      ["rd-4", "2026-12-20T03:00:00.000Z", "openai", "gpt-4o", "conn-1",
+        "success", JSON.stringify({
+          id: "rd-4", timestamp: "2026-12-20T03:00:00.000Z",
+          provider: "openai", model: "gpt-4o", connectionId: "conn-1",
+          status: "success",
+          tokens: { input_tokens: 3, output_tokens: 4 },
+          latency: { ms: 5 },
+          request: null, response: { text: "rahasia-response-4" },
+        })],
+      ["rd-5", "2026-12-20T04:00:00.000Z", "openai", "gpt-4o", "conn-1",
+        "success", JSON.stringify({
+          id: "rd-5", timestamp: "2026-12-20T04:00:00.000Z",
+          provider: "openai", model: "gpt-4o", connectionId: "conn-1",
+          status: "success",
+          tokens: { prompt_tokens: 1, completion_tokens: 2 },
+          latency: "42", request: "teks",
+        })],
+    ]) insRd54.run(...row);
+  };
+
+  seedBase54();
+
+  const refScript54 = path.join(tmp, "batch54-ref.mjs");
+  fs.writeFileSync(refScript54, [
+    'import readline from "node:readline";',
+    'const repo = process.env.GOLDEN_REPO;',
+    'const dataDir = process.env.GOLDEN_DATA_DIR;',
+    'process.env.DATA_DIR = dataDir;',
+    'delete process.env.YUR_MASTER_SECRET;',
+    'delete process.env.INITIAL_PASSWORD;',
+    'globalThis.fetch = async () => { throw new Error("offline golden"); };',
+    'console.log = (...a) => console.error(...a);',
+    'console.info = (...a) => console.error(...a);',
+    'const { createJiti } = await import(repo + "/node_modules/jiti/lib/jiti.mjs");',
+    'const jiti = createJiti(repo + "/package.json", { alias: { "@": repo + "/src", "open-sse": repo + "/open-sse" }, interopDefault: true });',
+    'const exportMod = await jiti.import(repo + "/src/app/api/usage/export/route.js");',
+    'const samlMod = await jiti.import(repo + "/src/app/api/auth/saml/metadata/route.js");',
+    'const webLoginMod = await jiti.import(repo + "/src/app/api/providers/web-login/route.js");',
+    'const fxMod = await jiti.import(repo + "/src/app/api/yur/fx-rate/route.js");',
+    'const rl = readline.createInterface({ input: process.stdin });',
+    'const out = (obj) => process.stdout.write("@@B54@@" + JSON.stringify(obj) + "\\n");',
+    'for await (const line of rl) {',
+    '  if (!line.trim()) continue;',
+    '  const msg = JSON.parse(line);',
+    '  try {',
+    '    const headers = {};',
+    '    if (msg.cookie) headers.cookie = msg.cookie;',
+    '    const req = new Request("http://localhost" + msg.path, { headers });',
+    '    req.nextUrl = new URL(req.url);',
+    '    req.cookies = { get: (name) => { const header = req.headers.get("cookie") || ""; for (const part of header.split(";")) { const eq = part.indexOf("="); if (eq < 0) continue; if (part.slice(0, eq).trim() === name) return { value: part.slice(eq + 1).trim() }; } return undefined; } };',
+    '    let res;',
+    '    if (msg.route === "export") res = await exportMod.GET(req);',
+    '    else if (msg.route === "saml") res = await samlMod.GET(req);',
+    '    else if (msg.route === "weblogin") res = await webLoginMod.GET(req);',
+    '    else if (msg.route === "fx") res = await fxMod.GET();',
+    '    else throw new Error("route?");',
+    '    const body = await res.text();',
+    '    out({ status: res.status, body, headers: {',
+    '      ct: res.headers.get("content-type"),',
+    '      cd: res.headers.get("content-disposition"),',
+    '      cc: res.headers.get("cache-control"),',
+    '      xel: res.headers.get("x-export-limit"),',
+    '      vary: res.headers.get("vary"),',
+    '    } });',
+    '  } catch (e) {',
+    '    out({ error: String((e && e.stack) || e) });',
+    '  }',
+    '}',
+  ].join("\n"));
+
+  const cleanRef54 = { ...process.env };
+  for (const k of Object.keys(cleanRef54)) {
+    if (k === "INITIAL_PASSWORD" || k === "DATA_DIR" || k === "JWT_SECRET" ||
+        k === "YUR_MASTER_SECRET" || k === "YUR_PUBLIC_MODE" ||
+        k.startsWith("YUR_FEATURE_") || k.startsWith("NEXT_PUBLIC_YUR_FEATURE_")) {
+      delete cleanRef54[k];
+    }
+  }
+  const makeRef54 = () => {
+    const child = spawn(process.execPath, [refScript54], {
+      env: { ...cleanRef54, GOLDEN_REPO: repoRoot, GOLDEN_DATA_DIR: dataDir54 },
+      stdio: ["pipe", "pipe", "inherit"],
+    });
+    let buf = "";
+    const waiters = [];
+    child.stdout.on("data", (chunk) => {
+      buf += chunk.toString("utf8");
+      let idx;
+      while ((idx = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, idx);
+        buf = buf.slice(idx + 1);
+        const marker = line.indexOf("@@B54@@");
+        if (marker < 0) continue;
+        const waiter = waiters.shift();
+        if (waiter) waiter(JSON.parse(line.slice(marker + 7)));
+      }
+    });
+    child.on("exit", (code) => {
+      for (const w of waiters.splice(0)) w({ exitError: `ref54 exit ${code}` });
+    });
+    const call = (msg) => new Promise((resolve, reject) => {
+      waiters.push((reply) => {
+        if (reply && reply.exitError) reject(new Error(reply.exitError));
+        else if (reply && reply.error) reject(new Error(reply.error));
+        else resolve(reply);
+      });
+      child.stdin.write(JSON.stringify(msg) + "\n");
+    });
+    return { child, call, kill: () => child.kill() };
+  };
+
+  const rawSocketReq54 = (port, requestLine, headersLines) =>
+    new Promise((resolve, reject) => {
+      const sock = net54.connect(port, "127.0.0.1", () => {
+        sock.write(requestLine + "\r\n" + headersLines.join("\r\n") +
+          "\r\nConnection: close\r\n\r\n");
+      });
+      let data = "";
+      const timer = setTimeout(() => { sock.destroy(); resolve(data); }, 5000);
+      sock.on("data", (c) => data += c);
+      sock.on("end", () => { clearTimeout(timer); resolve(data); });
+      sock.on("error", (e) => { clearTimeout(timer); reject(e); });
+    });
+
+  const EXP54 = "/api/usage/export";
+  const SAML54 = "/api/auth/saml/metadata";
+  const WL54 = "/api/providers/web-login";
+  const FX54 = "/api/yur/fx-rate";
+  const auth54 = { cookie: `auth_token=${TOKENS.totp}` };
+  const authPlain54 = { cookie: `auth_token=${TOKENS.plain}` };
+  const cliAuth54 = { "x-9r-cli-token": CLI_TOKEN54 };
+
+  const ref54 = makeRef54();
+  try {
+    const warm54 = await ref54.call({
+      route: "export", path: EXP54 + "?source=usage&format=json",
+      cookie: auth54.cookie,
+    });
+    check("batch54 referensi JS hidup 200", warm54.status, 200);
+
+    const s54 = await startSidecar({
+      YUR_API_RUST: "1", DATA_DIR: dataDir54, YUR_VERSION: "1.13.4",
+    });
+    try {
+      const matchRef54 = async (name, kind, p, headers = auth54) => {
+        const ref = await ref54.call({
+          route: kind, path: p, cookie: headers.cookie ?? null,
+        });
+        const r = await rawReqText(s54.port, p, headers);
+        check(name,
+          [r.status, r.body, r.headers.vary, r.headers["content-type"],
+           r.headers["content-disposition"], r.headers["cache-control"],
+           r.headers["x-export-limit"]],
+          [ref.status, ref.body, "Origin", ref.headers.ct, ref.headers.cd,
+           ref.headers.cc, ref.headers.xel]);
+        return r;
+      };
+      const expectFallback54 = async (name, p, headers = auth54,
+        method = "GET") => {
+        const before = fallbackHits;
+        const r = await rawReqText(s54.port, p, headers, method);
+        let body = null;
+        try { body = r.body ? JSON.parse(r.body) : null; } catch {}
+        check(name, [r.status, body?.fallback, body?.url, fallbackHits],
+          [200, true, p, before + 1]);
+        return r;
+      };
+
+      // --- export: auth guard MFA-aware (401/403) ---
+      await matchRef54("batch54 export anon 401 guard sebelum validasi",
+        "export", EXP54 + "?source=x", {});
+      await matchRef54("batch54 export CLI token 401 (route cookie-only)",
+        "export", EXP54, cliAuth54);
+      await matchRef54("batch54 export CLI token salah 401",
+        "export", EXP54, { "x-9r-cli-token": "salah" });
+      for (const [label, tok] of [
+        ["expired", TOKENS.expired],
+        ["garbage", TOKENS.garbage],
+        ["wrongSv", TOKENS.wrongSv],
+      ]) {
+        await matchRef54(`batch54 export cookie ${label} 401`,
+          "export", EXP54, { cookie: `auth_token=${tok}` });
+      }
+      setKv54("dashboardMfa", "state", '{"enabled":true}');
+      {
+        const rPlain = await rawReqText(s54.port, EXP54, authPlain54);
+        check("batch54 export MFA plain cookie guard 401",
+          [rPlain.status, JSON.parse(rPlain.body), rPlain.headers.vary],
+          [401, { error: "Unauthorized" }, "Origin"]);
+        const refPlain = await ref54.call({
+          route: "export", path: EXP54, cookie: authPlain54.cookie,
+        });
+        check("batch54 export MFA plain cookie route JS 403",
+          [refPlain.status, JSON.parse(refPlain.body)],
+          [403, { error: "MFA diperlukan: selesaikan verifikasi TOTP dulu" }]);
+      }
+      await matchRef54("batch54 export MFA totp cookie 200",
+        "export", EXP54 + "?format=json", auth54);
+      await matchRef54("batch54 export MFA anon 401",
+        "export", EXP54, {});
+      await matchRef54("batch54 export MFA CLI token 401",
+        "export", EXP54, cliAuth54);
+      await matchRef54("batch54 export MFA CLI + plain cookie route 403",
+        "export", EXP54, { ...cliAuth54, ...authPlain54 });
+      setSettings54({ requireLogin: false });
+      {
+        const localHeaders = { host: `127.0.0.1:${s54.port}` };
+        await matchRef54("batch54 export requireLogin=false lokal anon route 401",
+          "export", EXP54, localHeaders);
+        await matchRef54(
+          "batch54 export requireLogin=false lokal plain route 403",
+          "export", EXP54, { ...localHeaders, ...authPlain54 });
+        await matchRef54("batch54 export requireLogin=false lokal totp 200",
+          "export", EXP54, { ...localHeaders, ...auth54 });
+      }
+      delKv54("dashboardMfa", "state");
+      setSettings54({ requireLogin: true });
+
+      // --- export: default + validasi query urutan JS ---
+      await matchRef54("batch54 export default usage csv",
+        "export", EXP54);
+      await matchRef54("batch54 export param kosong = default",
+        "export", EXP54 + "?source=&format=&limit=&provider=");
+      await matchRef54("batch54 export format json default source usage",
+        "export", EXP54 + "?format=json");
+      await matchRef54("batch54 export source tak dikenal 400",
+        "export", EXP54 + "?source=x");
+      await matchRef54("batch54 export format tak dikenal 400",
+        "export", EXP54 + "?format=xml");
+      for (const [label, q] of [
+        ["nol", "limit=0"],
+        ["negatif", "limit=-1"],
+        ["pecahan", "limit=1.5"],
+        ["Infinity", "limit=Infinity"],
+        ["spasi", "limit=%20"],
+      ]) {
+        await matchRef54(`batch54 export limit ${label} 400`,
+          "export", EXP54 + "?" + q);
+      }
+      for (const [label, q] of [
+        ["eksponen", "limit=1e3"],
+        ["hex", "limit=0x10"],
+        ["spasi-valid", "limit=%2010%20"],
+      ]) {
+        await matchRef54(`batch54 export limit ${label} 200`,
+          "export", EXP54 + "?" + q);
+      }
+      await matchRef54("batch54 export limit dijepit 10000",
+        "export", EXP54 + "?limit=10001");
+      await matchRef54("batch54 export limit 5",
+        "export", EXP54 + "?limit=5");
+      for (const [label, q] of [
+        ["abc", "limit=abc"],
+        ["underscore", "limit=1_000"],
+      ]) {
+        await expectFallback54(`batch54 export limit ${label} fallback Node`,
+          EXP54 + "?" + q);
+      }
+      for (const [label, q] of [
+        ["longgar", "startDate=12/20/2026"],
+        ["rollover", "startDate=2026-02-30"],
+        ["tanpa-zona", "startDate=2026-12-20T10:00"],
+        ["invalid", "startDate=bukan-tanggal"],
+      ]) {
+        await expectFallback54(`batch54 export tanggal ${label} fallback Node`,
+          EXP54 + "?" + q);
+      }
+
+      // --- export: 3 sumber x 2 format + filter ---
+      await matchRef54("batch54 export usage json",
+        "export", EXP54 + "?source=usage&format=json");
+      await matchRef54("batch54 export usage csv eksplisit",
+        "export", EXP54 + "?source=usage&format=csv");
+      await matchRef54("batch54 export routing json",
+        "export", EXP54 + "?source=routing&format=json");
+      await matchRef54("batch54 export routing csv",
+        "export", EXP54 + "?source=routing&format=csv");
+      await matchRef54("batch54 export request-details json",
+        "export", EXP54 + "?source=request-details&format=json");
+      await matchRef54("batch54 export request-details csv",
+        "export", EXP54 + "?source=request-details&format=csv");
+      for (const [label, q] of [
+        ["provider", "provider=openai"],
+        ["model", "model=gpt-4o"],
+        ["connectionId", "connectionId=conn-1"],
+        ["status", "status=success"],
+        ["kombinasi", "provider=openai&status=success&startDate=2026-12-21"],
+        ["mode diabaikan", "mode=smart"],
+        ["provider kosong", "provider=tidak-ada"],
+      ]) {
+        await matchRef54(`batch54 export usage filter ${label}`,
+          "export", EXP54 + "?source=usage&format=json&" + q);
+      }
+      for (const [label, q] of [
+        ["mode", "mode=smart"],
+        ["provider openai", "provider=openai"],
+        ["provider google", "provider=google"],
+        ["model", "model=google/gemini"],
+        ["status", "status=error"],
+        ["connectionId diabaikan", "connectionId=c1"],
+        ["tanggal", "startDate=2026-12-20&endDate=2026-12-20T02:30:00.000Z"],
+        ["kosong", "provider=tidak-ada"],
+      ]) {
+        await matchRef54(`batch54 export routing filter ${label}`,
+          "export", EXP54 + "?source=routing&format=json&" + q);
+      }
+      for (const [label, q] of [
+        ["provider", "provider=openai"],
+        ["model", "model=claude-3"],
+        ["status", "status=error"],
+        ["connectionId", "connectionId=conn-1"],
+        ["tanggal", "startDate=2026-12-20T03:00:00.000Z"],
+        ["kosong", "provider=tidak-ada"],
+      ]) {
+        await matchRef54(`batch54 export request-details filter ${label}`,
+          "export", EXP54 + "?source=request-details&format=json&" + q);
+      }
+      await matchRef54("batch54 export tanggal valid usage",
+        "export", EXP54 + "?source=usage&format=json&startDate=2026-12-20&endDate=2026-12-21T00:00:00.000Z");
+      await matchRef54("export tanggal valid offset +07:00",
+        "export", EXP54 + "?source=usage&format=csv&startDate=2026-12-21T00:00:00%2B07:00");
+      await matchRef54("batch54 export tanggal valid routing",
+        "export", EXP54 + "?source=routing&format=json&startDate=2026-12-20&endDate=2026-12-20T02:30:00.000Z");
+      {
+        const u = await rawReqText(s54.port, EXP54 + "?source=usage&format=json", auth54);
+        const uc = await rawReqText(s54.port, EXP54 + "?source=usage&format=csv", auth54);
+        const r = await rawReqText(s54.port, EXP54 + "?source=routing&format=json", auth54);
+        const rc = await rawReqText(s54.port, EXP54 + "?source=routing&format=csv", auth54);
+        const d = await rawReqText(s54.port,
+          EXP54 + "?source=request-details&format=json", auth54);
+        const dc = await rawReqText(s54.port,
+          EXP54 + "?source=request-details&format=csv", auth54);
+        check("batch54 export tidak bocorkan apiKey mentah/payload request",
+          [u.body, uc.body, r.body, rc.body, d.body, dc.body].map((b) =>
+            ["sk-1234567890abcdef", "sk-abcdefghijklmnop",
+             "sk-spasi-panjang-sekali", "rahasia-request",
+             "rahasia-provider-request", "rahasia-provider-response",
+             "rahasia-response", "sk-rahasia-tidak-boleh-keluar"]
+              .some((s) => b.includes(s))),
+          [false, false, false, false, false, false]);
+        check("batch54 export redaksi request-details {redacted:true}",
+          [d.body.includes('"request":"{\\"redacted\\":true}"'),
+           d.body.includes('"response":"{\\"redacted\\":true}"'),
+           d.body.includes('"providerRequest":"{\\"redacted\\":true}"'),
+           d.body.includes('"providerResponse":"{\\"redacted\\":true}"')],
+          [true, true, true, true]);
+        check("batch54 export usage apiKey spasi saja jadi ***",
+          [u.body.includes('"apiKeyMasked":"***"'),
+           uc.body.includes(",***,"),
+           u.body.includes('"apiKeyMasked":"   "')],
+          [true, true, false]);
+      }
+
+      // --- export: paginasi lintas halaman 500 baris ---
+      db54.exec("BEGIN");
+      for (let i = 1; i <= 505; i++) {
+        const ts = new Date(Date.UTC(2026, 11, 22, 0, 0, 0) + i * 1000)
+          .toISOString();
+        insUsage54.run(ts, "bulk", `model-${i}`, "conn-bulk",
+          i % 2 ? "sk-bulk-aaaaaaaaaaaa" : null, "/v1/bulk",
+          i / 1000, "success",
+          JSON.stringify({ prompt_tokens: i, completion_tokens: i % 7 }));
+        insRouting54.run(ts, "smart", `bulk-${i}`, `hash-${i}`, i, i % 100,
+          "low", "direct", `["r${i}"]`, "[]", `bulk/model-${i}`,
+          `bulk/model-${i}`, "[]", "[]", "success", i, i, i % 2,
+          i % 3 ? null : `{"i":${i}}`);
+        insRd54.run(`rd-bulk-${i}`, ts, "bulk", `model-${i}`, "conn-bulk",
+          "success", JSON.stringify({
+            id: `rd-bulk-${i}`, timestamp: ts, provider: "bulk",
+            model: `model-${i}`, connectionId: "conn-bulk",
+            status: "success",
+            tokens: { prompt_tokens: i, completion_tokens: i % 7 },
+            latency: i, request: { secret: `bulk-rahasia-${i}` },
+          }));
+      }
+      db54.exec("COMMIT");
+      await matchRef54("batch54 export usage bulk 505 json multi-halaman",
+        "export", EXP54 + "?source=usage&format=json&provider=bulk");
+      await matchRef54("batch54 export usage bulk 503 csv multi-halaman",
+        "export", EXP54 + "?source=usage&format=csv&provider=bulk&limit=503");
+      await matchRef54("batch54 export usage bulk limit 500 batas halaman",
+        "export", EXP54 + "?source=usage&format=json&provider=bulk&limit=500");
+      await matchRef54("batch54 export usage bulk limit 10001 dijepit",
+        "export", EXP54 + "?source=usage&format=json&provider=bulk&limit=10001");
+      await matchRef54("batch54 export routing bulk 505 json multi-halaman",
+        "export", EXP54 + "?source=routing&format=json&provider=bulk");
+      await matchRef54("batch54 export routing bulk 502 csv multi-halaman",
+        "export", EXP54 + "?source=routing&format=csv&provider=bulk&limit=502");
+      await matchRef54("batch54 export request-details bulk 505 json multi-halaman",
+        "export",
+        EXP54 + "?source=request-details&format=json&provider=bulk");
+      await matchRef54("batch54 export request-details bulk 502 csv multi-halaman",
+        "export",
+        EXP54 + "?source=request-details&format=csv&provider=bulk&limit=502");
+      {
+        const d = await rawReqText(s54.port,
+          EXP54 + "?source=request-details&format=json&provider=bulk", auth54);
+        check("batch54 export bulk request-details tidak bocorkan payload",
+          d.body.includes("bulk-rahasia-"), false);
+      }
+      db54.exec("DELETE FROM usageHistory WHERE provider = 'bulk';");
+      db54.exec("DELETE FROM yurRoutingLog WHERE chosenModel LIKE 'bulk/%';");
+      db54.exec("DELETE FROM requestDetails WHERE provider = 'bulk';");
+
+      // --- export: fallback bentuk data yang tidak bisa dicerminkan ---
+      insUsage54.run("2026-12-24T00:00:00.000Z", "fallback-test", "m",
+        null, null, null, 0, "success",
+        '{"prompt_tokens":9007199254740993}');
+      await expectFallback54("batch54 export usage tokens integer raksasa fallback",
+        EXP54 + "?source=usage&provider=fallback-test");
+      db54.exec("DELETE FROM usageHistory WHERE provider = 'fallback-test'");
+      insUsage54.run("2026-12-24T00:00:00.000Z", "fallback-blob", "m",
+        null, new Uint8Array([1, 2, 3]), null, 0, "success", null);
+      await expectFallback54("batch54 export usage apiKey BLOB fallback",
+        EXP54 + "?source=usage&provider=fallback-blob");
+      db54.exec("DELETE FROM usageHistory WHERE provider = 'fallback-blob'");
+      insRouting54.run("2026-12-24T00:00:00.000Z", "smart", null, "h",
+        0, 0, "low", "direct", '{"n":9007199254740993}', "[]",
+        "fallback-test/m", null, "[]", "[]", "success", 0, 0, 0, null);
+      await expectFallback54("batch54 export routing reasons integer raksasa fallback",
+        EXP54 + "?source=routing&format=json");
+      db54.exec("DELETE FROM yurRoutingLog WHERE chosenModel = 'fallback-test/m'");
+      insRd54.run("rd-unsafe", "2026-12-24T00:00:00.000Z", "fallback-test",
+        "m", null, "success", '{"n":9007199254740993}');
+      await expectFallback54("batch54 export request-details integer raksasa fallback",
+        EXP54 + "?source=request-details&provider=fallback-test");
+      db54.exec("DELETE FROM requestDetails WHERE id = 'rd-unsafe'");
+      insRd54.run("rd-blob", "2026-12-24T00:00:00.000Z", "fallback-test",
+        "m", null, "success", new Uint8Array([1, 2, 3]));
+      await expectFallback54("batch54 export request-details data BLOB fallback",
+        EXP54 + "?source=request-details&provider=fallback-test");
+      db54.exec("DELETE FROM requestDetails WHERE id = 'rd-blob'");
+      insRd54.run("rd-big", "2026-12-24T00:00:00.000Z", "fallback-test",
+        "m", null, "success",
+        '{"big":"' + "x".repeat(4 * 1024 * 1024) + '"}');
+      await expectFallback54("batch54 export request-details >4MiB fallback",
+        EXP54 + "?source=request-details&provider=fallback-test");
+      db54.exec("DELETE FROM requestDetails WHERE id = 'rd-big'");
+      await expectFallback54("batch54 export filter >4000 UTF-16 fallback",
+        EXP54 + "?source=usage&provider=" + "x".repeat(4001));
+      await expectFallback54("batch54 export filter %FF fallback",
+        EXP54 + "?source=usage&provider=%FF");
+      await matchRef54("batch54 export pulih sesudah fallback",
+        "export", EXP54 + "?source=usage&format=json");
+
+      // --- method/varian path/header: fallback Node ---
+      const routeSpecs54 = [
+        ["export", EXP54, "/API/USAGE/EXPORT", EXP54 + "/",
+          EXP54 + "/extra", "/api/usage/%65xport"],
+        ["saml", SAML54, "/API/AUTH/SAML/METADATA", SAML54 + "/",
+          SAML54 + "/extra", "/api/auth/saml/%6detadata"],
+        ["web-login", WL54, "/API/PROVIDERS/WEB-LOGIN", WL54 + "/",
+          WL54 + "/extra", "/api/providers/web-%6cogin"],
+        ["fx-rate", FX54, "/API/YUR/FX-RATE", FX54 + "/",
+          FX54 + "/extra", "/api/yur/fx-%72ate"],
+      ];
+      for (const [label, base, cap, slash, sub, enc] of routeSpecs54) {
+        for (const method of ["POST", "PUT", "DELETE", "PATCH"]) {
+          await expectFallback54(`batch54 ${label} ${method} fallback Node`,
+            base, auth54, method);
+        }
+        {
+          const before = fallbackHits;
+          const r = await rawReq(s54.port, base, auth54, "HEAD");
+          check(`batch54 ${label} HEAD fallback Node`,
+            [r.status, fallbackHits], [200, before + 1]);
+        }
+        for (const [desc, p] of [["kapital", cap],
+          ["trailing slash", slash], ["subpath", sub],
+          ["persen-encode", enc]]) {
+          await expectFallback54(
+            `batch54 ${label} varian ${desc} fallback Node`, p, auth54);
+        }
+        {
+          const before = fallbackHits;
+          const buf = await rawSocketReq54(s54.port,
+            `GET ${base} HTTP/1.1`,
+            ["Host: 127.0.0.1", `Cookie: ${auth54.cookie}`,
+             `Cookie: ${auth54.cookie}`]);
+          check(`batch54 ${label} header cookie ganda fallback Node`,
+            [buf.includes('"fallback":true'), fallbackHits],
+            [true, before + 1]);
+        }
+        {
+          const before = fallbackHits;
+          const buf = await rawSocketReq54(s54.port,
+            `GET ${base} HTTP/1.1`,
+            ["Host: 127.0.0.1", "X-9r-Cli-Token: a",
+             "X-9r-Cli-Token: b"]);
+          check(`batch54 ${label} header cli ganda fallback Node`,
+            [buf.includes('"fallback":true'), fallbackHits],
+            [true, before + 1]);
+        }
+      }
+      for (const p of [
+        EXP54 + "/%2e%2e/settings",
+        SAML54 + "/%2e%2e/settings",
+        WL54 + "/%2e%2e/settings",
+        FX54 + "/%2e%2e/settings",
+      ]) {
+        const r = await rawReq(s54.port, p, auth54);
+        check(`batch54 traversal ${p} ditolak 404 (tidak proxy)`,
+          [r.status, r.json],
+          [404, { error: { message: "sidecar only proxies /v1/*",
+            type: "sidecar_error" } }]);
+      }
+
+      // --- SAML metadata (publik; hanya 404 saml_not_configured) ---
+      await matchRef54("batch54 saml metadata belum dikonfigurasi 404 XML",
+        "saml", SAML54, {});
+      setSettings54({ requireLogin: true, samlEntryPoint: "https://idp.example/sso" });
+      await matchRef54("batch54 saml metadata hanya entryPoint 404 XML",
+        "saml", SAML54, {});
+      setSettings54({ requireLogin: true, samlCert: "CERT" });
+      await matchRef54("batch54 saml metadata hanya cert 404 XML",
+        "saml", SAML54, {});
+      setSettings54({
+        requireLogin: true, samlEntryPoint: "https://idp.example/sso",
+        samlCert: "CERT",
+      });
+      await expectFallback54("batch54 saml metadata terkonfigurasi fallback Node",
+        SAML54, {});
+      setSettings54({ requireLogin: true });
+      await matchRef54("batch54 saml metadata pulih 404 XML",
+        "saml", SAML54, {});
+      await matchRef54("batch54 saml metadata ber-auth tetap 404 XML sama",
+        "saml", SAML54, auth54);
+
+      // --- web-login: daftar provider + profil browser ---
+      await matchRef54("batch54 web-login daftar provider + profil",
+        "weblogin", WL54);
+      await matchRef54("batch54 web-login provider kosong = daftar",
+        "weblogin", WL54 + "?provider=");
+      await matchRef54("batch54 web-login provider tanpa = = daftar",
+        "weblogin", WL54 + "?provider");
+      await expectFallback54("batch54 web-login provider terisi fallback Node",
+        WL54 + "?provider=openai");
+      await expectFallback54("batch54 web-login provider spasi fallback Node",
+        WL54 + "?provider=%20");
+      {
+        const aside = profilesDir54 + ".aside";
+        fs.renameSync(profilesDir54, aside);
+        try {
+          await matchRef54("batch54 web-login browser-profiles hilang = []",
+            "weblogin", WL54);
+        } finally { fs.renameSync(aside, profilesDir54); }
+      }
+      {
+        const sMissing54 = await startSidecar({
+          YUR_API_RUST: "1", DATA_DIR: path.join(tmp, "data54-missing"),
+          YUR_DB_PATH: path.join(dataDir54, "db", "data.sqlite"),
+          JWT_SECRET: SECRET, YUR_VERSION: "1.13.4",
+        });
+        try {
+          const before = fallbackHits;
+          const r = await rawReq(sMissing54.port, WL54, auth54);
+          check("batch54 web-login DATA_DIR belum ada -> fallback Node (tanpa mkdir)",
+            [r.status, r.json?.fallback, r.json?.url, fallbackHits,
+             fs.existsSync(path.join(tmp, "data54-missing"))],
+            [200, true, WL54, before + 1, false]);
+          const refExp54 = await ref54.call({
+            route: "export",
+            path: EXP54 + "?source=request-details&format=json",
+            cookie: auth54.cookie,
+          });
+          const re = await rawReq(sMissing54.port,
+            EXP54 + "?source=request-details&format=json", auth54);
+          check("batch54 export dengan YUR_DB_PATH tanpa DATA_DIR tetap Rust",
+            [re.status, re.body, re.headers.vary],
+            [refExp54.status, refExp54.body, "Origin"]);
+        } finally { sMissing54.child.kill(); }
+      }
+
+      // --- fx-rate: override manual + cache kv segar (tanpa jaringan) ---
+      setKv54("yur", "fxRateOverride", JSON.stringify({
+        rate: 15800.5, setAt: "2026-12-20T10:20:30.000Z",
+      }));
+      await matchRef54("batch54 fx-rate override manual datetime",
+        "fx", FX54);
+      setKv54("yur", "fxRateOverride", JSON.stringify({
+        rate: 15900, setAt: "2026-12-20",
+      }));
+      await matchRef54("batch54 fx-rate override manual tanggal saja",
+        "fx", FX54);
+      setKv54("yur", "fxRateOverride", JSON.stringify({ rate: 15925 }));
+      await matchRef54("batch54 fx-rate override manual tanpa setAt",
+        "fx", FX54);
+      delKv54("yur", "fxRateOverride");
+      const now54 = Date.now();
+      setKv54("yur", "fxRateUsdIdr", JSON.stringify({
+        rate: 15950.25, date: "2026-12-20", fetchedAt: now54 - 60 * 60 * 1000,
+      }));
+      await matchRef54("batch54 fx-rate cache kv segar",
+        "fx", FX54);
+      setKv54("yur", "fxRateOverride", JSON.stringify({
+        rate: 0, setAt: "2026-12-21T00:00:00.000Z",
+      }));
+      await matchRef54("batch54 fx-rate override rate 0 jatuh ke cache",
+        "fx", FX54);
+      {
+        delKv54("yur", "fxRateOverride");
+        setKv54("yur", "fxRateUsdIdr", JSON.stringify({
+          rate: 16000, fetchedAt: Date.now() - 1000,
+        }));
+        const fresh54 = makeRef54();
+        try {
+          const refFx = await fresh54.call({ route: "fx", path: FX54 });
+          const rFx = await rawReq(s54.port, FX54, auth54);
+          check("batch54 fx-rate cache segar tanpa date (ref child baru)",
+            [rFx.status, rFx.body, rFx.headers.vary],
+            [refFx.status, refFx.body, "Origin"]);
+        } finally { fresh54.kill(); }
+      }
+      setKv54("yur", "fxRateUsdIdr", JSON.stringify({
+        rate: 15000, date: "2026-12-01", fetchedAt: Date.now() - 7 * 3600 * 1000,
+      }));
+      await expectFallback54("batch54 fx-rate cache basi fallback Node",
+        FX54);
+      setKv54("yur", "fxRateOverride", JSON.stringify({
+        rate: 15000, setAt: "bukan-tanggal",
+      }));
+      await expectFallback54("batch54 fx-rate setAt invalid fallback Node",
+        FX54);
+      for (const [label, setAt] of [
+        ["jam 24:30", "2026-12-20T24:30:00Z"],
+        ["jam 24:00:01", "2026-12-20T24:00:01Z"],
+        ["jam 24:00:00.500", "2026-12-20T24:00:00.500Z"],
+        ["offset jam 24", "2026-12-20T10:20:30+24:00"],
+        ["offset menit 60", "2026-12-20T10:20:30+00:60"],
+        ["pecahan tanpa detik", "2026-12-20T10:20.5Z"],
+        ["jam 24 tanpa detik pecahan", "2026-12-20T24:00.000Z"],
+        ["jam 24 pecahan digit ke-4", "2026-12-20T24:00:00.0001Z"],
+      ]) {
+        setKv54("yur", "fxRateOverride", JSON.stringify({ rate: 15000, setAt }));
+        await expectFallback54(`batch54 fx-rate setAt ${label} fallback Node`,
+          FX54);
+      }
+      setKv54("yur", "fxRateOverride", JSON.stringify({
+        rate: 15888, setAt: "2026-12-20T24:00:00.000Z",
+      }));
+      await matchRef54("batch54 fx-rate setAt 24:00:00.000Z = tengah malam berikutnya",
+        "fx", FX54);
+      setKv54("yur", "fxRateOverride", JSON.stringify({
+        rate: 15889, setAt: "2026-12-20T24:00:00.0000Z",
+      }));
+      await matchRef54("batch54 fx-rate setAt 24:00:00.0000Z = tengah malam berikutnya",
+        "fx", FX54);
+      setKv54("yur", "fxRateOverride", JSON.stringify({
+        rate: 15889, setAt: "2026-12-20T10:20:30+23:59",
+      }));
+      await matchRef54("batch54 fx-rate setAt offset +23:59", "fx", FX54);
+      delKv54("yur", "fxRateOverride");
+      delKv54("yur", "fxRateUsdIdr");
+      await expectFallback54("batch54 fx-rate tanpa cache fallback Node",
+        FX54);
+      setKv54("yur", "fxRateOverride", JSON.stringify({
+        rate: 15750, setAt: "2026-12-22T00:00:00.000Z",
+      }));
+      await matchRef54("batch54 fx-rate pulih override manual",
+        "fx", FX54);
+    } finally { s54.child.kill(); }
+
+    // --- Mode publik: 404 bila ditandai proxy publik; tanpa header normal ---
+    const pub54 = await startSidecar({
+      YUR_API_RUST: "1", DATA_DIR: dataDir54, YUR_VERSION: "1.13.4",
+      YUR_PUBLIC_MODE: "1",
+    });
+    try {
+      for (const p of [EXP54, SAML54, WL54, FX54]) {
+        const r = await rawReq(pub54.port, p, {
+          "x-yur-public": "1", ...auth54,
+        });
+        check(`batch54 mode publik ${p} 404`,
+          [r.status, r.json, r.headers.vary],
+          [404, { error: "Not found" }, "Origin"]);
+      }
+      for (const p of [EXP54, SAML54, WL54, FX54]) {
+        const before = fallbackHits;
+        const buf = await rawSocketReq54(pub54.port,
+          `GET ${p} HTTP/1.1`,
+          ["Host: 127.0.0.1", `Cookie: ${auth54.cookie}`,
+           "x-yur-public: 1", "x-yur-public: 1"]);
+        check(`batch54 mode publik ${p} x-yur-public ganda fallback Node`,
+          [buf.includes('"fallback":true'), fallbackHits],
+          [true, before + 1]);
+      }
+      {
+        const refExp = await ref54.call({
+          route: "export",
+          path: EXP54 + "?source=usage&format=json",
+          cookie: auth54.cookie,
+        });
+        const rExp = await rawReqText(pub54.port,
+          EXP54 + "?source=usage&format=json", auth54);
+        check("batch54 mode publik tanpa header export normal",
+          [rExp.status, rExp.body, rExp.headers.vary],
+          [refExp.status, refExp.body, "Origin"]);
+        const refSaml = await ref54.call({ route: "saml", path: SAML54 });
+        const rSaml = await rawReqText(pub54.port, SAML54, {});
+        check("batch54 mode publik tanpa header saml normal",
+          [rSaml.status, rSaml.body, rSaml.headers.vary,
+           rSaml.headers["content-type"], rSaml.headers["cache-control"]],
+          [refSaml.status, refSaml.body, "Origin", refSaml.headers.ct,
+           refSaml.headers.cc]);
+        const refWl = await ref54.call({
+          route: "weblogin", path: WL54, cookie: auth54.cookie,
+        });
+        const rWl = await rawReqText(pub54.port, WL54, auth54);
+        check("batch54 mode publik tanpa header web-login normal",
+          [rWl.status, rWl.body, rWl.headers.vary],
+          [refWl.status, refWl.body, "Origin"]);
+        const refFx = await ref54.call({
+          route: "fx", path: FX54, cookie: auth54.cookie,
+        });
+        const rFx = await rawReqText(pub54.port, FX54, auth54);
+        check("batch54 mode publik tanpa header fx-rate normal",
+          [rFx.status, rFx.body, rFx.headers.vary],
+          [refFx.status, refFx.body, "Origin"]);
+      }
+    } finally { pub54.child.kill(); }
+  } finally {
+    ref54.kill();
+    db54.close();
+  }
+}
+
 mock.close();
 db.close();
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`golden-api: ${pass}/${pass + fail} pass`);
 // Total korpus dikunci persis: batch baru wajib menaikkan angka ini
 // bersama ledger paritas (docs/rust-parity-ledger.md), bukan diam-diam.
-const EXPECTED_GOLDEN_TOTAL = 3745;
+const EXPECTED_GOLDEN_TOTAL = 3928;
 if (pass + fail !== EXPECTED_GOLDEN_TOTAL) {
   console.error(`golden-api: total ${pass + fail} != terkunci ${EXPECTED_GOLDEN_TOTAL}`);
   process.exit(1);
