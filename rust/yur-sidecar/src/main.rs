@@ -43,6 +43,7 @@ mod request_details;
 mod route_explain;
 mod routing_config;
 mod routing_decisions;
+mod routing_labels_jobs;
 mod rtk_filters;
 mod settings_mut;
 mod templates_mut;
@@ -202,6 +203,11 @@ async fn main() {
         // path tetap Node lewat proxy.
         .route("/api/free-pool/catalog", any(api_route))
         .route("/api/free-pool/sync", any(api_route))
+        // Batch API #51: GET /api/yur/routing/labels +
+        // GET /api/yur/routing/jobs read-only. Method lain/varian
+        // path tetap Node lewat proxy.
+        .route("/api/yur/routing/labels", any(api_route))
+        .route("/api/yur/routing/jobs", any(api_route))
         .route("/api/settings/require-login", any(api_route))
         .route("/api/auth/status", any(api_route))
         // Batch API #2 berauth read-only (flag sama; selain GET
@@ -540,6 +546,8 @@ const API_BATCH_PATHS: &[&str] = &[
     "/api/yur/route-explain",
     "/api/yur/routing/autotune",
     "/api/yur/routing/autopromote",
+    "/api/yur/routing/labels",
+    "/api/yur/routing/jobs",
     "/api/pxpipe/stats",
     "/api/pxpipe/logs",
     "/api/headroom/extras",
@@ -628,6 +636,8 @@ fn is_api_batch_path(decoded: &str) -> bool {
         || lower.starts_with("/api/yur/route-explain/")
         || lower.starts_with("/api/yur/routing/autotune/")
         || lower.starts_with("/api/yur/routing/autopromote/")
+        || lower.starts_with("/api/yur/routing/labels/")
+        || lower.starts_with("/api/yur/routing/jobs/")
         // Subpath pxpipe stats/logs + headroom extras.
         || lower.starts_with("/api/pxpipe/stats/")
         || lower.starts_with("/api/pxpipe/logs/")
@@ -1111,6 +1121,8 @@ const API_BATCH2_PATHS: &[&str] = &[
     "/api/yur/route-explain",
     "/api/yur/routing/autotune",
     "/api/yur/routing/autopromote",
+    "/api/yur/routing/labels",
+    "/api/yur/routing/jobs",
     "/api/pxpipe/stats",
     "/api/pxpipe/logs",
     "/api/headroom/extras",
@@ -2278,6 +2290,59 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
                         Batch2::DenyString(StatusCode::BAD_REQUEST, msg)
                     }
                     rtk_filters::RouteOutcome::Fallback => Batch2::Fallback,
+                }
+            }
+            "/api/yur/routing/labels" => {
+                // Batch #51 read-only: listCapabilityLabels (filter
+                // provider/model) atau cabang provider+model yang hanya
+                // membaca baris yang sudah ada. Nol baris di cabang
+                // provider+model = JS menulis label turunan -> fallback Node.
+                let provider =
+                    query_param(query.as_deref(), "provider").filter(|s| !s.is_empty());
+                let model = query_param(query.as_deref(), "model").filter(|s| !s.is_empty());
+                if let (Some(p), Some(m)) = (provider.as_deref(), model.as_deref()) {
+                    let p_db = strip_nul(p);
+                    let m_db = strip_nul(m);
+                    match db.list_capability_labels(Some(&p_db), Some(&m_db)) {
+                        Ok(Some(rows)) if !rows.is_empty() => {
+                            match routing_labels_jobs::labels_for_model_response(&rows, p, m) {
+                                Some(v) => Batch2::Allow(v, false),
+                                None => Batch2::Fallback,
+                            }
+                        }
+                        _ => Batch2::Fallback,
+                    }
+                } else {
+                    let p_db = provider.as_deref().map(strip_nul);
+                    let m_db = model.as_deref().map(strip_nul);
+                    match db.list_capability_labels(p_db.as_deref(), m_db.as_deref()) {
+                        Ok(Some(rows)) => match routing_labels_jobs::labels_list_response(&rows) {
+                            Some(v) => Batch2::Allow(v, false),
+                            None => Batch2::Fallback,
+                        },
+                        _ => Batch2::Fallback,
+                    }
+                }
+            }
+            "/api/yur/routing/jobs" => {
+                // Batch #51 read-only: daftar manifest (sort createdAt desc
+                // localeCompare, limit 50) atau satu manifest + code.tsx.
+                let id = query_param(query.as_deref(), "id");
+                match id.as_deref() {
+                    Some(id) if !id.is_empty() => {
+                        match routing_labels_jobs::get_job(data_dir.as_deref(), id) {
+                            routing_labels_jobs::JobOutcome::Ok(v) => Batch2::Allow(v, false),
+                            routing_labels_jobs::JobOutcome::NotFound => Batch2::DenyString(
+                                StatusCode::NOT_FOUND,
+                                "job tidak ditemukan".to_string(),
+                            ),
+                            routing_labels_jobs::JobOutcome::Fallback => Batch2::Fallback,
+                        }
+                    }
+                    _ => match routing_labels_jobs::list_jobs(data_dir.as_deref(), 50) {
+                        Some(v) => Batch2::Allow(v, false),
+                        None => Batch2::Fallback,
+                    },
                 }
             }
             "/api/yur/routing/config" => {
@@ -5557,6 +5622,8 @@ async fn api_route(
         || path == "/api/yur/route-explain"
         || path == "/api/yur/routing/autotune"
         || path == "/api/yur/routing/autopromote"
+        || path == "/api/yur/routing/labels"
+        || path == "/api/yur/routing/jobs"
         || path == "/api/pxpipe/stats"
         || path == "/api/pxpipe/logs"
         || path == "/api/headroom/extras"
@@ -6035,7 +6102,7 @@ mod tests {
         assert!(!is_proxy_path("/api/yur/notifications-other"));
         // Batch #31: routing/config + evals persis +
         // varian/subpath fallback, traversal bukan; tetangga
-        // (mis. routing/labels) tetap bukan path batch.
+        // (mis. routing/ladder) tetap bukan path batch.
         assert!(is_proxy_path("/api/yur/routing/config"));
         assert!(is_proxy_path("/API/YUR/ROUTING/CONFIG/"));
         assert!(is_proxy_path("/api/yur/routing/config/extra"));
@@ -6047,8 +6114,21 @@ mod tests {
         assert!(!is_proxy_path(&percent_decode(
             "/api/yur/evals/%2e%2e/settings"
         )));
-        assert!(!is_proxy_path("/api/yur/routing/labels"));
+        assert!(!is_proxy_path("/api/yur/routing/ladder"));
         assert!(!is_proxy_path("/api/yur/evals-other"));
+        // Batch #51: routing/labels + routing/jobs persis +
+        // varian/subpath fallback, traversal bukan; tetangga
+        // tetap bukan path batch.
+        assert!(is_proxy_path("/api/yur/routing/labels"));
+        assert!(is_proxy_path("/API/YUR/ROUTING/LABELS/"));
+        assert!(is_proxy_path("/api/yur/routing/labels/extra"));
+        assert!(!is_proxy_path(r"/api/yur/routing/labels\..\settings"));
+        assert!(is_proxy_path("/api/yur/routing/jobs"));
+        assert!(is_proxy_path("/API/YUR/ROUTING/JOBS/"));
+        assert!(is_proxy_path("/api/yur/routing/jobs/extra"));
+        assert!(!is_proxy_path(r"/api/yur/routing/jobs\..\settings"));
+        assert!(!is_proxy_path("/api/yur/routing/labels-other"));
+        assert!(!is_proxy_path("/api/yur/routing/jobs-other"));
         // Batch #32: routing/decisions + chat persis +
         // varian/subpath fallback, traversal bukan; tiang
         // tetangga tetap bukan path batch.

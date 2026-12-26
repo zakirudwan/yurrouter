@@ -1901,6 +1901,42 @@ impl YurDb {
         }
     }
 
+    /// Baris `yurCapabilityLabels` untuk GET /api/yur/routing/labels
+    /// (batch API #51). Mirror `listCapabilityLabels` di
+    /// `src/lib/db/repos/yurRepo.js`:
+    /// `SELECT * FROM yurCapabilityLabels [WHERE provider = ?]
+    /// [AND model = ?] ORDER BY provider, model, capability`.
+    /// `SELECT *` menjaga urutan kolom tabel apa adanya (spread JS).
+    /// None bila ada BLOB / integer di luar safe JS / REAL non-finite
+    /// -> pemanggil fallback Node. Tabel/kolom hilang (Err) juga
+    /// fallback di pemanggil.
+    pub fn list_capability_labels(
+        &self,
+        provider: Option<&str>,
+        model: Option<&str>,
+    ) -> Result<Option<Vec<serde_json::Value>>> {
+        let tail = " ORDER BY provider, model, capability";
+        match (provider, model) {
+            (None, None) => {
+                self.rows_as_json_checked(&format!("SELECT * FROM yurCapabilityLabels{tail}"), &[])
+            }
+            (Some(p), None) => self.rows_as_json_checked(
+                &format!("SELECT * FROM yurCapabilityLabels WHERE provider = ?{tail}"),
+                &[&p],
+            ),
+            (None, Some(m)) => self.rows_as_json_checked(
+                &format!("SELECT * FROM yurCapabilityLabels WHERE model = ?{tail}"),
+                &[&m],
+            ),
+            (Some(p), Some(m)) => self.rows_as_json_checked(
+                &format!(
+                    "SELECT * FROM yurCapabilityLabels WHERE provider = ? AND model = ?{tail}"
+                ),
+                &[&p, &m],
+            ),
+        }
+    }
+
     /// Hash password dashboard dari settings.data JSON (localDb
     /// getSettings().password), None bila belum diset.
     pub fn dashboard_password_hash(&self) -> Result<Option<String>> {
