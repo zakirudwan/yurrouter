@@ -20798,13 +20798,595 @@ extra = { nested = [true, { k = "v" }], num = 1.0 }
   }
 }
 
+// ===== Batch API #50: free-pool catalog + sync read-only =====
+// GET /api/free-pool/catalog = list freeCatalog (+ ?summary=1 rollup,
+// ?provider=, ?status=). GET /api/free-pool/sync = status feed
+// (count + byStatus + kv scope freePool snapshot/live/seed).
+// Referensi memakai route.js asli lewat jiti di child process dengan
+// DATA_DIR khusus; setiap respons dibanding status, body, Vary, dan
+// urutan kunci persis.
+{
+  const net = await import("node:net");
+  const catRouteSrc50 = fs.readFileSync(
+    path.join(repoRoot, "src/app/api/free-pool/catalog/route.js"), "utf8");
+  const syncRouteSrc50 = fs.readFileSync(
+    path.join(repoRoot, "src/app/api/free-pool/sync/route.js"), "utf8");
+  const svcSrc50 = fs.readFileSync(
+    path.join(repoRoot, "open-sse/services/freePool/service.js"), "utf8");
+  const repo50Src = fs.readFileSync(
+    path.join(repoRoot, "src/lib/db/repos/freePoolRepo.js"), "utf8");
+  const guardSrc50 = fs.readFileSync(
+    path.join(repoRoot, "src/dashboardGuard.js"), "utf8");
+  const arr50 = (name) => {
+    const m = guardSrc50.match(new RegExp(`const ${name} = \\[([\\s\\S]*?)\\];`));
+    return m ? [...m[1].matchAll(/"([^"]+)"/g)].map((x) => x[1]) : [];
+  };
+  const pubArr50 = arr50("PUBLIC_API_PATHS");
+  const protArr50 = arr50("PROTECTED_API_PATHS");
+  const localArr50 = arr50("LOCAL_ONLY_PATHS");
+  const srcChecks50 = [
+    catRouteSrc50.includes('if (searchParams.get("summary") === "1")'),
+    catRouteSrc50.includes('if (searchParams.get("provider")) filter.provider = searchParams.get("provider");'),
+    catRouteSrc50.includes('if (searchParams.get("status")) filter.status = searchParams.get("status");'),
+    catRouteSrc50.includes("const entries = await listFreeCatalogEntries({});"),
+    catRouteSrc50.includes("const p = byProvider[e.provider] || (byProvider[e.provider] = { provider: e.provider, total: 0, active: 0, routable: 0 });"),
+    catRouteSrc50.includes("if (e.status === \"active\") p.active += 1;"),
+    catRouteSrc50.includes("if (e.routable === 1 && e.status === \"active\") p.routable += 1;"),
+    catRouteSrc50.includes("b.active - a.active || a.provider.localeCompare(b.provider)"),
+    catRouteSrc50.includes("return NextResponse.json({ providers, totalProviders: providers.length, totalEntries: entries.length });"),
+    catRouteSrc50.includes("for (const e of entries) byStatus[e.status] = (byStatus[e.status] || 0) + 1;"),
+    catRouteSrc50.includes("return NextResponse.json({ entries, total: entries.length, byStatus });"),
+    catRouteSrc50.includes('return NextResponse.json({ error: "Failed to list catalog" }, { status: 500 });'),
+    syncRouteSrc50.includes("return NextResponse.json(await getFreePoolStatus());"),
+    syncRouteSrc50.includes('return NextResponse.json({ error: "Failed to load free-pool status" }, { status: 500 });'),
+    svcSrc50.includes("const [count, snapshot, live, seed] = await Promise.all(["),
+    svcSrc50.includes('getFreePoolFeedState("snapshot")'),
+    svcSrc50.includes('getFreePoolFeedState("live")'),
+    svcSrc50.includes('getFreePoolFeedState("seed")'),
+    svcSrc50.includes("return { entries: count, byStatus, snapshot, live, seed };"),
+    repo50Src.includes('const FEED_SCOPE = "freePool";'),
+    repo50Src.includes("ORDER BY provider ASC, modelId ASC"),
+    repo50Src.includes('capabilities: parseJson(row.capabilities, ["chat"]),'),
+    repo50Src.includes("overrideJson: parseJson(row.overrideJson, null),"),
+    repo50Src.includes("routable: row.routable === 1 || row.routable === true ? 1 : 0,"),
+    repo50Src.includes("consecutiveFailures: row.consecutiveFailures || 0,"),
+    repo50Src.includes("return row ? parseJson(row.value, null) : null;"),
+    !pubArr50.some((p) => p.startsWith("/api/free-pool")),
+    !protArr50.some((p) => p.startsWith("/api/free-pool")),
+    !localArr50.some((p) => p.startsWith("/api/free-pool")),
+  ];
+  check("batch50 source assert catalog/sync/repo/guard",
+    srcChecks50, Array(srcChecks50.length).fill(true));
+
+  const dataDir50 = path.join(tmp, "data50");
+  fs.mkdirSync(path.join(dataDir50, "db"), { recursive: true });
+  fs.writeFileSync(path.join(dataDir50, "jwt-secret"), SECRET + "\n");
+  fs.writeFileSync(path.join(dataDir50, "machine-id"), "golden50-machine\n");
+  fs.mkdirSync(path.join(dataDir50, "auth"), { recursive: true });
+  fs.writeFileSync(path.join(dataDir50, "auth", "cli-secret"),
+    "golden50-cli-secret\n");
+  const CLI_TOKEN50 = createHash("sha256")
+    .update("golden50-machine" + "9r-cli-auth" + "golden50-cli-secret")
+    .digest("hex").substring(0, 16);
+
+  const freeCols50 = [
+    "provider", "modelId", "displayName", "source", "status", "sizeLabel",
+    "intelligenceRank", "speedRank", "rpmLimit", "rpdLimit", "tpmLimit",
+    "tpdLimit", "monthlyTokenBudget", "contextWindow", "capabilities",
+    "power", "powerSource", "routable", "fetchedAt", "verifiedAt",
+    "observedModelId", "observedAt", "consecutiveFailures", "lastError",
+    "lastSeenAt", "overrideJson", "createdAt", "updatedAt",
+  ];
+  const freeDdl50 = `
+    CREATE TABLE freeCatalog (
+      provider TEXT NOT NULL, modelId TEXT NOT NULL, displayName TEXT,
+      source TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'active',
+      sizeLabel TEXT, intelligenceRank INTEGER, speedRank INTEGER,
+      rpmLimit INTEGER, rpdLimit INTEGER, tpmLimit INTEGER, tpdLimit INTEGER,
+      monthlyTokenBudget TEXT, contextWindow INTEGER, capabilities TEXT,
+      power INTEGER, powerSource TEXT, routable INTEGER DEFAULT 0,
+      fetchedAt TEXT, verifiedAt TEXT, observedModelId TEXT, observedAt TEXT,
+      consecutiveFailures INTEGER DEFAULT 0, lastError TEXT, lastSeenAt TEXT,
+      overrideJson TEXT, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL,
+      PRIMARY KEY (provider, modelId)
+    );
+  `;
+  {
+    const seed50 = new DatabaseSync(path.join(dataDir50, "db", "data.sqlite"));
+    seed50.exec(`
+      PRAGMA journal_mode = WAL;
+      CREATE TABLE _meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      INSERT INTO _meta VALUES ('schemaVersion', '9');
+      CREATE TABLE settings (id INTEGER PRIMARY KEY CHECK (id = 1), data TEXT NOT NULL);
+      INSERT INTO settings VALUES (1, '{"requireLogin":true}');
+      CREATE TABLE kv (scope TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL,
+        PRIMARY KEY (scope, key));
+      INSERT INTO kv VALUES ('yur', 'sessionVersion', '3');
+      INSERT INTO kv VALUES ('yur', 'revokedSessions', '{}');
+      ${freeDdl50}
+    `);
+    seed50.close();
+  }
+
+  const db50 = new DatabaseSync(path.join(dataDir50, "db", "data.sqlite"));
+  db50.exec("PRAGMA busy_timeout = 5000;");
+  const insertFree50 = db50.prepare(
+    `INSERT INTO freeCatalog(${freeCols50.join(", ")}) VALUES (${freeCols50.map(() => "?").join(", ")})`);
+  const row50 = (extra) => {
+    const base = {
+      provider: "openai", modelId: "m", displayName: null, source: "seed",
+      status: "active", sizeLabel: null, intelligenceRank: null, speedRank: null,
+      rpmLimit: null, rpdLimit: null, tpmLimit: null, tpdLimit: null,
+      monthlyTokenBudget: null, contextWindow: null, capabilities: '["chat"]',
+      power: null, powerSource: null, routable: 0, fetchedAt: null, verifiedAt: null,
+      observedModelId: null, observedAt: null, consecutiveFailures: 0,
+      lastError: null, lastSeenAt: null, overrideJson: null,
+      createdAt: "2026-12-17T01:00:00.000Z", updatedAt: "2026-12-17T01:00:00.000Z",
+    };
+    return { ...base, ...extra };
+  };
+  const seedFreeRows50 = () => {
+    db50.exec("DELETE FROM freeCatalog");
+    const rows = [
+      row50({
+        provider: "openai", modelId: "gpt-free", displayName: "GPT Free",
+        source: "seed", status: "active", sizeLabel: "S", intelligenceRank: 10,
+        speedRank: 20, rpmLimit: 10, rpdLimit: 100, tpmLimit: 1000,
+        tpdLimit: 10000, monthlyTokenBudget: "1M", contextWindow: 128000,
+        capabilities: '["chat","vision"]', power: 80, powerSource: "seed",
+        routable: 1, fetchedAt: "2026-12-20T00:00:00.000Z",
+        verifiedAt: "2026-12-21T00:00:00.000Z", observedModelId: "gpt-free",
+        observedAt: "2026-12-22T00:00:00.000Z", consecutiveFailures: 0,
+        lastError: null, lastSeenAt: null, overrideJson: null,
+        createdAt: "2026-12-17T01:00:00.000Z", updatedAt: "2026-12-18T01:00:00.000Z",
+      }),
+      row50({
+        provider: "openai", modelId: "gpt-mini", source: "live",
+        status: "quarantine", capabilities: "rusak", routable: 0,
+        consecutiveFailures: null, lastError: "boom",
+        overrideJson: '{"displayName":"Override","rpmLimit":0}',
+        createdAt: "2026-12-17T02:00:00.000Z", updatedAt: "2026-12-17T02:00:00.000Z",
+      }),
+      row50({
+        provider: "anthropic", modelId: "claude-free", displayName: "Claude Free",
+        source: "snapshot", status: "active", capabilities: '{"z":1,"10":2,"2":3}',
+        routable: 1, consecutiveFailures: 3, overrideJson: "null",
+        fetchedAt: "2026-12-20T01:00:00.000Z", observedModelId: "claude-free",
+        createdAt: "2026-12-17T03:00:00.000Z", updatedAt: "2026-12-17T03:00:00.000Z",
+      }),
+      row50({
+        provider: "zeta", modelId: "z1", displayName: "Zeta 1", source: "seed",
+        status: "active", capabilities: '["chat"]', routable: 1,
+        overrideJson: "rusak",
+        createdAt: "2026-12-17T04:00:00.000Z", updatedAt: "2026-12-17T04:00:00.000Z",
+      }),
+      row50({
+        provider: "alpha", modelId: "a1", displayName: "Alpha 1", source: "seed",
+        status: "disabled", capabilities: '[]', routable: 0,
+        createdAt: "2026-12-17T05:00:00.000Z", updatedAt: "2026-12-17T05:00:00.000Z",
+      }),
+      row50({
+        provider: "beta", modelId: "b1", displayName: "Beta 1", source: "seed",
+        status: "active", capabilities: '["chat"]', routable: 1,
+        createdAt: "2026-12-17T06:00:00.000Z", updatedAt: "2026-12-17T06:00:00.000Z",
+      }),
+    ];
+    for (const r of rows) {
+      insertFree50.run(...freeCols50.map((c) => r[c] ?? null));
+    }
+  };
+  const setKv50 = (key, value) =>
+    db50.prepare("INSERT OR REPLACE INTO kv VALUES ('freePool', ?, ?)").run(key, value);
+  const clearFeed50 = () =>
+    db50.prepare("DELETE FROM kv WHERE scope = 'freePool'").run();
+  const setSettings50 = (obj) =>
+    db50.prepare("INSERT OR REPLACE INTO settings VALUES (1, ?)").run(JSON.stringify(obj));
+  seedFreeRows50();
+
+  const refScript50 = path.join(tmp, "free-pool-ref50.mjs");
+  fs.writeFileSync(refScript50, [
+    'import readline from "node:readline";',
+    'const repo = process.env.GOLDEN_REPO;',
+    'const dataDir = process.env.GOLDEN_DATA_DIR;',
+    'process.env.DATA_DIR = dataDir;',
+    'console.log = (...a) => console.error(...a);',
+    'console.info = (...a) => console.error(...a);',
+    'const { createJiti } = await import(repo + "/node_modules/jiti/lib/jiti.mjs");',
+    'const jiti = createJiti(repo + "/package.json", { alias: { "@": repo + "/src", "open-sse": repo + "/open-sse" }, interopDefault: true });',
+    'const catalogMod = await jiti.import(repo + "/src/app/api/free-pool/catalog/route.js");',
+    'const syncMod = await jiti.import(repo + "/src/app/api/free-pool/sync/route.js");',
+    'const rl = readline.createInterface({ input: process.stdin });',
+    'const out = (obj) => process.stdout.write("@@FP@@" + JSON.stringify(obj) + "\\n");',
+    'for await (const line of rl) {',
+    '  if (!line.trim()) continue;',
+    '  const msg = JSON.parse(line);',
+    '  try {',
+    '    const req = new Request("http://localhost" + msg.path);',
+    '    const res = msg.path.includes("/catalog") ? await catalogMod.GET(req) : await syncMod.GET(req);',
+    '    const body = await res.text();',
+    '    out({ status: res.status, body, vary: res.headers.get("vary"), ct: res.headers.get("content-type") });',
+    '  } catch (e) {',
+    '    out({ error: String((e && e.stack) || e) });',
+    '  }',
+    '}',
+  ].join("\n"));
+
+  const refChild50 = spawn(process.execPath, [refScript50], {
+    env: { ...process.env, GOLDEN_REPO: repoRoot, GOLDEN_DATA_DIR: dataDir50 },
+    stdio: ["pipe", "pipe", "inherit"],
+  });
+  let refBuf50 = "";
+  const refWaiters50 = [];
+  refChild50.stdout.on("data", (chunk) => {
+    refBuf50 += chunk.toString("utf8");
+    let idx;
+    while ((idx = refBuf50.indexOf("\n")) >= 0) {
+      const line = refBuf50.slice(0, idx);
+      refBuf50 = refBuf50.slice(idx + 1);
+      const marker = line.indexOf("@@FP@@");
+      if (marker < 0) continue;
+      const waiter = refWaiters50.shift();
+      if (waiter) waiter(JSON.parse(line.slice(marker + 6)));
+    }
+  });
+  refChild50.on("exit", (code) => {
+    for (const w of refWaiters50.splice(0)) w({ exitError: `ref50 exit ${code}` });
+  });
+  const refCall50 = (p) => new Promise((resolve, reject) => {
+    refWaiters50.push((reply) => {
+      if (reply && reply.exitError) reject(new Error(reply.exitError));
+      else if (reply && reply.error) reject(new Error(reply.error));
+      else resolve(reply);
+    });
+    refChild50.stdin.write(JSON.stringify({ path: p }) + "\n");
+  });
+  const rawSocketReq50 = (port, requestLine, headersLines) => new Promise((resolve, reject) => {
+    const sock = net.connect(port, "127.0.0.1", () => {
+      sock.write(requestLine + "\r\n" + headersLines.join("\r\n") +
+        "\r\nConnection: close\r\n\r\n");
+    });
+    let data = "";
+    const timer = setTimeout(() => { sock.destroy(); resolve(data); }, 5000);
+    sock.on("data", (c) => data += c);
+    sock.on("end", () => { clearTimeout(timer); resolve(data); });
+    sock.on("error", (e) => { clearTimeout(timer); reject(e); });
+  });
+
+  const CAT50 = "/api/free-pool/catalog";
+  const SYNC50 = "/api/free-pool/sync";
+  const auth50 = { cookie: `auth_token=${TOKENS.plain}` };
+  const cliAuth50 = { "x-9r-cli-token": CLI_TOKEN50 };
+
+  try {
+    const warm50 = await refCall50(CAT50);
+    check("batch50 referensi JS hidup 200",
+      [warm50.status, JSON.parse(warm50.body).total, JSON.parse(warm50.body).entries.length],
+      [200, 6, 6]);
+
+    const s50 = await startSidecar({
+      YUR_API_RUST: "1", DATA_DIR: dataDir50, YUR_VERSION: "1.13.4",
+    });
+    try {
+      const hits50 = fallbackHits;
+      const matchRef50 = async (name, p, headers = auth50) => {
+        const ref = await refCall50(p);
+        const r = await rawReq(s50.port, p, headers);
+        check(name, [r.status, r.body, r.headers.vary],
+          [ref.status, ref.body, "Origin"]);
+        return r;
+      };
+
+      // --- Guard auth ---
+      for (const p of [CAT50, SYNC50]) {
+        const r = await rawReq(s50.port, p, {});
+        check(`batch50 anon ${p}`,
+          [r.status, r.json, r.headers.vary],
+          [401, { error: "Unauthorized" }, "Origin"]);
+      }
+      const catAuth = await matchRef50("batch50 catalog cookie plain", CAT50);
+      await matchRef50("batch50 sync cookie plain", SYNC50);
+      await matchRef50("batch50 catalog CLI token", CAT50, cliAuth50);
+      await matchRef50("batch50 sync CLI token", SYNC50, cliAuth50);
+      check("batch50 catalog urutan kunci", Object.keys(catAuth.json),
+        ["entries", "total", "byStatus"]);
+      check("batch50 entry urutan kunci",
+        Object.keys(catAuth.json.entries[0]), freeCols50);
+      check("batch50 sync urutan kunci",
+        Object.keys((await rawReq(s50.port, SYNC50, auth50)).json),
+        ["entries", "byStatus", "snapshot", "live", "seed"]);
+      setSettings50({ requireLogin: false });
+      await matchRef50("batch50 catalog requireLogin=false lokal", CAT50, {});
+      await matchRef50("batch50 sync requireLogin=false lokal", SYNC50, {});
+      check("batch50 requireLogin=false Origin asing 401",
+        (await rawReq(s50.port, CAT50, { origin: "https://evil.example" })).status, 401);
+      check("batch50 requireLogin=false XFF 401",
+        (await rawReq(s50.port, CAT50, { "x-forwarded-for": "203.0.113.9" })).status, 401);
+      setSettings50({ requireLogin: true });
+      check("batch50 jalur auth tanpa fallback", fallbackHits, hits50);
+
+      // --- Catalog: full, filter, query parsing, summary ---
+      const hitsLoop50 = fallbackHits;
+      for (const [label, q] of [
+        ["full", ""],
+        ["provider openai", "?provider=openai"],
+        ["provider anthropic", "?provider=anthropic"],
+        ["provider tidak ada", "?provider=tidak-ada"],
+        ["status active", "?status=active"],
+        ["status quarantine", "?status=quarantine"],
+        ["status disabled", "?status=disabled"],
+        ["provider+status cocok", "?provider=openai&status=active"],
+        ["provider+status kosong", "?provider=openai&status=disabled"],
+        ["provider kosong = tanpa filter", "?provider="],
+        ["status kosong = tanpa filter", "?status="],
+        ["provider persen-encode", "?provider=op%65nai"],
+        ["provider persen tak lengkap", "?provider=%"],
+        ["provider UTF-8 terpotong", "?provider=%C3"],
+        ["provider UTF-8 overlong", "?provider=%E0%80%80"],
+        ["provider NUL = empty string", "?provider=%00"],
+        ["provider plus jadi spasi", "?provider=openai+"],
+        ["provider duplikat pertama menang", "?provider=openai&provider=anthropic"],
+        ["query asing diabaikan", "?foo=bar"],
+        ["summary=0 bukan summary", "?summary=0"],
+        ["summary=true bukan summary", "?summary=true"],
+        ["summary=1 abaikan filter", "?provider=openai&summary=1"],
+        ["summary=1", "?summary=1"],
+        ["summary persen-encode", "?summary=%31"],
+      ]) {
+        await matchRef50(`batch50 catalog ${label}`, CAT50 + q);
+      }
+      check("batch50 loop query tanpa fallback", fallbackHits, hitsLoop50);
+      const sumResp = await rawReq(s50.port, CAT50 + "?summary=1", auth50);
+      check("batch50 summary provider order",
+        sumResp.json.providers.map((p) => p.provider),
+        ["anthropic", "beta", "openai", "zeta", "alpha"]);
+      check("batch50 summary provider keys",
+        Object.keys(sumResp.json.providers[0]),
+        ["provider", "total", "active", "routable"]);
+      check("batch50 summary openai counts",
+        sumResp.json.providers[2],
+        { provider: "openai", total: 2, active: 1, routable: 1 });
+
+      // --- Sync: feed state kv freePool ---
+      clearFeed50();
+      const syncNull = await matchRef50("batch50 sync feed belum ada", SYNC50);
+      check("batch50 sync kosong isi",
+        [syncNull.json.entries, syncNull.json.byStatus, syncNull.json.snapshot,
+         syncNull.json.live, syncNull.json.seed],
+        [6, { disabled: 1, active: 4, quarantine: 1 }, null, null, null]);
+      setKv50("snapshot", '{"total":2,"1":"a","providers":["openai"]}');
+      setKv50("live", "rusak");
+      setKv50("seed", "null");
+      const syncV1 = await matchRef50("batch50 sync feed variasi 1", SYNC50);
+      check("batch50 sync feed variasi 1 isi",
+        [syncV1.json.snapshot, syncV1.json.live, syncV1.json.seed],
+        [{ "1": "a", total: 2, providers: ["openai"] }, null, null]);
+      setKv50("snapshot", '{"b":1,"10":{"z":2},"2":3,"a":4}');
+      setKv50("live", "42");
+      setKv50("seed", '["x",{"y":1}]');
+      const syncV2 = await matchRef50("batch50 sync feed variasi 2", SYNC50);
+      check("batch50 sync feed urutan kunci integer",
+        Object.keys(syncV2.json.snapshot), ["2", "10", "b", "a"]);
+      check("batch50 sync feed variasi 2 isi",
+        [syncV2.json.snapshot, syncV2.json.live, syncV2.json.seed],
+        [{ "2": 3, "10": { z: 2 }, b: 1, a: 4 }, 42, ["x", { y: 1 }]]);
+      // BLOB feed value -> fallback Node; referensi JS tetap 200.
+      {
+        db50.prepare("INSERT OR REPLACE INTO kv VALUES ('freePool','snapshot',?)")
+          .run(new Uint8Array([0, 255]));
+        const refBlob = await refCall50(SYNC50);
+        check("batch50 sync referensi BLOB feed 200", refBlob.status, 200);
+        const before = fallbackHits;
+        const r = await rawReq(s50.port, SYNC50, auth50);
+        check("batch50 sync feed BLOB fallback Node",
+          [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+          [200, true, SYNC50, before + 1]);
+        setKv50("snapshot", '{"ok":1}');
+      }
+      await matchRef50("batch50 sync pulih sesudah BLOB feed", SYNC50);
+      clearFeed50();
+      await matchRef50("batch50 sync feed dihapus", SYNC50);
+
+      // --- Catalog: mutasi row & fallback tipe ambigu ---
+      db50.prepare("UPDATE freeCatalog SET capabilities = ?, overrideJson = ? WHERE provider = 'anthropic' AND modelId = 'claude-free'")
+        .run("[]", "rusak");
+      await matchRef50("batch50 catalog capabilities kosong + override rusak", CAT50);
+      seedFreeRows50();
+      await matchRef50("batch50 catalog pulih seed", CAT50);
+      // Status integer-like: urutan kunci byStatus mengikuti JSON.stringify JS.
+      db50.prepare("UPDATE freeCatalog SET status = '10' WHERE provider = 'alpha' AND modelId = 'a1'").run();
+      db50.prepare("UPDATE freeCatalog SET status = '2' WHERE provider = 'beta' AND modelId = 'b1'").run();
+      const catInt = await matchRef50("batch50 catalog status integer-like", CAT50);
+      check("batch50 byStatus urutan kunci integer",
+        Object.keys(catInt.json.byStatus), ["2", "10", "active", "quarantine"]);
+      const syncInt = await matchRef50("batch50 sync status integer-like", SYNC50);
+      check("batch50 sync byStatus urutan kunci integer",
+        Object.keys(syncInt.json.byStatus), ["2", "10", "active", "quarantine"]);
+      db50.prepare("UPDATE freeCatalog SET status = 'disabled' WHERE provider = 'alpha' AND modelId = 'a1'").run();
+      db50.prepare("UPDATE freeCatalog SET status = 'active' WHERE provider = 'beta' AND modelId = 'b1'").run();
+      await matchRef50("batch50 catalog pulih sesudah status integer", CAT50);
+      // Katalog kosong.
+      db50.exec("DELETE FROM freeCatalog");
+      await matchRef50("batch50 catalog kosong", CAT50);
+      await matchRef50("batch50 catalog summary kosong", CAT50 + "?summary=1");
+      await matchRef50("batch50 sync catalog kosong", SYNC50);
+      seedFreeRows50();
+      await matchRef50("batch50 catalog isi lagi", CAT50);
+      // BLOB displayName -> fallback Node.
+      db50.prepare("UPDATE freeCatalog SET displayName = ? WHERE provider = 'openai' AND modelId = 'gpt-free'")
+        .run(new Uint8Array([0, 255]));
+      {
+        const before = fallbackHits;
+        const r = await rawReq(s50.port, CAT50, auth50);
+        check("batch50 catalog BLOB displayName fallback Node",
+          [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+          [200, true, CAT50, before + 1]);
+        db50.prepare("UPDATE freeCatalog SET displayName = 'GPT Free' WHERE provider = 'openai' AND modelId = 'gpt-free'").run();
+      }
+      await matchRef50("batch50 catalog pulih sesudah BLOB", CAT50);
+      // Integer di luar safe JS -> fallback Node.
+      db50.exec("UPDATE freeCatalog SET rpmLimit = 9007199254740993 WHERE provider = 'openai' AND modelId = 'gpt-free'");
+      {
+        const before = fallbackHits;
+        const r = await rawReq(s50.port, CAT50, auth50);
+        check("batch50 catalog unsafe integer fallback Node",
+          [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+          [200, true, CAT50, before + 1]);
+        db50.prepare("UPDATE freeCatalog SET rpmLimit = 10 WHERE provider = 'openai' AND modelId = 'gpt-free'").run();
+      }
+      await matchRef50("batch50 catalog pulih sesudah unsafe integer", CAT50);
+      // capabilities JSON berisi integer di luar safe JS -> fallback Node.
+      db50.prepare("UPDATE freeCatalog SET capabilities = ? WHERE provider = 'openai' AND modelId = 'gpt-free'")
+        .run("[9007199254740993]");
+      {
+        const before = fallbackHits;
+        const r = await rawReq(s50.port, CAT50, auth50);
+        check("batch50 catalog capabilities unsafe integer fallback Node",
+          [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+          [200, true, CAT50, before + 1]);
+        db50.prepare("UPDATE freeCatalog SET capabilities = ? WHERE provider = 'openai' AND modelId = 'gpt-free'")
+          .run('["chat","vision"]');
+      }
+      await matchRef50("batch50 catalog pulih sesudah capabilities unsafe", CAT50);
+
+      // --- Summary: provider non-ASCII / kunci warisan -> fallback Node ---
+      insertFree50.run(...freeCols50.map((c) => ({
+        provider: "\u00e4", modelId: "x", source: "seed", status: "active",
+        capabilities: '["chat"]', routable: 1,
+        createdAt: "2026-12-17T07:00:00.000Z", updatedAt: "2026-12-17T07:00:00.000Z",
+      })[c] ?? null));
+      {
+        const refAscii = await refCall50(CAT50 + "?summary=1");
+        check("batch50 summary referensi non-ASCII 200", refAscii.status, 200);
+        const before = fallbackHits;
+        const r = await rawReq(s50.port, CAT50 + "?summary=1", auth50);
+        check("batch50 summary provider non-ASCII fallback Node",
+          [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+          [200, true, CAT50 + "?summary=1", before + 1]);
+      }
+      db50.prepare("DELETE FROM freeCatalog WHERE provider = ?").run("\u00e4");
+      insertFree50.run(...freeCols50.map((c) => ({
+        provider: "__proto__", modelId: "x", source: "seed", status: "active",
+        capabilities: '["chat"]', routable: 1,
+        createdAt: "2026-12-17T07:00:00.000Z", updatedAt: "2026-12-17T07:00:00.000Z",
+      })[c] ?? null));
+      {
+        const before = fallbackHits;
+        const r = await rawReq(s50.port, CAT50 + "?summary=1", auth50);
+        check("batch50 summary provider __proto__ fallback Node",
+          [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+          [200, true, CAT50 + "?summary=1", before + 1]);
+      }
+      db50.prepare("DELETE FROM freeCatalog WHERE provider = '__proto__'").run();
+      await matchRef50("batch50 summary pulih sesudah provider khusus", CAT50 + "?summary=1");
+      // byStatus dengan status "__proto__" -> fallback Node (perilaku JS aneh).
+      db50.prepare("UPDATE freeCatalog SET status = '__proto__' WHERE provider = 'alpha' AND modelId = 'a1'").run();
+      {
+        const before = fallbackHits;
+        const r = await rawReq(s50.port, CAT50, auth50);
+        check("batch50 catalog status __proto__ fallback Node",
+          [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+          [200, true, CAT50, before + 1]);
+        db50.prepare("UPDATE freeCatalog SET status = 'disabled' WHERE provider = 'alpha' AND modelId = 'a1'").run();
+      }
+      await matchRef50("batch50 catalog pulih sesudah status __proto__", CAT50);
+
+      // --- Tabel hilang -> fallback Node ---
+      db50.exec("ALTER TABLE freeCatalog RENAME TO freeCatalogBak50");
+      {
+        const before = fallbackHits;
+        const rCat = await rawReq(s50.port, CAT50, auth50);
+        const rSync = await rawReq(s50.port, SYNC50, auth50);
+        check("batch50 catalog+sync tabel hilang fallback Node",
+          [rCat.json?.fallback, rCat.json?.url, rSync.json?.fallback, rSync.json?.url, fallbackHits],
+          [true, CAT50, true, SYNC50, before + 2]);
+      }
+      db50.exec("ALTER TABLE freeCatalogBak50 RENAME TO freeCatalog");
+      await matchRef50("batch50 catalog pulih sesudah tabel kembali", CAT50);
+      await matchRef50("batch50 sync pulih sesudah tabel kembali", SYNC50);
+
+      // --- Method/path/header varian -> fallback Node ---
+      for (const p of [CAT50, SYNC50]) {
+        for (const method of ["POST", "PUT", "DELETE", "PATCH"]) {
+          const before = fallbackHits;
+          const r = await rawReq(s50.port, p, auth50, method);
+          check(`batch50 ${p} ${method} fallback Node`,
+            [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+            [200, true, p, before + 1]);
+        }
+        {
+          const before = fallbackHits;
+          const r = await rawReq(s50.port, p, auth50, "HEAD");
+          check(`batch50 ${p} HEAD fallback Node`, [r.status, fallbackHits], [200, before + 1]);
+        }
+      }
+      for (const [desc, p] of [
+        ["catalog kapital", "/API/FREE-POOL/CATALOG"],
+        ["catalog trailing slash", "/api/free-pool/catalog/"],
+        ["catalog subpath", "/api/free-pool/catalog/extra"],
+        ["catalog persen-encode", "/api/%66ree-pool/catalog"],
+        ["sync kapital", "/API/FREE-POOL/SYNC"],
+        ["sync trailing slash", "/api/free-pool/sync/"],
+        ["sync subpath", "/api/free-pool/sync/extra"],
+        ["sync persen-encode", "/api/free-pool/%73ync"],
+      ]) {
+        const before = fallbackHits;
+        const r = await rawReq(s50.port, p, auth50);
+        check(`batch50 varian ${desc} fallback Node`,
+          [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+          [200, true, p, before + 1]);
+      }
+      {
+        const before = fallbackHits;
+        const buf = await rawSocketReq50(s50.port,
+          "GET /api/free-pool/catalog HTTP/1.1",
+          ["Host: 127.0.0.1", `Cookie: ${auth50.cookie}`, `Cookie: ${auth50.cookie}`]);
+        check("batch50 catalog header cookie ganda fallback Node",
+          [buf.includes('"fallback":true'), fallbackHits], [true, before + 1]);
+      }
+      for (const p of [
+        "/api/free-pool/catalog/%2e%2e/settings",
+        "/api/free-pool/sync/%2e%2e/settings",
+      ]) {
+        const r = await rawReq(s50.port, p, auth50);
+        check(`batch50 traversal ${p} ditolak 404 (tidak proxy)`,
+          [r.status, r.json],
+          [404, { error: { message: "sidecar only proxies /v1/*", type: "sidecar_error" } }]);
+      }
+    } finally { s50.child.kill(); }
+
+    // --- Mode publik: 404 bila ditandai proxy publik; tanpa header normal ---
+    const pub50 = await startSidecar({
+      YUR_API_RUST: "1", DATA_DIR: dataDir50, YUR_VERSION: "1.13.4",
+      YUR_PUBLIC_MODE: "1",
+    });
+    try {
+      for (const p of [CAT50, SYNC50]) {
+        const r = await rawReq(pub50.port, p, { "x-yur-public": "1", ...auth50 });
+        check(`batch50 mode publik ${p} 404`,
+          [r.status, r.json, r.headers.vary],
+          [404, { error: "Not found" }, "Origin"]);
+      }
+      for (const p of [CAT50, SYNC50]) {
+        const ref = await refCall50(p);
+        const r = await rawReq(pub50.port, p, auth50);
+        check(`batch50 mode publik tanpa header ${p} normal`,
+          [r.status, r.body, r.headers.vary], [ref.status, ref.body, "Origin"]);
+      }
+    } finally { pub50.child.kill(); }
+  } finally {
+    refChild50.kill();
+    db50.close();
+  }
+}
+
+
 mock.close();
 db.close();
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`golden-api: ${pass}/${pass + fail} pass`);
 // Total korpus dikunci persis: batch baru wajib menaikkan angka ini
 // bersama ledger paritas (docs/rust-parity-ledger.md), bukan diam-diam.
-const EXPECTED_GOLDEN_TOTAL = 3163;
+const EXPECTED_GOLDEN_TOTAL = 3269;
 if (pass + fail !== EXPECTED_GOLDEN_TOTAL) {
   console.error(`golden-api: total ${pass + fail} != terkunci ${EXPECTED_GOLDEN_TOTAL}`);
   process.exit(1);
