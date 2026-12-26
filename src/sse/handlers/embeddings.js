@@ -18,6 +18,7 @@ import { HTTP_STATUS } from "open-sse/config/runtimeConfig.js";
 import * as log from "../utils/logger.js";
 import { updateProviderCredentials, checkAndRefreshToken, refreshConnectionCredentials } from "../services/tokenRefresh.js";
 import { saveRequestUsage } from "@/lib/usageDb.js";
+import { guardYurShieldNonChat } from "@/lib/yur/yurshield/integration.js";
 
 function exactEmbeddingUsage(raw) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw) || raw.estimated === true) return null;
@@ -96,6 +97,21 @@ export async function handleEmbeddings(request) {
   const keyAccessCtx = await getKeyAccessContext(request);
   const keyAccessDenied = await enforceKeyAccess(keyAccessCtx, modelStr);
   if (keyAccessDenied) return keyAccessDenied;
+
+  // YurShield Batch 3: guard non-chat (mask teks, blok media/kredensial).
+  {
+    const ysModelInfo = await getModelInfo(modelStr).catch(() => null);
+    const ysGuard = guardYurShieldNonChat({
+      body,
+      providerId: ysModelInfo?.provider || null,
+      model: modelStr,
+      settings,
+      request,
+      source: "embeddings",
+    });
+    if (ysGuard.blocked) return ysGuard.response;
+    if (ysGuard.active && ysGuard.body) body = ysGuard.body;
+  }
 
   const ctx = {
     request,

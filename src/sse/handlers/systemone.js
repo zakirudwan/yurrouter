@@ -18,6 +18,7 @@ import { HTTP_STATUS } from "open-sse/config/runtimeConfig.js";
 import * as log from "../utils/logger.js";
 import { checkAndRefreshToken } from "../services/tokenRefresh.js";
 import { saveRequestUsage } from "@/lib/usageDb.js";
+import { guardYurShieldNonChat } from "@/lib/yur/yurshield/integration.js";
 
 /**
  * Handle System One (Jev) decision requests for the Next.js server.
@@ -109,6 +110,21 @@ export async function handleSystemone(request) {
   // Per-key access control: checked before any credential lookup.
   const keyAccessDenied = await enforceKeyAccessResolved(await getKeyAccessContext(request), modelStr, provider, model);
   if (keyAccessDenied) return keyAccessDenied;
+
+  // YurShield Batch 3: guard non-chat (mask state/questions/fields, blok
+  // media/kredensial) sebelum dikirim ke provider.
+  {
+    const ysGuard = guardYurShieldNonChat({
+      body,
+      providerId: provider,
+      model: `${provider}/${model}`,
+      settings,
+      request,
+      source: "systemone",
+    });
+    if (ysGuard.blocked) return ysGuard.response;
+    if (ysGuard.active && ysGuard.body) body = ysGuard.body;
+  }
 
   if (modelStr !== `${provider}/${model}`) {
     log.info("ROUTING", `${modelStr} → ${provider}/${model}`);

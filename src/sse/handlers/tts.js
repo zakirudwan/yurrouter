@@ -14,6 +14,7 @@ import { HTTP_STATUS } from "open-sse/config/runtimeConfig.js";
 import { AI_PROVIDERS } from "@/shared/constants/providers";
 import { handleComboChat } from "open-sse/services/combo.js";
 import * as log from "../utils/logger.js";
+import { guardYurShieldNonChat } from "@/lib/yur/yurshield/integration.js";
 
 // Derived from providers.js: any TTS provider not noAuth requires stored credentials
 const CREDENTIALED_PROVIDERS = new Set(
@@ -56,6 +57,21 @@ export async function handleTts(request, opts = null) {
   // Per-key access control: requested target, before combo expansion.
   const keyAccessDenied = await enforceKeyAccess(await getKeyAccessContext(request), modelStr);
   if (keyAccessDenied) return keyAccessDenied;
+
+  // YurShield Batch 3: guard non-chat (mask input teks, blok media/kredensial).
+  {
+    const ysModelInfo = await getModelInfo(modelStr).catch(() => null);
+    const ysGuard = guardYurShieldNonChat({
+      body,
+      providerId: ysModelInfo?.provider || null,
+      model: modelStr,
+      settings,
+      request,
+      source: "tts",
+    });
+    if (ysGuard.blocked) return ysGuard.response;
+    if (ysGuard.active && ysGuard.body) body = ysGuard.body;
+  }
 
   // Combo expansion: model may be a combo name → run fallback/round-robin across models
   const comboModels = await getComboModels(modelStr);

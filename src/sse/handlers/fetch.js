@@ -19,6 +19,7 @@ import { handleComboChat, getComboModelsFromData } from "open-sse/services/combo
 import { expandComboByName } from "../services/comboSteps.js";
 import { getKeyAccessContext, enforceKeyAccessProvider, comboAllowedPredicate } from "../services/keyAccess.js";
 import { assertPublicUrlResolved } from "@/shared/utils/ssrfGuard.js";
+import { guardYurShieldNonChat } from "@/lib/yur/yurshield/integration.js";
 
 /**
  * Handle web fetch (URL extraction) request for the SSE/Next.js server.
@@ -38,7 +39,7 @@ export async function handleFetch(request) {
   const reqUrl = new URL(request.url);
   // Accept either `provider` or `model` (UI sends `model` since provider IS the model for webFetch)
   const providerInput = body.provider || body.model;
-  const targetUrl = body.url;
+  let targetUrl = body.url;
   const format = body.format;
   const maxCharacters = body.max_characters;
 
@@ -79,6 +80,33 @@ export async function handleFetch(request) {
   if (!targetUrl || typeof targetUrl !== "string") {
     log.warn("FETCH", "Missing url");
     return errorResponse(HTTP_STATUS.BAD_REQUEST, "Missing required field: url");
+  }
+
+  // YurShield Batch 3: guard non-chat (mask teks/URL, blok media/kredensial).
+  // URL yang menjadi tidak valid setelah masking ditolak dengan
+  // 403 blocked_fetch_url_invalid (fail-closed, tanpa upstream).
+  {
+    const resolvedProvider =
+      resolveProviderId(providerInput) ||
+      (providerInput.includes("/") ? providerInput.split("/")[0] : providerInput) ||
+      null;
+    const ysGuard = guardYurShieldNonChat({
+      body,
+      providerId: resolvedProvider,
+      model: providerInput,
+      settings,
+      request,
+      source: "fetch",
+      fetchUrl: true,
+    });
+    if (ysGuard.blocked) {
+      log.warn("FETCH", `Diblokir YurShield (${ysGuard.reasonCode})`);
+      return ysGuard.response;
+    }
+    if (ysGuard.active && ysGuard.body) {
+      body = ysGuard.body;
+      targetUrl = body.url;
+    }
   }
 
   // Validate URL format

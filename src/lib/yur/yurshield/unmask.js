@@ -484,3 +484,78 @@ export function createYurShieldUnmaskStream(ctx) {
 }
 
 export { getByPath, setByPath };
+
+// ─── Dispatcher YurShield vs legacy PII ──────────────────────────────────
+// Batch 3: jalur chat/streaming/error tidak boleh tahu modul mana yang
+// membuat konteks. Konteks YurShield ditandai `__yurshield: true` oleh
+// createYurShieldMaskContext; sisanya dianggap konteks legacy (map biasa)
+// dan tetap memakai perilaku legacy apa adanya.
+import {
+  unmaskText as unmaskLegacyText,
+  createPiiUnmaskStream,
+} from "../piiMasking.js";
+
+/** Unmask teks biasa untuk konteks YurShield maupun legacy. */
+export function unmaskTextForCtx(text, ctx, opts = {}) {
+  if (!ctx || typeof text !== "string" || !text) return text;
+  if (ctx.__yurshield === true) return unmaskTextWithCtx(text, ctx, opts);
+  return unmaskLegacyText(text, ctx);
+}
+
+/** Unmask dokumen JSON untuk konteks YurShield maupun legacy. */
+export function unmaskJsonTextForCtx(rawJson, ctx) {
+  if (!ctx || typeof rawJson !== "string" || !rawJson) return rawJson;
+  if (ctx.__yurshield === true) return unmaskJsonTextWithCtx(rawJson, ctx);
+  return unmaskLegacyText(rawJson, ctx);
+}
+
+/** Stream unmask SSE untuk konteks YurShield maupun legacy. */
+export function createUnmaskStreamForCtx(ctx) {
+  if (ctx && ctx.__yurshield === true) return createYurShieldUnmaskStream(ctx);
+  return createPiiUnmaskStream(ctx);
+}
+
+/**
+ * Gabungkan beberapa konteks mask menjadi satu konteks unmask.
+ * Konteks YurShield digabung (map/reverse/counts, nonce pertama dipertahankan);
+ * konteks legacy tidak memiliki metadata nonce sehingga dikembalikan apa adanya
+ * bila hanya ada legacy.
+ */
+export function mergeYurShieldMaskContexts(...ctxs) {
+  const list = ctxs.filter(Boolean);
+  if (!list.length) return null;
+  const yurshield = list.filter((c) => c.__yurshield === true);
+  if (!yurshield.length) return list[0];
+  if (yurshield.length === 1) return yurshield[0];
+  const first = yurshield[0];
+  const merged = {
+    __yurshield: true,
+    nonce: first.nonce,
+    map: new Map(),
+    reverse: new Map(),
+    counters: {},
+    maxPlaceholderLen: 0,
+    detectedTypes: [],
+    detectedCounts: {},
+    maskedCount: 0,
+  };
+  for (const ctx of yurshield) {
+    for (const [ph, original] of ctx.map?.entries?.() || []) {
+      if (!merged.map.has(ph)) merged.map.set(ph, original);
+      if (!merged.reverse.has(original)) merged.reverse.set(original, ph);
+      if (ph.length > merged.maxPlaceholderLen) merged.maxPlaceholderLen = ph.length;
+    }
+    for (const [type, count] of Object.entries(ctx.detectedCounts || {})) {
+      if (!merged.detectedCounts[type]) {
+        merged.detectedCounts[type] = 0;
+        merged.detectedTypes.push(type);
+      }
+      merged.detectedCounts[type] += count;
+    }
+    merged.maskedCount += ctx.maskedCount || 0;
+    for (const [type, count] of Object.entries(ctx.counters || {})) {
+      merged.counters[type] = Math.max(merged.counters[type] || 0, count);
+    }
+  }
+  return merged;
+}

@@ -81,6 +81,7 @@ const SENSITIVE_HEADER_PARTS = [
   "password",
   "credential",
   "session",
+  "x-yurrouter-yurshield-override",
 ];
 
 const REDACTED = "[REDACTED]";

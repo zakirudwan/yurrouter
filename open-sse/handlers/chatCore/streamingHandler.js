@@ -10,7 +10,7 @@ import { buildRequestDetail, extractRequestConfig, saveUsageStats, formatDoneLin
 import { saveRequestDetail } from "@/lib/usageDb.js";
 import { SSE_HEADERS_CORS as SSE_HEADERS } from "../../utils/sseConstants.js";
 import { upstreamResponseHeaders, markUpstreamSetCookie } from "../../utils/upstreamHeaders.js";
-import { createPiiUnmaskStream } from "@/lib/yur/piiMasking.js";
+import { createUnmaskStreamForCtx } from "../../../src/lib/yur/yurshield/unmask.js";
 
 // Codex returns Responses API SSE → which client format to translate INTO, by request sourceFormat.
 // Gemini-family all map to ANTIGRAVITY decoder; unknown sources fall back to OPENAI.
@@ -102,7 +102,7 @@ export async function handleStreamingResponse({ providerResponse, provider, mode
   // tail-hold, supaya placeholder yang terbelah di batas chunk kembali
   // utuh. Log requestDetails tetap berisi placeholder (accumulatedContent
   // di stream.js tidak diubah) — bagus untuk privasi.
-  const responseBody = piiUnmask ? transformedBody.pipeThrough(createPiiUnmaskStream(piiUnmask)) : transformedBody;
+  const responseBody = piiUnmask ? transformedBody.pipeThrough(createUnmaskStreamForCtx(piiUnmask)) : transformedBody;
 
   saveRequestDetail(buildRequestDetail({
     provider, model, connectionId,

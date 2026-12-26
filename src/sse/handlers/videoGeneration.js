@@ -18,6 +18,7 @@ import { enforceV1KeyQuota } from "@/lib/yur/keyQuota.js";
 
 const NO_AUTH_VIDEO_PROVIDERS = new Set(["veoaifree-web"]);
 import * as log from "../utils/logger.js";
+import { guardYurShieldNonChat, guardYurShieldNonChatMedia } from "@/lib/yur/yurshield/integration.js";
 
 // Video generation is xAI-only today; requests without a provider prefix
 // (bare model id, or multipart bodies we deliberately don't parse) land here.
@@ -131,11 +132,39 @@ export async function handleVideoCreate(request, action) {
   );
   if (keyAccessDenied) return keyAccessDenied;
 
+  // YurShield Batch 3: JSON → mask teks (prompt dll) + blok media/kredensial;
+  // multipart/binary → blok media untuk provider untrusted.
+  const ysSettings = await getSettings();
+  let ysGuard = null;
+  if (bodyInfo.parsed) {
+    ysGuard = guardYurShieldNonChat({
+      body: bodyInfo.parsed,
+      providerId: provider,
+      model: model ? `${provider}/${model}` : provider,
+      settings: ysSettings,
+      request,
+      source: "video",
+    });
+    if (ysGuard.blocked) return ysGuard.response;
+    if (ysGuard.active && ysGuard.body) bodyInfo.parsed = ysGuard.body;
+  } else {
+    const ysMedia = guardYurShieldNonChatMedia({
+      providerId: provider,
+      model: model ? `${provider}/${model}` : provider,
+      settings: ysSettings,
+      request,
+      source: "video",
+    });
+    if (ysMedia.blocked) return ysMedia.response;
+  }
+
   // Strip the provider prefix (e.g. "xai/grok-imagine-video") before forwarding;
   // otherwise forward the original bytes untouched.
   let forwardBody = bodyInfo.raw;
   if (bodyInfo.parsed && model && bodyInfo.parsed.model !== model) {
     forwardBody = JSON.stringify({ ...bodyInfo.parsed, model });
+  } else if (bodyInfo.parsed && ysGuard?.active) {
+    forwardBody = JSON.stringify(bodyInfo.parsed);
   }
 
   const preferredConnectionId = resolvePinnedConnectionId(request.headers);

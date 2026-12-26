@@ -13,6 +13,7 @@ import { HTTP_STATUS } from "open-sse/config/runtimeConfig.js";
 import { proxyOptionsFromCredentials } from "@/shared/utils/ssrfGuard.js";
 import * as log from "../utils/logger.js";
 import { getKeyAccessContext, enforceKeyAccessProvider } from "../services/keyAccess.js";
+import { guardYurShieldNonChatMedia } from "@/lib/yur/yurshield/integration.js";
 
 // POST /v1/ocr — gaya Mistral {model:"provider/model", document:{...}}.
 // Provider OCR OmniRoute (ocr-space/llamaparse/datalab/unstructured/nutrient),
@@ -69,6 +70,19 @@ export async function handleOcr(request) {
   const keyAccessCtx = await getKeyAccessContext(request);
   const denied = await enforceKeyAccessProvider(keyAccessCtx, providerId, null, []);
   if (denied) return denied;
+
+  // YurShield Batch 3: dokumen OCR adalah media — hanya provider trusted yang
+  // boleh menerima; provider untrusted/bansos → 403 blocked_media.
+  {
+    const ysMedia = guardYurShieldNonChatMedia({
+      providerId,
+      model: `${providerId}/${model}`,
+      settings,
+      request,
+      source: "ocr",
+    });
+    if (ysMedia.blocked) return ysMedia.response;
+  }
 
   const lockKey = `ocr:${providerId}`;
   const exclude = new Set();

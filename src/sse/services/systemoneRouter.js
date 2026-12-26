@@ -2,6 +2,8 @@ import { getModelInfo } from "../services/model.js";
 import { getProviderCredentials } from "../services/auth.js";
 import { checkAndRefreshToken } from "../services/tokenRefresh.js";
 import { handleSystemoneCore } from "open-sse/handlers/systemoneCore.js";
+import { getSettings } from "@/lib/localDb";
+import { guardYurShieldNonChat } from "@/lib/yur/yurshield/integration.js";
 import {
   DEFAULT_SYSTEMONE_ROUTER_MODEL,
   DEFAULT_SYSTEMONE_TIMEOUT_MS,
@@ -63,7 +65,7 @@ export async function resolveSmartChoice({
     }
 
     const refreshedCredentials = await checkAndRefreshToken(provider, credentials);
-    const systemoneBody = {
+    let systemoneBody = {
       model,
       state,
       questions: {
@@ -74,6 +76,26 @@ export async function resolveSmartChoice({
         },
       },
     };
+
+    // YurShield Batch 3: evaluasi router smart adalah jalur non-chat ke
+    // provider; state klien di-mask / diblokir sesuai policy.
+    {
+      const settings = await getSettings();
+      const ysGuard = guardYurShieldNonChat({
+        body: systemoneBody,
+        providerId: provider,
+        model: `${provider}/${model}`,
+        credentials: refreshedCredentials,
+        connectionId: credentials.connectionId,
+        settings,
+        source: "smart_router",
+      });
+      if (ysGuard.blocked) {
+        log?.warn?.("COMBO", `smart-router: diblokir YurShield (${ysGuard.reasonCode})`);
+        return null;
+      }
+      if (ysGuard.active && ysGuard.body) systemoneBody = ysGuard.body;
+    }
 
     let timeoutId;
     const timeoutPromise = new Promise((_, reject) => {

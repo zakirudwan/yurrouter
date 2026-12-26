@@ -26,6 +26,7 @@ import {
   clearStickyComboSession,
   orderModelsByChoice,
 } from "./systemoneRouter.js";
+import { canFallbackYurShieldTrust } from "../../src/lib/yur/yurshield/policy.js";
 
 // Peek a 2xx combo response for real content. Returns null for non-SSE responses (leave
 // them untouched). For SSE, returns { outcome: "content"|"empty", finishReason, response }
@@ -384,6 +385,7 @@ async function handleComboChatInner({
   piiUnmask = null,
   comboTraceId = null,
   comboDiagnostics = false,
+  resolveYurShieldTrust = null,
 }) {
   // YurRouter Fase C (item 21): beri tahu pemanggil siapa pemenang combo.
   // Fire-and-forget — evaluasi auto-promote tidak boleh memperlambat respons.
@@ -512,10 +514,36 @@ async function handleComboChatInner({
     };
   };
 
+  let prevYurShieldTrust = null;
   for (let i = 0; i < rotatedModels.length; i++) {
     const modelStr = rotatedModels[i];
     // Model yang sudah ditolak permanen di combo ini tidak dicoba lagi.
     if (permanentDeniedModels.has(modelStr)) continue;
+    // YurShield: fallback dari percobaan trusted ke provider untrusted
+    // dilarang; untrusted → target apa pun boleh (dengan masking).
+    let currentYurShieldTrust = null;
+    if (typeof resolveYurShieldTrust === "function") {
+      try {
+        currentYurShieldTrust = await resolveYurShieldTrust(modelStr);
+      } catch { currentYurShieldTrust = null; }
+      if (
+        prevYurShieldTrust &&
+        currentYurShieldTrust &&
+        !canFallbackYurShieldTrust(prevYurShieldTrust, currentYurShieldTrust)
+      ) {
+        log.warn("COMBO", `YurShield: lewati ${modelStr} (${currentYurShieldTrust}) — fallback dari target trusted dilarang`);
+        if (comboTraceId) {
+          recordComboDecision(comboTraceId, {
+            step: `skip:${i}:${modelStr}`,
+            target: modelStr,
+            decision: "skipped",
+            reason: "yurshield_trust",
+          });
+        }
+        continue;
+      }
+    }
+    prevYurShieldTrust = currentYurShieldTrust || prevYurShieldTrust;
     log.info("COMBO", `Trying model ${i + 1}/${rotatedModels.length}: ${modelStr}`);
     if (comboTraceId) {
       recordComboDecision(comboTraceId, {

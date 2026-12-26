@@ -20,8 +20,8 @@
 //
 // Kegagalan apa pun dari detektor/masking menjadi blocked (fail-closed).
 
-import { PROVIDERS } from "open-sse/config/providers.js";
-import { errorResponse, createErrorResult } from "open-sse/utils/error.js";
+import { PROVIDERS } from "../../../../open-sse/config/providers.js";
+import { errorResponse, createErrorResult } from "../../../../open-sse/utils/error.js";
 import {
   DECISIONS,
   REASON_CODES,
@@ -30,6 +30,7 @@ import { maskRequestBodyForYurShield, YurShieldScanError } from "./masking.js";
 import {
   normalizeYurShieldSettings,
   isYurShieldEnabled,
+  YURSHIELD_MINIMIZE_MODES,
 } from "./settings.js";
 import {
   resolveProviderTrust,
@@ -235,18 +236,40 @@ export function evaluateYurShieldPolicy(input = {}) {
     trustSource: trust.source,
   };
 
+  const canaryEchoInput = typeof input.canaryEcho === "boolean" ? input.canaryEcho : null;
+  const minimizationInput = YURSHIELD_MINIMIZE_MODES.includes(input.minimization)
+    ? input.minimization
+    : "off";
+  const deferAudit = input.deferAudit === true;
+  let pendingAuditFields = null;
+
   const recordAudit = (fields) => {
+    const full = {
+      ...baseAudit,
+      ...fields,
+      canaryEcho:
+        fields.canaryEcho !== undefined ? fields.canaryEcho : canaryEchoInput,
+      minimization:
+        fields.minimization !== undefined ? fields.minimization : minimizationInput,
+    };
+    pendingAuditFields = full;
+    if (deferAudit) return null;
     if (input.persistAudit === false) {
-      return recordYurShieldAudit({ ...baseAudit, ...fields }, { now, persist: false });
+      return recordYurShieldAudit(full, { now, persist: false });
     }
-    return recordYurShieldAudit(
-      { ...baseAudit, ...fields },
-      {
-        now,
-        filePath: input.auditFilePath,
-        persist: input.persistAudit !== false,
-      }
-    );
+    return recordYurShieldAudit(full, {
+      now,
+      filePath: input.auditFilePath,
+      persist: input.persistAudit !== false,
+    });
+  };
+
+  const finish = (args) => {
+    const result = buildReturn(args);
+    if (deferAudit && pendingAuditFields) {
+      result.pendingAudit = pendingAuditFields;
+    }
+    return result;
   };
 
   // ── Trusted: tidak dimask ───────────────────────────────────────────
@@ -261,10 +284,8 @@ export function evaluateYurShieldPolicy(input = {}) {
       detectedTypes: [],
       maskedCount: 0,
       overrideUsed: false,
-      canaryEcho: null,
-      minimization: "off",
     });
-    return buildReturn({
+    return finish({
       active: true,
       decision: DECISIONS.ALLOW,
       reasonCode,
@@ -300,10 +321,8 @@ export function evaluateYurShieldPolicy(input = {}) {
       detectedTypes: [],
       maskedCount: 0,
       overrideUsed: false,
-      canaryEcho: null,
-      minimization: "off",
     });
-    return buildReturn({
+    return finish({
       active: true,
       decision: DECISIONS.BLOCKED,
       reasonCode,
@@ -344,11 +363,9 @@ export function evaluateYurShieldPolicy(input = {}) {
     detectedTypes: masked.detectedTypes || [],
     maskedCount: masked.maskedCount || 0,
     overrideUsed,
-    canaryEcho: null,
-    minimization: "off",
   });
 
-  return buildReturn({
+  return finish({
     active: true,
     decision,
     reasonCode,

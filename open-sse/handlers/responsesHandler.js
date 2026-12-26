@@ -11,6 +11,8 @@ import { SSE_HEADERS_CORS } from "../utils/sseConstants.js";
 import { HTTP_STATUS } from "../config/runtimeConfig.js";
 import { createErrorResult } from "../utils/error.js";
 import { ResponsesJsonIdleTimeoutError } from "../utils/responsesJsonIdleTimeout.js";
+import { getSettings } from "@/lib/localDb";
+import { guardYurShieldNonChat } from "../../src/lib/yur/yurshield/integration.js";
 
 /**
  * Handle /v1/responses request
@@ -26,8 +28,36 @@ import { ResponsesJsonIdleTimeoutError } from "../utils/responsesJsonIdleTimeout
  * @returns {Promise<{success: boolean, response?: Response, status?: number, error?: string}>}
  */
 export async function handleResponsesCore({ body, modelInfo, credentials, log, onCredentialsRefreshed, onRequestSuccess, onDisconnect, connectionId }) {
+  // YurShield Batch 3: guard Responses API sebelum konversi (mask teks,
+  // blok media/kredensial).
+  let safeBody = body;
+  {
+    const settings = await getSettings();
+    const ysGuard = guardYurShieldNonChat({
+      body,
+      providerId: modelInfo?.provider || null,
+      model: modelInfo?.provider
+        ? `${modelInfo.provider}/${modelInfo.model}`
+        : (modelInfo?.model || null),
+      credentials: credentials || null,
+      connectionId: connectionId || null,
+      settings,
+      source: "responses",
+    });
+    if (ysGuard.blocked) {
+      return {
+        success: false,
+        status: 403,
+        errorCode: "yurshield_blocked",
+        error: ysGuard.result?.error?.message || "YurShield blocked",
+        response: ysGuard.response,
+      };
+    }
+    if (ysGuard.active && ysGuard.body) safeBody = ysGuard.body;
+  }
+
   // Convert Responses API format to Chat Completions format
-  const convertedBody = convertResponsesApiFormat(body);
+  const convertedBody = convertResponsesApiFormat(safeBody);
 
   // Preserve client's stream preference (matches OpenClaw behavior)
   // Default to false if omitted: Boolean(undefined) = false

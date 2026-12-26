@@ -336,6 +336,7 @@ export function createChatPipeline(opts = {}) {
     stream = false,
     headers = null,
     tokenSaverBypassed = null,
+    yurshieldBypassCache = false,
   } = {}) {
     const config = resolvePipelineConfig({
       comboName, comboStrategies, settings, env: opts.env, flags: opts.flags,
@@ -363,6 +364,9 @@ export function createChatPipeline(opts = {}) {
       blocked: null, // { status, error, source }
       cacheHit: null, // entri cache
       cacheKey: "",
+      // YurShield: request bermask/sensitif ke provider untrusted tidak boleh
+      // membaca maupun menulis response cache (bypass sebelum lookup & store).
+      yurshieldBypassCache: yurshieldBypassCache === true,
       estimatedTokens: estimateTokens(body),
       rtkActive: config.rtk.active,
       startedAt: Date.now(),
@@ -429,7 +433,7 @@ export function createChatPipeline(opts = {}) {
 
     // 2) Cache lookup — hanya non-stream + request cacheable.
     if (config.cache.active && !config.persona.active && !isStream
-      && !ctx.cacheDirectives.noStore) {
+      && !ctx.cacheDirectives.noStore && !ctx.yurshieldBypassCache) {
       try {
         const cacheable = isCacheableRequest(body, { maxTemperature: config.cache.maxTemperature });
         if (cacheable.cacheable) {
@@ -690,6 +694,7 @@ export function createChatPipeline(opts = {}) {
     // (no-store/private/Set-Cookie/Vary:*) — dan larangan itu tidak
     // boleh memaksa baca body hanya untuk cache.
     const cacheStoreAllowed = config.cache.active && ctx.cacheKey
+      && !ctx.yurshieldBypassCache
       && !ctx.cacheDirectives?.noStore
       && !responseCacheStoreBlocked(response.headers)
       // Set-Cookie upstream tidak diteruskan sebagai header (bocor ke
