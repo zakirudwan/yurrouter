@@ -45,6 +45,7 @@ mod rtk_filters;
 mod settings_mut;
 mod templates_mut;
 mod toml_settings;
+mod translator_load;
 mod tunnel_status;
 mod usage;
 mod usage_stats;
@@ -371,6 +372,10 @@ async fn main() {
         // disable/tailscale-* + path internal tetap
         // tidak didaftarkan (404 sidecar).
         .route("/api/tunnel/status", any(api_route))
+        // Batch API #48: GET /api/translator/load read-only
+        // (allowlist 8 file di <cwd>/logs/translator); method
+        // lain/varian path tetap Node lewat proxy.
+        .route("/api/translator/load", any(api_route))
         // Batch API #27: tags + search-by-model + combos
         // presets GET read-only; preview/health/presets
         // POST tetap Node.
@@ -523,6 +528,7 @@ const API_BATCH_PATHS: &[&str] = &[
     "/api/pxpipe/logs",
     "/api/headroom/extras",
     "/api/tunnel/status",
+    "/api/translator/load",
     "/api/tags",
     "/api/providers/search-by-model",
     "/api/combos/presets",
@@ -610,6 +616,8 @@ fn is_api_batch_path(decoded: &str) -> bool {
         // Subpath tunnel/status: sama. Tunnel lain
         // (enable/disable/tailscale-*) BUKAN path batch.
         || lower.starts_with("/api/tunnel/status/")
+        // Subpath translator/load: sama.
+        || lower.starts_with("/api/translator/load/")
         || lower.starts_with("/api/tags/")
         || lower.starts_with("/api/providers/search-by-model/")
         || lower.starts_with("/api/combos/presets/")
@@ -1083,6 +1091,7 @@ const API_BATCH2_PATHS: &[&str] = &[
     "/api/pxpipe/stats",
     "/api/pxpipe/logs",
     "/api/headroom/extras",
+    "/api/translator/load",
     "/api/tags",
     "/api/providers/search-by-model",
     "/api/combos/presets",
@@ -1365,6 +1374,7 @@ fn cached_readonly_db(path: &std::path::Path) -> Option<std::rc::Rc<yur_db::YurD
 
 enum Batch2 {
     Allow(serde_json::Value, bool), // (body, cache-control no-store)
+    Reply(StatusCode, serde_json::Value),
     Deny(StatusCode, &'static str),
     DenyString(StatusCode, String),
     Fallback,
@@ -1435,6 +1445,21 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
         // --- handler GET
         let env = |k: &str| std::env::var(k).ok();
         match path.as_str() {
+            "/api/translator/load" => {
+                // Batch #48 read-only: baca <cwd>/logs/translator/
+                // <file dari allowlist>; status 400/404/200 persis
+                // route.js, selain kasus pasti -> fallback Node.
+                match translator_load::route_response(
+                    query_param(query.as_deref(), "file").as_deref(),
+                ) {
+                    Some((status, v)) => Batch2::Reply(
+                        StatusCode::from_u16(status)
+                            .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+                        v,
+                    ),
+                    None => Batch2::Fallback,
+                }
+            }
             "/api/tags" => match combos_search::tags_response() {
                 Some(v) => Batch2::Allow(v, false),
                 None => Batch2::Fallback,
@@ -2321,6 +2346,12 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
                 );
                 h.insert("access-control-allow-headers", "*".parse().unwrap());
             }
+            r
+        }
+        Batch2::Reply(status, v) => {
+            let mut r = json_response(&v);
+            *r.status_mut() = status;
+            r.headers_mut().insert("vary", "Origin".parse().unwrap());
             r
         }
         Batch2::Deny(status, msg) => batch2_deny(status, msg),
@@ -4345,6 +4376,12 @@ async fn by_id_read(state: AppState, peer: SocketAddr, req: Request, kind: ByIdK
             r.headers_mut().insert("vary", "Origin".parse().unwrap());
             r
         }
+        Batch2::Reply(status, v) => {
+            let mut r = json_response(&v);
+            *r.status_mut() = status;
+            r.headers_mut().insert("vary", "Origin".parse().unwrap());
+            r
+        }
         Batch2::Deny(status, msg) => batch2_deny(status, msg),
         Batch2::DenyString(status, msg) => batch2_deny(status, &msg),
         Batch2::Fallback => proxy(State(state), ConnectInfo(peer), req).await,
@@ -5339,6 +5376,7 @@ async fn api_route(
         || path == "/api/pxpipe/stats"
         || path == "/api/pxpipe/logs"
         || path == "/api/headroom/extras"
+        || path == "/api/translator/load"
         || path == "/api/tags"
         || path == "/api/providers/search-by-model"
         || path == "/api/combos/presets"
@@ -5734,6 +5772,17 @@ mod tests {
         assert!(!is_proxy_path(&percent_decode(
             "/api/cli-tools/hermes-settings/%2e%2e/settings"
         )));
+        // Batch #48: translator/load persis + varian/subpath
+        // fallback, traversal/tetangga bukan.
+        assert!(is_proxy_path("/api/translator/load"));
+        assert!(is_proxy_path("/API/TRANSLATOR/LOAD/"));
+        assert!(is_proxy_path("/api/translator/load/extra"));
+        assert!(!is_proxy_path(r"/api/translator/load\..\settings"));
+        assert!(!is_proxy_path(&percent_decode(
+            "/api/translator/load/%2e%2e/settings"
+        )));
+        assert!(!is_proxy_path("/api/translator/load-other"));
+        assert!(!is_proxy_path("/api/translator/save"));
         // Batch #47: all-statuses persis + varian/subpath
         // fallback, traversal/tetangga bukan.
         assert!(is_proxy_path("/api/cli-tools/all-statuses"));
