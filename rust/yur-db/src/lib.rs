@@ -1837,10 +1837,9 @@ impl YurDb {
         let cols = Self::FREE_CATALOG_COLUMNS;
         let tail = " ORDER BY provider ASC, modelId ASC";
         match (provider, status) {
-            (None, None) => self.rows_as_json_checked(
-                &format!("SELECT {cols} FROM freeCatalog{tail}"),
-                &[],
-            ),
+            (None, None) => {
+                self.rows_as_json_checked(&format!("SELECT {cols} FROM freeCatalog{tail}"), &[])
+            }
             (Some(p), None) => self.rows_as_json_checked(
                 &format!("SELECT {cols} FROM freeCatalog WHERE provider = ?{tail}"),
                 &[&p],
@@ -1859,9 +1858,7 @@ impl YurDb {
     /// Kolom minimum mode summary `?summary=1`: hanya provider,
     /// status, routable yang memengaruhi agregasi. SQL tetap urut
     /// `provider ASC, modelId ASC` seperti listFreeCatalogEntries.
-    pub fn list_free_catalog_summary_rows(
-        &self,
-    ) -> Result<Option<Vec<serde_json::Value>>> {
+    pub fn list_free_catalog_summary_rows(&self) -> Result<Option<Vec<serde_json::Value>>> {
         self.rows_as_json_checked(
             "SELECT provider, status, routable FROM freeCatalog              ORDER BY provider ASC, modelId ASC",
             &[],
@@ -1873,9 +1870,9 @@ impl YurDb {
     /// pernah memengaruhi output). None bila ada nilai non-TEXT /
     /// BLOB / integer raksasa / REAL non-finite -> fallback Node.
     pub fn list_free_catalog_statuses(&self) -> Result<Option<Vec<String>>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT status FROM freeCatalog ORDER BY provider ASC, modelId ASC",
-        )?;
+        let mut stmt = self
+            .conn
+            .prepare("SELECT status FROM freeCatalog ORDER BY provider ASC, modelId ASC")?;
         let rows = stmt.query_map([], |row| row.get::<_, rusqlite::types::Value>(0))?;
         let mut out = Vec::new();
         for row in rows {
@@ -1891,11 +1888,11 @@ impl YurDb {
     /// freeCatalog` lalu `?.c ?? 0`. None bila hasil bukan integer
     /// >= 0 yang aman di JS.
     pub fn count_free_catalog(&self) -> Result<Option<i64>> {
-        let count: rusqlite::types::Value = self.conn.query_row(
-            "SELECT COUNT(*) AS c FROM freeCatalog",
-            [],
-            |row| row.get(0),
-        )?;
+        let count: rusqlite::types::Value =
+            self.conn
+                .query_row("SELECT COUNT(*) AS c FROM freeCatalog", [], |row| {
+                    row.get(0)
+                })?;
         match count {
             rusqlite::types::Value::Integer(n) if (0..=9_007_199_254_740_991).contains(&n) => {
                 Ok(Some(n))
