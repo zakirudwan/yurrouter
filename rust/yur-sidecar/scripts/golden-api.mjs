@@ -19156,6 +19156,598 @@ extra = { nested = [true, { k = "v" }], num = 1.0 }
   } finally { pub46.child.kill(); }
 }
 
+// ===== Batch API #47: cli-tools all-statuses read-only =====
+// GET /api/cli-tools/all-statuses: gabungan 19 status CLI tool dalam satu
+// round-trip, urutan kunci persis STATUS_GETTERS. Referensi memakai route JS
+// asli lewat jiti (alias @ + open-sse), dengan HOME/PATH/XDG_CONFIG_HOME
+// diatur per panggilan sama seperti env sidecar.
+{
+  const net = await import("node:net");
+  const repoRoot47 = path.resolve(here, "../../..");
+  const allSrc47 = fs.readFileSync(
+    path.join(repoRoot47, "src/app/api/cli-tools/all-statuses/route.js"), "utf8");
+  const guardSrc47 = fs.readFileSync(
+    path.join(repoRoot47, "src/dashboardGuard.js"), "utf8");
+  const KEYS47 = ["claude", "codex", "opencode", "droid", "openclaw", "hermes",
+    "cowork", "cline", "kilo", "deepseek-tui", "jcode", "grok-build",
+    "devin", "pi", "omp", "crush", "forge", "smelt", "codewhale"];
+  const statusBlock47 = allSrc47.match(/const STATUS_GETTERS = \{([\s\S]*?)\};/);
+  const parsedKeys47 = statusBlock47
+    ? [...statusBlock47[1].matchAll(/^\s*(?:"([^"]+)"|([a-z-]+))\s*:/gm)]
+        .map((m) => m[1] || m[2])
+    : [];
+  check("batch47 source assert all-statuses route", [
+    allSrc47.includes('import { NextResponse } from "next/server";'),
+    allSrc47.includes('import { GET as claudeGet } from "../claude-settings/route";'),
+    allSrc47.includes('import { GET as hermesGet } from "../hermes-settings/route";'),
+    allSrc47.includes('import { GET as coworkGet } from "../cowork-settings/route";'),
+    allSrc47.includes('import { GET as codewhaleGet } from "../codewhale-settings/route";'),
+    allSrc47.includes("const entries = await Promise.all("),
+    allSrc47.includes("Object.entries(STATUS_GETTERS).map(async ([toolId, getter]) => {"),
+    allSrc47.includes("const res = await getter();"),
+    allSrc47.includes("const data = await res.json();"),
+    allSrc47.includes("return [toolId, data];"),
+    allSrc47.includes("} catch {"),
+    allSrc47.includes("return [toolId, null];"),
+    allSrc47.includes("return NextResponse.json(Object.fromEntries(entries));"),
+  ], [true, true, true, true, true, true, true, true, true, true, true, true, true]);
+  check("batch47 urutan STATUS_GETTERS", parsedKeys47, KEYS47);
+  check("batch47 bukan local-only di dashboardGuard", [
+    guardSrc47.includes('const LOCAL_ONLY_PATHS = ['),
+    guardSrc47.includes('"/api/cli-tools"'),
+    guardSrc47.includes('"/api/cli-tools/cowork-settings"'),
+    !guardSrc47.includes('"/api/cli-tools/all-statuses"'),
+  ], [true, true, true, true]);
+
+  const { createJiti } = await import("jiti");
+  const jiti47 = createJiti(import.meta.url, {
+    alias: {
+      "@": path.join(repoRoot47, "src"),
+      "open-sse": path.join(repoRoot47, "open-sse"),
+    },
+    interopDefault: true,
+  });
+  const allStatusMod47 = await jiti47.import(
+    path.join(repoRoot47, "src/app/api/cli-tools/all-statuses/route.js"));
+  const refAllStatuses47 = async (env) => {
+    const envKeys = ["HOME", "PATH", "XDG_CONFIG_HOME"];
+    const saved = Object.fromEntries(envKeys.map((k) => [k, process.env[k]]));
+    process.env.HOME = env.HOME;
+    process.env.PATH = env.PATH;
+    if (env.XDG_CONFIG_HOME === undefined) delete process.env.XDG_CONFIG_HOME;
+    else process.env.XDG_CONFIG_HOME = env.XDG_CONFIG_HOME;
+    try {
+      const res = await allStatusMod47.GET();
+      return await res.json();
+    } finally {
+      for (const k of envKeys) {
+        if (saved[k] === undefined) delete process.env[k];
+        else process.env[k] = saved[k];
+      }
+    }
+  };
+
+  const binFake47 = path.join(tmp, "bin47-fake");
+  const binEmpty47 = path.join(tmp, "bin47-empty");
+  fs.mkdirSync(binFake47, { recursive: true });
+  fs.mkdirSync(binEmpty47, { recursive: true });
+  // `which` stub yang selalu gagal supaya skenario "tidak terpasang"
+  // tidak bergantung isi /usr/bin atau /bin mesin/CI.
+  fs.writeFileSync(path.join(binEmpty47, "which"),
+    "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  for (const name of ["claude", "codex", "opencode", "droid", "openclaw",
+    "hermes", "cline", "kilo", "deepseek", "jcode", "grok", "pi", "omp",
+    "crush", "forge", "smelt", "codewhale"]) {
+    fs.writeFileSync(path.join(binFake47, name),
+      "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  }
+  fs.writeFileSync(path.join(binFake47, "devin"),
+    "#!/bin/sh\nprintf '  v1.2.3  \\nsecond line\\n'\n", { mode: 0o755 });
+  const PATH47_INSTALLED = `${binFake47}:/usr/bin:/bin`;
+  const PATH47_NOT = binEmpty47;
+  const h47 = "/api/cli-tools/all-statuses";
+
+  const HERMES47 = [
+    "model:",
+    '  default: "openai/gpt"',
+    '  provider: "custom"',
+    '  base_url: "http://localhost:20129/v1"',
+    "  api_key: ${OPENAI_API_KEY}",
+    "",
+    "delegation:",
+    '  model: "openai/mini"',
+    '  provider: "custom"',
+    '  base_url: "http://127.0.0.1:20129/v1"',
+    "",
+    "auxiliary:",
+    "  10:",
+    '    model: "openai/ten"',
+    "    provider: custom",
+    '    base_url: "http://0.0.0.0:20129/v1"',
+    "  2:",
+    '    model: "openai/two"',
+    "    provider: other",
+    '    base_url: "http://example.com/v1"',
+    "  vision:",
+    '    model: "openai/vision"',
+    "    provider: custom",
+    '    base_url: "http://localhost:20129/v1"',
+    "",
+    "stt:",
+    '  enabled: "true"',
+    '  provider: "openai"',
+    "  openai:",
+    '    model: "groq/whisper-large-v3"',
+    '    base_url: "http://127.0.0.1:20129/v1"',
+    "    api_key: ${OPENAI_API_KEY}",
+    "",
+  ].join("\n");
+  const DEEPSEEK47 = [
+    "# YurRouter config",
+    'provider = "openai"',
+    '10 = "ten"',
+    '2 = "two"',
+    "",
+    "[providers.openai]",
+    'base_url = "http://localhost:20129/v1"',
+    'api_key = "sk-test-47"',
+    'model = "deepseek-chat"',
+    "",
+  ].join("\n");
+  const JCODE47 = [
+    "# Jcode config",
+    '"10" = "sepuluh"',
+    '"2" = "dua"',
+    "[providers.alpha]",
+    'type = "openai-compatible"',
+    'base_url = "https://api.example.invalid/v1"',
+    "[providers.beta]",
+    'base_url = "http://localhost:20129/v1"',
+    "[providers.gamma]",
+    'base_url = "http://127.0.0.1:20129/v1"',
+    "extra = { nested = [true, { k = \"v\" }], num = 1.0 }",
+    "",
+  ].join("\n");
+  const GROK47 = [
+    "# YurRouter grok config",
+    "[models]",
+    'default = "yurrouter"',
+    "",
+    "[subagents.models]",
+    'general-purpose = "yurrouter-general-purpose"',
+    'explore = "lain"',
+    'plan = "yurrouter-plan"',
+    "",
+    "[model.yurrouter]",
+    'model = "openai/gpt"',
+    'base_url = "http://localhost:20129/v1"',
+    'name = "YurRouter"',
+    'api_key = "sk-x"',
+    'api_backend = "chat_completions"',
+    "context_window = 128000",
+    "",
+    "[model.yurrouter-general-purpose]",
+    'model = "openai/mini"',
+    'base_url = "http://127.0.0.1:1/v1"',
+    "context_window = 32000.5",
+    "",
+    "[model.yurrouter-plan]",
+    'model = "openai/plan"',
+    'base_url = ""',
+    "",
+  ].join("\n");
+  const CODEWHALE47 = [
+    "# CodeWhale config - managed by YurRouter",
+    '"2" = "dua"',
+    '"10" = "sepuluh"',
+    "[tools]",
+    "enabled = true",
+    "[openai]",
+    'base_url = "http://localhost:20129/v1"',
+    'api_key = "rahasia-dummy"',
+    'model = "yurrouter/model"',
+    "[nested]",
+    "a.b = 1",
+    "nums = [1, 1.0, 1.5, 1e3, -0.0, 0x10, 0o7, 0b101, 1_000]",
+    'inline = { x = 1, y = { "2" = "b", "1" = "a" } }',
+    'esc = "tab\\there\\u00e9"',
+    "lit = 'raw\\path'",
+    'ml = """',
+    "line1",
+    'line2"""',
+    "[[servers]]",
+    'name = "satu"',
+    "[[servers]]",
+    'name = "dua"',
+    "",
+  ].join("\n");
+  const FORGE47 = [
+    "# Forge config",
+    'model = "forge-model"',
+    '"10" = 10',
+    '"2" = 2',
+    "[models.default]",
+    'provider = "yurrouter"',
+    'base_url = "http://localhost:20129/v1"',
+    "[providers]",
+    "[providers.yurrouter]",
+    'type = "openai"',
+    "a.b.c = 3",
+    "a.b.d = 4",
+    "",
+  ].join("\n");
+
+  const ALL47_FILES = {
+    ".claude/settings.json": `{
+  "env": { "ANTHROPIC_BASE_URL": "http://localhost:20129/v1", "ANTHROPIC_AUTH_TOKEN": "sk-test-47", },
+  "permissions": { "allow": ["Bash", "Read",], },
+  "number": 12.5,
+}`,
+    ".claude.json": `{
+  "mcpServers": {
+    "exa": { "type": "http", "url": "https://mcp.exa.ai/mcp", },
+    "other": { "type": "stdio" },
+  },
+}`,
+    ".codex/config.toml": "model = \"gpt-5\"\n"
+      + "model_provider = \"yurrouter\"\n"
+      + "[model_providers.yurrouter]\n"
+      + "name = \"YurRouter\"\n"
+      + "base_url = \"http://localhost:20129/v1\"\n",
+    ".config/opencode/opencode.json": `{
+  "provider": {
+    "yurrouter": {
+      "models": { "10": {}, "2": {}, "m1": {} },
+      "options": { "baseURL": "http://localhost:20129/v1", },
+    },
+  },
+  "model": "yurrouter/m1",
+  "editor": { "b": 1, "2": 2, "a": 3 },
+}`,
+    ".factory/settings.json": `{
+  "customModels": [
+    { "id": "custom:YurRouter-0", "model": "m-47",
+      "nested": { "b": 1, "2": 2, "a": 3 }, },
+  ],
+  "theme": "dark",
+}`,
+    ".openclaw/openclaw.json": JSON.stringify({
+      "10": "ten",
+      "2": "two",
+      models: {
+        providers: {
+          yurrouter: { baseUrl: "http://localhost:20129/v1" },
+          openai: { baseUrl: "https://api.example/v1" },
+        },
+      },
+      agents: { list: [{ id: "a", model: "yurrouter/plain" }] },
+    }),
+    ".hermes/config.yaml": HERMES47,
+    ".config/Claude-3p/configLibrary/_meta.json": '{"appliedId": "id-1",}',
+    ".config/Claude-3p/configLibrary/id-1.json": `{
+  "inferenceProvider": "gateway",
+  "inferenceGatewayBaseUrl": "http://localhost:20129/v1",
+  "inferenceModels": ["model-a", {"name": "model-b"}],
+  "managedMcpServers": [
+    {"name": "exa", "url": "https://mcp.exa.ai/mcp", "transport": "http", "oauth": 0},
+  ],
+  "nested": {"10": "a", "2": "b"},
+}`,
+    ".cline/data/globalState.json": `{
+  "openAiModelId": "model-47",
+  "actModeApiProvider": "openai",
+  "planModeApiProvider": "anthropic",
+  "openAiBaseUrl": "http://127.0.0.1:20129",
+  "other": 1,
+}`,
+    ".local/share/kilo/auth.json": `{
+  "10": "idx",
+  "2": "idx2",
+  "openai-compatible": {
+    "baseUrl": "http://localhost:20129/v1",
+    "apiKey": "sk-test-47",
+  },
+  "yurrouter": { "baseURL": "https://api.example/v1", },
+}`,
+    ".deepseek/config.toml": DEEPSEEK47,
+    ".jcode/config.toml": JCODE47,
+    ".grok/config.toml": GROK47,
+    ".pi/agent/models.json": '{"10":"ten","2":"two","providers":{"yurrouter":{"baseUrl":"http://localhost:20129/v1"},"other":{"baseUrl":"https://api.example/v1"}},"nested":{"b":1,"2":2,"a":3}}',
+    ".omp/agent/models.yml": "providers:\n  yurrouter:\n    baseUrl: http://localhost:20129/v1\n  other:\n    baseUrl: http://example.invalid/v1\n",
+    ".config/crush/crush.json": '{"10":"ten","2":"two","providers":{"yurrouter":{"base_url":"http://localhost:20129/v1"},"openai":{"type":"openai-compat"}},"nested":{"b":1,"2":2,"a":3}}',
+    ".forge/config.toml": FORGE47,
+    ".smelt/config.json": '{"10":"ten","2":"two","_managedBy":"other","baseUrl":"http://localhost:20129/v1","nested":{"b":1,"2":2,"a":3}}',
+    ".codewhale/config.toml": CODEWHALE47,
+  };
+  const home47 = path.join(tmp, "home47");
+  const write47 = (home, rel, content) => {
+    const file = path.join(home, rel);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, content);
+  };
+  for (const [rel, content] of Object.entries(ALL47_FILES)) {
+    write47(home47, rel, content);
+  }
+  const home47none = path.join(tmp, "home47none");
+  fs.mkdirSync(home47none, { recursive: true });
+
+  // (1) Home kosong + PATH tanpa CLI: semua belum terpasang.
+  const cli47a = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    HOME: home47none, PATH: PATH47_NOT, XDG_CONFIG_HOME: "",
+  });
+  try {
+    const env47a = {
+      HOME: home47none, PATH: PATH47_NOT, XDG_CONFIG_HOME: "",
+    };
+    const ref47a = await refAllStatuses47(env47a);
+    check("all-statuses kosong: 19 kunci urut + referensi JS",
+      [ref47a.claude?.installed, Object.keys(ref47a), KEYS47],
+      [false, KEYS47, KEYS47]);
+    const hits47a = fallbackHits;
+    const r47a = await rawReq(cli47a.port, h47, auth);
+    check("all-statuses kosong 200 + vary + urutan kunci + body",
+      [r47a.status, r47a.headers.vary, Object.keys(r47a.json || {}),
+       r47a.body, fallbackHits],
+      [200, "Origin", KEYS47, JSON.stringify(ref47a), hits47a]);
+    check("all-statuses kosong semua installed false tanpa copilot",
+      [Object.values(r47a.json || {}).map((v) => v?.installed),
+       r47a.json?.copilot],
+      [Array(19).fill(false), undefined]);
+    const r47aQ = await rawReq(cli47a.port, `${h47}?x=1`, auth);
+    check("all-statuses query diabaikan",
+      [r47aQ.status, r47aQ.body], [200, JSON.stringify(ref47a)]);
+    const r47aCli = await rawReq(cli47a.port, h47,
+      { "x-9r-cli-token": CLI_TOKEN });
+    check("all-statuses CLI token",
+      [r47aCli.status, r47aCli.body], [200, JSON.stringify(ref47a)]);
+    const r47aAnon = await rawReq(cli47a.port, h47);
+    check("all-statuses anon 401 + vary",
+      [r47aAnon.status, r47aAnon.json, r47aAnon.headers.vary],
+      [401, { error: "Unauthorized" }, "Origin"]);
+    const r47aRemote = await rawReq(cli47a.port, h47,
+      { ...auth, "x-forwarded-for": "203.0.113.9" });
+    check("all-statuses sesi valid non-lokal 200 (bukan local-only)",
+      [r47aRemote.status, r47aRemote.body],
+      [200, JSON.stringify(ref47a)]);
+    const r47aCliRemote = await rawReq(cli47a.port, h47,
+      { "x-9r-cli-token": CLI_TOKEN, "x-forwarded-for": "203.0.113.9" });
+    check("all-statuses CLI token non-lokal 200",
+      [r47aCliRemote.status, r47aCliRemote.body],
+      [200, JSON.stringify(ref47a)]);
+  } finally { cli47a.child.kill(); }
+
+  // (2) Fixture terpasang lengkap: 19 tool installed true.
+  const cli47b = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    HOME: home47, PATH: PATH47_INSTALLED, XDG_CONFIG_HOME: "",
+  });
+  try {
+    const env47b = {
+      HOME: home47, PATH: PATH47_INSTALLED, XDG_CONFIG_HOME: "",
+    };
+    const ref47b = await refAllStatuses47(env47b);
+    const hits47b = fallbackHits;
+    const r47b = await rawReq(cli47b.port, h47, auth);
+    check("all-statuses fixture 200 + vary + urutan kunci + body",
+      [r47b.status, r47b.headers.vary, Object.keys(r47b.json || {}),
+       r47b.body, fallbackHits],
+      [200, "Origin", KEYS47, JSON.stringify(ref47b), hits47b]);
+    check("all-statuses fixture semua installed true",
+      Object.values(r47b.json || {}).map((v) => v?.installed),
+      Array(19).fill(true));
+    check("all-statuses fixture hasYurRouter 18 tool + devin version",
+      [KEYS47.filter((k) => k !== "devin")
+        .map((k) => r47b.json?.[k]?.hasYurRouter),
+       r47b.json?.devin?.version,
+       r47b.json?.devin?.source],
+      [Array(18).fill(true), "v1.2.3  ", "path"]);
+    const r47bQ = await rawReq(cli47b.port, `${h47}?x=1`, auth);
+    check("all-statuses fixture query diabaikan",
+      [r47bQ.status, r47bQ.body], [200, JSON.stringify(ref47b)]);
+
+    // Fallback bila satu sub-getter (jcode, tengah) tidak
+    // bisa dicerminkan: Node melayani route penuh.
+    write47(home47, ".jcode/config.toml", "a = 1979-05-27\n");
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli47b.port, h47, auth);
+      check("all-statuses fallback jcode tanggal",
+        [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+        [200, true, h47, hits + 1]);
+    }
+    write47(home47, ".jcode/config.toml", ALL47_FILES[".jcode/config.toml"]);
+    check("all-statuses pulih sesudah fallback jcode",
+      (await rawReq(cli47b.port, h47, auth)).body,
+      JSON.stringify(ref47b));
+
+    // Fallback bila getter terakhir (codewhale) tidak terdukung.
+    const cw47 = path.join(home47, ".codewhale", "config.toml");
+    fs.rmSync(cw47, { force: true });
+    fs.mkdirSync(cw47, { recursive: true });
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli47b.port, h47, auth);
+      check("all-statuses fallback codewhale direktori",
+        [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+        [200, true, h47, hits + 1]);
+    }
+    fs.rmSync(cw47, { recursive: true, force: true });
+    write47(home47, ".codewhale/config.toml", ALL47_FILES[".codewhale/config.toml"]);
+    check("all-statuses pulih sesudah fallback codewhale",
+      (await rawReq(cli47b.port, h47, auth)).body,
+      JSON.stringify(ref47b));
+
+    // Fallback bila getter pertama (claude) tidak terdukung.
+    const claude47 = path.join(home47, ".claude", "settings.json");
+    fs.rmSync(claude47, { force: true });
+    fs.mkdirSync(claude47, { recursive: true });
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli47b.port, h47, auth);
+      check("all-statuses fallback claude direktori",
+        [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+        [200, true, h47, hits + 1]);
+    }
+    fs.rmSync(claude47, { recursive: true, force: true });
+    write47(home47, ".claude/settings.json",
+      ALL47_FILES[".claude/settings.json"]);
+    check("all-statuses pulih sesudah fallback claude",
+      (await rawReq(cli47b.port, h47, auth)).body,
+      JSON.stringify(ref47b));
+
+    // JSON rusak pada droid: bukan fallback, getter tetap
+    // mengembalikan installed true + settings null seperti JS.
+    write47(home47, ".factory/settings.json", "{not json");
+    const rDroidBad = await rawReq(cli47b.port, h47, auth);
+    const refDroidBad = await refAllStatuses47(env47b);
+    check("all-statuses JSON rusak droid ikut referensi (bukan fallback)",
+      [rDroidBad.status, rDroidBad.json?.droid?.installed,
+       rDroidBad.json?.droid?.settings, rDroidBad.body,
+       JSON.stringify(refDroidBad), fallbackHits],
+      [200, true, null, JSON.stringify(refDroidBad),
+       JSON.stringify(refDroidBad), hits47b + 3]);
+    write47(home47, ".factory/settings.json",
+      ALL47_FILES[".factory/settings.json"]);
+    check("all-statuses pulih sesudah JSON rusak droid",
+      (await rawReq(cli47b.port, h47, auth)).body,
+      JSON.stringify(ref47b));
+  } finally { cli47b.child.kill(); }
+
+  // (3) which saja (home kosong + PATH berisi binary + devin):
+  // semua terpasang kecuali cowork (butuh direktori config).
+  const cli47w = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    HOME: home47none, PATH: PATH47_INSTALLED, XDG_CONFIG_HOME: "",
+  });
+  try {
+    const env47w = {
+      HOME: home47none, PATH: PATH47_INSTALLED, XDG_CONFIG_HOME: "",
+    };
+    const ref47w = await refAllStatuses47(env47w);
+    const r47w = await rawReq(cli47w.port, h47, auth);
+    check("all-statuses which-only 200 + body referensi",
+      [r47w.status, r47w.body],
+      [200, JSON.stringify(ref47w)]);
+    check("all-statuses which-only installed true kecuali cowork",
+      [KEYS47.map((k) => r47w.json?.[k]?.installed),
+       r47w.json?.cowork?.installed],
+      [KEYS47.map((k) => k !== "cowork"), false]);
+  } finally { cli47w.child.kill(); }
+
+  // (4) HOME relatif -> fallback Node utuh.
+  const cli47rel = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    HOME: "relative-home47", PATH: PATH47_INSTALLED,
+  });
+  try {
+    const hits = fallbackHits;
+    const r = await rawReq(cli47rel.port, h47, auth);
+    check("all-statuses HOME relatif fallback Node",
+      [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+      [200, true, h47, hits + 1]);
+  } finally { cli47rel.child.kill(); }
+
+  // (5) XDG_CONFIG_HOME relatif -> crush None -> fallback Node utuh.
+  const cli47xdg = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    HOME: home47, PATH: PATH47_INSTALLED,
+    XDG_CONFIG_HOME: "relative-xdg47",
+  });
+  try {
+    const hits = fallbackHits;
+    const r = await rawReq(cli47xdg.port, h47, auth);
+    check("all-statuses XDG relatif fallback Node",
+      [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+      [200, true, h47, hits + 1]);
+  } finally { cli47xdg.child.kill(); }
+
+  // (6) Varian method/path/HEAD/header ganda: fallback Node.
+  const cli47d = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    HOME: home47, PATH: PATH47_INSTALLED, XDG_CONFIG_HOME: "",
+  });
+  try {
+    for (const [desc, method, p] of [
+      ["POST method", "POST", h47],
+      ["DELETE method", "DELETE", h47],
+      ["PUT method", "PUT", h47],
+      ["kapital", "GET", "/API/CLI-TOOLS/ALL-STATUSES"],
+      ["trailing slash", "GET", "/api/cli-tools/all-statuses/"],
+      ["subpath", "GET", "/api/cli-tools/all-statuses/extra"],
+      ["persen-encode", "GET", "/api/cli-tools/%61ll-statuses"],
+    ]) {
+      const hits = fallbackHits;
+      const r = await rawReq(cli47d.port, p, auth, method);
+      check(`all-statuses varian ${desc} fallback Node`,
+        [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+        [200, true, p, hits + 1]);
+    }
+    {
+      const hits = fallbackHits;
+      const r = await rawReq(cli47d.port, h47, auth, "HEAD");
+      check("all-statuses HEAD fallback Node",
+        [r.status, fallbackHits], [200, hits + 1]);
+    }
+    {
+      const hits = fallbackHits;
+      const buf = await new Promise((resolve, reject) => {
+        const sock = net.connect(cli47d.port, "127.0.0.1", () => {
+          sock.write(`GET ${h47} HTTP/1.1\r\n` +
+            "Host: 127.0.0.1\r\n" +
+            `Cookie: ${auth.cookie}\r\nx-yur-public: 1\r\n` +
+            "x-yur-public: 1\r\nConnection: close\r\n\r\n");
+        });
+        let data = "";
+        const timer = setTimeout(() => {
+          sock.destroy(); resolve(data);
+        }, 5000);
+        sock.on("data", (c) => data += c);
+        sock.on("end", () => { clearTimeout(timer); resolve(data); });
+        sock.on("error", (e) => { clearTimeout(timer); reject(e); });
+      });
+      check("all-statuses header x-yur-public ganda fallback",
+        [buf.includes('"fallback":true'), fallbackHits],
+        [true, hits + 1]);
+    }
+
+    // (6b) requireLogin=false: request lokal murni 200 tanpa
+    // kredensial, Origin asing 401 (guard umum, bukan local-only).
+    const ref47d = await refAllStatuses47({
+      HOME: home47, PATH: PATH47_INSTALLED, XDG_CONFIG_HOME: "",
+    });
+    const savedSettings47 = db.prepare(
+      "SELECT data FROM settings WHERE id = 1").get()?.data;
+    setSettings({ requireLogin: false });
+    try {
+      const rLocal = await rawReq(cli47d.port, h47,
+        { host: `127.0.0.1:${cli47d.port}` });
+      check("all-statuses requireLogin=false lokal 200",
+        [rLocal.status, rLocal.body], [200, JSON.stringify(ref47d)]);
+      const rForeign = await rawReq(cli47d.port, h47,
+        { origin: "https://evil.example" });
+      check("all-statuses requireLogin=false Origin asing 401",
+        [rForeign.status, rForeign.json],
+        [401, { error: "Unauthorized" }]);
+    } finally {
+      if (savedSettings47) setSettings(JSON.parse(savedSettings47));
+    }
+  } finally { cli47d.child.kill(); }
+
+  // (7) Mode publik: route 404 sebelum handler.
+  const pub47 = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    YUR_PUBLIC_MODE: "1", HOME: home47, PATH: PATH47_INSTALLED,
+    XDG_CONFIG_HOME: "",
+  });
+  try {
+    const rPub = await rawReq(pub47.port, h47,
+      { "x-yur-public": "1", ...auth });
+    check("all-statuses mode publik 404",
+      [rPub.status, rPub.json, rPub.headers.vary],
+      [404, { error: "Not found" }, "Origin"]);
+  } finally { pub47.child.kill(); }
+}
 
 mock.close();
 db.close();
@@ -19163,7 +19755,7 @@ fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`golden-api: ${pass}/${pass + fail} pass`);
 // Total korpus dikunci persis: batch baru wajib menaikkan angka ini
 // bersama ledger paritas (docs/rust-parity-ledger.md), bukan diam-diam.
-const EXPECTED_GOLDEN_TOTAL = 2967;
+const EXPECTED_GOLDEN_TOTAL = 3006;
 if (pass + fail !== EXPECTED_GOLDEN_TOTAL) {
   console.error(`golden-api: total ${pass + fail} != terkunci ${EXPECTED_GOLDEN_TOTAL}`);
   process.exit(1);
