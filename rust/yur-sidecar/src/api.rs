@@ -1483,6 +1483,7 @@ mod tests {
     #[test]
     fn flag_enabled_env_precedence() {
         use std::collections::HashMap;
+        let flag = "sidebarPresets";
         let settings = json!({"featureFlags": {"sidebarPresets": true}});
         let env_map = |pairs: &[(&str, &str)]| {
             let mut m = HashMap::new();
@@ -1492,14 +1493,14 @@ mod tests {
             move |k: &str| m.get(k).cloned()
         };
         let no_env = env_map(&[]);
-        assert!(flag_enabled("sidebarPresets", &settings, &no_env));
+        assert!(flag_enabled(flag, &settings, &no_env));
         assert!(!flag_enabled(
-            "sidebarPresets",
+            flag,
             &json!({"featureFlags": {"sidebarPresets": false}}),
             &no_env
         ));
         assert!(!flag_enabled(
-            "sidebarPresets",
+            flag,
             &json!({"featureFlags": {"sidebarPresets": "true"}}),
             &no_env
         ));
@@ -1510,17 +1511,17 @@ mod tests {
         ));
         // YUR_FEATURE_* menang atas settings, NEXT_PUBLIC_* menang atas YUR_FEATURE_*
         assert!(!flag_enabled(
-            "sidebarPresets",
+            flag,
             &settings,
             &env_map(&[("YUR_FEATURE_SIDEBAR_PRESETS", "0")])
         ));
         assert!(flag_enabled(
-            "sidebarPresets",
+            flag,
             &json!({"featureFlags": {"sidebarPresets": false}}),
             &env_map(&[("YUR_FEATURE_SIDEBAR_PRESETS", " YES ")])
         ));
         assert!(!flag_enabled(
-            "sidebarPresets",
+            flag,
             &settings,
             &env_map(&[
                 ("YUR_FEATURE_SIDEBAR_PRESETS", "1"),
@@ -1529,7 +1530,7 @@ mod tests {
         ));
         // nilai env tak dikenal diabaikan -> jatuh ke settings
         assert!(flag_enabled(
-            "sidebarPresets",
+            flag,
             &settings,
             &env_map(&[("YUR_FEATURE_SIDEBAR_PRESETS", "mungkin")])
         ));
