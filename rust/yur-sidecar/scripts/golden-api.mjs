@@ -10673,7 +10673,6 @@ tunnelStatePayload = snap26(null, null, null);
     // dan tidak mengubah fallbackHits.
     const hitsBoundary28 = fallbackHits;
     for (const [label, method, p] of [
-      ["GET /api/yur/routing/labels", "GET", "/api/yur/routing/labels"],
       ["GET /api/yur/security/rate-limit", "GET", "/api/yur/security/rate-limit"],
       ["GET /api/auth/mfa/status", "GET", "/api/auth/mfa/status"],
       ["POST /api/yur/probe", "POST", "/api/yur/probe"],
@@ -21380,13 +21379,728 @@ extra = { nested = [true, { k = "v" }], num = 1.0 }
 }
 
 
+// ===== Batch API #51: yur routing labels + jobs read-only =====
+// GET /api/yur/routing/labels = listCapabilityLabels (SELECT * FROM
+// yurCapabilityLabels [WHERE provider/AND model] ORDER BY provider,
+// model, capability; details parseJson fallback {}) atau cabang
+// provider && model yang hanya membaca baris yang sudah ada
+// (resolveCapabilities -> read-only Map). Nol baris di cabang
+// provider+model = JS menurunkan + MENULIS label -> fallback Node.
+// GET /api/yur/routing/jobs = listJobs(50) (manifest.json di
+// DATA_DIR/yur-jobs, sort createdAt desc localeCompare, limit 50)
+// atau getJob(id) (?id=, regex ^[A-Za-z0-9_-]+$ + manifestPath +
+// code.tsx).
+// Referensi memakai route.js asli lewat jiti di child process dengan
+// DATA_DIR khusus; setiap respons dibanding status, body, Vary, dan
+// urutan kunci persis.
+{
+  const net51 = await import("node:net");
+  const labelsRouteSrc51 = fs.readFileSync(
+    path.join(repoRoot, "src/app/api/yur/routing/labels/route.js"), "utf8");
+  const jobsRouteSrc51 = fs.readFileSync(
+    path.join(repoRoot, "src/app/api/yur/routing/jobs/route.js"), "utf8");
+  const jobsSrc51 = fs.readFileSync(
+    path.join(repoRoot, "src/lib/yur/jobs.js"), "utf8");
+  const capsSrc51 = fs.readFileSync(
+    path.join(repoRoot, "src/lib/yur/capabilities.js"), "utf8");
+  const repo51Src = fs.readFileSync(
+    path.join(repoRoot, "src/lib/db/repos/yurRepo.js"), "utf8");
+  const guardSrc51 = fs.readFileSync(
+    path.join(repoRoot, "src/dashboardGuard.js"), "utf8");
+  const arr51 = (name) => {
+    const m = guardSrc51.match(new RegExp(`const ${name} = \\[([\\s\\S]*?)\\];`));
+    return m ? [...m[1].matchAll(/"([^"]+)"/g)].map((x) => x[1]) : [];
+  };
+  const pubArr51 = arr51("PUBLIC_API_PATHS");
+  const protArr51 = arr51("PROTECTED_API_PATHS");
+  const localArr51 = arr51("LOCAL_ONLY_PATHS");
+  const srcChecks51 = [
+    labelsRouteSrc51.includes('const provider = searchParams.get("provider") || null;'),
+    labelsRouteSrc51.includes('const model = searchParams.get("model") || null;'),
+    labelsRouteSrc51.includes("if (provider && model) {"),
+    labelsRouteSrc51.includes("const caps = await resolveCapabilities(provider, model);"),
+    labelsRouteSrc51.includes("const labels = [...caps.entries()].map(([capability, v]) => ({ provider, model, capability, ...v }));"),
+    labelsRouteSrc51.includes("const labels = await listCapabilityLabels({ provider, model });"),
+    labelsRouteSrc51.includes('return NextResponse.json({ error: e?.message || "Gagal memuat label capability" }, { status: 500 });'),
+    jobsRouteSrc51.includes('const id = searchParams.get("id");'),
+    jobsRouteSrc51.includes("if (id) {"),
+    jobsRouteSrc51.includes("const job = getJob(id);"),
+    jobsRouteSrc51.includes('if (!job) return NextResponse.json({ error: "job tidak ditemukan" }, { status: 404 });'),
+    jobsRouteSrc51.includes("return NextResponse.json({ jobs: listJobs(50) });"),
+    jobsSrc51.includes("return path.join(DATA_DIR, JOBS_DIRNAME);"),
+    jobsSrc51.includes("out.push({ jobId: m.jobId, recipe: m.recipe, createdAt: m.createdAt, ok: m.ok, audioDurationSec: m.audioDurationSec ?? null, singleModel: m.singleModel || null });"),
+    jobsSrc51.includes("return out.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt))).slice(0, limit);"),
+    jobsSrc51.includes("if (!/^[A-Za-z0-9_-]+$/.test(String(jobId||\"\"))) return null;"),
+    jobsSrc51.includes("if (!dir.startsWith(base + path.sep)) return null;"),
+    jobsSrc51.includes('const manifestPath = path.join(dir, "manifest.json");'),
+    jobsSrc51.includes('if (manifest.artifacts?.code) code = fs.readFileSync(path.join(dir, "code.tsx"), "utf8");'),
+    jobsSrc51.includes("return { ...manifest, manifestPath, code };"),
+    capsSrc51.includes("const existing = await listCapabilityLabels({ provider, model }).catch(() => []);"),
+    capsSrc51.includes("if (existing.length) {"),
+    capsSrc51.includes("details: r.details || {}"),
+    repo51Src.includes("SELECT * FROM yurCapabilityLabels${where.length ? ` WHERE ${where.join(\" AND \")}` : \"\"} ORDER BY provider, model, capability"),
+    repo51Src.includes("return rows.map((r) => ({ ...r, details: parseJson(r.details, {}) }));"),
+    !pubArr51.some((p) => p.startsWith("/api/yur/routing/labels") || p.startsWith("/api/yur/routing/jobs")),
+    !protArr51.some((p) => p.startsWith("/api/yur/routing/labels") || p.startsWith("/api/yur/routing/jobs")),
+    !localArr51.some((p) => p.startsWith("/api/yur/routing/labels") || p.startsWith("/api/yur/routing/jobs")),
+  ];
+  check("batch51 source assert labels/jobs/repo/guard",
+    srcChecks51, Array(srcChecks51.length).fill(true));
+
+  const dataDir51 = path.join(tmp, "data51");
+  fs.mkdirSync(path.join(dataDir51, "db"), { recursive: true });
+  fs.writeFileSync(path.join(dataDir51, "jwt-secret"), SECRET + "\n");
+  fs.writeFileSync(path.join(dataDir51, "machine-id"), "golden51-machine\n");
+  fs.mkdirSync(path.join(dataDir51, "auth"), { recursive: true });
+  fs.writeFileSync(path.join(dataDir51, "auth", "cli-secret"),
+    "golden51-cli-secret\n");
+  const CLI_TOKEN51 = createHash("sha256")
+    .update("golden51-machine" + "9r-cli-auth" + "golden51-cli-secret")
+    .digest("hex").substring(0, 16);
+  {
+    const seed51 = new DatabaseSync(path.join(dataDir51, "db", "data.sqlite"));
+    seed51.exec(`
+      PRAGMA journal_mode = WAL;
+      CREATE TABLE _meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      INSERT INTO _meta VALUES ('schemaVersion', '9');
+      CREATE TABLE settings (id INTEGER PRIMARY KEY CHECK (id = 1), data TEXT NOT NULL);
+      INSERT INTO settings VALUES (1, '{"requireLogin":true}');
+      CREATE TABLE kv (scope TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL,
+        PRIMARY KEY (scope, key));
+      INSERT INTO kv VALUES ('yur', 'sessionVersion', '3');
+      INSERT INTO kv VALUES ('yur', 'revokedSessions', '{}');
+      CREATE TABLE yurCapabilityLabels (
+        provider TEXT NOT NULL, model TEXT NOT NULL, capability TEXT NOT NULL,
+        level INTEGER NOT NULL DEFAULT 5, details TEXT,
+        source TEXT NOT NULL DEFAULT 'catalog', updatedAt TEXT NOT NULL,
+        score REAL,
+        PRIMARY KEY (provider, model, capability)
+      );
+      CREATE INDEX idx_ycl2_cap ON yurCapabilityLabels(capability, level);
+    `);
+    seed51.close();
+  }
+  const db51 = new DatabaseSync(path.join(dataDir51, "db", "data.sqlite"));
+  db51.exec("PRAGMA busy_timeout = 5000;");
+  const seedLabels51 = () => {
+    db51.exec("DELETE FROM yurCapabilityLabels");
+    const ins = db51.prepare(
+      "INSERT INTO yurCapabilityLabels(provider, model, capability, level, details, source, updatedAt) VALUES (?,?,?,?,?,?,?)");
+    for (const r of [
+      ["openai", "gpt-a", "chat", 8, '{"b":1,"2":2}', "owner", "2026-12-26T01:00:00.000Z"],
+      ["openai", "gpt-a", "vision", 6, '{"maxResolution":"4k"}', "scan", "2026-12-26T01:00:01.000Z"],
+      ["openai", "gpt-a", "10", 3, '{"x":false}', "owner", "2026-12-26T01:00:06.000Z"],
+      ["openai", "gpt-b", "tools", 7, "rusak", "catalog", "2026-12-26T01:00:02.000Z"],
+      ["openai", "gpt-b", "chat", 2, "false", "owner", "2026-12-26T01:00:07.000Z"],
+      ["anthropic", "claude-a", "chat", 9, "null", "owner", "2026-12-26T01:00:03.000Z"],
+      ["zeta", "m-z", "tts", 5, null, "catalog", "2026-12-26T01:00:04.000Z"],
+      ["alpha", "a1", "pdf", 4, '"just-string"', "scan", "2026-12-26T01:00:05.000Z"],
+    ]) ins.run(...r);
+  };
+  const setSettings51 = (obj) =>
+    db51.prepare("INSERT OR REPLACE INTO settings VALUES (1, ?)").run(JSON.stringify(obj));
+  seedLabels51();
+
+  const jobsDir51 = path.join(dataDir51, "yur-jobs");
+  const resetJobs51 = () => {
+    fs.rmSync(jobsDir51, { recursive: true, force: true });
+    fs.mkdirSync(jobsDir51, { recursive: true });
+  };
+  const addJob51 = (name, manifest, opts = {}) => {
+    const d = path.join(jobsDir51, name);
+    fs.mkdirSync(d, { recursive: true });
+    if (!opts.manifestMissing) {
+      fs.writeFileSync(path.join(d, "manifest.json"),
+        typeof manifest === "string" || Buffer.isBuffer(manifest)
+          ? manifest : JSON.stringify(manifest, null, 2));
+    }
+    if ("code" in opts) fs.writeFileSync(path.join(d, "code.tsx"), opts.code);
+  };
+  const seedJobs51 = () => {
+    resetJobs51();
+    addJob51("job-a", {
+      jobId: "job-a", recipe: "remotion-tts", createdAt: "2026-12-26T09:00:00.000Z",
+      ok: true, audioDurationSec: 12.5, singleModel: "openai/gpt-a",
+      prompt: "halo", artifacts: { code: "code.tsx" },
+    }, { code: "export const A = 1;\n// \u00e9\n" });
+    addJob51("job-b", {
+      jobId: "job-b", recipe: "remotion-tts", createdAt: "2026-12-26T10:00:00.000Z",
+      ok: false, audioDurationSec: 0, singleModel: "", artifacts: { code: null },
+    });
+    addJob51("job-c", {
+      jobId: "job-c", recipe: "lain", createdAt: "2026-12-26T11:00:00.000Z", ok: true,
+    });
+    addJob51("job-d", {
+      jobId: "job-d", recipe: "lain", createdAt: "2026-12-26T10:00:00.001Z", ok: true,
+      audioDurationSec: null, singleModel: "a/b",
+    });
+    addJob51("job-e", {
+      jobId: "job-e", recipe: "lain", createdAt: "2026-12-26T08:00:00.000Z", ok: false,
+      audioDurationSec: false, singleModel: 0,
+    });
+    addJob51("job-f", {
+      jobId: "job-f", recipe: "lain", createdAt: "2026-12-26T11:00:00.500Z", ok: true,
+      audioDurationSec: 2.5, singleModel: "x/y", artifacts: { code: "code.tsx" },
+    });
+    addJob51("job-g", {
+      "2": 2, b: 1, jobId: "job-g", recipe: "lain",
+      createdAt: "2026-12-24T00:00:00.000Z", ok: true,
+      manifestPath: "/lama", code: "lama",
+      artifacts: { code: "code.tsx" },
+    }, { code: "const G = 2;\n" });
+    addJob51("bad-json", "{rusak");
+    addJob51("missing-manifest", null, { manifestMissing: true });
+    addJob51("null-manifest", "null");
+  };
+  seedJobs51();
+
+  const refScript51 = path.join(tmp, "routing-labels-jobs-ref51.mjs");
+  fs.writeFileSync(refScript51, [
+    'import readline from "node:readline";',
+    'const repo = process.env.GOLDEN_REPO;',
+    'const dataDir = process.env.GOLDEN_DATA_DIR;',
+    'process.env.DATA_DIR = dataDir;',
+    'console.log = (...a) => console.error(...a);',
+    'console.info = (...a) => console.error(...a);',
+    'const { createJiti } = await import(repo + "/node_modules/jiti/lib/jiti.mjs");',
+    'const jiti = createJiti(repo + "/package.json", { alias: { "@": repo + "/src", "open-sse": repo + "/open-sse" }, interopDefault: true });',
+    'const labelsMod = await jiti.import(repo + "/src/app/api/yur/routing/labels/route.js");',
+    'const jobsMod = await jiti.import(repo + "/src/app/api/yur/routing/jobs/route.js");',
+    'const rl = readline.createInterface({ input: process.stdin });',
+    'const out = (obj) => process.stdout.write("@@RL@@" + JSON.stringify(obj) + "\\n");',
+    'for await (const line of rl) {',
+    '  if (!line.trim()) continue;',
+    '  const msg = JSON.parse(line);',
+    '  try {',
+    '    const req = new Request("http://localhost" + msg.path);',
+    '    const mod = msg.path.startsWith("/api/yur/routing/labels") ? labelsMod : jobsMod;',
+    '    const res = await mod.GET(req);',
+    '    const body = await res.text();',
+    '    out({ status: res.status, body, vary: res.headers.get("vary"), ct: res.headers.get("content-type") });',
+    '  } catch (e) {',
+    '    out({ error: String((e && e.stack) || e) });',
+    '  }',
+    '}',
+  ].join("\n"));
+
+  const refChild51 = spawn(process.execPath, [refScript51], {
+    env: { ...process.env, GOLDEN_REPO: repoRoot, GOLDEN_DATA_DIR: dataDir51 },
+    stdio: ["pipe", "pipe", "inherit"],
+  });
+  let refBuf51 = "";
+  const refWaiters51 = [];
+  refChild51.stdout.on("data", (chunk) => {
+    refBuf51 += chunk.toString("utf8");
+    let idx;
+    while ((idx = refBuf51.indexOf("\n")) >= 0) {
+      const line = refBuf51.slice(0, idx);
+      refBuf51 = refBuf51.slice(idx + 1);
+      const marker = line.indexOf("@@RL@@");
+      if (marker < 0) continue;
+      const waiter = refWaiters51.shift();
+      if (waiter) waiter(JSON.parse(line.slice(marker + 6)));
+    }
+  });
+  refChild51.on("exit", (code) => {
+    for (const w of refWaiters51.splice(0)) w({ exitError: `ref51 exit ${code}` });
+  });
+  const refCall51 = (p) => new Promise((resolve, reject) => {
+    refWaiters51.push((reply) => {
+      if (reply && reply.exitError) reject(new Error(reply.exitError));
+      else if (reply && reply.error) reject(new Error(reply.error));
+      else resolve(reply);
+    });
+    refChild51.stdin.write(JSON.stringify({ path: p }) + "\n");
+  });
+  const rawSocketReq51 = (port, requestLine, headersLines) => new Promise((resolve, reject) => {
+    const sock = net51.connect(port, "127.0.0.1", () => {
+      sock.write(requestLine + "\r\n" + headersLines.join("\r\n") +
+        "\r\nConnection: close\r\n\r\n");
+    });
+    let data = "";
+    const timer = setTimeout(() => { sock.destroy(); resolve(data); }, 5000);
+    sock.on("data", (c) => data += c);
+    sock.on("end", () => { clearTimeout(timer); resolve(data); });
+    sock.on("error", (e) => { clearTimeout(timer); reject(e); });
+  });
+
+  const LAB51 = "/api/yur/routing/labels";
+  const JOB51 = "/api/yur/routing/jobs";
+  const auth51 = { cookie: `auth_token=${TOKENS.plain}` };
+  const cliAuth51 = { "x-9r-cli-token": CLI_TOKEN51 };
+
+  try {
+    const warm51 = await refCall51(LAB51);
+    check("batch51 referensi JS hidup 200", warm51.status, 200);
+
+    const s51 = await startSidecar({
+      YUR_API_RUST: "1", DATA_DIR: dataDir51, YUR_VERSION: "1.13.4",
+    });
+    try {
+      const hits51 = fallbackHits;
+      const matchRef51 = async (name, p, headers = auth51) => {
+        const ref = await refCall51(p);
+        const r = await rawReq(s51.port, p, headers);
+        check(name, [r.status, r.body, r.headers.vary],
+          [ref.status, ref.body, "Origin"]);
+        return r;
+      };
+
+      // --- Guard auth ---
+      for (const p of [LAB51, JOB51]) {
+        const r = await rawReq(s51.port, p, {});
+        check(`batch51 anon ${p}`,
+          [r.status, r.json, r.headers.vary],
+          [401, { error: "Unauthorized" }, "Origin"]);
+      }
+      const labelsAll = await matchRef51("batch51 labels daftar semua", LAB51);
+      await matchRef51("batch51 jobs daftar kosong", JOB51);
+      await matchRef51("batch51 labels CLI token", LAB51, cliAuth51);
+      await matchRef51("batch51 jobs CLI token", JOB51, cliAuth51);
+      check("batch51 labels urutan kunci baris",
+        Object.keys(labelsAll.json.labels[0]),
+        ["provider", "model", "capability", "level", "details", "source", "updatedAt", "score"]);
+      check("batch51 labels urutan provider/model/capability",
+        labelsAll.json.labels.map((r) => [r.provider, r.model, r.capability]),
+        [["alpha", "a1", "pdf"], ["anthropic", "claude-a", "chat"],
+         ["openai", "gpt-a", "10"], ["openai", "gpt-a", "chat"],
+         ["openai", "gpt-a", "vision"], ["openai", "gpt-b", "chat"],
+         ["openai", "gpt-b", "tools"], ["zeta", "m-z", "tts"]]);
+      check("batch51 labels details kunci integer & fallback parse",
+        [
+          labelsAll.json.labels.find((r) => r.model === "gpt-a" && r.capability === "chat").details,
+          labelsAll.json.labels.find((r) => r.model === "gpt-a" && r.capability === "chat").details &&
+            Object.keys(labelsAll.json.labels.find((r) => r.model === "gpt-a" && r.capability === "chat").details),
+          labelsAll.json.labels.find((r) => r.model === "gpt-b" && r.capability === "tools").details,
+          labelsAll.json.labels.find((r) => r.model === "gpt-b" && r.capability === "chat").details,
+          labelsAll.json.labels.find((r) => r.model === "claude-a").details,
+          labelsAll.json.labels.find((r) => r.model === "m-z").details,
+          labelsAll.json.labels.find((r) => r.model === "a1").details,
+        ],
+        [{ b: 1, "2": 2 }, ["2", "b"], {}, false, null, {}, "just-string"]);
+      setSettings51({ requireLogin: false });
+      await matchRef51("batch51 labels requireLogin=false lokal", LAB51, {});
+      await matchRef51("batch51 jobs requireLogin=false lokal", JOB51, {});
+      check("batch51 requireLogin=false Origin asing 401",
+        (await rawReq(s51.port, LAB51, { origin: "https://evil.example" })).status, 401);
+      check("batch51 requireLogin=false XFF 401",
+        (await rawReq(s51.port, JOB51, { "x-forwarded-for": "203.0.113.9" })).status, 401);
+      setSettings51({ requireLogin: true });
+      check("batch51 jalur auth tanpa fallback", fallbackHits, hits51);
+
+      // --- Labels: list, filter, cabang provider+model ---
+      const hitsLoop51 = fallbackHits;
+      for (const [label, q] of [
+        ["penuh", ""],
+        ["provider openai", "?provider=openai"],
+        ["model gpt-a", "?model=gpt-a"],
+        ["provider openai model gpt-a", "?provider=openai&model=gpt-a"],
+        ["provider openai model gpt-b", "?provider=openai&model=gpt-b"],
+        ["provider anthropic model claude-a", "?provider=anthropic&model=claude-a"],
+        ["provider alpha model a1 details string", "?provider=alpha&model=a1"],
+        ["provider zeta model m-z details null", "?provider=zeta&model=m-z"],
+        ["provider kosong", "?provider="],
+        ["provider+model kosong", "?provider=&model="],
+        ["provider persen-encode", "?provider=op%65nai"],
+        ["provider plus jadi spasi", "?provider=openai+"],
+        ["provider tidak ada", "?provider=tidak-ada"],
+        ["model plus filter saja", "?model=gpt-a+"],
+        ["duplikat pertama menang", "?provider=openai&model=gpt-a&provider=anthropic&model=claude-a"],
+        ["model NUL strip + echo", "?provider=openai&model=gpt-a%00"],
+        ["provider NUL saja", "?provider=%00"],
+        ["model duplikat pertama", "?model=gpt-a&model=gpt-b"],
+        ["query asing", "?foo=bar"],
+        ["provider UTF-8 terpotong", "?provider=%C3"],
+        ["provider UTF-8 overlong", "?provider=%E0%80%80"],
+        ["model persen tak lengkap", "?model=%"],
+      ]) {
+        await matchRef51(`batch51 labels ${label}`, LAB51 + q);
+      }
+      check("batch51 loop labels tanpa fallback", fallbackHits, hitsLoop51);
+      {
+        const before = fallbackHits;
+        const p = LAB51 + "?provider=openai&model=tidak-ada";
+        const r = await rawReq(s51.port, p, auth51);
+        check("batch51 labels provider+model tanpa baris fallback Node",
+          [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+          [200, true, p, before + 1]);
+      }
+      {
+        const before = fallbackHits;
+        const p = LAB51 + "?provider=openai&model=gpt-a+";
+        const r = await rawReq(s51.port, p, auth51);
+        check("batch51 labels provider+model plus tanpa baris fallback Node",
+          [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+          [200, true, p, before + 1]);
+      }
+      {
+        const before = fallbackHits;
+        const p = LAB51 + "?provider=%00&model=gpt-a";
+        const r = await rawReq(s51.port, p, auth51);
+        check("batch51 labels provider NUL + model tanpa baris fallback Node",
+          [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+          [200, true, p, before + 1]);
+      }
+      // Kolom tambahan urutan SELECT * apa adanya (termasuk REAL aman 1.5),
+      // lalu REAL 1.0 -> format angka JS beda -> fallback Node.
+      db51.prepare("UPDATE yurCapabilityLabels SET score = 1.5 WHERE provider='openai' AND model='gpt-a' AND capability='chat'").run();
+      const withScore = await matchRef51("batch51 labels kolom tambahan REAL 1.5", LAB51);
+      check("batch51 labels kolom tambahan ada di posisi akhir",
+        Object.keys(withScore.json.labels.find((r) => r.model === "gpt-a" && r.capability === "chat")),
+        ["provider", "model", "capability", "level", "details", "source", "updatedAt", "score"]);
+      db51.prepare("UPDATE yurCapabilityLabels SET score = 1.0 WHERE provider='openai' AND model='gpt-a' AND capability='chat'").run();
+      {
+        const before = fallbackHits;
+        const p = LAB51;
+        const r = await rawReq(s51.port, p, auth51);
+        check("batch51 labels REAL 1.0 fallback Node",
+          [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+          [200, true, p, before + 1]);
+      }
+      db51.prepare("UPDATE yurCapabilityLabels SET score = NULL").run();
+      // details JSON berisi angka di luar safe JS / overflow -> fallback Node.
+      db51.prepare("UPDATE yurCapabilityLabels SET details = ? WHERE provider='openai' AND model='gpt-a' AND capability='chat'")
+        .run('{"x":9007199254740993}');
+      {
+        const before = fallbackHits;
+        const p = LAB51;
+        const r = await rawReq(s51.port, p, auth51);
+        check("batch51 labels details unsafe integer fallback Node",
+          [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+          [200, true, p, before + 1]);
+      }
+      db51.prepare("UPDATE yurCapabilityLabels SET details = ? WHERE provider='openai' AND model='gpt-a' AND capability='chat'")
+        .run('{"x":1e999}');
+      {
+        const before = fallbackHits;
+        const p = LAB51;
+        const r = await rawReq(s51.port, p, auth51);
+        check("batch51 labels details overflow exponent fallback Node",
+          [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+          [200, true, p, before + 1]);
+      }
+      db51.prepare("UPDATE yurCapabilityLabels SET details = ? WHERE provider='openai' AND model='gpt-a' AND capability='chat'")
+        .run('{"x":1.0}');
+      {
+        const before = fallbackHits;
+        const p = LAB51;
+        const r = await rawReq(s51.port, p, auth51);
+        check("batch51 labels details float 1.0 fallback Node",
+          [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+          [200, true, p, before + 1]);
+      }
+      seedLabels51();
+      await matchRef51("batch51 labels pulih sesudah details aneh", LAB51);
+      // BLOB details / unsafe integer level -> fallback Node.
+      db51.prepare("UPDATE yurCapabilityLabels SET details = ? WHERE provider='openai' AND model='gpt-a' AND capability='chat'")
+        .run(new Uint8Array([0, 255]));
+      {
+        const before = fallbackHits;
+        const rList = await rawReq(s51.port, LAB51, auth51);
+        const rModel = await rawReq(s51.port, LAB51 + "?provider=openai&model=gpt-a", auth51);
+        check("batch51 labels BLOB details fallback Node",
+          [rList.status, rList.json?.fallback, rList.json?.url,
+           rModel.status, rModel.json?.fallback, rModel.json?.url, fallbackHits],
+          [200, true, LAB51, 200, true, LAB51 + "?provider=openai&model=gpt-a", before + 2]);
+      }
+      seedLabels51();
+      db51.prepare("UPDATE yurCapabilityLabels SET level = 9007199254740993 WHERE provider='openai' AND model='gpt-a' AND capability='chat'").run();
+      {
+        const before = fallbackHits;
+        const r = await rawReq(s51.port, LAB51, auth51);
+        check("batch51 labels unsafe integer level fallback Node",
+          [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+          [200, true, LAB51, before + 1]);
+      }
+      seedLabels51();
+      await matchRef51("batch51 labels pulih sesudah tipe aneh", LAB51);
+      // Tabel kosong.
+      db51.exec("DELETE FROM yurCapabilityLabels");
+      const labelsEmpty = await matchRef51("batch51 labels tabel kosong", LAB51);
+      check("batch51 labels kosong isi", labelsEmpty.json, { labels: [] });
+      seedLabels51();
+      // Tabel hilang -> fallback Node.
+      db51.exec("ALTER TABLE yurCapabilityLabels RENAME TO yurCapabilityLabelsBak51");
+      {
+        const before = fallbackHits;
+        const r1 = await rawReq(s51.port, LAB51, auth51);
+        const r2 = await rawReq(s51.port, LAB51 + "?provider=openai&model=gpt-a", auth51);
+        check("batch51 labels tabel hilang fallback Node",
+          [r1.json?.fallback, r1.json?.url, r2.json?.fallback, r2.json?.url, fallbackHits],
+          [true, LAB51, true, LAB51 + "?provider=openai&model=gpt-a", before + 2]);
+      }
+      db51.exec("ALTER TABLE yurCapabilityLabelsBak51 RENAME TO yurCapabilityLabels");
+      await matchRef51("batch51 labels pulih sesudah tabel kembali", LAB51);
+
+      // --- Jobs: list, limit, sort, skip invalid, get, fallback ---
+      fs.rmSync(jobsDir51, { recursive: true, force: true });
+      const jobsMissing = await matchRef51("batch51 jobs dir belum ada", JOB51);
+      check("batch51 jobs dir belum ada isi", jobsMissing.json, { jobs: [] });
+      fs.mkdirSync(jobsDir51, { recursive: true });
+      await matchRef51("batch51 jobs dir kosong", JOB51);
+      seedJobs51();
+      const jobsList = await matchRef51("batch51 jobs daftar", JOB51);
+      check("batch51 jobs urutan createdAt desc",
+        jobsList.json.jobs.map((j) => j.jobId),
+        ["job-f", "job-c", "job-d", "job-b", "job-a", "job-e", "job-g"]);
+      check("batch51 jobs urutan kunci item", Object.keys(jobsList.json.jobs[0]),
+        ["jobId", "recipe", "createdAt", "ok", "audioDurationSec", "singleModel"]);
+      check("batch51 jobs audioDurationSec false & singleModel 0",
+        (() => { const j = jobsList.json.jobs.find((x) => x.jobId === "job-e");
+          return [j.audioDurationSec, j.singleModel]; })(),
+        [false, null]);
+      check("batch51 jobs item tanpa field opsional null",
+        (() => { const j = jobsList.json.jobs.find((x) => x.jobId === "job-c");
+          return [j.audioDurationSec, j.singleModel]; })(),
+        [null, null]);
+      // Limit 50 dari 55 job.
+      resetJobs51();
+      for (let i = 0; i < 55; i++) {
+        const sec = String(i).padStart(2, "0");
+        addJob51(`j${i}`, {
+          jobId: `j${i}`, recipe: "r", ok: true,
+          createdAt: `2026-12-25T00:00:${sec}.000Z`,
+        });
+      }
+      const jobsLimit = await matchRef51("batch51 jobs limit 50", JOB51);
+      check("batch51 jobs limit 50 isi",
+        [jobsLimit.json.jobs.length, jobsLimit.json.jobs[0].jobId,
+         jobsLimit.json.jobs[49].jobId],
+        [50, "j54", "j5"]);
+      // Tie createdAt / createdAt non-charset / manifest non-objek -> fallback Node.
+      seedJobs51();
+      addJob51("job-tie", {
+        jobId: "job-tie", recipe: "r", createdAt: "2026-12-26T09:00:00.000Z", ok: true,
+      });
+      {
+        const before = fallbackHits;
+        const r = await rawReq(s51.port, JOB51, auth51);
+        check("batch51 jobs createdAt kembar fallback Node",
+          [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+          [200, true, JOB51, before + 1]);
+      }
+      seedJobs51();
+      addJob51("job-case", {
+        jobId: "job-case", recipe: "r", createdAt: "2026-12-26t09:00:00.000Z", ok: true,
+      });
+      {
+        const before = fallbackHits;
+        const r = await rawReq(s51.port, JOB51, auth51);
+        check("batch51 jobs createdAt di luar charset fallback Node",
+          [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+          [200, true, JOB51, before + 1]);
+      }
+      seedJobs51();
+      addJob51("job-offset", {
+        jobId: "job-offset", recipe: "r", createdAt: "2026-12-26T09:00:00.000+07:00", ok: true,
+      });
+      {
+        const before = fallbackHits;
+        const r = await rawReq(s51.port, JOB51, auth51);
+        check("batch51 jobs createdAt offset + fallback Node",
+          [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+          [200, true, JOB51, before + 1]);
+      }
+      seedJobs51();
+      addJob51("job-noms", {
+        jobId: "job-noms", recipe: "r", createdAt: "2026-12-26T09:00:00Z", ok: true,
+      });
+      {
+        const before = fallbackHits;
+        const r = await rawReq(s51.port, JOB51, auth51);
+        check("batch51 jobs createdAt non-kanonik (tanpa milidetik) fallback Node",
+          [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+          [200, true, JOB51, before + 1]);
+      }
+      seedJobs51();
+      addJob51("job-null-created", {
+        jobId: "job-null-created", recipe: "r", createdAt: null, ok: false,
+      });
+      {
+        const before = fallbackHits;
+        const r = await rawReq(s51.port, JOB51, auth51);
+        check("batch51 jobs createdAt null fallback Node",
+          [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+          [200, true, JOB51, before + 1]);
+      }
+      seedJobs51();
+      addJob51("job-array-manifest", [1, 2]);
+      {
+        const before = fallbackHits;
+        const r = await rawReq(s51.port, JOB51, auth51);
+        check("batch51 jobs manifest array fallback Node",
+          [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+          [200, true, JOB51, before + 1]);
+      }
+      seedJobs51();
+      addJob51("job-unsafe-id", {
+        jobId: 9007199254740993, recipe: "r", ok: true,
+        createdAt: "2026-12-26T12:00:00.000Z",
+      });
+      {
+        const before = fallbackHits;
+        const r = await rawReq(s51.port, JOB51, auth51);
+        check("batch51 jobs jobId unsafe integer fallback Node",
+          [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+          [200, true, JOB51, before + 1]);
+      }
+      seedJobs51();
+      await matchRef51("batch51 jobs pulih sesudah fallback", JOB51);
+
+      const getA = await matchRef51("batch51 jobs get job-a", JOB51 + "?id=job-a");
+      check("batch51 jobs get job-a manifestPath",
+        getA.json.job.manifestPath, path.join(jobsDir51, "job-a", "manifest.json"));
+      check("batch51 jobs get job-a code",
+        getA.json.job.code, "export const A = 1;\n// \u00e9\n");
+      check("batch51 jobs get job-a urutan kunci",
+        Object.keys(getA.json.job),
+        ["jobId", "recipe", "createdAt", "ok", "audioDurationSec", "singleModel",
+         "prompt", "artifacts", "manifestPath", "code"]);
+      const getG = await matchRef51("batch51 jobs get job-g override posisi", JOB51 + "?id=job-g");
+      check("batch51 jobs get job-g urutan kunci integer",
+        Object.keys(getG.json.job),
+        ["2", "b", "jobId", "recipe", "createdAt", "ok", "manifestPath", "code", "artifacts"]);
+      check("batch51 jobs get job-g nilai override",
+        [getG.json.job.manifestPath, getG.json.job.code],
+        [path.join(jobsDir51, "job-g", "manifest.json"), "const G = 2;\n"]);
+      await matchRef51("batch51 jobs get job-b artifacts.code null", JOB51 + "?id=job-b");
+      await matchRef51("batch51 jobs get job-c tanpa artifacts", JOB51 + "?id=job-c");
+      await matchRef51("batch51 jobs get job-f code.tsx hilang", JOB51 + "?id=job-f");
+      for (const [label, q] of [
+        ["tidak ada", "?id=tidak-ada"],
+        ["id kosong = daftar", "?id="],
+        ["id traversal", "?id=..%2Fjob-a"],
+        ["id slash", "?id=a%2Fb"],
+        ["id titik", "?id=job.a"],
+        ["id spasi", "?id=job%20a"],
+        ["id NUL", "?id=job-a%00"],
+        ["id plus", "?id=job+a"],
+        ["id duplikat pertama", "?id=job-a&id=job-b"],
+        ["id query asing", "?foo=bar"],
+      ]) {
+        await matchRef51(`batch51 jobs get ${label}`, JOB51 + q);
+      }
+      // Manifest / code ambigu -> fallback Node.
+      seedJobs51();
+      addJob51("job-arr", [1, 2]);
+      addJob51("job-float", '{"jobId":"job-float","n":1.0}');
+      addJob51("job-unsafe", '{"jobId":"job-unsafe","n":9007199254740993}');
+      addJob51("job-bad-utf8", Buffer.from([0x7b, 0x22, 0x61, 0x22, 0x3a, 0x22, 0xff, 0x22, 0x7d]));
+      addJob51("job-badcode", {
+        jobId: "job-badcode", recipe: "r", ok: true,
+        createdAt: "2026-12-23T00:00:00.000Z", artifacts: { code: "code.tsx" },
+      }, { code: Buffer.from([0xff, 0xfe]) });
+      for (const [label, id] of [
+        ["manifest array", "job-arr"],
+        ["manifest float 1.0", "job-float"],
+        ["manifest unsafe integer", "job-unsafe"],
+        ["manifest non-UTF8", "job-bad-utf8"],
+        ["code.tsx non-UTF8", "job-badcode"],
+        ["manifest JSON rusak", "bad-json"],
+        ["manifest null", "null-manifest"],
+      ]) {
+        const before = fallbackHits;
+        const p = `${JOB51}?id=${id}`;
+        const r = await rawReq(s51.port, p, auth51);
+        check(`batch51 jobs get ${label} fallback Node`,
+          [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+          [200, true, p, before + 1]);
+      }
+      seedJobs51();
+      await matchRef51("batch51 jobs get pulih sesudah fallback", JOB51 + "?id=job-a");
+
+      // --- Method/path/header varian -> fallback Node ---
+      for (const p of [LAB51, JOB51]) {
+        for (const method of ["POST", "PUT", "DELETE", "PATCH"]) {
+          const before = fallbackHits;
+          const r = await rawReq(s51.port, p, auth51, method);
+          check(`batch51 ${p} ${method} fallback Node`,
+            [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+            [200, true, p, before + 1]);
+        }
+        {
+          const before = fallbackHits;
+          const r = await rawReq(s51.port, p, auth51, "HEAD");
+          check(`batch51 ${p} HEAD fallback Node`, [r.status, fallbackHits], [200, before + 1]);
+        }
+      }
+      for (const [desc, p] of [
+        ["labels kapital", "/API/YUR/ROUTING/LABELS"],
+        ["labels trailing slash", "/api/yur/routing/labels/"],
+        ["labels subpath", "/api/yur/routing/labels/extra"],
+        ["labels persen-encode", "/api/yur/routing/%6cabels"],
+        ["jobs kapital", "/API/YUR/ROUTING/JOBS"],
+        ["jobs trailing slash", "/api/yur/routing/jobs/"],
+        ["jobs subpath", "/api/yur/routing/jobs/extra"],
+        ["jobs persen-encode", "/api/yur/routing/%6aobs"],
+      ]) {
+        const before = fallbackHits;
+        const r = await rawReq(s51.port, p, auth51);
+        check(`batch51 varian ${desc} fallback Node`,
+          [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+          [200, true, p, before + 1]);
+      }
+      {
+        const before = fallbackHits;
+        const buf = await rawSocketReq51(s51.port,
+          "GET /api/yur/routing/labels HTTP/1.1",
+          ["Host: 127.0.0.1", `Cookie: ${auth51.cookie}`, `Cookie: ${auth51.cookie}`]);
+        check("batch51 labels header cookie ganda fallback Node",
+          [buf.includes('"fallback":true'), fallbackHits], [true, before + 1]);
+      }
+      {
+        const before = fallbackHits;
+        const buf = await rawSocketReq51(s51.port,
+          "GET /api/yur/routing/jobs HTTP/1.1",
+          ["Host: 127.0.0.1", `Cookie: ${auth51.cookie}`,
+           "X-9r-Cli-Token: a", "X-9r-Cli-Token: b"]);
+        check("batch51 jobs header cli ganda fallback Node",
+          [buf.includes('"fallback":true'), fallbackHits], [true, before + 1]);
+      }
+      for (const p of [
+        "/api/yur/routing/labels/%2e%2e/settings",
+        "/api/yur/routing/jobs/%2e%2e/settings",
+      ]) {
+        const r = await rawReq(s51.port, p, auth51);
+        check(`batch51 traversal ${p} ditolak 404 (tidak proxy)`,
+          [r.status, r.json],
+          [404, { error: { message: "sidecar only proxies /v1/*", type: "sidecar_error" } }]);
+      }
+    } finally { s51.child.kill(); }
+
+    // --- Mode publik: 404 bila ditandai proxy publik; tanpa header normal ---
+    const pub51 = await startSidecar({
+      YUR_API_RUST: "1", DATA_DIR: dataDir51, YUR_VERSION: "1.13.4",
+      YUR_PUBLIC_MODE: "1",
+    });
+    try {
+      for (const p of [LAB51, JOB51]) {
+        const r = await rawReq(pub51.port, p, { "x-yur-public": "1", ...auth51 });
+        check(`batch51 mode publik ${p} 404`,
+          [r.status, r.json, r.headers.vary],
+          [404, { error: "Not found" }, "Origin"]);
+      }
+      for (const p of [LAB51, JOB51]) {
+        const ref = await refCall51(p);
+        const r = await rawReq(pub51.port, p, auth51);
+        check(`batch51 mode publik tanpa header ${p} normal`,
+          [r.status, r.body, r.headers.vary], [ref.status, ref.body, "Origin"]);
+      }
+    } finally { pub51.child.kill(); }
+  } finally {
+    refChild51.kill();
+    db51.close();
+  }
+}
+
+
 mock.close();
 db.close();
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`golden-api: ${pass}/${pass + fail} pass`);
 // Total korpus dikunci persis: batch baru wajib menaikkan angka ini
 // bersama ledger paritas (docs/rust-parity-ledger.md), bukan diam-diam.
-const EXPECTED_GOLDEN_TOTAL = 3269;
+const EXPECTED_GOLDEN_TOTAL = 3396;
 if (pass + fail !== EXPECTED_GOLDEN_TOTAL) {
   console.error(`golden-api: total ${pass + fail} != terkunci ${EXPECTED_GOLDEN_TOTAL}`);
   process.exit(1);
