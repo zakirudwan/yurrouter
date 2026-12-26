@@ -11,6 +11,10 @@ import { revokeAllDashboardSessions, setDashboardAuthCookie } from "@/lib/auth/d
 import { isLocalRequest } from "@/dashboardGuard";
 import { SETTINGS_PROTECTED_KEYS, redactSettingsForResponse } from "@/lib/settingsSecrets";
 import { isInsecureDefaultPassword } from "@/lib/auth/insecureDefaultPassword.js";
+import {
+  hasYurShieldSettingsPatch,
+  validateYurShieldSettingsPatch,
+} from "@/lib/yur/yurshield/settings.js";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -119,6 +123,15 @@ export async function PATCH(request) {
       if (oidcError) {
         return NextResponse.json({ error: oidcError }, { status: 400 });
       }
+    }
+
+    // YurShield (Batch 2): validasi ketat sebelum disimpan.
+    // yurshieldAllowRawOverride:true DITOLAK 400 — override selalu memakai
+    // data bermask; peta trust dan context budget divalidasi di sini.
+    if (hasYurShieldSettingsPatch(body)) {
+      const { value, error } = validateYurShieldSettingsPatch(body);
+      if (error) return NextResponse.json({ error }, { status: 400 });
+      Object.assign(body, value);
     }
 
     // Fase D (item 36): validasi config webhook sebelum disimpan.

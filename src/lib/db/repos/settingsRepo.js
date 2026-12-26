@@ -2,6 +2,11 @@ import { getAdapter } from "../driver.js";
 import { parseJson, stringifyJson } from "../helpers/jsonCol.js";
 import { setSettingsFlags } from "../../yur/featureFlags.js";
 import { recordAuditEvent } from "../../yur/securityLog.js";
+import {
+  normalizeYurShieldSettings,
+  hasYurShieldSettingsPatch,
+  validateYurShieldSettingsPatch,
+} from "../../yur/yurshield/settings.js";
 
 const DEFAULT_MITM_ROUTER_BASE = "http://localhost:20129";
 const DEFAULT_HEADROOM_URL = process.env.HEADROOM_URL || "http://localhost:8787";
@@ -89,6 +94,18 @@ const DEFAULT_SETTINGS = {
   // BUKAN NER; tiap pola maks 500 karakter.
   piiMaskingEnabled: false,
   piiMaskingCustomPatterns: [],
+  // YurShield (Batch 2): strict + fail-closed, default ON. Legacy
+  // piiMaskingEnabled di atas tetap default MATI; saat YurShield aktif,
+  // legacy tidak dijalankan (satu mesin masking).
+  // yurshieldAllowRawOverride SELALU false (tidak bisa diaktifkan).
+  yurshieldEnabled: true,
+  yurshieldMode: "strict",
+  yurshieldProviderTrust: {},
+  yurshieldContextBudget: { trusted: 0, unknown: 24000, bansos: 8000 },
+  yurshieldBypassCache: true,
+  yurshieldCanaryInject: false,
+  yurshieldMinimizeContext: "off",
+  yurshieldAllowRawOverride: false,
   // Fase D (item 36): webhook notifikasi — opt-in, default MATI.
   // webhookEvents kosong = semua event (lihat WEBHOOK_EVENTS di
   // src/lib/yur/webhookBus.js). webhookSecret TIDAK PERNAH dikembalikan
@@ -148,6 +165,9 @@ export function mergeWithDefaults(raw) {
     }
   }
   merged.pxpipeTimeoutMs = clampPxpipeTimeoutMs(merged.pxpipeTimeoutMs);
+  // YurShield selalu dinormalisasi saat dibaca (fail-closed, allowRawOverride
+  // dipaksa false walau data lama/import berisi true).
+  Object.assign(merged, normalizeYurShieldSettings(merged));
   if (merged.capacityAdapter && typeof merged.capacityAdapter === "object") {
     for (const capKey of Object.keys(merged.capacityAdapter)) {
       const entry = merged.capacityAdapter[capKey];
@@ -178,6 +198,11 @@ export async function updateSettings(updates) {
   const normalizedUpdates = { ...(updates || {}) };
   if (Object.prototype.hasOwnProperty.call(normalizedUpdates, "pxpipeTimeoutMs")) {
     normalizedUpdates.pxpipeTimeoutMs = clampPxpipeTimeoutMs(normalizedUpdates.pxpipeTimeoutMs);
+  }
+  if (hasYurShieldSettingsPatch(normalizedUpdates)) {
+    const { value, error } = validateYurShieldSettingsPatch(normalizedUpdates);
+    if (error) throw new Error(error);
+    Object.assign(normalizedUpdates, value);
   }
   const db = await getAdapter();
   let next;

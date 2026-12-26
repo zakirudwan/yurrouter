@@ -599,7 +599,12 @@ jobs:
             unit/codex-stt-persisted-refresh.test.js \
             unit/oauth-modal-remote-callback.test.js \
             unit/yurshield-masking.test.js \
-            unit/yurshield-masking-golden.test.js; do
+            unit/yurshield-masking-golden.test.js \
+            unit/yurshield-settings.test.js \
+            unit/yurshield-trust.test.js \
+            unit/yurshield-override.test.js \
+            unit/yurshield-audit.test.js \
+            unit/yurshield-policy.test.js; do
             if [ -f "$f" ]; then files="$files $f"; else missing="$missing $f"; fi
           done
           if [ -n "$missing" ]; then
