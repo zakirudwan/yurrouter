@@ -47,6 +47,15 @@ import { maskRequestBody, setMaskContext, getMaskContext } from "@/lib/yur/piiMa
 import { triggerAutoPromote } from "@/lib/yur/autoPromote.js";
 import { isEnabled as isYurFeatureEnabled } from "@/lib/yur/featureFlags.js";
 import { filterMaskedModelStrings, validateConnectionPin } from "@/lib/yur/scanGuard.js";
+import {
+  createYurShieldChatSession,
+  getYurShieldChatSession,
+  planYurShieldChatRequest,
+  evaluateYurShieldAttempt,
+  finalizeYurShieldAttemptAudit,
+  resolveYurShieldTrustForModel,
+  getYurShieldUnmaskCtx,
+} from "@/lib/yur/yurshield/integration.js";
 
 // Scan2/4: strict pin hanya panggilan internal (symbol tidak bisa
 // dipalsukan klien). Field strict dari eksternal — termasuk dashboard
@@ -435,6 +444,19 @@ export async function handleChat(request, clientRawRequest = null, opts = null) 
   const keyAccessDenied = await enforceKeyAccess(keyAccess, modelStr);
   if (keyAccessDenied) return keyAccessDenied;
 
+  // YurShield Batch 3 — sesi per-request: gate aktivasi (kunci
+  // `yurshieldEnabled` harus ada dan bukan false), ekstraksi + pembuangan
+  // header override, dan keputusan planning untuk cache bypass. Bila
+  // aktif, masking legacy PII di bawah dilewati (strict menang).
+  const yurshieldSession = createYurShieldChatSession({
+    body,
+    request,
+    clientRawRequest,
+    settings,
+    modelStr,
+    persistAudit: opts?.persistYurShieldAudit !== false,
+  });
+
   // Fase S (item 18) — masking PII (opt-in, default mati). Mutasi body
   // IN-PLACE supaya clientRawRequest.body (referensi sama) ikut termask:
   // log, judge, cache, dan upstream hanya melihat teks bermask. Peta
@@ -442,7 +464,7 @@ export async function handleChat(request, clientRawRequest = null, opts = null) 
   // bersamaan) dan diambil lagi di handleSingleModelChat untuk unmask
   // respons. Fail-open: masking gagal = lanjut tanpa mask.
   try {
-    if (settings.piiMaskingEnabled) {
+    if (settings.piiMaskingEnabled && !yurshieldSession) {
       const piiCtx = maskRequestBody(body, settings.piiMaskingCustomPatterns);
       if (piiCtx) setMaskContext(body, piiCtx);
     }
@@ -491,6 +513,25 @@ export async function handleChat(request, clientRawRequest = null, opts = null) 
   // Urutan: auth (di atas) → guardrails inbound → cache lookup →
   // fairshare → pilih target → breaker → RTK/Persona → dispatch →
   // guardrails outbound → cache store → metrics (ctx.finish).
+  // YurShield planning: tentukan trust (provider aktual untuk direct,
+  // unknown untuk combo/smart) dan apakah response cache harus di-bypass.
+  if (yurshieldSession) {
+    let ysPlanProvider = null;
+    let ysPlanModel = null;
+    try {
+      const ysModelInfo = await getModelInfo(modelStr);
+      ysPlanProvider = ysModelInfo?.provider || null;
+      ysPlanModel = ysPlanProvider
+        ? `${ysPlanProvider}/${ysModelInfo?.model || modelStr}`
+        : null;
+    } catch { /* resolusi gagal → trust unknown */ }
+    planYurShieldChatRequest(yurshieldSession, {
+      providerId: ysPlanProvider,
+      model: ysPlanModel,
+      credentials: null,
+    });
+  }
+
   let pipelineCtx = null;
   if (["circuitBreaker", "guardrails", "responseCache", "fairshare", "rtk", "persona", "gcf", "webExecutors", "promptCache"]
     .some((name) => isYurFeatureEnabled(name))) {
@@ -505,6 +546,7 @@ export async function handleChat(request, clientRawRequest = null, opts = null) 
         keyId: keyAccess?.keyId || (isYurFeatureEnabled("persona") ? (await import("../services/keyAccess.js").then(m=>m.getApiKeyIdentity(request)).catch(()=>null))?.keyId || null : null),
         stream: body.stream === true,
         headers: clientRawRequest?.headers || null,
+        yurshieldBypassCache: yurshieldSession?.bypassCache === true,
       });
     } catch { pipelineCtx = null; /* pipeline gagal dimuat = perilaku lama */ }
   }
@@ -544,7 +586,8 @@ export async function handleChat(request, clientRawRequest = null, opts = null) 
       // M3: teruskan aturan key yang sudah dimuat (keyAccess.rules) supaya
       // judge + klasifikasi smart memakai konteks key yang benar.
       keyRules: keyAccess?.rules || null,
-      callModel: (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, null, pipelineCtx, requestCtx),
+      yurshieldBypassCache: yurshieldSession?.bypassCache === true,
+      callModel: (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, null, pipelineCtx, requestCtx, yurshieldSession),
     }));
   }
 
@@ -788,7 +831,7 @@ export async function handleChat(request, clientRawRequest = null, opts = null) 
             const { tools, tool_choice, ...cleanBody } = clientRawRequest.body || {};
             cleanRawReq = { ...clientRawRequest, body: cleanBody };
           }
-          return handleSingleModelChat(b, m, cleanRawReq, request, apiKey, null, pipelineCtx, requestCtx).then((res) => recordAttempt(res, m));
+          return handleSingleModelChat(b, m, cleanRawReq, request, apiKey, null, pipelineCtx, requestCtx, yurshieldSession).then((res) => recordAttempt(res, m));
         },
         log,
         comboName: modelStr,
@@ -845,7 +888,7 @@ export async function handleChat(request, clientRawRequest = null, opts = null) 
     }
     // Fase C (item 20): strategi quota-share — tiap percobaan model
     // mereservasi token pool secara atomik (fail-open bila gagal).
-    let singleHandler = (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, null, pipelineCtx, requestCtx);
+    let singleHandler = (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, null, pipelineCtx, requestCtx, yurshieldSession);
     if (strategyPick?.strategy === "quota-share" && !strategyPick.disabled) {
       try {
         const { withQuotaReservation } = await import("@/lib/yur/quotaPool.js");
@@ -858,7 +901,10 @@ export async function handleChat(request, clientRawRequest = null, opts = null) 
     const comboRes = await handleComboChat({
       body,
       models: routableModels,
-      piiUnmask: getMaskContext(body) || null,
+      piiUnmask: yurshieldSession ? getYurShieldUnmaskCtx(yurshieldSession) : (getMaskContext(body) || null),
+      resolveYurShieldTrust: yurshieldSession
+        ? (m) => resolveYurShieldTrustForModel(yurshieldSession, m, getModelInfo)
+        : null,
       handleSingleModel: withCapacityAdapterStripping(
         recordingHandler,
         adapterAdded
@@ -975,9 +1021,12 @@ export async function handleChat(request, clientRawRequest = null, opts = null) 
     const adapterRes = await handleComboChat({
       body,
       models: soloAugmented,
-      piiUnmask: getMaskContext(body) || null,
+      piiUnmask: yurshieldSession ? getYurShieldUnmaskCtx(yurshieldSession) : (getMaskContext(body) || null),
+      resolveYurShieldTrust: yurshieldSession
+        ? (m) => resolveYurShieldTrustForModel(yurshieldSession, m, getModelInfo)
+        : null,
       handleSingleModel: withCapacityAdapterStripping(
-        (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, null, pipelineCtx, requestCtx).then((res) => {
+        (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, null, pipelineCtx, requestCtx, yurshieldSession).then((res) => {
           adapterAttempts.push({ model: m, ok: !!res?.ok, status: res?.status ?? null });
           return res;
         }),
@@ -995,7 +1044,7 @@ export async function handleChat(request, clientRawRequest = null, opts = null) 
     return adapterFinal;
   }
 
-  const directRes = await handleSingleModelChat(body, modelStr, clientRawRequest, request, apiKey, contextMarker ? `${modelStr.slice(modelStr.indexOf("/") + 1)}[${contextMarker}]` : null, pipelineCtx, requestCtx);
+  const directRes = await handleSingleModelChat(body, modelStr, clientRawRequest, request, apiKey, contextMarker ? `${modelStr.slice(modelStr.indexOf("/") + 1)}[${contextMarker}]` : null, pipelineCtx, requestCtx, yurshieldSession);
   const directFinal = await finishPipeline(directRes);
   await recordDirectDecision({ res: directFinal }).catch(() => {});
   return directFinal;
@@ -1004,7 +1053,10 @@ export async function handleChat(request, clientRawRequest = null, opts = null) 
 /**
  * Handle single model chat request
  */
-async function handleSingleModelChat(body, modelStr, clientRawRequest = null, request = null, apiKey = null, requestedModel = null, pipelineCtx = null, requestCtx = null) {
+async function handleSingleModelChat(body, modelStr, clientRawRequest = null, request = null, apiKey = null, requestedModel = null, pipelineCtx = null, requestCtx = null, yurshieldSession = null) {
+  const ysSession = yurshieldSession || getYurShieldChatSession(body);
+  const ysUnmaskCtx = () =>
+    (ysSession ? getYurShieldUnmaskCtx(ysSession) : null) || getMaskContext(body) || null;
   const modelInfo = await getModelInfo(modelStr);
 
   // If provider is null, this might be a combo name - check and handle
@@ -1106,7 +1158,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
               const { tools, tool_choice, ...cleanBody } = clientRawRequest.body || {};
               cleanRawReq = { ...clientRawRequest, body: cleanBody };
             }
-            return handleSingleModelChat(b, m, cleanRawReq, request, apiKey, null, pipelineCtx, requestCtx);
+            return handleSingleModelChat(b, m, cleanRawReq, request, apiKey, null, pipelineCtx, requestCtx, ysSession);
           },
           log,
           comboName: modelStr,
@@ -1147,7 +1199,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
         } catch { /* gagal resolusi = urutan apa adanya */ }
       }
       // Fase C (item 20): reservasi kuota juga di jalur nested.
-      let nestedHandler = (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, null, pipelineCtx, requestCtx);
+      let nestedHandler = (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, null, pipelineCtx, requestCtx, ysSession);
       if (nestedPick?.strategy === "quota-share" && !nestedPick.disabled) {
         try {
           const { withQuotaReservation } = await import("@/lib/yur/quotaPool.js");
@@ -1158,7 +1210,10 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       const nestedComboRes = await handleComboChat({
         body,
         models: nestedModels,
-        piiUnmask: getMaskContext(body) || null,
+        piiUnmask: ysSession ? getYurShieldUnmaskCtx(ysSession) : (getMaskContext(body) || null),
+        resolveYurShieldTrust: ysSession
+          ? (m) => resolveYurShieldTrustForModel(ysSession, m, getModelInfo)
+          : null,
         handleSingleModel: withCapacityAdapterStripping(
           nestedHandler,
           adapterAdded
@@ -1246,14 +1301,14 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
         const errorMsg = lastError || credentials.lastError || "Unavailable";
         const status = HTTP_STATUS.SERVICE_UNAVAILABLE;
         log.warn("CHAT", `[${provider}/${model}] ${errorMsg} (${credentials.retryAfterHuman})`);
-        return unavailableResponse(status, `[${provider}/${model}] ${errorMsg}`, credentials.retryAfter, credentials.retryAfterHuman, lastHeaders, getMaskContext(body) || null);
+        return unavailableResponse(status, `[${provider}/${model}] ${errorMsg}`, credentials.retryAfter, credentials.retryAfterHuman, lastHeaders, ysUnmaskCtx());
       }
       if (excludeConnectionIds.size === 0) {
         log.warn("AUTH", `No active credentials for provider: ${provider}`);
         return errorResponse(HTTP_STATUS.NOT_FOUND, `No active credentials for provider: ${provider}`);
       }
       log.warn("CHAT", "No more accounts available", { provider });
-      return errorResponse(lastStatus || HTTP_STATUS.SERVICE_UNAVAILABLE, lastError || "All accounts unavailable", lastHeaders, lastErrorCode, getMaskContext(body) || null);
+      return errorResponse(lastStatus || HTTP_STATUS.SERVICE_UNAVAILABLE, lastError || "All accounts unavailable", lastHeaders, lastErrorCode, ysUnmaskCtx());
     }
 
     // Account selection shown in the unified "▶" line (acc:...)
@@ -1267,6 +1322,28 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
         // Persist to DB in background so subsequent requests have it immediately
         updateProviderCredentials(credentials.connectionId, { projectId: pid }).catch(() => { });
       }
+    }
+
+    // YurShield Batch 3: evaluasi per percobaan dengan trust/credentials/
+    // connectionId aktual. Body asli tidak dimutasi; body yang dikirim
+    // adalah hasil masking/minimisasi/canary. Bila diblokir → 403
+    // `yurshield_blocked` (audit sudah dicatat).
+    const yurshieldAttempt = ysSession
+      ? evaluateYurShieldAttempt(ysSession, {
+          providerId: provider,
+          model: `${provider}/${model}`,
+          credentials: refreshedCredentials,
+          connectionId: credentials.connectionId,
+          apiKey:
+            refreshedCredentials.apiKey ||
+            refreshedCredentials.accessToken ||
+            credentials.apiKey ||
+            credentials.accessToken ||
+            "",
+        })
+      : null;
+    if (yurshieldAttempt?.blocked) {
+      return yurshieldAttempt.response;
     }
 
     // Use shared chatCore
@@ -1297,7 +1374,9 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       modelInfo: { provider, model },
       credentials: refreshedCredentials,
       log,
-      clientRawRequest,
+      // Untuk percobaan bermask, log hanya boleh melihat salinan yang sudah
+      // bermask (header override YurShield sudah dibuang di salinan ini).
+      clientRawRequest: yurshieldAttempt?.clientRawRequest || clientRawRequest,
       connectionId: credentials.connectionId,
       userAgent,
       apiKey,
@@ -1315,7 +1394,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       customPrompt: chatSettings.customPrompt || "",
       // Fase S (item 18): konteks unmask respons (null bila masking mati
       // / tidak ada PII) — diambil dari WeakMap per objek body.
-      piiUnmask: getMaskContext(body) || null,
+      piiUnmask: ysUnmaskCtx(),
       reaAllowEnabled: !!chatSettings.reaAllowEnabled,
       pxpipeEnabled: !!chatSettings.pxpipeEnabled,
       pxpipeMinChars: chatSettings.pxpipeMinChars,
@@ -1344,12 +1423,27 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
         clearAntigravityStrikes(credentials.connectionId, model);
       }
     });
-    const result = pipelineCtx
+    let result = pipelineCtx
       ? await pipelineCtx.tryTarget(
-        { targetKey: `${provider}/${model}`, modelIds: [modelStr], body },
+        { targetKey: `${provider}/${model}`, modelIds: [modelStr], body: yurshieldAttempt?.body || body },
         dispatchOnce,
       )
-      : await dispatchOnce(body);
+      : await dispatchOnce(yurshieldAttempt?.body || body);
+
+    // Tutup audit percobaan ini (canary echo dideteksi dari respons; stream
+    // dibungkus scanner pass-through bila canary aktif).
+    if (yurshieldAttempt?.attempt) {
+      try {
+        const finalizedResponse = await finalizeYurShieldAttemptAudit({
+          session: ysSession,
+          attempt: yurshieldAttempt.attempt,
+          response: result?.response || null,
+        });
+        if (finalizedResponse && finalizedResponse !== result?.response) {
+          result = { ...result, response: finalizedResponse };
+        }
+      } catch { /* audit gagal = respons tetap jalan */ }
+    }
 
     // Breaker terbuka: akun TIDAK salah — jangan markAccountUnavailable,
     // langsung 503 supaya combo lanjut ke anggota berikutnya.

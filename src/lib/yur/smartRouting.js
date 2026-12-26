@@ -429,7 +429,7 @@ function withTimeout(promise, ms, label) {
  *   disuntik dari chat.js (hindari import siklik ke handleChat).
  */
 export async function handleSmartChat({
-  body, request, clientRawRequest, apiKey, sessionId = null, callModel, log, keyRules = null,
+  body, request, clientRawRequest, apiKey, sessionId = null, callModel, log, keyRules = null, yurshieldBypassCache = false,
 } = {}) {
   const started = Date.now();
   const cfg = await getRoutingConfig();
@@ -450,7 +450,7 @@ export async function handleSmartChat({
   // memanggil upstream lagi.
   const idemKey = headers["idempotency-key"];
   const isStreaming = body?.stream !== false;
-  if (idemKey && !isStreaming) {
+  if (idemKey && !isStreaming && !yurshieldBypassCache) {
     const hit = idempotencyCache.get(`${apiKeyHash}|${idemKey}`);
     if (hit && Date.now() < hit.expiresAt) {
       return new Response(hit.bodyText, { status: hit.status, headers: { "Content-Type": hit.contentType || "application/json", "x-yurrouter-idempotent-replay": "true" } });
@@ -648,7 +648,7 @@ export async function handleSmartChat({
       // Fase 8: sampling acak traffic nyata (fire-and-forget, ~1/100).
       maybeSampleTraffic({ modelStr: candidate, config: cfg }).catch(() => {});
       const out = tagResponse(res, decisionId);
-      cacheIdempotent(idemKey, apiKeyHash, isStreaming, res);
+      if (!yurshieldBypassCache) cacheIdempotent(idemKey, apiKeyHash, isStreaming, res);
       return out;
     }
 

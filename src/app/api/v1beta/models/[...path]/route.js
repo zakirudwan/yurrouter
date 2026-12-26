@@ -12,6 +12,12 @@ import { PROVIDER_MODELS } from "@/shared/constants/models";
 import { GEMINI_NATIVE_TTS_FETCH_TIMEOUT_MS, MAX_MODEL_NAME_LENGTH } from "open-sse/config/runtimeConfig.js";
 import { initTranslators } from "open-sse/translator/index.js";
 import { getKeyAccessContext, enforceKeyAccessResolved } from "@/sse/services/keyAccess.js";
+import { getModelInfo } from "@/sse/services/model.js";
+import {
+  guardYurShieldNonChat,
+  guardYurShieldNonChatMedia,
+  containsYurShieldMedia,
+} from "@/lib/yur/yurshield/integration.js";
 
 let initialized = false;
 const GEMINI_NATIVE_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models";
@@ -86,6 +92,23 @@ export async function POST(request, { params }) {
     }
 
     const body = await request.json();
+
+    // YurShield Batch 3: Gemini native media parts (inlineData/fileData/audio
+    // dll) diblokir untuk provider untrusted sebelum konversi/forward.
+    if (containsYurShieldMedia(body)) {
+      const settings = await getSettings();
+      const ysModelInfo = await getModelInfo(model).catch(() => null);
+      const ysProvider =
+        ysModelInfo?.provider || (model.includes("/") ? model.split("/")[0] : "gemini");
+      const mediaGuard = guardYurShieldNonChatMedia({
+        providerId: ysProvider,
+        model,
+        settings,
+        request,
+        source: "v1beta",
+      });
+      if (mediaGuard.blocked) return mediaGuard.response;
+    }
 
     if (isGeminiNativeTtsRequest(model, body)) {
       return await forwardGeminiNativeRequest(request, body, model, action);
@@ -248,8 +271,23 @@ async function forwardGeminiNativeRequest(request, body, model, action) {
   // so restricted keys are checked here, before any credential lookup.
   const keyAccessDenied = await enforceKeyAccessResolved(await getKeyAccessContext(request), model, "gemini", modelId);
   if (keyAccessDenied) return keyAccessDenied;
+
+  // YurShield Batch 3: jalur native TTS tidak lewat handleChat — mask teks
+  // input / blok media sebelum dikirim ke Gemini.
+  const settings = await getSettings();
+  const ysGuard = guardYurShieldNonChat({
+    body,
+    providerId: "gemini",
+    model: `gemini/${modelId}`,
+    settings,
+    request,
+    source: "v1beta_native",
+  });
+  if (ysGuard.blocked) return ysGuard.response;
+  const safeBody = ysGuard.active && ysGuard.body ? ysGuard.body : body;
+
   const excludeConnectionIds = new Set();
-  const bodyText = JSON.stringify(body);
+  const bodyText = JSON.stringify(safeBody);
   let lastError = null;
   let lastStatus = null;
 

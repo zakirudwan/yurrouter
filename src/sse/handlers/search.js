@@ -18,6 +18,7 @@ import { updateProviderCredentials, checkAndRefreshToken } from "../services/tok
 import { handleComboChat, getComboModelsFromData } from "open-sse/services/combo.js";
 import { expandComboByName } from "../services/comboSteps.js";
 import { getKeyAccessContext, enforceKeyAccessProvider, comboAllowedPredicate } from "../services/keyAccess.js";
+import { guardYurShieldNonChat } from "@/lib/yur/yurshield/integration.js";
 
 /**
  * Handle web search request for the SSE/Next.js server.
@@ -98,6 +99,24 @@ export async function handleSearch(request) {
   // restricted key needs the provider id (or the combo) on its list.
   const keyAccessDenied = await enforceKeyAccessProvider(keyAccessCtx, providerInput, comboModels, searchExpansion?.blocked || []);
   if (keyAccessDenied) return keyAccessDenied;
+
+  // YurShield Batch 3: guard non-chat (mask query, blok media/kredensial).
+  {
+    const resolvedProvider =
+      resolveProviderId(providerInput) ||
+      (providerInput.includes("/") ? providerInput.split("/")[0] : null);
+    const ysGuard = guardYurShieldNonChat({
+      body,
+      providerId: resolvedProvider,
+      model: providerInput,
+      settings,
+      request,
+      source: "search",
+    });
+    if (ysGuard.blocked) return ysGuard.response;
+    if (ysGuard.active && ysGuard.body) body = ysGuard.body;
+  }
+
   if (comboModels) {
     const comboStrategies = settings.comboStrategies || {};
     const comboStrategy = comboStrategies[providerInput]?.fallbackStrategy || settings.comboStrategy || "fallback";

@@ -604,7 +604,14 @@ jobs:
             unit/yurshield-trust.test.js \
             unit/yurshield-override.test.js \
             unit/yurshield-audit.test.js \
-            unit/yurshield-policy.test.js; do
+            unit/yurshield-policy.test.js \
+            unit/yurshield-integration-chat.test.js \
+            unit/yurshield-cache.test.js \
+            unit/yurshield-canary.test.js \
+            unit/yurshield-minimize.test.js \
+            unit/yurshield-nonchat.test.js \
+            unit/yurshield-streaming.test.js \
+            unit/yurshield-logging.test.js; do
             if [ -f "$f" ]; then files="$files $f"; else missing="$missing $f"; fi
           done
           if [ -n "$missing" ]; then

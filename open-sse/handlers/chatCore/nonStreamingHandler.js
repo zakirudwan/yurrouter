@@ -13,7 +13,7 @@ import { appendRequestLog, saveRequestDetail } from "@/lib/usageDb.js";
 import { decloakToolNames } from "../../utils/claudeCloaking.js";
 import { restoreToolNames } from "../../utils/opencodeFingerprint.js";
 import { ROLE, RESPONSES_ITEM } from "../../translator/schema/index.js";
-import { unmaskText } from "@/lib/yur/piiMasking.js";
+import { unmaskJsonTextForCtx } from "@/lib/yur/yurshield/unmask.js";
 import { readBodyTextCapped } from "../../utils/proxyShared.js";
 
 /**
@@ -414,7 +414,7 @@ export async function handleNonStreamingResponse({ providerResponse, provider, m
   const responseJson = JSON.stringify(restoreToolNames(translatedResponse, toolNameMap));
   return {
     success: true,
-    response: markUpstreamSetCookie(new Response(piiUnmask ? unmaskText(responseJson, piiUnmask) : responseJson, {
+    response: markUpstreamSetCookie(new Response(piiUnmask ? unmaskJsonTextForCtx(responseJson, piiUnmask) : responseJson, {
       headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*", ...upstreamResponseHeaders(providerResponse.headers) }
     }), providerResponse.headers)
   };

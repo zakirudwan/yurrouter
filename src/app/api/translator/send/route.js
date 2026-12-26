@@ -2,6 +2,8 @@ import { getExecutor } from "open-sse/index.js";
 import { refreshConnectionCredentials } from "@/sse/services/tokenRefresh.js";
 import { getProviderCredentials } from "@/sse/services/auth.js";
 import { resolveProviderId } from "@/shared/constants/providers.js";
+import { getSettings } from "@/lib/localDb";
+import { guardYurShieldNonChat } from "@/lib/yur/yurshield/integration.js";
 
 // Batch C3: translator/send menegakkan allowlist/disabled yang sama
 // dengan chat lewat getProviderCredentials(provider, null, model) —
@@ -57,10 +59,28 @@ export async function POST(request) {
       providerSpecificData: selected.providerSpecificData
     };
 
-    const executor = getExecutor(providerId);
-    const stream = body.stream !== false;
+    // YurShield Batch 3: guard jalur translator/send (non-chat).
+    let outboundBody = body;
+    {
+      const settings = await getSettings();
+      const ysGuard = guardYurShieldNonChat({
+        body,
+        providerId,
+        model: `${providerId}/${model}`,
+        credentials,
+        connectionId: credentials.connectionId || credentials.id,
+        settings,
+        request,
+        source: "translator_send",
+      });
+      if (ysGuard.blocked) return ysGuard.response;
+      if (ysGuard.active && ysGuard.body) outboundBody = ysGuard.body;
+    }
 
-    let { response } = await executor.execute({ model, body, stream, credentials });
+    const executor = getExecutor(providerId);
+    const stream = outboundBody?.stream !== false;
+
+    let { response } = await executor.execute({ model, body: outboundBody, stream, credentials });
 
     // Auto-refresh token on 401/403 and retry — lewat pintu tunggal
     // refresh (single-flight + adopsi DB + persist CAS), sama chatCore.
@@ -73,7 +93,7 @@ export async function POST(request) {
       const newCredentials = refreshOut?.refreshed ? refreshOut.credentials : null;
       if (newCredentials?.accessToken || newCredentials?.copilotToken) {
         Object.assign(credentials, newCredentials);
-        ({ response } = await executor.execute({ model, body, stream, credentials }));
+        ({ response } = await executor.execute({ model, body: outboundBody, stream, credentials }));
       }
     }
 

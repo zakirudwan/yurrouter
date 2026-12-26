@@ -89,6 +89,7 @@ export function createYurShieldMaskContext(opts = {}) {
       ? opts.nonce
       : crypto.randomBytes(16).toString("hex");
   return {
+    __yurshield: true,
     nonce,
     map: new Map(),
     reverse: new Map(),
@@ -98,6 +99,11 @@ export function createYurShieldMaskContext(opts = {}) {
     detectedCounts: {},
     maskedCount: 0,
   };
+}
+
+/** Apakah objek adalah konteks masking YurShield (bukan konteks legacy PII)? */
+export function isYurShieldMaskContext(ctx) {
+  return !!(ctx && typeof ctx === "object" && ctx.__yurshield === true);
 }
 
 function placeholderFor(ctx, type, original) {
@@ -578,6 +584,19 @@ function maskBody(body, ctx, opts, state) {
   }
   if (typeof body.suffix === "string") {
     body.suffix = maskTextWithYurShieldCtx(body.suffix, ctx, opts);
+  }
+  // Jalur non-chat (search/fetch/systemone/generic): field teks top-level
+  // yang dikirim ke provider ikut di-mask. `url` ikut di-mask; validasi URL
+  // setelah masking menentukan blocked_fetch_url_invalid di policy non-chat.
+  for (const field of ["query", "text", "url"]) {
+    if (typeof body[field] === "string") {
+      body[field] = maskTextWithYurShieldCtx(body[field], ctx, opts);
+    }
+  }
+  for (const field of ["questions", "fields", "state"]) {
+    if (body[field] !== undefined) {
+      body[field] = maskArbitraryValue(body[field], ctx, opts, state);
+    }
   }
   return body;
 }

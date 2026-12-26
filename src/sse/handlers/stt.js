@@ -15,6 +15,7 @@ import { AI_PROVIDERS } from "@/shared/constants/providers";
 import * as log from "../utils/logger.js";
 import { checkAndRefreshToken } from "../services/tokenRefresh.js";
 import { resolveConnectionProxyConfig } from "@/lib/network/connectionProxy.js";
+import { guardYurShieldNonChatMedia } from "@/lib/yur/yurshield/integration.js";
 
 // Providers requiring credentials for STT
 const CREDENTIALED_PROVIDERS = new Set(
@@ -76,6 +77,19 @@ export async function handleStt(request) {
   // Per-key access control: checked before any credential lookup.
   const keyAccessDenied = await enforceKeyAccessResolved(await getKeyAccessContext(request), modelStr, provider, model);
   if (keyAccessDenied) return keyAccessDenied;
+
+  // YurShield Batch 3: file audio adalah media — hanya provider trusted yang
+  // boleh menerima; provider untrusted/bansos → 403 blocked_media.
+  {
+    const ysMedia = guardYurShieldNonChatMedia({
+      providerId: provider,
+      model: `${provider}/${model}`,
+      settings,
+      request,
+      source: "stt",
+    });
+    if (ysMedia.blocked) return ysMedia.response;
+  }
 
   log.info("ROUTING", `Provider: ${provider}, Model: ${model}`);
 

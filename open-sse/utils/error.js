@@ -3,6 +3,7 @@ import { resolveRetryAfterMs } from "../services/accountRotation.js";
 import { classifyPermanentModelError } from "../services/accountFallback.js";
 import { isComboSkipReason } from "../services/comboDecisionTrace.js";
 import { redactErrorPaths, stripRecognizedErrorStackTail } from "./errorPathRedaction.js";
+import { unmaskTextForCtx } from "@/lib/yur/yurshield/unmask.js";
 
 // ─── Error wire bersih (upstream2) ────────────────────────────────
 // Titik tunggal sanitasi pesan error yang sampai ke client: redact
@@ -106,13 +107,10 @@ export function sanitizeErrorMessage(message, piiUnmask = null) {
   out = redactErrorPaths(out);
   out = out.replace(/\n{3,}/g, "\n\n").trim();
   if (out.length > ERROR_MESSAGE_CAP) out = `${out.slice(0, ERROR_MESSAGE_CAP)}…`;
-  // Unmask SESUDAH sanitasi (lihat urutan di atas).
-  const map = piiUnmask?.map;
-  if (map && typeof map.entries === "function" && map.size) {
-    const entries = [...map.entries()].sort((a, b) => b[0].length - a[0].length);
-    for (const [placeholder, original] of entries) {
-      if (out.includes(placeholder)) out = out.split(placeholder).join(String(original));
-    }
+  // Unmask SESUDAH sanitasi (lihat urutan di atas). Dispatcher memilih
+  // unmask YurShield (konteks `__yurshield`) atau legacy PII apa adanya.
+  if (piiUnmask) {
+    out = unmaskTextForCtx(out, piiUnmask);
   }
   return out;
 }

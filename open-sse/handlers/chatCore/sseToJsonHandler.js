@@ -9,7 +9,7 @@ import { PROVIDERS } from "../../config/providers.js";
 import { buildRequestDetail, extractRequestConfig, saveUsageStats, formatDoneLine } from "./requestDetail.js";
 import { ROLE, RESPONSES_ITEM } from "../../translator/schema/index.js";
 import { extractReasoningText } from "../../translator/concerns/reasoning.js";
-import { unmaskText } from "@/lib/yur/piiMasking.js";
+import { unmaskJsonTextForCtx } from "@/lib/yur/yurshield/unmask.js";
 
 // Responses-API providers (e.g. codex) may emit SSE without content-type + use Responses output shape
 const isResponsesProvider = (p) => PROVIDERS[p]?.format === FORMATS.OPENAI_RESPONSES;
@@ -199,7 +199,7 @@ export async function handleForcedSSEToJson({ providerResponse, sourceFormat, ta
   // Fase S (item 18): unmask JSON akhir (tiga titik return di bawah).
   const finalizeJson = (obj) => {
     const s = JSON.stringify(restoreToolNames(obj, toolNameMap));
-    return piiUnmask ? unmaskText(s, piiUnmask) : s;
+    return piiUnmask ? unmaskJsonTextForCtx(s, piiUnmask) : s;
   };
   const contentType = providerResponse.headers.get("content-type") || "";
   const isSSE = contentType.includes("text/event-stream") || (contentType === "" && isResponsesProvider(provider));
