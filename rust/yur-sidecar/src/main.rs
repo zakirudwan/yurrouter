@@ -12,6 +12,7 @@
 
 #![forbid(unsafe_code)]
 
+mod all_statuses;
 mod api;
 mod auto_promote;
 mod auto_tune;
@@ -275,6 +276,10 @@ async fn main() {
         // Node tidak didaftarkan.
         .route("/api/cli-tools/hermes-profiles", any(api_route))
         .route("/api/cli-tools/codex-profiles", any(api_route))
+        // Batch API #47: GET /api/cli-tools/all-statuses read-only
+        // (gabungan 19 status CLI tool, urutan STATUS_GETTERS);
+        // method lain/mutasi tetap Node lewat proxy.
+        .route("/api/cli-tools/all-statuses", any(api_route))
         // Batch API #29: GET /api/cli-tools/claude-settings
         // read-only (HOME settings.json + .claude.json);
         // mutasi POST/DELETE tetap Node tidak didaftarkan.
@@ -483,6 +488,7 @@ const API_BATCH_PATHS: &[&str] = &[
     "/api/pricing",
     "/api/cli-tools/hermes-profiles",
     "/api/cli-tools/codex-profiles",
+    "/api/cli-tools/all-statuses",
     "/api/cli-tools/claude-settings",
     "/api/cli-tools/kilo-settings",
     "/api/cli-tools/cline-settings",
@@ -564,6 +570,7 @@ fn is_api_batch_path(decoded: &str) -> bool {
         // Subpath cli-tools profiles + claude/kilo/cline/droid/opencode/copilot/omp/smelt/crush/pi/devin/openclaw/codex/deepseek-tui/grok-build/hermes/cowork-settings: sama.
         || lower.starts_with("/api/cli-tools/hermes-profiles/")
         || lower.starts_with("/api/cli-tools/codex-profiles/")
+        || lower.starts_with("/api/cli-tools/all-statuses/")
         || lower.starts_with("/api/cli-tools/claude-settings/")
         || lower.starts_with("/api/cli-tools/kilo-settings/")
         || lower.starts_with("/api/cli-tools/cline-settings/")
@@ -1046,6 +1053,7 @@ const API_BATCH2_PATHS: &[&str] = &[
     "/api/cli-tools/jcode-settings",
     "/api/cli-tools/hermes-profiles",
     "/api/cli-tools/codex-profiles",
+    "/api/cli-tools/all-statuses",
     "/api/cli-tools/claude-settings",
     "/api/cli-tools/kilo-settings",
     "/api/cli-tools/cline-settings",
@@ -1793,6 +1801,15 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
                 match cli_profiles::home_from_env()
                     .and_then(|home| cli_profiles::codex_profiles(&home))
                 {
+                    Some(v) => Batch2::Allow(v, false),
+                    None => Batch2::Fallback,
+                }
+            }
+            "/api/cli-tools/all-statuses" => {
+                // Batch #47 read-only: gabungan 19 status CLI tool
+                // (urutan STATUS_GETTERS); bila satu sub-handler
+                // fallback, seluruh route fallback Node utuh.
+                match all_statuses::route_response() {
                     Some(v) => Batch2::Allow(v, false),
                     None => Batch2::Fallback,
                 }
@@ -5288,6 +5305,7 @@ async fn api_route(
         || path == "/api/models/test"
         || path == "/api/cli-tools/hermes-profiles"
         || path == "/api/cli-tools/codex-profiles"
+        || path == "/api/cli-tools/all-statuses"
         || path == "/api/cli-tools/claude-settings"
         || path == "/api/cli-tools/kilo-settings"
         || path == "/api/cli-tools/cline-settings"
@@ -5716,6 +5734,16 @@ mod tests {
         assert!(!is_proxy_path(&percent_decode(
             "/api/cli-tools/hermes-settings/%2e%2e/settings"
         )));
+        // Batch #47: all-statuses persis + varian/subpath
+        // fallback, traversal/tetangga bukan.
+        assert!(is_proxy_path("/api/cli-tools/all-statuses"));
+        assert!(is_proxy_path("/API/CLI-TOOLS/ALL-STATUSES/"));
+        assert!(is_proxy_path("/api/cli-tools/all-statuses/extra"));
+        assert!(!is_proxy_path(r"/api/cli-tools/all-statuses\..\settings"));
+        assert!(!is_proxy_path(&percent_decode(
+            "/api/cli-tools/all-statuses/%2e%2e/settings"
+        )));
+        assert!(!is_proxy_path("/api/cli-tools/all-statuses-other"));
         // Batch #29: claude-settings + yur/health persis +
         // varian/subpath fallback, traversal bukan.
         assert!(is_proxy_path("/api/cli-tools/claude-settings"));
