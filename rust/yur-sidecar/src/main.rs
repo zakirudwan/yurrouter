@@ -26,6 +26,7 @@ mod combos_search;
 mod cowork_settings;
 mod embed;
 mod evals;
+mod free_pool;
 mod health;
 mod keys_mut;
 mod models_list;
@@ -196,6 +197,11 @@ async fn main() {
         // Method lain/varian path tetap Node lewat proxy.
         .route("/api/init", any(api_route))
         .route("/api/yur/onboarding", any(api_route))
+        // Batch API #50: GET /api/free-pool/catalog + GET /api/free-pool/sync
+        // kiss read-only (freeCatalog + kv scope freePool). Method lain/varian
+        // path tetap Node lewat proxy.
+        .route("/api/free-pool/catalog", any(api_route))
+        .route("/api/free-pool/sync", any(api_route))
         .route("/api/settings/require-login", any(api_route))
         .route("/api/auth/status", any(api_route))
         // Batch API #2 berauth read-only (flag sama; selain GET
@@ -524,6 +530,8 @@ const API_BATCH_PATHS: &[&str] = &[
     "/api/yur/health",
     "/api/yur/notifications",
     "/api/yur/onboarding",
+    "/api/free-pool/catalog",
+    "/api/free-pool/sync",
     "/api/yur/rtk/filters",
     "/api/yur/routing/config",
     "/api/yur/evals",
@@ -610,6 +618,8 @@ fn is_api_batch_path(decoded: &str) -> bool {
         || lower.starts_with("/api/yur/health/")
         || lower.starts_with("/api/yur/notifications/")
         || lower.starts_with("/api/yur/onboarding/")
+        || lower.starts_with("/api/free-pool/catalog/")
+        || lower.starts_with("/api/free-pool/sync/")
         || lower.starts_with("/api/yur/rtk/filters/")
         || lower.starts_with("/api/yur/routing/config/")
         || lower.starts_with("/api/yur/evals/")
@@ -1091,6 +1101,8 @@ const API_BATCH2_PATHS: &[&str] = &[
     "/api/yur/health",
     "/api/yur/notifications",
     "/api/yur/onboarding",
+    "/api/free-pool/catalog",
+    "/api/free-pool/sync",
     "/api/yur/rtk/filters",
     "/api/yur/routing/config",
     "/api/yur/evals",
@@ -1552,6 +1564,66 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
                     ),
                     false,
                 )
+            }
+            "/api/free-pool/catalog" => {
+                // Batch #50 read-only: mode summary menghitung rollup per
+                // provider; mode biasa memfilter provider/status (nilai
+                // kosong tidak memfilter, sama seperti route.js).
+                let summary = query_param(query.as_deref(), "summary").as_deref() == Some("1");
+                if summary {
+                    match db.list_free_catalog_summary_rows() {
+                        Ok(Some(rows)) => match free_pool::summary_response(&rows) {
+                            Some(v) => Batch2::Allow(v, false),
+                            None => Batch2::Fallback,
+                        },
+                        _ => Batch2::Fallback,
+                    }
+                } else {
+                    let provider = query_param(query.as_deref(), "provider")
+                        .filter(|s| !s.is_empty())
+                        .map(|s| strip_nul(&s));
+                    let status = query_param(query.as_deref(), "status")
+                        .filter(|s| !s.is_empty())
+                        .map(|s| strip_nul(&s));
+                    match db.list_free_catalog_entries(
+                        provider.as_deref(),
+                        status.as_deref(),
+                    ) {
+                        Ok(Some(rows)) => match free_pool::catalog_response(&rows) {
+                            Some(v) => Batch2::Allow(v, false),
+                            None => Batch2::Fallback,
+                        },
+                        _ => Batch2::Fallback,
+                    }
+                }
+            }
+            "/api/free-pool/sync" => {
+                // Batch #50 read-only: count + byStatus + feed state kv
+                // scope freePool (snapshot/live/seed).
+                let statuses = match db.list_free_catalog_statuses() {
+                    Ok(Some(s)) => s,
+                    _ => return Batch2::Fallback,
+                };
+                let count = match db.count_free_catalog() {
+                    Ok(Some(c)) => c,
+                    _ => return Batch2::Fallback,
+                };
+                let snapshot = match db.kv_get_scalar("freePool", "snapshot") {
+                    Ok(v) => v,
+                    Err(_) => return Batch2::Fallback,
+                };
+                let live = match db.kv_get_scalar("freePool", "live") {
+                    Ok(v) => v,
+                    Err(_) => return Batch2::Fallback,
+                };
+                let seed = match db.kv_get_scalar("freePool", "seed") {
+                    Ok(v) => v,
+                    Err(_) => return Batch2::Fallback,
+                };
+                match free_pool::sync_response(&statuses, count, snapshot, live, seed) {
+                    Some(v) => Batch2::Allow(v, false),
+                    None => Batch2::Fallback,
+                }
             }
             "/api/translator/load" => {
                 // Batch #48 read-only: baca <cwd>/logs/translator/
@@ -5443,6 +5515,8 @@ async fn api_route(
     // guard JS).
     if path == "/api/init"
         || path == "/api/yur/onboarding"
+        || path == "/api/free-pool/catalog"
+        || path == "/api/free-pool/sync"
         || path == "/api/key-templates"
         || path == "/api/models"
         || path == "/api/pricing"

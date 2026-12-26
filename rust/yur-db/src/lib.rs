@@ -1817,6 +1817,93 @@ impl YurDb {
         }
     }
 
+    /// Kolom yang dibaca `rowToEntry` freePoolRepo.js untuk
+    /// GET /api/free-pool/catalog (batch API #50). Urutan SELECT
+    /// mengikuti schema.js; pemetaan ke bentuk respons berurutan
+    /// tetap dilakukan di sidecar.
+    const FREE_CATALOG_COLUMNS: &'static str = "provider, modelId, displayName, source, status, sizeLabel, intelligenceRank, speedRank, rpmLimit, rpdLimit, tpmLimit, tpdLimit, monthlyTokenBudget, contextWindow, capabilities, power, powerSource, routable, fetchedAt, verifiedAt, observedModelId, observedAt, consecutiveFailures, lastError, lastSeenAt, overrideJson, createdAt, updatedAt";
+
+    /// Baris freeCatalog untuk GET /api/free-pool/catalog:
+    /// `SELECT * FROM freeCatalog [WHERE provider = ?] [AND status = ?]
+    /// ORDER BY provider ASC, modelId ASC` (listFreeCatalogEntries).
+    /// None bila ada BLOB / integer di luar safe JS / REAL non-finite
+    /// (driver JS tidak bisa dicerminkan) -> pemanggil fallback Node.
+    /// Tabel/kolom hilang (Err) juga fallback di pemanggil.
+    pub fn list_free_catalog_entries(
+        &self,
+        provider: Option<&str>,
+        status: Option<&str>,
+    ) -> Result<Option<Vec<serde_json::Value>>> {
+        let cols = Self::FREE_CATALOG_COLUMNS;
+        let tail = " ORDER BY provider ASC, modelId ASC";
+        match (provider, status) {
+            (None, None) => self.rows_as_json_checked(
+                &format!("SELECT {cols} FROM freeCatalog{tail}"),
+                &[],
+            ),
+            (Some(p), None) => self.rows_as_json_checked(
+                &format!("SELECT {cols} FROM freeCatalog WHERE provider = ?{tail}"),
+                &[&p],
+            ),
+            (None, Some(s)) => self.rows_as_json_checked(
+                &format!("SELECT {cols} FROM freeCatalog WHERE status = ?{tail}"),
+                &[&s],
+            ),
+            (Some(p), Some(s)) => self.rows_as_json_checked(
+                &format!("SELECT {cols} FROM freeCatalog WHERE provider = ? AND status = ?{tail}"),
+                &[&p, &s],
+            ),
+        }
+    }
+
+    /// Kolom minimum mode summary `?summary=1`: hanya provider,
+    /// status, routable yang memengaruhi agregasi. SQL tetap urut
+    /// `provider ASC, modelId ASC` seperti listFreeCatalogEntries.
+    pub fn list_free_catalog_summary_rows(
+        &self,
+    ) -> Result<Option<Vec<serde_json::Value>>> {
+        self.rows_as_json_checked(
+            "SELECT provider, status, routable FROM freeCatalog              ORDER BY provider ASC, modelId ASC",
+            &[],
+        )
+    }
+
+    /// Kolom `status` freeCatalog urut `provider ASC, modelId ASC`
+    /// untuk byStatus GET /api/free-pool/sync (kolom lain tidak
+    /// pernah memengaruhi output). None bila ada nilai non-TEXT /
+    /// BLOB / integer raksasa / REAL non-finite -> fallback Node.
+    pub fn list_free_catalog_statuses(&self) -> Result<Option<Vec<String>>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT status FROM freeCatalog ORDER BY provider ASC, modelId ASC",
+        )?;
+        let rows = stmt.query_map([], |row| row.get::<_, rusqlite::types::Value>(0))?;
+        let mut out = Vec::new();
+        for row in rows {
+            match row? {
+                rusqlite::types::Value::Text(s) => out.push(s),
+                _ => return Ok(None),
+            }
+        }
+        Ok(Some(out))
+    }
+
+    /// countFreeCatalogEntries: `SELECT COUNT(*) AS c FROM
+    /// freeCatalog` lalu `?.c ?? 0`. None bila hasil bukan integer
+    /// >= 0 yang aman di JS.
+    pub fn count_free_catalog(&self) -> Result<Option<i64>> {
+        let count: rusqlite::types::Value = self.conn.query_row(
+            "SELECT COUNT(*) AS c FROM freeCatalog",
+            [],
+            |row| row.get(0),
+        )?;
+        match count {
+            rusqlite::types::Value::Integer(n) if (0..=9_007_199_254_740_991).contains(&n) => {
+                Ok(Some(n))
+            }
+            _ => Ok(None),
+        }
+    }
+
     /// Hash password dashboard dari settings.data JSON (localDb
     /// getSettings().password), None bila belum diset.
     pub fn dashboard_password_hash(&self) -> Result<Option<String>> {
