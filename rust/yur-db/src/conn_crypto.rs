@@ -244,6 +244,51 @@ fn count_plaintext_secrets(node: &Value) -> usize {
     }
 }
 
+/// Cermin `getConnectionSecretsState(data)` di
+/// `src/lib/yur/connCrypto.js`:
+/// - non-objek / falsy -> `None`
+/// - `_yurEnc` truthy dan bertipe object/array -> `Encrypted` bila
+///   sisa data tanpa rahasia plaintext, selain itu `Plaintext`
+/// - selain itu `Plaintext` bila ada rahasia plaintext, `None` bila tidak.
+///
+/// Kunci non-ASCII -> `None` (fallback Node; folding regex /i tidak
+/// dicerminkan).
+pub fn connection_secrets_state(data: &Value) -> Option<ConnState> {
+    if has_non_ascii_key(data) {
+        return None;
+    }
+    let truthy = match data {
+        Value::Null | Value::Bool(false) => false,
+        Value::Number(n) => n.as_f64() != Some(0.0),
+        Value::String(s) => !s.is_empty(),
+        _ => true,
+    };
+    if !truthy || !(data.is_object() || data.is_array()) {
+        return Some(ConnState::None);
+    }
+    if let Some(map) = data.as_object() {
+        if let Some(env) = map.get("_yurEnc") {
+            if env.is_object() || env.is_array() {
+                let rest: serde_json::Map<String, Value> = map
+                    .iter()
+                    .filter(|(k, _)| k.as_str() != "_yurEnc")
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect();
+                return Some(if count_plaintext_secrets(&Value::Object(rest)) > 0 {
+                    ConnState::Plaintext
+                } else {
+                    ConnState::Encrypted
+                });
+            }
+        }
+    }
+    Some(if count_plaintext_secrets(data) > 0 {
+        ConnState::Plaintext
+    } else {
+        ConnState::None
+    })
+}
+
 /// Ada kunci objek non-ASCII di mana pun (folding regex JS /i
 /// tanpa flag u tidak dicerminkan) -> fallback Node.
 fn has_non_ascii_key(node: &Value) -> bool {

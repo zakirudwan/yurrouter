@@ -899,6 +899,26 @@ impl YurDb {
         )
     }
 
+    /// Baris yurRateLimitHits terbaru untuk GET rate-limit/security
+    /// (batch API #53). Cermin `listRateLimitHits(limit)`:
+    /// `SELECT * FROM yurRateLimitHits ORDER BY id DESC LIMIT ?`.
+    /// None bila BLOB/integer di luar safe JS/REAL non-finite.
+    pub fn list_rate_limit_hits(&self, limit: i64) -> Result<Option<Vec<serde_json::Value>>> {
+        let limit = limit.clamp(1, 100);
+        self.rows_as_json_checked(
+            "SELECT * FROM yurRateLimitHits ORDER BY id DESC LIMIT ?",
+            &[&limit],
+        )
+    }
+
+    /// Baris mentah minimum providerConnections untuk
+    /// getConnectionEncryptionStatus (batch API #53): hanya id,
+    /// provider, data yang di-SELECT route JS. None bila
+    /// BLOB/integer di luar safe JS/REAL non-finite.
+    pub fn list_connection_encryption_rows(&self) -> Result<Option<Vec<serde_json::Value>>> {
+        self.rows_as_json_checked("SELECT id, provider, data FROM providerConnections", &[])
+    }
+
     /// Baris apiKeyQuotaUsage untuk periodKey harian+bulanan WIB
     /// (batch #5, baca saja — tidak ada enforcement/reset di Rust).
     /// None bila tabel hilang, urutan kolom beda dari schema.js

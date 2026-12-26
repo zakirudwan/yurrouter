@@ -10673,7 +10673,6 @@ tunnelStatePayload = snap26(null, null, null);
     // dan tidak mengubah fallbackHits.
     const hitsBoundary28 = fallbackHits;
     for (const [label, method, p] of [
-      ["GET /api/yur/security/rate-limit", "GET", "/api/yur/security/rate-limit"],
       ["GET /api/auth/mfa/setup", "GET", "/api/auth/mfa/setup"],
       ["POST /api/yur/probe", "POST", "/api/yur/probe"],
     ]) {
@@ -22867,6 +22866,910 @@ extra = { nested = [true, { k = "v" }], num = 1.0 }
   }
 }
 
+// ===== Batch API #53: model-sync + webhook config + rate-limit + security =====
+// GET /api/providers/model-sync?providerId= -> 400 bila kosong, selain
+// itu {providerId, settings: providerModelSync[providerId] || {}}.
+// GET /api/yur/webhooks/test = gate route authorizeTrafficInspector
+// (sesi penuh MFA-aware) lalu {enabled, url, secretConfigured, events,
+// allEvents, eventLabels} tanpa secret. GET /api/yur/security/rate-limit =
+// {defaults, keys (5 field tanpa key/hash), recentHits 20 terbaru}.
+// GET /api/yur/security = {encryption, defaultPasswordInUse,
+// masterSecret, rateLimit, tailscale}. Referensi memakai route.js asli
+// lewat jiti di child process dengan DATA_DIR khusus; status, body byte,
+// Vary, dan urutan kunci dibandingkan persis. Cache 60 detik rate limit
+// JS di-reset tiap panggilan referensi supaya = baca DB segar.
+{
+  const net53 = await import("node:net");
+  const dataDir53 = path.join(tmp, "data53");
+  fs.mkdirSync(path.join(dataDir53, "db"), { recursive: true });
+  fs.writeFileSync(path.join(dataDir53, "jwt-secret"), SECRET + "\n");
+  fs.writeFileSync(path.join(dataDir53, "machine-id"), "golden53-machine\n");
+  fs.mkdirSync(path.join(dataDir53, "auth"), { recursive: true });
+  fs.writeFileSync(path.join(dataDir53, "auth", "cli-secret"),
+    "golden53-cli-secret\n");
+  fs.writeFileSync(path.join(dataDir53, "yur-master-secret"),
+    MASTER_SECRET + "\n");
+  const CLI_TOKEN53 = createHash("sha256")
+    .update("golden53-machine" + "9r-cli-auth" + "golden53-cli-secret")
+    .digest("hex").substring(0, 16);
+
+  const db53 = new DatabaseSync(path.join(dataDir53, "db", "data.sqlite"));
+  db53.exec("PRAGMA busy_timeout = 5000;");
+  db53.exec(`
+    PRAGMA journal_mode = WAL;
+    CREATE TABLE _meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    INSERT INTO _meta VALUES ('schemaVersion', '9');
+    CREATE TABLE settings (id INTEGER PRIMARY KEY CHECK (id = 1), data TEXT NOT NULL);
+    INSERT INTO settings VALUES (1, '{"requireLogin":true}');
+    CREATE TABLE kv (scope TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL,
+      PRIMARY KEY (scope, key));
+    INSERT INTO kv VALUES ('yur', 'sessionVersion', '3');
+    INSERT INTO kv VALUES ('yur', 'revokedSessions', '{}');
+    CREATE TABLE apiKeys (id TEXT PRIMARY KEY, key TEXT UNIQUE NOT NULL, name TEXT,
+      machineId TEXT, isActive INTEGER DEFAULT 1, createdAt TEXT NOT NULL,
+      accessRestricted INTEGER DEFAULT 0, accessAllow TEXT, rpmLimit INTEGER,
+      tpmLimit INTEGER, keyGroup TEXT, keyTemplate TEXT, routingRules TEXT,
+      quotaTokenDaily INTEGER, quotaTokenMonthly INTEGER,
+      quotaUsdDailyMicro INTEGER, quotaUsdMonthlyMicro INTEGER,
+      quotaIdrDaily INTEGER, quotaIdrMonthly INTEGER,
+      keyHash TEXT, keyPrefix TEXT, mustRotate INTEGER DEFAULT 0);
+    CREATE TABLE yurRateLimitHits (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      createdAt TEXT NOT NULL,
+      apiKeyHash TEXT NOT NULL,
+      apiKeyName TEXT,
+      endpoint TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      limitValue INTEGER,
+      retryAfterSec INTEGER
+    );
+    CREATE TABLE providerConnections (
+      id TEXT PRIMARY KEY, provider TEXT, authType TEXT, name TEXT, email TEXT,
+      priority INTEGER, isActive INTEGER DEFAULT 1, data TEXT NOT NULL,
+      createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL
+    );
+  `);
+
+  const setSettingsRaw53 = (raw) =>
+    db53.prepare("INSERT OR REPLACE INTO settings VALUES (1, ?)").run(raw);
+  const setSettings53 = (obj) => setSettingsRaw53(JSON.stringify(obj));
+  const setKv53 = (scope, key, value) =>
+    db53.prepare("INSERT OR REPLACE INTO kv VALUES (?, ?, ?)").run(scope, key, value);
+  const delKv53 = (scope, key) =>
+    db53.prepare("DELETE FROM kv WHERE scope = ? AND key = ?").run(scope, key);
+  const insKey53 = db53.prepare(
+    `INSERT INTO apiKeys (id, key, name, isActive, createdAt, rpmLimit, tpmLimit)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`);
+  const clearKeys53 = () => db53.exec("DELETE FROM apiKeys");
+  const clearHits53 = () => {
+    db53.exec("DELETE FROM yurRateLimitHits;");
+    try {
+      db53.exec("DELETE FROM sqlite_sequence WHERE name = 'yurRateLimitHits';");
+    } catch {}
+  };
+  const insHit53 = db53.prepare(
+    `INSERT INTO yurRateLimitHits (createdAt, apiKeyHash, apiKeyName, endpoint, kind,
+       limitValue, retryAfterSec) VALUES (?, ?, ?, ?, ?, ?, ?)`);
+  const clearConns53 = () => db53.exec("DELETE FROM providerConnections");
+  const insConn53 = db53.prepare(
+    `INSERT INTO providerConnections (id, provider, authType, name, email, priority,
+       isActive, data, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+
+  const seedKeys53 = () => {
+    clearKeys53();
+    for (const row of [
+      ["k1", "sk-golden-1", "Alpha", 1, "2026-12-01T00:00:00.000Z", null, null],
+      ["k2", "sk-golden-2", "Beta", 0, "2026-12-02T00:00:00.000Z", 60, 50000],
+      ["k3", "sk-golden-3", null, 2, "2026-12-03T00:00:00.000Z", 0, 7],
+    ]) insKey53.run(...row);
+  };
+  const seedHits53 = (n = 25) => {
+    clearHits53();
+    for (let i = 1; i <= n; i++) {
+      insHit53.run(
+        `2026-12-26T00:00:${String(i).padStart(2, "0")}.000Z`,
+        `hash${String(i).padStart(2, "0")}`,
+        i % 2 ? "Key A" : null,
+        "/v1/chat/completions",
+        i % 2 ? "rpm" : "tpm",
+        100 + i,
+        i % 3,
+      );
+    }
+  };
+  const seedConns53 = () => {
+    clearConns53();
+    const validEnv = encryptEnvelope({ '["apiKey"]': "sk-valid" }, "c-enc");
+    const wrongEnv = encryptEnvelope({ '["apiKey"]': "sk-wrong" }, "other-id");
+    const rows = [
+      ["c-none", "openai", "{}"],
+      ["c-plain", "openai", '{"apiKey":"sk-plain"}'],
+      ["c-enc", "openai",
+        JSON.stringify({ providerSpecificData: { region: "id" }, _yurEnc: validEnv })],
+      ["c-nested", "anthropic",
+        '{"providerSpecificData":{"refreshToken":"r1"}}'],
+      ["c-enc-wrong", "openai", JSON.stringify({ _yurEnc: wrongEnv })],
+      ["c-render", "openai", '{"_yurEnc":{"v":9}}'],
+      ["c-null", "openai", "null"],
+      ["c-bad", "openai", "rusak"],
+    ];
+    for (const [id, provider, data] of rows) {
+      insConn53.run(id, provider, "apikey", id, null, 1, 1, data,
+        "2026-12-26T00:00:00.000Z", "2026-12-26T00:00:00.000Z");
+    }
+  };
+
+  setSettings53({ requireLogin: true });
+  delKv53("yur", "rateLimit:defaults");
+  seedKeys53();
+  seedHits53(25);
+  seedConns53();
+
+  const refScript53 = path.join(tmp, "security-ops-ref53.mjs");
+  fs.writeFileSync(refScript53, [
+    'import readline from "node:readline";',
+    'const repo = process.env.GOLDEN_REPO;',
+    'const dataDir = process.env.GOLDEN_DATA_DIR;',
+    'process.env.DATA_DIR = dataDir;',
+    'delete process.env.YUR_MASTER_SECRET;',
+    'delete process.env.INITIAL_PASSWORD;',
+    'console.log = (...a) => console.error(...a);',
+    'console.info = (...a) => console.error(...a);',
+    'const { createJiti } = await import(repo + "/node_modules/jiti/lib/jiti.mjs");',
+    'const jiti = createJiti(repo + "/package.json", { alias: { "@": repo + "/src", "open-sse": repo + "/open-sse" }, interopDefault: true });',
+    'const modelSyncMod = await jiti.import(repo + "/src/app/api/providers/model-sync/route.js");',
+    'const webhookMod = await jiti.import(repo + "/src/app/api/yur/webhooks/test/route.js");',
+    'const rateLimitMod = await jiti.import(repo + "/src/app/api/yur/security/rate-limit/route.js");',
+    'const securityMod = await jiti.import(repo + "/src/app/api/yur/security/route.js");',
+    'const rateLimitLib = await jiti.import(repo + "/src/lib/yur/rateLimit.js");',
+    'const rl = readline.createInterface({ input: process.stdin });',
+    'const out = (obj) => process.stdout.write("@@SECOPS@@" + JSON.stringify(obj) + "\\n");',
+    'for await (const line of rl) {',
+    '  if (!line.trim()) continue;',
+    '  const msg = JSON.parse(line);',
+    '  if (msg.masterEnv === null || msg.masterEnv === undefined) delete process.env.YUR_MASTER_SECRET;',
+    '  else process.env.YUR_MASTER_SECRET = msg.masterEnv;',
+    '  try {',
+    '    rateLimitLib.resetRateLimitState();',
+    '    const headers = {};',
+    '    if (msg.cookie) headers.cookie = msg.cookie;',
+    '    const req = new Request("http://localhost" + msg.path, { headers });',
+    '    req.cookies = { get: (name) => { const header = req.headers.get("cookie") || ""; for (const part of header.split(";")) { const eq = part.indexOf("="); if (eq < 0) continue; if (part.slice(0, eq).trim() === name) return { value: part.slice(eq + 1).trim() }; } return undefined; } };',
+    '    const p = new URL(req.url).pathname;',
+    '    const mod = p === "/api/providers/model-sync" ? modelSyncMod : p === "/api/yur/webhooks/test" ? webhookMod : p === "/api/yur/security/rate-limit" ? rateLimitMod : securityMod;',
+    '    const res = await mod.GET(req);',
+    '    const body = await res.text();',
+    '    out({ status: res.status, body, vary: res.headers.get("vary"), cc: res.headers.get("cache-control") });',
+    '  } catch (e) {',
+    '    out({ error: String((e && e.stack) || e) });',
+    '  }',
+    '}',
+  ].join("\n"));
+
+  const cleanRef53 = { ...process.env };
+  for (const k of Object.keys(cleanRef53)) {
+    if (k === "INITIAL_PASSWORD" || k === "DATA_DIR" || k === "JWT_SECRET" ||
+        k === "YUR_MASTER_SECRET" ||
+        k.startsWith("YUR_FEATURE_") || k.startsWith("NEXT_PUBLIC_YUR_FEATURE_")) {
+      delete cleanRef53[k];
+    }
+  }
+  const refChild53 = spawn(process.execPath, [refScript53], {
+    env: { ...cleanRef53, GOLDEN_REPO: repoRoot, GOLDEN_DATA_DIR: dataDir53 },
+    stdio: ["pipe", "pipe", "inherit"],
+  });
+  let refBuf53 = "";
+  const refWaiters53 = [];
+  refChild53.stdout.on("data", (chunk) => {
+    refBuf53 += chunk.toString("utf8");
+    let idx;
+    while ((idx = refBuf53.indexOf("\n")) >= 0) {
+      const line = refBuf53.slice(0, idx);
+      refBuf53 = refBuf53.slice(idx + 1);
+      const marker = line.indexOf("@@SECOPS@@");
+      if (marker < 0) continue;
+      const waiter = refWaiters53.shift();
+      if (waiter) waiter(JSON.parse(line.slice(marker + 10)));
+    }
+  });
+  refChild53.on("exit", (code) => {
+    for (const w of refWaiters53.splice(0)) w({ exitError: `ref53 exit ${code}` });
+  });
+  const refCall53 = (p, opts = {}) => new Promise((resolve, reject) => {
+    refWaiters53.push((reply) => {
+      if (reply && reply.exitError) reject(new Error(reply.exitError));
+      else if (reply && reply.error) reject(new Error(reply.error));
+      else resolve(reply);
+    });
+    refChild53.stdin.write(JSON.stringify({
+      path: p,
+      cookie: opts.cookie ?? null,
+      masterEnv: opts.masterEnv ?? null,
+    }) + "\n");
+  });
+  const rawSocketReq53 = (port, requestLine, headersLines) => new Promise((resolve, reject) => {
+    const sock = net53.connect(port, "127.0.0.1", () => {
+      sock.write(requestLine + "\r\n" + headersLines.join("\r\n") +
+        "\r\nConnection: close\r\n\r\n");
+    });
+    let data = "";
+    const timer = setTimeout(() => { sock.destroy(); resolve(data); }, 5000);
+    sock.on("data", (c) => data += c);
+    sock.on("end", () => { clearTimeout(timer); resolve(data); });
+    sock.on("error", (e) => { clearTimeout(timer); reject(e); });
+  });
+
+  const MS53 = "/api/providers/model-sync";
+  const WH53 = "/api/yur/webhooks/test";
+  const RL53 = "/api/yur/security/rate-limit";
+  const SEC53 = "/api/yur/security";
+  const auth53 = { cookie: `auth_token=${TOKENS.totp}` };
+  const authPlain53 = { cookie: `auth_token=${TOKENS.plain}` };
+  const cliAuth53 = { "x-9r-cli-token": CLI_TOKEN53 };
+
+  try {
+    const warm53 = await refCall53(SEC53);
+    check("batch53 referensi JS hidup 200", warm53.status, 200);
+
+    const s53 = await startSidecar({
+      YUR_API_RUST: "1", DATA_DIR: dataDir53, YUR_VERSION: "1.13.4",
+    });
+    try {
+      const matchRef53 = async (name, p, headers = auth53, opts = {}) => {
+        const ref = await refCall53(p, {
+          ...opts,
+          cookie: headers.cookie ?? null,
+        });
+        const r = await rawReq(s53.port, p, headers);
+        check(name, [r.status, r.body, r.headers.vary],
+          [ref.status, ref.body, "Origin"]);
+        return r;
+      };
+      const expectFallback53 = async (name, p, headers = auth53, method = "GET") => {
+        const before = fallbackHits;
+        const r = await rawReq(s53.port, p, headers, method);
+        check(name, [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+          [200, true, p, before + 1]);
+        return r;
+      };
+
+      // --- guard order: anon 401 sebelum handler/validasi ---
+      {
+        const hitsBefore53 = fallbackHits;
+        for (const [name, p] of [
+          ["model-sync tanpa providerId", MS53],
+          ["model-sync providerId", MS53 + "?providerId=openai"],
+          ["rate-limit", RL53],
+          ["security", SEC53],
+        ]) {
+          const r = await rawReq(s53.port, p, {});
+          check(`batch53 ${name} anon 401`,
+            [r.status, r.json, r.headers.vary],
+            [401, { error: "Unauthorized" }, "Origin"]);
+        }
+        setSettings53({ requireLogin: false });
+        try {
+          await matchRef53("batch53 model-sync requireLogin=false lokal",
+            MS53 + "?providerId=openai", {});
+          await matchRef53("batch53 model-sync requireLogin=false lokal 400",
+            MS53, {});
+          await matchRef53("batch53 rate-limit requireLogin=false lokal",
+            RL53, {});
+          await matchRef53("batch53 security requireLogin=false lokal",
+            SEC53, {});
+          check("batch53 requireLogin=false Origin asing 401",
+            (await rawReq(s53.port, MS53 + "?providerId=openai",
+              { origin: "https://evil.example" })).status, 401);
+          check("batch53 requireLogin=false XFF 401",
+            (await rawReq(s53.port, SEC53,
+              { "x-forwarded-for": "203.0.113.9" })).status, 401);
+        } finally { setSettings53({ requireLogin: true }); }
+        check("batch53 guard tanpa fallback", fallbackHits, hitsBefore53);
+      }
+
+      // --- model-sync ---
+      for (const [label, p] of [
+        ["tanpa providerId", MS53],
+        ["providerId kosong", MS53 + "?providerId="],
+        ["tanpa nilai", MS53 + "?providerId"],
+        ["query lain", MS53 + "?x=1"],
+      ]) {
+        const r = await matchRef53(`batch53 model-sync ${label} 400`, p);
+        check(`batch53 model-sync ${label} body 400`, r.json,
+          { error: "providerId is required" });
+      }
+      {
+        const r = await matchRef53("batch53 model-sync default",
+          MS53 + "?providerId=openai");
+        check("batch53 model-sync default body",
+          r.json, { providerId: "openai", settings: {} });
+        check("batch53 model-sync urutan kunci",
+          Object.keys(r.json), ["providerId", "settings"]);
+      }
+      await matchRef53("batch53 model-sync providerId 0",
+        MS53 + "?providerId=0");
+      for (const p of ["toString", "constructor", "__proto__",
+        "hasOwnProperty", "valueOf"]) {
+        await expectFallback53(`batch53 model-sync providerId ${p} fallback Node`,
+          MS53 + "?providerId=" + p);
+      }
+      setSettings53({
+        requireLogin: true,
+        providerModelSync: {
+          openai: {
+            autoFetch: true, autoSync: false, autoHideFailed: true,
+            "2": "dua", "10": "sepuluh", b: "beta",
+          },
+          anthropic: {},
+          "0": { x: 1 },
+          nullVal: null,
+          falseVal: false,
+          zeroVal: 0,
+          emptyStr: "",
+          "spasi key": { autoSync: true },
+        },
+      });
+      {
+        const r = await matchRef53("batch53 model-sync kustom openai",
+          MS53 + "?providerId=openai");
+        check("batch53 model-sync urutan nested integer-like",
+          Object.keys(r.json.settings),
+          ["2", "10", "autoFetch", "autoSync", "autoHideFailed", "b"]);
+        check("batch53 model-sync isi settings", r.json.settings, {
+          "2": "dua", "10": "sepuluh", autoFetch: true, autoSync: false,
+          autoHideFailed: true, b: "beta",
+        });
+      }
+      for (const [label, q] of [
+        ["empty objek", "anthropic"],
+        ["kunci 0", "0"],
+        ["missing", "tidak-ada"],
+        ["null falsy", "nullVal"],
+        ["false falsy", "falseVal"],
+        ["0 falsy", "zeroVal"],
+        ["string kosong falsy", "emptyStr"],
+        ["spasi plus", "spasi+key"],
+        ["spasi %20", "spasi%20key"],
+        ["NUL", "openai%00"],
+        ["duplikat", "openai&providerId=anthropic"],
+      ]) {
+        await matchRef53(`batch53 model-sync ${label}`,
+          MS53 + "?providerId=" + q);
+      }
+      {
+        const r = await rawReq(s53.port, MS53 + "?providerId=spasi+key", auth53);
+        check("batch53 model-sync plus jadi spasi",
+          r.json, { providerId: "spasi key", settings: { autoSync: true } });
+        const dup = await rawReq(s53.port,
+          MS53 + "?providerId=openai&providerId=anthropic", auth53);
+        check("batch53 model-sync duplikat ambil pertama",
+          dup.json.providerId, "openai");
+      }
+      for (const [label, raw] of [
+        ["array", '{"requireLogin":true,"providerModelSync":[]}'],
+        ["string", '{"requireLogin":true,"providerModelSync":"teks"}'],
+        ["angka", '{"requireLogin":true,"providerModelSync":42}'],
+        ["true", '{"requireLogin":true,"providerModelSync":true}'],
+      ]) {
+        setSettingsRaw53(raw);
+        await expectFallback53(
+          `batch53 model-sync providerModelSync ${label} fallback Node`,
+          MS53 + "?providerId=openai");
+      }
+      for (const [label, raw] of [
+        ["null", '{"requireLogin":true,"providerModelSync":null}'],
+        ["string kosong", '{"requireLogin":true,"providerModelSync":""}'],
+        ["0", '{"requireLogin":true,"providerModelSync":0}'],
+        ["false", '{"requireLogin":true,"providerModelSync":false}'],
+      ]) {
+        setSettingsRaw53(raw);
+        await matchRef53(
+          `batch53 model-sync providerModelSync ${label} -> kosong`,
+          MS53 + "?providerId=openai");
+      }
+      setSettings53({ requireLogin: true });
+      await matchRef53("batch53 model-sync pulih sesudah custom",
+        MS53 + "?providerId=openai");
+
+      // --- webhooks/test ---
+      setSettings53({ requireLogin: true });
+      {
+        const r = await matchRef53("batch53 webhook default", WH53);
+        check("batch53 webhook urutan kunci",
+          Object.keys(r.json),
+          ["enabled", "url", "secretConfigured", "events", "allEvents",
+           "eventLabels"]);
+        check("batch53 webhook default nilai",
+          [r.json.enabled, r.json.url, r.json.secretConfigured,
+           r.json.events.length, r.json.events, r.json.allEvents],
+          [false, "", false, 9,
+           ["model.dead", "model.quota_exhausted", "model.rate_limited",
+            "model.auth_failed", "model.error", "model.recovered",
+            "model.masking", "combo.troubled", "webhook.test"],
+           ["model.dead", "model.quota_exhausted", "model.rate_limited",
+            "model.auth_failed", "model.error", "model.recovered",
+            "model.masking", "combo.troubled", "webhook.test"]]);
+        check("batch53 webhook label",
+          [r.json.eventLabels["model.dead"],
+           r.json.eventLabels["model.quota_exhausted"],
+           r.json.eventLabels["model.rate_limited"],
+           r.json.eventLabels["model.auth_failed"],
+           r.json.eventLabels["model.error"],
+           r.json.eventLabels["model.recovered"],
+           r.json.eventLabels["model.masking"],
+           r.json.eventLabels["combo.troubled"],
+           r.json.eventLabels["webhook.test"]],
+          ["Model mati (404)", "Kuota habis", "Kena rate limit",
+           "Auth gagal", "Error model", "Model pulih",
+           "Masking terdeteksi (sampling)",
+           "Combo bermasalah (semua anggota tidak sehat)", "Uji webhook"]);
+      }
+      {
+        setSettings53({
+          requireLogin: true,
+          webhookEnabled: true,
+          webhookUrl: "https://example.test/hook",
+          webhookSecret: "rahasia-sekali-tidak-boleh-keluar",
+          webhookEvents: ["model.dead", "webhook.test", 1],
+        });
+        const r = await matchRef53("batch53 webhook kustom", WH53);
+        check("batch53 webhook kustom nilai",
+          [r.json.enabled, r.json.url, r.json.secretConfigured, r.json.events],
+          [true, "https://example.test/hook", true,
+           ["model.dead", "webhook.test", 1]]);
+        check("batch53 webhook secret tidak keluar",
+          r.body.includes("rahasia-sekali"), false);
+      }
+      setSettings53({ requireLogin: true });
+      {
+        const anon = await rawReq(s53.port, WH53, {});
+        check("batch53 webhook anon 401",
+          [anon.status, anon.json, anon.headers.vary],
+          [401, { error: "Unauthorized" }, "Origin"]);
+        await matchRef53("batch53 webhook token plain MFA off 200",
+          WH53, authPlain53);
+        setKv53("dashboardMfa", "state", JSON.stringify({ enabled: true }));
+        try {
+          const refPlain = await refCall53(WH53,
+            { cookie: `auth_token=${TOKENS.plain}` });
+          const rPlain = await rawReq(s53.port, WH53, authPlain53);
+          check("batch53 webhook MFA plain guard 401 + route JS 403",
+            [rPlain.status, rPlain.json, rPlain.headers.vary,
+             refPlain.status, JSON.parse(refPlain.body)],
+            [401, { error: "Unauthorized" }, "Origin",
+             403, { error: "MFA diperlukan: selesaikan verifikasi TOTP dulu" }]);
+          await matchRef53("batch53 webhook MFA token totp 200", WH53, auth53);
+          await matchRef53("batch53 webhook MFA CLI + plain cookie route 403",
+            WH53, { ...cliAuth53, ...authPlain53 });
+          await matchRef53("batch53 webhook MFA CLI saja route 401",
+            WH53, cliAuth53);
+          setSettings53({ requireLogin: false });
+          try {
+            await matchRef53(
+              "batch53 webhook MFA lokal requireLogin=false + plain cookie route 403",
+              WH53, {
+                cookie: `auth_token=${TOKENS.plain}`,
+                host: `127.0.0.1:${s53.port}`,
+              });
+            await matchRef53(
+              "batch53 webhook MFA lokal requireLogin=false anon route 401",
+              WH53, { host: `127.0.0.1:${s53.port}` });
+            const remoteAnon = await rawReq(s53.port, WH53,
+              { host: "127.0.0.1", "x-forwarded-for": "203.0.113.9" });
+            check("batch53 webhook requireLogin=false non-lokal anon 401",
+              [remoteAnon.status, remoteAnon.json],
+              [401, { error: "Unauthorized" }]);
+          } finally { setSettings53({ requireLogin: true }); }
+        } finally {
+          delKv53("dashboardMfa", "state");
+        }
+        await matchRef53("batch53 webhook MFA off pulih",
+          WH53, authPlain53);
+        await matchRef53("batch53 webhook CLI token saja 401",
+          WH53, cliAuth53);
+        {
+          const badCli = await rawReq(s53.port, WH53,
+            { "x-9r-cli-token": "0000000000000000" });
+          check("batch53 webhook CLI salah 401",
+            [badCli.status, badCli.json], [401, { error: "Unauthorized" }]);
+        }
+        setSettings53({ requireLogin: false });
+        try {
+          const localAnon = await rawReq(s53.port, WH53,
+            { host: `127.0.0.1:${s53.port}` });
+          check("batch53 webhook requireLogin=false lokal anon route 401",
+            [localAnon.status, localAnon.json],
+            [401, { error: "Unauthorized" }]);
+        } finally { setSettings53({ requireLogin: true }); }
+      }
+      for (const [label, patch] of [
+        ["enabled 1", { webhookEnabled: 1 }],
+        ["enabled string", { webhookEnabled: "true" }],
+        ["enabled array", { webhookEnabled: [] }],
+        ["enabled true", { webhookEnabled: true }],
+        ["url angka", { webhookUrl: 123 }],
+        ["url true", { webhookUrl: true }],
+        ["url false", { webhookUrl: false }],
+        ["url null", { webhookUrl: null }],
+        ["url kosong", { webhookUrl: "" }],
+        ["url nol", { webhookUrl: 0 }],
+        ["secret string", { webhookSecret: "x" }],
+        ["secret kosong", { webhookSecret: "" }],
+        ["secret nol", { webhookSecret: 0 }],
+        ["secret objek", { webhookSecret: { a: 1 } }],
+        ["secret array kosong", { webhookSecret: [] }],
+        ["events kosong", { webhookEvents: [] }],
+        ["events null", { webhookEvents: null }],
+        ["events string", { webhookEvents: "model.dead" }],
+        ["events objek", { webhookEvents: { a: 1 } }],
+        ["events array", { webhookEvents: ["x", 2, null] }],
+      ]) {
+        setSettings53({ requireLogin: true, ...patch });
+        await matchRef53(`batch53 webhook ${label}`, WH53);
+      }
+      {
+        setSettings53({ requireLogin: true, webhookUrl: { a: 1 } });
+        await expectFallback53("batch53 webhook url objek fallback Node", WH53);
+        setSettings53({ requireLogin: true, webhookUrl: ["x"] });
+        await expectFallback53("batch53 webhook url array fallback Node", WH53);
+        setSettingsRaw53('{"requireLogin":true,"webhookUrl":1.0}');
+        await expectFallback53("batch53 webhook url float 1.0 fallback Node",
+          WH53);
+        setSettings53({ requireLogin: true });
+        await matchRef53("batch53 webhook pulih sesudah fallback", WH53);
+      }
+
+      // --- security/rate-limit ---
+      setSettings53({ requireLogin: true });
+      delKv53("yur", "rateLimit:defaults");
+      clearKeys53();
+      clearHits53();
+      {
+        const r = await matchRef53("batch53 rate-limit kosong", RL53);
+        check("batch53 rate-limit kosong body", r.json,
+          { defaults: { rpm: 120, tpm: 200000, enabled: true },
+            keys: [], recentHits: [] });
+        check("batch53 rate-limit urutan kunci",
+          Object.keys(r.json), ["defaults", "keys", "recentHits"]);
+      }
+      seedKeys53();
+      seedHits53(25);
+      {
+        const r = await matchRef53("batch53 rate-limit seed keys+hits", RL53);
+        check("batch53 rate-limit urutan keys",
+          r.json.keys.map((k) => k.id), ["k1", "k2", "k3"]);
+        check("batch53 rate-limit keys 5 field tanpa secret",
+          r.json.keys,
+          [
+            { id: "k1", name: "Alpha", isActive: true,
+              rpmLimit: null, tpmLimit: null },
+            { id: "k2", name: "Beta", isActive: false,
+              rpmLimit: 60, tpmLimit: 50000 },
+            { id: "k3", name: null, isActive: false,
+              rpmLimit: 0, tpmLimit: 7 },
+          ]);
+        check("batch53 rate-limit keys urutan field",
+          Object.keys(r.json.keys[0]),
+          ["id", "name", "isActive", "rpmLimit", "tpmLimit"]);
+        check("batch53 rate-limit body tanpa key mentah",
+          [r.body.includes("sk-golden"), r.body.includes("keyHash")],
+          [false, false]);
+        check("batch53 rate-limit recentHits limit 20 urut id desc",
+          [r.json.recentHits.length, r.json.recentHits[0].id,
+           r.json.recentHits[19].id, r.json.recentHits[0].apiKeyHash],
+          [20, 25, 6, "hash25"]);
+        check("batch53 rate-limit recentHits urutan kolom",
+          Object.keys(r.json.recentHits[0]),
+          ["id", "createdAt", "apiKeyHash", "apiKeyName", "endpoint",
+           "kind", "limitValue", "retryAfterSec"]);
+      }
+      for (const [label, raw, expected] of [
+        ["desimal floor", '{"rpm":7.9,"tpm":8,"enabled":false,"extra":1}',
+         { rpm: 7, tpm: 8, enabled: false }],
+        ["kecil + nol", '{"rpm":0.5,"tpm":0,"enabled":"false"}',
+         { rpm: 0, tpm: 200000, enabled: true }],
+        ["negatif", '{"rpm":-5,"tpm":1.9,"enabled":null}',
+         { rpm: 120, tpm: 1, enabled: true }],
+        ["string rpm", '{"rpm":"60","tpm":null,"enabled":false}',
+         { rpm: 120, tpm: 200000, enabled: false }],
+        ["notasi 1e2", '{"rpm":1e2}',
+         { rpm: 100, tpm: 200000, enabled: true }],
+        ["bukan json", "bukan-json",
+         { rpm: 120, tpm: 200000, enabled: true }],
+        ["json null", "null",
+         { rpm: 120, tpm: 200000, enabled: true }],
+        ["json string", '"halo"',
+         { rpm: 120, tpm: 200000, enabled: true }],
+        ["json array", "[1,2]",
+         { rpm: 120, tpm: 200000, enabled: true }],
+        ["json angka", "5",
+         { rpm: 120, tpm: 200000, enabled: true }],
+        ["rpm 1e20 fallback", '{"rpm":1e20}', null],
+      ]) {
+        setKv53("yur", "rateLimit:defaults", raw);
+        if (expected === null) {
+          await expectFallback53(
+            `batch53 rate-limit kv ${label} fallback Node`, RL53);
+        } else {
+          const r = await matchRef53(`batch53 rate-limit kv ${label}`, RL53);
+          check(`batch53 rate-limit kv ${label} body`,
+            r.json.defaults, expected);
+        }
+      }
+      setKv53("yur", "rateLimit:defaults", new Uint8Array([0, 255]));
+      await expectFallback53("batch53 rate-limit kv BLOB fallback Node", RL53);
+      delKv53("yur", "rateLimit:defaults");
+      {
+        clearKeys53();
+        insKey53.run("k4", "sk-golden-4", "Gamma", 1,
+          "2026-12-04T00:00:00.000Z", 12.5, "abc");
+        const r = await matchRef53("batch53 rate-limit tipe longgar", RL53);
+        check("batch53 rate-limit tipe longgar body", r.json.keys,
+          [{ id: "k4", name: "Gamma", isActive: true,
+            rpmLimit: 12.5, tpmLimit: "abc" }]);
+      }
+      {
+        clearKeys53();
+        insKey53.run("k5", "sk-golden-5", new Uint8Array([0, 255]), 1,
+          "2026-12-05T00:00:00.000Z", null, null);
+        await expectFallback53("batch53 rate-limit keys BLOB fallback Node",
+          RL53);
+      }
+      seedKeys53();
+      seedHits53(3);
+      db53.prepare("UPDATE yurRateLimitHits SET apiKeyName = ? WHERE id = 2")
+        .run(new Uint8Array([0, 255]));
+      await expectFallback53("batch53 rate-limit hits BLOB fallback Node",
+        RL53);
+      seedHits53(3);
+      db53.exec("UPDATE yurRateLimitHits SET limitValue = 9007199254740993 WHERE id = 2");
+      await expectFallback53(
+        "batch53 rate-limit hits integer raksasa fallback Node", RL53);
+      seedHits53(3);
+      db53.exec("UPDATE yurRateLimitHits SET limitValue = 1e20 WHERE id = 2");
+      await expectFallback53(
+        "batch53 rate-limit hits float 1e20 fallback Node", RL53);
+      seedHits53(25);
+      await matchRef53("batch53 rate-limit pulih sesudah fallback", RL53);
+
+      // --- security ---
+      setSettings53({ requireLogin: true });
+      setKv53("yur", "rateLimit:defaults",
+        '{"rpm":7.9,"tpm":8,"enabled":false}');
+      seedKeys53();
+      seedHits53(25);
+      seedConns53();
+      {
+        const r = await matchRef53("batch53 security seed lengkap", SEC53);
+        check("batch53 security urutan kunci",
+          Object.keys(r.json),
+          ["encryption", "defaultPasswordInUse", "masterSecret", "rateLimit",
+           "tailscale"]);
+        check("batch53 security encryption", r.json.encryption,
+          { total: 8, encrypted: 1, plaintext: 2, none: 3, error: 2,
+            plaintextIds: ["c-plain", "c-nested"] });
+        check("batch53 security urutan kunci encryption",
+          Object.keys(r.json.encryption),
+          ["total", "encrypted", "plaintext", "none", "error", "plaintextIds"]);
+        check("batch53 security defaultPasswordInUse true",
+          r.json.defaultPasswordInUse, true);
+        check("batch53 security masterSecret file",
+          r.json.masterSecret, { exists: true, fromEnv: false });
+        check("batch53 security rateLimit",
+          [r.json.rateLimit.defaults,
+           Object.keys(r.json.rateLimit),
+           r.json.rateLimit.recentHits.length,
+           r.json.rateLimit.recentHits[0].id,
+           r.json.rateLimit.recentHits[9].id],
+          [{ rpm: 7, tpm: 8, enabled: false },
+           ["defaults", "recentHits"], 10, 25, 16]);
+        check("batch53 security tailscale", r.json.tailscale,
+          {
+            linuxAutoInstall: "disabled-manual-only",
+            reason: "install.sh Tailscale tidak punya checksum resmi; instalasi otomatis Linux dihapus, ganti instruksi manual.",
+            linuxManualSteps: [
+              "curl -fsSL https://tailscale.com/install.sh | sh",
+              "sudo tailscale up",
+              "Lalu tekan tombol Install lagi di dashboard ini — binary yang sudah ada langsung dipakai.",
+            ],
+          });
+        check("batch53 security body tanpa secret",
+          [r.body.includes("sk-valid"), r.body.includes("sk-plain"),
+           r.body.includes(MASTER_SECRET)],
+          [false, false, false]);
+      }
+      for (const [label, raw, expected] of [
+        ["password hash",
+          '{"requireLogin":true,"password":"hash"}', false],
+        ["password kosong",
+          '{"requireLogin":true,"password":""}', true],
+        ["password 0",
+          '{"requireLogin":true,"password":0}', true],
+        ["password true",
+          '{"requireLogin":true,"password":true}', false],
+      ]) {
+        setSettingsRaw53(raw);
+        const r = await matchRef53(`batch53 security ${label}`, SEC53);
+        check(`batch53 security ${label} -> ${expected}`,
+          r.json.defaultPasswordInUse, expected);
+      }
+      setSettings53({ requireLogin: true });
+      {
+        const env53 = await startSidecar({
+          YUR_API_RUST: "1", DATA_DIR: dataDir53, YUR_VERSION: "1.13.4",
+          YUR_MASTER_SECRET: MASTER_SECRET,
+        });
+        try {
+          const ref = await refCall53(SEC53, {
+            cookie: `auth_token=${TOKENS.totp}`,
+            masterEnv: MASTER_SECRET,
+          });
+          const r = await rawReq(env53.port, SEC53, auth53);
+          check("batch53 security env master secret 200",
+            [r.status, r.body, r.headers.vary],
+            [ref.status, ref.body, "Origin"]);
+          check("batch53 security env masterSecret fromEnv",
+            r.json.masterSecret, { exists: true, fromEnv: true });
+          check("batch53 security env master encryption",
+            r.json.encryption.encrypted, 1);
+        } finally { env53.child.kill(); }
+      }
+      {
+        const short53 = await startSidecar({
+          YUR_API_RUST: "1", DATA_DIR: dataDir53, YUR_VERSION: "1.13.4",
+          YUR_MASTER_SECRET: "pendek",
+        });
+        try {
+          const ref = await refCall53(SEC53, {
+            cookie: `auth_token=${TOKENS.totp}`,
+            masterEnv: "pendek",
+          });
+          const r = await rawReq(short53.port, SEC53, auth53);
+          check("batch53 security env master pendek 200",
+            [r.status, r.body, r.headers.vary],
+            [ref.status, ref.body, "Origin"]);
+          check("batch53 security env master pendek error",
+            [r.json.encryption.encrypted, r.json.encryption.error,
+             r.json.masterSecret],
+            [0, 3, { exists: true, fromEnv: true }]);
+        } finally { short53.child.kill(); }
+      }
+      {
+        const secretPath53 = path.join(dataDir53, "yur-master-secret");
+        fs.renameSync(secretPath53, secretPath53 + ".bak");
+        const noMaster53 = await startSidecar({
+          YUR_API_RUST: "1", DATA_DIR: dataDir53, YUR_VERSION: "1.13.4",
+        });
+        try {
+          const r = await rawReq(noMaster53.port, SEC53, auth53);
+          check("batch53 security master hilang kontrak error",
+            [r.status, r.json.encryption.encrypted,
+             r.json.encryption.error, r.json.masterSecret],
+            [200, 0, 3, { exists: false, fromEnv: false }]);
+          check("batch53 security master hilang Rust tidak membuat file",
+            fs.existsSync(secretPath53), false);
+        } finally {
+          noMaster53.child.kill();
+          fs.renameSync(secretPath53 + ".bak", secretPath53);
+        }
+      }
+      {
+        seedConns53();
+        clearConns53();
+        insConn53.run("c-nonascii", "openai", "apikey", "c-nonascii",
+          null, 1, 1, '{"é":"x"}',
+          "2026-12-26T00:00:00.000Z", "2026-12-26T00:00:00.000Z");
+        await expectFallback53(
+          "batch53 security conn kunci non-ASCII fallback Node", SEC53);
+        clearConns53();
+        insConn53.run("c-blob", "openai", "apikey", "c-blob",
+          null, 1, 1, new Uint8Array([0, 255]),
+          "2026-12-26T00:00:00.000Z", "2026-12-26T00:00:00.000Z");
+        await expectFallback53(
+          "batch53 security conn data BLOB fallback Node", SEC53);
+        seedConns53();
+        setKv53("yur", "rateLimit:defaults", new Uint8Array([0, 255]));
+        await expectFallback53(
+          "batch53 security kv BLOB fallback Node", SEC53);
+        setKv53("yur", "rateLimit:defaults",
+          '{"rpm":7.9,"tpm":8,"enabled":false}');
+        await matchRef53("batch53 security pulih sesudah fallback", SEC53);
+      }
+
+      // --- method/varian path/header: fallback Node ---
+      const routeSpecs53 = [
+        ["model-sync", MS53, "/API/PROVIDERS/MODEL-SYNC", MS53 + "/",
+          MS53 + "/extra", "/api/providers/model-%73ync"],
+        ["webhook", WH53, "/API/YUR/WEBHOOKS/TEST", WH53 + "/",
+          WH53 + "/extra", "/api/yur/webhooks/%74est"],
+        ["rate-limit", RL53, "/API/YUR/SECURITY/RATE-LIMIT", RL53 + "/",
+          RL53 + "/extra", "/api/yur/security/rate-%6cimit"],
+        ["security", SEC53, "/API/YUR/SECURITY", SEC53 + "/",
+          SEC53 + "/extra", "/api/yur/%73ecurity"],
+      ];
+      for (const [label, base, cap, slash, sub, enc] of routeSpecs53) {
+        for (const method of ["POST", "PUT", "DELETE", "PATCH"]) {
+          await expectFallback53(`batch53 ${label} ${method} fallback Node`,
+            base, auth53, method);
+        }
+        {
+          const before = fallbackHits;
+          const r = await rawReq(s53.port, base, auth53, "HEAD");
+          check(`batch53 ${label} HEAD fallback Node`,
+            [r.status, fallbackHits], [200, before + 1]);
+        }
+        for (const [desc, p] of [["kapital", cap],
+          ["trailing slash", slash], ["subpath", sub],
+          ["persen-encode", enc]]) {
+          await expectFallback53(
+            `batch53 ${label} varian ${desc} fallback Node`, p, auth53);
+        }
+        {
+          const before = fallbackHits;
+          const buf = await rawSocketReq53(s53.port,
+            `GET ${base} HTTP/1.1`,
+            ["Host: 127.0.0.1", `Cookie: ${auth53.cookie}`,
+             `Cookie: ${auth53.cookie}`]);
+          check(`batch53 ${label} header cookie ganda fallback Node`,
+            [buf.includes('"fallback":true'), fallbackHits],
+            [true, before + 1]);
+        }
+        {
+          const before = fallbackHits;
+          const buf = await rawSocketReq53(s53.port,
+            `GET ${base} HTTP/1.1`,
+            ["Host: 127.0.0.1", "X-9r-Cli-Token: a",
+             "X-9r-Cli-Token: b"]);
+          check(`batch53 ${label} header cli ganda fallback Node`,
+            [buf.includes('"fallback":true'), fallbackHits],
+            [true, before + 1]);
+        }
+      }
+      for (const p of [
+        "/api/providers/model-sync/%2e%2e/settings",
+        "/api/yur/webhooks/test/%2e%2e/settings",
+        "/api/yur/security/rate-limit/%2e%2e/settings",
+        "/api/yur/security/%2e%2e/settings",
+      ]) {
+        const r = await rawReq(s53.port, p, auth53);
+        check(`batch53 traversal ${p} ditolak 404 (tidak proxy)`,
+          [r.status, r.json],
+          [404, { error: { message: "sidecar only proxies /v1/*", type: "sidecar_error" } }]);
+      }
+    } finally { s53.child.kill(); }
+
+    // --- Mode publik: 404 bila ditandai proxy publik; tanpa header normal ---
+    setSettings53({ requireLogin: true });
+    delKv53("yur", "rateLimit:defaults");
+    seedKeys53();
+    seedHits53(25);
+    seedConns53();
+    const pub53 = await startSidecar({
+      YUR_API_RUST: "1", DATA_DIR: dataDir53, YUR_VERSION: "1.13.4",
+      YUR_PUBLIC_MODE: "1",
+    });
+    try {
+      for (const p of [MS53, WH53, RL53, SEC53]) {
+        const r = await rawReq(pub53.port, p,
+          { "x-yur-public": "1", ...auth53 });
+        check(`batch53 mode publik ${p} 404`,
+          [r.status, r.json, r.headers.vary],
+          [404, { error: "Not found" }, "Origin"]);
+      }
+      for (const p of [MS53 + "?providerId=openai", WH53, RL53, SEC53]) {
+        const ref = await refCall53(p, { cookie: auth53.cookie });
+        const r = await rawReq(pub53.port, p, auth53);
+        check(`batch53 mode publik tanpa header ${p} normal`,
+          [r.status, r.body, r.headers.vary],
+          [ref.status, ref.body, "Origin"]);
+      }
+    } finally { pub53.child.kill(); }
+  } finally {
+    refChild53.kill();
+    db53.close();
+  }
+}
+
 
 mock.close();
 db.close();
@@ -22874,7 +23777,7 @@ fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`golden-api: ${pass}/${pass + fail} pass`);
 // Total korpus dikunci persis: batch baru wajib menaikkan angka ini
 // bersama ledger paritas (docs/rust-parity-ledger.md), bukan diam-diam.
-const EXPECTED_GOLDEN_TOTAL = 3525;
+const EXPECTED_GOLDEN_TOTAL = 3745;
 if (pass + fail !== EXPECTED_GOLDEN_TOTAL) {
   console.error(`golden-api: total ${pass + fail} != terkunci ${EXPECTED_GOLDEN_TOTAL}`);
   process.exit(1);
