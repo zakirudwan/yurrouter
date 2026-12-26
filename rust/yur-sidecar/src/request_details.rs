@@ -5,7 +5,7 @@
 //! fallback) di main.rs/yur-db. Tanpa invalidasi:
 //! route/repo JS tanpa audit/cache, konsumen membaca
 //! DB segar. Payload percakapan diredaksi persis route
-//! JS; export tetap Node.
+//! JS; export ada di batch54.rs.
 
 use serde_json::{json, Map, Value};
 
@@ -161,7 +161,7 @@ fn digits(s: &str, start: usize, len: usize) -> Option<i64> {
 /// `new Date(v).toISOString()` JS untuk bentuk kanonis
 /// spec saja; selain itu None = fallback Node (format
 /// longgar/rollover/tanpa-zona/invalid milik JS).
-fn canonical_date_iso(v: &str) -> Option<String> {
+pub(crate) fn canonical_date_iso(v: &str) -> Option<String> {
     let b = v.as_bytes();
     if b.len() < 10 || b[4] != b'-' || b[7] != b'-' {
         return None;
@@ -314,7 +314,7 @@ pub fn parse_query(raw: &RawQuery) -> QueryOutcome {
 /// Satu detail teredaksi: parseJson(data, {}) + spread
 /// {...d} + redaksi empat kunci payload persis route
 /// JS. None = di luar subset (fallback Node).
-fn redacted_detail(raw: &str) -> Option<Value> {
+pub(crate) fn redacted_detail(raw: &str) -> Option<Value> {
     if raw.len() > MAX_DATA_BYTES
         || json_depth(raw) > MAX_JSON_DEPTH
         || has_overflow_exponent(raw)
