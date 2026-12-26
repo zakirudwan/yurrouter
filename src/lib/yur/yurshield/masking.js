@@ -155,10 +155,26 @@ export function maskTextWithYurShieldCtx(text, ctx, opts = {}) {
   if (!spans.length) return text;
   let out = "";
   let pos = 0;
+  // Cache nilai asli berulang berurutan (mis. teks berpola): placeholder
+  // deterministik per nilai, jadi lookup Map tidak perlu diulang tiap span.
+  let lastOriginal = null;
+  let lastPlaceholder = null;
   for (const s of spans) {
     out += text.slice(pos, s.start);
-    const original = text.slice(s.start, s.end);
-    out += placeholderFor(ctx, s.type, original);
+    let placeholder;
+    if (
+      lastOriginal !== null
+      && lastOriginal.length === s.end - s.start
+      && text.startsWith(lastOriginal, s.start)
+    ) {
+      placeholder = lastPlaceholder;
+    } else {
+      const original = text.slice(s.start, s.end);
+      placeholder = placeholderFor(ctx, s.type, original);
+      lastOriginal = original;
+      lastPlaceholder = placeholder;
+    }
+    out += placeholder;
     recordDetection(ctx, s.type);
     pos = s.end;
   }
