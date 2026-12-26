@@ -522,7 +522,7 @@ const mock = http.createServer((req, res) => {
 await new Promise((r) => mock.listen(0, "127.0.0.1", r));
 const mockPort = mock.address().port;
 
-async function startSidecar(env) {
+async function startSidecar(env, opts = {}) {
   const port = 21000 + Math.floor(Math.random() * 2000);
   const clean = { ...process.env };
   for (const k of Object.keys(clean)) {
@@ -537,9 +537,12 @@ async function startSidecar(env) {
       delete clean[k];
     }
   }
-  const child = spawn(bin, [], {
+  const binPath = path.isAbsolute(bin) || bin.includes(path.sep)
+    ? path.resolve(bin) : bin;
+  const child = spawn(binPath, [], {
     env: { ...clean, YUR_SIDECAR: "1", YUR_SIDECAR_PORT: String(port),
       YUR_NODE_UPSTREAM: `http://127.0.0.1:${mockPort}`, ...env },
+    ...(opts.cwd ? { cwd: opts.cwd } : {}),
     stdio: ["ignore", "inherit", "inherit"],
   });
   for (let i = 0; i < 300; i++) {
@@ -19749,13 +19752,369 @@ extra = { nested = [true, { k = "v" }], num = 1.0 }
   } finally { pub47.child.kill(); }
 }
 
+// ===== Batch API #48: translator/load read-only =====
+// GET /api/translator/load membaca <cwd>/logs/translator/<file> dari
+// allowlist 8 nama persis. Referensi memakai src/app/api/translator/load/
+// route.js asli lewat jiti, dengan process.chdir ke cwd yang sama dengan
+// child sidecar.
+{
+  const net = await import("node:net");
+  const routePath48 = path.join(repoRoot, "src/app/api/translator/load/route.js");
+  const src48 = fs.readFileSync(routePath48, "utf8");
+  const guardSrc48 = fs.readFileSync(
+    path.join(repoRoot, "src/dashboardGuard.js"), "utf8");
+  const ALLOWED48 = [
+    "1_req_client.json",
+    "2_req_source.json",
+    "3_req_openai.json",
+    "4_req_target.json",
+    "5_res_provider.txt",
+    "6_res_openai.txt",
+    "7_res_client.txt",
+    "7_res_client.json",
+  ];
+  const allowedMatch48 = src48.match(/const allowedFiles = \[([\s\S]*?)\];/);
+  const parsedAllowed48 = allowedMatch48
+    ? (allowedMatch48[1].match(/"([^"]+)"/g) || []).map((s) => s.slice(1, -1))
+    : [];
+  check("batch48 source assert translator/load route", [
+    src48.includes('import { NextResponse } from "next/server";'),
+    src48.includes('import fs from "fs";'),
+    src48.includes('import path from "path";'),
+    src48.includes('error: "File parameter required"'),
+    src48.includes('error: "Invalid file name"'),
+    src48.includes('error: "File not found"'),
+    src48.includes('path.join(process.cwd(), "logs", "translator")'),
+    src48.includes("return NextResponse.json({ success: true, content });"),
+    src48.includes('console.error("Error loading file:", error);'),
+    guardSrc48.includes('"/api/translator"'),
+    guardSrc48.includes('"/api/cli-tools/cowork-settings"'),
+    !guardSrc48.includes('"/api/translator/load"'),
+  ], Array(12).fill(true));
+  check("batch48 allowlist urut persis route.js", parsedAllowed48, ALLOWED48);
+
+  const { createJiti } = await import("jiti");
+  const jiti48 = createJiti(import.meta.url, {
+    alias: {
+      "@": path.join(repoRoot, "src"),
+      "open-sse": path.join(repoRoot, "open-sse"),
+    },
+    interopDefault: true,
+  });
+  const translatorMod48 = await jiti48.import(routePath48);
+  const goldenCwd48 = process.cwd();
+  const refLoad48 = async (cwd, query) => {
+    process.chdir(cwd);
+    try {
+      const res = await translatorMod48.GET(
+        new Request(`http://localhost/api/translator/load${query}`));
+      return { status: res.status, body: await res.text() };
+    } finally {
+      process.chdir(goldenCwd48);
+    }
+  };
+
+  const base48 = path.join(tmp, "cwd48");
+  const logsDir48 = path.join(base48, "logs", "translator");
+  fs.mkdirSync(logsDir48, { recursive: true });
+  const FILES48 = {
+    "1_req_client.json": '{"model":"gpt","messages":[{"role":"user","content":"halo 🆓"}]}',
+    "2_req_source.json": '{"source":"claude"}\n',
+    "3_req_openai.json": "",
+    "4_req_target.json": 'baris1\r\nbaris2\t"kutip" \\backslash\u0001nul\u0000end\u2028\u2029\ufeff',
+    "5_res_provider.txt": "provider stream\n",
+    "6_res_openai.txt": "openai stream\n",
+    "7_res_client.txt": "client text\n",
+    "7_res_client.json": '{"to":"client","ok":true}',
+  };
+  for (const [name, content] of Object.entries(FILES48)) {
+    fs.writeFileSync(path.join(logsDir48, name), content, "utf8");
+  }
+  // File di luar allowlist tidak boleh pernah terbaca.
+  fs.writeFileSync(path.join(logsDir48, "8_lain.json"),
+    '{"secret":"RAHASIA48"}', "utf8");
+  const h48 = "/api/translator/load";
+  const cli48 = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+  }, { cwd: base48 });
+  try {
+    const hits48 = fallbackHits;
+    // Semua 8 file allowlist: 200 + vary + body sama referensi.
+    for (const name of ALLOWED48) {
+      const q = `?file=${encodeURIComponent(name)}`;
+      const ref = await refLoad48(base48, q);
+      const r = await rawReq(cli48.port, `${h48}${q}`, auth);
+      check(`translator-load ${name} 200 + vary + body`, [
+        r.status, r.headers.vary, r.body,
+      ], [ref.status, "Origin", ref.body]);
+      check(`translator-load ${name} isi content persis`, [
+        r.json?.success, r.json?.content, Object.keys(r.json || {}),
+      ], [true, FILES48[name], ["success", "content"]]);
+    }
+    check("translator-load 8 file jalur Rust tanpa fallback",
+      fallbackHits, hits48);
+
+    // Parameter kosong / tidak ada -> 400 sebelum menyentuh file.
+    for (const [label, p] of [
+      ["tanpa parameter", h48],
+      ["file kosong", `${h48}?file=`],
+      ["file tanpa equals", `${h48}?file`],
+    ]) {
+      const ref = await refLoad48(base48, p.slice(h48.length));
+      const r = await rawReq(cli48.port, p, auth);
+      check(`translator-load ${label} 400 + vary + referensi`, [
+        r.status, r.headers.vary, r.body,
+      ], [ref.status, "Origin", ref.body]);
+      check(`translator-load ${label} body 400`,
+        [r.status, r.json],
+        [400, { success: false, error: "File parameter required" }]);
+    }
+
+    // Nama tidak diizinkan -> 400 tanpa membaca file.
+    for (const [label, val] of [
+      ["di luar allowlist", "8_lain.json"],
+      ["traversal", "../1_req_client.json"],
+      ["slash belakang", "1_req_client.json/"],
+      ["path absolut", "/etc/passwd"],
+      ["huruf besar", "1_REQ_CLIENT.JSON"],
+      ["NUL", "1_req_client.json%00"],
+      ["spasi plus", "1_req_client.json+"],
+    ]) {
+      const r = await rawReq(cli48.port, `${h48}?file=${val}`, auth);
+      const ref = await refLoad48(base48, `?file=${val}`);
+      check(`translator-load invalid ${label} 400 + referensi`, [
+        r.status, r.headers.vary, r.body,
+      ], [ref.status, "Origin", ref.body]);
+      check(`translator-load invalid ${label} body 400`,
+        [r.status, r.json],
+        [400, { success: false, error: "Invalid file name" }]);
+    }
+    {
+      const rSecret = await rawReq(cli48.port, `${h48}?file=8_lain.json`, auth);
+      check("translator-load file terlarang tidak pernah dibaca",
+        rSecret.body.includes("RAHASIA48"), false);
+    }
+
+    // Nama diizinkan tetapi file tidak ada -> 404.
+    fs.rmSync(path.join(logsDir48, "7_res_client.json"));
+    {
+      const ref = await refLoad48(base48, "?file=7_res_client.json");
+      const r = await rawReq(cli48.port,
+        `${h48}?file=7_res_client.json`, auth);
+      check("translator-load file tidak ada 404 + vary + referensi", [
+        r.status, r.headers.vary, r.body,
+      ], [ref.status, "Origin", ref.body]);
+      check("translator-load file tidak ada body 404",
+        [r.status, r.json],
+        [404, { success: false, error: "File not found" }]);
+    }
+    fs.writeFileSync(path.join(logsDir48, "7_res_client.json"),
+      FILES48["7_res_client.json"], "utf8");
+
+    // Dekode query sama dengan URLSearchParams.
+    {
+      const rDot = await rawReq(cli48.port,
+        `${h48}?file=1_req_client%2Ejson`, auth);
+      check("translator-load persen-encode nilai", [rDot.status, rDot.json],
+        [200, { success: true, content: FILES48["1_req_client.json"] }]);
+    }
+    {
+      const rKey = await rawReq(cli48.port,
+        `${h48}?%66ile=1_req_client.json`, auth);
+      check("translator-load persen-encode kunci", [rKey.status, rKey.json],
+        [200, { success: true, content: FILES48["1_req_client.json"] }]);
+    }
+    {
+      const rOther = await rawReq(cli48.port,
+        `${h48}?x=1&file=2_req_source.json`, auth);
+      check("translator-load query lain diabaikan", [rOther.status, rOther.json],
+        [200, { success: true, content: FILES48["2_req_source.json"] }]);
+    }
+    {
+      const rDup = await rawReq(cli48.port,
+        `${h48}?file=2_req_source.json&file=1_req_client.json`, auth);
+      check("translator-load file duplikat = pertama", [rDup.status, rDup.json],
+        [200, { success: true, content: FILES48["2_req_source.json"] }]);
+    }
+    {
+      const rDupBad = await rawReq(cli48.port,
+        `${h48}?file=bad&file=1_req_client.json`, auth);
+      check("translator-load duplikat pertama invalid 400",
+        [rDupBad.status, rDupBad.json],
+        [400, { success: false, error: "Invalid file name" }]);
+    }
+    {
+      const before = fallbackHits;
+      const p = `${h48}?file=1_req_client.json#frag`;
+      const ref = await refLoad48(base48, "?file=1_req_client.json#frag");
+      const r = await rawReq(cli48.port, p, auth);
+      check("translator-load fragmen # diabaikan seperti URL JS", [
+        r.status, r.headers.vary, r.body, fallbackHits,
+      ], [ref.status, "Origin", ref.body, before]);
+    }
+
+    // Guard/auth: protected /api/translator, bukan local-only.
+    {
+      const rAnon = await rawReq(cli48.port,
+        `${h48}?file=1_req_client.json`);
+      check("translator-load anon 401 + vary",
+        [rAnon.status, rAnon.json, rAnon.headers.vary],
+        [401, { error: "Unauthorized" }, "Origin"]);
+    }
+    {
+      const rCli = await rawReq(cli48.port,
+        `${h48}?file=1_req_client.json`, { "x-9r-cli-token": CLI_TOKEN });
+      check("translator-load CLI token 200", [rCli.status, rCli.json],
+        [200, { success: true, content: FILES48["1_req_client.json"] }]);
+    }
+    {
+      const rRemote = await rawReq(cli48.port,
+        `${h48}?file=1_req_client.json`,
+        { ...auth, "x-forwarded-for": "203.0.113.9" });
+      check("translator-load sesi non-lokal 200 (bukan local-only)",
+        [rRemote.status, rRemote.json],
+        [200, { success: true, content: FILES48["1_req_client.json"] }]);
+    }
+    {
+      const savedSettings48 = db.prepare(
+        "SELECT data FROM settings WHERE id = 1").get()?.data;
+      setSettings({ requireLogin: false });
+      try {
+        const rLocal = await rawReq(cli48.port,
+          `${h48}?file=1_req_client.json`,
+          { host: `127.0.0.1:${cli48.port}` });
+        check("translator-load requireLogin=false lokal 200",
+          [rLocal.status, rLocal.json],
+          [200, { success: true, content: FILES48["1_req_client.json"] }]);
+        const rForeign = await rawReq(cli48.port,
+          `${h48}?file=1_req_client.json`,
+          { origin: "https://evil.example" });
+        check("translator-load requireLogin=false Origin asing 401",
+          [rForeign.status, rForeign.json],
+          [401, { error: "Unauthorized" }]);
+      } finally {
+        if (savedSettings48) setSettings(JSON.parse(savedSettings48));
+      }
+    }
+
+    // Kasus tak tercerminkan -> fallback Node utuh.
+    fs.rmSync(path.join(logsDir48, "7_res_client.json"));
+    fs.mkdirSync(path.join(logsDir48, "7_res_client.json"));
+    {
+      const before = fallbackHits;
+      const p = `${h48}?file=7_res_client.json`;
+      const r = await rawReq(cli48.port, p, auth);
+      check("translator-load direktori fallback Node",
+        [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+        [200, true, p, before + 1]);
+    }
+    fs.rmSync(path.join(logsDir48, "7_res_client.json"),
+      { recursive: true, force: true });
+    fs.writeFileSync(path.join(logsDir48, "7_res_client.json"),
+      FILES48["7_res_client.json"], "utf8");
+    check("translator-load pulih sesudah fallback direktori",
+      (await rawReq(cli48.port,
+        `${h48}?file=7_res_client.json`, auth)).json,
+      { success: true, content: FILES48["7_res_client.json"] });
+
+    fs.writeFileSync(path.join(logsDir48, "6_res_openai.txt"),
+      Buffer.from([0xff, 0xfe, 0x80]));
+    {
+      const before = fallbackHits;
+      const p = `${h48}?file=6_res_openai.txt`;
+      const r = await rawReq(cli48.port, p, auth);
+      check("translator-load non-UTF8 fallback Node",
+        [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+        [200, true, p, before + 1]);
+    }
+    fs.writeFileSync(path.join(logsDir48, "6_res_openai.txt"),
+      FILES48["6_res_openai.txt"], "utf8");
+    check("translator-load pulih sesudah fallback non-UTF8",
+      (await rawReq(cli48.port,
+        `${h48}?file=6_res_openai.txt`, auth)).json,
+      { success: true, content: FILES48["6_res_openai.txt"] });
+
+    // Varian method/path/HEAD/header ganda -> fallback Node.
+    for (const [desc, method, p] of [
+      ["POST method", "POST", `${h48}?file=1_req_client.json`],
+      ["PUT method", "PUT", `${h48}?file=1_req_client.json`],
+      ["DELETE method", "DELETE", `${h48}?file=1_req_client.json`],
+      ["kapital", "GET", `/API/TRANSLATOR/LOAD?file=1_req_client.json`],
+      ["trailing slash", "GET", `/api/translator/load/?file=1_req_client.json`],
+      ["subpath", "GET", `/api/translator/load/extra?file=1_req_client.json`],
+      ["persen-encode", "GET", `/api/translator/%6coad?file=1_req_client.json`],
+    ]) {
+      const before = fallbackHits;
+      const r = await rawReq(cli48.port, p, auth, method);
+      check(`translator-load varian ${desc} fallback Node`,
+        [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+        [200, true, p, before + 1]);
+    }
+    {
+      const before = fallbackHits;
+      const r = await rawReq(cli48.port,
+        `${h48}?file=1_req_client.json`, auth, "HEAD");
+      check("translator-load HEAD fallback Node",
+        [r.status, fallbackHits], [200, before + 1]);
+    }
+    {
+      const before = fallbackHits;
+      const buf = await new Promise((resolve, reject) => {
+        const sock = net.connect(cli48.port, "127.0.0.1", () => {
+          sock.write(`GET ${h48}?file=1_req_client.json HTTP/1.1\r\n` +
+            "Host: 127.0.0.1\r\n" +
+            `Cookie: ${auth.cookie}\r\nx-yur-public: 1\r\n` +
+            "x-yur-public: 1\r\nConnection: close\r\n\r\n");
+        });
+        let data = "";
+        const timer = setTimeout(() => {
+          sock.destroy(); resolve(data);
+        }, 5000);
+        sock.on("data", (c) => data += c);
+        sock.on("end", () => { clearTimeout(timer); resolve(data); });
+        sock.on("error", (e) => { clearTimeout(timer); reject(e); });
+      });
+      check("translator-load header x-yur-public ganda fallback",
+        [buf.includes('"fallback":true'), fallbackHits],
+        [true, before + 1]);
+    }
+  } finally { cli48.child.kill(); }
+
+  // cwd tanpa logs/translator -> 404 (bukan fallback).
+  const base48Empty = path.join(tmp, "cwd48-empty");
+  fs.mkdirSync(base48Empty, { recursive: true });
+  const cli48Empty = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+  }, { cwd: base48Empty });
+  try {
+    const rMissingDir = await rawReq(cli48Empty.port,
+      `${h48}?file=1_req_client.json`, auth);
+    check("translator-load tanpa direktori logs 404",
+      [rMissingDir.status, rMissingDir.json, rMissingDir.headers.vary],
+      [404, { success: false, error: "File not found" }, "Origin"]);
+  } finally { cli48Empty.child.kill(); }
+
+  // Mode publik: route 404 sebelum handler.
+  const pub48 = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    YUR_PUBLIC_MODE: "1",
+  }, { cwd: base48 });
+  try {
+    const rPub = await rawReq(pub48.port,
+      `${h48}?file=1_req_client.json`, { "x-yur-public": "1", ...auth });
+    check("translator-load mode publik 404",
+      [rPub.status, rPub.json, rPub.headers.vary],
+      [404, { error: "Not found" }, "Origin"]);
+  } finally { pub48.child.kill(); }
+}
+
 mock.close();
 db.close();
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`golden-api: ${pass}/${pass + fail} pass`);
 // Total korpus dikunci persis: batch baru wajib menaikkan angka ini
 // bersama ledger paritas (docs/rust-parity-ledger.md), bukan diam-diam.
-const EXPECTED_GOLDEN_TOTAL = 3006;
+const EXPECTED_GOLDEN_TOTAL = 3074;
 if (pass + fail !== EXPECTED_GOLDEN_TOTAL) {
   console.error(`golden-api: total ${pass + fail} != terkunci ${EXPECTED_GOLDEN_TOTAL}`);
   process.exit(1);
