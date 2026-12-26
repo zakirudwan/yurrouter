@@ -36,7 +36,7 @@ const MAX_JS_INT: f64 = 9_007_199_254_740_991.0;
 
 /// Nilai angka JS -> JSON number dengan format JSON.stringify JS
 /// (1.0 -> 1, -0 -> 0). None bila format serde beda / tidak finite.
-fn js_number_value(f: f64) -> Option<Value> {
+pub(crate) fn js_number_value(f: f64) -> Option<Value> {
     if !f.is_finite() {
         return None;
     }
@@ -58,7 +58,7 @@ fn js_number_value(f: f64) -> Option<Value> {
 /// `parseJson(value, null)` untuk nilai kv mentah: NULL/JSON rusak ->
 /// null; TEXT JSON valid -> parsed; number -> dirinya; BLOB / angka
 /// tak terwakili -> None (fallback Node).
-fn parse_kv_value(stored: &SqlScalar) -> Option<Value> {
+pub(crate) fn parse_kv_value(stored: &SqlScalar) -> Option<Value> {
     match stored {
         SqlScalar::Null => Some(Value::Null),
         SqlScalar::Text(raw) => match parse_stored_json(raw) {

@@ -46,6 +46,7 @@ mod routing_config;
 mod routing_decisions;
 mod routing_labels_jobs;
 mod rtk_filters;
+mod security_ops;
 mod settings_mut;
 mod templates_mut;
 mod toml_settings;
@@ -216,6 +217,12 @@ async fn main() {
         .route("/api/cli-tools/antigravity-mitm/alias", any(api_route))
         .route("/api/auth/mfa/status", any(api_route))
         .route("/api/free-pool/quota", any(api_route))
+        // Batch API #53: GET /api/yur/webhooks/test + GET
+        // /api/yur/security/rate-limit + GET /api/yur/security
+        // read-only. Method lain/varian path tetap Node lewat proxy.
+        .route("/api/yur/webhooks/test", any(api_route))
+        .route("/api/yur/security/rate-limit", any(api_route))
+        .route("/api/yur/security", any(api_route))
         .route("/api/settings/require-login", any(api_route))
         .route("/api/auth/status", any(api_route))
         // Batch API #2 berauth read-only (flag sama; selain GET
@@ -236,6 +243,9 @@ async fn main() {
         // Batch API #3+#4: providers (dekripsi connCrypto read-only
         // + katalog registry ?catalog=1).
         .route("/api/providers", any(api_route))
+        // Batch API #53: GET /api/providers/model-sync read-only.
+        // Method lain/varian path tetap Node lewat proxy.
+        .route("/api/providers/model-sync", any(api_route))
         // Batch API #12: PUT {isActive} + DELETE
         // providers/:id (flag tulis); batch #14 GET by id
         // read-only (flag API); statis/method lain Node.
@@ -500,6 +510,7 @@ const API_BATCH_PATHS: &[&str] = &[
     "/api/provider-nodes",
     "/api/proxy-pools",
     "/api/providers",
+    "/api/providers/model-sync",
     "/api/keys",
     "/api/models",
     "/api/models/alias",
@@ -544,6 +555,9 @@ const API_BATCH_PATHS: &[&str] = &[
     "/api/yur/health",
     "/api/yur/notifications",
     "/api/yur/onboarding",
+    "/api/yur/webhooks/test",
+    "/api/yur/security/rate-limit",
+    "/api/yur/security",
     "/api/free-pool/catalog",
     "/api/free-pool/sync",
     "/api/free-pool/quota",
@@ -637,6 +651,8 @@ fn is_api_batch_path(decoded: &str) -> bool {
         || lower.starts_with("/api/yur/health/")
         || lower.starts_with("/api/yur/notifications/")
         || lower.starts_with("/api/yur/onboarding/")
+        || lower.starts_with("/api/yur/webhooks/test/")
+        || lower.starts_with("/api/yur/security/")
         || lower.starts_with("/api/free-pool/catalog/")
         || lower.starts_with("/api/free-pool/sync/")
         || lower.starts_with("/api/free-pool/quota/")
@@ -1082,6 +1098,7 @@ const API_BATCH2_PATHS: &[&str] = &[
     "/api/provider-nodes",
     "/api/proxy-pools",
     "/api/providers",
+    "/api/providers/model-sync",
     "/api/keys",
     "/api/models",
     "/api/models/alias",
@@ -1125,6 +1142,9 @@ const API_BATCH2_PATHS: &[&str] = &[
     "/api/yur/health",
     "/api/yur/notifications",
     "/api/yur/onboarding",
+    "/api/yur/webhooks/test",
+    "/api/yur/security/rate-limit",
+    "/api/yur/security",
     "/api/free-pool/catalog",
     "/api/free-pool/sync",
     "/api/free-pool/quota",
@@ -1596,6 +1616,111 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
                     ),
                     false,
                 )
+            }
+            "/api/providers/model-sync" => {
+                // Batch #53 read-only: providerId wajib; settings dari
+                // providerModelSync[providerId] || {}.
+                let provider_id = query_param(query.as_deref(), "providerId").unwrap_or_default();
+                if provider_id.is_empty() {
+                    return Batch2::Reply(
+                        StatusCode::BAD_REQUEST,
+                        serde_json::json!({"error": "providerId is required"}),
+                    );
+                }
+                match security_ops::model_sync_response(&provider_id, &merged) {
+                    Some(v) => Batch2::Allow(v, false),
+                    None => Batch2::Fallback,
+                }
+            }
+            "/api/yur/webhooks/test" => {
+                // Batch #53 read-only: gate authorizeTrafficInspector
+                // (sesi penuh MFA-aware) lalu config webhook tanpa secret.
+                match route_session_full(&db, cookie.as_deref(), data_dir.as_deref()) {
+                    RouteSession::Full => {}
+                    RouteSession::Unauthorized => {
+                        return Batch2::Deny(StatusCode::UNAUTHORIZED, onboarding::AUTH_REQUIRED)
+                    }
+                    RouteSession::MfaRequired => {
+                        return Batch2::Deny(StatusCode::FORBIDDEN, onboarding::MFA_REQUIRED)
+                    }
+                    RouteSession::Fallback => return Batch2::Fallback,
+                }
+                match security_ops::webhook_test_response(&merged) {
+                    Some(v) => Batch2::Allow(v, false),
+                    None => Batch2::Fallback,
+                }
+            }
+            "/api/yur/security/rate-limit" => {
+                // Batch #53 read-only: kv rateLimit:defaults + keys
+                // (tanpa key/keyHash) + 20 hit terbaru.
+                let defaults = match db.kv_get_scalar("yur", "rateLimit:defaults") {
+                    Ok(stored) => match security_ops::rate_limit_defaults(stored.as_ref()) {
+                        Some(v) => v,
+                        None => return Batch2::Fallback,
+                    },
+                    Err(_) => return Batch2::Fallback,
+                };
+                let keys = match db.list_api_key_rows() {
+                    Ok(Some(rows)) => rows,
+                    _ => return Batch2::Fallback,
+                };
+                let hits = match db.list_rate_limit_hits(20) {
+                    Ok(Some(rows)) => rows,
+                    _ => return Batch2::Fallback,
+                };
+                match security_ops::rate_limit_response(defaults, &keys, &hits) {
+                    Some(v) => Batch2::Allow(v, false),
+                    None => Batch2::Fallback,
+                }
+            }
+            "/api/yur/security" => {
+                // Batch #53 read-only: status enkripsi koneksi, password
+                // default, master secret (status saja), rate limit + 10
+                // hit terbaru, status Tailscale.
+                // Env master secret non-UTF8: Node tetap mendapat string
+                // (pengganti) yang truthy, Rust tidak bisa mencerminkan
+                // persis -> biar Node yang menjawab.
+                if std::env::var_os("YUR_MASTER_SECRET")
+                    .is_some_and(|v| v.to_str().is_none())
+                {
+                    return Batch2::Fallback;
+                }
+                let defaults = match db.kv_get_scalar("yur", "rateLimit:defaults") {
+                    Ok(stored) => match security_ops::rate_limit_defaults(stored.as_ref()) {
+                        Some(v) => v,
+                        None => return Batch2::Fallback,
+                    },
+                    Err(_) => return Batch2::Fallback,
+                };
+                let hits = match db.list_rate_limit_hits(10) {
+                    Ok(Some(rows)) => rows,
+                    _ => return Batch2::Fallback,
+                };
+                let rows = match db.list_connection_encryption_rows() {
+                    Ok(Some(rows)) => rows,
+                    _ => return Batch2::Fallback,
+                };
+                let encryption = match security_ops::encryption_status(&rows, &master_source) {
+                    Some(v) => v,
+                    None => return Batch2::Fallback,
+                };
+                let master_secret = match security_ops::master_secret_status(
+                    master_source.env_secret.as_deref(),
+                    data_dir.as_deref(),
+                ) {
+                    Some(v) => v,
+                    None => return Batch2::Fallback,
+                };
+                match security_ops::security_response(
+                    encryption,
+                    security_ops::default_password_in_use(&merged),
+                    master_secret,
+                    defaults,
+                    &hits,
+                ) {
+                    Some(v) => Batch2::Allow(v, false),
+                    None => Batch2::Fallback,
+                }
             }
             "/api/cli-tools/antigravity-mitm/alias" => {
                 // Batch #52 read-only (LOCAL_ONLY): ?tool= truthy ->
@@ -5709,6 +5834,10 @@ async fn api_route(
         || path == "/api/cli-tools/jcode-settings"
         || path == "/api/yur/health"
         || path == "/api/yur/notifications"
+        || path == "/api/yur/webhooks/test"
+        || path == "/api/yur/security/rate-limit"
+        || path == "/api/yur/security"
+        || path == "/api/providers/model-sync"
         || path == "/api/yur/rtk/filters"
         || path == "/api/yur/routing/config"
         || path == "/api/yur/evals"
