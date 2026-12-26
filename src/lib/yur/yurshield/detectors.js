@@ -25,14 +25,73 @@ export function isPlaceholderValue(value) {
   return false;
 }
 
-// ─── Guard opaque (base64 / data URI) ──────────────────────────────────────
+// Tabel lookup ASCII untuk kelas char yang dipakai scanner linear.
+// CHAR_B64_RUN = kelas run base64 `[A-Za-z0-9+/]` (tanpa '=');
+// CHAR_BASE64  = ditambah '=' untuk guard opaque.
+const CHAR_B64_RUN = new Uint8Array(256);
+const CHAR_BASE64 = new Uint8Array(256);
+const CHAR_HEX = new Uint8Array(256);
+const CHAR_WORD = new Uint8Array(256);
+const CHAR_ALNUM = new Uint8Array(256);
+const CHAR_EMAIL_LOCAL = new Uint8Array(256);
+const CHAR_EMAIL_DOMAIN = new Uint8Array(256);
+for (let c = 0; c < 256; c += 1) {
+  const digit = c >= 48 && c <= 57;
+  const upper = c >= 65 && c <= 90;
+  const lower = c >= 97 && c <= 122;
+  const letter = upper || lower;
+  const alnum = digit || letter;
+  CHAR_ALNUM[c] = alnum ? 1 : 0;
+  CHAR_WORD[c] = alnum || c === 95 ? 1 : 0;
+  CHAR_HEX[c] = digit || (c >= 65 && c <= 70) || (c >= 97 && c <= 102) ? 1 : 0;
+  CHAR_B64_RUN[c] = alnum || c === 43 || c === 47 ? 1 : 0;
+  CHAR_BASE64[c] = alnum || c === 43 || c === 47 || c === 61 ? 1 : 0;
+  CHAR_EMAIL_LOCAL[c] = alnum || c === 46 || c === 95 || c === 37 || c === 43 || c === 45 ? 1 : 0;
+  CHAR_EMAIL_DOMAIN[c] = alnum || c === 46 || c === 45 ? 1 : 0;
+}
+
+// Guard opaque (base64 / data URI)
 export function isOpaqueString(value) {
   if (typeof value !== "string" || !value) return false;
-  if (/^data:[^,]*;base64,/i.test(value)) return true;
+  const first = value.charCodeAt(0);
+  if ((first === 100 || first === 68) && /^data:[^,]*;base64,/i.test(value)) return true;
   if (value.length < 256) return false;
-  const compact = value.replace(/\s+/g, "");
-  if (compact.length < 256) return false;
-  return /^[A-Za-z0-9+/=]+$/.test(compact);
+  // Scan linear tanpa alokasi `replace(/\s+/g, "")`: buang whitespace
+  // (sama dengan \s JS) sambil memastikan semua char base64, lalu cek >= 256.
+  let compactLen = 0;
+  for (let i = 0; i < value.length; i += 1) {
+    const c = value.charCodeAt(i);
+    if (c < 128) {
+      if (c === 32 || c === 9 || c === 10 || c === 11 || c === 12 || c === 13) continue;
+      if (CHAR_BASE64[c] !== 1) return false;
+      compactLen += 1;
+    } else {
+      if (/\s/.test(value[i])) continue;
+      return false;
+    }
+  }
+  return compactLen >= 256;
+}
+
+// Cek keberadaan `<word>:` case-insensitive ASCII tanpa RegExp: hanya
+// memeriksa di sekitar karakter ':' (murah untuk teks panjang).
+function hasCiColonWord(text, word) {
+  const wlen = word.length;
+  let idx = text.indexOf(":");
+  while (idx >= 0) {
+    if (idx >= wlen) {
+      let ok = true;
+      for (let k = 0; k < wlen; k += 1) {
+        if ((text.charCodeAt(idx - wlen + k) | 32) !== word.charCodeAt(k)) {
+          ok = false;
+          break;
+        }
+      }
+      if (ok) return true;
+    }
+    idx = text.indexOf(":", idx + 1);
+  }
+  return false;
 }
 
 // ─── Span yang di-ignore ────────────────────────────────────────────────────
@@ -42,18 +101,20 @@ function collectIgnoreSpans(text) {
     if (end > start) spans.push([start, end]);
   };
   let m;
-  const urlRe = /(?:https?|ftp|file|ws|wss):\/\/[^\s"'`<>]+|mailto:[^\s"'`<>]+/gi;
-  while ((m = urlRe.exec(text))) add(m.index, m.index + m[0].length);
-  const dataUriRe = /data:[^\s"'`)]+/gi;
-  while ((m = dataUriRe.exec(text))) add(m.index, m.index + m[0].length);
-  const base64Re = /[A-Za-z0-9+/]{256,}={0,2}/g;
-  while ((m = base64Re.exec(text))) add(m.index, m.index + m[0].length);
-  const uuidRe = /[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/g;
-  while ((m = uuidRe.exec(text))) add(m.index, m.index + m[0].length);
-  const hex32Re = /\b[0-9a-fA-F]{32}\b/g;
-  while ((m = hex32Re.exec(text))) add(m.index, m.index + m[0].length);
-  const oldPlaceholderRe = /\[(?:EMAIL|PHONE|NIK|CARD|NPWP|CUSTOM)_\d+\]|\[YS:[^\]\s]+\]/g;
-  while ((m = oldPlaceholderRe.exec(text))) add(m.index, m.index + m[0].length);
+  if (text.indexOf("://") >= 0 || hasCiColonWord(text, "mailto")) {
+    const urlRe = /(?:https?|ftp|file|ws|wss):\/\/[^\s"'`<>]+|mailto:[^\s"'`<>]+/gi;
+    while ((m = urlRe.exec(text))) add(m.index, m.index + m[0].length);
+  }
+  if (hasCiColonWord(text, "data")) {
+    const dataUriRe = /data:[^\s"'`)]+/gi;
+    while ((m = dataUriRe.exec(text))) add(m.index, m.index + m[0].length);
+  }
+  collectBase64AndHex32Spans(text, add);
+  collectUuidSpans(text, add);
+  if (text.indexOf("[") >= 0) {
+    const oldPlaceholderRe = /\[(?:EMAIL|PHONE|NIK|CARD|NPWP|CUSTOM)_\d+\]|\[YS:[^\]\s]+\]/g;
+    while ((m = oldPlaceholderRe.exec(text))) add(m.index, m.index + m[0].length);
+  }
   spans.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
   // Gabung span yang tumpang tindih
   const merged = [];
@@ -63,6 +124,83 @@ function collectIgnoreSpans(text) {
     else merged.push([s[0], s[1]]);
   }
   return merged;
+}
+
+// Scanner linear untuk span ignore yang dulu berbasis RegExp mahal di teks
+// panjang tanpa kandidat. Semantik identik dengan regex asal:
+// - base64: /[A-Za-z0-9+/]{256,}={0,2}/g
+// - uuid:   /[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/g
+// - hex32:  /\b[0-9a-fA-F]{32}\b/g
+function collectBase64AndHex32Spans(text, add) {
+  const len = text.length;
+  let i = 0;
+  while (i < len) {
+    if (CHAR_B64_RUN[text.charCodeAt(i)] !== 1) {
+      i += 1;
+      continue;
+    }
+    const runStart = i;
+    while (i < len && CHAR_B64_RUN[text.charCodeAt(i)] === 1) i += 1;
+    const runLen = i - runStart;
+    if (runLen >= 256) {
+      // `={0,2}` hanya cocok setelah run base64.
+      let end = i;
+      let eq = 0;
+      while (eq < 2 && end < len && text.charCodeAt(end) === 61) {
+        end += 1;
+        eq += 1;
+      }
+      add(runStart, end);
+    }
+    if (runLen >= 32) {
+      // Cari run hex (32, word-boundary) di dalam run base64 ini. Run yang
+      // lebih pendek dari 32 tidak mungkin memuat hex32.
+      let k = runStart;
+      while (k < i) {
+        if (CHAR_HEX[text.charCodeAt(k)] !== 1) {
+          k += 1;
+          continue;
+        }
+        const hexStart = k;
+        while (k < i && CHAR_HEX[text.charCodeAt(k)] === 1) k += 1;
+        if (k - hexStart === 32) {
+          const before = hexStart > 0 ? text.charCodeAt(hexStart - 1) : -1;
+          const after = k < len ? text.charCodeAt(k) : -1;
+          if (CHAR_WORD[before] !== 1 && CHAR_WORD[after] !== 1) add(hexStart, k);
+        }
+      }
+    }
+  }
+}
+
+function collectUuidSpans(text, add) {
+  const len = text.length;
+  let d = text.indexOf("-");
+  while (d >= 0) {
+    const s = d - 8;
+    if (
+      s >= 0
+      && s + 36 <= len
+      && text.charCodeAt(d + 5) === 45
+      && text.charCodeAt(d + 10) === 45
+      && text.charCodeAt(d + 15) === 45
+    ) {
+      let ok = true;
+      for (let k = s; k < s + 36; k += 1) {
+        if (k === d || k === d + 5 || k === d + 10 || k === d + 15) continue;
+        if (CHAR_HEX[text.charCodeAt(k)] !== 1) {
+          ok = false;
+          break;
+        }
+      }
+      if (ok) {
+        add(s, s + 36);
+        d = text.indexOf("-", s + 36);
+        continue;
+      }
+    }
+    d = text.indexOf("-", d + 1);
+  }
 }
 
 function isInsideSpans(spans, start, end) {
@@ -80,23 +218,57 @@ function isInsideSpans(spans, start, end) {
 
 // ─── Parser email linear (tanpa backtracking kuadratik) ─────────────────────
 function isEmailLocalCode(c) {
-  return (c >= 48 && c <= 57) // 0-9
-    || (c >= 65 && c <= 90) // A-Z
-    || (c >= 97 && c <= 122) // a-z
-    || c === 46 || c === 95 || c === 37 || c === 43 || c === 45; // . _ % + -
+  return CHAR_EMAIL_LOCAL[c] === 1;
 }
 function isEmailDomainCode(c) {
-  return (c >= 48 && c <= 57)
-    || (c >= 65 && c <= 90)
-    || (c >= 97 && c <= 122)
-    || c === 46 || c === 45; // . -
+  return CHAR_EMAIL_DOMAIN[c] === 1;
 }
 function isAsciiLetterCode(c) {
   return (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
 }
 
+function isAlnumCode(c) {
+  return CHAR_ALNUM[c] === 1;
+}
+
+// Validasi domain email tanpa slice + RegExp: label dipisah '.', tiap label
+// alfanumerik di ujung (tengah boleh '-'), label terakhir (TLD) huruf >= 2.
+// Ekuivalen dengan
+// /^([A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*)\.([A-Za-z]{2,})$/
+function isValidEmailDomain(text, start, end) {
+  if (end - start < 4) return false; // minimal a.bc
+  let i = start;
+  let hasDot = false;
+  while (i < end) {
+    const labelStart = i;
+    if (!isAlnumCode(text.charCodeAt(i))) return false;
+    i += 1;
+    while (i < end) {
+      const c = text.charCodeAt(i);
+      if (c === 46) break; // '.'
+      if (!isAlnumCode(c) && c !== 45) return false; // '-'
+      i += 1;
+    }
+    const lastCode = text.charCodeAt(i - 1);
+    if (!isAlnumCode(lastCode)) return false;
+    if (i >= end) {
+      // Label terakhir = TLD: harus huruf semua dan panjang >= 2.
+      if (!hasDot || i - labelStart < 2) return false;
+      for (let k = labelStart; k < i; k += 1) {
+        if (!isAsciiLetterCode(text.charCodeAt(k))) return false;
+      }
+      return true;
+    }
+    hasDot = true;
+    i += 1; // skip '.'
+    if (i >= end) return false;
+  }
+  return false;
+}
+
 export function findEmailSpans(text) {
   const out = [];
+  if (text.indexOf("@") < 0) return out;
   const len = text.length;
   let i = 0;
   while (i < len) {
@@ -118,10 +290,8 @@ export function findEmailSpans(text) {
     ) {
       domainEnd -= 1;
     }
-    const domain = text.slice(localEnd + 1, domainEnd);
     // Domain harus punya label + TLD alfabet >= 2.
-    const match = /^([A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*)\.([A-Za-z]{2,})$/.exec(domain);
-    if (match) {
+    if (domainEnd > localEnd + 1 && isValidEmailDomain(text, localEnd + 1, domainEnd)) {
       out.push({ start, end: domainEnd, type: "EMAIL" });
       i = domainEnd;
     } else {
@@ -246,8 +416,11 @@ function scanAssignedLiterals(text, keyPattern, type, push) {
   }
 }
 
-function scanKnownPrefixes(text, regexes, type, push) {
-  for (const re of regexes) {
+// Tiap entri: [literal wajib, RegExp]. Literal dicek dulu dengan indexOf
+// (native, cepat) supaya regex hanya jalan saat prefix mungkin ada.
+function scanKnownPrefixes(text, entries, type, push) {
+  for (const [needle, re] of entries) {
+    if (needle && text.indexOf(needle) < 0) continue;
     re.lastIndex = 0;
     let m;
     while ((m = re.exec(text))) {
@@ -257,25 +430,25 @@ function scanKnownPrefixes(text, regexes, type, push) {
 }
 
 const API_KEY_PREFIX_RES = [
-  /sk-(?:proj-|ant-|live-|test-)?[A-Za-z0-9_-]{16,}/g,
-  /sk_(?:live|test)_[A-Za-z0-9]{16,}/g,
-  /rk_(?:live|test)_[A-Za-z0-9]{16,}/g,
-  /AKIA[0-9A-Z]{16}/g,
-  /ASIA[0-9A-Z]{16}/g,
-  /gh[pousr]_[A-Za-z0-9]{20,}/g,
-  /github_pat_[A-Za-z0-9_]{20,}/g,
-  /AIza[0-9A-Za-z_-]{35}/g,
-  /xox[baprs]-[A-Za-z0-9-]{10,}/g,
-  /SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}/g,
-  /hf_[A-Za-z0-9]{20,}/g,
-  /npm_[A-Za-z0-9]{36}/g,
-  /glpat-[A-Za-z0-9_-]{20,}/g,
-  /pypi-[A-Za-z0-9_-]{20,}/g,
-  /SK[0-9a-fA-F]{32}/g,
+  ["sk-", /sk-(?:proj-|ant-|live-|test-)?[A-Za-z0-9_-]{16,}/g],
+  ["sk_", /sk_(?:live|test)_[A-Za-z0-9]{16,}/g],
+  ["rk_", /rk_(?:live|test)_[A-Za-z0-9]{16,}/g],
+  ["AKIA", /AKIA[0-9A-Z]{16}/g],
+  ["ASIA", /ASIA[0-9A-Z]{16}/g],
+  ["gh", /gh[pousr]_[A-Za-z0-9]{20,}/g],
+  ["github_pat_", /github_pat_[A-Za-z0-9_]{20,}/g],
+  ["AIza", /AIza[0-9A-Za-z_-]{35}/g],
+  ["xox", /xox[baprs]-[A-Za-z0-9-]{10,}/g],
+  ["SG.", /SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}/g],
+  ["hf_", /hf_[A-Za-z0-9]{20,}/g],
+  ["npm_", /npm_[A-Za-z0-9]{36}/g],
+  ["glpat-", /glpat-[A-Za-z0-9_-]{20,}/g],
+  ["pypi-", /pypi-[A-Za-z0-9_-]{20,}/g],
+  ["SK", /SK[0-9a-fA-F]{32}/g],
 ];
 
 const TOKEN_PREFIX_RES = [
-  /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g,
+  ["eyJ", /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g],
 ];
 
 const API_KEY_ASSIGN_KEYS = "api[_-]?key|apikey|access[_-]?key|secret[_-]?key|aws[_-]?access[_-]?key[_-]?id";
@@ -338,8 +511,17 @@ export function detectSensitiveSpans(text, opts = {}) {
     candidates.push({ start, end, type });
   };
 
+  // Prefilter murah (necessary condition) agar regex berat tidak dijalankan
+  // pada teks yang jelas tidak mungkin cocok.
+  const hasColonOrEq = text.indexOf(":") >= 0 || text.indexOf("=") >= 0;
+  const hasEq = text.indexOf("=") >= 0;
+  const hasSlash = text.indexOf("/") >= 0 || text.indexOf("\\") >= 0;
+  const hasDash = text.indexOf("-") >= 0;
+
   // PEM dulu (span besar, menang atas detektor prefix di dalamnya).
-  for (const s of findPemSpans(text)) push(s.start, s.end, s.type);
+  if (text.indexOf("-----BEGIN ") >= 0) {
+    for (const s of findPemSpans(text)) push(s.start, s.end, s.type);
+  }
   for (const s of findEmailSpans(text)) push(s.start, s.end, s.type);
 
   // Prefix secret / API key / token
@@ -347,88 +529,100 @@ export function detectSensitiveSpans(text, opts = {}) {
   scanKnownPrefixes(text, TOKEN_PREFIX_RES, "TOKEN", push);
 
   // Bearer token: mask hanya nilai token, bukan kata "Bearer"
-  BEARER_RE.lastIndex = 0;
-  let bm;
-  while ((bm = BEARER_RE.exec(text))) {
-    const value = bm[1];
-    if (isPlaceholderValue(value)) continue;
-    const start = bm.index + bm[0].indexOf(value);
-    if (!/\[YS:/.test(value)) push(start, start + value.length, "TOKEN");
+  if (/bearer/i.test(text)) {
+    BEARER_RE.lastIndex = 0;
+    let bm;
+    while ((bm = BEARER_RE.exec(text))) {
+      const value = bm[1];
+      if (isPlaceholderValue(value)) continue;
+      const start = bm.index + bm[0].indexOf(value);
+      if (!/\[YS:/.test(value)) push(start, start + value.length, "TOKEN");
+    }
   }
 
   // DB URI (kredensial di dalam connection string)
-  DB_URI_RE.lastIndex = 0;
-  let dm;
-  while ((dm = DB_URI_RE.exec(text))) {
-    push(dm.index, dm.index + dm[0].length, "SECRET");
+  if (text.indexOf("://") >= 0) {
+    DB_URI_RE.lastIndex = 0;
+    let dm;
+    while ((dm = DB_URI_RE.exec(text))) {
+      push(dm.index, dm.index + dm[0].length, "SECRET");
+    }
   }
 
   // Assignment literal (quoted)
-  scanAssignedLiterals(text, API_KEY_ASSIGN_KEYS, "API_KEY", push);
-  scanAssignedLiterals(text, TOKEN_ASSIGN_KEYS, "TOKEN", push);
-  scanAssignedLiterals(text, SECRET_ASSIGN_KEYS, "SECRET", push);
-  scanAssignedLiterals(text, PASSWORD_ASSIGN_KEYS, "PASSWORD", push);
+  if (hasColonOrEq) {
+    scanAssignedLiterals(text, API_KEY_ASSIGN_KEYS, "API_KEY", push);
+    scanAssignedLiterals(text, TOKEN_ASSIGN_KEYS, "TOKEN", push);
+    scanAssignedLiterals(text, SECRET_ASSIGN_KEYS, "SECRET", push);
+    scanAssignedLiterals(text, PASSWORD_ASSIGN_KEYS, "PASSWORD", push);
+  }
 
   // Assignment gaya .env (ALL_CAPS, nilai tanpa kutip)
-  ENV_ASSIGN_RE.lastIndex = 0;
-  let em;
-  while ((em = ENV_ASSIGN_RE.exec(text))) {
-    const key = em[1];
-    const value = em[2];
-    if (/process\.env/i.test(value)) continue;
-    if (/[().?$]/.test(value)) continue;
-    if (isPlaceholderValue(value)) continue;
-    // Hanya literal yang tampak seperti nilai rahasia (punya digit/simbol),
-    // bukan identifier/ekspresi kode.
-    if (!/[^A-Za-z]/.test(value)) continue;
-    if (value.length < 4) continue;
-    const type = /PASSWORD|PASSWD|PWD/.test(key)
-      ? "PASSWORD"
-      : /API_?KEY/.test(key)
-        ? "API_KEY"
-        : /TOKEN/.test(key)
-          ? "TOKEN"
-          : "SECRET";
-    const start = em.index + em[0].length - value.length;
-    push(start, start + value.length, type);
+  if (hasEq) {
+    ENV_ASSIGN_RE.lastIndex = 0;
+    let em;
+    while ((em = ENV_ASSIGN_RE.exec(text))) {
+      const key = em[1];
+      const value = em[2];
+      if (/process\.env/i.test(value)) continue;
+      if (/[().?$]/.test(value)) continue;
+      if (isPlaceholderValue(value)) continue;
+      // Hanya literal yang tampak seperti nilai rahasia (punya digit/simbol),
+      // bukan identifier/ekspresi kode.
+      if (!/[^A-Za-z]/.test(value)) continue;
+      if (value.length < 4) continue;
+      const type = /PASSWORD|PASSWD|PWD/.test(key)
+        ? "PASSWORD"
+        : /API_?KEY/.test(key)
+          ? "API_KEY"
+          : /TOKEN/.test(key)
+            ? "TOKEN"
+            : "SECRET";
+      const start = em.index + em[0].length - value.length;
+      push(start, start + value.length, type);
+    }
   }
 
   // PATH (filesystem) — URL path sudah tercakup ignore span URL.
-  PATH_RE.lastIndex = 0;
-  let pm;
-  while ((pm = PATH_RE.exec(text))) {
-    let raw = pm[0];
-    // Trim tanda baca ekor (kalimat/kode).
-    const trimmed = raw.replace(/[.,;:!?)\]}"']+$/, "");
-    if (trimmed.length <= 1) continue;
-    // Minimal root + segmen (mis. "/home/x", "C:\\x", "~/a").
-    const isDrive = /^[A-Za-z]:[\\/]/.test(trimmed);
-    const isUnc = trimmed.startsWith("\\\\");
-    const isHome = trimmed.startsWith("~/");
-    const isUnixRoot = /^\/(?:home|Users|root|etc|var|opt|srv|usr|tmp|mnt|media|proc|sys|dev)\/.+/.test(trimmed);
-    if (!isDrive && !isUnc && !isHome && !isUnixRoot) continue;
-    // Hindari path relatif yang hanya root (mis. "/tmp/").
-    if (/^(?:~\/|\/(?:home|Users|root|etc|var|opt|srv|usr|tmp|mnt|media|proc|sys|dev)\/|[A-Za-z]:[\\/])$/.test(trimmed)) continue;
-    push(pm.index, pm.index + trimmed.length, "PATH");
+  if (hasSlash) {
+    PATH_RE.lastIndex = 0;
+    let pm;
+    while ((pm = PATH_RE.exec(text))) {
+      let raw = pm[0];
+      // Trim tanda baca ekor (kalimat/kode).
+      const trimmed = raw.replace(/[.,;:!?)\]}"']+$/, "");
+      if (trimmed.length <= 1) continue;
+      // Minimal root + segmen (mis. "/home/x", "C:\\x", "~/a").
+      const isDrive = /^[A-Za-z]:[\\/]/.test(trimmed);
+      const isUnc = trimmed.startsWith("\\\\");
+      const isHome = trimmed.startsWith("~/");
+      const isUnixRoot = /^\/(?:home|Users|root|etc|var|opt|srv|usr|tmp|mnt|media|proc|sys|dev)\/.+/.test(trimmed);
+      if (!isDrive && !isUnc && !isHome && !isUnixRoot) continue;
+      // Hindari path relatif yang hanya root (mis. "/tmp/").
+      if (/^(?:~\/|\/(?:home|Users|root|etc|var|opt|srv|usr|tmp|mnt|media|proc|sys|dev)\/|[A-Za-z]:[\\/])$/.test(trimmed)) continue;
+      push(pm.index, pm.index + trimmed.length, "PATH");
+    }
   }
 
   // PROJECT
-  PROJECT_ASSIGN_RE.lastIndex = 0;
-  let prm;
-  while ((prm = PROJECT_ASSIGN_RE.exec(text))) {
-    const rawValue = prm[2];
-    let value = rawValue;
-    let valueStart = prm.index + prm[0].length - rawValue.length;
-    const quote = rawValue[0];
-    if (quote === '"' || quote === "'" || quote === "`") {
-      value = rawValue.slice(1, -1);
-      valueStart += 1;
+  if (hasColonOrEq) {
+    PROJECT_ASSIGN_RE.lastIndex = 0;
+    let prm;
+    while ((prm = PROJECT_ASSIGN_RE.exec(text))) {
+      const rawValue = prm[2];
+      let value = rawValue;
+      let valueStart = prm.index + prm[0].length - rawValue.length;
+      const quote = rawValue[0];
+      if (quote === '"' || quote === "'" || quote === "`") {
+        value = rawValue.slice(1, -1);
+        valueStart += 1;
+      }
+      if (isPlaceholderValue(value)) continue;
+      if (/process\.env/i.test(value)) continue;
+      if (/[()?;$]/.test(value) || value.includes("?.")) continue;
+      if (value.length < 2) continue;
+      push(valueStart, valueStart + value.length, "PROJECT");
     }
-    if (isPlaceholderValue(value)) continue;
-    if (/process\.env/i.test(value)) continue;
-    if (/[()?;$]/.test(value) || value.includes("?.")) continue;
-    if (value.length < 2) continue;
-    push(valueStart, valueStart + value.length, "PROJECT");
   }
 
   // PHONE
@@ -441,10 +635,12 @@ export function detectSensitiveSpans(text, opts = {}) {
   }
 
   // NPWP bertitik
-  NPWP_DOTTED_RE.lastIndex = 0;
-  let nm;
-  while ((nm = NPWP_DOTTED_RE.exec(text))) {
-    push(nm.index, nm.index + nm[0].length, "NPWP");
+  if (hasDash) {
+    NPWP_DOTTED_RE.lastIndex = 0;
+    let nm;
+    while ((nm = NPWP_DOTTED_RE.exec(text))) {
+      push(nm.index, nm.index + nm[0].length, "NPWP");
+    }
   }
 
   // NIK / CARD / NPWP numerik
