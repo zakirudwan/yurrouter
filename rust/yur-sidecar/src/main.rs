@@ -43,6 +43,7 @@ mod routing_decisions;
 mod rtk_filters;
 mod settings_mut;
 mod templates_mut;
+mod toml_settings;
 mod tunnel_status;
 mod usage;
 mod usage_stats;
@@ -314,6 +315,12 @@ async fn main() {
         // Batch API #45: GET /api/cli-tools/cowork-settings
         // read-only; mutasi POST/DELETE tetap Node lewat proxy.
         .route("/api/cli-tools/cowork-settings", any(api_route))
+        // Batch API #46: GET /api/cli-tools/codewhale-settings,
+        // forge-settings, jcode-settings read-only; mutasi
+        // POST/DELETE tetap Node lewat proxy.
+        .route("/api/cli-tools/codewhale-settings", any(api_route))
+        .route("/api/cli-tools/forge-settings", any(api_route))
+        .route("/api/cli-tools/jcode-settings", any(api_route))
         // Batch API #44: GET /api/cli-tools/hermes-settings
         // read-only; mutasi POST/DELETE tetap Node lewat proxy.
         .route("/api/cli-tools/hermes-settings", any(api_route))
@@ -493,6 +500,9 @@ const API_BATCH_PATHS: &[&str] = &[
     "/api/cli-tools/grok-build-settings",
     "/api/cli-tools/hermes-settings",
     "/api/cli-tools/cowork-settings",
+    "/api/cli-tools/codewhale-settings",
+    "/api/cli-tools/forge-settings",
+    "/api/cli-tools/jcode-settings",
     "/api/yur/health",
     "/api/yur/notifications",
     "/api/yur/rtk/filters",
@@ -571,6 +581,9 @@ fn is_api_batch_path(decoded: &str) -> bool {
         || lower.starts_with("/api/cli-tools/grok-build-settings/")
         || lower.starts_with("/api/cli-tools/hermes-settings/")
         || lower.starts_with("/api/cli-tools/cowork-settings/")
+        || lower.starts_with("/api/cli-tools/codewhale-settings/")
+        || lower.starts_with("/api/cli-tools/forge-settings/")
+        || lower.starts_with("/api/cli-tools/jcode-settings/")
         // Subpath yur/health + notifications + rtk/filters +
         // routing/config + evals: sama.
         || lower.starts_with("/api/yur/health/")
@@ -1028,6 +1041,9 @@ const API_BATCH2_PATHS: &[&str] = &[
     "/api/key-templates",
     "/api/pricing",
     "/api/cli-tools/cowork-settings",
+    "/api/cli-tools/codewhale-settings",
+    "/api/cli-tools/forge-settings",
+    "/api/cli-tools/jcode-settings",
     "/api/cli-tools/hermes-profiles",
     "/api/cli-tools/codex-profiles",
     "/api/cli-tools/claude-settings",
@@ -1921,6 +1937,33 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
                 // (Cowork) config JSONC via cowork_settings.rs;
                 // mutasi POST/DELETE tetap Node.
                 match cowork_settings::cowork_route_response() {
+                    Some(v) => Batch2::Allow(v, false),
+                    None => Batch2::Fallback,
+                }
+            }
+            "/api/cli-tools/codewhale-settings" => {
+                // Batch #46 read-only: GET ~/.codewhale/config.toml
+                // (TOML subset via toml_settings.rs); mutasi
+                // POST/DELETE tetap Node.
+                match toml_settings::codewhale_route_response() {
+                    Some(v) => Batch2::Allow(v, false),
+                    None => Batch2::Fallback,
+                }
+            }
+            "/api/cli-tools/forge-settings" => {
+                // Batch #46 read-only: GET ~/.forge/config.toml
+                // (TOML subset via toml_settings.rs); mutasi
+                // POST/DELETE tetap Node.
+                match toml_settings::forge_route_response() {
+                    Some(v) => Batch2::Allow(v, false),
+                    None => Batch2::Fallback,
+                }
+            }
+            "/api/cli-tools/jcode-settings" => {
+                // Batch #46 read-only: GET ~/.jcode/config.toml
+                // + hasYurRouter providers via toml_settings.rs;
+                // mutasi POST/DELETE tetap Node.
+                match toml_settings::jcode_route_response() {
                     Some(v) => Batch2::Allow(v, false),
                     None => Batch2::Fallback,
                 }
@@ -5262,6 +5305,9 @@ async fn api_route(
         || path == "/api/cli-tools/grok-build-settings"
         || path == "/api/cli-tools/hermes-settings"
         || path == "/api/cli-tools/cowork-settings"
+        || path == "/api/cli-tools/codewhale-settings"
+        || path == "/api/cli-tools/forge-settings"
+        || path == "/api/cli-tools/jcode-settings"
         || path == "/api/yur/health"
         || path == "/api/yur/notifications"
         || path == "/api/yur/rtk/filters"
@@ -5638,6 +5684,26 @@ mod tests {
         assert!(!is_proxy_path(&percent_decode(
             "/api/cli-tools/cowork-settings/%2e%2e/settings"
         )));
+        // Batch #46: codewhale/forge/jcode-settings persis +
+        // varian/subpath fallback, traversal bukan.
+        for name in ["codewhale", "forge", "jcode"] {
+            let path = format!("/api/cli-tools/{name}-settings");
+            assert!(is_proxy_path(&path));
+            assert!(is_proxy_path(&format!(
+                "/API/CLI-TOOLS/{}-SETTINGS/",
+                name.to_uppercase()
+            )));
+            assert!(is_proxy_path(&format!("{path}/extra")));
+            assert!(!is_proxy_path(&format!(
+                r"/api/cli-tools/{name}-settings\..\settings"
+            )));
+            assert!(!is_proxy_path(&format!(
+                "/api/cli-tools/{name}-settings-other"
+            )));
+            assert!(!is_proxy_path(&percent_decode(&format!(
+                "{path}/%2e%2e/settings"
+            ))));
+        }
         // Batch #44: hermes-settings persis + varian/subpath
         // fallback, traversal bukan.
         assert!(is_proxy_path("/api/cli-tools/hermes-settings"));
