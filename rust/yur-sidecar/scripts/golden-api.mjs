@@ -18548,13 +18548,622 @@ CREATE TABLE yurRoutingLog (
   } finally { pub45.child.kill(); }
 }
 
+// ===== Batch API #46: cli-tools codewhale/forge/jcode-settings read-only =====
+// GET /api/cli-tools/codewhale-settings (HOME/.codewhale/config.toml),
+// GET /api/cli-tools/forge-settings (HOME/.forge/config.toml),
+// GET /api/cli-tools/jcode-settings (HOME/.jcode/config.toml + hasYurRouter).
+// Referensi memakai parseTOML confbox asli; route GET direplikasi persis.
+{
+  const net = await import("node:net");
+  const repoRoot46 = path.resolve(here, "../../..");
+  const cwSrc46 = fs.readFileSync(
+    path.join(repoRoot46, "src/app/api/cli-tools/codewhale-settings/route.js"), "utf8");
+  const forgeSrc46 = fs.readFileSync(
+    path.join(repoRoot46, "src/app/api/cli-tools/forge-settings/route.js"), "utf8");
+  const jcodeSrc46 = fs.readFileSync(
+    path.join(repoRoot46, "src/app/api/cli-tools/jcode-settings/route.js"), "utf8");
+  const guardSrc46 = fs.readFileSync(
+    path.join(repoRoot46, "src/dashboardGuard.js"), "utf8");
+  check("batch46 source assert codewhale settings", [
+    cwSrc46.includes('const getCodewhaleDir = () => path.join(os.homedir(), ".codewhale");'),
+    cwSrc46.includes('const getCodewhaleConfigPath = () => path.join(getCodewhaleDir(), "config.toml");'),
+    cwSrc46.includes('const command = isWindows ? "where codewhale" : "which codewhale";'),
+    cwSrc46.includes('if (content) config = parseTOML(content);'),
+    cwSrc46.includes('return content.includes("managed by YurRouter") || content.includes("localhost:20129");'),
+    cwSrc46.includes('message: "CodeWhale CLI is not installed",'),
+    cwSrc46.includes('return NextResponse.json({ error: { message: err.message } }, { status: 500 });'),
+  ], [true, true, true, true, true, true, true]);
+  check("batch46 source assert forge settings", [
+    forgeSrc46.includes('const getForgeDir = () => path.join(os.homedir(), ".forge");'),
+    forgeSrc46.includes('const getForgeConfigPath = () => path.join(getForgeDir(), "config.toml");'),
+    forgeSrc46.includes('const command = isWindows ? "where forge" : "which forge";'),
+    forgeSrc46.includes('if (content) config = parseTOML(content);'),
+    forgeSrc46.includes('return content.includes("managed by YurRouter") || content.includes("localhost:20129");'),
+    forgeSrc46.includes('message: "ForgeCode CLI is not installed",'),
+    forgeSrc46.includes('return NextResponse.json({ error: { message: err.message } }, { status: 500 });'),
+  ], [true, true, true, true, true, true, true]);
+  check("batch46 source assert jcode settings", [
+    jcodeSrc46.includes('const getJcodeConfigDir = () => path.join(os.homedir(), ".jcode");'),
+    jcodeSrc46.includes('const getConfigPath = () => path.join(getJcodeConfigDir(), "config.toml");'),
+    jcodeSrc46.includes('const command = isWindows ? "where jcode" : "which jcode";'),
+    jcodeSrc46.includes('return parseTOML(content);'),
+    jcodeSrc46.includes('return { providers: {} };'),
+    jcodeSrc46.includes('if (!config || !config.providers) return false;'),
+    jcodeSrc46.includes('if (providers["yurrouter"]) return true;'),
+    jcodeSrc46.includes('if (provider.base_url && provider.base_url.includes("localhost:20129")) {'),
+    jcodeSrc46.includes('message: "jcode not installed. Install via: curl -fsSL https://raw.githubusercontent.com/1jehuang/jcode/master/scripts/install.sh | bash",'),
+  ], [true, true, true, true, true, true, true, true, true]);
+  // Ketiganya BUKAN LOCAL_ONLY_PATHS: guard umum (401 Unauthorized),
+  // bukan 403 local-only seperti cowork-settings.
+  check("batch46 bukan local-only di dashboardGuard", [
+    guardSrc46.includes('const LOCAL_ONLY_PATHS = ['),
+    guardSrc46.includes('"/api/cli-tools/cowork-settings"'),
+    !guardSrc46.includes('"/api/cli-tools/codewhale-settings"'),
+    !guardSrc46.includes('"/api/cli-tools/forge-settings"'),
+    !guardSrc46.includes('"/api/cli-tools/jcode-settings"'),
+  ], [true, true, true, true, true]);
+
+  const { parseTOML: parseToml46 } = await import("confbox");
+  const binFake46 = path.join(tmp, "bin46-fake");
+  const binEmpty46 = path.join(tmp, "bin46-empty");
+  fs.mkdirSync(binFake46, { recursive: true });
+  fs.mkdirSync(binEmpty46, { recursive: true });
+  for (const name of ["codewhale", "forge", "jcode"]) {
+    fs.writeFileSync(path.join(binFake46, name),
+      "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  }
+  const PATH46_INSTALLED = `${binFake46}:/usr/bin:/bin`;
+  const PATH46_NOT = `${binEmpty46}:/usr/bin:/bin`;
+  const write46 = (file, content) => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, content);
+  };
+  const h46Cw = "/api/cli-tools/codewhale-settings";
+  const h46Forge = "/api/cli-tools/forge-settings";
+  const h46Jcode = "/api/cli-tools/jcode-settings";
+  const CW_MSG46 = "CodeWhale CLI is not installed";
+  const FORGE_MSG46 = "ForgeCode CLI is not installed";
+  const JCODE_MSG46 = "jcode not installed. Install via: curl -fsSL https://raw.githubusercontent.com/1jehuang/jcode/master/scripts/install.sh | bash";
+  const refTomlTool46 = (home, tool, notInstalled, whichOk) => {
+    const configPath = path.join(home, `.${tool}`, "config.toml");
+    let installed = whichOk;
+    if (!installed) {
+      try { fs.accessSync(configPath); installed = true; } catch { installed = false; }
+    }
+    if (!installed) {
+      return { installed: false, config: null, message: notInstalled };
+    }
+    let content = null;
+    try { content = fs.readFileSync(configPath, "utf-8"); } catch { content = null; }
+    let config = null;
+    try { if (content) config = parseToml46(content); } catch {}
+    const hasYurRouter = content
+      ? (content.includes("managed by YurRouter")
+        || content.includes("localhost:20129"))
+      : false;
+    return { installed: true, config, hasYurRouter, configPath };
+  };
+  const refJcode46 = (home, whichOk) => {
+    const configDir = path.join(home, ".jcode");
+    const configPath = path.join(configDir, "config.toml");
+    let installed = whichOk;
+    if (!installed) {
+      try { fs.accessSync(configDir); installed = true; } catch { installed = false; }
+    }
+    if (!installed) {
+      return { installed: false, message: JCODE_MSG46 };
+    }
+    let config;
+    try {
+      const content = fs.readFileSync(configPath, "utf-8");
+      config = parseToml46(content);
+    } catch {
+      config = { providers: {} };
+    }
+    let hasYurRouter = false;
+    if (config && config.providers) {
+      const providers = config.providers;
+      if (providers["yurrouter"]) {
+        hasYurRouter = true;
+      } else {
+        for (const [name, provider] of Object.entries(providers)) {
+          if (provider.base_url
+            && provider.base_url.includes("localhost:20129")) {
+            hasYurRouter = true;
+            break;
+          }
+        }
+      }
+    }
+    return { installed: true, config, hasYurRouter, configPath };
+  };
+
+  const CODEWHALE46_CONFIG = `# CodeWhale config - managed by YurRouter
+"2" = "dua"
+"10" = "sepuluh"
+z = "akhir"
+[tools]
+enabled = true
+[openai]
+base_url = "http://localhost:20129/v1"
+api_key = "rahasia-dummy"
+model = "yurrouter/model"
+[nested]
+a.b = 1
+nums = [1, 1.0, 1.5, 1e3, -0.0, 0x10, 0o7, 0b101, 1_000]
+inline = { x = 1, y = { "2" = "b", "1" = "a" } }
+esc = "tab\\there\\u00e9"
+lit = 'raw\\path'
+ml = """
+line1
+line2"""
+[[servers]]
+name = "satu"
+[[servers]]
+name = "dua"
+`;
+  const FORGE46_CONFIG = `# Forge config
+model = "forge-model"
+"10" = 10
+"2" = 2
+[models.default]
+provider = "yurrouter"
+base_url = "http://localhost:20129/v1"
+[providers]
+[providers.yurrouter]
+type = "openai"
+a.b.c = 3
+a.b.d = 4
+`;
+  const JCODE46_CONFIG = `# Jcode config
+"10" = "sepuluh"
+"2" = "dua"
+[providers.alpha]
+type = "openai-compatible"
+base_url = "https://api.example.invalid/v1"
+[providers.beta]
+base_url = "http://localhost:20129/v1"
+[providers.gamma]
+base_url = "http://127.0.0.1:20129/v1"
+extra = { nested = [true, { k = "v" }], num = 1.0 }
+`;
+  const home46 = path.join(tmp, "home46");
+  const cwPath46 = path.join(home46, ".codewhale", "config.toml");
+  const forgePath46 = path.join(home46, ".forge", "config.toml");
+  const jcodePath46 = path.join(home46, ".jcode", "config.toml");
+  write46(cwPath46, CODEWHALE46_CONFIG);
+  write46(forgePath46, FORGE46_CONFIG);
+  write46(jcodePath46, JCODE46_CONFIG);
+
+  const cli46 = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    HOME: home46, PATH: PATH46_NOT,
+  });
+  try {
+    const rCw46 = await rawReq(cli46.port, h46Cw, auth);
+    const refCw46 = refTomlTool46(home46, "codewhale", CW_MSG46, false);
+    check("codewhale-settings terpasang persis referensi + urutan kunci",
+      [rCw46.status, rCw46.headers.vary,
+       Object.keys(rCw46.json || {}), rCw46.json],
+      [200, "Origin",
+       ["installed", "config", "hasYurRouter", "configPath"], refCw46]);
+    const rForge46 = await rawReq(cli46.port, h46Forge, auth);
+    const refForge46 = refTomlTool46(home46, "forge", FORGE_MSG46, false);
+    check("forge-settings terpasang persis referensi + urutan kunci",
+      [rForge46.status, rForge46.headers.vary,
+       Object.keys(rForge46.json || {}), rForge46.json],
+      [200, "Origin",
+       ["installed", "config", "hasYurRouter", "configPath"], refForge46]);
+    const rJcode46 = await rawReq(cli46.port, h46Jcode, auth);
+    const refJcode46a = refJcode46(home46, false);
+    check("jcode-settings terpasang persis referensi + urutan kunci",
+      [rJcode46.status, rJcode46.headers.vary,
+       Object.keys(rJcode46.json || {}), rJcode46.json],
+      [200, "Origin",
+       ["installed", "config", "hasYurRouter", "configPath"], refJcode46a]);
+    check("codewhale-settings urutan kunci TOML integer + nested",
+      [Object.keys(rCw46.json?.config || {}),
+       Object.keys(rCw46.json?.config?.nested?.inline || {}),
+       Object.keys(rCw46.json?.config?.nested?.inline?.y || {}),
+       rCw46.json?.config?.servers],
+      [["2", "10", "z", "tools", "openai", "nested", "servers"],
+       ["x", "y"], ["1", "2"],
+       [{ name: "satu" }, { name: "dua" }]]);
+    check("codewhale-settings nilai angka, escape, literal, multiline",
+      [rCw46.json?.config?.nested?.nums,
+       rCw46.json?.config?.nested?.esc,
+       rCw46.json?.config?.nested?.lit,
+       rCw46.json?.config?.nested?.ml,
+       rCw46.json?.config?.nested?.a],
+      [[1, 1, 1.5, 1000, 0, 16, 7, 5, 1000],
+       "tab\there\u00e9", "raw\\path", "line1\nline2", { b: 1 }]);
+    check("forge-settings urutan kunci + dotted key",
+      [Object.keys(rForge46.json?.config || {}),
+       rForge46.json?.config?.providers?.yurrouter],
+      [["2", "10", "model", "models", "providers"],
+       { type: "openai", a: { b: { c: 3, d: 4 } } }]);
+    check("jcode-settings urutan kunci + providers",
+      [Object.keys(rJcode46.json?.config || {}),
+       Object.keys(rJcode46.json?.config?.providers || {}),
+       rJcode46.json?.config?.providers?.gamma],
+      [["2", "10", "providers"], ["alpha", "beta", "gamma"],
+       { base_url: "http://127.0.0.1:20129/v1",
+         extra: { nested: [true, { k: "v" }], num: 1 } }]);
+    check("codewhale-settings body byte-identik JSON.stringify referensi",
+      rCw46.body, JSON.stringify(refCw46));
+    check("forge-settings body byte-identik JSON.stringify referensi",
+      rForge46.body, JSON.stringify(refForge46));
+    check("jcode-settings body byte-identik JSON.stringify referensi",
+      rJcode46.body, JSON.stringify(refJcode46a));
+    for (const [label, p, ref] of [
+      ["codewhale", h46Cw, refCw46],
+      ["forge", h46Forge, refForge46],
+      ["jcode", h46Jcode, refJcode46a],
+    ]) {
+      const rQ = await rawReq(cli46.port, `${p}?x=1`, auth);
+      check(`${label}-settings query diabaikan`,
+        [rQ.status, rQ.json], [200, ref]);
+      const rCli = await rawReq(cli46.port, p,
+        { "x-9r-cli-token": CLI_TOKEN });
+      check(`${label}-settings CLI token`,
+        [rCli.status, rCli.json], [200, ref]);
+      const rAnon = await rawReq(cli46.port, p);
+      check(`${label}-settings anon 401 + vary`,
+        [rAnon.status, rAnon.json, rAnon.headers.vary],
+        [401, { error: "Unauthorized" }, "Origin"]);
+      const remote46 = { ...auth, "x-forwarded-for": "203.0.113.9" };
+      const rRemote = await rawReq(cli46.port, p, remote46);
+      check(`${label}-settings sesi valid non-lokal 200 (bukan local-only)`,
+        [rRemote.status, rRemote.json], [200, ref]);
+    }
+    check("codewhale-settings CLI token non-lokal 200",
+      [(await rawReq(cli46.port, h46Cw,
+        { "x-9r-cli-token": CLI_TOKEN,
+          "x-forwarded-for": "203.0.113.9" })).status], [200]);
+    setSettings({ requireLogin: false });
+    check("codewhale/forge/jcode requireLogin=false lokal 200 + origin asing 401",
+      [(await rawReq(cli46.port, h46Cw,
+         { host: `127.0.0.1:${cli46.port}` })).status,
+       (await rawReq(cli46.port, h46Cw,
+         { origin: "https://evil.example" })).status,
+       (await rawReq(cli46.port, h46Forge,
+         { host: `127.0.0.1:${cli46.port}` })).status,
+       (await rawReq(cli46.port, h46Forge,
+         { origin: "https://evil.example" })).status,
+       (await rawReq(cli46.port, h46Jcode,
+         { host: `127.0.0.1:${cli46.port}` })).status,
+       (await rawReq(cli46.port, h46Jcode,
+         { origin: "https://evil.example" })).status],
+      [200, 401, 200, 401, 200, 401]);
+    setSettings({ password: "$2a$hash" });
+
+    // Varian isi config TOML untuk codewhale + forge (kode GET sama).
+    for (const [tool, h46, file, msg] of [
+      ["codewhale", h46Cw, cwPath46, CW_MSG46],
+      ["forge", h46Forge, forgePath46, FORGE_MSG46],
+    ]) {
+      const original46 = tool === "codewhale"
+        ? CODEWHALE46_CONFIG : FORGE46_CONFIG;
+      for (const [label, content] of [
+        ["file hilang", null],
+        ["empty", ""],
+        ["whitespace saja", "   \n\t\n"],
+        ["komentar saja", "# hello\n"],
+        ["komentar YurRouter", "# managed by YurRouter\n"],
+        ["malformed dengan penanda", "a = 1\na = 2\n# localhost:20129\n"],
+        ["malformed tanpa penanda", "a = \n"],
+        ["BOM", "\uFEFFa = 1\n"],
+        ["integer besar", "a = 9007199254740993\n"],
+        ["max safe integer", "a = 9007199254740991\n"],
+        ["float 1234567890123456.0", "a = 1234567890123456.0\n"],
+        ["kunci integer", '"10" = 1\n"2" = 2\nz = 3\n'],
+        ["inline dan array", 'a = { b = [1, { c = "x" }], d.e = true }\n'],
+        ["inline dotted valid", "a = { b.c = 1, b.d = 2 }\n"],
+        ["inline redefinition (confbox throw)",
+          "a = { b = { c = 1 }, b.d = 2 }\n"],
+      ]) {
+        if (content === null) fs.rmSync(file, { force: true });
+        else write46(file, content);
+        const r = await rawReq(cli46.port, h46, auth);
+        const ref = refTomlTool46(home46, tool, msg, false);
+        check(`${tool}-settings ${label} sesuai referensi`,
+          [r.status, r.json, r.body],
+          [200, ref, JSON.stringify(ref)]);
+      }
+      write46(file, original46);
+      check(`${tool}-settings pulih sesudah varian`,
+        (await rawReq(cli46.port, h46, auth)).json,
+        refTomlTool46(home46, tool, msg, false));
+
+      // Fallback Node utuh: tanggal/waktu, non-finite, format float
+      // beda JS, non-UTF8, > 1 MiB, direktori.
+      const hitsFallback46 = fallbackHits;
+      for (const [label, prepare, cleanup] of [
+        ["tanggal", () => write46(file, "a = 1979-05-27\n"),
+          () => write46(file, original46)],
+        ["waktu", () => write46(file, "a = 07:32:00\n"),
+          () => write46(file, original46)],
+        ["waktu tanpa detik", () => write46(file, "a = 07:32\n"),
+          () => write46(file, original46)],
+        ["surrogate tunggal", () => write46(file, "a = \"\\uD800\"\n"),
+          () => write46(file, original46)],
+        ["inf", () => write46(file, "a = inf\n"),
+          () => write46(file, original46)],
+        ["nan", () => write46(file, "a = nan\n"),
+          () => write46(file, original46)],
+        ["float 1.0e20", () => write46(file, "a = 1.0e20\n"),
+          () => write46(file, original46)],
+        ["float 0.000001", () => write46(file, "a = 0.000001\n"),
+          () => write46(file, original46)],
+        ["non-UTF8", () => {
+          fs.rmSync(file, { force: true });
+          write46(file, Buffer.from([0xff, 0xfe, 0x00]));
+        }, () => write46(file, original46)],
+        ["file >1 MiB", () =>
+          write46(file, " ".repeat(1024 * 1024 + 10)),
+          () => write46(file, original46)],
+        ["direktori", () => {
+          fs.rmSync(file, { force: true });
+          fs.mkdirSync(file, { recursive: true });
+        }, () => {
+          fs.rmSync(file, { recursive: true, force: true });
+          write46(file, original46);
+        }],
+      ]) {
+        prepare();
+        const hits = fallbackHits;
+        const r = await rawReq(cli46.port, h46, auth);
+        cleanup();
+        check(`${tool}-settings ${label} fallback Node`,
+          [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+          [200, true, h46, hits + 1]);
+      }
+      check(`${tool}-settings jumlah fallback tepat`,
+        fallbackHits, hitsFallback46 + 11);
+      check(`${tool}-settings pulih sesudah fallback`,
+        (await rawReq(cli46.port, h46, auth)).json,
+        refTomlTool46(home46, tool, msg, false));
+    }
+
+    // Varian isi config jcode + hasYurRouter.
+    for (const [label, content] of [
+      ["file hilang", null],
+      ["kosong", ""],
+      ["komentar saja", "# c\n"],
+      ["providers.yurrouter truthy",
+        '[providers.yurrouter]\nbase_url = "https://example.invalid"\n'],
+      ["yurrouter false + provider lokal",
+        'providers.yurrouter = false\n[providers.other]\nbase_url = "http://localhost:20129/v1"\n'],
+      ["yurrouter false tanpa match",
+        'providers.yurrouter = false\n[providers.other]\nbase_url = "https://example.invalid"\n'],
+      ["providers array match",
+        'providers = [{ base_url = "http://localhost:20129/v1" }]\n'],
+      ["providers array tanpa match",
+        'providers = [{ base_url = "https://example.invalid" }, { base_url = "" }]\n'],
+      ["providers string", 'providers = "yurrouter"\n'],
+      ["providers angka", "providers = 5\n"],
+      ["providers bool", "providers = true\n"],
+      ["providers array angka", "providers = [1, 2]\n"],
+      ["tanpa providers", "a = 1\n"],
+      ["urutan integer: match lebih dulu bukan TypeError",
+        '[providers."10"]\nbase_url = 5\n[providers."2"]\nbase_url = "http://localhost:20129/v1"\n'],
+      ["malformed", "a = \n"],
+      ["base_url kosong + alpha", '[providers.a]\nbase_url = ""\n'],
+      ["float 1234567890123456.0", "a = 1234567890123456.0\n"],
+    ]) {
+      if (content === null) fs.rmSync(jcodePath46, { force: true });
+      else write46(jcodePath46, content);
+      const r = await rawReq(cli46.port, h46Jcode, auth);
+      const ref = refJcode46(home46, false);
+      check(`jcode-settings ${label} sesuai referensi`,
+        [r.status, r.json, r.body],
+        [200, ref, JSON.stringify(ref)]);
+    }
+    write46(jcodePath46, JCODE46_CONFIG);
+    check("jcode-settings pulih sesudah varian",
+      (await rawReq(cli46.port, h46Jcode, auth)).json,
+      refJcode46(home46, false));
+
+    // Fallback jcode: base_url truthy non-string (TypeError JS),
+    // urutan integer yang menaruh non-string lebih dulu, tanggal.
+    const hitsFallbackJ46 = fallbackHits;
+    for (const [label, content] of [
+      ["base_url angka TypeError", "[providers.a]\nbase_url = 5\n"],
+      ["urutan integer: non-string lebih dulu TypeError",
+        '[providers."2"]\nbase_url = 5\n[providers."10"]\nbase_url = "http://localhost:20129/v1"\n'],
+      ["tanggal", "a = 1979-05-27\n"],
+      ["surrogate tunggal", 'a = "\\uD800"\n'],
+      ["inf", "a = inf\n"],
+      ["non-UTF8", Buffer.from([0xff, 0xfe, 0x00])],
+      [">1 MiB", " ".repeat(1024 * 1024 + 10)],
+    ]) {
+      write46(jcodePath46, content);
+      const hits = fallbackHits;
+      const r = await rawReq(cli46.port, h46Jcode, auth);
+      check(`jcode-settings ${label} fallback Node`,
+        [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+        [200, true, h46Jcode, hits + 1]);
+    }
+    write46(jcodePath46, JCODE46_CONFIG);
+    check("jcode-settings jumlah fallback tepat",
+      fallbackHits, hitsFallbackJ46 + 7);
+    check("jcode-settings pulih sesudah fallback",
+      (await rawReq(cli46.port, h46Jcode, auth)).json,
+      refJcode46(home46, false));
+  } finally { cli46.child.kill(); }
+
+  // Deteksi `which` via PATH (home kosong): terpasang tanpa file config.
+  const home46b = path.join(tmp, "home46b");
+  fs.mkdirSync(home46b, { recursive: true });
+  const cli46b = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    HOME: home46b, PATH: PATH46_INSTALLED,
+  });
+  try {
+    check("which codewhale -> terpasang config null",
+      [(await rawReq(cli46b.port, h46Cw, auth)).json],
+      [refTomlTool46(home46b, "codewhale", CW_MSG46, true)]);
+    check("which forge -> terpasang config null",
+      [(await rawReq(cli46b.port, h46Forge, auth)).json],
+      [refTomlTool46(home46b, "forge", FORGE_MSG46, true)]);
+    check("which jcode -> terpasang config providers kosong",
+      [(await rawReq(cli46b.port, h46Jcode, auth)).json],
+      [refJcode46(home46b, true)]);
+    write46(path.join(home46b, ".codewhale", "config.toml"), "a = 1\n");
+    write46(path.join(home46b, ".forge", "config.toml"), "b = 2\n");
+    write46(path.join(home46b, ".jcode", "config.toml"),
+      "[providers.yurrouter]\nbase_url = \"http://localhost:20129/v1\"\n");
+    check("which + file -> config diparse",
+      [(await rawReq(cli46b.port, h46Cw, auth)).json,
+       (await rawReq(cli46b.port, h46Forge, auth)).json,
+       (await rawReq(cli46b.port, h46Jcode, auth)).json],
+      [refTomlTool46(home46b, "codewhale", CW_MSG46, true),
+       refTomlTool46(home46b, "forge", FORGE_MSG46, true),
+       refJcode46(home46b, true)]);
+  } finally { cli46b.child.kill(); }
+
+  // Tanpa which dan tanpa file/dir -> belum terpasang.
+  const home46c = path.join(tmp, "home46c");
+  fs.mkdirSync(home46c, { recursive: true });
+  const cli46c = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    HOME: home46c, PATH: PATH46_NOT,
+  });
+  try {
+    const rCwNone = await rawReq(cli46c.port, h46Cw, auth);
+    check("codewhale-settings tidak terpasang persis referensi + urutan kunci",
+      [rCwNone.status, rCwNone.headers.vary,
+       Object.keys(rCwNone.json || {}), rCwNone.json],
+      [200, "Origin", ["installed", "config", "message"],
+       refTomlTool46(home46c, "codewhale", CW_MSG46, false)]);
+    const rForgeNone = await rawReq(cli46c.port, h46Forge, auth);
+    check("forge-settings tidak terpasang persis referensi + urutan kunci",
+      [rForgeNone.status, rForgeNone.headers.vary,
+       Object.keys(rForgeNone.json || {}), rForgeNone.json],
+      [200, "Origin", ["installed", "config", "message"],
+       refTomlTool46(home46c, "forge", FORGE_MSG46, false)]);
+    const rJcodeNone = await rawReq(cli46c.port, h46Jcode, auth);
+    check("jcode-settings tidak terpasang persis referensi + urutan kunci",
+      [rJcodeNone.status, rJcodeNone.headers.vary,
+       Object.keys(rJcodeNone.json || {}), rJcodeNone.json],
+      [200, "Origin", ["installed", "message"], refJcode46(home46c, false)]);
+    write46(path.join(home46c, ".codewhale", "config.toml"), "a = 1\n");
+    check("file codewhale saja -> terpasang, lainnya belum",
+      [(await rawReq(cli46c.port, h46Cw, auth)).json,
+       (await rawReq(cli46c.port, h46Forge, auth)).json,
+       (await rawReq(cli46c.port, h46Jcode, auth)).json],
+      [refTomlTool46(home46c, "codewhale", CW_MSG46, false),
+       refTomlTool46(home46c, "forge", FORGE_MSG46, false),
+       refJcode46(home46c, false)]);
+    fs.mkdirSync(path.join(home46c, ".jcode"), { recursive: true });
+    check("dir jcode saja -> terpasang config default",
+      [(await rawReq(cli46c.port, h46Jcode, auth)).json],
+      [refJcode46(home46c, false)]);
+    fs.rmSync(path.join(home46c, ".codewhale", "config.toml"));
+    check("file codewhale dihapus -> belum terpasang lagi",
+      [(await rawReq(cli46c.port, h46Cw, auth)).json],
+      [refTomlTool46(home46c, "codewhale", CW_MSG46, false)]);
+  } finally { cli46c.child.kill(); }
+
+  // HOME relatif -> fallback Node utuh untuk ketiganya.
+  const cli46rel = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    HOME: "relative-home46", PATH: PATH46_INSTALLED,
+  });
+  try {
+    const hits = fallbackHits;
+    const rs = [];
+    for (const p of [h46Cw, h46Forge, h46Jcode]) {
+      const r = await rawReq(cli46rel.port, p, auth);
+      rs.push([r.status, r.json?.fallback, r.json?.url]);
+    }
+    check("codewhale/forge/jcode HOME relatif fallback Node",
+      [rs, fallbackHits],
+      [[[200, true, h46Cw], [200, true, h46Forge],
+        [200, true, h46Jcode]], hits + 3]);
+  } finally { cli46rel.child.kill(); }
+
+  // Varian method/path/HEAD/header ganda: fallback Node.
+  const cli46d = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    HOME: home46, PATH: PATH46_INSTALLED,
+  });
+  try {
+    for (const [base, label, encoded] of [
+      ["codewhale-settings", "codewhale", "/api/cli-tools/%63odewhale-settings"],
+      ["forge-settings", "forge", "/api/cli-tools/%66orge-settings"],
+      ["jcode-settings", "jcode", "/api/cli-tools/%6acode-settings"],
+    ]) {
+      for (const [desc, method, p] of [
+        ["POST method", "POST", `/api/cli-tools/${base}`],
+        ["DELETE method", "DELETE", `/api/cli-tools/${base}`],
+        ["PUT method", "PUT", `/api/cli-tools/${base}`],
+        ["kapital", "GET", `/API/CLI-TOOLS/${base.toUpperCase()}`],
+        ["trailing slash", "GET", `/api/cli-tools/${base}/`],
+        ["subpath", "GET", `/api/cli-tools/${base}/extra`],
+        ["persen-encode", "GET", encoded],
+      ]) {
+        const hits = fallbackHits;
+        const r = await rawReq(cli46d.port, p, auth, method);
+        check(`${label}-settings varian ${desc} fallback Node`,
+          [r.status, r.json?.fallback, r.json?.url, fallbackHits],
+          [200, true, p, hits + 1]);
+      }
+      {
+        const hits = fallbackHits;
+        const r = await rawReq(cli46d.port,
+          `/api/cli-tools/${base}`, auth, "HEAD");
+        check(`${label}-settings HEAD fallback Node`,
+          [r.status, fallbackHits], [200, hits + 1]);
+      }
+      {
+        const hits = fallbackHits;
+        const buf = await new Promise((resolve, reject) => {
+          const sock = net.connect(cli46d.port, "127.0.0.1", () => {
+            sock.write(`GET /api/cli-tools/${base} HTTP/1.1\r\n` +
+              "Host: 127.0.0.1\r\n" +
+              `Cookie: ${auth.cookie}\r\nx-yur-public: 1\r\n` +
+              "x-yur-public: 1\r\nConnection: close\r\n\r\n");
+          });
+          let data = "";
+          const timer = setTimeout(() => {
+            sock.destroy(); resolve(data);
+          }, 5000);
+          sock.on("data", (c) => data += c);
+          sock.on("end", () => { clearTimeout(timer); resolve(data); });
+          sock.on("error", (e) => { clearTimeout(timer); reject(e); });
+        });
+        check(`${label}-settings header x-yur-public ganda fallback`,
+          [buf.includes('"fallback":true'), fallbackHits],
+          [true, hits + 1]);
+      }
+    }
+  } finally { cli46d.child.kill(); }
+
+  // Mode publik: ketiga route 404 sebelum handler.
+  const pub46 = await startSidecar({
+    YUR_API_RUST: "1", DATA_DIR: dataDir, YUR_VERSION: "1.13.4",
+    YUR_PUBLIC_MODE: "1", HOME: home46, PATH: PATH46_INSTALLED,
+  });
+  try {
+    const pubHeaders46 = { "x-yur-public": "1", ...auth };
+    for (const p of [h46Cw, h46Forge, h46Jcode]) {
+      const r = await rawReq(pub46.port, p, pubHeaders46);
+      check(`mode publik ${p} 46 404`,
+        [r.status, r.json, r.headers.vary],
+        [404, { error: "Not found" }, "Origin"]);
+    }
+  } finally { pub46.child.kill(); }
+}
+
+
 mock.close();
 db.close();
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`golden-api: ${pass}/${pass + fail} pass`);
 // Total korpus dikunci persis: batch baru wajib menaikkan angka ini
 // bersama ledger paritas (docs/rust-parity-ledger.md), bukan diam-diam.
-const EXPECTED_GOLDEN_TOTAL = 2813;
+const EXPECTED_GOLDEN_TOTAL = 2967;
 if (pass + fail !== EXPECTED_GOLDEN_TOTAL) {
   console.error(`golden-api: total ${pass + fail} != terkunci ${EXPECTED_GOLDEN_TOTAL}`);
   process.exit(1);
