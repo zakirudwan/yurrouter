@@ -13,7 +13,7 @@ import { appendRequestLog, saveRequestDetail } from "@/lib/usageDb.js";
 import { decloakToolNames } from "../../utils/claudeCloaking.js";
 import { restoreToolNames } from "../../utils/opencodeFingerprint.js";
 import { ROLE, RESPONSES_ITEM } from "../../translator/schema/index.js";
-import { unmaskJsonTextForCtx } from "@/lib/yur/yurshield/unmask.js";
+import { unmaskJsonTextForCtx } from "../../../src/lib/yur/yurshield/unmask.js";
 import { readBodyTextCapped } from "../../utils/proxyShared.js";
 
 /**

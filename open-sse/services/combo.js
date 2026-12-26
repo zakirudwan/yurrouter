@@ -26,7 +26,7 @@ import {
   clearStickyComboSession,
   orderModelsByChoice,
 } from "./systemoneRouter.js";
-import { canFallbackYurShieldTrust } from "@/lib/yur/yurshield/policy.js";
+import { canFallbackYurShieldTrust } from "../../src/lib/yur/yurshield/policy.js";
 
 // Peek a 2xx combo response for real content. Returns null for non-SSE responses (leave
 // them untouched). For SSE, returns { outcome: "content"|"empty", finishReason, response }

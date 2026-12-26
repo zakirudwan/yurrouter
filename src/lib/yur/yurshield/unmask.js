@@ -493,7 +493,7 @@ export { getByPath, setByPath };
 import {
   unmaskText as unmaskLegacyText,
   createPiiUnmaskStream,
-} from "@/lib/yur/piiMasking.js";
+} from "../piiMasking.js";
 
 /** Unmask teks biasa untuk konteks YurShield maupun legacy. */
 export function unmaskTextForCtx(text, ctx, opts = {}) {

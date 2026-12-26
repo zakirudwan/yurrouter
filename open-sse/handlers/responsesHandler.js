@@ -12,7 +12,7 @@ import { HTTP_STATUS } from "../config/runtimeConfig.js";
 import { createErrorResult } from "../utils/error.js";
 import { ResponsesJsonIdleTimeoutError } from "../utils/responsesJsonIdleTimeout.js";
 import { getSettings } from "@/lib/localDb";
-import { guardYurShieldNonChat } from "@/lib/yur/yurshield/integration.js";
+import { guardYurShieldNonChat } from "../../src/lib/yur/yurshield/integration.js";
 
 /**
  * Handle /v1/responses request

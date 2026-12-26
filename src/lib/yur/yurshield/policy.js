@@ -20,8 +20,8 @@
 //
 // Kegagalan apa pun dari detektor/masking menjadi blocked (fail-closed).
 
-import { PROVIDERS } from "open-sse/config/providers.js";
-import { errorResponse, createErrorResult } from "open-sse/utils/error.js";
+import { PROVIDERS } from "../../../../open-sse/config/providers.js";
+import { errorResponse, createErrorResult } from "../../../../open-sse/utils/error.js";
 import {
   DECISIONS,
   REASON_CODES,

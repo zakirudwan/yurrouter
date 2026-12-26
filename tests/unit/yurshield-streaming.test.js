@@ -2,6 +2,7 @@
 // legacy PII, SSE placeholder terbelah, error sanitization, canary echo.
 import fs from "node:fs";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
   unmaskTextForCtx,
@@ -151,16 +152,41 @@ describe("createUnmaskStreamForCtx", () => {
   it("handler streaming/non-streaming/sseToJson/error memakai dispatcher YurShield", () => {
     const root = path.resolve(process.cwd(), "..");
     const files = {
-      "open-sse/handlers/chatCore/streamingHandler.js": "createUnmaskStreamForCtx",
-      "open-sse/handlers/chatCore/nonStreamingHandler.js": "unmaskJsonTextForCtx",
-      "open-sse/handlers/chatCore/sseToJsonHandler.js": "unmaskJsonTextForCtx",
-      "open-sse/utils/error.js": "unmaskTextForCtx",
+      "open-sse/handlers/chatCore/streamingHandler.js": ["createUnmaskStreamForCtx", "../../../src/lib/yur/yurshield/unmask.js"],
+      "open-sse/handlers/chatCore/nonStreamingHandler.js": ["unmaskJsonTextForCtx", "../../../src/lib/yur/yurshield/unmask.js"],
+      "open-sse/handlers/chatCore/sseToJsonHandler.js": ["unmaskJsonTextForCtx", "../../../src/lib/yur/yurshield/unmask.js"],
+      "open-sse/utils/error.js": ["unmaskTextForCtx", "../../src/lib/yur/yurshield/unmask.js"],
     };
-    for (const [rel, fn] of Object.entries(files)) {
+    for (const [rel, [fn, spec]] of Object.entries(files)) {
       const src = fs.readFileSync(path.join(root, rel), "utf8");
-      expect(src).toContain(`from "@/lib/yur/yurshield/unmask.js"`);
+      expect(src).toContain(`from "${spec}"`);
       expect(src).toContain(fn);
       expect(src).not.toContain("from \"@/lib/yur/piiMasking.js\"");
+    }
+  });
+
+  it("modul YurShield dan open-sse bisa di-import plain Node (tanpa alias @/ atau bare open-sse/)", () => {
+    const root = path.resolve(process.cwd(), "..");
+    const chain = [
+      "src/lib/yur/yurshield/unmask.js",
+      "src/lib/yur/yurshield/policy.js",
+      "src/lib/yur/yurshield/integration.js",
+      "src/lib/yur/yurshield/audit.js",
+      "open-sse/utils/error.js",
+      "open-sse/services/combo.js",
+    ];
+    for (const rel of chain) {
+      const src = fs.readFileSync(path.join(root, rel), "utf8");
+      expect(src).not.toMatch(/from "@\/lib\//);
+      expect(src).not.toMatch(/from "open-sse\//);
+    }
+    for (const rel of ["open-sse/utils/error.js", "open-sse/services/combo.js"]) {
+      const res = spawnSync(
+        process.execPath,
+        ["--input-type=module", "-e", `import(${JSON.stringify(path.join(root, rel))})`],
+        { cwd: root, encoding: "utf8", timeout: 30000 }
+      );
+      expect(res.status, res.stderr).toBe(0);
     }
   });
 });
