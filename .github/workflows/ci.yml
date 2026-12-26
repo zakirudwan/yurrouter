@@ -597,7 +597,9 @@ jobs:
             unit/image-generation.test.js \
             unit/headroom-tool-outputs.test.js \
             unit/codex-stt-persisted-refresh.test.js \
-            unit/oauth-modal-remote-callback.test.js; do
+            unit/oauth-modal-remote-callback.test.js \
+            unit/yurshield-masking.test.js \
+            unit/yurshield-masking-golden.test.js; do
             if [ -f "$f" ]; then files="$files $f"; else missing="$missing $f"; fi
           done
           if [ -n "$missing" ]; then
