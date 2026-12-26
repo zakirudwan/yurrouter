@@ -33,6 +33,7 @@ mod models_mut;
 mod models_read;
 mod nodes_pools_mut;
 mod notifications;
+mod onboarding;
 mod pricing;
 mod pricing_mut;
 mod providers_mut;
@@ -190,6 +191,11 @@ async fn main() {
         // Batch API #1 (flag YUR_API_RUST=1; selain itu proxy Node).
         .route("/api/health", any(api_route))
         .route("/api/version", any(api_route))
+        // Batch API #49: GET /api/init (teks statis "Initialized")
+        // + GET /api/yur/onboarding (auth penuh, flag sidebarPresets).
+        // Method lain/varian path tetap Node lewat proxy.
+        .route("/api/init", any(api_route))
+        .route("/api/yur/onboarding", any(api_route))
         .route("/api/settings/require-login", any(api_route))
         .route("/api/auth/status", any(api_route))
         // Batch API #2 berauth read-only (flag sama; selain GET
@@ -466,6 +472,7 @@ const HOP_HEADERS: &[&str] = &[
 const API_BATCH_PATHS: &[&str] = &[
     "/api/health",
     "/api/version",
+    "/api/init",
     "/api/settings/require-login",
     "/api/auth/status",
     "/api/settings",
@@ -516,6 +523,7 @@ const API_BATCH_PATHS: &[&str] = &[
     "/api/cli-tools/jcode-settings",
     "/api/yur/health",
     "/api/yur/notifications",
+    "/api/yur/onboarding",
     "/api/yur/rtk/filters",
     "/api/yur/routing/config",
     "/api/yur/evals",
@@ -597,10 +605,11 @@ fn is_api_batch_path(decoded: &str) -> bool {
         || lower.starts_with("/api/cli-tools/codewhale-settings/")
         || lower.starts_with("/api/cli-tools/forge-settings/")
         || lower.starts_with("/api/cli-tools/jcode-settings/")
-        // Subpath yur/health + notifications + rtk/filters +
+        // Subpath yur/health + notifications + onboarding + rtk/filters +
         // routing/config + evals: sama.
         || lower.starts_with("/api/yur/health/")
         || lower.starts_with("/api/yur/notifications/")
+        || lower.starts_with("/api/yur/onboarding/")
         || lower.starts_with("/api/yur/rtk/filters/")
         || lower.starts_with("/api/yur/routing/config/")
         || lower.starts_with("/api/yur/evals/")
@@ -616,7 +625,8 @@ fn is_api_batch_path(decoded: &str) -> bool {
         // Subpath tunnel/status: sama. Tunnel lain
         // (enable/disable/tailscale-*) BUKAN path batch.
         || lower.starts_with("/api/tunnel/status/")
-        // Subpath translator/load: sama.
+        // Subpath init + translator/load: sama.
+        || lower.starts_with("/api/init/")
         || lower.starts_with("/api/translator/load/")
         || lower.starts_with("/api/tags/")
         || lower.starts_with("/api/providers/search-by-model/")
@@ -1080,6 +1090,7 @@ const API_BATCH2_PATHS: &[&str] = &[
     "/api/cli-tools/hermes-settings",
     "/api/yur/health",
     "/api/yur/notifications",
+    "/api/yur/onboarding",
     "/api/yur/rtk/filters",
     "/api/yur/routing/config",
     "/api/yur/evals",
@@ -1312,6 +1323,49 @@ fn guard_detail(
     }
 }
 
+/// Gate route `authorizeTrafficInspector` (batch #49 onboarding):
+/// cookie auth_token valid + sesi penuh (TOTP/MFA). Berbeda dari
+/// guard middleware: CLI token dan requireLogin=false lokal TIDAK
+/// melewati gate ini.
+enum RouteSession {
+    Full,
+    Unauthorized,
+    MfaRequired,
+    Fallback,
+}
+
+fn route_session_full(
+    db: &yur_db::YurDb,
+    cookie: Option<&str>,
+    data_dir: Option<&std::path::Path>,
+) -> RouteSession {
+    let Some(token) = api::auth_token_cookie(cookie) else {
+        return RouteSession::Unauthorized;
+    };
+    let Some(secret) = jwt_secret(data_dir) else {
+        return RouteSession::Fallback;
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    match db.session_claims(&token, &secret, now) {
+        Ok(Some(claims)) => {
+            if claims.get("totpVerified").and_then(|v| v.as_bool()) == Some(true) {
+                RouteSession::Full
+            } else {
+                match db.mfa_enabled() {
+                    Ok(false) => RouteSession::Full,
+                    Ok(true) => RouteSession::MfaRequired,
+                    Err(_) => RouteSession::Fallback,
+                }
+            }
+        }
+        Ok(None) => RouteSession::Unauthorized,
+        Err(_) => RouteSession::Fallback,
+    }
+}
+
 /// Koneksi read-only (Batch #32 perf) dipakai ulang per thread
 /// supaya tiap request tidak membuka SQLite + menjalankan PRAGMA +
 /// memuat ulang skema. Aman untuk WAL: tiap query tetap transaksi
@@ -1445,6 +1499,60 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
         // --- handler GET
         let env = |k: &str| std::env::var(k).ok();
         match path.as_str() {
+            "/api/yur/onboarding" => {
+                // Batch #49 read-only: guard route authorizeTrafficInspector
+                // -> flag sidebarPresets 503 -> hitungan DB read-only.
+                match route_session_full(&db, cookie.as_deref(), data_dir.as_deref()) {
+                    RouteSession::Full => {}
+                    RouteSession::Unauthorized => {
+                        return Batch2::Deny(StatusCode::UNAUTHORIZED, onboarding::AUTH_REQUIRED)
+                    }
+                    RouteSession::MfaRequired => {
+                        return Batch2::Deny(StatusCode::FORBIDDEN, onboarding::MFA_REQUIRED)
+                    }
+                    RouteSession::Fallback => return Batch2::Fallback,
+                }
+                if !onboarding::settings_supported(&merged) {
+                    return Batch2::Fallback;
+                }
+                if !api::flag_enabled(onboarding::SIDEBAR_PRESETS_FLAG, &merged, &env) {
+                    return Batch2::Deny(StatusCode::SERVICE_UNAVAILABLE, onboarding::FLAG_OFF);
+                }
+                let initial_password = match std::env::var_os("INITIAL_PASSWORD") {
+                    None => None,
+                    Some(v) => match v.into_string() {
+                        Ok(s) => Some(s),
+                        // Non-UTF8: Node membaca env sebagai string;
+                        // biar Node yang memutuskan.
+                        Err(_) => return Batch2::Fallback,
+                    },
+                };
+                // getApiKeys/getCombos/getProviderConnections JS
+                // masing-masing .catch(() => []): error -> array
+                // kosong; bentuk ambigu (BLOB/integer raksasa) ->
+                // fallback Node.
+                let keys = match db.list_api_key_rows() {
+                    Ok(Some(rows)) => rows,
+                    Ok(None) => return Batch2::Fallback,
+                    Err(_) => Vec::new(),
+                };
+                let combos: Vec<serde_json::Value> = db.list_combos().unwrap_or_default();
+                let conns = match db.list_provider_connections() {
+                    Ok(Some(rows)) => rows,
+                    Ok(None) => return Batch2::Fallback,
+                    Err(_) => Vec::new(),
+                };
+                Batch2::Allow(
+                    onboarding::response(
+                        &merged,
+                        &conns,
+                        &keys,
+                        &combos,
+                        initial_password.as_deref(),
+                    ),
+                    false,
+                )
+            }
             "/api/translator/load" => {
                 // Batch #48 read-only: baca <cwd>/logs/translator/
                 // <file dari allowlist>; status 400/404/200 persis
@@ -5333,7 +5441,9 @@ async fn api_route(
     // fallback SEBELUM mode publik (Node menggabung
     // header ganda, x-yur-public ganda bukan "1" di
     // guard JS).
-    if path == "/api/key-templates"
+    if path == "/api/init"
+        || path == "/api/yur/onboarding"
+        || path == "/api/key-templates"
         || path == "/api/models"
         || path == "/api/pricing"
         || path == "/api/usage/chart"
@@ -5429,6 +5539,16 @@ async fn api_route(
             Some(v) => json_response(&api::version(v)),
             None => proxy(State(state), ConnectInfo(peer), req).await,
         };
+    }
+    if path == "/api/init" {
+        // Batch #49: route.js mengembalikan teks statis
+        // "Initialized" 200 (tanpa auth; PUBLIC_API_PATHS).
+        let mut r = Response::new(Body::from("Initialized"));
+        *r.status_mut() = StatusCode::OK;
+        let h = r.headers_mut();
+        h.insert("content-type", "text/plain;charset=UTF-8".parse().unwrap());
+        h.insert("vary", "Origin".parse().unwrap());
+        return r;
     }
     if path == "/api/headroom/extras"
         && query_param(req.uri().query(), "log").as_deref() != Some("1")
@@ -5783,6 +5903,22 @@ mod tests {
         )));
         assert!(!is_proxy_path("/api/translator/load-other"));
         assert!(!is_proxy_path("/api/translator/save"));
+        // Batch #49: init + yur/onboarding persis + varian/subpath
+        // fallback, traversal/tetangga bukan.
+        assert!(is_proxy_path("/api/init"));
+        assert!(is_proxy_path("/API/INIT/"));
+        assert!(is_proxy_path("/api/init/extra"));
+        assert!(!is_proxy_path(r"/api/init\..\settings"));
+        assert!(!is_proxy_path(&percent_decode("/api/init/%2e%2e/settings")));
+        assert!(!is_proxy_path("/api/init-other"));
+        assert!(is_proxy_path("/api/yur/onboarding"));
+        assert!(is_proxy_path("/API/YUR/ONBOARDING/"));
+        assert!(is_proxy_path("/api/yur/onboarding/extra"));
+        assert!(!is_proxy_path(r"/api/yur/onboarding\..\settings"));
+        assert!(!is_proxy_path(&percent_decode(
+            "/api/yur/onboarding/%2e%2e/settings"
+        )));
+        assert!(!is_proxy_path("/api/yur/onboarding-other"));
         // Batch #47: all-statuses persis + varian/subpath
         // fallback, traversal/tetangga bukan.
         assert!(is_proxy_path("/api/cli-tools/all-statuses"));
