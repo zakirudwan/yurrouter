@@ -30,6 +30,7 @@ const raw = REGISTRY.map((r) => ({
   id: r.id,
   uiAlias: r.uiAlias,
   alias: r.alias,
+  aliases: r.aliases,
   display: r.display && {
     name: r.display.name,
     icon: r.display.icon,
@@ -47,6 +48,7 @@ const raw = REGISTRY.map((r) => ({
   // serviceKinds; urutan diturunkan Rust dari MEDIA_KIND_FROM_CONFIG.
   configKeys: CONFIG_KEYS.filter((k) => r[k] !== undefined),
   baseUrls: baseUrls(r),
+  transportHeaders: r.transport ? r.transport.headers : undefined,
   authModes: r.authModes,
   authType: r.authType,
   hasFree: r.hasFree,
