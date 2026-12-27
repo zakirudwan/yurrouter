@@ -162,18 +162,66 @@ pub fn auth_status(settings: &Value, claims: Option<&Value>) -> Value {
     })
 }
 
-/// Cookie auth_token dari header Cookie (pasangan pertama yang cocok;
-/// nilai boleh dikutip "..." seperti browser/Next).
-pub fn auth_token_cookie(cookie_header: Option<&str>) -> Option<String> {
-    for part in cookie_header?.split(';') {
-        let part = part.trim();
-        if let Some(v) = part.strip_prefix("auth_token=") {
-            // Kemunculan pertama menang (cookies().get Next).
-            let v = v.trim().trim_matches('"');
-            return (!v.is_empty()).then(|| v.to_string());
+/// `decodeURIComponent` JS: decode `%XX` (tidak mengubah `+`), None bila
+/// escape rusak atau byte hasil bukan UTF-8 valid.
+fn decode_uri_component(s: &str) -> Option<String> {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    let hex = |b: u8| -> Option<u8> {
+        match b {
+            b'0'..=b'9' => Some(b - b'0'),
+            b'a'..=b'f' => Some(b - b'a' + 10),
+            b'A'..=b'F' => Some(b - b'A' + 10),
+            _ => None,
+        }
+    };
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let hi = hex(*bytes.get(i + 1)?)?;
+            let lo = hex(*bytes.get(i + 2)?)?;
+            out.push((hi << 4) | lo);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
         }
     }
-    None
+    String::from_utf8(out).ok()
+}
+
+/// Cookie auth_token dari header Cookie, mencerminkan `parseCookie` di
+/// `@edge-runtime/cookies` yang dipakai Next `RequestCookies`
+/// (`cookie.split(/; */)`, `decodeURIComponent`, pasangan terakhir menang;
+/// nilai tidak di-trim dan tanda kutip bukan bagian dari nilai).
+pub fn auth_token_cookie(cookie_header: Option<&str>) -> Option<String> {
+    let header = cookie_header?;
+    let mut value: Option<String> = None;
+    for (i, raw) in header.split(';').enumerate() {
+        // Regex `/; */`: hanya spasi setelah `;` yang dikonsumsi, bukan tab
+        // atau spasi sebelum `;`.
+        let pair = if i == 0 {
+            raw
+        } else {
+            raw.trim_start_matches(' ')
+        };
+        if pair.is_empty() {
+            continue;
+        }
+        let (key, raw_value) = match pair.find('=') {
+            Some(eq) => (&pair[..eq], &pair[eq + 1..]),
+            None => (pair, "true"),
+        };
+        let Some(decoded) = decode_uri_component(raw_value) else {
+            continue;
+        };
+        if key == "auth_token" {
+            value = Some(decoded);
+        }
+    }
+    // Route JS memakai `cookies.get(...)?.value || null`: nilai kosong
+    // diperlakukan sama dengan tidak ada.
+    value.filter(|v| !v.is_empty())
 }
 
 // ===== Batch API routes Rust #2 (docs/rust-api-batch2-spec.md) =====
@@ -1614,6 +1662,37 @@ mod tests {
         assert_eq!(auth_token_cookie(Some("auth_token=")), None);
         assert_eq!(auth_token_cookie(None), None);
         assert_eq!(auth_token_cookie(Some("xauth_token=zzz")), None);
+        // RequestCookies Next: pasangan terakhir menang, nilai di-decode,
+        // kutip/spasi dipertahankan, decode gagal melewati pasangan itu.
+        assert_eq!(
+            auth_token_cookie(Some("auth_token=A; auth_token=B")).as_deref(),
+            Some("B")
+        );
+        assert_eq!(
+            auth_token_cookie(Some("auth_token=A;  auth_token=C")).as_deref(),
+            Some("C")
+        );
+        assert_eq!(
+            auth_token_cookie(Some("auth_token=A%2EB")).as_deref(),
+            Some("A.B")
+        );
+        assert_eq!(
+            auth_token_cookie(Some("auth_token=\"A\"")).as_deref(),
+            Some("\"A\"")
+        );
+        assert_eq!(
+            auth_token_cookie(Some("auth_token=A ")).as_deref(),
+            Some("A ")
+        );
+        assert_eq!(
+            auth_token_cookie(Some("auth_token=A; auth_token=%ZZ")).as_deref(),
+            Some("A")
+        );
+        assert_eq!(
+            auth_token_cookie(Some("auth_token=A; auth_token=")).as_deref(),
+            None
+        );
+        assert_eq!(auth_token_cookie(Some("auth_token=%E9")), None);
     }
 
     #[test]

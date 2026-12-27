@@ -17,6 +17,7 @@ mod api;
 mod auto_promote;
 mod auto_tune;
 mod batch54;
+mod batch55;
 mod catalog;
 mod chat;
 mod claude_settings;
@@ -255,6 +256,12 @@ async fn main() {
         .route("/api/auth/saml/metadata", any(api_route))
         .route("/api/yur/fx-rate", any(api_route))
         .route("/api/providers/web-login", any(api_route))
+        // Batch API #55: GET /api/yur/traffic + GET
+        // /api/yur/traffic/[id] (Traffic Inspector) read-only.
+        // GET /api/yur/traffic/stream (SSE) tetap Node; method
+        // lain/varian path tetap Node lewat proxy.
+        .route("/api/yur/traffic", any(api_route))
+        .route("/api/yur/traffic/{id}", any(traffic_id_route))
         // Batch API #12: PUT {isActive} + DELETE
         // providers/:id (flag tulis); batch #14 GET by id
         // read-only (flag API); statis/method lain Node.
@@ -533,6 +540,7 @@ const API_BATCH_PATHS: &[&str] = &[
     "/api/usage/export",
     "/api/auth/saml/metadata",
     "/api/yur/fx-rate",
+    "/api/yur/traffic",
     "/api/usage/stats",
     "/api/usage/history",
     "/api/usage/keys",
@@ -636,6 +644,9 @@ fn is_api_batch_path(decoded: &str) -> bool {
         || lower.starts_with("/api/auth/saml/metadata/")
         || lower.starts_with("/api/providers/web-login/")
         || lower.starts_with("/api/yur/fx-rate/")
+        // Batch #55: traffic + subpath (stream, varian, traversal
+        // ditolak Aturan 404 existing).
+        || lower.starts_with("/api/yur/traffic/")
         // Subpath usage/stats + usage/history + usage/keys: sama.
         || lower.starts_with("/api/usage/stats/")
         || lower.starts_with("/api/usage/history/")
@@ -1007,6 +1018,33 @@ fn error_response(status: StatusCode, msg: &str) -> Response {
     r
 }
 
+/// Seperti `percent_decode`, tetapi `None` bila ada escape `%` rusak atau
+/// hasil byte bukan UTF-8 valid. Dipakai bila semantik Next
+/// (`decodeURIComponent` melempar `DecodeError` -> /400) tidak
+/// dicerminkan dan harus fallback ke Node.
+fn percent_decode_strict(s: &str) -> Option<String> {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' {
+            if i + 2 >= b.len() {
+                return None;
+            }
+            let hex = |c: u8| (c as char).to_digit(16);
+            let (Some(h), Some(l)) = (hex(b[i + 1]), hex(b[i + 2])) else {
+                return None;
+            };
+            out.push((h * 16 + l) as u8);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
 fn percent_decode(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
@@ -1129,6 +1167,7 @@ const API_BATCH2_PATHS: &[&str] = &[
     "/api/usage/request-details",
     "/api/usage/export",
     "/api/yur/fx-rate",
+    "/api/yur/traffic",
     "/api/usage/stats",
     "/api/usage/history",
     "/api/usage/keys",
@@ -1682,6 +1721,33 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
                         ],
                     ),
                     None => Batch2::Fallback,
+                }
+            }
+            "/api/yur/traffic" => {
+                // Batch #55 read-only: gate sesi penuh MFA-aware
+                // authorizeTrafficInspector, lalu list usageHistory +
+                // yurRoutingLog (100 keputusan, filter JS).
+                match route_session_full(&db, cookie.as_deref(), data_dir.as_deref()) {
+                    RouteSession::Full => {}
+                    RouteSession::Unauthorized => {
+                        return Batch2::Deny(StatusCode::UNAUTHORIZED, onboarding::AUTH_REQUIRED)
+                    }
+                    RouteSession::MfaRequired => {
+                        return Batch2::Deny(StatusCode::FORBIDDEN, onboarding::MFA_REQUIRED)
+                    }
+                    RouteSession::Fallback => return Batch2::Fallback,
+                }
+                let raw = batch55::RawTrafficQuery::from_query(query.as_deref());
+                match batch55::list_traffic(&db, &raw) {
+                    batch55::ListOutcome::Ok(v) => Batch2::Allow(v, false),
+                    batch55::ListOutcome::BadRequest(msg) => {
+                        Batch2::Reply(StatusCode::BAD_REQUEST, serde_json::json!({ "error": msg }))
+                    }
+                    batch55::ListOutcome::ServerError => Batch2::Reply(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        serde_json::json!({ "error": batch55::LIST_ERROR }),
+                    ),
+                    batch55::ListOutcome::Fallback => Batch2::Fallback,
                 }
             }
             "/api/providers/web-login" => {
@@ -4976,6 +5042,131 @@ async fn by_id_read(state: AppState, peer: SocketAddr, req: Request, kind: ByIdK
     }
 }
 
+/// /api/yur/traffic/:id — Batch #55 GET read-only Traffic
+/// Inspector detail (`usage-<n>`, `details-<id>`, `routing-<n>`).
+/// `stream` (SSE) dan varian lain tetap Node.
+async fn traffic_id_route(
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    req: Request,
+) -> Response {
+    if !state.api_rust {
+        return proxy(State(state), ConnectInfo(peer), req).await;
+    }
+    let path = req.uri().path().to_string();
+    let seg = path.strip_prefix("/api/yur/traffic/").unwrap_or("");
+    // Escape `%` rusak / hasil non-UTF8: Next melempar DecodeError sebelum
+    // route handler -> fallback Node.
+    let Some(id) = percent_decode_strict(seg) else {
+        return proxy(State(state), ConnectInfo(peer), req).await;
+    };
+    if *req.method() != axum::http::Method::GET || id == "stream" || !id_mirrorable(&id) {
+        return proxy(State(state), ConnectInfo(peer), req).await;
+    }
+    let headers = req.headers().clone();
+    // Header auth penting ganda / nilai non-UTF8: semantik
+    // gabung/latin1 Node tidak dicerminkan -> fallback.
+    let headers_ok = headers.values().all(|v| v.to_str().is_ok())
+        && ["cookie", "x-9r-cli-token", "x-yur-public", "host", "origin"]
+            .iter()
+            .all(|name| headers.get_all(*name).iter().count() <= 1);
+    if !headers_ok {
+        return proxy(State(state), ConnectInfo(peer), req).await;
+    }
+    if state.public_mode && headers.get("x-yur-public").and_then(|v| v.to_str().ok()) == Some("1") {
+        return batch2_deny(StatusCode::NOT_FOUND, "Not found");
+    }
+    let local = is_local_request(peer, &headers);
+    let cookie = headers
+        .get("cookie")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+    let cli_token = headers
+        .get("x-9r-cli-token")
+        .and_then(|v| v.to_str().ok())
+        .filter(|v| !v.is_empty())
+        .map(str::to_string);
+    let db_path = state.db_path.clone();
+    let data_dir = state.data_dir.clone();
+    let headroom_url = state.headroom_url.clone();
+    let outcome = tokio::task::spawn_blocking(move || -> Batch2 {
+        let Some(db) = cached_readonly_db(&db_path) else {
+            return Batch2::Fallback;
+        };
+        let Ok(raw) = db.settings_raw() else {
+            return Batch2::Fallback;
+        };
+        if !raw.is_object() {
+            return Batch2::Fallback;
+        }
+        let merged = api::merge_settings(&raw, &headroom_url);
+        match guard_allows(
+            &db,
+            &merged,
+            cli_token.as_deref(),
+            cookie.as_deref(),
+            local,
+            data_dir.as_deref(),
+        ) {
+            Guard::Allow => {}
+            Guard::Deny => return Batch2::Deny(StatusCode::UNAUTHORIZED, "Unauthorized"),
+            Guard::Fallback => return Batch2::Fallback,
+        }
+        match route_session_full(&db, cookie.as_deref(), data_dir.as_deref()) {
+            RouteSession::Full => {}
+            RouteSession::Unauthorized => {
+                return Batch2::Deny(StatusCode::UNAUTHORIZED, onboarding::AUTH_REQUIRED)
+            }
+            RouteSession::MfaRequired => {
+                return Batch2::Deny(StatusCode::FORBIDDEN, onboarding::MFA_REQUIRED)
+            }
+            RouteSession::Fallback => return Batch2::Fallback,
+        }
+        match batch55::detail_traffic(&db, &id) {
+            batch55::DetailOutcome::Ok(v) => Batch2::Allow(v, false),
+            batch55::DetailOutcome::BadRequest(msg) => {
+                Batch2::DenyString(StatusCode::BAD_REQUEST, msg)
+            }
+            batch55::DetailOutcome::NotFound(msg) => Batch2::DenyString(StatusCode::NOT_FOUND, msg),
+            batch55::DetailOutcome::ServerError => Batch2::Reply(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                serde_json::json!({ "error": batch55::DETAIL_ERROR }),
+            ),
+            batch55::DetailOutcome::Fallback => Batch2::Fallback,
+        }
+    })
+    .await
+    .unwrap_or(Batch2::Fallback);
+    match outcome {
+        Batch2::Allow(v, _) => {
+            let mut r = json_response(&v);
+            r.headers_mut().insert("vary", "Origin".parse().unwrap());
+            r
+        }
+        Batch2::Reply(status, v) => {
+            let mut r = json_response(&v);
+            *r.status_mut() = status;
+            r.headers_mut().insert("vary", "Origin".parse().unwrap());
+            r
+        }
+        Batch2::Raw(status, body, headers) => {
+            let mut r = Response::new(Body::from(body));
+            *r.status_mut() = status;
+            let h = r.headers_mut();
+            for (name, value) in headers {
+                if let Ok(v) = value.parse::<axum::http::HeaderValue>() {
+                    h.insert(name, v);
+                }
+            }
+            h.insert("vary", "Origin".parse().unwrap());
+            r
+        }
+        Batch2::Deny(status, msg) => batch2_deny(status, msg),
+        Batch2::DenyString(status, msg) => batch2_deny(status, &msg),
+        Batch2::Fallback => proxy(State(state), ConnectInfo(peer), req).await,
+    }
+}
+
 /// /api/keys/:id — PUT/DELETE batch #11, GET by id
 /// batch #14; method lain tetap Node.
 async fn key_id_route(
@@ -5934,6 +6125,7 @@ async fn api_route(
         || path == "/api/usage/chart"
         || path == "/api/usage/request-details"
         || path == "/api/usage/export"
+        || path == "/api/yur/traffic"
         || path == "/api/auth/saml/metadata"
         || path == "/api/providers/web-login"
         || path == "/api/yur/fx-rate"
@@ -6130,6 +6322,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn percent_decode_strict_escape_rusak() {
+        assert_eq!(percent_decode_strict("%C3%A9").as_deref(), Some("é"));
+        assert_eq!(percent_decode_strict("usage-1").as_deref(), Some("usage-1"));
+        assert_eq!(
+            percent_decode_strict("%75sage-1").as_deref(),
+            Some("usage-1")
+        );
+        assert_eq!(percent_decode_strict("%ZZ"), None);
+        assert_eq!(percent_decode_strict("usage-%ZZ"), None);
+        assert_eq!(percent_decode_strict("%a"), None);
+        assert_eq!(percent_decode_strict("%"), None);
+        assert_eq!(percent_decode_strict("%FF"), None);
+        assert_eq!(percent_decode_strict("%E0%80%80"), None);
+        assert_eq!(percent_decode_strict("a+b"), Some("a+b".to_string()));
+    }
+
+    #[test]
     fn percent_decode_byte_aman_non_ascii() {
         assert_eq!(percent_decode("%C3%A9"), "é");
         assert_eq!(percent_decode("%aé"), "%aé");
@@ -6228,6 +6437,14 @@ mod tests {
         assert!(is_proxy_path("/api/yur/fx-rate"));
         assert!(is_proxy_path("/API/YUR/FX-RATE/"));
         assert!(!is_proxy_path(r"/api/usage/export/..\settings"));
+        // Batch #55: traffic + subpath/stream fallback Node.
+        assert!(is_proxy_path("/api/yur/traffic"));
+        assert!(is_proxy_path("/API/YUR/TRAFFIC"));
+        assert!(is_proxy_path("/api/yur/traffic/"));
+        assert!(is_proxy_path("/api/yur/traffic/stream"));
+        assert!(is_proxy_path("/api/yur/traffic/usage-1"));
+        assert!(is_proxy_path("/api/yur/traffic/stream/extra"));
+        assert!(!is_proxy_path(r"/api/yur/traffic/..\settings"));
         // Batch #23: usage/stats + usage/history persis +
         // subpath fallback Node; stream + internal state
         // BUKAN path batch (klien tidak bisa mencapainya).
