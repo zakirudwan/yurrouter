@@ -550,6 +550,12 @@ mod tests {
         );
         assert!(parse_js_json(r#"{"x":1e308}"#).unwrap().is_some());
         assert!(parse_js_json(r#"{"x":1e21}"#).unwrap().is_some());
+        // Pola seperti eksponen di dalam string bukan angka:
+        // envelope terenkripsi/secret acak tidak boleh fallback.
+        assert_eq!(
+            parse_js_json(r#"{"iv":"abc1e309xyz","data":"1e999"}"#),
+            Some(Some(json!({"iv": "abc1e309xyz", "data": "1e999"})))
+        );
     }
 
     #[test]

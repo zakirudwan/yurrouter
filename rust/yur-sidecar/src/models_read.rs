@@ -107,41 +107,68 @@ pub fn custom_response(rows: &[(String, String)]) -> Option<Value> {
     Some(json!({ "models": models }))
 }
 
-/// Angka JSON overflow (1e999, digit raksasa) yang
+/// Angka JSON overflow (1e999, 9e308, digit raksasa) yang
 /// JSON.parse JS terima sebagai Infinity tapi serde
-/// tolak. Pindai konservatif: kemunculan di dalam
-/// string pun fallback (aman, hanya kehilangan subset).
+/// tolak. Hanya literal angka di luar string JSON:
+/// teks di dalam string (mis. ciphertext base64, API key,
+/// URL) tidak pernah menjadi angka JS, jadi tidak boleh
+/// memicu fallback.
 pub(crate) fn has_overflow_exponent(s: &str) -> bool {
     let b = s.as_bytes();
-    let mut digit_run = 0usize;
-    for (i, c) in b.iter().enumerate() {
-        if c.is_ascii_digit() {
-            digit_run += 1;
-            if digit_run > 320 {
+    let mut in_str = false;
+    let mut escaped = false;
+    let mut i = 0usize;
+    while i < b.len() {
+        let c = b[i];
+        if in_str {
+            if escaped {
+                escaped = false;
+            } else if c == b'\\' {
+                escaped = true;
+            } else if c == b'"' {
+                in_str = false;
+            }
+            i += 1;
+            continue;
+        }
+        if c == b'"' {
+            in_str = true;
+            i += 1;
+            continue;
+        }
+        if c == b'-' || c.is_ascii_digit() {
+            let start = i;
+            if c == b'-' {
+                i += 1;
+            }
+            let int_start = i;
+            while i < b.len() && b[i].is_ascii_digit() {
+                i += 1;
+            }
+            if i == int_start {
+                continue;
+            }
+            if i < b.len() && b[i] == b'.' {
+                i += 1;
+                while i < b.len() && b[i].is_ascii_digit() {
+                    i += 1;
+                }
+            }
+            if i < b.len() && (b[i] == b'e' || b[i] == b'E') {
+                i += 1;
+                if i < b.len() && (b[i] == b'+' || b[i] == b'-') {
+                    i += 1;
+                }
+                while i < b.len() && b[i].is_ascii_digit() {
+                    i += 1;
+                }
+            }
+            if s[start..i].parse::<f64>().is_ok_and(f64::is_infinite) {
                 return true;
             }
             continue;
         }
-        digit_run = 0;
-        if (*c == b'e' || *c == b'E') && i > 0 && b[i - 1].is_ascii_digit() {
-            let mut j = i + 1;
-            if j < b.len() && (b[j] == b'+' || b[j] == b'-') {
-                j += 1;
-            }
-            let start = j;
-            while j < b.len() && b[j].is_ascii_digit() {
-                j += 1;
-            }
-            if j > start {
-                if let Ok(exp) = s[start..j].parse::<i64>() {
-                    if exp >= 309 {
-                        return true;
-                    }
-                } else {
-                    return true;
-                }
-            }
-        }
+        i += 1;
     }
     false
 }
@@ -664,5 +691,47 @@ mod tests {
         );
         // Alias raksasa fallback.
         assert!(test_results_response(&r, Some(&"a".repeat(4001))).is_none());
+    }
+
+    #[test]
+    fn overflow_exponent_abaikan_isi_string_json() {
+        // Teks di dalam string (ciphertext base64, API key,
+        // URL) bukan literal angka: tidak boleh memicu fallback.
+        assert!(!has_overflow_exponent(
+            r#"{"iv":"abc1e309xyz","cipher":"1e999999999999999999999"}"#
+        ));
+        assert!(!has_overflow_exponent(
+            r#"{"s":"a\"9e309","t":"x\\\"1e400"}"#
+        ));
+        assert!(!has_overflow_exponent(
+            r#"{"s":"é1e309日本語","t":"\u0022 1e309"}"#
+        ));
+        assert!(!has_overflow_exponent(&format!(
+            r#"{{"cipher":"{}"}}"#,
+            "9".repeat(321)
+        )));
+        // String tak tertutup tidak bocor ke pemindaian angka.
+        assert!(!has_overflow_exponent(r#"{"s":"1e309"#));
+        // Literal angka di luar string tetap terdeteksi,
+        // termasuk 9e308 yang juga overflow f64 tanpa exp >= 309.
+        assert!(has_overflow_exponent(r#"{"x":1e309}"#));
+        assert!(has_overflow_exponent(r#"{"x":1E+309}"#));
+        assert!(has_overflow_exponent(r#"{"x":9e308}"#));
+        assert!(has_overflow_exponent(r#"{"x":-9e308}"#));
+        assert!(!has_overflow_exponent(r#"{"x":1e308}"#));
+        assert!(!has_overflow_exponent(r#"{"x":0e309}"#));
+        assert!(has_overflow_exponent(r#"{"arr":[1e999]}"#));
+        assert!(has_overflow_exponent(&format!(
+            r#"{{"x":{}}}"#,
+            "9".repeat(310)
+        )));
+        assert!(has_overflow_exponent(&format!(
+            r#"{{"x":{}}}"#,
+            "9".repeat(321)
+        )));
+        // String yang ditutup lalu literal overflow tetap terdeteksi;
+        // backslash escape sebelum kutip penutup tidak menelan literal.
+        assert!(has_overflow_exponent(r#"{"s":"1e309","x":1e309}"#));
+        assert!(has_overflow_exponent(r#"{"s":"x\\","x":9e308}"#));
     }
 }
