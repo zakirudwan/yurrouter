@@ -196,7 +196,7 @@ Perilaku:
 - `rust/yur-sidecar/src/main.rs`: `mod batch59;`; route
   `.route("/api/yur/free-rankings", any(api_route))` (baris 415); path masuk
   `API_BATCH_PATHS` (605), `API_BATCH2_PATHS` (1242), subpath `is_api_batch_path`
-  (716), daftar header-guard `api_route` (6504), cabang dispatch `api_batch2`
+  (716), daftar header-guard `api_route` (6510), cabang dispatch `api_batch2`
   (baris 2829): cek `locale_is_en_us_compatible()` (baris 2839, locale
   non-en-US → fallback), lalu membaca enam query dan memanggil
   `batch59::free_rankings_response` (`Some` → `Batch2::Allow(v, false)`,
