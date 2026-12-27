@@ -52,6 +52,12 @@ const raw = REGISTRY.map((r) => ({
   authModes: r.authModes,
   authType: r.authType,
   hasFree: r.hasFree,
+  // Batch API #58 (GET /api/providers/client): USAGE_SUPPORTED_PROVIDERS /
+  // USAGE_APIKEY_PROVIDERS di src/shared/constants/providers.js adalah
+  // filter feature flag registry. Disimpan apa adanya; Rust memfilter
+  // dengan js_truthy.
+  usage: r.features?.usage,
+  usageApikey: r.features?.usageApikey,
   freeQuotas: r.freeQuotas,
   freeNote: r.freeNote,
   passthroughModels: r.passthroughModels,

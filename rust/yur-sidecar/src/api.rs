@@ -857,17 +857,17 @@ pub fn js_ordered(v: &Value) -> Value {
 }
 
 /// parseJson(row.data, {}) connectionsRepo.
-fn parse_conn_data(row: &Value) -> Option<Value> {
+pub(crate) fn parse_conn_data(row: &Value) -> Option<Value> {
     match row.get("data") {
         None | Some(Value::Null) => Some(json!({})),
         Some(Value::String(s)) => {
-            // serde_json berhenti di kedalaman 128, JSON.parse JS
-            // jauh lebih dalam: nesting dalam -> fallback Node,
-            // bukan diam-diam jadi {}.
-            if json_depth(s) > 100 {
-                return None;
+            // JSON mungkin sah di JS tapi tidak di serde (surrogate
+            // tunggal, nesting dalam, overflow eksponen) -> fallback
+            // Node, bukan diam-diam jadi {}.
+            match crate::pricing::parse_js_json(s)? {
+                Some(v) => Some(v),
+                None => Some(json!({})),
             }
-            Some(serde_json::from_str(s).unwrap_or_else(|_| json!({})))
         }
         Some(other) => Some(other.clone()),
     }
@@ -1009,13 +1009,14 @@ pub(crate) fn strip_secrets_deep(v: &Value) -> Option<Value> {
     })
 }
 
-/// rowToConn + toProviderConnectionResponse; enrich nama
-/// kompatibel hanya bila `node_names` Some (route list
-/// GET /api/providers — GET by id batch #14 tanpa enrich,
-/// name kolom apa adanya). None -> fallback Node.
-fn provider_connection_response(
+/// rowToConn JS (connectionsRepo.js): spread data terdekripsi lalu
+/// overlay kolom tabel. `isActive` = `row.isActive === 1 ||
+/// row.isActive === true`; `encryptionState` + `encryptionError`
+/// sesuai hasil decryptConnectionData. None = bentuk yang tidak bisa
+/// dicerminkan (JSON JS-valid/serde-invalid,
+/// decrypt fallback) -> fallback Node.
+pub(crate) fn row_to_conn(
     row: &Value,
-    node_names: Option<&std::collections::HashMap<String, Value>>,
     source: &yur_db::conn_crypto::MasterSecretSource,
 ) -> Option<Value> {
     use yur_db::conn_crypto::{decrypt_connection_data, ConnState, DecryptOutcome};
@@ -1029,10 +1030,9 @@ fn provider_connection_response(
     for k in ["id", "provider", "authType", "name", "email", "priority"] {
         conn.insert(k.into(), col(row, k).clone());
     }
-    conn.insert(
-        "isActive".into(),
-        json!(matches!(col(row, "isActive"), Value::Number(n) if n.as_f64() == Some(1.0))),
-    );
+    let is_active = matches!(col(row, "isActive"), Value::Number(n) if n.as_f64() == Some(1.0))
+        || matches!(col(row, "isActive"), Value::Bool(true));
+    conn.insert("isActive".into(), Value::Bool(is_active));
     for k in ["createdAt", "updatedAt"] {
         conn.insert(k.into(), col(row, k).clone());
     }
@@ -1043,6 +1043,22 @@ fn provider_connection_response(
             json!(error.unwrap_or_else(|| "Gagal dekripsi".into())),
         );
     }
+    Some(Value::Object(conn))
+}
+
+/// rowToConn + toProviderConnectionResponse; enrich nama
+/// kompatibel hanya bila `node_names` Some (route list
+/// GET /api/providers — GET by id batch #14 tanpa enrich,
+/// name kolom apa adanya). None -> fallback Node.
+fn provider_connection_response(
+    row: &Value,
+    node_names: Option<&std::collections::HashMap<String, Value>>,
+    source: &yur_db::conn_crypto::MasterSecretSource,
+) -> Option<Value> {
+    let conn = match row_to_conn(row, source)? {
+        Value::Object(map) => map,
+        _ => return None,
+    };
     // Nama kompatibel (route.js) dari koneksi utuh sebelum strip.
     let provider = conn.get("provider").cloned().unwrap_or(Value::Null);
     let compatible = provider.as_str().is_some_and(|p| {

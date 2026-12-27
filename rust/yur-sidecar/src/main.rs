@@ -20,6 +20,7 @@ mod batch54;
 mod batch55;
 mod batch56;
 mod batch57;
+mod batch58;
 mod catalog;
 mod chat;
 mod claude_settings;
@@ -247,6 +248,10 @@ async fn main() {
         // Batch API #3+#4: providers (dekripsi connCrypto read-only
         // + katalog registry ?catalog=1).
         .route("/api/providers", any(api_route))
+        // Batch API #58: GET /api/providers/client read-only
+        // (sanitasi + pagination; backfill codex -> fallback Node).
+        // Method/varian lain tetap Node lewat proxy.
+        .route("/api/providers/client", any(api_route))
         // Batch API #53: GET /api/providers/model-sync read-only.
         // Method lain/varian path tetap Node lewat proxy.
         .route("/api/providers/model-sync", any(api_route))
@@ -541,6 +546,7 @@ const API_BATCH_PATHS: &[&str] = &[
     "/api/provider-nodes",
     "/api/proxy-pools",
     "/api/providers",
+    "/api/providers/client",
     "/api/providers/model-sync",
     "/api/providers/web-login",
     "/api/metrics",
@@ -1177,6 +1183,7 @@ const API_BATCH2_PATHS: &[&str] = &[
     "/api/provider-nodes",
     "/api/proxy-pools",
     "/api/providers",
+    "/api/providers/client",
     "/api/providers/model-sync",
     "/api/providers/web-login",
     "/api/metrics",
@@ -2278,6 +2285,21 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
                 let with_catalog =
                     query_param(query.as_deref(), "catalog").as_deref() == Some("1");
                 match api::providers_response(&rows, &nodes, &master_source, with_catalog) {
+                    Some(v) => Batch2::Allow(v, false),
+                    None => Batch2::Fallback,
+                }
+            }
+            "/api/providers/client" => {
+                // Batch #58 read-only: GET /api/providers/client.
+                // Sanitasi SAFE_FIELDS/SAFE_PSD_FIELDS + filter
+                // usage-eligible + sort + pagination persis route.js.
+                // BLOB/JSON ambigu, decrypt fallback, atau koneksi
+                // codex oauth yang memicu backfillCodexEmails ->
+                // Batch2::Fallback.
+                let Ok(Some(rows)) = db.list_provider_connections() else {
+                    return Batch2::Fallback;
+                };
+                match batch58::client_response(&rows, &master_source, query.as_deref()) {
                     Some(v) => Batch2::Allow(v, false),
                     None => Batch2::Fallback,
                 }
@@ -6425,6 +6447,7 @@ async fn api_route(
         || path == "/api/yur/webhooks/test"
         || path == "/api/yur/security/rate-limit"
         || path == "/api/yur/security"
+        || path == "/api/providers/client"
         || path == "/api/providers/model-sync"
         || path == "/api/yur/rtk/filters"
         || path == "/api/yur/routing/config"
@@ -6655,7 +6678,13 @@ mod tests {
         assert!(is_proxy_path("/API/PROVIDERS/abc"));
         assert!(is_proxy_path("/api/providers/abc/"));
         assert!(is_proxy_path("/api/providers/abc/models"));
+        // Batch #58: /api/providers/client statis + traversal.
+        assert!(is_proxy_path("/api/providers/client"));
+        assert!(is_proxy_path("/API/PROVIDERS/client"));
         assert!(!is_proxy_path(r"/api/providers/..\settings"));
+        assert!(!is_proxy_path(&percent_decode(
+            "/api/providers/%2e%2e%5csettings"
+        )));
         // Batch #15: /api/key-templates + /:name sama.
         assert!(is_proxy_path("/api/key-templates"));
         assert!(is_proxy_path("/api/key-templates/alpha"));
