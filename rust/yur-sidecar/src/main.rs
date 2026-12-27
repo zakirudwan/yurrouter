@@ -18,6 +18,7 @@ mod auto_promote;
 mod auto_tune;
 mod batch54;
 mod batch55;
+mod batch56;
 mod catalog;
 mod chat;
 mod claude_settings;
@@ -262,6 +263,15 @@ async fn main() {
         // lain/varian path tetap Node lewat proxy.
         .route("/api/yur/traffic", any(api_route))
         .route("/api/yur/traffic/{id}", any(traffic_id_route))
+        // Batch API #56: GET /api/providers/[id]/overrides read-only
+        // + GET /api/metrics (flag "prometheus" mati -> 503) read-only.
+        // PUT overrides, metrics flag menyala, method/varian lain tetap
+        // Node lewat proxy.
+        .route(
+            "/api/providers/{id}/overrides",
+            any(provider_overrides_route),
+        )
+        .route("/api/metrics", any(api_route))
         // Batch API #12: PUT {isActive} + DELETE
         // providers/:id (flag tulis); batch #14 GET by id
         // read-only (flag API); statis/method lain Node.
@@ -528,6 +538,7 @@ const API_BATCH_PATHS: &[&str] = &[
     "/api/providers",
     "/api/providers/model-sync",
     "/api/providers/web-login",
+    "/api/metrics",
     "/api/keys",
     "/api/models",
     "/api/models/alias",
@@ -647,6 +658,9 @@ fn is_api_batch_path(decoded: &str) -> bool {
         // Batch #55: traffic + subpath (stream, varian, traversal
         // ditolak Aturan 404 existing).
         || lower.starts_with("/api/yur/traffic/")
+        // Batch #56: metrics + subpath (varian/traversal ditolak
+        // Aturan 404 existing).
+        || lower.starts_with("/api/metrics/")
         // Subpath usage/stats + usage/history + usage/keys: sama.
         || lower.starts_with("/api/usage/stats/")
         || lower.starts_with("/api/usage/history/")
@@ -1156,6 +1170,7 @@ const API_BATCH2_PATHS: &[&str] = &[
     "/api/providers",
     "/api/providers/model-sync",
     "/api/providers/web-login",
+    "/api/metrics",
     "/api/keys",
     "/api/models",
     "/api/models/alias",
@@ -1547,6 +1562,24 @@ fn cached_readonly_db(path: &std::path::Path) -> Option<std::rc::Rc<yur_db::YurD
         .map(std::rc::Rc::new)
 }
 
+/// Baca settings mentah untuk handler Rust. None = JSON mungkin
+/// sah di JS tetapi tidak bisa dicerminkan serde (surrogate
+/// tunggal, nesting dalam, overflow exponent) -> fallback Node.
+fn settings_raw_for_route(db: &yur_db::YurDb) -> Option<serde_json::Value> {
+    let text = db.settings_raw_text().ok()?;
+    pricing::settings_json_for_route(text.as_deref())
+}
+
+/// Cermin `settings_json` (objek saja) dengan fallback yang sama.
+fn settings_obj_for_route(db: &yur_db::YurDb) -> Option<serde_json::Value> {
+    let raw = settings_raw_for_route(db)?;
+    Some(if raw.is_object() {
+        raw
+    } else {
+        serde_json::json!({})
+    })
+}
+
 enum Batch2 {
     Allow(serde_json::Value, bool), // (body, cache-control no-store)
     Reply(StatusCode, serde_json::Value),
@@ -1590,7 +1623,7 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
         let Some(db) = cached_readonly_db(&db_path) else {
             return Batch2::Fallback;
         };
-        let Ok(raw) = db.settings_raw() else {
+        let Some(raw) = settings_raw_for_route(&db) else {
             return Batch2::Fallback;
         };
         if !raw.is_object() {
@@ -1748,6 +1781,26 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
                         serde_json::json!({ "error": batch55::LIST_ERROR }),
                     ),
                     batch55::ListOutcome::Fallback => Batch2::Fallback,
+                }
+            }
+            "/api/metrics" => {
+                // Batch #56 read-only: flag "prometheus" mati ->
+                // 503 "metrics disabled\n" persis route.js. Flag
+                // menyala = renderMetrics() live -> fallback Node.
+                if batch56::metrics_disabled(&merged, &env) {
+                    Batch2::Raw(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        batch56::METRICS_DISABLED_BODY.to_string(),
+                        vec![
+                            (
+                                "content-type",
+                                batch56::METRICS_DISABLED_CONTENT_TYPE.to_string(),
+                            ),
+                            ("cache-control", "no-store".to_string()),
+                        ],
+                    )
+                } else {
+                    Batch2::Fallback
                 }
             }
             "/api/providers/web-login" => {
@@ -3143,7 +3196,7 @@ async fn combos_mutation(
         let Ok(db) = yur_db::YurDb::open_readonly(&db_path) else {
             return MutOutcome::Fallback;
         };
-        let Ok(raw) = db.settings_raw() else {
+        let Some(raw) = settings_raw_for_route(&db) else {
             return MutOutcome::Fallback;
         };
         if !raw.is_object() {
@@ -3337,7 +3390,7 @@ async fn settings_mutation(state: AppState, peer: SocketAddr, req: Request) -> R
         let Ok(db) = yur_db::YurDb::open_readonly(&db_path) else {
             return MutOutcome::Fallback;
         };
-        let Ok(raw) = db.settings_raw() else {
+        let Some(raw) = settings_raw_for_route(&db) else {
             return MutOutcome::Fallback;
         };
         if !raw.is_object() {
@@ -3461,7 +3514,7 @@ async fn nodes_pools_mutation(
         let Ok(db) = yur_db::YurDb::open_readonly(&db_path) else {
             return MutOutcome::Fallback;
         };
-        let Ok(raw) = db.settings_raw() else {
+        let Some(raw) = settings_raw_for_route(&db) else {
             return MutOutcome::Fallback;
         };
         if !raw.is_object() {
@@ -3593,7 +3646,7 @@ async fn keys_mutation(state: AppState, peer: SocketAddr, req: Request) -> Respo
         let Ok(db) = yur_db::YurDb::open_readonly(&db_path) else {
             return MutOutcome::Fallback;
         };
-        let Ok(raw) = db.settings_raw() else {
+        let Some(raw) = settings_raw_for_route(&db) else {
             return MutOutcome::Fallback;
         };
         if !raw.is_object() {
@@ -3770,7 +3823,7 @@ async fn keys_id_mutation(
         let Ok(db) = yur_db::YurDb::open_readonly(&db_path) else {
             return MutOutcome::Fallback;
         };
-        let Ok(raw) = db.settings_raw() else {
+        let Some(raw) = settings_raw_for_route(&db) else {
             return MutOutcome::Fallback;
         };
         if !raw.is_object() {
@@ -3897,7 +3950,7 @@ async fn providers_mutation(state: AppState, peer: SocketAddr, req: Request) -> 
         let Ok(db) = yur_db::YurDb::open_readonly(&db_path) else {
             return MutOutcome::Fallback;
         };
-        let Ok(raw) = db.settings_raw() else {
+        let Some(raw) = settings_raw_for_route(&db) else {
             return MutOutcome::Fallback;
         };
         if !raw.is_object() {
@@ -4092,7 +4145,7 @@ async fn providers_id_mutation(
         let Ok(db) = yur_db::YurDb::open_readonly(&db_path) else {
             return MutOutcome::Fallback;
         };
-        let Ok(raw) = db.settings_raw() else {
+        let Some(raw) = settings_raw_for_route(&db) else {
             return MutOutcome::Fallback;
         };
         if !raw.is_object() {
@@ -4274,7 +4327,7 @@ async fn nodes_pools_id_mutation(
         let Ok(db) = yur_db::YurDb::open_readonly(&db_path) else {
             return MutOutcome::Fallback;
         };
-        let Ok(raw) = db.settings_raw() else {
+        let Some(raw) = settings_raw_for_route(&db) else {
             return MutOutcome::Fallback;
         };
         if !raw.is_object() {
@@ -4455,7 +4508,7 @@ async fn models_mutation(
         let Ok(db) = yur_db::YurDb::open_readonly(&db_path) else {
             return MutOutcome::Fallback;
         };
-        let Ok(raw) = db.settings_raw() else {
+        let Some(raw) = settings_raw_for_route(&db) else {
             return MutOutcome::Fallback;
         };
         if !raw.is_object() {
@@ -4692,7 +4745,7 @@ async fn models_list_mutation(state: AppState, peer: SocketAddr, req: Request) -
         let Ok(db) = yur_db::YurDb::open_readonly(&db_path) else {
             return MutOutcome::Fallback;
         };
-        let Ok(raw) = db.settings_raw() else {
+        let Some(raw) = settings_raw_for_route(&db) else {
             return MutOutcome::Fallback;
         };
         if !raw.is_object() {
@@ -4825,7 +4878,7 @@ async fn pricing_summary(state: AppState, peer: SocketAddr, req: Request) -> Res
         let Ok(db) = yur_db::YurDb::open_readonly(&db_path) else {
             return MutOutcome::Fallback;
         };
-        let Ok(raw) = db.settings_raw() else {
+        let Some(raw) = settings_raw_for_route(&db) else {
             return MutOutcome::Fallback;
         };
         if !raw.is_object() {
@@ -4947,7 +5000,7 @@ async fn by_id_read(state: AppState, peer: SocketAddr, req: Request, kind: ByIdK
         let Ok(db) = yur_db::YurDb::open_readonly(&db_path) else {
             return Batch2::Fallback;
         };
-        let Ok(raw) = db.settings_raw() else {
+        let Some(raw) = settings_raw_for_route(&db) else {
             return Batch2::Fallback;
         };
         if !raw.is_object() {
@@ -5042,6 +5095,98 @@ async fn by_id_read(state: AppState, peer: SocketAddr, req: Request, kind: ByIdK
     }
 }
 
+/// /api/providers/:id/overrides — Batch #56 GET read-only
+/// (settings.providerOverrides + builtinHeaders registry).
+/// PUT mutasi dan method/varian lain tetap Node.
+async fn provider_overrides_route(
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    req: Request,
+) -> Response {
+    if !state.api_rust || *req.method() != axum::http::Method::GET {
+        return proxy(State(state), ConnectInfo(peer), req).await;
+    }
+    let path = req.uri().path().to_string();
+    let Some(rest) = path.strip_prefix("/api/providers/") else {
+        return proxy(State(state), ConnectInfo(peer), req).await;
+    };
+    let Some(seg) = rest.strip_suffix("/overrides") else {
+        return proxy(State(state), ConnectInfo(peer), req).await;
+    };
+    // Escape `%` rusak / hasil non-UTF8: Next melempar DecodeError
+    // sebelum route handler -> fallback Node.
+    let Some(id) = percent_decode_strict(seg) else {
+        return proxy(State(state), ConnectInfo(peer), req).await;
+    };
+    if !id_mirrorable(&id) {
+        return proxy(State(state), ConnectInfo(peer), req).await;
+    }
+    let headers = req.headers().clone();
+    let headers_ok = headers.values().all(|v| v.to_str().is_ok())
+        && ["cookie", "x-9r-cli-token", "x-yur-public", "host", "origin"]
+            .iter()
+            .all(|name| headers.get_all(*name).iter().count() <= 1);
+    if !headers_ok {
+        return proxy(State(state), ConnectInfo(peer), req).await;
+    }
+    if state.public_mode && headers.get("x-yur-public").and_then(|v| v.to_str().ok()) == Some("1") {
+        return batch2_deny(StatusCode::NOT_FOUND, "Not found");
+    }
+    let local = is_local_request(peer, &headers);
+    let cookie = headers
+        .get("cookie")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+    let cli_token = headers
+        .get("x-9r-cli-token")
+        .and_then(|v| v.to_str().ok())
+        .filter(|v| !v.is_empty())
+        .map(str::to_string);
+    let db_path = state.db_path.clone();
+    let data_dir = state.data_dir.clone();
+    let headroom_url = state.headroom_url.clone();
+    let outcome = tokio::task::spawn_blocking(move || -> Batch2 {
+        let Some(db) = cached_readonly_db(&db_path) else {
+            return Batch2::Fallback;
+        };
+        let Some(raw) = settings_raw_for_route(&db) else {
+            return Batch2::Fallback;
+        };
+        if !raw.is_object() {
+            return Batch2::Fallback;
+        }
+        let merged = api::merge_settings(&raw, &headroom_url);
+        match guard_allows(
+            &db,
+            &merged,
+            cli_token.as_deref(),
+            cookie.as_deref(),
+            local,
+            data_dir.as_deref(),
+        ) {
+            Guard::Allow => {}
+            Guard::Deny => return Batch2::Deny(StatusCode::UNAUTHORIZED, "Unauthorized"),
+            Guard::Fallback => return Batch2::Fallback,
+        }
+        match batch56::provider_overrides(&merged, &id) {
+            Some(v) => Batch2::Allow(v, false),
+            None => Batch2::Fallback,
+        }
+    })
+    .await
+    .unwrap_or(Batch2::Fallback);
+    match outcome {
+        Batch2::Allow(v, _) => {
+            let mut r = json_response(&v);
+            r.headers_mut().insert("vary", "Origin".parse().unwrap());
+            r
+        }
+        Batch2::Deny(status, msg) => batch2_deny(status, msg),
+        Batch2::Fallback => proxy(State(state), ConnectInfo(peer), req).await,
+        _ => proxy(State(state), ConnectInfo(peer), req).await,
+    }
+}
+
 /// /api/yur/traffic/:id — Batch #55 GET read-only Traffic
 /// Inspector detail (`usage-<n>`, `details-<id>`, `routing-<n>`).
 /// `stream` (SSE) dan varian lain tetap Node.
@@ -5093,7 +5238,7 @@ async fn traffic_id_route(
         let Some(db) = cached_readonly_db(&db_path) else {
             return Batch2::Fallback;
         };
-        let Ok(raw) = db.settings_raw() else {
+        let Some(raw) = settings_raw_for_route(&db) else {
             return Batch2::Fallback;
         };
         if !raw.is_object() {
@@ -5375,7 +5520,7 @@ async fn templates_mutation(
         let Ok(db) = yur_db::YurDb::open_readonly(&db_path) else {
             return MutOutcome::Fallback;
         };
-        let Ok(raw) = db.settings_raw() else {
+        let Some(raw) = settings_raw_for_route(&db) else {
             return MutOutcome::Fallback;
         };
         if !raw.is_object() {
@@ -5575,7 +5720,7 @@ async fn pricing_mutation(
         let Ok(db) = yur_db::YurDb::open_readonly(&db_path) else {
             return MutOutcome::Fallback;
         };
-        let Ok(raw) = db.settings_raw() else {
+        let Some(raw) = settings_raw_for_route(&db) else {
             return MutOutcome::Fallback;
         };
         if !raw.is_object() {
@@ -5735,7 +5880,7 @@ async fn usage_stats_route(
         let Ok(db) = yur_db::YurDb::open_readonly(&db_path) else {
             return Guarded::Fallback;
         };
-        let Ok(raw) = db.settings_raw() else {
+        let Some(raw) = settings_raw_for_route(&db) else {
             return Guarded::Fallback;
         };
         if !raw.is_object() {
@@ -5933,7 +6078,7 @@ async fn tunnel_status_route(state: AppState, peer: SocketAddr, req: Request) ->
         let Ok(db) = yur_db::YurDb::open_readonly(&db_path) else {
             return Guarded::Fallback;
         };
-        let Ok(raw) = db.settings_raw() else {
+        let Some(raw) = settings_raw_for_route(&db) else {
             return Guarded::Fallback;
         };
         if !raw.is_object() {
@@ -6126,6 +6271,7 @@ async fn api_route(
         || path == "/api/usage/request-details"
         || path == "/api/usage/export"
         || path == "/api/yur/traffic"
+        || path == "/api/metrics"
         || path == "/api/auth/saml/metadata"
         || path == "/api/providers/web-login"
         || path == "/api/yur/fx-rate"
@@ -6247,7 +6393,7 @@ async fn api_route(
         let headroom_url = state.headroom_url.clone();
         let not_configured = tokio::task::spawn_blocking(move || -> Option<bool> {
             let db = cached_readonly_db(&db_path)?;
-            let raw = db.settings_raw().ok()?;
+            let raw = settings_raw_for_route(&db)?;
             batch54::saml_not_configured(&raw, &headroom_url)
         })
         .await
@@ -6285,7 +6431,7 @@ async fn api_route(
     let want_status = path == "/api/auth/status";
     let computed = tokio::task::spawn_blocking(move || -> Option<serde_json::Value> {
         let db = yur_db::YurDb::open_readonly(&db_path).ok()?;
-        let settings = db.settings_json().ok()?;
+        let settings = settings_obj_for_route(&db)?;
         if want_status && !api::settings_types_ok(&settings) {
             return None;
         }
@@ -6445,6 +6591,16 @@ mod tests {
         assert!(is_proxy_path("/api/yur/traffic/usage-1"));
         assert!(is_proxy_path("/api/yur/traffic/stream/extra"));
         assert!(!is_proxy_path(r"/api/yur/traffic/..\settings"));
+        // Batch #56: metrics + overrides subpath fallback Node.
+        assert!(is_proxy_path("/api/metrics"));
+        assert!(is_proxy_path("/API/METRICS"));
+        assert!(is_proxy_path("/api/metrics/"));
+        assert!(is_proxy_path("/api/metrics/extra"));
+        assert!(!is_proxy_path(r"/api/metrics/..\settings"));
+        assert!(is_proxy_path("/api/providers/cc/overrides"));
+        assert!(is_proxy_path("/API/PROVIDERS/cc/OVERrides"));
+        assert!(is_proxy_path("/api/providers/cc/overrides/"));
+        assert!(!is_proxy_path(r"/api/providers/cc/..\settings"));
         // Batch #23: usage/stats + usage/history persis +
         // subpath fallback Node; stream + internal state
         // BUKAN path batch (klien tidak bisa mencapainya).

@@ -25648,6 +25648,618 @@ extra = { nested = [true, { k = "v" }], num = 1.0 }
   }
 }
 
+// ===== Batch API #56: GET /api/providers/[id]/overrides +
+// GET /api/metrics (flag "prometheus" mati) =====
+// Referensi memakai route.js asli lewat jiti di child process dengan
+// DATA_DIR khusus; status, body byte, Content-Type, Cache-Control, dan
+// Vary dibandingkan persis.
+{
+  const net56 = await import("node:net");
+  const dataDir56 = path.join(tmp, "data56");
+  fs.mkdirSync(path.join(dataDir56, "db"), { recursive: true });
+  fs.writeFileSync(path.join(dataDir56, "jwt-secret"), SECRET + "\n");
+  fs.writeFileSync(path.join(dataDir56, "machine-id"), "golden56-machine\n");
+  fs.mkdirSync(path.join(dataDir56, "auth"), { recursive: true });
+  fs.writeFileSync(path.join(dataDir56, "auth", "cli-secret"),
+    "golden56-cli-secret\n");
+
+  const CLI_TOKEN56 = createHash("sha256")
+    .update("golden56-machine" + "9r-cli-auth" + "golden56-cli-secret")
+    .digest("hex").substring(0, 16);
+
+  const db56 = new DatabaseSync(path.join(dataDir56, "db", "data.sqlite"));
+  db56.exec("PRAGMA busy_timeout = 5000;");
+  db56.exec(`
+    PRAGMA journal_mode = WAL;
+    CREATE TABLE _meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    INSERT INTO _meta VALUES ('schemaVersion', '10');
+    INSERT INTO _meta VALUES ('backupSchemaVersion', '10');
+    CREATE TABLE settings (id INTEGER PRIMARY KEY CHECK (id = 1), data TEXT NOT NULL);
+    INSERT INTO settings VALUES (1, '{"requireLogin":true}');
+    CREATE TABLE kv (scope TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL,
+      PRIMARY KEY (scope, key));
+    INSERT INTO kv VALUES ('yur', 'sessionVersion', '3');
+    INSERT INTO kv VALUES ('yur', 'revokedSessions', '{}');
+  `);
+
+  const setSettings56 = (obj) =>
+    db56.prepare("INSERT OR REPLACE INTO settings VALUES (1, ?)")
+      .run(JSON.stringify(obj));
+  const setKv56 = (scope, key, value) =>
+    db56.prepare("INSERT OR REPLACE INTO kv VALUES (?, ?, ?)")
+      .run(scope, key, value);
+  const delKv56 = (scope, key) =>
+    db56.prepare("DELETE FROM kv WHERE scope = ? AND key = ?").run(scope, key);
+
+  const refScript56 = path.join(tmp, "batch56-ref.mjs");
+  fs.writeFileSync(refScript56, [
+    'import readline from "node:readline";',
+    'const repo = process.env.GOLDEN_REPO;',
+    'const dataDir = process.env.GOLDEN_DATA_DIR;',
+    'process.env.DATA_DIR = dataDir;',
+    'delete process.env.YUR_MASTER_SECRET;',
+    'delete process.env.INITIAL_PASSWORD;',
+    'globalThis.fetch = async () => { throw new Error("offline golden"); };',
+    'console.log = (...a) => console.error(...a);',
+    'console.info = (...a) => console.error(...a);',
+    'const { createJiti } = await import(repo + "/node_modules/jiti/lib/jiti.mjs");',
+    'const jiti = createJiti(repo + "/package.json", { alias: { "@": repo + "/src", "open-sse": repo + "/open-sse" }, interopDefault: true });',
+    'const overridesMod = await jiti.import(repo + "/src/app/api/providers/[id]/overrides/route.js");',
+    'const metricsMod = await jiti.import(repo + "/src/app/api/metrics/route.js");',
+    'const rl = readline.createInterface({ input: process.stdin });',
+    'const out = (obj) => process.stdout.write("@@B56@@" + JSON.stringify(obj).replace(/\\u2028/g, "\\\\u2028").replace(/\\u2029/g, "\\\\u2029") + "\\n");',
+    'for await (const line of rl) {',
+    '  if (!line.trim()) continue;',
+    '  const msg = JSON.parse(line);',
+    '  try {',
+    '    const headers = {};',
+    '    if (msg.cookie) headers.cookie = msg.cookie;',
+    '    const req = new Request("http://localhost" + msg.path, { headers });',
+    '    let res;',
+    '    if (msg.route === "overrides") res = await overridesMod.GET(req, { params: Promise.resolve({ id: msg.id }) });',
+    '    else if (msg.route === "metrics") res = await metricsMod.GET();',
+    '    else throw new Error("route?");',
+    '    const body = await res.text();',
+    '    out({ status: res.status, body, headers: {',
+    '      ct: res.headers.get("content-type"),',
+    '      vary: res.headers.get("vary"),',
+    '      cc: res.headers.get("cache-control"),',
+    '    } });',
+    '  } catch (e) {',
+    '    out({ error: String((e && e.stack) || e) });',
+    '  }',
+    '}',
+  ].join("\n"));
+
+  const cleanRef56 = { ...process.env };
+  for (const k of Object.keys(cleanRef56)) {
+    if (k === "INITIAL_PASSWORD" || k === "DATA_DIR" || k === "JWT_SECRET" ||
+        k === "YUR_MASTER_SECRET" || k === "YUR_PUBLIC_MODE" ||
+        k.startsWith("YUR_FEATURE_") || k.startsWith("NEXT_PUBLIC_YUR_FEATURE_")) {
+      delete cleanRef56[k];
+    }
+  }
+  const makeRef56 = (extraEnv = {}) => {
+    const child = spawn(process.execPath, [refScript56], {
+      env: { ...cleanRef56, ...extraEnv,
+        GOLDEN_REPO: repoRoot, GOLDEN_DATA_DIR: dataDir56 },
+      stdio: ["pipe", "pipe", "inherit"],
+    });
+    let buf = "";
+    const waiters = [];
+    child.stdout.on("data", (chunk) => {
+      buf += chunk.toString("utf8");
+      let idx;
+      while ((idx = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, idx);
+        buf = buf.slice(idx + 1);
+        const marker = line.indexOf("@@B56@@");
+        if (marker < 0) continue;
+        const waiter = waiters.shift();
+        if (waiter) waiter(JSON.parse(line.slice(marker + 7)));
+      }
+    });
+    child.on("exit", (code) => {
+      for (const w of waiters.splice(0)) w({ exitError: `ref56 exit ${code}` });
+    });
+    const call = (msg) => new Promise((resolve, reject) => {
+      waiters.push((reply) => {
+        if (reply && reply.exitError) reject(new Error(reply.exitError));
+        else if (reply && reply.error) reject(new Error(reply.error));
+        else resolve(reply);
+      });
+      child.stdin.write(JSON.stringify(msg)
+        .replaceAll("\u2028", "\\u2028").replaceAll("\u2029", "\\u2029") + "\n");
+    });
+    return { child, call, kill: () => child.kill() };
+  };
+
+  const rawSocketReq56 = (port, requestLine, headersLines) =>
+    new Promise((resolve, reject) => {
+      const sock = net56.connect(port, "127.0.0.1", () => {
+        sock.write(requestLine + "\r\n" + headersLines.join("\r\n") +
+          "\r\nConnection: close\r\n\r\n");
+      });
+      let data = "";
+      const timer = setTimeout(() => { sock.destroy(); resolve(data); }, 5000);
+      sock.on("data", (c) => data += c);
+      sock.on("end", () => { clearTimeout(timer); resolve(data); });
+      sock.on("error", (e) => { clearTimeout(timer); reject(e); });
+    });
+
+  const auth56 = { cookie: `auth_token=${TOKENS.totp}` };
+  const authPlain56 = { cookie: `auth_token=${TOKENS.plain}` };
+  const cliAuth56 = { "x-9r-cli-token": CLI_TOKEN56 };
+
+  const ref56 = makeRef56();
+  try {
+    const warm56 = await ref56.call({
+      route: "overrides", path: "/api/providers/openai/overrides",
+      id: "openai",
+    });
+    check("batch56 referensi JS overrides hidup 200", warm56.status, 200);
+
+    const s56 = await startSidecar({
+      YUR_API_RUST: "1", DATA_DIR: dataDir56, YUR_VERSION: "1.13.4",
+    });
+    try {
+      const matchOverrides56 = async (name, id, p, headers = auth56,
+        ref = ref56) => {
+        const refRes = await ref.call({
+          route: "overrides", path: p, id,
+          cookie: headers.cookie ?? null,
+        });
+        const r = await rawReqText(s56.port, p, headers);
+        check(name,
+          [r.status, r.body, r.headers.vary, r.headers["content-type"]],
+          [refRes.status, refRes.body, "Origin", refRes.headers.ct]);
+        return r;
+      };
+      const matchMetrics56 = async (name, p, headers = auth56,
+        ref = ref56) => {
+        const refRes = await ref.call({
+          route: "metrics", path: p,
+          cookie: headers.cookie ?? null,
+        });
+        const r = await rawReqText(s56.port, p, headers);
+        check(name,
+          [r.status, r.body, r.headers.vary, r.headers["content-type"],
+            r.headers["cache-control"]],
+          [refRes.status, refRes.body, "Origin", refRes.headers.ct,
+            refRes.headers.cc]);
+        return r;
+      };
+      const expectFallback56 = async (name, p, headers = auth56,
+        method = "GET") => {
+        const before = fallbackHits;
+        const r = await rawReqText(s56.port, p, headers, method);
+        let body = null;
+        try { body = r.body ? JSON.parse(r.body) : null; } catch {}
+        check(name, [r.status, body?.fallback, body?.url, fallbackHits],
+          [200, true, p, before + 1]);
+        return r;
+      };
+
+      const guard401_56 = async (name, p, headers) => {
+        const r = await rawReqText(s56.port, p, headers);
+        check(name,
+          [r.status, r.body, r.headers.vary, r.headers["content-type"]],
+          [401, JSON.stringify({ error: "Unauthorized" }), "Origin",
+            "application/json"]);
+        return r;
+      };
+
+      // --- guard middleware (sama untuk kedua route) ---
+      await guard401_56("batch56 overrides anon 401",
+        "/api/providers/openai/overrides", {});
+      await guard401_56("batch56 metrics anon 401", "/api/metrics", {});
+      for (const [label, headers] of [
+        ["CLI salah", { "x-9r-cli-token": "salah" }],
+        ["cookie expired", { cookie: `auth_token=${TOKENS.expired}` }],
+        ["cookie garbage", { cookie: `auth_token=${TOKENS.garbage}` }],
+        ["cookie wrongSv", { cookie: `auth_token=${TOKENS.wrongSv}` }],
+      ]) {
+        await guard401_56(`batch56 overrides ${label} 401`,
+          "/api/providers/openai/overrides", headers);
+        await guard401_56(`batch56 metrics ${label} 401`,
+          "/api/metrics", headers);
+      }
+      await matchOverrides56("batch56 overrides CLI valid 200",
+        "openai", "/api/providers/openai/overrides", cliAuth56);
+      await matchMetrics56("batch56 metrics CLI valid 503",
+        "/api/metrics", cliAuth56);
+      await matchOverrides56("batch56 overrides plain cookie MFA off 200",
+        "openai", "/api/providers/openai/overrides", authPlain56);
+      await matchMetrics56("batch56 metrics plain cookie MFA off 503",
+        "/api/metrics", authPlain56);
+      await matchOverrides56("batch56 overrides totp cookie 200",
+        "openai", "/api/providers/openai/overrides", auth56);
+      await matchMetrics56("batch56 metrics totp cookie 503",
+        "/api/metrics", auth56);
+
+      setKv56("dashboardMfa", "state", '{"enabled":true}');
+      await guard401_56("batch56 overrides MFA plain cookie 401",
+        "/api/providers/openai/overrides", authPlain56);
+      await guard401_56("batch56 metrics MFA plain cookie 401",
+        "/api/metrics", authPlain56);
+      await matchOverrides56("batch56 overrides MFA CLI token 200",
+        "openai", "/api/providers/openai/overrides", cliAuth56);
+      await matchMetrics56("batch56 metrics MFA CLI token 503",
+        "/api/metrics", cliAuth56);
+      await matchOverrides56("batch56 overrides MFA totp cookie 200",
+        "openai", "/api/providers/openai/overrides", auth56);
+      await matchMetrics56("batch56 metrics MFA totp cookie 503",
+        "/api/metrics", auth56);
+      setSettings56({ requireLogin: false });
+      {
+        const local56 = { host: `127.0.0.1:${s56.port}` };
+        const remote56 = { host: "remote.example" };
+        await matchOverrides56("batch56 overrides requireLogin=false lokal anon 200",
+          "openai", "/api/providers/openai/overrides", local56);
+        await matchMetrics56("batch56 metrics requireLogin=false lokal anon 503",
+          "/api/metrics", local56);
+        await guard401_56(
+          "batch56 overrides requireLogin=false remote anon 401",
+          "/api/providers/openai/overrides", remote56);
+        await guard401_56(
+          "batch56 metrics requireLogin=false remote anon 401",
+          "/api/metrics", remote56);
+        await matchOverrides56(
+          "batch56 overrides requireLogin=false lokal plain MFA on 200",
+          "openai", "/api/providers/openai/overrides",
+          { ...local56, ...authPlain56 });
+      }
+      delKv56("dashboardMfa", "state");
+      await matchOverrides56(
+        "batch56 overrides requireLogin=false lokal anon MFA off 200",
+        "openai", "/api/providers/openai/overrides",
+        { host: `127.0.0.1:${s56.port}` });
+      setSettings56({ requireLogin: true });
+
+      // --- provider overrides: alias + builtinHeaders ---
+      await matchOverrides56("batch56 overrides openai tanpa override",
+        "openai", "/api/providers/openai/overrides");
+      for (const [id, p] of [
+        ["anthropic", "/api/providers/anthropic/overrides"],
+        ["claude", "/api/providers/claude/overrides"],
+        ["comfyui", "/api/providers/comfyui/overrides"],
+        ["tidak-ada", "/api/providers/tidak-ada/overrides"],
+        ["cc", "/api/providers/cc/overrides"],
+        ["gcli", "/api/providers/gcli/overrides"],
+        ["el", "/api/providers/el/overrides"],
+        ["jina", "/api/providers/jina/overrides"],
+        ["polly", "/api/providers/polly/overrides"],
+        ["mmf", "/api/providers/mmf/overrides"],
+        ["tr", "/api/providers/tr/overrides"],
+        ["qwen-cloud", "/api/providers/qwen-cloud/overrides"],
+        ["muse-code", "/api/providers/muse-code/overrides"],
+        ["cc encoded", "/api/providers/%63c/overrides"],
+      ]) {
+        const refId = id === "cc encoded" ? "cc" : id;
+        await matchOverrides56(`batch56 overrides id ${id}`, refId, p);
+      }
+
+      // --- provider overrides: settings.providerOverrides ---
+      setSettings56({
+        requireLogin: true,
+        providerOverrides: {
+          claude: { headers: {
+            "X-Custom": "nilai", "Anthropic-Version": "override",
+            "123": "angka", "10": "sepuluh",
+          } },
+          openai: { headers: { "X-OpenAI-Free": "ya" } },
+          cc: { headers: { "X-Alias-Not-Used": "tidak" } },
+          anthropic: { headers: "bukan-objek" },
+          "grok-cli": { headers: { Z: "1", A: "2" } },
+          "tidak-ada": { headers: { "X-None": "null" } },
+          comfyui: { headers: { "X-Media": "ya" } },
+          elevenlabs: { headers: { "X-El": "ya" } },
+          jina: { headers: { "X-Jina": "ya" } },
+          "aws-polly": { headers: { "X-Polly": "ya" } },
+          mmf: { headers: { "X-Mmf": "ya" } },
+          tokenrouter: { headers: { "X-Tr": "ya" } },
+          "qwen-cloud": { headers: { "X-Qc": "ya" } },
+          "muse-code": { headers: { "X-Mc": "ya" } },
+        },
+      });
+      await matchOverrides56("batch56 overrides claude kustom + urutan kunci",
+        "claude", "/api/providers/claude/overrides");
+      await matchOverrides56("batch56 overrides cc alias ke claude",
+        "cc", "/api/providers/cc/overrides");
+      await matchOverrides56("batch56 overrides alias cc tidak dipakai",
+        "claude", "/api/providers/claude/overrides");
+      await matchOverrides56("batch56 overrides anthropic headers string",
+        "anthropic", "/api/providers/anthropic/overrides");
+      await matchOverrides56("batch56 overrides openai kustom",
+        "openai", "/api/providers/openai/overrides");
+      await matchOverrides56("batch56 overrides gcli alias",
+        "gcli", "/api/providers/gcli/overrides");
+      await matchOverrides56("batch56 overrides tidak-ada kustom",
+        "tidak-ada", "/api/providers/tidak-ada/overrides");
+      await matchOverrides56("batch56 overrides comfyui kustom",
+        "comfyui", "/api/providers/comfyui/overrides");
+      await matchOverrides56("batch56 overrides el alias elevenlabs",
+        "el", "/api/providers/el/overrides");
+      await matchOverrides56("batch56 overrides jina alias jina-ai",
+        "jina", "/api/providers/jina/overrides");
+      await matchOverrides56("batch56 overrides polly alias aws-polly",
+        "polly", "/api/providers/polly/overrides");
+      await matchOverrides56("batch56 overrides mmf",
+        "mmf", "/api/providers/mmf/overrides");
+      await matchOverrides56("batch56 overrides tr alias tokenrouter",
+        "tr", "/api/providers/tr/overrides");
+      await matchOverrides56("batch56 overrides qwen-cloud",
+        "qwen-cloud", "/api/providers/qwen-cloud/overrides");
+      await matchOverrides56("batch56 overrides muse-code",
+        "muse-code", "/api/providers/muse-code/overrides");
+      for (const [label, ov] of [
+        ["null", null],
+        ["false", false],
+        ["string kosong", ""],
+        ["headers null", { headers: null }],
+        ["headers false", { headers: false }],
+        ["headers string kosong", { headers: "" }],
+      ]) {
+        setSettings56({
+          requireLogin: true,
+          providerOverrides: label.startsWith("headers")
+            ? { openai: ov }
+            : { openai: ov },
+        });
+        await matchOverrides56(`batch56 overrides ${label} -> {}`,
+          "openai", "/api/providers/openai/overrides");
+      }
+      for (const [label, headersVal] of [
+        ["array", ["a", "b"]],
+        ["array kosong", []],
+        ["angka", 5],
+      ]) {
+        setSettings56({
+          requireLogin: true,
+          providerOverrides: { openai: { headers: headersVal } },
+        });
+        await matchOverrides56(`batch56 overrides headers ${label}`,
+          "openai", "/api/providers/openai/overrides");
+      }
+      setSettings56({ requireLogin: true });
+      await matchOverrides56("batch56 overrides tanpa providerOverrides",
+        "anthropic", "/api/providers/anthropic/overrides");
+
+      // Bentuk ambigu -> fallback Node utuh.
+      for (const [label, ov] of [
+        ["providerOverrides array", []],
+        ["providerOverrides string", "x"],
+        ["override string", { openai: "x" }],
+        ["override array", { openai: ["x"] }],
+        ["override angka", { openai: 5 }],
+      ]) {
+        setSettings56({ requireLogin: true, providerOverrides: ov });
+        await expectFallback56(`batch56 overrides ${label} fallback`,
+          "/api/providers/openai/overrides");
+      }
+      setSettings56({
+        requireLogin: true,
+        providerOverrides: { openai: { headers: { "X-Big": 9007199254740993 } } },
+      });
+      await expectFallback56("batch56 overrides integer tak aman fallback",
+        "/api/providers/openai/overrides");
+      setSettings56({ requireLogin: true, providerOverrides: {} });
+      await expectFallback56("batch56 overrides id constructor fallback",
+        "/api/providers/constructor/overrides");
+      await expectFallback56("batch56 overrides id toString fallback",
+        "/api/providers/toString/overrides");
+      await expectFallback56("batch56 overrides id __proto__ fallback",
+        "/api/providers/__proto__/overrides");
+      {
+        const beforeTrav = fallbackHits;
+        const trav = await rawReqText(s56.port,
+          "/api/providers/%2e%2e/overrides", auth56);
+        check("batch56 overrides id %2e%2e traversal 404 tanpa fallback",
+          [trav.status, fallbackHits], [404, beforeTrav]);
+      }
+      await expectFallback56("batch56 overrides id %2f fallback",
+        "/api/providers/cc%2Fextra/overrides");
+      await expectFallback56("batch56 overrides id %FF fallback",
+        "/api/providers/%FF/overrides");
+      await expectFallback56("batch56 overrides id escape rusak fallback",
+        "/api/providers/%ZZ/overrides");
+      await matchOverrides56("batch56 overrides id unicode 200",
+        "é", "/api/providers/%C3%A9/overrides");
+
+      // --- metrics: flag prometheus (default OFF) ---
+      setSettings56({ requireLogin: true });
+      await matchMetrics56("batch56 metrics default OFF 503", "/api/metrics");
+      setSettings56({ requireLogin: true, featureFlags: { prometheus: false } });
+      await matchMetrics56("batch56 metrics settings false 503", "/api/metrics");
+      setSettings56({ requireLogin: true, featureFlags: { prometheus: "true" } });
+      await matchMetrics56("batch56 metrics settings non-boolean 503", "/api/metrics");
+      setSettings56({ requireLogin: true, featureFlags: { prometheus: true } });
+      await expectFallback56("batch56 metrics settings true fallback",
+        "/api/metrics");
+      setSettings56({
+        requireLogin: true,
+        featureFlags: { prometheus: true, sidebarPresets: false },
+      });
+      await expectFallback56("batch56 metrics settings true + flag lain fallback",
+        "/api/metrics");
+
+      // --- method/varian path/header ganda -> fallback Node ---
+      for (const [label, p, method] of [
+        ["overrides PUT", "/api/providers/openai/overrides", "PUT"],
+        ["overrides POST", "/api/providers/openai/overrides", "POST"],
+        ["overrides DELETE", "/api/providers/openai/overrides", "DELETE"],
+        ["overrides OPTIONS", "/api/providers/openai/overrides", "OPTIONS"],
+        ["overrides uppercase", "/API/PROVIDERS/openai/overrides", "GET"],
+        ["overrides trailing slash", "/api/providers/openai/overrides/", "GET"],
+        ["overrides subpath", "/api/providers/openai/overrides/extra", "GET"],
+        ["overrides static encoded", "/api/providers/openai/%6fverrides", "GET"],
+        ["metrics PUT", "/api/metrics", "PUT"],
+        ["metrics POST", "/api/metrics", "POST"],
+        ["metrics DELETE", "/api/metrics", "DELETE"],
+        ["metrics OPTIONS", "/api/metrics", "OPTIONS"],
+        ["metrics uppercase", "/API/METRICS", "GET"],
+        ["metrics trailing slash", "/api/metrics/", "GET"],
+        ["metrics subpath", "/api/metrics/extra", "GET"],
+        ["metrics static encoded", "/api/%6detrics", "GET"],
+      ]) {
+        setSettings56({ requireLogin: true });
+        await expectFallback56(`batch56 ${label} fallback`, p,
+          auth56, method);
+      }
+      for (const [label, p] of [
+        ["overrides", "/api/providers/openai/overrides"],
+        ["metrics", "/api/metrics"],
+      ]) {
+        const before = fallbackHits;
+        const rHead = await rawReqText(s56.port, p, auth56, "HEAD");
+        check(`batch56 ${label} HEAD fallback tanpa body`,
+          [rHead.status, rHead.body, fallbackHits],
+          [200, "", before + 1]);
+        const before2 = fallbackHits;
+        const rawDupP = await rawSocketReq56(s56.port,
+          `GET ${p} HTTP/1.1`,
+          ["Host: 127.0.0.1", `Cookie: ${auth56.cookie}`,
+           "x-yur-public: 1", "x-yur-public: 1"]);
+        check(`batch56 ${label} raw x-yur-public ganda fallback Node`,
+          [rawDupP.includes('"fallback":true'), fallbackHits],
+          [true, before2 + 1]);
+        const before3 = fallbackHits;
+        const rawDupC = await rawSocketReq56(s56.port,
+          `GET ${p} HTTP/1.1`,
+          ["Host: 127.0.0.1", `Cookie: ${auth56.cookie}`,
+           `Cookie: ${authPlain56.cookie}`]);
+        check(`batch56 ${label} raw cookie ganda fallback Node`,
+          [rawDupC.includes('"fallback":true'), fallbackHits],
+          [true, before3 + 1]);
+        await expectFallback56(`batch56 ${label} header non-UTF8 fallback`,
+          p, { ...auth56, "x-aneh": "\xe9" });
+      }
+
+      // --- env feature flag sidecar terpisah ---
+      for (const [label, env, settings, fallbackExpected] of [
+        ["env on settings off", { YUR_FEATURE_PROMETHEUS: "1" },
+          { requireLogin: true, featureFlags: { prometheus: false } }, true],
+        ["env off settings on", { YUR_FEATURE_PROMETHEUS: "off" },
+          { requireLogin: true, featureFlags: { prometheus: true } }, false],
+        ["env public wins", {
+          NEXT_PUBLIC_YUR_FEATURE_PROMETHEUS: "yes",
+          YUR_FEATURE_PROMETHEUS: "0",
+        }, { requireLogin: true, featureFlags: { prometheus: false } }, true],
+        ["env invalid falls to settings on", {
+          YUR_FEATURE_PROMETHEUS: "mungkin",
+        }, { requireLogin: true, featureFlags: { prometheus: true } }, true],
+        ["env invalid falls to settings off", {
+          YUR_FEATURE_PROMETHEUS: "mungkin",
+        }, { requireLogin: true, featureFlags: { prometheus: false } }, false],
+      ]) {
+        setSettings56(settings);
+        const sv = await startSidecar({
+          YUR_API_RUST: "1", DATA_DIR: dataDir56, YUR_VERSION: "1.13.4",
+          ...env,
+        });
+        try {
+          if (fallbackExpected) {
+            const before = fallbackHits;
+            const r = await rawReqText(sv.port, "/api/metrics", auth56);
+            let body = null;
+            try { body = JSON.parse(r.body); } catch {}
+            check(`batch56 metrics ${label} fallback`,
+              [r.status, body?.fallback, fallbackHits],
+              [200, true, before + 1]);
+          } else {
+            const r = await rawReqText(sv.port, "/api/metrics", auth56);
+            check(`batch56 metrics ${label} 503`,
+              [r.status, r.body, r.headers["content-type"],
+                r.headers["cache-control"], r.headers.vary],
+              [503, "metrics disabled\n",
+                "text/plain; charset=utf-8", "no-store", "Origin"]);
+          }
+        } finally { sv.child.kill(); }
+      }
+      // --- settings JSON sah di JS tetapi ditolak serde -> fallback Node ---
+      for (const [label, rawSql] of [
+        ["surrogate tunggal",
+          '{"requireLogin":true,"providerOverrides":{"openai":{"headers":{"X-Test":"\\ud800"}}},"featureFlags":{"prometheus":true}}'],
+        ["overflow exponent",
+          '{"requireLogin":true,"providerOverrides":{"openai":{"headers":{"X-Test":"1"}}},"x":9e308,"featureFlags":{"prometheus":true}}'],
+      ]) {
+        db56.prepare("INSERT OR REPLACE INTO settings VALUES (1, ?)").run(rawSql);
+        await expectFallback56(`batch56 overrides settings ${label} fallback`,
+          "/api/providers/openai/overrides");
+        await expectFallback56(`batch56 metrics settings ${label} fallback`,
+          "/api/metrics");
+      }
+      {
+        let deep = {
+          requireLogin: true,
+          providerOverrides: { openai: { headers: { "X-Deep": "1" } } },
+          featureFlags: { prometheus: true },
+        };
+        for (let i = 0; i < 130; i++) deep = { nested: deep };
+        setSettings56(deep);
+        await expectFallback56("batch56 overrides settings deep fallback",
+          "/api/providers/openai/overrides");
+        await expectFallback56("batch56 metrics settings deep fallback",
+          "/api/metrics");
+      }
+      // JSON rusak di kedua sisi -> parseJson JS default {} dan Rust
+      // tetap melayani (bukan fallback).
+      db56.prepare("INSERT OR REPLACE INTO settings VALUES (1, ?)").run("{rusak");
+      await matchOverrides56("batch56 overrides settings json rusak -> default",
+        "openai", "/api/providers/openai/overrides");
+      await matchMetrics56("batch56 metrics settings json rusak -> 503",
+        "/api/metrics");
+    } finally { s56.child.kill(); }
+
+    // --- Mode publik ---
+    setSettings56({ requireLogin: true });
+    const pub56 = await startSidecar({
+      YUR_API_RUST: "1", DATA_DIR: dataDir56, YUR_VERSION: "1.13.4",
+      YUR_PUBLIC_MODE: "1",
+    });
+    try {
+      for (const p of ["/api/providers/openai/overrides", "/api/metrics"]) {
+        const r = await rawReqText(pub56.port, p, {
+          "x-yur-public": "1", ...auth56,
+        });
+        check(`batch56 mode publik ${p} 404`,
+          [r.status, r.body, r.headers.vary],
+          [404, JSON.stringify({ error: "Not found" }), "Origin"]);
+        const before = fallbackHits;
+        const buf = await rawSocketReq56(pub56.port,
+          `GET ${p} HTTP/1.1`,
+          ["Host: 127.0.0.1", `Cookie: ${auth56.cookie}`,
+           "x-yur-public: 1", "x-yur-public: 1"]);
+        check(`batch56 mode publik ${p} x-yur-public ganda fallback Node`,
+          [buf.includes('"fallback":true'), fallbackHits],
+          [true, before + 1]);
+      }
+      {
+        const refOv = await ref56.call({
+          route: "overrides", path: "/api/providers/anthropic/overrides",
+          id: "anthropic", cookie: auth56.cookie,
+        });
+        const rOv = await rawReqText(pub56.port,
+          "/api/providers/anthropic/overrides", auth56);
+        check("batch56 mode publik tanpa header overrides normal",
+          [rOv.status, rOv.body, rOv.headers.vary],
+          [refOv.status, refOv.body, "Origin"]);
+        const refM = await ref56.call({
+          route: "metrics", path: "/api/metrics",
+          cookie: auth56.cookie,
+        });
+        const rM = await rawReqText(pub56.port, "/api/metrics", auth56);
+        check("batch56 mode publik tanpa header metrics normal",
+          [rM.status, rM.body, rM.headers.vary],
+          [refM.status, refM.body, "Origin"]);
+      }
+    } finally { pub56.child.kill(); }
+  } finally {
+    ref56.kill();
+    db56.close();
+  }
+}
+
 
 mock.close();
 db.close();
@@ -25655,7 +26267,7 @@ fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`golden-api: ${pass}/${pass + fail} pass`);
 // Total korpus dikunci persis: batch baru wajib menaikkan angka ini
 // bersama ledger paritas (docs/rust-parity-ledger.md), bukan diam-diam.
-const EXPECTED_GOLDEN_TOTAL = 4155;
+const EXPECTED_GOLDEN_TOTAL = 4286;
 if (pass + fail !== EXPECTED_GOLDEN_TOTAL) {
   console.error(`golden-api: total ${pass + fail} != terkunci ${EXPECTED_GOLDEN_TOTAL}`);
   process.exit(1);

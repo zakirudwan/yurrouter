@@ -97,6 +97,22 @@ pub(crate) fn parse_js_json(raw: &str) -> Option<Option<Value>> {
     }
 }
 
+/// Teks `settings.data` untuk handler Rust: baris hilang / JSON
+/// rusak di kedua sisi (`parse_js_json` -> `Some(None)`) menjadi
+/// `{}` seperti `parseJson(row, {})` JS; JSON valid dikembalikan
+/// apa adanya; `None` = mungkin sah di JS tetapi tidak bisa
+/// dicerminkan serde (surrogate tunggal, nesting > batas,
+/// overflow exponent) sehingga handler wajib fallback Node.
+pub(crate) fn settings_json_for_route(text: Option<&str>) -> Option<Value> {
+    let Some(raw) = text else {
+        return Some(json!({}));
+    };
+    match parse_js_json(raw)? {
+        Some(v) => Some(v),
+        None => Some(json!({})),
+    }
+}
+
 fn js_truthy(v: &Value) -> bool {
     crate::api::js_truthy(Some(v))
 }
@@ -534,6 +550,21 @@ mod tests {
         );
         assert!(parse_js_json(r#"{"x":1e308}"#).unwrap().is_some());
         assert!(parse_js_json(r#"{"x":1e21}"#).unwrap().is_some());
+    }
+
+    #[test]
+    fn settings_json_for_route_fallback_only_when_js_may_accept() {
+        assert_eq!(settings_json_for_route(None), Some(json!({})));
+        assert_eq!(settings_json_for_route(Some("bukan-json")), Some(json!({})));
+        assert_eq!(
+            settings_json_for_route(Some(r#"{"requireLogin":true}"#)),
+            Some(json!({"requireLogin": true}))
+        );
+        // Mungkin sah di JS, ditolak serde -> fallback Node.
+        assert_eq!(settings_json_for_route(Some(r#"{"x":"\ud800"}"#)), None);
+        assert_eq!(settings_json_for_route(Some(r#"{"x":9e308}"#)), None);
+        let deep = format!("{}1{}", "[".repeat(140), "]".repeat(140));
+        assert_eq!(settings_json_for_route(Some(&deep)), None);
     }
 
     #[test]
