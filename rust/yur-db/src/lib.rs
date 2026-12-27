@@ -2249,6 +2249,51 @@ impl YurDb {
         )
     }
 
+    /// Baris `yurHealthRollup` untuk GET /api/yur/free-rankings
+    /// (batch API #59). Mirror `listHealthRollup({ sinceBucketHour })`
+    /// di `src/lib/db/repos/yurRepo.js`:
+    /// `SELECT * FROM yurHealthRollup WHERE bucketHour >= ?
+    /// ORDER BY bucketHour ASC`. `SELECT *` menjaga urutan kolom tabel
+    /// apa adanya. None bila ada BLOB / integer di luar safe JS / REAL
+    /// non-finite / TEXT non-UTF8 -> pemanggil fallback Node.
+    pub fn list_health_rollup_rows(
+        &self,
+        since_bucket_hour: i64,
+    ) -> Result<Option<Vec<serde_json::Value>>> {
+        self.rows_as_json_checked(
+            "SELECT * FROM yurHealthRollup WHERE bucketHour >= ? ORDER BY bucketHour ASC",
+            &[&since_bucket_hour],
+        )
+    }
+
+    /// Baris `yurMaskingStatus` untuk GET /api/yur/free-rankings
+    /// (batch API #59). Mirror `listMaskingStatus()` di
+    /// `src/lib/db/repos/yurRepo.js`:
+    /// `SELECT * FROM yurMaskingStatus ORDER BY lastScanAt DESC`.
+    /// None bila ada BLOB / integer di luar safe JS / REAL non-finite /
+    /// TEXT non-UTF8 -> pemanggil fallback Node.
+    pub fn list_masking_status_rows(&self) -> Result<Option<Vec<serde_json::Value>>> {
+        self.rows_as_json_checked(
+            "SELECT * FROM yurMaskingStatus ORDER BY lastScanAt DESC",
+            &[],
+        )
+    }
+
+    /// Baris reservasi kuota aktif per pool untuk GET
+    /// /api/yur/free-rankings (batch API #59). Mirror
+    /// `getPoolReservedMap()` di `src/lib/yur/quotaPool.js`:
+    /// `SELECT poolKey, COALESCE(SUM(tokens), 0) AS reserved
+    /// FROM yurQuotaReservations WHERE status = 'active'
+    /// AND expiresAt > ? GROUP BY poolKey` (parameter `nowIso`).
+    /// None bila ada BLOB / integer di luar safe JS / REAL non-finite /
+    /// TEXT non-UTF8 -> pemanggil fallback Node.
+    pub fn pool_reserved_rows(&self, now_iso: &str) -> Result<Option<Vec<serde_json::Value>>> {
+        self.rows_as_json_checked(
+            "SELECT poolKey, COALESCE(SUM(tokens), 0) AS reserved FROM yurQuotaReservations WHERE status = 'active' AND expiresAt > ? GROUP BY poolKey",
+            &[&now_iso],
+        )
+    }
+
     /// Baris `yurCapabilityLabels` untuk GET /api/yur/routing/labels
     /// (batch API #51). Mirror `listCapabilityLabels` di
     /// `src/lib/db/repos/yurRepo.js`:

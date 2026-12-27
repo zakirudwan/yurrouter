@@ -21,6 +21,7 @@ mod batch55;
 mod batch56;
 mod batch57;
 mod batch58;
+mod batch59;
 mod catalog;
 mod chat;
 mod claude_settings;
@@ -408,6 +409,10 @@ async fn main() {
         // Batch API #29: GET /api/yur/health read-only
         // (yurHealthRollup -> matrix / stats model).
         .route("/api/yur/health", any(api_route))
+        // Batch API #59: GET /api/yur/free-rankings read-only
+        // (katalog aktif + rollup + masking + kuota + reservasi +
+        // free no-auth -> peringkat). Method/varian lain tetap Node.
+        .route("/api/yur/free-rankings", any(api_route))
         // Batch API #30: GET /api/yur/notifications +
         // GET /api/yur/rtk/filters read-only; mutasi
         // POST/dst tetap Node tidak didaftarkan.
@@ -597,6 +602,7 @@ const API_BATCH_PATHS: &[&str] = &[
     "/api/cli-tools/forge-settings",
     "/api/cli-tools/jcode-settings",
     "/api/yur/health",
+    "/api/yur/free-rankings",
     "/api/yur/notifications",
     "/api/yur/onboarding",
     "/api/yur/webhooks/test",
@@ -704,9 +710,10 @@ fn is_api_batch_path(decoded: &str) -> bool {
         || lower.starts_with("/api/cli-tools/codewhale-settings/")
         || lower.starts_with("/api/cli-tools/forge-settings/")
         || lower.starts_with("/api/cli-tools/jcode-settings/")
-        // Subpath yur/health + notifications + onboarding + rtk/filters +
-        // routing/config + evals: sama.
+        // Subpath yur/health + yur/free-rankings + notifications +
+        // onboarding + rtk/filters + routing/config + evals: sama.
         || lower.starts_with("/api/yur/health/")
+        || lower.starts_with("/api/yur/free-rankings/")
         || lower.starts_with("/api/yur/notifications/")
         || lower.starts_with("/api/yur/onboarding/")
         || lower.starts_with("/api/yur/webhooks/test/")
@@ -1232,6 +1239,7 @@ const API_BATCH2_PATHS: &[&str] = &[
     "/api/cli-tools/grok-build-settings",
     "/api/cli-tools/hermes-settings",
     "/api/yur/health",
+    "/api/yur/free-rankings",
     "/api/yur/notifications",
     "/api/yur/onboarding",
     "/api/yur/webhooks/test",
@@ -2814,6 +2822,62 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
                     }
                 };
                 match result {
+                    Some(v) => Batch2::Allow(v, false),
+                    None => Batch2::Fallback,
+                }
+            }
+            "/api/yur/free-rankings" => {
+                // Batch #59 read-only: GET /api/yur/free-rankings.
+                // Range persis route.js (1h/24h/7d/30d, default
+                // 24h; kunci warisan Object.prototype -> fallback).
+                // localeCompare JS bergantung locale runtime; tabel
+                // Rust hanya untuk en-US/C/POSIX/unset -> locale lain
+                // (mis. tr_TR) fallback Node utuh.
+                // Enam query DB read-only -> skor/peringkat persis
+                // freeRankings.js; baris/bentuk yang tidak bisa
+                // dicerminkan -> fallback Node utuh.
+                if !batch59::locale_is_en_us_compatible() {
+                    return Batch2::Fallback;
+                }
+                let range_raw = query_param(query.as_deref(), "range");
+                let Some((range, range_ms)) = health::select_range(range_raw.as_deref()) else {
+                    return Batch2::Fallback;
+                };
+                let now_ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis() as i64)
+                    .unwrap_or(0);
+                let since = health::since_bucket_hour(range_ms, now_ms);
+                let now_iso = usage::iso_z_ms(now_ms);
+                let (
+                    Ok(Some(rows)),
+                    Ok(Some(catalog_rows)),
+                    Ok(Some(masking_rows)),
+                    Ok(Some(quota_states)),
+                    Ok(Some(reserved_rows)),
+                    Ok(Some(connections)),
+                ) = (
+                    db.list_health_rollup_rows(since),
+                    db.list_free_catalog_entries(None, None),
+                    db.list_masking_status_rows(),
+                    db.list_free_quota_rows(),
+                    db.pool_reserved_rows(&now_iso),
+                    db.list_provider_connections(),
+                )
+                else {
+                    return Batch2::Fallback;
+                };
+                let input = batch59::RankingsInput {
+                    rows: &rows,
+                    catalog_rows: &catalog_rows,
+                    masking_rows: &masking_rows,
+                    quota_states: &quota_states,
+                    reserved_rows: &reserved_rows,
+                    connections: &connections,
+                    range,
+                    now_ms,
+                };
+                match batch59::free_rankings_response(&input) {
                     Some(v) => Batch2::Allow(v, false),
                     None => Batch2::Fallback,
                 }
@@ -6443,6 +6507,7 @@ async fn api_route(
         || path == "/api/cli-tools/forge-settings"
         || path == "/api/cli-tools/jcode-settings"
         || path == "/api/yur/health"
+        || path == "/api/yur/free-rankings"
         || path == "/api/yur/notifications"
         || path == "/api/yur/webhooks/test"
         || path == "/api/yur/security/rate-limit"
@@ -7001,6 +7066,16 @@ mod tests {
         assert!(is_proxy_path("/API/YUR/HEALTH/"));
         assert!(is_proxy_path("/api/yur/health/extra"));
         assert!(!is_proxy_path(r"/api/yur/health\..\settings"));
+        // Batch #59: free-rankings persis + varian/subpath
+        // fallback, traversal bukan; tetangga tidak.
+        assert!(is_proxy_path("/api/yur/free-rankings"));
+        assert!(is_proxy_path("/API/YUR/FREE-RANKINGS/"));
+        assert!(is_proxy_path("/api/yur/free-rankings/extra"));
+        assert!(!is_proxy_path(r"/api/yur/free-rankings\..\settings"));
+        assert!(!is_proxy_path(&percent_decode(
+            "/api/yur/free-rankings/%2e%2e/settings"
+        )));
+        assert!(!is_proxy_path("/api/yur/free-rankings-other"));
         // Batch #30: notifications + rtk/filters persis +
         // varian/subpath fallback, traversal bukan; tetangga tetap bukan.
         assert!(is_proxy_path("/api/yur/notifications"));

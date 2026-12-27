@@ -8,6 +8,7 @@
 //! berubah tanpa codegen ulang = golden merah, bukan katalog basi.
 
 use serde_json::{json, Map, Value};
+use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
 use crate::api::js_truthy;
@@ -97,7 +98,7 @@ fn category_label(category: Option<&Value>) -> String {
 /// media.serviceKinds -> turunan config; kosong -> ["llm"].
 /// None = bentuk yang di JS melempar (media.serviceKinds truthy
 /// bukan iterable) -> fallback Node.
-fn service_kinds(entry: &Value) -> Option<Value> {
+pub(crate) fn service_kinds(entry: &Value) -> Option<Value> {
     let mut kinds: Vec<Value> = Vec::new();
     let mut add = |k: Value| {
         if !kinds.contains(&k) {
@@ -363,6 +364,207 @@ pub fn ai_provider_lookup(id: &str) -> Option<Option<Option<String>>> {
     }
 }
 
+/// `isFreeProvider(entry)` providerMetadata.js:
+/// `category === "free" || category === "freeTier" || hasFree === true`
+/// (ketat, bukan truthy).
+fn is_free_entry(entry: &Value) -> bool {
+    matches!(
+        entry.get("category").and_then(Value::as_str),
+        Some("free" | "freeTier")
+    ) || entry.get("hasFree") == Some(&Value::Bool(true))
+}
+
+/// Batch API #59: `ALIAS_TO_ID` comboSteps.js (dibangun urut REGISTRY:
+/// `entry.alias` lalu `entry.aliases[]` lalu `entry.id`; kunci sama
+/// ditimpa, nilai terakhir menang) + `canonicalProviderId(provider)`:
+/// `if (!provider) return provider; return ALIAS_TO_ID.get(provider) || provider`.
+pub fn canonical_provider_id(provider: &str) -> String {
+    if provider.is_empty() {
+        return String::new();
+    }
+    static MAP: OnceLock<Option<HashMap<String, String>>> = OnceLock::new();
+    let map = MAP.get_or_init(|| {
+        let entries = raw_entries()?;
+        let mut map: HashMap<String, String> = HashMap::new();
+        for entry in entries {
+            let id = entry.get("id").and_then(Value::as_str)?;
+            if let Some(alias) = entry.get("alias").and_then(Value::as_str) {
+                if !alias.is_empty() {
+                    map.insert(alias.to_string(), id.to_string());
+                }
+            }
+            if let Some(aliases) = entry.get("aliases").and_then(Value::as_array) {
+                for a in aliases {
+                    if let Some(a) = a.as_str() {
+                        map.insert(a.to_string(), id.to_string());
+                    }
+                }
+            }
+            map.insert(id.to_string(), id.to_string());
+        }
+        Some(map)
+    });
+    match map {
+        Some(m) => m
+            .get(provider)
+            .cloned()
+            .unwrap_or_else(|| provider.to_string()),
+        None => provider.to_string(),
+    }
+}
+
+/// Batch API #59: himpunan provider gratis freeRankings.js:
+/// untuk tiap katalog `p` dengan `p.isFree`, tambahkan
+/// `canonicalProviderId(String(p.id))` dan `canonicalProviderId(String(p.alias))`
+/// (`p.alias = uiAlias || alias`) ke Set berurutan.
+/// None = katalog ter-embed tidak bisa dicerminkan -> fallback Node.
+pub fn free_provider_ids() -> Option<&'static Vec<String>> {
+    static IDS: OnceLock<Option<Vec<String>>> = OnceLock::new();
+    IDS.get_or_init(|| {
+        let entries = raw_entries()?;
+        let mut out: Vec<String> = Vec::new();
+        let mut add = |raw: &Value| -> Option<()> {
+            if !js_truthy(Some(raw)) {
+                return Some(());
+            }
+            let s = raw.as_str()?;
+            let canonical = canonical_provider_id(s);
+            if !out.contains(&canonical) {
+                out.push(canonical);
+            }
+            Some(())
+        };
+        for entry in entries {
+            if !is_free_entry(entry) {
+                continue;
+            }
+            if let Some(id) = entry.get("id") {
+                add(id)?;
+            }
+            let alias = if js_truthy(entry.get("uiAlias")) {
+                entry.get("uiAlias")
+            } else {
+                entry.get("alias")
+            };
+            if let Some(alias) = alias {
+                add(alias)?;
+            }
+        }
+        Some(out)
+    })
+    .as_ref()
+}
+
+/// Model provider free no-auth yang dipakai freeRankings.js
+/// (hanya id + displayName hasil `m.name || null`).
+pub struct FreeNoAuthModel {
+    pub id: String,
+    pub display_name: Value,
+}
+
+/// Provider free no-auth LLM + model statisnya (freeNoAuth.js
+/// `listFreeNoAuthLlmProviders`).
+pub struct FreeNoAuthProvider {
+    pub id: String,
+    pub models: Vec<FreeNoAuthModel>,
+}
+
+/// `m?.id` truthy sebagai id model: `Some(Some(id))` = string dipakai,
+/// `Some(None)` = model dilewati, `None` = truthy non-string yang tidak
+/// bisa dicerminkan persis -> fallback Node.
+fn free_no_auth_model_id(m: &Value) -> Option<Option<&str>> {
+    let Some(mid_val) = m.get("id").filter(|v| js_truthy(Some(v))) else {
+        return Some(None);
+    };
+    mid_val.as_str().map(Some)
+}
+
+/// Batch API #59: `listFreeNoAuthLlmProviders({ allConnections })`
+/// freeNoAuth.js. `deactivated` = id provider yang semua koneksinya
+/// nonaktif (`deactivatedProviderIds`). None = katalog ter-embed tidak
+/// bisa dicerminkan -> fallback Node.
+pub fn free_no_auth_llm_providers(
+    deactivated: &HashSet<String>,
+) -> Option<Vec<FreeNoAuthProvider>> {
+    let entries = raw_entries()?;
+    let mut out: Vec<FreeNoAuthProvider> = Vec::new();
+    for entry in entries {
+        // `if (!entry?.id || ...) continue`
+        let Some(id) = entry.get("id").and_then(Value::as_str) else {
+            continue;
+        };
+        if id.is_empty() {
+            continue;
+        }
+        if entry.get("category").and_then(Value::as_str) != Some("free") {
+            continue;
+        }
+        if !js_truthy(entry.get("noAuth")) || js_truthy(entry.get("hidden")) {
+            continue;
+        }
+        if deactivated.contains(id) {
+            continue;
+        }
+        // resolveProviderServiceKinds dengan try/catch JS:
+        // gagal -> entry.serviceKinds || ["llm"].
+        let kinds = match service_kinds(entry) {
+            Some(Value::Array(kinds)) => kinds,
+            Some(_) => return None,
+            None => match entry.get("serviceKinds") {
+                Some(Value::Array(kinds)) => kinds.clone(),
+                Some(v) if js_truthy(Some(v)) => return None,
+                _ => vec![json!("llm")],
+            },
+        };
+        if !kinds.iter().any(|k| k.as_str() == Some("llm")) {
+            continue;
+        }
+        let models = match entry.get("models") {
+            Some(Value::Array(models)) => models,
+            _ => continue,
+        };
+        let mut filtered: Vec<FreeNoAuthModel> = Vec::new();
+        for m in models {
+            // `m?.id` truthy; non-string truthy tidak bisa dicerminkan
+            // persis sebagai id model -> fallback.
+            let mid = match free_no_auth_model_id(m) {
+                Some(Some(mid)) => mid,
+                Some(None) => continue,
+                None => return None,
+            };
+            // `const kind = m?.kind || m?.type; return !kind || kind === "llm"`
+            let kind = if js_truthy(m.get("kind")) {
+                m.get("kind")
+            } else {
+                m.get("type")
+            };
+            if js_truthy(kind) && kind.and_then(Value::as_str) != Some("llm") {
+                continue;
+            }
+            if js_truthy(m.get("imageGen")) {
+                continue;
+            }
+            let display_name = if js_truthy(m.get("name")) {
+                m.get("name").cloned().unwrap_or(Value::Null)
+            } else {
+                Value::Null
+            };
+            filtered.push(FreeNoAuthModel {
+                id: mid.to_string(),
+                display_name,
+            });
+        }
+        if filtered.is_empty() {
+            continue;
+        }
+        out.push(FreeNoAuthProvider {
+            id: id.to_string(),
+            models: filtered,
+        });
+    }
+    Some(out)
+}
+
 /// Katalog penuh ter-embed, dibangun sekali per proses.
 /// None (JSON mentah rusak) -> fallback Node.
 pub fn provider_catalog() -> Option<Value> {
@@ -470,6 +672,19 @@ mod tests {
         .unwrap();
         assert_eq!(override_["tosAvoid"], true);
         assert_eq!(override_["excludedFromAuto"], false);
+    }
+
+    #[test]
+    fn free_no_auth_model_id_conservative() {
+        assert_eq!(
+            free_no_auth_model_id(&json!({ "id": "m" })),
+            Some(Some("m"))
+        );
+        assert_eq!(free_no_auth_model_id(&json!({ "id": "" })), Some(None));
+        assert_eq!(free_no_auth_model_id(&json!({})), Some(None));
+        assert_eq!(free_no_auth_model_id(&json!({ "id": null })), Some(None));
+        assert_eq!(free_no_auth_model_id(&json!({ "id": 123 })), None);
+        assert_eq!(free_no_auth_model_id(&json!({ "id": ["m"] })), None);
     }
 
     #[test]
