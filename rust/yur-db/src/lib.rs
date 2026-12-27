@@ -610,15 +610,28 @@ impl YurDb {
         Ok(session_token_claims(token, secret, now_unix, sv, &revoked))
     }
 
+    /// Teks mentah settings.data (None bila baris tidak ada).
+    /// Dipakai sidecar untuk membedakan JSON rusak di kedua sisi
+    /// dengan JSON yang sah di JS tetapi ditolak serde.
+    pub fn settings_raw_text(&self) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row("SELECT data FROM settings WHERE id = 1", [], |r| r.get(0))
+            .optional()?)
+    }
+
     /// Settings mentah (settings.data JSON) — cermin readRaw()
     /// settingsRepo: baris hilang / JSON rusak -> objek kosong,
     /// pemanggil yang merge default. Read-only, tidak menulis.
+    ///
+    /// PERINGATAN untuk route sidecar: helper ini menyamakan JSON
+    /// JS-valid/serde-invalid (surrogate tunggal, nesting dalam,
+    /// overflow exponent) dengan objek kosong. Route wajib memakai
+    /// `settings_raw_text()` + `pricing::settings_json_for_route`
+    /// agar kasus tersebut fallback Node, bukan menjawab default.
     pub fn settings_json(&self) -> Result<serde_json::Value> {
-        let raw: Option<String> = self
-            .conn
-            .query_row("SELECT data FROM settings WHERE id = 1", [], |r| r.get(0))
-            .optional()?;
-        Ok(raw
+        Ok(self
+            .settings_raw_text()?
             .and_then(|v| serde_json::from_str::<serde_json::Value>(&v).ok())
             .filter(|v| v.is_object())
             .unwrap_or_else(|| serde_json::json!({})))
@@ -629,12 +642,13 @@ impl YurDb {
     /// valid bukan objek dikembalikan apa adanya supaya pemanggil
     /// bisa fallback Node (semantik spread JS atas array/string
     /// tidak dicerminkan diam-diam).
+    ///
+    /// PERINGATAN untuk route sidecar: lihat [`Self::settings_json`] —
+    /// JSON JS-valid/serde-invalid disamakan dengan `{}`; route wajib
+    /// memakai `settings_raw_text()` + `pricing::settings_json_for_route`.
     pub fn settings_raw(&self) -> Result<serde_json::Value> {
-        let raw: Option<String> = self
-            .conn
-            .query_row("SELECT data FROM settings WHERE id = 1", [], |r| r.get(0))
-            .optional()?;
-        Ok(raw
+        Ok(self
+            .settings_raw_text()?
             .and_then(|v| serde_json::from_str::<serde_json::Value>(&v).ok())
             .unwrap_or_else(|| serde_json::json!({})))
     }

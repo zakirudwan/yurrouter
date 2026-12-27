@@ -1562,6 +1562,24 @@ fn cached_readonly_db(path: &std::path::Path) -> Option<std::rc::Rc<yur_db::YurD
         .map(std::rc::Rc::new)
 }
 
+/// Baca settings mentah untuk handler Rust. None = JSON mungkin
+/// sah di JS tetapi tidak bisa dicerminkan serde (surrogate
+/// tunggal, nesting dalam, overflow exponent) -> fallback Node.
+fn settings_raw_for_route(db: &yur_db::YurDb) -> Option<serde_json::Value> {
+    let text = db.settings_raw_text().ok()?;
+    pricing::settings_json_for_route(text.as_deref())
+}
+
+/// Cermin `settings_json` (objek saja) dengan fallback yang sama.
+fn settings_obj_for_route(db: &yur_db::YurDb) -> Option<serde_json::Value> {
+    let raw = settings_raw_for_route(db)?;
+    Some(if raw.is_object() {
+        raw
+    } else {
+        serde_json::json!({})
+    })
+}
+
 enum Batch2 {
     Allow(serde_json::Value, bool), // (body, cache-control no-store)
     Reply(StatusCode, serde_json::Value),
@@ -1605,7 +1623,7 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
         let Some(db) = cached_readonly_db(&db_path) else {
             return Batch2::Fallback;
         };
-        let Ok(raw) = db.settings_raw() else {
+        let Some(raw) = settings_raw_for_route(&db) else {
             return Batch2::Fallback;
         };
         if !raw.is_object() {
@@ -3178,7 +3196,7 @@ async fn combos_mutation(
         let Ok(db) = yur_db::YurDb::open_readonly(&db_path) else {
             return MutOutcome::Fallback;
         };
-        let Ok(raw) = db.settings_raw() else {
+        let Some(raw) = settings_raw_for_route(&db) else {
             return MutOutcome::Fallback;
         };
         if !raw.is_object() {
@@ -3372,7 +3390,7 @@ async fn settings_mutation(state: AppState, peer: SocketAddr, req: Request) -> R
         let Ok(db) = yur_db::YurDb::open_readonly(&db_path) else {
             return MutOutcome::Fallback;
         };
-        let Ok(raw) = db.settings_raw() else {
+        let Some(raw) = settings_raw_for_route(&db) else {
             return MutOutcome::Fallback;
         };
         if !raw.is_object() {
@@ -3496,7 +3514,7 @@ async fn nodes_pools_mutation(
         let Ok(db) = yur_db::YurDb::open_readonly(&db_path) else {
             return MutOutcome::Fallback;
         };
-        let Ok(raw) = db.settings_raw() else {
+        let Some(raw) = settings_raw_for_route(&db) else {
             return MutOutcome::Fallback;
         };
         if !raw.is_object() {
@@ -3628,7 +3646,7 @@ async fn keys_mutation(state: AppState, peer: SocketAddr, req: Request) -> Respo
         let Ok(db) = yur_db::YurDb::open_readonly(&db_path) else {
             return MutOutcome::Fallback;
         };
-        let Ok(raw) = db.settings_raw() else {
+        let Some(raw) = settings_raw_for_route(&db) else {
             return MutOutcome::Fallback;
         };
         if !raw.is_object() {
@@ -3805,7 +3823,7 @@ async fn keys_id_mutation(
         let Ok(db) = yur_db::YurDb::open_readonly(&db_path) else {
             return MutOutcome::Fallback;
         };
-        let Ok(raw) = db.settings_raw() else {
+        let Some(raw) = settings_raw_for_route(&db) else {
             return MutOutcome::Fallback;
         };
         if !raw.is_object() {
@@ -3932,7 +3950,7 @@ async fn providers_mutation(state: AppState, peer: SocketAddr, req: Request) -> 
         let Ok(db) = yur_db::YurDb::open_readonly(&db_path) else {
             return MutOutcome::Fallback;
         };
-        let Ok(raw) = db.settings_raw() else {
+        let Some(raw) = settings_raw_for_route(&db) else {
             return MutOutcome::Fallback;
         };
         if !raw.is_object() {
@@ -4127,7 +4145,7 @@ async fn providers_id_mutation(
         let Ok(db) = yur_db::YurDb::open_readonly(&db_path) else {
             return MutOutcome::Fallback;
         };
-        let Ok(raw) = db.settings_raw() else {
+        let Some(raw) = settings_raw_for_route(&db) else {
             return MutOutcome::Fallback;
         };
         if !raw.is_object() {
@@ -4309,7 +4327,7 @@ async fn nodes_pools_id_mutation(
         let Ok(db) = yur_db::YurDb::open_readonly(&db_path) else {
             return MutOutcome::Fallback;
         };
-        let Ok(raw) = db.settings_raw() else {
+        let Some(raw) = settings_raw_for_route(&db) else {
             return MutOutcome::Fallback;
         };
         if !raw.is_object() {
@@ -4490,7 +4508,7 @@ async fn models_mutation(
         let Ok(db) = yur_db::YurDb::open_readonly(&db_path) else {
             return MutOutcome::Fallback;
         };
-        let Ok(raw) = db.settings_raw() else {
+        let Some(raw) = settings_raw_for_route(&db) else {
             return MutOutcome::Fallback;
         };
         if !raw.is_object() {
@@ -4727,7 +4745,7 @@ async fn models_list_mutation(state: AppState, peer: SocketAddr, req: Request) -
         let Ok(db) = yur_db::YurDb::open_readonly(&db_path) else {
             return MutOutcome::Fallback;
         };
-        let Ok(raw) = db.settings_raw() else {
+        let Some(raw) = settings_raw_for_route(&db) else {
             return MutOutcome::Fallback;
         };
         if !raw.is_object() {
@@ -4860,7 +4878,7 @@ async fn pricing_summary(state: AppState, peer: SocketAddr, req: Request) -> Res
         let Ok(db) = yur_db::YurDb::open_readonly(&db_path) else {
             return MutOutcome::Fallback;
         };
-        let Ok(raw) = db.settings_raw() else {
+        let Some(raw) = settings_raw_for_route(&db) else {
             return MutOutcome::Fallback;
         };
         if !raw.is_object() {
@@ -4982,7 +5000,7 @@ async fn by_id_read(state: AppState, peer: SocketAddr, req: Request, kind: ByIdK
         let Ok(db) = yur_db::YurDb::open_readonly(&db_path) else {
             return Batch2::Fallback;
         };
-        let Ok(raw) = db.settings_raw() else {
+        let Some(raw) = settings_raw_for_route(&db) else {
             return Batch2::Fallback;
         };
         if !raw.is_object() {
@@ -5131,7 +5149,7 @@ async fn provider_overrides_route(
         let Some(db) = cached_readonly_db(&db_path) else {
             return Batch2::Fallback;
         };
-        let Ok(raw) = db.settings_raw() else {
+        let Some(raw) = settings_raw_for_route(&db) else {
             return Batch2::Fallback;
         };
         if !raw.is_object() {
@@ -5220,7 +5238,7 @@ async fn traffic_id_route(
         let Some(db) = cached_readonly_db(&db_path) else {
             return Batch2::Fallback;
         };
-        let Ok(raw) = db.settings_raw() else {
+        let Some(raw) = settings_raw_for_route(&db) else {
             return Batch2::Fallback;
         };
         if !raw.is_object() {
@@ -5502,7 +5520,7 @@ async fn templates_mutation(
         let Ok(db) = yur_db::YurDb::open_readonly(&db_path) else {
             return MutOutcome::Fallback;
         };
-        let Ok(raw) = db.settings_raw() else {
+        let Some(raw) = settings_raw_for_route(&db) else {
             return MutOutcome::Fallback;
         };
         if !raw.is_object() {
@@ -5702,7 +5720,7 @@ async fn pricing_mutation(
         let Ok(db) = yur_db::YurDb::open_readonly(&db_path) else {
             return MutOutcome::Fallback;
         };
-        let Ok(raw) = db.settings_raw() else {
+        let Some(raw) = settings_raw_for_route(&db) else {
             return MutOutcome::Fallback;
         };
         if !raw.is_object() {
@@ -5862,7 +5880,7 @@ async fn usage_stats_route(
         let Ok(db) = yur_db::YurDb::open_readonly(&db_path) else {
             return Guarded::Fallback;
         };
-        let Ok(raw) = db.settings_raw() else {
+        let Some(raw) = settings_raw_for_route(&db) else {
             return Guarded::Fallback;
         };
         if !raw.is_object() {
@@ -6060,7 +6078,7 @@ async fn tunnel_status_route(state: AppState, peer: SocketAddr, req: Request) ->
         let Ok(db) = yur_db::YurDb::open_readonly(&db_path) else {
             return Guarded::Fallback;
         };
-        let Ok(raw) = db.settings_raw() else {
+        let Some(raw) = settings_raw_for_route(&db) else {
             return Guarded::Fallback;
         };
         if !raw.is_object() {
@@ -6375,7 +6393,7 @@ async fn api_route(
         let headroom_url = state.headroom_url.clone();
         let not_configured = tokio::task::spawn_blocking(move || -> Option<bool> {
             let db = cached_readonly_db(&db_path)?;
-            let raw = db.settings_raw().ok()?;
+            let raw = settings_raw_for_route(&db)?;
             batch54::saml_not_configured(&raw, &headroom_url)
         })
         .await
@@ -6413,7 +6431,7 @@ async fn api_route(
     let want_status = path == "/api/auth/status";
     let computed = tokio::task::spawn_blocking(move || -> Option<serde_json::Value> {
         let db = yur_db::YurDb::open_readonly(&db_path).ok()?;
-        let settings = db.settings_json().ok()?;
+        let settings = settings_obj_for_route(&db)?;
         if want_status && !api::settings_types_ok(&settings) {
             return None;
         }

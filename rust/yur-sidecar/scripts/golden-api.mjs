@@ -26176,6 +26176,39 @@ extra = { nested = [true, { k = "v" }], num = 1.0 }
           }
         } finally { sv.child.kill(); }
       }
+      // --- settings JSON sah di JS tetapi ditolak serde -> fallback Node ---
+      for (const [label, rawSql] of [
+        ["surrogate tunggal",
+          '{"requireLogin":true,"providerOverrides":{"openai":{"headers":{"X-Test":"\\ud800"}}},"featureFlags":{"prometheus":true}}'],
+        ["overflow exponent",
+          '{"requireLogin":true,"providerOverrides":{"openai":{"headers":{"X-Test":"1"}}},"x":9e308,"featureFlags":{"prometheus":true}}'],
+      ]) {
+        db56.prepare("INSERT OR REPLACE INTO settings VALUES (1, ?)").run(rawSql);
+        await expectFallback56(`batch56 overrides settings ${label} fallback`,
+          "/api/providers/openai/overrides");
+        await expectFallback56(`batch56 metrics settings ${label} fallback`,
+          "/api/metrics");
+      }
+      {
+        let deep = {
+          requireLogin: true,
+          providerOverrides: { openai: { headers: { "X-Deep": "1" } } },
+          featureFlags: { prometheus: true },
+        };
+        for (let i = 0; i < 130; i++) deep = { nested: deep };
+        setSettings56(deep);
+        await expectFallback56("batch56 overrides settings deep fallback",
+          "/api/providers/openai/overrides");
+        await expectFallback56("batch56 metrics settings deep fallback",
+          "/api/metrics");
+      }
+      // JSON rusak di kedua sisi -> parseJson JS default {} dan Rust
+      // tetap melayani (bukan fallback).
+      db56.prepare("INSERT OR REPLACE INTO settings VALUES (1, ?)").run("{rusak");
+      await matchOverrides56("batch56 overrides settings json rusak -> default",
+        "openai", "/api/providers/openai/overrides");
+      await matchMetrics56("batch56 metrics settings json rusak -> 503",
+        "/api/metrics");
     } finally { s56.child.kill(); }
 
     // --- Mode publik ---
@@ -26234,7 +26267,7 @@ fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`golden-api: ${pass}/${pass + fail} pass`);
 // Total korpus dikunci persis: batch baru wajib menaikkan angka ini
 // bersama ledger paritas (docs/rust-parity-ledger.md), bukan diam-diam.
-const EXPECTED_GOLDEN_TOTAL = 4278;
+const EXPECTED_GOLDEN_TOTAL = 4286;
 if (pass + fail !== EXPECTED_GOLDEN_TOTAL) {
   console.error(`golden-api: total ${pass + fail} != terkunci ${EXPECTED_GOLDEN_TOTAL}`);
   process.exit(1);
