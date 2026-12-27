@@ -44,6 +44,21 @@ const raw = REGISTRY.map((r) => ({
   noAuth: r.noAuth,
   serviceKinds: r.serviceKinds,
   mediaServiceKinds: r.media?.serviceKinds,
+  // Batch API #59 (GET /api/yur/free-rankings): daftar model statis
+  // hanya untuk provider yang bisa masuk freeNoAuth.js
+  // (`category === "free" && noAuth && !hidden`). Field yang dibaca
+  // filter LLM + label tampil: id, name, kind, type, imageGen.
+  models:
+    r.category === "free" && r.noAuth && !r.hidden && Array.isArray(r.models)
+      ? r.models.map((m) => {
+          if (!m) return null;
+          const out = { id: m.id, name: m.name };
+          if (m.kind !== undefined) out.kind = m.kind;
+          if (m.type !== undefined) out.type = m.type;
+          if (m.imageGen !== undefined) out.imageGen = m.imageGen;
+          return out;
+        })
+      : undefined,
   // Keberadaan kunci config (!== undefined) yang menurunkan
   // serviceKinds; urutan diturunkan Rust dari MEDIA_KIND_FROM_CONFIG.
   configKeys: CONFIG_KEYS.filter((k) => r[k] !== undefined),

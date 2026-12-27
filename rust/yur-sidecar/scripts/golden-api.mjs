@@ -533,14 +533,19 @@ async function startSidecar(env, opts = {}) {
          // membelokkan fallback sidecar ke mock upstream lokal
          // (providers anon/catalog jadi 200/502 palsu).
          "HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy",
-         "ALL_PROXY", "all_proxy", "NODE_USE_ENV_PROXY"].includes(k)) {
+         "ALL_PROXY", "all_proxy", "NODE_USE_ENV_PROXY",
+         // Locale default deterministik: banyak route memakai
+         // String.prototype.localeCompare yang bergantung locale ICU;
+         // test locale khusus memberi override di `env`.
+         "LANG", "LC_ALL", "LC_MESSAGES", "LC_COLLATE"].includes(k)) {
       delete clean[k];
     }
   }
   const binPath = path.isAbsolute(bin) || bin.includes(path.sep)
     ? path.resolve(bin) : bin;
   const child = spawn(binPath, [], {
-    env: { ...clean, YUR_SIDECAR: "1", YUR_SIDECAR_PORT: String(port),
+    env: { ...clean, LANG: "C.UTF-8", LC_ALL: "C.UTF-8",
+      YUR_SIDECAR: "1", YUR_SIDECAR_PORT: String(port),
       YUR_NODE_UPSTREAM: `http://127.0.0.1:${mockPort}`, ...env },
     ...(opts.cwd ? { cwd: opts.cwd } : {}),
     stdio: ["ignore", "inherit", "inherit"],
@@ -27694,13 +27699,850 @@ extra = { nested = [true, { k = "v" }], num = 1.0 }
   }
 }
 
+// ===== Batch API #59: GET /api/yur/free-rankings =====
+// Referensi memakai route.js asli lewat jiti di child process dengan
+// DATA_DIR khusus. Fixture utama mencakup katalog aktif/nonaktif, alias
+// provider, rollup traffic/probe/chaos, masking (termasuk alias dan
+// verdict ganda), kuota + reservasi aktif/kedaluwarsa, provider no-auth,
+// dan koneksi nonaktif/aktif. checkedAt dinormalisasi di kedua sisi.
+{
+  const net59 = await import("node:net");
+  const TS59 = "2026-12-26T10:00:00.000Z";
+  const schema59 = `
+    PRAGMA journal_mode = WAL;
+    CREATE TABLE _meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    INSERT INTO _meta VALUES ('schemaVersion', '10');
+    INSERT INTO _meta VALUES ('backupSchemaVersion', '10');
+    CREATE TABLE settings (id INTEGER PRIMARY KEY CHECK (id = 1), data TEXT NOT NULL);
+    INSERT INTO settings VALUES (1, '{"requireLogin":true}');
+    CREATE TABLE kv (scope TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL,
+      PRIMARY KEY (scope, key));
+    INSERT INTO kv VALUES ('yur', 'sessionVersion', '3');
+    INSERT INTO kv VALUES ('yur', 'revokedSessions', '{}');
+    CREATE TABLE providerConnections (id TEXT PRIMARY KEY, provider TEXT NOT NULL,
+      authType TEXT NOT NULL, name TEXT, email TEXT, priority INTEGER,
+      isActive INTEGER DEFAULT 1, data TEXT NOT NULL, createdAt TEXT NOT NULL,
+      updatedAt TEXT NOT NULL);
+    CREATE TABLE yurHealthRollup (
+      provider TEXT NOT NULL, model TEXT NOT NULL, connectionId TEXT NOT NULL DEFAULT '',
+      bucketHour INTEGER NOT NULL, source TEXT NOT NULL DEFAULT 'traffic',
+      requests INTEGER NOT NULL DEFAULT 0, successes INTEGER NOT NULL DEFAULT 0,
+      failures INTEGER NOT NULL DEFAULT 0, latencySumMs INTEGER NOT NULL DEFAULT 0,
+      latencyCount INTEGER NOT NULL DEFAULT 0, latLt500 INTEGER NOT NULL DEFAULT 0,
+      latLt1000 INTEGER NOT NULL DEFAULT 0, latLt2000 INTEGER NOT NULL DEFAULT 0,
+      latLt5000 INTEGER NOT NULL DEFAULT 0, latLt15000 INTEGER NOT NULL DEFAULT 0,
+      latGte15000 INTEGER NOT NULL DEFAULT 0, lastError TEXT, lastStatus TEXT,
+      updatedAt TEXT NOT NULL DEFAULT '2026-01-01T00:00:00.000Z',
+      PRIMARY KEY (provider, model, connectionId, bucketHour, source));
+    CREATE TABLE freeCatalog (
+      provider TEXT NOT NULL, modelId TEXT NOT NULL, displayName TEXT, source TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'active', sizeLabel TEXT, intelligenceRank INTEGER,
+      speedRank INTEGER, rpmLimit INTEGER, rpdLimit INTEGER, tpmLimit INTEGER, tpdLimit INTEGER,
+      monthlyTokenBudget TEXT, contextWindow INTEGER, capabilities TEXT, power INTEGER,
+      powerSource TEXT, routable INTEGER DEFAULT 0, fetchedAt TEXT, verifiedAt TEXT,
+      observedModelId TEXT, observedAt TEXT, consecutiveFailures INTEGER DEFAULT 0,
+      lastError TEXT, lastSeenAt TEXT, overrideJson TEXT, createdAt TEXT NOT NULL,
+      updatedAt TEXT NOT NULL, PRIMARY KEY (provider, modelId));
+    CREATE TABLE yurMaskingStatus (
+      provider TEXT NOT NULL, model TEXT NOT NULL, verdict TEXT NOT NULL, score INTEGER,
+      lastScanAt TEXT NOT NULL, quarantined INTEGER DEFAULT 0, PRIMARY KEY (provider, model));
+    CREATE TABLE freeQuota (
+      connectionId TEXT NOT NULL, provider TEXT NOT NULL, modelId TEXT NOT NULL,
+      rpmUsed INTEGER DEFAULT 0, rpmWindowStart INTEGER DEFAULT 0,
+      rpdUsed INTEGER DEFAULT 0, rpdWindowStart INTEGER DEFAULT 0,
+      tpmUsed INTEGER DEFAULT 0, tpmWindowStart INTEGER DEFAULT 0,
+      tpdUsed INTEGER DEFAULT 0, tpdWindowStart INTEGER DEFAULT 0,
+      learnedRpm INTEGER, learnedRpd INTEGER, learnedTpm INTEGER, learnedTpd INTEGER,
+      exhaustedUntil INTEGER, last429At INTEGER, updatedAt TEXT NOT NULL,
+      PRIMARY KEY (connectionId, provider, modelId));
+    CREATE TABLE yurQuotaReservations (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, poolKey TEXT NOT NULL, tokens INTEGER NOT NULL,
+      status TEXT NOT NULL DEFAULT 'active', createdAt TEXT NOT NULL, expiresAt TEXT NOT NULL);
+  `;
+  const initData59 = (dir) => {
+    fs.mkdirSync(path.join(dir, "db"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "jwt-secret"), SECRET + "\n");
+    fs.writeFileSync(path.join(dir, "yur-master-secret"), MASTER_SECRET + "\n");
+    fs.writeFileSync(path.join(dir, "machine-id"), "golden59-machine\n");
+    fs.mkdirSync(path.join(dir, "auth"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "auth", "cli-secret"), "golden59-cli-secret\n");
+  };
+  const dataDir59 = path.join(tmp, "data59");
+  initData59(dataDir59);
+  const dataDir59Empty = path.join(tmp, "data59empty");
+  initData59(dataDir59Empty);
+  const dataDir59Missing = path.join(tmp, "data59missing");
+  fs.mkdirSync(path.join(dataDir59Missing, "db"), { recursive: true });
+  const CLI_TOKEN59 = createHash("sha256")
+    .update("golden59-machine" + "9r-cli-auth" + "golden59-cli-secret")
+    .digest("hex").substring(0, 16);
+
+  const db59 = new DatabaseSync(path.join(dataDir59, "db", "data.sqlite"));
+  db59.exec("PRAGMA busy_timeout = 5000;");
+  db59.exec(schema59);
+  const db59Empty = new DatabaseSync(path.join(dataDir59Empty, "db", "data.sqlite"));
+  db59Empty.exec("PRAGMA busy_timeout = 5000;");
+  db59Empty.exec(schema59);
+
+  const setSettings59 = (db, obj) =>
+    db.prepare("INSERT OR REPLACE INTO settings VALUES (1, ?)").run(JSON.stringify(obj));
+  const setKv59 = (scope, key, value) =>
+    db59.prepare("INSERT OR REPLACE INTO kv VALUES (?, ?, ?)").run(scope, key, value);
+  const delKv59 = (scope, key) =>
+    db59.prepare("DELETE FROM kv WHERE scope = ? AND key = ?").run(scope, key);
+  const setSettings59Main = (obj) => setSettings59(db59, obj);
+
+  const insConn59 = db59.prepare(
+    "INSERT INTO providerConnections (id, provider, authType, name, email, " +
+    "priority, isActive, data, createdAt, updatedAt) " +
+    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+  const addConn59 = (id, provider, name, priority, isActive, data) =>
+    insConn59.run(id, provider, "apikey", name, null, priority, isActive,
+      typeof data === "string" ? data : JSON.stringify(data), TS59, TS59);
+  const delConn59 = (id) => db59.prepare(
+    "DELETE FROM providerConnections WHERE id = ?").run(id);
+
+  // pollinations: semua koneksi nonaktif -> provider no-auth tersingkir.
+  // kilo-gateway: punya satu koneksi aktif -> tetap muncul.
+  addConn59("c-poll-off", "pollinations", "Pollinations Off", 1, 0,
+    { apiKey: "sk-free-secret-59" });
+  addConn59("c-kilo-off", "kilo-gateway", "Kilo Off", 1, 0, {});
+  addConn59("c-kilo-on", "kilo-gateway", "Kilo On", 2, 1, {});
+  addConn59("c-openai-off", "openai", "OpenAI Off", 1, 0,
+    { apiKey: "sk-free-secret-59" });
+
+  const insCat59 = db59.prepare(
+    "INSERT INTO freeCatalog (provider, modelId, displayName, source, status, " +
+    "rpmLimit, rpdLimit, tpmLimit, tpdLimit, capabilities, routable, " +
+    "createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+  const addCat59 = (provider, modelId, displayName, status, limits = {}) =>
+    insCat59.run(provider, modelId, displayName === undefined ? null : displayName,
+      "manual", status, limits.rpm ?? null, limits.rpd ?? null,
+      limits.tpm ?? null, limits.tpd ?? null, '["quota-secret-59"]', 1,
+      TS59, TS59);
+
+  addCat59("groq", "free-basic", "Groq Basic", "active",
+    { rpm: 60, rpd: 1000, tpm: 100000, tpd: 1000000 });
+  addCat59("groq", "free-premium", "Groq Premium", "active",
+    { rpm: 100, rpd: 5000, tpm: 1000000, tpd: 10000000 });
+  addCat59("groq", "no-quota", "Groq No Quota", "active", {});
+  addCat59("groq", "no-limit", "Groq No Limit", "active",
+    { rpm: 0, rpd: -5, tpm: 0, tpd: 0 });
+  addCat59("groq", "fake-a", "Fake A", "active", { rpm: 10 });
+  addCat59("groq", "fake-b", "Fake B", "active", {});
+  addCat59("gemini", "fake-g", "Fake G", "active", {});
+  addCat59("groq", "curiga-model", "Curiga Model", "active", { rpm: 20 });
+  addCat59("groq", "asli-model", "Asli Model", "active", { rpm: 10 });
+  addCat59("groq", "weird-verdict", "Weird Verdict", "active", {});
+  addCat59("groq", "empty-verdict", "Empty Verdict", "active", {});
+  addCat59("groq", "tie-a", "Tie A", "active", {});
+  addCat59("groq", "tie-b", "Tie B", "active", {});
+  addCat59("groq", "insufficient-a", "Insuff A", "active", {});
+  addCat59("groq", "insufficient-b", "Insuff B", "active", {});
+  addCat59("groq", "insufficient-c", "Insuff C", "active", {});
+  addCat59("groq", "insufficient-d", "Insuff D", "active", {});
+  addCat59("gemini", "old-model", "Old Model", "deprecated", {});
+  addCat59("gemini", "absent-legacy", "Absent Legacy", "inactive", {});
+  addCat59("oc", "big-pickle", "Catalog Big Pickle", "active",
+    { rpm: 50, tpm: 1000, tpd: 2000 });
+  addCat59("dv", "swe-1.6-fast", "Devin Catalog First", "active", {});
+  addCat59("devin-cli", "swe-1.6-fast", "Devin Catalog Last", "active", {});
+  addCat59("groq", "empty-name", "", "active", {});
+  addCat59("groq", "range-2h", "Range 2h", "active", {});
+  addCat59("groq", "range-26h", "Range 26h", "active", {});
+  addCat59("groq", "range-200h", "Range 200h", "active", {});
+  addCat59("groq", "range-700h", "Range 700h", "active", {});
+  addCat59("groq", "range-900h", "Range 900h", "active", {});
+
+  const insHealth59 = db59.prepare(
+    "INSERT INTO yurHealthRollup (provider, model, connectionId, bucketHour, source, " +
+    "requests, successes, failures, latencySumMs, latencyCount, latLt500, latLt1000, " +
+    "latLt2000, latLt5000, latLt15000, latGte15000, lastError, lastStatus, updatedAt) " +
+    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+  const addHealth59 = (provider, model, source, bucketHour, opts = {}) => {
+    const lat = opts.lat || {};
+    const buckets = [lat.lt500 ?? 0, lat.lt1000 ?? 0, lat.lt2000 ?? 0,
+      lat.lt5000 ?? 0, lat.lt15000 ?? 0, lat.gte15000 ?? 0];
+    const latCount = opts.latencyCount ??
+      buckets.reduce((a, b) => a + b, 0);
+    insHealth59.run(provider, model, opts.connectionId ?? "c1", bucketHour,
+      source, opts.requests ?? 0, opts.successes ?? 0, opts.failures ?? 0,
+      opts.latencySumMs ?? 0, latCount, ...buckets,
+      opts.lastError ?? null, opts.lastStatus ?? "ok", TS59);
+  };
+
+  const hour59 = Math.floor(Date.now() / 3600000);
+  const H_FUT = hour59 + 5;
+  const H_FUT2 = hour59 + 6;
+
+  addHealth59("groq", "free-basic", "traffic", H_FUT, {
+    requests: 35, successes: 32, failures: 3, latencySumMs: 3500,
+    lat: { lt500: 17, lt1000: 12, lt2000: 6 },
+    lastError: "sk-free-secret-59",
+  });
+  addHealth59("groq", "free-basic", "probe", H_FUT, {
+    requests: 4, successes: 3, failures: 1, latencySumMs: 400,
+    lat: { lt500: 4 },
+  });
+  addHealth59("groq", "free-basic", "chaos", H_FUT2, {
+    requests: 999, successes: 999, failures: 0, latencySumMs: 999,
+    lat: { gte15000: 999 },
+  });
+  addHealth59("groq", "free-premium", "traffic", H_FUT, {
+    requests: 40, successes: 38, failures: 2, latencySumMs: 2000,
+    lat: { lt500: 40 },
+  });
+  addHealth59("groq", "free-premium", "probe", H_FUT, {
+    requests: 10, successes: 9, failures: 1, latencySumMs: 100,
+    lat: { lt500: 10 },
+  });
+  for (const model of ["tie-a", "tie-b"]) {
+    addHealth59("groq", model, "traffic", H_FUT, {
+      requests: 25, successes: 24, failures: 1, latencySumMs: 5000,
+      lat: { lt1000: 25 },
+    });
+    addHealth59("groq", model, "probe", H_FUT, {
+      requests: 5, successes: 5, failures: 0, latencySumMs: 50,
+      lat: { lt500: 5 },
+    });
+  }
+  addHealth59("groq", "curiga-model", "traffic", H_FUT, {
+    requests: 24, successes: 22, failures: 2, latencySumMs: 1200,
+    lat: { lt500: 24 },
+  });
+  addHealth59("groq", "curiga-model", "probe", H_FUT, {
+    requests: 4, successes: 4, failures: 0, latencySumMs: 40,
+    lat: { lt500: 4 },
+  });
+  addHealth59("groq", "asli-model", "traffic", H_FUT, {
+    requests: 22, successes: 20, failures: 2, latencySumMs: 1100,
+    lat: { lt500: 22 },
+  });
+  addHealth59("groq", "asli-model", "probe", H_FUT, {
+    requests: 4, successes: 3, failures: 1, latencySumMs: 60,
+    lat: { lt500: 4 },
+  });
+  addHealth59("groq", "weird-verdict", "traffic", H_FUT, {
+    requests: 21, successes: 20, failures: 1, latencySumMs: 21000,
+    lat: { gte15000: 21 },
+  });
+  addHealth59("groq", "empty-verdict", "traffic", H_FUT, {
+    requests: 20, successes: 20, failures: 0, latencySumMs: 0,
+    latencyCount: 0,
+  });
+  addHealth59("groq", "insufficient-a", "traffic", H_FUT, {
+    requests: 10, successes: 10, failures: 0, latencySumMs: 500,
+    lat: { lt500: 10 },
+  });
+  addHealth59("groq", "insufficient-b", "traffic", H_FUT, {
+    requests: 10, successes: 9, failures: 1, latencySumMs: 500,
+    lat: { lt500: 10 },
+  });
+  addHealth59("groq", "insufficient-c", "traffic", H_FUT, {
+    requests: 15, successes: 15, failures: 0, latencySumMs: 750,
+    lat: { lt500: 15 },
+  });
+  addHealth59("groq", "insufficient-d", "traffic", H_FUT, {
+    requests: 10, successes: 10, failures: 0, latencySumMs: 15000,
+    lat: { lt15000: 10 },
+  });
+  addHealth59("groq", "old-model", "traffic", H_FUT, {
+    requests: 5, successes: 5, failures: 0, latencySumMs: 250,
+    lat: { lt500: 5 },
+  });
+  addHealth59("oc", "big-pickle", "traffic", H_FUT, {
+    requests: 26, successes: 25, failures: 1, latencySumMs: 1300,
+    lat: { lt500: 26 },
+  });
+  addHealth59("oc", "big-pickle", "probe", H_FUT, {
+    requests: 4, successes: 4, failures: 0, latencySumMs: 40,
+    lat: { lt500: 4 },
+  });
+  addHealth59(" gemini ", " row-trim ", "traffic", H_FUT, {
+    requests: 12, successes: 12, failures: 0, latencySumMs: 600,
+    lat: { lt500: 12 },
+  });
+  addHealth59("gc", "alias-row", "traffic", H_FUT, {
+    requests: 8, successes: 7, failures: 1, latencySumMs: 1600,
+    lat: { lt2000: 8 },
+  });
+  addHealth59("openai", "nonfree-row", "traffic", H_FUT, {
+    requests: 30, successes: 30, failures: 0, latencySumMs: 1500,
+    lat: { lt500: 30 },
+  });
+  addHealth59("gemini", "chaos-only", "chaos", H_FUT, {
+    requests: 100, successes: 100, failures: 0, latencySumMs: 100,
+    lat: { lt500: 100 },
+  });
+  for (const [provider, model] of [
+    ["groq", "fake-a"], ["groq", "fake-b"], ["gemini", "fake-g"],
+  ]) {
+    addHealth59(provider, model, "traffic", H_FUT, {
+      requests: 25, successes: 25, failures: 0, latencySumMs: 1250,
+      lat: { lt500: 25 },
+    });
+  }
+  for (const [model, ageH] of [
+    ["range-2h", 2], ["range-26h", 26], ["range-200h", 200],
+    ["range-700h", 700], ["range-900h", 900],
+  ]) {
+    addHealth59("groq", model, "traffic", hour59 - ageH, {
+      requests: 30, successes: 30, failures: 0, latencySumMs: 1500,
+      lat: { lt500: 30 },
+    });
+  }
+
+  const insMask59 = db59.prepare(
+    "INSERT INTO yurMaskingStatus (provider, model, verdict, score, lastScanAt, quarantined) " +
+    "VALUES (?, ?, ?, ?, ?, ?)");
+  const addMask59 = (provider, model, verdict, score = 90, at = TS59) =>
+    insMask59.run(provider, model, verdict, score, at, 0);
+  addMask59("groq", "free-basic", "asli", 95);
+  addMask59("groq", "free-premium", "asli", 96);
+  addMask59(" groq ", "fake-a", "asli", 90, "2026-12-26T11:00:00.000Z");
+  addMask59("groq", "fake-a", "palsu", 91, "2026-12-25T11:00:00.000Z");
+  addMask59("groq", "fake-b", "palsu", 92);
+  addMask59("gemini", "fake-g", "palsu", 93);
+  addMask59(" groq ", "curiga-model", "asli", 80, "2026-12-26T11:00:00.000Z");
+  addMask59("groq", "curiga-model", "curiga", 81, "2026-12-25T11:00:00.000Z");
+  addMask59(" groq ", "asli-model", "belum-terverifikasi", 50,
+    "2026-12-26T11:00:00.000Z");
+  addMask59("groq", "asli-model", "asli", 85, "2026-12-25T11:00:00.000Z");
+  addMask59("groq", "insufficient-a", "belum-terverifikasi", 50);
+  addMask59("oc", "big-pickle", "lolos-ringan", 75);
+  addMask59("dv", "swe-1.6-fast", "asli", 88);
+  addMask59("devin-cli", "swe-1.6-fast", "palsu", 89);
+  addMask59("groq", "weird-verdict", "aneh", 50);
+  addMask59("groq", "empty-verdict", "", 50);
+  addMask59("groq", "tie-a", "asli", 90);
+  addMask59("groq", "tie-b", "asli", 90);
+
+  const insQuota59 = db59.prepare(
+    "INSERT INTO freeQuota (connectionId, provider, modelId, rpmUsed, rpdUsed, " +
+    "tpmUsed, tpdUsed, exhaustedUntil, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
+  insQuota59.run("c1", "groq", "free-basic", 15, 120, 15000, 120000,
+    Date.now() + 3600000, TS59);
+  insQuota59.run("c1", "groq", "free-premium", 10, 100, 1000, 10000, 1000, TS59);
+  insQuota59.run("c2", "groq", "free-premium", 10, 100, 2000, 20000,
+    Date.now() + 60000, TS59);
+  insQuota59.run("c1", "groq", "no-limit", 3, 4, 5, 6, 0, TS59);
+  insQuota59.run("c1", "groq", "asli-model", 5, 0, 0, 0, 0, TS59);
+  insQuota59.run("c1", "oc", "big-pickle", 5, 10, 100, 200, 0, TS59);
+  insQuota59.run("c1", "groq", "curiga-model", 1, 0, 0, 0, 1000, TS59);
+
+  const insRes59 = db59.prepare(
+    "INSERT INTO yurQuotaReservations (poolKey, tokens, status, createdAt, expiresAt) " +
+    "VALUES (?, ?, ?, ?, ?)");
+  const futureIso59 = new Date(Date.now() + 3600000).toISOString();
+  const pastIso59 = new Date(Date.now() - 3600000).toISOString();
+  insRes59.run("groq/free-basic", 750, "active", TS59, futureIso59);
+  insRes59.run("groq/free-basic", 9999, "expired", TS59, futureIso59);
+  insRes59.run("groq/free-basic", 8888, "active", TS59, pastIso59);
+  insRes59.run("oc/big-pickle", 100, "active", TS59, futureIso59);
+  insRes59.run("opencode/big-pickle", 200, "active", TS59, futureIso59);
+  insRes59.run("oc/big-pickle", 777, "expired", TS59, futureIso59);
+
+  const refScript59 = path.join(tmp, "batch59-ref.mjs");
+  fs.writeFileSync(refScript59, [
+    'import readline from "node:readline";',
+    'const repo = process.env.GOLDEN_REPO;',
+    'const dataDir = process.env.GOLDEN_DATA_DIR;',
+    'process.env.DATA_DIR = dataDir;',
+    'delete process.env.YUR_MASTER_SECRET;',
+    'delete process.env.INITIAL_PASSWORD;',
+    'globalThis.fetch = async () => { throw new Error("offline golden"); };',
+    'console.log = (...a) => console.error(...a);',
+    'console.info = (...a) => console.error(...a);',
+    'const { createJiti } = await import(repo + "/node_modules/jiti/lib/jiti.mjs");',
+    'const jiti = createJiti(repo + "/package.json", { alias: { "@": repo + "/src", "open-sse": repo + "/open-sse" }, interopDefault: true });',
+    'const mod = await jiti.import(repo + "/src/app/api/yur/free-rankings/route.js");',
+    'const rl = readline.createInterface({ input: process.stdin });',
+    'const out = (obj) => process.stdout.write("@@B59@@" + JSON.stringify(obj).replace(/\\u2028/g, "\\\\u2028").replace(/\\u2029/g, "\\\\u2029") + "\\n");',
+    'for await (const line of rl) {',
+    '  if (!line.trim()) continue;',
+    '  const msg = JSON.parse(line);',
+    '  try {',
+    '    const headers = {};',
+    '    if (msg.cookie) headers.cookie = msg.cookie;',
+    '    const req = new Request("http://localhost" + msg.path, { headers });',
+    '    const res = await mod.GET(req);',
+    '    const body = await res.text();',
+    '    out({ status: res.status, body, headers: {',
+    '      ct: res.headers.get("content-type"),',
+    '      vary: res.headers.get("vary"),',
+    '    } });',
+    '  } catch (e) {',
+    '    out({ error: String((e && e.stack) || e) });',
+    '  }',
+    '}',
+  ].join("\n"));
+
+  const cleanRef59 = { ...process.env };
+  for (const k of Object.keys(cleanRef59)) {
+    if (k === "INITIAL_PASSWORD" || k === "DATA_DIR" || k === "JWT_SECRET" ||
+        k === "YUR_MASTER_SECRET" || k === "YUR_PUBLIC_MODE" ||
+        k.startsWith("YUR_FEATURE_") ||
+        k.startsWith("NEXT_PUBLIC_YUR_FEATURE_")) {
+      delete cleanRef59[k];
+    }
+  }
+  // Referensi JS harus memakai locale ICU yang sama dengan tabel Rust
+  // (en-US/C), tidak bergantung locale host/CI.
+  cleanRef59.LANG = "C.UTF-8";
+  cleanRef59.LC_ALL = "C.UTF-8";
+  delete cleanRef59.LC_MESSAGES;
+  const makeRef59 = (dir) => {
+    const child = spawn(process.execPath, [refScript59], {
+      env: { ...cleanRef59, GOLDEN_REPO: repoRoot, GOLDEN_DATA_DIR: dir },
+      stdio: ["pipe", "pipe", "inherit"],
+    });
+    let buf = "";
+    const waiters = [];
+    child.stdout.on("data", (chunk) => {
+      buf += chunk.toString("utf8");
+      let idx;
+      while ((idx = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, idx);
+        buf = buf.slice(idx + 1);
+        const marker = line.indexOf("@@B59@@");
+        if (marker < 0) continue;
+        const waiter = waiters.shift();
+        if (waiter) waiter(JSON.parse(line.slice(marker + 7)));
+      }
+    });
+    child.on("exit", (code) => {
+      for (const w of waiters.splice(0)) w({ exitError: `ref59 exit ${code}` });
+    });
+    const call = (msg) => new Promise((resolve, reject) => {
+      waiters.push((reply) => {
+        if (reply && reply.exitError) reject(new Error(reply.exitError));
+        else if (reply && reply.error) reject(new Error(reply.error));
+        else resolve(reply);
+      });
+      child.stdin.write(JSON.stringify(msg)
+        .replaceAll("\u2028", "\\u2028")
+        .replaceAll("\u2029", "\\u2029") + "\n");
+    });
+    return { child, call, kill: () => child.kill() };
+  };
+
+  const rawSocketReq59 = (port, requestLine, headersLines) =>
+    new Promise((resolve, reject) => {
+      const sock = net59.connect(port, "127.0.0.1", () => {
+        sock.write(requestLine + "\r\n" + headersLines.join("\r\n") +
+          "\r\nConnection: close\r\n\r\n");
+      });
+      let data = "";
+      const timer = setTimeout(() => { sock.destroy(); resolve(data); }, 5000);
+      sock.on("data", (c) => data += c);
+      sock.on("end", () => { clearTimeout(timer); resolve(data); });
+      sock.on("error", (e) => { clearTimeout(timer); reject(e); });
+    });
+
+  const auth59 = { cookie: `auth_token=${TOKENS.totp}` };
+  const authPlain59 = { cookie: `auth_token=${TOKENS.plain}` };
+  const cliAuth59 = { "x-9r-cli-token": CLI_TOKEN59 };
+  const PC59 = "/api/yur/free-rankings";
+  const SECRETS59 = ["sk-free-secret-59", "quota-secret-59"];
+  const secretLeaks59 = [];
+  const scanSecrets59 = (label, body) => {
+    for (const s of SECRETS59) {
+      if (body && body.includes(s)) secretLeaks59.push(`${label}:${s}`);
+    }
+  };
+  const iso59 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+  const norm59 = (body) => {
+    const m = /^\{"checkedAt":"([^"]*)"/.exec(body || "");
+    if (!m || !iso59.test(m[1])) return body;
+    return body.replace(m[0], '{"checkedAt":"<checkedAt>"');
+  };
+
+  const ref59 = makeRef59(dataDir59);
+  const ref59empty = makeRef59(dataDir59Empty);
+  try {
+    const warm59 = await ref59.call({ path: PC59, cookie: auth59.cookie });
+    check("batch59 referensi JS hidup 200", warm59.status, 200);
+    check("batch59 referensi JS content-type",
+      warm59.headers.ct, "application/json");
+    const warm59empty = await ref59empty.call({
+      path: PC59, cookie: auth59.cookie,
+    });
+    check("batch59 referensi JS kosong hidup 200", warm59empty.status, 200);
+
+    const s59 = await startSidecar({
+      YUR_API_RUST: "1", DATA_DIR: dataDir59, YUR_VERSION: "1.13.4",
+    });
+    try {
+      const match59 = async (name, p = PC59, headers = auth59,
+        ref = ref59) => {
+        const refRes = await ref.call({
+          path: p, cookie: headers.cookie ?? null,
+        });
+        const r = await rawReqText(s59.port, p, headers);
+        scanSecrets59(`${name} rust`, r.body);
+        scanSecrets59(`${name} ref`, refRes.body);
+        check(name,
+          [r.status, norm59(r.body), r.headers.vary,
+            r.headers["content-type"]],
+          [refRes.status, norm59(refRes.body), "Origin", refRes.headers.ct]);
+        return r;
+      };
+      const expectFallback59 = async (name, p = PC59, headers = auth59,
+        method = "GET") => {
+        const before = fallbackHits;
+        const r = await rawReqText(s59.port, p, headers, method);
+        let body = null;
+        try { body = r.body ? JSON.parse(r.body) : null; } catch {}
+        check(name, [r.status, body?.fallback, body?.url, fallbackHits],
+          [200, true, p, before + 1]);
+        return r;
+      };
+      const guard401_59 = async (name, p, headers) => {
+        const r = await rawReqText(s59.port, p, headers);
+        check(name,
+          [r.status, r.body, r.headers.vary, r.headers["content-type"]],
+          [401, JSON.stringify({ error: "Unauthorized" }), "Origin",
+            "application/json"]);
+        return r;
+      };
+
+      // --- guard middleware ---
+      await guard401_59("batch59 anon 401", PC59, {});
+      for (const [label, headers] of [
+        ["CLI salah", { "x-9r-cli-token": "salah" }],
+        ["cookie expired", { cookie: `auth_token=${TOKENS.expired}` }],
+        ["cookie garbage", { cookie: `auth_token=${TOKENS.garbage}` }],
+        ["cookie wrongSv", { cookie: `auth_token=${TOKENS.wrongSv}` }],
+        ["MFA pending", { cookie: `auth_token=${TOKENS.mfa}` }],
+      ]) {
+        await guard401_59(`batch59 ${label} 401`, PC59, headers);
+      }
+      await match59("batch59 CLI valid 200", PC59, cliAuth59);
+      await match59("batch59 plain cookie MFA off 200", PC59, authPlain59);
+      await match59("batch59 totp cookie 200", PC59, auth59);
+
+      setKv59("dashboardMfa", "state", '{"enabled":true}');
+      await guard401_59("batch59 MFA plain cookie 401", PC59, authPlain59);
+      await match59("batch59 MFA CLI token 200", PC59, cliAuth59);
+      await match59("batch59 MFA totp cookie 200", PC59, auth59);
+
+      setSettings59Main({ requireLogin: false });
+      await match59("batch59 requireLogin=false lokal anon 200", PC59,
+        { host: `127.0.0.1:${s59.port}` });
+      await guard401_59("batch59 requireLogin=false remote anon 401",
+        PC59, { host: "remote.example" });
+      await match59("batch59 requireLogin=false lokal plain MFA on 200",
+        PC59, { host: `127.0.0.1:${s59.port}`, ...authPlain59 });
+      await match59("batch59 requireLogin=false lokal anon MFA on 200",
+        PC59, { host: `127.0.0.1:${s59.port}` });
+      delKv59("dashboardMfa", "state");
+      await match59("batch59 requireLogin=false lokal anon MFA off 200",
+        PC59, { host: `127.0.0.1:${s59.port}` });
+      setSettings59Main({ requireLogin: true });
+
+      // --- default + range + fixture utama ---
+      const rDefault59 = await match59("batch59 default 24h");
+      {
+        const body = JSON.parse(rDefault59.body);
+        check("batch59 checkedAt ISO",
+          iso59.test(body.checkedAt), true);
+        check("batch59 summary utama",
+          body.summary,
+          { total: 87, rankedCount: 10, insufficientCount: 73,
+            excludedCount: 4 });
+      }
+      await match59("batch59 range 1h", PC59 + "?range=1h");
+      await match59("batch59 range 24h", PC59 + "?range=24h");
+      await match59("batch59 range 7d", PC59 + "?range=7d");
+      await match59("batch59 range 30d", PC59 + "?range=30d");
+      await match59("batch59 range kosong -> 24h", PC59 + "?range=");
+      await match59("batch59 range tak dikenal -> 24h",
+        PC59 + "?range=2h");
+      await match59("batch59 range ganda pakai pertama",
+        PC59 + "?range=1h&range=7d");
+      await match59("batch59 range encoded", PC59 + "?range=%37d");
+      await match59("batch59 range + param lain",
+        PC59 + "?x=1&range=30d&y=2");
+
+      // pollinations aktif lagi saat koneksinya tidak ada, lalu
+      // tersingkir kembali ketika semua koneksinya nonaktif.
+      delConn59("c-poll-off");
+      await match59("batch59 pollinations tanpa koneksi muncul",
+        PC59 + "?range=7d");
+      addConn59("c-poll-off2", "pollinations", "Pollinations Off 2",
+        1, 0, { apiKey: "sk-free-secret-59" });
+      await match59("batch59 pollinations nonaktif tersingkir lagi",
+        PC59 + "?range=7d");
+      delConn59("c-poll-off2");
+
+      // --- fallback bentuk data tidak bisa dicerminkan ---
+      db59.exec(`INSERT INTO freeCatalog (provider, modelId, displayName, ` +
+        `source, status, createdAt, updatedAt) VALUES ('blob-prov', 'm', ` +
+        `X'00FF', 'manual', 'active', '${TS59}', '${TS59}')`);
+      await expectFallback59("batch59 katalog displayName BLOB fallback");
+      db59.exec("DELETE FROM freeCatalog WHERE provider = 'blob-prov'");
+
+      db59.exec(`INSERT INTO freeCatalog (provider, modelId, displayName, ` +
+        `source, status, createdAt, updatedAt) VALUES ('badutf8-prov', 'm', ` +
+        `CAST(X'FF' AS TEXT), 'manual', 'active', '${TS59}', '${TS59}')`);
+      await expectFallback59("batch59 katalog displayName non-UTF8 fallback");
+      db59.exec("DELETE FROM freeCatalog WHERE provider = 'badutf8-prov'");
+
+      db59.exec("UPDATE freeCatalog SET rpmLimit = 9007199254740993 " +
+        "WHERE provider = 'groq' AND modelId = 'no-quota'");
+      await expectFallback59("batch59 katalog limit di luar safe integer fallback");
+      db59.exec("UPDATE freeCatalog SET rpmLimit = NULL " +
+        "WHERE provider = 'groq' AND modelId = 'no-quota'");
+      db59.exec("UPDATE freeCatalog SET rpmLimit = 'abc' " +
+        "WHERE provider = 'groq' AND modelId = 'no-limit'");
+      await match59("batch59 katalog limit string diabaikan",
+        PC59 + "?range=7d");
+      db59.exec("UPDATE freeCatalog SET rpmLimit = 0 " +
+        "WHERE provider = 'groq' AND modelId = 'no-limit'");
+      db59.exec("UPDATE freeQuota SET rpmUsed = 'abc' " +
+        "WHERE provider = 'groq' AND modelId = 'free-basic'");
+      await expectFallback59("batch59 kuota used string fallback");
+      db59.exec("UPDATE freeQuota SET rpmUsed = 15 " +
+        "WHERE provider = 'groq' AND modelId = 'free-basic'");
+
+      db59.prepare("INSERT INTO yurMaskingStatus (provider, model, verdict, " +
+        "score, lastScanAt, quarantined) VALUES (?, ?, ?, ?, ?, ?)")
+        .run("groq", "no-quota", "toString", 50, TS59, 0);
+      await expectFallback59("batch59 masking verdict warisan fallback");
+      db59.prepare("DELETE FROM yurMaskingStatus WHERE provider = ? " +
+        "AND model = ?").run("groq", "no-quota");
+
+      addCat59("żółw", "m", "Uni", "active", {});
+      await expectFallback59("batch59 kunci non-ASCII fallback");
+      db59.exec("DELETE FROM freeCatalog WHERE provider = 'żółw'");
+      addCat59("a\tb", "m", "Tab", "active", {});
+      await expectFallback59("batch59 kunci non-printable fallback");
+      db59.prepare("DELETE FROM freeCatalog WHERE provider = ?").run("a\tb");
+
+      db59.exec(`INSERT INTO yurHealthRollup (provider, model, connectionId, ` +
+        `bucketHour, source, requests, successes, failures, latencySumMs, ` +
+        `latencyCount, updatedAt) VALUES ('groq', 'nonfinite', 'c1', ${H_FUT}, ` +
+        `'traffic', 1, 1, 0, 9e999, 1, '${TS59}')`);
+      await expectFallback59("batch59 rollup REAL non-finite fallback");
+      db59.exec("DELETE FROM yurHealthRollup WHERE model = 'nonfinite'");
+
+      db59.exec(`INSERT INTO yurHealthRollup (provider, model, connectionId, ` +
+        `bucketHour, source, requests, successes, failures, latencySumMs, ` +
+        `latencyCount, updatedAt) VALUES ('groq', 'badnum', 'c1', ${H_FUT}, ` +
+        `'traffic', CAST('abc' AS TEXT), 1, 0, 0, 0, '${TS59}')`);
+      await expectFallback59("batch59 rollup number non-numerik fallback");
+      db59.exec("DELETE FROM yurHealthRollup WHERE model = 'badnum'");
+
+      db59.exec(`INSERT INTO yurHealthRollup (provider, model, connectionId, ` +
+        `bucketHour, source, requests, successes, failures, latencySumMs, ` +
+        `latencyCount, lastError, updatedAt) VALUES ('groq', 'bloberr', ` +
+        `'c1', ${H_FUT}, 'traffic', 1, 1, 0, 0, 0, X'00FF', '${TS59}')`);
+      await expectFallback59("batch59 rollup lastError BLOB fallback");
+      db59.exec("DELETE FROM yurHealthRollup WHERE model = 'bloberr'");
+
+      db59.exec(`INSERT INTO providerConnections (id, provider, authType, ` +
+        `name, email, priority, isActive, data, createdAt, updatedAt) ` +
+        `VALUES ('c-blob59', 'groq', 'apikey', 'Blob', NULL, 1, 1, ` +
+        `X'00FF', '${TS59}', '${TS59}')`);
+      await expectFallback59("batch59 koneksi data BLOB fallback");
+      delConn59("c-blob59");
+
+      await match59("batch59 pulih sesudah fallback data", PC59 + "?range=7d");
+
+      // --- method/varian path/header/range warisan -> fallback Node ---
+      for (const method of ["POST", "PUT", "DELETE", "PATCH", "OPTIONS"]) {
+        await expectFallback59(`batch59 ${method} fallback`,
+          PC59, auth59, method);
+      }
+      {
+        const before = fallbackHits;
+        const rHead = await rawReqText(s59.port, PC59, auth59, "HEAD");
+        check("batch59 HEAD fallback tanpa body",
+          [rHead.status, rHead.body, fallbackHits],
+          [200, "", before + 1]);
+      }
+      {
+        const before = fallbackHits;
+        const buf = await rawSocketReq59(s59.port,
+          `GET ${PC59} HTTP/1.1`,
+          ["Host: 127.0.0.1", `Cookie: ${auth59.cookie}`,
+            "x-yur-public: 1", "x-yur-public: 1"]);
+        check("batch59 x-yur-public ganda fallback Node",
+          [buf.includes('"fallback":true'), fallbackHits],
+          [true, before + 1]);
+      }
+      {
+        const before = fallbackHits;
+        const buf = await rawSocketReq59(s59.port,
+          `GET ${PC59} HTTP/1.1`,
+          ["Host: 127.0.0.1", `Cookie: ${auth59.cookie}`,
+            `Cookie: ${authPlain59.cookie}`]);
+        check("batch59 cookie ganda fallback Node",
+          [buf.includes('"fallback":true'), fallbackHits],
+          [true, before + 1]);
+      }
+      await expectFallback59("batch59 header non-UTF8 fallback",
+        PC59, { ...auth59, "x-aneh": "\xe9" });
+      for (const [label, p] of [
+        ["kapital", "/API/YUR/FREE-RANKINGS"],
+        ["trailing slash", PC59 + "/"],
+        ["subpath", PC59 + "/extra"],
+        ["persen-encode", "/api/yur/free-%72ankings"],
+      ]) {
+        await expectFallback59(`batch59 path ${label} fallback`, p);
+      }
+      for (const r of ["toString", "__proto__", "constructor"]) {
+        await expectFallback59(`batch59 range ${r} fallback`,
+          PC59 + `?range=${r}`);
+      }
+      for (const p of [PC59 + "/%2e%2e/settings",
+        PC59 + "/..%5csettings"]) {
+        const r = await rawReqText(s59.port, p, auth59);
+        check(`batch59 traversal ${p} 404 (tidak proxy)`,
+          [r.status, JSON.parse(r.body)],
+          [404, { error: { message: "sidecar only proxies /v1/*",
+            type: "sidecar_error" } }]);
+      }
+      check("batch59 tidak ada secret bocor di respons",
+        secretLeaks59, []);
+    } finally { s59.child.kill(); }
+
+    // --- Locale non-en-US: localeCompare JS berbeda dari tabel en-US ->
+    // fallback Node utuh; LC_ALL menang atas LANG, LC_ALL kosong -> und
+    // (en-US collation) dilayani Rust.
+    for (const [label, locEnv] of [
+      ["LC_ALL tr_TR", { LC_ALL: "tr_TR.UTF-8", LANG: "C.UTF-8" }],
+      ["LC_ALL lt_LT", { LC_ALL: "lt_LT.UTF-8", LANG: "en_US.UTF-8" }],
+    ]) {
+      const sLoc = await startSidecar({
+        YUR_API_RUST: "1", DATA_DIR: dataDir59, YUR_VERSION: "1.13.4", ...locEnv,
+      });
+      try {
+        const before = fallbackHits;
+        const r = await rawReqText(sLoc.port, PC59, auth59);
+        let b = null;
+        try { b = JSON.parse(r.body); } catch {}
+        check(`batch59 locale ${label} fallback Node`,
+          [r.status, b?.fallback, b?.url, fallbackHits],
+          [200, true, PC59, before + 1]);
+      } finally { sLoc.child.kill(); }
+    }
+    for (const [label, locEnv] of [
+      ["LC_ALL en_US + LANG tr_TR", { LC_ALL: "en_US.UTF-8", LANG: "tr_TR.UTF-8" }],
+      ["LC_ALL kosong + LANG tr_TR", { LC_ALL: "", LANG: "tr_TR.UTF-8" }],
+    ]) {
+      const sLoc = await startSidecar({
+        YUR_API_RUST: "1", DATA_DIR: dataDir59, YUR_VERSION: "1.13.4", ...locEnv,
+      });
+      try {
+        const refRes = await ref59.call({
+          path: PC59, cookie: auth59.cookie,
+        });
+        const r = await rawReqText(sLoc.port, PC59, auth59);
+        check(`batch59 locale ${label} dilayani Rust`,
+          [r.status, norm59(r.body), r.headers.vary,
+            r.headers["content-type"]],
+          [refRes.status, norm59(refRes.body), "Origin", refRes.headers.ct]);
+      } finally { sLoc.child.kill(); }
+    }
+
+    // --- DB kosong: hanya model statis provider no-auth ---
+    {
+      const sEmpty = await startSidecar({
+        YUR_API_RUST: "1", DATA_DIR: dataDir59Empty, YUR_VERSION: "1.13.4",
+      });
+      try {
+        const refRes = await ref59empty.call({
+          path: PC59, cookie: auth59.cookie,
+        });
+        const r = await rawReqText(sEmpty.port, PC59, auth59);
+        scanSecrets59("kosong rust", r.body);
+        scanSecrets59("kosong ref", refRes.body);
+        check("batch59 DB kosong noAuth saja",
+          [r.status, norm59(r.body), r.headers.vary,
+            r.headers["content-type"]],
+          [refRes.status, norm59(refRes.body), "Origin", refRes.headers.ct]);
+        const body = JSON.parse(r.body);
+        check("batch59 DB kosong summary", body.summary,
+          { total: 92, rankedCount: 0, insufficientCount: 92,
+            excludedCount: 0 });
+      } finally { sEmpty.child.kill(); }
+    }
+
+    // --- DB hilang: fallback Node ---
+    {
+      const sMissing = await startSidecar({
+        YUR_API_RUST: "1", DATA_DIR: dataDir59Missing, YUR_VERSION: "1.13.4",
+      });
+      try {
+        const before = fallbackHits;
+        const r = await rawReqText(sMissing.port, PC59, auth59);
+        let b = null;
+        try { b = JSON.parse(r.body); } catch {}
+        check("batch59 DB hilang fallback Node",
+          [r.status, b?.fallback, b?.url, fallbackHits],
+          [200, true, PC59, before + 1]);
+      } finally { sMissing.child.kill(); }
+    }
+
+    // --- Flag API Rust default off: fallback Node ---
+    const off59 = await startSidecar({
+      DATA_DIR: dataDir59, YUR_VERSION: "1.13.4",
+    });
+    try {
+      const before = fallbackHits;
+      const r = await rawReqText(off59.port, PC59, auth59);
+      let b = null;
+      try { b = JSON.parse(r.body); } catch {}
+      check("batch59 flag off fallback Node",
+        [r.status, b?.fallback, b?.url, fallbackHits],
+        [200, true, PC59, before + 1]);
+    } finally { off59.child.kill(); }
+
+    // --- Mode publik ---
+    const pub59 = await startSidecar({
+      YUR_API_RUST: "1", DATA_DIR: dataDir59, YUR_VERSION: "1.13.4",
+      YUR_PUBLIC_MODE: "1",
+    });
+    try {
+      const r = await rawReqText(pub59.port, PC59, {
+        "x-yur-public": "1", ...auth59,
+      });
+      check("batch59 mode publik 404",
+        [r.status, r.body, r.headers.vary],
+        [404, JSON.stringify({ error: "Not found" }), "Origin"]);
+      const before = fallbackHits;
+      const buf = await rawSocketReq59(pub59.port,
+        `GET ${PC59} HTTP/1.1`,
+        ["Host: 127.0.0.1", `Cookie: ${auth59.cookie}`,
+          "x-yur-public: 1", "x-yur-public: 1"]);
+      check("batch59 mode publik x-yur-public ganda fallback Node",
+        [buf.includes('"fallback":true'), fallbackHits],
+        [true, before + 1]);
+      const refPub = await ref59.call({
+        path: PC59, cookie: auth59.cookie,
+      });
+      const rPub = await rawReqText(pub59.port, PC59, auth59);
+      scanSecrets59("publik rust", rPub.body);
+      scanSecrets59("publik ref", refPub.body);
+      check("batch59 mode publik tanpa header normal",
+        [rPub.status, norm59(rPub.body), rPub.headers.vary],
+        [refPub.status, norm59(refPub.body), "Origin"]);
+    } finally { pub59.child.kill(); }
+  } finally {
+    ref59.kill();
+    ref59empty.kill();
+    db59.close();
+    db59Empty.close();
+  }
+}
 mock.close();
 db.close();
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`golden-api: ${pass}/${pass + fail} pass`);
 // Total korpus dikunci persis: batch baru wajib menaikkan angka ini
 // bersama ledger paritas (docs/rust-parity-ledger.md), bukan diam-diam.
-const EXPECTED_GOLDEN_TOTAL = 4558;
+const EXPECTED_GOLDEN_TOTAL = 4635;
 if (pass + fail !== EXPECTED_GOLDEN_TOTAL) {
   console.error(`golden-api: total ${pass + fail} != terkunci ${EXPECTED_GOLDEN_TOTAL}`);
   process.exit(1);
