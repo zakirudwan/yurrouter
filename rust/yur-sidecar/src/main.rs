@@ -19,6 +19,7 @@ mod auto_tune;
 mod batch54;
 mod batch55;
 mod batch56;
+mod batch57;
 mod catalog;
 mod chat;
 mod claude_settings;
@@ -257,6 +258,10 @@ async fn main() {
         .route("/api/auth/saml/metadata", any(api_route))
         .route("/api/yur/fx-rate", any(api_route))
         .route("/api/providers/web-login", any(api_route))
+        // Batch API #57: GET /api/yur/savings read-only (hanya
+        // jalur fx manual/cache segar). POST dan method/varian
+        // lain tetap Node lewat proxy.
+        .route("/api/yur/savings", any(api_route))
         // Batch API #55: GET /api/yur/traffic + GET
         // /api/yur/traffic/[id] (Traffic Inspector) read-only.
         // GET /api/yur/traffic/stream (SSE) tetap Node; method
@@ -551,6 +556,7 @@ const API_BATCH_PATHS: &[&str] = &[
     "/api/usage/export",
     "/api/auth/saml/metadata",
     "/api/yur/fx-rate",
+    "/api/yur/savings",
     "/api/yur/traffic",
     "/api/usage/stats",
     "/api/usage/history",
@@ -655,6 +661,9 @@ fn is_api_batch_path(decoded: &str) -> bool {
         || lower.starts_with("/api/auth/saml/metadata/")
         || lower.starts_with("/api/providers/web-login/")
         || lower.starts_with("/api/yur/fx-rate/")
+        // Batch #57: savings + subpath (varian/traversal ditolak
+        // Aturan 404 existing).
+        || lower.starts_with("/api/yur/savings/")
         // Batch #55: traffic + subpath (stream, varian, traversal
         // ditolak Aturan 404 existing).
         || lower.starts_with("/api/yur/traffic/")
@@ -1182,6 +1191,7 @@ const API_BATCH2_PATHS: &[&str] = &[
     "/api/usage/request-details",
     "/api/usage/export",
     "/api/yur/fx-rate",
+    "/api/yur/savings",
     "/api/yur/traffic",
     "/api/usage/stats",
     "/api/usage/history",
@@ -1836,6 +1846,88 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
                 match batch54::finalize_fx(rate) {
                     Some(v) => Batch2::Allow(v, false),
                     None => Batch2::Fallback,
+                }
+            }
+            "/api/yur/savings" => {
+                // Batch #57 read-only: GET /api/yur/savings. Hanya
+                // jalur fx manual atau cache segar <6 jam; fetch
+                // live/stale/unknown tetap Node lewat fallback.
+                let now_ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis() as i64)
+                    .unwrap_or(0);
+                let period = query_param(query.as_deref(), "period")
+                    .filter(|p| !p.is_empty())
+                    .unwrap_or_else(|| "30d".to_string());
+                let period_range = match batch57::period_range(&period, now_ms) {
+                    Ok(r) => r,
+                    // periodRange melempar RangeError "Invalid time value";
+                    // route catch -> 500 {"error":"Invalid time value"}.
+                    Err(()) => {
+                        return Batch2::Reply(
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            serde_json::json!({ "error": "Invalid time value" }),
+                        )
+                    }
+                };
+                let parse_kv = |key: &str| -> Option<Option<serde_json::Value>> {
+                    match db.kv_get_scalar("yur", key) {
+                        Ok(None) => Some(None),
+                        Ok(Some(s)) => mitm_mfa_freepool::parse_kv_value(&s).map(Some),
+                        Err(_) => None,
+                    }
+                };
+                let Some(override_v) = parse_kv("fxRateOverride") else {
+                    return Batch2::Fallback;
+                };
+                let Some(cache_v) = parse_kv("fxRateUsdIdr") else {
+                    return Batch2::Fallback;
+                };
+                let Some(fx) = api::fx_rate(override_v.as_ref(), cache_v.as_ref(), now_ms) else {
+                    return Batch2::Fallback;
+                };
+                let default_model_scalar = match db.kv_get_scalar("yur", batch57::DEFAULT_MODEL_KEY) {
+                    Ok(v) => v,
+                    Err(_) => return Batch2::Fallback,
+                };
+                let compare_budget_scalar =
+                    match db.kv_get_scalar("yur", batch57::COMPARE_BUDGET_KEY) {
+                        Ok(v) => v,
+                        Err(_) => return Batch2::Fallback,
+                    };
+                let Some(settings) = batch57::savings_settings(
+                    default_model_scalar.as_ref(),
+                    compare_budget_scalar.as_ref(),
+                ) else {
+                    return Batch2::Fallback;
+                };
+                let pricing_rows = match db.kv_scope_rows_js_order(pricing::PRICING_SCOPE) {
+                    Ok(Some(rows)) => rows,
+                    _ => return Batch2::Fallback,
+                };
+                let Some(merged_pricing) = pricing_mut::merged_response(&pricing_rows) else {
+                    return Batch2::Fallback;
+                };
+                let ledger_rows =
+                    match db.list_cost_ledger_savings(&period_range.start_iso, &period_range.end_iso) {
+                        Ok(Some(rows)) => rows,
+                        _ => return Batch2::Fallback,
+                    };
+                match batch57::savings_response(&batch57::SavingsInput {
+                    period: &period,
+                    now_ms,
+                    rows: &ledger_rows,
+                    merged_pricing: &merged_pricing,
+                    pricing_rows: &pricing_rows,
+                    settings: &settings,
+                    fx: &fx,
+                }) {
+                    batch57::SavingsOutcome::Body(v) => Batch2::Allow(v, false),
+                    batch57::SavingsOutcome::InvalidTimeValue => Batch2::Reply(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        serde_json::json!({ "error": "Invalid time value" }),
+                    ),
+                    batch57::SavingsOutcome::Fallback => Batch2::Fallback,
                 }
             }
             "/api/providers/model-sync" => {
@@ -4910,8 +5002,9 @@ async fn pricing_summary(state: AppState, peer: SocketAddr, req: Request) -> Res
     finish_mutation(state, peer, parts, bytes, outcome).await
 }
 
-/// /api/combos/:id — PUT/DELETE mutasi batch #1; GET by id dan
-/// subroute statis (presets/preview/health) tetap Node.
+/// /api/combos/:id — PUT/DELETE mutasi batch #1; Batch #57 GET by
+/// id read-only (flag API); subroute statis (presets/preview/health)
+/// tetap Node.
 async fn combo_id_route(
     State(state): State<AppState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
@@ -4919,6 +5012,22 @@ async fn combo_id_route(
 ) -> Response {
     let path = req.uri().path().to_string();
     let seg = path.strip_prefix("/api/combos/").unwrap_or("");
+    if *req.method() == axum::http::Method::GET {
+        if !state.api_rust {
+            return proxy(State(state), ConnectInfo(peer), req).await;
+        }
+        // Escape `%` rusak / hasil non-UTF8: Next melempar DecodeError
+        // sebelum route handler -> fallback Node.
+        let Some(id) = percent_decode_strict(seg) else {
+            return proxy(State(state), ConnectInfo(peer), req).await;
+        };
+        let static_subroute =
+            matches!(id.to_lowercase().as_str(), "presets" | "preview" | "health");
+        if static_subroute || !id_mirrorable(&id) {
+            return proxy(State(state), ConnectInfo(peer), req).await;
+        }
+        return by_id_read(state, peer, req, ByIdKind::Combo(id)).await;
+    }
     let id = percent_decode(seg);
     let kind = match *req.method() {
         axum::http::Method::PUT => Some(MutKind::Update(id.clone())),
@@ -4948,6 +5057,8 @@ enum ByIdKind {
     Pool(String),
     /// Batch #15: GET /api/key-templates/:name.
     Template(String),
+    /// Batch #57: GET /api/combos/:id.
+    Combo(String),
 }
 
 /// Id satu segmen yang dicerminkan Rust: kosong, slash/
@@ -5059,6 +5170,14 @@ async fn by_id_read(state: AppState, peer: SocketAddr, req: Request, kind: ByIdK
                 Ok(ByIdRow::NotFound) => {
                     Batch2::Deny(StatusCode::NOT_FOUND, "Templat tidak ditemukan")
                 }
+                _ => Batch2::Fallback,
+            },
+            ByIdKind::Combo(id) => match db.combo_row_by_id(id) {
+                Ok(ByIdRow::Found(row)) => match batch57::combo_response(&row) {
+                    Some(v) => Batch2::Allow(v, false),
+                    None => Batch2::Fallback,
+                },
+                Ok(ByIdRow::NotFound) => Batch2::Deny(StatusCode::NOT_FOUND, "Combo not found"),
                 _ => Batch2::Fallback,
             },
         }
@@ -6275,6 +6394,7 @@ async fn api_route(
         || path == "/api/auth/saml/metadata"
         || path == "/api/providers/web-login"
         || path == "/api/yur/fx-rate"
+        || path == "/api/yur/savings"
         || path == "/api/usage/keys"
         || path == "/api/models/test"
         || path == "/api/cli-tools/hermes-profiles"
@@ -6597,6 +6717,12 @@ mod tests {
         assert!(is_proxy_path("/api/metrics/"));
         assert!(is_proxy_path("/api/metrics/extra"));
         assert!(!is_proxy_path(r"/api/metrics/..\settings"));
+        // Batch #57: savings + subpath fallback Node.
+        assert!(is_proxy_path("/api/yur/savings"));
+        assert!(is_proxy_path("/API/YUR/SAVINGS"));
+        assert!(is_proxy_path("/api/yur/savings/"));
+        assert!(is_proxy_path("/api/yur/savings/extra"));
+        assert!(!is_proxy_path(r"/api/yur/savings/..\settings"));
         assert!(is_proxy_path("/api/providers/cc/overrides"));
         assert!(is_proxy_path("/API/PROVIDERS/cc/OVERrides"));
         assert!(is_proxy_path("/api/providers/cc/overrides/"));

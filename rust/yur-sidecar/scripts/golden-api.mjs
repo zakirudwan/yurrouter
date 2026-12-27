@@ -1311,7 +1311,7 @@ try {
     ["POST", "/api/combos", { name: "x3", models: "bukan-array" }],
     ["PUT", "/api/combos/c2", { name: "" }],
     ["PUT", "/api/combos/c2", { name: "kedua", foo: 1 }],
-    ["GET", "/api/combos/c1", ""],
+    ["GET", "/api/combos/c1/extra", ""],
     ["POST", "/api/combos/presets", { name: "preset" }],
     ["PUT", "/api/combos/preview", { models: [] }],
     ["POST", "/API/COMBOS", { name: "kapital" }],
@@ -26261,13 +26261,761 @@ extra = { nested = [true, { k = "v" }], num = 1.0 }
 }
 
 
+// ===== Batch API #57: GET /api/yur/savings + GET /api/combos/[id] =====
+// Referensi memakai route.js asli lewat jiti di child process dengan
+// DATA_DIR khusus. Respons savings bergantung jam (startIso/endIso):
+// keduanya dinormalisasi ke placeholder dan waktu Rust dicek berada di
+// bracket request serta berselisih persis sepanjang periode; seluruh
+// field lain dibandingkan persis byte.
+{
+  const net57 = await import("node:net");
+  const dataDir57 = path.join(tmp, "data57");
+  fs.mkdirSync(path.join(dataDir57, "db"), { recursive: true });
+  fs.writeFileSync(path.join(dataDir57, "jwt-secret"), SECRET + "\n");
+  fs.writeFileSync(path.join(dataDir57, "machine-id"), "golden57-machine\n");
+  fs.mkdirSync(path.join(dataDir57, "auth"), { recursive: true });
+  fs.writeFileSync(path.join(dataDir57, "auth", "cli-secret"),
+    "golden57-cli-secret\n");
+  const CLI_TOKEN57 = createHash("sha256")
+    .update("golden57-machine" + "9r-cli-auth" + "golden57-cli-secret")
+    .digest("hex").substring(0, 16);
+
+  const db57 = new DatabaseSync(path.join(dataDir57, "db", "data.sqlite"));
+  db57.exec("PRAGMA busy_timeout = 5000;");
+  db57.exec(`
+    PRAGMA journal_mode = WAL;
+    CREATE TABLE _meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    INSERT INTO _meta VALUES ('schemaVersion', '10');
+    INSERT INTO _meta VALUES ('backupSchemaVersion', '10');
+    CREATE TABLE settings (id INTEGER PRIMARY KEY CHECK (id = 1), data TEXT NOT NULL);
+    INSERT INTO settings VALUES (1, '{"requireLogin":true}');
+    CREATE TABLE kv (scope TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL,
+      PRIMARY KEY (scope, key));
+    INSERT INTO kv VALUES ('yur', 'sessionVersion', '3');
+    INSERT INTO kv VALUES ('yur', 'revokedSessions', '{}');
+    CREATE TABLE combos (id TEXT PRIMARY KEY, name TEXT UNIQUE NOT NULL, kind TEXT,
+      models TEXT NOT NULL, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL);
+    CREATE TABLE yurCostLedger (id INTEGER PRIMARY KEY AUTOINCREMENT,
+      timestamp TEXT NOT NULL, provider TEXT, model TEXT,
+      source TEXT NOT NULL DEFAULT 'api',
+      promptTokens INTEGER DEFAULT 0, completionTokens INTEGER DEFAULT 0,
+      costMicroUsd INTEGER, fxRateMicro INTEGER, fxDate TEXT,
+      includeInSavings INTEGER DEFAULT 1);
+  `);
+  const setSettings57 = (obj) =>
+    db57.prepare("INSERT OR REPLACE INTO settings VALUES (1, ?)")
+      .run(JSON.stringify(obj));
+  const setKv57 = (scope, key, value) =>
+    db57.prepare("INSERT OR REPLACE INTO kv VALUES (?, ?, ?)")
+      .run(scope, key, value);
+  const delKv57 = (scope, key) =>
+    db57.prepare("DELETE FROM kv WHERE scope = ? AND key = ?").run(scope, key);
+
+  const insCombo57 = db57.prepare("INSERT INTO combos VALUES (?, ?, ?, ?, ?, ?)");
+  for (const row of [
+    ["c57-1", "Combo Satu", "fallback",
+      '["openai/gpt-4o","anthropic/claude-sonnet-4-6"]',
+      "2026-12-17T01:00:00.000Z", "2026-12-17T02:00:00.000Z"],
+    ["c57-2", "Combo Dua", null, '{"langkah":[{"model":"m1"}]}',
+      "2026-12-17T03:00:00.000Z", "2026-12-18T04:00:00.000Z"],
+    ["c57-rusak", "Combo Rusak", null, "bukan-json",
+      "2026-12-17T05:00:00.000Z", "2026-12-17T05:00:00.000Z"],
+    ["c57-null", "Combo Null", "mode", "null",
+      "2026-12-17T06:00:00.000Z", "2026-12-17T06:00:00.000Z"],
+    ["c57-str", "Combo Teks", null, '"teks"',
+      "2026-12-17T07:00:00.000Z", "2026-12-17T07:00:00.000Z"],
+    ["c57-num", "Combo Angka", null, "123",
+      "2026-12-17T08:00:00.000Z", "2026-12-17T08:00:00.000Z"],
+    ["c57-é", "Combo Unicode", null, '["é/模型"]',
+      "2026-12-17T09:00:00.000Z", "2026-12-17T09:00:00.000Z"],
+    ["c57-obj", "Combo Objek", null, '{"a":1,"b":[true,null]}',
+      "2026-12-17T10:00:00.000Z", "2026-12-17T10:00:00.000Z"],
+    // JS JSON.parse menerima surrogate tunggal; serde tidak -> fallback.
+    ["c57-surrogate", "Combo Surrogate", null, '["\\uD800"]',
+      "2026-12-17T11:00:00.000Z", "2026-12-17T11:00:00.000Z"],
+    // BLOB di kolom models -> tidak dicerminkan -> fallback.
+    ["c57-blob", "Combo Blob", null, Buffer.from('["x"]'),
+      "2026-12-17T12:00:00.000Z", "2026-12-17T12:00:00.000Z"],
+  ]) insCombo57.run(...row);
+
+  const isoAgo57 = (ms) => new Date(Date.now() - ms).toISOString();
+  const insLedger57 = db57.prepare(
+    `INSERT INTO yurCostLedger (timestamp, provider, model, source,
+     promptTokens, completionTokens, costMicroUsd, fxRateMicro, fxDate,
+     includeInSavings) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  const seedLedger57 = () => {
+    db57.exec("DELETE FROM yurCostLedger");
+    const H = 3600 * 1000;
+    insLedger57.run(isoAgo57(1 * H), "openai", "gpt-x", "api",
+      1000, 500, 12345, 16000000, "2026-12-27", 1);
+    insLedger57.run(isoAgo57(2 * 24 * H), "anthropic", "claude", "api",
+      200, 100, 456, null, null, 1);
+    insLedger57.run(isoAgo57(10 * 24 * H), "openai", "gpt-x", "api",
+      300, 50, 789, 16000000, "2026-12-20", 1);
+    insLedger57.run(isoAgo57(10 * 24 * H), "openai", "tak-ada", "api",
+      7, 3, null, null, null, 1);
+    insLedger57.run(isoAgo57(10 * 24 * H), "openai", "gpt-x", "api",
+      999, 999, 99999, null, null, 0);
+    insLedger57.run(isoAgo57(40 * 24 * H), "openai", "gpt-x", "api",
+      400, 400, 1111, null, null, 1);
+    insLedger57.run(new Date(Date.now() + 24 * H).toISOString(),
+      "openai", "gpt-x", "api", 500, 500, 2222, null, null, 1);
+  };
+  seedLedger57();
+  setKv57("yur", "fxRateOverride",
+    JSON.stringify({ rate: 16000, setAt: "2026-12-20T10:00:00.000Z" }));
+  setKv57("yur", "savingsDefaultModel",
+    JSON.stringify("anthropic/claude-sonnet-4-6"));
+  setKv57("yur", "compareBudgetMicroUsd", JSON.stringify(750000));
+  setKv57("pricing", "openai",
+    JSON.stringify({ "gpt-x": { input: 9, output: 11 },
+      kosong: { input: 0, output: 0 } }));
+
+  const refScript57 = path.join(tmp, "batch57-ref.mjs");
+  fs.writeFileSync(refScript57, [
+    'import readline from "node:readline";',
+    'const repo = process.env.GOLDEN_REPO;',
+    'const dataDir = process.env.GOLDEN_DATA_DIR;',
+    'process.env.DATA_DIR = dataDir;',
+    'delete process.env.YUR_MASTER_SECRET;',
+    'delete process.env.INITIAL_PASSWORD;',
+    'globalThis.fetch = async () => { throw new Error("offline golden"); };',
+    'console.log = (...a) => console.error(...a);',
+    'console.info = (...a) => console.error(...a);',
+    'const { createJiti } = await import(repo + "/node_modules/jiti/lib/jiti.mjs");',
+    'const jiti = createJiti(repo + "/package.json", { alias: { "@": repo + "/src", "open-sse": repo + "/open-sse" }, interopDefault: true });',
+    'const savingsMod = await jiti.import(repo + "/src/app/api/yur/savings/route.js");',
+    'const comboMod = await jiti.import(repo + "/src/app/api/combos/[id]/route.js");',
+    'const rl = readline.createInterface({ input: process.stdin });',
+    'const out = (obj) => process.stdout.write("@@B57@@" + JSON.stringify(obj).replace(/\\u2028/g, "\\\\u2028").replace(/\\u2029/g, "\\\\u2029") + "\\n");',
+    'for await (const line of rl) {',
+    '  if (!line.trim()) continue;',
+    '  const msg = JSON.parse(line);',
+    '  try {',
+    '    const headers = {};',
+    '    if (msg.cookie) headers.cookie = msg.cookie;',
+    '    const req = new Request("http://localhost" + msg.path, { headers });',
+    '    req.nextUrl = new URL(req.url);',
+    '    req.cookies = { get: (name) => { const header = req.headers.get("cookie") || ""; for (const part of header.split(";")) { const eq = part.indexOf("="); if (eq < 0) continue; if (part.slice(0, eq).trim() === name) return { value: part.slice(eq + 1).trim() }; } return undefined; } };',
+    '    let res;',
+    '    if (msg.route === "savings") res = await savingsMod.GET(req);',
+    '    else if (msg.route === "combo") res = await comboMod.GET(req, { params: Promise.resolve({ id: msg.id }) });',
+    '    else throw new Error("route?");',
+    '    const body = await res.text();',
+    '    out({ status: res.status, body, headers: {',
+    '      ct: res.headers.get("content-type"),',
+    '      vary: res.headers.get("vary"),',
+    '      cc: res.headers.get("cache-control"),',
+    '    } });',
+    '  } catch (e) {',
+    '    out({ error: String((e && e.stack) || e) });',
+    '  }',
+    '}',
+  ].join("\n"));
+
+  const cleanRef57 = { ...process.env };
+  for (const k of Object.keys(cleanRef57)) {
+    if (k === "INITIAL_PASSWORD" || k === "DATA_DIR" || k === "JWT_SECRET" ||
+        k === "YUR_MASTER_SECRET" || k === "YUR_PUBLIC_MODE" ||
+        k.startsWith("YUR_FEATURE_") || k.startsWith("NEXT_PUBLIC_YUR_FEATURE_")) {
+      delete cleanRef57[k];
+    }
+  }
+  const makeRef57 = (extraEnv = {}) => {
+    const child = spawn(process.execPath, [refScript57], {
+      env: { ...cleanRef57, ...extraEnv,
+        GOLDEN_REPO: repoRoot, GOLDEN_DATA_DIR: dataDir57 },
+      stdio: ["pipe", "pipe", "inherit"],
+    });
+    let buf = "";
+    const waiters = [];
+    child.stdout.on("data", (chunk) => {
+      buf += chunk.toString("utf8");
+      let idx;
+      while ((idx = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, idx);
+        buf = buf.slice(idx + 1);
+        const marker = line.indexOf("@@B57@@");
+        if (marker < 0) continue;
+        const waiter = waiters.shift();
+        if (waiter) waiter(JSON.parse(line.slice(marker + 7)));
+      }
+    });
+    child.on("exit", (code) => {
+      for (const w of waiters.splice(0)) w({ exitError: `ref57 exit ${code}` });
+    });
+    const call = (msg) => new Promise((resolve, reject) => {
+      waiters.push((reply) => {
+        if (reply && reply.exitError) reject(new Error(reply.exitError));
+        else if (reply && reply.error) reject(new Error(reply.error));
+        else resolve(reply);
+      });
+      child.stdin.write(JSON.stringify(msg)
+        .replaceAll("\u2028", "\\u2028").replaceAll("\u2029", "\\u2029") + "\n");
+    });
+    return { child, call, kill: () => child.kill() };
+  };
+
+  const rawSocketReq57 = (port, requestLine, headersLines) =>
+    new Promise((resolve, reject) => {
+      const sock = net57.connect(port, "127.0.0.1", () => {
+        sock.write(requestLine + "\r\n" + headersLines.join("\r\n") +
+          "\r\nConnection: close\r\n\r\n");
+      });
+      let data = "";
+      const timer = setTimeout(() => { sock.destroy(); resolve(data); }, 5000);
+      sock.on("data", (c) => data += c);
+      sock.on("end", () => { clearTimeout(timer); resolve(data); });
+      sock.on("error", (e) => { clearTimeout(timer); reject(e); });
+    });
+
+  const auth57 = { cookie: `auth_token=${TOKENS.totp}` };
+  const authPlain57 = { cookie: `auth_token=${TOKENS.plain}` };
+  const cliAuth57 = { "x-9r-cli-token": CLI_TOKEN57 };
+  const SAV57 = "/api/yur/savings";
+  const C57 = "/api/combos/c57-1";
+  const maskTimes57 = (body) => body
+    .replace(/"startIso":"[^"]*"/, '"startIso":"<TS>"')
+    .replace(/"endIso":"[^"]*"/, '"endIso":"<TS>"');
+  const periodMs57 = (p) => {
+    const period = new URL("http://x" + p).searchParams.get("period") || "30d";
+    return period === "7d" ? 7 * 24 * 3600 * 1000
+      : 30 * 24 * 3600 * 1000;
+  };
+
+  const ref57 = makeRef57();
+  try {
+    const warm57 = await ref57.call({
+      route: "savings", path: "/api/yur/savings", cookie: auth57.cookie,
+    });
+    check("batch57 referensi JS savings hidup 200", warm57.status, 200);
+    const warmCombo57 = await ref57.call({
+      route: "combo", path: "/api/combos/c57-1", id: "c57-1",
+      cookie: auth57.cookie,
+    });
+    check("batch57 referensi JS combo hidup 200", warmCombo57.status, 200);
+
+    const s57 = await startSidecar({
+      YUR_API_RUST: "1", DATA_DIR: dataDir57, YUR_VERSION: "1.13.4",
+    });
+    try {
+      const matchSavings57 = async (name, p, headers = auth57) => {
+        const before = Date.now();
+        const r = await rawReqText(s57.port, p, headers);
+        const after = Date.now();
+        const refRes = await ref57.call({
+          route: "savings", path: p, cookie: headers.cookie ?? null,
+        });
+        let timeOk = true;
+        if (r.status === 200) {
+          const j = JSON.parse(r.body);
+          const endMs = Date.parse(j.endIso);
+          const startMs = Date.parse(j.startIso);
+          timeOk = Number.isFinite(endMs) && Number.isFinite(startMs)
+            && endMs >= before && endMs <= after
+            && startMs === endMs - periodMs57(p);
+        }
+        check(name,
+          [r.status, maskTimes57(r.body), timeOk, r.headers.vary,
+            r.headers["content-type"]],
+          [refRes.status, maskTimes57(refRes.body), true, "Origin",
+            refRes.headers.ct]);
+        return r;
+      };
+      const matchCombo57 = async (name, id, p, headers = auth57) => {
+        const refRes = await ref57.call({
+          route: "combo", path: p, id, cookie: headers.cookie ?? null,
+        });
+        const r = await rawReqText(s57.port, p, headers);
+        check(name,
+          [r.status, r.body, r.headers.vary, r.headers["content-type"]],
+          [refRes.status, refRes.body, "Origin", refRes.headers.ct]);
+        return r;
+      };
+      const expectFallback57 = async (name, p, headers = auth57,
+        method = "GET") => {
+        const before = fallbackHits;
+        const r = await rawReqText(s57.port, p, headers, method);
+        let body = null;
+        try { body = r.body ? JSON.parse(r.body) : null; } catch {}
+        check(name, [r.status, body?.fallback, body?.url, fallbackHits],
+          [200, true, p, before + 1]);
+        return r;
+      };
+      const guard401_57 = async (name, p, headers) => {
+        const r = await rawReqText(s57.port, p, headers);
+        check(name,
+          [r.status, r.body, r.headers.vary, r.headers["content-type"]],
+          [401, JSON.stringify({ error: "Unauthorized" }), "Origin",
+            "application/json"]);
+        return r;
+      };
+
+      // --- guard middleware (sama untuk kedua route) ---
+      await guard401_57("batch57 savings anon 401", SAV57, {});
+      await guard401_57("batch57 combo anon 401", C57, {});
+      for (const [label, headers] of [
+        ["CLI salah", { "x-9r-cli-token": "salah" }],
+        ["cookie expired", { cookie: `auth_token=${TOKENS.expired}` }],
+        ["cookie garbage", { cookie: `auth_token=${TOKENS.garbage}` }],
+        ["cookie wrongSv", { cookie: `auth_token=${TOKENS.wrongSv}` }],
+      ]) {
+        await guard401_57(`batch57 savings ${label} 401`, SAV57, headers);
+        await guard401_57(`batch57 combo ${label} 401`, C57, headers);
+      }
+      await matchSavings57("batch57 savings CLI valid 200", SAV57, cliAuth57);
+      await matchCombo57("batch57 combo CLI valid 200", "c57-1", C57, cliAuth57);
+      await matchSavings57("batch57 savings plain cookie MFA off 200",
+        SAV57, authPlain57);
+      await matchCombo57("batch57 combo plain cookie MFA off 200",
+        "c57-1", C57, authPlain57);
+      await matchSavings57("batch57 savings totp cookie 200", SAV57, auth57);
+      await matchCombo57("batch57 combo totp cookie 200", "c57-1", C57, auth57);
+
+      setKv57("dashboardMfa", "state", '{"enabled":true}');
+      await guard401_57("batch57 savings MFA plain cookie 401",
+        SAV57, authPlain57);
+      await guard401_57("batch57 combo MFA plain cookie 401",
+        C57, authPlain57);
+      await matchSavings57("batch57 savings MFA CLI token 200",
+        SAV57, cliAuth57);
+      await matchCombo57("batch57 combo MFA CLI token 200",
+        "c57-1", C57, cliAuth57);
+      await matchSavings57("batch57 savings MFA totp cookie 200",
+        SAV57, auth57);
+      await matchCombo57("batch57 combo MFA totp cookie 200",
+        "c57-1", C57, auth57);
+
+      setSettings57({ requireLogin: false });
+      {
+        const local57 = { host: `127.0.0.1:${s57.port}` };
+        const remote57 = { host: "remote.example" };
+        await matchSavings57(
+          "batch57 savings requireLogin=false lokal anon 200",
+          SAV57, local57);
+        await matchCombo57(
+          "batch57 combo requireLogin=false lokal anon 200",
+          "c57-1", C57, local57);
+        await guard401_57(
+          "batch57 savings requireLogin=false remote anon 401",
+          SAV57, remote57);
+        await guard401_57(
+          "batch57 combo requireLogin=false remote anon 401",
+          C57, remote57);
+        await matchSavings57(
+          "batch57 savings requireLogin=false lokal plain MFA on 200",
+          SAV57, { ...local57, ...authPlain57 });
+        await matchCombo57(
+          "batch57 combo requireLogin=false lokal plain MFA on 200",
+          "c57-1", C57, { ...local57, ...authPlain57 });
+      }
+      delKv57("dashboardMfa", "state");
+      await matchSavings57(
+        "batch57 savings requireLogin=false lokal anon MFA off 200",
+        SAV57, { host: `127.0.0.1:${s57.port}` });
+      await matchCombo57(
+        "batch57 combo requireLogin=false lokal anon MFA off 200",
+        "c57-1", C57, { host: `127.0.0.1:${s57.port}` });
+      setSettings57({ requireLogin: true });
+
+      // --- GET /api/combos/[id] ---
+      await matchCombo57("batch57 combo array models", "c57-1", C57);
+      await matchCombo57("batch57 combo objek models",
+        "c57-2", "/api/combos/c57-2");
+      await matchCombo57("batch57 combo models JSON rusak []",
+        "c57-rusak", "/api/combos/c57-rusak");
+      await matchCombo57("batch57 combo models null",
+        "c57-null", "/api/combos/c57-null");
+      await matchCombo57("batch57 combo models string",
+        "c57-str", "/api/combos/c57-str");
+      await matchCombo57("batch57 combo models number",
+        "c57-num", "/api/combos/c57-num");
+      await matchCombo57("batch57 combo models objek campuran",
+        "c57-obj", "/api/combos/c57-obj");
+      await matchCombo57("batch57 combo id unicode encoded",
+        "c57-é", "/api/combos/c57-%C3%A9");
+      await matchCombo57("batch57 combo id persen-encode",
+        "c57-1", "/api/combos/c57%2D1");
+      await expectFallback57("batch57 combo models surrogate JS-only fallback",
+        "/api/combos/c57-surrogate");
+      await expectFallback57("batch57 combo models BLOB fallback",
+        "/api/combos/c57-blob");
+      await expectFallback57("batch57 combo id kontrol NUL fallback",
+        "/api/combos/%00");
+      for (const p of [
+        "/api/combos/%70resets",
+        "/api/combos/%70review",
+        "/api/combos/%68ealth",
+      ]) {
+        await expectFallback57(
+          `batch57 combo static encoded ${p} fallback`, p);
+      }
+      for (const p of ["/api/combos/%2e%2e", "/api/combos/a%5Cb"]) {
+        const r = await rawReqText(s57.port, p, auth57);
+        check(`batch57 combo traversal ${p} 404 (tidak proxy)`,
+          [r.status, JSON.parse(r.body)],
+          [404, { error: { message: "sidecar only proxies /v1/*",
+            type: "sidecar_error" } }]);
+      }
+      await matchCombo57("batch57 combo tidak ditemukan 404",
+        "tidak-ada", "/api/combos/tidak-ada");
+      for (const id of ["constructor", "toString", "__proto__", "hasOwnProperty"]) {
+        await matchCombo57(`batch57 combo id ${id} 404`,
+          id, "/api/combos/" + id);
+      }
+      await expectFallback57("batch57 combo id %2F fallback",
+        "/api/combos/c57%2Fextra");
+      await expectFallback57("batch57 combo id %FF fallback",
+        "/api/combos/%FF");
+      await expectFallback57("batch57 combo id escape rusak fallback",
+        "/api/combos/%ZZ");
+      await expectFallback57("batch57 combo static preview fallback",
+        "/api/combos/preview");
+      await expectFallback57("batch57 combo static health fallback",
+        "/api/combos/health");
+
+      // --- GET /api/yur/savings: periode ---
+      await matchSavings57("batch57 savings default 30d", SAV57);
+      await matchSavings57("batch57 savings period 7d", SAV57 + "?period=7d");
+      await matchSavings57("batch57 savings period 30d", SAV57 + "?period=30d");
+      await matchSavings57("batch57 savings period all", SAV57 + "?period=all");
+      await matchSavings57("batch57 savings period tak dikenal 30d",
+        SAV57 + "?period=2d");
+      await matchSavings57("batch57 savings period kosong -> 30d",
+        SAV57 + "?period=");
+      await matchSavings57("batch57 savings period encoded 7d",
+        SAV57 + "?period=%37d");
+      await matchSavings57("batch57 savings period ganda pakai pertama",
+        SAV57 + "?period=7d&period=30d");
+      await matchSavings57("batch57 savings period tanpa nilai = 30d",
+        SAV57 + "?period");
+      await matchSavings57("batch57 savings period plus/spasi -> 30d",
+        SAV57 + "?period=7d+");
+      await matchSavings57("batch57 savings period %FF -> 30d",
+        SAV57 + "?period=%FF");
+      await matchSavings57("batch57 savings period %ZZ -> 30d",
+        SAV57 + "?period=%ZZ");
+      await matchSavings57("batch57 savings period lain + param lain 7d",
+        SAV57 + "?x=1&period=7d&y=2");
+      await matchSavings57("batch57 savings period all ganda pakai pertama",
+        SAV57 + "?period=all&period=7d");
+      for (const k of [
+        "__defineGetter__", "__defineSetter__", "__lookupGetter__",
+        "__lookupSetter__", "__proto__", "constructor", "hasOwnProperty",
+        "isPrototypeOf", "propertyIsEnumerable", "toLocaleString",
+        "toString", "valueOf",
+      ]) {
+        await matchSavings57(`batch57 savings period warisan ${k} 500`,
+          SAV57 + "?period=" + k);
+      }
+
+      // --- settings (kv yur) ---
+      delKv57("yur", "savingsDefaultModel");
+      await matchSavings57("batch57 savings defaultModel hilang",
+        SAV57);
+      setKv57("yur", "savingsDefaultModel", JSON.stringify("openai/gpt-x"));
+      await matchSavings57("batch57 savings defaultModel override user",
+        SAV57);
+      delKv57("pricing", "openai");
+      setKv57("yur", "savingsDefaultModel",
+        JSON.stringify("claude-sonnet-4-6"));
+      await matchSavings57("batch57 savings defaultModel tanpa provider",
+        SAV57);
+      setKv57("yur", "savingsDefaultModel",
+        JSON.stringify("anthropic/claude-sonnet-4-6"));
+      await matchSavings57("batch57 savings defaultModel provider/model",
+        SAV57);
+      setKv57("yur", "savingsDefaultModel",
+        JSON.stringify("tidak-ada/model"));
+      await matchSavings57("batch57 savings defaultModel tak dikenal",
+        SAV57);
+      for (const [label, value] of [
+        ["string kosong", JSON.stringify("")],
+        ["angka", JSON.stringify(123)],
+        ["null", JSON.stringify(null)],
+        ["JSON rusak", "bukan-json"],
+      ]) {
+        setKv57("yur", "savingsDefaultModel", value);
+        await matchSavings57(`batch57 savings defaultModel ${label} -> null`,
+          SAV57);
+      }
+      setKv57("yur", "savingsDefaultModel", "1e400");
+      await expectFallback57(
+        "batch57 savings defaultModel JSON JS-only fallback", SAV57);
+      setKv57("yur", "savingsDefaultModel", Buffer.from("1"));
+      await expectFallback57(
+        "batch57 savings defaultModel BLOB fallback", SAV57);
+      setKv57("yur", "savingsDefaultModel", JSON.stringify("anthropic/claude-sonnet-4-6"));
+      setKv57("yur", "savingsDefaultModel",
+        JSON.stringify("anthropic/claude-sonnet-4-6"));
+      for (const [label, value] of [
+        ["nol", JSON.stringify(0)],
+        ["negatif", JSON.stringify(-5)],
+        ["string", JSON.stringify("123")],
+        ["JSON rusak", "bukan-json"],
+        ["custom", JSON.stringify(999999)],
+      ]) {
+        setKv57("yur", "compareBudgetMicroUsd", value);
+        await matchSavings57(`batch57 savings compareBudget ${label}`,
+          SAV57);
+      }
+      setKv57("yur", "compareBudgetMicroUsd", "1e400");
+      await expectFallback57(
+        "batch57 savings compareBudget JSON JS-only fallback", SAV57);
+      setKv57("yur", "compareBudgetMicroUsd", Buffer.from("1"));
+      await expectFallback57(
+        "batch57 savings compareBudget BLOB fallback", SAV57);
+      setKv57("yur", "compareBudgetMicroUsd", JSON.stringify(750000));
+
+      // --- ledger (yurCostLedger) ---
+      db57.exec("DELETE FROM yurCostLedger");
+      await matchSavings57("batch57 savings ledger kosong", SAV57);
+      insLedger57.run(isoAgo57(3600 * 1000), "openai", "tak-ada", "api",
+        11, 5, null, null, null, 1);
+      await matchSavings57("batch57 savings hanya baris unknown", SAV57);
+      db57.exec("DELETE FROM yurCostLedger");
+      insLedger57.run(isoAgo57(3600 * 1000), "openai", "gpt-x", "api",
+        999, 999, 99999, null, null, 0);
+      await matchSavings57("batch57 savings hanya baris dikecualikan", SAV57);
+      db57.exec("DELETE FROM yurCostLedger");
+      insLedger57.run(isoAgo57(3600 * 1000), "openai", "gpt-x", "api",
+        "abc", 5, 1000, null, null, 1);
+      await expectFallback57(
+        "batch57 savings promptTokens non-number fallback", SAV57);
+      db57.exec("DELETE FROM yurCostLedger");
+      insLedger57.run(isoAgo57(3600 * 1000), "openai", "gpt-x", "api",
+        10, 5, "abc", null, null, 1);
+      await expectFallback57(
+        "batch57 savings costMicroUsd non-number fallback", SAV57);
+      db57.exec("DELETE FROM yurCostLedger");
+      insLedger57.run(isoAgo57(3600 * 1000), "openai", "gpt-x", "api",
+        Buffer.from("1"), 5, 1000, null, null, 1);
+      await expectFallback57(
+        "batch57 savings promptTokens BLOB fallback", SAV57);
+      seedLedger57();
+      setKv57("pricing", "openai",
+        JSON.stringify({ "gpt-x": { input: 9, output: 11 },
+          kosong: { input: 0, output: 0 } }));
+
+      // --- fx manual / cache segar ---
+      setKv57("yur", "fxRateOverride", JSON.stringify({ rate: 16000 }));
+      await matchSavings57("batch57 savings override tanpa setAt", SAV57);
+      setKv57("yur", "fxRateOverride",
+        JSON.stringify({ rate: 16000, setAt: null }));
+      await matchSavings57("batch57 savings override setAt null", SAV57);
+      delKv57("yur", "fxRateOverride");
+      setKv57("yur", "fxRateUsdIdr", JSON.stringify({
+        rate: 16250, date: "2026-12-27", fetchedAt: Date.now() - 1000,
+      }));
+      await matchSavings57("batch57 savings cache segar + date", SAV57);
+      setKv57("yur", "fxRateOverride",
+        JSON.stringify({ rate: 0, setAt: "2026-12-20T10:00:00.000Z" }));
+      await matchSavings57("batch57 savings override rate 0 -> cache segar",
+        SAV57);
+      // Variasi cache butuh child referensi baru: getFxRate menyimpan
+      // memCache proses dan tidak membaca ulang kv selama TTL.
+      const matchSavingsFresh57 = async (name, headers = auth57) => {
+        const freshRef = makeRef57();
+        try {
+          const refRes = await freshRef.call({
+            route: "savings", path: SAV57, cookie: headers.cookie ?? null,
+          });
+          const before = Date.now();
+          const r = await rawReqText(s57.port, SAV57, headers);
+          const after = Date.now();
+          let timeOk = true;
+          if (r.status === 200) {
+            const j = JSON.parse(r.body);
+            const endMs = Date.parse(j.endIso);
+            const startMs = Date.parse(j.startIso);
+            timeOk = Number.isFinite(endMs) && Number.isFinite(startMs)
+              && endMs >= before && endMs <= after
+              && startMs === endMs - periodMs57(SAV57);
+          }
+          check(name,
+            [r.status, maskTimes57(r.body), timeOk, r.headers.vary,
+              r.headers["content-type"]],
+            [refRes.status, maskTimes57(refRes.body), true, "Origin",
+              refRes.headers.ct]);
+        } finally { freshRef.kill(); }
+      };
+      setKv57("yur", "fxRateUsdIdr", JSON.stringify({
+        rate: 16250, fetchedAt: Date.now() - 1000,
+      }));
+      await matchSavingsFresh57("batch57 savings cache segar tanpa date");
+      setKv57("yur", "fxRateOverride",
+        JSON.stringify({ rate: -1, setAt: "2026-12-20T10:00:00.000Z" }));
+      setKv57("yur", "fxRateUsdIdr", JSON.stringify({
+        rate: 16250, date: null, fetchedAt: Date.now() - 1000,
+      }));
+      await matchSavingsFresh57(
+        "batch57 savings override negatif -> cache date null");
+      delKv57("yur", "fxRateOverride");
+      await matchSavingsFresh57("batch57 savings cache segar date null");
+
+      // --- savings: fx tidak diketahui/basi/bentuk aneh -> fallback Node ---
+      delKv57("yur", "fxRateOverride");
+      delKv57("yur", "fxRateUsdIdr");
+      await expectFallback57("batch57 savings tanpa fx sama sekali fallback",
+        SAV57);
+      setKv57("yur", "fxRateUsdIdr", JSON.stringify({
+        rate: 16250, date: "2026-12-27",
+        fetchedAt: Date.now() - 7 * 3600 * 1000,
+      }));
+      await expectFallback57("batch57 savings cache basi fallback", SAV57);
+      setKv57("yur", "fxRateUsdIdr", JSON.stringify({
+        rate: 16250, date: "2026-12-27",
+      }));
+      await expectFallback57("batch57 savings cache tanpa fetchedAt fallback",
+        SAV57);
+      delKv57("yur", "fxRateUsdIdr");
+      for (const [label, value] of [
+        ["string", JSON.stringify("abc")],
+        ["rate string", JSON.stringify({ rate: "16000",
+          setAt: "2026-12-20T10:00:00.000Z" })],
+        ["setAt angka", JSON.stringify({ rate: 16000, setAt: 123 })],
+        ["setAt non-ASCII", JSON.stringify({ rate: 16000, setAt: "2026-é" })],
+      ]) {
+        setKv57("yur", "fxRateOverride", value);
+        await expectFallback57(`batch57 savings fx ${label} fallback`, SAV57);
+      }
+      setKv57("yur", "fxRateOverride",
+        JSON.stringify({ rate: 16000, setAt: "2026-12-20T10:00:00.000Z" }));
+      await matchSavings57("batch57 savings pulih sesudah fallback fx",
+        SAV57);
+
+      // --- method/varian path/header -> fallback Node ---
+      for (const [label, base] of [
+        ["savings", SAV57], ["combo", C57],
+      ]) {
+        for (const method of ["POST", "PUT", "DELETE", "PATCH", "OPTIONS"]) {
+          await expectFallback57(`batch57 ${label} ${method} fallback`,
+            base, auth57, method);
+        }
+        {
+          const before = fallbackHits;
+          const rHead = await rawReqText(s57.port, base, auth57, "HEAD");
+          check(`batch57 ${label} HEAD fallback tanpa body`,
+            [rHead.status, rHead.body, fallbackHits],
+            [200, "", before + 1]);
+        }
+        {
+          const before = fallbackHits;
+          const buf = await rawSocketReq57(s57.port,
+            `GET ${base} HTTP/1.1`,
+            ["Host: 127.0.0.1", `Cookie: ${auth57.cookie}`,
+              "x-yur-public: 1", "x-yur-public: 1"]);
+          check(`batch57 ${label} x-yur-public ganda fallback Node`,
+            [buf.includes('"fallback":true'), fallbackHits],
+            [true, before + 1]);
+        }
+        {
+          const before = fallbackHits;
+          const buf = await rawSocketReq57(s57.port,
+            `GET ${base} HTTP/1.1`,
+            ["Host: 127.0.0.1", `Cookie: ${auth57.cookie}`,
+              `Cookie: ${authPlain57.cookie}`]);
+          check(`batch57 ${label} cookie ganda fallback Node`,
+            [buf.includes('"fallback":true'), fallbackHits],
+            [true, before + 1]);
+        }
+        await expectFallback57(`batch57 ${label} header non-UTF8 fallback`,
+          base, { ...auth57, "x-aneh": "\xe9" });
+      }
+      for (const [label, p] of [
+        ["savings kapital", "/API/YUR/SAVINGS"],
+        ["savings trailing slash", SAV57 + "/"],
+        ["savings subpath", SAV57 + "/extra"],
+        ["savings persen-encode", "/api/yur/%73avings"],
+        ["combo kapital", "/API/COMBOS/c57-1"],
+        ["combo trailing slash", C57 + "/"],
+        ["combo id kosong", "/api/combos/"],
+        ["combo subpath", C57 + "/extra"],
+      ]) {
+        await expectFallback57(`batch57 ${label} fallback`, p);
+      }
+      for (const p of [SAV57 + "/%2e%2e/settings",
+        SAV57 + "/..%5csettings"]) {
+        const r = await rawReqText(s57.port, p, auth57);
+        check(`batch57 traversal ${p} 404 (tidak proxy)`,
+          [r.status, JSON.parse(r.body)],
+          [404, { error: { message: "sidecar only proxies /v1/*",
+            type: "sidecar_error" } }]);
+      }
+    } finally { s57.child.kill(); }
+
+    // --- Flag API Rust default off: fallback Node ---
+    const off57 = await startSidecar({
+      DATA_DIR: dataDir57, YUR_VERSION: "1.13.4",
+    });
+    try {
+      const before = fallbackHits;
+      const rSav = await rawReqText(off57.port, "/api/yur/savings", auth57);
+      let bSav = null;
+      try { bSav = JSON.parse(rSav.body); } catch {}
+      const rCom = await rawReqText(off57.port, "/api/combos/c57-1", auth57);
+      let bCom = null;
+      try { bCom = JSON.parse(rCom.body); } catch {}
+      check("batch57 flag off savings+combo fallback Node",
+        [rSav.status, bSav?.fallback, rCom.status, bCom?.fallback,
+          fallbackHits],
+        [200, true, 200, true, before + 2]);
+    } finally { off57.child.kill(); }
+
+    // --- Mode publik ---
+    setSettings57({ requireLogin: true });
+    const pub57 = await startSidecar({
+      YUR_API_RUST: "1", DATA_DIR: dataDir57, YUR_VERSION: "1.13.4",
+      YUR_PUBLIC_MODE: "1",
+    });
+    try {
+      for (const p of [SAV57, C57]) {
+        const r = await rawReqText(pub57.port, p, {
+          "x-yur-public": "1", ...auth57,
+        });
+        check(`batch57 mode publik ${p} 404`,
+          [r.status, r.body, r.headers.vary],
+          [404, JSON.stringify({ error: "Not found" }), "Origin"]);
+        const before = fallbackHits;
+        const buf = await rawSocketReq57(pub57.port,
+          `GET ${p} HTTP/1.1`,
+          ["Host: 127.0.0.1", `Cookie: ${auth57.cookie}`,
+            "x-yur-public: 1", "x-yur-public: 1"]);
+        check(`batch57 mode publik ${p} x-yur-public ganda fallback Node`,
+          [buf.includes('"fallback":true'), fallbackHits],
+          [true, before + 1]);
+      }
+      {
+        const refSav = await ref57.call({
+          route: "savings", path: SAV57, cookie: auth57.cookie,
+        });
+        const rSav = await rawReqText(pub57.port, SAV57, auth57);
+        check("batch57 mode publik tanpa header savings normal",
+          [rSav.status, maskTimes57(rSav.body), rSav.headers.vary],
+          [refSav.status, maskTimes57(refSav.body), "Origin"]);
+        const refCom = await ref57.call({
+          route: "combo", path: C57, id: "c57-1",
+          cookie: auth57.cookie,
+        });
+        const rCom = await rawReqText(pub57.port, C57, auth57);
+        check("batch57 mode publik tanpa header combo normal",
+          [rCom.status, rCom.body, rCom.headers.vary],
+          [refCom.status, refCom.body, "Origin"]);
+      }
+    } finally { pub57.child.kill(); }
+  } finally {
+    ref57.kill();
+    db57.close();
+  }
+}
+
 mock.close();
 db.close();
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`golden-api: ${pass}/${pass + fail} pass`);
 // Total korpus dikunci persis: batch baru wajib menaikkan angka ini
 // bersama ledger paritas (docs/rust-parity-ledger.md), bukan diam-diam.
-const EXPECTED_GOLDEN_TOTAL = 4286;
+const EXPECTED_GOLDEN_TOTAL = 4445;
 if (pass + fail !== EXPECTED_GOLDEN_TOTAL) {
   console.error(`golden-api: total ${pass + fail} != terkunci ${EXPECTED_GOLDEN_TOTAL}`);
   process.exit(1);

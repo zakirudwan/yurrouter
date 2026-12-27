@@ -695,6 +695,34 @@ impl YurDb {
         )
     }
 
+    /// Baris combo by id untuk GET /api/combos/:id (batch API #57;
+    /// combosRepo.getComboById: `SELECT * FROM combos WHERE id = ?`,
+    /// kolom yang dibaca rowToCombo). Duplikat / nilai tak tercerminkan
+    /// = Fallback, tidak ada = NotFound.
+    pub fn combo_row_by_id(&self, id: &str) -> Result<ByIdRow> {
+        self.row_by_id_checked(
+            "SELECT id, name, kind, models, createdAt, updatedAt \
+             FROM combos WHERE id = ?1 LIMIT 2",
+            id,
+        )
+    }
+
+    /// Baris yurCostLedger dalam rentang untuk GET /api/yur/savings
+    /// (batch API #57; listCostLedger({startIso,endIso,
+    /// includeInSavings:1})). None = BLOB/teks non-UTF8/integer
+    /// raksasa/REAL non-finite -> fallback Node.
+    pub fn list_cost_ledger_savings(
+        &self,
+        start_iso: &str,
+        end_iso: &str,
+    ) -> Result<Option<Vec<serde_json::Value>>> {
+        self.rows_as_json_checked(
+            "SELECT * FROM yurCostLedger WHERE timestamp >= ?1 \
+             AND timestamp <= ?2 AND includeInSavings = 1 ORDER BY id ASC",
+            &[&start_iso, &end_iso],
+        )
+    }
+
     /// Nama combo saja (presets exists; query sempit batch27 fix,
     /// jangan tarik models/kind). None = bentuk tak pasti (nama
     /// bukan TEXT) -> fallback Node.
@@ -3086,6 +3114,89 @@ mod tests {
             db.routing_log_export_page(None, None, None, None, None, None, 10, 0)
                 .unwrap(),
             None
+        );
+    }
+
+    #[test]
+    fn combo_row_by_id_dan_cost_ledger_savings() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE combos (id TEXT PRIMARY KEY, name TEXT UNIQUE NOT NULL,
+               kind TEXT, models TEXT NOT NULL, createdAt TEXT NOT NULL,
+               updatedAt TEXT NOT NULL);
+             INSERT INTO combos VALUES
+               ('c1','pertama','fallback','[\"m1\"]','2026-01-01T00:00:00.000Z','2026-01-02T00:00:00.000Z'),
+               ('c2','kedua',NULL,'bukan-json','2026-01-01T00:00:00.000Z','2026-01-02T00:00:00.000Z');
+             CREATE TABLE yurCostLedger (
+               id INTEGER PRIMARY KEY AUTOINCREMENT, timestamp TEXT NOT NULL,
+               provider TEXT, model TEXT, source TEXT NOT NULL DEFAULT 'api',
+               promptTokens INTEGER DEFAULT 0, completionTokens INTEGER DEFAULT 0,
+               costMicroUsd INTEGER, fxRateMicro INTEGER, fxDate TEXT,
+               includeInSavings INTEGER DEFAULT 1);
+             INSERT INTO yurCostLedger
+               (timestamp, provider, model, source, promptTokens, completionTokens,
+                costMicroUsd, fxRateMicro, fxDate, includeInSavings)
+               VALUES
+                 ('2026-01-01T00:00:00.000Z','openai','gpt','api',10,20,100,16000000000,'2026-01-01',1),
+                 ('2026-01-02T00:00:00.000Z','openai','gpt','compare',1,2,5,NULL,NULL,0),
+                 ('2026-01-03T00:00:00.000Z','openai','gpt','api',3,4,NULL,NULL,NULL,1),
+                 ('2026-01-05T00:00:00.000Z','openai','gpt','api',5,6,7,NULL,NULL,1);",
+        )
+        .unwrap();
+        let db = YurDb { conn };
+
+        match db.combo_row_by_id("c1").unwrap() {
+            ByIdRow::Found(row) => {
+                assert_eq!(row["name"], serde_json::json!("pertama"));
+                assert_eq!(row["kind"], serde_json::json!("fallback"));
+                assert_eq!(row["models"], serde_json::json!("[\"m1\"]"));
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(db.combo_row_by_id("hilang").unwrap(), ByIdRow::NotFound);
+
+        let rows = db
+            .list_cost_ledger_savings("2026-01-01T00:00:00.000Z", "2026-01-04T00:00:00.000Z")
+            .unwrap()
+            .unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["id"], serde_json::json!(1));
+        assert_eq!(rows[1]["costMicroUsd"], serde_json::Value::Null);
+        let all = db
+            .list_cost_ledger_savings("2026-01-01T00:00:00.000Z", "2026-12-31T00:00:00.000Z")
+            .unwrap()
+            .unwrap();
+        // Baris compare (includeInSavings=0) tidak ikut; urut id ASC.
+        assert_eq!(all.len(), 3);
+        assert_eq!(all[2]["id"], serde_json::json!(4));
+
+        // BLOB di kolom mana pun -> None (fallback Node).
+        db.conn
+            .execute_batch("UPDATE yurCostLedger SET provider = x'00' WHERE id = 1;")
+            .unwrap();
+        assert_eq!(
+            db.list_cost_ledger_savings("2026-01-01T00:00:00.000Z", "2026-12-31T00:00:00.000Z")
+                .unwrap(),
+            None
+        );
+
+        // Duplikat id combo -> Fallback (PK kanonis membuatnya mustahil).
+        db.conn
+            .execute_batch(
+                "CREATE TABLE combos_dup (id TEXT, name TEXT, kind TEXT,
+                   models TEXT, createdAt TEXT, updatedAt TEXT);
+                 INSERT INTO combos_dup VALUES ('x','a',NULL,'[]','t','t'),
+                   ('x','b',NULL,'[]','t','t');",
+            )
+            .unwrap();
+        assert_eq!(
+            db.row_by_id_checked(
+                "SELECT id, name, kind, models, createdAt, updatedAt \
+                 FROM combos_dup WHERE id = ?1 LIMIT 2",
+                "x"
+            )
+            .unwrap(),
+            ByIdRow::Fallback
         );
     }
 }

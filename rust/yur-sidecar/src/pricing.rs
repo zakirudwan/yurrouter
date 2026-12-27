@@ -201,7 +201,7 @@ fn patterns_lower() -> &'static Vec<(Vec<u8>, Value)> {
 
 /// getPricingForModel konstanta pricing.js (langkah 1-4
 /// tanpa kv user). Tabel ter-embed selalu objek harga.
-fn const_pricing(provider: &str, model: &str) -> Option<Value> {
+pub(crate) fn const_pricing(provider: &str, model: &str) -> Option<Value> {
     let t = tables();
     if !provider.is_empty() {
         if let Some(v) = t
@@ -246,7 +246,7 @@ fn const_pricing(provider: &str, model: &str) -> Option<Value> {
 /// request (JS membaca ulang per model; snapshot baris di
 /// sini tetap): baris absen/rusak/null = None (lanjut
 /// konstanta persis JS); bentuk tak tercerminkan = Err.
-fn user_object(
+pub(crate) fn user_object(
     rows: &[(String, String)],
     provider: &str,
 ) -> Result<Option<Map<String, Value>>, ()> {
@@ -298,7 +298,7 @@ fn user_pricing(obj: Option<&Map<String, Value>>, model: &str) -> Result<Option<
 
 /// getPricingForModel repo: kv user truthy menang, lalu
 /// konstanta. Err = fallback.
-fn resolve(
+pub(crate) fn resolve(
     user_obj: Option<&Map<String, Value>>,
     provider: &str,
     model: &str,
