@@ -28536,13 +28536,629 @@ extra = { nested = [true, { k = "v" }], num = 1.0 }
     db59Empty.close();
   }
 }
+// ===== Batch API #60: GET /api/combos/health =====
+// Referensi memakai route.js asli lewat jiti di child process dengan
+// DATA_DIR khusus. Fixture mencakup combo llm + virtual, alias provider,
+// combo-ref (case-insensitive, siklus, kedalaman, target virtual),
+// wildcard (fallback), quotaShared-* (katalog aktif/routable, masking
+// palsu/quarantined/curiga/asli), health rollup 24h (traffic/probe/chaos,
+// lama vs baru), usageHistory hari ini vs kemarin, dan apiKeys aktif/tidak.
+{
+  const net60 = await import("node:net");
+  const TS60 = "2026-12-26T10:00:00.000Z";
+  const schema60 = `
+    PRAGMA journal_mode = WAL;
+    CREATE TABLE _meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    INSERT INTO _meta VALUES ('schemaVersion', '10');
+    INSERT INTO _meta VALUES ('backupSchemaVersion', '10');
+    CREATE TABLE settings (id INTEGER PRIMARY KEY CHECK (id = 1), data TEXT NOT NULL);
+    INSERT INTO settings VALUES (1, '{"requireLogin":true}');
+    CREATE TABLE kv (scope TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL,
+      PRIMARY KEY (scope, key));
+    INSERT INTO kv VALUES ('yur', 'sessionVersion', '3');
+    INSERT INTO kv VALUES ('yur', 'revokedSessions', '{}');
+    CREATE TABLE providerNodes (id TEXT PRIMARY KEY, type TEXT, name TEXT,
+      data TEXT NOT NULL, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL);
+    CREATE TABLE providerConnections (id TEXT PRIMARY KEY, provider TEXT NOT NULL,
+      authType TEXT NOT NULL, name TEXT, email TEXT, priority INTEGER,
+      isActive INTEGER DEFAULT 1, data TEXT NOT NULL, createdAt TEXT NOT NULL,
+      updatedAt TEXT NOT NULL);
+    CREATE TABLE apiKeys (id TEXT PRIMARY KEY, key TEXT UNIQUE NOT NULL, name TEXT,
+      machineId TEXT, isActive INTEGER DEFAULT 1, createdAt TEXT NOT NULL,
+      accessRestricted INTEGER DEFAULT 0, accessAllow TEXT, rpmLimit INTEGER,
+      tpmLimit INTEGER, keyGroup TEXT, keyTemplate TEXT, routingRules TEXT,
+      quotaTokenDaily INTEGER, quotaTokenMonthly INTEGER,
+      quotaUsdDailyMicro INTEGER, quotaUsdMonthlyMicro INTEGER,
+      quotaIdrDaily INTEGER, quotaIdrMonthly INTEGER,
+      keyHash TEXT, keyPrefix TEXT, mustRotate INTEGER DEFAULT 0);
+    CREATE TABLE combos (id TEXT PRIMARY KEY, name TEXT UNIQUE NOT NULL, kind TEXT,
+      models TEXT NOT NULL, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL);
+    CREATE TABLE usageHistory (id INTEGER PRIMARY KEY AUTOINCREMENT,
+      timestamp TEXT NOT NULL, provider TEXT, model TEXT, connectionId TEXT,
+      apiKey TEXT, endpoint TEXT, promptTokens INTEGER DEFAULT 0,
+      completionTokens INTEGER DEFAULT 0, cost REAL DEFAULT 0,
+      status TEXT, tokens TEXT, meta TEXT, requestId TEXT, attemptSeq INTEGER);
+    CREATE TABLE yurHealthRollup (
+      provider TEXT NOT NULL, model TEXT NOT NULL, connectionId TEXT NOT NULL DEFAULT '',
+      bucketHour INTEGER NOT NULL, source TEXT NOT NULL DEFAULT 'traffic',
+      requests INTEGER NOT NULL DEFAULT 0, successes INTEGER NOT NULL DEFAULT 0,
+      failures INTEGER NOT NULL DEFAULT 0, latencySumMs INTEGER NOT NULL DEFAULT 0,
+      latencyCount INTEGER NOT NULL DEFAULT 0, latLt500 INTEGER NOT NULL DEFAULT 0,
+      latLt1000 INTEGER NOT NULL DEFAULT 0, latLt2000 INTEGER NOT NULL DEFAULT 0,
+      latLt5000 INTEGER NOT NULL DEFAULT 0, latLt15000 INTEGER NOT NULL DEFAULT 0,
+      latGte15000 INTEGER NOT NULL DEFAULT 0, lastError TEXT, lastStatus TEXT,
+      updatedAt TEXT NOT NULL DEFAULT '2026-01-01T00:00:00.000Z',
+      PRIMARY KEY (provider, model, connectionId, bucketHour, source));
+    CREATE TABLE freeCatalog (
+      provider TEXT NOT NULL, modelId TEXT NOT NULL, displayName TEXT,
+      source TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'active',
+      sizeLabel TEXT, intelligenceRank INTEGER, speedRank INTEGER,
+      rpmLimit INTEGER, rpdLimit INTEGER, tpmLimit INTEGER, tpdLimit INTEGER,
+      monthlyTokenBudget TEXT, contextWindow INTEGER, capabilities TEXT,
+      power INTEGER, powerSource TEXT, routable INTEGER DEFAULT 0,
+      fetchedAt TEXT, verifiedAt TEXT, observedModelId TEXT, observedAt TEXT,
+      consecutiveFailures INTEGER DEFAULT 0, lastError TEXT, lastSeenAt TEXT,
+      overrideJson TEXT, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL,
+      PRIMARY KEY (provider, modelId));
+    CREATE TABLE yurMaskingStatus (
+      provider TEXT NOT NULL, model TEXT NOT NULL, verdict TEXT NOT NULL,
+      score INTEGER, lastScanAt TEXT NOT NULL, quarantined INTEGER DEFAULT 0);
+  `;
+  const initData60 = (dir) => {
+    fs.mkdirSync(path.join(dir, "db"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "jwt-secret"), SECRET + "\n");
+    fs.writeFileSync(path.join(dir, "yur-master-secret"), MASTER_SECRET + "\n");
+    fs.writeFileSync(path.join(dir, "machine-id"), "golden60-machine\n");
+    fs.mkdirSync(path.join(dir, "auth"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "auth", "cli-secret"), "golden60-cli-secret\n");
+  };
+  const dataDir60 = path.join(tmp, "data60");
+  initData60(dataDir60);
+  const CLI_TOKEN60 = createHash("sha256")
+    .update("golden60-machine" + "9r-cli-auth" + "golden60-cli-secret")
+    .digest("hex").substring(0, 16);
+  const db60 = new DatabaseSync(path.join(dataDir60, "db", "data.sqlite"));
+  db60.exec("PRAGMA busy_timeout = 5000;");
+  db60.exec(schema60);
+
+  const setSettings60Main = (obj) =>
+    db60.prepare("INSERT OR REPLACE INTO settings VALUES (1, ?)").run(JSON.stringify(obj));
+  const setKv60 = (scope, key, value) =>
+    db60.prepare("INSERT OR REPLACE INTO kv VALUES (?, ?, ?)").run(scope, key, value);
+  const delKv60 = (scope, key) =>
+    db60.prepare("DELETE FROM kv WHERE scope = ? AND key = ?").run(scope, key);
+
+  db60.prepare("INSERT INTO providerConnections (id, provider, authType, name, " +
+    "email, priority, isActive, data, createdAt, updatedAt) VALUES " +
+    "('c-secret60', 'groq', 'apikey', 'Rahasia', NULL, 1, 1, ?, ?, ?)")
+    .run(JSON.stringify({ apiKey: "sk-combo-secret-60" }), TS60, TS60);
+
+  const insKey60 = db60.prepare("INSERT INTO apiKeys (id, key, name, machineId, " +
+    "isActive, createdAt, accessRestricted, accessAllow, rpmLimit, tpmLimit, " +
+    "keyGroup, keyTemplate, routingRules, quotaTokenDaily, quotaTokenMonthly, " +
+    "quotaUsdDailyMicro, quotaUsdMonthlyMicro, quotaIdrDaily, quotaIdrMonthly, " +
+    "keyHash, keyPrefix, mustRotate) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
+  insKey60.run("k1", "hash:aaa", "Aktif", "m1", 1, TS60, 0, null, null, null,
+    null, null, null, null, null, null, null, null, null, null, null, 0);
+  insKey60.run("k2", "hash:bbb", "Nonaktif", "m1", 0, TS60, 0, null, null, null,
+    null, null, null, null, null, null, null, null, null, null, null, 0);
+  insKey60.run("k3", "hash:ccc", "Aneh", "m1", 2, TS60, 0, null, null, null,
+    null, null, null, null, null, null, null, null, null, null, null, 0);
+
+  const insCombo60 = db60.prepare("INSERT INTO combos VALUES (?, ?, ?, ?, ?, ?)");
+  const addCombo60 = (id, name, kind, models, at) =>
+    insCombo60.run(id, name, kind, typeof models === "string" ? models : JSON.stringify(models),
+      `2026-12-26T0${at}:00:00.000Z`, `2026-12-26T0${at}:00:00.000Z`);
+  addCombo60("c1", "Main", "llm",
+    ["ag/gemini-pro", "groq/llama", "missing/model"], 1);
+  addCombo60("c2", "Idle", null,
+    ["missing/x", "groq/chaos-only"], 2);
+  addCombo60("c3", "Down", "",
+    [{ type: "model", model: "  groq/error-model  " }, "groq/fail-all"], 3);
+  addCombo60("c4", "Ref", "llm",
+    [{ type: "combo-ref", combo: "main" }, "groq/llama", "GROQ/LLAMA"], 4);
+  addCombo60("c5", "Cycle", "llm",
+    [{ type: "combo-ref", combo: "Cycle" }, "groq/llama"], 5);
+  addCombo60("c6", "Virtual", "audio", ["groq/llama"], 6);
+  addCombo60("c7", "quotaShared-groq", "llm", ["whatever/ignored"], 7);
+  addCombo60("c8", "quotaShared-gemini/other", "llm", ["whatever/ignored"], 8);
+  addCombo60("c9", "quotaShared-unknown", "llm", ["whatever/ignored"], 9);
+  addCombo60("c10", "quotaShared-ag", "llm", ["whatever/ignored"], 10);
+  addCombo60("c11", "EmptyRef", "llm",
+    [{ type: "combo-ref", combo: "Virtual" }], 11);
+
+  const now60 = new Date();
+  const startDay60 = new Date(now60);
+  startDay60.setHours(0, 0, 0, 0);
+  const T_TODAY = now60.toISOString();
+  const T_YESTERDAY = new Date(startDay60.getTime() - 3600000).toISOString();
+  const insUsage60 = db60.prepare("INSERT INTO usageHistory (timestamp, provider, " +
+    "model, connectionId, apiKey, endpoint, promptTokens, completionTokens, " +
+    "cost, status, tokens) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+  insUsage60.run(T_TODAY, "groq", "llama", null, null, "/v1/chat/completions",
+    100, 50, 0.25, "ok", null);
+  insUsage60.run(T_TODAY, "groq", "llama", null, null, "/v1/chat/completions",
+    1, 2, 0.5, "ok", '{"prompt_tokens":7,"completion_tokens":3}');
+  insUsage60.run(T_TODAY, null, "bare", null, null, null,
+    0, 0, 0.125, "ok", '{"input_tokens":4,"output_tokens":6}');
+  insUsage60.run(T_YESTERDAY, "groq", "llama", null, null, null,
+    9000, 9000, 99, "ok", null);
+
+  const insHealth60 = db60.prepare(
+    "INSERT INTO yurHealthRollup (provider, model, connectionId, bucketHour, source, " +
+    "requests, successes, failures, latencySumMs, latencyCount, latLt500, latLt1000, " +
+    "latLt2000, latLt5000, latLt15000, latGte15000, lastError, lastStatus, updatedAt) " +
+    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+  const addHealth60 = (provider, model, source, bucketHour, opts = {}) => {
+    insHealth60.run(provider, model, opts.connectionId ?? "c1", bucketHour,
+      source, opts.requests ?? 0, opts.successes ?? 0, opts.failures ?? 0,
+      opts.latencySumMs ?? 0, opts.latencyCount ?? 0, 0, 0, 0, 0, 0, 0,
+      opts.lastError ?? null, opts.lastStatus ?? "ok", TS60);
+  };
+  const hour60 = Math.floor(Date.now() / 3600000);
+  const H60 = hour60;
+  const H60_OLD = hour60 - 30;
+  addHealth60("antigravity", "gemini-pro", "traffic", H60,
+    { requests: 10, successes: 10, latencySumMs: 100, latencyCount: 10 });
+  addHealth60("antigravity", "gemini-pro", "probe", H60,
+    { requests: 10, successes: 10, latencySumMs: 100, latencyCount: 10 });
+  addHealth60("groq", "llama", "traffic", H60,
+    { requests: 10, successes: 8, failures: 2, latencySumMs: 200, latencyCount: 10,
+      lastError: "sk-combo-secret-60" });
+  addHealth60("groq", "error-model", "traffic", H60,
+    { requests: 5, successes: 0, failures: 5, lastStatus: "error" });
+  addHealth60("groq", "fail-all", "traffic", H60,
+    { requests: 3, successes: 0, failures: 3, lastStatus: "error" });
+  addHealth60("groq", "chaos-only", "chaos", H60,
+    { requests: 50, successes: 50 });
+  addHealth60("groq", "old-model", "traffic", H60_OLD,
+    { requests: 40, successes: 40 });
+  addHealth60("groq", "model-c", "traffic", H60,
+    { requests: 5, successes: 5 });
+  addHealth60("groq", "model-d", "traffic", H60,
+    { requests: 4, successes: 4 });
+
+  const insCat60 = db60.prepare(
+    "INSERT INTO freeCatalog (provider, modelId, displayName, source, status, " +
+    "capabilities, routable, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
+  const addCat60 = (provider, modelId, status, routable) =>
+    insCat60.run(provider, modelId, `Katalog ${modelId}`, "manual", status,
+      '["chat"]', routable, TS60, TS60);
+  addCat60("groq", "model-a", "active", 1);
+  addCat60("groq", "model-b", "active", 1);
+  addCat60("groq", "model-c", "active", 1);
+  addCat60("groq", "model-d", "active", 1);
+  addCat60("groq", "model-e", "inactive", 1);
+  addCat60("groq", "model-f", "active", 0);
+  addCat60("groq", "model-g", "active", 1);
+  addCat60("gemini", "other-model", "active", 1);
+  addCat60("antigravity", "gemini-pro", "active", 1);
+
+  const insMask60 = db60.prepare("INSERT INTO yurMaskingStatus " +
+    "(provider, model, verdict, score, lastScanAt, quarantined) VALUES (?, ?, ?, ?, ?, ?)");
+  const addMask60 = (provider, model, verdict, quarantined = 0) =>
+    insMask60.run(provider, model, verdict, 80, TS60, quarantined);
+  addMask60("groq", "model-a", "palsu");
+  addMask60("groq", "model-b", "asli", 1);
+  addMask60("groq", "model-c", "curiga");
+  addMask60("groq", "model-g", "asli");
+  addMask60("antigravity", "gemini-pro", "asli");
+
+  // Referensi JS lewat jiti, route.js asli.
+  const refScript60 = path.join(tmp, "ref60.mjs");
+  fs.writeFileSync(refScript60, [
+    'import readline from "node:readline";',
+    'const repo = process.env.GOLDEN_REPO;',
+    'const dataDir = process.env.GOLDEN_DATA_DIR;',
+    'process.env.DATA_DIR = dataDir;',
+    'delete process.env.YUR_MASTER_SECRET;',
+    'delete process.env.INITIAL_PASSWORD;',
+    'globalThis.fetch = async () => { throw new Error("offline golden"); };',
+    'console.log = (...a) => console.error(...a);',
+    'console.info = (...a) => console.error(...a);',
+    'const { createJiti } = await import(repo + "/node_modules/jiti/lib/jiti.mjs");',
+    'const jiti = createJiti(repo + "/package.json", { alias: { "@": repo + "/src", "open-sse": repo + "/open-sse" }, interopDefault: true });',
+    'const mod = await jiti.import(repo + "/src/app/api/combos/health/route.js");',
+    'const rl = readline.createInterface({ input: process.stdin });',
+    'const out = (obj) => process.stdout.write("@@B60@@" + JSON.stringify(obj).replace(/\\u2028/g, "\\\\u2028").replace(/\\u2029/g, "\\\\u2029") + "\\n");',
+    'for await (const line of rl) {',
+    '  if (!line.trim()) continue;',
+    '  const msg = JSON.parse(line);',
+    '  try {',
+    '    const headers = {};',
+    '    if (msg.cookie) headers.cookie = msg.cookie;',
+    '    const res = await mod.GET();',
+    '    const body = await res.text();',
+    '    out({ status: res.status, body, headers: {',
+    '      ct: res.headers.get("content-type"),',
+    '      vary: res.headers.get("vary"),',
+    '    } });',
+    '  } catch (e) {',
+    '    out({ error: String((e && e.stack) || e) });',
+    '  }',
+    '}',
+  ].join("\n"));
+
+  const cleanRef60 = { ...process.env };
+  for (const k of Object.keys(cleanRef60)) {
+    if (k === "INITIAL_PASSWORD" || k === "DATA_DIR" || k === "JWT_SECRET" ||
+        k === "YUR_MASTER_SECRET" || k === "YUR_PUBLIC_MODE" ||
+        k.startsWith("YUR_FEATURE_") ||
+        k.startsWith("NEXT_PUBLIC_YUR_FEATURE_")) {
+      delete cleanRef60[k];
+    }
+  }
+  cleanRef60.LANG = "C.UTF-8";
+  cleanRef60.LC_ALL = "C.UTF-8";
+  delete cleanRef60.LC_MESSAGES;
+  const makeRef60 = (dir) => {
+    const child = spawn(process.execPath, [refScript60], {
+      env: { ...cleanRef60, GOLDEN_REPO: repoRoot, GOLDEN_DATA_DIR: dir },
+      stdio: ["pipe", "pipe", "inherit"],
+    });
+    let buf = "";
+    const waiters = [];
+    child.stdout.on("data", (chunk) => {
+      buf += chunk.toString("utf8");
+      let idx;
+      while ((idx = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, idx);
+        buf = buf.slice(idx + 1);
+        const marker = line.indexOf("@@B60@@");
+        if (marker < 0) continue;
+        const waiter = waiters.shift();
+        if (waiter) waiter(JSON.parse(line.slice(marker + 7)));
+      }
+    });
+    child.on("exit", (code) => {
+      for (const w of waiters.splice(0)) w({ exitError: `ref60 exit ${code}` });
+    });
+    const call = (msg) => new Promise((resolve, reject) => {
+      waiters.push((reply) => {
+        if (reply && reply.exitError) reject(new Error(reply.exitError));
+        else if (reply && reply.error) reject(new Error(reply.error));
+        else resolve(reply);
+      });
+      child.stdin.write(JSON.stringify(msg)
+        .replaceAll("\u2028", "\\u2028")
+        .replaceAll("\u2029", "\\u2029") + "\n");
+    });
+    return { child, call, kill: () => child.kill() };
+  };
+
+  const rawSocketReq60 = (port, requestLine, headersLines) =>
+    new Promise((resolve, reject) => {
+      const sock = net60.connect(port, "127.0.0.1", () => {
+        sock.write(requestLine + "\r\n" + headersLines.join("\r\n") +
+          "\r\nConnection: close\r\n\r\n");
+      });
+      let data = "";
+      const timer = setTimeout(() => { sock.destroy(); resolve(data); }, 5000);
+      sock.on("data", (c) => data += c);
+      sock.on("end", () => { clearTimeout(timer); resolve(data); });
+      sock.on("error", (e) => { clearTimeout(timer); reject(e); });
+    });
+
+  const auth60 = { cookie: `auth_token=${TOKENS.totp}` };
+  const authPlain60 = { cookie: `auth_token=${TOKENS.plain}` };
+  const cliAuth60 = { "x-9r-cli-token": CLI_TOKEN60 };
+  const PC60 = "/api/combos/health";
+  const SECRETS60 = ["sk-combo-secret-60", "hash:aaa", "hash:bbb", "hash:ccc"];
+  const secretLeaks60 = [];
+  const scanSecrets60 = (label, body) => {
+    for (const s of SECRETS60) {
+      if (body && body.includes(s)) secretLeaks60.push(`${label}:${s}`);
+    }
+  };
+
+  const ref60 = makeRef60(dataDir60);
+  try {
+    const warm60 = await ref60.call({ path: PC60, cookie: auth60.cookie });
+    check("batch60 referensi JS hidup 200", warm60.status, 200);
+    check("batch60 referensi JS content-type",
+      warm60.headers.ct, "application/json");
+
+    const s60 = await startSidecar({
+      YUR_API_RUST: "1", DATA_DIR: dataDir60, YUR_VERSION: "1.13.4",
+    });
+    try {
+      const match60 = async (name, p = PC60, headers = auth60,
+        ref = ref60) => {
+        const refRes = await ref.call({
+          path: p, cookie: headers.cookie ?? null,
+        });
+        const r = await rawReqText(s60.port, p, headers);
+        scanSecrets60(`${name} rust`, r.body);
+        scanSecrets60(`${name} ref`, refRes.body);
+        check(name,
+          [r.status, r.body, r.headers.vary, r.headers["content-type"]],
+          [refRes.status, refRes.body, "Origin", refRes.headers.ct]);
+        return r;
+      };
+      const expectFallback60 = async (name, p = PC60, headers = auth60,
+        method = "GET") => {
+        const before = fallbackHits;
+        const r = await rawReqText(s60.port, p, headers, method);
+        let body = null;
+        try { body = r.body ? JSON.parse(r.body) : null; } catch {}
+        check(name, [r.status, body?.fallback, body?.url, fallbackHits],
+          [200, true, p, before + 1]);
+        return r;
+      };
+      const guard401_60 = async (name, p, headers) => {
+        const r = await rawReqText(s60.port, p, headers);
+        check(name,
+          [r.status, r.body, r.headers.vary, r.headers["content-type"]],
+          [401, JSON.stringify({ error: "Unauthorized" }), "Origin",
+            "application/json"]);
+        return r;
+      };
+
+      // --- guard middleware ---
+      await guard401_60("batch60 anon 401", PC60, {});
+      for (const [label, headers] of [
+        ["CLI salah", { "x-9r-cli-token": "salah" }],
+        ["cookie expired", { cookie: `auth_token=${TOKENS.expired}` }],
+        ["cookie garbage", { cookie: `auth_token=${TOKENS.garbage}` }],
+        ["cookie wrongSv", { cookie: `auth_token=${TOKENS.wrongSv}` }],
+        ["MFA pending", { cookie: `auth_token=${TOKENS.mfa}` }],
+      ]) {
+        await guard401_60(`batch60 ${label} 401`, PC60, headers);
+      }
+      await match60("batch60 CLI valid 200", PC60, cliAuth60);
+      await match60("batch60 plain cookie MFA off 200", PC60, authPlain60);
+      await match60("batch60 totp cookie 200", PC60, auth60);
+
+      setKv60("dashboardMfa", "state", '{"enabled":true}');
+      await guard401_60("batch60 MFA plain cookie 401", PC60, authPlain60);
+      await match60("batch60 MFA CLI token 200", PC60, cliAuth60);
+      await match60("batch60 MFA totp cookie 200", PC60, auth60);
+
+      setSettings60Main({ requireLogin: false });
+      await match60("batch60 requireLogin=false lokal anon 200", PC60,
+        { host: `127.0.0.1:${s60.port}` });
+      await guard401_60("batch60 requireLogin=false remote anon 401",
+        PC60, { host: "remote.example" });
+      await match60("batch60 requireLogin=false lokal plain MFA on 200",
+        PC60, { host: `127.0.0.1:${s60.port}`, ...authPlain60 });
+      await match60("batch60 requireLogin=false lokal anon MFA on 200",
+        PC60, { host: `127.0.0.1:${s60.port}` });
+      delKv60("dashboardMfa", "state");
+      await match60("batch60 requireLogin=false lokal anon MFA off 200",
+        PC60, { host: `127.0.0.1:${s60.port}` });
+      setSettings60Main({ requireLogin: true });
+
+      // --- fixture utama ---
+      const rMain60 = await match60("batch60 fixture utama");
+      {
+        const body = JSON.parse(rMain60.body);
+        check("batch60 ringkasan utama",
+          [body.today, body.activeKeys, body.totalCombos,
+            body.troubledCount, body.combos.length],
+          [{ requests: 3, tokens: 170, cost: 0.875 }, 1, 10, 4, 10]);
+        check("batch60 urutan combo",
+          body.combos.map((c) => c.name),
+          ["quotaShared-ag", "EmptyRef", "Main", "Idle", "Down", "Ref",
+            "Cycle", "quotaShared-groq", "quotaShared-gemini/other",
+            "quotaShared-unknown"]);
+        check("batch60 status combo",
+          body.combos.map((c) => c.status),
+          ["healthy", "idle", "degraded", "idle", "down", "degraded",
+            "degraded", "healthy", "idle", "idle"]);
+        check("batch60 quotaShared-groq masking members",
+          body.combos[7].members.map((m) => m.model),
+          ["groq/model-c", "groq/model-d", "groq/model-g"]);
+        check("batch60 quotaShared-ag kanonik",
+          body.combos[0].members.map((m) => m.model),
+          ["antigravity/gemini-pro"]);
+        check("batch60 Ref dedupe case-insensitive",
+          body.combos[5].members.map((m) => m.model),
+          ["ag/gemini-pro", "groq/llama", "missing/model"]);
+        check("batch60 Down trim",
+          body.combos[4].members.map((m) => m.model),
+          ["groq/error-model", "groq/fail-all"]);
+      }
+      await match60("batch60 fixture utama ulang");
+
+      // --- fallback: wildcard, combo-ref virtual, bentuk data aneh ---
+      addCombo60("c-wild", "Wild", "llm",
+        [{ type: "wildcard", pattern: "groq/*" }], 12);
+      await expectFallback60("batch60 wildcard fallback");
+      db60.exec("DELETE FROM combos WHERE id = 'c-wild'");
+
+      db60.exec("UPDATE combos SET models = X'00FF' WHERE id = 'c2'");
+      await expectFallback60("batch60 combo models BLOB fallback");
+      db60.exec("UPDATE combos SET models = '[\"missing/x\",\"groq/chaos-only\"]' WHERE id = 'c2'");
+
+      db60.exec(`INSERT INTO yurHealthRollup (provider, model, connectionId, ` +
+        `bucketHour, source, requests, successes, failures, latencySumMs, ` +
+        `latencyCount, lastError, updatedAt) VALUES ('groq', 'bloberr', 'c1', ` +
+        `${H60}, 'traffic', 1, 1, 0, 0, 0, X'00FF', '${TS60}')`);
+      await expectFallback60("batch60 rollup lastError BLOB fallback");
+      db60.exec("DELETE FROM yurHealthRollup WHERE model = 'bloberr'");
+
+      db60.exec(`INSERT INTO yurHealthRollup (provider, model, connectionId, ` +
+        `bucketHour, source, requests, successes, failures, latencySumMs, ` +
+        `latencyCount, updatedAt) VALUES ('groq', 'nonfinite', 'c1', ${H60}, ` +
+        `'traffic', 1, 1, 0, 9e999, 1, '${TS60}')`);
+      await expectFallback60("batch60 rollup REAL non-finite fallback");
+      db60.exec("DELETE FROM yurHealthRollup WHERE model = 'nonfinite'");
+
+      db60.exec("UPDATE usageHistory SET tokens = X'00FF' WHERE id = 1");
+      await expectFallback60("batch60 usage tokens BLOB fallback");
+      db60.exec("UPDATE usageHistory SET tokens = NULL WHERE id = 1");
+
+      db60.exec("UPDATE usageHistory SET timestamp = 'not-a-date' WHERE id = 1");
+      await expectFallback60("batch60 usage timestamp invalid fallback");
+      db60.exec(`UPDATE usageHistory SET timestamp = '${T_TODAY}' WHERE id = 1`);
+
+      insUsage60.run(T_TODAY, "__proto__", "m", null, null, null,
+        1, 1, 0.5, "ok", null);
+      await expectFallback60("batch60 usage provider warisan fallback");
+      db60.exec("DELETE FROM usageHistory WHERE provider = '__proto__'");
+
+      db60.exec("UPDATE apiKeys SET isActive = X'00FF' WHERE id = 'k3'");
+      await expectFallback60("batch60 apiKeys isActive BLOB fallback");
+      db60.exec("UPDATE apiKeys SET isActive = 2 WHERE id = 'k3'");
+
+      db60.exec(`INSERT INTO freeCatalog (provider, modelId, displayName, ` +
+        `source, status, capabilities, routable, createdAt, updatedAt) VALUES ` +
+        `('blob-prov', 'm', X'00FF', 'manual', 'active', '["chat"]', 1, ` +
+        `'${TS60}', '${TS60}')`);
+      await expectFallback60("batch60 katalog displayName BLOB fallback");
+      db60.exec("DELETE FROM freeCatalog WHERE provider = 'blob-prov'");
+
+      addMask60("groq", "blobmask", "palsu");
+      db60.exec("UPDATE yurMaskingStatus SET verdict = X'00FF' WHERE model = 'blobmask'");
+      await expectFallback60("batch60 masking verdict BLOB fallback");
+      db60.exec("DELETE FROM yurMaskingStatus WHERE model = 'blobmask'");
+
+      // Duplikat kunci masking: urutan SELECT * tak tentu di JS -> fallback.
+      addMask60("groq", "model-c", "asli");
+      await expectFallback60("batch60 masking duplikat fallback");
+      db60.exec("DELETE FROM yurMaskingStatus WHERE model = 'model-c' AND verdict = 'asli'");
+
+      await match60("batch60 pulih setelah fallback data");
+
+      // --- tabel hilang: semantic .catch JS dicerminkan ---
+      db60.exec("ALTER TABLE usageHistory RENAME TO usageHistory60bak");
+      await match60("batch60 usageHistory hilang -> today nol");
+      db60.exec("ALTER TABLE usageHistory60bak RENAME TO usageHistory");
+
+      db60.exec("ALTER TABLE combos RENAME TO combos60bak");
+      await match60("batch60 combos hilang -> combo kosong");
+      db60.exec("ALTER TABLE combos60bak RENAME TO combos");
+
+      db60.exec("ALTER TABLE apiKeys RENAME TO apiKeys60bak");
+      await match60("batch60 apiKeys hilang -> activeKeys nol");
+      db60.exec("ALTER TABLE apiKeys60bak RENAME TO apiKeys");
+
+      db60.exec("ALTER TABLE freeCatalog RENAME TO freeCatalog60bak");
+      await match60("batch60 freeCatalog hilang -> quotaShared kosong");
+      db60.exec("ALTER TABLE freeCatalog60bak RENAME TO freeCatalog");
+
+      db60.exec("ALTER TABLE yurMaskingStatus RENAME TO yms60bak");
+      await match60("batch60 yurMaskingStatus hilang -> tanpa masking");
+      db60.exec("ALTER TABLE yms60bak RENAME TO yurMaskingStatus");
+
+      db60.exec("ALTER TABLE yurHealthRollup RENAME TO yurHealthRollup60bak");
+      await expectFallback60("batch60 yurHealthRollup hilang fallback");
+      {
+        const refErr = await ref60.call({ path: PC60, cookie: auth60.cookie });
+        check("batch60 referensi yurHealthRollup hilang 500",
+          refErr.status, 500);
+      }
+      db60.exec("ALTER TABLE yurHealthRollup60bak RENAME TO yurHealthRollup");
+
+      await match60("batch60 pulih setelah tabel hilang");
+
+      // --- method/varian path/header warisan -> fallback Node ---
+      for (const method of ["POST", "PUT", "DELETE", "PATCH", "OPTIONS"]) {
+        await expectFallback60(`batch60 ${method} fallback`,
+          PC60, auth60, method);
+      }
+      {
+        const before = fallbackHits;
+        const rHead = await rawReqText(s60.port, PC60, auth60, "HEAD");
+        check("batch60 HEAD fallback tanpa body",
+          [rHead.status, rHead.body, fallbackHits],
+          [200, "", before + 1]);
+      }
+      {
+        const before = fallbackHits;
+        const buf = await rawSocketReq60(s60.port,
+          `GET ${PC60} HTTP/1.1`,
+          ["Host: 127.0.0.1", `Cookie: ${auth60.cookie}`,
+            "x-yur-public: 1", "x-yur-public: 1"]);
+        check("batch60 x-yur-public ganda fallback Node",
+          [buf.includes('"fallback":true'), fallbackHits],
+          [true, before + 1]);
+      }
+      {
+        const before = fallbackHits;
+        const buf = await rawSocketReq60(s60.port,
+          `GET ${PC60} HTTP/1.1`,
+          ["Host: 127.0.0.1", `Cookie: ${auth60.cookie}`,
+            `Cookie: ${authPlain60.cookie}`]);
+        check("batch60 cookie ganda fallback Node",
+          [buf.includes('"fallback":true'), fallbackHits],
+          [true, before + 1]);
+      }
+      await expectFallback60("batch60 header non-UTF8 fallback",
+        PC60, { ...auth60, "x-aneh": "\xe9" });
+      for (const [label, p] of [
+        ["kapital", "/API/COMBOS/HEALTH"],
+        ["trailing slash", PC60 + "/"],
+        ["subpath", PC60 + "/extra"],
+        ["persen-encode", "/api/combos/%68ealth"],
+      ]) {
+        await expectFallback60(`batch60 path ${label} fallback`, p);
+      }
+      for (const p of [PC60 + "/%2e%2e/settings", PC60 + "/..%5csettings"]) {
+        const r = await rawReqText(s60.port, p, auth60);
+        check(`batch60 traversal ${p}`, r.status, 404);
+      }
+
+      // --- kebocoran rahasia ---
+      check("batch60 tidak ada rahasia bocor", secretLeaks60, []);
+    } finally { s60.child.kill(); }
+
+    // --- flag mati -> fallback Node ---
+    const off60 = await startSidecar({
+      DATA_DIR: dataDir60, YUR_VERSION: "1.13.4",
+    });
+    try {
+      const before = fallbackHits;
+      const r = await rawReqText(off60.port, PC60, auth60);
+      let b = null;
+      try { b = JSON.parse(r.body); } catch {}
+      check("batch60 flag off fallback Node",
+        [r.status, b?.fallback, b?.url, fallbackHits],
+        [200, true, PC60, before + 1]);
+    } finally { off60.child.kill(); }
+
+    // --- Mode publik ---
+    const pub60 = await startSidecar({
+      YUR_API_RUST: "1", DATA_DIR: dataDir60, YUR_VERSION: "1.13.4",
+      YUR_PUBLIC_MODE: "1",
+    });
+    try {
+      const r = await rawReqText(pub60.port, PC60, {
+        "x-yur-public": "1", ...auth60,
+      });
+      check("batch60 mode publik 404",
+        [r.status, r.body, r.headers.vary],
+        [404, JSON.stringify({ error: "Not found" }), "Origin"]);
+      const before = fallbackHits;
+      const buf = await rawSocketReq60(pub60.port,
+        `GET ${PC60} HTTP/1.1`,
+        ["Host: 127.0.0.1", `Cookie: ${auth60.cookie}`,
+          "x-yur-public: 1", "x-yur-public: 1"]);
+      check("batch60 mode publik x-yur-public ganda fallback Node",
+        [buf.includes('"fallback":true'), fallbackHits],
+        [true, before + 1]);
+      const refPub = await ref60.call({
+        path: PC60, cookie: auth60.cookie,
+      });
+      const rPub = await rawReqText(pub60.port, PC60, auth60);
+      scanSecrets60("publik rust", rPub.body);
+      scanSecrets60("publik ref", refPub.body);
+      check("batch60 mode publik tanpa header normal",
+        [rPub.status, rPub.body, rPub.headers.vary],
+        [refPub.status, refPub.body, "Origin"]);
+    } finally { pub60.child.kill(); }
+  } finally {
+    ref60.kill();
+    db60.close();
+  }
+}
 mock.close();
 db.close();
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`golden-api: ${pass}/${pass + fail} pass`);
 // Total korpus dikunci persis: batch baru wajib menaikkan angka ini
 // bersama ledger paritas (docs/rust-parity-ledger.md), bukan diam-diam.
-const EXPECTED_GOLDEN_TOTAL = 4635;
+const EXPECTED_GOLDEN_TOTAL = 4703;
 if (pass + fail !== EXPECTED_GOLDEN_TOTAL) {
   console.error(`golden-api: total ${pass + fail} != terkunci ${EXPECTED_GOLDEN_TOTAL}`);
   process.exit(1);

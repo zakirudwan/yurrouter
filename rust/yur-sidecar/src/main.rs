@@ -22,6 +22,7 @@ mod batch56;
 mod batch57;
 mod batch58;
 mod batch59;
+mod batch60;
 mod catalog;
 mod chat;
 mod claude_settings;
@@ -235,6 +236,8 @@ async fn main() {
         // atau flag mati -> proxy Node, guard JS yang memutuskan).
         .route("/api/settings", any(api_route))
         .route("/api/combos", any(api_route))
+        // Batch API #60: GET /api/combos/health read-only.
+        .route("/api/combos/health", any(api_route))
         // Batch mutasi #1: PUT/DELETE combos/:id (flag tulis);
         // GET by id + subroute statis tetap Node.
         .route("/api/combos/{id}", any(combo_id_route))
@@ -1267,6 +1270,7 @@ const API_BATCH2_PATHS: &[&str] = &[
     "/api/tags",
     "/api/providers/search-by-model",
     "/api/combos/presets",
+    "/api/combos/health",
 ];
 
 /// isLoopbackHostname dashboardGuard (Host/Origin/socket).
@@ -2250,6 +2254,87 @@ async fn api_batch2(state: AppState, peer: SocketAddr, req: Request) -> Response
                 ),
                 Err(_) => Batch2::Fallback,
             },
+            "/api/combos/health" => {
+                // Batch #60 read-only: GET /api/combos/health.
+                // getHealthMatrix 24h + getUsageStats("today") +
+                // getCombos + getApiKeys; wildcard/bentuk tak
+                // tercerminkan -> fallback Node utuh.
+                let now_ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis() as i64)
+                    .unwrap_or(0);
+                let since = health::since_bucket_hour(86_400_000, now_ms);
+                let health_rows = match db.health_rollup_rows(None, None, since) {
+                    Ok(Some(rows)) => rows,
+                    _ => return Batch2::Fallback,
+                };
+                let combo_rows = match db.list_combos_checked() {
+                    Ok(Some(rows)) => rows,
+                    Ok(None) => return Batch2::Fallback,
+                    Err(_) => Vec::new(),
+                };
+                let key_rows = match db.list_api_key_rows() {
+                    Ok(Some(rows)) => rows,
+                    Ok(None) => return Batch2::Fallback,
+                    Err(_) => Vec::new(),
+                };
+                let Some(plan) = usage_stats::stats_plan("today", usage::local_zone(), now_ms)
+                else {
+                    return Batch2::Fallback;
+                };
+                let Some(live_since) = plan.live_since else {
+                    return Batch2::Fallback;
+                };
+                let usage_rows = match db.usage_stats_live_rows(&live_since) {
+                    Ok(Some(rows)) => Some(rows),
+                    Ok(None) => return Batch2::Fallback,
+                    Err(_) => None,
+                };
+                let needs_quota_shared = combo_rows.iter().any(|row| {
+                    let kind_ok = match row.get("kind") {
+                        None | Some(serde_json::Value::Null) => true,
+                        Some(serde_json::Value::String(s)) if s.is_empty() => true,
+                        Some(serde_json::Value::Bool(false)) => true,
+                        Some(serde_json::Value::Number(n)) => n.as_f64() == Some(0.0),
+                        Some(serde_json::Value::String(s)) => s == "llm",
+                        _ => false,
+                    };
+                    kind_ok
+                        && matches!(row.get("name"), Some(serde_json::Value::String(n))
+                            if n.starts_with("quotaShared-") && !n.contains('/'))
+                });
+                let free_catalog_rows = if needs_quota_shared {
+                    match db.list_free_catalog_entries(None, None) {
+                        Ok(Some(rows)) => batch60::ValueRows::Rows(rows),
+                        Ok(None) => batch60::ValueRows::Fallback,
+                        Err(_) => batch60::ValueRows::Empty,
+                    }
+                } else {
+                    batch60::ValueRows::Empty
+                };
+                let masking_rows = if needs_quota_shared {
+                    match db.list_masking_status_rows() {
+                        Ok(Some(rows)) => batch60::ValueRows::Rows(rows),
+                        Ok(None) => batch60::ValueRows::Fallback,
+                        Err(_) => batch60::ValueRows::Empty,
+                    }
+                } else {
+                    batch60::ValueRows::Empty
+                };
+                let usage_slice = usage_rows.as_deref();
+                let input = batch60::ComboHealthInput {
+                    health_rows: &health_rows,
+                    combo_rows: &combo_rows,
+                    key_rows: &key_rows,
+                    usage_rows: usage_slice,
+                    free_catalog_rows: &free_catalog_rows,
+                    masking_rows: &masking_rows,
+                };
+                match batch60::combos_health_response(&input) {
+                    Some(v) => Batch2::Allow(v, false),
+                    None => Batch2::Fallback,
+                }
+            }
             "/api/provider-nodes" => match db.list_provider_nodes() {
                 Ok(rows) => Batch2::Allow(
                     serde_json::json!({"nodes": rows.iter().map(api::node_row).collect::<Vec<_>>()}),
@@ -6531,6 +6616,7 @@ async fn api_route(
         || path == "/api/tags"
         || path == "/api/providers/search-by-model"
         || path == "/api/combos/presets"
+        || path == "/api/combos/health"
     {
         let headers = req.headers();
         let headers_ok = headers.values().all(|v| v.to_str().is_ok())
@@ -7076,6 +7162,16 @@ mod tests {
             "/api/yur/free-rankings/%2e%2e/settings"
         )));
         assert!(!is_proxy_path("/api/yur/free-rankings-other"));
+        // Batch #60: combos/health persis + varian/subpath fallback,
+        // traversal bukan; tetangga tidak.
+        assert!(is_proxy_path("/api/combos/health"));
+        assert!(is_proxy_path("/API/COMBOS/HEALTH/"));
+        assert!(is_proxy_path("/api/combos/health/extra"));
+        assert!(!is_proxy_path(r"/api/combos/health\..\settings"));
+        assert!(!is_proxy_path(&percent_decode(
+            "/api/combos/health/%2e%2e/settings"
+        )));
+        assert!(!is_proxy_path("/api/combos-health"));
         // Batch #30: notifications + rtk/filters persis +
         // varian/subpath fallback, traversal bukan; tetangga tetap bukan.
         assert!(is_proxy_path("/api/yur/notifications"));

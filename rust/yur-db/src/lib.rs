@@ -695,6 +695,17 @@ impl YurDb {
         )
     }
 
+    /// Baris combos untuk GET /api/combos/health (batch API #60).
+    /// Sama seperti `list_combos` tetapi checked: None bila ada BLOB,
+    /// INTEGER di luar safe JS, REAL non-finite, atau TEXT non-UTF8 ->
+    /// pemanggil fallback Node.
+    pub fn list_combos_checked(&self) -> Result<Option<Vec<serde_json::Value>>> {
+        self.rows_as_json_checked(
+            "SELECT id, name, kind, models, createdAt, updatedAt FROM combos ORDER BY createdAt ASC",
+            &[],
+        )
+    }
+
     /// Baris combo by id untuk GET /api/combos/:id (batch API #57;
     /// combosRepo.getComboById: `SELECT * FROM combos WHERE id = ?`,
     /// kolom yang dibaca rowToCombo). Duplikat / nilai tak tercerminkan

@@ -502,6 +502,81 @@ fn token_field(tokens: &Option<Map<String, Value>>, fields: &[&str]) -> Option<O
     Some(None)
 }
 
+/// Total yang dibaca GET /api/combos/health dari
+/// `getUsageStats("today")`: totalRequests, totalPromptTokens,
+/// totalCompletionTokens, totalCost.
+pub struct TodayTotals {
+    pub requests: f64,
+    pub prompt_tokens: f64,
+    pub completion_tokens: f64,
+    pub cost: f64,
+}
+
+/// Loop baris live `getUsageStats("today")` untuk empat total di atas.
+/// Validasi baris sama ketatnya dengan `stats_response`; None = fallback
+/// Node utuh.
+pub fn today_totals(rows: &[StatsHistoryRow]) -> Option<TodayTotals> {
+    let mut requests = 0.0f64;
+    let mut prompt_total = 0.0f64;
+    let mut completion_total = 0.0f64;
+    let mut cost_total = 0.0f64;
+    for row in rows {
+        let SqlScalar::Text(ts) = &row.timestamp else {
+            return None;
+        };
+        parse_iso_ms(ts)?;
+        let provider = text_or_null(&row.provider)?;
+        let model = text_or_null(&row.model)?;
+        let conn_id = text_or_null(&row.connection_id)?;
+        let _api_key = text_or_null(&row.api_key)?;
+        let _endpoint = text_or_null(&row.endpoint)?;
+        let tokens = parse_tokens(&row.tokens)?;
+        let prompt = match token_field(&tokens, &["prompt_tokens", "input_tokens"])? {
+            Some(v) => v,
+            None => chart_num(&row.prompt_tokens)?,
+        };
+        let completion = match token_field(&tokens, &["completion_tokens", "output_tokens"])? {
+            Some(v) => v,
+            None => chart_num(&row.completion_tokens)?,
+        };
+        let cost = chart_num(&row.cost)?;
+        let provider_key = provider.clone().unwrap_or_else(|| "null".to_string());
+        if inherited(&provider_key) {
+            return None;
+        }
+        let model_template = model.unwrap_or_else(|| "null".to_string());
+        let model_key = match &provider {
+            Some(p) if !p.is_empty() => format!("{model_template} ({p})"),
+            _ => model_template,
+        };
+        if inherited(&model_key) {
+            return None;
+        }
+        if let Some(conn) = conn_id.filter(|s| !s.is_empty()) {
+            if inherited(&conn) {
+                return None;
+            }
+        }
+        requests += 1.0;
+        prompt_total += prompt;
+        completion_total += completion;
+        cost_total += cost;
+        if !requests.is_finite()
+            || !prompt_total.is_finite()
+            || !completion_total.is_finite()
+            || !cost_total.is_finite()
+        {
+            return None;
+        }
+    }
+    Some(TodayTotals {
+        requests,
+        prompt_tokens: prompt_total,
+        completion_tokens: completion_total,
+        cost: cost_total,
+    })
+}
+
 fn recent_requests(rows: &[StatsHistoryRow]) -> Option<Value> {
     let mut seen: HashSet<String> = HashSet::new();
     let mut out: Vec<Value> = Vec::new();

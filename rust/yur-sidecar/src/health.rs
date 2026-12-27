@@ -396,6 +396,49 @@ pub fn route_explain_health(rows: &[Row]) -> Option<Value> {
     Some(Value::Object(map))
 }
 
+/// Ringkasan per model health matrix untuk GET /api/combos/health
+/// (batch API #60). Field yang dibaca route: status, requests,
+/// successes, successRate.
+pub struct ModelHealthSummary {
+    pub provider: String,
+    pub model: String,
+    pub status: &'static str,
+    pub requests: f64,
+    pub successes: f64,
+    pub success_rate: Option<f64>,
+}
+
+/// `getHealthMatrix({range})` memetakan setiap model unik
+/// `(provider, model)` ke `{ status, requests, successes,
+/// successRate }`; urutan tidak memengaruhi lookup Map. None bila
+/// agregasi tidak bisa dicerminkan persis.
+pub fn model_health_summaries(rows: &[Row]) -> Option<Vec<ModelHealthSummary>> {
+    let mut groups: Vec<(String, String, Vec<&Row>)> = Vec::new();
+    for r in rows {
+        match groups
+            .iter_mut()
+            .find(|(p, m, _)| *p == r.provider && *m == r.model)
+        {
+            Some((_, _, list)) => list.push(r),
+            None => groups.push((r.provider.clone(), r.model.clone(), vec![r])),
+        }
+    }
+    let mut out = Vec::with_capacity(groups.len());
+    for (provider, model, list) in groups {
+        let stats = aggregate(list.into_iter())?;
+        let status = classify_model_health(&stats);
+        out.push(ModelHealthSummary {
+            provider,
+            model,
+            status,
+            requests: stats.requests,
+            successes: stats.successes,
+            success_rate: stats.success_rate,
+        });
+    }
+    Some(out)
+}
+
 struct ModelGroup<'a> {
     key: String,
     provider: String,
