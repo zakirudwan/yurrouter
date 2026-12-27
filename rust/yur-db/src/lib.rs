@@ -1851,6 +1851,112 @@ impl YurDb {
         })
     }
 
+    /// Halaman usageHistory untuk GET /api/yur/traffic (batch API #55) —
+    /// cermin `getUsageHistoryPage` di `src/lib/db/repos/usageRepo.js`:
+    /// `SELECT COUNT(*) AS c FROM usageHistory WHERE ...` lalu `SELECT id,
+    /// timestamp, provider, model, connectionId, apiKey, endpoint, cost,
+    /// status, tokens, requestId, attemptSeq FROM usageHistory WHERE ...
+    /// ORDER BY id DESC LIMIT ? OFFSET ?` dengan urutan kondisi provider,
+    /// model, connectionId, status, timestamp >= ?, timestamp <= ?.
+    /// None bila COUNT bukan integer aman atau ada BLOB / integer di luar
+    /// safe JS / REAL non-finite / teks non-UTF8 -> pemanggil fallback Node.
+    #[allow(clippy::too_many_arguments)]
+    pub fn usage_history_page(
+        &self,
+        provider: Option<&str>,
+        model: Option<&str>,
+        connection_id: Option<&str>,
+        status: Option<&str>,
+        start_iso: Option<&str>,
+        end_iso: Option<&str>,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Option<(i64, Vec<serde_json::Value>)>> {
+        let mut conds: Vec<&str> = Vec::new();
+        let mut params: Vec<rusqlite::types::Value> = Vec::new();
+        for (cond, value) in [
+            ("provider = ?", provider),
+            ("model = ?", model),
+            ("connectionId = ?", connection_id),
+            ("status = ?", status),
+            ("timestamp >= ?", start_iso),
+            ("timestamp <= ?", end_iso),
+        ] {
+            if let Some(v) = value {
+                conds.push(cond);
+                params.push(rusqlite::types::Value::Text(v.to_string()));
+            }
+        }
+        let where_clause = if conds.is_empty() {
+            String::new()
+        } else {
+            format!("WHERE {}", conds.join(" AND "))
+        };
+        let count_sql = format!("SELECT COUNT(*) AS c FROM usageHistory {where_clause}");
+        let total: rusqlite::types::Value = self.conn.query_row(
+            &count_sql,
+            rusqlite::params_from_iter(params.iter()),
+            |row| row.get(0),
+        )?;
+        let total = match total {
+            rusqlite::types::Value::Integer(n) if (0..=9_007_199_254_740_991).contains(&n) => n,
+            _ => return Ok(None),
+        };
+        let page_sql = format!(
+            "SELECT id, timestamp, provider, model, connectionId, apiKey, \
+             endpoint, cost, status, tokens, requestId, attemptSeq \
+             FROM usageHistory {where_clause} ORDER BY id DESC LIMIT ? OFFSET ?"
+        );
+        let mut bound = params;
+        bound.push(rusqlite::types::Value::Integer(limit));
+        bound.push(rusqlite::types::Value::Integer(offset));
+        let bound_ref: Vec<&dyn rusqlite::ToSql> =
+            bound.iter().map(|v| v as &dyn rusqlite::ToSql).collect();
+        let Some(rows) = self.rows_as_json_checked(&page_sql, &bound_ref)? else {
+            return Ok(None);
+        };
+        Ok(Some((total, rows)))
+    }
+
+    /// Satu baris usageHistory by id untuk GET /api/yur/traffic/[id]
+    /// `usage-<n>` (batch API #55) — cermin `getUsageHistoryById`:
+    /// `SELECT id, timestamp, provider, model, connectionId, apiKey,
+    /// endpoint, cost, status, tokens FROM usageHistory WHERE id = ?`
+    /// dengan ikatan angka JS. None / Fallback untuk bentuk tak tercerminkan.
+    pub fn usage_history_by_id(&self, id: f64) -> Result<ByIdRow> {
+        let Some(mut rows) = self.rows_as_json_checked(
+            "SELECT id, timestamp, provider, model, connectionId, apiKey, \
+             endpoint, cost, status, tokens FROM usageHistory WHERE id = ?",
+            &[&id],
+        )?
+        else {
+            return Ok(ByIdRow::Fallback);
+        };
+        Ok(match rows.len() {
+            0 => ByIdRow::NotFound,
+            1 => ByIdRow::Found(rows.remove(0)),
+            _ => ByIdRow::Fallback,
+        })
+    }
+
+    /// Satu baris requestDetails (kolom `data`) by id untuk GET
+    /// /api/yur/traffic/[id] `details-<id>` (batch API #55) — cermin
+    /// `getRequestDetailById`: `SELECT data FROM requestDetails WHERE id = ?`.
+    /// Baris ditemukan dikembalikan sebagai objek `{"data": ...}`; nilai
+    /// BLOB / integer raksasa / REAL non-finite / teks non-UTF8 -> Fallback.
+    pub fn request_detail_data_by_id(&self, id: &str) -> Result<ByIdRow> {
+        let Some(mut rows) =
+            self.rows_as_json_checked("SELECT data FROM requestDetails WHERE id = ?", &[&id])?
+        else {
+            return Ok(ByIdRow::Fallback);
+        };
+        Ok(match rows.len() {
+            0 => ByIdRow::NotFound,
+            1 => ByIdRow::Found(rows.remove(0)),
+            _ => ByIdRow::Fallback,
+        })
+    }
+
     /// `countRoutingDecisions({ mode })` JS untuk GET
     /// /api/yur/routing/decisions (batch API #32): `SELECT
     /// COUNT(*) AS c FROM yurRoutingLog` (+ `WHERE mode = ?`).
@@ -2197,16 +2303,32 @@ pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     diff == 0
 }
 
+/// Decode base64url mengikuti `forgiving-base64` WHATWG yang dipakai
+/// `atob` di jose: abaikan whitespace ASCII, padding `=` hanya sah di
+/// ekor saat panjang kelipatan 4, panjang sisa 1 ditolak.
 fn b64url_decode(input: &str) -> Option<Vec<u8>> {
-    let mut vals = Vec::with_capacity(input.len());
-    for c in input.bytes() {
+    let mut clean: Vec<u8> = input
+        .bytes()
+        .filter(|b| !matches!(b, b'\t' | b'\n' | 0x0c | b'\r' | b' '))
+        .collect();
+    if clean.len().is_multiple_of(4) {
+        if clean.ends_with(b"==") {
+            clean.truncate(clean.len() - 2);
+        } else if clean.ends_with(b"=") {
+            clean.truncate(clean.len() - 1);
+        }
+    }
+    if clean.len() % 4 == 1 {
+        return None;
+    }
+    let mut vals = Vec::with_capacity(clean.len());
+    for c in clean {
         let v = match c {
             b'A'..=b'Z' => c - b'A',
             b'a'..=b'z' => c - b'a' + 26,
             b'0'..=b'9' => c - b'0' + 52,
             b'-' => 62,
             b'_' => 63,
-            b'=' => break,
             _ => return None,
         };
         vals.push(v);
@@ -2325,6 +2447,23 @@ mod tests {
         )
         .unwrap();
         YurDb { conn }
+    }
+
+    #[test]
+    fn b64url_decode_setara_atob() {
+        assert_eq!(b64url_decode("QQ").as_deref(), Some(&b"A"[..]));
+        assert_eq!(b64url_decode("QQ==").as_deref(), Some(&b"A"[..]));
+        assert_eq!(b64url_decode("QUJD").as_deref(), Some(&b"ABC"[..]));
+        assert_eq!(b64url_decode("QUJ").as_deref(), Some(&b"AB"[..]));
+        assert_eq!(b64url_decode("Q Q\t\n\r\x0c").as_deref(), Some(&b"A"[..]));
+        assert_eq!(b64url_decode("QQ= =").as_deref(), Some(&b"A"[..]));
+        assert_eq!(b64url_decode("QQ="), None);
+        assert_eq!(b64url_decode("QQ==="), None);
+        assert_eq!(b64url_decode("QUJD="), None);
+        assert_eq!(b64url_decode("="), None);
+        assert_eq!(b64url_decode("Q"), None);
+        assert_eq!(b64url_decode("Q\x0bQ"), None);
+        assert_eq!(b64url_decode("Q$Q"), None);
     }
 
     #[test]

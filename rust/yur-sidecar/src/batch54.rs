@@ -336,7 +336,7 @@ pub fn parse_export_params(raw: &RawExportQuery) -> ExportRequest {
 /// dalam safe JS -> integer (JSON.stringify JS "1" bukan
 /// "1.0"); REAL pecahan dipertahankan apa adanya dan
 /// divalidasi lagi saat serialisasi.
-fn normalize_number(n: &serde_json::Number) -> Option<Value> {
+pub(crate) fn normalize_number(n: &serde_json::Number) -> Option<Value> {
     if let Some(i) = n.as_i64() {
         return (i.unsigned_abs() <= MAX_SAFE_INTEGER).then(|| json!(i));
     }
@@ -501,7 +501,7 @@ fn token_cells(tokens: Option<&Value>) -> Option<(Value, Value)> {
 
 /// parseJson kolom JSON (fallback `[]`/`null`), cermin
 /// routing_decisions::parse_col.
-fn parse_col(v: Option<&Value>, fallback: Value) -> Option<Value> {
+pub(crate) fn parse_col(v: Option<&Value>, fallback: Value) -> Option<Value> {
     match v {
         None | Some(Value::Null) => Some(fallback),
         Some(Value::String(s)) => match parse_stored_json(s) {

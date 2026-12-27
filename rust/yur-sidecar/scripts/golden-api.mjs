@@ -24068,7 +24068,8 @@ extra = { nested = [true, { k = "v" }], num = 1.0 }
         else if (reply && reply.error) reject(new Error(reply.error));
         else resolve(reply);
       });
-      child.stdin.write(JSON.stringify(msg) + "\n");
+      child.stdin.write(JSON.stringify(msg)
+        .replaceAll("\u2028", "\\u2028").replaceAll("\u2029", "\\u2029") + "\n");
     });
     return { child, call, kill: () => child.kill() };
   };
@@ -24688,13 +24689,973 @@ extra = { nested = [true, { k = "v" }], num = 1.0 }
   }
 }
 
+// ===== Batch API #55: Traffic Inspector (GET /api/yur/traffic +
+// GET /api/yur/traffic/[id]) =====
+// Referensi memakai route.js asli lewat jiti di child process dengan DATA_DIR
+// khusus; status, body byte, Content-Type, dan Vary dibandingkan persis.
+// SSE /api/yur/traffic/stream tetap Node dan tidak pernah ditangani Rust.
+{
+  const net55 = await import("node:net");
+  const dataDir55 = path.join(tmp, "data55");
+  fs.mkdirSync(path.join(dataDir55, "db"), { recursive: true });
+  fs.writeFileSync(path.join(dataDir55, "jwt-secret"), SECRET + "\n");
+  fs.writeFileSync(path.join(dataDir55, "machine-id"), "golden55-machine\n");
+  fs.mkdirSync(path.join(dataDir55, "auth"), { recursive: true });
+  fs.writeFileSync(path.join(dataDir55, "auth", "cli-secret"),
+    "golden55-cli-secret\n");
+
+  const CLI_TOKEN55 = createHash("sha256")
+    .update("golden55-machine" + "9r-cli-auth" + "golden55-cli-secret")
+    .digest("hex").substring(0, 16);
+
+  const db55 = new DatabaseSync(path.join(dataDir55, "db", "data.sqlite"));
+  db55.exec("PRAGMA busy_timeout = 5000;");
+  db55.exec(`
+    PRAGMA journal_mode = WAL;
+    CREATE TABLE _meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    INSERT INTO _meta VALUES ('schemaVersion', '10');
+    INSERT INTO _meta VALUES ('backupSchemaVersion', '10');
+    CREATE TABLE settings (id INTEGER PRIMARY KEY CHECK (id = 1), data TEXT NOT NULL);
+    INSERT INTO settings VALUES (1, '{"requireLogin":true}');
+    CREATE TABLE kv (scope TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL,
+      PRIMARY KEY (scope, key));
+    INSERT INTO kv VALUES ('yur', 'sessionVersion', '3');
+    INSERT INTO kv VALUES ('yur', 'revokedSessions', '{}');
+    CREATE TABLE usageHistory (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      timestamp TEXT NOT NULL,
+      provider TEXT,
+      model TEXT,
+      connectionId TEXT,
+      apiKey TEXT,
+      endpoint TEXT,
+      promptTokens INTEGER DEFAULT 0,
+      completionTokens INTEGER DEFAULT 0,
+      cost REAL DEFAULT 0,
+      status TEXT,
+      tokens TEXT,
+      meta TEXT,
+      requestId TEXT,
+      attemptSeq INTEGER);
+    CREATE TABLE requestDetails (
+      id TEXT PRIMARY KEY,
+      timestamp TEXT NOT NULL,
+      provider TEXT,
+      model TEXT,
+      connectionId TEXT,
+      status TEXT,
+      data TEXT NOT NULL);
+    CREATE TABLE yurRoutingLog (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      createdAt TEXT NOT NULL,
+      mode TEXT NOT NULL DEFAULT 'live',
+      sessionId TEXT,
+      apiKeyHash TEXT,
+      promptChars INTEGER,
+      score INTEGER,
+      tier TEXT,
+      strategy TEXT,
+      reasons TEXT,
+      steps TEXT,
+      chosenModel TEXT,
+      actualModel TEXT,
+      candidates TEXT,
+      escalations TEXT,
+      outcome TEXT,
+      latencyMs INTEGER,
+      costMicroUsd INTEGER,
+      shadowDiffers INTEGER DEFAULT 0,
+      judge TEXT);
+  `);
+
+  const setSettings55 = (obj) =>
+    db55.prepare("INSERT OR REPLACE INTO settings VALUES (1, ?)")
+      .run(JSON.stringify(obj));
+  const setKv55 = (scope, key, value) =>
+    db55.prepare("INSERT OR REPLACE INTO kv VALUES (?, ?, ?)")
+      .run(scope, key, value);
+  const delKv55 = (scope, key) =>
+    db55.prepare("DELETE FROM kv WHERE scope = ? AND key = ?").run(scope, key);
+
+  const insUsage55 = db55.prepare(`INSERT INTO usageHistory
+    (id, timestamp, provider, model, connectionId, apiKey, endpoint, cost,
+     status, tokens) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  const insRouting55 = db55.prepare(`INSERT INTO yurRoutingLog
+    (id, createdAt, mode, sessionId, apiKeyHash, promptChars, score, tier,
+     strategy, reasons, steps, chosenModel, actualModel, candidates,
+     escalations, outcome, latencyMs, costMicroUsd, shadowDiffers, judge)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  const insRd55 = db55.prepare(`INSERT INTO requestDetails
+    (id, timestamp, provider, model, connectionId, status, data)
+    VALUES (?, ?, ?, ?, ?, ?, ?)`);
+
+  for (const row of [
+    [1, "2026-12-20T00:00:00.000Z", "openai", "gpt-4o", "conn-1",
+      "sk-1234567890abcdef", "/v1/chat/completions", 0.001234, "success",
+      '{"prompt_tokens":10,"completion_tokens":5}'],
+    [2, "2026-12-20T01:00:00.000Z", "anthropic", "claude-3", "conn-2",
+      null, null, null, "error",
+      '{"input_tokens":7,"output_tokens":9}'],
+    [3, "2026-12-20T02:00:00.000Z", "=cmd|calc", "+SUM(A1)", null,
+      "sk-rahasia-panjang-sekali", null, null, null, null],
+    [4, "2026-12-20T03:00:00.000Z", 'comma,quote"provider',
+      "line\nbreak", "conn,4", "sk-abcdefghijklmnop", null, 0,
+      "  =1+2",
+      '{"prompt_tokens":0,"completion_tokens":null,"input_tokens":3,"output_tokens":4}'],
+    [5, "2026-12-21T00:00:00.000Z", "openai", "gpt-4o-mini", "conn-1",
+      "sk-zzzzzzzzzzzzzzzz", null, 12.5, "success", "bukan-json"],
+    [6, "2026-12-21T01:00:00.000Z", "-minus", "%persen", "conn-6",
+      "   sk-spasi-panjang-sekali   ", "=nod", 1, "|pipe",
+      '{"prompt_tokens":null,"input_tokens":null,"completion_tokens":3}'],
+    [7, "2026-12-21T02:00:00.000Z", "openai", "gpt-4o", "conn-7",
+      "   abc   ", "", -0.5, "success",
+      '{"prompt_tokens":1.5,"completion_tokens":2.5}'],
+    [8, "2026-12-21T03:00:00.000Z", "openai", "gpt-4o", "conn-8",
+      "   ", null, 0, "success",
+      '{"prompt_tokens":1,"completion_tokens":1}'],
+    [9, "2026-12-20T00:00:30.000Z", "openai", "gpt-4o", "conn-1",
+      "sk-1234567890abcdef", "/v1/chat/completions", 0.002, "success",
+      '{"prompt_tokens":3,"completion_tokens":4}'],
+  ]) insUsage55.run(...row);
+
+  for (const row of [
+    [1, "2026-12-20T00:00:00.000Z", "smart", "sess-1", "hash-1", 123, 80,
+      "mid", "smart-ladder", '["a","b"]', '[{"step":1}]',
+      "openai/gpt-4o", "openai/gpt-4o-mini", '["openai/gpt-4o"]', "[]",
+      "fallback", 42, 1000, 1,
+      '{"model":"j","tier":"x","cached":false}'],
+    [2, "2026-12-20T01:00:00.000Z", "live", null, "hash-2", 0, null, null,
+      null, "rusak", null, "anthropic/claude-3", null,
+      '{"not":"array"}', "null", "success", null, 0, 0, null],
+    [3, "2026-12-20T02:00:00.000Z", "smart", "sess,3", null, 5, 0, "low",
+      "direct", '["a,b","c\\"d"]', "[]", "openai/gpt-4o",
+      "openai/gpt-4o", "[]", "[]", "success", 5, 0, 0,
+      '{"note":"quoted \\"x\\""}'],
+    [4, "2026-12-19T00:00:00.000Z", "smart", null, "hash-4", 1, 1, "low",
+      "direct", "[]", "[]", null, null, "[]", "[]", "error", 1, 0, 0,
+      "null"],
+    [5, "2026-12-20T03:00:00.000Z", "smart", "sess-5", "hash-5", 2, 2,
+      "low", "direct", "[]", "[]", "google/gemini", "google/gemini",
+      "[]", "[]", "success", 3, 0, 2, null],
+    [6, "2026-12-20T00:01:00.000Z", "smart", "sess-6", "hash-6", 1, 50,
+      "mid", "smart-ladder", '["x"]', "[]", "openai/gpt-4o", null,
+      "[]", "[]", "success", 10, 500, 0, null],
+  ]) insRouting55.run(...row);
+
+  for (const row of [
+    ["rd-1", "2026-12-20T00:00:00.000Z", "openai", "gpt-4o", "conn-1",
+      "success", JSON.stringify({
+        id: "rd-1", timestamp: "2026-12-20T00:00:00.000Z",
+        provider: "openai", model: "gpt-4o", connectionId: "conn-1",
+        status: "success",
+        tokens: { prompt_tokens: 12, completion_tokens: 6 },
+        latency: 123.4,
+        request: { prompt: "rahasia-request" },
+        providerRequest: { body: "rahasia-provider-request" },
+        providerResponse: { raw: "rahasia-provider-response" },
+        response: { text: "rahasia-response" },
+      })],
+    ["rd-2", "2026-12-20T01:00:00.000Z", "anthropic", "claude-3",
+      "conn-2", "error", "bukan-json"],
+    ["rd-3", "2026-12-20T02:00:00.000Z", "anthropic", "claude-3",
+      "conn-2", "error", '["x","y"]'],
+    ["rd-4", "2026-12-20T03:00:00.000Z", "openai", "gpt-4o", "conn-1",
+      "success", JSON.stringify({
+        id: "rd-4", timestamp: "2026-12-20T03:00:00.000Z",
+        provider: "openai", model: "gpt-4o", connectionId: "conn-1",
+        status: "success",
+        tokens: { input_tokens: 3, output_tokens: 4 },
+        latency: { ms: 5 },
+        request: null, response: { text: "rahasia-response-4" },
+      })],
+    ["rd-5", "2026-12-20T04:00:00.000Z", "openai", "gpt-4o", "conn-1",
+      "success", JSON.stringify({
+        id: "rd-5", timestamp: "2026-12-20T04:00:00.000Z",
+        provider: "openai", model: "gpt-4o", connectionId: "conn-1",
+        status: "success",
+        tokens: { prompt_tokens: 1, completion_tokens: 2 },
+        latency: "42", request: "teks",
+      })],
+    ["rd-empty", "2026-12-20T05:00:00.000Z", "openai", "gpt-4o", "conn-1",
+      "success", ""],
+    ["rd-null", "2026-12-20T05:00:00.000Z", "openai", "gpt-4o", "conn-1",
+      "success", "null"],
+    ["rd-zero", "2026-12-20T05:00:00.000Z", "openai", "gpt-4o", "conn-1",
+      "success", "0"],
+    ["rd-false", "2026-12-20T05:00:00.000Z", "openai", "gpt-4o", "conn-1",
+      "success", "false"],
+    ["rd-num", "2026-12-20T05:00:00.000Z", "openai", "gpt-4o", "conn-1",
+      "success", "42"],
+    ["rd-float", "2026-12-20T05:00:00.000Z", "openai", "gpt-4o", "conn-1",
+      "success", "1.5"],
+    ["rd-true", "2026-12-20T05:00:00.000Z", "openai", "gpt-4o", "conn-1",
+      "success", "true"],
+    ["rd-str", "2026-12-20T05:00:00.000Z", "openai", "gpt-4o", "conn-1",
+      "success", '"abc"'],
+    ["rd-order", "2026-12-20T05:00:00.000Z", "openai", "gpt-4o", "conn-1",
+      "success", '{"b":1,"2":"x","1":"y","request":{"a":1}}'],
+    ["rd-deep", "2026-12-20T05:00:00.000Z", "openai", "gpt-4o", "conn-1",
+      "success", "[".repeat(150) + "]".repeat(150)],
+    ["rd-huge", "2026-12-20T05:00:00.000Z", "openai", "gpt-4o", "conn-1",
+      "success", JSON.stringify("a".repeat(1024 * 1024 + 10))],
+    ["rd-surrogate", "2026-12-20T05:00:00.000Z", "openai", "gpt-4o",
+      "conn-1", "success", '"\\ud800"'],
+    ["rd-overflow", "2026-12-20T05:00:00.000Z", "openai", "gpt-4o",
+      "conn-1", "success", "1e400"],
+  ]) insRd55.run(...row);
+  db55.prepare(`INSERT INTO requestDetails
+    (id, timestamp, provider, model, connectionId, status, data)
+    VALUES (?, ?, ?, ?, ?, ?, ?)`).run(
+    "rd-blob", "2026-12-20T06:00:00.000Z", "openai", "gpt-4o", "conn-1",
+    "success", Buffer.from('{"x":1}'));
+  db55.exec(`INSERT INTO requestDetails
+    (id, timestamp, provider, model, connectionId, status, data)
+    VALUES ('rd-nonutf8', '2026-12-20T06:00:00.000Z', 'openai', 'gpt-4o',
+      'conn-1', 'success', CAST(x'FF' AS TEXT))`);
+
+  const refScript55 = path.join(tmp, "batch55-ref.mjs");
+  fs.writeFileSync(refScript55, [
+    'import readline from "node:readline";',
+    'const repo = process.env.GOLDEN_REPO;',
+    'const dataDir = process.env.GOLDEN_DATA_DIR;',
+    'process.env.DATA_DIR = dataDir;',
+    'delete process.env.YUR_MASTER_SECRET;',
+    'delete process.env.INITIAL_PASSWORD;',
+    'globalThis.fetch = async () => { throw new Error("offline golden"); };',
+    'console.log = (...a) => console.error(...a);',
+    'console.info = (...a) => console.error(...a);',
+    'const { createJiti } = await import(repo + "/node_modules/jiti/lib/jiti.mjs");',
+    'const jiti = createJiti(repo + "/package.json", { alias: { "@": repo + "/src", "open-sse": repo + "/open-sse" }, interopDefault: true });',
+    'const listMod = await jiti.import(repo + "/src/app/api/yur/traffic/route.js");',
+    'const detailMod = await jiti.import(repo + "/src/app/api/yur/traffic/[id]/route.js");',
+    'const rl = readline.createInterface({ input: process.stdin });',
+    'const out = (obj) => process.stdout.write("@@B55@@" + JSON.stringify(obj).replace(/\\u2028/g, "\\\\u2028").replace(/\\u2029/g, "\\\\u2029") + "\\n");',
+    'for await (const line of rl) {',
+    '  if (!line.trim()) continue;',
+    '  const msg = JSON.parse(line);',
+    '  try {',
+    '    const headers = {};',
+    '    if (msg.cookie) headers.cookie = msg.cookie;',
+    '    const req = new Request("http://localhost" + msg.path, { headers });',
+    '    req.nextUrl = new URL(req.url);',
+    '    req.cookies = { get: (name) => { const header = req.headers.get("cookie") || ""; const map = new Map(); for (const pair of header.split(/; */)) { if (!pair) continue; const eq = pair.indexOf("="); const key = eq < 0 ? pair : pair.slice(0, eq); const raw = eq < 0 ? "true" : pair.slice(eq + 1); try { map.set(key, decodeURIComponent(raw)); } catch {} } return map.has(name) ? { value: map.get(name) } : undefined; } };',
+    '    let res;',
+    '    if (msg.route === "list") res = await listMod.GET(req);',
+    '    else if (msg.route === "detail") res = await detailMod.GET(req, { params: Promise.resolve({ id: msg.id }) });',
+    '    else throw new Error("route?");',
+    '    const body = await res.text();',
+    '    out({ status: res.status, body, headers: {',
+    '      ct: res.headers.get("content-type"),',
+    '      vary: res.headers.get("vary"),',
+    '    } });',
+    '  } catch (e) {',
+    '    out({ error: String((e && e.stack) || e) });',
+    '  }',
+    '}',
+  ].join("\n"));
+
+  const cleanRef55 = { ...process.env };
+  for (const k of Object.keys(cleanRef55)) {
+    if (k === "INITIAL_PASSWORD" || k === "DATA_DIR" || k === "JWT_SECRET" ||
+        k === "YUR_MASTER_SECRET" || k === "YUR_PUBLIC_MODE" ||
+        k.startsWith("YUR_FEATURE_") || k.startsWith("NEXT_PUBLIC_YUR_FEATURE_")) {
+      delete cleanRef55[k];
+    }
+  }
+  const makeRef55 = () => {
+    const child = spawn(process.execPath, [refScript55], {
+      env: { ...cleanRef55, GOLDEN_REPO: repoRoot, GOLDEN_DATA_DIR: dataDir55 },
+      stdio: ["pipe", "pipe", "inherit"],
+    });
+    let buf = "";
+    const waiters = [];
+    child.stdout.on("data", (chunk) => {
+      buf += chunk.toString("utf8");
+      let idx;
+      while ((idx = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, idx);
+        buf = buf.slice(idx + 1);
+        const marker = line.indexOf("@@B55@@");
+        if (marker < 0) continue;
+        const waiter = waiters.shift();
+        if (waiter) waiter(JSON.parse(line.slice(marker + 7)));
+      }
+    });
+    child.on("exit", (code) => {
+      for (const w of waiters.splice(0)) w({ exitError: `ref55 exit ${code}` });
+    });
+    const call = (msg) => new Promise((resolve, reject) => {
+      waiters.push((reply) => {
+        if (reply && reply.exitError) reject(new Error(reply.exitError));
+        else if (reply && reply.error) reject(new Error(reply.error));
+        else resolve(reply);
+      });
+      child.stdin.write(JSON.stringify(msg)
+        .replaceAll("\u2028", "\\u2028").replaceAll("\u2029", "\\u2029") + "\n");
+    });
+    return { child, call, kill: () => child.kill() };
+  };
+
+  const rawSocketReq55 = (port, requestLine, headersLines) =>
+    new Promise((resolve, reject) => {
+      const sock = net55.connect(port, "127.0.0.1", () => {
+        sock.write(requestLine + "\r\n" + headersLines.join("\r\n") +
+          "\r\nConnection: close\r\n\r\n");
+      });
+      let data = "";
+      const timer = setTimeout(() => { sock.destroy(); resolve(data); }, 5000);
+      sock.on("data", (c) => data += c);
+      sock.on("end", () => { clearTimeout(timer); resolve(data); });
+      sock.on("error", (e) => { clearTimeout(timer); reject(e); });
+    });
+
+  const TR55 = "/api/yur/traffic";
+  const auth55 = { cookie: `auth_token=${TOKENS.totp}` };
+  const authPlain55 = { cookie: `auth_token=${TOKENS.plain}` };
+  const cliAuth55 = { "x-9r-cli-token": CLI_TOKEN55 };
+
+  const ref55 = makeRef55();
+  try {
+    const warm55 = await ref55.call({
+      route: "list", path: TR55 + "?page=1", cookie: auth55.cookie,
+    });
+    check("batch55 referensi JS hidup 200", warm55.status, 200);
+
+    const s55 = await startSidecar({
+      YUR_API_RUST: "1", DATA_DIR: dataDir55, YUR_VERSION: "1.13.4",
+    });
+    try {
+      const matchList55 = async (name, p, headers = auth55) => {
+        const ref = await ref55.call({
+          route: "list", path: p, cookie: headers.cookie ?? null,
+        });
+        const r = await rawReqText(s55.port, p, headers);
+        check(name,
+          [r.status, r.body, r.headers.vary, r.headers["content-type"]],
+          [ref.status, ref.body, "Origin", ref.headers.ct]);
+        return r;
+      };
+      const matchDetail55 = async (name, id, p, headers = auth55) => {
+        const ref = await ref55.call({
+          route: "detail", path: p, id, cookie: headers.cookie ?? null,
+        });
+        const r = await rawReqText(s55.port, p, headers);
+        check(name,
+          [r.status, r.body, r.headers.vary, r.headers["content-type"]],
+          [ref.status, ref.body, "Origin", ref.headers.ct]);
+        return r;
+      };
+      const expectFallback55 = async (name, p, headers = auth55,
+        method = "GET") => {
+        const before = fallbackHits;
+        const r = await rawReqText(s55.port, p, headers, method);
+        let body = null;
+        try { body = r.body ? JSON.parse(r.body) : null; } catch {}
+        check(name, [r.status, body?.fallback, body?.url, fallbackHits],
+          [200, true, p, before + 1]);
+        return r;
+      };
+
+      // --- auth guard MFA-aware (401/403) untuk list + detail ---
+      await matchList55("batch55 list anon 401 guard sebelum validasi",
+        TR55 + "?page=0", {});
+      await matchDetail55("batch55 detail anon 401 guard",
+        "usage-1", TR55 + "/usage-1", {});
+      await matchList55("batch55 list CLI token 401 (route cookie-only)",
+        TR55, cliAuth55);
+      await matchDetail55("batch55 detail CLI token 401", "usage-1",
+        TR55 + "/usage-1", cliAuth55);
+      await matchList55("batch55 list CLI token salah 401",
+        TR55, { "x-9r-cli-token": "salah" });
+      await matchDetail55("batch55 detail CLI token salah 401", "usage-1",
+        TR55 + "/usage-1", { "x-9r-cli-token": "salah" });
+      for (const [label, tok] of [
+        ["expired", TOKENS.expired],
+        ["garbage", TOKENS.garbage],
+        ["wrongSv", TOKENS.wrongSv],
+      ]) {
+        await matchList55(`batch55 list cookie ${label} 401`,
+          TR55, { cookie: `auth_token=${tok}` });
+        await matchDetail55(`batch55 detail cookie ${label} 401`, "usage-1",
+          TR55 + "/usage-1", { cookie: `auth_token=${tok}` });
+      }
+      setKv55("dashboardMfa", "state", '{"enabled":true}');
+      {
+        const rPlain = await rawReqText(s55.port, TR55, authPlain55);
+        check("batch55 list MFA plain cookie guard 401",
+          [rPlain.status, JSON.parse(rPlain.body), rPlain.headers.vary],
+          [401, { error: "Unauthorized" }, "Origin"]);
+        const refPlain = await ref55.call({
+          route: "list", path: TR55, cookie: authPlain55.cookie,
+        });
+        check("batch55 list MFA plain cookie route JS 403",
+          [refPlain.status, JSON.parse(refPlain.body)],
+          [403, { error: "MFA diperlukan: selesaikan verifikasi TOTP dulu" }]);
+        const rPlainD = await rawReqText(s55.port, TR55 + "/usage-1",
+          authPlain55);
+        check("batch55 detail MFA plain cookie guard 401",
+          [rPlainD.status, JSON.parse(rPlainD.body), rPlainD.headers.vary],
+          [401, { error: "Unauthorized" }, "Origin"]);
+        const refPlainD = await ref55.call({
+          route: "detail", path: TR55 + "/usage-1", id: "usage-1",
+          cookie: authPlain55.cookie,
+        });
+        check("batch55 detail MFA plain cookie route JS 403",
+          [refPlainD.status, JSON.parse(refPlainD.body)],
+          [403, { error: "MFA diperlukan: selesaikan verifikasi TOTP dulu" }]);
+      }
+      await matchList55("batch55 list MFA totp cookie 200",
+        TR55 + "?page=1", auth55);
+      await matchDetail55("batch55 detail MFA totp cookie 200", "usage-1",
+        TR55 + "/usage-1", auth55);
+      // RequestCookies Next: pasangan auth_token terakhir menang, nilai
+      // di-decode, kutip/spasi bukan delimiter.
+      await matchList55("batch55 list cookie auth_token ganda terakhir totp 200",
+        TR55, { cookie: `auth_token=${TOKENS.plain}; auth_token=${TOKENS.totp}` });
+      await matchDetail55(
+        "batch55 detail cookie auth_token ganda terakhir totp 200",
+        "usage-1", TR55 + "/usage-1",
+        { cookie: `auth_token=${TOKENS.plain}; auth_token=${TOKENS.totp}` });
+      {
+        const dupHdr = { cookie: `auth_token=${TOKENS.totp}; auth_token=${TOKENS.plain}` };
+        const rDup = await rawReqText(s55.port, TR55, dupHdr);
+        check("batch55 list cookie auth_token ganda terakhir plain guard 401",
+          [rDup.status, JSON.parse(rDup.body), rDup.headers.vary],
+          [401, { error: "Unauthorized" }, "Origin"]);
+        const refDup = await ref55.call({
+          route: "list", path: TR55, cookie: dupHdr.cookie,
+        });
+        check("batch55 list cookie auth_token ganda terakhir plain route JS 403",
+          [refDup.status, JSON.parse(refDup.body)],
+          [403, { error: "MFA diperlukan: selesaikan verifikasi TOTP dulu" }]);
+      }
+      await matchList55("batch55 list cookie auth_token ter-encode 200",
+        TR55, { cookie: `auth_token=${TOKENS.totp.replaceAll(".", "%2E")}` });
+      await matchDetail55("batch55 detail cookie auth_token ter-encode 200",
+        "usage-1", TR55 + "/usage-1",
+        { cookie: `auth_token=${TOKENS.totp.replaceAll(".", "%2E")}` });
+      await matchList55("batch55 list cookie auth_token kutip ditolak 401",
+        TR55, { cookie: `auth_token="${TOKENS.totp}"` });
+      await matchDetail55("batch55 detail cookie auth_token kutip ditolak 401",
+        "usage-1", TR55 + "/usage-1", { cookie: `auth_token="${TOKENS.totp}"` });
+      await matchList55("batch55 list cookie auth_token spasi ekor ditolak 401",
+        TR55, { cookie: `auth_token=${TOKENS.totp} ; x=1` });
+      await matchList55("batch55 list cookie auth_token %ZZ setelah valid 200",
+        TR55, { cookie: `auth_token=${TOKENS.totp}; auth_token=%ZZ` });
+      await matchList55("batch55 list MFA anon 401", TR55, {});
+      await matchList55("batch55 list MFA CLI token 401", TR55, cliAuth55);
+      await matchList55("batch55 list MFA CLI + plain cookie route 403",
+        TR55, { ...cliAuth55, ...authPlain55 });
+      await matchDetail55("batch55 detail MFA CLI + plain cookie route 403",
+        "usage-1", TR55 + "/usage-1", { ...cliAuth55, ...authPlain55 });
+      setSettings55({ requireLogin: false });
+      {
+        const localHeaders = { host: `127.0.0.1:${s55.port}` };
+        await matchList55("batch55 list requireLogin=false lokal anon 401",
+          TR55, localHeaders);
+        await matchList55(
+          "batch55 list requireLogin=false lokal plain 403",
+          TR55, { ...localHeaders, ...authPlain55 });
+        await matchList55("batch55 list requireLogin=false lokal totp 200",
+          TR55, { ...localHeaders, ...auth55 });
+        await matchDetail55(
+          "batch55 detail requireLogin=false lokal anon 401",
+          "usage-1", TR55 + "/usage-1", localHeaders);
+        await matchDetail55(
+          "batch55 detail requireLogin=false lokal plain 403",
+          "usage-1", TR55 + "/usage-1",
+          { ...localHeaders, ...authPlain55 });
+        await matchDetail55(
+          "batch55 detail requireLogin=false lokal totp 200",
+          "usage-1", TR55 + "/usage-1",
+          { ...localHeaders, ...auth55 });
+      }
+      delKv55("dashboardMfa", "state");
+      {
+        const localHeaders = { host: `127.0.0.1:${s55.port}` };
+        await matchList55(
+          "batch55 list requireLogin=false MFA off plain 200",
+          TR55, { ...localHeaders, ...authPlain55 });
+        await matchDetail55(
+          "batch55 detail requireLogin=false MFA off plain 200",
+          "usage-1", TR55 + "/usage-1",
+          { ...localHeaders, ...authPlain55 });
+        setSettings55({ requireLogin: true });
+      }
+      await matchList55("batch55 list requireLogin=true plain 200 MFA off",
+        TR55, authPlain55);
+
+      // --- list: default, validasi query, paginasi ---
+      await matchList55("batch55 list default", TR55);
+      await matchList55("batch55 list param kosong = default",
+        TR55 + "?page=&pageSize=&provider=&model=&connectionId=&status=&startDate=&endDate=");
+      await matchList55("batch55 list page abc default 1",
+        TR55 + "?page=abc");
+      await matchList55("batch55 list pageSize abc default 20",
+        TR55 + "?pageSize=abc");
+      await matchList55("batch55 list page=0 400", TR55 + "?page=0");
+      await matchList55("batch55 list page=-1 400", TR55 + "?page=-1");
+      await matchList55("batch55 list pageSize=0 400",
+        TR55 + "?pageSize=0");
+      await matchList55("batch55 list pageSize=101 400",
+        TR55 + "?pageSize=101");
+      await matchList55("batch55 list pageSize=100 200",
+        TR55 + "?pageSize=100");
+      await matchList55("batch55 list page error mendahului pageSize",
+        TR55 + "?page=0&pageSize=0");
+      await matchList55("batch55 list page spasi 2",
+        TR55 + "?page=%202%20");
+      await matchList55("batch55 list page desimal 1.9 -> 1",
+        TR55 + "?page=1.9");
+      await matchList55("batch55 list page=0x10 -> 0 400",
+        TR55 + "?page=0x10");
+      await matchList55("batch55 list page=Infinity -> 1",
+        TR55 + "?page=Infinity");
+      await matchList55("batch55 list page=1_000 -> 1",
+        TR55 + "?page=1_000");
+      await matchList55("batch55 list page duplikat = pertama",
+        TR55 + "?page=2&page=1");
+      await matchList55("batch55 list page duplikat pertama invalid 400",
+        TR55 + "?page=0&page=1");
+      await matchList55("batch55 list page duplikat pertama kosong",
+        TR55 + "?page=&page=2");
+      await matchList55("batch55 list pageSize duplikat = pertama",
+        TR55 + "?pageSize=2&pageSize=50");
+      await matchList55("batch55 list page=2 pageSize=2",
+        TR55 + "?page=2&pageSize=2");
+      await matchList55("batch55 list page=99 kosong",
+        TR55 + "?page=99&pageSize=2");
+      await matchList55("batch55 list total nol totalPages 1",
+        TR55 + "?provider=zzz");
+      await matchList55("batch55 list page=1000000 batas diterima",
+        TR55 + "?page=1000000");
+      await matchList55("batch55 list pageSize=1",
+        TR55 + "?pageSize=1");
+
+      // --- list: filter usage + routing ---
+      await matchList55("batch55 list filter provider openai",
+        TR55 + "?provider=openai");
+      await matchList55("batch55 list filter provider anthropic",
+        TR55 + "?provider=anthropic");
+      await matchList55("batch55 list filter provider special",
+        TR55 + "?provider=" + encodeURIComponent('comma,quote"provider'));
+      await matchList55("batch55 list filter provider persen",
+        TR55 + "?provider=" + encodeURIComponent("%persen"));
+      await matchList55("batch55 list filter model gpt-4o",
+        TR55 + "?model=gpt-4o");
+      await matchList55("batch55 list filter model penuh",
+        TR55 + "?model=" + encodeURIComponent("openai/gpt-4o"));
+      await matchList55("batch55 list filter model claude",
+        TR55 + "?provider=anthropic&model=claude-3");
+      await matchList55("batch55 list filter connectionId",
+        TR55 + "?connectionId=conn-1");
+      await matchList55("batch55 list filter connectionId koma",
+        TR55 + "?connectionId=" + encodeURIComponent("conn,4"));
+      await matchList55("batch55 list filter status success",
+        TR55 + "?status=success");
+      await matchList55("batch55 list filter status error",
+        TR55 + "?status=error");
+      await matchList55("batch55 list filter status fallback",
+        TR55 + "?status=fallback");
+      await matchList55("batch55 list filter status special",
+        TR55 + "?status=" + encodeURIComponent("  =1+2"));
+      await matchList55("batch55 list filter gabungan",
+        TR55 + "?provider=openai&model=gpt-4o&connectionId=conn-1&status=success");
+      await matchList55("batch55 list filter provider NUL",
+        TR55 + "?provider=open%00ai");
+      await matchList55("batch55 list filter provider escape rusak literal",
+        TR55 + "?provider=%ZZ");
+      await matchList55("batch55 list filter provider persen tunggal",
+        TR55 + "?provider=%");
+      await matchList55("batch55 list filter provider duplikat = pertama",
+        TR55 + "?provider=openai&provider=anthropic");
+
+      // --- list: tanggal (kanonis ISO) ---
+      await matchList55("batch55 list startDate tanggal",
+        TR55 + "?startDate=2026-12-20");
+      await matchList55("batch55 list endDate tanggal",
+        TR55 + "?endDate=2026-12-21");
+      await matchList55("batch55 list start+end tanggal",
+        TR55 + "?startDate=2026-12-21&endDate=2026-12-21T03:00:00.000Z");
+      await matchList55("batch55 list startDate offset +07:00",
+        TR55 + "?startDate=2026-12-20T17:00:00%2B07:00");
+      await matchList55("batch55 list startDate Z",
+        TR55 + "?startDate=2026-12-20T00:00:00Z");
+      await matchList55("batch55 list start+end presisi milidetik",
+        TR55 + "?startDate=2026-12-20T00:00:00.000Z&endDate=2026-12-20T01:00:00.000Z");
+      await matchList55("batch55 list startDate kosong + endDate",
+        TR55 + "?startDate=&endDate=2026-12-20T02:30:00.000Z");
+      await matchList55(
+        "batch55 list tanggal + filter provider/model/status",
+        TR55 + "?startDate=2026-12-20&endDate=2026-12-21&provider=openai&model=gpt-4o&status=success");
+      await matchList55("batch55 list tanggal tahun 0000",
+        TR55 + "?startDate=0000-01-01");
+      await matchList55("batch55 list tanggal offset -14:00",
+        TR55 + "?startDate=2026-12-21T00:00:00-14:00");
+      await matchList55("batch55 list tanggal pecahan 1 digit",
+        TR55 + "?startDate=2026-12-20T00:00:00.5Z");
+      await matchList55("batch55 list tanggal pecahan 2 digit",
+        TR55 + "?startDate=2026-12-20T00:00:00.25Z");
+
+      // --- detail: hasil normal (usage / details / routing) ---
+      for (const id of [1, 2, 3, 4, 5, 6, 7, 8, 9]) {
+        await matchDetail55(`batch55 detail usage-${id}`, `usage-${id}`,
+          TR55 + `/usage-${id}`);
+      }
+      await matchDetail55("batch55 detail usage-9 kandidat seri",
+        "usage-9", TR55 + "/usage-9");
+      await matchDetail55("batch55 detail usage-999 404",
+        "usage-999", TR55 + "/usage-999");
+      await matchDetail55("batch55 detail usage-0 404",
+        "usage-0", TR55 + "/usage-0");
+      await matchDetail55("batch55 detail usage--1 404",
+        "usage--1", TR55 + "/usage--1");
+      await matchDetail55("batch55 detail usage-1.5 400",
+        "usage-1.5", TR55 + "/usage-1.5");
+      await matchDetail55("batch55 detail usage-abc 400",
+        "usage-abc", TR55 + "/usage-abc");
+      await matchDetail55("batch55 detail usage-1_000 NaN 400",
+        "usage-1_000", TR55 + "/usage-1_000");
+      await matchDetail55("batch55 detail usage-Infinity 400",
+        "usage-Infinity", TR55 + "/usage-Infinity");
+      await matchDetail55("batch55 detail usage-1e0 = 1",
+        "usage-1e0", TR55 + "/usage-1e0");
+      await matchDetail55("batch55 detail usage-%20 = 0 404",
+        "usage- ", TR55 + "/usage-%20");
+      await matchDetail55("batch55 detail usage- kosong 400",
+        "usage-", TR55 + "/usage-");
+      await matchDetail55("batch55 detail usage-0x1 = 1",
+        "usage-0x1", TR55 + "/usage-0x1");
+
+      for (const id of ["rd-1", "rd-2", "rd-3", "rd-4", "rd-5", "rd-empty",
+        "rd-null", "rd-zero", "rd-false", "rd-num", "rd-float", "rd-true",
+        "rd-str", "rd-order"]) {
+        await matchDetail55(`batch55 detail details-${id}`, `details-${id}`,
+          TR55 + `/details-${id}`);
+      }
+      await matchDetail55("batch55 detail details-missing 404",
+        "details-missing", TR55 + "/details-missing");
+      await matchDetail55("batch55 detail details dengan spasi",
+        "details-a b", TR55 + "/details-a%20b");
+      await matchDetail55("batch55 detail details percent id",
+        "details-a%2Bb", TR55 + "/details-a%252Bb");
+
+      for (const id of [1, 2, 3, 4, 5, 6]) {
+        await matchDetail55(`batch55 detail routing-${id}`, `routing-${id}`,
+          TR55 + `/routing-${id}`);
+      }
+      await matchDetail55("batch55 detail routing-999 404",
+        "routing-999", TR55 + "/routing-999");
+      await matchDetail55("batch55 detail routing-0 404",
+        "routing-0", TR55 + "/routing-0");
+      await matchDetail55("batch55 detail routing--1 404",
+        "routing--1", TR55 + "/routing--1");
+      await matchDetail55("batch55 detail routing-1.5 404",
+        "routing-1.5", TR55 + "/routing-1.5");
+      await matchDetail55("batch55 detail routing-1e0 = 1",
+        "routing-1e0", TR55 + "/routing-1e0");
+      await matchDetail55("batch55 detail routing-0x1 = 1",
+        "routing-0x1", TR55 + "/routing-0x1");
+      await matchDetail55("batch55 detail routing-0b1 = 1",
+        "routing-0b1", TR55 + "/routing-0b1");
+      await matchDetail55("batch55 detail usage-0b1 = 1",
+        "usage-0b1", TR55 + "/usage-0b1");
+      await matchDetail55("batch55 detail usage-+1 = 1",
+        "usage-+1", TR55 + "/usage-+1");
+      await matchDetail55("batch55 detail id U+2028 400",
+        "details-a\u2028b", TR55 + "/details-a%E2%80%A8b");
+      await matchDetail55("batch55 detail id U+2029 400",
+        "details-a\u2029b", TR55 + "/details-a%E2%80%A9b");
+      await matchDetail55("batch55 detail routing-%20 = 0 404",
+        "routing- ", TR55 + "/routing-%20");
+      await matchDetail55("batch55 detail routing- kosong 400",
+        "routing-", TR55 + "/routing-");
+      await matchDetail55("batch55 detail id prefix tak dikenal 400",
+        "unknown-1", TR55 + "/unknown-1");
+      await matchDetail55("batch55 detail id kapital 400",
+        "USAGE-1", TR55 + "/USAGE-1");
+      await matchDetail55("batch55 detail usage percent-encoded",
+        "usage-1", TR55 + "/%75sage-1");
+
+      // --- detail: fallback bentuk di luar subset ---
+      await expectFallback55("batch55 list page terbesar+1 fallback",
+        TR55 + "?page=1000001");
+      await expectFallback55("batch55 list page digit raksasa fallback",
+        TR55 + "?page=99999999999999999");
+      await expectFallback55("batch55 list pageSize digit raksasa fallback",
+        TR55 + "?pageSize=99999999999999999");
+      for (const [label, q] of [
+        ["teks invalid", "startDate=bukan-tanggal"],
+        ["endDate invalid", "endDate=bukan-tanggal"],
+        ["format US", "startDate=12/20/2026"],
+        ["tanggal mustahil", "startDate=2026-02-30"],
+        ["tanpa zona", "startDate=2026-12-20T10:00:00"],
+        ["bulan invalid", "endDate=2026-13-01"],
+        ["spasi saja", "startDate=%20"],
+        ["jam 24", "startDate=2026-12-20T24:00:00Z"],
+      ]) {
+        await expectFallback55(`batch55 list tanggal ${label} fallback`,
+          TR55 + "?" + q);
+      }
+      await expectFallback55("batch55 list filter U+FFFD fallback",
+        TR55 + "?provider=%FF");
+      await expectFallback55("batch55 list filter overlong UTF-8 fallback",
+        TR55 + "?provider=%E0%80%80");
+      await expectFallback55("batch55 detail usage di luar safe integer fallback",
+        TR55 + "/usage-9007199254740992");
+      await expectFallback55("batch55 detail path escape rusak usage fallback",
+        TR55 + "/usage-%ZZ");
+      await expectFallback55("batch55 detail path escape rusak fallback",
+        TR55 + "/%ZZ");
+      await expectFallback55("batch55 detail path escape terpotong fallback",
+        TR55 + "/usage-%a");
+      await expectFallback55("batch55 list filter >4000 UTF-16 fallback",
+        TR55 + "?provider=" + "a".repeat(4001));
+      await expectFallback55("batch55 detail routing di luar safe integer fallback",
+        TR55 + "/routing-9007199254740992");
+      await expectFallback55("batch55 detail routing hex raksasa fallback",
+        TR55 + "/routing-0xFFFFFFFFFFFFFFFF");
+      await expectFallback55("batch55 detail routing bentuk rusak fallback",
+        TR55 + "/routing-1_000");
+      await expectFallback55("batch55 detail id newline fallback",
+        TR55 + "/details-a%0Ab");
+      await expectFallback55("batch55 detail slash encoded fallback",
+        TR55 + "/usage%2F1");
+      {
+        const before = fallbackHits;
+        const rBs = await rawReqText(s55.port, TR55 + "/usage%5C1", auth55);
+        check("batch55 detail backslash 404 sidecar tanpa proxy",
+          [rBs.status, fallbackHits], [404, before]);
+      }
+      await expectFallback55("batch55 detail NUL fallback",
+        TR55 + "/usage-1%00");
+      await expectFallback55("batch55 detail %FF fallback",
+        TR55 + "/%FF");
+
+      // --- detail: bentuk data tak tercerminkan -> fallback ---
+      for (const [id, label] of [
+        ["details-rd-deep", "details JSON terlalu dalam"],
+        ["details-rd-huge", "details > 1 MiB"],
+        ["details-rd-surrogate", "details surrogate tunggal"],
+        ["details-rd-overflow", "details overflow eksponen"],
+        ["details-rd-blob", "details BLOB"],
+        ["details-rd-nonutf8", "details teks non-UTF8"],
+      ]) {
+        await expectFallback55(`batch55 ${label} fallback`,
+          TR55 + "/" + id);
+      }
+
+      insUsage55.run(100, "2026-12-20T05:00:00.000Z", "openai", "gpt-4o",
+        "conn-1", null, null, 0, "success", Buffer.from('{"prompt_tokens":1}'));
+      await expectFallback55("batch55 detail usage tokens BLOB fallback",
+        TR55 + "/usage-100");
+      db55.exec("DELETE FROM usageHistory WHERE id = 100;");
+
+      db55.exec(`INSERT INTO usageHistory
+        (id, timestamp, provider, model, apiKey, status, tokens)
+        VALUES (101, '2026-12-20T05:00:00.000Z', 'openai', 'gpt-4o',
+          CAST(x'FF' AS TEXT), 'success', '{}')`);
+      await expectFallback55("batch55 detail usage apiKey non-UTF8 fallback",
+        TR55 + "/usage-101");
+      db55.exec("DELETE FROM usageHistory WHERE id = 101;");
+
+      db55.exec(`INSERT INTO usageHistory
+        (id, timestamp, provider, model, apiKey, status, tokens)
+        VALUES (102, '2026-12-20T05:00:00.000Z', 'openai', 'gpt-4o',
+          'sk-1234567890abcdef', 'success', '{"prompt_tokens":9007199254740993}')`);
+      await expectFallback55("batch55 detail usage tokens unsafe int fallback",
+        TR55 + "/usage-102");
+      db55.exec("DELETE FROM usageHistory WHERE id = 102;");
+
+      db55.exec(`INSERT INTO usageHistory
+        (id, timestamp, provider, model, apiKey, status, tokens)
+        VALUES (104, '2026-12-20 00:00:00', 'openai', 'gpt-4o',
+          'sk-1234567890abcdef', 'success', '{}')`);
+      await expectFallback55("batch55 detail usage timestamp non-ISO fallback",
+        TR55 + "/usage-104");
+      db55.exec("DELETE FROM usageHistory WHERE id = 104;");
+
+      db55.exec(`INSERT INTO usageHistory
+        (id, timestamp, provider, model, apiKey, status, tokens)
+        VALUES (105, '2026-12-20T05:00:00.000Z', 'openai', 'gpt-4o',
+          'sk-1234567890abcdef', 'success', '{"prompt_tokens":1}')`);
+      db55.exec("UPDATE usageHistory SET tokens = CAST(x'7B7D' AS BLOB) WHERE id = 105;");
+      await expectFallback55("batch55 list usage tokens BLOB fallback",
+        TR55);
+      await expectFallback55("batch55 detail usage tokens BLOB row fallback",
+        TR55 + "/usage-105");
+      db55.exec("DELETE FROM usageHistory WHERE id = 105;");
+
+      db55.exec(`INSERT INTO usageHistory
+        (id, timestamp, provider, model, apiKey, status, tokens)
+        VALUES (106, '2026-12-20T05:00:00.000Z', 'openai', 'gpt-4o',
+          CAST(x'FF' AS TEXT), 'success', '{}')`);
+      await expectFallback55("batch55 list usage apiKey non-UTF8 fallback",
+        TR55);
+      db55.exec("DELETE FROM usageHistory WHERE id = 106;");
+
+      db55.exec(`INSERT INTO usageHistory
+        (id, timestamp, provider, model, apiKey, status, tokens)
+        VALUES (107, '2026-12-20T05:00:00.000Z', 'openai', 'gpt-4o',
+          'sk-1234567890abcdef', 'success', '{"prompt_tokens":9007199254740993}')`);
+      await expectFallback55("batch55 list usage tokens unsafe int fallback",
+        TR55);
+      db55.exec("DELETE FROM usageHistory WHERE id = 107;");
+
+      insRouting55.run(101, "2026-12-20T00:00:00.000Z", "smart", null,
+        "h", 0, 0, "low", "direct", Buffer.from("[]"), "[]",
+        "openai/gpt-4o", null, "[]", "[]", "success", 1, 0, 0, null);
+      await expectFallback55("batch55 detail routing reasons BLOB fallback",
+        TR55 + "/routing-101");
+      await expectFallback55("batch55 list reasons BLOB fallback", TR55);
+      db55.exec("DELETE FROM yurRoutingLog WHERE id = 101;");
+
+      insRouting55.run(102, "2026-12-20T00:00:00.000Z", "smart", null,
+        "h", 0, 0, "low", "direct", '["\\ud800"]', "[]",
+        "openai/gpt-4o", null, "[]", "[]", "success", 1, 0, 0, null);
+      await expectFallback55("batch55 detail routing reasons surrogate fallback",
+        TR55 + "/routing-102");
+      db55.exec("DELETE FROM yurRoutingLog WHERE id = 102;");
+
+      insRouting55.run(103, "2026-12-20 01:00:00", "smart", null,
+        "h", 0, 0, "low", "direct", "[]", "[]",
+        "gpt-4o", null, "[]", "[]", "success", 1, 0, 0, null);
+      await expectFallback55(
+        "batch55 detail usage kandidat routing createdAt non-ISO fallback",
+        TR55 + "/usage-1");
+      db55.exec("DELETE FROM yurRoutingLog WHERE id = 103;");
+
+      // --- method / varian path / header ganda / stream: fallback Node ---
+      await expectFallback55("batch55 list POST fallback", TR55, auth55,
+        "POST");
+      await expectFallback55("batch55 list PUT fallback", TR55, auth55,
+        "PUT");
+      await expectFallback55("batch55 list DELETE fallback", TR55, auth55,
+        "DELETE");
+      await expectFallback55("batch55 list OPTIONS fallback", TR55, auth55,
+        "OPTIONS");
+      await expectFallback55("batch55 detail POST fallback",
+        TR55 + "/usage-1", auth55, "POST");
+      await expectFallback55("batch55 detail DELETE fallback",
+        TR55 + "/usage-1", auth55, "DELETE");
+      {
+        const before = fallbackHits;
+        const rHead = await rawReqText(s55.port, TR55, auth55, "HEAD");
+        check("batch55 list HEAD fallback tanpa body",
+          [rHead.status, rHead.body, fallbackHits],
+          [200, "", before + 1]);
+        const beforeD = fallbackHits;
+        const rHeadD = await rawReqText(s55.port, TR55 + "/usage-1",
+          auth55, "HEAD");
+        check("batch55 detail HEAD fallback tanpa body",
+          [rHeadD.status, rHeadD.body, fallbackHits],
+          [200, "", beforeD + 1]);
+      }
+      await expectFallback55("batch55 list uppercase fallback",
+        "/API/YUR/TRAFFIC");
+      await expectFallback55("batch55 list trailing slash fallback",
+        TR55 + "/");
+      await matchDetail55("batch55 detail id tak dikenal extra 400",
+        "extra", TR55 + "/extra");
+      await expectFallback55("batch55 list percent-encoded path fallback",
+        "/api/yur/%74raffic");
+      await expectFallback55("batch55 detail subpath fallback",
+        TR55 + "/usage-1/extra");
+      await expectFallback55("batch55 stream SSE selalu fallback",
+        TR55 + "/stream");
+      await expectFallback55("batch55 stream SSE POST fallback",
+        TR55 + "/stream", auth55, "POST");
+      await expectFallback55("batch55 list x-yur-public ganda fallback",
+        TR55, { ...auth55, "x-yur-public": ["1", "1"] });
+      await expectFallback55("batch55 list header non-UTF8 fallback",
+        TR55, { ...auth55, "x-aneh": "\xe9" });
+      await expectFallback55("batch55 detail header non-UTF8 fallback",
+        TR55 + "/usage-1", { ...auth55, "x-aneh": "\xe9" });
+      {
+        const before = fallbackHits;
+        const rawDup = await rawSocketReq55(s55.port,
+          `GET ${TR55} HTTP/1.1`,
+          ["Host: 127.0.0.1", `Cookie: ${auth55.cookie}`,
+           `Cookie: ${authPlain55.cookie}`]);
+        check("batch55 list raw cookie ganda fallback Node",
+          [rawDup.includes('"fallback":true'), fallbackHits],
+          [true, before + 1]);
+        const before2 = fallbackHits;
+        const rawDupD = await rawSocketReq55(s55.port,
+          `GET ${TR55}/usage-1 HTTP/1.1`,
+          ["Host: 127.0.0.1", `Cookie: ${auth55.cookie}`,
+           `Cookie: ${authPlain55.cookie}`]);
+        check("batch55 detail raw cookie ganda fallback Node",
+          [rawDupD.includes('"fallback":true'), fallbackHits],
+          [true, before2 + 1]);
+        const before3 = fallbackHits;
+        const rawDupP = await rawSocketReq55(s55.port,
+          `GET ${TR55} HTTP/1.1`,
+          ["Host: 127.0.0.1", `Cookie: ${auth55.cookie}`,
+           "x-yur-public: 1", "x-yur-public: 1"]);
+        check("batch55 list raw x-yur-public ganda fallback Node",
+          [rawDupP.includes('"fallback":true'), fallbackHits],
+          [true, before3 + 1]);
+      }
+    } finally { s55.child.kill(); }
+
+    // --- Mode publik: 404 bila ditandai proxy publik; tanpa header normal ---
+    const pub55 = await startSidecar({
+      YUR_API_RUST: "1", DATA_DIR: dataDir55, YUR_VERSION: "1.13.4",
+      YUR_PUBLIC_MODE: "1",
+    });
+    try {
+      for (const p of [TR55, TR55 + "/usage-1"]) {
+        const r = await rawReqText(pub55.port, p, {
+          "x-yur-public": "1", ...auth55,
+        });
+        check(`batch55 mode publik ${p} 404`,
+          [r.status, r.body, r.headers.vary],
+          [404, JSON.stringify({ error: "Not found" }), "Origin"]);
+      }
+      for (const p of [TR55, TR55 + "/usage-1"]) {
+        const before = fallbackHits;
+        const buf = await rawSocketReq55(pub55.port,
+          `GET ${p} HTTP/1.1`,
+          ["Host: 127.0.0.1", `Cookie: ${auth55.cookie}`,
+           "x-yur-public: 1", "x-yur-public: 1"]);
+        check(`batch55 mode publik ${p} x-yur-public ganda fallback Node`,
+          [buf.includes('"fallback":true'), fallbackHits],
+          [true, before + 1]);
+      }
+      {
+        const refList = await ref55.call({
+          route: "list", path: TR55, cookie: auth55.cookie,
+        });
+        const rList = await rawReqText(pub55.port, TR55, auth55);
+        check("batch55 mode publik tanpa header list normal",
+          [rList.status, rList.body, rList.headers.vary],
+          [refList.status, refList.body, "Origin"]);
+        const refDet = await ref55.call({
+          route: "detail", path: TR55 + "/usage-1", id: "usage-1",
+          cookie: auth55.cookie,
+        });
+        const rDet = await rawReqText(pub55.port, TR55 + "/usage-1",
+          auth55);
+        check("batch55 mode publik tanpa header detail normal",
+          [rDet.status, rDet.body, rDet.headers.vary],
+          [refDet.status, refDet.body, "Origin"]);
+      }
+    } finally { pub55.child.kill(); }
+  } finally {
+    ref55.kill();
+    db55.close();
+  }
+}
+
+
 mock.close();
 db.close();
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`golden-api: ${pass}/${pass + fail} pass`);
 // Total korpus dikunci persis: batch baru wajib menaikkan angka ini
 // bersama ledger paritas (docs/rust-parity-ledger.md), bukan diam-diam.
-const EXPECTED_GOLDEN_TOTAL = 3928;
+const EXPECTED_GOLDEN_TOTAL = 4155;
 if (pass + fail !== EXPECTED_GOLDEN_TOTAL) {
   console.error(`golden-api: total ${pass + fail} != terkunci ${EXPECTED_GOLDEN_TOTAL}`);
   process.exit(1);
