@@ -803,7 +803,9 @@ impl YurDb {
     /// Baris providerConnections mentah untuk GET /api/providers
     /// (batch #3). None bila ada BLOB di kolom mana pun (driver JS
     /// mengembalikan Buffer, semantiknya tidak dicerminkan ->
-    /// fallback Node).
+    /// fallback Node) atau TEXT non-UTF8 (driver JS memberi string
+    /// pengganti, Rust tidak bisa mencerminkan persis -> fallback
+    /// tanpa panic).
     pub fn list_provider_connections(&self) -> Result<Option<Vec<serde_json::Value>>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, provider, authType, name, email, priority, isActive, \
@@ -812,29 +814,41 @@ impl YurDb {
         let cols: Vec<String> = stmt.column_names().iter().map(|s| s.to_string()).collect();
         let rows = stmt.query_map([], |row| {
             let mut obj = serde_json::Map::new();
-            let mut blob = false;
+            let mut fallback = false;
             for (i, col) in cols.iter().enumerate() {
-                let v: rusqlite::types::Value = row.get(i)?;
-                if matches!(v, rusqlite::types::Value::Blob(_)) {
-                    blob = true;
-                }
+                let v: rusqlite::types::Value = match row.get_ref(i)? {
+                    rusqlite::types::ValueRef::Null => rusqlite::types::Value::Null,
+                    rusqlite::types::ValueRef::Integer(n) => rusqlite::types::Value::Integer(n),
+                    rusqlite::types::ValueRef::Real(f) => rusqlite::types::Value::Real(f),
+                    rusqlite::types::ValueRef::Text(bytes) => match std::str::from_utf8(bytes) {
+                        Ok(s) => rusqlite::types::Value::Text(s.to_string()),
+                        Err(_) => {
+                            fallback = true;
+                            rusqlite::types::Value::Null
+                        }
+                    },
+                    rusqlite::types::ValueRef::Blob(_) => {
+                        fallback = true;
+                        rusqlite::types::Value::Null
+                    }
+                };
                 // priority Infinity JS: sort paling akhir tapi JSON
                 // null; rows_as_json mengaburkannya -> fallback.
                 if col == "priority" {
                     if let rusqlite::types::Value::Real(f) = v {
                         if !f.is_finite() {
-                            blob = true;
+                            fallback = true;
                         }
                     }
                 }
                 obj.insert(col.clone(), sql_value_to_json(v));
             }
-            Ok((blob, serde_json::Value::Object(obj)))
+            Ok((fallback, serde_json::Value::Object(obj)))
         })?;
         let mut out = Vec::new();
         for row in rows {
-            let (blob, value) = row?;
-            if blob {
+            let (fallback, value) = row?;
+            if fallback {
                 return Ok(None);
             }
             out.push(value);

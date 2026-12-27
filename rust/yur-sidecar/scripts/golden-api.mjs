@@ -27009,13 +27009,698 @@ extra = { nested = [true, { k = "v" }], num = 1.0 }
   }
 }
 
+// ===== Batch API #58: GET /api/providers/client =====
+// Referensi memakai route.js asli lewat jiti di child process dengan
+// DATA_DIR khusus. backfillCodexEmails adalah flag once-per-process di
+// Node: fixture utama tidak memicu backfill (tidak ada mutasi DB) dan
+// kasus yang memicu backfill diuji terpisah lewat fallback ke Node.
+{
+  const net58 = await import("node:net");
+  const dataDir58 = path.join(tmp, "data58");
+  fs.mkdirSync(path.join(dataDir58, "db"), { recursive: true });
+  fs.writeFileSync(path.join(dataDir58, "jwt-secret"), SECRET + "\n");
+  fs.writeFileSync(path.join(dataDir58, "yur-master-secret"),
+    MASTER_SECRET + "\n");
+  fs.writeFileSync(path.join(dataDir58, "machine-id"), "golden58-machine\n");
+  fs.mkdirSync(path.join(dataDir58, "auth"), { recursive: true });
+  fs.writeFileSync(path.join(dataDir58, "auth", "cli-secret"),
+    "golden58-cli-secret\n");
+  const CLI_TOKEN58 = createHash("sha256")
+    .update("golden58-machine" + "9r-cli-auth" + "golden58-cli-secret")
+    .digest("hex").substring(0, 16);
+
+  const db58 = new DatabaseSync(path.join(dataDir58, "db", "data.sqlite"));
+  db58.exec("PRAGMA busy_timeout = 5000;");
+  db58.exec(`
+    PRAGMA journal_mode = WAL;
+    CREATE TABLE _meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    INSERT INTO _meta VALUES ('schemaVersion', '10');
+    INSERT INTO _meta VALUES ('backupSchemaVersion', '10');
+    CREATE TABLE settings (id INTEGER PRIMARY KEY CHECK (id = 1), data TEXT NOT NULL);
+    INSERT INTO settings VALUES (1, '{"requireLogin":true}');
+    CREATE TABLE kv (scope TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL,
+      PRIMARY KEY (scope, key));
+    INSERT INTO kv VALUES ('yur', 'sessionVersion', '3');
+    INSERT INTO kv VALUES ('yur', 'revokedSessions', '{}');
+    CREATE TABLE providerConnections (id TEXT PRIMARY KEY, provider TEXT NOT NULL,
+      authType TEXT NOT NULL, name TEXT, email TEXT, priority INTEGER,
+      isActive INTEGER DEFAULT 1, data TEXT NOT NULL, createdAt TEXT NOT NULL,
+      updatedAt TEXT NOT NULL);
+  `);
+  const setSettings58 = (obj) =>
+    db58.prepare("INSERT OR REPLACE INTO settings VALUES (1, ?)")
+      .run(JSON.stringify(obj));
+  const setKv58 = (scope, key, value) =>
+    db58.prepare("INSERT OR REPLACE INTO kv VALUES (?, ?, ?)")
+      .run(scope, key, value);
+  const delKv58 = (scope, key) =>
+    db58.prepare("DELETE FROM kv WHERE scope = ? AND key = ?").run(scope, key);
+  const insConn58 = db58.prepare(
+    "INSERT INTO providerConnections (id, provider, authType, name, email, " +
+    "priority, isActive, data, createdAt, updatedAt) " +
+    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+  const addConn58 = (id, provider, authType, name, email, priority,
+    isActive, data) =>
+    insConn58.run(id, provider, authType, name, email, priority, isActive,
+      typeof data === "string" ? data : JSON.stringify(data),
+      "2026-12-20T01:00:00.000Z", "2026-12-20T02:00:00.000Z");
+  const delConn58 = (id) => db58.prepare(
+    "DELETE FROM providerConnections WHERE id = ?").run(id);
+
+  // Koneksi eligible yang beragam:
+  // - provider didukung + authType oauth / mcode-lease / apikey
+  // - name panjang ber-token 32+ (mask), name >16 tanpa token, name
+  //   emoji yang slice(0,8) aman, name null
+  // - providerSpecificData penuh (22 field), kosong {}, null, error
+  //   envelope, data terenkripsi (secret di-restore lalu dibuang)
+  // - priority 0 vs NULL vs duplikat (stabil), isActive 0/1
+  // - koneksi tidak eligible (authType/ provider salah)
+  addConn58("c-groq-broken", "groq", "apikey", "Groq Broken", null, 7, 1,
+    { providerSpecificData: { region: "sg" }, _yurEnc: { v: 9 } });
+  addConn58("c-groq", "groq", "apikey", "Groq Satu",
+    "groq@example.com", 0, 1, {
+      apiKey: "gsk-secret",
+      providerSpecificData: { baseUrl: "https://groq.example/v1" },
+    });
+  addConn58("c-groq-2", "groq", "apikey", "Groq Dua", null, 7, 1,
+    { providerSpecificData: { region: "us-east" } });
+  addConn58("c-deepseek-enc", "deepseek", "apikey", "DeepSeek Enc",
+    null, 0, 1, {
+      providerSpecificData: {
+        region: "id",
+        baseUrl: "http://proxy.example/?token=abc",
+        connectionProxyEnabled: true,
+        connectionProxyUrl: "http://user:pass@proxy.example:8080",
+      },
+      _yurEnc: encryptEnvelope({
+        '["apiKey"]': "sk-deepseek-secret",
+      }, "c-deepseek-enc"),
+    });
+  addConn58("c-ollama", "ollama", "apikey", "Ollama Local",
+    null, null, 1, { providerSpecificData: {} });
+  addConn58("c-ollama-2", "ollama", "apikey", "Ollama Dua",
+    null, 4, 0, {
+      providerSpecificData: {
+        proxyPoolId: "pool-1",
+        githubLogin: "gh",
+        githubEmail: "gh@example.com",
+        profileArn: "arn:aws:codewhisperer:profile/x",
+      },
+    });
+  addConn58("c-codex-a", "codex", "oauth",
+    "abcdefgh12345678abcdefgh12345678", "codex-a@example.com", 5, 1, {
+      idToken: "codex-id-token",
+      refreshToken: "codex-refresh",
+      providerSpecificData: {
+        chatgptAccountId: "acc-a",
+        chatgptPlanType: "plus",
+        baseUrl: "https://chatgpt.example/v1",
+        username: "codex-user",
+      },
+    });
+  addConn58("c-codex-b", "codex", "oauth", "Codex Dua",
+    "codex-b@example.com", 2, 0, {
+      providerSpecificData: {
+        chatgptAccountId: "acc-b",
+        region: null,
+        projectId: "proj-b",
+      },
+    });
+  addConn58("c-antigravity-1", "antigravity", "mcode-lease",
+    "Antigravity Lease", null, 3, 1, {
+      apiKey: "ag-secret",
+      providerSpecificData: {
+        baseUrl: "https://antigravity.example/v1",
+        apiKey: "psd-secret",
+      },
+    });
+  addConn58("c-antigravity-2", "antigravity", "oauth",
+    "😀abcdefg01234567890123456789012345678901", null, 9, 1, {
+      providerSpecificData: { region: "jp" },
+    });
+  addConn58("c-cursor", "cursor", "oauth",
+    "Cursor Account Name Panjang", null, 6, 1, {
+      accessToken: "cursor-secret",
+      providerSpecificData: { baseUrl: "https://cursor.example/v1" },
+    });
+  addConn58("c-kiro", "kiro", "apikey", null, null, 8, 1, {
+    apiKey: "kiro-secret",
+    displayName: "Kiro Display",
+    globalPriority: 7,
+    defaultModel: "kiro-model",
+    testStatus: "ok",
+    lastError: "boom",
+    lastErrorAt: "2026-12-20T03:00:00.000Z",
+    errorCode: "E1",
+    expiresAt: "2026-12-31T00:00:00.000Z",
+    lastUsedAt: "2026-12-21T00:00:00.000Z",
+    consecutiveUseCount: 3,
+    providerSpecificData: {
+      baseUrl: "https://kiro.example/v1",
+      azureEndpoint: "https://azure.example",
+      deployment: "dep-1",
+      apiVersion: "",
+      accountId: "acc-1",
+      region: "us-west-2",
+      projectId: "proj-1",
+      resourceUrl: "https://res.example",
+      proxyPoolId: "pool-1",
+      connectionProxyEnabled: false,
+      connectionProxyUrl: "http://user:pass@proxy.example:8080",
+      connectionNoProxy: "localhost",
+      githubLogin: "ghlogin",
+      githubName: "GH Name",
+      githubEmail: "gh@example.com",
+      githubUserId: "12345",
+      username: "",
+      firstName: "First",
+      lastName: "Last",
+      authMethod: "idc",
+      authKind: "sso",
+      profileArn: "arn:aws:codewhisperer:profile/x",
+      apiKey: "psd-secret",
+      chatgptAccountId: "nope",
+      extra: "drop",
+    },
+  });
+  addConn58("c-claude-key", "claude", "apikey", "Claude Key",
+    null, 1, 1, {
+      apiKey: "claude-secret",
+      providerSpecificData: { region: "us" },
+    });
+  addConn58("c-openai", "openai", "oauth", "OpenAI", null, 1, 1, {});
+  addConn58("c-unknown", "foo", "oauth", "Unknown", null, 1, 1, {});
+
+  const refScript58 = path.join(tmp, "batch58-ref.mjs");
+  fs.writeFileSync(refScript58, [
+    'import readline from "node:readline";',
+    'const repo = process.env.GOLDEN_REPO;',
+    'const dataDir = process.env.GOLDEN_DATA_DIR;',
+    'process.env.DATA_DIR = dataDir;',
+    'delete process.env.YUR_MASTER_SECRET;',
+    'delete process.env.INITIAL_PASSWORD;',
+    'globalThis.fetch = async () => { throw new Error("offline golden"); };',
+    'console.log = (...a) => console.error(...a);',
+    'console.info = (...a) => console.error(...a);',
+    'const { createJiti } = await import(repo + "/node_modules/jiti/lib/jiti.mjs");',
+    'const jiti = createJiti(repo + "/package.json", { alias: { "@": repo + "/src", "open-sse": repo + "/open-sse" }, interopDefault: true });',
+    'const mod = await jiti.import(repo + "/src/app/api/providers/client/route.js");',
+    'const rl = readline.createInterface({ input: process.stdin });',
+    'const out = (obj) => process.stdout.write("@@B58@@" + JSON.stringify(obj).replace(/\\u2028/g, "\\\\u2028").replace(/\\u2029/g, "\\\\u2029") + "\\n");',
+    'for await (const line of rl) {',
+    '  if (!line.trim()) continue;',
+    '  const msg = JSON.parse(line);',
+    '  try {',
+    '    const headers = {};',
+    '    if (msg.cookie) headers.cookie = msg.cookie;',
+    '    const req = new Request("http://localhost" + msg.path, { headers });',
+    '    const res = await mod.GET(req);',
+    '    const body = await res.text();',
+    '    out({ status: res.status, body, headers: {',
+    '      ct: res.headers.get("content-type"),',
+    '      vary: res.headers.get("vary"),',
+    '    } });',
+    '  } catch (e) {',
+    '    out({ error: String((e && e.stack) || e) });',
+    '  }',
+    '}',
+  ].join("\n"));
+
+  const cleanRef58 = { ...process.env };
+  for (const k of Object.keys(cleanRef58)) {
+    if (k === "INITIAL_PASSWORD" || k === "DATA_DIR" || k === "JWT_SECRET" ||
+        k === "YUR_MASTER_SECRET" || k === "YUR_PUBLIC_MODE" ||
+        k.startsWith("YUR_FEATURE_") ||
+        k.startsWith("NEXT_PUBLIC_YUR_FEATURE_")) {
+      delete cleanRef58[k];
+    }
+  }
+  const makeRef58 = (extraEnv = {}) => {
+    const child = spawn(process.execPath, [refScript58], {
+      env: { ...cleanRef58, ...extraEnv,
+        GOLDEN_REPO: repoRoot, GOLDEN_DATA_DIR: dataDir58 },
+      stdio: ["pipe", "pipe", "inherit"],
+    });
+    let buf = "";
+    const waiters = [];
+    child.stdout.on("data", (chunk) => {
+      buf += chunk.toString("utf8");
+      let idx;
+      while ((idx = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, idx);
+        buf = buf.slice(idx + 1);
+        const marker = line.indexOf("@@B58@@");
+        if (marker < 0) continue;
+        const waiter = waiters.shift();
+        if (waiter) waiter(JSON.parse(line.slice(marker + 7)));
+      }
+    });
+    child.on("exit", (code) => {
+      for (const w of waiters.splice(0)) w({ exitError: `ref58 exit ${code}` });
+    });
+    const call = (msg) => new Promise((resolve, reject) => {
+      waiters.push((reply) => {
+        if (reply && reply.exitError) reject(new Error(reply.exitError));
+        else if (reply && reply.error) reject(new Error(reply.error));
+        else resolve(reply);
+      });
+      child.stdin.write(JSON.stringify(msg)
+        .replaceAll("\u2028", "\\u2028")
+        .replaceAll("\u2029", "\\u2029") + "\n");
+    });
+    return { child, call, kill: () => child.kill() };
+  };
+
+  const rawSocketReq58 = (port, requestLine, headersLines) =>
+    new Promise((resolve, reject) => {
+      const sock = net58.connect(port, "127.0.0.1", () => {
+        sock.write(requestLine + "\r\n" + headersLines.join("\r\n") +
+          "\r\nConnection: close\r\n\r\n");
+      });
+      let data = "";
+      const timer = setTimeout(() => { sock.destroy(); resolve(data); }, 5000);
+      sock.on("data", (c) => data += c);
+      sock.on("end", () => { clearTimeout(timer); resolve(data); });
+      sock.on("error", (e) => { clearTimeout(timer); reject(e); });
+    });
+
+  const auth58 = { cookie: `auth_token=${TOKENS.totp}` };
+  const authPlain58 = { cookie: `auth_token=${TOKENS.plain}` };
+  const cliAuth58 = { "x-9r-cli-token": CLI_TOKEN58 };
+  const PC58 = "/api/providers/client";
+  // Nilai secret yang di-seed fixture: tidak boleh muncul di respons Rust
+  // maupun referensi JS (verifikasi eksplisit, bukan hanya parity).
+  const SECRETS58 = [
+    "gsk-secret", "sk-deepseek-secret", "codex-id-token", "codex-refresh",
+    "ag-secret", "psd-secret", "cursor-secret", "kiro-secret", "claude-secret",
+  ];
+  const secretLeaks58 = [];
+  const scanSecrets58 = (label, body) => {
+    for (const s of SECRETS58) {
+      if (body && body.includes(s)) secretLeaks58.push(`${label}:${s}`);
+    }
+  };
+
+  const ref58 = makeRef58();
+  try {
+    const warm58 = await ref58.call({
+      path: PC58, cookie: auth58.cookie,
+    });
+    check("batch58 referensi JS hidup 200", warm58.status, 200);
+    check("batch58 referensi JS content-type",
+      warm58.headers.ct, "application/json");
+
+    const s58 = await startSidecar({
+      YUR_API_RUST: "1", DATA_DIR: dataDir58, YUR_VERSION: "1.13.4",
+    });
+    try {
+      const match58 = async (name, p = PC58, headers = auth58) => {
+        const refRes = await ref58.call({
+          path: p, cookie: headers.cookie ?? null,
+        });
+        const r = await rawReqText(s58.port, p, headers);
+        scanSecrets58(`${name} rust`, r.body);
+        scanSecrets58(`${name} ref`, refRes.body);
+        check(name,
+          [r.status, r.body, r.headers.vary, r.headers["content-type"]],
+          [refRes.status, refRes.body, "Origin", refRes.headers.ct]);
+        return r;
+      };
+      const expectFallback58 = async (name, p = PC58, headers = auth58,
+        method = "GET") => {
+        const before = fallbackHits;
+        const r = await rawReqText(s58.port, p, headers, method);
+        let body = null;
+        try { body = r.body ? JSON.parse(r.body) : null; } catch {}
+        check(name, [r.status, body?.fallback, body?.url, fallbackHits],
+          [200, true, p, before + 1]);
+        return r;
+      };
+      const guard401_58 = async (name, p, headers) => {
+        const r = await rawReqText(s58.port, p, headers);
+        check(name,
+          [r.status, r.body, r.headers.vary, r.headers["content-type"]],
+          [401, JSON.stringify({ error: "Unauthorized" }), "Origin",
+            "application/json"]);
+        return r;
+      };
+
+      // --- guard middleware ---
+      await guard401_58("batch58 anon 401", PC58, {});
+      for (const [label, headers] of [
+        ["CLI salah", { "x-9r-cli-token": "salah" }],
+        ["cookie expired", { cookie: `auth_token=${TOKENS.expired}` }],
+        ["cookie garbage", { cookie: `auth_token=${TOKENS.garbage}` }],
+        ["cookie wrongSv", { cookie: `auth_token=${TOKENS.wrongSv}` }],
+        ["MFA pending", { cookie: `auth_token=${TOKENS.mfa}` }],
+      ]) {
+        await guard401_58(`batch58 ${label} 401`, PC58, headers);
+      }
+      await match58("batch58 CLI valid 200", PC58, cliAuth58);
+      await match58("batch58 plain cookie MFA off 200", PC58, authPlain58);
+      await match58("batch58 totp cookie 200", PC58, auth58);
+
+      setKv58("dashboardMfa", "state", '{"enabled":true}');
+      await guard401_58("batch58 MFA plain cookie 401", PC58, authPlain58);
+      await match58("batch58 MFA CLI token 200", PC58, cliAuth58);
+      await match58("batch58 MFA totp cookie 200", PC58, auth58);
+
+      setSettings58({ requireLogin: false });
+      await match58("batch58 requireLogin=false lokal anon 200", PC58,
+        { host: `127.0.0.1:${s58.port}` });
+      await guard401_58("batch58 requireLogin=false remote anon 401",
+        PC58, { host: "remote.example" });
+      await match58("batch58 requireLogin=false lokal plain MFA on 200",
+        PC58, { host: `127.0.0.1:${s58.port}`, ...authPlain58 });
+      await match58("batch58 requireLogin=false lokal anon MFA on 200",
+        PC58, { host: `127.0.0.1:${s58.port}` });
+      delKv58("dashboardMfa", "state");
+      await match58("batch58 requireLogin=false lokal anon MFA off 200",
+        PC58, { host: `127.0.0.1:${s58.port}` });
+      setSettings58({ requireLogin: true });
+
+      // --- default + filter provider ---
+      await match58("batch58 default");
+      await match58("batch58 provider=all", PC58 + "?provider=all");
+      await match58("batch58 provider=codex", PC58 + "?provider=codex");
+      await match58("batch58 provider=ollama", PC58 + "?provider=ollama");
+      await match58("batch58 provider=antigravity",
+        PC58 + "?provider=antigravity");
+      await match58("batch58 provider=deepseek",
+        PC58 + "?provider=deepseek");
+      await match58("batch58 provider=kiro", PC58 + "?provider=kiro");
+      await match58("batch58 provider=tidak-ada",
+        PC58 + "?provider=tidak-ada");
+      await match58("batch58 provider kosong -> all", PC58 + "?provider=");
+      await match58("batch58 provider ganda pakai pertama",
+        PC58 + "?provider=codex&provider=ollama");
+      await match58("batch58 provider encoded",
+        PC58 + "?provider=%63odex");
+      await match58("batch58 key provider encoded",
+        PC58 + "?%70rovider=codex");
+      await match58("batch58 provider plus -> spasi (tidak cocok)",
+        PC58 + "?provider=codex+");
+      await match58("batch58 provider uppercase (tidak cocok)",
+        PC58 + "?provider=CODEX");
+      await match58("batch58 provider dengan param lain",
+        PC58 + "?x=1&provider=codex&y=2");
+      await match58("batch58 query tanpa nilai",
+        PC58 + "?provider&sort");
+      await match58("batch58 provider traversal tidak cocok",
+        PC58 + "?provider=..%2Fsettings");
+
+      // --- filter accountStatus ---
+      await match58("batch58 accountStatus=active",
+        PC58 + "?accountStatus=active");
+      await match58("batch58 accountStatus=inactive",
+        PC58 + "?accountStatus=inactive");
+      await match58("batch58 accountStatus=all",
+        PC58 + "?accountStatus=all");
+      await match58("batch58 accountStatus kosong -> all",
+        PC58 + "?accountStatus=");
+      await match58("batch58 accountStatus tak dikenal -> all",
+        PC58 + "?accountStatus=lain");
+      await match58("batch58 accountStatus encoded",
+        PC58 + "?accountStatus=%61ctive");
+      await match58("batch58 provider+accountStatus",
+        PC58 + "?provider=codex&accountStatus=inactive");
+      await match58("batch58 provider+accountStatus+sort+page",
+        PC58 + "?provider=codex&accountStatus=active&sort=provider&page=1&pageSize=1");
+
+      // --- sort ---
+      await match58("batch58 sort=priority", PC58 + "?sort=priority");
+      await match58("batch58 sort=provider", PC58 + "?sort=provider");
+      await match58("batch58 sort kosong -> priority", PC58 + "?sort=");
+      await match58("batch58 sort tak dikenal -> priority",
+        PC58 + "?sort=name");
+      await match58("batch58 sort=provider + filter ollama",
+        PC58 + "?provider=ollama&sort=provider");
+
+      // --- pagination ---
+      await match58("batch58 page=1&pageSize=1",
+        PC58 + "?page=1&pageSize=1");
+      await match58("batch58 page=2&pageSize=1",
+        PC58 + "?page=2&pageSize=1");
+      await match58("batch58 page=2&pageSize=2",
+        PC58 + "?page=2&pageSize=2");
+      await match58("batch58 page=6&pageSize=2 (terakhir)",
+        PC58 + "?page=6&pageSize=2");
+      await match58("batch58 page=99 clamp ke totalPages",
+        PC58 + "?page=99&pageSize=2");
+      await match58("batch58 page=0 -> 1",
+        PC58 + "?page=0&pageSize=2");
+      await match58("batch58 page negatif -> 1",
+        PC58 + "?page=-2&pageSize=2");
+      await match58("batch58 page abc -> 1",
+        PC58 + "?page=abc&pageSize=2");
+      await match58("batch58 page spasi+angka",
+        PC58 + "?page=%202&pageSize=2");
+      await match58("batch58 page 2abc -> 2",
+        PC58 + "?page=2abc&pageSize=2");
+      await match58("batch58 pageSize=0 -> 20",
+        PC58 + "?pageSize=0");
+      await match58("batch58 pageSize negatif -> 20",
+        PC58 + "?pageSize=-1");
+      await match58("batch58 pageSize abc -> 20",
+        PC58 + "?pageSize=abc");
+      await match58("batch58 pageSize=1e2 -> 1",
+        PC58 + "?pageSize=1e2");
+      await match58("batch58 pageSize=+2 -> 2",
+        PC58 + "?pageSize=%2B2");
+      await match58("batch58 pageSize=2abc -> 2",
+        PC58 + "?pageSize=2abc");
+      await match58("batch58 pageSize=9999 -> clamp 500",
+        PC58 + "?pageSize=9999");
+      await match58("batch58 pageSize=500",
+        PC58 + "?pageSize=500&page=1");
+      await match58("batch58 pageSize huge clamp 500",
+        PC58 + "?pageSize=9007199254740993&page=1");
+      await match58("batch58 page huge clamp",
+        PC58 + "?page=9007199254740993&pageSize=2");
+      await match58("batch58 pageSize=2&page=2&sort=provider",
+        PC58 + "?pageSize=2&page=2&sort=provider");
+      await match58("batch58 pageSize encoded",
+        PC58 + "?pageSize=%32&page=%32");
+
+      // --- koneksi dinamis (dibaca live dari SQLite) ---
+      addConn58("c-zed", "zed", "oauth", "Zed Live", null, 1, 1,
+        { providerSpecificData: { region: "eu" } });
+      await match58("batch58 tambah koneksi zed live");
+      delConn58("c-zed");
+      await match58("batch58 hapus koneksi zed kembali");
+
+      // --- variasi maskName, PSD, data, priority ---
+      addConn58("c-mask-emoji-safe", "groq", "apikey",
+        "abcdefgh\u{1F600}" + "a".repeat(32), null, 20, 1,
+        { providerSpecificData: {} });
+      await match58("batch58 maskname emoji batas 8 unit aman");
+      delConn58("c-mask-emoji-safe");
+      addConn58("c-mask-emoji-split", "groq", "apikey",
+        "abcdefg\u{1F600}" + "a".repeat(32), null, 20, 1,
+        { providerSpecificData: {} });
+      await expectFallback58("batch58 maskname potong surrogate fallback");
+      delConn58("c-mask-emoji-split");
+      addConn58("c-mask-16", "groq", "apikey",
+        "abcdefgh12345678", null, 20, 1, { providerSpecificData: {} });
+      await match58("batch58 maskname 16 unit tidak di-mask");
+      delConn58("c-mask-16");
+      addConn58("c-mask-17", "groq", "apikey",
+        "abcdefgh123456789", null, 20, 1, { providerSpecificData: {} });
+      await match58("batch58 maskname 17 unit tanpa run 32 apa adanya");
+      delConn58("c-mask-17");
+      addConn58("c-psd-str", "groq", "apikey", "PSD Str", null, 20, 1,
+        { providerSpecificData: "bukan-objek" });
+      await match58("batch58 psd string -> objek kosong");
+      delConn58("c-psd-str");
+      addConn58("c-psd-false", "groq", "apikey", "PSD False", null, 20, 1,
+        { providerSpecificData: false });
+      await match58("batch58 psd false -> field dibuang");
+      delConn58("c-psd-false");
+      addConn58("c-data-array", "groq", "apikey", "Data Array", null, 20, 1,
+        '["x","y"]');
+      await match58("batch58 data array -> spread indeks");
+      delConn58("c-data-array");
+      addConn58("c-negprio", "groq", "apikey", "NegPrio", null, -5, 1,
+        { providerSpecificData: {} });
+      await match58("batch58 priority negatif");
+      await match58("batch58 priority negatif sort provider",
+        PC58 + "?sort=provider");
+      delConn58("c-negprio");
+      {
+        const badHex = Buffer.concat([
+          Buffer.from('{"providerSpecificData":{"region":"'),
+          Buffer.from([0xff]),
+          Buffer.from('"}}'),
+        ]).toString("hex");
+        db58.exec("INSERT INTO providerConnections VALUES " +
+          "('c-badutf8', 'groq', 'apikey', 'BadUtf8', NULL, 20, 1, " +
+          `CAST(X'${badHex}' AS TEXT), ` +
+          "'2026-12-20T01:00:00.000Z', '2026-12-20T02:00:00.000Z')");
+      }
+      await expectFallback58("batch58 data TEXT non-UTF8 fallback");
+      delConn58("c-badutf8");
+      await match58("batch58 pulih sesudah variasi");
+
+      // --- guard backfillCodexEmails: mutasi DB -> fallback Node ---
+      addConn58("c-codex-backfill", "codex", "oauth", "Codex Backfill",
+        null, 1, 1, { idToken: "a.b.c", providerSpecificData: {} });
+      await expectFallback58("batch58 codex backfill email+account kosong fallback");
+      delConn58("c-codex-backfill");
+      addConn58("c-codex-backfill2", "codex", "oauth", "Codex Backfill 2",
+        null, 1, 1, {
+          idToken: "a.b.c",
+          providerSpecificData: { chatgptAccountId: "acc-x" },
+        });
+      await expectFallback58("batch58 codex backfill email kosong fallback");
+      delConn58("c-codex-backfill2");
+      addConn58("c-codex-backfill3", "codex", "oauth", "Codex Backfill 3",
+        "ada@example.com", 1, 1, {
+          idToken: "a.b.c",
+          providerSpecificData: {},
+        });
+      await expectFallback58("batch58 codex backfill account kosong fallback");
+      delConn58("c-codex-backfill3");
+      // idToken kosong = falsy: bukan target backfill, tetap dilayani Rust.
+      addConn58("c-codex-notoken", "codex", "oauth", "Codex No Token",
+        null, 1, 1, { idToken: "", providerSpecificData: {} });
+      await match58("batch58 codex idToken kosong bukan target backfill");
+      delConn58("c-codex-notoken");
+
+      // --- fallback bentuk data tidak bisa dicerminkan ---
+      {
+        const insBlob58 = db58.prepare(
+          "INSERT INTO providerConnections VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+        insBlob58.run("c-blob", "groq", "apikey", "Blob", null, 50, 1,
+          Buffer.from('{"providerSpecificData":{}}'),
+          "2026-12-20T01:00:00.000Z", "2026-12-20T02:00:00.000Z");
+      }
+      await expectFallback58("batch58 data BLOB fallback");
+      delConn58("c-blob");
+      addConn58("c-surrogate", "groq", "apikey", "Surrogate", null, 50, 1,
+        '{"providerSpecificData":{"baseUrl":"\\uD800"}}');
+      await expectFallback58("batch58 data surrogate JS-only fallback");
+      delConn58("c-surrogate");
+      addConn58("c-bigint", "groq", "apikey", "BigInt", null,
+        9007199254740993, 1, { providerSpecificData: {} });
+      await expectFallback58("batch58 priority di luar safe integer fallback");
+      delConn58("c-bigint");
+      addConn58("c-strprio", "groq", "apikey", "StrPrio", null, "abc",
+        1, { providerSpecificData: {} });
+      await expectFallback58("batch58 priority string fallback");
+      delConn58("c-strprio");
+      await match58("batch58 pulih sesudah fallback data");
+
+      // --- method/varian path/header -> fallback Node ---
+      for (const method of ["POST", "PUT", "DELETE", "PATCH", "OPTIONS"]) {
+        await expectFallback58(`batch58 ${method} fallback`,
+          PC58, auth58, method);
+      }
+      {
+        const before = fallbackHits;
+        const rHead = await rawReqText(s58.port, PC58, auth58, "HEAD");
+        check("batch58 HEAD fallback tanpa body",
+          [rHead.status, rHead.body, fallbackHits],
+          [200, "", before + 1]);
+      }
+      {
+        const before = fallbackHits;
+        const buf = await rawSocketReq58(s58.port,
+          `GET ${PC58} HTTP/1.1`,
+          ["Host: 127.0.0.1", `Cookie: ${auth58.cookie}`,
+            "x-yur-public: 1", "x-yur-public: 1"]);
+        check("batch58 x-yur-public ganda fallback Node",
+          [buf.includes('"fallback":true'), fallbackHits],
+          [true, before + 1]);
+      }
+      {
+        const before = fallbackHits;
+        const buf = await rawSocketReq58(s58.port,
+          `GET ${PC58} HTTP/1.1`,
+          ["Host: 127.0.0.1", `Cookie: ${auth58.cookie}`,
+            `Cookie: ${authPlain58.cookie}`]);
+        check("batch58 cookie ganda fallback Node",
+          [buf.includes('"fallback":true'), fallbackHits],
+          [true, before + 1]);
+      }
+      await expectFallback58("batch58 header non-UTF8 fallback",
+        PC58, { ...auth58, "x-aneh": "\xe9" });
+      for (const [label, p] of [
+        ["kapital", "/API/PROVIDERS/CLIENT"],
+        ["trailing slash", PC58 + "/"],
+        ["subpath", PC58 + "/extra"],
+        ["persen-encode", "/api/providers/%63lient"],
+      ]) {
+        await expectFallback58(`batch58 path ${label} fallback`, p);
+      }
+      for (const p of [PC58 + "/%2e%2e/settings",
+        PC58 + "/..%5csettings"]) {
+        const r = await rawReqText(s58.port, p, auth58);
+        check(`batch58 traversal ${p} 404 (tidak proxy)`,
+          [r.status, JSON.parse(r.body)],
+          [404, { error: { message: "sidecar only proxies /v1/*",
+            type: "sidecar_error" } }]);
+      }
+      check("batch58 tidak ada secret bocor di respons",
+        secretLeaks58, []);
+    } finally { s58.child.kill(); }
+
+    // --- Flag API Rust default off: fallback Node ---
+    const off58 = await startSidecar({
+      DATA_DIR: dataDir58, YUR_VERSION: "1.13.4",
+    });
+    try {
+      const before = fallbackHits;
+      const r = await rawReqText(off58.port, PC58, auth58);
+      let b = null;
+      try { b = JSON.parse(r.body); } catch {}
+      check("batch58 flag off fallback Node",
+        [r.status, b?.fallback, b?.url, fallbackHits],
+        [200, true, PC58, before + 1]);
+    } finally { off58.child.kill(); }
+
+    // --- Mode publik ---
+    const pub58 = await startSidecar({
+      YUR_API_RUST: "1", DATA_DIR: dataDir58, YUR_VERSION: "1.13.4",
+      YUR_PUBLIC_MODE: "1",
+    });
+    try {
+      const r = await rawReqText(pub58.port, PC58, {
+        "x-yur-public": "1", ...auth58,
+      });
+      check("batch58 mode publik 404",
+        [r.status, r.body, r.headers.vary],
+        [404, JSON.stringify({ error: "Not found" }), "Origin"]);
+      const before = fallbackHits;
+      const buf = await rawSocketReq58(pub58.port,
+        `GET ${PC58} HTTP/1.1`,
+        ["Host: 127.0.0.1", `Cookie: ${auth58.cookie}`,
+          "x-yur-public: 1", "x-yur-public: 1"]);
+      check("batch58 mode publik x-yur-public ganda fallback Node",
+        [buf.includes('"fallback":true'), fallbackHits],
+        [true, before + 1]);
+      const refPub = await ref58.call({
+        path: PC58, cookie: auth58.cookie,
+      });
+      const rPub = await rawReqText(pub58.port, PC58, auth58);
+      scanSecrets58("publik rust", rPub.body);
+      scanSecrets58("publik ref", refPub.body);
+      check("batch58 mode publik tanpa header normal",
+        [rPub.status, rPub.body, rPub.headers.vary],
+        [refPub.status, refPub.body, "Origin"]);
+    } finally { pub58.child.kill(); }
+  } finally {
+    ref58.kill();
+    db58.close();
+  }
+}
+
 mock.close();
 db.close();
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`golden-api: ${pass}/${pass + fail} pass`);
 // Total korpus dikunci persis: batch baru wajib menaikkan angka ini
 // bersama ledger paritas (docs/rust-parity-ledger.md), bukan diam-diam.
-const EXPECTED_GOLDEN_TOTAL = 4445;
+const EXPECTED_GOLDEN_TOTAL = 4558;
 if (pass + fail !== EXPECTED_GOLDEN_TOTAL) {
   console.error(`golden-api: total ${pass + fail} != terkunci ${EXPECTED_GOLDEN_TOTAL}`);
   process.exit(1);

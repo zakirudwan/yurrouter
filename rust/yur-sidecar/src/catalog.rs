@@ -253,6 +253,34 @@ pub fn raw_provider(id: &str) -> Option<Value> {
         .cloned()
 }
 
+fn feature_provider_ids(flag: &str) -> Option<Vec<String>> {
+    let entries = raw_entries()?;
+    let mut ids = Vec::new();
+    for entry in entries {
+        if js_truthy(entry.get(flag)) {
+            let id = entry.get("id")?.as_str()?;
+            ids.push(id.to_string());
+        }
+    }
+    Some(ids)
+}
+
+/// Batch API #58: `USAGE_SUPPORTED_PROVIDERS` (providers.js) =
+/// `REGISTRY.filter(r => r.features?.usage).map(r => r.id)`. Urutan
+/// registry persis. None = katalog ter-embed rusak -> fallback Node.
+pub fn usage_provider_ids() -> Option<&'static Vec<String>> {
+    static IDS: OnceLock<Option<Vec<String>>> = OnceLock::new();
+    IDS.get_or_init(|| feature_provider_ids("usage")).as_ref()
+}
+
+/// Batch API #58: `USAGE_APIKEY_PROVIDERS` (providers.js) =
+/// `REGISTRY.filter(r => r.features?.usageApikey).map(r => r.id)`.
+pub fn usage_apikey_provider_ids() -> Option<&'static Vec<String>> {
+    static IDS: OnceLock<Option<Vec<String>>> = OnceLock::new();
+    IDS.get_or_init(|| feature_provider_ids("usageApikey"))
+        .as_ref()
+}
+
 /// Urutan kategori AI_PROVIDERS (providers.js): spread
 /// free, freeTier, oauth, apikey, webCookie.
 const AI_PROVIDER_CATEGORIES: &[&str] = &["free", "freeTier", "oauth", "apikey", "webCookie"];
